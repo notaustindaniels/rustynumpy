@@ -350,6 +350,7 @@ dependencies = [
 name = "rustynumpy-random"
 version = "0.1.0"
 dependencies = [
+ "num-bigint",
  "rustynumpy-core",
  "rustynumpy-lib",
  "rustynumpy-linalg",

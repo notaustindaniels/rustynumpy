@@ -14,5 +14,6 @@ to the corresponding Rust code:
 | `crates/random` (MT19937) | Matsumoto, Nishimura, Roy, Wagner | [BSD 3-Clause / MIT](random-mt19937.md) |
 | `crates/random` (PCG64) | Melissa O'Neill | [MIT](random-pcg64.md) |
 | `crates/random` (Philox) | D. E. Shaw Research | [BSD 3-Clause](random-philox.md) |
+| `crates/random` (SeedSequence) | Melissa O'Neill | [MIT](random-seed-sequence.md) |
 | `crates/random` (SFC64) | Chris Doty-Humphrey, Melissa O'Neill | [MIT](random-sfc64.md) |
 | `crates/random` (SplitMix64) | Sebastiano Vigna | [public domain](random-splitmix64.md) |
