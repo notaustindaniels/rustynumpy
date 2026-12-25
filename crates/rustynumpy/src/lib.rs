@@ -6,9 +6,9 @@
 //! extension module on top of it.
 
 pub mod alloc;
-pub mod business;
 pub mod compiled;
 pub mod creation;
+pub mod datetimes;
 pub mod dims;
 pub mod dtype;
 pub mod einsum;
@@ -28,7 +28,6 @@ pub mod refs;
 pub mod select;
 pub mod shape;
 pub mod strings;
-pub mod timeloops;
 pub mod transfer;
 pub mod ufunc;
 pub mod vstring;

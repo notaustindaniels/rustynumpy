@@ -32,8 +32,8 @@ distributions), `rnp-format` (Dragon4, number parsing), `rnp-datetime`, `rnp-tex
 | `overlap` | memory overlap | `mem_overlap.c` |
 | `nditer` | the multi-operand iterator | `nditer_*.c` |
 | `ufunc` | ufuncs: dispatch, execution, reductions | `ufunc_object.c`, `dispatching.cpp`, `reduction.c`, `ufunc_type_resolution.c` |
-| `loops`, `timeloops`, `strings`, `gufuncs` | inner loops and methods | `loops*.src`, `matmul.c.src`, `string_ufuncs.cpp`, `umath_linalg.cpp`, ... |
-| `index`, `select`, `shape`, `products`, `einsum`, `compiled`, `creation`, `business` | everything that is not a ufunc | `mapping.c`, `item_selection.c`, `shape.c`, `einsum.cpp`, `compiled_base.c`, ... |
+| `loops`, `datetimes`, `strings`, `gufuncs` | inner loops and methods | `loops*.src`, `matmul.c.src`, `string_ufuncs.cpp`, `umath_linalg.cpp`, ... |
+| `index`, `select`, `shape`, `products`, `einsum`, `compiled`, `creation` | everything that is not a ufunc | `mapping.c`, `item_selection.c`, `shape.c`, `einsum.cpp`, `compiled_base.c`, ... |
 
 ### Arrays
 

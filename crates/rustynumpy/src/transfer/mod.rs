@@ -4,7 +4,9 @@
 //! apply transfers to whole arrays with broadcasting, masks and overlap
 //! handling (`dtype_transfer.c`, `array_assign_*.c`).
 
+mod datetime;
 pub mod numcast;
+mod vstring;
 
 use crate::alloc::Allocated;
 use crate::dtype::{DType, TypeNum, can_cast_types};
@@ -113,6 +115,17 @@ pub fn find(request: &Request<'_>) -> Result<Box<dyn Transfer>> {
             dst: dst.itemsize(),
             swap: if src.is_swapped() != dst.is_swapped() { 4 } else { 1 },
         }));
+    }
+    let either = |test: fn(TypeNum) -> bool| test(src.num()) || test(dst.num());
+    if either(TypeNum::is_datetime)
+        && let Some(transfer) = datetime::find(request)?
+    {
+        return Ok(transfer);
+    }
+    if either(|num| num == TypeNum::VString)
+        && let Some(transfer) = vstring::find(request)?
+    {
+        return Ok(transfer);
     }
     Err(Error::not_implemented(format!("casting from {src} to {dst}")))
 }
