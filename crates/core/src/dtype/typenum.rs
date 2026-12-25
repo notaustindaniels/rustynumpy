@@ -36,11 +36,14 @@ pub enum TypeNum {
     Half = 23,
     /// `StringDType` (`NPY_VSTRING`, number 2056 in NumPy).
     VString = 24,
+    /// A dtype registered at run time; see [`UserDType`](super::UserDType).
+    User = 25,
 }
 
 use TypeNum::*;
 
-/// All legacy type numbers in numeric order (everything but `VString`).
+/// All legacy type numbers in numeric order (everything but `VString` and
+/// `User`).
 pub const LEGACY_TYPES: [TypeNum; 24] = [
     Bool,
     Byte,
@@ -69,10 +72,12 @@ pub const LEGACY_TYPES: [TypeNum; 24] = [
 ];
 
 impl TypeNum {
-    /// The number NumPy reports as `dtype.num`.
+    /// The number NumPy reports as `dtype.num`; -1 for `User`, whose numbers
+    /// [`DType::type_number`](super::DType::type_number) knows.
     pub const fn num(self) -> i32 {
         match self {
             VString => 2056,
+            User => -1,
             t => t as i32,
         }
     }
@@ -113,6 +118,7 @@ impl TypeNum {
             DateTime => 'M',
             TimeDelta => 'm',
             VString => 'T',
+            User => 'V',
         }
     }
 
@@ -163,10 +169,11 @@ impl TypeNum {
             DateTime => 'M',
             TimeDelta => 'm',
             VString => 'T',
+            User => 'V',
         }
     }
 
-    /// Element size in bytes; 0 for flexible types.
+    /// Element size in bytes; 0 for types whose size is a parameter.
     pub const fn itemsize(self) -> usize {
         match self {
             Bool | Byte | UByte => 1,
@@ -177,7 +184,7 @@ impl TypeNum {
             CDouble | CLongDouble => 16,
             Object | DateTime | TimeDelta => 8,
             VString => 16,
-            String | Unicode | Void => 0,
+            String | Unicode | Void | User => 0,
         }
     }
 
@@ -186,7 +193,7 @@ impl TypeNum {
             CFloat => 4,
             CDouble | CLongDouble => 8,
             Unicode => 4,
-            String | Void => 1,
+            String | Void | User => 1,
             VString => 8,
             t => t.itemsize(),
         }
@@ -220,6 +227,63 @@ impl TypeNum {
             DateTime => "datetime64",
             TimeDelta => "timedelta64",
             VString => "StringDType",
+            User => "user",
+        }
+    }
+
+    /// Name of the numeric C type in error messages, e.g. `ulong`.
+    pub const fn c_name(self) -> &'static str {
+        match self {
+            Byte => "byte",
+            UByte => "ubyte",
+            Short => "short",
+            UShort => "ushort",
+            Int => "int",
+            UInt => "uint",
+            Long => "long",
+            ULong => "ulong",
+            LongLong => "longlong",
+            ULongLong => "ulonglong",
+            Half => "half",
+            Float => "float",
+            Double => "double",
+            LongDouble => "longdouble",
+            CFloat => "cfloat",
+            CDouble => "cdouble",
+            CLongDouble => "clongdouble",
+            t => t.name(),
+        }
+    }
+
+    /// Name of the Python class in `numpy.dtypes`, e.g. `Int64DType`.
+    pub const fn class_name(self) -> &'static str {
+        match self {
+            Bool => "BoolDType",
+            Byte => "Int8DType",
+            UByte => "UInt8DType",
+            Short => "Int16DType",
+            UShort => "UInt16DType",
+            Int => "Int32DType",
+            UInt => "UInt32DType",
+            Long => "Int64DType",
+            ULong => "UInt64DType",
+            LongLong => "LongLongDType",
+            ULongLong => "ULongLongDType",
+            Half => "Float16DType",
+            Float => "Float32DType",
+            Double => "Float64DType",
+            LongDouble => "LongDoubleDType",
+            CFloat => "Complex64DType",
+            CDouble => "Complex128DType",
+            CLongDouble => "CLongDoubleDType",
+            Object => "ObjectDType",
+            String => "BytesDType",
+            Unicode => "StrDType",
+            Void => "VoidDType",
+            DateTime => "DateTime64DType",
+            TimeDelta => "TimeDelta64DType",
+            VString => "StringDType",
+            User => "dtype",
         }
     }
 
@@ -254,6 +318,12 @@ impl TypeNum {
     /// Types whose item size is a parameter.
     pub const fn is_flexible(self) -> bool {
         matches!(self, String | Unicode | Void)
+    }
+
+    /// Dtypes that existed before NumPy 1.20 and take part in the old promotion
+    /// and loop search rules: everything but `StringDType`.
+    pub const fn is_legacy(self) -> bool {
+        !matches!(self, VString)
     }
 
     /// Collapse type numbers that share a machine representation: `longlong`

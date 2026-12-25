@@ -12,9 +12,16 @@ use crate::error::Result;
 /// How much freedom a [`LoopNest`] has over iteration order.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum NestOrder {
-    /// Any order may be used: axes are sorted by stride and negative strides
-    /// are flipped (NumPy's `K` order iteration).
+    /// The caller cannot observe the order. The nest may visit elements in any
+    /// order that is fast, including short axes tiled into long inner runs.
     Any,
+    /// Exactly the order of NumPy's iterator for `order='K'`: axes sorted by
+    /// stride, negative strides flipped.
+    K,
+    /// `K` without flipping negative strides: NumPy's order for reductions and
+    /// whenever its iterator allocates an output. Floating point sums depend on
+    /// it bit for bit.
+    KNoFlip,
     /// Elements are visited in C order of the given shape; only adjacent axes
     /// are merged.
     C,
@@ -24,6 +31,8 @@ pub enum NestOrder {
 pub struct LoopNest {
     nop: usize,
     size: usize,
+    /// Swap the two innermost axes and walk them in tiles.
+    tile: bool,
     /// Extents, innermost first; no extents of 1. Empty for a single element.
     dims: SmallVec<[usize; 4]>,
     /// `strides[d * nop + op]`, same axis order as `dims`.
@@ -86,6 +95,7 @@ impl LoopNest {
         let mut nest = LoopNest {
             nop,
             size,
+            tile: false,
             dims: SmallVec::new(),
             strides: SmallVec::new(),
             ptrs: ops.iter().map(|o| o.0).collect(),
@@ -95,7 +105,7 @@ impl LoopNest {
         }
 
         let perm: SmallVec<[usize; 4]> = match order {
-            NestOrder::Any if shape.len() > 1 => {
+            NestOrder::Any | NestOrder::K | NestOrder::KNoFlip if shape.len() > 1 => {
                 let st: SmallVec<[&[isize]; 4]> = ops.iter().map(|o| o.1).collect();
                 best_axis_order(shape, &st)
             }
@@ -108,7 +118,10 @@ impl LoopNest {
                 continue;
             }
             let mut st: SmallVec<[isize; 4]> = ops.iter().map(|o| o.1[ax]).collect();
-            if order == NestOrder::Any && st.iter().all(|&s| s <= 0) && st.iter().any(|&s| s < 0) {
+            if matches!(order, NestOrder::Any | NestOrder::K)
+                && st.iter().all(|&s| s <= 0)
+                && st.iter().any(|&s| s < 0)
+            {
                 for (p, s) in nest.ptrs.iter_mut().zip(st.iter_mut()) {
                     *p = p.wrapping_offset(*s * (n as isize - 1));
                     *s = -*s;
@@ -125,6 +138,10 @@ impl LoopNest {
             nest.dims.push(n);
             nest.strides.extend_from_slice(&st);
         }
+        nest.tile = order == NestOrder::Any
+            && nest.dims.len() >= 2
+            && nest.dims[0] <= 8
+            && nest.dims[1] >= 64;
         nest
     }
 
@@ -166,6 +183,9 @@ impl LoopNest {
         if self.dims.len() == 1 {
             return inner(&self.ptrs, st0, n);
         }
+        if self.tile {
+            return unsafe { self.run_tiled(inner) };
+        }
         let mut ptrs = self.ptrs.clone();
         let mut idx: SmallVec<[usize; 4]> = SmallVec::from_elem(0, self.dims.len() - 1);
         'outer: loop {
@@ -174,9 +194,7 @@ impl LoopNest {
                 let st = &outer[d * nop..(d + 1) * nop];
                 *i += 1;
                 if *i < self.dims[d + 1] {
-                    for (p, s) in ptrs.iter_mut().zip(st) {
-                        *p = p.wrapping_offset(*s);
-                    }
+                    advance(&mut ptrs, st);
                     continue 'outer;
                 }
                 for (p, s) in ptrs.iter_mut().zip(st) {
@@ -185,6 +203,69 @@ impl LoopNest {
                 *i = 0;
             }
             return Ok(());
+        }
+    }
+
+    /// Runs along axis 1 in tiles, once per index of the short axis 0.
+    unsafe fn run_tiled(
+        &self,
+        mut inner: impl FnMut(&[*mut u8], &[isize], usize) -> Result<()>,
+    ) -> Result<()> {
+        const TILE: usize = 256;
+        let nop = self.nop;
+        let (n0, n1) = (self.dims[0], self.dims[1]);
+        let (st0, rest) = self.strides.split_at(nop);
+        let (st1, outer) = rest.split_at(nop);
+        let mut base = self.ptrs.clone();
+        let mut idx: SmallVec<[usize; 4]> = SmallVec::from_elem(0, self.dims.len() - 2);
+        'outer: loop {
+            let mut i = 0;
+            while i < n1 {
+                let c = TILE.min(n1 - i);
+                let mut ptrs = base.clone();
+                for (p, s) in ptrs.iter_mut().zip(st1) {
+                    *p = p.wrapping_offset(*s * i as isize);
+                }
+                for _ in 0..n0 {
+                    inner(&ptrs, st1, c)?;
+                    advance(&mut ptrs, st0);
+                }
+                i += c;
+            }
+            for (d, i) in idx.iter_mut().enumerate() {
+                let st = &outer[d * nop..(d + 1) * nop];
+                *i += 1;
+                if *i < self.dims[d + 2] {
+                    advance(&mut base, st);
+                    continue 'outer;
+                }
+                for (p, s) in base.iter_mut().zip(st) {
+                    *p = p.wrapping_offset(-*s * (*i as isize - 1));
+                }
+                *i = 0;
+            }
+            return Ok(());
+        }
+    }
+}
+
+/// Step every operand pointer; the common operand counts are unrolled.
+#[inline(always)]
+fn advance(ptrs: &mut [*mut u8], st: &[isize]) {
+    match (ptrs, st) {
+        ([a, b], [x, y]) => {
+            *a = a.wrapping_offset(*x);
+            *b = b.wrapping_offset(*y);
+        }
+        ([a, b, c], [x, y, z]) => {
+            *a = a.wrapping_offset(*x);
+            *b = b.wrapping_offset(*y);
+            *c = c.wrapping_offset(*z);
+        }
+        (ptrs, st) => {
+            for (p, s) in ptrs.iter_mut().zip(st) {
+                *p = p.wrapping_offset(*s);
+            }
         }
     }
 }
@@ -228,6 +309,22 @@ mod tests {
     #[test]
     fn c_order_is_preserved() {
         assert_eq!(visit(&[2, 3], &[1, 2], NestOrder::C), vec![0, 2, 4, 1, 3, 5]);
+    }
+
+    #[test]
+    fn tiled_order_visits_everything_once() {
+        let mut v = visit(&[2, 1000, 3], &[3000, 3, 1], NestOrder::Any);
+        assert_eq!(v.len(), 6000);
+        let nest = LoopNest::new(&[2, 1000, 3], &[(8 as *mut u8, &[6000, 6, 1])], NestOrder::Any);
+        assert!(nest.tile);
+        v = visit(&[2, 1000, 3], &[6000, 6, 1], NestOrder::Any);
+        let mut want = visit(&[2, 1000, 3], &[6000, 6, 1], NestOrder::C);
+        assert_ne!(v, want);
+        v.sort_unstable();
+        want.sort_unstable();
+        assert_eq!(v, want);
+        assert_eq!(visit(&[2], &[-1], NestOrder::K), vec![(-1isize) as usize, 0]);
+        assert_eq!(visit(&[2], &[-1], NestOrder::KNoFlip), vec![0, (-1isize) as usize]);
     }
 
     #[test]

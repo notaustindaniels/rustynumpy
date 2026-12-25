@@ -1,7 +1,7 @@
 //! Conversions between bool, integer, float and complex elements.
 
-use super::CastFn;
-use crate::dtype::TypeNum;
+use super::{CastFlags, CastFn, CastInfo, CastLevel, CastLoop, CastOpts};
+use crate::dtype::{DType, DTypeClass, TypeNum, can_cast_types};
 use crate::element::{Complex, Element, c64, c128, f16};
 use crate::error::Result;
 use crate::with_number_type;
@@ -222,9 +222,88 @@ where
     Ok(())
 }
 
-/// Kernel for a pair of builtin numeric types in native byte order.
-pub(super) fn numeric_cast(from: TypeNum, to: TypeNum) -> Option<CastFn> {
-    with_number_type!(from, S => {
-        with_number_type!(to, D => Some(cast_strided::<S, D> as CastFn), _ => None)
-    }, _ => None)
+/// Like [`cast_strided`], but fails where the value changes. NaN and infinities
+/// survive conversions between floats.
+unsafe fn cast_exact<S, D>(
+    src: *const u8,
+    ss: isize,
+    dst: *mut u8,
+    ds: isize,
+    n: usize,
+) -> Result<()>
+where
+    S: Element + CastTo<D> + CastTo<c128> + PartialEq,
+    D: Element + CastTo<S>,
+{
+    for i in 0..n as isize {
+        let old = unsafe { S::read(src.wrapping_offset(i * ss)) };
+        let new: D = old.cast_to();
+        let back: S = new.cast_to();
+        #[allow(clippy::eq_op)]
+        let nan = old != old && back != back;
+        if back != old && !nan && !D::NUM.is_bool() {
+            let as_complex: c128 = old.cast_to();
+            let reason =
+                if as_complex.im != 0.0 && !D::NUM.is_complex() { ": imag is not 0" } else { "" };
+            let (from, to) = (S::NUM.c_name(), D::NUM.c_name());
+            crate::bail!(Value, "could not cast 'same_value' {from} to {to}{reason}");
+        }
+        unsafe { D::write(dst.wrapping_offset(i * ds), new) };
+    }
+    Ok(())
+}
+
+/// Position of a kind in the order bool, unsigned, signed, float, complex
+/// (`dtype_kind_to_ordering`).
+fn kind_order(num: TypeNum) -> usize {
+    match num {
+        n if n.is_bool() => 0,
+        n if n.is_unsigned() => 1,
+        n if n.is_signed() => 2,
+        n if n.is_float() => 4,
+        _ => 5,
+    }
+}
+
+/// See [`super::cast_info`].
+pub(super) fn cast_info(
+    from: &DType,
+    to: DTypeClass,
+    given: Option<&DType>,
+) -> Result<Option<CastInfo>> {
+    let Some(t) = to.type_num() else { return Ok(None) };
+    let f = from.num();
+    let to = given.cloned().unwrap_or_else(|| DType::builtin(t));
+    let level = if f.canonical() == t.canonical() {
+        if from.is_swapped() == to.is_swapped() { CastLevel::No } else { CastLevel::Equiv }
+    } else if can_cast_types(f, t) {
+        CastLevel::Safe
+    } else if kind_order(f) <= kind_order(t) {
+        CastLevel::SameKind
+    } else {
+        CastLevel::Unsafe
+    };
+    Ok(Some(CastInfo::new(to, level).same_value()))
+}
+
+/// See [`super::get_cast`].
+pub(super) fn cast_loop(from: &DType, to: &DType, opts: CastOpts) -> Result<CastLoop> {
+    if from.is_swapped() || to.is_swapped() {
+        crate::bail!(NotImplemented, "cast from {from:?} to {to:?} is not implemented yet");
+    }
+    let f = with_number_type!(from.num(), S => {
+        with_number_type!(to.num(), D => match opts.same_value {
+            false => cast_strided::<S, D> as CastFn,
+            true => cast_exact::<S, D>,
+        }, _ => unreachable!("numeric dtype"))
+    }, _ => unreachable!("numeric dtype"));
+    let mut k = CastLoop::direct(f);
+    let exact = from.num().is_bool() || from.num().is_integer();
+    k.flags.set(CastFlags::NO_FPE, to.num().is_bool() || exact && !to.num().is_float());
+    Ok(k)
+}
+
+/// Bool to bool, writing only 0 and 1.
+pub(super) fn normalize_bool() -> CastLoop {
+    CastLoop::direct(cast_strided::<bool, bool>).no_fpe()
 }

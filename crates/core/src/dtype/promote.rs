@@ -1,37 +1,30 @@
-//! Promotion and cast-safety rules between builtin numeric types.
+//! Promotion and cast safety between dtype classes.
 //!
-//! Only the numeric tables live here. Parametric dtypes (strings, datetimes,
-//! structured types) are layered on top by `result_type`/`can_cast`.
+//! Only the tables for classes live here (`_npy_can_cast_safely_table`,
+//! `_npy_type_promotion_table`). Parameters (lengths, units, fields) are handled
+//! by [`cast::cast_info`](crate::cast::cast_info) and `common_dtype`.
 
 use super::TypeNum;
 use super::TypeNum::*;
 
-/// Is the cast between two *type classes* lossless in NumPy's sense
-/// (`np.can_cast(a, b, "safe")`)? Port of `_npy_can_cast_safely_table`.
+/// Is the cast between two builtin classes safe (`np.can_cast(a, b)`), leaving
+/// lengths and units aside?
 pub const fn can_cast_types(from: TypeNum, to: TypeNum) -> bool {
     let (f, t) = (from.canonical(), to.canonical());
     if f as u8 == t as u8 {
         return true;
     }
     match f {
-        Bool => !matches!(t, DateTime),
-        Object => false,
-        String => matches!(t, Object | Unicode | Void | VString),
-        Unicode => matches!(t, Object | Void | VString),
-        Void => matches!(t, Object),
-        DateTime | TimeDelta => matches!(t, Object | String | Unicode | Void),
-        VString => matches!(t, Object),
+        String => matches!(t, Object | Unicode | Void),
+        Unicode => matches!(t, Object | Void),
+        Void | VString => matches!(t, Object),
+        DateTime | TimeDelta => matches!(t, Object | Void | VString),
+        Object | User => false,
         _ => match t {
-            Object | String | Unicode | Void => true,
-            Bool | DateTime | VString => false,
-            TimeDelta => {
-                if f.is_signed() {
-                    true
-                } else {
-                    f.is_unsigned() && f.itemsize() < 8
-                }
-            }
-            _ => numeric_fits(f, t),
+            Object | String | Unicode | Void | VString => true,
+            Bool | DateTime | User => false,
+            TimeDelta => f.is_bool() || f.is_signed() || (f.is_unsigned() && f.itemsize() < 8),
+            _ => f.is_bool() || numeric_fits(f, t),
         },
     }
 }
@@ -61,19 +54,37 @@ const fn numeric_fits(f: TypeNum, t: TypeNum) -> bool {
     }
 }
 
-/// Smallest builtin numeric type both inputs can be safely cast to
-/// (`np.promote_types` restricted to bool/int/float/complex/object).
-///
-/// Returns `None` if either input is not one of those.
+/// Smallest builtin class both inputs can be cast to safely
+/// (`np.promote_types`, leaving lengths and units aside), or `None` if NumPy
+/// raises a `DTypePromotionError`.
 pub fn promote_types(a: TypeNum, b: TypeNum) -> Option<TypeNum> {
     if a == b {
-        return Some(a);
+        return (a != User).then_some(a);
     }
-    if a == Object || b == Object {
-        return Some(Object);
-    }
-    if !a.is_number() || !b.is_number() {
-        return None;
+    // `a` is the one that comes last in this list; it decides.
+    let rank = |t| match t {
+        Object => 7,
+        User => 6,
+        VString => 5,
+        DateTime => 4,
+        TimeDelta => 3,
+        Void => 2,
+        Unicode | String => 1,
+        _ => 0,
+    };
+    let (a, b) = if rank(a) >= rank(b) { (a, b) } else { (b, a) };
+    match a {
+        Object => return Some(Object),
+        User | Void => return None,
+        VString => return (b == Unicode).then_some(VString),
+        DateTime => return (b == TimeDelta).then_some(DateTime),
+        TimeDelta => {
+            let fits = b.is_bool() || b.is_integer() && can_cast_types(b, TimeDelta);
+            return fits.then_some(TimeDelta);
+        }
+        Unicode => return Some(Unicode),
+        String => return Some(if b == Unicode { Unicode } else { String }),
+        _ => {}
     }
     // Higher type number wins between equivalent types (long/longlong, ...).
     if a.canonical() == b.canonical() {

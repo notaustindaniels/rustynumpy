@@ -1,49 +1,151 @@
 //! Reference counted array memory.
+//!
+//! Small blocks are recycled through a per-thread cache, because arrays are
+//! created and dropped all the time. Large blocks come straight from `calloc`,
+//! which hands out zero pages that cost nothing until they are touched.
 
-use std::alloc::{Layout, alloc, alloc_zeroed, dealloc, handle_alloc_error};
+use std::alloc::{Layout, alloc, alloc_zeroed, dealloc};
 use std::any::Any;
+use std::cell::UnsafeCell;
 use std::ptr::NonNull;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::dtype::DType;
 use crate::object;
 
-/// Alignment of every allocation made by the crate; enough for AVX-512.
+/// Alignment of the data of every block allocated by the crate; enough for AVX-512.
 pub const ALLOC_ALIGN: usize = 64;
 
-/// A block of memory shared by an array and all views of it.
+/// Handle to a block of memory shared by an array and all views of it. Cloning
+/// shares the block.
 ///
-/// Dropping the last reference releases the elements (for dtypes that own
-/// references) and then the memory or the foreign owner.
-pub struct Storage {
-    ptr: NonNull<u8>,
+/// Neither `Send` nor `Sync`: elements are written without synchronisation, and
+/// dropping the last handle may release objects.
+pub struct Storage(NonNull<Block>);
+
+/// Block header. Memory allocated here is one allocation: this header, padding,
+/// then the data.
+#[repr(C)]
+struct Block {
+    refs: AtomicUsize,
+    ptr: *mut u8,
     nbytes: usize,
-    owner: Owner,
-    /// Contiguous elements to release on drop: `(dtype, count)`.
-    items: Option<(DType, usize)>,
+    kind: Kind,
+    /// May this memory be written at all?
+    writeable: bool,
+    /// Contiguous elements to release on drop.
+    items: Option<Box<(DType, usize)>>,
 }
 
-enum Owner {
-    /// Allocated here with [`ALLOC_ALIGN`].
-    Heap,
-    /// Kept alive by a foreign object (mmap, Python buffer, `Vec`, ...).
+enum Kind {
+    /// Small block of a size class, recycled through the thread's free list.
+    Small(u8),
+    /// `malloc`/`calloc` block of this many bytes in total.
+    Large(usize),
+    /// Header only; the data was a `Vec` with this allocation layout.
+    Vec(Layout),
+    /// Header only; the data is kept alive by a foreign object.
     Foreign(#[allow(dead_code)] Box<dyn Any + Send + Sync>),
 }
 
-// The raw pointer is only ever dereferenced through `NdArray`, which is not
-// `Send`; `Storage` itself just frees memory, which any thread may do.
-unsafe impl Send for Storage {}
-unsafe impl Sync for Storage {}
+const HDR: usize = size_of::<Block>().next_multiple_of(ALLOC_ALIGN);
+/// `malloc` guarantees 16 bytes, so this much padding always suffices.
+const PAD: usize = ALLOC_ALIGN - 16;
+const SMALL_MAX: usize = 1024;
+const CLASSES: usize = SMALL_MAX / 64;
+const DEPTH: usize = 8;
+
+struct Cache {
+    len: [u8; CLASSES],
+    blocks: [[*mut u8; DEPTH]; CLASSES],
+}
+impl Drop for Cache {
+    fn drop(&mut self) {
+        for c in 0..CLASSES {
+            for i in 0..std::mem::replace(&mut self.len[c], DEPTH as u8) as usize {
+                unsafe { dealloc(self.blocks[c][i], small_layout(c)) }
+            }
+        }
+    }
+}
+thread_local! {
+    static CACHE: UnsafeCell<Cache> = const {
+        UnsafeCell::new(Cache { len: [0; CLASSES], blocks: [[std::ptr::null_mut(); DEPTH]; CLASSES] })
+    };
+}
+
+const fn small_layout(class: usize) -> Layout {
+    unsafe { Layout::from_size_align_unchecked(HDR + (class + 1) * 64, ALLOC_ALIGN) }
+}
+
+/// Ask for huge pages for blocks of 4 MiB and more, as NumPy does.
+#[inline]
+fn advise_huge(p: *mut u8, len: usize) {
+    #[cfg(all(target_os = "linux", not(miri)))]
+    if len >= 1 << 22 {
+        unsafe extern "C" {
+            fn madvise(addr: *mut u8, len: usize, advice: i32) -> i32;
+        }
+        let off = 4096 - p as usize % 4096;
+        unsafe { madvise(p.add(off), len - off, 14) };
+    }
+    #[cfg(not(all(target_os = "linux", not(miri))))]
+    let _ = (p, len);
+}
 
 impl Storage {
-    fn layout(nbytes: usize) -> Option<Layout> {
-        Layout::from_size_align(nbytes.max(1), ALLOC_ALIGN).ok()
+    #[inline]
+    fn allocate(nbytes: usize, zero: bool) -> Option<Storage> {
+        if nbytes <= SMALL_MAX {
+            let class = nbytes.saturating_sub(1) / 64;
+            let cached = CACHE.try_with(|c| unsafe {
+                let c = &mut *c.get();
+                let n = c.len[class] as usize;
+                if n == 0 {
+                    return std::ptr::null_mut();
+                }
+                c.len[class] = n as u8 - 1;
+                c.blocks[class][n - 1]
+            });
+            let mut raw = cached.unwrap_or(std::ptr::null_mut());
+            if raw.is_null() {
+                raw = unsafe { alloc(small_layout(class)) };
+            }
+            let block = NonNull::new(raw as *mut Block)?;
+            unsafe {
+                let ptr = raw.add(HDR);
+                if zero {
+                    ptr.write_bytes(0, nbytes);
+                }
+                let (refs, kind) = (AtomicUsize::new(1), Kind::Small(class as u8));
+                block.write(Block { refs, ptr, nbytes, kind, writeable: true, items: None });
+            }
+            return Some(Storage(block));
+        }
+        let total = nbytes.checked_add(HDR + PAD)?;
+        let layout = Layout::from_size_align(total, 16).ok()?;
+        // Alignment 16 reaches plain `calloc`: untouched pages stay unmapped.
+        let raw = unsafe { if zero { alloc_zeroed(layout) } else { alloc(layout) } };
+        let block = NonNull::new(raw as *mut Block)?;
+        advise_huge(raw, total);
+        unsafe {
+            let data = raw.add(HDR);
+            let ptr = data.add(data.align_offset(ALLOC_ALIGN));
+            let (refs, kind) = (AtomicUsize::new(1), Kind::Large(total));
+            block.write(Block { refs, ptr, nbytes, kind, writeable: true, items: None });
+        }
+        Some(Storage(block))
     }
 
-    /// Allocate `nbytes` zeroed bytes (cheap for large blocks). Returns `None`
-    /// if the size is not representable or the allocator refuses it.
+    fn header(ptr: *mut u8, nbytes: usize, kind: Kind, writeable: bool) -> Storage {
+        let b = Block { refs: AtomicUsize::new(1), ptr, nbytes, kind, writeable, items: None };
+        Storage(NonNull::from(Box::leak(Box::new(b))))
+    }
+
+    /// Allocate `nbytes` zeroed bytes. Large blocks are zeroed lazily by the
+    /// operating system.
     pub fn zeroed(nbytes: usize) -> Option<Storage> {
-        let ptr = unsafe { alloc_zeroed(Self::layout(nbytes)?) };
-        Some(Storage { ptr: NonNull::new(ptr)?, nbytes, owner: Owner::Heap, items: None })
+        Self::allocate(nbytes, true)
     }
 
     /// Allocate `nbytes` uninitialised bytes.
@@ -51,67 +153,171 @@ impl Storage {
     /// # Safety
     /// Every byte must be written before it is read.
     pub unsafe fn uninit(nbytes: usize) -> Option<Storage> {
-        let ptr = unsafe { alloc(Self::layout(nbytes)?) };
-        Some(Storage { ptr: NonNull::new(ptr)?, nbytes, owner: Owner::Heap, items: None })
+        Self::allocate(nbytes, false)
     }
 
     /// Memory owned by something else, kept alive by `owner`.
     ///
+    /// `writeable` says whether the memory may be written at all; it must be
+    /// `false` for `&'static [T]`, `Arc<[T]>`, Python `bytes`, read-only maps, ...
+    ///
     /// # Safety
     /// `ptr..ptr+nbytes` must stay valid, initialised and free of outstanding
-    /// Rust references for as long as `owner` lives.
+    /// Rust references for as long as `owner` lives. `owner` must not be a
+    /// `Box<T>` whose contents are this memory: moving a `Box` invalidates
+    /// pointers into it (a `Vec` is fine).
     pub unsafe fn foreign(
         ptr: *mut u8,
         nbytes: usize,
+        writeable: bool,
         owner: Box<dyn Any + Send + Sync>,
     ) -> Storage {
-        Storage {
-            ptr: NonNull::new(ptr).unwrap_or(NonNull::<u128>::dangling().cast()),
-            nbytes,
-            owner: Owner::Foreign(owner),
-            items: None,
-        }
+        let ptr = if ptr.is_null() { NonNull::<u128>::dangling().as_ptr().cast() } else { ptr };
+        Self::header(ptr, nbytes, Kind::Foreign(owner), writeable)
     }
 
     /// Take ownership of a `Vec` without copying.
-    pub fn from_vec<T: Copy + Send + Sync + 'static>(mut v: Vec<T>) -> Storage {
-        let ptr = v.as_mut_ptr() as *mut u8;
+    pub fn from_vec<T: Copy + Send + Sync + 'static>(v: Vec<T>) -> Storage {
+        let mut v = std::mem::ManuallyDrop::new(v);
         let nbytes = std::mem::size_of_val(v.as_slice());
-        // Moving the `Vec` into the box does not move its heap buffer.
-        unsafe { Storage::foreign(ptr, nbytes, Box::new(v)) }
+        let layout = Layout::array::<T>(v.capacity()).unwrap();
+        Self::header(v.as_mut_ptr() as *mut u8, nbytes, Kind::Vec(layout), true)
     }
 
     /// Release `count` contiguous elements of `dtype` when dropped. The memory
-    /// must be initialised (zero bytes count as empty references).
-    pub(crate) fn set_items(&mut self, dtype: DType, count: usize) {
-        debug_assert!(dtype.itemsize() * count <= self.nbytes);
-        self.items = dtype.is_refcounted().then_some((dtype, count));
+    /// must be zeroed or hold initialised elements by then.
+    pub(crate) fn set_items(&mut self, dtype: &DType, count: usize) {
+        debug_assert!(self.is_unique() && dtype.itemsize() * count <= self.nbytes());
+        let items = dtype.is_refcounted().then(|| Box::new((dtype.clone(), count)));
+        unsafe { self.0.as_mut().items = items };
     }
 
     #[inline]
+    fn block(&self) -> &Block {
+        unsafe { self.0.as_ref() }
+    }
+    #[inline]
     pub fn as_ptr(&self) -> *mut u8 {
-        self.ptr.as_ptr()
+        self.block().ptr
     }
     #[inline]
     pub fn nbytes(&self) -> usize {
-        self.nbytes
+        self.block().nbytes
     }
-    /// Was the memory allocated by this crate (as opposed to borrowed)?
-    pub fn is_heap(&self) -> bool {
-        matches!(self.owner, Owner::Heap)
+    /// Is this the only handle to the block?
+    #[inline]
+    pub fn is_unique(&self) -> bool {
+        self.block().refs.load(Ordering::Acquire) == 1
+    }
+    /// Do both handles refer to the same block?
+    #[inline]
+    pub fn ptr_eq(&self, other: &Storage) -> bool {
+        self.0 == other.0
+    }
+    /// Can the memory only be reached through this block (as opposed to memory
+    /// borrowed from someone else)?
+    pub fn is_exclusive(&self) -> bool {
+        !matches!(self.block().kind, Kind::Foreign(_))
+    }
+    /// May the memory be written at all?
+    #[inline]
+    pub fn is_writeable(&self) -> bool {
+        self.block().writeable
+    }
+    /// Size of one element of refcounted memory, `None` for plain data.
+    pub(crate) fn item_unit(&self) -> Option<usize> {
+        self.block().items.as_ref().map(|i| i.0.itemsize()).filter(|&n| n > 0)
+    }
+
+    #[cold]
+    #[inline(never)]
+    unsafe fn free_slow(&mut self) {
+        unsafe {
+            let raw = self.0.as_ptr();
+            if let Some(items) = (*raw).items.take() {
+                object::release_elements((*raw).ptr, &items.0, items.1);
+            }
+            match (*raw).kind {
+                Kind::Small(c) => dealloc(raw as *mut u8, small_layout(c as usize)),
+                Kind::Large(total) => {
+                    dealloc(raw as *mut u8, Layout::from_size_align_unchecked(total, 16))
+                }
+                Kind::Vec(layout) => {
+                    if layout.size() > 0 {
+                        dealloc((*raw).ptr, layout);
+                    }
+                    drop(Box::from_raw(raw));
+                }
+                Kind::Foreign(_) => drop(Box::from_raw(raw)),
+            }
+        }
+    }
+}
+
+impl Clone for Storage {
+    #[inline]
+    fn clone(&self) -> Storage {
+        if self.block().refs.fetch_add(1, Ordering::Relaxed) > isize::MAX as usize {
+            std::process::abort();
+        }
+        Storage(self.0)
     }
 }
 
 impl Drop for Storage {
+    #[inline]
     fn drop(&mut self) {
-        if let Some((dtype, count)) = self.items.take() {
-            unsafe { object::release_elements(self.ptr.as_ptr(), &dtype, count) };
+        let b = self.block();
+        // The only owner can skip the atomic read-modify-write.
+        if b.refs.load(Ordering::Acquire) != 1 && b.refs.fetch_sub(1, Ordering::AcqRel) != 1 {
+            return;
         }
-        if let Owner::Heap = self.owner {
-            match Self::layout(self.nbytes) {
-                Some(layout) => unsafe { dealloc(self.ptr.as_ptr(), layout) },
-                None => handle_alloc_error(Layout::new::<u8>()),
+        if let (Kind::Small(class), None) = (&b.kind, &b.items) {
+            let (class, raw) = (*class as usize, self.0.as_ptr() as *mut u8);
+            let kept = CACHE.try_with(|c| unsafe {
+                let c = &mut *c.get();
+                let n = c.len[class] as usize;
+                if n == DEPTH {
+                    return false;
+                }
+                c.blocks[class][n] = raw;
+                c.len[class] = n as u8 + 1;
+                true
+            });
+            if kept == Ok(true) {
+                return;
             }
         }
+        unsafe { self.free_slow() }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn blocks_are_aligned_zeroed_shared_and_recycled() {
+        for n in [0usize, 1, 63, 64, 65, 1023, 1024, 1025, 5000, 1 << 20, (4 << 20) + 3] {
+            for _ in 0..20 {
+                let s = Storage::zeroed(n).unwrap();
+                assert_eq!(s.as_ptr() as usize % ALLOC_ALIGN, 0);
+                assert_eq!(s.nbytes(), n);
+                for i in 0..n {
+                    assert_eq!(unsafe { *s.as_ptr().add(i) }, 0);
+                    unsafe { *s.as_ptr().add(i) = 0xff };
+                }
+                let t = s.clone();
+                assert!(!s.is_unique() && s.ptr_eq(&t));
+                drop(s);
+                assert!(t.is_unique());
+            }
+        }
+        assert!(Storage::zeroed(usize::MAX - 10).is_none());
+        std::thread::spawn(|| (0..100).for_each(|i| drop(Storage::zeroed(i * 11)))).join().unwrap();
+        drop((0..40).map(|_| Storage::zeroed(100).unwrap()).collect::<Vec<_>>());
+        let v = Storage::from_vec(vec![1u32, 2, 3]);
+        assert_eq!(v.nbytes(), 12);
+        Storage::from_vec(Vec::<u64>::new());
     }
 }

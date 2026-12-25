@@ -4,112 +4,93 @@
 //! from inner loops. Each [`ErrorKind`] names the Python exception NumPy raises
 //! in the same situation, and messages follow NumPy's wording.
 
+use std::borrow::Cow;
 use std::fmt;
 
 use crate::args::Casting;
-use crate::dtype::DType;
+use crate::dtype::{DType, TypeArg};
 
 /// Result alias used throughout the crate.
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
-/// Which exception NumPy raises for this failure.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[non_exhaustive]
-pub enum ErrorKind {
-    /// `ValueError`
-    Value,
-    /// `TypeError`
-    Type,
-    /// `IndexError`
-    Index,
-    /// `KeyError`
-    Key,
-    /// `AttributeError`
-    Attribute,
-    /// `numpy.exceptions.AxisError` (both a `ValueError` and an `IndexError`)
-    Axis,
-    /// `ZeroDivisionError`
-    ZeroDivision,
-    /// `OverflowError`
-    Overflow,
-    /// `FloatingPointError`
-    FloatingPoint,
-    /// `numpy._core._exceptions._ArrayMemoryError` / `MemoryError`
-    Memory,
-    /// `NotImplementedError`
-    NotImplemented,
-    /// `RuntimeError`
-    Runtime,
-    /// `RecursionError`
-    Recursion,
-    /// `BufferError`
-    Buffer,
-    /// `OSError`
-    Os,
-    /// `EOFError`
-    Eof,
-    /// `UnicodeEncodeError`
-    UnicodeEncode,
-    /// `UnicodeDecodeError`
-    UnicodeDecode,
-    /// `AssertionError`
-    Assertion,
-    /// `numpy.linalg.LinAlgError`
-    LinAlg,
-    /// `numpy.exceptions.TooHardError`
-    TooHard,
-    /// `numpy.exceptions.DTypePromotionError`
-    DTypePromotion,
-    /// `numpy._core._exceptions._UFuncNoLoopError`
-    UFuncNoLoop,
-    /// `numpy._core._exceptions._UFuncBinaryResolutionError`
-    UFuncBinaryResolution,
-    /// `numpy._core._exceptions._UFuncInputCastingError`
-    UFuncInputCasting,
-    /// `numpy._core._exceptions._UFuncOutputCastingError`
-    UFuncOutputCasting,
-    /// A warning that the active filter turned into an error.
-    Warning,
-    /// An error raised by foreign code (for example a Python exception coming
-    /// out of an object loop). See [`Detail::Foreign`].
-    Foreign,
+macro_rules! kinds {
+    ($($(#[$doc:meta])* $kind:ident => $python:literal,)*) => {
+        /// Which exception NumPy raises for this failure.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        #[non_exhaustive]
+        pub enum ErrorKind {
+            $(
+                #[doc = concat!("`", $python, "`")]
+                $(#[$doc])*
+                $kind,
+            )*
+        }
+
+        impl ErrorKind {
+            /// Name of the corresponding Python exception.
+            pub fn python_name(self) -> &'static str {
+                match self {
+                    $(ErrorKind::$kind => $python,)*
+                }
+            }
+        }
+    };
 }
 
-impl ErrorKind {
-    /// Name of the corresponding Python exception.
-    pub fn python_name(self) -> &'static str {
-        use ErrorKind::*;
-        match self {
-            Value => "ValueError",
-            Type => "TypeError",
-            Index => "IndexError",
-            Key => "KeyError",
-            Attribute => "AttributeError",
-            Axis => "AxisError",
-            ZeroDivision => "ZeroDivisionError",
-            Overflow => "OverflowError",
-            FloatingPoint => "FloatingPointError",
-            Memory => "MemoryError",
-            NotImplemented => "NotImplementedError",
-            Runtime => "RuntimeError",
-            Recursion => "RecursionError",
-            Buffer => "BufferError",
-            Os => "OSError",
-            Eof => "EOFError",
-            UnicodeEncode => "UnicodeEncodeError",
-            UnicodeDecode => "UnicodeDecodeError",
-            Assertion => "AssertionError",
-            LinAlg => "LinAlgError",
-            TooHard => "TooHardError",
-            DTypePromotion => "DTypePromotionError",
-            UFuncNoLoop => "_UFuncNoLoopError",
-            UFuncBinaryResolution => "_UFuncBinaryResolutionError",
-            UFuncInputCasting => "_UFuncInputCastingError",
-            UFuncOutputCasting => "_UFuncOutputCastingError",
-            Warning => "Warning",
-            Foreign => "Exception",
-        }
-    }
+kinds! {
+    Value => "ValueError",
+    Type => "TypeError",
+    Index => "IndexError",
+    Key => "KeyError",
+    Attribute => "AttributeError",
+    Name => "NameError",
+    /// from `numpy.exceptions`: both a `ValueError` and an `IndexError`
+    Axis => "AxisError",
+    ZeroDivision => "ZeroDivisionError",
+    Overflow => "OverflowError",
+    FloatingPoint => "FloatingPointError",
+    /// (`numpy._core._exceptions._ArrayMemoryError` when a shape is attached)
+    Memory => "MemoryError",
+    NotImplemented => "NotImplementedError",
+    Runtime => "RuntimeError",
+    Recursion => "RecursionError",
+    Buffer => "BufferError",
+    Os => "OSError",
+    FileNotFound => "FileNotFoundError",
+    Eof => "EOFError",
+    Lookup => "LookupError",
+    Syntax => "SyntaxError",
+    System => "SystemError",
+    StopIteration => "StopIteration",
+    UnicodeEncode => "UnicodeEncodeError",
+    UnicodeDecode => "UnicodeDecodeError",
+    Assertion => "AssertionError",
+    BadZipFile => "BadZipFile",
+    /// from `numpy.linalg`: a `ValueError`
+    LinAlg => "LinAlgError",
+    /// from `numpy.ma`
+    Mask => "MaskError",
+    /// from `numpy.ma`
+    MaskedArray => "MAError",
+    /// from `numpy.polynomial.polyutils`
+    PolyDomain => "PolyDomainError",
+    /// from `numpy.exceptions`: a `RuntimeError`
+    TooHard => "TooHardError",
+    /// from `numpy.exceptions`: a `TypeError`
+    DTypePromotion => "DTypePromotionError",
+    /// from `numpy._core._exceptions`: a `TypeError`
+    UFuncNoLoop => "_UFuncNoLoopError",
+    /// from `numpy._core._exceptions`: a `_UFuncNoLoopError`
+    UFuncBinaryResolution => "_UFuncBinaryResolutionError",
+    /// from `numpy._core._exceptions`: a `TypeError`
+    UFuncInputCasting => "_UFuncInputCastingError",
+    /// from `numpy._core._exceptions`: a `TypeError`
+    UFuncOutputCasting => "_UFuncOutputCastingError",
+    /// (a warning that the active filter turned into an error)
+    Warning => "Warning",
+    /// (raised by foreign code, for example by a Python object in an object
+    /// loop; see [`Detail::Foreign`])
+    Foreign => "Exception",
 }
 
 /// Structured data attached to some errors, so that bindings can rebuild the
@@ -118,18 +99,36 @@ impl ErrorKind {
 #[non_exhaustive]
 pub enum Detail {
     None,
-    Axis { axis: isize, ndim: usize, prefix: Option<String> },
-    UFuncTypes { ufunc: String, dtypes: Vec<Option<DType>> },
-    UFuncCast { ufunc: String, casting: Casting, from: DType, to: DType, index: usize },
-    Memory { shape: Vec<usize>, dtype: DType },
+    Axis {
+        axis: isize,
+        ndim: usize,
+        prefix: Option<String>,
+    },
+    /// Operand types of a ufunc call without a loop; `None` for outputs.
+    UFuncTypes {
+        ufunc: String,
+        dtypes: Vec<Option<TypeArg>>,
+    },
+    UFuncCast {
+        ufunc: String,
+        casting: Casting,
+        from: DType,
+        to: DType,
+        index: usize,
+    },
+    Memory {
+        shape: Vec<usize>,
+        dtype: DType,
+    },
     Foreign(Box<dyn std::error::Error + Send + Sync + 'static>),
 }
 
-#[derive(Debug)]
 struct Inner {
     kind: ErrorKind,
+    /// Empty for foreign errors, which are formatted on demand.
     message: String,
     detail: Detail,
+    cause: Option<Error>,
 }
 
 /// Error returned by rustynumpy operations.
@@ -143,7 +142,7 @@ impl Error {
 
     #[cold]
     pub fn with_detail(kind: ErrorKind, message: impl Into<String>, detail: Detail) -> Self {
-        Error(Box::new(Inner { kind, message: message.into(), detail }))
+        Error(Box::new(Inner { kind, message: message.into(), detail, cause: None }))
     }
 
     pub fn value(message: impl Into<String>) -> Self {
@@ -178,43 +177,94 @@ impl Error {
         )
     }
 
-    /// Wrap an error coming from foreign code unchanged.
+    /// Wrap an error coming from foreign code unchanged. It is not formatted
+    /// here: that could run arbitrary code or be wasted work.
     pub fn foreign(err: impl std::error::Error + Send + Sync + 'static) -> Self {
-        let message = err.to_string();
-        Self::with_detail(ErrorKind::Foreign, message, Detail::Foreign(Box::new(err)))
+        Self::with_detail(ErrorKind::Foreign, String::new(), Detail::Foreign(Box::new(err)))
+    }
+
+    /// `raise self from cause`.
+    pub fn with_cause(mut self, cause: Error) -> Self {
+        self.0.cause = Some(cause);
+        self
     }
 
     pub fn kind(&self) -> ErrorKind {
         self.0.kind
     }
-    pub fn message(&self) -> &str {
-        &self.0.message
+    /// `str(exception)`.
+    pub fn message(&self) -> Cow<'_, str> {
+        match &self.0.detail {
+            Detail::Foreign(e) => Cow::Owned(e.to_string()),
+            _ => Cow::Borrowed(&self.0.message),
+        }
     }
     pub fn detail(&self) -> &Detail {
         &self.0.detail
     }
-    /// Split into parts, giving ownership of a foreign payload.
-    pub fn into_parts(self) -> (ErrorKind, String, Detail) {
+    /// The error given to [`Error::with_cause`].
+    pub fn cause(&self) -> Option<&Error> {
+        self.0.cause.as_ref()
+    }
+    /// Is this a `TypeError` or one of its subclasses (`except TypeError`)?
+    pub fn is_type_error(&self) -> bool {
+        use ErrorKind::*;
+        matches!(
+            self.kind(),
+            Type | DTypePromotion
+                | UFuncNoLoop
+                | UFuncBinaryResolution
+                | UFuncInputCasting
+                | UFuncOutputCasting
+        )
+    }
+    /// Split into kind, message, detail and cause, giving ownership of a foreign
+    /// payload. The message of a foreign error is empty.
+    pub fn into_parts(self) -> (ErrorKind, String, Detail, Option<Error>) {
         let inner = *self.0;
-        (inner.kind, inner.message, inner.detail)
+        (inner.kind, inner.message, inner.detail, inner.cause)
     }
 }
 
 impl fmt::Debug for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}: {}", self.kind().python_name(), self.message())
+        write!(f, "{}: {}", self.kind().python_name(), self.message())?;
+        if let Some(c) = self.cause() {
+            write!(f, " (caused by {c:?})")?;
+        }
+        Ok(())
     }
 }
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.message())
+        f.write_str(&self.message())
     }
 }
 
-impl std::error::Error for Error {}
+impl std::error::Error for Error {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match (&self.0.detail, &self.0.cause) {
+            (Detail::Foreign(e), _) => Some(&**e),
+            (_, Some(c)) => Some(c),
+            _ => None,
+        }
+    }
+}
+
+impl From<std::io::Error> for Error {
+    fn from(e: std::io::Error) -> Error {
+        let kind = match e.kind() {
+            std::io::ErrorKind::NotFound => ErrorKind::FileNotFound,
+            std::io::ErrorKind::UnexpectedEof => ErrorKind::Eof,
+            _ => ErrorKind::Os,
+        };
+        Error::new(kind, e.to_string())
+    }
+}
 
 /// `bail!(Value, "x = {}", x)` returns early with an [`Error`] of that kind.
+#[doc(hidden)]
 #[macro_export]
 macro_rules! bail {
     ($kind:ident, $($arg:tt)+) => {
@@ -226,9 +276,32 @@ macro_rules! bail {
 }
 
 /// `err!(Value, "x = {}", x)` builds an [`Error`] of that kind.
+#[doc(hidden)]
 #[macro_export]
 macro_rules! err {
     ($kind:ident, $($arg:tt)+) => {
         $crate::error::Error::new($crate::error::ErrorKind::$kind, ::std::format!($($arg)+))
     };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn foreign_errors_are_formatted_on_demand() {
+        let e = Error::foreign(std::io::Error::other("boom"));
+        assert_eq!((e.kind(), &*e.message()), (ErrorKind::Foreign, "boom"));
+        assert!(e.into_parts().1.is_empty());
+    }
+
+    #[test]
+    fn causes_are_chained() {
+        let e = err!(UFuncNoLoop, "no loop").with_cause(err!(DTypePromotion, "no common dtype"));
+        assert!(e.is_type_error() && e.cause().unwrap().is_type_error());
+        assert_eq!(
+            format!("{e:?}"),
+            "_UFuncNoLoopError: no loop (caused by DTypePromotionError: no common dtype)"
+        );
+    }
 }

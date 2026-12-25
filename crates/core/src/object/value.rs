@@ -1,0 +1,133 @@
+//! Objects for programs without Python: a small dynamically typed value.
+
+use std::sync::Arc;
+
+use super::{BinOp, CmpOp, MathFn, ObjectRef, ObjectRuntime, RawObject, UnOp};
+use crate::dtype::DType;
+use crate::element::c128;
+use crate::error::Result;
+use crate::pyint::PyInt;
+use crate::scalar::Scalar;
+
+/// The objects of the default runtime. They follow the semantics of the Python
+/// types of the same name.
+#[derive(Clone, PartialEq, Debug)]
+#[non_exhaustive]
+pub enum Value {
+    None,
+    Bool(bool),
+    Int(PyInt),
+    Float(f64),
+    Complex(c128),
+    Str(String),
+    Bytes(Vec<u8>),
+    Tuple(Vec<Value>),
+    List(Vec<Value>),
+}
+
+impl Value {
+    /// The value behind an object of the default runtime.
+    ///
+    /// # Safety
+    /// `o` must have been created by [`ValueRuntime`].
+    pub unsafe fn from_ref(o: &ObjectRef) -> &Value {
+        if o.as_raw().is_null() { &Value::None } else { unsafe { &*(o.as_raw() as *const Value) } }
+    }
+}
+
+impl From<Value> for ObjectRef {
+    /// Box a value. The default runtime must be the active one.
+    fn from(v: Value) -> ObjectRef {
+        match v {
+            Value::None => ObjectRef::NONE,
+            v => unsafe { ObjectRef::from_owned(Arc::into_raw(Arc::new(v)) as RawObject) },
+        }
+    }
+}
+
+/// The default [`ObjectRuntime`]; its objects are [`Value`]s.
+pub struct ValueRuntime;
+
+unsafe impl ObjectRuntime for ValueRuntime {
+    unsafe fn incref(&self, o: RawObject) {
+        unsafe { Arc::increment_strong_count(o as *const Value) }
+    }
+    unsafe fn decref(&self, o: RawObject) {
+        unsafe { Arc::decrement_strong_count(o as *const Value) }
+    }
+    fn binary(&self, op: BinOp, _: &ObjectRef, _: &ObjectRef) -> Result<ObjectRef> {
+        crate::bail!(NotImplemented, "{op:?} of objects is not implemented yet")
+    }
+    fn unary(&self, op: UnOp, _: &ObjectRef) -> Result<ObjectRef> {
+        crate::bail!(NotImplemented, "{op:?} of objects is not implemented yet")
+    }
+    fn compare(&self, op: CmpOp, _: &ObjectRef, _: &ObjectRef) -> Result<ObjectRef> {
+        crate::bail!(NotImplemented, "{op:?} of objects is not implemented yet")
+    }
+    fn call_method(&self, _: &ObjectRef, _: &str, _: &[&ObjectRef]) -> Result<Option<ObjectRef>> {
+        Ok(None)
+    }
+    fn math(&self, f: MathFn, _: &[&ObjectRef]) -> Result<ObjectRef> {
+        crate::bail!(NotImplemented, "{f:?} of objects is not implemented yet")
+    }
+    fn get_attr(&self, _: &ObjectRef, _: &str) -> Result<Option<ObjectRef>> {
+        Ok(None)
+    }
+    fn type_name(&self, a: &ObjectRef) -> String {
+        match unsafe { Value::from_ref(a) } {
+            Value::None => "NoneType",
+            Value::Bool(_) => "bool",
+            Value::Int(_) => "int",
+            Value::Float(_) => "float",
+            Value::Complex(_) => "complex",
+            Value::Str(_) => "str",
+            Value::Bytes(_) => "bytes",
+            Value::Tuple(_) => "tuple",
+            Value::List(_) => "list",
+        }
+        .into()
+    }
+    fn is_true(&self, _: &ObjectRef) -> Result<bool> {
+        crate::bail!(NotImplemented, "truth value of objects is not implemented yet")
+    }
+    fn hash(&self, _: &ObjectRef) -> Result<i64> {
+        crate::bail!(NotImplemented, "hash of objects is not implemented yet")
+    }
+    fn repr(&self, a: &ObjectRef) -> Result<String> {
+        Ok(format!("{:?}", unsafe { Value::from_ref(a) }))
+    }
+    fn str(&self, a: &ObjectRef) -> Result<String> {
+        self.repr(a)
+    }
+    fn from_scalar(&self, value: &Scalar) -> Result<ObjectRef> {
+        crate::bail!(NotImplemented, "objects from {value:?} are not implemented yet")
+    }
+    unsafe fn load(&self, dtype: &DType, _: *const u8) -> Result<ObjectRef> {
+        crate::bail!(NotImplemented, "objects from {dtype:?} are not implemented yet")
+    }
+    unsafe fn store(&self, _: &ObjectRef, dtype: &DType, _: *mut u8) -> Result<()> {
+        crate::bail!(NotImplemented, "objects to {dtype:?} are not implemented yet")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn references_are_counted() {
+        let o = ObjectRef::from(Value::Str("abc".into()));
+        let p = o.clone();
+        drop(o);
+        assert_eq!(unsafe { Value::from_ref(&p) }, &Value::Str("abc".into()));
+        let mut slot = [0u8; 8];
+        unsafe {
+            p.clone().store(slot.as_mut_ptr());
+            assert_eq!(ObjectRef::load(slot.as_ptr()).as_raw(), p.as_raw());
+            ObjectRef::NONE.store(slot.as_mut_ptr());
+        }
+        assert_eq!(slot, [0; 8]);
+        let none = ObjectRef::NONE;
+        assert_eq!(unsafe { Value::from_ref(&none) }, &Value::None);
+    }
+}

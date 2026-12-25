@@ -1,21 +1,31 @@
 //! The N-dimensional array.
 
-use std::marker::PhantomData;
-use std::sync::Arc;
+mod access;
+mod assign;
+mod broadcast;
+mod fmt;
+mod ops;
+pub mod overlap;
+mod shape;
+pub mod stride_tricks;
 
 use bitflags::bitflags;
 use smallvec::SmallVec;
 
+pub use access::Iter;
+
 use crate::args::{
-    Dims, IntoShape, MAXDIMS, Order, Strides, c_strides, checked_size, f_strides, fmt_shape,
+    Dims, IntoShape, MAXDIMS, Order, Strides, c_strides, checked_nbytes, checked_size, f_strides,
+    fmt_shape, fmt_tuple,
 };
-use crate::cast::{self, CastTo};
-use crate::dtype::DType;
+use crate::dtype::{DType, IntoDType};
 use crate::element::Element;
 use crate::error::{Detail, Error, ErrorKind, Result};
+use crate::object::ObjectRef;
 use crate::scalar::Scalar;
 use crate::storage::Storage;
-use crate::strided::{LoopNest, NestOrder, best_axis_order};
+use crate::strided::best_axis_order;
+use crate::strings::vstring;
 
 bitflags! {
     /// Array flags with the bit values of NumPy's C API.
@@ -27,6 +37,8 @@ bitflags! {
         const ALIGNED = 0x0100;
         const WRITEABLE = 0x0400;
         const WRITEBACKIFCOPY = 0x2000;
+        /// Writing issues a warning first (results of `broadcast_arrays`).
+        const WARN_ON_WRITE = 0x8000_0000;
     }
 }
 
@@ -50,7 +62,7 @@ pub struct NdArray {
     shape: Dims,
     strides: Strides,
     flags: ArrayFlags,
-    storage: Arc<Storage>,
+    storage: Storage,
 }
 
 impl NdArray {
@@ -61,10 +73,15 @@ impl NdArray {
     /// Assemble an array from raw parts and compute its flags.
     ///
     /// # Safety
-    /// Every element reachable through `data`, `shape` and `strides` must lie
-    /// inside `storage` and hold an initialised value of `dtype`.
+    /// * Every element reachable through `data`, `shape` and `strides` must lie
+    ///   inside `storage` and hold an initialised value of `dtype`.
+    /// * `shape` must pass [`checked_nbytes`], so that `size()` and `nbytes()`
+    ///   cannot overflow.
+    /// * `writeable` implies `storage.is_writeable()`.
+    /// * If `storage` holds references (object, `StringDType`), they may only be
+    ///   seen as what they are: no byte or integer view over them.
     pub unsafe fn from_raw_parts(
-        storage: Arc<Storage>,
+        storage: Storage,
         data: *mut u8,
         dtype: DType,
         shape: Dims,
@@ -72,26 +89,24 @@ impl NdArray {
         writeable: bool,
     ) -> NdArray {
         debug_assert_eq!(shape.len(), strides.len());
+        debug_assert!(
+            layout_fits(&storage, data, dtype.itemsize(), &shape, &strides),
+            "array layout leaves its storage"
+        );
+        debug_assert!(!writeable || storage.is_writeable());
         let mut a = NdArray { data, dtype, shape, strides, flags: ArrayFlags::empty(), storage };
         a.flags.set(ArrayFlags::WRITEABLE, writeable);
         a.update_flags();
         a
     }
 
-    fn allocate(shape: Dims, dtype: DType, strides: Strides, zero: bool) -> Result<NdArray> {
+    fn allocate(shape: Dims, dtype: DType, mut strides: Strides, zero: bool) -> Result<NdArray> {
         // Subarray dtypes add their dimensions to the array's.
         if let Some((base, sub)) = dtype.subarray_parts() {
-            let base = base.clone();
-            let order_f = !strides.is_empty()
-                && strides.len() > 1
-                && strides[0].unsigned_abs() < strides[strides.len() - 1].unsigned_abs();
-            let mut full = shape;
-            full.extend_from_slice(sub);
-            let st = if order_f {
-                f_strides(&full, base.itemsize())
-            } else {
-                c_strides(&full, base.itemsize())
-            };
+            let fortran = matches!(&strides[..], [a, .., b] if a.unsigned_abs() < b.unsigned_abs());
+            let full: Dims = shape.iter().chain(sub).copied().collect();
+            let order = if fortran { Order::F } else { Order::C };
+            let (base, st) = (base.clone(), strides_for(&full, base.itemsize(), order));
             return Self::allocate(full, base, st, zero);
         }
         if shape.len() > MAXDIMS {
@@ -100,17 +115,12 @@ impl NdArray {
                 shape.len()
             )));
         }
-        let too_big = || {
-            Error::value(
-                "array is too big; `arr.size * arr.dtype.itemsize` is larger than the maximum possible size.",
-            )
-        };
-        let count = checked_size(&shape).ok_or_else(too_big)?;
-        let nbytes = count
-            .checked_mul(dtype.itemsize())
-            .filter(|&n| n <= isize::MAX as usize)
-            .ok_or_else(too_big)?;
-        let storage = if zero || dtype.is_refcounted() {
+        let nbytes = checked_nbytes(&shape, dtype.itemsize())?;
+        if nbytes == 0 {
+            strides.fill(0); // as NumPy does
+        }
+        // Structured elements may have padding that no write by field reaches.
+        let storage = if zero || dtype.is_refcounted() || dtype.is_structured() {
             Storage::zeroed(nbytes)
         } else {
             unsafe { Storage::uninit(nbytes) }
@@ -118,28 +128,29 @@ impl NdArray {
         let Some(mut storage) = storage else {
             return Err(memory_error(&shape, &dtype, nbytes));
         };
-        storage.set_items(dtype.clone(), count);
+        storage.set_items(&dtype, shape.iter().product());
         let data = storage.as_ptr();
-        let mut a =
-            unsafe { Self::from_raw_parts(Arc::new(storage), data, dtype, shape, strides, true) };
+        let mut a = unsafe { Self::from_raw_parts(storage, data, dtype, shape, strides, true) };
         a.flags.insert(ArrayFlags::OWNDATA);
         Ok(a)
     }
 
     /// New zero-filled array (`np.zeros`). Zero bytes are the zero value of
-    /// every dtype; object elements become `None` and must be filled in.
-    pub fn zeros(shape: impl IntoShape, dtype: impl Into<DType>) -> Result<NdArray> {
+    /// every dtype except `object`, whose elements become `None` here; `np.zeros`
+    /// of the facade fills them with the integer 0.
+    pub fn zeros(shape: impl IntoShape, dtype: impl IntoDType) -> Result<NdArray> {
         Self::zeros_order(shape, dtype, Order::C)
     }
 
-    /// [`NdArray::zeros`] with a memory order (`F` or C for everything else).
+    /// [`NdArray::zeros`] with a memory order (`F`, or C for everything else).
     pub fn zeros_order(
         shape: impl IntoShape,
-        dtype: impl Into<DType>,
+        dtype: impl IntoDType,
         order: Order,
     ) -> Result<NdArray> {
-        let (shape, dtype) = (shape.into_shape(), dtype.into());
-        let st = strides_for(&shape, &dtype, order);
+        let (shape, dtype) = (shape.into_shape(), dtype.into_dtype()?);
+        checked_nbytes(&shape, dtype.itemsize())?;
+        let st = strides_for(&shape, dtype.itemsize(), order);
         Self::allocate(shape, dtype, st, true)
     }
 
@@ -147,15 +158,16 @@ impl NdArray {
     /// be overwritten completely.
     ///
     /// # Safety
-    /// Every element must be written before it is read. (Refcounted dtypes are
-    /// zeroed, so they are always safe.)
+    /// Every element must be written before it is read. (Refcounted and
+    /// structured dtypes are zeroed, so they are always safe.)
     pub unsafe fn uninit(
         shape: impl IntoShape,
-        dtype: impl Into<DType>,
+        dtype: impl IntoDType,
         order: Order,
     ) -> Result<NdArray> {
-        let (shape, dtype) = (shape.into_shape(), dtype.into());
-        let st = strides_for(&shape, &dtype, order);
+        let (shape, dtype) = (shape.into_shape(), dtype.into_dtype()?);
+        checked_nbytes(&shape, dtype.itemsize())?;
+        let st = strides_for(&shape, dtype.itemsize(), order);
         Self::allocate(shape, dtype, st, false)
     }
 
@@ -166,10 +178,11 @@ impl NdArray {
     /// See [`NdArray::uninit`]. All stride lists must have one entry per axis.
     pub unsafe fn uninit_k_order(
         shape: &[usize],
-        dtype: impl Into<DType>,
+        dtype: impl IntoDType,
         like: &[&[isize]],
     ) -> Result<NdArray> {
-        let dtype = dtype.into();
+        let dtype = dtype.into_dtype()?;
+        checked_nbytes(shape, dtype.itemsize())?;
         let mut st: Strides = SmallVec::from_elem(0, shape.len());
         let mut acc = dtype.itemsize() as isize;
         for &ax in best_axis_order(shape, like).iter().rev() {
@@ -184,13 +197,14 @@ impl NdArray {
         let n = v.len();
         let storage = Storage::from_vec(v);
         let data = storage.as_ptr();
+        let step = if n == 0 { 0 } else { size_of::<T>() as isize };
         let mut a = unsafe {
             Self::from_raw_parts(
-                Arc::new(storage),
+                storage,
                 data,
                 T::DTYPE,
                 SmallVec::from_slice(&[n]),
-                SmallVec::from_slice(&[size_of::<T>() as isize]),
+                SmallVec::from_slice(&[step]),
                 true,
             )
         };
@@ -201,6 +215,7 @@ impl NdArray {
     /// Array of the given shape taking ownership of C-ordered data.
     pub fn from_shape_vec<T: Element>(shape: impl IntoShape, v: Vec<T>) -> Result<NdArray> {
         let shape = shape.into_shape();
+        checked_nbytes(&shape, size_of::<T>())?;
         if checked_size(&shape) != Some(v.len()) {
             return Err(Error::value(format!(
                 "cannot reshape array of size {} into shape {}",
@@ -209,7 +224,11 @@ impl NdArray {
             )));
         }
         let mut a = Self::from_vec(v);
-        a.strides = c_strides(&shape, a.dtype.itemsize());
+        if a.size() > 0 {
+            a.strides = c_strides(&shape, a.dtype.itemsize());
+        } else {
+            a.strides = SmallVec::from_elem(0, shape.len());
+        }
         a.shape = shape;
         a.update_flags();
         Ok(a)
@@ -222,10 +241,39 @@ impl NdArray {
 
     /// Zero-dimensional array holding `v`.
     pub fn from_elem<T: Element>(v: T) -> NdArray {
-        let mut a = Self::from_vec(vec![v]);
-        a.shape = SmallVec::new();
-        a.strides = SmallVec::new();
-        a.update_flags();
+        let a = Self::scalar_block(T::DTYPE);
+        unsafe { T::write(a.data, v) };
+        a
+    }
+
+    /// Zero-dimensional array of zeros.
+    fn scalar_block(dtype: DType) -> NdArray {
+        Self::allocate(SmallVec::new(), dtype, SmallVec::new(), true)
+            .expect("memory for a single element")
+    }
+
+    /// Zero-dimensional array holding `v`, which keeps its dtype. The array of a
+    /// `Void` scalar shares memory with it.
+    pub fn from_scalar(v: &Scalar) -> NdArray {
+        if let Some(a) = v.number_to_array() {
+            return a;
+        }
+        if let Scalar::Void(a) = v {
+            return (**a).clone();
+        }
+        let a = Self::scalar_block(v.dtype());
+        unsafe {
+            match v {
+                Scalar::Bytes(b) => a.data.copy_from_nonoverlapping(b.as_ptr(), b.len()),
+                Scalar::Str(s) => {
+                    a.data.copy_from_nonoverlapping(s.as_ptr() as *const u8, size_of_val(&s[..]));
+                }
+                Scalar::VString(s) => vstring::set(a.data, s.as_deref()),
+                Scalar::DateTime(t, _) | Scalar::TimeDelta(t, _) => i64::write(a.data, *t),
+                Scalar::Object(o) => ObjectRef::store(o.clone(), a.data),
+                _ => unreachable!("numbers and void were handled"),
+            }
+        }
         a
     }
 
@@ -274,7 +322,7 @@ impl NdArray {
     }
     /// The memory block this array keeps alive.
     #[inline]
-    pub fn storage(&self) -> &Arc<Storage> {
+    pub fn storage(&self) -> &Storage {
         &self.storage
     }
     #[inline]
@@ -293,19 +341,50 @@ impl NdArray {
     pub fn is_writeable(&self) -> bool {
         self.flags.contains(ArrayFlags::WRITEABLE)
     }
+    /// Can kernels use the memory directly: aligned and in native byte order?
+    #[inline]
+    pub fn is_behaved(&self) -> bool {
+        self.is_aligned() && self.dtype.is_native()
+    }
 
-    /// Error for writes to read-only arrays.
-    pub fn require_writeable(&self) -> Result<()> {
-        if self.is_writeable() {
-            Ok(())
-        } else {
-            Err(Error::value("assignment destination is read-only"))
+    /// Error for writes to read-only arrays. `what` is the subject of the
+    /// message: "assignment destination", "output array", ...
+    #[inline]
+    pub fn require_writeable(&self, what: &str) -> Result<()> {
+        let special = ArrayFlags::WRITEABLE | ArrayFlags::WARN_ON_WRITE;
+        if self.flags & special == ArrayFlags::WRITEABLE {
+            return Ok(());
         }
+        self.unusual_write(what)
+    }
+
+    #[cold]
+    fn unusual_write(&self, what: &str) -> Result<()> {
+        if !self.is_writeable() {
+            return Err(Error::value(format!("{what} is read-only")));
+        }
+        broadcast::warn_on_write()
     }
 
     /// Set the writeable flag of *this handle* (views keep theirs).
-    pub fn set_writeable(&mut self, writeable: bool) {
+    pub fn set_writeable(&mut self, writeable: bool) -> Result<()> {
+        if writeable && !self.storage.is_writeable() {
+            return Err(Error::value("cannot set WRITEABLE flag to True of this array"));
+        }
         self.flags.set(ArrayFlags::WRITEABLE, writeable);
+        self.flags.remove(ArrayFlags::WARN_ON_WRITE);
+        Ok(())
+    }
+
+    /// Set `OWNDATA`, `WRITEBACKIFCOPY` or `WARN_ON_WRITE`, which have no
+    /// meaning for the memory safety of this crate.
+    pub fn set_flag(&mut self, flag: ArrayFlags, value: bool) {
+        let computed = ArrayFlags::C_CONTIGUOUS
+            | ArrayFlags::F_CONTIGUOUS
+            | ArrayFlags::ALIGNED
+            | ArrayFlags::WRITEABLE;
+        debug_assert!(!flag.intersects(computed));
+        self.flags.set(flag - computed, value);
     }
 
     /// Recompute the contiguity and alignment flags from the layout.
@@ -348,8 +427,9 @@ impl NdArray {
     // Views
     // ----------------------------------------------------------------- //
 
-    /// New handle to the same elements with a different layout. The view is as
-    /// writeable as `self` and never owns its data.
+    /// New handle to the same storage with another dtype or layout. The view is
+    /// as writeable as `self` and never owns its data. Prefer
+    /// [`NdArray::view_layout`] unless the dtype changes.
     ///
     /// # Safety
     /// Same contract as [`NdArray::from_raw_parts`].
@@ -360,7 +440,7 @@ impl NdArray {
         shape: Dims,
         strides: Strides,
     ) -> NdArray {
-        unsafe {
+        let mut v = unsafe {
             Self::from_raw_parts(
                 self.storage.clone(),
                 data,
@@ -369,256 +449,100 @@ impl NdArray {
                 strides,
                 self.is_writeable(),
             )
+        };
+        v.flags |= self.flags & ArrayFlags::WARN_ON_WRITE;
+        v
+    }
+
+    /// View of the same elements with another layout: the first element moves by
+    /// `offset` bytes. Fails unless every element lies inside the storage.
+    pub fn view_layout(&self, offset: isize, shape: Dims, strides: Strides) -> Result<NdArray> {
+        checked_nbytes(&shape, self.itemsize())?;
+        let data = self.data.wrapping_offset(offset);
+        if shape.len() != strides.len()
+            || !layout_fits(&self.storage, data, self.itemsize(), &shape, &strides)
+        {
+            return Err(Error::value("Given shape and strides would access memory out of bounds."));
         }
+        if let Some(unit) = self.storage.item_unit() {
+            let whole = |s: isize| s % unit as isize == 0;
+            if !whole(offset) || shape.iter().zip(&strides).any(|(&n, &s)| n > 1 && !whole(s)) {
+                return Err(Error::value(
+                    "strides of an array of references must be whole elements",
+                ));
+            }
+        }
+        Ok(unsafe { self.view_raw(data, self.dtype.clone(), shape, strides) })
     }
 
     /// `a.view()`: another handle to the same elements.
     pub fn view(&self) -> NdArray {
         let mut v = self.clone();
-        v.flags.remove(ArrayFlags::OWNDATA);
+        v.flags.remove(ArrayFlags::OWNDATA | ArrayFlags::WRITEBACKIFCOPY);
         v
     }
 
-    /// Reverse the axes (`a.T`).
-    pub fn t(&self) -> NdArray {
-        let mut v = self.view();
-        v.shape.reverse();
-        v.strides.reverse();
-        v.update_flags();
-        v
+    /// The same handle with an equivalent dtype, e.g. `longlong` for `int64`.
+    pub fn with_dtype(mut self, dtype: DType) -> NdArray {
+        assert!(self.dtype.is_equivalent(&dtype), "{:?} is not {dtype:?}", self.dtype);
+        self.dtype = dtype;
+        self.update_flags();
+        self
     }
 
-    /// Strides that broadcast `self` to `shape`, or `None` if incompatible.
-    pub fn broadcast_strides(&self, shape: &[usize]) -> Option<Strides> {
-        let lead = shape.len().checked_sub(self.ndim())?;
-        let mut st: Strides = SmallVec::from_elem(0, shape.len());
-        for i in 0..self.ndim() {
-            let (have, want) = (self.shape[i], shape[lead + i]);
-            if have == want {
-                st[lead + i] = if have == 1 { 0 } else { self.strides[i] };
-            } else if have != 1 {
-                return None;
-            }
-        }
-        Some(st)
+    /// Give this handle the layout of `other`, a view of the same elements
+    /// (assignment to `a.shape` or `a.strides`).
+    pub fn set_layout(&mut self, other: &NdArray) {
+        assert!(self.storage.ptr_eq(&other.storage) && self.dtype.is_equivalent(&other.dtype));
+        self.data = other.data;
+        self.shape = other.shape.clone();
+        self.strides = other.strides.clone();
+        self.update_flags();
     }
 
-    /// Read-only view broadcast to `shape` (`np.broadcast_to`).
-    pub fn broadcast_to(&self, shape: impl IntoShape) -> Result<NdArray> {
-        let shape = shape.into_shape();
-        let Some(st) = self.broadcast_strides(&shape) else {
-            return Err(Error::value(format!(
-                "operands could not be broadcast together with remapped shapes \
-                 [original->remapped]: {}  and requested shape {}",
-                fmt_shape(&self.shape),
-                fmt_shape(&shape)
-            )));
-        };
-        let mut v = unsafe { self.view_raw(self.data, self.dtype.clone(), shape, st) };
-        v.set_writeable(false);
-        Ok(v)
+    /// Is this the only handle to memory that nobody else can see? Then an
+    /// operation that consumes `self` may write its result into it.
+    pub fn is_temporary(&self) -> bool {
+        self.is_writeable()
+            && self.flags.contains(ArrayFlags::OWNDATA)
+            && self.storage.is_unique()
+            && self.storage.is_exclusive()
     }
+}
 
-    // ----------------------------------------------------------------- //
-    // Copying and conversion
-    // ----------------------------------------------------------------- //
-
-    /// Independent copy with the given memory order.
-    pub fn copy(&self, order: Order) -> Result<NdArray> {
-        self.convert(&self.dtype.clone(), order)
+/// Does every element of this layout lie inside `storage`?
+fn layout_fits(
+    storage: &Storage,
+    data: *const u8,
+    itemsize: usize,
+    shape: &[usize],
+    strides: &[isize],
+) -> bool {
+    if itemsize == 0 || shape.contains(&0) {
+        return true;
     }
-
-    /// Copy converted to `dtype` without checking casting safety.
-    pub fn convert(&self, dtype: &DType, order: Order) -> Result<NdArray> {
-        let out = unsafe {
-            match order {
-                Order::K => Self::uninit_k_order(&self.shape, dtype, &[&self.strides])?,
-                Order::A if self.is_f_contiguous() && !self.is_c_contiguous() => {
-                    Self::uninit(&self.shape[..], dtype, Order::F)?
-                }
-                Order::A => Self::uninit(&self.shape[..], dtype, Order::C)?,
-                o => Self::uninit(&self.shape[..], dtype, o)?,
-            }
-        };
-        out.assign(self)?;
-        Ok(out)
-    }
-
-    /// `self[...] = src` with broadcasting and unchecked ("unsafe") casting.
-    ///
-    /// Overlapping memory is not handled here yet: see the `overlap` module.
-    pub fn assign(&self, src: &NdArray) -> Result<()> {
-        self.require_writeable()?;
-        let Some(src_st) = src.broadcast_strides(&self.shape) else {
-            return Err(Error::value(format!(
-                "could not broadcast input array from shape {} into shape {}",
-                fmt_shape(&src.shape),
-                fmt_shape(&self.shape)
-            )));
-        };
-        let kernel = cast::get_cast(&src.dtype, &self.dtype)?;
-        let nest = LoopNest::new(
-            &self.shape,
-            &[(self.data, &self.strides), (src.data, &src_st)],
-            NestOrder::Any,
-        );
-        unsafe { nest.run(|p, s, n| kernel.call(p[1], s[1], p[0], s[0], n)) }
-    }
-
-    /// Set every element to `value` (converted to this array's dtype).
-    pub fn fill<T: Element>(&self, value: T) -> Result<()> {
-        self.assign(&NdArray::from_elem(value))
-    }
-
-    /// Elements in C order, converted to `T`.
-    pub fn to_vec<T: Element>(&self) -> Result<Vec<T>> {
-        let n = self.size();
-        let mut out: Vec<T> = Vec::with_capacity(n);
-        let kernel = cast::get_cast(&self.dtype, &T::DTYPE)?;
-        let mut dst = out.as_mut_ptr() as *mut u8;
-        let nest = LoopNest::new(&self.shape, &[(self.data, &self.strides)], NestOrder::C);
-        unsafe {
-            nest.run(|p, s, n| {
-                kernel.call(p[0], s[0], dst, size_of::<T>() as isize, n)?;
-                dst = dst.add(n * size_of::<T>());
-                Ok(())
-            })?;
-            out.set_len(n);
-        }
-        Ok(out)
-    }
-
-    // ----------------------------------------------------------------- //
-    // Single elements
-    // ----------------------------------------------------------------- //
-
-    /// Address of the element at `index`, after bounds checking.
-    pub fn ptr_at(&self, index: &[usize]) -> Result<*mut u8> {
-        if index.len() != self.ndim() {
-            return Err(Error::index(format!(
-                "expected {} indices, got {}",
-                self.ndim(),
-                index.len()
-            )));
-        }
-        let mut p = self.data;
-        for (ax, (&i, (&n, &s))) in
-            index.iter().zip(self.shape.iter().zip(&self.strides)).enumerate()
-        {
-            if i >= n {
-                return Err(Error::index(format!(
-                    "index {i} is out of bounds for axis {ax} with size {n}"
-                )));
-            }
-            p = p.wrapping_offset(i as isize * s);
-        }
-        Ok(p)
-    }
-
-    /// Element at `index`, converted to `T`.
-    pub fn get<T: Element>(&self, index: &[usize]) -> Result<T> {
-        let p = self.ptr_at(index)?;
-        let kernel = cast::get_cast(&self.dtype, &T::DTYPE)?;
-        let mut out = std::mem::MaybeUninit::<T>::uninit();
-        unsafe {
-            kernel.call(p, 0, out.as_mut_ptr() as *mut u8, 0, 1)?;
-            Ok(T::read(out.as_ptr() as *const u8))
-        }
-    }
-
-    /// Store `value` at `index`, converted to this array's dtype.
-    pub fn set<T: Element>(&self, index: &[usize], value: T) -> Result<()> {
-        self.require_writeable()?;
-        let p = self.ptr_at(index)?;
-        let kernel = cast::get_cast(&T::DTYPE, &self.dtype)?;
-        unsafe { kernel.call(&value as *const T as *const u8, 0, p, 0, 1) }
-    }
-
-    /// The only element of a size-one array (`a.item()`), numeric dtypes only
-    /// until the scalar module covers the rest.
-    pub fn item(&self) -> Result<Scalar> {
-        if self.size() != 1 {
-            return Err(Error::value("can only convert an array of size 1 to a Python scalar"));
-        }
-        let native = if self.dtype.is_native() {
-            self.clone()
+    let start = (data as usize).wrapping_sub(storage.as_ptr() as usize) as isize;
+    let (mut lo, mut hi) = (start as i128, start as i128 + itemsize as i128);
+    for (&n, &s) in shape.iter().zip(strides) {
+        let reach = (n as i128 - 1) * s as i128;
+        if reach < 0 {
+            lo += reach;
         } else {
-            self.convert(&self.dtype.to_native(), Order::K)?
-        };
-        unsafe { Scalar::read_number(native.dtype.num(), native.data) }
-            .ok_or_else(|| Error::not_implemented(format!("item() for {:?}", self.dtype)))
-    }
-
-    /// Iterate over the elements in C order. `T` must be this array's exact
-    /// element type.
-    pub fn iter<T: Element>(&self) -> Result<Iter<'_, T>> {
-        if self.dtype.num().canonical() != T::NUM || self.dtype.is_swapped() {
-            return Err(Error::type_(format!(
-                "cannot iterate over {:?} as {:?}",
-                self.dtype,
-                T::DTYPE
-            )));
+            hi += reach;
         }
-        Ok(Iter {
-            array: self,
-            index: SmallVec::from_elem(0, self.ndim()),
-            ptr: self.data,
-            left: self.size(),
-            _elem: PhantomData,
-        })
     }
+    lo >= 0 && hi <= storage.nbytes() as i128
 }
 
-/// Placeholder until the printing module provides NumPy's `repr`.
-impl std::fmt::Debug for NdArray {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "NdArray(shape={:?}, dtype={})", self.shape(), self.dtype)
-    }
-}
-
-/// C-order element iterator returned by [`NdArray::iter`].
-pub struct Iter<'a, T> {
-    array: &'a NdArray,
-    index: Dims,
-    ptr: *mut u8,
-    left: usize,
-    _elem: PhantomData<T>,
-}
-
-impl<T: Element> Iterator for Iter<'_, T> {
-    type Item = T;
-    #[inline]
-    fn next(&mut self) -> Option<T> {
-        if self.left == 0 {
-            return None;
-        }
-        self.left -= 1;
-        let v = unsafe { T::read(self.ptr) };
-        let a = self.array;
-        for ax in (0..a.shape.len()).rev() {
-            self.index[ax] += 1;
-            if self.index[ax] < a.shape[ax] {
-                self.ptr = self.ptr.wrapping_offset(a.strides[ax]);
-                break;
-            }
-            self.ptr = self.ptr.wrapping_offset(-a.strides[ax] * (a.shape[ax] as isize - 1));
-            self.index[ax] = 0;
-        }
-        Some(v)
-    }
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        (self.left, Some(self.left))
-    }
-}
-impl<T: Element> ExactSizeIterator for Iter<'_, T> {}
-
-fn strides_for(shape: &[usize], dtype: &DType, order: Order) -> Strides {
+fn strides_for(shape: &[usize], itemsize: usize, order: Order) -> Strides {
     match order {
-        Order::F => f_strides(shape, dtype.itemsize()),
-        _ => c_strides(shape, dtype.itemsize()),
+        Order::F => f_strides(shape, itemsize),
+        _ => c_strides(shape, itemsize),
     }
 }
 
+/// `numpy._core._exceptions._ArrayMemoryError`
+#[cold]
 fn memory_error(shape: &[usize], dtype: &DType, nbytes: usize) -> Error {
     const UNITS: [&str; 7] = ["bytes", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"];
     let unit = (nbytes.max(1).ilog2() / 10).min(6) as usize;
@@ -635,10 +559,7 @@ fn memory_error(shape: &[usize], dtype: &DType, nbytes: usize) -> Error {
         };
         format!("{value:.digits$} {}", UNITS[unit])
     };
-    let shape_text = match shape {
-        [n] => format!("({n},)"),
-        _ => format!("({})", shape.iter().map(usize::to_string).collect::<Vec<_>>().join(", ")),
-    };
+    let shape_text = fmt_tuple(shape);
     Error::with_detail(
         ErrorKind::Memory,
         format!(
@@ -648,13 +569,16 @@ fn memory_error(shape: &[usize], dtype: &DType, nbytes: usize) -> Error {
     )
 }
 
-// `CastTo` is re-exported for kernels that convert single values.
-#[allow(unused_imports)]
-use CastTo as _;
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn dims(v: &[usize]) -> Dims {
+        SmallVec::from_slice(v)
+    }
+    fn steps(v: &[isize]) -> Strides {
+        SmallVec::from_slice(v)
+    }
 
     #[test]
     fn views_share_memory() {
@@ -662,17 +586,17 @@ mod tests {
         let t = a.t();
         assert_eq!(t.shape(), &[3, 2]);
         assert!(t.is_f_contiguous() && !t.is_c_contiguous());
-        assert_eq!(t.to_vec::<i64>().unwrap(), vec![1, 4, 2, 5, 3, 6]);
-        t.set(&[2, 0], 30i64).unwrap();
+        assert_eq!(t.to_vec::<i64>().unwrap(), [1, 4, 2, 5, 3, 6]);
+        t.set(&[2, 0], 30).unwrap();
         assert_eq!(a.get::<i64>(&[0, 2]).unwrap(), 30);
-        assert_eq!(a.iter::<i64>().unwrap().collect::<Vec<_>>(), vec![1, 2, 30, 4, 5, 6]);
+        assert_eq!(a.iter::<i64>().unwrap().collect::<Vec<_>>(), [1, 2, 30, 4, 5, 6]);
     }
 
     #[test]
     fn conversion_and_broadcast_assign() {
         let a = NdArray::from_vec(vec![1.9f64, -1.9, f64::NAN]);
-        let b = a.convert(&DType::I32, Order::K).unwrap();
-        assert_eq!(b.to_vec::<i32>().unwrap(), vec![1, -1, i32::MIN]);
+        let b = a.astype(DType::I32).unwrap();
+        assert_eq!(b.to_vec::<i32>().unwrap(), [1, -1, i32::MIN]);
         let z = NdArray::zeros([2, 3], DType::F32).unwrap();
         z.assign(&b).unwrap();
         assert_eq!(z.get::<f64>(&[1, 1]).unwrap(), -1.0);
@@ -680,10 +604,35 @@ mod tests {
     }
 
     #[test]
-    fn read_only_and_errors() {
+    fn typed_reads_are_exact_or_fail() {
+        let a = NdArray::from_vec(vec![1.0f64, 2.0]);
+        assert_eq!(a.to_vec::<i8>().unwrap(), [1, 2]);
+        a.set(&[1], 2.5).unwrap();
+        assert_eq!(a.to_vec::<i8>().unwrap_err().kind(), ErrorKind::Value);
+        assert_eq!(a.get::<f32>(&[1]).unwrap(), 2.5);
+        assert_eq!(NdArray::from_elem(7u8).item::<f64>().unwrap(), 7.0);
+        assert!(a.item::<f64>().is_err());
+        assert!(matches!(NdArray::from_elem(7u8).to_scalar().unwrap(), Scalar::U8(7)));
+    }
+
+    #[test]
+    fn read_only_arrays() {
         let mut a = NdArray::zeros(3, DType::U8).unwrap();
-        a.set_writeable(false);
-        assert_eq!(a.fill(1u8).unwrap_err().kind(), ErrorKind::Value);
+        a.set_writeable(false).unwrap();
+        assert_eq!(a.fill(1).unwrap_err().message(), "assignment destination is read-only");
+        static DATA: [f64; 2] = [1.0, 2.0];
+        let mut a = unsafe {
+            let s = Storage::foreign(DATA.as_ptr() as *mut u8, 16, false, Box::new(()));
+            let p = s.as_ptr();
+            NdArray::from_raw_parts(s, p, DType::F64, dims(&[2]), steps(&[8]), false)
+        };
+        let e = a.set_writeable(true).unwrap_err();
+        assert_eq!(e.message(), "cannot set WRITEABLE flag to True of this array");
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore)] // asks the allocator for 8 PiB
+    fn memory_errors() {
         let e = NdArray::zeros([1 << 40, 1 << 10], DType::F64).unwrap_err();
         assert_eq!(e.kind(), ErrorKind::Memory);
         assert_eq!(
@@ -693,10 +642,74 @@ mod tests {
     }
 
     #[test]
+    fn oversized_shapes_are_errors() {
+        // Real NumPy raises the same ValueError for each of these.
+        const TOO_BIG: &str = "array is too big; `arr.size * arr.dtype.itemsize` is larger than the maximum possible size.";
+        let message = |r: Result<NdArray>| r.unwrap_err().message().into_owned();
+        assert_eq!(message(NdArray::zeros([1 << 40, 1 << 40], DType::F64)), TOO_BIG);
+        assert_eq!(message(NdArray::zeros([0, 1 << 62, 8], DType::F64)), TOO_BIG);
+        let a = NdArray::from_vec(vec![1u8, 2, 3]);
+        // 3 * 6148914691236517206 = 2**64 + 2
+        assert_eq!(message(a.broadcast_to([6148914691236517206usize, 3])), TOO_BIG);
+    }
+
+    #[test]
+    fn view_layout_checks_bounds() {
+        let a = NdArray::from_vec(vec![1i32, 2, 3, 4]);
+        let v = |off, n: usize, st| a.view_layout(off, dims(&[n]), steps(&[st]));
+        assert_eq!(v(12, 4, -4).unwrap().to_vec::<i32>().unwrap(), [4, 3, 2, 1]);
+        assert!(v(0, 5, 4).is_err() && v(-4, 1, 4).is_err() && v(8, 4, -4).is_err());
+        assert!(v(14, 1, 4).is_err() && v(0, 1 << 60, isize::MAX).is_err());
+        assert_eq!(v(1 << 40, 0, 4).unwrap().size(), 0);
+        // Arrays of references move in whole elements.
+        let o = NdArray::zeros(4, DType::OBJECT).unwrap();
+        let v = |off, st| o.view_layout(off, dims(&[2]), steps(&[st]));
+        assert!(v(8, 16).is_ok() && v(4, 8).is_err() && v(0, 4).is_err());
+    }
+
+    #[test]
+    fn empty_arrays_have_zero_strides() {
+        assert_eq!(NdArray::zeros([2, 0, 3], DType::F64).unwrap().strides(), &[0, 0, 0]);
+        assert_eq!(NdArray::from_vec(Vec::<f64>::new()).strides(), &[0]);
+    }
+
+    #[test]
     fn k_order_copy_keeps_layout() {
         let a = NdArray::zeros([2, 3, 4], DType::F64).unwrap();
-        let t = a.t().copy(Order::K).unwrap();
+        let t = a.t().copy_order(Order::K).unwrap();
         assert_eq!(t.strides(), a.t().strides());
-        assert_eq!(a.t().copy(Order::C).unwrap().strides(), &[48, 16, 8]);
+        assert_eq!(a.t().copy().unwrap().strides(), &[48, 16, 8]);
+        assert_eq!(a.t().copy_order(Order::A).unwrap().strides(), a.t().strides());
+    }
+
+    #[test]
+    fn subarray_dtypes_add_dimensions() {
+        let d = DType::subarray(DType::I16, &[2, 3]).unwrap();
+        let a = NdArray::zeros(4, &d).unwrap();
+        assert_eq!((a.shape(), a.strides()), (&[4, 2, 3][..], &[12, 6, 2][..]));
+    }
+
+    #[test]
+    fn scalars_become_arrays_and_back() {
+        let text: Scalar = "abc".into();
+        let a = NdArray::from_scalar(&text);
+        assert_eq!(a.dtype(), &DType::str_(3));
+        assert_eq!(a.to_scalar().unwrap().as_text().unwrap(), "abc");
+        let long = "a text of more than fifteen bytes".to_owned();
+        let a = NdArray::from_scalar(&Scalar::VString(Some(long.clone())));
+        assert_eq!(a.to_scalar().unwrap().as_text(), Some(long));
+        let a = NdArray::from_scalar(&Scalar::LongDouble(1.5));
+        assert!(a.dtype().is_same(&DType::LONGDOUBLE));
+        assert!(matches!(a.to_scalar().unwrap(), Scalar::LongDouble(1.5)));
+    }
+
+    #[test]
+    fn temporaries() {
+        let a = NdArray::from_vec(vec![1.0f64]);
+        assert!(a.is_temporary());
+        let b = a.clone();
+        assert!(!a.is_temporary());
+        drop(b);
+        assert!(a.is_temporary() && !a.view().is_temporary());
     }
 }

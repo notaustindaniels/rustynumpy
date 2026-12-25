@@ -19,7 +19,10 @@ pub type Dims = SmallVec<[usize; 4]>;
 pub type Strides = SmallVec<[isize; 4]>;
 
 /// Memory layout request (`order=`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+///
+/// There is no `Default`: NumPy's default differs from function to function
+/// (`C` for `ndarray.copy`, `K` for `np.copy` and `astype`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Order {
     /// Row-major.
     C,
@@ -28,7 +31,6 @@ pub enum Order {
     /// Fortran order if the input is Fortran (and not C) contiguous, else C.
     A,
     /// Keep the layout of the input as closely as possible.
-    #[default]
     K,
 }
 
@@ -47,17 +49,20 @@ impl FromStr for Order {
     }
 }
 
-/// Which casts are permitted (`casting=`). Ordered from strictest to loosest.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+/// Which conversions the caller permits (`casting=`).
+///
+/// Deliberately not ordered: `SameValue` is not a level between the others. Use
+/// [`Casting::allows`] to test what a conversion needs against it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Casting {
     No,
     Equiv,
     Safe,
-    #[default]
     SameKind,
-    /// Like `Unsafe`, but every value must survive the round trip.
-    SameValue,
     Unsafe,
+    /// Any conversion between numbers, but every value must survive it. Only
+    /// `astype` accepts this.
+    SameValue,
 }
 
 impl Casting {
@@ -68,8 +73,18 @@ impl Casting {
             Casting::Equiv => "equiv",
             Casting::Safe => "safe",
             Casting::SameKind => "same_kind",
-            Casting::SameValue => "same_value",
             Casting::Unsafe => "unsafe",
+            Casting::SameValue => "same_value",
+        }
+    }
+
+    /// Error for functions other than `astype`, which do not know `same_value`.
+    pub fn reject_same_value(self) -> Result<()> {
+        match self {
+            Casting::SameValue => Err(Error::value(
+                "casting must be one of 'no', 'equiv', 'safe', 'same_kind', 'unsafe' (got 'same_value')",
+            )),
+            _ => Ok(()),
         }
     }
 }
@@ -88,8 +103,8 @@ impl FromStr for Casting {
             "equiv" => Casting::Equiv,
             "safe" => Casting::Safe,
             "same_kind" => Casting::SameKind,
-            "same_value" => Casting::SameValue,
             "unsafe" => Casting::Unsafe,
+            "same_value" => Casting::SameValue,
             _ => {
                 return Err(Error::value(format!(
                     "casting must be one of 'no', 'equiv', 'safe', 'same_kind', 'unsafe', 'same_value' (got '{s}')"
@@ -99,11 +114,11 @@ impl FromStr for Casting {
     }
 }
 
-/// Axis selection for reductions and friends (`axis=`).
+/// Axis selection (`axis=`).
 ///
 /// `None` means "all axes" (or "ravel first", depending on the function).
-/// Functions take `impl Into<Axis>`, so `a.sum(None)`, `a.sum(0)`,
-/// `a.sum(-1)` and `a.sum([0, 2])` all work.
+/// Functions take `impl Into<Axis>`, so `a.sum(None)`, `a.sum(0)`, `a.sum(-1)`,
+/// `a.sum([0, 2])`, `a.sum((0, -1))` and `a.sum(())` all work.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum Axis {
     #[default]
@@ -113,9 +128,9 @@ pub enum Axis {
 }
 
 impl Axis {
-    /// Normalised, sorted-as-given list of axes; `None` gives every axis.
-    ///
-    /// Fails like NumPy for out-of-range axes and for duplicates.
+    /// Normalised list of axes in the given order; `None` gives every axis.
+    /// The rules and messages are those of `normalize_axis_tuple`, which NumPy
+    /// uses in functions written in Python.
     pub fn resolve(&self, ndim: usize) -> Result<SmallVec<[usize; 4]>> {
         match self {
             Axis::None => Ok((0..ndim).collect()),
@@ -124,50 +139,206 @@ impl Axis {
         }
     }
 
+    /// Axes to reduce over, in increasing order: `PyArray_ConvertMultiAxis`,
+    /// used by `ufunc.reduce` and everything built on it. A 0-d array accepts
+    /// axis 0 and -1 (and then has nothing to reduce).
+    pub fn resolve_reduce(&self, ndim: usize) -> Result<SmallVec<[usize; 4]>> {
+        match self {
+            Axis::One(0 | -1) if ndim == 0 => Ok(SmallVec::new()),
+            Axis::Many(v) => {
+                let mut out: SmallVec<[usize; 4]> = SmallVec::with_capacity(v.len());
+                for &a in v {
+                    let ax = normalize_axis_index(a, ndim, None)?;
+                    if out.contains(&ax) {
+                        return Err(Error::value("duplicate value in 'axis'"));
+                    }
+                    out.push(ax);
+                }
+                out.sort_unstable();
+                Ok(out)
+            }
+            _ => self.resolve(ndim),
+        }
+    }
+
+    /// The one axis of a function that takes a single integer (not `None`).
+    pub fn single(&self, ndim: usize) -> Result<usize> {
+        match self {
+            Axis::One(a) => normalize_axis_index(*a, ndim, None),
+            Axis::None => {
+                Err(Error::type_("'NoneType' object cannot be interpreted as an integer"))
+            }
+            Axis::Many(_) => {
+                Err(Error::type_("'tuple' object cannot be interpreted as an integer"))
+            }
+        }
+    }
+
     pub fn is_none(&self) -> bool {
         matches!(self, Axis::None)
     }
 }
 
-impl From<isize> for Axis {
-    fn from(v: isize) -> Self {
-        Axis::One(v)
+mod sealed {
+    pub trait Sealed {}
+}
+
+/// A signed count or axis given as a plain Rust integer.
+///
+/// Sealed: exactly `i32` (the type of an unsuffixed literal), `i64`, `isize` and
+/// `usize`. Another type would make literals ambiguous in every caller.
+pub trait SignedArg: sealed::Sealed + Copy {
+    fn to_isize(self) -> isize;
+}
+macro_rules! signed_arg {
+    ($($t:ty),*) => {$(
+        impl sealed::Sealed for $t {}
+        impl SignedArg for $t {
+            #[inline]
+            fn to_isize(self) -> isize {
+                isize::try_from(self).unwrap_or(isize::MAX)
+            }
+        }
+        impl From<$t> for Axis {
+            fn from(v: $t) -> Self {
+                Axis::One(v.to_isize())
+            }
+        }
+        impl IntoNewShape for $t {
+            fn into_new_shape(self) -> NewShape {
+                NewShape::from_slice(&[self.to_isize()])
+            }
+        }
+    )*};
+}
+signed_arg!(i32, i64, isize, usize);
+
+/// Target of a reshape: one entry per new axis, at most one of them `-1`.
+pub type NewShape = SmallVec<[isize; 4]>;
+
+/// Anything accepted as a `reshape` target, where one entry may be `-1`.
+///
+/// Closed list: integers ([`SignedArg`]), arrays, slices and vectors of them,
+/// tuples that may mix integer types, `()` and shapes.
+pub trait IntoNewShape {
+    fn into_new_shape(self) -> NewShape;
+}
+
+/// Anything accepted as the shape of a new array.
+///
+/// Closed list: `usize`, arrays, slices, vectors and tuples of `usize`, `()`.
+pub trait IntoShape {
+    fn into_shape(self) -> Dims;
+}
+
+impl From<()> for Axis {
+    /// The empty tuple: no axes at all.
+    fn from(_: ()) -> Self {
+        Axis::Many(SmallVec::new())
     }
 }
-impl From<i32> for Axis {
-    fn from(v: i32) -> Self {
-        Axis::One(v as isize)
-    }
-}
-impl From<i64> for Axis {
-    fn from(v: i64) -> Self {
-        Axis::One(v as isize)
-    }
-}
-impl From<usize> for Axis {
-    fn from(v: usize) -> Self {
-        Axis::One(v as isize)
-    }
-}
+// The only `Option`: a second one would make a literal `None` ambiguous.
 impl From<Option<isize>> for Axis {
     fn from(v: Option<isize>) -> Self {
         v.map_or(Axis::None, Axis::One)
     }
 }
-impl From<&[isize]> for Axis {
-    fn from(v: &[isize]) -> Self {
-        Axis::Many(SmallVec::from_slice(v))
+impl From<&Axis> for Axis {
+    fn from(v: &Axis) -> Self {
+        v.clone()
     }
 }
-impl From<Vec<isize>> for Axis {
-    fn from(v: Vec<isize>) -> Self {
-        Axis::Many(SmallVec::from_vec(v))
+
+macro_rules! integer_lists {
+    ($([$($generic:tt)*] $t:ty),* $(,)?) => {$(
+        impl<$($generic)*> From<$t> for Axis {
+            fn from(v: $t) -> Self {
+                Axis::Many(v.iter().map(|a| a.to_isize()).collect())
+            }
+        }
+        impl<$($generic)*> IntoNewShape for $t {
+            fn into_new_shape(self) -> NewShape {
+                self.iter().map(|a| a.to_isize()).collect()
+            }
+        }
+    )*};
+}
+integer_lists! {
+    [T: SignedArg] &[T], [T: SignedArg] Vec<T>, [T: SignedArg] &Vec<T>,
+    [T: SignedArg, const N: usize] [T; N], [T: SignedArg, const N: usize] &[T; N],
+}
+macro_rules! shape_lists {
+    ($([$($generic:tt)*] $t:ty),* $(,)?) => {$(
+        impl<$($generic)*> IntoShape for $t {
+            fn into_shape(self) -> Dims {
+                SmallVec::from_slice(&self[..])
+            }
+        }
+    )*};
+}
+shape_lists! {
+    [] &[usize], [] Vec<usize>, [] &Vec<usize>, [] &Dims,
+    [const N: usize] [usize; N], [const N: usize] &[usize; N],
+}
+impl IntoShape for usize {
+    fn into_shape(self) -> Dims {
+        SmallVec::from_slice(&[self])
     }
 }
-impl<const N: usize> From<[isize; N]> for Axis {
-    fn from(v: [isize; N]) -> Self {
-        Axis::Many(SmallVec::from_slice(&v))
+impl IntoShape for Dims {
+    fn into_shape(self) -> Dims {
+        self
     }
+}
+impl IntoShape for () {
+    fn into_shape(self) -> Dims {
+        SmallVec::new()
+    }
+}
+impl IntoNewShape for () {
+    fn into_new_shape(self) -> NewShape {
+        SmallVec::new()
+    }
+}
+impl IntoNewShape for &Dims {
+    fn into_new_shape(self) -> NewShape {
+        self.iter().map(|d| d.to_isize()).collect()
+    }
+}
+impl IntoNewShape for NewShape {
+    fn into_new_shape(self) -> NewShape {
+        self
+    }
+}
+
+macro_rules! tuples {
+    ($(($($T:ident $U:ident),+))*) => {$(
+        impl<$($T: SignedArg),+> From<($($T,)+)> for Axis {
+            #[allow(non_snake_case)]
+            fn from(($($T,)+): ($($T,)+)) -> Self {
+                Axis::Many(SmallVec::from_slice(&[$($T.to_isize()),+]))
+            }
+        }
+        impl<$($T: SignedArg),+> IntoNewShape for ($($T,)+) {
+            #[allow(non_snake_case)]
+            fn into_new_shape(self) -> NewShape {
+                let ($($T,)+) = self;
+                SmallVec::from_slice(&[$($T.to_isize()),+])
+            }
+        }
+        impl IntoShape for ($($U,)+) {
+            #[allow(non_snake_case)]
+            fn into_shape(self) -> Dims {
+                let ($($T,)+) = self;
+                SmallVec::from_slice(&[$($T),+])
+            }
+        }
+    )*};
+}
+tuples! {
+    (A usize) (A usize, B usize) (A usize, B usize, C usize)
+    (A usize, B usize, C usize, D usize) (A usize, B usize, C usize, D usize, E usize)
+    (A usize, B usize, C usize, D usize, E usize, F usize)
 }
 
 /// `numpy.lib.array_utils.normalize_axis_index`.
@@ -203,91 +374,6 @@ pub fn normalize_axis_tuple(
     Ok(out)
 }
 
-/// Anything accepted as the shape of a new array.
-pub trait IntoShape {
-    fn into_shape(self) -> Dims;
-}
-impl IntoShape for usize {
-    fn into_shape(self) -> Dims {
-        SmallVec::from_slice(&[self])
-    }
-}
-impl IntoShape for () {
-    fn into_shape(self) -> Dims {
-        SmallVec::new()
-    }
-}
-impl IntoShape for &[usize] {
-    fn into_shape(self) -> Dims {
-        SmallVec::from_slice(self)
-    }
-}
-impl IntoShape for Vec<usize> {
-    fn into_shape(self) -> Dims {
-        SmallVec::from_vec(self)
-    }
-}
-impl IntoShape for Dims {
-    fn into_shape(self) -> Dims {
-        self
-    }
-}
-impl IntoShape for &Dims {
-    fn into_shape(self) -> Dims {
-        self.clone()
-    }
-}
-impl<const N: usize> IntoShape for [usize; N] {
-    fn into_shape(self) -> Dims {
-        SmallVec::from_slice(&self)
-    }
-}
-impl<const N: usize> IntoShape for &[usize; N] {
-    fn into_shape(self) -> Dims {
-        SmallVec::from_slice(self)
-    }
-}
-
-/// Anything accepted as a `reshape` target, where one entry may be `-1`.
-pub trait IntoNewShape {
-    fn into_new_shape(self) -> SmallVec<[isize; 4]>;
-}
-impl IntoNewShape for isize {
-    fn into_new_shape(self) -> SmallVec<[isize; 4]> {
-        SmallVec::from_slice(&[self])
-    }
-}
-impl IntoNewShape for () {
-    fn into_new_shape(self) -> SmallVec<[isize; 4]> {
-        SmallVec::new()
-    }
-}
-impl IntoNewShape for &[isize] {
-    fn into_new_shape(self) -> SmallVec<[isize; 4]> {
-        SmallVec::from_slice(self)
-    }
-}
-impl IntoNewShape for Vec<isize> {
-    fn into_new_shape(self) -> SmallVec<[isize; 4]> {
-        SmallVec::from_vec(self)
-    }
-}
-impl<const N: usize> IntoNewShape for [isize; N] {
-    fn into_new_shape(self) -> SmallVec<[isize; 4]> {
-        SmallVec::from_slice(&self)
-    }
-}
-impl IntoNewShape for &[usize] {
-    fn into_new_shape(self) -> SmallVec<[isize; 4]> {
-        self.iter().map(|&d| d as isize).collect()
-    }
-}
-impl IntoNewShape for &Dims {
-    fn into_new_shape(self) -> SmallVec<[isize; 4]> {
-        self.iter().map(|&d| d as isize).collect()
-    }
-}
-
 /// Number of elements of `shape`, or `None` on overflow.
 pub fn checked_size(shape: &[usize]) -> Option<usize> {
     if shape.contains(&0) {
@@ -297,6 +383,22 @@ pub fn checked_size(shape: &[usize]) -> Option<usize> {
         .iter()
         .try_fold(1usize, |acc, &d| acc.checked_mul(d))
         .filter(|&n| n <= isize::MAX as usize)
+}
+
+/// Bytes taken by `shape` elements of `itemsize` bytes. As in NumPy, axes of
+/// length 0 count as 1 while checking for overflow and make the result 0.
+/// Every array, views included, must pass this check.
+pub fn checked_nbytes(shape: &[usize], itemsize: usize) -> Result<usize> {
+    shape
+        .iter()
+        .try_fold(itemsize.max(1), |acc, &d| acc.checked_mul(d.max(1)))
+        .filter(|&n| n <= isize::MAX as usize)
+        .map(|n| if itemsize == 0 || shape.contains(&0) { 0 } else { n })
+        .ok_or_else(|| {
+            Error::value(
+                "array is too big; `arr.size * arr.dtype.itemsize` is larger than the maximum possible size.",
+            )
+        })
 }
 
 /// C-order (row-major) strides for `shape`, as NumPy fills them for a new array.
@@ -333,5 +435,60 @@ pub fn fmt_shape(shape: &[usize]) -> String {
             let parts: Vec<String> = shape.iter().map(usize::to_string).collect();
             format!("({})", parts.join(","))
         }
+    }
+}
+
+/// Format a shape like `str(tuple)` does: `()`, `(3,)`, `(2, 3)`.
+pub fn fmt_tuple(shape: &[usize]) -> String {
+    match shape {
+        [n] => format!("({n},)"),
+        _ => {
+            let parts: Vec<String> = shape.iter().map(usize::to_string).collect();
+            format!("({})", parts.join(", "))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn axes(a: impl Into<Axis>, ndim: usize) -> Result<Vec<usize>> {
+        Ok(a.into().resolve_reduce(ndim)?.to_vec())
+    }
+
+    #[test]
+    fn axis_accepts_every_spelling() {
+        assert_eq!(axes(None, 3).unwrap(), [0, 1, 2]);
+        assert_eq!(axes(-1, 3).unwrap(), [2]);
+        assert_eq!(axes([-1, 0], 3).unwrap(), [0, 2]);
+        assert_eq!(axes((1usize, -3), 3).unwrap(), [0, 1]);
+        assert_eq!(axes((), 3).unwrap(), Vec::<usize>::new());
+        assert_eq!(axes(&vec![1i64], 2).unwrap(), [1]);
+        assert_eq!(axes(0, 0).unwrap(), Vec::<usize>::new());
+        assert_eq!(axes([0, 0], 2).unwrap_err().message(), "duplicate value in 'axis'");
+        assert_eq!(
+            axes(2, 2).unwrap_err().message(),
+            "axis 2 is out of bounds for array of dimension 2"
+        );
+        assert!(Axis::from(1).single(2).is_ok() && Axis::None.single(2).is_err());
+    }
+
+    #[test]
+    fn shapes_accept_every_spelling() {
+        assert_eq!((2, 3).into_shape().as_slice(), &[2, 3]);
+        assert_eq!(().into_shape().as_slice(), &[] as &[usize]);
+        let n = 4usize;
+        assert_eq!((n, -1).into_new_shape().as_slice(), &[4, -1]);
+        assert_eq!((-1).into_new_shape().as_slice(), &[-1]);
+        assert_eq!([2usize, 2].into_new_shape().as_slice(), &[2, 2]);
+    }
+
+    #[test]
+    fn sizes_are_checked_like_numpy() {
+        assert_eq!(checked_nbytes(&[2, 3], 8).unwrap(), 48);
+        assert_eq!(checked_nbytes(&[2, 0], 8).unwrap(), 0);
+        assert!(checked_nbytes(&[0, 1 << 62, 8], 8).is_err());
+        assert!(checked_nbytes(&[1 << 40, 1 << 40], 1).is_err());
     }
 }

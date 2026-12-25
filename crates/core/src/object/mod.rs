@@ -4,16 +4,26 @@
 //! pointer; a null word reads as `None`. What the pointer means is defined by
 //! the installed [`ObjectRuntime`]:
 //!
-//! * the default runtime (module `value`) stores Rust `Value`s, so object
+//! * the default runtime (module [`value`]) stores Rust `Value`s, so object
 //!   arrays work in pure Rust programs;
 //! * the Python extension installs a runtime whose pointers are `PyObject*`.
 //!
 //! The runtime is chosen once, before the first object array is created.
+//!
+//! Every call into the runtime, [`ObjectRuntime::decref`] included, can run
+//! arbitrary code that reads and writes the arrays being processed. Take a new
+//! reference ([`ObjectRef::load`]) before calling, and replace elements with
+//! [`ObjectRef::store`].
+
+mod reference;
+pub mod value;
 
 use std::ffi::c_void;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
-use crate::dtype::{DType, ExtKind, TypeNum};
+pub use reference::ObjectRef;
+
+use crate::dtype::{DType, ExtKind, Metadata, TypeNum};
 use crate::error::Result;
 use crate::scalar::Scalar;
 
@@ -59,40 +69,81 @@ pub enum UnOp {
     Invert,
 }
 
+/// Functions of Python's `math` module that object loops call.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+pub enum MathFn {
+    Floor,
+    Ceil,
+    Trunc,
+    Gcd,
+}
+
 /// Operations on object elements.
 ///
-/// All pointer arguments are borrowed and may be null (`None`). Returned
-/// pointers are owned by the caller.
+/// Operands are `&ObjectRef`: the caller owns a reference to every operand for
+/// the whole call, because the array element it was loaded from may be
+/// overwritten meanwhile. Operands may be null (`None`).
 ///
 /// # Safety
 /// Implementations may assume that non-null pointers were produced by the same
-/// runtime and are alive.
+/// runtime and are alive. They must return valid references, and must accept
+/// calls from any thread.
 pub unsafe trait ObjectRuntime: Send + Sync {
+    /// # Safety
+    /// `o` must be alive and not null.
     unsafe fn incref(&self, o: RawObject);
+    /// # Safety
+    /// The caller must own a reference to `o` and gives it up.
     unsafe fn decref(&self, o: RawObject);
 
-    unsafe fn binary(&self, op: BinOp, a: RawObject, b: RawObject) -> Result<RawObject>;
-    unsafe fn unary(&self, op: UnOp, a: RawObject) -> Result<RawObject>;
+    fn binary(&self, op: BinOp, a: &ObjectRef, b: &ObjectRef) -> Result<ObjectRef>;
+    fn unary(&self, op: UnOp, a: &ObjectRef) -> Result<ObjectRef>;
     /// Rich comparison returning an arbitrary object.
-    unsafe fn compare(&self, op: CmpOp, a: RawObject, b: RawObject) -> Result<RawObject>;
-    /// Call method `name` (`x.sqrt()`, `x.conjugate()`, ...). Fails with a
-    /// `TypeError` worded like NumPy's if the object has no such method.
-    unsafe fn call_method(&self, a: RawObject, name: &str) -> Result<RawObject>;
-    unsafe fn get_attr(&self, a: RawObject, name: &str) -> Result<RawObject>;
+    fn compare(&self, op: CmpOp, a: &ObjectRef, b: &ObjectRef) -> Result<ObjectRef>;
+    /// `a.name(*args)`, or `None` if there is no such method.
+    fn call_method(
+        &self,
+        a: &ObjectRef,
+        name: &str,
+        args: &[&ObjectRef],
+    ) -> Result<Option<ObjectRef>>;
+    /// `math.floor(a)`, ...
+    fn math(&self, f: MathFn, args: &[&ObjectRef]) -> Result<ObjectRef>;
+    /// `a.name`, or `None` if there is no such attribute.
+    fn get_attr(&self, a: &ObjectRef, name: &str) -> Result<Option<ObjectRef>>;
 
-    unsafe fn is_true(&self, a: RawObject) -> Result<bool>;
-    unsafe fn hash(&self, a: RawObject) -> Result<i64>;
-    unsafe fn repr(&self, a: RawObject) -> Result<String>;
-    unsafe fn str(&self, a: RawObject) -> Result<String>;
+    /// `type(a).__name__`
+    fn type_name(&self, a: &ObjectRef) -> String;
+    fn is_true(&self, a: &ObjectRef) -> Result<bool>;
+    fn hash(&self, a: &ObjectRef) -> Result<i64>;
+    fn repr(&self, a: &ObjectRef) -> Result<String>;
+    fn str(&self, a: &ObjectRef) -> Result<String>;
     /// Identity (`a is b`), after normalising null to `None`.
-    unsafe fn is_same(&self, a: RawObject, b: RawObject) -> bool {
-        a == b
+    fn is_same(&self, a: &ObjectRef, b: &ObjectRef) -> bool {
+        a.as_raw() == b.as_raw()
     }
 
-    /// Box a scalar as the natural object (`int`, `float`, `datetime`, ...).
-    fn from_scalar(&self, value: &Scalar) -> Result<RawObject>;
-    /// Convert an object to a scalar of exactly `dtype`, like `arr[()] = obj`.
-    unsafe fn to_scalar(&self, a: RawObject, dtype: &DType) -> Result<Scalar>;
+    /// Box a constant as the natural object (`int`, `float`, `str`, ...).
+    fn from_scalar(&self, value: &Scalar) -> Result<ObjectRef>;
+    /// The element at `src` as an object, like `arr.item()` or, for dtypes
+    /// without natural object, like `arr[()]`.
+    ///
+    /// # Safety
+    /// `src` must hold an initialised element of `dtype`, which has no fields.
+    unsafe fn load(&self, dtype: &DType, src: *const u8) -> Result<ObjectRef>;
+    /// Convert an object to an element of `dtype`, like `arr[()] = obj`.
+    ///
+    /// # Safety
+    /// `dst` must hold an initialised element of `dtype`, which has no fields.
+    /// The conversion may run code that changes that element, so it must be
+    /// finished before `dst` is written.
+    unsafe fn store(&self, a: &ObjectRef, dtype: &DType, dst: *mut u8) -> Result<()>;
+
+    /// Is this attachment of a dtype the same as another one (titles, missing
+    /// values)? The default compares addresses.
+    fn same_metadata(&self, a: &Metadata, b: &Metadata) -> bool {
+        Arc::ptr_eq(a, b)
+    }
 }
 
 static RUNTIME: OnceLock<&'static dyn ObjectRuntime> = OnceLock::new();
@@ -102,14 +153,19 @@ pub fn set_runtime(rt: &'static dyn ObjectRuntime) -> bool {
     RUNTIME.set(rt).is_ok()
 }
 
-/// The active runtime, if one was installed.
+/// The active runtime; the default one is installed if there is none yet.
 #[inline]
-pub fn runtime() -> Option<&'static dyn ObjectRuntime> {
-    RUNTIME.get().copied()
+pub fn runtime() -> &'static dyn ObjectRuntime {
+    *RUNTIME.get_or_init(|| &value::ValueRuntime)
 }
 
-/// Drop the references held by `count` contiguous elements of `dtype` and
-/// leave zeros behind.
+/// Compare two attachments of dtypes.
+pub(crate) fn same_metadata(a: &Metadata, b: &Metadata) -> bool {
+    Arc::ptr_eq(a, b) || runtime().same_metadata(a, b)
+}
+
+/// Release what `count` contiguous elements of `dtype` own and leave zeros
+/// behind. Does nothing for dtypes that own nothing.
 ///
 /// # Safety
 /// The memory must hold initialised elements of `dtype`.
@@ -130,14 +186,10 @@ unsafe fn release_one(ptr: *mut u8, dtype: &DType) {
                 let slot = ptr as *mut RawObject;
                 let old = slot.read_unaligned();
                 slot.write_unaligned(std::ptr::null_mut());
-                if !old.is_null()
-                    && let Some(rt) = runtime()
-                {
-                    rt.decref(old);
-                }
+                drop(ObjectRef::from_owned(old));
             }
-            TypeNum::VString => { /* filled in by the StringDType module */ }
-            TypeNum::Void => match dtype.ext_kind() {
+            TypeNum::VString => crate::strings::vstring::release(ptr),
+            _ => match dtype.ext_kind() {
                 ExtKind::Struct { fields, .. } => {
                     for f in fields {
                         release_elements(ptr.add(f.offset), &f.dtype, 1);
@@ -148,7 +200,47 @@ unsafe fn release_one(ptr: *mut u8, dtype: &DType) {
                 }
                 _ => {}
             },
-            _ => {}
+        }
+    }
+}
+
+/// Turn a byte copy of `count` contiguous elements into independent elements by
+/// giving each its own references: the counterpart of [`release_elements`].
+///
+/// # Safety
+/// The memory must hold a byte copy of initialised elements of `dtype` that are
+/// still alive.
+pub unsafe fn clone_elements(ptr: *mut u8, dtype: &DType, count: usize) {
+    if !dtype.is_refcounted() {
+        return;
+    }
+    let size = dtype.itemsize();
+    for i in 0..count {
+        unsafe { clone_one(ptr.add(i * size), dtype) };
+    }
+}
+
+unsafe fn clone_one(ptr: *mut u8, dtype: &DType) {
+    unsafe {
+        match dtype.num() {
+            TypeNum::Object => {
+                let o = (ptr as *const RawObject).read_unaligned();
+                if !o.is_null() {
+                    runtime().incref(o);
+                }
+            }
+            TypeNum::VString => crate::strings::vstring::duplicate(ptr),
+            _ => match dtype.ext_kind() {
+                ExtKind::Struct { fields, .. } => {
+                    for f in fields {
+                        clone_elements(ptr.add(f.offset), &f.dtype, 1);
+                    }
+                }
+                ExtKind::SubArray { base, shape } => {
+                    clone_elements(ptr, base, shape.iter().product());
+                }
+                _ => {}
+            },
         }
     }
 }

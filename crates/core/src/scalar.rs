@@ -1,12 +1,11 @@
 //! Dynamically typed single values.
 
-use std::fmt;
-
+use crate::array::NdArray;
 use crate::dtype::{DType, DateTimeMeta, TypeNum};
 use crate::element::{Element, c64, c128, f16};
-use crate::object::{self, RawObject};
+use crate::object::ObjectRef;
 
-/// One array element, detached from its array.
+/// One array element, detached from its array: NumPy's scalar types.
 #[derive(Clone, Debug)]
 #[non_exhaustive]
 pub enum Scalar {
@@ -19,51 +18,108 @@ pub enum Scalar {
     U32(u32),
     I64(i64),
     U64(u64),
+    LongLong(i64),
+    ULongLong(u64),
     F16(f16),
     F32(f32),
     F64(f64),
+    LongDouble(f64),
     C64(c64),
     C128(c128),
+    CLongDouble(c128),
     /// `bytes_`, trailing NULs stripped.
     Bytes(Vec<u8>),
     /// `str_`, trailing NULs stripped. Code points are kept as `u32` because
     /// array memory may hold surrogates that are not valid `char`s.
     Str(Vec<u32>),
+    /// Element of a `StringDType` array; `None` is a missing value.
+    VString(Option<String>),
     /// Ticks since the epoch; `i64::MIN` is NaT.
     DateTime(i64, DateTimeMeta),
     TimeDelta(i64, DateTimeMeta),
-    /// Raw bytes of a `void` or structured element (native order, no refs).
-    Void(Vec<u8>, DType),
+    /// A `void`, structured or user-defined element as a 0-d array. An element
+    /// with fields shares memory with the array it was taken from, like
+    /// `numpy.void`.
+    Void(Box<NdArray>),
     Object(ObjectRef),
+}
+
+macro_rules! scalar_types {
+    ($($v:ident($t:ty) = $num:ident;)*) => {
+        impl Scalar {
+            /// Type number of the scalar's dtype.
+            pub fn num(&self) -> TypeNum {
+                match self {
+                    $(Scalar::$v(_) => TypeNum::$num,)*
+                    Scalar::Bytes(_) => TypeNum::String,
+                    Scalar::Str(_) => TypeNum::Unicode,
+                    Scalar::VString(_) => TypeNum::VString,
+                    Scalar::DateTime(..) => TypeNum::DateTime,
+                    Scalar::TimeDelta(..) => TypeNum::TimeDelta,
+                    Scalar::Void(a) => a.dtype().num(),
+                    Scalar::Object(_) => TypeNum::Object,
+                }
+            }
+
+            /// Read a number of native-order type `num`; `None` for other types.
+            ///
+            /// # Safety
+            /// `ptr` must point to a readable element of that type.
+            pub unsafe fn read_number(num: TypeNum, ptr: *const u8) -> Option<Scalar> {
+                unsafe {
+                    Some(match num {
+                        $(TypeNum::$num => Scalar::$v(<$t>::read(ptr)),)*
+                        _ => return None,
+                    })
+                }
+            }
+
+            /// Zero-dimensional array of a number; `None` for other types.
+            pub(crate) fn number_to_array(&self) -> Option<NdArray> {
+                Some(match self {
+                    $(Scalar::$v(v) => {
+                        NdArray::from_elem(*v).with_dtype(DType::builtin(TypeNum::$num))
+                    })*
+                    _ => return None,
+                })
+            }
+        }
+    };
+}
+scalar_types! {
+    Bool(bool) = Bool;
+    I8(i8) = Byte;
+    U8(u8) = UByte;
+    I16(i16) = Short;
+    U16(u16) = UShort;
+    I32(i32) = Int;
+    U32(u32) = UInt;
+    I64(i64) = Long;
+    U64(u64) = ULong;
+    LongLong(i64) = LongLong;
+    ULongLong(u64) = ULongLong;
+    F16(f16) = Half;
+    F32(f32) = Float;
+    F64(f64) = Double;
+    LongDouble(f64) = LongDouble;
+    C64(c64) = CFloat;
+    C128(c128) = CDouble;
+    CLongDouble(c128) = CLongDouble;
 }
 
 impl Scalar {
     pub fn dtype(&self) -> DType {
         match self {
-            Scalar::Bool(_) => DType::BOOL,
-            Scalar::I8(_) => DType::I8,
-            Scalar::U8(_) => DType::U8,
-            Scalar::I16(_) => DType::I16,
-            Scalar::U16(_) => DType::U16,
-            Scalar::I32(_) => DType::I32,
-            Scalar::U32(_) => DType::U32,
-            Scalar::I64(_) => DType::I64,
-            Scalar::U64(_) => DType::U64,
-            Scalar::F16(_) => DType::F16,
-            Scalar::F32(_) => DType::F32,
-            Scalar::F64(_) => DType::F64,
-            Scalar::C64(_) => DType::C64,
-            Scalar::C128(_) => DType::C128,
             Scalar::Bytes(b) => DType::bytes(b.len()),
             Scalar::Str(s) => DType::str_(s.len()),
             Scalar::DateTime(_, m) => DType::datetime(*m),
             Scalar::TimeDelta(_, m) => DType::timedelta(*m),
-            Scalar::Void(_, d) => d.clone(),
-            Scalar::Object(_) => DType::OBJECT,
+            Scalar::Void(a) => a.dtype().clone(),
+            _ => DType::builtin(self.num()),
         }
     }
 
-    /// Text of a `Str` scalar with invalid code points replaced.
+    /// Text of a string scalar with invalid code points replaced.
     pub fn as_text(&self) -> Option<String> {
         match self {
             Scalar::Str(s) => Some(
@@ -71,103 +127,26 @@ impl Scalar {
                     .map(|&c| char::from_u32(c).unwrap_or(char::REPLACEMENT_CHARACTER))
                     .collect(),
             ),
+            Scalar::VString(s) => s.clone(),
             _ => None,
         }
-    }
-
-    /// Read a numeric element of native-order type `num`.
-    ///
-    /// # Safety
-    /// `ptr` must point to a readable element of that type.
-    pub unsafe fn read_number(num: TypeNum, ptr: *const u8) -> Option<Scalar> {
-        unsafe { crate::with_number_type!(num, T => Some(T::read(ptr).into()), _ => None) }
     }
 }
 
 macro_rules! scalar_from {
-    ($($t:ty => $v:ident),* $(,)?) => {
-        $(impl From<$t> for Scalar { fn from(v: $t) -> Scalar { Scalar::$v(v) } })*
+    ($($t:ty => |$v:ident| $s:expr),* $(,)?) => {
+        $(impl From<$t> for Scalar { fn from($v: $t) -> Scalar { $s } })*
     };
 }
 scalar_from! {
-    bool => Bool, i8 => I8, u8 => U8, i16 => I16, u16 => U16, i32 => I32, u32 => U32,
-    i64 => I64, u64 => U64, f16 => F16, f32 => F32, f64 => F64, c64 => C64, c128 => C128,
-}
-impl From<&str> for Scalar {
-    fn from(s: &str) -> Scalar {
-        Scalar::Str(s.chars().map(|c| c as u32).collect())
-    }
-}
-impl From<String> for Scalar {
-    fn from(s: String) -> Scalar {
-        s.as_str().into()
-    }
-}
-impl From<&[u8]> for Scalar {
-    fn from(s: &[u8]) -> Scalar {
-        Scalar::Bytes(s.to_vec())
-    }
-}
-
-/// Owned reference to an object element.
-pub struct ObjectRef(RawObject);
-
-// Runtimes are `Send + Sync` and are responsible for their own locking.
-unsafe impl Send for ObjectRef {}
-unsafe impl Sync for ObjectRef {}
-
-impl ObjectRef {
-    /// Take ownership of a pointer returned by the runtime.
-    ///
-    /// # Safety
-    /// `raw` must be an owned reference (or null).
-    pub unsafe fn from_owned(raw: RawObject) -> ObjectRef {
-        ObjectRef(raw)
-    }
-    /// Create a new reference to a borrowed pointer.
-    ///
-    /// # Safety
-    /// `raw` must be alive (or null).
-    pub unsafe fn from_borrowed(raw: RawObject) -> ObjectRef {
-        if !raw.is_null()
-            && let Some(rt) = object::runtime()
-        {
-            unsafe { rt.incref(raw) };
-        }
-        ObjectRef(raw)
-    }
-    pub fn as_raw(&self) -> RawObject {
-        self.0
-    }
-    /// Give up ownership without releasing the reference.
-    pub fn into_raw(self) -> RawObject {
-        let raw = self.0;
-        std::mem::forget(self);
-        raw
-    }
-}
-impl Clone for ObjectRef {
-    fn clone(&self) -> Self {
-        unsafe { ObjectRef::from_borrowed(self.0) }
-    }
-}
-impl Drop for ObjectRef {
-    fn drop(&mut self) {
-        if !self.0.is_null()
-            && let Some(rt) = object::runtime()
-        {
-            unsafe { rt.decref(self.0) };
-        }
-    }
-}
-impl fmt::Debug for ObjectRef {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match object::runtime() {
-            Some(rt) if !self.0.is_null() => match unsafe { rt.repr(self.0) } {
-                Ok(s) => f.write_str(&s),
-                Err(_) => f.write_str("<object>"),
-            },
-            _ => f.write_str("None"),
-        }
-    }
+    bool => |v| Scalar::Bool(v), i8 => |v| Scalar::I8(v), u8 => |v| Scalar::U8(v),
+    i16 => |v| Scalar::I16(v), u16 => |v| Scalar::U16(v), i32 => |v| Scalar::I32(v),
+    u32 => |v| Scalar::U32(v), i64 => |v| Scalar::I64(v), u64 => |v| Scalar::U64(v),
+    isize => |v| Scalar::I64(v as i64), usize => |v| Scalar::U64(v as u64),
+    f16 => |v| Scalar::F16(v), f32 => |v| Scalar::F32(v), f64 => |v| Scalar::F64(v),
+    c64 => |v| Scalar::C64(v), c128 => |v| Scalar::C128(v),
+    &str => |v| Scalar::Str(v.chars().map(|c| c as u32).collect()),
+    String => |v| v.as_str().into(),
+    &[u8] => |v| Scalar::Bytes(v.to_vec()),
+    ObjectRef => |v| Scalar::Object(v),
 }
