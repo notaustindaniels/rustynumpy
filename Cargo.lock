@@ -362,6 +362,7 @@ name = "rustynumpy-testkit"
 version = "0.1.0"
 dependencies = [
  "flate2",
+ "num-bigint",
  "rustynumpy-core",
  "rustynumpy-math",
  "serde_json",
