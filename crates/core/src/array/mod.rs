@@ -510,6 +510,22 @@ impl NdArray {
     }
 }
 
+impl<T: Element> From<Vec<T>> for NdArray {
+    fn from(v: Vec<T>) -> Self {
+        Self::from_vec(v)
+    }
+}
+impl<T: Element> From<&[T]> for NdArray {
+    fn from(v: &[T]) -> Self {
+        Self::from_slice(v)
+    }
+}
+impl<T: Element, const N: usize> From<[T; N]> for NdArray {
+    fn from(v: [T; N]) -> Self {
+        Self::from_slice(&v)
+    }
+}
+
 /// Does every element of this layout lie inside `storage`?
 fn layout_fits(
     storage: &Storage,

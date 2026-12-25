@@ -1,0 +1,286 @@
+# Every public name of NumPy 2.5.3 and the module that provides it. `core::sorting` is
+# `crates/core/src/sorting`; `python` marks names that exist only in the Python layer.
+# Checked by tools/check_ownership.py.
+
+[numpy]
+"core::array" = """
+atleast_1d atleast_2d atleast_3d broadcast_arrays broadcast_shapes broadcast_to expand_dims imag
+isfortran isscalar iterable matrix_transpose may_share_memory moveaxis ndarray ndenumerate ndim
+ndindex permute_dims ravel real reshape rollaxis shape shares_memory size squeeze swapaxes transpose"""
+"core::cast" = "astype"
+"core::create" = """
+arange array asanyarray asarray ascontiguousarray asfortranarray concat concatenate copy copyto
+empty empty_like fromiter full full_like ones ones_like require resize zeros zeros_like"""
+"core::datetime" = "busday_count busday_offset busdaycalendar datetime_as_string datetime_data is_busday isnat"
+"core::dtype" = """
+bool bool_ byte bytes_ cdouble character clongdouble complex128 complex256 complex64 complexfloating
+csingle datetime64 double dtype flexible float128 float16 float32 float64 floating generic half
+inexact int16 int32 int64 int8 int_ intc integer intp long longdouble longlong number object_ short
+signedinteger single str_ timedelta64 ubyte uint uint16 uint32 uint64 uint8 uintc uintp ulong
+ulonglong unsignedinteger ushort void"""
+"core::dtype::info" = """
+ScalarType __array_namespace_info__ finfo iinfo iscomplexobj isdtype isrealobj issubdtype sctypeDict
+typecodes typename"""
+"core::dtype::promote" = "can_cast common_type min_scalar_type mintypecode promote_types result_type"
+"core::errstate" = "errstate getbufsize geterr geterrcall setbufsize seterr seterrcall"
+"core::index" = "newaxis"
+"core::index::funcs" = """
+argwhere choose compress count_nonzero diagonal extract flatnonzero nonzero place put putmask
+ravel_multi_index repeat take unravel_index where"""
+"core::io::npy" = "load memmap save savez savez_compressed"
+"core::io::text" = "fromregex genfromtxt loadtxt savetxt"
+"core::iter" = "broadcast flatiter nditer nested_iters"
+"core::linear" = "convolve correlate cross dot inner kron matmul matvec outer tensordot vdot vecdot vecmat"
+"core::linear::einsum" = "einsum einsum_path"
+"core::loops::arith" = """
+absolute conjugate divmod floor_divide negative positive reciprocal remainder sign square
+true_divide"""
+"core::loops::arith_ext" = """
+bitwise_and bitwise_count bitwise_or bitwise_xor float_power gcd invert lcm left_shift power
+right_shift"""
+"core::loops::basic" = "add multiply subtract"
+"core::loops::compare" = """
+clip equal fmax fmin greater greater_equal less less_equal logical_and logical_not logical_or
+logical_xor maximum minimum not_equal"""
+"core::loops::math" = """
+arccos arccosh arcsin arcsinh arctan arctan2 arctanh cbrt ceil copysign cos cosh deg2rad degrees exp
+exp2 expm1 fabs floor fmod frexp heaviside hypot isfinite isinf isnan ldexp log log10 log1p log2
+logaddexp logaddexp2 modf nextafter rad2deg radians rint signbit sin sinh spacing sqrt tan tanh
+trunc"""
+"core::manip" = """
+append array_split block c_ column_stack delete diag diag_indices diag_indices_from diagflat dsplit
+dstack eye fill_diagonal flip fliplr flipud fromfunction geomspace hsplit hstack identity index_exp
+indices insert ix_ linspace logspace mask_indices meshgrid mgrid ogrid put_along_axis r_ roll rot90
+s_ split stack take_along_axis tile tri tril tril_indices tril_indices_from trim_zeros triu
+triu_indices triu_indices_from unstack vander vsplit vstack"""
+"core::printing" = """
+array2string array_repr array_str format_float_positional format_float_scientific get_printoptions
+printoptions set_printoptions"""
+"core::raw" = "base_repr binary_repr bincount digitize frombuffer fromfile fromstring interp packbits unpackbits"
+"core::reductions" = """
+all allclose amax amin any argmax argmin around array_equal array_equiv cumprod cumsum
+cumulative_prod cumulative_sum isclose max mean min prod ptp round std sum trace var"""
+"core::sorting" = "argpartition argsort lexsort partition searchsorted sort sort_complex"
+"core::ufunc" = "ufunc"
+"core::ufunc::pyfunc" = "frompyfunc"
+"core::umath" = """
+abs acos acosh asin asinh atan atan2 atanh bitwise_invert bitwise_left_shift bitwise_not
+bitwise_right_shift conj divide mod pow"""
+"lib::apply" = "apply_along_axis apply_over_axes vectorize"
+"lib::functions" = """
+angle bartlett blackman diff fix gradient hamming hanning i0 isneginf isposinf kaiser piecewise
+select sinc trapezoid unwrap"""
+"lib::histograms" = "histogram histogram2d histogram_bin_edges histogramdd"
+"lib::matrix" = "asmatrix bmat matrix"
+"lib::nanfunctions" = """
+nanargmax nanargmin nancumprod nancumsum nanmax nanmean nanmedian nanmin nanpercentile nanprod
+nanquantile nanstd nansum nanvar"""
+"lib::pad" = "pad"
+"lib::poly" = "poly poly1d polyadd polyder polydiv polyfit polyint polymul polysub polyval roots"
+"lib::rec" = "recarray record"
+"lib::setops" = """
+ediff1d intersect1d isin setdiff1d setxor1d union1d unique unique_all unique_counts unique_inverse
+unique_values"""
+"lib::statistics" = "average corrcoef cov median percentile quantile"
+"lib::type_check" = "asarray_chkfinite iscomplex isreal nan_to_num real_if_close"
+"python" = "from_dlpack"
+"rustynumpy" = """
+False_ True_ __version__ e euler_gamma get_include inf info little_endian nan pi show_config
+show_runtime test"""
+
+["numpy.linalg"]
+"linalg::basic" = """
+LinAlgError cholesky cross det diagonal inv matmul matrix_power matrix_transpose multi_dot outer qr
+slogdet solve tensordot tensorinv tensorsolve trace vecdot"""
+"linalg::norms" = "cond matrix_norm matrix_rank norm vector_norm"
+"linalg::spectral" = "eig eigh eigvals eigvalsh lstsq pinv svd svdvals"
+
+["numpy.fft"]
+"fft::helper" = "fftfreq fftshift ifftshift rfftfreq"
+"fft::transforms" = "fft fft2 fftn hfft ifft ifft2 ifftn ihfft irfft irfft2 irfftn rfft rfft2 rfftn"
+
+["numpy.random"]
+"random::bitgen" = "BitGenerator MT19937 PCG64 PCG64DXSM Philox SFC64 SeedSequence"
+"random::generator" = "Generator default_rng"
+"random::mtrand" = """
+RandomState beta binomial bytes chisquare choice dirichlet exponential f gamma geometric get_state
+gumbel hypergeometric laplace logistic lognormal logseries multinomial multivariate_normal
+negative_binomial noncentral_chisquare noncentral_f normal pareto permutation poisson power rand
+randint randn random random_integers random_sample ranf rayleigh sample seed set_state shuffle
+standard_cauchy standard_exponential standard_gamma standard_normal standard_t triangular uniform
+vonmises wald weibull zipf"""
+
+["numpy.polynomial"]
+"polynomial::chebyshev" = "Chebyshev"
+"polynomial::hermite" = "Hermite"
+"polynomial::hermite_e" = "HermiteE"
+"polynomial::laguerre" = "Laguerre"
+"polynomial::legendre" = "Legendre"
+"polynomial::polynomial" = "Polynomial"
+"polynomial::series" = "set_default_printstyle"
+
+["numpy.polynomial.polynomial"]
+"polynomial::polynomial" = """
+Polynomial polyadd polycompanion polyder polydiv polydomain polyfit polyfromroots polygrid2d
+polygrid3d polyint polyline polymul polymulx polyone polypow polyroots polysub polytrim polyval
+polyval2d polyval3d polyvalfromroots polyvalnd polyvander polyvander2d polyvander3d polyx polyzero"""
+
+["numpy.polynomial.chebyshev"]
+"polynomial::chebyshev" = """
+Chebyshev cheb2poly chebadd chebcompanion chebder chebdiv chebdomain chebfit chebfromroots chebgauss
+chebgrid2d chebgrid3d chebint chebinterpolate chebline chebmul chebmulx chebone chebpow chebpts1
+chebpts2 chebroots chebsub chebtrim chebval chebval2d chebval3d chebvalnd chebvander chebvander2d
+chebvander3d chebweight chebx chebzero poly2cheb"""
+
+["numpy.polynomial.legendre"]
+"polynomial::legendre" = """
+Legendre leg2poly legadd legcompanion legder legdiv legdomain legfit legfromroots leggauss leggrid2d
+leggrid3d legint legline legmul legmulx legone legpow legroots legsub legtrim legval legval2d
+legval3d legvalnd legvander legvander2d legvander3d legweight legx legzero poly2leg"""
+
+["numpy.polynomial.hermite"]
+"polynomial::hermite" = """
+Hermite herm2poly hermadd hermcompanion hermder hermdiv hermdomain hermfit hermfromroots hermgauss
+hermgrid2d hermgrid3d hermint hermline hermmul hermmulx hermone hermpow hermroots hermsub hermtrim
+hermval hermval2d hermval3d hermvalnd hermvander hermvander2d hermvander3d hermweight hermx hermzero
+poly2herm"""
+
+["numpy.polynomial.hermite_e"]
+"polynomial::hermite_e" = """
+HermiteE herme2poly hermeadd hermecompanion hermeder hermediv hermedomain hermefit hermefromroots
+hermegauss hermegrid2d hermegrid3d hermeint hermeline hermemul hermemulx hermeone hermepow
+hermeroots hermesub hermetrim hermeval hermeval2d hermeval3d hermevalnd hermevander hermevander2d
+hermevander3d hermeweight hermex hermezero poly2herme"""
+
+["numpy.polynomial.laguerre"]
+"polynomial::laguerre" = """
+Laguerre lag2poly lagadd lagcompanion lagder lagdiv lagdomain lagfit lagfromroots laggauss laggrid2d
+laggrid3d lagint lagline lagmul lagmulx lagone lagpow lagroots lagsub lagtrim lagval lagval2d
+lagval3d lagvalnd lagvander lagvander2d lagvander3d lagweight lagx lagzero poly2lag"""
+
+["numpy.polynomial.polyutils"]
+"polynomial::polyutils" = "as_series format_float getdomain mapdomain mapparms trimcoef trimseq"
+
+["numpy.ma"]
+"ma::array" = """
+MAError MaskError MaskType MaskedArray array asanyarray asarray bool_ common_fill_value copy
+default_fill_value filled fix_invalid flatten_structured_array fromflex getdata ids isMA
+isMaskedArray isarray masked masked_array masked_equal masked_greater masked_greater_equal
+masked_inside masked_invalid masked_less masked_less_equal masked_not_equal masked_object
+masked_outside masked_print_option masked_singleton masked_values masked_where maximum_fill_value
+minimum_fill_value mvoid set_fill_value"""
+"ma::extras" = """
+apply_along_axis apply_over_axes atleast_1d atleast_2d atleast_3d average clump_masked
+clump_unmasked column_stack compress_cols compress_nd compress_rowcols compress_rows corrcoef
+count_masked cov diagflat dstack ediff1d flatnotmasked_contiguous flatnotmasked_edges hsplit hstack
+in1d intersect1d isin mask_cols mask_rowcols mask_rows masked_all masked_all_like median mr_
+ndenumerate notmasked_contiguous notmasked_edges polyfit row_stack setdiff1d setxor1d stack union1d
+unique vander vstack"""
+"ma::functions" = """
+abs absolute add all allclose allequal alltrue amax amin angle anom anomalies any append arange
+arccos arccosh arcsin arcsinh arctan arctan2 arctanh argmax argmin argsort around bitwise_and
+bitwise_or bitwise_xor ceil choose clip compress compressed concatenate conjugate convolve correlate
+cos cosh count cumprod cumsum diag diagonal diff divide dot empty empty_like equal exp expand_dims
+fabs floor floor_divide fmod frombuffer fromfunction greater greater_equal hypot identity indices
+inner innerproduct left_shift less less_equal log log10 log2 logical_and logical_not logical_or
+logical_xor max maximum mean min minimum mod multiply ndim negative nonzero not_equal ones ones_like
+outer outerproduct power prod product ptp put putmask ravel remainder repeat reshape resize
+right_shift round round_ shape sin sinh size sometrue sort sqrt squeeze std subtract sum swapaxes
+take tan tanh trace transpose true_divide var where zeros zeros_like"""
+"ma::masks" = """
+flatten_mask getmask getmaskarray harden_mask is_mask is_masked make_mask make_mask_descr
+make_mask_none mask_or nomask soften_mask"""
+
+["numpy.ma.mrecords"]
+"ma::mrecords" = "MaskedRecords addfield fromarrays fromrecords fromtextfile mrecarray"
+
+["numpy.char"]
+"core::strings::chararray" = "array asarray chararray"
+"core::strings::fixed" = """
+add capitalize center compare_chararrays count decode encode endswith equal expandtabs find greater
+greater_equal index isalnum isalpha isdecimal isdigit islower isnumeric isspace istitle isupper join
+less less_equal ljust lower lstrip mod multiply not_equal partition replace rfind rindex rjust
+rpartition rsplit rstrip split splitlines startswith str_len strip swapcase title translate upper
+zfill"""
+
+["numpy.strings"]
+"core::strings::fixed" = """
+add capitalize center count decode encode endswith equal expandtabs find greater greater_equal index
+isalnum isalpha isdecimal isdigit islower isnumeric isspace istitle isupper less less_equal ljust
+lower lstrip mod multiply not_equal partition replace rfind rindex rjust rpartition rstrip slice
+startswith str_len strip swapcase title translate upper zfill"""
+
+["numpy.rec"]
+"lib::rec" = "array find_duplicate format_parser fromarrays fromfile fromrecords fromstring recarray record"
+
+["numpy.testing"]
+"lib::testing" = """
+BLAS_SUPPORTS_FPE HAS_LAPACK64 HAS_REFCOUNT IS_64BIT IS_EDITABLE IS_INSTALLED IS_MUSL IS_PYPY
+IS_PYSTON IS_WASM IgnoreException KnownFailureException NOGIL_BUILD NUMPY_ROOT SkipTest TestCase
+assert_ assert_allclose assert_almost_equal assert_approx_equal assert_array_almost_equal
+assert_array_almost_equal_nulp assert_array_compare assert_array_equal assert_array_less
+assert_array_max_ulp assert_equal assert_no_gc_cycles assert_no_warnings assert_raises
+assert_raises_regex assert_string_equal assert_warns break_cycles build_err_msg check_support_sve
+clear_and_catch_warnings decorate_methods jiffies measure memusage print_assert_equal run_threaded
+rundocs runstring suppress_warnings tempdir temppath verbose"""
+
+["numpy.lib"]
+"core::iter" = "Arrayterator"
+"python" = "add_docstring add_newdoc tracemalloc_domain"
+"rustynumpy" = "NumpyVersion"
+
+["numpy.lib.array_utils"]
+"core::array" = "byte_bounds normalize_axis_index normalize_axis_tuple"
+
+["numpy.lib.format"]
+"core::io::npy" = """
+ARRAY_ALIGN BUFFER_SIZE EXPECTED_KEYS GROWTH_AXIS_MAX_DIGITS MAGIC_LEN MAGIC_PREFIX descr_to_dtype
+drop_metadata dtype_to_descr header_data_from_array_1_0 isfileobj magic open_memmap read_array
+read_array_header_1_0 read_array_header_2_0 read_magic write_array write_array_header_1_0
+write_array_header_2_0"""
+
+["numpy.lib.introspect"]
+"rustynumpy" = "opt_func_info"
+
+["numpy.lib.mixins"]
+"python" = "NDArrayOperatorsMixin"
+
+["numpy.lib.npyio"]
+"core::io::npy" = "DataSource NpzFile"
+
+["numpy.lib.recfunctions"]
+"ma::recfunctions" = """
+append_fields apply_along_fields assign_fields_by_name drop_fields find_duplicates flatten_descr
+get_fieldstructure get_names get_names_flat join_by merge_arrays rec_append_fields rec_drop_fields
+rec_join recursive_fill_fields rename_fields repack_fields require_fields stack_arrays
+structured_to_unstructured unstructured_to_structured"""
+
+["numpy.lib.scimath"]
+"lib::scimath" = "arccos arcsin arctanh log log10 log2 logn power sqrt"
+
+["numpy.lib.stride_tricks"]
+"core::array::stride_tricks" = "as_strided sliding_window_view"
+
+["numpy.lib.user_array"]
+"lib::user_array" = "container"
+
+["numpy.dtypes"]
+"core::dtype" = """
+BoolDType ByteDType BytesDType CLongDoubleDType Complex128DType Complex64DType DateTime64DType
+Float16DType Float32DType Float64DType Int16DType Int32DType Int64DType Int8DType IntDType LongDType
+LongDoubleDType LongLongDType ObjectDType ShortDType StrDType StringDType TimeDelta64DType
+UByteDType UInt16DType UInt32DType UInt64DType UInt8DType UIntDType ULongDType ULongLongDType
+UShortDType VoidDType"""
+"python" = "register_dlpack_dtype"
+
+["numpy.exceptions"]
+"core::error" = """
+AxisError ComplexWarning DTypePromotionError ModuleDeprecationWarning TooHardError
+VisibleDeprecationWarning"""
+
+["numpy.ctypeslib"]
+"python" = "as_array as_ctypes as_ctypes_type c_intp load_library ndpointer"
+
+["numpy.matlib"]
+"lib::matrix" = "empty eye identity ones repmat zeros"
+"random::mtrand" = "rand randn"

@@ -4,8 +4,10 @@ description = "Random number generation: a stream-compatible port of numpy.rando
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license.workspace = true
+license = "BSD-3-Clause AND MIT"
 repository.workspace = true
+readme.workspace = true
+exclude = ["/tests"]
 
 [lints]
 workspace = true

@@ -9,6 +9,7 @@ use std::fmt;
 /// MSVC or on macOS/arm64.
 #[repr(u8)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
+#[non_exhaustive]
 pub enum TypeNum {
     Bool = 0,
     Byte = 1,

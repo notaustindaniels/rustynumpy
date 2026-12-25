@@ -1,6 +1,7 @@
 //! Elementwise calls: broadcasting, allocation of outputs, choice between the
 //! direct and the buffered path, `out=` and `where=`.
 
+use rustynumpy_math::fpe::FpFlags;
 use smallvec::SmallVec;
 
 use super::UFunc;
@@ -8,6 +9,7 @@ use crate::args::{Axis, Casting, Order};
 use crate::array::NdArray;
 use crate::dtype::TypeArg;
 use crate::error::Result;
+use crate::errstate;
 use crate::operand::Operand;
 
 /// Keyword arguments of a ufunc call.
@@ -73,6 +75,18 @@ impl UFunc {
         inputs: &[Operand],
         opts: &UFuncOpts,
     ) -> Result<SmallVec<[NdArray; 2]>> {
+        let (out, flags) = self.call_status(inputs, opts)?;
+        errstate::report(&self.name, flags)?;
+        Ok(out)
+    }
+
+    /// Like [`UFunc::call_with`], but returns the floating point errors of the
+    /// loop instead of handling them as `errstate` says.
+    pub fn call_status(
+        &self,
+        inputs: &[Operand],
+        opts: &UFuncOpts,
+    ) -> Result<(SmallVec<[NdArray; 2]>, FpFlags)> {
         let _ = (inputs, opts);
         crate::bail!(NotImplemented, "ufunc '{}' cannot be called yet", self.name)
     }

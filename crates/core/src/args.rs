@@ -54,6 +54,7 @@ impl FromStr for Order {
 /// Deliberately not ordered: `SameValue` is not a level between the others. Use
 /// [`Casting::allows`] to test what a conversion needs against it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Casting {
     No,
     Equiv,

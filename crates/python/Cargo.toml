@@ -1,0 +1,32 @@
+[package]
+name = "rustynumpy-python"
+description = "Python extension that replaces NumPy's compiled modules"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+name = "_rustynumpy"
+crate-type = ["cdylib"]
+# The library needs a running interpreter: it is tested from Python.
+test = false
+doctest = false
+bench = false
+
+[lints]
+workspace = true
+
+[dependencies]
+rustynumpy-core.workspace = true
+rustynumpy-fft.workspace = true
+rustynumpy-linalg.workspace = true
+rustynumpy-math.workspace = true
+rustynumpy-random.workspace = true
+bitflags.workspace = true
+num-bigint.workspace = true
+num-complex.workspace = true
+pyo3 = { workspace = true, features = ["extension-module", "num-bigint"] }
+smallvec.workspace = true

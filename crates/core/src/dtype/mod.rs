@@ -161,6 +161,7 @@ pub struct DTypeExt {
 
 /// Parameters of structured, subarray, `StringDType` and user-defined dtypes.
 #[derive(Clone, Default)]
+#[non_exhaustive]
 pub enum ExtKind {
     /// Nothing but metadata or a scalar type.
     #[default]

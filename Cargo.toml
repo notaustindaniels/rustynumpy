@@ -8,18 +8,18 @@ edition = "2024"
 rust-version = "1.90"
 license = "BSD-3-Clause"
 repository = "https://github.com/notaustindaniels/rustynumpy"
+readme = "README.md"
 
 [workspace.dependencies]
-rustynumpy-math = { path = "crates/math", version = "0.1.0" }
-rustynumpy-core = { path = "crates/core", version = "0.1.0" }
-rustynumpy-linalg = { path = "crates/linalg", version = "0.1.0" }
-rustynumpy-fft = { path = "crates/fft", version = "0.1.0" }
-rustynumpy-random = { path = "crates/random", version = "0.1.0" }
-rustynumpy-lib = { path = "crates/lib", version = "0.1.0" }
-rustynumpy-polynomial = { path = "crates/polynomial", version = "0.1.0" }
-rustynumpy-ma = { path = "crates/ma", version = "0.1.0" }
-rustynumpy-testkit = { path = "crates/testkit", version = "0.1.0" }
-rustynumpy = { path = "crates/rustynumpy", version = "0.1.0" }
+rustynumpy-math = { path = "crates/math", version = "=0.1.0" }
+rustynumpy-core = { path = "crates/core", version = "=0.1.0" }
+rustynumpy-linalg = { path = "crates/linalg", version = "=0.1.0" }
+rustynumpy-fft = { path = "crates/fft", version = "=0.1.0" }
+rustynumpy-random = { path = "crates/random", version = "=0.1.0" }
+rustynumpy-lib = { path = "crates/lib", version = "=0.1.0" }
+rustynumpy-polynomial = { path = "crates/polynomial", version = "=0.1.0" }
+rustynumpy-ma = { path = "crates/ma", version = "=0.1.0" }
+rustynumpy-testkit = { path = "crates/testkit" } # never published, so no version
 
 bitflags = "2"
 flate2 = "1"
@@ -29,6 +29,7 @@ memmap2 = "0.9"
 num-bigint = "0.4"
 num-complex = "0.4"
 num-traits = "0.2"
+pyo3 = "0.30"
 serde_json = "1"
 smallvec = { version = "1", features = ["union", "const_generics"] }
 
@@ -40,6 +41,8 @@ unused_must_use = "deny"
 unused_dependencies = "allow"
 
 [workspace.lints.clippy]
+# `Arc`s may hold objects, which stay on one thread: see ARCHITECTURE.md 3.1.
+arc_with_non_send_sync = "allow"
 # Error messages and formulas are easier to compare with NumPy's source as written there.
 manual_range_contains = "allow"
 missing_safety_doc = "allow"
@@ -65,5 +68,6 @@ codegen-units = 16
 [profile.fastrel]
 inherits = "release"
 opt-level = 2
+debug-assertions = true # keeps the layout checks of `NdArray::from_raw_parts`
 incremental = true
 codegen-units = 64
