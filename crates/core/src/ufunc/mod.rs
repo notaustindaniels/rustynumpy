@@ -276,6 +276,7 @@ impl Row {
 }
 
 /// A universal function.
+#[allow(dead_code)] // the search for loops, which needs all of it, comes with `dispatch`
 pub struct UFunc {
     pub(crate) name: String,
     pub(crate) nin: usize,
@@ -351,24 +352,15 @@ pub(crate) fn test_ctx() -> LoopCtx<'static> {
 mod tests {
     use super::*;
 
-    /// Rows that NumPy lists and nobody has written a kernel for.
     #[test]
+    #[ignore = "for the time when all loops are written"]
     fn every_row_has_a_kernel() {
-        let missing: Vec<String> = table::ALL
-            .iter()
-            .flat_map(|u| {
-                let missing =
-                    u.rows.iter().zip(u.types()).filter(|(r, _)| matches!(r, Row::Missing(_)));
-                missing.map(|(_, t)| format!("{} {t}", u.name)).collect::<Vec<_>>()
-            })
-            .collect();
-        // Lower this number as kernels arrive. The last package removes it.
-        const KNOWN_MISSING: usize = usize::MAX;
-        assert!(
-            missing.len() <= KNOWN_MISSING,
-            "{} rows without kernel: {missing:?}",
-            missing.len()
-        );
+        let mut missing = vec![];
+        for u in table::ALL {
+            let rows = u.rows.iter().zip(u.types()).filter(|(r, _)| matches!(r, Row::Missing(_)));
+            missing.extend(rows.map(|(_, types)| format!("{} {types}", u.name)));
+        }
+        assert!(missing.is_empty(), "{} rows without kernel: {missing:?}", missing.len());
     }
 
     #[test]

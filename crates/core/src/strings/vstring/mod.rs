@@ -3,4 +3,4 @@
 mod element;
 pub(crate) mod ufuncs;
 
-pub use element::{duplicate, get, release, set};
+pub use element::{Element, duplicate, get, release, set};

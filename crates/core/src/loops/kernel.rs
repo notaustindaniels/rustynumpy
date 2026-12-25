@@ -6,7 +6,7 @@
 //! costs nothing extra.
 
 use std::marker::PhantomData;
-use std::mem::{MaybeUninit, size_of};
+use std::mem::size_of;
 use std::sync::OnceLock;
 
 use crate::element::Element;
@@ -105,7 +105,7 @@ pub fn select<K: Kernel>() -> LoopFn {
 fn conjure<F: Copy>() -> F {
     const { assert!(size_of::<F>() == 0, "loop closures cannot capture") };
     // SAFETY: `F` is zero-sized and `Copy`, and the caller owned a value of it.
-    unsafe { MaybeUninit::<F>::uninit().assume_init() }
+    unsafe { std::mem::transmute_copy(&()) }
 }
 
 pub struct Unary<A, O, F>(PhantomData<(A, O, F)>);

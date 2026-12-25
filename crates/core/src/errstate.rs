@@ -165,7 +165,7 @@ pub fn set(state: ErrState) -> Result<ErrState> {
     if state.bufsize < 5 {
         return Err(Error::value(format!("Buffer size, {}, is too small", state.bufsize)));
     }
-    if state.bufsize % 16 != 0 {
+    if !state.bufsize.is_multiple_of(16) {
         return Err(Error::value(format!(
             "Buffer size, {}, is not a multiple of 16",
             state.bufsize
@@ -277,6 +277,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore)] // Miri does not track floating point flags
     fn modes() {
         let raise = ErrState::default().with_mode(ALL, ErrMode::Raise);
         let e = with(raise.clone(), divide).unwrap_err();

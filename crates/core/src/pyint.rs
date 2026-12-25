@@ -85,15 +85,15 @@ impl PyInt {
 fn big_to_f64(b: &BigInt) -> Option<f64> {
     let mag = b.magnitude();
     let shift = mag.bits().saturating_sub(64);
-    if shift > 1024 {
-        return None;
+    if shift > 960 {
+        return None; // at least 2**1024
     }
     let mut top = (mag >> shift).to_u64()?;
     // Keep a sticky bit, so that the conversion below rounds once and correctly.
     if shift > 0 && mag.trailing_zeros().is_some_and(|z| z < shift) {
         top |= 1;
     }
-    let v = top as f64 * 2f64.powi(shift as i32);
+    let v = top as f64 * f64::from_bits((1023 + shift) << 52);
     let v = if b.sign() == num_bigint::Sign::Minus { -v } else { v };
     v.is_finite().then_some(v)
 }
@@ -166,11 +166,12 @@ mod tests {
     fn conversion_to_float_rounds_to_even() {
         let p = |k: u32| BigInt::from(1) << k;
         let f = |b: BigInt| PyInt::from(b).to_f64().unwrap();
-        assert_eq!(f(p(100) + 1), 2f64.powi(100));
+        let two_to = |n: u32| (1u128 << n) as f64;
+        assert_eq!(f(p(100) + 1), two_to(100));
         // Ties go to the even neighbour, unless a lower bit is set.
-        assert_eq!(f(p(100) + p(47)), 2f64.powi(100));
-        assert_eq!(f(p(100) + p(47) + 1), 2f64.powi(100) + 2f64.powi(48));
-        assert_eq!(f(-(p(100) + p(48) + p(47))), -(2f64.powi(100) + 2f64.powi(49)));
+        assert_eq!(f(p(100) + p(47)), two_to(100));
+        assert_eq!(f(p(100) + p(47) + 1), two_to(100) + two_to(48));
+        assert_eq!(f(-(p(100) + p(48) + p(47))), -(two_to(100) + two_to(49)));
         assert_eq!(f(p(1024) - p(971)), f64::MAX);
         let e = PyInt::from(p(1024) - 1).to_f64().unwrap_err();
         assert_eq!(e.message(), "int too large to convert to float");

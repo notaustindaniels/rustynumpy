@@ -98,16 +98,42 @@ pub unsafe fn get<'a>(ptr: *const u8) -> Option<&'a str> {
     }
 }
 
-/// Replace the element at `ptr`. `text` may point into the old element.
+/// An element that is not part of an array.
+pub struct Element(Raw);
+
+impl Element {
+    pub fn new(text: Option<&str>) -> Element {
+        Element(Raw::new(text))
+    }
+
+    /// Move the element into an array, replacing the one at `ptr`.
+    ///
+    /// Use this instead of [`set`] if the text may come from the element that is
+    /// replaced, as in `a[...] = np.strings.strip(a)` without a buffer.
+    ///
+    /// # Safety
+    /// `ptr` must hold an initialised element.
+    pub unsafe fn store(self, ptr: *mut u8) {
+        unsafe {
+            release(ptr);
+            self.0.write(ptr);
+        }
+        std::mem::forget(self);
+    }
+}
+
+impl Drop for Element {
+    fn drop(&mut self) {
+        unsafe { release(&raw mut self.0 as *mut u8) }
+    }
+}
+
+/// Replace the element at `ptr`.
 ///
 /// # Safety
-/// `ptr` must hold an initialised element.
+/// `ptr` must hold an initialised element, and `text` must not point into it.
 pub unsafe fn set(ptr: *mut u8, text: Option<&str>) {
-    let new = Raw::new(text);
-    unsafe {
-        release(ptr);
-        new.write(ptr);
-    }
+    unsafe { Element::new(text).store(ptr) }
 }
 
 /// Free what the element at `ptr` owns and leave the empty string.
@@ -157,10 +183,11 @@ mod tests {
                 assert_eq!((get(a), get(b)), (Some(""), text));
                 // The new text may be a part of the old one.
                 if let Some(t) = get(b).filter(|t| !t.is_empty()) {
-                    set(b, Some(&t[1..]));
+                    Element::new(Some(&t[1..])).store(b);
                     assert_eq!(get(b), Some(&text.unwrap()[1..]));
                 }
                 release(b);
+                drop(Element::new(text));
             }
         }
     }

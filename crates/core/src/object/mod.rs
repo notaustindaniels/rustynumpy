@@ -124,6 +124,7 @@ pub unsafe trait ObjectRuntime: Send + Sync {
     }
 
     /// Box a constant as the natural object (`int`, `float`, `str`, ...).
+    #[allow(clippy::wrong_self_convention)]
     fn from_scalar(&self, value: &Scalar) -> Result<ObjectRef>;
     /// The element at `src` as an object, like `arr.item()` or, for dtypes
     /// without natural object, like `arr[()]`.

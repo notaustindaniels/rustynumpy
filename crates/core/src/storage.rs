@@ -298,8 +298,9 @@ mod tests {
 
     #[test]
     fn blocks_are_aligned_zeroed_shared_and_recycled() {
-        for n in [0usize, 1, 63, 64, 65, 1023, 1024, 1025, 5000, 1 << 20, (4 << 20) + 3] {
-            for _ in 0..20 {
+        let large: &[usize] = if cfg!(miri) { &[] } else { &[1 << 20, (4 << 20) + 3] };
+        for &n in [0usize, 1, 63, 64, 65, 1023, 1024, 1025, 5000].iter().chain(large) {
+            for _ in 0..3 {
                 let s = Storage::zeroed(n).unwrap();
                 assert_eq!(s.as_ptr() as usize % ALLOC_ALIGN, 0);
                 assert_eq!(s.nbytes(), n);

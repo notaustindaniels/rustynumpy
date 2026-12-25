@@ -464,7 +464,7 @@ mod tests {
         assert_eq!(axes([-1, 0], 3).unwrap(), [0, 2]);
         assert_eq!(axes((1usize, -3), 3).unwrap(), [0, 1]);
         assert_eq!(axes((), 3).unwrap(), Vec::<usize>::new());
-        assert_eq!(axes(&vec![1i64], 2).unwrap(), [1]);
+        assert_eq!(axes(vec![1i64], 2).unwrap(), [1]);
         assert_eq!(axes(0, 0).unwrap(), Vec::<usize>::new());
         assert_eq!(axes([0, 0], 2).unwrap_err().message(), "duplicate value in 'axis'");
         assert_eq!(
