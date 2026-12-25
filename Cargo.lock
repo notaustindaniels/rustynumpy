@@ -71,6 +71,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
+name = "libc"
+version = "0.2.192"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308"
+
+[[package]]
 name = "libm"
 version = "0.2.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -81,6 +87,15 @@ name = "memchr"
 version = "2.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
+
+[[package]]
+name = "memmap2"
+version = "0.9.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6b0ca1155a9ecc25aa12e8313a119f32edf0255fea2f44839c4ac0a12b2ac157"
+dependencies = [
+ "libc",
+]
 
 [[package]]
 name = "miniz_oxide"
@@ -168,7 +183,9 @@ name = "rustynumpy-core"
 version = "0.1.0"
 dependencies = [
  "bitflags",
+ "flate2",
  "half",
+ "memmap2",
  "num-bigint",
  "num-complex",
  "num-traits",
@@ -223,6 +240,7 @@ dependencies = [
  "libm",
  "num-complex",
  "num-traits",
+ "rustynumpy-testkit",
 ]
 
 [[package]]
@@ -240,6 +258,8 @@ name = "rustynumpy-random"
 version = "0.1.0"
 dependencies = [
  "rustynumpy-core",
+ "rustynumpy-lib",
+ "rustynumpy-linalg",
  "rustynumpy-math",
  "rustynumpy-testkit",
 ]
@@ -249,6 +269,8 @@ name = "rustynumpy-testkit"
 version = "0.1.0"
 dependencies = [
  "flate2",
+ "rustynumpy-core",
+ "rustynumpy-math",
  "serde_json",
 ]
 

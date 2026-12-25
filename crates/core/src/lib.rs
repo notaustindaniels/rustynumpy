@@ -13,13 +13,16 @@ compile_error!("rustynumpy supports 64-bit targets only");
 pub mod args;
 pub mod array;
 pub mod cast;
+pub mod datetime;
 pub mod dtype;
 pub mod element;
 pub mod error;
 pub mod object;
+pub mod pytext;
 pub mod scalar;
 pub mod storage;
 pub mod strided;
+pub mod strings;
 pub mod warnings;
 
 pub use args::{Axis, Casting, Order};

@@ -36,6 +36,9 @@ smallvec = { version = "1", features = ["union", "const_generics"] }
 unsafe_op_in_unsafe_fn = "allow"
 unused_must_use = "deny"
 
+[workspace.lints.cargo]
+unused_dependencies = "allow"
+
 [workspace.lints.clippy]
 missing_safety_doc = "allow"
 too_many_arguments = "allow"

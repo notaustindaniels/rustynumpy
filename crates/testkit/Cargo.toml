@@ -11,5 +11,7 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
+rustynumpy-core.workspace = true
+rustynumpy-math.workspace = true
 serde_json.workspace = true
 flate2.workspace = true

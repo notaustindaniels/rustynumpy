@@ -12,6 +12,8 @@ workspace = true
 
 [dependencies]
 rustynumpy-core.workspace = true
+rustynumpy-lib.workspace = true
+rustynumpy-linalg.workspace = true
 rustynumpy-math.workspace = true
 
 [dev-dependencies]
