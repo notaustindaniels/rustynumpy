@@ -6,6 +6,9 @@ to the corresponding Rust code:
 
 | part | ported from | license |
 | --- | --- | --- |
+| `crates/core` (`pytext`: Python's text forms and parsing of numbers) | CPython's algorithms, Python Software Foundation | [PSF 2.0](python.txt) |
+| `crates/core` (`strings::search`) | CPython's `fastsearch.h` as adapted by NumPy | [PSF 2.0](python.txt) |
+| `crates/core` (`strings::unicode_tables`) | generated from the Unicode Character Database | [Unicode 3.0](unicode.txt) |
 | `crates/fft` | pocketfft, Max-Planck-Society | [BSD 3-Clause](pocketfft.md) |
 | `crates/linalg` | reference LAPACK and BLAS | [modified BSD](lapack.txt) |
 | `crates/math` (Dragon4) | Ryan Juckett's Dragon4 | [MIT](dragon4.txt) |
@@ -18,3 +21,6 @@ to the corresponding Rust code:
 | `crates/random` (SeedSequence) | Melissa O'Neill | [MIT](random-seed-sequence.md) |
 | `crates/random` (SFC64) | Chris Doty-Humphrey, Melissa O'Neill | [MIT](random-sfc64.md) |
 | `crates/random` (SplitMix64) | Sebastiano Vigna | [public domain](random-splitmix64.md) |
+
+Changes to the CPython algorithms: they are rewritten in Rust, work on byte slices and code points instead of
+Python objects, and return Rust errors.

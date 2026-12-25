@@ -379,3 +379,12 @@ edges exist; add files below a directory you own instead of touching `lib.rs` an
 * `numpy.ctypeslib`, `numpy.lib.mixins`, `add_docstring`, `add_newdoc` and `tracemalloc_domain` exist only in the
   Python layer.
 * `as_strided` refuses layouts that leave the memory of the array.
+* Where NumPy reads or writes outside its memory, never returns, or relies on signed overflow in C, the port returns an
+  error or a defined value. Known cases: `partition` of strings with a position out of range; `MT19937` positions
+  above 624; `SeedSequence.spawn` past 2**32 - 1 children; `geometric` with p >= 1/3 when its sum stops growing; the 0/0
+  proposal of the hypergeometric rejection sampler; sums of hypergeometric arguments near 2**63; datetime units with
+  a multiplier or divisor of 0; casts of the five smallest `datetime64[D]` values to a multiple of weeks;
+  `busday_offset` that walks past the largest date.
+* `argsort`, `partition` and `argpartition` arrange equal elements like NumPy's portable code. NumPy itself arranges
+  them differently on CPUs with AVX2 or AVX-512.
+* Windows: `datetime64` strings in local time are not supported.
