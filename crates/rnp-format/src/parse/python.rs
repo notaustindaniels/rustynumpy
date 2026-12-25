@@ -1,0 +1,434 @@
+//! Python's conversions from text to numbers.
+//!
+//! NumPy casts string arrays to numbers by calling `int()`, `float()` and
+//! `complex()` on the elements (`numpy/_core/src/multiarray/arraytypes.c.src`), so
+//! this module ports `PyLong_FromString`, `PyFloat_FromString` and
+//! `complex_subtype_from_string` with their helpers from CPython 3.13, including
+//! their error messages.  The checks that NumPy adds when it stores a Python
+//! integer or a double in an array are here as well.
+
+use super::numpyos::{ascii_strtold, string_to_double};
+use super::{at, count_spaces, is_space};
+use crate::error::{Error, ErrorKind};
+use crate::pyrepr::{repr_bytes, repr_ucs4};
+use crate::scalar::{IntScalar, LegacyMode, bytes_repr, str_repr};
+use crate::unicode;
+use rnp_math::{c128, f16};
+use std::ops::RangeInclusive;
+
+/// How an error message shows the text that could not be converted.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Literal {
+    /// As a Python `str` or `bytes`: `'abc'`.
+    #[default]
+    Python,
+    /// As a NumPy scalar, which is what casting an array passes to Python:
+    /// `np.str_('abc')`, or `'abc'` depending on the `legacy` print option.
+    NumPy(LegacyMode),
+}
+
+impl Literal {
+    fn str(self, text: &[u32]) -> String {
+        match self {
+            Literal::Python => repr_ucs4(text),
+            Literal::NumPy(legacy) => str_repr(text, legacy),
+        }
+    }
+
+    fn bytes(self, text: &[u8]) -> String {
+        match self {
+            Literal::Python => repr_bytes(text),
+            Literal::NumPy(legacy) => bytes_repr(text, legacy),
+        }
+    }
+}
+
+/// The default of `sys.set_int_max_str_digits`.
+const MAX_STR_DIGITS: usize = 4300;
+
+/// `_PyUnicode_TransformDecimalAndSpaceToASCII`: replaces decimal digits and
+/// whitespace of all scripts by their ASCII equivalents.
+///
+/// Stops with a `?` at the first character that cannot be part of a number.
+fn transform_to_ascii(text: &[u32]) -> Vec<u8> {
+    if text.iter().all(|&ch| ch < 128) {
+        return text.iter().map(|&ch| ch as u8).collect();
+    }
+    let mut out = Vec::with_capacity(text.len());
+    for &ch in text {
+        if ch < 127 {
+            out.push(ch as u8);
+        } else if unicode::is_space(ch) {
+            out.push(b' ');
+        } else if let Some(digit) = unicode::to_decimal(ch) {
+            out.push(b'0' + digit);
+        } else {
+            out.push(b'?');
+            break;
+        }
+    }
+    out
+}
+
+/// `PyLong_FromString` in base 10 for a complete string.  Returns `None` if the text
+/// is not an integer.
+fn parse_int(text: &[u8]) -> Option<Result<i128, Error>> {
+    let mut start = count_spaces(text, 0);
+    let negative = at(text, start) == b'-';
+    if negative || at(text, start) == b'+' {
+        start += 1;
+    }
+    let mut end = start;
+    let mut num_digits = 0;
+    let mut value = 0i128;
+    while at(text, end).is_ascii_digit() || at(text, end) == b'_' {
+        if text[end] == b'_' {
+            // Underscores have to be between digits.
+            if end == start || !at(text, end + 1).is_ascii_digit() {
+                return None;
+            }
+        } else {
+            num_digits += 1;
+            // Accumulates negative numbers, which reach one further.
+            value = value.saturating_mul(10).saturating_sub((text[end] - b'0') as i128);
+        }
+        end += 1;
+    }
+    if num_digits == 0 || end + count_spaces(text, end) != text.len() {
+        return None;
+    }
+    if num_digits > MAX_STR_DIGITS {
+        return Some(Err(Error::value(format!(
+            "Exceeds the limit ({MAX_STR_DIGITS} digits) for integer string conversion: value has \
+             {num_digits} digits; use sys.set_int_max_str_digits() to increase the limit"
+        ))));
+    }
+    Some(Ok(if negative { value } else { value.saturating_neg() }))
+}
+
+fn invalid_int(literal: &str) -> Error {
+    let literal: String = literal.chars().take(200).collect();
+    Error::value(format!("invalid literal for int() with base 10: {literal}"))
+}
+
+/// Python's `int(text)` for a `str` given as UCS4 code points.
+///
+/// Accepts surrounding whitespace, a sign, single underscores between digits and the
+/// decimal digits of all scripts.  The result is clamped to the range of `i128`,
+/// far beyond the integers of NumPy; use [`FromPythonInt`] to convert it.
+///
+/// ```
+/// use rnp_format::parse::python::{Literal, int_from_ucs4};
+/// let ucs4 = |text: &str| text.chars().map(u32::from).collect::<Vec<_>>();
+/// assert_eq!(int_from_ucs4(&ucs4(" -1_000\n"), Literal::Python), Ok(-1000));
+/// let error = int_from_ucs4(&ucs4("1.5"), Literal::Python).unwrap_err();
+/// assert_eq!(error.message(), "invalid literal for int() with base 10: '1.5'");
+/// ```
+pub fn int_from_ucs4(text: &[u32], literal: Literal) -> Result<i128, Error> {
+    parse_int(&transform_to_ascii(text)).unwrap_or_else(|| Err(invalid_int(&literal.str(text))))
+}
+
+/// Python's `int(text)` for a `bytes` object.
+pub fn int_from_bytes(text: &[u8]) -> Result<i128, Error> {
+    // The message shows a plain `bytes` object even for `np.bytes_`.
+    parse_int(text)
+        .unwrap_or_else(|| Err(invalid_int(&repr_bytes(&text[..text.len().min(200)]))))
+}
+
+/// The C type that an integer dtype is defined as.
+///
+/// This only affects the wording of an error message.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CInteger {
+    /// All dtypes but `np.longlong` and `np.ulonglong`.
+    #[default]
+    Long,
+    /// `np.longlong` and `np.ulonglong`.
+    LongLong,
+}
+
+/// Integer dtypes that Python integers can be stored in.
+pub trait FromPythonInt: Sized {
+    /// `*_safe_pyint_setitem`: converts a Python integer or fails with an
+    /// `OverflowError`.
+    ///
+    /// ```
+    /// use rnp_format::parse::python::{CInteger, FromPythonInt};
+    /// assert_eq!(i8::from_python_int(100, CInteger::Long), Ok(100));
+    /// let error = i8::from_python_int(300, CInteger::Long).unwrap_err();
+    /// assert_eq!(error.message(), "Python integer 300 out of bounds for int8");
+    /// ```
+    fn from_python_int(value: i128, c_type: CInteger) -> Result<Self, Error>;
+}
+
+/// The range of a C `long`, which most integers pass through.
+const LONG_RANGE: RangeInclusive<i128> = i64::MIN as i128..=i64::MAX as i128;
+/// The range of a `long` or an `unsigned long`.
+const ULONG_RANGE: RangeInclusive<i128> = i64::MIN as i128..=u64::MAX as i128;
+
+macro_rules! from_python_int {
+    // `$through` is the range of the C types that NumPy converts to first.
+    ($($type:ident => $through:ident),* $(,)?) => {
+        $(impl FromPythonInt for $type {
+            fn from_python_int(value: i128, c_type: CInteger) -> Result<$type, Error> {
+                $type::try_from(value).map_err(|_| {
+                    Error::overflow(if $through.contains(&value) {
+                        let name = <$type as IntScalar>::NAME;
+                        format!("Python integer {value} out of bounds for {name}")
+                    } else if c_type == CInteger::Long {
+                        "Python int too large to convert to C long".to_owned()
+                    } else {
+                        "int too big to convert".to_owned()
+                    })
+                })
+            }
+        })*
+    };
+}
+
+from_python_int!(
+    i8 => LONG_RANGE,
+    i16 => LONG_RANGE,
+    i32 => LONG_RANGE,
+    i64 => LONG_RANGE,
+    u8 => LONG_RANGE,
+    u16 => LONG_RANGE,
+    u32 => ULONG_RANGE,
+    u64 => ULONG_RANGE,
+);
+
+/// `_Py_string_to_number_with_underscores`: calls `parse` with the text without
+/// underscores, or returns `None` if one is misplaced.
+fn without_underscores<T>(text: &[u8], parse: impl Fn(&[u8]) -> T) -> Option<T> {
+    // Only looks at the part up to an embedded NUL, like `strchr`.
+    let end = text.iter().position(|&ch| ch == 0).unwrap_or(text.len());
+    if !text[..end].contains(&b'_') {
+        return Some(parse(text));
+    }
+    let mut stripped = Vec::with_capacity(text.len());
+    let mut previous = 0u8;
+    for &ch in text {
+        if ch == b'_' {
+            // Underscores are only allowed after digits.
+            if !previous.is_ascii_digit() {
+                return None;
+            }
+        } else {
+            // Underscores are only allowed before digits.  An embedded NUL ends the
+            // text and is not allowed either.
+            if ch == 0 || previous == b'_' && !ch.is_ascii_digit() {
+                return None;
+            }
+            stripped.push(ch);
+        }
+        previous = ch;
+    }
+    (previous != b'_').then(|| parse(&stripped))
+}
+
+/// `float_from_string_inner`: a number surrounded by whitespace.
+fn parse_float(text: &[u8]) -> Option<f64> {
+    let start = count_spaces(text, 0);
+    let len = text.iter().rposition(|&ch| !is_space(ch))? + 1 - start;
+    match string_to_double(&text[start..]) {
+        Some((value, parsed)) if parsed == len => Some(value),
+        _ => None,
+    }
+}
+
+fn invalid_float(literal: &str) -> Error {
+    Error::value(format!("could not convert string to float: {literal}"))
+}
+
+/// Python's `float(text)` for a `str` given as UCS4 code points.
+///
+/// Accepts surrounding whitespace, `inf`, `infinity` and `nan` in any case, single
+/// underscores between digits and the decimal digits of all scripts.  Out of range
+/// values become infinite or zero.
+///
+/// ```
+/// use rnp_format::parse::python::{Literal, float_from_ucs4};
+/// let ucs4 = |text: &str| text.chars().map(u32::from).collect::<Vec<_>>();
+/// assert_eq!(float_from_ucs4(&ucs4(" 1_0.5e-1 "), Literal::Python), Ok(1.05));
+/// let error = float_from_ucs4(&ucs4("0x1"), Literal::Python).unwrap_err();
+/// assert_eq!(error.message(), "could not convert string to float: '0x1'");
+/// ```
+pub fn float_from_ucs4(text: &[u32], literal: Literal) -> Result<f64, Error> {
+    without_underscores(&transform_to_ascii(text), parse_float)
+        .flatten()
+        .ok_or_else(|| invalid_float(&literal.str(text)))
+}
+
+/// Python's `float(text)` for a `bytes` object.
+pub fn float_from_bytes(text: &[u8], literal: Literal) -> Result<f64, Error> {
+    without_underscores(text, parse_float)
+        .flatten()
+        .ok_or_else(|| invalid_float(&literal.bytes(text)))
+}
+
+/// `complex_from_string_inner`: `<real>`, `<imag>j` or `<real><signed imag>j`,
+/// optionally in parentheses and surrounded by whitespace.
+fn parse_complex(text: &[u8]) -> Option<c128> {
+    let is_sign = |pos: usize| matches!(at(text, pos), b'+' | b'-');
+    let is_unit = |pos: usize| at(text, pos) | 0x20 == b'j';
+    let unit = |pos: usize| if at(text, pos) == b'-' { -1.0 } else { 1.0 };
+
+    let mut pos = count_spaces(text, 0);
+    let parenthesis = at(text, pos) == b'(';
+    if parenthesis {
+        pos += 1;
+        pos += count_spaces(text, pos);
+    }
+
+    let (mut re, mut im) = (0.0, 0.0);
+    if let Some((value, len)) = string_to_double(&text[pos..]) {
+        pos += len;
+        if is_sign(pos) {
+            // <float><signed-float>j | <float><sign>j
+            re = value;
+            match string_to_double(&text[pos..]) {
+                Some((value, len)) => {
+                    im = value;
+                    pos += len;
+                }
+                None => {
+                    im = unit(pos);
+                    pos += 1;
+                }
+            }
+            if !is_unit(pos) {
+                return None;
+            }
+            pos += 1;
+        } else if is_unit(pos) {
+            im = value;
+            pos += 1;
+        } else {
+            re = value;
+        }
+    } else {
+        // Not starting with <float>; must be <sign>j or j.
+        im = unit(pos);
+        pos += is_sign(pos) as usize;
+        if !is_unit(pos) {
+            return None;
+        }
+        pos += 1;
+    }
+
+    pos += count_spaces(text, pos);
+    if parenthesis {
+        if at(text, pos) != b')' {
+            return None;
+        }
+        pos += 1;
+        pos += count_spaces(text, pos);
+    }
+    (pos == text.len()).then_some(c128::new(re, im))
+}
+
+fn complex_result(
+    result: Option<Option<c128>>,
+    literal: impl FnOnce() -> String,
+) -> Result<c128, Error> {
+    match result {
+        Some(Some(value)) => Ok(value),
+        Some(None) => Err(Error::value("complex() arg is a malformed string")),
+        None => {
+            Err(Error::value(format!("could not convert string to complex: {}", literal())))
+        }
+    }
+}
+
+/// Python's `complex(text)` for a `str` given as UCS4 code points.
+///
+/// ```
+/// use rnp_format::parse::python::{Literal, complex_from_ucs4};
+/// use rnp_math::Complex;
+/// let ucs4 = |text: &str| text.chars().map(u32::from).collect::<Vec<_>>();
+/// assert_eq!(complex_from_ucs4(&ucs4("(1-2.5j)"), Literal::Python), Ok(Complex::new(1.0, -2.5)));
+/// assert!(complex_from_ucs4(&ucs4("1 + 2j"), Literal::Python).is_err());
+/// ```
+pub fn complex_from_ucs4(text: &[u32], literal: Literal) -> Result<c128, Error> {
+    let result = without_underscores(&transform_to_ascii(text), parse_complex);
+    complex_result(result, || literal.str(text))
+}
+
+/// How NumPy converts a `bytes` element to a complex number: `complex()` of the
+/// text decoded as UTF-8.
+///
+/// Fails with a `UnicodeDecodeError` if that is impossible.
+pub fn complex_from_bytes(text: &[u8]) -> Result<c128, Error> {
+    let text: Vec<u32> = decode_utf8(text)?.chars().map(u32::from).collect();
+    complex_from_ucs4(&text, Literal::Python)
+}
+
+/// `bytes.decode()` with Python's error message.
+fn decode_utf8(bytes: &[u8]) -> Result<&str, Error> {
+    std::str::from_utf8(bytes).map_err(|error| {
+        let start = error.valid_up_to();
+        let first = bytes[start];
+        let (end, reason) = match error.error_len() {
+            None => (bytes.len(), "unexpected end of data"),
+            Some(1) if !matches!(first, 0xc2..=0xf4) => (start + 1, "invalid start byte"),
+            Some(len) => (start + len, "invalid continuation byte"),
+        };
+        let what = if end == start + 1 {
+            format!("byte 0x{first:02x} in position {start}")
+        } else {
+            format!("bytes in position {start}-{}", end - 1)
+        };
+        Error::new(
+            ErrorKind::UnicodeDecodeError,
+            format!("'utf-8' codec can't decode {what}: {reason}"),
+        )
+    })
+}
+
+/// A parsed `np.longdouble` and whether NumPy warns with "overflow encountered in
+/// conversion from string" (a `RuntimeWarning`), which it does for all values that
+/// are out of range, including tiny ones.
+pub type LongDoubleResult = Result<(f64, bool), Error>;
+
+/// How NumPy converts a `bytes` object to `np.longdouble` (`string_to_long_double`).
+///
+/// Unlike `float()` this rejects trailing whitespace, underscores and non-ASCII
+/// digits, accepts hexadecimal numbers, and stops at an embedded NUL.  A string of
+/// whitespace is 0.
+pub fn longdouble_from_bytes(text: &[u8]) -> LongDoubleResult {
+    // The C code works on a NUL terminated string.
+    let text = &text[..text.iter().position(|&ch| ch == 0).unwrap_or(text.len())];
+    let result = ascii_strtold(text);
+    if result.len == 0 || result.len != text.len() {
+        return Err(Error::value(format!(
+            "invalid literal for long double: {}",
+            String::from_utf8_lossy(text)
+        )));
+    }
+    Ok((result.value, result.range_error))
+}
+
+/// How NumPy converts a `str` to `np.longdouble`.  See [`longdouble_from_bytes`].
+///
+/// Surrogates, which Python cannot encode, are not numbers and rejected as such.
+pub fn longdouble_from_ucs4(text: &[u32]) -> LongDoubleResult {
+    let text: String =
+        text.iter().map(|&ch| char::from_u32(ch).unwrap_or(char::REPLACEMENT_CHARACTER)).collect();
+    longdouble_from_bytes(text.as_bytes())
+}
+
+/// Converts a double to half precision the way NumPy stores Python floats.
+///
+/// The second result says whether a finite number became infinite, for which NumPy
+/// reports "overflow encountered in cast".
+pub fn half_from_double(value: f64) -> (f16, bool) {
+    let half = f16::from_f64(value);
+    (half, half.is_infinite() && !value.is_infinite())
+}
+
+/// Converts a double to single precision the way NumPy stores Python floats.  See
+/// [`half_from_double`].
+pub fn float_from_double(value: f64) -> (f32, bool) {
+    let single = value as f32;
+    (single, single.is_infinite() && !value.is_infinite())
+}

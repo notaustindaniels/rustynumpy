@@ -1,0 +1,474 @@
+//! Element operations behind NumPy's ufuncs for `complex64` and `complex128`.
+//!
+//! Ported from the complex sections of `umath/loops.c.src`, `umath/funcs.inc.src`,
+//! `umath/clip.cpp` and `npymath/npy_math_complex.c.src`. Functions are named after
+//! the ufuncs, like those for real numbers in [`crate::real`].
+//!
+//! `exp`, `log`, `sqrt`, the trigonometric and hyperbolic functions and their
+//! inverses come from the C library where NumPy takes them from there (Linux with
+//! glibc, macOS). Everywhere else they come from [`msun`]. Branch cuts, signed zeros
+//! and special values follow C99 Annex G either way.
+//!
+//! # Ordering
+//!
+//! Complex numbers are compared lexicographically, real part first. A NaN in either
+//! part of either argument makes `less`, `greater` and `equal` false, with one
+//! exception that NumPy shares: if the real parts are equal, only the imaginary parts
+//! are looked at.
+//!
+//! # Floating point flags
+//!
+//! These follow the rules in [`crate::real`], with one difference to watch out for:
+//! NumPy's loops for `less`, `less_equal`, `greater`, `greater_equal` and `sign` do not
+//! clear the flags when the numbers are complex. Comparing with NaN is reported as
+//! `invalid`, and so it is here. Loops that have to discard the flags are those of
+//! `maximum`, `minimum`, `fmax`, `fmin`, `clip`, `absolute`, `isnan`, `isinf` and
+//! `isfinite`.
+//!
+//! The operators of [`Complex`] give the same results as [`multiply`] and [`divide`],
+//! but the compiler may evaluate them with vector instructions whose unused lanes
+//! raise flags of their own. The functions here prevent that.
+
+pub mod msun;
+
+use crate::complex::Complex;
+use crate::float::Float;
+use crate::fpstatus;
+
+/// `np.add`.
+#[inline]
+pub fn add<T: Float>(a: Complex<T>, b: Complex<T>) -> Complex<T> {
+    a + b
+}
+
+/// `np.subtract`.
+#[inline]
+pub fn subtract<T: Float>(a: Complex<T>, b: Complex<T>) -> Complex<T> {
+    a - b
+}
+
+/// `np.multiply`: the textbook formula, without C99's special treatment of
+/// infinities.
+#[inline]
+pub fn multiply<T: Float>(a: Complex<T>, b: Complex<T>) -> Complex<T> {
+    // Both parts have the same structure, which tempts the compiler to compute them
+    // together in one register and to raise flags for garbage in the lanes it does not
+    // need. Going through `opaque` puts them in sequence.
+    let re = (a.re.opaque() * b.re - a.im * b.im).opaque();
+    let (ar, ai) = (a.re.opaque(), a.im.opaque());
+    Complex::new(re, ar * b.im + ai * b.re)
+}
+
+/// `np.divide`: Smith's algorithm.
+///
+/// Dividing by zero divides both parts by zero, giving infinities or NaN. Raises
+/// `invalid` if `b` has a NaN.
+#[inline]
+pub fn divide<T: Float>(a: Complex<T>, b: Complex<T>) -> Complex<T> {
+    if isnan(b) {
+        // C raises it by comparing the magnitudes.
+        fpstatus::raise_invalid();
+    }
+    let (re_abs, im_abs) = (b.re.abs(), b.im.abs());
+    // For `opaque` see `multiply`. Here it also ties the operations to their branch.
+    if re_abs >= im_abs {
+        if re_abs == T::ZERO && im_abs == T::ZERO {
+            // Divide by zero yields a complex inf or nan.
+            let re = (a.re.opaque() / re_abs).opaque();
+            return Complex::new(re, a.im.opaque() / im_abs);
+        }
+        let rat = (b.im.opaque() / b.re).opaque();
+        let scl = (T::ONE / (b.re + b.im * rat)).opaque();
+        let re = ((a.re.opaque() + a.im * rat) * scl).opaque();
+        let (ar, ai) = (a.re.opaque(), a.im.opaque());
+        Complex::new(re, (ai - ar * rat) * scl)
+    } else {
+        let rat = (b.re.opaque() / b.im).opaque();
+        let scl = (T::ONE / (b.im + b.re * rat)).opaque();
+        let re = ((a.re.opaque() * rat + a.im) * scl).opaque();
+        let (ar, ai) = (a.re.opaque(), a.im.opaque());
+        Complex::new(re, (ai * rat - ar) * scl)
+    }
+}
+
+/// `np.negative`.
+#[inline]
+pub fn negative<T: Float>(z: Complex<T>) -> Complex<T> {
+    -z
+}
+
+/// `np.conjugate`.
+#[inline]
+pub fn conjugate<T: Float>(z: Complex<T>) -> Complex<T> {
+    z.conj()
+}
+
+/// `np.square`: `z * z`.
+#[inline]
+pub fn square<T: Float>(z: Complex<T>) -> Complex<T> {
+    // Not `2 * re * im`, which overflows earlier.
+    multiply(z, z)
+}
+
+/// `np.reciprocal`: `1 / z` with a variant of Smith's algorithm.
+///
+/// Unlike [`divide`] this has no special case for zero, whose reciprocal is NaN. Raises
+/// `invalid` for NaN as well.
+#[inline]
+pub fn reciprocal<T: Float>(z: Complex<T>) -> Complex<T> {
+    if isnan(z) {
+        // C raises it by comparing the magnitudes.
+        fpstatus::raise_invalid();
+    }
+    let (re, im) = (z.re, z.im);
+    // For `opaque` see `divide`.
+    if im.abs() <= re.abs() {
+        let r = (im.opaque() / re).opaque();
+        let d = (re + im * r).opaque();
+        Complex::new((T::ONE / d).opaque(), -r.opaque() / d)
+    } else {
+        let r = (re.opaque() / im).opaque();
+        let d = (re * r + im).opaque();
+        Complex::new((r / d).opaque(), (-T::ONE).opaque() / d)
+    }
+}
+
+/// `np.absolute`: the magnitude, without undue overflow or underflow.
+#[inline]
+pub fn absolute<T: Float>(z: Complex<T>) -> T {
+    z.re.c_hypot(z.im)
+}
+
+/// The angle in radians, in `[-pi, pi]` (`np.angle`, the ufunc `_arg`).
+#[inline]
+pub fn arg<T: Float>(z: Complex<T>) -> T {
+    z.im.c_atan2(z.re)
+}
+
+/// `np.sign`: `z / abs(z)`, or zero for zero.
+///
+/// If only one part is infinite the result is that part's direction. NaN in either
+/// part, and infinity in both, give NaN in both. The magnitude may raise `overflow` and
+/// the division `underflow`.
+#[inline]
+pub fn sign<T: Float>(z: Complex<T>) -> Complex<T> {
+    let nan = Complex::new(T::NAN, T::NAN);
+    let unit = |x: T| if x > T::ZERO { T::ONE } else { -T::ONE };
+    let abs = absolute(z);
+    if abs.is_nan() {
+        nan
+    } else if abs.is_infinite() {
+        match (z.re.is_infinite(), z.im.is_infinite()) {
+            (true, true) => nan,
+            (true, false) => Complex::new(unit(z.re), T::ZERO),
+            // Also taken if both are finite and only hypot overflowed.
+            (false, _) => Complex::new(T::ZERO, unit(z.im)),
+        }
+    } else if abs == T::ZERO {
+        Complex::ZERO
+    } else {
+        // For `opaque` see `multiply`.
+        Complex::new((z.re.opaque() / abs).opaque(), z.im.opaque() / abs)
+    }
+}
+
+/// `np.rint`: rounds both parts to the nearest integer, ties to even.
+#[inline]
+pub fn rint<T: Float>(z: Complex<T>) -> Complex<T> {
+    Complex::new(z.re.rint(), z.im.rint())
+}
+
+/// `np.isnan`: true if either part is NaN.
+#[inline]
+pub fn isnan<T: Float>(z: Complex<T>) -> bool {
+    z.re.is_nan() | z.im.is_nan()
+}
+
+/// `np.isinf`: true if either part is infinite, even if the other is NaN.
+#[inline]
+pub fn isinf<T: Float>(z: Complex<T>) -> bool {
+    z.re.is_infinite() | z.im.is_infinite()
+}
+
+/// `np.isfinite`: true if both parts are finite.
+#[inline]
+pub fn isfinite<T: Float>(z: Complex<T>) -> bool {
+    z.re.is_finite() & z.im.is_finite()
+}
+
+/// `np.equal`.
+#[inline]
+pub fn equal<T: Float>(a: Complex<T>, b: Complex<T>) -> bool {
+    (a.re == b.re) & (a.im == b.im)
+}
+
+/// `np.not_equal`: true if either argument has a NaN.
+#[inline]
+pub fn not_equal<T: Float>(a: Complex<T>, b: Complex<T>) -> bool {
+    (a.re != b.re) | (a.im != b.im)
+}
+
+/// Whether C's evaluation of `a < b`, `a <= b`, `a > b` or `a >= b` compares a NaN. All
+/// four are false then.
+#[inline]
+fn unordered<T: Float>(a: Complex<T>, b: Complex<T>) -> bool {
+    a.re.is_nan() | b.re.is_nan() | ((a.re == b.re) & (a.im.is_nan() | b.im.is_nan()))
+}
+
+/// [`less_equal`] for loops that discard the flags, without branches.
+#[inline]
+fn quiet_less_equal<T: Float>(a: Complex<T>, b: Complex<T>) -> bool {
+    ((a.re < b.re) & !a.im.is_nan() & !b.im.is_nan()) | ((a.re == b.re) & (a.im <= b.im))
+}
+
+/// `np.less` in lexicographic order. Raises `invalid` if a NaN had to be compared.
+#[inline]
+pub fn less<T: Float>(a: Complex<T>, b: Complex<T>) -> bool {
+    if unordered(a, b) {
+        fpstatus::raise_invalid();
+        return false;
+    }
+    if a.re == b.re {
+        // `opaque` prevents a comparison of both parts at once.
+        a.im.opaque() < b.im
+    } else {
+        (a.re < b.re) & !(a.im.is_nan() | b.im.is_nan())
+    }
+}
+
+/// `np.less_equal` in lexicographic order. Raises `invalid` if a NaN had to be
+/// compared.
+#[inline]
+pub fn less_equal<T: Float>(a: Complex<T>, b: Complex<T>) -> bool {
+    if unordered(a, b) {
+        fpstatus::raise_invalid();
+        return false;
+    }
+    if a.re == b.re {
+        a.im.opaque() <= b.im
+    } else {
+        (a.re < b.re) & !(a.im.is_nan() | b.im.is_nan())
+    }
+}
+
+/// `np.greater` in lexicographic order. Raises `invalid` if a NaN had to be compared.
+#[inline]
+pub fn greater<T: Float>(a: Complex<T>, b: Complex<T>) -> bool {
+    less(b, a)
+}
+
+/// `np.greater_equal` in lexicographic order. Raises `invalid` if a NaN had to be
+/// compared.
+#[inline]
+pub fn greater_equal<T: Float>(a: Complex<T>, b: Complex<T>) -> bool {
+    less_equal(b, a)
+}
+
+/// `np.maximum`: the later value in lexicographic order. An argument with a NaN wins,
+/// `a` before `b`. Equal values give `a`.
+#[inline]
+pub fn maximum<T: Float>(a: Complex<T>, b: Complex<T>) -> Complex<T> {
+    if isnan(a) || quiet_less_equal(b, a) { a } else { b }
+}
+
+/// `np.minimum`: the earlier value in lexicographic order. An argument with a NaN
+/// wins, `a` before `b`. Equal values give `a`.
+#[inline]
+pub fn minimum<T: Float>(a: Complex<T>, b: Complex<T>) -> Complex<T> {
+    if isnan(a) || quiet_less_equal(a, b) { a } else { b }
+}
+
+/// `np.fmax`: the later value in lexicographic order, ignoring an argument with a NaN.
+/// Equal values, and two NaN, give `a`.
+#[inline]
+pub fn fmax<T: Float>(a: Complex<T>, b: Complex<T>) -> Complex<T> {
+    if isnan(b) || quiet_less_equal(b, a) { a } else { b }
+}
+
+/// `np.fmin`: the earlier value in lexicographic order, ignoring an argument with a
+/// NaN. Equal values, and two NaN, give `a`.
+#[inline]
+pub fn fmin<T: Float>(a: Complex<T>, b: Complex<T>) -> Complex<T> {
+    if isnan(b) || quiet_less_equal(a, b) { a } else { b }
+}
+
+/// `np.clip`: `min` first, then `max`, in lexicographic order.
+///
+/// Equal values give the bound. This differs from [`maximum`] and [`minimum`] in the
+/// NaN rules as well: `clip.cpp` compares without looking for NaN in the parts that do
+/// not decide.
+#[inline]
+pub fn clip<T: Float>(z: Complex<T>, min: Complex<T>, max: Complex<T>) -> Complex<T> {
+    let less = |a: Complex<T>, b: Complex<T>| if a.re == b.re { a.im < b.im } else { a.re < b.re };
+    let z = if isnan(z) || less(min, z) { z } else { min };
+    if isnan(z) || less(z, max) { z } else { max }
+}
+
+/// Truth value in the sense of `bool(z)`: true if either part is not zero.
+#[inline]
+pub fn is_nonzero<T: Float>(z: Complex<T>) -> bool {
+    (z.re != T::ZERO) | (z.im != T::ZERO)
+}
+
+/// `np.logical_and`.
+#[inline]
+pub fn logical_and<T: Float>(a: Complex<T>, b: Complex<T>) -> bool {
+    is_nonzero(a) & is_nonzero(b)
+}
+
+/// `np.logical_or`.
+#[inline]
+pub fn logical_or<T: Float>(a: Complex<T>, b: Complex<T>) -> bool {
+    is_nonzero(a) | is_nonzero(b)
+}
+
+/// `np.logical_xor`.
+#[inline]
+pub fn logical_xor<T: Float>(a: Complex<T>, b: Complex<T>) -> bool {
+    is_nonzero(a) ^ is_nonzero(b)
+}
+
+/// `np.logical_not`.
+#[inline]
+pub fn logical_not<T: Float>(z: Complex<T>) -> bool {
+    !is_nonzero(z)
+}
+
+/// `np.log2`.
+#[inline]
+pub fn log2<T: Float>(z: Complex<T>) -> Complex<T> {
+    log(z).scale(T::from_f64(core::f64::consts::LOG2_E))
+}
+
+/// `np.log10`.
+#[inline]
+pub fn log10<T: Float>(z: Complex<T>) -> Complex<T> {
+    log(z).scale(T::from_f64(core::f64::consts::LOG10_E))
+}
+
+/// `np.log1p`: `log(1 + z)`.
+///
+/// NumPy evaluates this as `log(hypot(re + 1, im))`, so despite its name the function
+/// is not accurate for small `z`.
+#[inline]
+pub fn log1p<T: Float>(z: Complex<T>) -> Complex<T> {
+    let re = z.re + T::ONE;
+    Complex::new(re.c_hypot(z.im).c_log(), z.im.c_atan2(re))
+}
+
+/// `np.exp2`: `2 ** z`.
+#[inline]
+pub fn exp2<T: Float>(z: Complex<T>) -> Complex<T> {
+    exp(z.scale(T::LN_2))
+}
+
+/// `np.expm1`: `exp(z) - 1`.
+#[inline]
+pub fn expm1<T: Float>(z: Complex<T>) -> Complex<T> {
+    let a = (z.im / T::TWO).c_sin();
+    Complex::new(
+        z.re.c_expm1() * z.im.c_cos() - T::TWO * a * a,
+        z.re.c_exp() * z.im.c_sin(),
+    )
+}
+
+/// `np.power` (`npy_cpow`).
+///
+/// `z ** 0` is 1 and `0 ** w` is 0 if the real part of `w` is positive; otherwise it is
+/// NaN and raises `invalid`. Integer exponents between -100 and 100 are evaluated by
+/// repeated multiplication, everything else by the C library.
+///
+/// Arrays and scalars share this function; there are no shortcuts for a constant
+/// exponent as in [`crate::real::PowerKernel`].
+#[inline]
+pub fn power<T: Float>(z: Complex<T>, w: Complex<T>) -> Complex<T> {
+    if w.re == T::ZERO && w.im == T::ZERO {
+        return Complex::ONE;
+    }
+    if z.re == T::ZERO && z.im == T::ZERO {
+        if w.re > T::ZERO {
+            return Complex::ZERO;
+        }
+        fpstatus::raise_invalid();
+        return Complex::new(T::NAN, T::NAN);
+    }
+    if w.im == T::ZERO {
+        if w.re.is_nan() {
+            // C raises it by comparing with the limits below.
+            fpstatus::raise_invalid();
+        } else if w.re.abs() < T::from_f64(100.0) && w.re.trunc() == w.re {
+            return power_small_int(z, w.re.to_f64() as i32);
+        }
+    }
+    T::c_cpow(z, w)
+}
+
+/// `z ** n` by repeated multiplication, for `0 < |n| < 100`.
+#[inline]
+fn power_small_int<T: Float>(z: Complex<T>, n: i32) -> Complex<T> {
+    // The first few are unrolled to handle infinities better.
+    match n {
+        1 => return z,
+        2 => return multiply(z, z),
+        3 => return multiply(z, multiply(z, z)),
+        _ => {}
+    }
+    let mut result = Complex::ONE;
+    let mut p = z;
+    let count = n.unsigned_abs();
+    let mut mask = 1;
+    loop {
+        if count & mask != 0 {
+            result = multiply(result, p);
+        }
+        mask <<= 1;
+        if count < mask {
+            break;
+        }
+        p = multiply(p, p);
+    }
+    if n < 0 { divide(Complex::ONE, result) } else { result }
+}
+
+macro_rules! libm_functions {
+    ($($(#[$doc:meta])* $name:ident => $method:ident;)*) => {$(
+        $(#[$doc])*
+        #[inline]
+        pub fn $name<T: Float>(z: Complex<T>) -> Complex<T> {
+            T::$method(z)
+        }
+    )*};
+}
+
+libm_functions! {
+    /// `np.exp`.
+    exp => c_cexp;
+    /// `np.log`: the principal value, with the branch cut along the negative real axis.
+    log => c_clog;
+    /// `np.sqrt`: the root with a non-negative real part.
+    sqrt => c_csqrt;
+    /// `np.sin`.
+    sin => c_csin;
+    /// `np.cos`.
+    cos => c_ccos;
+    /// `np.tan`.
+    tan => c_ctan;
+    /// `np.sinh`.
+    sinh => c_csinh;
+    /// `np.cosh`.
+    cosh => c_ccosh;
+    /// `np.tanh`.
+    tanh => c_ctanh;
+    /// `np.arcsin`, with branch cuts along the real axis outside of `[-1, 1]`.
+    arcsin => c_casin;
+    /// `np.arccos`, with branch cuts along the real axis outside of `[-1, 1]`.
+    arccos => c_cacos;
+    /// `np.arctan`, with branch cuts along the imaginary axis outside of `[-i, i]`.
+    arctan => c_catan;
+    /// `np.arcsinh`, with branch cuts along the imaginary axis outside of `[-i, i]`.
+    arcsinh => c_casinh;
+    /// `np.arccosh`, with the branch cut along the real axis below 1.
+    arccosh => c_cacosh;
+    /// `np.arctanh`, with branch cuts along the real axis outside of `[-1, 1]`.
+    arctanh => c_catanh;
+}

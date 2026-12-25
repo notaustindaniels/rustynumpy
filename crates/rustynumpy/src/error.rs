@@ -62,6 +62,7 @@ enum Payload {
     None,
     Axis { axis: isize, ndim: usize, prefix: Option<Cow<'static, str>> },
     UFunc(UFuncError),
+    Memory { shape: Box<[isize]>, dtype: DType },
     Foreign(Box<dyn Any + Send + Sync>),
 }
 
@@ -128,6 +129,26 @@ impl Error {
     #[cold]
     pub fn memory(message: impl Into<Cow<'static, str>>) -> Error {
         Error::new(ErrorKind::Memory, message)
+    }
+
+    /// `_ArrayMemoryError`, which knows the shape and dtype that did not fit.
+    #[cold]
+    pub fn array_memory(nbytes: usize, shape: &[isize], dtype: &DType) -> Error {
+        let message = format!(
+            "Unable to allocate {} for an array with shape {} and data type {dtype}",
+            crate::alloc::human_size(nbytes),
+            crate::dims::shape_string(shape),
+        );
+        let payload = Payload::Memory { shape: shape.into(), dtype: dtype.clone() };
+        Error(Box::new(Repr { kind: ErrorKind::Memory, message: message.into(), payload }))
+    }
+
+    /// Shape and dtype of the array that could not be allocated.
+    pub fn memory_details(&self) -> Option<(&[isize], &DType)> {
+        match &self.0.payload {
+            Payload::Memory { shape, dtype } => Some((shape, dtype)),
+            _ => None,
+        }
     }
 
     /// `AxisError: axis 3 is out of bounds for array of dimension 2`.

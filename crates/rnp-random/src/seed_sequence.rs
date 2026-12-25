@@ -188,10 +188,8 @@ pub fn os_entropy(n_words: usize) -> Vec<u32> {
             chunk.copy_from_slice(&word[..chunk.len()]);
         }
     }
-    bytes
-        .chunks_exact(4)
-        .map(|c| u32::from_ne_bytes([c[0], c[1], c[2], c[3]]))
-        .collect()
+    let (words, _) = bytes.as_chunks();
+    words.iter().map(|&word| u32::from_ne_bytes(word)).collect()
 }
 
 #[cfg(unix)]

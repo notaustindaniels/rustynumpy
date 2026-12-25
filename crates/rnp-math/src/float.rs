@@ -1,15 +1,17 @@
 //! A trait over `f32` and `f64` for generic numeric kernels.
 
+use crate::libm::CMath;
 use core::fmt::{Debug, Display, LowerExp};
 use core::iter::{Product, Sum};
 use core::ops::{Add, AddAssign, Div, DivAssign, Mul, MulAssign, Neg, Rem, Sub, SubAssign};
 
 /// Operations shared by `f32` and `f64`.
 ///
-/// Elementary functions come from the platform's math library through `std`,
-/// which is also what NumPy falls back to when it has no SIMD version.
+/// Elementary functions come from the platform's math library, which is also what
+/// NumPy falls back to when it has no SIMD version.
 pub trait Float:
-    Copy
+    CMath
+    + Copy
     + Default
     + PartialEq
     + PartialOrd
@@ -171,11 +173,33 @@ macro_rules! impl_float {
             fn is_sign_negative(self) -> bool {
                 $t::is_sign_negative(self)
             }
-            impl_float!(@unary $t: abs sqrt cbrt sin cos tan asin acos atan sinh cosh tanh
-                asinh acosh atanh exp exp2 exp_m1 ln ln_1p log2 log10 floor ceil trunc);
-            impl_float!(@binary $t: hypot atan2 powf copysign max min);
+            impl_float!(@unary $t: abs sqrt floor ceil trunc);
+            impl_float!(@libm $t: sin c_sin, cos c_cos, tan c_tan, asin c_asin,
+                acos c_acos, atan c_atan, sinh c_sinh, cosh c_cosh, tanh c_tanh,
+                asinh c_asinh, acosh c_acosh, atanh c_atanh, exp c_exp, exp2 c_exp2,
+                exp_m1 c_expm1, ln c_log, ln_1p c_log1p, log2 c_log2, log10 c_log10,
+                cbrt c_cbrt);
+            #[inline]
+            fn hypot(self, y: $t) -> $t {
+                self.c_hypot(y)
+            }
+            #[inline]
+            fn atan2(self, x: $t) -> $t {
+                self.c_atan2(x)
+            }
+            #[inline]
+            fn powf(self, y: $t) -> $t {
+                self.c_pow(y)
+            }
+            impl_float!(@binary $t: copysign max min);
         }
     };
+    (@libm $t:ident: $($f:ident $c:ident),*) => {$(
+        #[inline]
+        fn $f(self) -> $t {
+            self.$c()
+        }
+    )*};
     (@unary $t:ident: $($f:ident)*) => {$(
         #[inline]
         fn $f(self) -> $t {

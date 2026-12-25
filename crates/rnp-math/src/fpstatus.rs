@@ -267,6 +267,22 @@ pub fn capture<R>(f: impl FnOnce() -> R) -> (R, FpFlags) {
     (result, flags)
 }
 
+/// Runs `f`, discarding the flags it raises and keeping those pending before.
+///
+/// Loops over functions that never raise anything still need this, or a [`clear`]
+/// at the end as in NumPy. Vectorised code raises `invalid` when it compares a NaN
+/// with `<` or `>`, or when it computes both sides of a branch.
+#[inline]
+pub fn suppress<R>(f: impl FnOnce() -> R) -> R {
+    let before = get();
+    let result = f();
+    if get_barrier(&result) != before {
+        clear();
+        raise(before);
+    }
+    result
+}
+
 #[inline]
 pub fn raise_divide_by_zero() {
     raise(FpFlags::DIVIDE_BY_ZERO)
@@ -317,6 +333,14 @@ mod tests {
         raise_invalid();
         assert_eq!(take_barrier(&q), FpFlags::INVALID);
         assert_eq!(get_barrier(&q), FpFlags::NONE);
+    }
+
+    #[test]
+    fn suppress_keeps_only_what_was_pending() {
+        clear();
+        raise_overflow();
+        let q = suppress(|| black_box(1.0f64) / black_box(0.0));
+        assert_eq!((q, take()), (f64::INFINITY, FpFlags::OVERFLOW));
     }
 
     #[test]

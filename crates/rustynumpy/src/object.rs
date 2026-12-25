@@ -75,6 +75,8 @@ pub enum Compare {
 pub struct ObjectVTable {
     pub incref: unsafe fn(ObjPtr),
     pub decref: unsafe fn(ObjPtr),
+    /// Like `decref`, but allowed on threads that do not hold the interpreter.
+    pub release: unsafe fn(ObjPtr),
     /// A new reference to `None`.
     pub none: unsafe fn() -> ObjPtr,
     /// Boxes an element of any dtype (`PyArray_GETITEM`, but giving the array
@@ -104,4 +106,64 @@ pub fn vtable() -> Result<&'static ObjectVTable> {
     VTABLE.get().ok_or_else(|| {
         Error::type_("object arrays are only supported when running inside Python")
     })
+}
+
+/// An owned reference to a host object, for the places where NumPy lets any
+/// object parametrise a dtype or ufunc. Two are equal if they are the same
+/// object or compare equal in the host.
+pub struct HostObject(ObjPtr);
+
+// SAFETY: the pointer is only used through the vtable, whose users must hold the
+// interpreter; `release` may be called from any thread.
+unsafe impl Send for HostObject {}
+// SAFETY: as above.
+unsafe impl Sync for HostObject {}
+
+impl HostObject {
+    /// Takes over a new reference.
+    ///
+    /// # Safety
+    /// `ptr` must be a non-null reference that the caller owns, and the vtable
+    /// must be installed.
+    pub unsafe fn from_owned(ptr: ObjPtr) -> HostObject {
+        debug_assert!(!ptr.is_null());
+        HostObject(ptr)
+    }
+
+    /// The borrowed pointer.
+    pub fn as_ptr(&self) -> ObjPtr {
+        self.0
+    }
+}
+
+impl Clone for HostObject {
+    /// Must be called while holding the interpreter.
+    fn clone(&self) -> HostObject {
+        // SAFETY: we own a reference, so the object is alive.
+        unsafe { (vtable().expect("host objects need a host").incref)(self.0) };
+        HostObject(self.0)
+    }
+}
+
+impl Drop for HostObject {
+    fn drop(&mut self) {
+        if let Ok(vtable) = vtable() {
+            // SAFETY: gives up the reference we own.
+            unsafe { (vtable.release)(self.0) };
+        }
+    }
+}
+
+impl PartialEq for HostObject {
+    fn eq(&self, other: &HostObject) -> bool {
+        self.0 == other.0
+            // SAFETY: both references are alive.
+            || vtable().is_ok_and(|v| unsafe { (v.compare_bool)(Compare::Eq, self.0, other.0) }.unwrap_or(false))
+    }
+}
+
+impl std::fmt::Debug for HostObject {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "<object at {:p}>", self.0)
+    }
 }

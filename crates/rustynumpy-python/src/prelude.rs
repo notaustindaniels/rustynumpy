@@ -1,0 +1,24 @@
+//! Names used throughout the crate.
+
+pub use pyo3::prelude::*;
+pub use pyo3::types::{PyBool, PyBytes, PyDict, PyList, PyString, PyTuple, PyType};
+pub use pyo3::{Borrowed, PyTypeInfo, ffi, intern};
+pub use rustynumpy::alloc::Allocated;
+pub use rustynumpy::dims::Dims;
+pub use rustynumpy::dtype::{DType, TypeNum};
+pub use rustynumpy::error::{Error, ErrorKind};
+pub use rustynumpy::flags::{ArrayFlags, Casting, Order};
+pub use rustynumpy::raw::RawArray;
+pub use smallvec::SmallVec;
+
+pub use crate::array::{ArrayMethods, PyArray};
+pub use crate::descr::{DescrMethods, PyDescr};
+pub use crate::support::slots::{functions, getset, methods, slot};
+pub use crate::support::{Args, OrRaise, imported, imported_from, package, qualified};
+
+/// Any Python object.
+pub type Obj<'py> = Bound<'py, PyAny>;
+/// An `ndarray` or an instance of a subclass.
+pub type Arr<'py> = Bound<'py, PyArray>;
+/// A `dtype`.
+pub type Descr<'py> = Bound<'py, PyDescr>;

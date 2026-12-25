@@ -3,8 +3,8 @@
 //! Ported from `common/numpy_tag.h` (`less`, `less_equal`, `greater`) and the
 //! numeric `@TYPE@_compare` functions of `multiarray/arraytypes.c.src`.
 //!
-//! NaN and NaT sort to the end in both directions, which is why `gt` is not
-//! simply `lt` with its arguments swapped. Signed zeros compare equal.
+//! NaN and NaT sort to the end in both directions, which is why `greater` is
+//! not simply `less` with its arguments swapped. Signed zeros compare equal.
 
 use core::cmp::Ordering;
 use rnp_math::{Complex, f16};
@@ -45,27 +45,35 @@ pub trait SortKey: Copy + Send + Sync + sealed::Sealed + 'static {
     const KIND: Kind;
 
     /// `npy::less`: ascending order with NaN and NaT last.
-    fn lt(&self, other: &Self) -> bool;
+    fn less(&self, other: &Self) -> bool;
 
     /// `npy::greater`: descending order, still with NaN and NaT last.
-    fn gt(&self, other: &Self) -> bool;
+    fn greater(&self, other: &Self) -> bool;
+
+    /// Same as [`less`](Self::less), written so that it compiles to code without
+    /// branches where possible. Used where the outcome is unpredictable.
+    #[doc(hidden)]
+    #[inline(always)]
+    fn less_branchless(&self, other: &Self) -> bool {
+        self.less(other)
+    }
 
     /// `npy::less_equal`, defined as `!(other < self)`.
     #[inline(always)]
-    fn le(&self, other: &Self) -> bool {
-        !other.lt(self)
+    fn less_equal(&self, other: &Self) -> bool {
+        !other.less(self)
     }
 
     /// The three-way comparison of `PyArray_ArrFuncs.compare`, as used for the
     /// fields of structured dtypes.
     ///
-    /// It agrees with [`lt`](Self::lt) except for [`f16`], where NumPy's
+    /// It agrees with [`less`](Self::less) except for [`f16`], where NumPy's
     /// `HALF_compare` places NaN *before* every other value.
     #[inline]
     fn compare(&self, other: &Self) -> Ordering {
-        if self.lt(other) {
+        if self.less(other) {
             Ordering::Less
-        } else if other.lt(self) {
+        } else if other.less(self) {
             Ordering::Greater
         } else {
             Ordering::Equal
@@ -79,11 +87,11 @@ macro_rules! integer_key {
         impl SortKey for $t {
             const KIND: Kind = $kind;
             #[inline(always)]
-            fn lt(&self, other: &Self) -> bool {
+            fn less(&self, other: &Self) -> bool {
                 *self < *other
             }
             #[inline(always)]
-            fn gt(&self, other: &Self) -> bool {
+            fn greater(&self, other: &Self) -> bool {
                 *self > *other
             }
         }
@@ -116,14 +124,19 @@ macro_rules! float_key {
         impl SortKey for $t {
             const KIND: Kind = $kind;
             #[inline(always)]
-            fn lt(&self, other: &Self) -> bool {
+            fn less(&self, other: &Self) -> bool {
                 let (a, b) = (*self, *other);
                 a < b || (b != b && a == a)
             }
             #[inline(always)]
-            fn gt(&self, other: &Self) -> bool {
+            fn greater(&self, other: &Self) -> bool {
                 let (a, b) = (*self, *other);
                 a > b || (b != b && a == a)
+            }
+            #[inline(always)]
+            fn less_branchless(&self, other: &Self) -> bool {
+                let (a, b) = (*self, *other);
+                (a < b) | ((b != b) & (a == a))
             }
         }
     )*};
@@ -153,11 +166,11 @@ impl sealed::Sealed for f16 {}
 impl SortKey for f16 {
     const KIND: Kind = Kind::F16;
     #[inline(always)]
-    fn lt(&self, other: &Self) -> bool {
+    fn less(&self, other: &Self) -> bool {
         half_order(self.to_bits(), false) < half_order(other.to_bits(), false)
     }
     #[inline(always)]
-    fn gt(&self, other: &Self) -> bool {
+    fn greater(&self, other: &Self) -> bool {
         half_order(self.to_bits(), true) < half_order(other.to_bits(), true)
     }
     #[inline]
@@ -180,7 +193,7 @@ macro_rules! complex_key {
         impl SortKey for Complex<$t> {
             const KIND: Kind = $kind;
             #[inline(always)]
-            fn lt(&self, other: &Self) -> bool {
+            fn less(&self, other: &Self) -> bool {
                 let (ra, rb, ia, ib) = (self.re, other.re, self.im, other.im);
                 if ra < rb {
                     ia == ia || ib != ib
@@ -193,7 +206,7 @@ macro_rules! complex_key {
                 }
             }
             #[inline(always)]
-            fn gt(&self, other: &Self) -> bool {
+            fn greater(&self, other: &Self) -> bool {
                 let (ra, rb, ia, ib) = (self.re, other.re, self.im, other.im);
                 if ra > rb {
                     ia == ia || ib != ib
@@ -235,13 +248,13 @@ impl sealed::Sealed for Datetime64 {}
 impl SortKey for Datetime64 {
     const KIND: Kind = Kind::Datetime;
     #[inline(always)]
-    fn lt(&self, other: &Self) -> bool {
+    fn less(&self, other: &Self) -> bool {
         // Subtracting one wraps NaT around to the largest value and keeps the
         // order of all other values.
         self.0.wrapping_sub(1) < other.0.wrapping_sub(1)
     }
     #[inline(always)]
-    fn gt(&self, other: &Self) -> bool {
+    fn greater(&self, other: &Self) -> bool {
         // NaT is already the smallest value, hence last in descending order.
         self.0 > other.0
     }
@@ -250,13 +263,7 @@ impl SortKey for Datetime64 {
 /// Whether `a` sorts before `b` in the requested direction (`npy::cmp`).
 #[inline(always)]
 pub(crate) fn before<T: SortKey, const DESC: bool>(a: &T, b: &T) -> bool {
-    if DESC { a.gt(b) } else { a.lt(b) }
-}
-
-/// Whether `key` is a NaN or NaT of any payload.
-#[inline(always)]
-pub(crate) fn sorts_last(key: &f64) -> bool {
-    key.is_nan()
+    if DESC { a.greater(b) } else { a.less(b) }
 }
 
 #[cfg(test)]
@@ -293,11 +300,11 @@ mod tests {
         for a in 0..=u16::MAX {
             for b in probes {
                 let (x, y) = (f16::from_bits(a), f16::from_bits(b));
-                assert_eq!(x.lt(&y), half_less(a, b), "{a:#x} < {b:#x}");
-                assert_eq!(y.lt(&x), half_less(b, a), "{b:#x} < {a:#x}");
-                assert_eq!(x.le(&y), !half_less(b, a), "{a:#x} <= {b:#x}");
+                assert_eq!(x.less(&y), half_less(a, b), "{a:#x} < {b:#x}");
+                assert_eq!(y.less(&x), half_less(b, a), "{b:#x} < {a:#x}");
+                assert_eq!(x.less_equal(&y), !half_less(b, a), "{a:#x} <= {b:#x}");
                 let greater = if nan(b) { !nan(a) } else { !nan(a) && half_less(b, a) };
-                assert_eq!(x.gt(&y), greater, "{a:#x} > {b:#x}");
+                assert_eq!(x.greater(&y), greater, "{a:#x} > {b:#x}");
             }
         }
     }
@@ -322,9 +329,9 @@ mod tests {
         let probes = [i64::MIN, i64::MIN + 1, -5, -1, 0, 1, 7, i64::MAX - 1, i64::MAX];
         for a in probes {
             for b in probes {
-                assert_eq!(v(a).lt(&v(b)), less(a, b), "{a} < {b}");
-                assert_eq!(v(a).gt(&v(b)), greater(a, b), "{a} > {b}");
-                assert_eq!(v(a).le(&v(b)), !less(b, a), "{a} <= {b}");
+                assert_eq!(v(a).less(&v(b)), less(a, b), "{a} < {b}");
+                assert_eq!(v(a).greater(&v(b)), greater(a, b), "{a} > {b}");
+                assert_eq!(v(a).less_equal(&v(b)), !less(b, a), "{a} <= {b}");
             }
         }
         assert!(Datetime64::NAT.is_nat());
@@ -333,7 +340,7 @@ mod tests {
     /// The order must be a strict weak order or the unguarded loops could run
     /// off the end of an array.
     fn check_strict_weak<T: SortKey>(values: &[T]) {
-        for less in [T::lt as fn(&T, &T) -> bool, T::gt] {
+        for less in [T::less as fn(&T, &T) -> bool, T::greater] {
             let equiv = |a: &T, b: &T| !less(a, b) && !less(b, a);
             for a in values {
                 assert!(!less(a, a));
@@ -384,7 +391,7 @@ mod tests {
         ];
         for i in 0..sorted.len() {
             for j in 0..sorted.len() {
-                assert_eq!(sorted[i].lt(&sorted[j]), i < j, "{i} {j}");
+                assert_eq!(sorted[i].less(&sorted[j]), i < j, "{i} {j}");
                 assert_eq!(sorted[i].compare(&sorted[j]), i.cmp(&j));
             }
         }
@@ -401,7 +408,7 @@ mod tests {
         ];
         for i in 0..desc.len() {
             for j in 0..desc.len() {
-                assert_eq!(desc[i].gt(&desc[j]), i < j, "{i} {j}");
+                assert_eq!(desc[i].greater(&desc[j]), i < j, "{i} {j}");
             }
         }
     }

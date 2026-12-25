@@ -3,7 +3,13 @@
 //! Plain `malloc`/`calloc`, because the Python extension hands ownership of these
 //! blocks to `ndarray` objects, which may resize or free them later.
 
+use crate::dims::{Dims, checked_product};
+use crate::dtype::DType;
 use crate::error::{Error, Result};
+use crate::flags::Order;
+use crate::raw::{RawArray, strides_for};
+use crate::refs;
+use std::mem::ManuallyDrop;
 use std::ptr::NonNull;
 
 /// An owned block of memory for array elements. It frees the bytes but knows
@@ -103,6 +109,170 @@ impl Drop for Buffer {
         // SAFETY: ptr came from the C allocator and is uniquely owned.
         unsafe { libc::free(self.ptr.as_ptr().cast()) }
     }
+}
+
+/// A freshly allocated array: its description together with the memory behind it.
+///
+/// Dropping one releases any object references its elements hold. The Python
+/// extension takes it apart with [`Allocated::into_parts`] to build an `ndarray`;
+/// [`Array`](crate::Array) wraps it for Rust callers.
+#[derive(Debug)]
+pub struct Allocated {
+    raw: RawArray,
+    buffer: ManuallyDrop<Buffer>,
+}
+
+// SAFETY: uniquely owned memory. Object elements follow the host's rules for
+// moving references between threads, which require its interpreter lock.
+unsafe impl Send for Allocated {}
+
+impl Allocated {
+    /// Allocates without initialising. Elements that hold references start out
+    /// zeroed, which every operation understands as "nothing here yet".
+    pub fn uninit(shape: &[isize], dtype: DType, order: Order) -> Result<Allocated> {
+        let strides = strides_for(shape, dtype.itemsize(), order);
+        Allocated::with_strides(shape, &strides, dtype, false)
+    }
+
+    /// Allocates an array of zeros: `0`, `0.0`, `False`, `""`, and the integer 0
+    /// for objects.
+    pub fn zeros(shape: &[isize], dtype: DType, order: Order) -> Result<Allocated> {
+        let strides = strides_for(shape, dtype.itemsize(), order);
+        let out = Allocated::with_strides(shape, &strides, dtype, true)?;
+        // SAFETY: the array is freshly allocated and exclusively ours.
+        unsafe { refs::zero_fill(&out.raw)? };
+        Ok(out)
+    }
+
+    /// Allocates an array with the memory layout of `prototype`
+    /// (`PyArray_NewLikeArrayWithShape`). `shape` and `dtype` default to the
+    /// prototype's.
+    pub fn like(
+        prototype: &RawArray,
+        order: Order,
+        dtype: Option<DType>,
+        shape: Option<&[isize]>,
+    ) -> Result<Allocated> {
+        let dtype = dtype.unwrap_or_else(|| prototype.dtype.clone());
+        let shape = shape.unwrap_or(&prototype.shape);
+        let strides = strides_like(prototype, order, dtype.itemsize(), shape);
+        Allocated::with_strides(shape, &strides, dtype, false)
+    }
+
+    /// Allocates exactly the bytes a contiguous array of this shape needs. The
+    /// strides must be a permutation of contiguous ones.
+    pub fn with_strides(shape: &[isize], strides: &[isize], dtype: DType, zeroed: bool) -> Result<Allocated> {
+        let nbytes = allocation_size(shape, dtype.itemsize())?;
+        let buffer = if zeroed || dtype.needs_init() { Buffer::zeroed(nbytes) } else { Buffer::uninit(nbytes) }
+            .map_err(|_| array_memory_error(shape, &dtype, nbytes))?;
+        let no_strides: Dims;
+        let strides = if nbytes == 0 {
+            // Without elements NumPy reports zero strides.
+            no_strides = Dims::from_elem(0, shape.len());
+            &no_strides
+        } else {
+            strides
+        };
+        let raw = RawArray::new(buffer.as_ptr(), shape, strides, dtype, true);
+        Ok(Allocated { raw, buffer: ManuallyDrop::new(buffer) })
+    }
+
+    #[inline]
+    pub fn raw(&self) -> &RawArray {
+        &self.raw
+    }
+
+    /// Changes how the memory is described without touching it, for results
+    /// that are computed in one shape and returned in another.
+    pub fn set_layout(&mut self, shape: &[isize], strides: &[isize]) {
+        self.raw = RawArray::new(self.raw.data, shape, strides, self.raw.dtype.clone(), true);
+    }
+
+    /// Hands over the memory and, with it, any references in the elements.
+    pub fn into_parts(self) -> (RawArray, Buffer) {
+        let mut this = ManuallyDrop::new(self);
+        // SAFETY: `this` is never dropped or used again.
+        unsafe { (std::ptr::read(&this.raw), ManuallyDrop::take(&mut this.buffer)) }
+    }
+}
+
+impl std::ops::Deref for Allocated {
+    type Target = RawArray;
+    fn deref(&self) -> &RawArray {
+        &self.raw
+    }
+}
+
+impl Drop for Allocated {
+    fn drop(&mut self) {
+        if self.raw.dtype.has_refs() {
+            // SAFETY: the elements are ours, and every element is either valid
+            // or zeroed.
+            unsafe { refs::clear(&self.raw) };
+        }
+        // SAFETY: not used after this.
+        unsafe { ManuallyDrop::drop(&mut self.buffer) }
+    }
+}
+
+/// Bytes needed for an array, checking for overflow as if zero-length axes had
+/// length 1 so that the error does not depend on which axis is empty.
+pub fn allocation_size(shape: &[isize], itemsize: usize) -> Result<usize> {
+    if shape.len() > crate::MAXDIMS {
+        return Err(Error::value(format!(
+            "number of dimensions must be within [0, {}]",
+            crate::MAXDIMS
+        )));
+    }
+    if shape.iter().any(|&d| d < 0) {
+        return Err(Error::value("negative dimensions are not allowed"));
+    }
+    let nonzero: Dims = shape.iter().copied().filter(|&d| d != 0).collect();
+    let nbytes = checked_product(&nonzero)
+        .and_then(|n| n.checked_mul(itemsize as isize))
+        .ok_or_else(|| {
+            Error::value(
+                "array is too big; `arr.size * arr.dtype.itemsize` is larger than the maximum possible size.",
+            )
+        })?;
+    Ok(if nonzero.len() == shape.len() { nbytes as usize } else { 0 })
+}
+
+#[cold]
+fn array_memory_error(shape: &[isize], dtype: &DType, nbytes: usize) -> Error {
+    Error::array_memory(nbytes, shape, dtype)
+}
+
+/// The strides `np.empty_like(prototype, order=order, shape=shape)` uses. With
+/// `Keep`, axes stay in the prototype's memory order without gaps.
+pub fn strides_like(prototype: &RawArray, order: Order, itemsize: usize, shape: &[isize]) -> Dims {
+    let order = match order {
+        Order::Keep if shape.len() != prototype.ndim() || shape.len() <= 1 || prototype.is_c_contiguous() => {
+            Order::C
+        }
+        Order::Keep if prototype.is_f_contiguous() => Order::F,
+        Order::Any if prototype.is_f_contiguous() && !prototype.is_c_contiguous() => Order::F,
+        Order::Any => Order::C,
+        order => order,
+    };
+    if order != Order::Keep {
+        return strides_for(shape, itemsize, order);
+    }
+    let mut strides = Dims::from_elem(0, shape.len());
+    let mut stride = itemsize as isize;
+    for &axis in sorted_stride_perm(&prototype.strides).iter().rev() {
+        strides[axis] = stride;
+        stride *= shape[axis];
+    }
+    strides
+}
+
+/// Axes from largest to smallest absolute stride; ties keep C order
+/// (`PyArray_CreateSortedStridePerm`).
+pub fn sorted_stride_perm(strides: &[isize]) -> smallvec::SmallVec<[usize; 4]> {
+    let mut perm: smallvec::SmallVec<[usize; 4]> = (0..strides.len()).collect();
+    perm.sort_by_key(|&axis| std::cmp::Reverse(strides[axis].unsigned_abs()));
+    perm
 }
 
 #[cfg(test)]

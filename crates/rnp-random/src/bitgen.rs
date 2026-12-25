@@ -5,6 +5,8 @@
 
 use std::ffi::c_void;
 
+use crate::seed_sequence::SeedSequence;
+
 /// A source of random bits.
 ///
 /// Every distribution in this crate is generic over this trait, exactly as
@@ -49,12 +51,59 @@ macro_rules! forward_bitgen {
 forward_bitgen!(&mut B);
 forward_bitgen!(Box<B>);
 
+/// A bit generator that can be seeded from a [`SeedSequence`], like the classes
+/// of `numpy.random`.
+pub trait SeedableBitGen: BitGen + Sized {
+    /// Name of the class in `numpy.random`.
+    const NAME: &'static str;
+
+    /// Creates the generator in the state that
+    /// `numpy.random.<NAME>(seed_sequence)` starts in.
+    fn from_seed_sequence(seed: &SeedSequence) -> Self;
+}
+
 /// Maps 64 random bits to a double on `[0, 1)` using the upper 53 bits.
 #[inline]
 pub fn uint64_to_double(rnd: u64) -> f64 {
     // The shifted value fits i64, whose conversion is a single instruction.
     ((rnd >> 11) as i64 as f64) * (1.0 / 9007199254740992.0)
 }
+
+/// Implements [`BitGen`] for a generator with 64-bit output that has a `next`
+/// method and the fields `has_uint32` and `uinteger`.
+macro_rules! impl_bitgen_64 {
+    ($name:ty) => {
+        impl $crate::bitgen::BitGen for $name {
+            #[inline]
+            fn next_u64(&mut self) -> u64 {
+                self.next()
+            }
+
+            #[inline]
+            fn next_u32(&mut self) -> u32 {
+                if self.has_uint32 != 0 {
+                    self.has_uint32 = 0;
+                    return self.uinteger;
+                }
+                let next = self.next();
+                self.has_uint32 = 1;
+                self.uinteger = (next >> 32) as u32;
+                next as u32
+            }
+
+            #[inline]
+            fn next_f64(&mut self) -> f64 {
+                $crate::bitgen::uint64_to_double(self.next())
+            }
+
+            #[inline]
+            fn next_raw(&mut self) -> u64 {
+                self.next()
+            }
+        }
+    };
+}
+pub(crate) use impl_bitgen_64;
 
 /// Signature of the integer producing members of `bitgen_t`.
 pub type NextUint64Fn = unsafe extern "C" fn(state: *mut c_void) -> u64;

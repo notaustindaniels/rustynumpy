@@ -10,11 +10,44 @@
 //!   arguments NumPy never passes to the function. A call to a foreign function
 //!   only happens when the program makes it.
 //!
+//! `cbrt` and `fmod` need extra care: Rust's `compiler_builtins` defines both, and the
+//! linker prefers those over the shared libm. For `fmod` that makes no difference to
+//! results, only to speed, but its `cbrt` rounds differently. Asking for the symbol
+//! by its glibc version leaves only one candidate.
+//!
 //! NumPy's `HAVE_CEXP`-style configuration is reproduced as well: with glibc and
 //! on macOS the complex functions are the C library's, elsewhere they are the
 //! ports of FreeBSD's msun in [`crate::cmath::msun`].
 
 use crate::complex::Complex;
+
+/// Declares libm functions by the glibc version that introduced them, on x86-64 and
+/// on AArch64. Elsewhere, and in static executables, the plain name has to do.
+macro_rules! glibc_versioned {
+    ($($name:ident $x86:literal $arm:literal ($($arg:ident: $t:ty),*) -> $ret:ty;)*) => {
+        unsafe extern "C" {$(
+            #[cfg_attr(
+                all(
+                    target_os = "linux",
+                    target_env = "gnu",
+                    target_arch = "x86_64",
+                    not(target_feature = "crt-static")
+                ),
+                link_name = $x86
+            )]
+            #[cfg_attr(
+                all(
+                    target_os = "linux",
+                    target_env = "gnu",
+                    target_arch = "aarch64",
+                    not(target_feature = "crt-static")
+                ),
+                link_name = $arm
+            )]
+            pub safe fn $name($($arg: $t),*) -> $ret;
+        )*}
+    };
+}
 
 /// Generates [`CMath`] and its implementations from one list of functions.
 macro_rules! c_math {
@@ -36,8 +69,20 @@ macro_rules! c_math {
             /// computed even if nobody looks at it. Both matter only for the
             /// exception flags. Compiles to no instructions.
             fn opaque(self) -> Self;
+
+            /// Bits stored for the significand, without the implicit one.
+            const SIGNIFICAND_BITS: u32;
+            /// The largest exponent of a finite value, which is also the bias.
+            const EXPONENT_BIAS: i32;
+            /// The bit pattern, zero extended.
+            fn raw_bits(self) -> u64;
+            /// The value with the given bit pattern; excess bits are ignored.
+            fn from_raw_bits(bits: u64) -> Self;
+
             $(fn $unary(self) -> Self;)*
             $(fn $binary(self, y: Self) -> Self;)*
+            fn c_cbrt(self) -> Self;
+            fn c_fmod(self, y: Self) -> Self;
             fn c_hypot(self, y: Self) -> Self;
             $(fn $complex(z: Complex<Self>) -> Complex<Self>;)*
             fn c_cpow(z: Complex<Self>, w: Complex<Self>) -> Complex<Self>;
@@ -53,6 +98,12 @@ macro_rules! c_math {
                 pub safe fn hypot(x: f64, y: f64) -> f64;
                 #[cfg_attr(target_env = "msvc", link_name = "_hypotf")]
                 pub safe fn hypotf(x: f32, y: f32) -> f32;
+            }
+            glibc_versioned! {
+                cbrt "cbrt@GLIBC_2.2.5" "cbrt@GLIBC_2.17" (x: f64) -> f64;
+                cbrtf "cbrtf@GLIBC_2.2.5" "cbrtf@GLIBC_2.17" (x: f32) -> f32;
+                fmod "fmod@GLIBC_2.2.5" "fmod@GLIBC_2.17" (x: f64, y: f64) -> f64;
+                fmodf "fmodf@GLIBC_2.2.5" "fmodf@GLIBC_2.17" (x: f32, y: f32) -> f32;
             }
         }
 
@@ -92,8 +143,14 @@ macro_rules! c_math {
         impl CMath for f64 {
             #[inline(always)]
             fn opaque(self) -> f64 { opaque!(self) }
+            const SIGNIFICAND_BITS: u32 = 52;
+            const EXPONENT_BIAS: i32 = 1023;
+            #[inline] fn raw_bits(self) -> u64 { self.to_bits() }
+            #[inline] fn from_raw_bits(bits: u64) -> f64 { f64::from_bits(bits) }
             $(#[inline] fn $unary(self) -> f64 { ffi::$u64(self) })*
             $(#[inline] fn $binary(self, y: f64) -> f64 { ffi::$b64(self, y) })*
+            #[inline] fn c_cbrt(self) -> f64 { ffi::cbrt(self) }
+            #[inline] fn c_fmod(self, y: f64) -> f64 { ffi::fmod(self, y) }
             #[inline] fn c_hypot(self, y: f64) -> f64 { ffi::hypot(self, y) }
             $(#[inline] fn $complex(z: Complex<f64>) -> Complex<f64> { cffi::$c64(z) })*
             #[inline] fn c_cpow(z: Complex<f64>, w: Complex<f64>) -> Complex<f64> { cffi::cpow(z, w) }
@@ -102,8 +159,14 @@ macro_rules! c_math {
         impl CMath for f32 {
             #[inline(always)]
             fn opaque(self) -> f32 { opaque!(self) }
+            const SIGNIFICAND_BITS: u32 = 23;
+            const EXPONENT_BIAS: i32 = 127;
+            #[inline] fn raw_bits(self) -> u64 { self.to_bits() as u64 }
+            #[inline] fn from_raw_bits(bits: u64) -> f32 { f32::from_bits(bits as u32) }
             $(#[inline] fn $unary(self) -> f32 { ffi::$u32(self) })*
             $(#[inline] fn $binary(self, y: f32) -> f32 { ffi::$b32(self, y) })*
+            #[inline] fn c_cbrt(self) -> f32 { ffi::cbrtf(self) }
+            #[inline] fn c_fmod(self, y: f32) -> f32 { ffi::fmodf(self, y) }
             #[inline] fn c_hypot(self, y: f32) -> f32 { ffi::hypotf(self, y) }
             $(#[inline] fn $complex(z: Complex<f32>) -> Complex<f32> { cffi::$c32(z) })*
             #[inline] fn c_cpow(z: Complex<f32>, w: Complex<f32>) -> Complex<f32> { cffi::cpowf(z, w) }
@@ -163,11 +226,9 @@ c_math! {
         c_log2: log2 log2f;
         c_log10: log10 log10f;
         c_log1p: log1p log1pf;
-        c_cbrt: cbrt cbrtf;
     }
     binary {
         c_atan2: atan2 atan2f;
-        c_fmod: fmod fmodf;
         c_nextafter: nextafter nextafterf;
         c_pow: pow powf;
     }
@@ -193,6 +254,13 @@ c_math! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(all(target_os = "linux", target_env = "gnu", target_arch = "x86_64"))]
+    fn cbrt_is_glibcs() {
+        // The correctly rounded result, which `compiler_builtins` gives, ends in 4.
+        assert_eq!(3.7f64.c_cbrt(), 1.5466803737720356);
+    }
 
     #[test]
     fn opaque_is_the_identity() {

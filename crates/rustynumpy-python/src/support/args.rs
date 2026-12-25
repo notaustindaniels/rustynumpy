@@ -1,0 +1,282 @@
+//! Argument parsing, a port of `npy_argparse.c`.
+
+use crate::prelude::*;
+use pyo3::exceptions::PyTypeError;
+use pyo3::types::PyDict;
+
+/// The arguments of a call as the vectorcall protocol delivers them.
+#[derive(Clone, Copy)]
+pub struct Args<'a, 'py> {
+    py: Python<'py>,
+    /// Positional arguments.
+    pub positional: &'a [Obj<'py>],
+    /// Values of the keyword arguments.
+    pub values: &'a [Obj<'py>],
+    /// Names of the keyword arguments, in the same order.
+    pub names: &'a [Obj<'py>],
+}
+
+/// Views `len` object pointers as `Bound`s.
+///
+/// # Safety
+/// The pointers must be valid, non-null and stay alive for `'a`.
+unsafe fn as_bounds<'a, 'py>(ptr: *const *mut ffi::PyObject, len: usize) -> &'a [Obj<'py>] {
+    const { assert!(size_of::<Obj<'static>>() == size_of::<*mut ffi::PyObject>()) };
+    if len == 0 {
+        return &[];
+    }
+    // SAFETY: `Bound` is a transparent wrapper around a non-null object pointer
+    // (`Bound::ref_from_ptr` relies on the same thing).
+    unsafe { std::slice::from_raw_parts(ptr.cast(), len) }
+}
+
+impl<'a, 'py> Args<'a, 'py> {
+    /// Wraps the arguments of a `METH_FASTCALL | METH_KEYWORDS` function.
+    ///
+    /// # Safety
+    /// The arguments must follow that calling convention.
+    pub unsafe fn from_fastcall(
+        py: Python<'py>,
+        args: *const *mut ffi::PyObject,
+        nargs: isize,
+        names: *mut ffi::PyObject,
+    ) -> Args<'a, 'py> {
+        let n = nargs as usize;
+        // SAFETY: the convention puts keyword values right after the positional
+        // ones and their names in a tuple.
+        unsafe {
+            let (names, nkw) = if names.is_null() {
+                (&[][..], 0)
+            } else {
+                let nkw = ffi::PyTuple_GET_SIZE(names) as usize;
+                let items = (*names.cast::<ffi::PyTupleObject>()).ob_item.as_ptr();
+                (as_bounds(items, nkw), nkw)
+            };
+            let all = as_bounds(args, n + nkw);
+            Args { py, positional: &all[..n], values: &all[n..], names }
+        }
+    }
+
+    pub fn from_slice(py: Python<'py>, positional: &'a [Obj<'py>]) -> Args<'a, 'py> {
+        Args { py, positional, values: &[], names: &[] }
+    }
+
+    #[inline]
+    pub fn py(&self) -> Python<'py> {
+        self.py
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.positional.is_empty() && self.values.is_empty()
+    }
+
+    /// Keyword arguments as `(name, value)` pairs.
+    pub fn keywords(&self) -> impl Iterator<Item = (&'a Obj<'py>, &'a Obj<'py>)> + use<'a, 'py> {
+        self.names.iter().zip(self.values)
+    }
+
+    /// The value of one keyword argument.
+    pub fn keyword(&self, name: &str) -> Option<&'a Obj<'py>> {
+        self.keywords().find(|(key, _)| is_named(key, name)).map(|(_, value)| value)
+    }
+
+    pub fn positional_tuple(&self) -> PyResult<Bound<'py, PyTuple>> {
+        PyTuple::new(self.py, self.positional)
+    }
+
+    /// The keyword arguments as a dict, or `None` when there are none.
+    pub fn keyword_dict(&self) -> PyResult<Option<Bound<'py, PyDict>>> {
+        if self.names.is_empty() {
+            return Ok(None);
+        }
+        let dict = PyDict::new(self.py);
+        for (name, value) in self.keywords() {
+            dict.set_item(name, value)?;
+        }
+        Ok(Some(dict))
+    }
+
+    /// Matches arguments to parameters.
+    ///
+    /// `spec` lists the parameters in order. A plain name is required, `|name`
+    /// is optional and `$name` keyword-only; an empty name (`""` or `"|"`) can
+    /// only be passed by position. Parameters that were not given are `None`.
+    ///
+    /// ```ignore
+    /// let [indices, axis, out, mode] = args.parse("take", ["indices", "|axis", "|out", "|mode"])?;
+    /// ```
+    /// Required parameters are always `Some`; see [`Args::parse_required`] to
+    /// get them without unwrapping.
+    #[inline]
+    pub fn parse<const N: usize>(&self, func: &str, spec: [&str; N]) -> PyResult<[Option<&'a Obj<'py>>; N]> {
+        let mut out = [None; N];
+        self.parse_into(func, &spec, &mut out)?;
+        Ok(out)
+    }
+
+    /// Like [`Args::parse`], with the first `R` parameters required and
+    /// returned as plain references.
+    #[inline]
+    pub fn parse_required<const R: usize, const N: usize>(
+        &self,
+        func: &str,
+        required: [&str; R],
+        optional: [&str; N],
+    ) -> PyResult<([&'a Obj<'py>; R], [Option<&'a Obj<'py>>; N])> {
+        let mut spec: SmallVec<[&str; 12]> = SmallVec::new();
+        spec.extend_from_slice(&required);
+        spec.extend_from_slice(&optional);
+        let mut out: SmallVec<[Option<&'a Obj<'py>>; 12]> = SmallVec::from_elem(None, R + N);
+        self.parse_into(func, &spec, &mut out)?;
+        Ok((
+            std::array::from_fn(|i| out[i].expect("required parameters were checked")),
+            std::array::from_fn(|i| out[R + i]),
+        ))
+    }
+
+    fn parse_into(&self, func: &str, spec: &[&str], out: &mut [Option<&'a Obj<'py>>]) -> PyResult<()> {
+        let mut nrequired = 0;
+        let mut npositional = 0;
+        for name in spec {
+            match name.as_bytes().first() {
+                Some(b'$') => break,
+                Some(b'|') => {}
+                _ => nrequired += 1,
+            }
+            npositional += 1;
+        }
+        let given = self.positional.len();
+        if given > npositional {
+            return Err(wrong_positional_count(func, nrequired, npositional, given));
+        }
+        for (slot, arg) in out.iter_mut().zip(self.positional) {
+            *slot = Some(arg);
+        }
+        for (key, value) in self.keywords() {
+            let found = spec.iter().position(|name| {
+                let name = bare(name);
+                !name.is_empty() && is_named(key, name)
+            });
+            let Some(i) = found else {
+                return Err(PyTypeError::new_err(format!(
+                    "{func}() got an unexpected keyword argument '{}'",
+                    key.str()?
+                )));
+            };
+            if out[i].is_some() {
+                return Err(PyTypeError::new_err(format!(
+                    "argument for {func}() given by name ('{}') and position (position {i})",
+                    key.str()?
+                )));
+            }
+            out[i] = Some(value);
+        }
+        if given < nrequired
+            && let Some(i) = out[..nrequired].iter().position(Option::is_none)
+        {
+            return Err(PyTypeError::new_err(match bare(spec[i]) {
+                "" => format!("{func}() missing required positional argument {i}"),
+                name => format!("{func}() missing required argument '{name}' (pos {i})"),
+            }));
+        }
+        Ok(())
+    }
+
+    /// Fails unless the call has no arguments.
+    pub fn none(&self, func: &str) -> PyResult<()> {
+        if !self.values.is_empty() {
+            return Err(PyTypeError::new_err(format!("{func}() takes no keyword arguments")));
+        }
+        match self.positional.len() {
+            0 => Ok(()),
+            n => Err(PyTypeError::new_err(format!("{func}() takes no arguments ({n} given)"))),
+        }
+    }
+
+    /// Exactly one positional argument, like a `METH_O` function.
+    pub fn one(&self, func: &str) -> PyResult<&'a Obj<'py>> {
+        if !self.values.is_empty() {
+            return Err(PyTypeError::new_err(format!("{func}() takes no keyword arguments")));
+        }
+        match self.positional {
+            [arg] => Ok(arg),
+            args => Err(PyTypeError::new_err(format!(
+                "{func}() takes exactly one argument ({} given)",
+                args.len()
+            ))),
+        }
+    }
+
+    /// Fails if keyword arguments were given, for `METH_VARARGS` functions.
+    pub fn no_keywords(&self, func: &str) -> PyResult<()> {
+        if self.values.is_empty() {
+            return Ok(());
+        }
+        Err(PyTypeError::new_err(format!("{func}() takes no keyword arguments")))
+    }
+}
+
+fn bare(name: &str) -> &str {
+    name.strip_prefix(['|', '$']).unwrap_or(name)
+}
+
+/// Whether a keyword name object spells `name`.
+fn is_named(key: &Obj<'_>, name: &str) -> bool {
+    let mut len = 0;
+    // SAFETY: the pointer is an object; the UTF-8 buffer lives as long as it.
+    unsafe {
+        if ffi::PyUnicode_Check(key.as_ptr()) == 0 {
+            return false;
+        }
+        let text = ffi::PyUnicode_AsUTF8AndSize(key.as_ptr(), &mut len);
+        if text.is_null() {
+            ffi::PyErr_Clear();
+            return false;
+        }
+        std::slice::from_raw_parts(text.cast::<u8>(), len as usize) == name.as_bytes()
+    }
+}
+
+#[cold]
+fn wrong_positional_count(func: &str, required: usize, max: usize, given: usize) -> PyErr {
+    let verb = if given == 1 { "was" } else { "were" };
+    PyTypeError::new_err(if required == max {
+        format!("{func}() takes {max} positional arguments but {given} {verb} given")
+    } else {
+        format!("{func}() takes from {required} to {max} positional arguments but {given} {verb} given")
+    })
+}
+
+/// Arguments collected from an `(args, kwargs)` pair.
+pub struct OwnedArgs<'py> {
+    py: Python<'py>,
+    positional: Vec<Obj<'py>>,
+    values: Vec<Obj<'py>>,
+    names: Vec<Obj<'py>>,
+}
+
+impl<'py> OwnedArgs<'py> {
+    pub fn new(args: &Bound<'py, PyTuple>, kwargs: Option<&Bound<'py, PyDict>>) -> OwnedArgs<'py> {
+        let (names, values) = kwargs.map(|d| d.iter().unzip()).unwrap_or_default();
+        OwnedArgs { py: args.py(), positional: args.iter().collect(), values, names }
+    }
+
+    /// # Safety
+    /// `args` must be a tuple and `kwargs` a dict or null.
+    pub unsafe fn from_ptrs(
+        py: Python<'py>,
+        args: *mut ffi::PyObject,
+        kwargs: *mut ffi::PyObject,
+    ) -> OwnedArgs<'py> {
+        // SAFETY: guaranteed by the caller.
+        unsafe {
+            let args = Borrowed::from_ptr(py, args).cast_unchecked::<PyTuple>();
+            let kwargs = Borrowed::from_ptr_or_opt(py, kwargs).map(|k| k.cast_unchecked::<PyDict>());
+            OwnedArgs::new(&args, kwargs.as_deref())
+        }
+    }
+
+    pub fn as_args(&self) -> Args<'_, 'py> {
+        Args { py: self.py, positional: &self.positional, values: &self.values, names: &self.names }
+    }
+}

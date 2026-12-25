@@ -6,13 +6,31 @@
 //! extension module on top of it.
 
 pub mod alloc;
+pub mod business;
+pub mod compiled;
+pub mod creation;
 pub mod dims;
 pub mod dtype;
+pub mod einsum;
 pub mod element;
 pub mod error;
+pub mod errstate;
 pub mod flags;
+pub mod gufuncs;
+pub mod index;
+pub mod loops;
+pub mod nditer;
 pub mod object;
+pub mod overlap;
+pub mod products;
 pub mod raw;
+pub mod refs;
+pub mod select;
+pub mod shape;
+pub mod strings;
+pub mod timeloops;
+pub mod transfer;
+pub mod ufunc;
 pub mod vstring;
 pub mod warn;
 

@@ -19,9 +19,12 @@ pub use typenum::TypeNum;
 use crate::dims::{Dims, checked_product};
 use crate::error::{Error, Result};
 use crate::flags::bit_flags;
+use crate::object::HostObject;
 use crate::vstring::VStringInfo;
 use std::any::Any;
+use std::ffi::c_void;
 use std::hash::{Hash, Hasher};
+use std::sync::atomic::{AtomicPtr, Ordering};
 use std::sync::{Arc, LazyLock};
 
 bit_flags! {
@@ -130,8 +133,10 @@ impl DatetimeUnit {
     }
 }
 
-/// The parameter of a datetime dtype: `num` multiples of `unit`.
+/// The parameter of a datetime dtype: `num` multiples of `unit`. Laid out like
+/// `PyArray_DatetimeMetaData`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+#[repr(C)]
 pub struct DatetimeMeta {
     pub unit: DatetimeUnit,
     pub num: i32,
@@ -154,7 +159,7 @@ pub type Ext = Arc<dyn Any + Send + Sync>;
 #[derive(Clone)]
 pub enum Title {
     Str(Arc<str>),
-    Foreign(Ext),
+    Foreign(HostObject),
 }
 
 /// One field of a structured dtype.
@@ -187,6 +192,25 @@ pub struct Descr {
     alignment: usize,
     detail: Detail,
     ext: Option<Ext>,
+    host: HostSlot,
+}
+
+/// Where the host language remembers its own object for a dtype, so that the
+/// same [`DType`] always appears as the same `dtype` object. The host resets it
+/// to null when that object dies; the engine never looks at it.
+#[derive(Default)]
+pub struct HostSlot(AtomicPtr<c_void>);
+
+impl HostSlot {
+    #[inline]
+    pub fn get(&self) -> *mut c_void {
+        self.0.load(Ordering::Acquire)
+    }
+
+    #[inline]
+    pub fn set(&self, object: *mut c_void) {
+        self.0.store(object, Ordering::Release);
+    }
 }
 
 /// NumPy's `dtype`: cheap to clone, compared by equivalence.
@@ -222,7 +246,14 @@ impl DType {
                 Detail::Plain
             },
             ext: None,
+            host: HostSlot::default(),
         })
+    }
+
+    /// See [`HostSlot`].
+    #[inline]
+    pub fn host_slot(&self) -> &HostSlot {
+        &self.0.host
     }
 
     /// The singleton for a type number in native byte order
@@ -318,6 +349,7 @@ impl DType {
             alignment: base.alignment(),
             detail: Detail::Subarray { base, shape: full },
             ext: None,
+            host: HostSlot::default(),
         }))
     }
 
@@ -349,6 +381,7 @@ impl DType {
             alignment,
             detail: Detail::Struct { fields: fields.into_boxed_slice() },
             ext: None,
+            host: HostSlot::default(),
         })
     }
 
@@ -389,6 +422,7 @@ impl DType {
             alignment: d.alignment,
             detail: d.detail.clone(),
             ext: d.ext.clone(),
+            host: HostSlot::default(),
         }
     }
 
@@ -672,7 +706,7 @@ fn titles_equal(a: &Option<Title>, b: &Option<Title>) -> bool {
     match (a, b) {
         (None, None) => true,
         (Some(Title::Str(a)), Some(Title::Str(b))) => a == b,
-        (Some(Title::Foreign(a)), Some(Title::Foreign(b))) => Arc::ptr_eq(a, b),
+        (Some(Title::Foreign(a)), Some(Title::Foreign(b))) => a == b,
         _ => false,
     }
 }

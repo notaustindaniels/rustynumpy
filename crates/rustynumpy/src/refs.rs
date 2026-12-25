@@ -1,0 +1,180 @@
+//! Elements that own something: object references and variable-width strings.
+//!
+//! Such elements cannot simply be overwritten or freed. A zeroed element owns
+//! nothing, so memory that will hold them is always allocated zeroed
+//! (`dtype_traversal.c`, `refcount.c`).
+
+use crate::dtype::{DType, Detail, TypeNum};
+use crate::error::Result;
+use crate::object::{self, ObjPtr};
+use crate::raw::{RawArray, StridedLoop};
+use crate::vstring;
+
+/// Calls `f` with every part of one element that owns something: the byte
+/// offset and whether it is an object or a string.
+fn for_each_owner(dtype: &DType, offset: usize, f: &mut dyn FnMut(usize, TypeNum)) {
+    if !dtype.has_refs() {
+        return;
+    }
+    match dtype.detail() {
+        Detail::Struct { fields } => {
+            for field in fields {
+                for_each_owner(&field.dtype, offset + field.offset, f);
+            }
+        }
+        Detail::Subarray { base, .. } => {
+            for i in 0..dtype.itemsize() / base.itemsize().max(1) {
+                for_each_owner(base, offset + i * base.itemsize(), f);
+            }
+        }
+        _ => f(offset, dtype.num()),
+    }
+}
+
+/// Byte offsets of the owning parts of an element, with their type numbers.
+/// Empty for plain data.
+pub fn owners(dtype: &DType) -> Vec<(usize, TypeNum)> {
+    let mut out = Vec::new();
+    for_each_owner(dtype, 0, &mut |offset, num| out.push((offset, num)));
+    out
+}
+
+/// Releases what `n` strided elements own and zeroes those parts
+/// (`PyArray_ClearBuffer`).
+///
+/// # Safety
+/// The elements must be valid or zeroed and writable. Clearing objects requires
+/// the host's interpreter lock.
+pub unsafe fn clear_strided(dtype: &DType, data: *mut u8, stride: isize, n: usize) {
+    for (offset, num) in owners(dtype) {
+        let mut p = data.wrapping_add(offset);
+        for _ in 0..n {
+            // SAFETY: `p` addresses an owning part of a valid element.
+            unsafe {
+                if num == TypeNum::Object {
+                    let object = p.cast::<ObjPtr>().replace_unaligned(std::ptr::null_mut());
+                    if !object.is_null()
+                        && let Ok(vtable) = object::vtable()
+                    {
+                        (vtable.decref)(object);
+                    }
+                } else {
+                    vstring::clear(p);
+                }
+            }
+            p = p.wrapping_offset(stride);
+        }
+    }
+}
+
+trait ReplaceUnaligned<T> {
+    unsafe fn replace_unaligned(self, value: T) -> T;
+}
+
+impl<T: Copy> ReplaceUnaligned<T> for *mut T {
+    #[inline]
+    unsafe fn replace_unaligned(self, value: T) -> T {
+        // SAFETY: same contract as `ptr::replace`, minus alignment.
+        unsafe {
+            let old = self.read_unaligned();
+            self.write_unaligned(value);
+            old
+        }
+    }
+}
+
+/// Releases everything the elements of an array own (`PyArray_ClearArray`).
+///
+/// # Safety
+/// As for [`clear_strided`].
+pub unsafe fn clear(array: &RawArray) {
+    if !array.dtype.has_refs() {
+        return;
+    }
+    let _ = StridedLoop::new(&array.shape, [(array.data, &array.strides)]).for_each(|[p], [s], n| {
+        // SAFETY: the loop stays within the array.
+        unsafe { clear_strided(&array.dtype, p, s, n) };
+        Ok(())
+    });
+}
+
+/// Puts the integer 0 into the object parts of zeroed elements, which is what
+/// `np.zeros(n, dtype=object)` contains.
+///
+/// # Safety
+/// The array must be writable and hold nothing yet.
+pub unsafe fn zero_fill(array: &RawArray) -> Result<()> {
+    if !array.dtype.has_refs() || array.size() == 0 {
+        return Ok(());
+    }
+    // SAFETY: boxing a valid intp.
+    unsafe { fill_objects(array, |vtable| (vtable.getitem)(DType::builtin_ref(TypeNum::INTP), (&0isize as *const isize).cast())) }
+}
+
+/// Replaces nulls in the object parts of zeroed elements by `None`
+/// (`PyArray_SetObjectsToNone`), which is what `np.empty` shows.
+///
+/// # Safety
+/// The array must be writable and hold nothing yet.
+pub unsafe fn none_fill(array: &RawArray) -> Result<()> {
+    if !array.dtype.has_refs() || array.size() == 0 {
+        return Ok(());
+    }
+    // SAFETY: as documented.
+    unsafe { fill_objects(array, |vtable| Ok((vtable.none)())) }
+}
+
+unsafe fn fill_objects(
+    array: &RawArray,
+    make: impl FnOnce(&object::ObjectVTable) -> Result<ObjPtr>,
+) -> Result<()> {
+    let offsets: Vec<usize> =
+        owners(&array.dtype).into_iter().filter(|o| o.1 == TypeNum::Object).map(|o| o.0).collect();
+    if offsets.is_empty() {
+        return Ok(());
+    }
+    let vtable = object::vtable()?;
+    let object = make(vtable)?;
+    let result = StridedLoop::new(&array.shape, [(array.data, &array.strides)]).for_each(|[p], [s], n| {
+        for &offset in &offsets {
+            let mut p = p.wrapping_add(offset);
+            for _ in 0..n {
+                // SAFETY: within the array; the element holds nothing yet.
+                unsafe {
+                    (vtable.incref)(object);
+                    p.cast::<ObjPtr>().write_unaligned(object);
+                }
+                p = p.wrapping_offset(s);
+            }
+        }
+        Ok(())
+    });
+    // SAFETY: drops the reference `make` returned.
+    unsafe { (vtable.decref)(object) };
+    result
+}
+
+/// Duplicates what one element owns after its bytes were copied verbatim from
+/// another element: takes new references and clones strings
+/// (`PyArray_Item_INCREF`).
+///
+/// # Safety
+/// `item` must be a bitwise copy of a valid element whose original stays valid.
+pub unsafe fn adopt_copy(dtype: &DType, item: *mut u8) {
+    for_each_owner(dtype, 0, &mut |offset, num| {
+        let p = item.wrapping_add(offset);
+        // SAFETY: `p` addresses an owning part of the element.
+        unsafe {
+            if num == TypeNum::Object {
+                let object = p.cast::<ObjPtr>().read_unaligned();
+                if !object.is_null()
+                    && let Ok(vtable) = object::vtable()
+                {
+                    (vtable.incref)(object);
+                }
+            } else {
+                vstring::adopt_copy(p);
+            }
+        }
+    });
+}

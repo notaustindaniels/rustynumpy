@@ -2,7 +2,9 @@
 //!
 //! Layout matches C's `_Complex`, NumPy's `npy_cfloat`/`npy_cdouble` and Python's
 //! `Py_complex`. Multiplication is the textbook formula and division is Smith's
-//! algorithm, exactly as in NumPy's `loops`, so results agree bit for bit.
+//! algorithm, exactly as in NumPy's `loops`, so results agree bit for bit. Ufunc loops
+//! should use the functions in [`crate::cmath`], which take care of the floating point
+//! exception flags too.
 
 use crate::float::Float;
 use core::ops::{Add, AddAssign, Div, DivAssign, Mul, MulAssign, Neg, Sub, SubAssign};
