@@ -1,0 +1,436 @@
+//! Raw strided arrays: a pointer, a shape, strides and a dtype.
+//!
+//! [`RawArray`] is what the engine's kernels operate on. It owns nothing. The safe
+//! [`Array`](crate::Array) type and the Python extension's `ndarray` both lend
+//! their memory to the engine in this form.
+
+use crate::dims::{Dims, c_strides, f_strides, product, shape_string};
+use crate::dtype::DType;
+use crate::error::{Error, Result};
+use crate::flags::{ArrayFlags, Order};
+use smallvec::SmallVec;
+
+/// An unowned n-dimensional view of memory.
+///
+/// Creating one is safe; dereferencing its pointer is not. Every `unsafe` engine
+/// function that takes a `RawArray` requires that all elements reachable through
+/// `data`, `shape` and `strides` are valid for the access it makes (reads for
+/// inputs, writes for outputs) for the duration of the call.
+#[derive(Clone, Debug)]
+pub struct RawArray {
+    pub data: *mut u8,
+    pub shape: Dims,
+    pub strides: Dims,
+    pub dtype: DType,
+    pub flags: ArrayFlags,
+}
+
+impl RawArray {
+    /// Describes strided memory; contiguity and alignment flags are computed.
+    pub fn new(data: *mut u8, shape: &[isize], strides: &[isize], dtype: DType, writeable: bool) -> RawArray {
+        debug_assert_eq!(shape.len(), strides.len());
+        let mut raw = RawArray {
+            data,
+            shape: SmallVec::from_slice(shape),
+            strides: SmallVec::from_slice(strides),
+            dtype,
+            flags: if writeable { ArrayFlags::WRITEABLE } else { ArrayFlags::NONE },
+        };
+        raw.update_flags();
+        raw
+    }
+
+    /// Describes C-contiguous memory.
+    pub fn contiguous(data: *mut u8, shape: &[isize], dtype: DType, writeable: bool) -> RawArray {
+        let strides = c_strides(shape, dtype.itemsize() as isize);
+        RawArray::new(data, shape, &strides, dtype, writeable)
+    }
+
+    /// A 0-d view of one element.
+    pub fn scalar(data: *mut u8, dtype: DType) -> RawArray {
+        RawArray::new(data, &[], &[], dtype, true)
+    }
+
+    #[inline]
+    pub fn ndim(&self) -> usize {
+        self.shape.len()
+    }
+
+    /// Number of elements.
+    #[inline]
+    pub fn size(&self) -> usize {
+        product(&self.shape) as usize
+    }
+
+    #[inline]
+    pub fn itemsize(&self) -> usize {
+        self.dtype.itemsize()
+    }
+
+    #[inline]
+    pub fn nbytes(&self) -> usize {
+        self.size() * self.itemsize()
+    }
+
+    #[inline]
+    pub fn is_c_contiguous(&self) -> bool {
+        self.flags.contains(ArrayFlags::C_CONTIGUOUS)
+    }
+
+    #[inline]
+    pub fn is_f_contiguous(&self) -> bool {
+        self.flags.contains(ArrayFlags::F_CONTIGUOUS)
+    }
+
+    #[inline]
+    pub fn is_aligned(&self) -> bool {
+        self.flags.contains(ArrayFlags::ALIGNED)
+    }
+
+    #[inline]
+    pub fn is_writeable(&self) -> bool {
+        self.flags.contains(ArrayFlags::WRITEABLE)
+    }
+
+    /// Aligned and in native byte order, so elements can be read directly.
+    #[inline]
+    pub fn is_behaved_ro(&self) -> bool {
+        self.is_aligned() && !self.dtype.is_swapped()
+    }
+
+    /// Recomputes the contiguity and alignment flags.
+    pub fn update_flags(&mut self) {
+        let (c, f) = contiguity(&self.shape, &self.strides, self.itemsize() as isize);
+        self.flags.set(ArrayFlags::C_CONTIGUOUS, c);
+        self.flags.set(ArrayFlags::F_CONTIGUOUS, f);
+        let aligned = is_aligned_for(self.data, &self.shape, &self.strides, self.dtype.alignment());
+        self.flags.set(ArrayFlags::ALIGNED, aligned);
+    }
+
+    /// Same memory seen with other axes; `axes` is a permutation.
+    pub fn transpose(&self, axes: &[usize]) -> RawArray {
+        debug_assert_eq!(axes.len(), self.ndim());
+        let shape: Dims = axes.iter().map(|&a| self.shape[a]).collect();
+        let strides: Dims = axes.iter().map(|&a| self.strides[a]).collect();
+        let mut out = RawArray { shape, strides, ..self.clone() };
+        out.update_flags();
+        out
+    }
+
+    /// Reversed axes, `arr.T`.
+    pub fn reversed(&self) -> RawArray {
+        let mut out = self.clone();
+        out.shape.reverse();
+        out.strides.reverse();
+        out.update_flags();
+        out
+    }
+
+    /// The sub-array at index `i` of `axis`, without that axis. No bounds check.
+    pub fn index_axis(&self, axis: usize, i: isize) -> RawArray {
+        let mut out = self.clone();
+        out.data = self.data.wrapping_offset(i * self.strides[axis]);
+        out.shape.remove(axis);
+        out.strides.remove(axis);
+        out.update_flags();
+        out
+    }
+
+    /// Strides to view this array with a larger shape by repeating length-1 and
+    /// missing leading dimensions.
+    pub fn broadcast_strides(&self, shape: &[isize]) -> Result<Dims> {
+        broadcast_strides(shape, &self.shape, &self.strides, "input array")
+    }
+
+    /// Read-only broadcast view.
+    pub fn broadcast_to(&self, shape: &[isize]) -> Result<RawArray> {
+        let strides = self.broadcast_strides(shape)?;
+        Ok(RawArray::new(self.data, shape, &strides, self.dtype.clone(), false))
+    }
+
+    /// The lowest and one-past-the-highest byte the array can touch
+    /// (`offset_bounds_from_strides`). Equal when there are no elements.
+    pub fn byte_bounds(&self) -> (usize, usize) {
+        let base = self.data as usize;
+        if self.shape.contains(&0) {
+            return (base, base);
+        }
+        let (mut lo, mut hi) = (0isize, 0isize);
+        for (&dim, &stride) in self.shape.iter().zip(&self.strides) {
+            let reach = stride * (dim - 1);
+            if reach > 0 { hi += reach } else { lo += reach }
+        }
+        (base.wrapping_add_signed(lo), base.wrapping_add_signed(hi + self.itemsize() as isize))
+    }
+
+    /// Cheap overlap test on address ranges (`arrays_overlap` with bounds only).
+    /// False positives are possible, false negatives are not.
+    pub fn may_overlap(&self, other: &RawArray) -> bool {
+        let (a0, a1) = self.byte_bounds();
+        let (b0, b1) = other.byte_bounds();
+        a0 < b1 && b0 < a1
+    }
+}
+
+/// `(c_contiguous, f_contiguous)`, ignoring axes of length 1. Arrays without
+/// elements are both.
+pub fn contiguity(shape: &[isize], strides: &[isize], itemsize: isize) -> (bool, bool) {
+    let mut c = true;
+    let mut expected = itemsize;
+    for (&dim, &stride) in shape.iter().zip(strides).rev() {
+        if dim == 0 {
+            return (true, true);
+        }
+        if dim != 1 {
+            c &= stride == expected;
+            expected = expected.wrapping_mul(dim);
+        }
+    }
+    let mut f = true;
+    let mut expected = itemsize;
+    for (&dim, &stride) in shape.iter().zip(strides) {
+        if dim != 1 {
+            f &= stride == expected;
+            expected = expected.wrapping_mul(dim);
+        }
+    }
+    (c, f)
+}
+
+/// Whether every element sits at a multiple of `alignment`
+/// (`raw_array_is_aligned`).
+pub fn is_aligned_for(data: *const u8, shape: &[isize], strides: &[isize], alignment: usize) -> bool {
+    if alignment <= 1 {
+        return true;
+    }
+    let mut bits = data as usize;
+    for (&dim, &stride) in shape.iter().zip(strides) {
+        match dim {
+            0 => return true,
+            1 => {}
+            _ => bits |= stride as usize,
+        }
+    }
+    bits & (alignment - 1) == 0
+}
+
+/// `broadcast_strides`: strides for viewing `from_shape` as `to_shape`.
+pub fn broadcast_strides(
+    to_shape: &[isize],
+    from_shape: &[isize],
+    from_strides: &[isize],
+    what: &str,
+) -> Result<Dims> {
+    let fail = || {
+        Error::value(format!(
+            "could not broadcast {what} from shape {} into shape {}",
+            shape_string(from_shape),
+            shape_string(to_shape)
+        ))
+    };
+    // Extra leading dimensions of length 1 may be dropped.
+    let extra = from_shape.len().saturating_sub(to_shape.len());
+    if from_shape[..extra].iter().any(|&d| d != 1) {
+        return Err(fail());
+    }
+    let (from_shape, from_strides) = (&from_shape[extra..], &from_strides[extra..]);
+    let lead = to_shape.len() - from_shape.len();
+    let mut out: Dims = SmallVec::from_elem(0, to_shape.len());
+    for i in 0..from_shape.len() {
+        if from_shape[i] == 1 {
+            continue;
+        }
+        if from_shape[i] != to_shape[lead + i] {
+            return Err(fail());
+        }
+        out[lead + i] = from_strides[i];
+    }
+    Ok(out)
+}
+
+/// Strides for a new array of `shape` laid out in `order` (`Any` and `Keep` mean C).
+pub fn strides_for(shape: &[isize], itemsize: usize, order: Order) -> Dims {
+    match order {
+        Order::F => f_strides(shape, itemsize as isize),
+        _ => c_strides(shape, itemsize as isize),
+    }
+}
+
+/// Lockstep iteration over `N` strided operands of the same shape, handing out
+/// one-dimensional runs.
+///
+/// Axes are merged where all operands allow it, so contiguous arrays arrive as a
+/// single run. This is the counterpart of NumPy's `NPY_RAW_ITER_*` helpers, for
+/// code that does not need the buffering and casting of the full `nditer`.
+pub struct StridedLoop<const N: usize> {
+    /// Innermost axis first.
+    shape: Dims,
+    strides: SmallVec<[[isize; N]; 4]>,
+    data: [*mut u8; N],
+}
+
+impl<const N: usize> StridedLoop<N> {
+    /// Visits elements in an unspecified order that suits the first operand's
+    /// memory layout. Use for operations where order cannot matter.
+    pub fn new(shape: &[isize], ops: [(*mut u8, &[isize]); N]) -> StridedLoop<N> {
+        let mut this = Self::collect(shape, ops);
+        // Largest stride of the leading operand outermost; stable, so that
+        // ties keep C order.
+        let mut order: SmallVec<[usize; 4]> = (0..this.shape.len()).collect();
+        order.sort_by_key(|&i| this.strides[i][0].unsigned_abs());
+        this.shape = order.iter().map(|&i| this.shape[i]).collect();
+        this.strides = order.iter().map(|&i| this.strides[i]).collect();
+        // Walk the leading operand upwards in memory.
+        for (dim, strides) in this.shape.iter().zip(this.strides.iter_mut()) {
+            if strides[0] < 0 {
+                for (p, s) in this.data.iter_mut().zip(strides.iter_mut()) {
+                    *p = p.wrapping_offset(*s * (dim - 1));
+                    *s = -*s;
+                }
+            }
+        }
+        this.coalesce();
+        this
+    }
+
+    /// Visits elements in C order, as `arr.flat` does.
+    pub fn new_c_order(shape: &[isize], ops: [(*mut u8, &[isize]); N]) -> StridedLoop<N> {
+        let mut this = Self::collect(shape, ops);
+        this.coalesce();
+        this
+    }
+
+    fn collect(shape: &[isize], ops: [(*mut u8, &[isize]); N]) -> StridedLoop<N> {
+        let mut this =
+            StridedLoop { shape: Dims::new(), strides: SmallVec::new(), data: ops.map(|(p, _)| p) };
+        for (axis, &dim) in shape.iter().enumerate().rev() {
+            if dim != 1 {
+                this.shape.push(dim);
+                this.strides.push(ops.map(|(_, s)| s[axis]));
+            }
+        }
+        this
+    }
+
+    fn coalesce(&mut self) {
+        if self.shape.is_empty() {
+            self.shape.push(1);
+            self.strides.push([0; N]);
+            return;
+        }
+        let mut last = 0;
+        for i in 1..self.shape.len() {
+            let mergeable = (0..N).all(|k| {
+                self.strides[i][k] == self.strides[last][k].wrapping_mul(self.shape[last])
+            });
+            if mergeable {
+                self.shape[last] *= self.shape[i];
+            } else {
+                last += 1;
+                self.shape[last] = self.shape[i];
+                self.strides[last] = self.strides[i];
+            }
+        }
+        self.shape.truncate(last + 1);
+        self.strides.truncate(last + 1);
+    }
+
+    /// Calls `f(pointers, strides, count)` for each run. Runs are never empty.
+    ///
+    /// The closure decides what to do with the pointers; this method itself
+    /// dereferences nothing.
+    pub fn for_each(&self, mut f: impl FnMut([*mut u8; N], [isize; N], usize) -> Result<()>) -> Result<()> {
+        if self.shape.contains(&0) {
+            return Ok(());
+        }
+        let (count, inner) = (self.shape[0] as usize, self.strides[0]);
+        let mut ptrs = self.data;
+        let mut index: Dims = SmallVec::from_elem(0, self.shape.len());
+        loop {
+            f(ptrs, inner, count)?;
+            let mut axis = 1;
+            loop {
+                if axis == self.shape.len() {
+                    return Ok(());
+                }
+                index[axis] += 1;
+                if index[axis] < self.shape[axis] {
+                    for k in 0..N {
+                        ptrs[k] = ptrs[k].wrapping_offset(self.strides[axis][k]);
+                    }
+                    break;
+                }
+                index[axis] = 0;
+                for k in 0..N {
+                    ptrs[k] = ptrs[k].wrapping_offset(-self.strides[axis][k] * (self.shape[axis] - 1));
+                }
+                axis += 1;
+            }
+        }
+    }
+
+    /// True when a single run covers everything.
+    pub fn is_one_run(&self) -> bool {
+        self.shape.len() == 1
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn view(shape: &[isize], strides: &[isize]) -> RawArray {
+        RawArray::new(64 as *mut u8, shape, strides, DType::of::<f64>(), true)
+    }
+
+    #[test]
+    fn contiguity_flags() {
+        let a = view(&[2, 3], &[24, 8]);
+        assert!(a.is_c_contiguous() && !a.is_f_contiguous() && a.is_aligned());
+        assert!(a.reversed().is_f_contiguous());
+        let one = view(&[1, 3], &[999, 8]);
+        assert!(one.is_c_contiguous() && one.is_f_contiguous());
+        let empty = view(&[0, 3], &[5, 7]);
+        assert!(empty.is_c_contiguous() && empty.is_f_contiguous() && empty.is_aligned());
+        assert!(!view(&[4], &[4]).is_aligned());
+    }
+
+    #[test]
+    fn loops_merge_axes() {
+        let runs = |shape: &[isize], strides: &[isize]| {
+            let mut out = vec![];
+            StridedLoop::new(shape, [(std::ptr::null_mut(), strides)])
+                .for_each(|[p], [s], n| {
+                    out.push((p as isize, s, n));
+                    Ok(())
+                })
+                .unwrap();
+            out
+        };
+        assert_eq!(runs(&[2, 3], &[24, 8]), [(0, 8, 6)]);
+        assert_eq!(runs(&[3, 2], &[8, 24]), [(0, 8, 6)]);
+        assert_eq!(runs(&[2, 3], &[32, 8]), [(0, 8, 3), (32, 8, 3)]);
+        assert_eq!(runs(&[], &[]), [(0, 0, 1)]);
+        assert_eq!(runs(&[0, 3], &[24, 8]), []);
+        assert_eq!(runs(&[4], &[-8]), [(-24, 8, 4)]);
+    }
+
+    #[test]
+    fn broadcasting_strides() {
+        let a = view(&[3, 1], &[8, 8]);
+        assert_eq!(a.broadcast_strides(&[2, 3, 4]).unwrap().as_slice(), [0, 8, 0]);
+        let e = a.broadcast_strides(&[4]).unwrap_err();
+        assert_eq!(e.message(), "could not broadcast input array from shape (3,1) into shape (4,)");
+    }
+
+    #[test]
+    fn overlap_bounds() {
+        let a = view(&[4], &[8]);
+        let mut b = a.clone();
+        b.data = b.data.wrapping_add(32);
+        assert!(!a.may_overlap(&b));
+        b.data = b.data.wrapping_sub(1);
+        assert!(a.may_overlap(&b));
+        assert_eq!(view(&[4], &[-8]).byte_bounds(), (40, 72));
+    }
+}

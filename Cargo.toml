@@ -1,0 +1,53 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+license = "BSD-3-Clause"
+repository = "https://github.com/notaustindaniels/rustynumpy"
+
+[workspace.dependencies]
+rnp-math = { path = "crates/rnp-math" }
+rnp-sort = { path = "crates/rnp-sort" }
+rnp-fft = { path = "crates/rnp-fft" }
+rnp-linalg = { path = "crates/rnp-linalg" }
+rnp-random = { path = "crates/rnp-random" }
+rnp-format = { path = "crates/rnp-format" }
+rnp-datetime = { path = "crates/rnp-datetime" }
+rnp-text = { path = "crates/rnp-text" }
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+# Numeric kernels index several buffers in lockstep and mirror NumPy's signatures.
+needless_range_loop = "allow"
+too_many_arguments = "allow"
+type_complexity = "allow"
+excessive_precision = "allow"
+missing_safety_doc = "allow"
+
+# Unoptimised numeric loops are painfully slow, and overflow checks are wanted:
+# every wrap-around that NumPy performs must be spelled out with `wrapping_*`.
+[profile.dev]
+opt-level = 1
+debug = "line-tables-only"
+
+[profile.release]
+opt-level = 3
+debug = false
+codegen-units = 16
+lto = "thin"
+
+# Fast edit/compile/run cycles when testing through Python.
+[profile.quick]
+inherits = "release"
+opt-level = 1
+codegen-units = 256
+lto = false
+incremental = true
+debug-assertions = true
+overflow-checks = true

@@ -1,0 +1,15 @@
+[package]
+name = "rnp-text"
+description = "NumPy's string kernels, StringDType storage and text-file parsing in Rust."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+

@@ -1,0 +1,17 @@
+/target/
+/build/
+/dist/
+/.venv/
+/third_party/
+__pycache__/
+*.py[cod]
+*.so
+*.pyd
+*.dylib
+.pytest_cache/
+.hypothesis/
+.benchmarks/
+*.egg-info/
+# Upstream NumPy tests are generated on demand by tools/numpy_tests.py
+/python/rustynumpy/**/tests/
+/python/rustynumpy/conftest.py

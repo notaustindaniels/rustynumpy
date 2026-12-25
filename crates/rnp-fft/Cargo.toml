@@ -1,0 +1,15 @@
+[package]
+name = "rnp-fft"
+description = "NumPy's pocketfft in Rust."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+rnp-math.workspace = true

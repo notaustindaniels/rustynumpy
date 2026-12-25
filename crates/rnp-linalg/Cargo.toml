@@ -1,0 +1,15 @@
+[package]
+name = "rnp-linalg"
+description = "The BLAS/LAPACK subset NumPy relies on, and numpy.linalg's gufunc kernels, in Rust."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+rnp-math.workspace = true
