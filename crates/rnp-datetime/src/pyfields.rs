@@ -115,8 +115,14 @@ pub enum TimeObject<'a> {
     /// [`pydate_to_datetimestruct`].
     PyDate(DatetimeStruct),
     /// An object with the attributes of `datetime.datetime`: the result of
-    /// [`pydate_to_datetimestruct`], [`set_pydatetime_time`] and, if there is a time
-    /// zone, [`apply_utcoffset`].
+    /// [`pydate_to_datetimestruct`] and [`set_pydatetime_time`].
+    ///
+    /// A time zone matters only when the value is converted to a datetime, that is in
+    /// [`convert_pyobject_to_datetime`] and [`datetime_arange`]. For those, call
+    /// [`apply_utcoffset`], too. NumPy ignores time zones, without a warning, in the
+    /// search for a unit and in conversions to timedeltas.
+    ///
+    /// [`datetime_arange`]: crate::arange::datetime_arange
     PyDatetime(DatetimeStruct),
     /// An object with the attributes of `datetime.timedelta`.
     PyTimedelta {

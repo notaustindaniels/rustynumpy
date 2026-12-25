@@ -1,0 +1,656 @@
+# Generated with NumPy 2.5.3: function, type, bits, options, output
+dragon4_positional	e	48fe	precision=0;min_digits=1;trim=-;pad_left=0;fractional=0	9.984
+dragon4_positional	e	7c00		inf
+dragon4_positional	e	c093	precision=20;trim=-;pad_left=2	-2.287
+dragon4_positional	e	7bfc	precision=1;unique=0;trim=0;sign=1;fractional=0;pad_right=5	+70000.0   \u{20}
+dragon4_positional	e	fc00	precision=9;min_digits=17;unique=0;trim=-;pad_right=5	-inf
+dragon4_positional	e	7c00	precision=16;pad_left=2;fractional=0	inf
+dragon4_positional	e	f825	precision=17;trim=.;pad_left=12;pad_right=12	      -33950.           \u{20}
+dragon4_positional	e	7c00	precision=30;min_digits=1;unique=0;pad_left=12;fractional=0;pad_right=5	inf
+dragon4_positional	e	3bfe	precision=20;trim=0;fractional=0;pad_right=0	0.999
+dragon4_positional	e	5180		44.
+dragon4_positional	e	8001	precision=0;unique=0;trim=-;sign=1;pad_left=12	          -0
+dragon4_positional	e	942c	precision=3;min_digits=1;trim=.;pad_left=5;fractional=0;pad_right=0	   -0.00102
+dragon4_positional	e	f0df	precision=17;min_digits=3;trim=.;fractional=0;pad_right=2	-9976. \u{20}
+dragon4_positional	e	b41a	precision=17;trim=.;pad_left=2;fractional=0;pad_right=2	-0.2563
+dragon4_positional	e	fc00	precision=30;min_digits=0;pad_left=2;fractional=0;pad_right=5	-inf
+dragon4_positional	e	3cc9	precision=4;fractional=0;pad_right=0	1.196
+dragon4_positional	e	0	min_digits=0;unique=0;trim=-;pad_left=12;fractional=0;pad_right=12	!TypeError: in non-unique mode `precision` must be supplied
+dragon4_positional	e	0	precision=16;trim=-;pad_left=0;pad_right=5	0     \u{20}
+dragon4_positional	e	8002	precision=17;min_digits=1;trim=.;pad_left=12;fractional=0;pad_right=12	          -0.0000001    \u{20}
+dragon4_positional	e	11	precision=4;min_digits=1;unique=0;trim=0	0.0
+dragon4_positional	e	63c0	precision=2;min_digits=25;unique=0;trim=0;sign=1;pad_right=12	+992.0          \u{20}
+dragon4_positional	e	1419	precision=17;trim=.	0.001
+dragon4_positional	e	b7ff		-0.4998
+dragon4_positional	e	81af	precision=30;unique=0;trim=.;pad_right=0	-0.000025689601898193359375
+dragon4_positional	e	1	precision=60;min_digits=3;trim=0;sign=1;fractional=0	+0.0000000596
+dragon4_positional	e	2e40	precision=0;min_digits=3;unique=0;trim=-;sign=1;fractional=0;pad_right=12	+0.09765625   \u{20}
+dragon4_positional	e	2		0.0000001
+dragon4_positional	e	63d1	precision=17;min_digits=1;trim=.;pad_left=12	        1000.5
+dragon4_positional	e	4401	precision=0;min_digits=0;trim=.	4.
+dragon4_positional	e	22a8	precision=16;min_digits=17;trim=.;sign=1;pad_left=12;fractional=0	          +0.01300048828125
+dragon4_positional	e	542		0.0000802
+dragon4_positional	e	e6e	precision=4;trim=.;sign=1;pad_left=12;fractional=0	          +0.0003924
+dragon4_positional	e	4baa	precision=8;min_digits=25;trim=-;sign=1;pad_left=12	         +15.328125
+dragon4_positional	e	802a	precision=16;trim=.;pad_left=12;pad_right=2	          -0.0000025
+dragon4_positional	e	8838	precision=15;min_digits=25;unique=0;trim=-;pad_left=5;fractional=0	   -0.000128746032714844
+dragon4_positional	e	c99e	precision=20;min_digits=3;trim=0	-11.234
+dragon4_positional	e	7c00	precision=4;min_digits=1;trim=0;pad_right=5	inf
+dragon4_positional	e	81b		0.0001253
+dragon4_positional	e	b691	precision=16;min_digits=8;trim=.	-0.41040039
+dragon4_positional	e	dd	precision=2;trim=.;pad_left=0;fractional=0;pad_right=0	0.000013
+dragon4_positional	e	400	precision=4;trim=-;pad_left=5	    0.0001
+dragon4_positional	e	0	precision=30;trim=.	0.
+dragon4_positional	e	6f10	precision=3;min_digits=25;trim=-;pad_left=12;pad_right=0	        7232\u{20}
+dragon4_positional	e	f003	min_digits=25;trim=.;sign=1	-8216.
+dragon4_positional	e	2e34	precision=15;trim=-;pad_left=2;pad_right=12	 0.0969       \u{20}
+dragon4_positional	e	3c60	precision=17;min_digits=0;trim=0;pad_left=5;fractional=0;pad_right=12	    1.094        \u{20}
+dragon4_positional	e	99		0.0000091
+dragon4_positional	e	7c00	precision=0;min_digits=17;unique=0;trim=.;pad_left=5	inf
+dragon4_positional	e	3bbc	precision=3;unique=0;fractional=0;pad_right=0	0.967
+dragon4_positional	e	8001		-0.00000006
+dragon4_positional	f	d4000000	precision=3;trim=0	-2199023300000.0
+dragon4_positional	f	54dd306a	precision=16;min_digits=17;pad_left=5;fractional=0;pad_right=12	7600000204800.0000       \u{20}
+dragon4_positional	f	45bd6670	precision=17;trim=0;fractional=0	6060.8047
+dragon4_positional	f	5a0e1bca	precision=17;min_digits=3;unique=0;trim=.;pad_right=5	10000000272564224.    \u{20}
+dragon4_positional	f	38800120	precision=8;min_digits=17;trim=.;pad_left=5	    0.00006104
+dragon4_positional	f	8000000b		-0.000000000000000000000000000000000000000000015
+dragon4_positional	f	2800700	precision=60;min_digits=25;unique=0;trim=-;pad_left=12;pad_right=2	           0.000000000000000000000000000000000000188119274161135122430055
+dragon4_positional	f	9c000000	precision=30;min_digits=8;unique=0;trim=.;pad_right=2	-0.000000000000000000000423516474
+dragon4_positional	f	5a0e1bcb	precision=1;min_digits=0;unique=0;sign=1;fractional=0	+10000000000000000.
+dragon4_positional	f	24800740	precision=2;trim=.;pad_left=2;pad_right=0	 0.
+dragon4_positional	f	3b000002		0.0019531255
+dragon4_positional	f	7fe9da20	precision=8;min_digits=0;unique=0;trim=-;fractional=0;pad_right=5	nan
+dragon4_positional	f	2	precision=3;min_digits=3;pad_left=2	 0.000
+dragon4_positional	f	7fffff	precision=0;min_digits=1;unique=0	0.
+dragon4_positional	f	d8509db	precision=60;min_digits=25;trim=0;sign=1;pad_left=2;pad_right=5	+0.000000000000000000000000000000819913
+dragon4_positional	f	5c3c937d	precision=0;min_digits=1;unique=0;pad_left=12;pad_right=5	212317842807193600.    \u{20}
+dragon4_positional	f	51ba436e	precision=1;min_digits=1;trim=.	99999399936.
+dragon4_positional	f	63848d66	precision=30;min_digits=25;unique=0;pad_left=12;fractional=0;pad_right=5	4890318097873266278400.00000000
+dragon4_positional	f	c0856000	precision=16;pad_left=12;fractional=0	          -4.1679688
+dragon4_positional	f	3f8b8000		1.0898438
+dragon4_positional	f	1199aa1a	precision=8;min_digits=0;unique=0;trim=0;pad_left=12;fractional=0;pad_right=0	           0.00000000000000000000000000024243977
+dragon4_positional	f	7d140000	trim=.;pad_right=0	12295359000000000000000000000000000000.
+dragon4_positional	f	60000c8		0.000000000000000000000000000000000024074698
+dragon4_positional	f	801ad30e	precision=20;trim=-	-0
+dragon4_positional	f	1cf0	precision=4;min_digits=17;unique=0;trim=0;fractional=0;pad_right=12	0.00000000000000000000000000000000000000001038
+dragon4_positional	f	447a0002		1000.0001
+dragon4_positional	f	68ffffff	precision=15;min_digits=25;unique=0;trim=0;pad_left=2;fractional=0;pad_right=2	9671405980456280000000000.0\u{20}
+dragon4_positional	f	44b46dea	precision=9;trim=.	1443.4348
+dragon4_positional	f	38d0aaa8	unique=0;pad_left=0;pad_right=12	!TypeError: in non-unique mode `precision` must be supplied
+dragon4_positional	f	4e6e6b28	precision=1;min_digits=17;trim=-;sign=1;fractional=0	+1000000000
+dragon4_positional	f	e4812000	precision=9;min_digits=8;unique=0;trim=-;pad_left=0;pad_right=12	-19055486628141966819328            \u{20}
+dragon4_positional	f	d903f9b1	precision=2;min_digits=0;unique=0;pad_left=0;fractional=0	-2300000000000000.
+dragon4_positional	f	2d2febf4	min_digits=25;trim=-;pad_left=5;fractional=0	    0.000000000009999990419062854130061169
+dragon4_positional	f	b75b225e	precision=8;pad_left=5;fractional=0;pad_right=12	   -0.000013061419
+dragon4_positional	f	c0e70c4c	precision=60;min_digits=8;trim=-;sign=1;pad_left=0;fractional=0;pad_right=5	-7.2202511
+dragon4_positional	f	1	precision=9;min_digits=17;unique=0;trim=.;pad_left=2;pad_right=0	 0.
+dragon4_positional	f	358637bd	precision=30;min_digits=1;unique=0	0.000000999999997475242707878351
+dragon4_positional	f	283424dc	min_digits=25;unique=0;trim=.;pad_right=5	!TypeError: in non-unique mode `precision` must be supplied
+dragon4_positional	f	4cbebc23	precision=60;min_digits=0;trim=.;pad_left=2;fractional=0;pad_right=2	100000024. \u{20}
+dragon4_positional	f	800000	precision=2;min_digits=0;trim=-	0
+dragon4_positional	f	5	unique=0;trim=.;pad_left=2	!TypeError: in non-unique mode `precision` must be supplied
+dragon4_positional	f	46170c37	precision=9;min_digits=0;trim=.;pad_left=5;fractional=0	 9667.054
+dragon4_positional	f	3a83126f	precision=2;trim=.	0.
+dragon4_positional	f	a5ffffff	min_digits=3;trim=.;fractional=0;pad_right=5	-0.00000000000000044408918
+dragon4_positional	f	d67fffff	precision=15;trim=.;pad_left=12	-70368740000000.
+dragon4_positional	f	5c880000	precision=17;min_digits=1;unique=0;trim=0;fractional=0	306244774661193730.0
+dragon4_positional	f	1191	precision=8;min_digits=25;trim=0;pad_left=0;fractional=0;pad_right=5	0.0000000000000000000000000000000000000000063016392
+dragon4_positional	f	42bc1763	min_digits=1;trim=.;pad_left=2;pad_right=12	94.04568      \u{20}
+dragon4_positional	f	c0e37000	precision=17;min_digits=17;trim=.;pad_left=5;fractional=0;pad_right=5	   -7.107421875
+dragon4_positional	f	898b2252	precision=2;min_digits=8;unique=0;pad_left=12;pad_right=5	          -0.00  \u{20}
+dragon4_positional	d	4059fe18a0000000	precision=1;min_digits=17;unique=0;pad_left=12	         104.0
+dragon4_positional	d	41088ab3d6920000	precision=16;min_digits=17;unique=0;trim=.;pad_left=2;pad_right=2	201046.4797706604003906
+dragon4_positional	d	37a000000d000000	precision=15;min_digits=17;unique=0;trim=.;pad_left=2	 0.
+dragon4_positional	d	7ff8000000000000	precision=60;min_digits=3;unique=0	nan
+dragon4_positional	d	d0f5159af8044464	precision=5;min_digits=3;unique=0;trim=0;pad_left=12;fractional=0;pad_right=5	-10000000000000000000000000000000000000000000000000000000000000000000000000000000000.0   \u{20}
+dragon4_positional	d	4197d78400000002		100000000.00000003
+dragon4_positional	d	3edd5c31593e5fb7	precision=5;min_digits=25;unique=0;fractional=0	0.000007
+dragon4_positional	d	40e367a71e71c000	precision=3;pad_left=0	39741.222
+dragon4_positional	d	4202a05f19c00000	precision=0;min_digits=0;trim=-;sign=1;pad_left=5	+9999999800
+dragon4_positional	d	3ff571332d501276	precision=5;trim=0;pad_left=5;pad_right=2	    1.34014
+dragon4_positional	d	10000000000000	precision=30;min_digits=25;unique=0;trim=.;pad_left=5	    0.
+dragon4_positional	d	3cde1e8573a1e1fc	precision=3;unique=0;trim=0	0.0
+dragon4_positional	d	3bd0000000000000	precision=8;min_digits=0;trim=.;pad_left=5;fractional=0;pad_right=2	    0.000000000000000000013552527
+dragon4_positional	d	bee4f8b588e368f0	precision=0;unique=0;sign=1;pad_left=0;pad_right=5	-0.    \u{20}
+dragon4_positional	d	1080005400000000	precision=5;min_digits=8;trim=.;pad_left=0;pad_right=12	0.           \u{20}
+dragon4_positional	d	40123afb7e90ff97	precision=0;min_digits=25;unique=0;trim=.;pad_right=12	5.           \u{20}
+dragon4_positional	d	4eafffffffffffff	precision=8;trim=0;fractional=0;pad_right=5	110427940000000000000000000000000000000000000000000000000000000000000000.0   \u{20}
+dragon4_positional	d	7ff8000000000000	precision=8;unique=0;trim=.;pad_left=2;pad_right=0	nan
+dragon4_positional	d	269c	precision=5;min_digits=8;unique=0;trim=-;pad_left=0;pad_right=12	0            \u{20}
+dragon4_positional	d	c37e9eb3930549cd	precision=4;min_digits=25;trim=0;fractional=0;pad_right=2	-137900000000000000.0\u{20}
+dragon4_positional	d	2b9ffffffffffffd	precision=3;unique=0;trim=0;pad_left=2;pad_right=12	 0.0          \u{20}
+dragon4_positional	d	40afc60000000000	precision=9;min_digits=8;trim=0;pad_right=12	4067.0          \u{20}
+dragon4_positional	d	4257e5acf8904000	precision=2;min_digits=25;unique=0;trim=0;sign=1;pad_left=2;fractional=0;pad_right=12	+410000000000.0          \u{20}
+dragon4_positional	d	44101832923329dc	min_digits=25;trim=0;fractional=0	74222880483385475072.0
+dragon4_positional	d	89700f0000000000	precision=30;min_digits=3	-0.000000000000000000000000000000
+dragon4_positional	d	411e79be5b7cea36	precision=0;unique=0;trim=0;pad_right=5	499312.0   \u{20}
+dragon4_positional	d	413c613d00000000	precision=20;unique=0;trim=.;pad_left=2;pad_right=2	1859901. \u{20}
+dragon4_positional	d	3f1a36e2eafa7c43		0.00009999999997
+dragon4_positional	d	3c32725dd1d243ac	precision=0;min_digits=25;unique=0	0.
+dragon4_positional	d	430c6bf52633fffc	precision=1;min_digits=8;unique=0;trim=0;pad_left=5;pad_right=5	999999999999999.5   \u{20}
+dragon4_positional	d	3f506218230c7487	precision=30;min_digits=17;trim=0;pad_left=2;pad_right=12	 0.000999950000000001
+dragon4_positional	d	4510000000080000	min_digits=17;trim=0;pad_left=0;pad_right=0	4835703279021466652246016.0
+dragon4_positional	d	42a23098208c0000	precision=1;min_digits=3;unique=0;pad_left=2;fractional=0	10000000000000.
+dragon4_positional	d	4013c3c300000000	min_digits=0;unique=0;trim=0;sign=1;pad_left=12;fractional=0	!TypeError: in non-unique mode `precision` must be supplied
+dragon4_positional	d	bc8ba5ada5ba4e47	precision=3;min_digits=25;unique=0;trim=0;pad_left=0;pad_right=2	-0.0\u{20}
+dragon4_positional	d	4306378bb4b09680	precision=30;min_digits=17;trim=.;sign=1	+781690332386000.
+dragon4_positional	d	2	precision=1;min_digits=1;unique=0;trim=0;pad_left=12	           0.0
+dragon4_positional	d	401ffffffffffffe	precision=8;min_digits=8;trim=.;sign=1;pad_left=2;pad_right=2	+8. \u{20}
+dragon4_positional	d	bc2d83c94fb6d2ac	min_digits=8;unique=0;sign=1	!TypeError: in non-unique mode `precision` must be supplied
+dragon4_positional	d	240aadf9c8c7680	precision=60;min_digits=0;trim=0	0.0
+dragon4_positional	d	3da52d3542dc11c2		0.00000000000963
+dragon4_positional	d	389ffffffffffffe	precision=3;pad_right=12	0.000        \u{20}
+dragon4_positional	d	800000000005b65f	precision=20;min_digits=0;unique=0;trim=0;pad_right=0	-0.0
+dragon4_positional	d	40b9c4701eec9b36	precision=20;min_digits=0;unique=0;trim=-;fractional=0	6596.4379718665059045
+dragon4_positional	d	4212210b18700000		19465946652.
+dragon4_positional	d	3cd203af9ee75616	precision=2;min_digits=25;unique=0;trim=.;pad_left=5;fractional=0	    0.000000000000001
+dragon4_positional	d	2070000001c00000	precision=3;min_digits=1;unique=0;trim=0;sign=1;pad_right=0	+0.0
+dragon4_positional	d	3fb999999999999a	precision=60;min_digits=25;fractional=0;pad_right=5	0.1000000000000000055511151
+dragon4_positional	d	3	precision=9;min_digits=3;trim=.	0.
+dragon4_positional	d	18de743c320178e7	precision=5;min_digits=3;trim=0;sign=1;pad_right=2	+0.0\u{20}
+dragon4_scientific	e	3	precision=30;min_digits=25;trim=0;pad_left=12	           1.78813934326171875e-07
+dragon4_scientific	e	1	trim=.;sign=1	+6.e-08
+dragon4_scientific	e	fc00	precision=0;min_digits=17;unique=0;trim=.;exp_digits=3	-inf
+dragon4_scientific	e	910f	precision=60;min_digits=25;pad_left=0;exp_digits=3	-6.1750411987304687500000000e-004
+dragon4_scientific	e	63d4		1.002e+03
+dragon4_scientific	e	5402	unique=0;trim=.;pad_left=12;exp_digits=6	!TypeError: in non-unique mode `precision` must be supplied
+dragon4_scientific	e	9	trim=.;pad_left=12;exp_digits=4	           5.4e-0007
+dragon4_scientific	e	7c00	precision=15;trim=-;pad_left=5;exp_digits=3	inf
+dragon4_scientific	e	7d	precision=60;min_digits=0;trim=.;sign=1	+7.45e-06
+dragon4_scientific	e	70e3	precision=3;min_digits=17;trim=-;pad_left=2;exp_digits=6	 1.001e+00004
+dragon4_scientific	e	48ff	precision=16;min_digits=3;trim=0;pad_left=0;exp_digits=6	9.992e+00000
+dragon4_scientific	e	1	min_digits=3;trim=.;pad_left=0	5.96e-08
+dragon4_scientific	e	85c0	precision=4;min_digits=8;unique=0	-8.7738e-05
+dragon4_scientific	e	70e4	precision=9;min_digits=0;trim=-;pad_left=2;exp_digits=3	 1.002e+004
+dragon4_scientific	e	3	precision=4;min_digits=1;unique=0	1.7881e-07
+dragon4_scientific	e	7c00	precision=30;min_digits=3;unique=0;sign=1	+inf
+dragon4_scientific	e	ae67	precision=30;min_digits=25;unique=0;pad_left=2;exp_digits=1	-1.000366210937500000000000000000e-1
+dragon4_scientific	e	e		8.3e-07
+dragon4_scientific	e	7bff	precision=15;min_digits=17;pad_left=5;exp_digits=1	    6.55040000000000000e+4
+dragon4_scientific	e	fc00	precision=17;min_digits=25;unique=0;trim=-	-inf
+dragon4_scientific	e	c900		-1.e+01
+dragon4_scientific	e	1418	precision=8;min_digits=8;trim=-;exp_digits=4	9.99450684e-0004
+dragon4_scientific	e	e855	precision=9;trim=.;pad_left=0	-2.218e+03
+dragon4_scientific	e	400	precision=60;min_digits=25;unique=0;trim=0;exp_digits=3	6.103515625e-005
+dragon4_scientific	e	7c03	precision=4;trim=.	nan
+dragon4_scientific	e	6004	min_digits=3;trim=-;pad_left=12;exp_digits=0	           5.14e+2
+dragon4_scientific	e	1fc	precision=3;trim=0;pad_left=12;exp_digits=3	           3.03e-005
+dragon4_scientific	e	1	precision=15;min_digits=8;trim=0;sign=1;exp_digits=6	+5.96046448e-00008
+dragon4_scientific	e	7c00	precision=3;min_digits=3;trim=-;pad_left=12;exp_digits=4	inf
+dragon4_scientific	e	1	precision=4;min_digits=0;trim=.	6.e-08
+dragon4_scientific	e	7e00	precision=15;min_digits=3	nan
+dragon4_scientific	e	70de	precision=0;trim=.;pad_left=5	    1.e+04
+dragon4_scientific	e	7c00	precision=30;min_digits=0;unique=0;trim=.;pad_left=12	inf
+dragon4_scientific	e	b571	precision=1;unique=0;trim=0;sign=1;pad_left=5;exp_digits=3	   -3.4e-001
+dragon4_scientific	e	ba75		-8.07e-01
+dragon4_scientific	e	8000	precision=17;min_digits=17;unique=0;trim=-	-0e+00
+dragon4_scientific	e	8000	precision=8;min_digits=8;trim=.;pad_left=5;exp_digits=0	   -0.e+
+dragon4_scientific	e	5dfa	precision=2;min_digits=25;pad_left=12;exp_digits=6	           3.8200000000000000000000000e+00002
+dragon4_scientific	e	f		9.e-07
+dragon4_scientific	e	6003	precision=20;sign=1;pad_left=12;exp_digits=4	          +5.135e+0002
+dragon4_scientific	e	7c00	precision=17;min_digits=17;unique=0;trim=0	inf
+dragon4_scientific	e	68e		1.e-04
+dragon4_scientific	e	690	precision=17;unique=0;pad_left=2;exp_digits=1	 1.00135803222656250e-4
+dragon4_scientific	e	2c62	precision=8;min_digits=25;trim=-;pad_left=2;exp_digits=3	 6.84814453e-002
+dragon4_scientific	e	3ff		6.1e-05
+dragon4_scientific	e	2e64	precision=16;min_digits=1;unique=0;trim=0;pad_left=2;exp_digits=0	 9.9853515625e-2
+dragon4_scientific	e	7e00	min_digits=17;trim=0;exp_digits=4	nan
+dragon4_scientific	e	7bff		6.55e+04
+dragon4_scientific	e	6a44	precision=30;unique=0;trim=0;pad_left=5	    3.208e+03
+dragon4_scientific	e	1dfc	trim=0	5.844e-03
+dragon4_scientific	f	b	precision=20;min_digits=1;unique=0;trim=0	1.54142831075729877802e-44
+dragon4_scientific	f	37a7c5ac		2.e-05
+dragon4_scientific	f	3fd5ea0f	precision=16;min_digits=25;unique=0;trim=.;exp_digits=6	1.6712054014205933e+00000
+dragon4_scientific	f	39c00000	precision=4;min_digits=0;trim=-;sign=1;pad_left=5;exp_digits=4	   +3.6621e-0004
+dragon4_scientific	f	80001e00	precision=9;min_digits=0;unique=0;trim=-;pad_left=12;exp_digits=6	          -1.076197221e-00041
+dragon4_scientific	f	80000000	precision=60;unique=0;trim=-	-0e+00
+dragon4_scientific	f	4479fffe	precision=20;min_digits=8;trim=-;exp_digits=4	9.99999878e+0002
+dragon4_scientific	f	ccbebc20	precision=17;min_digits=8;unique=0;trim=.;pad_left=0;exp_digits=3	-1.e+008
+dragon4_scientific	f	7f800000	precision=2;min_digits=25;unique=0;trim=0;pad_left=5	inf
+dragon4_scientific	f	bdccca2e	precision=1;min_digits=1;pad_left=0	-1.0e-01
+dragon4_scientific	f	3c23d6f5	precision=5;min_digits=25	9.9999800000000000000000000e-03
+dragon4_scientific	f	447a0000		1.e+03
+dragon4_scientific	f	58635faa	precision=3;min_digits=3;unique=0;trim=.	1.e+15
+dragon4_scientific	f	3a83126e	precision=15;min_digits=1;trim=-;pad_left=5;exp_digits=6	    9.999999e-00004
+dragon4_scientific	f	80000005	precision=4;pad_left=5	   -7.e-45
+dragon4_scientific	f	4cbebc22	precision=9;min_digits=0;unique=0;trim=0;pad_left=12;exp_digits=4	           1.00000016e+0008
+dragon4_scientific	f	87ffffd	precision=1;min_digits=25;trim=-;sign=1;exp_digits=1	+7.7e-34
+dragon4_scientific	f	987ffffd	precision=4;min_digits=25;unique=0;trim=0;exp_digits=0	-3.3087e-24
+dragon4_scientific	f	5fddf8d0	precision=30;trim=0	3.1989526e+19
+dragon4_scientific	f	987ffffd	precision=2;pad_left=12;exp_digits=1	          -3.31e-24
+dragon4_scientific	f	80000000	precision=0;unique=0;trim=0;exp_digits=3	-0.0e+000
+dragon4_scientific	f	40	precision=16;min_digits=1;unique=0;trim=-;pad_left=2;exp_digits=3	 8.9683101716788293e-044
+dragon4_scientific	f	5c236cc2	precision=17;unique=0;trim=.;pad_left=2	 1.8400000673316864e+17
+dragon4_scientific	f	219392ef	precision=20;min_digits=17;unique=0	1.00000004581370496574e-18
+dragon4_scientific	f	7fffff	min_digits=0;trim=-;pad_left=2	 1.1754942e-38
+dragon4_scientific	f	4460be6b	precision=3;min_digits=0;trim=-;pad_left=5;exp_digits=6	    8.99e+00002
+dragon4_scientific	f	16779688	min_digits=8;trim=.;exp_digits=3	2.00000004e-025
+dragon4_scientific	f	b606197e	precision=17;min_digits=0;trim=0;pad_left=0;exp_digits=3	-1.9982394e-006
+dragon4_scientific	f	64f39b18	precision=17;min_digits=3;trim=.;pad_left=2;exp_digits=6	 3.5949876e+00022
+dragon4_scientific	f	bdc2c6bb	precision=20;min_digits=17;trim=-;pad_left=5;exp_digits=4	   -9.51056107878684998e-0002
+dragon4_scientific	f	2cf2	precision=15;trim=0;sign=1;exp_digits=1	+1.6123e-41
+dragon4_scientific	f	51ba43b7	min_digits=25;trim=0;pad_left=2	 9.9999997952e+10
+dragon4_scientific	f	ffc00000	precision=0;trim=-;pad_left=12;exp_digits=1	nan
+dragon4_scientific	f	c126977b	precision=1;min_digits=17;sign=1	-1.00000000000000000e+01
+dragon4_scientific	f	64078679	precision=15;trim=0;exp_digits=0	1.0000001e+22
+dragon4_scientific	f	3a81c2e3	precision=17;unique=0;trim=.;sign=1	+9.89999971352517605e-04
+dragon4_scientific	f	ba8310c5	precision=20;min_digits=0;unique=0;trim=0;pad_left=0	-9.99950454570353031158e-04
+dragon4_scientific	f	6b816000	precision=20;min_digits=1;sign=1;pad_left=12;exp_digits=4	          +3.1280956e+0026
+dragon4_scientific	f	4e6e6b28	precision=3;min_digits=1;unique=0;trim=-;exp_digits=4	1e+0009
+dragon4_scientific	f	61f24a75	precision=5;min_digits=1;pad_left=0	5.58685e+20
+dragon4_scientific	f	a000000f		-1.0842041e-19
+dragon4_scientific	f	2	min_digits=1;trim=-;pad_left=5	    2.8e-45
+dragon4_scientific	f	447a0001	precision=17;min_digits=8;trim=.;pad_left=0;exp_digits=3	1.00000006e+003
+dragon4_scientific	f	5b67b044		6.5214526e+16
+dragon4_scientific	f	65807c00	precision=3;unique=0;pad_left=0;exp_digits=4	7.584e+0022
+dragon4_scientific	f	438003a0	precision=9;unique=0;trim=.;pad_left=0;exp_digits=1	2.560283203e+2
+dragon4_scientific	f	83fce42	precision=16;min_digits=0;trim=-;pad_left=2;exp_digits=0	 5.7719427e-34
+dragon4_scientific	f	c2667c00		-5.7621094e+01
+dragon4_scientific	f	2d2febff	precision=17;min_digits=25;trim=0;pad_left=12	           9.999999960041972e-12
+dragon4_scientific	f	4cbebc1d		9.9999976e+07
+dragon4_scientific	d	413ba76d433d7c08	precision=30;min_digits=3;trim=0;pad_left=5;exp_digits=6	    1.812333262656929e+00006
+dragon4_scientific	d	41cdc5c3e0000000	precision=1;min_digits=8	1.00000000e+09
+dragon4_scientific	d	fffffffffffff	precision=16;sign=1;pad_left=12;exp_digits=0	          +2.225073858507201e-308
+dragon4_scientific	d	b490340000000000	precision=60;min_digits=1;trim=0;exp_digits=6	-1.652036311844353e-00055
+dragon4_scientific	d	fffffffffffff	precision=15;trim=.;pad_left=5	    2.225073858507201e-308
+dragon4_scientific	d	3240000010000000	min_digits=1;trim=0;exp_digits=0	1.1869460389674676e-66
+dragon4_scientific	d	6ab0000000000002	precision=1;min_digits=17;unique=0;trim=-	8.e+205
+dragon4_scientific	d	683ffffffffffffd	precision=1;trim=.	1.5e+194
+dragon4_scientific	d	c4bc9bd2435402a0	precision=60;trim=-;pad_left=12;exp_digits=6	          -1.351006578977167e+00023
+dragon4_scientific	d	41cdcd64ffffffff	unique=0;trim=0;sign=1	!TypeError: in non-unique mode `precision` must be supplied
+dragon4_scientific	d	47fac1eabdfc96ab	precision=8;min_digits=17;trim=.;pad_left=5;exp_digits=6	    5.69068837e+00038
+dragon4_scientific	d	0	precision=30;unique=0;trim=.;exp_digits=0	0.e+
+dragon4_scientific	d	3b0781	precision=5;trim=-;exp_digits=1	1.91132e-317
+dragon4_scientific	d	c4d0054729f8c49c	precision=9;min_digits=25;trim=.;pad_left=5	   -3.026209014e+23
+dragon4_scientific	d	43d8493fba64ef00	precision=20;min_digits=17;trim=0;sign=1;exp_digits=1	+7.0e+18
+dragon4_scientific	d	5550000000000000	precision=4;trim=0;exp_digits=0	8.959e+102
+dragon4_scientific	d	e090000000000008	precision=60;min_digits=25;pad_left=12;exp_digits=6	          -1.3729595320261243818624351e+00157
+dragon4_scientific	d	14916	precision=0;min_digits=8;unique=0;trim=0;pad_left=12	           4.0e-319
+dragon4_scientific	d	646dfb94eed246a1	precision=15;min_digits=8;trim=0;pad_left=12;exp_digits=3	           5.932514751554318e+175
+dragon4_scientific	d	40dda266b45a6000	precision=20;min_digits=0;unique=0;trim=0;pad_left=5	    3.03456047578752040863e+04
+dragon4_scientific	d	8000000000000000		-0.e+00
+dragon4_scientific	d	79720d4c2fa8a031	precision=60;min_digits=8;trim=-;pad_left=5	    1.e+277
+dragon4_scientific	d	c0623ee278883418	precision=9;min_digits=1;unique=0;trim=0;pad_left=2;exp_digits=0	-1.459651454e+2
+dragon4_scientific	d	c2848c2bcc364800	min_digits=1;trim=0	-2.824032847561e+12
+dragon4_scientific	d	3fb0900000000000	precision=30;min_digits=17;unique=0;trim=-;sign=1;pad_left=2	+6.4697265625e-02
+dragon4_scientific	d	3eb0000000000000	precision=20;unique=0;trim=0;sign=1;exp_digits=0	+9.5367431640625e-7
+dragon4_scientific	d	c0ab79f62a280000	precision=0;trim=-;sign=1;pad_left=12;exp_digits=4	          -4e+0003
+dragon4_scientific	d	4050829b173f38a6	precision=20;min_digits=1;unique=0;sign=1;pad_left=0;exp_digits=6	+6.60407159917254773518e+00001
+dragon4_scientific	d	3f70a2dcbd75bf48	min_digits=0;trim=-;pad_left=2;exp_digits=3	 4.061567560128605e-003
+dragon4_scientific	d	4159e57d131e6df8	precision=5;min_digits=25;unique=0;trim=-;pad_left=12;exp_digits=4	           6.7886e+0006
+dragon4_scientific	d	41905c85e4000000	precision=9;exp_digits=6	6.8624761e+00007
+dragon4_scientific	d	4253066c11c6c000	precision=60;unique=0;trim=.;sign=1;pad_left=5;exp_digits=1	   +3.26848497435e+11
+dragon4_scientific	d	4060000000000009	precision=15;trim=.;sign=1;pad_left=12;exp_digits=4	          +1.280000000000003e+0002
+dragon4_scientific	d	bfd11935941a3341	min_digits=0;unique=0;pad_left=2;exp_digits=1	!TypeError: in non-unique mode `precision` must be supplied
+dragon4_scientific	d	7e0e7c9eebc444c	precision=17;min_digits=8;trim=.;sign=1;pad_left=0;exp_digits=3	+1.0000000000000005e-270
+dragon4_scientific	d	4074d9ce17f52fab	precision=17;min_digits=0;unique=0;trim=0;pad_left=5	    3.33612815816649061e+02
+dragon4_scientific	d	3d366f5f81135494	precision=5;min_digits=0;sign=1	+7.97053e-14
+dragon4_scientific	d	53a	precision=5;min_digits=8;trim=.;pad_left=0	6.6106e-321
+dragon4_scientific	d	6622d3d6f88f0b3e	precision=16;min_digits=8;unique=0;trim=0;exp_digits=0	1.0000000000000002e+184
+dragon4_scientific	d	4144fb3b1b421fda	precision=17;exp_digits=1	2.750070212955457e+6
+dragon4_scientific	d	564c438d44d565ad	precision=60;min_digits=8;unique=0;trim=-;exp_digits=3	5.185852534882379388538795663096196108588363288830958753774544e+107
+dragon4_scientific	d	dcaa6ebbe57b	precision=1;unique=0;trim=.;exp_digits=3	1.2e-309
+dragon4_scientific	d	40eadee000000000	min_digits=8;unique=0;pad_left=12;exp_digits=4	!TypeError: in non-unique mode `precision` must be supplied
+dragon4_scientific	d	18e6470cff6546b6	precision=16;min_digits=3;trim=.;pad_left=0;exp_digits=3	1.e-188
+dragon4_scientific	d	32cc65ff80eedd8d	precision=2;sign=1;exp_digits=6	+5.39e-00064
+dragon4_scientific	d	4fd2a6faeed845c2	precision=2;trim=.;exp_digits=6	3.37e+00076
+dragon4_scientific	d	733ffffffffffffe	precision=3;min_digits=8;trim=-;pad_left=0	1.398e+247
+dragon4_scientific	d	c197d783ffffffff	precision=2;min_digits=0;unique=0;trim=.;exp_digits=6	-1.e+00008
+dragon4_scientific	d	7560000000000160	precision=8;unique=0;trim=-;pad_left=2;exp_digits=3	 2.40240539e+257
+dragon4_scientific	d	11b	precision=20;min_digits=8;trim=-;pad_left=0;exp_digits=0	1.39820578e-321
+format_float_positional	e	0	precision=16;min_digits=17;trim=-	!ValueError: min_digits must be less than or equal to precision
+format_float_positional	e	1	precision=2;min_digits=0;pad_left=12	           0.00
+format_float_positional	e	948d	min_digits=1;unique=0;trim=.;pad_left=12;pad_right=0	!TypeError: in non-unique mode `precision` must be supplied
+format_float_positional	e	9401	precision=17;unique=0;pad_left=0;pad_right=12	-0.00097751617431641
+format_float_positional	e	e062	precision=17;min_digits=0;fractional=0;pad_right=5	-561.    \u{20}
+format_float_positional	e	ee	precision=3;min_digits=17;trim=0;pad_left=0;fractional=0;pad_right=2	!ValueError: min_digits must be less than or equal to precision
+format_float_positional	e	fc00	precision=20;min_digits=0;unique=0;trim=.;pad_right=5	-inf
+format_float_positional	e	7c00	precision=5;min_digits=0;pad_left=2;pad_right=12	inf
+format_float_positional	e	ae65	precision=2;min_digits=25;trim=.;pad_left=5;fractional=0	!ValueError: min_digits must be less than or equal to precision
+format_float_positional	e	5640		100.
+format_float_positional	e	a8	precision=9;min_digits=0;unique=0;trim=0	0.000010014
+format_float_positional	e	b940	precision=8;unique=0;trim=.;pad_left=12;pad_right=12	          -0.65625      \u{20}
+format_float_positional	e	1	precision=20;min_digits=0;trim=-	0.00000006
+format_float_positional	e	fc01	precision=5;min_digits=25;unique=0;trim=.;pad_left=0;pad_right=5	!ValueError: min_digits must be less than or equal to precision
+format_float_positional	e	3000	precision=1;unique=0;trim=0	0.1
+format_float_positional	e	1052	precision=20;min_digits=8;trim=.;pad_left=12;pad_right=0	           0.00052738
+format_float_positional	e	fc00	precision=5;sign=1;pad_left=0;pad_right=12	-inf
+format_float_positional	e	63d1	precision=17;min_digits=0;trim=0	1000.5
+format_float_positional	e	c03	precision=5;min_digits=0;trim=-;pad_left=5;pad_right=2	    0.00024
+format_float_positional	e	8010	precision=3;min_digits=17;unique=0;trim=-;pad_right=5	!ValueError: min_digits must be less than or equal to precision
+format_float_positional	e	7c00	precision=0;min_digits=0;unique=0;trim=0;pad_left=0	inf
+format_float_positional	e	39ab	precision=20;pad_left=2;pad_right=5	 0.7085\u{20}
+format_float_positional	e	5b2b	precision=3;min_digits=25;trim=.;pad_left=0;pad_right=0	!ValueError: min_digits must be less than or equal to precision
+format_float_positional	e	12a	precision=0;min_digits=8;trim=.;pad_right=12	0.           \u{20}
+format_float_positional	e	fe00	precision=4;min_digits=0;trim=.;pad_left=2;pad_right=0	nan
+format_float_positional	e	f0e2	unique=0	!TypeError: in non-unique mode `precision` must be supplied
+format_float_positional	e	11	precision=20;min_digits=3;pad_left=12;fractional=0	           0.00000101
+format_float_positional	e	2b40	precision=17;min_digits=1;unique=0;trim=-;pad_right=5	0.056640625
+format_float_positional	e	8000	min_digits=0	-0.
+format_float_positional	e	70e6	precision=4;min_digits=17;sign=1;fractional=0;pad_right=2	!ValueError: min_digits must be less than or equal to precision
+format_float_positional	e	68e	precision=17;min_digits=8;unique=0;trim=-;pad_left=0	0.00010001659393311
+format_float_positional	e	4	precision=1;min_digits=0;unique=0;trim=-;fractional=0;pad_right=12	0.0000002    \u{20}
+format_float_positional	e	7c00	precision=0;min_digits=25;unique=0;fractional=0;pad_right=2	!ValueError: precision must be greater than 0 if fractional=False
+format_float_positional	e	7c00	min_digits=17;trim=0;fractional=0;pad_right=12	inf
+format_float_positional	e	93	precision=8;min_digits=8;trim=-;sign=1;pad_right=5	+0.00000876
+format_float_positional	e	9202	precision=3;min_digits=1;unique=0;trim=.;fractional=0;pad_right=0	-0.000733
+format_float_positional	e	7fe	precision=17;min_digits=0;trim=-;fractional=0	0.00012195
+format_float_positional	e	b9cd	precision=2;unique=0;trim=.;pad_left=12	          -0.73
+format_float_positional	e	1800	min_digits=3;trim=.;pad_left=5	    0.001953
+format_float_positional	e	5688	unique=0;trim=-;pad_left=12;fractional=0	!TypeError: in non-unique mode `precision` must be supplied
+format_float_positional	e	5500	min_digits=8;trim=-;fractional=0;pad_right=2	80  \u{20}
+format_float_positional	e	67f7	min_digits=8;trim=.;fractional=0;pad_right=0	2039.
+format_float_positional	e	cb80		-15.
+format_float_positional	e	7c00	precision=4;fractional=0	inf
+format_float_positional	e	8145	precision=3;min_digits=3;unique=0;trim=.	-0.
+format_float_positional	e	141c	precision=60;unique=0;trim=.;sign=1;pad_right=5	+0.001003265380859375
+format_float_positional	e	63d0	precision=2;unique=0;trim=-;pad_left=5;fractional=0;pad_right=2	 1000  \u{20}
+format_float_positional	e	3ff	precision=60;unique=0;trim=.;fractional=0	0.000060975551605224609375
+format_float_positional	e	2120	min_digits=3;unique=0;trim=.;pad_left=12;fractional=0;pad_right=12	!TypeError: in non-unique mode `precision` must be supplied
+format_float_positional	e	c0	precision=0;min_digits=8;unique=0;sign=1;pad_left=12	          +0.
+format_float_positional	f	e753c21c		-1000000000000000000000000.
+format_float_positional	f	36000000	precision=1;unique=0;sign=1;pad_left=12;fractional=0;pad_right=5	          +0.000002
+format_float_positional	f	6f000002		39614090000000000000000000000.
+format_float_positional	f	46	precision=2;min_digits=1;trim=0;pad_left=12;pad_right=0	           0.0
+format_float_positional	f	107fffff		0.000000000000000000000000000050487095
+format_float_positional	f	2ecbe	precision=3;min_digits=1;unique=0;pad_left=0;fractional=0	0.000000000000000000000000000000000000000269
+format_float_positional	f	4573e333	precision=9;min_digits=25;trim=.;pad_left=5;fractional=0	!ValueError: min_digits must be less than or equal to precision
+format_float_positional	f	de2444ed	precision=9;min_digits=17;trim=.;pad_left=12	!ValueError: min_digits must be less than or equal to precision
+format_float_positional	f	ff7fffff	precision=4;min_digits=3;fractional=0	-340300000000000000000000000000000000000.
+format_float_positional	f	1530	precision=30;min_digits=17;unique=0;trim=-;fractional=0;pad_right=5	0.00000000000000000000000000000000000000000760064287049780779269030925976
+format_float_positional	f	7f800000	precision=20;min_digits=0;pad_left=5;pad_right=5	inf
+format_float_positional	f	4b1b2439	precision=9;min_digits=3;unique=0;trim=.;pad_left=5;fractional=0	10167353.
+format_float_positional	f	5342f621	min_digits=3;unique=0;trim=.;pad_left=12;pad_right=0	!TypeError: in non-unique mode `precision` must be supplied
+format_float_positional	f	4500c03b	precision=0;min_digits=0;trim=-;sign=1;pad_left=0	+2060
+format_float_positional	f	4800003	precision=16;min_digits=1;unique=0;trim=0;fractional=0	0.000000000000000000000000000000000003009266614302277
+format_float_positional	f	317fffff	min_digits=25;pad_left=12;fractional=0;pad_right=5	           0.000000003725290076417309137468692
+format_float_positional	f	80000003	min_digits=8;trim=0;fractional=0;pad_right=0	-0.0000000000000000000000000000000000000000000042038954
+format_float_positional	f	a6af498d	precision=8;trim=-;sign=1	-0
+format_float_positional	f	3a8310c4	min_digits=8;trim=0;fractional=0;pad_right=0	0.00099995034
+format_float_positional	f	c1500000		-13.
+format_float_positional	f	14c7c965	precision=60;min_digits=25;trim=0;pad_left=12;pad_right=0	           0.000000000000000000000000020173301
+format_float_positional	f	42106240	precision=0;min_digits=25;fractional=0;pad_right=12	!ValueError: precision must be greater than 0 if fractional=False
+format_float_positional	f	3a8310bf	precision=3;sign=1;pad_left=5;fractional=0;pad_right=12	   +0.001        \u{20}
+format_float_positional	f	369653a1	precision=16;min_digits=3;unique=0;trim=-;fractional=0	0.000004480084044189425
+format_float_positional	f	4cbebc20	min_digits=1;trim=-;pad_right=5	100000000     \u{20}
+format_float_positional	f	233877aa	precision=16;unique=0;trim=-;fractional=0;pad_right=12	0.00000000000000000999999983775159
+format_float_positional	f	3cc00000	precision=17;min_digits=17;unique=0;trim=-;pad_left=2	 0.0234375
+format_float_positional	f	45e30800	precision=15;trim=-;pad_left=2;pad_right=0	7265\u{20}
+format_float_positional	f	307e4150	precision=15;min_digits=1;pad_right=2	0.000000000924975
+format_float_positional	f	39d3463e	precision=30;min_digits=3;unique=0;trim=0;sign=1	+0.000402973906602710485458374023
+format_float_positional	f	51ba433d	min_digits=1;unique=0;trim=0;sign=1;pad_left=0	!TypeError: in non-unique mode `precision` must be supplied
+format_float_positional	f	38d1b714	precision=30;min_digits=3;unique=0;trim=-	0.000099999975645914673805236816
+format_float_positional	f	aedbe6ff	precision=4;unique=0;trim=0;pad_left=0	-0.0
+format_float_positional	f	7c7ffffe	min_digits=3;trim=-;pad_left=5	5316911349314363377500527492769775616
+format_float_positional	f	80000006	precision=60;min_digits=17;fractional=0;pad_right=12	-0.0000000000000000000000000000000000000000000084077907859489024
+format_float_positional	f	2b8cbca7	precision=17;trim=.;pad_right=2	0.000000000001
+format_float_positional	f	a000002	precision=16;min_digits=8;unique=0;pad_left=12;fractional=0;pad_right=5	           0.000000000000000000000000000000006162977291407093
+format_float_positional	f	4b189680	precision=2;min_digits=17;unique=0;trim=-;pad_right=12	!ValueError: min_digits must be less than or equal to precision
+format_float_positional	f	35e1d76b	precision=3;trim=0;pad_right=2	0.0\u{20}
+format_float_positional	f	61766d86	precision=17;trim=.;pad_left=2;pad_right=0	284111940000000000000.
+format_float_positional	f	aedbe6fe	precision=2;min_digits=25;trim=.;pad_left=5;fractional=0	!ValueError: min_digits must be less than or equal to precision
+format_float_positional	f	8f2d	precision=16;min_digits=17;unique=0;fractional=0;pad_right=12	!ValueError: min_digits must be less than or equal to precision
+format_float_positional	f	7780001e	precision=15;unique=0;trim=.;fractional=0;pad_right=0	5192315427635420000000000000000000.
+format_float_positional	f	80800000	precision=1;unique=0;trim=-;pad_left=0;fractional=0;pad_right=2	-0.00000000000000000000000000000000000001
+format_float_positional	f	5febde03	precision=15;min_digits=0;trim=0;sign=1;fractional=0	+33992050000000000000.0
+format_float_positional	f	4479fffe	precision=60;min_digits=3;pad_left=0;pad_right=0	999.9999
+format_float_positional	f	0	precision=4;min_digits=0;pad_right=12	0.           \u{20}
+format_float_positional	f	67003400	precision=3;min_digits=17;unique=0;trim=-;pad_left=12;fractional=0	!ValueError: min_digits must be less than or equal to precision
+format_float_positional	f	1	precision=3;min_digits=17;unique=0;trim=0	!ValueError: min_digits must be less than or equal to precision
+format_float_positional	f	9af1c901	unique=0;pad_right=12	!TypeError: in non-unique mode `precision` must be supplied
+format_float_positional	d	10000000000000	precision=2;min_digits=25;unique=0;pad_left=0;fractional=0	!ValueError: min_digits must be less than or equal to precision
+format_float_positional	d	55cfffffffffffff	precision=2;min_digits=1;unique=0;trim=0;sign=1;fractional=0;pad_right=2	+2300000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000.0\u{20}
+format_float_positional	d	c045800000000000	precision=5;unique=0;trim=-;pad_left=2;fractional=0;pad_right=0	-43\u{20}
+format_float_positional	d	197ffffffffffffe	precision=0;min_digits=3;trim=.;pad_left=0;pad_right=2	0. \u{20}
+format_float_positional	d	9f8ffffffffffffe	precision=0;min_digits=1;sign=1;pad_left=12	          -0.0
+format_float_positional	d	bf15142f1e925554	precision=4;min_digits=17;unique=0;trim=.;pad_left=0	!ValueError: min_digits must be less than or equal to precision
+format_float_positional	d	405027635fb648fd	precision=60;min_digits=8;trim=0;pad_left=5;fractional=0	   64.6154403
+format_float_positional	d	358dee7a4ad4b81f	precision=4;unique=0;trim=-;pad_left=12	           0
+format_float_positional	d	413434e33e000000	min_digits=17;trim=-;fractional=0;pad_right=12	1324259.2421875    \u{20}
+format_float_positional	d	13f0000000000480	precision=5;min_digits=3	0.00000
+format_float_positional	d	7ff0000000000000	min_digits=8;trim=0;pad_left=2	inf
+format_float_positional	d	61d0000000000002	precision=4;min_digits=17;trim=0;pad_left=12;pad_right=12	!ValueError: min_digits must be less than or equal to precision
+format_float_positional	d	4058ffffff94a036	precision=17;trim=0;sign=1;fractional=0;pad_right=0	+99.9999999
+format_float_positional	d	c08f3ffffffffffd	precision=15;min_digits=8;unique=0;trim=0;pad_left=5;fractional=0	-1000.0
+format_float_positional	d	c108142800000000	precision=17;trim=.;fractional=0;pad_right=12	-197253.           \u{20}
+format_float_positional	d	412e848000000001	precision=16;trim=-;pad_right=0	1000000.0000000001
+format_float_positional	d	3e75798ee2308c3a	precision=5;min_digits=3;unique=0;trim=0;pad_left=12;pad_right=12	           0.0          \u{20}
+format_float_positional	d	3f2ac575fd4c3857	precision=16;min_digits=3;unique=0;trim=-	0.000204249051102
+format_float_positional	d	40e96d6dce8533b1	precision=4;min_digits=0;trim=-;pad_left=2;fractional=0	52080
+format_float_positional	d	c08f400000000002		-1000.0000000000002
+format_float_positional	d	294ffffffffffffe	precision=0;min_digits=0;unique=0;trim=-;sign=1;pad_left=5;pad_right=12	   +0            \u{20}
+format_float_positional	d	beec1a7538a17b5b	precision=30;min_digits=1;trim=-;pad_right=12	-0.00001340072210015218
+format_float_positional	d	a9a38e5aa653ad49		-0.000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000004163448184484648
+format_float_positional	d	413965e75a139a00	precision=0;trim=.;pad_left=5;pad_right=0	1664487.
+format_float_positional	d	3f88c2c4fceabc61	precision=15;min_digits=3;trim=.;sign=1;pad_left=2	+0.012090243309414
+format_float_positional	d	844b14eb2eaa662b	precision=4;min_digits=8;unique=0;trim=.;pad_left=5;pad_right=0	!ValueError: min_digits must be less than or equal to precision
+format_float_positional	d	958be7772bcbdec5	precision=4;trim=.;pad_left=2;pad_right=2	-0. \u{20}
+format_float_positional	d	1f55f7a46a0c89dc	precision=2;min_digits=17;unique=0;fractional=0;pad_right=12	!ValueError: min_digits must be less than or equal to precision
+format_float_positional	d	407f055a88000000	precision=5;min_digits=0;unique=0;trim=0;pad_left=5;fractional=0;pad_right=0	  496.33
+format_float_positional	d	4023ffffffc3ded6	precision=60;min_digits=8;unique=0;trim=-;pad_left=2;fractional=0	 9.999999992999999420817403006367385387420654296875
+format_float_positional	d	7ff8000000000000	precision=0;min_digits=8;unique=0;trim=-;fractional=0	!ValueError: precision must be greater than 0 if fractional=False
+format_float_positional	d	40eb60bf00000000	precision=20;min_digits=25;trim=.;sign=1;pad_right=5	!ValueError: min_digits must be less than or equal to precision
+format_float_positional	d	40e5177f1ea2f400	precision=9;min_digits=17;trim=0;pad_right=0	!ValueError: min_digits must be less than or equal to precision
+format_float_positional	d	4202a05f1fff3333	precision=1;trim=.;pad_left=12;pad_right=0	  9999999999.9
+format_float_positional	d	50d66d746aacc224	precision=15;trim=-;pad_left=2	2659260164319964800000000000000000000000000000000000000000000000000000000000000000
+format_float_positional	d	c197d783fffffffd	precision=17;trim=.;pad_left=0	-99999999.99999996
+format_float_positional	d	3f0e000000000000	precision=60;min_digits=8;trim=.	0.000057220458984375
+format_float_positional	d	c24cc154d98b0000	precision=2;unique=0;trim=.;pad_left=5;pad_right=12	-247005295382.           \u{20}
+format_float_positional	d	8000000131c2af05	precision=17;min_digits=3;unique=0;trim=-;pad_left=5	   -0
+format_float_positional	d	40f7240000000000	precision=30;min_digits=3;trim=.;pad_right=12	94784.           \u{20}
+format_float_positional	d	41524a4a00000000	precision=17;min_digits=0;unique=0;trim=-;pad_left=5;pad_right=5	4794664     \u{20}
+format_float_positional	d	c0cc7d61c0000000	min_digits=25;unique=0;trim=.;sign=1;pad_right=12	!TypeError: in non-unique mode `precision` must be supplied
+format_float_positional	d	be9ed62a1ea45e31	precision=60;min_digits=17;unique=0;trim=-	-0.000000459500852160898751108203614049174667854913423070684075
+format_float_positional	d	349c48561b0142a3	precision=9;min_digits=17;unique=0;trim=0;sign=1;pad_left=0	!ValueError: min_digits must be less than or equal to precision
+format_float_positional	d	c500000003e00000		-2417851674132155500000000.
+format_float_positional	d	4075900000000000	precision=9;min_digits=3;unique=0;trim=-;pad_left=12;fractional=0;pad_right=0	         345\u{20}
+format_float_positional	d	7c59a742461887f6	precision=3;min_digits=8;pad_left=12;pad_right=0	!ValueError: min_digits must be less than or equal to precision
+format_float_positional	d	412d5e7a131a2093	precision=30;min_digits=1;trim=0;pad_left=2;pad_right=0	962365.03730871
+format_float_positional	d	bfc730c0a24b2af4	precision=5;unique=0;trim=0;pad_right=0	-0.18118
+format_float_positional	d	2f3fffffffffffff	precision=2;min_digits=8;pad_left=0;fractional=0;pad_right=0	!ValueError: min_digits must be less than or equal to precision
+format_float_scientific	e	7c00	precision=17;trim=0;pad_left=0;exp_digits=1	inf
+format_float_scientific	e	685c	precision=3;trim=.;pad_left=0;exp_digits=0	2.232e+3
+format_float_scientific	e	e293	precision=16;unique=0;trim=-;sign=1;pad_left=5	   -8.415e+02
+format_float_scientific	e	bb9e	precision=15;trim=.;exp_digits=6	-9.52e-00001
+format_float_scientific	e	802f		-2.8e-06
+format_float_scientific	e	a121	precision=4;unique=0;trim=-;pad_left=5;exp_digits=1	   -1.0017e-2
+format_float_scientific	e	e3d1	precision=9;min_digits=0;unique=0;trim=.;sign=1;exp_digits=4	-1.0005e+0003
+format_float_scientific	e	fc00	precision=4;min_digits=17;unique=0;trim=.;pad_left=5;exp_digits=4	!ValueError: min_digits must be less than or equal to precision
+format_float_scientific	e	fc00	precision=60;min_digits=17;unique=0;trim=.	-inf
+format_float_scientific	e	e3d1	precision=8;min_digits=25;unique=0;trim=.;pad_left=5	!ValueError: min_digits must be less than or equal to precision
+format_float_scientific	e	bc02		-1.002e+00
+format_float_scientific	e	8003	precision=30;trim=-;sign=1	-2e-07
+format_float_scientific	e	8090	precision=5;trim=0;pad_left=5;exp_digits=6	   -8.6e-00006
+format_float_scientific	e	5c03	precision=3;min_digits=25;unique=0;exp_digits=3	!ValueError: min_digits must be less than or equal to precision
+format_float_scientific	e	1308	precision=9;min_digits=17;trim=-;pad_left=2;exp_digits=1	!ValueError: min_digits must be less than or equal to precision
+format_float_scientific	e	2	precision=9;trim=-;pad_left=0;exp_digits=3	1e-007
+format_float_scientific	e	a8		1.e-05
+format_float_scientific	e	1		6.e-08
+format_float_scientific	e	381f	precision=17;min_digits=1;unique=0;trim=.;sign=1;pad_left=12;exp_digits=1	          +5.1513671875e-1
+format_float_scientific	e	f639	min_digits=17;trim=-;pad_left=12	          -2.5488e+04
+format_float_scientific	e	9f	precision=4;min_digits=8;trim=-;exp_digits=0	!ValueError: min_digits must be less than or equal to precision
+format_float_scientific	e	4c11	precision=60;min_digits=25;unique=0;pad_left=0;exp_digits=3	1.626562500000000000000000000000000000000000000000000000000000e+001
+format_float_scientific	e	5802		1.282e+02
+format_float_scientific	e	7c04	min_digits=3;unique=0;trim=-;exp_digits=3	!TypeError: in non-unique mode `precision` must be supplied
+format_float_scientific	e	3bff		9.995e-01
+format_float_scientific	e	8400	precision=60;min_digits=17;unique=0;trim=.;exp_digits=1	-6.103515625e-5
+format_float_scientific	e	7c00	precision=2;trim=.;sign=1;pad_left=12;exp_digits=4	+inf
+format_float_scientific	e	7c00	precision=20;unique=0;pad_left=0;exp_digits=4	inf
+format_float_scientific	e	142e	precision=9;trim=-;pad_left=0	1.02e-03
+format_float_scientific	e	dc13	precision=9;trim=.;pad_left=12;exp_digits=4	          -2.608e+0002
+format_float_scientific	e	7c00	min_digits=8	inf
+format_float_scientific	e	e7fd	precision=2;min_digits=1;trim=-;sign=1;pad_left=2;exp_digits=3	-2.04e+003
+format_float_scientific	e	7c00	precision=20;min_digits=25;pad_left=12;exp_digits=3	!ValueError: min_digits must be less than or equal to precision
+format_float_scientific	e	2650	precision=4;trim=.;sign=1;exp_digits=4	+2.466e-0002
+format_float_scientific	e	141a	precision=3;min_digits=1;unique=0;trim=.;pad_left=5;exp_digits=6	    1.001e-00003
+format_float_scientific	e	8239	precision=3;trim=0;sign=1;pad_left=2	-3.39e-05
+format_float_scientific	e	6ca2	unique=0;trim=-;pad_left=5;exp_digits=1	!TypeError: in non-unique mode `precision` must be supplied
+format_float_scientific	e	3400		2.5e-01
+format_float_scientific	e	4180	precision=9;unique=0;trim=0;pad_left=2	 2.75e+00
+format_float_scientific	e	77fd	precision=3;min_digits=17;trim=0;sign=1;exp_digits=1	!ValueError: min_digits must be less than or equal to precision
+format_float_scientific	e	c40	precision=3;min_digits=3;unique=0;exp_digits=4	2.594e-0004
+format_float_scientific	e	11		1.e-06
+format_float_scientific	e	47e7	precision=17;min_digits=1;trim=0;pad_left=0	7.902e+00
+format_float_scientific	e	cc18		-1.638e+01
+format_float_scientific	e	5c08	precision=16;min_digits=25;trim=.;pad_left=12	!ValueError: min_digits must be less than or equal to precision
+format_float_scientific	e	563e	precision=5;min_digits=0;trim=.;pad_left=2;exp_digits=4	 9.99e+0001
+format_float_scientific	e	fbff	precision=4;min_digits=1;exp_digits=0	-6.55e+4
+format_float_scientific	e	68e		1.e-04
+format_float_scientific	e	ab	precision=4;min_digits=17;trim=.;pad_left=12;exp_digits=4	!ValueError: min_digits must be less than or equal to precision
+format_float_scientific	e	0	precision=17;unique=0;trim=0;pad_left=2	 0.0e+00
+format_float_scientific	f	7fc00000	precision=17;min_digits=25;exp_digits=0	!ValueError: min_digits must be less than or equal to precision
+format_float_scientific	f	477e	min_digits=25;trim=0;pad_left=5;exp_digits=0	    2.5646564494072802032046099e-41
+format_float_scientific	f	4f576012	precision=3;min_digits=1;trim=0;pad_left=5;exp_digits=4	    3.613e+0009
+format_float_scientific	f	7fffff	precision=60;min_digits=0;trim=-;pad_left=0	1.1754942e-38
+format_float_scientific	f	d8882f38	precision=60;min_digits=3;unique=0;trim=-;pad_left=12	          -1.197891074916352e+15
+format_float_scientific	f	800062a6	precision=8;exp_digits=6	-3.5388e-00041
+format_float_scientific	f	979abe13	precision=1;min_digits=0;unique=0	-1.0e-24
+format_float_scientific	f	72fc6f7c		1.e+31
+format_float_scientific	f	18001400	precision=4;min_digits=0;unique=0;trim=-;sign=1;pad_left=2;exp_digits=3	+1.6554e-024
+format_float_scientific	f	591c178f	precision=9;min_digits=8;trim=-;sign=1	+2.74599996e+15
+format_float_scientific	f	346786f7	precision=30;trim=0;pad_left=12;exp_digits=1	           2.1562651e-7
+format_float_scientific	f	42c80000	precision=2;min_digits=0;pad_left=0	1.e+02
+format_float_scientific	f	3	precision=5;unique=0;exp_digits=4	4.20390e-0045
+format_float_scientific	f	12851a73	precision=5;unique=0	8.40000e-28
+format_float_scientific	f	c464b91c	min_digits=8;exp_digits=3	-9.14892334e+002
+format_float_scientific	f	6e80b	precision=20;trim=-;exp_digits=1	6.34254e-40
+format_float_scientific	f	461c3e03	precision=3;min_digits=8;trim=0	!ValueError: min_digits must be less than or equal to precision
+format_float_scientific	f	4cbebc22	precision=30;pad_left=12	           1.0000002e+08
+format_float_scientific	f	232b8e02	precision=17;unique=0;trim=-;sign=1;exp_digits=6	+9.29999989873981568e-00018
+format_float_scientific	f	53d19aa5		1.8004853e+12
+format_float_scientific	f	e4dee9c9	precision=3;unique=0;trim=.;pad_left=5	   -3.29e+22
+format_float_scientific	f	cd4b0785	precision=30;trim=.;pad_left=2;exp_digits=4	-2.1289173e+0008
+format_float_scientific	f	47c34fff	precision=9;min_digits=3;pad_left=0	9.999999e+04
+format_float_scientific	f	d665323d	precision=30;min_digits=1;trim=0;exp_digits=6	-6.3000984e+00013
+format_float_scientific	f	a0708819	precision=1;unique=0;pad_left=0;exp_digits=3	-2.0e-019
+format_float_scientific	f	56724a3d	precision=60;min_digits=17;unique=0;trim=-;pad_left=12;exp_digits=1	           6.6600166227968e+13
+format_float_scientific	f	64530	precision=2;unique=0;pad_left=0;exp_digits=4	5.76e-0040
+format_float_scientific	f	1debd809	precision=3;trim=.;pad_left=12;exp_digits=0	           6.243e-21
+format_float_scientific	f	b89e6102	precision=5;min_digits=8;pad_left=5;exp_digits=4	!ValueError: min_digits must be less than or equal to precision
+format_float_scientific	f	c3008992	precision=20;trim=.;pad_left=2	-1.2853738e+02
+format_float_scientific	f	3727c5aa	precision=17;min_digits=0;unique=0;trim=-;pad_left=2;exp_digits=4	 9.99999792838934809e-0006
+format_float_scientific	f	80000001	min_digits=1;trim=0;pad_left=5;exp_digits=3	   -1.4e-045
+format_float_scientific	f	3f7d70a4	precision=15;min_digits=3;trim=0;pad_left=0;exp_digits=0	9.9e-1
+format_float_scientific	f	1d000000		1.6940659e-21
+format_float_scientific	f	7fffff	precision=4;trim=.;exp_digits=0	1.1755e-38
+format_float_scientific	f	48e59fd2	precision=8;min_digits=0;trim=0;sign=1;pad_left=5;exp_digits=0	   +4.7027056e+5
+format_float_scientific	f	d85e7ae2	min_digits=1;unique=0;trim=.;pad_left=12;exp_digits=3	!TypeError: in non-unique mode `precision` must be supplied
+format_float_scientific	f	bcc52ce0	precision=3;min_digits=0;unique=0;trim=.;exp_digits=4	-2.407e-0002
+format_float_scientific	f	1	precision=15;unique=0;pad_left=12;exp_digits=3	           1.401298464324817e-045
+format_float_scientific	f	f2161e2c	trim=0;sign=1;pad_left=2;exp_digits=3	-2.9733905e+030
+format_float_scientific	f	42950000	precision=9;min_digits=1;trim=0;exp_digits=4	7.45e+0001
+format_float_scientific	f	3f800000	precision=16;exp_digits=6	1.e+00000
+format_float_scientific	f	7f7fffff	precision=9;min_digits=8;trim=0;pad_left=2	 3.40282347e+38
+format_float_scientific	f	13000a80	precision=20;min_digits=8;unique=0;trim=0;pad_left=12;exp_digits=3	           1.61610482386168346648e-027
+format_float_scientific	f	c1690a8b	precision=30;min_digits=25;pad_left=2	-1.4565073966979980468750000e+01
+format_float_scientific	f	1e7fffff	precision=9;pad_left=12;exp_digits=4	           1.3552526e-0020
+format_float_scientific	f	c1edb700	precision=1;pad_left=2;exp_digits=4	-3.e+0001
+format_float_scientific	f	3db851ec	precision=5;min_digits=0;unique=0;trim=-;sign=1;pad_left=12;exp_digits=4	          +9.e-0002
+format_float_scientific	f	3d590bcc	precision=16;unique=0;trim=-;exp_digits=4	5.2989766001701355e-0002
+format_float_scientific	f	c2c80002	unique=0;pad_left=2;exp_digits=4	!TypeError: in non-unique mode `precision` must be supplied
+format_float_scientific	d	6140000000000001	trim=0;exp_digits=3	2.8118211215894984e+160
+format_float_scientific	d	d6afffffffffffff	precision=5;min_digits=0;trim=-;pad_left=2;exp_digits=6	-3.75767e+00109
+format_float_scientific	d	bebde6bb9798cf5e	precision=0;min_digits=1;trim=.;sign=1;pad_left=2;exp_digits=4	-2.e-0006
+format_float_scientific	d	25a0000000004400	precision=60;min_digits=25;trim=0;pad_left=2;exp_digits=6	 1.8465957235642848995160762e-00127
+format_float_scientific	d	44b52d02c7e14ae5	precision=16;min_digits=8;sign=1;pad_left=12	          +9.99999999999997e+22
+format_float_scientific	d	5		2.5e-323
+format_float_scientific	d	4023fffffff768fa	precision=1;min_digits=3;unique=0;trim=0;exp_digits=4	!ValueError: min_digits must be less than or equal to precision
+format_float_scientific	d	3f50624dd2f1a9fc	precision=3;min_digits=0;unique=0;trim=.;pad_left=2;exp_digits=4	 1.e-0003
+format_float_scientific	d	cf50000000000000	precision=8;unique=0;trim=0;pad_left=5	   -1.13078212e+74
+format_float_scientific	d	9b1ffffffffffffe	precision=3;min_digits=8;unique=0;trim=-;exp_digits=4	!ValueError: min_digits must be less than or equal to precision
+format_float_scientific	d	30c0000000000002	precision=0;min_digits=25;unique=0;exp_digits=0	7.e-74
+format_float_scientific	d	6cdf		1.377e-319
+format_float_scientific	d	bfcd902d837c318d	precision=5;trim=0;exp_digits=6	-2.30962e-00001
+format_float_scientific	d	7ff0000000000000	precision=0;min_digits=17;trim=.;pad_left=2	inf
+format_float_scientific	d	1f8104	precision=17;min_digits=8;trim=-;exp_digits=1	1.02006967e-317
+format_float_scientific	d	10000000000000	precision=4;unique=0;trim=0;pad_left=12	           2.2251e-308
+format_float_scientific	d	bfe6ff45d8000000	pad_left=2;exp_digits=4	-7.186612337827682e-0001
+format_float_scientific	d	69aa20df0dcd3af1	precision=4;min_digits=25;trim=0;pad_left=0	!ValueError: min_digits must be less than or equal to precision
+format_float_scientific	d	7760000000020000	precision=16;min_digits=25;trim=0;pad_left=12;exp_digits=6	!ValueError: min_digits must be less than or equal to precision
+format_float_scientific	d	2843b374f06526dc	precision=8;unique=0;sign=1;pad_left=5	   +1.00000000e-114
+format_float_scientific	d	c0c387c000000002	min_digits=8;trim=0	-9.999500000000004e+03
+format_float_scientific	d	c0c14e3e2024face	precision=3;min_digits=0;trim=-;pad_left=12;exp_digits=1	          -8.86e+3
+format_float_scientific	d	410b687300000000		2.24526375e+05
+format_float_scientific	d	6d58c3ab98d2742	precision=1;min_digits=0;trim=-;pad_left=2	 9.7e-276
+format_float_scientific	d	4049000000000000	precision=4;trim=0;exp_digits=0	5.0e+1
+format_float_scientific	d	3360004000000000	precision=8;unique=0;pad_left=12	           3.11169755e-61
+format_float_scientific	d	c57b68b168d22e6c	precision=3;min_digits=17	!ValueError: min_digits must be less than or equal to precision
+format_float_scientific	d	7fefffffffffffff	precision=20;trim=0;pad_left=5	    1.7976931348623157e+308
+format_float_scientific	d	d3dffffffffffffe	precision=9;trim=.;sign=1;pad_left=5	   -1.067993518e+96
+format_float_scientific	d	3bd26125fc98af3b	precision=5;min_digits=8;trim=.;pad_left=12;exp_digits=3	!ValueError: min_digits must be less than or equal to precision
+format_float_scientific	d	4371c37937e08000	precision=60;min_digits=8;exp_digits=6	8.00000000e+00016
+format_float_scientific	d	5f704c0000000000	precision=3;min_digits=1;unique=0;trim=0;exp_digits=3	5.335e+151
+format_float_scientific	d	c098940000000000	precision=0;min_digits=1;unique=0;trim=-;exp_digits=0	-2e+3
+format_float_scientific	d	40c387fd70a3d70a	precision=20;min_digits=0;trim=0;exp_digits=4	9.99998e+0003
+format_float_scientific	d	edbf9d0a1ce59c1b	precision=30;unique=0;trim=0;exp_digits=1	-4.463839165247796226608653160086e+220
+format_float_scientific	d	6b1f25c186a6f04e		1.0000000000000002e+208
+format_float_scientific	d	3e160ec1	precision=15;sign=1;pad_left=0;exp_digits=4	+5.146350616e-0315
+format_float_scientific	d	7fefffffffffffff	precision=2;unique=0;trim=.;exp_digits=6	1.8e+00308
+format_float_scientific	d	42d6bcc41e8ff600	precision=4;trim=.;pad_left=12;exp_digits=1	           1.e+14
+format_float_scientific	d	76400c0000000000	precision=15;unique=0;trim=0;pad_left=2;exp_digits=3	 3.947632528989403e+261
+format_float_scientific	d	72c	trim=-;sign=1;pad_left=12;exp_digits=4	          +9.07e-0321
+format_float_scientific	d	5799fd0fef9de8e0	precision=16;unique=0;trim=0;exp_digits=3	1.0e+114
+format_float_scientific	d	7c59a742461887f7		1.0000000000000001e+291
+format_float_scientific	d	342754	trim=0;pad_left=12	           1.6886867e-317
+format_float_scientific	d	6a00000003000000		3.919106692325304e+202
+format_float_scientific	d	408f3ffffffffffc	precision=16;min_digits=3;trim=.;exp_digits=1	9.999999999999995e+2
+format_float_scientific	d	3f015bc3749b3c35	precision=17;unique=0;trim=-;sign=1;pad_left=12;exp_digits=3	          +3.31086180956830772e-005
+format_float_scientific	d	bfdd2126ff7bd43f	precision=2;trim=-;sign=1;exp_digits=4	-4.55e-0001
+format_float_scientific	d	8000000000000003	precision=9;unique=0;trim=.;pad_left=5;exp_digits=4	   -1.482196938e-0323
+format_float_scientific	d	bfb5133ca027447f	min_digits=0;unique=0;trim=-;pad_left=0;exp_digits=3	!TypeError: in non-unique mode `precision` must be supplied
+dragon4_positional	e	1		0.00000006
+dragon4_scientific	e	1		6.e-08
+dragon4_positional	e	3ff		0.000061
+dragon4_positional	e	400		0.00006104
+dragon4_scientific	e	400		6.104e-05
+dragon4_positional	e	7bff		65500.
+dragon4_positional	e	1	unique=0;precision=1074;trim=.	0.000000059604644775390625
+dragon4_scientific	e	3ff	unique=0;precision=1074;trim=.	6.0975551605224609375e-05
+dragon4_positional	e	7bff	unique=0;precision=0	65504.
+dragon4_positional	f	1		0.000000000000000000000000000000000000000000001
+dragon4_scientific	f	1		1.e-45
+dragon4_positional	f	7fffff		0.000000000000000000000000000000000000011754942
+dragon4_scientific	f	7fffff		1.1754942e-38
+dragon4_positional	f	800000		0.000000000000000000000000000000000000011754944
+dragon4_scientific	f	800000		1.1754944e-38
+dragon4_positional	f	7f7fffff		340282350000000000000000000000000000000.
+dragon4_scientific	f	7f7fffff		3.4028235e+38
+dragon4_positional	f	1	unique=0;precision=1074;trim=.	0.00000000000000000000000000000000000000000000140129846432481707092372958328991613128026194187651577175706828388979108268586060148663818836212158203125
+dragon4_scientific	f	7fffff	unique=0;precision=1074;trim=.	1.175494210692441075487029444849287348827052428745893333857174530571588870475618904265502351336181163787841796875e-38
+dragon4_positional	f	7f7fffff	unique=0;precision=0	340282346638528859811704183484516925440.
+dragon4_positional	d	1		0.000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000005
+dragon4_scientific	d	1		5.e-324
+dragon4_positional	d	fffffffffffff		0.00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000002225073858507201
+dragon4_scientific	d	fffffffffffff		2.225073858507201e-308
+dragon4_positional	d	10000000000000		0.000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000022250738585072014
+dragon4_scientific	d	10000000000000		2.2250738585072014e-308
+dragon4_positional	d	7fefffffffffffff		179769313486231570000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000.
+dragon4_scientific	d	7fefffffffffffff		1.7976931348623157e+308
+dragon4_positional	d	1	unique=0;precision=1074;trim=.	0.000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000004940656458412465441765687928682213723650598026143247644255856825006755072702087518652998363616359923797965646954457177309266567103559397963987747960107818781263007131903114045278458171678489821036887186360569987307230500063874091535649843873124733972731696151400317153853980741262385655911710266585566867681870395603106249319452715914924553293054565444011274801297099995419319894090804165633245247571478690147267801593552386115501348035264934720193790268107107491703332226844753335720832431936092382893458368060106011506169809753078342277318329247904982524730776375927247874656084778203734469699533647017972677717585125660551199131504891101451037862738167250955837389733598993664809941164205702637090279242767544565229087538682506419718265533447265625
+dragon4_scientific	d	fffffffffffff	unique=0;precision=1074;trim=.	2.2250738585072008890245868760858598876504231122409594654935248025624400092282356951787758888037591552642309780950434312085877387158357291821993020294379224223559819827501242041788969571311791082261043971979604000454897391938079198936081525613113376149842043271751033627391549782731594143828136275113838604094249464942286316695429105080201815926642134996606517803095075913058719846423906068637102005108723282784678843631944515866135041223479014792369585208321597621066375401613736583044193603714778355306682834535634005074073040135602968046375918583163124224521599262546494300836851861719422417646455137135420132217031370496583210154654068035397417906022589503023501937519773030945763173210852507299305089761582519159720757232455434770912461317493580281734466552734375e-308
+dragon4_positional	d	7fefffffffffffff	unique=0;precision=0	179769313486231570814527423731704356798070567525844996598917476803157260780028538760589558632766878171540458953514382464234321326889464182768467546703537516986049910576551282076245490090389328944075868508455133942304583236903222948165808559332123348274797826204144723168738177180919299881250404026184124858368.
+format_float_positional	e	3c30	unique=0;precision=100000	!RuntimeError: Float formatting result too large
+format_float_positional	e	3c30	precision=2;pad_left=100000	!RuntimeError: Float formatting result too large
+format_float_positional	e	3c30	precision=2;pad_right=100000	!RuntimeError: Float formatting result too large
+format_float_scientific	e	3c30	precision=2147483648;unique=0	!OverflowError: Python int too large to convert to C int
+format_float_scientific	e	3c30	pad_left=2147483648	!OverflowError: Python int too large to convert to C int
+format_float_positional	e	3c30	unique=0;precision=2147483647	!RuntimeError: Float formatting result too large
+format_float_positional	e	3c30	precision=2;pad_left=2147483647	!RuntimeError: Float formatting result too large
+format_float_positional	e	3c30	precision=2;pad_right=2147483647	!RuntimeError: Float formatting result too large
+format_float_positional	f	3f860419	unique=0;precision=100000	!RuntimeError: Float formatting result too large
+format_float_positional	f	3f860419	precision=2;pad_left=100000	!RuntimeError: Float formatting result too large
+format_float_positional	f	3f860419	precision=2;pad_right=100000	!RuntimeError: Float formatting result too large
+format_float_scientific	f	3f860419	precision=2147483648;unique=0	!OverflowError: Python int too large to convert to C int
+format_float_scientific	f	3f860419	pad_left=2147483648	!OverflowError: Python int too large to convert to C int
+format_float_positional	f	3f860419	unique=0;precision=2147483647	!RuntimeError: Float formatting result too large
+format_float_positional	f	3f860419	precision=2;pad_left=2147483647	!RuntimeError: Float formatting result too large
+format_float_positional	f	3f860419	precision=2;pad_right=2147483647	!RuntimeError: Float formatting result too large
+format_float_positional	d	3ff0c083126e978d	unique=0;precision=100000	!RuntimeError: Float formatting result too large
+format_float_positional	d	3ff0c083126e978d	precision=2;pad_left=100000	!RuntimeError: Float formatting result too large
+format_float_positional	d	3ff0c083126e978d	precision=2;pad_right=100000	!RuntimeError: Float formatting result too large
+format_float_scientific	d	3ff0c083126e978d	precision=2147483648;unique=0	!OverflowError: Python int too large to convert to C int
+format_float_scientific	d	3ff0c083126e978d	pad_left=2147483648	!OverflowError: Python int too large to convert to C int
+format_float_positional	d	3ff0c083126e978d	unique=0;precision=2147483647	!RuntimeError: Float formatting result too large
+format_float_positional	d	3ff0c083126e978d	precision=2;pad_left=2147483647	!RuntimeError: Float formatting result too large
+format_float_positional	d	3ff0c083126e978d	precision=2;pad_right=2147483647	!RuntimeError: Float formatting result too large

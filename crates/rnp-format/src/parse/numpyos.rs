@@ -64,7 +64,12 @@ fn scan_decimal(text: &[u8]) -> Option<Decimal> {
             pos = end;
         }
     }
-    Some(Decimal { len: pos, negative, digits, exponent })
+    Some(Decimal {
+        len: pos,
+        negative,
+        digits,
+        exponent,
+    })
 }
 
 impl Decimal {
@@ -72,23 +77,33 @@ impl Decimal {
     fn value(&self, text: &[u8]) -> f64 {
         if self.len <= 64 && self.exponent.abs() < 10_000 {
             let text = std::str::from_utf8(&text[..self.len]).expect("matched ASCII only");
-            return text.parse().expect("Rust accepts all decimal numbers that Python does");
+            return text
+                .parse()
+                .expect("Rust accepts all decimal numbers that Python does");
         }
-        self.magnitude_of_long_number(text).copysign(if self.negative { -1.0 } else { 1.0 })
+        self.magnitude_of_long_number(text)
+            .copysign(if self.negative { -1.0 } else { 1.0 })
     }
 
     /// The significant digits, without zeros at either end, and the base 10
     /// exponent of the first one.
     fn normalize(&self, text: &[u8]) -> (Vec<u8>, i64) {
         let digits = &text[self.digits.clone()];
-        let whole = digits.iter().position(|&ch| ch == b'.').unwrap_or(digits.len());
+        let whole = digits
+            .iter()
+            .position(|&ch| ch == b'.')
+            .unwrap_or(digits.len());
         let mut significant: Vec<u8> = digits.iter().copied().filter(|&ch| ch != b'.').collect();
         let zeros = significant.iter().take_while(|&&ch| ch == b'0').count();
         significant.drain(..zeros);
         while significant.last() == Some(&b'0') {
             significant.pop();
         }
-        (significant, self.exponent.saturating_add(whole as i64 - 1 - zeros as i64))
+        (
+            significant,
+            self.exponent
+                .saturating_add(whole as i64 - 1 - zeros as i64),
+        )
     }
 
     /// Computes the value for input that is not guaranteed to be handled exactly by
@@ -116,11 +131,14 @@ fn round_decimal(mut digits: Vec<u8>, exponent: i64) -> f64 {
     }
     let exponent = exponent - (digits.len() as i64 - 1);
     let digits = std::str::from_utf8(&digits).expect("digits are ASCII");
-    format!("{digits}e{exponent}").parse().expect("a well-formed number")
+    format!("{digits}e{exponent}")
+        .parse()
+        .expect("a well-formed number")
 }
 
 fn starts_with_ignore_case(text: &[u8], word: &str) -> bool {
-    text.get(..word.len()).is_some_and(|start| start.eq_ignore_ascii_case(word.as_bytes()))
+    text.get(..word.len())
+        .is_some_and(|start| start.eq_ignore_ascii_case(word.as_bytes()))
 }
 
 /// `PyOS_string_to_double`: a decimal number, `inf`, `infinity` or `nan`.
@@ -144,13 +162,23 @@ pub fn string_to_double(text: &[u8]) -> Option<(f64, usize)> {
     let start = (negative || at(text, 0) == b'+') as usize;
     let word = &text[start..];
     let (magnitude, len) = if starts_with_ignore_case(word, "inf") {
-        (f64::INFINITY, if starts_with_ignore_case(&word[3..], "inity") { 8 } else { 3 })
+        (
+            f64::INFINITY,
+            if starts_with_ignore_case(&word[3..], "inity") {
+                8
+            } else {
+                3
+            },
+        )
     } else if starts_with_ignore_case(word, "nan") {
         (f64::NAN, 3)
     } else {
         return None;
     };
-    Some((magnitude.copysign(if negative { -1.0 } else { 1.0 }), start + len))
+    Some((
+        magnitude.copysign(if negative { -1.0 } else { 1.0 }),
+        start + len,
+    ))
 }
 
 /// The common start of `NumPyOS_ascii_strtod` and `NumPyOS_ascii_strtold`: infinities
@@ -172,8 +200,19 @@ fn parse_inf_or_nan(text: &[u8]) -> Option<(f64, usize)> {
         return Some((f64::NAN, start + len));
     }
     if starts_with_ignore_case(word, "inf") {
-        let len = if starts_with_ignore_case(&word[3..], "inity") { 8 } else { 3 };
-        return Some((if negative { -f64::INFINITY } else { f64::INFINITY }, start + len));
+        let len = if starts_with_ignore_case(&word[3..], "inity") {
+            8
+        } else {
+            3
+        };
+        return Some((
+            if negative {
+                -f64::INFINITY
+            } else {
+                f64::INFINITY
+            },
+            start + len,
+        ));
     }
     None
 }
@@ -194,8 +233,9 @@ fn parse_inf_or_nan(text: &[u8]) -> Option<(f64, usize)> {
 pub fn ascii_strtod(text: &[u8]) -> (f64, usize) {
     let start = count_spaces(text, 0);
     let text = &text[start..];
-    let (value, len) =
-        parse_inf_or_nan(text).or_else(|| string_to_double(text)).unwrap_or((-1.0, 0));
+    let (value, len) = parse_inf_or_nan(text)
+        .or_else(|| string_to_double(text))
+        .unwrap_or((-1.0, 0));
     (value, start + len)
 }
 
@@ -224,7 +264,11 @@ pub struct Strtold {
 pub fn ascii_strtold(text: &[u8]) -> Strtold {
     let start = count_spaces(text, 0);
     let text = &text[start..];
-    let done = |value, len, range_error| Strtold { value, len: start + len, range_error };
+    let done = |value, len, range_error| Strtold {
+        value,
+        len: start + len,
+        range_error,
+    };
     if let Some((value, len)) = parse_inf_or_nan(text) {
         return done(value, len, false);
     }
@@ -297,7 +341,9 @@ fn parse_hexadecimal(text: &[u8]) -> Option<(f64, usize, bool)> {
                 sticky |= digit != 0;
                 exponent += 4 * !fraction as i64;
             }
-        } else if at(text, pos) == b'.' && !fraction && (num_digits > 0 || hex_digit(pos + 1).is_some())
+        } else if at(text, pos) == b'.'
+            && !fraction
+            && (num_digits > 0 || hex_digit(pos + 1).is_some())
         {
             fraction = true;
         } else {
@@ -326,7 +372,11 @@ fn parse_hexadecimal(text: &[u8]) -> Option<(f64, usize, bool)> {
         }
     }
     let (magnitude, range_error) = scale(mantissa, sticky, exponent);
-    Some((if negative { -magnitude } else { magnitude }, pos, range_error))
+    Some((
+        if negative { -magnitude } else { magnitude },
+        pos,
+        range_error,
+    ))
 }
 
 /// Rounds `mantissa * 2^exponent` to the nearest double.  `sticky` says that the
@@ -372,7 +422,10 @@ fn parse_digits(text: &[u8], start: usize) -> (u64, usize, bool) {
     let mut pos = start;
     while at(text, pos).is_ascii_digit() {
         let digit = (text[pos] - b'0') as u64;
-        match value.checked_mul(10).and_then(|value| value.checked_add(digit)) {
+        match value
+            .checked_mul(10)
+            .and_then(|value| value.checked_add(digit))
+        {
             Some(next) => value = next,
             None => overflow = true,
         }
@@ -491,7 +544,10 @@ pub struct ReadStream<R> {
 
 impl<R: std::io::BufRead> ReadStream<R> {
     pub fn new(reader: R) -> ReadStream<R> {
-        ReadStream { reader, pushed: None }
+        ReadStream {
+            reader,
+            pushed: None,
+        }
     }
 }
 
@@ -620,7 +676,12 @@ fn scan_number<S: ByteStream, T>(
     while next.is_some_and(is_space) {
         next = stream.getc();
     }
-    let mut matcher = Matcher { stream, next, buffer: [0; MAX_SCAN_LEN], len: 0 };
+    let mut matcher = Matcher {
+        stream,
+        next,
+        buffer: [0; MAX_SCAN_LEN],
+        len: 0,
+    };
     // Whatever was matched is parsed, whether the match is complete or not.
     let _ = matcher.match_number();
     if let Some(ch) = matcher.next {
@@ -675,7 +736,9 @@ fn scan_integer<S: ByteStream>(stream: &mut S) -> Result<(bool, u64, bool), Scan
     let mut overflow = false;
     while let Some(ch @ b'0'..=b'9') = next {
         let value = digits.unwrap_or(0u64);
-        let sum = value.checked_mul(10).and_then(|value| value.checked_add((ch - b'0') as u64));
+        let sum = value
+            .checked_mul(10)
+            .and_then(|value| value.checked_add((ch - b'0') as u64));
         overflow |= sum.is_none();
         digits = Some(sum.unwrap_or(value));
         next = stream.getc();
@@ -689,14 +752,371 @@ fn scan_integer<S: ByteStream>(stream: &mut S) -> Result<(bool, u64, bool), Scan
 
 /// `fscanf("%lld")`.  Narrower conversions like `"%hd"` truncate the result.
 pub fn scan_signed<S: ByteStream>(stream: &mut S) -> Result<i64, ScanError> {
-    scan_integer(stream).map(|(negative, magnitude, overflow)| {
-        to_signed(negative, magnitude, overflow)
-    })
+    scan_integer(stream)
+        .map(|(negative, magnitude, overflow)| to_signed(negative, magnitude, overflow))
 }
 
 /// `fscanf("%llu")`.  Narrower conversions like `"%hu"` truncate the result.
 pub fn scan_unsigned<S: ByteStream>(stream: &mut S) -> Result<u64, ScanError> {
-    scan_integer(stream).map(|(negative, magnitude, overflow)| {
-        to_unsigned(negative, magnitude, overflow)
-    })
+    scan_integer(stream)
+        .map(|(negative, magnitude, overflow)| to_unsigned(negative, magnitude, overflow))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::Random;
+
+    fn stream(text: &[u8]) -> ReadStream<&[u8]> {
+        ReadStream::new(text)
+    }
+
+    /// Everything that is left in a stream.
+    fn rest(stream: &mut ReadStream<&[u8]>) -> Vec<u8> {
+        std::iter::from_fn(|| stream.getc()).collect()
+    }
+
+    #[test]
+    fn longest_prefix() {
+        for (text, value, len) in [
+            ("1", 1.0, 1),
+            ("+1.", 1.0, 3),
+            ("-.5", -0.5, 3),
+            ("1.5.5", 1.5, 3),
+            ("1e5", 1e5, 3),
+            ("1E+5x", 1e5, 4),
+            ("1e", 1.0, 1),
+            ("1e-", 1.0, 1),
+            ("1e 5", 1.0, 1),
+            ("1_0", 1.0, 1),
+            ("0x10", 0.0, 1),
+            ("inf", f64::INFINITY, 3),
+            ("-INFINITY", f64::NEG_INFINITY, 9),
+            ("infinit", f64::INFINITY, 3),
+        ] {
+            assert_eq!(
+                string_to_double(text.as_bytes()),
+                Some((value, len)),
+                "{text}"
+            );
+            assert_eq!(ascii_strtod(text.as_bytes()), (value, len), "{text}");
+        }
+        for text in ["", ".", "+", "-", "+-1", "e5", ".e5", "in", "na", " 1", "x"] {
+            assert_eq!(string_to_double(text.as_bytes()), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn nan() {
+        for (text, len) in [
+            ("nan", 3),
+            ("-NaN", 4),
+            ("nan()", 5),
+            ("nan(a_1)x", 8),
+            // The parenthesis stays open.
+            ("nan(ab", 6),
+            ("nan(a-b)", 5),
+        ] {
+            let (value, consumed) = ascii_strtod(text.as_bytes());
+            assert!(value.is_nan() && value.is_sign_positive(), "{text}");
+            assert_eq!(consumed, len, "{text}");
+            let result = ascii_strtold(text.as_bytes());
+            assert!(result.value.is_nan() && !result.range_error, "{text}");
+            assert_eq!(result.len, len, "{text}");
+        }
+        // CPython knows the sign but no parentheses.
+        let (value, len) = string_to_double(b"-nan(1)").unwrap();
+        assert!(value.is_nan() && value.is_sign_negative());
+        assert_eq!(len, 4);
+    }
+
+    #[test]
+    fn no_number() {
+        // The two functions disagree on the value.
+        for text in ["", " ", "  x", "\t+", " ."] {
+            let spaces = text.len() - text.trim_start().len();
+            assert_eq!(ascii_strtod(text.as_bytes()), (-1.0, spaces), "{text}");
+            let result = ascii_strtold(text.as_bytes());
+            assert_eq!((result.value, result.len), (0.0, spaces), "{text}");
+        }
+    }
+
+    /// Long numbers take a path of their own, which the standard library can check as
+    /// long as the exponent is small.
+    #[test]
+    fn long_numbers() {
+        let mut random = Random::new(3);
+        for _ in 0..2_000 {
+            let len = 1 + random.below(900) as usize;
+            let mut text: Vec<u8> = (0..len).map(|_| b'0' + random.below(10) as u8).collect();
+            if random.below(2) == 0 {
+                text.insert(random.below(len as u64 + 1) as usize, b'.');
+            }
+            let exponent = random.below(1300) as i64 - 900;
+            text.extend(format!("e{exponent}").bytes());
+            let expected: f64 = std::str::from_utf8(&text).unwrap().parse().unwrap();
+            let number = scan_decimal(&text).unwrap();
+            assert_eq!(number.magnitude_of_long_number(&text), expected);
+            assert_eq!(string_to_double(&text), Some((expected, text.len())));
+        }
+    }
+
+    #[test]
+    fn exponent_makes_up_for_digits() {
+        let zeros = "0".repeat(20_000);
+        for (text, value) in [
+            (format!("1{zeros}e-20000"), 1.0),
+            (format!("0.{zeros}1e20001"), 1.0),
+            (format!("-0.{zeros}5e20003"), -500.0),
+            (format!("1{zeros}"), f64::INFINITY),
+            (format!("0.{zeros}1"), 0.0),
+            (format!("{zeros}e99999999999999999999999"), 0.0),
+            ("1e99999999999999999999999".to_owned(), f64::INFINITY),
+            ("-1e-99999999999999999999999".to_owned(), -0.0),
+        ] {
+            let (parsed, len) = string_to_double(text.as_bytes()).unwrap();
+            assert_eq!((parsed.to_bits(), len), (value.to_bits(), text.len()));
+        }
+    }
+
+    /// Only a digit far behind the point decides the direction of the rounding.
+    #[test]
+    fn long_ties() {
+        let tie = "9007199254740993.";
+        let zeros = "0".repeat(1000);
+        for (text, value) in [
+            (format!("{tie}{zeros}"), 9007199254740992.0),
+            (format!("{tie}{zeros}1"), 9007199254740994.0),
+        ] {
+            assert_eq!(string_to_double(text.as_bytes()), Some((value, text.len())));
+        }
+    }
+
+    /// Writes a finite number like C's `%a`, but with a random position of the point.
+    fn to_hexadecimal(x: f64, random: &mut Random) -> String {
+        let bits = x.to_bits();
+        let field = (bits >> 52 & 0x7ff) as i32;
+        let mantissa = bits << 12 >> 12 | ((field != 0) as u64) << 52;
+        let exponent = field.max(1) - 1075;
+        let zeros = random.below(20) as usize;
+        let mut digits = format!("{mantissa:x}{}", "0".repeat(zeros));
+        let shift = 1 + random.below(digits.len() as u64) as usize;
+        digits.insert(shift, '.');
+        let exponent = exponent + 4 * (digits.len() - 1 - shift) as i32 - 4 * zeros as i32;
+        let sign = if x.is_sign_negative() { "-" } else { "" };
+        format!("{sign}0x{digits}p{exponent}")
+    }
+
+    #[test]
+    fn hexadecimal_numbers() {
+        let mut random = Random::new(4);
+        for i in 0..20_000u64 {
+            let mut bits = random.next();
+            if i % 4 == 0 {
+                // Subnormal.
+                bits &= !(0x7ff << 52);
+            }
+            let x = f64::from_bits(bits);
+            if !x.is_finite() {
+                continue;
+            }
+            let text = to_hexadecimal(x, &mut random);
+            let result = ascii_strtold(text.as_bytes());
+            assert_eq!(result.value.to_bits(), x.to_bits(), "{text}");
+            assert_eq!(result.len, text.len(), "{text}");
+            assert!(!result.range_error, "{text}");
+        }
+    }
+
+    #[test]
+    fn hexadecimal_prefixes() {
+        for (text, value, len) in [
+            ("0x", 0.0, 1),
+            ("0x.", 0.0, 1),
+            ("0xg", 0.0, 1),
+            ("0xp5", 0.0, 1),
+            ("0x.8", 0.5, 4),
+            ("0X1.P+4", 16.0, 7),
+            ("0x1p", 1.0, 3),
+            ("0x1p-", 1.0, 3),
+            ("0x1.8.8", 1.5, 5),
+            ("  -0x10", -16.0, 7),
+        ] {
+            let result = ascii_strtold(text.as_bytes());
+            assert_eq!((result.value, result.len), (value, len), "{text}");
+        }
+    }
+
+    #[test]
+    fn hexadecimal_rounding() {
+        let next = 1.0 + f64::EPSILON;
+        for (text, value) in [
+            // Halfway cases go to the even number.
+            ("0x1.00000000000008", 1.0),
+            ("0x1.000000000000080000000000000000000001", next),
+            ("0x1.00000000000007ffffffffffffffffffffff", 1.0),
+            ("0x1.00000000000018", 1.0 + 2.0 * f64::EPSILON),
+            ("0x1.fffffffffffff8", 2.0),
+            ("0x0.8p-1074", 0.0),
+            ("0x0.80000000000000000001p-1074", 5e-324),
+            ("0x1.8p-1074", 1e-323),
+        ] {
+            assert_eq!(ascii_strtold(text.as_bytes()).value, value, "{text}");
+        }
+    }
+
+    #[test]
+    fn range_errors() {
+        for (text, range_error) in [
+            ("1e308", false),
+            ("1.7976931348623157e308", false),
+            ("1.7976931348623159e308", true),
+            ("0x1p1023", false),
+            ("0x1p1024", true),
+            ("0x1.fffffffffffff8p1023", true),
+            // Exact subnormal numbers are fine.
+            ("0x1p-1074", false),
+            ("0x1p-1075", true),
+            ("0x1.8p-1074", true),
+            ("5e-324", true),
+            ("0", false),
+            ("0e-9999", false),
+            ("1e-9999", true),
+            // The smallest normal number, and the largest one that rounds to it.
+            ("2.2250738585072014e-308", false),
+            ("2.2250738585072011e-308", true),
+            ("0x0.fffffffffffffcp-1022", false),
+            ("0x0.fffffffffffff8p-1022", true),
+        ] {
+            assert_eq!(
+                ascii_strtold(text.as_bytes()).range_error,
+                range_error,
+                "{text}"
+            );
+        }
+        // All 1074 digits of the smallest number.
+        let exact = format!("{:.1074}", f64::from_bits(1));
+        let result = ascii_strtold(exact.as_bytes());
+        assert_eq!((result.value, result.range_error), (5e-324, false));
+        assert!(ascii_strtold(format!("{exact}1").as_bytes()).range_error);
+    }
+
+    #[test]
+    fn integers() {
+        assert_eq!(pyos_strtoul(b" 12x"), (12, 3));
+        assert_eq!(pyos_strtoul(b"18446744073709551615"), (u64::MAX, 20));
+        assert_eq!(pyos_strtoul(b"18446744073709551616 "), (u64::MAX, 20));
+        assert_eq!(pyos_strtoul(b" -1"), (0, 1));
+        assert_eq!(pyos_strtol(b"9223372036854775807"), (i64::MAX, 19));
+        assert_eq!(pyos_strtol(b"9223372036854775808"), (i64::MAX, 19));
+        assert_eq!(pyos_strtol(b"-9223372036854775808"), (i64::MIN, 20));
+        assert_eq!(pyos_strtol(b"-9223372036854775809"), (i64::MAX, 20));
+        assert_eq!(pyos_strtol(b" - x"), (0, 3));
+        assert_eq!(strtoll(b"-9223372036854775809"), (i64::MIN, 20));
+        assert_eq!(strtoll(b"9223372036854775808"), (i64::MAX, 19));
+        assert_eq!(strtoll(b" +7 "), (7, 3));
+        assert_eq!(strtoll(b" - 7"), (0, 0));
+        assert_eq!(strtoull(b"-1"), (u64::MAX, 2));
+        assert_eq!(strtoull(b"-18446744073709551616"), (u64::MAX, 21));
+        assert_eq!(strtoull(b"0x10"), (0, 1));
+    }
+
+    #[test]
+    fn scanned_floats() {
+        for (text, value, left) in [
+            ("1.5,2", Ok(1.5), ",2"),
+            ("\n -1e3 4", Ok(-1000.0), " 4"),
+            ("inf", Ok(f64::INFINITY), ""),
+            // What could have been a number is gone.
+            ("infix", Ok(f64::INFINITY), "x"),
+            ("1e+x", Ok(1.0), "x"),
+            // Without a digit behind the point there is no exponent.
+            ("1.e5", Ok(1.0), "e5"),
+            ("nax", Err(ScanError::Mismatch), "x"),
+            ("+-1", Err(ScanError::Mismatch), "-1"),
+            ("x", Err(ScanError::Mismatch), "x"),
+            ("", Err(ScanError::EndOfFile), ""),
+            (" ", Err(ScanError::Mismatch), ""),
+        ] {
+            let mut stream = stream(text.as_bytes());
+            assert_eq!(ascii_ftolf(&mut stream), value, "{text}");
+            assert_eq!(rest(&mut stream), left.as_bytes(), "{text}");
+        }
+        let mut stream = stream(b"nan(1) nan");
+        assert!(ascii_ftolf(&mut stream).unwrap().is_nan());
+        assert!(ascii_ftolf_long(&mut stream).unwrap().is_nan());
+        assert_eq!(ascii_ftolf_long(&mut stream), Err(ScanError::EndOfFile));
+    }
+
+    #[test]
+    fn scanned_floats_are_cut_off() {
+        let text = [&b"1"[..], &[b'0'; 200]].concat();
+        let mut stream = stream(&text);
+        assert_eq!(ascii_ftolf(&mut stream), Ok(1e119));
+        assert_eq!(rest(&mut stream).len(), 201 - MAX_SCAN_LEN);
+    }
+
+    #[test]
+    fn scanned_integers() {
+        for (text, signed, unsigned, left) in [
+            (" 12 3", Ok(12), Ok(12), " 3"),
+            ("-1.5", Ok(-1), Ok(u64::MAX), ".5"),
+            ("99999999999999999999", Ok(i64::MAX), Ok(u64::MAX), ""),
+            ("-99999999999999999999", Ok(i64::MIN), Ok(u64::MAX), ""),
+            (
+                "-x",
+                Err(ScanError::Mismatch),
+                Err(ScanError::Mismatch),
+                "x",
+            ),
+            ("+", Err(ScanError::Mismatch), Err(ScanError::Mismatch), ""),
+            (
+                "  ",
+                Err(ScanError::EndOfFile),
+                Err(ScanError::EndOfFile),
+                "",
+            ),
+        ] {
+            let mut input = stream(text.as_bytes());
+            assert_eq!(scan_signed(&mut input), signed, "{text}");
+            assert_eq!(rest(&mut input), left.as_bytes(), "{text}");
+            let mut input = stream(text.as_bytes());
+            assert_eq!(scan_unsigned(&mut input), unsigned, "{text}");
+            assert_eq!(rest(&mut input), left.as_bytes(), "{text}");
+        }
+    }
+
+    /// A reader that is interrupted before every byte and fails at the end.
+    struct Unreliable(&'static [u8], bool);
+
+    impl std::io::Read for Unreliable {
+        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+            unreachable!()
+        }
+    }
+
+    impl std::io::BufRead for Unreliable {
+        fn fill_buf(&mut self) -> std::io::Result<&[u8]> {
+            self.1 = !self.1;
+            if self.1 {
+                Err(std::io::ErrorKind::Interrupted.into())
+            } else if self.0.is_empty() {
+                Err(std::io::ErrorKind::BrokenPipe.into())
+            } else {
+                Ok(&self.0[..1])
+            }
+        }
+
+        fn consume(&mut self, amount: usize) {
+            self.0 = &self.0[amount..];
+        }
+    }
+
+    #[test]
+    fn stream_errors_end_the_input() {
+        let mut stream = ReadStream::new(Unreliable(b"12 3", false));
+        assert_eq!(scan_signed(&mut stream), Ok(12));
+        assert_eq!(scan_signed(&mut stream), Ok(3));
+        assert_eq!(scan_signed(&mut stream), Err(ScanError::EndOfFile));
+    }
 }

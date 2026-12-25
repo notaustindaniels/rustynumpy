@@ -6,7 +6,7 @@
 //! `format_float_scientific` from `numpy/_core/arrayprint.py`.
 //!
 //! The digit generation is written once over a small big-number interface and
-//! runs on `u128` for ordinary magnitudes and on a stack allocated [`BigInt`] for
+//! runs on `u128` for ordinary magnitudes and on a stack allocated `BigInt` for
 //! the rest.  Both give the digits of the C code.
 
 use crate::error::{Error, ErrorKind};
@@ -245,17 +245,26 @@ impl FormatFloatOptions {
             None => Ok(-1),
             // `np.format_float_*` lets the conversion to a C int fail.
             Some(value) => i32::try_from(value).map_err(|_| {
-                Error::new(ErrorKind::OverflowError, "Python int too large to convert to C int")
+                Error::new(
+                    ErrorKind::OverflowError,
+                    "Python int too large to convert to C int",
+                )
             }),
         };
         if let (Some(min_digits), Some(precision)) = (self.min_digits, self.precision)
             && precision > 0
             && min_digits > precision
         {
-            return Err(Error::value("min_digits must be less than or equal to precision"));
+            return Err(Error::value(
+                "min_digits must be less than or equal to precision",
+            ));
         }
         Ok(Dragon4Options {
-            digit_mode: if self.unique { DigitMode::Unique } else { DigitMode::Exact },
+            digit_mode: if self.unique {
+                DigitMode::Unique
+            } else {
+                DigitMode::Exact
+            },
             cutoff_mode,
             precision: int(self.precision)?,
             min_digits: int(self.min_digits)?,
@@ -282,10 +291,15 @@ pub fn format_float_positional<T: Dragon4Float>(
     opts: &FormatFloatOptions,
 ) -> Result<String, Error> {
     if !opts.fractional && opts.precision == Some(0) {
-        return Err(Error::value("precision must be greater than 0 if fractional=False"));
+        return Err(Error::value(
+            "precision must be greater than 0 if fractional=False",
+        ));
     }
-    let cutoff_mode =
-        if opts.fractional { CutoffMode::FractionLength } else { CutoffMode::TotalLength };
+    let cutoff_mode = if opts.fractional {
+        CutoffMode::FractionLength
+    } else {
+        CutoffMode::TotalLength
+    };
     dragon4_positional(x, &opts.validate(cutoff_mode)?)
 }
 
@@ -353,7 +367,7 @@ mod sealed {
     }
 }
 
-/// The floating point types that can be formatted: [`f16`], [`f32`] and [`f64`].
+/// The floating point types that can be formatted: [`f16`](struct@f16), [`f32`] and [`f64`].
 pub trait Dragon4Float: Copy + sealed::Sealed {}
 
 impl Dragon4Float for f16 {}
@@ -416,7 +430,11 @@ fn decompose(bits: u64, mantissa_bits: u32, exponent_bits: u32) -> Decomposed {
     let exponent = (bits >> mantissa_bits) & max_exponent;
     let negative = bits >> (mantissa_bits + exponent_bits) != 0;
     let class = if exponent == max_exponent {
-        if mantissa == 0 { Class::Infinite } else { Class::Nan }
+        if mantissa == 0 {
+            Class::Infinite
+        } else {
+            Class::Nan
+        }
     } else if exponent != 0 {
         Class::Finite(Finite {
             mantissa: mantissa | 1 << mantissa_bits,
@@ -514,8 +532,8 @@ fn format_positional(
             push_repeated(out, b'0', count as usize);
         } else {
             // Insert the decimal point prior to the fraction.
-            num_fraction_digits =
-                (num_digits - num_whole_digits).min(MAX_PRINT_LEN - num_whole_digits - 1 - has_sign);
+            num_fraction_digits = (num_digits - num_whole_digits)
+                .min(MAX_PRINT_LEN - num_whole_digits - 1 - has_sign);
             let point = digits_start + num_whole_digits as usize;
             out.truncate(point + num_fraction_digits as usize);
             out.insert(point, b'.');
@@ -603,12 +621,7 @@ fn format_positional(
 }
 
 /// Scientific notation: `d.dddde[sign]dd` (`FormatScientific`).
-fn format_scientific(
-    out: &mut Vec<u8>,
-    value: &Finite,
-    sign: Option<u8>,
-    opts: &Dragon4Options,
-) {
+fn format_scientific(out: &mut Vec<u8>, value: &Finite, sign: Option<u8>, opts: &Dragon4Options) {
     // Room for output, including the final NUL.  Counted like in C, which decides
     // where an overlong number is cut off.
     let mut buffer_size = BUFFER_SIZE;
@@ -626,7 +639,13 @@ fn format_scientific(
         buffer_size -= 1;
     }
 
-    let one_more = |digits: i32| if digits < 0 { -1 } else { digits.wrapping_add(1) };
+    let one_more = |digits: i32| {
+        if digits < 0 {
+            -1
+        } else {
+            digits.wrapping_add(1)
+        }
+    };
     let mut current = out.len();
     let mut print_exponent = generate_digits(
         out,
@@ -697,7 +716,11 @@ fn format_scientific(
     }
 
     if buffer_size > 1 {
-        let exp_digits = if opts.exp_digits < 0 { 2 } else { opts.exp_digits.min(5) } as usize;
+        let exp_digits = if opts.exp_digits < 0 {
+            2
+        } else {
+            opts.exp_digits.min(5)
+        } as usize;
         let mut text = [b'0'; 7];
         text[0] = b'e';
         text[1] = if print_exponent >= 0 { b'+' } else { b'-' };
@@ -754,14 +777,18 @@ fn generate_digits(
     // digit_exponent is still an estimate, this is safe because it only increases
     // the number.  This will either correct digit_exponent to an accurate value or
     // it will clamp it above the accurate value.
-    if cutoff_max >= 0
-        && cutoff_mode == CutoffMode::FractionLength
-        && digit_exponent <= -cutoff_max
+    if cutoff_max >= 0 && cutoff_mode == CutoffMode::FractionLength && digit_exponent <= -cutoff_max
     {
         digit_exponent = -cutoff_max + 1;
     }
 
-    let limits = Limits { digit_mode, cutoff_mode, cutoff_max, cutoff_min, max_digits };
+    let limits = Limits {
+        digit_mode,
+        cutoff_mode,
+        cutoff_max,
+        cutoff_min,
+        max_digits,
+    };
     if fits_u128(value, digit_exponent) {
         dragon4::<u128>(out, value, digit_exponent, &limits)
     } else {
@@ -837,7 +864,7 @@ fn dragon4<M: Magnitude>(
     limits: &Limits,
 ) -> i32 {
     let start = out.len();
-    let is_even = value.mantissa % 2 == 0;
+    let is_even = value.mantissa.is_multiple_of(2);
 
     // We compute values in integer format by rescaling as
     //   value = scaled_value / scale
@@ -1081,7 +1108,10 @@ impl Magnitude for BigInt {
     fn new(value: u64) -> BigInt {
         let mut limbs = [0; LIMBS];
         limbs[0] = value;
-        BigInt { len: (value != 0) as usize, limbs }
+        BigInt {
+            len: (value != 0) as usize,
+            limbs,
+        }
     }
 
     fn shift_left(&mut self, bits: u32) {
@@ -1127,7 +1157,11 @@ impl Magnitude for BigInt {
     fn compare(&self, other: &BigInt) -> Ordering {
         self.len.cmp(&other.len).then_with(|| {
             let pairs = self.limbs[..self.len].iter().zip(&other.limbs[..self.len]);
-            pairs.rev().map(|(a, b)| a.cmp(b)).find(|order| order.is_ne()).unwrap_or(Ordering::Equal)
+            pairs
+                .rev()
+                .map(|(a, b)| a.cmp(b))
+                .find(|order| order.is_ne())
+                .unwrap_or(Ordering::Equal)
         })
     }
 
@@ -1149,7 +1183,11 @@ impl Magnitude for BigInt {
                 return Ordering::Less;
             }
         }
-        if difference == 0 { Ordering::Equal } else { Ordering::Less }
+        if difference == 0 {
+            Ordering::Equal
+        } else {
+            Ordering::Less
+        }
     }
 
     fn normalize(scale: &mut BigInt, value: &mut BigInt, margin: &mut BigInt) {
@@ -1182,5 +1220,216 @@ impl Magnitude for BigInt {
             quotient += 1;
         }
         quotient as u8
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::Random;
+
+    fn finite<T: Dragon4Float>(x: T) -> Finite {
+        match x.decompose().class {
+            Class::Finite(value) => value,
+            Class::Nan | Class::Infinite => panic!("not finite"),
+        }
+    }
+
+    fn random_limits(random: &mut Random) -> Limits {
+        let mut cutoff = || random.below(60) as i32 - 20;
+        let (cutoff_max, cutoff_min) = (cutoff().max(-1), cutoff().max(-1));
+        Limits {
+            digit_mode: random.choose(&[DigitMode::Unique, DigitMode::Exact]),
+            cutoff_mode: random.choose(&[CutoffMode::TotalLength, CutoffMode::FractionLength]),
+            cutoff_max,
+            cutoff_min,
+            max_digits: BUFFER_SIZE,
+        }
+    }
+
+    #[test]
+    fn both_kinds_of_integers_give_the_same_digits() {
+        let mut random = Random::new(1);
+        let mut count = 0;
+        while count < 20_000 {
+            // Doubles from about 1e-20 to 1e20, some of them with few digits.
+            let exponent = 1023 - 66 + random.below(132);
+            let mut mantissa = random.next() >> 12;
+            if random.below(3) == 0 {
+                mantissa &= !0 << random.below(53);
+            }
+            let value = finite(f64::from_bits(exponent << 52 | mantissa));
+            let limits = random_limits(&mut random);
+            // Like in `generate_digits`.
+            let log2 = value.mantissa_bit as i32 + value.exponent;
+            let mut digit_exponent = (log2 as f64 * std::f64::consts::LOG10_2 - 0.69).ceil() as i32;
+            if limits.cutoff_mode == CutoffMode::FractionLength && limits.cutoff_max >= 0 {
+                digit_exponent = digit_exponent.max(1 - limits.cutoff_max);
+            }
+            if !fits_u128(&value, digit_exponent) {
+                continue;
+            }
+            let (mut small, mut big) = (Vec::new(), Vec::new());
+            assert_eq!(
+                dragon4::<u128>(&mut small, &value, digit_exponent, &limits),
+                dragon4::<BigInt>(&mut big, &value, digit_exponent, &limits),
+            );
+            assert_eq!(small, big, "{mantissa:x} {exponent}");
+            count += 1;
+        }
+    }
+
+    #[test]
+    fn digits_agree_with_the_standard_library() {
+        let mut random = Random::new(2);
+        let mut ties = 0;
+        for _ in 0..20_000 {
+            let x = f64::from_bits(random.next() & (i64::MAX as u64));
+            if !x.is_finite() {
+                continue;
+            }
+            // `1.25e-7` instead of `1.25e-07`.
+            let short = |text: String| {
+                let (digits, exponent) = text.split_once('e').unwrap();
+                let exponent: i32 = exponent.parse().unwrap();
+                format!("{}e{exponent}", digits.trim_end_matches('.'))
+            };
+            let unique = short(dragon4_scientific(x, &Dragon4Options::default()).unwrap());
+            if unique != format!("{x:e}") {
+                // The value is exactly between two candidates.  Unlike the shortest
+                // format of the standard library, NumPy prefers the even digit then.
+                let precision = unique.find('e').unwrap() - 2;
+                assert_eq!(unique, format!("{x:.precision$e}"));
+                ties += 1;
+            }
+            let precision = random.below(40) as i32;
+            let exact = Dragon4Options {
+                digit_mode: DigitMode::Exact,
+                precision,
+                ..Default::default()
+            };
+            let exact = dragon4_scientific(x, &exact).unwrap();
+            assert_eq!(short(exact), format!("{x:.*e}", precision as usize));
+        }
+        assert!(ties < 20, "{ties} ties");
+    }
+
+    /// A number with the given limbs, starting with the lowest one.
+    fn big(limbs: &[u64]) -> BigInt {
+        let mut out = BigInt::new(0);
+        for &limb in limbs.iter().rev() {
+            out.shift_left(64);
+            if limb != 0 {
+                out.limbs[0] = limb;
+                out.len = out.len.max(1);
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn big_integer_arithmetic() {
+        let value = |x: &BigInt| {
+            assert!(x.limbs[x.len..].iter().all(|&limb| limb == 0));
+            assert!(x.len == 0 || x.limbs[x.len - 1] != 0);
+            assert!(x.len <= 2);
+            x.limbs[0] as u128 | (x.limbs[1] as u128) << 64
+        };
+        let to_big = |x: u128| big(&[x as u64, (x >> 64) as u64]);
+        let mut random = Random::new(3);
+        for _ in 0..10_000 {
+            let mut number = || {
+                let bits = 1 + random.below(123);
+                (random.next() as u128 | (random.next() as u128) << 64) >> (128 - bits)
+            };
+            let (a, b, c) = (number(), number(), number());
+            let (x, y, z) = (to_big(a), to_big(b), to_big(c));
+            assert_eq!(value(&x), a);
+            assert_eq!(x.is_zero(), a == 0);
+            assert_eq!(x.compare(&y), a.cmp(&b));
+            assert_eq!(x.compare(&x), Ordering::Equal);
+            assert_eq!(x.compare_sum(&y, &z), (a + b).cmp(&c));
+            assert_eq!(x.compare_sum(&y, &to_big(a + b)), Ordering::Equal);
+            assert_eq!(x.compare_sum(&y, &to_big(a + b + 1)), Ordering::Less);
+
+            let factor = random.next() >> 32;
+            let mut product = to_big(a >> 32);
+            product.multiply(factor);
+            assert_eq!(value(&product), (a >> 32) * factor as u128);
+            let shift = random.below(64) as u32;
+            let mut shifted = to_big(a >> 64);
+            shifted.shift_left(shift);
+            assert_eq!(value(&shifted), a >> 64 << shift);
+
+            if c != 0 {
+                // Division after the preparation that it needs.
+                let quotient = random.below(10);
+                let remainder = a % c;
+                let (mut scale, mut margin) = (z, y);
+                let mut dividend = to_big(c);
+                dividend.multiply(quotient);
+                let mut expected = to_big(remainder);
+                let mut sum = to_big(0);
+                sum.clone_from(&dividend);
+                add(&mut sum, &expected);
+                let mut unused = scale.clone();
+                BigInt::normalize(&mut unused, &mut expected, &mut margin);
+                let mut unused = to_big(1);
+                BigInt::normalize(&mut scale, &mut sum, &mut unused);
+                assert_eq!(sum.divide(&scale) as u64, quotient);
+                assert_eq!(sum.compare(&expected), Ordering::Equal);
+            }
+        }
+    }
+
+    fn add(x: &mut BigInt, y: &BigInt) {
+        let mut carry = 0;
+        for i in 0..LIMBS {
+            let sum = x.limbs[i] as u128 + y.limbs[i] as u128 + carry;
+            x.limbs[i] = sum as u64;
+            carry = sum >> 64;
+        }
+        x.len = LIMBS - x.limbs.iter().rev().take_while(|&&limb| limb == 0).count();
+    }
+
+    #[test]
+    fn largest_and_smallest_numbers() {
+        // These need all limbs of the big integers.
+        let exact = |precision| Dragon4Options {
+            digit_mode: DigitMode::Exact,
+            precision,
+            trim: TrimMode::DptZeros,
+            ..Default::default()
+        };
+        for x in [
+            f64::MAX,
+            f64::MIN_POSITIVE,
+            f64::from_bits(1),
+            f64::MIN_POSITIVE.next_down(),
+        ] {
+            let text = dragon4_positional(x, &exact(1074)).unwrap();
+            assert_eq!(
+                text,
+                format!("{x:.1074}")
+                    .trim_end_matches('0')
+                    .trim_end_matches('.')
+            );
+            assert_eq!(text.parse(), Ok(x));
+        }
+    }
+
+    #[test]
+    fn output_is_appended() {
+        let mut out = b"x = ".to_vec();
+        let opts = Dragon4Options {
+            pad_left: 4,
+            ..Default::default()
+        };
+        write_positional(&mut out, 1.5, &opts).unwrap();
+        out.push(b',');
+        write_scientific(&mut out, -1.5f32, &opts).unwrap();
+        out.push(b',');
+        write_positional(&mut out, f16::from_f64(f64::NAN), &opts).unwrap();
+        assert_eq!(into_string(out), "x =    1.5,  -1.5e+00,nan");
     }
 }

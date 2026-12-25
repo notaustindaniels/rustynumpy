@@ -43,7 +43,11 @@ pub fn str_to_int64(text: &[u32], min: i64, max: i64) -> Option<i64> {
     while let Some(digit) = digit(text, pos) {
         let digit = digit as i64;
         number = number.checked_mul(10)?;
-        number = if negative { number.checked_sub(digit)? } else { number.checked_add(digit)? };
+        number = if negative {
+            number.checked_sub(digit)?
+        } else {
+            number.checked_add(digit)?
+        };
         if number < min || number > max {
             return None;
         }
@@ -223,4 +227,105 @@ pub fn field_to_ucs4(text: &[u32], out: &mut [u32]) {
     let len = text.len().min(out.len());
     out[..len].copy_from_slice(&text[..len]);
     out[len..].fill(0);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ucs4(text: &str) -> Vec<u32> {
+        text.chars().map(u32::from).collect()
+    }
+
+    fn field<T: FromField>(text: &str) -> Option<T> {
+        T::from_field(&ucs4(text), 'j')
+    }
+
+    #[test]
+    fn integers() {
+        assert_eq!(field(" -128 "), Some(i8::MIN));
+        assert_eq!(field::<i8>("-129"), None);
+        assert_eq!(field("+255"), Some(u8::MAX));
+        assert_eq!(field::<u8>("256"), None);
+        assert_eq!(field::<u8>("-0"), None);
+        assert_eq!(field("9223372036854775807"), Some(i64::MAX));
+        assert_eq!(field::<i64>("9223372036854775808"), None);
+        assert_eq!(field("-9223372036854775808"), Some(i64::MIN));
+        assert_eq!(field::<i64>("-9223372036854775809"), None);
+        assert_eq!(field("18446744073709551615"), Some(u64::MAX));
+        assert_eq!(field::<u64>("18446744073709551616"), None);
+        assert_eq!(field("\u{2003}5\u{a0}"), Some(5i16));
+        for text in [
+            "", " ", "+", "-", "1 2", "1_0", "1.0", "1e1", "\u{661}", "1\0", "- 1",
+        ] {
+            assert_eq!(field::<i32>(text), None, "{text}");
+            assert_eq!(field::<u32>(text), None, "{text}");
+        }
+        assert_eq!(field("0"), Some(false));
+        assert_eq!(field("-3"), Some(true));
+        assert_eq!(field::<bool>("True"), None);
+    }
+
+    #[test]
+    fn floats() {
+        assert_eq!(field(" 1.5e3 "), Some(1500.0));
+        assert_eq!(field("-inf"), Some(f32::NEG_INFINITY));
+        assert_eq!(field("1e39"), Some(f32::INFINITY));
+        for text in ["", "x", "1 2", "1_0", "1\u{661}", "0x1", "1."] {
+            assert_eq!(field::<f64>(text), (text == "1.").then_some(1.0), "{text}");
+        }
+        // Longer than the buffer on the stack.
+        let digits = "0".repeat(500);
+        assert_eq!(field(&format!("0.{digits}1e501")), Some(1.0));
+    }
+
+    #[test]
+    fn complex_numbers() {
+        for (text, re, im) in [
+            ("1", 1.0, 0.0),
+            (" 1j ", 0.0, 1.0),
+            ("1+2j", 1.0, 2.0),
+            ("1-2j", 1.0, -2.0),
+            ("1+-2j", 1.0, -2.0),
+            ("1++2j", 1.0, 2.0),
+            ("( 1+2j )", 1.0, 2.0),
+            ("(1j)", 0.0, 1.0),
+            ("(1)", 1.0, 0.0),
+        ] {
+            assert_eq!(field(text), Some(Complex::new(re, im)), "{text}");
+            assert_eq!(
+                field(text),
+                Some(Complex::new(re as f32, im as f32)),
+                "{text}"
+            );
+        }
+        for text in [
+            "", "j", "1+j", "1+2", "1+2i", "1 +2j", "(1", "1+2j)", "1--+2j", "()",
+        ] {
+            assert_eq!(field::<Complex<f64>>(text), None, "{text}");
+        }
+        assert_eq!(
+            Complex::from_field(&ucs4("1+2i"), 'i'),
+            Some(Complex::new(1.0, 2.0))
+        );
+        assert_eq!(Complex::<f64>::from_field(&ucs4("1+2j"), 'i'), None);
+    }
+
+    #[test]
+    fn text() {
+        let mut bytes = [1u8; 4];
+        assert_eq!(field_to_bytes(&ucs4("a\u{ff}"), &mut bytes), Some(()));
+        assert_eq!(bytes, [b'a', 0xff, 0, 0]);
+        assert_eq!(field_to_bytes(&ucs4("abcdef"), &mut bytes), Some(()));
+        assert_eq!(&bytes, b"abcd");
+        assert_eq!(field_to_bytes(&ucs4("\u{100}"), &mut bytes), None);
+        // Only the part that is stored matters.
+        assert_eq!(field_to_bytes(&ucs4("abcd\u{100}"), &mut bytes), Some(()));
+
+        let mut units = [1u32; 3];
+        field_to_ucs4(&ucs4("\u{1f600}"), &mut units);
+        assert_eq!(units, [0x1f600, 0, 0]);
+        field_to_ucs4(&ucs4("abcd"), &mut units);
+        assert_eq!(units, ['a', 'b', 'c'].map(u32::from));
+    }
 }

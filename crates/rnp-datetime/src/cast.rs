@@ -15,14 +15,14 @@ use core::ops::Range;
 
 use crate::NAT;
 use crate::calendar::{
-    Scale, convert_datetime64_to_datetimestruct, convert_datetimestruct_to_datetime64,
+    DatetimeStruct, Scale, convert_datetime64_to_date, convert_datetime64_to_datetimestruct,
+    convert_datetimestruct_to_datetime64,
 };
 use crate::env::Environment;
 use crate::error::{DatetimeError, Result, TimeKind};
 use crate::fpflags::FpFlags;
 use crate::iso8601::{
-    NoEnvironment, Timezone, get_datetime_iso_8601_strlen, make_iso_8601_datetime,
-    parse_iso_8601_datetime,
+    NoEnvironment, Timezone, get_datetime_iso_8601_strlen, make_iso_8601_datetime, parse_into,
 };
 use crate::meta::{
     DatetimeMetaData, compute_datetime_metadata_greatest_common_divisor,
@@ -69,6 +69,11 @@ impl Source {
         unsafe { self.ptr.offset(index as isize * self.stride) }
     }
 
+    /// Whether all elements are aligned for `int64`.
+    fn is_aligned(&self) -> bool {
+        (self.ptr.addr() | self.stride as usize).is_multiple_of(align_of::<i64>())
+    }
+
     /// # Safety
     ///
     /// Element `index` must exist and have eight readable bytes.
@@ -92,6 +97,11 @@ impl Target {
     unsafe fn at(&self, index: usize) -> *mut u8 {
         // SAFETY: the caller guarantees that the element exists.
         unsafe { self.ptr.offset(index as isize * self.stride) }
+    }
+
+    /// Whether all elements are aligned for `int64`.
+    fn is_aligned(&self) -> bool {
+        (self.ptr.addr() | self.stride as usize).is_multiple_of(align_of::<i64>())
     }
 
     /// # Safety
@@ -240,25 +250,12 @@ impl TimeCast {
             unsafe { copy(src, dst, count) };
             return Ok(());
         }
-        if src.swapped || dst.swapped {
-            let mut input = [0i64; BLOCK];
-            let mut output = [0i64; BLOCK];
-            for block in blocks(count) {
-                let len = block.len();
-                for (slot, index) in input.iter_mut().zip(block.clone()) {
-                    // SAFETY: `index` is less than `count`.
-                    *slot = unsafe { src.read(index) };
-                }
-                self.convert_block(&input[..len], &mut output[..len])
-                    .map_err(|(_, error)| error)?;
-                for (&value, index) in output.iter().zip(block) {
-                    // SAFETY: as above.
-                    unsafe { dst.write(index, value) };
-                }
-            }
-            return Ok(());
-        }
-        if src.stride == 8 {
+        // NumPy casts into a buffer if the target is byte-swapped, or if the source is and
+        // the arrays are not aligned. After an overflow, the target then lacks the whole
+        // block instead of just the elements from the overflow on.
+        let aligned = src.is_aligned() && dst.is_aligned();
+        let buffered = dst.swapped || (src.swapped && !aligned);
+        if src.stride == 8 && !src.swapped {
             let mut output = [0i64; BLOCK];
             // The input can be used in place if it is aligned.
             if src.ptr.cast::<i64>().is_aligned() {
@@ -271,7 +268,7 @@ impl TimeCast {
                     };
                     let done = self.convert_block(input, &mut output[..len]);
                     // SAFETY: guaranteed by the caller.
-                    unsafe { finish_block(done, &output, dst, block)? };
+                    unsafe { finish_block(done, &output, dst, block, buffered)? };
                 }
                 return Ok(());
             }
@@ -286,7 +283,7 @@ impl TimeCast {
             }
             let done = self.convert_block(&input[..len], &mut output[..len]);
             // SAFETY: guaranteed by the caller.
-            unsafe { finish_block(done, &output, dst, block)? };
+            unsafe { finish_block(done, &output, dst, block, buffered)? };
         }
         Ok(())
     }
@@ -307,10 +304,17 @@ impl TimeCast {
                 }
             }
             Plan::Fields { src, dst } => {
-                for (index, (&value, slot)) in input.iter().zip(output).enumerate() {
-                    *slot = convert_datetime64_to_datetimestruct(src, value)
-                        .and_then(|dts| convert_datetimestruct_to_datetime64(dst, &dts))
-                        .map_err(|error| (index, error))?;
+                // The time of day does not matter for years and months.
+                if dst.base <= DatetimeUnit::Month {
+                    convert_fields(input, output, |value| {
+                        let dts = convert_datetime64_to_date(src, value)?;
+                        convert_datetimestruct_to_datetime64(dst, &dts)
+                    })?;
+                } else {
+                    convert_fields(input, output, |value| {
+                        let dts = convert_datetime64_to_datetimestruct(src, value)?;
+                        convert_datetimestruct_to_datetime64(dst, &dts)
+                    })?;
                 }
             }
         }
@@ -318,7 +322,21 @@ impl TimeCast {
     }
 }
 
-/// Writes the elements of a block that were converted successfully.
+/// Converts one element after the other. On failure returns the index of the element.
+#[inline(always)]
+fn convert_fields(
+    input: &[i64],
+    output: &mut [i64],
+    convert: impl Fn(i64) -> Result<i64>,
+) -> core::result::Result<(), (usize, DatetimeError)> {
+    for (index, (&value, slot)) in input.iter().zip(output).enumerate() {
+        *slot = convert(value).map_err(|error| (index, error))?;
+    }
+    Ok(())
+}
+
+/// Writes the elements of a block that were converted successfully, or with `buffered`
+/// all of them or none.
 ///
 /// # Safety
 ///
@@ -329,13 +347,15 @@ unsafe fn finish_block(
     output: &[i64; BLOCK],
     dst: Target,
     block: Range<usize>,
+    buffered: bool,
 ) -> Result<()> {
     let (len, result) = match done {
         Ok(()) => (block.len(), Ok(())),
+        Err((_, error)) if buffered => (0, Err(error)),
         Err((len, error)) => (len, Err(error)),
     };
     let output = &output[..len];
-    if dst.stride == 8 {
+    if dst.stride == 8 && !dst.swapped {
         // SAFETY: the elements are contiguous.
         unsafe {
             core::ptr::copy_nonoverlapping(
@@ -419,14 +439,12 @@ pub const fn numeric_to_time_casting(class: NumericClass, kind: TimeKind) -> Cas
 /// to `bool` it is `value != 0`, and half precision goes through `f32`.
 #[inline]
 pub fn time_from_f64(value: f64) -> (i64, FpFlags) {
-    if value.is_nan() {
-        return (NAT, FpFlags::NONE);
-    }
     // The lower bound is a power of two and exact; the upper one is excluded.
     if (-9_223_372_036_854_775_808.0..9_223_372_036_854_775_808.0).contains(&value) {
-        (value as i64, FpFlags::NONE)
+        // SAFETY: the value is in the range of `int64`.
+        (unsafe { value.to_int_unchecked() }, FpFlags::NONE)
     } else {
-        (NAT, FpFlags::INVALID)
+        (NAT, FpFlags::INVALID.when(!value.is_nan()))
     }
 }
 
@@ -450,11 +468,15 @@ pub enum StringEncoding {
     Ucs4,
 }
 
-/// `time_to_string_resolve_descriptors`: the item size in bytes for casting to a string
-/// dtype. `given` is the item size of the requested dtype, if it has one.
+/// The most characters that a cast from `timedelta64` to a string dtype produces.
+const TIMEDELTA_STRING_CHARS: usize = 21;
+
+/// `time_to_string_resolve_descriptors`: the item size in bytes that the cast to a string
+/// dtype works with. `given` is the item size of the requested dtype, if it has one.
 ///
-/// Datetimes keep a given size even if it is too short, which fails later. Timedeltas are
-/// cut off at 21 characters.
+/// For datetimes, a given size is used even if it is too short, which fails later. For
+/// timedeltas, the size is at most 21 characters: if more were requested, the elements
+/// have to be padded, which [`cast_timedelta_to_strings`] can also do itself.
 pub const fn time_to_string_itemsize(
     kind: TimeKind,
     meta: &DatetimeMetaData,
@@ -470,8 +492,8 @@ pub const fn time_to_string_itemsize(
         (TimeKind::Datetime, None) => {
             char_size * get_datetime_iso_8601_strlen(false, Some(meta.base))
         }
-        (TimeKind::Timedelta, Some(given)) if given < 21 * char_size => given,
-        (TimeKind::Timedelta, _) => 21 * char_size,
+        (TimeKind::Timedelta, Some(given)) if given < TIMEDELTA_STRING_CHARS * char_size => given,
+        (TimeKind::Timedelta, _) => TIMEDELTA_STRING_CHARS * char_size,
     }
 }
 
@@ -557,11 +579,22 @@ impl Ucs4Source {
 }
 
 /// `strnlen`: an element up to the first NUL.
+#[inline]
 fn until_nul(element: &[u8]) -> &[u8] {
-    let len = element
-        .iter()
-        .position(|&byte| byte == 0)
-        .unwrap_or(element.len());
+    const ONES: u64 = u64::MAX / 0xff;
+    let (words, rest) = element.as_chunks::<8>();
+    for (index, word) in words.iter().enumerate() {
+        let word = u64::from_le_bytes(*word);
+        // The lowest bit that is set belongs to the first byte that is zero.
+        let zeros = word.wrapping_sub(ONES) & !word & (ONES << 7);
+        if zeros != 0 {
+            return &element[..8 * index + zeros.trailing_zeros() as usize / 8];
+        }
+    }
+    let len = match rest.iter().position(|&byte| byte == 0) {
+        Some(position) => element.len() - rest.len() + position,
+        None => element.len(),
+    };
     &element[..len]
 }
 
@@ -584,14 +617,14 @@ unsafe fn for_each_string(
     encoding: StringEncoding,
     itemsize: usize,
     count: usize,
-    mut f: impl FnMut(usize, &[u8]) -> Result<()>,
+    mut f: impl FnMut(&[u8]) -> Result<()>,
 ) -> Result<()> {
     match encoding {
         StringEncoding::Bytes => {
             for index in 0..count {
                 // SAFETY: guaranteed by the caller.
                 let element = unsafe { core::slice::from_raw_parts(src.at(index), itemsize) };
-                f(index, until_nul(element))?;
+                f(until_nul(element))?;
             }
         }
         StringEncoding::Ucs4 => {
@@ -609,7 +642,7 @@ unsafe fn for_each_string(
                     for index in block {
                         // SAFETY: as above.
                         unsafe { text.copy_ascii(index, buffer) };
-                        f(index, until_nul(buffer))?;
+                        f(until_nul(buffer))?;
                     }
                 }
                 Ok(())
@@ -629,6 +662,71 @@ fn with_buffer<T>(len: usize, f: impl FnOnce(&mut [u8]) -> T) -> T {
     }
 }
 
+/// The results of a cast from strings.
+///
+/// If one element fails, those before it are in the target, unless NumPy casts into a
+/// buffer. In that case the whole block is missing.
+struct Output {
+    dst: Target,
+    buffered: bool,
+    start: usize,
+    len: usize,
+    buffer: [i64; BLOCK],
+}
+
+impl Output {
+    fn new(dst: Target, buffered: bool) -> Output {
+        Output {
+            dst,
+            buffered,
+            start: 0,
+            len: 0,
+            buffer: [0; BLOCK],
+        }
+    }
+
+    /// Adds the result for the next element.
+    ///
+    /// # Safety
+    ///
+    /// The element must be writable.
+    unsafe fn push(&mut self, value: i64) {
+        self.buffer[self.len] = value;
+        self.len += 1;
+        if !self.buffered || self.len == BLOCK {
+            // SAFETY: guaranteed by the caller.
+            unsafe { self.flush() };
+        }
+    }
+
+    /// Writes everything that is still in the buffer.
+    ///
+    /// # Safety
+    ///
+    /// See [`Output::push`].
+    unsafe fn flush(&mut self) {
+        for (offset, &value) in self.buffer[..self.len].iter().enumerate() {
+            // SAFETY: guaranteed by the caller of `push`.
+            unsafe { self.dst.write(self.start + offset, value) };
+        }
+        self.start += self.len;
+        self.len = 0;
+    }
+}
+
+/// Whether NumPy takes an array of strings and the target of a cast to be aligned. It uses
+/// integers to copy strings of certain sizes, and calls all others unaligned.
+fn strings_are_aligned(src: Source, encoding: StringEncoding, itemsize: usize, dst: Target) -> bool {
+    let alignment = match (itemsize, encoding) {
+        (1, StringEncoding::Bytes) => 1,
+        (2, StringEncoding::Bytes) => 2,
+        (4, _) => 4,
+        (8 | 16, _) => 8,
+        _ => return false,
+    };
+    (src.ptr.addr() | src.stride as usize).is_multiple_of(alignment) && dst.is_aligned()
+}
+
 /// `_strided_to_strided_string_to_datetime`, and its counterpart for Unicode: parses
 /// strings with same-kind casting.
 ///
@@ -645,15 +743,21 @@ pub unsafe fn cast_strings_to_datetime(
     count: usize,
     env: &mut dyn Environment,
 ) -> Result<()> {
+    // Only the loop for bytes supports unaligned arrays.
+    let unaligned = encoding == StringEncoding::Ucs4
+        && !strings_are_aligned(src, encoding, itemsize, dst);
+    let mut output = Output::new(dst, dst.swapped || unaligned);
+    let mut dts = DatetimeStruct::NAT;
     // SAFETY: guaranteed by the caller.
     unsafe {
-        for_each_string(src, encoding, itemsize, count, |index, text| {
-            let parsed = parse_iso_8601_datetime(text, Some(meta.base), Casting::SameKind, env)?;
-            let value = convert_datetimestruct_to_datetime64(meta, &parsed.dts)?;
-            dst.write(index, value);
+        for_each_string(src, encoding, itemsize, count, |text| {
+            parse_into(text, Some(meta.base), Casting::SameKind, env, &mut dts)?;
+            output.push(convert_datetimestruct_to_datetime64(meta, &dts)?);
             Ok(())
-        })
+        })?;
+        output.flush();
     }
+    Ok(())
 }
 
 /// `find_string_array_datetime64_type`: combines `meta` with the units of all strings
@@ -671,13 +775,14 @@ pub unsafe fn find_string_array_datetime64_type(
     env: &mut dyn Environment,
 ) -> Result<DatetimeMetaData> {
     let mut meta = *meta;
+    let mut dts = DatetimeStruct::NAT;
     // SAFETY: guaranteed by the caller.
     unsafe {
-        for_each_string(src, encoding, itemsize, count, |_, text| {
-            let parsed = parse_iso_8601_datetime(text, None, Casting::Unsafe, env)?;
+        for_each_string(src, encoding, itemsize, count, |text| {
+            let (bestunit, _) = parse_into(text, None, Casting::Unsafe, env, &mut dts)?;
             meta = compute_datetime_metadata_greatest_common_divisor(
                 &meta,
-                &DatetimeMetaData::unit(parsed.bestunit),
+                &DatetimeMetaData::unit(bestunit),
                 false,
                 false,
             )?;
@@ -702,11 +807,13 @@ pub unsafe fn cast_strings_to_timedelta(
     count: usize,
     env: &mut dyn Environment,
 ) -> Result<()> {
-    let mut convert = |index: usize, text: &[u8]| {
+    let aligned = strings_are_aligned(src, encoding, itemsize, dst);
+    let mut output = Output::new(dst, dst.swapped || !aligned);
+    let mut convert = |text: &[u8]| -> Result<()> {
         let input = TimeObject::Text(text);
         let (_, value) = convert_pyobject_to_timedelta(Some(*meta), &input, Casting::SameKind, env)?;
-        // SAFETY: `index` is less than `count`.
-        unsafe { dst.write(index, value) };
+        // SAFETY: this is called for every element in turn.
+        unsafe { output.push(value) };
         Ok(())
     };
     match encoding {
@@ -716,9 +823,8 @@ pub unsafe fn cast_strings_to_timedelta(
                 let element = unsafe { core::slice::from_raw_parts(src.at(index), itemsize) };
                 let text = without_trailing_nuls(element);
                 check_utf8(index, text)?;
-                convert(index, text)?;
+                convert(text)?;
             }
-            Ok(())
         }
         StringEncoding::Ucs4 => {
             let text = Ucs4Source {
@@ -739,12 +845,15 @@ pub unsafe fn cast_strings_to_timedelta(
                             buffer.fill(b'?');
                         }
                     }
-                    convert(index, without_trailing_nuls(buffer))?;
+                    convert(without_trailing_nuls(buffer))?;
                 }
-                Ok(())
-            })
+                Ok::<(), DatetimeError>(())
+            })?;
         }
     }
+    // SAFETY: as above.
+    unsafe { output.flush() };
+    Ok(())
 }
 
 /// Fails like Python's strict UTF-8 decoder.
@@ -865,7 +974,7 @@ unsafe fn write_ucs4(dst: Target, index: usize, text: &[u8]) {
 }
 
 /// `TIMEDELTA_to_STRING` and `TIMEDELTA_to_UNICODE`: writes `str()` of every element, cut
-/// off at the item size.
+/// off at the item size, but no more than 21 characters.
 ///
 /// # Safety
 ///
@@ -887,7 +996,8 @@ pub unsafe fn cast_timedelta_to_strings(
             StringEncoding::Bytes => 1,
             StringEncoding::Ucs4 => 4,
         };
-        let text = &buffer[..len.min(itemsize / char_size)];
+        let len = len.min(itemsize / char_size).min(TIMEDELTA_STRING_CHARS);
+        let text = &buffer[..len];
         // SAFETY: the text is no longer than the element.
         unsafe {
             dst.at(index).write_bytes(0, itemsize);
@@ -909,8 +1019,9 @@ pub fn string_to_datetime64(
     text: &[u8],
     env: &mut dyn Environment,
 ) -> Result<i64> {
-    let parsed = parse_iso_8601_datetime(text, None, Casting::Unsafe, env)?;
-    convert_datetimestruct_to_datetime64(meta, &parsed.dts)
+    let mut dts = DatetimeStruct::NAT;
+    parse_into(text, None, Casting::Unsafe, env, &mut dts)?;
+    convert_datetimestruct_to_datetime64(meta, &dts)
 }
 
 #[cfg(test)]
@@ -983,20 +1094,43 @@ mod tests {
         }
     }
 
+    /// How many elements are written before an overflow at index 150. The expected numbers
+    /// are those of NumPy 2.5.3.
     #[test]
-    fn swapped_blocks_are_all_or_nothing() {
-        let cast = TimeCast::new(TimeKind::Datetime, &unit(Second), &unit(Millisecond)).unwrap();
-        let mut input: Vec<i64> = (0..200i64).map(i64::swap_bytes).collect();
-        let mut out = vec![-1i64; 200];
-        // SAFETY: both arrays have 200 elements.
-        unsafe { cast.run(source(&input, true), target(&mut out, false), 200) }.unwrap();
-        assert!(out.iter().zip(0..).all(|(&value, index)| value == index * 1000));
-        input[150] = i64::MAX.swap_bytes();
-        out.fill(-1);
-        // SAFETY: as above.
-        assert!(unsafe { cast.run(source(&input, true), target(&mut out, false), 200) }.is_err());
-        assert_eq!(out[127], 127_000);
-        assert!(out[128..].iter().all(|&value| value == -1));
+    fn partial_output_after_an_overflow() {
+        let cast = TimeCast::new(TimeKind::Datetime, &unit(Hour), &unit(Second)).unwrap();
+        for (src_swapped, dst_swapped, offset, expected) in [
+            (false, false, 0, 150),
+            (false, false, 4, 150),
+            (false, true, 0, 128),
+            (false, true, 4, 128),
+            (true, false, 0, 150),
+            (true, false, 4, 128),
+            (true, true, 0, 128),
+            (true, true, 4, 128),
+        ] {
+            let mut input: Vec<i64> = (0..200).collect();
+            input[150] = 1 << 62;
+            if src_swapped {
+                input.iter_mut().for_each(|value| *value = value.swap_bytes());
+            }
+            let mut out = vec![-1i64; 201];
+            let dst = Target {
+                ptr: out.as_mut_ptr().cast::<u8>().wrapping_add(offset),
+                stride: 8,
+                swapped: dst_swapped,
+            };
+            // SAFETY: both arrays have 200 elements, even after the offset.
+            let result = unsafe { cast.run(source(&input, src_swapped), dst, 200) };
+            assert_eq!(result, Err(DatetimeError::UnitOverflow(TimeKind::Datetime)));
+            for index in 0..200usize {
+                // SAFETY: as above.
+                let value = unsafe { dst.ptr.add(8 * index).cast::<i64>().read_unaligned() };
+                let value = if dst_swapped { value.swap_bytes() } else { value };
+                let expected = if index < expected { index as i64 * 3600 } else { -1 };
+                assert_eq!(value, expected, "{src_swapped} {dst_swapped} {offset} {index}");
+            }
+        }
     }
 
     #[test]

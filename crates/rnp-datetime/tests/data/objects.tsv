@@ -1,0 +1,493 @@
+datetime64	M8:4:s:-15457683600	1:s	same_kind	1:s -61830734400
+datetime64	date:1,3,5	-	same_kind	1:D -719099
+datetime64	none	1:ms	same_kind	1:ms -9223372036854775808
+datetime64	M8:-12:as:-9223372036854775808	-	same_kind	-12:as -9223372036854775808
+datetime64	M8:24:fs:-6298	-	same_kind	24:fs -6298
+datetime64	int:-9223372036854775808	1:h	same_kind	1:h -9223372036854775808
+datetime64	date:1,2,22	1:W	same_kind	1:W -102730
+datetime64	M8:1:m:2	-	same_kind	1:m 2
+datetime64	none	1:W	same_kind	1:W -9223372036854775808
+datetime64	m8:6:ms:-183635999999	-	same_kind	ValueError: Could not convert object to NumPy datetime
+datetime64	date:1930,10,9	1:h	same_kind	1:h -343896
+datetime64	M8:1:ps:-194408946	1:W	same_kind	1:W -1
+datetime64	date:2,4,25	1:Y	same_kind	1:Y -1968
+datetime64	none	1:D	same_kind	1:D -9223372036854775808
+datetime64	M8:1:generic:-10000000000000000	1:Y	same_kind	ValueError: Cannot convert a NumPy datetime value other than NaT with generic units
+datetime64	M8:178:ms:-22057817	1:m	same_kind	1:m -65439
+datetime64	datetime:1,3,24,3,25,21,999999,19800	1:D	same_kind	1:D -719081 W UserWarning: no explicit representation of timezones available for np.datetime64
+datetime64	int:-9223372036854775808	1:fs	same_kind	1:fs -9223372036854775808
+datetime64	datetime:1676,12,13,21,44,10,930940,-30	1:ns	same_kind	1:ns 9199084724640491616 W UserWarning: no explicit representation of timezones available for np.datetime64
+datetime64	datetime:1,9,16,10,32,30,0,3600	1:as	same_kind	1:as -8698952872379285504 W UserWarning: no explicit representation of timezones available for np.datetime64
+datetime64	date:1969,5,20	1:m	same_kind	1:m -325440
+datetime64	datetime:9999,5,30,21,41,47,999999,19800	1:s	same_kind	1:s 253383696707 W UserWarning: no explicit representation of timezones available for np.datetime64
+datetime64	other	1:as	same_kind	ValueError: Could not convert object to NumPy datetime
+datetime64	M8:521557035:h:-2199023255553	-	same_kind	521557035:h -2199023255553
+datetime64	M8:1:Y:9223372036854775807	-	same_kind	1:Y 9223372036854775807
+datetime64	datetime:2,6,30,1,56,18,999999	1:M	same_kind	1:M -23611
+datetime64	datetime:1970,7,29,2,42,41,368070	1:ns	same_kind	1:ns 18067361368070000
+datetime64	M8:1:fs:12275216379431454	999305569:ms	same_kind	999305569:ms 0
+datetime64	M8:146097:ms:-8796093022209	1:as	same_kind	1:as 2341643718131548160
+datetime64	datetime:1969,5,18,16,20,23,689405	1:h	same_kind	1:h -5456
+datetime64	other	-	same_kind	ValueError: Could not convert object to NumPy datetime
+datetime64	int:253706003586	10:as	same_kind	10:as 253706003586
+datetime64	date:9999,12,1	1:generic	same_kind	TypeError: Cannot cast datetime.date object from metadata [D] to  according to the rule 'same_kind'
+datetime64	datetime:2,10,11,19,25,21,363305,30	1:W	same_kind	1:W -102645 W UserWarning: no explicit representation of timezones available for np.datetime64
+datetime64	datetime:2,7,9,3,29,32,999999,-18000	1:us	same_kind	1:us -62087700627000001 W UserWarning: no explicit representation of timezones available for np.datetime64
+datetime64	datetime:3551,7,11,18,27,5,1,30	4:ms	same_kind	4:ms 12477019006250 W UserWarning: no explicit representation of timezones available for np.datetime64
+datetime64	date:2,7,27	86400:M	same_kind	86400:M -1
+datetime64	datetime:5785,11,1,1,11,39,999999	1:D	same_kind	1:D 1393705
+datetime64	date:1969,10,25	917452308:ns	same_kind	917452308:ns -6403821
+datetime64	none	1:generic	same_kind	1:generic -9223372036854775808 W DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+datetime64	M8:400:us:-102	-	same_kind	400:us -102
+datetime64	none	1:ps	same_kind	1:ps -9223372036854775808
+datetime64	none	1:as	same_kind	1:as -9223372036854775808
+datetime64	datetime:1900,9,25,17,57,23,999999	100:ps	same_kind	100:ps -91395553022739094
+datetime64	datetime:1,12,25,21,3,5,0	1:fs	same_kind	1:fs 8117725726296932352
+datetime64	int:-9223372036854775808	1:Y	same_kind	1:Y -9223372036854775808
+datetime64	M8:1:generic:-1601254390	-	same_kind	1:generic -1601254390
+datetime64	M8:476:s:1	-	same_kind	476:s 1
+datetime64	none	-	same_kind	1:generic -9223372036854775808 W DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+datetime64	datetime:1969,5,23,20,33,16,1,19800	10:Y	same_kind	10:Y -1 W UserWarning: no explicit representation of timezones available for np.datetime64
+datetime64	int:2207	1:D	same_kind	1:D 2207
+datetime64	M8:1:ms:253691395200614	-	same_kind	1:ms 253691395200614
+datetime64	M8:100:D:29343	-	same_kind	100:D 29343
+datetime64	M8:1:M:71	6:h	same_kind	6:h 8640
+datetime64	M8:1:fs:-17179869182	1:us	same_kind	1:us -18
+datetime64	datetime:2,11,28,21,10,37,1	1:W	same_kind	1:W -102638
+datetime64	datetime:2,11,21,15,33,43,999266,-60	1:m	same_kind	1:m -1034600186 W UserWarning: no explicit representation of timezones available for np.datetime64
+datetime64	timedelta:-869,3600,0	1:as	same_kind	ValueError: Could not convert object to NumPy datetime
+datetime64	int:9223372036854775807	1:generic	same_kind	ValueError: Converting an integer to a NumPy datetime requires a specified unit
+datetime64	int:-9223372036854775808	1:m	same_kind	1:m -9223372036854775808
+datetime64	none	1:M	same_kind	1:M -9223372036854775808
+datetime64	int:-95	919001814:W	same_kind	919001814:W -95
+datetime64	datetime:2000,9,10,8,9,1,999999	1:m	same_kind	1:m 16142889
+datetime64	date:2,10,23	1:as	same_kind	1:as 5017935018773708800
+datetime64	int:x	-	same_kind	ValueError: Converting an integer to a NumPy datetime requires a specified unit
+datetime64	int:9223372036854775807	3600:s	same_kind	3600:s 9223372036854775807
+datetime64	datetime:1,3,30,0,46,40,0,86399	1:generic	same_kind	TypeError: Cannot cast datetime.datetime object from metadata [us] to  according to the rule 'same_kind' W UserWarning: no explicit representation of timezones available for np.datetime64
+timedelta64	npint:21	1:D	same_kind	1:D 21
+timedelta64	npint:-2147483648	2147483647:fs	same_kind	2147483647:fs -2147483648
+timedelta64	timedelta:-1,86399,0	7:fs	same_kind	7:fs -142857142857143
+timedelta64	int:15	1:generic	same_kind	1:generic 15 W DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+timedelta64	m8:509311794:as:-873478169254818303	1:ps	same_kind	OverflowError: Overflow when converting between timedelta64 units
+timedelta64	int:9223372036854775807	4:m	same_kind	4:m 9223372036854775807
+timedelta64	m8:872:as:-1056	-	same_kind	872:as -1056
+timedelta64	int:9223372036854775807	1:Y	same_kind	1:Y 9223372036854775807
+timedelta64	timedelta:7,0,1000	1:us	same_kind	1:us 604800001000
+timedelta64	npint:-9223372036854775808	1:ms	same_kind	1:ms -9223372036854775808
+timedelta64	m8:1:ps:-253309475187907802	1:ms	same_kind	1:ms -253309476
+timedelta64	timedelta:-999999999,0,0	1:D	same_kind	1:D 67519912
+timedelta64	m8:1:generic:-10458279138	1:Y	same_kind	1:Y -10458279138
+timedelta64	m8:60:ms:-1	1:ns	same_kind	1:ns -60000000
+timedelta64	none	1:W	same_kind	1:W -9223372036854775808
+timedelta64	M8:726:ns:-520251292561983472	-	same_kind	ValueError: Could not convert object to NumPy timedelta
+timedelta64	timedelta:-138220695,49122,0	1:generic	same_kind	TypeError: Cannot cast datetime.timedelta object from metadata [us] to  according to the rule 'same_kind'
+timedelta64	m8:845318558:ns:-2247570150236	-	same_kind	845318558:ns -2247570150236
+timedelta64	m8:683:D:-9223372036854775808	-	same_kind	683:D -9223372036854775808
+timedelta64	none	1:s	same_kind	1:s -9223372036854775808
+timedelta64	int:9223372036854775807	1:ps	same_kind	1:ps 9223372036854775807
+timedelta64	m8:1735660722:M:0	1:M	same_kind	1:M 0
+timedelta64	date:2,1,16	1:as	same_kind	ValueError: Could not convert object to NumPy timedelta
+timedelta64	m8:1:s:-9223372036854775807	-	same_kind	1:s -9223372036854775807
+timedelta64	m8:414:h:-253485	-	same_kind	414:h -253485
+timedelta64	int:x	-	same_kind	OverflowError: int too big to convert
+timedelta64	int:16387	1:ms	same_kind	1:ms 16387
+timedelta64	m8:1:as:-4398046511102	1:generic	same_kind	TypeError: Cannot cast NumPy timedelta64 scalar from metadata [as] to  according to the rule 'same_kind'
+timedelta64	none	1:m	same_kind	1:m -9223372036854775808
+timedelta64	int:9223372036854775807	1:W	same_kind	1:W 9223372036854775807
+timedelta64	m8:25:s:-466849292	1:us	same_kind	1:us -11671232300000000
+timedelta64	npint:9223372036854775807	1:Y	same_kind	1:Y 9223372036854775807
+timedelta64	other	-	same_kind	ValueError: Could not convert object to NumPy timedelta
+timedelta64	other	864:fs	same_kind	ValueError: Could not convert object to NumPy timedelta
+timedelta64	npint:x	-	same_kind	OverflowError: int too big to convert
+timedelta64	timedelta:-999999999,60,1000	100:M	same_kind	TypeError: Cannot cast datetime.timedelta object from metadata [us] to [100M] according to the rule 'same_kind'
+timedelta64	int:-12298577101741019	4:h	same_kind	4:h -12298577101741019
+timedelta64	none	1:ns	same_kind	1:ns -9223372036854775808
+timedelta64	datetime:2000,8,3,22,34,26,1	-	same_kind	ValueError: Could not convert object to NumPy timedelta
+timedelta64	none	1:Y	same_kind	1:Y -9223372036854775808
+timedelta64	datetime:2000,6,9,18,14,46,1	1:m	same_kind	ValueError: Could not convert object to NumPy timedelta
+timedelta64	timedelta:-999999999,3600,1	-	same_kind	1:us 5833720458547758081
+timedelta64	none	1:ms	same_kind	1:ms -9223372036854775808
+timedelta64	npint:0	1:as	same_kind	1:as 0
+timedelta64	timedelta:-14,60,1000	1:ps	same_kind	1:ps -1209539999000000000
+timedelta64	int:-9223372036854775808	1:s	same_kind	1:s -9223372036854775808
+timedelta64	timedelta:747,13324,59344	1:ms	same_kind	1:ms 64554124059
+timedelta64	m8:10:W:469761581384	1:h	same_kind	1:h 789199456725120
+timedelta64	timedelta:566174664,3600,1	1:s	same_kind	1:s -6422741247929
+timedelta64	none	1:M	same_kind	1:M -9223372036854775808
+timedelta64	timedelta:0,60,1	1:m	same_kind	1:m 1
+timedelta64	npint:15	1:W	same_kind	1:W 15
+timedelta64	none	-	same_kind	1:generic -9223372036854775808
+timedelta64	m8:24:us:139492799958333	-	same_kind	24:us 139492799958333
+timedelta64	none	1:as	same_kind	1:as -9223372036854775808
+timedelta64	none	1:h	same_kind	1:h -9223372036854775808
+timedelta64	none	1:fs	same_kind	1:fs -9223372036854775808
+timedelta64	npint:37	1:us	same_kind	1:us 37
+timedelta64	m8:1:ps:8955101	-	same_kind	1:ps 8955101
+timedelta64	npint:x	1:ms	same_kind	OverflowError: int too big to convert
+timedelta64	m8:926:h:76111	365:fs	same_kind	OverflowError: Integer overflow while computing the conversion factor between NumPy datetime units h and fs
+timedelta64	npint:9223372036854775807	-	same_kind	1:generic 9223372036854775807
+timedelta64	m8:1:ps:2	1:W	same_kind	OverflowError: Integer overflow while computing the conversion factor between NumPy datetime units W and ps
+timedelta64	none	1:D	same_kind	1:D -9223372036854775808
+timedelta64	timedelta:7,60,0	1:ns	same_kind	1:ns 604860000000000
+timedelta64	m8:616:ms:1549449350	-	same_kind	616:ms 1549449350
+timedelta64	int:1363937068069011352	1:as	same_kind	1:as 1363937068069011352
+timedelta64	m8:1:generic:1012650	-	same_kind	1:generic 1012650
+timedelta64	timedelta:594,0,289981	1:fs	same_kind	OverflowError: Overflow when converting between timedelta64 units
+timedelta64	npint:-128	1:m	same_kind	1:m -128
+timedelta64	m8:100:us:-2	1:fs	same_kind	1:fs -200000000000
+timedelta64	int:25233	-	same_kind	1:generic 25233 W DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+timedelta64	m8:492:fs:-96966238	-	same_kind	492:fs -96966238
+timedelta64	int:0	1:ns	same_kind	1:ns 0
+timedelta64	timedelta:-999999999,0,272967	2147483647:h	same_kind	2147483647:h 0
+timedelta64	int:2346	1:M	same_kind	1:M 2346
+to_object	M	301:ms	-1254099731563	-1254099731563
+to_object	M	347:s	9223372036854775806	OverflowError: Overflow when converting between datetime64 units
+to_object	m	1:us	-9223372036854775808	None
+to_object	m	1963037240:ms	1468850262669367497	1468850262669367497
+to_object	m	1:s	109090038971112231	109090038971112231
+to_object	m	7:h	11266	3285 79200 0
+to_object	M	2135884337:M	0	datetime.date(1970, 1, 1)
+to_object	m	1:us	536870912	0 536 870912
+to_object	M	1:Y	-1	datetime.date(1969, 1, 1)
+to_object	m	593891829:Y	0	0
+to_object	m	1:generic	-9223372036854775806	-9223372036854775806
+to_object	M	1812737271:h	-1	-1
+to_object	m	2:fs	-9223372036854775806	-9223372036854775806
+to_object	m	1:as	-9223372036854775806	-9223372036854775806
+to_object	M	146097:h	49	2786 9 1 9 0 0 0
+to_object	m	285:m	-70907111136010320	-70907111136010320
+to_object	m	1:s	8049642593	93167 13793 0
+to_object	m	767:ps	24241810306	24241810306
+to_object	M	1:s	-6974567609840	-6974567609840
+to_object	m	12:W	9223372036854775806	-168 0 0
+to_object	m	-3600:D	2	-7200 0 0
+to_object	M	1:m	4225567680	4225567680
+to_object	m	7:M	10000000000000002	10000000000000002
+to_object	M	-803:ps	511	511
+to_object	M	1929761098:m	-3804656425990	OverflowError: Overflow when converting between datetime64 units
+to_object	M	400:W	-288230376151711745	OverflowError: Overflow when converting between datetime64 units
+to_object	M	3:us	-9223372036854775808	None
+to_object	m	2088304632:W	1	1
+to_object	M	913:Y	-100000000000000000	OverflowError: Overflow when converting between datetime64 units
+to_object	M	1:Y	48809833160	48809833160
+to_object	M	1:M	-8072757	-8072757
+to_object	M	179164914:us	-10702463	1909 3 28 15 28 57 16818
+to_object	M	848:ms	27617029308594958	OverflowError: Overflow when converting between datetime64 units
+to_object	M	1798046999:s	113	8408 6 30 9 28 7 0
+to_object	M	3600:ms	-65	1969 12 31 23 56 6 0
+to_object	m	25:ns	-256540881	-256540881
+to_object	M	365:us	77321984666301368	OverflowError: Overflow when converting between datetime64 units
+to_object	M	1:m	-614	1969 12 31 13 46 0 0
+to_object	M	365:fs	-2	-2
+to_object	m	7:h	-100000000002	-100000000002
+to_object	m	1:m	2326204	1615 36240 0
+to_object	M	1:W	419137	419137
+to_object	m	2147483647:ms	-176044	-4375598 56047 532000
+to_object	M	-365:D	24665843	24665843
+to_object	M	1:W	1608	datetime.date(2000, 10, 26)
+to_object	M	2147483647:D	39172486747609007	OverflowError: Overflow when converting between datetime64 units
+to_object	M	24:ns	565502400041666666	565502400041666666
+to_object	M	12:D	-59713	datetime.date(8, 2, 20)
+to_object	M	1682699290:M	-9487322086	OverflowError: Overflow when converting between datetime64 units
+to_object	M	4:h	8709040510291126741	OverflowError: Overflow when converting between datetime64 units
+to_object	M	1:generic	3848132783162967	None
+to_object	m	443:D	-8258977517481	-8258977517481
+to_object	M	1:as	-1647314503	-1647314503
+to_object	M	1:s	1932713105	2031 3 31 8 45 5 0
+to_object	m	169760208:m	281611168240896930	281611168240896930
+to_object	m	24:Y	-945071	-945071
+to_object	m	1:ms	-75608279822456	-875096 14577 544000
+to_object	m	12:D	-364056	-4368672 0 0
+to_object	M	3:M	-2863278	-2863278
+to_object	m	4:as	-10000000001	-10000000001
+to_object	M	1:M	1	datetime.date(1970, 2, 1)
+to_object	M	811:h	-666512	-666512
+to_object	M	86400:h	-1125899906842622	OverflowError: Overflow when converting between datetime64 units
+to_object	M	1:ps	-33	-33
+to_object	M	6:D	-272	datetime.date(1965, 7, 14)
+to_object	m	2147483647:W	100000	100000
+to_object	M	1:Y	430	datetime.date(2400, 1, 1)
+to_object	m	-86400:us	-9223372036854775808	None
+to_object	M	229:m	0	1970 1 1 0 0 0 0
+to_object	M	7:ms	-3530203767020239037	OverflowError: Overflow when converting between datetime64 units
+to_object	M	2147483647:Y	-1435753854855	OverflowError: Overflow when converting between datetime64 units
+to_object	m	60:fs	-493335328318628135	-493335328318628135
+to_object	M	1:W	370098478471737898	370098478471737898
+to_object	M	1:us	0	1970 1 1 0 0 0 0
+to_object	m	1:generic	-1054987976	-1054987976
+to_object	m	1:m	231596596080	160830969 43200 0
+to_object	m	400:ns	-155326248000000000	-155326248000000000
+to_object	M	1:D	-721324	-721324
+to_object	M	470889395:W	0	datetime.date(1970, 1, 1)
+to_object	M	137:us	40691477658481751	40691477658481751
+to_object	M	-996:ms	-8	1970 1 1 0 0 7 968000
+to_object	m	471:ps	-250065	-250065
+to_object	M	291:fs	2208721	2208721
+to_object	M	3:Y	-1125899906842626	-1125899906842626
+to_object	M	735611089:us	-68682752877048	OverflowError: Overflow when converting between datetime64 units
+to_object	M	844:s	-9223372036854775808	None
+to_object	M	1:generic	17	None
+to_object	m	580:ms	-2064008574422658	-2064008574422658
+to_object	m	100:h	2	8 28800 0
+to_object	m	365:s	2	0 730 0
+to_object	M	1894883690:W	134061701959446	OverflowError: Overflow when converting between datetime64 units
+to_object	M	824:as	7875626196049	7875626196049
+to_object	M	3600:m	5259603855421	5259603855421
+to_object	M	649:M	9223372036854775806	OverflowError: Overflow when converting between datetime64 units
+to_object	M	136812454:s	-274877906943	OverflowError: Overflow when converting between datetime64 units
+to_object	m	1000:M	1	1
+to_object	m	1:D	-9223372036854775806	-9223372036854775806
+to_object	m	120:W	0	0 0 0
+to_object	M	86400:D	-252292531482845239	OverflowError: Overflow when converting between datetime64 units
+to_object	m	2045240508:us	-5706403	-135081 31829 427276
+to_object	M	549945700:m	9223372036854775806	OverflowError: Overflow when converting between datetime64 units
+to_object	M	24:ms	-153038511645096158	-153038511645096158
+to_object	m	7:s	-9223372036854775808	None
+to_object	m	10:h	7133984820	7133984820
+to_object	M	1:h	-17250721	2 1 17 23 0 0 0
+to_object	M	1:ns	509387384992905014	509387384992905014
+to_object	M	313:ms	-7201817068370	-7201817068370
+to_object	M	1:M	963511059891	963511059891
+to_object	M	1227950219:m	-914107944762198	OverflowError: Overflow when converting between datetime64 units
+to_object	M	874:ms	-187921311633054582	OverflowError: Overflow when converting between datetime64 units
+to_object	m	1:h	-269149012482826800	-269149012482826800
+to_object	m	1:m	-26921477988350629	-26921477988350629
+to_object	M	1:m	-30900552564845720	-30900552564845720
+to_object	M	1:D	181450	datetime.date(2466, 10, 17)
+to_object	M	-18:h	7384112	7384112
+to_object	M	1688295584:Y	-2	-2
+to_object	M	1:ns	-341798401000000000	-341798401000000000
+to_object	M	3600:h	54	1992 3 6 0 0 0 0
+to_object	m	671:us	-9223372036854775808	None
+to_object	m	6:W	-18000	-756000 0 0
+to_object	M	1290405998:W	0	datetime.date(1970, 1, 1)
+to_object	m	100:D	-9223372036854775808	None
+to_object	M	320027469:s	-80597	-80597
+to_object	m	220:ms	-1142	-1 86148 760000
+to_object	M	6:s	3	1970 1 1 0 0 18 0
+to_object	m	7:us	36227186742785193	2935072 86399 496351
+to_object	m	10:m	422454959	2933714 85800 0
+to_object	m	963380401:as	-9223372036854775806	-9223372036854775806
+to_object	m	3:ms	-9223372036854775807	-9223372036854775807
+to_object	M	1:generic	-273249228142	None
+to_object	M	100:us	-9223372036854775807	OverflowError: Overflow when converting between datetime64 units
+hash	m	288:ms	-9223372036854775808	id
+hash	m	638:D	-6854	td -4372852 0 0
+hash	M	6:W	-9223372036854775808	id
+hash	m	3:m	-9223372036854775808	id
+hash	m	1:W	274877906942	bytes f2ffffffbf01000000000000000000000000000000000000
+hash	m	-1:us	61846332489000000	td -715815 83511 0
+hash	m	250:ms	973462806235	td 2816732 56758 750000
+hash	M	1:m	-498186239644871	bytes 89b28ac7ffffffff060000000e000000160000003100000000000000000000000000000000000000
+hash	m	25:us	-9223372036854775808	id
+hash	M	38:M	-9223372036854775807	OverflowError: Overflow when converting between datetime64 units
+hash	m	12:W	414	td 34776 0 0
+hash	M	2:h	-486866486788565	bytes 8b06f122e6ffffff06000000170000000e0000000000000000000000000000000000000000000000
+hash	m	1:generic	-100000000000	ValueError: Can't hash generic timedelta64
+hash	m	1:generic	-9223372036854775808	id
+hash	M	6:as	13	bytes b207000000000000010000000100000000000000000000000000000000000000000000004e000000
+hash	m	602:fs	4	bytes 0000000000000000000000000000000002000000c0390600
+hash	m	189:ps	-9223372036854775808	id
+hash	m	33:s	-9223372036854775808	id
+hash	M	2:s	7	dt 1970 1 1 0 0 14 0
+hash	M	271:ns	-9223372036854775807	OverflowError: Overflow when converting between datetime64 units
+hash	M	1:W	17592186044417	bytes cc3d53804e0000000a0000000d000000000000000000000000000000000000000000000000000000
+hash	M	3:Y	2678	bytes 14270000000000000100000001000000000000000000000000000000000000000000000000000000
+hash	M	146097:ms	-9223372036854775808	id
+hash	m	1:h	-9223372036854775808	id
+hash	M	868348439:M	-9223372036854775808	id
+hash	M	86400:fs	-990696745423925	OverflowError: Overflow when converting between datetime64 units
+hash	M	365:h	80720164472013385	OverflowError: Overflow when converting between datetime64 units
+hash	M	6:M	-42	dt 1949 1 1 0 0 0 0
+hash	m	385817708:fs	-9223372036854775808	id
+hash	m	1000000:ns	2	td 0 0 2000
+hash	M	5:D	-9223372036854775808	id
+hash	M	25:fs	-9223372036854775808	id
+hash	M	24:as	-9223372036854775808	id
+hash	m	232:ps	-65	bytes ffffffffffffffff7f5101003f420f0058070f0000000000
+hash	M	-146097:us	-9223372036854775808	id
+hash	M	542:ps	1000000002	bytes b2070000000000000100000001000000000000000000000000000000304508003c04000000000000
+hash	m	2147483647:D	450	bytes 3efeffffe000000000000000000000000000000000000000
+hash	M	-954:m	8317	dt 1954 11 30 23 42 0 0
+hash	M	4:fs	2	bytes b20700000000000001000000010000000000000000000000000000000000000000000000401f0000
+hash	m	1:h	9223372036854775806	bytes 555555555555550560540000000000000000000000000000
+hash	m	7:m	-148530959	td -722026 43620 0
+hash	m	150:ns	-9223372036854775808	id
+hash	M	90:ms	998	dt 1970 1 1 0 1 29 820000
+hash	M	704:Y	1	dt 2674 1 1 0 0 0 0
+hash	M	1:M	-2946879967676804300	bytes f6c3e85c5b8c97fc0500000001000000000000000000000000000000000000000000000000000000
+hash	M	864820462:m	-9223372036854775808	id
+hash	M	1:W	-99264	dt 67 7 28 0 0 0 0
+hash	M	1837307564:Y	-9223372036854775808	id
+hash	m	24:Y	57	int 684
+hash	M	1749246962:as	0	dt 1970 1 1 0 0 0 0
+hash	M	440:us	576212596363636	bytes 1427000000000000020000001b000000170000003b0000003b000000a0410f000000000000000000
+hash	M	-86400:ns	162693017969430	bytes 3d08000000000000020000000b0000001700000008000000290000000f4d02004066090000000000
+hash	m	2:s	-31017868744	td -718007 67312 0
+hash	M	1000000:fs	0	dt 1970 1 1 0 0 0 0
+hash	m	3:m	-9223372036854775806	bytes e9933ee9933ee9ffe8530000000000000000000000000000
+hash	m	1207749354:as	-204544697338	bytes 0000000000000000f8ffffffb2bb0b00a17d0d003c4f0200
+hash	m	1:ns	3505593600999999999	bytes 7e9e000000000000000000003f420f00583e0f0000000000
+hash	M	365:m	-126869236461138282	OverflowError: Overflow when converting between datetime64 units
+hash	M	2:D	-2186140	bytes efd8ffffffffffff0200000008000000000000000000000000000000000000000000000000000000
+hash	M	60:h	1171855	dt 9991 1 28 12 0 0 0
+hash	m	264183522:as	0	td 0 0 0
+hash	M	365:D	9223372036854775807	OverflowError: Overflow when converting between datetime64 units
+hash	m	3:Y	-9223372036854775808	id
+hash	M	6:ns	-9223372036854775808	id
+hash	M	1:ps	-9223372036854775808	id
+hash	M	1000:s	1125899906842622	bytes 8669984e080000000a0000000c0000000e0000002100000014000000000000000000000000000000
+hash	M	1000:D	15	dt 2011 1 26 0 0 0 0
+hash	M	1:ns	4107585600000000000	dt 2100 3 1 12 0 0 0
+hash	m	25:as	-9223372036854775808	id
+hash	M	561298892:W	9223372036854775806	OverflowError: Overflow when converting between datetime64 units
+hash	M	146097:as	-66430338367253915	OverflowError: Overflow when converting between datetime64 units
+hash	m	1:M	-9223372036854775808	id
+hash	M	507:h	-9223372036854775808	id
+hash	m	421:h	167178	td 2932580 64800 0
+hash	m	365:D	-9223372036854775808	id
+hash	M	305341096:Y	9223372036854775807	OverflowError: Overflow when converting between datetime64 units
+hash	M	1:generic	-9223372036854775808	id
+hash	M	10:s	-9223372036854775808	id
+hash	m	75:ms	-26951959788836810	bytes 6472808dfaffffff3740000090d003000000000000000000
+hash	M	504:ps	-143966707940482958	OverflowError: Overflow when converting between datetime64 units
+hash	m	350:W	-9223372036854775808	id
+hash	M	10:ps	0	dt 1970 1 1 0 0 0 0
+hash	M	3600:us	501108000000	dt 2027 3 2 12 0 0 0
+hash	m	2022628501:s	10000000000000001	bytes 089badbfdd14000095d00000000000000000000000000000
+hash	m	1:fs	-1000000000	td 0 -1 999999
+hash	M	400:us	-9223372036854775806	OverflowError: Overflow when converting between datetime64 units
+hash	m	3600:M	483803277111405	int 483803277111405
+hash	M	771:ms	29186812958793192	OverflowError: Overflow when converting between datetime64 units
+hash	m	10:ps	0	td 0 0 0
+hash	M	308:ms	-202183293503	bytes fcffffffffffffff080000001f000000000000000000000001000000e02801000000000000000000
+hash	M	4:s	9223372036854775806	OverflowError: Overflow when converting between datetime64 units
+hash	M	1:generic	-4094	int -4094
+hash	M	86400:fs	0	dt 1970 1 1 0 0 0 0
+hash	M	1:ms	-9223372036854775808	id
+hash	M	1000000:D	122296126249310	OverflowError: Overflow when converting between datetime64 units
+hash	M	223:fs	2	bytes b2070000000000000100000001000000000000000000000000000000000000000000000030ce0600
+hash	m	400:h	17592186044416	bytes aaaaaaaaaa0a010000e10000000000000000000000000000
+hash	M	1:m	-9223372036854775808	id
+hash	M	1000000:fs	-9223372036854775807	OverflowError: Overflow when converting between datetime64 units
+hash	M	-6:W	-9223372036854775808	id
+hash	m	1543582708:W	-1	bytes 5494f77bfdffffff00000000000000000000000000000000
+hash	m	139:D	152	td 21128 0 0
+hash	m	735570052:ms	-241304288096703	bytes 0a0c3197fbffffff5ed30000201809000000000000000000
+hash	M	25:ps	279660994863	bytes b207000000000000010000000100000000000000000000000600000024210f00974c0d0000000000
+discover	m	M8:60:Y:1	text:2000	M8:1:s:-4611686018427387902	TypeError: Cannot get a common metadata divisor for Numpy datetime metadata [s] and [60Y] because they have incompatible nonlinear base time units.
+discover	M	int:-829330	int:x	1:generic
+discover	M	npint:78	none	1:generic
+discover	M	date:1,6,18	npint:-9223372036854775808	datetime:1900,11,20,15,20,34,999999,-18000	1:us
+discover	m	timedelta:7,3600,999999	int:x	text:	1:us
+discover	M	M8:16:ps:442448	M8:319088312:W:778472188028	m8:1:W:-2	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [319088312W] and [16ps].
+discover	m	npint:100	other	int:9223372036854775807	1:generic
+discover	M	M8:1:ms:4131475199000	M8:49:W:8546	1:ms
+discover	M	m8:1000:s:17036609620747620	text:  7	200:s
+discover	m	M8:1107649144:fs:-55812188845965470	1107649144:fs
+discover	M	timedelta:-14,0,59051	datetime:1,5,3,6,55,31,0,0	text:	1:us W DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+discover	M	datetime:2828,12,23,10,28,32,1	int:x	1:us
+discover	m	int:9223372036854775807	other	date:1900,9,29	1:generic
+discover	M	date:1,7,7	text:	1:D W DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+discover	M	date:9999,3,14	M8:3600:as:2	datetime:2,9,6,15,7,47,0	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [3600as] and [D].
+discover	M	other	other	1:generic
+discover	M	none	date:1969,7,19	datetime:1,11,26,7,41,28,32493	1:us
+discover	m	M8:923243784:fs:274195813919501026	text:  7	timedelta:-999999999,86399,1000	8:fs
+discover	m	M8:146097:fs:109542248816	M8:802:h:-1	date:4219,4,7	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [802h] and [146097fs].
+discover	M	text:NaT	1:generic W DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+discover	M	text:  7	none	datetime:1900,9,24,1,29,42,1,19800	1:us
+discover	M	int:x	datetime:1969,3,30,16,10,50,368250	1:us
+discover	m	M8:725:s:28019354	int:x	725:s
+discover	M	M8:1:D:-4373417	date:2000,10,29	timedelta:999999999,3600,999999	1:D
+discover	M	text:x	text:  7	1:Y
+discover	m	M8:635:s:-18	datetime:1969,12,13,2,42,45,0,-18000	m8:1223831941:Y:1001	TypeError: Cannot get a common metadata divisor for Numpy datetime metadata [1223831941Y] and [635s] because they have incompatible nonlinear base time units.
+discover	m	other	datetime:2,9,2,1,54,34,1	1:generic
+discover	M	npint:9223372036854775807	npint:127	1:generic
+discover	M	datetime:1969,7,19,12,10,28,999999,30	datetime:1900,2,6,15,57,50,0	M8:10:ms:-43	1:us
+discover	m	M8:1:M:-23594	date:990,5,3	M8:5:D:-151199	TypeError: Cannot get a common metadata divisor for Numpy datetime metadata [5D] and [M] because they have incompatible nonlinear base time units.
+discover	M	timedelta:-14,0,873568	int:9223372036854775807	date:1970,8,13	1:D
+discover	M	datetime:1,7,1,13,29,27,497405,3600	date:9999,9,15	text:	1:us W DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+discover	M	date:1900,4,30	date:2,5,11	int:x	1:D
+discover	m	text:2000-02-03T04:05:06.789	1:generic
+discover	M	text:NaT	int:x	1:generic W DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+discover	m	M8:1000:as:1	date:1969,2,28	1000:as
+discover	M	datetime:2,11,5,1,28,53,999999	int:9223372036854775807	text:NaT	1:us W DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+discover	m	datetime:2000,12,2,6,10,27,1,30	int:-9223372036854775808	1:generic
+discover	m	int:-6696	datetime:7154,11,3,22,26,42,1,0	datetime:9999,4,30,9,40,38,1	1:generic
+discover	m	int:-13	text:	int:-126971762	1:generic
+discover	m	int:-56034	m8:1:ns:-1024735964972	M8:892:Y:-3	TypeError: Cannot get a common metadata divisor for Numpy datetime metadata [892Y] and [ns] because they have incompatible nonlinear base time units.
+discover	m	other	1:generic
+discover	m	text:-17	other	1:generic
+discover	M	timedelta:364,60,0	timedelta:65919672,3600,0	1:generic
+discover	M	m8:1:generic:131070	date:1969,7,14	m8:1650273976:s:-2307	8:s
+discover	M	int:x	text:2000-02-03T04:05:06	1:s
+discover	m	datetime:661,7,30,5,37,18,1	m8:531:ps:-9223372036854775806	other	531:ps
+arange	-	-	m8:1:Y:-48	m1:ps	ValueError: arange needs at least a stopping value
+arange	int:-84	m8:8:D:3	m8:1:us:45	m1:D	ValueError: arange: step cannot be zero
+arange	date:2000,6,18	text:x	-	M1:as	ValueError: Error parsing datetime string "x" at position 0
+arange	-	text:2000	int:-32	M1:s	ValueError: arange requires both a start and a stop for NumPy datetime64 ranges
+arange	text:x	M8:1:Y:-284068	int:58	M4:ms	ValueError: Error parsing datetime string "x" at position 0
+arange	int:-75	text:2001-12-31	m8:10:h:90	-	ValueError: Could not convert object to NumPy timedelta W DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+arange	int:-50	text:2000-02	-	m1:as	ValueError: Could not convert object to NumPy timedelta
+arange	text:2000-02-03	M8:1:ps:0	int:84	M1:generic	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [ps] and [D]. W DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+arange	text:2000	date:2000,8,9	-	m1:generic	ValueError: Could not convert object to NumPy timedelta W DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+arange	M8:3:ps:7	date:1900,3,20	-	M1:generic	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [D] and [3ps].
+arange	int:66	M8:1:h:-17289120	-	-	ValueError: Converting an integer to a NumPy datetime requires a specified unit
+arange	int:10	text:2000	int:77	M1:generic	ValueError: Converting an integer to a NumPy datetime requires a specified unit
+arange	text:2000-02-03	M8:1:us:-1128383999999999	m8:1:m:-68	m1:generic	ValueError: Could not convert object to NumPy timedelta
+arange	int:55	M8:1:m:4222291679	-	-	ValueError: Converting an integer to a NumPy datetime requires a specified unit
+arange	int:-54	M8:4:M:24093	m8:2:D:87	M1:generic	ValueError: Converting an integer to a NumPy datetime requires a specified unit
+arange	m8:3:D:22	npint:x	int:83	-	OverflowError: int too big to convert
+arange	date:9999,10,23	int:17	m8:1:M:27	M1:ps	TypeError: Cannot cast NumPy timedelta64 scalar from metadata [M] to [ps] according to the rule 'same_kind'
+arange	date:1900,10,27	m8:1:fs:74	-	M1:generic	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [fs] and [D].
+arange	int:-40	M8:1:s:-301	m8:1:fs:73	-	ValueError: Converting an integer to a NumPy datetime requires a specified unit
+arange	m8:1:as:13	M8:1:m:36419104	int:-54	m1:W	OverflowError: Integer overflow while computing the conversion factor between NumPy datetime units W and as
+arange	M8:1:D:-4371164	text:x	-	M1:ms	ValueError: Error parsing datetime string "x" at position 0
+arange	date:1900,8,22	m8:1:M:73	int:-9	M1:generic	TypeError: Cannot get a common metadata divisor for Numpy datetime metadata [M] and [D] because they have incompatible nonlinear base time units. W DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+arange	text:2000-02-03T04:05:06	date:902,11,11	m8:7:fs:-9223372036854775807	-	OverflowError: Overflow when converting between timedelta64 units
+arange	text:2000-02-03T04:05:06	text:2000-02	int:0	M1:generic	ValueError: arange: step cannot be zero W DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+arange	M8:1:as:0	timedelta:-14,4668,999999	-	-	OverflowError: Overflow when converting between timedelta64 units
+arange	M8:1:fs:0	m8:1:Y:95	int:1	M1:generic	TypeError: Cannot get a common metadata divisor for Numpy datetime metadata [Y] and [fs] because they have incompatible nonlinear base time units. W DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+arange	M8:6:as:0	int:15	int:x	-	OverflowError: int too big to convert W DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+arange	m8:1:ps:30	M8:1:D:-4369003	int:-32	m1:W	OverflowError: Integer overflow while computing the conversion factor between NumPy datetime units W and ps
+arange	M8:1:s:-62482752001	M8:1:m:27903304951710	m8:9:ps:0	-	ValueError: arange: step cannot be zero
+arange	M8:1:us:-61849094400000000	M8:1:as:0	m8:6:s:-53	-	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [6s] and [as].
+arange	text:NaT	m8:1:ps:-31	m8:9:ns:-16	M1:W	OverflowError: Integer overflow while computing the conversion factor between NumPy datetime units W and ps
+arange	text:NaT	M8:4:m:-8404200	m8:1:W:39	M1:as	OverflowError: Integer overflow while computing the conversion factor between NumPy datetime units W and as
+arange	text:2000-06	text:2000-02-03T04:05:06	timedelta:-14,22974,999999	M3:M	TypeError: Cannot cast datetime.timedelta object from metadata [us] to [3M] according to the rule 'same_kind'
+arange	text:2000	m8:1:us:-26	m8:10:s:-92	M1907691923:D	OverflowError: Overflow when converting between timedelta64 units
+arange	int:-5	M8:1:D:-4369003	m8:1:us:4	M1:W	ValueError: arange: step cannot be zero
+arange	text:NaT	int:-42	m8:4:ns:-56	m1:ns	ValueError: arange: cannot use NaT (not-a-time) datetime values
+arange	M8:1:W:10907965	M8:1:generic:-32588	-	-	ValueError: Cannot convert a NumPy datetime value other than NaT with generic units
+arange	-	-	m8:1:ms:1	-	ValueError: arange needs at least a stopping value
+arange	text:2001-12-31	M8:5:M:1359198	datetime:9999,12,24,2,34,21,999999	M1:generic	ValueError: cannot use a datetime as a step in arange
+arange	text:2000	text:2000-06	m8:10:fs:70	M1:h	OverflowError: Integer overflow while computing the conversion factor between NumPy datetime units h and fs
+arange	date:1900,9,28	date:1900,7,29	int:3	M1:W	M1:W 0 
+arange	M8:1:s:-5354553599	timedelta:-14,0,1000	m8:1:as:80	-	OverflowError: Overflow when converting between timedelta64 units
+arange	M8:1:D:13209	m8:1:fs:36	other	M1:s	ValueError: Could not convert object to NumPy timedelta
+arange	m8:1:M:-19	m8:1:Y:-43	-	-	m1:M 0 
+arange	text:2001	M8:1:as:0	m8:1:as:6	M497393723:us	OverflowError: Overflow when converting between timedelta64 units
+arange	M8:1:W:-624609	M8:1:fs:0	m8:1:fs:-7	M1:W	OverflowError: Integer overflow while computing the conversion factor between NumPy datetime units W and fs
+arange	text:NaT	m8:1:Y:32	int:-60	M1:W	TypeError: Cannot cast NumPy timedelta64 scalar from metadata [Y] to [W] according to the rule 'same_kind'
+arange	text:NaT	text:2001-12-31	-	M1:generic	ValueError: arange: cannot use NaT (not-a-time) datetime values W DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+arange	text:2000	int:96	text:2000-02-03T04	M1:h	ValueError: Could not convert object to NumPy timedelta
+arange	M8:1:Y:-44	m8:1:m:-2	-	-	M1:m 0 
+arange	int:16	M8:1:W:419245	M8:1:ns:-1291983292	m1:M	ValueError: cannot use a datetime as a step in arange
+arange	int:-95	m8:1:Y:63	m8:1:fs:-33	-	TypeError: Cannot get a common metadata divisor for Numpy datetime metadata [fs] and [Y] because they have incompatible nonlinear base time units. W DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+arange	-	int:x	-	m1:generic	OverflowError: int too big to convert
+arange	int:-20	timedelta:-999999999,3600,1000	-	m1:ns	OverflowError: Overflow when converting between timedelta64 units
+arange	date:3576,3,1	text:2000-03-01T05	M8:6:ps:-1054845226	m1:ns	ValueError: cannot use a datetime as a step in arange
+arange	int:-52	m8:1:M:-9223372036854775808	-	-	ValueError: arange: cannot use NaT (not-a-time) datetime values W DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+arange	-	date:418,2,25	int:-26	m12:s	ValueError: Could not convert object to NumPy timedelta
+arange	m8:1:s:-377544844799	M8:1:fs:0	int:-98	m1:fs	OverflowError: Overflow when converting between timedelta64 units
+arange	int:-40	-	m8:10:D:30	-	m10:D 0  W DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+arange	-	-	int:50	M1:D	ValueError: arange needs at least a stopping value
+arange	int:72	m8:1:Y:50	-	m1:generic	m1:Y 0  W DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+arange	M8:9:h:7821166	text:NaT	other	M1:generic	ValueError: Could not convert object to NumPy timedelta W DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+arange	M8:1:generic:-232293676320269	M8:1:ns:0	m8:8:M:-52	M1:fs	ValueError: Cannot convert a NumPy datetime value other than NaT with generic units
+arange	-	-	m8:1:D:-61	-	ValueError: arange needs at least a stopping value
+arange	M8:1:W:6826	text:2000-13-01	-	M1:generic	ValueError: Month out of range in datetime string "2000-13-01"
+arange	text:NaT	M8:1:ms:-15317457782400998	-	M1:generic	ValueError: arange: cannot use NaT (not-a-time) datetime values W DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+arange	text:NaT	date:1900,3,17	int:45	M3600:Y	ValueError: arange: cannot use NaT (not-a-time) datetime values
+arange	m8:1:W:17	m8:5:M:71	int:31	-	TypeError: Cannot get a common metadata divisor for Numpy datetime metadata [5M] and [W] because they have incompatible nonlinear base time units. W DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.

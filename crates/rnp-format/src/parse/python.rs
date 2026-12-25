@@ -43,6 +43,25 @@ impl Literal {
     }
 }
 
+/// How NumPy converts an `S` element to a boolean.
+///
+/// This does not look for a number or a word: like for Python's `bool()`, all strings
+/// but the empty one are true.  The NULs that elements are padded with do not count.
+///
+/// ```
+/// use rnp_format::parse::python::bool_from_bytes;
+/// assert!(bool_from_bytes(b"False") && bool_from_bytes(b"0\0\0"));
+/// assert!(!bool_from_bytes(b"") && !bool_from_bytes(b"\0\0"));
+/// ```
+pub fn bool_from_bytes(text: &[u8]) -> bool {
+    text.iter().any(|&ch| ch != 0)
+}
+
+/// How NumPy converts a `U` element to a boolean.  See [`bool_from_bytes`].
+pub fn bool_from_ucs4(text: &[u32]) -> bool {
+    text.iter().any(|&ch| ch != 0)
+}
+
 /// The default of `sys.set_int_max_str_digits`.
 const MAX_STR_DIGITS: usize = 4300;
 
@@ -90,7 +109,9 @@ fn parse_int(text: &[u8]) -> Option<Result<i128, Error>> {
         } else {
             num_digits += 1;
             // Accumulates negative numbers, which reach one further.
-            value = value.saturating_mul(10).saturating_sub((text[end] - b'0') as i128);
+            value = value
+                .saturating_mul(10)
+                .saturating_sub((text[end] - b'0') as i128);
         }
         end += 1;
     }
@@ -103,7 +124,11 @@ fn parse_int(text: &[u8]) -> Option<Result<i128, Error>> {
              {num_digits} digits; use sys.set_int_max_str_digits() to increase the limit"
         ))));
     }
-    Some(Ok(if negative { value } else { value.saturating_neg() }))
+    Some(Ok(if negative {
+        value
+    } else {
+        value.saturating_neg()
+    }))
 }
 
 fn invalid_int(literal: &str) -> Error {
@@ -131,8 +156,7 @@ pub fn int_from_ucs4(text: &[u32], literal: Literal) -> Result<i128, Error> {
 /// Python's `int(text)` for a `bytes` object.
 pub fn int_from_bytes(text: &[u8]) -> Result<i128, Error> {
     // The message shows a plain `bytes` object even for `np.bytes_`.
-    parse_int(text)
-        .unwrap_or_else(|| Err(invalid_int(&repr_bytes(&text[..text.len().min(200)]))))
+    parse_int(text).unwrap_or_else(|| Err(invalid_int(&repr_bytes(&text[..text.len().min(200)]))))
 }
 
 /// The C type that an integer dtype is defined as.
@@ -334,9 +358,10 @@ fn complex_result(
     match result {
         Some(Some(value)) => Ok(value),
         Some(None) => Err(Error::value("complex() arg is a malformed string")),
-        None => {
-            Err(Error::value(format!("could not convert string to complex: {}", literal())))
-        }
+        None => Err(Error::value(format!(
+            "could not convert string to complex: {}",
+            literal()
+        ))),
     }
 }
 
@@ -412,8 +437,10 @@ pub fn longdouble_from_bytes(text: &[u8]) -> LongDoubleResult {
 ///
 /// Surrogates, which Python cannot encode, are not numbers and rejected as such.
 pub fn longdouble_from_ucs4(text: &[u32]) -> LongDoubleResult {
-    let text: String =
-        text.iter().map(|&ch| char::from_u32(ch).unwrap_or(char::REPLACEMENT_CHARACTER)).collect();
+    let text: String = text
+        .iter()
+        .map(|&ch| char::from_u32(ch).unwrap_or(char::REPLACEMENT_CHARACTER))
+        .collect();
     longdouble_from_bytes(text.as_bytes())
 }
 
@@ -431,4 +458,301 @@ pub fn half_from_double(value: f64) -> (f16, bool) {
 pub fn float_from_double(value: f64) -> (f32, bool) {
     let single = value as f32;
     (single, single.is_infinite() && !value.is_infinite())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ucs4(text: &str) -> Vec<u32> {
+        text.chars().map(u32::from).collect()
+    }
+
+    #[test]
+    fn bools() {
+        for (text, value) in [
+            ("", false),
+            ("\0", false),
+            ("0", true),
+            ("False", true),
+            (" ", true),
+            ("a\0", true),
+            ("\0a", true),
+        ] {
+            assert_eq!(bool_from_bytes(text.as_bytes()), value, "{text:?}");
+            assert_eq!(bool_from_ucs4(&ucs4(text)), value, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn ints() {
+        let int = |text: &str| int_from_ucs4(&ucs4(text), Literal::Python);
+        for (text, value) in [
+            ("0", 0),
+            (" +7\n", 7),
+            ("-1_2_3", -123),
+            ("007", 7),
+            ("\u{663}\u{664}", 34),
+            ("\u{a0}\u{2003}5\u{3000}", 5),
+            ("170141183460469231731687303715884105727", i128::MAX),
+            ("-170141183460469231731687303715884105728", i128::MIN),
+            // Clamped.
+            ("999999999999999999999999999999999999999999", i128::MAX),
+            ("-999999999999999999999999999999999999999999", i128::MIN),
+        ] {
+            assert_eq!(int(text), Ok(value), "{text}");
+        }
+        for text in [
+            "", " ", "-", "- 1", "1 2", "_1", "1_", "1__2", "1.0", "0x1", "\u{bd}", "1\0",
+        ] {
+            let error = int(text).unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::ValueError);
+            assert_eq!(
+                error.message(),
+                format!(
+                    "invalid literal for int() with base 10: {}",
+                    crate::pyrepr::repr_str(text)
+                )
+            );
+            assert_eq!(
+                int_from_bytes(text.as_bytes()).is_err(),
+                error.kind() == ErrorKind::ValueError
+            );
+        }
+    }
+
+    #[test]
+    fn int_errors() {
+        let numpy = |legacy| int_from_ucs4(&ucs4("x"), Literal::NumPy(legacy)).unwrap_err();
+        assert_eq!(
+            numpy(LegacyMode::Off).message(),
+            "invalid literal for int() with base 10: np.str_('x')"
+        );
+        assert_eq!(
+            numpy(LegacyMode::V1_25).message(),
+            "invalid literal for int() with base 10: 'x'"
+        );
+        assert_eq!(
+            int_from_bytes(b"\xff").unwrap_err().message(),
+            r"invalid literal for int() with base 10: b'\xff'"
+        );
+        // Long texts are cut off.
+        let error = int_from_ucs4(&ucs4(&"x".repeat(300)), Literal::Python).unwrap_err();
+        assert_eq!(
+            error.message(),
+            format!(
+                "invalid literal for int() with base 10: '{}",
+                "x".repeat(199)
+            )
+        );
+        // The limit does not count underscores.
+        assert_eq!(int_from_bytes(&[b'0'; 4300]), Ok(0));
+        let digits = "0_".repeat(4300) + "0";
+        assert_eq!(
+            int_from_bytes(digits.as_bytes()).unwrap_err().message(),
+            "Exceeds the limit (4300 digits) for integer string conversion: value has 4301 digits; \
+             use sys.set_int_max_str_digits() to increase the limit"
+        );
+    }
+
+    #[test]
+    fn python_ints() {
+        use CInteger::*;
+        fn message<T: FromPythonInt + std::fmt::Debug>(value: i128, c_type: CInteger) -> String {
+            let error = T::from_python_int(value, c_type).unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::OverflowError);
+            error.message().to_owned()
+        }
+        assert_eq!(u8::from_python_int(255, Long), Ok(255));
+        assert_eq!(i64::from_python_int(i64::MIN as i128, Long), Ok(i64::MIN));
+        assert_eq!(
+            u64::from_python_int(u64::MAX as i128, LongLong),
+            Ok(u64::MAX)
+        );
+        assert_eq!(
+            message::<u8>(-1, Long),
+            "Python integer -1 out of bounds for uint8"
+        );
+        assert_eq!(
+            message::<u8>(1 << 63, Long),
+            "Python int too large to convert to C long"
+        );
+        assert_eq!(
+            message::<u32>(1 << 63, Long),
+            "Python integer 9223372036854775808 out of bounds for uint32"
+        );
+        assert_eq!(
+            message::<u64>(-1, Long),
+            "Python integer -1 out of bounds for uint64"
+        );
+        assert_eq!(
+            message::<u64>(1 << 64, Long),
+            "Python int too large to convert to C long"
+        );
+        assert_eq!(
+            message::<i64>(1 << 63, Long),
+            "Python int too large to convert to C long"
+        );
+        assert_eq!(message::<i64>(1 << 63, LongLong), "int too big to convert");
+        assert_eq!(message::<u64>(1 << 64, LongLong), "int too big to convert");
+    }
+
+    #[test]
+    fn floats() {
+        let float = |text: &str| float_from_ucs4(&ucs4(text), Literal::Python);
+        for (text, value) in [
+            ("1", 1.0),
+            (" -1.5\t", -1.5),
+            ("1_0.0_1e1_0", 10.01e10),
+            (".5", 0.5),
+            ("5.", 5.0),
+            ("Infinity", f64::INFINITY),
+            ("-iNf", f64::NEG_INFINITY),
+            ("1e999", f64::INFINITY),
+            ("\u{661}.\u{665}", 1.5),
+        ] {
+            assert_eq!(float(text), Ok(value), "{text}");
+        }
+        assert!(float("nan").unwrap().is_nan());
+        assert!(float("-nan").unwrap().is_sign_negative());
+        for text in [
+            "", " ", "+", "1 2", "1_", "_1", "1__0", "1_.5", "1._5", "1e_5", "1\0", "1\x005",
+            "1_0\0", "0x10", "nan()", "1\u{bd}",
+        ] {
+            let error = float(text).unwrap_err();
+            assert_eq!(
+                error.message(),
+                format!(
+                    "could not convert string to float: {}",
+                    crate::pyrepr::repr_str(text)
+                )
+            );
+        }
+        let bytes = |literal| float_from_bytes(b"x", literal).unwrap_err();
+        assert_eq!(
+            bytes(Literal::Python).message(),
+            "could not convert string to float: b'x'"
+        );
+        assert_eq!(
+            bytes(Literal::NumPy(LegacyMode::Off)).message(),
+            "could not convert string to float: np.bytes_(b'x')"
+        );
+        assert_eq!(float_from_bytes(b" 1_0 ", Literal::Python), Ok(10.0));
+    }
+
+    #[test]
+    fn complex_numbers() {
+        let complex = |text: &str| complex_from_ucs4(&ucs4(text), Literal::Python);
+        for (text, re, im) in [
+            ("1", 1.0, 0.0),
+            ("1j", 0.0, 1.0),
+            ("j", 0.0, 1.0),
+            ("+J", 0.0, 1.0),
+            ("-j", 0.0, -1.0),
+            ("1+j", 1.0, 1.0),
+            ("1-j", 1.0, -1.0),
+            ("1e5-2.5e-1j", 1e5, -0.25),
+            (" ( 1+2j ) ", 1.0, 2.0),
+            ("(1)", 1.0, 0.0),
+            ("inf-infj", f64::INFINITY, f64::NEG_INFINITY),
+            ("1_0+1_0j", 10.0, 10.0),
+        ] {
+            assert_eq!(complex(text), Ok(c128::new(re, im)), "{text}");
+        }
+        for text in [
+            "", " ", "1 + 2j", "1+2", "1+2jj", "(1", "1)", "((1))", "1j+1", "i", "1+-2j",
+        ] {
+            let error = complex(text).unwrap_err();
+            assert_eq!(
+                error.message(),
+                "complex() arg is a malformed string",
+                "{text}"
+            );
+        }
+        assert_eq!(
+            complex("1_").unwrap_err().message(),
+            "could not convert string to complex: '1_'"
+        );
+    }
+
+    #[test]
+    fn complex_from_invalid_utf8() {
+        assert_eq!(
+            complex_from_bytes("١+٢j".as_bytes()),
+            Ok(c128::new(1.0, 2.0))
+        );
+        for (bytes, message) in [
+            (&b"1\xff"[..], "byte 0xff in position 1: invalid start byte"),
+            (b"\xc3", "byte 0xc3 in position 0: unexpected end of data"),
+            (b"\xe2\x82", "bytes in position 0-1: unexpected end of data"),
+            (
+                b"\xc3(",
+                "byte 0xc3 in position 0: invalid continuation byte",
+            ),
+            (
+                b"\xe2\x82(",
+                "bytes in position 0-1: invalid continuation byte",
+            ),
+            (
+                b"\xed\xa0\x80",
+                "byte 0xed in position 0: invalid continuation byte",
+            ),
+        ] {
+            let error = complex_from_bytes(bytes).unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::UnicodeDecodeError);
+            assert_eq!(
+                error.message(),
+                format!("'utf-8' codec can't decode {message}")
+            );
+        }
+    }
+
+    #[test]
+    fn long_doubles() {
+        for (text, value, warns) in [
+            ("1.5", 1.5, false),
+            ("  1.5", 1.5, false),
+            ("0x1p4", 16.0, false),
+            (" ", 0.0, false),
+            ("1e999", f64::INFINITY, true),
+            ("1e-999", 0.0, true),
+            ("1\0x", 1.0, false),
+        ] {
+            assert_eq!(
+                longdouble_from_bytes(text.as_bytes()),
+                Ok((value, warns)),
+                "{text}"
+            );
+            assert_eq!(
+                longdouble_from_ucs4(&ucs4(text)),
+                Ok((value, warns)),
+                "{text}"
+            );
+        }
+        for text in ["", "1 ", "1_0", "x", "1.5x"] {
+            assert_eq!(
+                longdouble_from_bytes(text.as_bytes())
+                    .unwrap_err()
+                    .message(),
+                format!("invalid literal for long double: {text}")
+            );
+        }
+        assert!(longdouble_from_ucs4(&[0xd800]).is_err());
+        assert!(longdouble_from_ucs4(&ucs4("\u{661}")).is_err());
+    }
+
+    #[test]
+    fn narrowing() {
+        assert_eq!(half_from_double(65519.9), (f16::from_f64(65504.0), false));
+        let (half, overflow) = half_from_double(65520.0);
+        assert!(half.is_infinite() && overflow);
+        assert!(!half_from_double(f64::INFINITY).1);
+        assert!(!half_from_double(f64::NAN).1);
+        assert_eq!(float_from_double(1e300), (f32::INFINITY, true));
+        assert_eq!(
+            float_from_double(f64::NEG_INFINITY),
+            (f32::NEG_INFINITY, false)
+        );
+        assert_eq!(float_from_double(0.1), (0.1, false));
+    }
 }

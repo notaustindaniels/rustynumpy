@@ -67,8 +67,25 @@ pub trait FloatScalar: Dragon4Float {
     /// Significant digits of `str` and `repr` in NumPy 1.13.
     #[doc(hidden)]
     const LEGACY_PRECISION: (usize, usize);
+    /// What an array needs to print in scientific notation, see [`ArrayLimits`].
+    #[doc(hidden)]
+    const ARRAY_LIMITS: ArrayLimits;
     #[doc(hidden)]
     fn widen(self) -> f64;
+}
+
+/// Arrays are printed in scientific notation if a number reaches `max`, if one is less
+/// than `min`, or if the quotient of two is greater than `ratio`.
+///
+/// NumPy compares with 0.0001 and 1000 in the precision of the array.  To be able to
+/// use double precision, `min` is 0.0001 rounded to that precision, and `ratio` is the
+/// largest number that is rounded to 1000.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug)]
+pub struct ArrayLimits {
+    pub min: f64,
+    pub max: f64,
+    pub ratio: f64,
 }
 
 impl FloatScalar for f16 {
@@ -76,6 +93,11 @@ impl FloatScalar for f16 {
     const MAX_POSITIONAL: f64 = 1e3;
     // Converted to float32 first.
     const LEGACY_PRECISION: (usize, usize) = (6, 8);
+    const ARRAY_LIMITS: ArrayLimits = ArrayLimits {
+        min: 0.00010001659393310547,
+        max: 1e3,
+        ratio: 1000.25,
+    };
     fn widen(self) -> f64 {
         self.to_f64()
     }
@@ -85,6 +107,11 @@ impl FloatScalar for f32 {
     const NAME: &'static str = "float32";
     const MAX_POSITIONAL: f64 = 1e6;
     const LEGACY_PRECISION: (usize, usize) = (6, 8);
+    const ARRAY_LIMITS: ArrayLimits = ArrayLimits {
+        min: 0.0001f32 as f64,
+        max: 1e6,
+        ratio: 1000.000030517578125,
+    };
     fn widen(self) -> f64 {
         self as f64
     }
@@ -94,6 +121,11 @@ impl FloatScalar for f64 {
     const NAME: &'static str = "float64";
     const MAX_POSITIONAL: f64 = 1e16;
     const LEGACY_PRECISION: (usize, usize) = (12, 17);
+    const ARRAY_LIMITS: ArrayLimits = ArrayLimits {
+        min: 0.0001,
+        max: 1e8,
+        ratio: 1000.0,
+    };
     fn widen(self) -> f64 {
         self
     }
@@ -130,7 +162,11 @@ fn write_either<T: FloatScalar>(
     sign: bool,
     legacy: LegacyMode,
 ) {
-    let max_positional = if legacy <= LegacyMode::V2_2 { 1e16 } else { T::MAX_POSITIONAL };
+    let max_positional = if legacy <= LegacyMode::V2_2 {
+        1e16
+    } else {
+        T::MAX_POSITIONAL
+    };
     let magnitude = x.widen().abs();
     let result = if magnitude.is_nan()
         || magnitude == 0.0
@@ -147,7 +183,14 @@ fn write_float<T: FloatScalar>(out: &mut Vec<u8>, x: T, legacy: LegacyMode, kind
     if legacy <= LegacyMode::V1_13 {
         write_legacy_float(out, x, kind);
     } else {
-        write_either(out, x, TrimMode::LeaveOneZero, TrimMode::DptZeros, false, legacy);
+        write_either(
+            out,
+            x,
+            TrimMode::LeaveOneZero,
+            TrimMode::DptZeros,
+            false,
+            legacy,
+        );
     }
 }
 
@@ -196,11 +239,19 @@ pub fn longdouble_repr(x: f64, legacy: LegacyMode) -> String {
 }
 
 fn wrap_repr(type_name: &str, value: String, legacy: LegacyMode) -> String {
-    if legacy > LegacyMode::V1_25 { format!("np.{type_name}({value})") } else { value }
+    if legacy > LegacyMode::V1_25 {
+        format!("np.{type_name}({value})")
+    } else {
+        value
+    }
 }
 
 fn quoted_repr(type_name: &str, value: String, legacy: LegacyMode) -> String {
-    if legacy > LegacyMode::V1_25 { format!("np.{type_name}('{value}')") } else { value }
+    if legacy > LegacyMode::V1_25 {
+        format!("np.{type_name}('{value}')")
+    } else {
+        value
+    }
 }
 
 /// The text of a complex number and whether it needs parentheses.
@@ -237,7 +288,11 @@ fn complex_text<T: FloatScalar>(z: Complex<T>, legacy: LegacyMode, kind: Kind) -
 }
 
 fn parenthesize((text, needs_parentheses): (String, bool)) -> String {
-    if needs_parentheses { format!("({text})") } else { text }
+    if needs_parentheses {
+        format!("({text})")
+    } else {
+        text
+    }
 }
 
 /// `str` of `np.complex64(z)` or `np.complex128(z)`.
@@ -342,7 +397,10 @@ pub fn bool_repr(x: bool, legacy: LegacyMode) -> &'static str {
 
 /// Removes the padding of NumPy's fixed width strings.
 pub(crate) fn strip_nuls<T: Copy + PartialEq + Default>(text: &[T]) -> &[T] {
-    let len = text.iter().rposition(|&ch| ch != T::default()).map_or(0, |last| last + 1);
+    let len = text
+        .iter()
+        .rposition(|&ch| ch != T::default())
+        .map_or(0, |last| last + 1);
     &text[..len]
 }
 
@@ -381,7 +439,11 @@ pub fn void_str(bytes: &[u8]) -> String {
 
 /// `repr` of an unstructured `np.void`.
 pub fn void_repr(bytes: &[u8], legacy: LegacyMode) -> String {
-    let prefix = if legacy > LegacyMode::V1_25 { "np." } else { "" };
+    let prefix = if legacy > LegacyMode::V1_25 {
+        "np."
+    } else {
+        ""
+    };
     format!("{prefix}void({})", void_str(bytes))
 }
 
@@ -404,7 +466,10 @@ fn write_legacy_float<T: FloatScalar>(out: &mut Vec<u8>, x: T, kind: Kind) {
         write_g(out, value, legacy_precision::<T>(kind), false);
     }
     // If there is nothing but digits after the sign, append ".0".
-    if out[start..].iter().all(|ch| ch.is_ascii_digit() || *ch == b'-') {
+    if out[start..]
+        .iter()
+        .all(|ch| ch.is_ascii_digit() || *ch == b'-')
+    {
         out.extend_from_slice(b".0");
     }
 }
@@ -440,7 +505,7 @@ fn write_g(out: &mut Vec<u8>, x: f64, precision: usize, sign: bool) {
     while digits.len() > 1 && digits.last() == Some(&b'0') {
         digits.pop();
     }
-    if exponent < -4 || exponent as i64 >= precision as i64 {
+    if exponent < -4 || usize::try_from(exponent).is_ok_and(|exponent| exponent >= precision) {
         out.push(digits[0]);
         if digits.len() > 1 {
             out.push(b'.');
@@ -518,7 +583,11 @@ fn write_exact(out: &mut Vec<u8>, x: f64, scientific: bool, precision: usize) {
         cutoff_mode: CutoffMode::FractionLength,
         precision: used,
         // printf omits the decimal point if there are no digits after it.
-        trim: if precision == 0 { TrimMode::DptZeros } else { TrimMode::None },
+        trim: if precision == 0 {
+            TrimMode::DptZeros
+        } else {
+            TrimMode::None
+        },
         ..Dragon4Options::default()
     };
     let result = if scientific {
@@ -531,5 +600,195 @@ fn write_exact(out: &mut Vec<u8>, x: f64, scientific: bool, precision: usize) {
     if zeros > 0 {
         let exponent = out.iter().position(|&ch| ch == b'e').unwrap_or(out.len());
         out.splice(exponent..exponent, std::iter::repeat_n(b'0', zeros));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testing::Random;
+
+    #[test]
+    fn legacy_modes() {
+        let versions = ["1.13", "1.21", "1.25", "2.1", "2.2"];
+        let levels = [113, 121, 125, 201, 202];
+        let modes = versions.map(|version| LegacyMode::from_version(version).unwrap());
+        assert_eq!(
+            modes,
+            levels.map(|level| LegacyMode::from_int(level).unwrap())
+        );
+        assert!(modes.is_sorted() && modes[4] < LegacyMode::Off);
+        assert_eq!(LegacyMode::from_int(i64::MAX), Some(LegacyMode::Off));
+        assert_eq!(LegacyMode::from_version("1.14"), None);
+        assert_eq!(LegacyMode::from_int(114), None);
+    }
+
+    #[test]
+    fn printf() {
+        use Conversion::*;
+        for (x, precision, general, scientific, fixed) in [
+            (0.0001, 6, "0.0001", "1.000000e-04", "0.000100"),
+            (0.00001, 6, "1e-05", "1.000000e-05", "0.000010"),
+            (
+                123456789.0,
+                6,
+                "1.23457e+08",
+                "1.234568e+08",
+                "123456789.000000",
+            ),
+            (
+                0.1 + 0.2,
+                17,
+                "0.30000000000000004",
+                "3.00000000000000044e-01",
+                "0.30000000000000004",
+            ),
+            (
+                5e-324,
+                17,
+                "4.9406564584124654e-324",
+                "4.94065645841246544e-324",
+                "0.00000000000000000",
+            ),
+            (100000.0, 5, "1e+05", "1.00000e+05", "100000.00000"),
+            // Halfway cases go to the even digit.
+            (2.5, 1, "2", "2.5e+00", "2.5"),
+            (3.5, 1, "4", "3.5e+00", "3.5"),
+            (0.0, 6, "0", "0.000000e+00", "0.000000"),
+            (-0.0, 3, "-0", "-0.000e+00", "-0.000"),
+            (f64::INFINITY, 3, "inf", "inf", "inf"),
+            (f64::NAN, 3, "nan", "nan", "nan"),
+            (
+                1e16,
+                17,
+                "10000000000000000",
+                "1.00000000000000000e+16",
+                "10000000000000000.00000000000000000",
+            ),
+            (123.0, 0, "1e+02", "1e+02", "123"),
+        ] {
+            assert_eq!(ascii_format(x, General, precision, false), general);
+            assert_eq!(ascii_format(x, Scientific, precision, false), scientific);
+            assert_eq!(ascii_format(x, Fixed, precision, false), fixed);
+            if x.is_sign_positive() {
+                assert_eq!(format_g(x, precision), general);
+            }
+        }
+        let forced = |x, conversion| ascii_format(x, conversion, 0, true);
+        assert_eq!(forced(123.0, General), "1.0e+02");
+        assert_eq!(forced(-123.0, Scientific), "-1.0e+02");
+        assert_eq!(forced(123.0, Fixed), "123.0");
+        assert_eq!(forced(f64::NEG_INFINITY, Fixed), "-inf");
+    }
+
+    /// Far more digits than any number has.
+    #[test]
+    fn printf_with_huge_precision() {
+        let zeros = |count| "0".repeat(count);
+        assert_eq!(
+            ascii_format(1.5, Conversion::Fixed, 5000, false),
+            format!("1.5{}", zeros(4999))
+        );
+        assert_eq!(
+            ascii_format(1.5, Conversion::Scientific, 5000, false),
+            format!("1.5{}e+00", zeros(4999))
+        );
+        assert_eq!(format_g(1.5, usize::MAX), "1.5");
+        assert_eq!(
+            format_g(f64::from_bits(1), usize::MAX).len(),
+            751 + ".e-324".len()
+        );
+    }
+
+    /// The conversions with a fixed number of digits agree with the standard library,
+    /// which rounds the exact value as well.
+    #[test]
+    fn printf_agrees_with_the_standard_library() {
+        let mut random = Random::new(5);
+        for _ in 0..5_000 {
+            let x = f64::from_bits(random.next());
+            if !x.is_finite() {
+                continue;
+            }
+            let precision = random.below(30) as usize;
+            let text = ascii_format(x, Conversion::Scientific, precision, false);
+            // C writes at least two digits of the exponent and always its sign.
+            let text = text
+                .replace("e+0", "e")
+                .replace("e-0", "e-")
+                .replace("e+", "e");
+            assert_eq!(text, format!("{x:.precision$e}"));
+            let exponent = 980 + random.below(80);
+            let x = f64::from_bits(x.to_bits() & !(0x7ff << 52) | exponent << 52);
+            let text = ascii_format(x, Conversion::Fixed, precision, false);
+            assert_eq!(text, format!("{x:.precision$}"));
+        }
+    }
+
+    /// The limits where the notation changes, on both sides.
+    #[test]
+    fn switch_of_the_notation() {
+        fn check<T: FloatScalar>(new: impl Fn(f64) -> T, max: f64, below_max: f64) {
+            let str = |x| float_str(new(x), LegacyMode::Off);
+            assert!(str(max).contains('e') && str(-max).contains('e'));
+            assert!(!str(below_max).contains('e') && !str(-below_max).contains('e'));
+        }
+        check(|x| x, 1e16, 1e16f64.next_down());
+        check(|x| x as f32, 1e6, 1e6f32.next_down() as f64);
+        check(f16::from_f64, 1e3, 999.5);
+        let str = |x: f64| float_str(x, LegacyMode::Off);
+        assert_eq!(str(1e-4), "0.0001");
+        assert_eq!(str(1e-4f64.next_down()), "9.999999999999999e-05");
+        // The limit has double precision, and rounding 0.0001 to single precision makes it
+        // smaller, but to half precision larger.
+        assert_eq!(float_str(1e-4f32, LegacyMode::Off), "1e-04");
+        assert_eq!(
+            float_str(1e-4f32.next_up(), LegacyMode::Off),
+            "0.000100000005"
+        );
+        assert_eq!(float_str(f16::from_f64(1e-4), LegacyMode::Off), "0.0001");
+        // Until NumPy 2.2 the limits were the same for all types.
+        assert_eq!(float_str(1e6f32, LegacyMode::V2_2), "1000000.0");
+        assert_eq!(float_str(1e6f32, LegacyMode::Off), "1e+06");
+    }
+
+    /// The text of every number has to be read as the same number.
+    #[test]
+    fn python_reprs_round_trip() {
+        let mut random = Random::new(6);
+        for _ in 0..20_000 {
+            let x = f64::from_bits(random.next());
+            if x.is_nan() {
+                continue;
+            }
+            assert_eq!(
+                python_float_repr(x).parse::<f64>().unwrap().to_bits(),
+                x.to_bits()
+            );
+            let single = f32::from_bits(random.next() as u32);
+            if !single.is_nan() {
+                let text = float_str(single, LegacyMode::Off);
+                assert_eq!(text.parse::<f32>().unwrap().to_bits(), single.to_bits());
+            }
+        }
+    }
+
+    #[test]
+    fn long_floats() {
+        assert_eq!(format_longfloat(1.0 / 3.0, 4).unwrap(), "3.3333e-01");
+        assert_eq!(format_longfloat(1.0, 4).unwrap(), "1.0e+00");
+        assert_eq!(
+            format_longfloat(1.0 / 3.0, -1).unwrap(),
+            "3.333333333333333e-01"
+        );
+    }
+
+    #[test]
+    fn trailing_nuls() {
+        assert_eq!(bytes_str(b"a\0b\0\0"), r"b'a\x00b'");
+        assert_eq!(str_repr(&[0, 97, 0], LegacyMode::V1_25), r"'\x00a'");
+        assert_eq!(strip_nuls(&[0u8; 4]), []);
+        // They are part of a void.
+        assert_eq!(void_repr(b"\0\0", LegacyMode::Off), r"np.void(b'\x00\x00')");
     }
 }

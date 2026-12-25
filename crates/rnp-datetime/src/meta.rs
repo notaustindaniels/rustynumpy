@@ -439,8 +439,9 @@ const DATETIME_FACTORS: [u32; 15] = [
     1, 1, 7, 1, 24, 60, 60, 1000, 1000, 1000, 1000, 1000, 1000, 1, 0,
 ];
 
-/// Any of these bits set in a product counts as overflow. The margin of eight bits
-/// is wider than any single factor.
+/// Any of these bits set in a product counts as overflow. A factor of 1000 is wider than
+/// these eight bits, so that the product can wrap first, from minutes to attoseconds for
+/// example. In all such cases the wrapped product has one of the bits set as well.
 const OVERFLOW_BITS: u64 = 0xff00_0000_0000_0000;
 
 /// `get_datetime_units_factor`: the ratio of two units, or 0 on overflow.
@@ -448,7 +449,7 @@ const fn units_factor(coarse: DatetimeUnit, fine: DatetimeUnit) -> u64 {
     let mut factor = 1u64;
     let mut unit = coarse as usize;
     while unit < fine as usize {
-        factor *= DATETIME_FACTORS[unit] as u64;
+        factor = factor.wrapping_mul(DATETIME_FACTORS[unit] as u64);
         if factor & OVERFLOW_BITS != 0 {
             return 0;
         }

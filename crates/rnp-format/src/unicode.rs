@@ -204,17 +204,46 @@ mod tests {
     #[test]
     fn printable_matches_cpython() {
         // Facts taken from Python 3.13's str.isprintable.
-        for ch in [0x20, 0x7e, 0xa1, 0xac, 0xae, 0x378 - 1, 0x4e00, 0x1f600, 0xe0100, 0x323af] {
+        for ch in [
+            0x20,
+            0x7e,
+            0xa1,
+            0xac,
+            0xae,
+            0x378 - 1,
+            0x4e00,
+            0x1f600,
+            0xe0100,
+            0x323af,
+        ] {
             assert!(is_printable(ch), "{ch:#x}");
         }
         for ch in [
-            0, 0x1f, 0x7f, 0x80, 0xa0, 0xad, 0x378, 0x2028, 0x3000, 0xd800, 0xdfff, 0xe000, 0xfeff,
-            0xe01f0, 0x10ffff, 0x110000, u32::MAX,
+            0,
+            0x1f,
+            0x7f,
+            0x80,
+            0xa0,
+            0xad,
+            0x378,
+            0x2028,
+            0x3000,
+            0xd800,
+            0xdfff,
+            0xe000,
+            0xfeff,
+            0xe01f0,
+            0x10ffff,
+            0x110000,
+            u32::MAX,
         ] {
             assert!(!is_printable(ch), "{ch:#x}");
         }
         assert!((0..0x7f).all(|ch| is_printable(ch) == (0x20..0x7f).contains(&ch)));
-        assert_eq!((0..=0x10ffff).filter(|&ch| is_printable(ch)).count(), PRINTABLE_COUNT);
+        assert_eq!(
+            (0..=0x10ffff).filter(|&ch| is_printable(ch)).count(),
+            PRINTABLE_COUNT
+        );
     }
 
     /// `sum(chr(c).isprintable() for c in range(0x110000))` in Python 3.13.
@@ -231,7 +260,12 @@ mod tests {
         assert_eq!(to_decimal(0x1d7ce + 49), Some(9));
         assert_eq!(to_decimal(0x1d7ce + 50), None);
         assert_eq!(to_decimal(u32::MAX), None);
-        assert_eq!((0..=0x10ffff).filter(|&ch| to_decimal(ch).is_some()).count(), 680);
+        assert_eq!(
+            (0..=0x10ffff)
+                .filter(|&ch| to_decimal(ch).is_some())
+                .count(),
+            680
+        );
     }
 
     #[test]

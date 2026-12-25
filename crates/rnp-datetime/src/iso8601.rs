@@ -39,6 +39,9 @@ pub struct ParsedDatetime {
 }
 
 /// A position in the string that is being parsed.
+///
+/// Functions that are not inlined take it by value, so that it can live in registers.
+#[derive(Clone, Copy)]
 struct Cursor<'a> {
     text: &'a [u8],
     pos: usize,
@@ -86,11 +89,13 @@ impl Cursor<'_> {
     /// Exactly two digits, or nothing.
     #[inline(always)]
     fn two_digits(&mut self) -> Result<i32> {
-        let start = self.pos;
-        if let (Some(tens), Some(ones)) = (self.digit(), self.digit()) {
-            Ok(10 * tens + ones)
+        if let Some(&[tens, ones]) = self.text[self.pos..].first_chunk()
+            && tens.is_ascii_digit()
+            && ones.is_ascii_digit()
+        {
+            self.pos += 2;
+            Ok(i32::from(tens) * 10 + i32::from(ones) - 11 * i32::from(b'0'))
         } else {
-            self.pos = start;
             Err(self.error())
         }
     }
@@ -113,7 +118,7 @@ impl Cursor<'_> {
 
     /// A syntax error at the current position.
     #[cold]
-    fn error(&self) -> DatetimeError {
+    fn error(self) -> DatetimeError {
         DatetimeError::ParseError {
             string: c_string(self.text),
             position: self.pos,
@@ -121,14 +126,19 @@ impl Cursor<'_> {
     }
 
     #[inline(always)]
-    fn check(&self, in_range: bool, field: StringField) -> Result<()> {
+    fn check(self, in_range: bool, field: StringField) -> Result<()> {
         if in_range {
             Ok(())
         } else {
-            Err(DatetimeError::FieldOutOfRange {
-                field,
-                string: c_string(self.text),
-            })
+            Err(self.out_of_range(field))
+        }
+    }
+
+    #[cold]
+    fn out_of_range(self, field: StringField) -> DatetimeError {
+        DatetimeError::FieldOutOfRange {
+            field,
+            string: c_string(self.text),
         }
     }
 }
@@ -146,6 +156,27 @@ pub fn parse_iso_8601_datetime(
     casting: Casting,
     env: &mut dyn Environment,
 ) -> Result<ParsedDatetime> {
+    let mut dts = DatetimeStruct::NAT;
+    let (bestunit, special) = parse_into(text, unit, casting, env, &mut dts)?;
+    Ok(ParsedDatetime {
+        dts,
+        bestunit,
+        special,
+    })
+}
+
+/// [`parse_iso_8601_datetime`] for loops: writes the fields to `dts`, and returns the unit
+/// and whether the string was special.
+///
+/// It pays not to return the fields. A processor stalls when it reads many bytes at once
+/// that it has just written one field at a time, which is what copying them would do.
+pub(crate) fn parse_into(
+    text: &[u8],
+    unit: Option<DatetimeUnit>,
+    casting: Casting,
+    env: &mut dyn Environment,
+    dts: &mut DatetimeStruct,
+) -> Result<(DatetimeUnit, bool)> {
     let check_casting = |bestunit| match unit {
         Some(unit) if !can_cast_datetime64_units(bestunit, unit, casting) => {
             Err(DatetimeError::ParseUnitCast {
@@ -158,11 +189,8 @@ pub fn parse_iso_8601_datetime(
     };
 
     if text.is_empty() || text.eq_ignore_ascii_case(b"nat") {
-        return Ok(ParsedDatetime {
-            dts: DatetimeStruct::NAT,
-            bestunit: DatetimeUnit::Generic,
-            special: true,
-        });
+        *dts = DatetimeStruct::NAT;
+        return Ok((DatetimeUnit::Generic, true));
     }
     if unit == Some(DatetimeUnit::Generic) {
         return Err(DatetimeError::GenericCreation);
@@ -175,11 +203,8 @@ pub fn parse_iso_8601_datetime(
         let local = env.local_time(now)?;
         let bestunit = DatetimeUnit::Day;
         check_casting(bestunit)?;
-        return Ok(ParsedDatetime {
-            dts: DatetimeStruct::from_date(local.year, local.month, local.day),
-            bestunit,
-            special: true,
-        });
+        *dts = DatetimeStruct::from_date(local.year, local.month, local.day);
+        return Ok((bestunit, true));
     }
 
     // The current time in UTC, to the second.
@@ -187,30 +212,24 @@ pub fn parse_iso_8601_datetime(
         let now = env.now();
         let bestunit = DatetimeUnit::Second;
         check_casting(bestunit)?;
-        let meta = DatetimeMetaData::unit(bestunit);
-        return Ok(ParsedDatetime {
-            dts: convert_datetime64_to_datetimestruct(&meta, now)?,
-            bestunit,
-            special: true,
-        });
+        *dts = convert_datetime64_to_datetimestruct(&DatetimeMetaData::unit(bestunit), now)?;
+        return Ok((bestunit, true));
     }
 
-    let mut cursor = Cursor { text, pos: 0 };
-    let (dts, bestunit) = parse_regular(&mut cursor, env)?;
+    let cursor = Cursor { text, pos: 0 };
+    let bestunit = parse_regular(cursor, env, dts)?;
     check_casting(bestunit)?;
-    Ok(ParsedDatetime {
-        dts,
-        bestunit,
-        special: false,
-    })
+    Ok((bestunit, false))
 }
 
 /// Parses anything but the special strings.
+#[inline]
 fn parse_regular(
-    cursor: &mut Cursor<'_>,
+    mut cursor: Cursor<'_>,
     env: &mut dyn Environment,
-) -> Result<(DatetimeStruct, DatetimeUnit)> {
-    let mut dts = DatetimeStruct::from_date(0, 1, 1);
+    dts: &mut DatetimeStruct,
+) -> Result<DatetimeUnit> {
+    *dts = DatetimeStruct::from_date(0, 1, 1);
 
     cursor.skip_spaces();
     if matches!(cursor.peek(), b'-' | b'+') {
@@ -233,7 +252,7 @@ fn parse_regular(
         dts.year = dts.year.wrapping_neg();
     }
     if cursor.at_end() {
-        return Ok((dts, DatetimeUnit::Year));
+        return Ok(DatetimeUnit::Year);
     }
 
     if !cursor.eat(b'-') {
@@ -244,7 +263,7 @@ fn parse_regular(
         cursor.check(false, StringField::Month)?;
     }
     if cursor.at_end() {
-        return Ok((dts, DatetimeUnit::Month));
+        return Ok(DatetimeUnit::Month);
     }
 
     if !cursor.eat(b'-') {
@@ -256,7 +275,7 @@ fn parse_regular(
         StringField::Day,
     )?;
     if cursor.at_end() {
-        return Ok((dts, DatetimeUnit::Day));
+        return Ok(DatetimeUnit::Day);
     }
 
     if !cursor.eat(b'T') && !cursor.eat(b' ') {
@@ -296,16 +315,25 @@ fn parse_regular(
 }
 
 /// Parses what may follow a time: `Z` or a UTC offset, and white space.
-#[inline]
+#[inline(always)]
 fn finish_with_timezone(
-    cursor: &mut Cursor<'_>,
-    mut dts: DatetimeStruct,
+    cursor: Cursor<'_>,
+    dts: &mut DatetimeStruct,
     bestunit: DatetimeUnit,
     env: &mut dyn Environment,
-) -> Result<(DatetimeStruct, DatetimeUnit)> {
-    if cursor.at_end() {
-        return Ok((dts, bestunit));
+) -> Result<DatetimeUnit> {
+    if !cursor.at_end() {
+        parse_timezone(cursor, dts, env)?;
     }
+    Ok(bestunit)
+}
+
+#[cold]
+fn parse_timezone(
+    mut cursor: Cursor<'_>,
+    dts: &mut DatetimeStruct,
+    env: &mut dyn Environment,
+) -> Result<()> {
     env.warn(DatetimeWarning::Timezone)?;
 
     if !cursor.eat(b'Z') && matches!(cursor.peek(), b'-' | b'+') {
@@ -322,12 +350,12 @@ fn finish_with_timezone(
             cursor.check(minutes < 60, StringField::TimezoneMinutes)?;
         }
         let offset = 60 * hours + minutes;
-        add_minutes_to_datetimestruct(&mut dts, if negative { offset } else { -offset });
+        add_minutes_to_datetimestruct(dts, if negative { offset } else { -offset });
     }
 
     cursor.skip_spaces();
     if cursor.at_end() {
-        Ok((dts, bestunit))
+        Ok(())
     } else {
         Err(cursor.error())
     }

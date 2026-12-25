@@ -71,13 +71,7 @@ pub(crate) const HEX_LOWER: &[u8; 16] = b"0123456789abcdef";
 pub(crate) const HEX_UPPER: &[u8; 16] = b"0123456789ABCDEF";
 
 /// Appends `prefix` and the last `width` hexadecimal digits of `value`.
-pub(crate) fn push_hex(
-    out: &mut String,
-    prefix: &str,
-    value: u32,
-    width: u32,
-    digits: &[u8; 16],
-) {
+pub(crate) fn push_hex(out: &mut String, prefix: &str, value: u32, width: u32, digits: &[u8; 16]) {
     out.push_str(prefix);
     for index in (0..width).rev() {
         out.push(digits[(value >> (4 * index)) as usize & 0xf] as char);

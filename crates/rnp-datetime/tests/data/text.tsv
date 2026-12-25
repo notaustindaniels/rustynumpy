@@ -1,0 +1,500 @@
+datetime64	text:-11268-09-26T22:33+24	-	same_kind	ValueError: Timezone hours offset out of range in datetime string "-11268-09-26T22:33+24" W UserWarning: no explicit representation of timezones available for np.datetime64
+datetime64	text:1924-01	-	same_kind	1:M -552
+datetime64	text:2166-11-18	1:as	same_kind	1:as 3169958555914600448
+datetime64	text:1655-11-27T22:14:53.659913986399	-	same_kind	1:ps -5912738758056795809
+datetime64	text:311511-17T21	-	same_kind	ValueError: Month out of range in datetime string "311511-17T21"
+datetime64	text:2245-12-19	811:ms	same_kind	811:ms 10738103082
+datetime64	text:2321-10-12 14Z 	1:us	same_kind	1:us 11101068000000000 W UserWarning: no explicit representation of timezones available for np.datetime64
+datetime64	text:6943-07-17T04Z	400:Y	same_kind	400:Y 12 W UserWarning: no explicit representation of timezones available for np.datetime64
+datetime64	text:11758-01-05	1:M	same_kind	1:M 117456
+datetime64	text:nat	1:generic	same_kind	1:generic -9223372036854775808 W DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+datetime64	text:3245-09-07T20:24	4:s	same_kind	4:s 10064192760
+datetime64	text:9469-01-21T08:06:15.003064311265084285z	1:M	same_kind	ValueError: Error parsing datetime string "9469-01-21T08:06:15.003064311265084285z" at position 38 W UserWarning: no explicit representation of timezones available for np.datetime64
+datetime64	text:2303-10-22 18:51-12:30	-	same_kind	1:m 175565241 W UserWarning: no explicit representation of timezones available for np.datetime64
+datetime64	text:1926	1:us	same_kind	1:us -1388534400000000
+datetime64	text:2000-13	1:Y	same_kind	ValueError: Month out of range in datetime string "2000-13"
+datetime64	text:6513054081644258-09-23 04:37:08.180475561Z 	1:fs	same_kind	1:fs 3152754563021683776 W UserWarning: no explicit representation of timezones available for np.datetime64
+datetime64	text:+3742833298675375524-06-18T07:33-12:30	1:ms	same_kind	1:ms -6478522746908943072 W UserWarning: no explicit representation of timezones available for np.datetime64
+datetime64	text:2000-01-01T23:59:60	-	same_kind	ValueError: Seconds out of range in datetime string "2000-01-01T23:59:60"
+datetime64	text:2385-04-20T06:05:21.58366965719-2359	-	same_kind	1:ps 8503969249888009830 W UserWarning: no explicit representation of timezones available for np.datetime64
+datetime64	text:  2063-01-30T04 	1:ns	same_kind	1:ns 2937355200000000000 W UserWarning: no explicit representation of timezones available for np.datetime64
+datetime64	text:1814-02-26 18:16:24.64220+00	-	same_kind	1:us -4917995015357800 W UserWarning: no explicit representation of timezones available for np.datetime64
+datetime64	text:2000-01-01T00:00+01:00	1:M	same_kind	1:M 359 W UserWarning: no explicit representation of timezones available for np.datetime64
+datetime64	text:3629-01-19 23:46:45.43430081337678712	-	same_kind	1:as -1398300121150483792
+datetime64	text:2\x00277	1:generic	same_kind	ValueError: Cannot create a NumPy datetime other than NaT with generic units
+datetime64	text:-351-05-25T18:06	1:W	same_kind	1:W -121084
+datetime64	text:2261-11-23	-	same_kind	1:D 106612
+datetime64	text:-1	1:h	same_kind	1:h -17277432
+datetime64	text:19711-10-22 20Z 	1:ps	same_kind	1:ps 213018841398902784 W UserWarning: no explicit representation of timezones available for np.datetime64
+datetime64	text:1660-11-27T01:21:49.9655891-2359	-	same_kind	1:ns 8692793723675140716 W UserWarning: no explicit representation of timezones available for np.datetime64
+datetime64	text:2000-01-01T23:60	1:W	same_kind	ValueError: Minutes out of range in datetime string "2000-01-01T23:60"
+datetime64	text:-0100-02-29	-	same_kind	ValueError: Day out of range in datetime string "-0100-02-29"
+datetime64	text:2388	400:ns	same_kind	400:ns -13139924184273880
+datetime64	text:1846-07-11T16+24	1:as	same_kind	ValueError: Timezone hours offset out of range in datetime string "1846-07-11T16+24" W UserWarning: no explicit representation of timezones available for np.datetime64
+datetime64	text:2000-01-01T23:60	-	same_kind	ValueError: Minutes out of range in datetime string "2000-01-01T23:60"
+datetime64	text:2029-08-09 19:26:09.4504480	-	same_kind	1:ns 1880997969450448000
+datetime64	text:1802-09-28 11:06:59.6	-	same_kind	1:ms -5278222380400
+datetime64	text:2145-12-01 03:08:48.7	25:fs	same_kind	25:fs 100816550953085173
+datetime64	text:1583-07-12T14:51:03.86591620878+00	1:s	same_kind	1:s -12195911337 W UserWarning: no explicit representation of timezones available for np.datetime64
+datetime64	text:9989-09-05 1330:00	-	same_kind	ValueError: Error parsing datetime string "9989-09-05 1330:00" at position 13 W UserWarning: no explicit representation of timezones available for np.datetime64
+datetime64	text:2242-08-21 19	-	same_kind	1:h 2389891
+datetime64	text:1819-11-27 18:40:16+00:60	1:as	same_kind	ValueError: Timezone minutes offset out of range in datetime string "1819-11-27 18:40:16+00:60" W UserWarning: no explicit representation of timezones available for np.datetime64
+datetime64	text:1598-12-24T04:54:46.08215165575501  	-	same_kind	1:fs 8970362267452394754 W UserWarning: no explicit representation of timezones available for np.datetime64
+datetime64	text:5274-09-18T23:10	-	same_kind	1:m 1738113070
+datetime64	text:14485-12-20 20:12:30.68015254355018	-	same_kind	1:fs -8236149818701161756
+datetime64	text:2083-05-20T01:49:06	-	same_kind	1:s 3578003346
+datetime64	text:2128-08-17 19:42:38.58871363542Z	1:as	same_kind	1:as -8347034970768060672 W UserWarning: no explicit representation of timezones available for np.datetime64
+datetime64	text: 2165-08 	-	same_kind	ValueError: Error parsing datetime string " 2165-08 " at position 8
+datetime64	text:1916-05-11 03:55-05	1:m	same_kind	1:m -28213385 W UserWarning: no explicit representation of timezones available for np.datetime64
+datetime64	text:3936-07-20 13:52:09Z 	1:h	same_kind	1:h 17238421 W UserWarning: no explicit representation of timezones available for np.datetime64
+datetime64	text:1861-08	1:ps	same_kind	1:ps -8705946363732951040
+datetime64	text:2030-02-26T22:04:47.089271	-	same_kind	1:us 1898373887089271
+datetime64	text:-12498	-	same_kind	1:Y -14468
+datetime64	text:2000-02-30	1:W	same_kind	ValueError: Day out of range in datetime string "2000-02-30"
+datetime64	text: 2223-07-13 23:52:35.9  	-	same_kind	1:ms 8000639555900 W UserWarning: no explicit representation of timezones available for np.datetime64
+datetime64	text:2377-11-17 12:29:55-12:30	-	same_kind	1:s 12871443595 W UserWarning: no explicit representation of timezones available for np.datetime64
+datetime64	text:4591-01-14T05:15:24.72	575:Y	same_kind	575:Y 4
+datetime64	text:1946-05-2:7 12:40	1:s	same_kind	ValueError: Error parsing datetime string "1946-05-2:7 12:40" at position 8
+datetime64	text:14616-11-17 08:35	1:m	same_kind	1:m 6651615395
+datetime64	text:	-	same_kind	1:generic -9223372036854775808 W DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+datetime64	text:2000-01-01T00Z	-	same_kind	1:h 262968 W UserWarning: no explicit representation of timezones available for np.datetime64
+datetime64	text:1845-12-07T21:41:49.3060477169708739Z 	-	same_kind	1:as -6152633362571705300 W UserWarning: no explicit representation of timezones available for np.datetime64
+datetime64	text:155-01-05T03 	1:D	same_kind	1:D -662911 W UserWarning: no explicit representation of timezones available for np.datetime64
+datetime64	text:1818-08-12T17:36:31.188075114950137+00:60	-	same_kind	ValueError: Timezone minutes offset out of range in datetime string "1818-08-12T17:36:31.188075114950137+00:60" W UserWarning: no explicit representation of timezones available for np.datetime64
+datetime64	text:1770-09-18T17:36:19.180172350226256617-05	392:W	same_kind	392:W -27 W UserWarning: no explicit representation of timezones available for np.datetime64
+datetime64	text:2000-01-01T23:59:60	1:D	same_kind	ValueError: Seconds out of range in datetime string "2000-01-01T23:59:60"
+datetime64	text:1720-07-22T62:37:44.74101269577391111	3600:fs	same_kind	ValueError: Hours out of range in datetime string "1720-07-22T62:37:44.74101269577391111"
+datetime64	text:1839-08-02 35:57:45.2	-	same_kind	ValueError: Hours out of range in datetime string "1839-08-02 35:57:45.2"
+datetime64	text:1915-08-17T12	1:D	same_kind	1:D -19861
+datetime64	text:2000-01-01T23:59:60	100:m	same_kind	ValueError: Seconds out of range in datetime string "2000-01-01T23:59:60"
+datetime64	text:2000-01-01T24	10:as	same_kind	ValueError: Hours out of range in datetime string "2000-01-01T24"
+datetime64	text:1898-02-24 11+0530	1:s	same_kind	1:s -2267375400 W UserWarning: no explicit representation of timezones available for np.datetime64
+datetime64	text:1899-04-17 03-2359	652:fs	same_kind	652:fs -9872816432155190 W UserWarning: no explicit representation of timezones available for np.datetime64
+datetime64	text:-1204	-	same_kind	1:Y -3174
+datetime64	text:2174-11-19 09:025:70.864584214325+1	1:as	same_kind	ValueError: Error parsing datetime string "2174-11-19 09:025:70.864584214325+1" at position 16 W UserWarning: no explicit representation of timezones available for np.datetime64
+datetime64	text: 2115-06-05T05:27:06.249113 	-	same_kind	1:us 4589155626249113 W UserWarning: no explicit representation of timezones available for np.datetime64
+datetime64	text:2119-11-20 04	1:generic	same_kind	ValueError: Cannot create a NumPy datetime other than NaT with generic units
+datetime64	text:-15576-04-05	10:Y	same_kind	10:Y -1755
+datetime64	text:18341-04-25 21:34:31.56-05	-	same_kind	1:ms 516628809271560 W UserWarning: no explicit representation of timezones available for np.datetime64
+datetime64	text:1630-06-27 14:10:24.721978662752096466-12:30	-	same_kind	1:as -246293971874082606 W UserWarning: no explicit representation of timezones available for np.datetime64
+datetime64	text:1036-07-02T07:34:53.373+0530	365:as	same_kind	365:as -23226001334818283 W UserWarning: no explicit representation of timezones available for np.datetime64
+datetime64	text:2080-03-809 15\x00:08:51.316746171868	-	same_kind	ValueError: Day out of range in datetime string "2080-03-809 15"
+datetime64	text:2311-03-01T07:41:54.30311195593	-	same_kind	1:ps -6912424743266187814
+datetime64	text:2264-10-16T09:22Z 	1:Y	same_kind	1:Y 294 W UserWarning: no explicit representation of timezones available for np.datetime64
+datetime64	text:-3512-03-26T16:00+1	-	same_kind	ValueError: Error parsing datetime string "-3512-03-26T16:00+1" at position 18 W UserWarning: no explicit representation of timezones available for np.datetime64
+datetime64	text:-11316-02-16	1:h	same_kind	1:h -116461584
+datetime64	text:1831-03-02T17	1:s	same_kind	1:s -4381196400
+datetime64	text:1774-11-10T11+23:59	1:ms	same_kind	1:ms -6158120340000 W UserWarning: no explicit representation of timezones available for np.datetime64
+datetime64	text:1553-03-09T14:45:59.53-56286	1:W	same_kind	ValueError: Timezone hours offset out of range in datetime string "1553-03-09T14:45:59.53-56286" W UserWarning: no explicit representation of timezones available for np.datetime64
+datetime64	text:-163718-06-28T11:10:31	-	same_kind	1:s -5228592814169
+datetime64	text:1744-12-06T15:54:24.972906285759290363+23:59	1:ps	same_kind	1:ps -544606648916342081 W UserWarning: no explicit representation of timezones available for np.datetime64
+datetime64	text:107795615240646-13	-	same_kind	ValueError: Month out of range in datetime string "107795615240646-13"
+datetime64	text: 1748-10-05 08:40:28.452621812370  	1:W	same_kind	1:W -11544 W UserWarning: no explicit representation of timezones available for np.datetime64
+datetime64	text:2247-12-19T22:23:13.88367	-	same_kind	1:us 8771754193883670
+datetime64	text:-3295040871906788-03-31T03+24	-	same_kind	ValueError: Timezone hours offset out of range in datetime string "-3295040871906788-03-31T03+24" W UserWarning: no explicit representation of timezones available for np.datetime64
+datetime64	text:1909-09-21 09:44+00:60	1:fs	same_kind	ValueError: Timezone minutes offset out of range in datetime string "1909-09-21 09:44+00:60" W UserWarning: no explicit representation of timezones available for np.datetime64
+datetime64	text:2148	1:m	same_kind	1:m 93618720
+datetime64	text:12950-12-05	-	same_kind	1:D 4010701
+datetime64	text: 7915-08-09T13:57:37.469278048 	-	same_kind	1:ns 3157639920373761888 W UserWarning: no explicit representation of timezones available for np.datetime64
+datetime64	text:2000-1	1:ps	same_kind	ValueError: Error parsing datetime string "2000-1" at position 5
+datetime64	text:3258-50-17T00:35	1:as	same_kind	ValueError: Month out of range in datetime string "3258-50-17T00:35"
+datetime64	text:NaT	-	same_kind	1:generic -9223372036854775808 W DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+timedelta64	text:nat	640:h	same_kind	640:h -9223372036854775808
+timedelta64	text:naT\x00	2:D	same_kind	ValueError: Could not convert object to NumPy timedelta
+timedelta64	text:4405233388058305	1:m	same_kind	1:m 4405233388058305
+timedelta64	text:-5	1:ms	same_kind	1:ms -5
+timedelta64	text:8	1:ns	same_kind	1:ns 8
+timedelta64	text:28720245	1:generic	same_kind	1:generic 28720245 W DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+timedelta64	text:-101587	1:ps	same_kind	1:ps -101587
+timedelta64	text:nAt	1:Y	same_kind	1:Y -9223372036854775808
+timedelta64	text:-499993333221506	1:fs	same_kind	1:fs -499993333221506
+timedelta64	text:-245935535847476	-	same_kind	1:generic -245935535847476 W DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+timedelta64	text:-11702	1:us	same_kind	1:us -11702
+timedelta64	text:T10	-	same_kind	ValueError: Could not convert object to NumPy timedelta
+timedelta64	text:-9223372036854775808	1:as	same_kind	1:as -9223372036854775808
+timedelta64	text:+68141820319256468013	1:M	same_kind	1:M 9223372036854775807
+timedelta64	text:NAT	1:s	same_kind	1:s -9223372036854775808
+timedelta64	text:-30	1:D	same_kind	1:D -30
+timedelta64	text:1015	100:W	same_kind	100:W 1015
+str	M	-165:M	5061060586584	-69589583063560-01 / np.datetime64('-69589583063560-01','-165M')
+str	m	357:s	2147483649	766651662693 seconds / np.timedelta64(2147483649,'357s')
+str	m	1:fs	9223372036854775806	9223372036854775806 femtoseconds / np.timedelta64(9223372036854775806,'fs')
+str	M	1:h	68719476737	7841450-09-14T17 / np.datetime64('7841450-09-14T17','h')
+str	M	1000000:fs	-28608384239736099	OverflowError: Overflow when converting between datetime64 units / OverflowError: Overflow when converting between datetime64 units
+str	M	10:m	1659887870845791930	OverflowError: Overflow when converting between datetime64 units / OverflowError: Overflow when converting between datetime64 units
+str	m	797:ps	16072288302628	12809613777194516 picoseconds / np.timedelta64(16072288302628,'797ps')
+str	m	-2147483647:s	-1152921504606846977	-1152921502459363329 seconds / np.timedelta64(-1152921504606846977,'-2147483647s')
+str	M	330473559:as	2864630997604259165	OverflowError: Overflow when converting between datetime64 units / OverflowError: Overflow when converting between datetime64 units
+str	m	1:generic	-87328712069108	-87328712069108 generic time units / np.timedelta64(-87328712069108)
+str	m	1:W	576460752303423488	576460752303423488 weeks / np.timedelta64(576460752303423488,'W')
+str	M	1457000296:ms	131790294333148722	OverflowError: Overflow when converting between datetime64 units / OverflowError: Overflow when converting between datetime64 units
+str	m	1:ms	-1796841713	-1796841713 milliseconds / np.timedelta64(-1796841713,'ms')
+str	m	1:Y	130	130 years / np.timedelta64(130,'Y')
+str	m	1:M	837	837 months / np.timedelta64(837,'M')
+str	m	926:m	-9223372036854775807	926 minutes / np.timedelta64(-9223372036854775807,'926m')
+str	M	1000000:Y	-5361925	-5361924998030 / np.datetime64('-5361924998030','1000000Y')
+str	M	302:ns	-9223372036854775807	OverflowError: Overflow when converting between datetime64 units / OverflowError: Overflow when converting between datetime64 units
+str	m	1:as	-9223372036854775807	-9223372036854775807 attoseconds / np.timedelta64(-9223372036854775807,'as')
+str	m	1:h	70415784	70415784 hours / np.timedelta64(70415784,'h')
+str	M	1:ps	-11816	1969-12-31T23:59:59.999999988184 / np.datetime64('1969-12-31T23:59:59.999999988184')
+str	M	1:ns	9223372036854775806	2262-04-11T23:47:16.854775806 / np.datetime64('2262-04-11T23:47:16.854775806')
+str	M	716:h	-84351558514	-6889908603-05-04T16 / np.datetime64('-6889908603-05-04T16','716h')
+str	M	1:s	-377416972798	-9990-02-18T00:00:02 / np.datetime64('-9990-02-18T00:00:02')
+str	m	778:ms	-41470333289633	-32263919299334474 milliseconds / np.timedelta64(-41470333289633,'778ms')
+str	m	-7:as	25378244	-177647708 attoseconds / np.timedelta64(25378244,'-7as')
+str	m	-365:us	23263315619177	-8491110200999605 microseconds / np.timedelta64(23263315619177,'-365us')
+str	M	86400:m	1	1970-03-02T00:00 / np.datetime64('1970-03-02T00:00','86400m')
+str	m	1:s	11760615676800	11760615676800 seconds / np.timedelta64(11760615676800,'s')
+str	M	864:ns	966884370	1970-01-01T00:13:55.388095680 / np.datetime64('1970-01-01T00:13:55.388095680','864ns')
+str	M	1:m	-6170050858961901	-11731265725-05-26T05:39 / np.datetime64('-11731265725-05-26T05:39')
+str	M	1:as	-10507516	1969-12-31T23:59:59.999999999989492484 / np.datetime64('1969-12-31T23:59:59.999999999989492484')
+str	M	292:ms	-212568558901	0003-01-30T00:00:00.908 / np.datetime64('0003-01-30T00:00:00.908','292ms')
+str	M	1:generic	35067930703426087	ValueError: Cannot convert a NumPy datetime value other than NaT with generic units / ValueError: Cannot convert a NumPy datetime value other than NaT with generic units
+str	m	2147483647:D	-1181376737831	8663456733639373351 days / np.timedelta64(-1181376737831,'2147483647D')
+str	M	3600:ps	17714026098922879	OverflowError: Overflow when converting between datetime64 units / OverflowError: Overflow when converting between datetime64 units
+str	M	429345488:us	10000000000000000	OverflowError: Overflow when converting between datetime64 units / OverflowError: Overflow when converting between datetime64 units
+str	M	1:Y	8031	10001 / np.datetime64('10001')
+str	m	-25:M	54626724873173524	-1365668121829338100 months / np.timedelta64(54626724873173524,'-25M')
+str	m	1:ns	-13219199000000000	-13219199000000000 nanoseconds / np.timedelta64(-13219199000000000,'ns')
+str	m	-1:D	1	-1 days / np.timedelta64(1,'-1D')
+str	m	-7:fs	0	0 femtoseconds / np.timedelta64(0,'-7fs')
+str	M	911791188:us	-1022	1969-12-21T05:09:09.405864 / np.datetime64('1969-12-21T05:09:09.405864','911791188us')
+str	M	1:ms	-377758166400001	-10001-04-27T23:59:59.999 / np.datetime64('-10001-04-27T23:59:59.999')
+str	M	-1461486300:fs	-745	1970-01-01T00:00:00.001088807293500 / np.datetime64('1970-01-01T00:00:00.001088807293500','-1461486300fs')
+str	M	100:as	-259	1969-12-31T23:59:59.999999999999974100 / np.datetime64('1969-12-31T23:59:59.999999999999974100','100as')
+str	M	961:h	100000000000000001	OverflowError: Overflow when converting between datetime64 units / OverflowError: Overflow when converting between datetime64 units
+str	M	-2:as	-1	1970-01-01T00:00:00.000000000000000002 / np.datetime64('1970-01-01T00:00:00.000000000000000002','-2as')
+str	M	261:D	784266345351371723	OverflowError: Overflow when converting between datetime64 units / OverflowError: Overflow when converting between datetime64 units
+str	M	100:ps	-58267	1969-12-31T23:59:59.999994173300 / np.datetime64('1969-12-31T23:59:59.999994173300','100ps')
+str	M	1:fs	-32703214	1969-12-31T23:59:59.999999967296786 / np.datetime64('1969-12-31T23:59:59.999999967296786')
+str	M	1:us	1073741822	1970-01-01T00:17:53.741822 / np.datetime64('1970-01-01T00:17:53.741822')
+str	m	60:us	-5162978969365344207	3815911091141725052 microseconds / np.timedelta64(-5162978969365344207,'60us')
+str	M	506:W	-245	-406-01-27 / np.datetime64('-406-01-27','506W')
+str	m	1975300731:ns	9998	19749056708538 nanoseconds / np.timedelta64(9998,'1975300731ns')
+str	m	-721253805:ms	-1017445631552	-4033229810874009280 milliseconds / np.timedelta64(-1017445631552,'-721253805ms')
+str	M	5:s	113710957801765553	18016786005-09-11T17:29:25 / np.datetime64('18016786005-09-11T17:29:25','5s')
+str	M	36:fs	0	1970-01-01T00:00:00.000000000000000 / np.datetime64('1970-01-01T00:00:00.000000000000000','36fs')
+str	M	1:M	-205	1952-12 / np.datetime64('1952-12')
+str	M	-4:s	9999999999999	-1265580-06-17T00:53:24 / np.datetime64('-1265580-06-17T00:53:24','-4s')
+str	m	1:D	-4368270	-4368270 days / np.timedelta64(-4368270,'D')
+str	m	2147483647:W	-6064191341006678	3942905522083794774 weeks / np.timedelta64(-6064191341006678,'2147483647W')
+str	m	1007180057:as	715	720133740755 attoseconds / np.timedelta64(715,'1007180057as')
+str	M	-1:ms	62035804799002	0004-03-01T00:00:00.998 / np.datetime64('0004-03-01T00:00:00.998','-1ms')
+str	M	1074905716:W	456355244017	OverflowError: Overflow when converting between datetime64 units / OverflowError: Overflow when converting between datetime64 units
+str	M	-1:W	-13356713	257956-01-26 / np.datetime64('257956-01-26','-1W')
+str	m	1:us	109920723407561168	109920723407561168 microseconds / np.timedelta64(109920723407561168,'us')
+str	M	773:M	9223372036854775806	OverflowError: Overflow when converting between datetime64 units / OverflowError: Overflow when converting between datetime64 units
+str	M	-1:h	39292792744	-4480531-06-23T08 / np.datetime64('-4480531-06-23T08','-1h')
+str	m	-60:h	121	-7260 hours / np.timedelta64(121,'-60h')
+str	m	-400:W	256	-102400 weeks / np.timedelta64(256,'-400W')
+str	M	-100:us	1	1969-12-31T23:59:59.999900 / np.datetime64('1969-12-31T23:59:59.999900','-100us')
+str	m	2:fs	1	2 femtoseconds / np.timedelta64(1,'2fs')
+str	m	-100:ps	9223372036854775807	100 picoseconds / np.timedelta64(9223372036854775807,'-100ps')
+str	M	15:s	9223372036854775807	OverflowError: Overflow when converting between datetime64 units / OverflowError: Overflow when converting between datetime64 units
+str	m	12:M	7983455662521366	95801467950256392 months / np.timedelta64(7983455662521366,'12M')
+str	M	-1475185410:ps	-171844224516618	1970-03-22T06:35:38.762517836308 / np.datetime64('1970-03-22T06:35:38.762517836308','-1475185410ps')
+as_string	420133746:s	9	auto	UTC	equiv	2089-10-26T22:21:54Z
+as_string	176:h	999999999	s	UTC	safe	20079954-09-13T00:00:00Z
+as_string	1:ns	-9762324107	ps	local	same_kind	1969-12-31T23:59:50.237675893000
+as_string	365:ps	9963	s	UTC	same_kind	1970-01-01T00:00:00Z
+as_string	-1:fs	-10302177770	fs	naive	no	1970-01-01T00:00:00.000010302177770
+as_string	722737412:as	1818	us	naive	same_kind	1970-01-01T00:00:00.000001
+as_string	24:h	-3129026	as	naive	unsafe	-6597-01-08T00:00:00.000000000000000000
+as_string	88:as	17	h	offset -1439	unsafe	1969-12-31T00-2359
+as_string	1:M	549755813888	generic	UTC	unsafe	NaT
+as_string	78:M	32769	ps	naive	no	TypeError: Cannot create a datetime string as units 'ps' from a NumPy datetime with units 'M' according to the rule 'no'
+as_string	5:ns	-321408000000000000	us	UTC	unsafe	1919-01-29T00:00:00.000000Z
+as_string	1:Y	9223372036854775806	ps	naive	unsafe	-9223372036854773840-01-01T00:00:00.000000000000
+as_string	64179453:D	0	x	UTC	unsafe	TypeError: Invalid datetime unit "x" in metadata
+as_string	3:ms	-387988491488648830	-	UTC	unsafe	-36882628-06-12T20:47:33.510Z
+as_string	1:generic	9223372036854775807	-	UTC	no	ValueError: Cannot convert a NumPy datetime value other than NaT with generic units
+as_string	1:as	3	h	local	same_kind	1970-01-01T01+0100
+as_string	170:s	2626	W	local	same_kind	TypeError: Cannot create a local timezone-based date string from a NumPy datetime without forcing 'unsafe' casting
+as_string	2075503357:fs	9223372036854775807	ms	naive	same_kind	OverflowError: Overflow when converting between datetime64 units
+as_string	1:us	-9223372036854775806	fs	naive	same_kind	-290308-12-21T19:59:05.224194000000000
+as_string	1891894705:m	-2	fs	naive	same_kind	-5225-10-16T11:10:00.000000000000000
+as_string	1:fs	114837	us	offset -721	safe	TypeError: Cannot create a datetime string as units 'us' from a NumPy datetime with units 'fs' according to the rule 'safe'
+as_string	4:as	0	x	local	unsafe	TypeError: Invalid datetime unit "x" in metadata
+as_string	24:W	43	s	local	unsafe	1989-10-12T01:00:00+0100
+as_string	24:ns	-331275964997551174	ns	naive	equiv	1718-01-20T21:34:00.058771824
+as_string	1:ps	-58468792640229	D	offset 330	same_kind	TypeError: Cannot create a local timezone-based date string from a NumPy datetime without forcing 'unsafe' casting
+as_string	2147483647:ps	-46	m	local	same_kind	1969-12-31T23:59
+as_string	1734020147:fs	-3089461682015854	ms	UTC	equiv	TypeError: Cannot create a datetime string as units 'ms' from a NumPy datetime with units 'fs' according to the rule 'equiv'
+as_string	86400:Y	-1	ps	UTC	same_kind	-84430-01-01T00:00:00.000000000000Z
+as_string	25:M	-3494	ns	local	same_kind	-5310-11-01T00:00:00.000000000
+as_string	1:generic	-123820800142	D	naive	same_kind	ValueError: Cannot convert a NumPy datetime value other than NaT with generic units
+as_string	2147483647:s	-12724542233	ps	local	unsafe	OverflowError: Overflow when converting between datetime64 units
+as_string	146097:us	-93261398560	h	offset -589	same_kind	1538-03-27T09-0949
+as_string	1:us	100000000000000001	M	UTC	unsafe	5138-11
+as_string	365:ms	-439486696021917	-	naive	unsafe	-5081305-09-02T08:53:20.295
+as_string	400:D	391	M	UTC	same_kind	2398-03
+as_string	453:W	1	auto	UTC	same_kind	1978-09-07
+as_string	3:h	-41974286552	fs	local	unsafe	-14363242-05-06T00:00:00.000000000000000
+as_string	1:generic	18895516652608	W	local	unsafe	ValueError: Cannot convert a NumPy datetime value other than NaT with generic units
+as_string	12:W	402209	x	x	unsafe	TypeError: Invalid datetime unit "x" in metadata
+as_string	100:fs	-58342400967281816	us	local	same_kind	1969-12-31T22:22:45.759903
+as_string	364:W	100000000001	h	local	equiv	TypeError: Cannot create a datetime string as units 'h' from a NumPy datetime with units 'W' according to the rule 'equiv'
+as_string	1:m	-40	h	local	unsafe	1969-12-31T23
+as_string	86400:s	-716212	fs	offset -1439	unsafe	0009-01-28T00:01:00.000000000000000-2359
+as_string	1964311799:h	-9223372036854775808	x	naive	no	TypeError: Invalid datetime unit "x" in metadata
+as_string	1:W	5069	s	offset 840	safe	2067-02-24T14:00:00+1400
+as_string	4:ms	308361600220	date	offset -60	no	TypeError: Invalid datetime unit "date" in metadata
+as_string	1:s	13576550400	-	local	safe	2400-03-23T01:00:00+0100
+as_string	620:as	-2147483650	s	UTC	unsafe	1969-12-31T23:59:59Z
+as_string	408:m	-15441219	s	x	equiv	TypeError: Cannot create a datetime string as units 's' from a NumPy datetime with units 'm' according to the rule 'equiv'
+as_string	562:m	925802776	ms	UTC	unsafe	991231-03-31T01:52:00.000Z
+as_string	34884457:fs	-161470811344	-	UTC	no	1969-12-31T22:26:07.178424915119792Z
+as_string	1:Y	-1	as	local	safe	1969-01-01T00:00:00.000000000000000000
+as_string	3:fs	-12977740975	auto	offset 330	unsafe	1970-01-01T05:29:59.999961066777075+0530
+as_string	12:M	2120069	fs	naive	unsafe	2122039-01-01T00:00:00.000000000000000
+as_string	704:Y	-1	fs	offset -1439	unsafe	1265-12-31T00:01:00.000000000000000-2359
+as_string	1:fs	9745046873045	-	x	same_kind	ValueError: Unsupported timezone input string "x"
+as_string	1:h	1	-	offset -442	no	TypeError: Cannot create a string with unit precision 'h' from the NumPy datetime, which has data at unit precision 'm', requires 'unsafe' or 'same_kind' casting
+as_string	400:M	135774008264141908	us	UTC	unsafe	OverflowError: Overflow when converting between datetime64 units
+as_string	892:h	-396	m	offset 60	unsafe	1929-09-15T01:00+0100
+as_string	3600:us	738432000277	us	local	unsafe	2054-03-29T01:00:00.997200+0100
+as_string	-10:ps	-63881761285340	fs	naive	unsafe	1970-01-01T00:10:38.817612853400000
+as_string	1:D	157111	fs	offset -60	same_kind	2400-02-26T23:00:00.000000000000000-0100
+as_string	1:ns	-1732827551494	W	offset 0	unsafe	1969-12-31
+as_string	368:D	-11869	ms	local	unsafe	-9989-05-24T00:00:00.000
+as_string	5:m	-72473626	s	offset 60	safe	1281-01-07T12:10:00+0100
+as_string	4:M	391	ps	offset -1439	same_kind	2100-04-30T00:01:00.000000000000-2359
+as_string	1:ms	-3643	ms	offset 330	same_kind	1970-01-01T05:29:56.357+0530
+as_string	6:s	-62926819200	-	naive	same_kind	-9995-07-28T00:00:00
+as_string	2:ms	16	as	local	same_kind	1970-01-01T01:00:00.032000000000000000+0100
+as_string	1:D	563873648	-	naive	unsafe	1545803-08-13
+as_string	106:W	1588202528385469	s	naive	same_kind	3226476316591682-04-23T00:00:00
+as_string	1:ps	9223372036854775806	auto	offset -720	same_kind	1970-04-17T06:02:52.036854775806-1200
+as_string	1000:D	2	ms	naive	unsafe	1975-06-24T00:00:00.000
+as_string	802:h	-1	ps	offset 330	safe	1969-11-28T19:30:00.000000000000+0530
+as_string	1000:ps	-137438953471	Y	naive	same_kind	1969
+as_string	700:Y	-2	M	naive	no	TypeError: Cannot create a datetime string as units 'M' from a NumPy datetime with units 'Y' according to the rule 'no'
+as_string	1:generic	-3779	-	UTC	unsafe	ValueError: Cannot convert a NumPy datetime value other than NaT with generic units
+as_string	25:M	3856	auto	local	safe	10003-05-01
+as_string	5:as	-576460752303423488	W	naive	same_kind	1969-12-31
+as_string	1:ns	-4136362057836518	auto	UTC	equiv	1969-11-14T03:00:37.942163482Z
+as_string	1:ns	747804761606	ps	local	unsafe	1970-01-01T01:12:27.804761606000+0100
+as_string	2142021199:Y	1	fs	UTC	unsafe	2142023169-01-01T00:00:00.000000000000000Z
+as_string	1000:ns	558075740317163	x	offset -60	safe	TypeError: Invalid datetime unit "x" in metadata
+as_string	60:ms	1073741825	h	UTC	same_kind	1972-01-16T15Z
+as_string	24:as	3411245703466	ms	local	equiv	TypeError: Cannot create a datetime string as units 'ms' from a NumPy datetime with units 'as' according to the rule 'equiv'
+as_string	1:generic	1107475563	ns	naive	unsafe	ValueError: Cannot convert a NumPy datetime value other than NaT with generic units
+as_string	5:h	-20977487	h	naive	no	-9996-07-01T05
+as_string	849:us	101	M	offset -1439	unsafe	1969-12
+as_string	1:generic	-22351555150810	auto	local	same_kind	ValueError: Cannot convert a NumPy datetime value other than NaT with generic units
+as_string	2147483647:h	-9223372036854775807	ps	naive	same_kind	OverflowError: Overflow when converting between datetime64 units
+as_string	7:ps	7275	s	offset -60	same_kind	1969-12-31T23:00:00-0100
+as_string	440:m	-167049639	Y	UTC	unsafe	-137781
+as_string	2147483647:ps	-1829974	us	offset 840	safe	TypeError: Cannot create a datetime string as units 'us' from a NumPy datetime with units 'ps' according to the rule 'safe'
+as_string	1:fs	1000000000000000	D	local	same_kind	TypeError: Cannot create a local timezone-based date string from a NumPy datetime without forcing 'unsafe' casting
+as_string	1:s	-211221892065	us	UTC	same_kind	-4724-08-23T04:12:15.000000Z
+as_string	12:h	999999998	x	local	no	TypeError: Invalid datetime unit "x" in metadata
+as_string	1:fs	-2260	auto	UTC	same_kind	1969-12-31T23:59:59.999999999997740Z
+as_string	1:D	2936259	W	UTC	same_kind	10009-03-16
+as_string	1517642589:s	1	fs	offset 330	unsafe	2018-02-03T12:53:09.000000000000000+0530
+as_string	5:M	-4968	W	naive	same_kind	-100-01-01
+as_string	1:Y	371	generic	offset 840	unsafe	NaT
+as_string	4:D	-180323	s	local	same_kind	-005-03-04T00:00:00
+as_string	2147483647:fs	118117162640261072	x	UTC	equiv	TypeError: Invalid datetime unit "x" in metadata
+as_string	125:Y	262146	-	naive	unsafe	32770220
+as_string	430:D	-31	D	offset 0	no	TypeError: Cannot create a local timezone-based date string from a NumPy datetime without forcing 'unsafe' casting
+as_string	640:us	100000000000000	as	local	same_kind	3998-01-29T18:46:40.000000000000000000+0100
+as_string	1:ns	-1000000000000	h	naive	same_kind	1969-12-31T23
+as_string	-1:h	1	-	offset -1439	equiv	TypeError: Cannot create a string with unit precision 'h' from the NumPy datetime, which has data at unit precision 'm', requires 'unsafe' or 'same_kind' casting
+as_string	1:W	418576	ps	naive	safe	9992-02-27T00:00:00.000000000000
+as_string	1398004502:ps	-270148970377923	auto	local	no	OverflowError: Overflow when converting between datetime64 units
+as_string	60:h	99999	generic	UTC	unsafe	NaT
+as_string	1:W	2147483649	ns	UTC	safe	41159243-09-17T00:00:00.000000000Z
+as_string	1:M	-475244044496805152	generic	UTC	unsafe	NaT
+as_string	1:ms	-10	fs	offset -1290	same_kind	1969-12-31T02:29:59.990000000000000-2130
+as_string	10:ps	17592186044418	s	UTC	same_kind	1970-01-01T00:02:55Z
+as_string	62:ms	0	-	naive	same_kind	1970-01-01T00:00:00.000
+as_string	1000000:s	-61972	auto	local	safe	0006-03-09T11:33:20
+as_string	60:ps	3490153	h	x	no	TypeError: Cannot create a datetime string as units 'h' from a NumPy datetime with units 'ps' according to the rule 'no'
+as_string	7:as	-4	m	local	same_kind	1969-12-31T23:59
+as_string	10:m	6482016	ps	offset 330	same_kind	2093-03-30T05:30:00.000000000000+0530
+as_string	803:s	-22920	date	x	same_kind	TypeError: Invalid datetime unit "date" in metadata
+as_string	-968:s	0	Y	UTC	safe	TypeError: Cannot create a datetime string as units 'Y' from a NumPy datetime with units 's' according to the rule 'safe'
+as_string	-1:m	-19543680	as	naive	unsafe	2007-02-28T00:00:00.000000000000000000
+as_string	5:m	844560288	ns	local	same_kind	9998-12-01T01:00:00.000000000+0100
+string_dtype	1:ms	text:1577-0\xc3\xa9-24T10	ValueError: Error parsing datetime string "1577-0é-24T10" at position 5
+string_dtype	1:Y	text:1699-05-05 05:37:04.924765+00	-271 W UserWarning: no explicit representation of timezones available for np.datetime64
+string_dtype	1:ps	text:1757-02-12 20	-3258757169723211776
+string_dtype	1:s	text:2000-01-01T23:60	ValueError: Minutes out of range in datetime string "2000-01-01T23:60"
+string_dtype	1:ns	text:1914-11-22 0141	ValueError: Error parsing datetime string "1914-11-22 0141" at position 13 W UserWarning: no explicit representation of timezones available for np.datetime64
+string_dtype	1:h	text:2502-04-08T19:45:49+00:60	ValueError: Timezone minutes offset out of range in datetime string "2502-04-08T19:45:49+00:60" W UserWarning: no explicit representation of timezones available for np.datetime64
+string_dtype	1:us	text:1539-60-038 17:043:31.198835674	ValueError: Month out of range in datetime string "1539-60-038 17:043:31.198835674"
+string_dtype	137:m	text:2000-01-01T23:59:60	ValueError: Seconds out of range in datetime string "2000-01-01T23:59:60"
+string_dtype	1:h	text:1922-06-19T67:11:57	ValueError: Hours out of range in datetime string "1922-06-19T67:11:57"
+discover_strings	U	10	0	2047-12-94	ValueError: Day out of range in datetime string "2047-12-94"
+discover_strings	U	19	0	1796-09-12T78:04:39	ValueError: Hours out of range in datetime string "1796-09-12T78:04:39"
+discover_strings	S	33	0	2281-05-23T04:05:43.2316032991+24|1960-12|2131-01|1407|1622-06	ValueError: Timezone hours offset out of range in datetime string "2281-05-23T04:05:43.2316032991+24" W UserWarning: no explicit representation of timezones available for np.datetime64
+discover_strings	U	22	0	1781-08-21T14:42:11.79|1753-09-07  04	ValueError: Error parsing datetime string "1753-09-07  04" at position 11
+discover_strings	U	37	1	2201-04-14 14:25:10.393652/72+0335919	ValueError: Error parsing datetime string "2201-04-14 14:25:10.393652/72+0335919" at position 26 W UserWarning: no explicit representation of timezones available for np.datetime64
+discover_strings	S	16	0	1671|2340-08-01T05|1681|2000-01-01T23:60	ValueError: Minutes out of range in datetime string "2000-01-01T23:60"
+discover_strings	U	10	1	1976-07-09|0009-01-01|2458	1:D
+discover_strings	S	40	0	9051-07-18|1625-06-27 10:51:03.30058963694034885-05	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [D] and [as]. W UserWarning: no explicit representation of timezones available for np.datetime64
+discover_strings	U	16	1	12-3|2121-06-16 22:55|157-11-19T16:97	ValueError: Error parsing datetime string "12-3" at position 3
+discover_strings	S	13	0	2000-01-01T24|--	ValueError: Hours out of range in datetime string "2000-01-01T24"
+discover_strings	U	41	0	2002-11-11T00:02:38.735486791082377298774	ValueError: Error parsing datetime string "2002-11-11T00:02:38.735486791082377298774" at position 38 W UserWarning: no explicit representation of timezones available for np.datetime64
+discover_strings	U	24	0	2000-01-01T23:59:60|127850413448-10-14 21:56	ValueError: Seconds out of range in datetime string "2000-01-01T23:59:60"
+discover_strings	S	30	0	2080-07-25|2134-09-03 09:27:50.5108201101|1913-10-07 07	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [D] and [ps].
+discover_strings	S	19	0	nAt|1756-03-19T05:07|2000-01-01T23:59:60|15853|2006-0-03	ValueError: Seconds out of range in datetime string "2000-01-01T23:59:60"
+discover_strings	S	40	0	1583-05-05 19:15:17.683+00:60|0166-04-05|389473984166636-11-30 12:34:31.880662608	ValueError: Timezone minutes offset out of range in datetime string "1583-05-05 19:15:17.683+00:60" W UserWarning: no explicit representation of timezones available for np.datetime64
+from_strings	U	4	m	1:s	17,1,0	8,0,0	NaT|NaT|5167|5167|x|7068|7068|7068|5167|5167	-1234567890123,-1234567890123,-1234567890123,-1234567890123,-1234567890123,-1234567890123,-1234567890123,-1234567890123,-1234567890123,-1234567890123 ValueError: Could not convert object to NumPy timedelta
+from_strings	S	10	M	1:M	10,4,0	8,4,0	NaT	-9223372036854775808 ok
+from_strings	U	8	m	5:us	32,3,0	24,0,0	NaT|13193361	-9223372036854775808,13193361 ok
+from_strings	U	10	M	1:Y	44,8,0	8,0,1	|2001	-9223372036854775808,31 ok
+from_strings	S	8	m	1:Y	8,0,0	8,0,0	x|36207330	-1234567890123,-1234567890123 ValueError: Could not convert object to NumPy timedelta
+from_strings	U	16	M	1:us	72,8,0	24,0,0	NaT|2001	-9223372036854775808,978307200000000 ok
+from_strings	U	5	m	1:s	20,4,0	16,0,1	NaT|NaT|78532|NaT|NaT|50608|NaT|78532|48408|50608	-9223372036854775808,-9223372036854775808,78532,-9223372036854775808,-9223372036854775808,50608,-9223372036854775808,78532,48408,50608 ok
+from_strings	U	2	M	1:us	16,0,0	24,0,1	x|12|12	-1234567890123,-1234567890123,-1234567890123 ValueError: Error parsing datetime string "x" at position 0
+from_strings	S	20	m	5:us	28,4,0	24,0,0	650796871|NaT|249316342|650796871|495656163|249316342|NaT|NaT|249316342|369532522	650796871,-9223372036854775808,249316342,650796871,495656163,249316342,-9223372036854775808,-9223372036854775808,249316342,369532522 ok
+from_strings	U	2	m	1:s	8,0,1	24,0,0	35|39|65|35|65|15|35|65|?|65	35,39,65,35,65,15,35,65,-1234567890123,-1234567890123 ValueError: Could not convert object to NumPy timedelta
+from_strings	S	4	m	1:us	12,0,0	24,4,0	7399|5468|5468|9612|5468|6747|9612|7399|5468|?	-1234567890123,-1234567890123,-1234567890123,-1234567890123,-1234567890123,-1234567890123,-1234567890123,-1234567890123,-1234567890123,-1234567890123 ValueError: Could not convert object to NumPy timedelta
+from_strings	U	16	m	1:Y	64,2,1	9,8,1	346605781|44858064	346605781,44858064 ok
+from_strings	U	19	M	1:M	80,2,1	8,4,0	?|2001	-1234567890123,-1234567890123 ValueError: Error parsing datetime string "?" at position 0
+from_strings	U	2	M	1:Y	11,2,0	24,4,0	7|	-1963,-9223372036854775808 ok
+from_strings	U	8	m	1:us	32,0,1	24,0,0	NaT|29567492	-9223372036854775808,29567492 ok
+from_strings	S	5	m	1:generic	5,2,0	8,8,1	44741|x|44741	-1234567890123,-1234567890123,-1234567890123 ValueError: Could not convert object to NumPy timedelta W DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+from_strings	U	4	m	1:Y	16,8,0	8,0,0	2396	2396 ok
+from_strings	U	8	M	1:D	32,2,0	16,0,0	|NaT|?	-1234567890123,-1234567890123,-1234567890123 ValueError: Error parsing datetime string "?" at position 0
+from_strings	U	4	m	1:Y	20,2,1	8,1,0	4664|677|677|NaT|5244|6628|4664|5244|677|677	4664,677,677,-9223372036854775808,5244,6628,4664,5244,677,677 ok
+from_strings	S	16	M	1:D	19,8,0	24,4,1	2001-02	11354 ok
+from_strings	U	4	M	1:D	16,4,1	8,0,0	2001|	11323,-9223372036854775808 ok
+from_strings	S	20	M	1:D	24,1,0	9,8,1	NaT|2001|NaT|NaT|2001-02|NaT|x|2001-02|2001-02-03|2001-02	-1234567890123,-1234567890123,-1234567890123,-1234567890123,-1234567890123,-1234567890123,-1234567890123,-1234567890123,-1234567890123,-1234567890123 ValueError: Error parsing datetime string "x" at position 0
+from_strings	U	8	M	1:s	34,2,0	8,4,1	x|NaT	-1234567890123,-1234567890123 ValueError: Error parsing datetime string "x" at position 0
+from_strings	U	4	m	5:us	16,2,1	9,0,0	8929|8929|3165|x|3165|3165|NaT|9419|3165|8622	-1234567890123,-1234567890123,-1234567890123,-1234567890123,-1234567890123,-1234567890123,-1234567890123,-1234567890123,-1234567890123,-1234567890123 ValueError: Could not convert object to NumPy timedelta
+from_strings	U	19	m	1:Y	84,4,1	9,8,1	x|478144578	-1234567890123,-1234567890123 ValueError: Could not convert object to NumPy timedelta
+from_strings	U	19	m	5:us	76,8,0	24,0,1	?	-1234567890123 ValueError: Could not convert object to NumPy timedelta
+from_strings	S	10	m	1:s	10,0,0	8,8,1	312332527	312332527 ok
+from_strings	U	1	M	1:Y	8,4,0	16,0,0	||?	-9223372036854775808,-9223372036854775808,-1234567890123 ValueError: Error parsing datetime string "?" at position 0
+from_strings	U	8	M	1:Y	32,0,1	16,8,1	2001||2001|2001|NaT|2001|2001|?|2001|2001	-1234567890123,-1234567890123,-1234567890123,-1234567890123,-1234567890123,-1234567890123,-1234567890123,-1234567890123,-1234567890123,-1234567890123 ValueError: Error parsing datetime string "?" at position 0
+from_strings	U	19	m	1:s	84,0,0	8,8,0	?|309019144	-1234567890123,-1234567890123 ValueError: Could not convert object to NumPy timedelta
+from_strings	U	5	m	1:us	28,4,1	8,8,1	14607|34684	14607,34684 ok
+from_strings	U	19	M	1:s	80,1,0	8,0,1	2001-02-03T04|2001-02|2001-02-03|NaT|NaT|NaT||2001-02-03||2001-02-03T04:05:06	981172800,980985600,981158400,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,981158400,-9223372036854775808,981173106 ok
+from_strings	U	5	M	1:us	20,3,1	24,8,1	?	-1234567890123 ValueError: Error parsing datetime string "?" at position 0
+from_strings	U	24	M	1:D	98,8,1	24,0,1	2001-02|2001-02-03|	11354,11356,-9223372036854775808 ok
+from_strings	U	16	m	1:us	64,0,0	12,0,1	233951458|76852139|233951458|x|233951458|NaT|NaT|796286574|NaT|796286574	-1234567890123,-1234567890123,-1234567890123,-1234567890123,-1234567890123,-1234567890123,-1234567890123,-1234567890123,-1234567890123,-1234567890123 ValueError: Could not convert object to NumPy timedelta
+from_strings	U	20	m	1:s	84,8,1	8,0,1	x	-1234567890123 ValueError: Could not convert object to NumPy timedelta
+from_strings	S	24	m	1:us	24,0,0	8,0,0	54097311	54097311 ok
+from_strings	S	24	M	1:us	24,0,0	8,0,0	2001-02-03T04:05|2001-02-03T04|2001-02-03T04:05:06.789|2001|2001-02-03T04:05:06.789|NaT|||2001-02-03T04:05:06|2001-02-03	981173100000000,981172800000000,981173106789000,978307200000000,981173106789000,-9223372036854775808,-9223372036854775808,-9223372036854775808,981173106000000,981158400000000 ok
+from_strings	U	4	M	1:us	16,0,1	8,0,0	?	-1234567890123 ValueError: Error parsing datetime string "?" at position 0
+from_strings	S	24	m	5:us	32,0,0	8,8,1	?|907466093|907466093	-1234567890123,-1234567890123,-1234567890123 ValueError: Could not convert object to NumPy timedelta
+from_strings	S	20	M	1:us	24,0,0	24,8,0	?|NaT	-1234567890123,-1234567890123 ValueError: Error parsing datetime string "?" at position 0
+from_strings	U	24	M	1:s	97,3,1	8,4,0	2001-02||2001-02-03T04:05:06|2001-02-03T04|2001-02-03T04:05:06|2001-02|2001-02-03T04:05:06|NaT|2001-02-03T04:05|2001-02	980985600,-9223372036854775808,981173106,981172800,981173106,980985600,981173106,-9223372036854775808,981173100,980985600 ok
+from_strings	U	8	m	5:s	33,0,0	8,0,1	13066261|77578978|13066261|NaT|77578978|13066261|13066261|77578978|74016295|74016295	13066261,77578978,13066261,-9223372036854775808,77578978,13066261,13066261,77578978,74016295,74016295 ok
+from_strings	S	20	M	1:M	22,0,0	8,1,0	?	-1234567890123 ValueError: Error parsing datetime string "?" at position 0
+from_strings	U	4	m	5:Y	17,4,1	8,8,0	6145|9068	6145,9068 ok
+from_strings	S	24	m	5:s	32,0,0	24,8,0	323166600|323166600|323166600	323166600,323166600,323166600 ok
+from_strings	S	16	m	1:us	16,0,0	16,0,0	?	-1234567890123 ValueError: Could not convert object to NumPy timedelta
+from_strings	U	1	M	1:Y	4,4,1	16,0,0	?	-1234567890123 ValueError: Error parsing datetime string "?" at position 0
+from_strings	U	8	m	1:Y	34,3,1	24,8,0	NaT|NaT|63214155|31884511|66556325|x|63214155|31884511|63214155|63214155	-1234567890123,-1234567890123,-1234567890123,-1234567890123,-1234567890123,-1234567890123,-1234567890123,-1234567890123,-1234567890123,-1234567890123 ValueError: Could not convert object to NumPy timedelta
+from_strings	S	4	m	1:generic	7,0,0	16,0,1	8992	8992 ok W DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.
+from_strings	U	20	M	1:s	80,8,0	8,0,1	2001-02-03T04|NaT|x	-1234567890123,-1234567890123,-1234567890123 ValueError: Error parsing datetime string "x" at position 0
+from_strings	S	16	M	1:Y	16,2,0	24,4,1	|NaT|NaT	-9223372036854775808,-9223372036854775808,-9223372036854775808 ok
+from_strings	U	5	M	1:M	24,0,0	8,0,0	2001|2001	372,372 ok
+from_strings	S	20	m	1:s	21,3,0	8,4,0	x	-1234567890123 ValueError: Could not convert object to NumPy timedelta
+from_strings	U	4	M	1:D	19,0,1	24,0,1	?|2001	-1234567890123,-1234567890123 ValueError: Error parsing datetime string "?" at position 0
+from_strings	U	10	M	1:Y	44,0,0	16,0,1	|2001||NaT||2001|NaT||2001|NaT	-9223372036854775808,31,-9223372036854775808,-9223372036854775808,-9223372036854775808,31,-9223372036854775808,-9223372036854775808,31,-9223372036854775808 ok
+from_strings	U	16	m	1:s	68,8,0	8,0,1	613911028|x	-1234567890123,-1234567890123 ValueError: Could not convert object to NumPy timedelta
+from_strings	U	8	M	1:M	33,8,0	12,0,1	NaT||?	-1234567890123,-1234567890123,-1234567890123 ValueError: Error parsing datetime string "?" at position 0
+itemsize	U	m	1000:Y	21
+itemsize	U	M	3600:m	35
+itemsize	U	m	428:ns	21
+itemsize	S	m	1:s	21
+itemsize	U	m	2147483647:as	21
+itemsize	S	M	381:fs	54
+itemsize	S	m	60:us	21
+itemsize	U	m	146097:D	21
+itemsize	U	M	2147483647:ms	42
+itemsize	U	M	3:Y	22
+itemsize	U	m	1000000:us	21
+itemsize	U	m	1:ms	21
+itemsize	S	M	5:s	38
+itemsize	U	M	2147483647:ps	51
+itemsize	U	m	1:fs	21
+itemsize	S	m	461:ms	21
+itemsize	U	M	400:ns	48
+itemsize	U	M	86400:s	38
+itemsize	S	M	257074739:ps	51
+itemsize	S	M	1000000:M	25
+itemsize	U	m	1:s	21
+itemsize	U	M	2147483647:as	57
+itemsize	S	M	684:h	32
+itemsize	S	m	100:h	21
+itemsize	U	m	1:generic	21
+itemsize	S	m	60:Y	21
+itemsize	S	M	1:generic	4
+itemsize	U	M	5:h	32
+itemsize	U	m	100:h	21
+itemsize	U	m	1:W	21
+itemsize	S	M	902582285:W	28
+itemsize	U	M	2:M	25
+itemsize	S	M	7:m	35
+itemsize	S	m	12:ps	21
+itemsize	S	M	842:ms	42
+itemsize	U	m	12:M	21
+itemsize	U	m	1:ps	21
+itemsize	U	M	915:us	45
+itemsize	U	M	7:fs	54
+itemsize	U	M	6:W	28
+itemsize	S	m	5:as	21
+itemsize	S	m	1:m	21
+itemsize	S	m	1:generic	21
+itemsize	U	M	3:D	28
+to_strings	U	22	m	1:us	24,0,0	88,4,1	-263855944	-263855944 microsecon ok
+to_strings	U	4	m	1:s	12,0,1	24,1,0	96926,19894,89276,9096,24053,-4,98626,56234,34674,33368	9692|1989|8927|9096|2405|-4 s|9862|5623|3467|3336 ok
+to_strings	U	3	M	1:generic	8,8,1	16,8,0	-9223372036854775808	NaT ok
+to_strings	S	25	M	7:D	9,1,0	25,1,0	95615,-9223372036854775808	3802-07-01|NaT ok
+to_strings	U	3	m	1:Y	9,0,1	16,4,1	1000000000000,4803	100|480 ok
+to_strings	S	25	m	7:us	16,0,1	29,3,0	56067,-9223372036854775808	392469 microseconds|NaT ok
+to_strings	U	21	M	1:Y	12,8,0	85,0,1	8886,1361,1362	10856|3331|3332 ok
+to_strings	S	5	M	1:generic	8,0,0	6,0,0	-9223372036854775808,87629	NaT|##### ValueError: Cannot convert a NumPy datetime value other than NaT with generic units
+to_strings	U	10	M	1:Y	9,4,0	48,2,0	4562	6532 ok
+to_strings	S	3	M	1:D	12,0,1	3,1,0	-1000000000,54920	-2|### RuntimeError: The string provided for NumPy ISO datetime formatting was too short, with length 3
+to_strings	U	20	m	1:s	8,1,0	80,0,0	-261414620372,1176	-261414620372 second|1176 seconds ok
+to_strings	S	30	M	7:Y	12,4,1	32,2,0	321	4217 ok
+to_strings	S	30	m	1:us	16,0,0	30,8,0	-9223372036854775808	NaT ok
+to_strings	U	21	M	1:s	9,0,1	84,0,1	35811,93689,54157	1970-01-01T09:56:51|1970-01-02T02:01:29|1970-01-01T15:02:37 ok
+to_strings	S	20	M	1:D	24,8,1	23,0,0	-192095276820014,53352,16760	-525939002445-02-02|2116-01-28|2015-11-21 ok
+to_strings	U	21	M	7:Y	8,8,1	85,4,0	-9223372036854775808,2014	NaT|16068 ok
+to_strings	U	1	m	1:generic	8,0,0	4,0,0	59045,13392	5|1 ok
+to_strings	S	1	M	1:D	8,0,1	4,0,0	1982,43177,88985,67161,68475,84998,6582,87532,31330,22331	|#|#|#|#|#|#|#|#|# RuntimeError: The string provided for NumPy ISO datetime formatting was too short, with length 1
+to_strings	S	20	m	1:s	24,8,1	20,0,0	180	180 seconds ok
+to_strings	U	11	M	1:D	24,4,0	46,1,0	18526,76933,28073,18531,42688,79944,74195,41044,82070,65466	2020-09-21|2180-08-20|2046-11-11|2020-09-26|2086-11-16|2188-11-17|2173-02-20|2082-05-17|2194-09-13|2149-03-29 ok
+to_strings	U	21	m	7:s	24,4,1	87,0,0	47423,222182870	331961 seconds|1555280090 seconds ok
+to_strings	U	3	m	1:generic	8,0,1	15,3,1	58984,18466,15657,12295,9190,12423,-1000000000,54242,38523,66113	589|184|156|122|919|124|-10|542|385|661 ok
+to_strings	S	25	M	1:s	24,0,0	26,8,0	42247,-9223372036854775808,19980	1970-01-01T11:44:07|NaT|1970-01-01T05:33:00 ok
+to_strings	U	30	M	1:s	12,8,1	120,3,1	73008,-9223372036854775808	1970-01-01T20:16:48|NaT ok
+to_strings	U	20	M	1:D	8,1,0	81,8,1	70908	2164-02-21 ok
+to_strings	U	1	m	1:Y	9,0,0	4,2,1	2075	2 ok
+to_strings	S	5	M	1:generic	12,0,0	8,0,0	65808,69543,38463,14387,7973,20890,86112,73658,98921,53690	#####|#####|#####|#####|#####|#####|#####|#####|#####|##### ValueError: Cannot convert a NumPy datetime value other than NaT with generic units
+to_strings	S	3	m	1:generic	8,1,0	3,8,0	41191,22250,22007,65323,93049,76775,40756,11971,-9223372036854775808,34632	411|222|220|653|930|767|407|119|NaT|346 ok
+to_strings	U	25	M	7:D	8,0,1	101,4,0	1000000000000	19165351018-12-03 ok
+to_strings	U	30	M	1:D	9,8,0	120,4,0	15839	2013-05-14 ok
+to_strings	S	19	m	1:s	8,0,1	22,8,0	27003,20735,59527,20453,9332,62968,67540,25186,28144,55735	27003 seconds|20735 seconds|59527 seconds|20453 seconds|9332 seconds|62968 seconds|67540 seconds|25186 seconds|28144 seconds|55735 seconds ok
+to_strings	U	4	m	1:us	9,0,1	19,0,0	2237116307201	2237 ok
+to_strings	S	21	M	1:D	16,0,1	21,0,0	55435,2457,49295	2121-10-11|1976-09-23|2104-12-19 ok
+to_strings	S	10	m	7:D	8,8,0	10,2,0	23139,22286	161973 day|156002 day ok
+to_strings	U	19	m	7:Y	16,0,1	76,0,1	720,3637,2512,1171,8758,5108,8190,7803,1000000000000,8232	5040 years|25459 years|17584 years|8197 years|61306 years|35756 years|57330 years|54621 years|7000000000000 years|57624 years ok
+to_strings	U	11	m	1:us	8,1,0	45,2,1	70201	70201 micro ok
+to_strings	S	10	M	1:D	9,0,0	13,0,0	25467,34376	2039-09-23|2064-02-13 ok
+to_strings	S	4	M	1:s	12,1,0	12,1,0	52094,44766	197|#### RuntimeError: The string provided for NumPy ISO datetime formatting was too short, with length 4
+to_strings	U	25	M	1:s	8,0,1	101,0,1	57854,81118,-9223372036854775808	1970-01-01T16:04:14|1970-01-01T22:31:58|NaT ok
+to_strings	S	10	M	1:us	8,8,1	10,0,0	78680,74937,1393,44548,7808,43145,23061,36164,95075,41986	1970-01-01|##########|##########|##########|##########|##########|##########|##########|##########|########## RuntimeError: The string provided for NumPy ISO datetime formatting was too short, with length 10
+to_strings	U	30	M	1:s	8,4,0	122,0,1	21534	1970-01-01T05:58:54 ok
+to_strings	U	25	m	1:D	8,1,0	104,1,0	11950,74708,74244,86260,44130,18962,45545,85080,99144,33838	11950 days|74708 days|74244 days|86260 days|44130 days|18962 days|45545 days|85080 days|99144 days|33838 days ok
+to_strings	S	21	M	1:D	24,4,1	23,2,0	45530,93120,75742,70843,76492,46383,1000000000000,63576,60851,45748	2094-08-28|2224-12-15|2177-05-17|2163-12-18|2179-06-06|2096-12-28|2737908976-12-27|2144-01-25|2136-08-09|2095-04-03 ok
+to_strings	U	22	m	7:s	16,0,1	96,0,1	-7929161920687	-55504133444809 secon ok
+to_strings	S	22	m	1:D	24,4,0	22,4,0	-9223372036854775808	NaT ok
+to_strings	S	4	M	1:s	12,0,1	8,2,0	87832,-9223372036854775808,93814	197|####|#### RuntimeError: The string provided for NumPy ISO datetime formatting was too short, with length 4
+to_strings	U	22	M	1:D	8,0,0	88,0,1	-9223372036854775808	NaT ok
+to_strings	S	30	M	7:D	12,0,0	38,2,0	43205	2798-01-15 ok
+to_strings	U	25	M	1:D	12,0,1	100,1,0	1000000000000,70335	2737908976-12-27|2162-07-28 ok
+to_strings	U	11	M	1:Y	8,0,1	44,2,1	3993	5963 ok
+to_strings	S	4	m	1:s	8,8,1	4,1,0	-9223372036854775808	NaT ok
+to_strings	U	21	m	1:generic	9,0,0	84,1,0	1000000000000,42579,27182	1000000000000 generic|42579 generic time un|27182 generic time un ok
+to_strings	U	30	m	1:generic	9,0,1	128,3,0	58633,71501,88936	58633 generic time un|71501 generic time un|88936 generic time un ok
+to_strings	U	20	M	7:Y	8,0,0	83,0,0	1000000000000,2681,8167	7000000001970|20737|59139 ok
+to_strings	S	5	M	1:Y	9,4,0	5,0,0	6943,-1000000000	8913|-999 RuntimeError: The string provided for NumPy ISO datetime formatting was too short, with length 5

@@ -4,11 +4,11 @@
 //! `numpy/_core/src/multiarray/arraytypes.c.src` and of `array_from_text` with its
 //! helpers in `numpy/_core/src/multiarray/ctors.c`.
 
-use super::numpyos::{
-    ByteStream, ScanError, ascii_ftolf, ascii_ftolf_long, ascii_strtod, ascii_strtold,
-    pyos_strtol, pyos_strtoul, scan_signed, scan_unsigned, strtoll, strtoull,
-};
 use super::is_space;
+use super::numpyos::{
+    ByteStream, ScanError, ascii_ftolf, ascii_ftolf_long, ascii_strtod, ascii_strtold, pyos_strtol,
+    pyos_strtoul, scan_signed, scan_unsigned, strtoll, strtoull,
+};
 use crate::error::Error;
 use rnp_math::{Complex, f16};
 
@@ -186,7 +186,10 @@ impl TextNumber for Complex<f32> {
 /// This simplifies the functions that skip separators.  To be exact, the space at the
 /// end is only added if there is one already, which makes no difference.
 fn clean_separator(separator: &[u8]) -> Vec<u8> {
-    let separator = &separator[..separator.iter().position(|&ch| ch == 0).unwrap_or(separator.len())];
+    let separator = &separator[..separator
+        .iter()
+        .position(|&ch| ch == 0)
+        .unwrap_or(separator.len())];
     let mut clean = Vec::with_capacity(separator.len() + 2);
     if separator.first().is_some_and(|&ch| !is_space(ch)) {
         clean.push(b' ');
@@ -378,4 +381,115 @@ pub fn from_file<T: TextNumber, S: ByteStream>(
     count: Option<usize>,
 ) -> Result<Vec<T>, Error> {
     read_all(&mut File(stream), separator, count)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::numpyos::ReadStream;
+    use super::*;
+
+    const UNMATCHED: &str = "string or file could not be read to its end due to unmatched data";
+
+    /// Reads all elements both ways, which have to agree.
+    fn read<T: TextNumber + PartialEq + std::fmt::Debug>(
+        text: &str,
+        separator: &str,
+    ) -> Result<Vec<T>, Error> {
+        let result = from_string(text.as_bytes(), separator.as_bytes(), None);
+        let mut stream = ReadStream::new(text.as_bytes());
+        assert_eq!(
+            from_file(&mut stream, separator.as_bytes(), None),
+            result,
+            "{text}"
+        );
+        result
+    }
+
+    #[test]
+    fn separators() {
+        for (text, separator) in [
+            ("1 2 3", " "),
+            ("1\n\t2  3 ", " "),
+            ("1,2,3", ","),
+            ("1 , 2,\n3", ","),
+            ("1,2,3,", ","),
+            ("1 - 2 -  3", "-"),
+            ("1 a b 2a  b3", " a   b"),
+            ("1ab2ab3", "ab"),
+        ] {
+            assert_eq!(read(text, separator), Ok(vec![1.0, 2.0, 3.0]), "{text}");
+        }
+        for (text, separator) in [
+            ("1 2", ","),
+            ("1,2", " "),
+            ("1,,2", ","),
+            ("1a2", "ab"),
+            ("1x", " "),
+        ] {
+            assert_eq!(
+                read::<f64>(text, separator).unwrap_err().message(),
+                UNMATCHED,
+                "{text}"
+            );
+        }
+        assert_eq!(read::<f64>("", ","), Ok(vec![]));
+    }
+
+    #[test]
+    fn count() {
+        let read = |count| from_string::<i64>(b"1 2 3 x", b" ", Some(count));
+        assert_eq!(read(0), Ok(vec![]));
+        assert_eq!(read(2), Ok(vec![1, 2]));
+        assert_eq!(read(3), Ok(vec![1, 2, 3]));
+        assert_eq!(read(4).unwrap_err().message(), UNMATCHED);
+        // Fewer elements than requested.
+        assert_eq!(from_string::<i64>(b"1 2", b" ", Some(5)), Ok(vec![1, 2]));
+        // The separator behind the last element is optional.
+        assert_eq!(from_string::<i64>(b"1,2;", b",", Some(2)), Ok(vec![1, 2]));
+    }
+
+    #[test]
+    fn integers_wrap() {
+        assert_eq!(read("300 -1", " "), Ok(vec![44i8, -1]));
+        assert_eq!(read("70000", " "), Ok(vec![4464u16]));
+        assert_eq!(read("-1", " "), Ok(vec![LongLong(-1)]));
+        assert_eq!(read("-1", " "), Ok(vec![ULongLong(u64::MAX)]));
+        // Only the functions for files accept negative numbers for unsigned types.
+        assert!(from_string::<u8>(b"-1", b" ", None).is_err());
+        let mut stream = ReadStream::new(&b"-1"[..]);
+        assert_eq!(from_file::<u8, _>(&mut stream, b" ", None), Ok(vec![255]));
+    }
+
+    #[test]
+    fn other_types() {
+        assert_eq!(read("0 1 0.5 nan", " "), Ok(vec![false, true, true, true]));
+        assert_eq!(
+            read("1.5 1e6", " "),
+            Ok(vec![f16::from_f64(1.5), f16::INFINITY])
+        );
+        assert_eq!(read("0.1", " "), Ok(vec![0.1f32]));
+        assert_eq!(read("0.1", " "), Ok(vec![LongDouble(0.1)]));
+        assert_eq!(from_string(b"0x10", b" ", None), Ok(vec![LongDouble(16.0)]));
+    }
+
+    #[test]
+    fn complex_numbers() {
+        let wanted = [(1.0, 0.0), (0.0, 2.0), (1.0, -2.0)];
+        assert_eq!(
+            read("1 2j 1-2j", " "),
+            Ok(wanted.map(|(re, im)| Complex::new(re, im)).to_vec())
+        );
+        assert_eq!(
+            read("1+2j,3", ","),
+            Ok(vec![Complex::new(1f32, 2.0), Complex::new(3.0, 0.0)])
+        );
+        // An incomplete imaginary part is skipped in a string, but an error in a file.
+        assert_eq!(
+            from_string(b"1+2 3", b" ", None),
+            Ok(vec![Complex::new(1.0, 0.0), Complex::new(3.0, 0.0)])
+        );
+        let mut stream = ReadStream::new(&b"1+2 3"[..]);
+        let error = from_file::<Complex<f64>, _>(&mut stream, b" ", None).unwrap_err();
+        assert_eq!(error.message(), UNMATCHED);
+    }
 }

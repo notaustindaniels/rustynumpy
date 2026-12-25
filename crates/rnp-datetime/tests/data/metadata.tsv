@@ -1,0 +1,734 @@
+typestr	timedelta64[144ps]	m 144:ps m8[144ps]
+typestr	m8[ms/9223372036854775807]	m -1000:us m8[-1000us]
+typestr	M8[ps/-10]	M -100:fs M8[-100fs]
+typestr	M8[us/1]	M 1:us M8[us]
+typestr	m8[ps/4294967297]	m 1:ps m8[ps]
+typestr	datetime64[ms/1000000]	M 1:ns M8[ns]
+typestr	M8[ps]	M 1:ps M8[ps]
+typestr	datetime64[1as/4294967297]	M 1:as M8[as]
+typestr	datetime64[6m]	M 6:m M8[6m]
+typestr	M8[W/12]	M 14:h M8[14h]
+typestr	datetime64[1W/-5]	M -2016:m M8[-2016m]
+typestr	M8[1W]	M 1:W M8[W]
+typestr	timedelta64[528ns/5000]	m 105600:fs m8[105600fs]
+typestr	datetime64[Y/365]	M 1:D M8[D]
+typestr	timedelta64[790D]	m 790:D m8[790D]
+typestr	M8[146097m/-4]	M -2191455:s M8[-2191455s]
+typestr	datetime64[100060fs]	M 100060:fs M8[100060fs]
+typestr	m8[ps/1000000]	m 1:as m8[as]
+typestr	timedelta64[374m]	m 374:m m8[374m]
+typestr	m8[623ns/9223372036854775807]	m -623000:ps m8[-623000ps]
+typestr	m8[m/-1]	m -60:s m8[-60s]
+typestr	m8[M/-1]	m -4:W m8[-4W]
+typestr	timedelta64[24D/-6]	m -96:h m8[-96h]
+typestr	timedelta64	m 1:generic m8
+typestr	timedelta64[D/1]	m 1:D m8[D]
+typestr	M8[Y/4294967297]	M 1:Y M8[Y]
+typestr	timedelta64[688M]	m 688:M m8[688M]
+typestr	timedelta64[Y/4294967297]	m 1:Y m8[Y]
+typestr	datetime64[ 2generic]	M 2:generic M8
+typestr	datetime64[793ms/-2]	M -396500:us M8[-396500us]
+typestr	M8[90127925us]	M 90127925:us M8[90127925us]
+typestr	timedelta64[fs]	m 1:fs m8[fs]
+typestr	datetime64[M/-1]	M -4:W M8[-4W]
+typestr	datetime64[ps/32]	M 31250:as M8[31250as]
+typestr	m8[472h]	m 472:h m8[472h]
+typestr	M8[365fs/-1]	M -365000:as M8[-365000as]
+typestr	datetime64[Y/12]	M 1:M M8[M]
+typestr	timedelta64[146097W]	m 146097:W m8[146097W]
+typestr	datetime64[us/16]	M 62500:ps M8[62500ps]
+typestr	M8[251m/5]	M 3012:s M8[3012s]
+typestr	timedelta64[6M/-5]	m -36:D m8[-36D]
+typestr	datetime64[1000000us/9223372036854775807]	M -1000000000:ns M8[-1000000000ns]
+typestr	M8[122s/-2]	M -61000:ms M8[-61000ms]
+typestr	datetime64[W/2147483648]	M 0:Y M8[0Y]
+typestr	timedelta64hB	TypeError: Invalid datetime metadata string "hB"
+typestr	timedelta64[12ns]	m 12:ns m8[12ns]
+typestr	timedelta64[m]	m 1:m m8[m]
+typestr	timedelta64[ms]	m 1:ms m8[ms]
+typestr	datetime64[1h]	M 1:h M8[h]
+typestr	datetime64[m/1]	M 1:m M8[m]
+typestr	timedelta64[Y/52]	m 1:W m8[W]
+typestr	m8[107072269us]	m 107072269:us m8[107072269us]
+typestr	m8[1630896356Y]	m 1630896356:Y m8[1630896356Y]
+typestr	datetime64-3as	TypeError: Invalid datetime metadata string "-3as" at position 1
+typestr	m8[M]	m 1:M m8[M]
+typestr	m8[m/2]	m 30:s m8[30s]
+typestr	datetime64[60s/25]	M 2400:ms M8[2400ms]
+typestr	datetime64[813ns]	M 813:ns M8[813ns]
+typestr	datetime64[12m/33]	ValueError: divisor (33) is not a multiple of a lower-unit in datetime metadata "[12m/33]"
+typestr	M8[ns/-8]	M -125:ps M8[-125ps]
+typestr	datetime64[10D]	M 10:D M8[10D]
+typestr	m8[1ns/4294967297]	m 1:ns m8[ns]
+typestr	timedelta64[5h/-10]	m -30:m m8[-30m]
+typestr	m8[1s]	m 1:s m8[s]
+typestr	datetime64[ms/1]	M 1:ms M8[ms]
+typestr	M8[s]	M 1:s M8[s]
+typestr	timedelta64[us/-1]	m -1000:ns m8[-1000ns]
+typestr	datetime64[generic]	M 1:generic M8
+typestr	datetime64[6730544M]	M 6730544:M M8[6730544M]
+typestr	timedelta64[146097ms]	m 146097:ms m8[146097ms]
+typestr	m8[43475443ps/4]	m -2016041138:fs m8[-2016041138fs]
+typestr	M8[fs]	M 1:fs M8[fs]
+typestr	timedelta64[1M/720]	m 1:h m8[h]
+typestr	M8[2W]	M 2:W M8[2W]
+typestr	m8[25generic]	m 25:generic m8
+typestr	datetime64[Y/-5]	M -73:D M8[-73D]
+typestr	timedelta64[12s/-8]	m -1500:ms m8[-1500ms]
+typestr	m8[849as]	m 849:as m8[849as]
+typestr	M8[Y/-2]	M -6:M M8[-6M]
+typestr	M8[1M/-9]	M -80:h M8[-80h]
+typestr	m8[xasfsps]	TypeError: Invalid datetime unit in metadata string "[xasfsps]"
+typestr	m8[Y/-4]	m -3:M m8[-3M]
+typestr	timedelta64[86400fs/-2]	m -43200000:as m8[-43200000as]
+typestr	m8[us/1]	m 1:us m8[us]
+typestr	m8[s]	m 1:s m8[s]
+typestr	M8[191us/-5]	M -38200:ns M8[-38200ns]
+typestr	m8[ps/1000]	m 1:fs m8[fs]
+typestr	timedelta64[1M/24]	m 30:h m8[30h]
+typestr	m8[86400W]	m 86400:W m8[86400W]
+typestr	M8[10fs]	M 10:fs M8[10fs]
+typestr	m8[ps/-8]	m -125:fs m8[-125fs]
+typestr	datetime64[1fs/9223372036854775807]	M -1000:as M8[-1000as]
+typestr	datetime64[Y/9223372036854775807]	M -12:M M8[-12M]
+typestr	datetime64[1225077001D]	M 1225077001:D M8[1225077001D]
+typestr	timedelta64[ms/1]	m 1:ms m8[ms]
+typestr	datetime64[m/-5]	M -12:s M8[-12s]
+typestr	m8[769s/-10]	m -76900:ms m8[-76900ms]
+typestr	datetime64[1fs/4294967298]	M 500:as M8[500as]
+typestr	datetime64[5W]	M 5:W M8[5W]
+typestr	datetime64[W/168]	M 1:h M8[h]
+typestr	m8[ms/1000000]	m 1:ns m8[ns]
+typestr	timedelta64[24D/200]	m 10368:s m8[10368s]
+typestr	datetime64[D/-2]	M -12:h M8[-12h]
+typestr	timedelta64[ms/125]	m 8:us m8[8us]
+typestr	timedelta64[W/19]	m 0:Y m8[0Y]
+typestr	m8[18592647ms]	m 18592647:ms m8[18592647ms]
+typestr	timedelta64[fs/5]	m 200:as m8[200as]
+typestr	M8[/2ns+4]	TypeError: Invalid datetime metadata string "[/2ns+4]" at position 1
+typestr	m8[ps/1]	m 1:ps m8[ps]
+typestr	datetime64[ps/4294967297]	M 1:ps M8[ps]
+typestr	datetime64[ns/-8]	M -125:ps M8[-125ps]
+typestr	timedelta64[10Y/9223372036854775807]	m -120:M m8[-120M]
+typestr	datetime64[12M/-2]	M -24:W M8[-24W]
+typestr	timedelta64[1ns/9223372036854775807]	m -1000:ps m8[-1000ps]
+typestr	m8[us/4294967297]	m 1:us m8[us]
+typestr	m8[100060generic]	m 100060:generic m8
+typestr	timedelta64[W/-9]	m -1120:m m8[-1120m]
+typestr	M8[generic/1]	M 1:generic M8
+typestr	M8[1M]	M 1:M M8[M]
+typestr	datetime64[1ms/125]	M 8:us M8[8us]
+typestr	timedelta64[M/720]	m 1:h m8[h]
+typestr	timedelta64[D/1440]	m 1:m m8[m]
+typestr	M8[4M]	M 4:M M8[4M]
+typestr	M8[m/1]	M 1:m M8[m]
+typestr	M8[ 10generic]	M 10:generic M8
+typestr	m8[186fs]	m 186:fs m8[186fs]
+typestr	timedelta64[5339296W/-3]	m -299000576:h m8[-299000576h]
+typestr	m8[Y/365]	m 1:D m8[D]
+typestr	datetime64[4W/6]	M 112:h M8[112h]
+typestr	m8[W/-1]	m -7:D m8[-7D]
+typestr	datetime64[h/3600]	M 1:s M8[s]
+typestr	m8[902999063W/-5]	m 620022496:m m8[620022496m]
+typestr	timedelta64[1185816331ms/16]	m -434972276:ns m8[-434972276ns]
+typestr	M8[h/-10]	M -6:m M8[-6m]
+typestr	datetime64[s/100]	M 10:ms M8[10ms]
+typestr	datetime64[ns/200]	M 5:ps M8[5ps]
+typestr	timedelta64[1as/4294967297]	m 1:as m8[as]
+typestr	timedelta64[fs/17]	ValueError: divisor (17) is not a multiple of a lower-unit in datetime metadata "[fs/17]"
+typestr	datetime64[fs/1]	M 1:fs M8[fs]
+typestr	datetime64[1ms]	M 1:ms M8[ms]
+typestr	timedelta64[.[]	TypeError: Invalid datetime unit in metadata string "[.[]"
+typestr	datetime64[1242605778s]	M 1242605778:s M8[1242605778s]
+typestr	timedelta64[1M/-1]	m -4:W m8[-4W]
+typestr	m8[W/1]	m 1:W m8[W]
+typestr	datetime64[1ns]	M 1:ns M8[ns]
+typestr	datetime64[1as]	M 1:as M8[as]
+typestr	m8[ns/20]	m 50:ps m8[50ps]
+typestr	m8[2147483647D]	m 2147483647:D m8[2147483647D]
+typestr	M8[W/1]	M 1:W M8[W]
+typestr	M8[ps/-2]	M -500:fs M8[-500fs]
+typestr	timedelta64[ms/9223372036854775807]	m -1000:us m8[-1000us]
+typestr	datetime64[D/1]	M 1:D M8[D]
+typestr	timedelta64[M]	m 1:M m8[M]
+typestr	datetime64[238ns]	M 238:ns M8[238ns]
+typestr	timedelta64[fs/-1]	m -1000:as m8[-1000as]
+typestr	datetime64[W/17]	M 0:Y M8[0Y]
+typestr	M8[365ms/-1]	M -365000:us M8[-365000us]
+typestr	m8[3600Y/4294967298]	m 21600:M m8[21600M]
+typestr	m8[h/-9]	m -400:s m8[-400s]
+typestr	M8[637M/-10]	M -1911:D M8[-1911D]
+typestr	timedelta64[Y]	m 1:Y m8[Y]
+typestr	m8[10ns]	m 10:ns m8[10ns]
+typestr	m8]/	TypeError: Invalid datetime metadata string "]/"
+typestr	m8[generic]	m 1:generic m8
+typestr	M8[Y/1]	M 1:Y M8[Y]
+typestr	M8[s/1000000]	M 1:us M8[us]
+typestr	datetime64[s/-5]	M -200:ms M8[-200ms]
+typestr	datetime64[541867164D/15]	M 479640192:m M8[479640192m]
+typestr	timedelta64[437W/5]	m 880992:m m8[880992m]
+typestr	M8[Y/5]	M 73:D M8[73D]
+typestr	datetime64[1us]	M 1:us M8[us]
+typestr	M8[M/-2]	M -2:W M8[-2W]
+typestr	M8[W/-3]	M -56:h M8[-56h]
+typestr	M8[s/1000]	M 1:ms M8[ms]
+typestr	timedelta64[h/1]	m 1:h m8[h]
+typestr	timedelta64[1fs/9223372036854775807]	m -1000:as m8[-1000as]
+typestr	timedelta64[969W]	m 969:W m8[969W]
+typestr	m8[fs/1]	m 1:fs m8[fs]
+typestr	datetime64[m/-1]	M -60:s M8[-60s]
+typestr	M8[asgeneric10]	TypeError: Invalid datetime unit in metadata string "[asgeneric10]"
+typestr	datetime64[3600ps]	M 3600:ps M8[3600ps]
+typestr	datetime64[1ms/-8]	M -125:us M8[-125us]
+typestr	M8[W/-9]	M -1120:m M8[-1120m]
+typestr	datetime64[1440781154as]	M 1440781154:as M8[1440781154as]
+typestr	datetime64[W/24]	M 7:h M8[7h]
+typestr	m8[us]	m 1:us m8[us]
+typestr	m8[60D]	m 60:D m8[60D]
+typestr	m8[365M]	m 365:M m8[365M]
+typestr	M8[1672679746fs/500]	M -949607804:as M8[-949607804as]
+typestr	datetime64[W/15]	M 672:m M8[672m]
+typestr	timedelta64[344ns]	m 344:ns m8[344ns]
+typestr	m8[M/18]	m 40:h m8[40h]
+typestr	timedelta64[ns/50]	m 20:ps m8[20ps]
+typestr	datetime64[Y/4294967297]	M 1:Y M8[Y]
+typestr	datetime64[s]	M 1:s M8[s]
+typestr	datetime64[1us/-2]	M -500:ns M8[-500ns]
+typestr	M8[60us]	M 60:us M8[60us]
+typestr	M8[1D]	M 1:D M8[D]
+typestr	timedelta64[ns/64]	m 15625:fs m8[15625fs]
+typestr	datetime64[400ps/-2]	M -200000:fs M8[-200000fs]
+typestr	m8[664us]	m 664:us m8[664us]
+typestr	datetime64[11Y]	M 11:Y M8[11Y]
+tuple	s	4294967299	1	3:s
+tuple	generic	101457111	55	ValueError: Can't use 'den' divisor with generic units
+tuple	fs	4294967299	54	ValueError: divisor (54) is not a multiple of a lower-unit in datetime metadata
+tuple	Y	-4	4294967296	TypeError: Invalid tuple values for tuple to NumPy datetime metadata conversion
+tuple	s	4294967299	44	ValueError: divisor (44) is not a multiple of a lower-unit in datetime metadata
+tuple	as	1099511627776	0	TypeError: Invalid tuple values for tuple to NumPy datetime metadata conversion
+tuple	generic	1	69	ValueError: Can't use 'den' divisor with generic units
+tuple	W	198	1	198:W
+tuple	generic	4294967299	67	ValueError: Can't use 'den' divisor with generic units
+tuple	D	4294967299	3000	ValueError: divisor (3000) is not a multiple of a lower-unit in datetime metadata
+tuple	M	4294967299	1	3:M
+tuple	s	4294967299	4294967296	TypeError: Invalid tuple values for tuple to NumPy datetime metadata conversion
+tuple	generic	4294967299	26	ValueError: Can't use 'den' divisor with generic units
+tuple	fs	2	62	ValueError: divisor (62) is not a multiple of a lower-unit in datetime metadata
+tuple	Y	1099511627776	3600	TypeError: Invalid tuple values for tuple to NumPy datetime metadata conversion
+tuple	ns	2063710918	1	2063710918:ns
+tuple	s	2	41	ValueError: divisor (41) is not a multiple of a lower-unit in datetime metadata
+tuple	ps	2147483648	24	TypeError: Invalid tuple values for tuple to NumPy datetime metadata conversion
+tuple	generic	12	34	ValueError: Can't use 'den' divisor with generic units
+cancast	m	100:W	1:s	1	Safe false
+cancast	M	1:generic	1:generic	0	Equiv false
+cancast	m	1:us	25:us	0	SameKind false
+cancast	m	1:as	12:m	1	SameKind false
+cancast	M	7:ms	1:generic	0	Unsafe false
+cancast	m	504:M	1:ms	1	Unsafe false
+cancast	m	5:W	866526626:as	1	SameKind false
+cancast	M	2:us	2147483647:ns	1	SameKind false
+cancast	m	3:h	72:ms	1	Safe false
+cancast	m	1:generic	86400:W	0	Safe false
+cancast	m	907:ms	86400:ns	1	SameKind false
+cancast	m	24:ps	1:as	0	Safe false
+cancast	m	1:m	-1:W	0	SameKind false
+cancast	m	24:as	24:W	0	SameKind false
+cancast	M	1:fs	850:ps	0	SameKind false
+cancast	M	3:as	285:ps	0	SameKind false
+cancast	M	1:m	24:ns	0	Safe false
+cancast	M	1795256092:D	10:Y	1	SameKind false
+cancast	m	786:fs	1:M	1	Unsafe false
+cancast	m	146097:D	1000:M	1	Unsafe false
+cancast	m	120:fs	2:ms	1	SameKind false
+cancast	M	1742344753:us	1:M	1	SameKind false
+cancast	m	3:ns	12:ps	1	Safe false
+cancast	M	974:h	298558130:W	1	SameKind false
+cancast	M	1:generic	1:as	1	Safe true
+cancast	M	146097:us	1:fs	1	Safe false
+cancast	m	1:s	1:ns	1	Safe false
+cancast	M	1:m	400:Y	0	SameKind false
+cancast	M	1:as	428:ms	0	SameKind false
+cancast	M	322181386:ps	543:h	1	SameKind false
+cancast	M	5:m	1:s	1	Safe false
+cancast	M	3:Y	72:as	0	Safe false
+cancast	M	86400:W	5:ms	1	Safe false
+cancast	M	1:M	1:M	1	No true
+cancast	m	2147483647:D	1:h	0	Safe false
+cancast	m	1000:fs	612:W	1	SameKind false
+cancast	M	438:s	25:Y	1	SameKind false
+cancast	m	2147483647:m	1:m	1	Safe false
+cancast	m	431:ps	351:Y	1	Unsafe false
+cancast	M	7:h	7:fs	1	SameKind false
+cancast	M	60:h	875:D	0	SameKind false
+cancast	M	1000:s	24:m	1	SameKind false
+cancast	M	576:as	24:us	0	SameKind false
+cancast	m	1000:D	1:ps	1	SameKind false
+cancast	m	359:Y	1:generic	0	Unsafe false
+cancast	M	3:us	1:generic	1	Unsafe false
+cancast	M	3:ms	15:as	1	Safe false
+cancast	M	1:ns	1:generic	1	Unsafe false
+cancast	M	1:us	1:D	1	SameKind false
+cancast	m	1:D	22:as	0	SameKind false
+cancast	m	-1:W	-10:W	1	SameKind false
+cancast	m	1:fs	10:h	1	SameKind false
+cancast	m	2:ps	2147483647:ns	1	SameKind false
+cancast	m	2:ms	590:m	1	SameKind false
+cancast	m	86400:ms	400:as	0	SameKind false
+cancast	M	3:s	3:h	0	SameKind false
+cancast	M	1:h	5:h	1	SameKind false
+cancast	m	1000000:m	2:fs	0	SameKind false
+cancast	m	282:ns	755:us	0	SameKind false
+cancast	M	3:fs	3:as	1	Safe false
+cancast	m	168:M	7:s	1	Unsafe false
+cancast	m	-2147483647:ps	1:m	1	SameKind false
+cancast	m	1:generic	1:m	0	Safe false
+cancast	m	30:M	301:ns	1	Unsafe false
+cancast	M	314:Y	1098707892:s	1	Safe false
+cancast	m	1:s	1:M	1	Unsafe false
+cancast	m	1:as	1:Y	1	Unsafe false
+cancast	M	100:m	211:fs	1	SameKind false
+cancast	m	1:W	1:us	1	Safe false
+cancast	M	86400:ps	25:M	1	SameKind false
+cancast	M	1:Y	1:h	0	Safe false
+cancast	m	7:M	4:W	0	Unsafe false
+cancast	M	1:s	1:W	1	SameKind false
+cancast	M	741:ps	1:as	1	Safe false
+cancast	m	1:as	1:ps	1	SameKind false
+cancast	M	1:D	1:h	0	Safe false
+cancast	m	1000000:ms	1:W	0	SameKind false
+cancast	m	1:m	1:D	1	SameKind false
+cancast	M	1:ms	1:s	1	SameKind false
+cancast	M	1:Y	3:us	1	Safe false
+cancast	m	10:as	679:ms	1	SameKind false
+cancast	M	5:D	1:generic	1	Unsafe false
+cancast	m	12:D	-3:ns	1	SameKind false
+cancast	m	3:s	6:us	1	Safe false
+cancast	M	339:ps	1834921973:W	1	SameKind false
+cancast	m	24:ms	1440:ms	1	SameKind false
+cancast	M	1:generic	12:s	1	Safe true
+cancast	M	1:W	1000:Y	1	SameKind false
+cancast	M	1:D	1:fs	1	SameKind false
+cancast	m	609:ps	10:D	1	SameKind false
+cancast	M	1998795074:M	-1657265683:m	1	Safe false
+cancast	M	1:generic	1:fs	0	Safe false
+cancast	M	1:ms	146097:fs	1	SameKind false
+cancast	m	3:Y	15:ms	1	Unsafe false
+cancast	M	60:ps	591:fs	0	SameKind false
+cancast	M	400:W	144595114:h	0	SameKind false
+cancast	M	1:M	1:fs	1	Safe false
+cancast	m	1000:fs	24000:fs	0	SameKind false
+cancast	m	2:Y	2:Y	1	No true
+cancast	m	1000000:M	1:M	1	Safe false
+cancast	M	48:ns	24:as	1	Safe false
+cancast	m	400:M	-2:D	1	Unsafe false
+cancast	m	501:fs	4:ps	0	SameKind false
+cancast	m	7:s	7:ms	0	Safe false
+cancast	m	1:fs	7:Y	1	Unsafe false
+cancast	M	1000:W	1:generic	1	Unsafe false
+cancast	m	348:s	5:Y	0	Unsafe false
+cancast	M	1:s	217:ns	1	SameKind false
+cancast	M	873:fs	79:fs	1	SameKind false
+cancast	M	561:ms	1:Y	0	SameKind false
+cancast	M	1:fs	7:h	1	SameKind false
+cancast	M	1:h	1:ps	0	Safe false
+cancast	m	3:ps	1:generic	0	Unsafe false
+cancast	M	1:s	1:as	1	SameKind false
+cancast	m	166556170:Y	1000:s	1	Unsafe false
+cancast	M	1:m	12:m	1	SameKind false
+cancast	m	1:D	1:s	1	Safe false
+cancast	M	3600:D	4:W	1	SameKind false
+cancast	M	7:ms	35:m	0	SameKind false
+cancast	m	24:M	24:us	1	Unsafe false
+cancast	m	1:as	884:s	1	SameKind false
+cancast	M	1:s	1:M	1	SameKind false
+cancast	m	266:h	3600:fs	1	SameKind false
+cancast	m	1:us	499:Y	1	Unsafe false
+cancast	m	1:us	1:as	1	Safe false
+cancast	m	3:W	3:h	1	Safe false
+cancast	m	1:generic	4:D	0	Safe false
+cancast	m	912:h	2:W	1	SameKind false
+cancast	M	1314536285:M	99:ns	0	Safe false
+cancast	m	1:generic	1:Y	1	Safe true
+cancast	M	400:Y	3600:fs	0	Safe false
+cancast	M	1:s	1:fs	0	Safe false
+cancast	M	339897634:h	1:s	1	Safe false
+cancast	m	-766:h	1:generic	1	Unsafe false
+cancast	M	1:s	1:generic	1	Unsafe false
+cancast	m	25:ns	60:M	0	Unsafe false
+cancast	m	48:ns	24:ns	1	Safe false
+cancast	m	63:ms	1:generic	1	Unsafe false
+cancast	m	25:s	3600:fs	1	SameKind false
+cancast	m	2147483647:ns	400:as	1	SameKind false
+cancast	M	334:Y	459:D	0	Safe false
+cancast	M	974158090:as	1:D	0	SameKind false
+cancast	M	48:fs	24:Y	1	SameKind false
+cancast	m	131:h	400:ns	1	Safe false
+cancast	M	-10:W	1:m	1	SameKind false
+cancast	M	1:W	1:as	1	SameKind false
+cancast	m	1000000:as	1000000:fs	0	SameKind false
+cancast	M	1:h	1:as	1	SameKind false
+cancast	m	24:Y	120:us	1	Unsafe false
+cancast	M	1:generic	1:ms	1	Safe true
+cancast	M	1:m	1:h	1	SameKind false
+cancast	M	1:generic	400:W	1	Safe true
+cancast	m	1:ms	2:Y	0	Unsafe false
+cancast	M	1:h	3:ns	1	Safe false
+cancast	m	1:ms	24:fs	1	SameKind false
+cancast	M	1:h	1:ms	0	Safe false
+cancast	M	35:m	1:D	1	SameKind false
+cancast	m	3:ns	421402708:fs	1	SameKind false
+cancast	M	1:fs	1:us	0	SameKind false
+cancast	m	343:s	412:m	1	SameKind false
+cancast	M	1:Y	1:generic	1	Unsafe false
+cancast	M	1:generic	1:Y	1	Safe true
+cancast	m	3:Y	3:h	0	Unsafe false
+cancast	m	1:D	1:m	0	Safe false
+cancast	M	1:ms	1:W	0	SameKind false
+cancast	M	2:ns	146097:ms	0	SameKind false
+cancast	m	1000000:D	1:generic	1	Unsafe false
+cancast	M	1:h	10:m	1	Safe false
+cancast	M	2:as	1:generic	1	Unsafe false
+cancast	m	1:generic	-356:as	1	Safe true
+cancast	M	3:us	3:h	1	SameKind false
+cancast	M	100:h	1340055507:us	1	SameKind false
+cancast	M	907955887:fs	12:M	1	SameKind false
+cancast	m	1000:fs	2122746813:as	1	SameKind false
+cancast	M	60:fs	1:generic	1	Unsafe false
+cancast	M	4:ms	1:us	1	Safe false
+cancast	M	1:generic	434578133:ns	1	Safe true
+cancast	m	7:s	1:generic	1	Unsafe false
+cancast	M	7:m	7:as	0	SameKind false
+cancast	M	1:fs	5:ns	1	SameKind false
+cancast	m	1:generic	3:ns	1	Safe true
+cancast	M	24:us	48:W	0	SameKind false
+cancast	m	7:h	14:M	1	Unsafe false
+cancast	M	1:fs	1:W	1	SameKind false
+cancast	M	2:D	2:s	1	Safe false
+cancast	m	5:ms	1000000:h	0	SameKind false
+cancast	m	3:M	3:h	1	Unsafe false
+cancast	m	1:m	1:ns	1	Safe false
+cancast	m	114:m	16:us	1	Safe false
+cancast	m	1:m	1:generic	1	Unsafe false
+cancast	m	3:us	100:W	1	SameKind false
+cancast	m	1:M	1:ps	1	Unsafe false
+cancast	M	1:generic	7:ps	1	Safe true
+cancast	m	2:s	2:as	0	SameKind false
+cancast	m	1:fs	5:us	0	SameKind false
+cancast	M	3:as	6:as	1	SameKind false
+cancast	m	146097:ps	1:h	1	SameKind false
+cancast	m	1440:M	24:Y	1	SameKind false
+cancast	M	669:ns	1483997996:fs	1	SameKind false
+cancast	M	7:M	168:as	1	Safe false
+cancast	M	1:generic	1:h	1	Safe true
+cancast	M	1:D	1347896240:us	1	SameKind false
+cancast	m	3:Y	180:fs	1	Unsafe false
+cancast	m	142:as	464:M	0	Unsafe false
+cancast	m	1:s	86400:s	0	SameKind false
+cancast	m	60:us	1:ms	1	SameKind false
+cancast	M	86400:fs	12:m	1	SameKind false
+cancast	m	1:generic	-10:h	1	Safe true
+cancast	M	-6:W	-86400:us	0	SameKind false
+cancast	m	444:Y	2:W	0	Unsafe false
+cancast	M	1:as	1:ns	1	SameKind false
+cancast	m	177:fs	1022752107:ns	1	SameKind false
+cancast	m	1:ns	1:W	1	SameKind false
+cancast	m	1000:s	-100:ps	0	SameKind false
+cancast	M	842:W	3600:ns	1	SameKind false
+cancast	M	2:ps	48:s	1	SameKind false
+cancast	M	1:ms	-6:M	1	SameKind false
+cancast	m	313:Y	1:M	0	Safe false
+cancast	M	7:m	168:W	1	SameKind false
+cancast	M	12:ms	1:ms	1	Safe false
+cancast	m	12:ns	6:D	0	SameKind false
+cancast	M	1:ns	909:Y	0	SameKind false
+cancast	M	1:us	1:us	0	Equiv false
+cancast	M	3:M	6:s	1	Safe false
+cancast	M	3:W	1799828420:fs	1	SameKind false
+cancast	m	1:fs	1:D	1	SameKind false
+cancast	m	7:as	400:D	1	SameKind false
+cancast	m	2:h	10:h	1	SameKind false
+cancast	m	1:ps	60:fs	0	SameKind false
+cancast	M	1:ns	830:us	0	SameKind false
+cancast	M	60:us	400:ms	1	SameKind false
+cancast	m	1:generic	791:fs	0	Safe false
+cancast	m	3600:M	1:generic	0	Unsafe false
+cancast	M	1:as	1:W	0	SameKind false
+cancast	M	1:M	1:D	1	Safe false
+cancast	M	891:h	365:M	1	SameKind false
+cancast	M	1:D	1:ns	1	Safe false
+cancast	M	3600:ps	-10:m	0	SameKind false
+cancast	M	2:ms	2:D	1	SameKind false
+cancast	m	24:M	24:as	1	Unsafe false
+cancast	m	6:D	2147483647:W	0	SameKind false
+cancast	M	1:us	2:ps	1	Safe false
+cancast	m	619:m	7:as	0	SameKind false
+cancast	M	3:h	180:Y	1	SameKind false
+cancast	m	2000:ps	1000:ps	0	Safe false
+cancast	M	1:ns	1:ps	0	Safe false
+cancast	M	3:D	6:M	0	SameKind false
+cancast	m	1:D	2081275972:ms	0	SameKind false
+cancast	m	316:h	789:ps	1	SameKind false
+cancast	M	-1000:ns	1:h	1	SameKind false
+cancast	M	1000:Y	1000:ns	1	Safe false
+cancast	m	1:m	1:ms	1	Safe false
+cancast	M	4:Y	638:ms	1	Safe false
+cancast	m	1:us	1:M	1	Unsafe false
+cancast	m	1:W	60:ns	1	Safe false
+cancast	m	6:h	3:m	0	Safe false
+cancast	M	35:ns	7:ns	1	Safe false
+cancast	m	6:s	646594597:D	1	SameKind false
+cancast	M	1:D	2:m	1	Safe false
+cancast	m	1:s	146097:W	1	SameKind false
+cancast	M	4:D	7:ps	0	SameKind false
+cancast	M	1000:s	60:D	0	SameKind false
+cancast	m	1:h	2:us	1	Safe false
+cancast	M	1:generic	1:D	0	Safe false
+cancast	M	1:us	1:s	1	SameKind false
+cancast	m	2:us	10:ns	0	Safe false
+cancast	M	1:generic	1:M	0	Safe false
+cancast	M	1:M	233383503:ms	1	Safe false
+cancast	M	130:ps	565:D	1	SameKind false
+cancast	M	3:m	72:ms	0	Safe false
+cancast	M	2147483647:W	469:s	0	SameKind false
+cancast	m	1:generic	100:ps	1	Safe true
+cancast	M	572:ps	1:us	1	SameKind false
+cancast	M	25:D	400:as	1	SameKind false
+cancast	M	7:M	-361:W	0	Safe false
+cancast	m	24:W	120:D	1	SameKind false
+cancast	m	1:ms	1:us	1	Safe false
+cancast	m	1:us	1:h	1	SameKind false
+cancast	m	1:ns	1:h	1	SameKind false
+cancast	m	1:h	1:s	1	Safe false
+cancast	m	1:ps	1500408565:s	1	SameKind false
+cancast	m	1:generic	1:s	0	Safe false
+cancast	m	1:us	2:fs	0	Safe false
+cancast	m	1:fs	1:generic	1	Unsafe false
+cancast	M	1:Y	6:ps	0	Safe false
+cancast	M	992:s	2147483647:ps	0	SameKind false
+cancast	m	2:W	10:Y	0	Unsafe false
+cancast	m	1:W	2:ps	0	SameKind false
+cancast	m	641:m	390:ps	1	SameKind false
+cancast	M	25:ns	51441819:s	1	SameKind false
+cancast	M	910258363:ps	12:ps	1	SameKind false
+cancast	m	1:ms	1:M	1	Unsafe false
+cancast	M	7:fs	527:s	0	SameKind false
+cancast	M	2147483647:fs	1:ms	1	SameKind false
+cancast	M	921:as	10:s	1	SameKind false
+cancast	M	2:m	120:M	1	SameKind false
+cancast	m	2:Y	48:D	1	Unsafe false
+cancast	M	3:us	3:as	0	Safe false
+cancast	m	1:ns	1:Y	1	Unsafe false
+cancast	M	1:fs	24:D	1	SameKind false
+cancast	m	5:D	1:us	0	Safe false
+cancast	M	120:ps	2:ms	1	SameKind false
+cancast	M	3:m	15:ps	1	Safe false
+cancast	M	1:Y	1:Y	0	Equiv false
+cancast	m	1:W	1:generic	1	Unsafe false
+cancast	M	24:s	48:us	1	Safe false
+cancast	m	1:Y	1:as	1	Unsafe false
+cancast	m	1:ms	60:ps	1	SameKind false
+cancast	M	1:Y	787:M	1	SameKind false
+cancast	M	1:D	487:D	1	SameKind false
+cancast	m	1000:as	24000:h	1	SameKind false
+cancast	M	86400:us	1:Y	1	SameKind false
+cancast	M	1:ns	1:M	1	SameKind false
+cancast	M	1:ns	1:D	1	SameKind false
+cancast	m	12:W	2147483647:m	0	SameKind false
+cancast	M	1:M	1525282655:us	1	Safe false
+cancast	M	60000:ns	1000:m	1	SameKind false
+cancast	M	10:s	318:s	0	SameKind false
+cancast	M	1000:ns	5000:W	1	SameKind false
+cancast	M	3:m	180:us	0	Safe false
+cancast	m	1:ns	2:ms	0	SameKind false
+cancast	m	1:ns	1:generic	1	Unsafe false
+cancast	m	10:ns	802:m	1	SameKind false
+cancast	m	2:m	1:M	0	Unsafe false
+cancast	m	1000:W	60000:M	0	Unsafe false
+cancast	m	1:fs	365:s	0	SameKind false
+cancast	m	3600:m	1:Y	1	Unsafe false
+cancast	m	3:m	3:h	1	SameKind false
+cancast	m	48:ps	2:ms	1	SameKind false
+cancast	M	1:as	1027853203:h	0	SameKind false
+cancast	m	24:us	24:m	1	SameKind false
+cancast	M	1:M	1:generic	1	Unsafe false
+cancast	m	1:ns	1:s	1	SameKind false
+cancast	M	1000000:h	1:generic	1	Unsafe false
+cancast	m	3:h	3:as	1	SameKind false
+cancast	m	3600:us	146:ps	1	SameKind false
+cancast	M	7:D	1:ms	0	Safe false
+cancast	M	1:W	1:M	1	SameKind false
+cancast	M	2:ps	120:Y	1	SameKind false
+cancast	m	2147483647:Y	162:ns	0	Unsafe false
+cancast	m	2:M	2:m	1	Unsafe false
+cancast	m	2:as	2:as	0	Equiv false
+cancast	m	1000:as	1:generic	1	Unsafe false
+cancast	m	1:D	1:fs	1	SameKind false
+cancast	m	1000:h	5000:D	0	SameKind false
+cancast	M	1:as	1:fs	1	SameKind false
+cancast	m	2147483647:ps	1:us	1	SameKind false
+cancast	M	3:W	3:W	1	No true
+cancast	m	1000:as	1000:us	0	SameKind false
+cancast	m	1:generic	1000000:us	1	Safe true
+cancast	M	120:W	2:D	1	Safe false
+cancast	M	10:M	2:h	1	Safe false
+cancast	M	1:M	1:Y	1	SameKind false
+cancast	m	-400:as	24:ns	1	SameKind false
+cancast	M	1:ms	1:ps	0	Safe false
+cancast	M	1:Y	750:W	0	Safe false
+cancast	M	400:ps	1:generic	1	Unsafe false
+cancast	m	24:D	1440:Y	1	Unsafe false
+cancast	m	943:fs	882:m	1	SameKind false
+cancast	M	621:ms	876:h	0	SameKind false
+cancast	M	24:ps	120:ns	1	SameKind false
+cancast	m	2:us	4:D	0	SameKind false
+cancast	m	2:m	2:s	1	Safe false
+cancast	m	1:generic	1910918918:ms	1	Safe true
+cancast	M	1:s	3:ms	1	SameKind false
+cancast	m	1464463099:ps	4:M	0	Unsafe false
+cancast	m	2:Y	10:ps	0	Unsafe false
+cancast	m	1:us	459479382:s	1	SameKind false
+cancast	m	3600:Y	490:m	1	Unsafe false
+cancast	M	100:W	2147483647:ps	1	SameKind false
+cancast	M	1:ms	1:ns	1	Safe false
+cancast	M	-985:m	1:generic	1	Unsafe false
+cancast	M	12:as	5:m	0	SameKind false
+cancast	M	336621732:as	1:Y	1	SameKind false
+cancast	m	86400:D	2:D	1	Safe false
+cancast	m	86400:M	1:fs	1	Unsafe false
+cancast	m	1:h	1:Y	1	Unsafe false
+cancast	M	100:as	3600:M	1	SameKind false
+cancast	M	7:Y	1:m	1	Safe false
+cancast	m	-1:ms	898:s	0	SameKind false
+cancast	m	1:generic	1:generic	1	No true
+cancast	M	1:generic	1:m	1	Safe true
+cancast	m	1:us	1:generic	0	Unsafe false
+cancast	m	24:W	48:ms	0	Safe false
+cancast	m	400:ms	146097:D	1	SameKind false
+cancast	m	1:generic	737168111:M	0	Safe false
+cancast	m	24:W	4:fs	1	SameKind false
+cancast	M	641:us	587:m	1	SameKind false
+cancast	m	1000000:ps	10:W	1	SameKind false
+cancast	M	1:generic	5:us	0	Safe false
+cancast	m	1:s	272:h	1	SameKind false
+cancast	M	1000000:M	2:ps	1	Safe false
+cancast	m	1:W	287:m	1	SameKind false
+cancast	m	3:fs	6:ns	1	SameKind false
+cancast	m	86400:m	73:ps	1	SameKind false
+cancast	m	3600:Y	303:W	1	Unsafe false
+cancast	m	348022891:ps	1:ms	1	SameKind false
+metacast	m	1:fs	1:generic	same_kind	TypeError: Cannot cast NumPy timedelta64 scalar from metadata [fs] to  according to the rule 'same_kind'
+metacast	m	1:W	146097:Y	same_kind	TypeError: Cannot cast NumPy timedelta64 scalar from metadata [W] to [146097Y] according to the rule 'same_kind'
+metacast	M	7:fs	24:s	same_kind	ok
+metacast	m	1:fs	1:s	same_kind	ok
+metacast	M	1:ps	1:generic	same_kind	TypeError: Cannot cast NumPy timedelta64 scalar from metadata [ps] to  according to the rule 'same_kind'
+metacast	m	1:h	1:generic	same_kind	TypeError: Cannot cast NumPy timedelta64 scalar from metadata [h] to  according to the rule 'same_kind'
+metacast	M	493:s	1:W	same_kind	ok
+metacast	m	1:h	1:Y	same_kind	TypeError: Cannot cast NumPy timedelta64 scalar from metadata [h] to [Y] according to the rule 'same_kind'
+metacast	m	1:generic	1:fs	same_kind	ok
+metacast	M	100:us	1000000:W	same_kind	ok
+metacast	m	2:W	5:ms	same_kind	ok
+metacast	m	1:M	1:fs	same_kind	TypeError: Cannot cast NumPy timedelta64 scalar from metadata [M] to [fs] according to the rule 'same_kind'
+metacast	M	680:M	303:h	same_kind	ok
+metacast	m	3600:W	1:generic	same_kind	TypeError: Cannot cast NumPy timedelta64 scalar from metadata [3600W] to  according to the rule 'same_kind'
+metacast	M	1:Y	1:generic	same_kind	TypeError: Cannot cast NumPy timedelta64 scalar from metadata [Y] to  according to the rule 'same_kind'
+metacast	m	943:as	252:ms	same_kind	ok
+metacast	m	146097:Y	60:as	same_kind	TypeError: Cannot cast NumPy timedelta64 scalar from metadata [146097Y] to [60as] according to the rule 'same_kind'
+metacast	M	1:ns	634:h	same_kind	ok
+metacast	M	1:W	1:generic	same_kind	TypeError: Cannot cast NumPy timedelta64 scalar from metadata [W] to  according to the rule 'same_kind'
+metacast	m	6:M	24:as	same_kind	TypeError: Cannot cast NumPy timedelta64 scalar from metadata [6M] to [24as] according to the rule 'same_kind'
+promote	m1:generic	M1:M	M1:M
+promote	m12:ns	m1:Y	TypeError: Cannot get a common metadata divisor for Numpy datetime metadata [12ns] and [Y] because they have incompatible nonlinear base time units.
+promote	M25:s	M10:as	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [25s] and [10as].
+promote	m225439334:W	m3:ps	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [225439334W] and [3ps].
+promote	m7:ns	m1:generic	m7:ns
+promote	m365:W	m3:Y	TypeError: Cannot get a common metadata divisor for Numpy datetime metadata [365W] and [3Y] because they have incompatible nonlinear base time units.
+promote	M934:fs	m1:Y	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [934fs] and [Y].
+promote	M5:W	m1000:fs	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [5W] and [1000fs].
+promote	m-4:W	m10:ps	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [-4W] and [10ps].
+promote	m1:h	m24:h	m1:h
+promote	M116:ns	M1000000:M	M4:ns
+promote	M953:M	m25:ns	M25:ns
+promote	m1:ps	M5:D	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [ps] and [5D].
+promote	M925:h	M992:as	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [925h] and [992as].
+promote	m100:ms	m432:ms	m4:ms
+promote	m518:ps	M60:Y	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [518ps] and [60Y].
+promote	m365:ps	M2147483647:D	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [365ps] and [2147483647D].
+promote	m1:D	m1:as	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [D] and [as].
+promote	M1:as	m60:D	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [as] and [60D].
+promote	M365:ms	m60:fs	M20:fs
+promote	M60:m	m4:fs	M4:fs
+promote	m4:m	M1:h	M4:m
+promote	m793:as	M810:h	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [793as] and [810h].
+promote	m744:W	M192837987:W	M3:W
+promote	M1437948708:Y	m25:s	M25:s
+promote	m1:as	m742977881:D	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [as] and [742977881D].
+promote	m12:as	M1:Y	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [12as] and [Y].
+promote	M3600:Y	m1:as	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [3600Y] and [as].
+promote	m1473406564:fs	M1:as	M1:as
+promote	m1:D	m1:Y	TypeError: Cannot get a common metadata divisor for Numpy datetime metadata [D] and [Y] because they have incompatible nonlinear base time units.
+promote	M1:as	m1:W	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [as] and [W].
+promote	m1:m	M1:as	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [m] and [as].
+promote	m100:ns	M243:ps	M1:ps
+promote	M1:generic	m2147483647:m	M2147483647:m
+promote	m86400:W	m928:m	m32:m
+promote	m1:fs	m24:ps	m1:fs
+promote	m1:Y	M1:fs	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [Y] and [fs].
+promote	M1119155921:fs	M3:M	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [1119155921fs] and [3M].
+promote	m923:ps	m804:W	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [923ps] and [804W].
+promote	M3600:us	m3600:ps	M3600:ps
+promote	m1:as	m178:m	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [as] and [178m].
+promote	m-781:fs	M1:as	M1:as
+promote	m1:m	m2:M	TypeError: Cannot get a common metadata divisor for Numpy datetime metadata [m] and [2M] because they have incompatible nonlinear base time units.
+promote	M1:generic	m-12:D	M-12:D
+promote	M1:as	M10:h	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [as] and [10h].
+promote	M100:m	M1:D	M20:m
+promote	M1:ps	M400:ps	M1:ps
+promote	m3:D	m86400:fs	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [3D] and [86400fs].
+promote	M543226333:ms	m475:ns	M25:ns
+promote	m12:as	m1:h	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [12as] and [h].
+promote	m100:s	m739:ns	m1:ns
+promote	M86400:ns	M1:generic	M86400:ns
+promote	m1064904562:as	m1:s	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [1064904562as] and [s].
+promote	M86400:M	m946:ps	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [86400M] and [946ps].
+promote	m12:as	m3:Y	TypeError: Cannot get a common metadata divisor for Numpy datetime metadata [12as] and [3Y] because they have incompatible nonlinear base time units.
+promote	m542:fs	M3:h	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [542fs] and [3h].
+promote	M400:h	m1000:fs	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [400h] and [1000fs].
+promote	M1:Y	M5:as	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [Y] and [5as].
+promote	M1:as	M10:s	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [as] and [10s].
+promote	M4:Y	M198:us	M18:us
+promote	M1:M	M400:us	M400:us
+promote	M3:fs	M-349503540:D	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [3fs] and [-349503540D].
+promote	m902244851:W	m-562:M	TypeError: Cannot get a common metadata divisor for Numpy datetime metadata [902244851W] and [-562M] because they have incompatible nonlinear base time units.
+promote	M365:m	M3600:W	M5:m
+promote	M1969165555:fs	m1000:h	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [1969165555fs] and [1000h].
+promote	m354:as	m1:h	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [354as] and [h].
+promote	m2:W	m7:as	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [2W] and [7as].
+promote	M1:as	m1:generic	M1:as
+promote	M24:as	m60:ms	M24:as
+promote	m1:ms	m439876349:us	m1:us
+promote	M365:ps	M943435197:W	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [365ps] and [943435197W].
+promote	M389:ps	M1:Y	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [389ps] and [Y].
+promote	M1:generic	M733649828:us	M733649828:us
+promote	M1:D	m758:h	M2:h
+promote	m680:as	m403846222:h	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [680as] and [403846222h].
+promote	M146097:ms	M569099259:ms	M9:ms
+promote	m1:ns	M1:m	M1:ns
+promote	M1:ps	M1:W	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [ps] and [W].
+promote	m707:W	m1:Y	TypeError: Cannot get a common metadata divisor for Numpy datetime metadata [707W] and [Y] because they have incompatible nonlinear base time units.
+promote	M496:Y	M146097:us	M189:us
+promote	M173048557:ms	m434353643:ms	M1:ms
+promote	M1000:D	M6:ps	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [1000D] and [6ps].
+promote	M910:M	M60:ps	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [910M] and [60ps].
+promote	m121:as	M25:M	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [121as] and [25M].
+promote	m5:fs	m564:fs	m1:fs
+promote	m10:W	m365:fs	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [10W] and [365fs].
+promote	m-7:us	M25:s	M1:us
+promote	m3:M	M1:ps	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [3M] and [ps].
+promote	m60:fs	M25:W	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [60fs] and [25W].
+promote	m25:D	M487:as	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [25D] and [487as].
+promote	M1:generic	m1:M	M1:M
+promote	m25:h	m984:ms	m24:ms
+promote	m1524071512:Y	m10:ps	TypeError: Cannot get a common metadata divisor for Numpy datetime metadata [1524071512Y] and [10ps] because they have incompatible nonlinear base time units.
+promote	m1:Y	m3600:D	TypeError: Cannot get a common metadata divisor for Numpy datetime metadata [Y] and [3600D] because they have incompatible nonlinear base time units.
+promote	m1:m	m1000:W	m1:m
+promote	m-1868602947:ms	m841:M	TypeError: Cannot get a common metadata divisor for Numpy datetime metadata [-1868602947ms] and [841M] because they have incompatible nonlinear base time units.

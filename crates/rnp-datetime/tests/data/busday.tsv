@@ -1,0 +1,191 @@
+busdaycalendar	text:Monday		ValueError: Invalid business day weekmask string "Monday"
+busdaycalendar	text:		ValueError: Cannot construct a numpy.busdaycal with a weekmask of all zeros
+busdaycalendar	text:001011	11081	ValueError: Invalid business day weekmask string "001011"
+busdaycalendar	text:Tue \x0aThu \x0aFri \x0aSun 	10127,10853,10159,10800,10264	0,1,0,1,1,0,1 10127,10853
+busdaycalendar	text:Mon \x0aTue \x0aThu \x0aFri \x0aSat \x0aSun		1,1,0,1,1,1,1 
+busdaycalendar	text: 		ValueError: Cannot construct a numpy.busdaycal with a weekmask of all zeros
+busdaycalendar	text:ue	10601,10579,10538,10487,10579,10519,10516,10542,10576,10540,10558,10592,10498,10552,10500,10497,10575,10540,10516,10541,10539,10556,10544,10495,10554,10513,10543	ValueError: Invalid business day weekmask string "ue"
+busdaycalendar	text:Tue  Wed  Sun\x00	9480,9967,9842,10155,10280	ValueError: Invalid business day weekmask string "Tue  Wed  Sun"
+busdaycalendar	text:0111101	10726,-9223372036854775808,-9223372036854775807,10726,9223372036854775807,11303	0,1,1,1,1,0,1 11303,9223372036854775807
+busdaycalendar	text:Mon,Tue	10244	ValueError: Invalid business day weekmask string "Mon,Tue"
+busdaycalendar	text:Mon \x0aTue \x0aWed \x0aThu \x0aFri	2220220,10069,10633,20160,-9223372036854775808	1,1,1,1,1,0,0 10633,20160
+busdaycalendar	text:1110111	10140,10135,10140,10126,10125,10139,10133,10142,10133,10137,10130,10129,10138,10130,10135,10139,10130,10125,10126,10143	1,1,1,0,1,1,1 10125,10126,10130,10133,10135,10137,10138,10139,10140,10142
+busdaycalendar	text: 	10137,10133,10142,10128,10129,10142,10130,10141,10137,10138,10148,10138,10146,10143,10147,10147,10146,10148,10138,10142	ValueError: Cannot construct a numpy.busdaycal with a weekmask of all zeros
+busdaycalendar	text:Mon  Tue  Thu  Fri  Sat\x00	10832,10924	ValueError: Invalid business day weekmask string "Mon  Tue  Thu  Fri  Sat"
+busdaycalendar	text:	10534,10529,10528,10530,10540,10540,10544,10526,10544,10539,10529,10529,10542,10531,10528,10529,10544,10533,10545,10546	ValueError: Cannot construct a numpy.busdaycal with a weekmask of all zeros
+busdaycalendar	text:101011	10954	ValueError: Invalid business day weekmask string "101011"
+busdaycalendar	text: 	10923,10131,10713,10779,2393983	ValueError: Cannot construct a numpy.busdaycal with a weekmask of all zeros
+busdaycalendar	text:Tue \x0aFri \x0aMon \x0aWed		1,1,1,0,1,0,0 
+busdaycalendar	text: 	10594,10819,10103,10999,899008	ValueError: Cannot construct a numpy.busdaycal with a weekmask of all zeros
+busdaycalendar	text:MonTueX		ValueError: Invalid business day weekmask string "MonTueX"
+busdaycalendar	text:0111111	10926,10331,10550,10696,1886606	0,1,1,1,1,1,1 10331,10550,10696,10926,1886606
+busdaycalendar	text:1100011		1,1,0,0,0,1,1 
+busdaycalendar	text: 	10117,10461,-9223372036854775808,-9223372036854775808,10999	ValueError: Cannot construct a numpy.busdaycal with a weekmask of all zeros
+busdaycalendar	text:Mon \x0aTue \x0aWed \x0aFri \x0aSat	10462,10513,10043,10849,11804	1,1,1,0,1,1,0 10043,10462,10513,10849,11804
+busdaycalendar	text:Monday	10534,10005,-296909,10923,897298	ValueError: Invalid business day weekmask string "Monday"
+busdaycalendar	text:111010	16092,10047,27012,-9223372036854775808,10939	ValueError: Invalid business day weekmask string "111010"
+busdaycalendar	text:1110011	10196,10228,10233,10235,10171,10201,10200,10231,10177,10208,10187,10155,10224,10165,10200,10215,10181,10126,10220,10224	1,1,1,0,0,1,1 10126,10155,10177,10181,10187,10196,10201,10208,10215,10224,10231,10233
+busdaycalendar	text:Mon\x09Tue\x09Fri\x09Sat	126715,-446151,-9223372036854775808,10843,10903	1,1,0,0,1,1,0 -446151,10903,126715
+busdaycalendar	text:Monday	10714	ValueError: Invalid business day weekmask string "Monday"
+busdaycalendar	text:1111011	10407,10491,10662,10970,10517	1,1,1,1,0,1,1 10407,10491,10517
+busdaycalendar	text:11010101		ValueError: Invalid business day weekmask string "11010101"
+busdaycalendar	text:1111011	10506,10513,10508,10495,10488,10492,10487,10497,10507,10492,10502,10510,10493,10500,10512,10491,10486,10504,10491,10496,10489,10514,10509,10490,10485,10501,10498,10515,10511,10499,10503,10494,10505	1,1,1,1,0,1,1 10485,10486,10488,10489,10490,10491,10492,10493,10495,10496,10497,10498,10499,10500,10502,10503,10504,10505,10506,10507,10509,10510,10511,10512,10513,10514
+busdaycalendar	text:0000000	10830	ValueError: Cannot construct a numpy.busdaycal with a weekmask of all zeros
+busdaycalendar	text:Mon,Tue		ValueError: Invalid business day weekmask string "Mon,Tue"
+busdaycalendar	text:	10726,10723,10725,10722,10729,10177,10734,10720,10732,10728,10724,10730,10735,10731,10733,10721,10727	ValueError: Cannot construct a numpy.busdaycal with a weekmask of all zeros
+busdaycalendar	text:1111111	11053,11923	1,1,1,1,1,1,1 11053,11923
+busdaycalendar	text: 	10150,2234112,2393717,10011,914698	ValueError: Cannot construct a numpy.busdaycal with a weekmask of all zeros
+busdaycalendar	text:1111100\x00	2317697,10430,10301,10071,10251	ValueError: Invalid business day weekmask string "1111100"
+busday_offset	text:0000000	10020,10064	text:nat	10016,10229	-4,23	-1234567890123,-1234567890123 ValueError: the business day weekmask must have at least one valid business day
+busday_offset	text:1100111	10153,10034,10816,10152	text:modifiedfollowin	10187	-251788	ValueError: Invalid business day roll parameter "modifiedfollowin"
+busday_offset	text:1111010		text:modifiedpreceding	9223372036854775801	30	-9223372036854775774
+busday_offset	text:1000011		text:preceding	10400,10838	25,49	10460,10951
+busday_offset	text:0100000		text:raise	2422956,10887	-17,51	-1234567890123,-1234567890123 ValueError: Non-business day date in busday_offset
+busday_offset	text:0111110	10381,10348,10376,10402,10326,10329,10302,10369,10328,10370,10366,10373,10365,10335,10338,10401,10367,10406,10319,10381	text:	10237	55	ValueError: Invalid business day roll parameter ""
+busday_offset	text:1111011		text:following 	-450303	22	ValueError: Invalid business day roll parameter "following "
+busday_offset	text:0000000	9223372036854775807,9223372036854775801,-9223372036854775708,9223372036854775707	text:forward	-1	5	-1234567890123 ValueError: the business day weekmask must have at least one valid business day
+busday_offset	text:0000000	-9223372036854775803,-9223372036854775800,9223372036854775707,9223372036854775806	text:backward	-9223372036854775807	9223372036854775807	-1234567890123 ValueError: the business day weekmask must have at least one valid business day
+busday_offset	text:1110110		text:forward	-9223372036854775808	1099511627776	-9223372036854775808
+busday_offset	text:0111111	10150,10145,10148,10149,10378,10147,10144,10139,10146,10151	text:raise	10141	-526151	-603703
+busday_offset	text:1111100		text:f	10769	39	ValueError: Invalid business day roll parameter "f"
+busday_offset	text:1011110	9755,10969	text:forwards	10743	35	ValueError: Invalid business day roll parameter "forwards"
+busday_offset	text:0000000	-9223372036854775808,9223372036854775807,11194,11194,-9223372036854775807	text:modifiedfollowing	10560,10144	-38,-28	-1234567890123,-1234567890123 ValueError: the business day weekmask must have at least one valid business day
+busday_offset	text:0000000		text:raise	9223372036854775806	-100	-1234567890123 ValueError: the business day weekmask must have at least one valid business day
+busday_offset	text:0000000	10926,11001,11035,10926,10978	text:modifiedpreceding	10322,10006,10758,-9223372036854775808,10424	-24,-22,16,40,34	-1234567890123,-1234567890123,-1234567890123,-1234567890123,-1234567890123 ValueError: the business day weekmask must have at least one valid business day
+busday_offset	text:1111100		text:nat	10140	-52	10066
+busday_offset	text:0000000	10529,10529,9223372036854775807,10543,-9223372036854775808,-9223372036854775807	text:nat\x00	10536	25	-1234567890123 ValueError: the business day weekmask must have at least one valid business day
+busday_offset	text:1101111		text:x	110	59	ValueError: Invalid business day roll parameter "x"
+busday_offset	text:0111111		text:nat\x00	10010	57	10076
+busday_offset	text:0000000	10674	text:preceding	-9223372036854775808,-9223372036854775808,1256244,10217,2304426	-5,25,-50,9,29	-1234567890123,-1234567890123,-1234567890123,-1234567890123,-1234567890123 ValueError: the business day weekmask must have at least one valid business day
+busday_offset	text:1111100	10318,10331	text:\xc3\xa9	10147,1745486,1384043,10226,10074	-9,-9,-30,-35,-35	ValueError: Invalid business day roll parameter "é"
+busday_offset	text:1111100	-9223372036854775800	text:following	-9223372036854775807	1	-9223372036854775804
+busday_offset	text:0000000	9223372036854775807,-9223372036854775807,10514,-9223372036854775808,10514	text:nat\x00x	10889	617311	-1234567890123 ValueError: the business day weekmask must have at least one valid business day
+busday_offset	text:1110011		text:modified	10960,10127,10133,10681,-386270	57,2,-12,-22,-6	ValueError: Invalid business day roll parameter "modified"
+busday_offset	text:1111100	10146,10141,10137,10128,10132,10133,10142,10142,10131,10143,10147,10129,10128,10141,10144,10141,10138,10137,10141,10142	text:Raise	10068	-9	ValueError: Invalid business day roll parameter "Raise"
+busday_offset	text:0001000	10829,10819,-9223372036854775807,10829,-9223372036854775808,9223372036854775807	text:modifiedfollowing	10514,10231	3,-11	10535,10157
+busday_offset	text:0000000	121272,121287,121277,121279,121285	text:following	121280,-9223372036854775808	-47,-33	-1234567890123,-1234567890123 ValueError: the business day weekmask must have at least one valid business day
+busday_offset	text:0000000	-9223372036854775807,10772,9223372036854775807,10825,10827,10785,10774,10827,-9223372036854775808	text:raise 	10456,2185207	27,28	ValueError: Invalid business day roll parameter "raise "
+busday_offset	text:1111100	10963,10978	text:raise	-9223372036854775808,10342	38,-39	-1234567890123,-1234567890123 ValueError: NaT input in busday_offset
+busday_offset	text:1010111	5784513,5784882	text:modifiedprecedin	5785022	27	ValueError: Invalid business day roll parameter "modifiedprecedin"
+busday_offset	text:1011111	1447548,1447504,1447498,1447437,1447505,1447448,1447548	text:nat\x00x	1447497	-8	1447488
+busday_offset	text:1011001	10588	text:backward	10560	16	10590
+busday_offset	text:0000000	10278,10253,-9223372036854775808,10275,10278,9223372036854775807,-9223372036854775807,10198,10169	text:modifiedfollowing	10224,10060	-53,-28	-1234567890123,-1234567890123 ValueError: the business day weekmask must have at least one valid business day
+busday_offset	text:0101110	10711,11717,10571,10837,10685,10076,11068,11360,10070,11819,10376,10729,10815,9952,10044,10479,11036,10603,10572,10222	text:raise	-9223372036854775808	9	-1234567890123 ValueError: NaT input in busday_offset
+busday_offset	text:1111100		text:modifiedprecedin	10057,-706044	50,48	ValueError: Invalid business day roll parameter "modifiedprecedin"
+busday_offset	text:0000000		text:forward	9223372036854775707	100	-1234567890123 ValueError: the business day weekmask must have at least one valid business day
+busday_offset	text:1111100	10250,10832	text:x	10699	-40	ValueError: Invalid business day roll parameter "x"
+busday_offset	text:0100001		text:preceding	580080	22	580156
+busday_offset	text:1011111	2662507,2662507,2662511,2662521,-9223372036854775808,-9223372036854775807,9223372036854775807,2662513,2662504	text:\xc3\xa9	2662511,-14972795	-9223372036854775808,-1099511627776	ValueError: Invalid business day roll parameter "é"
+busday_offset	text:1111100	10041	text:forward	10051,369378	42,0	10109,369380
+busday_offset	text:1111100		text:raise	10364	-10	10350
+busday_offset	text:1111100		text:nat\x00	10583,10440	-13,-58	10564,-9223372036854775808
+busday_offset	text:0101101	1197791	text:modifiedfollowing	1197795	9223372036854775807	-2305843009212496158
+busday_offset	text:0000000		text:following	10770,-660920,10542,-9223372036854775808,2816625	55,40,44,1,44	-1234567890123,-1234567890123,-1234567890123,-1234567890123,-1234567890123 ValueError: the business day weekmask must have at least one valid business day
+busday_offset	text:0000000		text:nat	10460,10426,10070,10805,10878	-40,16,-22,-37,29	-1234567890123,-1234567890123,-1234567890123,-1234567890123,-1234567890123 ValueError: the business day weekmask must have at least one valid business day
+busday_offset	text:0010000		text:raise 	633740	-22	ValueError: Invalid business day roll parameter "raise "
+busday_offset	text:1111100	10427,10369,10405,10359,10365,10371,10382,10380,10430,10445,10358,10449,10345,10426,10416,10404,10393,10351,10409,10416	text:raise	10404	32	-1234567890123 ValueError: Non-business day date in busday_offset
+busday_offset	text:0000000		text:nat\x00	10459,10440	-47,12	-1234567890123,-1234567890123 ValueError: the business day weekmask must have at least one valid business day
+busday_offset	text:1110111		text:forwards	10605,2269741,-156932,25735,10018	-43,-1,24,8,-39	ValueError: Invalid business day roll parameter "forwards"
+busday_offset	text:0000000		text:preceding	-9223372036854775708	-100	-1234567890123 ValueError: the business day weekmask must have at least one valid business day
+busday_offset	text:0000000	10103	text:modifiedpreceding	10667	-58	-1234567890123 ValueError: the business day weekmask must have at least one valid business day
+busday_offset	text:0000000	-9223372036854775807	text:backward	-9223372036854775807	0	-1234567890123 ValueError: the business day weekmask must have at least one valid business day
+busday_offset	text:1000000	10031	text:f	1914086	-285406	ValueError: Invalid business day roll parameter "f"
+busday_offset	text:1111111		text:modifiedfollowin	10065	-17	ValueError: Invalid business day roll parameter "modifiedfollowin"
+busday_offset	text:0011111	10173,10087,10132,10178,10191,10099,10137,10124,10141,10148,10128,10117,10192,10095,10164,10098,10154,10178,10172,10129	text:nat	10593,10419	-33,49	10548,10488
+busday_offset	text:1111100	9769,9671,9273,10213,9246,9756,9270,9346,10627,9213,9959,11082,10738,10568,10249,11123,10654,10199,10661,10524	text:nat\x00x	10168	-6	10158
+busday_offset	text:1111100		text:Raise	10263	-38	ValueError: Invalid business day roll parameter "Raise"
+busday_offset	text:1111100	10324,10323,10322,10325,10335,10329,10331,10335,10333,10337,10329,10329,10330,10323,10329,10334,10328,10328,10324,10323	text:following	-72987,1038032	7,-50	-72976,1037964
+busday_offset	text:1111100		text:backward	10876,10817	0,16	10876,10840
+busday_offset	text:1111100		text:modifiedpreceding	10693	-36	10641
+busday_offset	text:0000000	-9223372036854775807,9223372036854775801,9223372036854775807	text:raise	0	9223372036854775807	-1234567890123 ValueError: the business day weekmask must have at least one valid business day
+busday_offset	text:0100110	9968,9965,9978,9223372036854775807,9968,9995,10000,-9223372036854775808,-9223372036854775807	text:	-498626	9223372036854775807	ValueError: Invalid business day roll parameter ""
+busday_offset	text:1100011	-9223372036854775807,10337,10337,-9223372036854775808,9308,9223372036854775807	text:following 	-186791	1	ValueError: Invalid business day roll parameter "following "
+busday_offset	text:0000000		text:modified	812789	-7	ValueError: Invalid business day roll parameter "modified"
+busday_offset	text:0100001		text:modifiedfollowing	10567	-23	10489
+busday_offset	text:1111100		text:backward	1479443,-693876	56,-2	1479521,-693878
+busday_offset	text:1001111	11828	text:\xc3\xa9	10237,2239504	26,41	ValueError: Invalid business day roll parameter "é"
+busday_offset	text:1111010	10809,10805,10801,10796,10804,10802,10812,10810,10799,10808,10802,10798,10801,10805,10797,10810,10807,10811,10808,10809	text:modifiedfollowin	-9223372036854775808,10434	60,-11	ValueError: Invalid business day roll parameter "modifiedfollowin"
+busday_offset	text:1111100		text:modifiedprecedin	1814538	-33	ValueError: Invalid business day roll parameter "modifiedprecedin"
+busday_offset	text:0000000	9125,9303,10855,9699,11023	text:modifiedfollowing	5058590167	-35	-1234567890123 ValueError: the business day weekmask must have at least one valid business day
+busday_offset	text:1001111		text:following	1951933,10715	28,18	1951973,10741
+busday_offset	text:1111001		text:raise	10544,-64454878093,10536,436551,795880	287200,-177880,411113,-871824,-515449	-1234567890123,-1234567890123,-1234567890123,-1234567890123,-1234567890123 ValueError: Non-business day date in busday_offset
+busday_offset	text:1111100	2622260,2622268	text:forwards	2622258,10087,10584,-232436,10106	-57,-52,-4,15,12	ValueError: Invalid business day roll parameter "forwards"
+busday_offset	text:0000000		text:raise	10967	-55	-1234567890123 ValueError: the business day weekmask must have at least one valid business day
+busday_offset	text:1010010	-9223372036854775708,9223372036854775801	text:preceding	9223372036854775807	2305843009213693952	-3843071682022823255
+busday_offset	text:0000000	9744,11086,10872,9223372036854775807,11104,-9223372036854775807,10476,-9223372036854775808,11104	text:backward	10374,3840444624	-40,-8	-1234567890123,-1234567890123 ValueError: the business day weekmask must have at least one valid business day
+busday_count	text:0000000		10630,1670121,10643,-18962,10024	1757127,-2580881993,10292,10817,10692	-1234567890123,-1234567890123,-1234567890123,-1234567890123,-1234567890123 ValueError: the business day weekmask must have at least one valid business day
+busday_count	text:0000000		-9223372036854775800	-9223372036854775738	-1234567890123 ValueError: the business day weekmask must have at least one valid business day
+busday_count	text:1011101	11074,10237	10100,10626	-9223372036854775808,649780	-1234567890123,-1234567890123 ValueError: Cannot compute a business day count with a NaT (not-a-time) date
+busday_count	text:1010110		9223372036854775806	9223372036854775631	-100
+busday_count	text:1111100		-9223372036854775800	-9223372036854775673	91
+busday_count	text:0000000		10380	10178	-1234567890123 ValueError: the business day weekmask must have at least one valid business day
+busday_count	text:1110011	9223372036854775707,-9223372036854775800	9223372036854775801	9223372036854775807	5
+busday_count	text:1111111	-52,1234,1381,1066,1349,330,1401,1155,1290,718,1156,783,809,-206,1416,13,-80,200,-407,-80	445,984438,10053,10043,10277	0,984517,10689,10984,10638	-442,79,636,941,361
+busday_count	text:0000000		9223372036854775801	9223372036854775807	-1234567890123 ValueError: the business day weekmask must have at least one valid business day
+busday_count	text:0000000	10185	-111996	10808	-1234567890123 ValueError: the business day weekmask must have at least one valid business day
+busday_count	text:0111111		10169	10862	594
+busday_count	text:0100110		-9223372036854775708	-9223372036854775808	-1234567890123 ValueError: Cannot compute a business day count with a NaT (not-a-time) date
+busday_count	text:1111101	10681,10686,10687,10670,10676	10678,614844,10983,-9223372036854775808,-9223372036854775808	10484,10311,10177,10597,10971	-165,-518167,-687,-1234567890123,-1234567890123 ValueError: Cannot compute a business day count with a NaT (not-a-time) date
+busday_count	text:1111100	9223372036854775807,9223372036854775801	9223372036854775707	9223372036854775581	-90
+busday_count	text:1111100	10696,10710,10703,10705,10697,10706,10707,10713,10704,10702,10456,10711,10699,10695,10712,10698,10709,10700,10708,10701,11569	10710	-11315066	-8089827
+busday_count	text:0000000		-9223372036854775808,6	10733,-230921	-1234567890123,-1234567890123 ValueError: the business day weekmask must have at least one valid business day
+busday_count	text:0000000		-78	10037	-1234567890123 ValueError: the business day weekmask must have at least one valid business day
+busday_count	text:1000100		-1	2305843009213693952	658812288346769701
+busday_count	text:1111100	10176,10179,10225,10279,10178,10239,10251,10251,10255,10268,10231,10226,10255,10267,10265,10209,10186,10229,10185,10197	10669,10536,-268052,1625712,10081	10322,1684747,-268211,1625895,9999	-249,1195865,-113,131,-60
+busday_count	text:1010111		9223372036854775707	9223372036854775644	-45
+busday_count	text:0001000		10219,-124361,-505652,-9223372036854775808,10605	10363,-124357,10427,-100989,10615	21,0,73726,-1234567890123,-1234567890123 ValueError: Cannot compute a business day count with a NaT (not-a-time) date
+busday_count	text:1000110		9223372036854775806	9223372036854775749	-24
+busday_count	text:1111100	10225,10224,10236,10225,10229	2187301,10872,10286,10588,200986	2187658,-9223372036854775808,10643,10816,201100	255,-1234567890123,-1234567890123,-1234567890123,-1234567890123 ValueError: Cannot compute a business day count with a NaT (not-a-time) date
+busday_count	text:0000000	9223372036854775807	-9223372036854775800	-9223372036854775808	-1234567890123 ValueError: the business day weekmask must have at least one valid business day
+busday_count	text:0000000		-9223372036854775807	-9223372036854775658	-1234567890123 ValueError: the business day weekmask must have at least one valid business day
+busday_count	text:1111100		-9223372036854775800	-9223372036854775808	-1234567890123 ValueError: Cannot compute a business day count with a NaT (not-a-time) date
+busday_count	text:1111100	-9223372036854775808,10135,-9223372036854775807,9223372036854775807,10135,10095	10315	10331	12
+busday_count	text:0111111	-9223372036854775806,-9223372036854775807	-9223372036854775803	-9223372036854775610	165
+busday_count	text:1111100	10518,10518	10100	10016	-60
+busday_count	text:1111100	-152768,-152766,-9223372036854775807,-152766,9223372036854775807,-9223372036854775808	-152762	-9223372036854775808	-1234567890123 ValueError: Cannot compute a business day count with a NaT (not-a-time) date
+busday_count	text:0000000		348102,2107905,-16,10011,10210	10131,2108226,226,10146,10130	-1234567890123,-1234567890123,-1234567890123,-1234567890123,-1234567890123 ValueError: the business day weekmask must have at least one valid business day
+busday_count	text:0000101		-9223372036854775803	-9223372036854775808	-1234567890123 ValueError: Cannot compute a business day count with a NaT (not-a-time) date
+busday_count	text:1101111	10377,10378	10378,10179,-9223372036854775808,10369,10799	10395,10332,-9223372036854775808,10694,2713604	13,131,-1234567890123,-1234567890123,-1234567890123 ValueError: Cannot compute a business day count with a NaT (not-a-time) date
+busday_count	text:1111100	10172,10075,10087,10109,10154,10127,10126,10123,10164,10137,10107,10154,10104,10123,10097,10103,10165,10124,10167,10103,10074,10135	10411,10331	19017,10302	6146,-21
+busday_count	text:0000000		-9223372036854775803	-9223372036854775808	-1234567890123 ValueError: the business day weekmask must have at least one valid business day
+busday_count	text:0000000		9223372036854775707	9223372036854775616	-1234567890123 ValueError: the business day weekmask must have at least one valid business day
+busday_count	text:0000000	-9223372036854775708,-9223372036854775803	0	1152921504606846979	-1234567890123 ValueError: the business day weekmask must have at least one valid business day
+busday_count	text:0000000	9546,9223372036854775807,-9223372036854775807,10596,10150,-9223372036854775808,10150,9698,9929	10953	1336572	-1234567890123 ValueError: the business day weekmask must have at least one valid business day
+busday_count	text:0001000	-9223372036854775807	-9223372036854775803	-9223372036854775808	-1234567890123 ValueError: Cannot compute a business day count with a NaT (not-a-time) date
+busday_count	text:0000000	10529,10576	31371	184108	-1234567890123 ValueError: the business day weekmask must have at least one valid business day
+busday_count	text:1111101		-9223372036854775800	-9223372036854775808	-1234567890123 ValueError: Cannot compute a business day count with a NaT (not-a-time) date
+busday_count	text:1111100		-9223372036854775807	-9223372036854775808	-1234567890123 ValueError: Cannot compute a business day count with a NaT (not-a-time) date
+busday_count	text:1111111		-9223372036854775708	-9223372036854775808	-1234567890123 ValueError: Cannot compute a business day count with a NaT (not-a-time) date
+busday_count	text:0101110	11566,11273,10060,10820,10099	10788	10272	-295
+busday_count	text:1111100	10534	-9223372036854775808,2090571	-159989,10242	-1234567890123,-1234567890123 ValueError: Cannot compute a business day count with a NaT (not-a-time) date
+busday_count	text:0000000		-9223372036854775807	-9223372036854775808	-1234567890123 ValueError: the business day weekmask must have at least one valid business day
+busday_count	text:1110111		10540,-9223372036854775808	129537,1298806	101997,-1234567890123 ValueError: Cannot compute a business day count with a NaT (not-a-time) date
+is_busday	text:1100111		10479,2003664,10360,10902,10396,-990165,10660,10996,10026,10779,-92,2319299,-48691,10301,10117,962564,10862,10002,10609,2010539	0,1,0,1,1,0,0,0,1,0,0,1,1,1,1,1,1,0,1,0
+is_busday	text:0000000		10176,1623337,10873,10263,-9223372036854775808	0,0,0,0,0 ValueError: the business day weekmask must have at least one valid business day
+is_busday	text:0000000		3,10518,10564,-275673,10609	0,0,0,0,0 ValueError: the business day weekmask must have at least one valid business day
+is_busday	text:0000000	11056,10664	10351,10958,10464,10015,10880,10802,887065,881275,10568,10870,10858845158,-9223372036854775808,2129789,10462,989751,2401897,10338,10138,10056,10378	0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0 ValueError: the business day weekmask must have at least one valid business day
+is_busday	text:1111001	10691,10682,10671,10678,10679,10668,10684,10680,10674,10688,10677,10670,10675,10669,10676,10690,10667,10673,10689,10579,10687,10686,10666,10683,10685,10672,10692,10681	10654,10506,10771,10536,10827	1,1,1,0,1
+is_busday	text:0000000		10890,10806,10129,10431,10897	0,0,0,0,0 ValueError: the business day weekmask must have at least one valid business day
+is_busday	text:1110011		10115,10351,2348805,-234970,10088	0,1,1,1,0
+is_busday	text:1111100		-608018,10286,10570,10019,10471,10128,10255,10501,10272,10728,-699014,10992,-6580,-164699,-458853,10716,10155,1263221,10788,10059	0,0,1,0,1,1,1,1,0,1,1,0,1,1,1,1,1,1,1,1
+is_busday	text:0011010	10557	10764,10783,10541,1284318,10436	0,0,1,1,1
+is_busday	text:0000000	2367116,2368190,2367758,2367201,2367826	2367443,10404,10219,10456,-9223372036854775808	0,0,0,0,0 ValueError: the business day weekmask must have at least one valid business day
+is_busday	text:0111111		10155	1
+is_busday	text:0000000	-9223372036854775807,10793,10793,9223372036854775807,-9223372036854775808	517570,10204,10323,2908659,-575754	0,0,0,0,0 ValueError: the business day weekmask must have at least one valid business day
+is_busday	text:0100001	10384	1347943	0
+is_busday	text:1111111		1215800,1,-304735,10604,787587	1,1,1,1,1
+is_busday	text:0000000		797855	0 ValueError: the business day weekmask must have at least one valid business day
+is_busday	text:0000000	10258,10225,10242,10214,10163	10541	0 ValueError: the business day weekmask must have at least one valid business day
+is_busday	text:0000000		10557	0 ValueError: the business day weekmask must have at least one valid business day
+is_busday	text:0000100		10723,-52,10904,10587,10691,10563,1988497,10261,10040,10972,10053,10426,10921,-350030,-9223372036854775808,10266,9223372036854775807,10512,10173,1370745	0,0,0,0,0,0,0,0,0,0,1,0,1,0,0,0,0,0,0,0
+is_busday	text:1111100	10742,9752,9969,9804,9740	10103	0
+is_busday	text:0000000	10207,10208,10202,10203,10209	10206,-9223372036854775806,1618907,890030,10508,2320484,10990,-114,10287,10810,10069,10222,10329,10438,10927,0,10692,10943,10083,10802	0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0 ValueError: the business day weekmask must have at least one valid business day
+is_busday	text:0000000	10053,10079	10035,10428,1052455,10934,-2,10569,10639,-9223372036854775808,10234,479796,1077835,-307565,-98702,10302,1066628,10574,10542,10020,92681,10748	0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0 ValueError: the business day weekmask must have at least one valid business day
+is_busday	text:0000000		10718,10289,9223372036854775807,10973,10579,769667,9223372036854775807,10508,1231327,10153,10031,-363718,10712,9223372036854775807,10980,10334,10747,-282452,10729,-9223372036854775808	0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0 ValueError: the business day weekmask must have at least one valid business day
+is_busday	text:1111011		10181	1
+is_busday	text:1111100	-9223372036854775808,10193,10193,-9223372036854775807,9223372036854775807	10190,2736423,-9223372036854775808,288414,2839289	1,1,0,1,1
+is_busday	text:0000000	10530,9161,9557,9610,9733,10905,10572,9519,9557,10642,9127,10552,10237,9532,10420,9739,9920,9369,9686,10222	1831913	0 ValueError: the business day weekmask must have at least one valid business day
+is_busday	text:0000000		10977,10664,10600,10581,10841,-2,-482917,2258431,10197,10712,2578884,10131,10704,10354,10121,1676184,2755563,10259,-9223372036854775807,1449950	0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0 ValueError: the business day weekmask must have at least one valid business day
+is_busday	text:0000000	9785,9223372036854775807,9625,9481,9207,9308,9231,-9223372036854775808,10866,9299,9350,9253,-9223372036854775807,10988,10713,9785,10440,10973,9246,10713,10710,10966,9351,10657	10176	0 ValueError: the business day weekmask must have at least one valid business day
+is_busday	text:1111011	10714,10706,10715,10703,10711,10715,10721,10713,10706,10719,10704,10723,10716,10721,10719,10707,10704,10723,10718,10715	10713,10170,638815,10554,-9223372036854775808	0,1,1,1,0
+is_busday	text:1111100	10492,10510	10843,2332979,10252,10463,-9223372036854775808,10781,2443647,10129,10450,10697,491219,10120,10247,2789528,10648,10231,10706,10247,10727,10296	1,1,1,1,0,1,0,1,1,1,1,1,1,1,1,1,0,1,0,1

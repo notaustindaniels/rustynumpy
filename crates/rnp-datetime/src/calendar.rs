@@ -82,7 +82,7 @@ impl DatetimeStruct {
         let fields = [
             self.month, self.day, self.hour, self.min, self.sec, self.us, self.ps, self.as_,
         ];
-        for (chunk, field) in out[8..].chunks_exact_mut(4).zip(fields) {
+        for (chunk, field) in out[8..].as_chunks_mut::<4>().0.iter_mut().zip(fields) {
             chunk.copy_from_slice(&field.to_ne_bytes());
         }
         out
@@ -113,7 +113,7 @@ impl TimedeltaStruct {
         let mut out = [0; 24];
         out[..8].copy_from_slice(&self.day.to_ne_bytes());
         let fields = [self.sec, self.us, self.ps, self.as_];
-        for (chunk, field) in out[8..].chunks_exact_mut(4).zip(fields) {
+        for (chunk, field) in out[8..].as_chunks_mut::<4>().0.iter_mut().zip(fields) {
             chunk.copy_from_slice(&field.to_ne_bytes());
         }
         out
@@ -164,7 +164,7 @@ fn extract_32(value: &mut i32, unit: i32) -> i32 {
 ///
 /// This is Howard Hinnant's `days_from_civil`. Counting years from the first of March
 /// puts the leap day last, so February needs no special treatment.
-#[inline]
+#[inline(always)]
 pub const fn get_datetimestruct_days(dts: &DatetimeStruct) -> i64 {
     let y = dts.year.wrapping_sub((dts.month <= 2) as i64);
     let era = (if y >= 0 { y } else { y.wrapping_sub(399) }) / 400;
@@ -239,7 +239,7 @@ fn days_to_yearsdays(days: &mut i64) -> i64 {
 /// L. Schneider, "Euclidean Affine Functions and their Application to Calendar
 /// Algorithms", Software: Practice and Experience 53(4), 2023, as NumPy and libstdc++
 /// do.
-#[inline]
+#[inline(always)]
 pub fn set_datetimestruct_days(days: i64) -> DatetimeStruct {
     // `K` moves day zero to the first of March of the year `-L`.
     const K: i64 = 12_699_422;
@@ -488,10 +488,28 @@ fn set_time(out: &mut DatetimeStruct, ticks: &mut i64, per_second: i64) {
 ///
 /// Fails for a value other than NaT with generic units, and with
 /// [`DatetimeError::UnitOverflow`] when the multiplier makes the value overflow.
-#[inline]
+#[inline(always)]
 pub fn convert_datetime64_to_datetimestruct(
     meta: &DatetimeMetaData,
     dt: i64,
+) -> Result<DatetimeStruct> {
+    convert_datetime64_with(meta, dt, ticks_to_struct)
+}
+
+/// [`convert_datetime64_to_datetimestruct`] without the time of day.
+#[inline(always)]
+pub(crate) fn convert_datetime64_to_date(
+    meta: &DatetimeMetaData,
+    dt: i64,
+) -> Result<DatetimeStruct> {
+    convert_datetime64_with(meta, dt, |base, mut dt| split_date(base, &mut dt))
+}
+
+#[inline(always)]
+fn convert_datetime64_with(
+    meta: &DatetimeMetaData,
+    dt: i64,
+    split: impl Fn(DatetimeUnit, i64) -> DatetimeStruct,
 ) -> Result<DatetimeStruct> {
     if dt == NAT {
         return Ok(DatetimeStruct::NAT);
@@ -504,99 +522,101 @@ pub fn convert_datetime64_to_datetimestruct(
     } else {
         dt.wrapping_mul(i64::from(meta.num))
     };
-    Ok(ticks_to_struct(meta.base, dt))
+    Ok(split(meta.base, dt))
+}
+
+/// The date that contains a tick of an unmultiplied, non-generic unit.
+///
+/// Leaves the ticks since midnight in `dt`, except for femtoseconds and attoseconds: a day
+/// has too many of them for an `i64`.
+#[inline(always)]
+fn split_date(base: DatetimeUnit, dt: &mut i64) -> DatetimeStruct {
+    let days = match base {
+        DatetimeUnit::Year => {
+            return DatetimeStruct::from_date(dt.wrapping_add(1970), 1, 1);
+        }
+        DatetimeUnit::Month => {
+            let year = extract(dt, 12) + 1970;
+            return DatetimeStruct::from_date(year, *dt as i32 + 1, 1);
+        }
+        DatetimeUnit::Week => dt.wrapping_mul(7),
+        DatetimeUnit::Day => *dt,
+        DatetimeUnit::Hour => extract(dt, 24),
+        DatetimeUnit::Minute => extract(dt, 24 * 60),
+        DatetimeUnit::Second => extract(dt, 86_400),
+        DatetimeUnit::Millisecond => extract(dt, THOUSAND * 86_400),
+        DatetimeUnit::Microsecond => extract(dt, MILLION * 86_400),
+        DatetimeUnit::Nanosecond => extract(dt, BILLION * 86_400),
+        DatetimeUnit::Picosecond => extract(dt, TRILLION * 86_400),
+        DatetimeUnit::Femtosecond | DatetimeUnit::Attosecond if *dt < 0 => {
+            return DatetimeStruct::from_date(1969, 12, 31);
+        }
+        // Callers have dealt with generic units.
+        DatetimeUnit::Femtosecond | DatetimeUnit::Attosecond | DatetimeUnit::Generic => {
+            return DatetimeStruct::EPOCH;
+        }
+    };
+    set_datetimestruct_days(days)
 }
 
 /// Splits a tick count of an unmultiplied, non-generic unit into fields.
-#[inline]
+#[inline(always)]
 fn ticks_to_struct(base: DatetimeUnit, mut dt: i64) -> DatetimeStruct {
+    let mut out = split_date(base, &mut dt);
     match base {
-        DatetimeUnit::Year => DatetimeStruct::from_date(dt.wrapping_add(1970), 1, 1),
-        DatetimeUnit::Month => {
-            let year = extract(&mut dt, 12) + 1970;
-            DatetimeStruct::from_date(year, dt as i32 + 1, 1)
-        }
-        DatetimeUnit::Week => set_datetimestruct_days(dt.wrapping_mul(7)),
-        DatetimeUnit::Day => set_datetimestruct_days(dt),
-        DatetimeUnit::Hour => {
-            let mut out = set_datetimestruct_days(extract(&mut dt, 24));
-            out.hour = dt as i32;
-            out
-        }
+        DatetimeUnit::Year
+        | DatetimeUnit::Month
+        | DatetimeUnit::Week
+        | DatetimeUnit::Day
+        | DatetimeUnit::Generic => {}
+        DatetimeUnit::Hour => out.hour = dt as i32,
         DatetimeUnit::Minute => {
-            let mut out = set_datetimestruct_days(extract(&mut dt, 24 * 60));
             out.hour = extract(&mut dt, 60) as i32;
             out.min = dt as i32;
-            out
         }
-        DatetimeUnit::Second => {
-            let mut out = set_datetimestruct_days(extract(&mut dt, 86_400));
-            set_time(&mut out, &mut dt, 1);
-            out
-        }
+        DatetimeUnit::Second => set_time(&mut out, &mut dt, 1),
         DatetimeUnit::Millisecond => {
-            let mut out = set_datetimestruct_days(extract(&mut dt, THOUSAND * 86_400));
             set_time(&mut out, &mut dt, THOUSAND);
             out.us = dt as i32 * 1000;
-            out
         }
         DatetimeUnit::Microsecond => {
-            let mut out = set_datetimestruct_days(extract(&mut dt, MILLION * 86_400));
             set_time(&mut out, &mut dt, MILLION);
             out.us = dt as i32;
-            out
         }
         DatetimeUnit::Nanosecond => {
-            let mut out = set_datetimestruct_days(extract(&mut dt, BILLION * 86_400));
             set_time(&mut out, &mut dt, BILLION);
             out.us = extract(&mut dt, THOUSAND) as i32;
             out.ps = dt as i32 * 1000;
-            out
         }
         DatetimeUnit::Picosecond => {
-            let mut out = set_datetimestruct_days(extract(&mut dt, TRILLION * 86_400));
             set_time(&mut out, &mut dt, TRILLION);
             out.us = extract(&mut dt, MILLION) as i32;
             out.ps = dt as i32;
-            out
         }
         DatetimeUnit::Femtosecond => {
             // The whole range is only 2.6 hours to either side of the epoch.
-            let mut out = DatetimeStruct::EPOCH;
-            out.hour = extract(&mut dt, QUADRILLION * 3600) as i32;
-            if out.hour < 0 {
-                out = DatetimeStruct {
-                    hour: out.hour + 24,
-                    ..DatetimeStruct::from_date(1969, 12, 31)
-                };
-            }
+            let hour = extract(&mut dt, QUADRILLION * 3600) as i32;
+            out.hour = if hour < 0 { hour + 24 } else { hour };
             out.min = extract(&mut dt, QUADRILLION * 60) as i32;
             out.sec = extract(&mut dt, QUADRILLION) as i32;
             out.us = extract(&mut dt, BILLION) as i32;
             out.ps = extract(&mut dt, THOUSAND) as i32;
             out.as_ = dt as i32 * 1000;
-            out
         }
         DatetimeUnit::Attosecond => {
             // The whole range is only 9.2 seconds to either side of the epoch.
-            let mut out = DatetimeStruct::EPOCH;
             out.sec = extract(&mut dt, QUINTILLION) as i32;
             if out.sec < 0 {
-                out = DatetimeStruct {
-                    hour: 23,
-                    min: 59,
-                    sec: out.sec + 60,
-                    ..DatetimeStruct::from_date(1969, 12, 31)
-                };
+                out.hour = 23;
+                out.min = 59;
+                out.sec += 60;
             }
             out.us = extract(&mut dt, TRILLION) as i32;
             out.ps = extract(&mut dt, MILLION) as i32;
             out.as_ = dt as i32;
-            out
         }
-        // Callers have dealt with generic units.
-        DatetimeUnit::Generic => DatetimeStruct::EPOCH,
     }
+    out
 }
 
 /// `NpyDatetime_ConvertDatetimeStructToDatetime64`: the tick that contains a point in
@@ -604,7 +624,7 @@ fn ticks_to_struct(base: DatetimeUnit, mut dt: i64) -> DatetimeStruct {
 ///
 /// Values out of range wrap around silently, as in NumPy; only converting anything but
 /// NaT to generic units is an error.
-#[inline]
+#[inline(always)]
 pub fn convert_datetimestruct_to_datetime64(
     meta: &DatetimeMetaData,
     dts: &DatetimeStruct,
@@ -628,7 +648,7 @@ pub fn convert_datetimestruct_to_datetime64(
 }
 
 /// The tick count in an unmultiplied, non-generic unit.
-#[inline]
+#[inline(always)]
 fn struct_to_ticks(base: DatetimeUnit, dts: &DatetimeStruct) -> i64 {
     /// `whole * factor + part` with C's wrapping.
     #[inline(always)]

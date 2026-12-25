@@ -1,0 +1,498 @@
+resolve	fmax	m4:Y m249361076:m	TypeError: Cannot get a common metadata divisor for Numpy datetime metadata [4Y] and [249361076m] because they have incompatible nonlinear base time units.
+resolve	floor_divide	m1:generic m24:Y	m24:Y m24:Y q
+resolve	greater_equal	M400:ms m3:ps	BinaryError
+resolve	positive	M7:m	NoLoop
+resolve	add	m1:generic I	m1:generic m1:generic m1:generic
+resolve	equal	m608:s m311:D	m32:s m32:s ?
+resolve	equal	M76:M M898:as	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [76M] and [898as].
+resolve	divmod	m100:M m819:h	TypeError: Cannot get a common metadata divisor for Numpy datetime metadata [100M] and [819h] because they have incompatible nonlinear base time units.
+resolve	equal	M7:ps M1:fs	M1:fs M1:fs ?
+resolve	less_equal	m1:h m4:Y	TypeError: Cannot get a common metadata divisor for Numpy datetime metadata [h] and [4Y] because they have incompatible nonlinear base time units.
+resolve	minimum	O m956:m	Default
+resolve	minimum	l M2:s	NoLoop
+resolve	greater	m1:generic m1:Y	m1:Y m1:Y ?
+resolve	less_equal	m406:h M7:fs	BinaryError
+resolve	subtract	H m778:D	m778:D m778:D m778:D
+resolve	isnat	m451:s	m451:s ?
+resolve	maximum	O M1:ps	Default
+resolve	minimum	M3600:s m146097:h	M3600:s M3600:s M3600:s
+resolve	multiply	M1:ns M742:D	BinaryError
+resolve	fmax	M86400:M M1981994601:ps	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [86400M] and [1981994601ps].
+resolve	isnan	m1634108402:W	m1634108402:W ?
+resolve	greater	m506:fs m3:M	TypeError: Cannot get a common metadata divisor for Numpy datetime metadata [506fs] and [3M] because they have incompatible nonlinear base time units.
+resolve	subtract	M2147483647:ns d	BinaryError
+resolve	less_equal	M-1:h O	Default
+resolve	add	M64:m e	BinaryError
+resolve	remainder	m1:as m1:W	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [as] and [W].
+resolve	clip	M2:ps l M24:ps	NoLoop
+resolve	remainder	m1:W m1:Y	TypeError: Cannot get a common metadata divisor for Numpy datetime metadata [W] and [Y] because they have incompatible nonlinear base time units.
+resolve	minimum	O m-40:us	Default
+resolve	maximum	m24:Y m2:W	TypeError: Cannot get a common metadata divisor for Numpy datetime metadata [24Y] and [2W] because they have incompatible nonlinear base time units.
+resolve	equal	m282:W m1:as	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [282W] and [as].
+resolve	clip	m678:W m4:Y m5:Y	TypeError: Cannot get a common metadata divisor for Numpy datetime metadata [678W] and [4Y] because they have incompatible nonlinear base time units.
+resolve	floor_divide	O m1000000:s	Default
+resolve	divide	m86400:ps m1:W	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [86400ps] and [W].
+resolve	negative	m1:ps	m1:ps m1:ps
+resolve	sign	M1:as	NoLoop
+resolve	maximum	M-1:W g	NoLoop
+resolve	greater_equal	M1000:Y M60:fs	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [1000Y] and [60fs].
+resolve	less_equal	S M-86400:as	NoLoop
+resolve	greater	m1:generic M1:Y	BinaryError
+resolve	fmax	m25:ps m365:D	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [25ps] and [365D].
+resolve	greater	M984:s O	Default
+resolve	fmin	m1000:M M146097:as	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [1000M] and [146097as].
+resolve	minimum	m888:ps m1:D	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [888ps] and [D].
+resolve	remainder	M5:ns m3600:h	BinaryError
+resolve	isfinite	m749139873:ps	m749139873:ps ?
+resolve	fmax	b M307:M	NoLoop
+resolve	minimum	m547:D d	NoLoop
+resolve	subtract	M5:ps g	BinaryError
+resolve	sign	m1:as	m1:as d
+resolve	less_equal	m505:as m449:D	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [505as] and [449D].
+resolve	maximum	m1:D m526:ms	m2:ms m2:ms m2:ms
+resolve	divide	m1000:W m4:M	TypeError: Cannot get a common metadata divisor for Numpy datetime metadata [1000W] and [4M] because they have incompatible nonlinear base time units.
+resolve	less_equal	m506:ms m-10:M	TypeError: Cannot get a common metadata divisor for Numpy datetime metadata [506ms] and [-10M] because they have incompatible nonlinear base time units.
+resolve	add	m86400:s m12:M	TypeError: Cannot get a common metadata divisor for Numpy datetime metadata [86400s] and [12M] because they have incompatible nonlinear base time units.
+resolve	fmin	m400:W m1:D	m1:D m1:D m1:D
+resolve	clip	V m-146097:D m60:s	NoLoop
+resolve	less	e m25:as	NoLoop
+resolve	not_equal	q M1:D	NoLoop
+resolve	not_equal	? m175:ms	m175:ms m175:ms ?
+resolve	remainder	m3600:m m1:m	m1:m m1:m m1:m
+resolve	less	M1:generic O	Default
+resolve	less	M10:D O	Default
+resolve	less	M1:h m3:Y	BinaryError
+resolve	add	M365:m m24:us	M24:us m24:us M24:us
+resolve	minimum	M1:m m1:as	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [m] and [as].
+resolve	subtract	m354:Y B	m354:Y m354:Y m354:Y
+resolve	sign	M1:W	NoLoop
+resolve	less	m1:h m86400:as	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [h] and [86400as].
+resolve	less_equal	F m750:us	NoLoop
+resolve	_ones_like	m3:ns	m3:ns m3:ns
+resolve	greater_equal	f M1:generic	NoLoop
+resolve	equal	M5:W L	NoLoop
+resolve	maximum	m963:M m1:as	TypeError: Cannot get a common metadata divisor for Numpy datetime metadata [963M] and [as] because they have incompatible nonlinear base time units.
+resolve	maximum	? M1:generic	NoLoop
+resolve	greater	M709375981:as M1:s	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [709375981as] and [s].
+resolve	clip	m496:W M1:h M1:generic	M1:h M1:h M1:h M1:h
+resolve	floor_divide	m-1:M m7:as	TypeError: Cannot get a common metadata divisor for Numpy datetime metadata [-1M] and [7as] because they have incompatible nonlinear base time units.
+resolve	fmin	O M1:generic	Default
+resolve	positive	m1:W	m1:W m1:W
+resolve	not_equal	m4:D M365:h	BinaryError
+resolve	subtract	M1:fs M-1:W	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [fs] and [-1W].
+resolve	minimum	m1:Y m1971443954:us	TypeError: Cannot get a common metadata divisor for Numpy datetime metadata [Y] and [1971443954us] because they have incompatible nonlinear base time units.
+resolve	negative	M687:ms	NoLoop
+resolve	minimum	m1:m M1000000:as	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [m] and [1000000as].
+resolve	maximum	m2147483647:m m1:s	m1:s m1:s m1:s
+resolve	greater	m3600:us M1040630060:us	BinaryError
+resolve	add	m146097:h M1:fs	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [146097h] and [fs].
+resolve	less_equal	m709843155:as m1:h	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [709843155as] and [h].
+resolve	not_equal	M1:generic m100:h	BinaryError
+resolve	remainder	m-521:as m12:m	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [-521as] and [12m].
+resolve	equal	q M1:h	NoLoop
+resolve	clip	q m365:Y m872:W	TypeError: Cannot get a common metadata divisor for Numpy datetime metadata [365Y] and [872W] because they have incompatible nonlinear base time units.
+resolve	greater_equal	m1051572943:M m739:as	TypeError: Cannot get a common metadata divisor for Numpy datetime metadata [1051572943M] and [739as] because they have incompatible nonlinear base time units.
+resolve	minimum	m1000:h m1:Y	TypeError: Cannot get a common metadata divisor for Numpy datetime metadata [1000h] and [Y] because they have incompatible nonlinear base time units.
+resolve	not_equal	M2:Y M2:fs	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [2Y] and [2fs].
+resolve	remainder	m3600:M m1:ns	TypeError: Cannot get a common metadata divisor for Numpy datetime metadata [3600M] and [ns] because they have incompatible nonlinear base time units.
+resolve	minimum	O M2147483647:M	Default
+resolve	divide	m1:fs O	Default
+resolve	less_equal	M100:Y M1:generic	M100:Y M100:Y ?
+resolve	positive	M-3600:ns	NoLoop
+resolve	maximum	m435391538:ps m365:M	TypeError: Cannot get a common metadata divisor for Numpy datetime metadata [435391538ps] and [365M] because they have incompatible nonlinear base time units.
+resolve	divmod	m60:s m1:generic	m60:s m60:s q m60:s
+resolve	floor_divide	m1:as m1:D	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [as] and [D].
+resolve	less_equal	m927:Y m3600:us	TypeError: Cannot get a common metadata divisor for Numpy datetime metadata [927Y] and [3600us] because they have incompatible nonlinear base time units.
+resolve	greater	m440639464:s m25:M	TypeError: Cannot get a common metadata divisor for Numpy datetime metadata [440639464s] and [25M] because they have incompatible nonlinear base time units.
+resolve	less	m866:ns M1:Y	BinaryError
+resolve	equal	m839:s m446:M	TypeError: Cannot get a common metadata divisor for Numpy datetime metadata [839s] and [446M] because they have incompatible nonlinear base time units.
+resolve	divide	m-3:fs g	m-3:fs d m-3:fs
+resolve	_ones_like	m10:fs	m10:fs m10:fs
+resolve	divmod	M3:M M12:W	BinaryError
+resolve	subtract	M-365:as m811:h	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [-365as] and [811h].
+resolve	subtract	m25:M m25:h	TypeError: Cannot get a common metadata divisor for Numpy datetime metadata [25M] and [25h] because they have incompatible nonlinear base time units.
+resolve	subtract	M1930519717:D M1693207699:fs	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [1930519717D] and [1693207699fs].
+resolve	divmod	m3600:m m-1:s	m15:s m15:s q m15:s
+resolve	isnat	M1:ns	M1:ns ?
+resolve	not_equal	M1941560912:ps M2147483647:D	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [1941560912ps] and [2147483647D].
+resolve	clip	F S m1:Y	NoLoop
+resolve	fmax	m2147483647:D O	Default
+resolve	fmin	O M157:ps	Default
+resolve	clip	O m-847:M M6:us	Default
+resolve	not_equal	M2147483647:s Q	NoLoop
+resolve	divmod	m1842095849:ps m5:D	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [1842095849ps] and [5D].
+resolve	fmin	? M1:D	NoLoop
+resolve	add	m2147483647:ms ?	m2147483647:ms m2147483647:ms m2147483647:ms
+resolve	fmax	f m146097:h	NoLoop
+resolve	less	M626:ps M1:Y	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [626ps] and [Y].
+resolve	subtract	M3600:us m1117651273:as	M1:as m1:as M1:as
+resolve	isnan	m1000000:s	m1000000:s ?
+resolve	minimum	q m344:m	m344:m m344:m m344:m
+resolve	divmod	M-2130555304:s M1:generic	BinaryError
+resolve	negative	m-10:us	m-10:us m-10:us
+resolve	greater_equal	m10:Y m1:D	TypeError: Cannot get a common metadata divisor for Numpy datetime metadata [10Y] and [D] because they have incompatible nonlinear base time units.
+resolve	remainder	m7:W M7:W	BinaryError
+resolve	fmin	M1:m M2:M	M1:m M1:m M1:m
+resolve	fmin	M86400:as m365:D	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [86400as] and [365D].
+resolve	maximum	M146097:D M1:as	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [146097D] and [as].
+resolve	equal	M100:fs g	NoLoop
+resolve	absolute	m1:M	m1:M m1:M
+resolve	floor_divide	M4:W m2147483647:Y	BinaryError
+resolve	clip	M1000:fs m1:Y m543:s	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [1000fs] and [Y].
+resolve	floor_divide	m1896414946:ns m400:m	m2:ns m2:ns q
+resolve	negative	M1:generic	NoLoop
+resolve	greater_equal	M1:fs M1:h	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [fs] and [h].
+resolve	floor_divide	m400:as m24:D	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [400as] and [24D].
+resolve	equal	M404:as m1:fs	BinaryError
+resolve	divide	m1:W U	BinaryError
+resolve	absolute	M1:generic	NoLoop
+resolve	not_equal	m1:h l	m1:h m1:h ?
+resolve	not_equal	m100:ms m1:h	m100:ms m100:ms ?
+resolve	divmod	m331:h m2:ms	m2:ms m2:ms q m2:ms
+resolve	less_equal	m429:fs O	Default
+resolve	greater	e m-2:M	NoLoop
+resolve	greater_equal	O M7:ps	Default
+resolve	remainder	m1:ns m1:M	TypeError: Cannot get a common metadata divisor for Numpy datetime metadata [ns] and [M] because they have incompatible nonlinear base time units.
+resolve	equal	m1000000:h M1:generic	BinaryError
+resolve	absolute	M60:s	NoLoop
+resolve	add	m506:Y m93:ns	TypeError: Cannot get a common metadata divisor for Numpy datetime metadata [506Y] and [93ns] because they have incompatible nonlinear base time units.
+resolve	subtract	F m1000000:m	BinaryError
+resolve	multiply	M146097:as m448:W	BinaryError
+resolve	fmin	m4:ms m1:M	TypeError: Cannot get a common metadata divisor for Numpy datetime metadata [4ms] and [M] because they have incompatible nonlinear base time units.
+resolve	negative	M1000000:W	NoLoop
+resolve	_ones_like	M851:as	M851:as M851:as
+resolve	absolute	m72:h	m72:h m72:h
+resolve	isnan	M1:h	M1:h ?
+resolve	not_equal	m622:M m52345943:as	TypeError: Cannot get a common metadata divisor for Numpy datetime metadata [622M] and [52345943as] because they have incompatible nonlinear base time units.
+resolve	divide	m1:ps m112:s	m1:ps m1:ps d
+resolve	positive	M1:W	NoLoop
+resolve	clip	m837:as O L	Default
+resolve	remainder	m479:m m1:as	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [479m] and [as].
+resolve	floor_divide	m1:ps m365:W	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [ps] and [365W].
+loop	divide	mm->d	1	-697	-3	232.33333333333334 flags 0
+loop	subtract	mm->m	3	-9223372036854775807,530992468	123588723804361939	-1234567890123,-1234567890123 OverflowError: Overflow in timedelta64 - timedelta64 subtraction
+loop	less	mm->?	1	482626073997578	4236879982271970542	1 flags 0
+loop	greater_equal	MM->?	1	-1	-9223372036854775808	0 flags 0
+loop	remainder	mm->m	3	-843,-9223372036854775808,0,117,-7,-232,196,0,59,11,-9223372036854775808	0,-2,0,0,0,103,-40,-2,14,206,-233	-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,77,-4,0,3,11,-9223372036854775808 flags 1
+loop	divide	md->m	1	-460,-1,-9,764,933,-17,147,30,11,-5,1,-102	0.0	-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808 flags 1
+loop	floor_divide	mq->m	1	-15,0,-10,457,-1,-71,-18,-5,-410,-157,0	0	-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808 flags 1
+loop	divide	mq->m	1	57,4	0	-9223372036854775808,-9223372036854775808 flags 1
+loop	isnat	M->?	3	-9223372036854775808,99	1,0 flags 0
+loop	isnan	m->?	2	-12728,7610914,6822381,5,-46164,-1,-836807,-31,-6,2256004,-3499,-7,-1473399169	0,0,0,0,0,0,0,0,0,0,0,0,0 flags 0
+loop	floor_divide	md->m	1	-722	-0.0	-9223372036854775808 flags 1
+loop	fmin	MM->M	1	0	-1	-1 flags 0
+loop	subtract	Mm->M	1	1	-3341	3342 flags 0
+loop	floor_divide	md->m	1	-1,2852436,1	-1.0,3.558954049534133e-162,1.7e308	1,-9223372036854775808,0 flags 12
+loop	greater_equal	mm->?	3	7762,0	-633,-1	1,1 flags 0
+loop	minimum	MM->M	1	-217	-1,2	-217,-217 flags 0
+loop	isfinite	m->?	1	3397859,33,1,-9223372036854775808,-10775,-737536431,638415231	1,1,1,0,1,1,1 flags 0
+loop	divmod	mm->qm	1	-123,45,-1,7,25,-1,75,0,-14,-244,828	1,-380,-9223372036854775808,-204,-101,116,-13,-3,45,1,12	-123,-1,0,-1,-1,-1,-6,0,-1,-244,69 0,-335,-9223372036854775808,-197,-76,115,-3,0,31,0,0 flags 8
+loop	add	mm->m	1	-9223372036854775807	-9223372036854775806	-1234567890123 OverflowError: Overflow in timedelta64 + timedelta64 addition
+loop	absolute	m->m	3	3719,0	3719,0 flags 0
+loop	divide	md->m	3	-96,-3,-1,0,-42,-9223372036854775808,-138,-9223372036854775808,-7,19,764,59	5e-324	-9223372036854775808,-9223372036854775808,-9223372036854775808,0,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808 flags 2
+loop	subtract	mm->m	1	-1	-9223372036854775808	-9223372036854775808 flags 0
+loop	divide	mm->d	1	225,0,359	78,0,122	2.8846153846153846,NaN,2.942622950819672 flags 8
+loop	_ones_like	m->m	3	159,7,2,-12,-22,-310,-63	1,1,1,1,1,1,1 flags 0
+loop	floor_divide	md->m	1	3405483	2.2250738585072014e-308,-3.678902581406479e-42	-9223372036854775808,-9223372036854775808 flags 10
+loop	fmin	mm->m	3	0,-1871	27857	0,-1871 flags 0
+loop	divmod	mm->qm	2	3,3,-1,216,-33,-8,-9223372036854775808,3,220,-13,379,1	-9223372036854775808,-10,-34,0,-6,3,-35,30,-1,28,0,-465	0,-1,0,0,5,-3,0,0,-220,-1,0,-1 -9223372036854775808,-7,-1,-9223372036854775808,-3,1,-9223372036854775808,3,0,15,-9223372036854775808,-464 flags 9
+loop	less	MM->?	2			 flags 0
+loop	isnat	m->?	2	0,-9223372036854775807	0,0 flags 0
+loop	floor_divide	mm->q	3	2	-11,-309,0,-27,-404,-373,-1,-9223372036854775808,232,3,-323	-1,-1,0,-1,-1,-1,-2,0,0,0,-1 flags 9
+loop	add	Mm->M	3			 flags 0
+loop	floor_divide	md->m	1	-11,143,-3,19,92,-1,-260,12,-1,0,1,1,34	0.0	-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808 flags 9
+loop	isinf	m->?	1	16227808736515082	0 flags 0
+loop	divide	mm->d	3	50,6,1,0,-1,41,89	55,0,24,0,-9223372036854775808,-508,100	0.9090909090909091,inf,0.041666666666666664,NaN,NaN,-0.08070866141732283,0.89 flags 9
+loop	isnan	M->?	1	-81	0 flags 0
+loop	divide	md->m	3	1,-1,-45989374	317.0,246.0,-8.742871188817372	0,0,5260214 flags 0
+loop	multiply	dm->m	3	8.820717584146017e87	-1,-15302834,-494286063,0,45,35201,1,-104841329,-1727,84074,-4606064,-55163385	-9223372036854775808,-9223372036854775808,-9223372036854775808,0,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808 flags 8
+loop	add	mM->M	1	-65	-151	-216 flags 0
+loop	floor_divide	md->m	1	-1,1	2.2250738585072014e-308,1.0	-9223372036854775808,1 flags 8
+loop	floor_divide	mm->q	3	2,46,-1528848,-93587,6149,-2,31,-13969155,1279061,-4061925,-1,-381104,0	0	0,0,0,0,0,0,0,0,0,0,0,0,0 flags 1
+loop	multiply	dm->m	2	-1.7e308,5.776218816783414e199,-4.358228503682639	-4,130,0	-9223372036854775808,-9223372036854775808,0 flags 10
+loop	divide	md->m	2	-9223372036854775808,-2876,-15036,1,0,4383637,105	-0.0	-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808 flags 9
+loop	divide	mq->m	1	165392,4019834,27190663	-508,0,141313	-325,-9223372036854775808,192 flags 0
+loop	divide	mm->d	3	44,-54,-4,-37,111,43,1,17,-1,-9223372036854775808,-7,-50	14,20,-15,-163,29,466,1,1,1,375,0,-9223372036854775808	3.142857142857143,-2.7,0.26666666666666666,0.22699386503067484,3.8275862068965516,0.09227467811158799,1.0,17.0,-1.0,NaN,-inf,NaN flags 1
+loop	floor_divide	md->m	1	-9223372036854775808,-9223372036854775808	5.394639646744866e-38,3.0132874531513547	-9223372036854775808,-9223372036854775808 flags 0
+loop	divmod	mm->qm	1	-2296,-6,-163,178969,-1,428065057,110196908	0	0,0,0,0,0,0,0 -9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808 flags 1
+loop	multiply	mq->m	2	-35,86,0,239,106,-5,0,-3,533,169,116,3	-9223372036854775808,-1,-1,-88,-801,5,159,80,-350,580,257,-147	-1234567890123,-1234567890123,-1234567890123,-1234567890123,-1234567890123,-1234567890123,-1234567890123,-1234567890123,-1234567890123,-1234567890123,-1234567890123,-1234567890123 OverflowError: Overflow in timedelta64 * int64 multiplication
+loop	not_equal	MM->?	2	-39,-9223372036854775808	-37	1,1 flags 0
+loop	divide	md->m	2	1,0	2.2250738585072014e-308,2.2751303691980382	-9223372036854775808,0 flags 8
+loop	less_equal	mm->?	1	-2,37	40,-28	1,0 flags 0
+loop	add	mm->m	3			 flags 0
+loop	greater	mm->?	1	-1,-2,-9223372036854775808,-9223372036854775808,-3,29,-172,0,-29,36,9,-5,-115	3	0,0,0,0,0,1,0,0,0,1,1,0,0 flags 0
+loop	clip	mmm->m	1	0,-455,15,-861,-3,-682,-3	2,127,-358,-38,237,-3,48	-9223372036854775808,3,480,-7,-218,992,-171	-9223372036854775808,3,15,-38,-218,-3,-171 flags 0
+loop	floor_divide	mq->m	2	3814,-22	-1535,1013346	-2,0 flags 0
+loop	floor_divide	mm->q	2	-846,-6707123,-20877	-1268	0,5289,16 flags 0
+loop	multiply	qm->m	1	-37510637761219356,1299,-8	3630227455304	-1234567890123,-1234567890123,-1234567890123 OverflowError: Overflow in int64 * timedelta64 multiplication
+loop	_ones_like	M->M	1	170487540745520996,0,-167626500703616	1,1,1 flags 0
+loop	clip	MMM->M	1	1560243757,-859	4148365	28104	28104,28104 flags 0
+loop	positive	m->m	1	29880002,0	29880002,0 flags 0
+loop	isinf	M->?	2		 flags 0
+loop	divide	md->m	1	4,229,-1,82,0,1,0,0,-16,0,651	-1.7e308	0,0,0,0,0,0,0,0,0,0,0 flags 4
+loop	fmax	mm->m	1	1159961192606461471	-216	1159961192606461471 flags 0
+loop	maximum	mm->m	1			 flags 0
+loop	multiply	qm->m	2	-22,-4,-1,14,-1,0,-8,0,8,-9223372036854775808,1	-1,46,-117,4,-52,139,20,102,-3,0,247	22,-184,117,56,52,0,-160,0,-24,0,247 flags 0
+loop	maximum	MM->M	1	0	-717	0 flags 0
+loop	multiply	md->m	3	-40,269,178,4,5,2,0,-8,-263,23,-2,796	-9.91845336304026	396,-2668,-1765,-39,-49,-19,0,79,2608,-228,19,-7895 flags 0
+loop	multiply	md->m	1	5,112	-6.0276435255007765,-1.49246190568217e80	-30,-9223372036854775808 flags 8
+loop	multiply	dm->m	1	-1.7e308	1842261	-9223372036854775808 flags 2
+loop	divide	md->m	2	-1,1	5e-324,0.0	-9223372036854775808,-9223372036854775808 flags 3
+loop	isfinite	M->?	1	6,-24,236,11,-43,1,15	1,1,1,1,1,1,1 flags 0
+loop	multiply	md->m	1	3834390258213,13984048115658671,-6344748406	1e300	-9223372036854775808,-9223372036854775808,-9223372036854775808 flags 2
+loop	multiply	md->m	1	-2169831738471830725	1.7e308,4.5147939440950114e198	-9223372036854775808,-9223372036854775808 flags 10
+loop	equal	MM->?	2	9,252	-564	0,0 flags 0
+loop	add	Mm->M	2	-41018962899,494807024,-669127,-9223372036854775808,209510371692,9223372036854775806,1616022195807426	1068269	-41017894630,495875293,399142,-9223372036854775808,209511439961,-1234567890123,-1234567890123 OverflowError: Overflow in datetime64 + timedelta64 addition
+loop	less_equal	MM->?	2	13,840,-89,-38,-62,-364,0,0,-1004,1,-178	-21	0,0,1,1,1,1,0,0,1,0,1 flags 0
+loop	not_equal	mm->?	1	1093400,82,-559134249496164533	-828471224010	1,1,1 flags 0
+loop	floor_divide	md->m	2	433	-1.7e308,-2.0221521178e-312	0,-9223372036854775808 flags 2
+loop	divmod	mm->qm	1	28	-144641872153606894	-1 -144641872153606866 flags 0
+loop	minimum	mm->m	1	1,-107,0,18,79,-11,788,9,-81,-21,-1	-1,-15,6,0,-22,287,-1,0,509,109,-23	-1,-107,0,0,-22,-11,-1,0,-81,-21,-23 flags 0
+loop	equal	mm->?	2			 flags 0
+loop	negative	m->m	1	3,542	-3,-542 flags 0
+loop	floor_divide	mm->q	3	-90,187,-9223372036854775808	12,15,2	-8,12,0 flags 8
+loop	sign	m->d	1	-39,9,-1,355,97,1,-16,0,3,0,613	-1.0,1.0,-1.0,1.0,1.0,1.0,-1.0,0.0,1.0,0.0,1.0 flags 0
+loop	floor_divide	md->m	1	328322874,-91,-1140,-1776951,2103892937,0,-12254463,0,437391,-1,-1000	-1.7e308	0,0,0,0,0,0,0,0,0,0,0 flags 4
+loop	fmax	MM->M	1	28636712345113	-1	28636712345113 flags 0
+loop	multiply	dm->m	1	4.997799013070445	-1,-6	-4,-29 flags 0
+loop	greater	MM->?	1	-9223372036854775808	119,-41,28	0,0,0 flags 0
+loop	subtract	MM->m	1	-50,-9223372036854775808,56,1,20,3,0,14,5,1,1,0,-4	2,-4,39,66,10,-4,0,2,8,-2,3,-809,-3	-52,-9223372036854775808,17,-65,10,7,0,12,-3,3,-2,809,-1 flags 0
+loop	remainder	mm->m	1	671,3,89,1,-339,0,-9223372036854775808	-238,10,59,174,-30,476,3	-43,3,30,1,-9,0,-9223372036854775808 flags 0
+loop	multiply	mq->m	1	-49	22	-1078 flags 0
+loop	divmod	mm->qm	2	-58	-812,-673,-1,1,-5,-418,-3,-6,19,-62,-9223372036854775808,-53,1	0,0,58,-58,11,0,19,9,-4,0,0,1,-58 -58,-58,0,0,-3,-58,-1,-4,18,-58,-9223372036854775808,-5,0 flags 8
+loop	floor_divide	md->m	2	-44,-9223372036854775808,-10,-1,-1,-83,721,-4,104,26,-1,23	1.7e308	0,-9223372036854775808,0,0,0,0,0,0,0,0,0,0 flags 4
+loop	multiply	dm->m	3	8.98846567431158e307	19,70,13,-11,-9223372036854775808,-1,-9223372036854775808,3,-9223372036854775808,1,-491	-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808 flags 10
+loop	fmin	mm->m	3	971,6,-5,13,150,273,0,-9223372036854775808,0,0,-2,-3	222	222,6,-5,13,150,222,0,222,0,0,-2,-3 flags 0
+loop	less_equal	MM->?	1	16,0,443,503,-16,-974,-1,24,501,42,126,-1	221	1,1,0,0,1,1,1,1,0,1,1,1 flags 0
+loop	isnan	m->?	3	9148682296,-236,37674688,-112389,-1376561,-146358,300834,-1640508051,6,471659970964,442276847	0,0,0,0,0,0,0,0,0,0,0 flags 0
+loop	subtract	mm->m	1	9223372036854775806,692284608248172,6	-9223372036854775807	-1234567890123,-1234567890123,-1234567890123 OverflowError: Overflow in timedelta64 - timedelta64 subtraction
+loop	clip	mmm->m	1	-786912264	-9223372036854775808	-343045890	-9223372036854775808 flags 0
+loop	divide	md->m	2	8,-176,0,55,-1,-9,281,7,-13,0,-1,3	0.0	-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808 flags 9
+loop	isinf	m->?	1	125,3	0,0 flags 0
+loop	fmax	MM->M	1	155771932123392,-153,3080671279852615971,9223372036854775806,1574904112489,26087,-89562184529708173	888135	155771932123392,888135,3080671279852615971,9223372036854775806,1574904112489,888135,888135 flags 0
+loop	multiply	mq->m	1	-9223372036854775808,203363681815476651	0,308898943	-9223372036854775808,-1234567890123 OverflowError: Overflow in timedelta64 * int64 multiplication
+loop	divide	mm->d	2	6	-2,-10	-3.0,-0.6 flags 0
+loop	not_equal	MM->?	3	2,0	21,6	1,1 flags 0
+loop	minimum	mm->m	1	1	-456,-9223372036854775808,-15,-49,-306,18,-1,269,155,101,6,-7,-37	-456,-9223372036854775808,-15,-49,-306,1,-1,1,1,1,1,-7,-37 flags 0
+loop	divide	mq->m	2	0,125,215	14	0,8,15 flags 0
+loop	isinf	M->?	1	14787488	0 flags 0
+loop	divmod	mm->qm	3	0,98,1,0,-7,0,-257,0,-84,-9223372036854775808,0,-2,-1	-68,-202,-8,4,-25,58,0,1,0,0,103,101,-123	0,-1,-1,0,0,0,0,0,0,0,0,-1,0 0,-104,-7,0,-7,0,-9223372036854775808,0,-9223372036854775808,-9223372036854775808,0,99,-1 flags 9
+loop	multiply	dm->m	1	5e-324,1e300,-2.2878684896871535e45	6,-4,12	0,-9223372036854775808,-9223372036854775808 flags 8
+loop	isnat	m->?	2	-1793592473885,0	0,0 flags 0
+loop	add	Mm->M	1	-1	43	42 flags 0
+loop	isfinite	m->?	2	0,58,3,-15,-115738,-12,945152,45005100,-194483,-922070926,-1,694212	1,1,1,1,1,1,1,1,1,1,1,1 flags 0
+loop	add	mM->M	2	12,-56,7,3,24,1,0,2,-2,-9223372036854775808,13,0	-9	3,-65,-2,-6,15,-8,-9,-7,-11,-9223372036854775808,4,-9 flags 0
+loop	divide	mm->d	1	-26548,-93481612,0,45,1012706022,1,-1	0	-inf,-inf,NaN,inf,inf,inf,-inf flags 9
+loop	isnan	M->?	2	-1,-2,5,-1,791,-90,-1,0,79,5,-103,-9223372036854775808,45	0,0,0,0,0,0,0,0,0,0,0,1,0 flags 0
+loop	subtract	Mm->M	3	-15,403,0,-657,-39,30,140	0	-15,403,0,-657,-39,30,140 flags 0
+loop	subtract	mm->m	1			 flags 0
+loop	divmod	mm->qm	1	5,-54,20,27,-32,2,6	166,-401,11,0,-5,10,-5	0,0,1,0,6,0,-2 5,-54,9,-9223372036854775808,-2,2,-4 flags 1
+loop	floor_divide	mm->q	1	0,-8,-730,0,1,0,14,271,558,3,928,1,-782	-16,0,10,-15,105,-67,69,-1,0,-16,7,-7,-9223372036854775808	0,0,-73,0,0,0,0,-271,0,-1,132,-1,0 flags 9
+loop	divide	mq->m	1	-133493829	0	-9223372036854775808 flags 1
+loop	maximum	MM->M	1	-136938513	-1	-1 flags 0
+loop	greater_equal	MM->?	1	3	5749	0 flags 0
+loop	less_equal	mm->?	1	-2,20,177,-1,1,-9223372036854775808,0	-31,168,-9223372036854775808,-1,165,-47,58	0,1,0,1,1,0,1 flags 0
+loop	multiply	dm->m	1	-3.48923083657676,2.825745657516652	5,-1	-17,-2 flags 0
+loop	positive	m->m	1	733798	733798 flags 0
+loop	subtract	MM->m	2	-5,28	-2	-3,30 flags 0
+loop	remainder	mm->m	3	20732846,2680182852	7561683028125,4483640613623168423	20732846,2680182852 flags 0
+loop	maximum	mm->m	1	62260,-280310	46164149,33351513	46164149,33351513 flags 0
+loop	remainder	mm->m	1	10,-9223372036854775808,0,10,-1,-9223372036854775808,-728	0,0,0,9,-40,107,13	-9223372036854775808,-9223372036854775808,-9223372036854775808,1,-1,-9223372036854775808,0 flags 1
+loop	multiply	qm->m	1	-9223372036854775808,-9223372036854775808,0,-34,-5,18,1,418,-7,1,-52	142,60,-415,6,4,-183,-406,37,-129,-2,-11	-1234567890123,-1234567890123,-1234567890123,-1234567890123,-1234567890123,-1234567890123,-1234567890123,-1234567890123,-1234567890123,-1234567890123,-1234567890123 OverflowError: Overflow in int64 * timedelta64 multiplication
+loop	fmin	MM->M	1	91801178564	-990824615147	-990824615147 flags 0
+loop	divide	md->m	1	-9,0	-0.0,-685.0	-9223372036854775808,0 flags 1
+loop	multiply	mq->m	1	0	62	0 flags 0
+loop	divmod	mm->qm	1	14858176261172396	-347171441	-42797807 -66657491 flags 0
+loop	floor_divide	mm->q	1	176	-1	-176 flags 0
+loop	add	mm->m	3	-455,-972,-9223372036854775808	0	-455,-972,-9223372036854775808 flags 0
+loop	multiply	md->m	3			 flags 0
+loop	floor_divide	mq->m	1	-13,-1,0,-1,0,-1,1,11,-545,0,-18,-4,10	20	0,0,0,0,0,0,0,0,-27,0,0,0,0 flags 0
+loop	minimum	MM->M	1	364,0,-9223372036854775807	133119067,-3906343124762991780,-130002416192842743	364,-3906343124762991780,-9223372036854775807 flags 0
+loop	divide	md->m	2	-3,-502,43	-6.188495169134097,NaN,7.711976910996217	0,-9223372036854775808,5 flags 8
+loop	absolute	m->m	3	11,-308	11,308 flags 0
+loop	divide	md->m	1	1	5e-324	-9223372036854775808 flags 2
+loop	fmax	mm->m	1	1	-110	1 flags 0
+loop	divide	md->m	2	82975040,-2726651,1917,-883,0,-216,-14133,16701088,1,-3,-1,-2373,-66	-1.7e308	0,0,0,0,0,0,0,0,0,0,0,0,0 flags 4
+loop	floor_divide	md->m	3	-28,-9223372036854775808,5,-62,1,-292,-2	-6.174652596254909	4,-9223372036854775808,0,10,0,47,0 flags 0
+loop	multiply	md->m	1	-305121485238616,-8251841	-1.7e308,2.2250738585072014e-308	-9223372036854775808,0 flags 2
+loop	multiply	md->m	1	5,4286670780	1.3071850637320946e51,1e300	-9223372036854775808,-9223372036854775808 flags 10
+loop	less	mm->?	3	0,6,-346,72,4,11,-9223372036854775808	3,-1,-4,56,11,40,0	1,0,1,0,1,1,0 flags 0
+loop	not_equal	mm->?	1	3,54,0,-14,425,-446,6,2,0,21,1,-1,-1	3	0,1,1,1,1,1,1,1,1,1,1,1,1 flags 0
+loop	divide	md->m	1	1250,92279	-1.7e308,618.0	0,149 flags 0
+loop	floor_divide	mq->m	1	2,-9223372036854775808,130,2,17,-9223372036854775808,-2,-77,-1,872,18,-799	0	-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808 flags 1
+loop	clip	MMM->M	1	652325876106090511,-49511651796341213	0,-17012434	9223372036854775806,4599094966837064489	652325876106090511,-17012434 flags 0
+loop	greater	MM->?	3	8482232745,-17592837,-69752646356972	146250703869340778,22768473,-9223372036854775808	0,0,0 flags 0
+loop	sign	m->d	1	-1284,0,-3161,-99825819,6,-15,33462430,252229567,1363708424,13815418,-6962	-1.0,0.0,-1.0,-1.0,1.0,-1.0,1.0,1.0,1.0,1.0,-1.0 flags 0
+loop	multiply	qm->m	1	6,199,55,-18,-6,-23,-8,35,0,380,1,0,-222	-9	-54,-1791,-495,162,54,207,72,-315,0,-3420,-9,0,1998 flags 0
+loop	greater	mm->?	2	-360,-177,-1,-266,14,-25,1,-20,1,692,0,-9223372036854775808	-1,15,-6,-11,-5,0,-17,77,209,18,123,-15	0,0,1,0,1,0,1,0,0,1,0,0 flags 0
+loop	negative	m->m	3	4,-5378,-9223372036854775808,-4044003,-8266,-5186722,-247,-1,-432,-9223372036854775808,-13	-4,5378,-9223372036854775808,4044003,8266,5186722,247,1,432,-9223372036854775808,13 flags 0
+loop	_ones_like	m->m	3	89282,-209697317,1002560	1,1,1 flags 0
+loop	_ones_like	M->M	1	445	1 flags 0
+loop	floor_divide	md->m	2	201,8,-9223372036854775808,5,-1,3,-1,-3,-1,-758,-532,11,65	-0.0	-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808 flags 1
+loop	multiply	dm->m	1	1.7e308,1.881945541566374,-152.0	358	-9223372036854775808,673,-54416 flags 2
+loop	divide	mm->d	1	-25,-23,-1,531,1,-139,-231,1,-5,-67,9	0	-inf,-inf,-inf,inf,inf,-inf,-inf,inf,-inf,-inf,inf flags 1
+loop	floor_divide	mm->q	3	-9223372036854775808,-2872	-203379326921690761	0,0 flags 8
+loop	isnat	M->?	2	-798,1,-9223372036854775808,-11,98,34,22,-52,866,251,228,-3	0,0,1,0,0,0,0,0,0,0,0,0 flags 0
+loop	isfinite	M->?	3	30,5,-159	1,1,1 flags 0
+loop	less	MM->?	2	28,1588913514,145	191274330	1,0,1 flags 0
+loop	greater_equal	mm->?	3	824701220354669,148922091798300	-10,-2649692517386242406	1,1 flags 0
+loop	floor_divide	md->m	2	0,-123530780	380.0,5e-324	0,-9223372036854775808 flags 2
+loop	floor_divide	md->m	1	-933452748	-2.2155113941115428e-216	-9223372036854775808 flags 8
+loop	floor_divide	mm->q	2	4,-155,-89	-34,0,9	-1,0,-10 flags 1
+loop	equal	MM->?	3	41,12801,17459168,-1,0,-1764,-3	-839666,1,-75172702409013,4449276865455,-7063998306,0,4	0,0,0,0,0,0,0 flags 0
+loop	multiply	md->m	1	-5,-255655426,-191	NaN	-9223372036854775808,-9223372036854775808,-9223372036854775808 flags 8
+loop	absolute	m->m	2	-1,9,3,-999,102,-60,207,32,9,2,-118,-964	1,9,3,999,102,60,207,32,9,2,118,964 flags 0
+loop	subtract	mm->m	1	-1741872	-674439347811	674437605939 flags 0
+loop	add	Mm->M	1			 flags 0
+loop	equal	MM->?	1	-296396,-93	0,-16871	0,0 flags 0
+loop	floor_divide	md->m	1	1,-5321,-161913924,-1325761540,0,-1,-355984518,233086,-881,13232,-7351676,1067	658.0	0,-8,-246069,-2014835,0,0,-541009,354,-1,20,-11172,1 flags 0
+loop	floor_divide	mm->q	1	-42364,29,-45,186954691,175,919429,-1455387,119642318,-1123,248,-422,-14,-9223372036854775808	-2644	16,-1,0,-70710,-1,-348,550,-45251,0,-1,0,0,0 flags 8
+loop	_ones_like	m->m	1	0,173824053,-9223372036854775808,-31437126,-34814,6636850,-66,473699030,391231055,-1,-40160,-21843583	1,1,1,1,1,1,1,1,1,1,1,1 flags 0
+loop	multiply	mq->m	2	-341,1,61,0,102,-304,-184	22,-119,-392,60,418,-9223372036854775808,31	-7502,-119,-23912,0,42636,-1234567890123,-1234567890123 OverflowError: Overflow in timedelta64 * int64 multiplication
+loop	positive	m->m	1	61,3,-36348462,756,2,884577,28,342578,-1,0,25263,1521970,0	61,3,-36348462,756,2,884577,28,342578,-1,0,25263,1521970,0 flags 0
+loop	multiply	dm->m	1	-1.7e308,-inf	-4488462773,0	-9223372036854775808,-9223372036854775808 flags 10
+loop	multiply	dm->m	1	1.7e308,3.0	226,-2	-9223372036854775808,-6 flags 2
+loop	isnan	M->?	3	0,21,-394,4,378,-3,-9223372036854775808,10,-23,21,-19,0,2	0,0,0,0,0,0,1,0,0,0,0,0,0 flags 0
+loop	floor_divide	mq->m	2	1,249,-1	0	-9223372036854775808,-9223372036854775808,-9223372036854775808 flags 1
+loop	divide	mm->d	1	-9223372036854775808,-9223372036854775808	0,0	NaN,NaN flags 0
+loop	divide	mm->d	1	235,0,-21,-23,49,159,-1,-166,-1,0,-233	1,3,-11,-48,34,0,-37,0,-1,0,3	235.0,0.0,1.9090909090909092,0.4791666666666667,1.4411764705882353,inf,0.02702702702702703,-inf,1.0,NaN,-77.66666666666667 flags 9
+loop	divide	md->m	1	-255,-309,4	NaN,34.0,1.0	-9223372036854775808,-9,4 flags 8
+loop	negative	m->m	1	288141197451	-288141197451 flags 0
+loop	isnat	M->?	2	-509042322620,0	0,0 flags 0
+loop	isfinite	m->?	2	-27,4,0,0,-9223372036854775808,-1,-12,7,-693,0,-9223372036854775808	1,1,1,1,0,1,1,1,1,1,0 flags 0
+loop	less	MM->?	1	3930069100	-113	0 flags 0
+loop	sign	m->d	3	-25,0,-221112139017,0,-1160,-49920078685453,-1343915677822,168997309,0,-100974061569,-1,-12793994172537538	-1.0,0.0,-1.0,0.0,-1.0,-1.0,-1.0,1.0,0.0,-1.0,-1.0,-1.0 flags 0
+loop	divide	md->m	3	4,0,0,303,-201,0,15,7,-5,106,1	-3.4426320607060763	-1,0,0,-88,58,0,-4,-2,1,-30,0 flags 0
+loop	remainder	mm->m	2	0,110114085,-122057925,8,60,29540,-24386547,25901,1275896786,-9223372036854775808,-212,-64,457776	0	-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808 flags 1
+loop	maximum	MM->M	1	-3	2858,1,13685,-10,-19,954440507,61819,-114647408,15722,890239,-941,144590,97	2858,1,13685,-3,-3,954440507,61819,-3,15722,890239,-3,144590,97 flags 0
+loop	divide	md->m	1	154,2	3.037941236371085e-305,-0.0	-9223372036854775808,-9223372036854775808 flags 9
+loop	minimum	mm->m	1	-2,3	-13	-13,-13 flags 0
+loop	isinf	M->?	3	-27644412795,-1,-86905,62289906622,-12254105431,-8,30330241	0,0,0,0,0,0,0 flags 0
+loop	subtract	Mm->M	1	-6	214806482070	-214806482076 flags 0
+loop	subtract	MM->m	1	-2,188,0,30,-236,-7,0,132,-95,0,-9223372036854775808	-4,-1,12,0,-26,-40,0,0,-628,-49,15	2,189,-12,30,-210,33,0,132,533,49,-9223372036854775808 flags 0
+loop	clip	mmm->m	1	-1	-1	495	-1 flags 0
+loop	divide	mq->m	1	-6	-410022	0 flags 0
+loop	multiply	dm->m	2	1.5476963794029412,987.0,-0.0	1,0,-179	1,0,0 flags 0
+loop	fmax	mm->m	2	4,4,1,-61,11,-5,-3	-965,-2,1,-9223372036854775808,-1,0,-3	4,4,1,-61,11,0,-3 flags 0
+loop	multiply	md->m	1	8756234745487975	-1.7011589276578995e155	-9223372036854775808 flags 8
+loop	fmin	MM->M	1	-27079156,2216171875627412947	-95051	-27079156,-95051 flags 0
+loop	floor_divide	md->m	3	3051663741227025,2834050326	-1.2311543408534766e40,1e-300	0,-9223372036854775808 flags 2
+loop	add	mm->m	1	1	-1,4,-375	0,5,-374 flags 0
+loop	not_equal	mm->?	1	-41	316	1 flags 0
+loop	greater_equal	MM->?	1			 flags 0
+loop	less_equal	mm->?	1	-9223372036854775808	-194	0 flags 0
+loop	fmax	MM->M	1	0	-2433825	0 flags 0
+loop	_ones_like	M->M	2	-39711,-5968,-223,9667,0,-121183530,-4,251733340,-686820,-1554,106,1	1,1,1,1,1,1,1,1,1,1,1,1 flags 0
+loop	maximum	mm->m	3	1,-25,-1,-8,103,48,90,-2,-9223372036854775808,117,147	-9223372036854775808,-2,536,302,-3,8,-4,-35,16,0,2	-9223372036854775808,-2,536,302,103,48,90,-2,-9223372036854775808,117,147 flags 0
+loop	divmod	mm->qm	3	2,-9223372036854775808,-2	-627,-10,0	-1,0,0 -625,-9223372036854775808,-9223372036854775808 flags 9
+loop	remainder	mm->m	2	8,-1,-61,-840,-4,-9223372036854775808,0,73,-127,-23,104,-3,-767	-23	-15,-1,-15,-12,-4,-9223372036854775808,0,-19,-12,0,-11,-3,-8 flags 0
+loop	add	mM->M	2	-9223372036854775808,15,151,0,52,932,1,0,-47,235,-1,4	117,-6,1,2,6,-339,-1,0,-1,9,276,-372	-9223372036854775808,9,152,2,58,593,0,0,-48,244,275,-368 flags 0
+loop	divide	md->m	1	13471798802	0.0,1.0851574993424062,-0.013057236755679824	-9223372036854775808,12414602313,-1031749600170 flags 1
+loop	greater	MM->?	3	-1399007,181557,-44	-118207799	1,1,1 flags 0
+loop	less	mm->?	1	1322	-9223372036854775808	0 flags 0
+loop	less_equal	MM->?	3	-6,-13,-9,-58,-1,223,-386,237,1,-74,1,7,1	-13	0,1,0,1,0,0,1,0,0,1,0,0,0 flags 0
+loop	minimum	MM->M	1	-2,333,-37	-5,-218,0	-5,-218,-37 flags 0
+loop	multiply	md->m	1	8747097686808	1.7e308	-9223372036854775808 flags 2
+loop	greater_equal	mm->?	1	-55462264,0	-1904369,17601	0,0 flags 0
+loop	multiply	qm->m	1	-12326	-60875932645395658	-1234567890123 OverflowError: Overflow in int64 * timedelta64 multiplication
+loop	not_equal	MM->?	1	59286744,55622563598116070,9223372036854775807	371866864744098	1,1,1 flags 0
+loop	floor_divide	md->m	1	-225090536351,-12	NaN,1.0405247287750133e155	-9223372036854775808,0 flags 8
+loop	fmin	mm->m	1	-9223372036854775808,-9223372036854775808	0,1	0,1 flags 0
+loop	multiply	qm->m	3	-9223372036854775808,1,6	-9223372036854775808	-9223372036854775808,-9223372036854775808,-9223372036854775808 flags 0
+loop	divide	md->m	1	9	2.2250738585072014e-308	-9223372036854775808 flags 2
+loop	divide	mq->m	1	221	0	-9223372036854775808 flags 1
+loop	floor_divide	mq->m	1	494	1165,1	0,494 flags 0
+loop	multiply	md->m	1	1	1.0	1 flags 0
+loop	floor_divide	mm->q	2	-5,-14	95	-1,-1 flags 0
+loop	divmod	mm->qm	1	9,193	1	9,193 0,0 flags 0
+loop	multiply	md->m	2	-42,-5	-1.7e308,3.0727671809305453e136	-9223372036854775808,-9223372036854775808 flags 10
+loop	isfinite	M->?	2	-7,224,-22,4,-8,-156,302,249,-196,355,3,-66	1,1,1,1,1,1,1,1,1,1,1,1 flags 0
+loop	divide	mm->d	3	-569,-19,40,5,1,-66,0,1,-115,-641,-54	-1,-139,0,35,2,0,-758,-401,-62,46,1	569.0,0.1366906474820144,inf,0.14285714285714285,0.5,-inf,-0.0,-0.0024937655860349127,1.8548387096774193,-13.934782608695652,-54.0 flags 1
+loop	clip	MMM->M	3	-27,9	-24,406	43,0	-24,0 flags 0
+loop	multiply	dm->m	2	NaN,462.0,-4.030625856602197	-3,-69,1	-9223372036854775808,-31878,-4 flags 8
+loop	isnat	m->?	1	0,6,24,7,-219,3,-10,46,-1,0,-184	0,0,0,0,0,0,0,0,0,0,0 flags 0
+loop	divmod	mm->qm	1	-9223372036854775808	-102	0 -9223372036854775808 flags 8
+loop	isinf	m->?	2	-3936975232377719,-20178379224786382	0,0 flags 0
+fold	maximum	MM->M	accumulate	2	-3,0,0	-3,0,0 flags 0
+fold	subtract	mm->m	accumulate	1	-9223372036854775808,3122,-218574284387,9012,3827784	-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808 flags 0
+fold	subtract	mm->m	reduce	2	-1,0,12215123	-12215124 flags 0
+fold	minimum	mm->m	accumulate	1	110,-114	110,-114 flags 0
+fold	minimum	mm->m	reduce	1	-9223372036854775808,9,-366	-9223372036854775808 flags 0
+fold	add	mm->m	reduce	1	-919,2,136,47,600,-1,0,738,-8,-8,-1,4,3,3,63,6,12	677 flags 0
+fold	fmin	mm->m	reduce	1	-467,-124	-467 flags 0
+fold	maximum	MM->M	reduce	2	-3,-1,0,-7,3,0,0,3,2,3,-1,0,1,2,1,-1,3,3,0,5,3,-3,3,2,1,1,3,0,0,3,7,-1,1,-1,1,3,-2,0,0,1	7 flags 0
+fold	fmin	MM->M	reduce	1	2,-2	-2 flags 0
+fold	minimum	MM->M	reduce	1	-9223372036854775808,1,0	-9223372036854775808 flags 0
+fold	maximum	mm->m	accumulate	3	12,-1,4,0,7,-32,-1,-3,-3,65,1,12,-118,-6,14,12,-95	12,12,12,12,12,12,12,12,12,65,65,65,65,65,65,65,65 flags 0
+fold	remainder	mm->m	accumulate	1	109540046,-33409162435	109540046,-33299622389 flags 0
+fold	maximum	mm->m	reduce	1	71202467,466572	71202467 flags 0
+fold	minimum	MM->M	accumulate	3	-3,-4,0	-3,-4,-4 flags 0
+fold	fmin	MM->M	accumulate	1	1,0	1,0 flags 0
+fold	remainder	mm->m	reduce	2	9353975,0	-9223372036854775808 flags 1
+fold	fmax	mm->m	reduce	1	-13,-1	-1 flags 0
+fold	fmax	MM->M	reduce	2	3220957890,7092792,332224,-974991188,-36	3220957890 flags 0
+fold	fmax	mm->m	accumulate	3	1,3	1,3 flags 0
+fold	fmax	MM->M	accumulate	1	-9223372036854775808,-65432823767201,-3396	-9223372036854775808,-65432823767201,-3396 flags 0
+fold	fmin	mm->m	accumulate	1	1,0	1,0 flags 0
+fold	add	mm->m	accumulate	3	91314118,158871	91314118,91472989 flags 0
+fold	maximum	mm->m	reduce	1	93,-10,-22	93 flags 0
+fold	subtract	mm->m	reduce	1	96,1,-2,89,6,-23,0,4,131,5,116,2,0,-14,-1,0,20	-238 flags 0
+fold	minimum	mm->m	reduce	3	-9223372036854775808,11387,114006950,649446042,363	-9223372036854775808 flags 0
+fold	fmin	MM->M	accumulate	3	-1,1,-1,-3,-1,-1,5,0,-5,0,0,0,1,1,0,-1,-1	-1,-1,-1,-3,-3,-3,-3,-3,-5,-5,-5,-5,-5,-5,-5,-5,-5 flags 0
+fold	minimum	MM->M	reduce	3	-22216421141,0	-22216421141 flags 0
+fold	remainder	mm->m	accumulate	1	0,0	0,-9223372036854775808 flags 1
+fold	subtract	mm->m	accumulate	3	3,0,0,-4,1,5,2,1,0,1,0,1,-4,3,-9223372036854775808,1,0	3,3,3,7,6,1,-1,-2,-2,-3,-3,-4,0,-3,-9223372036854775808,-9223372036854775808,-9223372036854775808 flags 0
+fold	maximum	MM->M	accumulate	1	0,0,2,0,1	0,0,2,2,2 flags 0
+fold	fmin	mm->m	reduce	2	95567,670946,4703695	95567 flags 0
+fold	fmax	MM->M	accumulate	1	-9223372036854775808,362,13	-9223372036854775808,362,362 flags 0
+fold	remainder	mm->m	reduce	3	1,3,-3	-2 flags 0
+fold	fmax	mm->m	reduce	1	490090913242,92153005760117,-8886248130519836	92153005760117 flags 0
+fold	add	mm->m	reduce	1	-9223372036854775808,-20669,26027644654775,252156115149,38451	-9223372036854775808 flags 0
+fold	fmax	MM->M	reduce	3	84388,33709416585	33709416585 flags 0
+fold	fmax	mm->m	accumulate	2	-959,0	-959,0 flags 0
+fold	fmin	MM->M	reduce	2	-138,-76	-138 flags 0
+fold	minimum	MM->M	accumulate	1	2,-3,0,-1,1	2,-3,-3,-3,-3 flags 0
+fold	maximum	mm->m	accumulate	1	13712660724,-1822,138921220	13712660724,13712660724,13712660724 flags 0
+fold	maximum	MM->M	reduce	1	-6,1,-1	1 flags 0
+fold	add	mm->m	accumulate	1	0,3,0,-3,3,-4,-2,-2,1,0,1,5,-6,0,0,4,0	0,3,3,0,3,-1,-3,-5,-4,-4,-3,2,-4,-4,-4,0,0 flags 0
+fold	minimum	mm->m	accumulate	3	153694,-154	153694,-154 flags 0
+fold	fmin	mm->m	accumulate	1	62,-9223372036854775808	62,62 flags 0
+fold	maximum	MM->M	reduce	3	-1,1	1 flags 0
+fold	minimum	mm->m	reduce	3	2,2,7,3,2	2 flags 0
+fold	fmin	MM->M	reduce	1	-7,0	-7 flags 0
+fold	maximum	MM->M	accumulate	1	20592278,117819573	20592278,117819573 flags 0
+fold	maximum	mm->m	reduce	1	0,-1,-3,-3,-3	0 flags 0
+fold	maximum	mm->m	accumulate	2	0,-9223372036854775808,3,-9223372036854775808,0	0,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808 flags 0
+fold	remainder	mm->m	accumulate	2	186,5,-113,-1,-11	186,1,-112,0,0 flags 0
+fold	subtract	mm->m	reduce	3	-94,-126,254,502,48,-1,-14,216,-28,-116,-4,739,3,2,-1,0,0	-1568 flags 0
+fold	minimum	MM->M	accumulate	1	406915386247,-184803191	406915386247,-184803191 flags 0
+fold	minimum	MM->M	reduce	1	-91,-1,7,1,61,0,-28,53,46,12,4,-226,6,0,3,-24,-17	-226 flags 0
+fold	add	mm->m	reduce	3	-9223372036854775808,-1,451139664503,-396133520986348324,59284553435936	-9223372036854775808 flags 0
+fold	fmin	MM->M	accumulate	3	-5,-1,-117,26,-1,243,39,-15,-3,6,-425,473,-2,1,-69,89,-9	-5,-5,-117,-117,-117,-117,-117,-117,-117,-117,-425,-425,-425,-425,-425,-425,-425 flags 0
+fold	fmax	mm->m	reduce	2	-190,-190,8,981,100,-3,258,79,-1,25,0,80,74,2,245,-323,47	981 flags 0
+fold	subtract	mm->m	accumulate	3	-18,254445006372,-30	-18,-254445006390,-254445006360 flags 0
+fold	minimum	mm->m	accumulate	3	-69,-105,72,542,692,-9223372036854775808,-3,35,0,-6,-1,-3,1,-1,59,-1,0	-69,-105,-105,-105,-105,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808,-9223372036854775808 flags 0
+sort	0,0,79911,-299,420178777741267,604655679178841,-30324896	-30324896,-299,0,0,79911,420178777741267,604655679178841
+sort	-2,-3,11390,12,5312075583048017,-392303,2,-8804442	-8804442,-392303,-3,-2,2,12,11390,5312075583048017
+sort	59959094575676,-2541,-3,12,1,-1,951660213075017,2,197227519657,-5,-20212,0,0	-20212,-2541,-5,-3,-1,0,0,1,2,12,197227519657,59959094575676,951660213075017
+sort	201524925196492,32975190614596926,978161426,-1,1941,1	-1,1,1941,978161426,201524925196492,32975190614596926
+sort	3678291754,273455,22997660,1	1,273455,22997660,3678291754
+sort	-15,-105,220250959587,0,0,-10888073	-10888073,-105,-15,0,0,220250959587
+argmax	0,-3537136175451302327,-2	0
+argmax	15	0
+argmax	4349133925879588547,-5,5,-31,6923599292,12625737694433375	0
+argmax	-101676,28516369,0,4,-5,-2,-1	1
+argmax	3678291754,273455,22997660,1	0
+argmax	0,1,-12043883152222,9,-9223372036854775808	4
+argmax	-8443,-228863720356214,1046983030321504656,3,-854429310631749194,0,3	2
+argmax	1,6210720,-12	1
+argmax	14,-986966823,-3,1,-9223372036854775808,3,7103319624,14,2096173170331221162,8	4
+argmin	-33161783766557927,-2,123390255653684337,-3,-779,-170471742	0
+argmin	15	0
+argmin	4700	0
+argmin	0,1,-12043883152222,9,-9223372036854775808	4
+argmin	1974764,2,-108166919242844591,6912844637,-83519140659934,1	2
+argmin	927346527996193,-7550429072,445,-2,0	1
+argmin	201524925196492,32975190614596926,978161426,-1,1941,1	3
+argmin	42592502,13,-1027779812328967,1,-3993163989014	2
+argmin	0,-15813553900735289,-9223372036854775808	2
