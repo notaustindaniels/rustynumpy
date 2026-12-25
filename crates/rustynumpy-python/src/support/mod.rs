@@ -1,14 +1,14 @@
 //! What the rest of the crate needs from CPython, independent of NumPy.
 
 mod args;
+pub mod attr;
 mod errors;
 mod gil;
-#[macro_use]
-mod slots;
+pub mod slots;
 mod types;
 
 pub use args::{Args, OwnedArgs};
-pub use errors::{OrRaise, deprecated, foreign, runtime_warning, to_pyerr, warn_with};
+pub use errors::{OrRaise, deprecated, foreign, runtime_warning, to_pyerr, todo, warn_hook, warn_with};
 pub use gil::{detach_if, detach_unless};
 pub use slots::leak_table;
 pub use types::{StaticType, check_exact, py_type_name, type_name_of};

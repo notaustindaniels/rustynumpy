@@ -88,7 +88,7 @@ unsafe fn new_void<'py>(descr: &Descr<'py>, data: *const u8, base: Option<&Obj<'
         (*void).base = std::ptr::null_mut();
         (*void).buffer_info = std::ptr::null_mut();
         (*void).descr = descr.clone().into_ptr();
-        ffi::Py_SET_SIZE(ptr.cast(), dtype.itemsize() as isize);
+        (*void).ob_base.ob_size = dtype.itemsize() as isize;
         let owned = ArrayFlags::CARRAY | ArrayFlags::F_CONTIGUOUS | ArrayFlags::OWNDATA;
         (*void).flags = owned.0;
         if let (Some(base), true) = (base, dtype.has_fields()) {

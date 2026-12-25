@@ -1,5 +1,7 @@
 //! Datetime functions of the module (`datetime.c`, `datetime_strings.c`).
 
+pub mod convert;
+
 use crate::prelude::*;
 use crate::support::todo;
 

@@ -126,6 +126,12 @@ fn ufunc_error(err: &Error) -> PyErr {
     build().unwrap_or_else(|e| e)
 }
 
+/// For functions of the module that are not written yet.
+#[cold]
+pub fn todo(what: &str) -> PyErr {
+    PyNotImplementedError::new_err(format!("{what} is not implemented yet"))
+}
+
 /// Issues a warning of any category.
 pub fn warn_with(category: &Obj<'_>, message: &str, stacklevel: i32) -> PyResult<()> {
     let text = std::ffi::CString::new(message)?;

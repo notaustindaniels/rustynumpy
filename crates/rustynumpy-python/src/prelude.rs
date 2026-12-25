@@ -13,8 +13,10 @@ pub use smallvec::SmallVec;
 
 pub use crate::array::{ArrayMethods, PyArray};
 pub use crate::descr::{DescrMethods, PyDescr};
-pub use crate::support::slots::{functions, getset, methods, slot};
-pub use crate::support::{Args, OrRaise, imported, imported_from, package, qualified};
+pub use crate::support::{Args, OrRaise};
+// Macros are only visible within the crate.
+pub(crate) use crate::support::slots::{functions, getset, methods, slot};
+pub(crate) use crate::support::{imported, imported_from, package, qualified};
 
 /// Any Python object.
 pub type Obj<'py> = Bound<'py, PyAny>;

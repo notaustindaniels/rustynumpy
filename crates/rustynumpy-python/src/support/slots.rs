@@ -323,7 +323,8 @@ macro_rules! slot {
         })
     };
     (dealloc $f:expr) => {{
-        unsafe extern "C" fn dealloc(slf: *mut pyo3::ffi::PyObject) {
+        // Items are not hygienic: the name must differ from that of `$f`.
+        unsafe extern "C" fn dealloc_slot(slf: *mut pyo3::ffi::PyObject) {
             let run: pyo3::ffi::inquiry = $crate::support::slots::trampoline!(inquiry, |py, slf: *mut pyo3::ffi::PyObject| -> std::ffi::c_int {
                 // SAFETY: called once, with the last reference gone.
                 unsafe { $f(py, slf) };
@@ -332,7 +333,7 @@ macro_rules! slot {
             // SAFETY: forwards the interpreter's call.
             unsafe { run(slf) };
         }
-        dealloc as pyo3::ffi::destructor
+        dealloc_slot as pyo3::ffi::destructor
     }};
 }
 pub(crate) use slot;
