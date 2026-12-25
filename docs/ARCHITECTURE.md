@@ -257,7 +257,8 @@ The start value belongs to the loop and may depend on whether the reduction is e
 * Build numeric loops with `loops::kernel`, e.g. `binary(|a: f64, b: f64| a - b)`. Write only the operation
   on one element; the driver supplies the contiguous, scalar-operand and strided paths and compiles them for
   each CPU level. Closures must not capture. For anything else implement `Kernel` and pass it to `select`. Do
-  not write `#[target_feature]` functions by hand. Tests must pass with `RUSTYNUMPY_CPU=base`, `v3` and `v4`.
+  not write `#[target_feature]` functions by hand. Debug builds contain the base level only; tests must also pass
+  with `--profile fastrel` and `RUSTYNUMPY_CPU` set to `base`, `v3` and `v4`.
 * Never change rounding to gain speed: no reassociation, no fused multiply-add that NumPy does not have.
 * Convert `f64` to `f16` with `math::half`, never with `half::f16::from_f64`, which rounds twice on some
   machines.

@@ -3,7 +3,8 @@
 //! Write the scalar operation as a closure and pass it to [`unary`], [`binary`]
 //! or [`reorderable`]; for anything else implement [`Kernel`] and use
 //! [`select`]. The CPU is examined once, when the loop table is built, so a call
-//! costs nothing extra.
+//! costs nothing extra. Debug builds compile the base level only: test the others
+//! with `--profile fastrel`.
 
 use std::marker::PhantomData;
 use std::mem::size_of;
@@ -37,7 +38,7 @@ unsafe fn base<K: Kernel>(c: &LoopCtx, a: &[*mut u8], d: &[usize], s: &[isize]) 
 /// that no feature can be enabled without having been detected.
 macro_rules! level {
     ($run:ident, $have:ident: $($f:tt),*) => {
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(all(target_arch = "x86_64", all_cpu_levels))]
         $(#[target_feature(enable = $f)])*
         unsafe fn $run<K: Kernel>(
             c: &LoopCtx, a: &[*mut u8], d: &[usize], s: &[isize],
@@ -83,9 +84,9 @@ pub fn cpu_level() -> CpuLevel {
 }
 
 /// The compiled version of `K` for `level`, or the best one below it that the
-/// machine supports.
+/// machine supports. Debug builds contain only the base level (see `build.rs`).
 pub fn select_at<K: Kernel>(level: CpuLevel) -> LoopFn {
-    #[cfg(target_arch = "x86_64")]
+    #[cfg(all(target_arch = "x86_64", all_cpu_levels))]
     match level.min(detected()) {
         CpuLevel::V4 => return v4::<K>,
         CpuLevel::V3 => return v3::<K>,
