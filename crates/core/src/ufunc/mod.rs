@@ -155,8 +155,9 @@ bitflags! {
         const NO_FPE = 1;
         /// Reductions may visit the elements in any order.
         const REORDERABLE = 2;
-        /// The kernel needs operands of exactly the resolved dtypes even if a
-        /// cast between them would not change the bytes.
+        /// Inputs may be converted to the dtypes of the loop whatever `casting=`
+        /// says: `logical_and`, `logical_or` and `logical_xor` on `bool`, where the
+        /// conversion is the truth value of the element.
         const FORCE_CAST_INPUTS = 4;
         /// The kernel handles `[out, in, out]` with zero steps itself; without
         /// this the loop cannot be used for reductions of refcounted dtypes.
