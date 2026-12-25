@@ -1,0 +1,18 @@
+[package]
+name = "rustynumpy-fft"
+description = "Fast Fourier transforms: a port of numpy.fft and pocketfft"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+rustynumpy-core.workspace = true
+rustynumpy-math.workspace = true
+
+[dev-dependencies]
+rustynumpy-testkit.workspace = true

@@ -1,0 +1,15 @@
+[package]
+name = "rustynumpy-testkit"
+description = "Golden-file differential test harness shared by the rustynumpy crates"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+serde_json.workspace = true
+flate2.workspace = true

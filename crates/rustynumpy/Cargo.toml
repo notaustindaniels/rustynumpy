@@ -1,0 +1,24 @@
+[package]
+name = "rustynumpy"
+description = "NumPy, ported to Rust"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+rustynumpy-core.workspace = true
+rustynumpy-fft.workspace = true
+rustynumpy-lib.workspace = true
+rustynumpy-linalg.workspace = true
+rustynumpy-ma.workspace = true
+rustynumpy-math.workspace = true
+rustynumpy-polynomial.workspace = true
+rustynumpy-random.workspace = true
+
+[dev-dependencies]
+rustynumpy-testkit.workspace = true
