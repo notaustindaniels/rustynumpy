@@ -1,6 +1,6 @@
 """Run NumPy's own test suite and compare every outcome with that of real NumPy.
 
-    python tools/acceptance/run.py [-n JOBS] [--only TEXT]... [--write-baseline]
+    python tools/acceptance/run.py [-n JOBS] [--only PATH]... [--save FILE] [--write-baseline]
 
 Run it with the interpreter whose `numpy` is to be judged. `baseline.txt.gz` holds
 the outcomes of the official NumPy 2.5.3 wheel, written with --write-baseline.
@@ -13,6 +13,7 @@ import gzip
 import importlib.util
 import os
 import pathlib
+import resource
 import subprocess
 import sys
 import tempfile
@@ -42,7 +43,7 @@ def read(path):
     return outcomes
 
 
-def run(jobs, only):
+def run(jobs, only, timeout):
     root = pathlib.Path(importlib.util.find_spec("numpy").submodule_search_locations[0])
     paths = [root / d / "tests" for d in DIRECTORIES]
     command = [sys.executable, "-m", "pytest", "-q", "--tb=no", "-rN", "--disable-warnings", "-p", "no:cacheprovider"]
@@ -57,26 +58,35 @@ def run(jobs, only):
     with tempfile.TemporaryDirectory() as tmp:
         out = pathlib.Path(tmp) / "outcomes.txt"
         path = os.pathsep.join(filter(None, [str(HERE), os.environ.get("PYTHONPATH")]))
-        env = dict(os.environ, ACCEPTANCE_OUT=str(out), PYTHONPATH=path)
-        subprocess.run(command, env=env, cwd=tmp, check=False)
+        env = dict(os.environ, ACCEPTANCE_OUT=str(out), ACCEPTANCE_TIMEOUT=str(timeout), PYTHONPATH=path)
+        subprocess.run(command, env=env, cwd=tmp, check=False, preexec_fn=limit_memory)
         if not out.exists():
             sys.exit("pytest did not finish")
-        return read(out)
+        return read(out), read(pathlib.Path(f"{out}.reasons"))
+
+
+def limit_memory():
+    """Turns runaway allocations into a MemoryError instead of a dead machine."""
+    limit = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+    resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("-n", "--jobs", default=os.cpu_count(), type=int)
     parser.add_argument("--only", action="append", default=[], help="path below numpy/, e.g. fft/tests")
-    parser.add_argument("--save", type=pathlib.Path, help="write all outcomes to this file")
+    parser.add_argument("--save", type=pathlib.Path, help="write all outcomes to this file, and the errors to FILE.reasons")
+    parser.add_argument("--timeout", type=float, default=600, help="seconds for one test")
     parser.add_argument("--write-baseline", action="store_true")
     parser.add_argument("--show", type=int, default=40, help="number of differences to list")
     args = parser.parse_args()
 
-    got = run(args.jobs, args.only)
+    got, reasons = run(args.jobs, args.only, args.timeout)
     text = "".join(f"{o}\t{n}\n" for n, o in sorted(got.items()))
     if args.save:
         args.save.write_text(text, encoding="utf8")
+        errors = "".join(f"{r}\t{n}\n" for n, r in sorted(reasons.items()))
+        pathlib.Path(f"{args.save}.reasons").write_text(errors, encoding="utf8")
     if args.write_baseline:
         BASELINE.write_bytes(gzip.compress(text.encode(), 9, mtime=0))
         print(f"{len(got)} outcomes written to {BASELINE}")
@@ -91,8 +101,13 @@ def main():
     print(f"\n{len(want) - len(differences)} of {len(want)} tests do what they do in NumPy 2.5.3")
     for name, count in by_file.most_common():
         print(f"{count:7} {name}")
+    causes = collections.Counter(reasons[n].split(": ", 1)[-1][:150] for n, _, _ in differences if n in reasons)
+    if causes:
+        print("Most frequent errors:")
+        for cause, count in causes.most_common(20):
+            print(f"{count:7} {cause}")
     for nodeid, expected, actual in differences[: args.show]:
-        print(f"  {nodeid}: {actual}, in NumPy {expected}")
+        print(f"  {nodeid}: {actual}, in NumPy {expected}" + (f" ({reasons[nodeid]})" if nodeid in reasons else ""))
     if len(differences) > args.show:
         print(f"  ... and {len(differences) - args.show} more")
     if unknown:
