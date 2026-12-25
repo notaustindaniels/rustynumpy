@@ -9,6 +9,7 @@ to the corresponding Rust code:
 | `crates/fft` | pocketfft, Max-Planck-Society | [BSD 3-Clause](pocketfft.md) |
 | `crates/linalg` | reference LAPACK and BLAS | [modified BSD](lapack.txt) |
 | `crates/math` (Dragon4) | Ryan Juckett's Dragon4 | [MIT](dragon4.txt) |
+| `crates/math` (complex functions) | msun, FreeBSD | [BSD 2-Clause](msun.txt) |
 | `crates/random` | randomgen, Kevin Sheppard | [NCSA / BSD 3-Clause](random.md) |
 | `crates/random` (distributions, ziggurat) | NumPy and Julia | [BSD 3-Clause / MIT](random-distributions.md) |
 | `crates/random` (MT19937) | Matsumoto, Nishimura, Roy, Wagner | [BSD 3-Clause / MIT](random-mt19937.md) |

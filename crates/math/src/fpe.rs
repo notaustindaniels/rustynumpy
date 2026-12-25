@@ -29,6 +29,8 @@
 //! * Vectorised comparisons may set [`FpFlags::INVALID`] for NaNs although the scalar form
 //!   does not. Loops of comparisons, `maximum`, `sign`, ... end with [`clear`], as NumPy's do.
 
+#[cfg(all(any(target_arch = "x86_64", target_arch = "aarch64"), not(miri)))]
+use std::arch::asm;
 use std::fmt;
 use std::hint::black_box;
 use std::ops::{BitOr, BitOrAssign};
@@ -151,6 +153,90 @@ pub fn with<R>(f: impl FnOnce() -> R) -> (R, FpFlags) {
     raise(before);
     (result, raised)
 }
+
+/// Keeps arithmetic with a number inside the branch that contains this call.
+///
+/// ```
+/// use rustynumpy_math::fpe::{self, FpFlags, guarded};
+///
+/// let square_unless_small = |x: f64| if x > 1e-150 { guarded(x) * x } else { 0.0 };
+/// let (y, raised) = fpe::with(|| square_unless_small(1e-200));
+/// assert_eq!((y, raised), (0.0, FpFlags::EMPTY));
+/// ```
+///
+/// To the compiler it is harmless to compute both sides of an `if` and select one, but if
+/// the condition was there to avoid an error, its flag is raised after all. The number that
+/// this function returns only exists inside the branch.
+#[inline(always)]
+pub fn guarded<F: Pin>(x: F) -> F {
+    x.pin()
+}
+
+/// Numbers that [`guarded`] accepts.
+pub trait Pin: Copy {
+    /// The number itself; the compiler does not know that.
+    fn pin(self) -> Self;
+    /// The number itself; to the compiler it depends on `other`, so that arithmetic with it
+    /// cannot be combined with the arithmetic that produced `other`.
+    fn pin_after(self, other: Self) -> Self;
+}
+
+macro_rules! pin {
+    ($($t:ident)*) => {$(
+        impl Pin for $t {
+            #[cfg(all(target_arch = "x86_64", not(miri)))]
+            #[inline(always)]
+            fn pin(mut self) -> $t {
+                // SAFETY: does nothing. Without the option `pure` it is not executed on
+                // paths where the source does not.
+                unsafe {
+                    asm!("/* {} */", inout(xmm_reg) self, options(nomem, nostack, preserves_flags));
+                }
+                self
+            }
+            #[cfg(all(target_arch = "x86_64", not(miri)))]
+            #[inline(always)]
+            fn pin_after(mut self, other: $t) -> $t {
+                // SAFETY: does nothing.
+                unsafe {
+                    asm!("/* {} {} */", inout(xmm_reg) self, in(xmm_reg) other,
+                         options(nomem, nostack, preserves_flags));
+                }
+                self
+            }
+            #[cfg(all(target_arch = "aarch64", not(miri)))]
+            #[inline(always)]
+            fn pin(mut self) -> $t {
+                // SAFETY: as above.
+                unsafe {
+                    asm!("/* {:v} */", inout(vreg) self, options(nomem, nostack, preserves_flags));
+                }
+                self
+            }
+            #[cfg(all(target_arch = "aarch64", not(miri)))]
+            #[inline(always)]
+            fn pin_after(mut self, other: $t) -> $t {
+                // SAFETY: does nothing.
+                unsafe {
+                    asm!("/* {:v} {:v} */", inout(vreg) self, in(vreg) other,
+                         options(nomem, nostack, preserves_flags));
+                }
+                self
+            }
+            #[cfg(any(miri, not(any(target_arch = "x86_64", target_arch = "aarch64"))))]
+            #[inline(always)]
+            fn pin_after(self, other: $t) -> $t {
+                black_box((self, other)).0
+            }
+            #[cfg(any(miri, not(any(target_arch = "x86_64", target_arch = "aarch64"))))]
+            #[inline(always)]
+            fn pin(self) -> $t {
+                black_box(self)
+            }
+        }
+    )*};
+}
+pin!(f32 f64);
 
 // None of the `asm!` blocks below says `nomem`: the compiler has to assume that they read
 // and write any memory it does not own exclusively, so it can move neither the loads
