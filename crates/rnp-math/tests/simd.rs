@@ -3,8 +3,8 @@
 
 mod common;
 
-use common::Accuracy::{self, Exact, Library, OtherLibrary, Quiet};
-use common::{Element, Real, Reference};
+use common::Accuracy::{self, Exact, OtherLibrary, Quiet};
+use common::{Element, HAS_GLIBC, Real, Reference, library};
 use rnp_math::fpstatus::{self, FpFlags};
 use rnp_math::pairwise::{self, PairwiseSum};
 use rnp_math::simd::{self, Level};
@@ -138,7 +138,7 @@ fn same_results_as_numpy_with_avx2() {
         let (accuracy, quiet) = if own {
             (Exact, Quiet)
         } else {
-            (Library(8), Library(8))
+            (library(8), library(8))
         };
         let r = &mut Reference::new(include_bytes!("data/simd.bin"));
         check_unary(r, &F32[..4], accuracy);
@@ -198,34 +198,36 @@ fn same_results_as_numpy_without_avx2() {
 fn accurate() {
     let r = Reference::new(include_bytes!("data/accuracy.bin"));
 
-    fn check<T: Real>(r: &Reference, name: &str, f: &dyn Fn(T) -> T) {
+    fn check<T: Real>(r: &Reference, name: &str, tolerance: u64, f: &dyn Fn(T) -> T) {
         let block = r.block(&format!("{name}/{}", T::CODE));
         assert!(block.rows > 0);
         for row in 0..block.rows {
             let (x, expected): (T, T) = (block.get(0, row), block.get(1, row));
-            let (y, limit) = (f(x), block.get::<u8>(2, row));
+            let (y, limit) = (f(x), block.get::<u8>(2, row) as u64);
             let ulps = y.ulps_from(expected);
             assert!(
-                ulps <= limit as u64,
+                ulps <= limit.max(tolerance),
                 "{name}({x:e}) = {y:e}, {ulps} ULP from {expected:e}"
             );
         }
     }
 
+    // These call the C library. NumPy only runs its test with glibc.
+    let tolerance = if HAS_GLIBC { 0 } else { 8 };
     macro_rules! check_real {
         ($($name:ident)*) => {$(
-            check::<f32>(&r, stringify!($name), &real::$name);
-            check::<f64>(&r, stringify!($name), &real::$name);
+            check::<f32>(&r, stringify!($name), tolerance, &real::$name);
+            check::<f64>(&r, stringify!($name), tolerance, &real::$name);
         )*};
     }
     check_real!(arccos arccosh arcsin arcsinh arctan arctanh cbrt cos cosh exp exp2 expm1 log
         log10 log1p log2 sin sinh tan tanh);
     at_each_level(|_| {
         for (name, f, _) in F32 {
-            check::<f32>(&r, name, &|x| one(f, x));
+            check::<f32>(&r, name, 0, &|x| one(f, x));
         }
         for (name, f, _) in F64 {
-            check::<f64>(&r, name, &|x| one(f, x));
+            check::<f64>(&r, name, 0, &|x| one(f, x));
         }
     });
 }

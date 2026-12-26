@@ -240,8 +240,29 @@ pub enum Accuracy {
     /// Like `Library`, but NumPy's loop discards the flags.
     QuietLibrary(u32),
     /// Like `Library`, but the function certainly comes from another library than
-    /// NumPy's. C leaves it to the library whether a NaN raises `invalid`.
+    /// NumPy's. C leaves it to the library which flags a NaN raises.
     OtherLibrary(u32),
+}
+
+/// Whether the C library is glibc, as it was for the reference data.
+pub const HAS_GLIBC: bool = cfg!(all(target_os = "linux", target_env = "gnu"));
+
+/// The accuracy of a function that comes from the C library.
+pub fn library(ulps: u32) -> Accuracy {
+    if HAS_GLIBC {
+        Accuracy::Library(ulps)
+    } else {
+        Accuracy::OtherLibrary(ulps)
+    }
+}
+
+/// The same for a function that has the same results with all of them.
+pub fn exact_library() -> Accuracy {
+    if HAS_GLIBC {
+        Accuracy::Exact
+    } else {
+        Accuracy::OtherLibrary(0)
+    }
 }
 
 /// A file of reference data, and the disagreements found so far.
@@ -320,9 +341,10 @@ impl Reference {
                 Accuracy::Exact => (0, FpFlags::NONE),
                 Accuracy::Quiet => (0, FpFlags::ALL),
                 Accuracy::QuietLibrary(ulps) => (ulps, FpFlags::ALL),
-                Accuracy::OtherLibrary(ulps) if expected.has_nan() => {
-                    (ulps, FpFlags::UNDERFLOW | FpFlags::INVALID)
-                }
+                Accuracy::OtherLibrary(ulps) if expected.has_nan() => (
+                    ulps,
+                    FpFlags::UNDERFLOW | FpFlags::OVERFLOW | FpFlags::INVALID,
+                ),
                 Accuracy::Library(ulps) | Accuracy::OtherLibrary(ulps) => {
                     (ulps, FpFlags::UNDERFLOW)
                 }

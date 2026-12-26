@@ -3,8 +3,8 @@
 
 mod common;
 
-use common::Accuracy::{Exact, Library, OtherLibrary, Quiet, QuietLibrary};
-use common::{Element, Reference};
+use common::Accuracy::{Exact, OtherLibrary, Quiet, QuietLibrary};
+use common::{Element, Reference, exact_library, library};
 use rnp_math::int::Int;
 use rnp_math::{Complex, Float, c64, c128, cmath, f16, half_ops, int, real};
 
@@ -70,15 +70,16 @@ where
     );
     let a = Arguments::<T>::new(&r);
 
-    check!(r, c1, &a.one, Library(8), real: sin cos tan arcsin arccos arctan sinh cosh tanh arcsinh
+    check!(r, c1, &a.one, library(8), real: sin cos tan arcsin arccos arctan sinh cosh tanh arcsinh
         arccosh arctanh exp exp2 expm1 log log2 log10 log1p cbrt; (x));
     check!(r, c1, &a.one, Exact, real: sqrt rint floor ceil trunc square reciprocal deg2rad rad2deg
         spacing modf frexp; (x));
     check!(r, c1, &a.one, Quiet, real: absolute negative sign isnan isinf isfinite signbit
         logical_not; (x));
-    check!(r, c2, &a.two, Library(8), real: power hypot arctan2 logaddexp logaddexp2; (x, y));
-    check!(r, c2, &a.two, Exact, real: floor_divide remainder fmod nextafter heaviside divmod;
+    check!(r, c2, &a.two, library(8), real: power hypot arctan2 logaddexp logaddexp2; (x, y));
+    check!(r, c2, &a.two, exact_library(), real: floor_divide remainder fmod nextafter divmod;
         (x, y));
+    check!(r, c2, &a.two, Exact, real: heaviside; (x, y));
     check!(r, c2, &a.two, Quiet, real: copysign maximum minimum fmax fmin logical_and logical_or
         logical_xor; (x, y));
     check!(r, c3, &a.three, Quiet, real: clip; (x, min, max));
@@ -107,7 +108,7 @@ fn float64() {
     check_real::<f64>();
     let mut r = reference();
     let a = Arguments::<f64>::new(&r);
-    check!(r, "dd", &a.two, Library(8), real: float_power; (x, y));
+    check!(r, "dd", &a.two, library(8), real: float_power; (x, y));
     r.finish();
 }
 
@@ -122,7 +123,7 @@ fn float16() {
             r.check(name, 0, $accuracy, &a.one, &|x| half_ops::via_f32(x, real::$name));
         )*};
     }
-    check_via_f32!(Library(8), sin cos tan arcsin arccos arctan sinh cosh tanh arcsinh arccosh arctanh
+    check_via_f32!(library(8), sin cos tan arcsin arccos arctan sinh cosh tanh arcsinh arccosh arctanh
         exp exp2 expm1 log log2 log10 log1p cbrt);
     check_via_f32!(Exact, sqrt rint floor ceil trunc deg2rad rad2deg);
     macro_rules! check_two_via_f32 {
@@ -131,13 +132,15 @@ fn float16() {
             r.check(name, 0, $accuracy, &a.two, &|(x, y)| half_ops::via_f32_2(x, y, real::$name));
         )*};
     }
-    check_two_via_f32!(Library(8), power hypot arctan2 logaddexp logaddexp2);
-    check_two_via_f32!(Exact, fmod heaviside);
+    check_two_via_f32!(library(8), power hypot arctan2 logaddexp logaddexp2);
+    check_two_via_f32!(exact_library(), fmod);
+    check_two_via_f32!(Exact, heaviside);
 
     check!(r, "e", &a.one, Exact, half_ops: square reciprocal spacing modf frexp; (x));
     check!(r, "e", &a.one, Quiet, half_ops: absolute negative sign isnan isinf isfinite signbit
         logical_not; (x));
-    check!(r, "ee", &a.two, Exact, half_ops: floor_divide remainder nextafter divmod; (x, y));
+    check!(r, "ee", &a.two, exact_library(), half_ops: floor_divide remainder divmod; (x, y));
+    check!(r, "ee", &a.two, Exact, half_ops: nextafter; (x, y));
     check!(r, "ee", &a.two, Quiet, half_ops: copysign maximum minimum fmax fmin logical_and
         logical_or logical_xor equal not_equal less less_equal greater greater_equal; (x, y));
     check!(r, "eee", &a.three, Quiet, half_ops: clip; (x, min, max));
@@ -165,14 +168,6 @@ where
     let code = <Complex<T> as Element>::CODE.to_string();
     let (c1, c2, c3) = (code.clone(), code.repeat(2), code.repeat(3));
     let a = Arguments::<Complex<T>>::new(&r);
-    // The reference data comes from glibc.
-    let library = |ulps| {
-        if cfg!(all(target_os = "linux", target_env = "gnu")) {
-            Library(ulps)
-        } else {
-            OtherLibrary(ulps)
-        }
-    };
 
     check!(r, c1, &a.one, library(8), cmath: exp log sqrt sin cos tan sinh cosh tanh arcsin arccos
         arctan arcsinh arccosh arctanh exp2 expm1 log2 log10 log1p; (z));
@@ -181,7 +176,11 @@ where
     // This divides by the absolute value, which comes from the library.
     let lengths = r.block(&format!("absolute/{code}")).column::<T>(0);
     let same_lengths = (a.one.iter().zip(lengths)).all(|(&z, x)| cmath::absolute(z).same(x));
-    let quotient = if same_lengths { Exact } else { Library(4) };
+    let quotient = if same_lengths {
+        exact_library()
+    } else {
+        library(4)
+    };
     check!(r, c1, &a.one, quotient, cmath: sign; (z));
     check!(r, c1, &a.one, Quiet, cmath: isnan isinf isfinite; (z));
     // Libraries compute exp(w * log(z)), whose error grows with the exponent.
