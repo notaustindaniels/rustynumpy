@@ -203,7 +203,7 @@ def main():
     options = parser.parse_args()
     # So that nothing is left behind and the outcomes are saved.
     signal.signal(signal.SIGTERM, lambda *_: sys.exit("terminated"))
-    if options.action in (compare, report):
+    if options.action in (compare, report) and hasattr(signal, "SIGPIPE"):
         # One may want to see only the beginning.
         signal.signal(signal.SIGPIPE, signal.SIG_DFL)
     sys.exit(options.action(options))
@@ -451,8 +451,25 @@ class Suite(NamedTuple):
 
     def run_file(self, file, selection):
         """Runs tests in a file and returns their outcomes by name."""
+        tests, outcomes, status, last_words = self.start_worker(file, selection)
+        left = [test for test in tests if test not in outcomes]
+        while left and not hasattr(os, "fork"):
+            # It had no children, so that the first of these has ended it.
+            kind = "timeout" if last_words.startswith("Timeout ") else "crashed"
+            outcomes[left[0]] = Outcome(kind, 0, f"exit status {status:#x}: {last_words}")
+            if len(left) > 1:
+                _, others, status, last_words = self.start_worker(file, left[1:])
+                outcomes |= others
+            left = [test for test in left if test not in outcomes]
+        message = f"the process that ran the tests ended with status {status}"
+        return outcomes | dict.fromkeys(left, Outcome("error", 0, message))
+
+    def start_worker(self, file, selection):
+        """Runs tests in a file with a process of their own. Returns the names of all, the
+        outcomes by name, the exit status, and what the process has written at last."""
         tests, outcomes = None, {}
-        with tempfile.TemporaryDirectory(prefix="numpy-tests-") as scratch:
+        # On Windows, nobody can delete a file that somebody still uses.
+        with tempfile.TemporaryDirectory(prefix="numpy-tests-", ignore_cleanup_errors=os.name == "nt") as scratch:
             log, job = Path(scratch, "log"), Path(scratch, "job")
             description = {
                 "package": self.package,
@@ -474,7 +491,7 @@ class Suite(NamedTuple):
                 worker = subprocess.Popen(
                     [dev.interpreter(), WORKER, job],
                     cwd=scratch,
-                    env=self.environment | {"TMPDIR": scratch},
+                    env=self.environment | dict.fromkeys(("TMPDIR", "TEMP", "TMP"), scratch),
                     stdin=subprocess.DEVNULL,
                     stdout=subprocess.PIPE,
                     stderr=errors,
@@ -489,14 +506,11 @@ class Suite(NamedTuple):
                     else:
                         outcomes[value[0]] = Outcome(*value[1:])
             workers.discard(worker)
+            text = " ".join(log.read_text(encoding="utf-8", errors="replace").split())
             if tests is None:
-                text = " ".join(log.read_text(encoding="utf-8", errors="replace").split())
                 _, crash, stack = text.partition("Fatal Python error: ")
                 outcomes[""] = Outcome("crashed", 0, stack[:500]) if crash else Outcome("error", 0, text[-500:])
-        for test in tests or ():
-            message = f"the process that ran the tests ended with status {worker.returncode}"
-            outcomes.setdefault(test, Outcome("error", 0, message))
-        return outcomes
+        return tests or (), outcomes, worker.returncode, text[:500]
 
 
 # The processes that run tests now, to be stopped when this one is.
@@ -525,6 +539,7 @@ def run(options):
             failing[file].append(test)
         selection = {file: failing[file] for file in selection if file in failing}
     results.about = suite.describe()
+    is_other_system = results.about["platform"] != baseline.about["platform"]
 
     before = Results(files=dict(results.files))
     failed = False
@@ -535,7 +550,7 @@ def run(options):
                 results.files[file] = tests
             else:
                 results.update(file, tests)
-            failed |= is_worse(file, tests, baseline.files.get(file, {}))
+            failed |= is_worse(file, tests, baseline.files.get(file, {}), is_other_system)
             # Now and then, for those who do not want to wait for the end.
             if time.monotonic() > saved + 20:
                 results.save(options.outcomes)
@@ -552,15 +567,19 @@ def run(options):
     return 1 if failed else 0
 
 
-def is_worse(file, tests, expected):
+def is_worse(file, tests, expected, is_other_system):
     """Whether one of the tests of a file does not pass, but does with NumPy. Those of
-    what is left out do not count."""
+    what is left out do not count, nor those that are skipped on another system than that
+    of the baseline, as NumPy's tests do for some."""
     passing = {
         test for test, outcome in expected.items() if outcome.kind == "passed" and not left_out(file, test)
     }
     if "" in tests:
         return bool(passing)
-    return any(test in passing and not outcome.passes for test, outcome in tests.items())
+    return any(
+        test in passing and not outcome.passes and not (is_other_system and outcome.kind == "skipped")
+        for test, outcome in tests.items()
+    )
 
 
 def select(files, patterns):

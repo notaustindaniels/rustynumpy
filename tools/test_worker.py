@@ -11,6 +11,10 @@ test. That one means the same on a busy machine as on an idle one, which cannot 
 said of a limit on the elapsed time. There is one of those too, but only a generous
 one, for tests that wait for something that does not happen.
 
+Windows has no forks. There, the tests run in the process that has collected them, and
+``numpy_tests.py`` starts another one for the rest if one of them crashes. The only
+limit is that on the elapsed time.
+
 The results go to the standard output as JSON, one value per line: an object with the
 names of the tests, and for each test an array ``[name, outcome, seconds, message]``.
 An error or a skip that concerns the whole file has an empty name.
@@ -21,7 +25,6 @@ import json
 import math
 import os
 import re
-import resource
 import select
 import signal
 import sys
@@ -29,6 +32,11 @@ import time
 import traceback
 
 import pytest
+
+try:
+    import resource
+except ImportError:  # on Windows
+    resource = None
 
 # How many times the CPU time a test may take in elapsed time.
 ELAPSED_FACTOR = 10
@@ -115,6 +123,9 @@ class Worker:
         self.write({"tests": self.names})
         # From here on only the children have something to say to the terminal.
         session.config.pluginmanager.unregister(name="terminalreporter")
+        if not hasattr(os, "fork"):
+            self.run_here(session.items)
+            return True
         index = 0
         while index < len(session.items):
             index = self.supervise_child(session.items, index)
@@ -201,24 +212,39 @@ class Worker:
             resource.setrlimit(resource.RLIMIT_DATA, (self.memory, self.memory))
             self.results = os.fdopen(writer, "w", encoding="utf-8")
             for item, following in zip(items, [*items[1:], None]):
-                self.run(item, following)
+                os.ftruncate(self.log, 0)
+                _, most = resource.getrlimit(resource.RLIMIT_CPU)
+                seconds = math.ceil(time.process_time()) + self.limit(item)
+                resource.setrlimit(resource.RLIMIT_CPU, (seconds, most))
+                self.results.write("start\n")
+                self.results.flush()
+                self.write(self.run(item, following))
         except BaseException:
             traceback.print_exc(file=sys.__stderr__)
             sys.__stderr__.flush()
             os._exit(1)
         os._exit(0)
 
+    # Without children ------------------------------------------------------
+
+    def run_here(self, items):
+        for name, item, following in zip(self.names, items, [*items[1:], None]):
+            os.ftruncate(self.log, 0)
+            # Ends the process, which says where it is before.
+            faulthandler.dump_traceback_later(self.limit(item) * ELAPSED_FACTOR, exit=True, file=self.log)
+            outcome = self.run(item, following)
+            faulthandler.cancel_dump_traceback_later()
+            self.write([name, *outcome])
+
+    # In both cases ---------------------------------------------------------
+
     def run(self, item, following):
-        os.ftruncate(self.log, 0)
-        _, most = resource.getrlimit(resource.RLIMIT_CPU)
-        resource.setrlimit(resource.RLIMIT_CPU, (math.ceil(time.process_time()) + self.limit(item), most))
-        self.results.write("start\n")
-        self.results.flush()
+        """Runs a test. Returns the outcome, the seconds that it took, and a message."""
         self.reports.clear()
         start = time.perf_counter()
         item.config.hook.pytest_runtest_protocol(item=item, nextitem=following)
         outcome, message = summarise(self.reports)
-        self.write([outcome, round(time.perf_counter() - start, 3), message])
+        return outcome, round(time.perf_counter() - start, 3), message
 
     def pytest_runtest_logreport(self, report):
         self.reports.append(report)

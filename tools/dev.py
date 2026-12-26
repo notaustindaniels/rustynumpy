@@ -109,7 +109,11 @@ def run(command, path):
     """Replaces this process by `command`, which finds the modules in `path`."""
     path = [*map(str, path), *filter(None, [os.environ.get("PYTHONPATH")])]
     os.environ["PYTHONPATH"] = os.pathsep.join(path)
-    os.execv(command[0], list(map(str, command)))
+    command = list(map(str, command))
+    if os.name == "nt":
+        # `execv` would not wait there.
+        sys.exit(subprocess.call(command))
+    os.execv(command[0], command)
 
 
 if __name__ == "__main__":
