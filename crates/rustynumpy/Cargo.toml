@@ -1,0 +1,33 @@
+[package]
+name = "rustynumpy"
+description = "NumPy for Rust: n-dimensional arrays with NumPy's functions, dtypes and results"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+keywords = ["numpy", "array", "matrix", "math", "science"]
+categories = ["mathematics", "science"]
+
+[lints]
+workspace = true
+
+[features]
+default = []
+# Conversions without copying. The version of the other crate is part of the name, so that
+# support for its next version is an addition and does not break anything.
+ndarray017 = ["dep:ndarray"]
+num-complex04 = ["dep:num-complex"]
+half2 = ["dep:half"]
+# Access to the crate `rustynumpy-core`, whose interface changes without notice.
+unstable-engine = []
+
+[dependencies]
+rustynumpy-core.workspace = true
+smallvec = "1.15"
+half = { version = "2", optional = true, default-features = false }
+ndarray = { version = "0.17.1", optional = true, default-features = false, features = ["std"] }
+num-complex = { version = "0.4", optional = true, default-features = false }
+
+[dev-dependencies]
+serde_json = "1"

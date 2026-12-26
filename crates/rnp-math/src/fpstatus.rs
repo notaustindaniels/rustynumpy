@@ -55,7 +55,7 @@ impl core::ops::BitOrAssign for FpFlags {
     }
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", not(miri)))]
 mod imp {
     use super::FpFlags;
     use core::arch::asm;
@@ -123,7 +123,7 @@ mod imp {
     }
 }
 
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", not(miri)))]
 mod imp {
     use super::FpFlags;
     use core::arch::asm;
@@ -187,7 +187,9 @@ mod imp {
     }
 }
 
-#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+/// Without access to the flags of the processor, only those of [`raise`] exist. Miri does not
+/// know them either.
+#[cfg(any(miri, not(any(target_arch = "x86_64", target_arch = "aarch64"))))]
 mod imp {
     use super::FpFlags;
     use std::cell::Cell;

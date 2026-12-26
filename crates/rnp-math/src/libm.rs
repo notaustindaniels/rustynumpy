@@ -188,7 +188,7 @@ macro_rules! c_math {
 /// Passes a floating point value through an empty `asm!` statement.
 macro_rules! opaque {
     ($x:expr) => {{
-        #[cfg(target_arch = "x86_64")]
+        #[cfg(all(target_arch = "x86_64", not(miri)))]
         {
             let mut x = $x;
             // SAFETY: the template is a comment, so the block does nothing but
@@ -199,7 +199,7 @@ macro_rules! opaque {
             };
             x
         }
-        #[cfg(target_arch = "aarch64")]
+        #[cfg(all(target_arch = "aarch64", not(miri)))]
         {
             let mut x = $x;
             // SAFETY: as above.
@@ -209,7 +209,7 @@ macro_rules! opaque {
             };
             x
         }
-        #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+        #[cfg(any(miri, not(any(target_arch = "x86_64", target_arch = "aarch64"))))]
         {
             core::hint::black_box($x)
         }

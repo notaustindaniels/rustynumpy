@@ -26,6 +26,12 @@ fn checked_size(size: usize) -> Result<usize> {
     }
 }
 
+/// Where a field ends.
+fn field_end(offset: usize, dtype: &DType) -> Result<usize> {
+    let end = offset.checked_add(dtype.itemsize());
+    checked_size(end.ok_or_else(too_large)?)
+}
+
 /// Whether the fields follow each other without gaps and fill the item
 /// (`is_dtype_struct_simple_unaligned_layout`).
 fn is_simple_layout(fields: &[Field], itemsize: usize) -> bool {
@@ -127,7 +133,7 @@ impl StructBuilder {
 
     fn append(&mut self, name: Arc<str>, title: Option<Title>, dtype: DType) -> Result<()> {
         let offset = self.next_offset(&dtype);
-        let end = checked_size(offset + dtype.itemsize())?;
+        let end = field_end(offset, &dtype)?;
         self.insert(name, title, dtype, offset)?;
         self.end = end;
         Ok(())
@@ -146,7 +152,7 @@ impl StructBuilder {
         let offset = match offset {
             None => {
                 let offset = self.next_offset(&dtype);
-                self.end = checked_size(offset + dtype.itemsize())?;
+                self.end = field_end(offset, &dtype)?;
                 offset
             }
             Some(given) => {
@@ -164,8 +170,7 @@ impl StructBuilder {
                         )));
                     }
                 }
-                let end = offset.checked_add(dtype.itemsize()).ok_or_else(too_large)?;
-                self.end = self.end.max(checked_size(end)?);
+                self.end = self.end.max(field_end(offset, &dtype)?);
                 offset
             }
         };

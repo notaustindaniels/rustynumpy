@@ -57,12 +57,17 @@ pub fn human_size(bytes: usize) -> String {
     format!("{text} {}", UNITS[unit])
 }
 
+/// The size that is asked for. Every block starts at an address for elements of any dtype, also
+/// one without elements. For smaller sizes, an allocator could return other addresses.
+fn rounded(size: usize) -> usize {
+    size.max(16)
+}
+
 impl Buffer {
-    /// Allocates uninitialised memory. Zero bytes are rounded up to one so that
-    /// the pointer is always unique and freeable.
+    /// Allocates uninitialised memory.
     pub fn uninit(size: usize) -> Result<Buffer> {
         // SAFETY: malloc has no preconditions.
-        let ptr = unsafe { libc::malloc(size.max(1)) } as *mut u8;
+        let ptr = unsafe { libc::malloc(rounded(size)) } as *mut u8;
         Ok(Buffer {
             ptr: NonNull::new(ptr).ok_or_else(|| out_of_memory(size))?,
             size,
@@ -72,7 +77,7 @@ impl Buffer {
     /// Allocates zeroed memory, lazily for large sizes.
     pub fn zeroed(size: usize) -> Result<Buffer> {
         // SAFETY: calloc has no preconditions.
-        let ptr = unsafe { libc::calloc(size.max(1), 1) } as *mut u8;
+        let ptr = unsafe { libc::calloc(rounded(size), 1) } as *mut u8;
         Ok(Buffer {
             ptr: NonNull::new(ptr).ok_or_else(|| out_of_memory(size))?,
             size,
@@ -82,7 +87,7 @@ impl Buffer {
     /// Grows or shrinks the block, keeping its contents.
     pub fn resize(&mut self, size: usize) -> Result<()> {
         // SAFETY: ptr came from malloc/calloc/realloc and is still owned.
-        let ptr = unsafe { libc::realloc(self.ptr.as_ptr().cast(), size.max(1)) } as *mut u8;
+        let ptr = unsafe { libc::realloc(self.ptr.as_ptr().cast(), rounded(size)) } as *mut u8;
         self.ptr = NonNull::new(ptr).ok_or_else(|| out_of_memory(size))?;
         self.size = size;
         Ok(())
