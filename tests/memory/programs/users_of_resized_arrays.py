@@ -91,12 +91,13 @@ except ValueError:
     pass
 assert view[:3].tolist() == [2, 3, 4], view[:3]
 
-# Nobody uses this one, so that nothing has to be refused or kept.
+# Nobody uses this one, so that nothing has to be kept. With Python 3.14, the check would refuse
+# it nevertheless, as in NumPy, because it cannot see that the variable is the only reference.
 a = np.arange(1000)
-a.resize(2000)
-a.resize(10)
+a.resize(2000, refcheck=False)
+a.resize(10, refcheck=False)
 assert a.tolist() == list(range(10))
 memoryview(a).release()
-a.resize(5)
+a.resize(5, refcheck=False)
 assert a.tolist() == list(range(5))
 print("ok")

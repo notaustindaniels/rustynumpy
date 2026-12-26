@@ -583,9 +583,10 @@ pub fn init(py: Python<'_>) -> PyResult<()> {
                             "coerce" => methods::coerce, set slots::readonly;
                         });
                         t.tp_getset = document_attributes(attributes, docs::STRING_DTYPE);
-                        t.tp_methods = methods!(PyDescr {} none {
+                        let methods = methods!(PyDescr {} none {
                             "__reduce__" => methods::reduce_string_dtype,
                         });
+                        t.tp_methods = document(methods, docs::STRING_DTYPE_METHODS);
                     }
                 },
             )?;

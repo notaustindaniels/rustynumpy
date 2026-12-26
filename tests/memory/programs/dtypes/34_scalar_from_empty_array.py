@@ -6,7 +6,7 @@ import rustynumpy as np
 dtype = np.dtype([('a', 'O')])
 view = np.zeros(0, [('x', 'V100'), ('y', dtype)])['y']
 shrunk = np.zeros(3, dtype)
-shrunk.resize(0)
+shrunk.resize(0, refcheck=False)
 for empty in view, shrunk:
     try:
         x = np._core.multiarray.scalar(dtype, empty)

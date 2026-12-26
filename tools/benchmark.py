@@ -9,6 +9,10 @@
 Both packages run the same code in this process, in turns, and the fastest run of each
 counts. The last column is the time that rustynumpy takes in relation to NumPy: below 1
 it is the faster one. Nothing else should run on the machine meanwhile.
+
+Products of matrices use one thread, unless OPENBLAS_NUM_THREADS says something else. The
+threads of NumPy's OpenBLAS go on running for a while after a product, and what is measured
+next would have to share the processor with them.
 """
 
 import argparse
@@ -19,6 +23,8 @@ import math
 import os
 import sys
 import time
+
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
 
 # (setup, [statements]) by group. The setup runs once for each package.
 GROUPS = {

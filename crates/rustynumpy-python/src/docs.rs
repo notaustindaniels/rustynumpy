@@ -33,6 +33,9 @@ pub static STRING_DTYPE: &Docs = &[
     ),
 ];
 
+pub static STRING_DTYPE_METHODS: &Docs =
+    &[("__reduce__", c"Reduction method for a StringDType object")];
+
 pub static DTYPE_META: &std::ffi::CStr =
     c"Preliminary NumPy API: The Type of NumPy DTypes (metaclass)";
 
