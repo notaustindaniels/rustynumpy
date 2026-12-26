@@ -10,10 +10,15 @@
 //!
 //! Which module is responsible for a pair of classes is decided in one place,
 //! the private function `route`.
+//!
+//! Ports `convert_datatype.c`, `array_method.c`, `usertypes.c` and `dtype_transfer.c` of
+//! `numpy/_core/src/multiarray`. NumPy's transfer functions for unaligned and swapped
+//! elements, which wrap a cast between two copies, are part of the kernels here.
 
 mod datetime;
 mod numeric;
 mod object;
+mod steps;
 mod strings;
 mod structured;
 mod vstring;
@@ -21,14 +26,16 @@ mod vstring;
 use std::sync::Arc;
 
 use bitflags::bitflags;
+use smallvec::SmallVec;
 
 pub use numeric::CastTo;
+pub use steps::copy_loop;
 
 use crate::args::Casting;
 use crate::array::NdArray;
 use crate::dtype::{DType, DTypeClass, TypeNum};
 use crate::element::Element;
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::{err, errstate};
 
 /// How much a conversion may change the values, from least to most.
@@ -185,11 +192,14 @@ enum Route {
     Numeric,
 }
 
-/// The first group that one of the two classes belongs to.
+/// The first group that one of the two classes belongs to. As in NumPy, user dtypes get
+/// their conversions from and to `void` from the void dtype, and `StringDType` brings its
+/// own ones along.
 fn route(from: DTypeClass, to: DTypeClass) -> Route {
     use TypeNum::*;
     let either = |f: fn(TypeNum) -> bool| [from, to].iter().any(|c| c.type_num().is_some_and(f));
-    if matches!((from, to), (DTypeClass::User(_), _) | (_, DTypeClass::User(_))) {
+    let user = matches!((from, to), (DTypeClass::User(_), _) | (_, DTypeClass::User(_)));
+    if user && !either(|n| n == Void) {
         Route::User
     } else if either(|n| n == Object) {
         Route::Object
@@ -244,15 +254,30 @@ pub fn cast_info_to_class(from: &DType, to: DTypeClass) -> Result<Option<CastInf
 }
 
 /// Dtype of the given class for the elements of `a`. Looks at the elements where
-/// the dtype alone does not tell, as for objects to strings
+/// the dtype alone does not tell, as for objects to strings or strings to `datetime64`
 /// (`PyArray_AdaptDescriptorToArray`).
 pub fn adapt_dtype(a: &NdArray, to: DTypeClass) -> Result<DType> {
-    if a.dtype().num() == TypeNum::Object && to.is_parametric() {
+    let from = a.dtype();
+    if from.class() == to {
+        return Ok(from.clone());
+    }
+    if !to.is_parametric() {
+        return Ok(to.default_dtype());
+    }
+    if from.num() == TypeNum::Object {
         return object::discover_dtype(a, to);
     }
-    cast_info_to_class(a.dtype(), to)?
-        .map(|c| c.to)
-        .ok_or_else(|| err!(Type, "Cannot cast array data from {:?} to {to}.", a.dtype()))
+    if to.type_num() == Some(TypeNum::DateTime)
+        && matches!(from.num(), TypeNum::String | TypeNum::Unicode)
+    {
+        return datetime::discover_dtype(a);
+    }
+    let failed = || err!(Type, "cannot cast dtype {from} to {to}.");
+    match cast_info_to_class(from, to) {
+        Ok(Some(cast)) => Ok(cast.to),
+        Ok(None) => Err(failed()),
+        Err(cause) => Err(failed().with_cause(cause)),
+    }
 }
 
 /// Can elements of one dtype be used as the other without touching them? The
@@ -263,11 +288,46 @@ pub fn equiv_types(from: &DType, to: &DType) -> bool {
         || matches!(cast_info(from, to), Ok(Some(c)) if c.level == CastLevel::No && c.view_offset == Some(0))
 }
 
+/// The error for a conversion that `casting` does not allow
+/// (`npy_set_invalid_cast_error`). `is_scalar`: the operand is zero-dimensional.
+#[cold]
+pub fn cast_error(from: &DType, to: &DType, casting: Casting, is_scalar: bool) -> Error {
+    let what = if is_scalar { "scalar" } else { "array data" };
+    err!(Type, "Cannot cast {what} from {from:?} to {to:?} according to the rule '{casting}'")
+}
+
+/// The error for two dtypes between which there is no conversion at all.
+#[cold]
+fn no_cast_error(from: &DType, to: &DType) -> Error {
+    err!(Type, "Cannot cast array data from {from:?} to {to:?}.")
+}
+
 /// Kernel converting elements of `from` into elements of `to`, regardless of
 /// casting safety.
+///
+/// Ask for one kernel per operation: asking for a conversion from complex to real numbers
+/// issues the `ComplexWarning`.
 pub fn get_cast(from: &DType, to: &DType, opts: CastOpts) -> Result<CastLoop> {
-    if !from.is_refcounted() && from.is_equivalent(to) {
-        return Ok(copy_loop(from.itemsize()));
+    kernel(from, to, opts, Place::Array)
+}
+
+/// Where the elements of a conversion are.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Place {
+    Array,
+    /// Fields of a structure. NumPy treats them as misaligned, even if they are not. That
+    /// shows in what an error leaves behind, and in a few results out of range.
+    Structure,
+}
+
+/// See [`get_cast`].
+fn kernel(from: &DType, to: &DType, opts: CastOpts, place: Place) -> Result<CastLoop> {
+    if from.is_equivalent(to) && from.num() != TypeNum::Void {
+        return Ok(if from.is_refcounted() {
+            clone_loop(from)
+        } else {
+            copy_loop(from.itemsize())
+        });
     }
     match route(from.class(), to.class()) {
         Route::User => {
@@ -276,10 +336,10 @@ pub fn get_cast(from: &DType, to: &DType, opts: CastOpts) -> Result<CastLoop> {
         }
         Route::Object => object::cast_loop(from, to, opts),
         Route::VString => vstring::cast_loop(from, to, opts),
-        Route::Structured => structured::cast_loop(from, to, opts),
+        Route::Structured => structured::cast_loop(from, to, opts, place),
         Route::DateTime => datetime::cast_loop(from, to, opts),
-        Route::Strings => strings::cast_loop(from, to, opts),
-        Route::Numeric => numeric::cast_loop(from, to, opts),
+        Route::Strings => strings::cast_loop(from, to, place),
+        Route::Numeric => numeric::cast_loop(from, to, opts, place),
     }
 }
 
@@ -293,59 +353,71 @@ pub fn read_cast<T: Element>(from: &DType, opts: CastOpts) -> Result<CastLoop> {
     get_cast(from, &T::DTYPE, opts)
 }
 
-/// Plain byte copy of elements of `size` bytes.
-pub fn copy_loop(size: usize) -> CastLoop {
-    use std::mem::MaybeUninit;
+/// Convert one element, for example a scalar about to be stored in an array, and report
+/// floating point errors (`npy_cast_raw_scalar_item`).
+///
+/// # Safety
+/// `src` must be readable as an element of `from`, `dst` writable as one of `to` and
+/// initialised if that is refcounted. The two do not overlap.
+pub unsafe fn cast_raw(from: &DType, to: &DType, src: *const u8, dst: *mut u8) -> Result<()> {
+    let kernel = get_cast(from, to, CastOpts::default())?;
+    // SAFETY: one element, valid according to the caller.
+    kernel.checked(|| unsafe { kernel.call(src, 0, dst, 0, 1) })
+}
 
-    unsafe fn copy<const N: usize>(
-        src: *const u8,
-        ss: isize,
-        dst: *mut u8,
-        ds: isize,
-        n: usize,
-    ) -> Result<()> {
-        // `MaybeUninit` copies padding and pointers faithfully.
-        type Chunk<const N: usize> = MaybeUninit<[u8; N]>;
-        let size = N as isize;
-        unsafe {
-            if ss == size && ds == size {
-                std::ptr::copy(src, dst, n * N);
-            } else if ss == 0 && ds == size && n > 0 {
-                // One element to many: LLVM turns this into wide stores.
-                let v = (src as *const Chunk<N>).read();
-                for i in 0..n {
-                    (dst.add(i * N) as *mut Chunk<N>).write(v);
-                }
-            } else {
-                for i in 0..n as isize {
-                    let v = (src.wrapping_offset(i * ss) as *const Chunk<N>).read();
-                    (dst.wrapping_offset(i * ds) as *mut Chunk<N>).write(v);
-                }
+/// Copy of elements that hold references: the target gets its own ones and releases what
+/// it had.
+fn clone_loop(dtype: &DType) -> CastLoop {
+    let dtype = dtype.clone();
+    CastLoop::from_closure(move |src, ss, dst, ds, n| {
+        for i in 0..n as isize {
+            // SAFETY: the caller guarantees `n` valid elements at these strides.
+            unsafe {
+                clone_element(src.wrapping_offset(i * ss), dst.wrapping_offset(i * ds), &dtype)
             }
         }
         Ok(())
+    })
+    .no_fpe()
+}
+
+/// Replace the element at `dst` by a copy of the one at `src`, which may be the same.
+unsafe fn clone_element(src: *const u8, dst: *mut u8, dtype: &DType) {
+    let size = dtype.itemsize();
+    let mut copy: SmallVec<[u128; 2]> = SmallVec::from_elem(0, size.div_ceil(16));
+    let copy = copy.as_mut_ptr() as *mut u8;
+    // Nothing is released before the new element is complete: releasing can run arbitrary
+    // code, which may look at the array.
+    // SAFETY: both elements are valid according to the caller, and `copy` has their size.
+    unsafe {
+        std::ptr::copy_nonoverlapping(src, copy, size);
+        crate::object::clone_elements(copy, dtype, 1);
+        std::ptr::swap_nonoverlapping(copy, dst, size);
+        crate::object::release_elements(copy, dtype, 1);
     }
-    let f: CastFn = match size {
-        1 => copy::<1>,
-        2 => copy::<2>,
-        4 => copy::<4>,
-        8 => copy::<8>,
-        16 => copy::<16>,
-        _ => {
-            return CastLoop::from_closure(move |src, ss, dst, ds, n| unsafe {
-                if ss == size as isize && ds == size as isize {
-                    std::ptr::copy(src, dst, n * size);
-                    return Ok(());
-                }
-                for i in 0..n as isize {
-                    std::ptr::copy(src.wrapping_offset(i * ss), dst.wrapping_offset(i * ds), size);
-                }
-                Ok(())
-            })
-            .no_fpe();
+}
+
+/// Replace `count` contiguous elements by zeros and release what they held.
+///
+/// # Safety
+/// `dst` must be writable for that many elements, which are initialised if `dtype` is
+/// refcounted.
+unsafe fn clear_elements(dst: *mut u8, dtype: &DType, count: usize) {
+    let size = dtype.itemsize();
+    if !dtype.is_refcounted() {
+        // SAFETY: guaranteed by the caller.
+        return unsafe { std::ptr::write_bytes(dst, 0, count * size) };
+    }
+    for i in 0..count {
+        let mut old: SmallVec<[u128; 2]> = SmallVec::from_elem(0, size.div_ceil(16));
+        let old = old.as_mut_ptr() as *mut u8;
+        // As above, the array is in order again before anything is released.
+        // SAFETY: the element is valid according to the caller, and `old` has its size.
+        unsafe {
+            std::ptr::swap_nonoverlapping(old, dst.add(i * size), size);
+            crate::object::release_elements(old, dtype, 1);
         }
-    };
-    CastLoop::direct(f).no_fpe()
+    }
 }
 
 #[cfg(test)]

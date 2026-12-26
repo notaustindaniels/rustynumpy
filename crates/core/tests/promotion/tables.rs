@@ -153,7 +153,6 @@ fn pairs() {
 }
 
 #[test]
-#[ignore = "late: needs F-cast"]
 fn pairs_with_strings_or_fields() {
     check_pairs(Needs::Strings);
 }

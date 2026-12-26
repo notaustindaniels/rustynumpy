@@ -15,6 +15,11 @@ pub(super) fn cast_info(
     Ok(None)
 }
 
+/// `datetime64` with the unit that the texts in `a` need (`find_string_array_datetime64_type`).
+pub(super) fn discover_dtype(a: &crate::array::NdArray) -> Result<DType> {
+    crate::bail!(NotImplemented, "datetime64 for {a:?} is not implemented yet")
+}
+
 /// See [`super::get_cast`].
 pub(super) fn cast_loop(from: &DType, to: &DType, opts: CastOpts) -> Result<CastLoop> {
     let _ = opts;

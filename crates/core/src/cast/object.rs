@@ -21,7 +21,7 @@ pub(super) fn cast_loop(from: &DType, to: &DType, opts: CastOpts) -> Result<Cast
 }
 
 /// Dtype of class `to` that can hold all objects in `a`
-/// (`find_string_array_datetime64_type`, `PyArray_DiscoverDTypeAndShape`, ...).
+/// (`find_descriptor_from_array`).
 pub(super) fn discover_dtype(a: &crate::array::NdArray, to: DTypeClass) -> Result<DType> {
     crate::bail!(NotImplemented, "{to} for {a:?} is not implemented yet")
 }

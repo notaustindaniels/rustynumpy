@@ -23,6 +23,7 @@ use crate::err;
 use crate::error::{Error, Result};
 
 pub use number::{FloatFlags, FloatStyle, write_float};
+pub(crate) use parse::decimal_value;
 pub use parse::{
     ascii_strtod, complex_from_str, float_from_bytes, float_from_str, int_from_str, parse_complex,
     parse_float, parse_float_bytes, parse_int,

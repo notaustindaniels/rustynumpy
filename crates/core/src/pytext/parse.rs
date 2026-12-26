@@ -55,7 +55,7 @@ fn to_ascii(s: &[u32]) -> Ascii {
 }
 
 /// Value of a decimal digit of any script (`unicodedata.decimal`).
-pub(super) fn decimal_value(c: u32) -> Option<u8> {
+pub(crate) fn decimal_value(c: u32) -> Option<u8> {
     let next = tables::DECIMAL_ZEROS.partition_point(|&zero| zero <= c);
     let offset = c - tables::DECIMAL_ZEROS[next.checked_sub(1)?];
     (offset < 10).then_some(offset as u8)

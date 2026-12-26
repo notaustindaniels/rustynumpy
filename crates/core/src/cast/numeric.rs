@@ -1,16 +1,74 @@
-//! Conversions between bool, integer, float and complex elements.
+//! Conversions between bool, integer, float and complex elements
+//! (`lowlevel_strided_loops.c.src`, `convert_datatype.c`).
 
-use super::{CastFlags, CastFn, CastInfo, CastLevel, CastLoop, CastOpts};
+mod exact;
+mod kernels;
+
+use super::steps::{is_aligned, swap_loop, swap_unit, swapping};
+use super::{CastFn, CastInfo, CastLevel, CastLoop, CastOpts, Place, copy_loop};
 use crate::dtype::{DType, DTypeClass, TypeNum, can_cast_types};
-use crate::element::{Complex, Element, c64, c128, f16};
+use crate::element::{Complex, c64, c128, f16};
 use crate::error::Result;
+use crate::warnings::{self, Category};
 use crate::with_number_type;
 
-/// Value conversion with NumPy's (C on x86-64) semantics: integers wrap,
-/// anything nonzero is `true`, complex drops the imaginary part and floats that
-/// do not fit an integer give the "integer indefinite" value.
+/// Value conversion with NumPy's (C on x86-64) semantics.
+///
+/// Integers wrap, anything nonzero is `true` and complex drops the imaginary part. Floats
+/// that do not fit an integer raise INVALID and give what C happens to compute: the
+/// "integer indefinite" value 0x80..0 of a conversion to 32 bits (for `i32` and shorter
+/// types) or 64 bits (for `u32` and longer ones), cut to the target. Integers become halves
+/// through `f32`, as in NumPy.
 pub trait CastTo<D> {
     fn cast_to(self) -> D;
+}
+
+/// Truncation towards zero with the flags and the invalid results of `cvttsd2si`.
+trait Truncate: Copy {
+    fn to_i32(self) -> i32;
+    fn to_i64(self) -> i64;
+}
+
+macro_rules! truncate {
+    ($($t:ident, $set:ident, $to_i32:ident, $to_i64:ident);*) => {$(
+        impl Truncate for $t {
+            #[cfg(all(target_arch = "x86_64", not(miri)))]
+            #[inline(always)]
+            fn to_i32(self) -> i32 {
+                use std::arch::x86_64::*;
+                // SAFETY: SSE2 is part of x86-64.
+                unsafe { $to_i32($set(self)) }
+            }
+            #[cfg(all(target_arch = "x86_64", not(miri)))]
+            #[inline(always)]
+            fn to_i64(self) -> i64 {
+                use std::arch::x86_64::*;
+                // SAFETY: SSE2 is part of x86-64.
+                unsafe { $to_i64($set(self)) }
+            }
+
+            #[cfg(not(all(target_arch = "x86_64", not(miri))))]
+            #[inline(always)]
+            fn to_i32(self) -> i32 {
+                let wide = self as f64;
+                if wide > -2147483649.0 && wide < 2147483648.0 { return self as i32; }
+                rustynumpy_math::fpe::raise(rustynumpy_math::fpe::FpFlags::INVALID);
+                i32::MIN
+            }
+            #[cfg(not(all(target_arch = "x86_64", not(miri))))]
+            #[inline(always)]
+            fn to_i64(self) -> i64 {
+                const LIMIT: $t = 9223372036854775808.0;
+                if self >= -LIMIT && self < LIMIT { return self as i64; }
+                rustynumpy_math::fpe::raise(rustynumpy_math::fpe::FpFlags::INVALID);
+                i64::MIN
+            }
+        }
+    )*};
+}
+truncate! {
+    f32, _mm_set_ss, _mm_cvttss_si32, _mm_cvttss_si64;
+    f64, _mm_set_sd, _mm_cvttsd_si32, _mm_cvttsd_si64
 }
 
 macro_rules! via_as {
@@ -31,44 +89,33 @@ via_as! {
     f64 => [f32, f64];
 }
 
-// Float to integer. `as` saturates, C on x86-64 yields 0x80..0 instead.
 macro_rules! float_to_int {
     ($($s:ty),*) => {$(
         impl CastTo<i64> for $s {
             #[inline(always)]
-            fn cast_to(self) -> i64 {
-                const LIM: $s = 9223372036854775808.0;
-                if self >= -LIM && self < LIM { self as i64 } else { i64::MIN }
-            }
+            fn cast_to(self) -> i64 { self.to_i64() }
         }
-        impl CastTo<i32> for $s {
+        impl CastTo<u32> for $s {
             #[inline(always)]
-            fn cast_to(self) -> i32 {
-                let x = self as f64;
-                if x > -2147483649.0 && x < 2147483648.0 { x as i32 } else { i32::MIN }
-            }
+            fn cast_to(self) -> u32 { self.to_i64() as u32 }
         }
         impl CastTo<u64> for $s {
             #[inline(always)]
             fn cast_to(self) -> u64 {
-                const LIM: $s = 9223372036854775808.0;
-                if self >= LIM {
-                    CastTo::<i64>::cast_to(self - LIM) as u64 ^ (1 << 63)
+                const LIMIT: $s = 9223372036854775808.0;
+                if self >= LIMIT {
+                    (self - LIMIT).to_i64() as u64 ^ (1 << 63)
                 } else {
-                    CastTo::<i64>::cast_to(self) as u64
+                    self.to_i64() as u64
                 }
             }
         }
-        impl CastTo<u32> for $s {
-            #[inline(always)]
-            fn cast_to(self) -> u32 { CastTo::<i64>::cast_to(self) as u32 }
-        }
-        float_to_int!(@small $s => i8, u8, i16, u16);
+        float_to_int!(@small $s => i8, u8, i16, u16, i32);
     )*};
     (@small $s:ty => $($d:ty),*) => {$(
         impl CastTo<$d> for $s {
             #[inline(always)]
-            fn cast_to(self) -> $d { CastTo::<i32>::cast_to(self) as $d }
+            fn cast_to(self) -> $d { self.to_i32() as $d }
         }
     )*};
 }
@@ -99,16 +146,16 @@ impl CastTo<bool> for bool {
     }
 }
 
-// half <-> real, always through a wider float
+// half <-> real
 macro_rules! half_casts {
     ($($t:ty),*) => {$(
         impl CastTo<$t> for f16 {
             #[inline(always)]
-            fn cast_to(self) -> $t { self.to_f32().cast_to() }
+            fn cast_to(self) -> $t { rustynumpy_math::half::to_f32(self).cast_to() }
         }
         impl CastTo<f16> for $t {
             #[inline(always)]
-            fn cast_to(self) -> f16 { f16::from_f64(self.cast_to()) }
+            fn cast_to(self) -> f16 { rustynumpy_math::half::from_f32(self.cast_to()) }
         }
     )*};
 }
@@ -116,25 +163,25 @@ half_casts!(i8, u8, i16, u16, i32, u32, i64, u64);
 impl CastTo<f32> for f16 {
     #[inline(always)]
     fn cast_to(self) -> f32 {
-        self.to_f32()
+        rustynumpy_math::half::to_f32(self)
     }
 }
 impl CastTo<f64> for f16 {
     #[inline(always)]
     fn cast_to(self) -> f64 {
-        self.to_f64()
+        rustynumpy_math::half::to_f64(self)
     }
 }
 impl CastTo<f16> for f32 {
     #[inline(always)]
     fn cast_to(self) -> f16 {
-        f16::from_f32(self)
+        rustynumpy_math::half::from_f32(self)
     }
 }
 impl CastTo<f16> for f64 {
     #[inline(always)]
     fn cast_to(self) -> f16 {
-        f16::from_f64(self)
+        rustynumpy_math::half::from_f64(self)
     }
 }
 impl CastTo<f16> for f16 {
@@ -188,71 +235,6 @@ macro_rules! complex_misc {
 }
 complex_misc!(c64, c128);
 
-unsafe fn cast_strided<S, D>(
-    src: *const u8,
-    ss: isize,
-    dst: *mut u8,
-    ds: isize,
-    n: usize,
-) -> Result<()>
-where
-    S: Element + CastTo<D>,
-    D: Element,
-{
-    let (sz, dz) = (size_of::<S>() as isize, size_of::<D>() as isize);
-    unsafe {
-        if ss == sz && ds == dz {
-            for i in 0..n {
-                D::write(dst.add(i * dz as usize), S::read(src.add(i * sz as usize)).cast_to());
-            }
-        } else if ss == 0 {
-            let v = if n > 0 { S::read(src).cast_to() } else { return Ok(()) };
-            for i in 0..n as isize {
-                D::write(dst.wrapping_offset(i * ds), v);
-            }
-        } else {
-            for i in 0..n as isize {
-                D::write(
-                    dst.wrapping_offset(i * ds),
-                    S::read(src.wrapping_offset(i * ss)).cast_to(),
-                );
-            }
-        }
-    }
-    Ok(())
-}
-
-/// Like [`cast_strided`], but fails where the value changes. NaN and infinities
-/// survive conversions between floats.
-unsafe fn cast_exact<S, D>(
-    src: *const u8,
-    ss: isize,
-    dst: *mut u8,
-    ds: isize,
-    n: usize,
-) -> Result<()>
-where
-    S: Element + CastTo<D> + CastTo<c128> + PartialEq,
-    D: Element + CastTo<S>,
-{
-    for i in 0..n as isize {
-        let old = unsafe { S::read(src.wrapping_offset(i * ss)) };
-        let new: D = old.cast_to();
-        let back: S = new.cast_to();
-        #[allow(clippy::eq_op)]
-        let nan = old != old && back != back;
-        if back != old && !nan && !D::NUM.is_bool() {
-            let as_complex: c128 = old.cast_to();
-            let reason =
-                if as_complex.im != 0.0 && !D::NUM.is_complex() { ": imag is not 0" } else { "" };
-            let (from, to) = (S::NUM.c_name(), D::NUM.c_name());
-            crate::bail!(Value, "could not cast 'same_value' {from} to {to}{reason}");
-        }
-        unsafe { D::write(dst.wrapping_offset(i * ds), new) };
-    }
-    Ok(())
-}
-
 /// Position of a kind in the order bool, unsigned, signed, float, complex
 /// (`dtype_kind_to_ordering`).
 fn kind_order(num: TypeNum) -> usize {
@@ -273,7 +255,8 @@ pub(super) fn cast_info(
 ) -> Result<Option<CastInfo>> {
     let Some(t) = to.type_num() else { return Ok(None) };
     let f = from.num();
-    let to = given.cloned().unwrap_or_else(|| DType::builtin(t));
+    let to =
+        given.cloned().unwrap_or_else(|| if f == t { from.to_native() } else { DType::builtin(t) });
     let level = if f.canonical() == t.canonical() {
         if from.is_swapped() == to.is_swapped() { CastLevel::No } else { CastLevel::Equiv }
     } else if can_cast_types(f, t) {
@@ -287,23 +270,83 @@ pub(super) fn cast_info(
 }
 
 /// See [`super::get_cast`].
-pub(super) fn cast_loop(from: &DType, to: &DType, opts: CastOpts) -> Result<CastLoop> {
-    if from.is_swapped() || to.is_swapped() {
-        crate::bail!(NotImplemented, "cast from {from:?} to {to:?} is not implemented yet");
+pub(super) fn cast_loop(
+    from: &DType,
+    to: &DType,
+    opts: CastOpts,
+    place: Place,
+) -> Result<CastLoop> {
+    let (f, t) = (from.num(), to.num());
+    if f.canonical() == t.canonical() {
+        let size = from.itemsize();
+        let same_order = from.is_swapped() == to.is_swapped();
+        return Ok(if same_order { copy_loop(size) } else { swap_loop(size, swap_unit(from)) });
     }
-    let f = with_number_type!(from.num(), S => {
-        with_number_type!(to.num(), D => match opts.same_value {
-            false => cast_strided::<S, D> as CastFn,
-            true => cast_exact::<S, D>,
-        }, _ => unreachable!("numeric dtype"))
-    }, _ => unreachable!("numeric dtype"));
-    let mut k = CastLoop::direct(f);
-    let exact = from.num().is_bool() || from.num().is_integer();
-    k.flags.set(CastFlags::NO_FPE, to.num().is_bool() || exact && !to.num().is_float());
-    Ok(k)
+    if f.is_complex() && !t.is_complex() && !t.is_bool() {
+        warnings::warn(
+            Category::Complex,
+            "Casting complex values to real discards the imaginary part",
+        )?;
+    }
+    let native = !from.is_swapped() && !to.is_swapped();
+    // Like NumPy, which forgets the request for a check when it adds steps that change the
+    // byte order.
+    if opts.same_value && !t.is_bool() && native {
+        return Ok(exact::cast_loop(f, t));
+    }
+
+    let kernel = kernels::extended(f, t).unwrap_or_else(|| {
+        with_number_type!(f, S => {
+            with_number_type!(t, D => kernels::strided::<S, D> as CastFn, _ => unreachable!())
+        }, _ => unreachable!("numeric dtypes"))
+    });
+    let both_swapped = from.is_swapped() && to.is_swapped();
+    let cast = if f.is_complex()
+        && t == TypeNum::UInt
+        && !both_swapped
+        && (!native || place == Place::Structure)
+    {
+        complex_to_u32(from, to, kernel, place)
+    } else if native {
+        CastLoop::direct(kernel)
+    } else {
+        // SAFETY: `swapping` passes on what its caller guarantees.
+        swapping(from, to, move |src, ss, dst, ds, n| unsafe { kernel(src, ss, dst, ds, n) })
+    };
+    // No use looking for errors where there are none.
+    let exact = f.is_bool() || t.is_bool() || f.is_integer() && t.is_integer();
+    Ok(if exact { cast.no_fpe() } else { cast })
+}
+
+/// Complex numbers to `u32` where one side is swapped, or in structures. If the operands are
+/// misaligned, NumPy uses the kernel for misaligned data also between its buffers. That one
+/// converts numbers one by one, with other results out of range than the vectorised one.
+fn complex_to_u32(from: &DType, to: &DType, kernel: CastFn, place: Place) -> CastLoop {
+    let (size, to_size) = (from.itemsize() as isize, to.itemsize() as isize);
+    // SAFETY: `swapping` passes on what its caller guarantees.
+    let grouped =
+        swapping(from, to, move |src, ss, dst, ds, n| unsafe { kernel(src, ss, dst, ds, n) });
+    let single = swapping(from, to, move |src, ss, dst, ds, n| {
+        for i in 0..n as isize {
+            // SAFETY: as above.
+            unsafe {
+                kernel(src.wrapping_offset(i * ss), size, dst.wrapping_offset(i * ds), to_size, 1)?;
+            }
+        }
+        Ok(())
+    });
+    if place == Place::Structure {
+        return single;
+    }
+    CastLoop::from_closure(move |src, ss, dst, ds, n| {
+        let aligned =
+            is_aligned(src, ss, n, size as usize) && is_aligned(dst, ds, n, to_size as usize);
+        // SAFETY: guaranteed by the caller.
+        unsafe { if aligned { &grouped } else { &single }.call(src, ss, dst, ds, n) }
+    })
 }
 
 /// Bool to bool, writing only 0 and 1.
 pub(super) fn normalize_bool() -> CastLoop {
-    CastLoop::direct(cast_strided::<bool, bool>).no_fpe()
+    CastLoop::direct(kernels::strided::<bool, bool>).no_fpe()
 }

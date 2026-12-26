@@ -86,7 +86,6 @@ fn calls() {
 }
 
 #[test]
-#[ignore = "late: needs F-cast"]
 fn calls_that_need_casts() {
     run(" casts");
 }
