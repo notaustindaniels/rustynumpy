@@ -202,7 +202,7 @@ unsafe fn comparison_sort<S: MergeSeq<Err = Infallible>>(
 ) -> Result<(), NoMemory> {
     unsafe {
         match kind {
-            SortKind::Quick => infallible(introsort::<_, false>(seq, num)),
+            SortKind::Quick => infallible(introsort(seq, num)),
             SortKind::Heap => infallible(heapsort(seq, 0, num)),
             SortKind::Stable => {
                 return timsort(seq, num, MergePolicy::Classic).map_err(|e| match e {

@@ -274,17 +274,13 @@ pub(crate) unsafe fn swap_misplaced<S: Seq>(
 /// Introsort of the first `num` elements (`quicksort_`, `npy_quicksort_impl` and
 /// their argsort counterparts).
 ///
-/// `GUARDED` adds the bounds checks that keep the partition loops inside the
-/// array when comparisons are inconsistent. They never change the result of a
-/// consistent comparison.
+/// The partition loops stay inside the array even if comparisons are inconsistent, as
+/// those of objects can be, and those of all keys that another thread changes. The
+/// checks never change the result of a consistent comparison.
 ///
 /// # Safety
-/// `num` must not exceed the length of the sequence. Without `GUARDED` the
-/// comparison must be a strict weak order.
-pub(crate) unsafe fn introsort<S: Seq, const GUARDED: bool>(
-    seq: &mut S,
-    num: usize,
-) -> Result<(), S::Err> {
+/// `num` must not exceed the length of the sequence.
+pub(crate) unsafe fn introsort<S: Seq>(seq: &mut S, num: usize) -> Result<(), S::Err> {
     if num <= SMALL_QUICKSORT + 1 {
         // The loop below comes to the same result, but has to clear the stack first.
         return unsafe { insertion_sort(seq, 0, 1.min(num), num) };
@@ -322,13 +318,13 @@ pub(crate) unsafe fn introsort<S: Seq, const GUARDED: bool>(
                     loop {
                         loop {
                             pi += 1;
-                            if !(seq.lt_held(pi, pivot)? && (!GUARDED || pi < pj)) {
+                            if !(seq.lt_held(pi, pivot)? && pi < pj) {
                                 break;
                             }
                         }
                         loop {
                             pj -= 1;
-                            if !(seq.held_lt(pivot, pj)? && (!GUARDED || pi < pj)) {
+                            if !(seq.held_lt(pivot, pj)? && pi < pj) {
                                 break;
                             }
                         }
@@ -399,10 +395,7 @@ mod tests {
                 expected.sort();
                 let mut a = v.clone();
                 unsafe {
-                    infallible(introsort::<_, false>(
-                        &mut Values::<_, false>::new(a.as_mut_ptr()),
-                        n,
-                    ));
+                    infallible(introsort(&mut Values::<_, false>::new(a.as_mut_ptr()), n));
                 }
                 assert_eq!(a, expected);
                 let mut a = v.clone();
@@ -411,10 +404,7 @@ mod tests {
                 expected.reverse();
                 let mut a = v.clone();
                 unsafe {
-                    infallible(introsort::<_, false>(
-                        &mut Values::<_, true>::new(a.as_mut_ptr()),
-                        n,
-                    ));
+                    infallible(introsort(&mut Values::<_, true>::new(a.as_mut_ptr()), n));
                 }
                 assert_eq!(a, expected);
                 let mut a = v.clone();
@@ -436,7 +426,7 @@ mod tests {
             if heap {
                 infallible(heapsort(&mut s, 0, v.len()));
             } else {
-                infallible(introsort::<_, true>(&mut s, v.len()));
+                infallible(introsort(&mut s, v.len()));
             }
         }
         perm
@@ -449,11 +439,11 @@ mod tests {
         let mut ranks = v.to_vec();
         unsafe {
             let mut s = Indices::<u32, false>::new(perm.as_mut_ptr(), v.as_ptr());
-            infallible(introsort::<_, false>(&mut s, v.len()));
+            infallible(introsort(&mut s, v.len()));
             assert_eq!(perm, expected);
             perm.sort();
             let mut s = RankedIndices::new(ranks.as_mut_ptr(), perm.as_mut_ptr());
-            infallible(introsort::<_, false>(&mut s, v.len()));
+            infallible(introsort(&mut s, v.len()));
             assert_eq!(perm, expected);
         }
         assert!(ranks.iter().zip(&perm).all(|(&x, &i)| x == v[i as usize]));
@@ -507,7 +497,7 @@ mod tests {
             unsafe {
                 let keys = keys.as_ptr().cast();
                 let mut s = crate::seq::ItemIndices::new(perm.as_mut_ptr(), keys, 4, cmp);
-                infallible(introsort::<_, true>(&mut s, n));
+                infallible(introsort(&mut s, n));
             }
             let log = n.ilog2() as u64 + 1;
             assert!(
@@ -543,7 +533,7 @@ mod tests {
                     if heap {
                         heapsort(&mut s, 0, n)
                     } else {
-                        introsort::<_, true>(&mut s, n)
+                        introsort(&mut s, n)
                     }
                 };
                 if let Err(at) = r {

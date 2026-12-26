@@ -188,15 +188,17 @@ unsafe fn median5<S: Seq<Err = Infallible>>(seq: &mut S, at: isize) -> isize {
 
 /// Partitions around `pivot` and returns the final `(ll, hh)`.
 ///
-/// To avoid bounds checks there must be an element not less than the pivot after
-/// `ll` and one not greater than it before `hh`:
+/// There should be an element not less than the pivot after `ll` and one not greater
+/// than it before `hh`:
 ///
 /// ```text
 ///                  ll ... hh
 /// lower-than-pivot [x x x x] larger-than-pivot
 /// ```
+///
+/// The bounds checks only matter if another thread changes the keys.
 #[inline(always)]
-unsafe fn unguarded_partition<S: Seq<Err = Infallible>>(
+unsafe fn partition_around<S: Seq<Err = Infallible>>(
     seq: &mut S,
     pivot: S::Held,
     mut ll: isize,
@@ -212,13 +214,13 @@ unsafe fn unguarded_partition<S: Seq<Err = Infallible>>(
         unsafe {
             loop {
                 ll += 1;
-                if !seq.less_held(ll, pivot) {
+                if ll >= hh || !seq.less_held(ll, pivot) {
                     break;
                 }
             }
             loop {
                 hh -= 1;
-                if !seq.held_less(pivot, hh) {
+                if hh < ll || !seq.held_less(pivot, hh) {
                     break;
                 }
             }
@@ -273,7 +275,7 @@ unsafe fn dumb_select<S: Seq<Err = Infallible>>(seq: &mut S, at: isize, num: isi
 ///
 /// # Safety
 /// `at..at + num` must be in bounds, `0 <= kth < num`, all pivots must be less
-/// than `num`, and the comparison must be a strict weak order.
+/// than `num`.
 pub(crate) unsafe fn select<S: Seq<Err = Infallible>>(
     seq: &mut S,
     at: isize,
@@ -333,7 +335,7 @@ pub(crate) unsafe fn select<S: Seq<Err = Infallible>>(
         unsafe {
             // Fall back to the median of medians when the median of 3 does not
             // make sufficient progress. The median of 3 is required for small
-            // sizes, because the partition is unguarded.
+            // sizes, because it leaves elements that stop the partition.
             if depth_limit > 0 || hh - ll < 5 {
                 let mid = low + (high - low) / 2;
                 median3_swap(seq, at + low, at + mid, at + high);
@@ -346,11 +348,11 @@ pub(crate) unsafe fn select<S: Seq<Err = Infallible>>(
             }
             depth_limit -= 1;
 
-            // Find the place for the pivot, which is in low. The swaps above
-            // remove the need for bounds checks:
+            // Find the place for the pivot, which is in low. After the swaps above
+            // there are elements at both ends that stop the partition:
             // pivot 3-lowest [x x x] 3-highest
             let pivot = seq.take(at + low);
-            (ll, hh) = unguarded_partition(seq, pivot, at + ll, at + hh);
+            (ll, hh) = partition_around(seq, pivot, at + ll, at + hh);
             ll -= at;
             hh -= at;
 

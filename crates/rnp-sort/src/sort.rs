@@ -59,7 +59,7 @@ pub(crate) unsafe fn comparison_sort<S: MergeSeq<Err = Infallible>>(
 ) -> Result<(), NoMemory> {
     unsafe {
         match kind {
-            SortKind::Quick => infallible(introsort::<_, false>(seq, num)),
+            SortKind::Quick => infallible(introsort(seq, num)),
             SortKind::Heap => infallible(heapsort(seq, 0, num)),
             SortKind::Stable => {
                 return timsort(seq, num, MergePolicy::Power).map_err(|_| NoMemory);
@@ -440,7 +440,7 @@ pub(crate) unsafe fn unstable_argsort_ranks<R: Rank>(
     unsafe {
         match kind {
             SortKind::Heap => infallible(heapsort(&mut seq, 0, n)),
-            _ => infallible(introsort::<_, false>(&mut seq, n)),
+            _ => infallible(introsort(&mut seq, n)),
         }
     }
 }
@@ -789,7 +789,7 @@ pub unsafe fn argintroselect<T: SortKey>(
     unsafe {
         let mut seq = Indices::<T, false>::new(p, k);
         if sorts_instead(T::KIND) {
-            infallible(introsort::<_, false>(&mut seq, n));
+            infallible(introsort(&mut seq, n));
         } else if !only || !simd::argselect(k, p, n, kth) {
             select(
                 &mut seq,

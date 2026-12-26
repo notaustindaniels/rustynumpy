@@ -9,6 +9,10 @@
 //! introsort and introselect with a median of the second, middle and last element
 //! as pivot, a cut-off of 16 elements and a depth limit of `2 * floor(log2(n))`.
 //! This is an independent implementation of those algorithms.
+//!
+//! The loops of the standard library rely on a strict weak order to stay within the
+//! array. Here, `less` may say anything, because another thread can change the keys
+//! that `argsort` compares. The checks never matter if the order is consistent.
 
 /// Ranges up to this length are left to the final insertion sort.
 const CUTOFF: usize = 16;
@@ -20,41 +24,16 @@ fn depth_limit(n: usize) -> u32 {
 }
 
 /// `std::sort`.
-///
-/// # Safety
-/// `less` must be a strict weak order, because some of the inner loops rely on it
-/// to stay within the slice.
-pub(crate) unsafe fn sort<T: Copy>(v: &mut [T], less: &impl Fn(T, T) -> bool) {
+pub(crate) fn sort<T: Copy>(v: &mut [T], less: &impl Fn(T, T) -> bool) {
     if v.is_empty() {
         return;
     }
-    unsafe {
-        introsort(v, depth_limit(v.len()), less);
-        let guarded = v.len().min(CUTOFF);
-        insertion_sort(&mut v[..guarded], less);
-        // Everything after the first range is not less than something in it, so
-        // the insertions below cannot run off the front.
-        for i in guarded..v.len() {
-            let x = *v.get_unchecked(i);
-            let mut j = i;
-            while less(x, *v.get_unchecked(j - 1)) {
-                *v.get_unchecked_mut(j) = *v.get_unchecked(j - 1);
-                j -= 1;
-            }
-            *v.get_unchecked_mut(j) = x;
-        }
-    }
+    introsort(v, depth_limit(v.len()), less);
+    insertion_sort(v, less);
 }
 
 /// `std::nth_element`.
-///
-/// # Safety
-/// `less` must be a strict weak order.
-pub(crate) unsafe fn select<T: Copy>(
-    mut v: &mut [T],
-    mut nth: usize,
-    less: &impl Fn(T, T) -> bool,
-) {
+pub(crate) fn select<T: Copy>(mut v: &mut [T], mut nth: usize, less: &impl Fn(T, T) -> bool) {
     if nth >= v.len() {
         return;
     }
@@ -68,7 +47,7 @@ pub(crate) unsafe fn select<T: Copy>(
             return;
         }
         depth -= 1;
-        let cut = unsafe { split(v, less) };
+        let cut = split(v, less);
         if cut <= nth {
             v = &mut v[cut..];
             nth -= cut;
@@ -80,26 +59,26 @@ pub(crate) unsafe fn select<T: Copy>(
 }
 
 /// Splits until every range has at most [`CUTOFF`] elements.
-unsafe fn introsort<T: Copy>(mut v: &mut [T], mut depth: u32, less: &impl Fn(T, T) -> bool) {
+fn introsort<T: Copy>(mut v: &mut [T], mut depth: u32, less: &impl Fn(T, T) -> bool) {
     while v.len() > CUTOFF {
         if depth == 0 {
             heapsort(v, less);
             return;
         }
         depth -= 1;
-        let cut = unsafe { split(v, less) };
+        let cut = split(v, less);
         let (low, high) = v.split_at_mut(cut);
-        unsafe { introsort(high, depth, less) };
+        introsort(high, depth, less);
         v = low;
     }
 }
 
 /// Moves the median of three to the front and partitions the rest around it.
-/// Returns the start of the upper part, which is neither 0 nor the length.
+/// Returns the start of the upper part, which is not 0.
 ///
 /// The slice needs at least three elements.
 #[inline(always)]
-unsafe fn split<T: Copy>(v: &mut [T], less: &impl Fn(T, T) -> bool) -> usize {
+fn split<T: Copy>(v: &mut [T], less: &impl Fn(T, T) -> bool) -> usize {
     let (a, b, c) = (1, v.len() / 2, v.len() - 1);
     let median = if less(v[a], v[b]) {
         if less(v[b], v[c]) {
@@ -118,40 +97,44 @@ unsafe fn split<T: Copy>(v: &mut [T], less: &impl Fn(T, T) -> bool) -> usize {
     };
     v.swap(0, median);
 
-    // SAFETY: of the three candidates, one that is not less than the pivot and
-    // one that is not greater remain in the range. They stop the first pass of
-    // the inner loops, and the exchanged elements all later ones.
-    unsafe {
-        let pivot = *v.get_unchecked(0);
-        let mut low = 1;
-        let mut high = v.len();
-        loop {
-            while less(*v.get_unchecked(low), pivot) {
+    // Of the three candidates, one that is not less than the pivot and one that is not
+    // greater remain in the range. They stop the first pass of the inner loops, and the
+    // exchanged elements all later ones, unless the order is inconsistent.
+    let pivot = v[0];
+    let mut low = 1;
+    let mut high = v.len();
+    loop {
+        // SAFETY: `1 <= low < high <= v.len()` whenever an element is read.
+        unsafe {
+            while low < high && less(*v.get_unchecked(low), pivot) {
                 low += 1;
             }
             high -= 1;
-            while less(pivot, *v.get_unchecked(high)) {
+            while low < high && less(pivot, *v.get_unchecked(high)) {
                 high -= 1;
             }
-            if low >= high {
-                return low;
-            }
-            v.swap(low, high);
-            low += 1;
         }
+        if low >= high {
+            return low;
+        }
+        v.swap(low, high);
+        low += 1;
     }
 }
 
 /// Stable insertion sort.
 fn insertion_sort<T: Copy>(v: &mut [T], less: &impl Fn(T, T) -> bool) {
     for i in 1..v.len() {
-        let x = v[i];
-        let mut j = i;
-        while j > 0 && less(x, v[j - 1]) {
-            v[j] = v[j - 1];
-            j -= 1;
+        // SAFETY: `j <= i < v.len()`, and `j > 0` where the element before it is used.
+        unsafe {
+            let x = *v.get_unchecked(i);
+            let mut j = i;
+            while j > 0 && less(x, *v.get_unchecked(j - 1)) {
+                *v.get_unchecked_mut(j) = *v.get_unchecked(j - 1);
+                j -= 1;
+            }
+            *v.get_unchecked_mut(j) = x;
         }
-        v[j] = x;
     }
 }
 
@@ -239,11 +222,40 @@ mod tests {
                 let mut expected = v.clone();
                 expected.sort();
                 let mut a = v.clone();
-                unsafe { sort(&mut a, &|x, y| x < y) };
+                sort(&mut a, &|x, y| x < y);
                 assert_eq!(a, expected);
                 let mut a = v.clone();
                 heapsort(&mut a, &|x, y| x < y);
                 assert_eq!(a, expected);
+            }
+        }
+    }
+
+    /// Another thread can change the keys of `argsort`.
+    #[test]
+    fn stays_in_bounds_without_an_order() {
+        for n in [2, 3, 17, 40, 1000] {
+            for modulus in [2, 3, 5] {
+                let answers = core::cell::Cell::new(1u32);
+                let less = |_, _| {
+                    let mut x = answers.get();
+                    x ^= x << 13;
+                    x ^= x >> 17;
+                    x ^= x << 5;
+                    answers.set(x);
+                    x % modulus != 0
+                };
+                let expected = Vec::from_iter(0..n);
+                for always in [None, Some(true), Some(false)] {
+                    let less = |a, b| always.unwrap_or_else(|| less(a, b));
+                    let mut a = expected.clone();
+                    sort(&mut a, &less);
+                    a.sort();
+                    assert_eq!(a, expected);
+                    select(&mut a, n / 3, &less);
+                    a.sort();
+                    assert_eq!(a, expected);
+                }
             }
         }
     }
@@ -257,7 +269,7 @@ mod tests {
                 sorted.sort();
                 for nth in (0..n).step_by(n / 50 + 1) {
                     let mut a = v.clone();
-                    unsafe { select(&mut a, nth, &|x, y| x < y) };
+                    select(&mut a, nth, &|x, y| x < y);
                     assert_eq!(a[nth], sorted[nth]);
                     assert!(a[..nth].iter().all(|&x| x <= a[nth]));
                     assert!(a[nth..].iter().all(|&x| x >= a[nth]));

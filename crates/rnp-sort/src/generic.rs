@@ -44,7 +44,7 @@ unsafe fn sort_seq<S: MergeSeq>(
 ) -> Result<(), SortError<<S as Seq>::Err>> {
     unsafe {
         match kind {
-            SortKind::Quick => introsort::<_, true>(seq, num).map_err(SortError::Compare),
+            SortKind::Quick => introsort(seq, num).map_err(SortError::Compare),
             SortKind::Heap => heapsort(seq, 0, num).map_err(SortError::Compare),
             SortKind::Stable => timsort(seq, num, MergePolicy::Classic),
         }

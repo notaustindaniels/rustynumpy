@@ -19,10 +19,13 @@ fn byte(rank: u64, column: usize) -> usize {
     (rank >> (8 * column)) as usize & 0xff
 }
 
-/// Distributes `src` to `dst` by one byte of the rank.
+/// Distributes `src` to `dst` by one byte of the rank, for which `count` has the numbers.
+///
+/// If another thread changes the keys, these are no longer right. Then some elements end up
+/// in the last slot, and some slots keep what they had.
 ///
 /// # Safety
-/// Both arrays have `num` elements, and `count` belongs to the ranks of `src`.
+/// Both arrays have `num > 0` elements.
 #[inline(always)]
 unsafe fn distribute<E: Copy>(
     src: *const E,
@@ -37,12 +40,12 @@ unsafe fn distribute<E: Copy>(
         total += core::mem::replace(c, total);
     }
     for i in 0..num {
-        // SAFETY: the counts add up to `num`, so every slot below it is written
-        // exactly once.
+        // SAFETY: the slot is less than `num`. The counts add up to that, so every slot is
+        // written exactly once if they are right.
         unsafe {
             let x = *src.add(i);
             let slot = &mut count[byte(rank(x), column)];
-            *dst.add(*slot) = x;
+            *dst.add((*slot).min(num - 1)) = x;
             *slot += 1;
         }
     }
@@ -85,6 +88,8 @@ pub(crate) unsafe fn argradixsort<T: SortKey, const DESC: bool>(
     }
 
     let aux = Buffer::<isize>::with_len(num)?;
+    // SAFETY: both have `num` elements.
+    unsafe { ptr::copy_nonoverlapping(perm, aux.ptr(), num) };
     let (mut src, mut dst) = (perm, aux.ptr());
     for column in 0..columns {
         // Nothing to do if all keys agree in this byte.
@@ -163,6 +168,8 @@ pub(crate) fn sort_words(v: &mut [u16], flip: u16) -> Result<(), NoMemory> {
     let aux = Buffer::<u16>::with_len(num)?;
     let first = rank(v[0]);
     let start = v.as_mut_ptr();
+    // SAFETY: both have `num` elements.
+    unsafe { ptr::copy_nonoverlapping(start, aux.ptr(), num) };
     let (mut src, mut dst) = (start, aux.ptr());
     for column in 0..2 {
         if counts[column][byte(first, column)] != num {
