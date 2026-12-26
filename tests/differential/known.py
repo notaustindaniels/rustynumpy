@@ -33,8 +33,46 @@ KNOWN = [
     ),
     (
         r"np\.power.*-|-.*np\.power|\*\*=",
-        r"^value: .* is np\.(u?int\d+\(0\)|False_) instead of",
+        r"^value: .* is (np\.(u?int\d+\(0\)|float\d+\(0\.0\)|False_)|'0') instead of",
         "after an error, NumPy leaves uninitialised memory in the output",
+    ),
+    (
+        r"np\.(isfinite|isinf|isnan|signbit)\((.*out=|a\[)",
+        r"^value: ",
+        "with a strided output, NumPy only writes some of the results if there are more than 16",
+    ),
+    (
+        r"np\.vecmat\((?s:.)*out=",
+        r"^value: (the result|out|a)\[",
+        "NumPy writes products of complex numbers to the wrong places of a strided output",
+    ),
+    (
+        r"\.at\(",
+        r"instead of 'cannot reshape array of size \d+ into shape",
+        "NumPy reads the shape of the operand from beside a list if it has more axes than the array",
+    ),
+    (
+        r"(frompyfunc|vectorize)\((lambda x: )?(repr|str)\b",
+        r"^warnings: .*'invalid value encountered in (repr|str|<lambda>|_?func) \(vectorized\)'",
+        "Python's repr of floats also looks at the unused half of a vector register",
+    ),
+    # Making arrays
+    (
+        r"(?s)(?=.*('[FAK]'|asfortranarray|require|\.T\b|transpose|swapaxes|moveaxis))"
+        r"(?=.*(astype\(|dtype=|, )"
+        r"(\((np\.\w+|'[^']*'|[a-z]\w*), \(?\d|'(\d+|\([\d, ]+\))[<>=|]?[A-Za-z]\w*'))",
+        r"^(value|type): ",
+        "NumPy writes subarrays in one piece in Fortran order, over each other",
+    ),
+    (
+        r"promote_types|result_type",
+        r"^dtype: .*\.itemsize is \d+ instead of \d+ \((.*, \(\d+,.*), \1\)$",
+        "NumPy does not change the size of a subarray dtype with its base, so that fields overlap",
+    ),
+    (
+        r"__array_struct__",
+        r"^dtype: .*\.itemsize is \d+ instead of \d+ \(dtype\('[<>]U\d+'\), dtype\('[<>]U\d+'\)\)",
+        "NumPy takes the bytes of text for characters, and reads what comes after the array",
     ),
     # Strings
     (
@@ -49,7 +87,7 @@ KNOWN = [
     ),
     (
         r"(?s)(?=.*'>i[48]')(?=.*('T'|StringDType))"
-        r"(?=.*(multiply|center|just|zfill|find|index|count|swith|replace|expandtabs|slice))",
+        r"(?=.*(multiply|\) \* \(|center|just|zfill|find|index|count|swith|replace|expandtabs|slice))",
         r"",
         "NumPy ignores the byte order of integers in functions for StringDType",
     ),
@@ -64,6 +102,11 @@ KNOWN = [
         "NumPy loses strings of StringDType that are copied onto themselves",
     ),
     (
+        r"(?s)(?=.*(StringDType|'T'))(?=.*\.accumulate\((\w[^,()]*)(, [^()]*)?, out=\2\))",
+        r"^(value|type): ",
+        "NumPy loses strings of StringDType that are copied onto themselves",
+    ),
+    (
         r"(?s)multiply\(.*2 \*\* 6[23]",
         r"^value: out\[.*\] is .* instead of ''( |$)",
         "NumPy removes the old string of an output before it allocates memory for the new one",
@@ -72,6 +115,23 @@ KNOWN = [
         r"(?s)(?=.*na_object)(?=.*(unique_values|sorted=False))",
         r"^(value|type): the result\[",
         "the order of unique values depends on the address of missing ones",
+    ),
+    # Linear algebra
+    (
+        r"np\.(inf|nan)",
+        r"^warnings: \[((?:\('RuntimeWarning', 'invalid value encountered in (?:dot|matmul|matvec|vecmat)'\)(?:, )?)*)\]"
+        r" instead of \[\1(?:(?:, )?\('RuntimeWarning', 'invalid value encountered in (?:dot|matmul|matvec|vecmat)'\))+\]$",
+        "OpenBLAS also raises flags for numbers that are not part of the result",
+    ),
+    (
+        r"(?s)^(?=.*np\.inf)(?=.*np\.nan)",
+        r"^warnings: \[\('RuntimeWarning', 'invalid value encountered in (?:dot|matmul|matvec|vecmat)'\)\] instead of \[\]$",
+        "it depends on the order of a sum whether infinities meet before one of them meets NaN",
+    ),
+    (
+        r"(?s)np\.inf.*np\.linalg\.(inv|solve|det)\(",
+        r"^error: (none instead of )?LinAlgError: Singular matrix|^value: the result.* is np\.(True|False)_ instead of",
+        "infinities can turn to NaN, and OpenBLAS does not find the largest number of a column with NaN",
     ),
     # Random numbers
     (

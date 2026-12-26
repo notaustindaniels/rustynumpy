@@ -7,8 +7,7 @@ use crate::scalar;
 use crate::support::{type_name_of, warn_with};
 use pyo3::exceptions::*;
 use rustynumpy_core::dims::MAXDIMS;
-use rustynumpy_core::dtype::{ByteOrder, DTypeClass};
-use rustynumpy_core::raw::strides_for;
+use rustynumpy_core::dtype::{ByteOrder, ByteOrderChange, DTypeClass};
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::ptr::null_mut;
 
@@ -32,14 +31,19 @@ impl Info {
         let has = |flag| slf.flags().contains(flag);
         let wants_f = asks_for(flags, ffi::PyBUF_F_CONTIGUOUS) && has(ArrayFlags::F_CONTIGUOUS);
         // The strides of axes of length one are arbitrary, but not every consumer
-        // knows that.
-        let strides = if has(ArrayFlags::C_CONTIGUOUS) && !wants_f {
-            strides_for(shape, slf.itemsize(), Order::C)
-        } else if has(ArrayFlags::F_CONTIGUOUS) {
-            strides_for(shape, slf.itemsize(), Order::F)
-        } else {
-            Dims::from_slice(slf.strides())
+        // knows that. Unlike new arrays, these have strides of zero next to an axis
+        // without elements.
+        let mut strides = Dims::from_slice(slf.strides());
+        let mut stride = slf.itemsize() as isize;
+        let mut contiguous = |axis: usize| {
+            strides[axis] = stride;
+            stride *= shape[axis];
         };
+        if has(ArrayFlags::C_CONTIGUOUS) && !wants_f {
+            (0..ndim).rev().for_each(&mut contiguous);
+        } else if has(ArrayFlags::F_CONTIGUOUS) {
+            (0..ndim).for_each(&mut contiguous);
+        }
         let format = asks_for(flags, ffi::PyBUF_FORMAT)
             .then(|| Format::describe(slf.dtype(), Some(slf)))
             .transpose()?;
@@ -196,7 +200,7 @@ impl Format<'_, '_> {
             self.offset = start + (self.offset - start) * shape.iter().product::<isize>() as usize;
             return Ok(());
         }
-        if let Some(fields) = dtype.fields() {
+        if let Some(fields) = dtype.any_fields() {
             self.text.extend(b"T{");
             let start = self.offset;
             for field in fields {
@@ -463,8 +467,8 @@ pub unsafe fn scalar_getbuffer(
 
 /// The dtype for a format string (`_descriptor_from_pep3118_format`).
 pub fn dtype_from_format<'py>(py: Python<'py>, format: &str) -> PyResult<Descr<'py>> {
-    if let Some(num) = simple_format(format) {
-        return Ok(PyDescr::builtin(py, num));
+    if let Some(dtype) = simple_format(format) {
+        return Ok(PyDescr::from_dtype(py, &dtype));
     }
     // Spaces only matter in field names.
     let mut in_name = false;
@@ -491,46 +495,52 @@ pub fn dtype_from_format<'py>(py: Python<'py>, format: &str) -> PyResult<Descr<'
     })
 }
 
-/// Formats of a single number in this machine's byte order
-/// (`_descriptor_from_pep3118_format_fast`).
-fn simple_format(format: &str) -> Option<TypeNum> {
-    let (native, code) = match format.as_bytes() {
-        [b'@' | b'^', code @ ..] => (true, code),
-        [b'<', code @ ..] if cfg!(target_endian = "little") => (false, code),
-        [b'>' | b'!', code @ ..] if cfg!(target_endian = "big") => (false, code),
-        [b'=', code @ ..] => (false, code),
-        code => (true, code),
+/// Formats of a single number (`_descriptor_from_pep3118_format_fast`). The dtype keeps
+/// the character for the byte order, unlike what `np.dtype` makes of the same text.
+fn simple_format(format: &str) -> Option<DType> {
+    let (mut order, mut native, mut num) = (ByteOrderChange::Ignore, true, None);
+    let mut codes = format.bytes();
+    while let Some(code) = codes.next() {
+        match code {
+            b'@' | b'^' => (order, native) = (ByteOrderChange::Ignore, true),
+            b'=' => (order, native) = (ByteOrderChange::Ignore, false),
+            b'<' => (order, native) = (ByteOrderChange::Little, false),
+            b'>' | b'!' => (order, native) = (ByteOrderChange::Big, false),
+            _ if num.is_some() => return None,
+            b'Z' => num = Some(number_code(codes.next()?, native, true)?),
+            code => num = Some(number_code(code, native, false)?),
+        }
+    }
+    Some(DType::builtin(num?).new_byteorder(order))
+}
+
+/// `_pep3118_letter_to_type`. Standard sizes differ from native ones for `l` and `L`.
+fn number_code(code: u8, native: bool, complex: bool) -> Option<TypeNum> {
+    let integer = |native_num, size, signed| match native {
+        true => Some(native_num),
+        false => TypeNum::integer(size, signed),
     };
     Some(match code {
-        b"?" => TypeNum::Bool,
-        b"b" => TypeNum::Byte,
-        b"B" => TypeNum::UByte,
-        b"h" => TypeNum::Short,
-        b"H" => TypeNum::UShort,
-        b"i" => TypeNum::Int,
-        b"I" => TypeNum::UInt,
-        // Standard sizes differ from native ones for `long`.
-        b"l" => {
-            if native {
-                TypeNum::Long
-            } else {
-                TypeNum::integer(4, true)?
-            }
-        }
-        b"L" => {
-            if native {
-                TypeNum::ULong
-            } else {
-                TypeNum::integer(4, false)?
-            }
-        }
-        b"q" => TypeNum::LongLong,
-        b"Q" => TypeNum::ULongLong,
-        b"e" => TypeNum::Half,
-        b"f" => TypeNum::Float,
-        b"d" => TypeNum::Double,
-        b"Zf" => TypeNum::CFloat,
-        b"Zd" => TypeNum::CDouble,
+        b'?' => TypeNum::Bool,
+        b'b' => TypeNum::Byte,
+        b'B' => TypeNum::UByte,
+        b'h' => integer(TypeNum::Short, 2, true)?,
+        b'H' => integer(TypeNum::UShort, 2, false)?,
+        b'i' => integer(TypeNum::Int, 4, true)?,
+        b'I' => integer(TypeNum::UInt, 4, false)?,
+        b'l' => integer(TypeNum::Long, 4, true)?,
+        b'L' => integer(TypeNum::ULong, 4, false)?,
+        b'q' => integer(TypeNum::LongLong, 8, true)?,
+        b'Q' => integer(TypeNum::ULongLong, 8, false)?,
+        b'n' if native => TypeNum::INTP,
+        b'N' if native => TypeNum::UINTP,
+        b'e' => TypeNum::Half,
+        b'f' if complex => TypeNum::CFloat,
+        b'f' => TypeNum::Float,
+        b'd' if complex => TypeNum::CDouble,
+        b'd' => TypeNum::Double,
+        b'g' if native && complex => TypeNum::CLongDouble,
+        b'g' if native => TypeNum::LongDouble,
         _ => return None,
     })
 }

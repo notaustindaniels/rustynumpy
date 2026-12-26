@@ -180,6 +180,18 @@ fn a_number_times_an_array() {
 }
 
 #[test]
+fn numbers_are_swapped_for_blas() {
+    let float = |shape: &[isize]| numbers::<f64>(shape, f64::from);
+    assert!(swaps_operands(&float(&[]), &float(&[3])));
+    assert!(swaps_operands(&float(&[1, 1]), &float(&[2, 3])));
+    assert!(!swaps_operands(&float(&[3]), &float(&[])));
+    // These do not go to BLAS.
+    let int = |shape: &[isize]| numbers::<i64>(shape, i64::from);
+    assert!(!swaps_operands(&int(&[]), &int(&[3])));
+    assert!(!swaps_operands(&float(&[1]), &float(&[1, 2, 3])));
+}
+
+#[test]
 fn results_in_other_arrays() {
     let a = numbers::<f64>(&[2, 2], f64::from);
     let product = |out: &RawArray| {

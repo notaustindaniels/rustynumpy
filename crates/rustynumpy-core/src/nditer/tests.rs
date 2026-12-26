@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::dims::product;
-use crate::dtype::Field;
+use crate::dtype::{Field, TitleKey};
 use crate::flags::{Casting, Order};
 use crate::transfer::assign_array;
 
@@ -677,6 +677,7 @@ fn common_dtypes() {
     let field = |offset| Field {
         name: "a".into(),
         title: None,
+        title_key: TitleKey::None,
         offset,
         dtype: dt(">i2"),
     };

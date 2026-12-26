@@ -1,7 +1,7 @@
 //! Creating arrays from shapes, other arrays and arbitrary objects
 //! (`ctors.c`).
 
-use super::coercion::{self, Discovery};
+use super::coercion;
 use super::{NewArray, buffer, interface, new_array, object};
 use crate::casting::{can_cast_array_to, invalid_cast_error};
 use crate::prelude::*;
@@ -9,9 +9,10 @@ use crate::scalar;
 use crate::support::convert::CopyMode;
 use crate::support::{attr, foreign};
 use pyo3::exceptions::*;
-use rustynumpy_core::alloc::Buffer;
-use rustynumpy_core::dims::MAXDIMS;
+use rustynumpy_core::alloc::{Buffer, order_like, strides_like};
+use rustynumpy_core::dims::{MAXDIMS, c_strides, f_strides};
 use rustynumpy_core::dtype::{DTypeClass, is_view_safe_cast, requested_class};
+use rustynumpy_core::raw::contiguity;
 use rustynumpy_core::{refs, transfer};
 
 /// Raised for `copy=False` when there is no way around a copy.
@@ -89,10 +90,7 @@ pub fn allocate<'py>(
         let layout = match layout {
             Layout::Strides(outer) => {
                 strides.extend_from_slice(outer);
-                strides.extend(rustynumpy_core::dims::c_strides(
-                    &inner,
-                    base.itemsize() as isize,
-                ));
+                strides.extend(c_strides(&inner, base.itemsize() as isize));
                 Layout::Strides(&strides)
             }
             layout => layout,
@@ -127,7 +125,19 @@ pub fn allocate<'py>(
         (Layout::F, false) => Allocated::uninit(shape, dtype.clone(), Order::F),
     }
     .or_raise()?;
-    PyArray::wrap_allocated(py, allocated, options.subtype, options.finalize)
+    let array = PyArray::wrap_allocated(py, allocated, options.subtype, options.finalize)?;
+    if dtype.itemsize() == 0 {
+        // The strides are 0, which fits to every order. NumPy looks at the shape instead.
+        let of_bytes = match layout {
+            Layout::C => c_strides(shape, 1),
+            Layout::F => f_strides(shape, 1),
+            Layout::Strides(_) => return Ok(array),
+        };
+        let (c, f) = contiguity(shape, &of_bytes, 1);
+        array.set_flag(ArrayFlags::C_CONTIGUOUS, c);
+        array.set_flag(ArrayFlags::F_CONTIGUOUS, f);
+    }
+    Ok(array)
 }
 
 /// Describes existing memory for [`view_memory`].
@@ -173,15 +183,15 @@ pub unsafe fn view_memory<'py>(
     let strides = match memory.strides {
         Some(outer) => {
             let mut strides = Dims::from_slice(outer);
-            strides.extend(rustynumpy_core::dims::c_strides(&inner, itemsize as isize));
+            strides.extend(c_strides(&inner, itemsize as isize));
             strides
         }
         None if memory.flags.contains(ArrayFlags::F_CONTIGUOUS)
             && !memory.flags.contains(ArrayFlags::C_CONTIGUOUS) =>
         {
-            rustynumpy_core::dims::f_strides(&shape, itemsize as isize)
+            f_strides(&shape, itemsize as isize)
         }
-        None => rustynumpy_core::dims::c_strides(&shape, itemsize as isize),
+        None => c_strides(&shape, itemsize as isize),
     };
     let flags = memory
         .flags
@@ -213,22 +223,58 @@ pub fn new_like<'py>(
         (0, TypeNum::Unicode) => 4,
         (size, _) => size,
     };
-    let strides = rustynumpy_core::alloc::strides_like(&raw, order, itemsize, shape);
+    let strides;
+    // The items of subarray dtypes are part of the array, and `F` holds for them, too.
+    let layout = match order_like(&raw, order, shape.len()) {
+        Order::Keep => {
+            strides = strides_like(&raw, order, itemsize, shape);
+            Layout::Strides(&strides)
+        }
+        order => Layout::fortran(order == Order::F),
+    };
     let class = prototype.get_type();
     let options = Options {
         subtype: subok.then_some(&class),
         finalize: subok.then_some(prototype.as_any()),
         ..Options::default()
     };
-    let array = allocate(
-        prototype.py(),
-        dtype,
-        shape,
-        Layout::Strides(&strides),
-        options,
-    )?;
+    let array = allocate(prototype.py(), dtype, shape, layout, options)?;
     fill_none(&array)?;
     Ok(array)
+}
+
+/// Lets `write` fill a new array of `dtype` with `ndim` dimensions. If the elements are
+/// subarrays, the array has got their axes as well, but `write` does not see these.
+pub fn fill_elements(
+    array: &Arr<'_>,
+    dtype: &DType,
+    ndim: usize,
+    write: impl FnOnce(&RawArray) -> PyResult<()>,
+) -> PyResult<()> {
+    let raw = array.raw();
+    if raw.ndim() == ndim {
+        return write(&raw);
+    }
+    let elements = |raw: &RawArray| {
+        let (shape, strides) = (&raw.shape[..ndim], &raw.strides[..ndim]);
+        RawArray::new(raw.data, shape, strides, dtype.clone(), true)
+    };
+    let itemsize = raw.itemsize() as isize;
+    if raw.strides[ndim..] == c_strides(&raw.shape[ndim..], itemsize)[..] {
+        return write(&elements(&raw));
+    }
+    // The memory of a subarray is scattered in Fortran order. NumPy writes it in one piece
+    // nevertheless, so that the elements overlap and leave gaps. Here they go through an array
+    // of which only the axes that `write` sees are in this order.
+    let (outer, inner) = raw.shape.split_at(ndim);
+    let shape: Dims = outer.iter().rev().chain(inner).copied().collect();
+    let memory = Allocated::uninit(&shape, raw.dtype.clone(), Order::C).or_raise()?;
+    let mut ordered = memory.raw().clone();
+    ordered.shape[..ndim].reverse();
+    ordered.strides[..ndim].reverse();
+    write(&elements(&ordered))?;
+    // SAFETY: a new array of the same shape.
+    unsafe { transfer::assign_array(&raw, &ordered, None, Casting::Unsafe).or_raise() }
 }
 
 /// Replaces the null pointers in a new object array by `None`. NumPy reads both
@@ -325,20 +371,10 @@ pub fn from_array<'py>(
     };
     let subok = !flags.contains(ArrayFlags::ENSUREARRAY);
     let out = new_like(array, order, Some(dtype), None, subok)?;
-    let nd = array.ndim();
-    let mut dst = out.raw();
-    if dst.ndim() != nd {
-        // The axes of a subarray dtype belong to its elements while copying.
-        *dst = RawArray::new(
-            dst.data,
-            &dst.shape[..nd],
-            &dst.strides[..nd],
-            dtype.clone(),
-            true,
-        );
-    }
-    // SAFETY: a new array of the same shape.
-    unsafe { transfer::assign_array(&dst, &array.raw(), None, Casting::Unsafe).or_raise()? };
+    fill_elements(&out, dtype, array.ndim(), |out| {
+        // SAFETY: a new array of the same shape.
+        unsafe { transfer::assign_array(out, &array.raw(), None, Casting::Unsafe).or_raise() }
+    })?;
     if flags.contains(ArrayFlags::WRITEBACKIFCOPY) {
         object::set_writeback_base(&out, array)?;
     }
@@ -500,31 +536,17 @@ fn from_any_up_to<'py>(
     }
     let layout = Layout::fortran(flags.contains(ArrayFlags::F_CONTIGUOUS));
     let array = allocate(py, &dtype, &found.shape, layout, Options::default())?;
-    fill(&array, &dtype, obj, found)?;
-    Ok((array, was_scalar))
-}
-
-/// Fills a new array with the object it was created for.
-fn fill(array: &Arr<'_>, dtype: &DType, obj: &Obj<'_>, found: Discovery<'_>) -> PyResult<()> {
-    let nd = found.shape.len();
-    let mut dst = array.raw();
-    if dst.ndim() != nd {
-        *dst = RawArray::new(
-            dst.data,
-            &dst.shape[..nd],
-            &dst.strides[..nd],
-            dtype.clone(),
-            true,
-        );
-    }
-    // SAFETY: a new array with the shape that was found.
-    unsafe {
-        if found.is_scalar() {
-            coercion::pack(&dst.dtype, obj, dst.data)
-        } else {
-            coercion::assign_from_cache(&dst, found)
+    fill_elements(&array, &dtype, ndim, |array| {
+        // SAFETY: a new array with the shape that was found.
+        unsafe {
+            if was_scalar {
+                coercion::pack(&array.dtype, obj, array.data)
+            } else {
+                coercion::assign_from_cache(array, found)
+            }
         }
-    }
+    })?;
+    Ok((array, was_scalar))
 }
 
 /// [`from_any`] with requirements that cannot be fulfilled by the dtype alone, and
@@ -674,12 +696,6 @@ pub fn from_array_like<'py>(
     Ok(array)
 }
 
-/// Whether an attribute found on a class is a method or property for its
-/// instances.
-pub fn is_unbound(obj: &Obj<'_>, attr: &Obj<'_>) -> PyResult<bool> {
-    Ok(obj.is_instance_of::<PyType>() && attr.hasattr(intern!(obj.py(), "__get__"))?)
-}
-
 /// Calls `obj.__array__()` if there is such a method
 /// (`PyArray_FromArrayAttr_int`).
 pub fn from_array_method<'py>(
@@ -692,7 +708,7 @@ pub fn from_array_method<'py>(
     let Some(method) = attr::special_on_instance(obj, intern!(py, "__array__"))? else {
         return Ok(None);
     };
-    if is_unbound(obj, &method)? {
+    if attr::is_unbound(obj, &method) {
         return Ok(None);
     }
     let call = |kwargs: Option<&Bound<'py, PyDict>>| match requested {

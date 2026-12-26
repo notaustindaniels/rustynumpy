@@ -213,7 +213,8 @@ def method(rng):
 
 ATTRIBUTES = """
     T base data dtype flags flat imag itemsize nbytes ndim real shape size strides device
-    __array_interface__ __array_struct__.__class__ __array_priority__ denominator numerator mT __doc__
+    __array_interface__['shape'] __array_interface__['typestr'] __array_struct__.__class__
+    __array_priority__ denominator numerator mT __doc__
     __class__ __module__ spam __dict__
 """.split()
 
@@ -221,7 +222,7 @@ ATTRIBUTES = """
 def attribute(rng):
     x = v.scalar(rng) if rng.random() < 0.7 else v.any_scalar(rng)
     name = rng.choice(ATTRIBUTES)
-    if rng.random() < 0.1:
+    if rng.random() < 0.1 and name.isidentifier():
         return f"x = {x}\nx.{name} = 1\nx"
     if name == "flat":
         return f"list({x}.flat)"

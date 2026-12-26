@@ -104,7 +104,7 @@ struct State<'py> {
 
 impl<'py> State<'py> {
     fn new(args: &Args<'_, 'py>) -> PyResult<State<'py>> {
-        let [state] = args.exactly("__setstate__")?;
+        let [state] = args.exactly("ndarray.__setstate__")?;
         let expected =
             |what: String| PyTypeError::new_err(format!("__setstate__() argument 1{what}"));
         // SAFETY: a plain check.

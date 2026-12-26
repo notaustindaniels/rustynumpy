@@ -29,12 +29,16 @@ purpose.
   `LinAlgError`, the rank at the threshold, or the order of the eigenvalues of a large
   nonsymmetric matrix can differ for that reason. Products of matrices with whole numbers are
   exact. `lstsq` and `svd` always return, also for matrices with infinities or NaN, where
-  LAPACK may run forever. Only products with at least 192³ multiplications use threads;
+  LAPACK may run forever. `det`, `inv` and `solve` give NaN for a matrix with NaN, where
+  OpenBLAS's search for the largest number of a column goes wrong and NumPy may call the
+  matrix singular or return ordinary numbers. Only products with at least 192³ multiplications use threads;
   `RNP_NUM_THREADS`, `OPENBLAS_NUM_THREADS` or `OMP_NUM_THREADS` limit their number.
 * **`fmax` and `fmin` of zeros with different signs** always return the second one. In NumPy
   it depends on the length of the array.
 * **Stray floating-point warnings** of NumPy are missing, for example an "overflow" in
-  `np.fft.fft` of infinite numbers that comes from the vectorisation of the C++ code.
+  `np.fft.fft` of infinite numbers that comes from the vectorisation of the C++ code, or an
+  "invalid value" in products of matrices with infinities that comes from the padding in
+  OpenBLAS.
 
 ## Strings
 
@@ -44,8 +48,8 @@ purpose.
   fail. Without the lock, loops over such arrays have to keep the GIL.
 * **Mistakes of NumPy with `StringDType` are not repeated** where they give wrong results:
   string functions respect the byte order of integers, `argsort(axis=None)` and `lexsort`
-  work for arrays that are not contiguous, and errors about dates do not quote what happens
-  to be in memory after the text.
+  work for arrays that are not contiguous, `np.add.accumulate(a, out=a)` keeps the first
+  string, and errors about dates do not quote what happens to be in memory after the text.
 
 ## Where NumPy crashes, hangs or reads what it must not
 
@@ -53,18 +57,38 @@ The port raises an exception or returns something sensible instead.
 
 * Accesses outside of arrays, in the few places where NumPy trusts its caller, such as
   `numpy.linalg.lapack_lite`, `np.strings.replace` with too large a count, or the states of
-  bit generators, raise exceptions or are cut off.
+  bit generators and dtypes, raise exceptions or are cut off.
 * `np.einsum('ii->i', np.ones((0, 3)))` raises a `ValueError` and does not return three
-  numbers from somewhere in memory. A letter may occur more than 127 times in the subscripts.
+  numbers from somewhere in memory, nor does it if a letter stands for axes of length 0 and
+  1. A letter may occur more than 127 times in the subscripts.
+* `np.fft.irfft`, `hfft`, `irfft2` and `irfftn` along an axis without elements give zeros
+  and do not read what is behind the array.
+* `np.vecmat` of complex numbers respects the strides of its output, for example with
+  `order='F'`. NumPy writes all of it as if it were contiguous.
 * Read-only arrays are never written to. In NumPy, `ufunc.at` does not notice them if there is
   an integer index for every axis, nor does an assignment of a number to `.real` of an array
   without dimensions.
+* `ufunc.at` always broadcasts the second operand like an assignment does. If a
+  one-dimensional array has an index with more axes, NumPy adds numbers from beside the operand
+  instead. It also crashes if dates or timedeltas do not fit into the unit of the loop, where
+  the port raises an `OverflowError`.
+* An output with a step does not harm the results. In NumPy, `isfinite`, `isinf`, `isnan` and
+  `signbit` only write some of them if there are 16 or more, and `np.vecmat` puts complex
+  numbers into the gaps, or behind the end of the array.
 * Results that NumPy leaves unwritten when a calculation is not finished, such as the output of
   `np.power` after "Integers to negative integer powers are not allowed", hold what has been
   calculated so far, and zeros or old values in the rest. `np.unpackbits` with a `count` adds
   zeros also if there is nothing to unpack.
 * Reductions of numbers into object arrays, such as `np.mean([1, 2], out=...)`, and running
   totals into arrays without dimensions work or raise an exception.
+* Arrays in Fortran order whose dtype is a subarray have the right values. For
+  `np.array([1, 2], dtype=('i4', 2), order='F')`, NumPy writes each pair in one piece, although
+  its numbers do not lie next to each other: some are overwritten, others never set.
+* The common dtype of two subarray dtypes has the size of its elements. NumPy keeps the size of
+  the first one, which is 6 for `np.promote_types(('i2', 3), ('i4', 3))`. Therefore fields
+  overlap if `np.concatenate` joins structured arrays with such fields.
+* `__array_struct__` works for arrays of text. NumPy takes the number of their bytes for that
+  of their characters, and reads four times as much memory as there is.
 * Dates with a multiple of zero (`[0D]`, `[D/0]`), `np.random` distributions with extreme
   arguments (`zipf(2000)`, `vonmises(0, 1e17)`), sorting `float16` with AVX-512 on processors
   without AVX512-FP16, and lists that contain themselves in object arrays work or raise an

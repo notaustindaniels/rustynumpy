@@ -5,7 +5,7 @@ use crate::array::element::setitem;
 use crate::descr::construct::{from_object, optional_descr};
 use crate::prelude::*;
 use crate::scalar;
-use crate::support::convert::casting_arg_same_value;
+use crate::support::convert::casting_arg;
 use crate::support::type_name_of;
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::types::{PyComplex, PyFloat, PyInt};
@@ -106,7 +106,7 @@ pub fn update_operand_for_scalar<'py>(
 pub fn can_cast<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let ([from, to], [casting]) = args.parse_required("can_cast", ["from_", "to"], ["|casting"])?;
     let to = optional_descr(Some(to))?;
-    let casting = casting_arg_same_value(casting, Casting::Safe)?;
+    let casting = casting_arg(casting, Casting::Safe)?;
     let missing =
         || PyTypeError::new_err("did not understand one of the types; 'None' not accepted");
     let to = to.ok_or_else(missing)?;
@@ -173,12 +173,7 @@ pub fn result_type<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'
         ));
     }
     let (mut arrays, mut dtypes) = (Vec::new(), Vec::new());
-    let mut previous: Option<&Obj<'py>> = None;
     for obj in args.positional {
-        if previous.is_some_and(|previous| previous.is(obj)) {
-            continue;
-        }
-        previous = Some(obj);
         if let Ok(array) = obj.cast::<PyArray>() {
             arrays.push(OpType::Concrete(array.dtype().clone()));
         } else if scalar::is_scalar(obj) || is_python_number(obj) {
@@ -193,9 +188,11 @@ pub fn result_type<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'
         }
     }
     dtypes.append(&mut arrays);
-    let result = match &dtypes[..] {
-        [OpType::Concrete(dtype)] => dtype.to_native(),
-        ops => dtype::result_type(ops).or_raise()?,
+    let result = match (&dtypes[..], args.positional) {
+        ([OpType::Concrete(dtype)], _) => dtype.to_native(),
+        // A single Python number is not promoted, but gets the dtype of an array of it.
+        ([_], [number]) => as_any_array(number)?.dtype().clone(),
+        (ops, _) => dtype::result_type(ops).or_raise()?,
     };
     Ok(PyDescr::from_dtype(py, &result).into_any())
 }

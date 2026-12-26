@@ -979,7 +979,7 @@ fn reduction<'py>(
 
 pub fn at<'py>(slf: &Bound<'py, PyUfunc>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let ufunc = slf.ufunc();
-    args.no_keywords("at")?;
+    args.no_keywords("ufunc.at")?;
     at::check(ufunc).or_raise()?;
     args.between("at", 2, 3)?;
     let other = args.positional.get(2);

@@ -1,6 +1,7 @@
 """Classes that take part in calls of ufuncs: ``__array_ufunc__``, ``__array_wrap__`` and others."""
 
 import values as v
+from areas.operators import ARITHMETIC, COMPARISONS
 
 # Some define `C`, others `C` and `D`.
 CLASSES = [
@@ -11,27 +12,12 @@ class C:
 """,
     """
 class C:
-    def __array_ufunc__(self, ufunc, method, *inputs, **kwargs):
-        print('C', method)
-        return NotImplemented
-""",
-    """
-class C:
     __array_ufunc__ = None
     def __add__(self, other): return 'add'
     def __radd__(self, other): return 'radd'
     def __eq__(self, other): return 'eq'
     def __lt__(self, other): return 'lt'
     def __rmatmul__(self, other): return 'rmatmul'
-""",
-    """
-class C:
-    __array_ufunc__ = None
-""",
-    """
-class C:
-    def __array_ufunc__(self, *args, **kwargs):
-        raise KeyError('no')
 """,
     """
 class C:
@@ -119,6 +105,21 @@ class C({scalar}):
     def __lt__(self, other): return 'lt'
 """,
     """
+class D(np.ndarray):
+    pass
+class C(D):
+    __array_priority__ = {priority}
+""",
+]
+# With these, every call of a ufunc is an error.
+REFUSING = [
+    """
+class C:
+    def __array_ufunc__(self, ufunc, method, *inputs, **kwargs):
+        print('C', method)
+        return NotImplemented
+""",
+    """
 class D:
     def __array_ufunc__(self, ufunc, method, *inputs, **kwargs):
         print('D')
@@ -129,10 +130,13 @@ class C(D):
         return NotImplemented
 """,
     """
-class D(np.ndarray):
-    pass
-class C(D):
-    __array_priority__ = {priority}
+class C:
+    __array_ufunc__ = None
+""",
+    """
+class C:
+    def __array_ufunc__(self, *args, **kwargs):
+        raise KeyError('no')
 """,
 ]
 
@@ -156,32 +160,33 @@ CALLS = [
     "np._core.umath.clip(c, 0, 1)", "np.linalg.det(c)", "np.sum(c)", "np.max(c, axis=0)",
     "np.frompyfunc(lambda x, y: x, 2, 1)(c, a)", "np.vectorize(lambda x: x)(c)",
 ]  # fmt: skip
-OPERATORS = """
-    + - * / // % ** @ << >> & | ^ == != < <= > >=
-""".split()
+OPERATORS = [*ARITHMETIC, "+", "-", "*", "@", *COMPARISONS]
 
 
 def case(rng):
-    definition = rng.choice(CLASSES).strip()
-    definition = definition.replace("{priority}", rng.choice(["-1", "0", "1", "15", "1000", "'a'"]))
-    scalar = rng.choice(SCALARS)
-    definition = definition.replace("{scalar}", scalar)
+    template = v.mostly(rng, CLASSES, REFUSING)
+    priority = v.mostly(rng, ["-1", "0", "1", "15", "1000"], ["'a'"])
+    definition = template.strip().replace("{priority}", priority)
+    definition = definition.replace("{scalar}", rng.choice(SCALARS))
     shape = rng.choice([(2,), (2,), (2, 2), (), (0,), (3,)])
+    dtype = rng.choice(["f8", "f8", "i8", "f4", "i2", "?", "c8", "O"])
+    # Small numbers, whose products are exact.
     if "np.ndarray" in definition:
-        c = f"{v.array(rng, rng.choice(v.NUMBERS), shape)}.view(C)"
-    elif "class C(np.float64)" in definition or scalar in definition:
+        c = f"{v.exact(rng, rng.choice([dtype, dtype, 'f8', 'i4', '?']), shape)}.view(C)"
+    elif "class C(np.float64)" in definition or "{scalar}" in template:
         c = "C(2)"
     else:
         c = "C()"
-    a = v.array(rng, rng.choice([*v.NUMBERS, "O"]), shape, 0.3)
+    a = v.exact(rng, dtype, shape, 0.3)
     chosen = rng.random()
     if chosen < 0.1:
         a = rng.choice(["np.float64(1.5)", "np.int8(3)", "np.True_", "2", "1.5", "[1, 2]", "np.str_('a')"])
     elif chosen < 0.15:
         a = "D()" if "class D:" in definition else f"{a}.view(np.matrix)"
     before = f"{definition}\na, c = {a}, {c}\n"
-    if rng.random() < 0.55:
-        return before + rng.choice(CALLS)
+    # A class without `__array_ufunc__` only takes part in operators.
+    if rng.random() < (0.1 if "__array_ufunc__ = None" in definition else 0.55):
+        return f"{before}{rng.choice(CALLS)}  # ulps: 1"
     operator = rng.choice(OPERATORS)
     left, right = rng.choice([("a", "c"), ("c", "a"), ("a", "c"), ("c", "c")])
     chosen = rng.random()
@@ -189,6 +194,6 @@ def case(rng):
         return before + rng.choice(["-c", "+c", "abs(c)", "~c", "c ** 2", "c ** 0.5", "bool(c)", "len(c)"])
     if chosen < 0.15:
         return before + f"divmod({left}, {right})"
-    if chosen < 0.35 and operator not in ["==", "!=", "<", "<=", ">", ">="]:
-        return before + f"{left} {operator}= {right}\n{left}"
-    return before + f"{left} {operator} {right}"
+    if chosen < 0.35 and operator not in COMPARISONS:
+        return before + f"{left} {operator}= {right}\n{left}  # ulps: 1"
+    return before + f"{left} {operator} {right}  # ulps: 1"

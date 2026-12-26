@@ -474,31 +474,51 @@ pub(super) unsafe fn dotc(
     Ok(())
 }
 
-/// `OBJECT_matmul`
+/// `OBJECT_matmul`. A product that fails is the end for a matrix, but not for those that
+/// follow, so the last exception is the one that NumPy raises.
 ///
 /// # Safety
 /// See [`StridedLoop`](crate::ufunc::StridedLoop).
 unsafe fn matmul(_: &LoopCtx<'_>, args: &[*mut u8], dims: &[isize], steps: &[isize]) -> Result<()> {
     let host = Host::get()?;
-    let &[outer, m, n, p] = dims.first_chunk().expect("three core dimensions");
-    let &[s0, s1, s2, is1_m, is1_n, is2_n, is2_p, os_m, os_p] =
-        steps.first_chunk().expect("six of them");
-    for o in 0..outer {
-        for i in 0..m {
-            for j in 0..p {
-                let a = args[0].wrapping_offset(o * s0 + i * is1_m);
-                let b = args[1].wrapping_offset(o * s1 + j * is2_p);
-                let mut sum = None;
-                for k in 0..n {
-                    let (a, b) = (a.wrapping_offset(k * is1_n), b.wrapping_offset(k * is2_n));
-                    // SAFETY: forwarded from the caller.
-                    let term = unsafe { host.binary(ObjBinary::Multiply, read(a), read(b))? };
-                    sum = accumulate(host, sum, term)?;
-                }
-                let sum = sum.map_or_else(|| host.zero(), Ok)?;
-                // SAFETY: as above.
-                unsafe { sum.store(args[2].wrapping_offset(o * s2 + i * os_m + j * os_p)) };
+    let mut outcome = Ok(());
+    for i in 0..dims[0] {
+        let args = [0, 1, 2].map(|k| args[k].wrapping_offset(i * steps[k]));
+        // SAFETY: forwarded from the caller.
+        let result = unsafe { matrix_product(host, args, &dims[1..], &steps[3..]) };
+        if result.is_err() {
+            outcome = result;
+        }
+    }
+    outcome
+}
+
+/// `OBJECT_matmul_inner_noblas`
+///
+/// # Safety
+/// As for [`matmul`], for one of the matrices.
+unsafe fn matrix_product(
+    host: Host,
+    args: [*mut u8; 3],
+    dims: &[isize],
+    steps: &[isize],
+) -> Result<()> {
+    let &[m, n, p] = dims.first_chunk().expect("three core dimensions");
+    let &[is1_m, is1_n, is2_n, is2_p, os_m, os_p] = steps.first_chunk().expect("six of them");
+    for i in 0..m {
+        for j in 0..p {
+            let a = args[0].wrapping_offset(i * is1_m);
+            let b = args[1].wrapping_offset(j * is2_p);
+            let mut sum = None;
+            for k in 0..n {
+                let (a, b) = (a.wrapping_offset(k * is1_n), b.wrapping_offset(k * is2_n));
+                // SAFETY: forwarded from the caller.
+                let term = unsafe { host.binary(ObjBinary::Multiply, read(a), read(b))? };
+                sum = accumulate(host, sum, term)?;
             }
+            let sum = sum.map_or_else(|| host.zero(), Ok)?;
+            // SAFETY: as above.
+            unsafe { sum.store(args[2].wrapping_offset(i * os_m + j * os_p)) };
         }
     }
     Ok(())

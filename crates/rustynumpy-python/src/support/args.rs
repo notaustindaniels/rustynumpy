@@ -509,11 +509,7 @@ impl<'a, 'py> Args<'a, 'py> {
 
     /// Fails unless the call has no arguments.
     pub fn none(&self, func: &str) -> PyResult<()> {
-        if !self.values.is_empty() {
-            return Err(PyTypeError::new_err(format!(
-                "{func}() takes no keyword arguments"
-            )));
-        }
+        self.no_keywords(func)?;
         match self.positional.len() {
             0 => Ok(()),
             n => Err(PyTypeError::new_err(format!(
@@ -524,11 +520,7 @@ impl<'a, 'py> Args<'a, 'py> {
 
     /// Exactly one positional argument, like a `METH_O` function.
     pub fn one(&self, func: &str) -> PyResult<&'a Obj<'py>> {
-        if !self.values.is_empty() {
-            return Err(PyTypeError::new_err(format!(
-                "{func}() takes no keyword arguments"
-            )));
-        }
+        self.no_keywords(func)?;
         match self.positional {
             [arg] => Ok(arg),
             args => Err(PyTypeError::new_err(format!(
@@ -538,15 +530,14 @@ impl<'a, 'py> Args<'a, 'py> {
         }
     }
 
-    /// Fails if keyword arguments were given, for `METH_VARARGS` functions, which
-    /// are called by their bare name in messages.
+    /// Fails if keyword arguments were given, for `METH_VARARGS` functions. The
+    /// message has the names of methods with their class.
     pub fn no_keywords(&self, func: &str) -> PyResult<()> {
         if self.values.is_empty() {
             return Ok(());
         }
         Err(PyTypeError::new_err(format!(
-            "{} takes no keyword arguments",
-            CalledFunction(func)
+            "{func}() takes no keyword arguments"
         )))
     }
 }

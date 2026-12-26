@@ -5,15 +5,15 @@ use super::{ArrayMethod, BoundLoop, LoopFlags, LoopFn, LoopRequest, Ufunc};
 use crate::dtype::{DType, DTypeClass, TypeNum};
 use crate::error::{Error, LoopOperand, Result, UFuncError};
 use smallvec::SmallVec;
-use std::cell::Cell;
+use std::cell::RefCell;
 
 /// An inner loop for certain dtypes, ready to run.
 pub struct Loop<'a> {
     /// Usually the method that dispatching has found.
     method: &'a ArrayMethod,
     bound: BoundLoop,
-    /// The last error of a loop that [defers](LoopFlags::DEFERS_ERRORS) them.
-    deferred: Cell<Option<Error>>,
+    /// The last error that has not ended the iteration.
+    deferred: RefCell<Option<Error>>,
 }
 
 impl<'a> Loop<'a> {
@@ -41,7 +41,7 @@ impl<'a> Loop<'a> {
         Ok(Loop {
             method,
             bound,
-            deferred: Cell::new(None),
+            deferred: RefCell::new(None),
         })
     }
 
@@ -55,7 +55,7 @@ impl<'a> Loop<'a> {
         Loop {
             method,
             bound,
-            deferred: Cell::new(None),
+            deferred: RefCell::new(None),
         }
     }
 
@@ -99,13 +99,25 @@ impl<'a> Loop<'a> {
         steps: &[isize],
     ) -> Result<()> {
         // SAFETY: guaranteed by the caller.
-        match unsafe { self.call(dtypes, args, dims, steps) } {
-            Err(error) if self.flags().contains(LoopFlags::DEFERS_ERRORS) => {
-                self.deferred.set(Some(error));
-                Ok(())
-            }
-            result => result,
+        let result = unsafe { self.call(dtypes, args, dims, steps) };
+        if self.flags().contains(LoopFlags::DEFERS_ERRORS) {
+            self.defer(result);
+            return Ok(());
         }
+        result
+    }
+
+    /// Keeps an error, in place of an earlier one, for [`finish`](Self::finish).
+    #[inline]
+    pub(super) fn defer(&self, result: Result<()>) {
+        if let Err(error) = result {
+            self.deferred.replace(Some(error));
+        }
+    }
+
+    /// Whether [`finish`](Self::finish) will return an error.
+    pub(super) fn has_error(&self) -> bool {
+        self.deferred.borrow().is_some()
     }
 
     /// Ends an iteration that uses [`call_part`](Self::call_part).
@@ -113,6 +125,15 @@ impl<'a> Loop<'a> {
     pub(super) fn finish(&self) -> Result<()> {
         self.deferred.take().map_or(Ok(()), Err)
     }
+}
+
+/// Whether NumPy lets Python convert results between numbers and text. That does not work
+/// while there is an exception, so errors that a loop [defers](LoopFlags::DEFERS_ERRORS)
+/// take effect before the results are stored.
+pub(super) fn is_stored_by_python(from: &DType, to: &DType) -> bool {
+    let is_text = |dtype: &DType| matches!(dtype.num(), TypeNum::String | TypeNum::Unicode);
+    let is_number = |dtype: &DType| dtype.num().is_number() || dtype.num() == TypeNum::Bool;
+    is_text(from) && is_number(to) || is_number(from) && is_text(to)
 }
 
 /// The method whose loop computes with these dtypes. This is another one than the

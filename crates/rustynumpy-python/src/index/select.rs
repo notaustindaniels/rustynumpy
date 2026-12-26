@@ -117,7 +117,7 @@ fn with_order<'a, 'py>(array: &'a Arr<'py>, order: Option<&Obj<'py>>) -> PyResul
     let Some(order) = order.filter(|order| !order.is_none()) else {
         return Ok(raw);
     };
-    if !raw.dtype.has_fields() {
+    if raw.dtype.any_fields().is_none() {
         return Err(PyValueError::new_err(
             "Cannot specify order when the array has no fields.",
         ));
@@ -125,8 +125,11 @@ fn with_order<'a, 'py>(array: &'a Arr<'py>, order: Option<&Obj<'py>>) -> PyResul
     let names =
         imported!(array.py(), "._core._internal", "_newnames")?.call1((array.descr(), order))?;
     let names: Vec<String> = names.extract()?;
-    let names: Vec<&str> = names.iter().map(String::as_str).collect();
-    raw.dtype = select::with_field_order(&raw.dtype, &names).or_raise()?;
+    // Other types than `void` are not compared by their fields.
+    if raw.dtype.has_fields() {
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        raw.dtype = select::with_field_order(&raw.dtype, &names).or_raise()?;
+    }
     Ok(raw)
 }
 
@@ -766,7 +769,7 @@ fn nonzero_of<'py>(array: &Arr<'py>) -> PyResult<Obj<'py>> {
 }
 
 pub fn nonzero<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    args.no_keywords("nonzero")?;
+    args.no_keywords("ndarray.nonzero")?;
     args.exactly::<0>("")?;
     nonzero_of(slf)
 }

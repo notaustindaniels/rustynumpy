@@ -236,7 +236,7 @@ pub fn sizeof<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
 
 /// `complex(arr)`
 pub fn complex<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    args.no_keywords("__complex__")?;
+    args.no_keywords("ndarray.__complex__")?;
     let py = slf.py();
     super::number::check_convertible_to_scalar(slf)?;
     let target = DType::builtin(TypeNum::CDouble);

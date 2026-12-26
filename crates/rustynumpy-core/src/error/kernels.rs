@@ -1,6 +1,6 @@
 //! Conversions from the errors of the kernel crates for text and numbers.
 
-use super::{Error, ErrorKind};
+use super::{Error, ErrorKind, UnicodeDecodeError};
 
 impl From<rnp_text::Error> for Error {
     #[cold]
@@ -22,6 +22,14 @@ impl From<rnp_format::error::Error> for Error {
     #[cold]
     fn from(error: rnp_format::error::Error) -> Error {
         use rnp_format::error::ErrorKind as Kind;
+        if let Some(details) = error.undecodable_details() {
+            return Error::unicode_decode(UnicodeDecodeError {
+                encoding: "utf-8",
+                object: details.object.clone(),
+                range: details.range.clone(),
+                reason: details.reason,
+            });
+        }
         let kind = match error.kind() {
             Kind::ValueError => ErrorKind::Value,
             Kind::TypeError => ErrorKind::Type,

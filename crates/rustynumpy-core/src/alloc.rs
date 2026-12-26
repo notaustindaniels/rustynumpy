@@ -306,22 +306,23 @@ fn array_memory_error(shape: &[isize], dtype: &DType, nbytes: usize) -> Error {
     Error::array_memory(nbytes, shape, dtype)
 }
 
+/// The order in which `np.empty_like(prototype, order=order)` lays out an array with
+/// `ndim` dimensions: `C`, `F`, or `Keep` if the axes are to stay in another one.
+pub fn order_like(prototype: &RawArray, order: Order, ndim: usize) -> Order {
+    let (is_c, is_f) = (prototype.is_c_contiguous(), prototype.is_f_contiguous());
+    match order {
+        Order::Keep if ndim != prototype.ndim() || ndim <= 1 || is_c => Order::C,
+        Order::Keep if is_f => Order::F,
+        Order::Any if is_f && !is_c => Order::F,
+        Order::Any => Order::C,
+        order => order,
+    }
+}
+
 /// The strides `np.empty_like(prototype, order=order, shape=shape)` uses. With
 /// `Keep`, axes stay in the prototype's memory order without gaps.
 pub fn strides_like(prototype: &RawArray, order: Order, itemsize: usize, shape: &[isize]) -> Dims {
-    let order = match order {
-        Order::Keep
-            if shape.len() != prototype.ndim()
-                || shape.len() <= 1
-                || prototype.is_c_contiguous() =>
-        {
-            Order::C
-        }
-        Order::Keep if prototype.is_f_contiguous() => Order::F,
-        Order::Any if prototype.is_f_contiguous() && !prototype.is_c_contiguous() => Order::F,
-        Order::Any => Order::C,
-        order => order,
-    };
+    let order = order_like(prototype, order, shape.len());
     if order != Order::Keep {
         return strides_for(shape, itemsize, order);
     }

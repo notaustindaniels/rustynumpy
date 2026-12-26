@@ -84,7 +84,7 @@ fn uses_blas(a: &RawArray, b: &RawArray) -> bool {
 /// Whether `dot(a, b)` treats `b` as the first operand when it chooses the class of the
 /// result. NumPy's code for BLAS swaps the operands if the first one is a single number.
 pub fn swaps_operands(a: &RawArray, b: &RawArray) -> bool {
-    uses_blas(a, b) && matches!(a.shape[..], [] | [0 | 1] | [0 | 1, 1])
+    uses_blas(a, b) && blas::is_single_number(a)
 }
 
 /// Both arrays in the form that the functions of this module need, C-contiguous if `contiguous`.
@@ -285,6 +285,8 @@ unsafe fn row_by_column(a: &RawArray, b: &RawArray, out: &RawArray) -> Result<()
         _ => matrix_loop(num),
     };
 
+    // If products of objects fail, NumPy goes on, and raises the last exception.
+    let mut outcome = Ok(());
     let mut rows = out.data;
     StridedLoop::new_c_order(&a.shape[..outer_a], [(a.data, &a.strides[..outer_a])]).for_each(
         |[a], [step], n| {
@@ -304,14 +306,17 @@ unsafe fn row_by_column(a: &RawArray, b: &RawArray, out: &RawArray) -> Result<()
                                     multiply(&[a, b, to], &[1, m, terms, p], &steps);
                                 } else {
                                     for (i, j) in (0..m).flat_map(|i| (0..p).map(move |j| (i, j))) {
-                                        dot(
+                                        let result = dot(
                                             a.wrapping_offset(i * row_step),
                                             sa,
                                             b.wrapping_offset(j * column_step),
                                             sb,
                                             to.wrapping_offset(i * row_size + j * size),
                                             terms as usize,
-                                        )?;
+                                        );
+                                        if result.is_err() {
+                                            outcome = result;
+                                        }
                                     }
                                 }
                             }
@@ -323,7 +328,8 @@ unsafe fn row_by_column(a: &RawArray, b: &RawArray, out: &RawArray) -> Result<()
             }
             Ok(())
         },
-    )
+    )?;
+    outcome
 }
 
 /// The array with its last two axes exchanged. `inner(a, b)` is `dot(a, transposed(b))`,
@@ -368,13 +374,14 @@ pub unsafe fn vdot(a: &RawArray, b: &RawArray) -> Result<Allocated> {
     }
 }
 
-/// Writes `vdot(a, b)` of two vectors to the first element of `out` (`array_vdot`).
+/// Writes `vdot(a, b)` of two vectors to the first element of `out` (`array_vdot`). If the
+/// arrays have more than one axis, only the first ones count.
 ///
 /// # Safety
 /// See [`dot_into`].
 pub unsafe fn vdot_into(a: &RawArray, b: &RawArray, out: &RawArray) -> Result<()> {
     debug_assert!(are_operands(a, b) && a.dtype.equiv(&out.dtype));
-    if a.shape != b.shape {
+    if a.shape[0] != b.shape[0] {
         return Err(Error::value("vectors have different lengths"));
     }
     let (n, sa, sb) = (a.shape[0] as usize, a.strides[0], b.strides[0]);

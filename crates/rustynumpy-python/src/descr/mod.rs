@@ -14,9 +14,10 @@ use crate::support::docs::document;
 use crate::support::{StaticType, leak_table, slots};
 use crate::{docs, scalar};
 use pyo3::exceptions::PyTypeError;
-use rustynumpy_core::dtype::{DTypeClass, Detail, Field, ItemFlags};
-use std::ffi::{c_char, c_int, c_void};
-use std::mem::ManuallyDrop;
+use rustynumpy_core::dtype::{DTypeClass, Detail, Extension, ItemFlags};
+use std::any::Any;
+use std::ffi::{CStr, c_char, c_int, c_void};
+use std::mem::{ManuallyDrop, offset_of};
 use user::Hooks;
 
 /// A `dtype` instance. Everything up to `c_metadata` mirrors NumPy's
@@ -101,14 +102,22 @@ pub struct HostData {
     pub metadata: Option<Py<PyAny>>,
     /// `np.dtype('c')`, which is `S1` with another type character.
     pub is_char: bool,
-    /// Lends its fields to a dtype that is not `void`, as in
-    /// `np.dtype(('i8', [('lo', 'i4'), ('hi', 'i4')]))`.
-    pub union_fields: Option<DType>,
+}
+
+impl Extension for HostData {
+    fn type_name(&self) -> Option<String> {
+        let ty = self.typeobj.as_ref()?;
+        // The engine may be working without the interpreter lock.
+        Python::attach(|py| {
+            let module = ty.bind(py).getattr("__module__").ok()?;
+            Some(format!("{module}.{}", ty.bind(py).name().ok()?))
+        })
+    }
 }
 
 impl HostData {
     pub fn of(dtype: &DType) -> Option<&HostData> {
-        dtype.ext()?.downcast_ref()
+        (&**dtype.ext()? as &dyn Any).downcast_ref()
     }
 
     pub fn duplicate(&self, py: Python<'_>) -> HostData {
@@ -116,16 +125,12 @@ impl HostData {
             typeobj: self.typeobj.as_ref().map(|t| t.clone_ref(py)),
             metadata: self.metadata.as_ref().map(|m| m.clone_ref(py)),
             is_char: self.is_char,
-            union_fields: self.union_fields.clone(),
         }
     }
 
     /// Attaches this data to a dtype, or removes any if there is none.
     pub fn attach(self, dtype: &DType) -> DType {
-        let empty = self.typeobj.is_none()
-            && self.metadata.is_none()
-            && !self.is_char
-            && self.union_fields.is_none();
+        let empty = self.typeobj.is_none() && self.metadata.is_none() && !self.is_char;
         dtype.with_ext(if empty {
             None
         } else {
@@ -270,23 +275,21 @@ unsafe fn sync_fields(py: Python<'_>, obj: *mut DescrObject) {
         };
         (*obj).byteorder = dtype.byteorder().char();
         (*obj).type_num = dtype.num().number();
-        // NumPy goes through Python objects to look at the fields; the engine
-        // does not, but the flag is visible.
-        (*obj).flags = match dtype.detail() {
-            Detail::Struct { .. } => dtype.flags().with(ItemFlags::NEEDS_PYAPI).0,
-            Detail::VString(_) => {
-                let accessors = ItemFlags::USE_GETITEM | ItemFlags::USE_SETITEM;
-                dtype
-                    .flags()
-                    .without(ItemFlags::NEEDS_PYAPI)
-                    .with(accessors)
-                    .0
-            }
-            _ => dtype.flags().0,
-        };
+        (*obj).flags = visible_flags(dtype).0;
         (*obj).elsize = dtype.itemsize() as isize;
         (*obj).alignment = dtype.alignment() as isize;
         (*obj).hash = -1;
+    }
+}
+
+/// `dtype.flags`
+fn visible_flags(dtype: &DType) -> ItemFlags {
+    match dtype.detail() {
+        Detail::VString(_) => dtype
+            .flags()
+            .without(ItemFlags::NEEDS_PYAPI)
+            .with(ItemFlags::USE_GETITEM | ItemFlags::USE_SETITEM),
+        _ => dtype.flags(),
     }
 }
 
@@ -386,7 +389,7 @@ pub fn init(py: Python<'_>) -> PyResult<()> {
                     ffi::PyMemberDef {
                         name: c"type".as_ptr(),
                         type_code: ffi::_Py_T_OBJECT,
-                        offset: std::mem::offset_of!(DTypeMetaObject, scalar_type) as isize,
+                        offset: offset_of!(DTypeMetaObject, scalar_type) as isize,
                         flags: ffi::Py_READONLY,
                         doc: c"scalar type corresponding to the DType.".as_ptr(),
                     },
@@ -409,15 +412,41 @@ pub fn init(py: Python<'_>) -> PyResult<()> {
                 "newbyteorder" => methods::newbyteorder,
             } class { "__class_getitem__" => methods::class_getitem });
             t.tp_methods = document(methods, docs::DTYPE);
+            let member = |name: &'static CStr, type_code, offset: usize| ffi::PyMemberDef {
+                name: name.as_ptr(),
+                type_code,
+                offset: offset as isize,
+                flags: ffi::Py_READONLY,
+                doc: std::ptr::null(),
+            };
+            t.tp_members = leak_table([
+                member(c"type", ffi::_Py_T_OBJECT, offset_of!(DescrObject, typeobj)),
+                member(c"kind", ffi::Py_T_CHAR, offset_of!(DescrObject, kind)),
+                member(c"char", ffi::Py_T_CHAR, offset_of!(DescrObject, type_char)),
+                member(c"num", ffi::Py_T_INT, offset_of!(DescrObject, type_num)),
+                member(
+                    c"byteorder",
+                    ffi::Py_T_CHAR,
+                    offset_of!(DescrObject, byteorder),
+                ),
+                member(
+                    c"itemsize",
+                    ffi::Py_T_PYSSIZET,
+                    offset_of!(DescrObject, elsize),
+                ),
+                member(
+                    c"alignment",
+                    ffi::Py_T_PYSSIZET,
+                    offset_of!(DescrObject, alignment),
+                ),
+                member(
+                    c"flags",
+                    ffi::Py_T_ULONGLONG,
+                    offset_of!(DescrObject, flags),
+                ),
+                std::mem::zeroed(),
+            ]);
             t.tp_getset = getset!(PyDescr {
-                "type" => methods::type_, set slots::readonly;
-                "kind" => methods::kind, set slots::readonly;
-                "char" => methods::char, set slots::readonly;
-                "num" => methods::num, set slots::readonly;
-                "byteorder" => methods::byteorder, set slots::readonly;
-                "itemsize" => methods::itemsize, set slots::readonly;
-                "alignment" => methods::alignment, set slots::readonly;
-                "flags" => methods::flags, set slots::readonly;
                 "subdtype" => methods::subdtype;
                 "descr" => methods::descr;
                 "str" => methods::typestr;
@@ -570,14 +599,6 @@ unsafe fn ready_class(
         }
     }
     Ok(())
-}
-
-/// The fields of a dtype, or `None` if `dtype.names is None`.
-pub fn fields(dtype: &DType) -> Option<&[Field]> {
-    match dtype.detail() {
-        Detail::Struct { fields } => Some(fields),
-        _ => fields(HostData::of(dtype)?.union_fields.as_ref()?),
-    }
 }
 
 /// `np.dtype('c')`: single bytes for which strings are sequences.

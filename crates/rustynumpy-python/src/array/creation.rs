@@ -527,7 +527,12 @@ fn ceil_length(value: f64) -> PyResult<isize> {
             "arange: overflow while computing length",
         ));
     }
-    Ok(value as isize)
+    // This includes 2**63, which becomes negative in C.
+    Ok(if value == isize::MAX as f64 {
+        isize::MIN
+    } else {
+        value as isize
+    })
 }
 
 /// The number of elements and the second one (`_calc_length`).
