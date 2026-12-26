@@ -3,12 +3,41 @@
 Behaviour is meant to be that of NumPy 2.5.3 on 64-bit Linux. What follows is different on
 purpose.
 
+## Left out
+
+* **The C API.** There are no header files, `np.get_include()` raises
+  `NotImplementedError`, and extension modules that were compiled for NumPy do not accept
+  these arrays. Memory can be shared through the buffer protocol, `__array_interface__`,
+  `__array_struct__`, DLPack and `ctypes`.
+* **`numpy.f2py`** and the command `numpy-config`.
+* **`numpy._core._simd` has no targets.** NumPy tests its layer of portable vector
+  instructions through this module. The port has no such layer: its vector code is part of
+  the functions that need it, and is tested with them.
+
+## Numbers
+
 * **`longdouble` and `clongdouble` have the precision of `float64` and `complex128`**, as
   with NumPy on Windows and on Macs with Arm processors. They remain types of their own.
   Because the ranges are the same, `np.float64(1) + np.longdouble(1)` is a `float64`, and
   DLPack can export such arrays.
-* **`ufunc.at` never writes to read-only arrays.** NumPy does not notice them if there is an
-  integer index for every axis.
+* **The last bits of some functions on processors with AVX-512.** There, NumPy calculates
+  `exp`, `sin`, `power` and others with a library of Intel (SVML), whose results differ in
+  the last one to four bits from those that NumPy itself has on other processors. The port
+  always gives the latter.
+* **Linear algebra agrees up to rounding**, since the order of the additions is not that of
+  OpenBLAS. Whether a matrix that is singular except for rounding raises
+  `LinAlgError`, the rank at the threshold, or the order of the eigenvalues of a large
+  nonsymmetric matrix can differ for that reason. Products of matrices with whole numbers are
+  exact. `lstsq` and `svd` always return, also for matrices with infinities or NaN, where
+  LAPACK may run forever. Only products with at least 192³ multiplications use threads;
+  `RNP_NUM_THREADS`, `OPENBLAS_NUM_THREADS` or `OMP_NUM_THREADS` limit their number.
+* **`fmax` and `fmin` of zeros with different signs** always return the second one. In NumPy
+  it depends on the length of the array.
+* **Stray floating-point warnings** of NumPy are missing, for example an "overflow" in
+  `np.fft.fft` of infinite numbers that comes from the vectorisation of the C++ code.
+
+## Strings
+
 * **`StringDType` elements own their strings.** NumPy keeps the longer ones in an arena that
   belongs to the dtype, behind a lock. Elements are as large as NumPy's, but their bytes mean
   something else, so the tests of the arena (`TestImplementation` in `test_stringdtype.py`)
@@ -17,10 +46,42 @@ purpose.
   string functions respect the byte order of integers, `argsort(axis=None)` and `lexsort`
   work for arrays that are not contiguous, and errors about dates do not quote what happens
   to be in memory after the text.
-* **`numpy._core._simd` has no targets.** NumPy tests its layer of portable vector
-  instructions through this module. The port has no such layer: its vector code is part of
-  the functions that need it, and is tested with them.
-* **Accesses outside of arrays raise exceptions** in the few places where NumPy trusts its
-  caller, such as `numpy.linalg.lapack_lite`.
-* **Neighborhood iterators work wherever they are moved to.** In a one-dimensional array,
-  NumPy's still show the surroundings of the first elements after `PyArray_ITER_GOTO1D`.
+
+## Where NumPy crashes, hangs or reads what it must not
+
+The port raises an exception or returns something sensible instead.
+
+* Accesses outside of arrays, in the few places where NumPy trusts its caller, such as
+  `numpy.linalg.lapack_lite`, `np.strings.replace` with too large a count, or the states of
+  bit generators, raise exceptions or are cut off.
+* `np.einsum('ii->i', np.ones((0, 3)))` raises a `ValueError` and does not return three
+  numbers from somewhere in memory. A letter may occur more than 127 times in the subscripts.
+* `ufunc.at` never writes to read-only arrays. NumPy does not notice them if there is an
+  integer index for every axis.
+* Results that NumPy leaves unwritten when a calculation is not finished, such as the output of
+  `np.power` after "Integers to negative integer powers are not allowed", hold what has been
+  calculated so far, and zeros or old values in the rest.
+* Dates with a multiple of zero (`[0D]`, `[D/0]`), `np.random` distributions with extreme
+  arguments (`zipf(2000)`, `vonmises(0, 1e17)`), sorting `float16` with AVX-512 on processors
+  without AVX512-FP16, and lists that contain themselves in object arrays work or raise an
+  exception.
+* Neighborhood iterators work wherever they are moved to. In a one-dimensional array, NumPy's
+  still show the surroundings of the first elements after `PyArray_ITER_GOTO1D`.
+
+NumPy's other mistakes are repeated if somebody could rely on them, for example that
+`np.lexsort` reverses the characters of byte-swapped strings, or that `find` can miss
+occurrences of some long, periodic substrings.
+
+## Python
+
+* **Pickles name the package `rustynumpy`**, so that NumPy cannot read them. `np.load` reads
+  object arrays that NumPy has saved, but `pickle.load` does not. Files in the formats `.npy`
+  and `.npz` without objects are the same in both.
+* `np.show_config()` describes the Rust build. `rustynumpy.__version__` is the version of
+  NumPy, and `rustynumpy.__rustynumpy_version__` that of the port.
+* Functions of `np.random` have no `__code__`. In NumPy they do because they are made by
+  Cython.
+* If several comparisons or additions of an object array fail, only the first exception is
+  raised, and the loop stops there. NumPy may go on.
+* More or less memory is used in places: sorting needs a buffer that NumPy does not need, and
+  the plans of Fourier transforms are kept (at most 128 MiB).
