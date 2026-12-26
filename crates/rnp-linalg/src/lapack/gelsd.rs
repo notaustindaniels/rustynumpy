@@ -11,7 +11,7 @@ use super::bdsdc::lasd0;
 use super::bdsqr::{lasdq, lower_to_upper};
 use super::bidiag::gebrd;
 use super::gesdd::{max_abs as max_abs_matrix, scale, scale_into_range};
-use super::householder::{copy_transposed, geqrf, ormqr};
+use super::householder::{copy_adjoint, geqrf, ormqr};
 use super::rotations::{lascl, lascl_slice, max_abs, rotate_columns};
 use super::stedc::SMLSIZ;
 use super::steqr::sort;
@@ -95,7 +95,7 @@ pub fn gelsd<T: Scalar>(
     if wide {
         let mut buf = vec![zero; n * m];
         let t = Mat::packed(&mut buf, n, m);
-        copy_transposed(a, true, t);
+        copy_adjoint(a, t);
         if reduce {
             tau.resize(m, zero);
             geqrf(t, &mut tau);
@@ -109,12 +109,12 @@ pub fn gelsd<T: Scalar>(
             let reflections = gebrd(l, s, &mut e);
             reflections.apply_q(Op::C, l, top);
             rank = lalsd(false, s, &mut e, top, rcond)?;
-            reflections.apply_p(Op::N, false, l, top);
+            reflections.apply_p(Op::N, l, top);
             ormqr(Side::Left, Op::N, t, &tau, b);
         } else {
             // A is reduced to lower bidiagonal form.
             let reflections = gebrd(t, s, &mut e);
-            reflections.apply_p(Op::C, false, t, top);
+            reflections.apply_p(Op::C, t, top);
             rank = lalsd(true, s, &mut e, top, rcond)?;
             reflections.apply_q(Op::N, t, b);
         }
@@ -132,7 +132,7 @@ pub fn gelsd<T: Scalar>(
         let reflections = gebrd(core, s, &mut e);
         reflections.apply_q(Op::C, core, b.sub(0, 0, core.rows(), nrhs));
         rank = lalsd(false, s, &mut e, top, rcond)?;
-        reflections.apply_p(Op::N, false, core, top);
+        reflections.apply_p(Op::N, core, top);
     }
 
     let x = b.sub(0, 0, n, nrhs);

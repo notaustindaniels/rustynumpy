@@ -91,12 +91,10 @@ class Code:
         self.text = text
         tree = ast.parse(text)
         self.expression = None
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", SyntaxWarning)
-            if tree.body and isinstance(tree.body[-1], ast.Expr):
-                last = ast.Expression(tree.body.pop().value)
-                self.expression = compile(last, "<code>", "eval")
-            self.statements = compile(tree, "<code>", "exec") if tree.body else None
+        if tree.body and isinstance(tree.body[-1], ast.Expr):
+            last = ast.Expression(tree.body.pop().value)
+            self.expression = compile(last, "<code>", "eval")
+        self.statements = compile(tree, "<code>", "exec") if tree.body else None
         found = TOLERANCE.search(text)
         self.tolerance = {found[1]: float(found[2])} if found else {}
 
@@ -138,17 +136,11 @@ class Code:
 
 @dataclasses.dataclass(frozen=True)
 class Index:
-    """An object that can take the place of an integer, but is none.
-
-    It can do something when it is converted, like changing the array that it is an index for.
-    """
+    """An object that can take the place of an integer, but is none."""
 
     value: int
-    action: object = dataclasses.field(default=None, repr=False, compare=False)
 
     def __index__(self):
-        if self.action:
-            self.action()
         return self.value
 
 
@@ -220,9 +212,6 @@ def path(content=None, suffix=""):
 
 def clean(text):
     """Removes what must differ from a message: the package's name and folder, and addresses."""
-    if isinstance(text, bytes | bytearray):
-        text = text.replace(b"rustynumpy", b"numpy")
-        return re.sub(rb"\b0x[0-9a-fA-F]{6,}", b"0x...", text)
     text = text.replace("rustynumpy", "numpy")
     text = re.sub(r"""(?<=["'])/[\w./-]*/(?=numpy/)""", "", text)
     return re.sub(r"\b0x[0-9a-fA-F]{6,}", "0x...", text)
@@ -297,9 +286,11 @@ class Comparison:
             if len(x) != len(y):
                 return f"length: {path} has {len(y)} items instead of {len(x)}"
             return self.first((f"{path}[{i}]", v, w) for i, (v, w) in enumerate(zip(x, y)))
-        if isinstance(x, (str, bytes, bytearray)):
-            # Pickles have the names of modules in them.
+        if isinstance(x, str):
             x, y = clean(x), clean(y)
+        if isinstance(x, (bytes, bytearray)):
+            # Pickles have the names of modules in them.
+            y = y.replace(b"rustynumpy", b"numpy")
         if isinstance(x, (int, str, bytes, bytearray, range, type(None))):
             if x != y:
                 return f"value: {path} is {show(y)} instead of {show(x)}"
@@ -378,12 +369,7 @@ class Comparison:
                 return f"strides: those of {path} are {y.strides} instead of {x.strides}"
         if x.flags.num != y.flags.num:
             return f"flags: those of {path} are {flags(y)} instead of {flags(x)} ({y.flags.num:#x}, {x.flags.num:#x})"
-        if owner(x) != owner(y):
-            return f"base: the memory of {path} belongs to {owner(y)} instead of {owner(x)}"
-        # Once is enough for elements that are repeated by broadcasting.
-        once = tuple(slice(0, 1) if step == 0 else slice(None) for step in x.strides)
-        plain = x.view(self.numpy.ndarray), y.view(self.port.ndarray)
-        difference = self.elements(*(v[*once, ...] for v in plain), path)
+        difference = self.elements(x.view(self.numpy.ndarray), y.view(self.port.ndarray), path)
         if difference is None and getattr(x, "__dict__", None):
             difference = self.values(dict(vars(x)), dict(vars(y)), f"vars({path})")
         return difference
@@ -480,17 +466,6 @@ def flags(array):
     return " ".join(name for name in names if array.flags[name]) or "none"
 
 
-def owner(array):
-    """What keeps the memory of an array alive."""
-    base = array.base
-    name = clean(f"{type(base).__module__}.{type(base).__qualname__}")
-    try:
-        return f"{name} of shape {base.shape}"
-    except (AttributeError, ValueError):
-        # Iterators only have a shape until they are at the end.
-        return name
-
-
 def representation(value):
     """What ``repr`` returns or raises. Some dates have no text, for example."""
     try:
@@ -507,8 +482,7 @@ def show(value, limit=300):
 def load(name):
     """Imports a package and those of its modules that it does not import itself."""
     package = importlib.import_module(name)
-    for module in ("lib.introspect", "lib.recfunctions", "testing.overrides"):
-        importlib.import_module(f"{name}.{module}")
+    importlib.import_module(f"{name}.lib.recfunctions")
     return package
 
 

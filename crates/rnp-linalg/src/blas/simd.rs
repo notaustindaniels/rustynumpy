@@ -83,23 +83,6 @@ pub trait Kernel<E: Real> {
     unsafe fn run<S: Simd<E = E>>(self) -> Self::Out;
 }
 
-/// `a * b + c` with fused operations if the instruction set has them, in the way in which
-/// GCC contracts OpenBLAS's C code: for complex numbers only the products with the real part
-/// of `a` are fused, with those with its imaginary part.
-#[inline(always)]
-pub(crate) unsafe fn fused<S: Simd, T: Scalar<Real = S::E>>(a: T, b: T, c: T) -> T {
-    // SAFETY: the caller runs on a CPU that supports `S`.
-    unsafe {
-        if T::COMPLEX {
-            let re = S::mul_add_scalar(a.re(), b.re(), -(a.im() * b.im()));
-            let im = S::mul_add_scalar(a.re(), b.im(), a.im() * b.re());
-            T::new(c.re() + re, c.im() + im)
-        } else {
-            T::from_real(S::mul_add_scalar(a.re(), b.re(), c.re()))
-        }
-    }
-}
-
 /// Run-time selection of an instruction set for a real type.
 pub trait SimdReal: Sized {
     /// Runs `k` compiled for the instruction set [`simd_level`] names.

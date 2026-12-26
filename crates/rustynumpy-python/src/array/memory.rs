@@ -182,6 +182,10 @@ pub fn get_handler_version<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResu
     })
 }
 
-pub fn set_warn_if_no_mem_policy<'py>(warn: &Obj<'py>) -> PyResult<Obj<'py>> {
-    crate::module::swap_flag(warn.py(), &WARN_IF_NO_MEM_POLICY, warn)
+pub fn set_warn_if_no_mem_policy<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
+    crate::module::swap_flag(
+        py,
+        &WARN_IF_NO_MEM_POLICY,
+        args.one("_set_numpy_warn_if_no_mem_policy")?,
+    )
 }

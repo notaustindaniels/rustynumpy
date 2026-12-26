@@ -11,7 +11,7 @@ use super::{
     OrRaiseRandom, any_of, bitgens, c_integer, class_attributes, class_doc, docs, document,
     document_attributes, dtype_of, elements, finish_functions, legacy, np,
 };
-use crate::array::assign::assign_array;
+use crate::array::assign::copy_array;
 use crate::array::ctors::{as_array_of, ensure_array, new_copy};
 use crate::descr::construct;
 use crate::prelude::*;
@@ -20,7 +20,6 @@ use crate::support::{Instance, StaticType};
 use pyo3::basic::CompareOp;
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::types::{PyFloat, PyInt};
-use rustynumpy_core::dims::check_flat_ndim;
 use rustynumpy_core::random_kernels::constraints::{
     Constraint, POISSON_LAM_MAX, check_multinomial_pvals, check_negative_binomial,
     check_negative_binomial_lam,
@@ -655,13 +654,12 @@ fn permuted<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
         } else {
             let copy = new_copy(&out, Order::C)?;
             shuffle(copy.call_method1("ravel", ("K",))?)?;
-            assign_array(&out, &copy.raw(), None, Casting::Unsafe)?;
+            copy_array(&out, &copy)?;
         }
         return Ok(out.into_any());
     };
 
     let axis = normalize_axis(python_int_arg(axis)? as isize, out.ndim())?;
-    check_flat_ndim(out.ndim()).or_raise()?;
     let raw = out.raw().detached();
     let (mut shape, mut strides) = (raw.shape.clone(), raw.strides.clone());
     let (len, step) = (shape.remove(axis) as usize, strides.remove(axis));

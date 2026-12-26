@@ -4,9 +4,8 @@
 use super::IndexKind;
 use super::argument::Input;
 use super::nonzero::nonzero_arrays;
-use super::view::slice_indices;
 use crate::alloc::Allocated;
-use crate::dims::{MAXDIMS, normalize_index};
+use crate::dims::MAXDIMS;
 use crate::dtype::DType;
 use crate::error::{Error, ErrorKind, Result};
 use crate::flags::Order;
@@ -14,7 +13,6 @@ use crate::raw::RawArray;
 use crate::transfer::{cast_element, to_new};
 use crate::warn::{WarningKind, warn};
 use smallvec::SmallVec;
-use std::fmt::Debug;
 
 /// One entry of an index, as parsed by the host language.
 ///
@@ -31,9 +29,10 @@ pub enum IndexItem {
         stop: Option<isize>,
         step: Option<isize>,
     },
-    /// A slice whose bounds the host has yet to convert. NumPy does so only when it
-    /// evaluates the slice, after other mistakes in the index have been reported.
-    LateSlice(Box<dyn LateSlice>),
+    /// A slice whose bounds the host could not convert. NumPy looks at them
+    /// only when it evaluates the slice, so other mistakes in the index are
+    /// reported first.
+    InvalidSlice(Error),
     /// `...`
     Ellipsis,
     /// `None`
@@ -50,12 +49,6 @@ pub enum IndexItem {
     /// cast ends in an exception of the host's that counts as a `ValueError`, the
     /// host has to replace it with [`Indexed::invalid_index`].
     Converted(RawArray),
-}
-
-/// A slice of the host's with bounds that are not plain integers.
-pub trait LateSlice: Debug + Send {
-    /// Start, stop and step.
-    fn bounds(&self) -> Result<[isize; 3]>;
 }
 
 /// What is being indexed; NumPy words some errors differently for `arr.flat`.
@@ -100,7 +93,12 @@ impl Indexed {
 #[derive(Debug)]
 pub(super) enum Entry {
     Integer(isize),
-    Slice(Slice),
+    Slice {
+        start: Option<isize>,
+        stop: Option<isize>,
+        step: Option<isize>,
+    },
+    InvalidSlice(Option<Error>),
     /// Stands for this many full slices.
     Ellipsis(usize),
     NewAxis,
@@ -116,42 +114,6 @@ pub(super) enum Entry {
         array: usize,
         count: isize,
     },
-}
-
-/// The bounds of a slice, see [`IndexItem`].
-#[derive(Debug)]
-pub(super) enum Slice {
-    Known {
-        start: Option<isize>,
-        stop: Option<isize>,
-        step: Option<isize>,
-    },
-    Late(Box<dyn LateSlice>),
-}
-
-impl Slice {
-    /// Evaluates the slice for an axis of length `len` (see [`slice_indices`]).
-    pub(super) fn evaluate(&self, len: isize) -> Result<(isize, isize, isize)> {
-        match self {
-            Slice::Known { start, stop, step } => slice_indices(*start, *stop, *step, len),
-            Slice::Late(slice) => {
-                let [start, stop, step] = slice.bounds()?;
-                slice_indices(Some(start), Some(stop), Some(step), len)
-            }
-        }
-    }
-
-    fn convert(&mut self) -> Result<()> {
-        if let Slice::Late(slice) = self {
-            let [start, stop, step] = slice.bounds()?;
-            *self = Slice::Known {
-                start: Some(start),
-                stop: Some(stop),
-                step: Some(step),
-            };
-        }
-        Ok(())
-    }
 }
 
 /// A classified index, checked against the shape of an array for everything but
@@ -186,51 +148,13 @@ impl Index {
         items: impl ExactSizeIterator<Item = IndexItem>,
         allow_mask: bool,
     ) -> Result<Index> {
-        let mut builder = IndexBuilder::new(items.len())?;
+        let mut builder = IndexBuilder::new(shape, items.len())?;
         builder.allow_mask = allow_mask;
         for item in items {
             // SAFETY: forwarded.
-            unsafe { builder.push(item, shape)? };
+            unsafe { builder.push(item)? };
         }
-        builder.finish(shape)
-    }
-
-    /// Asks the host for the bounds of all [late slices](IndexItem::LateSlice). This can run
-    /// code that changes the array. The index then belongs to the shape that `shape` returns
-    /// afterwards.
-    ///
-    /// [`select`](Self::select) does it, too, but the array must not change any more by then.
-    pub fn convert_slices<'a>(&mut self, shape: impl Fn() -> &'a [isize]) -> Result<()> {
-        let is_late = |entry: &Entry| matches!(entry, Entry::Slice(Slice::Late(_)));
-        if !self.entries.iter().any(is_late) {
-            return Ok(());
-        }
-        let ndim = shape().len();
-        let mut axis = 0;
-        for entry in &mut self.entries {
-            match entry {
-                // Otherwise this error would come after those of the slices.
-                Entry::Integer(i) => {
-                    normalize_index(*i, shape()[axis], Some(axis))?;
-                }
-                Entry::Slice(slice) => {
-                    slice.convert()?;
-                    if shape().len() != ndim {
-                        return Err(Error::index(
-                            "the number of dimensions was changed by the index",
-                        ));
-                    }
-                }
-                Entry::Fancy { .. } => {}
-                Entry::Ellipsis(n) => {
-                    axis += *n;
-                    continue;
-                }
-                Entry::NewAxis | Entry::Bool { .. } => continue,
-            }
-            axis += 1;
-        }
-        Ok(())
+        builder.finish()
     }
 
     /// Which kinds of entries the index has.
@@ -256,10 +180,8 @@ impl Index {
 
 /// Classifies an index entry by entry, so that a host can convert its objects as
 /// it goes and errors come up in the order in which NumPy finds them.
-///
-/// The conversion of an object can run code that changes the shape of the array. So
-/// this does not remember any: the index fits to the shape that is given last.
-pub struct IndexBuilder {
+pub struct IndexBuilder<'a> {
+    shape: &'a [isize],
     count: usize,
     indexed: Indexed,
     allow_mask: bool,
@@ -272,23 +194,26 @@ pub struct IndexBuilder {
     ellipsis: Option<usize>,
 }
 
-impl IndexBuilder {
-    /// Starts an index with `count` entries into an array.
+impl<'a> IndexBuilder<'a> {
+    /// Starts an index with `count` entries into an array of the given shape.
     #[inline]
-    pub fn new(count: usize) -> Result<IndexBuilder> {
-        IndexBuilder::with_target(count, Indexed::Array)
+    pub fn new(shape: &'a [isize], count: usize) -> Result<IndexBuilder<'a>> {
+        IndexBuilder::with_target(shape, count, Indexed::Array)
     }
 
-    /// Starts an index with `count` entries into an array or a flat iterator, whose
-    /// shape is the number of elements.
     // Inline, so that the index with its room for several entries is made in place.
     #[inline]
-    pub fn with_target(count: usize, indexed: Indexed) -> Result<IndexBuilder> {
+    pub(super) fn with_target(
+        shape: &'a [isize],
+        count: usize,
+        indexed: Indexed,
+    ) -> Result<IndexBuilder<'a>> {
         if count > 2 * MAXDIMS {
             // Raised while unpacking the tuple, before it matters what is indexed.
             return Err(Indexed::Array.too_many_indices());
         }
         Ok(IndexBuilder {
+            shape,
             count,
             indexed,
             allow_mask: true,
@@ -305,16 +230,11 @@ impl IndexBuilder {
         })
     }
 
-    /// What the index is for.
-    pub fn indexed(&self) -> Indexed {
-        self.indexed
-    }
-
-    /// Adds the next entry of an index into an array of the given shape.
+    /// Adds the next entry.
     ///
     /// # Safety
     /// An array in `item` must be readable.
-    pub unsafe fn push(&mut self, item: IndexItem, shape: &[isize]) -> Result<()> {
+    pub unsafe fn push(&mut self, item: IndexItem) -> Result<()> {
         let index = &mut self.index;
         if index.entries.len() > 2 * MAXDIMS {
             return Err(self.indexed.too_many_indices());
@@ -336,36 +256,35 @@ impl IndexBuilder {
                 self.new += 1;
             }
             IndexItem::Slice { start, stop, step } => {
-                self.push_slice(Slice::Known { start, stop, step });
+                index.entries.push(Entry::Slice { start, stop, step });
+                self.count_slice();
             }
-            IndexItem::LateSlice(slice) => self.push_slice(Slice::Late(slice)),
+            IndexItem::InvalidSlice(error) => {
+                index.entries.push(Entry::InvalidSlice(Some(error)));
+                self.count_slice();
+            }
             IndexItem::Integer(i) => {
                 index.kind |= IndexKind::INTEGER;
                 index.entries.push(Entry::Integer(i));
                 self.used += 1;
             }
-            IndexItem::Bool(value) => self.push_bool(value, shape)?,
+            IndexItem::Bool(value) => self.push_bool(value)?,
             // SAFETY: the caller vouches for the array.
-            IndexItem::Array(array) => unsafe { self.push_array(array, shape, true)? },
+            IndexItem::Array(array) => unsafe { self.push_array(array, true)? },
             // SAFETY: the caller vouches for the array.
-            IndexItem::Converted(array) => unsafe { self.push_converted(array, shape)? },
+            IndexItem::Converted(array) => unsafe { self.push_converted(array)? },
         }
         Ok(())
     }
 
     /// # Safety
     /// `array` must be readable.
-    unsafe fn push_array(
-        &mut self,
-        array: RawArray,
-        shape: &[isize],
-        was_array: bool,
-    ) -> Result<()> {
+    unsafe fn push_array(&mut self, array: RawArray, was_array: bool) -> Result<()> {
         let num = array.dtype.num();
         // SAFETY: forwarded.
         unsafe {
             if num.is_bool() {
-                self.push_mask(array, shape)
+                self.push_mask(array)
             } else if num.is_integer() {
                 self.push_integers(Input::Given(array))
             } else {
@@ -376,7 +295,7 @@ impl IndexBuilder {
 
     /// # Safety
     /// `array` must be readable.
-    unsafe fn push_converted(&mut self, array: RawArray, shape: &[isize]) -> Result<()> {
+    unsafe fn push_converted(&mut self, array: RawArray) -> Result<()> {
         let num = array.dtype.num();
         let is_flat = self.indexed == Indexed::FlatIter;
         if is_flat && num.is_bool() {
@@ -388,7 +307,7 @@ impl IndexBuilder {
         let is_empty = array.size() == 0;
         if !is_empty && (!is_flat || num.is_integer()) {
             // SAFETY: forwarded.
-            return unsafe { self.push_array(array, shape, false) };
+            return unsafe { self.push_array(array, false) };
         }
         // SAFETY: forwarded.
         let array = unsafe { to_new(&array, &DType::intp(), Order::Keep) };
@@ -429,29 +348,27 @@ impl IndexBuilder {
         Ok(())
     }
 
-    fn push_slice(&mut self, slice: Slice) {
-        self.index.entries.push(Entry::Slice(slice));
+    fn count_slice(&mut self) {
         self.index.kind |= IndexKind::SLICE;
         self.used += 1;
         self.new += 1;
     }
 
-    /// Whether a boolean entry selects from the array as a whole, which has a
-    /// faster path than index arrays.
-    fn is_whole_mask(&self, mask_shape: &[isize], shape: &[isize]) -> bool {
-        self.count == 1 && self.allow_mask && mask_shape == shape
+    /// Whether a boolean entry of the given shape selects from the array as a
+    /// whole, which has a faster path than index arrays.
+    fn is_whole_mask(&self, shape: &[isize]) -> bool {
+        self.count == 1 && self.allow_mask && shape == self.shape
     }
 
     fn set_mask(&mut self, mask: Input) {
-        let ndim = mask.ndim();
         self.index.kind = IndexKind::BOOL;
         self.index.arrays.push(mask);
-        self.index.fancy_ndim = ndim;
-        self.used = ndim;
+        self.index.fancy_ndim = self.shape.len();
+        self.used = self.shape.len();
     }
 
-    fn push_bool(&mut self, value: bool, shape: &[isize]) -> Result<()> {
-        if self.is_whole_mask(&[], shape) {
+    fn push_bool(&mut self, value: bool) -> Result<()> {
+        if self.is_whole_mask(&[]) {
             let mask = Allocated::uninit(&[], DType::boolean(), Order::C)?;
             // SAFETY: the array has one element.
             unsafe { mask.data.write(value as u8) };
@@ -473,12 +390,12 @@ impl IndexBuilder {
 
     /// # Safety
     /// `mask` must be a readable array of booleans.
-    unsafe fn push_mask(&mut self, mask: RawArray, shape: &[isize]) -> Result<()> {
+    unsafe fn push_mask(&mut self, mask: RawArray) -> Result<()> {
         if mask.ndim() == 0 {
             // SAFETY: the array has one element.
-            return self.push_bool(unsafe { *mask.data } != 0, shape);
+            return self.push_bool(unsafe { *mask.data } != 0);
         }
-        if self.is_whole_mask(&mask.shape, shape) {
+        if self.is_whole_mask(&mask.shape) {
             self.set_mask(Input::Given(mask));
             return Ok(());
         }
@@ -501,11 +418,10 @@ impl IndexBuilder {
         Ok(())
     }
 
-    /// Completes the index: fills in the ellipsis and compares dimensions with the
-    /// shape of the array.
-    pub fn finish(mut self, shape: &[isize]) -> Result<Index> {
+    /// Completes the index: fills in the ellipsis and compares dimensions.
+    pub fn finish(mut self) -> Result<Index> {
         let index = &mut self.index;
-        let name = self.indexed.name();
+        let (shape, name) = (self.shape, self.indexed.name());
         let ndim = shape.len();
         if self.used < ndim {
             // Unmentioned axes are kept whole, wherever the ellipsis is.
@@ -590,8 +506,6 @@ unsafe fn read_integer(array: &RawArray) -> Result<isize> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
     fn slice(start: Option<isize>, stop: Option<isize>, step: Option<isize>) -> IndexItem {
         IndexItem::Slice { start, stop, step }
@@ -619,51 +533,6 @@ mod tests {
             DType::boolean(),
             false,
         ))
-    }
-
-    /// Changes the shape when it is converted, like an object with `__index__` can.
-    #[derive(Debug)]
-    struct Shrinking(Arc<AtomicBool>);
-
-    impl LateSlice for Shrinking {
-        fn bounds(&self) -> Result<[isize; 3]> {
-            self.0.store(true, Relaxed);
-            Ok([0, isize::MAX, 1])
-        }
-    }
-
-    #[test]
-    fn late_slices() {
-        let has_shrunk = Arc::new(AtomicBool::new(false));
-        let shape = || -> &[isize] {
-            if has_shrunk.load(Relaxed) {
-                &[3, 1]
-            } else {
-                &[3, 3]
-            }
-        };
-        let index = |first| {
-            let late = IndexItem::LateSlice(Box::new(Shrinking(has_shrunk.clone())));
-            // SAFETY: there are no arrays.
-            unsafe { Index::new(shape(), vec![first, late]) }.unwrap()
-        };
-
-        // Integers before the slice are checked first.
-        let error = index(IndexItem::Integer(3)).convert_slices(shape);
-        assert_eq!(
-            error.unwrap_err().message(),
-            "index 3 is out of bounds for axis 0 with size 3"
-        );
-        assert!(!has_shrunk.load(Relaxed));
-
-        let mut index = index(FULL());
-        index.convert_slices(shape).unwrap();
-        let slices = index.entries.iter().zip(shape());
-        let slices = slices.map(|(entry, &len)| match entry {
-            Entry::Slice(slice) => slice.evaluate(len).unwrap(),
-            _ => panic!("{entry:?}"),
-        });
-        assert_eq!(slices.collect::<Vec<_>>(), [(0, 3, 1), (0, 1, 1)]);
     }
 
     #[test]

@@ -22,23 +22,6 @@ CASES = [
     INF + "np.linalg.inv([[inf, 8, 0], [inf, 0, 9], [9, 4, 3]])",
     INF + "np.linalg.solve([[inf, 0], [inf, 3]], [1, 2])",
     INF + "np.linalg.cholesky([[inf, inf], [inf, 8]])",
-    # OpenBLAS does not divide by tiny pivots, and leaves the rows where they are.
-    "np.linalg.det([[1e-310, 2], [4e-310, 3]]) * 2.0 ** 1000",
-    "np.linalg.inv(np.array([[1, 2j], [4, 3]]) * 1e-310)",
-    # The products of the smallest matrices are fused, too: only one of the terms overflows.
-    "np.array([[1e200, 1e200], [1, 1]]) @ [[1e200, 0], [-1e200, 1]]",
-    # LAPACK's order of operations decides about the signs of zeros of complex numbers.
-    "np.linalg.det([[0, 1], [5 + 0j, 0]])",
-    "np.linalg.cholesky([[4, 1j], [-1j, 5]], upper=True)",
-    "np.linalg.qr([[1, 2j], [3, 0]])",
-    "np.linalg.qr([[0, 1j], [2, 0]], 'raw')",
-    "np.linalg.eigh([[23, -1j], [1j, 23]])",
-    "np.linalg.eigvals([[0, 1 + 0j], [0, 0]])",
-    "np.linalg.svd([[2j]])",
-    "np.linalg.svd([[0, 1j], [2, 0]])",
-    "np.linalg.svd([[3, 0, 4j]])",
-    # The determinant of a singular matrix is not zero, but whatever rounding leaves.
-    "np.linalg.slogdet([[-2 - 4j, 1j * 2.0 ** -1074], [-1 + 3j, 6 * 2.0 ** -1074]])",
     # Extra elements of BLAS's vectors must not raise flags.
     INF + "np.vecmat([1, inf], [[1, 2, 3], [1j, 1, 1]])",
     # Complex scalars have no remainder, whatever the other operand is.

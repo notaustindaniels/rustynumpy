@@ -4,10 +4,11 @@
 use super::Error;
 use super::bdsdc::{bdsdc, singular_values};
 use super::bidiag::gebrd;
-use super::householder::{copy_transposed, geqrf, orgqr};
-use super::rotations::{lascl, lascl_slice, scale_fully};
+use super::householder::{copy_adjoint, geqrf, ormqr};
+use super::rotations::{lascl, lascl_slice};
+use crate::blas::level1::scal_v;
 use crate::blas::level2::Op;
-use crate::blas::level3::gemm_v;
+use crate::blas::level3::Side;
 use crate::scalar::{Real, Scalar};
 use crate::view::{Mat, disjoint};
 use rnp_math::Float;
@@ -82,14 +83,13 @@ pub fn gesdd<T: Scalar>(
     let small = T::Real::SAFE_MIN.sqrt() / T::Real::PREC;
     let scaled = scale_into_range(a, norm, small);
 
-    // Work on the transpose of a wide matrix, and calculate the transpose of V^H. LAPACK
-    // calculates V^H itself, and its adjoint would have other signs of zeros.
+    // Work on the adjoint of a wide matrix.
     let wide = m < n;
     let mut buf = Vec::new();
     let a = if wide {
         buf.resize(n * m, T::zero());
         let t = Mat::packed(&mut buf, n, m);
-        copy_transposed(a, false, t);
+        copy_adjoint(a, t);
         t
     } else {
         a
@@ -103,13 +103,13 @@ pub fn gesdd<T: Scalar>(
     let b = if reduce {
         tau.resize(short, T::zero());
         geqrf(a, &mut tau);
-        // R, or R^T = L for a wide matrix.
+        // R, or R^H = L for a wide matrix.
         tri.resize(short * short, T::zero());
         let b = Mat::packed(&mut tri, short, short);
         for j in 0..short {
             for i in 0..=j {
                 if wide {
-                    b.set(j, i, a.at(i, j));
+                    b.set(j, i, a.at(i, j).conj());
                 } else {
                     b.set(i, j, a.at(i, j));
                 }
@@ -130,7 +130,7 @@ pub fn gesdd<T: Scalar>(
         let (left, right) = real.split_at_mut(order);
         let left = Mat::packed(left, short, short);
         let right = Mat::packed(right, short, short);
-        // The transpose of a wide matrix has been reduced to upper bidiagonal form,
+        // The adjoint of a wide matrix has been reduced to upper bidiagonal form,
         // so the matrix itself to lower bidiagonal form, unless it was reduced to a
         // triangle before.
         let lower = wide && !reduce;
@@ -148,7 +148,7 @@ pub fn gesdd<T: Scalar>(
             Mat::packed(&mut short_buf, short, short)
         };
         copy_real(short_real, short_out);
-        // The longer side.
+        // The longer side, extended by zeros and, if square, by ones.
         let count = if vectors == SvdVectors::Full {
             long
         } else {
@@ -161,32 +161,28 @@ pub fn gesdd<T: Scalar>(
         } else {
             u
         };
-        if reduce {
-            let mut core = vec![T::zero(); order];
-            let core = Mat::packed(&mut core, short, short);
-            copy_real(long_real, core);
-            if wide {
-                reflections.apply_p(Op::N, true, b, core);
-                reflections.apply_q(Op::N, b, short_out);
-            } else {
+        long_out.fill(T::zero(), T::one());
+        copy_real(long_real, long_out.sub(0, 0, short, short));
+
+        let core = long_out.sub(0, 0, short, short);
+        match (reduce, wide) {
+            (true, false) => {
                 reflections.apply_q(Op::N, b, core);
-                reflections.apply_p(Op::N, true, b, short_out);
+                reflections.apply_p(Op::N, b, short_out);
             }
-            for j in 0..short {
-                let reflection = a.col_at(j, j, long - j);
-                long_out.col_at(j, j, long - j).copy_from(reflection);
+            (true, true) => {
+                reflections.apply_p(Op::N, b, core);
+                reflections.apply_q(Op::N, b, short_out);
             }
-            orgqr(long_out, &tau);
-            let q = long_out.sub(0, 0, long, short);
-            gemm_v(Op::N, Op::N, T::one(), q, core, T::zero(), a);
-            q.copy_from(a);
-        } else {
-            long_out.fill(T::zero(), T::one());
-            copy_real(long_real, long_out.sub(0, 0, short, short));
-            reflections.apply_q(Op::N, b, long_out);
-            reflections.apply_p(Op::N, true, b, short_out);
+            (false, _) => {
+                reflections.apply_q(Op::N, b, long_out);
+                reflections.apply_p(Op::N, b, short_out);
+            }
         }
-        copy_transposed(if wide { long_out } else { short_out }, false, vt);
+        if reduce {
+            ormqr(Side::Left, Op::N, a, &tau, long_out);
+        }
+        copy_adjoint(if wide { long_out } else { short_out }, vt);
     }
     if let Some(target) = scaled {
         lascl_slice(target, norm, s);
@@ -195,7 +191,7 @@ pub fn gesdd<T: Scalar>(
 }
 
 /// Copies a real matrix.
-pub(crate) fn copy_real<T: Scalar>(src: Mat<'_, T::Real>, dst: Mat<'_, T>) {
+fn copy_real<T: Scalar>(src: Mat<'_, T::Real>, dst: Mat<'_, T>) {
     for j in 0..src.cols() {
         for i in 0..src.rows() {
             dst.set(i, j, T::from_real(src.at(i, j)));
@@ -225,8 +221,10 @@ pub(crate) fn scale_into_range<T: Scalar>(
 /// `A *= cto / cfrom` without intermediate over- or underflow (`xLASCL`).
 pub(crate) fn scale<T: Scalar>(a: Mat<'_, T>, cfrom: T::Real, cto: T::Real) {
     lascl(cfrom, cto, |mul| {
+        // A full complex product, as in Fortran: infinity times (0, 0) is NaN in
+        // both parts.
         for j in 0..a.cols() {
-            scale_fully(a.col(j), mul);
+            scal_v(T::from_real(mul), a.col(j));
         }
     });
 }

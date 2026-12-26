@@ -2,7 +2,6 @@
 
 use crate::array::ctors::as_any_array;
 use crate::prelude::*;
-use crate::support::convert::parsed_index;
 use crate::support::detach_if;
 use pyo3::exceptions::PyValueError;
 use pyo3::types::PyInt;
@@ -19,7 +18,7 @@ fn run<'py>(
     let ([a, b], [limit]) = args.parse_c("shares_memory_impl", ["self", "other"], ["max_work"])?;
     let (a, b) = (as_any_array(a)?, as_any_array(b)?);
     let max_work = match limit {
-        Some(limit) if limit.is_instance_of::<PyInt>() => parsed_index(limit)?,
+        Some(limit) if limit.is_instance_of::<PyInt>() => limit.extract()?,
         Some(limit) if !limit.is_none() => {
             return Err(PyValueError::new_err("max_work must be an integer"));
         }

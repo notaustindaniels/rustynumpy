@@ -22,12 +22,7 @@ fn factor<T: Scalar>(a: Mat<'_, T>, pivots: &mut [usize]) -> (T, T::Real) {
         return (T::zero(), -T::Real::INFINITY);
     }
     let swaps = pivots.iter().enumerate().filter(|&(i, &p)| p != i).count();
-    // -1 with the imaginary part +0, which `-T::one()` does not have.
-    let mut sign = T::from_real(if swaps % 2 == 1 {
-        -T::Real::ONE
-    } else {
-        T::Real::ONE
-    });
+    let mut sign = if swaps % 2 == 1 { -T::one() } else { T::one() };
     let mut log = T::Real::ZERO;
     for i in 0..pivots.len() {
         let x = a.at(i, i);

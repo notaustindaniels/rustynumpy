@@ -15,7 +15,7 @@ mod tests;
 pub use correlate::{Correlation, correlate, reverse};
 
 use crate::alloc::Allocated;
-use crate::dims::{Dims, MAXDIMS, check_flat_ndim, shape_string};
+use crate::dims::{Dims, MAXDIMS, shape_string};
 use crate::dtype::{DType, TypeNum, promote_types};
 use crate::error::{Error, Result};
 use crate::errstate;
@@ -254,8 +254,6 @@ unsafe fn row_by_column(a: &RawArray, b: &RawArray, out: &RawArray) -> Result<()
     let Some(dot) = loops::dot(num) else {
         return Err(Error::value("dot not available for this type"));
     };
-    check_flat_ndim(a.ndim())?;
-    check_flat_ndim(b.ndim())?;
     if out.size() == 0 {
         return Ok(());
     }

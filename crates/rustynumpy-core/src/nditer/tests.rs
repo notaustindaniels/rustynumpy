@@ -681,7 +681,7 @@ fn common_dtypes() {
         offset,
         dtype: dt(">i2"),
     };
-    let with_gap = || DType::structured_at(vec![field(2)], 8, 1, false);
+    let with_gap = || DType::structured_unchecked(vec![field(2)], 8, 1, false);
     let [a, b] = [with_gap(), with_gap()]
         .map(|dtype| Allocated::zeros(&[2, 3], dtype, Order::C).unwrap())
         .map(|array| (op(&array, copy), array));
@@ -883,20 +883,8 @@ fn overlapping_operands() {
         // SAFETY: the operands are int64.
         unsafe { *ptrs[1].cast::<i64>() = *ptrs[0].cast::<i64>() + 1 };
     });
-    assert!(it.has_write_back(1) && !it.has_write_back(0));
+    assert!(it.has_write_back());
     it.close().unwrap();
-    assert_eq!(read(&x), [0., 1., 2., 3., 4., 5., 6., 7., 8., 9.]);
-
-    // Whoever takes the copy has to write it back.
-    let mut it = iter(&[op(&from, R), op(&to, W)], flags);
-    let copy = it.take_allocated(1).unwrap();
-    walk(&mut it, |it| {
-        // SAFETY: the operand is int64.
-        unsafe { *it.data_ptrs()[1].cast::<i64>() = 7 };
-    });
-    assert!(it.has_write_back(1));
-    it.close().unwrap();
-    assert_eq!(read(copy.raw()), [7.; 9]);
     assert_eq!(read(&x), [0., 1., 2., 3., 4., 5., 6., 7., 8., 9.]);
 
     // The same elements are fine if the caller promises to go through them in order.

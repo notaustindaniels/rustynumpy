@@ -11,7 +11,7 @@
 
 use super::Error;
 use super::bdsqr::{lasdq, lower_to_upper};
-use super::householder::{copy_transposed, lapy2};
+use super::householder::lapy2;
 use super::rotations::{lascl_slice, max_abs, rotate_columns};
 use super::secular::lasd4;
 use super::stedc::{SMLSIZ, column, lamrg};
@@ -87,10 +87,10 @@ pub(crate) fn bdsdc<R: Real>(
         // Undo the rotations: U := G^T * U, which acts on rows, so transpose.
         let mut buf = vec![zero; n * n];
         let t = Mat::packed(&mut buf, n, n);
-        copy_transposed(u, false, t);
+        super::householder::copy_adjoint(u, t);
         s.iter_mut().for_each(|x| *x = -*x);
         rotate_columns(false, &c, &s, t);
-        copy_transposed(t, false, u);
+        super::householder::copy_adjoint(t, u);
     }
     Ok(())
 }

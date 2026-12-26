@@ -21,10 +21,8 @@ need neither Python nor NumPy.
 
 In a test, `np` is NumPy and `rng` a random generator that starts anew in every
 test. The statement of `given` assigns to one variable, which the following
-expressions can use. For np.polynomial, `each("add", a, b)` is a list with the
-results of polyadd, chebadd, ..., `each("x")` one with the constants polyx, chebx,
-..., and `classes` one with the six classes. Results that depend on the CPU are
-those that NumPy has without AVX-512.
+expressions can use. Results that depend on the CPU are those that NumPy has
+without AVX-512.
 """
 
 import argparse
@@ -172,23 +170,9 @@ def value(np, x):
     raise TypeError(f"cannot store a {type(x).__name__}")
 
 
-def names_for_polynomials(np):
-    """`each` and `classes`, which are about the six bases of np.polynomial."""
-    prefixes = {"polynomial": "poly", "chebyshev": "cheb", "legendre": "leg", "laguerre": "lag"}
-    prefixes |= {"hermite": "herm", "hermite_e": "herme"}
-    modules = [(getattr(np.polynomial, module), prefix) for module, prefix in prefixes.items()]
-
-    def each(name, *args, **kwargs):
-        found = [getattr(module, prefix + name) for module, prefix in modules]
-        return [f(*args, **kwargs) if callable(f) else f for f in found]
-
-    classes = ["Polynomial", "Chebyshev", "Legendre", "Laguerre", "Hermite", "HermiteE"]
-    return {"each": each, "classes": [getattr(np.polynomial, name) for name in classes]}
-
-
 def evaluate(np, test, calls, path):
     """The results of the calls of one test."""
-    scope = {"np": np, "rng": np.random.default_rng(12345), **names_for_polynomials(np)}
+    scope = {"np": np, "rng": np.random.default_rng(12345)}
     results = {}
     for method, code in calls:
         where = f"{path.name}, {test}: {code}"

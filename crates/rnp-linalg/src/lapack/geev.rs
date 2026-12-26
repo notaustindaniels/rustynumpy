@@ -85,11 +85,9 @@ pub fn geev<T: Scalar>(
     if let Some(target) = scaled {
         lascl(target, norm, |mul| {
             for x in w.iter_mut() {
-                *x = if T::COMPLEX {
-                    *x * Complex::from(mul)
-                } else {
-                    // `DGEEV` has one vector for each part.
-                    *x * mul
+                *x = Complex {
+                    re: x.re * mul,
+                    im: x.im * mul,
                 };
             }
         });

@@ -10,7 +10,7 @@
 //! nobody looks at would otherwise raise a bogus "invalid value".
 
 use super::scratch::with_scratch;
-use super::simd::{Kernel, Simd, SimdLevel, SimdReal, Tile, TileSet, fused, simd_level, transpose};
+use super::simd::{Kernel, Simd, SimdLevel, SimdReal, Tile, TileSet, simd_level, transpose};
 use super::threads::num_threads;
 use crate::scalar::Scalar;
 use rnp_math::Float;
@@ -253,17 +253,7 @@ unsafe fn gemm_columns<T: Scalar>(
             return if !T::COMPLEX && a.rs == 1 && small && work > 8 {
                 gemm_direct(m, n, k, alpha, a, b, c, ldc, fresh);
             } else if work <= TINY {
-                T::Real::dispatch(TinyProduct {
-                    m,
-                    n,
-                    k,
-                    alpha,
-                    a,
-                    b,
-                    c,
-                    ldc,
-                    fresh,
-                });
+                gemm_tiny(m, n, k, alpha, a, b, c, ldc, fresh);
             } else {
                 gemm_serial(m, n, k, alpha, a, b, c, ldc, fresh);
             };
@@ -371,7 +361,7 @@ impl<T: Scalar> Job<T> {
 
 /// `C += alpha * A * B` with plain loops, for products too small to be worth
 /// packing anything. As in the functions below, `fresh` means `C = 0 + alpha * A * B`.
-struct TinyProduct<T> {
+unsafe fn gemm_tiny<T: Scalar>(
     m: usize,
     n: usize,
     k: usize,
@@ -381,34 +371,25 @@ struct TinyProduct<T> {
     c: *mut T,
     ldc: isize,
     fresh: bool,
-}
-
-impl<T: Scalar> Kernel<T::Real> for TinyProduct<T> {
-    type Out = ();
-
-    /// Rounds real numbers like the other kernels.
-    #[inline(always)]
-    unsafe fn run<S: Simd<E = T::Real>>(self) {
-        let TinyProduct { a, b, .. } = self;
-        let unit = is_unit(self.alpha);
-        for j in 0..self.n {
-            for i in 0..self.m {
-                let mut sum = T::zero();
-                // SAFETY: the caller vouches for all elements.
-                unsafe {
-                    let (mut pa, mut pb) = (
-                        a.ptr.wrapping_offset(i as isize * a.rs),
-                        b.ptr.wrapping_offset(j as isize * b.cs),
-                    );
-                    for _ in 0..self.k {
-                        sum = fused::<S, T>((*pa).conj_if(a.conj), (*pb).conj_if(b.conj), sum);
-                        pa = pa.wrapping_offset(a.cs);
-                        pb = pb.wrapping_offset(b.rs);
-                    }
-                    let p = self.c.offset(i as isize + j as isize * self.ldc);
-                    let old = if self.fresh { T::zero() } else { *p };
-                    *p = old + if unit { sum } else { self.alpha * sum };
+) {
+    let unit = is_unit(alpha);
+    for j in 0..n {
+        for i in 0..m {
+            let mut sum = T::zero();
+            // SAFETY: the caller vouches for all elements.
+            unsafe {
+                let (mut pa, mut pb) = (
+                    a.ptr.wrapping_offset(i as isize * a.rs),
+                    b.ptr.wrapping_offset(j as isize * b.cs),
+                );
+                for _ in 0..k {
+                    sum += (*pa).conj_if(a.conj) * (*pb).conj_if(b.conj);
+                    pa = pa.wrapping_offset(a.cs);
+                    pb = pb.wrapping_offset(b.rs);
                 }
+                let p = c.offset(i as isize + j as isize * ldc);
+                let old = if fresh { T::zero() } else { *p };
+                *p = old + if unit { sum } else { alpha * sum };
             }
         }
     }

@@ -14,7 +14,7 @@ mod sweep;
 pub(crate) mod trexc;
 
 use super::hessenberg::gehrd;
-use super::householder::{larf, larfg_v, ormqr};
+use super::householder::{larf, larfg, ormqr};
 use crate::blas::level2::Op;
 use crate::blas::level3::{Side, gemm_v};
 use crate::scalar::{Real, Scalar, fmax};
@@ -368,7 +368,8 @@ fn laqr3<T: Scalar>(
             for i in 0..ns {
                 x.set(i, v.at(0, i).conj());
             }
-            let tau1 = larfg_v(x);
+            let (_, tau1) = larfg(x.at(0), x.sub(1, ns - 1));
+            x.set(0, one);
             clear_below(t);
             larf(Side::Left, x, tau1.conj(), t.sub(0, 0, ns, jw), temp);
             larf(Side::Right, x, tau1, t.sub(0, 0, ns, ns), temp);

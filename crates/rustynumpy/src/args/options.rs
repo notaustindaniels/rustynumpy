@@ -1,7 +1,7 @@
 //! Optional arguments.
 
 use super::{IntoAxes, Number, Operand};
-use crate::{Array, ArrayLike, DType, IntoDType};
+use crate::{Array, DType, IntoDType};
 use rustynumpy_core as engine;
 
 /// Defines the options of a function, with a method for each of them.
@@ -29,16 +29,18 @@ use rustynumpy_core as engine;
 /// | `some(T)` | a `T` | `Option<T>` |
 /// | `some_into(T)` | `impl Into<T>` | `Option<T>` |
 /// | `some_integer` | any integer | `Option<isize>` |
+/// | `shape` | `impl IntoShape` | `Dims`, without any by default |
 /// | `axes` | `impl IntoAxes` | `Axes` |
 /// | `dtype` | `impl IntoDType` | [`GivenDType`]: use its method `get` |
 /// | `array` | `impl ArrayLike` | `Option<Array>` |
 /// | `number` | a number, or an array with one element | `Option<Single>` |
-/// | `hidden` | (there is no method) | `bool` |
+/// | `hidden(T)` | (there is no method) | `T` |
 ///
 /// `Reduce from axes { .. }` makes it possible to give the axes directly instead of the
 /// options. There must be a field `axis: axes` for that. `from dtype` does the same for a field
-/// `dtype: dtype`, and `from integer(k)`, `from array(weights)` and `from value(order: Order)`
-/// for a field of any name.
+/// `dtype: dtype`, and `from integer(k)`, `from shape(s)`, `from array(weights)` and
+/// `from value(order: Order)` for a field of any name. `from into(ord: NormOrder)` accepts
+/// whatever this type can be made from, which has to include `()`.
 ///
 /// The rules for all options, besides those of the macro:
 ///
@@ -90,11 +92,12 @@ macro_rules! options {
     (@type some($t:ty)) => { Option<$t> };
     (@type some_into($t:ty)) => { Option<$t> };
     (@type some_integer) => { Option<isize> };
+    (@type shape) => { rustynumpy_core::dims::Dims };
     (@type axes) => { $crate::args::Axes };
     (@type dtype) => { $crate::args::GivenDType };
     (@type array) => { Option<$crate::Array> };
     (@type number) => { Option<$crate::args::Single> };
-    (@type hidden) => { bool };
+    (@type hidden($t:ty)) => { $t };
 
     (@default) => { Default::default() };
     (@default $default:expr) => { $default };
@@ -110,6 +113,25 @@ macro_rules! options {
         impl<D: $crate::IntoDType> From<D> for $Name {
             fn from(dtype: D) -> Self {
                 Self::new().dtype(dtype)
+            }
+        }
+    };
+    (@from [shape($field:ident)] $Name:ident) => {
+        /// `()` stands for the defaults.
+        impl<S: $crate::args::IntoShape> From<S> for $Name {
+            fn from($field: S) -> Self {
+                Self::new().$field($field)
+            }
+        }
+    };
+    (@from [into($field:ident: $t:ty)] $Name:ident) => {
+        /// `()` stands for the defaults.
+        impl<T> From<T> for $Name
+        where
+            $t: From<T>,
+        {
+            fn from($field: T) -> Self {
+                Self::new().$field(<$t>::from($field))
             }
         }
     };
@@ -190,6 +212,12 @@ macro_rules! options {
             Self { $field: Some($field.to_isize()), ..self }
         }
     };
+    (@method shape $(#[$doc:meta])* $field:ident) => {
+        $(#[$doc])*
+        pub fn $field(self, $field: impl $crate::args::IntoShape) -> Self {
+            Self { $field: $field.into_shape().0, ..self }
+        }
+    };
     (@method axes $(#[$doc:meta])* $field:ident) => {
         $(#[$doc])*
         pub fn $field(self, $field: impl $crate::args::IntoAxes) -> Self {
@@ -214,7 +242,7 @@ macro_rules! options {
             Self { $field: Some($crate::args::Single::new($field.value())), ..self }
         }
     };
-    (@method hidden $(#[$doc:meta])* $field:ident) => {};
+    (@method hidden $(#[$doc:meta])* $field:ident($t:ty)) => {};
 }
 pub(crate) use options;
 
@@ -254,15 +282,6 @@ impl Single {
         match operand {
             Operand::Number(number) => Single::Number(number),
             operand => Single::Array(operand.into_view().into_owned()),
-        }
-    }
-}
-
-impl ArrayLike for Single {
-    fn operand(&self) -> Operand<'_> {
-        match self {
-            Single::Number(number) => Operand::Number(*number),
-            Single::Array(array) => array.operand(),
         }
     }
 }
@@ -337,7 +356,7 @@ options! {
         /// `mean=`: the mean, if it is known, with the axes that disappear as axes of length 1.
         mean: array;
         /// Whether these were options of another reduction with `initial`.
-        has_initial: hidden;
+        has_initial: hidden(bool);
     }
 }
 
@@ -418,18 +437,25 @@ impl Reduce {
 
     /// Refuses the options that a function does not have, with the text of Python's error.
     pub(crate) fn only(&self, function: &str, accepted: &[&str]) -> engine::Result<()> {
-        let given = [
+        match self.other_than(accepted) {
+            Some(name) => Err(unexpected(function, name)),
+            None => Ok(()),
+        }
+    }
+
+    /// An option that was given besides the axis and those which a function has.
+    pub(crate) fn other_than(&self, accepted: &[&str]) -> Option<&'static str> {
+        let options = [
             ("keepdims", self.keepdims),
             ("dtype", self.dtype.is_given()),
             ("initial", self.initial.is_some()),
             ("where", self.where_.is_some()),
         ];
-        for (name, is_given) in given {
-            if is_given && !accepted.contains(&name) {
-                return Err(unexpected(function, name));
-            }
-        }
-        Ok(())
+        options
+            .into_iter()
+            .filter(|(_, is_given)| *is_given)
+            .map(|(name, _)| name)
+            .find(|name| !accepted.contains(name))
     }
 }
 

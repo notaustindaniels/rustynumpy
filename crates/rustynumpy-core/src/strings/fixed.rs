@@ -29,15 +29,13 @@ pub(super) fn register(ufunc: &mut Ufunc) {
             // Strings that would be too long are left out, and the loop goes on.
             flags |= LoopFlags::DEFERS_ERRORS;
         }
-        let method = ArrayMethod {
+        ufunc.add_method(ArrayMethod {
             flags,
             resolve,
             func: Some(LoopFn::Strided(run)),
             data: Some(Arc::new(spec)),
             ..ArrayMethod::new(spec.method, spec.nin, &classes)
-        };
-        // SAFETY: the table has the operands of each loop, and `run` respects their sizes.
-        unsafe { ufunc.add_method(method) };
+        });
     }
 }
 

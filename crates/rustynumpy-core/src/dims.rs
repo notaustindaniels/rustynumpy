@@ -20,19 +20,6 @@ pub fn copy_dims(dims: &Dims) -> Dims {
 /// The largest number of dimensions an array may have (`NPY_MAXDIMS`).
 pub const MAXDIMS: usize = 64;
 
-/// Fails if an array has more dimensions than `arr.flat` and `np.broadcast` support, and all
-/// functions that go through arrays with the same iterators in NumPy, like `sort` and `dot`
-/// (`NPY_MAXDIMS_LEGACY_ITERS`).
-pub fn check_flat_ndim(ndim: usize) -> Result<()> {
-    const MAXDIMS_FLAT: usize = 32;
-    if ndim > MAXDIMS_FLAT {
-        return Err(Error::runtime(format!(
-            "this function only supports up to {MAXDIMS_FLAT} dimensions but the array has {ndim}."
-        )));
-    }
-    Ok(())
-}
-
 /// Product of `dims`, or `None` when it does not fit in `isize`
 /// (`PyArray_OverflowMultiplyList`). An empty list gives 1.
 pub fn checked_product(dims: &[isize]) -> Option<isize> {

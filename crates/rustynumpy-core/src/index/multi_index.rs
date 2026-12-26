@@ -211,14 +211,8 @@ unsafe fn add_positions(
         }
         ClipMode::Wrap => items.for_each(|(position, index)| add(position, wrap(index, dim))),
         ClipMode::Clip => items.for_each(|(position, index)| {
-            let index = if index < 0 {
-                0
-            } else if index >= dim {
-                dim.wrapping_sub(1)
-            } else {
-                index
-            };
-            add(position, index);
+            let last = dim.wrapping_sub(1);
+            add(position, if index < 0 { 0 } else { index.min(last) });
         }),
     }
     Ok(())

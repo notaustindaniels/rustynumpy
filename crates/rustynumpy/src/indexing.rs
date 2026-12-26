@@ -294,8 +294,7 @@ pub fn ravel_multi_index(
 }
 
 options! {
-    /// Options of [`np::diagonal`](crate::diagonal) and [`np::trace`](crate::trace). The offset can
-    /// also be given directly.
+    /// Options of [`np::diagonal`](crate::diagonal). The offset can also be given directly.
     Diagonal from integer(offset) {
         /// `offset=`: which diagonal. Positive numbers are above the main one.
         offset: integer;

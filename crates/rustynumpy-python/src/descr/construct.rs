@@ -243,8 +243,7 @@ static TYPE_DICT: Mutex<Option<Py<PyDict>>> = Mutex::new(None);
 
 /// `set_typeDict(dict)`
 pub fn set_type_dict<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    let [dict] = args.exactly("set_typeDict")?;
-    let dict = dict.cast::<PyDict>()?.clone().unbind();
+    let dict = args.one("set_typeDict")?.cast::<PyDict>()?.clone().unbind();
     *TYPE_DICT.lock().expect("not poisoned") = Some(dict);
     Ok(py.None().into_bound(py))
 }

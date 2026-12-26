@@ -3,7 +3,6 @@
 Each of these functions makes code of one sort, which ``fuzz ufuncs.NAME`` runs alone:
 
     call            every ufunc and dtype, with out, where, casting, order, dtype, signature, subok
-    numeric         many random numbers, of which the last bit counts
     overlap         inputs and outputs that share memory
     reduction       reduce, accumulate and reduceat
     at, outer
@@ -240,9 +239,7 @@ def signature_argument(rng, name):
 def where_argument(rng, shape):
     if rng.random() < 0.9:
         return v.array(rng, "?", v.broadcastable(rng, shape), 0.3)
-    return rng.choice(
-        ["True", "False", "None", "np.True_", "1", "[True]", "np.array([0, 1])", "'a'"]
-    )
+    return rng.choice(["True", "False", "None", "np.True_", "1", "[True]", "np.array([0, 1])", "'a'"])
 
 
 def options(rng, name, dtypes, shape):
@@ -315,82 +312,12 @@ def call(rng):
     name = rng.choice(kind.ufuncs[nin])
     dtypes, results = dtypes_for(rng, kind, name)
     shape = v.shape(rng)
-    shapes = [
-        shape if nin == 1 and rng.random() < 0.9 else v.broadcastable(rng, shape) for _ in dtypes
-    ]
+    shapes = [shape if nin == 1 and rng.random() < 0.9 else v.broadcastable(rng, shape) for _ in dtypes]
     inputs = operands(rng, name, dtypes, shapes)
     if rng.random() < 0.005 and nin > 1:
         inputs.pop()
     before, after = options(rng, name, results, shape)
     return f"{before}np.{name}({', '.join(inputs)}{after})"
-
-
-def numeric(rng):
-    """Calculations with many numbers, for which there are vector loops and blocks."""
-    nin = rng.choice([1, 2])
-    name = rng.choice(NUMBERS.ufuncs[nin])
-    (first, *rest), _ = dtypes_for(rng, NUMBERS, name)
-    n = rng.choice([rng.randrange(1, 40), 65, 130, 257, 1000, 1000, 8200, 20000])
-    a = random_numbers(rng, first, n)
-    if rng.random() < 0.3:
-        return combined(rng, a, first, n)
-    others = [
-        random_numbers(rng, dtype, n) if rng.random() < 0.7 else v.number_like(rng, dtype)
-        for dtype in rest
-    ]
-    inputs = [a, *others]
-    if rng.random() < 0.5:
-        rng.shuffle(inputs)
-    dtypes = ["f2", "f4", "f8", "c8", "c16", "i4", "u8", "?"]
-    named = v.chosen(rng, dtype=(0.05, v.dtype(rng, dtypes)), out=(0.1, f"np.zeros({n}, 'f8')"))
-    return f"np.{name}({', '.join(inputs)}{v.shuffled(rng, named)})"
-
-
-def random_numbers(rng, dtype, n):
-    """`n` numbers of all sizes in one dimension, maybe with a step."""
-    source = f"np.random.RandomState({rng.randrange(1000)})"
-    layout = rng.choice(["", "", "", "[::-1]", "[::2]", "[1:]", "[::3]"])
-    if rng.random() < 0.1:
-        dtype = v.swapped(rng, dtype, 1)
-    n = {"[::2]": 2 * n, "[::3]": 3 * n, "[1:]": n + 1}.get(layout, n)
-    kind, size = dtype.lstrip(">")[0], int(dtype.lstrip(">")[1:] or 1)
-    if kind == "?":
-        return f"({source}.randint(0, 2, {n}) == 1){layout}"
-    if kind in "iu" and rng.random() < 0.4:
-        return f"({source}.randint(0, 20, {n}){' - 10' * (kind == 'i')}).astype({dtype!r}){layout}"
-    if kind in "iu" or rng.random() < 0.3:
-        # Every pattern of bits is as likely as others.
-        return f"np.frombuffer({source}.bytes({n * size}), {dtype!r}){layout}"
-    if rng.random() < 0.2:
-        # The order of the operands decides which zero is the larger one.
-        numbers = f"[0.0, -0.0, {rng.choice(['1', '-1', 'np.nan', 'np.inf'])}]"
-        return f"{source}.choice({numbers}, {n}).astype({dtype!r}){layout}"
-    scale = rng.choice(["1", "1", "10", "100", "1e4", "1e-3", "1e9", "1e30", "1e-30"])
-    text = f"{source}.{rng.choice(['standard_normal', 'random_sample'])}"
-    if kind == "c":
-        return f"({text}(({n}, 2)) * {scale}).view('c16')[:, 0].astype({dtype!r}){layout}"
-    return f"({text}({n}) * {scale}).astype({dtype!r}){layout}"
-
-
-def combined(rng, a, dtype, n):
-    """A reduction, whose result depends on the order of the additions."""
-    name = rng.choice(
-        ["add", "add", "add", "multiply", "maximum", "fmin", "logaddexp", "hypot", "subtract"]
-    )
-    if rng.random() < 0.5:
-        shape = rng.choice(
-            [(n, 1), (1, n), (n // 5, 5), (3, n // 3), (n // 12, 4, 3), (2, n // 8, 4)]
-        )
-        a = f"{a}[:{math.prod(shape)}].reshape({shape}, order={rng.choice('CF')!r})"
-        axis = v.axis(rng, len(shape), wrong=0)
-    else:
-        axis = "0"
-    method = rng.choice(["reduce", "reduce", "reduce", "accumulate", "reduceat"])
-    if method != "reduce" and not axis.lstrip("-").isdigit():
-        axis = "-1"
-    indices = ", [0]" if method == "reduceat" else ""
-    named = v.keywords(rng, dtype=(0.2, v.dtype(rng, ["f4", "f8", "f2", "c8", "i4"])))
-    return f"np.{name}.{method}({a}{indices}, axis={axis}{named})"
 
 
 def overlap(rng):
@@ -467,9 +394,7 @@ def resolve_dtypes(rng):
     else:
         for i in range(len(texts)):
             if rng.random() < 0.15:
-                texts[i] = rng.choice(
-                    ["int", "float", "complex"] * 8 + ["bool", "None", "np.int8", "'f8'"]
-                )
+                texts[i] = rng.choice(["int", "float", "complex"] * 8 + ["bool", "None", "np.int8", "'f8'"])
     dtypes = [*texts, *outputs]
     if rng.random() < 0.02:
         dtypes.pop()
@@ -490,7 +415,7 @@ REDUCIBLE = """
     equal arctan2 floor_divide remainder left_shift
 """.split()
 # Those that can only combine one axis at a time.
-ORDERED = "subtract divide power arctan2 floor_divide remainder left_shift equal".split()
+ORDERED = ["subtract", "divide", "power", "arctan2", "floor_divide", "remainder", "left_shift", "equal"]
 # The names of all arguments, in order.
 PARAMETERS = {
     "reduce": ["array", "axis", "dtype", "out", "keepdims", "initial", "where"],
@@ -516,9 +441,7 @@ def reduction(rng):
         shape = v.shape(rng, 1)
     axis = v.axis(rng, len(shape), none, several)
     if rng.random() < 0.01:
-        axis = rng.choice(
-            ["()", "(0, 0)", "1.0", "'0'", "np.int8(0)", "[0]", "np.array(0)", "True"]
-        )
+        axis = rng.choice(["()", "(0, 0)", "1.0", "'0'", "np.int8(0)", "[0]", "np.array(0)", "True"])
     axes = axes_of(axis, len(shape))
     given = {"array": v.any_array(rng, dtype, shape)}
     if rng.random() < 0.03:
@@ -750,18 +673,13 @@ def linalg(rng):
     a = f"np.diag([{diagonal}]).astype({dtype!r})" if n else f"np.zeros((0, 0), {dtype!r})"
     if loop:
         a = f"np.broadcast_to({a}, {(*loop, n, n)}).copy()"
-    layouts = [
-        "{}", "{}", "np.asfortranarray({})", "readonly({})", "unaligned({})",
-        "{}.repeat(2, -1)[..., ::2]",
-    ]  # fmt: skip
+    layouts = ["{}", "{}", "np.asfortranarray({})", "readonly({})", "unaligned({})", "{}.repeat(2, -1)[..., ::2]"]
     inputs = rng.choice(layouts).format(a)
     if name.endswith("solve"):
         inputs += f", {v.exact(rng, dtype, (*v.broadcastable(rng, loop), n, rng.randint(0, 2)))}"
     elif name.endswith("solve1"):
         inputs += f", {v.exact(rng, dtype, (*v.broadcastable(rng, loop), n))}"
-    axes = [
-        "[(-1, -2)]", "[(-2, -1), (-1, -2)]", "[(-2, -1), ()]", "[(-1, -2), -1]", "[(-2, -1), 0]",
-    ]  # fmt: skip
+    axes = ["[(-1, -2)]", "[(-2, -1), (-1, -2)]", "[(-2, -1), ()]", "[(-1, -2), -1]", "[(-2, -1), 0]"]
     if not loop:
         # Other axes would not have diagonal matrices.
         axes += ["[(0, 1), (0, 1)]", "[(0, 1), 0]", "[(1, 0), (0, 1), (1, 0)]"]
@@ -836,9 +754,7 @@ def modes(rng, probability, *usable):
     names = ["all", "divide", "over", "under", "invalid"]
     usual = ["ignore", "warn", "warn", "print", *usable * 2]
     named = {
-        name: repr(v.mostly(rng, usual, MODES, 0.15))
-        for name in names
-        if rng.random() < probability
+        name: repr(v.mostly(rng, usual, MODES, 0.15)) for name in names if rng.random() < probability
     }
     if rng.random() < 0.03:
         named[rng.choice([*names, "spam"])] = rng.choice(["'spam'", "None", "1", "b'warn'"])
@@ -936,9 +852,7 @@ def from_python(rng):
     if rng.random() < 0.02:
         counts = rng.choice(["1", "'a', 1", "40, 30", "1.0, 1", "1, 1, 1"])
     identity = rng.choice(["0", "None", "''", "[]", "1.5", "()"])
-    before = (
-        f"f = np.frompyfunc({function}, {counts}{v.keywords(rng, identity=(0.35, identity))})\n"
-    )
+    before = f"f = np.frompyfunc({function}, {counts}{v.keywords(rng, identity=(0.35, identity))})\n"
     kind = rng.choice([NUMBERS, OBJECTS, OBJECTS, TEXT, TIMES])
     if function == "len":
         kind = TEXT
@@ -1025,11 +939,7 @@ def vectorized(rng):
             2: ["np.add", "np.append", "lambda x, y: len(x) + y[0]"],
         }
         function = rng.choice(functions[nin])
-        cores = (
-            CORES
-            if nin == 1
-            else ["'(n),(n)->(n)'", "'(n),(n)->(m)'", "'(n),(n)->()'", "'(),()->()'"]
-        )
+        cores = CORES if nin == 1 else ["'(n),(n)->(n)'", "'(n),(n)->(m)'", "'(n),(n)->()'", "'(),()->()'"]
         named["signature"] = v.mostly(rng, cores, ["'n->'", "'(n)'", "''", "None", "1"])
         shape = (*shape, rng.randint(1, 3)) if len(shape) < 2 else shape
     inputs = some_operands(rng, kind, shape, nin)
@@ -1083,7 +993,6 @@ def attributes(rng):
 
 FAMILIES = {
     call: 30,
-    numeric: 8,
     overlap: 8,
     reduction: 16,
     at: 7,

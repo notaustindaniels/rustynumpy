@@ -80,12 +80,6 @@ impl std::ops::Deref for Raw<'_> {
     }
 }
 
-impl std::borrow::Borrow<RawArray> for Raw<'_> {
-    fn borrow(&self) -> &RawArray {
-        &self.raw
-    }
-}
-
 impl std::ops::DerefMut for Raw<'_> {
     #[inline]
     fn deref_mut(&mut self) -> &mut RawArray {
@@ -132,6 +126,8 @@ pub trait ArrayMethods<'py>: Sized {
     fn raw(&self) -> Raw<'_>;
 
     fn set_flag(&self, flag: ArrayFlags, on: bool);
+    /// Recomputes the contiguity and alignment flags (`PyArray_UpdateFlags`).
+    fn update_flags(&self);
     /// Fails if the array cannot be written to (`PyArray_FailUnlessWriteable`);
     /// `name` appears in the message, e.g. "assignment destination".
     fn require_writeable(&self, name: &str) -> PyResult<()>;
@@ -243,6 +239,13 @@ impl<'py> ArrayMethods<'py> for Arr<'py> {
         unsafe { (*self.as_array_ptr()).flags = flags.0 as c_int };
     }
 
+    fn update_flags(&self) {
+        let mut raw = self.raw();
+        raw.update_flags();
+        // SAFETY: a valid array object.
+        unsafe { (*self.as_array_ptr()).flags = raw.flags.0 as c_int };
+    }
+
     fn require_writeable(&self, name: &str) -> PyResult<()> {
         object::require_writeable(self, name)
     }
@@ -253,32 +256,44 @@ impl<'py> ArrayMethods<'py> for Arr<'py> {
     }
 }
 
-/// What an array object has besides the description of its memory. See
-/// [`new_array`].
-#[derive(Default)]
+/// How to create an array object around memory. See [`new_array`].
 pub struct NewArray<'a, 'py> {
     /// The class to instantiate; `None` is `ndarray`.
     pub subtype: Option<&'a Bound<'py, PyType>>,
+    /// Flags to start with. Contiguity and alignment are always computed.
+    pub flags: ArrayFlags,
     /// Keeps the memory alive (`arr.base`). Must be `None` for owned memory.
     pub base: Option<Obj<'py>>,
     /// What `__array_finalize__` receives.
     pub finalize: Option<&'a Obj<'py>>,
 }
 
-/// Creates an array object for existing memory: the second half of
+impl Default for NewArray<'_, '_> {
+    fn default() -> Self {
+        NewArray {
+            subtype: None,
+            flags: ArrayFlags::WRITEABLE,
+            base: None,
+            finalize: None,
+        }
+    }
+}
+
+/// Creates an array object from its parts: the second half of
 /// `PyArray_NewFromDescr_int`.
 ///
-/// `descr` is the object for the dtype of the memory, which is used exactly as
-/// given. Subarray dtypes and strings of length 0 are the business of
-/// [`ctors::allocate`] and [`ctors::view_memory`].
+/// The dtype is used exactly as given. Subarray dtypes and strings of length 0
+/// are the business of [`ctors::new_from_descr`].
 ///
 /// # Safety
-/// The memory must be valid for the shape, strides and dtype. If its flags
-/// contain `OWNDATA` it must be a block from the C allocator that nobody else
-/// owns; otherwise `base` must keep it alive.
+/// `data` must be valid for the shape, strides and dtype. If `flags` contains
+/// `OWNDATA` it must be a block from the C allocator that nobody else owns;
+/// otherwise `base` must keep it alive.
 pub unsafe fn new_array<'py>(
     descr: &Descr<'py>,
-    memory: &RawArray,
+    shape: &[isize],
+    strides: &[isize],
+    data: *mut u8,
     how: NewArray<'_, 'py>,
 ) -> PyResult<Arr<'py>> {
     let py = descr.py();
@@ -292,20 +307,21 @@ pub unsafe fn new_array<'py>(
             return Err(PyErr::fetch(py));
         }
         let obj = ptr.cast::<ArrayObject>();
-        (*obj).data = memory.data;
+        (*obj).data = data;
         (*obj).nd = 0;
         (*obj).dimensions = null_mut();
         (*obj).strides = null_mut();
         (*obj).base = null_mut();
         (*obj).descr = descr.clone().into_ptr();
-        (*obj).flags = memory.flags.0 as c_int;
+        (*obj).flags = how.flags.0 as c_int;
         (*obj).weakreflist = null_mut();
         (*obj).buffer_info = null_mut();
-        (*obj).mem_handler = memory::handler_for(py, memory.flags);
+        (*obj).mem_handler = memory::handler_for(py, how.flags);
         let array = Bound::from_owned_ptr(py, ptr).cast_into_unchecked::<PyArray>();
-        set_dims(&array, &memory.shape, &memory.strides)?;
+        set_dims(&array, shape, strides)?;
         array
     };
+    array.update_flags();
     if let Some(base) = how.base {
         set_base_object(&array, base)?;
     }
@@ -315,24 +331,12 @@ pub unsafe fn new_array<'py>(
     Ok(array)
 }
 
-/// Replaces the shape, strides and flags of an array object by those of another
-/// description of its memory.
+/// Replaces the shape and strides of an array object without checks.
 ///
 /// # Safety
 /// The new layout must be valid for the array's memory. No slice from `dims()`
 /// or `strides()` may be in use.
-pub unsafe fn set_layout(array: &Arr<'_>, layout: &RawArray) -> PyResult<()> {
-    // SAFETY: guaranteed by the caller.
-    unsafe {
-        set_dims(array, &layout.shape, &layout.strides)?;
-        (*array.as_array_ptr()).flags = layout.flags.0 as c_int;
-    }
-    Ok(())
-}
-
-/// # Safety
-/// See [`set_layout`].
-unsafe fn set_dims(array: &Arr<'_>, shape: &[isize], strides: &[isize]) -> PyResult<()> {
+pub unsafe fn set_dims(array: &Arr<'_>, shape: &[isize], strides: &[isize]) -> PyResult<()> {
     debug_assert_eq!(shape.len(), strides.len());
     let obj = array.as_array_ptr();
     let nd = shape.len();

@@ -32,15 +32,5 @@
     "mixed = np.array([30, 10, 20])": {"dtype":"<i8","shape":[3],"data":[30,10,20]},
     "np.searchsorted(mixed, [5, 15, 35], sorter=np.argsort(mixed))": {"dtype":"<i8","shape":[3],"data":[0,1,3]},
     "np.searchsorted(mixed, 5, sorter=[0, 1])": {"error":"ValueError","message":"sorter.size must equal a.size"}
-  },
-  "complex_numbers": {
-    "a = rng.integers(0, 9, size=(2, 5))": {"dtype":"<i8","shape":[2,5],"data":[6,2,7,2,1,7,5,6,8,3]},
-    "np.sort_complex(a)": {"dtype":"<c16","shape":[2,5],"data":[[1.0,0.0],[2.0,0.0],[2.0,0.0],[6.0,0.0],[7.0,0.0],[3.0,0.0],[5.0,0.0],[6.0,0.0],[7.0,0.0],[8.0,0.0]]},
-    "np.sort_complex(a.astype('i2'))": {"dtype":"<c8","shape":[2,5],"data":[[1.0,0.0],[2.0,0.0],[2.0,0.0],[6.0,0.0],[7.0,0.0],[3.0,0.0],[5.0,0.0],[6.0,0.0],[7.0,0.0],[8.0,0.0]]},
-    "np.sort_complex(a.astype('i4'))": {"dtype":"<c16","shape":[2,5],"data":[[1.0,0.0],[2.0,0.0],[2.0,0.0],[6.0,0.0],[7.0,0.0],[3.0,0.0],[5.0,0.0],[6.0,0.0],[7.0,0.0],[8.0,0.0]]},
-    "np.sort_complex(a.astype('f4'))": {"dtype":"<c16","shape":[2,5],"data":[[1.0,0.0],[2.0,0.0],[2.0,0.0],[6.0,0.0],[7.0,0.0],[3.0,0.0],[5.0,0.0],[6.0,0.0],[7.0,0.0],[8.0,0.0]]},
-    "z = np.array([1 + 2j, 1 - 1j, 0.5, np.nan, 3j], 'c8')": {"dtype":"<c8","shape":[5],"data":[[1.0,2.0],[1.0,-1.0],[0.5,0.0],["nan",0.0],[0.0,3.0]]},
-    "np.sort_complex(z)": {"dtype":"<c8","shape":[5],"data":[[0.0,3.0],[0.5,0.0],[1.0,-1.0],[1.0,2.0],["nan",0.0]]},
-    "np.sort_complex(5)": {"error":"AxisError","message":"axis -1 is out of bounds for array of dimension 0"}
   }
 }

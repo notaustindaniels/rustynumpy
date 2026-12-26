@@ -133,6 +133,10 @@ fn diagonals() {
     t.check("np.trace(a)", np::trace(&a, ()));
     t.check(
         "np.trace(a, 1, -2, -1)",
-        np::trace(&a, Diagonal::new().offset(1).axis1(-2).axis2(-1)),
+        np::trace(&a, np::Trace::new().offset(1).axis1(-2).axis2(-1)),
     );
+    t.check("np.trace(a, 1)", np::trace(&a, 1));
+    t.check("a.trace(dtype='f4')", {
+        a.trace(np::Trace::new().dtype(np::float32))
+    });
 }

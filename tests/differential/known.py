@@ -82,46 +82,15 @@ KNOWN = [
         "the current element of an iterator that is at the end is memory behind the array",
     ),
     (
-        r"(?s)'[cf]_index'.*(itviews|'ndim'|'shape')",
-        r"(is \(1,\) instead of \(1(, 1)+\)|^value: .* is 1 instead of [2-9]\b)",
-        "NumPy does not set the strides of the index if there is one element, but compares them",
-    ),
-    (
         r"diagonal\([^)]*-2147483648\)",
         r"^shape: .* is \(.*0,?\) instead of ",
         "the length of this diagonal overflows, and NumPy takes elements from outside of the array",
     ),
-    # Objects that change the array or the iterator when they are converted
-    (
-        r"Index\(-?\d+, lambda: setattr\(a, 'shape'",
-        r"^(value|shape|error|message|strides): ",
-        "NumPy uses the old shape for one part of the index, and the new one for the rest",
-    ),
-    (
-        r"lambda: a\.setflags\(write=False\)",
-        r"\bread-only\b|^warnings: \[\] instead of |^value: a\[",
-        "NumPy does not notice, or uses another message, if an array becomes read-only so late",
-    ),
-    (
-        r"\b(take|place|putmask|put)\(.*Index\(-?\d+, lambda: a\.",
-        r"^value: |^error: none instead of ValueError: [\w ]+ is read-only|^flags: those of a ",
-        "NumPy copies arrays with gaps before it converts the other arguments",
-    ),
-    (
-        r"'multi_index', \(.*lambda: it\.remove_axis",
-        r"Wrong number of indices",
-        "NumPy ignores the last indices if an axis has been removed",
-    ),
-    (
-        r"(f\[[^\]]*:|f\.__setitem__, .*)Index\(-?\d+, lambda: next\(f\)\)",
-        r"StopIteration|'ValueError: Error setting single item of array\.' instead of ",
-        "NumPy goes back to the first element before it converts a value, or the bounds of a slice",
-    ),
     # Making arrays
     (
         r"(?s)(?=.*('[FAK]'|asfortranarray|require|\.T\b|transpose|swapaxes|moveaxis))"
-        r"(?=.*(astype\(|dtype=|, )(np\.dtype\()?"
-        r"(\((np\.\w+|'[^']*'|[a-z]\w*), [(\[]?\d|'(\d+|\([\d, ]+\))[<>=|]?[A-Za-z]\w*'))",
+        r"(?=.*(astype\(|dtype=|, )"
+        r"(\((np\.\w+|'[^']*'|[a-z]\w*), \(?\d|'(\d+|\([\d, ]+\))[<>=|]?[A-Za-z]\w*'))",
         r"^(value|type): ",
         "NumPy writes subarrays in one piece in Fortran order, over each other",
     ),
@@ -134,62 +103,6 @@ KNOWN = [
         r"__array_struct__",
         r"^dtype: .*\.itemsize is \d+ instead of \d+ \(dtype\('[<>]U\d+'\), dtype\('[<>]U\d+'\)\)",
         "NumPy takes the bytes of text for characters, and reads what comes after the array",
-    ),
-    (
-        r"\.__buffer__\(\d+\)",
-        r"^(error: RuntimeError: |message: .* is ')The PEP 3118 buffer has no dimensions and is smaller",
-        "NumPy reads the item of a buffer that has none",
-    ),
-    # Arrays
-    (
-        r"(?s)def __array_finalize__\(self, obj\):\s+__log__\.append",
-        r"^value: .*\[\d+\]\[2\]\[\d+\] is -?\d+ instead of -?\d+",
-        "while NumPy transposes an array, the new one has the strides of an array without gaps",
-    ),
-    (
-        r"(?s)(?=.*\('[^']+', ?[\d(])(?=.*(order=|, '[FAK]'|asfortran|moveaxis|transpose|\.T\b|\[::))",
-        r"^value: ",
-        "in Fortran order, NumPy writes elements of subarrays over each other, and not everywhere",
-    ),
-    (
-        r"\.resize\(.*-",
-        r"ValueError: '?negative dimensions not allowed'?(, but NumPy has a result$| instead of)",
-        "if there is a zero before it, NumPy accepts a negative length",
-    ),
-    (
-        r"repeat\(.*-(2 ?\*\* ?63|9223372036854775808)",
-        r"^error: ValueError: negative dimensions are not allowed, but NumPy has a result",
-        "NumPy multiplies with a negative number of repetitions, which can give zero",
-    ),
-    (
-        r"\(.*(offset=.*-\d|strides=)",
-        r"^error: TypeError: buffer is too small for requested array, but NumPy has a result",
-        "np.ndarray() accepts a negative offset, and any strides if the buffer is empty",
-    ),
-    (
-        r"ndarray\(.*2 ?\*\* ?63|\w+\(.*strides=.*2 ?\*\* ?63",
-        r"ValueError: '?strides is incompatible with shape of requested array and size of buffer",
-        "the product of the strides and the shape overflows in np.ndarray()",
-    ),
-    (
-        r"'O'|object|buf",
-        r"^error: ValueError: cannot create an OBJECT array from memory buffer, but NumPy has a result",
-        "np.ndarray() takes any bytes for references",
-    ),
-    (
-        r"np\.ndarray\b",
-        r"itemsize is \d+ instead of \d+ \(dtype\('<?[US]\d+'\), dtype\('<?[US]\d+'\)\)$",
-        "the name of the package in the text of a class is longer",
-    ),
-    (
-        r"np\.format_float_\w+\(.*trim=np\.",
-        r"^message: TypeError: .if supplied, trim must be .* found ` +<class '",
-        "the name of the package in the text of a class is longer",
-    ),
-    (
-        r"recarray|np\.rec",
-        r"^value: .* is .*dtype=\(numpy\.record, .* instead of .*dtype=\(numpy\.record, ",
-        "the name of the package is longer, so that lines are broken earlier",
     ),
     # Strings
     (

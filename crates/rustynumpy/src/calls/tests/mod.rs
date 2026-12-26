@@ -24,6 +24,7 @@ mod compiled;
 mod copies;
 mod dates;
 mod indexing;
+mod linalg;
 mod products;
 mod shapes;
 mod sorting;
@@ -39,6 +40,7 @@ const TESTS: &[&[(&str, Test)]] = &[
     copies::TESTS,
     dates::TESTS,
     indexing::TESTS,
+    linalg::TESTS,
     products::TESTS,
     shapes::TESTS,
     sorting::TESTS,

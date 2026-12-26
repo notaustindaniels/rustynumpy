@@ -4,7 +4,7 @@ use super::ctors::{Memory, view_memory};
 use crate::descr::class_storage;
 use crate::prelude::*;
 use crate::scalar;
-use crate::support::{View, warn_with};
+use crate::support::{type_name_of, warn_with};
 use pyo3::exceptions::*;
 use rustynumpy_core::dims::MAXDIMS;
 use rustynumpy_core::dtype::{ByteOrder, ByteOrderChange, DTypeClass};
@@ -37,7 +37,7 @@ impl Info {
         let mut stride = slf.itemsize() as isize;
         let mut contiguous = |axis: usize| {
             strides[axis] = stride;
-            stride = stride.wrapping_mul(shape[axis]);
+            stride *= shape[axis];
         };
         if has(ArrayFlags::C_CONTIGUOUS) && !wants_f {
             (0..ndim).rev().for_each(&mut contiguous);
@@ -232,11 +232,11 @@ impl Format<'_, '_> {
         self.offset += dtype.itemsize();
         match dtype.byteorder() {
             ByteOrder::NotApplicable => {}
-            ByteOrder::Native if aligned => {
+            ByteOrder::Native | ByteOrder::Explicit if aligned => {
                 standard_size = false;
                 self.switch_order(b'@');
             }
-            ByteOrder::Native if native_only => {
+            ByteOrder::Native | ByteOrder::Explicit if native_only => {
                 standard_size = false;
                 self.switch_order(b'^');
             }
@@ -545,10 +545,26 @@ fn number_code(code: u8, native: bool, complex: bool) -> Option<TypeNum> {
     })
 }
 
+/// Holds a buffer for as long as its description is needed.
+struct View(ffi::Py_buffer);
+
+impl Drop for View {
+    fn drop(&mut self) {
+        // SAFETY: filled by `PyObject_GetBuffer` and released once.
+        unsafe { ffi::PyBuffer_Release(&mut self.0) }
+    }
+}
+
 /// An array around the memory of a `memoryview` (`_array_from_buffer_3118`).
 pub fn from_memoryview<'py>(memoryview: &Obj<'py>) -> PyResult<Arr<'py>> {
     let py = memoryview.py();
-    let view = View::of(memoryview, ffi::PyBUF_FULL_RO)?;
+    let mut view = View(ffi::Py_buffer::new());
+    // SAFETY: the struct is only used if the call succeeds.
+    if unsafe { ffi::PyObject_GetBuffer(memoryview.as_ptr(), &mut view.0, ffi::PyBUF_FULL_RO) } < 0
+    {
+        return Err(PyErr::fetch(py));
+    }
+    let view = &view.0;
     if !view.suboffsets.is_null() {
         return Err(PyBufferError::new_err(
             "NumPy currently does not support importing buffers which include suboffsets as they are not \
@@ -622,12 +638,6 @@ pub fn from_memoryview<'py>(memoryview: &Obj<'py>) -> PyResult<Arr<'py>> {
         return Err(PyRuntimeError::new_err(
             "ndim computed from the PEP 3118 buffer format is greater than 1, but shape is NULL.",
         ));
-    } else if view.len < descr.dtype().itemsize() as isize {
-        // An array without elements whose shape was not asked for. NumPy reads from after its
-        // memory.
-        return Err(PyRuntimeError::new_err(
-            "The PEP 3118 buffer has no dimensions and is smaller than its item size.",
-        ));
     }
     let mut flags = ArrayFlags::BEHAVED;
     flags.set(ArrayFlags::WRITEABLE, view.readonly == 0);
@@ -642,4 +652,9 @@ pub fn from_memoryview<'py>(memoryview: &Obj<'py>) -> PyResult<Arr<'py>> {
     // SAFETY: the memoryview keeps the memory alive after our own view is
     // released.
     unsafe { view_memory(&descr, &shape, memory) }
+}
+
+/// The name of an object's type, for messages about buffers.
+pub fn exporter_name(obj: &Obj<'_>) -> String {
+    type_name_of(obj)
 }

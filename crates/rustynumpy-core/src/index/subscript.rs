@@ -5,7 +5,7 @@
 use super::argument::Input;
 use super::boolean::Masked;
 use super::copy::{CopyItem, Mover, is_like_uint, with_mover};
-use super::fancy::{FancyAxes, FancyAxis, is_plain_intp, place_of_new_axes, swap_first_axes};
+use super::fancy::{FancyAxes, FancyAxis, is_plain_intp, place_of_new_axes};
 use super::indices::{Axis, Line, Raise, add_offsets, check_run, copy_indexed};
 use super::nonzero::walk_strides;
 use super::prepare::Index;
@@ -57,7 +57,7 @@ impl Index {
     /// Evaluates integers and slices for `array`, whose shape must be the one
     /// the index was made for. Index arrays are only looked at when the result is
     /// used.
-    pub fn select<'a>(&'a self, array: &'a RawArray) -> Result<Selection<'a>> {
+    pub fn select<'a>(&'a mut self, array: &'a RawArray) -> Result<Selection<'a>> {
         if self.kind == IndexKind::INTEGER {
             let index: Dims = self
                 .entries
@@ -99,7 +99,7 @@ impl Index {
 /// # Safety
 /// `array` and the index arrays must be readable. Arrays holding objects require
 /// the host's interpreter lock.
-pub unsafe fn get(array: &RawArray, index: Index) -> Result<Subscript> {
+pub unsafe fn get(array: &RawArray, mut index: Index) -> Result<Subscript> {
     // SAFETY: forwarded.
     unsafe {
         Ok(match index.select(array)? {
@@ -109,13 +109,7 @@ pub unsafe fn get(array: &RawArray, index: Index) -> Result<Subscript> {
                 Subscript::New(to_new(&view, &dtype_of_new(&view.dtype), Order::Keep)?)
             }
             Selection::Masked(masked) => Subscript::New(masked.get()?),
-            Selection::Fancy(fancy) => {
-                let mut array = fancy.get()?;
-                if let Some(view) = fancy.in_result_order(&array) {
-                    array.set_layout(&view.shape, &view.strides);
-                }
-                Subscript::New(array)
-            }
+            Selection::Fancy(fancy) => Subscript::New(fancy.get()?),
         })
     }
 }
@@ -127,7 +121,7 @@ pub unsafe fn get(array: &RawArray, index: Index) -> Result<Subscript> {
 ///
 /// # Safety
 /// As for [`get`]; `array` must also be writable.
-pub unsafe fn set(array: &RawArray, index: Index, value: &RawArray) -> Result<()> {
+pub unsafe fn set(array: &RawArray, mut index: Index, value: &RawArray) -> Result<()> {
     // SAFETY: forwarded.
     unsafe {
         match index.select(array)? {
@@ -154,8 +148,7 @@ pub struct Fancy<'a> {
 }
 
 impl Fancy<'_> {
-    /// A new array holding the selected elements. The dimensions of the index arrays come
-    /// first in it, and [`in_result_order`](Self::in_result_order) moves them.
+    /// A new array holding the selected elements.
     ///
     /// # Safety
     /// The array and the index arrays must be readable. Arrays holding objects
@@ -168,7 +161,7 @@ impl Fancy<'_> {
                 return self.get_along_axis(indices);
             }
             let axes = self.axes(arrays)?;
-            let out = self.allocate(&axes)?;
+            let mut out = self.allocate(&axes)?;
             // A single index array can be checked while it is used.
             let check_first = axes.axes.len() > 1 || axes.is_empty();
             if check_first {
@@ -178,17 +171,12 @@ impl Fancy<'_> {
                 let mover = Mover::new(&self.array.dtype, &out.dtype, false, true)?;
                 self.copy::<false>(&axes, &mover, &out, &out.strides, !check_first)?;
             }
+            if axes.consec != 0 {
+                let (shape, strides) = axes.in_result_order(&out);
+                out.set_layout(&shape, &strides);
+            }
             Ok(out)
         }
-    }
-
-    /// A view of what [`get`](Self::get) has returned with all dimensions in their place
-    /// (`PyArray_MapIterSwapAxes`), or `None` if they are there already.
-    pub fn in_result_order(&self, array: &RawArray) -> Option<RawArray> {
-        let before = place_of_new_axes(&self.index.entries);
-        let others = self.subspace.as_ref().map_or(0, RawArray::ndim);
-        let perm = swap_first_axes(array.ndim() - others, before, array.ndim());
-        (before != 0).then(|| array.transpose(&perm))
     }
 
     /// Assigns `value`, broadcast and converted as necessary. All indices are
@@ -334,7 +322,14 @@ impl Fancy<'_> {
             let arrays = copies.as_deref().unwrap_or(&self.index.arrays);
             let axes = self.axes(arrays)?;
             let value = self.allocate(&axes)?;
-            fill(self.in_result_order(&value).as_ref().unwrap_or(&value))?;
+            let (shape, strides) = axes.in_result_order(&value);
+            fill(&RawArray::new(
+                value.data,
+                &shape,
+                &strides,
+                value.dtype.clone(),
+                true,
+            ))?;
             axes.check_indices(self.index, arrays)?;
             self.scatter(&axes, &value, &value.strides)
         }
@@ -407,6 +402,13 @@ impl Fancy<'_> {
                 .all(|a| is_like_uint(a.data, &a.shape, &a.strides, a.itemsize()));
         let aligned = self.array.is_copy_aligned() && value.is_copy_aligned();
         Mover::new(&value.dtype, &self.array.dtype, aligned, whole)
+    }
+
+    /// Whether NumPy moves the dimensions of the index arrays in the result of
+    /// [`get`](Self::get) after it has made it. What it returns is then a view of
+    /// another new array.
+    pub fn is_transposed(&self) -> bool {
+        place_of_new_axes(&self.index.entries) != 0
     }
 
     unsafe fn axes(&self, arrays: &[Input]) -> Result<FancyAxes> {

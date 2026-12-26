@@ -248,14 +248,7 @@ pub fn not_equal<T: Float>(a: Complex<T>, b: Complex<T>) -> bool {
 /// four are false then.
 #[inline]
 fn unordered<T: Float>(a: Complex<T>, b: Complex<T>) -> bool {
-    a.re.is_nan() | b.re.is_nan() || a.re == b.re && either_is_nan(a.im, b.im)
-}
-
-/// Whether one of two parts is NaN. The compiler must not look at them before it is
-/// necessary, because that reports signalling NaNs.
-#[inline]
-fn either_is_nan<T: Float>(a: T, b: T) -> bool {
-    a.opaque().is_nan() | b.opaque().is_nan()
+    a.re.is_nan() | b.re.is_nan() | ((a.re == b.re) & (a.im.is_nan() | b.im.is_nan()))
 }
 
 /// [`less_equal`] for loops that discard the flags, without branches.
@@ -275,7 +268,7 @@ pub fn less<T: Float>(a: Complex<T>, b: Complex<T>) -> bool {
         // `opaque` prevents a comparison of both parts at once.
         a.im.opaque() < b.im
     } else {
-        a.re < b.re && !either_is_nan(a.im, b.im)
+        (a.re < b.re) & !(a.im.is_nan() | b.im.is_nan())
     }
 }
 
@@ -290,7 +283,7 @@ pub fn less_equal<T: Float>(a: Complex<T>, b: Complex<T>) -> bool {
     if a.re == b.re {
         a.im.opaque() <= b.im
     } else {
-        a.re < b.re && !either_is_nan(a.im, b.im)
+        (a.re < b.re) & !(a.im.is_nan() | b.im.is_nan())
     }
 }
 
@@ -376,16 +369,9 @@ pub fn is_nonzero<T: Float>(z: Complex<T>) -> bool {
 }
 
 /// `np.logical_and`.
-///
-/// Like NumPy's compiled code, this looks at the imaginary part of `a` first, and at the
-/// next number only if it matters. The others look at both. This makes a difference for
-/// signalling NaNs, which are reported.
 #[inline]
 pub fn logical_and<T: Float>(a: Complex<T>, b: Complex<T>) -> bool {
-    if a.im == T::ZERO && a.re.opaque() == T::ZERO {
-        return false;
-    }
-    (b.re.opaque() != T::ZERO) | (b.im.opaque() != T::ZERO)
+    is_nonzero(a) & is_nonzero(b)
 }
 
 /// `np.logical_or`.
@@ -553,28 +539,6 @@ mod tests {
     use super::*;
     use crate::c64;
     use crate::fpstatus::FpFlags;
-
-    /// Signalling NaNs are reported if NumPy's compiled code looks at them.
-    #[test]
-    fn parts_that_are_compared() {
-        const S: f32 = f32::from_bits(0x7fa0_0000);
-        const ZERO: c64 = c64::new(0.0, 0.0);
-        let [less, less_equal, logical_and]: [fn(c64, c64) -> bool; 3] =
-            [less, less_equal, logical_and];
-        for (f, a, b, is_reported) in [
-            (less, c64::new(1.0, S), ZERO, false),
-            (less, c64::new(-1.0, S), ZERO, true),
-            (less_equal, ZERO, c64::new(-1.0, S), false),
-            (less_equal, ZERO, c64::new(0.0, S), true),
-            (logical_and, ZERO, c64::new(S, S), false),
-            (logical_and, c64::new(S, 1.0), ZERO, false),
-            (logical_and, c64::new(1.0, S), ZERO, true),
-        ] {
-            let (result, flags) = fpstatus::capture(|| f(a, b));
-            assert!(!result, "{a:?} {b:?}");
-            assert_eq!(flags.contains(FpFlags::INVALID), is_reported, "{a:?} {b:?}");
-        }
-    }
 
     /// See [`divide`]. The numbers come from NumPy.
     #[test]

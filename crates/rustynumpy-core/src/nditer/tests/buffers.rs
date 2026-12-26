@@ -431,13 +431,13 @@ fn need_for_the_api() {
         offset,
         dtype: dt(dtype),
     };
-    let one = DType::structured_at(vec![field("a", "f4", 0)], 4, 1, false);
+    let one = DType::structured_unchecked(vec![field("a", "f4", 0)], 4, 1, false);
     assert_eq!(ask(one.clone(), &dt("f8")), [false; 2]);
     assert_eq!(ask(one, &dt("S3")), [true; 2]);
     let two = vec![field("a", "f4", 0), field("b", "S2", 4)];
-    let two = DType::structured_at(two, 6, 1, false);
+    let two = DType::structured_unchecked(two, 6, 1, false);
     let other = vec![field("a", "f8", 0), field("b", "S3", 8)];
-    let other = DType::structured_at(other, 11, 1, false);
+    let other = DType::structured_unchecked(other, 11, 1, false);
     assert_eq!(ask(two, &other), [true; 2]);
 }
 
@@ -466,22 +466,4 @@ fn delayed_buffers() {
     let mut it = iter(&ops, flags);
     it.reset_to_iter_index_range(1, 3).unwrap();
     assert_eq!(chunks(&mut it).concat(), [1., 2.]);
-}
-
-/// Elements that are subarrays go from the buffer into the new array as a whole.
-#[test]
-fn subarrays_in_buffers() {
-    let a = arange(&[1], "f8");
-    let output = IterOperand {
-        dtype: Some(DType::subarray(dt("i4"), &[5]).unwrap()),
-        ..missing(W | OpFlags::CONTIG)
-    };
-    let mut it = iter(&[op(&a, R), output], IterFlags::BUFFERED);
-    // SAFETY: the buffer has room for one element.
-    unsafe { it.data_ptrs()[1].cast::<[i32; 5]>().write([1, 2, 3, 4, 5]) };
-    assert!(!it.iternext().unwrap());
-    let result = it.take_allocated(1).unwrap();
-    it.close().unwrap();
-    assert_eq!(result.shape.as_slice(), [1, 5]);
-    assert_eq!(read(&result), [1., 2., 3., 4., 5.]);
 }

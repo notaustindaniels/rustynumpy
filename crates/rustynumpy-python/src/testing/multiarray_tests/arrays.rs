@@ -8,8 +8,7 @@ use crate::castingimpl;
 use crate::descr::HostData;
 use crate::prelude::*;
 use crate::scalar::{self, VoidScalarObject};
-use crate::support::View;
-use crate::support::convert::{self, parsed_int, parsed_long, parsed_ssize, wrong_argument};
+use crate::support::convert::{parsed_int, parsed_long, parsed_ssize, wrong_argument};
 use pyo3::exceptions::{PyIndexError, PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::types::PyFloat;
 use rustynumpy_core::dims::MAXDIMS;
@@ -251,17 +250,26 @@ pub fn buffer_info<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'
         }
         flags |= found.ok_or_else(|| PyValueError::new_err("invalid flag used."))?;
     }
-    let view = View::of(obj, flags)?;
-    let tuple = |numbers: *const isize| {
-        if numbers.is_null() {
-            return Ok(None);
+    let mut view = std::mem::MaybeUninit::<ffi::Py_buffer>::uninit();
+    // SAFETY: the buffer is filled in if there is no error, and released once.
+    // `ndim` is the length of the shape and the strides if there are any.
+    unsafe {
+        if ffi::PyObject_GetBuffer(obj.as_ptr(), view.as_mut_ptr(), flags) != 0 {
+            return Err(PyErr::fetch(py));
         }
-        // SAFETY: `ndim` is the length of the shape and the strides if there are any.
-        let numbers = unsafe { std::slice::from_raw_parts(numbers, view.ndim as usize) };
-        PyTuple::new(py, numbers).map(Some)
-    };
-    let info = (tuple(view.shape)?, tuple(view.strides)?);
-    Ok(info.into_pyobject(py)?.into_any())
+        let mut view = view.assume_init();
+        let tuple = |numbers: *const isize| {
+            (!numbers.is_null())
+                .then(|| {
+                    let numbers = (0..view.ndim as usize).map(|i| *numbers.add(i));
+                    PyTuple::new(py, numbers.collect::<Dims>())
+                })
+                .transpose()
+        };
+        let info = (tuple(view.shape), tuple(view.strides));
+        ffi::PyBuffer_Release(&mut view);
+        Ok((info.0?, info.1?).into_pyobject(py)?.into_any())
+    }
 }
 
 /// `get_c_wrapping_array(writeable)`: an array without elements that does not own
@@ -292,17 +300,19 @@ pub fn sequence_item<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj
     let ([mode, obj, i], [value]) = unpack_optional(args, "array_indexing")?;
     let mode = parsed_int(mode)?;
     let i = parsed_ssize(i)?;
-    match mode {
-        0 => convert::sequence_item(obj, i),
-        1 => {
-            let value = value.map_or(null_mut(), |value| value.as_ptr());
-            // SAFETY: called with live objects. Without a value, the item is deleted.
-            match unsafe { ffi::PySequence_SetItem(obj.as_ptr(), i, value) } {
-                0 => Ok(py.None().into_bound(py)),
-                _ => Err(PyErr::fetch(py)),
+    // SAFETY: plain C API calls on live objects. Without a value, the item is deleted.
+    unsafe {
+        match mode {
+            0 => Bound::from_owned_ptr_or_err(py, ffi::PySequence_GetItem(obj.as_ptr(), i)),
+            1 => {
+                let value = value.map_or(null_mut(), |value| value.as_ptr());
+                match ffi::PySequence_SetItem(obj.as_ptr(), i, value) {
+                    0 => Ok(py.None().into_bound(py)),
+                    _ => Err(PyErr::fetch(py)),
+                }
             }
+            _ => Err(PyValueError::new_err("invalid mode. 0: item 1: assign")),
         }
-        _ => Err(PyValueError::new_err("invalid mode. 0: item 1: assign")),
     }
 }
 

@@ -5,11 +5,10 @@ use crate::array::coercion::pack;
 use crate::array::ctors::{Layout, Options, allocate};
 use crate::array::shape::resize_memory;
 use crate::prelude::*;
-use crate::support::convert::{bool_arg, int_arg, short_repr, string_from_ucs4, text_len};
+use crate::support::convert::{bool_arg, int_arg, short_repr, string_from_ucs4};
 use crate::support::to_pyerr;
 use pyo3::exceptions::{PyIndexError, PyOverflowError, PyTypeError};
-use pyo3::types::PyIterator;
-use pyo3::types::string::PyStringData;
+use pyo3::types::{PyIterator, PyStringData};
 use rustynumpy_core::text::textread::{
     self, BufferState, Chunk, Converters, ElementKind, FieldType, ParserConfig, READ_CHUNK_SIZE,
     ReadError, RowOptions, RowStorage, Stream, control_character, control_character_error,
@@ -292,7 +291,7 @@ fn control_character_arg(obj: Option<&Obj<'_>>, default: char) -> PyResult<Optio
         return Ok(None);
     }
     if let Ok(text) = obj.cast::<PyString>()
-        && text_len(text) == Some(1)
+        && text.len()? == 1
     {
         let mut chars = [0];
         // SAFETY: there is room for the only character.

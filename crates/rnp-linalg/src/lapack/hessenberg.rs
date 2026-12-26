@@ -2,7 +2,7 @@
 //! nonsymmetric eigenvalue problem: `xGEBAL`, `xGEBAK`, `xGEHRD`, `xLAHR2`,
 //! `xORGHR`/`xUNGHR`.
 
-use super::householder::{NB, apply_block, larf, larfg, larfg_v, orgqr};
+use super::householder::{NB, apply_block, larf, larfg, orgqr};
 use crate::blas::level1::{axpy_v, iamax_v, nrm2_v, scal_real, scal_v, swap_v};
 use crate::blas::level2::{Diag, Op, Uplo, gemv_v, trmv};
 use crate::blas::level3::{Side, gemm_v, trmm_v};
@@ -218,7 +218,9 @@ pub(crate) fn gehrd<T: Scalar>(a: Mat<'_, T>, lo: usize, hi: usize, tau: &mut [T
     for i in i..hi - 1 {
         let below = hi - i - 1;
         let v = a.col_at(i + 1, i, below);
-        tau[i] = larfg_v(v);
+        let beta;
+        (beta, tau[i]) = larfg(v.at(0), v.sub(1, below - 1));
+        v.set(0, one);
         larf(
             Side::Right,
             v,
@@ -233,6 +235,7 @@ pub(crate) fn gehrd<T: Scalar>(a: Mat<'_, T>, lo: usize, hi: usize, tau: &mut [T
             a.sub(i + 1, i + 1, below, n - i - 1),
             &mut work,
         );
+        v.set(0, T::from_real(beta));
     }
 }
 

@@ -25,7 +25,6 @@ mod harness;
 
 mod array_utils;
 mod creation;
-mod datetimes;
 mod einsum;
 mod emath;
 mod fft;

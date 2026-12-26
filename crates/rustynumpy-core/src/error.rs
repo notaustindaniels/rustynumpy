@@ -101,43 +101,6 @@ pub enum UFuncError {
     },
 }
 
-/// A cast that is not possible.
-#[derive(Clone, Debug)]
-pub enum CastError {
-    /// The casting rule does not allow it (`npy_set_invalid_cast_error`).
-    Forbidden {
-        from: DType,
-        to: DType,
-        casting: Casting,
-        /// Whether it is about a single element.
-        scalar: bool,
-    },
-    /// No dtype of this class is made for such elements (`PyArray_CastDescrToDType`).
-    NoInstance { from: DType, class: DTypeClass },
-}
-
-impl fmt::Display for CastError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            CastError::Forbidden {
-                from,
-                to,
-                casting,
-                scalar,
-            } => {
-                let what = if *scalar { "scalar" } else { "array data" };
-                write!(
-                    f,
-                    "Cannot cast {what} from {from:?} to {to:?} according to the rule '{casting}'"
-                )
-            }
-            CastError::NoInstance { from, class } => {
-                write!(f, "cannot cast dtype {from} to {}.", class.repr())
-            }
-        }
-    }
-}
-
 /// The arguments of a `UnicodeEncodeError`.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct UnicodeEncodeError {
@@ -217,7 +180,6 @@ enum Payload {
         prefix: Option<Cow<'static, str>>,
     },
     UFunc(UFuncError),
-    Cast(CastError),
     UnicodeEncode(UnicodeEncodeError),
     UnicodeDecode(UnicodeDecodeError),
     Memory {
@@ -420,21 +382,6 @@ impl Error {
             ),
         };
         Error::with_payload(ErrorKind::UFunc, message.into(), Payload::UFunc(details))
-    }
-
-    /// `TypeError` about a cast. Hosts may have more to say about the dtypes than the message.
-    #[cold]
-    pub fn cast(details: CastError) -> Error {
-        let message = details.to_string().into();
-        Error::with_payload(ErrorKind::Type, message, Payload::Cast(details))
-    }
-
-    /// The details of an error about a cast.
-    pub fn cast_details(&self) -> Option<&CastError> {
-        match &self.0.payload {
-            Payload::Cast(details) => Some(details),
-            _ => None,
-        }
     }
 
     /// `UnicodeEncodeError`

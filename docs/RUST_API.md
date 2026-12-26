@@ -56,8 +56,10 @@ What a function returns:
 | `a`: array_like | `impl ArrayLike`; in the function: `a.asarray()`, or `a.operand()` for a ufunc, so that numbers adapt |
 | a value to be stored, `fill_value` | `impl Value`: also a single `bool` |
 | a list of arrays | `impl ArrayList`; in the function: `arrays.views()` |
+| `*operands` | `impl ArrayList` as well, but `operands.arguments()`: a single array is one operand, not a list of its rows |
 | `shape`, `reps`, `n`: ints | `impl IntoShape`, `impl Integer` |
 | an integer that can be left out (`k=0`, `decimals=0`) | `impl IntoInteger`: also `()` |
+| a number that can be left out (`rcond=None`, `d=1.0`) | `impl IntoFloat`: also `()` |
 | `axis`: int, tuple or None | `impl IntoAxes`, if it is no option |
 | `dtype` | `impl IntoDType` |
 | an index | `impl IntoIndex<'i>` |
@@ -82,7 +84,7 @@ np::linspace(0, 1, np::Linspace::new().num(11).endpoint(false))?;
   have is a `TypeError` with the text of Python (`Reduce::only`).
 * The macro `options!` in `args/options.rs` defines them. Its documentation has the rules.
 * A single optional argument needs no options type if its type has a natural default:
-  `impl IntoAxes`, `impl IntoDType`, `impl IntoInteger`, `impl Into<Order>`, or an enum with
+  `impl IntoAxes`, `impl IntoDType`, `impl IntoInteger`, `impl IntoFloat`, `impl Into<Order>`, or an enum with
   `From<()>`: `np::zeros(shape, ())?`, `np::tril(a, 1)?`, `np::convolve(a, v, ConvolveMode::Same)?`. If
   the default of the function is another one, there is an options type: `np::correlate` starts with
   `Valid`.

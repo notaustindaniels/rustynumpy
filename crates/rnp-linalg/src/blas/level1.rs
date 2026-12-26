@@ -243,26 +243,9 @@ pub unsafe fn axpy<T: Scalar>(
     incy: isize,
     conj: bool,
 ) {
-    if a != T::zero() {
-        // SAFETY: forwarded.
-        unsafe { axpy_any(n, a, x, incx, y, incy, conj) }
+    if a == T::zero() {
+        return;
     }
-}
-
-/// [`axpy`] without an exception for a factor of zero, whose products may be -0 or NaN.
-///
-/// # Safety
-/// See [`axpy`].
-#[inline]
-pub(super) unsafe fn axpy_any<T: Scalar>(
-    n: usize,
-    a: T,
-    x: *const T,
-    incx: isize,
-    y: *mut T,
-    incy: isize,
-    conj: bool,
-) {
     // SAFETY: forwarded.
     unsafe {
         if n >= 8 && incx == 1 && incy == 1 {
@@ -270,53 +253,6 @@ pub(super) unsafe fn axpy_any<T: Scalar>(
         }
         for i in 0..n as isize {
             *y.offset(i * incy) += a * (*x.offset(i * incx)).conj_if(conj);
-        }
-    }
-}
-
-/// `a * x` for a single element of a vector, as OpenBLAS's `zscal.c` calculates it: a part
-/// of a complex factor that is zero takes no part. This decides about the signs of zeros,
-/// and keeps infinities from becoming NaN.
-#[inline(always)]
-fn scaled<T: Scalar>(a: T, x: T) -> T {
-    let zero = T::Real::ZERO;
-    let is_finite = Float::is_finite(x.re()) && Float::is_finite(x.im());
-    if !T::COMPLEX {
-        a * x
-    } else if a == T::zero() && !x.has_nan() {
-        T::zero()
-    } else if a.re() != zero && a.im() == zero {
-        x.mul_real(a.re())
-    } else if a.re() == zero && is_finite {
-        T::new(-a.im() * x.im(), a.im() * x.re())
-    } else {
-        a * x
-    }
-}
-
-/// `x *= a` for `n` contiguous elements.
-#[inline(always)]
-pub(crate) unsafe fn scal_contiguous<S: Simd, T: Scalar<Real = S::E>>(n: usize, a: T, x: *mut T) {
-    // OpenBLAS uses the whole formula for complex numbers, without fused operations, for
-    // groups of 128 bytes.
-    let group = 128 / size_of::<T>();
-    let in_groups = if T::COMPLEX { n - n % group } else { n };
-    // SAFETY: the caller vouches for `n` elements at `x`.
-    unsafe {
-        let k = factors::<S, T>(a, false);
-        let (len, p) = (in_groups * T::PARTS, x as *mut S::E);
-        let mut i = 0;
-        while len - i >= S::N {
-            let v = S::load(p.add(i));
-            let mut r = S::mul(k.0, v);
-            if T::COMPLEX {
-                r = S::add(r, S::mul(k.1, S::swap_pairs(v)));
-            }
-            S::store(p.add(i), r);
-            i += S::N;
-        }
-        for i in i / T::PARTS..n {
-            *x.add(i) = scaled(a, *x.add(i));
         }
     }
 }
@@ -332,8 +268,28 @@ impl<T: Scalar> Kernel<T::Real> for Scal<T> {
 
     #[inline(always)]
     unsafe fn run<S: Simd<E = T::Real>>(self) {
+        #[inline(always)]
+        unsafe fn go<S: Simd, T: Scalar<Real = S::E>>(len: usize, a: T, x: *mut S::E) {
+            // SAFETY: the caller vouches for `len` reals at `x`.
+            unsafe {
+                let k = factors::<S, T>(a, false);
+                let mut i = 0;
+                while len - i >= S::N {
+                    let v = S::load(x.add(i));
+                    let mut r = S::mul(k.0, v);
+                    if T::COMPLEX {
+                        r = S::mul_add(k.1, S::swap_pairs(v), r);
+                    }
+                    S::store(x.add(i), r);
+                    i += S::N;
+                }
+                if S::N > T::PARTS && i < len {
+                    go::<S::Half, T>(len - i, a, x.add(i))
+                }
+            }
+        }
         // SAFETY: forwarded.
-        unsafe { scal_contiguous::<S, T>(self.n, self.a, self.x) }
+        unsafe { go::<S, T>(self.n * T::PARTS, self.a, self.x as *mut S::E) }
     }
 }
 
@@ -343,9 +299,6 @@ impl<T: Scalar> Kernel<T::Real> for Scal<T> {
 /// `x + i * incx` must be valid for reads and writes for all `i < n`.
 #[inline]
 pub unsafe fn scal<T: Scalar>(n: usize, a: T, x: *mut T, incx: isize) {
-    if a == T::one() {
-        return;
-    }
     // SAFETY: forwarded.
     unsafe {
         if n >= 8 && incx == 1 {
@@ -353,7 +306,7 @@ pub unsafe fn scal<T: Scalar>(n: usize, a: T, x: *mut T, incx: isize) {
         }
         for i in 0..n as isize {
             let p = x.offset(i * incx);
-            *p = scaled(a, *p);
+            *p = a * *p;
         }
     }
 }
@@ -771,7 +724,17 @@ pub(crate) fn scal_v<T: Scalar>(a: T, x: Vct<'_, T>) {
 
 /// `x *= a` for a real factor (`xDSCAL`).
 pub(crate) fn scal_real<T: Scalar>(a: T::Real, x: Vct<'_, T>) {
-    scal_v(T::from_real(a), x)
+    // SAFETY: views are valid for reads and writes; contiguous complex elements
+    // are twice as many reals.
+    unsafe {
+        if x.inc() == 1 {
+            scal(x.len() * T::PARTS, a, x.as_ptr() as *mut T::Real, 1);
+        } else {
+            for i in 0..x.len() {
+                x.set(i, x.at(i).mul_real(a));
+            }
+        }
+    }
 }
 
 /// Applies a plane rotation to two views of equal length.

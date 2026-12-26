@@ -53,6 +53,8 @@
     "np.diagonal([1, 2])": {"error":"ValueError","message":"diag requires an array of at least two dimensions"},
     "np.diagonal(a, 0, 1, 1)": {"error":"ValueError","message":"axis1 and axis2 cannot be the same"},
     "np.trace(a)": {"dtype":"<i8","shape":[4],"data":[16,18,20,22]},
-    "np.trace(a, 1, -2, -1)": {"dtype":"<i8","shape":[2],"data":[18,54]}
+    "np.trace(a, 1, -2, -1)": {"dtype":"<i8","shape":[2],"data":[18,54]},
+    "np.trace(a, 1)": {"dtype":"<i8","shape":[4],"data":[24,26,28,30]},
+    "a.trace(dtype='f4')": {"dtype":"<f4","shape":[4],"data":[16.0,18.0,20.0,22.0]}
   }
 }

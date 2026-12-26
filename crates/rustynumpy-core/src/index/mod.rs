@@ -55,7 +55,7 @@ pub use mapiter::{IndexedRun, MapIter, Run};
 pub use multi_index::{empty_sequence_error, ravel_multi_index, unravel_index};
 pub use neighborhood::{Center, Neighborhood, Padding};
 pub use nonzero::{nonzero, nonzero_column};
-pub use prepare::{Index, IndexBuilder, IndexItem, Indexed, LateSlice};
+pub use prepare::{Index, IndexBuilder, IndexItem, Indexed};
 pub use put::{place, put, putmask};
 pub use subscript::{Fancy, Selection, Subscript, get, set};
 pub use take::{compress, repeat, take};
@@ -143,12 +143,12 @@ mod tests {
             };
             let mut flat = FlatIter::new(&strings).unwrap();
             let mut flat_get = |item| {
-                let mut index = IndexBuilder::with_target(1, Indexed::FlatIter).unwrap();
-                let shape = [flat.size()];
+                let mut index = flat.index_builder(1).unwrap();
                 // SAFETY: valid arrays.
                 let result = unsafe {
-                    index.push(item, &shape).unwrap();
-                    flat.get(index.finish(&shape).unwrap()).unwrap()
+                    index.push(item).unwrap();
+                    let index = index.finish().unwrap();
+                    flat.get(index).unwrap()
                 };
                 match result {
                     Subscript::New(result) => result,

@@ -6,7 +6,7 @@ use crate::array::ctors::*;
 use crate::prelude::*;
 use crate::scalar::api::unwrap_0d;
 use crate::support::convert::*;
-use crate::support::{detach_unless, foreign, imported_from};
+use crate::support::{detach_unless, foreign};
 use pyo3::exceptions::{PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::types::PyInt;
 use rustynumpy_core::compiled::{self, Bincount, BitOrder, Interpolation, Ordinate, PackedBits};
@@ -14,22 +14,14 @@ use rustynumpy_core::dims::MAXDIMS;
 use rustynumpy_core::index;
 use rustynumpy_core::math::c128;
 use std::borrow::Borrow;
-use std::ffi::{CStr, CString, c_char, c_int};
+use std::ffi::{CStr, c_char};
 
 /// `_place(input, mask, vals)`
 pub fn place<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    let (array, mask, values) = args.parse_c_with(
-        "place",
-        ["input", "mask", "vals"],
-        [],
-        |[array, mask, values], []| {
-            let array = array?;
-            let array = array
-                .cast::<PyArray>()
-                .map_err(|_| wrong_argument("place", 1, full_name!(".ndarray"), array))?;
-            Ok((array, mask?, values?))
-        },
-    )?;
+    let ([array, mask, values], []) = args.parse_c("place", ["input", "mask", "vals"], [])?;
+    let Ok(array) = array.cast::<PyArray>() else {
+        return Err(wrong_argument("place", 1, full_name!(".ndarray"), array));
+    };
     array.require_writeable("WRITEBACKIFCOPY base")?;
     check_copyswap(array.dtype())?;
     // SAFETY: the array is valid.
@@ -210,6 +202,11 @@ pub fn ravel_multi_index<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult
     unwrap_0d(PyArray::from_allocated(py, result)?)
 }
 
+fn is_sequence(obj: &Obj<'_>) -> bool {
+    // SAFETY: a plain check.
+    unsafe { ffi::PySequence_Check(obj.as_ptr()) != 0 }
+}
+
 /// An array object along with its description for the engine.
 struct HeldArray<'py> {
     raw: RawArray,
@@ -252,8 +249,8 @@ pub fn unravel_index<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj
 pub fn add_docstring<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let ([obj, text], []) = args.parse_required("add_docstring", ["", ""], [])?;
     let none = py.None().into_bound(py);
-    let flags = imported_from!(py, "sys", "flags")?;
-    if flags.getattr(intern!(py, "optimize"))?.extract::<c_int>()? > 1 {
+    // SAFETY: reads the interpreter's own settings.
+    if unsafe { ffi::Py_OptimizeFlag } > 1 {
         return Ok(none);
     }
     let Ok(text) = text.cast::<PyString>() else {
@@ -295,11 +292,6 @@ pub fn add_docstring<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj
             if (*field).is_null() {
                 *field = doc;
                 ffi::Py_INCREF(text.as_ptr());
-            } else if CStr::from_ptr(*field).to_bytes().ends_with(b"\n--\n\n") {
-                // It is only a signature so far. The interpreter gives one to C functions that
-                // have no parameters or just one, but not to ours.
-                let both = [*field, doc].map(|text| CStr::from_ptr(text).to_bytes());
-                *field = CString::new(both.concat())?.into_raw();
             } else if CStr::from_ptr(*field) != CStr::from_ptr(doc) {
                 let name = CStr::from_ptr(name).to_string_lossy();
                 return Err(PyRuntimeError::new_err(format!(

@@ -5,7 +5,7 @@ use super::*;
 use crate::math::fpstatus;
 use crate::nditer::{IterFlags, OpFlags};
 use crate::ufunc::reduce::{ReduceArgs, prepare_reduce};
-use crate::ufunc::{LoopFlags, LoopFn};
+use crate::ufunc::{Kernel, LoopFlags, LoopFn};
 use smallvec::smallvec;
 
 fn run(ufunc: &Ufunc, inputs: &[Input<'_>]) -> Result<Outputs> {
@@ -28,8 +28,7 @@ unsafe fn add_in_place(args: &[*mut u8], dims: &[isize], steps: &[isize]) {
 fn inputs_that_are_written_to() {
     let mut ufunc = Ufunc::new("inplace_add", 2, 0).unwrap();
     ufunc.op_flags = smallvec![OpFlags::READWRITE, OpFlags::NONE];
-    // SAFETY: the loop is for `i64`.
-    unsafe { ufunc.add_loop(&[TypeNum::INT64; 2], LoopFn::Kernel(add_in_place), None) };
+    ufunc.add_loop(&[TypeNum::INT64; 2], LoopFn::Kernel(add_in_place), None);
     let add = |ufunc: &Ufunc, a: &RawArray, b: &Allocated| {
         let result = run(ufunc, &[a.into(), b.into()]);
         result.map_or_else(|err| describe(&err), |_| a.show())
@@ -149,10 +148,8 @@ fn loops_can_be_exchanged() {
 
     let mut ufunc = Ufunc::new("test", 1, 1).unwrap();
     ufunc.flags = LoopFlags::NO_FP_ERRORS;
-    for num in [TypeNum::Double, TypeNum::LongDouble] {
-        // SAFETY: the loop is for `f64`, which both consist of.
-        unsafe { ufunc.add_loop(&[num; 2], LoopFn::Kernel(twice), None) };
-    }
+    ufunc.add_loop(&[TypeNum::Double; 2], LoopFn::Kernel(twice), None);
+    ufunc.add_loop(&[TypeNum::LongDouble; 2], LoopFn::Kernel(twice), None);
     let results = |dtype: &str| {
         let outputs = run(&ufunc, &[(&arange(dtype, &[3])).into()]).unwrap();
         elements(outputs[0].as_ref().unwrap()).join(" ")
@@ -160,10 +157,9 @@ fn loops_can_be_exchanged() {
     assert_eq!(results("d"), "0.0 2.0 4.0");
 
     let double = [TypeNum::Double; 2];
-    // SAFETY: the loops are for `f64`. For other types nothing is replaced.
-    let replace = |types: &[_], func| unsafe { ufunc.replace_loop(types, func) };
-    assert!(replace(&[TypeNum::Int; 2], LoopFn::Kernel(infinite)).is_none());
-    let old = replace(&double, LoopFn::Kernel(infinite)).unwrap();
+    let replace = |types: &[TypeNum], func: Kernel| ufunc.replace_loop(types, LoopFn::Kernel(func));
+    assert!(replace(&[TypeNum::Int; 2], infinite).is_none());
+    let old = replace(&double, infinite).unwrap();
     // The new loop may raise errors, although the old one did not.
     let warnings = warnings(|| {
         assert_eq!(results("d"), "inf inf inf");
@@ -174,8 +170,8 @@ fn loops_can_be_exchanged() {
     assert_eq!(results("g"), "0.0 2.0 4.0");
 
     // What was put in is what one gets back.
-    let new = replace(&double, old).unwrap();
+    let new = ufunc.replace_loop(&double, old).unwrap();
     assert_eq!(results("d"), "0.0 2.0 4.0");
-    replace(&double, new).unwrap();
+    ufunc.replace_loop(&double, new).unwrap();
     assert_eq!(results("d"), "inf inf inf");
 }

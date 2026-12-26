@@ -4,7 +4,7 @@ use crate::array::ctors::{Layout, Options, Requirements, Wanted, allocate, from_
 use crate::datetime::convert::to_pyerr;
 use crate::prelude::*;
 use crate::scalar::api::unwrap_0d;
-use crate::support::convert::{is_sequence, text_or_bytes, wrong_argument};
+use crate::support::convert::{text_or_bytes, wrong_argument};
 use crate::support::{Instance, StaticType};
 use pyo3::exceptions::PyValueError;
 use rustynumpy_core::datetime::busday::{
@@ -114,7 +114,8 @@ fn weekmask_arg(obj: &Obj<'_>) -> PyResult<Weekmask> {
     if obj.is_instance_of::<PyBytes>() || obj.is_instance_of::<PyString>() {
         return weekmask_from_bytes(text_or_bytes(obj)?.to_str()?.as_bytes()).map_err(to_pyerr);
     }
-    if !is_sequence(obj) {
+    // SAFETY: a plain check.
+    if unsafe { ffi::PySequence_Check(obj.as_ptr()) } == 0 {
         return Err(to_pyerr(DatetimeError::WeekmaskObject));
     }
     let is_flat = obj.cast::<PyArray>().is_ok_and(|array| array.ndim() == 1)

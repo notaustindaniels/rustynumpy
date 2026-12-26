@@ -10,6 +10,7 @@ import values as v
 from areas.products import (
     CASTING,
     DTYPES,
+    any_sign_of_zeros,
     array,
     common_type,
     some_use_blas,
@@ -117,7 +118,7 @@ def case(rng):
         # NumPy adds 0 to the first element of results without elements. That usually does
         # not change the memory, but for f2 it does.
         text = text.replace("f2", "f4")
-    return text
+    return any_sign_of_zeros(text) if "optimize" in text else text
 
 
 def call(rng, equation):

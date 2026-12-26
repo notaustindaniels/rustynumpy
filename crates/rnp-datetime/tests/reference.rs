@@ -714,7 +714,7 @@ fn object(text: &str, env: Option<&mut FixedEnvironment>) -> Result<Option<Objec
             set_pydatetime_time(&mut dts, numbers[3], numbers[4], numbers[5], numbers[6])?;
             if let (Some(env), Some(&offset)) = (env, numbers.get(7)) {
                 env.warnings.push(DatetimeWarning::Timezone);
-                apply_utcoffset(&mut dts, offset.into());
+                apply_utcoffset(&mut dts, offset);
             }
             TimeObject::PyDatetime(dts)
         }

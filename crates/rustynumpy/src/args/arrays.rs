@@ -33,11 +33,22 @@ pub trait ArrayList {
             .map(Operand::into_view)
             .collect()
     }
+
+    /// The same for functions with the parameter `*operands`, where an array is one of them, not
+    /// a list of its parts.
+    #[doc(hidden)]
+    fn arguments(&self) -> Vec<ArrayView<'_>> {
+        self.views()
+    }
 }
 
 impl<L: ArrayList + ?Sized> ArrayList for &L {
     fn operands(&self) -> Vec<Operand<'_>> {
         (**self).operands()
+    }
+
+    fn arguments(&self) -> Vec<ArrayView<'_>> {
+        (**self).arguments()
     }
 }
 
@@ -68,6 +79,10 @@ impl ArrayList for ArrayView<'_> {
     fn operands(&self) -> Vec<Operand<'_>> {
         self.into_iter().map(Operand::View).collect()
     }
+
+    fn arguments(&self) -> Vec<ArrayView<'_>> {
+        vec![self.view()]
+    }
 }
 
 /// The parts along the first axis.
@@ -78,6 +93,10 @@ impl ArrayList for Array {
     #[track_caller]
     fn operands(&self) -> Vec<Operand<'_>> {
         (**self).operands()
+    }
+
+    fn arguments(&self) -> Vec<ArrayView<'_>> {
+        (**self).arguments()
     }
 }
 

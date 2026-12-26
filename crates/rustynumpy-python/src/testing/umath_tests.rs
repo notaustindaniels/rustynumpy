@@ -95,9 +95,7 @@ fn add_ufuncs(m: &Bound<'_, PyModule>) -> PyResult<()> {
         m.setattr(name, ufunc::with_doc(m.py(), Arc::new(ufunc), doc)?)
     };
     let define = |name, nin, signature, loops: &[(TypeNum, LoopFn)], doc| {
-        // SAFETY: each loop is for the type next to it, and for these core dimensions.
-        let ufunc = unsafe { with_loops(name, nin, signature, loops)? };
-        add(name, ufunc, Some(doc))
+        add(name, with_loops(name, nin, signature, loops)?, Some(doc))
     };
     define(
         "always_error",
@@ -165,18 +163,17 @@ fn add_ufuncs(m: &Bound<'_, PyModule>) -> PyResult<()> {
          \"(3),(3)->(3)\" \n",
     )?;
 
-    // SAFETY: as before, also for the others. The two functions check the sizes of outputs.
-    let mut pdist = unsafe { with_loops("euclidean_pdist", 1, Some("(n,d)->(p)"), &distances)? };
+    let mut pdist = with_loops("euclidean_pdist", 1, Some("(n,d)->(p)"), &distances)?;
     pdist.process_core_dims = Some(check_pairs);
     let doc = "pairwise euclidean distance on last two dimensions \n     \"(n,d)->(p)\" \n";
     add("euclidean_pdist", pdist, Some(doc))?;
 
-    let mut conv = unsafe { with_loops("conv1d_full", 2, Some("(m),(n)->(p)"), &convolution)? };
+    let mut conv = with_loops("conv1d_full", 2, Some("(m),(n)->(p)"), &convolution)?;
     conv.process_core_dims = Some(size_of_convolution);
     let doc = "convolution of x and y ('full' mode)";
     add("conv1d_full", conv, Some(doc))?;
 
-    let undocumented = unsafe { with_loops("inner1d_no_doc", 2, Some("(i),(i)->()"), &inner)? };
+    let undocumented = with_loops("inner1d_no_doc", 2, Some("(i),(i)->()"), &inner)?;
     add("inner1d_no_doc", undocumented, None)?;
 
     let dotted = Ufunc::new("_pickleable_module_global.ufunc", 0, 0).or_raise()?;
@@ -187,7 +184,7 @@ fn add_ufuncs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // else to the fourth element, which tells them apart.
     let mut indexed = Ufunc::new("indexed_negative", 1, 1).or_raise()?;
     indexed.identity = Identity::Zero;
-    let method = ArrayMethod {
+    indexed.add_method(ArrayMethod {
         indexed: Some(negative_at),
         ..ArrayMethod::simple(
             "negative_indexed_loop",
@@ -196,17 +193,12 @@ fn add_ufuncs(m: &Bound<'_, PyModule>) -> PyResult<()> {
             kernel(negative),
             LoopFlags::NO_FP_ERRORS,
         )
-    };
-    // SAFETY: the loops are for `i32`.
-    unsafe { indexed.add_method(method) };
+    });
     add("indexed_negative", indexed, None)
 }
 
 /// A ufunc with one output, whose loops are for operands that are all of the same type.
-///
-/// # Safety
-/// The loops must be sound for any aligned elements of their type.
-unsafe fn with_loops(
+fn with_loops(
     name: &'static str,
     nin: usize,
     signature: Option<&str>,
@@ -218,8 +210,7 @@ unsafe fn with_loops(
     }
     for &(num, func) in loops {
         let types: SmallVec<[TypeNum; 4]> = SmallVec::from_elem(num, ufunc.nargs());
-        // SAFETY: forwarded from the caller.
-        unsafe { ufunc.add_loop(&types, func, None) };
+        ufunc.add_loop(&types, func, None);
     }
     Ok(ufunc)
 }
@@ -630,8 +621,7 @@ fn replace_loop<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>
         ));
     }
     let new = LoopFn::Kernel(constant_42);
-    // SAFETY: the new loop is for `f64`.
-    let Some(func) = (unsafe { ufunc.replace_loop(&FLOAT64_LOOP, new) }) else {
+    let Some(func) = ufunc.replace_loop(&FLOAT64_LOOP, new) else {
         return Err(PyRuntimeError::new_err("failed to find a float64 loop"));
     };
     let old = Box::into_raw(Box::new(OldLoop {
@@ -667,7 +657,6 @@ fn restore_loop<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>
         ));
     }
     // As in NumPy, nothing happens if the ufunc has no such loop.
-    // SAFETY: the loop was used for these types before, and its core dimensions fit.
-    unsafe { ufunc.replace_loop(&FLOAT64_LOOP, old.func) };
+    ufunc.replace_loop(&FLOAT64_LOOP, old.func);
     Ok(py.None().into_bound(py))
 }

@@ -7,17 +7,32 @@ use super::argument::{Argument, Layout, convert};
 use super::boolean::Masked;
 use super::copy::{CopyItem, Mover, with_mover};
 use super::indices::{Axis, INTP, Line, Raise, copy_indexed};
-use super::prepare::{Entry, Index, Indexed};
+use super::prepare::{Entry, Index, IndexBuilder, Indexed};
 use super::subscript::Subscript;
+use super::view::slice_indices;
 use super::{MAXARGS, dtype_of_new, size_in_order};
 use crate::alloc::Allocated;
-use crate::dims::{Dims, c_strides, check_flat_ndim, normalize_index};
+use crate::dims::{Dims, c_strides, normalize_index};
 use crate::dtype::DType;
 use crate::error::{Error, Result};
 use crate::flags::{Casting, Order};
 use crate::overlap::arrays_overlap;
 use crate::raw::{RawArray, broadcast_strides};
 use crate::warn::{WarningKind, warn};
+
+/// The largest number of dimensions that these functions accept
+/// (`NPY_MAXDIMS_LEGACY_ITERS`).
+const MAXDIMS_FLAT: usize = 32;
+
+fn check_ndim(array: &RawArray) -> Result<()> {
+    if array.ndim() > MAXDIMS_FLAT {
+        return Err(Error::runtime(format!(
+            "this function only supports up to {MAXDIMS_FLAT} dimensions but the array has {}.",
+            array.ndim()
+        )));
+    }
+    Ok(())
+}
 
 /// The common shape of several arrays, with the errors of `np.broadcast`.
 /// [`FlatIter::broadcast`] iterates over one of them in this shape.
@@ -28,7 +43,7 @@ pub fn broadcast(arrays: &[&RawArray]) -> Result<Dims> {
         )));
     }
     for array in arrays {
-        check_flat_ndim(array.ndim())?;
+        check_ndim(array)?;
     }
     let ndim = arrays.iter().map(|array| array.ndim()).max().unwrap_or(0);
     let mut shape = Dims::from_elem(1, ndim);
@@ -78,8 +93,8 @@ pub struct FlatIter {
     /// The shape that the array is iterated over in, and its strides then.
     pub(super) shape: Dims,
     pub(super) strides: Dims,
-    /// Number of elements.
-    size: isize,
+    /// Number of elements, as the shape of what an index refers to.
+    size: [isize; 1],
     is_contiguous: bool,
     index: isize,
     coordinates: Dims,
@@ -89,12 +104,12 @@ pub struct FlatIter {
 impl FlatIter {
     /// Starts at the first element of `array`.
     pub fn new(array: &RawArray) -> Result<FlatIter> {
-        check_flat_ndim(array.ndim())?;
+        check_ndim(array)?;
         Ok(FlatIter {
             array: array.clone(),
             shape: array.shape.clone(),
             strides: array.strides.clone(),
-            size: array.size() as isize,
+            size: [array.size() as isize],
             is_contiguous: array.is_c_contiguous(),
             index: 0,
             coordinates: Dims::from_elem(0, array.ndim()),
@@ -112,7 +127,7 @@ impl FlatIter {
         Ok(FlatIter {
             shape: Dims::from_slice(shape),
             strides,
-            size,
+            size: [size],
             is_contiguous: array.is_c_contiguous() && array.shape[..] == *shape,
             coordinates: Dims::from_elem(0, shape.len()),
             ..FlatIter::new(array)?
@@ -121,7 +136,7 @@ impl FlatIter {
 
     /// Number of elements in all (`len(iter)`).
     pub fn size(&self) -> isize {
-        self.size
+        self.size[0]
     }
 
     /// How many elements come before the current one.
@@ -300,13 +315,18 @@ impl FlatIter {
         Ok(self.data)
     }
 
+    /// Starts an index with `count` entries into the iterator.
+    pub fn index_builder(&self, count: usize) -> Result<IndexBuilder<'_>> {
+        IndexBuilder::with_target(&self.size, count, Indexed::FlatIter)
+    }
+
     /// `iter[index]`, which is a new array unless it is a single element. The
     /// iterator goes back to the start.
     ///
     /// # Safety
     /// The iterated array and the index arrays must be readable. Arrays holding
     /// objects require the host's interpreter lock.
-    pub unsafe fn get(&mut self, index: Index) -> Result<Subscript> {
+    pub unsafe fn get(&mut self, mut index: Index) -> Result<Subscript> {
         let entry = FlatEntry::new(&index)?;
         if let FlatEntry::Current(selected) = entry {
             return Ok(if selected {
@@ -331,7 +351,7 @@ impl FlatIter {
                     return Ok(Subscript::Element(self.item(i)));
                 }
                 FlatEntry::All => self.read_slice((0, self.size(), 1))?,
-                FlatEntry::Slice => self.read_slice(self.evaluate_slice(&index)?)?,
+                FlatEntry::Slice => self.read_slice(self.evaluate_slice(&mut index)?)?,
                 FlatEntry::Mask => {
                     let mask = &index.arrays[0];
                     let mask_strides = c_strides(&self.shape, mask.strides[0]);
@@ -344,7 +364,7 @@ impl FlatIter {
                 FlatEntry::Indices => {
                     let indices = &index.arrays[0];
                     let out = Allocated::uninit(&indices.shape, dtype_of_new(dtype), Order::C)?;
-                    check_flat_ndim(indices.ndim())?;
+                    check_ndim(indices)?;
                     let indices =
                         convert(&**indices, &DType::intp(), Casting::Unsafe, Layout::CArray)?;
                     let mover = Mover::new(dtype, &out.dtype, self.array.is_aligned(), true)?;
@@ -355,10 +375,13 @@ impl FlatIter {
         }))
     }
 
-    /// Evaluates the slice that is the first entry of the index.
-    fn evaluate_slice(&self, index: &Index) -> Result<(isize, isize, isize)> {
-        match &index.entries[0] {
-            Entry::Slice(slice) => slice.evaluate(self.size()),
+    /// The bounds of the slice that is the first entry of the index.
+    fn evaluate_slice(&self, index: &mut Index) -> Result<(isize, isize, isize)> {
+        match &mut index.entries[0] {
+            Entry::Slice { start, stop, step } => slice_indices(*start, *stop, *step, self.size()),
+            Entry::InvalidSlice(error) => Err(error
+                .take()
+                .unwrap_or_else(|| Error::type_("invalid slice"))),
             _ => unreachable!("the index is a slice"),
         }
     }
@@ -563,19 +586,22 @@ impl FlatElements<'_> {
             let dtype = &self.iter.array.dtype;
             let value = value.into_array(dtype, Casting::Unsafe)?;
             let value = convert(value, dtype, Casting::Unsafe, Layout::Any)?;
-            check_flat_ndim(value.ndim())?;
+            check_ndim(&value)?;
             if value.size() == 0 {
                 return Ok(());
             }
-            let slice = match self.entry {
-                FlatEntry::Slice => self.iter.evaluate_slice(&self.index)?,
-                _ => (0, self.iter.size(), 1),
-            };
             let mover = self.iter.mover(&value.dtype, &value)?;
             match self.entry {
                 FlatEntry::Indices => self.scatter(&mover, &value),
                 FlatEntry::Mask => self.write_masked(&mover, &value),
-                FlatEntry::Slice | FlatEntry::All => self.iter.write_slice(slice, &mover, &value),
+                FlatEntry::Slice => {
+                    let slice = self.iter.evaluate_slice(&mut self.index)?;
+                    self.iter.write_slice(slice, &mover, &value)
+                }
+                FlatEntry::All => {
+                    let all = (0, self.iter.size(), 1);
+                    self.iter.write_slice(all, &mover, &value)
+                }
                 _ => Err(FlatEntry::unsupported()),
             }
         }
@@ -746,7 +772,7 @@ pub unsafe fn set_flat(array: &RawArray, value: impl Argument) -> Result<()> {
             Layout::Any
         };
         let value = convert(value, &array.dtype, Casting::Unsafe, layout)?;
-        check_flat_ndim(value.ndim())?;
+        check_ndim(&value)?;
         let iter = FlatIter::new(array)?;
         if value.size() == 0 {
             return Ok(());
@@ -764,8 +790,8 @@ pub unsafe fn set_flat(array: &RawArray, value: impl Argument) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::IndexItem;
     use super::super::testing::*;
-    use super::super::{IndexBuilder, IndexItem};
     use super::*;
     use crate::error::ErrorKind;
     use IndexItem::{Bool, Converted, Ellipsis, Integer, NewAxis};
@@ -796,13 +822,12 @@ mod tests {
         }
 
         fn index(&self, items: Vec<IndexItem>) -> Result<Index> {
-            let shape = [self.iter.size()];
-            let mut builder = IndexBuilder::with_target(items.len(), Indexed::FlatIter)?;
+            let mut builder = self.iter.index_builder(items.len())?;
             for item in items {
                 // SAFETY: valid arrays.
-                unsafe { builder.push(item, &shape)? };
+                unsafe { builder.push(item)? };
             }
-            builder.finish(&shape)
+            builder.finish()
         }
 
         fn get(&mut self, items: Vec<IndexItem>) -> Result<Subscript> {

@@ -415,12 +415,14 @@ impl NdIter {
         }
     }
 
-    /// Whether an operand is a temporary copy that has to be written back
-    /// (`npyiter_has_writeback`), be it by [`close`](Self::close) or by whoever has
-    /// [taken](Self::take_allocated) it. `np.nditer` warns when such an iterator is
+    /// Whether [`close`](Self::close) has to copy a temporary array back
+    /// (`npyiter_has_writeback`). `np.nditer` warns when such an iterator is
     /// dropped without having been closed.
-    pub fn has_write_back(&self, i: usize) -> bool {
-        self.state.op_itflags[i].contains(OpItFlags::HAS_WRITEBACK)
+    pub fn has_write_back(&self) -> bool {
+        self.state
+            .op_itflags
+            .iter()
+            .any(|itflags| itflags.contains(OpItFlags::HAS_WRITEBACK))
     }
 }
 

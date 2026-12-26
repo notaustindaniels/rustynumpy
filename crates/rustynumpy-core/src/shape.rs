@@ -29,4 +29,4 @@ pub use reshape::{
     with_shape,
 };
 pub use resize::Resize;
-pub use strides::{common_stride_order, strides_fit, strides_in_order, with_strides};
+pub use strides::{common_stride_order, memory_of, strides_fit, strides_in_order, with_strides};

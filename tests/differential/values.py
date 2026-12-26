@@ -596,7 +596,7 @@ def integer(rng, n):
 
 # What a function hardly expects.
 ODD = [
-    "None", "()", "[]", "''", "'abc'", "b'x'", "1.5", "-1", "0", "2**40", "-2**63", "2**63", "10**30",
+    "None", "()", "[]", "''", "'abc'", "b'x'", "1.5", "-1", "0", "2**31", "-2**63", "2**63", "10**30",
     "True", "np.True_", "np.int8(1)", "np.float64(2)", "np.array(1)", "np.array([1])", "np.array([1, 2])",
     "np.array(1.5)", "np.array(None)", "np.zeros(0)", "np.nan", "1j", "{}", "{1}", "slice(None)", "...",
     "np.ndarray", "int", "'i4'", "(0,)", "(0, 1)", "[1.5]", "object()", "range(2)", "np.dtype('i4')",

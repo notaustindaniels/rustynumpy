@@ -2,8 +2,7 @@
 
 use crate::args::{ArrayList, IntoAxes, Sort, options::options};
 use crate::error::Result;
-use crate::{Array, ArrayLike, ArrayView, Elements, Kind, calls};
-use rustynumpy_core::TypeNum;
+use crate::{Array, ArrayLike, ArrayView, Elements, calls};
 use rustynumpy_core::flags::SearchSide;
 
 /// `np.sort(a, ...)`: a sorted copy.
@@ -70,36 +69,6 @@ pub fn argsort(a: impl ArrayLike, options: impl Into<Sort>) -> Result<Array> {
 pub fn lexsort(keys: impl ArrayList, axis: impl IntoAxes) -> Result<Array> {
     let axis = axis.into_axes().one(Some(-1))?.unwrap_or(-1);
     Ok(calls::lexsort(&keys.views(), axis)?)
-}
-
-/// `np.sort_complex(a)`: a sorted copy with complex elements. They are sorted by the real part, and by
-/// the imaginary part where that is equal.
-///
-/// ```
-/// # use rustynumpy as np;
-/// let sorted = np::sort_complex([5, 3, 6])?;
-/// assert_eq!(sorted, [3, 5, 6]);
-/// assert_eq!(sorted.dtype(), np::complex128);
-/// # Ok::<(), np::Error>(())
-/// ```
-///
-/// With more than one dimension, it sorts along the last axis.
-///
-/// # Errors
-/// If the elements cannot be compared, or are no numbers.
-#[track_caller]
-pub fn sort_complex(a: impl ArrayLike) -> Result<Array> {
-    let sorted = sort(a, ())?;
-    let dtype = sorted.dtype();
-    let is_small = || matches!(sorted.itemsize(), 1 | 2);
-    match dtype.kind() {
-        Kind::Complex => Ok(sorted),
-        Kind::SignedInteger | Kind::UnsignedInteger if is_small() => {
-            sorted.astype(crate::complex64)
-        }
-        Kind::Float if dtype.engine().num() == TypeNum::LongDouble => sorted.astype("G"),
-        _ => sorted.astype(crate::complex128),
-    }
 }
 
 /// `np.partition(a, kth, axis)`: a copy in which the element at the index `kth` is where it is in the
