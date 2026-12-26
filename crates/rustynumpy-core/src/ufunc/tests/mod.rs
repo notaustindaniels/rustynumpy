@@ -6,7 +6,7 @@ use super::reduction::ReduceAxes;
 use super::{Ufunc, registry, simple};
 use crate::alloc::Allocated;
 use crate::dims::product;
-use crate::dtype::{DType, DTypeClass, TypeNum};
+use crate::dtype::{DType, DTypeClass, LONG_IS_64, TypeNum};
 use crate::element::Element;
 use crate::error::{Error, ErrorKind, Result};
 use crate::flags::{Casting, Order};

@@ -58,7 +58,7 @@ unsafe fn decref(object: ObjPtr) {
 unsafe fn getitem(dtype: &DType, ptr: *const u8) -> Result<ObjPtr> {
     Ok(new_object(match dtype.num() {
         // SAFETY: the element is an int64.
-        TypeNum::Long => unsafe { ptr.cast::<i64>().read_unaligned() },
+        TypeNum::INT64 => unsafe { ptr.cast::<i64>().read_unaligned() },
         TypeNum::Void => dtype.itemsize() as i64,
         other => panic!("{other:?}"),
     }))
@@ -73,7 +73,7 @@ unsafe fn setitem(dtype: &DType, object: ObjPtr, ptr: *mut u8) -> Result<()> {
     }
     // SAFETY: `ptr` is an element of the dtype, and what is set below are parts of it.
     unsafe {
-        if dtype.num() == TypeNum::Long {
+        if dtype.num() == TypeNum::INT64 {
             ptr.cast::<i64>().write_unaligned(value);
         } else if dtype.num() == TypeNum::Object {
             incref(object);

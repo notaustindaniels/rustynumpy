@@ -213,11 +213,13 @@ pub unsafe fn for_true_runs(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::dtype::LONG_IS_64;
 
     /// `np.array([(np.nan, x)], "e, " + src).astype("S3, " + dst)` warns about an invalid value,
     /// which comes from the first field, if NumPy looks for errors because of the second one.
     #[test]
     fn checks_for_floating_point_errors() {
+        let twins = if LONG_IS_64 { ["q", "l"] } else { ["i", "l"] };
         for (src, targets, expected) in [
             ("i4", "i8 V4 V5 ? u4 M8[s] m8[s] f4", true),
             ("i4", "i4 >i4 S3 U3 O", false),
@@ -231,7 +233,7 @@ mod tests {
             ("U4", "V4 V16 c16 M8[s]", true),
             ("U4", "S4 U1", false),
             ("?", "i1", true),
-            ("q", "l", false),
+            (twins[0], twins[1], false),
             ("l", "L", true),
         ] {
             let src = DType::parse(src).unwrap();

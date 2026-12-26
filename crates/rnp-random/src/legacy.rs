@@ -490,6 +490,11 @@ pub fn legacy_logseries<B: BitGen + ?Sized>(bitgen: &mut B, p: f64) -> i64 {
 /// Returns 1 if `a >= 1025`, like the corresponding function of `Generator`,
 /// where the C function loops forever.
 pub fn legacy_random_zipf<B: BitGen + ?Sized>(bitgen: &mut B, a: f64) -> i64 {
+    legacy_random_zipf_up_to(bitgen, a, i64::MAX)
+}
+
+/// The Zipf distribution truncated to another range. In NumPy it is that of a C `long`.
+pub fn legacy_random_zipf_up_to<B: BitGen + ?Sized>(bitgen: &mut B, a: f64, max: i64) -> i64 {
     let am1 = a - 1.0;
     let b = pow(2.0, am1);
     if b == f64::INFINITY {
@@ -499,7 +504,7 @@ pub fn legacy_random_zipf<B: BitGen + ?Sized>(bitgen: &mut B, a: f64) -> i64 {
         let u = 1.0 - bitgen.next_f64();
         let v = bitgen.next_f64();
         let x = pow(u, -1.0 / am1).floor();
-        if let Some(x) = zipf_accept(x, v, am1, b) {
+        if let Some(x) = zipf_accept(x, v, am1, b, max) {
             return x;
         }
     }

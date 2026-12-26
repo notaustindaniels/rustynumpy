@@ -4,10 +4,9 @@
 //! returns exists. Then it checks that all references were given back.
 
 use super::{Compare, ObjBinary, ObjPtr, ObjUnary, ObjectVTable};
-use crate::dtype::{DType, TypeNum};
+use crate::dtype::{DType, LONG_IS_64, TypeNum};
 use crate::error::{Error, Result};
 use std::cell::Cell;
-use std::ffi::c_long;
 
 /// What an object can be. They behave like the Python types of these names.
 #[derive(Clone, PartialEq, Debug)]
@@ -213,8 +212,9 @@ unsafe fn getitem(dtype: &DType, data: *const u8) -> Result<ObjPtr> {
     Ok(new(unsafe {
         match dtype.num() {
             TypeNum::Bool => Value::Bool(data.read() != 0),
-            #[allow(clippy::unnecessary_cast, reason = "it is shorter on Windows")]
-            TypeNum::Long => Value::Int(data.cast::<c_long>().read() as i64),
+            // What the zero in some loops is made from.
+            TypeNum::Long if !LONG_IS_64 => Value::Int(data.cast::<i32>().read().into()),
+            TypeNum::INT64 => Value::Int(data.cast::<i64>().read()),
             TypeNum::Double => Value::Float(data.cast::<f64>().read()),
             _ => return Err(unsupported(dtype)),
         }

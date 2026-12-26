@@ -364,7 +364,7 @@ fn dtypes_can_be_demanded() {
         };
         show(call_with("add", args))
     };
-    let long = Some(Num(TypeNum::Long));
+    let long = Some(Num(TypeNum::INT64));
     let same_kind = Casting::SameKind;
     assert_eq!(
         add(

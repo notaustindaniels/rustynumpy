@@ -132,7 +132,7 @@ mod tests {
         );
         assert_eq!(
             [-1i64, -128, -129, -32769, i64::MIN].map(smallest_for),
-            *b"bbhil"
+            [b'b', b'b', b'h', b'i', TypeNum::INT64.char()]
         );
         assert_eq!(
             [smallest_for(5i8), smallest_for(-5i8), smallest_for(300i16)],

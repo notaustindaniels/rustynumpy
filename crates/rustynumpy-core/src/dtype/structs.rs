@@ -797,7 +797,7 @@ mod tests {
                 union.flags().0,
                 union.any_fields().unwrap()[1].offset
             ),
-            (TypeNum::Int, 0, 2)
+            (TypeNum::INT32, 0, 2)
         );
         assert_eq!(union, dt("i4"));
         assert_eq!(

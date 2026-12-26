@@ -645,6 +645,8 @@ fn chosen(name: &str, inputs: &str) -> String {
         .bytes()
         .map(|c| match c {
             b'T' => DType::builtin(TypeNum::VString),
+            b'l' => DType::builtin(TypeNum::INT64),
+            b'L' => DType::builtin(TypeNum::UINT64),
             c => DType::builtin(TypeNum::from_char(c).unwrap()),
         })
         .collect();
@@ -659,6 +661,8 @@ fn chosen(name: &str, inputs: &str) -> String {
             .iter()
             .map(|class| match class {
                 DTypeClass::Num(TypeNum::VString) => 'T',
+                DTypeClass::Num(TypeNum::INT64) => 'l',
+                DTypeClass::Num(TypeNum::UINT64) => 'L',
                 class => class.default_num().char() as char,
             })
             .collect(),

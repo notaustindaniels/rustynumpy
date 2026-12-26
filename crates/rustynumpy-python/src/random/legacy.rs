@@ -22,7 +22,7 @@ use rustynumpy_core::dtype::{ByteOrderChange, LONG_IS_64};
 use rustynumpy_core::random_kernels::CBitGen;
 use rustynumpy_core::random_kernels::constraints::Constraint;
 use rustynumpy_core::random_kernels::distributions::{
-    random_gumbel, random_laplace, random_logistic, random_positive_int,
+    random_gumbel, random_laplace, random_logistic, random_positive_int32, random_positive_int64,
     random_standard_uniform_fill,
 };
 use rustynumpy_core::random_kernels::legacy::*;
@@ -324,6 +324,13 @@ fn permutation<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> 
     sampling::permutation(slf, x, None, true)
 }
 
+/// The largest C `long`.
+const LONG_MAX: i64 = if LONG_IS_64 {
+    i64::MAX
+} else {
+    i32::MAX as i64
+};
+
 /// The integers of most functions are a C `long`, which has 32 bits on Windows (`int64_to_long`).
 pub fn as_long(result: Obj<'_>) -> PyResult<Obj<'_>> {
     if LONG_IS_64 {
@@ -338,7 +345,11 @@ pub fn as_long(result: Obj<'_>) -> PyResult<Obj<'_>> {
     result.call_method("astype", ("l",), Some(&kwargs))
 }
 
-distribution!(tomaxint(); Plain => |rng| random_positive_int(rng));
+distribution!(tomaxint(); Plain => |rng| if LONG_IS_64 {
+    random_positive_int64(rng)
+} else {
+    random_positive_int32(rng).into()
+});
 distribution!(beta(a: Positive, b: Positive); Paired => |rng| legacy_beta(rng, a, b));
 distribution!(exponential(scale = 1.0: NonNegative); Paired => |rng| legacy_exponential(rng, scale));
 distribution!(standard_exponential(); Paired => |rng| legacy_standard_exponential(rng));
@@ -366,7 +377,7 @@ distribution!(rayleigh(scale = 1.0: NonNegative); Plain => |rng| legacy_rayleigh
 distribution!(wald(mean: Positive, scale: Positive); Paired => |rng| legacy_wald(rng, mean, scale));
 distribution!(negative_binomial(n: Positive, p: Bounded01); Paired => |rng| legacy_negative_binomial(rng, n, p); as_long);
 distribution!(poisson(lam = 1.0: LegacyPoisson); Plain => |rng| legacy_random_poisson(rng, lam); as_long);
-distribution!(zipf(a: Gt1); Plain => |rng| legacy_random_zipf(rng, a); as_long);
+distribution!(zipf(a: Gt1); Plain => |rng| legacy_random_zipf_up_to(rng, a, LONG_MAX); as_long);
 distribution!(geometric(p: BoundedGt01); Plain => |rng| legacy_random_geometric(rng, p); as_long);
 distribution!(logseries(p: BoundedLt01); Plain => |rng| legacy_logseries(rng, p); as_long);
 

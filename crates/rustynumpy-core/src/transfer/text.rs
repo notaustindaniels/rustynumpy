@@ -908,7 +908,7 @@ format_complexes!(c64 c128);
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dtype::ByteOrderChange;
+    use crate::dtype::{ByteOrderChange, LONG_IS_64};
     use crate::transfer::cast_element;
 
     fn s(text: &[u8]) -> (DType, Vec<u8>) {
@@ -969,7 +969,12 @@ mod tests {
         check::<c128>("x", ["complex() arg is a malformed string"; 2]);
         check::<i8>("300", ["Python integer 300 out of bounds for int8"; 2]);
         let large = "99999999999999999999";
-        check::<i64>(large, ["Python int too large to convert to C long"; 2]);
+        let error = if LONG_IS_64 {
+            "Python int too large to convert to C long"
+        } else {
+            "int too big to convert"
+        };
+        check::<i64>(large, [error; 2]);
     }
 
     #[test]

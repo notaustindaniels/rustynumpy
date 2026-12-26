@@ -47,6 +47,14 @@ const VSTRING_NUMBER: i32 = 2056;
 /// `long`s otherwise.
 pub const LONG_IS_64: bool = size_of::<c_long>() == 8;
 
+/// Two types with the same elements.
+#[cfg(test)]
+pub(crate) const TWINS: [TypeNum; 2] = if LONG_IS_64 {
+    [TypeNum::Long, TypeNum::LongLong]
+} else {
+    [TypeNum::Long, TypeNum::Int]
+};
+
 impl TypeNum {
     pub const INT8: TypeNum = TypeNum::Byte;
     pub const UINT8: TypeNum = TypeNum::UByte;

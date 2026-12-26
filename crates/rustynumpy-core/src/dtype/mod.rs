@@ -1225,10 +1225,8 @@ mod tests {
 
     #[test]
     fn equivalence_ignores_type_number() {
-        assert_eq!(
-            DType::builtin(TypeNum::Long),
-            DType::builtin(TypeNum::LongLong)
-        );
+        let [long, other] = typenum::TWINS.map(DType::builtin);
+        assert_eq!(long, other);
         assert_ne!(
             DType::builtin(TypeNum::Long),
             DType::builtin(TypeNum::ULong)
@@ -1381,12 +1379,10 @@ mod tests {
             .unwrap();
         let packed = builder.finish().unwrap();
         let time = |unit, num| DType::datetime64(DatetimeMeta::new(unit, num));
+        let [long, other] = typenum::TWINS.map(DType::builtin);
         for (a, b) in [
             (aligned, packed),
-            (
-                DType::builtin(TypeNum::Long),
-                DType::builtin(TypeNum::LongLong),
-            ),
+            (long, other),
             (
                 time(DatetimeUnit::Millisecond, 1000),
                 time(DatetimeUnit::Second, 1),

@@ -773,6 +773,7 @@ pub fn is_view_safe_cast(from: &DType, to: &DType) -> bool {
 mod tests {
     use super::*;
     use crate::dtype::TitleKey;
+    use crate::dtype::typenum::TWINS;
 
     fn dt(text: &str) -> DType {
         DType::parse(text).unwrap()
@@ -793,7 +794,8 @@ mod tests {
 
     #[test]
     fn numbers() {
-        assert_eq!(info(&dt("l"), &dt("q")), (Casting::No, Some(0)));
+        let [long, other] = TWINS.map(DType::builtin);
+        assert_eq!(info(&long, &other), (Casting::No, Some(0)));
         assert_eq!(info(&dt("<i4"), &dt(">i4")), (Casting::Equiv, None));
         assert_eq!(info(&dt("i4"), &dt("f8")), (Casting::Safe, None));
         assert_eq!(info(&dt("f8"), &dt("f4")), (Casting::SameKind, None));
@@ -930,7 +932,8 @@ mod tests {
 
     #[test]
     fn views() {
-        assert!(is_view_safe_cast(&dt("l"), &dt("q")));
+        let [long, other] = TWINS.map(DType::builtin);
+        assert!(is_view_safe_cast(&long, &other));
         assert!(!is_view_safe_cast(&dt("i4"), &dt(">i4")));
         assert!(!is_view_safe_cast(&dt("S5"), &dt("S3")));
         assert!(is_view_safe_cast(&dt("V5"), &dt("V5")));

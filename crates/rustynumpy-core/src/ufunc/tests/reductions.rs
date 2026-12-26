@@ -264,7 +264,11 @@ fn initial_values_and_masks() {
     );
     assert_eq!(
         with("add", Initial::Literal(&large), None),
-        "OverflowError: Python int too large to convert to C long"
+        if LONG_IS_64 {
+            "OverflowError: Python int too large to convert to C long"
+        } else {
+            "OverflowError: int too big to convert"
+        }
     );
     // The mask is broadcast.
     let row = array("?", &[3], &[0.0, 1.0, 1.0]);

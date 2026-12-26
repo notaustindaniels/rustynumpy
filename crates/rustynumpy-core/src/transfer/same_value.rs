@@ -422,7 +422,7 @@ mod tests {
         }
         check(300i32, TypeNum::Byte, "int to byte");
         check(-1i32, TypeNum::UInt, "int to uint");
-        check((1i64 << 53) + 1, TypeNum::Double, "long to double");
+        check((1i32 << 24) + 1, TypeNum::Float, "int to float");
         check(1.5f64, TypeNum::Int, "double to int");
         check(1e10f64, TypeNum::Int, "double to int");
         check(0.1f64, TypeNum::Float, "double to float");

@@ -23,8 +23,8 @@ fn class(text: &str) -> Option<DTypeClass> {
 /// Unlike the type string this tells all types apart.
 fn text(dtype: &DType) -> String {
     match dtype.num() {
-        TypeNum::LongLong => "q".to_string(),
-        TypeNum::ULongLong => "Q".to_string(),
+        TypeNum::LongLong if LONG_IS_64 => "q".to_string(),
+        TypeNum::ULongLong if LONG_IS_64 => "Q".to_string(),
         TypeNum::VString => "T".to_string(),
         _ => dtype.typestr(),
     }
@@ -51,6 +51,10 @@ fn random_calls() {
         let [name, operands, signature, casting, kind, expected] = fields[..] else {
             panic!("strange line: {line}");
         };
+        let mut expected = expected.to_owned();
+        if !LONG_IS_64 && !expected.contains("Error") {
+            expected = expected.replace('q', "<i8").replace('Q', "<u8");
+        }
         let casting = match casting {
             "no" => Casting::No,
             "equiv" => Casting::Equiv,
@@ -59,7 +63,7 @@ fn random_calls() {
             _ => Casting::Unsafe,
         };
         let result = resolve(name, operands, signature, casting, kind);
-        if result != expected && !(says_no_loop(name, expected) && says_no_loop(name, &result)) {
+        if result != expected && !(says_no_loop(name, &expected) && says_no_loop(name, &result)) {
             wrong.push(format!("{line}\n  gives {result}"));
         }
     }

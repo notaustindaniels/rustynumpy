@@ -1202,7 +1202,7 @@ pub fn random_zipf<B: BitGen + ?Sized>(bitgen: &mut B, a: f64) -> i64 {
         let u = u01 * u_min + (1.0 - u01);
         let v = bitgen.next_f64();
         let x = pow(u, -1.0 / am1).floor();
-        if let Some(x) = zipf_accept(x, v, am1, b) {
+        if let Some(x) = zipf_accept(x, v, am1, b, i64::MAX) {
             return x;
         }
     }
@@ -1210,11 +1210,11 @@ pub fn random_zipf<B: BitGen + ?Sized>(bitgen: &mut B, a: f64) -> i64 {
 
 /// The acceptance test of the Zipf rejection method.
 #[inline]
-pub(crate) fn zipf_accept(x: f64, v: f64, am1: f64, b: f64) -> Option<i64> {
-    // The real result may be above what can be represented in an i64. Since
+pub(crate) fn zipf_accept(x: f64, v: f64, am1: f64, b: f64, max: i64) -> Option<i64> {
+    // The real result may be above what can be represented in an integer. Since
     // this is a straightforward rejection algorithm, this value can just be
     // rejected.
-    if x > i64::MAX as f64 || x < 1.0 {
+    if x > max as f64 || x < 1.0 {
         return None;
     }
     let t = pow(1.0 + 1.0 / x, am1);

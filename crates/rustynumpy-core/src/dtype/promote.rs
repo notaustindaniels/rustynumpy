@@ -651,8 +651,8 @@ mod tests {
         let p = |a, b| common_typenum(a, b).unwrap();
         assert_eq!(p(Bool, Byte), Byte);
         assert_eq!(p(Byte, UByte), Short);
-        assert_eq!(p(Int, UInt), Long);
-        assert_eq!(p(Long, ULong), Double);
+        assert_eq!(p(Int, UInt), TypeNum::INT64);
+        assert_eq!(p(LongLong, ULongLong), Double);
         assert_eq!(p(Int, Float), Double);
         assert_eq!(p(Short, Float), Float);
         assert_eq!(p(UByte, Half), Half);

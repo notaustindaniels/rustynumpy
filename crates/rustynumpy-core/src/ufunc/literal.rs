@@ -462,7 +462,7 @@ impl Drop for Cell {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dtype::dtype_for_scalar;
+    use crate::dtype::{LONG_IS_64, dtype_for_scalar};
     use TypeNum::*;
 
     fn stored<T: Copy + Default>(literal: Literal, num: TypeNum) -> Result<T> {
@@ -506,14 +506,14 @@ mod tests {
             "Python integer -1 out of bounds for uint32"
         );
         assert_eq!(
-            error(1 << 40, UShort),
-            "Python integer 1099511627776 out of bounds for uint16"
-        );
-        assert_eq!(
             error(-1, ULongLong),
             "Python integer -1 out of bounds for uint64"
         );
-        if size_of::<std::ffi::c_long>() == 8 {
+        if LONG_IS_64 {
+            assert_eq!(
+                error(1 << 40, UShort),
+                "Python integer 1099511627776 out of bounds for uint16"
+            );
             assert_eq!(
                 error(1 << 63, UInt),
                 "Python integer 9223372036854775808 out of bounds for uint32"

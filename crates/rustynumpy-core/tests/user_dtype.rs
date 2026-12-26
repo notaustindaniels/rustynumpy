@@ -277,14 +277,13 @@ static FRACTION: LazyLock<TypeNum> = LazyLock::new(|| {
         };
         from(TypeNum::Byte, from_integers::<i8>);
         from(TypeNum::Short, from_integers::<i16>);
-        from(TypeNum::Int, from_integers::<i32>);
-        from(TypeNum::Long, from_integers::<i64>);
-        from(TypeNum::LongLong, from_integers::<i64>);
+        from(TypeNum::INT32, from_integers::<i32>);
+        from(TypeNum::INT64, from_integers::<i64>);
         let to = |other: TypeNum, func, is_safe| {
             add_cast(num, other, LegacyCast::new(num, other, func, is_safe)).unwrap();
         };
         to(TypeNum::Double, to_floats, true);
-        to(TypeNum::Long, to_integers, false);
+        to(TypeNum::INT64, to_integers, false);
 
         let add = |name: &str, types: &[TypeNum], kernel| {
             let result = find(name).register_loop(num, types, LoopFn::Kernel(kernel), None);
@@ -363,7 +362,7 @@ fn show(array: &RawArray) -> String {
         num if num == *SCALED => list::<f64>(array),
         TypeNum::Bool => list::<bool>(array),
         TypeNum::Double => list::<f64>(array),
-        TypeNum::Long => list::<i64>(array),
+        TypeNum::INT64 => list::<i64>(array),
         other => panic!("cannot show {other:?}"),
     };
     format!("{}{items}", array.dtype)
@@ -790,7 +789,7 @@ fn what_cannot_be_registered() {
          'numpy.dtypes.Float64DType'>. (method: legacy_cast)"
     );
     assert!(cast(own, TypeNum::Object).starts_with("RuntimeError"));
-    assert!(cast(TypeNum::Long, TypeNum::Double).starts_with("ValueError"));
+    assert!(cast(TypeNum::INT64, TypeNum::Double).starts_with("ValueError"));
 
     let add = |main, types: &[TypeNum]| {
         let func = LoopFn::Kernel(add_loop);
