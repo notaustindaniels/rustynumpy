@@ -14,6 +14,8 @@ CASES = [
     "a = np.array([1])\na.astype(order='x')",
     "np.lexsort(np.dtype('i4,f8'), 1)",
     "np.trunc(np.array([(1.5, 2), 3], dtype=object))",
+    "np.array([rational(1, 2)]).var()",
+    "np.array([10**30], dtype=rational)",
     # Common dtypes.
     "a = np.array([], dtype='m')\na.searchsorted(np.array(True))",
     "a = np.array(['2001'], dtype='M8[s]')\na.searchsorted(['a', 1])",
@@ -28,4 +30,6 @@ CASES = [
     "np.nanmedian(np.arange(12, dtype='>m8[s]'))",
     "np.trunc(np.array([(1.5,), 2], dtype=object))",
     "np.correlate(np.array([complex(np.inf, 1)]), [1])",
+    # An order for which quicksort chooses bad pivots, until heapsort goes on.
+    "i = np.arange(512)\na = np.append(i + i % 2 * 511, i * 2 + 1) // 3\nnp.argsort(a.astype('M8[s]'))",
 ]

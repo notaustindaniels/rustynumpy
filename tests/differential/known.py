@@ -107,6 +107,11 @@ KNOWN = [
         "NumPy loses strings of StringDType that are copied onto themselves",
     ),
     (
+        r"(?s)(StringDType|'T').*\bcum\w+\(.*\bout=a\b(?!\[)",
+        r"^value: ",
+        "the same happens to the first one if a running total is written to its input",
+    ),
+    (
         r"(?s)multiply\(.*2 \*\* 6[23]",
         r"^value: out\[.*\] is .* instead of ''( |$)",
         "NumPy removes the old string of an output before it allocates memory for the new one",

@@ -48,8 +48,9 @@ purpose.
   fail. Without the lock, loops over such arrays have to keep the GIL.
 * **Mistakes of NumPy with `StringDType` are not repeated** where they give wrong results:
   string functions respect the byte order of integers, `argsort(axis=None)` and `lexsort`
-  work for arrays that are not contiguous, `np.add.accumulate(a, out=a)` keeps the first
-  string, and errors about dates do not quote what happens to be in memory after the text.
+  work for arrays that are not contiguous, short strings survive if they are copied onto
+  themselves, as by `a.cumsum(out=a)`, and errors about dates do not quote what happens to
+  be in memory after the text.
 
 ## Where NumPy crashes, hangs or reads what it must not
 
@@ -93,6 +94,10 @@ The port raises an exception or returns something sensible instead.
   arguments (`zipf(2000)`, `vonmises(0, 1e17)`), sorting `float16` with AVX-512 on processors
   without AVX512-FP16, and lists that contain themselves in object arrays work or raise an
   exception.
+* In `np.random`, exceptions are raised for an `out` that is no array, for bounds without
+  elements if `integers` or `randint` have a `size` with some, for methods with another object
+  as `self`, such as `np.random.Generator.random(5)`, and if a seed sequence that is written in
+  Python returns too few numbers.
 * Neighborhood iterators work wherever they are moved to. In a one-dimensional array, NumPy's
   still show the surroundings of the first elements after `PyArray_ITER_GOTO1D`.
 
@@ -107,8 +112,6 @@ occurrences of some long, periodic substrings.
   and `.npz` without objects are the same in both.
 * `np.show_config()` describes the Rust build. `rustynumpy.__version__` is the version of
   NumPy, and `rustynumpy.__rustynumpy_version__` that of the port.
-* Functions of `np.random` have no `__code__`. In NumPy they do because they are made by
-  Cython.
 * If several comparisons or additions of an object array fail, only the first exception is
   raised, and the loop stops there. NumPy may go on.
 * More or less memory is used in places: sorting needs a buffer that NumPy does not need, and

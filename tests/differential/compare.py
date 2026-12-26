@@ -179,7 +179,10 @@ def helpers_for(np):
         except Exception as e:
             return clean(f"{type(e).__name__}: {e}")
 
-    helpers = [unaligned, readonly, path, Index, Subclass, attempt]
+    # The type of the numbers for which NumPy's tests define a dtype.
+    rational = importlib.import_module(f"{np.__name__}._core._rational_tests").rational
+
+    helpers = [unaligned, readonly, path, Index, Subclass, attempt, rational]
     _HELPERS[np.__name__] = {helper.__name__: helper for helper in helpers}
     return _HELPERS[np.__name__]
 
@@ -207,8 +210,9 @@ def path(content=None, suffix=""):
 
 
 def clean(text):
-    """Removes what must differ from a message: the name of the package and addresses."""
+    """Removes what must differ from a message: the package's name and folder, and addresses."""
     text = text.replace("rustynumpy", "numpy")
+    text = re.sub(r"""(?<=["'])/[\w./-]*/(?=numpy/)""", "", text)
     return re.sub(r"\b0x[0-9a-fA-F]{6,}", "0x...", text)
 
 

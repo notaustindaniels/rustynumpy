@@ -149,11 +149,17 @@ fn compare_void<'py>(a: &Arr<'py>, b: &Arr<'py>, is_eq: bool) -> PyResult<Obj<'p
     let op = if is_eq { CompareOp::Eq } else { CompareOp::Ne };
     let mut result: Option<Obj<'py>> = None;
     for (field_a, field_b) in fields {
-        let equal = richcompare(
-            &field_view(a, field_a)?,
-            field_view(b, field_b)?.as_any(),
-            op,
-        )?;
+        let (x, y) = (field_view(a, field_a)?, field_view(b, field_b)?);
+        // The dtypes agree about the shapes of subarrays, but `np.matrix` gives views of more
+        // than two dimensions another shape.
+        let subarray_x = x.dims().iter().skip(a.ndim());
+        let subarray_y = y.dims().iter().skip(b.ndim());
+        if x.ndim() + b.ndim() != y.ndim() + a.ndim() || subarray_x.ne(subarray_y) {
+            return Err(PyTypeError::new_err(
+                "Cannot compare subarrays with different shapes. (unreachable error, please report to NumPy devs.)",
+            ));
+        }
+        let equal = richcompare(&x, y.as_any(), op)?;
         let equal = match equal.cast::<PyArray>() {
             // Every element of a subarray has to agree.
             Ok(array) if array.ndim() > ndim => {

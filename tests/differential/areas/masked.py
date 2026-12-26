@@ -6,7 +6,8 @@ a masked array `m`, do something with it, and leave it in a variable: the data b
 mask, the mask, the fill value, and whether the mask is hard or shared are all compared.
 
 `case` chooses between creation, arithmetic, comparisons, reductions, indexing, changes of
-the mask, shapes, sorting and sets, printing, copies and pickles, and records.
+the mask, shapes, sorting and sets, printing, copies and pickles, and records. Functions of
+`np` that know nothing of masks are called with masked arrays as well.
 """
 
 import values as v
@@ -389,14 +390,88 @@ def average(rng, shape):
 
 
 def covariance(rng):
-    """Numbers for which sums and products are exact."""
-    shape = v.shape(rng, rng.choice([1, 2, 2]), 4)
-    m = masked(rng, "i4", shape).replace("dtype='i4'", "dtype='i2'")
-    allow = v.keywords(rng, rowvar=(0.4, "False"), allow_masked=(0.3, rng.choice(["True", "False"])))
-    if rng.random() < 0.3:
-        return f"m = {m}\nnp.ma.corrcoef(m{v.keywords(rng, y=(0.4, 'm[::-1]'))}{allow})  # ulps: 4"
-    extra = v.keywords(rng, y=(0.4, "m[::-1]"), bias=(0.2, "True"), ddof=(0.2, rng.choice(["0", "1", "1.5"])))
-    return f"m = {m}\nnp.ma.cov(m{extra}{allow})  # ulps: 4"
+    """Covariances of small numbers. A mean can be a third, so the last digits are left out."""
+    m = masked_exact(rng, rng.choice(["i4", "f8", "u1", "f4"]), v.shape(rng, rng.choice([1, 2, 2]), 4))
+    given = v.chosen(rng, y=(0.4, "m[::-1]"), rowvar=(0.4, "False"), allow_masked=(0.3, rng.choice(["True", "False"])))
+    function = "corrcoef"
+    if rng.random() < 0.7:
+        function = "cov"
+        given |= v.chosen(rng, bias=(0.2, "True"), ddof=(0.2, rng.choice(["0", "1", "1.5"])))
+    return f"m = {m}\nnp.round(np.ma.{function}(m{v.shuffled(rng, given)}), 6) + 0.0"
+
+
+# Functions that know nothing of masks -----------------------------------------
+#
+# What they make of a masked array depends on the classes that they keep, on when
+# `__array_finalize__` is called and with what, and on the methods that they use.
+
+UNAWARE = [
+    "all(m)", "any(m, axis=0)", "angle(m)", "append(m, n)", "append(m, m, axis=0)", "apply_along_axis(np.sum, 0, m)",
+    "apply_along_axis(np.sort, -1, m)", "apply_over_axes(np.sum, m, [0])", "argmax(m)", "argmin(m, axis=0)",
+    "argpartition(m, 0)", "argsort(m)", "argsort(m, axis=None)", "argwhere(m)", "around(m, 1)", "array(m, copy=None)",
+    "array(m, subok=True)", "array(m, subok=True, ndmin=3)", "array(m, order='F', subok=True)", "array([m, m])",
+    "array([m, m], subok=True)", "array(m, dtype='O')", "array([*m])", "array_equal(m, n)", "array_equiv(m, n)",
+    "array_repr(m)", "array_split(m, 2)", "array_str(m)", "asanyarray(m, dtype='f4')", "asarray(m)", "asarray(m, dtype='f8')",
+    "asarray_chkfinite(m)", "ascontiguousarray(m)", "asfortranarray(m)", "astype(m, 'f4')", "astype(m, m.dtype, copy=False)",
+    "atleast_1d(m)", "atleast_2d(m)", "atleast_3d(m, n)", "average(m, axis=0)", "average(m, weights=m)", "block([[m, m], [m, m]])",
+    "broadcast(m, n).shape", "broadcast_arrays(m, n)", "broadcast_arrays(m, n, subok=True)", "broadcast_to(m, (2, *m.shape))",
+    "broadcast_to(m, (2, *m.shape), subok=True)", "clip(m, 1, 3)", "clip(m, n, None)", "column_stack([m, m])", "common_type(m)",
+    "compress([1, 0], m, axis=0)", "concatenate([m, m])", "concatenate([m, m.data], axis=None)", "copy(m)", "copy(m, subok=True)",
+    "concatenate([m], dtype='f4', casting='unsafe')", "count_nonzero(m)", "count_nonzero(m, axis=0)", "cumsum(m)",
+    "cumprod(m, axis=0)", "cumulative_sum(m, axis=0)", "delete(m, 0)", "delete(m, [0, -1], axis=0)", "diag(m)", "diagflat(m)",
+    "diagonal(m)", "diff(m)", "diff(m, axis=0, prepend=0)", "digitize(m, [0, 2])", "dstack([m, m])", "ediff1d(m)",
+    "empty_like(m).mask", "expand_dims(m, 0)", "extract(m > 0, m)", "fix(m)", "flatnonzero(m)", "flip(m)", "flip(m, 0)",
+    "full_like(m, 3)", "full_like(m, n)", "gradient(m)", "histogram(m, bins=3)", "histogram(m, bins=[0, 1, 2], weights=m)",
+    "hsplit(m, 1)", "hstack([m, m])", "imag(m)", "insert(m, 0, 1)", "insert(m, 1, m[0], axis=0)", "interp(m, [0, 1, 2], [3, 4, 5])",
+    "intersect1d(m, n)", "isclose(m, n)", "isclose(m, m, equal_nan=True)", "allclose(m, n)", "iscomplex(m)", "iscomplexobj(m)",
+    "isin(m, [1, 2])", "isposinf(m)", "isreal(m)", "kron(m, m)", "lexsort((m, m))", "lib.stride_tricks.sliding_window_view(m, 1)",
+    "lib.stride_tricks.as_strided(m, subok=True)", "lib.stride_tricks.sliding_window_view(m, 1, subok=True)", "mean(m, axis=0)",
+    "mean(m, keepdims=True)", "median(m)", "median(m, axis=0)", "meshgrid(m, m)", "min_scalar_type(m)", "moveaxis(m, 0, -1)",
+    "nan_to_num(m)", "nanmax(m)", "nanmean(m, axis=0)", "nanmedian(m)", "nansum(m, axis=0)", "nanstd(m)", "nonzero(m)",
+    "ones_like(m)", "pad(m, 1)", "pad(m, 1, mode='edge')", "pad(m, (1, 2), mode='mean')", "partition(m, 0)", "percentile(m, 30)",
+    "quantile(m, [0.5, 1], axis=0)", "piecewise(m, [m > 0], [1, -1])", "polyval([1, 2], m)", "prod(m, axis=0)", "ptp(m)",
+    "ptp(m, axis=0)", "ravel(m)", "ravel(m, order='F')", "real(m)", "real_if_close(m)", "repeat(m, 2)", "repeat(m, 2, axis=0)",
+    "require(m, requirements='F')", "require(m, 'f4', ['C', 'E'])", "reshape(m, -1)", "resize(m, (2, 3))", "result_type(m, n)",
+    "roll(m, 1)", "roll(m, 1, axis=0)", "rollaxis(m, -1)", "rot90(m)", "searchsorted(np.sort(m, axis=None), n)",
+    "searchsorted([0, 1], m)", "select([m > 0, m < 0], [m, -m])", "setdiff1d(m, n)", "sinc(m)", "sort(m, axis=0)", "sort(m, axis=None)",
+    "sort_complex(m)", "split(m, 1)", "squeeze(m)", "stack([m, m])", "stack([m, m], axis=-1)", "std(m, axis=0)",
+    "sum(m, axis=0, keepdims=True)", "sum(m, where=[True])", "sum(m, initial=5)", "swapaxes(m, 0, -1)", "take(m, [0, -1])",
+    "take(m, 0, axis=0)", "take(m, 0)", "take_along_axis(m, np.argsort(m, 0), 0)", "tile(m, 2)", "trace(m)", "transpose(m)",
+    "trapezoid(m)", "tril(m)", "triu(m, 1)", "trim_zeros(m)", "union1d(m, n)", "unique(m)", "unique(m, axis=0)",
+    "unique(m, return_index=True, return_inverse=True, return_counts=True)", "unwrap(m)", "var(m)", "var(m, axis=0, ddof=1)",
+    "vectorize(lambda x: x + 1)(m)", "vsplit(m, 1)", "vstack([m, m])", "where(m > 0, m, 0)", "where(m > 0, 0, n)", "where(m)",
+    "zeros_like(m)", "nditer(m).operands", "nditer([m, None]).operands[1].shape", "matrix_transpose(m)", "unstack(m)",
+    "frombuffer(m.tobytes(), m.dtype)", "can_cast(m.dtype, 'i4')", "may_share_memory(m, m)", "isscalar(m)", "iterable(m)",
+    "asmatrix(m)", "char.add(m, m)", "strings.upper(m)", "linalg.diagonal(m)", "i0(m)", "nanpercentile(m, 50, axis=0)",
+]  # fmt: skip
+# These add products. The numbers are small ones, and the last digits are left out.
+PRODUCTS = [
+    "dot(m, n)", "inner(m, n)", "vdot(m, n)", "outer(m, n)", "tensordot(m, n, 0)", "tensordot(m, n, 1)", "matmul(m, n)", "vecdot(m, m)",
+    "einsum('...i,...i', m, m)", "einsum('i...->...', m)", "linalg.norm(m)", "linalg.norm(m, axis=0)", "cov(m)", "corrcoef(m)",
+    "convolve(m, n)", "correlate(m, n, 'full')", "fft.fft(m)", "fft.rfft(m, axis=0)", "linalg.det(m)", "linalg.matrix_power(m, 2)",
+    "cross(m, m)", "polyfit([1, 2, 3], m, 1)", "linalg.multi_dot([m, n])",
+    "matmul(m, m, out=m)",
+]  # fmt: skip
+CHANGES = [
+    "copyto(m, n)", "copyto(m, 5, where=m > 0)", "copyto(m.data, n)", "putmask(m, m > 0, 1)", "putmask(m, [1, 0], n)", "place(m, m > 0, [1])",
+    "put(m, 0, 1)", "put(m, [0, -1], n)", "put_along_axis(m, np.argsort(m, 0), 0, 0)", "fill_diagonal(m, 5)", "add(m, 1, out=m)",
+    "add.at(m, 0, n)", "sum(m, axis=0, out=m[0])", "cumsum(m, out=m)", "clip(m, 0, 1, out=m)", "take(m, [0, 1], out=m)",
+    "ndarray.sort(m)", "ndarray.partition(m, 0)", "ndarray.fill(m, 3)", "ndarray.__setitem__(m, 0, n)", "nan_to_num(m, copy=False)",
+    "maximum.accumulate(m, out=m)", "concatenate([m, m], out=np.ma.zeros(2 * len(m)))",
+]  # fmt: skip
+
+
+def unaware(rng):
+    shape = small_shape(rng, 1, 1, 2, 2, 3, 0)
+    chosen = rng.random()
+    if chosen < 0.15:
+        lines = "".join(f"{name} = {masked_exact(rng, rng.choice(NUMBERS), small_shape(rng, 1, 2))}\n" for name in "mn")
+        return f"{lines}r = np.round(np.{rng.choice(PRODUCTS)}, 6) + 0.0"
+    other = v.mostly(rng, [masked(rng, None, v.broadcastable(rng, shape))], ["5", "np.ma.masked", "[1]", "None"], 0.2)
+    lines = f"m = {masked(rng, None, shape)}\nn = {other}\n"
+    if chosen < 0.3:
+        return f"{lines}r = np.{rng.choice(CHANGES)}"
+    return f"{lines}r = np.{rng.choice(UNAWARE)}"
 
 
 # Indexing --------------------------------------------------------------------
@@ -714,5 +789,5 @@ def records(rng):
 
 
 def case(rng):
-    kinds = [creation, arithmetic, functions, reductions, indexing, shapes, parts, sorting, printing, copies, records]
-    return rng.choices(kinds, [12, 20, 7, 15, 20, 10, 5, 8, 6, 6, 5])[0](rng)
+    kinds = [creation, arithmetic, functions, reductions, unaware, indexing, shapes, parts, sorting, printing, copies, records]
+    return rng.choices(kinds, [12, 20, 7, 15, 15, 20, 10, 5, 8, 6, 6, 5])[0](rng)
