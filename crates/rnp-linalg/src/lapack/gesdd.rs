@@ -4,10 +4,10 @@
 use super::Error;
 use super::bdsdc::{bdsdc, singular_values};
 use super::bidiag::gebrd;
-use super::householder::{copy_transposed, geqrf, ormqr};
+use super::householder::{copy_transposed, geqrf, orgqr};
 use super::rotations::{lascl, lascl_slice, scale_fully};
 use crate::blas::level2::Op;
-use crate::blas::level3::Side;
+use crate::blas::level3::gemm_v;
 use crate::scalar::{Real, Scalar};
 use crate::view::{Mat, disjoint};
 use rnp_math::Float;
@@ -148,7 +148,7 @@ pub fn gesdd<T: Scalar>(
             Mat::packed(&mut short_buf, short, short)
         };
         copy_real(short_real, short_out);
-        // The longer side, extended by zeros and, if square, by ones.
+        // The longer side.
         let count = if vectors == SvdVectors::Full {
             long
         } else {
@@ -161,26 +161,30 @@ pub fn gesdd<T: Scalar>(
         } else {
             u
         };
-        long_out.fill(T::zero(), T::one());
-        copy_real(long_real, long_out.sub(0, 0, short, short));
-
-        let core = long_out.sub(0, 0, short, short);
-        match (reduce, wide) {
-            (true, false) => {
+        if reduce {
+            let mut core = vec![T::zero(); order];
+            let core = Mat::packed(&mut core, short, short);
+            copy_real(long_real, core);
+            if wide {
+                reflections.apply_p(Op::N, true, b, core);
+                reflections.apply_q(Op::N, b, short_out);
+            } else {
                 reflections.apply_q(Op::N, b, core);
                 reflections.apply_p(Op::N, true, b, short_out);
             }
-            (true, true) => {
-                reflections.apply_p(Op::N, true, b, core);
-                reflections.apply_q(Op::N, b, short_out);
+            for j in 0..short {
+                let reflection = a.col_at(j, j, long - j);
+                long_out.col_at(j, j, long - j).copy_from(reflection);
             }
-            (false, _) => {
-                reflections.apply_q(Op::N, b, long_out);
-                reflections.apply_p(Op::N, true, b, short_out);
-            }
-        }
-        if reduce {
-            ormqr(Side::Left, Op::N, a, &tau, long_out);
+            orgqr(long_out, &tau);
+            let q = long_out.sub(0, 0, long, short);
+            gemm_v(Op::N, Op::N, T::one(), q, core, T::zero(), a);
+            q.copy_from(a);
+        } else {
+            long_out.fill(T::zero(), T::one());
+            copy_real(long_real, long_out.sub(0, 0, short, short));
+            reflections.apply_q(Op::N, b, long_out);
+            reflections.apply_p(Op::N, true, b, short_out);
         }
         copy_transposed(if wide { long_out } else { short_out }, false, vt);
     }
