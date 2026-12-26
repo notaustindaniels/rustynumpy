@@ -11,7 +11,9 @@ use std::io::{self, Write};
 use std::str::FromStr;
 use std::sync::{Arc, RwLock};
 
-use rustynumpy_math::fpe::{self, FpFlags};
+use rustynumpy_math::fpe;
+/// Kinds of floating point errors, for [`report`], [`ignoring`] and [`ErrState::with_mode`].
+pub use rustynumpy_math::fpe::FpFlags;
 
 use crate::error::{Error, Result};
 use crate::warnings::{self, Category};

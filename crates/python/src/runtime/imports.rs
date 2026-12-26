@@ -69,6 +69,7 @@ imports! {
         TOO_HARD_ERROR = "TooHardError",
         VISIBLE_DEPRECATION_WARNING = "VisibleDeprecationWarning",
     }
+    "numpy.ma.core" { MASKED_ARRAY_FUTURE_WARNING = "MaskedArrayFutureWarning" }
     "numpy._globals" {
         COPY_MODE = "_CopyMode", NO_VALUE = "_NoValue",
         SIGNATURE_DESCRIPTOR = "_signature_descriptor",
