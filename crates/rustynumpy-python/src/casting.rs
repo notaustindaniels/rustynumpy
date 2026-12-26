@@ -160,8 +160,9 @@ pub fn promote_types<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj
             ".promote_types() takes no keyword arguments"
         )));
     }
-    let ([a, b], []) = args.parse_required("promote_types", ["", ""], [])?;
-    let (a, b) = (optional_descr(Some(a))?, optional_descr(Some(b))?);
+    let (a, b) = args.parse_with("promote_types", ["", ""], |[a, b]| {
+        Ok((optional_descr(a)?, optional_descr(b)?))
+    })?;
     let (Some(a), Some(b)) = (a, b) else {
         return Err(PyTypeError::new_err("did not understand one of the types"));
     };

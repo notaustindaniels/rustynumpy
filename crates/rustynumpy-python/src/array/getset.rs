@@ -8,7 +8,9 @@ use crate::support::convert::optional_shape_arg;
 use crate::support::{View, deprecated};
 use pyo3::exceptions::*;
 use rustynumpy_core::dtype::ByteOrderChange;
+use rustynumpy_core::index::Argument;
 use rustynumpy_core::shape;
+use std::borrow::Borrow;
 use std::ops::Range;
 
 /// The `tp_getset` table of `ndarray`.
@@ -106,9 +108,16 @@ pub fn flat<'py>(slf: &Arr<'py>) -> PyResult<Obj<'py>> {
 /// `arr.flat = value`: repeats the values as often as they fit.
 pub fn set_flat<'py>(slf: &Arr<'py>, value: Option<&Obj<'py>>) -> PyResult<()> {
     let value = value.ok_or_else(|| cannot_delete("flat iterator"))?;
+    slf.require_writeable("array")?;
     check_copyswap(slf.dtype())?;
+    // This may change the array.
+    let dtype = slf.dtype().clone();
+    let values = ObjectArg(value)
+        .into_array(&dtype, Casting::Unsafe)
+        .or_raise()?;
+    let values: &RawArray = values.borrow();
     // SAFETY: the array is alive, and the lock is held.
-    unsafe { rustynumpy_core::index::set_flat(&slf.raw(), ObjectArg(value)).or_raise() }
+    unsafe { rustynumpy_core::index::set_flat(&slf.raw(), values).or_raise() }
 }
 
 pub fn transposed<'py>(slf: &Arr<'py>) -> PyResult<Obj<'py>> {

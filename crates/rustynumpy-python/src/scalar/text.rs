@@ -165,6 +165,10 @@ fn integer_text(slf: &Obj<'_>, num: TypeNum) -> String {
 pub fn repr<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
     let py = slf.py();
     let num = typenum_of(slf).expect("a method of scalars");
+    if num == TypeNum::Void && has_fields(slf)? {
+        // This looks at the legacy mode itself.
+        return imported!(py, "._core.arrayprint", "_void_scalar_to_string")?.call1((slf, true));
+    }
     let mode = legacy_mode(py)?;
     let old = mode <= LegacyMode::V1_25;
     Ok(text(
@@ -184,10 +188,6 @@ pub fn repr<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
             }
             TypeNum::String => bytes_repr(slf.cast::<PyBytes>()?.as_bytes(), mode),
             TypeNum::Unicode => str_repr(&code_points(slf)?, mode),
-            TypeNum::Void if has_fields(slf)? => {
-                return imported!(py, "._core.arrayprint", "_void_scalar_to_string")?
-                    .call1((slf, true));
-            }
             // SAFETY: a `void` scalar.
             TypeNum::Void => void_repr(unsafe { void_bytes(slf) }, mode),
             TypeNum::Datetime | TypeNum::Timedelta => {

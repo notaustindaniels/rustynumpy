@@ -177,6 +177,13 @@ fn any_of<'py>(ufunc: &str, a: &Obj<'py>, b: &Obj<'py>) -> PyResult<bool> {
     np.call_method1("any", (truth,))?.is_truthy()
 }
 
+/// `np.all(np.<ufunc>(a, b))`
+fn all_of<'py>(ufunc: &str, a: &Obj<'py>, b: &Obj<'py>) -> PyResult<bool> {
+    let np = np(a.py())?;
+    let truth = np.getattr(ufunc)?.call1((a, b))?;
+    np.call_method1("all", (truth,))?.is_truthy()
+}
+
 /// The number of elements that NumPy computes for a shape. The product can wrap around.
 fn product(shape: &[isize]) -> isize {
     shape.iter().fold(1, |n, &dim| n.wrapping_mul(dim))

@@ -1,16 +1,19 @@
 //! Drawing from distributions into arrays: the shared code of `_common.pyx`.
 
 use super::state::{Source, session};
-use super::{OrRaiseRandom, c_integer, dtype_of};
+use super::{OrRaiseRandom, all_of, any_of, c_integer, dtype_of, np};
 use crate::array::ctors::as_array_of;
 use crate::prelude::*;
-use crate::support::convert::shape_arg;
+use crate::support::convert::{shape_arg, vec_for};
 use crate::support::type_name_of;
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::types::{PyFloat, PyInt};
 use rustynumpy_core::Element;
-use rustynumpy_core::random_kernels::constraints::Constraint;
+use rustynumpy_core::random_kernels::constraints::{
+    Constraint, LEGACY_POISSON_LAM_MAX, POISSON_LAM_MAX,
+};
 use rustynumpy_core::raw::StridedLoop;
+use std::ffi::c_long;
 
 /// Types of results. Single numbers become Python numbers.
 pub trait Output: Element + Default {
@@ -213,6 +216,12 @@ impl<'a, 'py> Param<'a, 'py> {
         if matches!(self.constraint, Constraint::None) {
             return Ok(());
         }
+        // NumPy also looks at the numbers themselves in one case.
+        let is_contiguous = array.raw().is_c_contiguous() || array.raw().is_f_contiguous();
+        let is_plain = matches!(self.constraint, Constraint::Bounded01) && is_contiguous;
+        if !array.is_base_class() && !is_plain {
+            return self.check_by_functions(array);
+        }
         let is_valid = all(array, |value| {
             self.constraint
                 .check(self.name, self.as_double(value))
@@ -222,12 +231,65 @@ impl<'a, 'py> Param<'a, 'py> {
             return Ok(());
         }
         // Which error it is depends on all elements.
-        let mut values = Vec::with_capacity(array.size());
+        let mut values = vec_for(array.size())?;
         all(array, |value| {
             values.push(self.as_double(value));
             true
         });
         self.constraint.check_all(self.name, values).or_raise()
+    }
+
+    /// `check_array_constraint` for an array of another class. Functions can do something else
+    /// for it: those for `np.ma.MaskedArray` leave out the masked elements.
+    fn check_by_functions(&self, array: &Obj<'py>) -> PyResult<()> {
+        let np = np(array.py())?;
+        let number = |value: f64| PyFloat::new(array.py(), value).into_any();
+        let any = |comparison: &str, limit: f64| any_of(comparison, array, &number(limit));
+        let all = |comparison: &str, limit: f64| all_of(comparison, array, &number(limit));
+        let is_nan = || np.call_method1("isnan", (array,));
+        // The error only depends on what is wrong: numbers that are too low or too high, or NaN.
+        let (low, high) = (-1.0, f64::INFINITY);
+        let wrong = match self.constraint {
+            Constraint::None => None,
+            Constraint::NonNegative => {
+                let is_number = np.call_method1("logical_not", (is_nan()?,))?;
+                let is_negative = np.call_method1("signbit", (array,))?;
+                any_of("logical_and", &is_number, &is_negative)?.then_some(low)
+            }
+            Constraint::PositiveNotNan if np.call_method1("any", (is_nan()?,))?.is_truthy()? => {
+                Some(f64::NAN)
+            }
+            Constraint::Positive | Constraint::PositiveNotNan => {
+                any("less_equal", 0.0)?.then_some(low)
+            }
+            Constraint::Bounded01 => {
+                (!all("greater_equal", 0.0)? || !all("less_equal", 1.0)?).then_some(low)
+            }
+            Constraint::BoundedGt01 => {
+                (!all("greater", 0.0)? || !all("less_equal", 1.0)?).then_some(low)
+            }
+            Constraint::BoundedLt01 => {
+                (!all("greater_equal", 0.0)? || !all("less", 1.0)?).then_some(low)
+            }
+            Constraint::Gt1 => (!all("greater", 1.0)?).then_some(low),
+            Constraint::Gte1 => (!all("greater_equal", 1.0)?).then_some(low),
+            Constraint::Poisson if !all("less_equal", POISSON_LAM_MAX)? => Some(high),
+            Constraint::LegacyPoisson if !all("less_equal", LEGACY_POISSON_LAM_MAX)? => Some(high),
+            Constraint::Poisson
+            | Constraint::LegacyPoisson
+            | Constraint::LegacyNonNegativeInboundsLong
+                if !all("greater_equal", 0.0)? =>
+            {
+                Some(low)
+            }
+            Constraint::Poisson | Constraint::LegacyPoisson => None,
+            Constraint::LegacyNonNegativeInboundsLong => {
+                (!all("less_equal", c_long::MAX as f64)?).then_some(high)
+            }
+        };
+        wrong.map_or(Ok(()), |wrong| {
+            self.constraint.check_all(self.name, [wrong]).or_raise()
+        })
     }
 }
 
@@ -236,14 +298,15 @@ pub fn all(array: &Arr<'_>, mut f: impl FnMut(Bits) -> bool) -> bool {
     let array = array.raw();
     let ops = [(array.data, &array.strides[..])];
     let mut result = true;
-    let done = StridedLoop::new_c_order(&array.shape, ops).for_each(|[data], [stride], n| {
-        for i in 0..n as isize {
+    StridedLoop::new_c_order(&array.shape, ops)
+        .for_each(|[data], [stride], n| {
             // SAFETY: an aligned element of the array.
-            result = result && f(unsafe { data.wrapping_offset(i * stride).cast::<Bits>().read() });
-        }
-        Ok(())
-    });
-    result && done.is_ok()
+            let element = |i| unsafe { data.wrapping_offset(i * stride).cast::<Bits>().read() };
+            result = result && (0..n as isize).all(|i| f(element(i)));
+            Ok(())
+        })
+        .expect("does not fail");
+    result
 }
 
 /// Converts parameters to arrays, or returns `None` if all are single numbers.

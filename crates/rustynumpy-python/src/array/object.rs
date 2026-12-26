@@ -3,7 +3,7 @@
 
 use super::ArrayObject;
 use super::ctors::{Layout, Memory, Options, allocate, fill_none, view_memory};
-use crate::descr::construct::from_object;
+use crate::descr::construct::optional_descr;
 use crate::prelude::*;
 use crate::support::convert::{
     Chunk, buffer_arg, optional_shape_arg, order_arg, parsed_long_long, shape_arg,
@@ -28,7 +28,7 @@ pub fn new<'py>(cls: &Bound<'py, PyType>, args: &Args<'_, 'py>) -> PyResult<Obj<
         |[shape], [dtype, buffer, offset, strides, order]| {
             Ok((
                 shape_arg(shape?)?,
-                dtype.map(|dtype| from_object(dtype, false)).transpose()?,
+                optional_descr(dtype)?,
                 buffer_arg(buffer)?,
                 offset.map_or(Ok(0), parsed_long_long)? as isize,
                 optional_shape_arg(strides)?,
@@ -154,7 +154,7 @@ fn over_buffer<'py>(
 
 /// Whether the elements of an array in the memory of `owner` are such as this has itself, so
 /// that they are valid even if they contain references. They must not be empty.
-fn has_same_objects(owner: &Obj<'_>, dtype: &DType, offset: isize, strides: &[isize]) -> bool {
+pub fn has_same_objects(owner: &Obj<'_>, dtype: &DType, offset: isize, strides: &[isize]) -> bool {
     let itemsize = dtype.itemsize() as isize;
     let is_same_dtype = owner
         .cast::<PyArray>()

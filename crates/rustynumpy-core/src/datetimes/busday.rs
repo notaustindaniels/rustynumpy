@@ -15,6 +15,7 @@ use crate::error::Result;
 use crate::flags::{Casting, Order};
 use crate::nditer::{IterFlags, IterOperand, IterOptions, NdIter, OpFlags};
 use crate::raw::RawArray;
+use crate::select::lanes::no_memory;
 use crate::transfer;
 
 /// `datetime64[D]`, the type of all dates here.
@@ -197,7 +198,11 @@ pub unsafe fn holidays(array: &RawArray) -> Result<Vec<i64>> {
     if array.ndim() != 1 {
         return Err(DatetimeError::HolidaysDimension.into());
     }
-    let mut holidays = vec![0i64; array.size()];
+    let mut holidays = Vec::new();
+    holidays
+        .try_reserve_exact(array.size())
+        .map_err(|_| no_memory())?;
+    holidays.resize(array.size(), 0);
     let out = RawArray::contiguous(holidays.as_mut_ptr().cast(), &array.shape, dates(), true);
     // SAFETY: the input is valid, and `out` describes the vector.
     unsafe { transfer::assign_array(&out, array, None, Casting::Unsafe)? };

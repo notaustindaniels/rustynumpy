@@ -154,19 +154,25 @@ fn prepend_ones<'py>(array: Arr<'py>, ndmin: usize, order: Order) -> PyResult<Ar
 }
 
 pub fn array<'py>(_py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    let ([object], [dtype, copy, order, subok, ndmin, ndmax, like]) = args.parse_required(
+    let (object, dtype, copy, order, subok, ndmin, ndmax, like) = args.parse_with(
         "array",
-        ["object"],
         [
-            "|dtype", "$copy", "$order", "$subok", "$ndmin", "$ndmax", "$like",
+            "object", "|dtype", "$copy", "$order", "$subok", "$ndmin", "$ndmax", "$like",
         ],
+        |[object, dtype, copy, order, subok, ndmin, ndmax, like]| {
+            Ok((
+                object,
+                DTypeArg::optional(dtype)?,
+                copy_arg(copy, CopyMode::Always)?,
+                order_arg(order, Order::Keep)?,
+                bool_arg(subok, false)?,
+                ndmin.map_or(Ok(0), python_int_arg)?,
+                ndmax.map_or(Ok(MAXDIMS as i32), python_int_arg)?,
+                like,
+            ))
+        },
     )?;
-    let dtype = DTypeArg::optional(dtype)?;
-    let copy = copy_arg(copy, CopyMode::Always)?;
-    let order = order_arg(order, Order::Keep)?;
-    let subok = bool_arg(subok, false)?;
-    let ndmin = ndmin.map_or(Ok(0), python_int_arg)?;
-    let ndmax = ndmax.map_or(Ok(MAXDIMS as i32), python_int_arg)?;
+    let object = object.expect("a required argument");
     honour_like!("array", like, args);
     if !(0..=MAXDIMS as i32).contains(&ndmax) {
         return Err(PyValueError::new_err(format!(
@@ -188,15 +194,17 @@ pub fn array<'py>(_py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> 
 }
 
 fn as_array<'py>(name: &str, args: &Args<'_, 'py>, subok: bool) -> PyResult<Obj<'py>> {
-    let ([a], [dtype, order, device, copy, like]) = args.parse_required(
+    let (a, dtype, order, copy, like) = args.parse_with(
         name,
-        ["a"],
-        ["|dtype", "|order", "$device", "$copy", "$like"],
+        ["a", "|dtype", "|order", "$device", "$copy", "$like"],
+        |[a, dtype, order, device, copy, like]| {
+            let dtype = DTypeArg::optional(dtype)?;
+            let order = order_arg(order, Order::Keep)?;
+            check_device(device)?;
+            Ok((a, dtype, order, copy_arg(copy, CopyMode::IfNeeded)?, like))
+        },
     )?;
-    let dtype = DTypeArg::optional(dtype)?;
-    let order = order_arg(order, Order::Keep)?;
-    check_device(device)?;
-    let copy = copy_arg(copy, CopyMode::IfNeeded)?;
+    let a = a.expect("a required argument");
     if let Some(like) = like.filter(|like| !like.is_none())
         && let Some(result) = dispatch_like(name, like, args)?
     {
@@ -224,8 +232,11 @@ pub fn asanyarray<'py>(_py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'
 }
 
 fn as_contiguous<'py>(name: &str, args: &Args<'_, 'py>, order: Order) -> PyResult<Obj<'py>> {
-    let ([a], [dtype, like]) = args.parse_required(name, ["a"], ["|dtype", "$like"])?;
-    let dtype = DTypeArg::optional(dtype)?;
+    let (a, dtype, like) =
+        args.parse_with(name, ["a", "|dtype", "$like"], |[a, dtype, like]| {
+            Ok((a, DTypeArg::optional(dtype)?, like))
+        })?;
+    let a = a.expect("a required argument");
     if let Some(like) = like.filter(|like| !like.is_none())
         && let Some(result) = dispatch_like(name, like, args)?
     {
@@ -285,12 +296,18 @@ pub fn copyto<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> 
 /// `np.empty` and `np.zeros`
 fn blank<'py>(name: &str, args: &Args<'_, 'py>, zeroed: bool) -> PyResult<Obj<'py>> {
     let py = args.py();
-    let ([shape], [dtype, order, device, like]) =
-        args.parse_required(name, ["shape"], ["|dtype", "|order", "$device", "$like"])?;
-    let shape = shape_arg(shape)?;
-    let dtype = DTypeArg::optional(dtype)?.concrete()?;
-    let order = order_arg(order, Order::C)?;
-    check_device(device)?;
+    let (shape, dtype, order, like) = args.parse_with(
+        name,
+        ["shape", "|dtype", "|order", "$device", "$like"],
+        |[shape, dtype, order, device, like]| {
+            let shape = shape.map(shape_arg).transpose()?;
+            let dtype = DTypeArg::optional(dtype)?.concrete()?;
+            let order = order_arg(order, Order::C)?;
+            check_device(device)?;
+            Ok((shape, dtype, order, like))
+        },
+    )?;
+    let shape = shape.expect("a required argument");
     if let Some(like) = like.filter(|like| !like.is_none())
         && let Some(result) = dispatch_like(name, like, args)?
     {

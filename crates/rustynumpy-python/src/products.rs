@@ -12,6 +12,7 @@ use crate::support::convert::correlate_mode_arg;
 use crate::support::detach_unless;
 use crate::ufunc::lookup;
 use pyo3::exceptions::{PyTypeError, PyValueError};
+use rustynumpy_core::dims::c_strides;
 use rustynumpy_core::flags::CorrelateMode;
 use rustynumpy_core::overlap::{Overlap, solve_may_share_memory};
 use rustynumpy_core::products::{self, Correlation};
@@ -34,13 +35,16 @@ fn operands<'py>(
 /// The array that a product is written to (`new_array_for_sum`): a new one, whose class is
 /// that of the operand with the higher priority, or `out`. If that overlaps an operand, it
 /// is a copy to write back.
+///
+/// Its memory is also returned as an array of the given shape, because `__array_finalize__` may
+/// have changed that of the new one. `np.matrix` does it, for example.
 fn output<'py>(
     a: &Arr<'py>,
     b: &Arr<'py>,
     out: Option<&Arr<'py>>,
     shape: &[isize],
     dtype: &DType,
-) -> PyResult<Arr<'py>> {
+) -> PyResult<(Arr<'py>, RawArray)> {
     let Some(out) = out else {
         let like = if a.get_type().is(&b.get_type())
             || priority(b.as_any(), 0.0) <= priority(a.as_any(), 0.0)
@@ -55,7 +59,11 @@ fn output<'py>(
             finalize: Some(like.as_any()),
             ..Options::default()
         };
-        return allocate(a.py(), dtype, shape, Layout::C, options);
+        let result = allocate(a.py(), dtype, shape, Layout::C, options)?;
+        let strides = c_strides(shape, dtype.itemsize() as isize);
+        let memory = RawArray::new(result.data(), shape, &strides, dtype.clone(), true);
+        check_size(&result, &memory)?;
+        return Ok((result, memory));
     };
     let needed = ArrayFlags::C_CONTIGUOUS | ArrayFlags::ALIGNED | ArrayFlags::WRITEABLE;
     if out.ndim() != shape.len()
@@ -72,12 +80,15 @@ fn output<'py>(
     }
     let is_apart =
         |array: &Arr<'py>| solve_may_share_memory(&out.raw(), &array.raw(), 1) == Overlap::No;
-    if is_apart(a) && is_apart(b) {
-        return Ok(out.clone());
-    }
-    let buffer = new_like(out, Order::C, None, None, false)?;
-    set_writeback_base(&buffer, out)?;
-    Ok(buffer)
+    let result = if is_apart(a) && is_apart(b) {
+        out.clone()
+    } else {
+        let buffer = new_like(out, Order::C, None, None, false)?;
+        set_writeback_base(&buffer, out)?;
+        buffer
+    };
+    let memory = result.raw().detached();
+    Ok((result, memory))
 }
 
 /// The matrix product of two objects (`PyArray_MatrixProduct2`).
@@ -104,7 +115,9 @@ fn product_of<'py>(
     out: Option<&Arr<'py>>,
 ) -> PyResult<Obj<'py>> {
     let py = a.py();
-    let result = if products::is_multiplication(&a.raw(), &b.raw()) {
+    // Before `__array_finalize__` of the result can change them.
+    let (raw_a, raw_b) = (a.raw(), b.raw());
+    let result = if products::is_multiplication(&raw_a, &raw_b) {
         let args: SmallVec<[&Obj<'py>; 3]> = [Some(a), Some(b), out]
             .into_iter()
             .flatten()
@@ -112,24 +125,21 @@ fn product_of<'py>(
             .collect();
         apply(Op::multiply, &args)?
     } else {
-        let shape = products::dot_shape(a.dims(), b.dims()).or_raise()?;
-        let (first, second) = if products::swaps_operands(&a.raw(), &b.raw()) {
+        let shape = products::dot_shape(&raw_a.shape, &raw_b.shape).or_raise()?;
+        let (first, second) = if products::swaps_operands(&raw_a, &raw_b) {
             (b, a)
         } else {
             (a, b)
         };
-        let result = output(first, second, out, &shape, dtype)?;
-        {
-            let (a, b, result) = (a.raw(), b.raw(), result.raw());
-            let terms = a.shape.last().map_or(1, |&n| n as usize);
-            let work = result.size().saturating_mul(terms);
-            // SAFETY: arrays of the same dtype, which are aligned and in native byte order.
-            // The result has the right shape, is contiguous and overlaps none of them.
-            detach_unless(py, dtype.needs_api(), work, || unsafe {
-                products::dot_into(&a, &b, &result)
-            })
-            .or_raise()?;
-        }
+        let (result, memory) = output(first, second, out, &shape, dtype)?;
+        let terms = raw_a.shape.last().map_or(1, |&n| n as usize);
+        let work = memory.size().saturating_mul(terms);
+        // SAFETY: arrays of the same dtype, which are aligned and in native byte order.
+        // The memory has the right shape, is contiguous and overlaps none of them.
+        detach_unless(py, dtype.needs_api(), work, || unsafe {
+            products::dot_into(&raw_a, &raw_b, &memory)
+        })
+        .or_raise()?;
         resolve_writeback(&result)?;
         out.unwrap_or(&result).clone().into_any()
     };
@@ -167,15 +177,13 @@ pub fn vdot<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     // array must have as many elements as the first one, nevertheless.
     let a = reshape_to_dims(&array(a)?.0, &[-1])?;
     let b = reshape_to_dims(&array(b)?.0, &[a.size() as isize])?;
-    let result = output(&a, &b, None, &[], &dtype)?;
-    {
-        let (a, b, result) = (a.raw(), b.raw(), result.raw());
-        // SAFETY: as in `product_of`.
-        detach_unless(py, dtype.needs_api(), a.size(), || unsafe {
-            products::vdot_into(&a, &b, &result)
-        })
-        .or_raise()?;
-    }
+    let (raw_a, raw_b) = (a.raw(), b.raw());
+    let (result, memory) = output(&a, &b, None, &[], &dtype)?;
+    // SAFETY: as in `product_of`.
+    detach_unless(py, dtype.needs_api(), raw_a.size(), || unsafe {
+        products::vdot_into(&raw_a, &raw_b, &memory)
+    })
+    .or_raise()?;
     unwrap_0d(result)
 }
 
@@ -198,19 +206,17 @@ fn correlate_with<'py>(
     };
     let plan = Correlation::new(a.size(), v.size(), mode).or_raise()?;
     let (long, short) = if plan.is_inverted { (&v, &a) } else { (&a, &v) };
-    let result = output(long, short, None, &[plan.len as isize], &dtype)?;
-    {
-        let (long, short, result) = (long.raw(), short.raw(), result.raw());
-        // SAFETY: as in `product_of`. The vectors have the lengths of the plan.
-        detach_unless(py, dtype.needs_api(), result.size(), || unsafe {
-            plan.run(&long, &short, &result)?;
-            if is_new && plan.is_inverted {
-                products::reverse(&result);
-            }
-            Ok(())
-        })
-        .or_raise()?;
-    }
+    let (raw_long, raw_short) = (long.raw(), short.raw());
+    let (result, memory) = output(long, short, None, &[plan.len as isize], &dtype)?;
+    // SAFETY: as in `product_of`. The vectors have the lengths of the plan.
+    detach_unless(py, dtype.needs_api(), memory.size(), || unsafe {
+        plan.run(&raw_long, &raw_short, &memory)?;
+        if is_new && plan.is_inverted {
+            products::reverse(&memory);
+        }
+        Ok(())
+    })
+    .or_raise()?;
     Ok(result.into_any())
 }
 

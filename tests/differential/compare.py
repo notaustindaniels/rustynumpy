@@ -406,7 +406,7 @@ class Comparison:
         memory = [v.tobytes() for v in (x, y)]
         if memory[0] == memory[1]:
             return None
-        if x.dtype.kind in "SU" and "0x" in str(x):
+        if x.dtype.kind in "SU" and b"0x" in memory[0].replace(b"\0", b""):
             # The text of objects can contain their addresses.
             return self.values(x.tolist(), y.tolist(), path)
         if len(memory[0]) != len(memory[1]):
@@ -507,7 +507,7 @@ def show(value, limit=300):
 def load(name):
     """Imports a package and those of its modules that it does not import itself."""
     package = importlib.import_module(name)
-    for module in ("lib.introspect", "lib.recfunctions", "testing.overrides"):
+    for module in ("lib.introspect", "lib.recfunctions", "lib.user_array", "testing.overrides"):
         importlib.import_module(f"{name}.{module}")
     return package
 
@@ -545,13 +545,16 @@ class Packages:
 
     def depends_on_chance(self, code, outcome):
         """Whether NumPy has another result when there is something else in unused memory."""
-        byte = random.randrange(256)
-        self.note(code.text, "N")
-        again = code.run(self.numpy, lambda: self.garbage.use(byte))
-        self.garbage.end()
-        self.note(code.text, "C")
         comparison = Comparison(self.numpy, self.numpy, **code.tolerance)
-        return comparison.outcomes(outcome, again) is not None
+        # Most bytes make numbers so large that other dtypes have no room for them. Zeros do not.
+        for byte in (0xFF, random.randrange(0xFF)):
+            self.note(code.text, "N")
+            again = code.run(self.numpy, lambda: self.garbage.use(byte))
+            self.garbage.end()
+            self.note(code.text, "C")
+            if comparison.outcomes(outcome, again) is not None:
+                return True
+        return False
 
 
 # Making code smaller ---------------------------------------------------------

@@ -5,7 +5,7 @@ use super::convert::bytes_of;
 use super::creation::is_fortran;
 use super::ctors::{Layout, Options, allocate};
 use super::methods::forward;
-use super::shape::transposed;
+use super::shape::{is_shared, transposed};
 use super::{NewArray, element, new_array, set_layout, swap_contents};
 use crate::descr::HostData;
 use crate::prelude::*;
@@ -280,7 +280,12 @@ pub fn setstate<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>>
         // SAFETY: the array has the same shape, and no elements that take up memory.
         unsafe { set_layout(&restored, &layout)? };
     }
+    let is_in_use = slf.size() > 0 && is_shared(slf);
     swap_contents(slf, &restored);
+    if is_in_use {
+        // Views, or a function that is interrupted by this call, still have the old memory.
+        std::mem::forget(restored);
+    }
     Ok(py.None().into_bound(py))
 }
 

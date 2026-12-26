@@ -165,6 +165,9 @@ unsafe fn fill<const MAX: bool>(
     method: &Method,
     mut out: *mut isize,
 ) -> Result<()> {
+    if array.size() == 0 {
+        return Ok(());
+    }
     let (len, stride) = (array.shape[axis] as usize, array.strides[axis]);
     let mut scratch = match method {
         Method::Numbers(_) => Scratch::if_needed(array, axis, len)?,

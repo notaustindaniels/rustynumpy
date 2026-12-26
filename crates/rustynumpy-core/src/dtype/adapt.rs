@@ -8,6 +8,7 @@
 use super::{
     Casting, DType, DTypeClass, DatetimeMeta, DatetimeUnit, TypeNum, cast_to_class, promote_types,
 };
+use crate::dims::check_flat_ndim;
 use crate::error::{Error, Result};
 use crate::flags::Order;
 use crate::nditer::{IterFlags, IterOperand, IterOptions, NdIter, OpFlags};
@@ -65,6 +66,7 @@ unsafe fn adapt_to_objects(
     class: TypeNum,
     discover: &mut dyn FnMut(ObjPtr) -> Result<DType>,
 ) -> Result<DType> {
+    check_flat_ndim(array.ndim())?;
     let vtable = vtable()?;
     let mut common: Option<DType> = None;
     StridedLoop::new_c_order(&array.shape, [(array.data, &array.strides)]).for_each(

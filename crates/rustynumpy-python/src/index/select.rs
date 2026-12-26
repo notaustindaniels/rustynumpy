@@ -1,5 +1,6 @@
 //! Selecting, sorting and accumulating (`item_selection.c`, `calculation.c`).
 
+use super::mapping;
 use crate::array::assign;
 use crate::array::coercion::dtype_after;
 use crate::array::convert::cast_to;
@@ -7,7 +8,7 @@ use crate::array::creation::is_fortran;
 use crate::array::ctors::*;
 use crate::array::number::{Op, ufunc_of};
 use crate::array::object::might_be_written;
-use crate::array::shape::raveled;
+use crate::array::shape::{raveled, transposed};
 use crate::casting::{invalid_cast_error, op_type, update_operand_for_scalar, weak_class};
 use crate::descr::construct::optional_descr;
 use crate::prelude::*;
@@ -93,26 +94,45 @@ fn none(py: Python<'_>) -> Obj<'_> {
     py.None().into_bound(py)
 }
 
+/// The array that NumPy looks for extremes in: its last axis is the one that counts, and has all
+/// elements next to each other. The engine does not need that, but instances of subclasses
+/// notice it.
+fn with_axis_last<'py>(array: &Arr<'py>, axis: usize) -> PyResult<Arr<'py>> {
+    let last = array.ndim() - 1;
+    let array = if axis == last {
+        array.clone()
+    } else {
+        let others = (0..=last).filter(|&i| i != axis);
+        let axes: Dims = others.chain([axis]).map(|i| i as isize).collect();
+        transposed(array, Some(&axes))?
+    };
+    let native = array.dtype().to_native();
+    let flags = ArrayFlags::DEFAULT.into();
+    Ok(from_any(&array, &Wanted::from(&native), 0, 0, flags)?.0)
+}
+
 fn arg_extreme<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>, max: bool) -> PyResult<Obj<'py>> {
     let name = if max { "argmax" } else { "argmin" };
     let [axis, out, keepdims] = args.parse(name, ["|axis", "|out", "$keepdims"])?;
     let (axis, out, keepdims) = (axis_arg(axis)?, out_arg(out)?, bool_arg(keepdims, false)?);
-    // `keepdims` needs to know about the original shape.
-    let (array, axis) = if keepdims && (axis.is_none() || slf.ndim() == 0) {
-        (slf.clone(), axis)
-    } else {
-        let (array, axis) = along_axis(slf, axis)?;
-        (array, Some(axis as isize))
-    };
+    let (mut array, mut index, mut template) = (slf.clone(), axis, slf.clone());
+    if !slf.is_base_class() {
+        let (flat, position) = along_axis(slf, axis)?;
+        template = with_axis_last(&flat, position)?;
+        // Raveled matrices have two dimensions, but `keepdims` counts on the original shape.
+        if !keepdims || axis.is_some() && slf.ndim() > 0 {
+            (array, index) = (flat, Some(position as isize));
+        }
+    }
     let (raw, raw_out) = (array.raw(), out.map(|out| out.raw()));
     let needs_api =
         raw.dtype.needs_api() || raw_out.as_deref().is_some_and(|out| out.dtype.needs_api());
     let result = detach_unless(slf.py(), needs_api, raw.size(), || {
         let find = if max { select::argmax } else { select::argmin };
         // SAFETY: the arrays are valid.
-        unsafe { find(&raw, axis, raw_out.as_deref(), keepdims) }
+        unsafe { find(&raw, index, raw_out.as_deref(), keepdims) }
     });
-    finish(&array, result.or_raise()?, out)
+    finish(&template, result.or_raise()?, out)
 }
 
 pub fn argmax<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
@@ -303,7 +323,7 @@ pub fn lexsort<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>>
     } else {
         0
     };
-    let mut arrays: Vec<Arr<'py>> = Vec::with_capacity(count);
+    let mut arrays: Vec<Arr<'py>> = vec_for(count)?;
     for i in 0..count {
         let array = as_any_array(&sequence_item(keys, i as isize)?)?;
         if arrays
@@ -358,8 +378,13 @@ pub fn compress<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>>
         ["axis", "out"],
         |[condition], [axis, out]| Ok((condition?, axis_arg(axis)?, out_arg(out)?)),
     )?;
-    let condition = convert(condition, &DType::boolean(), Casting::Safe)?;
-    let condition: &RawArray = condition.borrow();
+    let boolean = Wanted::from(&DType::boolean());
+    let condition = match condition.cast::<PyArray>() {
+        // Of any dtype.
+        Ok(array) => array.clone(),
+        Err(_) => from_any(condition, &boolean, 0, 0, Requirements::NONE)?.0,
+    };
+    let condition: &RawArray = &condition.raw();
     if condition.ndim() != 1 {
         return Err(PyValueError::new_err("condition must be a 1-d array"));
     }
@@ -427,23 +452,34 @@ pub fn putmask<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>>
     Ok(none(py))
 }
 
-/// The choices as arrays with a common dtype, and the dtype of the result
+/// The choices with a common dtype, that dtype, and the arrays that own the memory of the choices
 /// (`PyArray_ConvertToCommonType`).
-fn choices_of<'py>(choices: &Obj<'py>) -> PyResult<(Vec<Arr<'py>>, Vec<RawArray>, DType)> {
+fn choices_of<'py>(choices: &Obj<'py>) -> PyResult<(Vec<RawArray>, DType, Vec<Arr<'py>>)> {
     let count = sequence_len(choices)?;
     if count == 0 {
         return Err(PyValueError::new_err("0-length sequence."));
     }
-    if let Ok(array) = choices.cast::<PyArray>() {
-        let raw = array.raw();
-        let rows = (0..count)
-            .map(|i| index::item(&raw, i as isize))
-            .collect::<rustynumpy_core::Result<_>>()
-            .or_raise()?;
-        return Ok((vec![array.clone()], rows, raw.dtype.clone()));
+    if count > i32::MAX as usize {
+        return Err(PyValueError::new_err(
+            "sequence too large to convert in common type.",
+        ));
     }
-    let mut arrays = Vec::with_capacity(count);
-    let mut types = Vec::with_capacity(count);
+    let raws = |arrays: &[Arr<'py>]| arrays.iter().map(|array| array.raw().detached()).collect();
+    if let Ok(array) = choices.cast::<PyArray>() {
+        // Instances of subclasses may choose the shape of their rows, like those of `np.matrix`.
+        let mut rows = (0..count)
+            .map(|i| mapping::row(array, i as isize))
+            .collect::<PyResult<Vec<_>>>()?;
+        if !array.is_base_class() && !array.flags().contains(ArrayFlags::CARRAY) {
+            // Only they notice that these are copies.
+            for row in &mut rows {
+                *row = new_copy(row, Order::C)?;
+            }
+        }
+        return Ok((raws(&rows), array.dtype().clone(), rows));
+    }
+    let mut arrays = vec_for(count)?;
+    let mut types = vec_for(count)?;
     for i in 0..count {
         let choice = sequence_item(choices, i as isize)?;
         let array = as_any_array(&choice)?;
@@ -467,12 +503,16 @@ fn choices_of<'py>(choices: &Obj<'py>) -> PyResult<(Vec<Arr<'py>>, Vec<RawArray>
                 is_scalar,
             ));
         }
-        *array = from_array(array, Some(&dtype), ArrayFlags::FORCECAST.into())?;
+        // The engine does not need them to be contiguous, but instances of subclasses notice it.
+        let flags = match array.is_base_class() {
+            true => ArrayFlags::FORCECAST,
+            false => ArrayFlags::CARRAY | ArrayFlags::FORCECAST,
+        };
+        *array = from_array(array, Some(&dtype), flags.into())?;
     }
-    let raws = arrays.iter().map(|array| array.raw().detached()).collect();
     // This can be another one than above, as arrays are not converted to an equivalent dtype.
     let dtype = arrays[0].dtype().clone();
-    Ok((arrays, raws, dtype))
+    Ok((raws(&arrays), dtype, arrays))
 }
 
 pub fn choose<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
@@ -489,9 +529,10 @@ pub fn choose<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
             &spread
         }
     };
-    let [out, mode] = args.parse_keywords(["out", "mode"])?;
-    let (out, mode) = (out_arg(out)?, clipmode_arg(mode)?);
-    let (_keep, raws, dtype) = choices_of(choices)?;
+    let (out, mode) = args.parse_keywords(["out", "mode"], |[out, mode]| {
+        Ok((out_arg(out)?, clipmode_arg(mode)?))
+    })?;
+    let (raws, dtype, _owners) = choices_of(choices)?;
     let array = as_intp(slf)?;
     out.map_or(Ok(()), might_be_written)?;
     let (raw, raw_out) = (array.raw(), out.map(|out| out.raw()));
@@ -648,6 +689,11 @@ pub fn cumsum<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
 
 pub fn cumprod<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     accumulated(slf, args, "cumprod", Op::multiply)
+}
+
+pub fn conj<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
+    args.no_keywords("ndarray.conj")?;
+    conjugate(slf, args)
 }
 
 pub fn conjugate<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {

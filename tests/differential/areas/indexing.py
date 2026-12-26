@@ -113,6 +113,14 @@ def slices(rng, n):
     return f"{bound()}:{bound()}{step}"
 
 
+def disguised(rng, text, ndim, probability=0.03):
+    """An array of numbers as it is, or rarely as something else that NumPy makes an array of."""
+    if rng.random() >= probability:
+        return text
+    kinds = ["{}.view(Subclass)", "np.ma.array({})", "memoryview({})", "{}.flat", *["np.asmatrix({})"] * (ndim <= 2)]
+    return rng.choice(kinds).format(text)
+
+
 # The integers that are safe to cast to `intp`, which many functions insist on.
 SAFE = [dtype for dtype in v.INTEGERS if dtype != "u8"]
 
@@ -129,7 +137,8 @@ def positions(rng, n, shape, wrong=0.03, dtypes=v.INTEGERS, negative=True):
         return data
     if rng.random() < 0.03:
         dtype = rng.choice(["f8", "O", "U1", "m8", "c8", "S2"])
-    return v.laid_out(rng, f"np.array({data}, {v.swapped(rng, dtype)!r})", shape, 0.4)
+    text = v.laid_out(rng, f"np.array({data}, {v.swapped(rng, dtype)!r})", shape, 0.4)
+    return disguised(rng, text, len(shape))
 
 
 def mask(rng, shape, count=None):
@@ -146,7 +155,7 @@ def mask(rng, shape, count=None):
     data = v.nested(rng, shape, lambda: str(next(remaining)))
     if rng.random() < 0.25:
         return data
-    return v.laid_out(rng, f"np.array({data})", shape, 0.4)
+    return disguised(rng, v.laid_out(rng, f"np.array({data})", shape, 0.4), len(shape))
 
 
 def subscript(rng, shape):
@@ -180,7 +189,7 @@ def subscript(rng, shape):
         elif chosen == "mask":
             covered = shape[axis : axis + rng.choice([1, 1, 2, len(shape)])]
             if rng.random() < 0.04:
-                covered = v.shape(rng, len(covered))
+                covered = v.shape(rng, min(len(covered), 4))
             parts.append(mask(rng, covered, common[0] if len(common) == 1 else 1 if common else None))
             axis += len(covered) - 1
         elif chosen == "ellipsis" and "..." not in parts:
@@ -243,7 +252,7 @@ def indexed(rng, dtypes=DTYPES, plain=True):
 
 def reading(rng):
     """``a[i]``: the result, and whether it is a view."""
-    a, index, *_ = indexed(rng)
+    a, index, shape, _ = indexed(rng)
     if rng.random() < 0.05:
         # Scalars can be indexed, too.
         a = rng.choice([v.scalar(rng), "np.str_('abc')", "np.bytes_(b'xyz')", "np.datetime64('2000', 'D')"])
@@ -253,7 +262,10 @@ def reading(rng):
         if index.startswith("i for"):
             index = "()"
     text = f"a = {a}\nb = a[{index}]\n"
-    return text + rng.choice(["getattr(b, 'base', None) is a", "np.shares_memory(a, b)", "type(b)", "list(a)", "len(a)", "a.item(0)"])
+    return text + rng.choice([
+        "getattr(b, 'base', None) is a", "np.shares_memory(a, b)", "type(b)", "list(a)", "len(a)", "a.item(0)",
+        "list(reversed(a))", f"{value(rng, shape)} in a",
+    ])  # fmt: skip
 
 
 def writing(rng):
@@ -283,6 +295,11 @@ def writing(rng):
     if rng.random() < 0.06:
         a, x = f"np.arange(9, dtype={rng.choice(v.INTEGERS)!r})", "np.arange(3)"
         index = rng.choice(["a[:3]", "a[::3]", "(a[:3],)", "a[:9].reshape(3, 3) // 3, None", "a % 2 == 1", "a > 5"])
+    elif rng.random() < 0.04:
+        # Some of the index arrays are parts of the array.
+        a = f"np.arange(9, dtype={rng.choice(v.INTEGERS)!r}).reshape(3, 3) % 3"
+        index = rng.choice(["a[0], [0, 1, 2]", "[2, 1, 0], a[:, 1]", "a[1], ::-1", "a[0], a[1]", "[[0, 1, 2]], a", "..., a[1]", "a[1]"])
+        x = rng.choice([x, "a[::-1]", "a[:, 0]", "7 - a", "[5, 6, 7]"])
     if rng.random() < 0.004:
         return f"a = {a}\ndel a[{index}]"
     return f"a = {a}\na[{index}] {operator} {x}"
@@ -372,11 +389,17 @@ def huge(rng):
             f"[setattr(it, 'multi_index', ({row()}, {k})), it.iterindex, next(it) and it[0].copy()]", "(it.itersize, it.iterrange)",
             f"[setattr(r, 'iterrange', ({i}, {i + k})), [x.copy() for x in r]]", "[next(b), b.index, b.size]",
             f"[setattr(outer, 'iterindex', {row()}), [x.copy() for x in inner]]",
+            # The shape (n, n) is too large for most of n.
+            "np.broadcast(_a[:, :1], _a[:, 0]).size", f"np.broadcast_to(_a, ({n}, {n}, 3)).shape", "_a[_i, _i[:, None]]",
+            "np.nested_iters([_a[:, :1], _a[None, :, 0]], [[0, 1], []], ['multi_index'])[0].itersize",
+            f"np.nditer([_a[:, :1], _a[:, 0]], ['zerosize_ok'{buffers}]).itersize",
+            f"np.ravel_multi_index((0, {row()}), ({n}, {n}))", f"np.unravel_index({i}, ({n}, {n}))",
         ])  # fmt: skip
 
     buffers = rng.choice(["", ", 'buffered'", ", 'buffered', 'external_loop'"])
     return (
         f"_a = np.broadcast_to(np.arange(3).astype({dtype!r}), ({n}, 3))\n"
+        f"_i = np.broadcast_to(0, {n})\n"
         f"b = np.broadcast(_a, 1)\n"
         f"it = np.nditer(_a, ['multi_index'], order={rng.choice('CFK')!r})\n"
         f"r = np.nditer(_a, ['ranged'{buffers}], order={rng.choice('CK')!r})\n"
@@ -502,6 +525,8 @@ def put(rng):
     indices, how = indices_and_mode(rng, size, (count,))
     arguments = f"{indices}, {value(rng, (rng.choice([1, 2, count]),))}{how})"
     a = target(rng, shape)
+    if rng.random() < 0.03:
+        return f"np.put({v.odd(rng)}, {arguments}"
     return f"a = {a}\n{rng.choice(['a.put(', 'np.put(a, '])}{arguments}"
 
 
@@ -519,7 +544,7 @@ def choose(rng):
         choices = [v.number(rng) for _ in range(count)]
     choices = f"[{', '.join(choices)}]"
     if rng.random() < 0.1:
-        choices = array(rng, (count, *shape))
+        choices = array(rng, (count, *shape)) if rng.random() < 0.95 else rng.choice(["[]", v.odd(rng)])
     how = mode(rng) if rng.random() < 0.5 else ""
     selector = positions(rng, count, v.broadcastable(rng, shape), 0.4 if how else 0.05, SAFE, negative=bool(how))
     keywords = f", mode={how}" if how else ""
@@ -558,6 +583,7 @@ def place(rng):
         f"np.place(a, {condition}, a{first})",
         f"np.putmask(a, {condition}, a{reverse})",
         f"np.putmask(a{shorter}, {mask(rng, (max(shape[0] - 1, 0), *shape[1:]) if shape else ())}, a)",
+        f"np.{rng.choice(['place', 'putmask', 'copyto'])}({v.odd(rng) if rng.random() < 0.2 else 'a'}, {condition}, {x})",
     ])  # fmt: skip
 
 
@@ -684,7 +710,8 @@ def diagonal(rng):
     if chosen < 0.6:
         return f"a = {a}\nb = np.diagonal(a{keywords})\nb.base is a, b"
     if chosen < 0.7:
-        return f"np.trace({array(rng, v.shape(rng, ndim), v.NUMBERS)}{keywords})"
+        keywords += v.keywords(rng, dtype=(0.3, v.dtype(rng)))
+        return with_out(rng, f"a = {array(rng, v.shape(rng, ndim), v.NUMBERS)}\n", f"np.trace(a{keywords})")
     k = v.keywords(rng, k=(0.6, offset))
     name = rng.choice(["diag", "diag", "diagflat"])
     ndim = rng.choice([1, 2]) if name == "diag" and rng.random() < 0.93 else rng.randint(0, 3)
@@ -787,6 +814,9 @@ def multi_index(rng):
     dims = v.shape(rng, rng.choice([1, 2, 2, 3, 3]) if rng.random() < 0.96 else 0, 5)
     if rng.random() < 0.9:
         dims = tuple(max(n, 1) for n in dims)  # There is no index into an empty array.
+    if rng.random() < 0.05 and dims:
+        # The numbers of all elements may be too large for an integer.
+        dims = tuple(rng.choice([n, 2**20, 2**31, 2**40, 2**62]) for n in dims)
     shape = v.shape(rng, rng.choice([0, 1, 1, 2]), 3)
     order = rng.choice(["'C'", "'F'"] if rng.random() < 0.95 else ["'A'", "'K'", "None", "'x'", "0"])
     if rng.random() < 0.5:

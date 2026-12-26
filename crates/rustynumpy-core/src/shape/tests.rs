@@ -570,6 +570,38 @@ fn arrays_that_cannot_be_joined() {
 }
 
 #[test]
+fn results_whose_class_changed_the_shape() {
+    // `np.matrix` makes a row out of a new array with one axis.
+    let join = |lengths: &[isize], axis: Option<isize>| {
+        let arrays: Vec<Allocated> = lengths.iter().map(|&len| doubles(&[len])).collect();
+        let arrays: Vec<&RawArray> = arrays.iter().map(Allocated::raw).collect();
+        let ops = vec![OpType::Concrete(DType::of::<f64>()); arrays.len()];
+        let joined = Concatenation::new(&arrays, &ops, axis)?;
+        let len = lengths.iter().sum();
+        let out = Allocated::zeros(&[1, len], DType::of::<f64>(), Order::C)?;
+        let fits = joined.fits(&out)?;
+        if fits {
+            // SAFETY: the arrays are readable, and the output is writable.
+            unsafe { joined.run(&out, Casting::SameKind)? };
+        }
+        Ok(fits)
+    };
+    assert!(join(&[0], None).unwrap());
+    assert!(join(&[1], None).unwrap());
+    // The length of an array takes the place of the first one.
+    assert_eq!(
+        message(join(&[2], None)),
+        "Value: cannot copy from array of size 2 into an array of size 4"
+    );
+    // The second one would be copied to a row that does not exist.
+    assert!(!join(&[1, 1], Some(0)).unwrap());
+    assert_eq!(
+        message(join(&[2, 3], Some(0))),
+        "Value: could not broadcast input array from shape (2,) into shape (2,5)"
+    );
+}
+
+#[test]
 fn unsuitable_outputs() {
     let array = doubles(&[2, 3]);
     let out = |shape: &[isize], dtype: DType| Allocated::zeros(shape, dtype, Order::C).unwrap();

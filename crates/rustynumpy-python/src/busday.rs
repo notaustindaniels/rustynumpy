@@ -35,9 +35,15 @@ fn new<'py>(cls: &Bound<'py, PyType>, _: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
 
 /// `np.busdaycalendar(weekmask="1111100", holidays=None)`
 fn set_up(slf: &Obj<'_>, args: &Args<'_, '_>) -> PyResult<()> {
-    let ([], [weekmask, holidays]) = args.parse_c("busdaycal", [], ["weekmask", "holidays"])?;
-    let weekmask = weekmask.map_or(Ok(DEFAULT_WEEKMASK), weekmask_arg)?;
-    let holidays = holidays.map_or(Ok(Vec::new()), holidays_arg)?;
+    let (weekmask, holidays) = args.parse_c_with(
+        "busdaycal",
+        [],
+        ["weekmask", "holidays"],
+        |[], [weekmask, holidays]| {
+            let weekmask = weekmask.map_or(Ok(DEFAULT_WEEKMASK), weekmask_arg)?;
+            Ok((weekmask, holidays.map_or(Ok(Vec::new()), holidays_arg)?))
+        },
+    )?;
     let calendar = BusdayCalendar::new(weekmask, holidays).map_err(to_pyerr)?;
     *state(slf).borrow_mut() = calendar;
     Ok(())
@@ -140,37 +146,54 @@ fn holidays_arg(obj: &Obj<'_>) -> PyResult<Vec<i64>> {
     unsafe { busday::holidays(&dates.raw()) }.or_raise()
 }
 
-/// The calendar that the arguments of a function describe.
-fn calendar_arg<'a, 'py>(
-    func: &str,
-    position: usize,
-    weekmask: Option<&Obj<'py>>,
-    holidays: Option<&Obj<'py>>,
+/// The arguments of a function that describe a calendar.
+struct CalendarArgs<'a, 'py> {
+    func: &'static str,
+    weekmask: Option<Weekmask>,
+    holidays: Option<Vec<i64>>,
     calendar: Option<&'a Obj<'py>>,
-) -> PyResult<BusdayCalendar> {
-    let weekmask = weekmask.map(weekmask_arg).transpose()?;
-    let holidays = holidays.map(holidays_arg).transpose()?;
-    let Some(calendar) = calendar else {
-        // Whether there are any business days is checked later.
-        return Ok(BusdayCalendar::from_parts(
-            weekmask.unwrap_or(DEFAULT_WEEKMASK),
-            holidays.unwrap_or_default(),
-        ));
-    };
-    if !calendar.is_instance(&TYPE.bind(calendar.py()))? {
-        return Err(wrong_argument(
+}
+
+impl<'a, 'py> CalendarArgs<'a, 'py> {
+    /// Converts the arguments `weekmask`, `holidays` and `busdaycal`, which is the one at
+    /// `position`.
+    fn new(
+        func: &'static str,
+        position: usize,
+        [weekmask, holidays, calendar]: [Option<&'a Obj<'py>>; 3],
+    ) -> PyResult<CalendarArgs<'a, 'py>> {
+        let weekmask = weekmask.map(weekmask_arg).transpose()?;
+        let holidays = holidays.map(holidays_arg).transpose()?;
+        if let Some(calendar) = calendar
+            && !calendar.is_instance(&TYPE.bind(calendar.py()))?
+        {
+            let class = full_name!(".busdaycalendar");
+            return Err(wrong_argument(func, position, class, calendar));
+        }
+        Ok(CalendarArgs {
             func,
-            position,
-            full_name!(".busdaycalendar"),
+            weekmask,
+            holidays,
             calendar,
-        ));
+        })
     }
-    if weekmask.is_some() || holidays.is_some() {
-        return Err(PyValueError::new_err(format!(
-            "Cannot supply both the weekmask/holidays and the busdaycal parameters to {func}()"
-        )));
+
+    fn calendar(self) -> PyResult<BusdayCalendar> {
+        let Some(calendar) = self.calendar else {
+            // Whether there are any business days is checked later.
+            return Ok(BusdayCalendar::from_parts(
+                self.weekmask.unwrap_or(DEFAULT_WEEKMASK),
+                self.holidays.unwrap_or_default(),
+            ));
+        };
+        if self.weekmask.is_some() || self.holidays.is_some() {
+            return Err(PyValueError::new_err(format!(
+                "Cannot supply both the weekmask/holidays and the busdaycal parameters to {}()",
+                self.func
+            )));
+        }
+        Ok(state(calendar).borrow().clone())
     }
-    Ok(state(calendar).borrow().clone())
 }
 
 /// Dates that are not given as an array get the dtype `dtype`.
@@ -217,13 +240,19 @@ fn roll_arg(obj: &Obj<'_>) -> PyResult<Roll> {
 /// `np.busday_offset(dates, offsets, roll="raise", weekmask="1111100", holidays=None,
 /// busdaycal=None, out=None)`
 pub fn busday_offset<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    let ([dates, offsets], [roll, weekmask, holidays, calendar, out]) = args.parse_c(
+    let (dates, offsets, roll, calendar, out) = args.parse_c_with(
         "busday_offset",
         ["dates", "offsets"],
         ["roll", "weekmask", "holidays", "busdaycal", "out"],
+        |[dates, offsets], [roll, weekmask, holidays, calendar, out]| {
+            let (dates, offsets) = (dates?, offsets?);
+            let roll = roll.map_or(Ok(Roll::Raise), roll_arg)?;
+            let calendar = [weekmask, holidays, calendar];
+            let calendar = CalendarArgs::new("busday_offset", 6, calendar)?;
+            Ok((dates, offsets, roll, calendar, out))
+        },
     )?;
-    let roll = roll.map_or(Ok(Roll::Raise), roll_arg)?;
-    let calendar = calendar_arg("busday_offset", 6, weekmask, holidays, calendar)?;
+    let calendar = calendar.calendar()?;
     let dates = dates_arg(dates, &any_unit())?;
     let offsets = from_any(
         offsets,
@@ -251,12 +280,22 @@ pub fn busday_offset<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj
 /// `np.busday_count(begindates, enddates, weekmask="1111100", holidays=(),
 /// busdaycal=None, out=None)`
 pub fn busday_count<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    let ([begin, end], [weekmask, holidays, calendar, out]) = args.parse_c(
+    let (begin, end, calendar, out) = args.parse_c_with(
         "busday_count",
         ["begindates", "enddates"],
         ["weekmask", "holidays", "busdaycal", "out"],
+        |[begin, end], [weekmask, holidays, calendar, out]| {
+            let (begin, end) = (begin?, end?);
+            let calendar = [weekmask, holidays, calendar];
+            Ok((
+                begin,
+                end,
+                CalendarArgs::new("busday_count", 5, calendar)?,
+                out,
+            ))
+        },
     )?;
-    let calendar = calendar_arg("busday_count", 5, weekmask, holidays, calendar)?;
+    let calendar = calendar.calendar()?;
     let (begin, end) = (dates_arg(begin, &any_unit())?, dates_arg(end, &any_unit())?);
     let out = out_arg(out)?;
     let output = out.map(|out| out.raw());
@@ -268,12 +307,16 @@ pub fn busday_count<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<
 
 /// `np.is_busday(dates, weekmask="1111100", holidays=None, busdaycal=None, out=None)`
 pub fn is_busday<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    let ([dates], [weekmask, holidays, calendar, out]) = args.parse_c(
+    let (dates, calendar, out) = args.parse_c_with(
         "is_busday",
         ["dates"],
         ["weekmask", "holidays", "busdaycal", "out"],
+        |[dates], [weekmask, holidays, calendar, out]| {
+            let (dates, calendar) = (dates?, [weekmask, holidays, calendar]);
+            Ok((dates, CalendarArgs::new("is_busday", 4, calendar)?, out))
+        },
     )?;
-    let calendar = calendar_arg("is_busday", 4, weekmask, holidays, calendar)?;
+    let calendar = calendar.calendar()?;
     let dates = dates_arg(dates, &day())?;
     let out = out_arg(out)?;
     let output = out.map(|out| out.raw());

@@ -67,14 +67,16 @@ The port raises an exception or returns something sensible instead.
   numbers from somewhere in memory, nor does it if a letter stands for axes of length 0 and
   1. A letter may occur more than 127 times in the subscripts.
 * Arrays do not leave the memory that they are made for. `np.ndarray(...)` with a negative
-  offset, with strides for an empty buffer or with strides and lengths that overflow,
-  `a.strides = ...` beyond the ends of the memory, a negative length behind a zero in
-  `a.resize`, and `-1` as the number of elements without a size raise exceptions. So do
-  references to objects in foreign memory (also in `np.memmap` and `np.rec.fromstring`),
-  strides that do not end at references, and an `__array_finalize__` that exchanges the memory
-  of a new array.
+  offset, with strides for an empty buffer or with strides and lengths that overflow, a buffer
+  in `__array_interface__` that is too small, `a.strides = ...` beyond the ends of the memory,
+  a negative length behind a zero in `a.resize`, and `-1` as the number of elements without a
+  size raise exceptions. So do references to objects in foreign memory (also in `np.memmap` and
+  `np.rec.fromstring`), strides that do not end at references, and an `__array_finalize__` that
+  exchanges the memory of a new array. `a.__setstate__(...)` never releases memory that views
+  of `a` still use.
 * `np.stack` and `np.dstack` of matrices, from which `np.matrix` removes the new axis again,
-  either fail as in NumPy or have the right values. NumPy can write to other memory.
+  either fail as in NumPy or have the right values. NumPy can write to other memory. So does it if
+  it transposes a matrix with three dimensions, like `m[..., None]`: the port has the right result.
 * `flags.writebackifcopy = False` keeps the memory of a view alive.
 * `np.fft.irfft`, `hfft`, `irfft2` and `irfftn` along an axis without elements give zeros
   and do not read what is behind the array.
@@ -88,8 +90,11 @@ The port raises an exception or returns something sensible instead.
   freed. Closing an iterator while one of its attributes is set is an error in the port.
 * `ufunc.at` always broadcasts the second operand like an assignment does. If a
   one-dimensional array has an index with more axes, NumPy adds numbers from beside the operand
-  instead. It also crashes if dates or timedeltas do not fit into the unit of the loop, where
-  the port raises an `OverflowError`.
+  instead.
+* If dates or timedeltas do not fit into the unit that they are converted to, there is an
+  `OverflowError`. NumPy crashes in `ufunc.at`, and if there are more than 500 of them.
+* Arrays with more than 32 axes can be written with `tofile`, and work with `ufunc.at` and an
+  in-place `byteswap`.
 * An output with a step does not harm the results. In NumPy, `isfinite`, `isinf`, `isnan` and
   `signbit` only write some of them if there are 16 or more, and `np.vecmat` puts complex
   numbers into the gaps, or behind the end of the array.
@@ -114,7 +119,9 @@ The port raises an exception or returns something sensible instead.
   arguments (`zipf(2000)`, `vonmises(0, 1e17)`), sorting `float16` with AVX-512 on processors
   without AVX512-FP16, lists that contain themselves in object arrays, `np.busday_count` with
   the last possible dates, `np.fill_diagonal` with a duration for an array of durations
-  without a unit, and memory maps of strings without a size work or raise an exception.
+  without a unit, `np.take(np.zeros((0, 0)), [0], axis=0, mode='wrap')`, `tofile`, `byteswap`
+  and `np.add.at` for arrays with more than 32 dimensions, and memory maps of strings without a
+  size work or raise an exception.
 * In `np.random`, exceptions are raised for an `out` that is no array, for bounds without
   elements if `integers` or `randint` have a `size` with some, for methods with another object
   as `self`, such as `np.random.Generator.random(5)`, and if a seed sequence that is written in
@@ -127,7 +134,9 @@ The port raises an exception or returns something sensible instead.
   `reset()`, and if an element cannot be converted, those that follow it keep their values.
   New outputs with a dtype like `('i4', 5)` are written completely. If the loop has a single
   step, NumPy can fail, or write only the first of the five numbers and leave the others as they
-  are in memory.
+  are in memory. With the flag `ranged`, all elements of the range are visited, and none behind
+  it. NumPy skips most of them if there is an index as well, and forgets the end of the range if
+  the external loop is enabled later.
 * `arr.flat[True]`, the current element, raises an `IndexError` behind the last one, and an
   `np.broadcast` object ends if one of its `iters` has been used up. Numbers other than 0, 1 and
   2 are no `mode` for `np.take`, `np.put` and the like.

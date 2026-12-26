@@ -12,7 +12,7 @@ use crate::descr::user::{Hooks, is_python_scalar};
 use crate::index::mapping;
 use crate::prelude::*;
 use crate::scalar;
-use crate::support::convert::{CopyMode, FastSequence, is_sequence, text_len};
+use crate::support::convert::{CopyMode, FastSequence, is_sequence, text_len, vec_for};
 use crate::support::{foreign, type_name_of};
 use pyo3::exceptions::*;
 use pyo3::types::{PyComplex, PyFloat, PyInt};
@@ -650,7 +650,7 @@ fn descr_from_array(array: &Arr<'_>, class: Option<DTypeClass>) -> PyResult<Opti
             tuples_as_elements: false,
             copied_by_array: false,
         };
-        for item in object_elements(array) {
+        for item in object_elements(array)? {
             let item_class = discover_class(&item, true, Some(class))?;
             elements.scalar(&item, 0, 0, item_class)?;
         }
@@ -691,10 +691,10 @@ pub fn discover_for_iterator(
 }
 
 /// Every element of an object array in C order.
-fn object_elements<'py>(array: &Arr<'py>) -> Vec<Obj<'py>> {
+fn object_elements<'py>(array: &Arr<'py>) -> PyResult<Vec<Obj<'py>>> {
     let py = array.py();
     let raw = array.raw();
-    let mut items = Vec::with_capacity(raw.size());
+    let mut items = vec_for(raw.size())?;
     let ops = [(raw.data, &raw.strides[..])];
     rustynumpy_core::raw::StridedLoop::new_c_order(&raw.shape, ops)
         .for_each(|[data], [stride], n| {
@@ -712,13 +712,13 @@ fn object_elements<'py>(array: &Arr<'py>) -> Vec<Obj<'py>> {
             Ok(())
         })
         .expect("does not fail");
-    items
+    Ok(items)
 }
 
 /// Every element of an array in C order as a Python object.
 pub fn elements<'py>(array: &Arr<'py>) -> PyResult<Vec<Obj<'py>>> {
     let raw = array.raw();
-    let mut items = Vec::with_capacity(raw.size());
+    let mut items = vec_for(raw.size())?;
     element::for_each(&raw, |item| {
         // SAFETY: the address of an element.
         items.push(unsafe { element::getitem(array.py(), &raw.dtype, item)? });

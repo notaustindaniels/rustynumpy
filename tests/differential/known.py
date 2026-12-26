@@ -91,6 +91,11 @@ KNOWN = [
         r"^shape: .* is \(.*0,?\) instead of ",
         "the length of this diagonal overflows, and NumPy takes elements from outside of the array",
     ),
+    (
+        r"\b(take|put|choose|ravel_multi_index)\(",
+        r"^(error|message): ValueError: \"?integer clipmode must be RAISE, WRAP, or CLIP .* instead of ",
+        "NumPy goes on after this error, and often finds another one",
+    ),
     # Objects that change the array or the iterator when they are converted
     (
         r"Index\(-?\d+, lambda: setattr\(a, 'shape'",
@@ -104,7 +109,7 @@ KNOWN = [
     ),
     (
         r"\b(take|place|putmask|put)\(.*Index\(-?\d+, lambda: a\.",
-        r"^value: |^error: none instead of ValueError: [\w ]+ is read-only|^flags: those of a ",
+        r"^(value|type): |^error: none instead of ValueError: [\w ]+ is read-only|^flags: those of a ",
         "NumPy copies arrays with gaps before it converts the other arguments",
     ),
     (
@@ -167,6 +172,11 @@ KNOWN = [
         "np.ndarray() accepts a negative offset, and any strides if the buffer is empty",
     ),
     (
+        r"__array_interface__",
+        r"ValueError: '?the buffer in __array_interface__ is too small for its shape and strides",
+        "NumPy reads what comes after the buffer",
+    ),
+    (
         r"ndarray\(.*2 ?\*\* ?63|\w+\(.*strides=.*2 ?\*\* ?63",
         r"ValueError: '?strides is incompatible with shape of requested array and size of buffer",
         "the product of the strides and the shape overflows in np.ndarray()",
@@ -188,8 +198,18 @@ KNOWN = [
     ),
     (
         r"recarray|np\.rec",
-        r"^value: .* is .*dtype=\(numpy\.record, .* instead of .*dtype=\(numpy\.record, ",
+        r"^(value|message): .*dtype=\(numpy\.record, .* instead of .*dtype=\(numpy\.record, ",
         "the name of the package is longer, so that lines are broken earlier",
+    ),
+    (
+        r"np\.(as)?matrix",
+        r"^(shape: that of .* is \(\d+, \d+, \d+\)|length: .* has 3 items) instead of (\(\d+, \d+\)|2)$",
+        "NumPy writes to memory behind the shapes of transposed matrices with three dimensions",
+    ),
+    (
+        r"user_array\.container",
+        r"itemsize is \d+ instead of \d+ \(dtype\('[<>]U\d+'\), dtype\('[<>]U\d+'\)\)$",
+        "NumPy reads memory behind the strings of objects with __array_struct__",
     ),
     # Strings
     (
@@ -225,7 +245,7 @@ KNOWN = [
         "NumPy loses strings of StringDType that are copied onto themselves",
     ),
     (
-        r"(?s)(StringDType|'T').*\bcum\w+\(.*\bout=a\b(?!\[)",
+        r"(?s)(StringDType|'T').*\b(nan)?cum\w+\(.*\bout=a\b(?!\[)",
         r"^value: ",
         "the same happens to the first one if a running total is written to its input",
     ),
@@ -271,6 +291,11 @@ KNOWN = [
         r"\b(integers|randint)\(",
         r"^error: ValueError: Output size .* is not compatible with .*, but NumPy has a result",
         "NumPy reads bounds from arrays without elements",
+    ),
+    (
+        r"\bout=",
+        r"^error: TypeError: Supplied output must be an array, not '\w+' instead of ValueError: Supplied",
+        "NumPy reads the flags of any object as if it was an array",
     ),
     (
         r"\b(PCG64(DXSM)?|MT19937|Philox|SFC64|SeedSequence|RandomState|default_rng|seed)\((None)?\)",

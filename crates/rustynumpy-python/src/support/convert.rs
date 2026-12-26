@@ -3,13 +3,22 @@
 
 use crate::prelude::*;
 use crate::support::{View, type_name_of, warn_with};
-use pyo3::exceptions::{PyOverflowError, PyTypeError, PyValueError};
+use pyo3::exceptions::{PyMemoryError, PyOverflowError, PyTypeError, PyValueError};
 use pyo3::types::PyInt;
 use rustynumpy_core::dims::MAXDIMS;
 use rustynumpy_core::dtype::ByteOrderChange;
 pub use rustynumpy_core::flags::CopyMode;
 use rustynumpy_core::flags::{ClipMode, CorrelateMode, SearchSide, SortFlags};
 use std::ffi::{c_long, c_longlong};
+
+/// An empty vector with room for `count` values. The lengths of arrays, for example those of
+/// `np.broadcast_to`, and of other sequences can be larger than the memory.
+pub fn vec_for<T>(count: usize) -> PyResult<Vec<T>> {
+    let mut vec = Vec::new();
+    vec.try_reserve_exact(count)
+        .map_err(|_| PyMemoryError::new_err(()))?;
+    Ok(vec)
+}
 
 /// `PyArray_PyIntAsIntp`: anything with `__index__`, except bools.
 #[inline]

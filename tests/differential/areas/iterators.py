@@ -30,6 +30,7 @@ class Operand:
     dtype: str
     flags: list
     axes: list  # For each axis of the iterator the one of the operand, or -1.
+    shape: tuple = ()
 
     @property
     def is_read(self):
@@ -38,6 +39,10 @@ class Operand:
     @property
     def is_written(self):
         return "readonly" not in self.flags
+
+    @property
+    def is_number(self):
+        return isinstance(self.dtype, str) and self.dtype.lstrip("<>") in v.NUMBERS
 
 
 GLOBAL_FLAGS = """
@@ -49,6 +54,8 @@ OPERAND_FLAGS = """
     no_broadcast arraymask writemasked overlap_assume_elementwise
 """.split()
 CASTING = ["'no'", "'equiv'", "'safe'", "'same_kind'", "'same_kind'", "'unsafe'"]
+# Added to the number of an axis in ``op_axes``, this says that there is a reduction along it.
+REDUCTION = 1 << 30
 
 
 class Iterator:
@@ -60,19 +67,28 @@ class Iterator:
 
     def __init__(self, rng, modes, wrong=0.06):
         self.rng = rng
-        self.shape = v.shape(rng, rng.choice([0, 1, 1, 2, 2, 2, 3, 3, 4]), 3)
+        self.shape = v.shape(rng, rng.choice([0, 1, 1, 2, 2, 2, 3, 3, 4]), 3 if rng.random() < 0.85 else 6)
         if rng.random() < 0.01:
             self.shape = (1,) * rng.randint(28, 60) + self.shape
         self.remapped = rng.random() < 0.2
-        # Whether there are op_dtypes. New arrays need them, unless there are other ones.
-        self.converts = rng.random() < 0.35
+        self.converts = rng.random() < 0.35  # Whether there are op_dtypes.
+        self.is_picky = rng.random() < 0.3
         self.operands = [self.operand(mode) for mode in modes]
-        self.converts |= all(op.text is None for op in self.operands) and rng.random() < 0.9
+        if self.shape and rng.random() < 0.1:
+            # If this makes the strides of all operands negative, NumPy starts at the end of the axis.
+            axis = rng.randrange(len(self.shape))
+            for op in self.operands:
+                if op.text is not None and op.axes[axis] >= 0:
+                    op.text = f"np.flip({op.text}, {op.axes[axis]})"
+        # Without op_dtypes, new arrays get the common dtype of the other operands, if there is one.
+        is_new = [op.text is None for op in self.operands]
+        if all(is_new) or any(is_new) and not all(op.is_number for op in self.operands):
+            self.converts |= rng.random() < 0.9
         self.flags = self.global_flags(wrong)
         self.wrong = wrong
-        if self.converts and "buffered" not in self.flags:
+        if self.converts and "buffered" not in self.flags and rng.random() < 0.9:
             for op in self.operands:
-                if op.text is not None and rng.random() < 0.85:
+                if op.text is not None:
                     op.flags.append("updateifcopy" if op.is_written else "copy")
 
     def operand(self, mode):
@@ -84,14 +100,16 @@ class Iterator:
         axes = [-1] * (len(self.shape) - len(shape)) + list(range(len(shape)))
         if self.remapped:
             # The axes of the operand in any order, and some missing.
-            chosen = rng.sample(range(len(self.shape)), rng.randint(0, len(self.shape)))
-            shape = tuple(1 if rng.random() < 0.15 else self.shape[i] for i in chosen)
+            is_output = mode == "writeonly" and rng.random() < 0.9
+            count = len(self.shape) if is_output else rng.randint(0, len(self.shape))
+            chosen = rng.sample(range(len(self.shape)), count)
+            shape = tuple(1 if rng.random() < 0.15 and not is_output else self.shape[i] for i in chosen)
             axes = [chosen.index(i) if i in chosen else -1 for i in range(len(self.shape))]
         elif mode != "readonly" and rng.random() < (0.7 if mode == "readwrite" else 0.95):
             shape, axes = self.shape, list(range(len(self.shape)))
-        for flag in ("nbo", "aligned", "contig", "no_broadcast", "overlap_assume_elementwise"):
-            if rng.random() < 0.08:
-                flags.append(flag)
+        if self.is_picky:
+            others = ("nbo", "aligned", "contig", "no_broadcast", "overlap_assume_elementwise")
+            flags += [flag for flag in others if rng.random() < 0.2]
         if rng.random() < 0.1:
             flags.append("copy" if (mode == "readonly") == (rng.random() < 0.95) else "updateifcopy")
         if mode == "allocate" or (mode == "writeonly" and rng.random() < 0.35):
@@ -103,7 +121,7 @@ class Iterator:
         text = v.array(rng, dtype, shape, writeable=mode != "readonly" and rng.random() < 0.95)
         if rng.random() < 0.05:
             text = f"{text}.view(Subclass)"
-        return Operand(text, dtype, flags, axes)
+        return Operand(text, dtype, flags, axes, shape)
 
     def global_flags(self, wrong):
         rng = self.rng
@@ -120,14 +138,14 @@ class Iterator:
                 flags.append("external_loop")
             if rng.random() < 0.15:
                 flags.append("ranged")
-        numbers = all(isinstance(op.dtype, str) and op.dtype.lstrip("<>") in v.NUMBERS for op in self.operands)
+        numbers = all(op.is_number for op in self.operands)
         if any(op.text for op in self.operands) and rng.random() < (0.2 if "buffered" in flags and numbers else 0.03):
             flags.append("common_dtype")
         if rng.random() < 0.12:
             flags.append("copy_if_overlap")
         # Flags of operands that are of no use without buffers, unless they allow copies.
         picky = any({"nbo", "aligned", "contig"} & {*op.flags} for op in self.operands)
-        if picky and "c_index" not in flags and "f_index" not in flags and rng.random() < 0.7:
+        if picky and "c_index" not in flags and "f_index" not in flags and rng.random() < 0.85:
             flags += [flag for flag in ("buffered",) if flag not in flags]
         needed = ["zerosize_ok"] if 0 in self.shape else []
         if any(op.is_written for op in self.operands):
@@ -165,16 +183,20 @@ class Iterator:
             dtypes = dtypes[0]
         axes = [op.axes for op in self.operands]
         if rng.random() < 0.15:
+            i = rng.randrange(len(axes))
+            has_length_1 = [n >= 0 and self.operands[i].shape[n : n + 1] == (1,) for n in axes[i]]
+            axes[i] = [n + REDUCTION * reduces for n, reduces in zip(axes[i], has_length_1)]
+        if rng.random() < 0.15:
             axes[rng.randrange(len(axes))] = None
         if rng.random() < wrong / 2 and self.shape:
             chosen = rng.choice(axes)
             if chosen:
-                chosen[rng.randrange(len(chosen))] = rng.choice([0, 1, 4, -2, 1 << 30, (1 << 30) - 1])
+                chosen[rng.randrange(len(chosen))] = rng.choice([0, 1, 4, -2, REDUCTION, REDUCTION - 1])
         itershape = tuple(rng.choice([n, n, -1]) for n in self.shape)
         if rng.random() < wrong:
             itershape = v.shape(rng, largest=3)
         all_read = all(op.flags == ["readonly"] for op in self.operands)
-        casting = "'unsafe'" if self.converts and rng.random() < 0.8 else rng.choice(CASTING)
+        casting = "'unsafe'" if self.converts and rng.random() < 0.9 else rng.choice(CASTING)
         if rng.random() < wrong / 4:
             casting = "'same_value'"
         return ops + v.keywords(
@@ -183,7 +205,7 @@ class Iterator:
             op_flags=(0.3 if all_read else 1, v.maybe_odd(rng, repr(flags), wrong / 6)),
             op_dtypes=(self.converts, v.maybe_odd(rng, repr(dtypes), wrong / 3)),
             order=(0.4, rng.choice(["'C'", "'F'", "'A'", "'K'"])),
-            casting=(0.9 if self.converts else 0.4, casting),
+            casting=(0.97 if self.converts else 0.4, casting),
             op_axes=(1 if self.remapped else 0.05, v.maybe_odd(rng, repr(axes), wrong / 3)),
             itershape=(0.3 if self.remapped else 0.04, itershape),
             buffersize=(0.4, v.maybe_odd(rng, str(rng.choice([0, 1, 2, 3, 5, 8, 16, 100])), wrong / 2)),
@@ -234,9 +256,9 @@ def reading(rng):
 
 def writing(rng):
     """Writes to all elements of the outputs."""
-    modes = ["readonly"] * rng.choice([0, 1, 1, 2])
+    modes = ["readonly"] * rng.choice([0, 1, 1, 1, 2, 2, 4])
     modes += rng.choices(["readwrite", "writeonly", "allocate"], k=rng.choice([1, 1, 2]))
-    iterator = Iterator(rng, modes)
+    iterator = Iterator(rng, modes, wrong=0.04)
     if rng.random() < 0.12:
         add_mask(rng, iterator)
     lines = [f"seen.append({details(iterator)})"] if rng.random() < 0.5 else []
@@ -245,9 +267,14 @@ def writing(rng):
         if not op.is_written:
             continue
         if op.is_read and rng.random() < 0.4:
-            lines.append(rng.choice([f"it[{i}] = it[{i}]", f"it[{i}][...] += it[{rng.choice(readable)}]", f"it[{i}][...] *= 2"]))
+            changes = [f"it[{i}] = it[{i}]"]
+            if op.is_number or rng.random() < 0.2:
+                changes += [f"it[{i}][...] += it[{rng.choice(readable)}]", f"it[{i}][...] *= 2"]
+            lines.append(rng.choice(changes))
         else:
-            x = f"it[{rng.choice(readable)}]" if readable and rng.random() < 0.7 else v.number(rng)
+            x = v.number_like(rng, op.dtype) if op.is_number and rng.random() < 0.8 else v.number(rng)
+            if readable and rng.random() < 0.7:
+                x = f"it[{rng.choice(readable)}]"
             lines.append(rng.choice([f"it[{i}] = {x}", f"it[{i}][...] = {x}"]))
     body = "\n        ".join(lines)
     start = "    it.reset()\n" if "delay_bufalloc" in iterator.flags else ""
@@ -290,6 +317,11 @@ def step(rng, iterator, name="it"):
     def position():
         return v.maybe_odd(rng, v.integer(rng, rng.randint(-1, size) if rng.random() < 0.2 else rng.randint(0, max(size - 1, 0))))
 
+    def assigned():
+        """Something to assign to an operand."""
+        x = v.number(rng)
+        return rng.choice([x, x, f"[{x}]", f"({x},)", f"[{x}, 1]", "[]", v.odd(rng)])
+
     chosen = rng.random()
     if chosen < 0.25:
         return f"attempt(getattr, {name}, {rng.choice(ATTRIBUTES)!r})"
@@ -299,7 +331,10 @@ def step(rng, iterator, name="it"):
         views = [i for i, op in enumerate(iterator.operands) if op.is_read]
         what = rng.choice(["(x.copy(), x.strides, x.flags.num)", "x.copy()"])
         if len(views) == nop:
-            source = rng.choice([f"{name}[:]", f"{name}[{rng.randint(-3, 3)}:{rng.randint(-3, 3)}]", f"{name}.itviews", f"{name}.operands"])
+            source = rng.choice([
+                f"{name}[:]", f"{name}[{rng.randint(-3, 3)}:{rng.randint(-3, 3)}]", f"{name}.itviews", f"{name}.operands",
+                f"({name}.value,)" if nop == 1 else f"{name}.value", f"reversed({name})",
+            ])  # fmt: skip
             return f"attempt(lambda: [{what} for x in {source}])"
         return f"attempt(lambda: {name}[{rng.randint(-1, 4)}].dtype)"
     if chosen < 0.86:
@@ -324,7 +359,9 @@ def step(rng, iterator, name="it"):
         ])  # fmt: skip
     return rng.choice([
         f"len({name})",
-        f"attempt({name}.__setitem__, {rng.choice(['0', '-1', '5', 'slice(None)', 'slice(0, 1)', v.odd(rng)])}, {v.number(rng)})",
+        f"attempt({name}.__setitem__, {rng.choice(['0', '-1', '5', 'slice(None)', 'slice(0, 1)', v.odd(rng)])}, {assigned()})",
+        f"attempt({name}.__setitem__, {rng.randrange(nop)}, {assigned()})",
+        f"attempt({name}.__setitem__, slice(None), [{', '.join(assigned() for _ in range(nop))}])",
         f"attempt(delattr, {name}, {rng.choice(ATTRIBUTES[:4])!r})",
         f"attempt({name}.__getitem__, {rng.choice(['slice(None, None, 2)', '7', v.odd(rng)])}) and None",
         f"attempt({name}.__init__, [1, 2]) and None",
@@ -337,6 +374,9 @@ def stepping(rng):
     modes = [rng.choice(["readonly", "readonly", "readwrite"]) for _ in range(rng.choice([1, 1, 2, 3]))]
     iterator = Iterator(rng, modes)
     steps = [step(rng, iterator) for _ in range(rng.randint(1, 7))]
+    if "ranged" in iterator.flags and rng.random() < 0.6:
+        start, end = sorted(rng.randint(0, math.prod(iterator.shape)) for _ in range(2))
+        steps.insert(0, f"attempt(setattr, it, 'iterrange', ({start}, {end}))")
     if "delay_bufalloc" in iterator.flags:
         # Without this, NumPy moves iterators that have no buffers yet.
         steps.insert(0, "it.has_delayed_bufalloc, it.reset()")

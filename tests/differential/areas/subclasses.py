@@ -169,6 +169,44 @@ class Buffer:
     def __repr__(self):
         return "Buffer()"
 """,
+    "Producer": """
+class Producer:
+    def __init__(self, array, device=(1, 0)):
+        self.array, self.device = array, device
+    def __dlpack_device__(self):
+        return self.device
+    def __dlpack__(self, **options):
+        self.options = options
+        return self.array.__dlpack__(**options)
+""",
+    # The protocol of old versions.
+    "OldProducer": """
+class OldProducer:
+    def __init__(self, array, device=(1, 0)):
+        self.array, self.device = array, device
+    def __dlpack_device__(self):
+        return self.device
+    def __dlpack__(self, stream=None):
+        self.stream = stream
+        return self.array.__dlpack__(stream=stream)
+""",
+    # The example in the documentation of the class.
+    "Boxed": """
+class Boxed(np.lib.mixins.NDArrayOperatorsMixin):
+    def __init__(self, value):
+        self.value = np.asarray(value)
+    def __array_ufunc__(self, ufunc, method, *inputs, **kwargs):
+        out = kwargs.get("out", ())
+        if not all(isinstance(x, (np.ndarray, int, float, Boxed)) for x in inputs + out):
+            return NotImplemented
+        inputs = [x.value if isinstance(x, Boxed) else x for x in inputs]
+        if out:
+            kwargs["out"] = tuple(x.value if isinstance(x, Boxed) else x for x in out)
+        result = getattr(ufunc, method)(*inputs, **kwargs)
+        return tuple(map(Boxed, result)) if type(result) is tuple else Boxed(result)
+    def __repr__(self):
+        return f"Boxed({self.value!r})"
+""",
     "Sequence": """
 class Sequence:
     def __init__(self, *items):
@@ -217,7 +255,7 @@ SUBCLASSES = ["Plain", "Info", "Info", "Logged", "Wrapping", "Flat", "Ufunc", "C
 ANNOYING = ["OldWrapping", "Never", "NoFinalize"]
 
 
-MODULES = "array copy ctypes datetime decimal fractions io math operator pathlib pickle pickletools sys".split()
+MODULES = "array copy ctypes datetime decimal fractions io math operator os pathlib pickle pickletools sys".split()
 
 
 def complete(generator):
@@ -282,7 +320,7 @@ def duck(rng):
             "shape": ["None", "3", "()", "(1,)", "[1, 1]", "(0,)", "('a',)", "(-1,)"],
             "typestr": ["None", "'<i4'", "'|S1'", "'x'", "''", "b'<f8'", "'|V8'", "1"],
             "descr": ["None", "[]", "[('', '<f8')]", "[('a', '<f8')]", "1", "[('a', '<i4'), ('b', '<i4')]"],
-            "data": ["None", "b'abcdefgh'", "np.arange(9).data", "1", "()", "'x'", "(0,)", "(b'a', False)", "bytearray(16)"],
+            "data": ["None", "bytes(range(24))", "np.arange(9).data", "1", "()", "'x'", "(0,)", "(b'a', False)", "bytearray(30)", "bytes(8)"],
             "strides": ["None", "()", "(1,)", "3", "('a',)", "(0,)"],
             "version": ["2", "None", "'x'"],
             "offset": ["0", "1", "'x'", "None", "-1"],
@@ -452,7 +490,7 @@ def dispatcher(rng):
             f"{name}._implementation(np.arange(3))",
             f"{name}.__wrapped__",
             f"{name}.__get__(1, int)",
-            f"repr({name})[:20], type({name}).__name__",
+            f"repr({name}).split(' at ')[0], type({name}).__name__",
             f"np.add(np.arange(3).view(Ufunc), {a})",
             f"np.add.reduce(np.arange(3).view(Ufunc))",
             f"np.arange(3).view(Ufunc) + {a}",

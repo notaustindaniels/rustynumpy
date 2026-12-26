@@ -168,7 +168,7 @@ fn contiguous_order(array: &RawArray) -> Order {
 }
 
 /// Calls `f` with all lanes along `axis` of two arrays that have the same shape apart
-/// from that axis.
+/// from that axis, unless there is nothing to write.
 fn for_lanes(
     src: &RawArray,
     dst: &RawArray,
@@ -176,6 +176,9 @@ fn for_lanes(
     mut f: impl FnMut(Lane, Lane),
 ) -> Result<()> {
     check_flat_ndim(src.ndim())?;
+    if dst.size() == 0 {
+        return Ok(());
+    }
     let ops = [src, dst].map(|array| (array.data, &array.strides[..]));
     lanes(&src.shape, axis, ops).for_each(|mut first, steps, count| {
         for _ in 0..count {
@@ -320,10 +323,14 @@ impl<'a> PackedBits<'a> {
     /// Unpacks `count` bits along the axis, see [`unpackbits`].
     pub fn unpack(&self, count: Option<isize>, order: BitOrder) -> Result<Allocated> {
         let (bytes, axis) = (&*self.bytes, self.axis);
-        // Arrays with more elements than this only exist if they have a stride of zero.
-        // The result cannot be allocated in any case.
+        // There are arrays with more elements than this, whose strides are zero or that are
+        // empty because of another axis. The product shows up as a negative length in NumPy
+        // unless it overflows again.
         let available = bytes.shape[axis].saturating_mul(8);
         let n = match count {
+            None if available == isize::MAX => {
+                return Err(Error::value("negative dimensions are not allowed"));
+            }
             None => available,
             Some(count) if count < 0 => available + count,
             Some(count) => count,

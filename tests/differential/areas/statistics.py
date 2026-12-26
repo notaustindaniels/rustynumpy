@@ -40,16 +40,30 @@ def long_shape(rng, ndim=None):
     return tuple(shape)
 
 
+# Objects that can be together in an array. Most of them can be compared and added.
+OBJECTS = [
+    ["1", "2", "-3", "0", "10**30"], ["0.5", "2", "np.nan", "-1.5"], ["np.nan", "np.nan", "2"],
+    ["'a'", "'b'", "''"], ["True", "1j", "2.5"], ["1", "None", "'a'"],
+    ["np.int8(100)", "3", "np.float32(0.1)"],
+    ["np.float32(1.5)", "np.float64(np.nan)", "2", "np.float16(1)", "np.complex64(1 - 1j)"],
+    ["np.timedelta64(1, 's')", "np.timedelta64('NaT')", "np.timedelta64(-2, 'h')", "3"],
+    ["np.True_", "np.uint8(200)", "np.longdouble(0.5)", "np.int64(2**62)", "-0.0"],
+]  # fmt: skip
+FRACTION, DECIMAL = "__import__('fractions').Fraction", "__import__('decimal').Decimal"
+DATE, DURATION = "__import__('datetime').date", "__import__('datetime').timedelta"
+# Objects of other classes, which do not know the numbers of the package.
+OTHER_OBJECTS = [
+    [f"{FRACTION}(1, 3)", f"{FRACTION}(-2)", "3", "2.5"], [f"{FRACTION}(7, 2)", "1", "0"],
+    [f"{DECIMAL}('1.5')", f"{DECIMAL}('-0.1')", "3"], [f"{DECIMAL}(2)", f"{DECIMAL}('NaN')"],
+    [f"{DURATION}(1)", f"{DURATION}(-2, 5)", f"{DURATION}(0)"],
+    [f"{DATE}(2000, 1, 1)", f"{DATE}(1999, 1, 1)"], ["{1}", "{1, 2}", "{2}", "set()"],
+    ["Index(1)", "Index(2)"], ["np.array(1)", "np.array(2.5)"],
+]  # fmt: skip
+
+
 def objects(rng, shape, layout=0.6):
-    """An array of Python objects. Most of the time they can be compared and added."""
-    choices = rng.choice([
-        ["1", "2", "-3", "0", "10**30"], ["0.5", "2", "np.nan", "-1.5"], ["np.nan", "np.nan", "2"],
-        ["'a'", "'b'", "''"], ["True", "1j", "2.5"], ["1", "None", "'a'"],
-        ["np.int8(100)", "3", "np.float32(0.1)"],
-        ["np.float32(1.5)", "np.float64(np.nan)", "2", "np.float16(1)", "np.complex64(1 - 1j)"],
-        ["np.timedelta64(1, 's')", "np.timedelta64('NaT')", "np.timedelta64(-2, 'h')", "3"],
-        ["np.True_", "np.uint8(200)", "np.longdouble(0.5)", "np.int64(2**62)", "-0.0"],
-    ])  # fmt: skip
+    """An array of Python objects."""
+    choices = rng.choice(OBJECTS if rng.random() < 0.75 else OTHER_OBJECTS)
     data = v.nested(rng, shape, lambda: rng.choice(choices))
     text = f"np.zeros({shape}, dtype=object)" if 0 in shape else f"np.array({data}, dtype=object)"
     return v.laid_out(rng, text, shape, layout)
@@ -128,7 +142,8 @@ def array(rng, dtype, shape, layout=0.6):
         # The same element is part of several rows.
         *others, count, length = shape
         row = array(rng, dtype, (*others, count + length - 1), 0)
-        return f"np.lib.stride_tricks.sliding_window_view({row}, {length}, -1)"
+        windows = f"{row}, {length}, -1, writeable={rng.random() < 0.8}"
+        return f"np.lib.stride_tricks.sliding_window_view({windows})"
     if math.prod(shape) > 40:
         return long_array(rng, dtype, shape, layout)
     if dtype in ("O", "R"):
@@ -149,24 +164,35 @@ def operand(rng, dtypes=NUMBERS, ndim=None, long=0.15):
     dtype = rng.choice(dtypes)
     if plain(dtype) and dtype[0] in "iufcmMU" and rng.random() < 0.08:
         dtype = ">" + dtype
-    if ndim is None and rng.random() < 0.04:
-        ndim = rng.choice([4, 5, 6])
-    shape = v.shape(rng, ndim)
-    if rng.random() < long and ndim != 0:
+    if ndim is None and rng.random() < 0.05:
+        # Older functions have a limit of 32 axes, and arrays one of 64.
+        ndim = rng.choice([4, 4, 5, 5, 6, 6, 32, 33, 64])
+    if ndim is not None and ndim > 6:
+        shape = [1] * ndim
+        for _ in range(2):
+            shape[rng.randrange(ndim)] = rng.randint(1, 3)
+        shape = tuple(shape)
+    elif rng.random() < long and ndim != 0:
         shape = long_shape(rng, ndim)
+    else:
+        shape = v.shape(rng, ndim)
     return array(rng, dtype, shape), shape
 
 
+# Other things with the same elements as an array, or with some of them.
+FORMS = [
+    "{}.tolist()", "{}.tolist()", "tuple({})", "np.asmatrix({})", "{}.view(Subclass)",
+    "{}.view(np.recarray)", "memoryview({})", "iter({})", "np.ma.array({})",
+    "np.ma.masked_equal({}, 1)", "np.ma.masked_invalid({})",
+]  # fmt: skip
+
+
 def array_like(rng, array):
-    """The array itself, or rarely something else with the same elements."""
+    """The array itself, or rarely something like it."""
     chance = rng.random()
-    if chance < 0.04:
-        return f"{array}.tolist()"
-    if chance < 0.07:
-        return rng.choice([f"tuple({array})", f"np.asmatrix({array})"])
-    if chance < 0.09:
-        return v.number(rng)
-    return array
+    if chance < 0.08:
+        return rng.choice(FORMS).format(array)
+    return v.number(rng) if chance < 0.1 else array
 
 
 def value(rng, dtype):
@@ -290,8 +316,10 @@ def arguments(rng, order, given):
     rng.shuffle(named)
     if rng.random() < 0.01:
         texts.insert(0, "1")
-    if rng.random() < 0.01:
-        named.append("foo=1")
+    if rng.random() < 0.015:
+        # For a wrong name, Python may suggest a similar one.
+        name = rng.choice(["foo", "axis", *given])
+        named.append(f"{rng.choice([name + 's', name.title(), name[:-1] or 'foo'])}=1")
     return "".join(f", {text}" for text in texts + named)
 
 
@@ -299,8 +327,9 @@ def call(rng, name, array, given):
     """A call of a function of the package, or of the method with the same name."""
     text = arguments(rng, METHODS.get(name, ""), given)
     if name in METHODS and rng.random() < 0.4:
-        if rng.random() < 0.06:
-            array = rng.choice([*SCALARS, f"np.asmatrix({array})", f"np.asmatrix({array})"])
+        if rng.random() < 0.1:
+            classes = [f"np.asmatrix({array})", f"{array}.view(Subclass)"]
+            array = rng.choice(SCALARS if rng.random() < 0.5 else classes)
         return f"a = {array}\na.{name}({text.removeprefix(', ')})"
     return f"np.{name}({array_like(rng, array)}{text})"
 
@@ -1104,7 +1133,8 @@ def padding(rng):
             return f"(({one()},),)"
         return f"[{', '.join(f'({one()}, {one()})' for _ in shape)}]"
 
-    width = pairs(lambda: str(rng.choice([0, 1, 1, 2, 3, 5, 9])))
+    widths = [0, 1, 1, 2, 3, 5, 9] if len(shape) < 4 else [0, 1, 2]
+    width = pairs(lambda: str(rng.choice(widths)))
     if rng.random() < 0.1:
         width = rng.choice([
             "-1", "1.5", "{0: 1}", "{-1: (2, 0)}", "{0: (1, 2), 1: 3}", "{5: 1}", "None", "[]",
@@ -1247,7 +1277,7 @@ TOPICS = {
     bits: 4,
     along_axes: 5,
     padding: 10,
-    anything: 6,
+    anything: 4,
 }
 
 
@@ -1261,7 +1291,10 @@ def case(rng):
     lines, _, last = code.rpartition("\n")
     if chance < 0.06:
         return f"{lines}\nwith np.errstate(all='raise'):\n    result = {last}".lstrip()
-    if chance < 0.2 and lines.startswith(("a = ", "out = ")):
+    if chance < 0.1:
+        # Casts happen in small pieces, which also changes the groups of additions.
+        return f"np.setbufsize({rng.choice([16, 16, 32, 64, 256])})\n{code}"
+    if chance < 0.24 and lines.startswith(("a = ", "out = ")):
         # Nothing may happen to the memory between the elements of a view.
         return f"{lines}\n{last}, np.asarray({lines.partition(' ')[0]}.base)"
     return code

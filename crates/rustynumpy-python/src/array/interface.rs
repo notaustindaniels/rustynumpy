@@ -2,6 +2,7 @@
 //! `common.c`, `ctors.c`).
 
 use super::ctors::{Layout, Memory, Options, allocate, from_scalar, view_memory};
+use super::object::has_same_objects;
 use super::{coercion, set_layout};
 use crate::descr::construct::from_object;
 use crate::prelude::*;
@@ -11,8 +12,10 @@ use crate::support::{View, attr};
 use pyo3::exceptions::*;
 use pyo3::types::PyInt;
 use rustynumpy_core::dims::MAXDIMS;
+use rustynumpy_core::shape::strides_fit;
 use rustynumpy_core::transfer;
 use std::ffi::{c_char, c_int};
+use std::ops::Range;
 use std::ptr::{null, null_mut};
 
 /// What the capsule in `__array_struct__` points to.
@@ -300,9 +303,11 @@ pub fn from_interface<'py>(obj: &Obj<'py>) -> PyResult<Option<Arr<'py>>> {
             shape.iter().map(|n| int_arg(&n)).collect::<PyResult<_>>()?
         }
     };
+    let mut buffer = None;
     let array = match data {
         Some(data) => {
-            let memory = interface_memory(obj, iface, data)?;
+            let memory;
+            (memory, buffer) = interface_memory(obj, iface, data)?;
             interface_view(&descr, &shape, memory)?
         }
         None => interface_scalar(obj, &descr, &shape)?,
@@ -325,6 +330,9 @@ pub fn from_interface<'py>(obj: &Obj<'py>) -> PyResult<Option<Arr<'py>>> {
         }
     }
     layout.update_flags();
+    if let Some(buffer) = buffer {
+        check_buffer(&layout, &array, buffer)?;
+    }
     // SAFETY: the object vouches for its memory. Arrays with memory of their own have at most
     // one element.
     unsafe { set_layout(&array, &layout)? };
@@ -353,15 +361,39 @@ fn interface_descr<'py>(iface: &Bound<'py, PyDict>) -> PyResult<Descr<'py>> {
     Ok(descr)
 }
 
-/// The memory that the `data` of an `__array_interface__` stands for.
+/// Makes sure that an array has all its elements in a buffer, whose bytes are counted from the
+/// first element. NumPy does not look, and uses whatever comes before or after the buffer, or
+/// numbers in the place of references.
+fn check_buffer(layout: &RawArray, array: &Arr<'_>, buffer: Range<isize>) -> PyResult<()> {
+    let (shape, strides, itemsize) = (&layout.shape, &layout.strides, layout.itemsize());
+    if layout.size() == 0 || itemsize == 0 {
+        return Ok(());
+    }
+    if !strides_fit(shape, strides, itemsize, buffer.clone()) {
+        return Err(PyValueError::new_err(
+            "the buffer in __array_interface__ is too small for its shape and strides",
+        ));
+    }
+    let is_valid = |owner| has_same_objects(owner, &layout.dtype, -buffer.start, strides);
+    if layout.dtype.has_refs() && !array.base().is_some_and(is_valid) {
+        return Err(PyValueError::new_err(
+            "cannot create an OBJECT array from memory buffer",
+        ));
+    }
+    Ok(())
+}
+
+/// The memory that the `data` of an `__array_interface__` stands for. If it is a buffer, its
+/// bytes are also returned, counted from the first element.
 fn interface_memory<'py>(
     obj: &Obj<'py>,
     iface: &Bound<'py, PyDict>,
     data: Obj<'py>,
-) -> PyResult<Memory<'py, 'py>> {
+) -> PyResult<(Memory<'py, 'py>, Option<Range<isize>>)> {
     let py = obj.py();
     let mut flags = ArrayFlags::BEHAVED;
     let base;
+    let mut buffer = None;
     let mut ptr: *mut u8;
     if let Ok(tuple) = data.cast::<PyTuple>() {
         if tuple.len() != 2 {
@@ -390,21 +422,24 @@ fn interface_memory<'py>(
         let (view, writeable) = View::writeable_or_not(&base, ffi::PyBUF_SIMPLE)?;
         flags.set(ArrayFlags::WRITEABLE, writeable);
         ptr = view.buf.cast();
-        if let Some(offset) = iface.get_item("offset")? {
-            let offset: i64 = offset.extract().map_err(|_| {
+        let mut offset = 0;
+        if let Some(number) = iface.get_item("offset")? {
+            offset = number.extract().map_err(|_| {
                 PyTypeError::new_err("__array_interface__ offset must be an integer")
             })?;
-            ptr = ptr.wrapping_offset(offset as isize);
         }
+        ptr = ptr.wrapping_offset(offset);
+        buffer = Some(offset.wrapping_neg()..view.len.wrapping_sub(offset));
     }
-    Ok(Memory {
+    let memory = Memory {
         data: ptr,
         strides: None,
         flags,
         base: Some(base),
         subtype: None,
         finalize: None,
-    })
+    };
+    Ok((memory, buffer))
 }
 
 /// An array around the memory of an `__array_interface__`.

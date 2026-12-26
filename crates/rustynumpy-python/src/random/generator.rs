@@ -88,12 +88,16 @@ fn spawn<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     Ok(children.into_any())
 }
 
-/// `np.dtype(dtype)`, by default `np.float64`.
-fn float_dtype(dtype: Option<&Obj<'_>>) -> PyResult<DType> {
-    match dtype {
-        None => Ok(dtype_of::<f64>()),
-        Some(dtype) => Ok(construct::from_object(dtype, false)?.dtype().clone()),
+/// Whether `np.dtype(dtype)` is `np.float32`. The only other choice is `np.float64`, the
+/// default.
+fn is_single(dtype: Option<&Obj<'_>>, method: &str) -> PyResult<bool> {
+    let Some(dtype) = dtype else { return Ok(false) };
+    let descr = construct::from_object(dtype, false)?;
+    let dtype = descr.dtype();
+    if *dtype != dtype_of::<f64>() && *dtype != dtype_of::<f32>() {
+        return Err(unsupported_dtype(descr.py(), dtype, method));
     }
+    Ok(*dtype == dtype_of::<f32>())
 }
 
 pub fn unsupported_dtype(py: Python<'_>, dtype: &DType, method: &str) -> PyErr {
@@ -109,29 +113,24 @@ macro_rules! filling {
         fn $name<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
             let name = stringify!($name);
             let ([], [size, dtype, out]) = args.parse_cython(name, [], ["size", "dtype", "out"])?;
-            fill_as(slf, name, size, dtype, out, $double, $float)
+            fill_as(slf, is_single(dtype, name)?, size, out, $double, $float)
         }
     };
 }
 
 fn fill_as<'py>(
     slf: &Obj<'py>,
-    name: &str,
+    single: bool,
     size: Option<&Obj<'py>>,
-    dtype: Option<&Obj<'py>>,
     out: Option<&Obj<'py>>,
     double: fn(&mut CBitGen, &mut [f64]),
     float: fn(&mut CBitGen, &mut [f32]),
 ) -> PyResult<Obj<'py>> {
-    let py = slf.py();
-    let dtype = float_dtype(dtype)?;
     let source = Plain(state(slf));
-    if dtype == dtype_of::<f64>() {
-        fill(py, &source, size, out, double)
-    } else if dtype == dtype_of::<f32>() {
-        fill(py, &source, size, out, float)
+    if single {
+        fill(slf.py(), &source, size, out, float)
     } else {
-        Err(unsupported_dtype(py, &dtype, name))
+        fill(slf.py(), &source, size, out, double)
     }
 }
 
@@ -150,6 +149,7 @@ fn standard_exponential<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<O
     let name = "standard_exponential";
     let ([], [size, dtype, method, out]) =
         args.parse_cython(name, [], ["size", "dtype", "method", "out"])?;
+    let single = is_single(dtype, name)?;
     let is_ziggurat = method.map_or(Ok(true), |method| method.eq("zig"))?;
     let (double, float): (fn(&mut CBitGen, &mut [f64]), fn(&mut CBitGen, &mut [f32])) =
         if is_ziggurat {
@@ -163,7 +163,7 @@ fn standard_exponential<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<O
                 random_standard_exponential_inv_fill_f,
             )
         };
-    fill_as(slf, name, size, dtype, out, double, float)
+    fill_as(slf, single, size, out, double, float)
 }
 
 distribution!(beta(a: Positive, b: Positive); Plain => |rng| random_beta(rng, a, b));
@@ -198,20 +198,17 @@ fn standard_gamma<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py
     let name = "standard_gamma";
     let ([shape], [size, dtype, out]) =
         args.parse_cython(name, ["shape"], ["size", "dtype", "out"])?;
-    let dtype = float_dtype(dtype)?;
     let source = Plain(state(slf));
-    if dtype == dtype_of::<f64>() {
-        let shape = Param::new(shape, "shape", Constraint::NonNegative);
-        draw(py, &source, size, out, [shape], |rng, [shape]| {
-            random_standard_gamma(rng, shape.f())
-        })
-    } else if dtype == dtype_of::<f32>() {
+    if is_single(dtype, name)? {
         let shape = Param::float(shape, "shape", Constraint::NonNegative);
         draw(py, &source, size, out, [shape], |rng, [shape]| {
             random_standard_gamma_f(rng, shape.f() as f32)
         })
     } else {
-        Err(unsupported_dtype(py, &dtype, name))
+        let shape = Param::new(shape, "shape", Constraint::NonNegative);
+        draw(py, &source, size, out, [shape], |rng, [shape]| {
+            random_standard_gamma(rng, shape.f())
+        })
     }
 }
 

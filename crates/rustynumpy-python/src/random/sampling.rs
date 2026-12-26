@@ -121,7 +121,7 @@ pub fn uniform<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>, legacy: bool) -> PyRes
             Param::known(range, "high - low", range_constraint),
         ]);
     };
-    let range = np(py)?.call_method1("subtract", (high, &low))?;
+    let range = ensure_array(&np(py)?.call_method1("subtract", (high, &low))?)?;
     let range = as_array_of(&range, &dtype_of::<f64>(), ArrayFlags::ALIGNED)?;
     if !all(&range, |range| range.f().is_finite()) {
         return Err(PyOverflowError::new_err("Range exceeds valid bounds"));
@@ -192,8 +192,9 @@ pub fn hypergeometric<'py>(
     // They are converted only once, because that can give a warning.
     let given = params(given);
     let [good, bad, sample] = if let Some([good, bad, sample]) = to_arrays(py, &given)? {
-        let is_small = |array| all(array, |n| n.i() < MAX);
-        if !legacy && !(is_small(&good) && is_small(&bad)) {
+        let max = PyInt::new(py, MAX).into_any();
+        let is_large = |array: &Arr<'py>| any_of("greater_equal", array, &max);
+        if !legacy && (is_large(&good)? || is_large(&bad)?) {
             return Err(too_many());
         }
         let total = np(py)?.call_method1("add", (&good, &bad))?;
@@ -482,9 +483,7 @@ pub fn permutation<'py>(
         });
     }
     // Shuffles the indices, which are easier to move.
-    let len = array.dims()[axis] as usize;
-    let indices: Vec<i64> = (0..len as i64).collect();
-    let indices = shuffle(super::array_of(py, &indices)?.into_any())?;
+    let indices = shuffle(np.call_method1("arange", (array.dims()[axis],))?)?;
     let mut key = vec![PySlice::full(py).into_any(); axis];
     key.push(indices);
     array.get_item(PyTuple::new(py, key)?)

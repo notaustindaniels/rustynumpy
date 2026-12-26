@@ -180,15 +180,20 @@ pub fn dragon4_scientific<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResul
 }
 
 pub fn format_longfloat<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    let ([x, precision], []) = args.parse_c("format_longfloat", ["x", "precision"], [])?;
-    // SAFETY: returns -1 with an exception set if it fails.
-    let precision = unsafe {
-        let precision = ffi::PyLong_AsUnsignedLongMask(precision.as_ptr());
-        if let Some(err) = PyErr::take(py) {
-            return Err(err);
-        }
-        precision as u32 as i32
-    };
+    let (x, precision) = args.parse_c_with(
+        "format_longfloat",
+        ["x", "precision"],
+        [],
+        |[x, precision], []| {
+            let (x, precision) = (x?, precision?);
+            // SAFETY: returns -1 with an exception set if it fails.
+            let precision = unsafe { ffi::PyLong_AsUnsignedLongMask(precision.as_ptr()) };
+            match PyErr::take(py) {
+                Some(err) => Err(err),
+                None => Ok((x, precision as u32 as i32)),
+            }
+        },
+    )?;
     if typenum_of(x) != Some(TypeNum::LongDouble) {
         return Err(PyTypeError::new_err("not a longfloat"));
     }

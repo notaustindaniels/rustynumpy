@@ -52,9 +52,10 @@ fn spread_shape(args: &Args<'_, '_>) -> PyResult<Dims> {
 }
 
 pub fn reshape<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    let [order, copy] = args.parse_keywords(["order", "copy"])?;
-    let order = order_arg(order, Order::C)?;
-    let copy = copy_arg(copy, CopyMode::IfNeeded)?;
+    let (order, copy) = args.parse_keywords(["order", "copy"], |[order, copy]| {
+        let order = order_arg(order, Order::C)?;
+        Ok((order, copy_arg(copy, CopyMode::IfNeeded)?))
+    })?;
     match args.positional {
         [shape] if shape.is_none() => return Ok(view_as(slf, None)?.into_any()),
         [] => {
@@ -123,8 +124,8 @@ pub fn resize_memory(array: &Arr<'_>, shape: &[isize], refcheck: bool) -> PyResu
         if unsafe { !(*obj).base.is_null() || !(*obj).weakreflist.is_null() } {
             return Err(PyValueError::new_err(RESIZE_MESSAGE));
         }
-        if refcheck {
-            check_references(array)?;
+        if refcheck && is_shared(array) {
+            return Err(PyValueError::new_err(RESIZE_MESSAGE));
         }
     }
     // SAFETY: nobody else uses the memory, or it stays where it is. Memory that belongs to an
@@ -140,20 +141,19 @@ pub fn resize_memory(array: &Arr<'_>, shape: &[isize], refcheck: bool) -> PyResu
     }
 }
 
-/// Only an array nobody else can see may be moved.
-fn check_references(array: &Arr<'_>) -> PyResult<()> {
-    // The caller's stack and the arguments of the call hold references.
+/// Whether others than the caller of a method have a reference to an array, for example because
+/// they are views of its memory.
+pub fn is_shared(array: &Arr<'_>) -> bool {
+    // One belongs to the caller's variable, and one to its stack.
     // SAFETY: a live object.
-    if unsafe { ffi::Py_REFCNT(array.as_ptr()) } > 2 {
-        return Err(PyValueError::new_err(RESIZE_MESSAGE));
-    }
-    Ok(())
+    unsafe { ffi::Py_REFCNT(array.as_ptr()) > 2 }
 }
 
 pub fn resize<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let none = Ok(slf.py().None().into_bound(slf.py()));
-    let [refcheck] = args.parse_keywords(["refcheck"])?;
-    let refcheck = refcheck.map_or(Ok(1), parsed_int)? != 0;
+    let refcheck = args.parse_keywords(["refcheck"], |[refcheck]| {
+        Ok(refcheck.map_or(Ok(1), parsed_int)? != 0)
+    })?;
     match args.positional {
         [] => return none,
         [shape] if shape.is_none() => return none,

@@ -10,7 +10,9 @@ use crate::descr::{AbstractClass, class_object, class_of_object};
 use crate::index::mapping;
 use crate::prelude::*;
 use crate::scalar::{api::from_memory, builtin_typenum, value_ptr};
-use crate::support::convert::{c_int_arg, casting_arg, not_no_value, order_arg, python_int_arg};
+use crate::support::convert::{
+    bool_arg, c_int_arg, casting_arg, not_no_value, order_arg, python_int_arg,
+};
 use crate::support::{deprecated, detach_unless, foreign, py_type_name, to_pyerr, warn_with};
 use pyo3::exceptions::*;
 use pyo3::types::{PyComplex, PyFloat, PyInt};
@@ -1040,13 +1042,15 @@ fn dtype_tuple<'py>(py: Python<'py>, resolved: &Resolved<'_>) -> PyResult<Bound<
 fn resolve_for<'u>(slf: &'u Bound<'_, PyUfunc>, args: &Args<'_, '_>) -> PyResult<Resolved<'u>> {
     let py = slf.py();
     let ufunc = slf.ufunc();
-    let [dtypes, signature, casting, reduction] = args.parse(
+    let (dtypes, signature, casting, reduction) = args.parse_with(
         "resolve_dtypes",
         ["", "$signature", "$casting", "$reduction"],
+        |[dtypes, signature, casting, reduction]| {
+            let casting = casting_arg(casting, Casting::SameKind)?;
+            Ok((dtypes, signature, casting, bool_arg(reduction, false)?))
+        },
     )?;
     let dtypes = dtypes.expect("a required argument");
-    let casting = casting_arg(casting, Casting::SameKind)?;
-    let reduction = crate::support::convert::bool_arg(reduction, false)?;
     if reduction && (ufunc.nin != 2 || ufunc.nout != 1) {
         return Err(PyValueError::new_err(
             "ufunc is not compatible with reduction operations.",

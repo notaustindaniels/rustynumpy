@@ -75,7 +75,10 @@ class Garbage:
         self.set_handler = ctypes.PYFUNCTYPE(ctypes.py_object, ctypes.py_object)(function)
 
     def use(self, byte):
-        """Lets NumPy use such memory from now on in this context."""
+        """Lets NumPy use such memory from now on in this context.
+
+        What does not belong to an array is filled with the complement of the byte.
+        """
         self.byte = byte
         self.set_handler(self.capsule)
         libc.mallopt(M_PERTURB, byte)

@@ -45,7 +45,7 @@ pub fn table() -> *mut ffi::PyMethodDef {
         "choose" => crate::index::select::choose,
         "clip" => super::methods::clip,
         "compress" => crate::index::select::compress,
-        "conj" => crate::index::select::conjugate,
+        "conj" => crate::index::select::conj,
         "conjugate" => crate::index::select::conjugate,
         "copy" => super::convert::copy,
         "cumprod" => crate::index::select::cumprod,

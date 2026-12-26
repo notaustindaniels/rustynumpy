@@ -43,6 +43,9 @@ CASES = [
     "np.zeros(3).tobytes(1, foo=2)",
     "np.putmask([1, 2], [1, 0], 3)",
     "np.dtype('i4').__reduce__(1)",
+    "np.void(1, dtype=3, foo=1)",
+    "np.packbits([1], bitorder=1, foo=1)",
+    "np.dtype('i4', metadata=1, foo=2)",
     # The numbers and names of arguments.
     "np.vdot(1, a=0)",
     "np.where(True, x=1, y=2)",
@@ -66,6 +69,7 @@ CASES = [
     "np.arange(6, dtype='i2').reshape(2, 3).T.byteswap().strides",
     # Dtypes.
     "import pickle\npickle.loads(pickle.dumps(np.dtype('>i4').newbyteorder())).isnative",
+    "import pickle\npickle.loads(pickle.dumps(np.zeros((3, 2), []))).flags.num",
     "np.asarray(memoryview(np.frombuffer(bytes(9), 'u1')[1:]).cast('l')).dtype.char",
     "np.asarray(memoryview(np.array([1], '<i4')).cast('B').cast('i')).dtype.byteorder",
     "np.uint64(3).__array__('S')",
@@ -97,6 +101,13 @@ CASES = [
     LOGGED + "a = np.zeros((2, 3)).view(Logged)\nnp.column_stack([a, a]).shape\nlog",
     LOGGED + "a = np.zeros((2, 3)).view(Logged)\nnp.split(a, 3, axis=1)[1].shape\nlog",
     LOGGED + "a = np.arange(3).view(Logged)\na.choose([a, a, a])\nlog",
+    LOGGED + "a = np.arange(3).view(Logged)\nnp.choose([0], [a, 1.5])\nlog",
+    LOGGED + "a = np.arange(6).reshape(2, 3).view(Logged)\nnp.choose(0, a.T)\nlog",
+    LOGGED + "a = np.zeros((2, 3), '>f8').view(Logged)\na.argmax(0)\na.argmin()\nlog",
+    "np.choose([0, 1], np.matrix([[1, 2], [3, 4]]))",
+    "np.compress(np.arange(3).view(np.recarray), np.arange(3))",
+    "a = np.arange(6)\na.flat = Index(5, lambda: setattr(a, 'shape', (2, 3)))\na",
+    "np.matrix([[1, 2], [4, 3]]).argmax(0)",
     LOGGED + "a = np.arange(3).view(Logged)\nnp.compress([1, 0, 1], a)\nlog",
     LOGGED + "a = np.arange(3).view(Logged)\na.repeat([1, 2, 3])\nlog",
     WRAPPING + "np.zeros(3) == np.array(['a', 'b']).view(Wrapping)",
@@ -107,5 +118,6 @@ CASES = [
     "np.format_float_positional('')",
     "np.format_float_scientific(0.0, trim=1)",
     "np.set_printoptions(legacy=np.int8(1))\nrepr(np.float64())",
+    "np.set_printoptions(legacy='3')\nrepr(np.array([3], [])[0])",
     "np.bytes_(b'abc').__sizeof__(), np.str_('abc').__sizeof__()",
 ]

@@ -76,6 +76,27 @@ CASES = [
     "a = np.zeros((1, 4), 'S4')\na[[0]] = np.array(['1', '2', 'é', '4'])",
     "a = np.array([b'1', b'xyzzy'])\nb = np.zeros(2, 'm8[Y]')\nwith np.nditer([a, b], ['buffered', 'external_loop'],"
     " ['readwrite'], a.dtype, casting='unsafe') as it:\n    for _x, _y in it:\n        _y[...] = _x",
+    # An element of an iterator is an array of length 1 for an assignment.
+    """
+a, b, c = np.zeros(4, 'O'), np.zeros(4), np.zeros(4, 'i4,f8')
+it = np.nditer([a, b, c], ['refs_ok'], [['readwrite']] * 3)
+values = [5], [[5]], [6, 7], []
+[[attempt(it.__setitem__, i, x) for i in range(3)] for _, x in zip(it, values)]
+""",
+    """
+a, b = np.zeros(6), np.zeros(6, 'O')
+it = np.nditer([a, b], ['refs_ok', 'external_loop', 'buffered'], [['readwrite']] * 2, buffersize=2)
+[[attempt(it.__setitem__, i, x) for i in range(2)] for _, x in zip(it, ([5], [5, 6], [5, 6, 7]))]
+""",
+    # Removing an axis along which the iterator goes backwards.
+    """
+it = np.nditer(np.arange(24).reshape(2, 3, 4)[::-1, ::-1], ['multi_index'])
+it.multi_index = 1, 2, 3
+it.remove_axis(1)
+[(it.multi_index, x.copy()) for x in it]
+""",
+    # Index arrays that are parts of the array.
+    "a = np.arange(9).reshape(3, 3) % 3\na[a[0], [2, 1, 0]] = a[::-1, 0]\na[..., a[1]] = 5 - a",
     # The order of errors.
     "np.arange(0).astype('m8').flat[:'a'] = np.array(7, 'm8[us]')",
     "np.zeros(3).sum(axis=(5, 'a'))",

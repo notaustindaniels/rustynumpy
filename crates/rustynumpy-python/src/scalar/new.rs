@@ -243,8 +243,10 @@ fn time_scalar<'py>(kind: TimeKind, py: Python<'py>, args: &Args<'_, 'py>) -> Py
 
 /// `np.void(length)` or `np.void(value, dtype=None)`
 fn void<'py>(cls: &Bound<'py, PyType>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    let ([value], [dtype]) = args.parse_c("void", [""], ["dtype"])?;
-    let dtype = match optional_descr(dtype)? {
+    let (value, dtype) = args.parse_c_with("void", [""], ["dtype"], |[value], [dtype]| {
+        Ok((value?, optional_descr(dtype)?))
+    })?;
+    let dtype = match dtype {
         None if is_integer(value) => return zeroed_void(cls, value),
         // The value determines the size.
         None => DType::builtin(TypeNum::Void),

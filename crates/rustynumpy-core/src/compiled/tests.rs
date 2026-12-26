@@ -322,15 +322,13 @@ fn unpacks_bits() {
         error,
         type_error("Expected an input array of unsigned byte data type")
     );
-    // More bits than can be counted. NumPy's result would be empty.
-    let huge = RawArray::new(
-        bytes.as_ptr().cast_mut(),
-        &[1 << 61],
-        &[0],
-        DType::of::<u8>(),
-        false,
-    );
-    assert_eq!(message(unpack(&huge, None, None, Big)).0, ErrorKind::Memory);
+    // More bits than can be counted. The result of NumPy would be empty for the longer array.
+    for len in [1 << 60, 1 << 61] {
+        let data = bytes.as_ptr().cast_mut();
+        let huge = RawArray::new(data, &[len], &[0], DType::of::<u8>(), false);
+        let error = message(unpack(&huge, None, None, Big));
+        assert_eq!(error, value_error("negative dimensions are not allowed"));
+    }
 }
 
 #[test]

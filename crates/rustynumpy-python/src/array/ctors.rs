@@ -10,7 +10,7 @@ use crate::scalar;
 use crate::support::convert::CopyMode;
 use crate::support::{attr, foreign, type_name_of};
 use pyo3::exceptions::*;
-use rustynumpy_core::alloc::{self, Buffer, order_like, strides_like};
+use rustynumpy_core::alloc::{Buffer, order_like, strides_like};
 use rustynumpy_core::dims::{MAXDIMS, c_strides};
 use rustynumpy_core::dtype::{DTypeClass, is_view_safe_cast, requested_class};
 use rustynumpy_core::raw::strides_for;
@@ -171,11 +171,6 @@ pub unsafe fn view_memory<'py>(
     memory: Memory<'_, 'py>,
 ) -> PyResult<Arr<'py>> {
     let py = descr.py();
-    if shape.len() > MAXDIMS {
-        return Err(PyValueError::new_err(format!(
-            "number of dimensions must be within [0, {MAXDIMS}]"
-        )));
-    }
     let (base, inner) = undecorate(descr.dtype());
     let base_descr;
     let (descr, shape) = if descr.dtype().has_subarray() {
@@ -187,7 +182,6 @@ pub unsafe fn view_memory<'py>(
         (descr, Dims::from_slice(shape))
     };
     let itemsize = base.itemsize();
-    alloc::allocation_size(&shape, itemsize).or_raise()?;
     let is_fortran = memory.flags.contains(ArrayFlags::F_CONTIGUOUS)
         && !memory.flags.contains(ArrayFlags::C_CONTIGUOUS);
     let order = if is_fortran { Order::F } else { Order::C };
@@ -404,6 +398,11 @@ pub fn from_array<'py>(
         // SAFETY: a new array of the same shape.
         unsafe { transfer::assign_array(out, &array.raw(), None, Casting::Unsafe).or_raise() }
     })?;
+    // Callers rely on this, whatever `__array_finalize__` does.
+    let is_as_wanted = dtype.has_subarray() || out.dtype().equiv(dtype);
+    if !is_as_wanted || flags.contains(ArrayFlags::ALIGNED) && !out.raw().is_aligned() {
+        return Err(changed_by_finalize(&out));
+    }
     if flags.contains(ArrayFlags::WRITEBACKIFCOPY) {
         object::set_writeback_base(&out, array)?;
     }

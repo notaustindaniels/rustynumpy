@@ -1,6 +1,7 @@
 //! The module `_multiarray_umath` (`multiarraymodule.c`).
 
 use crate::prelude::*;
+use crate::support::convert::python_int_arg;
 use crate::support::docs::document_functions;
 use crate::support::warn_with;
 use crate::{
@@ -310,10 +311,16 @@ fn ndarray_c_version<'py>(m: &Bound<'py, PyModule>) -> PyResult<Obj<'py>> {
 
 /// `normalize_axis_index(axis, ndim, msg_prefix=None)`
 fn normalize_axis_index<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    let ([axis, ndim], [prefix]) =
-        args.parse_required("normalize_axis_index", ["axis", "ndim"], ["|msg_prefix"])?;
-    let axis = crate::support::convert::python_int_arg(axis)?;
-    let ndim = crate::support::convert::python_int_arg(ndim)?;
+    let (axis, ndim, prefix) = args.parse_with(
+        "normalize_axis_index",
+        ["axis", "ndim", "|msg_prefix"],
+        |[axis, ndim, prefix]| {
+            let axis = axis.map(python_int_arg).transpose()?;
+            Ok((axis, ndim.map(python_int_arg).transpose()?, prefix))
+        },
+    )?;
+    let axis = axis.expect("a required argument");
+    let ndim = ndim.expect("a required argument");
     if axis < -ndim || axis >= ndim {
         let class = imported!(py, ".exceptions", "AxisError")?;
         let none = py.None().into_bound(py);

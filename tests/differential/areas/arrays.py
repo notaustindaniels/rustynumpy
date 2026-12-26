@@ -16,6 +16,7 @@ Checklist:
 * ``protocols``: len, iter, in, bool, int, float, complex, index, format, hash, memoryview,
   __array_interface__, __array_struct__, ctypes, __sizeof__
 * ``constructor``: np.ndarray with a buffer, an offset, strides and an order
+* ``chains``: several operations one after the other, with views of views and assignments
 * ``joining``: concatenate, stack, vstack, hstack, dstack, column_stack, block, append
 * ``splitting``: split, array_split, hsplit, vsplit, dsplit, unstack
 * ``repeating``: tile, repeat, roll, rot90, flip, fliplr, flipud
@@ -30,8 +31,9 @@ Checklist:
 * ``files``: memmap, fromfile, tofile
 * ``standard``: __array_namespace__, __array_namespace_info__, __dlpack__, from_dlpack,
   device, to_device
-* ``leftovers``: info, get_include, typename, mintypecode, ndim, shape, size, isscalar,
-  iterable, isfortran, base_repr and so on
+* ``leftovers``: info, typename, mintypecode, ndim, shape, size, isscalar, iterable, isfortran,
+  base_repr, Arrayterator, user_array.container and so on. There are no header files, so that
+  get_include raises an exception.
 """
 
 import math
@@ -43,6 +45,11 @@ from areas.subclasses import complete
 
 DTYPES = v.NUMBERS * 3 + v.TIMES + v.STRINGS * 2 + v.STRUCTS * 2 + ["O"] * 4 + ["V4"]
 CASTING = ["'no'", "'equiv'", "'safe'", "'same_kind'", "'unsafe'"]
+
+# Long enough for loops that treat several elements at once, for buffers, and for the limit of 64
+# dimensions.
+LARGE_SHAPES = [(100,), (257,), (1000,), (20, 30), (3, 50), (50, 3), (8, 8, 8), (9000,)]
+MANY_DIMENSIONS = [(1,) * 64, (1,) * 63, (1,) * 32 + (2,), (2,) + (1,) * 40, (0,) + (1,) * 63]
 
 
 # Arguments ---------------------------------------------------------------------
@@ -56,6 +63,12 @@ def subject(rng, shape=None, dtype=None, ordinary=False):
     """An array with any dtype, layout and class: its source code and its shape."""
     if shape is None:
         shape = v.shape(rng)
+        chosen = rng.random()
+        if chosen < 0.01:
+            shape = rng.choice(MANY_DIMENSIONS)
+            return f"np.zeros({shape}, {dtype or any_dtype(rng)!r})", shape
+        if chosen < 0.04:
+            shape = rng.choice(LARGE_SHAPES)
     text = v.array(rng, dtype or any_dtype(rng), shape)
     if not ordinary and rng.random() < 0.15:
         text = subclasses.dressed(rng, text)
@@ -184,6 +197,7 @@ def shapes(rng):
             f"a.transpose({permutation})",
             f"a.transpose([{permutation}])",
             f"np.transpose(a, [{permutation}])",
+            f"np.permute_dims(a{rng.choice(['', ', None', f', [{permutation}]'])})",
             "a.T",
             "a.mT",
             "np.matrix_transpose(a)",
@@ -205,6 +219,83 @@ def shapes(rng):
         ]
     )
     return f"a = {a}\nr = {call}\nr, getattr(r, 'strides', None)"
+
+
+# Operations that arrays of many shapes accept.
+VIEWS = """
+    {}.T|{}.mT|{}[::-1]|{}[..., ::-1]|{}[::2]|{}[1:]|{}[..., 1:]|{}[:1]|{}[..., :0]|{}[None]|{}[..., None]
+    {}[0]|{}[..., 0]|{}[-1:]|{}[...]|{}[:, None]|{}[()]|{}.swapaxes(0, -1)|np.moveaxis({}, 0, -1)
+    np.rollaxis({}, -1)|{}.squeeze()|{}.squeeze(0)|np.expand_dims({}, 1)|np.expand_dims({}, (0, -1))
+    np.broadcast_to({}, (2, *{}.shape))|np.broadcast_to({}, {}.shape)|{}.diagonal()|np.diagonal({}, -1)
+    {}.reshape(-1)|{}.reshape({}.shape[::-1])|{}.reshape({}.shape, order='F')|{}.reshape(1, -1)
+    {}.reshape(-1, 2)|{}.reshape(2, -1, order='F')|{}.reshape(-1, order='A')|{}.reshape(-1, copy=False)
+    {}.view()|{}.view({}.dtype)|{}.view('u1')|{}.view('V2')|{}.view('i2')|{}.view(np.matrix)
+    {}.view(np.recarray)|{}.view('i4, i4')|{}.view(Info)|{}.view(np.ndarray)|{}.real|{}.imag
+    np.lib.stride_tricks.sliding_window_view({}, 2, axis=0)|np.flip({})|np.rot90({})|np.fliplr({})
+    np.rot90({}, 1, (0, -1))|np.atleast_2d({})|np.atleast_3d({})|np.split({}, [1])[1]
+    np.array_split({}, 2, axis=-1)[1]|np.unstack({})[0]|np.array({}, copy=None, ndmin=3)
+    np.asarray(memoryview({}))|{}.astype({}.dtype, copy=False)|np.ascontiguousarray({})
+    np.asfortranarray({})|np.require({}, None, 'F')|np.asarray({}, order='F')
+"""
+COPIES = """
+    {}.copy()|{}.copy('F')|{}.copy('K')|{}.copy('A')|{}.ravel()|{}.ravel('K')|{}.ravel('A')|{}.ravel('F')
+    {}.flatten()|{}.flatten('F')|{}.flatten('K')|np.array({}, order='K')|np.array({}, order='A')
+    {}.astype('f4', order='K')|{}.astype('c16', order='A')|{}.astype('O')|np.zeros_like({})
+    np.ones_like({}, order='A')|np.full_like({}, 1, order='F')|{}.byteswap()
+    {}.byteswap().view({}.dtype.newbyteorder())|np.concatenate([{}, {}])|np.concatenate([{}, {}], axis=-1)
+    np.concatenate([{}, {}], axis=None)|np.stack([{}, {}], -1)|np.hstack([{}, {}])|np.tile({}, 2)
+    np.repeat({}, 2, axis=-1)|np.roll({}, 1, axis=0)|np.roll({}, 1)|np.block([[{}], [{}]])
+    {}[{} == {}]|{}[[0, -1]]|{}[:, [0]]|{}.take([0, 0], axis=-1)|{}.sum(0)|{} + {}|{} * 2|np.negative({})
+    np.where({}, {}, 0)|pickle.loads(pickle.dumps({}))|copy.deepcopy({})
+    np.frombuffer({}.tobytes('A'), {}.dtype)|np.lib.stride_tricks.as_strided({})
+"""
+CHANGES = """
+    {}.shape = {}.shape[::-1]|{}.shape = -1|{}.shape = (1, *{}.shape)|{}.shape += (1,)|{}.dtype = 'u1'
+    {}.dtype = {}.dtype.newbyteorder()|{}.strides = {}.strides|{}.strides = {}.strides[::-1]
+    {}[...] = 1|{}[::-1] = {}|{}[1:] = {}[:-1]|{}[..., 1:] = {}[..., :-1]|{} += {}|{}[...] = {}.T
+    {}.flat = range(3)|{}.sort()|{}.fill(3)|{}.flags.writeable = False|{}.setflags(align=False)
+    {}.byteswap(True)|{}.real = 0|np.copyto({}, {}[::-1])|{}.put([0], 5)|np.putmask({}, {}, 1)
+    {}.partition(0)|{}[0] = {}[-1]|{} *= 2
+"""
+VIEWS, COPIES, CHANGES = (
+    [step for line in text.strip().split("\n") for step in line.strip().split("|")] for text in (VIEWS, COPIES, CHANGES)
+)
+
+
+@complete
+def chains(rng):
+    a, _ = subject(rng)
+    names = "abcde"
+    lines = [f"a = {a}"]
+    for i in range(1, rng.randint(2, 5)):
+        # Usually of the last array.
+        source = names[rng.choice([i - 1, i - 1, i - 1, rng.randrange(i)])]
+        step = rng.choice(VIEWS if rng.random() < 0.65 else COPIES)
+        lines.append(f"{names[i]} = {step.replace('{}', source)}")
+        if rng.random() < 0.15:
+            lines.append(rng.choice(CHANGES).replace("{}", names[rng.randint(0, i)]))
+    last = names[i]
+    seen = [
+        f"{last}.strides",
+        f"{last}.strides, np.shares_memory(a, {last})",
+        f"{last}.base is a, {last}.strides",
+        f"{last}.tobytes()",
+        f"{last}.tolist()",
+        f"repr({last})",
+        rng.choice(CHANGES).replace("{}", last),
+    ]
+    text = "\n".join([*lines, rng.choice(seen)])
+    if re.search(r"None|atleast_3d|expand_dims|stack|sliding|_to\(|3\)", text):
+        # NumPy writes to memory behind matrices when it stacks or transposes them with three
+        # dimensions.
+        text = text.replace("np.matrix", "Info")
+    return without_references(rng, text) if re.search(r"tobytes|memoryview|\.view\('", text) else text
+
+
+def without_references(rng, text):
+    """Code whose arrays have numbers in the place of objects, because the bytes of references are
+    addresses."""
+    return re.sub(r"'O'|object", lambda _: repr(rng.choice(v.NUMBERS)), text)
 
 
 FLAG_NAMES = """
@@ -325,6 +416,7 @@ def conversions(rng):
             "copy.deepcopy(a)",
             f"a.__copy__({arguments(rng, v.order(rng))})",
             f"a.__deepcopy__({{}})",
+            "bytes(pickle.PickleBuffer(a).raw())",
             f"a.copy({arguments(rng, v.order(rng))})",
             f"a.copy(order={v.order(rng)})",
             f"np.copy(a{v.keywords(rng, order=(0.5, v.order(rng)), subok=(0.4, 'True'))})",
@@ -342,7 +434,7 @@ def conversions(rng):
             "a.__array__(" + arguments(rng, dtype) + v.keywords(rng, copy=(0.3, rng.choice(["True", "False", "None"]))) + ")",
         ]
     ).replace("(, ", "(")
-    if "tobytes" in call or "protocol" in call or "pickle" in call:
+    if "tobytes" in call or "protocol" in call or re.search("pickle|Pickle", call):
         text = f"a = {without_objects(rng, a, shape)}\n"
     if "buffers" in call:
         text += "buffers = []\n"
@@ -847,6 +939,8 @@ def scalars(rng):
         "pickle.loads(pickle.dumps(s))",
         f"pickle.loads(pickle.dumps(s, {rng.randint(0, 5)}))",
         "s.__reduce__()",
+        f"s.__reduce_ex__({v.maybe_odd(rng, str(rng.randint(0, 5)), 0.1)})",
+        f"s.__setstate__({rng.choice(['()', '1', 'None', "(1, (), 'f8', b'')"])})",
         "copy.copy(s)",
         "copy.deepcopy(s)",
         "copy.copy(s) is s, copy.deepcopy(s) is s",
@@ -1008,7 +1102,12 @@ def files(rng):
             sep=(0.4, separator),
             offset=(0.3, v.maybe_odd(rng, str(rng.randint(-2, 9)))),
         )
-        opened = rng.choice(["name", "name", "open(name, 'rb')", "open(name, 'r+b')", "pathlib.Path(name)", "name.encode()", v.odd(rng)])
+        opened = rng.choice(
+            ["name", "name", "open(name, 'rb')", "open(name, 'r+b')", "open(name)", "pathlib.Path(name)", "name.encode()", rng.choice(["io.BytesIO(b'1 2')", v.odd(rng)])]
+        )
+        if rng.random() < 0.03:
+            # It cannot tell a position.
+            return f"r, w = os.pipe()\nos.write(w, {content})\nos.close(w)\nwith open(r, 'rb') as f:\n    r = np.fromfile(f{options})\nr"
         if opened.startswith("open"):
             text = f"name = path({content})\nwith {opened} as f:\n"
             if rng.random() < 0.3:
@@ -1020,7 +1119,10 @@ def files(rng):
         if rng.random() < 0.8:
             a = without_objects(rng, a, shape)
         options = v.keywords(rng, sep=(0.5, separator), format=(0.4, rng.choice(FORMATS)))
-        opened = rng.choice(["name", "pathlib.Path(name)", "open(name, 'r+b')", "open(name, 'r+b')", "open(name, 'ab')"])
+        opened = rng.choice(
+            ["name", "pathlib.Path(name)", "open(name, 'r+b')", "open(name, 'r+b')", "open(name, 'ab')", "open(name, 'w')"] * 2
+            + ["open(name, 'rb')", "io.BytesIO()"]
+        )
         text = f"a = {a}\nname = path({file(rng)})\n"
         if opened.startswith("open"):
             text += f"with {opened} as f:\n    r = a.tofile(f{options}), f.tell()\n"
@@ -1096,6 +1198,10 @@ def standard(rng):
     if chosen < 0.65:
         return f"a = {a}\nr = str(a.__dlpack__({options[2:]}))\nr[:24]"
     options = v.keywords(rng, device=(0.3, device), copy=(0.4, rng.choice(["True", "False", "None"])))
+    if rng.random() < 0.3:
+        other = v.keywords(rng, device=(0.4, rng.choice(["(1, 0)", "(1, 0)", "(2, 0)", "(1, 1)", "(1,)", v.odd(rng)])))
+        text = f"p = {rng.choice(['Producer', 'OldProducer'])}({a}{other})\nr = np.from_dlpack(p{options})\n"
+        return text + "r, r.strides, np.shares_memory(p.array, r)"
     if rng.random() < 0.9:
         return f"a = {a}\nr = np.from_dlpack(a{options})\nr, r.strides, np.shares_memory(a, r)"
     return f"np.from_dlpack({v.odd(rng)}{options})"
@@ -1106,8 +1212,16 @@ def leftovers(rng):
     a, shape = subject(rng)
     character = rng.choice(["'?'", "'b'", "'d'", "'D'", "'S1'", "'x'", "'q'", "'O'", "'V'", "'f4'", "1", "None"])
     number = rng.choice([v.number(rng), str(rng.randint(-1000, 1000)), v.odd(rng)])
+    small = subject(rng, v.shape(rng, None, 3))[0]
     call = rng.choice(
         [
+            f"a = {a}\nb = np.lib.Arrayterator(a, {rng.choice(['1', '2', '3', '5', '8', '9', 'None', '0', '2.5'])})\n"
+            + rng.choice(["list(b)", "[x.shape for x in b]", "list(b.flat)", "b.shape, b.start, b.stop, b.step", "b.__array__()", f"list(b[{rng.choice(['1:', '..., 0', '::2', '0', '...', ':, 1:2'])}])"]),
+            f"a = np.lib.user_array.container({small}{v.keywords(rng, dtype=(0.2, dtype_argument(rng)), copy=(0.2, 'False'))})\n"
+            + rng.choice(["a, str(a)", "len(a), a.shape, a[0]", "a + 1, 2 * a, a - a", "a[0] = 1\na.array", "a.tostring()", "a.astype(float), a.byteswap()", "a == a, a < 1", "a += 1\na.array", "-a, abs(a)", "a.foo", "float(a), int(a)", "a[:1], np.asarray(a)", "a.dtype, a.typecode"]),
+            f"a, b = Boxed({small}), {rng.choice(['1', 'np.arange(3)', 'Boxed(np.arange(3))', v.odd(rng)])}\n"
+            + rng.choice(["a + b, b + a", "a @ b", "divmod(a, b)", "a < b, b < a", "-a, ~a", "a **= b\na", "b // a", "a & b, b | a", "np.add(a, b), np.add.reduce(a)"]),
+            "np.version.version, np.__version__, np.version.short_version, np.version.release",
             f"np.ndim({a})",
             f"np.shape({a})",
             f"np.size({a}, {v.axis(rng, len(shape))})",
@@ -1138,6 +1252,7 @@ def leftovers(rng):
 
 GROUPS = {
     shapes: 4,
+    chains: 5,
     attributes: 4,
     conversions: 5,
     protocols: 3,

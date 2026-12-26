@@ -138,13 +138,16 @@ impl Iterator {
     /// The current element or inner loop of an operand. The array keeps the
     /// iterator `slf` alive.
     fn view<'py>(&self, slf: &Obj<'py>, i: usize) -> PyResult<Arr<'py>> {
+        self.view_with(slf, i, usize::from(self.iter.has_external_loop()))
+    }
+
+    /// The same as an array that has one dimension, or none if there is no external loop.
+    fn view_with<'py>(&self, slf: &Obj<'py>, i: usize, ndim: usize) -> PyResult<Arr<'py>> {
         self.check_buffers()?;
-        let external = self.iter.has_external_loop();
-        let (shape, strides) = match external {
+        let (shape, strides) = match self.iter.has_external_loop() {
             true => (self.iter.inner_size(), self.iter.inner_strides()[i]),
             false => (1, 0),
         };
-        let ndim = usize::from(external);
         let memory = Memory {
             data: self.iter.data_ptrs()[i],
             strides: Some(&[strides][..ndim]),
@@ -182,15 +185,15 @@ impl Iterator {
         Ok(PyTuple::new(slf.py(), views)?.into_any())
     }
 
-    /// The current element or inner loop of an operand, to assign to it. `given` is the index
-    /// that the caller has used.
+    /// The current element or inner loop of an operand, to assign to it. As in NumPy, lists
+    /// with one item are possible for an element. `given` is the index that the caller has used.
     fn output<'py>(&self, slf: &Obj<'py>, i: usize, given: isize) -> PyResult<Arr<'py>> {
         if !self.iter.is_written(i) {
             return Err(PyRuntimeError::new_err(format!(
                 "Iterator operand {given} is not writeable"
             )));
         }
-        self.view(slf, i)
+        self.view_with(slf, i, 1)
     }
 
     /// False after `enable_external_loop` has failed because NumPy has no function that advances
@@ -532,37 +535,44 @@ fn set_up(slf: &Obj<'_>, args: &Args<'_, '_>) -> PyResult<()> {
     if borrow(slf)?.as_ref().is_some_and(|this| !this.closed) {
         return Err(PyValueError::new_err("Iterator was already initialized"));
     }
-    let (
-        [op],
-        [
-            flags,
-            op_flags,
-            op_dtypes,
-            order,
-            casting,
-            op_axes,
-            itershape,
-            buffersize,
-        ],
-    ) = args.parse_c(
-        "nditer",
-        ["op"],
-        [
-            "flags",
-            "op_flags",
-            "op_dtypes",
-            "order",
-            "casting",
-            "op_axes",
-            "itershape",
-            "buffersize",
-        ],
-    )?;
-    let flags = global_flags(flags)?;
-    let order = order_arg(order, Order::Keep)?;
-    let casting = casting_arg(casting, Casting::Safe)?;
-    let itershape = optional_shape_arg(itershape)?;
-    let buffer_size = buffersize.map_or(Ok(0), parsed_int)?;
+    let (op, flags, op_flags, op_dtypes, order, casting, op_axes, itershape, buffer_size) = args
+        .parse_c_with(
+            "nditer",
+            ["op"],
+            [
+                "flags",
+                "op_flags",
+                "op_dtypes",
+                "order",
+                "casting",
+                "op_axes",
+                "itershape",
+                "buffersize",
+            ],
+            |[op], optional| {
+                let [
+                    flags,
+                    op_flags,
+                    op_dtypes,
+                    order,
+                    casting,
+                    op_axes,
+                    itershape,
+                    buffersize,
+                ] = optional;
+                Ok((
+                    op?,
+                    global_flags(flags)?,
+                    op_flags,
+                    op_dtypes,
+                    order_arg(order, Order::Keep)?,
+                    casting_arg(casting, Casting::Safe)?,
+                    op_axes,
+                    optional_shape_arg(itershape)?,
+                    buffersize.map_or(Ok(0), parsed_int)?,
+                ))
+            },
+        )?;
     let mut operands = Operands::convert(op, op_flags)?;
     operands.set_dtypes(op_dtypes)?;
     let mut op_axes = op_axes_arg(op_axes, operands.ops.len())?;
@@ -619,7 +629,7 @@ fn install(slf: &Obj<'_>, iter: NdIter, operands: Vec<Py<PyArray>>) -> PyResult<
 /// `np.nested_iters(op, axes, flags=None, op_flags=None, op_dtypes=None, order="K",
 /// casting="safe", buffersize=0)`
 pub fn nested_iters<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    let ([op, axes], [flags, op_flags, op_dtypes, order, casting, buffersize]) = args.parse_c(
+    let (op, axes, flags, op_flags, op_dtypes, order, casting, buffer_size) = args.parse_c_with(
         "",
         ["op", "axes"],
         [
@@ -630,11 +640,19 @@ pub fn nested_iters<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<
             "casting",
             "buffersize",
         ],
+        |[op, axes], [flags, op_flags, op_dtypes, order, casting, buffersize]| {
+            Ok((
+                op?,
+                axes?,
+                global_flags(flags)?,
+                op_flags,
+                op_dtypes,
+                order_arg(order, Order::Keep)?,
+                casting_arg(casting, Casting::Safe)?,
+                buffersize.map_or(Ok(0), parsed_int)?,
+            ))
+        },
     )?;
-    let flags = global_flags(flags)?;
-    let order = order_arg(order, Order::Keep)?;
-    let casting = casting_arg(casting, Casting::Safe)?;
-    let buffer_size = buffersize.map_or(Ok(0), parsed_int)?;
     let is_list = |obj: &Obj<'_>| obj.is_instance_of::<PyTuple>() || obj.is_instance_of::<PyList>();
     if !is_list(axes) {
         return Err(PyValueError::new_err("axes must be a tuple of axis arrays"));

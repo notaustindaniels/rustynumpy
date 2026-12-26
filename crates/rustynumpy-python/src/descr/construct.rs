@@ -715,13 +715,20 @@ pub fn dtype_new<'py>(cls: &Bound<'py, PyType>, args: &Args<'_, 'py>) -> PyResul
             cls.str()?.to_string_lossy()
         )));
     }
-    let ([obj], [align_arg, copy_arg, metadata]) =
-        args.parse_c("dtype", ["dtype"], ["align", "copy", "metadata"])?;
-    if let Some(metadata) = metadata
-        && !metadata.is_instance_of::<PyDict>()
-    {
-        return Err(wrong_argument("dtype", 4, "dict", metadata));
-    }
+    let (obj, align_arg, copy_arg, metadata) = args.parse_c_with(
+        "dtype",
+        ["dtype"],
+        ["align", "copy", "metadata"],
+        |[obj], [align, copy, metadata]| {
+            let obj = obj?;
+            match metadata {
+                Some(metadata) if !metadata.is_instance_of::<PyDict>() => {
+                    Err(wrong_argument("dtype", 4, "dict", metadata))
+                }
+                metadata => Ok((obj, align, copy, metadata)),
+            }
+        },
+    )?;
     let copy = copy_arg.map_or(Ok(false), |copy| copy.is_truthy())?;
     let mut align = false;
     if let Some(arg) = align_arg {
@@ -782,8 +789,7 @@ pub fn class_new<'py>(cls: &Bound<'py, PyType>, args: &Args<'_, 'py>) -> PyResul
     match class_of_object(cls.as_any()) {
         Some(DTypeClass::Num(TypeNum::VString)) => string_dtype_new(py, args),
         Some(DTypeClass::Num(num @ (TypeNum::String | TypeNum::Unicode))) => {
-            let ([size], []) = args.parse_c("", [""], [])?;
-            let size = int_arg(size)?;
+            let size = args.parse_c_with("", [""], [], |[size], []| int_arg(size?))?;
             if size < 0 {
                 return Err(PyValueError::new_err(format!(
                     "Strings cannot have a negative size but a size of {size} was given"
@@ -824,9 +830,15 @@ pub fn class_new<'py>(cls: &Bound<'py, PyType>, args: &Args<'_, 'py>) -> PyResul
 
 /// `StringDType(*, na_object=np._NoValue, coerce=True)`
 fn string_dtype_new<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    let ([], [coerce, na_object]) = args.parse_c("StringDType", [], ["$coerce", "$na_object"])?;
-    let coerce = coerce.map_or(Ok(true), |c| c.is_truthy())?;
-    let na_object = crate::support::convert::not_no_value(na_object)?;
+    let (coerce, na_object) = args.parse_c_with(
+        "StringDType",
+        [],
+        ["$coerce", "$na_object"],
+        |[], [coerce, na_object]| {
+            let coerce = coerce.map_or(Ok(true), |c| c.is_truthy())?;
+            Ok((coerce, crate::support::convert::not_no_value(na_object)?))
+        },
+    )?;
     Ok(PyDescr::from_dtype(py, &string_dtype(na_object, coerce)?).into_any())
 }
 

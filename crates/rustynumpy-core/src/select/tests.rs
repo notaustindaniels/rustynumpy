@@ -93,6 +93,27 @@ fn flattening_can_run_out_of_memory() {
 }
 
 #[test]
+fn sorting_is_limited_to_32_axes() {
+    let mut data = [2i8, 1];
+    let mut shape = [1; 33];
+    shape[0] = 2;
+    let array = view_mut(&mut data, &shape);
+    let expected = "this function only supports up to 32 dimensions but the array has 33.";
+    // SAFETY: the array is valid.
+    unsafe {
+        for error in [
+            message(sort(&array, 0, QUICK)),
+            message(argsort(&array, Some(0), STABLE)),
+            message(lexsort(&[&array], 0)),
+        ] {
+            assert_eq!(error, (ErrorKind::Runtime, expected.into()));
+        }
+        // There is nothing to do along an axis of length 1.
+        sort(&array, 1, QUICK).unwrap();
+    }
+}
+
+#[test]
 fn nan_goes_last_in_both_directions() {
     let data = [1.5, f64::NAN, -0.0, 0.0, f64::NEG_INFINITY, 2.0, f64::NAN];
     both_ways(&view(&data, &[7]), |a| {

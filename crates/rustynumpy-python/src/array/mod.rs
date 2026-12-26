@@ -30,6 +30,7 @@ use crate::docs;
 use crate::prelude::*;
 use crate::support::docs::document;
 use crate::support::{StaticType, leak_table};
+use rustynumpy_core::alloc::allocation_size;
 use rustynumpy_core::refs;
 use std::ffi::{c_int, c_void};
 use std::marker::PhantomData;
@@ -272,6 +273,9 @@ pub struct NewArray<'a, 'py> {
 /// given. Subarray dtypes and strings of length 0 are the business of
 /// [`ctors::allocate`] and [`ctors::view_memory`].
 ///
+/// Views may not have more bytes than fit into an address either, even if their strides
+/// are 0 or another axis is empty.
+///
 /// # Safety
 /// The memory must be valid for the shape, strides and dtype. If its flags
 /// contain `OWNDATA` it must be a block from the C allocator that nobody else
@@ -282,6 +286,7 @@ pub unsafe fn new_array<'py>(
     how: NewArray<'_, 'py>,
 ) -> PyResult<Arr<'py>> {
     let py = descr.py();
+    allocation_size(&memory.shape, memory.itemsize()).or_raise()?;
     let subtype = how.subtype.map_or(ARRAY_TYPE.as_ptr(), |t| t.as_type_ptr());
     // SAFETY: the fields are set before anything can fail or run Python code,
     // so that dropping the object is always valid.

@@ -51,12 +51,16 @@ fn offset_from_utc(timezone: &Obj<'_>, utc: &DatetimeStruct) -> PyResult<i32> {
 
 /// `np.datetime_as_string(arr, unit=None, timezone="naive", casting="same_kind")`
 pub fn datetime_as_string<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    let ([array], [unit, timezone, casting]) = args.parse_c(
+    let (array, unit, timezone, casting) = args.parse_c_with(
         "datetime_as_string",
         ["arr"],
         ["unit", "timezone", "casting"],
+        |[array], [unit, timezone, casting]| {
+            let array = array?;
+            let casting = casting_arg(casting, Casting::SameKind)?;
+            Ok((array, unit, timezone, casting))
+        },
     )?;
-    let casting = casting_arg(casting, Casting::SameKind)?;
     let array = as_any_array(array)?;
     let raw = array.raw();
     if raw.dtype.num() != TypeNum::Datetime {

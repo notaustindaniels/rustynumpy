@@ -170,13 +170,15 @@ fn any_int<'py>(obj: &Obj<'py>) -> PyResult<Arr<'py>> {
 }
 
 pub fn ravel_multi_index<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    let ([indices, dims], [mode, order]) = args.parse_c(
+    let (indices, dims, mode, order) = args.parse_c_with(
         "ravel_multi_index",
         ["multi_index", "dims"],
         ["mode", "order"],
+        |[indices, dims], [mode, order]| {
+            let (indices, dims) = (indices?, shape_arg(dims?)?);
+            Ok((indices, dims, mode, order_arg(order, Order::C)?))
+        },
     )?;
-    let dims = shape_arg(dims)?;
-    let order = order_arg(order, Order::C)?;
     if dims.len() + 1 > MAXDIMS {
         return Err(PyValueError::new_err(
             "too many dimensions passed to ravel_multi_index",
@@ -223,10 +225,15 @@ impl Borrow<RawArray> for HeldArray<'_> {
 }
 
 pub fn unravel_index<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    let ([indices, shape], [order]) =
-        args.parse_c("unravel_index", ["indices", "shape"], ["order"])?;
-    let shape = shape_arg(shape)?;
-    let order = order_arg(order, Order::C)?;
+    let (indices, shape, order) = args.parse_c_with(
+        "unravel_index",
+        ["indices", "shape"],
+        ["order"],
+        |[indices, shape], [order]| {
+            let (indices, shape) = (indices?, shape_arg(shape?)?);
+            Ok((indices, shape, order_arg(order, Order::C)?))
+        },
+    )?;
     let convert = || {
         let array = any_int(indices).map_err(foreign)?;
         Ok(HeldArray {
@@ -341,12 +348,19 @@ fn as_class_of<'py>(array: &Arr<'py>, result: Allocated) -> PyResult<Obj<'py>> {
 }
 
 pub fn packbits<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    let ([array], [axis, order]) = args.parse_c("pack", ["in"], ["axis", "bitorder"])?;
-    let axis = axis_arg(axis)?;
-    let order = match order {
-        Some(order) => BitOrder::for_packing(text_arg(order, "pack", 3)?).or_raise()?,
-        None => BitOrder::Big,
-    };
+    let (array, axis, order) = args.parse_c_with(
+        "pack",
+        ["in"],
+        ["axis", "bitorder"],
+        |[array], [axis, order]| {
+            let (array, axis) = (array?, axis_arg(axis)?);
+            let order = order.map(|order| text_arg(order, "pack", 3)).transpose()?;
+            Ok((array, axis, order))
+        },
+    )?;
+    let order = order.map_or(Ok(BitOrder::Big), |order| {
+        BitOrder::for_packing(order).or_raise()
+    })?;
     let array = as_any_array(array)?;
     let raw = array.raw();
     // SAFETY: the array is valid.
@@ -357,13 +371,21 @@ pub fn packbits<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>
 }
 
 pub fn unpackbits<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    let ([array], [axis, count, order]) =
-        args.parse_c("unpack", ["in"], ["axis", "count", "bitorder"])?;
-    let axis = axis_arg(axis)?;
-    let order = match order {
-        Some(order) => BitOrder::for_unpacking(text_arg(order, "unpack", 4)?).or_raise()?,
-        None => BitOrder::Big,
-    };
+    let (array, axis, count, order) = args.parse_c_with(
+        "unpack",
+        ["in"],
+        ["axis", "count", "bitorder"],
+        |[array], [axis, count, order]| {
+            let (array, axis) = (array?, axis_arg(axis)?);
+            let order = order
+                .map(|order| text_arg(order, "unpack", 4))
+                .transpose()?;
+            Ok((array, axis, count, order))
+        },
+    )?;
+    let order = order.map_or(Ok(BitOrder::Big), |order| {
+        BitOrder::for_unpacking(order).or_raise()
+    })?;
     let array = as_any_array(array)?;
     let raw = array.raw();
     // SAFETY: the array is valid.
