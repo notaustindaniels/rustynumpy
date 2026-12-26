@@ -6,13 +6,15 @@ use super::creation::is_fortran;
 use super::ctors::{Layout, Options, allocate};
 use super::methods::forward;
 use super::shape::transposed;
-use super::{NewArray, element, new_array, swap_contents};
+use super::{NewArray, element, new_array, set_layout, swap_contents};
+use crate::descr::HostData;
 use crate::prelude::*;
 use crate::support::convert::{int_sequence, is_sequence, parsed_int, shape_arg};
 use crate::support::type_name_of;
 use pyo3::exceptions::{PyMemoryError, PyTypeError, PyValueError};
 use rustynumpy_core::alloc::sorted_stride_perm;
-use rustynumpy_core::dtype::{ByteOrder, ByteOrderChange, ItemFlags};
+use rustynumpy_core::dtype::{ByteOrder, ItemFlags};
+use rustynumpy_core::raw::strides_for;
 use rustynumpy_core::transfer;
 
 /// Whether the elements are pickled one by one, as a list of objects.
@@ -187,6 +189,7 @@ pub fn setstate<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>>
             .checked_mul(n)
             .ok_or_else(|| PyMemoryError::new_err(()))?;
     }
+    let order = if fortran { Order::F } else { Order::C };
     let options = || Options {
         zeroed: true,
         allow_empty_string: true,
@@ -238,7 +241,6 @@ pub fn setstate<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>>
         let swapped = dtype.byteorder() == ByteOrder::Swapped;
         if aligned && !swapped && content.len() > 1000 {
             // The array uses the memory of the pickled bytes, which nobody else has.
-            let order = if fortran { Order::F } else { Order::C };
             let memory = RawArray::scalar(content.as_ptr().cast_mut(), dtype);
             let how = NewArray {
                 base: Some(data.clone()),
@@ -248,7 +250,7 @@ pub fn setstate<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>>
             unsafe { new_array(&descr, &memory.with_order(&shape, order), how)? }
         } else {
             let native = if swapped {
-                dtype.new_byteorder(ByteOrderChange::Native)
+                with_native_order(&dtype)
             } else {
                 dtype.clone()
             };
@@ -267,8 +269,29 @@ pub fn setstate<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>>
             array
         }
     };
+    if nbytes == 0 {
+        // The strides of other new arrays are 0 if there is no memory.
+        let mut layout = restored.raw().detached();
+        layout.strides = strides_for(&shape, restored.itemsize(), order);
+        layout.update_flags();
+        // SAFETY: the array has the same shape, and no elements that take up memory.
+        unsafe { set_layout(&restored, &layout)? };
+    }
     swap_contents(slf, &restored);
     Ok(py.None().into_bound(py))
+}
+
+/// The dtype of an unpickled array whose elements have been put into native order.
+fn with_native_order(dtype: &DType) -> DType {
+    let num = dtype.num();
+    let has_metadata = HostData::of(dtype).is_some_and(|host| host.metadata.is_some());
+    if num.is_flexible() || num.is_user() || num.is_datetime() || has_metadata {
+        // This order is called '<' (or '>') here, and not '='.
+        dtype.with_byteorder(ByteOrder::Explicit)
+    } else {
+        // Nothing but the type stays. The dtype may have had fields, too.
+        DType::builtin(num)
+    }
 }
 
 /// `ndarray.dump(file)`

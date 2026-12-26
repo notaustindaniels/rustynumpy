@@ -6,6 +6,7 @@ CASES = [
     "np.dtype({'names': 5, 'formats': []})",
     "np.dtype('i4', metadata=5)",
     "np.dtype('M8') is np.dtype('M8')",
+    "[np.dtype(text) for text in ['m 8', '>M08', 'm +8']]",
     "np.dtype(('V', 0)).isbuiltin",
     "np.dtype((np.record, 'i4,f8'))",
     "np.dtype({'names': ['a', 'b'], 'formats': ['O', 'V'], 'offsets': [0, 7], 'itemsize': 'b'})",
@@ -26,6 +27,7 @@ CASES = [
     "d = np.dtype([('a', 'i4')], copy=True)\nd.__setstate__((1, '|', None, ('x',), None, 8, 1))\nd",
     "d = np.dtype('V8', copy=True)\nd.__setstate__((3, '|', (np.dtype('i4'), 2.5), None, None, 8, 1, 0))",
     "d = np.dtype('O', copy=True)\nd.__setstate__(('|', None, None, -1, -1))\n(d, d.flags)",
+    "import pickle\nd = np.dtype((('M8[s]', 0), 1))\nd = pickle.loads(pickle.dumps(d))\n(d.shape, d.itemsize)",
     # Relations between dtypes.
     "np.can_cast('i4', 'i8', casting='same_value')",
     "np.result_type(3)",
@@ -41,11 +43,24 @@ CASES = [
     "np.array([(1, 2)], '>i2,i4').astype('T')",
     "np.array([b'\\xff']).astype('c16')",
     "np.array(((b'\\xff',), 1), dtype='M8')",
-    "np.array('-', 'T').byteswap()",
+    # Bytes that belong to several elements or fields change places several times.
+    "a = np.arange(4, dtype='i2')\nnp.lib.stride_tricks.as_strided(a, (3, 2), (2, 2)).byteswap(True)\na",
+    "a = np.zeros(1, {'names': 'ab', 'formats': ['i4', 'i2'], 'offsets': [0, 0]})\na['a'] = 1\na.byteswap()",
+    "a = np.array([(1, 'a', 2)], [('x', 'i2'), ('y', 'T', 2), ('z', 'i2')])\na.byteswap(True)",
+    "class A(np.ndarray):\n    def __array_finalize__(self, obj):\n        print(type(obj))\n"
+    "np.array('-', 'T').view(A).byteswap()",
     "a = np.array([b'n', b'nan', b'a'])\nnp.copyto(a, np.array(['-', '١', '1'], 'T'))",
+    "a = np.array(8, dtype='u1')\nnp.copyto(a, np.array('70000', 'T'), casting='unsafe')",
     "a = np.array([['3', '-', 'T'], ['x', 'a', 'T']]).T\na.astype((np.float64, 2))",
     "np.broadcast_to([1, 2], (3, 2)).byteswap()",
     "class A:\n    def __getattr__(self, name):\n        raise RuntimeError(name)\nnp.array([A()], 'M8')",
+    # The memory of arrays.
+    "a = np.array([[1, 2], [3, 4]], 'i1').T\n[a.tobytes(order) for order in 'CFAK']",
+    "a = np.array([['a', 'b'], ['c', 'd']]).T\n[a.tobytes(order) for order in 'CFAK']",
+    "import pickle\npickle.loads(pickle.dumps(np.zeros((2, 0, 3)))).strides",
+    "import pickle\npickle.loads(pickle.dumps(np.zeros((2, 3), 'V0')))",
+    "import pickle\npickle.loads(pickle.dumps(np.zeros(2, '>M8[s]'))).dtype.byteorder",
+    "import pickle\npickle.loads(pickle.dumps(np.zeros(2, ('>f4', [('a', 'i2'), ('b', 'i2')]))))",
     # Array protocols.
     "memoryview(np.zeros((2, 0, 3), 'i4')).strides",
     "np.array(['ab', 'c']).__array_struct__",

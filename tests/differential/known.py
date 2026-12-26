@@ -89,8 +89,8 @@ KNOWN = [
     # Making arrays
     (
         r"(?s)(?=.*('[FAK]'|asfortranarray|require|\.T\b|transpose|swapaxes|moveaxis))"
-        r"(?=.*(astype\(|dtype=|, )"
-        r"(\((np\.\w+|'[^']*'|[a-z]\w*), \(?\d|'(\d+|\([\d, ]+\))[<>=|]?[A-Za-z]\w*'))",
+        r"(?=.*(astype\(|dtype=|, )(np\.dtype\()?"
+        r"(\((np\.\w+|'[^']*'|[a-z]\w*), [(\[]?\d|'(\d+|\([\d, ]+\))[<>=|]?[A-Za-z]\w*'))",
         r"^(value|type): ",
         "NumPy writes subarrays in one piece in Fortran order, over each other",
     ),
@@ -103,6 +103,11 @@ KNOWN = [
         r"__array_struct__",
         r"^dtype: .*\.itemsize is \d+ instead of \d+ \(dtype\('[<>]U\d+'\), dtype\('[<>]U\d+'\)\)",
         "NumPy takes the bytes of text for characters, and reads what comes after the array",
+    ),
+    (
+        r"\.__buffer__\(\d+\)",
+        r"^(error: RuntimeError: |message: .* is ')The PEP 3118 buffer has no dimensions and is smaller",
+        "NumPy reads the item of a buffer that has none",
     ),
     # Arrays
     (

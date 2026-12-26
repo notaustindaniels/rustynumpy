@@ -417,6 +417,7 @@ pub fn init(py: Python<'_>) -> PyResult<()> {
                 doc: std::ptr::null(),
             };
             t.tp_members = leak_table([
+                // Unlike `Py_T_OBJECT_EX` this gives `None` for a user-defined dtype without a type.
                 member(c"type", ffi::_Py_T_OBJECT, offset_of!(DescrObject, typeobj)),
                 member(c"kind", ffi::Py_T_CHAR, offset_of!(DescrObject, kind)),
                 member(c"char", ffi::Py_T_CHAR, offset_of!(DescrObject, type_char)),

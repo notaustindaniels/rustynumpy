@@ -177,6 +177,7 @@ pub fn byteswap<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>>
         slf.require_writeable("array to be byte-swapped")?;
         slf.clone()
     } else {
+        slf.dtype().has_copyswap().or_raise()?;
         new_copy(slf, Order::Any)?
     };
     // SAFETY: the array is writeable.
