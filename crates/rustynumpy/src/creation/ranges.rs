@@ -388,8 +388,8 @@ pub(crate) fn arange_of(
         if let (Ok(first), Ok(step)) = (start, step) {
             // The length is found with floats, like in NumPy; the numbers are exact.
             let len = range_length(numbers[0].to_f64(), stop, step as f64)?;
-            let numbers = (0..len as i64).map(|i| first.wrapping_add(i.wrapping_mul(step)));
-            return Ok(Array::of_vec(numbers.collect()));
+            let number = |i: isize| first.wrapping_add((i as i64).wrapping_mul(step));
+            return Array::of_values((0..len as isize).map(number));
         }
     }
     calls::arange(start, stop, step, &float64)

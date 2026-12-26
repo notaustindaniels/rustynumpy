@@ -66,7 +66,8 @@ impl UserRule {
     /// # Safety
     /// As for [`Comparator::compare`].
     unsafe fn order(&self, a: *const u8, b: *const u8) -> Ordering {
-        let is_usable = |item: *const u8| self.swap.is_none() && item.addr() % self.alignment == 0;
+        let is_usable =
+            |item: *const u8| self.swap.is_none() && item.addr().is_multiple_of(self.alignment);
         let copy = |item: *const u8| {
             let mut copy: SmallVec<[u128; 4]> =
                 smallvec![0; self.itemsize.div_ceil(size_of::<u128>())];
@@ -463,7 +464,7 @@ mod tests {
     fn variable_width_strings() {
         let order = |dtype: &DType, strings: &[Option<&str>]| {
             let make = |s: &Option<&str>| match s {
-                Some(text) => VString::new(text.as_bytes()).unwrap(),
+                Some(text) => VString::new(text).unwrap(),
                 None => VString::MISSING,
             };
             let mut items: Vec<VString> = strings.iter().map(make).collect();

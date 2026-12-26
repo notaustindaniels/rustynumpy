@@ -6,8 +6,8 @@ use rustynumpy_core::alloc::Allocated;
 use rustynumpy_core::error::{Error, ErrorKind, Result};
 use rustynumpy_core::flags::{Casting, ClipMode, Order};
 use rustynumpy_core::index::{
-    Argument, FlatIter, FlatSelection, Index, IndexItem, Selection, Subscript, choose, compress,
-    get, place, put, putmask, repeat, set, set_flat, take,
+    Argument, FlatIter, FlatSelection, Index, IndexBuilder, IndexItem, Indexed, Selection,
+    Subscript, choose, compress, get, place, put, putmask, repeat, set, set_flat, take,
 };
 use rustynumpy_core::object::{ObjPtr, ObjectVTable, set_vtable};
 use rustynumpy_core::warn::{self, WarningKind};
@@ -84,7 +84,7 @@ fn on_warning(kind: WarningKind, message: &str) -> Result<()> {
 
 /// Runs a test and checks that it leaves no objects behind.
 fn with_host(test: impl FnOnce()) {
-    set_vtable(ObjectVTable {
+    let vtable = ObjectVTable {
         incref,
         decref,
         release: decref,
@@ -97,7 +97,9 @@ fn with_host(test: impl FnOnce()) {
         binary: |_, _, _| unreachable!(),
         compare: |_, _, _| unreachable!(),
         compare_bool: |_, _, _| unreachable!(),
-    });
+    };
+    // SAFETY: the functions work with the objects of this test.
+    unsafe { set_vtable(vtable) };
     warn::set_hook(on_warning);
     assert_eq!(ALIVE.get(), 0);
     test();
@@ -149,10 +151,11 @@ fn index(array: &RawArray, entry: &RawArray) -> Index {
 }
 
 fn flat_index(iter: &FlatIter, entry: IndexItem) -> Result<Index> {
-    let mut builder = iter.index_builder(1)?;
+    let shape = [iter.size()];
+    let mut builder = IndexBuilder::with_target(1, Indexed::FlatIter)?;
     // SAFETY: valid arrays.
-    unsafe { builder.push(entry)? };
-    builder.finish()
+    unsafe { builder.push(entry, &shape)? };
+    builder.finish(&shape)
 }
 
 fn new(result: Subscript) -> Allocated {
@@ -518,7 +521,7 @@ fn arguments_are_converted_when_their_turn_comes() {
 fn values_can_be_filled_in_later() {
     with_host(|| {
         let a = objects([1, 2, 3, 4]);
-        let mut index = index(&a, &view(&[3isize, 0]));
+        let index = index(&a, &view(&[3isize, 0]));
         let Selection::Fancy(fancy) = index.select(&a).unwrap() else {
             panic!();
         };

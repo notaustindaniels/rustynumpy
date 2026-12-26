@@ -31,6 +31,8 @@ too_many_arguments = "allow"
 type_complexity = "allow"
 excessive_precision = "allow"
 missing_safety_doc = "allow"
+# The order of the operands is that of NumPy, whose loops these are. It decides which NaN is kept.
+assign_op_pattern = "allow"
 
 # Unoptimised numeric loops are painfully slow, and overflow checks are wanted:
 # every wrap-around that NumPy performs must be spelled out with `wrapping_*`.

@@ -172,14 +172,20 @@ impl Source for BytesIn {
 
     #[cold]
     fn not_ascii(text: &[u8]) -> Error {
-        let start = text.iter().take_while(|c| c.is_ascii()).count();
-        Error::unicode_decode(UnicodeDecodeError {
-            encoding: "ascii",
-            object: text.into(),
-            range: start..start + 1,
-            reason: "ordinal not in range(128)",
-        })
+        undecodable(text)
     }
+}
+
+/// What Python says when it decodes bytes that are not all ASCII.
+#[cold]
+pub(crate) fn undecodable(text: &[u8]) -> Error {
+    let start = text.iter().take_while(|c| c.is_ascii()).count();
+    Error::unicode_decode(UnicodeDecodeError {
+        encoding: "ascii",
+        object: text.into(),
+        range: start..start + 1,
+        reason: "ordinal not in range(128)",
+    })
 }
 
 /// Elements of a `U` dtype with this many characters.

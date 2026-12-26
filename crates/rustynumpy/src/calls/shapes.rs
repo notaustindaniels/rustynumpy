@@ -74,11 +74,18 @@ pub fn broadcast_to<'a>(array: &ArrayView<'a>, shape: &[isize]) -> Result<ArrayV
             "all elements of broadcast shape must be non-negative",
         ));
     }
+    if array.ndim() > shape.len() {
+        // The engine would remove axes of length 1, as an assignment does.
+        return Err(Error::value(match shape.len() {
+            0 => "cannot broadcast a non-scalar to a scalar array",
+            _ => "input operand has more dimensions than allowed by the axis remapping",
+        }));
+    }
     check_shape(shape, array.itemsize())?;
     let raw = array.raw().broadcast_to(shape).map_err(|_| {
         Error::value(format!(
             "operands could not be broadcast together with remapped shapes [original->remapped]: \
-             {} and requested shape {}",
+             {}  and requested shape {}",
             dims::shape_string(&array.raw().shape),
             dims::shape_string(shape)
         ))

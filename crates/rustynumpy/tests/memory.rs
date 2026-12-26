@@ -822,3 +822,28 @@ fn strings_in_other_threads() {
         assert_eq!(thread.join().unwrap(), ["short", LONG]);
     }
 }
+
+/// The elements of these parts lie apart from each other, so that nothing has to be copied before
+/// they are changed.
+#[test]
+fn parts_stay_where_they_are() {
+    let records = np::zeros(5, "i1,(2,)f8,S3").unwrap();
+    let field = records.field("f1").unwrap().into_owned();
+    let diagonal = np::zeros((5, 7), ())
+        .unwrap()
+        .diagonal(())
+        .unwrap()
+        .into_owned();
+    let columns = np::zeros((5, 7), ())
+        .unwrap()
+        .get((.., np::Slice::from(1..).step(2)))
+        .unwrap()
+        .into_owned();
+    drop(records);
+    for mut array in [field, diagonal, columns] {
+        assert!(!array.is_shared());
+        let start = array.as_ptr();
+        array.fill(1).unwrap();
+        assert_eq!(array.as_ptr(), start, "{array:?}");
+    }
+}

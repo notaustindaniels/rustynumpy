@@ -46,7 +46,7 @@ fn output<'py>(
     dtype: &DType,
 ) -> PyResult<(Arr<'py>, RawArray)> {
     let Some(out) = out else {
-        let like = if a.get_type().is(&b.get_type())
+        let like = if a.get_type().is(b.get_type())
             || priority(b.as_any(), 0.0) <= priority(a.as_any(), 0.0)
         {
             a

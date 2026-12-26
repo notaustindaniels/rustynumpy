@@ -153,6 +153,7 @@ fn rand<'py, T: RandomInt, S: Source<Rng = CBitGen>>(
 /// # Safety
 /// The array must be contiguous and have the type `T`, and there must be no
 /// other reference to its data.
+#[allow(clippy::mut_from_ref)]
 unsafe fn elements_mut<'a, T>(array: &'a Arr<'_>) -> &'a mut [T] {
     // SAFETY: guaranteed by the caller.
     unsafe { std::slice::from_raw_parts_mut(array.data().cast(), array.size()) }
@@ -309,7 +310,7 @@ fn exact_integers<'py>(
     let descr = array.descr();
     for_each(&array.raw().detached(), |ptr| {
         // SAFETY: an element of the array, which is alive.
-        let element = unsafe { scalar::api::from_memory(ptr, &descr, None)? };
+        let element = unsafe { scalar::api::from_memory(ptr, descr, None)? };
         let value = convert(to_integer(&element)?)?;
         // SAFETY: the new array has as many elements and is contiguous.
         unsafe {

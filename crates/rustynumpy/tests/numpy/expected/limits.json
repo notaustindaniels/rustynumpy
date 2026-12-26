@@ -1,0 +1,48 @@
+{
+  "new_arrays": {
+    "a = np.arange(3)": {"dtype":"<i8","shape":[3],"data":[0,1,2]},
+    "np.zeros(10**15)": {"error":"MemoryError","message":"Unable to allocate 7.11 PiB for an array with shape (1000000000000000,) and data type float64"},
+    "np.ones((10**8, 10**8), 'i1')": {"error":"MemoryError","message":"Unable to allocate 8.88 PiB for an array with shape (100000000, 100000000) and data type int8"},
+    "np.zeros(2**62)": {"error":"ValueError","message":"array is too big; `arr.size * arr.dtype.itemsize` is larger than the maximum possible size."},
+    "np.full(10**15, 1)": {"error":"MemoryError","message":"Unable to allocate 7.11 PiB for an array with shape (1000000000000000,) and data type int64"},
+    "np.full_like(a, 2, shape=10**15)": {"error":"MemoryError","message":"Unable to allocate 7.11 PiB for an array with shape (1000000000000000,) and data type int64"},
+    "np.arange(10**15)": {"error":"MemoryError","message":"Unable to allocate 7.11 PiB for an array with shape (1000000000000000,) and data type int64"},
+    "np.arange(0, 10**16, 10)": {"error":"MemoryError","message":"Unable to allocate 7.11 PiB for an array with shape (1000000000000000,) and data type int64"},
+    "np.arange(2**62)": {"error":"ValueError","message":"array is too big; `arr.size * arr.dtype.itemsize` is larger than the maximum possible size."},
+    "np.arange(1e15)": {"error":"MemoryError","message":"Unable to allocate 7.11 PiB for an array with shape (1000000000000000,) and data type float64"},
+    "np.linspace(0, 1, 10**15)": {"error":"MemoryError","message":"Unable to allocate 7.11 PiB for an array with shape (1000000000000000,) and data type float64"},
+    "np.logspace(0, 1, 10**15)": {"error":"MemoryError","message":"Unable to allocate 7.11 PiB for an array with shape (1000000000000000,) and data type float64"},
+    "np.geomspace(1, 2, 10**15)": {"error":"MemoryError","message":"Unable to allocate 7.11 PiB for an array with shape (1000000000000000,) and data type float64"},
+    "np.eye(10**8)": {"error":"MemoryError","message":"Unable to allocate 71.1 PiB for an array with shape (100000000, 100000000) and data type float64"},
+    "np.identity(10**8)": {"error":"MemoryError","message":"Unable to allocate 71.1 PiB for an array with shape (100000000, 100000000) and data type float64"},
+    "np.tri(10**8)": {"error":"MemoryError","message":"Unable to allocate 8.88 PiB for an array with shape (100000000, 100000000) and data type bool"},
+    "np.tril_indices(10**8)": {"error":"MemoryError","message":"Unable to allocate 8.88 PiB for an array with shape (100000000, 100000000) and data type bool"},
+    "np.vander(a, 10**15)": {"error":"MemoryError","message":"Unable to allocate 21.3 PiB for an array with shape (3, 1000000000000000) and data type int64"},
+    "np.diag(a, 10**8)": {"error":"MemoryError","message":"Unable to allocate 71.1 PiB for an array with shape (100000003, 100000003) and data type int64"},
+    "np.diagflat(a, 10**8)": {"error":"MemoryError","message":"Unable to allocate 71.1 PiB for an array with shape (100000003, 100000003) and data type int64"},
+    "np.indices((10**8, 10**7))": {"error":"MemoryError","message":"Unable to allocate 14.2 PiB for an array with shape (2, 100000000, 10000000) and data type int64"},
+    "np.indices((10**15, 1), sparse=True)": {"error":"MemoryError","message":"Unable to allocate 7.11 PiB for an array with shape (1000000000000000,) and data type int64"},
+    "np.diag_indices(10**15)": {"error":"MemoryError","message":"Unable to allocate 7.11 PiB for an array with shape (1000000000000000,) and data type int64"},
+    "np.hanning(10**15)": {"error":"MemoryError","message":"Unable to allocate 7.11 PiB for an array with shape (1000000000000000,) and data type float64"},
+    "np.kaiser(10**15, 1)": {"error":"MemoryError","message":"Unable to allocate 7.11 PiB for an array with shape (1000000000000000,) and data type float64"}
+  },
+  "larger_ones": {
+    "a = np.arange(3)": {"dtype":"<i8","shape":[3],"data":[0,1,2]},
+    "np.repeat(a, 10**15)": {"error":"MemoryError","message":"Unable to allocate 21.3 PiB for an array with shape (3000000000000000,) and data type int64"},
+    "np.tile(a, 10**15)": {"error":"MemoryError","message":"Unable to allocate 21.3 PiB for an array with shape (1000000000000000, 3) and data type int64"},
+    "np.bincount([10**15])": {"error":"MemoryError","message":"Unable to allocate 7.11 PiB for an array with shape (1000000000000001,) and data type int64"},
+    "np.bincount(a, minlength=10**15)": {"error":"MemoryError","message":"Unable to allocate 7.11 PiB for an array with shape (1000000000000000,) and data type int64"},
+    "np.histogram(a, 10**15)": {"error":"MemoryError","message":"Unable to allocate 7.11 PiB for an array with shape (1000000000000001,) and data type float64"},
+    "np.histogram_bin_edges(a, 10**15)": {"error":"MemoryError","message":"Unable to allocate 7.11 PiB for an array with shape (1000000000000001,) and data type float64"}
+  },
+  "repeated_elements": {
+    "np.broadcast_to(1.5, 10**15) + 1": {"error":"MemoryError","message":"Unable to allocate 7.11 PiB for an array with shape (1000000000000000,) and data type float64"},
+    "np.broadcast_to(1.5, 10**15) > 1": {"error":"MemoryError","message":"Unable to allocate 909. TiB for an array with shape (1000000000000000,) and data type bool"},
+    "np.broadcast_to(1.5, 10**15).copy()": {"error":"MemoryError","message":"Unable to allocate 7.11 PiB for an array with shape (1000000000000000,) and data type float64"},
+    "np.broadcast_to(1.5, 10**15).astype('i4')": {"error":"MemoryError","message":"Unable to allocate 3.55 PiB for an array with shape (1000000000000000,) and data type int32"},
+    "np.sort(np.broadcast_to(1.5, 10**15))": {"error":"MemoryError","message":"Unable to allocate 7.11 PiB for an array with shape (1000000000000000,) and data type float64"},
+    "np.argsort(np.broadcast_to(1.5, 10**15))": {"error":"MemoryError","message":"Unable to allocate 7.11 PiB for an array with shape (1000000000000000,) and data type int64"},
+    "np.cumsum(np.broadcast_to(1.5, 10**15))": {"error":"MemoryError","message":"Unable to allocate 7.11 PiB for an array with shape (1000000000000000,) and data type float64"},
+    "np.concatenate([np.broadcast_to(1.5, 10**15)] * 2)": {"error":"MemoryError","message":"Unable to allocate 14.2 PiB for an array with shape (2000000000000000,) and data type float64"}
+  }
+}

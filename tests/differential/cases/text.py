@@ -62,6 +62,14 @@ class Zone(datetime.tzinfo):
         return None
 np.datetime_as_string(np.datetime64('2020-01-01T05'), timezone=Zone())
 """,
+    """
+import datetime
+class Zone(datetime.tzinfo):
+    def fromutc(self, date):
+        return date.replace(year=date.year - 3)
+a = np.array(['2020-01-01T05', '0001-01-01T05'], 'M8[h]')
+attempt(np.datetime_as_string, a[:1], timezone=Zone()), attempt(np.datetime_as_string, a, timezone=Zone())
+""",
     "np.array([1, 2]).astype('m8').searchsorted(np.array([1]).astype('M8'))",
     "hash(np.timedelta64(-1000000000000000000, 'fs')), hash(np.timedelta64(-1000, 's'))",
     # The layout of results.

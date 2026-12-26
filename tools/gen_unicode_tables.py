@@ -7,10 +7,10 @@ be produced by the Python version the port is compared with.  Everything is
 derived from the behaviour of ``str`` and ``unicodedata``; no downloaded data
 files are involved.
 
-Usage (with the reference interpreter)::
+Usage (it needs Python 3.13)::
 
-    /opt/rnp/ref/bin/python tools/gen_unicode_tables.py           # rewrite
-    /opt/rnp/ref/bin/python tools/gen_unicode_tables.py --check   # verify only
+    python3.13 tools/gen_unicode_tables.py           # rewrite
+    python3.13 tools/gen_unicode_tables.py --check   # verify only
 """
 
 import argparse

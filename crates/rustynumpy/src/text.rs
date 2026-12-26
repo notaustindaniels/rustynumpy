@@ -1,5 +1,6 @@
 //! Elements as text.
 
+use crate::element::room_for;
 use crate::{Array, ArrayView, DType, Kind, calls};
 use rustynumpy_core as engine;
 use rustynumpy_core::{Error, TypeNum};
@@ -9,7 +10,7 @@ use std::ops::Range;
 /// strings.
 pub(crate) fn read_all(array: &ArrayView<'_>) -> engine::Result<Vec<String>> {
     let dtype = &array.raw().dtype;
-    let mut texts = Vec::with_capacity(array.size());
+    let mut texts = room_for(array.raw())?;
     match dtype.num() {
         TypeNum::Unicode => {
             let is_swapped = dtype.is_swapped();
@@ -20,7 +21,7 @@ pub(crate) fn read_all(array: &ArrayView<'_>) -> engine::Result<Vec<String>> {
             array.for_each_bytes(|item| texts.push(from_bytes(item)));
             texts.into_iter().collect()
         }
-        TypeNum::VString => Ok(calls::strings(array)),
+        TypeNum::VString => calls::strings(array),
         _ => read_all(&array.cast_to(&engine::DType::unicode(0))?.0),
     }
 }
@@ -111,7 +112,7 @@ fn without_zeros<T: Copy + Default + PartialEq>(item: &[T]) -> &[T] {
 /// The characters of each string in C order, or its bytes, without the zeros that fill it up.
 pub(crate) fn characters(array: &ArrayView<'_>) -> engine::Result<Vec<Vec<u32>>> {
     let dtype = &array.raw().dtype;
-    let mut texts = Vec::with_capacity(array.size());
+    let mut texts = room_for(array.raw())?;
     match dtype.num() {
         TypeNum::Unicode => array.for_each_bytes(|item| {
             let codes: Vec<u32> = code_points(item, dtype.is_swapped()).collect();
@@ -121,7 +122,7 @@ pub(crate) fn characters(array: &ArrayView<'_>) -> engine::Result<Vec<Vec<u32>>>
             texts.push(without_zeros(item).iter().copied().map(u32::from).collect());
         }),
         TypeNum::VString => {
-            let strings = calls::strings(array);
+            let strings = calls::strings(array)?;
             texts.extend(
                 strings
                     .iter()

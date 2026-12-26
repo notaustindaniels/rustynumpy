@@ -250,6 +250,17 @@ def pair(rng, name, shape):
     return [operand(rng, kind, shape) for kind in kinds]
 
 
+def ufunc_options(rng, shape, signatures):
+    return v.ufunc_options(
+        rng,
+        shape,
+        dtypes=["'M8'", "'m8'", "np.timedelta64", "'?'", "'f8'", "'O'", repr(dtype(rng))],
+        outputs=[f"np.zeros({shape}, {rng.choice([dtype(rng), dtype(rng), 'i8', 'f8', '?', 'O'])!r})"],
+        out=0.1,
+        signatures=signatures,
+    )
+
+
 def arithmetic(rng):
     shape = v.shape(rng, largest=3)
     chosen = rng.random()
@@ -260,19 +271,13 @@ def arithmetic(rng):
     if chosen < 0.75:
         name = v.mostly(rng, BINARY, UNSUPPORTED["binary"], 0.05)
         a, b = pair(rng, name, shape)
-        options = v.keywords(
-            rng,
-            dtype=(0.1, v.mostly(rng, ["'M8'", "'m8'", "np.timedelta64", "'?'", "'f8'", "'O'"], [repr(dtype(rng))])),
-            casting=(0.1, rng.choice(CASTING)),
-            out=(0.1, "out"),
-        )
-        out = rng.choice([dtype(rng), dtype(rng), "i8", "f8", "?", "O"])
-        before = f"out = np.zeros({shape}, {out!r})\n" if "out=" in options else ""
+        options, before = ufunc_options(rng, shape, ["'MM->m'", "'mm->m'", "'Mm->M'", "'mm->?'", "'mq->m'", "('M8', None, None)", "(None, None, 'm8')"])
         return f"{before}np.{name}({a}, {b}{options})"
     if chosen < 0.85:
         kind = rng.choice("Mm")
         name = v.mostly(rng, UNARY[kind], UNARY["m"] + UNSUPPORTED["unary"], 0.15)
-        return f"np.{name}({operand(rng, kind, shape)})"
+        options, before = ufunc_options(rng, shape, ["'m->m'", "'M->?'", "'m->?'", "('m8', None)"]) if rng.random() < 0.3 else ("", "")
+        return f"{before}np.{name}({operand(rng, kind, shape)}{options})"
     name = v.mostly(rng, ["add", "add", "maximum", "minimum", "fmax"], ["subtract", "multiply", "equal"])
     kind = "m" if name == "add" and rng.random() < 0.9 else rng.choice("Mm")
     axis = v.axis(rng, len(shape), several=0.1)
@@ -287,6 +292,9 @@ WITH_AXIS = "max min ptp argmax argmin sort argsort nanmax nanmin".split()
 DURATIONS = "sum mean cumsum median average nansum nanmean trace diff any all".split()
 WITHOUT_AXIS = "unique nonzero count_nonzero ediff1d diff gradient flip nan_to_num trapezoid".split()
 UNSUITABLE = "std var prod cumprod round nanmedian nanstd".split()
+# Functions for two arrays: for durations and numbers, and for any two that belong together.
+PRODUCTS = "dot matmul inner vdot outer kron cross convolve correlate tensordot vecdot".split()
+TOGETHER = "union1d intersect1d setdiff1d setxor1d isin append digitize array_equal array_equiv isclose allclose".split()
 
 
 def functions(rng):
@@ -294,7 +302,8 @@ def functions(rng):
     shape = v.shape(rng, rng.choice([0, 1, 1, 1, 2]), 5)
     chosen = rng.random()
     if chosen < 0.05:
-        return f"np.{rng.choice(['isclose', 'array_equal', 'array_equiv'])}({array(rng, 'Mm', shape)}, {array(rng, 'Mm', shape)})"
+        a, b = array(rng, "m", shape), v.array(rng, rng.choice(["i8", "i2", "f8", "?"]), shape, 0.2)
+        return f"np.{rng.choice(PRODUCTS)}({a}, {b if rng.random() < 0.9 else a})"
     if chosen < 0.1:
         kind = rng.choice("Mm")
         return f"np.clip({array(rng, kind, shape)}, {scalar(rng, kind)}, {rng.choice(['None', scalar(rng, kind)])})"
@@ -307,11 +316,22 @@ def functions(rng):
             f"np.searchsorted(np.sort({a}.ravel()), {operand(rng, kinds, shape)}, side={rng.choice(['left', 'right'])!r})",
             f"np.concatenate([{a}, {b}])",
             f"np.where({v.array(rng, '?', shape, 0)}, {a}, {operand(rng, kinds, shape)})",
-            f"np.isin({a}, {b})",
+            f"np.{rng.choice(TOGETHER)}({a}, {b})",
+            f"np.isclose({a}, {b}, atol={rng.choice(['0', scalar(rng, 'm')])}, equal_nan={rng.choice(['True', 'False'])})",
+            f"np.interp({a}, {b}, {array(rng, 'Mm', shape)})",
+            f"np.{rng.choice(['subtract', 'add', 'less', 'maximum'])}.outer({a}, {b})",
+            f"np.{rng.choice(['add', 'maximum', 'subtract'])}.reduceat({a}, [0, {rng.randint(0, 2)}])",
+            f"a = {a}\nnp.{rng.choice(['add', 'maximum', 'subtract'])}.at(a, {rng.choice(['0', '[0, 0, -1]', '...'])}, {operand(rng, kinds, ())})",
+            f"np.einsum('i,i->', {a}, {b})",
+            f"np.cumulative_sum({a}, include_initial=True)",
+            f"np.{rng.choice(['cumulative_prod', 'matrix_transpose', 'fft.fft', 'linalg.norm', 'corrcoef', 'cov', 'bincount', 'packbits', 'vander', 'poly'])}({a})",
+            f"np.apply_along_axis(np.max, 0, {a})",
+            f"np.{rng.choice(['pad', 'roll', 'repeat', 'tile'])}({a}, 1)",
+            f"np.select([{v.array(rng, '?', shape, 0)}], [{a}], {rng.choice([scalar(rng, kinds), '0'])})",
             f"np.full({shape}, {scalar(rng)})",
             f"np.full({shape}, {rng.choice(OBJECTS)}, {dtype(rng)!r})",
             f"np.linspace({scalar(rng)}, {scalar(rng)}, 4)",
-            f"np.histogram({a}, bins=3)",
+            f"np.histogram({a}, bins={rng.choice(['3', b])})",
             f"np.quantile({a}, 0.5, method={rng.choice(['linear', 'lower', 'nearest', 'midpoint'])!r})",
             f"np.lexsort(({a}, {b}))",
             f"np.partition({a}, 0)",
@@ -326,8 +346,9 @@ def functions(rng):
     options = v.keywords(
         rng,
         axis=(0.4, v.axis(rng, len(shape), several=0)) if name in WITH_AXIS + DURATIONS else (0, ""),
-        kind=(0.4, rng.choice(["'stable'", "'heapsort'"])) if name in ("sort", "argsort") else (0, ""),
     )
+    if name in ("sort", "argsort"):
+        options += v.sorting(rng)
     return f"np.{name}({a}{options})"
 
 
@@ -335,6 +356,7 @@ def casts(rng):
     """astype and other conversions, from and to all other dtypes."""
     shape = v.shape(rng, rng.choice([0, 1, 1, 2]), 4)
     casting = rng.choice(["", "", f", casting={rng.choice(CASTING)}"])
+    casting += v.keywords(rng, copy=(0.05, "False"), order=(0.05, rng.choice(["'F'", "'A'"])), subok=(0.02, "False"))
     others = [*v.NUMBERS, "O", "S", "U", "S3", "S30", "U4", "U40", "V8", "V3", "T", ">i8", ">f4", ">U25", "i4,f8"]
     chosen = rng.random()
     if chosen < 0.3:
@@ -419,9 +441,20 @@ def printing(rng):
         spec = v.mostly(rng, ["", "s", ">30", "10"], ["%Y", "d"])
         return f"format({s}, {spec!r})"
     if chosen < 0.9:
-        return f"a = {a}\n{rng.choice(['repr(a), str(a)', 'a.tolist()', 'a.item(0)', 'np.array2string(a)', 'np.array_repr(a)', 'list(a.flat)', 'a.tobytes()', 'pickle.loads(pickle.dumps(a))', 'copy.deepcopy(a)'])}"
+        return f"a = {a}\n{rng.choice(['repr(a), str(a)', 'a.tolist()', 'a.item(0)', 'np.array2string(a)', 'np.array_repr(a)', 'np.array_str(a, 30)', 'list(a.flat)', 'a.tobytes()', 'pickle.loads(pickle.dumps(a))', 'copy.deepcopy(a)'])}"
     formatter = rng.choice(["{'datetime': str}", "{'timedelta': repr}", "{'all': lambda x: 'x'}", "{'int': hex}"])
-    return f"np.array2string({a}, formatter={formatter}, separator={rng.choice([', ', ' '])!r})"
+    options = v.keywords(
+        rng,
+        formatter=(0.5, formatter),
+        separator=(0.3, rng.choice(["', '", "''"])),
+        threshold=(0.3, rng.choice(["0", "3"])),
+        edgeitems=(0.3, rng.choice(["1", "2"])),
+        max_line_width=(0.2, "30"),
+        prefix=(0.1, "'prefix'"),
+        suffix=(0.1, "'suffix'"),
+        legacy=(0.2, rng.choice(["'1.13'", "'1.21'", "'1.25'", "'2.1'"])),
+    )
+    return f"np.array2string({a}{options})"
 
 
 def local_time(rng):

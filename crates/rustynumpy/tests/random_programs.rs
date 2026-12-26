@@ -187,7 +187,7 @@ fn look(a: &ArrayView<'_>) {
     let truths = a.typed::<bool>();
     let truths = truths.map(|view| view.iter().filter(|x| **x).count());
     let bytes = a.view_as("u1").and_then(|bytes| bytes.to_vec::<u8>());
-    std::hint::black_box((text, lists, sum, numbers, truths, bytes));
+    let _ = std::hint::black_box((text, lists, sum, numbers, truths, bytes));
 }
 
 fn options(rng: &mut Rng, mask: &Array) -> Call {
@@ -252,6 +252,11 @@ impl Program {
             true => a.not_equal(0),
             false => np::array(true),
         };
+        // `text * number` repeats the text, up to 2^64 times. That takes all the memory there is,
+        // and the system then stops other programs, too.
+        let is_text = [&*a, &other]
+            .iter()
+            .any(|array| array.dtype().char() == 'T');
         let choice = rng.below(48);
         if std::env::var_os("VERBOSE").is_some() {
             let arrays = [&*a, &other].map(|a| (a.shape(), a.strides(), a.dtype()));
@@ -283,6 +288,7 @@ impl Program {
                     3 => part.sort(())?,
                     4 => part.update(.., |x| x.t().reshape(x.shape().to_vec()))?,
                     5 => NEGATIVE.update(&mut part, options(rng, &mask))?,
+                    _ if is_text => {}
                     _ => MULTIPLY.update(&mut part, &other, options(rng, &mask))?,
                 }
                 return Ok(());
@@ -376,7 +382,7 @@ impl Program {
                 (quotient, remainder) if rng.one_in(2) => quotient - remainder,
                 (_, remainder) => remainder,
             },
-            45 => std::mem::take(a) * other,
+            45 if !is_text => std::mem::take(a) * other,
             46 => a.mean(np::axis(axis))? + a.max(())?,
             _ => {
                 if let Ok(numbers) = std::mem::take(a).into_vec::<f64>() {

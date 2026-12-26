@@ -353,11 +353,7 @@ mod tests {
         assert_eq!(count(&nested, b"\0\x01\x01\x01\0\0\0\0"), 0);
         assert_eq!(count(&nested, b"\0\x01\x01\x01\0\0\0\x01"), 1);
 
-        let strings = [
-            VString::EMPTY,
-            VString::new(b"x").unwrap(),
-            VString::MISSING,
-        ];
+        let strings = [VString::EMPTY, VString::new("x").unwrap(), VString::MISSING];
         let bytes = unsafe { std::slice::from_raw_parts(strings.as_ptr().cast(), 48) };
         assert_eq!(count(&DType::vstring(VStringInfo::default()), bytes), 1);
         let missing = Missing::Str {

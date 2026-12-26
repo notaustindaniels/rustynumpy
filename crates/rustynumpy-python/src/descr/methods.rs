@@ -754,23 +754,14 @@ pub fn setstate<'py>(slf: &Descr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py
                 .with_union_fields(structured.as_ref().and_then(DType::fields))
         }
     };
-    let has_objects = dtype.flags().contains(ItemFlags::REFCOUNT);
     let mut flags = match flags as i64 {
         // They were not stored.
-        _ if version < 3 && has_objects => ItemFlags::OBJECT,
+        _ if version < 3 && dtype.has_refs() => ItemFlags::OBJECT,
         _ if version < 3 => ItemFlags::NONE,
         // Very old versions stored a `signed char`.
         flags @ -128..0 => ItemFlags((flags + 128) as u64),
         flags => ItemFlags(flags as u64),
     };
-    // Whether there are objects is found out rather than trusted, because the memory
-    // management depends on it.
-    let pointers = ItemFlags::REFCOUNT | ItemFlags::IS_POINTER;
-    if has_objects {
-        flags |= dtype.flags() & (pointers | ItemFlags::NEEDS_INIT);
-    } else {
-        flags = flags.without(pointers);
-    }
     if !is_packed {
         flags |= ItemFlags::NOT_TRIVIALLY_COPYABLE;
     }

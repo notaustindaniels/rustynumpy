@@ -277,9 +277,13 @@ fn no_memory(ufunc: &str) -> Error {
 }
 
 /// Makes an element of a text.
+///
+/// # Safety
+/// The text must be valid UTF-8, like the elements and what [`ops`] makes of them.
 #[inline]
-fn string(text: &[u8], ufunc: &str) -> Result<VString> {
-    VString::new(text).map_err(|_| no_memory(ufunc))
+unsafe fn string(text: &[u8], ufunc: &str) -> Result<VString> {
+    // SAFETY: guaranteed by the caller.
+    unsafe { VString::from_utf8_unchecked(text) }.map_err(|_| no_memory(ufunc))
 }
 
 macro_rules! loops {

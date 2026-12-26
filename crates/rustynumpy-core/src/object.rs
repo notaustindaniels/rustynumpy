@@ -116,7 +116,11 @@ pub struct ObjectVTable {
 static VTABLE: OnceLock<ObjectVTable> = OnceLock::new();
 
 /// Installs the host's object operations. Returns false if already installed.
-pub fn set_vtable(vtable: ObjectVTable) -> bool {
+///
+/// # Safety
+/// They must do what is said about them, with all objects that are alive, on any thread that may
+/// use the host, and must not unwind. References and elements that they return or store are valid.
+pub unsafe fn set_vtable(vtable: ObjectVTable) -> bool {
     VTABLE.set(vtable).is_ok()
 }
 

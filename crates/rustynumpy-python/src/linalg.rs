@@ -102,6 +102,7 @@ impl Function {
     ///
     /// # Safety
     /// The array must have been checked, and nothing else may use these elements.
+    #[allow(clippy::mut_from_ref)]
     unsafe fn elements<'a, T>(
         self,
         array: &'a Arr<'_>,

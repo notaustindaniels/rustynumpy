@@ -74,7 +74,8 @@ mod sealed {
                 rest = head;
             }
             let n = rest.len();
-            let bits = if let (Some(first), Some(last)) = (rest.first_chunk(), rest.last_chunk()) {
+            let ends = (rest.first_chunk::<8>(), rest.last_chunk::<8>());
+            let bits = if let (Some(first), Some(last)) = ends {
                 nonzero(first) | nonzero(last) << (n - 8)
             } else {
                 nonzero_scalar(rest)

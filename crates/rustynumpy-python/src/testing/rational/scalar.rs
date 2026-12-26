@@ -74,7 +74,7 @@ fn create_as<'py>(ty: &Bound<'py, PyType>, value: Rational) -> PyResult<Obj<'py>
 /// `PyLong_AsLong`
 fn as_long(obj: &Obj<'_>) -> PyResult<i64> {
     // SAFETY: a live object.
-    checked(obj, unsafe { ffi::PyLong_AsLong(obj.as_ptr()) })
+    checked(obj, unsafe { ffi::PyLong_AsLong(obj.as_ptr()) } as i64)
 }
 
 /// `PyLong_AsLongLong`, which is the same here but for the message about large numbers.

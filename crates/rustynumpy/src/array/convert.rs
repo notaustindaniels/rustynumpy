@@ -3,6 +3,7 @@
 use super::typed::TypedIter;
 use super::{Array, ArrayView};
 use crate::args::ListItem;
+use crate::element::room_for;
 use crate::element::sealed::Convert;
 use crate::error::Result;
 use crate::{Element, Scalar, calls};
@@ -129,7 +130,8 @@ impl<'a> ArrayView<'a> {
     #[track_caller]
     pub fn map<T: Scalar, U: Element>(&self, f: impl FnMut(T) -> U) -> Result<Array> {
         // If `f` panics, the vector is dropped as it is.
-        let values: Vec<U> = T::iterate(self)?.map(f).collect();
+        let mut values = room_for(&self.raw)?;
+        values.extend(T::iterate(self)?.map(f));
         Ok(Array::of_vec(values)
             .reshaped(&self.raw.shape)?
             .into_owned())

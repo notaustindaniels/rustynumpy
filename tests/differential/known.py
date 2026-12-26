@@ -19,6 +19,11 @@ KNOWN = [
         r"|^warnings: \[\('RuntimeWarning', 'overflow encountered in conversion from string'\)",
         "genfromtxt tries long double for numbers that Python does not understand",
     ),
+    (
+        r"arange\(",
+        r"^error: ValueError: Maximum allowed size exceeded, but NumPy has a result",
+        "NumPy returns empty arrays if the length does not fit into an integer",
+    ),
     (r"\.at\(", r"iterator write flag set is read-only", "NumPy writes to read-only arrays"),
     (
         r"\.(real|imag) = |\.?(round|around)\(",
@@ -168,7 +173,7 @@ KNOWN = [
     ),
     (
         r"\(.*(offset=.*-\d|strides=)",
-        r"^error: TypeError: buffer is too small for requested array, but NumPy has a result",
+        r"^(error|message): TypeError: '?buffer is too small for requested array'?(, but NumPy has a result| instead of )",
         "np.ndarray() accepts a negative offset, and any strides if the buffer is empty",
     ),
     (

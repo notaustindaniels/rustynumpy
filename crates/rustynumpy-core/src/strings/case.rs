@@ -266,7 +266,8 @@ unsafe fn map_vstring(
         let value = if missing == Some(&encoded[..]) {
             VString::MISSING
         } else {
-            VString::new(&encoded).map_err(no_memory)?
+            // SAFETY: ASCII, or characters that were just encoded.
+            unsafe { VString::from_utf8_unchecked(&encoded) }.map_err(no_memory)?
         };
         // SAFETY: the result has valid elements.
         unsafe { vstring::store(out, value) };

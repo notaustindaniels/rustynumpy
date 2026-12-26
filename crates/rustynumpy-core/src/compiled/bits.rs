@@ -70,7 +70,7 @@ fn pack_64(bytes: &[u8; 64]) -> u64 {
 fn pack_64(bytes: &[u8; 64]) -> u64 {
     let (chunks, _) = bytes.as_chunks::<8>();
     chunks.iter().enumerate().fold(0, |bits, (i, chunk)| {
-        bits | u64::from(pack_8(u64::from_le_bytes(*chunk))) << (8 * i)
+        bits | u64::from(pack_8(*chunk)) << (8 * i)
     })
 }
 

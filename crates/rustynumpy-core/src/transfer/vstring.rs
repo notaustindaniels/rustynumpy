@@ -68,7 +68,10 @@ impl Transfer for StoreBlocks {
                     .0
                     .run(src, ss, items, vstring::ITEMSIZE as isize, block.len());
                 if made.is_err() {
-                    (0..block.len()).for_each(|i| vstring::clear(items.add(i * vstring::ITEMSIZE)));
+                    // Not through `items`: this borrows the block again.
+                    for text in block {
+                        vstring::clear(std::ptr::from_mut(text).cast());
+                    }
                     return made;
                 }
                 for (i, text) in block.iter_mut().enumerate() {
@@ -269,7 +272,7 @@ impl Convert for Copy {
         // SAFETY: guaranteed by the caller; the elements are distinct.
         unsafe {
             let copy = match &self.missing {
-                Some(text) if vstring::load(src).is_missing() => VString::new(text.as_bytes()),
+                Some(text) if vstring::load(src).is_missing() => VString::new(text),
                 _ => vstring::duplicate(src),
             };
             let copy = copy
@@ -431,8 +434,8 @@ impl Convert for FromBytes {
         unsafe {
             let bytes = std::slice::from_raw_parts(src, self.size);
             let size = utf8::trimmed_size(bytes).ok_or_else(|| Error::type_(self.invalid))?;
-            let text =
-                VString::new(&bytes[..size]).map_err(|_| Error::memory(self.out_of_memory))?;
+            let text = VString::from_utf8_unchecked(&bytes[..size])
+                .map_err(|_| Error::memory(self.out_of_memory))?;
             vstring::store(dst, text);
         }
         Ok(())
@@ -526,9 +529,9 @@ impl Convert for FromBool {
     unsafe fn convert(&self, _: &mut (), src: *const u8, dst: *mut u8) -> Result<()> {
         // SAFETY: guaranteed by the caller.
         unsafe {
-            let text: &[u8] = match src.read() {
-                0 => b"False",
-                1 => b"True",
+            let text = match src.read() {
+                0 => "False",
+                1 => "True",
                 _ => {
                     return Err(Error::runtime(
                         "invalid value encountered in bool to string cast",

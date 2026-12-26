@@ -27,7 +27,7 @@ pub const TESTS: &[(&str, Test)] = &[
     ("strings", |rng| {
         let array = rng.array();
         if array.dtype().kind() == crate::Kind::String {
-            strings(&array);
+            strings(&array)?;
         }
         Ok(())
     }),

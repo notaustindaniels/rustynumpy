@@ -125,6 +125,15 @@ pub fn shape_string(shape: &[isize]) -> String {
     s
 }
 
+/// Formats a shape like `str` does with a tuple: `()`, `(3,)`, `(2, 3)`.
+pub(crate) fn python_tuple(shape: &[isize]) -> String {
+    let dims: Vec<String> = shape.iter().map(isize::to_string).collect();
+    match &dims[..] {
+        [dim] => format!("({dim},)"),
+        dims => format!("({})", dims.join(", ")),
+    }
+}
+
 /// Broadcasts shapes against each other.
 pub fn broadcast_shapes(shapes: &[&[isize]]) -> Result<Dims> {
     let ndim = shapes.iter().map(|s| s.len()).max().unwrap_or(0);

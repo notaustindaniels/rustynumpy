@@ -1124,7 +1124,7 @@ mod tests {
         let items = vec![all(), array(&[2isize, 0], &[2]), Integer(0)];
         // SAFETY: valid arrays.
         unsafe {
-            let mut index = Index::new(&a.shape, items).unwrap();
+            let index = Index::new(&a.shape, items).unwrap();
             let Selection::Fancy(fancy) = index.select(&a).unwrap() else {
                 panic!();
             };

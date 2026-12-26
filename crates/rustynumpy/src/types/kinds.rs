@@ -71,6 +71,7 @@ abstract_types! {
 
 impl AbstractType {
     /// The larger group that contains this one.
+    #[allow(non_upper_case_globals)]
     fn parent(self) -> Option<AbstractType> {
         match self {
             generic => None,

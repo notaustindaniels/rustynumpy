@@ -1,8 +1,7 @@
 //! Norms, determinants, and other numbers that describe a matrix.
 
 use super::{
-    Types, are_empty, call, cast, check_square, eigvalsh, linalg_error, one, several, svdvals,
-    try_call,
+    Types, are_empty, cast, check_square, eigvalsh, linalg_error, one, several, svdvals, try_call,
 };
 use crate::args::{
     Ellipsis, NewAxis, Reduce, distinct_axes,

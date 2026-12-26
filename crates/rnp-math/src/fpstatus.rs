@@ -79,7 +79,7 @@ mod imp {
     fn write(csr: u32) {
         // SAFETY: only status bits of a value read from MXCSR are modified, so
         // rounding mode and exception masks keep the values Rust relies on.
-        unsafe { asm!("ldmxcsr [{}]", in(reg) &raw const csr, options(nostack, preserves_flags)) };
+        unsafe { asm!("ldmxcsr [{}]", in(reg) &raw const csr, options(nostack)) };
     }
 
     #[inline]
@@ -146,7 +146,7 @@ mod imp {
     #[inline]
     fn write(fpsr: u64) {
         // SAFETY: only cumulative exception bits are changed.
-        unsafe { asm!("msr fpsr, {}", in(reg) fpsr, options(nostack, preserves_flags)) };
+        unsafe { asm!("msr fpsr, {}", in(reg) fpsr, options(nostack)) };
     }
 
     #[inline]

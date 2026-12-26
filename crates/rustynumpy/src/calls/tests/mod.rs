@@ -84,12 +84,43 @@ const DTYPES: [&str; 30] = [
 ];
 
 /// Dtypes for which most functions do something.
+/// Ufuncs that Miri can run. Others call functions like `exp`, which it does not know.
+const WITHOUT_C_LIBRARY: [&str; 25] = [
+    "add",
+    "subtract",
+    "multiply",
+    "maximum",
+    "minimum",
+    "equal",
+    "less",
+    "negative",
+    "absolute",
+    "conjugate",
+    "sign",
+    "logical_and",
+    "bitwise_xor",
+    "left_shift",
+    "isnan",
+    "rint",
+    "square",
+    "str_len",
+    "count",
+    "find",
+    "isalpha",
+    "_strip_whitespace",
+    "matmul",
+    "vecdot",
+    "gcd",
+];
+
 const NUMBERS: [&str; 8] = ["i8", "f8", "?", "i4", "f4", ">f8", "c16", "u1"];
 
 impl Rng {
     fn new(seed: u64) -> Rng {
         let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0xD1B5_4A32_D192_ED03);
-        (0..4).for_each(|_| drop(rng.next()));
+        for _ in 0..4 {
+            rng.next();
+        }
         rng
     }
 
@@ -342,6 +373,7 @@ impl Rng {
     /// A ufunc, and as many arrays as it takes.
     fn ufunc(&mut self) -> (&'static Ufunc, Vec<ArrayView<'static>>) {
         let mut all: Vec<_> = registry::all().collect();
+        all.retain(|(name, _)| !cfg!(miri) || WITHOUT_C_LIBRARY.contains(name));
         all.sort_by_key(|(name, _)| *name);
         let (_, ufunc) = self.pick(&all);
         if ufunc.signature.is_some() {
@@ -367,11 +399,11 @@ impl Rng {
             "subtract",
             "bitwise_xor",
             "fmax",
-            "hypot",
             "equal",
-            "logaddexp",
-            "power",
             "gcd",
+            if cfg!(miri) { "less" } else { "hypot" },
+            if cfg!(miri) { "less" } else { "logaddexp" },
+            if cfg!(miri) { "less" } else { "power" },
         ]);
         registry::get(name).unwrap()
     }

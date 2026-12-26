@@ -1,8 +1,9 @@
 //! Arrays, and what can be used as such.
 
-use super::ListItem;
+use super::{IntoIndex, ListItem, Single};
 use crate::error::{Error, Result};
-use crate::{Array, ArrayView, ArrayViewMut};
+use crate::{Array, ArrayView, ArrayViewMut, DType, Kind, calls};
+use rustynumpy_core as engine;
 use rustynumpy_core::math::{c64, c128, f16};
 use rustynumpy_core::ufunc::Literal;
 
@@ -134,6 +135,34 @@ impl<'a> Operand<'a> {
             Operand::Owned(array) | Operand::View(array) => array,
             Operand::Number(number) => number.array().0,
         }
+    }
+
+    /// `np.asarray(x, dtype)` as the functions of NumPy use it that write into arrays. The numbers
+    /// of a list are converted one by one like those of Python, while the dtype of an array counts,
+    /// which therefore stays as it is.
+    pub(crate) fn adapt_list(self, dtype: &DType) -> engine::Result<Operand<'a>> {
+        let Operand::View(list) = self else {
+            return Ok(self);
+        };
+        let is_real =
+            |kind: Kind| kind != Kind::Complex && (kind == Kind::Bool || kind.is_number());
+        if !is_real(list.dtype().kind()) || !is_real(dtype.kind()) || list.dtype() == *dtype {
+            return Ok(Operand::View(list));
+        }
+        let converted = list.cast_to(dtype.engine())?;
+        if list.dtype().kind().is_integer() && dtype.kind().is_integer() {
+            let changed = crate::flatnonzero(converted.not_equal(&list))?;
+            if changed.size() > 0 {
+                let number = calls::get(&list.ravel()?, &changed.get(0)?.into_index())?;
+                let number = Single::of_python(&number);
+                // This is an error, and says which number it was.
+                calls::assign(
+                    &mut *Array::zeroed(&[], dtype)?.elements_mut()?,
+                    &number.operand(),
+                )?;
+            }
+        }
+        Ok(Operand::View(converted.0))
     }
 }
 

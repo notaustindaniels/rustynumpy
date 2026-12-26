@@ -49,6 +49,7 @@ pub const TESTS: &[(&str, Test)] = &[
     }),
     ("choose", |rng| {
         let choices: Vec<_> = (0..rng.below(4)).map(|_| rng.array()).collect();
+        let choices: Vec<_> = choices.iter().map(|choice| rng.operand(choice)).collect();
         look(&choose(&rng.indices(), &choices, rng.clip_mode())?)
     }),
     ("nonzero", |rng| {

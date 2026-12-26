@@ -7,7 +7,9 @@ use crate::casting::op_type;
 use crate::descr::construct::optional_descr;
 use crate::prelude::*;
 use crate::support::binop::class_among;
-use crate::support::convert::{axis_arg, casting_arg, is_sequence, sequence_item, sequence_len};
+use crate::support::convert::{
+    axis_arg, casting_arg, is_sequence, sequence_item, sequence_len, vec_for,
+};
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use rustynumpy_core::dims;
 use rustynumpy_core::shape::Concatenation;
@@ -94,8 +96,8 @@ pub fn concatenate<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'
             i32::MAX
         )));
     }
-    let mut arrays = Vec::with_capacity(n);
-    let mut ops = Vec::with_capacity(n);
+    let mut arrays = vec_for(n)?;
+    let mut ops = vec_for(n)?;
     for i in 0..n {
         let item = sequence_item(seq, i as isize)?;
         let array = as_any_array(&item)?;

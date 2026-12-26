@@ -264,18 +264,14 @@ def ufunc(rng):
         second = f", {other(rng, kind, shape, words.part)}, {integer(rng, shape, -3, 4)}, {integer(rng, shape, -3, 9)}"
     if name in GENERAL and name != "multiply" and rng.random() < 0.3:
         return method(rng, f"np.{name}", kind, shape, words)
-    results = [f"out = {array(rng, kind, shape, words.word)}", f"out = np.zeros({shape}, {v.dtype(rng, ['?', 'i8', 'i4', 'O', 'f8'])})"]
-    where = v.array(rng, "?", v.broadcastable(rng, shape), 0.2)
-    options = v.keywords(
+    options, before = v.ufunc_options(
         rng,
-        out=(0.4 if name != "multiply" else 0.8, "out"),
-        dtype=(0.1, rng.choice([dtype(rng, kind), dtype(rng, "U"), "bool", "object", "int", "'T'"])),
-        casting=(0.1, rng.choice(["'no'", "'safe'", "'same_kind'", "'unsafe'"])),
-        where=(0.1, where),
+        shape,
+        dtypes=[dtype(rng, kind), dtype(rng, "U"), "bool", "object", "int", "'T'"],
+        outputs=[array(rng, kind, shape, words.word), f"np.zeros({shape}, {v.dtype(rng, ['?', 'i8', 'i4', 'O', 'f8'])})"],
+        out=0.4 if name != "multiply" else 0.8,
+        signatures=["'UU->U'", "'TT->?'", "'SS->?'", "'U->?'", "'T->l'", "('T', None, None)", "(None, None, 'O')", "'OO->O'"],
     )
-    if "where" in options and "out=out" not in options:
-        options += ", out=out"
-    before = rng.choice(results) + "\n" if "out=out" in options else ""
     return f"{before}{module}.{name}({first}{second}{options})"
 
 
@@ -302,6 +298,29 @@ def method(rng, name, kind, shape, words):
     return f"{name}.reduceat({a}, np.array({indices}, dtype=int))"
 
 
+def ordering(rng):
+    """Everything that sorts or finds the place of fixed-width strings."""
+    kind = rng.choice("SSUUU")
+    words = Words(rng, kind)
+    shape = v.shape(rng, rng.choice([0, 1, 1, 1, 2]), rng.choice([5, 5, 20]))
+    a, b = operand(rng, kind, shape, words.word), other(rng, kind, shape, words.word)
+    axis = f", axis={v.axis(rng, len(shape), several=0)}"
+    return rng.choice(
+        [
+            f"np.{rng.choice(['sort', 'argsort'])}({a}{axis}{v.sorting(rng)})",
+            f"a = {array(rng, kind, shape, words.word)}\na.sort({axis[2:]}{v.sorting(rng)})",
+            f"np.{rng.choice(['partition', 'argpartition'])}({a}, {rng.choice(['0', '1', '-1', '[0, 1]'])}{axis})",
+            f"np.searchsorted(np.sort({a}, axis=None), {b}, side={rng.choice(['left', 'right'])!r})",
+            f"a = {a}\nnp.searchsorted(a, {b}, sorter=np.argsort(a))",
+            f"np.lexsort(({a}, {a}))",
+            f"np.{rng.choice(['argmax', 'argmin', 'max', 'min'])}({a}{axis}{rng.choice(['', ', keepdims=True'])})",
+            f"np.unique({a}{rng.choice(['', ', return_index=True, return_inverse=True, return_counts=True', ', sorted=False', ', axis=0'])})",
+            f"np.{rng.choice(['union1d', 'intersect1d', 'setdiff1d', 'setxor1d', 'isin'])}({a}, {b})",
+            f"np.{rng.choice(['nonzero', 'count_nonzero', 'any', 'all'])}({a})",
+        ]
+    )
+
+
 def chararray(rng):
     """The methods and operators of chararray, and the functions that make one."""
     name = rng.choice([*FUNCTIONS, *CHAR_ONLY * 3])
@@ -314,7 +333,7 @@ def chararray(rng):
             f"np.char.array({operand(rng, kind, shape, words.word)}{creation(rng)})",
             f"np.char.asarray({operand(rng, kind, shape, words.word)}{creation(rng)})",
             f"{array(rng, kind, shape, words.word)}.view(np.char.chararray)",
-            f"np.char.chararray({shape}, {rng.randint(0, 4)}, {kind == 'U'}, {words.word()!r})",
+            f"np.char.chararray({shape}, {rng.randint(0, 4)}, {kind == 'U'}, {words.word()!r}{placement(rng, shape)})",
         ]
     )
     chosen = rng.random()
@@ -326,8 +345,9 @@ def chararray(rng):
         index = rng.choice(["0", "-1", "...", "()", "None", "::2", "[0, 0]", "0, 0", "5"])
         return f"c = {create}\nc[{index}]"
     if chosen < 0.75:
-        sort = rng.choice(["argsort()", "argsort(axis=0)", "argsort(kind='stable')", "sort()", "tolist()", "T", "copy()"])
-        return f"c = {create}\nc.{sort}"
+        more = v.keywords(rng, axis=(0.3, v.axis(rng, len(shape), several=0)))
+        method = rng.choice([f"argsort({(more + v.sorting(rng))[2:]})", f"sort({(more + v.sorting(rng))[2:]})", "tolist()", "T", "copy()", "dumps()[:0]", "tobytes('F')"])
+        return f"c = {create}\nc.{method}"
     second = other(rng, kind, shape, words.word)
     if name == "mod" or rng.random() < 0.1:
         return f"{create} % {arguments(rng, 'mod', kind, shape, words)[2:]}"
@@ -337,10 +357,18 @@ def chararray(rng):
     return rng.choice(expressions)
 
 
+def placement(rng, shape):
+    """Where the elements of a chararray are in its buffer."""
+    size = rng.choice([1, 2, 4, 8])
+    strides = tuple(rng.choice([size, 2 * size, 0, -size]) for _ in shape)
+    return v.keywords(rng, offset=(0.1, rng.choice(["1", "4", "0", "-1", "100"])), strides=(0.1, strides), order=(0.1, "'F'"))
+
+
 def creation(rng):
     """The options of np.char.array."""
     return v.keywords(
         rng,
+        copy=(0.1, rng.choice(["True", "False", "None"])),
         itemsize=(0.2, rng.choice(["1", "2", "10", "0", "-1", "None", "2.5", "'a'"])),
         unicode=(0.2, rng.choice(["True", "False", "None", "1"])),
         order=(0.1, rng.choice(["'C'", "'F'", "'A'", "None", "'x'"])),
@@ -476,5 +504,5 @@ def long_strings(rng):
 
 
 def case(rng):
-    make = rng.choices([function, ufunc, chararray, objects, long_strings, internal], [20, 10, 10, 8, 1, 4])[0]
+    make = rng.choices([function, ufunc, ordering, chararray, objects, long_strings, internal], [20, 10, 4, 10, 8, 1, 4])[0]
     return make(rng)

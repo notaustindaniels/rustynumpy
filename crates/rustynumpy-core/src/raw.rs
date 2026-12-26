@@ -16,9 +16,25 @@ use smallvec::SmallVec;
 /// An unowned n-dimensional view of memory.
 ///
 /// Creating one is safe; dereferencing its pointer is not. Every `unsafe` engine
-/// function that takes a `RawArray` requires that all elements reachable through
-/// `data`, `shape` and `strides` are valid for the access it makes (reads for
-/// inputs, writes for outputs) for the duration of the call.
+/// function that takes a `RawArray` requires for the duration of the call, unless it
+/// says otherwise:
+///
+/// * `shape` and `strides` have the same length, at most [`MAXDIMS`](crate::dims::MAXDIMS). No
+///   dimension is negative. Their product fits into an `isize`, also times the item size, and
+///   `flags` are those that [`RawArray::new`] finds.
+/// * `data` is not null, not even if there are no elements.
+/// * The dtype is not a subarray: the axes of `(float, 2)` belong to the array.
+/// * All elements reachable through `data`, `shape` and `strides` can be read, and written if
+///   the function changes them. All their bytes are initialised, also those between the fields of
+///   a struct. Booleans may have any value.
+/// * Elements that own memory are valid. They may also be zeroed in arrays that the function only
+///   writes to.
+/// * Nobody else writes to them, or reads those that the function changes. They may overlap each
+///   other and those of the other arrays, but not a part of an element that owns memory.
+/// * If a function needs the host, the current thread may use it.
+///
+/// The arrays in an [`Index`](crate::index::Index) have no lifetime. All of this is about them,
+/// too, until the function that uses the index returns.
 #[derive(Debug)]
 pub struct RawArray {
     pub data: *mut u8,

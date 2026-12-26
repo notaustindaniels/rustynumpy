@@ -308,7 +308,8 @@ pub fn from_interface<'py>(obj: &Obj<'py>) -> PyResult<Option<Arr<'py>>> {
         Some(data) => {
             let memory;
             (memory, buffer) = interface_memory(obj, iface, data)?;
-            interface_view(&descr, &shape, memory)?
+            // SAFETY: the object vouches for the memory.
+            unsafe { view_memory(&descr, &shape, memory)? }
         }
         None => interface_scalar(obj, &descr, &shape)?,
     };
@@ -440,37 +441,6 @@ fn interface_memory<'py>(
         finalize: None,
     };
     Ok((memory, buffer))
-}
-
-/// An array around the memory of an `__array_interface__`.
-fn interface_view<'py>(
-    descr: &Descr<'py>,
-    shape: &[isize],
-    memory: Memory<'_, 'py>,
-) -> PyResult<Arr<'py>> {
-    if !memory.data.is_null() {
-        // SAFETY: the object vouches for the memory.
-        return unsafe { view_memory(descr, shape, memory) };
-    }
-    let array = allocate(
-        descr.py(),
-        descr.dtype(),
-        shape,
-        Layout::C,
-        Options::default(),
-    )?;
-    if array.size() != 0 && array.itemsize() != 0 {
-        return Err(PyValueError::new_err(
-            "data is NULL but array contains data, in older versions of NumPy this may have used the scalar path.  \
-             To get the scalar path you must leave the data field undefined.",
-        ));
-    }
-    // As in NumPy, this array has both its own memory and a base.
-    if let Some(base) = memory.base {
-        // SAFETY: a new array, which has no base yet.
-        unsafe { (*array.as_array_ptr()).base = base.into_ptr() };
-    }
-    Ok(array)
 }
 
 /// An array with the object itself as its only element, for an `__array_interface__`

@@ -15,7 +15,7 @@ use rustynumpy_core::warn;
 
 /// Connects the engine to this interpreter.
 pub fn install_hooks() {
-    object::set_vtable(ObjectVTable {
+    let vtable = ObjectVTable {
         incref: |p| {
             // SAFETY: callers hold the interpreter and pass live objects.
             unsafe { ffi::Py_INCREF(p.cast()) }
@@ -42,7 +42,9 @@ pub fn install_hooks() {
         binary,
         compare,
         compare_bool,
-    });
+    };
+    // SAFETY: the functions work with all Python objects, and return errors instead of panicking.
+    unsafe { object::set_vtable(vtable) };
     warn::set_hook(warn_hook);
     errstate::set_hook(floating_point_errors);
 }

@@ -16,6 +16,14 @@ class Wrapping(np.ndarray):
         return "wrapped", type(array).__name__, return_scalar
 """
 
+# Other libraries hand over arrays without elements at the address 0.
+NOTHING = """\
+import ctypes
+nothing = (ctypes.c_double * 0).from_address(0)
+class Interface:
+    __array_interface__ = {"version": 3, "data": (0, False), "shape": (0, 2), "typestr": ">i4"}
+"""
+
 CASES = [
     # What is checked first, and which error is the one that is raised.
     "np.zeros((2, 3)).swapaxes('a', 5)",
@@ -58,6 +66,11 @@ CASES = [
     "a = np.zeros((2, 3))\na.resize((), refcheck=False)\na.flags.f_contiguous, a.shape",
     "a = np.zeros((2, 2), 'V')\na.flags.c_contiguous, a.flags.f_contiguous, a.strides",
     "np.require(np.zeros((2, 2), 'V'), {}, 'F').flags.f_contiguous",
+    NOTHING + "a = np.frombuffer(nothing)\na, a.byteswap(), a.strides, a.flags.owndata, type(a.base).__name__",
+    NOTHING + "a = np.asarray(nothing)\na, a.byteswap(), np.sort(a), a.tobytes(), a.strides, a.flags.owndata",
+    NOTHING + "a = np.ndarray((0, 3), 'f4', nothing, order='F')\na, a.byteswap(), a.strides, a.flags.owndata, a.flags.fnc",
+    NOTHING + "a = np.asarray(Interface())\na, a.byteswap(inplace=True), a.strides, a.flags.owndata, a.base is None",
+    NOTHING + "np.ndarray(0, 'S0', nothing).dtype, np.ndarray(0, 'V0', nothing).dtype",
     "np.ndarray((2,), [('a', 'O', (0,))], np.zeros(3, [('a', 'O', (0,))]))",
     "np.ndarray(0, 'O', b'')",
     "np.asfortranarray(np.arange(6).reshape(2, 3), dtype=('i', 2)).strides",

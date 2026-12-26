@@ -1,7 +1,7 @@
 //! Optional arguments.
 
 use super::{IntoAxes, Number, Operand};
-use crate::{Array, ArrayLike, DType, IntoDType, Kind};
+use crate::{Array, ArrayLike, ArrayView, DType, IntoDType, Kind};
 use rustynumpy_core as engine;
 
 /// Defines the options of a function, with a method for each of them.
@@ -310,6 +310,16 @@ impl Single {
         match operand {
             Operand::Number(number) => Single::Number(number),
             operand => Single::Array(operand.into_view().into_owned()),
+        }
+    }
+
+    /// `a.tolist()` of an array with one element, which makes a number of Python out of it.
+    pub fn of_python(element: &ArrayView<'_>) -> Single {
+        let single = Single::Array(element.to_owned());
+        match single.number() {
+            Ok(number) if element.dtype().kind() != Kind::Bool => Single::Number(number),
+            // Strings and dates, and `np.longdouble`, which stays what it is.
+            _ => single,
         }
     }
 
@@ -629,6 +639,13 @@ pub enum ClipMode {
     Wrap,
     /// `"clip"`: it is replaced by the first or last one.
     Clip,
+}
+
+/// The default of all functions: an error.
+impl From<()> for ClipMode {
+    fn from((): ()) -> ClipMode {
+        ClipMode::Raise
+    }
 }
 
 impl ClipMode {

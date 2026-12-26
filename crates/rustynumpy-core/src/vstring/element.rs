@@ -123,10 +123,19 @@ impl VString {
         VString::from_words(text as u64, (text >> 64) as u64 | (len as u64) << TAG_SHIFT)
     }
 
-    /// Stores a string, allocating if it does not fit inline. `text` has to be
-    /// valid UTF-8, or operations on the element give wrong results.
+    /// Stores a string, allocating if it does not fit inline.
     #[inline]
-    pub fn new(text: &[u8]) -> Result<VString> {
+    pub fn new(text: &str) -> Result<VString> {
+        // SAFETY: valid UTF-8.
+        unsafe { VString::from_utf8_unchecked(text.as_bytes()) }
+    }
+
+    /// Like [`new`](Self::new), for bytes.
+    ///
+    /// # Safety
+    /// They must be valid UTF-8.
+    #[inline]
+    pub unsafe fn from_utf8_unchecked(text: &[u8]) -> Result<VString> {
         if text.len() <= MAX_INLINE {
             return Ok(VString::inline(short_text(text), text.len()));
         }
@@ -249,10 +258,11 @@ pub unsafe fn get<'a>(item: *const u8) -> Option<&'a str> {
 /// Replaces the element at `item` by a copy of `value`, or by a missing value.
 ///
 /// # Safety
-/// `item` must be a valid, writable element. `value` may be the string it holds.
+/// `item` must be a valid, writable element, and not the one that holds `value`: make a
+/// [`VString`] of that and [`store`] it.
 pub unsafe fn set(item: *mut u8, value: Option<&str>) -> Result<()> {
     let value = match value {
-        Some(text) => VString::new(text.as_bytes())?,
+        Some(text) => VString::new(text)?,
         None => VString::MISSING,
     };
     // SAFETY: guaranteed by the caller.
@@ -305,7 +315,7 @@ pub unsafe fn duplicate(item: *const u8) -> Result<VString> {
     unsafe {
         let original = load(item);
         match original.heap() {
-            Some((ptr, len)) => VString::new(std::slice::from_raw_parts(ptr, len)),
+            Some((ptr, len)) => VString::from_utf8_unchecked(std::slice::from_raw_parts(ptr, len)),
             None => Ok(original),
         }
     }
@@ -477,9 +487,7 @@ mod tests {
 
     impl Items {
         pub fn new(strings: &[Option<&str>]) -> Items {
-            let make = |s: &Option<&str>| {
-                s.map_or(VString::MISSING, |s| VString::new(s.as_bytes()).unwrap())
-            };
+            let make = |s: &Option<&str>| s.map_or(VString::MISSING, |s| VString::new(s).unwrap());
             Items(strings.iter().map(make).collect())
         }
 
@@ -511,7 +519,7 @@ mod tests {
             let mut slot = VString::EMPTY;
             let p = (&raw mut slot).cast::<u8>();
             unsafe {
-                store(p, VString::new(text.as_bytes()).unwrap());
+                store(p, VString::new(text).unwrap());
                 assert_eq!(get(p), Some(text));
                 let mut copy = load(p);
                 let q = (&raw mut copy).cast::<u8>();
@@ -519,8 +527,8 @@ mod tests {
                 clear(p);
                 assert_eq!(get(p), Some(""));
                 assert_eq!(get(q), Some(text));
-                // A string may be stored over itself.
-                set(q, get(q)).unwrap();
+                // A string may be stored over itself, but `set` cannot borrow it from there.
+                store(q, VString::new(get(q).unwrap()).unwrap());
                 assert_eq!(get(q), Some(text));
                 set(q, None).unwrap();
                 assert_eq!(get(q), None);
@@ -534,7 +542,7 @@ mod tests {
     fn all_short_lengths() {
         let text = "abcdefghijklmnopq";
         for n in 0..text.len() {
-            let mut item = VString::new(&text.as_bytes()[..n]).unwrap();
+            let mut item = VString::new(&text[..n]).unwrap();
             assert_eq!(unsafe { item.as_str() }, Some(&text[..n]));
             assert_eq!(item.is_inline(), n <= MAX_INLINE);
             unsafe { clear((&raw mut item).cast()) };

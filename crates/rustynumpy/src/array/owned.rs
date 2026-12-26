@@ -130,6 +130,21 @@ impl Array {
         })
     }
 
+    /// These values, or an error if they do not fit into the memory. To be used instead of
+    /// [`of_vec`](Array::of_vec) where the caller chooses their number.
+    pub(crate) fn of_values<T: Element>(
+        values: impl ExactSizeIterator<Item = T>,
+    ) -> engine::Result<Array> {
+        let shape = [values.len().try_into().unwrap_or(isize::MAX)];
+        let nbytes = engine::alloc::allocation_size(&shape, size_of::<T>())?;
+        let mut vec = Vec::new();
+        vec.try_reserve_exact(values.len()).map_err(|_| {
+            engine::Error::array_memory(nbytes, &shape, &engine::DType::builtin(T::NUM))
+        })?;
+        vec.extend(values);
+        Ok(Array::of_vec(vec))
+    }
+
     /// Sizes and indices, which NumPy has as signed integers.
     pub(crate) fn of_sizes(vec: Vec<usize>) -> Array {
         let is_signed = vec.iter().all(|&size| isize::try_from(size).is_ok());
@@ -267,10 +282,13 @@ impl Array {
 
 /// # Changes
 ///
-/// These copy the array first if it shares its memory; see [above](Self#arrays-are-values).
+/// These copy the array first if it shares its memory; see [above](Self#arrays-are-values). In a
+/// loop, a view of one row that is still alive makes each change copy the whole array: drop it
+/// before, or work with [`slice_mut`](Self::slice_mut).
 impl Array {
     /// Whether the next change copies the elements, since something else uses them: a clone, a
-    /// view, or their owner.
+    /// view, or their owner. An array that shows elements several times, like the result of
+    /// [`broadcast_to`](crate::broadcast_to), is copied in any case.
     pub fn is_shared(&self) -> bool {
         match &self.0.memory {
             Memory::Shared(block) => Arc::strong_count(block) > 1 || !block.is_writable(),

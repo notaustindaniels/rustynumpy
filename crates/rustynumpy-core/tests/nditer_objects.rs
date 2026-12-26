@@ -67,7 +67,7 @@ unsafe fn setitem(dtype: &DType, object: ObjPtr, ptr: *mut u8) -> Result<()> {
 }
 
 fn install() {
-    set_vtable(ObjectVTable {
+    let vtable = ObjectVTable {
         incref,
         decref,
         release: decref,
@@ -80,7 +80,9 @@ fn install() {
         binary: |_, _, _| unreachable!(),
         compare: |_, _, _| unreachable!(),
         compare_bool: |_, _, _| unreachable!(),
-    });
+    };
+    // SAFETY: the functions work with the objects of this test.
+    unsafe { set_vtable(vtable) };
 }
 
 /// An array with new objects. Without enough values the rest are null pointers.

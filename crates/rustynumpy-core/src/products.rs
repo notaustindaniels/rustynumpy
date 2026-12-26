@@ -1,8 +1,8 @@
 //! Products of arrays: `np.dot`, `np.inner`, `np.vdot` and `np.correlate`
 //! (`multiarraymodule.c`, `cblasfuncs.c`, `vdot.c`).
 //!
-//! [`dot`], [`inner`], [`vdot`] and [`correlate`] take any arrays, and convert them to their
-//! common dtype. The operands of all other functions here must already be arrays of one dtype,
+//! [`dot`], [`dot_to`], [`inner`], [`vdot`] and [`correlate`] take any arrays, and convert them to
+//! their common dtype. The operands of all other functions here must already be arrays of one dtype,
 //! aligned and in native byte order. Functions whose name ends in `_into` write to an array of
 //! the caller, which has the shape that belongs to the operation, is C-contiguous and overlaps
 //! none of them.
@@ -161,6 +161,8 @@ pub unsafe fn dot_to(a: &RawArray, b: &RawArray, out: &RawArray) -> Result<()> {
     // SAFETY: forwarded from the caller. The arrays for the result are as described for this
     // module.
     unsafe {
+        let (a, b) = operands(a, b, false)?;
+        let (a, b) = (&*a, &*b);
         if is_multiplication(a, b) {
             return multiply(a, b, Some(out)).map(drop);
         }

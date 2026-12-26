@@ -32,11 +32,11 @@ pub fn legacy_mode(py: Python<'_>) -> PyResult<LegacyMode> {
     })?;
     Ok(match parsed_index(&level)? {
         ..=113 => LegacyMode::V1_13,
-        ..=121 => LegacyMode::V1_21,
-        ..=125 => LegacyMode::V1_25,
-        ..=201 => LegacyMode::V2_1,
-        ..=202 => LegacyMode::V2_2,
-        _ => LegacyMode::Off,
+        114..=121 => LegacyMode::V1_21,
+        122..=125 => LegacyMode::V1_25,
+        126..=201 => LegacyMode::V2_1,
+        202 => LegacyMode::V2_2,
+        203.. => LegacyMode::Off,
     })
 }
 

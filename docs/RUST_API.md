@@ -29,7 +29,8 @@ and their options may be `pub` there. What other modules of the crate use is `pu
 ## Three kinds of arrays
 
 * `Array` owns its memory, together with its clones and views. It is the only one whose elements can
-  be changed: it copies them first if somebody else has them, too.
+  be changed: it copies them first if somebody else has them, too, or if one lies in the memory of
+  another, as after `broadcast_to(..).into_owned()`.
 * `ArrayView<'a>` can only be read. It shares the ownership, or borrows a slice.
 * `ArrayViewMut<'a>` borrows elements for changes, usually a part of an `Array`.
 
@@ -48,6 +49,46 @@ What a function returns:
 * A Rust number, `bool`, `usize` or `String` only where the result can be nothing else:
   `array_equal`, `ndim`, `shares_memory`. A sum is an `Array`, also a single one: its dtype is only
   known at run time. `item()` converts it.
+
+## Memory
+
+All `unsafe` code rests on the invariants in `array/mod.rs` (`ArrayView`, `Array`) and
+`array/view_mut.rs` (`ArrayViewMut`):
+
+* The elements of an array lie in its block, or in what is borrowed for `'a`. All their bytes are
+  initialised, also those between the fields of a struct. They can have any value: a boolean may be
+  a 2, so whoever makes a `bool` of one looks at it first. The size fits into an `isize`, also that of
+  elements without bytes.
+* The dtype has passed `DType::new`: no element needs Python. It is no subarray: the axes of `(2,)f8`
+  belong to the array.
+* Nobody writes to the elements of an array as long as it exists, but for the only `Array` that has
+  the block. `make_mut` copies unless `Arc::get_mut` succeeds (`strong_count() == 1` would not wait for
+  other threads), the owner of the memory allows it, and no two elements share a byte.
+* An `ArrayViewMut` has its elements for itself, and no two of them share a byte. So it is not `Clone`,
+  has no method that shows an element twice (broadcasting, windows, `as_strided`), and what it lends
+  from `&self` is borrowed from `&self` and owns nothing. Several parts are only handed out together, by
+  a function that checks that they are disjoint.
+* Elements that own memory (`StringDType`) are released by the block, each of them once. No type of
+  array implements `Drop`.
+
+A function in `calls/` takes `&ArrayView` for what it reads and `&mut Elements` for what it changes, and
+returns an array through `wrap`. This leaves to be checked before the engine is called:
+
+* the dtypes it calculates with, which can come from a promotion: `check_dtypes`;
+* a new shape: `check_shape`, and `with_axes_of` for its dtype;
+* whatever the function of the engine asks for: one dtype, native byte order, alignment, a shape;
+* that an index is used with the shape that it was made for, while the arrays in it are alive;
+* that every element of the result gets written. With a mask, that takes an output full of zeros;
+* that nothing depends on what others implement: the offset of an index, the length of an iterator,
+  whether `as_ref` returns the same again. Methods that have to be right take a `Trusted`, which only
+  this crate has;
+* that no lock is held and all elements are valid when a closure, a handler or the `Drop` of an owner
+  runs. They can panic, and call everything here again.
+
+Functions that read files or the memory of others refuse dtypes with references (`T`, also as a
+field), check the size before they allocate, and read into zeroed memory. A file that is mapped into
+memory may change at any time: that is up to `Array::from_owner` and the `unsafe` function that mapped
+it.
 
 ## Arguments
 
@@ -177,4 +218,4 @@ Each function has:
 * `matrix`, `bmat`, `char` and other things that NumPy keeps for old programs only.
 * What is about Python: `nditer`, `frompyfunc`, `vectorize`, `ctypeslib`, `get_include`, `from_dlpack`,
   object arrays.
-* What Rust has already: iterators are there instead of `ndenumerate` and `flatiter`.
+* What Rust has already: `a.iter()` is there instead of `flatiter`.

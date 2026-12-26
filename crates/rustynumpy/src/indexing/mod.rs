@@ -1,6 +1,14 @@
 //! Selecting elements by their indices, and finding indices
 //! (`numpy/lib/_shape_base_impl.py`, `numpy/_core/numeric.py`).
 
+mod choosing;
+mod iteration;
+mod writing;
+
+pub use choosing::*;
+pub use iteration::*;
+pub use writing::*;
+
 use crate::args::{
     ArrayList, ClipMode, IntoAxes, IntoShape, IntoView, Order, Value, along, options::options,
 };
@@ -100,7 +108,7 @@ pub(crate) fn index_along_axis(
         }
         let mut shape = vec![1; indices.ndim()];
         shape[dim] = -1;
-        let numbers = Array::of_vec((0..n as i64).collect());
+        let numbers = Array::of_values((0..n as isize).map(|i| i as i64))?;
         Ok(numbers.reshaped(&shape)?.into_owned())
     };
     let index = shape.iter().enumerate().map(along);

@@ -151,7 +151,11 @@ impl Layout {
 /// # Safety
 /// The [functions](UserClass::functions) of the class must be sound for all elements of the size
 /// and alignment in `layout`, whatever their bytes are, and only access these elements. The same
-/// goes for its [`SortMethod`].
+/// goes for its [`SortMethod`]. Several threads can call them at the same time, and they must not
+/// unwind. What `argmax` and `argmin` return is less than `n`.
+///
+/// Dtypes that [`UserClass::common_instance`] returns belong to this class, and their parameters
+/// have the type that the functions and casts of the class expect.
 pub unsafe fn register(class: impl UserClass, layout: Layout) -> Result<TypeNum> {
     let Layout {
         itemsize,

@@ -22,7 +22,8 @@ pub struct Masked<'a> {
 impl<'a> Masked<'a> {
     /// Both arrays must have the same shape.
     pub(super) fn new(array: &'a RawArray, mask: &'a RawArray) -> Masked<'a> {
-        debug_assert_eq!(array.shape, mask.shape);
+        // The caller may have made the index for another array.
+        assert_eq!(array.shape, mask.shape, "a mask for another array");
         Masked { array, mask }
     }
 

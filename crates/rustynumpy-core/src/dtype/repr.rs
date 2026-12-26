@@ -8,6 +8,7 @@ use super::{
     ByteOrder, DType, DTypeClass, DatetimeMeta, DatetimeUnit, Detail, Field, ItemFlags, Title,
     TypeNum, user::UserClass,
 };
+use crate::dims::python_tuple;
 use rnp_format::pyrepr::repr_str;
 use std::fmt;
 
@@ -206,20 +207,6 @@ fn title_repr(title: &Title) -> String {
     match title {
         Title::Str(title) => repr_str(title),
         Title::Foreign(object) => format!("{object:?}"),
-    }
-}
-
-/// Formats like a Python tuple: `(2, 3)`, `(3,)`.
-fn python_tuple(dims: &[isize]) -> String {
-    match dims {
-        [one] => format!("({one},)"),
-        _ => format!(
-            "({})",
-            dims.iter()
-                .map(|d| d.to_string())
-                .collect::<Vec<_>>()
-                .join(", ")
-        ),
     }
 }
 

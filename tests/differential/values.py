@@ -4,7 +4,9 @@ Every function takes a ``random.Random`` and returns text. The arrays are small,
 differences are at boundaries: of types, of vectors and blocks, and of dimensions.
 """
 
+import io
 import math
+import tokenize
 
 BOOL = ["?"]
 SIGNED = ["i1", "i2", "i4", "i8"]
@@ -630,6 +632,33 @@ def call(rng, function, order, wrong=0.02, **given):
     return f"{function}({', '.join(positional + named)})"
 
 
+# Changes of code -------------------------------------------------------------
+
+
+def counting_references(text):
+    """Code with two objects in the place of some numbers. Its value tells how many references to
+    them there are in the end."""
+    body = text.replace("10**30", "one").replace("2.5", "two").replace("\n", "\n    ")
+    return (
+        f"import sys\none, two = Index(3), Index(1)\ntry:\n    {body}\nexcept Exception:\n    pass\n"
+        "sys.getrefcount(one), sys.getrefcount(two)"
+    )
+
+
+def interrupted(rng, line, actions):
+    """A line of code with an integer that does something when it is converted, or None if there
+    are no integers in it."""
+    places = []
+    for token in tokenize.generate_tokens(io.StringIO(line).readline):
+        if token.type == tokenize.NUMBER and token.string.isdigit():
+            start, end = token.start[1], token.end[1]
+            places.append((start - (line[start - 1 : start] == "-"), end))
+    if not places:
+        return None
+    start, end = rng.choice(places)
+    return f"{line[:start]}Index({line[start:end]}, lambda: {rng.choice(actions)}){line[end:]}"
+
+
 # Text ------------------------------------------------------------------------
 
 # Characters that functions treat differently: white space (also what only str.isspace
@@ -662,3 +691,33 @@ def data(rng):
     if rng.random() < 0.9:
         return text(rng, ascii=True).encode()
     return bytes(rng.choice(b"a \x00\x80\xa0\xe9\xff") for _ in range(rng.randint(0, 5)))
+
+
+# What functions for sorting and ufuncs take ----------------------------------
+
+
+def sorting(rng):
+    """Arguments of `sort` and `argsort` for arrays without fields. The two ways do not go together."""
+    if rng.random() < 0.5:
+        kinds = ["'stable'", "'heapsort'", "'quicksort'", "'mergesort'", "None"]
+        return keywords(rng, kind=(0.7, mostly(rng, kinds, ["'x'", "1"], 0.03)))
+    flags = ["True", "True", "False", "None"]
+    return keywords(rng, stable=(0.5, rng.choice(flags)), descending=(0.8, mostly(rng, flags, ["'x'"], 0.02)))
+
+
+def ufunc_options(rng, shape, dtypes, outputs, out=0.3, signatures=()):
+    """The keywords of a ufunc whose result has this shape, and the statement that makes `out` before."""
+    options = keywords(
+        rng,
+        out=(out, "out"),
+        dtype=(0.1, rng.choice(dtypes)),
+        casting=(0.1, rng.choice(["'no'", "'equiv'", "'safe'", "'same_kind'", "'unsafe'", "'x'"])),
+        where=(0.1, array(rng, "?", broadcastable(rng, shape), 0.2)),
+        order=(0.05, rng.choice(["'C'", "'F'", "'A'", "'K'"])),
+        subok=(0.05, rng.choice(["True", "False"])),
+        signature=(0.05 if signatures else 0, rng.choice([*signatures, "'->'"])),
+    )
+    if "where=" in options and "out=out" not in options:
+        # Without it, the result is not initialised.
+        options += ", out=out"
+    return options, f"out = {rng.choice(outputs)}\n" if "out=out" in options else ""

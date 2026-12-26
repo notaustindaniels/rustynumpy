@@ -181,13 +181,23 @@ pub(super) fn write_int(magnitude: u64, negative: bool) -> Result<VString> {
         start -= 1;
         buffer[start] = b'-';
     }
-    pack(&buffer[start..])
+    // SAFETY: digits and a sign.
+    unsafe { pack(&buffer[start..]) }
 }
 
+/// Makes an element of a number.
+///
+/// # Safety
+/// The text must consist of ASCII characters.
 #[inline]
-fn pack(text: &[u8]) -> Result<VString> {
-    VString::new(text)
-        .map_err(|_| Error::memory("Failed to pack string while converting from python string"))
+unsafe fn pack(text: &[u8]) -> Result<VString> {
+    // SAFETY: ASCII characters are valid UTF-8.
+    unsafe { VString::from_utf8_unchecked(text) }.map_err(no_memory)
+}
+
+#[cold]
+fn no_memory(_: Error) -> Error {
+    Error::memory("Failed to pack string while converting from python string")
 }
 
 /// `string_to_int`
@@ -418,7 +428,8 @@ macro_rules! floats {
             fn write(self, writer: &mut Writer) -> Result<VString> {
                 writer.buffer.clear();
                 write_float_str(&mut writer.buffer, self, writer.legacy);
-                pack(&writer.buffer)
+                // SAFETY: digits, letters and punctuation.
+                unsafe { pack(&writer.buffer) }
             }
 
             #[inline]
@@ -455,7 +466,8 @@ macro_rules! complexes {
             }
 
             fn write(self, writer: &mut Writer) -> Result<VString> {
-                pack(complex_str(Complex { re: self.re, im: self.im }, writer.legacy).as_bytes())
+                VString::new(&complex_str(Complex { re: self.re, im: self.im }, writer.legacy))
+                    .map_err(no_memory)
             }
 
             #[inline]

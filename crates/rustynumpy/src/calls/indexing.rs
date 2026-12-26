@@ -46,7 +46,7 @@ pub fn get<'a>(array: &ArrayView<'a>, index: &Index<'_>) -> Result<ArrayView<'a>
 /// The part that an index selects, as long as it consists of integers and slices.
 pub fn basic_index(raw: &RawArray, index: &Index<'_>) -> Result<RawArray> {
     use engine::index::Selection;
-    let mut index = engine_index(index, &raw.shape)?;
+    let index = engine_index(index, &raw.shape)?;
     match index.select(raw)? {
         Selection::Element(data) => {
             let mut element = raw.with_layout(&[], &[]);
@@ -156,13 +156,11 @@ pub fn compress(
 }
 
 /// `np.choose(index, choices, mode=mode)`
-pub fn choose(index: &ArrayView<'_>, choices: &[ArrayView<'_>], mode: ClipMode) -> Result<Array> {
-    let types: Vec<_> = choices
-        .iter()
-        .map(|array| op_type(&Operand::Borrowed(array)))
-        .collect();
+pub fn choose(index: &ArrayView<'_>, choices: &[Operand<'_>], mode: ClipMode) -> Result<Array> {
+    let types: Vec<_> = choices.iter().map(op_type).collect();
     let dtype = engine::dtype::result_type(&types)?;
-    let choices: Vec<RawArray> = choices.iter().map(|array| array.raw().clone()).collect();
+    let arrays: Vec<ArrayView<'_>> = choices.iter().map(crate::ArrayLike::asarray).collect();
+    let choices: Vec<RawArray> = arrays.iter().map(|array| array.raw().clone()).collect();
     // SAFETY: as above.
     unsafe {
         let result = engine::index::choose(index.raw(), &choices, &dtype, None, mode)?;

@@ -97,7 +97,7 @@ unsafe fn setitem(dtype: &DType, object: ObjPtr, ptr: *mut u8) -> Result<()> {
 
 /// Runs a test and checks that nothing is left over.
 fn without_leaks(test: impl FnOnce()) {
-    set_vtable(ObjectVTable {
+    let vtable = ObjectVTable {
         incref,
         decref,
         release: decref,
@@ -110,7 +110,9 @@ fn without_leaks(test: impl FnOnce()) {
         binary: |_, _, _| unreachable!(),
         compare: |_, _, _| unreachable!(),
         compare_bool: |_, _, _| unreachable!(),
-    });
+    };
+    // SAFETY: the functions work with the objects of this test.
+    unsafe { set_vtable(vtable) };
     assert_eq!(ALIVE.get(), 0);
     test();
     assert_eq!(ALIVE.get(), 0);

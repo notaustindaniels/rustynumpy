@@ -46,10 +46,13 @@ def written(rng, call, files=("f",)):
         # The bytes are not the same, because the pickles contain the name of the package.
         a = objects(rng)
         result = "np.load(f, allow_pickle=True)" if file else "f.seek(0), np.load(f, allow_pickle=True)"
+        if rng.random() < 0.1:
+            call = "np.asanyarray({array}).dump({file})"
     else:
         a = array(rng)
         result = "open(f, 'rb').read()" if file else "f.getvalue()"
-    return f"{start}\n{call.format(file=file or 'f', array=a)}\n{result}"
+    call = call.replace("{file}", file or "f").replace("{array}", a)
+    return f"{start}\n{call}\n{result}"
 
 
 def save(rng):
@@ -101,6 +104,15 @@ def npz(rng):
         return start + ("f.getvalue()" if "BytesIO" in start else "open(f, 'rb').read()")
     if rng.random() < 0.3:
         return f"{start}with np.load(f{options}) as z:\n    result = {question}\ndel z\nresult"
+    if rng.random() < 0.1:
+        options = v.keywords(
+            rng,
+            own_fid=(0.3, rng.choice(["True", "False"])),
+            allow_pickle=(0.5, rng.choice(["True", "False"])),
+            pickle_kwargs=(0.3, "{'encoding': 'latin1'}"),
+            max_header_size=(0.3, rng.choice(["10", "100"])),
+        )
+        return f"{start}z = np.lib.npyio.NpzFile(f{options})\nresult = {question}\ndel z\nresult"
     return f"{start}z = np.load(f{options})\nresult = {question}\ndel z\nresult"
 
 
@@ -174,7 +186,12 @@ def functions(rng):
     a = array(rng)
     chosen = rng.random()
     if chosen < 0.25:
-        options = v.keywords(rng, version=(0.8, v.mostly(rng, VERSIONS, ["(4, 0)", "(1, 1)", "5"])), allow_pickle=(0.2, "False"))
+        options = v.keywords(
+            rng,
+            version=(0.8, v.mostly(rng, VERSIONS, ["(4, 0)", "(1, 1)", "5"])),
+            allow_pickle=(0.2, "False"),
+            pickle_kwargs=(0.1, rng.choice(["{'fix_imports': False}", "{'fix_imports': True}", "{}", "None", "{'x': 1}"])),
+        )
         return written(rng, f"np.lib.format.write_array(f, np.asanyarray({{array}}){options})", [""])
     if chosen < 0.4:
         return f"np.lib.format.header_data_from_array_1_0(np.asanyarray({a}))"
@@ -203,6 +220,9 @@ def open_memmap(rng):
     if rng.random() < 0.6:
         return text + "type(a), a.shape, a.dtype, a.flags.num, a.strides, a.offset, a.mode, open(f, 'rb').read()"
     mode = v.mostly(rng, ["r", "r+", "c"], ["w", "x", "rb"])
+    if mode == "w":
+        # The memory of a file that has become shorter cannot be read any more.
+        text += "del a\n"
     return text + f"b = np.lib.format.open_memmap(f, mode={mode!r}{v.keywords(rng, max_header_size=(0.1, '20'))})\nb.copy(), b.flags.num, b.offset, b.mode"
 
 

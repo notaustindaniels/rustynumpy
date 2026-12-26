@@ -10,6 +10,7 @@ use crate::flags::{ArrayFlags, Order};
 use crate::raw::{RawArray, strides_for};
 use crate::refs;
 use crate::shape::Resize;
+use smallvec::SmallVec;
 use std::mem::ManuallyDrop;
 use std::ptr::NonNull;
 
@@ -187,8 +188,11 @@ impl Allocated {
         }
     }
 
-    /// Allocates exactly the bytes a contiguous array of this shape needs. The
-    /// strides must be a permutation of contiguous ones.
+    /// Allocates exactly the bytes a contiguous array of this shape needs. The strides are a
+    /// permutation of contiguous ones, or put some elements in the same place.
+    ///
+    /// # Panics
+    /// If an element were outside of this memory, or two that own memory in the same place.
     pub fn with_strides(
         shape: &[isize],
         strides: &[isize],
@@ -209,6 +213,7 @@ impl Allocated {
             no_strides = Dims::from_elem(0, shape.len());
             &no_strides
         } else {
+            assert_inside(shape, strides, &dtype);
             strides
         };
         let raw = RawArray::new(buffer.as_ptr(), shape, strides, dtype, true);
@@ -225,8 +230,20 @@ impl Allocated {
 
     /// Changes how the memory is described without touching it, for results
     /// that are computed in one shape and returned in another.
+    ///
+    /// # Panics
+    /// If there are more elements than before, or the strides do not fit, see
+    /// [`Allocated::with_strides`].
     pub fn set_layout(&mut self, shape: &[isize], strides: &[isize]) {
-        self.raw = RawArray::new(self.raw.data, shape, strides, self.raw.dtype.clone(), true);
+        let raw = &self.raw;
+        let itemsize = raw.dtype.itemsize();
+        let is_inside = |nbytes| nbytes <= raw.size() * itemsize;
+        assert!(allocation_size(shape, itemsize).is_ok_and(is_inside));
+        assert_eq!(shape.len(), strides.len());
+        if !shape.contains(&0) && itemsize != 0 {
+            assert_inside(shape, strides, &raw.dtype);
+        }
+        self.raw = RawArray::new(raw.data, shape, strides, raw.dtype.clone(), true);
     }
 
     /// `arr.resize(shape)`: changes the number of elements in place. They keep their order in
@@ -281,6 +298,41 @@ impl Drop for Allocated {
         // SAFETY: not used after this.
         unsafe { ManuallyDrop::drop(&mut self.buffer) }
     }
+}
+
+/// Panics unless all elements are inside the memory that a contiguous array of this shape has.
+/// Those that own memory must also be in different places, because each of them is dropped.
+#[inline]
+fn assert_inside(shape: &[isize], strides: &[isize], dtype: &DType) {
+    assert_eq!(shape.len(), strides.len());
+    let mut expected = dtype.itemsize() as isize;
+    for (&dim, &stride) in shape.iter().zip(strides).rev() {
+        if dim != 1 && stride != expected {
+            return assert_inside_in_any_order(shape, strides, dtype);
+        }
+        expected *= dim;
+    }
+}
+
+fn assert_inside_in_any_order(shape: &[isize], strides: &[isize], dtype: &DType) {
+    let itemsize = dtype.itemsize() as isize;
+    let axes = shape.iter().copied().zip(strides.iter().copied());
+    let mut axes: SmallVec<[(isize, isize); 8]> = axes.filter(|(dim, _)| *dim != 1).collect();
+    axes.sort_unstable_by_key(|(_, stride)| *stride);
+    let mut contiguous = itemsize;
+    let mut end = Some(itemsize);
+    for (dim, stride) in axes {
+        assert!(
+            stride == contiguous || stride >= 0 && !dtype.has_refs(),
+            "{strides:?} does not fit {shape:?}"
+        );
+        contiguous *= dim;
+        end = stride
+            .checked_mul(dim - 1)
+            .and_then(|last| end?.checked_add(last));
+    }
+    let is_inside = end.is_some_and(|end| end <= contiguous);
+    assert!(is_inside, "{strides:?} does not fit {shape:?}");
 }
 
 /// Bytes needed for an array, checking for overflow as if zero-length axes had
@@ -356,7 +408,62 @@ pub fn sorted_stride_perm(strides: &[isize]) -> smallvec::SmallVec<[usize; 4]> {
 
 #[cfg(test)]
 mod tests {
-    use super::{allocation_size, human_size};
+    use super::{Allocated, allocation_size, human_size};
+    use crate::DType;
+    use crate::flags::Order;
+    use std::panic::catch_unwind;
+
+    /// Safe code cannot describe memory that is not there, nor the same element twice.
+    #[test]
+    fn layouts_of_allocations() {
+        // Strings, whose memory is released through this description.
+        let strings = || "T".parse::<DType>().unwrap();
+        let new = |shape: &[isize], strides: &[isize]| {
+            catch_unwind(|| drop(Allocated::with_strides(shape, strides, strings(), true))).is_ok()
+        };
+        assert!(new(&[2, 3], &[48, 16]));
+        assert!(new(&[2, 3], &[16, 32]));
+        assert!(new(&[3, 1, 2], &[32, 0, 16]));
+        assert!(new(&[2, 3, 4], &[64, 128, 16]));
+        assert!(new(&[0, 3], &[5, 7]));
+        assert!(new(&[], &[]));
+        assert!(!new(&[2], &[4096]));
+        assert!(!new(&[2], &[-16]));
+        assert!(!new(&[2, 3], &[16, 16]));
+        assert!(!new(&[2, 3], &[0, 16]));
+        assert!(!new(&[2, 3], &[48]));
+
+        // Numbers can be in the same place, but not outside.
+        let new = |shape: &[isize], strides: &[isize]| {
+            let array = || Allocated::with_strides(shape, strides, DType::of::<f64>(), true);
+            catch_unwind(|| drop(array())).is_ok()
+        };
+        assert!(new(&[2, 3], &[24, 8]));
+        assert!(new(&[2, 3], &[0, 0]));
+        assert!(new(&[2, 3], &[8, 0]));
+        assert!(new(&[2, 3], &[8, 16]));
+        assert!(!new(&[2, 3], &[8, 24]));
+        assert!(!new(&[2, 3], &[-8, 16]));
+        assert!(!new(&[2, 3], &[isize::MAX, 8]));
+        assert!(!new(&[2, 3], &[24]));
+
+        let change = |shape: &[isize], strides: &[isize]| {
+            catch_unwind(|| {
+                let mut array = Allocated::zeros(&[2, 3], strings(), Order::C).unwrap();
+                array.set_layout(shape, strides);
+            })
+            .is_ok()
+        };
+        assert!(change(&[3, 2], &[16, 48]));
+        assert!(change(&[6], &[16]));
+        assert!(change(&[4], &[16]));
+        assert!(change(&[0], &[16]));
+        assert!(!change(&[7], &[16]));
+        assert!(!change(&[1000], &[16]));
+        assert!(!change(&[3], &[32]));
+        assert!(!change(&[-1, -6], &[16, 16]));
+        assert!(!change(&[isize::MAX, 2], &[16, 16]));
+    }
 
     #[test]
     fn sizes_read_like_numpys() {

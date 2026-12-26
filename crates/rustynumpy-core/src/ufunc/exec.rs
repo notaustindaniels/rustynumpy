@@ -324,7 +324,8 @@ impl<'a> Prepared<'a> {
             .unwrap_or(1)
     }
 
-    /// Computes the result.
+    /// Computes the result. Where the mask is false, nothing is written: these elements of a new
+    /// output are not initialised, unless its dtype [needs that](DType::needs_init).
     ///
     /// # Safety
     /// Inputs and the mask must be readable and outputs writable, also from the

@@ -12,9 +12,7 @@
 * records.py: structured arrays, records and ``numpy.lib.recfunctions``
 """
 
-import io
 import math
-import tokenize
 import warnings
 
 import numpy
@@ -939,11 +937,7 @@ def references(rng):
     text = ""
     while "10**30" not in text:
         text = rng.choice(makers)(rng)
-    body = text.replace("10**30", "one").replace("2.5", "two").replace("\n", "\n    ")
-    return (
-        f"import sys\none, two = Index(3), Index(1)\ntry:\n    {body}\nexcept Exception:\n    pass\n"
-        "sys.getrefcount(one), sys.getrefcount(two)"
-    )
+    return v.counting_references(text)
 
 
 # Side effects ------------------------------------------------------------------
@@ -961,15 +955,10 @@ ACTIONS = {
         it.copy(); setattr(it, 'iterindex', 1)
     """,
 }
-ACTIONS = {name: actions.strip().replace("\n", ";").split(";") for name, actions in ACTIONS.items()}
-
-
-def integers_in(line):
-    """Where there are integers in a line of code."""
-    for token in tokenize.generate_tokens(io.StringIO(line).readline):
-        if token.type == tokenize.NUMBER and token.string.isdigit():
-            start, end = token.start[1], token.end[1]
-            yield start - (line[start - 1 : start] == "-"), end
+ACTIONS = {
+    name: [action.strip() for action in actions.strip().replace("\n", ";").split(";")]
+    for name, actions in ACTIONS.items()
+}
 
 
 def interrupted(rng):
@@ -978,8 +967,6 @@ def interrupted(rng):
     while True:
         statements, _, line = rng.choice(makers)(rng).rpartition("\n")
         names = [name for name in ACTIONS if f"\n{name} = " in f"\n{statements}"]
-        integers = [*integers_in(line)]
-        if names and integers:
-            start, end = rng.choice(integers)
-            action = rng.choice(ACTIONS[rng.choice(names)]).strip()
-            return f"{statements}\n{line[:start]}Index({line[start:end]}, lambda: {action}){line[end:]}"
+        line = names and v.interrupted(rng, line, ACTIONS[rng.choice(names)])
+        if line:
+            return f"{statements}\n{line}"

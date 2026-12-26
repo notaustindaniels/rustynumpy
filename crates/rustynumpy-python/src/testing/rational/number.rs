@@ -419,7 +419,9 @@ mod tests {
             }
             a.reciprocal(faults);
             a.to_integer(faults);
-            (a.to_float(), a.hash(), a.sign());
+            a.to_float();
+            a.hash();
+            a.sign();
             for b in odd {
                 a.is_below(b);
                 for f in [

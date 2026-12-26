@@ -79,10 +79,15 @@ impl Environment for PythonEnvironment<'_> {
         // SAFETY: both pointers are valid; the result is only used on success.
         unsafe {
             let mut tm: libc::tm = std::mem::zeroed();
-            if libc::localtime_r(&seconds, &mut tm).is_null() {
-                return Err(DatetimeError::LocalTime {
-                    function: "localtime_r",
-                });
+            #[cfg(not(windows))]
+            let (function, failed) = (
+                "localtime_r",
+                libc::localtime_r(&seconds, &mut tm).is_null(),
+            );
+            #[cfg(windows)]
+            let (function, failed) = ("localtime_s", libc::localtime_s(&mut tm, &seconds) != 0);
+            if failed {
+                return Err(DatetimeError::LocalTime { function });
             }
             Ok(LocalTime {
                 year: i64::from(tm.tm_year) + 1900,

@@ -325,7 +325,7 @@ impl Error {
         let message = format!(
             "Unable to allocate {} for an array with shape {} and data type {dtype}",
             crate::alloc::human_size(nbytes),
-            crate::dims::shape_string(shape),
+            crate::dims::python_tuple(shape),
         );
         let payload = Payload::Memory {
             shape: shape.into(),

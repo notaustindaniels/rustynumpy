@@ -311,6 +311,7 @@ struct Truth(u8);
 #[derive(Clone, Copy)]
 struct Any(bool);
 
+#[allow(clippy::suspicious_arithmetic_impl)]
 impl Add for Any {
     type Output = Any;
     #[inline(always)]
@@ -319,6 +320,7 @@ impl Add for Any {
     }
 }
 
+#[allow(clippy::suspicious_arithmetic_impl)]
 impl Mul for Any {
     type Output = Any;
     #[inline(always)]

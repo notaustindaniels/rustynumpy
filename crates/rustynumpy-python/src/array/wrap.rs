@@ -171,10 +171,7 @@ pub fn apply<'py>(
         "__array_wrap__ must accept context and return_scalar arguments (positionally) in the future. (Deprecated \
          NumPy 2.0)",
     )
-    .map_err(|err| {
-        err.set_cause(py, Some(first));
-        err
-    })?;
+    .inspect_err(|err| err.set_cause(py, Some(first)))?;
     Ok(result)
 }
 

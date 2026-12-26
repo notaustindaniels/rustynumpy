@@ -45,7 +45,7 @@ fn any(bytes: Column<u8>, condition: impl Fn(u8) -> bool) -> bool {
         return (0..bytes.len()).any(|i| condition(bytes.get(i)));
     };
     // Testing whole blocks can be vectorised, stopping within them cannot.
-    let mut blocks = bytes.chunks_exact(256);
-    blocks.any(|block| block.iter().fold(false, |found, &x| found | condition(x)))
-        || blocks.remainder().iter().any(|&x| condition(x))
+    let (blocks, rest) = bytes.as_chunks::<256>();
+    let any_in = |block: &[u8; 256]| block.iter().fold(false, |found, &x| found | condition(x));
+    blocks.iter().any(any_in) || rest.iter().any(|&x| condition(x))
 }

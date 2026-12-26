@@ -246,20 +246,22 @@ mod tests {
                 .zip(string.chars())
                 .for_each(|(to, c)| *to = c);
         }
-        let array = RawArray::contiguous(text.as_mut_ptr().cast(), &[3], DType::unicode(4), true);
-        // SAFETY: `text` is alive.
-        let unit =
-            |array: &RawArray| unsafe { adapt_to_array(array, &dt("M8"), &mut |_| unreachable!()) };
-        let error = unit(&array).unwrap_err();
+        let unit = |text: &mut [[char; 4]; 3]| {
+            let start = text.as_mut_ptr().cast();
+            let array = RawArray::contiguous(start, &[3], DType::unicode(4), true);
+            // SAFETY: `text` is alive.
+            unsafe { adapt_to_array(&array, &dt("M8"), &mut |_| unreachable!()) }
+        };
+        let error = unit(&mut text).unwrap_err();
         assert_eq!(error.unicode_encode_details().unwrap().range, 0..1);
         text[2][0] = '7';
         assert_eq!(
-            unit(&array).unwrap_err().message(),
+            unit(&mut text).unwrap_err().message(),
             "Error parsing datetime string \"a\" at position 0"
         );
         text[1] = ['1', '9', '6', '9'];
         text[2] = ['N', 'a', 'T', '\0'];
-        assert_eq!(unit(&array).unwrap(), dt("M8[Y]"));
+        assert_eq!(unit(&mut text).unwrap(), dt("M8[Y]"));
     }
 
     #[test]

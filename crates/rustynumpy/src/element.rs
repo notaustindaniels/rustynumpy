@@ -245,11 +245,7 @@ fn read_all<T: Element>(array: &ArrayView<'_>) -> engine::Result<Vec<T>> {
     let raw = array.raw();
     match conversion::<T>(&raw.dtype)? {
         Conversion::None => {
-            let mut values = Vec::new();
-            // The array can be larger than any memory if its elements overlap.
-            values
-                .try_reserve_exact(raw.size())
-                .map_err(|_| too_large(raw))?;
+            let mut values = room_for(raw)?;
             if raw.is_c_contiguous() && !T::NUM.is_bool() {
                 // SAFETY: there is room for all elements, which are values of `T`, one after
                 // the other.
@@ -286,13 +282,17 @@ fn read_all<T: Element>(array: &ArrayView<'_>) -> engine::Result<Vec<T>> {
     }
 }
 
-#[cold]
-fn too_large(raw: &RawArray) -> engine::Error {
-    engine::Error::array_memory(
-        raw.size().saturating_mul(raw.itemsize()),
-        &raw.shape,
-        &raw.dtype,
-    )
+/// A vector for one value per element. An array can have more elements than fit into the memory
+/// if they are at the same place, like those of [`broadcast_to`](crate::broadcast_to).
+pub(crate) fn room_for<T>(raw: &RawArray) -> engine::Result<Vec<T>> {
+    let mut values = Vec::new();
+    match values.try_reserve_exact(raw.size()) {
+        Ok(()) => Ok(values),
+        Err(_) => {
+            let nbytes = raw.size().saturating_mul(raw.itemsize());
+            Err(engine::Error::array_memory(nbytes, &raw.shape, &raw.dtype))
+        }
+    }
 }
 
 /// The text of an element, as NumPy writes it when it converts the array to strings.

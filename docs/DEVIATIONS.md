@@ -62,7 +62,8 @@ The port raises an exception or returns something sensible instead.
 
 * Accesses outside of arrays, in the few places where NumPy trusts its caller, such as
   `numpy.linalg.lapack_lite`, the ufuncs behind `np.strings` with an output that is too
-  short, or the states of bit generators and dtypes, raise exceptions or are cut off.
+  short, or the states of bit generators, dtypes and arrays (`__setstate__`), raise exceptions
+  or are cut off.
 * `np.einsum('ii->i', np.ones((0, 3)))` raises a `ValueError` and does not return three
   numbers from somewhere in memory, nor does it if a letter stands for axes of length 0 and
   1. A letter may occur more than 127 times in the subscripts.

@@ -29,6 +29,8 @@ Checklist:
 * ``overlap``: shares_memory, may_share_memory, byte_bounds
 * ``matrices``: matrix, asmatrix, bmat and their methods
 * ``files``: memmap, fromfile, tofile
+* ``references``: most of these with arrays of objects, and how many references are left
+* ``changing``: most of these with arguments whose conversion changes the array
 * ``standard``: __array_namespace__, __array_namespace_info__, __dlpack__, from_dlpack,
   device, to_device
 * ``leftovers``: info, typename, mintypecode, ndim, shape, size, isscalar, iterable, isfortran,
@@ -1157,6 +1159,12 @@ def files(rng):
             "m.view(np.ndarray), m[:0], m.max(), m.astype(float)",
             "repr(m), str(m)",
             "r = np.concatenate([m, m])\nr, type(r)",
+            "r = copy.copy(m), copy.deepcopy(m)\nr, [(type(x), x.filename, x._mmap) for x in r]",
+            "r = pickle.loads(pickle.dumps(m, 5))\nr, type(r), r.filename, r.mode",
+            "m.byteswap(True)\nm.flush()\nopen(name, 'rb').read()",
+            "del m\nopen(name, 'rb').read()",
+            "m.resize(3, refcheck=False)\nm",
+            "r = m[1:]\nr.offset, r.mode, r._mmap is m._mmap, m[None].filename == name, np.shares_memory(r, m)",
             "m.flags.writeable = False\nm.flush()\nm",
         ]
     )
@@ -1250,6 +1258,33 @@ def leftovers(rng):
     return call
 
 
+GENERAL = [shapes, chains, conversions, joining, splitting, repeating, broadcasting, creation]
+
+
+def references(rng):
+    """Code with elements that are objects, and how many references to two of them are left."""
+    text = ""
+    while "10**30" not in text:
+        text = rng.choice([*GENERAL, attributes, protocols, scalars, matrices])(rng)
+    return v.counting_references(text)
+
+
+# What an object can do to the array that it is an argument for. The dtype and the number of
+# dimensions must stay: NumPy goes on with the old ones, and then uses memory that it has freed.
+ACTIONS = ["a.fill(1)", "a.setflags(write=False)", "a.byteswap(True)", "a.sort()", "setattr(a, 'shape', a.shape[::-1])"]
+
+
+def changing(rng):
+    """Code with an integer that does something to the array `a` when it is converted."""
+    while True:
+        lines = rng.choice([*GENERAL, attributes, matrices])(rng).split("\n")
+        first = next((i for i, line in enumerate(lines) if line.startswith("a = ")), len(lines))
+        for i in rng.sample(range(first + 1, len(lines)), max(len(lines) - first - 1, 0)):
+            line = v.interrupted(rng, lines[i], ACTIONS)
+            if line:
+                return "\n".join([*lines[:i], line, *lines[i + 1 :]])
+
+
 GROUPS = {
     shapes: 4,
     chains: 5,
@@ -1268,6 +1303,8 @@ GROUPS = {
     files: 2,
     standard: 2,
     leftovers: 2,
+    references: 1,
+    changing: 2,
     printing.case: 6,
     subclasses.case: 5,
 }

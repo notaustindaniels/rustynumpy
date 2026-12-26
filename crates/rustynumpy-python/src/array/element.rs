@@ -733,7 +733,7 @@ unsafe fn set_vstring(dtype: &DType, obj: &Obj<'_>, data: *mut u8) -> PyResult<(
     let info = dtype.vstring_info().expect("a StringDType");
     let value = match na_object(obj.py(), info) {
         Some(na) if is_missing_value(obj, &na)? => VString::MISSING,
-        _ => VString::new(string_data(obj, info.coerce())?.to_str()?.as_bytes()).or_raise()?,
+        _ => VString::new(string_data(obj, info.coerce())?.to_str()?).or_raise()?,
     };
     // SAFETY: guaranteed by the caller.
     unsafe { vstring::store(data, value) };

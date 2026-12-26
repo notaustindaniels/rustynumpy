@@ -103,10 +103,15 @@ def comparisons(rng, s):
     name = rng.choice(["equal", "not_equal", "less", "less_equal", "greater", "greater_equal", "maximum", "minimum", "add", "fmax"])
     if rng.random() < 0.2:
         return f"np.{rng.choice(['array_equal', 'array_equiv', 'isin', 'strings.equal', 'strings.not_equal'])}({a}, {b})"
-    options = v.keywords(
-        rng, dtype=(0.15, rng.choice(["'?'", "'O'", "'T'", "'U'"])), out=(0.1, f"np.zeros({shape}, {rng.choice(['?', 'T', 'O', 'i4', 'U3'])!r})")
+    options, before = v.ufunc_options(
+        rng,
+        shape,
+        dtypes=["'?'", "'O'", "'T'", "'U'"],
+        outputs=[f"np.zeros({shape}, {rng.choice(['?', 'T', 'O', 'i4', 'U3', s.dtype])!r})", s.array(shape)],
+        out=0.15,
+        signatures=["'TT->T'", "'TT->?'", "(None, None, 'T')", "'OO->O'"],
     )
-    return f"np.{name}({a}, {b}{options})"
+    return f"{before}np.{name}({a}, {b}{options})"
 
 
 def ordering(rng, s):
@@ -114,7 +119,7 @@ def ordering(rng, s):
     # Values that are neither like NaN nor strings cannot be sorted, so leave them out now and then.
     a = s.array(shape, rng.choice([0.3, 0.3, 0]))
     axis = f", axis={v.axis(rng, len(shape), several=0)}"
-    kind = rng.choice(["", "", ", kind='stable'", ", kind='heapsort'", ", kind='quicksort'", ", stable=True"])
+    kind = v.sorting(rng)
     b = s.other(shape)
     return rng.choice(
         [
@@ -137,6 +142,7 @@ def ordering(rng, s):
 def casts(rng, s):
     shape = v.shape(rng, rng.choice([0, 1, 1, 2]), 4)
     casting = v.mostly(rng, [""], [f", casting={rng.choice(['no', 'equiv', 'safe', 'same_kind', 'unsafe'])!r}"], 0.2)
+    casting += v.keywords(rng, copy=(0.05, "False"), order=(0.05, rng.choice(["'F'", "'A'"])), subok=(0.02, "False"))
     if rng.random() < 0.5:
         s.words = [v.mostly(rng, NUMERIC_TEXTS[:9], NUMERIC_TEXTS, 0.2) for _ in range(3)]
     target = rng.choice(DTYPES)

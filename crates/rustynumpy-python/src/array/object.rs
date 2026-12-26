@@ -2,7 +2,7 @@
 //! `sequence.c`).
 
 use super::ArrayObject;
-use super::ctors::{Layout, Memory, Options, allocate, fill_none, view_memory};
+use super::ctors::{Layout, Memory, Options, allocate, fill_none, view_memory, without_memory};
 use crate::descr::construct::optional_descr;
 use crate::prelude::*;
 use crate::support::convert::{
@@ -148,6 +148,9 @@ fn over_buffer<'py>(
         subtype: Some(cls),
         finalize: None,
     };
+    if memory.data.is_null() {
+        return without_memory(descr, &shape, memory, true).map(Bound::into_any);
+    }
     // SAFETY: all elements lie in the buffer, which the base keeps alive.
     unsafe { view_memory(descr, &shape, memory).map(Bound::into_any) }
 }

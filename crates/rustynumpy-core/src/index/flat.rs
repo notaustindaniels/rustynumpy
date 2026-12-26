@@ -11,7 +11,7 @@ use super::prepare::{Entry, Index, Indexed};
 use super::subscript::Subscript;
 use super::{MAXARGS, dtype_of_new, size_in_order};
 use crate::alloc::Allocated;
-use crate::dims::{Dims, c_strides, check_flat_ndim, normalize_index};
+use crate::dims::{Dims, c_strides, check_flat_ndim, normalize_index, python_tuple};
 use crate::dtype::DType;
 use crate::error::{Error, Result};
 use crate::flags::{Casting, Order};
@@ -47,8 +47,8 @@ pub fn broadcast(arrays: &[&RawArray]) -> Result<Dims> {
                 return Err(Error::value(format!(
                     "shape mismatch: objects cannot be broadcast to a single shape.  Mismatch is between \
                      arg {source} with shape {} and arg {i} with shape {}.",
-                    tuple_string(&arrays[source].shape),
-                    tuple_string(&array.shape)
+                    python_tuple(&arrays[source].shape),
+                    python_tuple(&array.shape)
                 )));
             }
             *dim = len;
@@ -59,15 +59,6 @@ pub fn broadcast(arrays: &[&RawArray]) -> Result<Dims> {
         return Err(Error::value("broadcast dimensions too large."));
     }
     Ok(shape)
-}
-
-/// A shape as `str` shows it.
-fn tuple_string(shape: &[isize]) -> String {
-    let dims: Vec<String> = shape.iter().map(isize::to_string).collect();
-    match &dims[..] {
-        [dim] => format!("({dim},)"),
-        dims => format!("({})", dims.join(", ")),
-    }
 }
 
 /// An iterator over the addresses of an array's elements in C order. It stands at

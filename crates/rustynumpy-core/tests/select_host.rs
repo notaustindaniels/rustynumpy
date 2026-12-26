@@ -80,7 +80,7 @@ unsafe fn compare_bool(op: Compare, a: ObjPtr, b: ObjPtr) -> Result<bool> {
 fn install_host() {
     static INSTALL: Once = Once::new();
     INSTALL.call_once(|| {
-        assert!(object::set_vtable(ObjectVTable {
+        let vtable = ObjectVTable {
             incref,
             decref,
             release: decref,
@@ -93,7 +93,9 @@ fn install_host() {
             binary: |_, _, _| unreachable!(),
             compare: |_, _, _| unreachable!(),
             compare_bool,
-        }));
+        };
+        // SAFETY: the functions work with the objects of this test.
+        assert!(unsafe { object::set_vtable(vtable) });
     });
 }
 

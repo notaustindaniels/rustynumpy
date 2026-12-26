@@ -160,6 +160,44 @@ pub struct Memory<'a, 'py> {
     pub finalize: Option<&'a Obj<'py>>,
 }
 
+impl Memory<'_, '_> {
+    /// The order of elements without gaps.
+    fn order(&self) -> Order {
+        let is_fortran = self.flags.contains(ArrayFlags::F_CONTIGUOUS)
+            && !self.flags.contains(ArrayFlags::C_CONTIGUOUS);
+        if is_fortran { Order::F } else { Order::C }
+    }
+}
+
+/// An array "around" the address 0, which is where others have arrays without elements. In NumPy it
+/// gets memory of its own, and the base nevertheless.
+pub fn without_memory<'py>(
+    descr: &Descr<'py>,
+    shape: &[isize],
+    memory: Memory<'_, 'py>,
+    allow_empty_string: bool,
+) -> PyResult<Arr<'py>> {
+    let options = Options {
+        subtype: memory.subtype,
+        finalize: memory.finalize,
+        allow_empty_string,
+        ..Options::default()
+    };
+    let layout = Layout::fortran(memory.order() == Order::F);
+    let array = allocate(descr.py(), descr.dtype(), shape, layout, options)?;
+    if array.size() != 0 && array.itemsize() != 0 {
+        return Err(PyValueError::new_err(
+            "data is NULL but array contains data, in older versions of NumPy this may have used the scalar path.  \
+             To get the scalar path you must leave the data field undefined.",
+        ));
+    }
+    if let Some(base) = memory.base {
+        // SAFETY: a new array, which has no base yet.
+        unsafe { (*array.as_array_ptr()).base = base.into_ptr() };
+    }
+    Ok(array)
+}
+
 /// An array around existing memory (`PyArray_NewFromDescrAndBase`).
 ///
 /// # Safety
@@ -171,6 +209,9 @@ pub unsafe fn view_memory<'py>(
     memory: Memory<'_, 'py>,
 ) -> PyResult<Arr<'py>> {
     let py = descr.py();
+    if memory.data.is_null() {
+        return without_memory(descr, shape, memory, false);
+    }
     let (base, inner) = undecorate(descr.dtype());
     let base_descr;
     let (descr, shape) = if descr.dtype().has_subarray() {
@@ -182,9 +223,7 @@ pub unsafe fn view_memory<'py>(
         (descr, Dims::from_slice(shape))
     };
     let itemsize = base.itemsize();
-    let is_fortran = memory.flags.contains(ArrayFlags::F_CONTIGUOUS)
-        && !memory.flags.contains(ArrayFlags::C_CONTIGUOUS);
-    let order = if is_fortran { Order::F } else { Order::C };
+    let order = memory.order();
     let strides = match memory.strides {
         Some(outer) => {
             let mut strides = Dims::from_slice(outer);

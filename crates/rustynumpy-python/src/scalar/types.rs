@@ -45,9 +45,7 @@ unsafe fn unicode_dealloc(_py: Python<'_>, ptr: *mut ffi::PyObject) {
         let obj = ptr.cast::<UnicodeScalarObject>();
         ffi::PyMem_Free((*obj).obval.cast());
         ffi::PyMem_Free((*obj).buffer_fmt.cast());
-        ((*(&raw mut ffi::PyUnicode_Type))
-            .tp_dealloc
-            .expect("str has tp_dealloc"))(ptr);
+        (ffi::PyUnicode_Type.tp_dealloc.expect("str has tp_dealloc"))(ptr);
     }
 }
 

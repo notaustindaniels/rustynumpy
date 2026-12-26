@@ -33,6 +33,7 @@ pub use copy::swap_bytes;
 pub(crate) use datetime::describe_error;
 pub use swap::swap_in_place;
 pub(crate) use swap::swap_run;
+pub(crate) use text::undecodable;
 
 use crate::dtype::{DType, TypeNum};
 use crate::error::{Error, Result};

@@ -1,9 +1,19 @@
-//! Joining arrays, and other shapes of them (`numpy/_core/shape_base.py`,
-//! `numpy/lib/_shape_base_impl.py`).
+//! Joining and splitting arrays, and other shapes of them (`numpy/_core/shape_base.py`,
+//! `numpy/lib/_shape_base_impl.py`, `numpy/lib/_function_base_impl.py`).
+
+mod bits;
+mod editing;
+mod joining;
+mod splitting;
+
+pub use bits::*;
+pub use editing::*;
+pub use joining::*;
+pub use splitting::*;
 
 use crate::args::{
-    ArrayList, Casting, Integer, IntoAxes, IntoShape, IntoView, Item, Operand, Order, Slice, along,
-    distinct_axes, options::options,
+    ArrayList, Integer, IntoAxes, IntoInteger, IntoShape, IntoView, Item, Operand, Order, Shape,
+    Slice, along, distinct_axes, options::options,
 };
 use crate::error::Result;
 use crate::{Array, ArrayLike, ArrayView, Arrays, Elements, calls, dims_of};
@@ -71,156 +81,70 @@ pub fn broadcast_to<'a>(array: impl IntoView<'a>, shape: impl IntoShape) -> Resu
     Ok(calls::broadcast_to(&array.into_view(), &shape)?)
 }
 
-options! {
-    /// Options of functions that join arrays, like [`np::concatenate`](crate::concatenate) and
-    /// [`np::stack`](crate::stack). An axis can also be given directly.
-    Join from axes {
-        /// `axis=`: the axis along which the arrays are joined. It is 0 by default.
-        axis: axes;
-        /// `dtype=`: the dtype of the result.
-        dtype: dtype;
-        /// `casting=`: how the elements may be converted.
-        casting: value(Casting) = Casting::SameKind;
+/// Several shapes: a list or a tuple of what can be used as a shape.
+///
+/// This trait cannot be implemented by other crates.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not a list of shapes",
+    label = "expected a list or a tuple of shapes, like `[a.shape(), b.shape()]`"
+)]
+pub trait IntoShapes {
+    #[doc(hidden)]
+    fn into_shapes(self) -> Vec<Shape>;
+}
+
+impl<S: IntoShape> IntoShapes for Vec<S> {
+    fn into_shapes(self) -> Vec<Shape> {
+        self.into_iter().map(S::into_shape).collect()
     }
 }
 
-/// `np.concatenate(arrays, axis)`: joins arrays along an axis that they have already.
-///
-/// ```
-/// # use rustynumpy as np;
-/// let a = np::array([[1, 2], [3, 4]]);
-/// assert_eq!(np::concatenate([&a, &a], 1)?, [[1, 2, 1, 2], [3, 4, 3, 4]]);
-/// assert_eq!(np::concatenate((&a, [[5, 6]]), 0)?, [[1, 2], [3, 4], [5, 6]]);
-/// # Ok::<(), np::Error>(())
-/// ```
-///
-/// With `None` as axis, the arrays are flattened first.
-///
-/// # Errors
-/// If the arrays do not have the same shape, except along the axis, or no common dtype.
-#[track_caller]
-pub fn concatenate(arrays: impl ArrayList, options: impl Into<Join>) -> Result<Array> {
-    let options = options.into();
-    let axis = options.axis.one(Some(0))?;
-    let casting = options.casting.engine();
-    Ok(calls::concatenate(
-        &arrays.operands(),
-        axis,
-        options.dtype.get()?,
-        casting,
-    )?)
+impl<S: IntoShape, const N: usize> IntoShapes for [S; N] {
+    fn into_shapes(self) -> Vec<Shape> {
+        self.map(S::into_shape).into()
+    }
 }
 
-/// `np.stack(arrays, axis)`: joins arrays of the same shape along a new axis.
+macro_rules! tuples_of_shapes {
+    ($(($($S:ident)*))*) => {$(
+        impl<$($S: IntoShape),*> IntoShapes for ($($S,)*) {
+            #[allow(non_snake_case)]
+            fn into_shapes(self) -> Vec<Shape> {
+                let ($($S,)*) = self;
+                vec![$($S.into_shape()),*]
+            }
+        }
+    )*};
+}
+
+tuples_of_shapes!((A) (A B) (A B C) (A B C D) (A B C D E) (A B C D E F));
+
+/// `np.broadcast_shapes(*args)`: the shape that arrays of these shapes have together, if a function
+/// like [`np::add`](crate::add) broadcasts them.
 ///
 /// ```
 /// # use rustynumpy as np;
-/// let rows = vec![vec![1.0, 2.0], vec![3.0, 4.0]];
-/// assert_eq!(np::stack(&rows, 0)?, [[1.0, 2.0], [3.0, 4.0]]);
-/// assert_eq!(np::stack(([1, 2], [3, 4]), 1)?, [[1, 3], [2, 4]]);
+/// assert_eq!(np::broadcast_shapes([(3, 1), (1, 4)])?, [3, 4]);
+/// let (a, b) = (np::ones((2, 3), ())?, np::ones(3, ())?);
+/// let sum = np::zeros(np::broadcast_shapes([a.shape(), b.shape()])?, ())?;
+/// assert_eq!(sum.shape(), [2, 3]);
 /// # Ok::<(), np::Error>(())
 /// ```
 ///
 /// # Errors
-/// If there are no arrays, or they have different shapes, or no common dtype.
+/// If the shapes do not fit together.
 #[track_caller]
-pub fn stack(arrays: impl ArrayList, options: impl Into<Join>) -> Result<Array> {
-    let options = options.into();
-    let axis = options.axis.one(Some(0))?;
-    let arrays: Vec<ArrayView<'_>> = arrays
-        .operands()
-        .into_iter()
-        .map(Operand::into_view)
-        .collect();
-    let Some(first) = arrays.first() else {
-        return Err(Error::value("need at least one array to stack"))?;
-    };
-    if arrays.iter().any(|array| array.shape() != first.shape()) {
-        return Err(Error::value("all input arrays must have the same shape"))?;
-    }
-    let axis = normalize_axis(axis.unwrap_or(0), first.ndim() + 1)?;
-    let mut shape = dims_of(first.shape());
-    shape.insert(axis, 1);
-    let expanded: Vec<ArrayView<'_>> = arrays
+pub fn broadcast_shapes(shapes: impl IntoShapes) -> Result<Vec<usize>> {
+    // Elements without bytes need no memory.
+    let nothing = crate::DType::void(0);
+    let arrays: Vec<Array> = shapes
+        .into_shapes()
         .iter()
-        .map(|array| array.reshaped(&shape))
+        .map(|shape| Array::zeroed(&shape.0, &nothing))
         .collect::<engine::Result<_>>()?;
-    let operands: Vec<Operand<'_>> = expanded.iter().map(Operand::Borrowed).collect();
-    let (dtype, casting) = (options.dtype.get()?, options.casting.engine());
-    Ok(calls::concatenate(
-        &operands,
-        Some(axis as isize),
-        dtype,
-        casting,
-    )?)
-}
-
-/// Another name of [`np::concatenate`](concatenate).
-pub use self::concatenate as concat;
-
-/// `np.hstack(arrays)`: joins arrays horizontally, which means along the second axis. Arrays with
-/// one dimension are joined along the first one.
-///
-/// ```
-/// # use rustynumpy as np;
-/// assert_eq!(np::hstack(([1, 2], [3]))?, [1, 2, 3]);
-/// let a = np::array([[1, 2], [3, 4]]);
-/// assert_eq!(np::hstack((&a, &a))?, [[1, 2, 1, 2], [3, 4, 3, 4]]);
-/// # Ok::<(), np::Error>(())
-/// ```
-///
-/// # Errors
-/// Those of [`np::concatenate`](concatenate).
-#[track_caller]
-pub fn hstack(arrays: impl ArrayList) -> Result<Array> {
-    let arrays: Vec<ArrayView<'_>> = arrays.views().into_iter().map(atleast_1d).collect();
-    let axis = match arrays.first() {
-        Some(first) if first.ndim() == 1 => 0,
-        _ => 1,
-    };
-    concatenate(&arrays, axis)
-}
-
-/// `np.vstack(arrays)`: joins arrays vertically, which means along the first axis. Arrays with
-/// one dimension are rows.
-///
-/// ```
-/// # use rustynumpy as np;
-/// assert_eq!(np::vstack(([1, 2], [[3, 4], [5, 6]]))?, [[1, 2], [3, 4], [5, 6]]);
-/// # Ok::<(), np::Error>(())
-/// ```
-///
-/// # Errors
-/// Those of [`np::concatenate`](concatenate).
-#[doc(alias = "row_stack")]
-#[track_caller]
-pub fn vstack(arrays: impl ArrayList) -> Result<Array> {
-    let arrays: Vec<ArrayView<'_>> = arrays.views().into_iter().map(atleast_2d).collect();
-    concatenate(&arrays, 0)
-}
-
-/// `np.append(arr, values, axis)`: a new array with values at the end. Without an axis (`()`),
-/// both are flattened first.
-///
-/// ```
-/// # use rustynumpy as np;
-/// assert_eq!(np::append([1, 2], [3, 4], ())?, [1, 2, 3, 4]);
-/// assert_eq!(np::append([[1, 2]], [[3, 4]], 0)?, [[1, 2], [3, 4]]);
-/// # Ok::<(), np::Error>(())
-/// ```
-///
-/// This copies the whole array. To collect values one by one, use a `Vec`, and make an array of
-/// it at the end.
-///
-/// # Errors
-/// Those of [`np::concatenate`](concatenate).
-#[track_caller]
-pub fn append(arr: impl ArrayLike, values: impl ArrayLike, axis: impl IntoAxes) -> Result<Array> {
-    let (arr, values) = (arr.asarray(), values.asarray());
-    match axis.into_axes().one(None)? {
-        None => concatenate((arr.ravel()?, values.ravel()?), 0),
-        Some(axis) => concatenate((arr, values), axis),
-    }
+    let views: Vec<&ArrayView<'_>> = arrays.iter().map(|array| &array.0).collect();
+    let shape = calls::broadcast_shape(&views)?;
+    Ok(shape.iter().map(|&len| len as usize).collect())
 }
 
 /// `np.transpose(a, axes)`: the array with its axes in another order. `()` reverses them.
@@ -316,6 +240,47 @@ fn moved<'a>(
         order.insert(to, from as isize);
     }
     calls::transpose(a, Some(&order))
+}
+
+/// `np.rollaxis(a, axis, start)`: moves an axis to the place before the axis `start`, which is the
+/// first one by default (`()`). [`np::moveaxis`](moveaxis) is easier to understand.
+///
+/// ```
+/// # use rustynumpy as np;
+/// let a = np::ones((3, 4, 5), ())?;
+/// assert_eq!(np::rollaxis(&a, 2, ())?.shape(), [5, 3, 4]);
+/// assert_eq!(np::rollaxis(&a, 0, 2)?.shape(), [4, 3, 5]);
+/// # Ok::<(), np::Error>(())
+/// ```
+///
+/// # Errors
+/// If there are no such axes.
+#[track_caller]
+pub fn rollaxis<'a>(
+    a: impl IntoView<'a>,
+    axis: impl Integer,
+    start: impl IntoInteger,
+) -> Result<ArrayView<'a>> {
+    let a = a.into_view();
+    let n = a.ndim() as isize;
+    let axis = normalize_axis(axis.to_isize(), a.ndim())? as isize;
+    let mut start = start.into_integer().unwrap_or(0);
+    if start < 0 {
+        start += n;
+    }
+    if !(0..=n).contains(&start) {
+        let message = format!(
+            "'start' arg requires {} <= start < {}, but {start} was passed in",
+            -n,
+            n + 1
+        );
+        return Err(Error::new(engine::ErrorKind::Axis, message))?;
+    }
+    if axis < start {
+        // Without this axis, the others behind it have smaller numbers.
+        start -= 1;
+    }
+    Ok(moved(&a, &[axis], &[start])?)
 }
 
 /// `np.squeeze(a, axis)`: without the axes of length 1, or without the given ones.
@@ -440,6 +405,97 @@ pub fn flip<'a>(m: impl IntoView<'a>, axis: impl IntoAxes) -> Result<ArrayView<'
         index[axis] = Slice::new((), (), -1).into();
     }
     m.get(index)
+}
+
+/// `np.fliplr(m)`: reverses the rows of a matrix, so that left and right change places. This is
+/// [`np::flip`](flip) along axis 1.
+///
+/// ```
+/// # use rustynumpy as np;
+/// assert_eq!(np::fliplr([[1, 2], [3, 4]])?, [[2, 1], [4, 3]]);
+/// # Ok::<(), np::Error>(())
+/// ```
+///
+/// # Errors
+/// If the array has fewer than two dimensions.
+#[track_caller]
+pub fn fliplr<'a>(m: impl IntoView<'a>) -> Result<ArrayView<'a>> {
+    let m = m.into_view();
+    if m.ndim() < 2 {
+        return Err(Error::value("Input must be >= 2-d."))?;
+    }
+    flip(m, 1)
+}
+
+/// `np.flipud(m)`: reverses the columns of a matrix, so that up and down change places. This is
+/// [`np::flip`](flip) along axis 0.
+///
+/// ```
+/// # use rustynumpy as np;
+/// assert_eq!(np::flipud([[1, 2], [3, 4]])?, [[3, 4], [1, 2]]);
+/// # Ok::<(), np::Error>(())
+/// ```
+///
+/// # Errors
+/// If the array has no dimensions.
+#[track_caller]
+pub fn flipud<'a>(m: impl IntoView<'a>) -> Result<ArrayView<'a>> {
+    let m = m.into_view();
+    if m.ndim() < 1 {
+        return Err(Error::value("Input must be >= 1-d."))?;
+    }
+    flip(m, 0)
+}
+
+options! {
+    /// Options of [`np::rot90`](crate::rot90). How often to rotate can also be given directly.
+    Rot90 from integer(k) {
+        /// `k=`: how often to rotate. Negative numbers go in the other direction.
+        k: integer = 1;
+        /// `axes=`: the two axes of the plane in which to rotate, from the first towards the second.
+        /// By default these are 0 and 1.
+        axes: axes;
+    }
+}
+
+/// `np.rot90(m, k, axes)`: rotates a matrix by 90 degrees, counterclockwise.
+///
+/// ```
+/// # use rustynumpy as np;
+/// let a = np::array([[1, 2], [3, 4]]);
+/// assert_eq!(np::rot90(&a, ())?, [[2, 4], [1, 3]]);
+/// assert_eq!(np::rot90(&a, -1)?, [[3, 1], [4, 2]]);
+/// # Ok::<(), np::Error>(())
+/// ```
+///
+/// # Errors
+/// If these are not two different axes of the array.
+#[track_caller]
+pub fn rot90<'a>(m: impl IntoView<'a>, options: impl Into<Rot90>) -> Result<ArrayView<'a>> {
+    let (m, options) = (m.into_view(), options.into());
+    let [first, second] = match options.axes.list() {
+        None => [0, 1],
+        Some(&[first, second]) => [first, second],
+        Some(_) => return Err(Error::value("len(axes) must be 2."))?,
+    };
+    let ndim = m.ndim() as isize;
+    if first == second || first.abs_diff(second) == m.ndim() {
+        return Err(Error::value("Axes must be different."))?;
+    }
+    if [first, second]
+        .iter()
+        .any(|axis| !(-ndim..ndim).contains(axis))
+    {
+        return Err(Error::value(format!(
+            "Axes=({first}, {second}) out of range for array of ndim={ndim}."
+        )))?;
+    }
+    match options.k.rem_euclid(4) {
+        0 => Ok(m),
+        1 => flip(m, second)?.swapaxes(first, second),
+        2 => flip(m, (first, second)),
+        _ => flip(m.swapaxes(first, second)?, second),
+    }
 }
 
 /// `np.roll(a, shift, axis)`: shifts the elements along an axis. Those that are pushed out come in

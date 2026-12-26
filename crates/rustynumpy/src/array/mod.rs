@@ -30,6 +30,7 @@ use rustynumpy_core as engine;
 use rustynumpy_core::dims::{self, Dims};
 use rustynumpy_core::overlap::{Overlap, solve_may_have_internal_overlap};
 use rustynumpy_core::{Order, RawArray, TypeNum};
+use smallvec::SmallVec;
 use std::marker::PhantomData;
 use std::ptr::NonNull;
 use std::sync::Arc;
@@ -105,7 +106,9 @@ pub struct ArrayView<'a> {
 // 2. All these bytes are initialised, also those between the fields of a struct. They can have
 //    any value, also those of booleans, like in NumPy: whoever makes a `bool` out of one has to
 //    look at it first.
-// 3. The dtype was checked when its `DType` was made: no element needs Python.
+// 3. The dtype was checked when its `DType` was made: no element needs Python. It is not a
+//    subarray, whose axes belong to the array (see `with_axes_of`): the engine counts elements
+//    by the shape alone, and would leave out the others or write beyond the end.
 // 4. While an array exists, nobody writes to its elements, except through this array, if
 //    `make_mut` said that it may.
 // 5. Elements that own memory (strings of any length) are those of the block, which releases
@@ -160,7 +163,27 @@ pub(crate) fn check_shape(shape: &[isize], itemsize: usize) -> engine::Result<us
 
 /// Whether no two elements have a byte in common. `false` if that is not easy to see.
 pub(crate) fn has_separate_elements(raw: &RawArray) -> bool {
-    solve_may_have_internal_overlap(raw, 1) == Overlap::No
+    is_nested(raw) || solve_may_have_internal_overlap(raw, 1) == Overlap::No
+}
+
+/// Whether the parts along each axis lie farther apart than all that the axes with smaller strides
+/// reach. This is so for whatever slices, fields, diagonals and transposes show of a contiguous
+/// array. The solver gives up on some fields that are arrays, which would be copied for nothing.
+fn is_nested(raw: &RawArray) -> bool {
+    if raw.is_c_contiguous() || raw.shape.contains(&0) {
+        return true;
+    }
+    let mut axes: SmallVec<[(usize, usize); 8]> = (raw.strides.iter().zip(&raw.shape))
+        .filter(|&(_, &dim)| dim > 1)
+        .map(|(stride, &dim)| (stride.unsigned_abs(), dim as usize))
+        .collect();
+    axes.sort_unstable();
+    let mut reach = raw.itemsize();
+    axes.iter().all(|&(stride, dim)| {
+        let is_outside = stride >= reach;
+        reach = stride.saturating_mul(dim - 1).saturating_add(reach);
+        is_outside
+    })
 }
 
 /// Whether two elements are known to have a byte in common. For assertions: this looks harder than

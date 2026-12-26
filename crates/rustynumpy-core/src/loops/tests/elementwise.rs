@@ -405,7 +405,7 @@ fn zeros_of_both_signs() {
             [0, 1],
             if level == Level::Baseline { 2 } else { 1 },
         );
-        for code in [b'f', b'd'] {
+        for code in *b"fd" {
             check_reduction(code, 2, 1, [0, 1], 2);
             for k in 1..=8 {
                 check_reduction(code, 2, 16, [k, k + 8], 1);

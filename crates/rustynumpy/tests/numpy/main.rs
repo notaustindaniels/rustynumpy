@@ -34,6 +34,7 @@ mod format;
 mod histograms;
 mod index_tricks;
 mod indexing;
+mod limits;
 mod linalg;
 mod logic;
 mod ma;

@@ -12,6 +12,7 @@ use crate::dtype::{DType, TypeNum};
 use crate::error::{Error, Result};
 use crate::flags::{Casting, Order};
 use crate::raw::{RawArray, StridedLoop};
+use crate::transfer::undecodable;
 
 /// The `timezone` argument of [`datetime_as_string`].
 pub enum TimeZone<'a> {
@@ -71,6 +72,7 @@ pub unsafe fn datetime_as_string(
         &dates.shape,
         [(out.data, &out.strides), (dates.data, &dates.strides)],
     );
+    let mut not_ascii = None;
     elements.for_each(|[out, dates], [out_stride, stride], n| {
         for i in 0..n as isize {
             // SAFETY: the caller guarantees that `dates` can be read. They may be
@@ -83,7 +85,11 @@ pub unsafe fn datetime_as_string(
             };
             let mut text = [0; DATETIME_MAX_ISO8601_STRLEN];
             let text = &mut text[..strsize];
-            make_iso_8601_datetime(&date, text, timezone, base, casting, env)?;
+            let len = make_iso_8601_datetime(&date, text, timezone, base, casting, env)?;
+            // The day gets odd digits if the offset is longer than a month.
+            if not_ascii.is_none() && !text.is_ascii() {
+                not_ascii = Some(undecodable(&text[..len]));
+            }
             // SAFETY: `out` is a new, aligned array with `strsize` characters in each
             // element.
             unsafe {
@@ -95,7 +101,8 @@ pub unsafe fn datetime_as_string(
         }
         Ok(())
     })?;
-    Ok(out)
+    // NumPy decodes the text after it has seen all dates.
+    not_ascii.map_or(Ok(out), Err)
 }
 
 #[cfg(test)]
@@ -285,5 +292,23 @@ mod tests {
             Casting::SameKind,
         );
         assert_eq!(failed.unwrap_err(), "no offset");
+
+        // Two years and two months are far too many days for the digits.
+        let mut seen = 0;
+        let mut offset = |_: &DatetimeStruct| {
+            seen += 1;
+            Ok(-800 * 24 * 60)
+        };
+        let failed = format(
+            &view(&[26_379_990, NAT, -60], &[3], "M8[m]"),
+            None,
+            TimeZone::Offset(&mut offset),
+            Casting::SameKind,
+        );
+        assert_eq!(
+            failed.unwrap_err(),
+            "'ascii' codec can't decode byte 0xe6 in position 8: ordinal not in range(128)"
+        );
+        assert_eq!(seen, 3);
     }
 }

@@ -15,6 +15,8 @@ import struct
 import values as v
 from areas.subclasses import complete
 
+DTYPES = [*v.BOOL, *v.INTEGERS, *v.TIMES, *v.STRINGS, *v.STRUCTS, "O", "V4"]
+
 DIGITS = ["0", "1", "2", "3", "4", "5", "6", "8", "10", "12", "17", "20", "30"]
 
 
@@ -69,9 +71,33 @@ def floats(rng):
 OBJECTS = ["None", "'a'", "'it\\'s'", "[1, 2]", "(1,)", "{}", "1.5", "10**20", "np.float32(0.1)", "np.arange(3)", "'a\\nb'", "np.array(1)", "b'x'", "np.int8(3)", "1j", "Ellipsis", "[]", "np.datetime64('2020')"]
 
 
+def summarized(rng):
+    """An array with more elements than the default threshold, also as an element of itself."""
+    shape = rng.choice([(1001,), (1000,), (40, 30), (2, 3, 200), (334, 3), (7, 11, 13), (1, 1200), (2000, 0), (3, 1, 500)])
+    size = math.prod(shape)
+    if rng.random() < 0.5:
+        dtype = rng.choice(DTYPES)
+        return f"np.full({shape}, {v.element(rng, dtype)}, {dtype!r})"
+    return rng.choice([f"np.arange({size})", f"np.arange({size}.)", f"np.linspace(-1, 1, {size})"]) + f".reshape({shape})"
+
+
+def recursive(rng):
+    """An array of objects that has itself as an element, or a list with itself."""
+    return rng.choice(
+        [
+            "np.array([None, 1], dtype=object)\na[0] = a",
+            "np.array([[None, 1], [2, 'x']], dtype=object)\na[1, 0] = [a]",
+            "np.array(None)\na[()] = a",
+            "np.array([None], dtype=[('a', object), ('b', 'i4')])\na['a'][0] = a",
+        ]
+    )
+
+
 def printable(rng):
     """An array of any dtype, as source code."""
     chosen = rng.random()
+    if chosen < 0.02:
+        return recursive(rng) if rng.random() < 0.3 else summarized(rng)
     if chosen < 0.4:
         return floats(rng)
     shape = v.shape(rng, None, 5) if rng.random() < 0.8 else v.shape(rng, 1, 30)
@@ -86,7 +112,7 @@ def printable(rng):
         shapes = [rng.choice([(), (), (), (2,), (1, 2), (0,), (3, 4)]) for _ in fields]
         dtype = [(name, field, s) if s else (name, field) for name, field, s in zip("abc", fields, shapes)]
         return f"np.array({v.nested(rng, v.shape(rng, rng.choice([0, 1, 1, 2]), 3), lambda: v.element(rng, dtype))}, {dtype})"
-    dtype = rng.choice([*v.BOOL, *v.INTEGERS, *v.TIMES, *v.STRINGS, *v.STRUCTS, "O", "V4", "V0"])
+    dtype = rng.choice([*DTYPES, "V0"])
     return v.array(rng, v.swapped(rng, dtype) if dtype != "V0" else "S1", shape, 0.2)
 
 

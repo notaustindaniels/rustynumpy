@@ -638,7 +638,6 @@ fn lists_of_arrays() -> np::Result<()> {
     Ok(())
 }
 
-/// Functions of the user's own, with all kinds of parameters and results.
 #[test]
 fn algebra() -> np::Result<()> {
     use np::linalg::{self, norm};
@@ -704,6 +703,160 @@ fn algebra() -> np::Result<()> {
     Ok(())
 }
 
+#[test]
+fn blocks_and_parts() -> np::Result<()> {
+    let (a, n, starts) = (numbers(), 2usize, vec![1usize, 2]);
+    let square = a.get((..2, ..2))?;
+    let whole = square.to_owned();
+    // References to arrays and to views can be mixed in one list. Numbers need a tuple.
+    assert_eq!(np::block([[&whole, &whole]])?.shape(), [2, 4]);
+    assert_eq!(np::block([[&square, &square.t()]])?.shape(), [2, 4]);
+    assert_eq!(np::block([[whole.view(), square.t()]])?.shape(), [2, 4]);
+    let zeros = np::zeros([n, n], ())?;
+    let system = np::block([[&whole, &whole.t()], [&whole.t(), &zeros]])?;
+    assert_eq!(system.shape(), [4, 4]);
+    assert_eq!(
+        np::block(((&square, a.get((..2, ..1))?), (1, np::array([2, 3]))))?.shape(),
+        [3, 3]
+    );
+    let rows: Vec<Vec<&Array>> = vec![vec![&whole; 3]; 2];
+    assert_eq!(np::block(&rows)?.shape(), [4, 6]);
+    assert_eq!(np::block(rows)?.shape(), [4, 6]);
+
+    let [left, right] = np::split(&a, [n], 1)?.unpack()?;
+    assert_eq!((left.shape(), right.shape()), (&[3, 2][..], &[3, 2][..]));
+    assert_eq!(np::split(&a, a.shape()[0], ())?.len(), 3);
+    assert_eq!(np::split(&a, &starts, ())?.len(), 3);
+    assert_eq!(np::split(&a, &starts[1..], ())?.len(), 2);
+    assert_eq!(np::split(&a, np::flatnonzero(a.get(0)?)?, ())?.len(), 4);
+    // The parts keep the memory of an array that is gone.
+    let parts = np::array_split(np::arange(5)?, 2, ())?;
+    let sums: np::Result<Vec<i64>> = parts.iter().map(|part| part.sum(())?.item()).collect();
+    assert_eq!(sums?, [3, 7]);
+
+    assert_eq!(np::insert(&a, n, 0, 0)?.shape(), [4, 4]);
+    assert_eq!(np::insert(&a, &starts, left, 1)?.shape(), [3, 6]);
+    assert_eq!(
+        np::delete(&a, a.greater(5), ()).unwrap_err().kind(),
+        np::ErrorKind::Value
+    );
+    assert_eq!(
+        np::delete(a.ravel()?, a.ravel()?.greater(5), ())?,
+        np::arange(6)?
+    );
+    assert_eq!(np::delete(&a, 1.., 0)?, [[0, 1, 2, 3]]);
+    let large = np::nonzero(a.get(1)?.greater(5))?;
+    assert_eq!(np::delete(a.get(1)?, large, ())?, [4, 5]);
+    assert_eq!(np::delete(a.get(0)?, a.argmax(1)?, ())?, [0, 1, 2]);
+    assert_eq!(np::delete(&a, s![..;2], 1)?.shape(), [3, 2]);
+    assert_eq!(np::broadcast_shapes((a.shape(), 4, (n, 1, 1)))?, [2, 3, 4]);
+    assert_eq!(np::rot90(&a, n)?.shape(), [3, 4]);
+    Ok(())
+}
+
+#[test]
+fn padding() -> np::Result<()> {
+    use np::Pad;
+    let (a, h, w) = (numbers(), 1usize, 2usize);
+    assert_eq!(np::pad(&a, h, ())?.shape(), [5, 6]);
+    assert_eq!(np::pad(&a, (h, w), "edge")?.shape(), [6, 7]);
+    assert_eq!(np::pad(&a, [[h, h], [w, w]], "reflect")?.shape(), [5, 8]);
+    assert_eq!(
+        np::pad(&a, ((0, h), (w, 0)), Pad::constant(-1.0))?.shape(),
+        [4, 6]
+    );
+    assert_eq!(
+        np::pad(&a, [(0, h), (w, 0)], Pad::constant(f64::NAN))?.shape(),
+        [4, 6]
+    );
+    assert_eq!(np::pad(&a, vec![(0, h); a.ndim()], ())?.shape(), [4, 5]);
+    assert_eq!(
+        np::pad(&a, HashMap::from([(-1, (h, w))]), ())?.shape(),
+        [3, 7]
+    );
+    assert_eq!(np::pad([1, 2], 1, Pad::linear_ramp((0, 3)))?, [0, 1, 2, 3]);
+    Ok(())
+}
+
+#[test]
+fn writing_through_functions() -> np::Result<()> {
+    let mut a = numbers();
+    let missing = a.greater(9);
+    np::copyto(&mut a, 0, np::CopyTo::new().where_(&missing))?;
+    np::copyto(a.slice_mut(0)?, [9, 9, 9, 9], ())?;
+    np::copyto(&mut a.slice_mut((.., 0))?, 7, ())?;
+    np::put(&mut a, 1, 5, ())?;
+    np::place(&mut a, &missing, [1, 2])?;
+    np::putmask(&mut a, &missing, 3)?;
+    assert_eq!(a, [[7, 5, 9, 9], [7, 5, 6, 7], [7, 9, 3, 3]]);
+    // The values may come from the array itself.
+    let copy = a.clone();
+    np::put_along_axis(&mut a, np::argsort(&copy, 1)?, copy, 1)?;
+    assert_eq!(a.get(0)?, [5, 7, 9, 9]);
+    for (i, j) in np::ndindex(a.shape())? {
+        a.set((i, j), i * j)?;
+    }
+    for ((i, j), x) in np::ndenumerate(&a)? {
+        let x: usize = x;
+        assert_eq!(x, i * j);
+    }
+    for place in np::ndindex::<(usize, usize)>(a.shape())? {
+        assert_eq!(a.at::<usize>(place)?, place.0 * place.1);
+    }
+    Ok(())
+}
+
+#[test]
+fn choices_and_functions() -> np::Result<()> {
+    let x = np::linspace(-2, 2, 5)?;
+    let scale = 10.0;
+    let y = np::select([x.less(0), x.greater(1)], (0, &x * scale), &x)?;
+    assert_eq!(y, [0.0, 0.0, 0.0, 1.0, 20.0]);
+    assert_eq!(
+        np::select(vec![x.less(0)], vec![&x], -1)?.at::<f64>(4)?,
+        -1.0
+    );
+    let y = np::piecewise(
+        &x,
+        [x.less(0)],
+        (|x: Array| -x, |x: Array| np::sqrt(x * scale)),
+    )?;
+    assert_eq!(y.get(..3)?, [2.0, 1.0, 0.0]);
+    let y = np::piecewise(
+        &x,
+        (x.less(0), x.greater(0)),
+        [|x: Array| -x, |x: Array| x * 2],
+    )?;
+    assert_eq!(y, [2.0, 1.0, 0.0, 2.0, 4.0]);
+    let y = np::piecewise(&x, x.less(0), (np::abs, 0.5))?;
+    assert_eq!(y, [2.0, 1.0, 0.5, 0.5, 0.5]);
+    assert_eq!(
+        np::choose(x.greater(0).astype(np::int64)?, (&x, 0), ())?.sum(())?,
+        -3.0
+    );
+    assert_eq!(np::extract(x.greater(0), &x)?, [1.0, 2.0]);
+
+    let a = numbers();
+    let mut calls = 0;
+    let ranges = np::apply_along_axis(
+        |row| {
+            calls += 1;
+            Ok(row.max(())? - row.min(())?)
+        },
+        1,
+        &a,
+    )?;
+    assert_eq!(ranges, [3, 3, 3]);
+    assert_eq!(calls, 3);
+    let firsts = np::apply_along_axis(|column| column.at::<f64>(0), 0, &a)?;
+    assert_eq!(firsts, [0.0, 1.0, 2.0, 3.0]);
+    let halves = np::apply_along_axis(|row| row.get(..2), 1, &a)?;
+    assert_eq!(halves, a.get((.., ..2))?);
+    assert_eq!(np::apply_over_axes(np::max, &a, (0, 1))?, [[11]]);
+    Ok(())
+}
+
+/// Functions of the user's own, with all kinds of parameters and results.
 #[test]
 fn functions_and_lifetimes() -> np::Result<()> {
     fn norm(x: impl ArrayLike) -> np::Result<f64> {

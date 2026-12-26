@@ -16,6 +16,23 @@ pub fn leak_table<T, const N: usize>(items: [T; N]) -> *mut T {
     Box::leak(Box::new(items)).as_mut_ptr()
 }
 
+pub fn as_getter(function: ffi::binaryfunc) -> ffi::getter {
+    // SAFETY: the types differ only in what the last pointer points to.
+    unsafe { std::mem::transmute::<ffi::binaryfunc, ffi::getter>(function) }
+}
+
+pub fn as_setter(function: ffi::setattrofunc) -> ffi::setter {
+    // SAFETY: the types differ only in what the last pointer points to.
+    unsafe { std::mem::transmute::<ffi::setattrofunc, ffi::setter>(function) }
+}
+
+pub fn as_vectorcall(function: ffi::PyCFunctionFastWithKeywords) -> ffi::vectorcallfunc {
+    // SAFETY: the types differ only in the signedness of the count.
+    unsafe {
+        std::mem::transmute::<ffi::PyCFunctionFastWithKeywords, ffi::vectorcallfunc>(function)
+    }
+}
+
 /// Defines an `extern "C"` function of one of PyO3's trampoline kinds.
 macro_rules! trampoline {
     ($kind:ident, |$py:ident $(, $arg:ident: $ty:ty)*| -> $ret:ty $body:block) => {{
@@ -239,8 +256,7 @@ pub(crate) use getset;
 
 macro_rules! getset_def {
     ($ty:ty, $name:literal, $get:path $(, $set:path)?) => {
-        // Most tables are made inside of `unsafe` blocks.
-        #[allow(unused_mut, unused_assignments, unused_unsafe)]
+        #[allow(unused_mut, unused_assignments)]
         {
             let mut set: Option<pyo3::ffi::setter> = None;
             $(
@@ -254,8 +270,7 @@ macro_rules! getset_def {
                         $set(slf, value.as_deref()).map(|()| 0)
                     }
                 );
-                // SAFETY: the types differ only in what the last pointer points to.
-                set = Some(unsafe { std::mem::transmute::<pyo3::ffi::setattrofunc, pyo3::ffi::setter>(raw) });
+                set = Some($crate::support::slots::as_setter(raw));
             )?
             let get: pyo3::ffi::binaryfunc = $crate::support::slots::trampoline!(
                 binaryfunc,
@@ -267,8 +282,7 @@ macro_rules! getset_def {
             );
             pyo3::ffi::PyGetSetDef {
                 name: concat!($name, "\0").as_ptr().cast(),
-                // SAFETY: as above.
-                get: Some(unsafe { std::mem::transmute::<pyo3::ffi::binaryfunc, pyo3::ffi::getter>(get) }),
+                get: Some($crate::support::slots::as_getter(get)),
                 set,
                 doc: std::ptr::null(),
                 closure: std::ptr::null_mut(),
@@ -459,10 +473,7 @@ macro_rules! slot {
                 $f(slf, &args).map(pyo3::Bound::into_ptr)
             }
         );
-        // SAFETY: the types differ only in the signedness of the count.
-        #[allow(unused_unsafe, reason = "slots are also set inside of `unsafe` blocks")]
-        let call = unsafe { std::mem::transmute::<pyo3::ffi::PyCFunctionFastWithKeywords, pyo3::ffi::vectorcallfunc>(raw) };
-        call
+        $crate::support::slots::as_vectorcall(raw)
     }};
     (getbuffer $ty:ty, $f:expr) => {
         $crate::support::slots::trampoline!(getbufferproc, |py, slf: *mut pyo3::ffi::PyObject, view: *mut pyo3::ffi::Py_buffer, flags: std::ffi::c_int| -> std::ffi::c_int {

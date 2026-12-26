@@ -39,7 +39,7 @@ pub(super) fn from_vstring(info: &VStringInfo, dst: &DType) -> Box<dyn Transfer>
 pub(super) fn to_vstring(src: &DType, info: &VStringInfo) -> Box<dyn Transfer> {
     let nat = match info.has_missing() {
         true => VString::MISSING,
-        false => VString::new(b"NaT").expect("short strings are not allocated"),
+        false => VString::new("NaT").expect("short strings are not allocated"),
     };
     let swap = src.is_swapped();
     match src.num() {
@@ -146,7 +146,9 @@ impl Convert for FromDatetime {
                 Casting::Unsafe,
                 env,
             );
-            VString::new(&buffer[..env.finish(length)?]).map_err(|_| {
+            let text = &buffer[..env.finish(length)?];
+            // SAFETY: digits, punctuation and `T`.
+            unsafe { VString::from_utf8_unchecked(text) }.map_err(|_| {
                 Error::memory("Failed to pack string while converting from a datetime.")
             })?
         };

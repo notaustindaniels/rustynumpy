@@ -311,7 +311,7 @@ impl<T: Actual, const N: usize> Actual for [T; N] {
     }
 }
 
-impl Actual for np::Arrays {
+impl<A: Actual> Actual for np::Arrays<A> {
     fn difference(&self, expected: &Value, tolerance: f64) -> Option<String> {
         self[..].difference(expected, tolerance)
     }

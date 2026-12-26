@@ -7,9 +7,9 @@ use super::shape::resize_memory;
 use crate::descr::construct::optional_descr;
 use crate::function_override::honour_like;
 use crate::prelude::*;
-use crate::support::convert::{parsed_long, parsed_ssize, text_arg, text_or_buffer};
+use crate::support::convert::{parsed_ssize, text_arg, text_or_buffer};
 use crate::support::detach_if;
-use libc::{FILE, SEEK_CUR, SEEK_END, SEEK_SET, off_t};
+use libc::{FILE, SEEK_CUR, SEEK_END, SEEK_SET};
 use pyo3::exceptions::{PyOSError, PyTypeError, PyValueError};
 use rustynumpy_core::dtype::ItemFlags;
 use rustynumpy_core::format::error::Error as TextError;
@@ -21,6 +21,33 @@ use rustynumpy_core::math::{c64, c128, f16};
 use std::cell::Cell;
 use std::ffi::{CStr, c_int, c_long, c_ulong};
 use std::ptr::null_mut;
+
+#[cfg(not(windows))]
+use crate::support::convert::parsed_long as parsed_offset;
+#[cfg(windows)]
+use crate::support::convert::parsed_long_long as parsed_offset;
+#[cfg(windows)]
+use large_files::{fseeko, ftello, lseek, off_t};
+#[cfg(not(windows))]
+use libc::{fseeko, ftello, lseek, off_t};
+
+/// What the functions for positions beyond 2 GB are called on Windows.
+#[cfg(windows)]
+mod large_files {
+    use super::{FILE, c_int};
+
+    #[expect(non_camel_case_types, reason = "its name everywhere else")]
+    pub type off_t = i64;
+
+    unsafe extern "C" {
+        #[link_name = "_fseeki64"]
+        pub fn fseeko(stream: *mut FILE, offset: off_t, origin: c_int) -> c_int;
+        #[link_name = "_ftelli64"]
+        pub fn ftello(stream: *mut FILE) -> off_t;
+        #[link_name = "_lseeki64"]
+        pub fn lseek(fd: c_int, offset: off_t, origin: c_int) -> off_t;
+    }
+}
 
 /// A C stream of its own for the file behind a Python file object. The Python object
 /// does not notice what happens to it before [`close`](Self::close).
@@ -76,7 +103,7 @@ impl<'py> Stream<'py> {
             ));
         }
         // SAFETY: an open stream.
-        let start = unsafe { libc::ftello(handle) };
+        let start = unsafe { ftello(handle) };
         let stream = Stream {
             file: file.clone(),
             handle: Cell::new(handle),
@@ -97,13 +124,13 @@ impl<'py> Stream<'py> {
 
     fn seek(&self, offset: off_t, origin: c_int) -> bool {
         // SAFETY: an open stream.
-        unsafe { libc::fseeko(self.handle.get(), offset, origin) == 0 }
+        unsafe { fseeko(self.handle.get(), offset, origin) == 0 }
     }
 
     /// The position in the file, if it has one.
     fn position(&self) -> Option<off_t> {
         // SAFETY: an open stream.
-        let position = unsafe { libc::ftello(self.handle.get()) };
+        let position = unsafe { ftello(self.handle.get()) };
         (position != -1).then_some(position)
     }
 
@@ -116,7 +143,7 @@ impl<'py> Stream<'py> {
         // Python expects its descriptor to be where it was before.
         let fd = descriptor(&self.file)?;
         // SAFETY: a plain call.
-        if unsafe { libc::lseek(fd, self.start, SEEK_SET) } == -1 {
+        if unsafe { lseek(fd, self.start, SEEK_SET) } == -1 {
             return match is_unbuffered(&self.file)? {
                 true => Ok(()),
                 false => Err(PyOSError::new_err("seeking file failed")),
@@ -264,7 +291,7 @@ fn allocate_file(stream: &Stream<'_>, nbytes: usize) -> PyResult<()> {
     // SAFETY: an open stream.
     let (failed, offset) = unsafe {
         libc::fflush(handle);
-        let offset = libc::ftello(handle);
+        let offset = ftello(handle);
         (
             libc::fallocate(
                 libc::fileno(handle),
@@ -512,7 +539,7 @@ pub fn fromfile<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>
                 optional_descr(dtype)?,
                 count.map_or(Ok(-1), parsed_ssize)?,
                 optional_text(sep, "fromfile", 4)?,
-                offset.map_or(Ok(0), parsed_long)?,
+                offset.map_or(Ok(0), parsed_offset)?,
                 like,
             ))
         },

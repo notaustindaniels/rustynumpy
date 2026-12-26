@@ -271,7 +271,7 @@ fn errors_in_products_of_several_matrices() {
     let mut b = Objects::new(&[text("b"), Int(1), Int(3), Int(1), Int(1), Int(1)]);
     let mut out = Objects::new(&vec![text("old"); 3]);
     let args = [a.data(), b.data(), out.data()];
-    let mut error = |matrices: isize| {
+    let error = |matrices: isize| {
         let steps = [2 * SIZE, 2 * SIZE, SIZE, 0, SIZE, SIZE, 0, 0, 0];
         let func = get("matmul", "OO->O").unwrap();
         // SAFETY: there are three pairs of a row and a column with two elements.

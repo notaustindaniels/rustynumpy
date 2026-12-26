@@ -184,7 +184,7 @@ fn loops_agree_with_the_definition() {
         u16::wrapping_add,
     );
     check(|i| i as i32, |f| f.iter().product(), |a, b| a + b);
-    check(|i| i as i64, |f| f.iter().product(), |a, b| a + b);
+    check(|i| i, |f| f.iter().product(), |a, b| a + b);
     check(
         |i| f16::from_f32(i as f32),
         |f| f16::from_f32(f.iter().map(|x| x.to_f32()).product()),

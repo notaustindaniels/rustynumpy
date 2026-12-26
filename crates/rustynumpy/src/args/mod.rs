@@ -8,6 +8,7 @@ mod lists;
 pub(crate) mod options;
 mod out;
 mod per_axis;
+mod sequences;
 
 pub use arrays::ArrayList;
 pub use index::{
@@ -25,3 +26,4 @@ pub(crate) use options::{GivenDType, Single, accept};
 pub use out::{Output, Outputs, Writable};
 pub(crate) use per_axis::ForAxes;
 pub use per_axis::{AxisValues, PerAxis};
+pub use sequences::Sequence;

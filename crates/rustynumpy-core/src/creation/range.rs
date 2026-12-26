@@ -39,13 +39,10 @@ fn ceil_length(value: f64) -> Result<usize> {
     if value.is_nan() {
         return Err(Error::value("arange: cannot compute length"));
     }
-    if !(isize::MIN as f64..=isize::MAX as f64).contains(&value) {
+    // `isize::MAX` is not a float, but rounded to the next larger one. NumPy lets this one pass,
+    // too, and the conversion in C turns it into a negative length.
+    if !(isize::MIN as f64..isize::MAX as f64).contains(&value) {
         return Err(Error::overflow("arange: overflow while computing length"));
-    }
-    // `isize::MAX` is not a float, and the next larger float has passed the check. The
-    // conversion in C turns it into the smallest integer, so that there are no elements.
-    if value >= -(isize::MIN as f64) {
-        return Ok(0);
     }
     Ok(value.max(0.0) as usize)
 }

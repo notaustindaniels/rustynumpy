@@ -367,7 +367,8 @@ unsafe fn unique_strings(array: &RawArray, equal_nan: bool) -> Result<Allocated>
     }?;
     to_array(array, &set, |out, text| {
         let string = match text {
-            Some(text) => VString::new(text)?,
+            // SAFETY: the text of an element.
+            Some(text) => unsafe { VString::from_utf8_unchecked(text)? },
             None => VString::MISSING,
         };
         // SAFETY: the result has room for all values and starts out zeroed.

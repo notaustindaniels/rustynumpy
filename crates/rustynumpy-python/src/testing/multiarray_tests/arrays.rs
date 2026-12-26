@@ -330,10 +330,11 @@ pub fn c_array_item<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<
     }
     let mut offset = 0;
     for ((&i, &len), &stride) in index.iter().zip(array.dims()).zip(array.strides()) {
-        if !(0..len as i64).contains(&i) {
+        let i = i as isize;
+        if !(0..len).contains(&i) {
             return Err(PyIndexError::new_err("index out of bounds"));
         }
-        offset += i as isize * stride;
+        offset += i * stride;
     }
     // SAFETY: the element is in the array, and it is a double.
     let value: f64 = unsafe { element::load(array.dtype(), array.data().offset(offset)) };

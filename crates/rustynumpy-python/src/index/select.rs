@@ -467,9 +467,10 @@ fn choices_of<'py>(choices: &Obj<'py>) -> PyResult<(Vec<RawArray>, DType, Vec<Ar
     let raws = |arrays: &[Arr<'py>]| arrays.iter().map(|array| array.raw().detached()).collect();
     if let Ok(array) = choices.cast::<PyArray>() {
         // Instances of subclasses may choose the shape of their rows, like those of `np.matrix`.
-        let mut rows = (0..count)
-            .map(|i| mapping::row(array, i as isize))
-            .collect::<PyResult<Vec<_>>>()?;
+        let mut rows = vec_for(count)?;
+        for i in 0..count {
+            rows.push(mapping::row(array, i as isize)?);
+        }
         if !array.is_base_class() && !array.flags().contains(ArrayFlags::CARRAY) {
             // Only they notice that these are copies.
             for row in &mut rows {

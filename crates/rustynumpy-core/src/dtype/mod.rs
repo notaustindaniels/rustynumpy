@@ -396,8 +396,11 @@ impl HostSlot {
         self.0.load(Ordering::Acquire)
     }
 
+    /// # Safety
+    /// All code that uses the slot must agree about what is in it. For a host with objects, that
+    /// is an object for this very dtype, or null as soon as it is gone.
     #[inline]
-    pub fn set(&self, object: *mut c_void) {
+    pub unsafe fn set(&self, object: *mut c_void) {
         self.0.store(object, Ordering::Release);
     }
 }
@@ -507,9 +510,9 @@ impl DType {
         })
     }
 
-    /// Another instance of the same user-defined class.
+    /// Another instance of the same user-defined class, which has to expect these parameters.
     pub fn with_user_params(&self, params: user::Params) -> DType {
-        debug_assert!(self.num().is_user());
+        assert!(self.num().is_user(), "a user-defined dtype");
         let mut descr = self.to_descr();
         descr.detail = Detail::User(params);
         DType::from_descr(descr)
@@ -560,7 +563,8 @@ impl DType {
 
     /// Fixed-width unicode strings of `nchars` code points, `U<n>`.
     pub fn unicode(nchars: usize) -> DType {
-        DType::builtin(TypeNum::Unicode).with_itemsize(nchars * 4)
+        let size = nchars.checked_mul(4).expect("a size that fits into usize");
+        DType::builtin(TypeNum::Unicode).with_itemsize(size)
     }
 
     /// Raw data, `V<n>`.
@@ -709,11 +713,22 @@ impl DType {
         DType::from_descr(descr)
     }
 
-    /// Same dtype with extra item flags (used for `align=True` on plain types
-    /// and when unpickling).
+    /// Same dtype with other flags, as pickles have them. Those that the memory management
+    /// depends on stay as they are: whether elements own memory, and who may touch them.
     pub fn with_flags(&self, flags: ItemFlags) -> DType {
+        let own = self.flags();
+        let mut flags = flags;
+        if self.has_refs() {
+            let needed = ItemFlags::REFCOUNT | ItemFlags::IS_POINTER | ItemFlags::NEEDS_INIT;
+            flags |= own & (needed | ItemFlags::LIST_PICKLE);
+        } else {
+            flags = flags.without(ItemFlags::REFCOUNT | ItemFlags::IS_POINTER);
+        }
+        if self.num().is_user() {
+            flags |= own & ItemFlags::NEEDS_PYAPI;
+        }
         let mut descr = self.to_descr();
-        descr.flags = flags;
+        descr.flags = flags | own & ItemFlags::NOT_TRIVIALLY_COPYABLE;
         DType::from_descr(descr)
     }
 
@@ -1039,6 +1054,42 @@ impl From<TypeNum> for DType {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+
+    /// Safe code cannot make a dtype whose elements do not have what its type needs.
+    #[test]
+    fn properties_that_cannot_change() {
+        let dt = |text: &str| text.parse::<DType>().unwrap();
+        assert_eq!(dt("S3").with_itemsize(5), dt("S5"));
+        assert_eq!(dt("f8").with_itemsize(8), dt("f8"));
+        let structured = || DType::structured([("a", dt("i4")), ("b", dt("O"))], false).unwrap();
+        let subarray = || DType::subarray(dt("f8"), &[2]).unwrap();
+        let cases: [(&dyn Fn() -> DType, usize); 4] = [
+            (&|| dt("f8"), 1),
+            (&|| dt("T"), 32),
+            (&structured, 4),
+            (&subarray, 8),
+        ];
+        for (dtype, itemsize) in cases {
+            let change = AssertUnwindSafe(|| dtype().with_itemsize(itemsize));
+            assert!(catch_unwind(change).is_err(), "{:?}", dtype());
+        }
+
+        assert_eq!(dt("f8").with_alignment(1).alignment(), align_of::<f64>());
+        assert_eq!(dt("f8").with_alignment(32).alignment(), 32);
+        assert_eq!(subarray().with_alignment(1).alignment(), 1);
+
+        let needed = ItemFlags::REFCOUNT | ItemFlags::NEEDS_INIT | ItemFlags::LIST_PICKLE;
+        for dtype in [dt("T"), dt("O"), structured()] {
+            let dtype = dtype.with_flags(ItemFlags::NONE);
+            assert!(dtype.flags().contains(needed) && dtype.has_refs());
+        }
+        let number = dt("i8").with_flags(ItemFlags::OBJECT);
+        assert!(!number.has_refs() && !number.flags().contains(ItemFlags::IS_POINTER));
+        let padded = DType::from_layout(vec![], 8, 1, ItemFlags::NONE).unwrap();
+        let own = padded.flags() & ItemFlags::NOT_TRIVIALLY_COPYABLE;
+        assert!(padded.with_flags(ItemFlags::NONE).flags().contains(own));
+    }
 
     #[test]
     fn flags_and_alignment() {

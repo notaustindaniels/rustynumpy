@@ -112,6 +112,7 @@ impl<'a> ArrayView<'a> {
     ///
     /// # Errors
     /// This does not fail; [`imag`](Self::imag) can.
+    #[track_caller]
     pub fn real(&self) -> Result<ArrayView<'a>> {
         Ok(match self.part_of_complex(0)? {
             Some(part) => part,

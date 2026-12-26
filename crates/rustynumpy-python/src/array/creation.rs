@@ -14,13 +14,13 @@ use crate::support::{detach_unless, type_name_of};
 use pyo3::basic::CompareOp;
 use pyo3::exceptions::*;
 use pyo3::types::{PyComplex, PyFloat};
+use rustynumpy_core::creation;
 use rustynumpy_core::datetime::arange::datetime_arange;
 use rustynumpy_core::datetime::error::TimeKind;
 use rustynumpy_core::datetime::meta::TimeType;
 use rustynumpy_core::dims::MAXDIMS;
 use rustynumpy_core::dtype::{DTypeClass, DatetimeUnit, dtype_for_scalar, is_view_safe_cast};
-use rustynumpy_core::match_numeric;
-use rustynumpy_core::math::{c64, c128, f16};
+use rustynumpy_core::math::c128;
 use rustynumpy_core::transfer;
 
 /// Whether an array has the memory layout that was asked for (`STRIDING_OK`).
@@ -460,7 +460,6 @@ fn range<'py>(
             err
         }
     })?;
-    let length = length.max(0) as usize;
     let native = if dtype.is_native() {
         dtype.clone()
     } else {
@@ -486,17 +485,12 @@ fn range<'py>(
         if length > 2 {
             if let Some(fill) = fill {
                 fill(data, length).or_raise()?;
-            } else if num.is_object() {
-                fill_objects(&array)?;
-            } else if num.is_bool() {
-                return Err(PyTypeError::new_err(
-                    "arange() is only supported for booleans when the result has at most length 2.",
-                ));
             } else {
-                let data = data as usize;
-                detach_unless(py, false, length, || {
-                    fill_numbers(num, data as *mut u8, length)
-                });
+                let numbers = array.raw();
+                detach_unless(py, num.is_object(), length, || {
+                    creation::fill_range(&numbers)
+                })
+                .or_raise()?;
             }
         }
         if !dtype.is_native() {
@@ -507,32 +501,13 @@ fn range<'py>(
     Ok(array)
 }
 
-/// `ceil(value)` as a length (`_arange_safe_ceil_to_intp`).
-fn ceil_length(value: f64) -> PyResult<isize> {
-    let value = value.ceil();
-    if value.is_nan() {
-        return Err(PyValueError::new_err("arange: cannot compute length"));
-    }
-    if !(isize::MIN as f64..=isize::MAX as f64).contains(&value) {
-        return Err(PyOverflowError::new_err(
-            "arange: overflow while computing length",
-        ));
-    }
-    // This includes 2**63, which becomes negative in C.
-    Ok(if value == isize::MAX as f64 {
-        isize::MIN
-    } else {
-        value as isize
-    })
-}
-
 /// The number of elements and the second one (`_calc_length`).
 fn range_length<'py>(
     start: &Obj<'py>,
     stop: &Obj<'py>,
     step: &Obj<'py>,
     complex: bool,
-) -> PyResult<(isize, Option<Obj<'py>>)> {
+) -> PyResult<(usize, Option<Obj<'py>>)> {
     let difference = match stop.sub(start) {
         Err(_) if stop.is_instance_of::<PyTuple>() => {
             return Err(PyTypeError::new_err(
@@ -545,104 +520,18 @@ fn range_length<'py>(
     let quotient = difference.div(step)?;
     let is_zero = quotient.rich_compare(0, CompareOp::Eq)?.is_truthy()?;
     let length = match quotient.cast::<PyComplex>() {
-        Ok(quotient) if complex => ceil_length(quotient.real())?.min(ceil_length(quotient.imag())?),
-        _ => {
-            let value: f64 = quotient.extract()?;
-            if is_zero && is_nonzero {
-                // The quotient is too small for a float.
-                if value.is_sign_negative() { 0 } else { 1 }
-            } else {
-                ceil_length(value)?
-            }
+        Ok(quotient) if complex => {
+            creation::complex_range_length(c128::new(quotient.real(), quotient.imag()))
         }
-    };
+        _ => creation::range_length(quotient.extract()?, is_zero && is_nonzero),
+    }
+    .or_raise()?;
     let next = if length > 0 {
         Some(start.add(step)?)
     } else {
         None
     };
     Ok((length, next))
-}
-
-/// Continues a range from its first two elements.
-trait Fill: Copy {
-    fn nth(start: Self, second: Self, i: usize) -> Self;
-}
-
-macro_rules! fill_int {
-    ($($T:ty)*) => {$(
-        impl Fill for $T {
-            #[inline(always)]
-            fn nth(start: $T, second: $T, i: usize) -> $T {
-                start.wrapping_add((i as $T).wrapping_mul(second.wrapping_sub(start)))
-            }
-        }
-    )*};
-}
-fill_int!(i8 u8 i16 u16 i32 u32 i64 u64);
-
-macro_rules! fill_float {
-    ($($T:ty)*) => {$(
-        impl Fill for $T {
-            #[inline(always)]
-            fn nth(start: $T, second: $T, i: usize) -> $T {
-                start + i as $T * (second - start)
-            }
-        }
-    )*};
-}
-fill_float!(f32 f64);
-
-impl Fill for f16 {
-    #[inline(always)]
-    fn nth(start: f16, second: f16, i: usize) -> f16 {
-        f16::from_f32(f32::nth(start.to_f32(), second.to_f32(), i))
-    }
-}
-
-macro_rules! fill_complex {
-    ($($T:ty)*) => {$(
-        impl Fill for $T {
-            #[inline(always)]
-            fn nth(start: $T, second: $T, i: usize) -> $T {
-                <$T>::new(Fill::nth(start.re, second.re, i), Fill::nth(start.im, second.im, i))
-            }
-        }
-    )*};
-}
-fill_complex!(c64 c128);
-
-/// # Safety
-/// `data` must point to at least two initialised elements in room for `length`.
-unsafe fn fill_numbers(num: TypeNum, data: *mut u8, length: usize) {
-    match_numeric!(num, T => {
-        let data = data.cast::<T>();
-        // SAFETY: guaranteed by the caller.
-        unsafe {
-            let (start, second) = (*data, *data.add(1));
-            for i in 2..length {
-                *data.add(i) = T::nth(start, second, i);
-            }
-        }
-    }, _ => unreachable!("not a number"))
-}
-
-/// Ranges of objects are filled by repeated addition.
-fn fill_objects(array: &Arr<'_>) -> PyResult<()> {
-    let py = array.py();
-    let (data, dtype) = (array.data(), array.dtype());
-    let size = array.itemsize();
-    // SAFETY: all elements are references or null.
-    unsafe {
-        let start = super::element::getitem(py, dtype, data)?;
-        let delta = super::element::getitem(py, dtype, data.add(size))?.sub(&start)?;
-        let mut value = start.add(&delta)?;
-        for i in 2..array.size() {
-            value = value.add(&delta)?;
-            super::element::setitem(dtype, &value, data.add(i * size))?;
-        }
-    }
-    Ok(())
 }
 
 /// `np.arange` for datetimes and timedeltas (`datetime_arange`)

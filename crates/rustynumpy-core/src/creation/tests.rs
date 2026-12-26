@@ -29,10 +29,8 @@ fn lengths_of_ranges() {
     assert_eq!(length(3.0).unwrap(), 3);
     assert_eq!(length(-3.0).unwrap(), 0);
     assert_eq!(length(9223372036854774784.0).unwrap(), 9223372036854774784);
-    // This is `np.arange(2**63)`.
-    assert_eq!(length(9223372036854775808.0).unwrap(), 0);
     assert_eq!(length(-9223372036854775808.0).unwrap(), 0);
-    for quotient in [9223372036854777856.0, f64::INFINITY, -1e300] {
+    for quotient in [9223372036854775808.0, f64::INFINITY, -1e300] {
         assert_eq!(
             message(length(quotient)),
             "Overflow: arange: overflow while computing length"
