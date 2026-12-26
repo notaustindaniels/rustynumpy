@@ -133,7 +133,7 @@ pub unsafe fn lstsq<T: Scalar>(args: &[*mut u8], dims: &[isize], steps: &[isize]
         let mut ok = true;
         let count = elements(m, n, 2)
             .zip(elements(ldb, nrhs, 2))
-            .and_then(|(a, b)| a.checked_add(b));
+            .and_then(|(a, b)| a.checked_add(b)?.checked_add(nrhs));
         if !have_memory::<T>(count) {
             return ok;
         }

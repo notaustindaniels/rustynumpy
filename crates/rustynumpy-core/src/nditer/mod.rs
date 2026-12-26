@@ -26,7 +26,7 @@ mod state;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use construct::output_cast_error;
+pub(crate) use construct::{input_cast_error, output_cast_error};
 pub use nested::{NestedAxes, nested_iters};
 
 use crate::alloc::{Allocated, allocation_size};

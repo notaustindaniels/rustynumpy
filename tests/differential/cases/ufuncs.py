@@ -119,6 +119,9 @@ CASES = [
     # `np.broadcast` stands for all of its arrays.
     "attempt(lambda: np.char.array(['%s', '%s %s']) % np.broadcast(1, 2))",
     "b = np.broadcast(*[1] * 40)\nattempt(np.broadcast, b, b), attempt(np.broadcast, b, b, [[], [1]]), np.broadcast(b, 2).numiter",
+    # Structures and numbers cannot be converted to each other.
+    "a = np.zeros(3, 'i4,f8')\nattempt(np.logical_and.at, a, [[0, 1], [1, 0]], np.float32(1))",
+    "a = np.zeros(3)\nattempt(np.add.at, a, [[0, 1], [1, 0]], np.zeros(1, 'i4,f8'))",
     # Arguments with integers.
     "np.nditer([1], buffersize=1.5)",
     "np.nditer([1], flags=['multi_index']).remove_axis(2**31)",

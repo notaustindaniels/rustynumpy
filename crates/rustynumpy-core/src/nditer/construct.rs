@@ -412,11 +412,7 @@ impl State {
                 casting => format!("'{casting}'"),
             };
             if itflags.contains(OpItFlags::READ) && !can_cast_types(from, to, casting) {
-                return Err(Error::type_(format!(
-                    "Iterator operand {iop} dtype could not be cast from {from:?} to {to:?} according \
-                     to the rule {}",
-                    rule()
-                )));
+                return Err(input_cast_error(from, to, iop, &rule()));
             }
             if itflags.contains(OpItFlags::WRITE) && !can_cast_types(to, from, casting) {
                 return Err(output_cast_error(to, from, iop, &rule()));
@@ -425,6 +421,14 @@ impl State {
         }
         Ok(())
     }
+}
+
+/// The error for an input with the dtype `from` that cannot be converted to `to`.
+pub(crate) fn input_cast_error(from: &DType, to: &DType, iop: usize, rule: &str) -> Error {
+    Error::type_(format!(
+        "Iterator operand {iop} dtype could not be cast from {from:?} to {to:?} according to the \
+         rule {rule}"
+    ))
 }
 
 /// The error for an output whose dtype `to` nothing can be stored in that has the dtype `from`.

@@ -11,7 +11,7 @@ use crate::error::{Error, Result};
 use crate::errstate;
 use crate::flags::Casting;
 use crate::index::{Index, MapIter, Run};
-use crate::nditer::output_cast_error;
+use crate::nditer::{input_cast_error, output_cast_error};
 use crate::raw::RawArray;
 use crate::transfer::{self, Request, Transfer};
 use smallvec::{SmallVec, smallvec};
@@ -221,6 +221,12 @@ impl PreparedAt<'_> {
     ) -> Result<()> {
         let array = iter.array();
         let dtypes = &self.dtypes[..];
+        // Some dtypes do not have all casts. NumPy's iterator notices.
+        for (i, input) in [Some(array), other].into_iter().flatten().enumerate() {
+            if !can_cast_types(&input.dtype, &dtypes[i], Casting::Unsafe) {
+                return Err(input_cast_error(&input.dtype, &dtypes[i], i, "'unsafe'"));
+            }
+        }
         let mut item = Buffered::input(array, &dtypes[0])?;
         let mut value = match other {
             Some(other) => Some(Buffered::input(other, &dtypes[1])?),
@@ -228,7 +234,6 @@ impl PreparedAt<'_> {
         };
         let last = dtypes.len() - 1;
         if !can_cast_types(&dtypes[last], &array.dtype, Casting::Unsafe) {
-            // Dtypes that are not built in do not have all casts. NumPy's iterator notices.
             return Err(output_cast_error(
                 &dtypes[last],
                 &array.dtype,
