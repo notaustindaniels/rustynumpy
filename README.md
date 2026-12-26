@@ -50,7 +50,7 @@ rustynumpy = { git = "https://github.com/notaustindaniels/rustynumpy" }
 
 ## Building
 
-You need Rust 1.89 or newer and Python 3.12 or newer.
+You need Rust 1.101 or newer and Python 3.12 or newer.
 
 ```sh
 pip install .                         # needs no other tools

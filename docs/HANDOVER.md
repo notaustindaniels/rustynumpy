@@ -29,6 +29,8 @@ python3 tools/dev.py python tests/memory/run.py                          # Pytho
 cargo test --workspace --exclude rustynumpy-python
 ```
 
+The owner of the project wants the newest Rust: 1.101.0 at this time, which `rust-version` in `Cargo.toml` asks for.
+
 `cargo check` does not find everything that a build of the extension does (constants in generic functions), and some
 errors only show with `--profile release`. So build both before a change counts as done.
 
@@ -63,4 +65,3 @@ errors only show with `--profile release`. So build both before a change counts 
   program that replays them with this port would be the best next test.
 * Section 11 of its `docs/ARCHITECTURE.md`: 55 differences from NumPy, most of them mistakes of NumPy. Each is a call that
   is worth trying here.
-* It needs Rust 1.101.0 or newer, because the owner of the project wants that. This branch still allows 1.89.

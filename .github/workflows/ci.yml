@@ -57,8 +57,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
-      - run: rustup toolchain install 1.89 --profile minimal
-      - run: cargo +1.89 check --workspace
+      - run: rustup toolchain install 1.101 --profile minimal
+      - run: cargo +1.101 check --workspace
 
   memory:
     name: Memory safety
