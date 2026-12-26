@@ -100,8 +100,8 @@ KEEP = {
     "ma/tests/test_core.py": ["('numpy',)", "'numpy']]"],
 }
 
-# The tests of what rustynumpy leaves out on purpose, see `vendor_numpy.EXCLUDED`.
-# They count like all the others, but need not be looked into.
+# The tests of what rustynumpy leaves out on purpose, see `vendor_numpy.EXCLUDED` and
+# docs/DEVIATIONS.md. They count like all the others, but need not be looked into.
 LEFT_OUT = {
     "f2py": [
         "tests/test_public_api.py::test_all_modules_are_expected_2",
@@ -112,6 +112,25 @@ LEFT_OUT = {
     "the header files of the C API": [
         "lib/tests/test_regression.py::TestRegression::test_include_dirs",
         "tests/test_configtool.py",
+    ],
+    "`_simd`, which makes NumPy's internal vector instructions callable": [
+        "_core/tests/test_simd.py",
+        "_core/tests/test_simd_module.py",
+    ],
+    "the arena that NumPy keeps long strings of a StringDType array in": [
+        "_core/tests/test_stringdtype.py::TestImplementation",
+    ],
+    "a long double that is longer than a double": [
+        "_core/tests/test_casting_floatingpoint_errors.py::test_floatingpoint_errors_casting[longdouble-to-f8]",
+        "_core/tests/test_scalar_methods.py::TestAsIntegerRatio::test_roundtrip[longdouble-frac_vals3-exp_vals3]",
+        "_core/tests/test_scalarmath.py::TestConversion::test_int_from_huge_longdouble",
+        "_core/tests/test_scalarprint.py::TestRealScalars::test_dragon4_positional_interface[longdouble]",
+        "_core/tests/test_scalarprint.py::TestRealScalars::test_dragon4_positional_interface_trim[longdouble]",
+        "_core/tests/test_scalarprint.py::TestRealScalars::test_dragon4_positional_interface_overflow[100000-longdouble]",
+        "_core/tests/test_scalarprint.py::TestRealScalars::test_dragon4_positional_interface_overflow[2147483647-longdouble]",
+        "_core/tests/test_scalarprint.py::TestRealScalars::test_dragon4_scientific_interface[longdouble]",
+        "_core/tests/test_umath.py::test_nextafterl",
+        "_core/tests/test_umath.py::test_spacingl",
     ],
 }
 
@@ -510,7 +529,7 @@ def run(options):
                 results.files[file] = tests
             else:
                 results.update(file, tests)
-            failed |= is_worse(tests, baseline.files.get(file, {}))
+            failed |= is_worse(file, tests, baseline.files.get(file, {}))
             # Now and then, for those who do not want to wait for the end.
             if time.monotonic() > saved + 20:
                 results.save(options.outcomes)
@@ -527,9 +546,12 @@ def run(options):
     return 1 if failed else 0
 
 
-def is_worse(tests, expected):
-    """Whether one of the tests of a file does not pass, but does with NumPy."""
-    passing = {test for test, outcome in expected.items() if outcome.kind == "passed"}
+def is_worse(file, tests, expected):
+    """Whether one of the tests of a file does not pass, but does with NumPy. Those of
+    what is left out do not count."""
+    passing = {
+        test for test, outcome in expected.items() if outcome.kind == "passed" and not left_out(file, test)
+    }
     if "" in tests:
         return bool(passing)
     return any(test in passing and not outcome.passes for test, outcome in tests.items())
@@ -606,9 +628,8 @@ def compare(options):
         return
     reasons = collections.defaultdict(list)
     for file, test, outcome in failures:
-        for part, tests in LEFT_OUT.items():
-            if file in tests or f"{file}::{test}" in tests:
-                outcome = outcome._replace(message=f"rustynumpy leaves out {part}")
+        if part := left_out(file, test):
+            outcome = outcome._replace(message=f"rustynumpy leaves out {part}")
         message = re.sub(r" \(\S+:\d+\)$", "", outcome.message or "")
         reasons[outcome.kind, re.sub(r"\d+", "#", message)[:120]].append((file, test, outcome))
     for tests in sorted(reasons.values(), key=len, reverse=True)[:50]:
@@ -618,6 +639,15 @@ def compare(options):
         print(f"... and {len(reasons) - 50} other reasons")
     print()
     show_totals(baseline, results)
+
+
+def left_out(file, test):
+    """Returns what a test is about if that is something rustynumpy leaves out."""
+    name = f"{file}::{test}"
+    for part, tests in LEFT_OUT.items():
+        if any(name == listed or name.startswith((f"{listed}::", f"{listed}[")) for listed in tests):
+            return part
+    return None
 
 
 def show_tests(tests):
@@ -696,6 +726,16 @@ def as_markdown(baseline, results):
     ]
     table = [header, ["---", *["---:"] * (len(header) - 1)], *rows]
     others = sum(len(tests) for tests in baseline.files.values()) - total.total()
+    failures = list(baseline.failures(results))
+    by_part = collections.defaultdict(list)
+    for file, test, outcome in failures:
+        by_part[left_out(file, test)].append((file, test, outcome))
+    others_that_fail = by_part.pop(None, [])
+    explained = [
+        f"- {part}: {len(tests)} in {', '.join(sorted({f'`{file}`' for file, _, _ in tests}))}"
+        for part, tests in sorted(by_part.items(), key=lambda item: -len(item[1]))
+    ]
+    unexplained = [f"- `{file}::{test}`: {outcome.kind}" for file, test, outcome in others_that_fail]
     numpy, about = baseline.about, results.about
     return f"""\
 # Compatibility with NumPy
@@ -716,10 +756,14 @@ the tests of f2py, which is not a part of rustynumpy.
 
 "crashed" includes tests that were stopped after too long a time, and "missing" are
 tests that do not exist here, because they depend on something that NumPy has and
-rustynumpy does not. Some tests cannot pass, since rustynumpy leaves out what they
-are about:
+rustynumpy does not. Of the {len(failures)} tests that do not pass, {len(failures) - len(unexplained)} cannot, since
+rustynumpy leaves out what they are about:
 
-{chr(10).join(f"- {part}: {', '.join(f'`{test}`' for test in tests)}" for part, tests in LEFT_OUT.items())}
+{chr(10).join(explained)}
+
+The other {len(unexplained)} are:
+
+{chr(10).join(unexplained)}
 
 This file is generated:
 

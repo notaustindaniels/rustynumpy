@@ -5,7 +5,7 @@ rustynumpy is a port of NumPy 2.5.3's C and C++ code to Rust. It has three layer
 ```
 python/rustynumpy/        NumPy's own Python files (BSD licence), importing as `rustynumpy`
 crates/rustynumpy-python  CPython extension: ndarray, dtype, scalars, ufunc objects
-crates/rustynumpy         the array engine: no Python anywhere
+crates/rustynumpy-core    the array engine: no Python anywhere
 crates/rnp-*              numeric kernels: no arrays anywhere
 ```
 
@@ -21,7 +21,7 @@ functions, `f16`, complex numbers, floating point status flags), `rnp-sort`,
 distributions), `rnp-format` (Dragon4, number parsing), `rnp-datetime`, `rnp-text`
 (string operations). The engine re-exports them.
 
-## Engine (`crates/rustynumpy`)
+## Engine (`crates/rustynumpy-core`)
 
 | module | contents | NumPy source |
 |---|---|---|
