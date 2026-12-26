@@ -92,6 +92,10 @@ def stub_packages():
         module = types.ModuleType("numpy._core.multiarray")
         vars(module).update(vars(sys.modules["numpy._core._multiarray_umath"]))
         sys.modules["numpy._core.multiarray"] = module
+    for name in ("numpy.lib", "numpy.lib.array_utils"):  # for `numpy.random`
+        sys.modules[name] = types.ModuleType(name)
+    umath = importlib.import_module("numpy._core._multiarray_umath")
+    sys.modules["numpy.lib.array_utils"].normalize_axis_index = umath.normalize_axis_index
     try:
         # What the texts of dtypes ask for.
         names = importlib.import_module("numpy._core.numerictypes")
@@ -100,8 +104,6 @@ def stub_packages():
         sys.modules["numpy"].dtypes = importlib.import_module("numpy.dtypes")
     except (NotImplementedError, ImportError, AttributeError, TypeError):
         pass
-
-
     try:
         importlib.import_module("numpy._core.arrayprint")
     except (NotImplementedError, ImportError, AttributeError, TypeError):
@@ -226,6 +228,8 @@ def np():
     module = compiled("numpy._core._multiarray_umath")
     namespace = types.SimpleNamespace(**(vars(sys.modules["numpy"]) | vars(module)))
     namespace.errstate = errstate
+    if "numpy.random" in sys.modules:
+        namespace.random = sys.modules["numpy.random"]
     namespace.nan = float("nan")
     namespace.umath = module
     for name in ("ndarray", "dtype"):  # where `pickle` looks for them

@@ -37,7 +37,7 @@ pub use pcg64::{PCG64, PCG64DXSM, Pcg64State};
 pub use philox::{Philox, PhiloxOpts, PhiloxState};
 pub use seed_sequence::{
     DEFAULT_POOL_SIZE, ISeedSequence, SeedSequence, SeedSequenceOpts, SeedSequenceState,
-    SeedlessSeedSequence,
+    SeedlessSeedSequence, entropy_pool, words_from_pool,
 };
 pub use seed_value::{Seed, SeedValue, WideInt, coerce_to_uint32_array};
 pub use sfc64::{SFC64, Sfc64State};

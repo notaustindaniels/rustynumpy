@@ -100,7 +100,8 @@ pub fn to_vector(object: &Object<'_>) -> PyResult<NdArray> {
     to_array_with(object, &ArrayOpts { copy: None, ndmax: 1, ..Default::default() })
 }
 
-fn to_array_with(object: &Object<'_>, opts: &ArrayOpts) -> PyResult<NdArray> {
+/// `np.array(object, ...)` with all its options.
+pub fn to_array_with(object: &Object<'_>, opts: &ArrayOpts) -> PyResult<NdArray> {
     let objects = opts.dtype.as_ref().is_some_and(|d| d.num() == TypeNum::Object);
     create::array_with(nested(object, objects, opts.ndmax as usize)?, opts).or_raise()
 }

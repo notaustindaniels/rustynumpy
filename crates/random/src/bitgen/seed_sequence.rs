@@ -161,8 +161,8 @@ impl SeedSequence {
             }
             Some(value) => value,
         };
-        let mut pool = zeroed(opts.pool_size)?;
-        mix_entropy(&mut pool, &assemble_entropy(&entropy, &opts.spawn_key, opts.pool_size)?);
+        let words = assemble_entropy(&entropy, &opts.spawn_key, opts.pool_size)?;
+        let pool = entropy_pool(&words, opts.pool_size)?;
         Ok(SeedSequence {
             entropy,
             spawn_key: opts.spawn_key.clone(),
@@ -216,15 +216,7 @@ impl SeedSequence {
 
     /// `n_words` words of 32 bits. The same call always gives the same words.
     pub fn generate_state_u32(&self, n_words: usize) -> Result<Vec<u32>> {
-        let mut state = zeroed(n_words)?;
-        let mut hash = INIT_B;
-        for (word, &data) in state.iter_mut().zip(self.pool.iter().cycle()) {
-            let mut v = data ^ hash;
-            hash = hash.wrapping_mul(MULT_B);
-            v = v.wrapping_mul(hash);
-            *word = v ^ (v >> XSHIFT);
-        }
-        Ok(state)
+        words_from_pool(&self.pool, n_words)
     }
 
     /// `n_words` words of 64 bits, each made of two consecutive 32-bit words, the lower
@@ -344,7 +336,9 @@ fn mix(x: u32, y: u32) -> u32 {
     v ^ (v >> XSHIFT)
 }
 
-fn mix_entropy(pool: &mut [u32], entropy: &[u32]) {
+/// `SeedSequence.pool` for the words of the entropy, which end with those of the spawn key.
+pub fn entropy_pool(entropy: &[u32], pool_size: usize) -> Result<Vec<u32>> {
+    let mut pool: Vec<u32> = zeroed(pool_size)?;
     let mut hash = INIT_A;
     for (i, slot) in pool.iter_mut().enumerate() {
         // Keep running the hash when the entropy is shorter than the pool.
@@ -363,6 +357,20 @@ fn mix_entropy(pool: &mut [u32], entropy: &[u32]) {
             *slot = mix(*slot, hashmix(word, &mut hash));
         }
     }
+    Ok(pool)
+}
+
+/// `SeedSequence.generate_state(n_words)` for the pool of a sequence.
+pub fn words_from_pool(pool: &[u32], n_words: usize) -> Result<Vec<u32>> {
+    let mut state = zeroed(n_words)?;
+    let mut hash = INIT_B;
+    for (word, &data) in state.iter_mut().zip(pool.iter().cycle()) {
+        let mut v = data ^ hash;
+        hash = hash.wrapping_mul(MULT_B);
+        v = v.wrapping_mul(hash);
+        *word = v ^ (v >> XSHIFT);
+    }
+    Ok(state)
 }
 
 fn assemble_entropy(

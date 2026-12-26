@@ -333,8 +333,9 @@ impl BitSource for MT19937 {
     #[inline]
     fn next_double(&mut self) -> f64 {
         let (a, b) = self.next_pair();
-        let (a, b) = ((a >> 5) as i32, (b >> 6) as i32);
-        (a as f64 * 67108864.0 + b as f64) / 9007199254740992.0
+        // 27 and 26 bits, which a double holds exactly.
+        let bits = ((a >> 5) as i64) << 26 | (b >> 6) as i64;
+        bits as f64 / 9007199254740992.0
     }
     #[inline]
     fn next_raw(&mut self) -> u64 {
