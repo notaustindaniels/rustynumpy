@@ -427,4 +427,19 @@ edges exist; add files below a directory you own instead of touching `lib.rs` an
 * `vecmat` of complex numbers with gaps between the elements of `out=`, and `matvec` with an `out=` whose elements share
   one place in memory, write the right values. NumPy hands wrong steps to BLAS there: the first writes to other
   elements, the second prints a message and leaves `out` as it was.
+* `choose` with an `out` that is not contiguous writes the right elements. NumPy treats it as contiguous for the modes
+  `wrap` and `clip`, and writes to memory that does not belong to it.
+* `a[mask] = v` copies a value, or a mask other than `a`, that shares memory with `a`; NumPy reads elements that it has
+  already overwritten, so that `a[a >= 0] = a[::-1]` does not reverse `a`. `place` of `StringDType` elements onto
+  themselves keeps the strings; NumPy loses some.
+* `take` with `mode='wrap'` and positions near 2**63 returns at once; NumPy counts down to them. `repeat` with a
+  result too large for memory is an error; NumPy crashes for some sizes. `ravel_multi_index` refuses negative lengths.
+* `accumulate` of one dimension with an `out` that has none is an error; NumPy crashes.
+* If elements of `out` share a place in memory, it can end up with another of the values written there than in NumPy.
+* The loops that NumPy chooses for a call with `signature=`, objects or structures can depend on earlier calls, because
+  its cache does not tell them apart. The port always chooses what a fresh process does.
+* Products of complex numbers do not report the overflows that NumPy sees in the unused part of a vector register.
+* Products of object arrays stop at the first exception; NumPy goes on calling Python code and raises the last one.
+* `a.resize` refuses negative lengths, with which NumPy makes a broken array. `np.ndarray(shape)` gives zeros where
+  NumPy gives arbitrary bytes.
 * Windows: `datetime64` strings in local time are not supported.
