@@ -744,10 +744,12 @@ pub fn setstate<'py>(slf: &Descr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py
                     .with_itemsize(size)
                     .with_byteorder(byteorder),
             };
-            if plain.itemsize() != size {
+            // An empty subarray may have got a size, as in `np.dtype((('i4', 0), 5))`.
+            if plain.itemsize() > size {
                 return Err(invalid_layout());
             }
             plain
+                .with_itemsize(size)
                 .with_alignment(alignment)
                 .with_union_fields(structured.as_ref().and_then(DType::fields))
         }

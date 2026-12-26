@@ -622,6 +622,12 @@ pub fn from_memoryview<'py>(memoryview: &Obj<'py>) -> PyResult<Arr<'py>> {
         return Err(PyRuntimeError::new_err(
             "ndim computed from the PEP 3118 buffer format is greater than 1, but shape is NULL.",
         ));
+    } else if view.len < descr.dtype().itemsize() as isize {
+        // An array without elements whose shape was not asked for. NumPy reads from after its
+        // memory.
+        return Err(PyRuntimeError::new_err(
+            "The PEP 3118 buffer has no dimensions and is smaller than its item size.",
+        ));
     }
     let mut flags = ArrayFlags::BEHAVED;
     flags.set(ArrayFlags::WRITEABLE, view.readonly == 0);

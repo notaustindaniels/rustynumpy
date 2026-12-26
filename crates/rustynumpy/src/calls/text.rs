@@ -49,3 +49,18 @@ pub fn of_strings<'s>(strings: impl ExactSizeIterator<Item = Option<&'s str>>) -
     // SAFETY: all elements are valid.
     unsafe { wrap(array) }
 }
+
+/// Changes the case of the letters in each string.
+pub fn map_case(array: &ArrayView<'_>, method: CaseMethod) -> Result<Array> {
+    if !matches!(
+        array.raw().dtype.num(),
+        TypeNum::String | TypeNum::Unicode | TypeNum::VString
+    ) {
+        return Err(Error::type_("string operation on non-string array"));
+    }
+    // SAFETY: an array of strings that can be read.
+    let result = unsafe { engine::strings::map_case(array.raw(), method)? };
+    let result = result.expect("missing strings are no Python objects here");
+    // SAFETY: the engine has written all elements.
+    unsafe { wrap(result) }
+}

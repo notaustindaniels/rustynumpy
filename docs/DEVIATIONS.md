@@ -105,6 +105,8 @@ The port raises an exception or returns something sensible instead.
   overlap if `np.concatenate` joins structured arrays with such fields.
 * `__array_struct__` works for arrays of text. NumPy takes the number of their bytes for that
   of their characters, and reads four times as much memory as there is.
+* A buffer that has no elements, and whose shape was not asked for, does not become an array.
+  An example is `np.asarray(np.zeros(0).__buffer__(0))`. NumPy reads an element nevertheless.
 * Dates with a multiple of zero (`[0D]`, `[D/0]`), `np.random` distributions with extreme
   arguments (`zipf(2000)`, `vonmises(0, 1e17)`), sorting `float16` with AVX-512 on processors
   without AVX512-FP16, lists that contain themselves in object arrays, `np.busday_count` with
@@ -146,7 +148,8 @@ NumPy's other mistakes are repeated if somebody could rely on them, for example 
 * If several comparisons or additions of an object array fail, only the first exception is
   raised, and the loop stops there. NumPy may go on.
 * Names and titles of fields are always plain `str` objects. NumPy keeps those of subclasses,
-  such as `np.str_('x')` from an array of names, and shows them like that.
+  such as `np.str_('x')` from an array of names, and shows them like that. They cannot have
+  a surrogate without its partner in them, such as `'\udc80'`.
 * More or less memory is used in places: sorting needs a buffer that NumPy does not need, the
   plans of Fourier transforms are kept (at most 128 MiB), and `take` and `repeat` do not copy an
   array first if its elements are not next to each other.
