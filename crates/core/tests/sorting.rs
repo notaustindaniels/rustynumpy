@@ -58,7 +58,6 @@ fn objects() {
 }
 
 #[test]
-#[ignore = "late: needs W-datetime"]
 fn search_with_conversion_of_dates() {
     golden!("sorting_casts").filter("dates").run(answer);
 }

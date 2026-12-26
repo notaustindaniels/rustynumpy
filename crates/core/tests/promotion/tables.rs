@@ -160,7 +160,6 @@ fn pairs_with_strings_or_fields() {
 }
 
 #[test]
-#[ignore = "late: needs W-datetime"]
 fn pairs_with_times() {
     check_pairs(Needs::Times);
 }

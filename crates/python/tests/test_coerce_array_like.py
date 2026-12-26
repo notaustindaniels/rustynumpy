@@ -106,7 +106,6 @@ x=np.arange(3);; x.flags.writeable=False;; class E: __array_struct__=x.__array_s
 x=np.arange(3);; class E: __array_struct__=x.__array_struct__;; np.array(E(),copy=False)
 x=np.arange(3);; class E: __array_struct__=x.__array_struct__;; np.array([E(),E()])
 
-# late: needs W-datetime
 x=np.zeros(3,'M8[s]');; class E: __array_struct__=x.__array_struct__;; np.asarray(E())
 """)
 def test_attributes(line, late):

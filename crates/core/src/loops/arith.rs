@@ -8,7 +8,7 @@
 pub(super) mod complex;
 mod half;
 mod int;
-mod invariant;
+pub(crate) mod invariant;
 
 use std::marker::PhantomData;
 use std::ops::{Div, Mul, Neg};

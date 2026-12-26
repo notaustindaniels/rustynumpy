@@ -59,9 +59,14 @@ fn type_resolvers_with_objects() {
 }
 
 #[test]
-#[ignore = "late: needs W-datetime"]
 fn type_resolvers_with_datetimes() {
     type_resolvers(Casts::DateTimes);
+}
+
+#[test]
+#[ignore = "late: needs F-object"]
+fn type_resolvers_with_datetimes_and_objects() {
+    type_resolvers(Casts::DateTimesAndObjects);
 }
 
 unsafe fn no_kernel(_: &LoopCtx, _: &[*mut u8], _: &[usize], _: &[isize]) -> Result<(), Error> {
@@ -128,9 +133,14 @@ fn loop_resolvers_with_objects() {
 }
 
 #[test]
-#[ignore = "late: needs W-datetime"]
 fn loop_resolvers_with_datetimes() {
     loop_resolvers(Casts::DateTimes);
+}
+
+#[test]
+#[ignore = "late: needs F-object"]
+fn loop_resolvers_with_datetimes_and_objects() {
+    loop_resolvers(Casts::DateTimesAndObjects);
 }
 
 /// What the exceptions carry besides their text (`_core/_exceptions.py`).
@@ -218,6 +228,7 @@ enum Loops {
     Strings,
     Objects,
     DateTimes,
+    DateTimesAndObjects,
 }
 
 fn loops(case: &Case) -> Loops {
@@ -253,6 +264,7 @@ fn loops(case: &Case) -> Loops {
         Casts::Strings => Loops::Structures,
         Casts::Objects => Loops::Objects,
         Casts::DateTimes => Loops::DateTimes,
+        Casts::DateTimesAndObjects => Loops::DateTimesAndObjects,
     }
 }
 
@@ -315,9 +327,14 @@ fn resolve_dtypes_with_objects() {
 }
 
 #[test]
-#[ignore = "late: needs W-datetime"]
 fn resolve_dtypes_with_datetimes() {
     resolve_dtypes(Loops::DateTimes);
+}
+
+#[test]
+#[ignore = "late: needs F-object"]
+fn resolve_dtypes_with_datetimes_and_objects() {
+    resolve_dtypes(Loops::DateTimesAndObjects);
 }
 
 /// The dtype of an operand that the signature overrules still matters to the old rules, and

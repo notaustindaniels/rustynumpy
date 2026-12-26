@@ -20,6 +20,7 @@ use crate::array::NdArray;
 use crate::array::overlap::arrays_overlap;
 use crate::cast::{CastOpts, cast_info, equiv_types, get_cast};
 use crate::create::{self, Nested};
+use crate::dtype::{DType, DateTimeUnit, TypeNum};
 use crate::error::{ErrorKind, Result};
 use crate::operand::Operand;
 use crate::strided::NestOrder;
@@ -196,12 +197,35 @@ pub fn set(a: &NdArray, index: &[Index], value: &Operand) -> Result<()> {
         return Ok(());
     }
     let map = MapIter::new(a, prepared, subspace)?;
+    if !map.uses_subspace() {
+        value = with_unit(value, a.dtype())?;
+    }
     set_fancy(a, &map, &value)
+}
+
+/// Is this the dtype of times without a unit?
+fn lacks_unit(dtype: &DType) -> bool {
+    dtype.num().is_datetime() && dtype.datetime_meta().base == DateTimeUnit::Generic
+}
+
+/// Values for an array of times without a unit. NumPy's iterator over the positions gives such a
+/// dtype the unit of the values, and the conversion from there fails even where one from the values
+/// themselves does not.
+fn with_unit<'a>(value: Cow<'a, NdArray>, dtype: &DType) -> Result<Cow<'a, NdArray>> {
+    let from = value.dtype().num();
+    let other_time = from.is_datetime() && from != dtype.num();
+    let text = matches!(from, TypeNum::String | TypeNum::Unicode);
+    let adapts = lacks_unit(dtype) && (other_time || text && dtype.num() == TypeNum::DateTime);
+    Ok(if adapts { Cow::Owned(value.astype(dtype)?) } else { value })
 }
 
 fn set_fancy(a: &NdArray, map: &MapIter, value: &NdArray) -> Result<()> {
     let Some(strides) = map.value_strides(value) else { return Err(map.value_error(value)) };
     map.check_size()?;
+    // Such values cannot be converted, which NumPy notices after wrong positions.
+    let has_other_unit = lacks_unit(a.dtype())
+        && value.dtype().num() == a.dtype().num()
+        && !lacks_unit(value.dtype());
     if !map.uses_subspace() {
         // An iterator over the positions converts the values: a single one right away, even
         // if there are no positions.
@@ -213,14 +237,17 @@ fn set_fancy(a: &NdArray, map: &MapIter, value: &NdArray) -> Result<()> {
             }
             return Err(e);
         }
-        if value.ndim() == 0 && !equiv_types(value.dtype(), a.dtype()) {
-            return set_fancy(a, map, &value.astype(a.dtype())?);
+        if value.ndim() == 0 && !has_other_unit && !equiv_types(value.dtype(), a.dtype()) {
+            // `astype` would keep the byte order of times without a unit.
+            let converted = NdArray::zeros((), a.dtype())?;
+            converted.assign(value)?;
+            return set_fancy(a, map, &converted);
         }
     }
     if let Err(error) = map.check() {
         // NumPy prepares the conversion of single elements before it looks at the positions,
         // so that its warnings and errors come first.
-        if !map.uses_subspace() {
+        if !map.uses_subspace() && !has_other_unit {
             get_cast(value.dtype(), a.dtype(), CastOpts::default())?;
         }
         return Err(error);

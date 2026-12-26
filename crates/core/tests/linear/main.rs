@@ -55,7 +55,6 @@ fn random_calls() {
 }
 
 #[test]
-#[ignore = "late: needs W-datetime"]
 fn dates_and_time_spans() {
     golden!("linear_times").layout().run(calls::call);
 }

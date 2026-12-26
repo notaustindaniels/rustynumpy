@@ -8,14 +8,14 @@ use rustynumpy_math::fpe::{self, FpFlags};
 use smallvec::SmallVec;
 
 use self::remap::{IterOp, OpAxis, fill_axis_data, new_temp_array};
-use super::buffer::{Access, BufferedNest, BufferedOp, BufferedOpts};
+use super::buffer::{Access, BufferedNest, BufferedOp, BufferedOpts, buffer_dtype};
 use super::call::{ArgSpec, Bound, as_mask, check_convertible, copy_elements};
 use super::{Classes, Identity, LoopCtx, LoopDef, LoopFlags, LoopFn, UFunc};
 use crate::args::{Axis, Casting, MAXDIMS, Order, Strides, normalize_axis_index};
 use crate::array::NdArray;
 use crate::array::overlap::arrays_overlap;
 use crate::cast::{CastFlags, CastOpts, cast_error, cast_info, equiv_types, get_cast};
-use crate::create::{IntoArray, assign_element, store_weak};
+use crate::create::{Nested, assign_element, store_weak};
 use crate::dtype::{TypeArg, TypeNum, can_cast_dtypes};
 use crate::error::Result;
 use crate::loops::kernel::{Mask, run_masked};
@@ -36,6 +36,9 @@ pub enum Initial {
     /// This value. It is converted to the dtype of the result like an element that is
     /// assigned; a zero-dimensional array of objects stands for its object.
     Value(Operand),
+    /// A NumPy scalar, as an array without axes. Only for times it makes a difference: the unit
+    /// of a scalar has to follow the casting rule `same_kind`, that of an array does not.
+    Scalar(NdArray),
 }
 
 impl<T: Into<Operand>> From<T> for Initial {
@@ -474,6 +477,8 @@ impl Reduction<'_> {
         let strides: SmallVec<[Strides; 4]> =
             data.strides.iter().map(|s| order.iter().map(|&d| s[d]).collect()).collect();
         let op = |array: &NdArray, i: usize| (array.data_ptr(), array.is_aligned(), i);
+        let loop_dtypes = [(target.dtype(), &dtypes[0]), (arr.dtype(), &dtypes[1])]
+            .map(|(own, wanted)| buffer_dtype(own, wanted));
         let mut buffered: SmallVec<[BufferedOp; 3]> = SmallVec::new();
         for ((ptr, aligned, i), dtype) in
             [(op(&target, 0), target.dtype()), (op(arr, 1), arr.dtype())]
@@ -483,7 +488,7 @@ impl Reduction<'_> {
                 strides: &strides[i],
                 aligned,
                 dtype,
-                loop_dtype: &dtypes[i],
+                loop_dtype: &loop_dtypes[i],
                 access: if i == 0 { Access::ReadWrite } else { Access::Read },
                 masked: false,
                 reduces: data.reduces[i],
@@ -617,7 +622,10 @@ impl Reduction<'_> {
                 value.assign(given)?;
             }
             Initial::Value(Operand::Array(given)) => {
-                assign_element(&value, &given.clone().into_nested())?;
+                assign_element(&value, &Nested::Array(given.clone()))?;
+            }
+            Initial::Scalar(given) => {
+                assign_element(&value, &Nested::Scalars(given.clone()))?;
             }
             // SAFETY (both blocks): the array holds one element of its dtype.
             Initial::Value(Operand::Weak(given)) => unsafe {

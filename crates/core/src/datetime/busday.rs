@@ -101,18 +101,22 @@ struct Day {
 }
 
 impl Day {
+    #[inline]
     fn new(date: i64) -> Day {
         Day { date, weekday: date.wrapping_sub(4).rem_euclid(7) as usize }
     }
 
+    #[inline]
     fn next(self, step: Step) -> Day {
         match step {
-            Step::Forward => {
-                Day { date: self.date.wrapping_add(1), weekday: (self.weekday + 1) % 7 }
-            }
-            Step::Backward => {
-                Day { date: self.date.wrapping_sub(1), weekday: (self.weekday + 6) % 7 }
-            }
+            Step::Forward => Day {
+                date: self.date.wrapping_add(1),
+                weekday: if self.weekday == 6 { 0 } else { self.weekday + 1 },
+            },
+            Step::Backward => Day {
+                date: self.date.wrapping_sub(1),
+                weekday: if self.weekday == 0 { 6 } else { self.weekday - 1 },
+            },
         }
     }
 }
@@ -129,6 +133,8 @@ pub fn normalize_holidays(holidays: &mut Vec<i64>, weekmask: &WeekMask) {
 pub struct BusDayCalendar {
     weekmask: WeekMask,
     busdays_in_weekmask: i64,
+    /// Business days among the first 0 to 13 days of two weeks.
+    before: [u8; 14],
     holidays: Vec<i64>,
 }
 
@@ -163,7 +169,11 @@ impl BusDayCalendar {
     pub fn from_parts(weekmask: WeekMask, mut holidays: Vec<i64>) -> BusDayCalendar {
         normalize_holidays(&mut holidays, &weekmask);
         let busdays_in_weekmask = weekmask.iter().filter(|&&b| b).count() as i64;
-        BusDayCalendar { weekmask, busdays_in_weekmask, holidays }
+        let mut before = [0; 14];
+        for day in 1..14 {
+            before[day] = before[day - 1] + u8::from(weekmask[(day - 1) % 7]);
+        }
+        BusDayCalendar { weekmask, busdays_in_weekmask, before, holidays }
     }
 
     /// The days of the week that can be business days.
@@ -183,6 +193,7 @@ impl BusDayCalendar {
 
     /// Fails if no day of the week is a business day. The array functions check this once,
     /// even for empty input.
+    #[inline]
     pub fn check_weekmask(&self) -> Result<()> {
         if self.busdays_in_weekmask == 0 {
             bail!(Value, "the business day weekmask must have at least one valid business day");
@@ -191,16 +202,21 @@ impl BusDayCalendar {
     }
 
     /// Is this a business day (`np.is_busday`)? Not-a-time is not.
+    #[inline]
     pub fn is_business_day(&self, date: i64) -> bool {
-        date != NAT && self.is_open(Day::new(date), &self.holidays)
+        (date != NAT) & self.is_open(Day::new(date), &self.holidays)
     }
 
+    #[inline]
     fn is_open(&self, day: Day, holidays: &[i64]) -> bool {
-        self.weekmask[day.weekday] && holidays.binary_search(&day.date).is_err()
+        let open = self.weekmask[day.weekday];
+        // Without holidays there is nothing to guess for the processor.
+        if holidays.is_empty() { open } else { open && holidays.binary_search(&day.date).is_err() }
     }
 
     /// Walk from `day` until `count` business days have been passed. The week must have a
     /// business day.
+    #[inline]
     fn walk(&self, mut day: Day, step: Step, mut count: i64, holidays: &[i64]) -> Day {
         while count > 0 {
             day = day.next(step);
@@ -210,6 +226,7 @@ impl BusDayCalendar {
     }
 
     /// The business day `roll` chooses for a date, or nothing for not-a-time.
+    #[inline]
     fn rolled(&self, date: i64, roll: BusDayRoll) -> Result<Option<Day>> {
         self.check_weekmask()?;
         if date == NAT {
@@ -250,6 +267,7 @@ impl BusDayCalendar {
 
     /// Roll a date to a business day, then move by `offset` business days
     /// (`np.busday_offset`). Dates out of range wrap, as in NumPy.
+    #[inline]
     pub fn offset(&self, date: i64, offset: i64, roll: BusDayRoll) -> Result<i64> {
         let Some(start) = self.rolled(date, roll)? else {
             return Ok(NAT);
@@ -272,10 +290,14 @@ impl BusDayCalendar {
 
     /// Number of business days from `begin` up to but not including `end`
     /// (`np.busday_count`), negative if `end` is before `begin`.
+    #[inline]
     pub fn count(&self, begin: i64, end: i64) -> Result<i64> {
         self.check_weekmask()?;
         if begin == NAT || end == NAT {
             bail!(Value, "Cannot compute a business day count with a NaT (not-a-time) date");
+        }
+        if begin == end {
+            return Ok(0);
         }
         if begin > end {
             // Not including `end` means both limits are one day later than after a swap.
@@ -295,12 +317,10 @@ impl BusDayCalendar {
         // NumPy practically never returns if the distance exceeds 63 bits.
         let days = end.abs_diff(begin);
         let whole_weeks = (days / 7) as i64;
-        let mut day = Day::new(begin.wrapping_add(whole_weeks.wrapping_mul(7)));
-        let mut partial_week = 0;
-        for _ in 0..days % 7 {
-            partial_week += i64::from(self.weekmask[day.weekday]);
-            day = day.next(Step::Forward);
-        }
-        whole_weeks.wrapping_mul(self.busdays_in_weekmask).wrapping_add(partial_week - holidays)
+        let first = Day::new(begin.wrapping_add(whole_weeks.wrapping_mul(7))).weekday;
+        let partial_week = self.before[first + (days % 7) as usize] - self.before[first];
+        whole_weeks
+            .wrapping_mul(self.busdays_in_weekmask)
+            .wrapping_add(i64::from(partial_week) - holidays)
     }
 }

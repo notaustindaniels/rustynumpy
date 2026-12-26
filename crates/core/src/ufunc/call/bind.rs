@@ -6,7 +6,7 @@ use std::sync::Arc;
 use smallvec::SmallVec;
 
 use super::DTypeSignature;
-use super::fast::plain_class;
+use super::fast::{plain_class, time_class};
 use super::operand::Held;
 use crate::args::Casting;
 use crate::bail;
@@ -297,6 +297,18 @@ impl UFunc {
             let (def, dtypes) = (LoopRef::Static(def), dtypes.iter().cloned().collect());
             let func = Some(def.func);
             return Ok(Bound { ufunc: self, def, dtypes, func, data: None, checked: false });
+        }
+        // Neither do times.
+        if out.is_none()
+            && casting == Casting::Unsafe
+            && signature[0].is_none()
+            && signature[1].is_none()
+            && let Some(class) = time_class(&dtype)
+            && let Some(def) = self.known_time_reduction(class)
+        {
+            let (def, dtypes) = (LoopRef::Static(def), SmallVec::from_elem(dtype, 3));
+            let func = Some(def.func);
+            return Ok(Bound { ufunc: self, def, dtypes, func, data: None, checked: true });
         }
         signature[2] = signature[0];
         let out = out.map_or(ArgSpec::Missing, ArgSpec::Dtype);

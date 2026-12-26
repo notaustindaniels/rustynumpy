@@ -57,7 +57,6 @@ fn objects() {
 }
 
 #[test]
-#[ignore = "late: needs W-datetime"]
 fn datetimes() {
     run_golden!("casting_info_datetime", replay);
     run_golden!("casting_table_datetime", replay);

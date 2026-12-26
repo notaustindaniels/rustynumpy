@@ -56,11 +56,12 @@ fn operate(ufunc: &UFunc, a: Operand, b: Operand) -> Result<Operand> {
     }
     let (mut out, mut flags) = ufunc.call_status(&[a.clone(), b.clone()], &<_>::default())?;
     let result = out.pop().expect("a ufunc returns all outputs");
-    if ufunc.name() != "divide" && overflows(ufunc, &a, &b, &result)? {
+    let is_scalar = is_scalar_arithmetic(&a, &b);
+    if is_scalar && ufunc.name() != "divide" && overflows(ufunc, &a, &b, &result)? {
         flags |= FpFlags::OVERFLOW;
     }
     if !flags.is_empty() {
-        if is_scalar_arithmetic(&a, &b) {
+        if is_scalar {
             errstate::report(&format!("scalar {}", ufunc.name()), flags)?;
         } else {
             errstate::report(ufunc.name(), flags)?;
@@ -79,12 +80,13 @@ fn text_type(num: Option<TypeNum>) -> Option<&'static str> {
 }
 
 /// Scalars calculate on their own if the dtype of one can hold the other. NumPy leaves
-/// everything else to the ufunc.
+/// everything else to the ufunc, also if the first one is a boolean.
 fn is_scalar_arithmetic(a: &Operand, b: &Operand) -> bool {
     let is_number = |a: &NdArray| a.dtype().num().is_number();
     match (a, b) {
         (Operand::Array(a), Operand::Array(b)) => {
             is_number(a)
+                && !a.dtype().num().is_bool()
                 && is_number(b)
                 && (can_cast_dtypes(a.dtype(), b.dtype(), Casting::Safe)
                     || can_cast_dtypes(b.dtype(), a.dtype(), Casting::Safe))

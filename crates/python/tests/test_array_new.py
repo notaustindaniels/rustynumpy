@@ -38,3 +38,21 @@ np.ndarray((0,3),'i4',b'x'*9,100).shape
 """)
 def test_new(line, late):
     same_line(line, late)
+
+
+@lines(r"""
+np.arange('2011-03-01','2011-03-05',dtype='M8[D]')
+np.arange(5,dtype='m8[s]')
+np.arange(5,dtype='M8[s]')
+np.arange(1,True,dtype='M8[s]')
+np.arange('2011-03',5,2,dtype='M8[h]')
+np.arange(np.array('2011-03','M8[M]'),np.array('2011-06','M8[M]'))
+np.arange(np.array('2011-03','M8[M]'),3)
+np.arange(np.array(3),5,dtype='m8[s]')
+np.arange(np.array(7,'m8[h]'))
+np.arange(5,None,np.array(7,'M8[h]'))
+np.arange(None,dtype='m8[s]')
+np.arange(1.5,dtype='m8[s]')
+""")
+def test_arange_of_times(line, late):
+    same_line(line, late)

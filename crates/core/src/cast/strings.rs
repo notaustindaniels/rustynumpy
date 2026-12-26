@@ -5,7 +5,7 @@
 //! NumPy makes a Python object of each element and stores that. The results and the errors
 //! here are those of that detour.
 
-mod codec;
+pub(super) mod codec;
 mod flags;
 mod parse;
 
@@ -128,7 +128,7 @@ unsafe fn each(
 /// For targets that are swapped, misaligned or part of a structure, NumPy converts to a
 /// buffer, so that an error leaves the whole block of elements as it was. `convert` gets the
 /// exact target, and the byte order is changed by `finish` when the block is written.
-fn fallible_loop(
+pub(super) fn fallible_loop(
     from: &DType,
     to: &DType,
     place: Place,

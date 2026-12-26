@@ -342,7 +342,10 @@ pub(super) fn assign_subscript(
             index::check_integers(&handle, &parts)?;
             // SAFETY: a valid object.
             let is_sequence = unsafe { ffi::PySequence_Check(value.as_ptr()) } != 0;
-            let source = if is_array(value) || !(handle.dtype().has_object() && is_sequence) {
+            let source = if is_array(value) {
+                // Values that cannot be converted are reported after wrong positions.
+                this(value).handle()
+            } else if !(handle.dtype().has_object() && is_sequence) {
                 coerce::to_array(value, Some(handle.dtype()))?
             } else {
                 // Only the shape of the destination tells which sequences are elements.

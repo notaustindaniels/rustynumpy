@@ -130,7 +130,12 @@ impl LoopNest {
                 let st: SmallVec<[&[isize]; 4]> = ops.iter().map(|o| o.1).collect();
                 best_axis_order(shape, &st)
             }
-            NestOrder::Like(op) if shape.len() > 1 => best_axis_order(shape, &[ops[op].1]),
+            // `PyArray_CreateSortedStridePerm`
+            NestOrder::Like(op) => {
+                let mut perm: SmallVec<[usize; 4]> = (0..shape.len()).collect();
+                perm.sort_by_key(|&ax| std::cmp::Reverse(ops[op].1[ax].unsigned_abs()));
+                perm
+            }
             _ => (0..shape.len()).collect(),
         };
 
@@ -341,6 +346,23 @@ mod tests {
     #[test]
     fn c_order_is_preserved() {
         assert_eq!(visit(&[2, 3], &[1, 2], NestOrder::C), vec![0, 2, 4, 1, 3, 5]);
+    }
+
+    #[test]
+    fn first_operand_decides() {
+        let ops: [(*mut u8, &[isize]); 2] = [(9 as *mut u8, &[1, -3]), (90 as *mut u8, &[-30, 5])];
+        let nest = LoopNest::new(&[3, 2], &ops, NestOrder::Like(0));
+        let mut seen = vec![];
+        // SAFETY: the pointers are only compared.
+        unsafe {
+            nest.run(|p, s, n| {
+                let at = |k: usize, i: usize| p[k].wrapping_offset(i as isize * s[k]) as usize;
+                seen.extend((0..n).map(|i| (at(0, i), at(1, i))));
+                Ok(())
+            })
+            .unwrap();
+        }
+        assert_eq!(seen, [(6, 95), (7, 65), (8, 35), (9, 90), (10, 60), (11, 30)]);
     }
 
     #[test]

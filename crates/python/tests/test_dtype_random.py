@@ -109,7 +109,7 @@ def test_alone(seed):
     check(alone, [spec(r) for _ in range(150)])
 
 
-@pytest.mark.parametrize("seed, times", [*((seed, False) for seed in range(4)), pytest.param(4, True, marks=pytest.mark.xfail(reason="late: needs W-datetime"))])
+@pytest.mark.parametrize("seed, times", [*((seed, False) for seed in range(4)), (4, True)])
 def test_pairs(seed, times):
     r = random.Random(100 + seed)
     specs = [spec(r, times=times) for _ in range(40)]

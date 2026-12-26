@@ -188,7 +188,7 @@ def arange_of_objects(t):
 
 
 def test_arange_of_objects():
-    same_each(arange_of_objects, late="W-datetime")
+    same_each(arange_of_objects, late="F-object")
 
 
 def test_subarrays_in_fortran_order():
@@ -233,20 +233,14 @@ def arange_of_times(t):
 
 
 def test_arange_of_times():
-    same_each(arange_of_times, late="W-datetime")
+    same_each(arange_of_times)
 
 
 def test_arange_of_swapped_times():
     """NumPy forgets to swap the values."""
     from conftest import np as namespace
 
-    np = namespace()
-    try:
-        a = np.arange(1, 4, dtype=">m8[s]")
-    except TypeError as error:
-        if "Cannot cast" in str(error):
-            pytest.xfail("late: needs W-datetime")
-        raise
+    a = namespace().arange(1, 4, dtype=">m8[s]")
     assert a.dtype.str == ">m8[s]" and a.astype("i8").tolist() == [1, 2, 3]
 
 
@@ -286,7 +280,7 @@ def unpickled(t):
 
 
 def test_unpickled():
-    same_each(unpickled, late="W-datetime")
+    same_each(unpickled, late="Y6")
 
 
 def full_of_none(t):

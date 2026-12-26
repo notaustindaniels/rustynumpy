@@ -138,20 +138,17 @@ fn settled(part: &str) {
 }
 
 #[test]
-#[ignore = "late: needs W-datetime"]
 fn settled_on_other_numbers() {
     settled("numbers");
 }
 
 #[test]
-#[ignore = "late: needs W-datetime"]
 fn settled_without_a_loop() {
     settled("strings");
 }
 
 /// Asking for the dtypes is no error, but preparing the kernel is.
 #[test]
-#[ignore = "late: needs W-datetime"]
 fn no_loop_to_prepare() {
     let equal = &table::EQUAL;
     let operands = [DType::bytes(5).into(), DType::bytes(5).into(), DTypeArg::Missing];

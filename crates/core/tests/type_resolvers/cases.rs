@@ -134,8 +134,9 @@ pub enum Casts {
     /// From or to strings, `void` or structures.
     Strings,
     Objects,
-    /// Even if there are other ones, too.
+    /// Even if there are other ones, too, except for objects.
     DateTimes,
+    DateTimesAndObjects,
 }
 
 /// One element of a record.
@@ -202,7 +203,10 @@ impl Case<'_> {
     pub fn kinds(&self) -> Casts {
         // Only the row `mq->m` has a `q`.
         if self.ufunc.name() == "divide" && self.signature.contains(&Some("q")) {
-            return Casts::DateTimes;
+            return match self.names.contains(&"O") {
+                true => Casts::DateTimesAndObjects,
+                false => Casts::DateTimes,
+            };
         }
         let result = if self.expected.starts_with('!') { "" } else { self.expected };
         let signature = self.signature.iter().flatten();
@@ -215,7 +219,11 @@ impl Case<'_> {
             Some('m' | 'M') => Casts::DateTimes,
             _ => Casts::Numbers,
         });
-        casts.max().unwrap()
+        let casts: Vec<Casts> = casts.collect();
+        match casts.iter().max().unwrap() {
+            Casts::DateTimes if casts.contains(&Casts::Objects) => Casts::DateTimesAndObjects,
+            most => *most,
+        }
     }
 
     pub fn check(&self, c: &mut Checker, got: Result<impl IntoIterator<Item = DType>, Error>) {

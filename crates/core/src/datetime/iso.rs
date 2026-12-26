@@ -123,14 +123,17 @@ struct Parser<'a> {
 
 impl Parser<'_> {
     /// The current byte; past the end the terminating NUL, which nothing accepts.
+    #[inline(always)]
     fn peek(&self) -> u8 {
         at(self.text, self.pos)
     }
 
+    #[inline(always)]
     fn at_end(&self) -> bool {
         self.pos >= self.text.len()
     }
 
+    #[inline(always)]
     fn accept(&mut self, c: u8) -> bool {
         let found = !self.at_end() && self.peek() == c;
         self.pos += usize::from(found);
@@ -157,6 +160,7 @@ impl Parser<'_> {
     }
 
     /// Exactly two digits.
+    #[inline(always)]
     fn two_digits(&mut self) -> Result<i32> {
         match self.text.get(self.pos..self.pos + 2) {
             Some(&[a, b]) if a.is_ascii_digit() && b.is_ascii_digit() => {
@@ -521,18 +525,25 @@ impl fmt::Write for Buffer {
 /// Not-a-time and generic units give `NaT`. If there is room, a NUL follows the text; bytes
 /// after it keep their value. The fields must hold a valid date and time.
 ///
-/// Raises `RuntimeError` if `out` is too short, `TypeError` if `casting` forbids what the
-/// conversion loses and `OSError` if the system cannot provide the local time. A
-/// year that fills the buffer exactly loses its last digit, as in NumPy.
+/// Raises `RuntimeError` if `out` is too short, after filling it, `TypeError` if `casting`
+/// forbids what the conversion loses and `OSError` if the system cannot provide the local
+/// time. A year that fills the buffer exactly loses its last digit, as in NumPy.
 pub fn write_iso_8601_datetime(
     fields: &DateTimeFields,
     out: &mut [u8],
     options: &IsoOptions,
 ) -> Result<usize> {
     let mut text = Buffer { bytes: [0; MAX_ISO_8601_STRLEN], len: 0 };
-    let is_year = format_iso_8601(fields, options, &mut text)?;
+    let year = format_iso_8601(fields, options, &mut text)?;
     let text = &text.bytes[..text.len];
     if text.len() > out.len() {
+        // As much as there is room for is written nevertheless.
+        let room = if year > 0 { out.len() } else { 0 };
+        out[..room].copy_from_slice(&text[..room]);
+        if (1..=year).contains(&room) {
+            // C snprintf always writes its terminator.
+            out[room - 1] = 0;
+        }
         bail!(
             Runtime,
             "The string provided for NumPy ISO datetime formatting was too short, with length {}",
@@ -542,8 +553,7 @@ pub fn write_iso_8601_datetime(
     out[..text.len()].copy_from_slice(text);
     if let Some(end) = out.get_mut(text.len()) {
         *end = 0;
-    } else if is_year {
-        // C snprintf always writes its terminator.
+    } else if year == text.len() {
         out[text.len() - 1] = 0;
         return Ok(text.len() - 1);
     }
@@ -557,15 +567,15 @@ pub fn make_iso_8601_datetime(fields: &DateTimeFields, options: &IsoOptions) -> 
     Ok(text.bytes[..text.len].iter().map(|&b| char::from(b)).collect())
 }
 
-/// Returns true if the text is only a year.
+/// Returns the length of the year at the beginning, 0 for not-a-time.
 fn format_iso_8601(
     fields: &DateTimeFields,
     options: &IsoOptions,
     out: &mut Buffer,
-) -> Result<bool> {
+) -> Result<usize> {
     if fields.is_nat() || options.unit == Some(Unit::Generic) {
         out.write_str("NaT").expect("there is room for three characters");
-        return Ok(false);
+        return Ok(0);
     }
     let tzoffset = options.tzoffset.filter(|&minutes| minutes != -1);
     // Some systems have no local time for other years, so NumPy does not try.
@@ -616,8 +626,9 @@ fn format_iso_8601(
     }
 
     write!(out, "{:04}", f.year).expect("a year has at most 20 characters");
+    let year = out.len;
     if unit == Unit::Y {
-        return Ok(true);
+        return Ok(year);
     }
     for (separator, value, part) in [
         (b'-', f.month, Unit::M),
@@ -653,7 +664,7 @@ fn format_iso_8601(
             out.push(b'Z');
         }
     }
-    Ok(false)
+    Ok(year)
 }
 
 /// Convert UTC to the time zone of the system; also returns the UTC offset in minutes.

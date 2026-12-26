@@ -415,7 +415,11 @@ edges exist; add files below a directory you own instead of touching `lib.rs` an
 * `fromstring` and `fromfile` in text mode give the right numbers for byte-swapped dtypes; NumPy forgets to swap them.
 * An integer `power` with a negative exponent that has to go through a buffer leaves `out` as it was; NumPy copies the
   buffer to it, with whatever was in there. If a conversion of the same call raises a floating point error as well,
-  the port still gives the `ValueError`, NumPy a `SystemError` or `FloatingPointError`.
+  the port still gives the `ValueError`, NumPy a `SystemError` or `FloatingPointError`. Calls on times
+  that overflow end at the first overflow, too; with several axes, NumPy goes on with the next run of its iterator, so
+  that `out` holds more elements after the `OverflowError`.
+* Ufuncs and assignments to positions (`a[[0, 1]] = ...`) give the right results for byte-swapped times without a
+  unit; NumPy forgets to swap them, as operands and as `out`.
 * `bitwise_xor` of truth values takes every byte but 0 as true. NumPy compares a repeated operand with a byte other than
   0 and 1 (from a view) wrongly for the last few elements; how many depends on the CPU.
 * `argsort`, `partition` and `argpartition` arrange equal elements like NumPy's portable code. NumPy itself arranges
@@ -429,6 +433,7 @@ edges exist; add files below a directory you own instead of touching `lib.rs` an
   it looks for that one.
 * `np._core.multiarray.scalar(np.dtype('S0'))` does not change the dtype. NumPy sets its size to 1, and as it is a
   shared object, `np.dtype('S5').itemsize` is 1 from then on.
+* `datetime_as_string` and `arange` with byte-swapped times give the right ones. NumPy forgets to swap them.
 * The singular value decomposition of a matrix with an infinity and no NaN gives NaN for all values and vectors. NumPy
   mostly gives NaN values with arbitrary vectors, and infinite values for some sizes.
 * `a.astype(dtype, order='F')` with a subarray dtype gives the same values as with `order='C'`. NumPy mixes them up and

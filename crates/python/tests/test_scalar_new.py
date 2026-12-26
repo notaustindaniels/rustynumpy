@@ -230,7 +230,6 @@ class A:\n  def __array__(self, dtype=None, copy=None): return 5;; np.float32(A(
 np.str_(np.array(['a','bc'])), np.str_(np.array('a'))
 np.str_(np.array([b'a',b'bc']))
 
-# late: needs W-datetime
 np.datetime64(np.datetime64('2020-01-01')), np.datetime64(np.datetime64('2020-01-01'),'s'), np.datetime64(np.array('2020-01-01','M8[h]'))
 np.timedelta64(1,'Y') == np.timedelta64(12,'M'), np.timedelta64(np.timedelta64(1,'Y'),'M')
 

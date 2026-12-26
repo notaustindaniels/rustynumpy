@@ -336,7 +336,7 @@ pub(crate) fn to_ticks(value: &WeakScalar, dtype: &DType) -> Result<i64> {
 ///
 /// # Safety
 /// `dst` must hold an element of `dtype`, which is `S` or `U`.
-unsafe fn store_ascii(text: &str, dtype: &DType, dst: *mut u8) {
+pub(super) unsafe fn store_ascii(text: &str, dtype: &DType, dst: *mut u8) {
     let size = dtype.itemsize();
     unsafe {
         dst.write_bytes(0, size);

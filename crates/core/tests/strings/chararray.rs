@@ -16,7 +16,6 @@ fn functions_and_class() {
 }
 
 #[test]
-#[ignore = "late: needs W-datetime"]
 fn array_of_times() {
     golden!("strings_char_times").layout().run(call);
 }

@@ -339,7 +339,6 @@ g.integers(5,size=(2,'a'))
 
 g.integers([1j],3,dtype='i1')
 
-# late: needs W-datetime
 g.integers(np.array([1,2],dtype='M8[s]'),3)
 g.integers(np.array([1,2],dtype='m8[s]'),3, dtype='i1')
 g.integers(np.array(5,dtype='M8[s]'),30)

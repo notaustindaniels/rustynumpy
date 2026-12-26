@@ -288,11 +288,7 @@ fn is_better(
 
 impl UFunc {
     fn loop_ref<'u>(&'u self, found: &'u Found) -> LoopRef<'u> {
-        match found {
-            Found::Row(i) => LoopRef::Static(&self.rows[*i].def),
-            Found::Method(i) => LoopRef::Static(&self.methods[*i]),
-            Found::Shared(d) => LoopRef::Static(d),
-        }
+        LoopRef::Static(self.found(found))
     }
     fn owned_ref(&self, found: Found) -> LoopRef<'_> {
         match found {
@@ -393,12 +389,25 @@ impl UFunc {
     #[inline]
     pub(super) fn known_plain_loop(&self, key: u128) -> Option<(&LoopDef, &[DType])> {
         let entry = self.cache.get(key)?;
-        let def = match &entry.found {
+        (!entry.dtypes.is_empty()).then_some((self.found(&entry.found), &entry.dtypes[..]))
+    }
+
+    /// Loop for the classes `key` stands for, if it has been used before and gets its dtypes
+    /// from the type resolver of the ufunc, as those on times do.
+    #[inline]
+    pub(super) fn known_time_loop(&self, key: u128) -> Option<&LoopDef> {
+        let def = self.found(&self.cache.get(key)?.found);
+        let by_type_resolver: ResolveFn = resolve::by_type_resolver;
+        std::ptr::fn_addr_eq(def.resolve, by_type_resolver).then_some(def)
+    }
+
+    #[inline]
+    fn found<'u>(&'u self, found: &'u Found) -> &'u LoopDef {
+        match found {
             Found::Row(i) => &self.rows[*i].def,
             Found::Method(i) => &self.methods[*i],
             Found::Shared(def) => def,
-        };
-        (!entry.dtypes.is_empty()).then_some((def, &entry.dtypes[..]))
+        }
     }
 
     /// [`UFunc::known_plain_loop`] for reductions of elements of `class`. `fixed` is the
@@ -417,6 +426,17 @@ impl UFunc {
         let (def, dtypes) = self.known_plain_loop(key.0)?;
         let result = def.types[2];
         (def.types[0] == result && fixed.is_none_or(|c| c == result)).then_some((def, dtypes))
+    }
+
+    /// [`UFunc::known_time_loop`] for reductions that keep the type of the elements.
+    #[inline]
+    pub(super) fn known_time_reduction(&self, class: DTypeClass) -> Option<&LoopDef> {
+        let mut key = KeyBuilder::default();
+        for code in [0, class_code(class), 0] {
+            key.push(code, false);
+        }
+        let def = self.known_time_loop(key.0)?;
+        def.types.iter().all(|&c| c == class).then_some(def)
     }
 
     /// Loop for the classes (`promote_and_get_info_and_ufuncimpl`): best match,
