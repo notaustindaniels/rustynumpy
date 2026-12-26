@@ -6,6 +6,7 @@ use std::sync::Arc;
 use smallvec::SmallVec;
 
 use super::DTypeSignature;
+use super::fast::plain_class;
 use super::operand::Held;
 use crate::args::Casting;
 use crate::bail;
@@ -271,6 +272,18 @@ impl UFunc {
                 (true, false) => TypeNum::Long.into(),
                 (true, true) => TypeNum::ULong.into(),
             });
+        }
+        // Numbers and a loop that was used before need no further questions.
+        if out.is_none()
+            && casting == Casting::Unsafe
+            && signature[1].is_none()
+            && let Some(class) = plain_class(&dtype)
+            && let Some((def, dtypes)) = self.known_plain_reduction(class, signature[0])
+            && (!uniform || def.types[0] == def.types[1])
+        {
+            let (def, dtypes) = (LoopRef::Static(def), dtypes.iter().cloned().collect());
+            let func = Some(def.func);
+            return Ok(Bound { ufunc: self, def, dtypes, func, data: None, checked: false });
         }
         signature[2] = signature[0];
         let out = out.map_or(ArgSpec::Missing, ArgSpec::Dtype);

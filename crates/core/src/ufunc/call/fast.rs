@@ -20,7 +20,7 @@ use crate::ufunc::{LoopCtx, UFunc};
 
 /// Class of a number in native byte order without metadata.
 #[inline]
-fn plain_class(dtype: &DType) -> Option<DTypeClass> {
+pub(super) fn plain_class(dtype: &DType) -> Option<DTypeClass> {
     let num = dtype.num();
     let plain = (num.is_number() || num.is_bool()) && !dtype.is_swapped() && dtype.ext().is_none();
     plain.then_some(DTypeClass::Concrete(num))
@@ -45,7 +45,7 @@ impl UFunc {
             && opts.signature.is_empty()
             && opts.axes.is_none()
             && opts.axis.is_none()
-            && !opts.keepdims
+            && opts.keepdims.is_none()
             && opts.out.len() <= 1
             && !matches!(opts.casting, Casting::Equiv | Casting::SameValue)
     }
@@ -63,7 +63,7 @@ impl UFunc {
         consume: bool,
         result: &mut Option<NdArray>,
     ) -> Result<Option<FpFlags>> {
-        if (self.nin, self.nout) != (N, 1) || self.signature.is_some() {
+        if (self.nin, self.nout) != (N, 1) || self.signature.is_some() || self.in_place != 0 {
             return Ok(None);
         }
         let mut key = KeyBuilder::default();

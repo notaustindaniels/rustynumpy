@@ -4,12 +4,12 @@ mod kernels;
 
 use std::sync::LazyLock;
 
-use rustynumpy_core::args::{Casting, Order};
+use rustynumpy_core::args::{Axis, Casting, Order};
 use rustynumpy_core::array::NdArray;
 use rustynumpy_core::dtype::TypeArg;
 use rustynumpy_core::error::Result;
 use rustynumpy_core::errstate::{self, ErrMode};
-use rustynumpy_core::ufunc::{UFunc, UFuncOpts, table};
+use rustynumpy_core::ufunc::{AccumulateOpts, Initial, ReduceOpts, UFunc, UFuncOpts, table};
 use rustynumpy_core::umath as np;
 use rustynumpy_testkit::elements::Tol;
 use rustynumpy_testkit::{Arg, Case, Value, golden, unknown};
@@ -94,7 +94,7 @@ fn power_operator(case: &Case) -> Result<Value> {
     match case.op().split(' ').next().unwrap() {
         "**" => a.pow(exponent).map(Value::from),
         "**=" => a.pow_assign(exponent).map(Value::from),
-        other => unknown(other),
+        other => panic!("no method {other}"),
     }
 }
 
@@ -163,12 +163,50 @@ fn times() {
     golden!("arith_ext_times").layout().run(call);
 }
 
-/// `reduce`, `accumulate` and `reduceat`, from `tools/golden/gen_arith_ext_reductions.py`: the
-/// methods do not exist yet.
+/// `reduce`, `accumulate` and `reduceat`, from `tools/golden/gen_arith_ext_reductions.py`.
 #[test]
-#[ignore = "late: needs F-reduce"]
 fn reductions() {
-    golden!("arith_ext_reductions").run(|case| unknown(case.op()));
+    golden!("arith_ext_reductions").layout().tolerance(tolerance).run(|case| {
+        let words: Vec<&str> = case.op().split(' ').collect();
+        let (name, method) = words[0].split_once('.').expect("ufunc.method");
+        let mut state = errstate::current()?;
+        if words.len() > 1 {
+            state.bufsize = 16;
+        }
+        let ufunc = ufunc(name);
+        let a = case.arg(0).array();
+        let axis = case.kwarg_or("axis", Axis::One(0), Arg::axis);
+        let dtype = case.opt_kwarg("dtype").map(|d| TypeArg::Instance(d.dtype()));
+        let out = case.opt_kwarg("out").map(Arg::array);
+        let result = errstate::with(state, || match method {
+            "reduce" => {
+                let initial = match case.opt_kwarg("initial") {
+                    None => Initial::Default,
+                    Some(arg) if matches!(arg.value(), Value::None) => Initial::None,
+                    Some(arg) => arg.operand().into(),
+                };
+                let opts = ReduceOpts {
+                    axis,
+                    dtype,
+                    out,
+                    keepdims: case.kwarg_or("keepdims", false, Arg::bool),
+                    initial,
+                    where_: case.opt_kwarg("where").map(Arg::array),
+                    ..Default::default()
+                };
+                ufunc.reduce_with(&a, &opts)
+            }
+            _ => {
+                let opts = AccumulateOpts { axis, dtype, out, ..Default::default() };
+                match method {
+                    "accumulate" => ufunc.accumulate_with(&a, &opts),
+                    "reduceat" => ufunc.reduceat_with(&a, &case.arg(1).array(), &opts),
+                    other => panic!("no method {other}"),
+                }
+            }
+        });
+        result.map(Value::from)
+    });
 }
 
 /// The exponents for which `**` calls `square` and `reciprocal`.

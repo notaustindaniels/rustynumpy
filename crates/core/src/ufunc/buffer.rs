@@ -9,7 +9,7 @@ use smallvec::SmallVec;
 
 use super::super::loops::kernel::{Mask, run_masked};
 use crate::cast::{CastFlags, CastLoop, CastOpts, equiv_types, get_cast};
-use crate::dtype::DType;
+use crate::dtype::{DType, TypeNum};
 use crate::err;
 use crate::error::Result;
 use crate::storage::Storage;
@@ -117,7 +117,6 @@ pub(crate) struct Run<'a> {
 impl Run<'_> {
     /// Is this the first time that the loop sees these elements of operand `op`
     /// (`NpyIter_IsFirstVisit`)? Later runs go on with a reduction.
-    #[allow(dead_code)] // for reductions without an initial value
     pub fn is_first_visit(&self, op: usize) -> bool {
         let nest = self.nest;
         let repeated = |d: usize| nest.strides[d * nest.nop + op] == 0;
@@ -132,6 +131,18 @@ enum Transfer {
     Line { stride: isize, buffer_stride: isize, n: usize },
     /// `n` elements over the axes inside of `ndim`, contiguous in the buffer.
     Axes { ndim: usize, buffer_stride: isize, n: usize },
+}
+
+/// What NumPy knows about a conversion: it looks for errors after all conversions between
+/// numbers, even those that cannot raise any. These may be left from an earlier step.
+fn flags_of(cast: &CastLoop, op: &BufferedOp) -> CastFlags {
+    let (a, b) = (op.dtype.num(), op.loop_dtype.num());
+    let number = |num: TypeNum| num.is_number() || num.is_bool();
+    let copies = a.kind() == b.kind() && op.dtype.itemsize() == op.loop_dtype.itemsize();
+    if number(a) && number(b) && !copies {
+        return cast.flags - CastFlags::NO_FPE;
+    }
+    cast.flags
 }
 
 impl BufferedNest {
@@ -267,12 +278,12 @@ impl BufferedNest {
             }
             if op.access != Access::Write {
                 let cast = get_cast(op.dtype, op.loop_dtype, CastOpts::default())?;
-                self.flags &= cast.flags;
+                self.flags &= flags_of(&cast, op);
                 state.read = Some(cast);
             }
             if op.access != Access::Read {
                 let cast = get_cast(op.loop_dtype, op.dtype, CastOpts::default())?;
-                self.flags &= cast.flags;
+                self.flags &= flags_of(&cast, op);
                 state.write = Some(cast);
             }
             let bytes = self.chunk.checked_mul(op.loop_dtype.itemsize());
@@ -290,7 +301,8 @@ impl BufferedNest {
         Ok(())
     }
 
-    /// Flags that all conversions have in common.
+    /// Flags that all conversions have in common, where only copies of numbers count as
+    /// [`CastFlags::NO_FPE`].
     pub fn flags(&self) -> CastFlags {
         self.flags
     }
@@ -306,7 +318,7 @@ impl BufferedNest {
         let mut coords: SmallVec<[usize; 4]> = SmallVec::from_elem(0, self.dims.len());
         while index < self.size {
             // Position of the chunk.
-            let mut at = self.ptrs.clone();
+            let mut at: SmallVec<[*mut u8; 4]> = SmallVec::from_slice(&self.ptrs);
             let mut rest = index;
             for (d, coord) in coords.iter_mut().enumerate() {
                 *coord = rest % self.dims[d];
@@ -324,9 +336,12 @@ impl BufferedNest {
             // SAFETY (all blocks below): buffers hold a whole chunk, and the coordinates
             // stay inside of the shape.
             unsafe { self.fill(&at, &coords, total, repeat)? };
-            let mut ptrs: SmallVec<[*mut u8; 4]> = (self.ops.iter().zip(&at))
-                .map(|(o, p)| if o.is_buffered() { o.buffer } else { *p })
-                .collect();
+            let mut ptrs: SmallVec<[*mut u8; 4]> = SmallVec::from_slice(&at);
+            for (p, state) in ptrs.iter_mut().zip(&self.ops) {
+                if state.is_buffered() {
+                    *p = state.buffer;
+                }
+            }
             for outer in 0..repeat {
                 inner(Run {
                     ptrs: &ptrs,
@@ -416,11 +431,12 @@ impl BufferedNest {
         for (op, &p) in at.iter().enumerate() {
             let state = &self.ops[op];
             let Some(cast) = &state.read else { continue };
-            if state.holds == Some(p) {
+            // The same elements come again if the operand is repeated. A sum in a buffer
+            // is then more precise than what was written back. Without the double loop of
+            // reductions, NumPy's iterator always reads them again.
+            if self.reduce && state.holds == Some(p) {
                 continue;
             }
-            // The same elements come again if the operand is repeated. A sum in a buffer
-            // is then more precise than what was written back.
             let whole = total == self.chunk
                 || state.is_reduce
                     && total >= self.coresize

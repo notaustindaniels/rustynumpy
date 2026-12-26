@@ -6,6 +6,7 @@ use std::sync::{Arc, PoisonError};
 use smallvec::SmallVec;
 
 use super::dispatch::tuple_text;
+use super::reduce::with_identity;
 use super::resolve::StructLoop;
 use super::{LoopDef, PromoteFn, Promoter, UFunc};
 use crate::args::Casting;
@@ -92,6 +93,7 @@ impl UFunc {
         if let Some(structures) = StructLoop::of(&def) {
             self.check_length(structures.dtypes.len())?;
         }
+        let def = with_identity(def, &self.identity);
         let types = patterns(&def.types);
         // Settled before the lock is taken, because it may ask the user dtypes.
         let place = |all: &[Arc<LoopDef>]| {

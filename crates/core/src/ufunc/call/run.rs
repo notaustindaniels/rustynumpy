@@ -228,7 +228,7 @@ impl<'a> Settled<'a> {
     /// Could a single run of the loop do? Small inputs are converted to the dtype of
     /// the loop for this (`check_for_trivial_loop`).
     #[inline]
-    fn prepare(&mut self) -> Result<bool> {
+    pub fn prepare(&mut self) -> Result<bool> {
         for (i, want) in self.bound.dtypes.iter().enumerate().take(self.held.len()) {
             let op = &self.held[i];
             if same_number(op.dtype(), want) && op.is_aligned() {
@@ -355,7 +355,7 @@ impl<'a> Settled<'a> {
             strides[nin + i] = aligned_strides(&shape, copy.shape(), copy.strides());
             targets.push(copy);
         }
-
+        // Even without elements, conversions warn about lost imaginary parts.
         if fortran {
             shape.reverse();
             strides.iter_mut().for_each(|s| s.reverse());
@@ -396,7 +396,18 @@ impl<'a> Settled<'a> {
     }
 
     /// Check `casting`. Nothing has been converted yet, except for small inputs.
-    fn validate(&self) -> Result<()> {
+    pub fn validate(&self) -> Result<()> {
+        self.check_casts()?;
+        if self.mask.is_some() && self.bound.ufunc.nout() == 0 {
+            bail!(
+                Value,
+                "An iterator operand was flagged as the ARRAYMASK, but no WRITEMASKED operands \
+                 were given to use the mask"
+            );
+        }
+        Ok(())
+    }
+    fn check_casts(&self) -> Result<()> {
         let nin = self.held.len();
         let dtype = |i: usize| match self.held.get(i) {
             Some(op) => Some(op.dtype()),

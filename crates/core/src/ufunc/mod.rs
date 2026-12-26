@@ -33,15 +33,19 @@ use std::sync::{Arc, RwLock};
 use bitflags::bitflags;
 use smallvec::SmallVec;
 
+pub use accumulate::AccumulateOpts;
 pub use builder::UFuncBuilder;
 pub use call::{DTypeArg, DTypeSignature, ResolveOpts, ResolvedLoop, UFuncOpts};
 pub use dispatch::{default_promoter, logical_promoter, object_only_promoter};
+pub use pyfunc::{FromPyFuncOpts, ObjectFn, ObjectIdentity, Objects, frompyfunc, frompyfunc_with};
+pub use reduce::{Initial, ReduceOpts};
 pub use signature::{CoreDim, CoreSignature};
 
 use crate::args::Casting;
 use crate::cast::CastLevel;
 use crate::dtype::{ClassPattern, DType, DTypeClass};
 use crate::error::Result;
+use crate::object::ObjectRef;
 use crate::operand::WeakScalar;
 
 /// Data a loop carries besides its dtypes.
@@ -300,6 +304,8 @@ pub enum Identity {
     MinusInfinity,
     True,
     False,
+    /// An object: [`UFunc::object_identity`].
+    Object,
 }
 
 /// An old style row: one entry of `ufunc.types`.
@@ -325,8 +331,14 @@ pub struct UFunc {
     pub(crate) identity: Identity,
     /// Core dimensions of a generalized ufunc.
     pub(crate) signature: Option<CoreSignature>,
-    #[allow(dead_code)] // for `gufunc`
     pub(crate) core_dims: Option<CoreDimsHook>,
+    /// What [`Identity::Object`] stands for.
+    pub(crate) object_identity: Option<Arc<dyn Fn() -> ObjectRef + Send + Sync>>,
+    /// Bits of the inputs that the loop changes.
+    pub(crate) in_place: u64,
+    /// The loop may write a result before it has read all of its operands, so that the
+    /// output must not be one of the inputs.
+    pub(crate) separate_outputs: bool,
     pub(crate) resolver: TypeResolver,
     /// The rows of `ufunc.types`, in NumPy's order: the search is linear.
     pub(crate) rows: Vec<Row>,

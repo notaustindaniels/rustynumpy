@@ -14,22 +14,23 @@ mod signature;
 use rustynumpy_math::fpe::FpFlags;
 use smallvec::SmallVec;
 
+pub(super) use bind::{ArgSpec, Bound};
 pub use bind::{DTypeArg, ResolveOpts, ResolvedLoop};
-pub(super) use operand::Held;
+pub(super) use operand::{Held, converted};
 pub(super) use run::Settled;
 pub use signature::DTypeSignature;
+pub(super) use signature::check_instance;
 
 use super::{Classes, UFunc, gufunc};
 use crate::args::{Axis, Casting, Order};
 use crate::array::NdArray;
 use crate::bail;
-use crate::cast::{CastOpts, cast_info, get_cast};
+use crate::cast::{CastOpts, cast_error, cast_info, get_cast};
 use crate::dtype::{DType, TypeNum};
 use crate::error::Result;
 use crate::errstate;
 use crate::operand::Operand;
 use crate::warnings::{self, Category};
-use bind::ArgSpec;
 
 /// All outputs of a call.
 pub(super) type Outputs = SmallVec<[NdArray; 2]>;
@@ -51,8 +52,8 @@ pub struct UFuncOpts {
     pub axes: Option<Vec<Axis>>,
     /// `axis=` of generalized ufuncs with a single core dimension.
     pub axis: Option<isize>,
-    /// `keepdims=` of generalized ufuncs.
-    pub keepdims: bool,
+    /// `keepdims=` of generalized ufuncs. Not all of them have this argument.
+    pub keepdims: Option<bool>,
     #[doc(hidden)]
     pub __more: (),
 }
@@ -68,7 +69,7 @@ impl Default for UFuncOpts {
             signature: SmallVec::new(),
             axes: None,
             axis: None,
-            keepdims: false,
+            keepdims: None,
             __more: (),
         }
     }
@@ -160,9 +161,9 @@ impl UFunc {
             return Err(self.wrong_number_of_arguments(inputs.len()));
         }
         if self.signature.is_some() {
-            return gufunc::call(self, inputs, opts);
+            return gufunc::call(self, inputs, opts, reports);
         }
-        if opts.axes.is_some() || opts.axis.is_some() || opts.keepdims {
+        if opts.axes.is_some() || opts.axis.is_some() || opts.keepdims.is_some() {
             let name = match opts {
                 UFuncOpts { axes: Some(_), .. } => "axes",
                 UFuncOpts { axis: Some(_), .. } => "axis",
@@ -176,6 +177,9 @@ impl UFunc {
                 "'where' used without 'out', expect uninitialized memory in output. If this is \
                  intentional, use out=None.",
             )?;
+        }
+        if self.in_place != 0 {
+            return gufunc::call(self, inputs, opts, reports);
         }
         self.settle(inputs, opts)?.run(consume.then_some(inputs), reports)
     }
@@ -264,19 +268,16 @@ impl UFunc {
 }
 
 /// `where=` as a boolean array (`_wheremask_converter`).
-fn as_mask(mask: &NdArray) -> Result<NdArray> {
+pub(super) fn as_mask(mask: &NdArray) -> Result<NdArray> {
     if mask.dtype().num() == TypeNum::Bool {
         return Ok(mask.clone());
     }
     let from = mask.dtype();
     let cast = cast_info(from, &DType::BOOL)?;
     if !cast.is_some_and(|c| Casting::Safe.allows(&c)) {
-        bail!(
-            Type,
-            "Cannot cast array data from {from:?} to dtype('bool') according to the rule 'safe'"
-        );
+        return Err(cast_error(from, &DType::BOOL, Casting::Safe, mask.ndim() == 0));
     }
-    operand::converted(mask, &DType::BOOL)
+    converted(mask, &DType::BOOL)
 }
 
 /// Is every conversion between the two allowed, and what does it take?
@@ -299,6 +300,33 @@ fn conversion(from: &DType, to: &DType, casting: Casting) -> Result<Conversion> 
         Some(_) => Conversion::Allowed,
         None => Conversion::Refused,
     })
+}
+
+/// Check that there is a conversion from operand `i` to the dtype of the loop, and back if the
+/// operand is `written` (`npyiter_check_casting` with `casting='unsafe'`).
+pub(super) fn check_convertible(i: usize, a: &NdArray, want: &DType, written: bool) -> Result<()> {
+    let refused = |from: &DType, to: &DType| -> Result<bool> {
+        Ok(matches!(conversion(from, to, Casting::Unsafe)?, Conversion::Refused))
+    };
+    let own = a.dtype();
+    if own.is_same(want) {
+        return Ok(());
+    }
+    if refused(own, want)? {
+        bail!(
+            Type,
+            "Iterator operand {i} dtype could not be cast from {own:?} to {want:?} according to \
+             the rule 'unsafe'"
+        );
+    }
+    if written && refused(want, own)? {
+        bail!(
+            Type,
+            "Iterator requested dtype could not be cast from {want:?} to {own:?}, the operand {i} \
+             dtype, according to the rule 'unsafe'"
+        );
+    }
+    Ok(())
 }
 
 /// Copy all elements of `from` to `to`, which has the same shape and other memory.

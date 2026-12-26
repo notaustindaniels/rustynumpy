@@ -394,6 +394,24 @@ impl UFunc {
         (!entry.dtypes.is_empty()).then_some((def, &entry.dtypes[..]))
     }
 
+    /// [`UFunc::known_plain_loop`] for reductions of elements of `class`. `fixed` is the
+    /// class of the result, if it has been asked for.
+    #[inline]
+    pub(super) fn known_plain_reduction(
+        &self,
+        class: DTypeClass,
+        fixed: Option<DTypeClass>,
+    ) -> Option<(&LoopDef, &[DType])> {
+        let result = (fixed.map_or(0, class_code), fixed.is_some());
+        let mut key = KeyBuilder::default();
+        key.push(result.0, result.1);
+        key.push(class_code(class), false);
+        key.push(result.0, result.1);
+        let (def, dtypes) = self.known_plain_loop(key.0)?;
+        let result = def.types[2];
+        (def.types[0] == result && fixed.is_none_or(|c| c == result)).then_some((def, dtypes))
+    }
+
     /// Loop for the classes (`promote_and_get_info_and_ufuncimpl`): best match,
     /// what a promoter suggests, or what the old rules say.
     fn search(

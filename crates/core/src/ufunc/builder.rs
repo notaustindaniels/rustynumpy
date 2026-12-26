@@ -5,10 +5,12 @@ use std::sync::RwLock;
 use smallvec::SmallVec;
 
 use super::dispatch::Cache;
+use super::reduce::with_identity;
 use super::{
     CoreDimsHook, CoreSignature, Identity, LoopCtx, LoopDef, LoopFlags, LoopFn, Promoter, Row,
     TypeResolver, UFunc, resolve,
 };
+use crate::args::MAXARGS;
 use crate::bail;
 use crate::dtype::{ClassPattern, DTypeClass, TypeNum};
 use crate::error::Result;
@@ -146,7 +148,7 @@ pub(super) fn build(spec: &Spec) -> UFunc {
         let missing = known.is_none();
         let def = known.unwrap_or_else(|| LoopDef::new(types, no_kernel));
         let flags = row_flags(spec, &def.types);
-        Row { def: def.flags(flags), missing }
+        Row { def: with_identity(def.flags(flags), &spec.identity), missing }
     });
     UFunc {
         name: spec.name.to_owned(),
@@ -157,6 +159,9 @@ pub(super) fn build(spec: &Spec) -> UFunc {
             CoreSignature::parse(s, spec.nin, spec.nout).expect("signature of a builtin ufunc")
         }),
         core_dims: b.core_dims,
+        object_identity: None,
+        in_place: 0,
+        separate_outputs: matches!(spec.name, "matmul" | "matvec" | "vecmat"),
         resolver: spec.resolver,
         rows: rows.collect(),
         methods: b.methods,
@@ -178,24 +183,37 @@ impl UFunc {
         signature: Option<&str>,
         rows: Vec<LoopDef>,
     ) -> Result<UFunc> {
-        if nin + nout > crate::args::MAXARGS {
-            crate::bail!(
+        let nargs = nin.saturating_add(nout);
+        if nargs > MAXARGS {
+            bail!(
                 Value,
-                "Cannot construct a ufunc with more than {} operands (requested number were: \
-                 inputs = {nin} and outputs = {nout})",
-                crate::args::MAXARGS
+                "Cannot construct a ufunc with more than {MAXARGS} operands (requested number were: \
+                 inputs = {nin} and outputs = {nout})"
+            );
+        }
+        let name = name.into();
+        if let Some(def) = rows.iter().find(|def| def.types.len() != nargs) {
+            bail!(
+                Value,
+                "a loop of ufunc '{name}' has {} dtypes, but the ufunc has {nargs} operands",
+                def.types.len()
             );
         }
         let signature = signature.map(|s| CoreSignature::parse(s, nin, nout)).transpose()?;
+        let row = |def| Row { def: with_identity(def, &identity), missing: false };
+        let rows = rows.into_iter().map(row).collect();
         Ok(UFunc {
-            name: name.into(),
+            name,
             nin,
             nout,
             identity,
             signature: signature.filter(|s| !s.is_scalar()),
             core_dims: None,
+            object_identity: None,
+            in_place: 0,
+            separate_outputs: false,
             resolver: resolve::default,
-            rows: rows.into_iter().map(|def| Row { def, missing: false }).collect(),
+            rows,
             methods: Vec::new(),
             promoters: Vec::new(),
             user: RwLock::new(Vec::new()),

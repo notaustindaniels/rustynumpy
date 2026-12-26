@@ -104,7 +104,7 @@ impl UFunc {
 }
 
 /// A dtype can stand for its class if nothing gets lost.
-fn check_instance(dtype: &DType) -> Result<()> {
+pub(in crate::ufunc) fn check_instance(dtype: &DType) -> Result<()> {
     let class = dtype.class();
     if !class.is_legacy() {
         bail!(
