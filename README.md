@@ -14,8 +14,8 @@ np.linalg.svd(a @ a.T)
 
 The Python package behaves like NumPy: the same functions, dtypes, memory layouts, warnings
 and error messages. NumPy's own Python files run on top of the Rust code, and NumPy's own
-test suite judges the result: 48216 of 50396 tests pass, and nearly all of the others test a
-private module with NumPy's vector instructions, which does not exist here.
+test suite judges the result: 48220 of 50396 tests pass. The others are about what is left out
+on purpose, nearly all of them about a private module with NumPy's vector instructions.
 [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) has the numbers for each file, and
 [docs/DEVIATIONS.md](docs/DEVIATIONS.md) says what is different on purpose.
 

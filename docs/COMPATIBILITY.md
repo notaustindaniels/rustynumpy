@@ -4,7 +4,7 @@ rustynumpy is tested with NumPy's own tests, in which only the names of the pack
 and of its shared library have been changed. This is how many of those that pass
 with NumPy 2.5.3 also pass with rustynumpy 0.1.0:
 
-**48216 of 50396 tests, 95.67 %**
+**48220 of 50396 tests, 95.68 %**
 
 NumPy ran them with Python 3.13.18 on Linux x86_64, and rustynumpy with
 Python 3.13.18 on Linux x86_64. Another 659 tests do not pass with NumPy
@@ -59,7 +59,7 @@ the tests of f2py, which is not a part of rustynumpy.
 | `_core/tests/test_print.py` | 19 | 19 |  |  |  |  |  | 100 % |
 | `_core/tests/test_protocols.py` | 2 | 2 |  |  |  |  |  | 100 % |
 | `_core/tests/test_records.py` | 45 | 45 |  |  |  |  |  | 100 % |
-| `_core/tests/test_regression.py` | 422 | 421 |  |  |  | 1 |  | 99.76 % |
+| `_core/tests/test_regression.py` | 422 | 422 |  |  |  |  |  | 100 % |
 | `_core/tests/test_scalar_ctors.py` | 197 | 197 |  |  |  |  |  | 100 % |
 | `_core/tests/test_scalar_methods.py` | 243 | 242 |  |  |  | 1 |  | 99.59 % |
 | `_core/tests/test_scalarbuffer.py` | 79 | 79 |  |  |  |  |  | 100 % |
@@ -70,8 +70,8 @@ the tests of f2py, which is not a part of rustynumpy.
 | `_core/tests/test_simd.py` | 2112 |  |  |  |  |  | 2112 | 0.00 % |
 | `_core/tests/test_simd_module.py` | 36 |  |  |  |  | 36 |  | 0.00 % |
 | `_core/tests/test_stringdtype.py` | 3007 | 3002 | 5 |  |  |  |  | 99.83 % |
-| `_core/tests/test_strings.py` | 2025 | 2024 |  |  |  | 1 |  | 99.95 % |
-| `_core/tests/test_ufunc.py` | 860 | 859 |  |  |  | 1 |  | 99.88 % |
+| `_core/tests/test_strings.py` | 2025 | 2025 |  |  |  |  |  | 100 % |
+| `_core/tests/test_ufunc.py` | 860 | 860 |  |  |  |  |  | 100 % |
 | `_core/tests/test_umath.py` | 4710 | 4708 |  |  |  | 2 |  | 99.96 % |
 | `_core/tests/test_umath_accuracy.py` | 41 | 41 |  |  |  |  |  | 100 % |
 | `_core/tests/test_umath_complex.py` | 331 | 331 |  |  |  |  |  | 100 % |
@@ -89,7 +89,7 @@ the tests of f2py, which is not a part of rustynumpy.
 | `lib/tests/test_function_base.py` | 1423 | 1423 |  |  |  |  |  | 100 % |
 | `lib/tests/test_histograms.py` | 68 | 68 |  |  |  |  |  | 100 % |
 | `lib/tests/test_index_tricks.py` | 66 | 66 |  |  |  |  |  | 100 % |
-| `lib/tests/test_io.py` | 215 | 214 |  |  |  | 1 |  | 99.53 % |
+| `lib/tests/test_io.py` | 215 | 215 |  |  |  |  |  | 100 % |
 | `lib/tests/test_loadtxt.py` | 297 | 297 |  |  |  |  |  | 100 % |
 | `lib/tests/test_mixins.py` | 11 | 11 |  |  |  |  |  | 100 % |
 | `lib/tests/test_nanfunctions.py` | 1193 | 1193 |  |  |  |  |  | 100 % |
@@ -154,11 +154,11 @@ the tests of f2py, which is not a part of rustynumpy.
 | `tests/test_warnings.py` | 1 | 1 |  |  |  |  |  | 100 % |
 | `typing/tests/test_isfile.py` | 1 |  | 1 |  |  |  |  | 0.00 % |
 | `typing/tests/test_runtime.py` | 23 | 23 |  |  |  |  |  | 100 % |
-| `Total` | 50396 | 48216 | 12 | 5 |  | 45 | 2118 | 95.67 % |
+| `Total` | 50396 | 48220 | 12 | 5 |  | 41 | 2118 | 95.68 % |
 
 "crashed" includes tests that were stopped after too long a time, and "missing" are
 tests that do not exist here, because they depend on something that NumPy has and
-rustynumpy does not. Of the 2180 tests that do not pass, 2175 cannot, since
+rustynumpy does not. The 2176 tests that do not pass cannot, since
 rustynumpy leaves out what they are about:
 
 - `_simd`, which makes NumPy's internal vector instructions callable: 2148 in `_core/tests/test_simd.py`, `_core/tests/test_simd_module.py`
@@ -166,16 +166,9 @@ rustynumpy leaves out what they are about:
 - the header files of the C API: 6 in `lib/tests/test_regression.py`, `tests/test_configtool.py`
 - the arena that NumPy keeps long strings of a StringDType array in: 5 in `_core/tests/test_stringdtype.py`
 - f2py: 4 in `tests/test_public_api.py`, `tests/test_scripts.py`, `typing/tests/test_isfile.py`
+- instructions that all processors must have, since rustynumpy runs on every one with 64 bits: 1 in `_core/tests/test_cpu_features.py`
 - raw bytes that claim to contain objects: 1 in `_core/tests/test_dtype.py`
 - dtypes that are nested in more than 100 levels: 1 in `_core/tests/test_dtype.py`
-
-The other 5 are:
-
-- `_core/tests/test_cpu_features.py::TestEnvPrivation::test_impossible_feature_disable`: skipped
-- `_core/tests/test_regression.py::TestRegression::test_dot_big_stride`: skipped
-- `_core/tests/test_strings.py::test_large_string_addition_error[S]`: xfailed
-- `_core/tests/test_ufunc.py::TestUfunc::test_identityless_reduction_huge_array`: skipped
-- `lib/tests/test_io.py::TestSaveTxt::test_large_zip`: skipped
 
 This file is generated:
 
