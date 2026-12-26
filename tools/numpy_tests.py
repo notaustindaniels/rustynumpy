@@ -246,9 +246,11 @@ def add_run_options(parser):
 
 def default_memory():
     """Half of the machine's memory, but at most 6 GB. Few tests need more."""
-    if not hasattr(os, "sysconf"):  # on Windows
+    try:
+        total = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
+    except (AttributeError, ValueError):  # Windows does not have this
         return 4
-    return min(6, os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") // (2 * 10**9))
+    return min(6, total // (2 * 10**9))
 
 
 def add_outcome_options(parser):

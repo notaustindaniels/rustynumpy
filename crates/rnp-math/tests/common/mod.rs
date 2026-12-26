@@ -27,6 +27,11 @@ pub trait Element: Copy + Debug {
         let _ = ulps;
         self.same(expected)
     }
+    /// The same, but without what C leaves open: the signs of zeros, and which part is an
+    /// infinity or a NaN.
+    fn close_enough(self, expected: Self, ulps: u32) -> bool {
+        self.close(expected, ulps)
+    }
     fn has_nan(self) -> bool {
         false
     }
@@ -124,6 +129,15 @@ macro_rules! implement_float {
                 };
                 part_is_close(self.re, expected.re) && part_is_close(self.im, expected.im)
             }
+            fn close_enough(self, expected: $complex, ulps: u32) -> bool {
+                let is_finite = |z: $complex| z.re.is_finite() && z.im.is_finite();
+                if !is_finite(expected) {
+                    return !is_finite(self);
+                }
+                // Adding zero makes a negative one positive.
+                Complex::new(self.re + 0.0, self.im + 0.0)
+                    .close(Complex::new(expected.re + 0.0, expected.im + 0.0), ulps)
+            }
         }
     )*};
 }
@@ -157,6 +171,9 @@ pub trait Outcome: Copy + Debug {
     fn read(block: &Block, column: usize, row: usize) -> Self;
     fn equals(self, expected: Self) -> bool;
     fn approximates(self, expected: Self, ulps: u32) -> bool;
+    fn roughly_approximates(self, expected: Self, ulps: u32) -> bool {
+        self.approximates(expected, ulps)
+    }
     fn has_nan(self) -> bool;
 }
 
@@ -170,6 +187,9 @@ impl<T: Element> Outcome for T {
     }
     fn approximates(self, expected: T, ulps: u32) -> bool {
         self.close(expected, ulps)
+    }
+    fn roughly_approximates(self, expected: T, ulps: u32) -> bool {
+        self.close_enough(expected, ulps)
     }
     fn has_nan(self) -> bool {
         Element::has_nan(self)
@@ -245,6 +265,9 @@ pub enum Accuracy {
     /// Like `Library`, but the function certainly comes from another library than
     /// NumPy's. C leaves it to the library which flags a NaN raises.
     OtherLibrary(u32),
+    /// A function of complex numbers from the C library of macOS, as in NumPy. What has to be
+    /// checked is that it is the right one: neither the flags nor what C leaves open.
+    Foreign(u32),
 }
 
 /// Whether the C library is glibc, as it was for the reference data.
@@ -256,6 +279,15 @@ pub fn library(ulps: u32) -> Accuracy {
         Accuracy::Library(ulps)
     } else {
         Accuracy::OtherLibrary(ulps)
+    }
+}
+
+/// The same for functions of complex numbers. On Windows, they are our own ones.
+pub fn complex_library(ulps: u32) -> Accuracy {
+    if cfg!(target_vendor = "apple") {
+        Accuracy::Foreign(ulps)
+    } else {
+        library(ulps)
     }
 }
 
@@ -343,7 +375,7 @@ impl Reference {
             let (ulps, ignored) = match accuracy {
                 Accuracy::Exact => (0, FpFlags::NONE),
                 Accuracy::Quiet => (0, FpFlags::ALL),
-                Accuracy::QuietLibrary(ulps) => (ulps, FpFlags::ALL),
+                Accuracy::QuietLibrary(ulps) | Accuracy::Foreign(ulps) => (ulps, FpFlags::ALL),
                 Accuracy::OtherLibrary(ulps) if expected.has_nan() => (
                     ulps,
                     FpFlags::UNDERFLOW | FpFlags::OVERFLOW | FpFlags::INVALID,
@@ -352,15 +384,15 @@ impl Reference {
                     (ulps, FpFlags::UNDERFLOW)
                 }
             };
-            let quiet = ignored == FpFlags::ALL;
+            let quiet = matches!(accuracy, Accuracy::Quiet | Accuracy::QuietLibrary(_));
             assert!(
                 !quiet || expected_flags.is_empty(),
                 "{name}({x:?}) is not quiet"
             );
-            let agrees = if ulps == 0 {
-                result.equals(expected)
-            } else {
-                result.approximates(expected, ulps)
+            let agrees = match accuracy {
+                Accuracy::Foreign(_) => result.roughly_approximates(expected, ulps),
+                _ if ulps == 0 => result.equals(expected),
+                _ => result.approximates(expected, ulps),
             };
             let agrees = agrees && flags.0 & !ignored.0 == expected_flags.0 & !ignored.0;
             self.checked += 1;

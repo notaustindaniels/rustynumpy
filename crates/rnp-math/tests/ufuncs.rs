@@ -6,7 +6,7 @@ mod common;
 use std::hint::black_box;
 
 use common::Accuracy::{Exact, OtherLibrary, Quiet, QuietLibrary};
-use common::{Element, Reference, exact_library, library};
+use common::{Element, Reference, complex_library, exact_library, library};
 use rnp_math::fpstatus::{FpFlags, capture};
 use rnp_math::int::Int;
 use rnp_math::{Complex, Float, c64, c128, cmath, f16, half_ops, int, real};
@@ -186,7 +186,7 @@ where
     let (c1, c2, c3) = (code.clone(), code.repeat(2), code.repeat(3));
     let a = Arguments::<Complex<T>>::new(&r);
 
-    check!(r, c1, &a.one, library(8), cmath: exp log sqrt sin cos tan sinh cosh tanh arcsin arccos
+    check!(r, c1, &a.one, complex_library(8), cmath: exp log sqrt sin cos tan sinh cosh tanh arcsin arccos
         arctan arcsinh arccosh arctanh exp2 expm1 log2 log10 log1p; (z));
     check!(r, c1, &a.one, QuietLibrary(8), cmath: absolute; (z));
     check!(r, c1, &a.one, Exact, cmath: square reciprocal negative conjugate rint; (z));
@@ -201,7 +201,7 @@ where
     check!(r, c1, &a.one, quotient, cmath: sign; (z));
     check!(r, c1, &a.one, Quiet, cmath: isnan isinf isfinite; (z));
     // Libraries compute exp(w * log(z)), whose error grows with the exponent.
-    check!(r, c2, &a.two, library(1024), cmath: power; (z, w));
+    check!(r, c2, &a.two, complex_library(1024), cmath: power; (z, w));
     check!(r, c2, &a.two, Exact, cmath: multiply divide less less_equal greater greater_equal;
         (z, w));
     check!(r, c2, &a.two, Quiet, cmath: equal not_equal maximum minimum fmax fmin; (z, w));
