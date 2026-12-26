@@ -121,8 +121,7 @@ unsafe fn scan<T: Number, const MIN: bool, const L: usize>(p: *const u8, n: usiz
         let (mut at, mut i) = (0, 0);
         while i < n && !best.is_final() {
             // The last lanes may overlap what was seen. Nothing there beats `best`.
-            let (start, len) =
-                if n - i >= L { (i, ((n - i) / L * L).min(block)) } else { (n - L, L) };
+            let (start, len) = if n - i >= L { (i, (n - i).min(block)) } else { (n - L, L) };
             let k = T::Key::best::<L>(len, |j| T::load(p.add((start + j) * z)).key::<MIN>());
             if k.beats(best) {
                 (best, at) = (k, start);
@@ -130,7 +129,12 @@ unsafe fn scan<T: Number, const MIN: bool, const L: usize>(p: *const u8, n: usiz
             i = start + len;
         }
         let len = block.min(n - at);
-        at + find::<L>(len, |i| T::load(p.add((at + i) * z)).key::<MIN>().is(best))
+        let key = |i: usize| T::load(p.add((at + i) * z)).key::<MIN>();
+        at + if best.is_final() {
+            find::<L>(len, |i| key(i).is_final())
+        } else {
+            find::<L>(len, |i| key(i).is(best))
+        }
     }
 }
 

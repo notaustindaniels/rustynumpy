@@ -237,7 +237,7 @@ np.array(['a','b'])=='a'
 np.array(3)*'a'
 a=np.arange(4.);; a**=0.5;; a
 
-# late: needs W-reduce
+# late: needs a binding of argmax (W-reduce is there, but the extension does not call it)
 np.arange(6).argmax()
 np.arange(6).argmax(1)
 

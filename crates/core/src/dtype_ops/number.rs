@@ -16,9 +16,9 @@ pub(super) trait Key: Copy + 'static {
     fn beats(self, best: Self) -> bool;
     /// NaN: the search ends here.
     fn is_final(self) -> bool;
-    /// Is this the key that was found, up to equivalent ones?
+    /// Is this the key that was found, which is not final, up to equivalent ones?
     fn is(self, found: Self) -> bool;
-    /// The best key of the `n > 0` keys that `key` returns, computed with vectors of
+    /// The best key of the `n >= L` keys that `key` returns, computed with vectors of
     /// `L` lanes if the compiler does not find a way by itself.
     fn best<const L: usize>(n: usize, key: impl Fn(usize) -> Self) -> Self;
 }
@@ -57,7 +57,7 @@ macro_rules! loops {
     };
 }
 
-/// The largest of `n` keys, a multiple of `L`.
+/// The largest of `n >= L` keys.
 ///
 /// The loops over the lanes are kept short and free of branches: only then does the
 /// compiler turn each into a few vector instructions.
@@ -68,10 +68,12 @@ fn lanes<K: Copy, const L: usize>(
     max: impl Fn(K, K) -> K,
     key: impl Fn(usize) -> K,
 ) -> K {
-    debug_assert!(n.is_multiple_of(L));
+    debug_assert!(n >= L);
     let mut lanes = [lowest; L];
     let mut i = 0;
     while i < n {
+        // The last lanes may overlap others, which makes no difference.
+        i = i.min(n - L);
         for (k, best) in lanes.iter_mut().enumerate() {
             *best = max(*best, key(i + k));
         }
@@ -100,7 +102,8 @@ macro_rules! integers {
             fn is(self, found: $t) -> bool { self == found }
             #[inline(always)]
             fn best<const L: usize>(n: usize, key: impl Fn(usize) -> $t) -> $t {
-                (0..n).fold(key(0), |best, i| best.max(key(i)))
+                let whole = (0..n / L * L).fold(key(0), |best, i| best.max(key(i)));
+                (n - L..n).fold(whole, |best, i| best.max(key(i)))
             }
         }
         impl Number for $t {
@@ -170,14 +173,16 @@ macro_rules! floats {
             #[inline(always)]
             fn is_final(self) -> bool { self.is_nan() }
             #[inline(always)]
-            fn is(self, found: $t) -> bool { self == found || (self.is_nan() && found.is_nan()) }
+            fn is(self, found: $t) -> bool { self == found }
             #[inline(always)]
             fn best<const L: usize>(n: usize, key: impl Fn(usize) -> $t) -> $t {
                 // Two passes over a block that stays in the cache. Loops that look for
                 // NaN and for maxima at the same time do not become vector loops
                 // reliably; each of these does.
-                let nan = |i: usize| key(i).is_nan() as $flag;
-                if (0..n).fold(0, |any, i| any | nan(i)) != 0 {
+                // One comparison finds the NaN of two keys.
+                let half = n.div_ceil(2);
+                let nan = |i: usize| (key(i).is_nan() | key(n - half + i).is_nan()) as $flag;
+                if (0..half).fold(0, |any, i| any | nan(i)) != 0 {
                     return <$t>::NAN;
                 }
                 lanes::<_, L>(n, <$t>::NEG_INFINITY, |a, b| if b > a { b } else { a }, key)
@@ -211,9 +216,7 @@ macro_rules! floats {
             #[inline(always)]
             fn is_final(self) -> bool { self.re.is_nan() || self.im.is_nan() }
             #[inline(always)]
-            fn is(self, found: Self) -> bool {
-                self == found || (self.is_final() && found.is_final())
-            }
+            fn is(self, found: Self) -> bool { self == found }
             #[inline(always)]
             fn best<const L: usize>(n: usize, key: impl Fn(usize) -> Self) -> Self {
                 key(vector::arg_scalar(n, &key))

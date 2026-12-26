@@ -16,10 +16,12 @@ use crate::array::NdArray;
 use crate::array::overlap::arrays_overlap;
 use crate::cast::{CastFlags, CastOpts, equiv_types, get_cast};
 use crate::create::{IntoArray, assign_element, store_weak};
-use crate::dtype::{TypeArg, TypeNum};
+use crate::dtype::{TypeArg, TypeNum, can_cast_dtypes};
 use crate::error::Result;
 use crate::loops::kernel::{Mask, run_masked};
+use crate::object::runtime;
 use crate::operand::{Operand, WeakScalar};
+use crate::scalar::Scalar;
 use crate::strided::{LoopNest, NestOrder, best_axis_order};
 use crate::{bail, errstate};
 
@@ -223,9 +225,16 @@ pub(super) fn with_identity(mut def: LoopDef, identity: &Identity) -> LoopDef {
 unsafe fn identity_of_ufunc(ctx: &LoopCtx, reduction_is_empty: bool, out: *mut u8) -> Result<bool> {
     let dtype = &ctx.dtypes[0];
     let unsigned = ctx.dtypes[1].num().is_unsigned();
-    if !unsigned && dtype.num() == TypeNum::Object && !reduction_is_empty {
+    let is_object = dtype.num() == TypeNum::Object;
+    if !unsigned && is_object && !reduction_is_empty {
         // `add` of objects that are not numbers works as long as there is something to add.
         return Ok(false);
+    }
+    if let (true, Identity::False | Identity::True) = (is_object, &ctx.ufunc.identity) {
+        let value = Scalar::Bool(ctx.ufunc.identity == Identity::True);
+        // SAFETY: the caller provides an initialised element of the dtype.
+        unsafe { runtime().from_scalar(&value)?.store(out) };
+        return Ok(true);
     }
     let value = match &ctx.ufunc.identity {
         Identity::None | Identity::Reorderable => return Ok(false),
@@ -440,6 +449,7 @@ impl Reduction<'_> {
         let overlaps = |out: &NdArray| {
             arrays_overlap(out, a) || self.mask.as_ref().is_some_and(|m| arrays_overlap(out, m))
         };
+        self.check_conversions(a)?;
         // SAFETY (both allocations): the initial values are written below.
         let target = match self.out {
             None => unsafe { new_temp_array(&data, &order, Some(&axes), None, &dtypes[0])? },
@@ -531,6 +541,30 @@ impl Reduction<'_> {
         Ok(Finished::new(self.out, target, flags))
     }
 
+    /// The iterator refuses conversions that do not exist (`npyiter_check_casting`).
+    fn check_conversions(&self, a: &NdArray) -> Result<()> {
+        let dtypes = &self.bound.dtypes;
+        let operands = [(self.out.map(NdArray::dtype), &dtypes[0]), (Some(a.dtype()), &dtypes[1])];
+        for (i, (dtype, wanted)) in operands.into_iter().enumerate() {
+            let Some(dtype) = dtype.filter(|dtype| !equiv_types(dtype, wanted)) else { continue };
+            if !can_cast_dtypes(dtype, wanted, Casting::Unsafe) {
+                bail!(
+                    Type,
+                    "Iterator operand {i} dtype could not be cast from {dtype:?} to {wanted:?} \
+                     according to the rule 'unsafe'"
+                );
+            }
+            if i == 0 && !can_cast_dtypes(wanted, dtype, Casting::Unsafe) {
+                bail!(
+                    Type,
+                    "Iterator requested dtype could not be cast from {wanted:?} to {dtype:?}, the \
+                     operand {i} dtype, according to the rule 'unsafe'"
+                );
+            }
+        }
+        Ok(())
+    }
+
     /// Run the loop over all elements, except for the first `skip` ones of the reductions,
     /// which have been copied to the result (`reduce_loop`).
     fn run_loop(&self, func: LoopFn, mut nest: BufferedNest, mut skip: usize) -> Result<()> {
@@ -572,6 +606,12 @@ impl Reduction<'_> {
         let value = NdArray::zeros((), &self.bound.dtypes[0])?;
         match &self.opts.initial {
             Initial::None => return Ok(None),
+            // The element is meant, not the array.
+            Initial::Value(Operand::Array(given))
+                if value.dtype().num() == TypeNum::Object && given.ndim() == 0 =>
+            {
+                value.assign(given)?;
+            }
             Initial::Value(Operand::Array(given)) => {
                 assign_element(&value, &given.clone().into_nested())?;
             }

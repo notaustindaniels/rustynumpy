@@ -326,7 +326,6 @@ SeedSequence(np.array(['5','6'])).pool
 SeedSequence(5,spawn_key=np.arange(3)).state
 g.integers([1j],3)
 
-# late: needs W-reduce
 PCG64(1).random_raw(1.7,False)
 PCG64(1).random_raw('a',False)
 PCG64(1).random_raw([2,'a'],False)
