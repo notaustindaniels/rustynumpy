@@ -91,3 +91,22 @@ pub fn call(case: &Case) -> Result<Value> {
 fn headers() {
     golden!("npy_headers").run(call);
 }
+
+/// Literals can be parsed from any text, with errors for what is not one.
+#[test]
+fn literals_from_text() -> Result<()> {
+    let parse = |text: &str| text.parse::<Literal>().and_then(|v| v.repr());
+    assert_eq!(
+        parse(" (1, 'a', [True, None], -2.5, 1+2j)")?,
+        "(1, 'a', [True, None], -2.5, (1+2j))"
+    );
+    let e = parse("name").unwrap_err();
+    assert_eq!(e.kind(), ErrorKind::Value);
+    assert_eq!(e.message(), "malformed node or string on line 1: <ast.Name object>");
+    for text in ["", "1 2", "(1", "$"] {
+        let e = parse(text).unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::Syntax);
+        assert_eq!(e.message(), "invalid syntax (<unknown>, line 1)");
+    }
+    Ok(())
+}

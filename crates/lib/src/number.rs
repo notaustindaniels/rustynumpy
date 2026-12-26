@@ -1,8 +1,8 @@
 //! Arithmetic of numbers as Python and NumPy's scalars do it (`scalarmath.c.src`).
 //!
 //! NumPy's functions written in Python compute with whatever they get: plain numbers follow
-//! Python's rules, NumPy scalars report floating point errors under a name of their own
-//! ("scalar add"), and arrays go through ufuncs. Arrays without axes count as scalars here.
+//! Python's rules, NumPy scalars report floating point errors and integer overflow under a name
+//! of their own ("scalar add"), and arrays go through ufuncs. Arrays without axes count as scalars here.
 
 use rustynumpy_core::args::Casting;
 use rustynumpy_core::dtype::{DType, ResultArg, TypeNum, can_cast};
@@ -167,9 +167,43 @@ fn binary(op: Op, a: Operand, b: Operand) -> Result<Operand> {
     if !is_scalar_math(&a, &b) {
         return Ok(ufunc.call([a, b])?.into());
     }
-    let (mut out, flags) = ufunc.call_status(&[a, b], &UFuncOpts::default())?;
+    let operands = [a, b];
+    let (mut out, mut flags) = ufunc.call_status(&operands, &UFuncOpts::default())?;
+    let out = out.remove(0);
+    if overflows(op, &operands, &out)? {
+        flags |= FpFlags::OVERFLOW;
+    }
     errstate::report(name, flags)?;
-    Ok(out.remove(0).into())
+    Ok(out.into())
+}
+
+/// Did an integer result wrap around? Scalars report that, unlike arrays.
+fn overflows(op: Op, [a, b]: &[Operand; 2], out: &NdArray) -> Result<bool> {
+    if !out.dtype().num().is_integer() {
+        return Ok(false);
+    }
+    let (Some(x), Some(y)) = (integer(a)?, integer(b)?) else { return Ok(false) };
+    let exact = match op {
+        Op::Add => Some(x + y),
+        Op::Subtract => Some(x - y),
+        Op::Multiply => x.checked_mul(y),
+        Op::Divide => return Ok(false),
+    };
+    Ok(exact != integer(&out.into())?)
+}
+
+/// The value of an integer with at most 64 bits or of a boolean.
+fn integer(v: &Operand) -> Result<Option<i128>> {
+    Ok(match v {
+        Operand::Weak(WeakScalar::Int(v)) => {
+            v.as_i64().map(i128::from).or_else(|| v.as_u64().map(i128::from))
+        }
+        Operand::Weak(_) => None,
+        Operand::Array(a) if a.dtype().num().is_unsigned() => {
+            Some(a.astype(DType::U64)?.item::<u64>()?.into())
+        }
+        Operand::Array(a) => Some(a.astype(DType::I64)?.item::<i64>()?.into()),
+    })
 }
 
 fn float(v: &WeakScalar) -> Result<f64> {

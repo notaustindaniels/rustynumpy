@@ -4,17 +4,18 @@
 use std::cmp::Ordering;
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
+use std::str::FromStr;
 
 use num_bigint::BigInt;
 use num_traits::{FromPrimitive, Num};
 
 use super::lexer::{Kind, Mode, Token, tokens};
-use crate::bail;
 use crate::dtype::{Descr, DescrField, Title};
 use crate::error::{Error, Result};
 use crate::pyint::PyInt;
 use crate::pytext;
 use crate::warnings::{Category, warn};
+use crate::{bail, err};
 
 /// Digits that Python converts between `int` and `str` (`sys.set_int_max_str_digits`).
 const MAX_STR_DIGITS: usize = 4300;
@@ -48,6 +49,18 @@ impl From<&str> for Literal {
 impl From<i64> for Literal {
     fn from(n: i64) -> Literal {
         Literal::Int(PyInt::from(n))
+    }
+}
+
+/// `ast.literal_eval(text)`. All texts that Python refuses with a `SyntaxError` have the same
+/// message here.
+impl FromStr for Literal {
+    type Err = Error;
+    fn from_str(text: &str) -> Result<Literal> {
+        literal_eval(&text.chars().collect::<Vec<_>>()).map_err(|e| match e {
+            ParseError::Error(e) => e,
+            ParseError::Syntax => err!(Syntax, "invalid syntax (<unknown>, line 1)"),
+        })
     }
 }
 
