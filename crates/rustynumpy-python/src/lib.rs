@@ -16,6 +16,7 @@ mod busday;
 mod capi;
 mod casting;
 mod castingimpl;
+mod cpu_features;
 mod datetime;
 mod descr;
 mod docs;

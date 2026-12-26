@@ -61,7 +61,7 @@ unsafe fn one_by_one<S: CastTo<D>, D>(src: *const S, dst: *mut D, n: usize) {
 #[cfg(target_arch = "x86_64")]
 mod x86 {
     use super::one_by_one;
-    use rnp_math::{f16, fpstatus};
+    use rnp_math::{f16, fpstatus, simd};
     use std::arch::x86_64::*;
 
     /// Numbers converted at once.
@@ -69,7 +69,7 @@ mod x86 {
 
     #[inline]
     pub fn is_available() -> bool {
-        is_x86_feature_detected!("f16c") && is_x86_feature_detected!("avx2")
+        simd::level() >= simd::Level::X86V3 && is_x86_feature_detected!("f16c")
     }
 
     /// # Safety

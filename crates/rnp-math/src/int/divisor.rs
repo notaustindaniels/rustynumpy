@@ -132,8 +132,8 @@ pub fn floor_divide_slice<T: Int>(src: &[T], divisor: T, dst: &mut [T]) {
                 *out = d.floor_divide(*x);
             }
         }
-        if is_x86_feature_detected!("avx2") {
-            // SAFETY: just checked for AVX2.
+        if crate::simd::level() >= crate::simd::Level::X86V3 {
+            // SAFETY: that level includes AVX2.
             return unsafe { avx2(src, d, dst) };
         }
     }

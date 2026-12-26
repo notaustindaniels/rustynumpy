@@ -6,6 +6,8 @@
 use super::{LoopFlags, Transfer};
 use crate::dtype::{DType, TypeNum};
 use crate::error::Result;
+#[cfg(target_arch = "x86_64")]
+use rnp_math::simd;
 use std::marker::PhantomData;
 
 const FLAGS: LoopFlags = LoopFlags::NO_FP_ERRORS.with(LoopFlags::UNALIGNED_OK);
@@ -356,7 +358,7 @@ pub(super) unsafe fn swap_adjacent<T: SwapBytes>(src: *const T, dst: *mut T, n: 
         unsafe { swap_all(src, dst, n) }
     }
     #[cfg(target_arch = "x86_64")]
-    if n >= 16 && is_x86_feature_detected!("avx2") {
+    if n >= 16 && simd::level() >= simd::Level::X86V3 {
         // SAFETY: the CPU has AVX2; otherwise guaranteed by the caller.
         return unsafe { swap_all_avx2(src, dst, n) };
     }
@@ -418,7 +420,7 @@ unsafe fn swap_strided<T: SwapBytes, const K: usize>(
         unsafe { swap_all::<T, K>(src, ss, dst, ds, n) }
     }
     #[cfg(target_arch = "x86_64")]
-    if K > 1 && n >= 16 && is_x86_feature_detected!("avx2") {
+    if K > 1 && n >= 16 && simd::level() >= simd::Level::X86V3 {
         // SAFETY: the CPU has AVX2; otherwise guaranteed by the caller.
         return unsafe { swap_all_avx2::<T, K>(src, ss, dst, ds, n) };
     }

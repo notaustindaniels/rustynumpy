@@ -148,6 +148,10 @@ pub unsafe fn value_ptr(obj: *mut ffi::PyObject, num: TypeNum) -> *mut u8 {
         match num {
             TypeNum::String => ffi::PyBytes_AsString(obj).cast::<u8>(),
             TypeNum::Void => (*obj.cast::<VoidScalarObject>()).obval,
+            TypeNum::User(class) => {
+                let header = obj.cast::<u8>().add(size_of::<ffi::PyObject>());
+                header.add(header.align_offset(class.default_dtype().alignment()))
+            }
             // All other values directly follow the header; 16 bytes is enough
             // alignment for each of them.
             _ => (&raw mut (*obj.cast::<ScalarObject<i64>>()).obval).cast(),

@@ -384,8 +384,8 @@ pub unsafe fn scalar_getbuffer(
 ) -> PyResult<()> {
     static EIGHT: isize = 8;
     let with_format = asks_for(flags, ffi::PyBUF_FORMAT);
-    let num = scalar::typenum_of(slf).filter(|num| !num.is_user());
-    if num.is_none() && with_format {
+    let num = scalar::typenum_of(slf);
+    if num.is_none_or(TypeNum::is_user) && with_format {
         return Err(PyTypeError::new_err(format!(
             "NumPy scalar {} can only exported as a buffer without format.",
             slf.repr()?
@@ -433,6 +433,7 @@ pub unsafe fn scalar_getbuffer(
                 };
                 (descr.dtype().itemsize(), format)
             }
+            TypeNum::User(_) => (scalar::api::descr_of(slf)?.dtype().itemsize(), null_mut()),
             _ if is_time => (8, c"B".as_ptr().cast_mut()),
             num => (
                 num.itemsize(),

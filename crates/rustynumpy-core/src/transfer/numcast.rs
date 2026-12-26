@@ -10,6 +10,8 @@
 
 use crate::dtype::TypeNum;
 use crate::element::Element;
+#[cfg(target_arch = "x86_64")]
+use rnp_math::simd;
 use rnp_math::{c64, c128, f16};
 use std::hint::black_box;
 
@@ -129,8 +131,8 @@ pub(super) unsafe fn cast_adjacent<S: CastTo<D>, D>(src: *const S, dst: *mut D, 
             // SAFETY: forwarded.
             unsafe { S::cast_adjacent(src, dst, n) }
         }
-        if n >= 16 && is_x86_feature_detected!("avx2") {
-            // SAFETY: the CPU has AVX2; the rest is up to the caller.
+        if n >= 16 && simd::level() >= simd::Level::X86V3 {
+            // SAFETY: that level includes AVX2; the rest is up to the caller.
             return unsafe { with_avx2(src, dst, n) };
         }
     }

@@ -9,6 +9,7 @@ pub mod alloc;
 mod append_only;
 pub mod compiled;
 pub mod conditional;
+pub mod cpu;
 pub mod creation;
 pub mod datetimes;
 pub mod dims;

@@ -17,6 +17,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub fn create(py: Python<'_>) -> PyResult<Bound<'_, PyModule>> {
     let m = PyModule::new(py, concat!(package!(), "._core._multiarray_umath"))?;
     rustynumpy_core::package::set_name(package!());
+    crate::cpu_features::add_to_module(&m)?;
     object_ops::install_hooks();
     ufunc::init(py)?;
     scalar::init(py)?;
@@ -45,10 +46,6 @@ fn add_constants(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.setattr("error", py.get_type::<PyException>())?;
     m.setattr("tracemalloc_domain", 389047)?;
     m.setattr("__version__", "3.1")?;
-    let (features, baseline, dispatch) = cpu_features(py)?;
-    m.setattr("__cpu_features__", features)?;
-    m.setattr("__cpu_baseline__", baseline)?;
-    m.setattr("__cpu_dispatch__", dispatch)?;
     m.setattr("__cpu_targets_info__", PyDict::new(py))?;
     for (name, value) in [
         ("ALLOW_THREADS", 1),
@@ -241,134 +238,6 @@ fn add_dtype_aliases(m: &Bound<'_, PyModule>) -> PyResult<()> {
         helper.call1((class, alias))?;
     }
     Ok(())
-}
-
-type CpuFeatures<'py> = (Bound<'py, PyDict>, Bound<'py, PyList>, Bound<'py, PyList>);
-
-fn cpu_features(py: Python<'_>) -> PyResult<CpuFeatures<'_>> {
-    let features = PyDict::new(py);
-    #[cfg(target_arch = "x86_64")]
-    {
-        macro_rules! detect {
-            ($($name:literal: $($feature:tt)&&+,)*) => {$(
-                features.set_item($name, true $(&& std::arch::is_x86_feature_detected!($feature))+)?;
-            )*};
-        }
-        detect! {
-            "MMX": "mmx", "SSE": "sse", "SSE2": "sse2", "SSE3": "sse3", "SSSE3": "ssse3", "SSE41": "sse4.1",
-            "POPCNT": "popcnt", "SSE42": "sse4.2",
-            "X86_V2": "sse4.2" && "popcnt" && "cmpxchg16b",
-            "AVX": "avx", "F16C": "f16c", "FMA3": "fma", "AVX2": "avx2", "CX16": "cmpxchg16b", "MOVBE": "movbe",
-            "BMI": "bmi1", "BMI2": "bmi2", "LZCNT": "lzcnt", "GFNI": "gfni", "VPCLMULQDQ": "vpclmulqdq",
-            "VAES": "vaes",
-            "X86_V3": "avx2" && "fma" && "f16c" && "bmi1" && "bmi2" && "lzcnt" && "movbe",
-            "AVX512F": "avx512f", "AVX512CD": "avx512cd", "AVX512VPOPCNTDQ": "avx512vpopcntdq",
-            "AVX512VL": "avx512vl", "AVX512BW": "avx512bw", "AVX512DQ": "avx512dq", "AVX512VNNI": "avx512vnni",
-            "AVX512IFMA": "avx512ifma", "AVX512VBMI": "avx512vbmi", "AVX512VBMI2": "avx512vbmi2",
-            "AVX512BITALG": "avx512bitalg", "AVX512FP16": "avx512fp16", "AVX512BF16": "avx512bf16",
-            "AVX512_SKX": "avx512f" && "avx512cd" && "avx512vl" && "avx512bw" && "avx512dq",
-            "X86_V4": "avx512f" && "avx512cd" && "avx512vl" && "avx512bw" && "avx512dq",
-            "AVX512_CLX": "avx512bw" && "avx512dq" && "avx512vnni",
-            "AVX512_CNL": "avx512bw" && "avx512dq" && "avx512ifma" && "avx512vbmi",
-            "AVX512_ICL": "avx512vbmi2" && "avx512bitalg" && "avx512vpopcntdq" && "avx512vnni" && "avx512ifma",
-            "AVX512_SPR": "avx512vbmi2" && "avx512bitalg" && "avx512vpopcntdq" && "avx512fp16" && "avx512bf16",
-        }
-        // SAFETY: the leaf exists on every x86-64 processor.
-        let lahf = unsafe { std::arch::x86_64::__cpuid(0x8000_0001) }.ecx & 1 != 0;
-        features.set_item("LAHF", lahf)?;
-    }
-    #[cfg(target_arch = "aarch64")]
-    for name in ["NEON", "NEON_FP16", "NEON_VFPV4", "ASIMD"] {
-        features.set_item(name, true)?;
-    }
-    // Everything NumPy knows about is listed, on every platform.
-    for name in [
-        "MMX",
-        "SSE",
-        "SSE2",
-        "SSE3",
-        "SSSE3",
-        "SSE41",
-        "POPCNT",
-        "SSE42",
-        "X86_V2",
-        "AVX",
-        "F16C",
-        "XOP",
-        "FMA4",
-        "FMA3",
-        "AVX2",
-        "LAHF",
-        "CX16",
-        "MOVBE",
-        "BMI",
-        "BMI2",
-        "LZCNT",
-        "GFNI",
-        "VPCLMULQDQ",
-        "VAES",
-        "X86_V3",
-        "AVX512F",
-        "AVX512CD",
-        "AVX512ER",
-        "AVX512PF",
-        "AVX5124FMAPS",
-        "AVX5124VNNIW",
-        "AVX512VPOPCNTDQ",
-        "AVX512VL",
-        "AVX512BW",
-        "AVX512DQ",
-        "AVX512VNNI",
-        "AVX512IFMA",
-        "AVX512VBMI",
-        "AVX512VBMI2",
-        "AVX512BITALG",
-        "AVX512FP16",
-        "AVX512BF16",
-        "AVX512_KNL",
-        "AVX512_KNM",
-        "AVX512_SKX",
-        "X86_V4",
-        "AVX512_CLX",
-        "AVX512_CNL",
-        "AVX512_ICL",
-        "AVX512_SPR",
-        "VSX",
-        "VSX2",
-        "VSX3",
-        "VSX4",
-        "VX",
-        "VXE",
-        "VXE2",
-        "NEON",
-        "NEON_FP16",
-        "NEON_VFPV4",
-        "ASIMD",
-        "FPHP",
-        "ASIMDHP",
-        "ASIMDDP",
-        "ASIMDFHM",
-        "SVE",
-        "RVV",
-        "LSX",
-    ] {
-        if !features.contains(name)? {
-            features.set_item(name, false)?;
-        }
-    }
-    let empty: [&str; 0] = [];
-    // Rust's x86-64 target only promises SSE2; everything above it is selected
-    // at run time.
-    let dispatch: &[&str] = if cfg!(target_arch = "x86_64") {
-        &["X86_V3", "X86_V4"]
-    } else {
-        &[]
-    };
-    Ok((
-        features,
-        PyList::new(py, empty)?,
-        PyList::new(py, dispatch)?,
-    ))
 }
 
 fn add_functions(m: &Bound<'_, PyModule>) -> PyResult<()> {

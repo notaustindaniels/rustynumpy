@@ -19,6 +19,8 @@ mod tests;
 use crate::datetime::error::{CheckedOp, DatetimeError};
 use crate::datetime::ops as element;
 use crate::error::Error;
+#[cfg(target_arch = "x86_64")]
+use crate::math::simd;
 use crate::ufunc::{Kernel, LoopCtx, LoopFn, StridedLoop};
 use drive::Overflow;
 
@@ -41,7 +43,7 @@ pub fn get(ufunc: &str, types: &str) -> Option<LoopFn> {
         .iter()
         .find(|entry| entry.ufunc == ufunc && entry.types.contains(&types))?;
     #[cfg(target_arch = "x86_64")]
-    if std::arch::is_x86_feature_detected!("avx2") {
+    if simd::level() >= simd::Level::X86V3 {
         return Some(entry.avx2);
     }
     Some(entry.baseline)
