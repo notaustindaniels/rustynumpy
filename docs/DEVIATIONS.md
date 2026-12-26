@@ -28,6 +28,10 @@ purpose.
   There, NumPy leaves out most of the numbers: `np.arctan2.reduce([3., 1., 4., 1., 5.])` is
   `arctan2(3, 5)`. The port gives the same result on all processors, which is that of NumPy
   without AVX-512.
+* **The last digits on Arm processors.** Compilers for C turn a multiplication and an addition into
+  a single operation there, which rounds once instead of twice. So the results of NumPy's Fourier
+  transforms, products and `einsum` can end in other digits than on x86 processors. The port
+  calculates as on the latter.
 * **Functions of complex numbers on Windows.** NumPy takes `exp`, `sin`, `sqrt` and others from
   Microsoft's C library, the port has its own ones. The last digits differ, and for numbers with
   infinities or NaN also the warnings and a few signs.
