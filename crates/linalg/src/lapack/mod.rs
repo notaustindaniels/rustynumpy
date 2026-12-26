@@ -48,5 +48,6 @@ pub mod eig_general;
 pub mod eig_symmetric;
 pub mod factor;
 pub mod householder;
+pub mod lite;
 pub mod svd;
 pub mod util;

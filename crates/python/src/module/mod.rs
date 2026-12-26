@@ -10,8 +10,8 @@
 //! | `fft._pocketfft_umath` | [`fft`] |
 //! | `random.*` | [`random`] |
 //!
-//! A name that is not ported yet stands as `missing_function(c"arange")` (or `missing_ufunc`,
-//! `missing_class`, `missing_object`). To port it, replace that one line by
+//! A name that is not ported yet stands as `missing_function(c"arange")` (or `missing_class`,
+//! `missing_object`). To port it, replace that one line by
 //! `function(Method::fastcall_keywords(c"arange", crate::array::arange))`; see [`table`].
 
 pub mod capi;

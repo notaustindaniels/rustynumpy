@@ -33,14 +33,13 @@ use pyo3::types::{PyBool, PyDict, PyFloat, PyList, PyString};
 use rustynumpy_core::error::Error;
 use rustynumpy_core::ufunc::{Identity, UFunc, table};
 
-use crate::module::placeholder::not_ported;
 use crate::runtime::call::vectorcall_of;
 use crate::runtime::objects::from_element;
 use crate::runtime::types::{
     Instance, Payload, StaticType, TypeBuilder, Visit, data, data_unchecked, new_instance,
     vectorcall_call,
 };
-use crate::runtime::{Args, Member, Method, Object, Property, errors, imports, slot};
+use crate::runtime::{Member, Method, Object, Property, errors, imports, slot};
 
 /// What an instance of `numpy.ufunc` holds.
 pub struct Ufunc {
@@ -50,8 +49,6 @@ pub struct Ufunc {
     doc: Option<Cow<'static, str>>,
     /// The Python objects that a ufunc made by `frompyfunc` refers to.
     function: Option<Arc<pyfunc::Function>>,
-    /// The full name, for a ufunc that has no loops yet: every use of it fails.
-    missing: Option<String>,
 }
 
 /// The ufunc itself.
@@ -126,20 +123,14 @@ const DICT: Member = unsafe {
 };
 
 static METHODS: &[Method] = &[
-    Method::fastcall_keywords(c"reduce", |slf, args| reduce::reduce(ready(slf)?, args)),
-    Method::fastcall_keywords(c"accumulate", |slf, args| reduce::accumulate(ready(slf)?, args)),
-    Method::fastcall_keywords(c"reduceat", |slf, args| reduce::reduceat(ready(slf)?, args)),
-    Method::fastcall_keywords(c"outer", |slf, args| call::outer(ready(slf)?, args)),
-    Method::varargs(c"at", |slf, args| at::at(ready(slf)?, args)),
-    Method::fastcall_keywords(c"resolve_dtypes", |slf, args| {
-        resolve::resolve_dtypes(ready(slf)?, args)
-    }),
-    Method::fastcall_keywords(c"_resolve_dtypes_and_context", |slf, args| {
-        resolve::resolve_dtypes_and_context(ready(slf)?, args)
-    }),
-    Method::fastcall_keywords(c"_get_strided_loop", |slf, args| {
-        resolve::get_strided_loop(ready(slf)?, args)
-    }),
+    Method::fastcall_keywords(c"reduce", reduce::reduce),
+    Method::fastcall_keywords(c"accumulate", reduce::accumulate),
+    Method::fastcall_keywords(c"reduceat", reduce::reduceat),
+    Method::fastcall_keywords(c"outer", call::outer),
+    Method::varargs(c"at", at::at),
+    Method::fastcall_keywords(c"resolve_dtypes", resolve::resolve_dtypes),
+    Method::fastcall_keywords(c"_resolve_dtypes_and_context", resolve::resolve_dtypes_and_context),
+    Method::fastcall_keywords(c"_get_strided_loop", resolve::get_strided_loop),
 ];
 
 static PROPERTIES: &[Property] = &[
@@ -166,14 +157,6 @@ static PROPERTIES: &[Property] = &[
 fn this<'a>(slf: &'a Object<'_>) -> &'a Ufunc {
     // SAFETY: only called with the `self` of methods and with objects made by `new`.
     unsafe { data_unchecked::<Ufunc>(slf) }
-}
-
-/// `self`, unless the ufunc is only a placeholder.
-fn ready<'a, 'py>(slf: &'a Object<'py>) -> PyResult<&'a Object<'py>> {
-    match &this(slf).missing {
-        None => Ok(slf),
-        Some(name) => Err(not_ported(name)),
-    }
 }
 
 /// The ufunc inside of an instance of `numpy.ufunc`.
@@ -267,31 +250,6 @@ fn make<'py>(
         core,
         doc,
         function,
-        missing: None,
-    };
-    new_instance(py, None, data)
-}
-
-/// A ufunc without loops: calls raise `NotImplementedError` with its full name.
-pub(crate) fn placeholder<'py>(
-    py: Python<'py>,
-    name: &str,
-    qualified: &str,
-    nin: usize,
-    nout: usize,
-) -> PyResult<Object<'py>> {
-    use crate::runtime::OrRaise;
-    fn fail<'py>(slf: &Object<'py>, _: Args<'_, 'py>) -> PyResult<Object<'py>> {
-        ready(slf).cloned()
-    }
-    let core = UFunc::new(name, nin, nout, Identity::None, None, Vec::new()).or_raise()?;
-    let data = Ufunc {
-        dict: PyDict::new(py).into_ptr(),
-        vectorcall: Some(vectorcall_of(fail)),
-        core: core.into(),
-        doc: None,
-        function: None,
-        missing: Some(qualified.into()),
     };
     new_instance(py, None, data)
 }

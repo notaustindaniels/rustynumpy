@@ -68,6 +68,21 @@ def bound(name, a, result_type=None, cond=None):
     return {"tol": tol}
 
 
+def direct_bound(name, a):
+    """The same for a call of a gufunc, which calculates in the precision of its loop. `a` is what the
+    matrices are at the time of the call."""
+    if name.startswith("cholesky"):
+        # Only one triangle counts.
+        half = np.tril(a) if name == "cholesky_lo" else np.triu(a)
+        a = half + np.triu(half.conj().swapaxes(-1, -2), 1) + np.tril(half.conj().swapaxes(-1, -2), -1)
+    cond = condition(a)
+    if cond is None:
+        return {}
+    eps = 2.0**-23 if a.dtype.char in "fF" else EPS
+    factor = FACTORS["qr" if name.startswith("qr") else "inv"]
+    return {"tol": factor * max(a.shape[-2:]) * eps * cond}
+
+
 def random(rng, dtype, shape):
     """Normally distributed numbers."""
     dtype = np.dtype(dtype)
@@ -756,26 +771,30 @@ def mixed():
     # The result does not depend on whether `out` lies in the memory of an operand.
     call_ = without_tol(ufunc)
     for dtype in TYPES:
-        t = {"tol": 1e-5 if dtype in "fF" else 1e-13}
         for name in ["inv", "cholesky_lo", "cholesky_up"]:
             big = np.zeros((2, 4, 4), dtype)
             big[:, :3, :3] = positive(rng, dtype, (2, 3, 3), 2)
             a = big[:, :3, :3].copy()
-            g.case("gufunc", call_, name, a, out=a, mutates=(1, "out"), **t)
+            g.case("gufunc", call_, name, a, out=a, mutates=(1, "out"), **direct_bound(name, a))
+            t = direct_bound(name, big[:, :3, :3])
             g.case("gufunc", call_, name, big[:, :3, :3], out=big[:, 1:, 1:], mutates=(1, "out"), **t)
             big[1] = big[0]
+            t = direct_bound(name, big[:1, :3, :3])
             g.case("gufunc", call_, name, big[:1, :3, :3], out=big[:, 1:, :3], mutates=(1, "out"), **t)
         a = positive(rng, dtype, (3, 3), 2)
-        g.case("gufunc", call_, "solve", a, a, out=a, mutates=(1, 2, "out"), **t)
+        g.case("gufunc", call_, "solve", a, a, out=a, mutates=(1, 2, "out"), **direct_bound("solve", a))
+        t = direct_bound("solve1", a)
         g.case("gufunc", call_, "solve1", a, a[1], out=a[:, 2], mutates=(1, 2, "out"), **t)
+        t = direct_bound("det", a)
         g.case("gufunc", call_, "det", a, out=a[1, 1:2].reshape(()), mutates=(1, "out"), **t)
         if dtype in "dD":
             a = random(rng, dtype, (4, 3))
-            g.case("gufunc", call_, "qr_r_raw", a, out=a[2], mutates=(1, "out"), **t)
+            g.case("gufunc", call_, "qr_r_raw", a, out=a[2], mutates=(1, "out"), **direct_bound("qr", a))
             a = random(rng, dtype, (4, 3))
             out = np.zeros((2, 3), "D")
-            g.case("gufunc", call_, "qr_r_raw", a, out=out, mutates=(1, "out"), **t)
+            g.case("gufunc", call_, "qr_r_raw", a, out=out, mutates=(1, "out"), **direct_bound("qr", a))
             a = random(rng, dtype, (4, 3))
+            t = direct_bound("qr", a)
             tau = _umath_linalg.qr_r_raw(a)
             g.case("gufunc", call_, "qr_reduced", a, tau, out=a, mutates=(1, "out"), **t)
     g.save()

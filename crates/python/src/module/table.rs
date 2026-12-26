@@ -7,7 +7,7 @@
 //!     function(Method::fastcall(c"where", where_)),
 //!     class(c"flatiter", &FLATITER),
 //!     int(c"BUFSIZE", 8192),
-//!     missing_ufunc(c"fft", 2, 1),       // until it is ported
+//!     missing_function(c"arange"),        // until it is ported
 //! ];
 //! ```
 
@@ -42,8 +42,8 @@ enum Make {
     Alias(&'static str),
     Import(&'static str, &'static str),
     Ufunc(&'static LazyLock<UFunc>),
+    OwnUfunc(&'static LazyLock<UFunc>, &'static str),
     MissingFunction,
-    MissingUfunc(usize, usize),
     MissingClass(placeholder::Class),
     MissingObject,
 }
@@ -59,6 +59,14 @@ pub const fn class(name: &'static CStr, class: &'static StaticType) -> Entry {
 /// A ufunc of NumPy's table.
 pub const fn ufunc(name: &'static CStr, ufunc: &'static LazyLock<UFunc>) -> Entry {
     Entry { name, make: Make::Ufunc(ufunc) }
+}
+/// A ufunc that only this module has, and its docstring without the line with the arguments.
+pub const fn own_ufunc(
+    name: &'static CStr,
+    ufunc: &'static LazyLock<UFunc>,
+    doc: &'static str,
+) -> Entry {
+    Entry { name, make: Make::OwnUfunc(ufunc, doc) }
 }
 /// Any object, made when the module starts.
 pub const fn object(
@@ -87,10 +95,6 @@ pub const fn import(name: &'static CStr, module: &'static str, attr: &'static st
 /// A function that is not ported: calling it raises `NotImplementedError`.
 pub const fn missing_function(name: &'static CStr) -> Entry {
     Entry { name, make: Make::MissingFunction }
-}
-/// A ufunc that is not ported, with its number of inputs and outputs.
-pub const fn missing_ufunc(name: &'static CStr, nin: usize, nout: usize) -> Entry {
-    Entry { name, make: Make::MissingUfunc(nin, nout) }
 }
 /// A type that is not ported: creating an instance raises `NotImplementedError`. `full_name` is its
 /// name with the module it claims to be from.
@@ -144,6 +148,7 @@ impl Entry {
             Make::Class(class) => Ok(class.get(py)?.into_any()),
             Make::Object(make) => make(py),
             Make::Ufunc(ufunc) => crate::ufunc::object(py, ufunc).cloned(),
+            Make::OwnUfunc(ufunc, doc) => crate::ufunc::new(py, &***ufunc, Some(*doc)),
             Make::Int(value) => Ok(value.into_pyobject(py)?.into_any()),
             Make::Float(value) => Ok(PyFloat::new(py, *value).into_any()),
             Make::Text(value) => Ok(PyString::new(py, value).into_any()),
@@ -152,10 +157,6 @@ impl Entry {
             Make::Import(from, attr) => py.import(*from)?.getattr(*attr),
             Make::MissingFunction => {
                 placeholder::function(self.name, qualified()?, &module.name()?)
-            }
-            Make::MissingUfunc(nin, nout) => {
-                let (name, qualified) = (self.name.to_string_lossy(), qualified()?);
-                crate::ufunc::placeholder(py, &name, &qualified.to_string_lossy(), *nin, *nout)
             }
             Make::MissingClass(class) => class.make(module, qualified()?),
             Make::MissingObject => placeholder::object(qualified()?),

@@ -1,6 +1,8 @@
 //! `numpy.fft._pocketfft_umath` (`fft/_pocketfft_umath.cpp`).
 
-use super::table::{Entry, Module, missing_ufunc};
+use rustynumpy_fft::gufuncs;
+
+use super::table::{Entry, Module, own_ufunc};
 
 /// The module.
 pub static MODULE: Module =
@@ -8,9 +10,9 @@ pub static MODULE: Module =
 
 #[rustfmt::skip]
 static ENTRIES: &[Entry] = &[
-    missing_ufunc(c"fft", 2, 1),
-    missing_ufunc(c"ifft", 2, 1),
-    missing_ufunc(c"rfft_n_even", 2, 1),
-    missing_ufunc(c"rfft_n_odd", 2, 1),
-    missing_ufunc(c"irfft", 2, 1),
+    own_ufunc(c"fft", &gufuncs::FFT, "complex forward FFT\n"),
+    own_ufunc(c"ifft", &gufuncs::IFFT, "complex backward FFT\n"),
+    own_ufunc(c"rfft_n_even", &gufuncs::RFFT_N_EVEN, "real forward FFT for even n\n"),
+    own_ufunc(c"rfft_n_odd", &gufuncs::RFFT_N_ODD, "real forward FFT for odd n\n"),
+    own_ufunc(c"irfft", &gufuncs::IRFFT, "real backward FFT\n"),
 ];

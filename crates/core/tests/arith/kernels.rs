@@ -480,12 +480,21 @@ fn many_numbers() {
 fn memory() {
     let names = "absolute conjugate negative positive reciprocal sign square _ones_like divide \
                  floor_divide remainder divmod";
+    // One type for every version of the code.
+    stay_in_memory(names, if cfg!(miri) { "hleF" } else { "bBhHiIlLefdFD" });
+}
+
+/// The same for products of complex numbers, whose two sizes have loops of their own.
+#[test]
+fn memory_of_products() {
+    stay_in_memory("multiply", "FD");
+}
+
+fn stay_in_memory(names: &str, types: &str) {
     for name in names.split_whitespace() {
         for row in ufunc(name).types() {
             let (inputs, _) = row.split_once("->").unwrap();
             let c = inputs.chars().next().unwrap();
-            // One type for every version of the code.
-            let types = if cfg!(miri) { "hleF" } else { "bBhHiIlLefdFD" };
             if !types.contains(c) || inputs.chars().any(|x| x != c) {
                 continue;
             }

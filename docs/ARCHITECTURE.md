@@ -431,6 +431,13 @@ edges exist; add files below a directory you own instead of touching `lib.rs` an
   shared object, `np.dtype('S5').itemsize` is 1 from then on.
 * The singular value decomposition of a matrix with an infinity and no NaN gives NaN for all values and vectors. NumPy
   mostly gives NaN values with arbitrary vectors, and infinite values for some sizes.
+* `linalg.cond` takes a 0-d array as `p` for a number. NumPy raises a `TypeError`, because arrays cannot be looked up in
+  a dictionary.
+* The floating point errors of `numpy.linalg` for NaN and infinite input can differ, where NumPy's depend on the unused
+  parts of vector registers in its BLAS and LAPACK. Ufuncs of `_umath_linalg` report `invalid` or nothing.
+* `linalg.lapack_lite` raises a `ValueError` for wrong arguments, as the `xerbla` in NumPy's source does. The OpenBLAS of
+  the published NumPy prints the text and goes on. Arrays that are too small for the given dimensions, which NumPy
+  overruns, and read-only ones are a `LapackError`.
 * `a.astype(dtype, order='F')` with a subarray dtype gives the same values as with `order='C'`. NumPy mixes them up and
   reads beyond its memory, e.g. for a 2x2 array and `('i4', (2,))`.
 * `gcd` and `lcm` of objects raise a `ValueError` as soon as a remainder is NaN. NumPy never returns.
