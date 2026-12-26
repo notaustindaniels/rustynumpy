@@ -32,6 +32,12 @@ impl Shape {
     }
 }
 
+/// Whether an array counts as a single number, by which all elements of the other one are
+/// multiplied.
+pub(super) fn is_single_number(array: &RawArray) -> bool {
+    Shape::of(array) == Shape::Scalar
+}
+
 /// The array, or a copy if the distances between its elements are not multiples of their
 /// size. The functions of BLAS take all other strides, also those for which NumPy makes a
 /// copy (`_bad_strides`).

@@ -1,10 +1,11 @@
 //! Determinants: `slogdet` and `det`.
 //!
 //! These loops leave the floating point flags of their computations in place, so an
-//! overflow of the determinant is reported to the user. Only the invalid flag is set
-//! explicitly, if and only if a result is NaN: the compiler is free to use vector
-//! instructions with garbage in unused lanes for complex numbers, which may raise it for
-//! no reason, and Rust's comparisons do not have to raise it for NaN, as C's do.
+//! overflow of the determinant is reported to the user. Only the invalid flag needs
+//! care: it is set if there is a NaN, because Rust's comparisons do not have to raise it
+//! for NaN, as C's do. For complex numbers it is set only then, because the compiler is
+//! free to use vector instructions with garbage in unused lanes, which may raise it for
+//! no reason.
 
 use super::layout::Layout;
 use super::{elements, for_each, have_memory};
@@ -63,10 +64,18 @@ unsafe fn determinants<T: Scalar, const N: usize>(
         unsafe { layout.read(p[0], a) };
         let (sign, log) = factor(a, &mut pivots);
         nan |= write(p, sign, log);
+        if T::COMPLEX {
+            // The determinant of a singular matrix is zero whatever else is in it.
+            nan |= (0..n).any(|j| (0..n).any(|i| a.at(i, j).has_nan()));
+        }
     });
-    let harmless = FpFlags(fpstatus::take().0 & !FpFlags::INVALID.0);
-    let invalid = if nan { FpFlags::INVALID } else { FpFlags::NONE };
-    fpstatus::raise(earlier.union(harmless).union(invalid));
+    let mut raised = fpstatus::take();
+    if nan {
+        raised |= FpFlags::INVALID;
+    } else if T::COMPLEX {
+        raised = FpFlags(raised.0 & !FpFlags::INVALID.0);
+    }
+    fpstatus::raise(earlier | raised);
 }
 
 /// `(m,m)->(),()`: sign and logarithm of the determinant.

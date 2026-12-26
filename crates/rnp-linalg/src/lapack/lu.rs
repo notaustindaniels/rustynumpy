@@ -283,10 +283,17 @@ unsafe fn subtract_group<S: Simd, T: Scalar<Real = S::E>, const C: usize>(
 }
 
 /// `x *= f` for `len` reals.
+///
+/// Zero times anything is zero, as in the routines that OpenBLAS has written itself. The
+/// reciprocal of an infinite pivot is zero, so this decides what becomes of matrices with
+/// infinities: `det([[inf, 1], [inf, 2]])` is not NaN.
 #[inline(always)]
 pub(crate) unsafe fn scale_column<S: Simd, T: Scalar<Real = S::E>>(len: usize, f: T, x: *mut T) {
     // SAFETY: forwarded.
     unsafe {
+        if f == T::zero() {
+            return core::slice::from_raw_parts_mut(x, len / T::PARTS).fill(T::zero());
+        }
         let k = factors::<S, T>(f, false);
         let p = x as *mut S::E;
         let mut i = 0;

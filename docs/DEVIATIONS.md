@@ -29,12 +29,16 @@ purpose.
   `LinAlgError`, the rank at the threshold, or the order of the eigenvalues of a large
   nonsymmetric matrix can differ for that reason. Products of matrices with whole numbers are
   exact. `lstsq` and `svd` always return, also for matrices with infinities or NaN, where
-  LAPACK may run forever. Only products with at least 192³ multiplications use threads;
+  LAPACK may run forever. `det`, `inv` and `solve` give NaN for a matrix with NaN, where
+  OpenBLAS's search for the largest number of a column goes wrong and NumPy may call the
+  matrix singular or return ordinary numbers. Only products with at least 192³ multiplications use threads;
   `RNP_NUM_THREADS`, `OPENBLAS_NUM_THREADS` or `OMP_NUM_THREADS` limit their number.
 * **`fmax` and `fmin` of zeros with different signs** always return the second one. In NumPy
   it depends on the length of the array.
 * **Stray floating-point warnings** of NumPy are missing, for example an "overflow" in
-  `np.fft.fft` of infinite numbers that comes from the vectorisation of the C++ code.
+  `np.fft.fft` of infinite numbers that comes from the vectorisation of the C++ code, or an
+  "invalid value" in products of matrices with infinities that comes from the padding in
+  OpenBLAS.
 
 ## Strings
 
@@ -44,9 +48,9 @@ purpose.
   fail. Without the lock, loops over such arrays have to keep the GIL.
 * **Mistakes of NumPy with `StringDType` are not repeated** where they give wrong results:
   string functions respect the byte order of integers, `argsort(axis=None)` and `lexsort`
-  work for arrays that are not contiguous, arrays can be assigned to parts of themselves
-  (`a.flat = a`), and errors about dates do not quote what happens to be in memory after the
-  text.
+  work for arrays that are not contiguous, short strings survive if they are copied onto
+  themselves, as by `a.cumsum(out=a)` or `a.flat = a`, and errors about dates do not quote
+  what happens to be in memory after the text.
 * **Searches in long strings of dtype `U` are right.** If a string has at least 2500
   characters, NumPy's `find`, `count` and similar functions can find some substrings that
   consist of repetitions where they are not, or miss them. For the same reason, NumPy's
@@ -60,10 +64,22 @@ The port raises an exception or returns something sensible instead.
   `numpy.linalg.lapack_lite`, the ufuncs behind `np.strings` with an output that is too
   short, or the states of bit generators and dtypes, raise exceptions or are cut off.
 * `np.einsum('ii->i', np.ones((0, 3)))` raises a `ValueError` and does not return three
-  numbers from somewhere in memory. A letter may occur more than 127 times in the subscripts.
+  numbers from somewhere in memory, nor does it if a letter stands for axes of length 0 and
+  1. A letter may occur more than 127 times in the subscripts.
+* `np.fft.irfft`, `hfft`, `irfft2` and `irfftn` along an axis without elements give zeros
+  and do not read what is behind the array.
+* `np.vecmat` of complex numbers respects the strides of its output, for example with
+  `order='F'`. NumPy writes all of it as if it were contiguous.
 * Read-only arrays are never written to. In NumPy, `ufunc.at` does not notice them if there is
   an integer index for every axis, nor does an assignment of a number to `.real` of an array
   without dimensions.
+* `ufunc.at` always broadcasts the second operand like an assignment does. If a
+  one-dimensional array has an index with more axes, NumPy adds numbers from beside the operand
+  instead. It also crashes if dates or timedeltas do not fit into the unit of the loop, where
+  the port raises an `OverflowError`.
+* An output with a step does not harm the results. In NumPy, `isfinite`, `isinf`, `isnan` and
+  `signbit` only write some of them if there are 16 or more, and `np.vecmat` puts complex
+  numbers into the gaps, or behind the end of the array.
 * Results that NumPy leaves unwritten when a calculation is not finished, such as the output of
   `np.power` after "Integers to negative integer powers are not allowed", hold what has been
   calculated so far, and zeros or old values in the rest. `np.unpackbits` with a `count` adds
@@ -84,6 +100,10 @@ The port raises an exception or returns something sensible instead.
   without AVX512-FP16, lists that contain themselves in object arrays, `np.busday_count` with
   the last possible dates, `np.fill_diagonal` with a duration for an array of durations
   without a unit, and memory maps of strings without a size work or raise an exception.
+* In `np.random`, exceptions are raised for an `out` that is no array, for bounds without
+  elements if `integers` or `randint` have a `size` with some, for methods with another object
+  as `self`, such as `np.random.Generator.random(5)`, and if a seed sequence that is written in
+  Python returns too few numbers.
 * Neighborhood iterators work wherever they are moved to. In a one-dimensional array, NumPy's
   still show the surroundings of the first elements after `PyArray_ITER_GOTO1D`.
 
@@ -97,8 +117,6 @@ NumPy's other mistakes are repeated if somebody could rely on them, for example 
   and `.npz` without objects are the same in both.
 * `np.show_config()` describes the Rust build. `rustynumpy.__version__` is the version of
   NumPy, and `rustynumpy.__rustynumpy_version__` that of the port.
-* Functions of `np.random` have no `__code__`. In NumPy they do because they are made by
-  Cython.
 * If several comparisons or additions of an object array fail, only the first exception is
   raised, and the loop stops there. NumPy may go on.
 * More or less memory is used in places: sorting needs a buffer that NumPy does not need, and

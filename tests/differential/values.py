@@ -317,6 +317,38 @@ def array(rng, dtype, shape, layout=0.6, writeable=False):
     return laid_out(rng, text, shape, layout, dtype != "T", writeable)
 
 
+def whole(rng, dtype, shape, layout=0.6, largest=9, special=()):
+    """An array of small whole numbers of any numeric dtype, or of objects.
+
+    Sums of their products are exact. For other numbers the results of BLAS depend on the
+    order in which it adds them, which no other library has to have. The `special` ones, like
+    ``np.inf``, take the place of a few floating-point numbers.
+    """
+    kind = dtype.lstrip("<>=|")[0]
+    if kind not in "iufcO":
+        return array(rng, dtype, shape, layout)
+    low = 0 if kind == "u" else -largest
+    size = math.prod(shape)
+    if size > 40:
+        numbers = f"np.arange({size}) * {rng.choice([1, 3, 5, 7])} % {largest - low + 1}"
+        text = f"({numbers} - {-low})" if low else f"({numbers})"
+        if kind == "c":
+            text = f"({text} * {rng.choice(['1j', '(1-1j)', '(1+1j)'])})"
+        return laid_out(rng, f"{text}.reshape({shape}).astype({dtype!r})", shape, layout)
+
+    def number():
+        real, imag = rng.randint(low, largest), rng.randint(low, largest)
+        if special and kind in "fc" and rng.random() < 0.1:
+            real = rng.choice(special)
+            return f"complex({', '.join(rng.sample([str(real), str(imag)], 2))})" if kind == "c" else real
+        return f"{real}{imag:+}j" if kind == "c" else str(real)
+
+    text = f"np.array({nested(rng, shape, number)}, dtype={dtype!r})"
+    if size == 0:
+        text = f"np.zeros({shape}, dtype={dtype!r})"
+    return laid_out(rng, text, shape, layout)
+
+
 def strings(rng, shape, layout=0.6, writeable=False):
     """An array of a StringDType, maybe with missing values."""
     arguments = rng.choice(list(STRING_DTYPES))
@@ -357,6 +389,20 @@ def exponents(rng, shape):
     return f"np.array({nested(rng, shape, lambda: str(rng.randint(-2, 5)))}, dtype='O').reshape({shape})"
 
 
+def exact(rng, dtype, shape, layout=0.6):
+    """An array of small integers, whose products can be added in any order.
+
+    Only the signs of zeros still depend on it, which ``# ulps: 1`` ignores.
+    """
+    size, least = math.prod(shape), 0 if dtype[0] == "u" else -5
+    text = f"np.array({nested(rng, shape, lambda: str(rng.randint(least, 5)))}).reshape({shape})"
+    if size > 12:
+        text = f"(np.arange({size}).reshape({shape}) % 11 {'- 5' if least else '// 2'})"
+    if dtype[0] == "c" and rng.random() < 0.7:
+        text = f"({text} * (1 - 2j))"
+    return laid_out(rng, f"{text}.astype({dtype!r})", shape, layout)
+
+
 def any_array(rng, dtype, shape, layout=0.6, writeable=False):
     """Like `array`, but also for ``T``, a StringDType, and with better objects."""
     if dtype in ["O", "T"]:
@@ -365,10 +411,11 @@ def any_array(rng, dtype, shape, layout=0.6, writeable=False):
     return array(rng, swapped(rng, dtype, 0.08), shape, layout, writeable)
 
 
-def laid_out(rng, text, shape, probability=0.6, bytewise=True, writeable=False):
-    """The same array, maybe with another layout in memory. The shape stays the same.
+def laid_out(rng, text, shape, probability=0.6, bytewise=True, writeable=False, exact=False):
+    """An array of the same shape, maybe with another layout in memory.
 
-    Without `bytewise`, the dtype is one that cannot be used with memory from elsewhere.
+    Without `bytewise`, the dtype is one that cannot be used with memory from elsewhere. If
+    it has to be `exact`, the elements stay the same, too.
     """
     if rng.random() >= probability:
         return text
@@ -378,7 +425,7 @@ def laid_out(rng, text, shape, probability=0.6, bytewise=True, writeable=False):
         choices += ["reversed", "strided"]
     if not writeable:
         choices.append("readonly")
-        if ndim >= 1:
+        if ndim >= 1 and not exact:
             choices.append("broadcast")
     if ndim >= 2:
         choices += ["fortran", "transposed", "moved"]
@@ -391,6 +438,8 @@ def laid_out(rng, text, shape, probability=0.6, bytewise=True, writeable=False):
         return f"{text}.copy()"
     if chosen == "reversed":
         axis = rng.randrange(ndim)
+        if exact:
+            text = f"np.flip({text}, {axis}).copy()"
         return f"np.flip({text}, {axis})"
     if chosen == "strided":
         axis = rng.randrange(ndim)
@@ -467,6 +516,14 @@ OTHER_SCALARS = [
 def any_scalar(rng):
     """A scalar of the package, of which many are no numbers."""
     return rng.choice(OTHER_SCALARS) if rng.random() < 0.7 else scalar(rng)
+
+
+def subclass(rng, text, ndim):
+    """An array as an instance of a class that is derived from `ndarray`."""
+    if ndim == 2 and rng.random() < 0.5:
+        return f"np.asmatrix({text})"
+    options = rng.choice(["", "", "'__array_priority__': 5.0", "'__array_priority__': -5.0"])
+    return f"{text}.view(type('Sub', (np.ndarray,), {{{options}}}))"
 
 
 def axis(rng, ndim, none=0.2, several=0.2, wrong=0.03):

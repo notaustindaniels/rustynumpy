@@ -169,8 +169,10 @@ pub fn vdot<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
         let flags = ArrayFlags::ALIGNED.into();
         from_any(obj, &Wanted::from(&dtype), 0, 0, flags)
     };
+    // An `np.matrix` still has two axes after that, and only the first one counts. The second
+    // array must have as many elements as the first one, nevertheless.
     let a = reshape_to_dims(&array(a)?.0, &[-1])?;
-    let b = reshape_to_dims(&array(b)?.0, a.dims())?;
+    let b = reshape_to_dims(&array(b)?.0, &[a.size() as isize])?;
     let result = output(&a, &b, None, &[], &dtype)?;
     {
         let (a, b, result) = (a.raw(), b.raw(), result.raw());

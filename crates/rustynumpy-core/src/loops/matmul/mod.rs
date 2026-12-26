@@ -397,9 +397,7 @@ unsafe fn vecmat<T: Scalar + Term<Sum = T>, const CONJUGATE: bool>(
                     conj: true,
                     ..operand::<T>(a, 0, is1_n)
                 };
-                let (m, n, matrix) = (m as usize, n as usize, operand(b, is2_n, is2_m));
-                let (one, zero) = (T::one(), T::zero());
-                blas::gemm(1, m, n, one, row, matrix, zero, c.cast(), 0, os_m / size);
+                gemm::<T>(row, operand(b, is2_n, is2_m), c, 0, os_m, 1, n, m);
                 continue;
             }
             for j in 0..m {

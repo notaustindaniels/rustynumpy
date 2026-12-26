@@ -28,10 +28,15 @@ pub(super) fn register(ufunc: &mut Ufunc) {
         }
         let classes: SmallVec<[DTypeClass; 5]> =
             operands.iter().map(|&kind| fixed::class(kind)).collect();
+        // Holding the interpreter lock keeps other threads from freeing the strings.
+        // NumPy has the locks of the allocators for that.
+        let mut flags = LoopFlags::NEEDS_HOST | LoopFlags::NO_FP_ERRORS | LoopFlags::UNALIGNED_OK;
+        if matches!(name, "str_len" | "minimum" | "maximum") {
+            // These go on after a missing string.
+            flags |= LoopFlags::DEFERS_ERRORS;
+        }
         ufunc.add_method(ArrayMethod {
-            // Holding the interpreter lock keeps other threads from freeing the
-            // strings. NumPy has the locks of the allocators for that.
-            flags: LoopFlags::NEEDS_HOST | LoopFlags::NO_FP_ERRORS | LoopFlags::UNALIGNED_OK,
+            flags,
             resolve,
             func: Some(LoopFn::Strided(func)),
             ..ArrayMethod::new(format!("string_{name}"), nin, &classes)

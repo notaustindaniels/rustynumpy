@@ -19,6 +19,8 @@ the smallest code that shows it. Crashes and endless loops count as differences.
 ``fuzz NAME.FUNCTION`` takes another function of the file, for code of one sort only.
 
 A comment ``# ulps: 4`` in the code allows this distance between floating-point numbers.
+``# close: 1e-9`` allows errors of this size, compared to 1 or to the largest number in the
+array: for results of matrix factorizations, which depend on how BLAS and LAPACK round.
 Differences that are intended are in ``known.py``.
 """
 
@@ -58,6 +60,8 @@ ENVIRONMENT = {
     # With AVX-512, NumPy calculates many functions with a library of Intel, whose results
     # differ in the last bits. Without it both use the same algorithms.
     "NPY_DISABLE_CPU_FEATURES": "X86_V4 AVX512_ICL AVX512_SPR",
+    # What becomes of zeros with a sign, infinities and NaN depends on the processor, too.
+    "OPENBLAS_CORETYPE": "Haswell",
     # Threads do not help with small arrays.
     "OPENBLAS_NUM_THREADS": "1",
     # All memory comes from `malloc`, which can fill it with garbage (see garbage.py).
@@ -76,6 +80,7 @@ NESTING = 30
 # Running code ----------------------------------------------------------------
 
 Outcome = collections.namedtuple("Outcome", "value variables error warnings output")
+TOLERANCE = re.compile(r"# (ulps|close): ([\d.e-]+)")
 
 
 class Code:
@@ -89,8 +94,8 @@ class Code:
             last = ast.Expression(tree.body.pop().value)
             self.expression = compile(last, "<code>", "eval")
         self.statements = compile(tree, "<code>", "exec") if tree.body else None
-        found = re.search(r"# ulps: (\d+)", text)
-        self.ulps = int(found[1]) if found else 0
+        found = TOLERANCE.search(text)
+        self.tolerance = {found[1]: float(found[2])} if found else {}
 
     def run(self, np, prepare=lambda: None):
         # The settings of NumPy are context variables, so they end with the code.
@@ -174,7 +179,10 @@ def helpers_for(np):
         except Exception as e:
             return clean(f"{type(e).__name__}: {e}")
 
-    helpers = [unaligned, readonly, path, Index, Subclass, attempt]
+    # The type of the numbers for which NumPy's tests define a dtype.
+    rational = importlib.import_module(f"{np.__name__}._core._rational_tests").rational
+
+    helpers = [unaligned, readonly, path, Index, Subclass, attempt, rational]
     _HELPERS[np.__name__] = {helper.__name__: helper for helper in helpers}
     return _HELPERS[np.__name__]
 
@@ -202,8 +210,9 @@ def path(content=None, suffix=""):
 
 
 def clean(text):
-    """Removes what must differ from a message: the name of the package and addresses."""
+    """Removes what must differ from a message: the package's name and folder, and addresses."""
     text = text.replace("rustynumpy", "numpy")
+    text = re.sub(r"""(?<=["'])/[\w./-]*/(?=numpy/)""", "", text)
     return re.sub(r"\b0x[0-9a-fA-F]{6,}", "0x...", text)
 
 
@@ -213,10 +222,11 @@ def clean(text):
 class Comparison:
     """Finds the first difference between two results. Its methods return it as text, or None."""
 
-    def __init__(self, numpy, port, ulps=0):
+    def __init__(self, numpy, port, ulps=0, close=0):
         self.numpy = numpy
         self.port = port
         self.ulps = ulps
+        self.close = close
 
     def outcomes(self, x, y):
         if x.error is not None or y.error is not None:
@@ -275,6 +285,9 @@ class Comparison:
             return self.first((f"{path}[{i}]", v, w) for i, (v, w) in enumerate(zip(x, y)))
         if isinstance(x, str):
             x, y = clean(x), clean(y)
+        if isinstance(x, (bytes, bytearray)):
+            # Pickles have the names of modules in them.
+            y = y.replace(b"rustynumpy", b"numpy")
         if isinstance(x, (int, str, bytes, bytearray, range, type(None))):
             if x != y:
                 return f"value: {path} is {show(y)} instead of {show(x)}"
@@ -292,6 +305,8 @@ class Comparison:
                 (f"{path}.{name}", getattr(x, name), getattr(y, name))
                 for name in ("format", "itemsize", "shape", "strides", "readonly", "nbytes")
             ) or self.bytes(x, y, path)
+        if isinstance(x, types.ModuleType):
+            return self.values(x.__name__, y.__name__, f"{path}.__name__")
         if isinstance(x, self.numpy.random.BitGenerator):
             return self.values(x.state, y.state, f"{path}.state")
         if isinstance(x, self.numpy.random.Generator):
@@ -402,6 +417,9 @@ class Comparison:
             same |= numpy.isnan(x) & numpy.isnan(y)
             if self.ulps:
                 same |= numpy.abs(x - y) <= self.ulps * numpy.spacing(numpy.maximum(abs(x), abs(y)))
+            if self.close:
+                largest = abs(x[numpy.isfinite(x)]).max(initial=1)
+                same |= abs(x - y) <= max(self.close, 8 * numpy.finfo(x.dtype).eps) * largest
         wrong = [tuple(int(n) for n in i) for i in numpy.argwhere(~same)]
         return self.wrong(x, y, wrong, path)
 
@@ -488,7 +506,7 @@ class Packages:
         self.note(text, "R")
         y = code.run(self.port)
         self.note(text, "C")
-        difference = Comparison(self.numpy, self.port, code.ulps).outcomes(x, y)
+        difference = Comparison(self.numpy, self.port, **code.tolerance).outcomes(x, y)
         if difference is None or self.known.reason(text, difference):
             return None
         if self.depends_on_chance(code, x):
@@ -503,7 +521,8 @@ class Packages:
         again = code.run(self.numpy, lambda: self.garbage.use(byte))
         self.garbage.end()
         self.note(code.text, "C")
-        return Comparison(self.numpy, self.numpy, code.ulps).outcomes(outcome, again) is not None
+        comparison = Comparison(self.numpy, self.numpy, **code.tolerance)
+        return comparison.outcomes(outcome, again) is not None
 
 
 # Making code smaller ---------------------------------------------------------
@@ -519,7 +538,7 @@ def kind_of(difference):
 def shrink(text, difference, packages, trials=3000):
     """Returns shorter code with the same kind of difference, and that difference."""
     kind = kind_of(difference)
-    comment = re.search(r"# ulps: \d+", text)
+    comment = TOLERANCE.search(text)
     comment = f"  {comment[0]}" if comment else ""
     progress = True
     while progress and trials > 0:
@@ -573,10 +592,16 @@ def source(tree):
         pass
 
 
+# A shorter one would often be another dtype: 'f' for 'f2'.
+DTYPE = re.compile(r"[<>=|]?[a-zA-Z]\d+(\[\w+\])?")
+
+
 def parts(node):
     """Expressions that can take the place of another one."""
     if isinstance(node, ast.Constant):
         value = node.value
+        if isinstance(value, str) and DTYPE.fullmatch(value):
+            return
         if isinstance(value, (str, bytes)) and len(value) > 1:
             yield ast.Constant(value[: len(value) // 2])
             yield ast.Constant(value[1:])
@@ -654,8 +679,9 @@ def work(options):
         kind = (kind_of(difference), *called(text))
         if kind not in seen:
             seen.add(kind)
-            text, difference = shrink(text, difference, packages)
-            print(json.dumps({"code": text, "difference": difference}), file=messages, flush=True)
+            shorter, difference = shrink(text, difference, packages)
+            message = {"code": shorter, "difference": difference, "original": text}
+            print(json.dumps(message), file=messages, flush=True)
     print(json.dumps({"count": count}), file=messages, flush=True)
 
 
@@ -674,12 +700,12 @@ class Report:
         self.stock = {}
         self.count = 0
 
-    def add(self, code, difference):
+    def add(self, code, difference, original=None):
         kind = (kind_of(difference), *called(code))
         with self.lock:
             old = self.found.get(kind)
             if old is None or len(code) < len(old[0]):
-                self.found[kind] = (code, difference)
+                self.found[kind] = (code, difference, original)
 
     def add_stock(self, code, what):
         """Adds something that is wrong with NumPy itself."""
@@ -721,7 +747,7 @@ def supervise(options, seed, report):
                 if "stock" in message:
                     report.add_stock(message["code"], message["stock"])
                 elif "code" in message:
-                    report.add(message["code"], message["difference"])
+                    report.add(**message)
                 else:
                     with report.lock:
                         report.count += message["count"]
@@ -783,8 +809,10 @@ def fuzz(options):
     )
     for (what, *_), text in list(report.stock.items())[: options.limit]:
         print(f"\nNumPy itself has {what}:\n    {indented(text)}")
-    for text, difference in list(report.found.values())[: options.limit]:
+    for text, difference, original in list(report.found.values())[: options.limit]:
         print(f"\n{difference}\n    {indented(text)}")
+        if options.verbose and original:
+            print(f"found with\n    {indented(original)}")
     if len(report.found) > options.limit:
         print(f"\n... and {len(report.found) - options.limit} more kinds (--limit)")
     return 1 if report.found else 0
@@ -856,6 +884,7 @@ def main():
     command.add_argument("--seed", type=int, help="default: a random one")
     command.add_argument("-j", "--jobs", type=int, default=2, help="default: %(default)s")
     command.add_argument("--limit", type=int, default=40, help="show at most so many kinds")
+    command.add_argument("-v", "--verbose", action="store_true", help="show also the code before it was shortened")
     command.set_defaults(run=fuzz)
 
     command = commands.add_parser("work")

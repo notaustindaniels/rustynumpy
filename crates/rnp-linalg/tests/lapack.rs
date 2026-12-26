@@ -6,9 +6,11 @@ mod common;
 for_all_types!(
     lu_decomposition,
     singular_systems,
+    infinite_pivots,
     cholesky_decomposition,
     not_positive_definite,
     qr_decomposition,
+    qr_decomposition_with_nan,
     singular_values,
     singular_values_of_extreme_matrices,
     least_squares,
@@ -116,6 +118,21 @@ mod generic {
             Error::Singular(1).to_string(),
             "diagonal element 1 of a factor is zero"
         );
+    }
+
+    /// A column divided by infinity is zero, also where it is infinite itself. OpenBLAS does
+    /// this in the decompositions that it has not taken from LAPACK.
+    pub fn infinite_pivots<T: Scalar>() {
+        let inf = f64::INFINITY;
+        let a = [[inf, 1.0, 2.0], [inf, 3.0, 1.0], [5.0, 1.0, 4.0]];
+        let mut lu = Matrix::<T>::new(3, 3, |i, j| scalar(a[i][j], 0.0));
+        assert_eq!(getrf(lu.view(), &mut [0; 3]), None);
+        assert!((1..3).all(|i| lu.at(i, 0) == T::zero()));
+        assert!((1..3).all(|j| lu.at(j, j).re().is_finite()));
+
+        let mut l = Matrix::<T>::new(2, 2, |i, j| scalar([[inf, 0.0], [inf, 4.0]][i][j], 0.0));
+        assert_eq!(potrf(Uplo::Lower, l.view()), Ok(()));
+        assert!(l.at(1, 0) == T::zero() && l.at(1, 1) == scalar(2.0, 0.0));
     }
 
     pub fn cholesky_decomposition<T: Scalar>() {
@@ -244,6 +261,29 @@ mod generic {
             let (u, vt) = (u.block(0, 0, m, k), vt.block(0, 0, k, n));
             let product = u.mul(&Matrix::diagonal(&s)).mul(&vt);
             assert!(product.distance(a) <= bound * first, "{kind:?} {m} {n}");
+        }
+    }
+
+    /// NaN in one column does not spread to what does not depend on it.
+    pub fn qr_decomposition_with_nan<T: Scalar>() {
+        let mut rng = Rng(5);
+        for n in [3, 9, 20] {
+            let a = rng.matrix::<T>(n, n);
+            let with_nan = |i, j| {
+                if j == 1 {
+                    scalar(f64::NAN, 0.0)
+                } else {
+                    a.at(i, j)
+                }
+            };
+            let mut q = Matrix::new(n, n, with_nan);
+            let mut tau = vec![T::zero(); n];
+            geqrf(q.view(), &mut tau);
+            for j in (0..n).filter(|&j| j != 1) {
+                assert!((0..=j).all(|i| q.at(i, j).has_nan() == (i > 0)));
+            }
+            orgqr(q.view(), &tau);
+            assert!((0..n).all(|i| !q.at(i, 0).has_nan() && q.at(i, 1).has_nan()));
         }
     }
 

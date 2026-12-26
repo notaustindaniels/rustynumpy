@@ -135,6 +135,9 @@ pub(super) unsafe fn finish_dot<S: Simd, T: Scalar<Real = S::E>>(
 
 /// `sum(x[i] * y[i])`, conjugating `x` if `conj` is set (`xDOTU`, `xDOTC`).
 ///
+/// If the imaginary part of the sum is infinite or NaN, the real part is NaN: OpenBLAS
+/// returns `re + im * _Complex_I`, whose real part is `re + im * 0`.
+///
 /// # Safety
 /// `x + i * incx` and `y + i * incy` must be valid for reads for all `i < n`.
 #[inline]
@@ -147,14 +150,18 @@ pub unsafe fn dot<T: Scalar>(
     conj: bool,
 ) -> T {
     // SAFETY: forwarded.
-    unsafe {
+    let sum = unsafe {
         if n >= 8 && incx == 1 && incy == 1 {
-            return T::Real::dispatch(Dot { n, x, y, conj });
+            T::Real::dispatch(Dot { n, x, y, conj })
+        } else {
+            (0..n as isize).fold(T::zero(), |sum, i| {
+                sum + (*x.offset(i * incx)).conj_if(conj) * *y.offset(i * incy)
+            })
         }
-        let mut sum = T::zero();
-        for i in 0..n as isize {
-            sum += (*x.offset(i * incx)).conj_if(conj) * *y.offset(i * incy);
-        }
+    };
+    if T::COMPLEX {
+        T::new(sum.re() + sum.im() * T::Real::ZERO, sum.im())
+    } else {
         sum
     }
 }

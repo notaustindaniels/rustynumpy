@@ -262,6 +262,26 @@ fn error_in_a_product() {
     }
 }
 
+/// An error ends the product of its matrices, but not the loop, which returns the last one.
+#[test]
+fn errors_in_products_of_several_matrices() {
+    let _host = testing::install();
+    // One fails to multiply, the last one to add.
+    let mut a = Objects::new(&[text("a"), Int(1), Int(2), Int(1), text("a"), Int(1)]);
+    let mut b = Objects::new(&[text("b"), Int(1), Int(3), Int(1), Int(1), Int(1)]);
+    let mut out = Objects::new(&vec![text("old"); 3]);
+    let args = [a.data(), b.data(), out.data()];
+    let mut error = |matrices: isize| {
+        let steps = [2 * SIZE, 2 * SIZE, SIZE, 0, SIZE, SIZE, 0, 0, 0];
+        let func = get("matmul", "OO->O").unwrap();
+        // SAFETY: there are three pairs of a row and a column with two elements.
+        let result = unsafe { run(func, &args, &[matrices, 1, 2, 1], &steps) };
+        result.unwrap_err().to_string()
+    };
+    assert_ne!(error(1), error(3));
+    assert_eq!(out.values(), [text("old"), Int(7), text("old")]);
+}
+
 #[test]
 fn parts() {
     let _host = testing::install();
