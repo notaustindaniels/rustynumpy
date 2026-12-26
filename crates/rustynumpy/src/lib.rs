@@ -71,7 +71,7 @@ pub use array::{
 pub use arrays::Arrays;
 pub use constants::*;
 pub use creation::*;
-pub use datetimes::{IntoUnit, datetime64, timedelta64};
+pub use datetimes::*;
 pub use dtype::{
     DType, Endian, Field, IntoDType, Kind, bool, bool_, bytes_, complex64, complex128, dtype,
     float16, float32, float64, int8, int16, int32, int64, intp, str_, uint8, uint16, uint32,

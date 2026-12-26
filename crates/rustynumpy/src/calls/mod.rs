@@ -23,7 +23,7 @@ use engine::error::{Error, Result};
 use engine::flags::{Casting, ClipMode, CopyMode, CorrelateMode, Order, SearchSide, SortFlags};
 use engine::index::{IndexBuilder, IndexItem, Subscript};
 use engine::shape::Reshaped;
-use engine::strings::CompareOp;
+use engine::strings::{CaseMethod, CompareOp};
 use engine::ufunc::accumulate::{AccumulateArgs, prepare_accumulate, prepare_reduceat};
 use engine::ufunc::exec::{AxesList, CallArgs, CoreAxes, Input, Prepared, prepare};
 use engine::ufunc::reduce::{Initial, ReduceArgs, prepare_reduce};

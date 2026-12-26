@@ -31,4 +31,16 @@ pub const TESTS: &[(&str, Test)] = &[
         }
         Ok(())
     }),
+    ("map_case", |rng| {
+        let dtype = dtype(rng.pick(&["U3", ">U2", "S4", "T", "i4"])).unwrap();
+        let shape = [rng.below(5), rng.below(4)];
+        let method = rng.pick(&[
+            CaseMethod::Upper,
+            CaseMethod::Lower,
+            CaseMethod::SwapCase,
+            CaseMethod::Capitalize,
+            CaseMethod::Title,
+        ]);
+        look(&map_case(&rng.of(&dtype, &shape), method)?)
+    }),
 ];
