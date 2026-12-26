@@ -87,7 +87,7 @@ pub fn vdot(a: impl Into<Operand>, b: impl Into<Operand>) -> Result<NdArray> {
     let b = b.reshape(a.size())?;
     // SAFETY: the loop writes the only element.
     let out = unsafe { NdArray::uninit((), &dtype, Order::C)? };
-    let Some(loops) = dot_loops(dtype.num()) else {
+    let Some(loops) = dot_loops(&dtype) else {
         bail!(Value, "function not available for this data type");
     };
     let steps = [0, 0, 0, a.strides()[0], b.strides()[0]];
@@ -128,7 +128,7 @@ fn behaved(a: &NdArray, dtype: &DType) -> Result<NdArray> {
 
 /// The dot product of two aligned arrays of the same dtype (`PyArray_MatrixProduct2`).
 fn product(a: &NdArray, b: &NdArray, dtype: &DType, out: Option<&NdArray>) -> Result<NdArray> {
-    let loops = dot_loops(dtype.num());
+    let loops = dot_loops(dtype);
     if let Some(loops) = loops
         && loops.blas.is_some()
         && a.ndim() <= 2

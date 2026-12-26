@@ -107,6 +107,11 @@ pub fn place(arr: &NdArray, mask: impl IntoArray, vals: impl IntoArray) -> Resul
         }
         return Ok(());
     }
+    let plain = arr.dtype().check_fields_copyswap();
+    // SAFETY: the elements of the mask.
+    if plain.is_err() && unsafe { any_nonzero(&DType::BOOL, mask.data_ptr(), 1, mask.size())? } {
+        return plain;
+    }
     // Values and flags that are part of the array are read one by one, also those that were
     // written before, as in NumPy.
     let mut next = 0;

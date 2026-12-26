@@ -11,9 +11,9 @@ use super::super::{
     no_cast_error,
 };
 use crate::dtype::{DType, ExtKind, Field, TypeNum};
-use crate::err;
 use crate::error::{ErrorKind, Result};
 use crate::object::{clone_elements, release_elements};
+use crate::{bail, err};
 
 /// See [`super::super::get_cast`].
 pub(in super::super) fn cast_loop(
@@ -54,7 +54,7 @@ fn find_loop(from: &DType, to: &DType, opts: CastOpts, place: Place) -> Result<C
         (ExtKind::SubArray { .. }, _) | (_, ExtKind::SubArray { .. }) => {
             subarray_loop(from, to, opts, place)?
         }
-        _ => return plain_void_loop(from, to, opts, place),
+        _ => return plain_void_loop(from, to, place),
     };
     let size = to.itemsize();
     Ok(if in_place || from.itemsize() != size { kernel } else { through_copy(kernel, from) })
@@ -260,13 +260,15 @@ fn subarray_loop(
 
 /// One side is plain `void`, the other one is neither a structure nor a subarray. NumPy
 /// makes a scalar of each element and stores that.
-fn plain_void_loop(from: &DType, to: &DType, opts: CastOpts, place: Place) -> Result<CastLoop> {
+fn plain_void_loop(from: &DType, to: &DType, place: Place) -> Result<CastLoop> {
+    if from.num() == TypeNum::User || to.num() == TypeNum::User {
+        bail!(Value, "No cast function available.");
+    }
     if to.num() == TypeNum::Void {
         // The bytes of the scalar, which has native byte order.
         let bytes = match from.num() {
             TypeNum::Bool => normalize_bool(),
             TypeNum::Unicode => checked_copy(from),
-            TypeNum::User => kernel(from, &from.to_native(), opts, place)?,
             _ if from.is_swapped() => swap_loop(from.itemsize(), swap_unit(from)),
             _ => copy_loop(from.itemsize()),
         };

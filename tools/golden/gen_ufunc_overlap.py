@@ -101,4 +101,14 @@ g.case("add", np.add, windows, np.arange(12.0).reshape(4, 3), out=windows, mutat
 a = np.arange(20, dtype="u1")
 g.case("add", np.add, a[:8].view("i8"), a[1:17].view("i2")[:1], out=a[4:12].view("i8"),
        mutates=(0, 1, "out"))
+# Outputs that repeat their elements and lie in the input are written like by an assignment.
+as_strided = np.lib.stride_tricks.as_strided
+for shape in [(7, 5), (3, 5, 4)]:
+    for dtype in "hdD":
+        for step in [0, 1, 8]:
+            a = block(dtype, shape)
+            out = as_strided(a, shape, (step, *a.strides[1:]))
+            g.case("add", np.add, a, 1, out=out, mutates=(0, "out"))
+            g.case("add", np.add, a[:, ::-1], 1, out=out[:, ::-1], mutates=(0, "out"))
+            g.case("add", np.add, a.T, 1, out=out.T, mutates=(0, "out"))
 g.save()

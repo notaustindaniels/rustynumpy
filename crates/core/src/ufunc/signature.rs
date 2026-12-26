@@ -43,7 +43,7 @@ impl CoreSignature {
         let fail = |what: &str, i: usize| {
             Err(Error::value(format!("{what} at position {i} in \"{text}\"")))
         };
-        while s[i] != 0 && operands.len() < nin + nout {
+        while s[i] != 0 {
             if operands.len() == nin {
                 if !s[i..].starts_with(b"->") {
                     return fail("expect '->'", i);
@@ -65,9 +65,9 @@ impl CoreSignature {
                 let size = if s[i] == b'_' || s[i].is_ascii_alphabetic() {
                     None
                 } else {
-                    match name.parse::<usize>() {
-                        Ok(n) if n > 0 && isize::try_from(n).is_ok() => Some(n),
-                        _ => return fail("expect dimension name or non-zero frozen size", i),
+                    match frozen_size(&text[i..]) {
+                        None => return fail("expect dimension name or non-zero frozen size", i),
+                        size => size,
                     }
                 };
                 let optional = s[end] == b'?';
@@ -111,9 +111,6 @@ impl CoreSignature {
         if operands.len() != nin + nout {
             return fail("incomplete signature: not all arguments found", i);
         }
-        if s[i] != 0 {
-            return fail("unexpected text after the signature", i);
-        }
         Ok(CoreSignature { text: text.to_owned(), dims, operands })
     }
 
@@ -121,6 +118,20 @@ impl CoreSignature {
     pub fn is_scalar(&self) -> bool {
         self.operands.iter().all(Vec::is_empty)
     }
+}
+
+/// The number at the start of a text, if it can be the size of a dimension (`_get_size`). As for
+/// `strtoll`, white space and a sign can come before it.
+fn frozen_size(text: &str) -> Option<usize> {
+    let text = text.trim_start_matches([' ', '\t', '\n', '\x0b', '\x0c', '\r']);
+    let text = text.strip_prefix('+').unwrap_or(text);
+    let end = text.bytes().take_while(u8::is_ascii_digit).count();
+    let (digits, rest) = text.split_at(end);
+    if rest.starts_with(|c: char| c == '_' || c.is_ascii_alphabetic()) {
+        return None;
+    }
+    // The largest number stands for all that are too large.
+    digits.parse().ok().filter(|&size| size > 0 && size < isize::MAX as usize)
 }
 
 /// The text given to [`CoreSignature::parse`] (`ufunc.signature`).
@@ -147,11 +158,19 @@ mod tests {
             ("(n)(n)->()", "expect ',' at position 3"),
             ("(n),(n->()", "expect ',' or ')' at position 6"),
             ("(0),()->()", "expect dimension name or non-zero frozen size at position 1"),
+            (
+                "(9223372036854775807),()->()",
+                "expect dimension name or non-zero frozen size at position 1",
+            ),
+            ("(3a),()->()", "expect dimension name or non-zero frozen size at position 1"),
             ("(n),(n?)->()", "? cannot be used, name already seen without ? at position 5"),
             ("(n?),(n)->()", "? must be used, name already seen with ? at position 6"),
             ("(n),(n);()", "expect '->' at position 7"),
             ("(n,),(n)->()", "',' must not be followed by ')' at position 3"),
             ("(n", "expect ',' or ')' at position 2"),
+            ("(n),(n)->()?", "expect '(' at position 11"),
+            ("(n),(n)->(),()", "expect '(' at position 11"),
+            ("(n),(n)->()(n)", "expect ',' at position 14"),
         ] {
             let e = CoreSignature::parse(bad, 2, 1).unwrap_err();
             assert_eq!(e.message(), format!("{message} in \"{bad}\""));

@@ -11,12 +11,28 @@ use std::sync::{Arc, RwLock};
 
 use super::{ByteOrder, DType, DTypeClass, DTypeExt, ExtKind, TypeNum};
 use crate::cast::{CastInfo, CastLoop, CastOpts};
-use crate::dtype_ops::DTypeOps;
+use crate::dtype_ops::{CompareFn, DTypeOps};
 use crate::error::{Error, Result};
 use crate::object;
+use crate::ufunc::LoopFn;
 
 /// Parameters of one instance of a user dtype.
 pub type UserParams = Arc<dyn Any + Send + Sync>;
+
+/// Continue the sequence that the first two of `n` elements start, for `np.arange`.
+///
+/// # Safety
+/// `p` must point to `n > 2` elements without gaps, two of which are initialised.
+pub type FillFn = unsafe fn(dtype: &DType, p: *mut u8, n: usize) -> Result<()>;
+
+/// Sums of products of two aligned vectors of a class, for `np.dot` and its relatives.
+#[derive(Clone, Copy)]
+pub struct DotKernels {
+    /// `(n),(n)->()`
+    pub dot: LoopFn,
+    /// `(m,n),(n,p)->(m,p)`: `dot` of all rows with all columns.
+    pub matrix: LoopFn,
+}
 
 /// Behaviour of a registered dtype class.
 pub trait UserDType: Send + Sync + 'static {
@@ -41,6 +57,10 @@ pub trait UserDType: Send + Sync + 'static {
         true
     }
     fn is_parametric(&self) -> bool {
+        false
+    }
+    /// `type(dtype)._is_numeric`
+    fn is_numeric(&self) -> bool {
         false
     }
     /// Instance used when only the class is given.
@@ -69,6 +89,24 @@ pub trait UserDType: Send + Sync + 'static {
     fn promote(&self, own: &DType, other: &DType) -> Result<Option<DType>>;
     /// Sorting, `nonzero` and `argmax` support.
     fn ops(&self) -> &DTypeOps;
+    /// `a.byteswap()`, if the class has it: the size of the numbers (2, 4 or 8) that an element
+    /// consists of and whose bytes are reversed, or 0 to leave the elements as they are.
+    fn swap_unit(&self) -> Option<usize> {
+        None
+    }
+    /// Order for `np.sort` and `np.argsort` of whole elements alone, for classes that have loops
+    /// for them, but no `compare` in [`UserDType::ops`]: nothing else can order their elements.
+    fn sort_loop(&self) -> Option<CompareFn> {
+        None
+    }
+    /// `np.dot`, `np.inner`, `np.vdot`, `np.correlate` and `np.convolve`, if the class has them.
+    fn dot(&self) -> Option<DotKernels> {
+        None
+    }
+    /// `np.arange`, if the class has it.
+    fn fill(&self) -> Option<FillFn> {
+        None
+    }
 
     /// `str` of an element. By default that of the object the runtime makes of it.
     ///

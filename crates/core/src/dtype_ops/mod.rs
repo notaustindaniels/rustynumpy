@@ -16,7 +16,7 @@ mod vector;
 use std::cmp::Ordering;
 
 use crate::array::NdArray;
-use crate::dtype::{DType, TypeNum};
+use crate::dtype::{DType, DTypeClass, TypeNum};
 use crate::err;
 use crate::error::{Error, Result};
 use crate::with_number_type;
@@ -172,6 +172,13 @@ impl SortOrder<'_> {
 /// [`require_order`].
 pub fn sort_order(dtype: &DType) -> Option<SortOrder<'_>> {
     compare_fn(dtype).map(|compare| SortOrder { dtype, compare })
+}
+
+/// The order that a registered dtype has for `np.sort` and `np.argsort` alone:
+/// [`UserDType::sort_loop`](crate::dtype::UserDType::sort_loop).
+pub fn sort_loop_order(dtype: &DType) -> Option<SortOrder<'_>> {
+    let DTypeClass::User(class) = dtype.class() else { return None };
+    class.get().sort_loop().map(|compare| SortOrder { dtype, compare })
 }
 
 /// [`sort_order`], or the error of `np.sort`, `argsort` and `partition`.

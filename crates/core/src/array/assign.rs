@@ -270,12 +270,12 @@ fn run(
     mask: Option<Mask>,
     kernel: &CastLoop,
 ) -> Result<()> {
-    // Objects can observe the order in which they are used.
+    // Objects can observe the order in which they are used: that of the target.
     let objects = dst.dtype.is_refcounted() || src_dtype.is_refcounted();
     if mask.is_none() && !objects && overlaps_itself(dst) {
         return run_in_target_order(dst, src, src_st, kernel);
     }
-    let order = if objects { NestOrder::K } else { NestOrder::Any };
+    let order = if objects { NestOrder::Like(0) } else { NestOrder::Any };
     let Some((mask, mask_st)) = mask else {
         let nest = LoopNest::new(&dst.shape, &[(dst.data, &dst.strides), (src, src_st)], order);
         // SAFETY: the strides stay inside of both arrays, and `CastFn` allows
@@ -283,7 +283,7 @@ fn run(
         return unsafe { nest.run(|p, s, n| kernel.call(p[1], s[1], p[0], s[0], n)) };
     };
     let ops = [(dst.data, &dst.strides[..]), (src, src_st), (mask, &mask_st[..])];
-    let nest = LoopNest::new(&dst.shape, &ops, NestOrder::K);
+    let nest = LoopNest::new(&dst.shape, &ops, NestOrder::Like(0));
     // SAFETY: as above.
     unsafe {
         nest.run(|p, s, n| {

@@ -572,3 +572,41 @@ fn short_inner_axes() {
     table::ADD.call_into([(&a).into(), (&col).into()], &out).unwrap();
     assert_eq!(list::<f64>(&row), [598.0, 599.0]);
 }
+
+/// `a[offset] = 100 a[offset] + b` with a loop for index arrays, to tell it from [`tens`].
+unsafe fn hundreds(a: *mut u8, offsets: &[isize], b: *const u8, step: isize) {
+    for (i, &offset) in offsets.iter().enumerate() {
+        unsafe {
+            let a = a.offset(offset).cast::<f64>();
+            a.write(100.0 * a.read() + b.offset(step * i as isize).cast::<f64>().read());
+        }
+    }
+}
+
+/// The loop for index arrays is used for one index array and one-dimensional operands that need
+/// no conversion, like `contiguous_indexed_loop`.
+#[test]
+fn at_uses_the_indexed_loop() {
+    let f = UFunc::new("tens", 2, 1, Identity::None, None, Vec::new()).unwrap();
+    f.add_loop(LoopDef::new([D, D, D], tens).indexed(hundreds)).unwrap();
+    let index = || vec![3i64, 0, 3];
+    let run = |a: &NdArray, b: &NdArray| {
+        f.at(a, index(), b).unwrap();
+        a.to_vec::<f64>().unwrap()
+    };
+    let b = NdArray::from_vec(vec![1.0, 2.0, 3.0]);
+    let a = || NdArray::from_vec(vec![1.0, 1.0, 1.0, 2.0]);
+    assert_eq!(run(&a(), &b), [102.0, 1.0, 1.0, 20103.0]);
+    // Steps of both operands.
+    let wide = NdArray::from_vec((0..8).map(f64::from).collect());
+    let back = NdArray::from_vec(vec![3.0, 9.0, 2.0, 9.0, 1.0]);
+    let (every_second, reversed) = (wide.i(s![..;2]).unwrap(), back.i(s![..;-2]).unwrap());
+    assert_eq!(run(&every_second, &reversed), [2.0, 2.0, 4.0, 60103.0]);
+    // One value for all positions.
+    assert_eq!(run(&a(), &NdArray::from_elem(5.0)), [105.0, 1.0, 1.0, 20505.0]);
+    // Another dtype or byte order, and more dimensions, need the other loop.
+    let swapped = b.astype(DType::F64.with_byteorder(ByteOrder::Swapped)).unwrap();
+    assert_eq!(run(&a(), &swapped), [12.0, 1.0, 1.0, 213.0]);
+    let table = NdArray::from_vec(vec![1.0; 4]).reshape([4, 1]).unwrap();
+    assert_eq!(run(&table, &NdArray::from_elem(2.0)), [12.0, 1.0, 1.0, 122.0]);
+}

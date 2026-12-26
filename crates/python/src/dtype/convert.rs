@@ -435,7 +435,7 @@ pub fn from_scalar_type(ty: &Bound<'_, PyType>) -> PyResult<DType> {
 }
 
 /// The scalar type of a `void` dtype.
-pub(super) fn void_type(ty: &Bound<'_, PyType>) -> PyResult<ScalarType> {
+pub(crate) fn void_type(ty: &Bound<'_, PyType>) -> PyResult<ScalarType> {
     let py = ty.py();
     // A class can lack the name of its module, or have something else in its place.
     let module = ty.getattr("__module__").ok().and_then(|m| m.extract::<String>().ok());

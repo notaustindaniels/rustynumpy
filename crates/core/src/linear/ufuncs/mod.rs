@@ -5,7 +5,7 @@ mod blas;
 mod object;
 mod sums;
 
-use crate::dtype::TypeNum;
+use crate::dtype::{DType, DTypeClass, DotKernels, TypeNum};
 use crate::element::{c64, c128, f16};
 use crate::error::Result;
 use crate::loops::kernel::select;
@@ -87,7 +87,7 @@ pub(super) struct BlasLoops {
 }
 
 /// The loops of a dtype, or `None` if it has no `dot`, like strings and `datetime64`.
-pub(super) fn dot_loops(num: TypeNum) -> Option<DotLoops> {
+pub(super) fn dot_loops(dtype: &DType) -> Option<DotLoops> {
     macro_rules! plain {
         ($t:ty) => {
             DotLoops {
@@ -114,7 +114,11 @@ pub(super) fn dot_loops(num: TypeNum) -> Option<DotLoops> {
             }
         };
     }
-    Some(match num {
+    if let DTypeClass::User(class) = dtype.class() {
+        let DotKernels { dot, matrix } = class.get().dot()?;
+        return Some(DotLoops { dot, vdot: dot, matrix, correlate: dot, blas: None });
+    }
+    Some(match dtype.num() {
         TypeNum::Bool => plain!(bool),
         TypeNum::Byte => plain!(i8),
         TypeNum::UByte => plain!(u8),

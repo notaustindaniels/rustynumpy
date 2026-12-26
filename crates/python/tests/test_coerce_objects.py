@@ -294,12 +294,8 @@ def rational(t):
         t(lambda: str(np.array(x, R).tolist()))
 
 
-# late: needs Y-helpers
 def test_rational():
-    try:
-        same_each(rational)
-    except NotImplementedError:
-        pytest.skip("late: needs Y-helpers")
+    same_each(rational)
 
 
 def test_references():

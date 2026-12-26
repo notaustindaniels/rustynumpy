@@ -79,6 +79,12 @@ fn this<'a>(slf: &'a Object<'_>) -> &'a CastingImpl {
     }
 }
 
+/// The name of the cast from one class to another, and whether its loop takes unaligned elements.
+pub fn name_of(from: DTypeClass, to: DTypeClass) -> (String, bool) {
+    let method = CastingImpl::new(from, to);
+    (method.name, method.unaligned)
+}
+
 /// How the casts of `StringDType` call the other type.
 fn c_name(num: TypeNum) -> &'static str {
     match num {
@@ -144,7 +150,7 @@ impl CastingImpl {
             _ if user.is_some() => {
                 let (name, unaligned) = user
                     .and_then(|class| user::cast_name(class, from, to))
-                    .unwrap_or(("legacy_cast", false));
+                    .unwrap_or(("legacy_cast", from == to));
                 make(name, unaligned, (Native, Native))
             }
             (DateTime, DateTime) | (TimeDelta, TimeDelta) => {
@@ -234,7 +240,7 @@ struct Resolved {
 }
 
 /// `NPY_CASTING` of a cast, with the flag for casts that can check values.
-fn casting_number(level: CastLevel, same_value: bool) -> i32 {
+pub fn casting_number(level: CastLevel, same_value: bool) -> i32 {
     let level = match level {
         CastLevel::No => 0,
         CastLevel::Equiv => 1,

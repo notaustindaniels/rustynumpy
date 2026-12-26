@@ -251,8 +251,6 @@ impl UFunc {
             [Some(a), b.map(ArgSpec::Dtype), Some(a)].into_iter().flatten().collect();
         let signature = SmallVec::from_elem(None, args.len());
         let (bound, _) = self.bind(&args, signature, Casting::Unsafe, false)?;
-        let operands: SmallVec<[Option<DType>; 3]> = args.iter().map(ArgSpec::dtype).collect();
-        bound.validate(&operands, Casting::Unsafe)?;
         Ok(bound)
     }
 

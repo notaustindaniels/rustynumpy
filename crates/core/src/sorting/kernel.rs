@@ -121,7 +121,7 @@ impl<'a> Kernel<'a> {
                 Kernel::Bytes(size) => sort_strings::<Bytes>(data, n, size, task),
                 Kernel::Ucs4(size) => sort_strings::<Ucs4>(data, n, size, task),
                 Kernel::Items(dtype) => {
-                    let mut items = Items::new(dtype)?;
+                    let mut items = Items::new(dtype, task)?;
                     let size = dtype.itemsize();
                     let sorted = match task.as_sort() {
                         None => {
@@ -162,7 +162,7 @@ impl<'a> Kernel<'a> {
                 Kernel::Ucs4(size) => argsort_strings::<Ucs4>(data, idx, n, size, task),
                 Kernel::Items(dtype) => {
                     // Nobody sees the indices if a comparison fails, so it can end here.
-                    let order = dtype_ops::require_order(dtype)?;
+                    let order = order_for(dtype, task)?;
                     let cmp = &mut |a, b| order.compare(a, b);
                     let size = dtype.itemsize();
                     match task {
@@ -246,6 +246,14 @@ unsafe fn argsort_strings<C: string::Chars>(
     Ok(())
 }
 
+/// The order of the elements for the task: some dtypes have one for sorting alone.
+fn order_for<'a>(dtype: &'a DType, task: Task) -> Result<SortOrder<'a>> {
+    match (task, dtype_ops::sort_loop_order(dtype)) {
+        (Task::Sort { .. }, Some(order)) => Ok(order),
+        _ => dtype_ops::require_order(dtype),
+    }
+}
+
 /// Order of items while they are sorted in place.
 ///
 /// NumPy cannot stop a sort in progress. After an error objects count as equal and the
@@ -260,8 +268,8 @@ struct Items<'a> {
 }
 
 impl<'a> Items<'a> {
-    fn new(dtype: &'a DType) -> Result<Items<'a>> {
-        let order = dtype_ops::require_order(dtype)?;
+    fn new(dtype: &'a DType, task: Task) -> Result<Items<'a>> {
+        let order = order_for(dtype, task)?;
         Ok(Items { dtype, order, error: None, rest: vec![] })
     }
 
@@ -319,6 +327,13 @@ pub(super) fn stops_at_errors(dtype: &DType) -> bool {
 pub(super) fn require_sort(dtype: &DType, descending: bool, missing: fn() -> Error) -> Result<()> {
     match dtype.num() {
         TypeNum::VString if descending => bail!(Runtime, "unsupported sort kind"),
+        TypeNum::User if dtype_ops::sort_loop_order(dtype).is_some() => {
+            if descending {
+                bail!(Runtime, "unsupported sort kind")
+            } else {
+                Ok(())
+            }
+        }
         TypeNum::Object | TypeNum::Void | TypeNum::User => {
             dtype_ops::require_order(dtype)?;
             if descending { Err(missing()) } else { Ok(()) }

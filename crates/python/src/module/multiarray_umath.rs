@@ -18,6 +18,7 @@ use crate::coerce;
 use crate::dtype::{self, DTYPE, stringdtype::STRING_DTYPE};
 use crate::runtime::{Method, errstate, hooks};
 use crate::scalars::{self, types};
+use crate::testmods::scaled_float;
 use crate::ufunc::{array_function, pyfunc};
 
 /// The module.
@@ -131,7 +132,7 @@ static ENTRIES: &[Entry] = &[
     function(Method::varargs(c"get_handler_name", functions::get_handler_name)),
     function(Method::varargs(c"get_handler_version", functions::get_handler_version)),
     function(Method::one_arg(c"_set_numpy_warn_if_no_mem_policy", functions::set_numpy_warn_if_no_mem_policy).doc(c"Change the warn if no mem policy flag for testing.")),
-    missing_function(c"_get_sfloat_dtype"),
+    function(scaled_float::GET),
     function(Method::no_args(c"_get_madvise_hugepage", functions::get_madvise_hugepage)),
     function(Method::one_arg(c"_set_madvise_hugepage", functions::set_madvise_hugepage)),
     function(Method::one_arg(c"_blas_supports_fpe", functions::blas_supports_fpe).doc(c"BLAS FPE support pass None, True, or False and returns new value")),

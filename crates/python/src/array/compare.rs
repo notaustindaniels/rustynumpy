@@ -66,7 +66,8 @@ pub(super) fn rich_compare<'py>(
     if other.dtype().num() == TypeNum::Void {
         return Ok(not_implemented(py));
     }
-    if handle.dtype().num() == other.dtype().num() {
+    // Registered dtypes need not have a loop.
+    if handle.dtype().num() == other.dtype().num() && other.dtype().num() != TypeNum::User {
         // Every type can be compared with itself, so a missing loop says nothing about the values.
         return Err(PyNotImplementedError::new_err(format!(
             "comparisons of {} are not ported yet",

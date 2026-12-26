@@ -178,7 +178,7 @@ fn correlation(a: &NdArray, v: &NdArray, mode: CorrelateMode, conj: bool) -> Res
     let middle = a.size() - n + 1;
     // SAFETY: the loops below write every element.
     let out = unsafe { NdArray::uninit(left + middle + right, &dtype, Order::C)? };
-    let Some(loops) = dot_loops(dtype.num()) else {
+    let Some(loops) = dot_loops(&dtype) else {
         bail!(Value, "function not available for this data type");
     };
 

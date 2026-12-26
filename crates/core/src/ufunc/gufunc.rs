@@ -399,6 +399,12 @@ pub(super) fn call(
     let writes = |i: usize| i >= nin || ufunc.in_place >> i & 1 == 1;
     let mut iter_ops: SmallVec<[IterOp; 4]> = SmallVec::new();
     for (i, op) in ops.iter().enumerate() {
+        if i < nin
+            && writes(i)
+            && let Some(op) = op
+        {
+            op.require_writeable("operand array with iterator write flag set")?;
+        }
         iter_ops.push(IterOp {
             layout: op.as_ref().map(|a| (a.shape(), a.strides())),
             axes: axes_of(i),

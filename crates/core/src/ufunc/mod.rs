@@ -35,7 +35,7 @@ use smallvec::SmallVec;
 
 pub use accumulate::{AccumulateOpts, reduceat_indices};
 pub use builder::UFuncBuilder;
-pub(crate) use call::{Bound, check_convertible};
+pub(crate) use call::{Bound, check_convertible, check_writable};
 pub use call::{
     DTypeArg, DTypeSignature, ResolveOpts, ResolvedLoop, UFuncOpts, as_mask, check_instance,
 };
@@ -198,6 +198,11 @@ bitflags! {
     }
 }
 
+/// Kernel of `ufunc.at` for one index array: replaces the elements at `offsets` (in bytes) from
+/// the first pointer one after the other. The second operand, if the ufunc has one, is at the
+/// other pointer, with a step in bytes.
+pub type IndexedFn = unsafe fn(*mut u8, offsets: &[isize], *const u8, isize);
+
 /// One kernel with the classes it is made for.
 #[derive(Clone)]
 pub struct LoopDef {
@@ -208,6 +213,9 @@ pub struct LoopDef {
     pub data: LoopData,
     /// Start of a reduction, if it is not the identity of the ufunc.
     pub initial: Option<InitialFn>,
+    /// Takes the place of `func` in `ufunc.at`, if both operands are one-dimensional and need no
+    /// conversion (`NPY_METH_contiguous_indexed_loop`).
+    pub indexed: Option<IndexedFn>,
     pub flags: LoopFlags,
 }
 
@@ -225,6 +233,7 @@ impl LoopDef {
             resolve: if parametric { resolve::by_type_resolver } else { resolve::fixed },
             data: LoopData::None,
             initial: None,
+            indexed: None,
             flags: LoopFlags::empty(),
         }
     }
@@ -238,6 +247,10 @@ impl LoopDef {
     }
     pub fn initial(mut self, initial: InitialFn) -> LoopDef {
         self.initial = Some(initial);
+        self
+    }
+    pub fn indexed(mut self, indexed: IndexedFn) -> LoopDef {
+        self.indexed = Some(indexed);
         self
     }
     pub fn flags(mut self, flags: LoopFlags) -> LoopDef {
@@ -353,6 +366,8 @@ pub struct UFunc {
     pub(crate) promoters: Vec<Promoter>,
     /// Loops registered at run time.
     pub(crate) user: RwLock<Vec<Arc<LoopDef>>>,
+    /// Rows by their position, with another kernel: [`UFunc::replace_loop`].
+    pub(crate) replaced: RwLock<Vec<(usize, Arc<LoopDef>)>>,
     /// New style loops and promoters added at run time.
     pub(crate) extra: RwLock<Vec<user::Extra>>,
     /// Results of earlier searches.

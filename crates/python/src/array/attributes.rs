@@ -282,6 +282,7 @@ fn set_flat(slf: &Object<'_>, value: Option<&Object<'_>>) -> PyResult<()> {
     if source.size() == 0 || dest.size() == 0 {
         return Ok(());
     }
+    dest.dtype().check_fields_copyswap().or_raise()?;
     // NumPy asks for a source in Fortran order here, which is a copy if it is in another one.
     let copied = dest.is_f_contiguous() && !source.is_f_contiguous();
     if !copied && arrays_overlap(&source, &dest) {

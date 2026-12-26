@@ -136,6 +136,9 @@ pub(super) fn void(slf: &Object<'_>, view: &mut ffi::Py_buffer, flags: c_int) ->
         return Err(PyBufferError::new_err("scalar buffer is readonly"));
     }
     let element = void.element();
+    if wants(flags, ffi::PyBUF_FORMAT) && void.is_overwritten() {
+        return Err(crate::array::buffer::overwritten(slf));
+    }
     let format = match wants(flags, ffi::PyBUF_FORMAT) {
         true => void.format(|| {
             let format = format_of(element.dtype(), Placement::Scalar).or_raise()?;

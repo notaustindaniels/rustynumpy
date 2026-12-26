@@ -447,7 +447,8 @@ edges exist; add files below a directory you own instead of touching `lib.rs` an
 * `accumulate` of one dimension with an `out` that has none is an error; NumPy crashes.
 * If elements of `out` share a place in memory, it can end up with another of the values written there than in NumPy.
 * The loops that NumPy chooses for a call with `signature=`, objects or structures can depend on earlier calls, because
-  its cache does not tell them apart. The port always chooses what a fresh process does.
+  its cache does not tell them apart. The port chooses what a fresh process does, unless a loop registered for a user
+  dtype was found: that one is kept, also if it was found because of `out`, as NumPy's tests want it.
 * Products of complex numbers do not report the overflows that NumPy sees in the unused part of a vector register.
 * Products of object arrays stop at the first exception; NumPy goes on calling Python code and raises the last one.
 * `a.resize` refuses negative lengths, with which NumPy makes a broken array. `np.ndarray(shape)` gives zeros where
@@ -470,6 +471,14 @@ edges exist; add files below a directory you own instead of touching `lib.rs` an
 * Neighbourhood iterators with mirror or circular padding refuse arrays without elements, where NumPy divides by zero.
   In a one-dimensional array they start at the position of the iterator they are made for; NumPy does not move its
   coordinates there.
+* The test modules: `_umath_tests.euclidean_pdist` refuses an `out` whose size does not fit the number of points,
+  where NumPy writes past its end. Divisions of `rational` by zero for which NumPy divides an integer by zero raise
+  `ZeroDivisionError`. The functions for neighbourhoods refuse constant padding without a constant, and an array
+  whose dtype changes together with that of `fill`, of which NumPy reads the bytes as elements of the common dtype.
+  Functions that crash NumPy with arrays of `_ScaledFloatTestDType` (`nonzero`, `argmax`, `dot`) give a result or an
+  error.
+* NumPy copies small operands that are not contiguous to buffers, so that one call of a kernel gets several rows. The port
+  calls it for every row. Only kernels that look at the number of elements show it, such as `indexed_negative`.
 * Windows: `datetime64` strings in local time are not supported.
 * `nanquantile` and `nanpercentile` of objects in one dimension with `keepdims=True` give the quantile. NumPy fails
   with "'int' object is not subscriptable".

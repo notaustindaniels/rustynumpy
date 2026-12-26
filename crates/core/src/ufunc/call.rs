@@ -322,7 +322,16 @@ pub(crate) fn check_convertible(i: usize, a: &NdArray, want: &DType, written: bo
              the rule 'unsafe'"
         );
     }
-    if written && refused(want, own)? {
+    if written { check_writable(i, a, want) } else { Ok(()) }
+}
+
+/// The half of [`check_convertible`] for operands that are only written.
+pub(crate) fn check_writable(i: usize, a: &NdArray, want: &DType) -> Result<()> {
+    let own = a.dtype();
+    if own.is_same(want) {
+        return Ok(());
+    }
+    if let Conversion::Refused = conversion(want, own, Casting::Unsafe)? {
         bail!(
             Type,
             "Iterator requested dtype could not be cast from {want:?} to {own:?}, the operand {i} \
@@ -336,14 +345,15 @@ pub(crate) fn check_convertible(i: usize, a: &NdArray, want: &DType, written: bo
 ///
 /// Floating point errors are reported as errors of the cast.
 pub(super) fn copy_elements(from: &NdArray, to: &NdArray) -> Result<()> {
-    use crate::strided::{LoopNest, NestOrder};
+    use crate::strided::{LoopNest, NestOrder, elements_apart};
 
     debug_assert_eq!(from.shape(), to.shape());
     let cast = get_cast(from.dtype(), to.dtype(), CastOpts::default())?;
     let ops = [(from.data_ptr(), from.strides()), (to.data_ptr(), to.strides())];
-    // As for any assignment. Only references show the order in which they are copied.
+    // As for any assignment.
     let objects = from.dtype().is_refcounted() || to.dtype().is_refcounted();
-    let order = if objects { NestOrder::K } else { NestOrder::Any };
+    let apart = || elements_apart(to.shape(), to.strides(), to.itemsize());
+    let order = if objects || !apart() { NestOrder::Like(1) } else { NestOrder::Any };
     let nest = LoopNest::new(from.shape(), &ops, order);
     // SAFETY: both arrays have this shape, and elements of allocated arrays are initialised
     // if they hold references.

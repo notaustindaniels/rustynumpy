@@ -145,8 +145,12 @@ fn keywords<'py>(
     }
     let kwargs = PyDict::new(py);
     if let Some(dtype) = dtype {
-        let class = DTypeClass::from(dtype.num()).default_dtype();
-        kwargs.set_item(intern!(py, "dtype"), dtype::object(py, &class)?)?;
+        if matches!(dtype.class(), DTypeClass::User(user) if !user.get().is_legacy()) {
+            // Only registered dtypes have a number.
+            return Err(PyValueError::new_err("Invalid data-type for array"));
+        }
+        let plain = dtype.class().default_dtype();
+        kwargs.set_item(intern!(py, "dtype"), dtype::object(py, &plain)?)?;
     }
     if let Some(out) = out {
         kwargs.set_item(intern!(py, "out"), out)?;
@@ -213,13 +217,21 @@ pub(super) fn dot<'py>(slf: &Object<'py>, args: Args<'_, 'py>) -> PyResult<Objec
 pub(super) fn conjugate<'py>(slf: &Object<'py>, args: &Object<'py>) -> PyResult<Object<'py>> {
     parse_tuple!(args, c"|O&:conjugate", out: with(converters::output));
     let out = out.flatten();
-    let num = this(slf).borrow().dtype().num();
-    if num.is_complex() || matches!(num, TypeNum::Object | TypeNum::User) {
+    let (num, class) = {
+        let array = this(slf).borrow();
+        (array.dtype().num(), array.dtype().class())
+    };
+    // Old user dtypes may have a loop for it. All others say whether they are numbers.
+    let (old, numeric) = match class {
+        DTypeClass::User(user) => (user.get().is_legacy(), user.get().is_numeric()),
+        _ => (false, num.is_number() || num.is_bool()),
+    };
+    if num.is_complex() || num == TypeNum::Object || old && !numeric {
         let mut arguments = vec![slf];
         arguments.extend(&out);
         return ops::CONJUGATE.call(slf.py(), &arguments);
     }
-    if !(num.is_number() || num.is_bool()) {
+    if !numeric {
         return Err(PyTypeError::new_err("cannot conjugate non-numeric dtype"));
     }
     match out {

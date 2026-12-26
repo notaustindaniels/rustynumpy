@@ -7,7 +7,9 @@ use smallvec::SmallVec;
 
 use super::bind::Bound;
 use super::operand::{Held, Slot, same_number};
-use super::{Conversion, Outputs, UFuncOpts, conversion, copy_elements};
+use super::{
+    Conversion, Outputs, UFuncOpts, check_convertible, check_writable, conversion, copy_elements,
+};
 use crate::args::{Dims, MAXARGS, Order, Strides, fmt_shape};
 use crate::array::NdArray;
 use crate::array::overlap::{Overlap, arrays_overlap, solve_may_have_internal_overlap};
@@ -297,6 +299,15 @@ impl<'a> Settled<'a> {
         let nop = nargs + self.mask.is_some() as usize;
         self.validate()?;
         let mut shape = self.broadcast_shape()?;
+        for (i, want) in self.bound.dtypes.iter().enumerate().skip(nin) {
+            if let Some(out) = self.given(i - nin) {
+                // With a mask, elements that are left out are read and written back.
+                match self.mask {
+                    Some(_) => check_convertible(i, out, want, true)?,
+                    None => check_writable(i, out, want)?,
+                }
+            }
+        }
         for (op, want) in self.held.iter_mut().zip(&self.bound.dtypes) {
             if op.shape().is_empty() && !(op.is_aligned() && equiv_types(op.dtype(), want)) {
                 *op = op.converted(want)?;

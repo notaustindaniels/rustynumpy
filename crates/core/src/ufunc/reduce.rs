@@ -14,7 +14,7 @@ use super::{Classes, Identity, LoopCtx, LoopDef, LoopFlags, LoopFn, UFunc};
 use crate::args::{Axis, Casting, MAXDIMS, Order, Strides, normalize_axis_index};
 use crate::array::NdArray;
 use crate::array::overlap::arrays_overlap;
-use crate::cast::{CastFlags, CastOpts, equiv_types, get_cast};
+use crate::cast::{CastFlags, CastOpts, cast_error, cast_info, equiv_types, get_cast};
 use crate::create::{IntoArray, assign_element, store_weak};
 use crate::dtype::{TypeArg, TypeNum, can_cast_dtypes};
 use crate::error::Result;
@@ -530,6 +530,10 @@ impl Reduction<'_> {
             None => {
                 let first = self.first_elements(a)?;
                 skip = first.size();
+                let (from, to) = (first.dtype(), target.dtype());
+                if cast_info(from, to)?.is_none() {
+                    return Err(cast_error(from, to, Casting::Unsafe, first.ndim() == 0));
+                }
                 // Even if there is nothing to copy, this warns about lost imaginary parts.
                 write(&first, &target)?;
             }
@@ -703,7 +707,7 @@ fn fill(target: &NdArray, value: &NdArray) -> Result<()> {
 pub(super) fn write(from: &NdArray, to: &NdArray) -> Result<Option<FpFlags>> {
     let cast = get_cast(from.dtype(), to.dtype(), CastOpts::default())?;
     let ops = [(from.data_ptr(), from.strides()), (to.data_ptr(), to.strides())];
-    let nest = LoopNest::new(from.shape(), &ops, NestOrder::KNoFlip);
+    let nest = LoopNest::new(from.shape(), &ops, NestOrder::Like(1));
     // NumPy excludes errors only between types that differ in name or byte order alone.
     let (a, b) = (from.dtype(), to.dtype());
     let numbers = [a, b].iter().all(|d| d.num().is_number() || d.num().is_bool());

@@ -6,7 +6,7 @@ import types
 
 import pytest
 
-from conftest import compiled, lines, same_line, selftest
+from conftest import compiled, lines, same, same_line, selftest
 
 
 class rational:
@@ -63,7 +63,6 @@ type(d)._parametric
 type(d).__module__
 type(d).__name__
 d is np.dtype(rational)
-np.dtype(d.num)
 type(d)()
 np.dtype[rational]
 np.dtype(rational,copy=True) is d
@@ -138,6 +137,21 @@ np.array([rational(1,2)]).astype('f8')
 def test_registered(line, late):
     start = "from numpy._core._rational_tests import rational;; d = np.dtype(rational);; g = np.umath._get_castingimpl;; import pickle;; "
     same_line(start + line, late)
+
+
+def test_number_of_a_registered_dtype():
+    """`np.dtype` refuses it. The number depends on how many dtypes were registered before."""
+
+    def refusal():
+        from numpy._core._rational_tests import rational
+
+        num = np.dtype(rational).num
+        try:
+            return np.dtype(num)
+        except TypeError as error:
+            return str(error).replace(str(num), "NUM")
+
+    same(refusal)
 
 
 @lines(r"""

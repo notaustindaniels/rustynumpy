@@ -280,7 +280,7 @@ impl<'py> State<'_, 'py> {
             self.plain_int = unsafe { fits_int64(object.as_ptr()) };
         } else if self.dtype_was_set
             || !(class.is_parametric()
-                || matches!(class, DTypeClass::User(_))
+                || matches!(class, DTypeClass::User(user) if !user.get().is_legacy())
                 // The dtype of an instance of a class derived from `int` depends on its value.
                 || object.is_instance_of::<PyInt>() && !object.is_instance_of::<PyBool>())
         {

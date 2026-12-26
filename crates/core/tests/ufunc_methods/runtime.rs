@@ -216,7 +216,7 @@ fn changed_inputs_and_masks() {
     let f = UFunc::new("add_and_double", 2, 1, Identity::None, None, vec![row])
         .unwrap()
         .with_in_place_input(0);
-    let x = NdArray::from_vec(vec![0i32; 4]);
+    let mut x = NdArray::from_vec(vec![0i32; 4]);
     let y = NdArray::from_shape_vec([2, 4], (1..9).map(f64::from).collect()).unwrap();
     let out = NdArray::from_shape_vec([2, 4], vec![-1.0; 8]).unwrap();
     let mask = [true, false, false, true, true, true, false, false];
@@ -229,6 +229,11 @@ fn changed_inputs_and_masks() {
     f.call_with(&[(&x).into(), (&y).into()], &opts).unwrap();
     assert_eq!(list::<i32>(&x), [1 + 5, 6, 0, 4]);
     assert_eq!(list::<f64>(&out), [2.0, -1.0, -1.0, 8.0, 10.0, 12.0, -1.0, -1.0]);
+
+    x.set_writeable(false).unwrap();
+    let error = f.call_with(&[(&x).into(), (&y).into()], &opts).unwrap_err();
+    assert_eq!(error.message(), "operand array with iterator write flag set is read-only");
+    assert_eq!(list::<i32>(&x), [1 + 5, 6, 0, 4]);
 }
 
 unsafe fn nothing(_: &LoopCtx, _: &[*mut u8], _: &[usize], _: &[isize]) -> Result<()> {

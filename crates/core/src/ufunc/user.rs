@@ -8,7 +8,7 @@ use smallvec::SmallVec;
 use super::dispatch::tuple_text;
 use super::reduce::with_identity;
 use super::resolve::StructLoop;
-use super::{LoopDef, PromoteFn, Promoter, UFunc};
+use super::{LoopData, LoopDef, LoopFn, PromoteFn, Promoter, UFunc};
 use crate::args::Casting;
 use crate::bail;
 use crate::cast::cast_info;
@@ -81,6 +81,7 @@ impl UFunc {
     /// The loop takes part in the old promotion rules: it is also found for operands
     /// that can be cast to its classes safely.
     ///
+    /// A second loop for structures replaces the kernel, but keeps the structures and is an error.
     pub fn register_loop(&self, usertype: DTypeClass, def: LoopDef) -> Result<()> {
         let known = match usertype {
             DTypeClass::User(u) => u.get().is_legacy(),
@@ -93,8 +94,9 @@ impl UFunc {
         if let Some(structures) = StructLoop::of(&def) {
             self.check_length(structures.dtypes.len())?;
         }
-        let def = with_identity(def, &self.identity);
+        let mut def = with_identity(def, &self.identity);
         let types = patterns(&def.types);
+        let mut again = false;
         // Settled before the lock is taken, because it may ask the user dtypes.
         let place = |all: &[Arc<LoopDef>]| {
             let mut same_type = all.iter().enumerate().filter(|(_, d)| d.types.contains(&usertype));
@@ -125,14 +127,52 @@ impl UFunc {
                     describe(&types)
                 );
             }
-            match user.iter().position(|d| d.types == def.types) {
-                Some(old) => user[old] = Arc::new(def),
-                None => user.insert(at, Arc::new(def)),
+            let Some(old) = user.iter().position(|d| d.types == def.types) else {
+                user.insert(at, Arc::new(def));
+                break;
+            };
+            // Structures once given to a loop stay. If they are given again, that is only noticed
+            // when the loop has already been replaced.
+            if let Some(known) = StructLoop::of(&user[old]) {
+                let new = StructLoop::of(&def);
+                again = new.is_some();
+                let data = new.map_or(&def.data, |new| &new.data).clone();
+                let dtypes = known.dtypes.clone();
+                def.data = LoopData::Dyn(Arc::new(StructLoop { dtypes, data }));
             }
+            user[old] = Arc::new(def);
             break;
         }
         self.cache.invalidate();
+        if again {
+            bail!(Runtime, "loop already registered");
+        }
         Ok(())
+    }
+
+    /// Give the row for these classes another kernel, and return the old one; `None` if there is no
+    /// such row (`PyUFunc_ReplaceLoopBySignature`).
+    ///
+    /// Everything else about the row stays: its flags, and that it is used where it was before.
+    pub fn replace_loop(&self, types: &[DTypeClass], kernel: LoopFn) -> Option<LoopFn> {
+        let at = self.rows.iter().position(|row| row.types() == types)?;
+        let mut all = self.replaced.write().unwrap_or_else(PoisonError::into_inner);
+        let known = all.iter().position(|(row, _)| *row == at);
+        let old = known.map_or(self.rows[at].def.func, |i| all[i].1.func);
+        let new = Arc::new(LoopDef { func: kernel, ..self.rows[at].def.clone() });
+        match known {
+            Some(i) => all[i].1 = new,
+            None => all.push((at, new)),
+        }
+        drop(all);
+        self.cache.invalidate();
+        Some(old)
+    }
+
+    /// The loop of a row, if [`UFunc::replace_loop`] has changed it.
+    pub(super) fn replacement(&self, row: usize) -> Option<Arc<LoopDef>> {
+        let all = self.replaced.read().unwrap_or_else(PoisonError::into_inner);
+        all.iter().find(|(own, _)| *own == row).map(|(_, def)| def.clone())
     }
 
     /// Add a loop (`PyUFunc_AddLoop`). It is found by exact match or through

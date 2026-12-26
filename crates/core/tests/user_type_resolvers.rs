@@ -16,13 +16,13 @@ use rustynumpy_core::dtype::{
     DType, DTypeClass, TypeNum, UserClass, UserDType, promote_legacy_user,
 };
 use rustynumpy_core::dtype_ops::{DTypeOps, dtype_ops};
-use rustynumpy_core::error::Result;
+use rustynumpy_core::error::{ErrorKind, Result};
 use rustynumpy_core::ufunc::resolve::{self, StructLoop};
 use rustynumpy_core::ufunc::{
     DTypeArg, Identity, LoopCtx, LoopData, LoopDef, ResolveArgs, ResolveOpts, Resolved, TypeQuery,
     UFunc, UFuncOpts, table,
 };
-use rustynumpy_core::{c128, create::array, operand::WeakScalar};
+use rustynumpy_core::{NdArray, c128, create::array, operand::WeakScalar};
 use rustynumpy_testkit::raw::Checker;
 use smallvec::smallvec;
 
@@ -202,6 +202,43 @@ fn structures_for_another_number_of_operands() {
     }
 }
 
+/// `PyUFunc_RegisterLoopForDescr` puts the new kernel in before it finds the old structures.
+#[test]
+fn structures_registered_twice() {
+    fn put(args: &[*mut u8], value: u64) -> Result<()> {
+        // SAFETY: the only element of the output has 8 bytes.
+        unsafe { args[2].cast::<u64>().write_unaligned(value) };
+        Ok(())
+    }
+    unsafe fn one(_: &LoopCtx, args: &[*mut u8], _: &[usize], _: &[isize]) -> Result<()> {
+        put(args, 1)
+    }
+    unsafe fn two(_: &LoopCtx, args: &[*mut u8], _: &[usize], _: &[isize]) -> Result<()> {
+        put(args, 2)
+    }
+    let void = DTypeClass::from(TypeNum::Void);
+    let ufunc = UFunc::new("f", 2, 1, Identity::None, None, vec![]).unwrap();
+    let add = |func, fields: Option<&str>| {
+        let data = fields
+            .map(|text| StructLoop { dtypes: smallvec![dtype(text); 3], data: LoopData::None });
+        let data = data.map_or(LoopData::None, |data| LoopData::Dyn(Arc::new(data)));
+        ufunc.register_loop(void, LoopDef::new([void; 3], func).data(data))
+    };
+    let a = NdArray::zeros(1, dtype("{x:L@0}8")).unwrap();
+    let call = || {
+        let out = ufunc.call([(&a).into(), (&a).into()]).unwrap();
+        (out.dtype().clone(), out.view_dtype(DType::U64).unwrap().to_vec::<u64>().unwrap())
+    };
+    add(one, Some("{x:L@0}8")).unwrap();
+    assert_eq!(call(), (dtype("{x:L@0}8"), vec![1]));
+    let error = add(two, Some("{y:d@0}8")).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Runtime);
+    assert_eq!(error.message(), "loop already registered");
+    assert_eq!(call(), (dtype("{x:L@0}8"), vec![2]));
+    add(one, None).unwrap();
+    assert_eq!(call(), (dtype("{x:L@0}8"), vec![1]));
+}
+
 /// Functions made by `frompyfunc` take and return objects.
 #[test]
 fn objects_only() {
@@ -329,4 +366,46 @@ fn threads_share_what_they_found() {
         s.spawn(|| ufunc.add_loop(row("i")).unwrap());
     });
     assert_eq!([ask("b"), ask("i"), ask("f")], [dtype("h"), dtype("i"), dtype("d")]);
+}
+
+/// `PyUFunc_ReplaceLoopBySignature`: calls see the change although they remember their loops.
+#[test]
+fn a_replaced_kernel_is_used_until_it_is_restored() {
+    unsafe fn constant<const N: i64>(
+        _: &LoopCtx,
+        args: &[*mut u8],
+        dims: &[usize],
+        steps: &[isize],
+    ) -> Result<()> {
+        for i in 0..dims[0] as isize {
+            // SAFETY: elements of the output.
+            unsafe { args[1].wrapping_offset(i * steps[1]).cast::<f64>().write_unaligned(N as f64) }
+        }
+        Ok(())
+    }
+    let [int, double] = [TypeNum::Long, TypeNum::Double].map(DTypeClass::from);
+    let rows = vec![
+        LoopDef::new([int, double], constant::<1>),
+        LoopDef::new([double, double], constant::<2>),
+    ];
+    let ufunc = UFunc::new("constant", 1, 1, Identity::None, None, rows).unwrap();
+    let call = |dtype: DType| {
+        let x = lib::NdArray::zeros([3], &dtype).unwrap();
+        let result = ufunc.call([x.into()]).unwrap().to_vec::<f64>().unwrap();
+        assert!(result.iter().all(|r| *r == result[0]));
+        result[0]
+    };
+    let all = || (call(DType::I64), call(DType::F64), call(DType::F32));
+    assert_eq!(all(), (1.0, 2.0, 2.0));
+
+    assert!(ufunc.replace_loop(&[int, int], constant::<5>).is_none());
+    let old = ufunc.replace_loop(&[double, double], constant::<42>).unwrap();
+    assert_eq!(all(), (1.0, 42.0, 42.0));
+    let second = ufunc.replace_loop(&[double, double], constant::<43>).unwrap();
+    assert_eq!(all(), (1.0, 43.0, 43.0));
+    ufunc.replace_loop(&[double, double], second);
+    assert_eq!(all(), (1.0, 42.0, 42.0));
+    ufunc.replace_loop(&[double, double], old);
+    assert_eq!(all(), (1.0, 2.0, 2.0));
+    assert_eq!(ufunc.types(), ["l->d", "d->d"]);
 }

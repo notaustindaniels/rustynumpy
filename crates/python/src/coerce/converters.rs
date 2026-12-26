@@ -93,6 +93,14 @@ fn single(object: &Object<'_>) -> PyResult<isize> {
     })
 }
 
+/// At most the first `limit` numbers of a sequence, or a single one (`PyArray_IntpFromSequence`).
+pub fn leading_ints(object: &Object<'_>, limit: usize) -> PyResult<Vec<isize>> {
+    match items(object) {
+        Some(items) => items.iter().take(limit).map(dimension).collect(),
+        None => Ok(vec![single(object)?]),
+    }
+}
+
 /// [`shape`], but `None` for `None` (`PyArray_OptionalIntpConverter`).
 pub fn optional_shape(object: &Object<'_>) -> PyResult<Option<NewShape>> {
     if object.is_none() { Ok(None) } else { shape(object).map(Some) }

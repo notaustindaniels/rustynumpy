@@ -5,7 +5,7 @@
 use std::ffi::{CString, c_char, c_int};
 use std::ptr;
 
-use pyo3::exceptions::PyValueError;
+use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::ffi;
 use pyo3::prelude::*;
 use pyo3::types::PyMemoryView;
@@ -22,6 +22,8 @@ pub(super) struct Exports {
     layouts: Vec<Layout>,
     /// Memory the array had when buffers were exported, and has no longer.
     memory: Vec<NdArray>,
+    /// See [`toggle_overwritten`].
+    overwritten: bool,
 }
 
 #[derive(PartialEq)]
@@ -53,6 +55,31 @@ impl Exports {
         };
         &self.layouts[i]
     }
+}
+
+/// Mark an array as one whose instances a subclass in C made too small, so that something else is
+/// where NumPy keeps the layouts of buffers, or remove the mark. Only a test does this. Returns false
+/// if there are buffers already.
+pub fn toggle_overwritten(slf: &Object<'_>) -> bool {
+    let mut exports = this(slf).exports.borrow_mut();
+    match exports.as_ref() {
+        None => *exports = Some(Box::new(Exports { overwritten: true, ..Exports::default() })),
+        Some(marked) if marked.overwritten => *exports = None,
+        Some(_) => return false,
+    }
+    true
+}
+
+/// The error for marked arrays and scalars (`buffer_info_untag`).
+#[cold]
+pub fn overwritten(slf: &Object<'_>) -> PyErr {
+    PyRuntimeError::new_err(format!(
+        "Object of type {} appears to be C subclassed NumPy array, void scalar, or allocated in a \
+         non-standard way. NumPy reserves the right to change the size of these structures. \
+         Projects are required to take this into account by either recompiling against a specific \
+         NumPy version or padding the struct and enforcing a maximum NumPy version.",
+        slf.get_type()
+    ))
 }
 
 /// Keep the memory of an array that is about to get other memory, if there are buffers of it.
@@ -100,6 +127,9 @@ fn get_buffer(slf: &Object<'_>, view: &mut ffi::Py_buffer, flags: c_int) -> PyRe
         },
     };
     let mut exports = array.exports.borrow_mut();
+    if exports.as_ref().is_some_and(|e| e.overwritten) {
+        return Err(overwritten(slf));
+    }
     let layout = exports.get_or_insert_default().keep(layout);
 
     let dims = |values: &[isize]| match values.is_empty() {

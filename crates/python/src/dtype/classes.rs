@@ -47,8 +47,15 @@ pub static DTYPE_META: StaticType = StaticType::new(|py| {
                 truth(slf, class_of(slf).is_some_and(DTypeClass::is_parametric))
             }),
             Property::read_only(c"_is_numeric", |slf| {
-                let num = class_of(slf).and_then(DTypeClass::type_num);
-                truth(slf, num.is_some_and(|n| n.is_bool() || n.is_number()))
+                truth(
+                    slf,
+                    match class_of(slf) {
+                        Some(DTypeClass::User(class)) => class.get().is_numeric(),
+                        class => class
+                            .and_then(DTypeClass::type_num)
+                            .is_some_and(|n| n.is_bool() || n.is_number()),
+                    },
+                )
             }),
         ])
         .build(py)
@@ -88,7 +95,7 @@ macro_rules! classes {
 
 /// `tp_new` of the classes whose dtypes have no parameters, or can only be made by `numpy.dtype`
 /// (`legacy_dtype_default_new`).
-pub(super) const PLAIN: &[Slot] = &[slot::tp_new(|cls, args, kwargs| {
+pub(crate) const PLAIN: &[Slot] = &[slot::tp_new(|cls, args, kwargs| {
     let py = cls.py();
     let Some(class) = class_of(cls.as_any()) else { return Err(cannot_make(cls)) };
     if class.is_parametric() {

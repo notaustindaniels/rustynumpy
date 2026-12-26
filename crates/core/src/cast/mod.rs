@@ -289,6 +289,14 @@ pub fn equiv_types(from: &DType, to: &DType) -> bool {
         || matches!(cast_info(from, to), Ok(Some(c)) if c.level == CastLevel::No && c.view_offset == Some(0))
 }
 
+/// Is a dtype with a registered class the same as one without it, but under another name? Then the
+/// conversion has nothing to do (`PyArray_EquivTypes`).
+pub(crate) fn equiv_to_user(a: &DType, b: &DType) -> bool {
+    a.num() != TypeNum::Void
+        && b.num() != TypeNum::Void
+        && matches!(cast_info(a, b), Ok(Some(c)) if c.level == CastLevel::No)
+}
+
 /// The error for a conversion that `casting` does not allow
 /// (`npy_set_invalid_cast_error`). `is_scalar`: the operand is zero-dimensional.
 #[cold]

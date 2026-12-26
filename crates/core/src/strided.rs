@@ -22,6 +22,9 @@ pub enum NestOrder {
     /// whenever its iterator allocates an output. Floating point sums depend on
     /// it bit for bit.
     KNoFlip,
+    /// `K` for the strides of this operand alone: NumPy's order for assignments, which goes by the
+    /// destination. Elements that are written twice show it.
+    Like(usize),
     /// Elements are visited in C order of the given shape; only adjacent axes
     /// are merged.
     C,
@@ -87,6 +90,23 @@ pub fn best_axis_order(shape: &[usize], strides: &[&[isize]]) -> SmallVec<[usize
     perm
 }
 
+/// Are the elements surely apart from each other? Quick, and right for all arrays that were not
+/// made with invented strides.
+pub(crate) fn elements_apart(shape: &[usize], strides: &[isize], itemsize: usize) -> bool {
+    let axes = shape.iter().zip(strides).filter(|(n, _)| **n != 1);
+    let mut axes: SmallVec<[(usize, usize); 4]> =
+        axes.map(|(&n, s)| (s.unsigned_abs(), n)).collect();
+    // From the inside of a C-contiguous array, which is in order then.
+    axes.reverse();
+    axes.sort_by_key(|axis| axis.0);
+    let mut reach = itemsize;
+    axes.iter().all(|&(stride, n)| {
+        let apart = stride >= reach;
+        reach = reach.saturating_add(stride.saturating_mul(n.saturating_sub(1)));
+        apart
+    })
+}
+
 impl LoopNest {
     /// Build a nest. Every operand is `(data pointer, strides)` with one stride
     /// per axis of `shape` (0 for broadcast axes).
@@ -110,6 +130,7 @@ impl LoopNest {
                 let st: SmallVec<[&[isize]; 4]> = ops.iter().map(|o| o.1).collect();
                 best_axis_order(shape, &st)
             }
+            NestOrder::Like(op) if shape.len() > 1 => best_axis_order(shape, &[ops[op].1]),
             _ => (0..shape.len()).collect(),
         };
 
@@ -119,10 +140,14 @@ impl LoopNest {
                 continue;
             }
             let mut st: SmallVec<[isize; 4]> = ops.iter().map(|o| o.1[ax]).collect();
-            if matches!(order, NestOrder::Any | NestOrder::K)
-                && st.iter().all(|&s| s <= 0)
-                && st.iter().any(|&s| s < 0)
-            {
+            let flip = match order {
+                NestOrder::Any | NestOrder::K => {
+                    st.iter().all(|&s| s <= 0) && st.iter().any(|&s| s < 0)
+                }
+                NestOrder::Like(op) => st[op] < 0,
+                NestOrder::KNoFlip | NestOrder::C => false,
+            };
+            if flip {
                 for (p, s) in nest.ptrs.iter_mut().zip(st.iter_mut()) {
                     *p = p.wrapping_offset(*s * (n as isize - 1));
                     *s = -*s;
@@ -332,6 +357,36 @@ mod tests {
         assert_eq!(v, want);
         assert_eq!(visit(&[2], &[-1], NestOrder::K), vec![(-1isize) as usize, 0]);
         assert_eq!(visit(&[2], &[-1], NestOrder::KNoFlip), vec![0, (-1isize) as usize]);
+    }
+
+    #[test]
+    fn order_of_one_operand() {
+        let ops = [(100 as *mut u8, &[3isize, -1][..]), (200 as *mut u8, &[-1, 5][..])];
+        let runs = |order| {
+            let nest = LoopNest::new(&[2, 3], &ops, order);
+            let mut out = vec![];
+            unsafe {
+                nest.run(|p, s, n| {
+                    out.push((p[0] as usize, p[1] as usize, s[0], s[1], n));
+                    Ok(())
+                })
+                .unwrap();
+            }
+            out
+        };
+        assert_eq!(runs(NestOrder::Like(0)), [(98, 210, 1, -5, 3), (101, 209, 1, -5, 3)]);
+        let columns = [(103, 199, -3, 1, 2), (102, 204, -3, 1, 2), (101, 209, -3, 1, 2)];
+        assert_eq!(runs(NestOrder::Like(1)), columns);
+    }
+
+    #[test]
+    fn elements_that_are_apart() {
+        assert!(elements_apart(&[2, 3, 4], &[96, 32, 8], 8));
+        assert!(elements_apart(&[2, 3, 4], &[-8, 16, 48], 8));
+        assert!(elements_apart(&[1, 3], &[0, 8], 8));
+        assert!(!elements_apart(&[2, 3], &[0, 8], 8));
+        assert!(!elements_apart(&[2, 3], &[16, 8], 8));
+        assert!(!elements_apart(&[3], &[4], 8));
     }
 
     #[test]

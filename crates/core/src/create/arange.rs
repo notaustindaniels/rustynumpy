@@ -11,7 +11,7 @@ use super::pack::{real_number, weak_from_scalar};
 use super::setitem::{python_type, store_weak, to_complex, to_float};
 use crate::args::Order;
 use crate::array::NdArray;
-use crate::dtype::{DType, ResultArg, TypeNum, promote_types, result_type};
+use crate::dtype::{DType, DTypeClass, ResultArg, TypeNum, promote_types, result_type};
 use crate::element::{Complex, Element, c64, c128, f16};
 use crate::error::{Error, ErrorKind, Result};
 use crate::errstate::{self, ErrCall, ErrMode};
@@ -80,7 +80,11 @@ pub fn arange_with(
     };
     let native = dtype.to_native();
     let num = native.num();
-    if !(num.is_bool() || num.is_number() || num == TypeNum::Object) {
+    let user_fill = match native.class() {
+        DTypeClass::User(class) => class.get().fill(),
+        _ => None,
+    };
+    if !(num.is_bool() || num.is_number() || num == TypeNum::Object || user_fill.is_some()) {
         return Err(Error::type_(format!(
             "arange() not supported for inputs with DType {}.",
             dtype.class()
@@ -100,7 +104,10 @@ pub fn arange_with(
             store_operand(&next, &native, first.add(native.itemsize()))?;
         }
         if length > 2 {
-            fill(num, first, length)?;
+            match user_fill {
+                Some(fill) => fill(&native, first, length)?,
+                None => fill(num, first, length)?,
+            }
         }
         out
     };
@@ -114,12 +121,21 @@ pub fn continue_arange(out: &NdArray) -> Result<()> {
     if out.ndim() != 1 || !out.is_c_contiguous() || !out.dtype().is_native() {
         crate::bail!(Runtime, "only arrays that `arange` makes can be continued");
     }
-    if !(num.is_bool() || num.is_number() || num == TypeNum::Object) {
+    let user_fill = match out.dtype().class() {
+        DTypeClass::User(class) => class.get().fill(),
+        _ => None,
+    };
+    if !(num.is_bool() || num.is_number() || num == TypeNum::Object || user_fill.is_some()) {
         crate::bail!(Type, "arange() not supported for inputs with DType {}.", out.dtype().class());
     }
     if out.size() > 2 {
         // SAFETY: the elements lie next to each other, and the first two are written.
-        unsafe { fill(num, out.data_ptr(), out.size())? };
+        unsafe {
+            match user_fill {
+                Some(fill) => fill(out.dtype(), out.data_ptr(), out.size())?,
+                None => fill(num, out.data_ptr(), out.size())?,
+            }
+        }
     }
     Ok(())
 }
@@ -142,7 +158,8 @@ unsafe fn store_operand(value: &Operand, dtype: &DType, dst: *mut u8) -> Result<
     let value = match value {
         Operand::Weak(v) => v.clone(),
         Operand::Array(a)
-            if dtype.num() == TypeNum::Object || a.dtype().num() == TypeNum::Object =>
+            if matches!(dtype.num(), TypeNum::Object | TypeNum::User)
+                || a.dtype().num() == TypeNum::Object =>
         {
             let element = a.astype(dtype)?;
             let kernel = crate::cast::get_cast(dtype, dtype, Default::default())?;
@@ -215,7 +232,7 @@ fn as_number(v: &Operand, complex: bool) -> Result<WeakScalar> {
         Operand::Array(a) if a.ndim() > 0 => {
             crate::bail!(Type, "only 0-dimensional arrays can be converted to Python scalars")
         }
-        Operand::Array(a) if a.dtype().num() == TypeNum::Object => {
+        Operand::Array(a) if matches!(a.dtype().num(), TypeNum::Object | TypeNum::User) => {
             Ok(WeakScalar::Float(a.astype(DType::F64)?.item()?))
         }
         Operand::Array(a) => {

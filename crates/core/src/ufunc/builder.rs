@@ -168,6 +168,7 @@ pub(super) fn build(spec: &Spec) -> UFunc {
         methods: b.methods,
         promoters: b.promoters,
         user: RwLock::new(Vec::new()),
+        replaced: RwLock::new(Vec::new()),
         extra: RwLock::new(Vec::new()),
         cache: Cache::new(),
     }
@@ -219,6 +220,7 @@ impl UFunc {
             methods: Vec::new(),
             promoters: Vec::new(),
             user: RwLock::new(Vec::new()),
+            replaced: RwLock::new(Vec::new()),
             extra: RwLock::new(Vec::new()),
             cache: Cache::new(),
         })

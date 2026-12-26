@@ -3,6 +3,8 @@ many sizes, extreme values and outputs in the memory of the operands. The size o
 name of the method."""
 
 from golden import *  # must come before numpy
+import math
+
 import numpy as np
 
 g = Golden("core", "ufunc_layouts", duplicates="skip")
@@ -246,4 +248,16 @@ for x in (pairs, np.zeros((2, 3), "V4"), pairs[:, :0], pairs[0, 0]):
     call("add", "reduceat", x, np.array([0, 1]))
 for where in (np.array(1), np.array(1.5), np.array([1, 0]), np.array(True)):
     call("add", "reduce", np.arange(6.0).reshape(3, 2), where=where)
+# Outputs that repeat their elements and lie in the operand, or are not aligned.
+as_strided = np.lib.stride_tricks.as_strided
+for shape in [(7, 5), (3, 5, 4)]:
+    for dtype in "hd":
+        for step in [0, 1, 8]:
+            for axis in range(len(shape)):
+                for same in [False, True]:
+                    x = values(math.prod(shape), dtype, 0).reshape(shape)
+                    out = as_strided(x if same else x.copy(), shape, (step, *x.strides[1:]))
+                    call("add", "accumulate", x, axis=axis, out=out)
+                    call("add", "reduceat", x, np.array([0, 2, 1]), axis=axis, out=out[(slice(None),) * axis + (slice(3),)])
+                    call("add", "reduce", x, axis=axis, out=out[(slice(None),) * axis + (0,)])
 g.save()

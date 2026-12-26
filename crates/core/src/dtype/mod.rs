@@ -32,7 +32,7 @@ pub use promote::{
 };
 pub use structured::{FieldSpec, StructBuilder, TupleArg};
 pub use typenum::{LEGACY_TYPES, TypeNum};
-pub use user::{UserClass, UserDType, UserParams};
+pub use user::{DotKernels, FillFn, UserClass, UserDType, UserParams};
 
 use crate::args::{Dims, MAXDIMS};
 use crate::bail;
@@ -820,6 +820,10 @@ impl DType {
 
     /// [`DType::is_equivalent`] for dtypes that are not both subarrays.
     fn is_equivalent_item(&self, other: &DType) -> bool {
+        if (self.num == TypeNum::User) != (other.num == TypeNum::User) {
+            // The class decides, like for conversions.
+            return crate::cast::equiv_to_user(self, other);
+        }
         if self.num.canonical() != other.num.canonical() || self.itemsize != other.itemsize {
             return false;
         }

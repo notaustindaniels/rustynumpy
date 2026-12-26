@@ -11,6 +11,7 @@ use crate::args::{Dims, Strides};
 use crate::array::NdArray;
 use crate::bail;
 use crate::create::{FullOpts, IntoArray, assign_element, full_with};
+use crate::dtype::TypeNum;
 use crate::error::Result;
 
 /// What is found outside of the array.
@@ -197,7 +198,12 @@ impl NeighborhoodIter {
             Padding::One => number(1)?,
             Padding::Constant(fill) => {
                 let element = NdArray::zeros((), a.dtype())?;
-                assign_element(&element, &fill.into_nested())?;
+                if a.dtype().num() == TypeNum::Object {
+                    // The object itself, not an array with it.
+                    element.assign(&fill.reshape(())?)?;
+                } else {
+                    assign_element(&element, &fill.into_nested())?;
+                }
                 Outside::Constant(element)
             }
             Padding::Mirror | Padding::Circular

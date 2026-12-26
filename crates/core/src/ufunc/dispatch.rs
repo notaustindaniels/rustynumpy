@@ -302,6 +302,11 @@ impl UFunc {
         }
     }
 
+    /// A row with the kernel it has now.
+    fn found_row(&self, row: usize) -> Found {
+        self.replacement(row).map_or(Found::Row(row), Found::Shared)
+    }
+
     /// The old style loop for exactly these dtypes
     /// (`PyUFunc_DefaultLegacyInnerLoopSelector`).
     pub(crate) fn old_style_loop(&self, dtypes: &[DType]) -> Option<LoopRef<'_>> {
@@ -310,7 +315,8 @@ impl UFunc {
         if let Some(def) = user.iter().find(|def| fits(&def.types)) {
             return Some(LoopRef::Shared(def.clone()));
         }
-        self.rows.iter().find(|row| fits(row.types())).map(|row| LoopRef::Static(&row.def))
+        let row = self.rows.iter().position(|row| fits(row.types()))?;
+        Some(self.owned_ref(self.found_row(row)))
     }
 
     /// The best match among all loops and promoters (`resolve_implementation_info`).
@@ -374,6 +380,7 @@ impl UFunc {
                 }
             }
             return Ok(best.map(|c| match c {
+                Candidate::Loop(_, Found::Row(i)) => Match::Loop(self.found_row(*i)),
                 Candidate::Loop(_, found) => Match::Loop(found.clone()),
                 Candidate::Promoter(p) => Match::Promoter((*p).clone()),
             }));
@@ -488,7 +495,13 @@ impl UFunc {
         // They look at the operands themselves, but the key shows a fixed input as fixed, and
         // outputs not at all. Of these, objects bring the loops for objects into play, and
         // there may be no cast to a user dtype. Casts of structures depend on the fields.
-        let odd = |d: &DType| matches!(d.num(), TypeNum::Object | TypeNum::User);
+        // Loops that belong to user dtypes are kept all the same, as in NumPy, whose tests want to
+        // find them again without the output.
+        let own = matches!(found, Some(Found::Shared(_)));
+        let odd = |d: &DType| match d.num() {
+            TypeNum::User => !own,
+            num => num == TypeNum::Object,
+        };
         let hidden = q.signature[..self.nin].iter().any(Option::is_some)
             || operands[self.nin..].iter().flatten().any(odd)
             || operands.iter().flatten().any(|d| d.num() == TypeNum::Void);

@@ -11,7 +11,9 @@ use rustynumpy_core::create::{self, ArangeOpts};
 use rustynumpy_core::datetime::calendar::{
     cast_datetime_to_datetime, cast_timedelta_to_timedelta, datetime_arange_length, metadata_gcd,
 };
-use rustynumpy_core::dtype::{DType, DateTimeMeta, DateTimeUnit, TypeNum, promote_types};
+use rustynumpy_core::dtype::{
+    DType, DTypeClass, DateTimeMeta, DateTimeUnit, TypeNum, promote_types,
+};
 
 use super::{Request, discover::discover, operand};
 use crate::array;
@@ -41,9 +43,10 @@ pub fn arange(
         Some(stop) => (start.clone(), stop),
         None => (number(0)?, start),
     };
-    // Arrays of objects hold the results of the calculation itself.
-    let of_objects = dtype.as_ref().is_some_and(|dtype| dtype.num() == TypeNum::Object);
-    if !of_objects && given.clone().all(is_simple) {
+    // Arrays of objects hold the results of the calculation itself, and user dtypes convert them.
+    let from_objects =
+        dtype.as_ref().is_some_and(|dtype| matches!(dtype.num(), TypeNum::Object | TypeNum::User));
+    if !from_objects && given.clone().all(is_simple) {
         let arrays = [&first, last, &step_or_one].map(array::is_array);
         let opts = ArangeOpts { dtype, arrays, ..Default::default() };
         return create::arange_with(
@@ -66,7 +69,7 @@ pub fn arange(
     };
     let native = dtype.to_native();
     let num = native.num();
-    if !(num.is_bool() || num.is_number() || num == TypeNum::Object) {
+    if !(num.is_bool() || num.is_number() || num == TypeNum::Object || has_fill(&native)) {
         return Err(PyTypeError::new_err(format!(
             "arange() not supported for inputs with DType {}.",
             dtype.class()
@@ -195,6 +198,11 @@ fn is_timedelta(value: &Object<'_>) -> bool {
     types::TIMEDELTA64.is_instance(value)
         || array::extract(value).is_some_and(|array| array.dtype().num() == TypeNum::TimeDelta)
         || value.is_instance_of::<PyDelta>()
+}
+
+/// Does a user dtype have its own way to continue a sequence?
+fn has_fill(dtype: &DType) -> bool {
+    matches!(dtype.class(), DTypeClass::User(class) if class.get().fill().is_some())
 }
 
 /// Is it a number or an array with a single number, with which the core calculates like Python? NumPy's truth

@@ -345,8 +345,8 @@ pub struct Void {
     flags: c_int,
     /// The array that the element is part of, or null.
     base: *mut ffi::PyObject,
-    /// Room for NumPy's private data, always null.
-    private: *mut c_void,
+    /// Room for NumPy's private data: null, or the scalar itself after [`Void::toggle_overwritten`].
+    private: Cell<*mut c_void>,
     /// The element as an array without dimensions. This is what keeps `data` alive.
     element: NdArray,
     /// The format of the buffer, once somebody has asked for it.
@@ -400,7 +400,7 @@ fn void_with_flags<'py>(
         (&raw mut (*new).dtype).write(dtype.into_ptr());
         (&raw mut (*new).flags).write(flags.bits() as c_int);
         (&raw mut (*new).base).write(base.map_or(ptr::null_mut(), |base| base.clone().into_ptr()));
-        (&raw mut (*new).private).write(ptr::null_mut());
+        (&raw mut (*new).private).write(Cell::new(ptr::null_mut()));
         (&raw mut (*new).format).write(OnceCell::new());
         (&raw mut (*new).element).write(element);
     }
@@ -427,6 +427,22 @@ impl Void {
     }
     pub fn flags(&self) -> ArrayFlags {
         ArrayFlags::from_bits_truncate(self.flags as u32)
+    }
+    /// Mark a scalar as one whose class in C made it too small, so that something else is where
+    /// NumPy keeps the format of the buffer, or remove the mark. Only a test does this. Returns
+    /// false if the format was asked for before.
+    pub fn toggle_overwritten(&self) -> bool {
+        if self.format.get().is_some() {
+            return false;
+        }
+        self.private.set(match self.is_overwritten() {
+            true => ptr::null_mut(),
+            false => ptr::from_ref(self).cast_mut().cast(),
+        });
+        true
+    }
+    pub fn is_overwritten(&self) -> bool {
+        !self.private.get().is_null()
     }
     /// The format of the buffer, which `make` provides at first.
     pub fn format(&self, make: impl FnOnce() -> PyResult<CString>) -> PyResult<*const c_char> {

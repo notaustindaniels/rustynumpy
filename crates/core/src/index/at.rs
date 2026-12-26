@@ -20,7 +20,9 @@ use crate::element::{Element, c64, c128};
 use crate::error::{Error, Result};
 use crate::strided::NestOrder;
 use crate::ufunc::buffer::Access;
-use crate::ufunc::{Bound, LoopFlags, LoopFn, UFunc, table};
+use crate::ufunc::{
+    Bound, IndexedFn, LoopFlags, LoopFn, UFunc, check_convertible, check_writable, table,
+};
 use crate::{bail, errstate};
 
 impl UFunc {
@@ -119,9 +121,13 @@ fn run(bound: &Bound, a: &NdArray, indices: &[Index], b: Option<&NdArray>) -> Re
         && b.is_none_or(|b| b.ndim() <= 1)
         && !map.uses_subspace()
         && map.arrays.len() == 1
-        && has_indexed_loop(bound.ufunc, a.dtype().num());
+        && (bound.def.indexed.is_some() || has_indexed_loop(bound.ufunc, a.dtype().num()));
     let name = if special { bound.ufunc.name() } else { "at" };
-    let single = if kernel.converts() { None } else { indexed(bound.ufunc, a.dtype().num()) };
+    let single = match bound.def.indexed {
+        Some(own) if special => Some(own),
+        _ if kernel.converts() => None,
+        _ => indexed(bound.ufunc, a.dtype().num()),
+    };
 
     fpe::clear();
     let unused = DType::BOOL;
@@ -148,15 +154,12 @@ fn run(bound: &Bound, a: &NdArray, indices: &[Index], b: Option<&NdArray>) -> Re
     errstate::report(name, fpe::take())
 }
 
-/// Elements of `a` at offsets from a pointer, and elements of `b` with a step.
-type Indexed = unsafe fn(*mut u8, &[isize], *const u8, isize);
-
 unsafe fn walk(
     map: &MapIter,
     with: Companion,
     inner: &[isize],
     kernel: &Kernel,
-    single: Option<Indexed>,
+    single: Option<IndexedFn>,
 ) -> Result<()> {
     let base = map.base;
     // Loops for objects can run code that changes the positions.
@@ -219,6 +222,11 @@ impl<'a> Kernel<'a> {
             let dtype = &bound.dtypes[i];
             if array.dtype().is_same(dtype) && array.is_aligned() {
                 return Ok(None);
+            }
+            if output {
+                check_writable(i, array, dtype)?;
+            } else {
+                check_convertible(i, array, dtype, false)?;
             }
             let (from, to) = if output { (dtype, array.dtype()) } else { (array.dtype(), dtype) };
             let cast = get_cast(from, to, CastOpts::default())?;
@@ -500,17 +508,17 @@ macro_rules! loops {
 }
 
 /// A loop for the most frequent operations. It does the same as that of the ufunc.
-fn indexed(ufunc: &UFunc, num: TypeNum) -> Option<Indexed> {
-    fn of_number<T: Number>(ufunc: &UFunc) -> Option<Indexed> {
+fn indexed(ufunc: &UFunc, num: TypeNum) -> Option<IndexedFn> {
+    fn of_number<T: Number>(ufunc: &UFunc) -> Option<IndexedFn> {
         loops!(ufunc, T, each: ADD add, SUBTRACT subtract, MULTIPLY multiply);
         None
     }
-    fn of_ordered<T: Ordered>(ufunc: &UFunc) -> Option<Indexed> {
+    fn of_ordered<T: Ordered>(ufunc: &UFunc) -> Option<IndexedFn> {
         loops!(ufunc, T, each: MAXIMUM maximum, MINIMUM minimum);
         loops!(ufunc, T, each_number: FMAX fmax, FMIN fmin);
         of_number::<T>(ufunc)
     }
-    fn of_float<T: Ordered + std::ops::Div<Output = T>>(ufunc: &UFunc) -> Option<Indexed> {
+    fn of_float<T: Ordered + std::ops::Div<Output = T>>(ufunc: &UFunc) -> Option<IndexedFn> {
         loops!(ufunc, T, each: DIVIDE div);
         of_ordered::<T>(ufunc)
     }

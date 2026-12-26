@@ -7,7 +7,7 @@ use smallvec::SmallVec;
 use super::shape::fill_zero_objects;
 use super::{NdArray, references_fit};
 use crate::args::{Dims, Order, Strides, c_strides, checked_nbytes, with_subarray};
-use crate::dtype::{ByteOrder, DType, Field, IntoDType, TypeNum};
+use crate::dtype::{ByteOrder, DType, DTypeClass, Field, IntoDType, TypeNum};
 use crate::error::Result;
 use crate::object::{self, ObjectRef};
 use crate::operand::Operand;
@@ -340,6 +340,32 @@ impl NdArray {
     }
 }
 
+impl DType {
+    /// The error of functions that copy element by element with `copyswap` (`np.place`,
+    /// `a.flat = v`), if this is a structure with a field whose class does not have it. Classes
+    /// without it are fine on their own, and so are structures with references, because
+    /// casts are used for them.
+    pub fn check_fields_copyswap(&self) -> Result<()> {
+        fn check(dtype: &DType) -> Result<()> {
+            if let Some(fields) = dtype.fields() {
+                return fields.iter().try_for_each(|field| check(&field.dtype));
+            }
+            if let Some((base, _)) = dtype.subarray_parts() {
+                // New classes have no type number, so NumPy takes them for plain memory here.
+                let plain = base.itemsize() == 0 || !base.is_structured();
+                return if plain { Ok(()) } else { check(base) };
+            }
+            match dtype.class() {
+                DTypeClass::User(class) if !class.get().is_legacy() => {
+                    bail!(Type, "dtype {dtype} does not implement copyswap")
+                }
+                _ => Ok(()),
+            }
+        }
+        if self.is_refcounted() || !self.is_structured() { Ok(()) } else { check(self) }
+    }
+}
+
 /// `count` consecutive numbers of `size` bytes, from byte `at` of an element on.
 struct Unit {
     at: usize,
@@ -382,13 +408,22 @@ fn push_units(dtype: &DType, at: usize, out: &mut Units) -> Result<()> {
         TypeNum::String | TypeNum::Void => return Ok(()),
         TypeNum::Unicode => (4, item / 4),
         TypeNum::CFloat | TypeNum::CDouble | TypeNum::CLongDouble => (item / 2, 2),
-        TypeNum::User => bail!(Type, "dtype {dtype} does not implement copyswap"),
+        TypeNum::User => match user_swap_unit(dtype) {
+            Some(0) => return Ok(()),
+            Some(size) => (size, item / size),
+            None => bail!(Type, "dtype {dtype} does not implement copyswap"),
+        },
         _ => (item, 1),
     };
     if count > 0 {
         out.push(Unit { at, size, count });
     }
     Ok(())
+}
+
+fn user_swap_unit(dtype: &DType) -> Option<usize> {
+    let DTypeClass::User(class) = dtype.class() else { return None };
+    class.get().swap_unit()
 }
 
 /// Reverse the bytes of `n` numbers.
