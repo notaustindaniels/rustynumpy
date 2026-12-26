@@ -34,7 +34,7 @@ def convert(t, options):
     ids=str,
 )
 def test_all_objects(options):
-    same_each(convert, options, late="F-object, W-datetime and W-vstring")
+    same_each(convert, options, late="F-object and W-datetime")
 
 
 def assign(t, dtype, shape):
@@ -54,7 +54,7 @@ def assign(t, dtype, shape):
 @pytest.mark.parametrize("dtype", ["i4", "f8", "O", "S2", "U3", "M8[D]", "V3", "i4,f8", "T", "?"])
 @pytest.mark.parametrize("shape", [(), (2,), (2, 2)], ids=str)
 def test_assign_all_objects(dtype, shape):
-    same_each(assign, dtype, shape, late="F-object, W-datetime and W-vstring")
+    same_each(assign, dtype, shape, late="F-object and W-datetime")
 
 
 def discover(t, dtype):
@@ -74,7 +74,7 @@ def discover(t, dtype):
 
 @pytest.mark.parametrize("dtype", [None, "f8", "S", "M8", "O", "i4,i4"])
 def test_discover(dtype):
-    same_each(discover, dtype, late="F-object, W-datetime and W-vstring")
+    same_each(discover, dtype, late="F-object and W-datetime")
 
 
 def of_scalar(t, char):
@@ -98,7 +98,7 @@ def of_scalar(t, char):
 
 @pytest.mark.parametrize("char", "bhilqBHILQefdFD?SUVMm")
 def test_scalars(char):
-    same_each(of_scalar, char, late="F-object, W-datetime and W-vstring")
+    same_each(of_scalar, char, late="F-object and W-datetime")
 
 
 @lines(r"""
@@ -209,7 +209,7 @@ def texts_without_size(t, dtype):
                                        "Object", "Int8", "Float64"])],
 )
 def test_texts_without_size(dtype):
-    same_each(texts_without_size, dtype, late="F-object, W-datetime and W-vstring")
+    same_each(texts_without_size, dtype, late="F-object and W-datetime")
 
 
 def changes_while_read(t):

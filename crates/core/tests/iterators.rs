@@ -24,7 +24,6 @@ fn iterators_of_objects() {
 }
 
 #[test]
-#[ignore = "late: needs W-vstring"]
 fn iterators_of_strings() {
     golden!("iterators_vstring").layout().run(replay);
 }

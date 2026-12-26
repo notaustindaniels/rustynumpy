@@ -8,9 +8,9 @@ use super::{ClipMode, Sequence, overlap, positions};
 use crate::args::{Casting, Order, Strides};
 use crate::array::NdArray;
 use crate::array::broadcast;
-use crate::cast::equiv_types;
+use crate::cast::{cast_error, equiv_types};
 use crate::create::{IntoArray, asarray};
-use crate::dtype::{ResultArg, result_type};
+use crate::dtype::{ResultArg, can_cast_dtypes, result_type};
 use crate::error::Result;
 use crate::index::advanced::kernels::Mover;
 use crate::operand::Operand;
@@ -134,6 +134,12 @@ fn common_type(choices: Sequence) -> Result<Vec<NdArray>> {
                 || a.is_c_contiguous() && a.is_aligned() && a.is_writeable()) =>
         {
             Ok(a)
+        }
+        // Strings of fixed width have a common dtype with `StringDType`, but no safe cast to it.
+        a if matches!(item, Operand::Array(_))
+            && !can_cast_dtypes(a.dtype(), &dtype, Casting::Safe) =>
+        {
+            Err(cast_error(a.dtype(), &dtype, Casting::Safe, a.ndim() == 0))
         }
         a => a.astype(&dtype),
     };

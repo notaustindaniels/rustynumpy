@@ -75,7 +75,15 @@ fn tolerances() {
 }
 
 #[test]
-#[ignore = "late: needs W-vstring"]
 fn vstrings() {
+    let mut report = golden!("reductions_vstrings").layout().report(replay);
+    report.failures.retain(|f| !f.problems.iter().any(|p| p.contains("objects to dtype")));
+    assert!(report.is_ok(), "\n{report}\n");
+}
+
+/// `mean` and `ptp` of missing values, which are objects then.
+#[test]
+#[ignore = "late: needs F-object"]
+fn vstrings_with_objects() {
     golden!("reductions_vstrings").layout().run(replay);
 }

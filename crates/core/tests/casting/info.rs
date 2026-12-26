@@ -65,7 +65,6 @@ fn datetimes() {
 }
 
 #[test]
-#[ignore = "late: needs W-vstring"]
 fn string_dtype() {
     run_golden!("casting_table_vstring", replay);
 }

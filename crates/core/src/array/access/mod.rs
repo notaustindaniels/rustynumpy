@@ -124,6 +124,11 @@ impl NdArray {
     fn converted_with(&self, dtype: &DType, order: Order, casting: Casting) -> Result<NdArray> {
         // SAFETY: the assignment writes every element.
         let out = unsafe { self.uninit_like(None, dtype, order)? };
+        if out.ndim() > self.ndim() {
+            // The assignment converts to the elements of the subarrays, but there has to be a
+            // conversion to the subarrays themselves.
+            cast::cast_info(&self.dtype, dtype)?;
+        }
         assign_with(&out, &self.with_inner_ones(out.ndim() - self.ndim())?, casting, None)?;
         Ok(out)
     }

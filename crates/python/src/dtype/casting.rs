@@ -210,8 +210,13 @@ impl CastingImpl {
             _ => Ok(dtype.clone()),
         };
         let kept = |new: &DType, given: &DType, side: Side| {
-            // A structured dtype in canonical form is always a new object.
-            let rebuilt = side == Side::Own || (side == Side::Native && given.is_structured());
+            // A structured dtype in canonical form is always a new object, also as the base of a
+            // subarray.
+            let mut base = given;
+            while let Some((inner, _)) = base.subarray_parts() {
+                base = inner;
+            }
+            let rebuilt = side == Side::Own || (side == Side::Native && base.has_fields());
             !rebuilt && new.is_same(given)
         };
         let new_from = adapt(from, self.sides.0)?;

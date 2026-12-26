@@ -115,7 +115,7 @@ pub(super) fn check_ascii_chars(s: &[u32]) -> Result<()> {
 }
 
 /// `str.encode("utf-8")` would succeed.
-pub(super) fn check_utf8_chars(s: &[u32]) -> Result<()> {
+pub(crate) fn check_utf8_chars(s: &[u32]) -> Result<()> {
     check_chars(s, "utf-8", |c| !(0xd800..0xe000).contains(&c), "surrogates not allowed")
 }
 

@@ -16,7 +16,7 @@ const TINY: [f64; 5] =
 
 /// Raise the flags of the conversion of `text`, which was successful. It contains up to two
 /// numbers.
-pub(super) fn raise(text: &[u32]) {
+pub(in super::super) fn raise(text: &[u32]) {
     let ascii: SmallVec<[u8; 64]> = text
         .iter()
         .filter(|&&c| c != '_' as u32)

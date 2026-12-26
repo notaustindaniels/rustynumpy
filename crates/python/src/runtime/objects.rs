@@ -226,6 +226,9 @@ unsafe impl ObjectRuntime for PythonRuntime {
         std::sync::Arc::ptr_eq(a, b)
             || hooks::SAME_METADATA.get().is_some_and(|same| Python::attach(|py| same(py, a, b)))
     }
+    fn equals_metadata(&self, a: &Metadata, value: &Scalar) -> bool {
+        Python::attach(|py| crate::dtype::is_attachment(py, value, a))
+    }
     fn metadata_repr(&self, a: &Metadata) -> String {
         match hooks::METADATA_REPR.get() {
             Some(repr) => Python::attach(|py| repr(py, a)),

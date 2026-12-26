@@ -109,4 +109,4 @@ def only_an_extra_dtype(t):
 
 
 def test_only_an_extra_dtype():
-    same_each(only_an_extra_dtype, late="F-object, W-datetime and W-vstring")
+    same_each(only_an_extra_dtype, late="F-object and W-datetime")

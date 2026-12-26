@@ -10,6 +10,7 @@ mod literal;
 mod nested;
 mod pack;
 mod setitem;
+mod text;
 
 #[doc(hidden)]
 pub use arange::divide as python_divide;

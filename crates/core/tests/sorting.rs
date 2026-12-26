@@ -65,7 +65,6 @@ fn search_with_conversion_of_dates() {
 }
 
 #[test]
-#[ignore = "late: needs W-vstring"]
 fn conversions_of_variable_strings() {
     golden!("sorting_casts").filter("strings").run(answer);
 }

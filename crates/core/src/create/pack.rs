@@ -4,6 +4,7 @@
 use super::literal::{build, build_into};
 use super::nested::{IntoArray, Nested};
 use super::setitem::{self, store_weak};
+use super::text;
 use crate::args::{Order, Strides, c_strides, checked_nbytes, with_subarray};
 use crate::array::NdArray;
 use crate::cast;
@@ -73,7 +74,7 @@ pub(super) fn store(out: &NdArray, dtype: &DType, ndim: usize, value: &Nested) -
 }
 
 /// `a[i]`
-fn row(a: &NdArray, i: usize) -> Result<NdArray> {
+pub(super) fn row(a: &NdArray, i: usize) -> Result<NdArray> {
     let offset = i as isize * a.strides()[0];
     a.view_layout(offset, a.shape()[1..].into(), a.strides()[1..].into())
 }
@@ -89,7 +90,7 @@ impl Nested {
     }
 
     /// The same variant with another block.
-    fn same_kind(&self, a: NdArray) -> Nested {
+    pub(super) fn same_kind(&self, a: NdArray) -> Nested {
         match self {
             Nested::Scalars(_) => Nested::Scalars(a),
             Nested::Values(_) => Nested::Values(a),
@@ -111,6 +112,9 @@ fn store_block(out: &NdArray, value: &Nested) -> Result<()> {
                 return out.assign(a);
             }
             out.assign(&a.with_inner_ones(out.ndim() - a.ndim())?)
+        }
+        Nested::Scalars(_) | Nested::Values(_) | Nested::Int(_) if to == TypeNum::VString => {
+            text::store_texts(out, value)
         }
         Nested::Scalars(a) if to.is_signed() && a.dtype().num().is_number() => {
             store_numbers(out, a, true)
@@ -177,7 +181,7 @@ fn store_python(out: &NdArray, a: &NdArray) -> Result<()> {
 }
 
 /// A single text that ends with null characters, which array elements lose.
-fn text_with_nulls(a: &NdArray) -> Option<Scalar> {
+pub(super) fn text_with_nulls(a: &NdArray) -> Option<Scalar> {
     let num = a.dtype().num();
     if a.ndim() > 0 || !matches!(num, TypeNum::String | TypeNum::Unicode) {
         return None;
@@ -201,16 +205,6 @@ fn keep_nulls(text: &Scalar, to: TypeNum) -> Result<Option<NdArray>> {
     let value = match to {
         TypeNum::Bool => Scalar::Bool(true),
         TypeNum::Object => Scalar::Object(runtime().from_scalar(text)?),
-        TypeNum::VString => {
-            let decoded: Option<String> = match text {
-                Scalar::Str(v) => v.iter().map(|&c| char::from_u32(c)).collect(),
-                Scalar::Bytes(v) => String::from_utf8(v.clone()).ok(),
-                _ => None,
-            };
-            // The array conversion reports what cannot be decoded.
-            let Some(text) = decoded else { return Ok(None) };
-            Scalar::VString(Some(text))
-        }
         _ => return Ok(None),
     };
     Ok(Some(NdArray::from_scalar(&value)))
@@ -332,9 +326,7 @@ fn pack_list(out: &NdArray, dtype: &DType, value: &Nested) -> Result<()> {
             let list = Scalar::Object(to_object(value)?);
             return out.assign(&NdArray::from_scalar(&list));
         }
-        (VString, _) => {
-            Error::not_implemented("Rust lists cannot be converted to StringDType elements")
-        }
+        (VString, _) => return text::store_list(out, value),
         (String | Unicode, _) => Error::value(&SEQUENCE[..SEQUENCE.len() - 1]),
         (DateTime, _) => Error::value("Could not convert object to NumPy datetime"),
         (TimeDelta, _) => Error::value("Could not convert object to NumPy timedelta"),

@@ -1,6 +1,6 @@
 //! Golden cases that need parts of `rustynumpy_core` which are not there yet.
 //!
-//! [`now`] accepts failures of functions with `StringDType`, datetimes and objects, for which these
+//! [`now`] accepts failures of functions with datetimes and objects, for which these
 //! parts are to blame. The late tests accept nothing; each reports the failures that belong to
 //! one package. Once they all pass, `Replay::run` can take the place of this module.
 
@@ -31,13 +31,12 @@ fn package_of(failure: &Failure) -> Option<&'static str> {
     let is_error = |starts: &[&str]| got.iter().any(|p| starts.iter().any(|s| p.starts_with(s)));
     let missing = failure.problems.iter().any(|p| p.contains("NotImplementedError"))
         || failure.problems.iter().any(|p| p.contains("common dtype: cannot cast dtype "))
-        || is_error(&["TypeError: Cannot cast ", "TypeError: cannot cast dtype "]);
-    // The loops of a ufunc.
-    let no_loop = missing
+        || is_error(&["TypeError: Cannot cast ", "TypeError: cannot cast dtype "])
+        // The loops of a ufunc.
         || is_error(&["TypeError: ufunc '", "_UFuncNoLoopError", "_UFuncInputCastingError"])
-        || is_error(&["_UFuncBinaryResolutionError"]);
-    // `np.can_cast` answers without an error.
-    let answers = no_loop || is_error(&["TypeError: dtype of `to_"]);
+        || is_error(&["_UFuncBinaryResolutionError"])
+        // `np.can_cast` answers without an error.
+        || is_error(&["TypeError: dtype of `to_"]);
     let has = |parts: &[&str]| parts.iter().any(|p| call.contains(p));
 
     let expects_objects = failure
@@ -46,19 +45,12 @@ fn package_of(failure: &Failure) -> Option<&'static str> {
         .any(|p| p.starts_with("expected ") && (p.contains("object[") || p.contains("object(")));
     let is_object = has(&["object", "(None", "[None", ", None", "\"O\""])
         || has_huge_integer(call)
+        || failure.problems.iter().any(|p| p.contains("objects from "))
         || expects_objects;
-    if answers && is_object {
+    if missing && is_object {
         return Some("F-object");
     }
-    if answers && has(&["datetime64", "timedelta64"]) {
-        return Some("W-datetime");
-    }
-    // Without loops, `==` finds no equal strings. The hash table does not need them.
-    let finds =
-        ["isin", "intersect1d", "setdiff1d", "setxor1d"].iter().any(|f| call.starts_with(f))
-            || call.starts_with("unique")
-                && has(&["return_", "axis=", "unique_all", "_counts", "_inv"]);
-    ((no_loop || finds) && has(&["StringDType"])).then_some("W-vstring")
+    (missing && has(&["datetime64", "timedelta64"])).then_some("W-datetime")
 }
 
 /// Is there an integer that only an object can hold?
@@ -100,9 +92,4 @@ fn late_gradient_of_swapped_times() -> rustynumpy_core::Result<()> {
     assert_eq!(slopes.dtype(), &DType::from_text("<m8[D]", false)?);
     assert_eq!(slopes.astype(DType::I64)?.to_vec::<i64>()?, [8, 9, 11, 13, 14]);
     Ok(())
-}
-#[test]
-#[ignore = "late: needs W-vstring"]
-fn late_vstrings() {
-    crate::all(&|report| needs(report, "late: needs W-vstring"));
 }

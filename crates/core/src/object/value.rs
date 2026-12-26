@@ -9,6 +9,7 @@ use crate::error::Result;
 use crate::pyint::PyInt;
 use crate::pytext;
 use crate::scalar::Scalar;
+use crate::strings::vstring;
 
 /// The objects of the default runtime. They follow the semantics of the Python
 /// types of the same name.
@@ -137,7 +138,7 @@ unsafe impl ObjectRuntime for ValueRuntime {
     unsafe fn load(&self, dtype: &DType, src: *const u8) -> Result<ObjectRef> {
         if dtype.num() == TypeNum::VString {
             // SAFETY: guaranteed by the caller.
-            let text = unsafe { crate::strings::vstring::get(src) };
+            let text = unsafe { vstring::get(src) };
             let missing = || {
                 let na = dtype.vstring_params().na.as_ref()?;
                 na.object.downcast_ref::<Value>().cloned()
@@ -150,7 +151,11 @@ unsafe impl ObjectRuntime for ValueRuntime {
         }
         crate::bail!(NotImplemented, "objects from {dtype:?} are not implemented yet")
     }
-    unsafe fn store(&self, _: &ObjectRef, dtype: &DType, _: *mut u8) -> Result<()> {
+    unsafe fn store(&self, a: &ObjectRef, dtype: &DType, dst: *mut u8) -> Result<()> {
+        if dtype.num() == TypeNum::VString {
+            // SAFETY: guaranteed by the caller.
+            return unsafe { vstring::value::store(Value::from_ref(a), dtype, dst) };
+        }
         crate::bail!(NotImplemented, "objects to {dtype:?} are not implemented yet")
     }
 
@@ -161,6 +166,9 @@ unsafe impl ObjectRuntime for ValueRuntime {
             (Some(x), Some(y)) => x == y,
             _ => Arc::ptr_eq(a, b),
         }
+    }
+    fn equals_metadata(&self, a: &Metadata, value: &Scalar) -> bool {
+        a.downcast_ref::<Value>().is_some_and(|a| vstring::value::equals(a, value))
     }
     fn metadata_repr(&self, a: &Metadata) -> String {
         let Some(value) = a.downcast_ref::<Value>() else {

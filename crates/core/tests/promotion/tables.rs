@@ -164,7 +164,6 @@ fn pairs_with_times() {
 }
 
 #[test]
-#[ignore = "late: needs W-vstring"]
 fn pairs_with_variable_strings() {
     check_pairs(Needs::VStrings);
 }

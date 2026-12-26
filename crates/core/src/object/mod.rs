@@ -163,6 +163,12 @@ pub unsafe trait ObjectRuntime: Send + Sync {
     fn same_metadata(&self, a: &Metadata, b: &Metadata) -> bool {
         Arc::ptr_eq(a, b)
     }
+    /// Is a value the missing-value object `a` of a `StringDType`, or equal to it, as are all `float`
+    /// NaN? Texts are compared without the runtime.
+    fn equals_metadata(&self, a: &Metadata, value: &Scalar) -> bool {
+        let _ = (a, value);
+        false
+    }
     /// `repr` of an attachment of a dtype, for the `repr` of the dtype.
     fn metadata_repr(&self, a: &Metadata) -> String {
         let _ = a;

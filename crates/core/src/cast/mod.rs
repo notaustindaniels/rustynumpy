@@ -350,7 +350,7 @@ fn kernel(from: &DType, to: &DType, opts: CastOpts, place: Place) -> Result<Cast
             class.get().cast_loop(from, to, opts)
         }
         Route::Object => object::cast_loop(from, to, opts),
-        Route::VString => vstring::cast_loop(from, to, opts),
+        Route::VString => vstring::cast_loop(from, to, place),
         Route::Structured => structured::cast_loop(from, to, opts, place),
         Route::DateTime => datetime::cast_loop(from, to, opts),
         Route::Strings => strings::cast_loop(from, to, place),
@@ -383,6 +383,9 @@ pub unsafe fn cast_raw(from: &DType, to: &DType, src: *const u8, dst: *mut u8) -
 /// Copy of elements that hold references: the target gets its own ones and releases what
 /// it had.
 fn clone_loop(dtype: &DType) -> CastLoop {
+    if dtype.num() == TypeNum::VString {
+        return vstring::between_params(dtype, dtype);
+    }
     let dtype = dtype.clone();
     CastLoop::from_closure(move |src, ss, dst, ds, n| {
         for i in 0..n as isize {

@@ -63,7 +63,9 @@ def test_strings(a):
         same(promote_all, a, ["T"])
         same(promote_all, "T", [a])
     except AssertionError:
-        pytest.xfail("late: needs W-vstring")
+        if a != "O":
+            raise
+        pytest.xfail("late: needs F-object")
 
 
 def result_type_strings(a, others):
@@ -197,7 +199,6 @@ np.datetime_data(dtype='M8')
 np.can_cast('i4', np.dtypes.Int64DType)
 np.can_cast('i4', np.dtypes.StrDType), np.can_cast('i4', np.dtypes.StrDType, 'no')
 
-# late: needs W-vstring
 np.can_cast(np.dtypes.StringDType(), np.dtypes.StringDType(na_object=None), 'no')
 np.can_cast(np.dtypes.StringDType(na_object=None), np.dtypes.StringDType(), 'safe')
 np.can_cast('T', 'S3', 'safe'), np.can_cast('T', 'U3', 'safe'), np.can_cast('U3', 'T', 'safe'), np.can_cast('T', 'T', 'no')

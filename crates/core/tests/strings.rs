@@ -25,7 +25,6 @@ fn numpy_tests() {
 }
 
 #[test]
-#[ignore = "late: needs W-vstring"]
 fn numpy_tests_of_variable_width_strings() {
     golden!("strings_numpy_tests_vstring").layout().run(calls::strings);
 }

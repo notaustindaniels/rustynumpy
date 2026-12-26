@@ -40,7 +40,9 @@ use pyo3::ffi;
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
 use pyo3::types::{PyDict, PyTuple};
+use rustynumpy_core::NdArray;
 use rustynumpy_core::dtype::{DType, DTypeClass, DateTimeMeta, Metadata, TypeArg, TypeNum};
+use rustynumpy_core::scalar::Scalar;
 
 use crate::runtime::{Object, Payload, StaticType, TypeBuilder, slot, types};
 
@@ -238,16 +240,27 @@ pub fn attached<'py>(py: Python<'py>, attachment: &Metadata) -> Object<'py> {
 
 /// `SAME_METADATA`: equal objects, or two NaN (`na_eq_cmp`).
 pub fn same_attachment(py: Python<'_>, a: &Metadata, b: &Metadata) -> bool {
-    let (a, b) = (attached(py, a), attached(py, b));
-    if a.is(&b) {
+    same_or_nan(&attached(py, a), &attached(py, b))
+}
+
+/// Is a value the missing value of a `StringDType`? NumPy compares it as a NumPy scalar.
+pub fn is_attachment(py: Python<'_>, value: &Scalar, attachment: &Metadata) -> bool {
+    let scalar = crate::array::make::new(py, NdArray::from_scalar(value))
+        .and_then(|array| crate::scalars::from_array0d(&array));
+    scalar.is_ok_and(|scalar| same_or_nan(&scalar, &attached(py, attachment)))
+}
+
+fn same_or_nan<'py>(a: &Object<'py>, b: &Object<'py>) -> bool {
+    if a.is(b) {
         return true;
     }
     let nan = |o: &Object<'_>| o.extract::<f64>().is_ok_and(f64::is_nan);
     let float = |o: &Object<'_>| o.is_instance_of::<pyo3::types::PyFloat>();
-    if float(&a) && float(&b) && nan(&a) && nan(&b) {
+    if float(a) && float(b) && nan(a) && nan(b) {
         return true;
     }
-    a.eq(&b).unwrap_or(false)
+    // Objects that cannot be compared, or whose answer is neither yes nor no, differ.
+    a.eq(b).unwrap_or(false)
 }
 
 /// `METADATA_REPR`

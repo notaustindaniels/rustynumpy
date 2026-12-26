@@ -176,7 +176,6 @@ np.promote_types(np.dtypes.StringDType(na_object=None), np.dtypes.StringDType(na
 np.promote_types(np.dtypes.StringDType(na_object=np.nan), np.dtypes.StringDType(na_object=np.nan))
 np.result_type('T', 'T')
 
-# late: needs W-vstring
 np.promote_types('T', 'S3'), np.promote_types('T', 'U3')
 np.result_type('T', 'U3', 'S3')
 """)
