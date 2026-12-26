@@ -147,9 +147,12 @@ pub fn issubdtype(a: impl Into<ScalarClass>, b: impl Into<ScalarClass>) -> bool 
             AbstractType::of(a.num()).is_some_and(|a| a.is_subclass(b))
         }
         (ScalarClass::Of(a), ScalarClass::Of(b)) => match (a.scalar_type(), b.scalar_type()) {
-            (Some(ScalarType::Other(a)), Some(ScalarType::Other(b))) => object::same_metadata(a, b),
+            (
+                Some(ScalarType::Other { class: a, .. }),
+                Some(ScalarType::Other { class: b, .. }),
+            ) => object::same_metadata(a, b),
             (a, Some(ScalarType::Record)) => matches!(a, Some(ScalarType::Record)),
-            (_, Some(ScalarType::Other(_))) => false,
+            (_, Some(ScalarType::Other { .. })) => false,
             // `str_` derives from `str`, the scalar type of `StringDType`.
             _ => {
                 a.class() == b.class() || (a.num(), b.num()) == (TypeNum::Unicode, TypeNum::VString)

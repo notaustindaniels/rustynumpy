@@ -6,7 +6,7 @@ use std::io::Read;
 use std::path::Path;
 
 use rustynumpy_math::{c64, c128, f16};
-pub use serde_json::Value;
+pub use serde_json::{Value, json};
 
 /// All records of `tests/golden/<topic>.jsonl.gz` of the calling crate:
 /// `for case in golden_records!("quicksort") { .. }`.

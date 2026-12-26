@@ -151,6 +151,11 @@ pub unsafe trait ObjectRuntime: Send + Sync {
     fn same_metadata(&self, a: &Metadata, b: &Metadata) -> bool {
         Arc::ptr_eq(a, b)
     }
+    /// `repr` of an attachment of a dtype, for the `repr` of the dtype.
+    fn metadata_repr(&self, a: &Metadata) -> String {
+        let _ = a;
+        "<object>".to_owned()
+    }
 }
 
 static RUNTIME: OnceLock<&'static dyn ObjectRuntime> = OnceLock::new();

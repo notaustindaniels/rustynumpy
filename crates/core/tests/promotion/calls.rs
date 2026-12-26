@@ -104,7 +104,6 @@ fn calls_with_objects() {
 }
 
 #[test]
-#[ignore = "late: needs F-dtype"]
 fn calls_with_dtypes_in_messages() {
     run(" repr");
 }

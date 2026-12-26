@@ -9,6 +9,7 @@ mod class;
 pub mod info;
 mod names;
 mod parse;
+pub mod pep3118;
 mod promote;
 mod structured;
 mod typenum;
@@ -20,17 +21,20 @@ use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 pub use class::{ClassPattern, DTypeClass, TypeArg};
-pub use parse::IntoDType;
+pub use names::{Descr, DescrField};
+pub use parse::{IntoDType, parse_type_string};
 pub use promote::{
     ResultArg, can_cast, can_cast_dtypes, can_cast_to_class, can_cast_types, can_cast_weak,
     cast_dtype_to_class, common_class, common_instance, concatenation_dtype, min_scalar_type,
     promote_classes, promote_legacy_user, promote_to_class, promote_type_nums, promote_types,
     result_type, weak_cast_error, weak_dtype_for,
 };
+pub use structured::{FieldSpec, StructBuilder, TupleArg};
 pub use typenum::{LEGACY_TYPES, TypeNum};
 pub use user::{UserClass, UserDType, UserParams};
 
-use crate::args::Dims;
+use crate::args::{Dims, MAXDIMS};
+use crate::bail;
 use crate::error::{Error, Result};
 use crate::object;
 
@@ -112,6 +116,19 @@ pub struct Field {
     pub offset: usize,
 }
 
+impl Field {
+    /// The title as dtype equality sees it: a field without one counts as titled with its
+    /// name.
+    fn same_title(&self, other: &Field) -> bool {
+        match (&self.title, &other.title) {
+            (None, None) => self.name == other.name,
+            (Some(a), Some(b)) => a == b,
+            (Some(t), None) => t.as_str() == Some(&other.name),
+            (None, Some(t)) => t.as_str() == Some(&self.name),
+        }
+    }
+}
+
 /// Title of a field. Only string titles can be used to look the field up.
 #[derive(Clone)]
 pub enum Title {
@@ -151,8 +168,29 @@ impl fmt::Debug for Title {
 pub enum ScalarType {
     /// `numpy.record`: fields are attributes.
     Record,
-    /// A Python class.
-    Other(Metadata),
+    /// A Python class, with its `__module__` and `__name__`.
+    Other { class: Metadata, module: String, name: String },
+}
+
+/// Properties of a dtype that have no effect on what its elements mean and do not take part
+/// in comparisons.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub struct ExtFlags {
+    /// Created as `"c"`: a one byte string whose `char` is `c` instead of `S`.
+    pub char_code: bool,
+    /// Bytes outside of the fields hold references: fields with objects were left out by
+    /// `dtype[[names]]`.
+    pub hidden_refs: bool,
+    /// The fields leave holes on purpose, through explicit offsets, an itemsize or a
+    /// selection of fields. Copies must go field by field
+    /// (`NPY_NOT_TRIVIALLY_COPYABLE`).
+    pub holes: bool,
+    /// The native byte order was asked for by its character: `dtype.byteorder` is `<` instead
+    /// of `=` (on little-endian machines), and `repr` shows it.
+    pub explicit_order: bool,
+    /// String titles do not lead to their fields: NumPy drops them from `dtype.fields` when
+    /// names or the byte order change.
+    pub titles_dropped: bool,
 }
 
 /// Parameters that do not fit in the fixed part of [`DType`].
@@ -162,6 +200,7 @@ pub struct DTypeExt {
     /// `dtype.metadata`
     pub metadata: Option<Metadata>,
     pub scalar_type: Option<ScalarType>,
+    pub flags: ExtFlags,
 }
 
 /// Parameters of structured, subarray, `StringDType` and user-defined dtypes.
@@ -171,6 +210,8 @@ pub enum ExtKind {
     /// Nothing but metadata or a scalar type.
     #[default]
     Plain,
+    /// Named fields. Usually the type number is `Void`, but `dtype((base, fields))` puts
+    /// them on top of any dtype, which then keeps its own meaning.
     Struct {
         fields: Vec<Field>,
         /// Created with `align=True` (`dtype.isalignedstruct`).
@@ -185,6 +226,33 @@ pub enum ExtKind {
         class: UserClass,
         params: Option<UserParams>,
     },
+}
+
+impl ExtKind {
+    /// Move all dtypes out that this one is made of and that have parts themselves.
+    fn take_parts(&mut self, parts: &mut Vec<Arc<DTypeExt>>) {
+        match self {
+            ExtKind::Struct { fields, .. } => {
+                parts.extend(fields.iter_mut().filter_map(|f| f.dtype.ext.take()));
+            }
+            ExtKind::SubArray { base, .. } => parts.extend(base.ext.take()),
+            _ => {}
+        }
+    }
+}
+
+/// Subarrays can be nested in each other so deeply that dropping them recursively would
+/// overflow the stack.
+impl Drop for ExtKind {
+    fn drop(&mut self) {
+        let mut parts = Vec::new();
+        self.take_parts(&mut parts);
+        while let Some(part) = parts.pop() {
+            if let Some(mut ext) = Arc::into_inner(part) {
+                ext.kind.take_parts(&mut parts);
+            }
+        }
+    }
 }
 
 /// Parameters of `StringDType(na_object=..., coerce=...)`.
@@ -377,31 +445,37 @@ impl DType {
         d
     }
 
-    /// Subarray dtype `(base, shape)`. A subarray of subarrays is flattened,
-    /// and an empty shape gives `base` itself.
+    /// Subarray dtype `(base, shape)`; an empty shape gives `base` itself. The base may be
+    /// a subarray, too: arrays then get the dimensions of both.
     pub fn subarray(base: DType, shape: &[usize]) -> Result<DType> {
         if shape.is_empty() {
             return Ok(base);
         }
+        if shape.len() > MAXDIMS {
+            bail!(Value, "invalid shape in fixed-type tuple.");
+        }
+        if base.lacks_size() {
+            bail!(Value, "invalid itemsize in generic type tuple");
+        }
         let fits = |n: &usize| *n <= i32::MAX as usize;
         if !shape.iter().all(fits) {
-            return Err(Error::value(
-                "invalid shape in fixed-type tuple: dimension does not fit into a C int.",
-            ));
+            bail!(Value, "invalid shape in fixed-type tuple: dimension does not fit into a C int.");
         }
         let nbytes = shape
             .iter()
-            .try_fold(base.itemsize, |n, &d| n.checked_mul(d))
+            // A zero stops NumPy's check: dimensions after it do not matter.
+            .take_while(|&&d| d != 0)
+            .try_fold(1usize, |n, &d| n.checked_mul(d).filter(|&n| n <= isize::MAX as usize))
+            .map(|n| if shape.contains(&0) { 0 } else { n })
+            .filter(fits)
+            .and_then(|n| n.checked_mul(base.itemsize))
             .filter(fits)
             .ok_or_else(|| {
                 Error::value(
                     "invalid shape in fixed-type tuple: dtype size in bytes must fit into a C int.",
                 )
             })?;
-        let (base, shape) = match base.subarray_parts() {
-            Some((b, inner)) => (b.clone(), shape.iter().chain(inner).copied().collect()),
-            None => (base, Dims::from_slice(shape)),
-        };
+        let shape = Dims::from_slice(shape);
         let mut d = DType::void(nbytes);
         d.alignment = base.alignment;
         d.ext = Some(Arc::new(DTypeExt {
@@ -453,6 +527,10 @@ impl DType {
     pub const fn byteorder(&self) -> ByteOrder {
         self.byteorder
     }
+    /// `dtype.byteorder`: `=`, `|`, `<` or `>`.
+    pub fn byteorder_char(&self) -> char {
+        if self.ext_flags().explicit_order { NATIVE_ORDER_CHAR } else { self.byteorder.char() }
+    }
     /// `dtype.kind`
     pub fn kind(&self) -> char {
         match self.class() {
@@ -464,16 +542,19 @@ impl DType {
     pub fn char(&self) -> char {
         match self.class() {
             DTypeClass::User(u) => u.get().char(),
+            _ if self.ext_flags().char_code => 'c',
             _ => self.num.char(),
         }
     }
     /// True unless elements must be byte swapped before use. For structured
     /// dtypes this is false if any field is swapped.
     pub fn is_native(&self) -> bool {
-        match self.ext_kind() {
-            ExtKind::Struct { fields, .. } => fields.iter().all(|f| f.dtype.is_native()),
-            ExtKind::SubArray { base, .. } => base.is_native(),
-            _ => self.byteorder != ByteOrder::Swapped,
+        let d = self.innermost();
+        match d.ext_kind() {
+            ExtKind::Struct { fields, .. } if d.num == TypeNum::Void => {
+                fields.iter().all(|f| f.dtype.is_native())
+            }
+            _ => d.byteorder != ByteOrder::Swapped,
         }
     }
     /// True if this element itself (not a field) is stored byte swapped.
@@ -492,7 +573,12 @@ impl DType {
         self.ext.as_deref()
     }
     pub fn ext_kind(&self) -> &ExtKind {
-        self.ext.as_deref().map_or(&ExtKind::Plain, |e| &e.kind)
+        static PLAIN: ExtKind = ExtKind::Plain;
+        self.ext.as_deref().map_or(&PLAIN, |e| &e.kind)
+    }
+    /// Minor properties, mostly of structured dtypes.
+    pub fn ext_flags(&self) -> ExtFlags {
+        self.ext.as_deref().map_or(ExtFlags::default(), |e| e.flags)
     }
     pub fn metadata(&self) -> Option<&Metadata> {
         self.ext.as_ref().and_then(|e| e.metadata.as_ref())
@@ -506,7 +592,8 @@ impl DType {
         change(&mut ext);
         let plain = matches!(ext.kind, ExtKind::Plain)
             && ext.metadata.is_none()
-            && ext.scalar_type.is_none();
+            && ext.scalar_type.is_none()
+            && ext.flags == ExtFlags::default();
         DType { ext: (!plain).then(|| Arc::new(ext)), ..self.clone() }
     }
     /// Same dtype with `metadata` replaced.
@@ -529,10 +616,13 @@ impl DType {
             _ => None,
         }
     }
-    /// Look up a field by name or title.
+    /// Look up a field by name or title, as `dtype.fields` does.
     pub fn field(&self, name: &str) -> Option<&Field> {
         let fields = self.fields()?;
         fields.iter().find(|f| f.name == name).or_else(|| {
+            if self.ext_flags().titles_dropped {
+                return None;
+            }
             fields.iter().find(|f| f.title.as_ref().and_then(Title::as_str) == Some(name))
         })
     }
@@ -542,6 +632,15 @@ impl DType {
             ExtKind::SubArray { base, shape } => Some((base, shape)),
             _ => None,
         }
+    }
+    /// The base below all nested subarrays, found without recursion: there can be any number
+    /// of them.
+    fn innermost(&self) -> &DType {
+        let mut d = self;
+        while let Some((base, _)) = d.subarray_parts() {
+            d = base;
+        }
+        d
     }
     /// `dtype.base`
     pub fn base(&self) -> &DType {
@@ -569,12 +668,22 @@ impl DType {
         self.itemsize == 0 && self.num.is_flexible() && matches!(self.ext_kind(), ExtKind::Plain)
     }
 
+    /// NumPy's idea of [`DType::is_unsized`], which takes empty subarrays for unsized, too.
+    fn lacks_size(&self) -> bool {
+        self.itemsize == 0 && self.num.is_flexible() && !self.has_fields()
+    }
+
     /// Same dtype with the given byte order; a no-op for types without one.
     pub fn with_byteorder(&self, order: ByteOrder) -> DType {
-        let mut d = self.clone();
-        if d.byteorder != ByteOrder::NotApplicable && order != ByteOrder::NotApplicable {
-            d.byteorder = order;
+        if self.byteorder == ByteOrder::NotApplicable || order == ByteOrder::NotApplicable {
+            return self.clone();
         }
+        let mut d = if self.ext_flags().explicit_order {
+            self.with_ext(|e| e.flags.explicit_order = false)
+        } else {
+            self.clone()
+        };
+        d.byteorder = order;
         d
     }
 
@@ -584,7 +693,7 @@ impl DType {
             return self.clone();
         }
         match self.ext_kind() {
-            ExtKind::Struct { .. } => self.with_ext(|e| {
+            ExtKind::Struct { .. } => self.with_byteorder(ByteOrder::Native).with_ext(|e| {
                 if let ExtKind::Struct { fields, .. } = &mut e.kind {
                     for f in fields {
                         f.dtype = f.dtype.to_native();
@@ -600,16 +709,27 @@ impl DType {
         }
     }
 
-    /// Do elements own references that must be released (`dtype.hasobject`, plus
-    /// `StringDType`)? Memory of such dtypes must be zero-initialised.
+    /// Do elements own references that must be released? Memory of such dtypes must be
+    /// zero-initialised. See [`DType::has_object`] for whether memory may be reinterpreted.
     pub fn is_refcounted(&self) -> bool {
-        match self.num {
+        let d = self.innermost();
+        match d.num {
             TypeNum::Object | TypeNum::VString => true,
-            TypeNum::Void => match self.ext_kind() {
-                ExtKind::Struct { fields, .. } => fields.iter().any(|f| f.dtype.is_refcounted()),
-                ExtKind::SubArray { base, .. } => base.is_refcounted(),
-                _ => false,
-            },
+            TypeNum::Void => d.fields().is_some_and(|f| f.iter().any(|f| f.dtype.is_refcounted())),
+            _ => false,
+        }
+    }
+
+    /// `dtype.hasobject`: may the memory of an element hold references, including those in
+    /// bytes that [belong to no field](ExtFlags::hidden_refs)? Such memory must not be viewed
+    /// as another dtype.
+    pub fn has_object(&self) -> bool {
+        let d = self.innermost();
+        match d.ext_kind() {
+            _ if matches!(d.num, TypeNum::Object | TypeNum::VString) => true,
+            ExtKind::Struct { fields, .. } if d.num == TypeNum::Void => {
+                d.ext_flags().hidden_refs || fields.iter().any(|f| f.dtype.has_object())
+            }
             _ => false,
         }
     }
@@ -620,29 +740,40 @@ impl DType {
     }
 
     /// Do both dtypes describe exactly the same memory in the same way (`==`)?
-    /// Metadata, alignment and scalar types do not matter.
+    ///
+    /// Metadata, scalar types, alignment and the `align=True` flag do not matter, nor do
+    /// fields on top of a dtype that is not `Void`.
     pub fn is_equivalent(&self, other: &DType) -> bool {
+        let (mut a, mut b) = (self, other);
+        while let (Some((x, s)), Some((y, t))) = (a.subarray_parts(), b.subarray_parts()) {
+            if s != t {
+                return false;
+            }
+            (a, b) = (x, y);
+        }
+        a.is_equivalent_item(b)
+    }
+
+    /// [`DType::is_equivalent`] for dtypes that are not both subarrays.
+    fn is_equivalent_item(&self, other: &DType) -> bool {
         if self.num.canonical() != other.num.canonical() || self.itemsize != other.itemsize {
             return false;
         }
         match self.num {
             TypeNum::DateTime | TypeNum::TimeDelta => {
-                self.is_swapped() == other.is_swapped() && self.dt_meta == other.dt_meta
+                self.is_swapped() == other.is_swapped()
+                    && self.comparable_meta() == other.comparable_meta()
             }
             TypeNum::Void => match (self.ext_kind(), other.ext_kind()) {
                 (ExtKind::Struct { fields: a, .. }, ExtKind::Struct { fields: b, .. }) => {
                     a.len() == b.len()
                         && a.iter().zip(b).all(|(x, y)| {
                             x.name == y.name
-                                && x.title == y.title
+                                && x.same_title(y)
                                 && x.offset == y.offset
                                 && x.dtype.is_equivalent(&y.dtype)
                         })
                 }
-                (
-                    ExtKind::SubArray { base: a, shape: s },
-                    ExtKind::SubArray { base: b, shape: t },
-                ) => s == t && a.is_equivalent(b),
                 (ExtKind::Plain, ExtKind::Plain) => true,
                 _ => false,
             },
@@ -657,6 +788,16 @@ impl DType {
     }
 }
 
+impl DType {
+    /// Datetime metadata as equality sees it: generic units have no multiplier.
+    fn comparable_meta(&self) -> DateTimeMeta {
+        match self.dt_meta.base {
+            DateTimeUnit::Generic => DateTimeMeta::GENERIC,
+            _ => self.dt_meta,
+        }
+    }
+}
+
 impl PartialEq for DType {
     fn eq(&self, other: &DType) -> bool {
         self.is_equivalent(other)
@@ -666,24 +807,31 @@ impl Eq for DType {}
 
 impl Hash for DType {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        self.num.canonical().hash(state);
-        self.itemsize.hash(state);
-        match self.ext_kind() {
-            ExtKind::Struct { fields, .. } => {
+        let mut d = self;
+        while let Some((base, shape)) = d.subarray_parts() {
+            shape.hash(state);
+            d = base;
+        }
+        d.num.canonical().hash(state);
+        d.itemsize.hash(state);
+        match d.ext_kind() {
+            ExtKind::Struct { fields, .. } if d.num == TypeNum::Void => {
                 for f in fields {
                     f.name.hash(state);
+                    if let Some(Title::Str(title)) = &f.title
+                        && *title != f.name
+                    {
+                        title.hash(state);
+                    }
                     f.offset.hash(state);
                     f.dtype.hash(state);
                 }
             }
-            ExtKind::SubArray { base, shape } => {
-                shape.hash(state);
-                base.hash(state);
-            }
             ExtKind::User { class, .. } => class.hash(state),
+            ExtKind::VString(params) => params.no_coerce.hash(state),
             _ => {
-                self.is_swapped().hash(state);
-                self.dt_meta.hash(state);
+                d.is_swapped().hash(state);
+                d.comparable_meta().hash(state);
             }
         }
     }
@@ -723,10 +871,11 @@ mod tests {
     }
 
     #[test]
-    fn subarrays_are_flattened_and_checked() {
+    fn subarrays_nest_and_are_checked() {
         let a = DType::subarray(DType::I16, &[3]).unwrap();
-        let b = DType::subarray(a, &[2]).unwrap();
-        assert_eq!(b.subarray_parts().unwrap(), (&DType::I16, &[2usize, 3][..]));
+        let b = DType::subarray(a.clone(), &[2]).unwrap();
+        assert_eq!(b.subarray_parts().unwrap(), (&a, &[2usize][..]));
+        assert_ne!(b, DType::subarray(DType::I16, &[2, 3]).unwrap());
         assert_eq!(b.itemsize(), 12);
         assert_eq!(
             DType::subarray(DType::F64, &[1 << 30]).unwrap_err().message(),

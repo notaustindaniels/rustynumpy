@@ -177,7 +177,6 @@ fn pairs_with_objects() {
 }
 
 #[test]
-#[ignore = "late: needs F-dtype"]
 fn pairs_with_different_missing_values() {
     check_pairs(Needs::Text);
 }

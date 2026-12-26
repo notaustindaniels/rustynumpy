@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use super::{BinOp, CmpOp, MathFn, ObjectRef, ObjectRuntime, RawObject, UnOp};
-use crate::dtype::DType;
+use crate::dtype::{DType, Metadata};
 use crate::element::c128;
 use crate::error::Result;
 use crate::pyint::PyInt;
@@ -107,6 +107,24 @@ unsafe impl ObjectRuntime for ValueRuntime {
     }
     unsafe fn store(&self, _: &ObjectRef, dtype: &DType, _: *mut u8) -> Result<()> {
         crate::bail!(NotImplemented, "objects to {dtype:?} are not implemented yet")
+    }
+
+    fn same_metadata(&self, a: &Metadata, b: &Metadata) -> bool {
+        match (a.downcast_ref::<Value>(), b.downcast_ref::<Value>()) {
+            // NumPy takes all NaNs for the same missing value.
+            (Some(Value::Float(x)), Some(Value::Float(y))) => x == y || (x.is_nan() && y.is_nan()),
+            (Some(x), Some(y)) => x == y,
+            _ => Arc::ptr_eq(a, b),
+        }
+    }
+    fn metadata_repr(&self, a: &Metadata) -> String {
+        let Some(value) = a.downcast_ref::<Value>() else {
+            return "<object>".to_owned();
+        };
+        match value {
+            Value::Int(v) => v.to_string(),
+            v => self.repr(&ObjectRef::from(v.clone())).unwrap_or_else(|_| "<object>".to_owned()),
+        }
     }
 }
 

@@ -171,7 +171,6 @@ fn recorded_calls() {
 }
 
 #[test]
-#[ignore = "late: needs F-dtype"]
 fn dtypes_in_messages() {
     golden!("type_info").filter(" repr").run(call);
 }

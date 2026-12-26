@@ -23,6 +23,11 @@ pub trait UserDType: Send + Sync + 'static {
     fn class_name(&self) -> &str;
     /// `dtype.name`
     fn name(&self, dtype: &DType) -> String;
+    /// `repr(dtype)`, or `None` for NumPy's usual form (`dtype(name)`).
+    fn repr(&self, dtype: &DType) -> Option<String> {
+        let _ = dtype;
+        None
+    }
     /// `dtype.kind`
     fn kind(&self) -> char;
     /// `dtype.char`
