@@ -292,7 +292,6 @@ a[0] + a
 a * R(1, 2)
 R(1, 2) + a
 
-# late: needs F-object
 np.umath.add.reduce(np.array([[1.5, 2], [3, 4]]), axis=0, dtype=object, out=np.zeros(2, D))
 np.umath.add.reduce(np.array([1.5, 2]), axis=0, dtype=object, out=np.zeros((), D))
 
@@ -468,7 +467,6 @@ np.vecdot(a, a)
 
 np.umath.add.reduce(b), np.umath.multiply.accumulate(b), np.umath.maximum.reduce(b)
 
-# late: needs F-object
 np.umath.less(a, a, dtype=object)
 
 # late: needs Y6
@@ -557,7 +555,6 @@ np.array([1], SF)
 
 a.tolist(), b.tolist(), b[0], type(b[0])
 
-# late: needs F-object
 np.can_cast("d", SF), np.can_cast(SF, "d"), np.can_cast(SF(2.0), SF)
 
 # late: needs Y6

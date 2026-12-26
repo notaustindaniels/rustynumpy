@@ -19,9 +19,8 @@ use crate::args::{Dims, Order};
 use crate::array::NdArray;
 use crate::array::overlap::arrays_overlap;
 use crate::cast::{CastOpts, cast_info, equiv_types, get_cast};
-use crate::create::Nested;
+use crate::create::{self, Nested};
 use crate::error::{ErrorKind, Result};
-use crate::index::assign_element;
 use crate::operand::Operand;
 use crate::strided::NestOrder;
 use crate::ufunc::buffer::Access;
@@ -175,7 +174,7 @@ pub fn set(a: &NdArray, index: &[Index], value: &Operand) -> Result<()> {
             // SAFETY: there are no index arrays.
             let view = unsafe { layout(a, &prepared.entries)?.into_view(a) };
             if let (Kind::Element, Operand::Array(v)) = (prepared.kind, value) {
-                return assign_element(&view, &Nested::Array(v.clone()));
+                return create::assign_element(&view, &Nested::Array(v.clone()));
             }
             return view.assign_operand(value);
         }

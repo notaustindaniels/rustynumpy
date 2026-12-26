@@ -6,7 +6,8 @@ use crate::args::{Dims, c_strides};
 use crate::array::{NdArray, NestedList};
 use crate::dtype::DType;
 use crate::element::{c64, c128, f16};
-use crate::object::ObjectRef;
+use crate::error::Result;
+use crate::object::{ObjectRef, runtime};
 use crate::operand::{Operand, WeakScalar};
 use crate::pyint::PyInt;
 use crate::scalar::Scalar;
@@ -33,6 +34,25 @@ pub enum Nested {
     Values(NdArray),
     /// A Python integer of any size.
     Int(PyInt),
+    /// An object together with what an array makes of it. Object arrays take the object
+    /// itself where they have it as an element, all others only see the second part.
+    Object(ObjectRef, Box<Nested>),
+}
+
+impl Nested {
+    /// The value without the object that it was made of.
+    pub(crate) fn content(&self) -> &Nested {
+        match self {
+            Nested::Object(_, content) => content.content(),
+            value => value,
+        }
+    }
+
+    /// The value that an object is for `np.array`: lists, tuples and arrays are taken apart,
+    /// but remain one element where their content is not wanted.
+    pub fn from_object(object: &ObjectRef) -> Result<Nested> {
+        runtime().nested(object)
+    }
 }
 
 /// Rust values that [`array`](super::array) turns into arrays.

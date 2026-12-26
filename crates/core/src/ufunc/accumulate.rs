@@ -285,7 +285,7 @@ fn with_flags(bound: &Bound, run: impl FnOnce(&LoopCtx) -> Result<()>) -> Result
     }
     fpe::clear();
     run(&ctx)?;
-    Ok(fpe::take())
+    Ok(fpe::get())
 }
 
 /// Copies the first elements of the reductions.
@@ -408,6 +408,7 @@ fn reduceat(
         // SAFETY: the indices are valid for `a`, and the result has an element for each of
         // them. It does not overlap with the others.
         let lane = |ctx: &LoopCtx, out: *mut u8, from: *mut u8| unsafe {
+            let mut error = None;
             for (i, &start) in starts.iter().enumerate() {
                 let end = starts.get(i + 1).copied().unwrap_or(length);
                 let out = out.wrapping_offset(to * i as isize);
@@ -415,10 +416,18 @@ fn reduceat(
                 first.copy(from, out)?;
                 if end - start > 1 {
                     let args = [out, from.wrapping_offset(by), out];
-                    func(ctx, &args, &[(end - start - 1) as usize], &[0, by, 0])?;
+                    let result = func(ctx, &args, &[(end - start - 1) as usize], &[0, by, 0]);
+                    if let Err(e) = result {
+                        // With several axes NumPy only looks at the end of a lane whether there
+                        // was an error, so that the last one counts.
+                        if outer.is_none() {
+                            return Err(e);
+                        }
+                        error = Some(e);
+                    }
                 }
             }
-            Ok(())
+            error.map_or(Ok(()), Err)
         };
         flags = with_flags(bound, |ctx| match &outer {
             None => lane(ctx, target.data_ptr(), arr.data_ptr()),

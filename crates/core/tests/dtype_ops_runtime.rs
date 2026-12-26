@@ -78,6 +78,9 @@ unsafe impl ObjectRuntime for Watched {
     unsafe fn decref(&self, o: RawObject) {
         unsafe { ValueRuntime.decref(o) }
     }
+    fn has_values(&self) -> bool {
+        true
+    }
     fn compare(&self, op: CmpOp, a: &ObjectRef, b: &ObjectRef) -> Result<ObjectRef> {
         let name = match op {
             CmpOp::Lt => "<",

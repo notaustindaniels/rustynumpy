@@ -234,7 +234,6 @@ np.str_(np.array([b'a',b'bc']))
 np.datetime64(np.datetime64('2020-01-01')), np.datetime64(np.datetime64('2020-01-01'),'s'), np.datetime64(np.array('2020-01-01','M8[h]'))
 np.timedelta64(1,'Y') == np.timedelta64(12,'M'), np.timedelta64(np.timedelta64(1,'Y'),'M')
 
-# late: needs F-object
 np.bytes_(None)
 """)
 def test_line(line, late):

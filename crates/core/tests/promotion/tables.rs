@@ -98,10 +98,12 @@ fn cast_needs(a: &DType, b: &DType) -> Needs {
         nums
     };
     let nums = [leaves(a), leaves(b)].concat();
-    if nums.contains(&TypeNum::Object) {
-        Needs::Objects
-    } else if nums.contains(&TypeNum::VString) {
+    // Only a cast of the whole element to or from an object does without the other dtype.
+    let is_object = |d: &DType| d.num() == TypeNum::Object;
+    if nums.contains(&TypeNum::VString) && !(is_object(a) || is_object(b)) {
         Needs::VStrings
+    } else if nums.contains(&TypeNum::Object) {
+        Needs::Objects
     } else if nums.iter().any(|n| n.is_datetime()) {
         Needs::Times
     } else if nums.iter().any(|n| n.is_flexible()) {
@@ -170,7 +172,6 @@ fn pairs_with_variable_strings() {
 }
 
 #[test]
-#[ignore = "late: needs F-object"]
 fn pairs_with_objects() {
     check_pairs(Needs::Objects);
 }

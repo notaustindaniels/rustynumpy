@@ -40,6 +40,9 @@ unsafe impl ObjectRuntime for Formulas {
     unsafe fn decref(&self, o: RawObject) {
         unsafe { ValueRuntime.decref(o) }
     }
+    fn has_values(&self) -> bool {
+        true
+    }
     fn binary(&self, op: BinOp, a: &ObjectRef, b: &ObjectRef) -> Result<ObjectRef> {
         let (a, b) = (text(a), text(b));
         Ok(match op {

@@ -134,6 +134,13 @@ impl Scalar {
     }
 }
 
+/// The `longdouble` that a Python `str` (as code points) or `bytes` stands for
+/// (`string_to_long_double`).
+pub(crate) fn longdouble_from_text(chars: &[u32], is_bytes: bool) -> Result<f64> {
+    let kind = if is_bytes { Kind::Bytes } else { Kind::Str };
+    Scalar { chars: Chars::from_slice(chars), kind }.to_longdouble()
+}
+
 /// `np.longdouble(text)` (`string_to_long_double`). Numbers beyond the range warn and become
 /// infinite or tiny.
 pub fn long_double_from_str(bytes: &[u8]) -> Result<f64> {

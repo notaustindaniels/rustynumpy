@@ -146,7 +146,6 @@ np.generic.__format__(np.int8(3),'05d')
 
 x=np.zeros(1,[('b','i4')])[0];; x['b']=x
 
-# late: needs F-object
 import pickle;; pickle.loads(pickle.dumps(np.bool(1))) is np.True_, pickle.loads(pickle.dumps(np.void((1,'a'),'i4,O')))
 
 # late: needs Y6

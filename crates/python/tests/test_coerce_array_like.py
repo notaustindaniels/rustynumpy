@@ -216,7 +216,7 @@ def without_memory(t):
 
 
 def test_interface_without_memory():
-    same_each(without_memory, late="F-object")
+    same_each(without_memory)
 
 
 def struct_with_dimensions(t):

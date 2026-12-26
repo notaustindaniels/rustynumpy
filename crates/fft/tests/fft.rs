@@ -48,7 +48,6 @@ fn helpers() {
 }
 
 #[test]
-#[ignore = "late: needs F-object"]
 fn objects() {
     golden!("fft_objects").layout().run(call);
 }

@@ -483,7 +483,7 @@ pub(super) fn call(
             func(&ctx, p, &dims, &steps)
         })?;
     }
-    let mut flags = if no_fpe { FpFlags::EMPTY } else { fpe::take() };
+    let mut flags = if no_fpe { FpFlags::EMPTY } else { fpe::get() };
     if report {
         errstate::report(&ufunc.name, std::mem::replace(&mut flags, FpFlags::EMPTY))?;
     }

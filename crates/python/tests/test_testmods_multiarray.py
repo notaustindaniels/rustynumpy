@@ -356,7 +356,6 @@ t.format_float_OSprintf_g(1.5)
 t.format_float_OSprintf_g(1.5, "a")
 t.format_float_OSprintf_g(1.5, 2, 3)
 
-# late: needs F-object
 t.npy_cabs(None)
 """)
 def test_math_arguments(line, late):
@@ -592,7 +591,6 @@ t.create_custom_field_dtype("O", int, 0)
 t.create_custom_field_dtype(np.dtype("O"), 3, 0)
 t.create_custom_field_dtype(np.dtype("O"), int)
 
-# late: needs F-object
 class T: pass;; d = t.create_custom_field_dtype(np.dtype([("field", object)]), T, 0);; np.array([1, "a"], d).tolist()
 class T: pass;; d = t.create_custom_field_dtype(np.dtype([("field", object)]), T, 0);; o = object();; n = sys.getrefcount(o);; a = np.array([o], d);; m = sys.getrefcount(o);; del a;; (m - n, sys.getrefcount(o) - n)
 """)

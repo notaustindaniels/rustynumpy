@@ -2,7 +2,7 @@
 
 use rustynumpy_core::args::{normalize_axis_index, normalize_axis_tuple};
 use rustynumpy_core::array::{NdArray, moveaxis};
-use rustynumpy_core::create::asarray;
+use rustynumpy_core::create::{Nested, asarray};
 use rustynumpy_core::dtype::{DTypeClass, TypeArg};
 use rustynumpy_core::dtype_ops::truth_value;
 use rustynumpy_core::errstate;
@@ -135,7 +135,7 @@ fn as_scalar(a: NdArray) -> Result<NdArray> {
         && a.dtype().num() == TypeNum::Object
         && let Scalar::Object(object) = a.to_scalar()?
     {
-        return asarray(object);
+        return asarray(Nested::from_object(&object)?);
     }
     Ok(a)
 }
@@ -263,13 +263,19 @@ fn vector_norms(x: &NdArray, ord: &NormOrd, axis: Axis, keepdims: bool) -> Resul
     match special {
         Some(Special::Inf) => {
             let opts = MaxOpts { keepdims, initial: 0.into(), ..Default::default() };
-            umath::abs(x)?.max_with(axis, &opts)
+            let sizes = umath::abs(x)?;
+            require_attribute(&sizes, "max")?;
+            sizes.max_with(axis, &opts)
         }
         Some(Special::NegInf) => {
-            umath::abs(x)?.min_with(axis, &MaxOpts { keepdims, ..Default::default() })
+            let sizes = umath::abs(x)?;
+            require_attribute(&sizes, "min")?;
+            sizes.min_with(axis, &MaxOpts { keepdims, ..Default::default() })
         }
         Some(Special::Zero) => {
-            let ones = x.ne(0)?.astype(x.real()?.dtype())?;
+            let real = x.real()?;
+            require_attribute(&real, "dtype")?;
+            let ones = x.ne(0)?.astype(real.dtype())?;
             ones.sum_with(axis, &SumOpts { keepdims, ..Default::default() })
         }
         Some(Special::One) => add_reduce(&umath::abs(x)?, axis, keepdims),

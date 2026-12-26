@@ -98,10 +98,10 @@ pub fn arange_with(
         let out = NdArray::uninit(length, &native, Order::C)?;
         let first = out.data_ptr();
         if length > 0 {
-            store_operand(&start, &native, first)?;
+            store_operand(&start, opts.arrays[0], &native, first)?;
         }
         if length > 1 {
-            store_operand(&next, &native, first.add(native.itemsize()))?;
+            store_operand(&next, false, &native, first.add(native.itemsize()))?;
         }
         if length > 2 {
             match user_fill {
@@ -154,9 +154,28 @@ fn too_long() -> Error {
     Error::value("Maximum allowed size exceeded")
 }
 
-unsafe fn store_operand(value: &Operand, dtype: &DType, dst: *mut u8) -> Result<()> {
+/// Write an element. Object arrays keep the types of scalars, and arrays without axes (`is_array`)
+/// as they are.
+unsafe fn store_operand(
+    value: &Operand,
+    is_array: bool,
+    dtype: &DType,
+    dst: *mut u8,
+) -> Result<()> {
     let value = match value {
         Operand::Weak(v) => v.clone(),
+        Operand::Array(a)
+            if dtype.num() == TypeNum::Object && a.dtype().num() != TypeNum::Object =>
+        {
+            let object = match is_array {
+                true => runtime().from_array(a)?,
+                // Python's `bool` comes as an array, too.
+                false if a.dtype().num().is_bool() => runtime().from_scalar(&a.to_scalar()?)?,
+                false => runtime().from_numpy_scalar(&a.to_scalar()?)?,
+            };
+            unsafe { object.store(dst) };
+            return Ok(());
+        }
         Operand::Array(a)
             if matches!(dtype.num(), TypeNum::Object | TypeNum::User)
                 || a.dtype().num() == TypeNum::Object =>
@@ -297,17 +316,18 @@ impl ErrCall for Raised {
 }
 
 /// The arithmetic of NumPy's scalars (`scalarmath.c.src`): results of the ufunc, but errors have
-/// a name of their own, and integers report an overflow. `exact` is the result for integers.
+/// a name of their own, and integers report an overflow. `exact` is the result for integers,
+/// where it can be another one than that of the ufunc.
 ///
 /// There is only the ufunc if one of the numbers is an array (`arrays`), if NumPy's `bool` has
 /// to do the work, and if the common dtype is not the one of a NumPy scalar.
-fn arithmetic(
+pub(crate) fn scalar_arithmetic(
     name: &str,
     a: &Operand,
     b: &Operand,
     arrays: bool,
     ufunc: impl FnOnce(&Operand, &Operand) -> Result<NdArray>,
-    exact: impl FnOnce(BigInt, BigInt) -> BigInt,
+    exact: impl FnOnce(BigInt, BigInt) -> Option<BigInt>,
 ) -> Result<Operand> {
     let is_bool = |v: &Operand| matches!(v, Operand::Array(a) if a.dtype().num().is_bool());
     let is_number = |v: &Operand| match v {
@@ -347,7 +367,7 @@ fn arithmetic(
         _ => Ok(None),
     };
     if let (Some(x), Some(y), Some(r)) = (integer(a)?, integer(b)?, integer(&result)?)
-        && exact(x, y) != r
+        && exact(x, y).is_some_and(|exact| exact != r)
     {
         flags |= FpFlags::OVERFLOW;
     }
@@ -371,13 +391,13 @@ pub(crate) fn subtract(a: &Operand, b: &Operand, arrays: bool) -> Result<Operand
     let b = &for_complex(a, b, arrays)?;
     let (Operand::Weak(x), Operand::Weak(y)) = (a, b) else {
         reject_text('-', a, b)?;
-        return arithmetic(
+        return scalar_arithmetic(
             "scalar subtract",
             a,
             b,
             arrays,
             |a, b| umath::subtract(a, b),
-            |x, y| x - y,
+            |x, y| Some(x - y),
         );
     };
     Ok(Operand::Weak(match (x, y) {
@@ -395,7 +415,14 @@ pub(crate) fn subtract(a: &Operand, b: &Operand, arrays: bool) -> Result<Operand
 fn add(a: &Operand, b: &Operand, arrays: bool) -> Result<Operand> {
     let b = &for_complex(a, b, arrays)?;
     let (Operand::Weak(x), Operand::Weak(y)) = (a, b) else {
-        return arithmetic("scalar add", a, b, arrays, |a, b| umath::add(a, b), |x, y| x + y);
+        return scalar_arithmetic(
+            "scalar add",
+            a,
+            b,
+            arrays,
+            |a, b| umath::add(a, b),
+            |x, y| Some(x + y),
+        );
     };
     Ok(Operand::Weak(match (x, y) {
         (WeakScalar::Int(x), WeakScalar::Int(y)) => match (x.as_i64(), y.as_i64()) {
@@ -416,13 +443,13 @@ pub fn divide(a: &Operand, b: &Operand, arrays: bool) -> Result<Operand> {
     let (Operand::Weak(x), Operand::Weak(y)) = (a, b) else {
         reject_text('/', a, b)?;
         // The quotient of integers is a float, for which there is no exact result to compare.
-        return arithmetic(
+        return scalar_arithmetic(
             "scalar divide",
             a,
             b,
             arrays,
             |a, b| umath::true_divide(a, b),
-            |x, _| x,
+            |_, _| None,
         );
     };
     Ok(Operand::Weak(match (x, y) {

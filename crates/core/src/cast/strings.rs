@@ -9,17 +9,20 @@ mod codec;
 mod flags;
 mod parse;
 
+pub(crate) use codec::{check_ascii_bytes, check_ascii_chars, check_utf8_chars, decode_utf8};
 pub use parse::long_double_from_str;
+pub(crate) use parse::longdouble_from_text;
 pub(super) use parse::void_to_number;
 
 use super::steps::{BLOCK, Room, is_aligned, swap_loop, swap_unit};
 use super::{CastInfo, CastLevel, CastLoop, Place, copy_loop, no_cast_error};
 use crate::dtype::{DType, DTypeClass, TypeNum};
+use crate::element::{Element, f16};
 use crate::err;
 use crate::error::Result;
 use crate::printing::{TextKind, legacy_mode, write_number};
 use codec::Layout;
-pub(crate) use codec::decode_utf8;
+use rustynumpy_math::fpe::{self, FpFlags};
 
 /// Characters needed for the text of any element (`REQUIRED_STR_LEN` and the switch in
 /// `cast_to_string_resolve_descriptors`).
@@ -174,7 +177,8 @@ pub(super) fn cast_loop(from: &DType, to: &DType, place: Place) -> Result<CastLo
 fn number_to_text(from: &DType, to: Layout) -> Result<CastLoop> {
     let num = from.num();
     let legacy = legacy_mode()?;
-    let swap = from.is_swapped().then(|| swap_loop(from.itemsize(), swap_unit(from)));
+    let size = from.itemsize();
+    let swap = from.is_swapped().then(|| swap_loop(size, swap_unit(from)));
     let kernel = CastLoop::from_closure(move |src, ss, dst, ds, n| {
         let mut out = String::new();
         let mut native = [0u128; 1];
@@ -186,10 +190,15 @@ fn number_to_text(from: &DType, to: Layout) -> Result<CastLoop> {
                 out.clear();
                 if let Some(swap) = &swap {
                     swap.call(s, 0, native, 0, 1)?;
-                    write_number(&mut out, num, native, legacy, TextKind::Str);
                 } else {
-                    write_number(&mut out, num, s, legacy, TextKind::Str);
+                    std::ptr::copy_nonoverlapping(s, native, size);
                 }
+                // `str(np.float16)` compares with 0. It only shows next to a field of a
+                // structure whose conversion reports errors.
+                if num == TypeNum::Half && f16::read(native).is_nan() {
+                    fpe::raise(FpFlags::INVALID);
+                }
+                write_number(&mut out, num, native, legacy, TextKind::Str);
                 to.store(d, out.bytes().map(u32::from));
                 Ok(())
             })

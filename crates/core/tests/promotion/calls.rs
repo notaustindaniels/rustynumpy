@@ -97,7 +97,6 @@ fn calls_with_times() {
 }
 
 #[test]
-#[ignore = "late: needs F-object"]
 fn calls_with_objects() {
     run(" objects");
 }

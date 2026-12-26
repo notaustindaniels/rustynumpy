@@ -354,7 +354,7 @@ def arange_like_python(t):
 
 
 def test_arange_like_python():
-    same_each(arange_like_python, late="F-object")
+    same_each(arange_like_python)
 
 
 def too_many_dimensions(t):

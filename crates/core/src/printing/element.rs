@@ -10,6 +10,7 @@ use super::{FloatMode, Legacy, Sign};
 use crate::args::{Casting, Dims, Strides, c_strides};
 use crate::array::NdArray;
 use crate::bail;
+use crate::create::{Nested, array};
 use crate::datetime::calendar::{DateTimeFields, NAT};
 use crate::datetime::iso::{IsoOptions, make_iso_8601_datetime};
 use crate::dtype::{DType, DateTimeMeta, NaKind, ScalarType, TypeNum};
@@ -508,8 +509,69 @@ impl SubArray {
     unsafe fn write(&self, out: &mut String, p: *const u8, axis: usize) -> Result<()> {
         let Some(&n) = self.shape.get(axis) else {
             // SAFETY: guaranteed by the caller.
-            return unsafe { self.format.write(out, p) };
+            return unsafe {
+                if self.has_objects() {
+                    return self.write_object(out, &ObjectRef::load(p));
+                }
+                self.format.write(out, p)
+            };
         };
+        self.write_items(out, n, |out, i| {
+            // SAFETY: the index is within the bounds of the axis.
+            unsafe { self.write(out, p.offset(i as isize * self.strides[axis]), axis + 1) }
+        })
+    }
+
+    fn has_objects(&self) -> bool {
+        match &self.format {
+            ElementFormat::Object => true,
+            ElementFormat::Custom { array, .. } => array.dtype().num() == TypeNum::Object,
+            _ => false,
+        }
+    }
+
+    /// Append the text of an object. NumPy cannot tell a list or array among the elements from
+    /// another dimension of the subarray.
+    fn write_object(&self, out: &mut String, object: &ObjectRef) -> Result<()> {
+        let runtime = object::runtime();
+        if let Some(a) = runtime.as_array(object).filter(|a| a.ndim() > 0) {
+            return self.write_items(out, a.shape()[0], |out, i| {
+                let part = a.view_layout(
+                    i as isize * a.strides()[0],
+                    a.shape()[1..].into(),
+                    a.strides()[1..].into(),
+                )?;
+                let item = match part.ndim() {
+                    0 => match part.to_scalar()? {
+                        Scalar::Object(item) => item,
+                        item => runtime.from_numpy_scalar(&item)?,
+                    },
+                    _ => runtime.from_array(&part)?,
+                };
+                self.write_object(out, &item)
+            });
+        }
+        let items = match runtime.items(object)? {
+            Some(items) if array(Nested::from_object(object)?)?.ndim() > 0 => items,
+            _ => {
+                let element = object.as_raw();
+                // SAFETY: an element of an array of objects is the address of an object.
+                return unsafe { self.format.write(out, (&raw const element).cast()) };
+            }
+        };
+        if self.summary {
+            bail!(Attribute, "'{}' object has no attribute 'shape'", runtime.type_name(object));
+        }
+        self.write_items(out, items.len(), |out, i| self.write_object(out, &items[i]))
+    }
+
+    /// Append the text of `n` items, or of those at the ends.
+    fn write_items(
+        &self,
+        out: &mut String,
+        n: usize,
+        mut write: impl FnMut(&mut String, usize) -> Result<()>,
+    ) -> Result<()> {
         let short = self.summary && n as isize > self.edgeitems.saturating_mul(2);
         let (first, last) = match short {
             false => ((0, n), (n, n)),
@@ -529,8 +591,7 @@ impl SubArray {
             for i in range.0..range.1 {
                 out.push_str(separator);
                 separator = ", ";
-                // SAFETY: the index is within the bounds of the axis.
-                unsafe { self.write(out, p.offset(i as isize * self.strides[axis]), axis + 1)? };
+                write(out, i)?;
             }
         }
         out.push(']');

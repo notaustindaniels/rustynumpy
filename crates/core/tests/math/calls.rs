@@ -72,7 +72,6 @@ fn calls() {
 
 /// `real` and `imag` read the attributes of objects.
 #[test]
-#[ignore = "late: needs F-object"]
 fn parts_of_objects() {
     golden!("math_objects").layout().run(|case| call(ufunc(case.op()), case));
 }

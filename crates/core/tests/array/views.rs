@@ -143,7 +143,6 @@ fn views_with_names() {
 }
 
 #[test]
-#[ignore = "late: needs F-object"]
 fn parts_of_objects() {
     golden!("array_objects").layout_if(|case| case.op() != "resize").run(replay);
 }

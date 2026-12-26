@@ -92,6 +92,7 @@ impl Discovery<'_> {
                 self.visit_element(value, depth + a.ndim())
             }
             Nested::Tuple(_) | Nested::Int(_) => self.visit_element(value, depth),
+            Nested::Object(_, content) => self.visit(content, depth),
         }
     }
 
@@ -159,6 +160,7 @@ fn natural_dtype(value: &Nested) -> DType {
         Nested::Array(a) | Nested::Scalars(a) | Nested::Values(a) => a.dtype().clone(),
         Nested::Int(v) => WeakScalar::Int(v.clone()).discovered_dtype(),
         Nested::List(_) | Nested::Tuple(_) => DType::OBJECT,
+        Nested::Object(_, content) => natural_dtype(content),
     }
 }
 
@@ -177,6 +179,7 @@ fn dtype_of_class(value: &Nested, class: DTypeClass) -> Result<DType> {
             TypeNum::Unicode => (true, "str"),
             _ => (true, "bytes"),
         },
+        Nested::Object(_, content) => return dtype_of_class(content, class),
         Nested::Tuple(_) => (false, "tuple"),
         Nested::List(_) => (false, "list"),
         _ => (true, ""),

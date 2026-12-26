@@ -6,7 +6,8 @@
 use std::sync::OnceLock;
 
 use pyo3::prelude::*;
-use rustynumpy_core::dtype::{DType, Metadata, TypeArg};
+use rustynumpy_core::array::NdArray;
+use rustynumpy_core::dtype::{DType, DTypeClass, Metadata, TypeArg};
 use rustynumpy_core::scalar::Scalar;
 
 use super::call::Object;
@@ -53,6 +54,18 @@ pub static STORE: Hook<
 
 /// The number of dimensions if the object is an instance of `numpy.ndarray`.
 pub static ARRAY_NDIM: Hook<for<'py> fn(&Object<'py>) -> Option<usize>> = Hook::new();
+
+/// A handle to the elements if the object is an instance of `numpy.ndarray`.
+pub static ARRAY_HANDLE: Hook<for<'py> fn(&Object<'py>) -> Option<NdArray>> = Hook::new();
+
+/// A new `numpy.ndarray` for a handle.
+pub static ARRAY_OBJECT: Hook<for<'py> fn(Python<'py>, NdArray) -> PyResult<Object<'py>>> =
+    Hook::new();
+
+/// The dtype of a class that can hold an object (`find_scalar_descr`): see
+/// `ObjectRuntime::discover_dtype`. Without the hook only the length of texts is known.
+pub static DISCOVER_DTYPE: Hook<for<'py> fn(&Object<'py>, DTypeClass) -> PyResult<DType>> =
+    Hook::new();
 
 /// The element of an array without dimensions: a scalar, or the object itself for objects
 /// (`PyArray_ToScalar`).

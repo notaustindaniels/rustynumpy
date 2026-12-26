@@ -22,7 +22,6 @@ fn array_of_times() {
 }
 
 #[test]
-#[ignore = "late: needs F-object"]
 fn array_of_huge_integers() {
     golden!("strings_char_objects").layout().run(call);
 }

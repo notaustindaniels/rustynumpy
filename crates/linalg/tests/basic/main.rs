@@ -37,7 +37,6 @@ fn powers_products_and_tensors() {
 
 /// Products of arrays of objects.
 #[test]
-#[ignore = "late: needs F-object"]
 fn objects() {
     golden!("linalg_object").layout().tolerance(tolerance).run(calls::call);
 }

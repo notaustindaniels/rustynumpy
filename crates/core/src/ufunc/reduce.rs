@@ -313,7 +313,7 @@ impl Reduction<'_> {
                 }
                 func(&ctx, &[to, from, to], &[n], &[0, step, 0])?;
                 if !no_fpe {
-                    flags = fpe::take();
+                    flags = fpe::get();
                 }
             }
             Ok(Some(Finished { result, flags, copy: None }))
@@ -390,7 +390,7 @@ impl Reduction<'_> {
                 };
                 func(&ctx, &[to, from, to], &[inner], &steps)?;
             }
-            let flags = if no_fpe { FpFlags::EMPTY } else { fpe::take() };
+            let flags = if no_fpe { FpFlags::EMPTY } else { fpe::get() };
             Ok(Some(Finished { result, flags, copy: None }))
         }
     }
@@ -541,7 +541,7 @@ impl Reduction<'_> {
         if size > 0 {
             self.run_loop(func, nest, skip)?;
         }
-        let flags = if no_fpe { FpFlags::EMPTY } else { fpe::take() };
+        let flags = if no_fpe { FpFlags::EMPTY } else { fpe::get() };
         Ok(Finished::new(self.out, target, flags))
     }
 

@@ -47,6 +47,9 @@ unsafe impl ObjectRuntime for Hostile {
         interfere();
         unsafe { ValueRuntime.decref(o) }
     }
+    fn has_values(&self) -> bool {
+        true
+    }
     fn is_true(&self, a: &ObjectRef) -> Result<bool> {
         interfere();
         Ok(!matches!(value(a), Value::Int(v) if v.is_zero()))
@@ -160,7 +163,6 @@ fn released_objects_change_positions() {
 }
 
 #[test]
-#[ignore = "late: needs F-object"]
 fn converted_objects_change_positions() {
     let values = objects(10, 1);
     let a = NdArray::from_vec(vec![0i64; 6]).reshape((3, 2)).unwrap();

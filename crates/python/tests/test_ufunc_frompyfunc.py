@@ -34,7 +34,6 @@ f=np.frompyfunc(lambda x: x,1,1);; f(1,2,3)
 f=np.frompyfunc(lambda x: x,1,1);; f.reduce([1])
 f=np.frompyfunc(lambda *x: x,3,1);; f(1,2)
 
-# late: needs F-object
 f=np.frompyfunc(lambda x,y: x+y,2,1);; f([1,2],3)
 f=np.frompyfunc(lambda x,y: x+y,2,1);; f(1,3)
 f=np.frompyfunc(lambda x,y: x+y,2,1);; f('a','b')

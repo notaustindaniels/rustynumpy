@@ -349,7 +349,7 @@ pub fn timedelta_from_string(
     Ok((value, meta))
 }
 
-fn warn_if_generic(meta: DateTimeMeta) -> Result<()> {
+pub(crate) fn warn_if_generic(meta: DateTimeMeta) -> Result<()> {
     if meta.base == Unit::Generic {
         warnings::warn(Category::Deprecation, GENERIC_UNIT_DEPRECATION)?;
     }

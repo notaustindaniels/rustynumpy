@@ -12,8 +12,7 @@ use crate::object::{CmpOp, ObjectRef, runtime};
 
 /// Truth of `a <op> b`.
 fn holds(op: CmpOp, a: &ObjectRef, b: &ObjectRef) -> Result<bool> {
-    let rt = runtime();
-    rt.is_true(&rt.compare(op, a, b)?)
+    runtime().compare_to_bool(op, a, b)
 }
 
 /// Is this memory that never got an object, as opposed to `None`?

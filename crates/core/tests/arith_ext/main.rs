@@ -152,7 +152,6 @@ fn random() {
 }
 
 #[test]
-#[ignore = "late: needs F-object"]
 fn objects() {
     golden!("arith_ext_objects").layout().run(call);
 }

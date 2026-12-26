@@ -61,7 +61,6 @@ fn dates_and_time_spans() {
 }
 
 #[test]
-#[ignore = "late: needs F-object"]
 fn objects() {
     golden!("linear_objects").run(calls::call);
 }

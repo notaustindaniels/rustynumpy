@@ -60,12 +60,13 @@ for w in [-1, 5, 256, 2**100]:
             g.case(name, f, a > 3, w)
 for name in UFUNCS:
     f = getattr(np, name)
+    # Before any other call with objects: NumPy then knows a loop for this signature, too.
+    late.case("object " + name, f, np.array([1, 2], "B"), 1, signature=(np.dtype("O"), None, None))
     for x, y in [(1, 2), (2**200, -(2**200)), (3, 3), (2**70, 2**70)]:
         late.case("object " + name, f, x, y)
         late.case("object " + name, f, x, y, dtype=np.dtype("O"))
     late.case("object " + name, f, np.array([1, 2.5, 3], "O"), 2)
     late.case("object " + name, f, np.array([True, False]), 2**70)
-    late.case("object " + name, f, np.array([1, 2], "B"), 1, signature=(np.dtype("O"), None, None))
 
 # --- operators ------------------------------------------------------------------------------
 

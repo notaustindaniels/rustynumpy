@@ -1,9 +1,11 @@
 //! What the golden cases cannot show: conversions of Rust types to arguments.
 
+use num_bigint::BigInt;
 use rustynumpy_core::array::broadcast_to;
 use rustynumpy_core::create::arange;
 use rustynumpy_core::manip::*;
-use rustynumpy_core::{ErrorKind, NdArray, Result, s};
+use rustynumpy_core::object::value::Value;
+use rustynumpy_core::{ErrorKind, NdArray, Result, Scalar, s};
 
 fn ints(a: &NdArray) -> Vec<i64> {
     a.to_vec().unwrap()
@@ -41,6 +43,9 @@ fn positions_of_many_types() -> Result<()> {
     assert_eq!(ints(&insert(&a.i(..2)?, [1, 1], vec![7, 8], None)?), [0, 7, 8, 1]);
     assert_eq!(ints(&append(&a.i(..1)?, 3, None)?), [0, 3]);
     assert_eq!(ints(&roll(&a, 2, None)?), [4, 5, 0, 1, 2, 3]);
+    let huge = Value::Int((BigInt::from(1) << 70u32).into());
+    let huge = NdArray::from_scalar(&Scalar::Object(huge.into()));
+    assert_eq!(ints(&roll(&a, &huge, None)?), [2, 3, 4, 5, 0, 1]);
     assert_eq!(tile(&a, [2, 1])?.shape(), [2, 6]);
     Ok(())
 }

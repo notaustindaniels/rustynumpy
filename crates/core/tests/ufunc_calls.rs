@@ -60,7 +60,6 @@ fn small_buffer(ufunc: &UFunc, case: &Case) -> Result<Value> {
 }
 
 #[test]
-#[ignore = "late: needs F-object"]
 fn objects() {
     golden!("ufunc_objects").run(|case| match case.op().split_once(' ') {
         Some(("resolve", op)) => resolve(ufunc(op), case),

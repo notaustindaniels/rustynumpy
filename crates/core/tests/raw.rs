@@ -57,7 +57,6 @@ fn writing_swapped_dates() {
 }
 
 #[test]
-#[ignore = "late: needs F-object"]
 fn interpolation_of_objects() {
     golden!("raw_interp_objects").run(answer);
 }
@@ -69,7 +68,6 @@ fn interpolation_of_dates() {
 }
 
 #[test]
-#[ignore = "late: needs F-object"]
 fn counts_of_objects() {
     golden!("raw_count_objects").run(answer);
 }

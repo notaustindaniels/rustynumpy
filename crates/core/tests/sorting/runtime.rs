@@ -84,6 +84,9 @@ unsafe impl ObjectRuntime for Ordered {
         REFERENCES.set(REFERENCES.get() - 1);
         unsafe { ValueRuntime.decref(o) }
     }
+    fn has_values(&self) -> bool {
+        true
+    }
     fn compare(&self, op: CmpOp, a: &ObjectRef, b: &ObjectRef) -> Result<ObjectRef> {
         // The hook may compare something itself.
         let hook = HOOK.take();

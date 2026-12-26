@@ -87,8 +87,10 @@ date. Commit the generator and the file (limit 1 MiB, aim for 500 KiB).
   smallest bound that holds and say why in a comment.
 * `.ignore_message(op, reason)` compares only the exception type.
 * Elements of object arrays are the values of the default object runtime (`None`, `bool`, `int`,
-  `float`, `complex`, `str`, `bytes`, `tuple`, `list`) and are compared by their `repr`. Others,
-  such as NumPy scalars inside of object arrays, fail with "not supported yet".
+  `float`, `complex`, `str`, `bytes`, `tuple`, `list`, dates, times, dtypes, NumPy scalars and
+  arrays) and are compared by their `repr`. Others, such as dictionaries, fail with "not supported yet".
+* An argument that is a single object, a list for example, is best recorded as an array of objects with
+  one element: `Nested::from_object` makes of the element what `np.array` would.
 
 ## Debugging
 

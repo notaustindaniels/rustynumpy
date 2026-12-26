@@ -103,19 +103,19 @@ impl Layout {
 }
 
 /// `bytes.decode("ascii")` would succeed.
-pub(super) fn check_ascii_bytes(s: &[u32]) -> Result<()> {
+pub(crate) fn check_ascii_bytes(s: &[u32]) -> Result<()> {
     let Some(at) = s.iter().position(|&c| c >= 0x80) else { return Ok(()) };
     let bytes: Vec<u8> = s.iter().map(|&c| c as u8).collect();
     Err(Error::unicode_decode("ascii", &bytes, at, at + 1, "ordinal not in range(128)"))
 }
 
 /// `str.encode("ascii")` would succeed.
-pub(super) fn check_ascii_chars(s: &[u32]) -> Result<()> {
+pub(crate) fn check_ascii_chars(s: &[u32]) -> Result<()> {
     check_chars(s, "ascii", |c| c < 0x80, "ordinal not in range(128)")
 }
 
 /// `str.encode("utf-8")` would succeed.
-pub(super) fn check_utf8_chars(s: &[u32]) -> Result<()> {
+pub(crate) fn check_utf8_chars(s: &[u32]) -> Result<()> {
     check_chars(s, "utf-8", |c| !(0xd800..0xe000).contains(&c), "surrogates not allowed")
 }
 

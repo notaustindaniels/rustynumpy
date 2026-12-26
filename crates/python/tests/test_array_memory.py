@@ -271,7 +271,6 @@ def test_code_that_runs_in_the_middle():
     b.__setstate__((1, (2,), np.dtype("O"), False, [1, 2]))
 
 
-@pytest.mark.xfail(raises=(TypeError, NotImplementedError), reason="late: needs F-object")
 def test_code_that_runs_during_casts():
     class Shrinks:
         def __float__(self):

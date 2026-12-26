@@ -1,5 +1,7 @@
 //! Elements as text the way `tofile` writes them: `str(a.item(i))` or `format % a.item(i)`.
 
+use std::borrow::Cow;
+
 use num_bigint::BigInt;
 use num_traits::ToPrimitive;
 use rustynumpy_math::half;
@@ -9,9 +11,11 @@ use crate::datetime::calendar::{DateTimeItem, TimeDeltaItem, datetime_item, time
 use crate::dtype::{DType, NaKind, TypeNum};
 use crate::element::c128;
 use crate::error::{Error, ErrorKind, Result};
-use crate::object::runtime;
+use crate::object::{BinOp, ObjectRef, runtime};
 use crate::printing::array_repr;
-use crate::pytext::{FormatArg, percent_format_u32, repr_bytes, repr_complex, repr_f64, repr_str};
+use crate::pytext::{
+    FormatArg, FormatObject, percent_format_u32, repr_bytes, repr_complex, repr_f64, repr_str,
+};
 use crate::scalar::Scalar;
 use crate::warnings::{Category, warn};
 
@@ -28,6 +32,38 @@ enum Item {
     CLongDouble(c128),
     /// `str(x)`, `repr(x)` and the name of the type of everything else.
     Other(String, String, String),
+    Object(ObjectRef),
+}
+
+/// `str(x)`, `repr(x)` and the name of the type of something that is no number.
+#[derive(Debug)]
+struct Texts<'a>(Vec<u32>, Vec<u32>, &'a str);
+
+impl FormatObject for Texts<'_> {
+    fn type_name(&self) -> Cow<'_, str> {
+        self.2.into()
+    }
+    fn str(&self) -> Result<Vec<u32>> {
+        Ok(self.0.clone())
+    }
+    fn repr(&self) -> Result<Vec<u32>> {
+        Ok(self.1.clone())
+    }
+    fn index(&self) -> Option<BigInt> {
+        None
+    }
+    fn int(&self) -> Option<Result<BigInt>> {
+        None
+    }
+    fn float(&self) -> Result<f64> {
+        crate::bail!(Type, "must be real number, not {}", self.2)
+    }
+    fn bytes(&self) -> Option<Vec<u8>> {
+        None
+    }
+    fn text(&self) -> Option<Vec<u32>> {
+        None
+    }
 }
 
 impl Item {
@@ -87,10 +123,7 @@ impl Item {
                 TimeDeltaItem::Delta(t) => delta(t.day, t.sec, t.us),
             },
             Scalar::Void(a) => return Item::void(a),
-            Scalar::Object(o) => {
-                let rt = runtime();
-                Item::Other(rt.str(o)?, rt.repr(o)?, rt.type_name(o))
-            }
+            Scalar::Object(o) => Item::Object(o.clone()),
         })
     }
 
@@ -113,7 +146,7 @@ impl Item {
             }
             let value = a.field_view(&field.name)?;
             if value.ndim() == 0 {
-                text.push_str(&Item::new(&value.to_scalar()?)?.repr());
+                text.push_str(&Item::new(&value.to_scalar()?)?.repr()?);
             } else {
                 text.push_str(&array_repr(&value)?);
             }
@@ -123,18 +156,20 @@ impl Item {
     }
 
     /// `str(item)` as code points.
-    fn str(&self) -> Vec<u32> {
-        match self {
+    fn str(&self) -> Result<Vec<u32>> {
+        Ok(match self {
+            Item::Object(o) => code_points(&runtime().str(o)?),
             Item::Str(s) => s.clone(),
             Item::Other(str, ..) => code_points(str),
             Item::LongDouble(v) => code_points(&repr_f64(*v)),
             Item::CLongDouble(v) => code_points(&repr_complex(v.re, v.im)),
-            _ => code_points(&self.repr()),
-        }
+            _ => code_points(&self.repr()?),
+        })
     }
 
-    fn repr(&self) -> String {
-        match self {
+    fn repr(&self) -> Result<String> {
+        Ok(match self {
+            Item::Object(o) => runtime().repr(o)?,
             Item::Bool(v) => if *v { "True" } else { "False" }.into(),
             Item::Int(v) => v.to_string(),
             Item::Float(v) => repr_f64(*v),
@@ -148,17 +183,16 @@ impl Item {
                 format!("np.clongdouble('{text}')")
             }
             Item::Other(_, repr, _) => repr.clone(),
-        }
+        })
     }
 
     /// `format % (item,)`
     fn formatted(&self, format: &[u32]) -> Result<Vec<u32>> {
-        let (str, repr);
+        let texts;
         // Conversions to text get the object, those to numbers what `float(x)` returns.
         let object = |type_name: &str| {
-            let (str, repr) = (self.str(), code_points(&self.repr()));
-            let object = FormatArg::Object { str: &str, repr: &repr, type_name };
-            percent_format_u32(format, &[object])
+            let texts = Texts(self.str()?, code_points(&self.repr()?), type_name);
+            percent_format_u32(format, &[FormatArg::Object(&texts)])
         };
         let arg = match self {
             Item::LongDouble(v) => {
@@ -181,8 +215,15 @@ impl Item {
             Item::Str(s) => FormatArg::Str(s),
             Item::Bytes(b) => FormatArg::Bytes(b),
             Item::Other(s, r, type_name) => {
-                (str, repr) = (code_points(s), code_points(r));
-                FormatArg::Object { str: &str, repr: &repr, type_name }
+                texts = Texts(code_points(s), code_points(r), type_name);
+                FormatArg::Object(&texts)
+            }
+            Item::Object(o) => {
+                let runtime = runtime();
+                let args = runtime.sequence(vec![o.clone()], true)?;
+                let format = runtime.from_scalar(&Scalar::Str(format.to_vec()))?;
+                let text = runtime.binary(BinOp::Mod, &format, &args)?;
+                return Ok(code_points(&runtime.str(&text)?));
             }
         };
         percent_format_u32(format, &[arg])
@@ -254,7 +295,7 @@ pub(super) fn write_item(
         },
         _ => Item::new(value)?,
     };
-    let text = if format.is_empty() { item.str() } else { item.formatted(format)? };
+    let text = if format.is_empty() { item.str()? } else { item.formatted(format)? };
     let is_ascii = |c: &u32| c.to_u8().is_some_and(|c| c.is_ascii());
     if let Some(start) = text.iter().position(|c| !is_ascii(c)) {
         let len = text[start..].iter().take_while(|c| !is_ascii(c)).count();

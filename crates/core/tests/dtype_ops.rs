@@ -24,7 +24,6 @@ fn random_elements() {
 }
 
 #[test]
-#[ignore = "late: needs F-object"]
 fn element_operations_on_objects() {
     golden!("dtype_ops_object").run(answer);
 }

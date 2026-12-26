@@ -196,7 +196,7 @@ pub(super) fn run_flat<const N: usize>(
         // the loop permits that they are ahead of it.
         unsafe { func(ctx, &ptrs[..=N], &[n], &steps[..=N])? };
         if !no_fpe {
-            flags = fpe::take();
+            flags = fpe::get();
         }
     }
     Ok(Some(flags))
@@ -209,6 +209,7 @@ impl<'a> Settled<'a> {
     /// caller hands the errors to [`errstate::report`]. That has to happen earlier for an
     /// output that is written through a copy, because it stays as it is after an exception.
     pub fn run(mut self, reuse: Option<&[Operand]>, reports: bool) -> Result<(Outputs, FpFlags)> {
+        self.forget_overflow();
         if self.mask.is_some() {
             if self.bound.ufunc.nargs() + 1 > MAXARGS {
                 bail!(Value, "Too many operands when including where= parameter");
@@ -230,6 +231,17 @@ impl<'a> Settled<'a> {
             }
         }
         self.run_nest(reports)
+    }
+
+    /// An overflow of a number that became an array has been reported. A loop over objects that made
+    /// this call must not find it again, whether or not the loop of this call has a use for the
+    /// flags. Only without elements NumPy does not clear them.
+    #[inline]
+    fn forget_overflow(&self) {
+        let converted = |op: &Held| matches!(op, Held::Owned(_)) && op.shape().is_empty();
+        if self.held.iter().any(converted) && !self.held.iter().any(|op| op.shape().contains(&0)) {
+            fpe::clear();
+        }
     }
 
     /// Could a single run of the loop do? Small inputs are converted to the dtype of
@@ -673,7 +685,7 @@ fn with_flags(no_fpe: bool, f: impl FnOnce() -> Result<()>) -> Result<FpFlags> {
     }
     fpe::clear();
     f()?;
-    Ok(fpe::take())
+    Ok(fpe::get())
 }
 
 /// An operand whose memory can take a contiguous result (`temp_elide.c`).

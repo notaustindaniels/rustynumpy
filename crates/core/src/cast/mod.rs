@@ -29,6 +29,7 @@ use bitflags::bitflags;
 use smallvec::SmallVec;
 
 pub use numeric::CastTo;
+pub(crate) use object::to_subarrays as objects_to_subarrays;
 pub use steps::copy_loop;
 pub use strings::long_double_from_str;
 
@@ -37,6 +38,7 @@ use crate::array::NdArray;
 use crate::dtype::{DType, DTypeClass, TypeNum};
 use crate::element::Element;
 use crate::error::{Error, Result};
+use crate::object::ObjectRef;
 use crate::{err, errstate};
 
 /// How much a conversion may change the values, from least to most.
@@ -383,6 +385,18 @@ pub unsafe fn cast_raw(from: &DType, to: &DType, src: *const u8, dst: *mut u8) -
 /// Copy of elements that hold references: the target gets its own ones and releases what
 /// it had.
 fn clone_loop(dtype: &DType) -> CastLoop {
+    if dtype.num() == TypeNum::Object {
+        return CastLoop::from_closure(|src, ss, dst, ds, n| {
+            for i in 0..n as isize {
+                // SAFETY: the caller guarantees `n` objects at these strides.
+                unsafe {
+                    ObjectRef::load(src.wrapping_offset(i * ss)).store(dst.wrapping_offset(i * ds));
+                }
+            }
+            Ok(())
+        })
+        .no_fpe();
+    }
     let dtype = dtype.clone();
     CastLoop::from_closure(move |src, ss, dst, ds, n| {
         for i in 0..n as isize {
@@ -422,6 +436,13 @@ unsafe fn clear_elements(dst: *mut u8, dtype: &DType, count: usize) {
     if !dtype.is_refcounted() {
         // SAFETY: guaranteed by the caller.
         return unsafe { std::ptr::write_bytes(dst, 0, count * size) };
+    }
+    if dtype.num() == TypeNum::Object {
+        for i in 0..count {
+            // SAFETY: an object, according to the caller.
+            unsafe { ObjectRef::NONE.store(dst.add(i * size)) };
+        }
+        return;
     }
     for i in 0..count {
         let mut old: SmallVec<[u128; 2]> = SmallVec::from_elem(0, size.div_ceil(16));

@@ -28,3 +28,4 @@ pub use scalar::{scalar_format, scalar_repr, scalar_str, scalar_text_at};
 
 pub(crate) use number::{TextKind, write_number};
 pub(crate) use options::{legacy_mode, legacy_or_default};
+pub(crate) use python::{date_text, datetime_text, timedelta_text};

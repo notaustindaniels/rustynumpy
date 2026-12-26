@@ -95,7 +95,10 @@ unsafe impl Payload for Array {
 
 /// Tell the runtime about arrays.
 pub fn install() {
+    hooks::DISCOVER_DTYPE.set(crate::coerce::scalar::dtype_of);
     hooks::ARRAY_NDIM.set(|object| types::data::<Array>(object).map(|a| a.borrow().ndim()));
+    hooks::ARRAY_HANDLE.set(extract);
+    hooks::ARRAY_OBJECT.set(make::new);
     hooks::ARRAY_HANDLER.set(|object| {
         let owns = types::data::<Array>(object)
             .is_some_and(|a| a.borrow().flags().contains(ArrayFlags::OWNDATA));

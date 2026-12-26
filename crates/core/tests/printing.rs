@@ -48,7 +48,6 @@ fn objects() {
 }
 
 #[test]
-#[ignore = "late: needs F-object"]
 fn formatted_objects() {
     golden!("printing_object_format").run(answer);
 }

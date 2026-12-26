@@ -23,9 +23,9 @@ use rustynumpy_math::fpe::FpFlags;
 /// converted like Python objects, but arrays without checks.
 pub(crate) fn assign_value(dst: &NdArray, value: Nested) -> Result<()> {
     dst.require_writeable("assignment destination")?;
-    match value {
-        Nested::Array(a) => dst.assign(&a),
-        value => build_into(dst, &value),
+    match value.content() {
+        Nested::Array(a) => dst.assign(a),
+        _ => build_into(dst, &value),
     }
 }
 
@@ -54,7 +54,7 @@ pub(super) fn store(out: &NdArray, dtype: &DType, ndim: usize, value: &Nested) -
     if ndim == 0 {
         return pack(out, dtype, value);
     }
-    match value {
+    match value.content() {
         Nested::List(items) | Nested::Tuple(items) => {
             for (i, item) in items.iter().enumerate() {
                 store(&row(out, i)?, dtype, ndim - 1, item)?;
@@ -64,11 +64,11 @@ pub(super) fn store(out: &NdArray, dtype: &DType, ndim: usize, value: &Nested) -
         Nested::Scalars(a) | Nested::Values(a) if a.ndim() > ndim => {
             // The elements are lists themselves.
             for i in 0..a.shape()[0] {
-                store(&row(out, i)?, dtype, ndim - 1, &value.same_kind(row(a, i)?))?;
+                store(&row(out, i)?, dtype, ndim - 1, &value.content().same_kind(row(a, i)?))?;
             }
             Ok(())
         }
-        _ => store_block(out, value),
+        value => store_block(out, value),
     }
 }
 
@@ -85,6 +85,7 @@ impl Nested {
             Nested::List(v) | Nested::Tuple(v) => Some(v.len()),
             Nested::Array(a) | Nested::Scalars(a) | Nested::Values(a) => a.shape().first().copied(),
             Nested::Int(_) => None,
+            Nested::Object(_, content) => content.list_len(),
         }
     }
 
@@ -112,6 +113,16 @@ fn store_block(out: &NdArray, value: &Nested) -> Result<()> {
             }
             out.assign(&a.with_inner_ones(out.ndim() - a.ndim())?)
         }
+        Nested::Scalars(a) if to == TypeNum::Object && a.dtype().num() != TypeNum::Object => {
+            // They keep their types, in contrast to the elements of arrays.
+            let boxed = NdArray::zeros(a.shape(), DType::OBJECT)?;
+            for i in 0..a.size() {
+                let element = Nested::Scalars(a.view_element(i));
+                // SAFETY: an element of the new array.
+                unsafe { to_object(&element)?.store(boxed.ptr_flat(i)) };
+            }
+            out.assign(&boxed.with_inner_ones(out.ndim() - a.ndim())?)
+        }
         Nested::Scalars(a) if to.is_signed() && a.dtype().num().is_number() => {
             store_numbers(out, a, true)
         }
@@ -138,6 +149,7 @@ fn store_block(out: &NdArray, value: &Nested) -> Result<()> {
         Nested::Scalars(a) => out.assign(&a.with_inner_ones(out.ndim() - a.ndim())?),
         Nested::Values(a) => store_python(out, a),
         Nested::Int(v) => out.assign_operand(&Operand::Weak(WeakScalar::Int(v.clone()))),
+        Nested::Object(_, content) => store_block(out, content),
         Nested::List(_) | Nested::Tuple(_) => unreachable!("not a block"),
     }
 }
@@ -217,7 +229,7 @@ fn keep_nulls(text: &Scalar, to: TypeNum) -> Result<Option<NdArray>> {
 }
 
 /// `int(text)`, `float(text)` or `complex(text)`, whichever suits the type.
-fn parse_number(text: &Scalar, to: TypeNum) -> Result<WeakScalar> {
+pub(crate) fn parse_number(text: &Scalar, to: TypeNum) -> Result<WeakScalar> {
     let to_chars = |v: &[u8]| v.iter().map(|&c| c as u32).collect::<Vec<_>>();
     Ok(match text {
         Scalar::Str(v) if to.is_integer() => WeakScalar::Int(pytext::int_from_str(v, 10)?.into()),
@@ -279,11 +291,19 @@ fn casts_like_python(a: &NdArray, to: TypeNum) -> bool {
 /// `PyArray_Pack`: write `value` to the only element of `out`. The dimensions of
 /// `out`, if there are any, are those of a subarray dtype.
 fn pack(out: &NdArray, dtype: &DType, value: &Nested) -> Result<()> {
+    if dtype.num() == TypeNum::Object {
+        // A cast would lose the type.
+        let object = to_object(value)?;
+        // SAFETY: the only element, or the dimensions of `out` would be those of a subarray.
+        unsafe { object.store(out.data_ptr()) };
+        return Ok(());
+    }
+    let value = value.content();
     let is_list = match value {
         Nested::Tuple(items) if dtype.has_fields() => return store_tuple(out, dtype, items),
         Nested::List(_) | Nested::Tuple(_) => true,
         Nested::Array(a) | Nested::Scalars(a) | Nested::Values(a) => a.ndim() > 0,
-        Nested::Int(_) => false,
+        Nested::Int(_) | Nested::Object(..) => false,
     };
     if !is_list {
         return store_block(out, value);
@@ -328,48 +348,51 @@ fn pack_list(out: &NdArray, dtype: &DType, value: &Nested) -> Result<()> {
             return out.assign(&NdArray::from_scalar(&Scalar::Bytes(bytes)));
         }
         (Void, None) => Error::type_(format!("a bytes-like object is required, not '{list}'")),
-        (Object, _) => {
-            let list = Scalar::Object(to_object(value)?);
-            return out.assign(&NdArray::from_scalar(&list));
-        }
-        (VString, _) => {
-            Error::not_implemented("Rust lists cannot be converted to StringDType elements")
-        }
+        // SAFETY: the only element of `out`. This is `str(value)` if the dtype allows it.
+        (VString, _) => unsafe {
+            return runtime().store(&to_object(value)?, dtype, out.data_ptr());
+        },
         (String | Unicode, _) => Error::value(&SEQUENCE[..SEQUENCE.len() - 1]),
         (DateTime, _) => Error::value("Could not convert object to NumPy datetime"),
         (TimeDelta, _) => Error::value("Could not convert object to NumPy timedelta"),
         (_, None) if num.is_integer() => not_an_integer(list),
         (_, None) if num.is_complex() => Error::type_(format!("must be real number, not {list}")),
-        (_, Some(_)) if num.is_complex() => {
+        (LongDouble, None) => Error::type_(format!(
+            "float() argument must be a string or a real number, not '{list}'"
+        )),
+        (_, Some(_)) if num.is_complex() || num == LongDouble => {
             Error::type_("only 0-dimensional arrays can be converted to Python scalars")
         }
         _ => Error::value(SEQUENCE),
     })
 }
 
-/// The Python object for a value, with lists of lists.
+/// The Python object for a value, with lists of lists. Arrays stay arrays, and NumPy scalars
+/// keep their types.
 fn to_object(value: &Nested) -> Result<ObjectRef> {
     let a = match value {
+        Nested::Object(object, _) => return Ok(object.clone()),
         Nested::List(items) | Nested::Tuple(items) => {
             let items = items.iter().map(to_object).collect::<Result<_>>()?;
             return runtime().sequence(items, matches!(value, Nested::Tuple(_)));
         }
         Nested::Int(v) => return setitem::to_object(&WeakScalar::Int(v.clone())),
-        Nested::Array(a) if a.ndim() > 0 => {
-            crate::bail!(NotImplemented, "arrays cannot become elements of an object array")
-        }
-        Nested::Array(a) | Nested::Scalars(a) | Nested::Values(a) => a,
+        Nested::Array(a) => return runtime().from_array(a),
+        Nested::Scalars(a) | Nested::Values(a) => a,
     };
     if a.ndim() > 0 {
         let rows = 0..a.shape()[0];
         let items = rows.map(|i| to_object(&value.same_kind(row(a, i)?))).collect::<Result<_>>()?;
         return runtime().sequence(items, false);
     }
-    let element = NdArray::zeros((), DType::OBJECT)?;
-    store_block(&element, value)?;
-    match element.to_scalar()? {
-        Scalar::Object(v) => Ok(v),
-        other => crate::bail!(Type, "{:?} is not an object", other.dtype()),
+    let element = match text_with_nulls(a) {
+        Some(text) => text,
+        None => a.to_scalar()?,
+    };
+    match (element, value) {
+        (Scalar::Object(v), _) => Ok(v),
+        (v, Nested::Scalars(_)) => runtime().from_numpy_scalar(&v),
+        (v, _) => runtime().from_scalar(&v),
     }
 }
 
@@ -384,7 +407,69 @@ fn store_tuple(out: &NdArray, dtype: &DType, items: &[Nested]) -> Result<()> {
             fields.len()
         );
     }
-    fields.iter().zip(items).try_for_each(|(field, item)| pack_field(out, field, item))
+    fields.iter().zip(items).try_for_each(|(field, item)| {
+        let out = view_field(out, field)?;
+        match item {
+            Nested::Scalars(a) if a.ndim() == 0 => set_item(&out, &field.dtype, &a.to_scalar()?),
+            Nested::Array(a) if a.ndim() == 0 => set_item_array(&out, &field.dtype, a),
+            item => pack(&out, &field.dtype, item),
+        }
+    })
+}
+
+/// `setitem` of a NumPy scalar: this is how the entries of tuples are stored. [`pack`] would
+/// convert it like an element of an array, but here only the functions of Python (`int()`,
+/// `float()`, `str()`) do, which check the range of integers.
+///
+/// The dimensions of `out`, if there are any, are those of a subarray dtype.
+pub(crate) fn set_item(out: &NdArray, dtype: &DType, value: &Scalar) -> Result<()> {
+    let as_scalar = || pack(out, dtype, &Nested::Scalars(NdArray::from_scalar(value)));
+    if matches!(value, Scalar::Void(_) | Scalar::Object(_)) {
+        return as_scalar();
+    }
+    if let Some(fields) = dtype.fields() {
+        return fields
+            .iter()
+            .try_for_each(|field| set_item(&view_field(out, field)?, &field.dtype, value));
+    }
+    let num = dtype.num();
+    let time = matches!(value, Scalar::DateTime(..) | Scalar::TimeDelta(..));
+    let text = matches!(value, Scalar::Str(_) | Scalar::Bytes(_));
+    let number = match num {
+        TypeNum::String | TypeNum::Unicode if time => {
+            let text = crate::printing::scalar_str(value)?;
+            let text = Scalar::Str(text.chars().map(u32::from).collect());
+            return pack(out, dtype, &Nested::Values(NdArray::from_scalar(&text)));
+        }
+        _ if num.is_datetime() && !text => match value {
+            Scalar::TimeDelta(..) if num == TypeNum::TimeDelta => return as_scalar(),
+            Scalar::DateTime(..) if num == TypeNum::DateTime => return as_scalar(),
+            _ if num == TypeNum::TimeDelta && value.num().is_integer() => weak_from_scalar(value)?,
+            _ => return Err(not_a_time(num)),
+        },
+        _ if num.is_bool() || !num.is_number() || text => return as_scalar(),
+        _ if time => ticks_of(value, if num.is_integer() { "int" } else { "float" })?,
+        _ => match weak_from_scalar(value)? {
+            number if num.is_complex() => number,
+            number => real_number(number)?,
+        },
+    };
+    // SAFETY: the only element of `out`: numbers and times are no subarrays.
+    unsafe { store_weak(&number, dtype, out.data_ptr()) }
+}
+
+/// [`set_item`] of an array without dimensions, which only times do not take.
+pub(crate) fn set_item_array(out: &NdArray, dtype: &DType, value: &NdArray) -> Result<()> {
+    let num = dtype.num();
+    if num.is_datetime() && value.dtype().num() != num {
+        return Err(not_a_time(num));
+    }
+    pack(out, dtype, &Nested::Array(value.clone()))
+}
+
+fn not_a_time(num: TypeNum) -> Error {
+    let what = if num == TypeNum::TimeDelta { "timedelta" } else { "datetime" };
+    Error::value(format!("Could not convert object to NumPy {what}"))
 }
 
 /// [`pack`] for a field of the only element of `out`.
@@ -457,24 +542,36 @@ pub(super) fn real_number(value: WeakScalar) -> Result<WeakScalar> {
 fn store_times(out: &NdArray, times: &NdArray) -> Result<()> {
     let numbers = NdArray::zeros(times.shape(), DType::I64)?;
     for i in 0..times.size() {
-        let item = match times.view_element(i).to_scalar()? {
-            Scalar::DateTime(v, meta) => match datetime_item(v, meta)? {
-                DateTimeItem::Int(v) => Ok(v),
-                DateTimeItem::None => Err("NoneType"),
-                DateTimeItem::Date(_) => Err("datetime.date"),
-                DateTimeItem::DateTime(_) => Err("datetime.datetime"),
-            },
-            Scalar::TimeDelta(v, meta) => match timedelta_item(v, meta)? {
-                TimeDeltaItem::Int(v) => Ok(v),
-                TimeDeltaItem::None => Err("NoneType"),
-                TimeDeltaItem::Delta(_) => Err("datetime.timedelta"),
-            },
-            other => crate::bail!(Type, "{:?} is not a time", other.dtype()),
+        let WeakScalar::Int(item) = ticks_of(&times.view_element(i).to_scalar()?, "int")? else {
+            unreachable!("ticks are integers");
         };
         // SAFETY: an element of the new array.
-        unsafe { i64::write(numbers.ptr_flat(i), item.map_err(not_an_integer)?) };
+        unsafe { i64::write(numbers.ptr_flat(i), item.as_i64().expect("ticks have 64 bits")) };
     }
     store_numbers(out, &numbers, true)
+}
+
+/// `int(value)` or `float(value)` of a time, where `function` is the name of either.
+fn ticks_of(value: &Scalar, function: &str) -> Result<WeakScalar> {
+    let name = match value {
+        Scalar::DateTime(v, meta) => match datetime_item(*v, *meta)? {
+            DateTimeItem::Int(v) => return Ok(WeakScalar::Int(v.into())),
+            DateTimeItem::None => "NoneType",
+            DateTimeItem::Date(_) => "datetime.date",
+            DateTimeItem::DateTime(_) => "datetime.datetime",
+        },
+        Scalar::TimeDelta(v, meta) => match timedelta_item(*v, *meta)? {
+            TimeDeltaItem::Int(v) => return Ok(WeakScalar::Int(v.into())),
+            TimeDeltaItem::None => "NoneType",
+            TimeDeltaItem::Delta(_) => "datetime.timedelta",
+        },
+        other => crate::bail!(Type, "{:?} is not a time", other.dtype()),
+    };
+    Err(if function == "int" {
+        not_an_integer(name)
+    } else {
+        Error::type_(format!("float() argument must be a string or a real number, not '{name}'"))
+    })
 }
 
 fn not_an_integer(python_type: &str) -> Error {

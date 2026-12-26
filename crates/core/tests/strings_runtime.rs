@@ -79,6 +79,7 @@ fn format(format: &Object, arg: &ObjectRef) -> Result<Object> {
                 "%b requires a bytes-like object, or an object that implements __bytes__, not '{}'",
                 ValueRuntime.type_name(&arg)
             ),
+            (b'r', _) if is_text => out.extend(ValueRuntime.repr(&arg)?.bytes()),
             _ => out.extend(ascii(&ValueRuntime.repr(&arg)?).bytes()),
         }
     }
@@ -171,6 +172,9 @@ unsafe impl ObjectRuntime for Runtime {
     unsafe fn decref(&self, o: RawObject) {
         unsafe { ValueRuntime.decref(o) }
     }
+    fn has_values(&self) -> bool {
+        true
+    }
     fn binary(&self, op: BinOp, a: &ObjectRef, b: &ObjectRef) -> Result<ObjectRef> {
         match op {
             BinOp::Mod => format(value(a), b).map(ObjectRef::from),
@@ -241,7 +245,6 @@ fn lists() {
 }
 
 #[test]
-#[ignore = "late: needs F-object"]
 fn formatted_objects() {
     set_runtime(&Runtime);
     golden!("strings_objects").layout().run(calls::strings);

@@ -109,7 +109,12 @@ pub fn array_with(value: impl IntoArray, opts: &ArrayOpts) -> Result<NdArray> {
         crate::bail!(Value, "ndmin must be <= ndmax ({})", opts.ndmax);
     }
     let dtype = opts.dtype.as_ref();
-    let out = match value.into_nested() {
+    let value = match value.into_nested() {
+        // On their own these are no elements.
+        Nested::Object(_, v) if matches!(*v, Nested::Array(_) | Nested::Scalars(_)) => *v,
+        value => value,
+    };
+    let out = match value {
         Nested::Array(a) => convert(&a, dtype, opts)?,
         // Elements with fields are references to an array.
         Nested::Scalars(a) if dtype.is_none() && a.ndim() == 0 && a.dtype().has_fields() => {

@@ -54,7 +54,6 @@ fn type_resolvers_with_strings_and_structures() {
 }
 
 #[test]
-#[ignore = "late: needs F-object"]
 fn type_resolvers_with_objects() {
     type_resolvers(Casts::Objects);
 }
@@ -240,14 +239,15 @@ fn loops(case: &Case) -> Loops {
     let times = case.names.iter().any(is_time);
     match case.kinds() {
         _ if matches!(name, "real" | "imag") && !object => Loops::RealImag,
+        _ if strings && (times || case.signature.iter().flatten().any(is_time)) => Loops::DateTimes,
         _ if strings && (case.names.contains(&"O") || case.expected.contains('O')) => {
             Loops::Objects
         }
-        _ if strings && (times || case.signature.iter().flatten().any(is_time)) => Loops::DateTimes,
         _ if strings => Loops::Strings,
         // The result may still have to be cast to the dtype of the output.
+        _ if plain_integer && times => Loops::DateTimes,
         _ if plain_integer && (object || case.expected.contains('O')) => Loops::Objects,
-        _ if plain_integer && (times || case.expected.contains(['m', 'M'])) => Loops::DateTimes,
+        _ if plain_integer && case.expected.contains(['m', 'M']) => Loops::DateTimes,
         _ if plain_integer => Loops::PlainIntegers,
         Casts::Numbers => Loops::Rows,
         Casts::Strings => Loops::Structures,
@@ -310,7 +310,6 @@ fn resolve_dtypes_with_strings() {
 }
 
 #[test]
-#[ignore = "late: needs F-object"]
 fn resolve_dtypes_with_objects() {
     resolve_dtypes(Loops::Objects);
 }

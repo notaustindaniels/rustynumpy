@@ -126,8 +126,6 @@ pickle.dump(test_testmods_random.user_dtype_calls(np, *args), sys.stdout.buffer)
 @pytest.mark.parametrize("objects", [False, True])
 @pytest.mark.parametrize("seed", range(3))
 def test_user_dtypes(seed, objects):
-    if objects and not port().can_cast("O", "l", "unsafe"):
-        pytest.xfail("late: needs F-object")
     here = str(pathlib.Path(__file__).parent)
     results = []
     for library, path in ("port", [str(package().parent), here]), ("real", [here]):

@@ -177,7 +177,6 @@ fn user_dtypes() {
 }
 
 #[test]
-#[ignore = "late: needs F-object"]
 fn user_dtypes_and_objects() {
     check(Casts::Objects);
 }

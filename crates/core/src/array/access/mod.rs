@@ -14,7 +14,7 @@ use super::{NdArray, memory_error};
 use crate::args::{Casting, Order};
 use crate::cast::{self, CastLoop, CastOpts};
 use crate::create::{self, IntoArray};
-use crate::dtype::{DType, DateTimeUnit, IntoDType, TypeArg};
+use crate::dtype::{DType, DateTimeUnit, IntoDType, TypeArg, TypeNum};
 use crate::element::Element;
 use crate::error::Result;
 use crate::strided::{LoopNest, NestOrder};
@@ -124,6 +124,11 @@ impl NdArray {
     fn converted_with(&self, dtype: &DType, order: Order, casting: Casting) -> Result<NdArray> {
         // SAFETY: the assignment writes every element.
         let out = unsafe { self.uninit_like(None, dtype, order)? };
+        if self.dtype.num() == TypeNum::Object && dtype.subarray_parts().is_some() {
+            let made = cast::objects_to_subarrays(self, dtype)?;
+            assign_with(&out, &made, casting, None)?;
+            return Ok(out);
+        }
         assign_with(&out, &self.with_inner_ones(out.ndim() - self.ndim())?, casting, None)?;
         Ok(out)
     }

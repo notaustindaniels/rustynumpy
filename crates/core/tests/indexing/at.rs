@@ -61,7 +61,6 @@ macro_rules! late {
 }
 late! {
     at_datetime "W-datetime" "late: needs W-datetime";
-    at_object "F-object" "late: needs F-object";
     at_vstring "W-vstring" "late: needs W-vstring";
 }
 
@@ -79,6 +78,11 @@ fn at_comparisons() {
 #[test]
 fn at_math() {
     late("W-math");
+}
+
+#[test]
+fn at_objects() {
+    late("F-object");
 }
 
 #[test]

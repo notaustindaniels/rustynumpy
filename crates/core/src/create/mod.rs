@@ -13,6 +13,7 @@ mod setitem;
 
 #[doc(hidden)]
 pub use arange::divide as python_divide;
+pub(crate) use arange::scalar_arithmetic;
 pub(crate) use arange::subtract as python_subtract;
 pub use arange::{ArangeOpts, arange, arange_with, continue_arange};
 pub use convert::{
@@ -32,5 +33,9 @@ pub use join::{
     fromiter, resize,
 };
 pub use nested::{IntoArray, Nested};
-pub(crate) use pack::{assign_element, assign_value, fill, weak_from_scalar};
-pub(crate) use setitem::{python_type, store_weak, truncate, weak_to_array};
+pub(crate) use pack::{
+    assign_element, assign_value, fill, parse_number, set_item, set_item_array, weak_from_scalar,
+};
+pub(crate) use setitem::{
+    python_type, store_weak, to_ticks as weak_to_ticks, truncate, weak_to_array,
+};

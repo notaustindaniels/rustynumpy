@@ -12,7 +12,6 @@ use smallvec::{SmallVec, smallvec};
 use self::advanced::Target;
 use crate::array::NdArray;
 use crate::create::{self, ArrayOpts, IntoArray, Nested};
-use crate::dtype::TypeNum;
 use crate::error::Result;
 use crate::operand::Operand;
 
@@ -331,7 +330,7 @@ impl NdArray {
                 self.require_writeable("assignment destination")?;
                 match advanced::target(self, index)? {
                     Target::View(view) => return create::assign_value(&view, list),
-                    Target::Element(element) => return assign_element(&element, &list),
+                    Target::Element(element) => return create::assign_element(&element, &list),
                     Target::Space(space) => {
                         create::assign_value(&space, list)?;
                         Operand::Array(space)
@@ -346,14 +345,4 @@ impl NdArray {
         };
         advanced::set(self, index, &value)
     }
-}
-
-/// `a[0] = value` for the element `dst` that the index selects.
-fn assign_element(dst: &NdArray, value: &Nested) -> Result<()> {
-    if dst.dtype().num() == TypeNum::Object && matches!(value, Nested::Array(_)) {
-        dst.require_writeable("assignment destination")?;
-        // The array itself becomes the element, also if it has no dimensions.
-        crate::bail!(NotImplemented, "arrays cannot become elements of an object array");
-    }
-    create::assign_element(dst, value)
 }

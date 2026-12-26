@@ -310,7 +310,7 @@ pub(crate) fn to_object(value: &WeakScalar) -> Result<ObjectRef> {
 }
 
 /// `convert_pyobject_to_datetime` and `convert_pyobject_to_timedelta`
-fn to_ticks(value: &WeakScalar, dtype: &DType) -> Result<i64> {
+pub(crate) fn to_ticks(value: &WeakScalar, dtype: &DType) -> Result<i64> {
     let is_delta = dtype.num() == TypeNum::TimeDelta;
     let WeakScalar::Int(v) = value else {
         let what = if is_delta { "timedelta" } else { "datetime" };

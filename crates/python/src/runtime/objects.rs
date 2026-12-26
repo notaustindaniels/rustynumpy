@@ -10,8 +10,11 @@
 use pyo3::exceptions::{PyAttributeError, PyOverflowError, PyRecursionError, PyValueError};
 use pyo3::ffi;
 use pyo3::prelude::*;
-use pyo3::types::{PyBool, PyBytes, PyComplex, PyFloat, PyInt as PythonInt, PyString};
-use rustynumpy_core::dtype::{DType, Metadata, TypeNum};
+use pyo3::types::{
+    PyBool, PyBytes, PyComplex, PyFloat, PyInt as PythonInt, PyList, PyString, PyTuple,
+};
+use rustynumpy_core::array::NdArray;
+use rustynumpy_core::dtype::{DType, DTypeClass, Metadata, TypeNum};
 use rustynumpy_core::element::{c64, c128, f16};
 use rustynumpy_core::error::{Error, Result};
 use rustynumpy_core::errstate;
@@ -85,8 +88,36 @@ unsafe fn result(py: Python<'_>, raw: *mut ffi::PyObject) -> Result<ObjectRef> {
     unsafe { Bound::from_owned_ptr_or_err(py, raw) }.map(to_element).or_core()
 }
 
-// SAFETY: all methods attach to the interpreter; `incref` and `decref` are only called by code that
-// is attached, because arrays with objects are only used there.
+/// `a <op> b`
+#[inline]
+fn compare<'py>(py: Python<'py>, op: CmpOp, a: &ObjectRef, b: &ObjectRef) -> PyResult<Object<'py>> {
+    let op = match op {
+        CmpOp::Lt => ffi::Py_LT,
+        CmpOp::Le => ffi::Py_LE,
+        CmpOp::Eq => ffi::Py_EQ,
+        CmpOp::Ne => ffi::Py_NE,
+        CmpOp::Gt => ffi::Py_GT,
+        CmpOp::Ge => ffi::Py_GE,
+    };
+    // SAFETY: the operands are live objects, and the function returns a new reference or null.
+    unsafe {
+        Bound::from_owned_ptr_or_err(py, ffi::PyObject_RichCompare(pointer(a), pointer(b), op))
+    }
+}
+
+/// The token of a thread that uses elements. In contrast to [`Python::attach`] it costs nothing, which
+/// matters for functions that are called for every element.
+///
+/// # Safety
+/// There must be an element, or an array of them. The extension uses these only in threads that are
+/// attached to the interpreter, and never detaches while it works with them.
+#[inline]
+unsafe fn attached<'py>() -> Python<'py> {
+    unsafe { Python::assume_attached() }
+}
+
+// SAFETY: all methods are attached to the interpreter; those that are called for every element rely
+// on their callers, see `attached`.
 unsafe impl ObjectRuntime for PythonRuntime {
     #[inline]
     unsafe fn incref(&self, o: RawObject) {
@@ -113,13 +144,14 @@ unsafe impl ObjectRuntime for PythonRuntime {
             BinOp::Xor => ffi::PyNumber_Xor,
             BinOp::MatMul => ffi::PyNumber_MatrixMultiply,
             BinOp::Pow => {
-                return Python::attach(|py| unsafe {
-                    result(py, ffi::PyNumber_Power(pointer(a), pointer(b), ffi::Py_None()))
-                });
+                // SAFETY: the operands are live objects.
+                return unsafe {
+                    result(attached(), ffi::PyNumber_Power(pointer(a), pointer(b), ffi::Py_None()))
+                };
             }
         };
         // SAFETY: the operands are live objects.
-        Python::attach(|py| unsafe { result(py, function(pointer(a), pointer(b))) })
+        unsafe { result(attached(), function(pointer(a), pointer(b))) }
     }
 
     fn unary(&self, op: UnOp, a: &ObjectRef) -> Result<ObjectRef> {
@@ -130,22 +162,16 @@ unsafe impl ObjectRuntime for PythonRuntime {
             UnOp::Invert => ffi::PyNumber_Invert,
         };
         // SAFETY: a live object.
-        Python::attach(|py| unsafe { result(py, function(pointer(a))) })
+        unsafe { result(attached(), function(pointer(a))) }
     }
 
     fn compare(&self, op: CmpOp, a: &ObjectRef, b: &ObjectRef) -> Result<ObjectRef> {
-        let op = match op {
-            CmpOp::Lt => ffi::Py_LT,
-            CmpOp::Le => ffi::Py_LE,
-            CmpOp::Eq => ffi::Py_EQ,
-            CmpOp::Ne => ffi::Py_NE,
-            CmpOp::Gt => ffi::Py_GT,
-            CmpOp::Ge => ffi::Py_GE,
-        };
-        // SAFETY: the operands are live objects.
-        Python::attach(|py| unsafe {
-            result(py, ffi::PyObject_RichCompare(pointer(a), pointer(b), op))
-        })
+        // SAFETY: the operands are elements.
+        compare(unsafe { attached() }, op, a, b).map(to_element).or_core()
+    }
+    fn compare_to_bool(&self, op: CmpOp, a: &ObjectRef, b: &ObjectRef) -> Result<bool> {
+        // SAFETY: as above.
+        compare(unsafe { attached() }, op, a, b).and_then(|result| result.is_truthy()).or_core()
     }
 
     fn call_method(&self, a: &ObjectRef, name: &str, args: &[&ObjectRef]) -> Result<MethodCall> {
@@ -188,7 +214,8 @@ unsafe impl ObjectRuntime for PythonRuntime {
     }
 
     fn is_true(&self, a: &ObjectRef) -> Result<bool> {
-        Python::attach(|py| borrow_element(py, a).is_truthy()).or_core()
+        // SAFETY: `a` is an element.
+        borrow_element(unsafe { attached() }, a).is_truthy().or_core()
     }
 
     fn hash(&self, a: &ObjectRef) -> Result<i64> {
@@ -211,15 +238,85 @@ unsafe impl ObjectRuntime for PythonRuntime {
     }
 
     fn from_scalar(&self, value: &Scalar) -> Result<ObjectRef> {
-        Python::attach(|py| natural_object(py, value).map(to_element)).or_core()
+        // SAFETY: the result is an element.
+        natural_object(unsafe { attached() }, value).map(to_element).or_core()
+    }
+
+    fn from_numpy_scalar(&self, value: &Scalar) -> Result<ObjectRef> {
+        if let Scalar::Object(object) = value {
+            return Ok(object.clone());
+        }
+        let array = NdArray::from_scalar(value);
+        Python::attach(|py| {
+            let scalar = hooks::ARRAY_SCALAR.get().ok_or_else(|| not_ported("NumPy scalars"))?;
+            Ok(to_element(scalar(&array_object(py, array)?)?))
+        })
+        .or_core()
+    }
+
+    fn from_array(&self, array: &NdArray) -> Result<ObjectRef> {
+        Python::attach(|py| array_object(py, array.clone()).map(to_element)).or_core()
+    }
+
+    fn as_array(&self, a: &ObjectRef) -> Option<NdArray> {
+        let handle = hooks::ARRAY_HANDLE.get()?;
+        Python::attach(|py| handle(&borrow_element(py, a)))
+    }
+
+    fn sequence(&self, items: Vec<ObjectRef>, is_tuple: bool) -> Result<ObjectRef> {
+        Python::attach(|py| {
+            let items: Vec<_> = items.into_iter().map(|item| from_element(py, item)).collect();
+            Ok(to_element(match is_tuple {
+                true => PyTuple::new(py, items)?.into_any(),
+                false => PyList::new(py, items)?.into_any(),
+            }))
+        })
+        .or_core()
+    }
+
+    fn items(&self, a: &ObjectRef) -> Result<Option<Vec<ObjectRef>>> {
+        Python::attach(|py| {
+            let object = borrow_element(py, a);
+            Ok(if let Ok(list) = object.cast::<PyList>() {
+                Some(list.iter().map(to_element).collect())
+            } else if let Ok(tuple) = object.cast::<PyTuple>() {
+                Some(tuple.iter().map(to_element).collect())
+            } else {
+                None
+            })
+        })
+    }
+
+    fn discover_dtype(&self, a: &ObjectRef, to: DTypeClass) -> Result<DType> {
+        Python::attach(|py| {
+            let object = borrow_element(py, a);
+            if let Some(discover) = hooks::DISCOVER_DTYPE.get() {
+                return discover(&object, to);
+            }
+            let length = || match object.cast::<PyBytes>() {
+                Ok(bytes) => Ok(bytes.as_bytes().len()),
+                Err(_) => object.str()?.len(),
+            };
+            Ok(match to.type_num() {
+                Some(TypeNum::String) => DType::bytes(length()?),
+                Some(TypeNum::Unicode) => DType::str_(length()?),
+                Some(TypeNum::Void | TypeNum::DateTime | TypeNum::TimeDelta) => {
+                    return Err(not_ported("the dtype for objects of this type"));
+                }
+                _ => to.default_dtype(),
+            })
+        })
+        .or_core()
     }
 
     unsafe fn load(&self, dtype: &DType, src: *const u8) -> Result<ObjectRef> {
-        Python::attach(|py| unsafe { load(py, dtype, src) }.map(to_element)).or_core()
+        // SAFETY: the element becomes an object.
+        unsafe { load(attached(), dtype, src) }.map(to_element).or_core()
     }
 
     unsafe fn store(&self, a: &ObjectRef, dtype: &DType, dst: *mut u8) -> Result<()> {
-        Python::attach(|py| unsafe { pack::pack(&borrow_element(py, a), dtype, dst) }).or_core()
+        // SAFETY: `a` is an element.
+        unsafe { pack::pack(&borrow_element(attached(), a), dtype, dst) }.or_core()
     }
 
     fn same_metadata(&self, a: &Metadata, b: &Metadata) -> bool {
@@ -262,6 +359,12 @@ fn gcd<'py>(a: &Object<'py>, b: &Object<'py>) -> PyResult<Object<'py>> {
     }
     // `_gcd` has any sign; unlike `math.gcd` the caller gets the absolute value of it.
     imports::INTERNAL_GCD.get(py)?.call1((a, b))?.abs()
+}
+
+/// A `numpy.ndarray` for a handle.
+fn array_object(py: Python<'_>, array: NdArray) -> PyResult<Object<'_>> {
+    let make = hooks::ARRAY_OBJECT.get().ok_or_else(|| not_ported("arrays as elements"))?;
+    make(py, array)
 }
 
 /// The `int`, `float`, `str`, ... for a constant.

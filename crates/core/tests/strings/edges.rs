@@ -30,7 +30,6 @@ fn times() {
 }
 
 #[test]
-#[ignore = "late: needs F-object"]
 fn huge_integers() {
     golden!("strings_edges_objects").layout().run(calls::strings);
 }

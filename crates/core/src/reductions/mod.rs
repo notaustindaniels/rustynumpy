@@ -37,7 +37,7 @@ use num_bigint::BigInt;
 
 use crate::args::{Axis, normalize_axis_index};
 use crate::array::NdArray;
-use crate::create::asarray;
+use crate::create::{Nested, asarray};
 use crate::dtype::{DType, TypeArg, TypeNum};
 use crate::error::{ErrorKind, Result};
 use crate::object::runtime;
@@ -103,10 +103,9 @@ impl Single {
             },
             "float" => Single::Number(WeakScalar::Float(convert(DType::F64)?.item()?)),
             "complex" => Single::Number(WeakScalar::Complex(convert(DType::C128)?.item()?)),
-            "str" => Single::Other(asarray(rt.str(&object)?)?),
             name => match name.strip_prefix("numpy.").map(str::parse::<DType>) {
                 Some(Ok(dtype)) if dtype.num().is_number() => Single::Numpy(convert(dtype)?),
-                _ => Single::Other(asarray(object)?),
+                _ => Single::Other(asarray(Nested::from_object(&object)?)?),
             },
         })
     }

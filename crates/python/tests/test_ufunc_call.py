@@ -196,7 +196,6 @@ class A:\n  def __array__(self,dtype=None,copy=None): return 5;; np.sqrt(A())
 np.negative(3.0)
 np.negative(np.arange(3.0))
 
-# late: needs F-object
 np.add([1.0,2],[3.0,4],where=None,out=np.array([7.0,8]))
 np.add('a',object())
 np.add(None,1.5,dtype='f8')
@@ -392,7 +391,7 @@ CLASSES = {
     "np.dtypes.Float32DType": None,
     "np.dtypes.Int64DType": None,
     "np.dtypes.BoolDType": None,
-    "np.dtypes.ObjectDType": "F-object",
+    "np.dtypes.ObjectDType": None,
     "np.dtypes.DateTime64DType": "W-datetime",
     "np.dtype('f4')": None,
 }

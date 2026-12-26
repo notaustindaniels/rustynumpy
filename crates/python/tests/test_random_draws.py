@@ -504,10 +504,9 @@ g.choice([5, 6, 7, 8], ()), g.choice(["a", "bc"]), g.choice(x), g.choice(x, axis
 g.choice([5, 6, 7, 8], (2, 2), replace=False), g.choice(x, 2, False, [0.2, 0.3, 0.5])
 g.choice([5, 6, 7, 8], 2, True, [0.1, 0.2, 0.3, 0.4]), g.choice(x, 2, False, shuffle=False)
 g.choice([], 0), r.choice([], 0)
-
-# late: needs F-object
-g.permutation(np.array([["a", None], [1, 2], [3, 4]]), axis=1)
 g.choice(np.array([["a", None], [1, 2]]), ())
+
+g.permutation(np.array([["a", None], [1, 2], [3, 4]]), axis=1)
 g.permuted([1, None, "a"], out=np.array([None] * 3))
 g.beta(None, 1)
 g.beta([None], 1)

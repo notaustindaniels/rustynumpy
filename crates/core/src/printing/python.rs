@@ -60,14 +60,16 @@ pub(super) fn push_right(out: &mut String, s: &str, width: usize) {
     out.push_str(s);
 }
 
-fn date_text(f: &DateTimeFields, kind: TextKind) -> String {
+/// `str` or `repr` of a `datetime.date`.
+pub(crate) fn date_text(f: &DateTimeFields, kind: TextKind) -> String {
     match kind {
         TextKind::Str => format!("{:04}-{:02}-{:02}", f.year, f.month, f.day),
         TextKind::Repr => format!("datetime.date({}, {}, {})", f.year, f.month, f.day),
     }
 }
 
-fn datetime_text(f: &DateTimeFields, kind: TextKind) -> String {
+/// `str` or `repr` of a `datetime.datetime`.
+pub(crate) fn datetime_text(f: &DateTimeFields, kind: TextKind) -> String {
     match kind {
         TextKind::Str => {
             let date = date_text(f, kind);
@@ -94,7 +96,8 @@ fn datetime_text(f: &DateTimeFields, kind: TextKind) -> String {
     }
 }
 
-fn timedelta_text(f: &TimeDeltaFields, kind: TextKind) -> String {
+/// `str` or `repr` of a `datetime.timedelta`.
+pub(crate) fn timedelta_text(f: &TimeDeltaFields, kind: TextKind) -> String {
     match kind {
         TextKind::Str => {
             let mut text = match f.day {

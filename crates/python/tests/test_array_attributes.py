@@ -212,7 +212,6 @@ a=np.arange(3);; a.flags._warn_on_write=True;; a.real=1;; (a.flags.num,a)
 a=np.zeros(3,complex);; a.flags._warn_on_write=True;; a.real=1;; (a.flags.num,a)
 type(np.zeros(3).flags)(5,6)
 
-# late: needs F-object
 np.array([None]).imag
 np.array([1+2j,None]).real
 

@@ -15,6 +15,9 @@ mod percent;
 mod spec;
 mod tables;
 
+use std::borrow::Cow;
+use std::fmt;
+
 use num_bigint::BigInt;
 use smallvec::SmallVec;
 
@@ -28,11 +31,35 @@ pub use parse::{
     ascii_strtod, complex_from_str, float_from_bytes, float_from_str, int_from_str, parse_complex,
     parse_float, parse_float_bytes, parse_int,
 };
-pub use percent::{percent_format, percent_format_u32};
+pub use percent::{percent_format, percent_format_bytes, percent_format_u32};
 pub use spec::{format_spec, format_spec_u32};
 
+/// What a format asks an object of another type than those of [`FormatArg`].
+pub trait FormatObject: fmt::Debug {
+    /// Name of the type in error messages.
+    fn type_name(&self) -> Cow<'_, str>;
+    /// `str(x)`
+    fn str(&self) -> Result<Vec<u32>>;
+    /// `repr(x)`
+    fn repr(&self) -> Result<Vec<u32>>;
+    /// `operator.index(x)`, if the object is an integer.
+    fn index(&self) -> Option<BigInt>;
+    /// `int(x)`, if the object is a number.
+    fn int(&self) -> Option<Result<BigInt>>;
+    /// `float(x)`
+    fn float(&self) -> Result<f64>;
+    /// `bytes(x)` for an object that gives access to its memory.
+    fn bytes(&self) -> Option<Vec<u8>>;
+    /// Is this a `bytes` object, and not just one that gives access to its memory?
+    fn is_bytes(&self) -> bool {
+        false
+    }
+    /// The characters of an object that is a `str`.
+    fn text(&self) -> Option<Vec<u32>>;
+}
+
 /// A Python object to be formatted.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub enum FormatArg<'a> {
     Int(BigInt),
     Float(f64),
@@ -41,27 +68,21 @@ pub enum FormatArg<'a> {
     /// `str`, as code points.
     Str(&'a [u32]),
     Bytes(&'a [u8]),
-    /// Anything else, such as a tuple or a date: `str(x)`, `repr(x)` and the name of the type.
-    /// It is not a number.
-    Object {
-        str: &'a [u32],
-        repr: &'a [u32],
-        type_name: &'a str,
-    },
+    Object(&'a dyn FormatObject),
 }
 
-impl<'a> FormatArg<'a> {
+impl FormatArg<'_> {
     /// Name of the Python type, as it appears in error messages.
-    pub fn type_name(&self) -> &'a str {
-        match self {
+    pub fn type_name(&self) -> Cow<'_, str> {
+        Cow::Borrowed(match self {
             FormatArg::Int(_) => "int",
             FormatArg::Float(_) => "float",
             FormatArg::Complex(_) => "complex",
             FormatArg::Bool(_) => "bool",
             FormatArg::Str(_) => "str",
             FormatArg::Bytes(_) => "bytes",
-            FormatArg::Object { type_name, .. } => type_name,
-        }
+            FormatArg::Object(v) => return v.type_name(),
+        })
     }
 
     /// The value of an `int`, of which `bool` is a subclass.
@@ -69,6 +90,7 @@ impl<'a> FormatArg<'a> {
         match self {
             FormatArg::Int(i) => Some(i.clone()),
             FormatArg::Bool(b) => Some(BigInt::from(*b as u8)),
+            FormatArg::Object(v) => v.index(),
             _ => None,
         }
     }
@@ -82,7 +104,7 @@ impl<'a> FormatArg<'a> {
             FormatArg::Bool(b) => out.0.extend_from_slice(if *b { b"True" } else { b"False" }),
             FormatArg::Str(s) => out.extend(s),
             FormatArg::Bytes(b) => write_repr_bytes(&mut out.0, b),
-            FormatArg::Object { str, .. } => out.extend(str),
+            FormatArg::Object(v) => out.extend(&v.str()?),
         }
         Ok(())
     }
@@ -94,8 +116,8 @@ impl<'a> FormatArg<'a> {
                 write_repr_str(out, s);
                 Ok(())
             }
-            FormatArg::Object { repr, .. } => {
-                out.extend(repr);
+            FormatArg::Object(v) => {
+                out.extend(&v.repr()?);
                 Ok(())
             }
             _ => self.write_str(out),

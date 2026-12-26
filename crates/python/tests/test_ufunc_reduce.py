@@ -111,7 +111,6 @@ class S(np.ndarray): pass;; np.add.reduce(np.arange(6).reshape(2,3).view(S),out=
 class S(np.ndarray):\n  def __array_wrap__(s,arr,context=None,return_scalar=False): return ('w',type(arr).__name__,context,return_scalar);; [np.add.reduce(np.arange(3).view(S)),np.add.reduce(np.arange(6).reshape(2,3).view(S)),np.add.reduce(np.arange(3).view(S),out=...),np.add.reduce(np.arange(3),out=np.zeros((),'i8').view(S))]
 class A:\n  def __array__(self,dtype=None,copy=None): return np.arange(3.0);; np.add.reduce(A())
 
-# late: needs F-object
 np.add.reduce(np.arange(6).reshape(2,3),initial=[5])
 np.add.reduce(np.arange(6).reshape(2,3),initial=[5,6])
 np.add.reduce(np.arange(6).reshape(2,3),initial='a')

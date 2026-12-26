@@ -18,7 +18,6 @@ fn iterators() {
 }
 
 #[test]
-#[ignore = "late: needs F-object"]
 fn iterators_of_objects() {
     golden!("iterators_object").layout().run(replay);
 }

@@ -1,4 +1,5 @@
-//! `format % args`: `PyUnicode_Format` of CPython's `Objects/unicodeobject.c`.
+//! `format % args`: `PyUnicode_Format` of CPython's `Objects/unicodeobject.c` and
+//! `_PyBytes_FormatEx` of `bytesobject.c`.
 
 use num_bigint::BigInt;
 use num_traits::{FromPrimitive, Signed, ToPrimitive};
@@ -14,12 +15,19 @@ use crate::{bail, err};
 ///
 /// Errors have the type and message of Python's.
 pub fn percent_format(fmt: &str, args: &[FormatArg]) -> Result<String> {
-    format(&code_points(fmt), args)?.into_string()
+    format(&code_points(fmt), args, false)?.into_string()
 }
 
 /// [`percent_format`] on code points, for text with lone surrogates.
 pub fn percent_format_u32(fmt: &[u32], args: &[FormatArg]) -> Result<Vec<u32>> {
-    format(fmt, args)?.into_code_points()
+    format(fmt, args, false)?.into_code_points()
+}
+
+/// `fmt % args` for `bytes`.
+pub fn percent_format_bytes(fmt: &[u8], args: &[FormatArg]) -> Result<Vec<u8>> {
+    let fmt: Vec<u32> = fmt.iter().map(|&c| c.into()).collect();
+    // Every byte is a character on the way.
+    Ok(format(&fmt, args, true)?.into_code_points()?.into_iter().map(|c| c as u8).collect())
 }
 
 /// One conversion: `%[flags][width][.precision][length]type`
@@ -82,7 +90,7 @@ impl<'a, 'b> Args<'a, 'b> {
     }
 }
 
-fn format(fmt: &[u32], args: &[FormatArg]) -> Result<Text> {
+fn format(fmt: &[u32], args: &[FormatArg], bytes: bool) -> Result<Text> {
     let mut out = Text::default();
     let mut args = Args { args };
     let mut reader = Reader { fmt, at: 0 };
@@ -99,12 +107,13 @@ fn format(fmt: &[u32], args: &[FormatArg]) -> Result<Text> {
                 out.0.push(b'%');
             } else {
                 let conversion = parse_conversion(&mut reader, &mut args)?;
-                convert(&mut out, &conversion, args.next()?, reader.at)?;
+                convert(&mut out, &conversion, args.next()?, reader.at, bytes)?;
             }
         }
     }
     if !args.args.is_empty() {
-        bail!(Type, "not all arguments converted during string formatting");
+        let what = if bytes { "bytes" } else { "string" };
+        bail!(Type, "not all arguments converted during {what} formatting");
     }
     Ok(out)
 }
@@ -164,16 +173,23 @@ fn parse_conversion(reader: &mut Reader, args: &mut Args) -> Result<Conversion> 
     Ok(spec)
 }
 
-fn convert(out: &mut Text, spec: &Conversion, arg: &FormatArg, end: usize) -> Result<()> {
+fn convert(
+    out: &mut Text,
+    spec: &Conversion,
+    arg: &FormatArg,
+    end: usize,
+    bytes: bool,
+) -> Result<()> {
     let kind = u8::try_from(spec.kind).unwrap_or(0);
     let mut text = Text::default();
     let mut numeric = true;
     match kind {
-        b's' | b'r' | b'a' => {
+        b's' | b'r' | b'a' | b'b' if kind != b'b' || bytes => {
             numeric = false;
             match kind {
+                b's' | b'b' if bytes => text.extend(&content(arg)?),
                 b's' => arg.write_str(&mut text)?,
-                b'r' => arg.write_repr(&mut text)?,
+                b'r' if !bytes => arg.write_repr(&mut text)?,
                 _ => {
                     let mut repr = Text::default();
                     arg.write_repr(&mut repr)?;
@@ -186,15 +202,23 @@ fn convert(out: &mut Text, spec: &Conversion, arg: &FormatArg, end: usize) -> Re
                 truncate(&mut text, precision);
             }
         }
-        b'i' | b'd' | b'u' | b'o' | b'x' | b'X' => write_integer(&mut text, spec, kind, arg)?,
+        b'i' | b'd' | b'u' | b'o' | b'x' | b'X' => {
+            write_integer(&mut text, spec, kind, arg, bytes)?
+        }
         b'e' | b'E' | b'f' | b'F' | b'g' | b'G' => {
             let v = match arg {
-                FormatArg::Float(v) => *v,
+                FormatArg::Float(v) => Ok(*v),
+                FormatArg::Object(v) => v.float(),
                 _ => match arg.as_int() {
-                    Some(i) => int_to_float(&i)?,
-                    None => bail!(Type, "must be real number, not {}", arg.type_name()),
+                    Some(i) => int_to_float(&i),
+                    None => Err(err!(Type, "must be real number, not {}", arg.type_name())),
                 },
             };
+            let v = v.or_else(|e| match bytes {
+                // Whatever went wrong.
+                true => bail!(Type, "float argument required, not {}", arg.type_name()),
+                false => Err(e),
+            })?;
             let style = match kind.to_ascii_lowercase() {
                 b'e' => FloatStyle::Exponent,
                 b'f' => FloatStyle::Fixed,
@@ -209,7 +233,7 @@ fn convert(out: &mut Text, spec: &Conversion, arg: &FormatArg, end: usize) -> Re
         }
         b'c' => {
             numeric = false;
-            text.push(character(arg)?);
+            text.push(if bytes { byte(arg)? } else { character(arg)? });
         }
         _ => {
             let shown = if (31..=126).contains(&spec.kind) { spec.kind as u8 as char } else { '?' };
@@ -269,7 +293,13 @@ fn write_padded(out: &mut Text, spec: &Conversion, text: &Text, numeric: bool) -
 }
 
 /// `%d`, `%i`, `%u`, `%o`, `%x` and `%X`, with sign and, if asked for, prefix.
-fn write_integer(out: &mut Text, spec: &Conversion, kind: u8, arg: &FormatArg) -> Result<()> {
+fn write_integer(
+    out: &mut Text,
+    spec: &Conversion,
+    kind: u8,
+    arg: &FormatArg,
+    bytes: bool,
+) -> Result<()> {
     let based = matches!(kind, b'o' | b'x' | b'X');
     let value = match (arg, arg.as_int()) {
         (_, Some(i)) => i,
@@ -279,10 +309,21 @@ fn write_integer(out: &mut Text, spec: &Conversion, kind: u8, arg: &FormatArg) -
             None => bail!(Overflow, "cannot convert float infinity to integer"),
         },
         _ => {
+            if let (FormatArg::Object(v), false) = (arg, based)
+                && let Some(value) = v.int()
+            {
+                return finish_integer(out, spec, kind, value?);
+            }
             let wanted = if based { "an integer" } else { "a real number" };
-            bail!(Type, "%{} format: {wanted} is required, not {}", kind as char, arg.type_name())
+            // `bytes` knows the conversion `i` only under its other name.
+            let shown = if bytes && kind == b'i' { 'd' } else { kind as char };
+            bail!(Type, "%{shown} format: {wanted} is required, not {}", arg.type_name())
         }
     };
+    finish_integer(out, spec, kind, value)
+}
+
+fn finish_integer(out: &mut Text, spec: &Conversion, kind: u8, value: BigInt) -> Result<()> {
     if spec.precision.is_some_and(|precision| precision > i32::MAX as usize - 3) {
         bail!(Overflow, "precision too large");
     }
@@ -312,9 +353,14 @@ fn write_integer(out: &mut Text, spec: &Conversion, kind: u8, arg: &FormatArg) -
 
 /// `%c`: a string of length one or a code point.
 fn character(arg: &FormatArg) -> Result<u32> {
-    if let FormatArg::Str(s) = arg {
-        if let [c] = s {
-            return Ok(*c);
+    let text = match arg {
+        FormatArg::Str(s) => Some(s.to_vec()),
+        FormatArg::Object(v) => v.text(),
+        _ => None,
+    };
+    if let Some(text) = text {
+        if let [c] = text[..] {
+            return Ok(c);
         }
     } else if let Some(i) = arg.as_int() {
         return match i.to_u32() {
@@ -323,4 +369,40 @@ fn character(arg: &FormatArg) -> Result<u32> {
         };
     }
     bail!(Type, "%c requires int or char")
+}
+
+/// `%c` in `bytes`: one byte or its value.
+fn byte(arg: &FormatArg) -> Result<u32> {
+    if let Some(i) = arg.as_int() {
+        return match i.to_u8() {
+            Some(c) => Ok(c.into()),
+            None => bail!(Overflow, "%c arg not in range(256)"),
+        };
+    }
+    let bytes = match arg {
+        FormatArg::Bytes(v) => v.to_vec(),
+        FormatArg::Object(v) if v.is_bytes() => v.bytes().unwrap_or_default(),
+        _ => Vec::new(),
+    };
+    match bytes[..] {
+        [c] => Ok(c.into()),
+        _ => bail!(Type, "%c requires an integer in range(256) or a single byte"),
+    }
+}
+
+/// `%s` and `%b` in `bytes`.
+fn content(arg: &FormatArg) -> Result<Vec<u32>> {
+    let bytes = match arg {
+        FormatArg::Bytes(v) => Some(v.to_vec()),
+        FormatArg::Object(v) => v.bytes(),
+        _ => None,
+    };
+    let Some(bytes) = bytes else {
+        bail!(
+            Type,
+            "%b requires a bytes-like object, or an object that implements __bytes__, not '{}'",
+            arg.type_name()
+        );
+    };
+    Ok(bytes.into_iter().map(u32::from).collect())
 }

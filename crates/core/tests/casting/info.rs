@@ -51,7 +51,6 @@ fn numbers_strings_and_structures() {
 }
 
 #[test]
-#[ignore = "late: needs F-object"]
 fn objects() {
     run_golden!("casting_info_object", replay);
     run_golden!("casting_table_object", replay);

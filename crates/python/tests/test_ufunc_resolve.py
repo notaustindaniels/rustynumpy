@@ -91,7 +91,6 @@ np.add.resolve_dtypes((d('m8[s]'),d('M8[ms]'),None),casting='no')
 np.add.resolve_dtypes((d('m8[s]'),int,None))
 np.multiply.resolve_dtypes((d('m8[s]'),d('i4'),None))
 
-# late: needs F-object
 np.add.resolve_dtypes((d('O'),d('i4'),None))
 """)
 def test_resolve(line, late):

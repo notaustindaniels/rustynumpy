@@ -102,7 +102,6 @@ fn call(case: &Case) -> Result<Value> {
 }
 
 #[test]
-#[ignore = "late: needs F-object"]
 fn functions_of_objects() {
     golden!("ufunc_pyfunc").layout().run(|case| match case.op() {
         "properties" => {
@@ -139,7 +138,6 @@ fn functions_of_objects() {
 }
 
 #[test]
-#[ignore = "late: needs F-object"]
 fn conversions_to_objects() {
     golden!("ufunc_pyfunc_casts").layout().run(call);
 }
@@ -156,7 +154,6 @@ fn defaults() {
 
 /// The same without golden files, and what becomes of the references.
 #[test]
-#[ignore = "late: needs F-object"]
 fn references() {
     let numbers = |range: std::ops::Range<i64>| {
         let a = NdArray::zeros([range.end as usize - range.start as usize], &DType::OBJECT);
@@ -198,7 +195,6 @@ fn references() {
 
 /// Reductions of objects with the usual ufuncs.
 #[test]
-#[ignore = "late: needs F-object"]
 fn reductions_of_objects() {
     golden!("ufunc_reduce_objects").layout().run(|case| {
         let (name, method) = case.op().split_once('.').unwrap();

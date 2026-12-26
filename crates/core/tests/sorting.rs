@@ -52,7 +52,6 @@ fn variable_strings() {
 
 /// See also `sorting_runtime.rs`.
 #[test]
-#[ignore = "late: needs F-object"]
 fn objects() {
     golden!("sorting_object").layout().run(answer);
     golden!("sorting_casts").filter("objects").run(answer);

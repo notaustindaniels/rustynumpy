@@ -316,7 +316,6 @@ def test_integers_and_checks(line, late):
 
 
 @lines(r"""
-# late: needs F-object
 Philox(key=np.array([1,2],dtype='O')).state
 g.integers([1,2**70],3,dtype='i1')
 g.integers([-2**70],3,dtype='i1')

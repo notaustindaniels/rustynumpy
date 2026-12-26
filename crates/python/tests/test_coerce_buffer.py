@@ -40,7 +40,7 @@ def both_ways(t, dtype):
 
 @pytest.mark.parametrize("dtype", DTYPES, ids=str)
 def test_dtypes(dtype):
-    same_each(both_ways, dtype, late="F-object")
+    same_each(both_ways, dtype)
 
 
 def layouts(t):
@@ -85,7 +85,7 @@ def layouts(t):
 
 
 def test_layouts_and_flags():
-    same_each(layouts, late="F-object")
+    same_each(layouts)
 
 
 def of_other_objects(t):
@@ -160,7 +160,6 @@ x=np.arange(3);; m=memoryview(x);; m[1]=7;; x
 x=np.arange(3);; m=memoryview(x);; x.shape=(3,1);; [m.shape, memoryview(x).shape]
 x=np.zeros((2,3),'i4,f8');; memoryview(x)[0,0]
 
-# late: needs F-object
 np.array([memoryview(b'ab'),memoryview(b'cd')],'O')[0]
 """)
 def test_frombuffer(line, late):

@@ -259,7 +259,6 @@ np.datetime64('2020')+np.datetime64('2020')
 np.timedelta64(5,'D')+5, np.int64(5)*np.timedelta64(5,'D'), np.float64(1.5)*np.timedelta64(4,'D')
 bool(np.timedelta64(0)), bool(np.timedelta64(1)), int(np.timedelta64(5,'D')), bool(np.datetime64('2020'))
 
-# late: needs F-object
 np.float64(1)+object()
 np.int8(1)+2**70, np.uint8(1)-2**70
 """)

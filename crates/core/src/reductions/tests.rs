@@ -88,7 +88,6 @@ fn elements_without_bytes() -> Result<()> {
 
 /// Objects are counted right if a comparison fails or the result is converted.
 #[test]
-#[ignore = "late: needs F-object"]
 fn objects() -> Result<()> {
     use crate::object::{ObjectRef, value::Value};
     let list = |items: Vec<Value>| -> Result<NdArray> {

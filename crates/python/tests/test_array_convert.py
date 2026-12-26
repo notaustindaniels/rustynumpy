@@ -154,7 +154,6 @@ a=np.zeros(2,[('y','(2,)i2')]);; a.flags.writeable=False;; b=a.item(1)[0];; (b.b
 a=np.zeros(4,[('b','i1'),('z',[('q','(2,2)f4'),('n','i4')])]);; b=a[::2].tolist()[1];; (b, b[1][0].base is a, b[1][0].flags)
 class S(np.ndarray): pass;; a=np.zeros(4,[('y','(2,)i4')]).view(S);; b=a.item(1);; (type(b[0]).__name__, type(b[0].base).__name__)
 
-# late: needs F-object
 np.array([None]).astype('f4')
 np.array([None]).astype('i4')
 np.array(['a',None]).astype('S')

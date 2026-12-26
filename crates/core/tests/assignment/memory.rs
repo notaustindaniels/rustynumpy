@@ -142,7 +142,7 @@ fn references_in_packed_records() {
     let list = |i: i64| Scalar::Object(Value::List(vec![Value::Int(i.into())]).into());
     let objects = a.field_view("b").unwrap();
     for i in 0..12 {
-        objects.set(&[i / 6, i / 2 % 3, i % 2], NdArray::from_scalar(&list(i as i64))).unwrap();
+        objects.set(&[i / 6, i / 2 % 3, i % 2], list(i as i64)).unwrap();
     }
     let numbers = |a: &NdArray| -> Vec<i64> {
         let b = a.field_view("b").unwrap();
@@ -216,7 +216,7 @@ fn strings_of_any_length() {
     assert_eq!(lengths(&joined)[12..], [0, 0, 1, 2, 3]);
 }
 
-/// Lists of blocks and single lists that do not have the same depth.
+/// Lists of blocks and single lists that do not have the same depth. Only objects can be lists.
 #[test]
 fn lists_of_different_depth() {
     use rustynumpy_core::create::{ArrayOpts, IntoArray, Nested, array_with};
@@ -227,7 +227,7 @@ fn lists_of_different_depth() {
         vec![deep(), 1i64.into_nested()],
         vec![Nested::Tuple(vec![deep()]), deep(), Nested::List(vec![])],
     ];
-    let types = [DType::OBJECT, DType::I32, DType::bytes(3), DType::void(2)];
+    let types = [DType::I32, DType::bytes(3), DType::void(2)];
     for (items, ndmax) in cases.iter().flat_map(|c| (0..4).map(move |n| (c, n))) {
         for dtype in &types {
             let opts = ArrayOpts { dtype: Some(dtype.clone()), ndmax, ..Default::default() };

@@ -31,7 +31,6 @@ fn norms() {
 
 /// Norms of arrays of objects.
 #[test]
-#[ignore = "late: needs F-object"]
 fn objects() {
     golden!("linalg_norms_object").layout().tolerance(tolerance).run(calls::call);
 }

@@ -5,6 +5,7 @@
 use std::cell::RefCell;
 use std::sync::{Arc, Mutex};
 
+use rustynumpy_core::datetime::calendar::{DateTimeFields, TimeDeltaFields};
 use rustynumpy_core::dtype::{
     ByteOrder, DateTimeMeta, DateTimeUnit, ExtKind, Field, Metadata, NaKind, NaObject, Title,
     TypeNum, VStringParams,
@@ -12,7 +13,7 @@ use rustynumpy_core::dtype::{
 use rustynumpy_core::element::Element;
 use rustynumpy_core::error::Detail;
 use rustynumpy_core::object::ObjectRef;
-use rustynumpy_core::object::value::Value as Object;
+use rustynumpy_core::object::value::{Constant, Value as Object};
 use rustynumpy_core::strings::vstring;
 use rustynumpy_core::warnings::{self, Category};
 use rustynumpy_core::{DType, Error, ErrorKind, NdArray, Scalar};
@@ -71,11 +72,11 @@ fn na_object(json: &Json, value: &Value) -> Result<Arc<NaObject>, String> {
         return Ok(na.clone());
     }
     let (kind, name, object) = match value {
-        Value::Float(v) if v.is_nan() => (NaKind::Nan, "nan".to_owned(), Object::Float(*v)),
-        Value::None => (NaKind::Other, "None".to_owned(), Object::None),
+        Value::Float(v) if v.is_nan() => (NaKind::Nan, "nan".to_owned(), Constant::Float(*v)),
+        Value::None => (NaKind::Other, "None".to_owned(), Constant::None),
         Value::Str(text) => {
             let text = string(text)?;
-            (NaKind::Str(text.clone()), text.clone(), Object::Str(text))
+            (NaKind::Str(text.clone()), text.clone(), Constant::Str(text))
         }
         other => return Err(format!("na_object of type {} is not supported", other.type_name())),
     };
@@ -355,10 +356,19 @@ fn object(value: &Value) -> Result<Object, String> {
         Value::Int(v) => Object::Int(v.clone().into()),
         Value::Float(v) => Object::Float(*v),
         Value::Complex(v) => Object::Complex(*v),
-        Value::Str(v) => Object::Str(string(v)?),
+        Value::Str(v) => Object::text(v),
         Value::Bytes(v) => Object::Bytes(v.clone()),
         Value::Tuple(v) => Object::Tuple(all(v)?),
         Value::List(v) => Object::List(all(v)?),
+        Value::Array(a) => Object::Array(a.clone()),
+        Value::NpScalar(a) => Object::Scalar(a.to_scalar().map_err(|e| e.to_string())?),
+        Value::DType(v) => Object::DType(v.clone()),
+        Value::Date(v) => Object::Date(date(v)?),
+        Value::DateTime(v) => Object::DateTime(moment(v)?),
+        Value::TimeDelta([days, sec, us]) => {
+            let (day, sec, us) = (*days, *sec as i32, *us as i32);
+            Object::TimeDelta(TimeDeltaFields { day, sec, us, ..TimeDeltaFields::default() })
+        }
         other => {
             return Err(format!(
                 "object arrays: elements of type {} are not supported yet",
@@ -366,6 +376,15 @@ fn object(value: &Value) -> Result<Object, String> {
             ));
         }
     })
+}
+
+fn date(v: &[i64; 3]) -> Result<DateTimeFields, String> {
+    DateTimeFields::from_date(v[0], v[1] as i32, v[2] as i32).map_err(|e| e.to_string())
+}
+
+fn moment(v: &[i64; 7]) -> Result<DateTimeFields, String> {
+    let [_, month, day, hour, min, sec, us] = v.map(|v| v as i32);
+    DateTimeFields::from_datetime(v[0], month, day, hour, min, sec, us).map_err(|e| e.to_string())
 }
 
 /// Put `value` into an empty (null) slot of an object array.
@@ -393,16 +412,16 @@ pub unsafe fn object_repr(slot: *const u8) -> Result<String, String> {
 /// The missing value of `dtype` as recorded, if it is a decoded `StringDType` with one.
 pub fn missing_value(dtype: &DType) -> Option<Value> {
     let ExtKind::VString(p) = dtype.ext_kind() else { return None };
-    match p.na.as_ref()?.object.downcast_ref::<Object>()? {
-        Object::None => Some(Value::None),
-        Object::Float(v) => Some(Value::Float(*v)),
-        Object::Str(s) => Some(Value::str(s)),
+    match p.na.as_ref()?.object.downcast_ref::<Constant>()? {
+        Constant::None => Some(Value::None),
+        Constant::Float(v) => Some(Value::Float(*v)),
+        Constant::Str(s) => Some(Value::str(s)),
         _ => None,
     }
 }
 
 /// `repr` written independently of the one in core, which is under test, and
-/// [`unescaped`].
+/// [`unescaped`]. That of arrays and of other types with a lot of rules is taken from there.
 fn python_repr(value: &Object) -> Result<String, String> {
     let join = |items: &[Object]| -> Result<String, String> {
         Ok(items.iter().map(python_repr).collect::<Result<Vec<_>, _>>()?.join(", "))
@@ -429,7 +448,7 @@ fn python_repr(value: &Object) -> Result<String, String> {
         Object::Tuple(v) if v.len() == 1 => format!("({},)", join(v)?),
         Object::Tuple(v) => format!("({})", join(v)?),
         Object::List(v) => format!("[{}]", join(v)?),
-        other => return Err(format!("no repr of {other:?} in the test kit yet")),
+        other => unescaped(&other.repr().map_err(|e| e.to_string())?),
     })
 }
 

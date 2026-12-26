@@ -13,6 +13,7 @@ use crate::create::{IntoArray, Nested, asarray, empty_like, truncate, weak_from_
 use crate::dtype::DType;
 use crate::error::Result;
 use crate::index::{Index, Slice};
+use crate::object::runtime;
 use crate::operand::WeakScalar;
 use crate::pyint::PyInt;
 use crate::pytext::{parse_int, repr_bytes, repr_str};
@@ -173,7 +174,7 @@ fn shift_values(shift: impl IntoArray) -> Result<(Vec<usize>, Vec<Shift>)> {
     match shift.into_nested() {
         Nested::Int(v) => Ok((vec![], vec![Shift::Int(v)])),
         // As an array, these would be objects: only then are they exact.
-        Nested::List(items) if items.iter().any(is_huge) => {
+        Nested::List(items) | Nested::Tuple(items) if items.iter().any(is_huge) => {
             let mut all = Vec::with_capacity(items.len());
             for item in items {
                 let (shape, values) = shift_values(item)?;
@@ -236,6 +237,10 @@ fn python_int(shift: &Shift) -> Result<PyInt> {
                 )?;
                 truncate(v.re)
             }
+        },
+        Scalar::Object(v) => match runtime().nested(&v)?.content() {
+            Nested::Int(v) => Ok(v.clone()),
+            _ => Ok(element.astype(DType::I64)?.item::<i64>()?.into()),
         },
         _ => Ok(element.astype(DType::I64)?.item::<i64>()?.into()),
     }

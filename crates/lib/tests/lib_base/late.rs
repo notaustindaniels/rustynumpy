@@ -1,8 +1,8 @@
 //! Golden cases that need parts of `rustynumpy_core` which are not there yet.
 //!
-//! [`now`] accepts failures of functions with `StringDType`, datetimes and objects, for which these
-//! parts are to blame. The late tests accept nothing; each reports the failures that belong to
-//! one package. Once they all pass, `Replay::run` can take the place of this module.
+//! [`now`] accepts failures of functions with `StringDType` and datetimes, for which these parts
+//! are to blame. The late tests accept nothing; each reports the failures that belong to one
+//! package. Once they all pass, `Replay::run` can take the place of this module.
 
 use rustynumpy_testkit::{Failure, Report};
 
@@ -39,17 +39,6 @@ fn package_of(failure: &Failure) -> Option<&'static str> {
     // `np.can_cast` answers without an error.
     let answers = no_loop || is_error(&["TypeError: dtype of `to_"]);
     let has = |parts: &[&str]| parts.iter().any(|p| call.contains(p));
-
-    let expects_objects = failure
-        .problems
-        .iter()
-        .any(|p| p.starts_with("expected ") && (p.contains("object[") || p.contains("object(")));
-    let is_object = has(&["object", "(None", "[None", ", None", "\"O\""])
-        || has_huge_integer(call)
-        || expects_objects;
-    if answers && is_object {
-        return Some("F-object");
-    }
     if answers && has(&["datetime64", "timedelta64"]) {
         return Some("W-datetime");
     }
@@ -59,12 +48,6 @@ fn package_of(failure: &Failure) -> Option<&'static str> {
             || call.starts_with("unique")
                 && has(&["return_", "axis=", "unique_all", "_counts", "_inv"]);
     ((no_loop || finds) && has(&["StringDType"])).then_some("W-vstring")
-}
-
-/// Is there an integer that only an object can hold?
-fn has_huge_integer(call: &str) -> bool {
-    call.split(|c: char| !c.is_ascii_alphanumeric() && c != '.')
-        .any(|word| word.len() >= 20 && word.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// With `GOLDEN_DUMP=<directory>`, write all failures to `<topic>.txt`.
@@ -78,11 +61,6 @@ fn dump(report: &Report) {
     std::fs::write(format!("{directory}/{}.txt", report.topic), text).expect("a writable path");
 }
 
-#[test]
-#[ignore = "late: needs F-object"]
-fn late_objects() {
-    crate::all(&|report| needs(report, "late: needs F-object"));
-}
 #[test]
 #[ignore = "late: needs W-datetime"]
 fn late_times() {

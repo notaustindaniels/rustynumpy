@@ -98,7 +98,6 @@ fn numpy_tests() {
 }
 
 #[test]
-#[ignore = "late: needs F-object"]
 fn numpy_tests_objects() {
     golden!("statistics_numpy_tests_objects").layout().run(replay);
 }
@@ -115,7 +114,6 @@ fn numpy_tests_strings() {
 }
 
 #[test]
-#[ignore = "late: needs F-object"]
 fn objects() {
     golden!("statistics_late_objects").layout().tolerance(products).run(replay);
 }

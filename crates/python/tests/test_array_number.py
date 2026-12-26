@@ -143,7 +143,6 @@ np.zeros(3,'V3')==np.zeros(3,'V4')
 np.zeros(3,'V3')==np.zeros(3)
 np.zeros(3,'V3')!=np.zeros(3,'i4,i4')
 
-# late: needs F-object
 np.array([1,2]).__eq__(None)
 np.array([1,2]).__add__(object())
 np.array(np.array(1),'O').__int__()
@@ -221,7 +220,6 @@ class S(np.ndarray): pass;; np.zeros(3,'V4').view(S)==np.zeros(3,'V4')
 # late: needs W-datetime
 bool(np.array('NaT','M8[s]'))
 
-# late: needs F-object
 np.array([1,2])@object()
 
 np.arange(4)@np.arange(4)

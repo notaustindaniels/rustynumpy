@@ -51,7 +51,6 @@ fn numpy_tests() {
 }
 
 #[test]
-#[ignore = "late: needs F-object"]
 fn objects() {
     golden!("reductions_objects").layout().run(replay);
     golden!("reductions_mixed_objects").layout().run(replay);

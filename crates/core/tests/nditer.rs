@@ -46,7 +46,6 @@ fn flags() {
 
 /// Conversions of objects.
 #[test]
-#[ignore = "late: needs F-object"]
 fn numpy_tests_with_objects() {
     replay("nditer_numpy_tests_object");
 }

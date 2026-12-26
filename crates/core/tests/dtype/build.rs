@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use rustynumpy_core::dtype::{DType, StructBuilder, Title, TupleArg};
-use rustynumpy_core::object::value::Value as Object;
+use rustynumpy_core::object::value::Constant;
 use rustynumpy_core::pyint::PyInt;
 use rustynumpy_core::{Error, ErrorKind, Result};
 use rustynumpy_testkit::adapt;
@@ -33,7 +33,7 @@ fn title(v: &Json) -> Option<Title> {
     match v {
         Json::Null => None,
         Json::String(s) => Some(Title::Str(s.clone())),
-        n => Some(Title::Object(Arc::new(Object::Int(int(n))))),
+        n => Some(Title::Object(Arc::new(Constant::Int(int(n))))),
     }
 }
 
@@ -171,8 +171,8 @@ pub fn property(d: &DType, key: &str) -> Json {
         "titles" => {
             let title = |t: &Title| match t {
                 Title::Str(_) => title_repr(t),
-                Title::Object(o) => match o.downcast_ref::<Object>() {
-                    Some(Object::Int(n)) => n.to_string(),
+                Title::Object(o) => match o.downcast_ref::<Constant>() {
+                    Some(Constant::Int(n)) => n.to_string(),
                     other => panic!("unexpected title {other:?}"),
                 },
             };

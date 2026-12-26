@@ -313,7 +313,7 @@ def same_each(function, *args, late=None):
 def is_late(got):
     """Is this what core says if it does not have the code for a conversion or an operation yet?"""
     return re.search(
-        r"NotImplementedError|the rule 'unsafe'|to dtype\('O'\) according to the rule|from dtype\('(<[mM]8.*?)'\) to dtype\('\1'\)"
+        r"NotImplementedError|the rule 'unsafe'|from dtype\('(<[mM]8.*?)'\) to dtype\('\1'\)"
         r"|cannot cast dtype \S+ to <class 'numpy.dtypes.(DateTime|TimeDelta)64DType'>"
         r"|signature matching types .*(Str|Bytes)DType",
         got,

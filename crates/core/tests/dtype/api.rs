@@ -17,7 +17,7 @@ use rustynumpy_core::dtype::{
     UserDType, UserParams, VStringParams, can_cast, parse_type_string, promote_types,
 };
 use rustynumpy_core::dtype_ops::DTypeOps;
-use rustynumpy_core::object::value::Value as Object;
+use rustynumpy_core::object::value::Constant;
 use rustynumpy_core::pyint::PyInt;
 use rustynumpy_core::{ErrorKind, Result, bail};
 use rustynumpy_testkit::golden_records;
@@ -77,14 +77,14 @@ fn packed_ctypes_structures() {
 }
 
 fn string_dtype(na: &Json, coerce: bool) -> DType {
-    let sentinel = |object: Object, kind: NaKind, name: &str| {
+    let sentinel = |object: Constant, kind: NaKind, name: &str| {
         Some(Arc::new(NaObject { object: Arc::new(object), kind, name: name.into() }))
     };
     let na = match (text(&na[0]), na[1].as_str()) {
         ("absent", _) => None,
-        ("nan", _) => sentinel(Object::Float(f64::NAN), NaKind::Nan, "nan"),
-        (_, Some(s)) => sentinel(Object::Str(s.into()), NaKind::Str(s.into()), s),
-        _ => sentinel(Object::None, NaKind::Other, "None"),
+        ("nan", _) => sentinel(Constant::Float(f64::NAN), NaKind::Nan, "nan"),
+        (_, Some(s)) => sentinel(Constant::Str(s.into()), NaKind::Str(s.into()), s),
+        _ => sentinel(Constant::None, NaKind::Other, "None"),
     };
     DType::vstring(VStringParams { na, no_coerce: !coerce })
 }
@@ -164,7 +164,7 @@ fn dtypes_of_the_array_interface() {
 #[test]
 fn metadata_is_only_in_descr() {
     let mut c = Checker::new("metadata");
-    let plain = DType::I32.with_metadata(Some(Arc::new(Object::Int(PyInt::from(5i64)))));
+    let plain = DType::I32.with_metadata(Some(Arc::new(Constant::Int(PyInt::from(5i64)))));
     for r in records("metadata") {
         let fields = |specs: &[FieldSpec]| DType::from_list(specs, false).unwrap();
         let x = FieldSpec::new("x", plain.clone());
@@ -173,7 +173,7 @@ fn metadata_is_only_in_descr() {
             "field" => fields(&[x, FieldSpec::new("y", DType::F32)]),
             "subarray" => fields(&[x.shaped(&[2])]),
             _ => fields(&[FieldSpec::new("x", DType::I32)])
-                .with_metadata(Some(Arc::new(Object::Int(PyInt::from(5i64))))),
+                .with_metadata(Some(Arc::new(Constant::Int(PyInt::from(5i64))))),
         };
         let bare = r["repr"].as_str().unwrap();
         c.check(format!("{d:?}") == bare, || format!("{d:?} is not {bare}"));
@@ -542,7 +542,7 @@ fn nested_structures_and_their_metadata() {
     let monster = build(build(DType::I64));
     assert_eq!(monster, build(build(DType::I64)));
     assert_ne!(monster, build(DType::I64));
-    let metadata: rustynumpy_core::dtype::Metadata = Arc::new(Object::Bool(true));
+    let metadata: rustynumpy_core::dtype::Metadata = Arc::new(Constant::Bool(true));
     let d = monster.with_metadata(Some(metadata));
     let view = DType::VOID0.with_view(&d).unwrap();
     assert_eq!(view, monster);

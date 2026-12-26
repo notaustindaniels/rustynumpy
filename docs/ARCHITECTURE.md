@@ -431,6 +431,11 @@ edges exist; add files below a directory you own instead of touching `lib.rs` an
   shared object, `np.dtype('S5').itemsize` is 1 from then on.
 * The singular value decomposition of a matrix with an infinity and no NaN gives NaN for all values and vectors. NumPy
   mostly gives NaN values with arbitrary vectors, and infinite values for some sizes.
+* `a.astype(dtype, order='F')` with a subarray dtype gives the same values as with `order='C'`. NumPy mixes them up and
+  reads beyond its memory, e.g. for a 2x2 array and `('i4', (2,))`.
+* `gcd` and `lcm` of objects raise a `ValueError` as soon as a remainder is NaN. NumPy never returns.
+* `split` and `rsplit` of `bytes` in an object array with another object array as the separator are a `TypeError`. NumPy
+  looks for the addresses of its elements.
 * Memory maps of dtypes with objects are a `ValueError`. NumPy takes the bytes of the file for addresses.
 * `np.load(path, mmap_mode='w+')` and `open_memmap(path, 'w+', shape=None)` fail and leave the file as it was. NumPy
   empties it before it fails.
@@ -445,6 +450,8 @@ edges exist; add files below a directory you own instead of touching `lib.rs` an
 * `take` with `mode='wrap'` and positions near 2**63 returns at once; NumPy counts down to them. `repeat` with a
   result too large for memory is an error; NumPy crashes for some sizes. `ravel_multi_index` refuses negative lengths.
 * `accumulate` of one dimension with an `out` that has none is an error; NumPy crashes.
+* `sum`, `mean` and `var` with `dtype=float` and `any` and `all` with `dtype=bool` store their result in an `out` array of
+  objects. NumPy can crash there.
 * If elements of `out` share a place in memory, it can end up with another of the values written there than in NumPy.
 * The loops that NumPy chooses for a call with `signature=`, objects or structures can depend on earlier calls, because
   its cache does not tell them apart. The port chooses what a fresh process does, unless a loop registered for a user

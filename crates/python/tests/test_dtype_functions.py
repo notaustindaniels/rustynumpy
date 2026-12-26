@@ -48,11 +48,8 @@ def test_datetimes(a):
 @pytest.mark.parametrize("a", TYPES + DATETIMES, ids=str)
 def test_objects(a):
     same(promote_all, a, ["O"])
-    try:
-        same(can_cast_from, a, ["O"], RULES)
-        same(can_cast_from, "O", [a], RULES)
-    except AssertionError:
-        pytest.xfail("late: needs F-object")
+    same(can_cast_from, a, ["O"], RULES)
+    same(can_cast_from, "O", [a], RULES)
 
 
 @pytest.mark.parametrize("a", TYPES + DATETIMES + ["O"], ids=str)
@@ -193,7 +190,6 @@ np.datetime_data('foo')
 np.datetime_data()
 np.datetime_data(dtype='M8')
 
-# late: needs F-object
 np.can_cast('i4', np.dtypes.Int64DType)
 np.can_cast('i4', np.dtypes.StrDType), np.can_cast('i4', np.dtypes.StrDType, 'no')
 

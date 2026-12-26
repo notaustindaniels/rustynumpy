@@ -4,9 +4,12 @@ use rustynumpy_core::args::{Casting, Order};
 use rustynumpy_core::dtype::TypeArg;
 use rustynumpy_core::error::Result;
 use rustynumpy_core::linear::products::*;
+use rustynumpy_core::object::ObjectRef;
+use rustynumpy_core::object::value::Value as Object;
+use rustynumpy_core::operand::Operand;
 use rustynumpy_core::ufunc::{UFunc, UFuncOpts};
-use rustynumpy_core::{NdArray, ufuncs};
-use rustynumpy_testkit::{Arg, Case, Outcome, unknown};
+use rustynumpy_core::{NdArray, Scalar, ufuncs};
+use rustynumpy_testkit::{Arg, Case, Outcome, Value, unknown};
 
 /// A mode given as a string or number.
 fn mode(arg: Arg) -> Result<CorrelateMode> {
@@ -43,9 +46,22 @@ fn ufunc(f: &UFunc, case: &Case) -> Result<NdArray> {
     Ok(out.pop().expect("one output"))
 }
 
+/// The type of a NumPy scalar shows in the errors of loops over objects, which structures lead to.
+/// Only an object has it.
+fn operand(arg: Arg, other: Arg) -> Operand {
+    let structure = |v: &Value| matches!(v, Value::Array(v) if v.dtype().is_structured());
+    match arg.value() {
+        Value::NpScalar(v) if !v.dtype().is_structured() && structure(&other.value()) => {
+            let object = ObjectRef::from(Object::Scalar(v.to_scalar().expect("a scalar")));
+            NdArray::from_scalar(&Scalar::Object(object)).into()
+        }
+        _ => arg.operand(),
+    }
+}
+
 /// Replay one case of `gen_linear.py` or `gen_linear_fuzz.py`.
 pub fn call(case: &Case) -> Result<Outcome> {
-    let (a, b) = (case.arg(0).operand(), case.arg(1).operand());
+    let (a, b) = (operand(case.arg(0), case.arg(1)), operand(case.arg(1), case.arg(0)));
     let out = || case.opt_kwarg("out").map(Arg::array);
     let axis = |name: &str| case.opt_kwarg(name).map(Arg::isize);
     let correlate_opts = || -> Result<CorrelateOpts> {

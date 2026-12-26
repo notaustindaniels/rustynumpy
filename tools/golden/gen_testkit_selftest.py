@@ -223,7 +223,7 @@ g.case("object_kinds", identity, nested)
 for d in VSTRINGS:
     g.case("string", identity, special(d))
     g.case("string", identity, sample(d, (2, 2), g.rng)[::-1])
-# The port has no objects for NumPy's own scalars.
-g.case("later", identity, np.array([np.float32(3)], object))
+# The default runtime has no slices.
+g.case("later", identity, np.array([slice(1)], object))
 
 g.save()

@@ -27,7 +27,7 @@ fn format(v: &FormatArg, spec: &[u32]) -> Result<Text> {
         v.write_str(&mut out)?;
         return Ok(out);
     }
-    let name = v.type_name();
+    let name = &*v.type_name();
     match v {
         FormatArg::Int(_) | FormatArg::Bool(_) => {
             let i = v.as_int().expect("matched above");
@@ -65,7 +65,7 @@ fn format(v: &FormatArg, spec: &[u32]) -> Result<Text> {
                 _ => return unknown_type(&spec, name),
             }
         }
-        FormatArg::Bytes(_) | FormatArg::Object { .. } => {
+        FormatArg::Bytes(_) | FormatArg::Object(_) => {
             bail!(Type, "unsupported format string passed to {name}.__format__")
         }
     }

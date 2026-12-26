@@ -96,7 +96,6 @@ fn late(part: &str) {
 }
 
 #[test]
-#[ignore = "late: needs F-object"]
 fn objects() {
     late("object ");
 }
