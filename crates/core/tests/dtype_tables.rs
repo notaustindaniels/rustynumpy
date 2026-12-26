@@ -1,6 +1,6 @@
 //! Tables of safe casts and promotions against NumPy.
 
-use rustynumpy_core::dtype::{TypeNum, can_cast_types, promote_types};
+use rustynumpy_core::dtype::{TypeNum, can_cast_types, promote_type_nums};
 use rustynumpy_testkit::raw::{Checker, records};
 
 #[test]
@@ -11,9 +11,9 @@ fn tables_match_numpy() {
         let from = num(r["from"].as_str()).unwrap();
         let to = num(r["to"].as_str()).unwrap();
         c.check(can_cast_types(from, to) == r["safe"], || format!("can_cast({from:?}, {to:?})"));
-        let p = promote_types(from, to);
+        let p = promote_type_nums(from, to);
         c.check(p == num(r["promoted"].as_str()), || {
-            format!("promote_types({from:?}, {to:?}) = {p:?}, not {}", r["promoted"])
+            format!("promote_type_nums({from:?}, {to:?}) = {p:?}, not {}", r["promoted"])
         });
     }
     c.finish();

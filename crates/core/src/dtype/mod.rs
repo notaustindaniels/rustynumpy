@@ -21,7 +21,12 @@ use std::sync::Arc;
 
 pub use class::{ClassPattern, DTypeClass, TypeArg};
 pub use parse::IntoDType;
-pub use promote::{can_cast_types, promote_types};
+pub use promote::{
+    ResultArg, can_cast, can_cast_dtypes, can_cast_to_class, can_cast_types, can_cast_weak,
+    cast_dtype_to_class, common_class, common_instance, concatenation_dtype, min_scalar_type,
+    promote_classes, promote_legacy_user, promote_to_class, promote_type_nums, promote_types,
+    result_type, weak_cast_error, weak_dtype_for,
+};
 pub use typenum::{LEGACY_TYPES, TypeNum};
 pub use user::{UserClass, UserDType, UserParams};
 

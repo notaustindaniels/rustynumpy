@@ -35,7 +35,7 @@ impl WeakScalar {
     pub fn discovered_dtype(&self) -> DType {
         match self {
             WeakScalar::Int(v) if v.as_i64().is_some() => DType::I64,
-            WeakScalar::Int(v) if v.as_u64().is_some() => DType::U64,
+            WeakScalar::Int(v) if v.as_u64().is_some() => DType::ULONGLONG,
             WeakScalar::Int(_) => DType::OBJECT,
             WeakScalar::Float(_) => DType::F64,
             WeakScalar::Complex(_) => DType::C128,
