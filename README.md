@@ -13,10 +13,11 @@ The yardstick is what NumPy does, down to dtypes, memory layouts, rounding, warn
 
 | | |
 | --- | --- |
-| There | dtypes, promotion, casts, creating arrays, views and shapes, the ufunc engine with reductions, accumulations and generalised ufuncs, the loops for arithmetic, mathematics, comparisons, logic and bits, printing, BLAS and the shared part of LAPACK, and the kernels of FFTs, bit generators and random distributions |
-| In progress | indexing, sorting, matrix products, statistics, strings, dates, Python objects as elements, iterators, einsum, files, eigenvalues and singular values |
-| Next | `linalg`, `lib`, `ma`, `polynomial` and the public functions of `random` |
-| Not working yet | `import numpy` with the extension, and `use rustynumpy as np;`: the crate `rustynumpy`, which will re-export everything, is still empty |
+| There | dtypes, promotion and casts; creating, viewing, indexing, joining and rearranging arrays; the ufunc engine with reductions, accumulations, `at` and generalised ufuncs; the loops for arithmetic, mathematics, comparisons, logic and bits; sorting, searching and counting; matrix products; printing; `.npy` and `.npz` files; BLAS and all LAPACK routines NumPy uses; the kernels of FFTs, bit generators and random distributions |
+| There for Python | dtype objects, the basics of `ndarray`, `numpy.random` |
+| In progress | statistics, strings, dates, Python objects as elements, iterators, `einsum`, text files, `linalg`, `fft`, `lib`, `ma`; scalars, ufunc objects and indexing for Python |
+| Next | `polynomial`, the public functions of `random` for Rust, the rest of `lib` |
+| Not working yet | `import numpy` with the published state of the extension, and `use rustynumpy as np;`: the crate `rustynumpy`, which will re-export everything, is still empty |
 
 Out of scope are `f2py`, NumPy's C API for other compiled extensions, and type stubs.
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains the design and lists in section 11 where the port differs from

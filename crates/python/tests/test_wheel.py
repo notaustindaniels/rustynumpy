@@ -29,7 +29,8 @@ def test_wheel(tmp_path):
         for file, digest, size in rows:
             if not file.endswith("/RECORD"):
                 data = wheel.read(file)
-                assert digest == "sha256=" + base64.urlsafe_b64encode(hashlib.sha256(data).digest()).decode().rstrip("=")
+                expected = base64.urlsafe_b64encode(hashlib.sha256(data).digest()).decode().rstrip("=")
+                assert digest == f"sha256={expected}"
                 assert int(size) == len(data)
         assert {f"{info}/METADATA", f"{info}/WHEEL", f"{info}/licenses/LICENSE"} <= files
         libraries = [file for file in files if file.endswith((".so", ".pyd", ".dylib"))]
