@@ -804,7 +804,8 @@ fn enter<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     }
 }
 
-fn exit<'py>(slf: &Obj<'py>, _: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
+fn exit<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
+    args.no_keywords("__exit__")?;
     if let Some(this) = &mut *borrow(slf)? {
         this.close(slf.py())?;
     }

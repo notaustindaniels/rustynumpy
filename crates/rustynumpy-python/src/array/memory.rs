@@ -138,9 +138,8 @@ pub unsafe fn free_data(py: Python<'_>, array: *mut ArrayObject) {
 /// The handler of an array, or the one new arrays get. `None` if the array does
 /// not own its memory.
 fn handler<'a>(py: Python<'a>, name: &str, args: &Args<'_, '_>) -> PyResult<Option<&'a Handler>> {
-    args.no_keywords(name)?;
-    let [array] = args.parse(name, ["|"])?;
-    let capsule = match array {
+    args.between(name, 0, 1)?;
+    let capsule = match args.positional.first() {
         None => default_handler(py)?.as_ptr(),
         Some(obj) => match obj.cast::<PyArray>() {
             // SAFETY: a live array.

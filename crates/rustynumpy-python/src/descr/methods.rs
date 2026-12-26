@@ -521,9 +521,11 @@ pub fn with_byteorder(slf: &Descr<'_>, change: ByteOrderChange) -> PyResult<DTyp
 }
 
 pub fn newbyteorder<'py>(slf: &Descr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    args.no_keywords("newbyteorder")?;
-    let [order] = args.parse("newbyteorder", ["|"])?;
-    let change = order.map_or(Ok(ByteOrderChange::Swap), byteorder_arg)?;
+    args.between("newbyteorder", 0, 1)?;
+    let change = args
+        .positional
+        .first()
+        .map_or(Ok(ByteOrderChange::Swap), byteorder_arg)?;
     Ok(PyDescr::from_dtype(slf.py(), &with_byteorder(slf, change)?).into_any())
 }
 
@@ -629,6 +631,7 @@ fn bad_state(message: &str) -> PyErr {
 
 pub fn setstate<'py>(slf: &Descr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let py = slf.py();
+    args.no_keywords("__setstate__")?;
     if !slf.dtype().num().is_legacy() {
         return Err(PyRuntimeError::new_err(
             "Cannot unpickle new style DType without custom methods.",

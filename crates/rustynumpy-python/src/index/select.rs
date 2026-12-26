@@ -697,7 +697,8 @@ fn nonzero_of<'py>(array: &Arr<'py>) -> PyResult<Obj<'py>> {
 }
 
 pub fn nonzero<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    args.none("ndarray.nonzero")?;
+    args.no_keywords("nonzero")?;
+    args.exactly::<0>("")?;
     nonzero_of(slf)
 }
 

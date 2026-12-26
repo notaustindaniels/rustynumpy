@@ -90,7 +90,9 @@ fn items<'a, 'py>(fast: &'a Obj<'py>) -> Box<dyn Iterator<Item = Obj<'py>> + 'a>
 
 /// `_get_implementing_args(relevant_args)`
 pub fn get_implementing_args<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    let relevant = as_iterable(args.one("array__get_implementing_args")?.clone())?;
+    args.no_keywords("_get_implementing_args")?;
+    let [relevant] = args.exactly("array__get_implementing_args")?;
+    let relevant = as_iterable(relevant.clone())?;
     let found = implementations(items(&relevant))?;
     Ok(PyList::new(py, found.iter().map(|(argument, _)| argument))?.into_any())
 }

@@ -371,7 +371,7 @@ fn repr<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
 
 /// `_get_castingimpl(from, to)`
 pub fn get_castingimpl<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    let ([from, to], []) = args.parse_c("_get_castingimpl", ["", ""], [])?;
+    let [from, to] = Args::from_slice(py, args.positional).exactly("_get_castingimpl")?;
     let class = |i: usize, obj: &Obj<'py>| match class_of_object(obj) {
         Some(DTypeClass::Num(num)) => Ok(num),
         _ if is_dtype_class(obj) => Err(PyTypeError::new_err(format!(

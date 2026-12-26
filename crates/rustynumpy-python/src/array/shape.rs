@@ -502,7 +502,7 @@ pub fn permuted<'py>(slf: &Arr<'py>, axes: Option<&[usize]>) -> PyResult<Arr<'py
 }
 
 pub fn set_shape<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    let shape = args.one("_set_shape")?;
+    let shape = args.one("ndarray._set_shape")?;
     super::getset::set_shape_in_place(slf, shape)?;
     Ok(slf.py().None().into_bound(slf.py()))
 }

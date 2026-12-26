@@ -298,7 +298,7 @@ impl<'a, 'py> Args<'a, 'py> {
             if i < unnamed {
                 return Err(PyTypeError::new_err(format!(
                     "{name} takes {} {unnamed} positional argument{} ({given} given)",
-                    if unnamed < total {
+                    if unnamed < npositional {
                         "at least"
                     } else {
                         "exactly"
@@ -515,13 +515,15 @@ impl<'a, 'py> Args<'a, 'py> {
         }
     }
 
-    /// Fails if keyword arguments were given, for `METH_VARARGS` functions.
+    /// Fails if keyword arguments were given, for `METH_VARARGS` functions, which
+    /// are called by their bare name in messages.
     pub fn no_keywords(&self, func: &str) -> PyResult<()> {
         if self.values.is_empty() {
             return Ok(());
         }
         Err(PyTypeError::new_err(format!(
-            "{func}() takes no keyword arguments"
+            "{} takes no keyword arguments",
+            CalledFunction(func)
         )))
     }
 }

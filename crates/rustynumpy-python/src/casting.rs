@@ -139,7 +139,12 @@ pub fn can_cast<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>
 
 /// `promote_types(type1, type2)`
 pub fn promote_types<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    args.no_keywords("promote_types")?;
+    if args.has_keywords() {
+        return Err(PyTypeError::new_err(concat!(
+            package!(),
+            ".promote_types() takes no keyword arguments"
+        )));
+    }
     let ([a, b], []) = args.parse_required("promote_types", ["", ""], [])?;
     let (a, b) = (optional_descr(Some(a))?, optional_descr(Some(b))?);
     let (Some(a), Some(b)) = (a, b) else {
@@ -151,7 +156,9 @@ pub fn promote_types<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj
 
 /// `min_scalar_type(a)`
 pub fn min_scalar_type<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    let array = as_any_array(args.one("min_scalar_type")?)?;
+    args.no_keywords("min_scalar_type")?;
+    let [array] = args.exactly("min_scalar_type")?;
+    let array = as_any_array(array)?;
     // SAFETY: a live array.
     let result = unsafe { dtype::min_scalar_type(&array.raw()) };
     Ok(PyDescr::from_dtype(py, &result).into_any())

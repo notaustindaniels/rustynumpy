@@ -613,6 +613,7 @@ pub fn from_dlpack<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'
 /// `_register_dlpack_dtype((code, bits), dtype)`
 pub fn register_dtype<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     const NAME: &str = "register_dlpack_dtype";
+    args.no_keywords("_register_dlpack_dtype")?;
     let [key, descr] = args.exactly(NAME)?;
     // SAFETY: a plain check.
     if unsafe { ffi::PySequence_Check(key.as_ptr()) } == 0 || key.is_instance_of::<PyString>() {
@@ -671,6 +672,7 @@ pub fn register_dtype<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Ob
 /// `_dlpack_registry_replace(imports, exports)`: for tests.
 pub fn registry_replace<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     const NAME: &str = " _dlpack_registry_replace";
+    args.no_keywords("_dlpack_registry_replace")?;
     let [imports, exports] = args.exactly(NAME)?;
     let dict = |position: usize, obj: &Obj<'py>| match obj.cast::<PyDict>() {
         Ok(dict) => Ok(dict.clone().unbind()),

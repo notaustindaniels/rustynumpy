@@ -931,12 +931,7 @@ pub fn class_new<'py>(cls: &Bound<'py, PyType>, args: &Args<'_, 'py>) -> PyResul
     match class_of_object(cls.as_any()) {
         Some(DTypeClass::Num(TypeNum::VString)) => string_dtype_new(py, args),
         Some(DTypeClass::Num(num @ (TypeNum::String | TypeNum::Unicode))) => {
-            let ([size], []) = (args.positional, args.values) else {
-                return Err(PyTypeError::new_err(format!(
-                    "function takes exactly 1 positional argument ({} given)",
-                    args.positional.len()
-                )));
-            };
+            let ([size], []) = args.parse_c("", ["size"], [])?;
             let size = int_arg(size)?;
             if size < 0 {
                 return Err(PyValueError::new_err(format!(
@@ -978,11 +973,6 @@ pub fn class_new<'py>(cls: &Bound<'py, PyType>, args: &Args<'_, 'py>) -> PyResul
 
 /// `StringDType(*, na_object=np._NoValue, coerce=True)`
 fn string_dtype_new<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    if !args.positional.is_empty() {
-        return Err(PyTypeError::new_err(
-            "StringDType() takes no positional arguments",
-        ));
-    }
     let ([], [coerce, na_object]) = args.parse_c("StringDType", [], ["$coerce", "$na_object"])?;
     let coerce = coerce.map_or(Ok(true), |c| c.is_truthy())?;
     let na_object = crate::support::convert::not_no_value(na_object)?;
