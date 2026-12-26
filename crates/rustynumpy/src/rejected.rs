@@ -151,6 +151,12 @@
 //! # use rustynumpy as np;
 //! np::sum(true, ());
 //! ```
+//! A notation of slices that `cargo fmt` would change:
+//! ```compile_fail
+//! # use rustynumpy as np;
+//! let (i, step) = (1, 2);
+//! np::arange(9).unwrap().get(np::s![i::(step)]);
+//! ```
 //! An array as a condition:
 //! ```compile_fail,E0308
 //! # use rustynumpy as np;

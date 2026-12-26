@@ -1,22 +1,4 @@
-//! NumPy for Rust: n-dimensional arrays with the functions, dtypes, results and error messages of
-//! NumPy, without Python.
-//!
-//! ```
-//! use rustynumpy as np;
-//! use rustynumpy::prelude::*;
-//!
-//! fn main() -> np::Result<()> {
-//!     let a = np::arange(12)?.reshape((3, 4))?;
-//!     let b = np::array([0.5, 1.0, 1.5, 2.0]);
-//!     let c = &a * &b + 1;
-//!     println!("{c}");
-//!     println!("{:?}", c.mean(np::axis(0).keepdims(true))?);
-//!     let last: f64 = c.at((-1, -1))?;
-//!     assert_eq!(last, 23.0);
-//!     Ok(())
-//! }
-//! ```
-
+#![doc = include_str!("../README.md")]
 #![deny(unsafe_code)]
 #![warn(missing_docs, missing_debug_implementations)]
 

@@ -8,6 +8,7 @@ license.workspace = true
 repository.workspace = true
 keywords = ["numpy", "array", "matrix", "math", "science"]
 categories = ["mathematics", "science"]
+readme = "README.md"
 
 [lints]
 workspace = true

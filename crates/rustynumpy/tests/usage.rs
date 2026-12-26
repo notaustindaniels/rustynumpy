@@ -110,7 +110,7 @@ fn indices_in_the_notation_of_python() -> np::Result<()> {
     assert_eq!(a.get(s![0, last(n):])?, [2, 3]);
     assert_eq!(a.get(s![0, :last(n)])?, [0, 1]);
     assert_eq!(a.get(s![0, ::step])?, [0, 2]);
-    assert_eq!(a.get(s![0, i(step)])?, [1, 3]);
+    assert_eq!(a.get(s![0, i: :step])?, [1, 3]);
     assert_eq!(a.get(s![0, i:n:step])?, [1]);
     assert_eq!(a.get(s![0, 0::2])?, [0, 2]);
     assert_eq!(a.get(s![0, a.shape()[0]:])?, [3]);
@@ -848,5 +848,125 @@ fn ranges_from_arrays() -> np::Result<()> {
     assert_eq!(np::arange((0, a.max(())? / 2, 2))?, [0.0, 2.0, 4.0]);
     assert_eq!(np::arange(a.shape()[0])?, [0, 1, 2]);
     assert!(np::arange(&a).unwrap_err().is(np::ErrorKind::Type));
+    Ok(())
+}
+
+/// The first example of the README, with what it prints.
+#[test]
+fn introduction() -> np::Result<()> {
+    let a = np::arange(12)?.reshape((3, 4))?;
+    let b = np::array([0.5, 1.0, 1.5, 2.0]);
+    let c = &a * &b + 1;
+    assert_eq!(
+        c.to_string(),
+        "[[ 1.  2.  4.  7.]\n [ 3.  6. 10. 15.]\n [ 5. 10. 16. 23.]]"
+    );
+    let mean = c.mean(np::axis(0).keepdims(true))?;
+    assert_eq!(format!("{mean:?}"), "array([[ 3.,  6., 10., 15.]])");
+    Ok(())
+}
+
+/// The table "Coming from Python" of the README, line by line.
+#[test]
+fn coming_from_python() -> np::Result<()> {
+    let (a, b) = (np::array([[1, 2], [3, 4]]), np::array([[1, 0], [3, 5]]));
+    let (i, x, mask) = (0, 7, np::array([[true, false], [false, true]]));
+    assert_eq!(np::zeros((2, 3), ())?.shape(), [2, 3]);
+    assert_eq!(np::ones(5, np::float32)?.dtype(), np::float32);
+    assert_eq!(np::arange((1, 10, 2))?, [1, 3, 5, 7, 9]);
+    assert_eq!(a.get((1, 0))?, 3);
+    assert_eq!(a.at::<f64>((1, 0))?, 3.0);
+    let table = np::arange(12)?.reshape((3, 4))?;
+    assert_eq!(table.get(s![1:-1, ::2])?, [[4, 6]]);
+    assert_eq!(a.get(s![..., None])?.shape(), [2, 2, 1]);
+    assert_eq!(a.get(a.greater(0))?, [1, 2, 3, 4]);
+    assert_eq!(np::arange(3)?.get([0, 2, 2])?, [0, 2, 2]);
+    let mut c = a.clone();
+    c.set(i, x)?;
+    assert_eq!(c, [[7, 7], [3, 4]]);
+    *c.slice_mut(i)? += x;
+    assert_eq!(c, [[14, 14], [3, 4]]);
+    let mut c = c.astype(np::float64)?;
+    c.update(&mask, |x| x * 0.5)?;
+    assert_eq!(c, [[7, 14], [3, 2]]);
+    c.assign(&b)?;
+    assert_eq!(c, b);
+    let points = np::zeros(3, [("x", "f8"), ("name", "U10")])?;
+    assert_eq!(points.field("x")?, [0.0; 3]);
+    assert_eq!(
+        (&a + &b, &a / 2),
+        (
+            np::array([[2, 2], [6, 9]]),
+            np::array([[0.5, 1.0], [1.5, 2.0]])
+        )
+    );
+    assert_eq!(
+        (-&a, !&a),
+        (
+            np::array([[-1, -2], [-3, -4]]),
+            np::array([[-2, -3], [-4, -5]])
+        )
+    );
+    assert_eq!(
+        (a.pow(2), a.floor_divide(2)),
+        (np::array([[1, 4], [9, 16]]), np::array([[0, 1], [1, 2]]))
+    );
+    assert_eq!(a.matmul(&b), [[7, 10], [15, 20]]);
+    assert_eq!(a.equal(&b), np::array([[true, false], [true, false]]));
+    assert_eq!(a.less(&b), np::array([[false, false], [false, true]]));
+    assert!(a == a.clone() && a != b);
+    assert_eq!((a.t().shape(), a.dtype()), (&[2, 2][..], np::int64));
+    let [rows, columns] = table.dims()?;
+    assert_eq!((rows, columns), (3, 4));
+    let [x, y]: [f64; 2] = np::array([5, 6]).unpack()?;
+    assert_eq!((x, y), (5.0, 6.0));
+    let mut sums = Vec::new();
+    for row in &a {
+        sums.push(row.sum(())?.item::<f64>()?);
+    }
+    assert_eq!(sums, [3.0, 7.0]);
+    assert_eq!(a.to_vec::<f64>()?, [1.0, 2.0, 3.0, 4.0]);
+    assert!(a.any(())?.truth()?);
+    assert_eq!((a.sum(())?, a.sum(0)?), (np::array(10), np::array([4, 6])));
+    assert_eq!(a.sum(np::axis([0, 1]).keepdims(true))?, [[10]]);
+    assert_eq!(np::array([1, 3]).std(np::Var::new().ddof(1))?, 2f64.sqrt());
+    assert_eq!(np::concatenate([&a, &b], 1)?, [[1, 2, 1, 0], [3, 4, 3, 5]]);
+    assert_eq!(np::nonzero(&mask)?.len(), 2);
+    let sum = np::ufunc::ADD.call((&a, &b), np::Call::new().where_(&mask))?;
+    assert_eq!(sum, [[2, 0], [0, 9]]);
+    np::ufunc::ADD.call_into((&a, &b), &mut c, ())?;
+    assert_eq!(c, [[2, 2], [6, 9]]);
+    assert_eq!(np::ufunc::ADD.reduce(&a, ())?, [4, 6]);
+    let mut counts = np::zeros(4, np::int64)?;
+    np::ufunc::ADD.at(&mut counts, [1, 1, 3], 1)?;
+    assert_eq!(counts, [0, 2, 0, 1]);
+    // What is easy to miss.
+    let mut mask = np::zeros(2, np::bool_)?;
+    mask.set(0, true)?;
+    assert_eq!(mask, np::array([true, false]));
+    Ok(())
+}
+
+/// The table "Dtypes" of the README.
+#[test]
+fn table_of_dtypes() -> np::Result<()> {
+    let slice: &[i32] = &[1, 2];
+    for (array, dtype) in [
+        (np::array([1, 2]), "i8"),
+        (np::array(1), "i8"),
+        (np::arange(5)?, "i8"),
+        (np::array(vec![1, 2]), "i4"),
+        (np::array(slice), "i4"),
+        (np::array(vec![0usize]), "i8"),
+        (np::array([0.5]), "f8"),
+        (np::zeros(5, ())?, "f8"),
+        (np::array([1.0f32]), "f4"),
+        (np::array([true]), "?"),
+        (np::array([1, 2]).equal([1, 3]), "?"),
+        (np::array(["one", "two", "three"]), "U5"),
+        (np::datetime64("2024-02-29", ())?, "M8[D]"),
+    ] {
+        assert_eq!(array.dtype(), np::dtype(dtype)?);
+    }
     Ok(())
 }

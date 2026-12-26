@@ -463,8 +463,8 @@ impl From<RangeFull> for Slice {
 /// same; `clippy` complains about ranges like `1..-1` in tuples, since they are empty
 /// elsewhere.
 ///
-/// There is one difference to Python: a step that is a variable needs parentheses,
-/// `s![::(step)]`, if there is a variable in front of it, since `i::step` is a path in Rust.
+/// There is one difference to Python: between two names, the colons need a space, as in
+/// `s![i: :step]`, since `i::step` is a path in Rust.
 #[macro_export]
 macro_rules! s {
     ($($index:tt)*) => {
@@ -505,6 +505,12 @@ macro_rules! __entry {
     };
     ([$($start:tt)+] :: < $($rest:tt)*) => {
         $crate::__entry!([$($start)+ :: <] $($rest)*)
+    };
+    ([$($start:tt)+] :: ( $($step:tt)* ) $($rest:tt)*) => {
+        ::core::compile_error!(
+            "write `start: :step` with a space between the colons, since `cargo fmt` takes \
+             `start::(step)` for a function call"
+        )
     };
     ([$($start:tt)*] :: $($step:tt)*) => {
         $crate::__slice!(slice [$($start)*] [] [$($step)*])
