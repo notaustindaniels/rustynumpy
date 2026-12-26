@@ -84,7 +84,10 @@ pub(crate) struct Buffer<T> {
 
 impl<T: Copy> Buffer<T> {
     pub(crate) const fn new() -> Buffer<T> {
-        Buffer { data: Vec::new(), ptr: ptr::dangling_mut() }
+        Buffer {
+            data: Vec::new(),
+            ptr: ptr::dangling_mut(),
+        }
     }
 
     pub(crate) fn with_len(n: usize) -> Result<Buffer<T>, NoMemory> {
@@ -123,7 +126,10 @@ pub(crate) struct Values<T, const DESC: bool> {
 
 impl<T: SortKey, const DESC: bool> Values<T, DESC> {
     pub(crate) fn new(base: *mut T) -> Self {
-        Values { base, buffer: Buffer::new() }
+        Values {
+            base,
+            buffer: Buffer::new(),
+        }
     }
 }
 
@@ -183,13 +189,19 @@ impl<T: SortKey, const DESC: bool> MergeSeq for Values<T, DESC> {
     #[inline(always)]
     unsafe fn lt_saved(&mut self, i: usize, k: usize) -> Result<bool, Infallible> {
         unsafe {
-            Ok(before::<T, DESC>(&*self.base.add(i), &*self.buffer.ptr().add(k)))
+            Ok(before::<T, DESC>(
+                &*self.base.add(i),
+                &*self.buffer.ptr().add(k),
+            ))
         }
     }
     #[inline(always)]
     unsafe fn saved_lt(&mut self, k: usize, i: usize) -> Result<bool, Infallible> {
         unsafe {
-            Ok(before::<T, DESC>(&*self.buffer.ptr().add(k), &*self.base.add(i)))
+            Ok(before::<T, DESC>(
+                &*self.buffer.ptr().add(k),
+                &*self.base.add(i),
+            ))
         }
     }
 }
@@ -265,7 +277,11 @@ pub(crate) struct Indices<T, const DESC: bool> {
 
 impl<T: SortKey, const DESC: bool> Indices<T, DESC> {
     pub(crate) fn new(base: *mut isize, keys: *const T) -> Self {
-        Indices { base, keys, buffer: Buffer::new() }
+        Indices {
+            base,
+            keys,
+            buffer: Buffer::new(),
+        }
     }
 
     #[inline(always)]
@@ -356,7 +372,10 @@ struct Bytes {
 
 impl Bytes {
     const fn empty() -> Bytes {
-        Bytes { ptr: ptr::null_mut(), size: 0 }
+        Bytes {
+            ptr: ptr::null_mut(),
+            size: 0,
+        }
     }
 
     fn alloc(size: usize) -> Result<Bytes, NoMemory> {
@@ -366,7 +385,11 @@ impl Bytes {
         let layout = Layout::from_size_align(size, SCRATCH_ALIGN).map_err(|_| NoMemory)?;
         // SAFETY: the layout has a nonzero size.
         let ptr = unsafe { alloc(layout) };
-        if ptr.is_null() { Err(NoMemory) } else { Ok(Bytes { ptr, size }) }
+        if ptr.is_null() {
+            Err(NoMemory)
+        } else {
+            Ok(Bytes { ptr, size })
+        }
     }
 }
 
@@ -375,7 +398,10 @@ impl Drop for Bytes {
         if self.size != 0 {
             // SAFETY: allocated in `alloc` with this very layout.
             unsafe {
-                dealloc(self.ptr, Layout::from_size_align_unchecked(self.size, SCRATCH_ALIGN));
+                dealloc(
+                    self.ptr,
+                    Layout::from_size_align_unchecked(self.size, SCRATCH_ALIGN),
+                );
             }
         }
     }
@@ -399,7 +425,14 @@ where
     /// `size` must not be zero.
     pub(crate) fn new(base: *mut u8, size: usize, cmp: F) -> Result<Self, NoMemory> {
         let scratch = Bytes::alloc(size)?;
-        Ok(Items { base, size, cmp, scratch, buffer: Bytes::empty(), _err: PhantomData })
+        Ok(Items {
+            base,
+            size,
+            cmp,
+            scratch,
+            buffer: Bytes::empty(),
+            _err: PhantomData,
+        })
     }
 
     #[inline(always)]
@@ -523,7 +556,14 @@ where
     F: FnMut(*const u8, *const u8) -> Result<Ordering, E>,
 {
     pub(crate) fn new(base: *mut isize, keys: *const u8, stride: isize, cmp: F) -> Self {
-        ItemIndices { base, keys, stride, cmp, buffer: Buffer::new(), _err: PhantomData }
+        ItemIndices {
+            base,
+            keys,
+            stride,
+            cmp,
+            buffer: Buffer::new(),
+            _err: PhantomData,
+        }
     }
 
     #[inline(always)]

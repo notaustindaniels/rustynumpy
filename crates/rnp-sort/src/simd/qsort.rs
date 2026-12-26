@@ -215,7 +215,11 @@ pub(super) unsafe fn partition<V: Vector>(
         }
     }
     if left == right {
-        return Split { mid: left, smallest, biggest };
+        return Split {
+            mid: left,
+            smallest,
+            biggest,
+        };
     }
 
     unsafe {

@@ -81,7 +81,12 @@ pub(crate) unsafe fn insertion_sort<S: Seq>(
 /// Moves the element at 1-based heap position `root` down to where it belongs in
 /// the max-heap of `n` elements starting at `start`.
 #[inline(always)]
-unsafe fn sift_down<S: Seq>(hole: &mut Hole<'_, S>, start: usize, root: usize, n: usize) -> Result<(), S::Err> {
+unsafe fn sift_down<S: Seq>(
+    hole: &mut Hole<'_, S>,
+    start: usize,
+    root: usize,
+    n: usize,
+) -> Result<(), S::Err> {
     // Heap positions count from 1.
     let at = |k: usize| start + k - 1;
     let mut j = root << 1;
@@ -140,7 +145,11 @@ struct Misplaced {
 
 impl Misplaced {
     const fn new() -> Misplaced {
-        Misplaced { offsets: [MaybeUninit::uninit(); 3 * BLOCK], next: 0, end: 0 }
+        Misplaced {
+            offsets: [MaybeUninit::uninit(); 3 * BLOCK],
+            next: 0,
+            end: 0,
+        }
     }
 
     /// Finds all `k < n` for which the condition holds, without branching on it.
@@ -240,8 +249,16 @@ pub(crate) unsafe fn swap_misplaced<S: Seq>(
         // If there is none left then the loops stop at the next element after the range.
         // It has been compared or swapped, or is the one at `low` or `high`.
         loop {
-            let next_i = if left.len() != 0 { start + left.first() } else { end };
-            let next_j = if right.len() != 0 { end - 1 - right.first() } else { start - 1 };
+            let next_i = if left.len() != 0 {
+                start + left.first()
+            } else {
+                end
+            };
+            let next_j = if right.len() != 0 {
+                end - 1 - right.first()
+            } else {
+                start - 1
+            };
             if next_i >= next_j {
                 // They stop at swapped elements as well.
                 return Ok((next_i.min(j) - 1, next_j.max(i) + 1));
@@ -375,12 +392,17 @@ mod tests {
         let mut seed = 1;
         for n in (0..200).chain([1000, 5000]) {
             for modulus in [2, 10, u64::MAX] {
-                let v: Vec<i64> = (0..n).map(|_| (random(&mut seed) % modulus) as i64).collect();
+                let v: Vec<i64> = (0..n)
+                    .map(|_| (random(&mut seed) % modulus) as i64)
+                    .collect();
                 let mut expected = v.clone();
                 expected.sort();
                 let mut a = v.clone();
                 unsafe {
-                    infallible(introsort::<_, false>(&mut Values::<_, false>::new(a.as_mut_ptr()), n));
+                    infallible(introsort::<_, false>(
+                        &mut Values::<_, false>::new(a.as_mut_ptr()),
+                        n,
+                    ));
                 }
                 assert_eq!(a, expected);
                 let mut a = v.clone();
@@ -389,7 +411,10 @@ mod tests {
                 expected.reverse();
                 let mut a = v.clone();
                 unsafe {
-                    infallible(introsort::<_, false>(&mut Values::<_, true>::new(a.as_mut_ptr()), n));
+                    infallible(introsort::<_, false>(
+                        &mut Values::<_, true>::new(a.as_mut_ptr()),
+                        n,
+                    ));
                 }
                 assert_eq!(a, expected);
                 let mut a = v.clone();
@@ -439,7 +464,9 @@ mod tests {
         let mut seed = 7;
         for n in (2..300).chain([383, 384, 385, 500, 1000, 5000]) {
             for modulus in [1, 2, 7, 100, u64::MAX] {
-                let mut v: Vec<u32> = (0..n).map(|_| (random(&mut seed) % modulus) as u32).collect();
+                let mut v: Vec<u32> = (0..n)
+                    .map(|_| (random(&mut seed) % modulus) as u32)
+                    .collect();
                 check_ties(&v);
                 if n % 5 == 0 || n > 300 {
                     v.sort();
@@ -483,7 +510,10 @@ mod tests {
                 infallible(introsort::<_, true>(&mut s, n));
             }
             let log = n.ilog2() as u64 + 1;
-            assert!(comparisons < 6 * n as u64 * log, "{comparisons} comparisons for {n} keys");
+            assert!(
+                comparisons < 6 * n as u64 * log,
+                "{comparisons} comparisons for {n} keys"
+            );
             // Every partition only made progress by about two elements until the limit on
             // the depth was reached.
             assert!(comparisons > n as u64 * log, "the input was too easy");
@@ -510,7 +540,11 @@ mod tests {
                 };
                 let r = unsafe {
                     let mut s = Items::new(a.as_mut_ptr().cast(), 4, cmp).unwrap();
-                    if heap { heapsort(&mut s, 0, n) } else { introsort::<_, true>(&mut s, n) }
+                    if heap {
+                        heapsort(&mut s, 0, n)
+                    } else {
+                        introsort::<_, true>(&mut s, n)
+                    }
                 };
                 if let Err(at) = r {
                     assert_eq!(at, limit + 1, "comparison was called after an error");

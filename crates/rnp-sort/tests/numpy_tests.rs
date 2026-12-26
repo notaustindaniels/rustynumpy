@@ -10,8 +10,8 @@ use core::fmt::Debug;
 use rnp_math::{c64, c128, f16};
 use rnp_sort::strings::{self, Chars};
 use rnp_sort::{
-    Datetime64, IndexOutOfRange, Side, SortError, SortKey, SortKind, argpartition,
-    argsearchsorted, argsort, generic, lexsort, partition, prepare_kth, searchsorted, sort,
+    Datetime64, IndexOutOfRange, Side, SortError, SortKey, SortKind, argpartition, argsearchsorted,
+    argsort, generic, lexsort, partition, prepare_kth, searchsorted, sort,
 };
 
 const KINDS: [SortKind; 3] = [SortKind::Quick, SortKind::Heap, SortKind::Stable];
@@ -140,7 +140,11 @@ struct View {
 
 impl View {
     fn new<T>(v: &[T]) -> View {
-        View { ptr: v.as_ptr().cast(), len: v.len(), stride: size_of::<T>() as isize }
+        View {
+            ptr: v.as_ptr().cast(),
+            len: v.len(),
+            stride: size_of::<T>() as isize,
+        }
     }
 }
 
@@ -158,12 +162,32 @@ unsafe fn search_view<T: SortKey>(
     unsafe {
         match sorter {
             None => {
-                searchsorted::<T>(a.ptr, keys.ptr, ret, len, num, a.stride, keys.stride, INDEX, side);
+                searchsorted::<T>(
+                    a.ptr,
+                    keys.ptr,
+                    ret,
+                    len,
+                    num,
+                    a.stride,
+                    keys.stride,
+                    INDEX,
+                    side,
+                );
             }
             Some(s) => {
                 assert_eq!(s.len, a.len);
                 argsearchsorted::<T>(
-                    a.ptr, keys.ptr, s.ptr, ret, len, num, a.stride, keys.stride, s.stride, INDEX, side,
+                    a.ptr,
+                    keys.ptr,
+                    s.ptr,
+                    ret,
+                    len,
+                    num,
+                    a.stride,
+                    keys.stride,
+                    s.stride,
+                    INDEX,
+                    side,
                 )?;
             }
         }
@@ -201,7 +225,10 @@ struct Elements {
 
 impl Elements {
     fn new<const N: usize>(elements: &[[u8; N]]) -> Elements {
-        Elements { bytes: elements.concat(), size: N }
+        Elements {
+            bytes: elements.concat(),
+            size: N,
+        }
     }
 
     /// Encodes strings like `np.array(strings, dtype='S')` or `'U'`.
@@ -217,7 +244,14 @@ impl Elements {
                 }
             }
         }
-        Elements { bytes, size: if chars == Chars::Bytes { length } else { 4 * length } }
+        Elements {
+            bytes,
+            size: if chars == Chars::Bytes {
+                length
+            } else {
+                4 * length
+            },
+        }
     }
 
     fn len(&self) -> usize {
@@ -227,7 +261,10 @@ impl Elements {
     fn take(&self, perm: &[isize]) -> Elements {
         let element = |&i: &isize| &self.bytes[i as usize * self.size..][..self.size];
         let bytes = perm.iter().flat_map(element).copied().collect();
-        Elements { bytes, size: self.size }
+        Elements {
+            bytes,
+            size: self.size,
+        }
     }
 
     fn reversed(&self) -> Elements {
@@ -237,8 +274,17 @@ impl Elements {
     fn sort_strings(&self, chars: Chars, kind: SortKind, descending: bool) -> Elements {
         let mut a = self.clone();
         // SAFETY: the vector has that many strings of that size.
-        unsafe { strings::sort(a.bytes.as_mut_ptr(), self.len(), a.size, chars, kind, descending) }
-            .unwrap();
+        unsafe {
+            strings::sort(
+                a.bytes.as_mut_ptr(),
+                self.len(),
+                a.size,
+                chars,
+                kind,
+                descending,
+            )
+        }
+        .unwrap();
         a
     }
 
@@ -262,7 +308,10 @@ impl Elements {
         // SAFETY: the comparison only gets pointers to elements.
         unsafe {
             let mut cmp = |x: *const u8, y: *const u8| {
-                cmp(x.cast::<T>().read_unaligned(), y.cast::<T>().read_unaligned())
+                cmp(
+                    x.cast::<T>().read_unaligned(),
+                    y.cast::<T>().read_unaligned(),
+                )
             };
             generic::sort(a.bytes.as_mut_ptr(), n, self.size, kind, &mut cmp)?;
             let (keys, p) = (self.bytes.as_ptr(), perm.as_mut_ptr());
@@ -274,7 +323,9 @@ impl Elements {
 
 /// `chr(i)` appended to a common prefix.
 fn strings_with_prefix() -> Vec<String> {
-    (0..101u8).map(|i| format!("aaaaaaaa{}", i as char)).collect()
+    (0..101u8)
+        .map(|i| format!("aaaaaaaa{}", i as char))
+        .collect()
 }
 
 // --- Sorting -----------------------------------------------------------------------------
@@ -285,7 +336,11 @@ fn test_sort() {
     let a = [nan, 1.0, 0.0];
     let re = [nan, nan, nan, 1.0, 0.0, 1.0, 1.0, 0.0, 0.0];
     let im = [nan, 1.0, 0.0, nan, nan, 1.0, 0.0, 1.0, 0.0];
-    let z: Vec<c128> = re.iter().zip(im).map(|(&re, im)| c128::new(re, im)).collect();
+    let z: Vec<c128> = re
+        .iter()
+        .zip(im)
+        .map(|(&re, im)| c128::new(re, im))
+        .collect();
     for kind in KINDS {
         assert_same(&np_sort(&a, kind, false), &reversed(&a), kind);
         assert_same(&np_sort(&z, kind, false), &reversed(&z), kind);
@@ -315,7 +370,9 @@ fn test_sort_signed() {
 fn test_sort_complex() {
     fn check<T: SortKey + Debug>(new: impl Fn(i32, i32) -> T) {
         for real in [false, true] {
-            let a: Vec<T> = (-50..51).map(|x| if real { new(1, x) } else { new(x, 1) }).collect();
+            let a: Vec<T> = (-50..51)
+                .map(|x| if real { new(1, x) } else { new(x, 1) })
+                .collect();
             for kind in KINDS {
                 assert_same(&np_sort(&a, kind, false), &a, kind);
                 assert_same(&np_sort(&reversed(&a), kind, false), &a, kind);
@@ -341,10 +398,16 @@ fn test_sort_string() {
 #[test]
 fn test_sort_object() {
     let objects: Vec<Box<i32>> = (0..101).map(Box::new).collect();
-    let pointers: Vec<[u8; size_of::<usize>()]> =
-        objects.iter().map(|x| core::ptr::from_ref::<i32>(x).addr().to_ne_bytes()).collect();
+    let pointers: Vec<[u8; size_of::<usize>()]> = objects
+        .iter()
+        .map(|x| core::ptr::from_ref::<i32>(x).addr().to_ne_bytes())
+        .collect();
     let a = Elements::new(&pointers);
-    let value = |p: usize| objects.iter().find(|x| core::ptr::from_ref::<i32>(x).addr() == p);
+    let value = |p: usize| {
+        objects
+            .iter()
+            .find(|x| core::ptr::from_ref::<i32>(x).addr() == p)
+    };
     let cmp = |x: usize, y: usize| Ok::<_, ()>(value(x).cmp(&value(y)));
     for kind in KINDS {
         assert_eq!(a.sort_by(kind, cmp), Ok((a.clone(), identity(101))));
@@ -390,7 +453,9 @@ fn test_sort_size_0() {
 fn test_sort_bad_ordering() {
     let a = Elements::new(&[[0u8; 8]; 100]);
     for kind in KINDS {
-        let (sorted, mut perm) = a.sort_by(kind, |_: u64, _: u64| Ok::<_, ()>(Ordering::Less)).unwrap();
+        let (sorted, mut perm) = a
+            .sort_by(kind, |_: u64, _: u64| Ok::<_, ()>(Ordering::Less))
+            .unwrap();
         assert_eq!(sorted, a);
         perm.sort();
         assert_eq!(perm, identity(100));
@@ -401,7 +466,9 @@ fn test_sort_bad_ordering() {
 fn test_void_sort() {
     let mut random = Random(0);
     for _ in 0..4 {
-        let v: Vec<[u8; 4]> = (0..1000).map(|_| (random.next() as u32).to_ne_bytes()).collect();
+        let v: Vec<[u8; 4]> = (0..1000)
+            .map(|_| (random.next() as u32).to_ne_bytes())
+            .collect();
         let mut expected = v.clone();
         expected.sort();
         let sorted = Elements::new(&v).sort_strings(Chars::Bytes, SortKind::Quick, false);
@@ -413,7 +480,11 @@ fn test_void_sort() {
 fn test_sort_raises() {
     let numbers: Vec<[u8; 8]> = [0u64, 77, 1].map(u64::to_ne_bytes).to_vec();
     let cmp = |x: u64, y: u64| {
-        if x == 77 || y == 77 { Err("not comparable") } else { Ok(x.cmp(&y)) }
+        if x == 77 || y == 77 {
+            Err("not comparable")
+        } else {
+            Ok(x.cmp(&y))
+        }
     };
     for kind in KINDS {
         let error = SortError::Compare("not comparable");
@@ -441,7 +512,10 @@ fn check_argsort_of_range<T: Small>() {
     let a: Vec<T> = arange(0..101);
     for kind in KINDS {
         assert_eq!(np_argsort(&a, kind, false), identity(101));
-        assert_eq!(np_argsort(&reversed(&a), kind, false), reversed(&identity(101)));
+        assert_eq!(
+            np_argsort(&reversed(&a), kind, false),
+            reversed(&identity(101))
+        );
     }
 }
 
@@ -449,25 +523,40 @@ fn check_argsort_of_range<T: Small>() {
 fn test_argsort() {
     for_types!(check_argsort_of_range(): i32 u32 f32 Datetime64);
     for real in [false, true] {
-        let new = |x: i32| if real { c128::new(x.into(), 1.0) } else { c128::new(1.0, x.into()) };
+        let new = |x: i32| {
+            if real {
+                c128::new(x.into(), 1.0)
+            } else {
+                c128::new(1.0, x.into())
+            }
+        };
         let a: Vec<c128> = (0..101).map(new).collect();
         for kind in KINDS {
             assert_eq!(np_argsort(&a, kind, false), identity(101));
-            assert_eq!(np_argsort(&reversed(&a), kind, false), reversed(&identity(101)));
+            assert_eq!(
+                np_argsort(&reversed(&a), kind, false),
+                reversed(&identity(101))
+            );
         }
     }
     for chars in [Chars::Bytes, Chars::Ucs4] {
         let a = Elements::strings(&strings_with_prefix(), chars);
         for kind in KINDS {
             assert_eq!(a.argsort_strings(chars, kind, false), identity(101));
-            assert_eq!(a.reversed().argsort_strings(chars, kind, false), reversed(&identity(101)));
+            assert_eq!(
+                a.reversed().argsort_strings(chars, kind, false),
+                reversed(&identity(101))
+            );
         }
     }
 
     // check that stable argsorts are stable
     let r = identity(100);
     assert_eq!(np_argsort(&[0.0f64; 100], SortKind::Stable, false), r);
-    assert_eq!(np_argsort(&[c128::new(0.0, 0.0); 100], SortKind::Stable, false), r);
+    assert_eq!(
+        np_argsort(&[c128::new(0.0, 0.0); 100], SortKind::Stable, false),
+        r
+    );
     for chars in [Chars::Bytes, Chars::Ucs4] {
         let a = Elements::strings(&vec!["aaaaaaaaa".to_string(); 100], chars);
         assert_eq!(a.argsort_strings(chars, SortKind::Stable, false), r);
@@ -488,12 +577,19 @@ fn check_directions<T: SortKey + Debug>(a: &[T]) {
     }
     for kind in KINDS {
         for descending in DIRECTIONS {
-            let order = if descending { reversed(&identity(a.len())) } else { identity(a.len()) };
+            let order = if descending {
+                reversed(&identity(a.len()))
+            } else {
+                identity(a.len())
+            };
             let sorted = take(a, &order);
             assert_same(&np_sort(a, kind, descending), &sorted, kind);
             assert_same(&np_sort(&shuffled, kind, descending), &sorted, kind);
             assert_eq!(np_argsort(a, kind, descending), order);
-            assert_eq!(np_argsort(&shuffled, kind, descending), take(&inverse, &order));
+            assert_eq!(
+                np_argsort(&shuffled, kind, descending),
+                take(&inverse, &order)
+            );
         }
     }
 }
@@ -501,14 +597,23 @@ fn check_directions<T: SortKey + Debug>(a: &[T]) {
 /// Checks that every tenth element of `a`, which is replaced by `nan`, ends up at the end.
 fn check_directions_with_nan<T: SortKey + Debug>(a: &[T], nan: T) {
     let mut a = a.to_vec();
-    let numbers: Vec<T> = a.iter().enumerate().filter(|(i, _)| i % 10 != 0).map(|x| *x.1).collect();
+    let numbers: Vec<T> = a
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| i % 10 != 0)
+        .map(|x| *x.1)
+        .collect();
     a.iter_mut().step_by(10).for_each(|x| *x = nan);
     let nans = vec![nan; a.len() - numbers.len()];
     let mut shuffled = a.clone();
     Random(0).shuffle(&mut shuffled);
     for kind in KINDS {
         for descending in DIRECTIONS {
-            let numbers = if descending { reversed(&numbers) } else { numbers.clone() };
+            let numbers = if descending {
+                reversed(&numbers)
+            } else {
+                numbers.clone()
+            };
             let expected = [numbers, nans.clone()].concat();
             for v in [&a, &shuffled] {
                 assert_same(&np_sort(v, kind, descending), &expected, kind);
@@ -563,8 +668,10 @@ fn test_sort_descending_complex_lexorder() {
             Random(seed).shuffle(&mut a);
             for kind in KINDS {
                 for descending in DIRECTIONS {
-                    let b: Vec<(f64, f64)> =
-                        np_sort(&a, kind, descending).into_iter().map(&parts).collect();
+                    let b: Vec<(f64, f64)> = np_sort(&a, kind, descending)
+                        .into_iter()
+                        .map(&parts)
+                        .collect();
                     for (i, (re, im)) in b.iter().enumerate() {
                         assert_eq!(re.is_nan(), i >= 200);
                         assert_eq!(im.is_nan(), (100..200).contains(&i) || i >= 300);
@@ -577,7 +684,10 @@ fn test_sort_descending_complex_lexorder() {
             }
         }
     }
-    check(|re, im| c64::new(re as f32, im as f32), |z| (z.re.into(), z.im.into()));
+    check(
+        |re, im| c64::new(re as f32, im as f32),
+        |z| (z.re.into(), z.im.into()),
+    );
     check(c128::new, |z| (z.re, z.im));
 }
 
@@ -601,7 +711,11 @@ fn test_sort_descending_string() {
         for kind in KINDS {
             for descending in DIRECTIONS {
                 let sorted = if descending { a.reversed() } else { a.clone() };
-                let order = if descending { reversed(&identity(101)) } else { identity(101) };
+                let order = if descending {
+                    reversed(&identity(101))
+                } else {
+                    identity(101)
+                };
                 assert_eq!(a.sort_strings(chars, kind, descending), sorted);
                 assert_eq!(a.take(&perm).sort_strings(chars, kind, descending), sorted);
                 assert_eq!(a.argsort_strings(chars, kind, descending), order);
@@ -618,10 +732,18 @@ fn test_argsort_stable_bool_int_duplicates() {
         let a = [values, values].concat();
         let n = values.len() as isize;
         for descending in DIRECTIONS {
-            let one = if descending { reversed(&identity(values.len())) } else { identity(values.len()) };
+            let one = if descending {
+                reversed(&identity(values.len()))
+            } else {
+                identity(values.len())
+            };
             let expected: Vec<isize> = one.iter().flat_map(|&i| [i, i + n]).collect();
             assert_eq!(np_argsort(&a, SortKind::Stable, descending), expected);
-            assert_same(&np_sort(&a, SortKind::Stable, descending), &take(&a, &expected), values);
+            assert_same(
+                &np_sort(&a, SortKind::Stable, descending),
+                &take(&a, &expected),
+                values,
+            );
         }
     }
     check(&[false, true]);
@@ -654,16 +776,27 @@ fn test_searchsorted_complex() {
     let nan = f64::NAN;
     let re = [0.0, 0.0, 1.0, 1.0, 0.0, 1.0, nan, nan, nan];
     let im = [0.0, 1.0, 0.0, 1.0, nan, nan, 0.0, 1.0, nan];
-    let a: Vec<c128> = re.iter().zip(im).map(|(&re, im)| c128::new(re, im)).collect();
+    let a: Vec<c128> = re
+        .iter()
+        .zip(im)
+        .map(|(&re, im)| c128::new(re, im))
+        .collect();
     assert_eq!(np_searchsorted(&a, &a, Side::Left), identity(9));
-    assert_eq!(np_searchsorted(&a, &a, Side::Right), [1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    assert_eq!(
+        np_searchsorted(&a, &a, Side::Right),
+        [1, 2, 3, 4, 5, 6, 7, 8, 9]
+    );
     assert_eq!(np_searchsorted(&[0i32, 128], &[128], Side::Left), [1]);
 }
 
 #[test]
 fn test_searchsorted_n_elements() {
     let keys = [0.0, 1.0, 2.0];
-    for (n, left, right) in [(0, [0, 0, 0], [0, 0, 0]), (1, [0, 0, 1], [0, 1, 1]), (2, [0, 0, 2], [0, 2, 2])] {
+    for (n, left, right) in [
+        (0, [0, 0, 0], [0, 0, 0]),
+        (1, [0, 0, 1], [0, 1, 1]),
+        (2, [0, 0, 2], [0, 2, 2]),
+    ] {
         let a = vec![1.0f64; n];
         assert_eq!(np_searchsorted(&a, &keys, Side::Left), left);
         assert_eq!(np_searchsorted(&a, &keys, Side::Right), right);
@@ -678,7 +811,14 @@ fn unaligned(v: &[i64]) -> (Vec<u8>, View) {
         to.copy_from_slice(&x.to_ne_bytes());
     }
     let ptr = memory[offset..].as_ptr();
-    (memory, View { ptr, len: v.len(), stride: 8 })
+    (
+        memory,
+        View {
+            ptr,
+            len: v.len(),
+            stride: 8,
+        },
+    )
 }
 
 #[test]
@@ -689,8 +829,14 @@ fn test_searchsorted_unaligned_array() {
     for (array, keys) in [(odd, View::new(&a)), (View::new(&a), odd), (odd, odd)] {
         // SAFETY: these are views of numbers of that type.
         unsafe {
-            assert_eq!(search_view::<i64>(array, keys, Side::Left, None).unwrap(), identity(10));
-            assert_eq!(search_view::<i64>(array, keys, Side::Right, None).unwrap(), next);
+            assert_eq!(
+                search_view::<i64>(array, keys, Side::Left, None).unwrap(),
+                identity(10)
+            );
+            assert_eq!(
+                search_view::<i64>(array, keys, Side::Right, None).unwrap(),
+                next
+            );
         }
     }
 }
@@ -720,10 +866,12 @@ fn test_searchsorted_type_specific() {
 /// Long strings that differ near the end.
 #[test]
 fn test_searchsorted_unicode() {
-    let text: Vec<String> = [185, 186, 187, 189, 190, 191, 192, 193, 194, 195, 196, 197, 198, 199]
-        .iter()
-        .map(|i| format!("P:\\20x_dapi_cy3\\20x_dapi_cy3_20100{i}_1"))
-        .collect();
+    let text: Vec<String> = [
+        185, 186, 187, 189, 190, 191, 192, 193, 194, 195, 196, 197, 198, 199,
+    ]
+    .iter()
+    .map(|i| format!("P:\\20x_dapi_cy3\\20x_dapi_cy3_20100{i}_1"))
+    .collect();
     for chars in [Chars::Bytes, Chars::Ucs4, Chars::Ucs4Swapped] {
         let a = Elements::strings(&text, chars);
         let (n, size, stride) = (a.len() as isize, a.size, a.size as isize);
@@ -731,7 +879,9 @@ fn test_searchsorted_unicode() {
             let mut found = vec![-1isize; text.len()];
             let (p, ret) = (a.bytes.as_ptr(), found.as_mut_ptr().cast());
             // SAFETY: the lengths and strides are those of the vectors.
-            unsafe { strings::searchsorted(p, p, ret, n, n, stride, stride, INDEX, size, chars, side) };
+            unsafe {
+                strings::searchsorted(p, p, ret, n, n, stride, stride, INDEX, size, chars, side)
+            };
             assert_eq!(found, (first..first + n).collect::<Vec<_>>());
         }
     }
@@ -740,7 +890,11 @@ fn test_searchsorted_unicode() {
 #[test]
 fn test_searchsorted_with_invalid_sorter() {
     let a = [5i64, 2, 1, 3, 4];
-    for (key, sorter) in [(4, [0, 1, 2, 3, 5]), (0, [-1, 0, 1, 2, 3]), (0, [4, 0, -1, 2, 3])] {
+    for (key, sorter) in [
+        (4, [0, 1, 2, 3, 5]),
+        (0, [-1, 0, 1, 2, 3]),
+        (0, [4, 0, -1, 2, 3]),
+    ] {
         let found = np_searchsorted_with_sorter(&a, &[key], Side::Left, &sorter);
         assert_eq!(found, Err(IndexOutOfRange));
     }
@@ -754,7 +908,10 @@ fn test_searchsorted_with_sorter() {
     let s = np_argsort(&a, SortKind::Quick, false);
     let k: Vec<f64> = (0..20).map(|i| f64::from(i) / 19.0).collect();
     let found = np_searchsorted(&np_sort(&a, SortKind::Quick, false), &k, Side::Left);
-    assert_eq!(np_searchsorted_with_sorter(&a, &k, Side::Left, &s), Ok(found));
+    assert_eq!(
+        np_searchsorted_with_sorter(&a, &k, Side::Left, &s),
+        Ok(found)
+    );
 
     let a = [0i64, 1, 2, 3, 5].repeat(20);
     let s = np_argsort(&a, SortKind::Quick, false);
@@ -786,7 +943,10 @@ fn test_searchsorted_with_sorter() {
         assert_eq!(found(&a, Side::Left), [3, 4, 1, 2, 0]);
         assert_eq!(found(&a, Side::Right), [4, 5, 2, 3, 1]);
         assert_eq!(found(&[], Side::Left), []);
-        assert_eq!(np_searchsorted_with_sorter(&[], &a, Side::Left, &[]), Ok(vec![0; 5]));
+        assert_eq!(
+            np_searchsorted_with_sorter(&[], &a, Side::Left, &[]),
+            Ok(vec![0; 5])
+        );
     }
     for_types!(check(): i8 u8 i16 u16 i32 u32 i64 u64 f16 f32 f64 c64 c128 Datetime64);
     let found = |side| np_searchsorted_with_sorter(&[true, false], &[true, false], side, &[1, 0]);
@@ -796,7 +956,11 @@ fn test_searchsorted_with_sorter() {
     // a sorter that is not contiguous
     let a = [3i64, 4, 1, 2, 0];
     let s = [4isize, -1, 2, -1, 3, -1, 0, -1, 1, -1];
-    let sorter = View { ptr: s.as_ptr().cast(), len: 5, stride: 2 * INDEX };
+    let sorter = View {
+        ptr: s.as_ptr().cast(),
+        len: 5,
+        stride: 2 * INDEX,
+    };
     // SAFETY: these are views of numbers of that type.
     unsafe {
         let search = |side| search_view::<i64>(View::new(&a), View::new(&a), side, Some(sorter));
@@ -814,7 +978,10 @@ fn check_partition<T: SortKey + Debug>(d: &[T], kth: &[isize]) {
     for p in [np_partition(d, kth), take(d, &np_argpartition(d, kth))] {
         assert_same(&np_sort(&p, SortKind::Stable, false), &sorted, kth);
         for k in prepare_kth(kth, d.len()).unwrap() {
-            assert!(!p[k].less(&sorted[k]) && !sorted[k].less(&p[k]), "{kth:?} {p:?}");
+            assert!(
+                !p[k].less(&sorted[k]) && !sorted[k].less(&p[k]),
+                "{kth:?} {p:?}"
+            );
             assert!(p[..k].iter().all(|x| !p[k].less(x)), "{kth:?} {p:?}");
             assert!(p[k..].iter().all(|x| !x.less(&p[k])), "{kth:?} {p:?}");
         }
@@ -826,8 +993,17 @@ fn test_partition() {
     assert_eq!(np_partition::<f64>(&[], &[]), []);
     check_partition(&[1.0f64], &[0]);
     let short: [&[i64]; 11] = [
-        &[2, 1], &[1, 2], &[1, 1], &[3, 2, 1], &[1, 2, 3], &[2, 1, 3], &[2, 3, 1], &[1, 1, 1],
-        &[1, 2, 2], &[2, 2, 1], &[1, 2, 1],
+        &[2, 1],
+        &[1, 2],
+        &[1, 1],
+        &[3, 2, 1],
+        &[1, 2, 3],
+        &[2, 1, 3],
+        &[2, 3, 1],
+        &[1, 1, 1],
+        &[1, 2, 2],
+        &[2, 2, 1],
+        &[1, 2, 1],
     ];
     for r in short {
         for k in 0..r.len() as isize {
@@ -866,7 +1042,10 @@ fn test_partition() {
     // max
     let mut d = [1.0f64; 10];
     d[1] = 4.0;
-    for p in [np_partition(&d, &[2, -1]), take(&d, &np_argpartition(&d, &[2, -1]))] {
+    for p in [
+        np_partition(&d, &[2, -1]),
+        take(&d, &np_argpartition(&d, &[2, -1])),
+    ] {
         assert_eq!((p[2], p[9]), (1.0, 4.0));
     }
     d[1] = f64::NAN;
@@ -905,7 +1084,10 @@ fn test_partition() {
 #[test]
 fn test_partition_iterative() {
     let kth = [0, 1, 2, 429, 231];
-    assert_eq!(prepare_kth(&kth, 17).unwrap_err().to_string(), "kth(=429) out of bounds (17)");
+    assert_eq!(
+        prepare_kth(&kth, 17).unwrap_err().to_string(),
+        "kth(=429) out of bounds (17)"
+    );
 
     let d = [3i64, 4, 2, 1];
     check_partition(&d, &[0, 3]);
@@ -937,7 +1119,11 @@ fn test_partition_iterative() {
 /// Elements with a comparison function, and strings.
 #[test]
 fn test_partition_cdtype() {
-    let people = [("Galahad", 1.7, 38), ("Arthur", 1.8, 41), ("Lancelot", 1.9, 38)];
+    let people = [
+        ("Galahad", 1.7, 38),
+        ("Arthur", 1.8, 41),
+        ("Lancelot", 1.9, 38),
+    ];
     let elements: Vec<[u8; 22]> = people
         .iter()
         .map(|(name, height, age)| {
@@ -1007,7 +1193,10 @@ fn test_argpartition_gh5524() {
 fn test_partition_out_of_range() {
     for (kth, shown) in [(10, 10), (-11, -1)] {
         let error = prepare_kth(&[kth], 10).unwrap_err();
-        assert_eq!(error.to_string(), format!("kth(={shown}) out of bounds (10)"));
+        assert_eq!(
+            error.to_string(),
+            format!("kth(={shown}) out of bounds (10)")
+        );
     }
 }
 
@@ -1037,7 +1226,11 @@ fn test_lexsort_basic() {
         let b = [0, 4, 5, 6, 2, 3].map(T::small);
         let expected = [0, 4, 2, 1, 3, 5];
         assert_eq!(lexsort2(&b, &a), expected);
-        assert_same(&take(&a, &expected), &np_sort(&a, SortKind::Quick, false), "sorted");
+        assert_same(
+            &take(&a, &expected),
+            &np_sort(&a, SortKind::Quick, false),
+            "sorted",
+        );
     }
     for_types!(check(): u8 u16 u32 u64 i8 i16 i32 i64 f16 f32 f64);
 }
@@ -1112,9 +1305,16 @@ fn test_sort_float16() {
     // Zeros have to be equal, but not to have the same signs.
     let sorted = |kind| -> Vec<f16> {
         let unsigned = |x: f16| if x.is_zero() { f16::ZERO } else { x };
-        np_sort(&data, kind, false).into_iter().map(unsigned).collect()
+        np_sort(&data, kind, false)
+            .into_iter()
+            .map(unsigned)
+            .collect()
     };
-    assert_same(&sorted(SortKind::Quick), &sorted(SortKind::Heap), "all numbers");
+    assert_same(
+        &sorted(SortKind::Quick),
+        &sorted(SortKind::Heap),
+        "all numbers",
+    );
 }
 
 macro_rules! random_integers {
@@ -1146,7 +1346,10 @@ fn test_sort_int() {
 #[track_caller]
 fn assert_arg_sorted<T: SortKey>(v: &[T]) {
     let perm = np_argsort(v, SortKind::Quick, false);
-    assert!(perm.windows(2).all(|w| !v[w[1] as usize].less(&v[w[0] as usize])));
+    assert!(
+        perm.windows(2)
+            .all(|w| !v[w[1] as usize].less(&v[w[0] as usize]))
+    );
     let mut all = perm.clone();
     all.sort();
     assert_eq!(all, identity(v.len()));

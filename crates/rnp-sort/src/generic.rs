@@ -233,9 +233,12 @@ where
     F: FnMut(Operand, *const u8, *const u8) -> Result<Ordering, E>,
 {
     let element = |i: isize| Some(unsafe { arr.offset(i * arr_str) });
-    let expect = |i: isize| prefetch(arr.wrapping_offset(i * arr_str));
+    // The position after the last one may be expected. It need not have an address.
+    let expect = |i: isize| prefetch(arr.wrapping_offset(i.wrapping_mul(arr_str)));
     let found = unsafe {
-        generic_search(element, expect, key, ret, arr_len, key_len, key_str, ret_str, side, cmp)
+        generic_search(
+            element, expect, key, ret, arr_len, key_len, key_str, ret_str, side, cmp,
+        )
     };
     match found {
         Ok(()) => Ok(()),
@@ -268,12 +271,18 @@ pub unsafe fn argsearchsorted<E, F>(
 where
     F: FnMut(Operand, *const u8, *const u8) -> Result<Ordering, E>,
 {
-    let expect = |i: isize| prefetch(sort.wrapping_offset(i * sort_str));
+    let expect = |i: isize| prefetch(sort.wrapping_offset(i.wrapping_mul(sort_str)));
     let element = |i: isize| unsafe {
         let index = sort.offset(i * sort_str).cast::<isize>().read_unaligned();
-        (0..arr_len).contains(&index).then(|| arr.offset(index * arr_str))
+        (0..arr_len)
+            .contains(&index)
+            .then(|| arr.offset(index * arr_str))
     };
-    unsafe { generic_search(element, expect, key, ret, arr_len, key_len, key_str, ret_str, side, cmp) }
+    unsafe {
+        generic_search(
+            element, expect, key, ret, arr_len, key_len, key_str, ret_str, side, cmp,
+        )
+    }
 }
 
 #[cfg(test)]
@@ -294,7 +303,10 @@ mod tests {
         (0..n)
             .map(|i| {
                 x = x.wrapping_mul(1664525).wrapping_add(1013904223);
-                Record { key: ((x >> 10) % modulus) as u16, id: i as u32 }
+                Record {
+                    key: ((x >> 10) % modulus) as u16,
+                    id: i as u32,
+                }
             })
             .collect()
     }
@@ -402,7 +414,8 @@ mod tests {
                         std::panic::resume_unwind(Box::new(()));
                     }
                     seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
-                    Ok([Ordering::Less, Ordering::Equal, Ordering::Greater][(seed >> 16) as usize % 3])
+                    Ok([Ordering::Less, Ordering::Equal, Ordering::Greater]
+                        [(seed >> 16) as usize % 3])
                 };
                 let mut a = v.clone();
                 let mut perm: Vec<isize> = (0..n as isize).collect();
@@ -431,7 +444,8 @@ mod tests {
     fn search_reuses_bounds() {
         let arr: Vec<u32> = (0..1000).map(|i| i / 3).collect();
         let mut keys: Vec<u32> = (0..400).collect();
-        let cmp = |a: *const u8, b: *const u8| unsafe { *a.cast::<u32>() }.cmp(&unsafe { *b.cast() });
+        let cmp =
+            |a: *const u8, b: *const u8| unsafe { *a.cast::<u32>() }.cmp(&unsafe { *b.cast() });
         for order in 0..3 {
             if order == 1 {
                 keys.reverse();
@@ -490,7 +504,11 @@ mod tests {
                 Side::Left,
                 |_, a, b| {
                     calls += 1;
-                    if calls == 4 { Err("boom") } else { Ok((*a).cmp(&*b)) }
+                    if calls == 4 {
+                        Err("boom")
+                    } else {
+                        Ok((*a).cmp(&*b))
+                    }
                 },
             )
         };

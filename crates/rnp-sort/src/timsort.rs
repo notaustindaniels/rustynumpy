@@ -198,7 +198,12 @@ unsafe fn merge_left<S: MergeSeq>(
         seq.save(p1, l1);
         seq.copy(p1, right);
         right += 1;
-        let mut merge = Merge { seq, gap: p1 + 1, saved: 0, left: l1 };
+        let mut merge = Merge {
+            seq,
+            gap: p1 + 1,
+            saved: 0,
+            left: l1,
+        };
         while merge.left != 0 && right < end {
             if merge.seq.lt_saved(right, merge.saved)? {
                 merge.seq.copy(merge.gap, right);
@@ -229,7 +234,12 @@ unsafe fn merge_right<S: MergeSeq>(
         let mut lend = p2 - 1;
         seq.copy(p2 + l2 - 1, lend);
         // The gap is always `lend..lend + left`.
-        let mut merge = Merge { seq, gap: lend, saved: 0, left: l2 };
+        let mut merge = Merge {
+            seq,
+            gap: lend,
+            saved: 0,
+            left: l2,
+        };
         while merge.left != 0 && lend > p1 {
             if merge.seq.saved_lt(merge.left - 1, lend - 1)? {
                 merge.seq.copy(lend + merge.left - 1, lend - 1);
@@ -245,11 +255,7 @@ unsafe fn merge_right<S: MergeSeq>(
 }
 
 /// Merges two adjacent runs (`merge_at_`).
-unsafe fn merge_at<S: MergeSeq>(
-    seq: &mut S,
-    a: Run,
-    b: Run,
-) -> Result<(), SortError<S::Err>> {
+unsafe fn merge_at<S: MergeSeq>(seq: &mut S, a: Run, b: Run) -> Result<(), SortError<S::Err>> {
     unsafe {
         // Elements of the left run that are not greater than the first element
         // of the right one are already in place.
@@ -340,10 +346,7 @@ impl Runs {
     }
 
     /// `try_collapse_`: restores timsort's invariants on the run lengths.
-    unsafe fn try_collapse<S: MergeSeq>(
-        &mut self,
-        seq: &mut S,
-    ) -> Result<(), SortError<S::Err>> {
+    unsafe fn try_collapse<S: MergeSeq>(&mut self, seq: &mut S) -> Result<(), SortError<S::Err>> {
         while self.top > 1 {
             let top = self.top;
             let len = |back: usize| self.stack[top - back].len;
@@ -361,10 +364,7 @@ impl Runs {
     }
 
     /// `force_collapse_`: merges everything that is left.
-    unsafe fn force_collapse<S: MergeSeq>(
-        &mut self,
-        seq: &mut S,
-    ) -> Result<(), SortError<S::Err>> {
+    unsafe fn force_collapse<S: MergeSeq>(&mut self, seq: &mut S) -> Result<(), SortError<S::Err>> {
         while self.top > 1 {
             let top = self.top;
             let at = if top > 2 && self.stack[top - 3].len <= self.stack[top - 1].len {
@@ -397,14 +397,21 @@ pub(crate) unsafe fn timsort<S: MergeSeq>(
         // Small arrays should not have to wait for the stack to be cleared.
         return Ok(());
     }
-    let mut runs = Runs { stack: [Run::default(); RUN_STACK_SIZE], top: 0 };
+    let mut runs = Runs {
+        stack: [Run::default(); RUN_STACK_SIZE],
+        top: 0,
+    };
     let mut l = 0;
     loop {
         unsafe {
             if policy == MergePolicy::Power {
                 runs.found_new_run(seq, n, num)?;
             }
-            runs.stack[runs.top] = Run { start: l, len: n, power: 0 };
+            runs.stack[runs.top] = Run {
+                start: l,
+                len: n,
+                power: 0,
+            };
             runs.top += 1;
             if policy == MergePolicy::Classic {
                 runs.try_collapse(seq)?;
@@ -419,11 +426,7 @@ pub(crate) unsafe fn timsort<S: MergeSeq>(
 }
 
 /// `npy_mergesort0`
-unsafe fn mergesort_range<S: MergeSeq>(
-    seq: &mut S,
-    l: usize,
-    r: usize,
-) -> Result<(), S::Err> {
+unsafe fn mergesort_range<S: MergeSeq>(seq: &mut S, l: usize, r: usize) -> Result<(), S::Err> {
     unsafe {
         if r - l <= SMALL_MERGESORT {
             return insertion_sort(seq, l, (l + 1).min(r), r);
@@ -433,7 +436,12 @@ unsafe fn mergesort_range<S: MergeSeq>(
         mergesort_range(seq, m, r)?;
         seq.save(l, m - l);
         let mut right = m;
-        let mut merge = Merge { seq, gap: l, saved: 0, left: m - l };
+        let mut merge = Merge {
+            seq,
+            gap: l,
+            saved: 0,
+            left: m - l,
+        };
         while merge.left != 0 && right < r {
             if merge.seq.lt_saved(right, merge.saved)? {
                 merge.seq.copy(merge.gap, right);

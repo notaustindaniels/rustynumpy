@@ -166,7 +166,11 @@ fn fill_hole<T: Copy>(heap: &mut [T], mut hole: usize, x: T, less: &impl Fn(T, T
     loop {
         let right = 2 * hole + 2;
         let child = if right < heap.len() {
-            if less(heap[right], heap[right - 1]) { right - 1 } else { right }
+            if less(heap[right], heap[right - 1]) {
+                right - 1
+            } else {
+                right
+            }
         } else if right == heap.len() {
             right - 1
         } else {

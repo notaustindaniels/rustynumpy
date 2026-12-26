@@ -135,7 +135,11 @@ macro_rules! lanes_8x32 {
         #[inline(always)]
         unsafe fn load_masked(mask: __m256i, p: *const Self::Key) -> __m256i {
             unsafe {
-                Self::select(mask, _mm256_maskload_epi32(p.cast(), mask), Self::splat(Self::MAX))
+                Self::select(
+                    mask,
+                    _mm256_maskload_epi32(p.cast(), mask),
+                    Self::splat(Self::MAX),
+                )
             }
         }
         #[inline(always)]
@@ -209,7 +213,11 @@ macro_rules! lanes_4x64 {
         #[inline(always)]
         unsafe fn load_masked(mask: __m256i, p: *const Self::Key) -> __m256i {
             unsafe {
-                Self::select(mask, _mm256_maskload_epi64(p.cast(), mask), Self::splat(Self::MAX))
+                Self::select(
+                    mask,
+                    _mm256_maskload_epi64(p.cast(), mask),
+                    Self::splat(Self::MAX),
+                )
             }
         }
         #[inline(always)]
@@ -344,7 +352,12 @@ vector_256! {
 /// Loads four keys through indices.
 macro_rules! gather_4 {
     ($keys:ident, $index:ident, $set:ident($int:ty)) => {{
-        let key = |i: usize| $keys.cast::<$int>().add(*$index.add(i) as usize).read_unaligned();
+        let key = |i: usize| {
+            $keys
+                .cast::<$int>()
+                .add(*$index.add(i) as usize)
+                .read_unaligned()
+        };
         $set(key(3), key(2), key(1), key(0))
     }};
 }

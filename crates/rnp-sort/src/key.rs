@@ -155,7 +155,7 @@ pub trait SortKey: Copy + Send + Sync + sealed::Sealed + 'static {
     /// The three-way comparison of `PyArray_ArrFuncs.compare`, as used for the
     /// fields of structured dtypes.
     ///
-    /// It agrees with [`less`](Self::less) except for [`f16`], where NumPy's
+    /// It agrees with [`less`](Self::less) except for [`struct@f16`], where NumPy's
     /// `HALF_compare` places NaN *before* every other value.
     #[inline]
     fn compare(&self, other: &Self) -> Ordering {
@@ -468,7 +468,11 @@ impl SortKey for Datetime64 {
     fn rank<const DESC: bool>(self) -> u64 {
         // Subtracting one wraps NaT around to the largest value and keeps the
         // order of all other values. In descending order NaT is last anyway.
-        if DESC { self.0.rank::<true>() } else { self.0.wrapping_sub(1).rank::<false>() }
+        if DESC {
+            self.0.rank::<true>()
+        } else {
+            self.0.wrapping_sub(1).rank::<false>()
+        }
     }
     #[inline(always)]
     fn from_rank(rank: u64) -> Datetime64 {
@@ -516,7 +520,11 @@ mod tests {
             }
             (a & 0x7fff) < (b & 0x7fff)
         };
-        if isnan(b) { !isnan(a) } else { !isnan(a) && lt_nonan(a, b) }
+        if isnan(b) {
+            !isnan(a)
+        } else {
+            !isnan(a) && lt_nonan(a, b)
+        }
     }
 
     #[test]
@@ -533,7 +541,11 @@ mod tests {
                 assert_eq!(x.less(&y), half_less(a, b), "{a:#x} < {b:#x}");
                 assert_eq!(y.less(&x), half_less(b, a), "{b:#x} < {a:#x}");
                 assert_eq!(x.less_equal(&y), !half_less(b, a), "{a:#x} <= {b:#x}");
-                let greater = if nan(b) { !nan(a) } else { !nan(a) && half_less(b, a) };
+                let greater = if nan(b) {
+                    !nan(a)
+                } else {
+                    !nan(a) && half_less(b, a)
+                };
                 assert_eq!(x.greater(&y), greater, "{a:#x} > {b:#x}");
             }
         }
@@ -556,7 +568,17 @@ mod tests {
         let v = |x: i64| Datetime64(x);
         let less = |a: i64, b: i64| a != i64::MIN && (b == i64::MIN || a < b);
         let greater = |a: i64, b: i64| a != i64::MIN && (b == i64::MIN || b < a);
-        let probes = [i64::MIN, i64::MIN + 1, -5, -1, 0, 1, 7, i64::MAX - 1, i64::MAX];
+        let probes = [
+            i64::MIN,
+            i64::MIN + 1,
+            -5,
+            -1,
+            0,
+            1,
+            7,
+            i64::MAX - 1,
+            i64::MAX,
+        ];
         for a in probes {
             for b in probes {
                 assert_eq!(v(a).less(&v(b)), less(a, b), "{a} < {b}");
@@ -574,7 +596,11 @@ mod tests {
                 let (x, y) = (a.rank::<false>(), b.rank::<false>());
                 assert_eq!(x < y, a.less(b), "{a:?} < {b:?}");
                 assert_eq!(x == y, !a.less(b) && !b.less(a), "{a:?} == {b:?}");
-                assert_eq!(a.rank::<true>() < b.rank::<true>(), a.greater(b), "{a:?} > {b:?}");
+                assert_eq!(
+                    a.rank::<true>() < b.rank::<true>(),
+                    a.greater(b),
+                    "{a:?} > {b:?}"
+                );
             }
             // The inverse gives a key that compares equal.
             let back = T::from_rank(a.rank::<false>());
@@ -586,21 +612,44 @@ mod tests {
     fn ranks_order_like_keys() {
         let tiny = f64::from_bits(1);
         let f = [
-            0.0, -0.0, tiny, -tiny, 1e-310, 1.0, -1.0, 1.5, -1.5, f64::MAX, f64::MIN,
-            f64::INFINITY, f64::NEG_INFINITY, f64::NAN, -f64::NAN, f64::from_bits(!0),
+            0.0,
+            -0.0,
+            tiny,
+            -tiny,
+            1e-310,
+            1.0,
+            -1.0,
+            1.5,
+            -1.5,
+            f64::MAX,
+            f64::MIN,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NAN,
+            -f64::NAN,
+            f64::from_bits(!0),
             f64::from_bits(0x7ff0_0000_0000_0001),
         ];
         check_ranks(&f);
         let mut g = f.map(|x| x as f32).to_vec();
-        g.extend([f32::from_bits(1), f32::from_bits(0x8000_0001), f32::from_bits(0x7f80_0001)]);
+        g.extend([
+            f32::from_bits(1),
+            f32::from_bits(0x8000_0001),
+            f32::from_bits(0x7f80_0001),
+        ]);
         check_ranks(&g);
         let h: Vec<f16> = (0..=u16::MAX).step_by(97).map(f16::from_bits).collect();
         check_ranks(&h);
         let pairs = |v: &[f64]| -> Vec<c128> {
-            v.iter().flat_map(|&re| v.iter().map(move |&im| c128::new(re, im))).collect()
+            v.iter()
+                .flat_map(|&re| v.iter().map(move |&im| c128::new(re, im)))
+                .collect()
         };
         check_ranks(&pairs(&f));
-        let z: Vec<c64> = g.iter().flat_map(|&a| g.iter().map(move |&b| c64::new(a, b))).collect();
+        let z: Vec<c64> = g
+            .iter()
+            .flat_map(|&a| g.iter().map(move |&b| c64::new(a, b)))
+            .collect();
         check_ranks(&z);
         let i = [i64::MIN, i64::MIN + 1, -1, 0, 1, i64::MAX - 1, i64::MAX];
         check_ranks(&i);
@@ -629,7 +678,16 @@ mod tests {
                 assert_eq!(back.to_bits(), bits);
             }
         }
-        for x in [f64::MIN, -1.0, -5e-324, 0.0, 5e-324, 1.0, f64::MAX, f64::NEG_INFINITY] {
+        for x in [
+            f64::MIN,
+            -1.0,
+            -5e-324,
+            0.0,
+            5e-324,
+            1.0,
+            f64::MAX,
+            f64::NEG_INFINITY,
+        ] {
             assert_eq!(f64::from_rank(x.rank::<false>()).to_bits(), x.to_bits());
             let z = c128::new(x, -2.0 * x + 1.0);
             assert_eq!(c128::from_rank(z.rank::<false>()), z);
@@ -656,7 +714,16 @@ mod tests {
 
     #[test]
     fn orders_are_strict_weak() {
-        let f = [f64::NEG_INFINITY, -1.0, -0.0, 0.0, 1.0, f64::INFINITY, f64::NAN, -f64::NAN];
+        let f = [
+            f64::NEG_INFINITY,
+            -1.0,
+            -0.0,
+            0.0,
+            1.0,
+            f64::INFINITY,
+            f64::NAN,
+            -f64::NAN,
+        ];
         check_strict_weak(&f);
         check_strict_weak(&f.map(|x| x as f32));
         check_strict_weak(&f.map(f16::from_f64));
@@ -667,7 +734,10 @@ mod tests {
             }
         }
         check_strict_weak(&z);
-        let z: Vec<c64> = z.iter().map(|z| c64::new(z.re as f32, z.im as f32)).collect();
+        let z: Vec<c64> = z
+            .iter()
+            .map(|z| c64::new(z.re as f32, z.im as f32))
+            .collect();
         check_strict_weak(&z);
         check_strict_weak(&[i64::MIN, -1, 0, 1, i64::MAX].map(Datetime64));
         check_strict_weak(&[i64::MIN, -1, 0, 1, i64::MAX]);

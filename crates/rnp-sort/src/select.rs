@@ -36,7 +36,10 @@ impl Default for PivotStack {
 impl PivotStack {
     /// An empty stack, to be used for exactly one array.
     pub const fn new() -> PivotStack {
-        PivotStack { pivots: [0; MAX_PIVOTS], len: 0 }
+        PivotStack {
+            pivots: [0; MAX_PIVOTS],
+            len: 0,
+        }
     }
 
     /// Forgets all pivots, so that the stack can be used for another array.
@@ -80,16 +83,20 @@ fn store_pivot(pivots: &mut Option<&mut PivotStack>, pivot: isize, kth: isize) {
 }
 
 /// Checks and normalises the `kth` argument of a partition like NumPy's
-/// `partition_prep_kth_array`: negative values count from the end and the result
-/// is sorted, as [`partition`](crate::partition) and
-/// [`introselect`](crate::introselect) require.
+/// `partition_prep_kth_array`: negative values count from the end. The result is
+/// sorted, the order in which [`introselect`](crate::introselect) has to be called.
+/// [`partition`](crate::partition) accepts any order.
 ///
 /// NumPy skips the bounds check for arrays without any elements, so there is no
 /// need to call this for them.
 pub fn prepare_kth(kth: &[isize], len: usize) -> Result<Vec<usize>, KthOutOfBounds> {
     let mut out = Vec::with_capacity(kth.len());
     for &k in kth {
-        let k = if k < 0 { k.wrapping_add(len as isize) } else { k };
+        let k = if k < 0 {
+            k.wrapping_add(len as isize)
+        } else {
+            k
+        };
         if k < 0 || k as usize >= len {
             return Err(KthOutOfBounds { kth: k, len });
         }
@@ -417,7 +424,9 @@ mod tests {
     fn worst_case_input() {
         for n in [100usize, 1000, 20_000] {
             // The shape np.roll(np.arange(x), x // 2).
-            let v: Vec<u32> = (0..n as u32).map(|i| (i + n as u32 / 2) % n as u32).collect();
+            let v: Vec<u32> = (0..n as u32)
+                .map(|i| (i + n as u32 / 2) % n as u32)
+                .collect();
             for kth in [3, n / 3, n / 2, n - 2, n - 1] {
                 check(&v, kth);
             }
@@ -440,7 +449,9 @@ mod tests {
     #[test]
     fn pivots_are_reused() {
         let n = 5000usize;
-        let v: Vec<u32> = (0..n as u32).map(|i| i.wrapping_mul(2654435761) >> 12).collect();
+        let v: Vec<u32> = (0..n as u32)
+            .map(|i| i.wrapping_mul(2654435761) >> 12)
+            .collect();
         let mut sorted = v.clone();
         sorted.sort();
         let kths = [0usize, 7, 8, 100, 100, 101, 2500, 2501, 4000, 4998, 4999];

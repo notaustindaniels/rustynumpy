@@ -66,7 +66,11 @@ pub(super) unsafe fn partition<V: KeyVector>(
     n: usize,
     pivot: V::Key,
 ) -> Split<V::Key> {
-    let unroll = if n <= 8 * UNROLL * V::LANES { 1 } else { UNROLL };
+    let unroll = if n <= 8 * UNROLL * V::LANES {
+        1
+    } else {
+        UNROLL
+    };
     let mut left = 0;
     let mut right = n;
     let (mut smallest, mut biggest) = (V::MAX, V::MIN);
@@ -86,7 +90,11 @@ pub(super) unsafe fn partition<V: KeyVector>(
         }
     }
     if left == right {
-        return Split { mid: left, smallest, biggest };
+        return Split {
+            mid: left,
+            smallest,
+            biggest,
+        };
     }
 
     unsafe {
@@ -99,7 +107,11 @@ pub(super) unsafe fn partition<V: KeyVector>(
             low: left,
             high: right,
         };
-        if unroll == 1 { state.run::<1>(left, right) } else { state.run::<UNROLL>(left, right) }
+        if unroll == 1 {
+            state.run::<1>(left, right)
+        } else {
+            state.run::<UNROLL>(left, right)
+        }
         Split {
             mid: state.low,
             smallest: V::reduce_min(state.min),
@@ -184,7 +196,7 @@ impl<V: KeyVector> Partition<V> {
     unsafe fn get_block<const BLOCK: usize>(&self, from: usize) -> [(V::Reg, IndexReg<V>); BLOCK] {
         unsafe {
             let mut regs = [self.get(from); BLOCK];
-            unroll!(BLOCK, |i| if i > 0 {
+            unroll!(BLOCK, |i| if i != 0 {
                 regs[i] = self.get(from + i * V::LANES)
             });
             regs

@@ -62,7 +62,10 @@ pub fn start(perm: &mut [isize]) {
 /// If an element of `perm` is not a valid index into `key`.
 pub fn by_key<T: SortKey>(key: &[T], perm: &mut [isize]) -> Result<(), NoMemory> {
     let valid = perm.iter().all(|&i| (i as usize) < key.len());
-    assert!(valid, "the permutation refers to elements that do not exist");
+    assert!(
+        valid,
+        "the permutation refers to elements that do not exist"
+    );
     // SAFETY: just checked.
     unsafe { stable_argsort::<T, false>(key.as_ptr(), perm) }
 }
@@ -176,12 +179,21 @@ mod tests {
             let n = elements.len();
             let mut bytes = vec![0xa5; gap * n + 2];
             let odd = (bytes.as_ptr().addr() + 1) % 2;
-            let first = odd + if stride < 0 { gap * n.saturating_sub(1) } else { 0 };
+            let first = odd
+                + if stride < 0 {
+                    gap * n.saturating_sub(1)
+                } else {
+                    0
+                };
             for (i, x) in elements.iter().enumerate() {
                 let at = first.wrapping_add_signed(stride * i as isize);
                 bytes[at..at + N].copy_from_slice(x);
             }
-            Memory { bytes, stride, first }
+            Memory {
+                bytes,
+                stride,
+                first,
+            }
         }
 
         fn ptr(&self) -> *const u8 {
@@ -242,7 +254,13 @@ mod tests {
     #[test]
     fn strided_and_swapped_keys() {
         let numbers = |n: i64| (0..n).map(|i| (i * 7919) % 101 - 50);
-        let part = |i: i64| if i % 17 == 0 { f64::NAN } else { (i % 5) as f64 - 2.0 };
+        let part = |i: i64| {
+            if i % 17 == 0 {
+                f64::NAN
+            } else {
+                (i % 5) as f64 - 2.0
+            }
+        };
         check_orders! {
             i8: 1, numbers(90).map(|x| x as i8).collect();
             u16: 2, numbers(90).map(|x| x as u16).collect();
@@ -261,7 +279,11 @@ mod tests {
 
     #[test]
     fn numpy_sorts_swapped_complex_numbers_by_their_imaginary_part() {
-        let z = [c128::new(1.0, 2.0), c128::new(2.0, 1.0), c128::new(1.0, 1.0)];
+        let z = [
+            c128::new(1.0, 2.0),
+            c128::new(2.0, 1.0),
+            c128::new(1.0, 1.0),
+        ];
         let swapped = z.map(SortKey::swap_bytes);
         let order_by = |order| {
             let mut perm = identity(3);
@@ -304,11 +326,18 @@ mod tests {
             let swapped = Memory::new(&text(true), stride);
             assert_eq!(order_by(&swapped, 8, true, ByteOrder::Swapped), [2, 0, 1]);
             // np.lexsort((np.array(['ab', 'ba', 'aa'], '>U2'),))
-            assert_eq!(order_by(&swapped, 8, true, ByteOrder::SwappedAsInNumPy), [2, 1, 0]);
+            assert_eq!(
+                order_by(&swapped, 8, true, ByteOrder::SwappedAsInNumPy),
+                [2, 1, 0]
+            );
 
             // The byte order means nothing for bytes, nor for empty strings.
             let bytes = Memory::new(&[*b"bx", *b"ay", *b"ax"], stride);
-            for order in [ByteOrder::Native, ByteOrder::Swapped, ByteOrder::SwappedAsInNumPy] {
+            for order in [
+                ByteOrder::Native,
+                ByteOrder::Swapped,
+                ByteOrder::SwappedAsInNumPy,
+            ] {
                 assert_eq!(order_by(&bytes, 2, false, order), [2, 1, 0]);
                 assert_eq!(order_by(&bytes, 0, true, order), [0, 1, 2]);
             }
@@ -343,7 +372,11 @@ mod tests {
         let cmp = |a: *const u8, b: *const u8| {
             // SAFETY: called with pointers to elements of `v`.
             let (a, b) = unsafe { (a.cast::<i32>().read(), b.cast::<i32>().read()) };
-            if a == 1 || b == 1 { Err("one") } else { Ok(a.cmp(&b)) }
+            if a == 1 || b == 1 {
+                Err("one")
+            } else {
+                Ok(a.cmp(&b))
+            }
         };
         // SAFETY: `v` has as many elements as `perm`.
         unsafe {

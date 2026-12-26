@@ -52,8 +52,9 @@ pub fn detected_level() -> SimdLevel {
         macro_rules! all_detected {
             ($($feature:tt),*) => { true $(&& std::arch::is_x86_feature_detected!($feature))* };
         }
-        if !all_detected!("popcnt", "avx", "avx2", "f16c", "fma", "bmi1", "bmi2", "lzcnt", "movbe")
-        {
+        if !all_detected!(
+            "popcnt", "avx", "avx2", "f16c", "fma", "bmi1", "bmi2", "lzcnt", "movbe"
+        ) {
             return SimdLevel::Scalar;
         }
         if !all_detected!("avx512f", "avx512cd", "avx512bw", "avx512dq", "avx512vl") {

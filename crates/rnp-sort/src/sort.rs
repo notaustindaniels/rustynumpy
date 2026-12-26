@@ -110,7 +110,11 @@ pub(crate) unsafe fn has_few_runs<S: MergeSeq<Err = Infallible>>(
 ///
 /// Only a stable sort can fail.
 pub fn sort<T: SortKey>(v: &mut [T], kind: SortKind, descending: bool) -> Result<(), NoMemory> {
-    if descending { sort_in::<T, true>(v, kind) } else { sort_in::<T, false>(v, kind) }
+    if descending {
+        sort_in::<T, true>(v, kind)
+    } else {
+        sort_in::<T, false>(v, kind)
+    }
 }
 
 fn sort_in<T: SortKey, const DESC: bool>(v: &mut [T], kind: SortKind) -> Result<(), NoMemory> {
@@ -138,9 +142,9 @@ fn sort_in<T: SortKey, const DESC: bool>(v: &mut [T], kind: SortKind) -> Result<
 /// `v` alone.
 fn fast_sort<T: SortKey, const DESC: bool>(v: &mut [T], kind: SortKind) -> bool {
     let (p, n) = (v.as_mut_ptr(), v.len());
-    // SAFETY: the kind identifies the type, apart from bytes and `Datetime64`. Those
-    // have the layout of the integers they are treated as, and integers of the same
-    // size take the place of booleans, which merely change places.
+    // SAFETY: the kind identifies the type. The elements are treated either as what they
+    // are or as integers of the same size and alignment. The sorts of integers only write
+    // values that they have read, so booleans remain valid.
     let sorted = unsafe {
         match T::KIND {
             Kind::Bool | Kind::U8 => sort_bytes(from_raw_parts_mut(p.cast(), n), 0),
@@ -234,7 +238,11 @@ struct Special {
 }
 
 fn find_special<T: Float>(v: &[T]) -> Special {
-    let mut found = Special { zero: false, neg_zero: false, nan: false };
+    let mut found = Special {
+        zero: false,
+        neg_zero: false,
+        nan: false,
+    };
     for &x in v {
         found.zero |= x.bits() == 0;
         found.neg_zero |= x.bits() == T::NEG_ZERO.bits();
@@ -319,21 +327,20 @@ fn sort_floats<T: Float, const DESC: bool>(v: &mut [T], kind: SortKind) -> bool 
 /// zeros and the bits of NaN get lost.
 fn sort_by_rank<T: SortKey>(v: &mut [T]) {
     const { assert!(size_of::<T>() == size_of::<T::Rank>()) };
-    let p = v.as_mut_ptr();
+    let (p, n) = (v.as_mut_ptr(), v.len());
     let ranks = p.cast::<T::Rank>();
     assert!(ranks.is_aligned());
     // SAFETY: ranks have the size of keys and are aligned. Every element is read as
-    // what it was last written.
+    // what it was last written. `v` is not used while the pointers are.
     unsafe {
-        for i in 0..v.len() {
+        for i in 0..n {
             *ranks.add(i) = (*p.add(i)).rank::<false>();
         }
-        let ranks = from_raw_parts_mut(ranks, v.len());
-        if size_of::<T>() != 8 || !simd::qsort(p.cast::<u64>(), v.len()) {
-            ranks.sort_unstable();
+        if size_of::<T>() != 8 || !simd::qsort(p.cast::<u64>(), n) {
+            from_raw_parts_mut(ranks, n).sort_unstable();
         }
-        for i in 0..v.len() {
-            *p.add(i) = T::from_rank(*p.cast::<T::Rank>().add(i));
+        for i in 0..n {
+            *p.add(i) = T::from_rank(*ranks.add(i));
         }
     }
 }
@@ -378,7 +385,11 @@ pub fn argsort<T: SortKey>(
 }
 
 fn fill_identity(len: usize, perm: &mut [isize]) {
-    assert_eq!(len, perm.len(), "the permutation must be as long as the keys");
+    assert_eq!(
+        len,
+        perm.len(),
+        "the permutation must be as long as the keys"
+    );
     for (i, p) in perm.iter_mut().enumerate() {
         *p = i as isize;
     }
@@ -494,7 +505,11 @@ unsafe fn sort_packed<R: Rank>(perm: *mut isize, n: usize, rank: impl Fn(isize) 
         let Ok(buffer) = Buffer::<u64>::with_len(if identity { 0 } else { n }) else {
             return false;
         };
-        let packed = if identity { perm.cast::<u64>() } else { buffer.ptr() };
+        let packed = if identity {
+            perm.cast::<u64>()
+        } else {
+            buffer.ptr()
+        };
         for i in 0..n {
             *packed.add(i) = rank(*perm.add(i)).low_bits() << 32 | i as u64;
         }
@@ -523,9 +538,10 @@ unsafe fn sort_positions<R: Rank>(perm: *mut isize, n: usize, rank: impl Fn(isiz
     // are read. All positions are less than `n`.
     unsafe {
         let identity = is_identity(perm, n);
-        let (Ok(ranks), Ok(buffer)) =
-            (Buffer::<u64>::with_len(n), Buffer::<isize>::with_len(if identity { 0 } else { n }))
-        else {
+        let (Ok(ranks), Ok(buffer)) = (
+            Buffer::<u64>::with_len(n),
+            Buffer::<isize>::with_len(if identity { 0 } else { n }),
+        ) else {
             return false;
         };
         let ranks = ranks.ptr();
@@ -578,7 +594,9 @@ struct Pair<R> {
 impl<R: Rank> Ord for Pair<R> {
     #[inline(always)]
     fn cmp(&self, other: &Self) -> Ordering {
-        self.rank.cmp(&other.rank).then(self.position.cmp(&other.position))
+        self.rank
+            .cmp(&other.rank)
+            .then(self.position.cmp(&other.position))
     }
 }
 
@@ -603,7 +621,10 @@ unsafe fn sort_pairs<R: Rank>(perm: *mut isize, n: usize, rank: impl Fn(isize) -
     // is created. All positions are less than `n`.
     unsafe {
         for i in 0..n {
-            *buffer.ptr().add(i) = Pair { rank: rank(*perm.add(i)), position: i };
+            *buffer.ptr().add(i) = Pair {
+                rank: rank(*perm.add(i)),
+                position: i,
+            };
         }
         let pairs = from_raw_parts_mut(buffer.ptr(), n);
         pairs.sort_unstable();
@@ -641,7 +662,9 @@ pub fn partition<T: SortKey>(v: &mut [T], kth: &[usize]) {
         return;
     }
     let mut pivots = PivotStack::new();
-    each_in_order(kth, |k| introselect(v, k, kth.len() == 1, Some(&mut pivots)));
+    each_in_order(kth, |k| {
+        introselect(v, k, kth.len() == 1, Some(&mut pivots))
+    });
 }
 
 /// Fills `perm` with indices that partition `keys` around the positions in `kth`.
@@ -679,7 +702,9 @@ pub fn argpartition<T: SortKey>(keys: &[T], perm: &mut [isize], kth: &[usize]) {
                 select(&mut seq, 0, n, kth, Some(&mut pivots), inexact(T::KIND));
             });
         } else {
-            each_in_order(kth, |kth| argintroselect(keys, perm, kth, false, Some(&mut pivots)));
+            each_in_order(kth, |kth| {
+                argintroselect(keys, perm, kth, false, Some(&mut pivots))
+            });
         }
     }
 }
@@ -728,7 +753,14 @@ pub fn introselect<T: SortKey>(
     unsafe {
         if !only || !simd::qselect(p, n, kth) {
             let mut seq = Values::<T, false>::new(p);
-            select(&mut seq, 0, n as isize, kth as isize, pivots, inexact(T::KIND));
+            select(
+                &mut seq,
+                0,
+                n as isize,
+                kth as isize,
+                pivots,
+                inexact(T::KIND),
+            );
         }
     }
 }
@@ -759,7 +791,14 @@ pub unsafe fn argintroselect<T: SortKey>(
         if sorts_instead(T::KIND) {
             infallible(introsort::<_, false>(&mut seq, n));
         } else if !only || !simd::argselect(k, p, n, kth) {
-            select(&mut seq, 0, n as isize, kth as isize, pivots, inexact(T::KIND));
+            select(
+                &mut seq,
+                0,
+                n as isize,
+                kth as isize,
+                pivots,
+                inexact(T::KIND),
+            );
         }
     }
 }
@@ -768,7 +807,10 @@ fn check_selection(len: usize, kth: usize, pivots: Option<&PivotStack>) {
     check_kth(len, &[kth]);
     // The largest pivot is at the bottom of the stack.
     let largest = pivots.and_then(|stack| stack.as_slice().first());
-    assert!(largest.is_none_or(|&p| (p as usize) < len), "the pivots belong to a longer array");
+    assert!(
+        largest.is_none_or(|&p| (p as usize) < len),
+        "the pivots belong to a longer array"
+    );
 }
 
 #[cfg(test)]
@@ -809,7 +851,9 @@ mod tests {
             match self.below(5) {
                 0 => v.sort_by(order::<T, false>),
                 1 => v.sort_by(order::<T, true>),
-                2 => v.chunks_mut(n / 3 + 1).for_each(|run| run.sort_by(order::<T, false>)),
+                2 => v
+                    .chunks_mut(n / 3 + 1)
+                    .for_each(|run| run.sort_by(order::<T, false>)),
                 _ => {}
             }
             v
@@ -856,7 +900,9 @@ mod tests {
 
     impl TestKey for Datetime64 {
         fn special() -> Vec<Datetime64> {
-            [0, 1, i64::MIN, i64::MIN + 1, i64::MAX].map(Datetime64).to_vec()
+            [0, 1, i64::MIN, i64::MIN + 1, i64::MAX]
+                .map(Datetime64)
+                .to_vec()
         }
         fn from_random(x: u64) -> Datetime64 {
             Datetime64(x as i64)
@@ -941,13 +987,19 @@ mod tests {
             }
             // Equal elements can be in any order, but none may get lost. Vector sorts are
             // allowed to change the signs of zeros.
-            let unsigned = |x: &T| if x.rank::<false>() == T::special()[0].rank::<false>() {
-                (0, 0)
-            } else {
-                x.all_bits()
+            let unsigned = |x: &T| {
+                if x.rank::<false>() == T::special()[0].rank::<false>() {
+                    (0, 0)
+                } else {
+                    x.all_bits()
+                }
             };
             for (x, y) in a.iter().zip(&stable) {
-                assert_eq!(order::<T, DESC>(x, y), Ordering::Equal, "{kind:?} {DESC} {a:?}");
+                assert_eq!(
+                    order::<T, DESC>(x, y),
+                    Ordering::Equal,
+                    "{kind:?} {DESC} {a:?}"
+                );
             }
             let mut all: Vec<_> = a.iter().map(unsigned).collect();
             let mut expected: Vec<_> = v.iter().map(unsigned).collect();

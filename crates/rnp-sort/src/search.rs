@@ -21,7 +21,11 @@ const BLOCK: isize = 1024;
 /// right one.
 #[inline(always)]
 fn goes_right<T: SortKey, const RIGHT: bool>(element: &T, key: &T) -> bool {
-    if RIGHT { !key.less_branchless(element) } else { element.less_branchless(key) }
+    if RIGHT {
+        !key.less_branchless(element)
+    } else {
+        element.less_branchless(key)
+    }
 }
 
 /// Finds where to insert each of `key_len` keys into the sorted array `arr`
@@ -51,12 +55,24 @@ pub unsafe fn searchsorted<T: SortKey>(
     // SAFETY: forwarded from the caller. Searches only look at `0..arr_len`.
     let found = unsafe {
         match side {
-            Side::Left => {
-                search::<T, false>(|i| Some(element(i)), key, ret, arr_len, key_len, key_str, ret_str)
-            }
-            Side::Right => {
-                search::<T, true>(|i| Some(element(i)), key, ret, arr_len, key_len, key_str, ret_str)
-            }
+            Side::Left => search::<T, false>(
+                |i| Some(element(i)),
+                key,
+                ret,
+                arr_len,
+                key_len,
+                key_str,
+                ret_str,
+            ),
+            Side::Right => search::<T, true>(
+                |i| Some(element(i)),
+                key,
+                ret,
+                arr_len,
+                key_len,
+                key_str,
+                ret_str,
+            ),
         }
     };
     debug_assert!(found.is_ok());
@@ -97,12 +113,8 @@ pub unsafe fn argsearchsorted<T: SortKey>(
     // SAFETY: forwarded from the caller; `element` checks the indices.
     unsafe {
         match side {
-            Side::Left => {
-                search::<T, false>(element, key, ret, arr_len, key_len, key_str, ret_str)
-            }
-            Side::Right => {
-                search::<T, true>(element, key, ret, arr_len, key_len, key_str, ret_str)
-            }
+            Side::Left => search::<T, false>(element, key, ret, arr_len, key_len, key_str, ret_str),
+            Side::Right => search::<T, true>(element, key, ret, arr_len, key_len, key_str, ret_str),
         }
     }
 }
@@ -322,7 +334,7 @@ mod tests {
         // The same search through a shuffled copy of the array.
         let n = arr.len();
         let position = |i: usize| (i * 7 + 3) % n.max(1);
-        if n % 7 != 0 {
+        if !n.is_multiple_of(7) {
             let mut shuffled = arr.to_vec();
             let mut sorter = vec![0isize; n];
             for i in 0..n {
@@ -402,7 +414,7 @@ mod tests {
                 2,
                 -16,
                 24,
-                16,
+                2 * size_of::<isize>() as isize,
                 Side::Right,
             );
         }
@@ -411,6 +423,7 @@ mod tests {
 
     #[test]
     fn sorter_is_checked() {
+        const INDEX: isize = size_of::<isize>() as isize;
         let arr = [1i32, 2, 3, 4, 5];
         let search = |sorter: [isize; 5], keys: &[i32]| {
             let mut ret = vec![0isize; keys.len()];
@@ -424,8 +437,8 @@ mod tests {
                     keys.len() as isize,
                     4,
                     4,
-                    8,
-                    8,
+                    INDEX,
+                    INDEX,
                     Side::Left,
                 )
             }

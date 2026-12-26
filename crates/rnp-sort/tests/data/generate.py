@@ -83,6 +83,8 @@ def stream(seed, n):
 
 TYPES = ["?", "i1", "u1", "i2", "u2", "i4", "u4", "i8", "u8", "f2", "f4", "f8", "c8", "c16", "M8[s]"]
 PATTERNS = ["bits", "special", "few", "runs", "many"]
+# For floats only: elements that are equal but not the same, one kind at a time.
+FLOAT_PATTERNS = ["zeros", "nans"]
 SIZES = [0, 1, 2, 3, 5, 8, 15, 16, 17, 20, 31, 33, 64, 100, 129, 200, 257, 500, 513, 1000, 1025, 3000]
 
 
@@ -100,7 +102,7 @@ def numbers(type_index, pattern, n, salt=0):
     dtype = np.dtype(TYPES[type_index])
     part = np.dtype(f"f{dtype.itemsize // 2}") if dtype.kind == "c" else dtype
     count = n * (dtype.itemsize // part.itemsize)
-    x = stream((type_index, PATTERNS.index(pattern), n, salt), count)
+    x = stream((type_index, (PATTERNS + FLOAT_PATTERNS).index(pattern), n, salt), count)
     i = np.arange(count, dtype="u8")
     if dtype.kind == "b":
         return (x & 1).astype("u1").view("?")
@@ -109,6 +111,12 @@ def numbers(type_index, pattern, n, salt=0):
         return x.astype(unsigned).view(dtype)
     if pattern == "special":
         table = np.array(special_bits(part), "u8")
+        return table[x % len(table)].astype(unsigned).view(dtype)
+    if pattern in ("zeros", "nans"):
+        inf, one = (int(np.array(y, part).view(unsigned)) for y in (np.inf, 1))
+        top = 1 << 8 * part.itemsize - 1
+        zeros, nans = [0, top, one, one | top], [inf + 1, inf + 2, inf + 1 | top, 0, one, one | top]
+        table = np.array(zeros if pattern == "zeros" else nans, "u8")
         return table[x % len(table)].astype(unsigned).view(dtype)
     if pattern == "few":
         values = (x % 5).astype("i8") - 2
@@ -273,7 +281,7 @@ def keys_for(n):
 
 result = {"numbers": {}, "strings": {}, "records": {}, "lexsort": {}}
 for t, name in enumerate(TYPES):
-    for pattern in PATTERNS:
+    for pattern in PATTERNS + (FLOAT_PATTERNS if np.dtype(name).kind in "fc" else []):
         arrays = [numbers(t, pattern, n) for n in SIZES]
         keys = [numbers(t, pattern, keys_for(n), 1) for n in SIZES]
         operations = SORTS | DESCENDING_SORTS | HEAPSORTS | PARTITIONS

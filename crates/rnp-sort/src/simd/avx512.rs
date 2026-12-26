@@ -535,7 +535,7 @@ impl<const SELECT: bool> Vector for HalfKeys<SELECT> {
     }
     #[inline(always)]
     fn is_nan(key: i16) -> bool {
-        key < Self::MIN || key > Self::MAX
+        !(Self::MIN..=Self::MAX).contains(&key)
     }
     #[inline(always)]
     unsafe fn any_nan(r: __m512i) -> bool {
@@ -550,7 +550,13 @@ impl<const SELECT: bool> Vector for HalfKeys<SELECT> {
     }
     #[inline(always)]
     unsafe fn pivot(pivot: i16) -> __m512i {
-        unsafe { Self::splat(if SELECT && pivot < 0 { pivot + 1 } else { pivot }) }
+        unsafe {
+            Self::splat(if SELECT && pivot < 0 {
+                pivot + 1
+            } else {
+                pivot
+            })
+        }
     }
     #[inline(always)]
     unsafe fn splat(key: i16) -> __m512i {
@@ -664,7 +670,11 @@ impl Vector for F16 {
     /// zeros.
     #[inline(always)]
     fn next_above(key: f16) -> f16 {
-        if key < f16::from_bits(0) { f16::from_f64(key.to_f64() + 1.0) } else { key }
+        if key < f16::from_bits(0) {
+            f16::from_f64(key.to_f64() + 1.0)
+        } else {
+            key
+        }
     }
     #[inline(always)]
     unsafe fn splat(key: f16) -> __m512i {
@@ -702,8 +712,22 @@ impl Vector for F16 {
 /// instructions.
 macro_rules! gather_8 {
     ($keys:ident, $index:ident, $set:ident($int:ty)) => {{
-        let key = |i: usize| $keys.cast::<$int>().add(*$index.add(i) as usize).read_unaligned();
-        $set(key(7), key(6), key(5), key(4), key(3), key(2), key(1), key(0))
+        let key = |i: usize| {
+            $keys
+                .cast::<$int>()
+                .add(*$index.add(i) as usize)
+                .read_unaligned()
+        };
+        $set(
+            key(7),
+            key(6),
+            key(5),
+            key(4),
+            key(3),
+            key(2),
+            key(1),
+            key(0),
+        )
     }};
 }
 

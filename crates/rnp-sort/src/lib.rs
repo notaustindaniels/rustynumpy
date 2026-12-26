@@ -4,7 +4,7 @@
 //! ordering rules in `numpy/_core/src/common/numpy_tag.h`. It works on plain
 //! memory and knows nothing about arrays, dtypes or Python.
 //!
-//! * [`sort`], [`argsort`], [`partition`], [`argpartition`] and [`searchsorted`]
+//! * [`sort()`], [`argsort`], [`partition`], [`argpartition`] and [`searchsorted`]
 //!   handle the built-in fixed-size types described by [`SortKey`].
 //! * [`generic`] offers the same operations for elements of any byte size with a
 //!   comparison supplied by the caller, which may fail.

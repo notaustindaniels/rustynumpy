@@ -53,13 +53,21 @@ impl Chars {
 /// consist of two little-endian characters.
 #[inline(always)]
 fn word<const BYTEWISE: bool>(bytes: [u8; 8]) -> u64 {
-    if BYTEWISE { u64::from_be_bytes(bytes) } else { u64::from_le_bytes(bytes).rotate_left(32) }
+    if BYTEWISE {
+        u64::from_be_bytes(bytes)
+    } else {
+        u64::from_le_bytes(bytes).rotate_left(32)
+    }
 }
 
 /// The inverse of [`word`].
 #[inline(always)]
 fn from_word<const BYTEWISE: bool>(word: u64) -> [u8; 8] {
-    if BYTEWISE { word.to_be_bytes() } else { word.rotate_left(32).to_le_bytes() }
+    if BYTEWISE {
+        word.to_be_bytes()
+    } else {
+        word.rotate_left(32).to_le_bytes()
+    }
 }
 
 #[inline(always)]
@@ -128,7 +136,11 @@ macro_rules! with_compare {
                 $body
             }};
         }
-        if $chars.bytewise() { run!(true) } else { run!(false) }
+        if $chars.bytewise() {
+            run!(true)
+        } else {
+            run!(false)
+        }
     }};
 }
 
@@ -152,7 +164,10 @@ unsafe fn store<const N: usize, const BYTEWISE: bool>(p: *mut u8, x: u64) {
 /// `REST` is how many bytes there are after the first eight.
 unsafe fn load_wide<const REST: usize, const BYTEWISE: bool>(p: *const u8) -> Wide {
     unsafe {
-        Wide { high: load::<8, BYTEWISE>(p), low: load::<REST, BYTEWISE>(p.add(8)) }
+        Wide {
+            high: load::<8, BYTEWISE>(p),
+            low: load::<REST, BYTEWISE>(p.add(8)),
+        }
     }
 }
 
@@ -293,7 +308,18 @@ pub unsafe fn argsort(
     kind: SortKind,
     descending: bool,
 ) -> Result<(), NoMemory> {
-    unsafe { argsort_strided(keys, size as isize, perm, num, size, chars, kind, descending) }
+    unsafe {
+        argsort_strided(
+            keys,
+            size as isize,
+            perm,
+            num,
+            size,
+            chars,
+            kind,
+            descending,
+        )
+    }
 }
 
 /// [`argsort`] for strings that are `stride` bytes apart.
@@ -466,7 +492,10 @@ mod tests {
 
     impl Random {
         fn below(&mut self, n: usize) -> usize {
-            self.0 = self.0.wrapping_mul(0x5851_f42d_4c95_7f2d).wrapping_add(0x1405_7b7e_f767_814f);
+            self.0 = self
+                .0
+                .wrapping_mul(0x5851_f42d_4c95_7f2d)
+                .wrapping_add(0x1405_7b7e_f767_814f);
             (self.0 >> 33) as usize % n
         }
     }
@@ -483,7 +512,11 @@ mod tests {
                 .chunks(4)
                 .map(|x| {
                     let x = u32::from_ne_bytes(x.try_into().unwrap());
-                    if chars == Chars::Ucs4 { x } else { x.swap_bytes() }
+                    if chars == Chars::Ucs4 {
+                        x
+                    } else {
+                        x.swap_bytes()
+                    }
                 })
                 .collect(),
         }
@@ -507,16 +540,34 @@ mod tests {
             let same = if size > 0 { r.below(size + 1) } else { 0 };
             let mut bytes = vec![0x5a; gap * num + 2];
             let first = (bytes.as_ptr().addr() + 1) % 2
-                + if stride < 0 { gap * num.saturating_sub(1) } else { 0 };
+                + if stride < 0 {
+                    gap * num.saturating_sub(1)
+                } else {
+                    0
+                };
             for i in 0..num {
                 let at = first.wrapping_add_signed(stride * i as isize);
                 for (j, x) in bytes[at..at + size].iter_mut().enumerate() {
                     let random = r.below(letters) as u8;
-                    let random = if letters == 256 { random } else { random.wrapping_sub(1) };
-                    *x = if j < same && r.below(8 * num) > 0 { 77 } else { random };
+                    let random = if letters == 256 {
+                        random
+                    } else {
+                        random.wrapping_sub(1)
+                    };
+                    *x = if j < same && r.below(8 * num) > 0 {
+                        77
+                    } else {
+                        random
+                    };
                 }
             }
-            Array { bytes, first, size, stride, chars }
+            Array {
+                bytes,
+                first,
+                size,
+                stride,
+                chars,
+            }
         }
 
         fn ptr(&self) -> *const u8 {
@@ -534,7 +585,9 @@ mod tests {
 
         /// The strings in the order given by `perm`.
         fn take(&self, perm: &[isize]) -> Vec<u8> {
-            perm.iter().flat_map(|&i| self.get(i).iter().copied()).collect()
+            perm.iter()
+                .flat_map(|&i| self.get(i).iter().copied())
+                .collect()
         }
     }
 
@@ -556,9 +609,8 @@ mod tests {
                 for a in 0..40 {
                     for b in 0..40 {
                         // SAFETY: these are strings of that size.
-                        let order = unsafe {
-                            compare(v.get(a).as_ptr(), v.get(b).as_ptr(), size, chars)
-                        };
+                        let order =
+                            unsafe { compare(v.get(a).as_ptr(), v.get(b).as_ptr(), size, chars) };
                         assert_eq!(order, v.order(a, b, false), "{chars:?} {size}");
                     }
                 }
@@ -650,8 +702,10 @@ mod tests {
                                     .unwrap();
                                 let p = perm.as_mut_ptr();
                                 let keys = v.ptr();
-                                argsort_strided(keys, stride, p, num, size, chars, *kind, descending)
-                                    .unwrap();
+                                argsort_strided(
+                                    keys, stride, p, num, size, chars, *kind, descending,
+                                )
+                                .unwrap();
                             }
                             assert_eq!(perm, expected, "{chars:?} {size} {num} {stride} {kind:?}");
                             if *kind == SortKind::Stable {
@@ -703,24 +757,59 @@ mod tests {
                         // SAFETY: the pointers, lengths and strides describe the arrays.
                         unsafe {
                             searchsorted(
-                                sorted.as_ptr(), keys.ptr(), ret, n, 50, gap, -stride, INDEX, size,
-                                chars, side,
+                                sorted.as_ptr(),
+                                keys.ptr(),
+                                ret,
+                                n,
+                                50,
+                                gap,
+                                -stride,
+                                INDEX,
+                                size,
+                                chars,
+                                side,
                             );
                             assert_eq!(found, expected[..]);
                             found.fill(-1);
                             argsearchsorted(
-                                v.ptr(), keys.ptr(), perm.as_ptr().cast(), ret, n, 50, stride,
-                                -stride, INDEX, INDEX, size, chars, side,
+                                v.ptr(),
+                                keys.ptr(),
+                                perm.as_ptr().cast(),
+                                ret,
+                                n,
+                                50,
+                                stride,
+                                -stride,
+                                INDEX,
+                                INDEX,
+                                size,
+                                chars,
+                                side,
                             )
                             .unwrap();
                             assert_eq!(found, expected[..]);
                             for bad in [-1, n] {
                                 let sorter = vec![bad; num];
                                 let error = argsearchsorted(
-                                    v.ptr(), keys.ptr(), sorter.as_ptr().cast(), ret, n, 50,
-                                    stride, -stride, INDEX, INDEX, size, chars, side,
+                                    v.ptr(),
+                                    keys.ptr(),
+                                    sorter.as_ptr().cast(),
+                                    ret,
+                                    n,
+                                    50,
+                                    stride,
+                                    -stride,
+                                    INDEX,
+                                    INDEX,
+                                    size,
+                                    chars,
+                                    side,
                                 );
-                                let expected = if num > 0 { Err(IndexOutOfRange) } else { Ok(()) };
+                                let expected = if num > 0 {
+                                    Err(IndexOutOfRange)
+                                } else {
+                                    Ok(())
+                                };
                                 assert_eq!(error, expected);
                             }
                         }

@@ -125,13 +125,13 @@ pub(crate) fn sort_bytes(v: &mut [u8], flip: u8) -> bool {
     // Counting in several tables avoids a dependency between increments of the
     // same counter when neighbouring values are equal.
     let mut counts = [[0usize; 256]; 4];
-    let mut chunks = v.chunks_exact(4);
-    for chunk in &mut chunks {
+    let (chunks, remainder) = v.as_chunks::<4>();
+    for chunk in chunks {
         for (table, &x) in counts.iter_mut().zip(chunk) {
             table[x as usize] += 1;
         }
     }
-    for &x in chunks.remainder() {
+    for &x in remainder {
         counts[0][x as usize] += 1;
     }
     let mut rest = v;

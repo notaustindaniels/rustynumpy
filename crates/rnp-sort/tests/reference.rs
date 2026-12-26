@@ -44,33 +44,41 @@ enum Part {
 }
 
 impl Part {
-    /// Zeros of both signs, the ends of the range and several NaN.
-    fn special(self) -> Vec<u64> {
-        match self {
-            Part::Bool => vec![0, 1],
-            Part::Integer(bits) => {
-                let top = 1u64 << (bits - 1);
-                vec![0, 1, 2, top - 1, top, top + 1, top - 1 + top]
-            }
-            Part::Float(bits) => {
-                let top = 1u64 << (bits - 1);
-                let inf = match bits {
-                    16 => f16::INFINITY.to_bits().into(),
-                    32 => f32::INFINITY.to_bits().into(),
-                    _ => f64::INFINITY.to_bits(),
-                };
+    /// The numbers that a pattern consists of, unless it computes them.
+    fn table(self, pattern: &str) -> Vec<u64> {
+        let (Part::Integer(bits) | Part::Float(bits)) = self else {
+            return vec![];
+        };
+        let top = 1u64 << (bits - 1);
+        let (inf, one) = match bits {
+            16 => (f16::INFINITY.to_bits().into(), f16::ONE.to_bits().into()),
+            32 => (f32::INFINITY.to_bits().into(), 1f32.to_bits().into()),
+            _ => (f64::INFINITY.to_bits(), 1f64.to_bits()),
+        };
+        match (self, pattern) {
+            (Part::Integer(_), "special") => vec![0, 1, 2, top - 1, top, top + 1, top - 1 + top],
+            // Zeros of both signs, the ends of the range and several NaN.
+            (_, "special") => {
                 let positive = [0, 1, inf - 1, inf, inf + 1, top - 1];
-                positive.into_iter().chain(positive.map(|x| x | top)).collect()
+                positive
+                    .into_iter()
+                    .chain(positive.map(|x| x | top))
+                    .collect()
             }
+            (_, "zeros") => vec![0, top, one, one | top],
+            (_, "nans") => vec![inf + 1, inf + 2, (inf + 1) | top, 0, one, one | top],
+            _ => vec![],
         }
     }
 
     /// The bits of element `i` of an array, made from the random number `x`.
-    fn random(self, pattern: &str, special: &[u64], x: u64, i: u64) -> u64 {
+    fn random(self, pattern: &str, table: &[u64], x: u64, i: u64) -> u64 {
         let value = match (self, pattern) {
             (Part::Bool, _) => return x & 1,
-            (Part::Integer(bits) | Part::Float(bits), "bits") => return x & (u64::MAX >> (64 - bits)),
-            (_, "special") => return special[(x % special.len() as u64) as usize],
+            (Part::Integer(bits) | Part::Float(bits), "bits") => {
+                return x & (u64::MAX >> (64 - bits));
+            }
+            _ if !table.is_empty() => return table[(x % table.len() as u64) as usize],
             (_, "few") => (x % 5) as i64 - 2,
             (_, "runs") => {
                 let up = i % 97;
@@ -174,7 +182,8 @@ complex! {
 const TYPES: [&str; 15] = [
     "?", "i1", "u1", "i2", "u2", "i4", "u4", "i8", "u8", "f2", "f4", "f8", "c8", "c16", "M8[s]",
 ];
-const PATTERNS: [&str; 5] = ["bits", "special", "few", "runs", "many"];
+/// The last two are for floats only.
+const PATTERNS: [&str; 7] = ["bits", "special", "few", "runs", "many", "zeros", "nans"];
 
 /// Evaluates `$body` with `$t` as the type of that name.
 macro_rules! with_type {
@@ -199,11 +208,16 @@ fn position(names: &[&str], name: &str) -> usize {
 }
 
 fn random_numbers<T: Number>(name: &str, pattern: &str, n: usize, salt: usize) -> Vec<T> {
-    let seed = [position(&TYPES, name), position(&PATTERNS, pattern), n, salt];
-    let special = T::PART.special();
+    let seed = [
+        position(&TYPES, name),
+        position(&PATTERNS, pattern),
+        n,
+        salt,
+    ];
+    let table = T::PART.table(pattern);
     let parts: Vec<u64> = stream(&seed, n * T::PARTS)
         .zip(0..)
-        .map(|(x, i)| T::PART.random(pattern, &special, x, i))
+        .map(|(x, i)| T::PART.random(pattern, &table, x, i))
         .collect();
     parts.chunks(T::PARTS).map(T::from_bits).collect()
 }
@@ -260,7 +274,9 @@ fn random_records(n: usize, salt: usize) -> Vec<Record> {
             let b = (x >> 8) % 6;
             let b = if b == 5 { f64::NAN } else { b as f64 };
             r[3..11].copy_from_slice(&b.to_le_bytes());
-            r[11..14].copy_from_slice([b"\0\0\0", b"a\0\0", b"ab\0", b"\xff\0\0"][(x >> 16 & 3) as usize]);
+            r[11..14].copy_from_slice(
+                [b"\0\0\0", b"a\0\0", b"ab\0", b"\xff\0\0"][(x >> 16 & 3) as usize],
+            );
             r
         })
         .collect()
@@ -277,12 +293,16 @@ struct Digest {
 impl Digest {
     fn push(&mut self, word: u64) {
         self.position += 1;
-        self.sum = self.sum.wrapping_add(mix(word.wrapping_add(self.position.wrapping_mul(GOLDEN))));
+        self.sum = self
+            .sum
+            .wrapping_add(mix(word.wrapping_add(self.position.wrapping_mul(GOLDEN))));
     }
 
     fn numbers<T: Number>(&mut self, a: &[T]) {
         for x in a {
-            x.bits()[..T::PARTS].iter().for_each(|&word| self.push(word));
+            x.bits()[..T::PARTS]
+                .iter()
+                .for_each(|&word| self.push(word));
         }
     }
 
@@ -304,8 +324,15 @@ impl Digest {
 // --- Operations --------------------------------------------------------------------------
 
 enum Operation {
-    Sort { indirect: bool, kind: SortKind, descending: bool },
-    Partition { indirect: bool, several: bool },
+    Sort {
+        indirect: bool,
+        kind: SortKind,
+        descending: bool,
+    },
+    Partition {
+        indirect: bool,
+        several: bool,
+    },
     Search,
 }
 
@@ -315,7 +342,11 @@ impl Operation {
             Some(name) => (name, true),
             None => (name, false),
         };
-        let sort = |indirect, kind| Operation::Sort { indirect, kind, descending };
+        let sort = |indirect, kind| Operation::Sort {
+            indirect,
+            kind,
+            descending,
+        };
         match ascending {
             "sort" => sort(false, SortKind::Quick),
             "stable_sort" => sort(false, SortKind::Stable),
@@ -323,10 +354,22 @@ impl Operation {
             "argsort" => sort(true, SortKind::Quick),
             "stable_argsort" => sort(true, SortKind::Stable),
             "aheapsort" => sort(true, SortKind::Heap),
-            "partition_one" => Operation::Partition { indirect: false, several: false },
-            "partition_several" => Operation::Partition { indirect: false, several: true },
-            "argpartition_one" => Operation::Partition { indirect: true, several: false },
-            "argpartition_several" => Operation::Partition { indirect: true, several: true },
+            "partition_one" => Operation::Partition {
+                indirect: false,
+                several: false,
+            },
+            "partition_several" => Operation::Partition {
+                indirect: false,
+                several: true,
+            },
+            "argpartition_one" => Operation::Partition {
+                indirect: true,
+                several: false,
+            },
+            "argpartition_several" => Operation::Partition {
+                indirect: true,
+                several: true,
+            },
             "searchsorted" => Operation::Search,
             _ => panic!("unknown operation {name}"),
         }
@@ -338,7 +381,11 @@ fn identity(n: usize) -> Vec<isize> {
 }
 
 fn kth(n: usize, several: bool) -> Vec<usize> {
-    if several { vec![0, n / 7, n / 2, n / 2, n - 1] } else { vec![n / 3] }
+    if several {
+        vec![0, n / 7, n / 2, n / 2, n - 1]
+    } else {
+        vec![n / 3]
+    }
 }
 
 fn number_of_keys(n: usize) -> usize {
@@ -354,23 +401,37 @@ fn digest_numbers<T: Number>(operation: &str, arrays: &[Vec<T>], keys: &[Vec<T>]
     for (a, keys) in arrays.iter().zip(keys) {
         let n = a.len();
         match operation {
-            Operation::Sort { indirect: false, kind, descending } => {
+            Operation::Sort {
+                indirect: false,
+                kind,
+                descending,
+            } => {
                 let mut a = a.clone();
                 sort(&mut a, kind, descending).unwrap();
                 digest.numbers(&a);
             }
-            Operation::Sort { indirect: true, kind, descending } => {
+            Operation::Sort {
+                indirect: true,
+                kind,
+                descending,
+            } => {
                 let mut perm = vec![-1; n];
                 argsort(a, &mut perm, kind, descending).unwrap();
                 digest.indices(&perm);
             }
             Operation::Partition { .. } if n == 0 => {}
-            Operation::Partition { indirect: false, several } => {
+            Operation::Partition {
+                indirect: false,
+                several,
+            } => {
                 let mut a = a.clone();
                 partition(&mut a, &kth(n, several));
                 digest.numbers(&a);
             }
-            Operation::Partition { indirect: true, several } => {
+            Operation::Partition {
+                indirect: true,
+                several,
+            } => {
                 let mut perm = vec![-1; n];
                 argpartition(a, &mut perm, &kth(n, several));
                 digest.indices(&perm);
@@ -390,7 +451,17 @@ fn digest_numbers<T: Number>(operation: &str, arrays: &[Vec<T>], keys: &[Vec<T>]
                         searchsorted::<T>(sorted, keys, ret, len, num, size, size, INDEX, side);
                         digest.indices(&found);
                         argsearchsorted::<T>(
-                            a, keys, order.cast(), ret, len, num, size, size, INDEX, INDEX, side,
+                            a,
+                            keys,
+                            order.cast(),
+                            ret,
+                            len,
+                            num,
+                            size,
+                            size,
+                            INDEX,
+                            INDEX,
+                            side,
                         )
                         .unwrap();
                         digest.indices(&found);
@@ -416,7 +487,14 @@ trait Functions {
     fn partition(&self, a: &mut [u8], n: usize);
     fn argpartition(&self, a: &[u8], perm: &mut [isize]);
     /// Without `order` the array must be sorted.
-    fn search(&self, a: &[u8], order: Option<&[isize]>, keys: &[u8], found: &mut [isize], side: Side);
+    fn search(
+        &self,
+        a: &[u8],
+        order: Option<&[isize]>,
+        keys: &[u8],
+        found: &mut [isize],
+        side: Side,
+    );
 }
 
 impl Bytes<'_> {
@@ -426,18 +504,28 @@ impl Bytes<'_> {
         for (a, keys) in arrays.iter().zip(keys) {
             let n = a.len() / self.size;
             match operation {
-                Operation::Sort { indirect: false, kind, descending } => {
+                Operation::Sort {
+                    indirect: false,
+                    kind,
+                    descending,
+                } => {
                     let mut a = a.clone();
                     f.sort(&mut a, n, kind, descending);
                     (self.digest)(&mut digest, &a);
                 }
-                Operation::Sort { indirect: true, kind, descending } => {
+                Operation::Sort {
+                    indirect: true,
+                    kind,
+                    descending,
+                } => {
                     let mut perm = identity(n);
                     f.argsort(a, &mut perm, kind, descending);
                     digest.indices(&perm);
                 }
                 Operation::Partition { .. } if n == 0 => {}
-                Operation::Partition { indirect: false, .. } => {
+                Operation::Partition {
+                    indirect: false, ..
+                } => {
                     let mut a = a.clone();
                     f.partition(&mut a, n);
                     (self.digest)(&mut digest, &a);
@@ -475,7 +563,8 @@ struct Strings {
 // permutations are valid.
 impl Functions for Strings {
     fn sort(&self, a: &mut [u8], n: usize, kind: SortKind, descending: bool) {
-        unsafe { strings::sort(a.as_mut_ptr(), n, self.size, self.chars, kind, descending) }.unwrap();
+        unsafe { strings::sort(a.as_mut_ptr(), n, self.size, self.chars, kind, descending) }
+            .unwrap();
     }
 
     fn argsort(&self, a: &[u8], perm: &mut [isize], kind: SortKind, descending: bool) {
@@ -493,7 +582,14 @@ impl Functions for Strings {
         unsafe { strings::argpartition(a.as_ptr(), p, n, self.size, self.chars) }.unwrap();
     }
 
-    fn search(&self, a: &[u8], order: Option<&[isize]>, keys: &[u8], found: &mut [isize], side: Side) {
+    fn search(
+        &self,
+        a: &[u8],
+        order: Option<&[isize]>,
+        keys: &[u8],
+        found: &mut [isize],
+        side: Side,
+    ) {
         let (len, num) = ((a.len() / self.size) as isize, found.len() as isize);
         let (size, stride, chars) = (self.size, self.size as isize, self.chars);
         let (a, keys, ret) = (a.as_ptr(), keys.as_ptr(), found.as_mut_ptr().cast());
@@ -503,8 +599,19 @@ impl Functions for Strings {
                     a, keys, ret, len, num, stride, stride, INDEX, size, chars, side,
                 ),
                 Some(order) => strings::argsearchsorted(
-                    a, keys, order.as_ptr().cast(), ret, len, num, stride, stride, INDEX, INDEX,
-                    size, chars, side,
+                    a,
+                    keys,
+                    order.as_ptr().cast(),
+                    ret,
+                    len,
+                    num,
+                    stride,
+                    stride,
+                    INDEX,
+                    INDEX,
+                    size,
+                    chars,
+                    side,
                 )
                 .unwrap(),
             }
@@ -536,7 +643,14 @@ impl Functions for Records {
         unsafe { generic::argpartition(a.as_ptr(), p, n, 16, compare_records) }.unwrap();
     }
 
-    fn search(&self, a: &[u8], order: Option<&[isize]>, keys: &[u8], found: &mut [isize], side: Side) {
+    fn search(
+        &self,
+        a: &[u8],
+        order: Option<&[isize]>,
+        keys: &[u8],
+        found: &mut [isize],
+        side: Side,
+    ) {
         let (len, num) = ((a.len() / 16) as isize, found.len() as isize);
         let (a, keys, ret) = (a.as_ptr(), keys.as_ptr(), found.as_mut_ptr().cast());
         let compare = |_, x, y| compare_records(x, y);
@@ -545,7 +659,17 @@ impl Functions for Records {
                 None => generic::searchsorted(a, keys, ret, len, num, 16, 16, INDEX, side, compare)
                     .unwrap(),
                 Some(order) => generic::argsearchsorted(
-                    a, keys, order.as_ptr().cast(), ret, len, num, 16, 16, INDEX, INDEX, side,
+                    a,
+                    keys,
+                    order.as_ptr().cast(),
+                    ret,
+                    len,
+                    num,
+                    16,
+                    16,
+                    INDEX,
+                    INDEX,
+                    side,
                     compare,
                 )
                 .unwrap(),
@@ -557,12 +681,17 @@ impl Functions for Records {
 // --- Tests -------------------------------------------------------------------------------
 
 /// Splits lines into `N` words and the rest, and groups them by all words but the last.
-fn parse<const N: usize>(text: &'static str) -> BTreeMap<[&'static str; N], Vec<(&'static str, &'static str)>> {
+fn parse<const N: usize>(
+    text: &'static str,
+) -> BTreeMap<[&'static str; N], Vec<(&'static str, &'static str)>> {
     let mut groups = BTreeMap::<_, Vec<_>>::new();
     for line in text.lines() {
         let mut words = line.splitn(N + 2, ' ');
         let group = core::array::from_fn(|_| words.next().unwrap());
-        groups.entry(group).or_default().push((words.next().unwrap(), words.next().unwrap()));
+        groups
+            .entry(group)
+            .or_default()
+            .push((words.next().unwrap(), words.next().unwrap()));
     }
     groups
 }
@@ -576,12 +705,15 @@ fn number(digest: &str) -> u64 {
 #[test]
 fn numbers() {
     const SIZES: [usize; 22] = [
-        0, 1, 2, 3, 5, 8, 15, 16, 17, 20, 31, 33, 64, 100, 129, 200, 257, 500, 513, 1000, 1025, 3000,
+        0, 1, 2, 3, 5, 8, 15, 16, 17, 20, 31, 33, 64, 100, 129, 200, 257, 500, 513, 1000, 1025,
+        3000,
     ];
     let groups = parse::<2>(include_str!("data/numbers.txt"));
-    assert_eq!(groups.len(), TYPES.len() * PATTERNS.len());
-    let levels: Vec<SimdLevel> =
-        SimdLevel::ALL.into_iter().filter(|&level| set_max_level(level) == level).collect();
+    assert_eq!(groups.len(), 5 * TYPES.len() + 2 * 5);
+    let levels: Vec<SimdLevel> = SimdLevel::ALL
+        .into_iter()
+        .filter(|&level| set_max_level(level) == level)
+        .collect();
     let mut failures = Vec::new();
     for ([name, pattern], operations) in &groups {
         with_type!(*name, T => {
@@ -605,7 +737,12 @@ fn numbers() {
             }
         });
     }
-    assert!(failures.is_empty(), "{} differ:\n{}", failures.len(), failures.join("\n"));
+    assert!(
+        failures.is_empty(),
+        "{} differ:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
 }
 
 const STRING_SIZES: [usize; 9] = [0, 1, 2, 17, 24, 25, 60, 300, 1200];
@@ -616,10 +753,17 @@ fn strings() {
     assert_eq!(groups.len(), 26);
     for ([kind, size], operations) in groups {
         let size = size.parse().unwrap();
-        let functions = &Strings { size, chars: chars(kind) };
+        let functions = &Strings {
+            size,
+            chars: chars(kind),
+        };
         let arrays = STRING_SIZES.map(|n| random_strings(kind, size, n, 0));
         let keys = STRING_SIZES.map(|n| random_strings(kind, size, number_of_keys(n), 1));
-        let bytes = Bytes { size, functions, digest: Digest::bytes };
+        let bytes = Bytes {
+            size,
+            functions,
+            digest: Digest::bytes,
+        };
         for (operation, digest) in operations {
             let found = bytes.digest(operation, &arrays, &keys);
             assert_eq!(found, number(digest), "{kind} of {size} bytes, {operation}");
@@ -633,10 +777,18 @@ fn records() {
     let arrays = STRING_SIZES.map(|n| random_records(n, 0).concat());
     let keys = STRING_SIZES.map(|n| random_records(number_of_keys(n), 1).concat());
     let digest = |digest: &mut Digest, a: &[u8]| digest.records(a.as_chunks().0);
-    let bytes = Bytes { size: 16, functions: &Records, digest };
+    let bytes = Bytes {
+        size: 16,
+        functions: &Records,
+        digest,
+    };
     assert_eq!(groups[&["record"]].len(), 9);
     for (operation, digest) in &groups[&["record"]] {
-        assert_eq!(bytes.digest(operation, &arrays, &keys), number(digest), "{operation}");
+        assert_eq!(
+            bytes.digest(operation, &arrays, &keys),
+            number(digest),
+            "{operation}"
+        );
     }
 }
 
@@ -653,13 +805,21 @@ impl Key {
         let size = elements[0].len();
         let stride = step * size as isize;
         let gap = stride.unsigned_abs();
-        let first = if step < 0 { (elements.len() - 1) * gap } else { 0 };
+        let first = if step < 0 {
+            (elements.len() - 1) * gap
+        } else {
+            0
+        };
         let mut bytes = vec![0xcc; elements.len() * gap];
         for (i, x) in elements.iter().enumerate() {
             let at = first.wrapping_add_signed(i as isize * stride);
             bytes[at..at + size].copy_from_slice(x);
         }
-        Key { bytes, first, stride }
+        Key {
+            bytes,
+            first,
+            stride,
+        }
     }
 
     fn ptr(&self) -> *const u8 {
@@ -675,8 +835,7 @@ fn lexsort_with_mixed_keys() {
     assert_eq!(cases.lines().count(), 60);
     let mut bugs = 0;
     for case in cases.lines() {
-        let [_, n, keys, numpy, correct] =
-            case.split(' ').collect::<Vec<_>>().try_into().unwrap();
+        let [_, n, keys, numpy, correct] = case.split(' ').collect::<Vec<_>>().try_into().unwrap();
         let n: usize = n.parse().unwrap();
         bugs += (numpy != correct) as usize;
         for (order, expected) in [
@@ -696,14 +855,23 @@ fn lexsort_with_mixed_keys() {
                     let elements: Vec<Vec<u8>> = text
                         .chunks(size)
                         .map(|x| match (name, swapped) {
-                            ("U", true) => x.chunks(4).flat_map(|c| c.iter().rev()).copied().collect(),
+                            ("U", true) => {
+                                x.chunks(4).flat_map(|c| c.iter().rev()).copied().collect()
+                            }
                             _ => x.to_vec(),
                         })
                         .collect();
                     let key = Key::new(&elements, step);
                     // SAFETY: there are `n` strings.
                     unsafe {
-                        lexsort::by_string(key.ptr(), key.stride, size, name == "U", order, &mut perm)
+                        lexsort::by_string(
+                            key.ptr(),
+                            key.stride,
+                            size,
+                            name == "U",
+                            order,
+                            &mut perm,
+                        )
                     }
                     .unwrap();
                 } else {

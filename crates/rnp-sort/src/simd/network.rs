@@ -402,10 +402,7 @@ pub(super) unsafe fn argsort_array<V: KeyVector, const VECS: usize>(
         }
         for v in VECS / 2..VECS {
             masks[v] = V::first(n.saturating_sub(v * V::LANES).min(V::LANES));
-            i[v] = V::Index::load_masked(
-                V::index_mask(masks[v]),
-                index.wrapping_add(v * V::LANES),
-            );
+            i[v] = V::Index::load_masked(V::index_mask(masks[v]), index.wrapping_add(v * V::LANES));
             k[v] = V::gather_masked(masks[v], keys, i[v]);
         }
         for v in 0..VECS {
