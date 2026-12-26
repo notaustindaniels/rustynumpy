@@ -17,7 +17,7 @@
 //     angle = np.degrees(np.arctan2(dy, dx))
 //     edges = strength > 0.5 * strength.max()
 //     print(edges.sum(), np.unique(angle[edges]))
-//     gray = np.clip(strength / strength.max() * 255, 0, 255).astype(np.uint8)
+//     gray = np.clip(np.rint(strength / strength.max() * 255), 0, 255).astype(np.uint8)
 //     print(gray.dtype, gray.max())
 //     print(gray[14:19, 14:21])
 
@@ -42,7 +42,8 @@ fn main() -> np::Result<()> {
     let angle = np::degrees(np::arctan2(&dy, &dx)?)?;
     let edges = strength.greater(0.5 * strength.max(())?);
     println!("{} {}", edges.sum(())?, np::unique(angle.get(&edges)?, ())?);
-    let gray = np::clip(&strength / strength.max(())? * 255, 0, 255)?.astype(np::uint8)?;
+    let gray = np::rint(&strength / strength.max(())? * 255)?;
+    let gray = np::clip(gray, 0, 255)?.astype(np::uint8)?;
     println!("{} {}", gray.dtype(), gray.max(())?);
     println!("{}", gray.get((14..19, 14..21))?);
     Ok(())

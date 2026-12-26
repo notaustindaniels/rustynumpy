@@ -954,9 +954,13 @@ fn texts() {
         }),
     );
     t.check(
-        "[str(C([1, 2])) for C in classes]",
-        classes!(C => C::new([1, 2], ())?.to_string()),
+        "[f'{C([1, 2]):unicode}' for C in classes]",
+        classes!(C => C::new([1, 2], ())?.format(Unicode)),
     );
+    // The default depends on the system.
+    let style = if cfg!(windows) { Ascii } else { Unicode };
+    let p = Polynomial::new([1, 2], ()).unwrap();
+    assert_eq!(p.to_string(), p.format(style).to_string());
 }
 
 #[test]

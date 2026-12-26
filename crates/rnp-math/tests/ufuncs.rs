@@ -167,7 +167,7 @@ where
     let a = Arguments::<Complex<T>>::new(&r);
     // The reference data comes from glibc.
     let library = |ulps| {
-        if cfg!(target_env = "gnu") {
+        if cfg!(all(target_os = "linux", target_env = "gnu")) {
             Library(ulps)
         } else {
             OtherLibrary(ulps)
@@ -177,7 +177,12 @@ where
     check!(r, c1, &a.one, library(8), cmath: exp log sqrt sin cos tan sinh cosh tanh arcsin arccos
         arctan arcsinh arccosh arctanh exp2 expm1 log2 log10 log1p; (z));
     check!(r, c1, &a.one, QuietLibrary(8), cmath: absolute; (z));
-    check!(r, c1, &a.one, Exact, cmath: square reciprocal negative conjugate sign rint; (z));
+    check!(r, c1, &a.one, Exact, cmath: square reciprocal negative conjugate rint; (z));
+    // This divides by the absolute value, which comes from the library.
+    let lengths = r.block(&format!("absolute/{code}")).column::<T>(0);
+    let same_lengths = (a.one.iter().zip(lengths)).all(|(&z, x)| cmath::absolute(z).same(x));
+    let quotient = if same_lengths { Exact } else { Library(4) };
+    check!(r, c1, &a.one, quotient, cmath: sign; (z));
     check!(r, c1, &a.one, Quiet, cmath: isnan isinf isfinite; (z));
     // Libraries compute exp(w * log(z)), whose error grows with the exponent.
     check!(r, c2, &a.two, library(1024), cmath: power; (z, w));

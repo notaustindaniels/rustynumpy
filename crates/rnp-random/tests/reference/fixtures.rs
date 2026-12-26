@@ -85,7 +85,11 @@ impl Drawn {
                 let mut pairs = v.iter().zip(list::<f64>(expected));
                 pairs.all(|(&v, e)| close(v.into(), e, 1e-4))
             }
-            Drawn::Integer(v) => v.starts_with(&list(expected)),
+            Drawn::Integer(v) => {
+                // Large ones are rounded numbers.
+                let mut pairs = v.iter().zip(list::<i64>(expected));
+                pairs.all(|(&v, e)| v == e || close(v as f64, e as f64, 1e-9))
+            }
             Drawn::Unsigned(v) => v.starts_with(&list(expected)),
         }
     }

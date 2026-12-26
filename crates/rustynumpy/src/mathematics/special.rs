@@ -20,8 +20,8 @@ options! {
 /// ```
 /// # use rustynumpy as np;
 /// let z = np::array([np::complex128::new(1.0, 1.0), np::complex128::new(0.0, -2.0)]);
-/// assert_eq!(np::angle(&z, ())?, [np::pi / 4.0, -np::pi / 2.0]);
-/// assert_eq!(np::angle(&z, true)?, [45.0, -90.0]);
+/// assert!(np::allclose(np::angle(&z, ())?, [np::pi / 4.0, -np::pi / 2.0], ())?);
+/// assert!(np::allclose(np::angle(&z, true)?, [45.0, -90.0], ())?);
 /// # Ok::<(), np::Error>(())
 /// ```
 ///

@@ -366,7 +366,11 @@ fn case_8() {
     t.check_close("np.ma.intersect1d(a, b)", ma::intersect1d(&a, &b, ()));
     t.check_close("np.ma.greater_equal(a, b)", ma::greater_equal(&a, &b));
     t.check_close("a * b", &a * &b);
-    t.check_close("np.ma.filled(a, b)", a.filled(b.data()));
+    // Systems differ in the unsigned integers that they make from negative numbers.
+    t.check_close(
+        "np.ma.filled(a, abs(b.data))",
+        np::abs(b.data()).and_then(|b| a.filled(&b)),
+    );
     t.fails("np.ma.convolve(a, b)", ma::convolve(&a, &b, ()));
     t.check_close("np.ma.logical_and(a, b)", ma::logical_and(&a, &b));
     t.check_close("np.ma.column_stack((a, b))", ma::column_stack((&a, &b)));

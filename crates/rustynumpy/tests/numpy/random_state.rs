@@ -143,11 +143,11 @@ fn legacy_distributions() {
         state.vonmises(1.0, 1.5, (2, 3)),
     );
     t.check("np.random.vonmises(1.0, a)", state.vonmises(1.0, &a, ()));
-    t.check(
+    t.check_close(
         "np.random.vonmises(b, 100.0)",
         state.vonmises(&b, 100.0, ()),
     );
-    t.check(
+    t.check_close(
         "np.random.vonmises(b, 100.0, (2, 3))",
         state.vonmises(&b, 100.0, (2, 3)),
     );

@@ -99,10 +99,9 @@ fn paths() -> np::Result<()> {
 
     let missing = folder.0.join("none");
     let error = np::load(&missing).unwrap_err();
-    let expected = format!(
-        "[Errno 2] No such file or directory: '{}'",
-        missing.display()
-    );
+    // Python shows the path as it would have to be written in a program.
+    let shown = missing.display().to_string().replace('\\', r"\\");
+    let expected = format!("[Errno 2] No such file or directory: '{shown}'");
     assert_eq!(
         (error.kind().name(), error.message()),
         ("OSError", &expected[..])

@@ -100,7 +100,7 @@ mod tests {
         assert_eq!(pow(2.0, 10.0), 1024.0);
         // In glibc the two functions differ for about one argument in a
         // thousand.
-        #[cfg(target_env = "gnu")]
+        #[cfg(all(target_os = "linux", target_env = "gnu"))]
         assert!((0..100_000).any(|i| {
             let x = i as f64 * 1e-4 - 5.0;
             pow(2.0, x) != black_box(x).exp2()

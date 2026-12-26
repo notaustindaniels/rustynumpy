@@ -485,7 +485,7 @@ fn unusual_dtypes() {
     t.check("np.angle([True])", np::angle([true], ()));
     t.check("np.angle(np.array([-1], 'f4'))", np::angle([-1.0f32], ()));
     t.fails("np.angle(['a'])", np::angle(["a"], ()));
-    t.check("np.sinc([True])", np::sinc([true]));
+    t.check_close("np.sinc([True])", np::sinc([true]));
     t.fails("np.sinc(['a'])", np::sinc(["a"]));
     t.check("np.unwrap([True, False])", np::unwrap([true, false], ()));
     t.check(

@@ -23,7 +23,14 @@ bitwise_count sqrt rint floor ceil trunc copysign nextafter spacing modf frexp l
 signbit isnan isinf isfinite heaviside degrees radians
 """.split()
 # Types whose results are only recorded as numbers.
-INEXACT = {"power": "efdFD", "multiply": "FD", "square": "FD", "absolute": "FD", "sign": "FD"}
+INEXACT = {
+    "power": "efdFD",
+    "multiply": "FD",
+    "square": "FD",
+    "absolute": "FD",
+    "sign": "FD",
+    "sqrt": "FD",
+}
 
 UNARY = """
 exp exp2 expm1 log log2 log10 log1p sqrt cbrt sin cos tan arcsin arccos arctan sinh cosh tanh

@@ -578,8 +578,6 @@ bitwise_count Q->B 99b88669 bd5f3907
 sqrt e->e 9d23aa7b 5557980c
 sqrt f->f 3170deac 31123daa
 sqrt d->d 8fee36c4 bd22612a
-sqrt F->F d33ca2fc 2d7602a7
-sqrt D->D b5ee0ed5 50055a9a
 rint e->e b3f74cf9 60ad908f
 rint f->f fff9c949 99fb171a
 rint d->d 66e90e2a 60cd9e7d

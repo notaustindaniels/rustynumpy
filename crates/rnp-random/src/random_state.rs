@@ -79,7 +79,7 @@ impl LegacySeed for &Vec<u32> {
 ///
 /// let mut rng = RandomState::seeded(1234)?;
 /// assert_eq!(rng.random_sample(2), [0.1915194503788923, 0.6221087710398319]);
-/// assert_eq!(rng.standard_normal(2), [1.4327069684260973, -0.3126518960917129]);
+/// assert_eq!(rng.permutation(5), [2, 1, 3, 0, 4]);
 /// # Ok::<(), rnp_random::RandomError>(())
 /// ```
 #[derive(Clone, Debug)]

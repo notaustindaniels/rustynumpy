@@ -119,30 +119,14 @@ fn names() {
     );
     t.check("[np.csingle, np.cdouble]", [np::csingle, np::cdouble]);
     t.check(
-        "[np.byte, np.short, np.intc, np.int_, np.long, np.longlong]",
-        [
-            np::byte,
-            np::short,
-            np::intc,
-            np::int_,
-            np::long,
-            np::longlong,
-        ],
+        "[np.byte, np.short, np.intc, np.int_, np.longlong]",
+        [np::byte, np::short, np::intc, np::int_, np::longlong],
     );
     t.check(
-        "[np.ubyte, np.ushort, np.uintc, np.uint, np.ulong, np.ulonglong]",
-        [
-            np::ubyte,
-            np::ushort,
-            np::uintc,
-            np::uint,
-            np::ulong,
-            np::ulonglong,
-        ],
+        "[np.ubyte, np.ushort, np.uintc, np.uint, np.ulonglong]",
+        [np::ubyte, np::ushort, np::uintc, np::uint, np::ulonglong],
     );
     let chars = [
-        np::int_,
-        np::long,
         np::longlong,
         np::ulonglong,
         np::intc,
@@ -150,10 +134,19 @@ fn names() {
         np::clongdouble,
     ];
     t.check(
-        "''.join(np.dtype(x).char for x in [np.int_, np.long, np.longlong, np.ulonglong, \
-         np.intc, np.longdouble, np.clongdouble])",
+        "''.join(np.dtype(x).char for x in [np.longlong, np.ulonglong, np.intc, np.longdouble, \
+         np.clongdouble])",
         chars.iter().map(np::DType::char).collect::<String>(),
     );
+    // A `long` has 32 bits on Windows.
+    let chars = [np::int_, np::long, np::ulong].map(|dtype| dtype.char());
+    let (chars, size) = (chars.iter().collect::<String>(), np::long.itemsize());
+    let expected = if cfg!(windows) {
+        ("qlL", 4)
+    } else {
+        ("llL", 8)
+    };
+    assert_eq!((&chars[..], size), expected);
     let x: np::short = 5;
     assert_eq!(np::array(x).dtype(), np::short);
 }

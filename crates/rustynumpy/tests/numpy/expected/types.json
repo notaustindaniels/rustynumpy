@@ -33,9 +33,9 @@
   "names": {
     "[np.half, np.single, np.double]": {"tuple":[{"type":"<f2"},{"type":"<f4"},{"type":"<f8"}]},
     "[np.csingle, np.cdouble]": {"tuple":[{"type":"<c8"},{"type":"<c16"}]},
-    "[np.byte, np.short, np.intc, np.int_, np.long, np.longlong]": {"tuple":[{"type":"|i1"},{"type":"<i2"},{"type":"<i4"},{"type":"<i8"},{"type":"<i8"},{"type":"<i8"}]},
-    "[np.ubyte, np.ushort, np.uintc, np.uint, np.ulong, np.ulonglong]": {"tuple":[{"type":"|u1"},{"type":"<u2"},{"type":"<u4"},{"type":"<u8"},{"type":"<u8"},{"type":"<u8"}]},
-    "''.join(np.dtype(x).char for x in [np.int_, np.long, np.longlong, np.ulonglong, np.intc, np.longdouble, np.clongdouble])": "llqQigG"
+    "[np.byte, np.short, np.intc, np.int_, np.longlong]": {"tuple":[{"type":"|i1"},{"type":"<i2"},{"type":"<i4"},{"type":"<i8"},{"type":"<i8"}]},
+    "[np.ubyte, np.ushort, np.uintc, np.uint, np.ulonglong]": {"tuple":[{"type":"|u1"},{"type":"<u2"},{"type":"<u4"},{"type":"<u8"},{"type":"<u8"}]},
+    "''.join(np.dtype(x).char for x in [np.longlong, np.ulonglong, np.intc, np.longdouble, np.clongdouble])": "qQigG"
   },
   "groups": {
     "dtypes = np.array(['?', 'i1', 'u2', 'q', 'f2', 'g', 'F', 'm8[s]', 'M8[D]', 'S3', 'U', 'V4', 'i2,f8', 'T', '(2,)i4', '>i4'])": {"dtype":"<U6","shape":[16],"data":["?","i1","u2","q","f2","g","F","m8[s]","M8[D]","S3","U","V4","i2,f8","T","(2,)i4",">i4"]},

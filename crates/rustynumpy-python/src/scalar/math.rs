@@ -25,7 +25,7 @@ use rustynumpy_core::dtype::can_cast_safely;
 use rustynumpy_core::math::fpstatus::{FpFlags, capture, raise_invalid};
 use rustynumpy_core::math::{c64, c128, cmath, f16, half_ops, int, real};
 use rustynumpy_core::warn::{self, WarningKind};
-use std::ffi::c_int;
+use std::ffi::{c_int, c_long, c_ulong};
 use std::marker::PhantomData;
 
 /// The result of an operator.
@@ -404,9 +404,9 @@ macro_rules! kinds {
     };
 }
 kinds! {
-    Byte = i8, UByte = u8, Short = i16, UShort = u16, Int = i32, UInt = u32, Long = i64, ULong = u64,
-    LongLong = i64, ULongLong = u64, Half = f16, Float = f32, Double = f64, LongDouble = f64, CFloat = c64,
-    CDouble = c128, CLongDouble = c128,
+    Byte = i8, UByte = u8, Short = i16, UShort = u16, Int = i32, UInt = u32, Long = c_long,
+    ULong = c_ulong, LongLong = i64, ULongLong = u64, Half = f16, Float = f32, Double = f64,
+    LongDouble = f64, CFloat = c64, CDouble = c128, CLongDouble = c128,
 }
 
 fn type_of<K: Kind>() -> *mut ffi::PyTypeObject {

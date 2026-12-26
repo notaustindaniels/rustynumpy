@@ -194,9 +194,15 @@ fn path_error(error: std::io::Error, path: &Path) -> Error {
         return io_error(error);
     };
     let text = error.to_string();
-    let text = text
-        .strip_suffix(&format!(" (os error {code})"))
-        .unwrap_or(&text);
+    let (code, text) = match error.kind() {
+        // Python has the same words for these on every system.
+        std::io::ErrorKind::NotFound => (2, "No such file or directory"),
+        std::io::ErrorKind::PermissionDenied => (13, "Permission denied"),
+        _ => {
+            let suffix = format!(" (os error {code})");
+            (code, text.strip_suffix(&suffix).unwrap_or(&text))
+        }
+    };
     let path = engine::format::pyrepr::repr_str(&path.to_string_lossy());
     Error::new(ErrorKind::Os, format!("[Errno {code}] {text}: {path}"))
 }

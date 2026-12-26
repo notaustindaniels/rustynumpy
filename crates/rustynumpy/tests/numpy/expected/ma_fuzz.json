@@ -210,7 +210,7 @@
     "a * b": {"masked":{"dtype":"<f8","shape":[1,4],"data":[0.0,0.0,0.0,4.0]},"mask":{"dtype":"|b1","shape":[1,4],"data":[false,true,true,false]},"fill_value":{"dtype":"<f8","shape":[],"data":[1e+20]}},
     "np.ma.intersect1d(a, b)": {"masked":{"dtype":"<f8","shape":[2],"data":[0.0,0.0]},"mask":{"dtype":"|b1","shape":[2],"data":[false,true]},"fill_value":{"dtype":"<f8","shape":[],"data":[1e+20]}},
     "np.ma.greater_equal(a, b)": {"masked":{"dtype":"|b1","shape":[1,4],"data":[true,false,false,false]},"mask":{"dtype":"|b1","shape":[1,4],"data":[false,true,true,false]},"fill_value":{"dtype":"|b1","shape":[],"data":[true]}},
-    "np.ma.filled(a, b)": {"dtype":"<u8","shape":[1,4],"data":[0,18446744073709551614,3,1]},
+    "np.ma.filled(a, abs(b.data))": {"dtype":"<u8","shape":[1,4],"data":[0,2,3,1]},
     "np.ma.convolve(a, b)": {"error":"ValueError","message":"object too deep for desired array"},
     "np.ma.logical_and(a, b)": {"masked":{"dtype":"|b1","shape":[1,4],"data":[false,false,false,true]},"mask":{"dtype":"|b1","shape":[1,4],"data":[false,true,true,false]},"fill_value":{"dtype":"|b1","shape":[],"data":[true]}},
     "np.ma.column_stack((a, b))": {"masked":{"dtype":"<f8","shape":[1,8],"data":[0.0,0.0,3.0,1.0,0.0,0.0,0.0,4.0]},"mask":{"dtype":"|b1","shape":[1,8],"data":[false,true,false,false,false,true,true,false]},"fill_value":{"dtype":"<f8","shape":[],"data":[1e+20]}}

@@ -115,6 +115,7 @@ def hilbert(n):
 JORDAN = [[2, 1, 0], [0, 2, 1], [0, 0, 2]]
 SINGULAR = [[1, 2, 0], [2, 4, 1], [4, 8, 3]]
 NAN = [[1, 2], [np.nan, 3]]
+ROTATION = [[0, -1], [1, 0]]
 
 for t, r in ("ff", "dd", "Ff", "Dd"):
     wide = t in "dD"
@@ -162,8 +163,10 @@ for t, r in ("ff", "dd", "Ff", "Dd"):
         for a in [empty, *general, rand(5, 5, t), rand(3, 3, t) * tiny, rand(3, 3, t) * big]:
             case("eig", t + c + c, a)
             case("eigvals", t + c, a)
-        for a in [JORDAN, np.zeros((2, 2)), [[0, -1], [1, 0]], np.triu(rand(4, 4, t)), NAN]:
-            case("eig", t + c + c, a, exact=True)
+        for a in [JORDAN, np.zeros((2, 2)), ROTATION, np.triu(rand(4, 4, t)), NAN]:
+            # The larger part of a complex vector is made real. Here rounding decides which it is.
+            if t == "d" or a is not ROTATION:
+                case("eig", t + c + c, a, exact=True)
             case("eigvals", t + c, a, exact=True)
 
     for m, n in [(1, 1), (3, 3), (5, 3), (3, 5), (1, 4), (4, 1), (2, 0), (0, 3)]:

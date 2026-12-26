@@ -1391,6 +1391,8 @@ fn files() -> np::Result<()> {
     assert_eq!(np::load(std::fs::read(&path)?)?, 1);
     let mut reader = std::io::BufReader::new(std::fs::File::open(&path)?);
     assert_eq!(np::load(&mut reader)?, 1);
+    // Windows does not delete a file that is open.
+    drop(reader);
 
     let archive = folder.join("b.npz");
     np::savez(&archive, ("a", &a))?;
@@ -1404,6 +1406,7 @@ fn files() -> np::Result<()> {
     assert_eq!(npz.files(), ["a", "epoch", "lr", "name"]);
     let epoch: i64 = npz.get("epoch")?.item()?;
     assert_eq!(epoch, 7);
+    drop(npz);
 
     let mut text = Vec::new();
     np::savetxt(&mut text, &a, ())?;

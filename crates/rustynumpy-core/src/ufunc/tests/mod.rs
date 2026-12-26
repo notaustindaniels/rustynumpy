@@ -5,6 +5,7 @@ use super::literal::Literal;
 use super::reduction::ReduceAxes;
 use super::{Ufunc, registry, simple};
 use crate::alloc::Allocated;
+use crate::datetime::NAT;
 use crate::dims::product;
 use crate::dtype::{DType, DTypeClass, LONG_IS_64, TypeNum};
 use crate::element::Element;
@@ -37,17 +38,16 @@ fn find(name: &str) -> &'static Ufunc {
     registry::get(name).unwrap()
 }
 
-/// `np.array(values, dtype).reshape(shape)`. Datetimes are given as integers.
+/// `np.array(values, dtype).reshape(shape)`. Datetimes are given as integers, and NaT as NaN.
 fn array(dtype: &str, shape: &[isize], values: &[f64]) -> Allocated {
     assert_eq!(product(shape), values.len() as isize);
-    let dtype = dt(dtype);
-    let array = Allocated::zeros(shape, dtype.clone(), Order::C).unwrap();
-    let mut target = array.raw().clone();
-    if dtype.num().is_datetime() {
-        target.dtype = DType::of::<i64>();
+    if dt(dtype).num().is_datetime() {
+        let tick = |&x: &f64| if x.is_nan() { NAT } else { x as i64 };
+        return integers(dtype, shape, &values.iter().map(tick).collect::<Vec<_>>());
     }
+    let array = Allocated::zeros(shape, dt(dtype), Order::C).unwrap();
     // SAFETY: both arrays are alive.
-    unsafe { assign_array(&target, &borrow(shape, values), None, Casting::Unsafe).unwrap() };
+    unsafe { assign_array(array.raw(), &borrow(shape, values), None, Casting::Unsafe).unwrap() };
     array
 }
 

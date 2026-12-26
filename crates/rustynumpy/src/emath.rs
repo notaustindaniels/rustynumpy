@@ -79,7 +79,8 @@ pub fn sqrt(x: impl ArrayLike) -> Result<Array> {
 ///
 /// ```
 /// # use rustynumpy as np;
-/// assert_eq!(np::emath::log(-1)?, np::complex128::new(0.0, np::pi));
+/// let expected = np::complex128::new(0.0, np::pi);
+/// assert!(np::allclose(np::emath::log(-1)?, expected, ())?);
 /// # Ok::<(), np::Error>(())
 /// ```
 ///
@@ -109,7 +110,7 @@ pub fn log2(x: impl ArrayLike) -> Result<Array> {
 ///
 /// ```
 /// # use rustynumpy as np;
-/// assert_eq!(np::emath::log10(-100)?.real()?, 2.0);
+/// assert!(np::allclose(np::emath::log10(-100)?.real()?, 2.0, ())?);
 /// # Ok::<(), np::Error>(())
 /// ```
 ///

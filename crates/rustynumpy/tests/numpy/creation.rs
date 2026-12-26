@@ -427,8 +427,8 @@ fn geomspace() {
         np::geomspace(1, 1000, options().num(3).endpoint(false)),
     );
     t.check(
-        "np.geomspace(1, 256, num=9, dtype=int)",
-        np::geomspace(1, 256, options().num(9).dtype(np::int64)),
+        "np.geomspace(1.5, 300, num=9, dtype=int)",
+        np::geomspace(1.5, 300, options().num(9).dtype(np::int64)),
     );
     t.check("np.geomspace(1000, 1, 4)", np::geomspace(1000, 1, 4));
     t.check("np.geomspace(-1000, -1, 4)", np::geomspace(-1000, -1, 4));
