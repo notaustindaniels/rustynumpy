@@ -95,7 +95,8 @@ def numbers(rng, types, shapes, are_lists=None, uses_dot=True, largest=9, specia
         # Products of bytes and integers can fail. See below.
         types = ["V4"] * len(types)
     are_lists = are_lists or [False] * len(types)
-    exact = uses_blas(*(type_of_list(t) if is_list else t for t, is_list in zip(types, are_lists)))
+    possible = [types_of_list(t) if is_list else [t] for t, is_list in zip(types, are_lists)]
+    exact = any(uses_blas(*combination) for combination in itertools.product(*possible))
     # What becomes of other numbers depends on the order in which BLAS adds them. This is
     # also so for infinities and NaN together, and for complex numbers.
     choices = [[], [], [], [], ["np.nan", "-0.0"], ["np.inf", "-np.inf", "-0.0"]]
@@ -122,9 +123,11 @@ def array(rng, dtype, shape, layout=0.6, wrong=0.06):
     return v.array(rng, dtype, shape, layout)
 
 
-def type_of_list(dtype):
-    """The dtype that NumPy finds for a list with the elements of an array."""
-    return {"i": "i8", "u": "i8", "f": "f8", "c": "c16"}.get(dtype.lstrip("<>")[0], dtype)
+def types_of_list(dtype):
+    """The dtypes that NumPy may find for a list with the elements of an array."""
+    if dtype.endswith("u8"):
+        return ["i8", "u8"]
+    return [{"i": "i8", "u": "i8", "f": "f8", "c": "c16"}.get(dtype.lstrip("<>")[0], dtype)]
 
 
 def length(rng):
@@ -447,7 +450,7 @@ def matrix_transpose(rng):
     return rng.choice([f"np.linalg.matrix_transpose({a})", f"np.matrix_transpose({a})", f"{a}.mT"])
 
 
-BLAS = [
+CASES = [
     (dot, 20),
     (gufunc, 30),
     (large_product, 6),
@@ -456,8 +459,6 @@ BLAS = [
     (multi_dot, 5),
     (matrix_power, 5),
     (matrix_class, 4),
-]
-OTHERS = [
     (outer_and_kron, 8),
     (cross, 6),
     (trace, 8),
@@ -465,14 +466,11 @@ OTHERS = [
 ]
 
 
-def any_sign_of_zeros(text):
-    """Allows zeros with the wrong sign in complex products. It depends on the order of the
-    operations in BLAS which ones are negative."""
-    return f"{text}  # ulps: 1" if re.search(r"c8|c16|\dj", text) else text
-
-
 def case(rng):
-    functions, weights = zip(*BLAS, *OTHERS)
-    chosen = rng.choices(functions, weights)[0]
-    text = chosen(rng)
-    return any_sign_of_zeros(text) if chosen in dict(BLAS) else text
+    functions, weights = zip(*CASES)
+    text = rng.choices(functions, weights)[0](rng)
+    if "vecmat" in text and re.search(r"c8|c16|\dj", text):
+        # It depends on the kernel of BLAS which zeros are negative in products of matrices
+        # of which it conjugates one.
+        text += "  # ulps: 1"
+    return text

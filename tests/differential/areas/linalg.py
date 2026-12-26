@@ -445,8 +445,9 @@ def norm(rng):
         if rng.random() < 0.03:
             axis = rng.choice(["(0, 0)", "1.5", "'a'", "[0, 1]", "()", "(0, 1, 2)"])
         options += v.keywords(rng, axis=(0.6, axis))
+    text = f"np.linalg.{name}({a}{options})"
     # Singular values are not exact.
-    return f"np.linalg.{name}({a}{options})" + tolerance(a)
+    return text + tolerance(a) if "ord=" in options and ord in ("2", "-2", "'nuc'") else text
 
 
 def tensors(rng):
