@@ -110,6 +110,9 @@ The port raises an exception or returns something sensible instead.
   array has no elements. With buffers, `index` is that of the first element in them, as
   `multi_index` is in NumPy. An iterator with `delay_bufalloc` cannot be used before its
   `reset()`, and if an element cannot be converted, those that follow it keep their values.
+  New outputs with a dtype like `('i4', 5)` are written completely. If the loop has a single
+  step, NumPy can fail, or write only the first of the five numbers and leave the others as they
+  are in memory.
 * `arr.flat[True]`, the current element, raises an `IndexError` behind the last one. Numbers
   other than 0, 1 and 2 are no `mode` for `np.take`, `np.put` and the like.
 * Lengths that do not fit into an integer raise an exception. In NumPy, `np.arange(2**63)` is an
