@@ -296,6 +296,16 @@ fn records_become_plain_structures() {
     assert!(is_record(result_type([&other])));
 }
 
+/// NumPy keeps the size of the first dtype, which is too small for the elements of the result.
+#[test]
+fn size_of_subarrays() {
+    let pair = |base: DType| DType::subarray(base, &[2]).unwrap();
+    for (a, b) in [(DType::I32, DType::I64), (DType::I64, DType::I32)] {
+        let promoted = promote_types(&pair(a), &pair(b)).unwrap();
+        assert_eq!((promoted.itemsize(), &promoted), (16, &pair(DType::I64)));
+    }
+}
+
 /// A subarray keeps the alignment of the first dtype if its elements get another type of the
 /// same size. The tables cannot tell such dtypes from others.
 #[test]

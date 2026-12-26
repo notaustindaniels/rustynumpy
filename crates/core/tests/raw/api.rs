@@ -388,6 +388,12 @@ fn numbers() -> Result<()> {
     let last = i64::MAX;
     assert!(bincount([last]).is_err());
     assert_eq!(fromstring("1,2 , 3", "i2", ",")?.to_vec::<i16>()?, [1, 2, 3]);
+    // Bits from nothing are zeros; NumPy returns memory it has not written.
+    let opts = UnpackbitsOpts { count: Some(20), ..Default::default() };
+    assert_eq!(unpackbits_with(NdArray::zeros(0, DType::U8)?, &opts)?.to_vec::<u8>()?, [0; 20]);
+    let opts = UnpackbitsOpts { axis: Some(0), count: Some(9), ..Default::default() };
+    let bits = unpackbits_with(NdArray::zeros([0, 3], DType::U8)?, &opts)?;
+    assert_eq!((bits.shape(), bits.to_vec::<u8>()?), (&[9, 3][..], vec![0; 27]));
     // Shorter than asked for: zeros.
     let opts = FromstringOpts { sep: " ".into(), count: 4, ..Default::default() };
     assert_eq!(fromstring_with("1 2", &opts)?.to_vec::<f64>()?, [1.0, 2.0, 0.0, 0.0]);

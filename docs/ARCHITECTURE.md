@@ -389,7 +389,13 @@ edges exist; add files below a directory you own instead of touching `lib.rs` an
   above 624; `SeedSequence.spawn` past 2**32 - 1 children; `geometric` with p >= 1/3 when its sum stops growing; the 0/0
   proposal of the hypergeometric rejection sampler; sums of hypergeometric arguments near 2**63; datetime units with
   a multiplier or divisor of 0; casts of the five smallest `datetime64[D]` values to a multiple of weeks;
-  `busday_offset` that walks past the largest date.
+  `busday_offset` that walks past the largest date; `bincount` of the largest `int64`.
+* Where NumPy hands out memory it has never written, the port gives zeros or an error: `fromstring` with a separator that
+  finds fewer than `count` numbers, and `unpackbits` of an empty array with a positive `count`, fill up with zeros;
+  `frombuffer` over an array of objects or of `StringDType` is a `TypeError`, where NumPy returns addresses.
+* `fromstring` and `fromfile` in text mode give the right numbers for byte-swapped dtypes; NumPy forgets to swap them.
+* `promote_types` of subarray dtypes gives a dtype of the right size: 16 bytes for `(('i4', 2), ('i8', 2))`, where NumPy
+  says 8.
 * An integer `power` with a negative exponent that has to go through a buffer leaves `out` as it was; NumPy copies the
   buffer to it, with whatever was in there. If a conversion of the same call raises a floating point error as well,
   the port still gives the `ValueError`, NumPy a `SystemError` or `FloatingPointError`.
