@@ -106,6 +106,11 @@ unsafe impl ObjectRuntime for ValueRuntime {
     fn from_scalar(&self, value: &Scalar) -> Result<ObjectRef> {
         crate::bail!(NotImplemented, "objects from {value:?} are not implemented yet")
     }
+    fn sequence(&self, items: Vec<ObjectRef>, is_tuple: bool) -> Result<ObjectRef> {
+        // SAFETY: all objects come from this runtime.
+        let items = items.iter().map(|v| unsafe { Value::from_ref(v) }.clone()).collect();
+        Ok(if is_tuple { Value::Tuple(items) } else { Value::List(items) }.into())
+    }
     unsafe fn load(&self, dtype: &DType, _: *const u8) -> Result<ObjectRef> {
         crate::bail!(NotImplemented, "objects from {dtype:?} are not implemented yet")
     }

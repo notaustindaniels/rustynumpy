@@ -133,7 +133,6 @@ fn views_with_casts() {
 }
 
 #[test]
-#[ignore = "late: needs F-create"]
 fn views_of_strings_without_length() {
     golden!("array_views_unsized").layout().run(replay);
 }

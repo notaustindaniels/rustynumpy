@@ -138,6 +138,12 @@ pub unsafe trait ObjectRuntime: Send + Sync {
     /// Box a constant as the natural object (`int`, `float`, `str`, ...).
     #[allow(clippy::wrong_self_convention)]
     fn from_scalar(&self, value: &Scalar) -> Result<ObjectRef>;
+    /// A `list` or `tuple` of these objects. Runtimes whose callers bring lists as objects
+    /// already need none.
+    fn sequence(&self, items: Vec<ObjectRef>, is_tuple: bool) -> Result<ObjectRef> {
+        let _ = (items, is_tuple);
+        crate::bail!(NotImplemented, "Rust lists cannot become elements of an object array")
+    }
     /// The element at `src` as an object, like `arr.item()` or, for dtypes
     /// without natural object, like `arr[()]`.
     ///

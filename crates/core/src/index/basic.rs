@@ -1,12 +1,41 @@
-//! Indexing with integers, slices, `...` and new axes, which gives views.
+//! Indexing with integers, slices, `...` and new axes (`mapping.c`).
 
 use super::Index;
-use crate::args::{Dims, Strides};
+use crate::args::{Dims, MAXDIMS, Strides};
 use crate::array::NdArray;
+use crate::create::{self, IntoArray};
 use crate::error::Result;
+use crate::operand::Operand;
 
-/// `a[index]` for an index without arrays and field names.
-pub(super) fn view(a: &NdArray, index: &[Index]) -> Result<NdArray> {
+/// `a[index]` for an index without arrays and field names. The result is a view,
+/// unless there is an integer for every axis: a single element is a copy, except
+/// for elements with fields, which NumPy keeps connected to the array.
+pub(super) fn get(a: &NdArray, index: &[Index]) -> Result<NdArray> {
+    let v = view(a, index)?;
+    if is_element(a, index) && !a.dtype().has_fields() { v.copy() } else { Ok(v) }
+}
+
+/// `a[index] = value` for an index without arrays and field names.
+pub(super) fn set(a: &NdArray, index: &[Index], value: impl IntoArray) -> Result<()> {
+    a.require_writeable("assignment destination")?;
+    let v = view(a, index)?;
+    match value.as_weak() {
+        Some(value) => v.assign_operand(&Operand::Weak(value)),
+        None if is_element(a, index) => create::assign_element(&v, &value.into_nested()),
+        None => create::assign_value(&v, value.into_nested()),
+    }
+}
+
+/// Is there an integer for every axis, and nothing else?
+fn is_element(a: &NdArray, index: &[Index]) -> bool {
+    index.len() == a.ndim() && index.iter().all(|i| matches!(i, Index::Int(_)))
+}
+
+/// View of the part of `a` that the index selects.
+fn view(a: &NdArray, index: &[Index]) -> Result<NdArray> {
+    if index.len() > 2 * MAXDIMS {
+        crate::bail!(Index, "too many indices for array");
+    }
     let used = index.iter().filter(|i| matches!(i, Index::Int(_) | Index::Slice(_))).count();
     if index.iter().filter(|i| matches!(i, Index::Ellipsis)).count() > 1 {
         crate::bail!(Index, "an index can only have a single ellipsis ('...')");
@@ -16,6 +45,15 @@ pub(super) fn view(a: &NdArray, index: &[Index]) -> Result<NdArray> {
             Index,
             "too many indices for array: array is {}-dimensional, but {used} were indexed",
             a.ndim()
+        );
+    }
+    let removed = index.iter().filter(|i| matches!(i, Index::Int(_))).count();
+    let added = index.iter().filter(|i| matches!(i, Index::NewAxis)).count();
+    let ndim = a.ndim() - removed + added;
+    if ndim > MAXDIMS {
+        crate::bail!(
+            Index,
+            "number of dimensions must be within [0, {MAXDIMS}], indexing result would have {ndim}"
         );
     }
     let (mut shape, mut strides) = (Dims::new(), Strides::new());

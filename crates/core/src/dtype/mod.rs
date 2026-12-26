@@ -665,7 +665,7 @@ impl DType {
     /// A flexible dtype whose size was not given (`S`, `U`, `V`): in most
     /// functions it stands for "whatever size is needed".
     pub fn is_unsized(&self) -> bool {
-        self.itemsize == 0 && self.num.is_flexible() && matches!(self.ext_kind(), ExtKind::Plain)
+        self.itemsize == 0 && self.num.is_flexible() && !self.has_fields()
     }
 
     /// NumPy's idea of [`DType::is_unsized`], which takes empty subarrays for unsized, too.

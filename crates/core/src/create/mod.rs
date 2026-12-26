@@ -1,0 +1,32 @@
+//! Creation of arrays: `np.array` on Rust values, `full`, `arange`,
+//! `concatenate`, `copyto`, ...
+
+mod arange;
+mod convert;
+mod copyto;
+mod filled;
+mod join;
+mod literal;
+mod nested;
+mod pack;
+mod setitem;
+
+pub use arange::{ArangeOpts, arange, arange_with};
+pub use convert::{
+    ArrayOpts, AsContiguousOpts, AsarrayOpts, Requirement, array, array_with, asanyarray,
+    asanyarray_with, asarray, asarray_with, ascontiguousarray, ascontiguousarray_with,
+    asfortranarray, asfortranarray_with, copy, copy_order, require, require_with,
+};
+pub use copyto::{CopytoOpts, copyto, copyto_with};
+pub use filled::{
+    FullOpts, LikeOpts, empty, empty_like, empty_like_with, empty_order, full, full_like,
+    full_like_with, full_with, ones, ones_like, ones_like_with, ones_order, zeros, zeros_like,
+    zeros_like_with, zeros_order,
+};
+pub use join::{
+    ConcatenateOpts, concat, concat_with, concatenate, concatenate_operands, concatenate_with,
+    fromiter, resize,
+};
+pub use nested::{IntoArray, Nested};
+pub(crate) use pack::{assign_element, assign_value, fill};
+pub(crate) use setitem::{store_weak, weak_to_array};

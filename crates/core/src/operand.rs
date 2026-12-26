@@ -30,8 +30,8 @@ impl WeakScalar {
             WeakScalar::Complex(_) => DTypeClass::PyComplex,
         }
     }
-    /// Dtype of `np.array(scalar)`: integers that fit neither `int64` nor
-    /// `uint64` become objects.
+    /// Dtype of `np.array(scalar)`: integers from `2**63` up are
+    /// `ulonglong`, and those that do not fit become objects.
     pub fn discovered_dtype(&self) -> DType {
         match self {
             WeakScalar::Int(v) if v.as_i64().is_some() => DType::I64,
@@ -142,8 +142,9 @@ impl From<Scalar> for Operand {
         (&v).into()
     }
 }
+/// Like `np.asarray(v)`, whose strings have at least one character.
 impl From<&str> for Operand {
     fn from(v: &str) -> Operand {
-        Scalar::from(v).into()
+        Scalar::from(if v.is_empty() { "\0" } else { v }).into()
     }
 }

@@ -10,6 +10,7 @@ use std::ops::{Range, RangeFrom, RangeFull, RangeTo};
 use smallvec::{SmallVec, smallvec};
 
 use crate::array::NdArray;
+use crate::create::{self, ArrayOpts, IntoArray, Nested};
 use crate::error::Result;
 use crate::operand::Operand;
 
@@ -239,7 +240,8 @@ fn is_basic(index: &[Index]) -> bool {
 }
 
 impl NdArray {
-    /// `a[index]`: a view for integers and slices, a copy for arrays.
+    /// `a[index]`: a view for integers and slices, a copy for arrays. One integer
+    /// for every axis gives a copy of the element without dimensions.
     ///
     /// ```
     /// use rustynumpy_core::{NdArray, s};
@@ -250,17 +252,28 @@ impl NdArray {
     /// ```
     pub fn i(&self, index: impl IntoIndex) -> Result<NdArray> {
         let index = index.into_index();
-        if is_basic(&index) { basic::view(self, &index) } else { advanced::get(self, &index) }
+        if is_basic(&index) { basic::get(self, &index) } else { advanced::get(self, &index) }
     }
 
-    /// `a[index] = value`
-    pub fn set_i(&self, index: impl IntoIndex, value: impl Into<Operand>) -> Result<()> {
-        let (index, value) = (index.into_index(), value.into());
+    /// `a[index] = value`. The value is an array, a number or anything else that
+    /// `np::array` takes. It is broadcast to the shape of `a[index]`. Arrays are
+    /// converted without checks, but plain numbers must fit the dtype.
+    pub fn set_i(&self, index: impl IntoIndex, value: impl IntoArray) -> Result<()> {
+        let index = index.into_index();
         if is_basic(&index) {
-            self.require_writeable("assignment destination")?;
-            basic::view(self, &index)?.assign_operand(&value)
-        } else {
-            advanced::set(self, &index, &value)
+            return basic::set(self, &index, value);
         }
+        let value = match (value.as_weak(), value.into_nested()) {
+            (Some(v), _) => Operand::Weak(v),
+            (_, Nested::Array(a)) => Operand::Array(a),
+            (_, list) if matches!(index[..], [Index::Field(_) | Index::Fields(_)]) => {
+                return create::assign_value(&advanced::get(self, &index)?, list);
+            }
+            (_, list) => {
+                let opts = ArrayOpts { dtype: Some(self.dtype().clone()), ..Default::default() };
+                Operand::Array(create::array_with(list, &opts)?)
+            }
+        };
+        advanced::set(self, &index, &value)
     }
 }

@@ -1,96 +1,21 @@
-//! Copies, conversions and typed access to elements.
+//! Typed and untyped access to single elements (`array_item`, `iterators.c`).
 
 use std::marker::PhantomData;
 
 use smallvec::SmallVec;
 
-use super::{NdArray, memory_error};
-use crate::args::{Dims, Order};
-use crate::cast::{self, CastLoop, CastOpts};
-use crate::dtype::{DType, IntoDType, TypeNum};
+use crate::args::Dims;
+use crate::array::NdArray;
+use crate::create::{self, IntoArray};
+use crate::dtype::TypeNum;
 use crate::element::Element;
 use crate::error::{Error, Result};
 use crate::object::ObjectRef;
 use crate::operand::Operand;
 use crate::scalar::Scalar;
-use crate::strided::{LoopNest, NestOrder};
 use crate::strings::vstring;
 
 impl NdArray {
-    // ----------------------------------------------------------------- //
-    // Whole arrays
-    // ----------------------------------------------------------------- //
-
-    /// Independent copy in C order: `a.copy()`.
-    pub fn copy(&self) -> Result<NdArray> {
-        self.copy_order(Order::C)
-    }
-
-    /// Independent copy with the given memory order.
-    pub fn copy_order(&self, order: Order) -> Result<NdArray> {
-        self.converted(&self.dtype, order)
-    }
-
-    /// Copy converted to `dtype`: `a.astype(dtype)`. Like in NumPy, any
-    /// conversion is allowed.
-    pub fn astype(&self, dtype: impl IntoDType) -> Result<NdArray> {
-        self.converted(&dtype.into_dtype()?, Order::K)
-    }
-
-    /// Copy with this dtype and order, without checking casting safety.
-    pub(crate) fn converted(&self, dtype: &DType, order: Order) -> Result<NdArray> {
-        let fortran = match order {
-            Order::F => true,
-            Order::A => self.is_f_contiguous() && !self.is_c_contiguous(),
-            _ => false,
-        };
-        let out = unsafe {
-            match order {
-                Order::K => Self::uninit_k_order(&self.shape, dtype, &[&self.strides])?,
-                _ if fortran => Self::uninit(&self.shape, dtype, Order::F)?,
-                _ => Self::uninit(&self.shape, dtype, Order::C)?,
-            }
-        };
-        out.assign(self)?;
-        Ok(out)
-    }
-
-    /// Set every element: `a[...] = value`.
-    pub fn fill(&self, value: impl Into<Operand>) -> Result<()> {
-        self.assign_operand(&value.into())
-    }
-
-    /// Elements in C order as `T`. Fails if a value cannot be represented
-    /// exactly; to convert on purpose, call [`astype`](NdArray::astype) first.
-    pub fn to_vec<T: Element>(&self) -> Result<Vec<T>> {
-        let n = self.size();
-        let kernel = self.exact_reader::<T>()?;
-        let mut out: Vec<T> = Vec::new();
-        out.try_reserve_exact(n)
-            .map_err(|_| memory_error(&self.shape, &T::DTYPE, n.saturating_mul(size_of::<T>())))?;
-        let mut dst = out.as_mut_ptr() as *mut u8;
-        let nest = LoopNest::new(&self.shape, &[(self.data, &self.strides)], NestOrder::C);
-        unsafe {
-            nest.run(|p, s, n| {
-                kernel.call(p[0], s[0], dst, size_of::<T>() as isize, n)?;
-                dst = dst.add(n * size_of::<T>());
-                Ok(())
-            })?;
-            out.set_len(n);
-        }
-        Ok(out)
-    }
-
-    /// Kernel that turns elements into `T` or fails.
-    fn exact_reader<T: Element>(&self) -> Result<CastLoop> {
-        let same = self.dtype.num().canonical() == T::NUM;
-        cast::read_cast::<T>(&self.dtype, CastOpts { same_value: !same })
-    }
-
-    // ----------------------------------------------------------------- //
-    // Single elements
-    // ----------------------------------------------------------------- //
-
     /// Address of the element at `index`, after bounds checking.
     pub fn ptr_at(&self, index: &[usize]) -> Result<*mut u8> {
         if index.len() != self.ndim() {
@@ -129,12 +54,39 @@ impl NdArray {
         unsafe { self.read_at(p) }
     }
 
-    /// `a[index] = value`
-    pub fn set(&self, index: &[usize], value: impl Into<Operand>) -> Result<()> {
-        let p = self.ptr_at(index)?;
-        let element =
-            unsafe { self.view_raw(p, self.dtype.clone(), SmallVec::new(), SmallVec::new()) };
-        element.assign_operand(&value.into())
+    /// `a[index] = value`. The value is a number, a scalar or a zero-dimensional
+    /// array; numbers must fit the dtype. Structured elements also take tuples.
+    pub fn set(&self, index: &[usize], value: impl IntoArray) -> Result<()> {
+        let element = self.element_at(self.ptr_at(index)?);
+        match value.as_weak() {
+            Some(v) => element.assign_operand(&Operand::Weak(v)),
+            None => create::assign_element(&element, &value.into_nested()),
+        }
+    }
+
+    /// Address of element `i` in C order, which must exist.
+    pub(crate) fn ptr_flat(&self, mut i: usize) -> *mut u8 {
+        debug_assert!(i < self.size());
+        if let &[s] = &self.strides[..] {
+            return self.data.wrapping_offset(i as isize * s);
+        }
+        let mut p = self.data;
+        for (&n, &s) in self.shape.iter().zip(&self.strides).rev() {
+            p = p.wrapping_offset((i % n) as isize * s);
+            i /= n;
+        }
+        p
+    }
+
+    /// Zero-dimensional view of element `i` in C order, which must exist.
+    pub(crate) fn view_element(&self, i: usize) -> NdArray {
+        self.element_at(self.ptr_flat(i))
+    }
+
+    /// View of the element at `p`, an address inside of this array.
+    fn element_at(&self, p: *mut u8) -> NdArray {
+        // SAFETY: all callers pass the address of an element.
+        unsafe { self.view_raw(p, self.dtype.clone(), SmallVec::new(), SmallVec::new()) }
     }
 
     /// The only element of a size-one array as `T`:
@@ -152,13 +104,54 @@ impl NdArray {
         }
     }
 
+    /// `a.item(index)`: one element as a detached value. A single number counts
+    /// the elements in C order; otherwise there is one for each axis. Negative
+    /// ones count from the end. Without any, the array must have size one.
+    pub fn item_at(&self, index: &[isize]) -> Result<Scalar> {
+        let mut p = self.data;
+        match index {
+            [] => return self.to_scalar(),
+            &[flat] if self.ndim() != 1 => {
+                let size = self.size();
+                let Some(i) = wrap_index(flat, size) else {
+                    crate::bail!(Index, "index {flat} is out of bounds for size {size}");
+                };
+                p = self.ptr_flat(i);
+            }
+            _ if index.len() == self.ndim() => {
+                for (ax, &i) in index.iter().enumerate() {
+                    let n = self.shape[ax];
+                    let Some(i) = wrap_index(i, n) else {
+                        crate::bail!(
+                            Index,
+                            "index {i} is out of bounds for axis {ax} with size {n}"
+                        );
+                    };
+                    p = p.wrapping_offset(i as isize * self.strides[ax]);
+                }
+            }
+            _ => crate::bail!(Value, "incorrect number of indices for array"),
+        }
+        // SAFETY: the address of an element.
+        unsafe { self.scalar_at(p) }
+    }
+
     /// The only element of a size-one array with its own type (`a[()]`).
     pub fn to_scalar(&self) -> Result<Scalar> {
         self.require_single()?;
+        // SAFETY: the address of the only element.
+        unsafe { self.scalar_at(self.data) }
+    }
+
+    /// The element at `p` with its own type.
+    ///
+    /// # Safety
+    /// `p` must be the address of an element of this array.
+    pub(crate) unsafe fn scalar_at(&self, p: *mut u8) -> Result<Scalar> {
         if !self.dtype.is_native() {
-            return self.astype(self.dtype.to_native())?.to_scalar();
+            return self.element_at(p).astype(self.dtype.to_native())?.to_scalar();
         }
-        let (p, size) = (self.data as *const u8, self.dtype.itemsize());
+        let size = self.dtype.itemsize();
         unsafe {
             if let Some(v) = Scalar::read_number(self.dtype.num(), p) {
                 return Ok(v);
@@ -180,7 +173,7 @@ impl NdArray {
                 TypeNum::TimeDelta => Scalar::TimeDelta(i64::read(p), self.dtype.datetime_meta()),
                 TypeNum::Object => Scalar::Object(ObjectRef::load(p)),
                 _ => {
-                    let v = self.view_layout(0, SmallVec::new(), SmallVec::new())?;
+                    let v = self.element_at(p);
                     // Only elements with fields are references into the array.
                     let v = if self.dtype.has_fields() { v } else { v.copy()? };
                     Scalar::Void(Box::new(v))
@@ -207,6 +200,12 @@ impl NdArray {
             _elem: PhantomData,
         })
     }
+}
+
+/// Position from the start, or `None` if there is no such element.
+fn wrap_index(i: isize, n: usize) -> Option<usize> {
+    let i = if i < 0 { i.checked_add_unsigned(n)? } else { i };
+    usize::try_from(i).ok().filter(|&i| i < n)
 }
 
 /// C-order element iterator returned by [`NdArray::iter`].

@@ -19,7 +19,9 @@ use std::cell::Cell;
 use bitflags::bitflags;
 use smallvec::SmallVec;
 
-pub use access::Iter;
+pub use access::{AstypeOpts, Iter, NestedList};
+pub(crate) use access::{as_type_arg, same_layout, sized};
+pub(crate) use assign::{assign_with, may_overlap, require_cast};
 pub use broadcast::{
     broadcast, broadcast_arrays, broadcast_operands, broadcast_shapes, broadcast_to,
 };
@@ -176,10 +178,7 @@ impl NdArray {
         dtype: impl IntoDType,
         order: Order,
     ) -> Result<NdArray> {
-        let (shape, dtype) = (shape.into_shape(), dtype.into_dtype()?);
-        checked_nbytes(&shape, dtype.itemsize())?;
-        let st = strides_for(&shape, dtype.itemsize(), order);
-        Self::allocate(shape, dtype, st, true)
+        Self::with_order(&shape.into_shape(), dtype.into_dtype()?, order, true)
     }
 
     /// New array without initialised contents, for outputs that are about to
@@ -193,10 +192,7 @@ impl NdArray {
         dtype: impl IntoDType,
         order: Order,
     ) -> Result<NdArray> {
-        let (shape, dtype) = (shape.into_shape(), dtype.into_dtype()?);
-        checked_nbytes(&shape, dtype.itemsize())?;
-        let st = strides_for(&shape, dtype.itemsize(), order);
-        Self::allocate(shape, dtype, st, false)
+        Self::with_order(&shape.into_shape(), dtype.into_dtype()?, order, false)
     }
 
     /// Like [`NdArray::uninit`], laid out so that iterating it matches the
