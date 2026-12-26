@@ -254,6 +254,9 @@ fn find_special<T: Float>(v: &[T]) -> Special {
 /// [`fast_sort`] for floats. An unstable algorithm sorts the numbers. Then this
 /// function restores what a stable one would have preserved: the order of NaN and that
 /// of zeros of different sign.
+///
+/// Another thread may change the array meanwhile. Then the numbers of NaN and zeros are
+/// wrong, but nothing is accessed outside of the array and the buffers.
 fn sort_floats<T: Float, const DESC: bool>(v: &mut [T], kind: SortKind) -> bool {
     let special = find_special(v);
     let mixed_zeros = special.zero && special.neg_zero;
@@ -279,8 +282,8 @@ fn sort_floats<T: Float, const DESC: bool>(v: &mut [T], kind: SortKind) -> bool 
         let (mut kept, mut moved) = (0, 0);
         for i in 0..v.len() {
             let x = v[i];
-            if x.is_nan() {
-                // SAFETY: the buffer has room for all NaN.
+            if x.is_nan() && moved < nans {
+                // SAFETY: the buffer has room for `nans` elements.
                 unsafe { *saved_nans.ptr().add(moved) = x };
                 moved += 1;
             } else {
@@ -292,16 +295,20 @@ fn sort_floats<T: Float, const DESC: bool>(v: &mut [T], kind: SortKind) -> bool 
     } else {
         (v, &mut [][..])
     };
+    let mut known_signs = 0;
     if mixed_zeros {
-        for (i, x) in numbers.iter().filter(|x| x.is_zero()).enumerate() {
-            // SAFETY: the buffer has room for all zeros.
-            unsafe { *signs.ptr().add(i) = x.bits() != 0 };
+        for x in numbers.iter().filter(|x| x.is_zero()).take(zeros) {
+            // SAFETY: the buffer has room for `zeros` elements.
+            unsafe { *signs.ptr().add(known_signs) = x.bits() != 0 };
+            known_signs += 1;
         }
     }
 
     // SAFETY: the pointer and the length belong to the slice.
-    if !unsafe { simd::qsort(numbers.as_mut_ptr(), numbers.len()) } {
-        sort_by_rank(numbers);
+    if !unsafe { simd::qsort(numbers.as_mut_ptr(), numbers.len()) } && !sort_by_rank(numbers) {
+        let (p, n) = (numbers.as_mut_ptr(), numbers.len());
+        // SAFETY: as above.
+        unsafe { infallible(introsort(&mut Values::<T, false>::new(p), n)) };
     }
     if DESC {
         numbers.reverse();
@@ -310,9 +317,9 @@ fn sort_floats<T: Float, const DESC: bool>(v: &mut [T], kind: SortKind) -> bool 
     if special.neg_zero {
         // Sorting has lost the signs.
         let start = numbers.partition_point(|x| before::<T, DESC>(x, &T::ZERO));
-        for (i, x) in numbers[start..start + zeros].iter_mut().enumerate() {
+        for (i, x) in numbers[start..].iter_mut().take(zeros).enumerate() {
             // SAFETY: written above.
-            let negative = !mixed_zeros || unsafe { *signs.ptr().add(i) };
+            let negative = !mixed_zeros || i < known_signs && unsafe { *signs.ptr().add(i) };
             *x = if negative { T::NEG_ZERO } else { T::ZERO };
         }
     }
@@ -324,25 +331,26 @@ fn sort_floats<T: Float, const DESC: bool>(v: &mut [T], kind: SortKind) -> bool 
 }
 
 /// Sorts keys in ascending order by turning them into integers and back. The signs of
-/// zeros and the bits of NaN get lost.
-fn sort_by_rank<T: SortKey>(v: &mut [T]) {
-    const { assert!(size_of::<T>() == size_of::<T::Rank>()) };
-    let (p, n) = (v.as_mut_ptr(), v.len());
-    let ranks = p.cast::<T::Rank>();
-    assert!(ranks.is_aligned());
-    // SAFETY: ranks have the size of keys and are aligned. Every element is read as
-    // what it was last written. `v` is not used while the pointers are.
-    unsafe {
-        for i in 0..n {
-            *ranks.add(i) = (*p.add(i)).rank::<false>();
+/// zeros and the bits of NaN get lost. Returns false if there is not enough memory.
+fn sort_by_rank<T: SortKey>(v: &mut [T]) -> bool {
+    let Ok(buffer) = Buffer::<T::Rank>::with_len(v.len()) else {
+        return false;
+    };
+    // SAFETY: the buffer has room for all ranks, which are written before the slice is created.
+    let ranks = unsafe {
+        for (i, key) in v.iter().enumerate() {
+            *buffer.ptr().add(i) = key.rank::<false>();
         }
-        if size_of::<T>() != 8 || !simd::qsort(p.cast::<u64>(), n) {
-            from_raw_parts_mut(ranks, n).sort_unstable();
-        }
-        for i in 0..n {
-            *p.add(i) = T::from_rank(*ranks.add(i));
-        }
+        from_raw_parts_mut(buffer.ptr(), v.len())
+    };
+    // SAFETY: the pointer and the length belong to the slice.
+    if size_of::<T>() != 8 || !unsafe { simd::qsort(ranks.as_mut_ptr().cast::<u64>(), v.len()) } {
+        ranks.sort_unstable();
     }
+    for (key, &rank) in v.iter_mut().zip(&*ranks) {
+        *key = T::from_rank(rank);
+    }
+    true
 }
 
 /// Sorts complex numbers in ascending order unless there are NaN or negative zeros,
@@ -352,12 +360,7 @@ fn sort_complex<T: SortKey, F: Float>(v: &mut [T]) -> bool {
     // SAFETY: complex numbers are pairs of floats.
     let parts = unsafe { from_raw_parts_mut(v.as_mut_ptr().cast::<F>(), 2 * v.len()) };
     let special = find_special(parts);
-    // NumPy arrays are practically always aligned well enough.
-    if special.nan || special.neg_zero || !v.as_ptr().cast::<T::Rank>().is_aligned() {
-        return false;
-    }
-    sort_by_rank(v);
-    true
+    !special.nan && !special.neg_zero && sort_by_rank(v)
 }
 
 /// Fills `perm` with the indices that sort `keys`, NaN and NaT last.
