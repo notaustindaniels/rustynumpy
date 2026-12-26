@@ -14,7 +14,7 @@
 use rustynumpy_core::warn as engine;
 use std::cell::RefCell;
 use std::fmt;
-use std::sync::{Once, RwLock};
+use std::sync::{Arc, Once, RwLock};
 
 /// The class of a warning.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -67,7 +67,7 @@ impl fmt::Display for Warning {
     }
 }
 
-type Handler = Box<dyn Fn(&Warning) + Send + Sync>;
+type Handler = Arc<dyn Fn(&Warning) + Send + Sync>;
 
 static HANDLER: RwLock<Option<Handler>> = RwLock::new(None);
 
@@ -84,11 +84,19 @@ thread_local! {
 /// ```
 ///
 /// This applies to the whole process. It is up to the program and not to the libraries it uses,
-/// like [`std::panic::set_hook`].
+/// like [`std::panic::set_hook`]. The handler may cause warnings and may install another one.
 pub fn set_handler(handler: impl Fn(&Warning) + Send + Sync + 'static) {
-    install();
+    static INSTALL: Once = Once::new();
+    INSTALL.call_once(|| {
+        engine::set_hook(forward);
+        crate::errstate::report_always();
+    });
+    let handler: Handler = Arc::new(handler);
     let mut place = HANDLER.write().unwrap_or_else(|error| error.into_inner());
-    *place = Some(Box::new(handler));
+    let previous = place.replace(handler);
+    drop(place);
+    // Only now, since what it owns may do anything when it is dropped.
+    drop(previous);
 }
 
 /// Runs a function and returns the warnings that it caused on this thread, besides its result.
@@ -102,10 +110,9 @@ pub fn catch<R>(f: impl FnOnce() -> R) -> (R, Vec<Warning>) {
         }
     }
 
-    install();
     CAUGHT.with_borrow_mut(|lists| lists.push(Vec::new()));
     let collection = Collection;
-    let result = f();
+    let result = crate::errstate::reported(|| engine::with_hook(forward, f));
     let warnings = CAUGHT.with_borrow_mut(|lists| lists.last_mut().map(std::mem::take));
     drop(collection);
     (result, warnings.unwrap_or_default())
@@ -126,28 +133,27 @@ pub(crate) fn warn(kind: WarningKind, message: impl Into<String>) {
         None => Some(warning),
     });
     if let Some(warning) = warning {
-        let handler = HANDLER.read().unwrap_or_else(|error| error.into_inner());
-        if let Some(handler) = &*handler {
+        // The lock is not held while the handler runs, which may do whatever it likes.
+        let handler = HANDLER
+            .read()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone();
+        if let Some(handler) = handler {
             handler(&warning);
         }
     }
 }
 
-/// Makes the engine report its warnings here.
-fn install() {
-    static ONCE: Once = Once::new();
-    ONCE.call_once(|| {
-        engine::set_hook(|kind, message| {
-            let kind = match kind {
-                engine::WarningKind::Runtime => WarningKind::Runtime,
-                engine::WarningKind::Deprecation => WarningKind::Deprecation,
-                engine::WarningKind::Future => WarningKind::Future,
-                engine::WarningKind::VisibleDeprecation => WarningKind::VisibleDeprecation,
-                engine::WarningKind::Complex => WarningKind::Complex,
-                _ => WarningKind::User,
-            };
-            warn(kind, message);
-            Ok(())
-        });
-    });
+/// What the engine calls for its warnings.
+fn forward(kind: engine::WarningKind, message: &str) -> rustynumpy_core::Result<()> {
+    let kind = match kind {
+        engine::WarningKind::Runtime => WarningKind::Runtime,
+        engine::WarningKind::Deprecation => WarningKind::Deprecation,
+        engine::WarningKind::Future => WarningKind::Future,
+        engine::WarningKind::VisibleDeprecation => WarningKind::VisibleDeprecation,
+        engine::WarningKind::Complex => WarningKind::Complex,
+        _ => WarningKind::User,
+    };
+    warn(kind, message);
+    Ok(())
 }

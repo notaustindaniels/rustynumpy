@@ -7,7 +7,7 @@ use crate::array::creation::is_fortran;
 use crate::array::ctors::*;
 use crate::array::number::{Op, ufunc_of};
 use crate::array::object::might_be_written;
-use crate::array::shape::{normalize_axis_named, raveled};
+use crate::array::shape::raveled;
 use crate::casting::{invalid_cast_error, op_type, update_operand_for_scalar, weak_class};
 use crate::descr::construct::optional_descr;
 use crate::prelude::*;
@@ -43,6 +43,19 @@ fn along_axis<'py>(array: &Arr<'py>, axis: Option<isize>) -> PyResult<(Arr<'py>,
     let last = flat.ndim() as isize - 1;
     let axis = normalize_axis(axis.unwrap_or(last), flat.ndim())?;
     Ok((flat, axis))
+}
+
+/// The same with a copy of the array if its memory does not have these flags. The engine does
+/// not need that, but instances of subclasses notice it.
+fn with_plain_memory<'py>(
+    (array, axis): (Arr<'py>, usize),
+    flags: ArrayFlags,
+) -> PyResult<(Arr<'py>, usize)> {
+    if array.is_base_class() {
+        return Ok((array, axis));
+    }
+    let array = check_from_any(&array, &Wanted::ANYTHING, 0, MAXDIMS, flags.into())?;
+    Ok((array, axis))
 }
 
 /// A result of the engine as an array of the same class as `like`.
@@ -284,17 +297,15 @@ pub fn searchsorted<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'
 pub fn lexsort<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let ([keys], [axis]) = args.parse_required("lexsort", ["keys"], ["|axis"])?;
     let axis = axis.map_or(Ok(-1), python_int_arg)? as isize;
-    // SAFETY: a valid object.
-    let is_sequence = unsafe { ffi::PySequence_Check(keys.as_ptr()) } != 0;
     // Without any keys, the calculation reports the mistake.
-    let count = if is_sequence {
-        keys.len().unwrap_or(0)
+    let count = if is_sequence(keys) {
+        sequence_len(keys).unwrap_or(0)
     } else {
         0
     };
     let mut arrays: Vec<Arr<'py>> = Vec::with_capacity(count);
     for i in 0..count {
-        let array = as_any_array(&keys.get_item(i)?)?;
+        let array = as_any_array(&sequence_item(keys, i as isize)?)?;
         if arrays
             .first()
             .is_some_and(|first| first.dims() != array.dims())
@@ -324,7 +335,7 @@ pub fn take<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
         },
     )?;
     let indices = indices.expect("a required argument");
-    let (array, axis) = along_axis(slf, axis)?;
+    let (array, axis) = with_plain_memory(along_axis(slf, axis)?, ArrayFlags::CARRAY_RO)?;
     let indices = convert(indices, &DType::intp(), Casting::SameKind)?;
     let indices: &RawArray = indices.borrow();
     out.map_or(Ok(()), might_be_written)?;
@@ -352,7 +363,7 @@ pub fn compress<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>>
     if condition.ndim() != 1 {
         return Err(PyValueError::new_err("condition must be a 1-d array"));
     }
-    let (array, axis) = along_axis(slf, axis)?;
+    let (array, axis) = with_plain_memory(along_axis(slf, axis)?, ArrayFlags::CARRAY_RO)?;
     out.map_or(Ok(()), might_be_written)?;
     let (raw, raw_out) = (array.raw(), out.map(|out| out.raw()));
     let needs_api = [Some(&*raw), Some(condition), raw_out.as_deref()]
@@ -367,12 +378,14 @@ pub fn compress<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>>
 }
 
 pub fn repeat<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    let ([repeats], [axis]) = args.parse_c("repeat", ["repeats"], ["axis"])?;
-    let axis = axis_arg(axis)?;
+    let (repeats, axis) =
+        args.parse_c_with("repeat", ["repeats"], ["axis"], |[repeats], [axis]| {
+            Ok((repeats?, axis_arg(axis)?))
+        })?;
     // Errors in the counts come before those in the axis.
     let wanted = Wanted::from(&DType::intp());
     let (repeats, _) = from_any(repeats, &wanted, 0, 1, Requirements::NONE)?;
-    let (array, axis) = along_axis(slf, axis)?;
+    let (array, axis) = with_plain_memory(along_axis(slf, axis)?, ArrayFlags::CARRAY)?;
     let (raw, repeats) = (array.raw(), repeats.raw());
     let result = detach_unless(slf.py(), raw.dtype.needs_api(), raw.size(), || {
         // SAFETY: the arrays are valid.
@@ -382,8 +395,12 @@ pub fn repeat<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
 }
 
 pub fn put<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    let ([indices, values], [mode]) = args.parse_c("put", ["indices", "values"], ["mode"])?;
-    let mode = clipmode_arg(mode)?;
+    let (indices, values, mode) = args.parse_c_with(
+        "put",
+        ["indices", "values"],
+        ["mode"],
+        |[indices, values], [mode]| Ok((indices?, values?, clipmode_arg(mode)?)),
+    )?;
     slf.require_writeable("put: output array")?;
     // SAFETY: the array is valid.
     unsafe { index::put(&slf.raw(), ObjectArg(indices), ObjectArg(values), mode) }.or_raise()?;
@@ -407,7 +424,7 @@ pub fn putmask<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>>
 /// The choices as arrays, and the dtype of the result
 /// (`PyArray_ConvertToCommonType`).
 fn choices_of<'py>(choices: &Obj<'py>) -> PyResult<(Vec<Arr<'py>>, Vec<RawArray>, DType)> {
-    let count = choices.len()?;
+    let count = sequence_len(choices)?;
     if count == 0 {
         return Err(PyValueError::new_err("0-length sequence."));
     }
@@ -422,7 +439,7 @@ fn choices_of<'py>(choices: &Obj<'py>) -> PyResult<(Vec<Arr<'py>>, Vec<RawArray>
     let mut arrays = Vec::with_capacity(count);
     let mut types = Vec::with_capacity(count);
     for i in 0..count {
-        let choice = choices.get_item(i)?;
+        let choice = sequence_item(choices, i as isize)?;
         let array = as_any_array(&choice)?;
         types.push(op_type(&choice, &array));
         arrays.push(array);
@@ -473,31 +490,28 @@ pub fn choose<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let [out, mode] = args.parse_keywords(["out", "mode"])?;
     let (out, mode) = (out_arg(out)?, clipmode_arg(mode)?);
     let (_keep, raws, dtype) = choices_of(choices)?;
-    if let Some(out) = out {
-        might_be_written(out)?;
-    }
-    let (raw, raw_out) = (slf.raw(), out.map(|out| out.raw()));
+    let array = as_intp(slf)?;
+    out.map_or(Ok(()), might_be_written)?;
+    let (raw, raw_out) = (array.raw(), out.map(|out| out.raw()));
     let arrays = raws.iter().chain([&*raw]).chain(raw_out.as_deref());
     let needs_api = dtype.needs_api() || arrays.into_iter().any(|a| a.dtype.needs_api());
     let result = detach_unless(slf.py(), needs_api, raw.size(), || {
         // SAFETY: the arrays are valid.
         unsafe { index::choose(&raw, &raws, &dtype, raw_out.as_deref(), mode) }
     });
-    finish(slf, result.or_raise()?, out)
+    finish(&array, result.or_raise()?, out)
+}
+
+/// `np.asanyarray(array, np.intp)`, without casts that are not safe.
+fn as_intp<'py>(array: &Arr<'py>) -> PyResult<Arr<'py>> {
+    let wanted = Wanted::from(&DType::intp());
+    Ok(from_any(array, &wanted, 0, MAXDIMS, Requirements::NONE)?.0)
 }
 
 /// `PyArray_Diagonal`
 fn diagonal_of<'py>(slf: &Arr<'py>, offset: i32, axis1: i32, axis2: i32) -> PyResult<Arr<'py>> {
-    let nd = slf.ndim();
-    if nd < 2 {
-        return Err(PyValueError::new_err(
-            "diag requires an array of at least two dimensions",
-        ));
-    }
-    let axis1 = normalize_axis_named(slf.py(), axis1 as isize, nd, "axis1")?;
-    let axis2 = normalize_axis_named(slf.py(), axis2 as isize, nd, "axis2")?;
-    let raw = slf.raw();
-    let view = index::diagonal(&raw, offset as isize, axis1 as isize, axis2 as isize).or_raise()?;
+    let (offset, axis1, axis2) = (offset as isize, axis1 as isize, axis2 as isize);
+    let view = index::diagonal(&slf.raw(), offset, axis1, axis2).or_raise()?;
     let class = slf.get_type();
     let memory = Memory {
         data: view.data,
@@ -658,7 +672,7 @@ pub fn conjugate<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>
     match out {
         None => Ok(slf.clone().into_any()),
         Some(out) => {
-            assign::copy_array_same_kind(out, slf)?;
+            assign::assign_array(out, &slf.raw(), None, Casting::SameKind)?;
             Ok(out.clone().into_any())
         }
     }
@@ -696,7 +710,7 @@ fn rounded<'py>(array: &Arr<'py>, decimals: i32, out: Option<&Arr<'py>>) -> PyRe
         return match out {
             None => new_copy(array, Order::Keep).map(Bound::into_any),
             Some(out) => {
-                assign::copy_array_same_kind(out, array)?;
+                assign::assign_array(out, &array.raw(), None, Casting::SameKind)?;
                 Ok(out.clone().into_any())
             }
         };
@@ -788,7 +802,7 @@ pub fn nonzero<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> 
 
 pub fn count_nonzero<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let ([array], []) = args.parse_required("count_nonzero", [""], [])?;
-    let array = as_any_array(array)?;
+    let array = array_arg(array)?;
     let raw = array.raw();
     let count = detach_unless(py, raw.dtype.needs_api(), raw.size(), || {
         // SAFETY: the array is valid.

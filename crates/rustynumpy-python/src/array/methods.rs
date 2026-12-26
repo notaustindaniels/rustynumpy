@@ -7,7 +7,9 @@ use crate::casting::can_cast_array_to;
 use crate::descr::construct::optional_descr;
 use crate::prelude::*;
 use crate::scalar::api::unwrap_0d;
-use crate::support::convert::{CopyMode, FastSequence, copy_arg, optional_bool_arg, text_arg};
+use crate::support::convert::{
+    CopyMode, FastSequence, copy_arg, optional_bool_arg, text_arg, wrong_argument,
+};
 use crate::support::type_name_of;
 use crate::ufunc::overrides::has_override;
 use pyo3::exceptions::{PyTypeError, PyValueError};
@@ -26,12 +28,10 @@ pub fn table() -> *mut ffi::PyMethodDef {
         "__copy__" => super::convert::copy_keeporder,
         "__deepcopy__" => super::convert::deepcopy,
         "__dlpack__" => super::dlpack::dlpack,
-        "__dlpack_device__" => super::dlpack::dlpack_device,
         "__format__" => super::methods::format,
         "__reduce__" => super::pickle::reduce,
         "__reduce_ex__" => super::pickle::reduce_ex,
         "__setstate__" => super::pickle::setstate,
-        "__sizeof__" => super::methods::sizeof,
         "_set_dtype" => super::convert::set_dtype,
         "_set_shape" => super::shape::set_shape,
         "all" => super::methods::all,
@@ -87,14 +87,18 @@ pub fn table() -> *mut ffi::PyMethodDef {
         "transpose" => super::shape::transpose,
         "var" => super::methods::var,
         "view" => super::convert::view,
+    } none {
+        "__dlpack_device__" => super::dlpack::dlpack_device,
+        "__sizeof__" => super::methods::sizeof,
     } class { "__class_getitem__" => class_getitem })
 }
 
 /// `arr.__array__(dtype=None, *, copy=None)`
 pub fn get_array<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    let ([], [dtype, copy]) = args.parse_c("__array__", [], ["dtype", "$copy"])?;
-    let dtype = optional_descr(dtype)?;
-    let copy = copy_arg(copy, CopyMode::IfNeeded)?;
+    let (dtype, copy) =
+        args.parse_c_with("__array__", [], ["dtype", "$copy"], |[], [dtype, copy]| {
+            Ok((optional_descr(dtype)?, copy_arg(copy, CopyMode::IfNeeded)?))
+        })?;
     let py = slf.py();
     let array = if slf.is_base_class() {
         slf.clone()
@@ -119,19 +123,32 @@ pub fn array_finalize<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj
     Ok(slf.py().None().into_bound(slf.py()))
 }
 
+/// The array and `return_scalar` from `__array_wrap__(array, context, return_scalar)`.
+pub fn array_wrap_args<'a, 'py>(
+    args: &Args<'a, 'py>,
+    func: &str,
+    return_scalar: bool,
+) -> PyResult<(&'a Arr<'py>, bool)> {
+    args.no_keywords(func)?;
+    args.between("__array_wrap__", 1, 3)?;
+    let array = &args.positional[0];
+    let Ok(array) = array.cast::<PyArray>() else {
+        return Err(wrong_argument(
+            "__array_wrap__",
+            1,
+            full_name!(".ndarray"),
+            array,
+        ));
+    };
+    let return_scalar = optional_bool_arg(args.positional.get(2), return_scalar)?;
+    Ok((array, return_scalar))
+}
+
 /// `arr.__array_wrap__(array, context=None, return_scalar=False)`: `array` with
 /// the class of `arr`.
 pub fn array_wrap<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    args.between("ndarray.__array_wrap__", 1, 3)?;
-    let (array, return_scalar) = (&args.positional[0], args.positional.get(2));
-    let Ok(array) = array.cast::<PyArray>() else {
-        return Err(PyTypeError::new_err(format!(
-            "__array_wrap__() argument 1 must be {}.ndarray, not {}",
-            package!(),
-            type_name_of(array)
-        )));
-    };
-    if optional_bool_arg(return_scalar, false)? && slf.is_base_class() && array.ndim() == 0 {
+    let (array, return_scalar) = array_wrap_args(args, "ndarray.__array_wrap__", false)?;
+    if return_scalar && slf.is_base_class() && array.ndim() == 0 {
         return unwrap_0d(array.clone());
     }
     let class = slf.get_type();
@@ -223,8 +240,7 @@ pub fn array_function<'py>(_slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Ob
 }
 
 /// Bytes used by the array object and the memory it owns.
-pub fn sizeof<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    args.none("ndarray.__sizeof__")?;
+pub fn sizeof<'py>(slf: &Arr<'py>) -> PyResult<Obj<'py>> {
     // SAFETY: a live type object.
     let basic = unsafe { (*slf.get_type_ptr()).tp_basicsize } as usize;
     let mut size = basic + 2 * slf.ndim() * size_of::<isize>();
@@ -260,7 +276,8 @@ pub fn complex<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> 
 /// `format(arr, spec)`
 pub fn format<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let py = slf.py();
-    let spec = args.one("ndarray.__format__")?;
+    args.no_keywords("ndarray.__format__")?;
+    let [spec] = args.exactly("__format__")?;
     if slf.ndim() == 0 {
         let value = unwrap_0d(slf.clone())?;
         return imported_from!(py, "builtins", "format")?.call1((value, spec));
@@ -341,8 +358,10 @@ pub fn array_namespace<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Ob
 
 /// Checks the arguments of `to_device(device, /, *, stream=None)`.
 pub fn check_to_device(args: &Args<'_, '_>) -> PyResult<()> {
-    let ([device], [stream]) = args.parse_c("to_device", [""], ["$stream"])?;
-    let device = text_arg(device, "to_device", 1)?;
+    let (device, stream) =
+        args.parse_c_with("to_device", [""], ["$stream"], |[device], [stream]| {
+            Ok((text_arg(device?, "to_device", 1)?, stream))
+        })?;
     if stream.is_some_and(|stream| !stream.is_none()) {
         return Err(PyValueError::new_err(
             "The stream argument in to_device() is not supported",

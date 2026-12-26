@@ -6,6 +6,8 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+# This one becomes the Python package.
+publish = false
 
 [lib]
 name = "_rust"

@@ -3,6 +3,7 @@
 
 use crate::prelude::*;
 use crate::scalar::{self, DatetimeScalarObject};
+use crate::support::convert::text_or_bytes;
 use crate::support::{attr, warn_with};
 use pyo3::exceptions::*;
 use pyo3::types::{PyDate, PyDateTime, PyDelta, PyInt};
@@ -415,12 +416,9 @@ pub fn meta_from_tuple(obj: &Obj<'_>, from_pickle: bool) -> PyResult<DatetimeMet
     if !(2..=4).contains(&size) {
         return Err(to_pyerr(DatetimeError::MetadataTupleSize));
     }
-    let unit = tuple.get_item(0)?;
-    let unit = match unit.cast::<PyBytes>() {
-        Ok(bytes) => String::from_utf8(bytes.as_bytes().to_vec())?,
-        Err(_) => unit.cast::<PyString>()?.to_str()?.to_owned(),
-    };
-    let unit = kernel_meta::parse_datetime_unit_from_string(unit.as_bytes()).map_err(to_pyerr)?;
+    let unit = text_or_bytes(&tuple.get_item(0)?)?;
+    let unit = unit.to_str()?.as_bytes();
+    let unit = kernel_meta::parse_datetime_unit_from_string(unit).map_err(to_pyerr)?;
     let num = tuple.get_item(1)?.extract::<i64>()?;
     let mut den = None;
     if size == 3 {
@@ -450,14 +448,11 @@ pub fn meta_from_object(obj: &Obj<'_>) -> PyResult<DatetimeMeta> {
     if obj.is_instance_of::<PyTuple>() {
         return meta_from_tuple(obj, false);
     }
-    let text = if let Ok(bytes) = obj.cast::<PyBytes>() {
-        String::from_utf8(bytes.as_bytes().to_vec())?
-    } else if let Ok(text) = obj.cast::<PyString>() {
-        text.to_str()?.to_owned()
-    } else {
+    if !obj.is_instance_of::<PyBytes>() && !obj.is_instance_of::<PyString>() {
         return Err(to_pyerr(DatetimeError::InvalidMetadataObject));
-    };
-    kernel_meta::convert_string_to_datetime_metadata(text.as_bytes())
+    }
+    let text = text_or_bytes(obj)?;
+    kernel_meta::convert_string_to_datetime_metadata(text.to_str()?.as_bytes())
         .map(from_kernel)
         .map_err(to_pyerr)
 }

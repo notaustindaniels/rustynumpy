@@ -278,7 +278,8 @@ fn sizes_in_the_signature() {
             .unwrap()
             .with_signature(signature)
             .unwrap();
-        ufunc.add_loop(&[TypeNum::Double; 2], LoopFn::Kernel(cumulative_sum), None);
+        // SAFETY: the loop is for `f64`.
+        unsafe { ufunc.add_loop(&[TypeNum::Double; 2], LoopFn::Kernel(cumulative_sum), None) };
         ufunc
     };
     let run = |ufunc: &Ufunc, shape: &[isize]| {

@@ -2,7 +2,9 @@
 
 use super::ctors::{Memory, new_copy, view_memory};
 use crate::prelude::*;
-use crate::support::convert::{CopyMode, c_int_arg, check_device, copy_arg, wrong_argument};
+use crate::support::convert::{
+    CopyMode, c_int_arg, check_device, copy_arg, is_sequence, wrong_argument,
+};
 use pyo3::exceptions::{PyBufferError, PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::sync::PyOnceLock;
 use rustynumpy_core::dims::MAXDIMS;
@@ -469,8 +471,7 @@ pub fn dlpack<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
 }
 
 /// `ndarray.__dlpack_device__()`
-pub fn dlpack_device<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    args.none("ndarray.__dlpack_device__")?;
+pub fn dlpack_device<'py>(slf: &Arr<'py>) -> PyResult<Obj<'py>> {
     let device = device_of(slf);
     Ok((device.kind, device.id).into_pyobject(slf.py())?.into_any())
 }
@@ -615,8 +616,7 @@ pub fn register_dtype<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Ob
     const NAME: &str = "register_dlpack_dtype";
     args.no_keywords("_register_dlpack_dtype")?;
     let [key, descr] = args.exactly(NAME)?;
-    // SAFETY: a plain check.
-    if unsafe { ffi::PySequence_Check(key.as_ptr()) } == 0 || key.is_instance_of::<PyString>() {
+    if !is_sequence(key) || key.is_instance_of::<PyString>() {
         return Err(wrong_argument(NAME, 1, "2-item sequence", key));
     }
     if key.len()? != 2 {

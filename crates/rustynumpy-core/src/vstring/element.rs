@@ -29,8 +29,8 @@ const MAX_LEN: u64 = (1 << TAG_SHIFT) - 1;
 ///
 /// The last byte is a tag. Inline strings store their length there, and the
 /// bytes they do not use are zero; zeroed memory is the empty string.
-/// [`TAG_HEAP`] elements keep a `malloc`ed pointer in the first and the length in
-/// the second word; [`TAG_MISSING`] marks a missing value.
+/// `TAG_HEAP` elements keep a `malloc`ed pointer in the first and the length in
+/// the second word; `TAG_MISSING` marks a missing value.
 ///
 /// Copying one does not copy the string behind it: like a raw pointer, a
 /// `VString` says nothing about who frees it. Elements of an array own their

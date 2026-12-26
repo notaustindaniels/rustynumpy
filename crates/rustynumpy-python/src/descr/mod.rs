@@ -9,11 +9,11 @@ pub mod meta;
 pub mod methods;
 pub mod user;
 
+use crate::casting::no_instance_error;
 use crate::prelude::*;
-use crate::support::docs::document;
+use crate::support::docs::{document, document_attributes};
 use crate::support::{StaticType, leak_table, slots};
 use crate::{docs, scalar};
-use pyo3::exceptions::PyTypeError;
 use rustynumpy_core::dtype::{DTypeClass, Detail, Extension, ItemFlags};
 use std::any::Any;
 use std::ffi::{CStr, c_char, c_int, c_void};
@@ -204,10 +204,7 @@ impl AbstractClass {
         if unsafe { ffi::PyType_IsSubtype(own, self.storage().as_ptr()) } != 0 {
             return Ok(dtype.clone());
         }
-        Err(PyTypeError::new_err(format!(
-            "cannot cast dtype {dtype} to {}.",
-            self.object(py).str()?.to_string_lossy()
-        )))
+        Err(no_instance_error(dtype, &self.object(py)))
     }
 }
 
@@ -551,10 +548,11 @@ pub fn init(py: Python<'_>) -> PyResult<()> {
                 flags,
                 |t| {
                     if num == TypeNum::VString {
-                        t.tp_getset = getset!(PyDescr {
+                        let attributes = getset!(PyDescr {
                             "na_object" => methods::na_object, set slots::readonly;
                             "coerce" => methods::coerce, set slots::readonly;
                         });
+                        t.tp_getset = document_attributes(attributes, docs::STRING_DTYPE);
                     }
                 },
             )?;

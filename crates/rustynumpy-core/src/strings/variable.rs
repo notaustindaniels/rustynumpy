@@ -35,12 +35,14 @@ pub(super) fn register(ufunc: &mut Ufunc) {
             // These go on after a missing string.
             flags |= LoopFlags::DEFERS_ERRORS;
         }
-        ufunc.add_method(ArrayMethod {
+        let method = ArrayMethod {
             flags,
             resolve,
             func: Some(LoopFn::Strided(func)),
             ..ArrayMethod::new(format!("string_{name}"), nin, &classes)
-        });
+        };
+        // SAFETY: the table has the operands of each loop.
+        unsafe { ufunc.add_method(method) };
     }
 }
 

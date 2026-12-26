@@ -250,10 +250,10 @@ impl<'a> ArrayViewMut<'a> {
         let mut ranges = Vec::with_capacity(N);
         let mut parts = Vec::with_capacity(N);
         for name in names {
-            let part = index::field(&self.raw, name)?;
-            let offset = part.data.addr() - self.raw.data.addr();
-            ranges.push(offset..offset + part.itemsize());
-            parts.push(part);
+            parts.push(index::field(&self.raw, name)?);
+            // An element of `part` is only a part of the field if that is an array.
+            let field = self.raw.dtype.field(name).expect("it was just found");
+            ranges.push(field.offset..field.offset + field.dtype.itemsize());
         }
         ranges.sort_unstable_by_key(|range| (range.start, range.end));
         if ranges.windows(2).any(|pair| pair[0].end > pair[1].start) {
@@ -539,5 +539,33 @@ impl Elements<'_> {
         }
         // SAFETY: values of this type, which do not overlap, and are only used by `self`.
         Ok(unsafe { TypedViewMut::from_raw(&self.raw) })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rustynumpy_core::dtype::{DType, StructBuilder};
+
+    /// Two fields on the same bytes, one of which is an array.
+    #[test]
+    fn fields_that_overlap() {
+        let mut builder = StructBuilder::new(false);
+        let number = DType::of::<f64>();
+        let triple = DType::subarray(number.clone(), &[3]).unwrap();
+        for (name, dtype, offset) in [
+            ("all", triple, 0),
+            ("middle", number.clone(), 8),
+            ("last", number, 24),
+        ] {
+            let name = || Ok(name.into());
+            builder.place(None, dtype, Some(offset), name).unwrap();
+        }
+        let dtype = crate::DType::new(builder.finish().unwrap()).unwrap();
+        let mut a = crate::zeros(2, dtype).unwrap();
+        let fields = |names| a.view_mut().unwrap().into_fields(names).is_ok();
+        assert_eq!(
+            [["all", "last"], ["all", "middle"], ["middle", "all"]].map(fields),
+            [true, false, false]
+        );
     }
 }

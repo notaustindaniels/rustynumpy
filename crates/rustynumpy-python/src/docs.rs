@@ -21,6 +21,18 @@ pub static NDARRAY: &Docs = &[
 
 pub static DTYPE: &Docs = &[CLASS_GETITEM];
 
+/// NumPy's text has the same typing error.
+pub static STRING_DTYPE: &Docs = &[
+    (
+        "coerce",
+        c"Controls hether non-string values should be coerced to string",
+    ),
+    (
+        "na_object",
+        c"The missing value object associated with the dtype instance",
+    ),
+];
+
 pub static DTYPE_META: &std::ffi::CStr =
     c"Preliminary NumPy API: The Type of NumPy DTypes (metaclass)";
 
@@ -73,6 +85,8 @@ pub static FUNCTIONS: &Docs = &[
     ),
     ("_finfo_get_realdtype", c"_finfo_get_realdtype($self, object, /)\n--\n\n"),
     ("_get_extobj_dict", c"_get_extobj_dict($self, /)\n--\n\n"),
+    ("_get_madvise_hugepage", c"_get_madvise_hugepage($self, /)\n--\n\n"),
+    ("_get_ndarray_c_version", c"_get_ndarray_c_version($self, /)\n--\n\n"),
     ("_get_sfloat_dtype", c"_get_sfloat_dtype($self, /)\n--\n\n"),
     (
         "_place",
@@ -82,6 +96,7 @@ pub static FUNCTIONS: &Docs = &[
         "_reload_guard",
         c"_reload_guard($self, /)\n--\n\nGive a warning on reload and big warning in sub-interpreters.",
     ),
+    ("_set_madvise_hugepage", c"_set_madvise_hugepage($self, object, /)\n--\n\n"),
     (
         "_set_numpy_warn_if_no_mem_policy",
         c"_set_numpy_warn_if_no_mem_policy($self, object, /)\n--\n\nChange the warn if no mem policy flag for testing.",

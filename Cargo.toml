@@ -9,16 +9,17 @@ rust-version = "1.89"
 license = "BSD-3-Clause"
 repository = "https://github.com/notaustindaniels/rustynumpy"
 
+# The crates belong together: each version only works with the same version of the others.
 [workspace.dependencies]
-rnp-math = { path = "crates/rnp-math" }
-rnp-sort = { path = "crates/rnp-sort" }
-rnp-fft = { path = "crates/rnp-fft" }
-rnp-linalg = { path = "crates/rnp-linalg" }
-rnp-random = { path = "crates/rnp-random" }
-rnp-format = { path = "crates/rnp-format" }
-rnp-datetime = { path = "crates/rnp-datetime" }
-rnp-text = { path = "crates/rnp-text" }
-rustynumpy-core = { path = "crates/rustynumpy-core" }
+rnp-math = { version = "=0.1.0", path = "crates/rnp-math" }
+rnp-sort = { version = "=0.1.0", path = "crates/rnp-sort" }
+rnp-fft = { version = "=0.1.0", path = "crates/rnp-fft" }
+rnp-linalg = { version = "=0.1.0", path = "crates/rnp-linalg" }
+rnp-random = { version = "=0.1.0", path = "crates/rnp-random" }
+rnp-format = { version = "=0.1.0", path = "crates/rnp-format" }
+rnp-datetime = { version = "=0.1.0", path = "crates/rnp-datetime" }
+rnp-text = { version = "=0.1.0", path = "crates/rnp-text" }
+rustynumpy-core = { version = "=0.1.0", path = "crates/rustynumpy-core" }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
