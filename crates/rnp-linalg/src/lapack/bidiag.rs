@@ -5,7 +5,7 @@
 //! LAPACK reduces to lower bidiagonal form, which amounts to the same operations on
 //! the adjoint matrix, reflection for reflection.
 
-use super::householder::{NB, copy_adjoint, larf, larfg, ormqr};
+use super::householder::{NB, copy_transposed, larf, larfg, ormqr};
 use crate::blas::level1::scal_v;
 use crate::blas::level2::{Op, gemv_v};
 use crate::blas::level3::{Side, gemm_v};
@@ -174,7 +174,7 @@ fn gebd2<T: Scalar>(
     row: &mut [T],
 ) {
     let (m, n) = (a.rows(), a.cols());
-    let (zero, one) = (T::zero(), T::one());
+    let zero = T::zero();
     let mut long = Vec::new();
     let mut short = [zero; 2 * NX];
     let work: &mut [T] = if m <= short.len() {
@@ -188,7 +188,6 @@ fn gebd2<T: Scalar>(
         let column = a.col_at(i, i, m - i);
         (d[i], tauq[i]) = larfg(a.at(i, i), a.col_at(i + 1, i, m - i - 1));
         let right = n - i - 1;
-        a.set(i, i, one);
         larf(
             Side::Left,
             column,
@@ -205,7 +204,6 @@ fn gebd2<T: Scalar>(
         copy_conj(row, p);
         (e[i], taup[i]) = larfg(p.at(0), p.sub(1, right - 1));
         let below = m - i - 1;
-        p.set(0, one);
         larf(
             Side::Right,
             p,
@@ -225,21 +223,18 @@ impl<T: Scalar> Reflections<T> {
         ormqr(Side::Left, op, a, &self.tauq, c);
     }
 
-    /// The same for `P` (`xORMBR` with `VECT = 'P'`).
-    pub(crate) fn apply_p(&self, op: Op, a: Mat<'_, T>, c: Mat<'_, T>) {
+    /// The same for `P` (`xORMBR` with `VECT = 'P'`), or for its conjugate if `conj` is set.
+    pub(crate) fn apply_p(&self, op: Op, conj: bool, a: Mat<'_, T>, c: Mat<'_, T>) {
         let n = a.cols();
         if n <= 1 {
             return;
         }
         let mut buf = vec![T::zero(); (n - 1) * (n - 1)];
         let v = Mat::packed(&mut buf, n - 1, n - 1);
-        copy_adjoint(a.sub(0, 1, n - 1, n - 1), v);
-        ormqr(
-            Side::Left,
-            op,
-            v,
-            &self.taup[..n - 1],
-            c.sub(1, 0, n - 1, c.cols()),
-        );
+        // The vectors are stored as conjugated rows.
+        copy_transposed(a.sub(0, 1, n - 1, n - 1), !conj, v);
+        let taup = self.taup[..n - 1].iter().map(|tau| tau.conj_if(conj));
+        let taup: Vec<T> = taup.collect();
+        ormqr(Side::Left, op, v, &taup, c.sub(1, 0, n - 1, c.cols()));
     }
 }

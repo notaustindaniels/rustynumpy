@@ -217,9 +217,6 @@ fn sized_type(kind: char, size: usize) -> Option<TypeNum> {
         ('c', 8) => Some(TypeNum::CFloat),
         ('c', 16) => Some(TypeNum::CDouble),
         ('O', 4 | 8) => Some(TypeNum::Object),
-        // `M8` itself, which can have a unit, is read elsewhere. This is for `M 8` or `M08`.
-        ('M', 8) => Some(TypeNum::Datetime),
-        ('m', 8) => Some(TypeNum::Timedelta),
         _ => None,
     }
 }
@@ -304,8 +301,6 @@ mod tests {
             ("timedelta64[2h]", "<m8[2h]"),
             ("M8[D/12]", "<M8[2h]"),
             ("<M", "<M8"),
-            ("M 8", "<M8"),
-            (">m08", ">m8"),
             ("unicode", "<U0"),
             ("float", "<f8"),
             (">T", "StringDType()"),

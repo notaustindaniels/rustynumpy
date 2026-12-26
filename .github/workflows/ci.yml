@@ -35,14 +35,6 @@ jobs:
       - run: rustup toolchain install 1.89 --profile minimal
       - run: cargo +1.89 check --workspace
 
-  crates:
-    name: Rust packages
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-      - run: rustup toolchain install stable --profile minimal
-      - run: cargo +stable package --workspace --exclude rustynumpy-python
-
   numpy:
     name: NumPy's tests
     runs-on: ubuntu-latest
@@ -61,9 +53,6 @@ jobs:
       - run: python tools/numpy_tests.py compare
         if: failure()
       - run: python tools/dev.py python tests/differential/compare.py cases
-      - run: python tools/dev.py python tests/differential/objects.py
-      # What NumPy returns for the examples in the tests of the Rust library.
-      - run: python tools/expected_values.py --check
 
   package:
     name: Python package

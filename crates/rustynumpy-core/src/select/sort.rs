@@ -122,7 +122,7 @@ pub fn with_field_order(dtype: &DType, order: &[&str]) -> Result<DType> {
     }
     sorted.extend(rest.into_iter().cloned());
     let aligned = dtype.flags().contains(ItemFlags::ALIGNED_STRUCT);
-    Ok(DType::structured_at(
+    Ok(DType::structured_unchecked(
         sorted,
         dtype.itemsize(),
         dtype.alignment(),

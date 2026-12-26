@@ -304,7 +304,7 @@ impl Buffered {
             return Ok(Buffered(None));
         }
         let transfer = transfer::find(&Request {
-            aligned: array.is_copy_aligned(),
+            aligned: array.is_aligned(),
             ..Request::new(src, dst)
         })?;
         let buffer = Allocated::with_strides(&[], &[], dtype.clone(), true)?;

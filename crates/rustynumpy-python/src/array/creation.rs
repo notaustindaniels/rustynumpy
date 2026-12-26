@@ -1,9 +1,10 @@
 //! Array creation functions of the module (`multiarraymodule.c`, `ctors.c`).
 
-use super::assign::assign_array;
 use super::coercion::{self, adapt_to_array};
+use super::convert::swap_in_place;
 use super::ctors::*;
 use super::shape::resize_memory;
+use super::{NewArray, new_array};
 use crate::casting::{update_operand_for_scalar, weak_class};
 use crate::datetime::convert::{self as datetime, PythonEnvironment};
 use crate::descr::construct::{DTypeArg, optional_descr};
@@ -145,12 +146,30 @@ fn from_existing<'py>(
 
 /// Adds axes of length 1 in front (`_prepend_ones`).
 fn prepend_ones<'py>(array: Arr<'py>, ndmin: usize, order: Order) -> PyResult<Arr<'py>> {
-    if array.ndim() >= ndmin {
+    let nd = array.ndim();
+    if nd >= ndmin {
         return Ok(array);
     }
-    let layout = rustynumpy_core::shape::prepend_ones(&array.raw(), ndmin, order);
+    let stride = if order == Order::F || is_fortran(&array) || nd == 0 {
+        array.itemsize() as isize
+    } else {
+        array.strides()[0] * array.dims()[0]
+    };
+    let mut shape: Dims = smallvec::smallvec![1; ndmin - nd];
+    shape.extend_from_slice(array.dims());
+    let mut strides: Dims = smallvec::smallvec![stride; ndmin - nd];
+    strides.extend_from_slice(array.strides());
+    let class = array.get_type();
+    let how = NewArray {
+        subtype: Some(&class),
+        flags: array
+            .flags()
+            .without(ArrayFlags::OWNDATA | ArrayFlags::WRITEBACKIFCOPY),
+        base: Some(array.clone().into_any()),
+        finalize: Some(array.as_any()),
+    };
     // SAFETY: the same memory with more axes.
-    unsafe { view_through(&array, &layout, None) }
+    unsafe { new_array(array.descr(), &shape, &strides, array.data(), how) }
 }
 
 pub fn array<'py>(_py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
@@ -278,7 +297,14 @@ pub fn copyto<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> 
         None => None,
     };
     let mask = mask.as_ref().map(|mask| mask.raw());
-    assign_array(dst, &array.raw(), mask.as_deref(), casting)?;
+    // Nothing happens if both are the same, so that even a read-only array will do.
+    if array.ndim() == 0 || !transfer::is_same_view(&dst.raw(), &array.raw()) {
+        dst.require_writeable("assignment destination")?;
+    }
+    // SAFETY: `dst` is writeable if it says so, and all arrays are kept alive.
+    unsafe {
+        transfer::assign_array(&dst.raw(), &array.raw(), mask.as_deref(), casting).or_raise()?;
+    }
     Ok(py.None().into_bound(py))
 }
 
@@ -332,7 +358,7 @@ pub fn empty_like<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'p
         ["prototype"],
         ["|dtype", "|order", "|subok", "|shape", "$device"],
     )?;
-    let prototype = array_arg(prototype)?;
+    let prototype = as_any_array(prototype)?;
     let dtype = DTypeArg::optional(dtype)?.concrete()?;
     let order = order_arg(order, Order::Keep)?;
     let subok = subok.map_or(Ok(1), python_int_arg)? != 0;
@@ -483,7 +509,7 @@ fn range<'py>(
             }
         }
         if !dtype.is_native() {
-            transfer::swap_in_place(&array.raw()).or_raise()?;
+            swap_in_place(&array.raw())?;
             super::set_descr(&array, &descr);
         }
     }
@@ -720,20 +746,14 @@ fn datetime_range<'py>(
 
 /// `np.frombuffer(buffer, dtype=float, count=-1, offset=0, *, like=None)`
 pub fn frombuffer<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    let (buffer, descr, count, offset, like) = args.parse_c_with(
+    let ([buffer], [dtype, count, offset, like]) = args.parse_c(
         "frombuffer",
         ["buffer"],
-        ["dtype", "count", "offset", "$like"],
-        |[buffer], [dtype, count, offset, like]| {
-            Ok((
-                buffer?,
-                optional_descr(dtype)?,
-                count.map_or(Ok(-1), parsed_ssize)?,
-                offset.map_or(Ok(0), parsed_ssize)?,
-                like,
-            ))
-        },
+        ["|dtype", "|count", "|offset", "$like"],
     )?;
+    let descr = optional_descr(dtype)?;
+    let count = count.map_or(Ok(-1), |count| count.extract::<isize>())?;
+    let offset = offset.map_or(Ok(0), |offset| offset.extract::<isize>())?;
     honour_like!("frombuffer", like, args);
     let descr = descr.unwrap_or_else(|| PyDescr::builtin(py, TypeNum::Double));
     let dtype = descr.dtype();
@@ -794,16 +814,11 @@ pub fn frombuffer<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'p
 
 /// `np.fromiter(iter, dtype, count=-1, *, like=None)`
 pub fn fromiter<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    let (iter, descr, count, like) = args.parse_c_with(
-        "fromiter",
-        ["iter", "dtype"],
-        ["count", "$like"],
-        |[iter, dtype], [count, like]| {
-            let (iter, descr) = (iter?, optional_descr(Some(dtype?))?);
-            Ok((iter, descr, count.map_or(Ok(-1), parsed_ssize)?, like))
-        },
-    )?;
-    let descr = descr.unwrap_or_else(|| PyDescr::builtin(py, TypeNum::Double));
+    let ([iter, dtype], [count, like]) =
+        args.parse_c("fromiter", ["iter", "dtype"], ["|count", "$like"])?;
+    let descr =
+        optional_descr(Some(dtype))?.unwrap_or_else(|| PyDescr::builtin(py, TypeNum::Double));
+    let count = count.map_or(Ok(-1), |count| count.extract::<isize>())?;
     honour_like!("fromiter", like, args);
     from_iterator(iter, descr.dtype(), count).map(Bound::into_any)
 }

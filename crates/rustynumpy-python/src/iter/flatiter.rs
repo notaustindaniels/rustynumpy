@@ -29,6 +29,10 @@ fn array_of<'a, 'py>(slf: &'a Obj<'py>) -> &'a Arr<'py> {
     state(slf).array.bind(slf.py())
 }
 
+pub fn type_object(py: Python<'_>) -> PyResult<Bound<'_, PyType>> {
+    Ok(TYPE.bind(py))
+}
+
 /// Creates `arr.flat` (`PyArray_IterNew`).
 pub fn new<'py>(array: &Arr<'py>) -> PyResult<Obj<'py>> {
     with_iter(array, FlatIter::new(&array.raw()).or_raise()?)

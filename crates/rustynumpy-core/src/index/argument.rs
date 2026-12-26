@@ -3,11 +3,11 @@
 
 use crate::alloc::Allocated;
 use crate::dims::normalize_axis;
-use crate::dtype::{DType, can_cast_types, requested_class};
+use crate::dtype::{DType, can_cast_types};
 use crate::error::{Error, Result};
 use crate::flags::{Casting, Order};
 use crate::raw::{RawArray, contiguity};
-use crate::transfer::{assign_array, invalid_cast_error, to_new};
+use crate::transfer::{assign_array, to_new};
 use std::borrow::Borrow;
 use std::ops::Deref;
 
@@ -23,9 +23,6 @@ pub trait Argument {
     /// Returns the argument if it is an array, whatever its dtype, or else a new
     /// array of `dtype` made from it. `casting` is the rule for objects that
     /// first turn themselves into an array of another dtype.
-    ///
-    /// If `dtype` only stands for its class, like `m8` without a unit, the array
-    /// gets the instance of the class that fits its elements.
     fn into_array(self, dtype: &DType, casting: Casting) -> Result<Self::Array>;
 }
 
@@ -86,8 +83,7 @@ impl Layout {
     }
 }
 
-/// Converts an array to `dtype` and `layout`, unless it has them already. If
-/// `dtype` only stands for its class, every instance of the class will do.
+/// Converts an array to `dtype` and `layout`, unless it has them already.
 ///
 /// # Safety
 /// The array must be readable.
@@ -98,17 +94,20 @@ pub(super) unsafe fn convert<A: Borrow<RawArray>>(
     layout: Layout,
 ) -> Result<Input<A>> {
     let array = given.borrow();
-    let dtype = if requested_class(dtype) == Some(array.dtype.num()) {
-        &array.dtype
-    } else {
-        dtype
-    };
     if array.dtype == *dtype && layout.suits(array) {
         return Ok(Input::Given(given));
     }
     if !can_cast_types(&array.dtype, dtype, casting) {
-        let is_scalar = array.ndim() == 0;
-        return Err(invalid_cast_error(&array.dtype, dtype, casting, is_scalar));
+        // `npy_set_invalid_cast_error`
+        let what = if array.ndim() == 0 {
+            "scalar"
+        } else {
+            "array data"
+        };
+        return Err(Error::type_(format!(
+            "Cannot cast {what} from {:?} to {dtype:?} according to the rule '{casting}'",
+            array.dtype
+        )));
     }
     // SAFETY: forwarded.
     Ok(Input::Made(unsafe {

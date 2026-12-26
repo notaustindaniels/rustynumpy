@@ -23,20 +23,6 @@ macro_rules! per_vector {
 }
 pub(super) use per_vector;
 
-/// Whether NumPy loads and stores vectors of `width` bytes if the elements of type `T` have
-/// these distances (`npyv_loadable_stride_f32` and relatives).
-///
-/// If it needs instructions that gather and scatter, it makes unsigned numbers of the
-/// distances to see whether they are too large, and therefore refuses negative ones.
-#[inline(always)]
-pub(super) fn has_vector_strides<T>(width: usize, inputs: &[isize], output: isize) -> bool {
-    match width {
-        32 if size_of::<T>() == 4 => inputs.iter().all(|&stride| stride >= 0),
-        64 => output >= 0 && inputs.iter().all(|&stride| stride >= 0),
-        _ => true,
-    }
-}
-
 /// Defines a function of two arrays that uses the given instructions if the arrays have the
 /// size of a vector, and `$scalar` for every element otherwise.
 macro_rules! binary_instruction {

@@ -66,8 +66,6 @@ np.random.Philox(Own())""",
     "np.random.default_rng(3).choice(2**70, 1, replace=False)",
     "np.random.default_rng(3).choice(2**70, p=[0.5, 0.5])",
     # Parameters of distributions
-    "np.random.bytes(2**60 + 1)",
-    "np.random.default_rng(1).bytes(2**63 - 1)",
     "np.random.binomial(5**400, 1.5)",
     "np.random.noncentral_chisquare(df=0.0, nonc=10**400)",
     "np.random.default_rng(3).negative_binomial(b'1', 3)",

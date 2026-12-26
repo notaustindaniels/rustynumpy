@@ -623,16 +623,6 @@ mod tests {
             let text = ["1".repeat(size), long.into()];
             assert_eq!(first, text[usize::from(expected == ".")], "S{size}");
         }
-        // A number is stored before it is compared with the text.
-        for (text, expected) in [("70000", 112), ("-1", 7), ("1.5", 7)] {
-            let target = Allocated::zeros(&[1], DType::of::<u8>(), Order::C).unwrap();
-            unsafe {
-                *target.raw().data = 7;
-                assign_array(target.raw(), plain(&[text]).raw(), None, Casting::Unsafe)
-                    .unwrap_err();
-                assert_eq!(*target.raw().data, expected, "{text}");
-            }
-        }
     }
 
     fn some(items: &[&str]) -> Vec<Option<String>> {

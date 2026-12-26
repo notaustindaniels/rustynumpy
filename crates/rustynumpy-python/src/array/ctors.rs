@@ -2,18 +2,17 @@
 //! (`ctors.c`).
 
 use super::coercion;
-use super::convert::cast_to;
 use super::{NewArray, buffer, interface, new_array, object};
 use crate::casting::{can_cast_array_to, invalid_cast_error};
 use crate::prelude::*;
 use crate::scalar;
 use crate::support::convert::CopyMode;
-use crate::support::{attr, foreign, type_name_of};
+use crate::support::{attr, foreign};
 use pyo3::exceptions::*;
-use rustynumpy_core::alloc::{self, Buffer, order_like, strides_like};
-use rustynumpy_core::dims::{MAXDIMS, c_strides};
+use rustynumpy_core::alloc::{Buffer, order_like, strides_like};
+use rustynumpy_core::dims::{MAXDIMS, c_strides, f_strides};
 use rustynumpy_core::dtype::{DTypeClass, is_view_safe_cast, requested_class};
-use rustynumpy_core::raw::strides_for;
+use rustynumpy_core::raw::contiguity;
 use rustynumpy_core::{refs, transfer};
 
 /// Raised for `copy=False` when there is no way around a copy.
@@ -26,24 +25,6 @@ const NO_COPY_MESSAGE: &str = "Unable to avoid copy while creating an array as r
 #[cold]
 pub fn no_copy_error() -> PyErr {
     PyValueError::new_err(NO_COPY_MESSAGE)
-}
-
-/// For new arrays whose `__array_finalize__` has changed what still has to be used.
-#[cold]
-pub fn changed_by_finalize(array: &Arr<'_>) -> PyErr {
-    PyValueError::new_err(format!(
-        "{}.__array_finalize__ must not change the shape, dtype or memory of a new array",
-        type_name_of(array)
-    ))
-}
-
-/// Makes sure that a new array still has as many elements of the same size as it was created
-/// with, for functions that rely on it. Another shape is all right.
-pub fn check_size(array: &Arr<'_>, expected: &RawArray) -> PyResult<()> {
-    match array.size() == expected.size() && array.itemsize() == expected.itemsize() {
-        true => Ok(()),
-        false => Err(changed_by_finalize(array)),
-    }
 }
 
 /// Splits a (possibly nested) subarray dtype into the dtype and shape an array
@@ -144,14 +125,25 @@ pub fn allocate<'py>(
         (Layout::F, false) => Allocated::uninit(shape, dtype.clone(), Order::F),
     }
     .or_raise()?;
-    PyArray::wrap_allocated(py, allocated, options.subtype, options.finalize)
+    let array = PyArray::wrap_allocated(py, allocated, options.subtype, options.finalize)?;
+    if dtype.itemsize() == 0 {
+        // The strides are 0, which fits to every order. NumPy looks at the shape instead.
+        let of_bytes = match layout {
+            Layout::C => c_strides(shape, 1),
+            Layout::F => f_strides(shape, 1),
+            Layout::Strides(_) => return Ok(array),
+        };
+        let (c, f) = contiguity(shape, &of_bytes, 1);
+        array.set_flag(ArrayFlags::C_CONTIGUOUS, c);
+        array.set_flag(ArrayFlags::F_CONTIGUOUS, f);
+    }
+    Ok(array)
 }
 
 /// Describes existing memory for [`view_memory`].
 pub struct Memory<'a, 'py> {
     pub data: *mut u8,
-    /// Without strides the array has no gaps. It is in C order unless only
-    /// `F_CONTIGUOUS` is among the flags.
+    /// C contiguous if not given.
     pub strides: Option<&'a [isize]>,
     pub flags: ArrayFlags,
     /// Keeps the memory alive.
@@ -187,38 +179,31 @@ pub unsafe fn view_memory<'py>(
         (descr, Dims::from_slice(shape))
     };
     let itemsize = base.itemsize();
-    alloc::allocation_size(&shape, itemsize).or_raise()?;
-    let is_fortran = memory.flags.contains(ArrayFlags::F_CONTIGUOUS)
-        && !memory.flags.contains(ArrayFlags::C_CONTIGUOUS);
-    let order = if is_fortran { Order::F } else { Order::C };
+    rustynumpy_core::alloc::allocation_size(&shape, itemsize).or_raise()?;
     let strides = match memory.strides {
         Some(outer) => {
             let mut strides = Dims::from_slice(outer);
             strides.extend(c_strides(&inner, itemsize as isize));
             strides
         }
-        None => strides_for(&shape, itemsize, order),
+        None if memory.flags.contains(ArrayFlags::F_CONTIGUOUS)
+            && !memory.flags.contains(ArrayFlags::C_CONTIGUOUS) =>
+        {
+            f_strides(&shape, itemsize as isize)
+        }
+        None => c_strides(&shape, itemsize as isize),
     };
-    let mut raw = RawArray {
-        data: memory.data,
-        shape,
-        strides,
-        dtype: base,
-        flags: memory
-            .flags
-            .without(ArrayFlags::WRITEBACKIFCOPY | ArrayFlags::OWNDATA),
-    };
-    raw.update_flags();
-    if memory.strides.is_none() {
-        raw.set_order(order);
-    }
+    let flags = memory
+        .flags
+        .without(ArrayFlags::WRITEBACKIFCOPY | ArrayFlags::OWNDATA);
     let how = NewArray {
         subtype: memory.subtype,
+        flags,
         base: memory.base,
         finalize: memory.finalize,
     };
     // SAFETY: guaranteed by the caller.
-    unsafe { new_array(descr, &raw, how) }
+    unsafe { new_array(descr, &shape, &strides, memory.data, how) }
 }
 
 /// A new array with the layout of another (`PyArray_NewLikeArrayWithShape`).
@@ -267,13 +252,8 @@ pub fn fill_elements(
     write: impl FnOnce(&RawArray) -> PyResult<()>,
 ) -> PyResult<()> {
     let raw = array.raw();
-    // `__array_finalize__` may have removed the axes again, like that of `np.matrix`.
-    if !dtype.has_subarray() || raw.ndim() == ndim {
+    if raw.ndim() == ndim {
         return write(&raw);
-    }
-    let (base, inner) = undecorate(dtype);
-    if raw.dtype != base || raw.shape.get(ndim..) != Some(&inner[..]) {
-        return Err(changed_by_finalize(array));
     }
     let elements = |raw: &RawArray| {
         let (shape, strides) = (&raw.shape[..ndim], &raw.strides[..ndim]);
@@ -318,31 +298,22 @@ pub fn new_copy<'py>(array: &Arr<'py>, order: Order) -> PyResult<Arr<'py>> {
 /// `arr.view()` with another class but the same dtype and shape
 /// (`PyArray_View`).
 pub fn view_as<'py>(array: &Arr<'py>, subtype: Option<&Bound<'py, PyType>>) -> PyResult<Arr<'py>> {
-    let raw = array.raw().with_layout(array.dims(), array.strides());
-    // SAFETY: the same memory.
-    unsafe { view_through(array, &raw, subtype) }
-}
-
-/// A view of an array's memory with another layout. It has the class of the array
-/// unless there is a `subtype`.
-///
-/// # Safety
-/// The layout must be valid for the memory of the array, and its dtype must be
-/// that of the array.
-pub unsafe fn view_through<'py>(
-    array: &Arr<'py>,
-    layout: &RawArray,
-    subtype: Option<&Bound<'py, PyType>>,
-) -> PyResult<Arr<'py>> {
     let class = array.get_type();
+    let (shape, strides) = (
+        Dims::from_slice(array.dims()),
+        Dims::from_slice(array.strides()),
+    );
     let descr = array.descr().clone();
     let how = NewArray {
         subtype: Some(subtype.unwrap_or(&class)),
+        flags: array
+            .flags()
+            .without(ArrayFlags::OWNDATA | ArrayFlags::WRITEBACKIFCOPY),
         base: Some(array.clone().into_any()),
         finalize: Some(array.as_any()),
     };
-    // SAFETY: guaranteed by the caller. The base keeps the memory alive.
-    unsafe { new_array(&descr, layout, how) }
+    // SAFETY: the same memory, which the base keeps alive.
+    unsafe { new_array(&descr, &shape, &strides, array.data(), how) }
 }
 
 /// The array itself, or a copy that fulfils the requirements
@@ -622,18 +593,6 @@ pub fn as_any_array<'py>(obj: &Obj<'py>) -> PyResult<Arr<'py>> {
     Ok(from_any(obj, &Wanted::ANYTHING, 0, MAXDIMS, Requirements::NONE)?.0)
 }
 
-/// An argument that is an array already, or made into one with ordinary memory, whatever the
-/// object exposes (`PyArray_Converter`).
-pub fn array_arg<'py>(obj: &Obj<'py>) -> PyResult<Arr<'py>> {
-    match obj.cast::<PyArray>() {
-        Ok(array) => Ok(array.clone()),
-        Err(_) => {
-            let flags = ArrayFlags::CARRAY_RO.into();
-            Ok(from_any(obj, &Wanted::ANYTHING, 0, MAXDIMS, flags)?.0)
-        }
-    }
-}
-
 /// `np.asanyarray(obj, dtype)`, allowing any cast from arrays.
 pub fn as_array_of<'py>(obj: &Obj<'py>, dtype: &DType, flags: ArrayFlags) -> PyResult<Arr<'py>> {
     Ok(from_any(obj, &Wanted::from(dtype), 0, MAXDIMS, flags.into())?.0)
@@ -693,7 +652,7 @@ pub fn from_scalar<'py>(obj: &Obj<'py>, dtype: Option<&DType>) -> PyResult<Arr<'
         unsafe { super::set_descr(&array, &PyDescr::from_dtype(py, dtype)) };
         return Ok(array);
     }
-    cast_to(&array, dtype, Order::C)
+    from_array(&array, Some(dtype), ArrayFlags::FORCECAST.into())
 }
 
 /// Converts objects that support one of the array protocols, or returns `None`
@@ -829,24 +788,30 @@ impl PyArray {
         PyArray::wrap_allocated(py, array, subtype, finalize)
     }
 
-    /// Like [`PyArray::from_allocated_as`], but strings may have the length 0.
-    pub fn wrap_allocated<'py>(
+    fn wrap_allocated<'py>(
         py: Python<'py>,
         array: Allocated,
         subtype: Option<&Bound<'py, PyType>>,
         finalize: Option<&Obj<'py>>,
     ) -> PyResult<Arr<'py>> {
         let descr = PyDescr::from_dtype(py, &array.raw().dtype);
-        let (mut raw, buffer) = array.into_parts();
-        raw.data = Buffer::into_raw(buffer);
-        raw.flags |= ArrayFlags::OWNDATA;
-        let how = NewArray {
-            subtype,
-            base: None,
-            finalize,
-        };
+        let (raw, buffer) = array.into_parts();
+        let flags = ArrayFlags::WRITEABLE | ArrayFlags::OWNDATA;
         // SAFETY: the block comes from the C allocator and is handed over.
-        unsafe { new_array(&descr, &raw, how) }
+        unsafe {
+            new_array(
+                &descr,
+                &raw.shape,
+                &raw.strides,
+                Buffer::into_raw(buffer),
+                NewArray {
+                    subtype,
+                    flags,
+                    base: None,
+                    finalize,
+                },
+            )
+        }
     }
 
     /// A view of other memory with `base` keeping it alive.
@@ -860,17 +825,22 @@ impl PyArray {
         finalize: Option<&Obj<'py>>,
     ) -> PyResult<Arr<'py>> {
         let descr = PyDescr::from_dtype(base.py(), &raw.dtype);
-        let mut raw = raw.clone();
-        raw.flags = raw
-            .flags
-            .without(ArrayFlags::OWNDATA | ArrayFlags::WRITEBACKIFCOPY);
-        let how = NewArray {
-            subtype,
-            base: Some(base.clone()),
-            finalize,
-        };
+        let flags = raw.flags & ArrayFlags::WRITEABLE;
         // SAFETY: guaranteed by the caller.
-        unsafe { new_array(&descr, &raw, how) }
+        unsafe {
+            new_array(
+                &descr,
+                &raw.shape,
+                &raw.strides,
+                raw.data,
+                NewArray {
+                    subtype,
+                    flags,
+                    base: Some(base.clone()),
+                    finalize,
+                },
+            )
+        }
     }
 
     /// `np.empty(shape, dtype)`. Object elements are null, which reads as `None`.
@@ -927,9 +897,9 @@ impl<'py> rustynumpy_core::index::Argument for ObjectArg<'_, 'py> {
     ) -> rustynumpy_core::Result<ConvertedArg<'py>> {
         let array = match self.0.cast_exact::<PyArray>() {
             // The engine casts it.
-            Ok(array) if requested_class(dtype).is_none() => array.clone(),
+            Ok(array) => array.clone(),
             // This includes subclasses, whose `__array_finalize__` is told about a cast.
-            _ => {
+            Err(_) => {
                 let flags = match casting {
                     Casting::Unsafe => ArrayFlags::FORCECAST,
                     _ => ArrayFlags::NONE,

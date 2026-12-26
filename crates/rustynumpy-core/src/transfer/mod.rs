@@ -18,7 +18,6 @@ mod object;
 mod same_value;
 mod steps;
 mod strtod;
-mod swap;
 mod text;
 mod user;
 mod void;
@@ -31,8 +30,6 @@ pub use assign::{
 };
 pub use copy::swap_bytes;
 pub(crate) use datetime::describe_error;
-pub use swap::swap_in_place;
-pub(crate) use swap::swap_run;
 
 use crate::dtype::{DType, TypeNum};
 use crate::error::{Error, Result};

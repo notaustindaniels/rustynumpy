@@ -9,6 +9,7 @@ const LEVELS: [SimdLevel; 3] = [SimdLevel::Portable, SimdLevel::Avx2, SimdLevel:
 
 for_all_types!(
     products,
+    parts_of_products,
     outputs_need_not_be_initialised,
     nothing_to_add_up,
     not_finite,
@@ -17,6 +18,7 @@ for_all_types!(
     symmetric_products,
     matrix_times_vector,
     vectors,
+    factors_with_zeros,
     norms_do_not_overflow,
     triangles,
 );
@@ -166,6 +168,34 @@ mod generic {
                 error <= 4.0 * eps::<T>() * (k + 2) as f64,
                 "{m} {n} {k}: {error}"
             );
+        }
+    }
+
+    /// An element does not depend on how many others are calculated with it. Complex numbers
+    /// are rounded differently in the smallest products.
+    pub fn parts_of_products<T: Scalar>() {
+        if T::COMPLEX {
+            return;
+        }
+        let mut rng = Rng(9);
+        for level in LEVELS {
+            set_simd_level(level);
+            for k in 1..5 {
+                let (a, b) = (rng.matrix::<T>(5, k), rng.matrix::<T>(k, 5));
+                let product = |m: usize, n: usize| {
+                    let mut c = Matrix::zeros(m, n);
+                    let a = Operand::new(a.data.as_ptr(), 1, 5);
+                    let b = Operand::new(b.data.as_ptr(), 1, k as isize);
+                    let to = c.data.as_mut_ptr();
+                    // SAFETY: the matrices are stored column by column.
+                    unsafe { gemm(m, n, k, T::one(), a, b, T::zero(), to, 1, m as isize) };
+                    c
+                };
+                let all = product(5, 5);
+                for (m, n) in [(1, 1), (2, 2), (3, 1), (1, 4)] {
+                    assert_eq!(product(m, n), Matrix::new(m, n, |i, j| all.at(i, j)));
+                }
+            }
         }
     }
 
@@ -404,6 +434,35 @@ mod generic {
             unsafe { scal(n, f, sy.ptr(), incy) };
             let exact = Matrix::new(n, 1, |i, _| f * exact.at(i, 0));
             assert!(sy.matrix(n, 1).distance(&exact) <= 2.0 * bound);
+        }
+    }
+
+    /// Parts of a complex factor that are zero take no part in the products, except for groups
+    /// of 128 bytes. The signs of zeros show this, and what becomes of infinities.
+    pub fn factors_with_zeros<T: Scalar>() {
+        const INF: f64 = f64::INFINITY;
+        const NAN: f64 = f64::NAN;
+        if !T::COMPLEX {
+            return;
+        }
+        let group = 128 / size_of::<T>();
+        let text = |x: T| format!("{:?}", (x.re().to_f64(), x.im().to_f64()));
+        for level in LEVELS {
+            set_simd_level(level);
+            for (factor, x, in_group, single) in [
+                ((-1.0, 0.0), (0.0, 0.0), (-0.0, 0.0), (-0.0, -0.0)),
+                ((0.0, 1.0), (0.0, 0.0), (0.0, 0.0), (-0.0, 0.0)),
+                ((2.0, 0.0), (INF, 1.0), (INF, NAN), (INF, 2.0)),
+                ((0.0, 2.0), (INF, 1.0), (NAN, INF), (NAN, INF)),
+                ((0.0, 0.0), (INF, 1.0), (NAN, NAN), (0.0, 0.0)),
+            ] {
+                let mut v = vec![scalar::<T>(x.0, x.1); group + 1];
+                // SAFETY: the elements are contiguous.
+                unsafe { scal(v.len(), scalar(factor.0, factor.1), v.as_mut_ptr(), 1) };
+                assert_eq!(text(v[0]), format!("{in_group:?}"));
+                assert_eq!(text(v[group - 1]), format!("{in_group:?}"));
+                assert_eq!(text(v[group]), format!("{single:?}"));
+            }
         }
     }
 

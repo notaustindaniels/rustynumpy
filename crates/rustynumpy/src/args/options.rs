@@ -1,7 +1,7 @@
 //! Optional arguments.
 
 use super::{IntoAxes, Number, Operand};
-use crate::{Array, ArrayLike, DType, IntoDType};
+use crate::{Array, DType, IntoDType};
 use rustynumpy_core as engine;
 
 /// Defines the options of a function, with a method for each of them.
@@ -36,9 +36,8 @@ use rustynumpy_core as engine;
 /// | `hidden` | (there is no method) | `bool` |
 ///
 /// `Reduce from axes { .. }` makes it possible to give the axes directly instead of the
-/// options. There must be a field `axis: axes` for that. `from dtype` does the same for a field
-/// `dtype: dtype`, and `from integer(k)`, `from array(weights)` and `from value(order: Order)`
-/// for a field of any name.
+/// options. There must be a field `axis: axes` for that. `from integer(k)` and
+/// `from value(order: Order)` do the same for a field of one of these kinds.
 ///
 /// The rules for all options, besides those of the macro:
 ///
@@ -103,22 +102,6 @@ macro_rules! options {
         impl<A: $crate::args::IntoAxes> From<A> for $Name {
             fn from(axes: A) -> Self {
                 Self::new().axis(axes)
-            }
-        }
-    };
-    (@from [dtype] $Name:ident) => {
-        impl<D: $crate::IntoDType> From<D> for $Name {
-            fn from(dtype: D) -> Self {
-                Self::new().dtype(dtype)
-            }
-        }
-    };
-    (@from [array($field:ident)] $Name:ident) => {
-        $crate::args::options::options! { @from [] $Name }
-
-        impl<A: $crate::ArrayLike> From<A> for $Name {
-            fn from($field: A) -> Self {
-                Self::new().$field($field)
             }
         }
     };
@@ -254,15 +237,6 @@ impl Single {
         match operand {
             Operand::Number(number) => Single::Number(number),
             operand => Single::Array(operand.into_view().into_owned()),
-        }
-    }
-}
-
-impl ArrayLike for Single {
-    fn operand(&self) -> Operand<'_> {
-        match self {
-            Single::Number(number) => Operand::Number(*number),
-            Single::Array(array) => array.operand(),
         }
     }
 }
@@ -508,13 +482,6 @@ pub enum Order {
     A,
     /// `"K"`: as close to the order in memory as possible.
     K,
-}
-
-/// The default of all functions: C order.
-impl From<()> for Order {
-    fn from((): ()) -> Order {
-        Order::C
-    }
 }
 
 impl Order {

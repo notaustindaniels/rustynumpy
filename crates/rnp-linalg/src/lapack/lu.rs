@@ -2,15 +2,19 @@
 //! `xGETRF`, `xGETRS`, `xGESV`, `xGETRI`.
 //!
 //! The results follow the reference LAPACK. The order of operations follows
-//! OpenBLAS (`lapack/getrf/getrf_single.c`, `lapack/getf2/getf2_k.c`), which
-//! NumPy's binary releases use: determinants and inverses of small real matrices
-//! then agree with it to the last bit on machines with FMA.
+//! OpenBLAS (`lapack/getrf/getrf_single.c`, `lapack/getf2/getf2_k.c` and
+//! `zgetf2_k.c`), which NumPy's binary releases use: the factors of small matrices
+//! then agree to the last bit with those of its kernels for AVX-512, whose C code is
+//! compiled with fused operations. Rounding decides whether a matrix whose rank is too
+//! small has a pivot of zero, and with it an inverse.
+
+use rnp_math::Float;
 
 use super::Error;
-use crate::blas::level1::{factors, iamax, mul_add, scal, swap_v};
+use crate::blas::level1::{factors, iamax, scal, scal_contiguous, swap_v};
 use crate::blas::level2::{Diag, Op, Uplo};
 use crate::blas::level3::{Side, gemm_v, reciprocal, trsm_v, trsv_v};
-use crate::blas::simd::{Kernel, Simd, SimdReal};
+use crate::blas::simd::{Kernel, Simd, SimdReal, fused};
 use crate::scalar::{Real, Scalar};
 use crate::view::{Mat, disjoint};
 
@@ -126,25 +130,27 @@ impl<T: Scalar> Kernel<T::Real> for Getf2<'_, '_, T> {
                     let p = *self.pivots.get_unchecked(i);
                     core::ptr::swap(col.add(i), col.add(p));
                 }
-                for i in 1..done {
-                    *col.add(i) -= strided_dot::<S, T>(i, |k| (*a.add(i + k * ld), *col.add(k)));
+                // The elements of U are inner products for real numbers. For complex ones,
+                // one column of L after the other is subtracted.
+                if T::COMPLEX {
+                    for k in 0..done {
+                        let x = -*col.add(k);
+                        for i in k + 1..done {
+                            *col.add(i) = fused::<S, T>(x, *a.add(i + k * ld), *col.add(i));
+                        }
+                    }
+                } else {
+                    for i in 1..done {
+                        *col.add(i) -=
+                            strided_dot::<S, T>(i, |k| (*a.add(i + k * ld), *col.add(k)));
+                    }
                 }
                 if j >= m {
                     continue;
                 }
                 let below = col.add(j);
                 let len = m - j;
-                // Whole groups of four rows and the rest round differently.
-                let groups = len / 4 * 4;
-                let x = |k: usize| *col.add(k);
-                subtract_columns::<S, T>(groups * T::PARTS, j, a.add(j), ld, x, true, below);
-                for i in groups..len {
-                    let mut sum = T::zero();
-                    for k in 0..j {
-                        sum = fused::<S, T>(*a.add(j + i + k * ld), *col.add(k), sum);
-                    }
-                    *below.add(i) -= sum;
-                }
+                subtract_columns::<S, T>(len, j, a.add(j), ld, |k| *col.add(k), true, below);
                 let p = j + iamax(len, below, 1);
                 *self.pivots.get_unchecked_mut(j) = p;
                 let pivot = *col.add(p);
@@ -152,33 +158,22 @@ impl<T: Scalar> Kernel<T::Real> for Getf2<'_, '_, T> {
                     singular = singular.or(Some(j));
                     continue;
                 }
+                // OpenBLAS leaves everything as it is if the reciprocal of the pivot might
+                // overflow. It does not even exchange the rows, although it says so.
+                let is_tiny = |x: T::Real| Float::abs(x) < T::Real::SAFE_MIN;
+                if is_tiny(pivot.re()) && is_tiny(pivot.im()) {
+                    continue;
+                }
                 if p != j {
                     for k in 0..j + 1 {
                         core::ptr::swap(a.add(j + k * ld), a.add(p + k * ld));
                     }
                 }
-                // The reciprocal of a tiny pivot might overflow.
-                if pivot.abs1() >= T::Real::SAFE_MIN {
-                    scale_column::<S, T>((len - 1) * T::PARTS, reciprocal(pivot), below.add(1));
-                } else {
-                    for i in 1..len {
-                        *below.add(i) = *below.add(i) / pivot;
-                    }
-                }
+                scale_column::<S, T>(len - 1, reciprocal(pivot), below.add(1));
             }
         }
         singular
     }
-}
-
-/// `a * b + c`, fused for real types if the instruction set can.
-#[inline(always)]
-pub(crate) unsafe fn fused<S: Simd, T: Scalar<Real = S::E>>(a: T, b: T, c: T) -> T {
-    if T::COMPLEX {
-        return a * b + c;
-    }
-    // SAFETY: the caller runs on a CPU that supports `S`.
-    T::from_real(unsafe { S::mul_add_scalar(a.re(), b.re(), c.re()) })
 }
 
 /// `sum(x(k) * y(k))` for `k < i`, added up like OpenBLAS's `ddot.c` does for
@@ -208,8 +203,10 @@ pub(crate) unsafe fn strided_dot<S: Simd, T: Scalar<Real = S::E>>(
     }
 }
 
-/// `y -= A * x` for `n` columns of `len` reals, combining four columns, then two
-/// if `pairs` is set, then one, like OpenBLAS's `dgemv_n_4.c`.
+/// `y -= A * x` for `len` rows and `n` columns, with the order of operations of OpenBLAS's
+/// `dgemv_n_4.c` and `zgemv_n_4.c`: whole groups of four rows are calculated with groups of
+/// four columns, then of two if `pairs` is set, then with single ones. The products for each
+/// of the other rows are added up one after the other.
 #[inline(always)]
 pub(crate) unsafe fn subtract_columns<S: Simd, T: Scalar<Real = S::E>>(
     len: usize,
@@ -220,96 +217,141 @@ pub(crate) unsafe fn subtract_columns<S: Simd, T: Scalar<Real = S::E>>(
     pairs: bool,
     y: *mut T,
 ) {
+    if n == 0 {
+        return;
+    }
+    let grouped = len / 4 * 4;
     // SAFETY: the caller vouches for the operands.
     unsafe {
-        let mut k = 0;
-        while n - k >= 4 {
-            let x = [x(k), x(k + 1), x(k + 2), x(k + 3)];
-            subtract_group::<S, T, 4>(len, a.add(k * ld), ld, x, y as *mut S::E);
-            k += 4;
+        if T::COMPLEX {
+            subtract_complex_columns::<S, T>(grouped, n, a, ld, &x, pairs, y);
+        } else {
+            let mut k = 0;
+            while n - k >= 4 {
+                let x = [x(k), x(k + 1), x(k + 2), x(k + 3)];
+                subtract_group::<S, T, 4>(grouped, a.add(k * ld), ld, x, y);
+                k += 4;
+            }
+            if pairs && n - k >= 2 {
+                subtract_group::<S, T, 2>(grouped, a.add(k * ld), ld, [x(k), x(k + 1)], y);
+                k += 2;
+            }
+            while k < n {
+                subtract_group::<S, T, 1>(grouped, a.add(k * ld), ld, [x(k)], y);
+                k += 1;
+            }
         }
-        if pairs && n - k >= 2 {
-            let x = [x(k), x(k + 1)];
-            subtract_group::<S, T, 2>(len, a.add(k * ld), ld, x, y as *mut S::E);
-            k += 2;
-        }
-        while k < n {
-            subtract_group::<S, T, 1>(len, a.add(k * ld), ld, [x(k)], y as *mut S::E);
-            k += 1;
+        for i in grouped..len {
+            let mut sum = T::zero();
+            for k in 0..n {
+                sum = fused::<S, T>(*a.add(i + k * ld), x(k), sum);
+            }
+            *y.add(i) += T::from_real(-T::Real::ONE) * sum;
         }
     }
 }
 
-/// `y -= A * x` for `C` columns of `len` reals.
+/// `y -= A * x` for `C` columns of real numbers.
 #[inline(always)]
 unsafe fn subtract_group<S: Simd, T: Scalar<Real = S::E>, const C: usize>(
     len: usize,
     a: *const T,
     ld: usize,
     x: [T; C],
-    y: *mut S::E,
+    y: *mut T,
 ) {
-    // SAFETY: the caller vouches for `len` reals per column.
+    // SAFETY: the caller vouches for `len` elements per column.
     unsafe {
         // Closures that are passed on to library functions would not be inlined here,
         // hence loops instead of `map`.
-        let mut k = [(S::zero(), S::zero()); C];
+        let mut k = [S::zero(); C];
         for c in 0..C {
-            k[c] = factors::<S, T>(x[c], false);
+            k[c] = S::splat(x[c].re());
         }
-        let col = |c: usize, i: usize| S::load((a.add(c * ld) as *const S::E).add(i));
+        let col = |c: usize, i: usize| S::load(a.add(c * ld + i) as *const S::E);
         let mut i = 0;
         while len - i >= S::N {
             // GCC contracts a0 * x0 + a1 * x1 + ... in this order.
             let first = if C == 1 { 0 } else { 1 };
-            let v = col(first, i);
-            let mut sum = S::mul(v, k[first].0);
-            if T::COMPLEX {
-                sum = S::mul_add(k[first].1, S::swap_pairs(v), sum);
-            }
+            let mut sum = S::mul(col(first, i), k[first]);
             if C > 1 {
-                sum = mul_add::<S, T>(k[0], col(0, i), sum);
+                sum = S::mul_add(k[0], col(0, i), sum);
             }
             for c in 2..C {
-                sum = mul_add::<S, T>(k[c], col(c, i), sum);
+                sum = S::mul_add(k[c], col(c, i), sum);
             }
-            S::store(y.add(i), S::sub(S::load(y.add(i)), sum));
+            let p = y.add(i) as *mut S::E;
+            S::store(p, S::sub(S::load(p), sum));
             i += S::N;
         }
-        if S::N > T::PARTS && i < len {
-            subtract_group::<S::Half, T, C>(len - i, a.add(i / T::PARTS), ld, x, y.add(i));
+        if S::N > 1 && i < len {
+            subtract_group::<S::Half, T, C>(len - i, a.add(i), ld, x, y.add(i));
         }
     }
 }
 
-/// `x *= f` for `len` reals.
+/// `y -= A * x` for complex numbers. The products with the real and with the imaginary parts
+/// of `x` are added up on their own for each group of columns.
+#[inline(always)]
+unsafe fn subtract_complex_columns<S: Simd, T: Scalar<Real = S::E>>(
+    len: usize,
+    n: usize,
+    a: *const T,
+    ld: usize,
+    x: &impl Fn(usize) -> T,
+    pairs: bool,
+    y: *mut T,
+) {
+    // SAFETY: the caller vouches for `len` elements per column.
+    unsafe {
+        let signs = S::alternate(-S::E::ONE, S::E::ONE);
+        let minus_one = factors::<S, T>(T::from_real(-S::E::ONE), false);
+        let mut i = 0;
+        while (len - i) * T::PARTS >= S::N {
+            let mut sum = S::zero();
+            let mut k = 0;
+            while k < n {
+                let group = match n - k {
+                    4.. => 4,
+                    2.. if pairs => 2,
+                    _ => 1,
+                };
+                let (mut re, mut im) = (S::zero(), S::zero());
+                for c in k..k + group {
+                    let v = S::load(a.add(c * ld + i) as *const S::E);
+                    re = S::mul_add(v, S::splat(x(c).re()), re);
+                    im = S::mul_add(v, S::splat(x(c).im()), im);
+                }
+                sum = S::add(sum, S::mul_add(signs, S::swap_pairs(im), re));
+                k += group;
+            }
+            let p = y.add(i) as *mut S::E;
+            let (re, im) = (
+                S::mul(minus_one.0, sum),
+                S::mul(minus_one.1, S::swap_pairs(sum)),
+            );
+            S::store(p, S::add(S::load(p), S::add(re, im)));
+            i += S::N / T::PARTS;
+        }
+        if S::N > T::PARTS && i < len {
+            subtract_complex_columns::<S::Half, T>(len - i, n, a.add(i), ld, x, pairs, y.add(i));
+        }
+    }
+}
+
+/// `x *= f` for `n` elements.
 ///
 /// Zero times anything is zero, as in the routines that OpenBLAS has written itself. The
 /// reciprocal of an infinite pivot is zero, so this decides what becomes of matrices with
 /// infinities: `det([[inf, 1], [inf, 2]])` is not NaN.
 #[inline(always)]
-pub(crate) unsafe fn scale_column<S: Simd, T: Scalar<Real = S::E>>(len: usize, f: T, x: *mut T) {
-    // SAFETY: forwarded.
+pub(crate) unsafe fn scale_column<S: Simd, T: Scalar<Real = S::E>>(n: usize, f: T, x: *mut T) {
+    // SAFETY: the caller vouches for `n` elements at `x`.
     unsafe {
         if f == T::zero() {
-            return core::slice::from_raw_parts_mut(x, len / T::PARTS).fill(T::zero());
-        }
-        let k = factors::<S, T>(f, false);
-        let p = x as *mut S::E;
-        let mut i = 0;
-        while len - i >= S::N {
-            let v = S::load(p.add(i));
-            let r = S::mul(k.0, v);
-            let r = if T::COMPLEX {
-                S::mul_add(k.1, S::swap_pairs(v), r)
-            } else {
-                r
-            };
-            S::store(p.add(i), r);
-            i += S::N;
-        }
-        if S::N > T::PARTS && i < len {
-            scale_column::<S::Half, T>(len - i, f, x.add(i / T::PARTS));
+            core::slice::from_raw_parts_mut(x, n).fill(T::zero());
+        } else {
+            scal_contiguous::<S, T>(n, f, x);
         }
     }
 }

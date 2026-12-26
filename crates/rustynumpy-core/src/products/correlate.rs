@@ -8,7 +8,6 @@ use crate::flags::{CorrelateMode, Order};
 use crate::loops::{self, DotFn};
 use crate::math::Float;
 use crate::raw::RawArray;
-use crate::select::convert::check_one_dimensional;
 
 /// How the shorter one of two vectors moves along the longer one.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -57,8 +56,6 @@ impl Correlation {
     /// See the [module](super) for what the arrays must be like. They are vectors, the
     /// longer one first, with the lengths that this was made for.
     pub unsafe fn run(&self, long: &RawArray, short: &RawArray, out: &RawArray) -> Result<()> {
-        debug_assert!(super::are_operands(long, short) && long.dtype.equiv(&out.dtype));
-        debug_assert_eq!((long.size(), short.size()), self.lengths);
         let num = out.dtype.num();
         let Some(dot) = loops::dot(num) else {
             return Err(Error::value("function not available for this data type"));
@@ -187,13 +184,8 @@ pub unsafe fn reverse(array: &RawArray) {
 /// of `v` first.
 ///
 /// # Safety
-/// The arrays must be readable.
+/// The arrays must be readable vectors.
 pub unsafe fn correlate(a: &RawArray, v: &RawArray, mode: CorrelateMode) -> Result<Allocated> {
-    check_one_dimensional(a)?;
-    check_one_dimensional(v)?;
-    // SAFETY: forwarded from the caller.
-    let (a, v) = unsafe { super::operands(a, v, true)? };
-    let (a, v) = (&*a, &*v);
     let plan = Correlation::new(a.size(), v.size(), mode)?;
     let out = Allocated::zeros(&[plan.len as isize], a.dtype.clone(), Order::C)?;
     let (long, short) = if plan.is_inverted { (v, a) } else { (a, v) };

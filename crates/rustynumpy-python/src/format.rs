@@ -2,14 +2,14 @@
 
 use crate::prelude::*;
 use crate::scalar::{typenum_of, value};
-use crate::support::convert::{python_int_arg, text_len};
+use crate::support::convert::python_int_arg;
 use pyo3::exceptions::{PyRuntimeError, PyTypeError};
 use rustynumpy_core::format::dragon4::{self, CutoffMode, DigitMode, Dragon4Options, TrimMode};
 use rustynumpy_core::format::error::{Error as FormatError, ErrorKind as FormatErrorKind};
 use rustynumpy_core::math::f16;
 
 /// The floating point types, whose own precision decides which digits are unique.
-/// Other real numbers are converted to `float64`, without the help of `float`.
+/// Other numbers are converted to `float64`.
 enum Float {
     Half(f16),
     Single(f32),
@@ -66,15 +66,14 @@ fn trim_arg(obj: Option<&Obj<'_>>) -> PyResult<TrimMode> {
         return Ok(TrimMode::None);
     };
     if let Ok(text) = obj.cast::<PyString>()
-        && text_len(text) == Some(1)
+        && text.len()? == 1
         && let Some(mode) = text.to_str()?.chars().next().and_then(TrimMode::from_char)
     {
         return Ok(mode);
     }
-    // NumPy probably wanted to limit the length.
+    let found: String = obj.str()?.to_string_lossy().chars().take(100).collect();
     Err(PyTypeError::new_err(format!(
-        "if supplied, trim must be 'k', '.', '0' or '-' found `{:>100}`",
-        obj.str()?.to_string_lossy()
+        "if supplied, trim must be 'k', '.', '0' or '-' found `{found}`"
     )))
 }
 

@@ -10,7 +10,6 @@ mod gil;
 mod recursion;
 pub mod slots;
 mod types;
-mod view;
 
 pub use args::{Args, OwnedArgs};
 pub use errors::{OrRaise, deprecated, foreign, runtime_warning, to_pyerr, warn_hook, warn_with};
@@ -18,7 +17,6 @@ pub use gil::{detach_if, detach_unless};
 pub use recursion::Recursion;
 pub use slots::leak_table;
 pub use types::{Collect, Field, Instance, StaticType, check_exact, py_type_name, type_name_of};
-pub use view::View;
 
 /// The name of the Python package this module belongs to, as a literal.
 #[cfg(not(feature = "as-numpy"))]

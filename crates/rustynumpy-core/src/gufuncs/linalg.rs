@@ -46,9 +46,11 @@ fn build(gufunc: &'static Gufunc) -> Ufunc {
         });
     }
     for typed in gufunc.loops {
-        let (types, data) = (types_of(typed.types), Arc::new(*typed));
-        // SAFETY: `run` calls the kernel in the data, which is for these types.
-        unsafe { ufunc.add_loop(&types, LoopFn::Strided(run), Some(data)) };
+        ufunc.add_loop(
+            &types_of(typed.types),
+            LoopFn::Strided(run),
+            Some(Arc::new(*typed)),
+        );
     }
     ufunc
 }

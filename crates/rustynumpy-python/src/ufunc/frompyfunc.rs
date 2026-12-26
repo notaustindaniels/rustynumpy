@@ -48,8 +48,7 @@ pub fn frompyfunc<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'p
     };
     let data = Arc::new(Callable(function.clone().unbind()));
     let types: SmallVec<[TypeNum; 8]> = SmallVec::from_elem(TypeNum::Object, nin + nout);
-    // SAFETY: the loop is for objects, and takes the function from the data.
-    unsafe { ufunc.add_loop(&types, LoopFn::Strided(call_each), Some(data)) };
+    ufunc.add_loop(&types, LoopFn::Strided(call_each), Some(data));
     let doc = "dynamic ufunc based on a python function";
     super::with_doc(py, Arc::new(ufunc), Some(doc)).map(Bound::into_any)
 }

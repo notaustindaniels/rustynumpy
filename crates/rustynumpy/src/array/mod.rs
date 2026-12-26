@@ -14,7 +14,6 @@ mod view_mut;
 
 pub(crate) use convert::Elements as ElementIter;
 pub use convert::{IntoIter, Iter, Unpack};
-pub(crate) use fmt::Printer;
 pub use index::Brackets;
 pub use owned::Array;
 pub use typed::{TypedIter, TypedIterMut, TypedView, TypedViewMut};
@@ -377,24 +376,11 @@ impl<'a> ArrayView<'a> {
     }
 
     /// An array of zeros with the same shape, dtype and order of the axes in memory.
-    pub(crate) fn zeroed_like(&self) -> engine::Result<Array> {
-        self.zeroed_as(&self.dtype(), Order::Keep)
-    }
-
-    /// An array of zeros with the same shape and another dtype.
-    pub(crate) fn zeroed_as(&self, dtype: &DType, order: Order) -> engine::Result<Array> {
-        let (raw, dtype) = (&self.raw, dtype.engine());
-        let (shape, dtype) = with_axes_of(&raw.shape, dtype);
-        if shape.len() != raw.ndim() || !matches!(order, Order::Keep) {
-            let order = match order {
-                Order::F => Order::F,
-                Order::Any if raw.is_f_contiguous() && !raw.is_c_contiguous() => Order::F,
-                _ => Order::C,
-            };
-            return Array::zeroed_in(&shape, &DType::new(dtype)?, order);
-        }
-        let strides = engine::alloc::strides_like(raw, order, dtype.itemsize(), &shape);
-        let array = engine::alloc::Allocated::with_strides(&shape, &strides, dtype, true)?;
+    fn zeroed_like(&self) -> engine::Result<Array> {
+        let raw = &self.raw;
+        let strides = engine::alloc::strides_like(raw, Order::Keep, raw.itemsize(), &raw.shape);
+        let array =
+            engine::alloc::Allocated::with_strides(&raw.shape, &strides, raw.dtype.clone(), true)?;
         // SAFETY: every byte is zero.
         Ok(unsafe { Array::from_engine(array) })
     }

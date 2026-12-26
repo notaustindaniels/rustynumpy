@@ -430,6 +430,15 @@ struct Prework<'a, T> {
     table: [u8; TABLE_SIZE],
 }
 
+/// Whether the first `len` *bytes* of two slices are equal.
+fn bytes_equal<T: CodeUnit>(a: &[T], b: &[T], len: usize) -> bool {
+    fn bytes<T: CodeUnit>(s: &[T]) -> &[u8] {
+        // SAFETY: code units are plain integers without padding.
+        unsafe { std::slice::from_raw_parts(s.as_ptr().cast(), std::mem::size_of_val(s)) }
+    }
+    bytes(a)[..len] == bytes(b)[..len]
+}
+
 impl<'a, T: CodeUnit> Prework<'a, T> {
     fn new(needle: &'a [T]) -> Self {
         let m = needle.len();
@@ -440,10 +449,10 @@ impl<'a, T: CodeUnit> Prework<'a, T> {
         // period further on.  NumPy passes the number of characters to
         // `memcmp` as if they were bytes, so for UCS4 it only looks at the
         // first quarter and may take a needle for periodic that is not.  The
-        // search then trusts characters it never compared, and finds what is
-        // not there.  Because it does so only in long strings, `replace` may
-        // find less than `count` before it, and writes outside of the result.
-        let is_periodic = needle[..cut] == needle[period..period + cut];
+        // search then trusts characters it never compared and can report a
+        // false match.  This is reproduced on purpose: results have to agree
+        // with NumPy's.
+        let is_periodic = bytes_equal(needle, &needle[period..], cut);
 
         let mut gap = 0;
         if !is_periodic {
@@ -681,22 +690,14 @@ mod tests {
     /// NumPy compares only a quarter of the characters to find out whether an
     /// UCS4 needle is periodic.
     #[test]
-    fn needles_that_numpy_takes_for_periodic() {
-        fn check_repeated<T: CodeUnit>(s: &[(&str, usize)], sub: &[(&str, usize)]) {
-            let characters = |parts: &[(&str, usize)]| -> Vec<T> {
-                let parts = parts.iter().map(|&(part, count)| part.repeat(count));
-                parts
-                    .collect::<String>()
-                    .bytes()
-                    .map(T::from_ascii)
-                    .collect()
-            };
-            check(&characters(s), &characters(sub));
-        }
-        let s = [("ca", 1079), ("b", 3446)];
-        let sub = [("ab", 21), ("abc", 27), ("ca", 12)];
-        check_repeated::<u8>(&s, &sub);
-        check_repeated::<u32>(&s, &sub);
-        check_repeated::<u32>(&[s[0], sub[0], sub[1], sub[2], s[1]], &sub);
+    fn wrong_matches_of_numpy() {
+        // The left half of the needle repeats, except for one character that
+        // is not looked at.
+        let mut needle = [1u32; 24];
+        needle[8] = 0;
+        needle[23] = 2;
+        let as_bytes: Vec<u8> = needle.iter().map(|&c| c as u8).collect();
+        assert!(Prework::new(&needle).is_periodic);
+        assert!(!Prework::new(&as_bytes).is_periodic);
     }
 }

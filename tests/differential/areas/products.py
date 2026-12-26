@@ -427,6 +427,21 @@ def matrix_power(rng):
     return f"np.linalg.matrix_power({matrix}, {power})"
 
 
+def matrix_class(rng):
+    """The operators of np.matrix, which stand for products and powers of matrices."""
+    if rng.random() < 0.3:
+        n = length(rng)
+        (a,) = operands(rng, *damaged(rng, (n, n)), special=False)
+        return f"np.asmatrix({a}) ** {rng.choice([0, 1, 2, 3, 3, 1.5, 'None'])}"
+    m, n, p = (length(rng) for _ in range(3))
+    a, b = operands(rng, *damaged(rng, (m, n), (n, p)), special=False)
+    return rng.choice([
+        f"np.asmatrix({a}) * {b}",
+        f"{a} * np.asmatrix({b})",
+        f"a = np.asmatrix({a})\na *= {b}",
+    ])
+
+
 def matrix_transpose(rng):
     a = v.array(rng, rng.choice(DTYPES), v.shape(rng))
     return rng.choice([f"np.linalg.matrix_transpose({a})", f"np.matrix_transpose({a})", f"{a}.mT"])
@@ -440,6 +455,7 @@ BLAS = [
     (tensordot, 10),
     (multi_dot, 5),
     (matrix_power, 5),
+    (matrix_class, 4),
 ]
 OTHERS = [
     (outer_and_kron, 8),

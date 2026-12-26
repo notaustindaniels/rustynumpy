@@ -392,13 +392,6 @@ impl<T: Integer> Bound for Option<T> {
     }
 }
 
-/// The index that selects something along one axis, and everything along the others.
-pub(crate) fn along<'a>(axis: usize, item: impl IndexItem<'a>) -> Index<'a> {
-    let mut items = vec![Item::Slice(Slice::default()); axis];
-    items.push(item.into_item());
-    Index(items)
-}
-
 /// `start..stop` in `s![]`, whose bounds may have different types.
 #[doc(hidden)]
 pub fn slice(start: impl Bound, stop: impl Bound) -> Slice {

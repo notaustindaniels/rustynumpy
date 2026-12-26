@@ -193,8 +193,7 @@ impl Ufunc {
         }
         let classes: SmallVec<[DTypeClass; 4]> = classes_of(types).collect();
         match self.method_for(&classes) {
-            // SAFETY: forwarded from the caller.
-            None => unsafe { self.add_method(self.wrap_loop(types, func, data)) },
+            None => self.add_method(self.wrap_loop(types, func, data)),
             // Methods of other kinds do not take their loop from here.
             Some(method) if method.func.is_some() => {
                 self.replaced.set(types, method, func, Some(data));
@@ -251,8 +250,7 @@ impl Ufunc {
         if !self.user_loops.add(main, new) {
             return Err(Error::runtime("loop already registered"));
         }
-        // SAFETY: forwarded from the caller.
-        unsafe { self.add_method(self.wrap_loop(&types, func, data)) };
+        self.add_method(self.wrap_loop(&types, func, data));
         Ok(())
     }
 
@@ -270,10 +268,7 @@ impl Ufunc {
     ///
     /// Calls that are already running finish with the old loop. The new one gets the data
     /// that belongs to the old one, and is expected to raise floating point errors.
-    ///
-    /// # Safety
-    /// The loop must be sound for any aligned elements of these types.
-    pub unsafe fn replace_loop(&self, types: &[TypeNum], func: LoopFn) -> Option<LoopFn> {
+    pub fn replace_loop(&self, types: &[TypeNum], func: LoopFn) -> Option<LoopFn> {
         if !self.types.iter().any(|own| own[..] == *types) {
             return None;
         }

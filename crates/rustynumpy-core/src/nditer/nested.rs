@@ -129,14 +129,11 @@ impl NestedAxes {
 /// For that, the iterators inside must be moved to the
 /// [`data_ptrs`](NdIter::data_ptrs) of the one around them, with
 /// [`reset_base_pointers`](NdIter::reset_base_pointers) and from the outside to
-/// the inside, whenever that one has moved. This function does it once.
+/// the inside, whenever that one has moved. This function does it once. If the
+/// iterator outside is empty, its pointers must not be used.
 ///
 /// The first iterator owns the arrays it allocates and the copies it makes. The
 /// others use them as well.
-///
-/// If an iterator cannot be made or not be [iterated](NdIter::check_iterable), the result is an
-/// error besides the iterators there are until then, because these may have copies that are to
-/// be written back.
 ///
 /// # Safety
 /// As for [`NdIter::new`], for all iterators. The first one must outlive the
@@ -148,24 +145,7 @@ pub unsafe fn nested_iters(
     order: Order,
     casting: Casting,
     options: IterOptions<'_>,
-) -> (Vec<NdIter>, Result<()>) {
-    let mut iters = Vec::with_capacity(axes.ends.len());
-    // SAFETY: forwarded.
-    let result = unsafe { nest(&mut iters, ops, axes, flags, order, casting, options) };
-    (iters, result)
-}
-
-/// # Safety
-/// As for [`nested_iters`].
-unsafe fn nest(
-    iters: &mut Vec<NdIter>,
-    ops: &[IterOperand],
-    axes: &NestedAxes,
-    flags: IterFlags,
-    order: Order,
-    casting: Casting,
-    options: IterOptions<'_>,
-) -> Result<()> {
+) -> Result<Vec<NdIter>> {
     check_levels(axes.ends.len())?;
     let copy_flags = OpFlags::COPY | OpFlags::UPDATEIFCOPY;
     let mut outer: SmallVec<[IterOperand; 4]> = ops.into();
@@ -194,6 +174,7 @@ unsafe fn nest(
 
     let new_axes: SmallVec<[i32; 8]> = SmallVec::from_elem(-1, axes.axes.len());
     let last = axes.ends.len() - 1;
+    let mut iters: Vec<NdIter> = Vec::with_capacity(last + 1);
     for (level, level_axes) in axes.levels().enumerate() {
         // Missing operands get the axes of the first iterator. The others
         // broadcast them.
@@ -219,8 +200,7 @@ unsafe fn nest(
             (&outer, outer_flags)
         };
         // SAFETY: forwarded.
-        iters.push(unsafe { NdIter::new(ops, flags, order, casting, level_options)? });
-        let iter = &iters[level];
+        let iter = unsafe { NdIter::new(ops, flags, order, casting, level_options)? };
         iter.check_iterable()?;
         if level == 0 {
             for (iop, (outer, inner)) in outer.iter_mut().zip(&mut inner).enumerate() {
@@ -230,13 +210,17 @@ unsafe fn nest(
             }
             outer_flags = outer_flags.without(IterFlags::COMMON_DTYPE);
         }
+        iters.push(iter);
     }
 
     for level in 1..iters.len() {
         let (around, inside) = iters.split_at_mut(level);
-        // SAFETY: the pointers are to elements of the same operands. The
-        // iterators walk different axes of them.
-        unsafe { inside[0].reset_base_pointers(around[level - 1].data_ptrs())? };
+        let around = &around[level - 1];
+        if around.iter_size() != 0 {
+            // SAFETY: the pointers are to elements of the same operands. The
+            // iterators walk different axes of them.
+            unsafe { inside[0].reset_base_pointers(around.data_ptrs())? };
+        }
     }
-    Ok(())
+    Ok(iters)
 }

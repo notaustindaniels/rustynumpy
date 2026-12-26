@@ -21,8 +21,7 @@ pub struct Definition {
     /// `NO_FP_ERRORS` is only for ufuncs whose loops never leave floating point errors
     /// behind. `generate_umath.py` has the attribute `no_float_errors` for more of them,
     /// but sets it when the loops already exist, which has no effect: NumPy does report
-    /// an invalid value for `np.less` of complex NaNs and `np.equal` of signalling ones,
-    /// or an overflow for `np.absolute`.
+    /// an invalid value for `np.less` of complex NaNs, or an overflow for `np.absolute`.
     pub flags: LoopFlags,
     /// `ufunc.types`, space separated, in registration order. A type may occur
     /// twice where NumPy has a vectorised and a generic loop; the first wins.
@@ -105,17 +104,17 @@ pub static DEFINITIONS: &[Definition] = &[
         "??->? bb->? BB->? hh->? HH->? ii->? II->? ll->? LL->? qq->? QQ->? qQ->? Qq->? ee->? ff->? dd->? gg->? FF->? DD->? GG->? MM->? mm->? OO->? OO->O"),
     def("less_equal", 2, 1, Identity::None, None, SimpleBinaryComparison, NONE,
         "??->? bb->? BB->? hh->? HH->? ii->? II->? ll->? LL->? qq->? QQ->? qQ->? Qq->? ee->? ff->? dd->? gg->? FF->? DD->? GG->? MM->? mm->? OO->? OO->O"),
-    def("equal", 2, 1, Identity::None, None, SimpleBinaryComparison, NONE,
+    def("equal", 2, 1, Identity::None, None, SimpleBinaryComparison, NO_FP_ERRORS,
         "??->? bb->? BB->? hh->? HH->? ii->? II->? ll->? LL->? qq->? QQ->? qQ->? Qq->? ee->? ff->? dd->? gg->? FF->? DD->? GG->? MM->? mm->? OO->? OO->O"),
-    def("not_equal", 2, 1, Identity::None, None, SimpleBinaryComparison, NONE,
+    def("not_equal", 2, 1, Identity::None, None, SimpleBinaryComparison, NO_FP_ERRORS,
         "??->? bb->? BB->? hh->? HH->? ii->? II->? ll->? LL->? qq->? QQ->? qQ->? Qq->? ee->? ff->? dd->? gg->? FF->? DD->? GG->? MM->? mm->? OO->? OO->O"),
-    def("logical_and", 2, 1, Identity::True, None, SimpleBinaryComparison, NONE,
+    def("logical_and", 2, 1, Identity::True, None, SimpleBinaryComparison, NO_FP_ERRORS,
         "??->? bb->? BB->? hh->? HH->? ii->? II->? ll->? LL->? qq->? QQ->? ee->? ff->? dd->? gg->? FF->? DD->? GG->? OO->O"),
-    def("logical_not", 1, 1, Identity::None, None, Default, NONE,
+    def("logical_not", 1, 1, Identity::None, None, Default, NO_FP_ERRORS,
         "?->? b->? B->? h->? H->? i->? I->? l->? L->? q->? Q->? e->? f->? d->? g->? F->? D->? G->? O->O"),
-    def("logical_or", 2, 1, Identity::False, None, SimpleBinaryComparison, NONE,
+    def("logical_or", 2, 1, Identity::False, None, SimpleBinaryComparison, NO_FP_ERRORS,
         "??->? bb->? BB->? hh->? HH->? ii->? II->? ll->? LL->? qq->? QQ->? ee->? ff->? dd->? gg->? FF->? DD->? GG->? OO->O"),
-    def("logical_xor", 2, 1, Identity::False, None, SimpleBinaryComparison, NONE,
+    def("logical_xor", 2, 1, Identity::False, None, SimpleBinaryComparison, NO_FP_ERRORS,
         "??->? bb->? BB->? hh->? HH->? ii->? II->? ll->? LL->? qq->? QQ->? ee->? ff->? dd->? gg->? FF->? DD->? GG->? OO->O"),
     def("maximum", 2, 1, Identity::ReorderableNone, None, SimpleUniformOperation, NONE,
         "??->? bb->b BB->B hh->h HH->H ii->i II->I ll->l LL->L qq->q QQ->Q ee->e ff->f dd->d gg->g FF->F DD->D GG->G mm->m MM->M OO->O"),

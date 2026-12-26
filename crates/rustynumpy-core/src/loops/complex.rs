@@ -12,7 +12,6 @@ use super::drive::{
 use super::int::copy;
 use super::isa::{Body, avx2, plain};
 use super::pairwise;
-use super::vector::has_vector_strides;
 use crate::math::simd::{self, Level};
 use crate::math::{Complex, Float, c64, c128, cmath, fpstatus};
 use crate::ufunc::LoopFn;
@@ -108,15 +107,15 @@ unsafe fn absolute<T: Part>(args: &[*mut u8], dims: &[isize], steps: &[isize]) {
     let (z, r) = ((args[0].cast_const(), steps[0]), (args[1], steps[1]));
     // SAFETY: forwarded from the caller.
     unsafe { T::ABSOLUTE(z.0.cast(), z.1, r.0.cast(), r.1, n) };
-    // The same conditions as in the function.
-    let width = match simd::level() {
-        Level::Baseline => 16,
-        Level::X86V3 => 32,
-        Level::X86V4 => 64,
-    };
-    let is_vectorised =
-        independent::<Complex<T>, T>(z, r, n) && has_vector_strides::<T>(width, &[z.1], r.1);
-    if is_vectorised {
+    // The same conditions as in the function: NumPy has no vectorised loop for overlapping
+    // arrays, nor for negative strides if it needs instructions that gather and scatter.
+    let vectorised = independent::<Complex<T>, T>(z, r, n)
+        && match simd::level() {
+            Level::Baseline => true,
+            Level::X86V3 => z.1 >= 0 || size_of::<T>() == 8,
+            Level::X86V4 => z.1 >= 0 && r.1 >= 0,
+        };
+    if vectorised {
         // Those loops leave no flags behind, not even those that were raised before.
         fpstatus::clear();
     }

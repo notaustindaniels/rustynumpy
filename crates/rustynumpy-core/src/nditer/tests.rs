@@ -681,7 +681,7 @@ fn common_dtypes() {
         offset,
         dtype: dt(">i2"),
     };
-    let with_gap = || DType::structured_at(vec![field(2)], 8, 1, false);
+    let with_gap = || DType::structured_unchecked(vec![field(2)], 8, 1, false);
     let [a, b] = [with_gap(), with_gap()]
         .map(|dtype| Allocated::zeros(&[2, 3], dtype, Order::C).unwrap())
         .map(|array| (op(&array, copy), array));
@@ -1011,9 +1011,7 @@ fn nested_loops() {
         }
         let options = IterOptions::default();
         // SAFETY: the arrays live until the end.
-        let (iters, result) =
-            unsafe { nested_iters(ops, &axes, flags, Order::Keep, Casting::SameKind, options) };
-        result.map(|()| iters)
+        unsafe { nested_iters(ops, &axes, flags, Order::Keep, Casting::SameKind, options) }
     };
     /// Runs the innermost loops and returns what they see of an operand.
     fn run(iters: &mut [NdIter], operand: usize) -> Vec<Vec<f64>> {
@@ -1064,14 +1062,10 @@ fn nested_loops() {
     assert_eq!(iters[1].iter_size(), 8);
     assert_eq!(run(&mut iters, 0), rows);
 
-    // Every iterator has its own element that stands in for those that do not exist.
+    // Nothing is done with the pointers of an empty outer loop.
     let empty = zeros(&[0, 3], "f8");
-    let flags = IterFlags::ZEROSIZE_OK | IterFlags::BUFFERED | IterFlags::DELAY_BUFALLOC;
-    let mut iters = nested(&[op(&empty, R)], &[&[0], &[1]], flags).unwrap();
+    let iters = nested(&[op(&empty, R)], &[&[0], &[1]], IterFlags::ZEROSIZE_OK).unwrap();
     assert_eq!((iters[0].iter_size(), iters[1].iter_size()), (0, 3));
-    assert!(!iters[1].has_delayed_buffers());
-    drop(iters.remove(0));
-    assert_eq!(chunks(&mut iters[0]).concat(), [0.0; 3]);
 
     let ops = [op(&b, R)];
     let error = |levels: &[&[isize]]| message(nested(&ops, levels, IterFlags::NONE));
@@ -1106,9 +1100,10 @@ fn operands_without_elements() {
     );
     it.remove_axis(0).unwrap();
     assert_eq!(chunks(&mut it), [[0.0], [0.0]]);
-    let view = it.iter_view(0).unwrap();
-    assert!(it.is_stand_in(0));
-    assert_eq!((&view.shape[..], &view.strides[..]), (&[2][..], &[0][..]));
+    assert_eq!(
+        message(it.iter_view(0)),
+        "cannot provide an iterator view of an operand without elements"
+    );
 }
 
 /// Arrays get the axes of subarrays in addition to their own.

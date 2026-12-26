@@ -714,12 +714,26 @@ impl Output {
     }
 }
 
+/// Whether NumPy takes an array of strings and the target of a cast to be aligned. It uses
+/// integers to copy strings of certain sizes, and calls all others unaligned.
+fn strings_are_aligned(
+    src: Source,
+    encoding: StringEncoding,
+    itemsize: usize,
+    dst: Target,
+) -> bool {
+    let alignment = match (itemsize, encoding) {
+        (1, StringEncoding::Bytes) => 1,
+        (2, StringEncoding::Bytes) => 2,
+        (4, _) => 4,
+        (8 | 16, _) => 8,
+        _ => return false,
+    };
+    (src.ptr.addr() | src.stride as usize).is_multiple_of(alignment) && dst.is_aligned()
+}
+
 /// `_strided_to_strided_string_to_datetime`, and its counterpart for Unicode: parses
 /// strings with same-kind casting.
-///
-/// If one of them is wrong, there are results for those before it. But if NumPy does not take
-/// the arrays for `aligned`, or the target has the other byte order, it casts into a buffer.
-/// Then there are none for the block of 128 elements that the wrong one belongs to.
 ///
 /// # Safety
 ///
@@ -731,13 +745,13 @@ pub unsafe fn cast_strings_to_datetime(
     encoding: StringEncoding,
     itemsize: usize,
     dst: Target,
-    aligned: bool,
     count: usize,
     env: &mut dyn Environment,
 ) -> Result<()> {
-    // The loop for bytes also supports arrays that are not aligned.
-    let is_direct = aligned || encoding == StringEncoding::Bytes;
-    let mut output = Output::new(dst, dst.swapped || !is_direct);
+    // Only the loop for bytes supports unaligned arrays.
+    let unaligned =
+        encoding == StringEncoding::Ucs4 && !strings_are_aligned(src, encoding, itemsize, dst);
+    let mut output = Output::new(dst, dst.swapped || unaligned);
     let mut dts = DatetimeStruct::NAT;
     // SAFETY: guaranteed by the caller.
     unsafe {
@@ -784,8 +798,7 @@ pub unsafe fn find_string_array_datetime64_type(
 }
 
 /// `STRING_to_TIMEDELTA` and `UNICODE_to_TIMEDELTA`: parses integers and NaT with
-/// same-kind casting. After an error, it depends on `aligned` which results there are, as with
-/// [`cast_strings_to_datetime`].
+/// same-kind casting.
 ///
 /// # Safety
 ///
@@ -796,10 +809,10 @@ pub unsafe fn cast_strings_to_timedelta(
     encoding: StringEncoding,
     itemsize: usize,
     dst: Target,
-    aligned: bool,
     count: usize,
     env: &mut dyn Environment,
 ) -> Result<()> {
+    let aligned = strings_are_aligned(src, encoding, itemsize, dst);
     let mut output = Output::new(dst, dst.swapped || !aligned);
     let mut convert = |text: &[u8]| -> Result<()> {
         let input = TimeObject::Text(text);
@@ -1214,7 +1227,6 @@ mod tests {
                 StringEncoding::Bytes,
                 10,
                 target(&mut out, false),
-                true,
                 3,
                 &mut env,
             )
@@ -1231,7 +1243,6 @@ mod tests {
                 StringEncoding::Ucs4,
                 40,
                 target(out, false),
-                true,
                 2,
                 env,
             )
@@ -1264,15 +1275,20 @@ mod tests {
     fn partial_output_after_a_bad_string() {
         use StringEncoding::{Bytes, Ucs4};
 
-        // A block of 128 elements is all there is for the other byte order.
-        for (kind, encoding, unaligned) in [
-            (TimeKind::Datetime, Bytes, 150),
-            (TimeKind::Datetime, Ucs4, 128),
-            (TimeKind::Timedelta, Bytes, 128),
-            (TimeKind::Timedelta, Ucs4, 128),
+        // The target is in native byte order and aligned, and then not aligned. A block of
+        // 128 elements is all there is for the other byte order.
+        for (kind, encoding, chars, expected) in [
+            (TimeKind::Datetime, Bytes, 8usize, [150, 150]),
+            (TimeKind::Datetime, Bytes, 10, [150, 150]),
+            (TimeKind::Datetime, Ucs4, 4, [150, 128]),
+            (TimeKind::Datetime, Ucs4, 5, [128, 128]),
+            (TimeKind::Timedelta, Bytes, 8, [150, 128]),
+            (TimeKind::Timedelta, Bytes, 10, [128, 128]),
+            (TimeKind::Timedelta, Ucs4, 4, [150, 128]),
+            (TimeKind::Timedelta, Ucs4, 5, [128, 128]),
         ] {
             let char_size = if encoding == Ucs4 { 4 } else { 1 };
-            let itemsize: usize = 4 * char_size;
+            let itemsize = chars * char_size;
             let mut input = vec![0u64; (200 * itemsize).div_ceil(8)];
             // SAFETY: the bytes of integers can be written one by one.
             let bytes = unsafe {
@@ -1284,14 +1300,18 @@ mod tests {
                     slot.copy_from_slice(&u32::from(c).to_ne_bytes()[..char_size]);
                 }
             }
-            for (swapped, aligned, expected) in [
-                (false, true, 150),
-                (false, false, unaligned),
-                (true, true, 128),
-                (true, false, 128),
+            for (swapped, offset, expected) in [
+                (false, 0, expected[0]),
+                (false, 4, expected[1]),
+                (true, 0, 128),
+                (true, 4, 128),
             ] {
-                let mut out = vec![-1i64; 200];
-                let dst = target(&mut out, swapped);
+                let mut out = vec![-1i64; 201];
+                let dst = Target {
+                    ptr: out.as_mut_ptr().cast::<u8>().wrapping_add(offset),
+                    stride: 8,
+                    swapped,
+                };
                 let src = Source {
                     ptr: input.as_ptr().cast(),
                     stride: itemsize as isize,
@@ -1302,25 +1322,19 @@ mod tests {
                     TimeKind::Timedelta => cast_strings_to_timedelta,
                 };
                 let mut env = FixedEnvironment::default();
-                // SAFETY: there are 200 elements on both sides.
+                // SAFETY: there are 200 elements on both sides, even after the offset.
                 let error = unsafe {
-                    cast(
-                        &unit(Day),
-                        src,
-                        encoding,
-                        itemsize,
-                        dst,
-                        aligned,
-                        200,
-                        &mut env,
-                    )
-                    .unwrap_err()
+                    cast(&unit(Day), src, encoding, itemsize, dst, 200, &mut env).unwrap_err()
                 };
                 assert_eq!(error.exception().name(), "ValueError");
-                let written = out.iter().take_while(|&&value| value != -1).count();
+                let written = (0..200usize)
+                    // SAFETY: as above.
+                    .map(|index| unsafe { dst.ptr.add(8 * index).cast::<i64>().read_unaligned() })
+                    .take_while(|&value| value != -1)
+                    .count();
                 assert_eq!(
                     written, expected,
-                    "{kind:?} {encoding:?} {swapped} {aligned}"
+                    "{kind:?} {encoding:?} {chars} {swapped} {offset}"
                 );
             }
         }
@@ -1364,7 +1378,6 @@ mod tests {
                     StringEncoding::Bytes,
                     4,
                     target(out, false),
-                    true,
                     input.len(),
                     &mut env,
                 )
@@ -1406,7 +1419,6 @@ mod tests {
                     StringEncoding::Ucs4,
                     12,
                     target(out, false),
-                    true,
                     input.len(),
                     &mut env,
                 )

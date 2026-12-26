@@ -129,8 +129,7 @@ impl Formatter {
         Formatter(Arc::new(format))
     }
 
-    /// What the function returns for an element.
-    pub fn call(&self, element: &Element<'_>) -> Option<String> {
+    fn call(&self, element: &Element<'_>) -> Option<String> {
         (self.0)(element)
     }
 }

@@ -5,7 +5,7 @@
 //! (`lapack/potf2/potf2_L.c`).
 
 use super::Error;
-use super::lu::{fused, scale_column, strided_dot, subtract_columns};
+use super::lu::{scale_column, strided_dot, subtract_columns};
 use crate::blas::level2::{Diag, Op, Uplo};
 use crate::blas::level3::{Side, herk_v, trsm_v, trsv_v};
 use crate::blas::simd::{Kernel, Simd, SimdReal};
@@ -33,18 +33,18 @@ pub fn potrf<T: Scalar>(uplo: Uplo, a: Mat<'_, T>) -> Result<(), Error> {
     let info = match uplo {
         Uplo::Lower => lower(a),
         Uplo::Upper => {
-            // U is the adjoint of the lower factor.
+            // A^T = L * L^H for the transpose L of U.
             let mut buf = vec![T::zero(); n * n];
             let l = Mat::packed(&mut buf, n, n);
             for j in 0..n {
                 for i in 0..j + 1 {
-                    l.set(j, i, a.at(i, j).conj());
+                    l.set(j, i, a.at(i, j));
                 }
             }
             let info = lower(l);
             for j in 0..n {
                 for i in 0..j + 1 {
-                    a.set(i, j, l.at(j, i).conj());
+                    a.set(i, j, l.at(j, i));
                 }
             }
             info
@@ -101,20 +101,9 @@ impl<T: Scalar> Kernel<T::Real> for Potf2<'_, T> {
                 let pivot = pivot.sqrt();
                 *own = T::from_real(pivot);
 
-                let len = n - j - 1;
-                let groups = len / 4 * 4;
-                let (left, below) = (a.add(j + 1), own.add(1));
-                let x = |k: usize| row(k).conj();
-                subtract_columns::<S, T>(groups * T::PARTS, j, left, ld, x, false, below);
-                for i in groups..len {
-                    let mut sum = T::zero();
-                    for k in 0..j {
-                        sum = fused::<S, T>(*left.add(i + k * ld), x(k), sum);
-                    }
-                    *below.add(i) -= sum;
-                }
-                let f = T::from_real(T::Real::ONE / pivot);
-                scale_column::<S, T>(len * T::PARTS, f, below);
+                let (len, left, below) = (n - j - 1, a.add(j + 1), own.add(1));
+                subtract_columns::<S, T>(len, j, left, ld, |k| row(k).conj(), false, below);
+                scale_column::<S, T>(len, T::from_real(T::Real::ONE / pivot), below);
             }
         }
         None

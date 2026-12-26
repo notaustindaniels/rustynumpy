@@ -207,15 +207,12 @@ def open_memmap(rng):
 
 
 def memmap(rng):
-    dtype = rng.choice(["i4", "f8", "u1", "S3", ">i2", "i4,f8", "M8[s]", "?", "c8", "V8", "U1"])
-    # The functions of NumPy do not agree about booleans that are neither 0 nor 1.
-    largest = 1 if dtype == "?" else 255
-    data = bytes(rng.randint(0, largest) for _ in range(rng.choice([0, 8, 16, 24, 48])))
+    data = rng.randbytes(rng.choice([0, 8, 16, 24, 48]))
     options = v.keywords(
         rng,
         # Objects are missing here, because NumPy takes the bytes of the file for addresses,
         # and strings without a size, because it divides by it.
-        dtype=(1 if dtype == "?" else 0.8, repr(dtype)),
+        dtype=(0.8, repr(rng.choice(["i4", "f8", "u1", "S3", ">i2", "i4,f8", "M8[s]", "?", "c8", "V8", "U1"]))),
         mode=(0.8, v.mostly(rng, ["'r'", "'c'", "'r+'", "'w+'", "'readonly'", "'copyonwrite'"], ["'x'", "'w'", "None"])),
         offset=(0.3, v.mostly(rng, ["0", "8", "4"], ["1", "100", "-1"])),
         shape=(0.4, v.mostly(rng, ["(2,)", "2", "(2, 1)", "[1, 2]", "()", "(1, 2, 1)"], ["(100,)", "(0,)", "-1", "(-1,)", "2.5", "'a'"])),

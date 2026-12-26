@@ -3,20 +3,19 @@
 use super::api::{Number, data_of, descr_of, from_memory, number_of, unwrap_0d};
 use super::{COMPLEX_FLOATING, VoidScalarObject, typenum_of};
 use crate::array::ctors::{from_scalar, new_copy};
-use crate::array::{self, ARRAY_TYPE, element};
+use crate::array::{self, ARRAY_TYPE, convert::swap_in_place, element};
 use crate::descr::construct::from_object;
 use crate::docs;
 use crate::index::mapping;
 use crate::prelude::*;
 use crate::support::binop::should_defer;
-use crate::support::convert::bool_arg;
+use crate::support::convert::{bool_arg, optional_bool_arg};
 use crate::support::docs::{document, document_attributes};
-use crate::support::py_type_name;
+use crate::support::{py_type_name, type_name_of};
 use pyo3::basic::CompareOp;
 use pyo3::exceptions::*;
 use pyo3::types::{PyComplex, PyInt};
 use rustynumpy_core::dtype::ItemFlags;
-use rustynumpy_core::transfer;
 
 pub fn generic_methods() -> *mut ffi::PyMethodDef {
     let methods = methods!(PyAny {
@@ -32,6 +31,8 @@ pub fn generic_methods() -> *mut ffi::PyMethodDef {
         "resize" => resize,
         "__array__" => get_array,
         "__array_wrap__" => array_wrap,
+        "__sizeof__" => sizeof,
+        "__copy__" => shallow_copy,
         "__deepcopy__" => deepcopy,
         "__reduce__" => reduce,
         "__setstate__" => setstate,
@@ -77,9 +78,6 @@ pub fn generic_methods() -> *mut ffi::PyMethodDef {
         "setflags" => setflags,
         "__array_namespace__" => array_namespace,
         "to_device" => to_device,
-    } none {
-        "__sizeof__" => sizeof,
-        "__copy__" => shallow_copy,
     });
     document(methods, docs::GENERIC)
 }
@@ -113,7 +111,7 @@ pub fn number_methods() -> *mut ffi::PyMethodDef {
 }
 
 pub fn integer_methods() -> *mut ffi::PyMethodDef {
-    methods!(PyAny { "__round__" => dunder_round } none { "is_integer" => integer_is_integer })
+    methods!(PyAny { "__round__" => dunder_round, "is_integer" => integer_is_integer })
 }
 
 pub fn integer_getset() -> *mut ffi::PyGetSetDef {
@@ -140,12 +138,12 @@ pub fn methods_for(num: TypeNum) -> *mut ffi::PyMethodDef {
         TypeNum::CFloat | TypeNum::CLongDouble => {
             methods!(PyAny { "__complex__" => complex } class { "__class_getitem__" => concrete_class_getitem })
         }
-        num if num.is_float() => methods!(PyAny {} none {
+        num if num.is_float() => methods!(PyAny {
             "as_integer_ratio" => as_integer_ratio,
             "is_integer" => float_is_integer,
         } class { "__class_getitem__" => concrete_class_getitem }),
         num if num.is_integer() => {
-            methods!(PyAny {} none { "bit_count" => bit_count } class { "__class_getitem__" => concrete_class_getitem })
+            methods!(PyAny { "bit_count" => bit_count } class { "__class_getitem__" => concrete_class_getitem })
         }
         _ => return std::ptr::null_mut(),
     };
@@ -321,16 +319,14 @@ pub fn item<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
 }
 
 pub fn byteswap<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    let inplace = args.parse_c_with("byteswap", [], ["inplace"], |[], [inplace]| {
-        bool_arg(inplace, false)
-    })?;
-    if inplace {
+    let ([], [inplace]) = args.parse_c("byteswap", [], ["inplace"])?;
+    if bool_arg(inplace, false)? {
         return Err(PyValueError::new_err("cannot byteswap a scalar in-place"));
     }
     let array = new_copy(&from_scalar(slf, None)?, Order::Keep)?;
     // SAFETY: a new array with one element.
     unsafe {
-        transfer::swap_in_place(&array.raw()).or_raise()?;
+        swap_in_place(&array.raw())?;
         from_memory(array.data(), array.descr(), Some(array.as_any()))
     }
 }
@@ -353,13 +349,22 @@ pub fn get_array<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>
 }
 
 pub fn array_wrap<'py>(_slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    match array::methods::array_wrap_args(args, "generic.__array_wrap__", true)? {
-        (array, true) => unwrap_0d(array.clone()),
-        (array, false) => Ok(array.clone().into_any()),
+    args.no_keywords("generic.__array_wrap__")?;
+    args.between("__array_wrap__", 1, 3)?;
+    let Ok(array) = args.positional[0].cast::<PyArray>() else {
+        return Err(PyTypeError::new_err(format!(
+            "__array_wrap__() argument 1 must be numpy.ndarray, not {}",
+            type_name_of(&args.positional[0])
+        )));
+    };
+    match optional_bool_arg(args.positional.get(2), true)? {
+        true => unwrap_0d(array.clone()),
+        false => Ok(array.clone().into_any()),
     }
 }
 
-pub fn sizeof<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
+pub fn sizeof<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
+    args.none("generic.__sizeof__")?;
     // SAFETY: a live object; only `bytes_` has items after the object.
     let own = unsafe {
         let ty = ffi::Py_TYPE(slf.as_ptr());
@@ -380,9 +385,10 @@ fn is_void(slf: &Obj<'_>) -> bool {
 }
 
 /// `copy.copy(scalar)`: only `void` scalars can change.
-pub fn shallow_copy<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
+pub fn shallow_copy<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
+    args.none("generic.__copy__")?;
     if is_void(slf) {
-        unwrap_0d(new_copy(&from_scalar(slf, None)?, Order::Keep)?)
+        forward(slf, args, intern!(slf.py(), "__copy__"))
     } else {
         Ok(slf.clone())
     }
@@ -562,11 +568,19 @@ pub fn dunder_round<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'
     }
 }
 
-pub fn integer_is_integer<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
+pub fn integer_is_integer<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
+    args.none("integer.is_integer")?;
     Ok(PyBool::new(slf.py(), true).to_owned().into_any())
 }
 
-pub fn bit_count<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
+/// The name of a method that every number type has for itself.
+fn own_method(slf: &Obj<'_>, name: &str) -> String {
+    let class = type_name_of(slf);
+    format!("{}.{name}", class.rsplit('.').next().unwrap_or(&class))
+}
+
+pub fn bit_count<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
+    args.none(&own_method(slf, "bit_count"))?;
     let count = match typenum_of(slf).and_then(|num| number_of(slf, num)) {
         // The sign does not count.
         Some(Number::Int(value)) => value.unsigned_abs().count_ones(),
@@ -583,7 +597,8 @@ fn float_value(slf: &Obj<'_>) -> f64 {
     }
 }
 
-pub fn float_is_integer<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
+pub fn float_is_integer<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
+    args.none(&own_method(slf, "is_integer"))?;
     let value = float_value(slf);
     Ok(
         PyBool::new(slf.py(), value.is_finite() && value.floor() == value)
@@ -592,8 +607,9 @@ pub fn float_is_integer<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
     )
 }
 
-pub fn as_integer_ratio<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
+pub fn as_integer_ratio<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let py = slf.py();
+    args.none(&own_method(slf, "as_integer_ratio"))?;
     let value = float_value(slf);
     if value.is_nan() {
         return Err(PyValueError::new_err("cannot convert NaN to integer ratio"));
@@ -714,8 +730,6 @@ fn field_name<'py>(slf: &Obj<'py>, index: isize) -> PyResult<Obj<'py>> {
     let len = names.len() as isize;
     let position = if index < 0 { index + len } else { index };
     if !(0..len).contains(&position) {
-        // NumPy prints it as an `int`.
-        let position = position as i32;
         return Err(PyIndexError::new_err(format!("invalid index ({position})")));
     }
     names.get_item(position as usize)

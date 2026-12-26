@@ -4,8 +4,12 @@ description = "NumPy's datetime64/timedelta64 calendar arithmetic in Rust."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license = "BSD-3-Clause AND MIT AND Zlib"
+license.workspace = true
 repository.workspace = true
+publish = false
 
 [lints]
 workspace = true
+
+[dependencies]
+

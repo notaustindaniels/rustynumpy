@@ -6,49 +6,22 @@ mod args;
 mod array;
 mod arrays;
 mod calls;
-mod constants;
 mod creation;
 mod datetimes;
 mod dtype;
-mod einsum;
 mod element;
-pub mod emath;
 mod error;
 mod errstate;
-pub mod fft;
-mod files;
-mod histograms;
-mod index_tricks;
-mod indexing;
 #[path = "lib_/mod.rs"]
 pub mod lib;
-pub mod linalg;
-mod logic;
-pub mod ma;
 mod manipulation;
-mod mathematics;
-mod nanfunctions;
-mod padding;
-mod poly;
-pub mod polynomial;
-mod printing;
-mod products;
-pub mod random;
-pub mod rec;
 mod reductions;
 #[cfg(doctest)]
 mod rejected;
-mod sets;
 mod sorting;
-mod statistics;
-pub mod strings;
-pub mod testing;
 mod text;
-mod twodim;
-mod types;
 pub mod ufunc;
 pub mod warnings;
-mod windows;
 
 pub(crate) use rustynumpy_core::math;
 
@@ -60,9 +33,8 @@ pub use rustynumpy_core as engine;
 
 pub use args::{
     Accumulate, ArrayLike, ArrayList, Bound, Call, Casting, ClipMode, Ellipsis, Index, IndexItem,
-    IndexListItem, Integer, IntoAxes, IntoFloat, IntoIndex, IntoInteger, IntoShape, IntoValue,
-    IntoView, Item, ListItem, NewAxis, Order, Output, Outputs, Reduce, Slice, Sort, Value, Var,
-    Writable, axis,
+    IndexListItem, Integer, IntoAxes, IntoIndex, IntoShape, IntoValue, IntoView, Item, ListItem,
+    NewAxis, Order, Output, Outputs, Reduce, Slice, Sort, Value, Var, Writable, axis,
 };
 pub(crate) use array::dims_of;
 pub use array::{
@@ -70,39 +42,21 @@ pub use array::{
     TypedIterMut, TypedView, TypedViewMut, Unpack, array, asarray, may_share_memory, shares_memory,
 };
 pub use arrays::Arrays;
-pub use constants::*;
-pub use creation::*;
-pub use datetimes::*;
+pub use creation::{Eye, IntoRange, RangeItem, arange, eye, full, ones, zeros};
+pub use datetimes::{IntoUnit, datetime64, timedelta64};
 pub use dtype::{
     DType, Endian, Field, IntoDType, Kind, bool, bool_, bytes_, complex64, complex128, dtype,
     float16, float32, float64, int8, int16, int32, int64, intp, str_, uint8, uint16, uint32,
     uint64, uintp, void,
 };
-pub use einsum::*;
 pub use element::{Element, Scalar};
 pub use error::{Error, ErrorKind, Result};
 pub use errstate::{ErrMode, ErrState, errstate, geterr};
-pub use files::*;
-pub use histograms::*;
-pub use index_tricks::*;
-pub use indexing::*;
-pub use logic::*;
-pub use manipulation::*;
-pub use mathematics::*;
-pub use nanfunctions::*;
-pub use padding::*;
-pub use poly::*;
-pub use printing::*;
-pub use products::*;
-pub use reductions::*;
-pub use sets::*;
-pub use sorting::*;
-pub use statistics::*;
-pub use twodim::*;
-pub use types::*;
+pub use manipulation::{Join, Reshape, broadcast_to, concatenate, reshape, stack};
+pub use reductions::{all, any, max, mean, min, prod, std, sum, var};
+pub use sorting::{argsort, nonzero, sort};
 pub use ufunc::functions::*;
 pub use ufunc::{Inputs, UFunc};
-pub use windows::*;
 
 /// `np.newaxis`
 #[allow(non_upper_case_globals)]

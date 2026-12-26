@@ -323,8 +323,10 @@ fn simple_strided_call<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Ob
         ));
     }
     let (src, dst) = (src.raw(), dst.raw());
+    let is_aligned =
+        |a: &RawArray| transfer::is_copy_aligned(a.data, &a.shape, &a.strides, &a.dtype);
     let request = Request {
-        aligned: src.is_copy_aligned() && dst.is_copy_aligned(),
+        aligned: is_aligned(&src) && is_aligned(&dst),
         src_stride: Some(src.strides[0]),
         dst_stride: Some(dst.strides[0]),
         ..Request::new(&src.dtype, &dst.dtype)

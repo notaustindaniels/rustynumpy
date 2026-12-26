@@ -1,12 +1,10 @@
 # Architecture
 
-rustynumpy is a port of NumPy 2.5.3's C and C++ code to Rust. Python and Rust programs use the
-same engine and the same kernels:
+rustynumpy is a port of NumPy 2.5.3's C and C++ code to Rust. It has three layers:
 
 ```
 python/rustynumpy/        NumPy's own Python files (BSD licence), importing as `rustynumpy`
 crates/rustynumpy-python  CPython extension: ndarray, dtype, scalars, ufunc objects
-crates/rustynumpy         NumPy for Rust programs: a safe interface, see RUST_API.md
 crates/rustynumpy-core    the array engine: no Python anywhere
 crates/rnp-*              numeric kernels: no arrays anywhere
 ```

@@ -132,7 +132,7 @@ impl<'a> ArrayView<'a> {
         })
     }
 
-    pub(super) fn part_of_complex(&self, part: isize) -> engine::Result<Option<ArrayView<'a>>> {
+    fn part_of_complex(&self, part: isize) -> engine::Result<Option<ArrayView<'a>>> {
         let float = match self.raw().dtype.num() {
             engine::TypeNum::COMPLEX64 => crate::float32,
             engine::TypeNum::COMPLEX128 => crate::float64,

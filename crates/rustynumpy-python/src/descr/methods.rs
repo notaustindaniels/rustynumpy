@@ -4,7 +4,7 @@ use super::construct::{from_object, title_from_object};
 use super::{HostData, PyDescr};
 use crate::array::element::na_object as na_object_of;
 use crate::prelude::*;
-use crate::support::convert::{byteorder_arg, int_arg, is_sequence};
+use crate::support::convert::{byteorder_arg, int_arg};
 use crate::support::{py_type_name, type_name_of};
 use pyo3::basic::CompareOp;
 use pyo3::exceptions::*;
@@ -255,7 +255,9 @@ pub fn set_names<'py>(slf: &Descr<'py>, value: Option<&Obj<'py>>) -> PyResult<()
         return Err(PyValueError::new_err("there are no fields defined"));
     };
     let len = fields.len();
-    if !is_sequence(value) || value.len().ok() != Some(len) {
+    // SAFETY: a protocol check on a live object.
+    let is_sequence = unsafe { ffi::PySequence_Check(value.as_ptr()) } != 0;
+    if !is_sequence || value.len().ok() != Some(len) {
         // As in C, an error from `len()` itself is replaced.
         return Err(PyValueError::new_err(format!(
             "must replace all names at once with a sequence of length {len}"
@@ -501,8 +503,7 @@ fn explicit_byteorder(dtype: &DType) -> u8 {
 }
 
 pub fn reduce<'py>(slf: &Descr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    // Positional arguments are ignored.
-    args.no_keywords("dtype.__reduce__")?;
+    args.none("dtype.__reduce__")?;
     let py = slf.py();
     let dtype = slf.dtype();
     let num = dtype.num();
@@ -744,12 +745,10 @@ pub fn setstate<'py>(slf: &Descr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py
                     .with_itemsize(size)
                     .with_byteorder(byteorder),
             };
-            // An empty subarray may have got a size, as in `np.dtype((('i4', 0), 5))`.
-            if plain.itemsize() > size {
+            if plain.itemsize() != size {
                 return Err(invalid_layout());
             }
             plain
-                .with_itemsize(size)
                 .with_alignment(alignment)
                 .with_union_fields(structured.as_ref().and_then(DType::fields))
         }

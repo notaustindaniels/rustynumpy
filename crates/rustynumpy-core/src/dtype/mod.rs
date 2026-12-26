@@ -636,10 +636,7 @@ impl DType {
     fn with_subarray_base(&self, base: DType, shape: &Dims) -> DType {
         let items = crate::dims::product(shape) as usize;
         let mut descr = self.to_descr();
-        // The size of an empty block can be anything, as in `np.dtype((('i4', 0), 5))`.
-        if items > 0 {
-            descr.itemsize = items * base.itemsize();
-        }
+        descr.itemsize = items * base.itemsize();
         descr.alignment = base.alignment();
         descr.flags = base.flags();
         descr.detail = Detail::Subarray {
@@ -670,23 +667,11 @@ impl DType {
         DType::from_descr(self.to_descr())
     }
 
-    /// Same dtype with another element size, for strings, raw bytes and subarrays. Subarrays may
-    /// have unused bytes after their items, as in `np.dtype((('i4', 0), 5))`.
-    ///
-    /// # Panics
-    /// If elements cannot have this size.
+    /// Same dtype with another element size, for the flexible types.
     pub fn with_itemsize(&self, itemsize: usize) -> DType {
         if self.itemsize() == itemsize {
             return self.clone();
         }
-        let is_possible = match &self.0.detail {
-            Detail::Plain => self.num().is_flexible(),
-            Detail::Subarray { base, shape } => {
-                crate::dims::product(shape) as usize * base.itemsize() <= itemsize
-            }
-            _ => false,
-        };
-        assert!(is_possible, "{self:?} cannot have {itemsize} bytes");
         let mut descr = self.to_descr();
         descr.itemsize = itemsize;
         DType::from_descr(descr)
@@ -717,15 +702,9 @@ impl DType {
         DType::from_descr(descr)
     }
 
-    /// Same dtype with another alignment. It only gets lower for subarrays, which are never the
-    /// dtype of an array, since loops rely on that of the type.
     pub fn with_alignment(&self, alignment: usize) -> DType {
-        let least = match self.has_subarray() {
-            true => 1,
-            false => self.alignment(),
-        };
         let mut descr = self.to_descr();
-        descr.alignment = alignment.max(least);
+        descr.alignment = alignment;
         DType::from_descr(descr)
     }
 
@@ -1158,10 +1137,6 @@ mod tests {
         let single = DType::block(float.clone(), &[]).unwrap();
         let (base, shape) = single.subarray_info().unwrap();
         assert_eq!((base, shape.len(), single.itemsize()), (&float, 0, 4));
-        // An empty block keeps the size that it was given.
-        let empty = DType::parse(">f4").and_then(|base| DType::block(base, &[0]));
-        let empty = empty.unwrap().with_itemsize(5);
-        assert_eq!(empty.to_native().itemsize(), 5);
 
         let message = |shape: &[isize]| {
             DType::subarray(DType::of::<f32>(), shape)

@@ -1,8 +1,8 @@
 //! Results that are several arrays.
 
+use crate::Array;
 use crate::args::{Index, IntoIndex, Item};
 use crate::error::Result;
-use crate::{Array, ArrayView};
 use rustynumpy_core as engine;
 use std::fmt;
 use std::ops::{Deref, DerefMut};
@@ -16,8 +16,7 @@ pub(crate) fn unpack_error(len: usize, expected: usize) -> engine::Error {
 }
 
 /// Several arrays, where NumPy returns a tuple whose length is only known at run time. This is
-/// what [`np::nonzero`](crate::nonzero) returns: an array for each axis. If they may share memory
-/// with the argument of the function, the type is `Arrays<ArrayView<'_>>`.
+/// what [`np::nonzero`](crate::nonzero) returns: an array for each axis.
 ///
 /// It can be used like a slice, and [`unpack`](Self::unpack) does what `x, y = ...` does in
 /// Python:
@@ -38,90 +37,88 @@ pub(crate) fn unpack_error(len: usize, expected: usize) -> engine::Error {
 /// assert_eq!(a.get(np::nonzero(&a)?)?, [1, 2]);
 /// # Ok::<(), np::Error>(())
 /// ```
-#[derive(Clone)]
-pub struct Arrays<A = Array>(pub(crate) Vec<A>);
+#[derive(Clone, Default)]
+pub struct Arrays(pub(crate) Vec<Array>);
 
-impl<A> Arrays<A> {
+impl Arrays {
     /// The arrays, whose number has to be `N`.
     ///
     /// # Errors
     /// If there are more or fewer.
     #[track_caller]
-    pub fn unpack<const N: usize>(self) -> Result<[A; N]> {
+    pub fn unpack<const N: usize>(self) -> Result<[Array; N]> {
         match self.0.try_into() {
             Ok(arrays) => Ok(arrays),
             Err(arrays) => {
-                let arrays: Vec<A> = arrays;
+                let arrays: Vec<Array> = arrays;
                 Err(unpack_error(arrays.len(), N))?
             }
         }
     }
 
     /// The arrays as a `Vec`.
-    pub fn into_vec(self) -> Vec<A> {
+    pub fn into_vec(self) -> Vec<Array> {
         self.0
     }
 }
 
-impl<A> Default for Arrays<A> {
-    fn default() -> Self {
-        Arrays(Vec::new())
-    }
-}
+impl Deref for Arrays {
+    type Target = [Array];
 
-impl<A> Deref for Arrays<A> {
-    type Target = [A];
-
-    fn deref(&self) -> &[A] {
+    fn deref(&self) -> &[Array] {
         &self.0
     }
 }
 
-impl<A> DerefMut for Arrays<A> {
-    fn deref_mut(&mut self) -> &mut [A] {
+impl DerefMut for Arrays {
+    fn deref_mut(&mut self) -> &mut [Array] {
         &mut self.0
     }
 }
 
-impl<A> From<Vec<A>> for Arrays<A> {
-    fn from(arrays: Vec<A>) -> Self {
+impl From<Vec<Array>> for Arrays {
+    fn from(arrays: Vec<Array>) -> Arrays {
         Arrays(arrays)
     }
 }
 
-impl<A> IntoIterator for Arrays<A> {
-    type Item = A;
-    type IntoIter = std::vec::IntoIter<A>;
+impl IntoIterator for Arrays {
+    type Item = Array;
+    type IntoIter = std::vec::IntoIter<Array>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.0.into_iter()
     }
 }
 
-impl<'a, A> IntoIterator for &'a Arrays<A> {
-    type Item = &'a A;
-    type IntoIter = std::slice::Iter<'a, A>;
+impl<'a> IntoIterator for &'a Arrays {
+    type Item = &'a Array;
+    type IntoIter = std::slice::Iter<'a, Array>;
 
     fn into_iter(self) -> Self::IntoIter {
         self.0.iter()
     }
 }
 
-impl<'a, A: Into<ArrayView<'a>>> IntoIndex<'a> for Arrays<A> {
+impl<'a> IntoIndex<'a> for Arrays {
     fn into_index(self) -> Index<'a> {
-        let arrays = self.0.into_iter();
-        Index(arrays.map(|array| Item::Array(array.into())).collect())
+        Index(
+            self.0
+                .into_iter()
+                .map(|array| Item::Array(array.into()))
+                .collect(),
+        )
     }
 }
 
-impl<'a, A: Clone + Into<ArrayView<'a>>> IntoIndex<'a> for &Arrays<A> {
+impl<'a> IntoIndex<'a> for &Arrays {
     fn into_index(self) -> Index<'a> {
         self.clone().into_index()
     }
 }
 
 /// The tuple as Python prints it: `(array([0, 1]), array([1, 0]))`.
-impl<A: fmt::Debug> fmt::Debug for Arrays<A> {
+impl fmt::Debug for Arrays {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("(")?;
         for (i, array) in self.0.iter().enumerate() {
@@ -135,7 +132,7 @@ impl<A: fmt::Debug> fmt::Debug for Arrays<A> {
 }
 
 /// The same as `{:?}`, as in Python.
-impl<A: fmt::Debug> fmt::Display for Arrays<A> {
+impl fmt::Display for Arrays {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         fmt::Debug::fmt(self, f)
     }

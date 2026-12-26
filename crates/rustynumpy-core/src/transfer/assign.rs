@@ -8,7 +8,7 @@ use super::{LoopFlags, Request, Transfer, find, for_true_runs};
 use crate::alloc::Allocated;
 use crate::dims::Dims;
 use crate::dtype::{DType, TypeNum, can_cast_types};
-use crate::error::{CastError, Error, Result};
+use crate::error::{Error, Result};
 use crate::errstate;
 use crate::flags::{Casting, Order};
 use crate::object::{self, ObjPtr};
@@ -34,13 +34,11 @@ pub fn check_scalar_cast(src: &DType, dst: &DType, casting: Casting) -> Result<(
 
 /// Says that a cast is not allowed (`npy_set_invalid_cast_error`).
 #[cold]
-pub fn invalid_cast_error(src: &DType, dst: &DType, casting: Casting, scalar: bool) -> Error {
-    Error::cast(CastError::Forbidden {
-        from: src.clone(),
-        to: dst.clone(),
-        casting,
-        scalar,
-    })
+pub fn invalid_cast_error(src: &DType, dst: &DType, casting: Casting, is_scalar: bool) -> Error {
+    let what = if is_scalar { "scalar" } else { "array data" };
+    Error::type_(format!(
+        "Cannot cast {what} from {src:?} to {dst:?} according to the rule '{casting}'"
+    ))
 }
 
 /// `PyArray_FailUnlessWriteable`. It is up to the host to warn about arrays that will not
@@ -474,8 +472,9 @@ pub unsafe fn copy_as_flat(dst: &RawArray, src: &RawArray, order: Order) -> Resu
         return Ok(());
     }
     let (mut to, mut from) = (FlatRuns::new(dst, order), FlatRuns::new(src, order));
+    let is_aligned = |a: &RawArray| is_copy_aligned(a.data, &a.shape, &a.strides, &a.dtype);
     let transfer = find(&Request {
-        aligned: src.is_copy_aligned() && dst.is_copy_aligned(),
+        aligned: is_aligned(src) && is_aligned(dst),
         src_stride: Some(from.stride()),
         dst_stride: Some(to.stride()),
         ..Request::new(&src.dtype, &dst.dtype)

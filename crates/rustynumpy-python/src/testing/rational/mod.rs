@@ -134,7 +134,7 @@ unsafe fn setitem(_: &DType, obj: &Obj<'_>, data: *mut u8) -> PyResult<()> {
     let value = match scalar::value(obj) {
         Some(value) => value,
         None => {
-            let n = scalar::as_long_long(obj)?;
+            let n = scalar::as_long(obj)?;
             if !obj.eq(n)? {
                 return Err(PyTypeError::new_err(format!(
                     "expected rational, got {}",
@@ -559,8 +559,7 @@ fn add_ufuncs(m: &Bound<'_, PyModule>, rational: TypeNum) -> PyResult<()> {
         let mut ufunc = Ufunc::new(name, 2, 1).or_raise()?;
         ufunc.identity = Identity::One;
         let (func, data) = binary(f);
-        // SAFETY: the loop is for functions of `i64`.
-        unsafe { ufunc.add_loop(&[INT; 3], func, data) };
+        ufunc.add_loop(&[INT; 3], func, data);
         add(ufunc, doc)?;
     }
     Ok(())

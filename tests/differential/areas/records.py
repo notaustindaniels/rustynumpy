@@ -48,9 +48,6 @@ class Structure:
 
         items = f"[{', '.join(item(*field) for field in self.fields)}]"
         chosen = rng.random()
-        inner = [kind for _, kind, _ in self.fields if isinstance(kind, Structure)]
-        # Nothing is ever written to the space between fields, so that its contents are left to chance.
-        self.has_gaps = not plain and chosen >= 0.6 or any(kind.has_gaps for kind in inner)
         if plain or chosen < 0.6:
             return items
         if chosen < 0.8:
@@ -126,10 +123,10 @@ def fields(rng):
         f"a[{name}].dtype, a.dtype[{name}], a.dtype[{names}]",
         f"a.getfield(a.dtype[{name}], a.dtype.fields[{name}][1])",
         f"a.setfield({x}, a.dtype[{name}], a.dtype.fields[{name}][1])",
-        f"a.getfield({v.dtype(rng)}, {'-1' if structure.has_gaps else rng.randint(-1, 9)})",
+        f"a.getfield({v.dtype(rng)}, {rng.randint(-1, 9)})",
         f"a[{v.odd(rng)}, {name}]",
         f"a[:1][{names}][{name}]",
-        f"a.view({'(np.record, a.dtype)' if structure.has_gaps else rewritten(rng, structure)})",
+        f"a.view({rewritten(rng, structure)})",
         f"a.dtype.names = {v.maybe_odd(rng, repr(tuple(rng.sample(NAMES, len(structure.names)))), 0.2)}\na",
     ])  # fmt: skip
 
@@ -160,7 +157,7 @@ def elements(rng):
             "list(s)", "repr(s)", "str(s)", "s.dtype", "attempt(hash, s)", "s == a[1]", "s == s.item()", "s != s", "s.copy()",
             "attempt(lambda: s < s)", "np.asarray(s)", "s.base is a", "s.flags.writeable", "bytes(s) == s.tobytes()",
             f"attempt(s.astype, {rewritten(rng, structure)})", "s.squeeze()", "s[()]", "s[...]", "s[None]", "s.view()",
-            f"attempt(s.getfield, 'i1', {-1 if structure.has_gaps else rng.randint(0, 3)})", f"attempt(s.setfield, 1, 'i1', {rng.randint(0, 3)})",
+            f"attempt(s.getfield, 'i1', {rng.randint(0, 3)})", f"attempt(s.setfield, 1, 'i1', {rng.randint(0, 3)})",
             "attempt(s.setflags, True)", "attempt(lambda: s.nope)", "a[1].item() == a[1]", "type(s)(s)", "s.real",
         ])  # fmt: skip
 
@@ -251,7 +248,6 @@ def making_records(rng):
         f"np.rec.fromrecords({rows}{given})",
         f"np.rec.fromrecords([[1, 2.5, 'a'], [3, 4, 'b']], {arguments})",
         f"np.rec.fromstring({data}, {arguments}{given}{v.keywords(rng, offset=(0.2, '1'))})",
-        f"np.rec.fromfile(path({data}), {arguments}{given}{v.keywords(rng, offset=(0.2, '1'))})",
         f"np.rec.array({rows}, {arguments}{given})",
         f"np.rec.array({columns}, {arguments}{given})",
         f"np.rec.array({data}, {arguments}{given})",
@@ -281,18 +277,13 @@ def using_records(rng):
             f"attempt(str, {subject})", f"attempt(r.field, {rng.choice([repr(name), '0', '-1', '9'])})", f"attempt(r.field, 0, {x})",
             "attempt(s.pprint)", f"{subject}.dtype", "attempt(setattr, r, 'dtype', 'i4')", f"attempt(setattr, r, 'dtype', {rewritten(rng, structure)})",
             f"{subject}.copy()", "r.view(np.ndarray)", "attempt(lambda: r == r)", "type(r[:1])", f"attempt(delattr, {subject}, {name!r})",
-            "s.item()", "r.tolist()", f"attempt(r.view, {'np.matrix' if structure.has_gaps else repr('V1')})", "r.ravel()", f"attempt(np.sort, r, order={structure.names!r})", "vars(r)",
+            "s.item()", "r.tolist()", "attempt(r.view, 'V1')", "r.ravel()", f"attempt(np.sort, r, order={structure.names!r})", "vars(r)",
         ])  # fmt: skip
 
     return f"r = {make}\ns = r.ravel()[0] if r.size else None\n[{', '.join(step() for _ in range(rng.randint(1, 4)))}]"
 
 
 # numpy.lib.recfunctions --------------------------------------------------------
-
-
-def masked(call):
-    """A call that may return a masked array. What is behind a mask is left to chance."""
-    return f"(lambda x: (type(x), np.ma.getmaskarray(x), np.ma.filled(x)))({call})"
 
 
 def functions(rng):
@@ -311,18 +302,16 @@ def functions(rng):
     target = v.maybe_odd(rng, rewritten(rng, structure))
     text = f"rfn = np.lib.recfunctions\na = {a}\nb = {b}\n"
     keyed = f"[('k', 'i4'), ('v', {rng.choice(SIMPLE)!r})]"
-    rows = f"a = np.array({[(rng.randint(0, 3), i) for i in range(3)]}, {keyed})\nb = np.array({[(rng.randint(0, 3), i) for i in range(3)]}, {keyed})\n"
-    join = v.keywords(rng, jointype=(0.8, repr(rng.choice(["inner", "outer", "leftouter", "x"]))), r1postfix=(0.2, repr("_1")), defaults=(0.1, repr({"v": 5})))
     return text + rng.choice([
-        masked(f"rfn.append_fields(a, {new}, {rng.choice([data, f'[{data}, {data}]'])}{v.keywords(rng, dtypes=(0.3, v.dtype(rng)), fill_value=(0.2, '7'))}{output})"),
-        masked(f"rfn.append_fields(a, {new}, {data}{output})"),
+        f"rfn.append_fields(a, {new}, {rng.choice([data, f'[{data}, {data}]'])}{v.keywords(rng, dtypes=(0.3, v.dtype(rng)), fill_value=(0.2, '7'))}{output})",
+        f"rfn.append_fields(a, {new}, {data}{output})",
         f"rfn.rec_append_fields(a, {new}, {data})",
-        masked(f"rfn.drop_fields(a, {names}{output})"),
-        masked(f"rfn.drop_fields(a, {name!r}{output})"),
+        f"rfn.drop_fields(a, {names}{output})",
+        f"rfn.drop_fields(a, {name!r}{output})",
         f"rfn.rec_drop_fields(a, {names})",
-        f"rfn.rename_fields({'rfn.repack_fields(a, recurse=True)' if structure.has_gaps else 'a'}, {mapping})",
-        masked(f"rfn.merge_arrays({rng.choice(['(a, b)', 'a', '(a, [1, 2])', f'({data}, a)', '[a]'])}{v.keywords(rng, flatten=(0.5, 'True'), fill_value=(0.2, '3'))}{output})"),
-        masked(f"rfn.stack_arrays({rng.choice(['(a, b)', 'a', '(a,)', '(a, a)'])}{v.keywords(rng, autoconvert=(0.3, 'True'))}{output})"),
+        f"rfn.rename_fields(a, {mapping})",
+        f"rfn.merge_arrays({rng.choice(['(a, b)', 'a', '(a, [1, 2])', f'({data}, a)', '[a]'])}{v.keywords(rng, flatten=(0.5, 'True'), fill_value=(0.2, '3'))}{output})",
+        f"rfn.stack_arrays({rng.choice(['(a, b)', 'a', '(a,)', '(a, a)'])}{v.keywords(rng, autoconvert=(0.3, 'True'))}{output})",
         f"rfn.repack_fields({rng.choice(['a', 'a.dtype', f'a[{names}]'])}{v.keywords(rng, align=(0.5, 'True'), recurse=(0.5, 'True'))})",
         f"rfn.require_fields(a, {target})",
         "rfn.assign_fields_by_name(a, b)",
@@ -334,6 +323,6 @@ def functions(rng):
         "rfn.recursive_fill_fields(a, np.zeros(len(a) + 1, a.dtype))",
         f"rfn.find_duplicates(np.ma.array(np.repeat(a.ravel(), 2)){v.keywords(rng, key=(0.3, repr(name)), ignoremask=(0.3, 'False'), return_index=(0.4, 'True'))})",
         "rfn.get_names(a.dtype), rfn.get_names_flat(a.dtype), rfn.flatten_descr(a.dtype), rfn.get_fieldstructure(a.dtype)",
-        rows + masked(f"rfn.join_by('k', a, b{join}{output})"),
-        rows + "rfn.rec_join('k', a, a[:2])",
+        f"a = np.array({[(rng.randint(0, 3), i) for i in range(3)]}, {keyed})\nb = np.array({[(rng.randint(0, 3), i) for i in range(3)]}, {keyed})\nrfn.join_by('k', a, b{v.keywords(rng, jointype=(0.8, repr(rng.choice(['inner', 'outer', 'leftouter', 'x']))), r1postfix=(0.2, repr('_1')), defaults=(0.1, repr({'v': 5})))}{output})",
+        f"a = np.array({[(rng.randint(0, 3), i) for i in range(3)]}, {keyed})\nrfn.rec_join('k', a, a[:2])",
     ])  # fmt: skip

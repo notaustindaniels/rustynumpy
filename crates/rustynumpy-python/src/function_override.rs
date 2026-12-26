@@ -415,7 +415,8 @@ fn dispatcher_repr<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
     .into_any())
 }
 
-fn dispatcher_reduce<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
+fn dispatcher_reduce<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
+    args.none("__reduce__")?;
     slf.getattr(intern!(slf.py(), "__qualname__"))
 }
 
@@ -466,7 +467,7 @@ pub fn init(py: Python<'_>) -> PyResult<()> {
             t.tp_str = Some(slot!(unary PyAny, dispatcher_str));
             t.tp_repr = Some(slot!(unary PyAny, dispatcher_repr));
             t.tp_descr_get = Some(dispatcher_get);
-            let methods = methods!(PyAny {} none { "__reduce__" => dispatcher_reduce });
+            let methods = methods!(PyAny { "__reduce__" => dispatcher_reduce });
             t.tp_methods = document(methods, docs::DISPATCHER);
             t.tp_getset = getset!(PyAny { "__dict__" => dispatcher_dict; "_implementation" => implementation; });
         })

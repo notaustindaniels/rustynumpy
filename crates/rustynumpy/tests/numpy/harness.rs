@@ -173,7 +173,7 @@ impl Actual for ArrayView<'_> {
         let Some(shape) = expected.get("shape") else {
             // Python functions that return a Python number.
             return match (self.ndim(), number_of(expected)) {
-                (0, Some(number)) => compare_floats(self, &[json(number)], tolerance),
+                (0, Some(number)) => compare_floats(self, &[number.into()], tolerance),
                 _ => Some(format!("{self:?}\n    instead of {expected}")),
             };
         };
@@ -427,16 +427,6 @@ fn float(value: &Value) -> f64 {
             _ => panic!("{text:?} is no number"),
         },
         _ => value.as_f64().expect("a number"),
-    }
-}
-
-/// The opposite of [`float`].
-fn json(x: f64) -> Value {
-    match x {
-        _ if x.is_nan() => "nan".into(),
-        f64::INFINITY => "inf".into(),
-        f64::NEG_INFINITY => "-inf".into(),
-        _ => x.into(),
     }
 }
 

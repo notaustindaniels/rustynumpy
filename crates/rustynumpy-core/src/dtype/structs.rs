@@ -270,14 +270,6 @@ fn any_title(field: &Field) -> TitleKey {
     }
 }
 
-/// Whether an element has room for all fields.
-fn are_inside(fields: &[Field], itemsize: usize) -> bool {
-    fields.iter().all(|field| {
-        let end = field.offset.checked_add(field.dtype.itemsize());
-        end.is_some_and(|end| end <= itemsize)
-    })
-}
-
 fn string_title(title: &Option<Title>) -> Option<Arc<str>> {
     match title {
         Some(Title::Str(title)) => Some(title.clone()),
@@ -327,20 +319,14 @@ impl DType {
         builder.finish()
     }
 
-    /// A structured dtype with explicit layout. The names must be unique.
-    ///
-    /// # Panics
-    /// If a field reaches beyond the end of the element.
-    pub fn structured_at(
+    /// A structured dtype with explicit layout. The caller guarantees that
+    /// names are unique and that every field lies within `itemsize`.
+    pub fn structured_unchecked(
         fields: Vec<Field>,
         itemsize: usize,
         alignment: usize,
         aligned: bool,
     ) -> DType {
-        assert!(
-            are_inside(&fields, itemsize),
-            "a field reaches beyond the end"
-        );
         let mut flags = inherited_flags(&fields);
         flags.set(ItemFlags::ALIGNED_STRUCT, aligned);
         if !is_simple_layout(&fields, itemsize) && !is_default_layout(&fields, itemsize, aligned) {
@@ -359,7 +345,13 @@ impl DType {
         flags: ItemFlags,
     ) -> Result<DType> {
         checked_size(itemsize)?;
-        if !are_inside(&fields, itemsize) {
+        let fits = |field: &Field| {
+            field
+                .offset
+                .checked_add(field.dtype.itemsize())
+                .is_some_and(|end| end <= itemsize)
+        };
+        if !fields.iter().all(fits) {
             return Err(Error::value("a field reaches beyond the end of the dtype"));
         }
         let references = inherited_flags(&fields) & (ItemFlags::REFCOUNT | ItemFlags::NEEDS_INIT);
@@ -500,13 +492,8 @@ impl DType {
     }
 
     /// This dtype with the given fields to access its parts. It must not be a structured one.
-    ///
-    /// # Panics
-    /// If a field reaches beyond the end of the element.
     pub fn with_union_fields(&self, fields: Option<&[Field]>) -> DType {
         debug_assert!(!self.has_fields());
-        let is_inside = fields.is_none_or(|fields| are_inside(fields, self.itemsize()));
-        assert!(is_inside, "a field reaches beyond the end");
         let mut descr = self.to_descr();
         descr.union_fields = fields.map(Into::into);
         DType::from_descr(descr)
@@ -635,7 +622,7 @@ mod tests {
     }
 
     #[test]
-    fn given_layouts_get_the_same_flags() {
+    fn unchecked_layouts_get_the_flags_of_checked_ones() {
         for (given, aligned) in [
             (list(&[("a", "i1"), ("b", "f8"), ("c", "i2")], false), false),
             (list(&[("a", "i1"), ("b", "f8"), ("c", "i2")], true), true),
@@ -645,7 +632,8 @@ mod tests {
             ),
         ] {
             let fields = given.fields().unwrap().to_vec();
-            let made = DType::structured_at(fields, given.itemsize(), given.alignment(), aligned);
+            let made =
+                DType::structured_unchecked(fields, given.itemsize(), given.alignment(), aligned);
             assert_eq!(layout(&made), layout(&given));
         }
     }

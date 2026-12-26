@@ -33,6 +33,8 @@ purpose.
   OpenBLAS's search for the largest number of a column goes wrong and NumPy may call the
   matrix singular or return ordinary numbers. Only products with at least 192³ multiplications use threads;
   `RNP_NUM_THREADS`, `OPENBLAS_NUM_THREADS` or `OMP_NUM_THREADS` limit their number.
+* **`fmax` and `fmin` of zeros with different signs** always return the second one. In NumPy
+  it depends on the length of the array.
 * **Stray floating-point warnings** of NumPy are missing, for example an "overflow" in
   `np.fft.fft` of infinite numbers that comes from the vectorisation of the C++ code, or an
   "invalid value" in products of matrices with infinities that comes from the padding in
@@ -46,34 +48,19 @@ purpose.
   fail. Without the lock, loops over such arrays have to keep the GIL.
 * **Mistakes of NumPy with `StringDType` are not repeated** where they give wrong results:
   string functions respect the byte order of integers, `argsort(axis=None)` and `lexsort`
-  work for arrays that are not contiguous, short strings survive if they are copied onto
-  themselves, as by `a.cumsum(out=a)` or `a.flat = a`, and errors about dates do not quote
-  what happens to be in memory after the text.
-* **Searches in long strings of dtype `U` are right.** If a string has at least 2500
-  characters, NumPy's `find`, `count` and similar functions can find some substrings that
-  consist of repetitions where they are not, or miss them. For the same reason, NumPy's
-  `replace` can write outside of its result.
+  work for arrays that are not contiguous, `np.add.accumulate(a, out=a)` keeps the first
+  string, and errors about dates do not quote what happens to be in memory after the text.
 
 ## Where NumPy crashes, hangs or reads what it must not
 
 The port raises an exception or returns something sensible instead.
 
 * Accesses outside of arrays, in the few places where NumPy trusts its caller, such as
-  `numpy.linalg.lapack_lite`, the ufuncs behind `np.strings` with an output that is too
-  short, or the states of bit generators and dtypes, raise exceptions or are cut off.
+  `numpy.linalg.lapack_lite`, `np.strings.replace` with too large a count, or the states of
+  bit generators and dtypes, raise exceptions or are cut off.
 * `np.einsum('ii->i', np.ones((0, 3)))` raises a `ValueError` and does not return three
   numbers from somewhere in memory, nor does it if a letter stands for axes of length 0 and
   1. A letter may occur more than 127 times in the subscripts.
-* Arrays do not leave the memory that they are made for. `np.ndarray(...)` with a negative
-  offset, with strides for an empty buffer or with strides and lengths that overflow,
-  `a.strides = ...` beyond the ends of the memory, a negative length behind a zero in
-  `a.resize`, and `-1` as the number of elements without a size raise exceptions. So do
-  references to objects in foreign memory (also in `np.memmap` and `np.rec.fromstring`),
-  strides that do not end at references, and an `__array_finalize__` that exchanges the memory
-  of a new array.
-* `np.stack` and `np.dstack` of matrices, from which `np.matrix` removes the new axis again,
-  either fail as in NumPy or have the right values. NumPy can write to other memory.
-* `flags.writebackifcopy = False` keeps the memory of a view alive.
 * `np.fft.irfft`, `hfft`, `irfft2` and `irfftn` along an axis without elements give zeros
   and do not read what is behind the array.
 * `np.vecmat` of complex numbers respects the strides of its output, for example with
@@ -91,8 +78,7 @@ The port raises an exception or returns something sensible instead.
 * Results that NumPy leaves unwritten when a calculation is not finished, such as the output of
   `np.power` after "Integers to negative integer powers are not allowed", hold what has been
   calculated so far, and zeros or old values in the rest. `np.unpackbits` with a `count` adds
-  zeros also if there is nothing to unpack, and so does `np.fromstring` if there are fewer
-  numbers in the text.
+  zeros also if there is nothing to unpack.
 * Reductions of numbers into object arrays, such as `np.mean([1, 2], out=...)`, and running
   totals into arrays without dimensions work or raise an exception.
 * Arrays in Fortran order whose dtype is a subarray have the right values. For
@@ -103,36 +89,16 @@ The port raises an exception or returns something sensible instead.
   overlap if `np.concatenate` joins structured arrays with such fields.
 * `__array_struct__` works for arrays of text. NumPy takes the number of their bytes for that
   of their characters, and reads four times as much memory as there is.
-* A buffer that has no elements, and whose shape was not asked for, does not become an array.
-  An example is `np.asarray(np.zeros(0).__buffer__(0))`. NumPy reads an element nevertheless.
 * Dates with a multiple of zero (`[0D]`, `[D/0]`), `np.random` distributions with extreme
   arguments (`zipf(2000)`, `vonmises(0, 1e17)`), sorting `float16` with AVX-512 on processors
-  without AVX512-FP16, lists that contain themselves in object arrays, `np.busday_count` with
-  the last possible dates, `np.fill_diagonal` with a duration for an array of durations
-  without a unit, and memory maps of strings without a size work or raise an exception.
-* In `np.random`, exceptions are raised for an `out` that is no array, for bounds without
-  elements if `integers` or `randint` have a `size` with some, for methods with another object
-  as `self`, such as `np.random.Generator.random(5)`, and if a seed sequence that is written in
-  Python returns too few numbers.
+  without AVX512-FP16, and lists that contain themselves in object arrays work or raise an
+  exception.
 * Neighborhood iterators work wherever they are moved to. In a one-dimensional array, NumPy's
   still show the surroundings of the first elements after `PyArray_ITER_GOTO1D`.
-* `np.nditer` and `np.nested_iters` show zeros if there is something to iterate over although an
-  array has no elements. With buffers, `index` is that of the first element in them, as
-  `multi_index` is in NumPy. An iterator with `delay_bufalloc` cannot be used before its
-  `reset()`, and if an element cannot be converted, those that follow it keep their values.
-  New outputs with a dtype like `('i4', 5)` are written completely. If the loop has a single
-  step, NumPy can fail, or write only the first of the five numbers and leave the others as they
-  are in memory.
-* `arr.flat[True]`, the current element, raises an `IndexError` behind the last one. Numbers
-  other than 0, 1 and 2 are no `mode` for `np.take`, `np.put` and the like.
-* Lengths that do not fit into an integer raise an exception. In NumPy, `np.arange(2**63)` is an
-  empty array.
-* Short strings of `StringDType` do not become empty when they are copied onto themselves, for
-  example by `a[[0]] = a[0]`.
-* Dates and times with a unit cannot be assigned to `arr.flat` if those in `arr` have none.
 
 NumPy's other mistakes are repeated if somebody could rely on them, for example that
-`np.lexsort` reverses the characters of byte-swapped strings.
+`np.lexsort` reverses the characters of byte-swapped strings, or that `find` can miss
+occurrences of some long, periodic substrings.
 
 ## Python
 
@@ -141,13 +107,9 @@ NumPy's other mistakes are repeated if somebody could rely on them, for example 
   and `.npz` without objects are the same in both.
 * `np.show_config()` describes the Rust build. `rustynumpy.__version__` is the version of
   NumPy, and `rustynumpy.__rustynumpy_version__` that of the port.
-* While an array is being transposed, `__array_finalize__` sees the strides that the result
-  is going to have. In NumPy, they are those of an array without gaps.
+* Functions of `np.random` have no `__code__`. In NumPy they do because they are made by
+  Cython.
 * If several comparisons or additions of an object array fail, only the first exception is
   raised, and the loop stops there. NumPy may go on.
-* Names and titles of fields are always plain `str` objects. NumPy keeps those of subclasses,
-  such as `np.str_('x')` from an array of names, and shows them like that. They cannot have
-  a surrogate without its partner in them, such as `'\udc80'`.
-* More or less memory is used in places: sorting needs a buffer that NumPy does not need, the
-  plans of Fourier transforms are kept (at most 128 MiB), and `take` and `repeat` do not copy an
-  array first if its elements are not next to each other.
+* More or less memory is used in places: sorting needs a buffer that NumPy does not need, and
+  the plans of Fourier transforms are kept (at most 128 MiB).

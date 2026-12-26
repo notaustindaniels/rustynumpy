@@ -62,8 +62,8 @@ use sealed::{Convert, Memory};
 pub trait Scalar: sealed::Convert {}
 
 /// The Rust type of a numeric dtype: `bool`, all integer types up to 64 bits,
-/// [`np::float16`](type@crate::float16), `f32`, `f64`, [`np::complex64`](type@crate::complex64)
-/// and [`np::complex128`](type@crate::complex128).
+/// [`np::float16`](crate::float16), `f32`, `f64`, [`np::complex64`](crate::complex64) and
+/// [`np::complex128`](crate::complex128).
 ///
 /// This trait cannot be implemented by other crates.
 #[diagnostic::on_unimplemented(

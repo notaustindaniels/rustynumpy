@@ -613,10 +613,9 @@ fn generic_call<'py>(
         let convert_axis =
             || c_int_arg(axis.expect("only called if there is one")).map_err(foreign);
         let axes = axes.map(AxesArg);
-        let finalize = |input: usize, dtype: &DType| match &arrays[input] {
-            Some(array) => finalize_copy(array, dtype).map_err(foreign),
-            // Python numbers are cast as well.
-            None => Ok(()),
+        let finalize = |input: usize, dtype: &DType| {
+            let array = arrays[input].as_ref().expect("only arrays are copied");
+            finalize_copy(array, dtype).map_err(foreign)
         };
         let has_subclasses = arrays.iter().flatten().any(|array| !array.is_base_class());
         let call = CallArgs {

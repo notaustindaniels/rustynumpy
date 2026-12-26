@@ -4,8 +4,12 @@ description = "NumPy's npymath in Rust: half precision, complex numbers, scalar 
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license = "BSD-3-Clause AND BSD-2-Clause AND PSF-2.0"
+license.workspace = true
 repository.workspace = true
+publish = false
 
 [lints]
 workspace = true
+
+[dependencies]
+

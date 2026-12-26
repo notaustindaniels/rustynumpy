@@ -9,15 +9,15 @@ pub(crate) mod options;
 mod out;
 
 pub use arrays::ArrayList;
+pub(crate) use index::Trusted;
 pub use index::{
     Bound, Ellipsis, Index, IndexItem, IndexListItem, IntoIndex, Item, NewAxis, Slice, slice,
     slice_inclusive,
 };
-pub(crate) use index::{Trusted, along};
 pub use input::{ArrayLike, IntoValue, IntoView, Value};
 pub(crate) use input::{Number, Operand};
-pub(crate) use integers::{Axes, distinct_axes};
-pub use integers::{Integer, IntoAxes, IntoFloat, IntoInteger, IntoShape, Shape};
+pub(crate) use integers::Axes;
+pub use integers::{Integer, IntoAxes, IntoShape};
 pub use lists::ListItem;
 pub use options::{Accumulate, Call, Casting, ClipMode, Order, Reduce, Sort, Var, axis};
 pub(crate) use options::{GivenDType, Single};

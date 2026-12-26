@@ -2,12 +2,13 @@
 //! `xSYEVD`, `xHEEVD`.
 
 use super::Error;
+use super::gesdd::copy_real;
 use super::householder::ormqr;
-use super::rotations::lascl;
-use super::stedc::stedc;
-use super::steqr::sterf;
+use super::rotations::{lascl, scale_fully};
+use super::stedc::{SMLSIZ, stedc};
+use super::steqr::{steqr, sterf};
 use super::tridiag::hetrd;
-use crate::blas::level1::{scal_v, swap_v};
+use crate::blas::level1::swap_v;
 use crate::blas::level2::{Op, Uplo};
 use crate::blas::level3::Side;
 use crate::scalar::{Real, Scalar};
@@ -70,10 +71,8 @@ pub fn heevd<T: Scalar>(
     }
     if let Some(sigma) = sigma {
         lascl(T::Real::ONE, sigma, |mul| {
-            // A full complex product, as in Fortran: infinity times (0, 0) is NaN
-            // in both parts.
             for j in 0..n {
-                scal_v(T::from_real(mul), a.col_at(j, j, n - j));
+                scale_fully(a.col_at(j, j, n - j), mul);
             }
         });
     }
@@ -87,8 +86,9 @@ pub fn heevd<T: Scalar>(
     }
     let row = |i: usize| if upper { n - 1 - i } else { i };
     if vectors {
-        let mut z = vec![T::Real::ZERO; n * n];
-        stedc(w, &mut e, Mat::packed(&mut z, n, n))?;
+        let mut z = vec![T::zero(); n * n];
+        let z = Mat::packed(&mut z, n, n);
+        tridiagonal_vectors(w, &mut e, z)?;
         // Make room for the eigenvectors in `a`.
         let mut v = vec![T::zero(); (n - 1) * (n - 1)];
         let v = Mat::packed(&mut v, n - 1, n - 1);
@@ -98,10 +98,7 @@ pub fn heevd<T: Scalar>(
         }
         for j in 0..n {
             for i in 0..n {
-                // LAPACK rotates complex vectors, so that both parts become NaN.
-                let x = z[row(i) + j * n];
-                let im = if x.is_nan() { x } else { T::Real::ZERO };
-                a.set(i, j, T::new(x, im));
+                a.set(i, j, z.at(row(i), j));
             }
         }
         ormqr(Side::Left, Op::N, v, &tau, a.sub(1, 0, n - 1, n));
@@ -118,6 +115,26 @@ pub fn heevd<T: Scalar>(
             *x *= T::Real::ONE / sigma;
         }
     }
+    Ok(())
+}
+
+/// [`stedc`] with vectors that may be complex (`xSTEDC` with `COMPZ = 'I'`).
+fn tridiagonal_vectors<T: Scalar>(
+    d: &mut [T::Real],
+    e: &mut [T::Real],
+    z: Mat<'_, T>,
+) -> Result<(), Error> {
+    let n = d.len();
+    if n <= SMLSIZ {
+        // Small matrices are handled with complex rotations. These change the signs of the
+        // imaginary parts, which are all zero.
+        z.fill(T::zero(), T::one());
+        return steqr(d, e, z);
+    }
+    let mut real = vec![T::Real::ZERO; n * n];
+    let real = Mat::packed(&mut real, n, n);
+    stedc(d, e, real)?;
+    copy_real(real, z);
     Ok(())
 }
 

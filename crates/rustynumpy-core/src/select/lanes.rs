@@ -14,7 +14,7 @@ use crate::flags::Order;
 use crate::object::{self, ObjPtr};
 use crate::raw::{RawArray, StridedLoop};
 use crate::refs;
-use crate::transfer::{self, Request, Transfer, swap_run};
+use crate::transfer::{self, Request, Transfer, swap_bytes};
 use std::borrow::Cow;
 
 /// The error for `PyErr_NoMemory`, which has no message.
@@ -78,13 +78,51 @@ pub(super) fn native(dtype: &DType) -> DType {
 pub(crate) struct Scratch {
     buffer: Buffer,
     itemsize: usize,
-    /// The dtype of elements that are not in native byte order.
-    swapped: Option<DType>,
+    swap: Swap,
     copy: Box<dyn Transfer>,
     /// Where in an element there are references to objects.
     objects: Box<[usize]>,
     /// The number of elements in the buffer whose references it owns.
     held: usize,
+}
+
+/// How to change the byte order of elements.
+enum Swap {
+    /// Reverses the bytes of units of this size.
+    Units(usize),
+    /// Calls a function of a user-defined class for every element.
+    Each(unsafe fn(*mut u8)),
+}
+
+impl Swap {
+    /// For elements that are not in native byte order. Does nothing for others.
+    fn new(dtype: &DType) -> Swap {
+        let itemsize = dtype.itemsize();
+        Swap::Units(match dtype.num() {
+            _ if !dtype.is_swapped() => 1,
+            TypeNum::Unicode => 4,
+            num if num.is_complex() => itemsize / 2,
+            TypeNum::User(user) => match user.class().functions().swap {
+                Some(swap) => return Swap::Each(swap),
+                None => 1,
+            },
+            _ => itemsize,
+        })
+    }
+
+    /// # Safety
+    /// There must be `n` writable elements of this size at `data`.
+    unsafe fn run(&self, data: *mut u8, itemsize: usize, n: usize) {
+        // SAFETY: guaranteed by the caller.
+        unsafe {
+            match self {
+                Swap::Units(size) => {
+                    swap_bytes(std::slice::from_raw_parts_mut(data, n * itemsize), *size);
+                }
+                Swap::Each(swap) => (0..n).for_each(|i| swap(data.add(i * itemsize))),
+            }
+        }
+    }
 }
 
 impl Scratch {
@@ -101,7 +139,7 @@ impl Scratch {
         Ok(Scratch {
             buffer: Buffer::uninit(size).map_err(|_| no_memory())?,
             itemsize,
-            swapped: dtype.is_swapped().then(|| dtype.clone()),
+            swap: Swap::new(dtype),
             copy: transfer::find(&Request::new(&bytes, &bytes))?,
             objects: objects.map(|(offset, _)| offset).collect(),
             held: 0,
@@ -138,7 +176,7 @@ impl Scratch {
         unsafe {
             let dst = self.buffer.as_ptr().add(at * self.itemsize);
             self.copy.run(src, stride, dst, self.itemsize as isize, n)?;
-            self.swap(dst, n)?;
+            self.swap.run(dst, self.itemsize, n);
             if !self.objects.is_empty() {
                 let incref = object::vtable()?.incref;
                 for i in 0..n {
@@ -158,18 +196,6 @@ impl Scratch {
         Ok(())
     }
 
-    /// Changes the byte order of `n` elements in the buffer from or to that of the array.
-    ///
-    /// # Safety
-    /// They must have been written.
-    unsafe fn swap(&self, data: *mut u8, n: usize) -> Result<()> {
-        match &self.swapped {
-            // SAFETY: guaranteed by the caller.
-            Some(dtype) => unsafe { swap_run(dtype, data, self.itemsize as isize, n) },
-            None => Ok(()),
-        }
-    }
-
     /// Moves the elements back to where they came from.
     ///
     /// # Safety
@@ -178,7 +204,7 @@ impl Scratch {
     unsafe fn store(&mut self, dst: *mut u8, stride: isize, n: usize) -> Result<()> {
         // SAFETY: as documented.
         unsafe {
-            self.swap(self.buffer.as_ptr(), n)?;
+            self.swap.run(self.buffer.as_ptr(), self.itemsize, n);
             if self.objects.is_empty() {
                 return self
                     .copy

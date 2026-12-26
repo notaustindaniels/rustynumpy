@@ -1,11 +1,9 @@
 //! Products of arrays: `np.dot`, `np.inner`, `np.vdot` and `np.correlate`
 //! (`multiarraymodule.c`, `cblasfuncs.c`, `vdot.c`).
 //!
-//! [`dot`], [`inner`], [`vdot`] and [`correlate`] take any arrays, and convert them to their
-//! common dtype. The operands of all other functions here must already be arrays of one dtype,
-//! aligned and in native byte order. Functions whose name ends in `_into` write to an array of
-//! the caller, which has the shape that belongs to the operation, is C-contiguous and overlaps
-//! none of them.
+//! The operands of all functions here are arrays of one dtype, aligned and in native byte
+//! order. Functions whose name ends in `_into` write to an array of the caller, which has
+//! the shape that belongs to the operation, is C-contiguous and overlaps none of them.
 
 mod blas;
 mod correlate;
@@ -16,17 +14,15 @@ pub use correlate::{Correlation, correlate, reverse};
 
 use crate::alloc::Allocated;
 use crate::dims::{Dims, MAXDIMS, shape_string};
-use crate::dtype::{DType, TypeNum, promote_types};
+use crate::dtype::{DType, TypeNum};
 use crate::error::{Error, Result};
 use crate::errstate;
-use crate::flags::{Casting, CopyMode, Order};
+use crate::flags::{Casting, Order};
 use crate::loops;
 use crate::math::{Complex, Float, c64, c128};
 use crate::overlap::{Overlap, solve_may_share_memory};
 use crate::raw::{RawArray, StridedLoop};
 use crate::refs;
-use crate::select::convert::{Converted, convert};
-use crate::shape::reshape;
 use crate::transfer::{assign_array, check_scalar_cast};
 use crate::ufunc::exec::{CallArgs, Input, prepare};
 use crate::ufunc::{Kernel, LoopFn, registry};
@@ -87,39 +83,11 @@ pub fn swaps_operands(a: &RawArray, b: &RawArray) -> bool {
     uses_blas(a, b) && blas::is_single_number(a)
 }
 
-/// Both arrays in the form that the functions of this module need, C-contiguous if `contiguous`.
-///
-/// # Safety
-/// The arrays must be readable.
-unsafe fn operands<'a>(
-    a: &'a RawArray,
-    b: &'a RawArray,
-    contiguous: bool,
-) -> Result<(Converted<'a>, Converted<'a>)> {
-    let dtype = promote_types(&a.dtype, &b.dtype)?.to_native();
-    // SAFETY: forwarded from the caller.
-    unsafe {
-        let a = convert(a, &dtype, contiguous)?;
-        Ok((a, convert(b, &dtype, contiguous)?))
-    }
-}
-
-/// Whether two arrays have what the functions that write to one of the caller expect.
-fn are_operands(a: &RawArray, b: &RawArray) -> bool {
-    a.dtype.equiv(&b.dtype)
-        && [a, b]
-            .iter()
-            .all(|x| x.is_aligned() && !x.dtype.is_swapped())
-}
-
 /// `dot(a, b)` as a new array.
 ///
 /// # Safety
 /// The arrays must be readable.
 pub unsafe fn dot(a: &RawArray, b: &RawArray) -> Result<Allocated> {
-    // SAFETY: forwarded from the caller.
-    let (a, b) = unsafe { operands(a, b, false)? };
-    let (a, b) = (&*a, &*b);
     if is_multiplication(a, b) {
         // SAFETY: forwarded from the caller.
         let product = unsafe { multiply(a, b, None)? };
@@ -206,7 +174,6 @@ pub fn check_output(out: &RawArray, shape: &[isize], operands: [&RawArray; 2]) -
 /// The arrays must be valid for reading and writing respectively, and as described for
 /// [this module](self). The elements of `out` are valid or zeroed.
 pub unsafe fn dot_into(a: &RawArray, b: &RawArray, out: &RawArray) -> Result<()> {
-    debug_assert!(are_operands(a, b) && a.dtype.equiv(&out.dtype));
     debug_assert!(!is_multiplication(a, b) && out.is_c_contiguous());
     errstate::checked("dot", true, || {
         // SAFETY: forwarded from the caller.
@@ -350,28 +317,23 @@ pub fn with_columns_as_rows(b: &RawArray) -> RawArray {
 pub unsafe fn inner(a: &RawArray, b: &RawArray) -> Result<Allocated> {
     // SAFETY: forwarded from the caller.
     unsafe {
-        if a.ndim() == 0 || b.ndim() == 0 {
+        if a.ndim() == 0 {
             return dot(a, b);
         }
         dot(a, &with_columns_as_rows(b))
     }
 }
 
-/// `vdot(a, b)` as a new array without axes: the inner product of the conjugate of `a` with
-/// `b`, both flattened.
+/// `vdot(a, b)` for vectors as a new array without axes: the inner product of the
+/// conjugate of `a` with `b`.
 ///
 /// # Safety
 /// The arrays must be readable.
 pub unsafe fn vdot(a: &RawArray, b: &RawArray) -> Result<Allocated> {
+    let out = Allocated::zeros(&[], a.dtype.clone(), Order::C)?;
     // SAFETY: forwarded from the caller, and the output is new.
-    unsafe {
-        let (a, b) = operands(a, b, false)?;
-        let a = reshape(&a, &[-1], Order::C, CopyMode::IfNeeded)?;
-        let b = reshape(&b, &a.shape, Order::C, CopyMode::IfNeeded)?;
-        let out = Allocated::zeros(&[], a.dtype.clone(), Order::C)?;
-        vdot_into(&a, &b, &out)?;
-        Ok(out)
-    }
+    unsafe { vdot_into(a, b, &out)? };
+    Ok(out)
 }
 
 /// Writes `vdot(a, b)` of two vectors to the first element of `out` (`array_vdot`). If the
@@ -380,7 +342,6 @@ pub unsafe fn vdot(a: &RawArray, b: &RawArray) -> Result<Allocated> {
 /// # Safety
 /// See [`dot_into`].
 pub unsafe fn vdot_into(a: &RawArray, b: &RawArray, out: &RawArray) -> Result<()> {
-    debug_assert!(are_operands(a, b) && a.dtype.equiv(&out.dtype));
     if a.shape[0] != b.shape[0] {
         return Err(Error::value("vectors have different lengths"));
     }

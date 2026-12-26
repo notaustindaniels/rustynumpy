@@ -15,7 +15,6 @@
 //! middle of a core, the first buffer covers just the rest of it.
 
 use super::DEFAULT_BUFFER_SIZE;
-use super::operands::Backing;
 use super::state::{Axes, ItFlags, OpItFlags, PerAxis, PerOp, PerStride, State, filled};
 use crate::alloc::Buffer;
 use crate::dtype::{DType, TypeNum};
@@ -421,13 +420,6 @@ impl State {
                 continue;
             };
             let (array, dtype) = (&operand.array, &self.dtypes[iop]);
-            // An array that was made for subarrays has their axes. Its elements are only parts of
-            // those that the iterator is for. NumPy leaves the others uninitialised.
-            let is_ours = !matches!(operand.backing, Backing::Original);
-            let element = match is_ours && dtype.has_subarray() {
-                true => dtype,
-                false => &array.dtype,
-            };
             let outer_stride = self.axes.strides(buffers.outer_axis)[iop];
             let stride = if itflags.contains(OpItFlags::REDUCE) && outer_stride != 0 {
                 Some(outer_stride)
@@ -439,10 +431,10 @@ impl State {
                 && self.axes.shape(0) == 1
                 && stride == Some(0);
             let to_buffer = Request {
-                aligned: array.is_copy_aligned(),
+                aligned: array.is_aligned(),
                 src_stride: stride.filter(|_| !may_change),
                 dst_stride: Some(dtype.itemsize() as isize),
-                ..Request::new(element, dtype)
+                ..Request::new(&array.dtype, dtype)
             };
             let mut found = |request: &Request<'_>| -> Result<Arc<dyn Transfer>> {
                 let transfer = transfer::find(request)?;
@@ -452,7 +444,7 @@ impl State {
             let op = &mut buffers.ops[iop];
             if itflags.contains(OpItFlags::READ) {
                 op.read = Some(found(&to_buffer)?);
-                needs_api |= needs_api_in_numpy(element, dtype);
+                needs_api |= needs_api_in_numpy(&array.dtype, dtype);
             }
             if itflags.contains(OpItFlags::WRITE) {
                 if itflags.contains(OpItFlags::WRITEMASKED) {
@@ -473,7 +465,7 @@ impl State {
                     ..to_buffer
                 };
                 op.write = Some(found(&from_buffer)?);
-                needs_api |= needs_api_in_numpy(dtype, element);
+                needs_api |= needs_api_in_numpy(dtype, &array.dtype);
             }
             if dtype.needs_api() {
                 flags |= LoopFlags::NEEDS_HOST;
