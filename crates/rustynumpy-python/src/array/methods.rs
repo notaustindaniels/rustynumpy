@@ -92,7 +92,7 @@ pub fn table() -> *mut ffi::PyMethodDef {
 
 /// `arr.__array__(dtype=None, *, copy=None)`
 pub fn get_array<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    let [dtype, copy] = args.parse("__array__", ["|dtype", "$copy"])?;
+    let ([], [dtype, copy]) = args.parse_c("__array__", [], ["dtype", "$copy"])?;
     let dtype = optional_descr(dtype)?;
     let copy = copy_arg(copy, CopyMode::IfNeeded)?;
     let py = slf.py();
@@ -200,7 +200,7 @@ pub fn array_ufunc<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'p
 
 /// `arr.__array_function__(func, types, args, kwargs)`
 pub fn array_function<'py>(_slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    let ([func, types, positional, keywords], []) = args.parse_required(
+    let ([func, types, positional, keywords], []) = args.parse_c(
         "__array_function__",
         ["func", "types", "args", "kwargs"],
         [],
@@ -319,7 +319,7 @@ forwarded! {
 
 /// `obj.__array_namespace__(*, api_version=None)` of arrays and scalars.
 pub fn namespace<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    let [version] = args.parse("__array_namespace__", ["$api_version"])?;
+    let ([], [version]) = args.parse_c("__array_namespace__", [], ["$api_version"])?;
     if let Some(version) = version.filter(|version| !version.is_none()) {
         let Ok(text) = version.cast::<PyString>() else {
             return Err(PyValueError::new_err(format!(
@@ -342,7 +342,7 @@ pub fn array_namespace<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Ob
 
 /// Checks the arguments of `to_device(device, /, *, stream=None)`.
 pub fn check_to_device(args: &Args<'_, '_>) -> PyResult<()> {
-    let ([device], [stream]) = args.parse_required("to_device", [""], ["$stream"])?;
+    let ([device], [stream]) = args.parse_c("to_device", [""], ["$stream"])?;
     if stream.is_some_and(|stream| !stream.is_none()) {
         return Err(PyValueError::new_err(
             "The stream argument in to_device() is not supported",

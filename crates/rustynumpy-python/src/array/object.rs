@@ -16,10 +16,10 @@ use std::ptr::null_mut;
 /// `ndarray(shape, dtype=None, buffer=None, offset=0, strides=None, order=None)`
 pub fn new<'py>(cls: &Bound<'py, PyType>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let py = cls.py();
-    let ([shape], [dtype, buffer, offset, strides, order]) = args.parse_required(
+    let ([shape], [dtype, buffer, offset, strides, order]) = args.parse_c(
         "ndarray",
         ["shape"],
-        ["|dtype", "|buffer", "|offset", "|strides", "|order"],
+        ["dtype", "buffer", "offset", "strides", "order"],
     )?;
     let mut shape = shape_arg(shape)?;
     let descr = match dtype.filter(|dtype| !dtype.is_none()) {

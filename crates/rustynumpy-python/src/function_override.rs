@@ -351,7 +351,7 @@ unsafe fn fix_name(py: Python<'_>, this: &DispatcherObject, err: PyErr) -> PyErr
 fn dispatcher_new<'py>(cls: &Bound<'py, PyType>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let py = cls.py();
     let ([relevant, implementation], []) =
-        args.parse_required("_ArrayFunctionDispatcher", ["", ""], [])?;
+        args.parse_c("_ArrayFunctionDispatcher", ["", ""], [])?;
     // SAFETY: the fields are set before anything can fail.
     let (obj, this) = unsafe {
         let ty = DISPATCHER_TYPE.as_ptr();

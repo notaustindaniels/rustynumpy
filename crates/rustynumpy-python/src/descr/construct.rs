@@ -860,9 +860,8 @@ pub fn dtype_new<'py>(cls: &Bound<'py, PyType>, args: &Args<'_, 'py>) -> PyResul
             cls.str()?.to_string_lossy()
         )));
     }
-    let [obj, align_arg, copy_arg, metadata] =
-        args.parse("dtype", ["dtype", "|align", "|copy", "|metadata"])?;
-    let obj = obj.expect("required");
+    let ([obj], [align_arg, copy_arg, metadata]) =
+        args.parse_c("dtype", ["dtype"], ["align", "copy", "metadata"])?;
     if let Some(metadata) = metadata
         && !metadata.is_instance_of::<PyDict>()
     {
@@ -984,7 +983,7 @@ fn string_dtype_new<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<
             "StringDType() takes no positional arguments",
         ));
     }
-    let [coerce, na_object] = args.parse("StringDType", ["$coerce", "$na_object"])?;
+    let ([], [coerce, na_object]) = args.parse_c("StringDType", [], ["$coerce", "$na_object"])?;
     let coerce = coerce.map_or(Ok(true), |c| c.is_truthy())?;
     let na_object = crate::support::convert::not_no_value(na_object)?;
     Ok(PyDescr::from_dtype(py, &string_dtype(na_object, coerce)?).into_any())
