@@ -68,6 +68,8 @@ imports! {
     }
     "numpy._globals" { COPY_MODE = "_CopyMode", NO_VALUE = "_NoValue" }
     "numpy.dtypes" { ADD_DTYPE_HELPER = "_add_dtype_helper" }
+    "numpy._core._dtype" { DTYPE_NAME = "_name_get", DTYPE_REPR = "__repr__", DTYPE_STR = "__str__" }
+    "numpy._core._dtype_ctypes" { DTYPE_FROM_CTYPES_TYPE = "dtype_from_ctypes_type" }
     "numpy._core._exceptions" {
         ARRAY_MEMORY_ERROR = "_ArrayMemoryError",
         UFUNC_BINARY_RESOLUTION_ERROR = "_UFuncBinaryResolutionError",
@@ -83,7 +85,7 @@ imports! {
     }
     "numpy._core.numeric" { FROMBUFFER = "_frombuffer" }
     "numpy._core._internal" {
-        CTYPES = "_ctypes", NEWNAMES = "_newnames",
+        ARRAY_DESCR = "_array_descr", CTYPES = "_ctypes", NEWNAMES = "_newnames",
         ARRAY_FUNCTION_ERRMSG_FORMATTER = "array_function_errmsg_formatter",
         ARRAY_UFUNC_ERRMSG_FORMATTER = "array_ufunc_errmsg_formatter",
         COMMASTRING = "_commastring",
@@ -98,6 +100,7 @@ imports! {
         VIEW_IS_SAFE = "_view_is_safe",
     }
     "numpy._core._multiarray_umath" { RECONSTRUCT = "_reconstruct" }
+    "numpy._core.records" { RECORD = "record" }
     "numpy._core._methods" {
         ALL = "_all", AMAX = "_amax", AMIN = "_amin", ANY = "_any", CLIP = "_clip",
         DUMP = "_dump", DUMPS = "_dumps", MEAN = "_mean", PROD = "_prod", STD = "_std",

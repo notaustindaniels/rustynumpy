@@ -34,20 +34,21 @@ with warnings.catch_warnings(record=True) as caught:
         print(type(e).__name__, e)
 print([(w.category.__name__, str(w.message)) for w in caught])
 """
-OURS = {
-    "load": f"sys.path.insert(0, {str(ROOT / 'crates/python/tests')!r}); from conftest import load",
-    "get": f"m = load('numpy._core._multiarray_umath', {str(library())!r})",
-}
 # Without `numpy/__init__.py`, which would wrap the errors.
-REAL = {
-    "load": """
+WITHOUT_INIT = """
 import importlib.util, types
 root = importlib.util.find_spec("numpy").submodule_search_locations[0]
 for name in ("numpy", "numpy._core"):
     sys.modules[name] = types.ModuleType(name)
     sys.modules[name].__path__ = [root + name[5:].replace(".", "/")]
-""",
+"""
+REAL = {
+    "load": WITHOUT_INIT,
     "get": "import numpy._core._multiarray_umath as m",
+}
+OURS = {
+    "load": WITHOUT_INIT + f"sys.path.insert(0, {str(ROOT / 'crates/python/tests')!r}); from conftest import load",
+    "get": f"m = load('numpy._core._multiarray_umath', {str(library())!r})",
 }
 
 
@@ -322,11 +323,26 @@ def api_layout():
 
 def test_c_api_layout(umath):
     got, want = api_layout(), real(api_layout)
-    # Data whose owner is not ported: scalar types and DTypes, and four tables of NumPy's own.
-    waiting = {"_ARRAY_API": {8, 9, *range(20, 40), *range(214, 218), *range(320, 361), 366, 367, 368}, "_UFUNC_API": set()}
+    # Data whose owner is not ported: the two booleans, and four tables of NumPy's own.
+    waiting = {"_ARRAY_API": {9, *range(214, 218)}, "_UFUNC_API": set()}
     for name in want:
         differ = {i for i, (a, b) in enumerate(zip(got[name], want[name])) if a != b}
         assert differ <= waiting[name], name
+
+
+def dtype_classes():
+    import ctypes
+
+    import numpy._core._multiarray_umath as m
+
+    get = ctypes.pythonapi.PyCapsule_GetPointer
+    get.restype, get.argtypes = ctypes.c_void_p, [ctypes.py_object, ctypes.c_char_p]
+    entries = (ctypes.c_void_p * 379).from_address(get(m._ARRAY_API, None))
+    return [ctypes.cast(entries[i], ctypes.py_object).value.__name__ for i in [*range(320, 360), 366, 367, 368]]
+
+
+def test_c_api_dtype_classes(umath):
+    assert dtype_classes() == real(dtype_classes)
 
 
 def test_c_functions_raise(umath):

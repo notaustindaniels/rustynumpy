@@ -165,6 +165,10 @@ impl NdArray {
         if let Some((base, sub)) = dtype.subarray_parts() {
             let fortran = matches!(&strides[..], [a, .., b] if a.unsigned_abs() < b.unsigned_abs());
             let full: Dims = shape.iter().chain(sub).copied().collect();
+            if full.len() > MAXDIMS {
+                let message = format!("number of dimensions must be within [0, {MAXDIMS}]");
+                return Err(Error::value(message));
+            }
             let order = if fortran { Order::F } else { Order::C };
             let (base, st) = (base.clone(), strides_for(&full, base.itemsize(), order));
             return Self::allocate(full, base, st, zero);
@@ -634,9 +638,18 @@ impl NdArray {
         v
     }
 
-    /// The same handle with an equivalent dtype, e.g. `longlong` for `int64`.
+    /// The same handle with an equivalent dtype, e.g. `longlong` for `int64`. Fields may have other
+    /// names.
     pub fn with_dtype(mut self, dtype: DType) -> NdArray {
-        assert!(self.dtype.is_equivalent(&dtype), "{:?} is not {dtype:?}", self.dtype);
+        let is_renamed = || {
+            let renamed = dtype.names().and_then(|names| {
+                let names: Vec<_> = names.map(str::to_owned).collect();
+                self.dtype.with_names(&names).ok()
+            });
+            renamed.is_some_and(|renamed| renamed.is_equivalent(&dtype))
+        };
+        let is_same = self.dtype.is_equivalent(&dtype) || is_renamed();
+        assert!(is_same, "{:?} is not {dtype:?}", self.dtype);
         self.dtype = dtype;
         self.update_flags();
         self
@@ -963,6 +976,31 @@ mod tests {
         let d = DType::subarray(DType::I16, &[2, 3]).unwrap();
         let a = NdArray::zeros(4, &d).unwrap();
         assert_eq!((a.shape(), a.strides()), (&[4, 2, 3][..], &[12, 6, 2][..]));
+    }
+
+    #[test]
+    fn nested_subarrays_add_all_their_dimensions() {
+        let pair = DType::subarray(DType::I16, &[2]).unwrap();
+        let d = DType::subarray(pair, &[3]).unwrap();
+        let bytes = NdArray::zeros(4, "V12").unwrap();
+        for a in [NdArray::zeros(4, &d).unwrap(), bytes.view_dtype(&d).unwrap()] {
+            assert_eq!((a.shape(), a.strides()), (&[4, 3, 2][..], &[12, 4, 2][..]));
+            assert_eq!(a.dtype(), &DType::I16);
+        }
+        let too_many = DType::subarray(d, &[1; MAXDIMS - 1]).unwrap();
+        assert!(NdArray::zeros((), &too_many).is_err());
+        assert!(NdArray::zeros((), "V12").unwrap().view_dtype(&too_many).is_err());
+    }
+
+    #[test]
+    fn assignment_keeps_what_the_dtype_leaves_out() {
+        let whole = "u1,u1,u1".into_dtype().unwrap();
+        let ends = whole.select_fields(&["f0", "f2"]).unwrap();
+        let a = NdArray::from_vec(vec![1u8; 6]);
+        let b = NdArray::from_vec(vec![2u8; 6]);
+        let [to, from] = [&a, &b].map(|a| a.view_dtype(&whole).unwrap().view_dtype(&ends).unwrap());
+        to.assign(&from).unwrap();
+        assert_eq!(a.to_vec::<u8>().unwrap(), [2, 1, 2, 2, 1, 2]);
     }
 
     #[test]

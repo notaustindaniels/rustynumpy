@@ -1,41 +1,54 @@
-//! The type `numpy.dtype`, its metaclass and the DType classes.
+//! The type `numpy.dtype`, its metaclass and the DType classes
+//! (`_core/src/multiarray/{descriptor,dtypemeta,abstractdtypes,usertypes,convert_datatype}.c`).
 //!
-//! [`object`] and [`from_object`] convert between descriptors and Python objects. `numpy.dtype` is
-//! so far one class for all descriptors, made from type strings, Python types, lists of fields and
-//! dictionaries.
+//! An instance of `numpy.dtype` holds a core [`DType`]. [`object`] and [`from_object`] convert
+//! between them, and [`of`] looks into an object. The builtin dtypes have one object each, so
+//! `np.dtype("i4") is np.dtype("int32")`; for all others every call of [`object`] makes a new one.
+//! Keep the object somebody gave you, or use [`convert::convert`], if its identity matters.
+//!
+//! | file | contents |
+//! |---|---|
+//! | [`classes`] | `numpy._DTypeMeta`, `numpy.dtypes.*`, from classes to objects and back |
+//! | [`attributes`] | attributes of dtypes, texts, comparisons and access to fields |
+//! | [`convert`] | `np.dtype(anything)` |
+//! | [`pickle`] | `__reduce__` and `__setstate__` |
+//! | [`stringdtype`] | `numpy.dtypes.StringDType` |
+//! | [`casting`] | the objects that `_get_castingimpl` returns |
+//! | [`functions`] | `can_cast`, `result_type` and other functions of the module |
+//! | [`elements`], [`datetime`] | elements from and to Python objects |
+//! | [`user`] | registration of dtypes that do not belong to NumPy |
 
-use pyo3::exceptions::{PyKeyError, PyTypeError, PyValueError};
+pub mod attributes;
+pub mod casting;
+pub mod classes;
+pub mod convert;
+pub mod datetime;
+pub mod elements;
+pub mod functions;
+pub mod pickle;
+pub mod renames;
+pub mod stringdtype;
+pub mod user;
+
+use std::cell::{Cell, OnceCell, RefCell};
+use std::ffi::CStr;
+use std::ptr;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use pyo3::ffi;
 use pyo3::prelude::*;
-use pyo3::pyclass::CompareOp;
 use pyo3::sync::PyOnceLock;
-use pyo3::types as py_types;
-use pyo3::types::{PyDict, PyList, PyTuple, PyType};
-use rustynumpy_core::dtype::{DType, Descr, DescrField, FieldSpec, TypeArg, TypeNum};
+use pyo3::types::{PyDict, PyTuple};
+use rustynumpy_core::dtype::{DType, DTypeClass, DateTimeMeta, Metadata, TypeArg, TypeNum};
 
-use crate::parse_tuple;
-use crate::runtime::args::{optional, required, truth};
-use crate::runtime::{
-    Method, Object, OrRaise, Payload, Property, Slot, StaticType, TypeBuilder, slot, text, types,
+use crate::runtime::{Object, Payload, StaticType, TypeBuilder, slot, types};
+
+pub use attributes::description;
+pub use classes::{DTYPE_META, class_object, class_of};
+pub use convert::{
+    for_new_array, from_object, optional_for_new_array, optional_from_object, type_arg_from_object,
 };
-
-/// `numpy._DTypeMeta`, the type of `numpy.dtype` and of all classes in `numpy.dtypes`.
-pub static DTYPE_META: StaticType = StaticType::new(|py| {
-    TypeBuilder::new(c"numpy._DTypeMeta")
-        .base(&py.get_type::<PyType>())
-        .slots(&[slot::tp_new(|_, _, _| {
-            Err(PyTypeError::new_err("Preliminary-API: Cannot subclass DType."))
-        })])
-        .build(py)
-});
-
-/// An instance of `numpy.dtype`.
-struct Descriptor(DType);
-
-// SAFETY: the type is made with `instances_of`.
-unsafe impl Payload for Descriptor {
-    type Head = pyo3::ffi::PyObject;
-    const CLASS: &'static StaticType = &DTYPE;
-}
 
 /// `numpy.dtype`
 pub static DTYPE: StaticType = StaticType::new(|py| {
@@ -43,288 +56,201 @@ pub static DTYPE: StaticType = StaticType::new(|py| {
         .metaclass(&DTYPE_META.get(py)?)
         .instances_of::<Descriptor>()
         .subclassable()
-        .slots(SLOTS)
-        .methods(METHODS)
-        .properties(PROPERTIES)
+        .slots(&[slot::tp_new(convert::tp_new)])
+        .slots(attributes::SLOTS)
+        .methods(attributes::METHODS)
+        .properties(attributes::PROPERTIES)
         .build(py)
 });
 
-/// The `numpy.dtype` for a descriptor. Plain types have one object each.
-pub fn object<'py>(py: Python<'py>, dtype: &DType) -> PyResult<Object<'py>> {
-    const PLAIN: usize = 32;
-    static KNOWN: [PyOnceLock<Py<PyAny>>; PLAIN] = [const { PyOnceLock::new() }; PLAIN];
-    let slot = match KNOWN.get(dtype.num() as usize) {
-        Some(slot) if dtype.is_same(&DType::builtin(dtype.num())) => slot,
-        _ => return types::new_instance(py, None, Descriptor(dtype.clone())),
-    };
-    let known = slot.get_or_try_init(py, || {
-        types::new_instance(py, None, Descriptor(dtype.clone())).map(Bound::unbind)
-    })?;
-    Ok(known.bind(py).clone())
+/// The value of a dtype object, and the Python objects made from it when they are asked for.
+struct State {
+    dtype: DType,
+    /// `dtype.names`
+    names: OnceCell<Py<PyTuple>>,
+    /// The dictionary behind `dtype.fields`.
+    fields: OnceCell<Py<PyDict>>,
+    /// `dtype.subdtype`
+    subdtype: OnceCell<Py<PyTuple>>,
+    /// The hash, or -1.
+    hash: Cell<isize>,
 }
 
-/// What the errors of ufuncs show for an operand type: a dtype or a DType class.
-pub fn type_arg<'py>(py: Python<'py>, arg: &TypeArg) -> PyResult<Object<'py>> {
-    match arg {
-        TypeArg::Instance(dtype) => object(py, dtype),
-        // The classes in `numpy.dtypes` are not there yet. One of the same name reads the same.
-        TypeArg::Class(_) => {
-            let shown = arg.to_string();
-            let name = shown.split('\'').nth(1).unwrap_or(&shown);
-            let (module, name) = name.rsplit_once('.').unwrap_or(("builtins", name));
-            let members = PyDict::new(py);
-            members.set_item("__module__", module)?;
-            py.get_type::<PyType>().call1((name, PyTuple::empty(py), members))
+impl State {
+    fn new(dtype: DType) -> State {
+        State {
+            dtype,
+            names: OnceCell::new(),
+            fields: OnceCell::new(),
+            subdtype: OnceCell::new(),
+            hash: Cell::new(-1),
         }
     }
+}
+
+/// What an instance of `numpy.dtype` holds.
+///
+/// `__setstate__` and assignments to `names` change the value. References to the old one may be in
+/// use at that time, so old values stay until the object goes away.
+pub struct Descriptor {
+    first: State,
+    /// Later values, which stay where they are when the vector moves.
+    later: RefCell<Vec<Rc<State>>>,
+    /// The last of `later`, or null for `first`.
+    current: Cell<*const State>,
+}
+
+// SAFETY: the type is made with `instances_of`.
+unsafe impl Payload for Descriptor {
+    type Head = ffi::PyObject;
+    const CLASS: &'static StaticType = &DTYPE;
+}
+
+impl Descriptor {
+    fn new(dtype: DType) -> Descriptor {
+        Descriptor {
+            first: State::new(dtype),
+            later: RefCell::default(),
+            current: Cell::new(ptr::null()),
+        }
+    }
+
+    #[inline]
+    fn state(&self) -> &State {
+        // SAFETY: null, or a value in `later`, which only grows.
+        unsafe { self.current.get().as_ref() }.unwrap_or(&self.first)
+    }
+
+    fn replace(&self, dtype: DType) {
+        let state = Rc::new(State::new(dtype));
+        self.current.set(Rc::as_ptr(&state));
+        self.later.borrow_mut().push(state);
+    }
+}
+
+/// The value of a cell, which `make` provides at first. `make` may run Python code that gets here
+/// again; the first value stays.
+fn cached<T>(cell: &OnceCell<T>, make: impl FnOnce() -> PyResult<T>) -> PyResult<&T> {
+    if let Some(value) = cell.get() {
+        return Ok(value);
+    }
+    let value = make()?;
+    Ok(cell.get_or_init(|| value))
+}
+
+/// Does the object have this attribute? One that fails with any error counts as missing
+/// (`PyObject_HasAttrString`).
+fn has_attribute(object: &Object<'_>, name: &CStr) -> bool {
+    // SAFETY: a valid object and a text that ends with a zero.
+    unsafe { ffi::PyObject_HasAttrString(object.as_ptr(), name.as_ptr()) != 0 }
 }
 
 /// The descriptor if the object is a `numpy.dtype`.
 #[inline]
 pub fn of<'a>(object: &'a Object<'_>) -> Option<&'a DType> {
-    types::data::<Descriptor>(object).map(|d| &d.0)
+    types::data::<Descriptor>(object).map(|d| &d.state().dtype)
 }
 
-/// The dtype for anything `numpy.dtype` accepts; `float64` for `None` (`PyArray_DescrConverter`).
-pub fn from_object(object: &Object<'_>) -> PyResult<DType> {
-    Ok(optional_from_object(object)?.unwrap_or(DType::F64))
-}
-
-/// [`from_object`], but `None` for `None` (`PyArray_DescrConverter2`).
-pub fn optional_from_object(object: &Object<'_>) -> PyResult<Option<DType>> {
-    if object.is_none() {
-        return Ok(None);
-    }
-    if let Some(dtype) = of(object) {
-        return Ok(Some(dtype.clone()));
-    }
-    convert(object, false).map(Some)
-}
-
-fn convert(object: &Object<'_>, align: bool) -> PyResult<DType> {
-    let not_understood = || {
-        let shown = object.repr().map_or_else(|_| String::new(), |r| text::lossy(&r));
-        PyTypeError::new_err(format!("Cannot interpret '{shown}' as a data type"))
-    };
-    if let Ok(name) = object.cast::<py_types::PyString>() {
-        return DType::from_text(&text::lossy(name), align).or_raise();
-    }
-    if let Ok(name) = object.cast::<py_types::PyBytes>() {
-        return DType::from_text(&String::from_utf8_lossy(name.as_bytes()), align).or_raise();
-    }
-    if let Ok(ty) = object.cast::<PyType>() {
-        let py = object.py();
-        return Ok(if ty.is(py.get_type::<py_types::PyFloat>()) {
-            DType::F64
-        } else if ty.is(py.get_type::<py_types::PyInt>()) {
-            DType::I64
-        } else if ty.is(py.get_type::<py_types::PyBool>()) {
-            DType::BOOL
-        } else if ty.is(py.get_type::<py_types::PyComplex>()) {
-            DType::C128
-        } else if ty.is(py.get_type::<py_types::PyBytes>()) {
-            DType::BYTES0
-        } else if ty.is(py.get_type::<py_types::PyString>()) {
-            DType::STR0
-        } else {
-            DType::OBJECT
-        });
-    }
-    if let Ok(list) = object.cast::<PyList>() {
-        let fields = list.iter().map(|f| field(&f)).collect::<PyResult<Vec<_>>>()?;
-        return DType::from_list(&fields, align).or_raise();
-    }
-    if let Ok(tuple) = object.cast::<PyTuple>()
-        && tuple.len() == 2
-    {
-        let shape = shape(&tuple.get_item(1)?)?;
-        return DType::subarray(from_object(&tuple.get_item(0)?)?, &shape).or_raise();
-    }
-    let Ok(dict) = object.cast::<PyDict>() else { return Err(not_understood()) };
-    let get = |key: &str| dict.get_item(key);
-    let missing = || PyValueError::new_err("Invalid dtype dictionary");
-    let names = get("names")?.ok_or_else(missing)?.extract::<Vec<String>>()?;
-    let formats = get("formats")?.ok_or_else(missing)?.try_iter()?.collect::<PyResult<Vec<_>>>()?;
-    let offsets = get("offsets")?.map(|o| o.extract::<Vec<usize>>()).transpose()?;
-    let titles = get("titles")?.map(|t| t.extract::<Vec<Option<String>>>()).transpose()?;
-    let itemsize = get("itemsize")?.map(|i| i.extract::<usize>()).transpose()?;
-    let mut fields = Vec::new();
-    for (i, (name, format)) in names.into_iter().zip(&formats).enumerate() {
-        let mut spec = FieldSpec::new(name, from_object(format)?);
-        if let Some(offsets) = &offsets {
-            spec = spec.at(*offsets.get(i).ok_or_else(missing)?);
-        }
-        if let Some(Some(title)) = titles.as_ref().and_then(|t| t.get(i)) {
-            spec = spec.titled(title.clone());
-        }
-        fields.push(spec);
-    }
-    DType::from_dict(&fields, itemsize, align).or_raise()
-}
-
-fn shape(object: &Object<'_>) -> PyResult<Vec<usize>> {
-    object.extract::<usize>().map(|n| vec![n]).or_else(|_| object.extract())
-}
-
-fn field(item: &Object<'_>) -> PyResult<FieldSpec> {
-    let item = item.cast::<PyTuple>()?;
-    let name = item.get_item(0)?;
-    let dtype = from_object(&item.get_item(1)?)?;
-    let mut spec = match name.cast::<PyTuple>() {
-        Ok(both) => FieldSpec::new(both.get_item(1)?.extract::<String>()?, dtype)
-            .titled(both.get_item(0)?.extract::<String>()?),
-        Err(_) => FieldSpec::new(name.extract::<String>()?, dtype),
-    };
-    if item.len() == 3 {
-        spec = spec.shaped(&shape(&item.get_item(2)?)?);
-    }
-    Ok(spec)
-}
-
-static SLOTS: &[Slot] = &[
-    slot::tp_new(|_, args, kwargs| {
-        parse_tuple!(args, kwargs, c"O|ppO:dtype", [c"dtype", c"align", c"copy", c"metadata"],
-            spec: required(), align: truth(false), _copy: truth(false), _metadata: optional());
-        let py = args.py();
-        match of(&spec) {
-            Some(_) => Ok(spec),
-            None if spec.is_none() => object(py, &DType::F64),
-            None => object(py, &convert(&spec, align)?),
-        }
-    }),
-    slot::tp_repr(|slf| string(slf.py(), &this(slf).legacy_repr())),
-    slot::tp_str(|slf| string(slf.py(), &this(slf).legacy_str())),
-    slot::tp_richcompare(|slf, other, op| {
-        let py = slf.py();
-        let Ok(other) = from_object(other) else { return Ok(py.NotImplemented().into_bound(py)) };
-        let same = this(slf).is_equivalent(&other);
-        let result = match CompareOp::from_raw(op) {
-            Some(CompareOp::Eq) => same,
-            Some(CompareOp::Ne) => !same,
-            _ => return Ok(py.NotImplemented().into_bound(py)),
-        };
-        Ok(py_types::PyBool::new(py, result).to_owned().into_any())
-    }),
-    slot::tp_hash(|slf| string(slf.py(), &this(slf).legacy_repr())?.hash()),
-    slot::mp_length(|slf| Ok(this(slf).len() as isize)),
-    slot::mp_subscript(|slf, key| {
-        let name = key.extract::<String>()?;
-        match this(slf).field(&name) {
-            Some(field) => object(slf.py(), &field.dtype),
-            None => Err(PyKeyError::new_err(format!("Field named '{name}' not found."))),
-        }
-    }),
-];
-
-static METHODS: &[Method] = &[
-    Method::varargs(c"newbyteorder", |slf, args| {
-        let order = args.get_item(0).and_then(|o| o.extract()).unwrap_or_else(|_| "S".to_owned());
-        object(slf.py(), &this(slf).newbyteorder(&order).or_raise()?)
-    }),
-    Method::no_args(c"__reduce__", |slf| {
-        let py = slf.py();
-        let dtype = this(slf);
-        let spec = match dtype.has_fields() {
-            true => string(py, &dtype.legacy_repr())?,
-            false => string(py, &dtype.typestr())?,
-        };
-        let spec = if dtype.has_fields() { descr(slf)? } else { spec };
-        Ok((DTYPE.get(py)?, (spec,)).into_pyobject(py)?.into_any())
-    }),
-];
-
-macro_rules! property {
-    ($name:literal, |$py:ident, $dtype:ident| $value:expr) => {
-        Property::read_only($name, |slf| {
-            let ($py, $dtype) = (slf.py(), this(slf));
-            pyo3::IntoPyObjectExt::into_bound_py_any($value, $py)
-        })
-    };
-}
-
-static PROPERTIES: &[Property] = &[
-    property!(c"alignment", |py, d| d.alignment()),
-    property!(c"byteorder", |py, d| d.byteorder_char()),
-    property!(c"char", |py, d| d.char()),
-    property!(c"hasobject", |py, d| d.has_object()),
-    property!(c"isalignedstruct", |py, d| d.is_aligned_struct()),
-    property!(c"isbuiltin", |py, d| d.isbuiltin()),
-    property!(c"isnative", |py, d| d.isnative()),
-    property!(c"itemsize", |py, d| d.itemsize()),
-    property!(c"kind", |py, d| d.kind()),
-    property!(c"name", |py, d| d.name()),
-    property!(c"ndim", |py, d| d.ndim()),
-    property!(c"num", |py, d| d.type_number()),
-    property!(c"str", |py, d| d.typestr()),
-    property!(c"shape", |py, d| PyTuple::new(py, d.shape())?),
-    Property::read_only(c"base", |slf| object(slf.py(), this(slf).base())),
-    Property::read_only(c"descr", descr),
-    Property::read_only(c"names", |slf| {
-        Ok(match this(slf).names() {
-            Some(names) => PyTuple::new(slf.py(), names)?.into_any(),
-            None => slf.py().None().into_bound(slf.py()),
-        })
-    }),
-    Property::read_only(c"fields", |slf| {
-        let py = slf.py();
-        let Some(fields) = this(slf).fields() else { return Ok(py.None().into_bound(py)) };
-        let dict = PyDict::new(py);
-        for f in fields {
-            dict.set_item(&f.name, (object(py, &f.dtype)?, f.offset))?;
-        }
-        Ok(dict.into_any())
-    }),
-];
-
+/// The descriptor of `self`.
+#[inline]
 fn this<'a>(slf: &'a Object<'_>) -> &'a DType {
-    match of(slf) {
-        Some(dtype) => dtype,
+    &descriptor(slf).state().dtype
+}
+
+fn descriptor<'a>(slf: &'a Object<'_>) -> &'a Descriptor {
+    match types::data(slf) {
+        Some(descriptor) => descriptor,
         None => unreachable!("Python checks the type of `self`"),
     }
 }
 
-fn string<'py>(py: Python<'py>, value: &str) -> PyResult<Object<'py>> {
-    Ok(py_types::PyString::new(py, value).into_any())
-}
-
-/// `dtype.descr`
-fn descr<'py>(slf: &Object<'py>) -> PyResult<Object<'py>> {
-    description(slf.py(), &this(slf).descr().or_raise()?)
-}
-
-/// The object for the description of a dtype in the array interface.
-pub fn description<'py>(py: Python<'py>, fields: &[DescrField]) -> PyResult<Object<'py>> {
-    let out = PyList::empty(py);
-    for f in fields {
-        let name = match f.title.as_ref().and_then(|t| t.as_str()) {
-            Some(title) => (title, &f.name).into_pyobject(py)?.into_any(),
-            None => string(py, &f.name)?,
-        };
-        out.append(match &f.descr {
-            Descr::Type(name_only, _) => (name, name_only).into_pyobject(py)?,
-            Descr::Fields(inner) => (name, description(py, inner)?)
-                .into_pyobject(py)?
-                .into_any()
-                .cast_into::<PyTuple>()?,
-            Descr::SubArray(base, shape) => {
-                let base = match &**base {
-                    Descr::Type(base, _) => string(py, base)?,
-                    Descr::Fields(inner) => description(py, inner)?,
-                    Descr::SubArray(..) => {
-                        return Err(PyValueError::new_err("a subarray of subarrays"));
-                    }
-                };
-                (name, base, PyTuple::new(py, shape)?)
-                    .into_pyobject(py)?
-                    .into_any()
-                    .cast_into::<PyTuple>()?
-            }
-        })?;
+/// The one object of a builtin dtype, without looking at the dtype's parameters.
+pub fn builtin(py: Python<'_>, num: TypeNum) -> PyResult<Object<'_>> {
+    const COUNT: usize = 32;
+    static KNOWN: [PyOnceLock<Py<PyAny>>; COUNT] = [const { PyOnceLock::new() }; COUNT];
+    let dtype = DType::builtin(num);
+    match KNOWN.get(num as usize) {
+        // Each `StringDType()` is another object, because its strings belong to it.
+        Some(known) if num.is_legacy() => {
+            let known = known.get_or_try_init(py, || fresh(py, dtype).map(Bound::unbind))?;
+            Ok(known.bind(py).clone())
+        }
+        _ => fresh(py, dtype),
     }
-    Ok(out.into_any())
+}
+
+/// Is it one of the dtypes that [`builtin`] has an object for?
+fn is_builtin(dtype: &DType) -> bool {
+    let num = dtype.num();
+    dtype.ext().is_none()
+        && num.is_legacy()
+        && !dtype.is_swapped()
+        && dtype.itemsize() == num.itemsize()
+        && dtype.datetime_meta() == DateTimeMeta::GENERIC
+}
+
+/// The `numpy.dtype` for a descriptor. Builtin dtypes have one object each.
+pub fn object<'py>(py: Python<'py>, dtype: &DType) -> PyResult<Object<'py>> {
+    if is_builtin(dtype) {
+        return builtin(py, dtype.num());
+    }
+    if let DTypeClass::User(class) = dtype.class()
+        && let Some(known) = user::singleton(py, class, dtype)?
+    {
+        return Ok(known);
+    }
+    fresh(py, dtype.clone())
+}
+
+/// A new object, also for builtin dtypes (`PyArray_DescrNew`).
+pub fn fresh(py: Python<'_>, dtype: DType) -> PyResult<Object<'_>> {
+    let class = class_object(py, dtype.class())?;
+    types::new_instance(py, Some(&class), Descriptor::new(dtype))
+}
+
+/// The object for an operand type: a dtype or a DType class.
+pub fn type_arg<'py>(py: Python<'py>, arg: &TypeArg) -> PyResult<Object<'py>> {
+    match arg {
+        TypeArg::Instance(dtype) => object(py, dtype),
+        TypeArg::Class(class) => Ok(class_object(py, *class)?.into_any()),
+    }
 }
 
 /// Is it a type whose descriptor has no parameters?
 pub fn is_plain(num: TypeNum) -> bool {
     num.is_bool() || num.is_number() || matches!(num, TypeNum::Object)
+}
+
+/// A Python object as an attachment of a core dtype: `metadata`, a title, a scalar type or the
+/// missing value of a `StringDType`.
+pub fn attach(object: &Object<'_>) -> Metadata {
+    Arc::new(object.clone().unbind())
+}
+
+/// The Python object behind an attachment made with [`attach`]; `None` stands for foreign ones.
+pub fn attached<'py>(py: Python<'py>, attachment: &Metadata) -> Object<'py> {
+    match attachment.downcast_ref::<Py<PyAny>>() {
+        Some(object) => object.bind(py).clone(),
+        None => py.None().into_bound(py),
+    }
+}
+
+/// `SAME_METADATA`: equal objects, or two NaN (`na_eq_cmp`).
+pub fn same_attachment(py: Python<'_>, a: &Metadata, b: &Metadata) -> bool {
+    let (a, b) = (attached(py, a), attached(py, b));
+    if a.is(&b) {
+        return true;
+    }
+    let nan = |o: &Object<'_>| o.extract::<f64>().is_ok_and(f64::is_nan);
+    let float = |o: &Object<'_>| o.is_instance_of::<pyo3::types::PyFloat>();
+    if float(&a) && float(&b) && nan(&a) && nan(&b) {
+        return true;
+    }
+    a.eq(&b).unwrap_or(false)
+}
+
+/// `METADATA_REPR`
+pub fn attachment_repr(py: Python<'_>, attachment: &Metadata) -> String {
+    let shown = attached(py, attachment).repr();
+    shown.map_or_else(|_| "<object>".to_owned(), |shown| crate::runtime::text::lossy(&shown))
 }

@@ -4,7 +4,7 @@
 use super::literal::{build, build_into};
 use super::nested::{IntoArray, Nested};
 use super::setitem::{self, store_weak};
-use crate::args::{Dims, Order, Strides, c_strides};
+use crate::args::{Order, Strides, c_strides, checked_nbytes, with_subarray};
 use crate::array::NdArray;
 use crate::cast;
 use crate::datetime::calendar::{DateTimeItem, TimeDeltaItem, datetime_item, timedelta_item};
@@ -148,7 +148,7 @@ fn store_python(out: &NdArray, a: &NdArray) -> Result<()> {
     }
     let is_text = from == TypeNum::Unicode || from == TypeNum::String;
     if let Some(fields) = out.dtype().fields() {
-        return fields.iter().try_for_each(|field| store_python(&view_field(out, field), a));
+        return fields.iter().try_for_each(|field| store_python(&view_field(out, field)?, a));
     }
     if to == TypeNum::Void && from != TypeNum::String && a.size() > 0 {
         let name = if is_text { "str" } else { "bool" };
@@ -279,8 +279,8 @@ fn pack(out: &NdArray, dtype: &DType, value: &Nested) -> Result<()> {
     if !is_list {
         return store_block(out, value);
     }
-    match dtype.subarray_parts() {
-        Some((base, sub)) => {
+    match dtype.array_parts() {
+        (base, sub) if !sub.is_empty() => {
             let opts = Order::C;
             let part = match value {
                 Nested::Array(a) => a.clone(),
@@ -288,7 +288,7 @@ fn pack(out: &NdArray, dtype: &DType, value: &Nested) -> Result<()> {
             };
             out.assign(&part)
         }
-        None => pack_list(out, dtype, value),
+        _ => pack_list(out, dtype, value),
     }
 }
 
@@ -380,17 +380,19 @@ fn store_tuple(out: &NdArray, dtype: &DType, items: &[Nested]) -> Result<()> {
 
 /// [`pack`] for a field of the only element of `out`.
 fn pack_field(out: &NdArray, field: &Field, value: &Nested) -> Result<()> {
-    pack(&view_field(out, field), &field.dtype, value)
+    pack(&view_field(out, field)?, &field.dtype, value)
 }
 
 /// View of a field of all elements. The dimensions of a subarray come last.
-fn view_field(a: &NdArray, field: &Field) -> NdArray {
-    let (base, sub) = field.dtype.subarray_parts().unwrap_or((&field.dtype, &[]));
-    let (mut shape, mut strides) = (Dims::from_slice(a.shape()), Strides::from_slice(a.strides()));
-    shape.extend_from_slice(sub);
-    strides.extend(c_strides(sub, base.itemsize()));
+fn view_field(a: &NdArray, field: &Field) -> Result<NdArray> {
+    let (base, sub) = field.dtype.array_parts();
+    let shape = with_subarray(a.shape(), &sub)?;
+    checked_nbytes(&shape, base.itemsize())?;
+    let mut strides = Strides::from_slice(a.strides());
+    strides.extend(c_strides(&sub, base.itemsize()));
+    let data = a.data_ptr().wrapping_add(field.offset);
     // SAFETY: a field of the elements, whose subarray is C contiguous.
-    unsafe { a.view_raw(a.data_ptr().wrapping_add(field.offset), base.clone(), shape, strides) }
+    Ok(unsafe { a.view_raw(data, base.clone(), shape, strides) })
 }
 
 /// Convert numbers one after the other like Python objects. `typed` ones are NumPy

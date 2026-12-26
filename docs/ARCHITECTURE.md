@@ -385,6 +385,13 @@ edges exist; add files below a directory you own instead of touching `lib.rs` an
   use `int64` like NumPy.
 * `numpy.ctypeslib`, `numpy.lib.mixins`, `add_docstring`, `add_newdoc` and `tracemalloc_domain` exist only in the
   Python layer.
+* `promote_types` and `result_type` of subarray dtypes whose base changes give a dtype with the size of
+  the new base times the shape. NumPy keeps the size of the first dtype, so that
+  `np.promote_types(('i4', (2,)), ('i8', (2,)))` has 8 bytes for two `int64`.
+* A structured dtype with a field that has padding keeps the flag `NPY_NOT_TRIVIALLY_COPYABLE` when it is pickled. NumPy
+  looks only at the outermost layout then and loses it.
+* Structured dtypes can be nested 500 levels deep; more is a `RecursionError`. So are the byte order, promotion and
+  casts of subarray dtypes nested deeper than that. NumPy has no limit and crashes.
 * `as_strided` refuses layouts that leave the memory of the array.
 * Where NumPy reads or writes outside its memory, never returns, or relies on signed overflow in C, the port returns an
   error or a defined value. Known cases: `partition` of strings with a position out of range; `MT19937` positions
@@ -396,8 +403,6 @@ edges exist; add files below a directory you own instead of touching `lib.rs` an
   finds fewer than `count` numbers, and `unpackbits` of an empty array with a positive `count`, fill up with zeros;
   `frombuffer` over an array of objects or of `StringDType` is a `TypeError`, where NumPy returns addresses.
 * `fromstring` and `fromfile` in text mode give the right numbers for byte-swapped dtypes; NumPy forgets to swap them.
-* `promote_types` of subarray dtypes gives a dtype of the right size: 16 bytes for `(('i4', 2), ('i8', 2))`, where NumPy
-  says 8.
 * An integer `power` with a negative exponent that has to go through a buffer leaves `out` as it was; NumPy copies the
   buffer to it, with whatever was in there. If a conversion of the same call raises a floating point error as well,
   the port still gives the `ValueError`, NumPy a `SystemError` or `FloatingPointError`.

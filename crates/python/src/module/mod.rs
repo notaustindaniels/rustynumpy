@@ -26,6 +26,7 @@ pub mod multiarray_umath;
 pub mod placeholder;
 pub mod random;
 pub mod selftest;
+mod selftest_dtypes;
 pub mod simd;
 pub mod table;
 pub mod umath_tests;

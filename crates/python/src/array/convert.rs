@@ -8,9 +8,10 @@ use pyo3::exceptions::{PyIndexError, PyOSError, PyValueError};
 use pyo3::ffi;
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyList, PyString, PyTuple, PyType};
-use rustynumpy_core::args::{Casting, Order, Strides};
+use rustynumpy_core::args::{Casting, Order};
 use rustynumpy_core::array::{ArrayFlags, AstypeOpts, NdArray, ndindex};
-use rustynumpy_core::dtype::{DType, Field};
+use rustynumpy_core::cast::adapt_dtype;
+use rustynumpy_core::dtype::{DType, TypeArg, TypeNum};
 use rustynumpy_core::warnings::Category;
 
 use super::attributes::set_dtype;
@@ -213,7 +214,7 @@ pub(super) fn copy_keeping_order<'py>(
 /// `astype(dtype, order='K', casting='unsafe', subok=True, copy=True)`
 pub(super) fn astype<'py>(slf: &Object<'py>, args: Args<'_, 'py>) -> PyResult<Object<'py>> {
     parse_args!(args, "astype",
-        dtype: "dtype" => |o: &Object<'py>| Ok::<_, PyErr>((o.clone(), dtype::from_object(o)?)),
+        dtype: "dtype" => |o: &Object<'py>| Ok::<_, PyErr>((o.clone(), dtype::type_arg_from_object(o)?)),
         order: "|order" => converters::order; None,
         casting: "|casting" => converters::casting_same_value; Casting::Unsafe,
         subok: "|subok" => int; 1,
@@ -222,6 +223,10 @@ pub(super) fn astype<'py>(slf: &Object<'py>, args: Args<'_, 'py>) -> PyResult<Ob
     let (given, dtype) = dtype;
     let subok = subok != 0;
     let handle = this(slf).handle();
+    let dtype = match dtype {
+        TypeArg::Instance(dtype) => dtype,
+        TypeArg::Class(class) => adapt_dtype(&handle, class).or_raise()?,
+    };
     let opts = AstypeOpts {
         order: order.unwrap_or(Order::K),
         casting,
@@ -303,54 +308,18 @@ pub(super) fn fill<'py>(slf: &Object<'py>, args: &Object<'py>) -> PyResult<Objec
 // ---------------------------------------------------------------------------------------------
 // Python objects
 
-/// The natural object of the element of `slf` at `at` (`PyArray_GETITEM`). Elements that are arrays
-/// themselves stay views of `slf`.
+/// The natural object of the element at `at`. Elements that are arrays stay views of `slf`.
 ///
 /// # Safety
 /// `at` must be an element of `handle`, which is that of `slf`.
+#[inline]
 unsafe fn load<'py>(slf: &Object<'py>, handle: &NdArray, at: *const u8) -> PyResult<Object<'py>> {
     let dtype = handle.dtype();
     // SAFETY: passed on.
-    unsafe {
-        match dtype.has_fields() {
-            true => load_fields(slf, handle, dtype, at),
-            false => objects::load(slf.py(), dtype, at),
-        }
+    match dtype.num() {
+        TypeNum::Void => unsafe { dtype::elements::load_part(slf, handle, dtype, at) },
+        _ => unsafe { objects::load(slf.py(), dtype, at) },
     }
-}
-
-/// See [`load`]. `dtype` is that of the element or of a field in it.
-///
-/// # Safety
-/// `at` must be an element of `handle`, or a field of that type in it.
-unsafe fn load_fields<'py>(
-    slf: &Object<'py>,
-    handle: &NdArray,
-    dtype: &DType,
-    at: *const u8,
-) -> PyResult<Object<'py>> {
-    let py = slf.py();
-    if let Some(fields) = dtype.fields() {
-        let load = |f: &Field| {
-            // SAFETY: fields lie inside the element.
-            unsafe { load_fields(slf, handle, &f.dtype, at.add(f.offset)) }
-        };
-        let values = fields.iter().map(load).collect::<PyResult<Vec<_>>>()?;
-        return Ok(PyTuple::new(py, values)?.into_any());
-    }
-    let Some((base, shape)) = dtype.subarray_parts() else {
-        // SAFETY: passed on.
-        return unsafe { objects::load(py, dtype, at) };
-    };
-    let mut strides = Strides::from_elem(0, shape.len());
-    let mut step = base.itemsize() as isize;
-    for (stride, &n) in strides.iter_mut().zip(shape).rev() {
-        *stride = step;
-        step *= n as isize;
-    }
-    // SAFETY: the subarray lies inside the element.
-    let view = unsafe { handle.view_raw(at.cast_mut(), base.clone(), shape.into(), strides) };
-    create(py, &NDARRAY.get(py)?, view, None, Some(slf.clone()))
 }
 
 /// The natural object of the only element of an array.
@@ -430,7 +399,8 @@ pub(super) fn tolist<'py>(slf: &Object<'py>, args: &Object<'py>) -> PyResult<Obj
 }
 
 /// # Safety
-/// `at` must be the first element of a part of `handle` in which the axes before `axis` are fixed.
+/// `at` must be the first element of a part of `handle`, which is that of `slf`, in which the axes
+/// before `axis` are fixed.
 unsafe fn nested_list<'py>(
     slf: &Object<'py>,
     handle: &NdArray,

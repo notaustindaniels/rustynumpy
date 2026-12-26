@@ -6,7 +6,7 @@ use smallvec::SmallVec;
 
 use super::shape::fill_zero_objects;
 use super::{NdArray, references_fit};
-use crate::args::{Dims, MAXDIMS, Order, Strides, c_strides, checked_nbytes};
+use crate::args::{Dims, Order, Strides, c_strides, checked_nbytes, with_subarray};
 use crate::dtype::{ByteOrder, DType, Field, IntoDType, TypeNum};
 use crate::error::Result;
 use crate::object::{self, ObjectRef};
@@ -88,15 +88,13 @@ impl NdArray {
     /// Each element from byte `offset` on as `dtype`, which has to fit into it.
     /// The dimensions of a subarray dtype are added to those of the array.
     fn view_at(&self, offset: usize, dtype: DType) -> Result<NdArray> {
-        let (mut shape, mut strides) = (self.shape.clone(), self.strides.clone());
-        let Some((base, sub)) = dtype.subarray_parts() else {
+        let (shape, mut strides) = (self.shape.clone(), self.strides.clone());
+        let (base, sub) = dtype.array_parts();
+        if sub.is_empty() {
             return self.raw_view(offset, dtype, shape, strides);
-        };
-        if shape.len() + sub.len() > MAXDIMS {
-            bail!(Value, "number of dimensions must be within [0, {MAXDIMS}]");
         }
-        shape.extend_from_slice(sub);
-        strides.extend_from_slice(&c_strides(sub, base.itemsize()));
+        let shape = with_subarray(&shape, &sub)?;
+        strides.extend_from_slice(&c_strides(&sub, base.itemsize()));
         checked_nbytes(&shape, base.itemsize())?;
         self.raw_view(offset, base.clone(), shape, strides)
     }

@@ -18,7 +18,7 @@ impl DType {
     ///
     /// Simple dtypes with equal parameters always are, whereas structured dtypes only are if
     /// one is a clone of the other.
-    pub(super) fn is_identical(&self, other: &DType) -> bool {
+    pub fn is_identical(&self, other: &DType) -> bool {
         let same_ext = match (&self.ext, &other.ext) {
             (Some(a), Some(b)) => Arc::ptr_eq(a, b),
             (None, None) => true,
@@ -38,6 +38,7 @@ impl DType {
     /// Where NumPy keeps the old itemsize of a subarray whose base dtype changed size, which
     /// can make operations write out of bounds, the itemsize here is the right one.
     pub fn canonical(&self) -> Result<DType> {
+        self.check_depth()?;
         match self.ext_kind() {
             ExtKind::SubArray { base, .. } => {
                 let new = base.canonical()?;
@@ -174,6 +175,8 @@ fn common_vstring(a: &DType, b: &DType) -> Result<DType> {
 }
 
 fn common_void(a: &DType, b: &DType) -> Result<DType> {
+    a.check_depth()?;
+    b.check_depth()?;
     if !a.is_structured() && !b.is_structured() {
         if a.itemsize() != b.itemsize() {
             bail!(

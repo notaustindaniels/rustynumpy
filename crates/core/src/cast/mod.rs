@@ -30,6 +30,7 @@ use smallvec::SmallVec;
 
 pub use numeric::CastTo;
 pub use steps::copy_loop;
+pub use strings::long_double_from_str;
 
 use crate::args::Casting;
 use crate::array::NdArray;

@@ -75,7 +75,9 @@ def compiled(name):
 
 def stub_packages():
     for name in [n for n in sys.modules if n.split(".")[0] == "numpy"]:
-        if not isinstance(sys.modules[name].__spec__.loader, importlib.machinery.ExtensionFileLoader):
+        # The compiled module has put its classes into `numpy.dtypes`.
+        is_compiled = isinstance(sys.modules[name].__spec__.loader, importlib.machinery.ExtensionFileLoader)
+        if not is_compiled and name != "numpy.dtypes":
             del sys.modules[name]
     for name in ("numpy", "numpy._core"):
         module = types.ModuleType(name)
@@ -90,6 +92,21 @@ def stub_packages():
         module = types.ModuleType("numpy._core.multiarray")
         vars(module).update(vars(sys.modules["numpy._core._multiarray_umath"]))
         sys.modules["numpy._core.multiarray"] = module
+    try:
+        # What the texts of dtypes ask for.
+        names = importlib.import_module("numpy._core.numerictypes")
+        vars(sys.modules["numpy"]).update({name: getattr(names, name) for name in names.__all__})
+        sys.modules["numpy"].generic = names.generic
+        sys.modules["numpy"].dtypes = importlib.import_module("numpy.dtypes")
+    except (NotImplementedError, ImportError, AttributeError, TypeError):
+        pass
+
+
+    try:
+        importlib.import_module("numpy._core.arrayprint")
+    except (NotImplementedError, ImportError, AttributeError, TypeError):
+        printing = sys.modules["numpy._core"].arrayprint = types.ModuleType("numpy._core.arrayprint")
+        printing._get_legacy_print_mode = lambda: sys.maxsize
 
 
 _selftest = None
@@ -133,6 +150,7 @@ while True:
         source, name, args = pickle.load(stdin)
     except EOFError:
         break
+    np.umath = np._core._multiarray_umath
     scope = {"np": np, "numpy": numpy, "sys": sys, "warnings": warnings}
     def call():
         if name is None:
@@ -206,8 +224,10 @@ def real(what, *args):
 def np():
     """What stands for `np` in tests of single modules: the names that are there already."""
     module = compiled("numpy._core._multiarray_umath")
-    namespace = types.SimpleNamespace(**vars(module))
+    namespace = types.SimpleNamespace(**(vars(sys.modules["numpy"]) | vars(module)))
     namespace.errstate = errstate
+    namespace.nan = float("nan")
+    namespace.umath = module
     for name in ("ndarray", "dtype"):  # where `pickle` looks for them
         if not hasattr(sys.modules["numpy"], name):
             setattr(sys.modules["numpy"], name, getattr(module, name))

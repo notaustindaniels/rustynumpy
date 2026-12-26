@@ -9,6 +9,7 @@ mod codec;
 mod flags;
 mod parse;
 
+pub use parse::long_double_from_str;
 pub(super) use parse::void_to_number;
 
 use super::steps::{BLOCK, Room, is_aligned, swap_loop, swap_unit};

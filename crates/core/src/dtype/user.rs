@@ -136,7 +136,8 @@ impl UserClass {
         let class = self.get();
         DType {
             num: TypeNum::User,
-            byteorder: ByteOrder::Native,
+            // Byte swapped elements exist only in the old API.
+            byteorder: if class.is_legacy() { ByteOrder::Native } else { ByteOrder::NotApplicable },
             itemsize: class.itemsize(),
             alignment: class.alignment() as u32,
             ext: Some(Arc::new(DTypeExt {

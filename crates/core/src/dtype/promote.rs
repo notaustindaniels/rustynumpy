@@ -19,13 +19,41 @@ use std::fmt::Write;
 use smallvec::SmallVec;
 
 use super::TypeNum::*;
-use super::{DTypeClass, TypeNum, UserClass};
+use super::{DTypeClass, LEGACY_TYPES, TypeNum, UserClass};
 use crate::error::Result;
 use crate::{bail, err};
 
 /// Is the cast between two builtin classes safe (`np.can_cast(a, b)`), leaving
 /// lengths and units aside?
 pub const fn can_cast_types(from: TypeNum, to: TypeNum) -> bool {
+    SAFE_CASTS[from as usize] >> to as u32 & 1 != 0
+}
+
+/// Bit `to` of row `from` tells whether the cast is safe.
+static SAFE_CASTS: [u32; User as usize + 1] = {
+    let mut table = [0; User as usize + 1];
+    let mut i = 0;
+    while i < table.len() * table.len() {
+        let (from, to) = (i / table.len(), i % table.len());
+        if is_safe_cast(numbered(from), numbered(to)) {
+            table[from] |= 1 << to;
+        }
+        i += 1;
+    }
+    table
+};
+
+/// The type whose place in the enumeration is `index`.
+const fn numbered(index: usize) -> TypeNum {
+    match index {
+        0..LEGACY => LEGACY_TYPES[index],
+        LEGACY => VString,
+        _ => User,
+    }
+}
+const LEGACY: usize = LEGACY_TYPES.len();
+
+const fn is_safe_cast(from: TypeNum, to: TypeNum) -> bool {
     let (f, t) = (from.canonical(), to.canonical());
     if f as u8 == t as u8 {
         return true;

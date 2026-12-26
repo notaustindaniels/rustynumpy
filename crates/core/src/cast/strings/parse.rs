@@ -130,21 +130,27 @@ impl Scalar {
                 text.into_bytes()
             }
         };
-        // C sees the text up to the first NUL.
-        let end = bytes.iter().position(|&c| c == 0).unwrap_or(bytes.len());
-        let text = &bytes[..end];
-        let number = strtold(text);
-        if let Some(flag) = number.range_error {
-            fpe::raise(flag);
-            // Also for numbers that are too small.
-            warnings::warn(Category::Runtime, "overflow encountered in conversion from string")?;
-        }
-        if number.len == 0 || number.len < text.len() {
-            let text = String::from_utf8_lossy(text);
-            bail!(Value, "invalid literal for long double: {text}");
-        }
-        Ok(number.value)
+        long_double_from_str(&bytes)
     }
+}
+
+/// `np.longdouble(text)` (`string_to_long_double`). Numbers beyond the range warn and become
+/// infinite or tiny.
+pub fn long_double_from_str(bytes: &[u8]) -> Result<f64> {
+    // C sees the text up to the first NUL.
+    let end = bytes.iter().position(|&c| c == 0).unwrap_or(bytes.len());
+    let text = &bytes[..end];
+    let number = strtold(text);
+    if let Some(flag) = number.range_error {
+        fpe::raise(flag);
+        // Also for numbers that are too small.
+        warnings::warn(Category::Runtime, "overflow encountered in conversion from string")?;
+    }
+    if number.len == 0 || number.len < text.len() {
+        let text = String::from_utf8_lossy(text);
+        bail!(Value, "invalid literal for long double: {text}");
+    }
+    Ok(number.value)
 }
 
 /// Does the mantissa of a valid number have a digit other than zero?

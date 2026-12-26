@@ -18,6 +18,7 @@ use rustynumpy_core::object::{self, BinOp, CmpOp, MathFn, MethodCall, ObjectRef,
 use rustynumpy_core::warnings::{self as core_warnings, Category};
 use rustynumpy_math::fpe::FpFlags;
 
+use super::selftest_dtypes;
 use super::table::{Entry, Module, class, function};
 use crate::runtime::args::{
     any, boolean, index_or, int, int_from_index, long_long, not_no_value, number, optional,
@@ -73,6 +74,8 @@ static ENTRIES: &[Entry] = &[
     function(Method::fastcall(c"set_writeback_base", set_writeback_base)),
     function(Method::one_arg(c"resolve_writeback", resolve_writeback)),
     function(Method::one_arg(c"discard_writeback", discard_writeback)),
+    function(Method::one_arg(c"register_fraction", selftest_dtypes::register_fraction)),
+    function(Method::no_args(c"scaled_dtype", selftest_dtypes::scaled_dtype)),
     class(c"Node", &NODE),
 ];
 

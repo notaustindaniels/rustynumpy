@@ -1,6 +1,7 @@
 """Results of NumPy calls as plain Python data that says everything about them, for comparisons
 between two processes. Runs with both libraries and imports neither."""
 
+import re
 import sys
 import types
 import warnings
@@ -34,6 +35,8 @@ def show(x, seen=()):
     if isinstance(x, type):
         return ["type", x.__module__, x.__qualname__]
     if isinstance(x, (types.GenericAlias, slice, range, set, frozenset)):
+        return repr(x)
+    if kind.__module__ in ("datetime", "decimal"):
         return repr(x)
     return ["object", kind.__qualname__]
 
@@ -75,6 +78,11 @@ def strides(x):
     return tuple(s if n > 1 and x.size else None for n, s in zip(x.shape, x.strides))
 
 
+def message(error):
+    """Its text without addresses, which differ each time."""
+    return re.sub("0x[0-9a-f]+", "0x...", str(error))
+
+
 def observe(function, *args):
     """What a call returns or raises, and its warnings."""
     with warnings.catch_warnings(record=True) as caught:
@@ -82,6 +90,6 @@ def observe(function, *args):
         try:
             result = ("value", show(function(*args)))
         except Exception as e:
-            cause = e.__cause__ and (type(e.__cause__).__name__, str(e.__cause__))
-            result = ("raises", type(e).__name__, str(e), cause)
+            cause = e.__cause__ and (type(e.__cause__).__name__, message(e.__cause__))
+            result = ("raises", type(e).__name__, message(e), cause)
     return [result, [(w.category.__name__, str(w.message)) for w in caught]]

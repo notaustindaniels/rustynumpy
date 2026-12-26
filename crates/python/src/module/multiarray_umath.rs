@@ -8,14 +8,15 @@ use pyo3::types::PyModule;
 
 use super::table::{
     Entry, Module, alias, class, float, function, int, missing_class, missing_function,
-    missing_object, missing_ufunc, object, text,
+    missing_ufunc, object, text,
 };
 use super::{capi, cpu, docstring, functions};
 use crate::array::flags::FLAGS;
 use crate::array::{self, NDARRAY, make};
-use crate::dtype::{self, DTYPE, DTYPE_META};
+use crate::coerce;
+use crate::dtype::{self, DTYPE, stringdtype::STRING_DTYPE};
 use crate::runtime::{Method, errstate, hooks};
-use crate::{coerce, scalars};
+use crate::scalars::{self, types};
 
 /// The module.
 pub static MODULE: Module = Module::new(c"numpy._core._multiarray_umath", &[ENTRIES])
@@ -30,8 +31,13 @@ fn before(py: Python<'_>) -> PyResult<()> {
     hooks::DTYPE_OBJECT.set(dtype::object);
     hooks::TYPE_ARG_OBJECT.set(dtype::type_arg);
     hooks::ARRAY_SCALAR.set(scalars::from_array0d);
-    hooks::LOAD.set(scalars::load_other);
-    hooks::STORE.set(coerce::store_other);
+    hooks::LOAD.set(dtype::elements::load);
+    hooks::STORE.set(dtype::elements::store);
+    hooks::SCALAR_OBJECT.set(dtype::elements::scalar_object);
+    hooks::SAME_METADATA.set(dtype::same_attachment);
+    hooks::METADATA_REPR.set(dtype::attachment_repr);
+    hooks::IS_BOOL_SCALAR.set(|object| scalars::types::BOOL.is_instance(object));
+    dtype::classes::install(py)?;
     functions::handler_variable(py).map(drop)
 }
 
@@ -76,13 +82,13 @@ static ENTRIES: &[Entry] = &[
     missing_function(c"correlate2"),
     missing_function(c"frombuffer"),
     missing_function(c"fromfile"),
-    missing_function(c"can_cast"),
-    missing_function(c"promote_types"),
-    missing_function(c"min_scalar_type"),
-    missing_function(c"result_type"),
+    function(Method::fastcall_keywords(c"can_cast", dtype::functions::can_cast)),
+    function(Method::fastcall(c"promote_types", dtype::functions::promote_types)),
+    function(Method::varargs(c"min_scalar_type", dtype::functions::min_scalar_type)),
+    function(Method::fastcall(c"result_type", dtype::functions::result_type)),
     missing_function(c"shares_memory"),
     missing_function(c"may_share_memory"),
-    missing_function(c"datetime_data"),
+    function(Method::varargs(c"datetime_data", dtype::functions::datetime_data)),
     missing_function(c"datetime_as_string"),
     missing_function(c"busday_offset"),
     missing_function(c"busday_count"),
@@ -104,11 +110,11 @@ static ENTRIES: &[Entry] = &[
     missing_function(c"unpackbits"),
     missing_function(c"normalize_axis_index"),
     missing_function(c"_discover_array_parameters"),
-    missing_function(c"_get_castingimpl"),
-    missing_function(c"_is_view_safe_cast"),
+    function(Method::varargs_keywords(c"_get_castingimpl", dtype::casting::get_castingimpl)),
+    function(Method::fastcall(c"_is_view_safe_cast", dtype::casting::is_view_safe_cast)),
     missing_function(c"_load_from_filelike"),
-    missing_function(c"_populate_finfo_constants"),
-    missing_function(c"_finfo_get_realdtype"),
+    function(Method::varargs(c"_populate_finfo_constants", dtype::functions::populate_finfo_constants)),
+    function(Method::one_arg(c"_finfo_get_realdtype", dtype::functions::finfo_get_realdtype)),
     missing_function(c"frompyfunc"),
     function(Method::fastcall_keywords(c"_make_extobj", errstate::make_extobj)),
     function(Method::no_args(c"_get_extobj_dict", errstate::get_extobj_dict)),
@@ -155,17 +161,17 @@ static ENTRIES: &[Entry] = &[
     class(c"flagsobj", &FLAGS),
     missing_class(c"busdaycalendar", c"numpy.busdaycalendar"),
     object(c"_flagdict", functions::flag_dict),
-    missing_class(c"generic", c"numpy.generic").subclassable(),
-    missing_class(c"number", c"numpy.number").base("generic").subclassable(),
-    missing_class(c"integer", c"numpy.integer").base("number").subclassable(),
-    missing_class(c"inexact", c"numpy.inexact").base("number").subclassable(),
-    missing_class(c"signedinteger", c"numpy.signedinteger").base("integer").subclassable(),
-    missing_class(c"unsignedinteger", c"numpy.unsignedinteger").base("integer").subclassable(),
-    missing_class(c"floating", c"numpy.floating").base("inexact").subclassable(),
-    missing_class(c"complexfloating", c"numpy.complexfloating").base("inexact").subclassable(),
-    missing_class(c"flexible", c"numpy.flexible").base("generic"),
-    missing_class(c"character", c"numpy.character").base("flexible").subclassable(),
-    missing_object(c"typeinfo"),
+    class(c"generic", &types::GENERIC),
+    class(c"number", &types::NUMBER),
+    class(c"integer", &types::INTEGER),
+    class(c"inexact", &types::INEXACT),
+    class(c"signedinteger", &types::SIGNEDINTEGER),
+    class(c"unsignedinteger", &types::UNSIGNEDINTEGER),
+    class(c"floating", &types::FLOATING),
+    class(c"complexfloating", &types::COMPLEXFLOATING),
+    class(c"flexible", &types::FLEXIBLE),
+    class(c"character", &types::CHARACTER),
+    object(c"typeinfo", dtype::functions::typeinfo),
     missing_class(c"_ArrayFunctionDispatcher", c"numpy._ArrayFunctionDispatcher"),
     missing_class(c"_array_converter", c"numpy._core._multiarray_umath._array_converter"),
     missing_ufunc(c"_arg", 1, 1),
@@ -317,5 +323,5 @@ static ENTRIES: &[Entry] = &[
     alias(c"true_divide", "divide"),
     alias(c"conj", "conjugate"),
     alias(c"mod", "remainder"),
-    missing_class(c"StringDType", c"numpy.dtypes.StringDType").base("dtype").metaclass(&DTYPE_META),
+    class(c"StringDType", &STRING_DTYPE),
 ];

@@ -148,13 +148,27 @@ impl Array {
     /// A handle to the same elements, independent of what happens to this object.
     #[inline]
     pub fn handle(&self) -> NdArray {
-        self.handle.borrow().clone()
+        self.borrow().clone()
     }
 
     /// The array in place. The borrow must end before Python code can run.
     #[inline]
     pub fn borrow(&self) -> Ref<'_, NdArray> {
+        if dtype::renames::happened() {
+            self.adopt_names();
+        }
         self.handle.borrow()
+    }
+
+    /// Follow the dtype object, whose `names` somebody may have changed.
+    #[cold]
+    fn adopt_names(&self) {
+        let new = dtype::renames::current(self.handle.borrow().dtype());
+        if let Some(new) = new
+            && let Ok(mut handle) = self.handle.try_borrow_mut()
+        {
+            *handle = handle.clone().with_dtype(new);
+        }
     }
 
     /// Change the handle without running Python code.

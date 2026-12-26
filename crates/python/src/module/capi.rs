@@ -15,7 +15,8 @@ use pyo3::types::{PyDict, PyModule, PyType};
 
 use super::functions;
 use super::placeholder::not_ported;
-use crate::runtime::Object;
+use crate::dtype::classes;
+use crate::runtime::{Object, StaticType};
 
 /// `NPY_VERSION`: the ABI.
 pub const ABI_VERSION: u32 = 0x0200_0000;
@@ -51,6 +52,8 @@ enum Item {
     Scalar(&'static str),
     DType(&'static str),
     Metaclass(&'static str),
+    /// A type that has no name in `_multiarray_umath`.
+    Static(&'static StaticType),
 }
 
 // SAFETY: the pointers point to functions and constants.
@@ -103,6 +106,9 @@ macro_rules! item {
     (metaclass $name:literal) => {
         Item::Metaclass($name)
     };
+    (static_class $ty:expr) => {
+        Item::Static(&$ty)
+    };
 }
 
 macro_rules! table {
@@ -138,6 +144,7 @@ fn capsule<'py>(module: &Bound<'py, PyModule>, items: &[Item]) -> PyResult<Objec
         table.push(match *item {
             Item::Unused => ptr::null(),
             Item::Data(value) => value,
+            Item::Static(ty) => address(ty.get(py)?.into_any()),
             Item::Class(name) => address(module.getattr(name)?),
             Item::TypeOf(name) => address(module.getattr(name)?.get_type().into_any()),
             Item::Scalar(name) => match info(name)? {
@@ -496,19 +503,19 @@ table! { MULTIARRAY[379]:
     352 => dtype "NPY_TIMEDELTA";
     353 => dtype "NPY_OBJECT";
     354 => dtype "NPY_VOID";
-    355 => unset "PyArray_PyLongDType";
-    356 => unset "PyArray_PyFloatDType";
-    357 => unset "PyArray_PyComplexDType";
-    358 => unset "PyArray_DefaultIntDType";
+    355 => static_class classes::PY_LONG;
+    356 => static_class classes::PY_FLOAT;
+    357 => static_class classes::PY_COMPLEX;
+    358 => static_class classes::INT64;
     359 => class "StringDType";
     361 => pointer "PyArray_GetDefaultDescr";
     362 => int "PyArrayInitDTypeMeta_FromSpec";
     363 => pointer "PyArray_CommonDType";
     364 => pointer "PyArray_PromoteDTypeSequence";
     365 => pointer "_PyDataType_GetArrFuncs";
-    366 => unset "PyArray_IntAbstractDType";
-    367 => unset "PyArray_FloatAbstractDType";
-    368 => unset "PyArray_ComplexAbstractDType";
+    366 => static_class classes::INTEGER_ABSTRACT;
+    367 => static_class classes::FLOAT_ABSTRACT;
+    368 => static_class classes::COMPLEX_ABSTRACT;
     369 => pointer "_PyArray_GET_ITEM_DATA";
     370 => pointer "_PyArrayIter_GET_ITEM_DATA";
     371 => pointer "_PyArray_LegacyDescr_GET_ITEM_DATA";

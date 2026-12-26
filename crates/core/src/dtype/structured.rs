@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet};
 use super::names::repr_str;
 use super::{
     ByteOrder, DType, DTypeClass, DTypeExt, DateTimeMeta, DateTimeUnit, ExtFlags, ExtKind, Field,
-    ScalarType, Title, TypeArg, TypeNum,
+    ScalarType, Title, TypeArg, TypeNum, depth_around,
 };
 use crate::args::{Dims, MAXDIMS};
 use crate::error::{Error, Result};
@@ -72,13 +72,21 @@ impl FieldSpec {
 pub struct StructBuilder {
     align: bool,
     fields: Vec<Field>,
-    /// Names and string titles.
+    /// Names and string titles, once there are more than [`FEW_FIELDS`] fields.
     taken: HashSet<String>,
     size: usize,
     alignment: usize,
     /// A field starts before the end of the ones in front of it.
     out_of_order: bool,
     explicit_offsets: bool,
+}
+
+/// So many fields are searched one by one.
+const FEW_FIELDS: usize = 12;
+
+/// The strings that find a field: its name and its title.
+fn keys(field: &Field) -> impl Iterator<Item = &str> {
+    std::iter::once(field.name.as_str()).chain(field.title.as_ref().and_then(Title::as_str))
 }
 
 /// Round `offset` up to a multiple of `alignment`.
@@ -121,7 +129,7 @@ impl StructBuilder {
             bail!(Type, "StringDType is not currently supported for structured dtype fields.");
         }
         let text = title.as_ref().and_then(Title::as_str);
-        if self.taken.contains(&name) || text.is_some_and(|t| self.taken.contains(t)) {
+        if self.is_taken(&name) || text.is_some_and(|t| self.is_taken(t)) {
             bail!(Value, "field {} occurs more than once", repr_str(&name));
         }
         if text == Some(&name) {
@@ -156,11 +164,11 @@ impl StructBuilder {
             Some(offset) => Some(self.checked_offset(offset, &dtype)?),
             None => None,
         };
-        if self.taken.contains(name) {
+        if self.is_taken(name) {
             bail!(Value, "name already used as a name or title");
         }
         if let Some(text) = title.as_ref().and_then(Title::as_str)
-            && (self.taken.contains(text) || text == name)
+            && (self.is_taken(text) || text == name)
         {
             bail!(Value, "title already used as a name or title.");
         }
@@ -207,11 +215,20 @@ impl StructBuilder {
     }
 
     fn insert(&mut self, name: String, title: Option<Title>, dtype: DType, offset: usize) {
-        self.taken.insert(name.clone());
-        if let Some(text) = title.as_ref().and_then(Title::as_str) {
-            self.taken.insert(text.to_owned());
-        }
         self.fields.push(Field { name, title, dtype, offset });
+        let known = self.fields.len();
+        if known > FEW_FIELDS {
+            let new = if known == FEW_FIELDS + 1 { 0 } else { known - 1 };
+            self.taken.extend(self.fields[new..].iter().flat_map(keys).map(str::to_owned));
+        }
+    }
+
+    /// Is it the name or title of a field already?
+    fn is_taken(&self, key: &str) -> bool {
+        match self.fields.len() <= FEW_FIELDS {
+            true => self.fields.iter().flat_map(keys).any(|known| known == key),
+            false => self.taken.contains(key),
+        }
     }
 
     /// The dtype with these fields.
@@ -249,7 +266,7 @@ impl StructBuilder {
         }
         let holes = size != needed || (self.explicit_offsets && !is_gapless(&self.fields, size));
         let flags = ExtFlags { holes, ..ExtFlags::default() };
-        Ok(new_struct(self.fields, size, self.alignment, self.align, flags))
+        new_struct(self.fields, size, self.alignment, self.align, flags)
     }
 }
 
@@ -299,13 +316,15 @@ fn new_struct(
     alignment: usize,
     aligned: bool,
     flags: ExtFlags,
-) -> DType {
+) -> Result<DType> {
+    let depth = depth_around(fields.iter().map(|f| &f.dtype));
     let kind = ExtKind::Struct { fields, aligned };
     let mut d = DType::void(itemsize).with_ext(|e| {
-        *e = DTypeExt { kind, flags, ..DTypeExt::default() };
+        *e = DTypeExt { kind, flags, depth, ..DTypeExt::default() };
     });
     d.alignment = alignment as u32;
-    d
+    d.check_depth()?;
+    Ok(d)
 }
 
 /// The second item of a tuple `(dtype, item)` that is to be converted to a dtype.
@@ -390,7 +409,7 @@ impl DType {
         check_object_overlap(&fields)?;
         let holes = !aligned && !is_gapless(&fields, itemsize);
         let flags = ExtFlags { holes, ..ExtFlags::default() };
-        Ok(new_struct(fields, itemsize, alignment, aligned, flags))
+        new_struct(fields, itemsize, alignment, aligned, flags)
     }
 
     /// `np.dtype([(name, format[, shape]), ...], align=align)`: fields one after the other.
@@ -526,6 +545,7 @@ impl DType {
             let is_void = self.num == TypeNum::Void;
             if view.has_fields() {
                 e.kind = view.ext_kind().clone();
+                e.depth = view.depth();
                 e.flags.titles_dropped = view.ext_flags().titles_dropped;
             }
             // Properties of the layout belong to void dtypes only.
@@ -603,14 +623,23 @@ impl DType {
         }
     }
 
+    const NEEDS_INIT: u64 = 0x08;
+    const NOT_TRIVIALLY_COPYABLE: u64 = 0x100;
+
+    /// Does it leave out bytes on purpose, which an assignment must not change? They can be
+    /// fields of the array of which this is a view.
+    pub(crate) fn has_holes(&self) -> bool {
+        self.flags() & Self::NOT_TRIVIALLY_COPYABLE != 0
+    }
+
     /// `dtype.flags`: the bits of `NPY_ITEM_REFCOUNT` and its neighbours.
     pub fn flags(&self) -> u64 {
+        const NEEDS_INIT: u64 = DType::NEEDS_INIT;
         const NEEDS_PYAPI: u64 = 0x10;
         const ALIGNED_STRUCT: u64 = 0x80;
-        const NOT_TRIVIALLY_COPYABLE: u64 = 0x100;
+        const NOT_TRIVIALLY_COPYABLE: u64 = DType::NOT_TRIVIALLY_COPYABLE;
         /// What structures inherit from their fields.
         const FROM_FIELDS: u64 = 0x01 | 0x02 | NEEDS_INIT | NEEDS_PYAPI | NOT_TRIVIALLY_COPYABLE;
-        const NEEDS_INIT: u64 = 0x08;
         const OBJECT: u64 = 0x3f;
         const USE_GETITEM_SETITEM: u64 = 0x60;
         let d = self.innermost();
@@ -624,6 +653,7 @@ impl DType {
                     | if *aligned { ALIGNED_STRUCT } else { 0 }
                     | if own.holes { NOT_TRIVIALLY_COPYABLE } else { 0 }
                     | if own.hidden_refs { OBJECT & FROM_FIELDS } else { 0 }
+                    | if own.hidden_init { NEEDS_INIT } else { 0 }
             }
             _ if d.num == TypeNum::Unicode => NEEDS_INIT,
             ExtKind::User { class, .. } if class.get().is_legacy() => {
@@ -697,9 +727,10 @@ impl DType {
         // The bytes of fields that were left out may still hold objects.
         let hidden = |f: &Field| f.dtype.has_object() && !taken.contains(f.name.as_str());
         let hidden_refs = self.ext_flags().hidden_refs || fields.iter().any(hidden);
-        let holes = self.flags() & 0x100 != 0 || !is_gapless(&selected, self.itemsize);
-        let flags = ExtFlags { hidden_refs, holes, ..ExtFlags::default() };
-        Ok(new_struct(selected, self.itemsize, 1, self.is_aligned_struct(), flags))
+        let hidden_init = self.flags() & DType::NEEDS_INIT != 0;
+        let holes = self.has_holes() || !is_gapless(&selected, self.itemsize);
+        let flags = ExtFlags { hidden_refs, hidden_init, holes, ..ExtFlags::default() };
+        new_struct(selected, self.itemsize, 1, self.is_aligned_struct(), flags)
     }
 
     /// The dtype after `dtype.names = names`.
@@ -769,6 +800,7 @@ impl DType {
     }
 
     fn reordered(&self, order: &Order) -> Result<DType> {
+        self.check_depth()?;
         if !self.class().is_legacy() {
             bail!(Type, "Cannot use DescrNewByteOrder for this new style DTypes.");
         }
@@ -798,6 +830,7 @@ impl DType {
     /// The canonical form of the dtype (`ensure_canonical`), which promotion returns: native
     /// byte order, and fields without other gaps than those `align=True` asks for.
     pub fn ensure_canonical(&self) -> Result<DType> {
+        self.check_depth()?;
         if self.num != TypeNum::Void {
             // New style user dtypes decide themselves; none of them has a byte order.
             return if self.is_swapped() {
@@ -830,6 +863,7 @@ impl DType {
         Ok(DType { itemsize: new.itemsize, alignment: new.alignment, ..self.clone() }.with_ext(
             |e| {
                 e.kind = new.ext_kind().clone();
+                e.depth = new.depth();
                 e.flags = new.ext_flags();
             },
         ))

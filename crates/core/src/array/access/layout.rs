@@ -4,7 +4,7 @@
 use smallvec::SmallVec;
 
 use super::super::{NdArray, strides_for};
-use crate::args::{Dims, MAXDIMS, Order, Strides, checked_nbytes};
+use crate::args::{Order, Strides, checked_nbytes, with_subarray};
 use crate::dtype::{DType, TypeNum};
 use crate::error::Result;
 
@@ -20,15 +20,6 @@ pub(crate) fn sized(dtype: &DType) -> DType {
     }
     let one = if dtype.num() == TypeNum::String { DType::bytes(1) } else { DType::str_(1) };
     one.with_byteorder(dtype.byteorder()).with_metadata(dtype.metadata().cloned())
-}
-
-/// Dimensions of an array of a subarray dtype.
-fn with_subarray(shape: &[usize], sub: &[usize]) -> Result<Dims> {
-    let full: Dims = shape.iter().chain(sub).copied().collect();
-    if full.len() > MAXDIMS && shape.len() <= MAXDIMS {
-        crate::bail!(Value, "number of dimensions must be within [0, {MAXDIMS}]");
-    }
-    Ok(full)
 }
 
 /// Contiguous strides for axes listed from the outermost to the innermost.
@@ -102,12 +93,10 @@ impl NdArray {
     ) -> Result<NdArray> {
         checked_nbytes(shape, dtype.itemsize())?;
         // The dimensions of a subarray dtype take part in the order.
-        let (full, base) = match dtype.subarray_parts() {
-            Some((base, sub)) => (with_subarray(shape, sub)?, base.clone()),
-            None => (Dims::from_slice(shape), dtype),
-        };
+        let (base, sub) = dtype.array_parts();
+        let full = with_subarray(shape, &sub)?;
         let st = strides_for(&full, base.itemsize(), order);
-        Self::allocate(full, base, st, zero)
+        Self::allocate(full, base.clone(), st, zero)
     }
 
     /// New array whose axes, listed from the outermost to the innermost, are
@@ -115,14 +104,9 @@ impl NdArray {
     fn with_axes(shape: &[usize], dtype: DType, axes: &[usize], zero: bool) -> Result<NdArray> {
         checked_nbytes(shape, dtype.itemsize())?;
         let mut st = strides_by_axes(shape, dtype.itemsize(), axes);
-        let (full, base) = match dtype.subarray_parts() {
-            Some((base, sub)) => {
-                st.extend(strides_for(sub, base.itemsize(), Order::C));
-                (with_subarray(shape, sub)?, base.clone())
-            }
-            None => (Dims::from_slice(shape), dtype),
-        };
-        Self::allocate(full, base, st, zero)
+        let (base, sub) = dtype.array_parts();
+        st.extend(strides_for(&sub, base.itemsize(), Order::C));
+        Self::allocate(with_subarray(shape, &sub)?, base.clone(), st, zero)
     }
 
     /// New array for the contents of several arrays that differ along one axis
@@ -199,8 +183,7 @@ mod tests {
             |shape: &[usize], order| NdArray::zeros_order(shape, DType::I16, order).unwrap();
         let c = zeros(&[2, 3, 4], Order::C);
         let f = zeros(&[2, 3, 4], Order::F);
-        let t =
-            f.view_layout(0, Dims::from_slice(&[2, 4, 3]), { Strides::from_slice(&[2, 12, 4]) });
+        let t = f.view_layout(0, [2, 4, 3][..].into(), { Strides::from_slice(&[2, 12, 4]) });
         let one = zeros(&[1, 3, 4], Order::F);
         assert_eq!(joined_axes(3, &[&c])[..], [0, 1, 2]);
         assert_eq!(joined_axes(3, &[&f])[..], [2, 1, 0]);

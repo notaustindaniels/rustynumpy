@@ -189,7 +189,7 @@ impl DType {
         let p = self.vstring_params();
         let na = p.na.as_ref().map(|na| match &na.kind {
             NaKind::Str(text) => format!("na_object={}", repr_str(text)),
-            _ => format!("na_object={}", na.name),
+            _ => format!("na_object={}", object::runtime().metadata_repr(&na.object)),
         });
         let coerce = p.no_coerce.then(|| "coerce=False".to_owned());
         let params: Vec<String> = na.into_iter().chain(coerce).collect();

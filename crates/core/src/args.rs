@@ -402,14 +402,26 @@ pub fn checked_nbytes(shape: &[usize], itemsize: usize) -> Result<usize> {
         })
 }
 
+/// Dimensions of an array of `shape` whose elements have the dimensions `sub` themselves
+/// ([`crate::dtype::DType::array_parts`]).
+pub fn with_subarray(shape: &[usize], sub: &[usize]) -> Result<Dims> {
+    let mut full = Dims::from_slice(shape);
+    full.extend_from_slice(sub);
+    if full.len() > MAXDIMS && shape.len() <= MAXDIMS {
+        crate::bail!(Value, "number of dimensions must be within [0, {MAXDIMS}]");
+    }
+    Ok(full)
+}
+
 /// C-order (row-major) strides for `shape`, as NumPy fills them for a new array.
+/// They mean nothing if the shape does not pass [`checked_nbytes`].
 pub fn c_strides(shape: &[usize], itemsize: usize) -> Strides {
     let mut st: Strides = SmallVec::from_elem(0, shape.len());
     let mut acc = itemsize as isize;
     for i in (0..shape.len()).rev() {
         st[i] = acc;
         // A zero-length axis must not zero the outer strides.
-        acc *= shape[i].max(1) as isize;
+        acc = acc.wrapping_mul(shape[i].max(1) as isize);
     }
     st
 }
@@ -420,7 +432,7 @@ pub fn f_strides(shape: &[usize], itemsize: usize) -> Strides {
     let mut acc = itemsize as isize;
     for i in 0..shape.len() {
         st[i] = acc;
-        acc *= shape[i].max(1) as isize;
+        acc = acc.wrapping_mul(shape[i].max(1) as isize);
     }
     st
 }

@@ -14,7 +14,7 @@ use crate::runtime::types::{Payload, StaticType, TypeBuilder, data_unchecked, ne
 use crate::runtime::{Method, Object, Property, imports, slot};
 
 /// Attribute of placeholder types with the full name of what is missing.
-const MARK: &str = "_not_ported";
+pub const MARK: &str = "_not_ported";
 
 /// The error of everything in this file.
 pub fn not_ported(qualified_name: &str) -> PyErr {

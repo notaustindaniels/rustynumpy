@@ -181,6 +181,9 @@ pub struct ExtFlags {
     /// Bytes outside of the fields hold references: fields with objects were left out by
     /// `dtype[[names]]`.
     pub hidden_refs: bool,
+    /// The same for bytes that must be zero before use, like those of a `str`. Only
+    /// [`DType::flags`] shows it.
+    pub hidden_init: bool,
     /// The fields leave holes on purpose, through explicit offsets, an itemsize or a
     /// selection of fields. Copies must go field by field
     /// (`NPY_NOT_TRIVIALLY_COPYABLE`).
@@ -201,6 +204,17 @@ pub struct DTypeExt {
     pub metadata: Option<Metadata>,
     pub scalar_type: Option<ScalarType>,
     pub flags: ExtFlags,
+    /// How many structures and subarrays there are inside of each other.
+    depth: u32,
+}
+
+/// How deeply structures may be nested, so that the stack suffices for functions that call
+/// themselves for the fields. NumPy has no limit and crashes at some depth.
+const MAX_DEPTH: u32 = 500;
+
+/// [`DTypeExt::depth`] of a dtype made of these parts.
+fn depth_around<'a>(parts: impl IntoIterator<Item = &'a DType>) -> u32 {
+    parts.into_iter().map(DType::depth).max().unwrap_or(0).saturating_add(1)
 }
 
 /// Parameters of structured, subarray, `StringDType` and user-defined dtypes.
@@ -438,8 +452,10 @@ impl DType {
         debug_assert!(fields.iter().all(|f| f.offset + f.dtype.itemsize <= itemsize));
         let mut d = DType::void(itemsize);
         d.alignment = alignment as u32;
+        let depth = depth_around(fields.iter().map(|f| &f.dtype));
         d.ext = Some(Arc::new(DTypeExt {
             kind: ExtKind::Struct { fields, aligned },
+            depth,
             ..DTypeExt::default()
         }));
         d
@@ -478,8 +494,10 @@ impl DType {
         let shape = Dims::from_slice(shape);
         let mut d = DType::void(nbytes);
         d.alignment = base.alignment;
+        let depth = depth_around([&base]);
         d.ext = Some(Arc::new(DTypeExt {
             kind: ExtKind::SubArray { base, shape },
+            depth,
             ..DTypeExt::default()
         }));
         Ok(d)
@@ -586,6 +604,17 @@ impl DType {
     pub fn scalar_type(&self) -> Option<&ScalarType> {
         self.ext.as_ref().and_then(|e| e.scalar_type.as_ref())
     }
+    fn depth(&self) -> u32 {
+        self.ext.as_ref().map_or(0, |e| e.depth)
+    }
+    /// An error for dtypes nested too deeply for functions that call themselves for the parts.
+    /// Structures are checked when they are made, but subarrays may be nested without a limit.
+    pub(crate) fn check_depth(&self) -> Result<()> {
+        if self.depth() > MAX_DEPTH {
+            bail!(Recursion, "maximum recursion depth exceeded");
+        }
+        Ok(())
+    }
     /// Copy whose extra parameters were changed by `change`.
     fn with_ext(&self, change: impl FnOnce(&mut DTypeExt)) -> DType {
         let mut ext = self.ext.as_deref().cloned().unwrap_or_default();
@@ -603,6 +632,14 @@ impl DType {
     /// Same dtype with another scalar type.
     pub fn with_scalar_type(&self, scalar_type: Option<ScalarType>) -> DType {
         self.with_ext(|e| e.scalar_type = scalar_type)
+    }
+    /// Same dtype with other [minor properties](ExtFlags).
+    pub fn with_ext_flags(&self, flags: ExtFlags) -> DType {
+        self.with_ext(|e| e.flags = flags)
+    }
+    /// Is this the only handle to the extra parameters?
+    pub fn is_unshared(&self) -> bool {
+        self.ext.as_ref().is_none_or(|ext| Arc::strong_count(ext) == 1)
     }
     /// Does taking an element give a `numpy.record`?
     pub fn is_record(&self) -> bool {
@@ -641,6 +678,16 @@ impl DType {
             d = base;
         }
         d
+    }
+    /// What elements of this dtype are as a part of an array, which has no subarray dtype: the
+    /// dtype below all nested subarrays, and the dimensions that these add.
+    pub fn array_parts(&self) -> (&DType, Dims) {
+        let (mut d, mut added) = (self, Dims::new());
+        while let Some((base, shape)) = d.subarray_parts() {
+            added.extend_from_slice(shape);
+            d = base;
+        }
+        (d, added)
     }
     /// `dtype.base`
     pub fn base(&self) -> &DType {

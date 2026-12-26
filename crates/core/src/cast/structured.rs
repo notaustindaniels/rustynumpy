@@ -18,6 +18,10 @@ pub(super) fn cast_info(
     to: DTypeClass,
     given: Option<&DType>,
 ) -> Result<Option<CastInfo>> {
+    from.check_depth()?;
+    if let Some(given) = given {
+        given.check_depth()?;
+    }
     match given {
         None if to.type_num() == Some(TypeNum::Void) => Ok(Some(to_plain_void_class(from))),
         Some(given) if given.num() == TypeNum::Void => {

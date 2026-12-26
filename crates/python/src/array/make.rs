@@ -6,7 +6,9 @@ use pyo3::ffi;
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
 use pyo3::types::{PyCapsule, PyCapsuleMethods, PyType};
-use rustynumpy_core::args::{Dims, Order, Strides, c_strides, checked_nbytes, f_strides};
+use rustynumpy_core::args::{
+    Dims, Order, Strides, c_strides, checked_nbytes, f_strides, with_subarray,
+};
 use rustynumpy_core::array::overlap::offset_bounds;
 use rustynumpy_core::array::{ArrayFlags, NdArray};
 use rustynumpy_core::create;
@@ -227,7 +229,7 @@ pub(super) fn tp_new<'py>(
             let handle = NdArray::zeros_order(&shape, &dtype, order);
             let mut handle = handle.or_raise()?;
             if let Some(strides) = strides {
-                let strides = with_subarray(&dtype, strides.iter().copied().collect());
+                let strides = all_strides(&dtype, strides.iter().copied().collect());
                 let layout = handle.view_layout(0, handle.shape().into(), strides).or_raise()?;
                 handle.set_layout(&layout);
             }
@@ -280,11 +282,10 @@ pub(super) fn tp_new<'py>(
     Ok(made)
 }
 
-/// Strides of the axes that a subarray dtype adds.
-fn with_subarray(dtype: &DType, mut strides: Strides) -> Strides {
-    if let Some((base, shape)) = dtype.subarray_parts() {
-        strides.extend_from_slice(&c_strides(shape, base.itemsize()));
-    }
+/// The strides together with those of the axes that a subarray dtype adds.
+fn all_strides(dtype: &DType, mut strides: Strides) -> Strides {
+    let (base, shape) = dtype.array_parts();
+    strides.extend_from_slice(&c_strides(&shape, base.itemsize()));
     strides
 }
 
@@ -293,17 +294,13 @@ fn foreign(
     buffer: buffer::Chunk,
     offset: isize,
     dtype: &DType,
-    mut shape: Dims,
+    shape: Dims,
     strides: Strides,
 ) -> PyResult<NdArray> {
-    let strides = with_subarray(dtype, strides);
-    let dtype = match dtype.subarray_parts() {
-        Some((base, inner)) => {
-            shape.extend_from_slice(inner);
-            base.clone()
-        }
-        None => dtype.clone(),
-    };
+    let strides = all_strides(dtype, strides);
+    let (base, inner) = dtype.array_parts();
+    let shape = with_subarray(&shape, &inner).or_raise()?;
+    let dtype = base.clone();
     let writeable = buffer.writeable;
     // SAFETY: the owner keeps the memory for as long as it lives. Only files in memory can be closed
     // before, which the user must not do while the array is used.

@@ -18,7 +18,6 @@ use rustynumpy_core::array::NdArray;
 use rustynumpy_core::create::{self, ArangeOpts, ArrayOpts, IntoArray, Nested};
 use rustynumpy_core::dtype::{DType, TypeNum};
 use rustynumpy_core::element::c128;
-use rustynumpy_core::object as core_objects;
 use rustynumpy_core::operand::Operand;
 use rustynumpy_core::scalar::Scalar;
 
@@ -179,25 +178,15 @@ pub unsafe fn store(value: &Object<'_>, array: &NdArray, at: *mut u8) -> PyResul
         // SAFETY: the element is valid, and `array` keeps its memory alive.
         return unsafe { objects::store(value, dtype, at) };
     }
-    // SAFETY: a single element of the array.
-    let element = unsafe { array.view_raw(at, dtype.clone(), Dims::new(), Strides::new()) };
-    element.fill(nested(value, false, 0)?).or_raise()
-}
-
-/// Elements that are not plain numbers, for `ObjectRuntime::store`.
-///
-/// # Safety
-/// `at` must hold an element of `dtype`.
-pub unsafe fn store_other(object: &Object<'_>, dtype: &DType, at: *mut u8) -> PyResult<()> {
-    let made = element(dtype, object)?;
-    // SAFETY: both are elements of the dtype. The references in the old one are given up and those
-    // of the new one counted.
-    unsafe {
-        core_objects::release_elements(at, dtype, 1);
-        at.copy_from_nonoverlapping(made.data_ptr(), dtype.itemsize());
-        core_objects::clone_elements(at, dtype, 1);
+    match array_of(value)? {
+        Some(source) => {
+            // SAFETY: a single element of the array.
+            let element = unsafe { array.view_raw(at, dtype.clone(), Dims::new(), Strides::new()) };
+            element.fill(source).or_raise()
+        }
+        // SAFETY: the element is valid, and `array` keeps its memory alive.
+        None => unsafe { objects::store(value, dtype, at) },
     }
-    Ok(())
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -214,7 +203,7 @@ pub fn array<'py>(slf: &Object<'py>, args: Args<'_, 'py>) -> PyResult<Object<'py
         ndmin: "$ndmin" => converters::int; 0,
         _like: "$like" ? any,
     );
-    let wanted = dtype.map_or(Ok(None), dtype::optional_from_object)?;
+    let wanted = dtype.map_or(Ok(None), dtype::optional_for_new_array)?;
     let opts = ArrayOpts {
         dtype: wanted.clone(),
         copy: match copy {
@@ -263,7 +252,7 @@ fn filled<'py>(slf: &Object<'py>, args: Args<'_, 'py>, zero: bool) -> PyResult<O
         _device: "$device" ? converters::device,
         _like: "$like" ? any,
     );
-    let wanted = dtype.map_or(Ok(DType::F64), dtype::from_object)?;
+    let wanted = dtype.map_or(Ok(DType::F64), dtype::for_new_array)?;
     let shape = array::make::lengths(&shape)?;
     let order = order.unwrap_or(Order::C);
     let handle = match zero {
@@ -296,7 +285,7 @@ pub fn arange<'py>(slf: &Object<'py>, args: Args<'_, 'py>) -> PyResult<Object<'p
         _ => (Operand::from(0i64), number(start, 0)?),
     };
     let opts = ArangeOpts {
-        dtype: dtype.map_or(Ok(None), dtype::optional_from_object)?,
+        dtype: dtype.map_or(Ok(None), dtype::optional_for_new_array)?,
         ..Default::default()
     };
     array::new(slf.py(), create::arange_with(start, stop, number(step, 1)?, &opts).or_raise()?)

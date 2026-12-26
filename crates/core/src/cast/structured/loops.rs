@@ -21,7 +21,7 @@ pub(in super::super) fn cast_loop(
     opts: CastOpts,
     place: Place,
 ) -> Result<CastLoop> {
-    if from.is_equivalent(to) && !to.is_refcounted() {
+    if from.is_equivalent(to) && !to.is_refcounted() && !to.has_holes() {
         return Ok(copy_loop(to.itemsize()));
     }
     let (kernel, in_place) = match (from.ext_kind(), to.ext_kind()) {

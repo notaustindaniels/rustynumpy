@@ -6,13 +6,15 @@ use std::any::Any;
 use std::hash::{BuildHasher, RandomState};
 use std::sync::{Arc, LazyLock};
 
+use rustynumpy_core::args::Casting;
 use rustynumpy_core::array::NdArray;
 use rustynumpy_core::cast::{CastInfo, CastLoop, CastOpts};
+use rustynumpy_core::create::zeros;
 use rustynumpy_core::dtype::pep3118::{self, Placement};
 use rustynumpy_core::dtype::{
-    ByteOrder, DType, DTypeClass, DateTimeMeta, DateTimeUnit, Descr, DescrField, FieldSpec, NaKind,
-    NaObject, ScalarType, StructBuilder, Title, TupleArg, TypeArg, TypeNum, UserClass, UserDType,
-    UserParams, VStringParams, parse_type_string,
+    ByteOrder, DType, DTypeClass, DateTimeMeta, DateTimeUnit, Descr, DescrField, Field, FieldSpec,
+    NaKind, NaObject, ScalarType, StructBuilder, Title, TupleArg, TypeArg, TypeNum, UserClass,
+    UserDType, UserParams, VStringParams, can_cast, parse_type_string, promote_types,
 };
 use rustynumpy_core::dtype_ops::DTypeOps;
 use rustynumpy_core::object::value::Value as Object;
@@ -273,6 +275,7 @@ fn dtypes_from_outside() {
     assert_eq!(rational, rational.clone());
     assert_ne!(rational, sfloat);
     assert_ne!(rational, "V8".parse().unwrap());
+    assert_eq!((rational.byteorder_char(), sfloat.byteorder_char()), ('=', '|'));
 
     static CLASS: Named = Named { class: "mod.Parametric", legacy: false };
     let class = UserClass::register(&CLASS).unwrap();
@@ -380,6 +383,35 @@ fn deeply_nested_subarrays_can_be_used() {
     thread.unwrap().join().unwrap();
 }
 
+#[test]
+fn deeply_nested_dtypes_do_not_overflow_the_stack() {
+    let work = || {
+        let field = |d| Field { name: "a".into(), title: None, dtype: d, offset: 0 };
+        let mut d = DType::I32;
+        for _ in 0..500 {
+            d = DType::structured(vec![field(d)], 4, 1, false).unwrap();
+        }
+        assert_eq!(d.newbyteorder(">").unwrap().itemsize(), 4);
+        assert_eq!(promote_types(&d, &d).unwrap(), d);
+        assert!(can_cast(&d, &d, Casting::No).unwrap());
+        let e = DType::structured(vec![field(d)], 4, 1, false).unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::Recursion);
+
+        // Subarrays have no limit, but not everything can be done with them.
+        let d = (0..100_000).fold(DType::I32, |d, _| DType::subarray(d, &[1]).unwrap());
+        assert_eq!(d.newbyteorder(">").unwrap_err().kind(), ErrorKind::Recursion);
+        assert_eq!(promote_types(&d, &d).unwrap_err().kind(), ErrorKind::Recursion);
+        assert!(!can_cast(&d, &d, Casting::No).unwrap());
+        assert_eq!(
+            zeros([2], &d).unwrap_err().to_string(),
+            "number of dimensions must be within [0, 64]"
+        );
+        assert!(DType::structured(vec![field(d)], 4, 1, false).is_err());
+    };
+    let thread = std::thread::Builder::new().stack_size(8 << 20).spawn(work);
+    thread.unwrap().join().unwrap();
+}
+
 /// `TestBuiltin.test_dtype`: `<` is remembered, `=` and unions are not.
 #[test]
 fn byte_order_given_by_its_character() {
@@ -392,6 +424,41 @@ fn byte_order_given_by_its_character() {
     assert_eq!(show(&order(&DType::BOOL, "<")), "dtype('bool') |");
     assert_eq!(order(&d, "<"), d);
     assert!(order(&d, "<").is_native());
+}
+
+#[test]
+fn handles_and_their_flags() {
+    let d: DType = "i4,f8".parse().unwrap();
+    assert!(d.is_unshared() && DType::F64.is_unshared());
+    let other = d.clone();
+    assert!(!d.is_unshared() && !other.is_unshared());
+    let mut flags = d.ext_flags();
+    assert!(!flags.holes);
+    flags.holes = true;
+    let copied = other.with_ext_flags(flags);
+    assert!(copied.ext_flags().holes && !d.ext_flags().holes);
+    drop(other);
+    assert!(d.is_unshared() && copied.is_unshared());
+    assert!(d.is_identical(&d.clone()) && d == copied);
+}
+
+/// `a.dtype.names = ...` changes the dtype of an array in place.
+#[test]
+fn arrays_with_renamed_fields() {
+    let d: DType = "i4,f8".parse().unwrap();
+    let a = NdArray::zeros(2, &d).unwrap();
+    let renamed = d.with_names(&["x", "y"]).unwrap();
+    let b = a.clone().with_dtype(renamed.clone());
+    assert_eq!(b.dtype(), &renamed);
+    assert!(b.storage().ptr_eq(a.storage()));
+}
+
+#[test]
+#[should_panic(expected = "is not")]
+fn arrays_keep_the_layout_of_their_fields() {
+    let d: DType = "i4,f8".parse().unwrap();
+    let a = NdArray::zeros(2, &d).unwrap();
+    a.with_dtype("i4,i8".parse().unwrap());
 }
 
 /// A view gives a dtype its fields, not its type character.
@@ -501,6 +568,9 @@ fn objects_hidden_by_a_selection() {
     assert!(view.has_object() && view.ext_flags().hidden_refs);
     let packed = view.ensure_canonical().unwrap();
     assert!(!packed.has_object());
+    // `np.dtype([("a", "i4"), ("b", "U2")])[["a"]].flags`
+    let texts: DType = "i4,U2".parse().unwrap();
+    assert_eq!(texts.select_fields(&["f0"]).unwrap().flags(), 280);
     assert_eq!(packed.itemsize(), 4);
 }
 
