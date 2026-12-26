@@ -55,8 +55,8 @@ Not started: speed, a review of all `unsafe` code, the crate `rustynumpy` that j
 
 * **Recorded results of NumPy.** `crates/*/tests/golden/*.jsonl.gz` has one call per line: arguments with their memory
   layout, result, warnings or error. The generators are in `tools/golden`. They do not depend on this port.
-* **Mistakes of NumPy 2.5.3**, about 60, each compared with the real one: section 11 of
-  [ARCHITECTURE.md](ARCHITECTURE.md). Every item is a call that is worth trying with a port.
+* **55 differences from NumPy 2.5.3**, most of them where NumPy itself is wrong, each compared with the real one:
+  section 11 of [ARCHITECTURE.md](ARCHITECTURE.md). Every item is a call that is worth trying with a port.
 * **Rust versions of NumPy's Python layers**: `numpy.ma`, `numpy.polynomial`, `recfunctions`, `numpy.testing`, `numpy.lib`
   and `numpy.linalg`. They use the arrays of this branch, so the algorithms can be taken over, but not the files.
 * **Errors that only optimised builds have.** Products of complex numbers reported a false "invalid value" with
