@@ -305,10 +305,10 @@ np.umath.logical_or.at(np.zeros(2, np.umath._get_sfloat_dtype()()), [0], np.zero
 np.umath.logical_or.at(np.zeros(2, np.umath._get_sfloat_dtype()()), [5], np.zeros(1, np.umath._get_sfloat_dtype()()))
 np.umath.minimum.at(np.array([R2(1), R2(2)]), [0], 1.5)
 
-# late: needs Y6
 np.array([3, 1, 2, 3, 1], R).argmax(), np.array([3, 1, 2, 3, 1], R).argmin()
 a.argmax(out=np.array(0))
 a.argmax(), a.argmin(), b.argmax(), b.argmin(), a[:0].tobytes()
+
 np.concatenate([a, np.arange(2.0)])
 np.concatenate([a, b])
 np.concatenate([a, a]), np.concatenate([a, np.arange(2)])
@@ -341,7 +341,6 @@ np.arange(1, dtype=R)
 np.arange(2, dtype=R)
 np.arange(0, 2**32, 2**30, dtype=R)
 
-# late: needs Y6
 np.lexsort((a, a))
 
 np.arange(1.5, 4, dtype=R)
@@ -443,7 +442,6 @@ np.zeros(1000, R).sum(), np.arange(5000, dtype=R).sum()
 a.sum(), a.prod(), a.min(), a.max(), a.cumsum()
 np.array([12, 18], ">i8").astype(R)
 
-# late: needs Y6
 a.dot(a), b.dot(b)
 np.dot(a, a[::-1]), np.dot(a[::2], a[1:]), np.dot(a, np.arange(3)), np.dot(np.arange(3.0), a)
 np.dot(np.arange(6).reshape(2, 3).astype(R), a), np.dot(a, np.arange(6).reshape(3, 2).astype(R))
@@ -469,7 +467,6 @@ np.umath.add.reduce(b), np.umath.multiply.accumulate(b), np.umath.maximum.reduce
 
 np.umath.less(a, a, dtype=object)
 
-# late: needs Y6
 a.mean()
 """)
 def test_rational_ufuncs(line, late):
@@ -557,7 +554,6 @@ a.tolist(), b.tolist(), b[0], type(b[0])
 
 np.can_cast("d", SF), np.can_cast(SF, "d"), np.can_cast(SF(2.0), SF)
 
-# late: needs Y6
 np.concatenate([a, a], dtype=SF(3.0)).view("d")
 np.concatenate([a, b]).dtype.get_scaling(), np.concatenate([c, b]).view("d")
 """)
@@ -579,7 +575,6 @@ np.zeros(3, dtype=[("a", SF(1.0)), ("b", "i4")]).sort()
 np.zeros(3, dtype=[("a", SF(1.0)), ("b", "i4")]).argsort()
 np.zeros(3, SF).sort()
 
-# late: needs Y6
 np.lexsort((a, a))
 """)
 def test_scaled_float_order(line, late):
@@ -662,7 +657,6 @@ np.umath.add.reduce(c), np.umath.add.accumulate(c).view("d"), np.umath.add.reduc
 
 np.umath.multiply.at(a, [0, 0], a[:2])
 
-# late: needs Y6
 np.place(a, [1, 0, 1, 0, 0], a[1:3]);;a.view("d")
 s = c.view([("v", SF(0.5))]);;np.umath._place(s, np.array([True, False, True]), s[:1]);;s.view("d")
 s = c.view([("v", SF(0.5), (1,))]);;np.umath._place(s, np.array([True, False, True]), s[:1]);;s.view("d")

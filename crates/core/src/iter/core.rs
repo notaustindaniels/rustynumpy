@@ -12,6 +12,7 @@ use crate::array::NdArray;
 use crate::bail;
 use crate::dtype::DType;
 use crate::error::Result;
+use crate::storage::Storage;
 
 /// One axis of the iteration.
 #[derive(Clone, Copy, Debug)]
@@ -52,9 +53,15 @@ pub(super) struct Op {
     pub flags: OpItFlags,
     pub origin: OpOrigin,
     pub writeback: Option<Arc<Writeback>>,
+    /// The one element that all values are if the array has none, see [`Core::fill_voids`].
+    pub element: Option<NdArray>,
 }
 
 impl Op {
+    /// What the pointers of the iterator point into.
+    pub fn storage(&self) -> &Storage {
+        self.element.as_ref().unwrap_or_else(|| self.array()).storage()
+    }
     pub fn array(&self) -> &NdArray {
         self.array.as_ref().expect("operands are complete after the construction")
     }
@@ -83,10 +90,6 @@ pub(super) struct Core {
     pub end: isize,
     /// Position in the order of the iterator, kept for ranged and buffered iterators only.
     pub index: isize,
-    /// An operand has no elements. The iterator may have some all the same, because of
-    /// `op_axes` or an axis that was removed: NumPy reads outside of the operand then. Here
-    /// such an iterator is at its end from the start.
-    pub void: bool,
     /// Which axis of the operands (counted from the last one) an axis is; -1 minus that if
     /// it runs backwards.
     pub perm: SmallVec<[i8; 4]>,
@@ -138,7 +141,7 @@ impl Core {
     /// Is there nothing to iterate over?
     #[inline]
     pub fn is_empty(&self) -> bool {
-        self.size == 0 || self.void
+        self.size == 0
     }
 
     /// Pointers to the values (`NpyIter_GetDataPtrArray`).
@@ -204,7 +207,7 @@ impl Core {
     /// Go to the next step; false at the end (the functions of `NpyIter_GetIterNext`).
     #[inline]
     pub fn next(&mut self) -> Result<bool> {
-        if self.flags.contains(ItFlags::ONEITERATION) || self.void {
+        if self.flags.contains(ItFlags::ONEITERATION) {
             return Ok(false);
         }
         if self.flags.contains(ItFlags::BUFFER) {
@@ -321,11 +324,10 @@ impl Core {
                 self.store_buffers()?;
             }
         }
-        let nop = self.nop();
-        for ((to, p), o) in
-            self.reset_ptrs[..nop].iter_mut().zip(&base[..nop]).zip(&self.base_offsets)
-        {
-            *to = p.wrapping_offset(*o);
+        for (i, op) in self.ops.iter().enumerate() {
+            if op.element.is_none() {
+                self.reset_ptrs[i] = base[i].wrapping_offset(self.base_offsets[i]);
+            }
         }
         self.goto(self.start);
         if self.flags.contains(ItFlags::BUFFER) {
@@ -609,7 +611,29 @@ impl Core {
         let lens = self.axes[..self.ndim].iter();
         self.size = lens.map(|a| a.len).try_fold(1isize, isize::checked_mul).unwrap_or(-1);
         self.end = self.size;
+        self.fill_voids()?;
         self.reset()
+    }
+
+    /// An iterator can have elements although an operand has none, because of `op_axes` or an axis
+    /// that was removed. NumPy reads outside of the operand then; here all its values are one
+    /// element of zeros.
+    pub fn fill_voids(&mut self) -> Result<()> {
+        if self.size == 0 {
+            return Ok(());
+        }
+        let row = self.row();
+        for (i, op) in self.ops.iter_mut().enumerate() {
+            if op.array().size() > 0 || op.element.is_some() {
+                continue;
+            }
+            let element = NdArray::zeros((), op.array().dtype())?;
+            self.ptrs[i] = element.data_ptr();
+            self.reset_ptrs[i] = element.data_ptr();
+            self.strides.iter_mut().skip(i).step_by(row).for_each(|s| *s = 0);
+            op.element = Some(element);
+        }
+        Ok(())
     }
 
     /// `NpyIter_RemoveMultiIndex`

@@ -12,6 +12,7 @@ mod item;
 mod repr;
 mod text;
 mod tofile;
+mod unique;
 
 pub use bits::{
     BitOrder, PackbitsOpts, UnpackbitsOpts, packbits, packbits_with, unpackbits, unpackbits_with,
@@ -25,3 +26,4 @@ pub use file::{
 pub use interp::{InterpOpts, interp, interp_complex, interp_with};
 pub use repr::{BaseReprOpts, base_repr, base_repr_with, binary_repr};
 pub use tofile::TofileOpts;
+pub use unique::unique_hash;

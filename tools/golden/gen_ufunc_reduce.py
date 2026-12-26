@@ -347,6 +347,20 @@ for n, bad in [(3, 0), (3, 2), (40, 5), (40, 17), (40, 39)]:
             call(f"{op}.{method} small buffer", text, dtype=np.dtype("d"), out=np.ones(shape))
         call(op + ".reduce small buffer", text.reshape(1, n).repeat(2, 0), axis=0, dtype=np.dtype("d"), out=np.ones(n))
 
+# --- outputs whose elements overlap with each other -------------------------------------------
+for dtype in "hdb":
+    a = (np.arange(24) % 11 + 1).astype(dtype).reshape(2, 3, 4)
+    for strides in [(1, 1, 1), (4, 1, 2), (1, -2, 3), (0, 3, 1), (2, 1, 1), (-1, 5, 1)]:
+        for unit in {1, a.itemsize}:
+            for kind in [dtype, "f"]:
+                room = np.arange(400).astype(kind)
+                view = [np.ndarray(shape, kind, room, 200 * room.itemsize // 2, [
+                    s * (unit if kind == dtype else room.itemsize) for s in strides[-len(shape):]])
+                    for shape in [(2, 3, 4), (3, 4)]]
+                axis = abs(strides[0]) % 3
+                call("add.accumulate", a, axis=axis, out=view[0])
+                call("add.reduceat", a, np.arange(a.shape[axis]), axis=axis, out=view[0])
+                call("add.reduce", a, axis=0, out=view[1])
 g.save()
 
 

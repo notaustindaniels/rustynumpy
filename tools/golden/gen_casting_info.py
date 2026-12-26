@@ -102,8 +102,8 @@ def main():
             _get_castingimpl(type(a), type(b))
             chars = a.char + b.char
             owner = (
-                "_vstring" if "T" in chars
-                else "_object" if "O" in chars
+                "_object" if "O" in chars
+                else "_vstring" if "T" in chars
                 else "_datetime" if "m" in chars.lower() and "V" not in chars
                 else ""
             )  # fmt: skip
@@ -113,7 +113,8 @@ def main():
                     continue
                 g.case("exists", lambda a, b: True, a, b)
                 level = row["casting"]
-                if level >= 0:  # else it depends on the dtypes
+                # Where the level of the class differs from the one of its dtypes, `cast_info` has the latter.
+                if level >= 0 and chars not in ("?T", "T?", "TV"):  # else it depends on the dtypes
                     g.case("declared", lambda a, b: (RULES[level & 63], level >= 64), a, b)
                 if row["no_floatingpoint_errors"]:
                     g.case("no_floatingpoint_errors", lambda a, b: True, a, b)

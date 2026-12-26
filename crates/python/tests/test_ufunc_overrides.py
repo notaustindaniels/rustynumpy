@@ -61,7 +61,6 @@ np.arange(3).__array_ufunc__(5,'__call__')
 np.arange(3).__array_ufunc__()
 class A: __array_ufunc__=None;; np.arange(3).__array_ufunc__(np.add,'__call__',1,A())
 
-# late: needs Y6
 class A:\n  def __array_ufunc__(self,ufunc,method,*inputs,**kwargs): return NotImplemented\n  def __repr__(self): return 'mine';; np.add(A(),1,out=np.zeros(3))
 class A:\n  def __array_ufunc__(self,ufunc,method,*inputs,**kwargs): return NotImplemented\n  def __repr__(self): return 'mine';; np.arange(3)+A()
 class S(np.ndarray):\n  def __array_ufunc__(self,ufunc,method,*inputs,**kwargs): return super().__array_ufunc__(ufunc,method,*inputs,**kwargs);; a=np.arange(3.0).view(S);; [np.add(a,1),np.add(1,a,out=a),np.add.reduce(a),a+1,1+a,np.add.outer(a,a)]

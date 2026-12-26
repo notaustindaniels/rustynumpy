@@ -36,7 +36,7 @@ pub(crate) struct MapIter<'a> {
     /// Common shape of the index arrays.
     pub shape: Dims,
     /// Where these dimensions belong in the result, which comes with them in front.
-    consec: usize,
+    pub consec: usize,
     /// The elements for position 0 everywhere. `None` if there are index arrays for all
     /// axes.
     pub subspace: Option<Layout>,

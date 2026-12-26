@@ -304,7 +304,7 @@ pub fn object<'py>(py: Python<'py>, ufunc: &'static LazyLock<UFunc>) -> PyResult
         Some(i) => OBJECTS[i]
             .get_or_try_init(py, || Ok(make(py, Core::Static(ufunc), None, None)?.unbind()))
             .map(|made| made.bind(py)),
-        None => unreachable!("the statics of the table are in the list"),
+        None => Ok(Box::leak(Box::new(make(py, Core::Static(ufunc), None, None)?))),
     }
 }
 

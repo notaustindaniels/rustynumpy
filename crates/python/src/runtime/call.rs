@@ -244,6 +244,11 @@ impl<'a, 'py> Args<'a, 'py> {
         Args { py, values, positional: values.len(), names: ptr::null_mut() }
     }
 
+    /// The keyword arguments alone.
+    pub fn keywords_only(&self) -> Self {
+        Args { values: self.keyword_values(), positional: 0, ..*self }
+    }
+
     #[inline]
     pub fn py(&self) -> Python<'py> {
         self.py

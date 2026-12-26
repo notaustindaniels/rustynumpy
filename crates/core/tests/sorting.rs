@@ -58,13 +58,11 @@ fn objects() {
 }
 
 #[test]
-#[ignore = "late: needs W-datetime"]
 fn search_with_conversion_of_dates() {
     golden!("sorting_casts").filter("dates").run(answer);
 }
 
 #[test]
-#[ignore = "late: needs W-vstring"]
 fn conversions_of_variable_strings() {
     golden!("sorting_casts").filter("strings").run(answer);
 }

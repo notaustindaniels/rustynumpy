@@ -24,7 +24,7 @@ fn not_implemented(py: Python<'_>) -> Object<'_> {
     py.NotImplemented().into_bound(py)
 }
 
-pub(super) fn rich_compare<'py>(
+pub fn rich_compare<'py>(
     slf: &Object<'py>,
     other: &Object<'py>,
     op: c_int,

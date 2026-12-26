@@ -286,6 +286,29 @@ impl NdArray {
         if is_basic(index) { basic::get(self, index) } else { advanced::get(self, index) }
     }
 
+    /// [`index`](NdArray::index) for Python, where it matters which array owns the memory. If the
+    /// dimensions of index arrays had to be moved to their place, the result is a view of the
+    /// second array, which has them in front.
+    #[doc(hidden)]
+    pub fn index_with_base(&self, index: &[Index]) -> Result<(NdArray, Option<NdArray>)> {
+        match is_basic(index) {
+            true => Ok((basic::get(self, index)?, None)),
+            false => advanced::get_with_base(self, index),
+        }
+    }
+
+    /// A new array for the values of `a[index] = values`, to be filled and assigned as a whole:
+    /// only its shape tells which sequences are elements of an array of objects. `None` for other
+    /// dtypes and for masks, whose values can have any shape.
+    #[doc(hidden)]
+    pub fn space_for_values(&self, index: &[Index]) -> Result<Option<NdArray>> {
+        Ok(match advanced::target(self, index)? {
+            Target::Space(space) => Some(space),
+            Target::Any => None,
+            Target::View(view) | Target::Element(view) => Some(view.copy()?),
+        })
+    }
+
     /// [`i`](NdArray::i) for an index without arrays and field names, but always a view: also one
     /// integer for every axis gives a view of the element.
     pub fn basic_view(&self, index: &[Index]) -> Result<NdArray> {

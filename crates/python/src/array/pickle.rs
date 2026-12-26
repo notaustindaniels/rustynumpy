@@ -272,6 +272,15 @@ fn from_bytes<'py>(
         let data = storage.as_ptr();
         NdArray::from_raw_parts(storage, data, dtype.clone(), shape.clone(), strides, true)
     };
+    if dtype.itemsize() == 0 {
+        // A copy of texts of size zero would have texts of size one.
+        let storage = Storage::zeroed(0).ok_or_else(|| PyMemoryError::new_err(()))?;
+        // SAFETY: elements without bytes.
+        return Ok(unsafe {
+            let (data, strides) = (storage.as_ptr(), view.strides().into());
+            NdArray::from_raw_parts(storage, data, dtype.clone(), shape.clone(), strides, true)
+        });
+    }
     if dtype.is_swapped() {
         let opts = AstypeOpts { order, ..Default::default() };
         return view.astype_with(dtype.to_native(), &opts).or_raise();

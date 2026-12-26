@@ -143,13 +143,23 @@ impl Broadcast {
 
     /// The next element of each array, or `None` at the end (`next(b)`).
     pub fn next_values(&self) -> Option<Result<Vec<Scalar>>> {
+        self.step(FlatIter::next_value)
+    }
+
+    /// Addresses of the next elements, for those who have scalars of their own; moves on like
+    /// [`Broadcast::next_values`].
+    pub fn next_ptrs(&self) -> Option<Result<Vec<*mut u8>>> {
+        self.step(|it| it.next_ptr().map(Ok))
+    }
+
+    fn step<T>(&self, next: impl Fn(&FlatIter) -> Option<Result<T>>) -> Option<Result<Vec<T>>> {
         let index = self.0.index.get();
         if index >= self.0.size {
             return None;
         }
         let next = |it: &FlatIter| {
             // Only possible if somebody else has moved it. NumPy reads beyond the array.
-            it.next_value().unwrap_or_else(|| {
+            next(it).unwrap_or_else(|| {
                 bail!(Runtime, "an iterator of the broadcast object is past its end")
             })
         };

@@ -16,9 +16,9 @@ pub use tensor::{
 use super::ufuncs::{DotLoops, dot_loops, run};
 use crate::args::{Casting, Dims, MAXDIMS, Order, c_strides, fmt_shape};
 use crate::array::overlap::arrays_overlap;
-use crate::array::{NdArray, require_cast, same_layout};
+use crate::array::{NdArray, require_cast, require_common_cast, same_layout};
 use crate::bail;
-use crate::dtype::{DType, TypeNum, can_cast_dtypes, promote_types};
+use crate::dtype::{DType, TypeNum, promote_types};
 use crate::error::{ErrorKind, Result};
 use crate::errstate;
 use crate::operand::Operand;
@@ -105,7 +105,12 @@ fn common(a: &Operand, b: &Operand) -> Result<(NdArray, NdArray, DType)> {
 }
 
 fn common_dtype(a: &NdArray, b: &NdArray) -> Result<DType> {
-    match promote_types(b.dtype(), a.dtype()) {
+    operand_dtype(a.dtype(), b.dtype())
+}
+
+/// The dtype of the elements that a product of operands with these dtypes is computed with.
+pub fn operand_dtype(a: &DType, b: &DType) -> Result<DType> {
+    match promote_types(b, a) {
         Ok(dtype) => dtype.canonical(),
         Err(e) if matches!(e.kind(), ErrorKind::Type | ErrorKind::DTypePromotion) => {
             Ok(DType::OBJECT)
@@ -120,9 +125,7 @@ fn behaved(a: &NdArray, dtype: &DType) -> Result<NdArray> {
         return Ok(a.clone());
     }
     // Only dates that meet time spans are refused here.
-    if !can_cast_dtypes(a.dtype(), dtype, Casting::Safe) {
-        require_cast(a.dtype(), dtype, Casting::Safe, a.ndim() == 0)?;
-    }
+    require_common_cast(a, dtype)?;
     a.converted(dtype, Order::K)
 }
 

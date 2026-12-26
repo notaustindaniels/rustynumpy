@@ -7,7 +7,7 @@ use num_traits::FromPrimitive;
 
 use crate::array::NdArray;
 use crate::cast::{self, CastOpts};
-use crate::dtype::{DType, DateTimeUnit, ExtKind, NaKind, TypeNum};
+use crate::dtype::{DType, DateTimeUnit, ExtKind, TypeNum};
 use crate::element::{Complex, Element, c64, c128, f16};
 use crate::error::{Error, Result};
 use crate::errstate;
@@ -16,7 +16,7 @@ use crate::operand::WeakScalar;
 use crate::pyint::PyInt;
 use crate::pytext;
 use crate::scalar::Scalar;
-use crate::strings::vstring;
+use crate::strings::vstring::setitem::set_number;
 use crate::warnings::{self, Category};
 use rustynumpy_math::fpe::FpFlags;
 use rustynumpy_math::half;
@@ -119,24 +119,7 @@ pub(crate) unsafe fn store_weak(value: &WeakScalar, dtype: &DType, dst: *mut u8)
                 store_ascii(&number_text(value), dtype, dst);
                 return Ok(());
             }
-            VString => {
-                let params = dtype.vstring_params();
-                if let (WeakScalar::Float(v), Some(na)) = (value, &params.na)
-                    && v.is_nan()
-                    && na.kind == NaKind::Nan
-                {
-                    vstring::set(dst, None);
-                    return Ok(());
-                }
-                if params.no_coerce {
-                    crate::bail!(
-                        Value,
-                        "StringDType only allows string data when string coercion is disabled."
-                    );
-                }
-                vstring::set(dst, Some(&number_text(value)));
-                return Ok(());
-            }
+            VString => return set_number(dtype, value, dst),
             DateTime | TimeDelta => i64::write(dst, to_ticks(value, dtype)?),
             User => return cast_natural(value, dtype, dst),
             _ => match dtype.ext_kind() {
@@ -336,7 +319,7 @@ pub(crate) fn to_ticks(value: &WeakScalar, dtype: &DType) -> Result<i64> {
 ///
 /// # Safety
 /// `dst` must hold an element of `dtype`, which is `S` or `U`.
-unsafe fn store_ascii(text: &str, dtype: &DType, dst: *mut u8) {
+pub(super) unsafe fn store_ascii(text: &str, dtype: &DType, dst: *mut u8) {
     let size = dtype.itemsize();
     unsafe {
         dst.write_bytes(0, size);

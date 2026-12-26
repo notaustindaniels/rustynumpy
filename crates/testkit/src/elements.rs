@@ -1,6 +1,6 @@
 //! The elements of an array in C order, taken out of memory for comparison.
 
-use rustynumpy_core::dtype::{ExtKind, TypeNum};
+use rustynumpy_core::dtype::{ExtKind, NaKind, TypeNum};
 use rustynumpy_core::{DType, NdArray, c64, c128, f16};
 
 use crate::adapt;
@@ -192,8 +192,17 @@ impl Elements {
         let mut worst = 0u64;
 
         if self.dtype.num() == TypeNum::VString {
+            // The generator cannot tell a missing element from an empty text if Python shows
+            // the same object for both.
+            let na = self.dtype.vstring_params().na.as_ref();
+            let none_is_empty = na.is_some_and(|na| na.kind == NaKind::Str(String::new()));
             for i in 0..n {
-                if self.strings[i] != actual.strings[i] {
+                let same = self.strings[i] == actual.strings[i]
+                    || none_is_empty
+                        && [&self.strings[i], &actual.strings[i]]
+                            .iter()
+                            .all(|s| s.as_ref().is_none_or(Vec::is_empty));
+                if !same {
                     differing += 1;
                     note(i, "", string_text(&self.strings[i]), string_text(&actual.strings[i]));
                 }

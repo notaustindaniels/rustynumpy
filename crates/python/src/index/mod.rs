@@ -2,19 +2,23 @@
 //! `_core/src/multiarray/mapping.c`), and the index functions of the module
 //! (`item_selection.c`, `compiled_base.c`).
 
+pub mod functions;
+
 use std::borrow::Cow;
 
 use pyo3::exceptions::{PyIndexError, PyValueError};
 use pyo3::ffi;
 use pyo3::prelude::*;
-use pyo3::types::{PyList, PySlice, PyString, PyTuple};
+use pyo3::types::{PyBool, PyList, PySlice, PyString, PyTuple};
 use rustynumpy_core::args::MAXDIMS;
 use rustynumpy_core::array::NdArray;
 use rustynumpy_core::dtype::DType;
+use rustynumpy_core::index::funcs::flatnonzero;
 use rustynumpy_core::index::{Index, Indices, Slice};
+use rustynumpy_core::warnings::Category;
 
 use crate::runtime::args::int_from_index;
-use crate::runtime::{Object, OrRaise};
+use crate::runtime::{Object, OrRaise, warnings};
 use crate::{array, coerce};
 
 /// What an index selects, which decides about the type of the result.
@@ -36,30 +40,23 @@ pub enum Kind {
 /// it amounts to (`prepare_index`). Whether integers are in bounds and arrays of integers fit
 /// together is checked when the index is used.
 pub fn parse(array: &NdArray, index: &Object<'_>, parts: &mut Indices) -> PyResult<Kind> {
-    let own: Vec<Object<'_>>;
-    let items: &[Object<'_>] = match index.cast::<PyTuple>() {
-        Ok(tuple) if tuple.get_type().is(index.py().get_type::<PyTuple>()) => tuple.as_slice(),
-        Ok(_) => {
-            // Subclasses may have another `__iter__`.
-            // SAFETY: a valid object.
-            let tuple = unsafe {
-                Bound::from_owned_ptr_or_err(index.py(), ffi::PySequence_Tuple(index.as_ptr()))?
-            };
-            own = tuple.cast::<PyTuple>()?.iter().collect();
-            &own
-        }
-        Err(_) => std::slice::from_ref(index),
-    };
-    if items.len() > 2 * MAXDIMS {
-        return Err(PyIndexError::new_err("too many indices for array"));
-    }
-
+    let mut own = Vec::new();
+    let items = unpack(index, &mut own)?;
     let (mut integers, mut others, mut scalar_arrays) = (0, 0, false);
     // Axes that the index uses, axes of the result, and those of arrays among them.
     let (mut used, mut added, mut fancy, mut ellipsis) = (0, 0, None, false);
+    let mut wrong_slice = None;
     for item in items {
-        let part = part(array, item)?;
+        let part = part(array.ndim(), item, None)?;
+        let part = match part {
+            Part::WrongSlice(error) => {
+                wrong_slice.get_or_insert((parts.len(), error));
+                Part::Other(Index::Slice(Slice::default()))
+            }
+            part => part,
+        };
         match part {
+            Part::WrongSlice(_) => unreachable!("replaced above"),
             Part::Integer(i) => {
                 integers += 1;
                 used += 1;
@@ -115,6 +112,13 @@ pub fn parse(array: &NdArray, index: &Object<'_>, parts: &mut Indices) -> PyResu
     if fancy.is_some() {
         check_masks(array.shape(), parts, ndim - used)?;
     }
+    if let Some((at, error)) = wrong_slice {
+        // Slices are read when the view is made: integers in front of them come first.
+        let later = parts[at..].iter_mut().filter(|part| matches!(part, Index::Int(_)));
+        later.for_each(|part| *part = Index::Slice(Slice::default()));
+        check_integers(array, parts)?;
+        return Err(error);
+    }
     Ok(if fancy.is_some() {
         Kind::Fancy
     } else if others == 0 && parts.len() == array.ndim() {
@@ -128,6 +132,31 @@ pub fn parse(array: &NdArray, index: &Object<'_>, parts: &mut Indices) -> PyResu
     } else {
         Kind::View
     })
+}
+
+/// The items of an index: those of a tuple, or the object itself (`unpack_indices`). `own` keeps
+/// items that nobody else does.
+fn unpack<'a, 'py>(
+    index: &'a Object<'py>,
+    own: &'a mut Vec<Object<'py>>,
+) -> PyResult<&'a [Object<'py>]> {
+    let items: &[Object<'py>] = match index.cast::<PyTuple>() {
+        Ok(tuple) if tuple.is_exact_instance_of::<PyTuple>() => tuple.as_slice(),
+        Ok(_) => {
+            // Subclasses may have another `__iter__`.
+            // SAFETY: a valid object.
+            let tuple = unsafe {
+                Bound::from_owned_ptr_or_err(index.py(), ffi::PySequence_Tuple(index.as_ptr()))?
+            };
+            own.extend(tuple.cast::<PyTuple>()?.iter());
+            own
+        }
+        Err(_) => std::slice::from_ref(index),
+    };
+    if items.len() > 2 * MAXDIMS {
+        return Err(PyIndexError::new_err("too many indices for array"));
+    }
+    Ok(items)
 }
 
 /// Do the arrays of booleans have the lengths of the axes that they select from? `rest` axes belong
@@ -177,12 +206,16 @@ enum Part {
     /// The value of an array without dimensions.
     ScalarArray(isize),
     Other(Index),
+    /// The bounds of a slice are no integers. Other errors in the index come first.
+    WrongSlice(PyErr),
 }
 
-fn part(array: &NdArray, item: &Object<'_>) -> PyResult<Part> {
+/// One item of an index for something of `ndim` dimensions. `flat` is given for flat iterators: is
+/// the whole index a Python `bool`?
+fn part(ndim: usize, item: &Object<'_>, flat: Option<bool>) -> PyResult<Part> {
     let py = item.py();
-    if item.is_exact_instance_of::<pyo3::types::PyInt>()
-        && array.ndim() != 0
+    if ndim != 0
+        && item.is_exact_instance_of::<pyo3::types::PyInt>()
         && let Ok(i) = int_from_index(item)
     {
         return Ok(Part::Integer(i));
@@ -194,11 +227,14 @@ fn part(array: &NdArray, item: &Object<'_>) -> PyResult<Part> {
         return Ok(Part::Other(Index::NewAxis));
     }
     if let Ok(slice) = item.cast::<PySlice>() {
-        return Ok(Part::Other(Index::Slice(bounds(slice)?)));
+        return Ok(match bounds(slice) {
+            Ok(slice) => Part::Other(Index::Slice(slice)),
+            Err(error) => Part::WrongSlice(error),
+        });
     }
     let given = array::extract(item);
     // Every integer is wrong for an array without dimensions, but a boolean is not.
-    if array.ndim() != 0
+    if ndim != 0
         && given.is_none()
         && let Ok(i) = int_from_index(item)
     {
@@ -208,16 +244,7 @@ fn part(array: &NdArray, item: &Object<'_>) -> PyResult<Part> {
     let is_array = given.is_some();
     let array = match given {
         Some(array) => array,
-        None => {
-            let found = coerce::to_array(item, None)?;
-            match found.size() {
-                // An empty list has no integers in it, but should be fine.
-                0 => found.astype(DType::I64).or_raise().map_err(|e| {
-                    if e.is_instance_of::<PyValueError>(py) { invalid() } else { e }
-                })?,
-                _ => found,
-            }
-        }
+        None => to_index_array(item, flat)?,
     };
     let num = array.dtype().num();
     if num.is_bool() {
@@ -228,7 +255,7 @@ fn part(array: &NdArray, item: &Object<'_>) -> PyResult<Part> {
             true => {
                 PyIndexError::new_err("arrays used as indices must be of integer (or boolean) type")
             }
-            false => invalid(),
+            false => invalid(flat.is_some()),
         });
     }
     if array.ndim() == 0 {
@@ -239,11 +266,165 @@ fn part(array: &NdArray, item: &Object<'_>) -> PyResult<Part> {
     Ok(Part::Other(Index::Array(array)))
 }
 
-fn invalid() -> PyErr {
-    PyIndexError::new_err(
-        "only integers, slices (`:`), ellipsis (`...`), numpy.newaxis (`None`) and integer or \
-         boolean arrays are valid indices",
-    )
+/// The array for an object that is none, for example a list.
+fn to_index_array(item: &Object<'_>, flat: Option<bool>) -> PyResult<NdArray> {
+    let found = coerce::to_array(item, None)?;
+    let num = found.dtype().num();
+    // These used to be handled as integers.
+    if flat == Some(false) && num.is_bool() {
+        return Err(PyIndexError::new_err(
+            "boolean indices for iterators are not supported because of previous behavior that was \
+             confusing (valid boolean indices are expected to work in the future)",
+        ));
+    }
+    let odd = flat.is_some() && !num.is_integer() && !num.is_bool();
+    // An empty list has no integers in it, but should be fine.
+    if found.size() != 0 && !odd {
+        return Ok(found);
+    }
+    let cast = found.astype(DType::I64).or_raise().map_err(|e| {
+        if e.is_instance_of::<PyValueError>(item.py()) { invalid(flat.is_some()) } else { e }
+    })?;
+    if odd && found.size() != 0 {
+        warnings::warn(
+            item.py(),
+            Category::Deprecation,
+            "Invalid non-array indices for iterator objects are deprecated and will be removed in \
+             a future version. (Deprecated NumPy 2.4)",
+        )?;
+    }
+    Ok(cast)
+}
+
+fn invalid(flat: bool) -> PyErr {
+    PyIndexError::new_err(match flat {
+        true => {
+            "only integers, slices (`:`), ellipsis (`...`) and integer or boolean arrays are valid \
+             indices"
+        }
+        false => {
+            "only integers, slices (`:`), ellipsis (`...`), numpy.newaxis (`None`) and integer or \
+             boolean arrays are valid indices"
+        }
+    })
+}
+
+/// What an index selects from a flat iterator.
+pub enum FlatIndex {
+    /// Everything, also for the empty tuple.
+    Whole,
+    Element(isize),
+    Slice(Slice),
+    /// `True` or `False` alone.
+    Flag(bool),
+    /// An array of booleans with one for each element.
+    Mask(NdArray),
+    /// An array of integers.
+    Fancy(NdArray),
+    /// Not possible. An assignment converts the value before it says so.
+    Wrong(PyErr),
+}
+
+/// Read the object between the brackets of `array.flat[index]` for `size` elements.
+pub fn parse_flat(size: usize, index: &Object<'_>) -> PyResult<FlatIndex> {
+    let mut own = Vec::new();
+    let items = unpack(index, &mut own)?;
+    let plain_bool = index.is_instance_of::<PyBool>();
+    let (mut used, mut added, mut ellipsis, mut picked) = (0, 0, false, 0);
+    let mut first = None;
+    let (mut wrong_size, mut wrong_slice) = (None, None);
+    let mut only_arrays = true;
+    for item in items {
+        let part = part(1, item, Some(plain_bool))?;
+        only_arrays &= matches!(part, Part::Other(Index::Array(_)));
+        let part = match part {
+            Part::Integer(i) | Part::ScalarArray(i) => {
+                used += 1;
+                Some(FlatIndex::Element(i))
+            }
+            Part::Other(Index::Ellipsis) => {
+                if ellipsis {
+                    return Err(PyIndexError::new_err(
+                        "an index can only have a single ellipsis ('...')",
+                    ));
+                }
+                ellipsis = true;
+                Some(FlatIndex::Whole)
+            }
+            Part::WrongSlice(error) => {
+                (used, added) = (used + 1, added + 1);
+                wrong_slice.get_or_insert(error);
+                Some(FlatIndex::Slice(Slice::default()))
+            }
+            Part::Other(Index::Slice(slice)) => {
+                (used, added) = (used + 1, added + 1);
+                Some(FlatIndex::Slice(slice))
+            }
+            Part::Other(Index::Array(array)) if array.dtype().num().is_bool() => {
+                picked = picked.max(1);
+                if array.ndim() == 0 {
+                    Some(FlatIndex::Flag(array.item::<bool>().or_raise()?))
+                } else {
+                    let length = array.shape()[0];
+                    // Booleans for no elements at all always fit.
+                    if used == 0 && length != size && length != 0 {
+                        wrong_size = Some(length);
+                    }
+                    used += array.ndim();
+                    Some(match length == size {
+                        true => FlatIndex::Mask(array),
+                        false => FlatIndex::Fancy(array.astype(DType::I64).or_raise()?),
+                    })
+                }
+            }
+            Part::Other(Index::Array(array)) => {
+                used += 1;
+                picked = picked.max(array.ndim());
+                Some(FlatIndex::Fancy(array))
+            }
+            Part::Other(_) => {
+                added += 1;
+                None
+            }
+        };
+        first.get_or_insert(part);
+    }
+    if used > 1 {
+        return Err(PyIndexError::new_err(format!(
+            "too many indices for flat iterator: flat iterator is 1-dimensional, but {used} were \
+             indexed"
+        )));
+    }
+    // What is not mentioned is there as a whole.
+    let dimensions = added + 1 - used + picked;
+    if dimensions > MAXDIMS {
+        return Err(PyIndexError::new_err(format!(
+            "number of dimensions must be within [0, {MAXDIMS}], indexing result would have \
+             {dimensions}"
+        )));
+    }
+    if let Some(length) = wrong_size {
+        return Err(PyIndexError::new_err(format!(
+            "boolean index did not match indexed flat iterator along axis 0; size of axis is \
+             {size} but size of corresponding boolean axis is {length}"
+        )));
+    }
+    if let (Some(error), 1) = (wrong_slice, items.len()) {
+        return Ok(FlatIndex::Wrong(error));
+    }
+    Ok(match first {
+        None => FlatIndex::Whole,
+        // NumPy looks at nothing else than the first item here.
+        Some(Some(FlatIndex::Flag(flag))) => FlatIndex::Flag(flag),
+        Some(Some(part)) if items.len() == 1 => part,
+        // The others can only be `True` and `False`, which change nothing.
+        Some(Some(FlatIndex::Fancy(array))) if only_arrays => FlatIndex::Fancy(array),
+        Some(Some(FlatIndex::Mask(mask))) if only_arrays => {
+            FlatIndex::Fancy(flatnonzero(&mask).or_raise()?)
+        }
+        Some(None) => return Err(invalid(true)),
+        _ => FlatIndex::Wrong(invalid(true)),
+    })
 }
 
 /// The entry for a slice. Bounds that no length can reach are cut off.

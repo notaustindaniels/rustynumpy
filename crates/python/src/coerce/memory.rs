@@ -223,13 +223,15 @@ pub fn from_memoryview<'py>(view: &Bound<'py, PyMemoryView>) -> PyResult<Object<
 }
 
 /// Replace the null pointers in a new array by `None`, for others who do not expect them
-/// (`PyArray_SetObjectsToNone`).
+/// (`PyArray_SetObjectsToNone`). The elements of the array have to fill its block without gaps, in
+/// the order of any of its axes, as those of new arrays do.
 pub fn fill_with_none(array: &NdArray) {
     let dtype = array.dtype();
     if !dtype.is_refcounted() || matches!(dtype.num(), TypeNum::VString | TypeNum::User) {
         return;
     }
-    debug_assert!(array.is_c_contiguous() || array.is_f_contiguous());
+    debug_assert!(array.strides().iter().all(|&step| step >= 0));
+    debug_assert!(array.nbytes() <= array.storage().nbytes());
     for i in 0..array.size() {
         // SAFETY: the elements lie one after the other.
         unsafe { fill_element_with_none(array.data_ptr().add(i * dtype.itemsize()), dtype) };

@@ -5,14 +5,15 @@
 //! NumPy makes a Python object of each element and stores that. The results and the errors
 //! here are those of that detour.
 
-mod codec;
+pub(super) mod codec;
 mod flags;
 mod parse;
 
 pub(crate) use codec::{check_ascii_bytes, check_ascii_chars, check_utf8_chars, decode_utf8};
+pub(super) use flags::raise as raise_flags;
 pub use parse::long_double_from_str;
 pub(crate) use parse::longdouble_from_text;
-pub(super) use parse::void_to_number;
+pub(super) use parse::{strtold, void_to_number};
 
 use super::steps::{BLOCK, Room, is_aligned, swap_loop, swap_unit};
 use super::{CastInfo, CastLevel, CastLoop, Place, copy_loop, no_cast_error};
@@ -128,7 +129,7 @@ unsafe fn each(
 /// For targets that are swapped, misaligned or part of a structure, NumPy converts to a
 /// buffer, so that an error leaves the whole block of elements as it was. `convert` gets the
 /// exact target, and the byte order is changed by `finish` when the block is written.
-fn fallible_loop(
+pub(super) fn fallible_loop(
     from: &DType,
     to: &DType,
     place: Place,

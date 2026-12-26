@@ -5,6 +5,7 @@ mod printing {
 }
 
 use printing::replay::answer;
+use rustynumpy_core::errstate::{self, ErrMode, ErrState};
 use rustynumpy_testkit::golden;
 
 /// What NumPy's own tests print.
@@ -36,9 +37,12 @@ fn random_bits() {
 
 /// Casts of floats to `StringDType` follow the legacy modes, too.
 #[test]
-#[ignore = "late: needs W-vstring"]
 fn casts_to_variable_width_strings() {
-    golden!("printing_vstring").run(answer);
+    // The cases were recorded with `np.errstate(all="ignore")`.
+    golden!("printing_vstring").run(|case| {
+        let ignore = ErrState { invalid: ErrMode::Ignore, ..errstate::current()? };
+        errstate::with(ignore, || answer(case))
+    });
 }
 
 #[test]

@@ -21,7 +21,7 @@ use smallvec::SmallVec;
 
 pub use access::{AstypeOpts, Iter, NestedList};
 pub(crate) use access::{as_type_arg, same_layout, sized};
-pub(crate) use assign::{assign_with, can_cast, may_overlap, require_cast};
+pub(crate) use assign::{assign_with, can_cast, may_overlap, require_cast, require_common_cast};
 pub use broadcast::{
     broadcast, broadcast_arrays, broadcast_operands, broadcast_shapes, broadcast_to,
 };

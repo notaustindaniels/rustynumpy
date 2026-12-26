@@ -15,19 +15,25 @@
 //! `function(Method::fastcall_keywords(c"arange", crate::array::arange))`; see [`table`].
 
 pub mod capi;
+pub mod compiled;
 pub mod cpu;
 mod cpu_targets;
+pub mod creation;
+pub mod dates;
 pub mod docstring;
 pub mod fft;
 pub mod functions;
 pub mod linalg;
+pub mod memory;
 pub mod multiarray_tests;
 pub mod multiarray_umath;
 pub mod placeholder;
+pub mod products;
 pub mod random;
 pub mod selftest;
 mod selftest_dtypes;
 pub mod simd;
+pub mod strings;
 pub mod table;
 pub mod umath_tests;
 

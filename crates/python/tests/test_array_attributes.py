@@ -215,7 +215,6 @@ type(np.zeros(3).flags)(5,6)
 np.array([None]).imag
 np.array([1+2j,None]).real
 
-# late: needs Y6
 np.arange(3).flat
 """)
 def test_attributes(line, late):

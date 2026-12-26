@@ -44,8 +44,10 @@ pub fn arange(
         None => (number(0)?, start),
     };
     // Arrays of objects hold the results of the calculation itself, and user dtypes convert them.
-    let from_objects =
-        dtype.as_ref().is_some_and(|dtype| matches!(dtype.num(), TypeNum::Object | TypeNum::User));
+    let from_objects = match &dtype {
+        Some(dtype) => matches!(dtype.num(), TypeNum::Object | TypeNum::User),
+        None => given.clone().any(is_huge),
+    };
     if !from_objects && given.clone().all(is_simple) {
         let arrays = [&first, last, &step_or_one].map(array::is_array);
         let opts = ArangeOpts { dtype, arrays, ..Default::default() };
@@ -217,6 +219,13 @@ fn is_simple(value: &Object<'_>) -> bool {
         || value.is_exact_instance_of::<PyComplex>()
         || value.is_exact_instance_of::<PyBool>()
         || types::NUMBER.is_instance(value) && !types::TIMEDELTA64.is_instance(value)
+}
+
+/// Is it an integer that only an array of objects can hold?
+fn is_huge(value: &Object<'_>) -> bool {
+    value.is_exact_instance_of::<PyInt>()
+        && value.extract::<i64>().is_err()
+        && value.extract::<u64>().is_err()
 }
 
 /// `_calc_length`: the length, and the second element if there is a first one.

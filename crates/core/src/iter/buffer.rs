@@ -322,7 +322,7 @@ impl Core {
         let b = self.buffers.as_mut().expect("a buffered iterator");
         b.size = 0;
         b.end = self.index;
-        if self.void || self.index >= self.end {
+        if self.index >= self.end {
             self.point_to_buffers();
             return Ok(());
         }
@@ -619,6 +619,13 @@ impl Core {
 /// Must a conversion between dtypes hold on to the interpreter in NumPy
 /// (`NPY_METH_REQUIRES_PYAPI`)?
 fn needs_api(from: &DType, to: &DType) -> bool {
+    let (from, to) = (from.array_parts().0, to.array_parts().0);
+    // A value for all fields, or the value of the only one.
+    match (from.fields(), to.fields()) {
+        (None, Some(fields)) => return fields.iter().any(|field| needs_api(from, &field.dtype)),
+        (Some([field]), None) => return needs_api(&field.dtype, to),
+        _ => {}
+    }
     let (f, t) = (from.num(), to.num());
     let is_text = |n: TypeNum| matches!(n, TypeNum::String | TypeNum::Unicode);
     let plain = |d: &DType| d.num() != TypeNum::Void || !d.is_structured();

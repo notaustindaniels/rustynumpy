@@ -93,10 +93,6 @@ def stub_packages():
         module = types.ModuleType("numpy._core.multiarray")
         vars(module).update(vars(sys.modules["numpy._core._multiarray_umath"]))
         sys.modules["numpy._core.multiarray"] = module
-    for name in ("numpy.lib", "numpy.lib.array_utils"):  # for `numpy.random`
-        sys.modules[name] = types.ModuleType(name)
-    umath = importlib.import_module("numpy._core._multiarray_umath")
-    sys.modules["numpy.lib.array_utils"].normalize_axis_index = umath.normalize_axis_index
     try:
         # What the texts of dtypes ask for.
         names = importlib.import_module("numpy._core.numerictypes")
@@ -110,6 +106,10 @@ def stub_packages():
     except (NotImplementedError, ImportError, AttributeError, TypeError):
         printing = sys.modules["numpy._core"].arrayprint = types.ModuleType("numpy._core.arrayprint")
         printing._get_legacy_print_mode = lambda: sys.maxsize
+    for name in ("numpy.lib", "numpy.lib.array_utils"):  # for `numpy.random`
+        sys.modules[name] = types.ModuleType(name)
+    umath = importlib.import_module("numpy._core._multiarray_umath")
+    sys.modules["numpy.lib.array_utils"].normalize_axis_index = umath.normalize_axis_index
 
 
 _selftest = None
@@ -153,8 +153,8 @@ while True:
         source, name, args = pickle.load(stdin)
     except EOFError:
         break
-    np.umath = np._core._multiarray_umath
-    scope = {"np": np, "numpy": numpy, "sys": sys, "warnings": warnings}
+    mu = np.umath = np._core._multiarray_umath
+    scope = {"np": np, "mu": mu, "numpy": numpy, "sys": sys, "warnings": warnings}
     def call():
         if name is None:
             return eval(source, scope)
@@ -203,6 +203,14 @@ def forget():
         _worker.stdin.close()
         _worker.stdout.close()
         _worker.wait()
+
+
+@pytest.fixture(scope="module", autouse=True)
+def fresh_numpy():
+    """A new process with the real NumPy for every file. What NumPy remembers of earlier calls
+    changes some of its messages, as its caches of ufunc loops do, and a few results."""
+    yield
+    forget()
 
 
 def pytest_unconfigure():
@@ -258,7 +266,7 @@ def same(function, *args):
     name = function.__name__
     source = textwrap.dedent(inspect.getsource(function))
     assert source.startswith("def "), "same() needs a function made with `def`"
-    scope = {"np": np(), "sys": sys, "warnings": warnings}
+    scope = {"np": np(), "mu": compiled("numpy._core._multiarray_umath"), "sys": sys, "warnings": warnings}
     exec(source, scope)
     got = observe(scope[name], *args)
     source += f"\ndef observed(*args):\n    from shown import observe\n    return observe({name}, *args)\n"
@@ -356,7 +364,7 @@ def same_line(line, late=None):
         parts.append("a")  # a statement: what became of `a`?
     body = textwrap.indent("\n".join(parts[:-1]), "    ")
     source = f"def run():\n{body}\n    return {parts[-1]}\n"
-    scope = {"np": np(), "sys": sys, "warnings": warnings}
+    scope = {"np": np(), "mu": compiled("numpy._core._multiarray_umath"), "sys": sys, "warnings": warnings}
     exec(source, scope)
     got = observe(scope["run"])
     source += "def observed():\n    from shown import observe\n    return observe(run)\n"

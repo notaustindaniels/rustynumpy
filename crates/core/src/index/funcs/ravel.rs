@@ -13,7 +13,6 @@ use crate::create::{ArrayOpts, IntoArray, Nested, array_with};
 use crate::dtype::DType;
 use crate::error::Result;
 use crate::errstate;
-use crate::index::multiply_list;
 use crate::operand::Operand;
 use crate::strided::{NestOrder, best_axis_order};
 use crate::ufunc::buffer::{Access, BufferedNest, BufferedOp, BufferedOpts};
@@ -21,6 +20,11 @@ use crate::ufunc::buffer::{Access, BufferedNest, BufferedOp, BufferedOpts};
 const NOT_INTEGERS: &str = "only int indices permitted";
 const EMPTY_LIST: &str = "indices must be integral: the provided empty sequence was inferred as \
      float. Wrap it with 'np.array(indices, dtype=np.intp)'";
+
+const INVALID_DIMS: &str =
+    "invalid dims: array size defined by dims is larger than the maximum possible size.";
+const TOO_LARGE: &str = "dimensions are too large; arrays and shapes with a total size greater \
+     than 'intp' are not supported.";
 
 /// Optional arguments of [`ravel_multi_index_with`].
 #[derive(Clone, Debug)]
@@ -48,6 +52,26 @@ pub fn ravel_multi_index(
     ravel_multi_index_with(multi_index, dims, &RavelMultiIndexOpts::default())
 }
 
+/// What NumPy makes of a position on an axis with a negative length `n`: nothing useful, but no
+/// error either.
+fn within_negative(mut j: isize, n: isize, mode: ClipMode) -> isize {
+    match mode {
+        ClipMode::Clip if j < 0 => 0,
+        ClipMode::Clip => n - 1,
+        _ if j < 0 => {
+            j = j.wrapping_add(n);
+            if j < 0 && j.wrapping_rem(n) != 0 {
+                j.wrapping_rem(n) + n
+            } else if j < 0 {
+                0
+            } else {
+                j
+            }
+        }
+        _ => j.wrapping_sub(n).wrapping_rem(n),
+    }
+}
+
 /// `np.ravel_multi_index(multi_index, dims, mode, order)`
 pub fn ravel_multi_index_with(
     multi_index: impl Into<Sequence>,
@@ -55,6 +79,20 @@ pub fn ravel_multi_index_with(
     opts: &RavelMultiIndexOpts,
 ) -> Result<NdArray> {
     let dims = dims.into_shape();
+    // A length that is too large for any axis gives the same error as a product that is.
+    let signed = |n: usize| isize::try_from(n).ok();
+    match dims.into_iter().map(signed).collect::<Option<SmallVec<[isize; 4]>>>() {
+        Some(dims) => ravel_multi_index_signed(multi_index, &dims, opts),
+        None => bail!(Value, "{INVALID_DIMS}"),
+    }
+}
+
+/// [`ravel_multi_index_with`] for lengths from Python, which can be negative.
+pub fn ravel_multi_index_signed(
+    multi_index: impl Into<Sequence>,
+    dims: &[isize],
+    opts: &RavelMultiIndexOpts,
+) -> Result<NdArray> {
     let ndim = dims.len();
     if ndim > MAXDIMS {
         bail!(
@@ -69,13 +107,9 @@ pub fn ravel_multi_index_with(
     let mut size = 1isize;
     let mut step = |i: usize| {
         steps[i] = size;
-        match isize::try_from(dims[i]).ok().and_then(|n| size.checked_mul(n)) {
+        match size.checked_mul(dims[i]) {
             Some(n) => size = n,
-            None => bail!(
-                Value,
-                "invalid dims: array size defined by dims is larger than the maximum possible \
-                 size."
-            ),
+            None => bail!(Value, "{INVALID_DIMS}"),
         }
         Ok(())
     };
@@ -119,10 +153,11 @@ pub fn ravel_multi_index_with(
                 let at = |k: usize| run.ptrs[k].wrapping_offset(i * run.steps[k]) as *mut isize;
                 let mut flat = 0isize;
                 for (k, (&n, &mode)) in dims.iter().zip(&modes).enumerate() {
-                    let (n, j) = (n as isize, at(k).read());
+                    let j = at(k).read();
                     let j = match mode {
                         _ if (0..n).contains(&j) => j,
                         ClipMode::Raise => bail!(Value, "invalid entry in coordinates array"),
+                        _ if n < 0 => within_negative(j, n, mode),
                         ClipMode::Wrap => wrap_around(j, n),
                         ClipMode::Clip => j.clamp(0, n - 1),
                     };
@@ -149,7 +184,20 @@ pub fn unravel_index_order(
     shape: impl IntoShape,
     order: Order,
 ) -> Result<Vec<NdArray>> {
-    let dims = shape.into_shape();
+    let dims = shape.into_shape().into_iter().map(|n| isize::try_from(n).ok());
+    match dims.collect::<Option<SmallVec<[isize; 4]>>>() {
+        Some(dims) => unravel_index_signed(indices, &dims, order),
+        None => bail!(Value, "{TOO_LARGE}"),
+    }
+}
+
+/// [`unravel_index_order`] for lengths from Python, which can be negative: NumPy multiplies and
+/// divides by them all the same.
+pub fn unravel_index_signed(
+    indices: impl IntoArray,
+    dims: &[isize],
+    order: Order,
+) -> Result<Vec<NdArray>> {
     if dims.len() > MAXDIMS {
         bail!(
             Value,
@@ -157,12 +205,13 @@ pub fn unravel_index_order(
             dims.len()
         );
     }
-    let Some(size) = multiply_list(&dims) else {
-        bail!(
-            Value,
-            "dimensions are too large; arrays and shapes with a total size greater than 'intp' \
-             are not supported."
-        );
+    // The product of the lengths up to the first 0, where -1 says that it is too large, also if it
+    // is really -1.
+    let product =
+        dims.iter().take_while(|&&n| n != 0).try_fold(1isize, |size, &n| size.checked_mul(n));
+    let size = if dims.contains(&0) { product.map(|_| 0) } else { product };
+    let Some(size) = size.filter(|&size| size != -1) else {
+        bail!(Value, "{TOO_LARGE}");
     };
     let indices = any_integers(indices)?;
     let (ndim, item) = (dims.len(), size_of::<isize>());
@@ -191,11 +240,11 @@ pub fn unravel_index_order(
             for i in 0..run.n as isize {
                 let mut flat =
                     (run.ptrs[0].wrapping_offset(i * run.steps[0]) as *const isize).read();
-                if flat < 0 || flat >= size as isize {
+                if flat < 0 || flat >= size {
                     bail!(Value, "index {flat} is out of bounds for array with size {size}");
                 }
                 let mut split = |k: usize| {
-                    let n = dims[k] as isize;
+                    let n = dims[k];
                     next.add(k).write(flat % n);
                     flat /= n;
                 };

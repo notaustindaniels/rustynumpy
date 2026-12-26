@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use rustynumpy_core::create::array;
 use rustynumpy_core::dtype::IntoDType;
+use rustynumpy_core::element::c128;
 use rustynumpy_core::raw::*;
 use rustynumpy_core::storage::Storage;
 use rustynumpy_core::{DType, ErrorKind, NdArray, Order, Result, s};
@@ -438,5 +439,34 @@ fn numbers_in_other_layouts() -> Result<()> {
     let opts = FromfileOpts { dtype, sep: "a".into(), ..Default::default() };
     let numbers = fromfile_from(&mut file, &opts)?;
     assert_eq!(numbers.real()?.to_vec::<f64>()?, [1.0, 3.0]);
+    Ok(())
+}
+
+/// Each kind of element has a comparison of its own.
+#[test]
+fn unique_elements_of_all_kinds() -> Result<()> {
+    let unique = |a: &NdArray, equal_nan| {
+        Ok::<_, rustynumpy_core::Error>(unique_hash(a, equal_nan)?.unwrap())
+    };
+    let a = NdArray::from_vec(vec![3i16, 1, 3, 2, 1, -1]);
+    assert_eq!(unique(&a, true)?.to_vec::<i16>()?, [2, -1, 1, 3]);
+    let every_third = NdArray::from_vec(vec![1i64, 9, 3, 9, 0, 9, 2]).i(s![..;-2])?;
+    assert_eq!(unique(&every_third, true)?.to_vec::<i64>()?, [1, 3, 0, 2]);
+
+    let nan = f64::NAN;
+    let parts = [(0.0, 0.0), (-0.0, 0.0), (nan, 1.0), (2.0, nan), (1.0, 2.0), (1.0, 2.0)];
+    let a = NdArray::from_vec(parts.map(|(re, im)| c128::new(re, im)).to_vec());
+    let expected = "[ 1. +2.j  2.+nanj nan +1.j  0. +0.j]";
+    assert_eq!(unique(&a, false)?.to_string(), expected);
+    for dtype in [DType::C64, DType::C128] {
+        assert_eq!(unique(&a.astype(dtype)?, true)?.to_string(), "[ 1.+2.j nan+1.j  0.+0.j]");
+    }
+
+    let a = array(["ab", "", "c", "ab", "c"])?;
+    assert_eq!(unique(&a, true)?.to_string(), "['c' '' 'ab']");
+    let long = "c".repeat(20);
+    let a = array(["ab", "", &long, "ab", &long])?.astype("T")?;
+    assert_eq!(unique(&a, true)?.to_string(), format!("['{long}' '' 'ab']"));
+    assert!(unique_hash(&NdArray::from_vec(vec![true]), true)?.is_none());
     Ok(())
 }

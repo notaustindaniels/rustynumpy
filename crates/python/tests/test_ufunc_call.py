@@ -440,3 +440,19 @@ def test_every_ufunc():
 
     kind, shown = same(run)
     assert kind == "value" and len(shown) > 130
+
+
+@lines(r"""
+np.add([1, 2], 3, dtype=np.dtypes.Float64DType)
+np.add([1, 2], 3, dtype=np.dtypes.Float32DType)
+np.add([1, 2], 3, signature=(None, None, np.dtypes.Float32DType))
+np.add([1, 2], 3, signature=(np.dtypes.Int8DType, None, None))
+np.add(["a"], "b", dtype=np.dtypes.StrDType)
+np.add([1, 2], 3, dtype=np.dtypes.ObjectDType)
+np.add.reduce([1, 2], dtype=np.dtypes.Float64DType)
+np.equal([1, 2], 3, dtype=np.dtypes.Float64DType)
+np.add([1, 2], 3, signature=(type(np.dtype("f8")).__mro__[1], None, None))
+""")
+def test_dtype_classes(line, late):
+    """Classes of dtypes in `dtype=` and `signature=`."""
+    same_line(line, late)

@@ -160,13 +160,11 @@ fn pairs_with_strings_or_fields() {
 }
 
 #[test]
-#[ignore = "late: needs W-datetime"]
 fn pairs_with_times() {
     check_pairs(Needs::Times);
 }
 
 #[test]
-#[ignore = "late: needs W-vstring"]
 fn pairs_with_variable_strings() {
     check_pairs(Needs::VStrings);
 }

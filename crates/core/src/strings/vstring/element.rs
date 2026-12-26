@@ -14,7 +14,9 @@
 //!
 //! The text is always valid UTF-8. NULs have no special meaning.
 
-use std::alloc::{Layout, alloc, dealloc, handle_alloc_error};
+use std::alloc::{Layout, alloc, alloc_zeroed, dealloc, handle_alloc_error, realloc};
+
+use crate::error::{Error, ErrorKind, Result};
 
 /// Text up to this length is stored in the element itself.
 const INLINE: usize = 15;
@@ -53,6 +55,26 @@ impl Raw {
         u64::from_le_bytes(len) as usize
     }
 
+    /// Take over a block of the global allocator that holds `len` bytes.
+    fn set_heap(&mut self, block: *mut u8, len: usize) {
+        self.word = block;
+        self.tail = (len as u64).to_le_bytes();
+        self.tail[7] = HEAP;
+    }
+
+    /// Free the text.
+    ///
+    /// # Safety
+    /// No copy of the element may be used afterwards.
+    #[inline]
+    unsafe fn free(&self) {
+        if self.is_heap() {
+            // SAFETY: the element owns a block of this size.
+            unsafe { dealloc(self.word, heap_layout(self.heap_len())) }
+        }
+    }
+
+    #[inline]
     fn new(text: Option<&str>) -> Raw {
         let mut raw = EMPTY;
         match text.map(str::as_bytes) {
@@ -64,13 +86,12 @@ impl Raw {
             },
             Some(t) => unsafe {
                 let layout = heap_layout(t.len());
-                raw.word = alloc(layout);
-                if raw.word.is_null() {
+                let block = alloc(layout);
+                if block.is_null() {
                     handle_alloc_error(layout);
                 }
-                raw.word.copy_from_nonoverlapping(t.as_ptr(), t.len());
-                raw.tail = (t.len() as u64).to_le_bytes();
-                raw.tail[7] = HEAP;
+                block.copy_from_nonoverlapping(t.as_ptr(), t.len());
+                raw.set_heap(block, t.len());
             },
         }
         raw
@@ -102,8 +123,66 @@ pub unsafe fn get<'a>(ptr: *const u8) -> Option<&'a str> {
 pub struct Element(Raw);
 
 impl Element {
+    #[inline]
     pub fn new(text: Option<&str>) -> Element {
         Element(Raw::new(text))
+    }
+
+    /// An element of up to `size` bytes, which `write` fills in place. It gets zeros, and
+    /// returns how many of the bytes the text takes.
+    ///
+    /// Without memory for them the result is `MemoryError: Failed to allocate string in
+    /// {operation}`.
+    ///
+    /// # Safety
+    /// The part that `write` reports has to be valid UTF-8.
+    #[inline]
+    pub unsafe fn build(
+        size: usize,
+        operation: &str,
+        write: impl FnOnce(&mut [u8]) -> Result<usize>,
+    ) -> Result<Element> {
+        // Dropping the element frees the block if `write` fails.
+        let mut element = Element(EMPTY);
+        let raw = &mut element.0;
+        let start = raw as *mut Raw as *mut u8;
+        if size <= INLINE {
+            // SAFETY: the element has room for that many bytes, which are initialised. The tag
+            // comes after them, so `write` cannot change it.
+            unsafe {
+                let len = write(std::slice::from_raw_parts_mut(start, size))?;
+                assert!(len <= size, "more text than announced");
+                *start.add(INLINE) = len as u8;
+            }
+            return Ok(element);
+        }
+        let failed =
+            || Error::new(ErrorKind::Memory, format!("Failed to allocate string in {operation}"));
+        let layout = Layout::from_size_align(size, 1).map_err(|_| failed())?;
+        // SAFETY: the size is not zero.
+        let block = unsafe { alloc_zeroed(layout) };
+        if block.is_null() {
+            return Err(failed());
+        }
+        raw.set_heap(block, size);
+        // SAFETY: the block was just allocated with this size.
+        let len = write(unsafe { std::slice::from_raw_parts_mut(block, size) })?;
+        assert!(len <= size, "more text than announced");
+        if len <= INLINE {
+            // SAFETY: the block holds `len` bytes of text, which the caller vouches for.
+            let text =
+                unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(block, len)) };
+            return Ok(Element::new(Some(text)));
+        }
+        if len < size {
+            // SAFETY: the block has this layout, and the new size is neither zero nor larger.
+            let smaller = unsafe { realloc(block, layout, len) };
+            if smaller.is_null() {
+                return Err(failed());
+            }
+            raw.set_heap(smaller, len);
+        }
+        Ok(element)
     }
 
     /// Move the element into an array, replacing the one at `ptr`.
@@ -113,18 +192,33 @@ impl Element {
     ///
     /// # Safety
     /// `ptr` must hold an initialised element.
+    #[inline]
     pub unsafe fn store(self, ptr: *mut u8) {
         unsafe {
-            release(ptr);
+            let old = Raw::read(ptr);
             self.0.write(ptr);
+            old.free();
         }
         std::mem::forget(self);
     }
 }
 
 impl Drop for Element {
+    #[inline]
     fn drop(&mut self) {
-        unsafe { release(&raw mut self.0 as *mut u8) }
+        unsafe { self.0.free() }
+    }
+}
+
+/// Replace the element at `dst` by a copy of the one at `src`, which may be the same.
+///
+/// # Safety
+/// Both must hold initialised elements.
+#[inline]
+pub unsafe fn copy(src: *const u8, dst: *mut u8) {
+    unsafe {
+        let raw = Raw::read(src);
+        Element(if raw.is_heap() { Raw::new(get(src)) } else { raw }).store(dst)
     }
 }
 
@@ -144,9 +238,7 @@ pub unsafe fn release(ptr: *mut u8) {
     unsafe {
         let old = Raw::read(ptr);
         EMPTY.write(ptr);
-        if old.is_heap() {
-            dealloc(old.word, heap_layout(old.heap_len()));
-        }
+        old.free();
     }
 }
 
@@ -190,5 +282,33 @@ mod tests {
                 drop(Element::new(text));
             }
         }
+    }
+
+    /// Texts that turn out shorter than announced, and those that fail.
+    #[test]
+    fn elements_built_in_place() {
+        for size in [0, 1, 15, 16, 40, 300] {
+            for len in [0, 1, 15, 16, 40, 300].into_iter().filter(|&len| len <= size) {
+                let mut raw = EMPTY;
+                let ptr = &raw mut raw as *mut u8;
+                let element = unsafe {
+                    Element::build(size, "test", |out| {
+                        assert_eq!(out.len(), size);
+                        assert!(out.iter().all(|&b| b == 0));
+                        out.fill(b'x');
+                        Ok(len)
+                    })
+                };
+                unsafe {
+                    element.unwrap().store(ptr);
+                    assert_eq!(get(ptr), Some(&*"x".repeat(len)));
+                    release(ptr);
+                }
+            }
+            let failed = unsafe { Element::build(size, "test", |_| Err(Error::value("no"))) };
+            assert_eq!(failed.err().unwrap().message(), "no");
+        }
+        let huge = unsafe { Element::build(usize::MAX, "test", |_| Ok(0)) };
+        assert_eq!(huge.err().unwrap().message(), "Failed to allocate string in test");
     }
 }

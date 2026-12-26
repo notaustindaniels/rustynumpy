@@ -21,8 +21,8 @@ pub(crate) use nonzero::nonzero as nonzero_positions;
 pub use nonzero::{argwhere, flatnonzero, nonzero};
 pub use put::{PutOpts, place, put, put_with, putmask};
 pub use ravel::{
-    RavelMultiIndexOpts, ravel_multi_index, ravel_multi_index_with, unravel_index,
-    unravel_index_order,
+    RavelMultiIndexOpts, ravel_multi_index, ravel_multi_index_signed, ravel_multi_index_with,
+    unravel_index, unravel_index_order, unravel_index_signed,
 };
 pub use repeat::repeat;
 pub use take::{CompressOpts, TakeOpts, compress, compress_with, extract, take, take_with};

@@ -129,6 +129,11 @@ impl NdArray {
             assign_with(&out, &made, casting, None)?;
             return Ok(out);
         }
+        if out.ndim() > self.ndim() {
+            // The assignment converts to the elements of the subarrays, but there has to be a
+            // conversion to the subarrays themselves.
+            cast::cast_info(&self.dtype, dtype)?;
+        }
         assign_with(&out, &self.with_inner_ones(out.ndim() - self.ndim())?, casting, None)?;
         Ok(out)
     }

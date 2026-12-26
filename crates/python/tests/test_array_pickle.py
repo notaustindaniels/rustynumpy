@@ -13,6 +13,8 @@ np.arange(6).reshape(2,3).T.__reduce__()[2]
 np.array([1,None]).__reduce__()[2]
 np.arange(24).reshape(2,3,4)[::-1].__reduce_ex__(5)[1:]
 import pickle;; pickle.loads(pickle.dumps(np.arange(3),2))
+import pickle;; [pickle.loads(pickle.dumps(np.zeros(3,[('x',d,0)])['x'],p)).dtype for d in ('S','U','V') for p in (2,3,4,5)]
+import pickle;; s=np.array([(1,2.5)],'i4,f8')[0];; r=pickle.loads(pickle.dumps(s));; r, r.flags.owndata, s.flags.owndata, np.asarray(r).base, np.asarray(s).base is s, np.array(r,'f4,f4')
 a=np.zeros(3);; a.__setstate__((1,(2,),np.dtype('i4'),False,b'abcdefgh'));; a
 a=np.zeros(3);; a.__setstate__(((2,),np.dtype('i4'),False,b'abcdefgh'));; a
 a=np.zeros(3);; a.__setstate__((1,(2,),np.dtype('i4'),False,b'abcdefg'));; a

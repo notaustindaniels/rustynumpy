@@ -23,7 +23,8 @@ pub use signature::{DTypeSignature, check_instance};
 
 use super::{Classes, UFunc, gufunc};
 use crate::args::{Axis, Casting, Order};
-use crate::array::NdArray;
+use crate::array::overlap::{Overlap, solve_may_have_internal_overlap};
+use crate::array::{NdArray, assign_with};
 use crate::bail;
 use crate::cast::{CastOpts, cast_error, cast_info, get_cast};
 use crate::dtype::{DType, TypeNum};
@@ -348,6 +349,10 @@ pub(super) fn copy_elements(from: &NdArray, to: &NdArray) -> Result<()> {
     use crate::strided::{LoopNest, NestOrder, elements_apart};
 
     debug_assert_eq!(from.shape(), to.shape());
+    if solve_may_have_internal_overlap(to, 1) != Overlap::No {
+        // Which value stays depends on the order.
+        return assign_with(to, from, Casting::Unsafe, None);
+    }
     let cast = get_cast(from.dtype(), to.dtype(), CastOpts::default())?;
     let ops = [(from.data_ptr(), from.strides()), (to.data_ptr(), to.strides())];
     // As for any assignment.

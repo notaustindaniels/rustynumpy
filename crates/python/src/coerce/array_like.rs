@@ -279,6 +279,15 @@ fn from_interface<'py>(object: &Object<'py>) -> PyResult<Option<Object<'py>>> {
         // Strides mean nothing without a second element.
         return Ok(Some(made));
     }
+    if let Data::Pointer { at, .. } = &data
+        && at.is_null()
+    {
+        // Nothing to point to: NumPy allocates memory, but keeps the object as well.
+        let made = create::zeros_order(&lengths, &dtype, Order::C).or_raise()?;
+        let made = array::new(py, made)?;
+        array::set_base(&made, object.clone())?;
+        return Ok(Some(made));
+    }
     let (at, writeable, base, owner) = match data {
         Data::Missing => (std::ptr::null_mut(), true, object.clone(), object.clone()),
         Data::Pointer { at, writeable } => (at, writeable, object.clone(), object.clone()),

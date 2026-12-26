@@ -393,6 +393,25 @@ fn empty_ranges() -> Result<()> {
     Ok(())
 }
 
+/// Without its axis of length 0 an operand has elements to visit, but none in memory. NumPy reads
+/// and writes outside of the array.
+#[test]
+fn axis_without_elements_removed() -> Result<()> {
+    let a = NdArray::zeros([0, 3], DType::I32)?;
+    let flags = IterFlags::MULTI_INDEX | IterFlags::ZEROSIZE_OK;
+    let it = NdIter::with(&a, &with(flags, &[OpFlags::READWRITE]))?;
+    it.remove_axis(0)?;
+    it.remove_multi_index()?;
+    let mut seen = Vec::new();
+    while !it.finished() {
+        seen.push(it.value(0)?.to_vec::<i32>()?);
+        it.value(0)?.fill(7)?;
+        it.iternext()?;
+    }
+    assert_eq!(seen, [[0], [7], [7]]);
+    it.close()
+}
+
 /// NumPy takes the indices of the old axes for the merged ones, and goes on behind the first row.
 #[test]
 fn range_of_merged_axes() -> Result<()> {

@@ -217,7 +217,6 @@ class S(np.ndarray): pass;; np.zeros(3,[('a','i4')]).view(S)==np.zeros(3,[('a','
 class S(np.ndarray): pass;; np.zeros(3,[('a','i4')])==np.zeros(3,[('a','i4')]).view(S)
 class S(np.ndarray): pass;; np.zeros(3,'V4').view(S)==np.zeros(3,'V4')
 
-# late: needs W-datetime
 bool(np.array('NaT','M8[s]'))
 
 np.array([1,2])@object()

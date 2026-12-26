@@ -158,7 +158,6 @@ np.array([None]).astype('f4')
 np.array([None]).astype('i4')
 np.array(['a',None]).astype('S')
 
-# late: needs W-datetime
 np.arange(3).astype('M8[s]')
 np.arange(3).astype('m8[s]')
 
@@ -253,3 +252,32 @@ def test_convert(line, late, tmp_path, monkeypatch):
     # Some lines write files.
     monkeypatch.chdir(tmp_path)
     same_line(line, late)
+
+
+NULL = """class A:
+    def __init__(self, shape, read_only):
+        self.__array_interface__ = {"data": (0, read_only), "typestr": "f8", "shape": shape, "version": 3}
+;;"""
+
+
+@lines(r"""
+a=np.asarray(A((0,),True));; (a, a.flags.num, type(a.base).__name__)
+a=np.asarray(A((3,0),False));; (a, a.flags.num, type(a.base).__name__)
+np.asarray(A((3,1),False))
+""")
+def test_null_interface(line, late):
+    """Arrays without elements at no address."""
+    same_line(NULL + line, late)
+
+
+D = "D=np.dtype((np.int32,{'a':('i2',0),'b':('i2',2)}));; a=np.array([1,2],D);;"
+
+
+@lines(r"""
+np.result_type(D).num, np.result_type(D,'i4').num, np.result_type(a,1).num
+(a+a).dtype.num, np.maximum(a,a).dtype.num, type(a.max()), type(np.sort(a)[0])
+str(a), repr(a), a['b']
+""")
+def test_numbers_with_fields(line, late):
+    """Results of numbers with fields are numbers."""
+    same_line(D + line, late)

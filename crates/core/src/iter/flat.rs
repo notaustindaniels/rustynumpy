@@ -588,6 +588,22 @@ impl FlatIter {
         Some(self.0.scalar(index))
     }
 
+    /// Address of the next element, for those who have scalars of their own; moves on like
+    /// [`FlatIter::next_value`].
+    pub fn next_ptr(&self) -> Option<*mut u8> {
+        let index = self.0.index.get();
+        if index >= self.0.size {
+            return None;
+        }
+        self.0.index.set(index + 1);
+        Some(self.0.ptr(index))
+    }
+
+    /// Address of the element at `i`, which may be negative.
+    pub fn element_ptr(&self, i: isize) -> Result<*mut u8> {
+        self.0.check(i).map(|i| self.0.ptr(i))
+    }
+
     /// Elements by position (`it[index]`): a new array, without dimensions for an integer.
     /// The index has one entry: an integer, a slice, `...`, an array of integers or a mask.
     /// Moves the iterator back to the start.

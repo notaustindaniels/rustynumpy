@@ -16,8 +16,8 @@ use self::prepare::{Entry, Kind, Layout, Prepared, layout, prepare, single_mask}
 use self::subspace::PairNest;
 use super::Index;
 use crate::args::{Dims, Order};
-use crate::array::NdArray;
 use crate::array::overlap::arrays_overlap;
+use crate::array::{ArrayFlags, NdArray};
 use crate::cast::{CastOpts, cast_info, equiv_types, get_cast};
 use crate::create::{self, Nested};
 use crate::error::{ErrorKind, Result};
@@ -29,18 +29,44 @@ use crate::ufunc::check_convertible;
 /// `a[index]`. A copy if the index contains arrays, otherwise a view, except that a
 /// single element is a copy, too.
 pub fn get(a: &NdArray, index: &[Index]) -> Result<NdArray> {
+    get_with_base(a, index).map(|(result, _)| result)
+}
+
+/// See [`NdArray::index_with_base`].
+pub(super) fn get_with_base(a: &NdArray, index: &[Index]) -> Result<(NdArray, Option<NdArray>)> {
+    let (map, mut out) = match get_simple(a, index)? {
+        Simple::Done(result) => return Ok((result, None)),
+        Simple::Prepared(prepared, subspace) => get_fancy(a, prepared, subspace)?,
+    };
+    out.set_flag(ArrayFlags::OWNDATA, true);
+    Ok(match map.consec {
+        0 => (out, None),
+        _ => (map.to_result(out.clone()), Some(out)),
+    })
+}
+
+/// What [`get_simple`] did.
+// It is taken apart at once, and an allocation would make small results slower.
+#[expect(clippy::large_enum_variant)]
+enum Simple<'a> {
+    Done(NdArray),
+    /// The index has arrays in it, and is not one of the simple cases.
+    Prepared(Prepared<'a>, Option<Layout>),
+}
+
+fn get_simple<'a>(a: &NdArray, index: &'a [Index]) -> Result<Simple<'a>> {
     if let [Index::Array(positions)] = index
         && a.ndim() == 1
         && positions.ndim() > 0
         && let Some(taken) = get_line(a, positions)?
     {
-        return Ok(taken);
+        return Ok(Simple::Done(taken));
     }
     if let Some(view) = fields(a, index)? {
-        return Ok(view);
+        return Ok(Simple::Done(view));
     }
     if let Some(m) = single_mask(a, index) {
-        return mask::get(a, m);
+        return mask::get(a, m).map(Simple::Done);
     }
     let prepared = prepare(a.shape(), index)?;
     let selected = || layout(a, &prepared.entries);
@@ -48,20 +74,28 @@ pub fn get(a: &NdArray, index: &[Index]) -> Result<NdArray> {
     let subspace = match prepared.kind {
         Kind::Fancy => None,
         Kind::FancyView => Some(selected()?),
-        Kind::View => return Ok(unsafe { selected()?.into_view(a) }),
-        Kind::Copy => return unsafe { selected()?.into_view(a) }.copy_order(Order::K),
+        Kind::View => return Ok(Simple::Done(unsafe { selected()?.into_view(a) })),
+        Kind::Copy => {
+            let view = unsafe { selected()?.into_view(a) };
+            return view.copy_order(Order::K).map(Simple::Done);
+        }
         Kind::Element => {
             let element = unsafe { selected()?.into_view(a) };
             // Elements with fields stay connected to the array.
-            return if a.dtype().has_fields() { Ok(element) } else { element.copy() };
+            let element = if a.dtype().has_fields() { element } else { element.copy()? };
+            return Ok(Simple::Done(element));
         }
     };
-    get_fancy(a, prepared, subspace)
+    Ok(Simple::Prepared(prepared, subspace))
 }
 
 /// Integers and slices that come before index arrays leave a part of the array to be
-/// indexed.
-fn get_fancy(a: &NdArray, prepared: Prepared, subspace: Option<Layout>) -> Result<NdArray> {
+/// indexed. The result has the dimensions of the index arrays in front.
+fn get_fancy<'a>(
+    a: &NdArray,
+    prepared: Prepared<'a>,
+    subspace: Option<Layout>,
+) -> Result<(MapIter<'a>, NdArray)> {
     let map = MapIter::new(a, prepared, subspace)?;
     let out = map.allocate(a.dtype())?;
     map.check_size()?;
@@ -70,7 +104,7 @@ fn get_fancy(a: &NdArray, prepared: Prepared, subspace: Option<Layout>) -> Resul
         map.check()?;
     }
     if empty {
-        return Ok(map.to_result(out));
+        return Ok((map, out));
     }
     let check = map.arrays.len() == 1;
     let fancy = map.shape.len();
@@ -111,7 +145,7 @@ fn get_fancy(a: &NdArray, prepared: Prepared, subspace: Option<Layout>) -> Resul
             };
         }
     }
-    Ok(map.to_result(out))
+    Ok((map, out))
 }
 
 /// `a[positions]` for an array with one axis, if the positions can be used as they are

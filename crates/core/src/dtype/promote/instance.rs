@@ -48,7 +48,8 @@ impl DType {
                 let new = base.canonical()?;
                 if new.is_identical(base) { Ok(self.clone()) } else { self.with_base(new) }
             }
-            ExtKind::Struct { fields, aligned } => {
+            // Numbers with fields, like `(np.int32, {...})`, are numbers.
+            ExtKind::Struct { fields, aligned } if self.num() == TypeNum::Void => {
                 let mut layout = Layout::new(*aligned);
                 let mut new = Vec::with_capacity(fields.len());
                 for field in fields {

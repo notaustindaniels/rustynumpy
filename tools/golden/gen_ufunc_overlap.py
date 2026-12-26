@@ -101,6 +101,35 @@ g.case("add", np.add, windows, np.arange(12.0).reshape(4, 3), out=windows, mutat
 a = np.arange(20, dtype="u1")
 g.case("add", np.add, a[:8].view("i8"), a[1:17].view("i2")[:1], out=a[4:12].view("i8"),
        mutates=(0, 1, "out"))
+
+# Outputs whose elements overlap with each other: the last one written stays, and copies that were
+# made because of the input are written back like any assignment.
+def inside(base, offset, strides, shape):
+    return np.ndarray(shape, base.dtype, base, offset, strides)
+
+
+for dtype in "hdbF":
+    for shape, strides in [
+        ((4, 5), (1, 1)), ((4, 5), (2, 1)), ((4, 5), (1, 2)), ((4, 5), (-1, 1)), ((4, 5), (1, -2)),
+        ((3, 4, 2), (1, 4, 1)), ((3, 4, 2), (2, -1, 3)), ((6,), (0,)), ((3, 4), (0, 1)),
+    ]:
+        for unaligned in [False, True]:
+            base = block(dtype, 400)
+            size = base.itemsize
+            unit = 1 if unaligned else size
+            start = 40 * size
+            out = inside(base, start, tuple(s * unit for s in strides), shape)
+            whole = inside(base, start - size, np.zeros(shape, dtype).strides, shape)
+            apart = block(dtype, shape)
+            g.case("negative", np.negative, whole, out=out, mutates=(0, "out"))
+            other = whole.astype(">c16" if dtype == "F" else ">f8")
+            g.case("negative", np.negative, other, out=out, mutates="out",
+                   casting="unsafe")
+            g.case("add", np.add, whole, apart, out=out, mutates=(0, "out"))
+            g.case("add", np.add, apart, apart[::-1], out=out, mutates="out")
+            g.case("add", np.add, whole, 1, out=out, where=np.arange(out.size).reshape(shape) % 2 == 1,
+                   mutates=(0, "out"))
+
 # Outputs that repeat their elements and lie in the input are written like by an assignment.
 as_strided = np.lib.stride_tricks.as_strided
 for shape in [(7, 5), (3, 5, 4)]:

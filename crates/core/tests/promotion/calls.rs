@@ -91,7 +91,6 @@ fn calls_that_need_casts() {
 }
 
 #[test]
-#[ignore = "late: needs W-datetime"]
 fn calls_with_times() {
     run(" times");
 }

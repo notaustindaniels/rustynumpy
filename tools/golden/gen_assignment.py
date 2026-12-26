@@ -307,6 +307,33 @@ g.case("fill", fill, np.zeros((0, 3), "u1"), 300, mutates=0)
 g.case("fill", fill, values("i4,f8", 3), 7, mutates=0)
 g.case("fill", fill, values("i4,f8", 3), values("i4,f8", ()), mutates=0)
 g.case("fill", fill, values("i4,f8", 3), values("i4,f8", 1), mutates=0)
+
+# --- targets whose elements overlap with each other: the value that is written last stays ------------
+
+
+def overlapping(dtype):
+    """Views of a new block of memory in odd steps, some of them unaligned."""
+    unit = np.dtype(dtype).itemsize
+    for shape, strides in [
+        ((3, 5), (1, 2)), ((3, 5), (1, -2)), ((3, 5), (-3, -1)), ((3, 5), (2, -2)),
+        ((3, 5), (2, 2)), ((3, 5), (0, 0)), ((3, 2), (0, 1)), ((2, 3, 4), (1, 3, 1)),
+        ((2, 3, 4), (-2, 1, 2)), ((6,), (0,)),
+    ]:
+        for step in {unit, 1}:
+            block = values(dtype, 80)
+            yield np.ndarray(shape, block.dtype, block, 30 * unit, tuple(s * step for s in strides))
+
+
+for dtype in ("i2", "f8", ">i4", "S3"):
+    for source in ("i2", "f8", ">i4", "S3"):
+        for target in overlapping(dtype):
+            copyto(target, values(source, target.shape, 100), casting="unsafe")
+    for target in overlapping(dtype):
+        copyto(target, values(dtype, target.shape[::-1], 100).T)
+    for target in overlapping(dtype):
+        mask = np.arange(target.size).reshape(target.shape) % 3 != 1
+        copyto(target, values(dtype, target.shape, 100), where=mask)
+
 g.save()
 
 

@@ -165,16 +165,16 @@ fn has_nonzero_digit(s: &[u8]) -> bool {
     s.iter().take_while(|&&c| !matches!(c, b'e' | b'E')).any(|c| matches!(c, b'1'..=b'9'))
 }
 
-struct Strtold {
-    value: f64,
+pub(in super::super) struct Strtold {
+    pub value: f64,
     /// Bytes that belong to the number, including white space in front of it.
-    len: usize,
+    pub len: usize,
     /// `errno` is `ERANGE`: the value is infinite, or tiny and inexact.
-    range_error: Option<FpFlags>,
+    pub range_error: Option<FpFlags>,
 }
 
 /// `NumPyOS_ascii_strtold` for a platform whose `long double` is `double`.
-fn strtold(s: &[u8]) -> Strtold {
+pub(in super::super) fn strtold(s: &[u8]) -> Strtold {
     if let Some(number) = hexadecimal(s) {
         return number;
     }

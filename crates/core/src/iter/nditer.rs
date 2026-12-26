@@ -270,7 +270,7 @@ impl Drop for State {
 fn value(core: &Core, op: usize, ndim: usize) -> NdArray {
     let (ptr, o) = (core.data_ptrs()[op], &core.ops[op]);
     let buffer = core.buffers.as_ref().and_then(|b| b.ops[op].storage.as_ref());
-    let storage: &Storage = buffer.unwrap_or_else(|| o.array().storage());
+    let storage: &Storage = buffer.unwrap_or_else(|| o.storage());
     let external = core.flags.contains(ItFlags::EXLOOP);
     let (mut shape, mut strides): (Dims, Strides) = match ndim {
         0 => (SmallVec::new(), SmallVec::new()),
@@ -1028,13 +1028,10 @@ fn itview(core: &Core, op: usize) -> Result<NdArray> {
     let strides: Strides = axes.map(|d| core.stride(d, op)).collect();
     let (array, writeable) = (o.array(), o.flags.contains(OpItFlags::WRITE));
     checked_nbytes(&shape, array.itemsize())?;
-    if core.void && core.size != 0 {
-        bail!(Value, "cannot provide an iterator view of an operand without elements");
-    }
     // SAFETY: these are the elements that the iterator reaches.
     Ok(unsafe {
         NdArray::from_raw_parts(
-            array.storage().clone(),
+            o.storage().clone(),
             core.reset_ptrs[op],
             array.dtype().clone(),
             shape,

@@ -42,7 +42,12 @@ pub struct Need {
 impl Need {
     /// As it is, but of the dtype that is asked for.
     pub const FORCE_CAST: Need = Need { force_cast: true, ..Need::NOTHING };
-    const NOTHING: Need = Need {
+    /// Aligned, and with a safe conversion (`NPY_ARRAY_ALIGNED`).
+    pub const ALIGNED: Need = Need { aligned: true, ..Need::NOTHING };
+    /// What C code reads without strides (`NPY_ARRAY_DEFAULT`), with a safe conversion.
+    pub const CONTIGUOUS: Need =
+        Need { c_contiguous: true, aligned: true, writeable: true, ..Need::NOTHING };
+    pub const NOTHING: Need = Need {
         c_contiguous: false,
         f_contiguous: false,
         aligned: false,
@@ -69,7 +74,12 @@ pub fn from_any<'py>(
     need: Need,
 ) -> PyResult<(Object<'py>, bool)> {
     let py = object.py();
-    if request.arg.is_none() && need == Need::NOTHING && min_depth == 0 && array::is_array(object) {
+    if request.arg.is_none()
+        && need == Need::NOTHING
+        && min_depth == 0
+        && array::is_array(object)
+        && array::this(object).borrow().ndim() <= max_depth
+    {
         return Ok((object.clone(), false));
     }
     let copy = match need {

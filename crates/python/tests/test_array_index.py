@@ -129,7 +129,6 @@ list(np.arange(3,dtype='>i4')), list(np.array([True,False])), list(np.array([1.5
 class C(np.ndarray):\n  def __getitem__(self,i): return 'c',i;; c=np.arange(3).view(C);; c[1], next(iter(c))
 class B(np.ndarray): pass;; [type(x).__name__ for x in np.zeros((2,2)).view(B)], np.arange(3).view(B)[1]
 
-# late: needs W-datetime
 a=np.zeros(2,'M8[D]');; a[0]='2020-01-01';; a
 
 dict(np.arange(4).reshape(2,2))

@@ -782,13 +782,13 @@ def gen_vstring():
         (a, np.array(["a"], StringDType())),
         (a, np.array(["a"])),
         (np.array(["a", "b"]), a),
-        (a, np.array([b"a"])),
-        (a, 3),
         (a, np.array(["a", None], none)),
         (a, np.array(["a"], nan)),
         (np.array(["a"], nan), a),
     ):
         cast_case("strings", x, v)
+    for v in (np.array([b"a"]), 3):
+        cast_case("objects", a, v)
     CASTS.case("sort_complex (strings)", np.sort_complex, np.array(["2", "1"], StringDType()))
     g.save()
 

@@ -242,7 +242,24 @@ pub fn can_cast_dtypes(from: &DType, to: &DType, casting: Casting) -> bool {
     if stands_for_class(to) {
         return can_cast_to_class(from, to.class(), casting);
     }
-    matches!(cast_info(from, to), Ok(Some(cast)) if casting.allows(&cast))
+    match cast_info(from, to) {
+        Ok(Some(cast)) if casting.allows(&cast) => true,
+        Ok(None) => false,
+        Ok(_) | Err(_) => allows_class(from, to.class(), casting),
+    }
+}
+
+/// Does the rule allow every cast from `from` to classes with parameters? Then nobody asks
+/// which parameters the result needs, or whether they are supported.
+fn allows_class(from: &DType, to: DTypeClass, casting: Casting) -> bool {
+    match from.num() {
+        TypeNum::Object => casting == Casting::Unsafe,
+        TypeNum::VString if casting == Casting::SameKind => {
+            to.type_num().is_some_and(|n| n.is_flexible() || n == TypeNum::Bool)
+        }
+        TypeNum::VString => casting == Casting::Unsafe,
+        _ => false,
+    }
 }
 
 /// Does the target of a cast leave its size open (`"S"`)? Empty subarrays are what they are.
@@ -253,10 +270,9 @@ fn stands_for_class(to: &DType) -> bool {
 /// May `from` be cast to a dtype of the given class?
 pub fn can_cast_to_class(from: &DType, to: DTypeClass, casting: Casting) -> bool {
     match cast_info_to_class(from, to) {
-        Ok(Some(cast)) => casting.allows(&cast),
+        Ok(Some(cast)) if casting.allows(&cast) => true,
         Ok(None) => false,
-        // The parameters depend on the objects, but `unsafe` does not ask for them.
-        Err(_) => from.num() == TypeNum::Object && casting == Casting::Unsafe,
+        Ok(_) | Err(_) => allows_class(from, to, casting),
     }
 }
 

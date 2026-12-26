@@ -14,10 +14,12 @@ use smallvec::SmallVec;
 
 use super::convert::wrap;
 use super::shape::new_copy;
-use super::{create, is_array, is_exact, new, require_writeable, this, view_of};
+use super::{
+    Array, NDARRAY, create, extract, is_array, is_exact, new, require_writeable, this, view_of,
+};
 use crate::coerce;
 use crate::index::{self, Kind};
-use crate::runtime::{Object, OrRaise, Slot, call, imports, slot};
+use crate::runtime::{Object, OrRaise, Slot, call, imports, slot, types};
 use crate::scalars;
 
 pub(super) static SLOTS: &[Slot] = &[
@@ -283,12 +285,21 @@ pub(super) fn subscript<'py>(slf: &Object<'py>, index: &Object<'py>) -> PyResult
             _ => view_of(slf, result),
         };
     }
-    let result = handle.i(parts).or_raise()?;
+    let (result, base) = handle.index_with_base(&parts).or_raise()?;
     let py = slf.py();
-    let elements = new(py, result.clone())?;
+    let wrap = |result| match base {
+        None => new(py, result),
+        Some(base) => {
+            let base = types::new_instance(py, None, Array::from_handle(base))?;
+            create(py, &NDARRAY.get(py)?, result, None, Some(base))
+        }
+    };
     match is_exact(slf) {
-        true => Ok(elements),
-        false => create(py, &slf.get_type(), result, Some(slf), Some(elements)),
+        true => wrap(result),
+        false => {
+            let elements = wrap(result.clone())?;
+            create(py, &slf.get_type(), result, Some(slf), Some(elements))
+        }
     }
 }
 
@@ -342,13 +353,17 @@ pub(super) fn assign_subscript(
             index::check_integers(&handle, &parts)?;
             // SAFETY: a valid object.
             let is_sequence = unsafe { ffi::PySequence_Check(value.as_ptr()) } != 0;
-            let source = if is_array(value) || !(handle.dtype().has_object() && is_sequence) {
-                coerce::to_array(value, Some(handle.dtype()))?
+            let space = || handle.space_for_values(&parts).or_raise();
+            let source = if let Some(array) = extract(value) {
+                array
+            } else if handle.dtype().is_refcounted()
+                && is_sequence
+                && let Some(space) = space()?
+            {
+                coerce::copy_object(&space, value)?;
+                space
             } else {
-                // Only the shape of the destination tells which sequences are elements.
-                let source = handle.i(parts.clone()).or_raise()?;
-                coerce::copy_object(&source, value)?;
-                source
+                coerce::to_array(value, Some(handle.dtype()))?
             };
             handle.set_i(parts, &source).or_raise()
         }

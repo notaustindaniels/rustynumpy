@@ -11,6 +11,8 @@ use super::pack::{real_number, weak_from_scalar};
 use super::setitem::{python_type, store_weak, to_complex, to_float};
 use crate::args::Order;
 use crate::array::NdArray;
+use crate::datetime::convert::TimeSource;
+use crate::datetime::funcs::arange as datetime_arange;
 use crate::dtype::{DType, DTypeClass, ResultArg, TypeNum, promote_types, result_type};
 use crate::element::{Complex, Element, c64, c128, f16};
 use crate::error::{Error, ErrorKind, Result};
@@ -62,7 +64,9 @@ pub fn arange_with(
     if given.is_some_and(|d| d.num().is_datetime())
         || given.is_none() && [&start, &stop, &step].into_iter().any(is_datetime)
     {
-        return datetime_arange(&start, &stop, &step, given);
+        let source = |i: usize, v| TimeSource::from_operand(v, opts.arrays[i]);
+        let [start, stop, step] = [source(0, &start)?, source(1, &stop)?, source(2, &step)?];
+        return datetime_arange(Some(&start), Some(&stop), Some(&step), given);
     }
 
     let dtype = match given {
@@ -138,16 +142,6 @@ pub fn continue_arange(out: &NdArray) -> Result<()> {
         }
     }
     Ok(())
-}
-
-/// `datetime_arange`: at least one argument or the dtype is a time.
-fn datetime_arange(
-    _start: &Operand,
-    _stop: &Operand,
-    _step: &Operand,
-    _dtype: Option<&DType>,
-) -> Result<NdArray> {
-    crate::bail!(NotImplemented, "arange of datetime64 and timedelta64 is not implemented yet")
 }
 
 fn too_long() -> Error {

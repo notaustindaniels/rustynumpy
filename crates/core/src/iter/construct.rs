@@ -72,7 +72,6 @@ pub(super) fn construct(
         start: 0,
         end: 1,
         index: 0,
-        void: false,
         perm: (0..ndim as i8).collect(),
         axes: smallvec![Axis { len: 1, index: 0 }; rows],
         strides: smallvec![0; rows * row],
@@ -112,7 +111,7 @@ fn complete(core: &mut Core, args: &Args) -> Result<()> {
     }
     check_casting(&mut core.ops, args.casting)?;
     core.allocate_arrays(args)?;
-    core.void = core.ops.iter().any(|op| op.array().size() == 0);
+    core.fill_voids()?;
     if core.ndim > 1 && !core.flags.contains(ItFlags::HASMULTIINDEX) {
         core.coalesce();
     }
@@ -345,7 +344,15 @@ fn prepare_operand(
             dtype = Some(DType::BOOL);
         }
         let origin = OpOrigin::Allocated;
-        return Ok(Op { array: None, identity, dtype, flags, origin, writeback: None });
+        return Ok(Op {
+            array: None,
+            identity,
+            dtype,
+            flags,
+            origin,
+            writeback: None,
+            element: None,
+        });
     };
     if op_flags.contains(OpFlags::VIRTUAL) {
         bail!(Value, "Iterator operand flag VIRTUAL was specified, but the operand was not NULL");
@@ -377,7 +384,15 @@ fn prepare_operand(
         flags |= OpItFlags::CAST;
     }
     let origin = OpOrigin::Given;
-    Ok(Op { array: Some(array), identity, dtype: Some(dtype), flags, origin, writeback: None })
+    Ok(Op {
+        array: Some(array),
+        identity,
+        dtype: Some(dtype),
+        flags,
+        origin,
+        writeback: None,
+        element: None,
+    })
 }
 
 /// A shape in an error message (`convert_shape_to_string`). Negative lengths stand for new

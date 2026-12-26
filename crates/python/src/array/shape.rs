@@ -4,7 +4,7 @@ use pyo3::exceptions::PyValueError;
 use pyo3::ffi;
 use pyo3::prelude::*;
 use pyo3::types::PyTuple;
-use rustynumpy_core::args::{Axis, NewShape, Order};
+use rustynumpy_core::args::{Axis, NewShape, Order, normalize_axis_index};
 use rustynumpy_core::array::{ArrayFlags, NdArray, ReshapeOpts};
 
 use super::{NDARRAY, buffer, create, is_exact, this, view_of, wrap_result};
@@ -87,12 +87,39 @@ pub fn reshape_with<'py>(
 /// `ravel(order='C')`
 pub(super) fn ravel<'py>(slf: &Object<'py>, args: Args<'_, 'py>) -> PyResult<Object<'py>> {
     parse_args!(args, "ravel", order: "|order" => converters::order; None);
+    raveled(slf, order.unwrap_or(Order::C))
+}
+
+/// `PyArray_Ravel`. The class of `slf` can give the result more dimensions, as `numpy.matrix` does.
+pub(crate) fn raveled<'py>(slf: &Object<'py>, order: Order) -> PyResult<Object<'py>> {
     let handle = this(slf).handle();
-    let flat = handle.ravel_order(order.unwrap_or(Order::C)).or_raise()?;
+    let flat = handle.ravel_order(order).or_raise()?;
     match flat.storage().ptr_eq(handle.storage()) {
         true => view_of(slf, flat),
         false => create(slf.py(), &slf.get_type(), flat, Some(slf), None),
     }
+}
+
+/// The array and the axis for functions that flatten the array if they get no axis
+/// (`PyArray_CheckAxis`). For `ndarray` itself the functions of the core crate do that.
+pub(crate) fn check_axis<'py>(
+    slf: &Object<'py>,
+    axis: Option<isize>,
+) -> PyResult<(Object<'py>, Option<isize>)> {
+    let ndim = this(slf).borrow().ndim();
+    if is_exact(slf) {
+        if let Some(axis) = axis {
+            normalize_axis_index(axis, ndim.max(1), None).or_raise()?;
+        }
+        return Ok((slf.clone(), axis));
+    }
+    let slf = match (ndim, axis) {
+        (0, _) | (2.., None) => raveled(slf, Order::C)?,
+        _ => slf.clone(),
+    };
+    let axis = axis.unwrap_or(-1);
+    let axis = normalize_axis_index(axis, this(&slf).borrow().ndim(), None).or_raise()?;
+    Ok((slf, Some(axis as isize)))
 }
 
 /// `flatten(order='C')`

@@ -23,7 +23,6 @@ use rustynumpy_core::warnings::Category;
 use super::{attached, datetime, same_attachment, stringdtype, user};
 use crate::runtime::warnings::warn;
 use crate::runtime::{Object, OrRaise, objects, text};
-use crate::scalars::types as scalar_types;
 use crate::{array, coerce, scalars};
 
 /// `arr.item()` for the element at `src`: `ObjectRuntime::load`.
@@ -408,8 +407,7 @@ unsafe fn store_void(object: &Object<'_>, dtype: &DType, dst: *mut u8) -> PyResu
     if let Some(fields) = dtype.fields() {
         let source = match array::extract(object) {
             Some(source) => Some(source),
-            None if scalar_types::VOID.is_instance(object) => Some(coerce::to_array(object, None)?),
-            None => None,
+            None => scalars::layout::Void::of(object).map(|void| void.element().clone()),
         };
         if let Some(source) = source {
             if source.size() != 1 {

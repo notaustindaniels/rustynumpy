@@ -7,10 +7,10 @@ use super::mode::wrap_around;
 use super::{ClipMode, Sequence, overlap, positions};
 use crate::args::{Casting, Order, Strides};
 use crate::array::NdArray;
-use crate::array::broadcast;
+use crate::array::{broadcast, require_common_cast};
 use crate::cast::equiv_types;
 use crate::create::{IntoArray, asarray};
-use crate::dtype::{ResultArg, result_type};
+use crate::dtype::{ResultArg, can_cast_weak, result_type};
 use crate::error::Result;
 use crate::index::advanced::kernels::Mover;
 use crate::operand::Operand;
@@ -135,7 +135,13 @@ fn common_type(choices: Sequence) -> Result<Vec<NdArray>> {
         {
             Ok(a)
         }
-        a => a.astype(&dtype),
+        a => {
+            match item {
+                Operand::Weak(v) if can_cast_weak(v.class(), &dtype, Casting::Safe) => {}
+                _ => require_common_cast(&a, &dtype)?,
+            }
+            a.astype(&dtype)
+        }
     };
     items.iter().map(convert).collect()
 }

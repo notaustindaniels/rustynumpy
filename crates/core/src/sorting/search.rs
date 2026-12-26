@@ -11,8 +11,8 @@ use rustynumpy_math::sorting::{
 };
 
 use super::kernel::with_sort_key;
-use crate::args::{Casting, Order};
-use crate::array::{NdArray, require_cast};
+use crate::args::Order;
+use crate::array::{NdArray, require_common_cast};
 use crate::create::{IntoArray, asarray};
 use crate::dtype::{DType, TypeNum, promote_types};
 use crate::dtype_ops;
@@ -116,7 +116,7 @@ fn convert(a: &NdArray, dtype: &DType, contiguous: bool) -> Result<NdArray> {
     if a.dtype().is_same(dtype) && (!contiguous || a.is_c_contiguous()) {
         return Ok(a.clone());
     }
-    require_cast(a.dtype(), dtype, Casting::Safe, a.ndim() == 0)?;
+    require_common_cast(a, dtype)?;
     a.converted(dtype, Order::C)
 }
 

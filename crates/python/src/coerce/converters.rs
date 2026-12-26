@@ -11,18 +11,12 @@ use pyo3::ffi;
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyInt, PyList, PySequence, PyString, PyTuple};
 use rustynumpy_core::args::{Casting, MAXDIMS, NewShape, Order};
-use rustynumpy_core::sorting::{SearchSide, SortKind};
+use rustynumpy_core::index::funcs::{ClipMode, ClipModes};
+use rustynumpy_core::linear::products::CorrelateMode;
+use rustynumpy_core::sorting::{SearchSide, SelectKind, SortKind};
 
 use crate::runtime::args::{index_or, int_from_index};
 use crate::runtime::{Object, imports, objects, text};
-
-/// What to do with indices that are out of bounds (`NPY_CLIPMODE`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ClipMode {
-    Clip = 0,
-    Wrap = 1,
-    Raise = 2,
-}
 
 /// `copy=` of functions that make arrays (`NPY_COPYMODE`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -216,9 +210,9 @@ pub fn sort_kind(object: &Object<'_>) -> PyResult<Option<SortKind>> {
 }
 
 /// `kind=` of partitions, of which there is only one (`PyArray_SelectkindConverter`).
-pub fn select_kind(object: &Object<'_>) -> PyResult<()> {
+pub fn select_kind(object: &Object<'_>) -> PyResult<SelectKind> {
     keyword(object, "select kind", "must be 'introselect'", |s| {
-        Ok((s == "introselect").then_some(()))
+        Ok((s == "introselect").then_some(SelectKind::Introselect))
     })
 }
 
@@ -260,6 +254,45 @@ pub fn clip_mode(object: &Object<'_>) -> PyResult<ClipMode> {
             "integer clipmode must be RAISE, WRAP, or CLIP from 'numpy._core.multiarray'",
         )),
         Err(_) => Err(PyTypeError::new_err("clipmode not understood")),
+    }
+}
+
+/// `mode=` for `n` axes: one for all of them, or a list or tuple with one for each
+/// (`PyArray_ConvertClipmodeSequence`).
+pub fn clip_modes(object: Option<&Object<'_>>, n: usize) -> PyResult<ClipModes> {
+    let Some(object) = object else { return Ok(ClipModes::default()) };
+    if !object.is_instance_of::<PyTuple>() && !object.is_instance_of::<PyList>() {
+        return clip_mode(object).map(ClipModes::All);
+    }
+    let length = object.len()?;
+    if length != n {
+        return Err(PyValueError::new_err(format!(
+            "list of clipmodes has wrong length ({length} instead of {n})"
+        )));
+    }
+    let modes = object.try_iter()?.map(|mode| clip_mode(&mode?)).collect::<PyResult<Vec<_>>>()?;
+    Ok(ClipModes::Each(modes))
+}
+
+/// `mode=` of `correlate`: a string or a number (`PyArray_CorrelatemodeConverter`).
+pub fn correlate_mode(object: &Object<'_>) -> PyResult<CorrelateMode> {
+    if object.is_instance_of::<PyString>() {
+        return keyword(object, "mode", "must be one of 'valid', 'same', or 'full'", |s| match s {
+            "valid" => Ok(Some(CorrelateMode::Valid)),
+            "same" => Ok(Some(CorrelateMode::Same)),
+            "full" => Ok(Some(CorrelateMode::Full)),
+            _ if s.starts_with(['v', 'V', 's', 'S', 'f', 'F']) => Err(PyValueError::new_err(
+                "Use one of 'valid', 'same', or 'full' for convolve/correlate mode",
+            )),
+            _ => Ok(None),
+        });
+    }
+    match int(object) {
+        Ok(0) => Ok(CorrelateMode::Valid),
+        Ok(1) => Ok(CorrelateMode::Same),
+        Ok(2) => Ok(CorrelateMode::Full),
+        Ok(_) => Err(PyValueError::new_err("integer convolve/correlate mode must be 0, 1, or 2")),
+        Err(_) => Err(PyTypeError::new_err("convolve/correlate mode not understood")),
     }
 }
 

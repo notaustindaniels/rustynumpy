@@ -29,6 +29,7 @@ use crate::error::Result;
 use crate::operand::WeakScalar;
 use crate::pyint::PyInt;
 use crate::scalar::Scalar;
+use crate::strings::vstring;
 
 /// The objects of the default runtime. They follow the semantics of the Python types of the
 /// same name.
@@ -394,6 +395,9 @@ unsafe impl ObjectRuntime for ValueRuntime {
             (Some(x), Some(y)) => x == y,
             _ => Arc::ptr_eq(a, b),
         }
+    }
+    fn equals_metadata(&self, a: &Metadata, value: &Scalar) -> bool {
+        a.downcast_ref::<Value>().is_some_and(|a| vstring::value::equals(a, value))
     }
     fn metadata_repr(&self, a: &Metadata) -> String {
         let value = a.downcast_ref::<Constant>().cloned().map(Value::from);

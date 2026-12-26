@@ -350,6 +350,24 @@ fn complex_to_u32(from: &DType, to: &DType, kernel: CastFn, place: Place) -> Cas
     })
 }
 
+/// Kernel from numbers to `datetime64` or `timedelta64` or back (`*_to_DATETIME`, ... in
+/// `arraytypes.c.src`). Times are integers, but NaN becomes not-a-time without INVALID.
+pub(super) fn time_kernel(from: TypeNum, to: TypeNum) -> CastFn {
+    if from.is_datetime() {
+        return with_number_type!(to, D => kernels::strided::<i64, D> as CastFn,
+            _ => unreachable!("numeric dtypes"));
+    }
+    match from {
+        TypeNum::Half => kernels::real_to_time::<f16, f32>,
+        TypeNum::Float => kernels::real_to_time::<f32, f32>,
+        TypeNum::Double | TypeNum::LongDouble => kernels::real_to_time::<f64, f64>,
+        TypeNum::CFloat => kernels::real_to_time::<c64, f32>,
+        TypeNum::CDouble | TypeNum::CLongDouble => kernels::real_to_time::<c128, f64>,
+        _ => with_number_type!(from, S => kernels::strided::<S, i64> as CastFn,
+            _ => unreachable!("numeric dtypes")),
+    }
+}
+
 /// Bool to bool, writing only 0 and 1.
 pub(super) fn normalize_bool() -> CastLoop {
     CastLoop::direct(kernels::strided::<bool, bool>).no_fpe()

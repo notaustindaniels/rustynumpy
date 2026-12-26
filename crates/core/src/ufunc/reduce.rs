@@ -12,8 +12,8 @@ use super::buffer::{Access, BufferedNest, BufferedOp, BufferedOpts};
 use super::call::{ArgSpec, Bound, as_mask, check_convertible, copy_elements};
 use super::{Classes, Identity, LoopCtx, LoopDef, LoopFlags, LoopFn, UFunc};
 use crate::args::{Axis, Casting, MAXDIMS, Order, Strides, normalize_axis_index};
-use crate::array::NdArray;
-use crate::array::overlap::arrays_overlap;
+use crate::array::overlap::{Overlap, arrays_overlap, solve_may_have_internal_overlap};
+use crate::array::{NdArray, assign_with};
 use crate::cast::{CastFlags, CastOpts, cast_error, cast_info, equiv_types, get_cast};
 use crate::create::{IntoArray, assign_element, store_weak};
 use crate::dtype::{TypeArg, TypeNum, can_cast_dtypes};
@@ -700,11 +700,16 @@ fn fill(target: &NdArray, value: &NdArray) -> Result<()> {
 }
 
 /// Copy elements between arrays that do not overlap. The floating point errors of the cast
-/// are reported and also returned; `None` if NumPy does not look for any.
+/// are reported and also returned; `None` if it leaves the status flags alone.
 ///
 /// The status flags stay set, as in NumPy: an error of the first conversion counts for the
 /// loop as well, unless the kernel clears them.
 pub(super) fn write(from: &NdArray, to: &NdArray) -> Result<Option<FpFlags>> {
+    if solve_may_have_internal_overlap(to, 1) != Overlap::No {
+        // Which value stays depends on the order.
+        assign_with(to, from, Casting::Unsafe, None)?;
+        return Ok(None);
+    }
     let cast = get_cast(from.dtype(), to.dtype(), CastOpts::default())?;
     let ops = [(from.data_ptr(), from.strides()), (to.data_ptr(), to.strides())];
     let nest = LoopNest::new(from.shape(), &ops, NestOrder::Like(1));
@@ -719,7 +724,13 @@ pub(super) fn write(from: &NdArray, to: &NdArray) -> Result<Option<FpFlags>> {
     // SAFETY: both arrays have this shape and do not overlap.
     unsafe { nest.run(|p, s, n| cast.call(p[0], s[0], p[1], s[1], n))? };
     if no_fpe {
-        return Ok(None);
+        // NumPy also clears the flags for conversions of numbers that cannot fail, such as
+        // those to booleans, unless only the byte order changes.
+        let (from, to) = (from.dtype(), to.dtype());
+        let converts = from.num().is_number()
+            && to.num().is_number()
+            && (from.kind(), from.itemsize()) != (to.kind(), to.itemsize());
+        return Ok(converts.then_some(FpFlags::EMPTY));
     }
     let flags = fpe::get();
     errstate::report("cast", flags)?;

@@ -3,17 +3,20 @@
 
 use super::literal::{build, build_into};
 use super::nested::{IntoArray, Nested};
-use super::setitem::{self, store_weak};
-use crate::args::{Order, Strides, c_strides, checked_nbytes, with_subarray};
+use super::setitem::{self, store_ascii, store_weak};
+use super::text;
+use crate::args::{Casting, Order, Strides, c_strides, checked_nbytes, with_subarray};
 use crate::array::NdArray;
 use crate::cast;
 use crate::datetime::calendar::{DateTimeItem, TimeDeltaItem, datetime_item, timedelta_item};
+use crate::datetime::convert::{TimeSource, to_time};
 use crate::dtype::{DType, Field, TypeNum};
 use crate::element::{Element, c128};
 use crate::error::{Error, Result};
 use crate::errstate;
 use crate::object::{ObjectRef, runtime};
 use crate::operand::{Operand, WeakScalar};
+use crate::printing::scalar_str;
 use crate::pytext;
 use crate::scalar::Scalar;
 use crate::warnings::{self, Category};
@@ -73,7 +76,7 @@ pub(super) fn store(out: &NdArray, dtype: &DType, ndim: usize, value: &Nested) -
 }
 
 /// `a[i]`
-fn row(a: &NdArray, i: usize) -> Result<NdArray> {
+pub(super) fn row(a: &NdArray, i: usize) -> Result<NdArray> {
     let offset = i as isize * a.strides()[0];
     a.view_layout(offset, a.shape()[1..].into(), a.strides()[1..].into())
 }
@@ -90,7 +93,7 @@ impl Nested {
     }
 
     /// The same variant with another block.
-    fn same_kind(&self, a: NdArray) -> Nested {
+    pub(super) fn same_kind(&self, a: NdArray) -> Nested {
         match self {
             Nested::Scalars(_) => Nested::Scalars(a),
             Nested::Values(_) => Nested::Values(a),
@@ -112,6 +115,9 @@ fn store_block(out: &NdArray, value: &Nested) -> Result<()> {
                 return out.assign(a);
             }
             out.assign(&a.with_inner_ones(out.ndim() - a.ndim())?)
+        }
+        Nested::Scalars(_) | Nested::Values(_) | Nested::Int(_) if to == TypeNum::VString => {
+            text::store_texts(out, value)
         }
         Nested::Scalars(a) if to == TypeNum::Object && a.dtype().num() != TypeNum::Object => {
             // They keep their types, in contrast to the elements of arrays.
@@ -146,12 +152,67 @@ fn store_block(out: &NdArray, value: &Nested) -> Result<()> {
             require_record_cast(a.dtype(), out.dtype())?;
             out.assign(&a.with_inner_ones(out.ndim() - a.ndim())?)
         }
+        Nested::Scalars(a) if becomes_time(a.dtype().num(), to) => store_each_time(out, a),
+        Nested::Scalars(a)
+            if a.dtype().num() == TypeNum::DateTime
+                && matches!(to, TypeNum::String | TypeNum::Unicode) =>
+        {
+            store_dates_as_text(out, a)
+        }
         Nested::Scalars(a) => out.assign(&a.with_inner_ones(out.ndim() - a.ndim())?),
         Nested::Values(a) => store_python(out, a),
         Nested::Int(v) => out.assign_operand(&Operand::Weak(WeakScalar::Int(v.clone()))),
         Nested::Object(_, content) => store_block(out, content),
         Nested::List(_) | Nested::Tuple(_) => unreachable!("not a block"),
     }
+}
+
+/// Do times of type `to` convert objects of the type `from` themselves
+/// (`datetime_known_scalar_types`)? Other scalars go the way of arrays.
+fn becomes_time(from: TypeNum, to: TypeNum) -> bool {
+    let is_text = matches!(from, TypeNum::String | TypeNum::Unicode);
+    to.is_datetime() && from == to || to == TypeNum::DateTime && is_text
+}
+
+/// Convert text or times one by one to times (`DATETIME_setitem`, `TIMEDELTA_setitem`). In
+/// contrast to arrays, scalars have to follow the casting rule `same_kind`.
+fn store_each_time(out: &NdArray, values: &NdArray) -> Result<()> {
+    out.require_writeable("assignment destination")?;
+    let dtype = out.dtype();
+    let is_timedelta = dtype.num() == TypeNum::TimeDelta;
+    let n = values.size();
+    let repeat = out.size() / n.max(1);
+    let with_nulls = text_with_nulls(values);
+    for i in 0..n {
+        let source = match &with_nulls {
+            Some(text) => TimeSource::from_scalar(text),
+            // SAFETY: an element of `values`.
+            None => TimeSource::from_scalar(&unsafe { values.scalar_at(values.ptr_flat(i))? }),
+        };
+        let meta = Some(dtype.datetime_meta());
+        let (value, _) = to_time(&source, is_timedelta, meta, Casting::SameKind)?;
+        let value = if dtype.is_swapped() { value.swap_bytes() } else { value };
+        for k in 0..repeat {
+            // SAFETY: an element of `out`, which has 8 bytes.
+            unsafe { i64::write(out.ptr_flat(i * repeat + k), value) };
+        }
+    }
+    Ok(())
+}
+
+/// Store `str(date)` for each date, cut to the length of the elements. An array of dates is
+/// not converted if they do not fit (`string_known_scalar_types`).
+fn store_dates_as_text(out: &NdArray, dates: &NdArray) -> Result<()> {
+    out.require_writeable("assignment destination")?;
+    let repeat = out.size() / dates.size().max(1);
+    for i in 0..dates.size() {
+        let text = scalar_str(&dates.view_element(i).to_scalar()?)?;
+        for k in 0..repeat {
+            // SAFETY: an element of `out`, which has a string dtype.
+            unsafe { store_ascii(&text, out.dtype(), out.ptr_flat(i * repeat + k)) };
+        }
+    }
+    Ok(())
 }
 
 /// Write a block of [`Nested::Values`]: as an array where that makes no difference.
@@ -163,6 +224,9 @@ fn store_python(out: &NdArray, a: &NdArray) -> Result<()> {
     let is_text = from == TypeNum::Unicode || from == TypeNum::String;
     if let Some(fields) = out.dtype().fields() {
         return fields.iter().try_for_each(|field| store_python(&view_field(out, field)?, a));
+    }
+    if is_text && to.is_datetime() {
+        return store_each_time(out, a);
     }
     if to == TypeNum::Void && from != TypeNum::String && a.size() > 0 {
         let name = if is_text { "str" } else { "bool" };
@@ -189,7 +253,7 @@ fn store_python(out: &NdArray, a: &NdArray) -> Result<()> {
 }
 
 /// A single text that ends with null characters, which array elements lose.
-fn text_with_nulls(a: &NdArray) -> Option<Scalar> {
+pub(super) fn text_with_nulls(a: &NdArray) -> Option<Scalar> {
     let num = a.dtype().num();
     if a.ndim() > 0 || !matches!(num, TypeNum::String | TypeNum::Unicode) {
         return None;
@@ -213,16 +277,6 @@ fn keep_nulls(text: &Scalar, to: TypeNum) -> Result<Option<NdArray>> {
     let value = match to {
         TypeNum::Bool => Scalar::Bool(true),
         TypeNum::Object => Scalar::Object(runtime().from_scalar(text)?),
-        TypeNum::VString => {
-            let decoded: Option<String> = match text {
-                Scalar::Str(v) => v.iter().map(|&c| char::from_u32(c)).collect(),
-                Scalar::Bytes(v) => String::from_utf8(v.clone()).ok(),
-                _ => None,
-            };
-            // The array conversion reports what cannot be decoded.
-            let Some(text) = decoded else { return Ok(None) };
-            Scalar::VString(Some(text))
-        }
         _ => return Ok(None),
     };
     Ok(Some(NdArray::from_scalar(&value)))
@@ -348,10 +402,7 @@ fn pack_list(out: &NdArray, dtype: &DType, value: &Nested) -> Result<()> {
             return out.assign(&NdArray::from_scalar(&Scalar::Bytes(bytes)));
         }
         (Void, None) => Error::type_(format!("a bytes-like object is required, not '{list}'")),
-        // SAFETY: the only element of `out`. This is `str(value)` if the dtype allows it.
-        (VString, _) => unsafe {
-            return runtime().store(&to_object(value)?, dtype, out.data_ptr());
-        },
+        (VString, _) => return text::store_list(out, value),
         (String | Unicode, _) => Error::value(&SEQUENCE[..SEQUENCE.len() - 1]),
         (DateTime, _) => Error::value("Could not convert object to NumPy datetime"),
         (TimeDelta, _) => Error::value("Could not convert object to NumPy timedelta"),

@@ -4,9 +4,10 @@
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyBytes, PyComplex, PyFloat, PyInt, PyString, PyTuple};
 use rustynumpy_core::args::{Casting, Order};
+use rustynumpy_core::index::funcs::ClipMode;
 use rustynumpy_core::sorting::{SearchSide, SortKind};
 
-use crate::coerce::converters::{self, ClipMode};
+use crate::coerce::converters;
 use crate::parse_tuple;
 use crate::runtime::args::{required, with};
 use crate::runtime::{Method, Object, imports};
@@ -42,7 +43,7 @@ pub const SORT_KIND: Method = Method::varargs(c"run_sortkind_converter", |_, arg
 });
 
 pub const SELECT_KIND: Method = Method::varargs(c"run_selectkind_converter", |_, args| {
-    run(args, converters::select_kind, |()| "NPY_INTROSELECT")
+    run(args, converters::select_kind, |_| "NPY_INTROSELECT")
 });
 
 pub const SEARCH_SIDE: Method = Method::varargs(c"run_searchside_converter", |_, args| {
@@ -66,7 +67,7 @@ pub const CLIP_MODE: Method = Method::varargs(c"run_clipmode_converter", |_, arg
     run(args, converters::clip_mode, |mode| match mode {
         ClipMode::Clip => "NPY_CLIP",
         ClipMode::Wrap => "NPY_WRAP",
-        ClipMode::Raise => "NPY_RAISE",
+        _ => "NPY_RAISE",
     })
 });
 

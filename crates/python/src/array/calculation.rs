@@ -9,21 +9,18 @@ use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 use rustynumpy_core::args::{Order, normalize_axis_index};
-use rustynumpy_core::array::NdArray;
 use rustynumpy_core::create;
 use rustynumpy_core::dtype::{DType, DTypeClass, TypeNum};
-use rustynumpy_math::blas::{BlasScalar, dot as dot_vectors};
+use rustynumpy_core::reductions::ArgmaxOpts;
 use smallvec::SmallVec;
 
-use super::shape::new_copy;
-use super::{
-    create as new_array, is_array, new, require_writeable, scalar_or_array, this, view_of,
-};
+use super::shape::{check_axis, new_copy, raveled};
+use super::{create as new_array, new, require_writeable, scalar_or_array, this};
 use crate::coerce::{self, converters};
+use crate::module::products;
 use crate::runtime::args::{any, boolean, int, number, with};
 use crate::runtime::imports::Import;
 use crate::runtime::{Args, Object, OrRaise};
-use crate::scalars::layout::{self, Kind};
 use crate::ufunc::ops::{self, Op};
 use crate::{dtype, parse_args, parse_tuple};
 
@@ -57,32 +54,41 @@ pub(super) fn returned<'py>(result: Object<'py>, has_out: bool) -> PyResult<Obje
     if has_out { Ok(result) } else { scalar_or_array(result) }
 }
 
-/// The error for functions of the core crate that are not there yet.
-fn not_ported<T>(function: &str) -> PyResult<T> {
-    Err(pyo3::exceptions::PyNotImplementedError::new_err(format!("{function} is not ported yet")))
-}
-
 // ---------------------------------------------------------------------------------------------
 // reductions
 
 macro_rules! arg_extremum {
-    ($function:ident, $name:literal) => {
+    ($function:ident, $core:ident, $name:literal) => {
         #[doc = concat!("`", $name, "(axis=None, out=None, *, keepdims=False)`")]
         pub(super) fn $function<'py>(
-            _slf: &Object<'py>,
+            slf: &Object<'py>,
             args: Args<'_, 'py>,
         ) -> PyResult<Object<'py>> {
             parse_args!(args, $name,
-                _axis: "|axis" => converters::axis; None,
-                _out: "|out" => converters::output; None,
-                _keepdims: "$keepdims" => boolean; false,
+                axis: "|axis" => converters::axis; None,
+                out: "|out" => converters::output; None,
+                keepdims: "$keepdims" => boolean; false,
             );
-            not_ported($name)
+            let out_handle = out.as_ref().map(|out| this(out).handle());
+            let opts = ArgmaxOpts { out: out_handle, keepdims, ..Default::default() };
+            // The number of dimensions to keep is the one before it is flattened.
+            let (slf, axis) = match (keepdims, axis) {
+                (true, None) => (slf.clone(), None),
+                _ => check_axis(slf, axis)?,
+            };
+            let found = this(&slf).handle().$core(axis, &opts).or_raise()?;
+            match out {
+                Some(out) => Ok(out),
+                None => {
+                    let class = slf.get_type();
+                    scalar_or_array(new_array(slf.py(), &class, found, Some(&slf), None)?)
+                }
+            }
         }
     };
 }
-arg_extremum!(argmax, "argmax");
-arg_extremum!(argmin, "argmin");
+arg_extremum!(argmax, argmax_with, "argmax");
+arg_extremum!(argmin, argmin_with, "argmin");
 
 /// `cumsum(axis=None, dtype=None, out=None)`
 pub(super) fn cumsum<'py>(
@@ -119,16 +125,11 @@ fn accumulate<'py>(
     let py = slf.py();
     let ndim = this(slf).borrow().ndim();
     let array = match (axis, ndim) {
-        (_, 0) | (None, 2..) => {
-            let flat = this(slf).handle().ravel_order(Order::C).or_raise()?;
-            match flat.storage().ptr_eq(this(slf).borrow().storage()) {
-                true => view_of(slf, flat)?,
-                false => new_array(py, &slf.get_type(), flat, Some(slf), None)?,
-            }
-        }
+        (_, 0) | (None, 2..) => raveled(slf, Order::C)?,
         _ => slf.clone(),
     };
-    let axis = normalize_axis_index(axis.unwrap_or(0), ndim.max(1), None).or_raise()?;
+    let ndim = this(&array).borrow().ndim();
+    let axis = normalize_axis_index(axis.unwrap_or(-1), ndim, None).or_raise()?;
     let method = ufunc.object(py)?.getattr(intern!(py, "accumulate"))?;
     method.call((array, axis), keywords(py, dtype, out.as_ref())?.as_ref())
 }
@@ -177,37 +178,7 @@ pub(super) fn trace<'py>(slf: &Object<'py>, args: Args<'_, 'py>) -> PyResult<Obj
 /// `dot(b, out=None)`
 pub(super) fn dot<'py>(slf: &Object<'py>, args: Args<'_, 'py>) -> PyResult<Object<'py>> {
     parse_args!(args, "dot", b: "b" => any, out: "|out" ? any);
-    if let Some(out) = out
-        && !out.is_none()
-        && !is_array(out)
-    {
-        return Err(PyTypeError::new_err("'out' must be an array"));
-    }
-    if out.is_none_or(|out| out.is_none())
-        && let (Some(a), Some(b)) =
-            (super::extract(slf), super::extract(&coerce::from_any(b, None)?))
-        && a.ndim() == 1
-        && a.shape() == b.shape()
-    {
-        fn product<'py, K: Kind<Value: BlasScalar>>(
-            py: Python<'py>,
-            a: &NdArray,
-            b: &NdArray,
-        ) -> PyResult<Object<'py>> {
-            let (a, b) = (a.to_vec::<K::Value>().or_raise()?, b.to_vec::<K::Value>().or_raise()?);
-            // SAFETY: both vectors have the same length.
-            let sum = unsafe { dot_vectors(a.len(), a.as_ptr(), 1, false, b.as_ptr(), 1) };
-            layout::make::<K>(py, sum)
-        }
-        match (a.dtype().num(), b.dtype().num()) {
-            (TypeNum::Float, TypeNum::Float) => return product::<layout::Float>(slf.py(), &a, &b),
-            (TypeNum::Double, TypeNum::Double) => {
-                return product::<layout::Double>(slf.py(), &a, &b);
-            }
-            _ => {}
-        }
-    }
-    not_ported("dot")
+    products::dot_of(slf, b, out)
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -11,9 +11,9 @@ use super::super::{
     no_cast_error,
 };
 use crate::dtype::{DType, ExtKind, Field, TypeNum};
+use crate::err;
 use crate::error::{ErrorKind, Result};
 use crate::object::{clone_elements, release_elements};
-use crate::{bail, err};
 
 /// See [`super::super::get_cast`].
 pub(in super::super) fn cast_loop(
@@ -262,7 +262,7 @@ fn subarray_loop(
 /// makes a scalar of each element and stores that.
 fn plain_void_loop(from: &DType, to: &DType, place: Place) -> Result<CastLoop> {
     if from.num() == TypeNum::User || to.num() == TypeNum::User {
-        bail!(Value, "No cast function available.");
+        crate::bail!(Value, "No cast function available.");
     }
     if to.num() == TypeNum::Void {
         // The bytes of the scalar, which has native byte order.

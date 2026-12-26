@@ -56,6 +56,15 @@ pub(crate) fn require_cast(
     }
 }
 
+/// [`require_cast`] for the conversion of an operand to the common dtype of several. That can be
+/// `complex128` for `longdouble`.
+pub(crate) fn require_common_cast(a: &NdArray, dtype: &DType) -> Result<()> {
+    if can_cast_dtypes(&a.dtype, dtype, Casting::Safe) {
+        return Ok(());
+    }
+    require_cast(&a.dtype, dtype, Casting::Safe, a.ndim() == 0)
+}
+
 /// `PyArray_CanCastTypeTo`: does the rule permit the conversion? A conversion
 /// that does not exist is no error but not permitted.
 pub(crate) fn can_cast(from: &DType, to: &DType, casting: Casting) -> bool {

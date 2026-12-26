@@ -103,7 +103,7 @@ impl<'py> Request<'py> {
     }
 
     /// Let a new array show the object that was given.
-    fn keep(&self, made: &Object<'py>) {
+    pub fn keep(&self, made: &Object<'py>) {
         if let Some(object) = &self.object {
             array::keep_dtype_object(made, object);
         }

@@ -74,6 +74,7 @@ fn select(condition: &NdArray, x: &Operand, y: &Operand) -> Result<NdArray> {
         Operand::Weak(v) => number_for(v, &dtype, Casting::Safe),
     };
     let (x, y) = (to_array(x)?, to_array(y)?);
+    let shape = broadcast_operands(&[condition.shape(), x.shape(), y.shape()])?;
     if condition.dtype().has_fields() && !can_cast(condition.dtype(), &DType::BOOL, Casting::Unsafe)
     {
         bail!(
@@ -83,7 +84,6 @@ fn select(condition: &NdArray, x: &Operand, y: &Operand) -> Result<NdArray> {
             condition.dtype()
         );
     }
-    let shape = broadcast_operands(&[condition.shape(), x.shape(), y.shape()])?;
     check_iteration(&shape)?;
     let strides = |a: &NdArray| a.broadcast_strides(&shape).expect("shapes were broadcast");
     let st: [Strides; 3] = [strides(condition), strides(&x), strides(&y)];

@@ -116,7 +116,7 @@ np._core.multiarray.scalar(5)
 np._core.multiarray.scalar(np.dtype('i4'), '\1\0\0\xff')
 np._core.multiarray.scalar(np.dtype('i4,O'), b'abcdabcdabcd')
 np._core.multiarray.scalar(np.dtype('i4,O'), np.void((1,'a'),'i4,O')) if 0 else None
-np._core.multiarray.scalar(np.dtype('S3'), b'ab\0'), np._core.multiarray.scalar(np.dtype('>i4'), b'\0\0\0\1')
+np._core.multiarray.scalar(np.dtype('S3'), b'ab\0'), np._core.multiarray.scalar(np.dtype('S0',copy=True)), np._core.multiarray.scalar(np.dtype('>i4'), b'\0\0\0\1')
 np._core.multiarray.scalar(dtype=np.dtype('i4'), obj=b'\1\0\0\0')
 import io;; f=io.BytesIO();; np.float64(1.5).dump(f);; f.getvalue()
 np.float64(2.5).tofile('x.bin');; open('x.bin','rb').read()
@@ -148,7 +148,6 @@ x=np.zeros(1,[('b','i4')])[0];; x['b']=x
 
 import pickle;; pickle.loads(pickle.dumps(np.bool(1))) is np.True_, pickle.loads(pickle.dumps(np.void((1,'a'),'i4,O')))
 
-# late: needs Y6
 x=np.array((1,2.5),'i4,f8')[()];; x['f0'], x['f1'], x[0], x[1], x[-1], x[['f0']], x[()], x[...]
 np.float64(1.5).flat[0], list(np.float64(1.5).flat)
 
