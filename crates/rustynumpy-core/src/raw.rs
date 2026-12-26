@@ -69,7 +69,9 @@ impl RawArray {
     /// Describes C-contiguous memory.
     pub fn contiguous(data: *mut u8, shape: &[isize], dtype: DType, writeable: bool) -> RawArray {
         let strides = c_strides(shape, dtype.itemsize() as isize);
-        RawArray::new(data, shape, &strides, dtype, writeable)
+        let mut raw = RawArray::new(data, shape, &strides, dtype, writeable);
+        raw.set_order(Order::C);
+        raw
     }
 
     /// A 0-d view of one element.
@@ -156,11 +158,16 @@ impl RawArray {
         self.is_aligned() && !self.dtype.is_swapped()
     }
 
-    /// Recomputes the contiguity and alignment flags.
-    pub fn update_flags(&mut self) {
+    /// Recomputes the contiguity flags.
+    pub fn update_contiguity(&mut self) {
         let (c, f) = contiguity(&self.shape, &self.strides, self.itemsize() as isize);
         self.flags.set(ArrayFlags::C_CONTIGUOUS, c);
         self.flags.set(ArrayFlags::F_CONTIGUOUS, f);
+    }
+
+    /// Recomputes the contiguity and alignment flags.
+    pub fn update_flags(&mut self) {
+        self.update_contiguity();
         let aligned = is_aligned_for(
             self.data,
             &self.shape,
@@ -184,6 +191,26 @@ impl RawArray {
         };
         out.update_flags();
         out
+    }
+
+    /// The same memory with other axes and without gaps, in C order, or in Fortran order for
+    /// [`Order::F`].
+    pub fn with_order(&self, shape: &[isize], order: Order) -> RawArray {
+        let mut out = self.with_layout(shape, &strides_for(shape, self.itemsize(), order));
+        out.set_order(order);
+        out
+    }
+
+    /// Sets the contiguity flags for strides from [`strides_for`] (`_array_fill_strides`). They
+    /// only differ from what the strides say if the elements have no size: then arrays with
+    /// several axes have just the order that they were made with.
+    pub fn set_order(&mut self, order: Order) {
+        let is_both =
+            self.shape.contains(&0) || self.shape.iter().filter(|&&len| len != 1).count() <= 1;
+        self.flags
+            .set(ArrayFlags::C_CONTIGUOUS, is_both || order != Order::F);
+        self.flags
+            .set(ArrayFlags::F_CONTIGUOUS, is_both || order == Order::F);
     }
 
     /// Same memory seen with other axes; `axes` is a permutation.
@@ -522,6 +549,12 @@ mod tests {
         let empty = view(&[0, 3], &[5, 7]);
         assert!(empty.is_c_contiguous() && empty.is_f_contiguous() && empty.is_aligned());
         assert!(!view(&[4], &[4]).is_aligned());
+        // The strides of elements without a size say nothing.
+        let void = RawArray::contiguous(64 as *mut u8, &[2, 3], DType::void(0), true);
+        assert!(void.is_c_contiguous() && !void.is_f_contiguous());
+        assert!(void.with_order(&[2, 3], Order::F).is_fortran());
+        assert!(void.with_order(&[1, 3], Order::F).is_c_contiguous());
+        assert!(void.with_layout(&[2, 3], &[0, 0]).is_f_contiguous());
     }
 
     #[test]

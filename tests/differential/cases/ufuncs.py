@@ -22,6 +22,15 @@ CASES = [
     "f = np.frompyfunc(divmod, 2, 1)\na = np.array([1, 2, 3])\nf.at(a, [0, 1, 2], [1, 0, 1])",
     "f = np.frompyfunc(lambda x, y: 'a', 2, 1)\na = np.array([1, 2, 3])\nf.at(a, [0, 1], 1)",
     "a = np.array(['', '', ''], 'S')\nnp.add.at(a, [0, 1, 2], ['a', '\\xe4', '\\xfc'])",
+    # Signalling NaNs.
+    r"np.not_equal(np.frombuffer(b'\0\0\xa0\x7f' * 40, 'c8'), 0)",
+    r"np.logical_not(np.frombuffer(b'\0\0\xa0\x7f' * 20, 'f4'))",
+    r"np.logical_and(np.zeros(1, 'c8'), np.frombuffer(b'\0\0\xa0\x7f' * 2, 'c8'))",
+    r"np.less(1, np.frombuffer(b'\0\0\0\0\0\0\xa0\x7f', 'c8'))",
+    r"np.ceil(np.frombuffer(b'\0\x7d' * 20, 'f2'))",
+    r"np.frexp(np.frombuffer(b'\0\0\xa0\x7f' * 20, 'f4'))",
+    r"np.fmin(np.frombuffer(b'\0\0\xa0\x7f' * 20, 'f4'), 2)",
+    r"np.fmax(np.frombuffer(b'\0\0\xa0\x7f' * 20, 'f4')[::-1], 2)",
     # Errors of single elements, after which the others are calculated, or not.
     "a = np.array([1, 2, 3, 4], 'i4')\nnp.multiply.at(a, [0, 1, 2, 3], np.array(['3', 'b', 'a', '2'], 'T'))",
     "a = np.array([1, 2, 3, 4], 'i4')\nnp.multiply.at(a, [0, 1, 2, 3], ['3', 'b', 'a', '2'])",

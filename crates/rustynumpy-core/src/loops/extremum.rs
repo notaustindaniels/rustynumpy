@@ -7,8 +7,8 @@
 
 use super::drive::{Column, broadcast_value, independent, is_reduction, zip};
 use super::isa::Body;
-use super::vector::{self, per_vector};
-use crate::math::{Float, fpstatus};
+use super::vector::{self, has_vector_strides, per_vector};
+use crate::math::{Float, fpstatus, real};
 use std::hint::black_box;
 use std::marker::PhantomData;
 
@@ -55,6 +55,18 @@ fn extremum<T: Float, const MAX: bool, const IGNORE_NAN: bool>(a: T, b: T) -> T 
     if greater || unordered { a } else { b }
 }
 
+/// The function for two numbers that NumPy does not put into vectors. It has the C
+/// functions for them, which do not ignore signalling NaNs.
+#[inline(always)]
+fn single_extremum<T: Float, const MAX: bool, const IGNORE_NAN: bool>(a: T, b: T) -> T {
+    match (MAX, IGNORE_NAN) {
+        (true, false) => real::maximum(a, b),
+        (false, false) => real::minimum(a, b),
+        (true, true) => real::fmax(a, b),
+        (false, true) => real::fmin(a, b),
+    }
+}
+
 /// [`extremum`] of the elements of two vectors.
 ///
 /// # Safety
@@ -97,8 +109,8 @@ fn is_ordered<T: Float>(x: T) -> bool {
 /// exchanged, as a mask that starts with the first of them.
 ///
 /// NumPy calls the C functions `fmax` and `fmin` where it does not use vectors. The
-/// compiler replaced the calls by instructions, and because it considers the functions to
-/// be commutative, it chose an order of the operands for each copy of the code.
+/// compiler considers them to be commutative, and chose an order of the operands for each
+/// copy of the code.
 #[inline(always)]
 fn exchanged<T, const N: usize>(strides: [isize; 3]) -> u32 {
     if !cfg!(target_arch = "x86_64") {
@@ -162,19 +174,18 @@ unsafe fn elementwise<T: Float, const MAX: bool, const IGNORE_NAN: bool, const N
                 return overlapping::<T, MAX, IGNORE_NAN, N>(x, y, to, n, exchanged);
             }
         }
-        let f = zip(extremum::<T, MAX, IGNORE_NAN>);
-        if exchanged == 0 || !independent {
-            return f.run::<0>(args, dims, steps);
+        if !independent || !has_vector_strides::<T>(N * size_of::<T>(), &[a.1, b.1], r.1) {
+            return zip(single_extremum::<T, MAX, IGNORE_NAN>).run::<0>(args, dims, steps);
         }
         let whole = n - n % N;
-        f.run::<0>(args, &[whole as isize], steps);
+        zip(extremum::<T, MAX, IGNORE_NAN>).run::<0>(args, &[whole as isize], steps);
         for i in whole..n {
             let at = |k: usize| args[k].wrapping_offset(i as isize * steps[k]).cast::<T>();
             let (x, y) = (at(0).read(), at(1).read());
             at(2).write(if exchanged >> (i - whole) & 1 == 1 {
-                extremum::<T, MAX, IGNORE_NAN>(y, x)
+                single_extremum::<T, MAX, IGNORE_NAN>(y, x)
             } else {
-                extremum::<T, MAX, IGNORE_NAN>(x, y)
+                single_extremum::<T, MAX, IGNORE_NAN>(x, y)
             });
         }
     }
@@ -193,14 +204,20 @@ unsafe fn overlapping<T: Float, const MAX: bool, const IGNORE_NAN: bool, const N
     n: usize,
     exchanged: u32,
 ) {
-    let compute = |i: usize, exchanged: u32| {
+    // `rest` is the number of elements at the end for which NumPy does not use vectors.
+    let compute = |i: usize, rest: usize| {
         let (x, y) = (a(i), b(i));
         // SAFETY: forwarded from the caller; `i + N` is at most `n`.
         unsafe {
             let mut extrema = vector_extremum::<T, MAX, IGNORE_NAN, N>(x, y);
-            for k in 0..N {
-                if exchanged >> k & 1 == 1 && x[k] == y[k] {
-                    extrema[k] = x[k];
+            if IGNORE_NAN {
+                for k in 0..rest {
+                    let at = N - rest + k;
+                    extrema[at] = if exchanged >> k & 1 == 1 {
+                        single_extremum::<T, MAX, IGNORE_NAN>(y[at], x[at])
+                    } else {
+                        single_extremum::<T, MAX, IGNORE_NAN>(x[at], y[at])
+                    };
                 }
             }
             r.add(i).cast::<[T; N]>().write(extrema);
@@ -214,7 +231,7 @@ unsafe fn overlapping<T: Float, const MAX: bool, const IGNORE_NAN: bool, const N
         // The last vector contains some elements for the second time. That is harmless even
         // if the result replaces an input: combining it with the other one again does not
         // change it.
-        compute(n - N, exchanged << (N - n % N));
+        compute(n - N, n % N);
     }
 }
 
@@ -274,9 +291,9 @@ unsafe fn reduce_slice<T: Float, const MAX: bool, const IGNORE_NAN: bool, const 
     let exchanged = IGNORE_NAN && cfg!(target_arch = "x86_64") && N > 2;
     rest.iter().fold(acc, |acc, &x| {
         if exchanged {
-            extremum::<T, MAX, IGNORE_NAN>(x, acc)
+            single_extremum::<T, MAX, IGNORE_NAN>(x, acc)
         } else {
-            extremum::<T, MAX, IGNORE_NAN>(acc, x)
+            single_extremum::<T, MAX, IGNORE_NAN>(acc, x)
         }
     })
 }
@@ -355,7 +372,7 @@ fn reduce_strided<T: Float, const MAX: bool, const IGNORE_NAN: bool>(
     init: T,
     items: Column<T>,
 ) -> T {
-    let op = extremum::<T, MAX, IGNORE_NAN>;
+    let op = single_extremum::<T, MAX, IGNORE_NAN>;
     let n = items.len();
     if n < 8 {
         return items.fold(init, op);

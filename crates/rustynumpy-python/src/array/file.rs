@@ -7,7 +7,7 @@ use super::shape::resize_memory;
 use crate::descr::construct::optional_descr;
 use crate::function_override::honour_like;
 use crate::prelude::*;
-use crate::support::convert::{text_arg, with_bytes};
+use crate::support::convert::{parsed_long, parsed_ssize, text_arg, text_or_buffer};
 use crate::support::detach_if;
 use libc::{FILE, SEEK_CUR, SEEK_END, SEEK_SET, off_t};
 use pyo3::exceptions::{PyOSError, PyTypeError, PyValueError};
@@ -231,11 +231,22 @@ fn fspath<'py>(file: &Obj<'py>) -> PyResult<Obj<'py>> {
     }
 }
 
+/// An argument with the format `s` that is empty by default.
+fn optional_text<'a>(obj: Option<&'a Obj<'_>>, func: &str, position: usize) -> PyResult<&'a str> {
+    obj.map_or(Ok(""), |obj| text_arg(obj, func, position))
+}
+
 /// `ndarray.tofile(file, sep="", format="%s")`
 pub fn tofile<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    let ([file], [sep, format]) = args.parse_c("tofile", ["file"], ["sep", "format"])?;
-    let sep = sep.map_or(Ok(""), |sep| text_arg(sep, "tofile", 2))?;
-    let format = format.map_or(Ok(""), |format| text_arg(format, "tofile", 3))?;
+    let (file, sep, format) = args.parse_c_with(
+        "tofile",
+        ["file"],
+        ["sep", "format"],
+        |[file], [sep, format]| {
+            let (file, sep) = (file?, optional_text(sep, "tofile", 2)?);
+            Ok((file, sep, optional_text(format, "tofile", 3)?))
+        },
+    )?;
     with_stream(&fspath(file)?, c"wb", |stream| match sep {
         "" => write_binary(slf, stream),
         _ => write_text(slf, stream, sep, format),
@@ -440,22 +451,29 @@ fn has_text(dtype: &DType, times: bool) -> bool {
 
 /// `np.fromstring(string, dtype=float, count=-1, *, sep, like=None)`
 pub fn fromstring<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    let ([string], [dtype, count, sep, like]) =
-        args.parse_c("fromstring", ["string"], ["dtype", "count", "sep", "$like"])?;
-    with_bytes(string, "fromstring", 1, |text| {
-        let descr = optional_descr(dtype)?;
-        let count = count.map_or(Ok(-1), |count| count.extract::<isize>())?;
-        let sep = sep.map_or(Ok(""), |sep| text_arg(sep, "fromstring", 4))?;
-        honour_like!("fromstring", like, args);
-        if sep.is_empty() {
-            return Err(PyValueError::new_err(
-                "The binary mode of fromstring is removed, use frombuffer instead",
-            ));
-        }
-        let descr = descr.unwrap_or_else(|| PyDescr::builtin(py, TypeNum::Double));
-        let count = usize::try_from(count).ok();
-        Ok(from_text(py, text, descr.dtype(), count, sep)?.into_any())
-    })
+    let (text, descr, count, sep, like) = args.parse_c_with(
+        "fromstring",
+        ["string"],
+        ["dtype", "count", "sep", "$like"],
+        |[string], [dtype, count, sep, like]| {
+            Ok((
+                text_or_buffer(string?, "fromstring", 1)?,
+                optional_descr(dtype)?,
+                count.map_or(Ok(-1), parsed_ssize)?,
+                optional_text(sep, "fromstring", 4)?,
+                like,
+            ))
+        },
+    )?;
+    honour_like!("fromstring", like, args);
+    if sep.is_empty() {
+        return Err(PyValueError::new_err(
+            "The binary mode of fromstring is removed, use frombuffer instead",
+        ));
+    }
+    let descr = descr.unwrap_or_else(|| PyDescr::builtin(py, TypeNum::Double));
+    let count = usize::try_from(count).ok();
+    Ok(from_text(py, text.bytes(), descr.dtype(), count, sep)?.into_any())
 }
 
 /// Reads numbers with a separator between them (`PyArray_FromString`).
@@ -484,15 +502,21 @@ pub fn from_text<'py>(
 
 /// `np.fromfile(file, dtype=float, count=-1, sep="", offset=0, *, like=None)`
 pub fn fromfile<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    let ([file], [dtype, count, sep, offset, like]) = args.parse_c(
+    let (file, descr, count, sep, offset, like) = args.parse_c_with(
         "fromfile",
         ["file"],
         ["dtype", "count", "sep", "offset", "$like"],
+        |[file], [dtype, count, sep, offset, like]| {
+            Ok((
+                file?,
+                optional_descr(dtype)?,
+                count.map_or(Ok(-1), parsed_ssize)?,
+                optional_text(sep, "fromfile", 4)?,
+                offset.map_or(Ok(0), parsed_long)?,
+                like,
+            ))
+        },
     )?;
-    let descr = optional_descr(dtype)?;
-    let count = count.map_or(Ok(-1), |count| count.extract::<isize>())?;
-    let sep = sep.map_or(Ok(""), |sep| text_arg(sep, "fromfile", 4))?;
-    let offset = offset.map_or(Ok(0), |offset| offset.extract::<off_t>())?;
     honour_like!("fromfile", like, args);
     let file = fspath(file)?;
     if offset != 0 && !sep.is_empty() {

@@ -7,6 +7,7 @@ use crate::array::ctors::{Wanted, from_any};
 use crate::datetime::convert as time;
 use crate::descr::construct::optional_descr;
 use crate::prelude::*;
+use crate::support::convert::wrong_argument;
 use crate::support::deprecated;
 use pyo3::exceptions::*;
 use pyo3::types::{PyComplex, PyInt};
@@ -300,12 +301,12 @@ fn zeroed_void<'py>(cls: &Bound<'py, PyType>, length: &Obj<'py>) -> PyResult<Obj
 /// `multiarray.scalar(dtype, obj)`, which recreates pickled scalars
 /// (`array_scalar`).
 pub fn scalar<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    let ([descr], [value]) = args.parse_c("scalar", ["dtype"], ["obj"])?;
-    let descr = descr.cast::<PyDescr>().map_err(|_| {
-        let name = crate::support::type_name_of(descr);
-        PyTypeError::new_err(format!(
-            "scalar() argument 1 must be numpy.dtype, not {name}"
-        ))
+    let (descr, value) = args.parse_c_with("scalar", ["dtype"], ["obj"], |[descr], [value]| {
+        let descr = descr?;
+        let descr = descr
+            .cast::<PyDescr>()
+            .map_err(|_| wrong_argument("scalar", 1, full_name!(".dtype"), descr))?;
+        Ok((descr, value))
     })?;
     let dtype = descr.dtype();
     let flags = dtype.flags();

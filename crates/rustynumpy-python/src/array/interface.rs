@@ -2,12 +2,12 @@
 //! `common.c`, `ctors.c`).
 
 use super::ctors::{Layout, Memory, Options, allocate, from_scalar, view_memory};
-use super::{coercion, set_dims};
+use super::{coercion, set_layout};
 use crate::descr::construct::from_object;
 use crate::prelude::*;
 use crate::scalar;
-use crate::support::attr;
 use crate::support::convert::int_arg;
+use crate::support::{View, attr};
 use pyo3::exceptions::*;
 use pyo3::types::PyInt;
 use rustynumpy_core::dims::MAXDIMS;
@@ -307,6 +307,7 @@ pub fn from_interface<'py>(obj: &Obj<'py>) -> PyResult<Option<Arr<'py>>> {
         }
         None => interface_scalar(obj, &descr, &shape)?,
     };
+    let mut layout = array.raw().detached();
     if let Some(strides) = iface.get_item("strides")?
         && !strides.is_none()
     {
@@ -318,18 +319,15 @@ pub fn from_interface<'py>(obj: &Obj<'py>) -> PyResult<Option<Arr<'py>>> {
                 "mismatch in length of strides and shape",
             ));
         }
-        let mut all: Dims = strides
-            .iter()
-            .map(|n| int_arg(&n))
-            .collect::<PyResult<_>>()?;
         // Those of a subarray dtype stay as they are.
-        all.extend_from_slice(&array.strides()[shape.len()..]);
-        let shape = Dims::from_slice(array.dims());
-        // SAFETY: the object vouches for its memory. Arrays with memory of their own have
-        // at most one element.
-        unsafe { set_dims(&array, &shape, &all)? };
-        array.update_flags();
+        for (stride, n) in layout.strides.iter_mut().zip(strides.iter()) {
+            *stride = int_arg(&n)?;
+        }
     }
+    layout.update_flags();
+    // SAFETY: the object vouches for its memory. Arrays with memory of their own have at most
+    // one element.
+    unsafe { set_layout(&array, &layout)? };
     Ok(Some(array))
 }
 
@@ -388,25 +386,10 @@ fn interface_memory<'py>(
         base = obj.clone();
     } else {
         base = if data.is_none() { obj.clone() } else { data };
-        let mut view = ffi::Py_buffer::new();
-        // SAFETY: the view is only used if a call succeeds. Like NumPy this
-        // relies on the memory staying where it is while the object lives.
-        unsafe {
-            if ffi::PyObject_GetBuffer(
-                base.as_ptr(),
-                &mut view,
-                ffi::PyBUF_WRITABLE | ffi::PyBUF_SIMPLE,
-            ) < 0
-            {
-                let _ = PyErr::take(py);
-                if ffi::PyObject_GetBuffer(base.as_ptr(), &mut view, ffi::PyBUF_SIMPLE) < 0 {
-                    return Err(PyErr::fetch(py));
-                }
-                flags.set(ArrayFlags::WRITEABLE, false);
-            }
-            ptr = view.buf.cast();
-            ffi::PyBuffer_Release(&mut view);
-        }
+        // Like NumPy this relies on the memory staying where it is while the object lives.
+        let (view, writeable) = View::writeable_or_not(&base, ffi::PyBUF_SIMPLE)?;
+        flags.set(ArrayFlags::WRITEABLE, writeable);
+        ptr = view.buf.cast();
         if let Some(offset) = iface.get_item("offset")? {
             let offset: i64 = offset.extract().map_err(|_| {
                 PyTypeError::new_err("__array_interface__ offset must be an integer")

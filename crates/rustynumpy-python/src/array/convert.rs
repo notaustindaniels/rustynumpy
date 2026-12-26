@@ -1,12 +1,11 @@
 //! Conversions of whole arrays: copies, casts, views, raw bytes and lists
 //! (`convert.c` and the corresponding parts of `methods.c`).
 
-use super::creation::is_fortran;
 use super::ctors::{
     Layout, Memory, Options, allocate, fill_elements, new_copy, new_like, undecorate, view_as,
     view_memory,
 };
-use super::{assign, coercion, element, object, set_descr, set_dims, shape};
+use super::{assign, coercion, element, object, set_descr, set_layout, shape};
 use crate::casting::{can_cast_array_to, invalid_cast_error};
 use crate::descr::construct::{DTypeArg, from_object};
 use crate::prelude::*;
@@ -14,7 +13,7 @@ use crate::support::convert::*;
 use crate::support::deprecated;
 use pyo3::exceptions::*;
 use rustynumpy_core::dims::{MAXDIMS, normalize_index};
-use rustynumpy_core::dtype::{ByteOrderChange, is_view_safe_cast};
+use rustynumpy_core::dtype::is_view_safe_cast;
 use rustynumpy_core::raw::StridedLoop;
 use rustynumpy_core::{refs, transfer};
 use std::ptr::null_mut;
@@ -88,7 +87,7 @@ pub fn cast_to<'py>(array: &Arr<'py>, dtype: &DType, order: Order) -> PyResult<A
         Layout::fortran(order == Order::F),
         options,
     )?;
-    assign::copy_array(&result, array)?;
+    assign::assign_array(&result, &array.raw(), None, Casting::Unsafe)?;
     Ok(result)
 }
 
@@ -171,8 +170,10 @@ pub fn check_copyswap(dtype: &DType) -> PyResult<()> {
 }
 
 pub fn byteswap<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    let ([], [inplace]) = args.parse_c("byteswap", [], ["inplace"])?;
-    let array = if bool_arg(inplace, false)? {
+    let inplace = args.parse_c_with("byteswap", [], ["inplace"], |[], [inplace]| {
+        bool_arg(inplace, false)
+    })?;
+    let array = if inplace {
         slf.require_writeable("array to be byte-swapped")?;
         slf.clone()
     } else {
@@ -243,16 +244,24 @@ fn may_have_objects(dtype: &DType) -> bool {
 }
 
 pub fn getfield<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    let ([dtype], [offset]) = args.parse_c("getfield", ["dtype"], ["offset"])?;
-    let descr = from_object_or_default(dtype)?;
-    let offset = offset.map_or(Ok(0), parsed_int)?;
+    let (descr, offset) =
+        args.parse_c_with("getfield", ["dtype"], ["offset"], |[dtype], [offset]| {
+            let descr = from_object_or_default(dtype?)?;
+            Ok((descr, offset.map_or(Ok(0), parsed_int)?))
+        })?;
     Ok(field(slf, &descr, offset)?.into_any())
 }
 
 pub fn setfield<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    let ([value, dtype], [offset]) = args.parse_c("setfield", ["value", "dtype"], ["offset"])?;
-    let descr = from_object_or_default(dtype)?;
-    let offset = offset.map_or(Ok(0), parsed_int)?;
+    let (value, descr, offset) = args.parse_c_with(
+        "setfield",
+        ["value", "dtype"],
+        ["offset"],
+        |[value, dtype], [offset]| {
+            let (value, descr) = (value?, from_object_or_default(dtype?)?);
+            Ok((value, descr, offset.map_or(Ok(0), parsed_int)?))
+        },
+    )?;
     slf.require_writeable("assignment destination")?;
     assign::copy_object(&field(slf, &descr, offset)?, value)?;
     Ok(slf.py().None().into_bound(slf.py()))
@@ -309,52 +318,47 @@ pub fn item<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
 
 /// `PyArray_ToString`
 pub fn tobytes<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    let ([], [order]) = args.parse_c("tobytes", [], ["order"])?;
-    bytes_of(slf, order_arg(order, Order::C)?).map(Bound::into_any)
+    let order = args.parse_c_with("tobytes", [], ["order"], |[], [order]| {
+        order_arg(order, Order::C)
+    })?;
+    bytes_of(slf, order).map(Bound::into_any)
 }
 
-/// The elements of an array as raw memory (`PyArray_ToString`).
-pub fn bytes_of<'py>(slf: &Arr<'py>, mut order: Order) -> PyResult<Bound<'py, PyBytes>> {
-    if order == Order::Any {
-        order = if is_fortran(slf) { Order::F } else { Order::C };
-    }
+/// The elements of an array as raw memory (`PyArray_ToString`). `Keep` only makes a
+/// difference if elements have to be initialised, like objects and strings. Otherwise it is C
+/// order.
+pub fn bytes_of<'py>(slf: &Arr<'py>, order: Order) -> PyResult<Bound<'py, PyBytes>> {
     let py = slf.py();
-    let flags = slf.flags();
-    let nbytes = slf.size() * slf.itemsize();
+    let raw = slf.raw();
+    let order = match order {
+        Order::Any if raw.is_fortran() => Order::F,
+        Order::Any => Order::C,
+        order => order,
+    };
     let has_order = match order {
-        Order::C => flags.contains(ArrayFlags::C_CONTIGUOUS),
-        Order::F => flags.contains(ArrayFlags::F_CONTIGUOUS),
+        Order::C => raw.is_c_contiguous(),
+        Order::F => raw.is_f_contiguous(),
         _ => false,
     };
-    let contiguous;
-    let data = if has_order {
-        slf.data()
-    } else if !slf.dtype().has_refs() && order != Order::Keep {
-        let bytes = PyBytes::new_with(py, nbytes, |bytes| {
-            let mut dst =
-                RawArray::contiguous(bytes.as_mut_ptr(), slf.dims(), slf.dtype().clone(), true);
-            dst.strides = rustynumpy_core::raw::strides_for(slf.dims(), slf.itemsize(), order);
-            dst.update_flags();
+    if !has_order && !raw.dtype.has_refs() && !raw.dtype.needs_init() {
+        return PyBytes::new_with(py, raw.nbytes(), |bytes| {
+            let start = RawArray::scalar(bytes.as_mut_ptr(), raw.dtype.clone());
+            let dst = start.with_order(&raw.shape, order);
             // SAFETY: the buffer has room for all elements.
-            unsafe { transfer::assign_array(&dst, &slf.raw(), None, Casting::Unsafe).or_raise() }
-        })?;
-        return Ok(bytes);
-    } else {
-        contiguous = shape::raveled(slf, order)?;
-        contiguous.data()
+            unsafe { transfer::assign_array(&dst, &raw, None, Casting::Unsafe).or_raise() }
+        });
+    }
+    let contiguous = match has_order {
+        true => slf.clone(),
+        false => shape::raveled(slf, order)?,
     };
-    // SAFETY: a contiguous array of this size.
-    let bytes = unsafe {
-        std::slice::from_raw_parts(
-            if nbytes == 0 {
-                std::ptr::dangling()
-            } else {
-                data
-            },
-            nbytes,
-        )
+    // New arrays have room for strings without a length.
+    let data = match raw.nbytes() {
+        0 => &[],
+        // SAFETY: an array without gaps, with elements that are at least as large.
+        nbytes => unsafe { std::slice::from_raw_parts(contiguous.data(), nbytes) },
     };
-    element::new_bytes(py, bytes)
+    element::new_bytes(py, data)
 }
 
 /// `arr.tolist()` (`recursive_tolist`)
@@ -611,12 +615,18 @@ fn compatible_layout<'py>(
 
 fn replace_dtype<'py>(array: &Arr<'py>, descr: &Descr<'py>) -> PyResult<()> {
     let (descr, shape, strides) = compatible_layout(array, descr)?;
+    let mut layout = RawArray {
+        shape,
+        strides,
+        dtype: descr.dtype().clone(),
+        ..array.raw().detached()
+    };
+    layout.update_flags();
     // SAFETY: the layout covers the same memory.
     unsafe {
-        set_dims(array, &shape, &strides)?;
+        set_layout(array, &layout)?;
         set_descr(array, &descr);
     }
-    array.update_flags();
     Ok(())
 }
 
@@ -654,11 +664,14 @@ pub fn setflags<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>>
                 "cannot set WRITEBACKIFCOPY flag to True",
             ));
         }
-        slf.set_flag(ArrayFlags::WRITEBACKIFCOPY, false);
-        // SAFETY: as above; the base is no longer used.
-        unsafe {
-            let base = std::mem::replace(&mut (*slf.as_array_ptr()).base, null_mut());
-            ffi::Py_XDECREF(base);
+        // NumPy also takes away the base of views, which then use memory that may be gone.
+        if slf.flags().contains(ArrayFlags::WRITEBACKIFCOPY) {
+            slf.set_flag(ArrayFlags::WRITEBACKIFCOPY, false);
+            // SAFETY: as above; the array has its own memory.
+            unsafe {
+                let base = std::mem::replace(&mut (*slf.as_array_ptr()).base, null_mut());
+                ffi::Py_XDECREF(base);
+            }
         }
     }
     if let Some(write) = write {

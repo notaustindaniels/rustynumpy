@@ -32,6 +32,23 @@ pub fn priority(obj: &Obj<'_>, default: f64) -> f64 {
     }
 }
 
+/// The class of a new array for the elements of several others: that of the one with the highest
+/// priority, or `None` for `ndarray` (`PyArray_GetSubType`).
+pub fn class_among<'a, 'py: 'a>(
+    arrays: impl IntoIterator<Item = &'a Arr<'py>>,
+) -> Option<Bound<'py, PyType>> {
+    let (mut class, mut highest) = (None, PRIORITY);
+    for array in arrays {
+        if !array.is_base_class() {
+            let priority = priority(array.as_any(), 0.0);
+            if priority > highest {
+                (class, highest) = (Some(array.get_type()), priority);
+            }
+        }
+    }
+    class
+}
+
 /// Whether the operator method of `slf` should return `NotImplemented` so that
 /// `other` gets its turn (`binop_should_defer`).
 pub fn should_defer(slf: &Obj<'_>, other: &Obj<'_>, inplace: bool) -> bool {

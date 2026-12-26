@@ -18,10 +18,18 @@ use std::ffi::{CStr, CString, c_char};
 
 /// `_place(input, mask, vals)`
 pub fn place<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    let ([array, mask, values], []) = args.parse_c("place", ["input", "mask", "vals"], [])?;
-    let Ok(array) = array.cast::<PyArray>() else {
-        return Err(wrong_argument("place", 1, full_name!(".ndarray"), array));
-    };
+    let (array, mask, values) = args.parse_c_with(
+        "place",
+        ["input", "mask", "vals"],
+        [],
+        |[array, mask, values], []| {
+            let array = array?;
+            let array = array
+                .cast::<PyArray>()
+                .map_err(|_| wrong_argument("place", 1, full_name!(".ndarray"), array))?;
+            Ok((array, mask?, values?))
+        },
+    )?;
     array.require_writeable("WRITEBACKIFCOPY base")?;
     check_copyswap(array.dtype())?;
     // SAFETY: the array is valid.
@@ -200,11 +208,6 @@ pub fn ravel_multi_index<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult
     let result =
         unsafe { index::ravel_multi_index(items, &dims, |axis| modes[axis], order) }.or_raise()?;
     unwrap_0d(PyArray::from_allocated(py, result)?)
-}
-
-fn is_sequence(obj: &Obj<'_>) -> bool {
-    // SAFETY: a plain check.
-    unsafe { ffi::PySequence_Check(obj.as_ptr()) != 0 }
 }
 
 /// An array object along with its description for the engine.

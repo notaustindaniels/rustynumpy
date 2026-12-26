@@ -5,137 +5,162 @@ use super::ArrayObject;
 use super::ctors::{Layout, Memory, Options, allocate, fill_none, view_memory};
 use crate::descr::construct::from_object;
 use crate::prelude::*;
-use crate::support::convert::{Chunk, buffer_arg, optional_shape_arg, order_arg, shape_arg};
-use crate::support::{deprecated, runtime_warning};
+use crate::support::convert::{
+    Chunk, buffer_arg, optional_shape_arg, order_arg, parsed_long_long, shape_arg,
+};
+use crate::support::{View, deprecated, runtime_warning};
 use pyo3::exceptions::{PyTypeError, PyValueError};
+use rustynumpy_core::alloc::allocation_size;
+use rustynumpy_core::raw::strides_for;
+use rustynumpy_core::shape::strides_fit;
 use rustynumpy_core::{dims, transfer};
 use std::ffi::c_int;
 use std::ptr::null_mut;
 
 /// `ndarray(shape, dtype=None, buffer=None, offset=0, strides=None, order=None)`
+/// (`array_new`)
 pub fn new<'py>(cls: &Bound<'py, PyType>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let py = cls.py();
-    let ([shape], [dtype, buffer, offset, strides, order]) = args.parse_c(
+    let (shape, descr, buffer, offset, strides, order) = args.parse_c_with(
         "ndarray",
         ["shape"],
         ["dtype", "buffer", "offset", "strides", "order"],
+        |[shape], [dtype, buffer, offset, strides, order]| {
+            Ok((
+                shape_arg(shape?)?,
+                dtype.map(|dtype| from_object(dtype, false)).transpose()?,
+                buffer_arg(buffer)?,
+                offset.map_or(Ok(0), parsed_long_long)? as isize,
+                optional_shape_arg(strides)?,
+                order_arg(order, Order::C)?,
+            ))
+        },
     )?;
-    let mut shape = shape_arg(shape)?;
-    let descr = match dtype.filter(|dtype| !dtype.is_none()) {
-        Some(dtype) => from_object(dtype, false)?,
-        None => PyDescr::builtin(py, TypeNum::Double),
+    let descr = descr.unwrap_or_else(|| PyDescr::builtin(py, TypeNum::Double));
+    let order = match order {
+        Order::F => Order::F,
+        _ => Order::C,
     };
-    let buffer = buffer_arg(buffer)?;
-    let offset = offset.map_or(Ok(0), |offset| offset.extract::<i64>())? as isize;
-    let strides = optional_shape_arg(strides)?;
-    let fortran = order_arg(order, Order::C)? == Order::F;
-    let itemsize = descr.dtype().itemsize() as isize;
+    let itemsize = descr.dtype().itemsize();
     if let Some(strides) = &strides {
         if strides.len() != shape.len() {
             return Err(PyValueError::new_err(
                 "strides, if given, must be the same length as shape",
             ));
         }
-        let (nbytes, offset) = buffer
-            .as_ref()
-            .map_or((0, 0), |buffer| (buffer.len as isize, offset));
-        if !strides_fit(itemsize, nbytes, offset, &shape, strides) {
+        // No memory stands for as much as an array without gaps needs.
+        let (nbytes, offset) = match &buffer {
+            Some(buffer) if buffer.len != 0 => (buffer.len as isize, offset),
+            Some(_) => (nbytes_of(&shape, itemsize), offset),
+            None => (nbytes_of(&shape, itemsize), 0),
+        };
+        let memory = offset.wrapping_neg()..nbytes.wrapping_sub(offset);
+        if !strides_fit(&shape, strides, itemsize, memory) {
             return Err(PyValueError::new_err(
                 "strides is incompatible with shape of requested array and size of buffer",
             ));
         }
     }
-    let Some(Chunk {
-        data,
-        len,
-        writeable,
-        base,
-    }) = buffer
-    else {
-        let layout = match &strides {
-            Some(strides) => Layout::Strides(strides),
-            None => Layout::fortran(fortran),
-        };
-        let options = Options {
-            subtype: Some(cls),
-            allow_empty_string: true,
-            ..Options::default()
-        };
-        let array = allocate(py, descr.dtype(), &shape, layout, options)?;
-        fill_none(&array)?;
-        return Ok(array.into_any());
-    };
-    if descr.dtype().num() == TypeNum::VString {
+    let strides = strides.filter(|strides| !strides.is_empty());
+    match buffer {
+        Some(buffer) => over_buffer(cls, &descr, shape, buffer, offset, strides, order),
+        None => {
+            let layout = match &strides {
+                Some(strides) => Layout::Strides(strides),
+                None => Layout::fortran(order == Order::F),
+            };
+            let options = Options {
+                subtype: Some(cls),
+                allow_empty_string: true,
+                ..Options::default()
+            };
+            let array = allocate(py, descr.dtype(), &shape, layout, options)?;
+            fill_none(&array)?;
+            Ok(array.into_any())
+        }
+    }
+}
+
+/// The number of bytes of an array, whether it can exist or not.
+fn nbytes_of(shape: &[isize], itemsize: usize) -> isize {
+    dims::product(shape).wrapping_mul(itemsize as isize)
+}
+
+/// The part of [`new`] for a buffer.
+fn over_buffer<'py>(
+    cls: &Bound<'py, PyType>,
+    descr: &Descr<'py>,
+    mut shape: Dims,
+    buffer: Chunk<'py>,
+    offset: isize,
+    strides: Option<Dims>,
+    order: Order,
+) -> PyResult<Obj<'py>> {
+    let dtype = descr.dtype();
+    let itemsize = dtype.itemsize();
+    if dtype.num() == TypeNum::VString {
         return Err(PyTypeError::new_err(format!(
             "cannot create a {} array from a buffer",
             descr.str()?
         )));
     }
+    let len = buffer.len as isize;
+    let too_small = || PyTypeError::new_err("buffer is too small for requested array");
     if shape[..] == [-1] {
         if itemsize == 0 {
+            // NumPy crashes.
             return Err(PyValueError::new_err("itemsize cannot be zero in type"));
         }
-        shape[0] = (len as isize - offset) / itemsize;
-    } else if strides.is_none()
-        && (len as isize)
-            < offset.saturating_add(
-                itemsize.saturating_mul(dims::checked_product(&shape).unwrap_or(isize::MAX)),
-            )
-    {
-        return Err(PyTypeError::new_err(
-            "buffer is too small for requested array",
+        shape[0] = len.wrapping_sub(offset) / itemsize as isize;
+    } else if strides.is_none() && len < offset.wrapping_add(nbytes_of(&shape, itemsize)) {
+        return Err(too_small());
+    }
+
+    // NumPy does not look any closer, and has arrays outside of the buffer with a negative
+    // offset, with strides for an empty buffer, and with strides and the shape -1.
+    let nbytes = allocation_size(&shape, itemsize).or_raise()?;
+    let memory = offset.wrapping_neg()..len.wrapping_sub(offset);
+    let whole;
+    let steps = match &strides {
+        Some(strides) => strides,
+        None => {
+            whole = strides_for(&shape, itemsize, order);
+            &whole
+        }
+    };
+    if nbytes > 0 && !strides_fit(&shape, steps, itemsize, memory) {
+        return Err(too_small());
+    }
+    if nbytes > 0 && dtype.has_refs() && !has_same_objects(&buffer.base, dtype, offset, steps) {
+        return Err(PyValueError::new_err(
+            "cannot create an OBJECT array from memory buffer",
         ));
     }
+
     let mut flags = ArrayFlags::NONE;
-    flags.set(ArrayFlags::WRITEABLE, writeable);
-    flags.set(ArrayFlags::F_CONTIGUOUS, fortran);
+    flags.set(ArrayFlags::WRITEABLE, buffer.writeable);
+    flags.set(ArrayFlags::F_CONTIGUOUS, order == Order::F);
     let memory = Memory {
-        data: data.wrapping_offset(offset),
+        data: buffer.data.wrapping_offset(offset),
         strides: strides.as_deref(),
         flags,
-        base: Some(base),
+        base: Some(buffer.base),
         subtype: Some(cls),
         finalize: None,
     };
-    // SAFETY: the size of the buffer was checked, and the base keeps it alive.
-    unsafe { view_memory(&descr, &shape, memory).map(Bound::into_any) }
+    // SAFETY: all elements lie in the buffer, which the base keeps alive.
+    unsafe { view_memory(descr, &shape, memory).map(Bound::into_any) }
 }
 
-/// Whether an array with this layout stays inside a buffer of `nbytes` in which
-/// it starts at `offset` (`PyArray_CheckStrides`). With `nbytes` 0 the buffer is
-/// just large enough for a contiguous array.
-pub fn strides_fit(
-    itemsize: isize,
-    nbytes: isize,
-    offset: isize,
-    shape: &[isize],
-    strides: &[isize],
-) -> bool {
-    let nbytes = match nbytes {
-        0 => match dims::checked_product(shape).and_then(|n| n.checked_mul(itemsize)) {
-            Some(n) => n,
-            None => return false,
-        },
-        n => n,
-    };
-    let (mut low, mut high) = (0isize, 0isize);
-    for (&n, &stride) in shape.iter().zip(strides) {
-        if n == 0 {
-            // Without elements nothing is out of bounds.
-            return true;
-        }
-        let Some(extent) = (n - 1).checked_mul(stride) else {
-            return false;
-        };
-        let bound = if extent < 0 { &mut low } else { &mut high };
-        match bound.checked_add(extent) {
-            Some(sum) => *bound = sum,
-            None => return false,
-        }
-    }
-    high.checked_add(itemsize)
-        .is_some_and(|end| end <= nbytes - offset)
-        && low >= -offset
+/// Whether the elements of an array in the memory of `owner` are such as this has itself, so
+/// that they are valid even if they contain references. They must not be empty.
+fn has_same_objects(owner: &Obj<'_>, dtype: &DType, offset: isize, strides: &[isize]) -> bool {
+    let itemsize = dtype.itemsize() as isize;
+    let is_same_dtype = owner
+        .cast::<PyArray>()
+        .is_ok_and(|owner| owner.dtype() == dtype);
+    let mut steps = strides.iter().chain([&offset]);
+    is_same_dtype && steps.all(|step| step % itemsize == 0)
 }
 
 /// `repr(arr)`, done by `numpy._core.arrayprint`.
@@ -177,7 +202,8 @@ pub fn require_writeable(array: &Arr<'_>, name: &str) -> PyResult<()> {
 /// array is writeable: they cannot tell the array object that there was a warning.
 #[inline]
 pub fn might_be_written(array: &Arr<'_>) -> PyResult<()> {
-    if array.flags().contains(ArrayFlags::WARN_ON_WRITE) {
+    let flags = array.flags();
+    if flags.contains(ArrayFlags::WARN_ON_WRITE | ArrayFlags::WRITEABLE) {
         warn_on_write(array)?;
     }
     Ok(())
@@ -206,21 +232,7 @@ pub fn can_be_writeable(array: &Arr<'_>) -> bool {
 }
 
 fn buffer_is_writeable(obj: &Obj<'_>) -> bool {
-    let mut view = ffi::Py_buffer::new();
-    // SAFETY: the view is only released if the call succeeds.
-    unsafe {
-        if ffi::PyObject_GetBuffer(
-            obj.as_ptr(),
-            &mut view,
-            ffi::PyBUF_WRITABLE | ffi::PyBUF_SIMPLE,
-        ) < 0
-        {
-            ffi::PyErr_Clear();
-            return false;
-        }
-        ffi::PyBuffer_Release(&mut view);
-    }
-    true
+    View::of(obj, ffi::PyBUF_WRITABLE | ffi::PyBUF_SIMPLE).is_ok()
 }
 
 #[cold]

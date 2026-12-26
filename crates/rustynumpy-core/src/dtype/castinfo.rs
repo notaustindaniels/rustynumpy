@@ -9,7 +9,7 @@
 use super::promote::{DTypeClass, OpType, dtype_for_scalar, is_parametric};
 use super::user::{Resolved, find_cast};
 use super::{DType, DatetimeMeta, Detail, Field, Title, TypeNum};
-use crate::error::{Error, Result};
+use crate::error::{CastError, Error, Result};
 use crate::flags::Casting;
 use crate::vstring::VStringInfo;
 use rnp_datetime::cast::{StringEncoding, time_to_string_itemsize};
@@ -586,10 +586,10 @@ pub fn cast_to_class(from: &DType, class: TypeNum) -> Result<DType> {
     }
     match resolve_cast_to_class(from, class) {
         Ok((dtype, _)) => Ok(dtype),
-        Err(error) => Err(Error::type_(format!(
-            "cannot cast dtype {from} to {}.",
-            DTypeClass::Num(class).repr()
-        ))
+        Err(error) => Err(Error::cast(CastError::NoInstance {
+            from: from.clone(),
+            class: DTypeClass::Num(class),
+        })
         .caused_by(error)),
     }
 }
