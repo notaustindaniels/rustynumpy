@@ -160,6 +160,12 @@ impl Array {
         self.handle.borrow()
     }
 
+    /// [`Array::borrow`], unless that takes more than a look.
+    #[inline]
+    fn try_borrow(&self) -> Option<Ref<'_, NdArray>> {
+        if dtype::renames::happened() { None } else { self.handle.try_borrow().ok() }
+    }
+
     /// Follow the dtype object, whose `names` somebody may have changed.
     #[cold]
     fn adopt_names(&self) {
@@ -205,7 +211,7 @@ impl Array {
         let own = self.borrow().dtype().clone();
         let base = self.base(py);
         let object = match base.as_ref().and_then(types::data::<Array>) {
-            Some(base) if base.borrow().dtype().is_same(&own) => base.dtype_object(py)?,
+            Some(base) if base.borrow().dtype().is_copy_of(&own) => base.dtype_object(py)?,
             _ => dtype::object(py, &own)?,
         };
         if self.borrow().dtype().is_same(&own) {

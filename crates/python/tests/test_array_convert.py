@@ -163,17 +163,16 @@ np.array(['a',None]).astype('S')
 np.arange(3).astype('M8[s]')
 np.arange(3).astype('m8[s]')
 
-# late: needs Y3
+# late: needs Y3 (Y3 is there, but the methods that pick elements are not)
 np.arange(3).take([1,2])
 np.arange(3).put([1],[2])
 np.arange(3).repeat(2)
 np.arange(3).nonzero()
 np.arange(4).compress([1,0,1])
 
-# late: needs Y3
+# late: needs Y3 (Y3 is there, but the method dot is not)
 np.arange(4).dot(np.arange(4))
 
-# late: needs Y3
 np.arange(4).searchsorted(2)
 
 np.arange(4).argsort()
@@ -218,10 +217,38 @@ np.array([3,1,2]).searchsorted([1,2],sorter=[1.,2,0])
 np.array([3,1,2]).searchsorted([1,2],sorter=[1,2,9])
 np.arange(4).searchsorted([1],side='x')
 
-# late: needs Y3
-np.array([1.5,2],'g').tolist()
-np.array([1.5,2],'G').tolist()
-np.array([1.5,2],'G').item(0)
+a=np.zeros(2,[('o','O'),('b','i4'),('c','i4')]);; b=a[['b','c']];; b.view((np.record,b.dtype)).dtype, b.view(b.dtype).base is b
+a=np.zeros(2,[('o','O'),('b','i4'),('c','i4')]).view(np.recarray);; a[0][['b','c']], a[['b','c']]
+a=np.zeros(2,[('o','O'),('b','i4'),('c','i4')]);; b=a[['b','c']];; b.view('V16')
+a=np.zeros(2,[('o','O'),('b','i4'),('c','i4')]);; b=a[['b','c']];; b[0]=(1,2);; b.view(b.dtype)[1]=(3,4);; a
+a=np.zeros(4,[('o','O'),('b','i4'),('c','i4')]);; b=a[['b','c']];; b[1:], b[::-1], b[2]
+a=np.zeros(4,[('o','O'),('b','i4'),('c','i4')]);; b=a[['b','c']];; b.reshape(2,2).T, b.reshape(2,2).ravel(), b[None], b.swapaxes(0,0)
+a=np.zeros(4,[('o','O'),('b','i4'),('c','i4')]);; a['o']=['x','y','z','w'];; b=a[['b','c']];; b[...]=(5,6);; b[1:]=b[:-1].copy();; a
+a=np.zeros(4,[('o','O'),('b','i4'),('c','i4')]);; a['o']=['x','y','z','w'];; b=a[['b','c']];; c=b.copy();; c['b']=9;; b[...]=c;; a
+a=np.zeros(4,[('o','O'),('b','i4'),('c','i4')]);; a['o']=['x','y','z','w'];; b=a[['b','c']];; b.fill((1,2));; b.fill(0);; a
+a=np.zeros(4,[('o','O'),('b','i4'),('c','i4')]);; a['o']=['x','y','z','w'];; b=a[['b','c']];; b.byteswap(True);; a
+a=np.zeros(4,[('o','O'),('b','i4'),('c','i4')]);; a['o']=['x','y','z','w'];; b=a[['b','c']];; b[[0,2]]=b[[1,3]];; b[np.array([True]*4)]=(3,4);; a
+a=np.zeros(4,[('o','O'),('b','i4'),('c','i4')]);; b=a[['b','c']];; b[1].view((np.record,b.dtype)), b[1].tolist(), b[1].copy()
+a=np.zeros(4,[('o','O'),('b','i4'),('c','i4')]);; b=a[['b','c']];; x=b[1];; x['b']=5;; x[1]=6;; a, x
+a=np.zeros(4,[('o','O'),('b','i4'),('c','i4')]);; b=a[['b','c']];; b.getfield(b.dtype), b.getfield('i4',8)
+a=np.zeros(4,[('o','O'),('b','i4'),('c','i4')]);; b=a[['b','c']];; b.view('u1').shape
+a=np.zeros(4,[('o','O'),('b','i4'),('c','i4')]);; b=a[['b','c']];; b.view([('q','V8'),('b','f4'),('c','u4')]).dtype
+a=np.zeros(4,[('o','O'),('b','i4'),('c','i4')]).view(np.recarray);; a[['b','c']].b, a[1:][['c']], a[0].b
+a=np.zeros(4,[('o','O'),('b','i4'),('c','i4')]);; a['o']=['x','y','z','w'];; a['b']=[3,1,2,0];; b=a[['b','c']];; b[:]=b[::-1];; a
+a=np.zeros(4,[('o','O'),('b','i4'),('c','i4')]);; a['o']=['x','y','z','w'];; a['b']=[3,1,2,0];; b=a[['b','c']];; b[1:]=b[:-1];; a
+a=np.zeros(4,[('o','O'),('b','i4'),('c','i4')]);; a['o']=['x','y','z','w'];; b=a[['b','c']];; b[...]=np.ones(4,'i8');; a
+a=np.zeros(4,[('o','O'),('b','i4'),('c','i4')]);; a['o']=['x','y','z','w'];; b=a[['b','c']];; b.T.reshape(2,2)[1]=np.ones(2,[('b','i4'),('c','i4')]);; a
+a=np.zeros(4,[('o','O'),('b','i4'),('c','i4')]);; a['o']=['x','y','z','w'];; b=a[['b','c']];; x=b[1];; x[...]=(7,8);; a
+d=np.dtype('i4,f8');; x=np.zeros(3,d);; y=x.view((np.record,d));; y.dtype.type.__name__, type(y[0]).__name__, y.dtype is x.dtype
+d=np.dtype('i4,f8');; x=np.zeros(3,d);; y=x.astype((np.record,d));; y.dtype.type.__name__, type(y[0]).__name__
+d=np.dtype('i4,f8');; x=np.zeros(3,(np.record,d));; y=x.view(d);; y.dtype is d, y.dtype.type.__name__, x.view('i4,f8').dtype.type.__name__
+d=np.dtype('i1,f8',align=True);; x=np.zeros((),d)[()];; y=x.view((np.record,d));; y.dtype.alignment, y.dtype.type.__name__, type(y).__name__
+x=np.zeros(3,'i4');; e=np.dtype('i4',metadata={'a':1});; y=x.view(e);; y.dtype is e, y[1:].dtype is e, y[1:][1:].dtype is e, y.copy().dtype is e
+d=np.dtype('i4,f8');; x=np.zeros(3,d);; x.view(d).dtype is d, x[1:].dtype is d, x.copy().dtype is d, x[0].dtype is d, x.view('i4,f8').dtype is d
+
+[float(x) for x in np.array([1.5,2],'g').tolist()]
+[complex(x) for x in np.array([1.5,2],'G').tolist()]
+type(np.array([1.5,2],'g').tolist()[0]), type(np.array([1.5,2],'G').item(0))
 """)
 def test_convert(line, late, tmp_path, monkeypatch):
     # Some lines write files.

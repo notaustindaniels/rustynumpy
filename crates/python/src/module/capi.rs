@@ -17,6 +17,7 @@ use super::functions;
 use super::placeholder::not_ported;
 use crate::dtype::classes;
 use crate::runtime::{Object, StaticType};
+use crate::scalars::layout;
 
 /// `NPY_VERSION`: the ABI.
 pub const ABI_VERSION: u32 = 0x0200_0000;
@@ -54,10 +55,19 @@ enum Item {
     Metaclass(&'static str),
     /// A type that has no name in `_multiarray_umath`.
     Static(&'static StaticType),
+    /// `[numpy.False_, numpy.True_]`
+    Booleans,
 }
 
 // SAFETY: the pointers point to functions and constants.
 unsafe impl Sync for Item {}
+
+/// `PyTimeIntegerArrType_Type`, a type that NumPy has declared but never filled in. This is as empty.
+// SAFETY: a type without contents consists of zeros.
+static PY_TIME_INTEGER: Zeroed = Zeroed(unsafe { std::mem::zeroed() });
+struct Zeroed(#[allow(dead_code)] ffi::PyTypeObject);
+// SAFETY: nothing here changes it.
+unsafe impl Sync for Zeroed {}
 
 /// Leave the error behind that says that the function `name` is missing.
 fn fail(name: &str) {
@@ -84,9 +94,8 @@ macro_rules! item {
         }
         Item::Data(missing as *const c_void)
     }};
-    // Not a function, so using it cannot raise an error: a null pointer.
-    (unset $name:literal) => {
-        Item::Unused
+    (booleans $name:literal) => {
+        Item::Booleans
     };
     (data $value:expr) => {
         Item::Data($value)
@@ -144,6 +153,7 @@ fn capsule<'py>(module: &Bound<'py, PyModule>, items: &[Item]) -> PyResult<Objec
         table.push(match *item {
             Item::Unused => ptr::null(),
             Item::Data(value) => value,
+            Item::Booleans => layout::booleans(py)?.cast_const().cast(),
             Item::Static(ty) => address(ty.get(py)?.into_any()),
             Item::Class(name) => address(module.getattr(name)?),
             Item::TypeOf(name) => address(module.getattr(name)?.get_type().into_any()),
@@ -187,7 +197,7 @@ table! { MULTIARRAY[379]:
     6 => class "broadcast";
     7 => data (&raw const USER_TYPES).cast();
     8 => scalar "NPY_BOOL";
-    9 => unset "_PyArrayScalar_BoolValues";
+    9 => booleans "_PyArrayScalar_BoolValues";
     10 => class "generic";
     11 => class "number";
     12 => class "integer";
@@ -372,7 +382,7 @@ table! { MULTIARRAY[379]:
     211 => data get_feature_version as *const c_void;
     212 => pointer "PyArray_Correlate2";
     213 => pointer "PyArray_NeighborhoodIterNew";
-    214 => unset "PyTimeIntegerArrType_Type";
+    214 => data &raw const PY_TIME_INTEGER as *const c_void;
     215 => scalar "NPY_DATETIME";
     216 => scalar "NPY_TIMEDELTA";
     217 => scalar "NPY_HALF";

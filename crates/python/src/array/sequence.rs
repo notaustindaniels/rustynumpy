@@ -1,6 +1,8 @@
 //! `a[index]`, iteration and the rest of the sequence protocol (the slots in
 //! `_core/src/multiarray/mapping.c` and `sequence.c`, `array_iter` in `arrayobject.c`).
 
+use std::ffi::c_void;
+
 use pyo3::exceptions::{PyIndexError, PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::ffi;
 use pyo3::prelude::*;
@@ -15,12 +17,12 @@ use super::shape::new_copy;
 use super::{create, is_array, is_exact, new, require_writeable, this, view_of};
 use crate::coerce;
 use crate::index::{self, Kind};
-use crate::runtime::{Object, OrRaise, Slot, imports, slot};
+use crate::runtime::{Object, OrRaise, Slot, call, imports, slot};
 use crate::scalars;
 
 pub(super) static SLOTS: &[Slot] = &[
     slot::sq_length(length),
-    slot::sq_item(item),
+    item_slot(item),
     slot::sq_ass_item(assign_item),
     slot::sq_contains(contains),
     slot::sq_concat(|_, _| {
@@ -31,7 +33,7 @@ pub(super) static SLOTS: &[Slot] = &[
         ))
     }),
     slot::mp_length(length),
-    slot::mp_subscript(subscript),
+    subscript_slot(subscript),
     slot::mp_ass_subscript(assign_subscript),
 ];
 
@@ -76,13 +78,12 @@ fn address(handle: &NdArray, i: isize) -> PyResult<*mut u8> {
 }
 
 /// `a[i]` for an array with axes.
-fn entry<'py>(slf: &Object<'py>, handle: &NdArray, i: isize) -> PyResult<Object<'py>> {
-    if handle.ndim() == 1 {
-        let at = address(handle, i)?;
+fn entry<'py>(slf: &Object<'py>, ndim: usize, i: isize) -> PyResult<Object<'py>> {
+    match ndim {
         // SAFETY: the address of an element.
-        return unsafe { scalars::from_ptr(handle.dtype(), at, slf) };
+        1 => unsafe { scalars::element_at(slf, |handle| address(handle, i)) },
+        _ => view_at(slf, Index::Int(i)),
     }
-    view_at(slf, Index::Int(i))
 }
 
 fn view_at<'py>(slf: &Object<'py>, index: Index) -> PyResult<Object<'py>> {
@@ -101,9 +102,84 @@ fn given(handle: &NdArray, i: isize) -> PyResult<isize> {
 }
 
 fn item<'py>(slf: &Object<'py>, i: isize) -> PyResult<Object<'py>> {
-    let handle = this(slf).handle();
-    let i = given(&handle, i)?;
-    entry(slf, &handle, i)
+    let (i, ndim) = {
+        let handle = this(slf).borrow();
+        (given(&handle, i)?, handle.ndim())
+    };
+    entry(slf, ndim, i)
+}
+
+/// The element of an array with one axis, if it is a number and nothing can go wrong. `call::ffi_call`
+/// would take as long as all the rest, so that this must do without: it neither panics nor drops
+/// references to Python objects.
+#[inline(always)]
+fn quick_element<'py>(slf: &Object<'py>, i: isize) -> Option<Object<'py>> {
+    let handle = this(slf).try_borrow()?;
+    let (&[length], &[stride]) = (handle.shape(), handle.strides()) else { return None };
+    let dtype = handle.dtype();
+    let i = wrap(i, length)?;
+    if dtype.is_swapped() {
+        return None;
+    }
+    let at = handle.data_ptr().wrapping_offset((i as isize).wrapping_mul(stride));
+    // SAFETY: the address of an element.
+    unsafe { scalars::number(slf.py(), dtype.num(), at)?.ok() }
+}
+
+/// `sq_item`, which iteration uses. `full` can do everything.
+const fn item_slot<F>(_full: F) -> Slot
+where
+    F: for<'a, 'py> Fn(&'a Object<'py>, isize) -> PyResult<Object<'py>> + Copy,
+{
+    unsafe extern "C" fn entry<F>(slf: *mut ffi::PyObject, i: isize) -> *mut ffi::PyObject
+    where
+        F: for<'a, 'py> Fn(&'a Object<'py>, isize) -> PyResult<Object<'py>> + Copy,
+    {
+        // SAFETY: Python passes an array, from a thread that is attached.
+        unsafe {
+            // Python has added the length to negative indices already.
+            if i >= 0
+                && let Some(found) = quick_element(call::borrow(Python::assume_attached(), &slf), i)
+            {
+                return found.into_ptr();
+            }
+            call::index::<F>(slf, i)
+        }
+    }
+    // SAFETY: the signature of the slot.
+    unsafe { Slot::raw(ffi::Py_sq_item, entry::<F> as *mut c_void) }
+}
+
+/// `mp_subscript`. `full` can do everything.
+const fn subscript_slot<F>(_full: F) -> Slot
+where
+    F: for<'a, 'py> Fn(&'a Object<'py>, &'a Object<'py>) -> PyResult<Object<'py>> + Copy,
+{
+    unsafe extern "C" fn entry<F>(
+        slf: *mut ffi::PyObject,
+        index: *mut ffi::PyObject,
+    ) -> *mut ffi::PyObject
+    where
+        F: for<'a, 'py> Fn(&'a Object<'py>, &'a Object<'py>) -> PyResult<Object<'py>> + Copy,
+    {
+        // SAFETY: as above. The conversion of an `int` cannot fail otherwise.
+        unsafe {
+            if ffi::PyLong_CheckExact(index) != 0 {
+                let mut overflow = 0;
+                let i = ffi::PyLong_AsLongLongAndOverflow(index, &mut overflow);
+                if overflow == 0
+                    && let Ok(i) = isize::try_from(i)
+                    && let Some(found) =
+                        quick_element(call::borrow(Python::assume_attached(), &slf), i)
+                {
+                    return found.into_ptr();
+                }
+            }
+            call::binary::<F>(slf, index)
+        }
+    }
+    // SAFETY: the signature of the slot.
+    unsafe { Slot::raw(ffi::Py_mp_subscript, entry::<F> as *mut c_void) }
 }
 
 fn deletion() -> PyErr {
@@ -131,11 +207,14 @@ fn assign_entry(handle: &NdArray, i: isize, value: &Object<'_>) -> PyResult<()> 
 // ---------------------------------------------------------------------------------------------
 // any index
 
-/// The index if it is an `int` that can be used as such.
+/// The index if it is an `int` or a NumPy integer that can be used as such.
 #[inline]
-fn integer(handle: &NdArray, index: &Object<'_>) -> Option<isize> {
-    if handle.ndim() == 0 || !index.is_exact_instance_of::<PyInt>() {
+pub(super) fn integer(handle: &NdArray, index: &Object<'_>) -> Option<isize> {
+    if handle.ndim() == 0 {
         return None;
+    }
+    if !index.is_exact_instance_of::<PyInt>() {
+        return scalars::exact_index(index);
     }
     let mut overflow = 0;
     // SAFETY: an `int`; numbers that do not fit are reported by `overflow`.
@@ -165,12 +244,14 @@ fn element(handle: &NdArray, index: &Object<'_>) -> PyResult<Option<*mut u8>> {
 /// `a[index]` (`array_subscript`)
 pub(super) fn subscript<'py>(slf: &Object<'py>, index: &Object<'py>) -> PyResult<Object<'py>> {
     let array = this(slf);
-    let ndim = array.borrow().ndim();
-    // The most frequent indices, without a handle of their own.
-    if ndim > 1
-        && let Some(i) = integer(&array.borrow(), index)
-    {
-        return view_at(slf, Index::Int(i));
+    // The most frequent indices, without a handle of their own. The borrow ends here: the code below
+    // can call `__array_finalize__`.
+    let (ndim, i) = {
+        let handle = array.borrow();
+        (handle.ndim(), integer(&handle, index))
+    };
+    if let Some(i) = i {
+        return entry(slf, ndim, i);
     }
     if ndim != 0
         && let Ok(slice) = index.cast::<PySlice>()
@@ -181,9 +262,6 @@ pub(super) fn subscript<'py>(slf: &Object<'py>, index: &Object<'py>) -> PyResult
     // SAFETY: only the address is used.
     if index.as_ptr() == unsafe { ffi::Py_Ellipsis() } {
         return view_of(slf, handle);
-    }
-    if let Some(i) = integer(&handle, index) {
-        return entry(slf, &handle, i);
     }
     if let Some(at) = element(&handle, index)? {
         // SAFETY: the address of an element.
@@ -199,8 +277,8 @@ pub(super) fn subscript<'py>(slf: &Object<'py>, index: &Object<'py>) -> PyResult
     if kind != Kind::Fancy {
         let result = handle.basic_view(&parts).or_raise()?;
         return match kind {
-            // SAFETY: the address of an element.
-            Kind::Element => unsafe { scalars::from_ptr(handle.dtype(), result.data_ptr(), slf) },
+            // Not `from_ptr`: `__index__` can have resized the array.
+            Kind::Element => scalars::from_element(result, slf),
             Kind::ScalarArrays => new_copy(&view_of(slf, result)?, Order::K),
             _ => view_of(slf, result),
         };

@@ -285,6 +285,30 @@ def test_code_that_runs_during_casts():
     assert b.tolist() == [5.0] * 6
 
 
+@pytest.mark.parametrize("dtype", ["i8,f8", "V16", "f8", "S9"])
+def test_indices_that_change_the_array(dtype):
+    class Index:
+        def __init__(self, array, size):
+            self.array, self.size = array, size
+
+        def __index__(self):
+            self.array.resize(self.size, refcheck=False)
+            return 700
+
+    for size in (0, 701, 100000):
+        a = np.zeros(1000, dtype)
+        a[700:] = np.array([(7, 0.5)], "i8,f8").view("V16") if dtype == "V16" else 7
+        want = a[700].tobytes()
+        # The element is that of the array as it was before the index was looked at.
+        x = a[Index(a, size)]
+        # Whoever gets the memory next must not be seen in the element.
+        others = [np.full(1000, 1.25, "c16") for _ in range(20)]
+        assert x.tobytes() == want and len(others) == 20
+        if dtype == "i8,f8":
+            x["f0"] = 3
+            assert x["f0"] == 3 and all((o == 1.25).all() for o in others)
+
+
 def test_elements_that_change_the_array():
     class Last:
         def __init__(self, function):

@@ -1,7 +1,7 @@
 """`reduce`, `accumulate`, `reduceat` and `at` of ufuncs. Every line runs with both libraries."""
 
 import pytest
-from conftest import lines, np, same_line
+from conftest import forget, lines, np, same_line
 
 
 @lines(r"""
@@ -181,7 +181,6 @@ np.add.accumulate()
 np.sqrt.accumulate([1])
 np.divmod.accumulate([1])
 np.maximum.accumulate([])
-np.greater.accumulate([1,2,3])
 np.subtract.accumulate(np.arange(6.0).reshape(2,3).T,axis=1)
 class S(np.ndarray): pass;; np.add.accumulate(np.arange(3).view(S))
 np.add.reduceat(np.arange(8),[0,4,1,5])
@@ -218,6 +217,12 @@ np.maximum.accumulate([1,3,2,5])
 """)
 def test_accumulate(line, late):
     same_line(line, late)
+
+
+def test_accumulate_without_loop():
+    """NumPy has another message once somebody has compared a truth value with an `int64`."""
+    forget()
+    same_line("np.greater.accumulate([1,2,3])")
 
 
 @lines(r"""
@@ -297,7 +302,7 @@ class S(np.ndarray): pass;; np.arange(6).view(S).reshape(2,3).cumsum()
 class S(np.ndarray): pass;; np.arange(6).view(S).reshape(2,3).cumsum(1)
 class S(np.ndarray): pass;; np.array(5).view(S).cumsum()
 
-# late: needs Y3 (W-index is there, but the method diagonal is not)
+# late: needs Y3 (Y3 and W-index are there, but the method diagonal is not)
 np.arange(6).reshape(2,3).trace()
 np.arange(6).reshape(2,3).trace(1)
 np.arange(6).reshape(2,3).trace(-1)

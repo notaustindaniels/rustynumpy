@@ -40,6 +40,11 @@ pub fn object<'py>(py: Python<'py>, array: Option<&Object<'py>>) -> PyResult<Obj
     types::new_instance(py, None, Flags { array: array.map(|a| a.clone().unbind()), flags })
 }
 
+/// The flags object of a `numpy.void`, which has flags of its own.
+pub fn of_scalar(py: Python<'_>, flags: ArrayFlags) -> PyResult<Object<'_>> {
+    types::new_instance(py, None, Flags { array: None, flags })
+}
+
 static SLOTS: &[Slot] = &[
     slot::tp_new(|_, args, _| {
         // Another object than an array gives the flags of a scalar.

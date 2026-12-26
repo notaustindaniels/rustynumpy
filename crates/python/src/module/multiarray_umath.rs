@@ -38,6 +38,7 @@ fn before(py: Python<'_>) -> PyResult<()> {
     hooks::SCALAR_OBJECT.set(dtype::elements::scalar_object);
     hooks::SAME_METADATA.set(dtype::same_attachment);
     hooks::METADATA_REPR.set(dtype::attachment_repr);
+    scalars::text::install();
     hooks::IS_BOOL_SCALAR.set(|object| scalars::types::BOOL.is_instance(object));
     dtype::classes::install(py)?;
     hooks::UFUNC_OBJECT.set(crate::ufunc::by_name);
@@ -63,14 +64,14 @@ static ENTRIES: &[Entry] = &[
     missing_function(c"asanyarray"),
     missing_function(c"ascontiguousarray"),
     missing_function(c"asfortranarray"),
-    missing_function(c"copyto"),
+    function(Method::fastcall_keywords(c"copyto", coerce::copyto)),
     missing_function(c"nested_iters"),
     function(Method::fastcall_keywords(c"arange", coerce::arange)),
     function(Method::fastcall_keywords(c"zeros", coerce::zeros)),
     missing_function(c"count_nonzero"),
     function(Method::fastcall_keywords(c"empty", coerce::empty)),
     missing_function(c"empty_like"),
-    missing_function(c"scalar"),
+    function(Method::varargs_keywords(c"scalar", |_, args, kwargs| scalars::pickle::scalar(args, kwargs))),
     missing_function(c"where"),
     missing_function(c"lexsort"),
     missing_function(c"putmask"),
@@ -96,9 +97,9 @@ static ENTRIES: &[Entry] = &[
     missing_function(c"busday_offset"),
     missing_function(c"busday_count"),
     missing_function(c"is_busday"),
-    missing_function(c"format_longfloat"),
-    missing_function(c"dragon4_positional"),
-    missing_function(c"dragon4_scientific"),
+    function(Method::varargs_keywords(c"format_longfloat", |_, args, kwargs| scalars::text::format_longfloat(args, kwargs))),
+    function(Method::fastcall_keywords(c"dragon4_positional", scalars::text::dragon4_positional)),
+    function(Method::fastcall_keywords(c"dragon4_scientific", scalars::text::dragon4_scientific)),
     missing_function(c"compare_chararrays"),
     missing_function(c"_vec_string"),
     missing_function(c"_place"),
@@ -157,12 +158,12 @@ static ENTRIES: &[Entry] = &[
     int(c"MAY_SHARE_BOUNDS", 0),
     int(c"MAY_SHARE_EXACT", -1),
     class(c"ndarray", &NDARRAY),
-    missing_class(c"flatiter", c"numpy.flatiter"),
-    missing_class(c"nditer", c"numpy.nditer"),
-    missing_class(c"broadcast", c"numpy.broadcast"),
+    missing_class(c"flatiter", c"numpy.flatiter").attributes(&[c"base", c"coords", c"index", c"__array__", c"copy"]),
+    missing_class(c"nditer", c"numpy.nditer").attributes(&[c"operands", c"copy", c"debug_print", c"enable_external_loop", c"iternext", c"remove_axis", c"remove_multi_index", c"reset", c"close"]),
+    missing_class(c"broadcast", c"numpy.broadcast").attributes(&[c"index", c"iters", c"ndim", c"nd", c"numiter", c"shape", c"size", c"reset"]),
     class(c"dtype", &DTYPE),
     class(c"flagsobj", &FLAGS),
-    missing_class(c"busdaycalendar", c"numpy.busdaycalendar"),
+    missing_class(c"busdaycalendar", c"numpy.busdaycalendar").attributes(&[c"weekmask", c"holidays"]),
     object(c"_flagdict", functions::flag_dict),
     class(c"generic", &types::GENERIC),
     class(c"number", &types::NUMBER),
@@ -176,7 +177,7 @@ static ENTRIES: &[Entry] = &[
     class(c"character", &types::CHARACTER),
     object(c"typeinfo", dtype::functions::typeinfo),
     class(c"_ArrayFunctionDispatcher", &array_function::DISPATCHER),
-    missing_class(c"_array_converter", c"numpy._core._multiarray_umath._array_converter"),
+    missing_class(c"_array_converter", c"numpy._core._multiarray_umath._array_converter").attributes(&[c"scalar_input", c"as_arrays", c"result_type", c"wrap"]),
     ufunc(c"_arg", &table::ARG),
     ufunc(c"_center", &table::CENTER),
     ufunc(c"_expandtabs", &table::EXPANDTABS),

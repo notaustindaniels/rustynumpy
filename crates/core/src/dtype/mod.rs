@@ -787,6 +787,22 @@ impl DType {
         self.num == other.num && self.is_equivalent(other)
     }
 
+    /// Is it a copy of the other dtype, with the same scalar type, metadata and alignment too? This is
+    /// for deciding whether one `numpy.dtype` object can stand for both, so that false is a valid
+    /// answer for dtypes that were made independently.
+    pub fn is_copy_of(&self, other: &DType) -> bool {
+        self.num == other.num
+            && self.byteorder == other.byteorder
+            && self.dt_meta == other.dt_meta
+            && self.alignment == other.alignment
+            && self.itemsize == other.itemsize
+            && match (&self.ext, &other.ext) {
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            }
+    }
+
     /// Do both dtypes describe exactly the same memory in the same way (`==`)?
     ///
     /// Metadata, scalar types, alignment and the `align=True` flag do not matter, nor do
@@ -814,13 +830,15 @@ impl DType {
             }
             TypeNum::Void => match (self.ext_kind(), other.ext_kind()) {
                 (ExtKind::Struct { fields: a, .. }, ExtKind::Struct { fields: b, .. }) => {
-                    a.len() == b.len()
-                        && a.iter().zip(b).all(|(x, y)| {
-                            x.name == y.name
-                                && x.same_title(y)
-                                && x.offset == y.offset
-                                && x.dtype.is_equivalent(&y.dtype)
-                        })
+                    // Copies of a dtype share their fields.
+                    std::ptr::eq(&a[..], &b[..])
+                        || a.len() == b.len()
+                            && a.iter().zip(b).all(|(x, y)| {
+                                x.name == y.name
+                                    && x.same_title(y)
+                                    && x.offset == y.offset
+                                    && x.dtype.is_equivalent(&y.dtype)
+                            })
                 }
                 (ExtKind::Plain, ExtKind::Plain) => true,
                 _ => false,
@@ -902,6 +920,17 @@ mod tests {
 
     fn field(name: &str, dtype: DType, offset: usize) -> Field {
         Field { name: name.into(), title: None, dtype, offset }
+    }
+
+    #[test]
+    fn copies_have_everything_in_common() {
+        let make = || "i4,f8".into_dtype().unwrap();
+        let (pair, same) = (make(), make());
+        assert!(pair.is_copy_of(&pair.clone()) && !pair.is_copy_of(&same));
+        assert!(pair.is_same(&same) && pair.is_same(&pair.clone()));
+        assert!(DType::I64.is_copy_of(&DType::I64) && !DType::I64.is_copy_of(&DType::LONGLONG));
+        let tagged = DType::I64.with_metadata(Some(Arc::new(1)));
+        assert!(tagged.is_copy_of(&tagged.clone()) && !tagged.is_copy_of(&DType::I64));
     }
 
     #[test]

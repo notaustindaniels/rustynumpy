@@ -20,10 +20,10 @@ use rustynumpy_core::dtype::{DateTimeMeta, DateTimeUnit, TypeNum};
 use rustynumpy_core::warnings::Category;
 
 use super::has_attribute;
+use crate::array;
 use crate::runtime::warnings::warn;
 use crate::runtime::{Object, OrRaise};
-use crate::scalars::types as scalars;
-use crate::{array, coerce};
+use crate::scalars::{layout, types as scalars};
 
 /// `(unit, num)`, as `np.datetime_data` shows it (`convert_datetime_metadata_to_tuple`).
 pub fn meta_tuple(py: Python<'_>, meta: DateTimeMeta) -> PyResult<Bound<'_, PyTuple>> {
@@ -138,17 +138,13 @@ fn text<'py>(object: &Object<'py>) -> PyResult<Option<Bound<'py, PyString>>> {
 
 /// The value of a scalar or an array without dimensions of the given type.
 fn numpy_value(object: &Object<'_>, num: TypeNum) -> PyResult<Option<(i64, DateTimeMeta)>> {
-    let scalar = match num {
-        TypeNum::DateTime => &scalars::DATETIME64,
-        _ => &scalars::TIMEDELTA64,
-    };
-    let handle = if scalar.is_instance(object) {
-        coerce::to_array(object, None)?
-    } else {
-        match array::extract(object) {
-            Some(handle) if handle.ndim() == 0 && handle.dtype().num() == num => handle,
-            _ => return Ok(None),
-        }
+    match layout::datetime_of(object) {
+        Some((own, value, meta)) if own == num => return Ok(Some((value, meta))),
+        _ => {}
+    }
+    let handle = match array::extract(object) {
+        Some(handle) if handle.ndim() == 0 && handle.dtype().num() == num => handle,
+        _ => return Ok(None),
     };
     let dtype = handle.dtype();
     // SAFETY: elements of both types have eight bytes.

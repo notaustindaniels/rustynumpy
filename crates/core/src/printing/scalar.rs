@@ -75,25 +75,59 @@ pub(super) fn scalar_text(x: &Scalar, kind: TextKind, legacy: Legacy) -> Result<
         Scalar::Object(o) => object_text(o, kind),
         _ => {
             let number = x.number_to_array().expect("all other scalars are numbers");
-            let num = x.num();
-            let mut text = String::new();
             // SAFETY: a native array of one number.
-            unsafe { write_number(&mut text, num, number.data_ptr(), legacy, kind) };
-            let complex = num.is_complex() && text.starts_with('(');
-            if typed && complex {
-                text = text[1..text.len() - 1].to_owned();
-            }
-            Ok(match num {
-                TypeNum::LongDouble if typed => format!("np.longdouble('{text}')"),
-                TypeNum::CLongDouble if typed => format!("np.clongdouble('{text}')"),
-                _ if num.is_integer() => {
-                    let kind = if num.is_unsigned() { "uint" } else { "int" };
-                    wrap(&format!("{kind}{}", 8 * number.itemsize()), text)
-                }
-                _ => wrap(num.name(), text),
-            })
+            Ok(unsafe { number_text(x.num(), number.data_ptr(), kind, legacy) })
         }
     }
+}
+
+/// `str(x)` or, with `repr`, `repr(x)` of the number at an address, for the Python extension, where
+/// it is quicker than [`scalar_str`] and [`scalar_repr`].
+///
+/// # Safety
+/// `at` must be the address of a number or a `bool` of type `num` in native byte order.
+pub unsafe fn scalar_text_at(num: TypeNum, at: *const u8, repr: bool, legacy: Legacy) -> String {
+    let kind = if repr { TextKind::Repr } else { TextKind::Str };
+    // SAFETY: passed on.
+    unsafe { number_text(num, at, kind, legacy) }
+}
+
+/// # Safety
+/// As for [`scalar_text_at`].
+unsafe fn number_text(num: TypeNum, at: *const u8, kind: TextKind, legacy: Legacy) -> String {
+    let typed = kind == TextKind::Repr && legacy > Legacy::V1_25;
+    // Room for the longest name and most numbers.
+    let mut text = String::with_capacity(48);
+    if num == TypeNum::Bool && typed {
+        // SAFETY: the caller promises a `bool`, which is not zero if it is true.
+        text.push_str(if unsafe { *at } != 0 { "np.True_" } else { "np.False_" });
+        return text;
+    }
+    let quoted = matches!(num, TypeNum::LongDouble | TypeNum::CLongDouble);
+    if typed {
+        text.push_str("np.");
+        text.push_str(match num {
+            TypeNum::LongDouble => "longdouble",
+            TypeNum::CLongDouble => "clongdouble",
+            // Integers are named after their size.
+            TypeNum::Long | TypeNum::LongLong => "int64",
+            TypeNum::ULong | TypeNum::ULongLong => "uint64",
+            _ => num.name(),
+        });
+        text.push_str(if quoted { "('" } else { "(" });
+    }
+    let start = text.len();
+    // SAFETY: passed on.
+    unsafe { write_number(&mut text, num, at, legacy, kind) };
+    if typed {
+        // Complex numbers have parentheses of their own.
+        if num.is_complex() && text[start..].starts_with('(') {
+            text.pop();
+            text.remove(start);
+        }
+        text.push_str(if quoted { "')" } else { ")" });
+    }
+    text
 }
 
 /// Where the names of the time types come from in a `repr`.
@@ -318,5 +352,48 @@ impl fmt::Display for Scalar {
 impl fmt::Debug for Scalar {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write_or_error(f, scalar_repr(self))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::create::ones;
+    use crate::dtype::DType;
+
+    #[test]
+    fn text_of_numbers_at_any_address() {
+        use TypeNum::*;
+        for num in [
+            Bool,
+            Byte,
+            UByte,
+            Short,
+            UShort,
+            Int,
+            UInt,
+            Long,
+            ULong,
+            LongLong,
+            ULongLong,
+            Half,
+            Float,
+            Double,
+            LongDouble,
+            CFloat,
+            CDouble,
+            CLongDouble,
+        ] {
+            let number = ones((), DType::builtin(num)).unwrap();
+            // One byte behind an address that is aligned for every type.
+            let mut memory = [0u64; 5];
+            let at = unsafe { memory.as_mut_ptr().cast::<u8>().add(1) };
+            unsafe { at.copy_from_nonoverlapping(number.data_ptr(), number.itemsize()) };
+            let x = number.to_scalar().unwrap();
+            for (repr, want) in [(false, scalar_str(&x)), (true, scalar_repr(&x))] {
+                let text = unsafe { scalar_text_at(num, at, repr, Legacy::Off) };
+                assert_eq!(text, want.unwrap(), "{num:?}");
+            }
+        }
     }
 }

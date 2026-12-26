@@ -261,6 +261,20 @@ fn reference_bytes(dtype: &DType, starts: &[isize], len: usize) -> Vec<Vec<Optio
     starts.iter().map(|&s| element(s)).collect()
 }
 
+/// The bytes of an element that belong to a field, or to an item without fields.
+fn used_bytes(dtype: &DType) -> Vec<bool> {
+    let mut used = vec![dtype.fields().is_none(); dtype.itemsize()];
+    if let Some((base, _)) = dtype.subarray_parts() {
+        return used_bytes(base).into_iter().cycle().take(dtype.itemsize()).collect();
+    }
+    for f in dtype.fields().unwrap_or(&[]) {
+        for (at, field) in used_bytes(&f.dtype).into_iter().enumerate() {
+            used[f.offset + at] |= field;
+        }
+    }
+    used
+}
+
 #[test]
 fn views_of_references_by_trial() {
     let pair = |base: DType, n| DType::subarray(base, &[n]).unwrap();
@@ -280,6 +294,10 @@ fn views_of_references_by_trial() {
         structure(&[("o", DType::OBJECT, 0), ("p", DType::OBJECT, 8)], 16),
         items[1].clone(),
         items[2].clone(),
+        structure(&[("a", DType::U8, 0)], 9),
+        structure(&[("a", DType::I32, 0), ("b", DType::U8, 19)], 20),
+        structure(&[("x", pair(structure(&[("n", DType::I16, 8)], 10), 2), 0)], 32),
+        structure(&[("o", DType::OBJECT, 0)], 16),
     ];
     let mut state = 7u64;
     let mut next = |n: usize| {
@@ -308,10 +326,10 @@ fn views_of_references_by_trial() {
         let have = reference_bytes(item, &every, len);
         let have = |at: usize| have.iter().find_map(|bytes| bytes[at]);
         let want = reference_bytes(dtype, &starts, len);
-        let sound = starts
-            .iter()
-            .zip(&want)
-            .all(|(&s, want)| (s as usize..(s + size) as usize).all(|at| have(at) == want[at]));
+        let used = used_bytes(dtype);
+        let sound = starts.iter().zip(&want).all(|(&s, want)| {
+            (0..size as usize).all(|k| !used[k] || have(s as usize + k) == want[s as usize + k])
+        });
         let data = a.data_ptr().wrapping_offset(start);
         assert_eq!(references_fit(&a, data, dtype, &shape, &strides), sound, "{item:?} {dtype:?}");
         if sound { good += 1 } else { bad += 1 }

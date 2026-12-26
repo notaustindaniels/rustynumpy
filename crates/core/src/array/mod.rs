@@ -718,6 +718,9 @@ fn layout_fits(
 /// Is the view of `a` with this layout sound with regard to references: does it
 /// see references where the memory has some of the same kind, and nothing else
 /// there? Always true for plain memory. The layout must lie inside the storage.
+///
+/// References that lie between the fields of `dtype` do no harm: nothing touches them.
+/// That is what `a[['b', 'c']]` leaves of an array with other fields.
 fn references_fit(
     a: &NdArray,
     data: *const u8,
@@ -767,7 +770,10 @@ fn references_fit(
         let below = (0..=(p + size) / unit)
             .flat_map(|k| have.iter().map(move |r| Reference { at: r.at + k * unit, ..*r }))
             .filter(|r| r.at + r.size > p && r.at < p + size);
-        below.eq(want.iter().map(|r| Reference { at: r.at + p, ..*r }))
+        let mut seen = want.iter().map(|r| Reference { at: r.at + p, ..*r }).peekable();
+        let mut hidden = below.filter(|r| seen.next_if_eq(r).is_none());
+        let from = |at: usize| at as isize - p as isize;
+        !hidden.any(|r| touches(dtype, from(r.at), from(r.at + r.size))) && seen.next().is_none()
     })
 }
 
@@ -779,6 +785,26 @@ struct Reference {
     kind: TypeNum,
 }
 type References = SmallVec<[Reference; 4]>;
+
+/// Do the elements of `dtype` use any of the bytes from `lo` to `hi`, which can lie outside?
+/// Bytes between its fields are not used.
+fn touches(dtype: &DType, lo: isize, hi: isize) -> bool {
+    let size = dtype.itemsize() as isize;
+    let (lo, hi) = (lo.max(0), hi.min(size));
+    if lo >= hi {
+        return false;
+    }
+    if let (TypeNum::Void, Some(fields)) = (dtype.num(), dtype.fields()) {
+        return fields
+            .iter()
+            .any(|f| touches(&f.dtype, lo - f.offset as isize, hi - f.offset as isize));
+    }
+    if let Some((base, _)) = dtype.subarray_parts() {
+        let item = base.itemsize() as isize;
+        return (lo / item..=(hi - 1) / item).any(|i| touches(base, lo - i * item, hi - i * item));
+    }
+    true
+}
 
 /// Add the references of `dtype`, which starts at `at`, in the order of memory.
 fn push_references(dtype: &DType, at: usize, out: &mut References) {

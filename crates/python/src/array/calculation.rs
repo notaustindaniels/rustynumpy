@@ -9,8 +9,10 @@ use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 use rustynumpy_core::args::{Order, normalize_axis_index};
+use rustynumpy_core::array::NdArray;
 use rustynumpy_core::create;
 use rustynumpy_core::dtype::{DType, DTypeClass, TypeNum};
+use rustynumpy_math::blas::{BlasScalar, dot as dot_vectors};
 use smallvec::SmallVec;
 
 use super::shape::new_copy;
@@ -21,6 +23,7 @@ use crate::coerce::{self, converters};
 use crate::runtime::args::{any, boolean, int, number, with};
 use crate::runtime::imports::Import;
 use crate::runtime::{Args, Object, OrRaise};
+use crate::scalars::layout::{self, Kind};
 use crate::ufunc::ops::{self, Op};
 use crate::{dtype, parse_args, parse_tuple};
 
@@ -168,13 +171,37 @@ pub(super) fn trace<'py>(slf: &Object<'py>, args: Args<'_, 'py>) -> PyResult<Obj
 }
 
 /// `dot(b, out=None)`
-pub(super) fn dot<'py>(_slf: &Object<'py>, args: Args<'_, 'py>) -> PyResult<Object<'py>> {
-    parse_args!(args, "dot", _b: "b" => any, out: "|out" ? any);
+pub(super) fn dot<'py>(slf: &Object<'py>, args: Args<'_, 'py>) -> PyResult<Object<'py>> {
+    parse_args!(args, "dot", b: "b" => any, out: "|out" ? any);
     if let Some(out) = out
         && !out.is_none()
         && !is_array(out)
     {
         return Err(PyTypeError::new_err("'out' must be an array"));
+    }
+    if out.is_none_or(|out| out.is_none())
+        && let (Some(a), Some(b)) =
+            (super::extract(slf), super::extract(&coerce::from_any(b, None)?))
+        && a.ndim() == 1
+        && a.shape() == b.shape()
+    {
+        fn product<'py, K: Kind<Value: BlasScalar>>(
+            py: Python<'py>,
+            a: &NdArray,
+            b: &NdArray,
+        ) -> PyResult<Object<'py>> {
+            let (a, b) = (a.to_vec::<K::Value>().or_raise()?, b.to_vec::<K::Value>().or_raise()?);
+            // SAFETY: both vectors have the same length.
+            let sum = unsafe { dot_vectors(a.len(), a.as_ptr(), 1, false, b.as_ptr(), 1) };
+            layout::make::<K>(py, sum)
+        }
+        match (a.dtype().num(), b.dtype().num()) {
+            (TypeNum::Float, TypeNum::Float) => return product::<layout::Float>(slf.py(), &a, &b),
+            (TypeNum::Double, TypeNum::Double) => {
+                return product::<layout::Double>(slf.py(), &a, &b);
+            }
+            _ => {}
+        }
     }
     not_ported("dot")
 }

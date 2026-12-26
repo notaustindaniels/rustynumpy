@@ -65,25 +65,25 @@ pub fn create<'py>(
             types::new_instance(py, class_or_default(class), Array::from_handle(owned(handle)))?
         }
     };
-    if let Some(like) = like.and_then(types::data::<Array>) {
+    if let Some(like) = like
+        && this(&made).base.get() != like.as_ptr()
+        && let Some(like) = types::data::<Array>(like)
+    {
         share_dtype_object(this(&made), like, py)?;
     }
     finalize(class, &made, like)?;
     Ok(made)
 }
 
-/// Copies have the dtype object of the original. Plain dtypes have only one object anyway, and views
-/// ask their base.
+/// Copies, and views of views, have the dtype object of the original. Plain dtypes have only one
+/// object anyway, and a view of its base asks that.
 #[inline]
 fn share_dtype_object(made: &Array, like: &Array, py: Python<'_>) -> PyResult<()> {
-    if !made.base.get().is_null() {
-        return Ok(());
-    }
     let shared = {
         let (own, other) = (made.borrow(), like.borrow());
         let dtype = own.dtype();
-        dtype.is_same(other.dtype())
-            && !(dtype.num() < TypeNum::User && dtype.is_same(&DType::builtin(dtype.num())))
+        dtype.is_copy_of(other.dtype())
+            && !(dtype.num() < TypeNum::User && dtype.is_copy_of(&DType::builtin(dtype.num())))
     };
     if shared {
         made.set_dtype_object(&like.dtype_object(py)?);

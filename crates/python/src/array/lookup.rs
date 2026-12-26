@@ -43,7 +43,8 @@ pub fn is_basic(object: &Object<'_>) -> bool {
     }
 }
 
-/// Is it a NumPy scalar, or exactly a Python number, `str` or `bytes`? (`PyArray_CheckAnyScalarExact`)
+/// Is it exactly a NumPy scalar, a Python number, `str` or `bytes`?
+/// Subclasses are none. (`PyArray_CheckAnyScalarExact`)
 #[inline]
 pub fn is_any_scalar(object: &Object<'_>) -> bool {
     object.is_exact_instance_of::<PyInt>()
@@ -52,7 +53,7 @@ pub fn is_any_scalar(object: &Object<'_>) -> bool {
         || object.is_exact_instance_of::<PyComplex>()
         || object.is_exact_instance_of::<PyString>()
         || object.is_exact_instance_of::<PyBytes>()
-        || scalars::is_scalar(object)
+        || scalars::is_exact_scalar(object)
 }
 
 /// `type(object).name`, or `None` if there is no such attribute

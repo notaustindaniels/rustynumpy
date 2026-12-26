@@ -125,6 +125,14 @@ impl Entry {
         self
     }
 
+    /// Attributes and methods of a [`missing_class`] that Python code looks at when it is imported.
+    pub const fn attributes(mut self, names: &'static [&'static CStr]) -> Entry {
+        if let Make::MissingClass(class) = &mut self.make {
+            class.attributes = names;
+        }
+        self
+    }
+
     fn make<'py>(&self, module: &Bound<'py, PyModule>) -> PyResult<Object<'py>> {
         let py = module.py();
         let qualified = || -> PyResult<Bound<'py, PyString>> {

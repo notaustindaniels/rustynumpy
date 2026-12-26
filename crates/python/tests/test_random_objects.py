@@ -187,7 +187,6 @@ SeedSequence(5,spawn_key=(2**80,)).pool
 SeedSequence(5,spawn_key=(-1,))
 isinstance(SeedSequence(5), b.ISeedSequence), isinstance(b.SeedlessSeedSequence(), b.ISpawnableSeedSequence), isinstance(b.SeedlessSequence(), b.ISeedSequence)
 
-# late: needs Y3
 st(PCG64(1),state=np.float64(5))
 st(PCG64(1),state=np.uint64(5))
 PCG64(1).advance(np.int64(3)).state
@@ -307,7 +306,6 @@ g.integers(5,2,dtype='u8')
 g.integers(0,0)
 g.integers(0,-1,endpoint=True)
 
-# late: needs Y3
 g.integers(3,dtype=np.int32)
 g.permutation(np.uint64(5)), r.permutation(np.uint64(5))
 g.permutation(np.uint8(5)), r.permutation(np.int32(5))
@@ -324,7 +322,6 @@ g.integers([1,2**70],3,dtype='i1')
 g.integers([-2**70],3,dtype='i1')
 g.integers([2],[2**70],dtype='i1')
 
-# late: needs Y3
 SeedSequence(np.array(['5','6'])).pool
 SeedSequence(5,spawn_key=np.arange(3)).state
 g.integers([1j],3)

@@ -24,12 +24,21 @@ def show(x, seen=()):
     numpy = numpy_of(x)
     if numpy == "ndarray":
         return show_array(x, seen)
+    if numpy == "dtype" and x.char in "gG":
+        return ["dtype", x.char]  # `longdouble` has 64 bits here.
     if numpy == "dtype":
         return ["dtype", x.str, repr(x.descr) if x.names is not None else x.char, x.itemsize,
                 x.alignment, x.isalignedstruct]
     if numpy == "generic":
-        # Scalar types come later than arrays, which stand in for them.
-        return show_array(to_array(x), seen)
+        name = [kind.__module__, kind.__qualname__]
+        if x.dtype.char in "gG":
+            return ["scalar", *name, show(x.dtype), rounded(x)]
+        if x.dtype.kind in "fc" and x != x:
+            # The sign of NaN depends on how the compiler orders operands.
+            content = [None if part != part else part.tobytes() for part in (x.real, x.imag)]
+        else:
+            content = show(x.item(), seen) if x.dtype.hasobject else x.tobytes()
+        return ["scalar", *name, show(x.dtype), content, repr(x)]
     if numpy == "flagsobj":
         return repr(x)
     if isinstance(x, type):
@@ -51,30 +60,28 @@ def numpy_of(x):
     return None
 
 
-def to_array(scalar):
-    return sys.modules["numpy._core._multiarray_umath"].array(scalar)
+def rounded(x):
+    """The values of `longdouble` in double precision."""
+    return repr(x.astype("D" if x.dtype.char == "G" else "d").tolist())
 
 
 def show_array(x, seen):
     dtype = x.dtype
-    content = x.tobytes() if not dtype.hasobject else [show(i, seen) for i in x.ravel().tolist()]
-    name = type(x).__name__
+    if dtype.hasobject:
+        content = [show(i, seen) for i in x.ravel().tolist()]
+    elif dtype.char in "gG":
+        content = rounded(x)
+    else:
+        content = x.tobytes()
     flags = x.flags
     facts = [flags[n] for n in ("C", "F", "W", "A", "X")]
-    # Scalars stand for arrays without dimensions: see `show`.
-    scalar_like = x.ndim == 0 and name == "ndarray"
-    return [
-        "scalar" if scalar_like else name,
-        show(dtype),
-        x.shape,
-        None if scalar_like else strides(x),
-        None if scalar_like else facts,
-        content,
-    ]
+    return [type(x).__name__, show(dtype), x.shape, strides(x), facts, content]
 
 
 def strides(x):
     """Those that matter: NumPy leaves the others to chance in some places."""
+    if x.dtype.char in "gG":
+        return None
     return tuple(s if n > 1 and x.size else None for n, s in zip(x.shape, x.strides))
 
 

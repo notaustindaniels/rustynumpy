@@ -202,7 +202,6 @@ np.can_cast(np.dtypes.StringDType(), np.dtypes.StringDType(na_object=None), 'no'
 np.can_cast(np.dtypes.StringDType(na_object=None), np.dtypes.StringDType(), 'safe')
 np.can_cast('T', 'S3', 'safe'), np.can_cast('T', 'U3', 'safe'), np.can_cast('U3', 'T', 'safe'), np.can_cast('T', 'T', 'no')
 
-# late: needs Y3
 np.can_cast(np.int64(3), 'i8')
 np.can_cast(np.float32(3), 'f4'), np.can_cast(np.str_('a'), 'U1')
 np.result_type('i1', np.int16(3)), np.result_type(np.float32(1), 1.0), np.result_type(np.float64(1), 'f4')

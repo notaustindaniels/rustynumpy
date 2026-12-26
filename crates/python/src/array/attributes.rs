@@ -72,7 +72,7 @@ pub(super) static PROPERTIES: &[Property] = &[
     Property::read_only(c"mT", |slf| view_of(slf, this(slf).handle().m_t().or_raise()?)),
     Property::read_only(c"device", |slf| Ok(pyo3::intern!(slf.py(), "cpu").clone().into_any())),
     Property::read_only(c"__array_interface__", interface),
-    Property::read_only(c"__array_struct__", interface_struct),
+    Property::read_only(c"__array_struct__", |slf| interface_struct(slf, true)),
     Property::read_only(c"__array_priority__", |slf| {
         Ok(PyFloat::new(slf.py(), super::lookup::PRIORITY).into_any())
     }),
@@ -375,7 +375,8 @@ struct Interface {
     layout: Vec<isize>,
 }
 
-fn interface_struct<'py>(slf: &Object<'py>) -> PyResult<Object<'py>> {
+/// The array interface for C code. Scalars leave out the description of the fields.
+pub(crate) fn interface_struct<'py>(slf: &Object<'py>, with_fields: bool) -> PyResult<Object<'py>> {
     /// `NPY_ARRAY_NOTSWAPPED`
     const NOT_SWAPPED: u32 = 0x0200;
     let py = slf.py();
@@ -387,7 +388,8 @@ fn interface_struct<'py>(slf: &Object<'py>) -> PyResult<Object<'py>> {
     flags.remove(ArrayFlags::WARN_ON_WRITE | ArrayFlags::WRITEBACKIFCOPY | ArrayFlags::OWNDATA);
     let mut flags = flags.bits() | if handle.dtype().is_swapped() { 0 } else { NOT_SWAPPED };
     let mut descr = ptr::null_mut();
-    if handle.dtype().has_fields()
+    if with_fields
+        && handle.dtype().has_fields()
         && let Ok(fields) = handle.dtype().descr()
     {
         descr = dtype::description(py, &fields)?.into_ptr();
@@ -444,7 +446,7 @@ fn interface_struct<'py>(slf: &Object<'py>) -> PyResult<Object<'py>> {
 }
 
 /// `to_device(device, /, *, stream=None)`
-pub(super) fn to_device<'py>(
+pub(crate) fn to_device<'py>(
     slf: &Object<'py>,
     args: &Object<'py>,
     kwargs: Option<&Object<'py>>,
@@ -464,7 +466,7 @@ pub(super) fn to_device<'py>(
 }
 
 /// `__array_namespace__(*, api_version=None)`
-pub(super) fn array_namespace<'py>(
+pub(crate) fn array_namespace<'py>(
     slf: &Object<'py>,
     args: &Object<'py>,
     kwargs: Option<&Object<'py>>,

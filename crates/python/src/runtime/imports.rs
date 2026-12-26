@@ -105,7 +105,7 @@ imports! {
         USEFIELDS = "_usefields",
         VIEW_IS_SAFE = "_view_is_safe",
     }
-    "numpy._core._multiarray_umath" { RECONSTRUCT = "_reconstruct" }
+    "numpy._core._multiarray_umath" { RECONSTRUCT = "_reconstruct", SCALAR = "scalar" }
     "numpy._core.records" { RECORD = "record" }
     "numpy._core._methods" {
         ALL = "_all", AMAX = "_amax", AMIN = "_amin", ANY = "_any", CLIP = "_clip",

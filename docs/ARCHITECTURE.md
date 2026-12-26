@@ -419,6 +419,8 @@ edges exist; add files below a directory you own instead of touching `lib.rs` an
   `out` has gaps between its elements and there are 16 or more of them, e.g. `np.isnan(x, out=y[::2])`.
 * Byte-swapped `timedelta64` without a unit is padded to the width of its longest element. NumPy forgets to swap it when
   it looks for that one.
+* `np._core.multiarray.scalar(np.dtype('S0'))` does not change the dtype. NumPy sets its size to 1, and as it is a
+  shared object, `np.dtype('S5').itemsize` is 1 from then on.
 * The singular value decomposition of a matrix with an infinity and no NaN gives NaN for all values and vectors. NumPy
   mostly gives NaN values with arbitrary vectors, and infinite values for some sizes.
 * Memory maps of dtypes with objects are a `ValueError`. NumPy takes the bytes of the file for addresses.

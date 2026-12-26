@@ -1,18 +1,20 @@
 //! Types: how they are made ([`TypeBuilder`], [`StaticType`]) and the memory of their instances
 //! ([`Instance`], [`Payload`]).
 //!
-//! NumPy's types are C structures filled in at compile time. Ours are made with
-//! `PyType_FromMetaclass` when the module that needs them starts, and look the same from Python:
-//! they are immutable, their `__module__` is the one in the name, and `add_docstring` works.
+//! NumPy's types are C structures filled in at compile time. Ours are filled in when the module
+//! that needs them starts, and stay in memory for ever. For Python they are static types as well,
+//! which matters: `add_newdoc` warns about others, their instances do not own a reference to the
+//! type, and the first base decides which slots are inherited.
 
+use std::alloc::{Layout, alloc_zeroed};
 use std::any::TypeId;
-use std::ffi::{CStr, c_int, c_uint, c_ulong, c_void};
-use std::mem::offset_of;
+use std::ffi::{CStr, c_int, c_ulong, c_void};
+use std::mem::{MaybeUninit, offset_of};
 use std::ptr;
 use std::sync::atomic::{AtomicPtr, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
-use pyo3::exceptions::{PyRuntimeError, PySystemError};
+use pyo3::exceptions::{PyMemoryError, PyRuntimeError, PySystemError};
 use pyo3::ffi;
 use pyo3::prelude::*;
 use pyo3::types::{PyString, PyType};
@@ -40,6 +42,7 @@ pub struct TypeBuilder<'a, 'py> {
     vectorcall_offset: Option<usize>,
     vectorcall: Option<ffi::vectorcallfunc>,
     attributes: Vec<(&'static str, Object<'py>)>,
+    place: Option<*mut ffi::PyTypeObject>,
 }
 
 impl<'a, 'py> TypeBuilder<'a, 'py> {
@@ -63,7 +66,18 @@ impl<'a, 'py> TypeBuilder<'a, 'py> {
             vectorcall_offset: None,
             vectorcall: None,
             attributes: Vec::new(),
+            place: None,
         }
+    }
+
+    /// Where the type goes, instead of new memory.
+    ///
+    /// # Safety
+    /// The memory must have room for a type, belong to nobody else and stay for as long as the
+    /// process runs. The metaclass must not need more than a type does.
+    pub unsafe fn place(mut self, at: *mut ffi::PyTypeObject) -> Self {
+        self.place = Some(at);
+        self
     }
 
     /// Without this the docstring is `None` and can be set once with `add_docstring`.
@@ -185,7 +199,6 @@ impl<'a, 'py> TypeBuilder<'a, 'py> {
         if let Some(doc) = self.doc {
             self = self.raw_slot(ffi::Py_tp_doc, doc.as_ptr() as *mut c_void);
         }
-        self.slots.push(ffi::PyType_Slot::default());
         if let Some((head, payload)) = self.layout {
             for base in &self.bases {
                 // SAFETY: a type that is ready.
@@ -200,49 +213,66 @@ impl<'a, 'py> TypeBuilder<'a, 'py> {
             }
         }
 
-        let mut spec = ffi::PyType_Spec {
-            name: self.name.as_ptr(),
-            basicsize: self.basicsize as c_int,
-            itemsize: self.itemsize as c_int,
-            flags: self.flags as c_uint,
-            slots: self.slots.as_mut_ptr(),
-        };
-        let bases = if self.bases.is_empty() {
-            None
-        } else {
-            Some(pyo3::types::PyTuple::new(py, &self.bases)?)
-        };
         let metaclass = self
             .metaclass
             .or_else(|| self.bases.first().map(|b| b.as_any().get_type()))
             .unwrap_or_else(|| py.get_type::<PyType>());
-        // SAFETY: `spec` and everything it points to are valid; the metaclass is a type and its
-        // `tp_new` is only changed while this thread holds the GIL.
+        // SAFETY: the memory is zeroed, large enough for an instance of the metaclass and never
+        // freed. The slots have the types that their numbers ask for, which `Slot` guarantees.
         unsafe {
             let meta = metaclass.as_type_ptr();
-            // Python refuses metaclasses with a `tp_new` of their own, because it does not call
-            // it. Those of `_DTypeMeta` and the like only exist to raise an error.
-            let meta_new = (*meta).tp_new;
-            (*meta).tp_new = ffi::PyType_Type.tp_new;
-            // `numpy.flexible` cannot be derived from in Python, but `numpy.character` does.
-            let closed: Vec<_> = self
-                .bases
-                .iter()
-                .map(|base| base.as_type_ptr())
-                .filter(|base| ffi::PyType_HasFeature(*base, ffi::Py_TPFLAGS_BASETYPE) == 0)
-                .collect();
-            closed.iter().for_each(|base| add_flags(*base, ffi::Py_TPFLAGS_BASETYPE));
-            let made = ffi::PyType_FromMetaclass(
-                meta,
-                ptr::null_mut(),
-                &mut spec,
-                bases.as_ref().map_or(ptr::null_mut(), |b| b.as_ptr()),
-            );
-            (*meta).tp_new = meta_new;
-            closed.iter().for_each(|base| remove_flags(*base, ffi::Py_TPFLAGS_BASETYPE));
-            let made = Bound::from_owned_ptr_or_err(py, made)?.cast_into_unchecked::<PyType>();
+            let size = size_of::<ffi::PyTypeObject>().max((*meta).tp_basicsize as usize);
+            let memory = Layout::from_size_align(size, 16).expect("a small size");
+            let raw = match self.place {
+                Some(place) => {
+                    place.write_bytes(0, 1);
+                    place
+                }
+                None => alloc_zeroed(memory) as *mut ffi::PyTypeObject,
+            };
+            if raw.is_null() {
+                return Err(PyMemoryError::new_err(()));
+            }
+            // Python counts the references to it, but this one is never given back.
+            let object = raw.cast::<ffi::PyObject>();
+            ffi::PyObject_Init(object, meta);
+            // All fields are optional functions, for which zeros mean that they are not there.
+            let tables = Box::leak(Box::new(MaybeUninit::<Tables>::zeroed().assume_init()));
+            (*raw).tp_name = self.name.as_ptr();
+            (*raw).tp_basicsize = self.basicsize as isize;
+            (*raw).tp_itemsize = self.itemsize as isize;
+            add_flags(raw, self.flags);
+            for slot in &self.slots {
+                fill(raw, tables, slot);
+            }
+            // Types without a table use that of their first base, and nothing from others.
+            let has = |slots: std::ops::RangeInclusive<c_int>| {
+                self.slots.iter().any(|slot| slots.contains(&slot.slot))
+            };
+            if has(ffi::Py_am_await..=ffi::Py_am_anext) || has(ffi::Py_am_send..=ffi::Py_am_send) {
+                (*raw).tp_as_async = &mut tables.r#async;
+            }
+            if has(ffi::Py_nb_absolute..=ffi::Py_nb_xor)
+                || has(ffi::Py_nb_matrix_multiply..=ffi::Py_nb_inplace_matrix_multiply)
+            {
+                (*raw).tp_as_number = &mut tables.number;
+            }
+            if has(ffi::Py_sq_ass_item..=ffi::Py_sq_repeat) {
+                (*raw).tp_as_sequence = &mut tables.sequence;
+            }
+            if has(ffi::Py_mp_ass_subscript..=ffi::Py_mp_subscript) {
+                (*raw).tp_as_mapping = &mut tables.mapping;
+            }
+            if has(ffi::Py_bf_getbuffer..=ffi::Py_bf_releasebuffer) {
+                (*raw).tp_as_buffer = &mut tables.buffer;
+            }
+            if let Some(base) = self.bases.first() {
+                (*raw).tp_base = base.clone().into_ptr().cast();
+            }
+            if self.bases.len() > 1 {
+                (*raw).tp_bases = pyo3::types::PyTuple::new(py, &self.bases)?.into_ptr();
+            }
             // Not through special members, which would show up in the type's `__dict__`.
-            let raw = made.as_type_ptr();
             if let Some(offset) = self.weakref_offset {
                 (*raw).tp_weaklistoffset = offset as isize;
             }
@@ -253,8 +283,14 @@ impl<'a, 'py> TypeBuilder<'a, 'py> {
                 (*raw).tp_vectorcall_offset = offset as isize;
                 add_flags(raw, ffi::Py_TPFLAGS_HAVE_VECTORCALL);
             }
-            if let Some(function) = self.vectorcall {
-                (*raw).tp_vectorcall = Some(function);
+            (*raw).tp_vectorcall = self.vectorcall;
+            if ffi::PyType_Ready(raw) < 0 {
+                return Err(PyErr::fetch(py));
+            }
+            let made = PyType::from_borrowed_type_ptr(py, raw);
+            // Python makes all static types immutable.
+            if self.flags & ffi::Py_TPFLAGS_IMMUTABLETYPE == 0 {
+                remove_flags(raw, ffi::Py_TPFLAGS_IMMUTABLETYPE);
             }
             if !self.attributes.is_empty() {
                 let dict = Bound::from_borrowed_ptr_or_err(py, (*raw).tp_dict)?;
@@ -268,6 +304,75 @@ impl<'a, 'py> TypeBuilder<'a, 'py> {
             }
             Ok(made)
         }
+    }
+}
+
+/// What the pointers in a type lead to.
+struct Tables {
+    r#async: ffi::PyAsyncMethods,
+    number: ffi::PyNumberMethods,
+    sequence: ffi::PySequenceMethods,
+    mapping: ffi::PyMappingMethods,
+    buffer: ffi::PyBufferProcs,
+}
+
+/// Write a slot into the field for it.
+///
+/// # Safety
+/// The function must have the signature of the slot, and `ty` must not be in use yet.
+unsafe fn fill(ty: *mut ffi::PyTypeObject, tables: &mut Tables, slot: &ffi::PyType_Slot) {
+    /// Write a pointer to a field that holds a pointer or an optional function.
+    unsafe fn write<T>(field: &mut T, pointer: *mut c_void) {
+        const { assert!(size_of::<T>() == size_of::<*mut c_void>()) };
+        unsafe { ptr::from_mut(field).cast::<*mut c_void>().write(pointer) }
+    }
+    macro_rules! fields {
+        ($($place:expr => $($slot:ident:$field:ident)*;)*) => {
+            match slot.slot {
+                $($(ffi::$slot => unsafe { write(&mut $place.$field, slot.pfunc) },)*)*
+                other => unreachable!("there is no slot {other}"),
+            }
+        };
+    }
+    fields! {
+        (*ty) =>
+            Py_tp_dealloc:tp_dealloc Py_tp_getattr:tp_getattr Py_tp_setattr:tp_setattr
+            Py_tp_repr:tp_repr Py_tp_hash:tp_hash Py_tp_call:tp_call Py_tp_str:tp_str
+            Py_tp_getattro:tp_getattro Py_tp_setattro:tp_setattro Py_tp_doc:tp_doc
+            Py_tp_traverse:tp_traverse Py_tp_clear:tp_clear Py_tp_richcompare:tp_richcompare
+            Py_tp_iter:tp_iter Py_tp_iternext:tp_iternext Py_tp_methods:tp_methods
+            Py_tp_members:tp_members Py_tp_getset:tp_getset Py_tp_descr_get:tp_descr_get
+            Py_tp_descr_set:tp_descr_set Py_tp_init:tp_init Py_tp_alloc:tp_alloc
+            Py_tp_new:tp_new Py_tp_free:tp_free Py_tp_is_gc:tp_is_gc Py_tp_del:tp_del
+            Py_tp_finalize:tp_finalize;
+        tables.r#async =>
+            Py_am_await:am_await Py_am_aiter:am_aiter Py_am_anext:am_anext Py_am_send:am_send;
+        tables.number =>
+            Py_nb_add:nb_add Py_nb_subtract:nb_subtract Py_nb_multiply:nb_multiply
+            Py_nb_remainder:nb_remainder Py_nb_divmod:nb_divmod Py_nb_power:nb_power
+            Py_nb_negative:nb_negative Py_nb_positive:nb_positive Py_nb_absolute:nb_absolute
+            Py_nb_bool:nb_bool Py_nb_invert:nb_invert Py_nb_lshift:nb_lshift
+            Py_nb_rshift:nb_rshift Py_nb_and:nb_and Py_nb_xor:nb_xor Py_nb_or:nb_or
+            Py_nb_int:nb_int Py_nb_float:nb_float Py_nb_inplace_add:nb_inplace_add
+            Py_nb_inplace_subtract:nb_inplace_subtract
+            Py_nb_inplace_multiply:nb_inplace_multiply
+            Py_nb_inplace_remainder:nb_inplace_remainder Py_nb_inplace_power:nb_inplace_power
+            Py_nb_inplace_lshift:nb_inplace_lshift Py_nb_inplace_rshift:nb_inplace_rshift
+            Py_nb_inplace_and:nb_inplace_and Py_nb_inplace_xor:nb_inplace_xor
+            Py_nb_inplace_or:nb_inplace_or Py_nb_floor_divide:nb_floor_divide
+            Py_nb_true_divide:nb_true_divide Py_nb_inplace_floor_divide:nb_inplace_floor_divide
+            Py_nb_inplace_true_divide:nb_inplace_true_divide Py_nb_index:nb_index
+            Py_nb_matrix_multiply:nb_matrix_multiply
+            Py_nb_inplace_matrix_multiply:nb_inplace_matrix_multiply;
+        tables.sequence =>
+            Py_sq_length:sq_length Py_sq_concat:sq_concat Py_sq_repeat:sq_repeat
+            Py_sq_item:sq_item Py_sq_ass_item:sq_ass_item Py_sq_contains:sq_contains
+            Py_sq_inplace_concat:sq_inplace_concat Py_sq_inplace_repeat:sq_inplace_repeat;
+        tables.mapping =>
+            Py_mp_length:mp_length Py_mp_subscript:mp_subscript
+            Py_mp_ass_subscript:mp_ass_subscript;
+        tables.buffer =>
+            Py_bf_getbuffer:bf_getbuffer Py_bf_releasebuffer:bf_releasebuffer;
     }
 }
 
@@ -498,8 +603,6 @@ unsafe extern "C" fn dealloc<T: Payload>(slf: *mut ffi::PyObject) {
             if let Some(free) = (*ty).tp_free {
                 free(slf as *mut c_void);
             }
-            // Instances of heap types own a reference to their type.
-            ffi::Py_DECREF(ty as *mut ffi::PyObject);
             Ok(())
         })
     }
@@ -534,8 +637,8 @@ unsafe extern "C" fn traverse<T: Payload>(
     // SAFETY: the collector passes a live instance. Nothing here touches reference counts, and a
     // panic aborts, as unwinding through C would.
     unsafe {
+        // The type itself is the business of the subclasses that Python code makes.
         let mut visit = Visit { visit, arg, result: 0 };
-        visit.raw(ffi::Py_TYPE(slf) as *mut ffi::PyObject);
         let data = &raw const (*(slf as *const Instance<T>)).data;
         if let Some(offset) = T::DICT {
             visit.raw(*data.byte_add(offset).cast::<*mut ffi::PyObject>());

@@ -286,7 +286,7 @@ impl<'a, 'py> Args<'a, 'py> {
 /// A value of a type without fields, out of nothing: how the functions below get the Rust function
 /// whose type they are instantiated with.
 #[inline]
-fn instance<F: Copy>() -> F {
+pub(crate) fn instance<F: Copy>() -> F {
     const { assert!(size_of::<F>() == 0, "pass a function itself, not a pointer or a closure") }
     // SAFETY: the type has no bytes, and a value of it was passed to the constructor.
     unsafe { std::mem::zeroed() }

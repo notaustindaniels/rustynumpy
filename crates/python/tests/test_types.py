@@ -86,7 +86,8 @@ def test_garbage_collection(Node):
     other = weakref.ref(n)
     assert gc.is_tracked(n)
     children = gc.get_referents(n)
-    assert Node in children and children.count(n) == 1 and vars(n) in children
+    # Static types are not owned by their instances.
+    assert Node not in children and children.count(n) == 1 and vars(n) in children
     del n, children
     gc.collect()
     assert other() is None

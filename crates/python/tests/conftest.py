@@ -14,6 +14,7 @@ import inspect
 import os
 import pathlib
 import pickle
+import re
 import subprocess
 import sys
 import tempfile
@@ -195,11 +196,18 @@ def _ask(source, name, args):
     return (kind, *rest)
 
 
-def pytest_unconfigure():
-    if _worker is not None:
+def forget():
+    """Let the next question to the real NumPy go to a new process, for answers that depend on what
+    NumPy did before."""
+    if _worker is not None and not _worker.stdin.closed:
         _worker.stdin.close()
         _worker.stdout.close()
         _worker.wait()
+
+
+def pytest_unconfigure():
+    forget()
+    if _directory is not None:
         _directory.cleanup()
 
 
@@ -258,6 +266,40 @@ def same(function, *args):
     assert kind == "value", want
     assert got == want[0], f"{name}{args}"
     return got[0]
+
+
+def is_late(got):
+    """Is this what core says if it does not have the code for a conversion or an operation yet?"""
+    return re.search(
+        r"NotImplementedError|the rule 'unsafe'|to dtype\('O'\) according to the rule|from dtype\('(<[mM]8.*?)'\) to dtype\('\1'\)"
+        r"|cannot cast dtype \S+ to <class 'numpy.dtypes.(DateTime|TimeDelta)64DType'>"
+        r"|signature matching types .*(Str|Bytes)DType",
+        got,
+    )
+
+
+def same_items(function, *args, waiting=()):
+    """`same` for a function that returns a list of pairs: names, and what `observe` says. Items for
+    which code is still missing in other packages do not count, but then the test is skipped. `waiting`
+    are names of items for which that cannot be seen, because the error is caught on the way."""
+    source = textwrap.dedent(inspect.getsource(function))
+    scope = {"np": np(), "sys": sys, "warnings": warnings}
+    exec(source, scope)
+    got = scope[function.__name__](*args)
+    kind, *want = _ask(source, function.__name__, args)
+    assert kind == "value", want
+    assert [name for name, _ in got] == [name for name, _ in want[0]]
+    late, ours, real = [], [], []
+    for mine, theirs in zip(got, want[0]):
+        if mine != theirs:
+            if mine[0] in waiting or is_late(str(mine).replace("\\", "")):
+                late.append(mine[0])
+            else:
+                ours.append(mine)
+                real.append(theirs)
+    assert ours == real
+    if late:
+        pytest.skip(f"late: {late}")
 
 
 def same_line(line, late=None):

@@ -332,9 +332,23 @@ pub(super) fn natural<'py>(slf: &Object<'py>) -> PyResult<Object<'py>> {
 
 /// Does the dtype contain references, so that its elements go one by one into pickles
 /// (`NPY_LIST_PICKLE`)?
-pub(super) fn has_references(dtype: &DType) -> bool {
+pub(crate) fn has_references(dtype: &DType) -> bool {
     const LIST_PICKLE: u64 = 0x02;
     dtype.flags() & LIST_PICKLE != 0
+}
+
+/// `item(index)` for the frequent case: a number from an array with one axis.
+#[inline]
+fn plain_item<'py>(slf: &Object<'py>, index: &Object<'py>) -> Option<PyResult<Object<'py>>> {
+    let handle = this(slf).borrow();
+    let dtype = handle.dtype();
+    if handle.ndim() != 1 || !(dtype.num().is_number() || dtype.num().is_bool()) {
+        return None;
+    }
+    let i = wrap(super::sequence::integer(&handle, index)?, handle.shape()[0])?;
+    let at = handle.data_ptr().wrapping_offset(i as isize * handle.strides()[0]);
+    // SAFETY: the address of a number, whose conversion runs no other code.
+    Some(unsafe { objects::load(slf.py(), dtype, at) })
 }
 
 /// `item(*index)`
@@ -344,6 +358,11 @@ pub(super) fn item<'py>(slf: &Object<'py>, args: &Object<'py>) -> PyResult<Objec
         [only] => only.cast::<PyTuple>().unwrap_or(args),
         _ => args,
     };
+    if let [only] = args.as_slice()
+        && let Some(value) = plain_item(slf, only)
+    {
+        return value;
+    }
     let index = |i: usize| int_from_index(&args.as_slice()[i]);
     let handle = this(slf).handle();
     let (n, ndim, size) = (args.len(), handle.ndim(), handle.size());

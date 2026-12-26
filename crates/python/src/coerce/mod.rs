@@ -11,11 +11,12 @@
 
 pub mod converters;
 
+use pyo3::exceptions::PyTypeError;
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyBytes, PyComplex, PyFloat, PyInt, PyList, PyString, PyTuple};
-use rustynumpy_core::args::{Dims, Order, Strides};
+use rustynumpy_core::args::{Casting, Dims, Order, Strides};
 use rustynumpy_core::array::NdArray;
-use rustynumpy_core::create::{self, ArangeOpts, ArrayOpts, IntoArray, Nested};
+use rustynumpy_core::create::{self, ArangeOpts, ArrayOpts, CopytoOpts, IntoArray, Nested};
 use rustynumpy_core::dtype::{DType, TypeNum};
 use rustynumpy_core::element::c128;
 use rustynumpy_core::operand::Operand;
@@ -26,6 +27,7 @@ use crate::dtype;
 use crate::parse_args;
 use crate::runtime::args::{any, boolean};
 use crate::runtime::{Args, Object, OrRaise, objects, pyint};
+use crate::scalars;
 use crate::ufunc::array_function;
 
 /// The value of an object that is not an array for the core crates. With `objects` every value that
@@ -77,9 +79,12 @@ fn code_points(text: &Bound<'_, PyString>) -> Vec<u32> {
 }
 
 /// An array, or what the method `__array__` of an object returns.
-fn array_of(object: &Object<'_>) -> PyResult<Option<NdArray>> {
+pub(crate) fn array_of(object: &Object<'_>) -> PyResult<Option<NdArray>> {
     if let Some(array) = array::extract(object) {
         return Ok(Some(array));
+    }
+    if scalars::is_scalar(object) {
+        return scalars::to_array0d(object).map(Some);
     }
     let py = object.py();
     if object.is_instance_of::<pyo3::types::PyType>() {
@@ -135,6 +140,29 @@ pub fn operand(object: &Object<'_>) -> PyResult<Operand> {
         return Ok(c128::new(value.real(), value.imag()).into());
     }
     to_array(object, None).map(Operand::Array)
+}
+
+/// `numpy.copyto(dst, src, casting='same_kind', where=True)`
+pub fn copyto<'a, 'py>(_: &'a Object<'py>, args: Args<'a, 'py>) -> PyResult<Object<'py>> {
+    parse_args!(args, "copyto",
+        dst: "dst" => any,
+        src: "src" => any,
+        casting: "|casting" => converters::casting; Casting::SameKind,
+        mask: "|where" ? any,
+    );
+    if !array::is_array(dst) {
+        return Err(PyTypeError::new_err(format!(
+            "copyto() argument 1 must be a numpy.ndarray, not {}",
+            objects::type_name(dst)
+        )));
+    }
+    let src = operand(src)?;
+    let where_ = mask.map(|mask| to_array(mask, Some(&DType::BOOL))).transpose()?;
+    let opts = CopytoOpts { casting, where_, ..CopytoOpts::default() };
+    // Conversions of objects run Python code, which can replace the array inside.
+    let dst = array::extract(dst).unwrap_or_else(|| unreachable!("an array"));
+    create::copyto_with(&dst, src, &opts).or_raise()?;
+    Ok(args.py().None().into_bound(args.py()))
 }
 
 /// `dest[...] = value` (`PyArray_CopyObject`). The caller has checked that `dest` may be written to.

@@ -27,7 +27,6 @@ import copy;; copy.copy(np.arange(6).reshape(2,3).T)
 import copy;; a=np.array([[1],None]);; b=copy.deepcopy(a);; b[0].append(2);; (a,b)
 import copy;; a=np.zeros(2,[('x','O'),('y','i4')]);; a['x'][0]=[];; b=copy.deepcopy(a);; b['x'][0].append(2);; (a.tolist(),b.tolist())
 
-# late: needs Y3
 np.arange(3).dumps()
 np.arange(3).__reduce_ex__(5)[1][1:]
 np.arange(6).reshape(2,3).T.__reduce_ex__(5)[1][1:]

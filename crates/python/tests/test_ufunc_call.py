@@ -327,11 +327,13 @@ np.vecdot(np.arange(6.0).reshape(2,3),np.arange(6.0).reshape(2,3),axes=[0,(0,),(
 np.vecdot(np.arange(6.0).reshape(2,3),np.arange(6.0).reshape(2,3),axes=[0,0,-1],keepdims=True)
 np.vecdot([1.0],[2.0])
 np.vecdot([1.0],[2.0],out=np.zeros(()))
-np.matvec(np.eye(2) if hasattr(np,'eye') else [[1.0,0],[0,1]],[1.0,2])
 np.vecmat([1.0,2],[[1.0,0],[0,1]])
 a=np.arange(4.0).reshape(2,2);; a@=a;; a
 a=np.arange(6.0).reshape(3,2);; a@=np.ones((2,2)) if hasattr(np,'ones') else np.zeros((2,2))+1;; a
 a=np.arange(2.0);; a@=np.zeros((2,2));; a
+
+# late: needs numpy.flatiter (np.eye uses it)
+np.matvec(np.eye(2) if hasattr(np,'eye') else [[1.0,0],[0,1]],[1.0,2])
 """)
 def test_generalized(line, late):
     same_line(line, late)

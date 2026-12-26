@@ -323,11 +323,16 @@ def api_layout():
 
 def test_c_api_layout(umath):
     got, want = api_layout(), real(api_layout)
-    # Data whose owner is not ported: the two booleans, and four tables of NumPy's own.
-    waiting = {"_ARRAY_API": {9, *range(214, 218)}, "_UFUNC_API": set()}
     for name in want:
-        differ = {i for i, (a, b) in enumerate(zip(got[name], want[name])) if a != b}
-        assert differ <= waiting[name], name
+        assert got[name] == want[name], name
+
+
+def test_c_api_booleans(umath):
+    """`_PyArrayScalar_BoolValues` is an array of the two objects, with 24 bytes each."""
+    import numpy as np
+
+    both = table(umath._ARRAY_API, 379)[9]
+    assert [id(np.False_), id(np.True_)] == [both, both + 24]
 
 
 def dtype_classes():

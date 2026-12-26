@@ -339,7 +339,6 @@ from collections import OrderedDict;; np.dtype(OrderedDict(names=['a'], formats=
 from types import MappingProxyType;; np.dtype(MappingProxyType({'names': ['a'], 'formats': ['i4']}))
 np.dtype(np.dtype([('a', 'i4'), ('b', 'f8')]).fields)
 
-# late: needs Y3
 np.dtype(('i4', (np.int64(2), 3)))
 np.dtype(('i4', np.int64(2)))
 np.dtype('i1,i4', align=np.bool(True))

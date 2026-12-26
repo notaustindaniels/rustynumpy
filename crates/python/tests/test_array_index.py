@@ -115,18 +115,26 @@ a=np.arange(6).reshape(2,3);; a[(None,)*63+([0],)]
 a=np.arange(6).reshape(2,3);; a[(None,)*62+([[0]],)]
 class S(np.ndarray): __getitem__=lambda s,i:1/0;; a=np.arange(3).view(S);; a[1:,2]=5
 
-# late: needs Y3
 np.array([1,2]).__contains__(1)
 np.array(5).__contains__(5)
 2 in np.arange(4)
 7 in np.arange(4)
 
+a=np.arange(5);; [a[i] for i in (0, -1, 4, -5, np.int8(2))], list(a), list(a[::-2]), a[::-2][-1]
+np.arange(5)[5]
+np.arange(5)[-6]
+np.arange(5)[2**62]
+np.arange(5)[2**70]
+list(np.arange(3,dtype='>i4')), list(np.array([True,False])), list(np.array([1.5,2],'e')), np.arange(3,dtype='>f8')[1]
+class C(np.ndarray):\n  def __getitem__(self,i): return 'c',i;; c=np.arange(3).view(C);; c[1], next(iter(c))
+class B(np.ndarray): pass;; [type(x).__name__ for x in np.zeros((2,2)).view(B)], np.arange(3).view(B)[1]
+
 # late: needs W-datetime
 a=np.zeros(2,'M8[D]');; a[0]='2020-01-01';; a
 
-# late: needs Y3
 dict(np.arange(4).reshape(2,2))
 
+np.arange(5)[True]
 a=np.zeros(3,[('a','i4'),('b','S3')]);; a[['a']]
 a=np.zeros(3,[('a','i4'),('b','S3')]);; a[['b','a']]
 a=np.zeros(3,[('a','i4'),('b','S3')]);; a[['a','a']]
@@ -139,7 +147,6 @@ np.arange(6)[[]]
 np.arange(6)[[[]]]
 a=np.arange(6).reshape(2,3);; a[[1]]=9;; a
 
-# late: needs Y3
 'a' in np.arange(4)
 """)
 def test_index(line, late):

@@ -10,7 +10,7 @@ use pyo3::types::{PyModule, PyString, PyType};
 
 use super::table::new_function;
 use crate::runtime::types::{Payload, StaticType, TypeBuilder, data_unchecked, new_instance};
-use crate::runtime::{Method, Object, imports, slot};
+use crate::runtime::{Method, Object, Property, imports, slot};
 
 /// Attribute of placeholder types with the full name of what is missing.
 pub const MARK: &str = "_not_ported";
@@ -42,11 +42,12 @@ pub struct Class {
     pub(super) base: Option<&'static str>,
     pub(super) metaclass: Option<&'static StaticType>,
     pub(super) subclassable: bool,
+    pub(super) attributes: &'static [&'static CStr],
 }
 
 impl Class {
     pub(super) const fn new(full_name: &'static CStr) -> Class {
-        Class { full_name, base: None, metaclass: None, subclassable: false }
+        Class { full_name, base: None, metaclass: None, subclassable: false, attributes: &[] }
     }
 
     pub(super) fn make<'py>(
@@ -71,7 +72,11 @@ impl Class {
         if let Some(metaclass) = self.metaclass {
             builder = builder.metaclass(&metaclass.get(py)?);
         }
-        Ok(builder.build(py)?.into_any())
+        // There are no instances to use them on, but they get docstrings.
+        let missing =
+            |name: &&'static CStr| Property::read_only(name, |_| Err(not_ported("this attribute")));
+        let attributes: Vec<Property> = self.attributes.iter().map(missing).collect();
+        Ok(builder.properties(&attributes).build(py)?.into_any())
     }
 }
 

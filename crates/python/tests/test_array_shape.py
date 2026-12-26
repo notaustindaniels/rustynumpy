@@ -84,7 +84,7 @@ np.arange(6).reshape(2,3).swapaxes(0,1)
 np.arange(6).reshape(2,3).swapaxes(0,3)
 np.arange(6).reshape(2,3).swapaxes(0)
 
-# late: needs Y3
+# late: needs Y3 (Y3 is there, but the method diagonal is not)
 np.arange(4).reshape(2,2).diagonal()
 np.arange(4).reshape(2,2).trace()
 """)

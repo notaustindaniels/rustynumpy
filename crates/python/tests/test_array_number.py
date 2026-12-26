@@ -234,7 +234,7 @@ a=np.arange(2.);; a@=np.arange(2.);; a
 np.arange(4.)**0.5
 a=np.arange(4.);; a**=0.5;; a
 
-# late: needs Y3
+# late: needs W-reduce
 np.arange(6).argmax()
 np.arange(6).argmax(1)
 
@@ -243,15 +243,16 @@ np.array(['a','b'])=='a'
 'a'*np.array(3)
 np.array(3)*'a'
 
-# late: needs Y3
-np.array([5]).__format__('')
 np.arange(6).sum()
 np.arange(6).reshape(2,3).sum(axis=0)
 np.arange(6).max()
 np.arange(6).min()
-np.arange(6).mean()
 np.arange(6).all()
 np.arange(6).clip(1,3)
+
+# late: needs Y4
+np.array([5]).__format__('')
+np.arange(6).mean()
 """)
 def test_number(line, late):
     same_line(line, late)

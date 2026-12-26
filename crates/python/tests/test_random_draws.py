@@ -503,7 +503,7 @@ g.multinomial(10, np.array([0.4, 0.60004, 0.1], "f4"))
 g.multinomial(10, np.array([0.5, 0.50001, 0.0], "f4"))
 r.multinomial(10, np.array([0.5, 0.50001, 0.0], "f4"))
 
-# late: needs Y3 (the method take)
+# late: needs Y3 (Y3 is there, but the method take is not)
 g.choice([5, 6, 7, 8]), g.choice([5, 6, 7, 8], 3), g.choice(x, 2), g.choice(x, (2, 2), axis=1), g.random()
 g.choice([5, 6, 7, 8], ()), g.choice(["a", "bc"]), g.choice(x), g.choice(x, axis=1, size=1), g.random()
 g.choice([5, 6, 7, 8], (2, 2), replace=False), g.choice(x, 2, False, [0.2, 0.3, 0.5])
