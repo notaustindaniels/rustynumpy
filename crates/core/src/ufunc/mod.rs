@@ -339,6 +339,8 @@ pub struct UFunc {
     pub(crate) object_identity: Option<Arc<dyn Fn() -> ObjectRef + Send + Sync>>,
     /// Bits of the inputs that the loop changes.
     pub(crate) in_place: u64,
+    /// Bits of the inputs that the loop uses as work space.
+    pub(crate) overwritten: u64,
     /// The loop may write a result before it has read all of its operands, so that the
     /// output must not be one of the inputs.
     pub(crate) separate_outputs: bool,

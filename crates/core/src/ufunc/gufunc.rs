@@ -35,6 +35,15 @@ impl UFunc {
         self.in_place |= 1 << input;
         self
     }
+
+    /// The loop writes to this input although NumPy's iterator does not know, as that of
+    /// `numpy.linalg._umath_linalg.qr_r_raw` does. The caller sees the changes unless the operand
+    /// had to be converted. NumPy also writes to read-only arrays; here the loop gets a copy.
+    pub fn with_overwritten_input(mut self, input: usize) -> UFunc {
+        assert!(input < self.nin, "input {input} of a ufunc with {} inputs", self.nin);
+        self.overwritten |= 1 << input;
+        self
+    }
 }
 
 /// What the core dimensions of a call are.
@@ -319,6 +328,13 @@ pub(super) fn call(
     let mut ops: Ops = SmallVec::new();
     for held in &settled.held {
         ops.push(Some(held.to_array()?));
+    }
+    if ufunc.overwritten != 0 {
+        for (i, op) in ops.iter_mut().flatten().enumerate() {
+            if ufunc.overwritten >> i & 1 == 1 && !op.is_writeable() {
+                *op = op.copy()?;
+            }
+        }
     }
     ops.extend((0..ufunc.nout).map(|i| settled.out.get(i).cloned().flatten()));
 
