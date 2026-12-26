@@ -69,9 +69,14 @@ KNOWN = [
         "NumPy loses strings of StringDType that are copied onto themselves",
     ),
     (
-        r"(?s)multiply\(.*2 \*\* 6[23]",
+        r"(?s)multiply\(.*2 ?\*\* ?6[23]",
         r"^value: out\[.*\] is .* instead of ''( |$)",
         "NumPy removes the old string of an output before it allocates memory for the new one",
+    ),
+    (
+        r"(?s)(?=.*argsort\(.*axis=None)(?=.*(StringDType|'T'))",
+        r"^value: the result",
+        "NumPy looks for the strings of a flattened copy in the memory of the original",
     ),
     (
         r"(?s)(?=.*na_object)(?=.*(unique_values|sorted=False))",
