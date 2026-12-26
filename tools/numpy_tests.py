@@ -780,6 +780,11 @@ def as_markdown(baseline, results):
         for part, tests in sorted(by_part.items(), key=lambda item: -len(item[1]))
     ]
     unexplained = [f"- `{file}::{test}`: {outcome.kind}" for file, test, outcome in others_that_fail]
+    if unexplained:
+        how_many = f"Of the {len(failures)} tests that do not pass, {len(failures) - len(unexplained)} cannot"
+        rest = f"The other {len(unexplained)} are:\n\n{chr(10).join(unexplained)}\n\n"
+    else:
+        how_many, rest = f"The {len(failures)} tests that do not pass cannot", ""
     numpy, about = baseline.about, results.about
     return f"""\
 # Compatibility with NumPy
@@ -800,16 +805,12 @@ the tests of f2py, which is not a part of rustynumpy.
 
 "crashed" includes tests that were stopped after too long a time, and "missing" are
 tests that do not exist here, because they depend on something that NumPy has and
-rustynumpy does not. Of the {len(failures)} tests that do not pass, {len(failures) - len(unexplained)} cannot, since
+rustynumpy does not. {how_many}, since
 rustynumpy leaves out what they are about:
 
 {chr(10).join(explained)}
 
-The other {len(unexplained)} are:
-
-{chr(10).join(unexplained)}
-
-This file is generated:
+{rest}This file is generated:
 
     python tools/numpy_tests.py prepare
     python tools/numpy_tests.py run --fresh
