@@ -235,6 +235,36 @@ def special_numbers(rng):
     return "\n".join([*lines, f"np.isnan(np.linalg.{name}(a{options}))"])
 
 
+def scaled(rng):
+    """Matrices of numbers near the limits of the dtype. LAPACK scales them for some functions.
+    For the others, results overflow, or pivots are too small to divide by them."""
+    n = rng.choice([1, 2, 3, 4])
+    shape = stack(rng) + (n, n)
+    kind = rng.choice(["f4", "f8", "f8", "c8", "c16", "c16"])
+    is_single = kind in ("f4", "c8")
+    a = matrix(rng, kind, shape, lambda a: regular(a) and has_simple_eigenvalues(a))
+    if rng.random() < 0.6:
+        name = rng.choice(["det", "slogdet", "inv", "solve"])
+        exponents = [-120, 100, 120] if is_single else [-1000, 1000, 1015]
+        if name in ("det", "slogdet"):
+            # The other results would overflow, some elements to NaN: this depends on the order
+            # of operations.
+            exponents += [-149, -148, -130, -126] if is_single else [-1074, -1073, -1030, -1022, -1020]
+        exponent = rng.choice(exponents)
+        options = f", {v.whole(rng, kind, (n, 2))}" if name == "solve" else ""
+        # One column may have ordinary numbers.
+        scale = rng.choice([f"2.0 ** {exponent}", f"np.where(np.arange({n}) == {rng.randrange(n)}, 1.0, 2.0 ** {exponent})"])
+        return f"a = np.multiply({a}, {scale}, dtype={kind!r})\nnp.linalg.{name}(a{options})" + tolerance(a)
+    name = rng.choice(["eigvals", "eigvalsh", "svdvals", "norm", "qr", "pinv", "cond", "matrix_rank"])
+    scale = f"2.0 ** {rng.choice([-120, -100, 100, 120] if is_single else [-1000, -600, 600, 1000, 1015])}"
+    lines = [f"a = np.multiply({a}, {scale}, dtype={kind!r})", f"w = np.linalg.{name}(a{', mode=' + repr('r') if name == 'qr' else ''})"]
+    if name == "eigvals":
+        lines += [SORTED, "del order"]
+    if name not in ("cond", "matrix_rank"):
+        lines.append(f"w = w {'*' if name == 'pinv' else '/'} {scale}")
+    return "\n".join(lines) + tolerance(a)
+
+
 # The order of the eigenvalues of nonsymmetric matrices depends on rounding if some of them
 # are found at the same time.
 SORTED = "order = np.lexsort((w.imag, w.real.round(6)))\nw = np.take_along_axis(w, order, -1)"
@@ -415,8 +445,9 @@ def norm(rng):
         if rng.random() < 0.03:
             axis = rng.choice(["(0, 0)", "1.5", "'a'", "[0, 1]", "()", "(0, 1, 2)"])
         options += v.keywords(rng, axis=(0.6, axis))
+    text = f"np.linalg.{name}({a}{options})"
     # Singular values are not exact.
-    return f"np.linalg.{name}({a}{options})" + tolerance(a)
+    return text + tolerance(a) if "ord=" in options and ord in ("2", "-2", "'nuc'") else text
 
 
 def tensors(rng):
@@ -469,6 +500,7 @@ CASES = [
     (solve, 10),
     (functions_of_square_matrices, 20),
     (special_numbers, 2),
+    (scaled, 3),
     (eig, 7),
     (eigh, 9),
     (svd, 12),

@@ -24,15 +24,17 @@ purpose.
   `exp`, `sin`, `power` and others with a library of Intel (SVML), whose results differ in
   the last one to four bits from those that NumPy itself has on other processors. The port
   always gives the latter.
-* **Linear algebra agrees up to rounding**, since the order of the additions is not that of
-  OpenBLAS. Whether a matrix that is singular except for rounding raises
-  `LinAlgError`, the rank at the threshold, or the order of the eigenvalues of a large
-  nonsymmetric matrix can differ for that reason. Products of matrices with whole numbers are
-  exact. `lstsq` and `svd` always return, also for matrices with infinities or NaN, where
-  LAPACK may run forever. `det`, `inv` and `solve` give NaN for a matrix with NaN, where
-  OpenBLAS's search for the largest number of a column goes wrong and NumPy may call the
-  matrix singular or return ordinary numbers. Only products with at least 192³ multiplications use threads;
-  `RNP_NUM_THREADS`, `OPENBLAS_NUM_THREADS` or `OMP_NUM_THREADS` limit their number.
+* **Linear algebra agrees up to rounding.** The order of the additions is not always that of
+  OpenBLAS, where it also depends on the processor. Factors of small matrices are those of
+  processors with AVX-512 to the last bit, and with them whether a matrix that is singular
+  except for rounding raises `LinAlgError`. The rank at the threshold or the order of the
+  eigenvalues of a large nonsymmetric matrix can differ. Products of matrices with whole
+  numbers are exact. `lstsq` and `svd` always return, also for matrices with infinities or
+  NaN, where LAPACK may run forever. `det`, `inv` and `solve` give NaN for a matrix with NaN,
+  where OpenBLAS's search for the largest number of a column goes wrong and NumPy may call
+  the matrix singular or return ordinary numbers. Only products with at least 192³
+  multiplications use threads; `RNP_NUM_THREADS`, `OPENBLAS_NUM_THREADS` or
+  `OMP_NUM_THREADS` limit their number.
 * **Stray floating-point warnings** of NumPy are missing, for example an "overflow" in
   `np.fft.fft` of infinite numbers that comes from the vectorisation of the C++ code, or an
   "invalid value" in products of matrices with infinities that comes from the padding in

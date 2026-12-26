@@ -6,7 +6,7 @@
 //! memory, as in OpenBLAS's `dgemv_n_4.c` and `dsymv_L.c`.
 
 use super::gemm::{Operand, is_unit, scale};
-use super::level1::{axpy, axpy_v, factors, finish_dot, mul_add};
+use super::level1::{axpy_any, axpy_v, factors, finish_dot, mul_add};
 use super::scratch::Stack;
 use super::simd::{Kernel, Simd, SimdReal};
 use crate::scalar::Scalar;
@@ -483,11 +483,9 @@ pub(crate) fn ger<T: Scalar>(alpha: T, x: Vct<'_, T>, y: Vct<'_, T>, conj: bool,
     unsafe {
         with_contiguous(x.len(), x.as_ptr(), x.inc() as isize, |xp| {
             for j in 0..a.cols() {
-                let f = y.at(j).conj_if(conj);
-                // As in the reference, zeros in y leave a column alone.
-                if f != T::zero() {
-                    axpy(a.rows(), alpha * f, xp, 1, a.col(j).as_ptr(), 1, false);
-                }
+                // Unlike the reference, OpenBLAS does not skip zeros in y.
+                let f = alpha * y.at(j).conj_if(conj);
+                axpy_any(a.rows(), f, xp, 1, a.col(j).as_ptr(), 1, false);
             }
         })
     }

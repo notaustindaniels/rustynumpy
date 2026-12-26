@@ -12,7 +12,7 @@
 //! There are no separate `xGELQF` and friends: the LQ factorisation of `A` is
 //! the QR factorisation of `A^H`, reflection for reflection.
 
-use crate::blas::level1::{nrm2_v, scal_v};
+use crate::blas::level1::{axpy_v, nrm2_v, scal_real, scal_v};
 use crate::blas::level2::{Diag, Op, Uplo, gemv_v, ger, trmv};
 use crate::blas::level3::{Side, gemm_v, trmm_v};
 use crate::blas::scratch::Stack;
@@ -41,7 +41,7 @@ pub(crate) fn larfg<T: Scalar>(alpha: T, x: Vct<'_, T>) -> (T::Real, T) {
         let up = T::Real::ONE / small;
         while Float::abs(beta) < small && rescaled < 20 {
             rescaled += 1;
-            crate::blas::level1::scal_real(up, x);
+            scal_real(up, x);
             beta *= up;
             alpha = alpha.mul_real(up);
         }
@@ -59,6 +59,17 @@ pub(crate) fn larfg<T: Scalar>(alpha: T, x: Vct<'_, T>) -> (T::Real, T) {
         beta *= small;
     }
     (beta, tau)
+}
+
+/// Generates the reflection for a vector in place: `beta` replaces its first element, and
+/// the tail of `v` the others. Returns `tau`.
+pub(crate) fn larfg_v<T: Scalar>(x: Vct<'_, T>) -> T {
+    let (beta, tau) = larfg(x.at(0), x.sub(1, x.len() - 1));
+    if tau != T::zero() {
+        // Without a reflection, even the sign of an imaginary part of zero stays.
+        x.set(0, T::from_real(beta));
+    }
+    tau
 }
 
 /// `sqrt(x^2 + y^2)` without undue overflow (`xLAPY2`).
@@ -159,8 +170,8 @@ fn ladiv1<R: Real>(a: R, b: R, c: R, d: R) -> (R, R) {
 }
 
 /// Multiplies `C` by the reflection `H = I - tau * v * v^H` from the given side
-/// (`xLARF`). `v` starts with an explicit one; `work` needs room for the other
-/// dimension of `C`.
+/// (`xLARF1F`). The first element of `v` is taken for one, whatever is stored there.
+/// `work` needs room for the other dimension of `C`.
 ///
 /// Zeros at the end of `v` and zero rows or columns at the end of `C` are skipped.
 /// Besides saving time, this keeps zero parts of a matrix clean when there is NaN
@@ -171,10 +182,10 @@ pub(crate) fn larf<T: Scalar>(side: Side, v: Vct<'_, T>, tau: T, c: Mat<'_, T>, 
         return;
     }
     let mut len = v.len();
-    while len > 0 && v.at(len - 1) == zero {
+    while len > 1 && v.at(len - 1) == zero {
         len -= 1;
     }
-    let v = v.sub(0, len);
+    let tail = v.sub(1, len - 1);
     let nonzero = |x: Vct<'_, T>| (0..x.len()).any(|i| x.at(i) != zero);
     match side {
         Side::Left => {
@@ -182,20 +193,34 @@ pub(crate) fn larf<T: Scalar>(side: Side, v: Vct<'_, T>, tau: T, c: Mat<'_, T>, 
             while cols > 0 && !nonzero(c.col_at(0, cols - 1, len)) {
                 cols -= 1;
             }
-            let c = c.sub(0, 0, len, cols);
+            let first = c.row_at(0, 0, cols);
+            if len == 1 {
+                return scal_v(one - tau, first);
+            }
+            let rest = c.sub(1, 0, len - 1, cols);
             let w = Vct::new(&mut work[..cols]);
-            gemv_v(Op::C, one, c, v, zero, w);
-            ger(-tau, v, w, true, c);
+            gemv_v(Op::C, one, rest, tail, zero, w);
+            for j in 0..cols {
+                w.set(j, w.at(j) + first.at(j).conj());
+                first.set(j, first.at(j) - tau * w.at(j).conj());
+            }
+            ger(-tau, tail, w, true, rest);
         }
         Side::Right => {
             let mut rows = c.rows();
             while rows > 0 && !nonzero(c.row_at(rows - 1, 0, len)) {
                 rows -= 1;
             }
-            let c = c.sub(0, 0, rows, len);
+            let first = c.col_at(0, 0, rows);
+            if len == 1 {
+                return scal_v(one - tau, first);
+            }
+            let rest = c.sub(0, 1, rows, len - 1);
             let w = Vct::new(&mut work[..rows]);
-            gemv_v(Op::N, one, c, v, zero, w);
-            ger(-tau, w, v, true, c);
+            gemv_v(Op::N, one, rest, tail, zero, w);
+            axpy_v(one, first, w);
+            axpy_v(-tau, w, first);
+            ger(-tau, w, tail, true, rest);
         }
     }
 }
@@ -384,7 +409,7 @@ pub(crate) fn apply_block<T: Scalar>(
 /// `A -= B`.
 fn subtract<T: Scalar>(a: Mat<'_, T>, b: Mat<'_, T>) {
     for j in 0..a.cols() {
-        crate::blas::level1::axpy_v(-T::one(), b.col(j), a.col(j));
+        axpy_v(-T::one(), b.col(j), a.col(j));
     }
 }
 
@@ -397,12 +422,9 @@ fn geqr2<T: Scalar>(a: Mat<'_, T>, tau: &mut [T]) {
     let mut work = vec![T::zero(); n];
     for (i, tau) in tau.iter_mut().enumerate() {
         let v = a.col_at(i, i, m - i);
-        let (beta, factor) = larfg(v.at(0), v.sub(1, m - i - 1));
-        v.set(0, T::one());
+        *tau = larfg_v(v);
         let rest = a.sub(i, i + 1, m - i, n - i - 1);
-        larf(Side::Left, v, factor.conj(), rest, &mut work);
-        v.set(0, T::from_real(beta));
-        *tau = factor;
+        larf(Side::Left, v, tau.conj(), rest, &mut work);
     }
 }
 
@@ -447,7 +469,6 @@ fn org2r<T: Scalar>(a: Mat<'_, T>, tau: &[T]) {
     let mut work = vec![T::zero(); n];
     for (i, &tau) in tau.iter().enumerate().rev() {
         let v = a.col_at(i, i, m - i);
-        v.set(0, T::one());
         let rest = a.sub(i, i + 1, m - i, n - i - 1);
         larf(Side::Left, v, tau, rest, &mut work);
         scal_v(-tau, v.sub(1, m - i - 1));
@@ -523,6 +544,20 @@ pub fn ormqr<T: Scalar>(side: Side, op: Op, v: Mat<'_, T>, tau: &[T], c: Mat<'_,
     assert!(disjoint(v, c), "the matrices overlap");
     let op = if op == Op::N { Op::N } else { Op::C };
     let forward = (side == Side::Left) == (op == Op::C);
+    if k <= NB {
+        // One reflection after the other (`xORM2R`).
+        let mut work = vec![T::zero(); c.rows().max(c.cols())];
+        for l in 0..k {
+            let i = if forward { l } else { k - 1 - l };
+            let part = match side {
+                Side::Left => c.sub(i, 0, order - i, c.cols()),
+                Side::Right => c.sub(0, i, c.rows(), order - i),
+            };
+            let v = v.col_at(i, i, order - i);
+            larf(side, v, tau[i].conj_if(op == Op::C), part, &mut work);
+        }
+        return;
+    }
     let mut buf = Stack::<T, { NB * NB }>::new();
     let blocks = k.div_ceil(NB);
     for b in 0..blocks {
@@ -539,9 +574,9 @@ pub fn ormqr<T: Scalar>(side: Side, op: Op, v: Mat<'_, T>, tau: &[T], c: Mat<'_,
     }
 }
 
-/// `dst = src^H`.
+/// `dst = src^T`, or `src^H` if `conj` is set.
 #[track_caller]
-pub(crate) fn copy_adjoint<T: Scalar>(src: Mat<'_, T>, dst: Mat<'_, T>) {
+pub(crate) fn copy_transposed<T: Scalar>(src: Mat<'_, T>, conj: bool, dst: Mat<'_, T>) {
     assert!(
         src.rows() == dst.cols() && src.cols() == dst.rows(),
         "shape mismatch"
@@ -553,7 +588,7 @@ pub(crate) fn copy_adjoint<T: Scalar>(src: Mat<'_, T>, dst: Mat<'_, T>) {
         for i0 in (0..m).step_by(TILE) {
             for j in j0..(j0 + TILE).min(n) {
                 for i in i0..(i0 + TILE).min(m) {
-                    dst.set(j, i, src.at(i, j).conj());
+                    dst.set(j, i, src.at(i, j).conj_if(conj));
                 }
             }
         }

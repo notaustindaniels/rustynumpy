@@ -1,9 +1,9 @@
 //! Plane rotations and 2 x 2 problems: `xLARTG`, `xLASR`, `xLAE2`, `xLAEV2`,
 //! `xLAS2`, `xLASV2`, `xLASCL`, `xLANST`.
 
-use crate::blas::simd::{Kernel, Simd};
+use crate::blas::simd::{Kernel, Simd, SimdReal};
 use crate::scalar::{Real, Scalar, fmax, fmin, lit, sign};
-use crate::view::Mat;
+use crate::view::{Mat, Vct};
 use rnp_math::Float;
 
 /// Generates a rotation with `[c s; -s c] * [f; g] = [r; 0]` and returns
@@ -345,7 +345,15 @@ pub(crate) fn lascl<R: Real>(cfrom: R, cto: R, mut f: impl FnMut(R)) {
     }
 }
 
-/// [`lascl`] for a vector.
+/// `x *= k` with the whole formula for complex numbers, as in `xLASCL`: infinity times
+/// (0, 0) is NaN in both parts then.
+pub(crate) fn scale_fully<T: Scalar>(x: Vct<'_, T>, k: T::Real) {
+    for i in 0..x.len() {
+        x.set(i, x.at(i) * T::from_real(k));
+    }
+}
+
+/// [`lascl`] for a vector of real numbers.
 pub(crate) fn lascl_slice<R: Real>(cfrom: R, cto: R, x: &mut [R]) {
     lascl(cfrom, cto, |mul| x.iter_mut().for_each(|v| *v *= mul));
 }
@@ -372,7 +380,12 @@ pub(crate) fn max_abs<'a, R: Real>(parts: impl IntoIterator<Item = &'a [R]>) -> 
 /// `forward` runs through the columns in ascending order, otherwise the last pair
 /// comes first.
 #[track_caller]
-pub(crate) fn rotate_columns<R: Real>(forward: bool, c: &[R], s: &[R], a: Mat<'_, R>) {
+pub(crate) fn rotate_columns<T: Scalar>(
+    forward: bool,
+    c: &[T::Real],
+    s: &[T::Real],
+    a: Mat<'_, T>,
+) {
     let n = a.cols();
     if a.rows() == 0 || n <= 1 {
         return;
@@ -382,49 +395,56 @@ pub(crate) fn rotate_columns<R: Real>(forward: bool, c: &[R], s: &[R], a: Mat<'_
         "one rotation per pair of columns"
     );
     // SAFETY: the view vouches for all elements, and the lengths were checked.
-    unsafe { R::dispatch(RotateColumns { forward, c, s, a }) }
+    unsafe { T::Real::dispatch(RotateColumns { forward, c, s, a }) }
 }
 
-struct RotateColumns<'a, R> {
+struct RotateColumns<'a, T: Scalar> {
     forward: bool,
-    c: &'a [R],
-    s: &'a [R],
-    a: Mat<'a, R>,
+    c: &'a [T::Real],
+    s: &'a [T::Real],
+    a: Mat<'a, T>,
 }
 
-impl<R: Real> Kernel<R> for RotateColumns<'_, R> {
+impl<T: Scalar> Kernel<T::Real> for RotateColumns<'_, T> {
     type Out = ();
 
     #[inline(always)]
-    unsafe fn run<S: Simd<E = R>>(self) {
-        // SAFETY: forwarded.
-        unsafe { rotate_rows::<S>(&self, self.a.rows(), self.a.as_ptr()) }
+    unsafe fn run<S: Simd<E = T::Real>>(self) {
+        // SAFETY: an element is `PARTS` reals.
+        unsafe { rotate_rows::<S, T>(&self, self.a.rows() * T::PARTS, self.a.as_ptr().cast()) }
     }
 }
 
-/// Handles `m` rows, a few vectors at a time.
+/// Handles `m` rows of reals, a few vectors at a time.
 #[inline(always)]
-unsafe fn rotate_rows<S: Simd>(k: &RotateColumns<'_, S::E>, m: usize, a: *mut S::E) {
-    // SAFETY: the caller vouches for `m` rows of every column.
+unsafe fn rotate_rows<S: Simd, T: Scalar<Real = S::E>>(
+    k: &RotateColumns<'_, T>,
+    m: usize,
+    a: *mut S::E,
+) {
+    // SAFETY: the caller vouches for `m` reals in every column.
     unsafe {
         let mut i = 0;
         while m - i >= 4 * S::N {
-            rotate_vectors::<S, 4>(k, a.add(i));
+            rotate_vectors::<S, T, 4>(k, a.add(i));
             i += 4 * S::N;
         }
         while m - i >= S::N {
-            rotate_vectors::<S, 1>(k, a.add(i));
+            rotate_vectors::<S, T, 1>(k, a.add(i));
             i += S::N;
         }
-        if S::N > 1 && i < m {
-            rotate_rows::<S::Half>(k, m - i, a.add(i));
+        if S::N > T::PARTS && i < m {
+            rotate_rows::<S::Half, T>(k, m - i, a.add(i));
         }
     }
 }
 
 #[inline(always)]
-unsafe fn rotate_vectors<S: Simd, const U: usize>(k: &RotateColumns<'_, S::E>, a: *mut S::E) {
-    let ld = k.a.ld();
+unsafe fn rotate_vectors<S: Simd, T: Scalar<Real = S::E>, const U: usize>(
+    k: &RotateColumns<'_, T>,
+    a: *mut S::E,
+) {
+    let ld = k.a.ld() * T::PARTS;
     let n = k.c.len();
     // SAFETY: the caller vouches for `U` vectors in each of the `n + 1` columns.
     unsafe {
@@ -437,27 +457,54 @@ unsafe fn rotate_vectors<S: Simd, const U: usize>(k: &RotateColumns<'_, S::E>, a
         }
         for l in 0..n {
             let j = if k.forward { l } else { n - 1 - l };
-            let (c, s) = (
-                S::splat(*k.c.get_unchecked(j)),
-                S::splat(*k.s.get_unchecked(j)),
-            );
-            let (lo, hi) = (a.add(j * ld), a.add((j + 1) * ld));
+            let (c, s) = (*k.c.get_unchecked(j), *k.s.get_unchecked(j));
+            let (from, to) = if k.forward { (j + 1, j) } else { (j, j + 1) };
+            let (from, to) = (a.add(from * ld), a.add(to * ld));
+            // LAPACK leaves this case out. It would change signs of zeros.
+            let is_identity = c == S::E::ONE && s == S::E::ZERO;
+            let (c, s) = (S::splat(c), S::splat(s));
             for u in 0..U {
                 let at = u * S::N;
-                if k.forward {
-                    let next = S::load(hi.add(at));
-                    S::store(lo.add(at), S::mul_add(s, next, S::mul(c, shared[u])));
-                    shared[u] = S::neg_mul_add(s, shared[u], S::mul(c, next));
+                let next = S::load(from.add(at));
+                let (done, rest) = if is_identity {
+                    (shared[u], next)
+                } else if k.forward {
+                    rotated::<S, T>(c, s, shared[u], next)
                 } else {
-                    let next = S::load(lo.add(at));
-                    S::store(hi.add(at), S::neg_mul_add(s, next, S::mul(c, shared[u])));
-                    shared[u] = S::mul_add(s, shared[u], S::mul(c, next));
-                }
+                    let (lo, hi) = rotated::<S, T>(c, s, next, shared[u]);
+                    (hi, lo)
+                };
+                S::store(to.add(at), done);
+                shared[u] = rest;
             }
         }
         let last = a.add(if k.forward { n * ld } else { 0 });
         for u in 0..U {
             S::store(last.add(u * S::N), shared[u]);
+        }
+    }
+}
+
+/// `(c * x + s * y, c * y - s * x)`.
+///
+/// Fortran converts the factors to complex numbers for complex `x` and `y`. The products
+/// with their imaginary parts change nothing but signs of zeros.
+#[inline(always)]
+unsafe fn rotated<S: Simd, T: Scalar>(c: S::V, s: S::V, x: S::V, y: S::V) -> (S::V, S::V) {
+    // SAFETY: the caller runs on a CPU that supports `S`.
+    unsafe {
+        if T::COMPLEX {
+            let zeros = S::alternate(-S::E::ZERO, S::E::ZERO);
+            let times = |k: S::V, v: S::V| S::mul_add(k, v, S::mul(zeros, S::swap_pairs(v)));
+            (
+                S::add(times(s, y), times(c, x)),
+                S::sub(times(c, y), times(s, x)),
+            )
+        } else {
+            (
+                S::mul_add(s, y, S::mul(c, x)),
+                S::neg_mul_add(s, x, S::mul(c, y)),
+            )
         }
     }
 }

@@ -5,7 +5,7 @@ use super::Error;
 use super::householder::lapy2;
 use super::rotations::{lae2, laev2, lartg, lascl_slice, max_abs, rotate_columns};
 use crate::blas::level1::swap_v;
-use crate::scalar::{Real, lit, sign};
+use crate::scalar::{Real, Scalar, lit, sign};
 use crate::view::Mat;
 use rnp_math::Float;
 
@@ -25,16 +25,20 @@ fn scale_limits<R: Real>() -> (R, R) {
 /// and off-diagonal `e`, in ascending order, and multiplies `z` by the matrix of
 /// eigenvectors (`xSTEQR` with `COMPZ = 'V'`; pass the identity for `'I'`).
 /// `e` is destroyed.
-pub(crate) fn steqr<R: Real>(d: &mut [R], e: &mut [R], z: Mat<'_, R>) -> Result<(), Error> {
+pub(crate) fn steqr<T: Scalar>(
+    d: &mut [T::Real],
+    e: &mut [T::Real],
+    z: Mat<'_, T>,
+) -> Result<(), Error> {
     let n = d.len();
     if n <= 1 {
         return Ok(());
     }
-    let (zero, one, two) = (R::ZERO, R::ONE, R::TWO);
-    let eps = R::EPS;
+    let (zero, one, two) = (T::Real::ZERO, T::Real::ONE, T::Real::TWO);
+    let eps = T::Real::EPS;
     let eps2 = eps * eps;
-    let safmin = R::SAFE_MIN;
-    let (ssfmax, ssfmin) = scale_limits::<R>();
+    let safmin = T::Real::SAFE_MIN;
+    let (ssfmax, ssfmin) = scale_limits::<T::Real>();
     let rows = z.rows();
     let mut c = vec![zero; n];
     let mut s = vec![zero; n];

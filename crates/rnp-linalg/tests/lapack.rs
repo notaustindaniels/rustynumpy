@@ -7,6 +7,7 @@ for_all_types!(
     lu_decomposition,
     singular_systems,
     infinite_pivots,
+    tiny_pivots,
     cholesky_decomposition,
     not_positive_definite,
     qr_decomposition,
@@ -133,6 +134,25 @@ mod generic {
         let mut l = Matrix::<T>::new(2, 2, |i, j| scalar([[inf, 0.0], [inf, 4.0]][i][j], 0.0));
         assert_eq!(potrf(Uplo::Lower, l.view()), Ok(()));
         assert!(l.at(1, 0) == T::zero() && l.at(1, 1) == scalar(2.0, 0.0));
+    }
+
+    /// OpenBLAS does not divide by numbers whose reciprocal might overflow. It leaves the
+    /// column as it is then, with the pivot where it was.
+    pub fn tiny_pivots<T: Scalar>() {
+        let normal = T::Real::MIN_POSITIVE.to_f64();
+        for (pivot, is_divided) in [(normal, true), (normal / 2.0, false)] {
+            let a = [[pivot / 2.0, 2.0], [pivot, 3.0]];
+            let mut lu = Matrix::<T>::new(2, 2, |i, j| scalar(a[i][j], 0.0));
+            let mut pivots = [0; 2];
+            assert_eq!(getrf(lu.view(), &mut pivots), None);
+            assert_eq!(pivots, [1, 1]);
+            let column = if is_divided {
+                [pivot, 0.5]
+            } else {
+                [pivot / 2.0, pivot]
+            };
+            assert!((0..2).all(|i| lu.at(i, 0) == scalar(column[i], 0.0)));
+        }
     }
 
     pub fn cholesky_decomposition<T: Scalar>() {
