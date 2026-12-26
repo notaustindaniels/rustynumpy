@@ -27,7 +27,8 @@ What is missing:
 * **f2py**, NumPy's compiler for Fortran modules.
 
 NumPy's tests have been run with CPython 3.12, 3.13 and 3.14 on 64-bit Linux with x86
-processors. It compiles for macOS and Windows, but nobody has tried it there yet.
+processors, and with CPython 3.13 on Windows, on macOS with Apple's processors, and on Linux
+with Arm processors.
 
 ### Speed
 

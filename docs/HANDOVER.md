@@ -31,6 +31,16 @@ cargo test --workspace --exclude rustynumpy-python
 
 The owner of the project wants the newest Rust: 1.101.0 at this time, which `rust-version` in `Cargo.toml` asks for.
 
+GitHub runs two workflows. `CI` starts with every push to `main`, and takes less than an hour of machine time in all.
+`Other systems` has to be started by hand, under "Actions" on the page of the repository: it builds the package on a
+Mac, on Windows and on Linux with an Arm processor, and runs the tests of the Rust code and those of NumPy there. As
+long as the repository is private, GitHub charges for the minutes, and several times as much for those of a Mac.
+
+Most of what goes wrong on these systems also does on Linux, in an emulator: with Wine, or with QEMU after building for
+`aarch64-unknown-linux-gnu`. With `RUSTFLAGS="-C target-cpu=apple-m1"`, the compiler does what it does on a Mac. It then
+divides in some places before it is known whether the result is needed, which must not lead to a warning; `opaque` in
+`crates/rnp-math/src/libm.rs` prevents it.
+
 `cargo check` does not find everything that a build of the extension does (constants in generic functions), and some
 errors only show with `--profile release`. So build both before a change counts as done.
 
@@ -46,7 +56,6 @@ errors only show with `--profile release`. So build both before a change counts 
 
 ## What is not finished
 
-* It has never run on macOS or Windows; it has only been compiled for them. The workflow for GitHub has never run.
 * Known weaknesses that NumPy has as well. The bytes of an array that contains references can be changed through a
   `memoryview` or DLPack. An object array that contains itself is never released, since arrays do not take part in
   Python's search for cycles. `nditer` with buffers keeps references that it was given after an error. Python code
