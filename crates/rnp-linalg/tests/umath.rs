@@ -147,7 +147,7 @@ fn flags_before_and_after() {
 
 /// The compiler computes some things that are not needed, which must not have an effect.
 #[test]
-fn determinants_raise_nothing() {
+fn no_flags_without_a_reason() {
     let matrices = [
         [1.0, 0.5, 0.5, 1.0],
         [0.0, 1.0, 1.0, 0.0],
@@ -173,6 +173,11 @@ fn determinants_raise_nothing() {
         let flags = call("slogdet", 4, &[2], operands, FpFlags::NONE);
         assert_eq!(flags, FpFlags::NONE, "{kind}");
         assert_eq!(log.data[1..], [0.0, -f64::INFINITY, -f64::INFINITY]);
+
+        // That a matrix is singular is the only thing that this reports.
+        let mut x = output(4, kind, &[2, 2]);
+        let flags = call("inv", 4, &[2], &mut [&mut a, &mut x], FpFlags::NONE);
+        assert_eq!(flags, FpFlags::INVALID, "{kind}");
     }
 }
 

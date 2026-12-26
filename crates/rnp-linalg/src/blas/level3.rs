@@ -605,17 +605,21 @@ fn triangle_small<T: Scalar>(
 #[inline]
 pub(crate) fn reciprocal<T: Scalar>(x: T) -> T {
     use rnp_math::Float;
+    /// The compiler must not compute both ratios below, as one may divide by zero.
+    fn ratio<R: Float>(a: R, b: R) -> R {
+        a.opaque() / b
+    }
     let one = T::Real::ONE;
     if !T::COMPLEX {
         return T::from_real(one / x.re());
     }
     let (re, im) = (x.re(), x.im());
     if Float::abs(re) >= Float::abs(im) {
-        let ratio = im / re;
+        let ratio = ratio(im, re);
         let den = one / (re * (one + ratio * ratio));
         T::new(den, -ratio * den)
     } else {
-        let ratio = re / im;
+        let ratio = ratio(re, im);
         let den = one / (im * (one + ratio * ratio));
         T::new(ratio * den, -den)
     }
