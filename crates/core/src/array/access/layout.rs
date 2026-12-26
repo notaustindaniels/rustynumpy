@@ -40,7 +40,7 @@ impl NdArray {
     ///
     /// # Safety
     /// See [`NdArray::uninit`].
-    pub(crate) unsafe fn uninit_like(
+    pub unsafe fn uninit_like(
         &self,
         shape: Option<&[usize]>,
         dtype: &DType,

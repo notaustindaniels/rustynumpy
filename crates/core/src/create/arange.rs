@@ -375,7 +375,9 @@ fn add(a: &Operand, b: &Operand, arrays: bool) -> Result<Operand> {
     }))
 }
 
-pub(crate) fn divide(a: &Operand, b: &Operand, arrays: bool) -> Result<Operand> {
+/// Python's `a / b`. `arrays`: arrays without axes are arrays and not NumPy's scalars, which
+/// matters for warnings.
+pub fn divide(a: &Operand, b: &Operand, arrays: bool) -> Result<Operand> {
     let b = &for_complex(a, b, arrays)?;
     let (Operand::Weak(x), Operand::Weak(y)) = (a, b) else {
         reject_text('/', a, b)?;

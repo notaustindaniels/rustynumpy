@@ -406,7 +406,7 @@ pub(super) fn call(
 
     // Copies for conversions and because of overlaps, and new outputs.
     let copied: SmallVec<[bool; 4]> = (0..ops.len())
-        .map(|i| writes(i) && ops[i].is_some() && overlaps(ufunc, &ops, i, settled.mask.as_ref()))
+        .map(|i| writes(i) && ops[i].is_some() && overlaps(&core, &ops, i, settled.mask.as_ref()))
         .collect();
     let mut targets: SmallVec<[NdArray; 4]> = SmallVec::new();
     for (i, op) in ops.iter().enumerate() {
@@ -515,10 +515,13 @@ fn call_once(core: &Core, bound: &Bound, mut ops: Ops, report: bool) -> Result<(
 /// Does operand `i`, which is written, share memory with one that is read
 /// (`NPY_ITER_COPY_IF_OVERLAP`)? It may be the same array, unless the loop writes results
 /// before it has read everything it needs for them.
-fn overlaps(ufunc: &UFunc, ops: &[Option<NdArray>], i: usize, mask: Option<&NdArray>) -> bool {
+fn overlaps(core: &Core, ops: &[Option<NdArray>], i: usize, mask: Option<&NdArray>) -> bool {
+    let ufunc = core.ufunc;
     let out = ops[i].as_ref().expect("a given operand");
-    let conflicts = |a: &NdArray| {
+    let conflicts = |(k, a): (usize, &NdArray)| {
         let same = !ufunc.separate_outputs
+            // With other axes for the loop, an iteration would change the input of later ones.
+            && core.remap[k] == core.remap[i]
             && a.data_ptr() == out.data_ptr()
             && a.shape() == out.shape()
             && a.strides() == out.strides()
@@ -527,7 +530,7 @@ fn overlaps(ufunc: &UFunc, ops: &[Option<NdArray>], i: usize, mask: Option<&NdAr
         !same && arrays_overlap(out, a)
     };
     let inputs = ops[..ufunc.nin].iter().enumerate();
-    inputs.filter(|(k, _)| *k != i).filter_map(|(_, a)| a.as_ref()).any(conflicts)
+    inputs.filter(|(k, _)| *k != i).filter_map(|(k, a)| Some((k, a.as_ref()?))).any(conflicts)
         || mask.is_some_and(|mask| arrays_overlap(out, mask))
 }
 

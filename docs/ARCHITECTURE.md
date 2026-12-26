@@ -444,4 +444,11 @@ edges exist; add files below a directory you own instead of touching `lib.rs` an
 * Products of object arrays stop at the first exception; NumPy goes on calling Python code and raises the last one.
 * `a.resize` refuses negative lengths, with which NumPy makes a broken array. `np.ndarray(shape)` gives zeros where
   NumPy gives arbitrary bytes.
+* `irfft` and `hfft` with `n` and an input of length 0 along the axis give zeros; NumPy gives arbitrary numbers. The
+  ufunc `rfft_n_even` with an output of one point is always a `RuntimeError`; for many transforms at once NumPy leaves
+  `out` as it was.
+* The ufuncs `fft` and `ifft` with an `out=` that is the input, but other axes for it, give the results of separate
+  memory. In double precision NumPy raises `RuntimeError: stride mismatch`.
+* `arange` and `rfftfreq` of 2**63 elements are a `ValueError`. NumPy converts the length to an integer that is
+  out of range and returns an empty array.
 * Windows: `datetime64` strings in local time are not supported.
