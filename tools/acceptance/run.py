@@ -67,6 +67,12 @@ def run(jobs, only, timeout):
         return read(out), read(pathlib.Path(f"{out}.reasons"))
 
 
+def below(nodeid, path):
+    """Whether a test belongs to a directory, file, class or function."""
+    path = path.rstrip("/")
+    return nodeid == path or nodeid.startswith((f"{path}/", f"{path}::", f"{path}["))
+
+
 def limit_memory():
     """Turns runaway allocations into a MemoryError instead of a dead machine."""
     limit = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
@@ -76,13 +82,20 @@ def limit_memory():
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("-n", "--jobs", default=os.cpu_count(), type=int)
-    parser.add_argument("--only", action="append", default=[], help="path below numpy/, e.g. fft/tests")
-    parser.add_argument("--save", type=pathlib.Path, help="write all outcomes to this file, and the errors to FILE.reasons")
+    parser.add_argument("--only", action="append", default=[], metavar="PATH",
+                        help="path below numpy/, e.g. fft/tests or fft/tests/test_helper.py::TestFFTShift")
+    parser.add_argument("--save", type=pathlib.Path, metavar="FILE",
+                        help="write all outcomes to this file, and the errors to FILE.reasons")
     parser.add_argument("--timeout", type=float, default=600, help="seconds for one test")
     parser.add_argument("--write-baseline", action="store_true")
     parser.add_argument("--show", type=int, default=40, help="number of differences to list")
     args = parser.parse_args()
 
+    want = {} if args.write_baseline else read(BASELINE)
+    if args.only:
+        want = {n: o for n, o in want.items() if any(below(n, p) for p in args.only)}
+        if not want and not args.write_baseline:
+            sys.exit("NumPy has no such tests: " + " ".join(args.only))
     got, reasons = run(args.jobs, args.only, args.timeout)
     text = "".join(f"{o}\t{n}\n" for n, o in sorted(got.items()))
     if args.save:
@@ -94,9 +107,6 @@ def main():
         print(f"{len(got)} outcomes written to {BASELINE}")
         return 0
 
-    want = read(BASELINE)
-    if args.only:
-        want = {n: o for n, o in want.items() if any(n.startswith(p.rstrip("/")) for p in args.only)}
     differences = [(n, o, got.get(n, "missing")) for n, o in sorted(want.items()) if got.get(n) != o]
     unknown = sorted(set(got) - set(want))
     by_file = collections.Counter(n.split("::")[0] for n, _, _ in differences)
