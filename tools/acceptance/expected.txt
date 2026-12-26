@@ -1,0 +1,30 @@
+# Tests whose outcome is meant to differ from that of the NumPy 2.5.3 wheel for Linux on x86-64.
+#
+# One path per line, like those for --only. The comment above a group gives the reason. run.py
+# also complains about a path without any difference, so that nothing outdated stays here.
+
+# `longdouble` has the precision of `float64`, as it has in NumPy itself on Windows and on macOS
+# with ARM processors. NumPy's tests look at the precision and skip what needs more of it,
+_core/tests/test_scalar_methods.py::TestAsIntegerRatio::test_roundtrip[longdouble-frac_vals3-exp_vals3]
+_core/tests/test_scalarmath.py::TestConversion::test_int_from_huge_longdouble
+_core/tests/test_umath.py::test_nextafterl
+_core/tests/test_umath.py::test_spacingl
+# succeed where a more precise type makes them fail or be skipped,
+_core/tests/test_longdouble.py::test_array_repr
+_core/tests/test_longdouble.py::test_format
+_core/tests/test_longdouble.py::test_percent
+_core/tests/test_nep50_promotions.py::test_nep50_weak_integers_with_inexact[g]
+_core/tests/test_stringdtype.py::test_cfloat_casts[clongdouble]
+_core/tests/test_stringdtype.py::test_float_casts[longdouble]
+# or do not exist without `np.float128` and without numbers that are too large for a `float64`.
+_core/tests/test_casting_floatingpoint_errors.py::test_floatingpoint_errors_casting[longdouble-to-f8]
+_core/tests/test_scalarprint.py::TestRealScalars::test_dragon4_positional_interface[longdouble]
+_core/tests/test_scalarprint.py::TestRealScalars::test_dragon4_positional_interface_overflow[100000-longdouble]
+_core/tests/test_scalarprint.py::TestRealScalars::test_dragon4_positional_interface_overflow[2147483647-longdouble]
+_core/tests/test_scalarprint.py::TestRealScalars::test_dragon4_positional_interface_trim[longdouble]
+_core/tests/test_scalarprint.py::TestRealScalars::test_dragon4_scientific_interface[longdouble]
+
+# The command `numpy-config` and the file for `pkg-config` help to compile C extensions against
+# NumPy, which the port does not support. The tests are skipped if NumPy is not an installed
+# distribution, and the port is a directory in the search path.
+tests/test_configtool.py

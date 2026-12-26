@@ -362,7 +362,9 @@ our own code.
 The **acceptance set** is every test NumPy 2.5.3 collects without f2py, except `test_simd.py`,
 `test_simd_module.py`, `test_limited_api.py`, `test_cython.py`, `test_mem_policy.py` and the test in
 `test_array_interface.py` that compiles C, and those of `numpy.typing`: 48,596 tests. The target is the outcome real NumPy has for each.
-`tools/acceptance/` holds those outcomes and the script that compares them.
+`tools/acceptance/` holds those outcomes and the script that compares them. The few tests that are meant to differ
+are in `expected.txt` with the reasons; add one only if NumPy itself gives the other outcome on some platform, or
+if the test is about something the port leaves out. Every other difference is a defect.
 
 ## 10. Who owns what
 

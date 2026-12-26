@@ -4,7 +4,8 @@
 
 Run it with the interpreter whose `numpy` is to be judged. `baseline.txt.gz` holds
 the outcomes of the official NumPy 2.5.3 wheel, written with --write-baseline.
-Exit code 0: every test did what it does there.
+`expected.txt` lists the tests that are meant to differ, with the reasons.
+Exit code 0: every other test did what it does there, and all of the listed ones differ.
 """
 
 import argparse
@@ -20,6 +21,7 @@ import tempfile
 
 HERE = pathlib.Path(__file__).resolve().parent
 BASELINE = HERE / "baseline.txt.gz"
+EXPECTED = HERE / "expected.txt"
 DIRECTORIES = """_core lib linalg fft random polynomial ma matrixlib testing .""".split()
 # Not applicable to a port: tests of the C API and ABI, of f2py, and of the
 # universal intrinsics that only NumPy's C code uses.
@@ -73,6 +75,12 @@ def below(nodeid, path):
     return nodeid == path or nodeid.startswith((f"{path}/", f"{path}::", f"{path}["))
 
 
+def read_expected():
+    """The paths in `expected.txt`."""
+    lines = map(str.strip, EXPECTED.read_text(encoding="utf8").splitlines())
+    return [line for line in lines if line and not line.startswith("#")]
+
+
 def limit_memory():
     """Turns runaway allocations into a MemoryError instead of a dead machine."""
     limit = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
@@ -107,10 +115,20 @@ def main():
         print(f"{len(got)} outcomes written to {BASELINE}")
         return 0
 
-    differences = [(n, o, got.get(n, "missing")) for n, o in sorted(want.items()) if got.get(n) != o]
+    different = [n for n, o in sorted(want.items()) if got.get(n) != o]
+    expected = read_expected()
+    intended = {n for n in different if any(below(n, path) for path in expected)}
+    differences = [(n, want[n], got.get(n, "missing")) for n in different if n not in intended]
+    # Paths that --only leaves out say nothing, but without --only each must exist.
+    outdated = [path for path in expected if not any(below(n, path) for n in intended)
+                and (not args.only or any(below(n, path) for n in want))]
     unknown = sorted(set(got) - set(want))
     by_file = collections.Counter(n.split("::")[0] for n, _, _ in differences)
-    print(f"\n{len(want) - len(differences)} of {len(want)} tests do what they do in NumPy 2.5.3")
+    print(f"\n{len(want) - len(different)} of {len(want)} tests do what they do in NumPy 2.5.3")
+    if intended:
+        print(f"{len(intended)} differ on purpose, see {EXPECTED.name}")
+    if differences:
+        print(f"{len(differences)} differ:")
     for name, count in by_file.most_common():
         print(f"{count:7} {name}")
     causes = collections.Counter(reasons[n].split(": ", 1)[-1][:150] for n, _, _ in differences if n in reasons)
@@ -124,7 +142,9 @@ def main():
         print(f"  ... and {len(differences) - args.show} more")
     if unknown:
         print(f"{len(unknown)} tests are not in the baseline, e.g. {unknown[0]}")
-    return 1 if differences else 0
+    for path in outdated:
+        print(f"  {path} no longer differs: remove it from {EXPECTED.name}")
+    return 1 if differences or outdated else 0
 
 
 if __name__ == "__main__":
