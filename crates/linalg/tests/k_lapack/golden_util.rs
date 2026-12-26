@@ -321,7 +321,8 @@ fn lists<R: RealScalar + Raw>(letter: &str) {
     for rec in records("lasrt", letter) {
         let mut x: Vec<R> = raw::vec(&rec["x"]);
         lasrt(text(&rec["order"]) == "D", &mut x);
-        assert_eq!(x, raw::vec::<R>(&rec["out"]));
+        // As text, so that NaN and the sign of zero count.
+        assert_eq!(format!("{x:?}"), format!("{:?}", raw::vec::<R>(&rec["out"])));
     }
     for rec in records("lamrg", letter) {
         let x: Vec<R> = raw::vec(&rec["x"]);

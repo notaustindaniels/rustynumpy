@@ -230,6 +230,15 @@ def lists():
                 r, info = d.copy(), integers(1)
                 call(p + "lasrt", order, n, r, info)
                 yield {"op": "lasrt", "type": p, "order": order, "x": raw(d), "out": raw(r)}
+        # NaN stops the exchanges, and equal numbers are exchanged: zeros show both.
+        special = np.random.default_rng(20261227)
+        for n, order in itertools.product((2, 3, 6, 20, 21, 22, 23, 45, 100), "ID"):
+            for share in (0.1, 0.6):
+                d = special.uniform(-1, 1, n).astype(dt)
+                d = np.where(special.random(n) < share, special.choice([np.nan, 0.0, -0.0, np.inf], n), d).astype(dt)
+                r, info = d.copy(), integers(1)
+                call(p + "lasrt", order, n, r, info)
+                yield {"op": "lasrt", "type": p, "order": order, "x": raw(d), "out": raw(r)}
         for n1, n2 in ((0, 3), (3, 0), (1, 1), (5, 8), (12, 7)):
             for s1, s2 in itertools.product((1, -1), repeat=2):
                 # Few different values, so that there are ties.

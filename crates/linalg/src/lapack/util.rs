@@ -396,19 +396,64 @@ pub unsafe fn ilalr<T: BlasScalar>(a: Mat<T>) -> usize {
     last
 }
 
-/// Sort numbers in increasing order, or in decreasing order. NaNs, which
-/// LAPACK leaves anywhere, go to the end.
+/// Parts of at most this many elements more than one are sorted by insertion.
+const INSERTION_SORT: usize = 20;
+
+/// Sort numbers in increasing order, or in decreasing order.
+///
+/// Only the algorithm of LAPACK leaves NaN, the numbers around them and zeros of both signs in the
+/// order that NumPy returns: with NaN the result is not sorted.
 pub fn lasrt<R: RealScalar>(decreasing: bool, d: &mut [R]) {
-    use std::cmp::Ordering;
-    d.sort_by(|a, b| {
-        let (a, b) = if decreasing { (b, a) } else { (a, b) };
-        a.partial_cmp(b).unwrap_or_else(|| match (a.is_nan(), b.is_nan()) {
-            (true, true) => Ordering::Equal,
-            // `a` and `b` are exchanged for the decreasing order.
-            (nan, _) if nan != decreasing => Ordering::Greater,
-            _ => Ordering::Less,
-        })
-    });
+    if decreasing { quicksort(d, |x, y| x > y) } else { quicksort(d, |x, y| x < y) }
+}
+
+/// The number between the two others. With NaN it is one of the three as well.
+fn median<R: RealScalar>(first: R, last: R, middle: R) -> R {
+    let (min, max) = if first < last { (first, last) } else { (last, first) };
+    if middle < min {
+        min
+    } else if middle < max {
+        middle
+    } else {
+        max
+    }
+}
+
+/// Hoare's quicksort with the median of three elements; `before` is false for NaN.
+fn quicksort<R: RealScalar>(mut d: &mut [R], before: impl Fn(R, R) -> bool + Copy) {
+    // The order in which the parts are sorted does not matter. Recursion for the smaller part only
+    // limits its depth.
+    while d.len() > INSERTION_SORT + 1 {
+        let pivot = median(d[0], d[d.len() - 1], d[(d.len() - 1) / 2]);
+        // The pivot, or an element that was exchanged, stops both searches inside of `d`.
+        let (mut i, mut j) = (0, d.len() - 1);
+        loop {
+            while before(pivot, d[j]) {
+                j -= 1;
+            }
+            while before(d[i], pivot) {
+                i += 1;
+            }
+            if i >= j {
+                break;
+            }
+            d.swap(i, j);
+            i += 1;
+            j -= 1;
+        }
+        let (low, high) = d.split_at_mut(j + 1);
+        let (smaller, larger) = if low.len() < high.len() { (low, high) } else { (high, low) };
+        quicksort(smaller, before);
+        d = larger;
+    }
+    for i in 1..d.len() {
+        for j in (1..=i).rev() {
+            if !before(d[j], d[j - 1]) {
+                break;
+            }
+            d.swap(j, j - 1);
+        }
+    }
 }
 
 /// Fill `index` with the permutation that merges the sorted lists `a[..n1]` and

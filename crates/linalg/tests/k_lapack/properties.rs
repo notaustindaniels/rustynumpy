@@ -582,18 +582,6 @@ fn two_by_two() {
 }
 
 #[test]
-fn sorting_with_nan() {
-    let nan = f64::NAN;
-    let mut x = [2.0, nan, -1.0, f64::INFINITY, nan, 0.5];
-    lasrt(false, &mut x);
-    assert_eq!(x[..4], [-1.0, 0.5, 2.0, f64::INFINITY]);
-    assert!(x[4].is_nan() && x[5].is_nan());
-    lasrt(true, &mut x);
-    assert_eq!(x[..4], [f64::INFINITY, 2.0, 0.5, -1.0]);
-    assert!(x[4].is_nan() && x[5].is_nan());
-}
-
-#[test]
 #[should_panic(expected = "Trans::ConjTrans")]
 fn plain_transposition_is_no_inverse() {
     use rustynumpy_math::c128;
