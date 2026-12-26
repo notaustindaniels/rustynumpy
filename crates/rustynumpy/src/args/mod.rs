@@ -17,7 +17,7 @@ pub(crate) use index::{Trusted, along};
 pub use input::{ArrayLike, IntoValue, IntoView, Value};
 pub(crate) use input::{Number, Operand};
 pub(crate) use integers::{Axes, distinct_axes};
-pub use integers::{Integer, IntoAxes, IntoInteger, IntoShape, Shape};
+pub use integers::{Integer, IntoAxes, IntoFloat, IntoInteger, IntoShape, Shape};
 pub use lists::ListItem;
 pub use options::{Accumulate, Call, Casting, ClipMode, Order, Reduce, Sort, Var, axis};
 pub(crate) use options::{GivenDType, Single};
