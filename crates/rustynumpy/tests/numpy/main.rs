@@ -23,13 +23,36 @@
 #[macro_use]
 mod harness;
 
+mod array_utils;
 mod creation;
+mod einsum;
+mod emath;
+mod fft;
+mod files;
+mod format;
+mod histograms;
+mod index_tricks;
 mod indexing;
+mod linalg;
 mod logic;
+mod ma;
 mod manipulation;
 mod mathematics;
+mod nanfunctions;
+mod padding;
+mod poly;
+mod polynomial;
+mod printing;
 mod products;
+mod random;
+mod rec;
+mod recfunctions;
 mod reductions;
+mod sets;
 mod sorting;
+mod statistics;
+mod strings;
+mod testing;
 mod twodim;
 mod types;
+mod windows;

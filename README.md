@@ -47,10 +47,12 @@ python tools/dev.py python -c "import rustynumpy as np; print(np.arange(3))"
 | `crates/rnp-*` | numeric kernels without arrays: mathematics, sorting, FFTs, BLAS and LAPACK, random numbers, printing and parsing numbers, dates, text |
 | `crates/rustynumpy-core` | the array engine: dtypes, casts, iteration, ufuncs, indexing, `einsum`, ... It knows nothing of Python |
 | `crates/rustynumpy-python` | the extension module with `ndarray`, `dtype`, scalars and ufuncs for CPython |
+| `crates/rustynumpy` | NumPy for Rust programs, in safe Rust and without Python ([README](crates/rustynumpy/README.md)); some areas are still empty |
 | `python/rustynumpy` | NumPy's Python files, with few changes ([VENDORED.md](python/rustynumpy/VENDORED.md)) |
 
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains the design, and
-[docs/EXTENSION.md](docs/EXTENSION.md) how the extension is written.
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains the design,
+[docs/EXTENSION.md](docs/EXTENSION.md) how the extension is written, and
+[docs/RUST_API.md](docs/RUST_API.md) how the Rust library is.
 
 ## Tests
 

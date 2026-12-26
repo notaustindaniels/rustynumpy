@@ -13,14 +13,14 @@ that, and from what is usual in Rust.
 | --- | --- |
 | `array/` | `Array`, `ArrayView`, `ArrayViewMut` and their elements: the memory model |
 | `args/` | what functions accept: arrays, indices, shapes, axes, options, outputs |
-| `calls.rs` | the bridge to the engine: one safe function for each `unsafe` one of `rustynumpy-core` |
+| `calls/` | the bridge to the engine, by topic: one safe function for each `unsafe` one of `rustynumpy-core` |
 | `ufunc/` | ufuncs, as functions and as objects |
-| the other modules | the functions of NumPy by topic, in the style of its own Python files |
+| the other modules | the functions of NumPy by topic, much like its own Python files; the first line of a module names that |
 
-`#![deny(unsafe_code)]` holds everywhere but in `array/`, `element.rs` and `calls.rs`. A function
-that needs something new from the engine gets a new function in `calls.rs`, which checks whatever
-its `// SAFETY:` comment claims, and a line in `calls/tests.rs`, which calls it with random arrays of
-all dtypes and memory layouts. The types and functions of `rustynumpy-core` and of the kernels
+`#![deny(unsafe_code)]` holds everywhere but in `array/`, `element.rs` and `calls/`. A function
+that needs something new from the engine gets a new function in `calls/`, which checks whatever
+its `// SAFETY:` comment claims, and a line in the table of `calls/tests/`, which calls it with random
+arrays of all dtypes and memory layouts. The types and functions of `rustynumpy-core` and of the kernels
 never appear in the public interface.
 
 `lib.rs` exports everything that is `pub` in the modules with functions, so only functions of NumPy
@@ -105,7 +105,7 @@ for an array of them. So `np::sum(a == b, ())` must not compile.
   and translate it; do not reconstruct it from the documentation. Shortcuts that only make Python
   faster can go.
 * Calculate with arrays, as the Python code does (`&a - &mean`, `np::multiply(..)`), or with
-  `calls.rs`. Loops over single elements are for functions that need them, and convert the array to
+  the functions in `calls/`. Loops over single elements are for functions that need them, and convert the array to
   one of a few dtypes first. Operators panic, so use functions wherever the arguments of the
   caller could make them fail.
 * `args::along(axis, item)` is an index for a single axis (`a[..., :-1, :]`), and
@@ -165,7 +165,7 @@ Each function has:
   has to go on working.
 * `src/rejected.rs` has programs that must not compile.
 * `tests/memory.rs` tries to break the memory model, also under Miri.
-* `src/calls/tests.rs` calls each function of `calls.rs` with random arrays. The results are not
+* `src/calls/tests/` calls each function of `calls/` with random arrays. The results are not
   checked, but Miri and the address sanitizer notice whether the engine touches memory that it must
   not. After a change there: `COUNT=20 cargo +nightly miri test -p rustynumpy --lib calls`.
 

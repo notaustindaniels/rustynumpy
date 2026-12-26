@@ -10,25 +10,45 @@ mod constants;
 mod creation;
 mod datetimes;
 mod dtype;
+mod einsum;
 mod element;
+pub mod emath;
 mod error;
 mod errstate;
+pub mod fft;
+mod files;
+mod histograms;
+mod index_tricks;
 mod indexing;
 #[path = "lib_/mod.rs"]
 pub mod lib;
+pub mod linalg;
 mod logic;
+pub mod ma;
 mod manipulation;
 mod mathematics;
+mod nanfunctions;
+mod padding;
+mod poly;
+pub mod polynomial;
+mod printing;
 mod products;
+pub mod random;
+pub mod rec;
 mod reductions;
 #[cfg(doctest)]
 mod rejected;
+mod sets;
 mod sorting;
+mod statistics;
+pub mod strings;
+pub mod testing;
 mod text;
 mod twodim;
 mod types;
 pub mod ufunc;
 pub mod warnings;
+mod windows;
 
 pub(crate) use rustynumpy_core::math;
 
@@ -57,20 +77,31 @@ pub use dtype::{
     float16, float32, float64, int8, int16, int32, int64, intp, str_, uint8, uint16, uint32,
     uint64, uintp, void,
 };
+pub use einsum::*;
 pub use element::{Element, Scalar};
 pub use error::{Error, ErrorKind, Result};
 pub use errstate::{ErrMode, ErrState, errstate, geterr};
+pub use files::*;
+pub use histograms::*;
+pub use index_tricks::*;
 pub use indexing::*;
 pub use logic::*;
 pub use manipulation::*;
 pub use mathematics::*;
+pub use nanfunctions::*;
+pub use padding::*;
+pub use poly::*;
+pub use printing::*;
 pub use products::*;
 pub use reductions::*;
+pub use sets::*;
 pub use sorting::*;
+pub use statistics::*;
 pub use twodim::*;
 pub use types::*;
 pub use ufunc::functions::*;
 pub use ufunc::{Inputs, UFunc};
+pub use windows::*;
 
 /// `np.newaxis`
 #[allow(non_upper_case_globals)]

@@ -1,0 +1,51 @@
+//! Arrays from numbers and text.
+
+use super::*;
+
+/// Fills an array with a range: `array[0]`, `array[1]`, and then with the same distance.
+pub fn arange(start: f64, stop: f64, step: f64, dtype: &DType) -> Result<Array> {
+    // SAFETY: the result was written completely.
+    unsafe { wrap(engine::creation::arange(start, stop, step, dtype.engine())?) }
+}
+
+/// `np.fromstring(text, dtype, count, sep)`, for text.
+pub fn from_text(
+    text: &[u8],
+    dtype: &DType,
+    count: Option<usize>,
+    separator: &str,
+) -> Result<Array> {
+    let (array, _) =
+        engine::creation::from_text(text, dtype.engine(), count, separator.as_bytes())?;
+    // SAFETY: the result was written completely.
+    unsafe { wrap(array) }
+}
+
+/// The strings of an array of strings of any length, in C order. Missing ones have the text that
+/// NumPy converts them to.
+pub fn strings(array: &ArrayView<'_>) -> Vec<String> {
+    let info = array
+        .raw()
+        .dtype
+        .vstring_info()
+        .expect("strings of any length");
+    let mut strings = Vec::with_capacity(array.size());
+    array.for_each_element(|item| {
+        // SAFETY: a valid element, that nobody changes while the array is borrowed.
+        let text = unsafe { engine::vstring::get(item) };
+        strings.push(text.unwrap_or(info.missing_text()).to_owned());
+    });
+    strings
+}
+
+/// An array of strings of any length. `None` stands for missing ones.
+pub fn of_strings<'s>(strings: impl ExactSizeIterator<Item = Option<&'s str>>) -> Result<Array> {
+    let dtype = engine::DType::vstring(engine::vstring::VStringInfo::default());
+    let array = Allocated::zeros(&[strings.len() as isize], dtype, Order::C)?;
+    for (i, text) in strings.enumerate() {
+        // SAFETY: one of the elements, which all are valid from the start.
+        unsafe { engine::vstring::set(array.data.add(i * array.itemsize()), text)? };
+    }
+    // SAFETY: all elements are valid.
+    unsafe { wrap(array) }
+}
