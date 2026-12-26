@@ -19,6 +19,10 @@
 //! * glibc 2.29 introduced a second version of `log` and `log2`, which returns a NaN with
 //!   the other sign for negative numbers. NumPy's wheels are linked to the first.
 //!
+//! On some systems, three functions set other flags than elsewhere, so that users would get
+//! needless warnings, or none where NumPy's tests want one. That is corrected here: for
+//! `exp2` on Windows, and for `tan` and `fmod` on macOS.
+//!
 //! NumPy's `HAVE_CEXP`-style configuration is reproduced as well: with glibc and
 //! on macOS the complex functions are the C library's, elsewhere they are the
 //! ports of FreeBSD's msun in [`crate::cmath::msun`].
@@ -88,6 +92,7 @@ macro_rules! c_math {
             $(fn $unary(self) -> Self;)*
             $(fn $versioned(self) -> Self;)*
             $(fn $binary(self, y: Self) -> Self;)*
+            fn c_tan(self) -> Self;
             fn c_exp2(self) -> Self;
             fn c_fmod(self, y: Self) -> Self;
             fn c_hypot(self, y: Self) -> Self;
@@ -104,6 +109,8 @@ macro_rules! c_math {
                 $(pub safe fn $u32(x: f32) -> f32;)*
                 $(pub safe fn $b64(x: f64, y: f64) -> f64;)*
                 $(pub safe fn $b32(x: f32, y: f32) -> f32;)*
+                pub safe fn tan(x: f64) -> f64;
+                pub safe fn tanf(x: f32) -> f32;
                 pub safe fn exp2(x: f64) -> f64;
                 pub safe fn exp2f(x: f32) -> f32;
                 pub safe fn logf(x: f32) -> f32;
@@ -165,8 +172,9 @@ macro_rules! c_math {
             $(#[inline] fn $unary(self) -> f64 { ffi::$u64(self) })*
             $(#[inline] fn $versioned(self) -> f64 { ffi::$v64(self) })*
             $(#[inline] fn $binary(self, y: f64) -> f64 { ffi::$b64(self, y) })*
+            #[inline] fn c_tan(self) -> f64 { quiet_for_nan!(self, ffi::tan(self)) }
             #[inline] fn c_exp2(self) -> f64 { report_underflow!(self, ffi::exp2(self)) }
-            #[inline] fn c_fmod(self, y: f64) -> f64 { ffi::fmod(self, y) }
+            #[inline] fn c_fmod(self, y: f64) -> f64 { report_invalid!(self, y, ffi::fmod(self, y)) }
             #[inline] fn c_hypot(self, y: f64) -> f64 { ffi::hypot(self, y) }
             $(#[inline] fn $complex(z: Complex<f64>) -> Complex<f64> { cffi::$c64(z) })*
             #[inline] fn c_cpow(z: Complex<f64>, w: Complex<f64>) -> Complex<f64> { cffi::cpow(z, w) }
@@ -182,8 +190,9 @@ macro_rules! c_math {
             $(#[inline] fn $unary(self) -> f32 { ffi::$u32(self) })*
             $(#[inline] fn $versioned(self) -> f32 { ffi::$v32(self) })*
             $(#[inline] fn $binary(self, y: f32) -> f32 { ffi::$b32(self, y) })*
+            #[inline] fn c_tan(self) -> f32 { quiet_for_nan!(self, ffi::tanf(self)) }
             #[inline] fn c_exp2(self) -> f32 { report_underflow!(self, ffi::exp2f(self)) }
-            #[inline] fn c_fmod(self, y: f32) -> f32 { ffi::fmodf(self, y) }
+            #[inline] fn c_fmod(self, y: f32) -> f32 { report_invalid!(self, y, ffi::fmodf(self, y)) }
             #[inline] fn c_hypot(self, y: f32) -> f32 { ffi::hypotf(self, y) }
             $(#[inline] fn $complex(z: Complex<f32>) -> Complex<f32> { cffi::$c32(z) })*
             #[inline] fn c_cpow(z: Complex<f32>, w: Complex<f32>) -> Complex<f32> { cffi::cpowf(z, w) }
@@ -197,6 +206,28 @@ macro_rules! report_underflow {
         let result = $result;
         if cfg!(windows) && result == 0.0 && $x.is_finite() {
             fpstatus::raise(FpFlags::UNDERFLOW);
+        }
+        result
+    }};
+}
+
+/// The result of `tan`. On macOS, it raises `invalid` for NaN.
+macro_rules! quiet_for_nan {
+    ($x:expr, $result:expr) => {
+        if cfg!(target_vendor = "apple") && $x.is_nan() {
+            $x
+        } else {
+            $result
+        }
+    };
+}
+
+/// The result of `fmod`. On macOS, it does not raise `invalid` if this is NaN.
+macro_rules! report_invalid {
+    ($x:expr, $y:expr, $result:expr) => {{
+        let result = $result;
+        if cfg!(target_vendor = "apple") && result.is_nan() && !$x.is_nan() && !$y.is_nan() {
+            fpstatus::raise(FpFlags::INVALID);
         }
         result
     }};
@@ -237,7 +268,6 @@ c_math! {
     unary {
         c_sin: sin sinf;
         c_cos: cos cosf;
-        c_tan: tan tanf;
         c_asin: asin asinf;
         c_acos: acos acosf;
         c_atan: atan atanf;

@@ -1,11 +1,15 @@
 //! Determinants: `slogdet` and `det`.
 //!
 //! These loops leave the floating point flags of their computations in place, so an
-//! overflow of the determinant is reported to the user. Only the invalid flag needs
-//! care: it is set if there is a NaN, because Rust's comparisons do not have to raise it
-//! for NaN, as C's do. For complex numbers it is set only then, because the compiler is
-//! free to use vector instructions with garbage in unused lanes, which may raise it for
-//! no reason.
+//! overflow of the determinant is reported to the user. Two flags need care:
+//!
+//! * Invalid is set if there is a NaN, because Rust's comparisons do not have to raise it
+//!   for NaN, as C's do. For complex numbers it is set only then, because the compiler is
+//!   free to use vector instructions with garbage in unused lanes, which may raise it for
+//!   no reason.
+//! * Nothing divides by zero, not even for a singular matrix. But the compiler is free to
+//!   divide before it is known whether the result is needed, as it does for Apple's
+//!   processors.
 
 use super::layout::Layout;
 use super::{elements, for_each, have_memory};
@@ -74,7 +78,7 @@ unsafe fn determinants<T: Scalar, const N: usize>(
             nan |= (0..n).any(|j| (0..n).any(|i| a.at(i, j).has_nan()));
         }
     });
-    let mut raised = fpstatus::take();
+    let mut raised = FpFlags(fpstatus::take().0 & !FpFlags::DIVIDE_BY_ZERO.0);
     if nan {
         raised |= FpFlags::INVALID;
     } else if T::COMPLEX {

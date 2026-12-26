@@ -31,6 +31,10 @@ purpose.
 * **Functions of complex numbers on Windows.** NumPy takes `exp`, `sin`, `sqrt` and others from
   Microsoft's C library, the port has its own ones. The last digits differ, and for numbers with
   infinities or NaN also the warnings and a few signs.
+* **Three warnings on macOS and Windows.** Apple's C library does not report that the remainder of
+  `1.0` and `0.0` is an invalid value, but reports one for `tan` of NaN, and that of newer versions
+  of Windows does not report the underflow of `exp2`. NumPy passes that on to the user. The port
+  corrects it, so that the warnings are those that one gets on Linux.
 * **Floating-point numbers that do not fit into an integer type, on Arm processors.** C leaves
   open what becomes of them. With NumPy it depends on the length of the array: `-5.5` as a
   `uint8` can be 0 or 251, and `1e10` as an `int32` 2147483647 or 1410065408. With the port it

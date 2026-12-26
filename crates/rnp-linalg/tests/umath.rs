@@ -145,6 +145,37 @@ fn flags_before_and_after() {
     assert!(x.data[0].is_nan() && flags.contains(FpFlags::INVALID));
 }
 
+/// The compiler computes some things that are not needed, which must not have an effect.
+#[test]
+fn determinants_raise_nothing() {
+    let matrices = [
+        [1.0, 0.5, 0.5, 1.0],
+        [0.0, 1.0, 1.0, 0.0],
+        [1.0, 2.0, 2.0, 4.0], // This one and the next are singular.
+        [0.0, 0.0, 0.0, 1.0],
+    ];
+    let real_parts = matrices.as_flattened();
+    let complex: Vec<f64> = real_parts.iter().flat_map(|&x| [x, 0.0]).collect();
+    for (kind, data) in [('d', real_parts), ('D', &complex)] {
+        let mut a = Operand {
+            kind,
+            ..real(data, &[2, 2])
+        };
+        let mut x = output(4, kind, &[]);
+        let flags = call("det", 4, &[2], &mut [&mut a, &mut x], FpFlags::NONE);
+        assert_eq!(flags, FpFlags::NONE, "{kind}");
+        let step = x.data.len() / 4;
+        let result: Vec<f64> = x.data.iter().step_by(step).copied().collect();
+        assert!(close(&result, &[0.75, -1.0, 0.0, 0.0]), "{result:?}");
+
+        let (mut sign, mut log) = (output(4, kind, &[]), output(4, 'd', &[]));
+        let operands = &mut [&mut a, &mut sign, &mut log];
+        let flags = call("slogdet", 4, &[2], operands, FpFlags::NONE);
+        assert_eq!(flags, FpFlags::NONE, "{kind}");
+        assert_eq!(log.data[1..], [0.0, -f64::INFINITY, -f64::INFINITY]);
+    }
+}
+
 #[test]
 fn nothing_to_do() {
     let mut a = real(&[], &[2, 2]);

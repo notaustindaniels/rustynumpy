@@ -256,13 +256,14 @@ pub fn csqrt<T: MsunFloat>(z: Complex<T>) -> Complex<T> {
         b = ldexp(b, exponent);
     }
 
-    // Algorithm 312, CACM vol 10, Oct 1967.
+    // Algorithm 312, CACM vol 10, Oct 1967. In the other case, t may be zero: the compiler
+    // must not divide by it ahead of time.
     let mut result = if a >= T::ZERO {
         let t = ((a + a.c_hypot(b)) * T::HALF).sqrt();
-        Complex::new(t, b / (T::TWO * t))
+        Complex::new(t, b.opaque() / (T::TWO * t))
     } else {
         let t = ((-a + a.c_hypot(b)) * T::HALF).sqrt();
-        Complex::new(b.abs() / (T::TWO * t), t.copysign(b))
+        Complex::new(b.abs().opaque() / (T::TWO * t), t.copysign(b))
     };
     if exponent != 0 {
         // NumPy forgets the imaginary part here, msun does not.

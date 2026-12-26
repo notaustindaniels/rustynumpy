@@ -282,6 +282,13 @@ pub fn library(ulps: u32) -> Accuracy {
     }
 }
 
+/// Whether the C library of macOS does something else that C allows: complex functions of a
+/// NaN, and a division by zero that `0 ** -inf` reports.
+fn is_open_on_macos(name: &str, arguments: &str) -> bool {
+    name.ends_with(['F', 'D']) && arguments.contains("NaN")
+        || name.contains("power") && arguments.ends_with("0.0, -inf)")
+}
+
 /// The same for functions of complex numbers. On Windows, they are our own ones.
 pub fn complex_library(ulps: u32) -> Accuracy {
     if cfg!(target_vendor = "apple") {
@@ -384,6 +391,9 @@ impl Reference {
                     (ulps, FpFlags::UNDERFLOW)
                 }
             };
+            if cfg!(target_vendor = "apple") && is_open_on_macos(name, &format!("{x:?}")) {
+                continue;
+            }
             let quiet = matches!(accuracy, Accuracy::Quiet | Accuracy::QuietLibrary(_));
             assert!(
                 !quiet || expected_flags.is_empty(),
