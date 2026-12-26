@@ -812,7 +812,7 @@ options! {
         /// `step`: the distance between two characters.
         step: array;
         /// Whether these were indices for something else than one axis.
-        is_no_slice: hidden;
+        is_no_slice: hidden(bool);
     }
 }
 
