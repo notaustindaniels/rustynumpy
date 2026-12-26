@@ -1035,3 +1035,111 @@ fn table_of_dtypes() -> np::Result<()> {
     }
     Ok(())
 }
+
+/// Options that can be given as a number, a range, a slice, a list, or a tuple.
+#[test]
+fn strings_as_people_write_them() -> np::Result<()> {
+    use np::strings::{self, Justify};
+    let a = np::array(["key=1", "k=22"]);
+    let names = vec!["x".to_owned(), "yy".to_owned()];
+    let (n, i) = (1usize, -2i32);
+    assert_eq!(strings::find(&a, "=", ())?, [3, 1]);
+    assert_eq!(strings::find(&a, "=", 2)?, [3, -1]);
+    assert_eq!(strings::find(&a, "=", n..)?, [3, 1]);
+    assert_eq!(strings::find(&a, "=", ..i)?, [-1, 1]);
+    assert_eq!(strings::find(&a, "=", 0..2)?, [-1, 1]);
+    assert_eq!(strings::find(&a, "=", (0, [4, 1]))?, [3, -1]);
+    assert_eq!(strings::find("a=b", ["=", "b"], ())?, [1, 2]);
+    assert_eq!(strings::str_len(&names)?, [1, 2]);
+    assert_eq!(strings::str_len(names[0].as_str())?, 1);
+    assert_eq!(strings::slice(&a, 1)?, ["k", "k"]);
+    assert_eq!(strings::slice(&a, n)?, ["k", "k"]);
+    assert_eq!(strings::slice(&a, ..1)?, ["k", "k"]);
+    assert_eq!(strings::slice(&a, 1..)?, ["ey=1", "=22"]);
+    assert_eq!(strings::slice(&a, ..)?, a);
+    assert_eq!(strings::slice(&a, (1, 3))?, ["ey", "=2"]);
+    assert_eq!(strings::slice(&a, (0, 5, 2))?, ["ky1", "k2"]);
+    assert_eq!(strings::slice(&a, s![1:3])?, ["ey", "=2"]);
+    assert_eq!(strings::slice(&a, s![::-1])?, ["1=yek", "22=k"]);
+    assert_eq!(strings::strip(&a, "k")?, ["ey=1", "=22"]);
+    assert_eq!(strings::ljust(&names, 3, ())?, ["x  ", "yy "]);
+    assert_eq!(strings::ljust(&names, 3, ".")?, ["x..", "yy."]);
+    assert_eq!(
+        strings::ljust(&names, [1, 3], Justify::new().fillchar("."))?,
+        ["x", "yy."]
+    );
+    assert_eq!(strings::replace(&a, "=", ": ", 1)?, ["key: 1", "k: 22"]);
+    assert_eq!(strings::mod_("%d%%", 5)?, "5%");
+    assert_eq!(strings::mod_("%d%%", [5, 6])?, ["5%", "6%"]);
+    assert_eq!(strings::mod_("%s=%d", (&names, [5, 6]))?, ["x=5", "yy=6"]);
+    assert_eq!(strings::mod_("%s %.1f %s", ("a", 0.5, true))?, "a 0.5 True");
+    assert_eq!(strings::add(strings::multiply("ab", 2)?, "!")?, "abab!");
+    let values = strings::partition(&a, "=")?.after.astype(np::int64)?;
+    assert_eq!(values, [1, 22]);
+    assert_eq!(
+        a.get(strings::endswith(&a, "2", ())? & strings::startswith(&a, "k", ())?)?,
+        ["k=22"]
+    );
+    Ok(())
+}
+
+#[test]
+fn sets_and_dates_as_people_write_them() -> np::Result<()> {
+    use np::{BusDay, IsIn, Roll, Unique};
+    let a = np::array([[3, 1], [3, 1], [2, 1]]);
+    assert_eq!(np::unique(&a, ())?, [1, 2, 3]);
+    assert_eq!(np::unique(&a, 0)?, [[2, 1], [3, 1]]);
+    assert_eq!(
+        np::unique(&a, Unique::new().axis(0).equal_nan(false))?,
+        [[2, 1], [3, 1]]
+    );
+    assert_eq!(np::unique_all(&a, ())?.counts, [3, 1, 2]);
+    let (values, counts) = np::unique_counts(&a, 0)?;
+    assert_eq!(
+        (values.shape(), counts),
+        (&[2usize, 2][..], np::array([1, 2]))
+    );
+    assert_eq!(a.get(np::isin(&a, [2, 3], ())?)?, [3, 3, 2]);
+    assert_eq!(np::isin(&a, 1, IsIn::new().invert(true))?.sum(())?, 3);
+    assert_eq!(np::intersect1d([4, 1], vec![1i64, 5], true)?, [1]);
+    assert_eq!(np::setdiff1d(&a, [1], ())?, [2, 3]);
+
+    assert_eq!(np::busday_count("2024-01-01", "2024-01-08", ())?, 5);
+    assert_eq!(
+        np::busday_offset("2024-01-06", 0, Roll::Forward)?.to_string(),
+        "2024-01-08"
+    );
+    let work = BusDay::new().weekmask([true, true, true, true, false, false, false]);
+    assert_eq!(np::is_busday(["2024-01-05"], work.clone())?, [false]);
+    let calendar = np::busdaycalendar(work.holidays(&["2024-01-01"]))?;
+    assert_eq!(np::is_busday(["2024-01-01"], &calendar)?, [false]);
+    assert_eq!(
+        np::is_busday("2024-01-02", calendar)?,
+        np::array([true]).get(0)?
+    );
+    Ok(())
+}
+
+#[test]
+fn printing_as_people_write_it() -> np::Result<()> {
+    use np::{Array2String, FormatFloat, Formatter, PrintOptions};
+    let a = np::array([1.0, 0.123456]);
+    let digits = 2;
+    assert_eq!(np::array_str(&a, 9)?.lines().count(), 2);
+    assert_eq!(
+        np::array2string(&a, Array2String::new().precision(digits).separator(","))?,
+        "[1.  ,0.12]"
+    );
+    let options = Array2String::new().formatter(Formatter::new().float(|x| format!("{x:.1}")));
+    assert_eq!(np::array2string(&a, options)?, "[1.0 0.1]");
+    let text = np::printoptions(PrintOptions::new().precision(1), || a.to_string());
+    assert_eq!(text, "[1.  0.1]");
+    assert_eq!(np::printoptions(3, || a.to_string()), "[1.    0.123]");
+    assert_eq!(np::format_float_positional(a.get(1)?, 2)?, "0.12");
+    assert_eq!(np::format_float_positional(&a.max(())?, ())?, "1.");
+    assert_eq!(
+        np::format_float_scientific(1500, FormatFloat::new().exp_digits(1))?,
+        "1.5e+3"
+    );
+    Ok(())
+}

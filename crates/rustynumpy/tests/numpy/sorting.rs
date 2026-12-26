@@ -79,3 +79,25 @@ fn searching() {
         np::searchsorted(&mixed, 5, SearchSorted::new().sorter([0, 1])),
     );
 }
+
+#[test]
+fn complex_numbers() {
+    let t = test!(complex_numbers);
+    let a = t.given("a = rng.integers(0, 9, size=(2, 5))");
+    t.check("np.sort_complex(a)", np::sort_complex(&a));
+    t.check(
+        "np.sort_complex(a.astype('i2'))",
+        np::sort_complex(a.astype("i2").unwrap()),
+    );
+    t.check(
+        "np.sort_complex(a.astype('i4'))",
+        np::sort_complex(a.astype("i4").unwrap()),
+    );
+    t.check(
+        "np.sort_complex(a.astype('f4'))",
+        np::sort_complex(a.astype("f4").unwrap()),
+    );
+    let z = t.given("z = np.array([1 + 2j, 1 - 1j, 0.5, np.nan, 3j], 'c8')");
+    t.check("np.sort_complex(z)", np::sort_complex(&z));
+    t.fails("np.sort_complex(5)", np::sort_complex(5));
+}

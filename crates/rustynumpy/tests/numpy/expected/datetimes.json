@@ -1,0 +1,61 @@
+{
+  "business_days": {
+    "days = np.arange('2024-02-23', '2024-03-05', dtype='M8[D]')": {"dtype":"<M8[D]","shape":[11],"data":[19776,19777,19778,19779,19780,19781,19782,19783,19784,19785,19786]},
+    "gaps = np.array(['2024-02-28', 'NaT'], 'M8[D]')": {"dtype":"<M8[D]","shape":[2],"data":[19781,-9223372036854775808]},
+    "np.is_busday(days)": {"dtype":"|b1","shape":[11],"data":[true,false,false,true,true,true,true,true,false,false,true]},
+    "np.is_busday(gaps)": {"dtype":"|b1","shape":[2],"data":[true,false]},
+    "np.is_busday(['2024-02-23', '2024-02-24'])": {"dtype":"|b1","shape":[2],"data":[true,false]},
+    "np.is_busday('2024-02-23')": {"dtype":"|b1","shape":[],"data":[true]},
+    "np.is_busday([])": {"dtype":"|b1","shape":[0],"data":[]},
+    "np.is_busday(days, 'Sat Sun')": {"dtype":"|b1","shape":[11],"data":[false,true,true,false,false,false,false,false,true,true,false]},
+    "np.is_busday(days, [1, 1, 0, 0, 0, 0, 1])": {"dtype":"|b1","shape":[11],"data":[false,false,true,true,true,false,false,false,false,true,true]},
+    "np.busday_count('2024-02', '2024-03')": {"dtype":"<i8","shape":[],"data":[21]},
+    "np.busday_count(days, '2024-02-28')": {"dtype":"<i8","shape":[11],"data":[3,2,2,2,1,0,-1,-2,-2,-2,-3]},
+    "np.busday_count('2024-02', days, holidays=['2024-02-26', '2024-02-27'])": {"dtype":"<i8","shape":[11],"data":[16,17,17,17,17,17,18,19,20,20,20]},
+    "np.busday_offset('2024-02-23', [-1, 0, 1, 9])": {"dtype":"<M8[D]","shape":[4],"data":[19775,19776,19779,19789]},
+    "np.busday_offset(days, 1, 'forward')": {"dtype":"<M8[D]","shape":[11],"data":[19779,19780,19780,19780,19781,19782,19783,19786,19787,19787,19787]},
+    "np.busday_offset(days, 0, 'backward')": {"dtype":"<M8[D]","shape":[11],"data":[19776,19776,19776,19779,19780,19781,19782,19783,19783,19783,19786]},
+    "np.busday_offset(days, 0, 'nat')": {"dtype":"<M8[D]","shape":[11],"data":[19776,-9223372036854775808,-9223372036854775808,19779,19780,19781,19782,19783,-9223372036854775808,-9223372036854775808,19786]},
+    "month = np.arange('2024-03-29', '2024-04-02', dtype='M8[D]')": {"dtype":"<M8[D]","shape":[4],"data":[19811,19812,19813,19814]},
+    "np.busday_offset(month, 0, 'modifiedfollowing')": {"dtype":"<M8[D]","shape":[4],"data":[19811,19811,19811,19814]},
+    "np.busday_offset(month, 0, 'modifiedpreceding')": {"dtype":"<M8[D]","shape":[4],"data":[19811,19811,19811,19814]},
+    "np.busday_offset(days, 2, roll='forward', weekmask='1111110', holidays=['2024-02-26'])": {"dtype":"<M8[D]","shape":[11],"data":[19780,19781,19782,19782,19782,19783,19784,19786,19787,19788,19788]},
+    "np.busday_offset('2024-02-23', 1.5)": {"dtype":"<M8[D]","shape":[],"data":[19779]},
+    "dates = np.array(['2024-02-26', 'NaT', '2024-02-24', '2024-01-01'], 'M8[D]')": {"dtype":"<M8[D]","shape":[4],"data":[19779,-9223372036854775808,19777,19723]},
+    "np.busdaycalendar('1010100', dates).weekmask": {"dtype":"|b1","shape":[7],"data":[true,false,true,false,true,false,false]},
+    "np.busdaycalendar('1010100', dates).holidays": {"dtype":"<M8[D]","shape":[2],"data":[19723,19779]},
+    "np.busday_count('2024-02', days, busdaycal=np.busdaycalendar('1010100', dates))": {"dtype":"<i8","shape":[11],"data":[9,10,10,10,10,10,11,11,12,12,12]}
+  },
+  "wrong_business_days": {
+    "np.busday_offset('2024-02-24', 0)": {"error":"ValueError","message":"Non-business day date in busday_offset"},
+    "np.busday_count('2024-02', '2024-03', weekmask='Mon Tu')": {"error":"ValueError","message":"Invalid business day weekmask string \"Mon Tu\""},
+    "np.busday_count('2024-02', '2024-03', weekmask='0000000')": {"error":"ValueError","message":"the business day weekmask must have at least one valid business day"},
+    "np.busday_count('2024-02', '2024-03', weekmask=[1, 1])": {"error":"ValueError","message":"A business day weekmask array must have length 7"},
+    "np.busday_count('2024-02', '2024-03', weekmask=5)": {"error":"ValueError","message":"Couldn't convert object into a business day weekmask"},
+    "np.busday_count('2024-02', '2024-03', holidays='2024-02-01')": {"error":"ValueError","message":"holidays must be a provided as a one-dimensional array"},
+    "np.busday_count('2024-02', '2024-03', 'Mon', busdaycal=np.busdaycalendar())": {"error":"ValueError","message":"Cannot supply both the weekmask/holidays and the busdaycal parameters to busday_count()"},
+    "np.busday_count('2024-02', '2024-03', roll='nat')": {"error":"TypeError","message":"busday_count() got an unexpected keyword argument 'roll'"},
+    "np.busdaycalendar(busdaycal=np.busdaycalendar())": {"error":"TypeError","message":"busdaycal() got an unexpected keyword argument 'busdaycal'"},
+    "np.busday_offset(['2024-02-23', '2024-02-27'], [1, 2, 3])": {"error":"ValueError","message":"operands could not be broadcast together with shapes (2,) (3,) "},
+    "hours = np.array(['2024-02-23T12'], 'M8[h]')": {"dtype":"<M8[h]","shape":[1],"data":[474636]},
+    "np.busday_offset(hours, 1)": {"error":"TypeError","message":"Iterator operand 0 dtype could not be cast from dtype('<M8[h]') to dtype('<M8[D]') according to the rule 'safe'"}
+  },
+  "dates_as_strings": {
+    "a = np.array([['2024-02-29T12:30', '1969-01-01'], ['NaT', '2024-01-01']], 'M8[s]')": {"dtype":"<M8[s]","shape":[2,2],"data":[1709209800,-31536000,-9223372036854775808,1704067200]},
+    "np.datetime_as_string(a)": {"dtype":"<U38","shape":[2,2],"data":["2024-02-29T12:30:00","1969-01-01T00:00:00","NaT","2024-01-01T00:00:00"]},
+    "np.datetime_as_string(a, 'auto')": {"dtype":"<U62","shape":[2,2],"data":["2024-02-29T12:30","1969-01-01","NaT","2024-01-01"]},
+    "np.datetime_as_string(a, 'D')": {"dtype":"<U28","shape":[2,2],"data":["2024-02-29","1969-01-01","NaT","2024-01-01"]},
+    "np.datetime_as_string(a, unit='ms')": {"dtype":"<U42","shape":[2,2],"data":["2024-02-29T12:30:00.000","1969-01-01T00:00:00.000","NaT","2024-01-01T00:00:00.000"]},
+    "np.datetime_as_string(a, timezone='UTC')": {"dtype":"<U38","shape":[2,2],"data":["2024-02-29T12:30:00Z","1969-01-01T00:00:00Z","NaT","2024-01-01T00:00:00Z"]},
+    "np.array(np.datetime_as_string(a[0, 0]), 'U38')": {"dtype":"<U38","shape":[],"data":["2024-02-29T12:30:00"]},
+    "np.datetime_as_string(a[:0])": {"dtype":"<U38","shape":[0,2],"data":[]},
+    "np.datetime_as_string(a, 'D', casting='safe')": {"error":"TypeError","message":"Cannot create a datetime string as units 'D' from a NumPy datetime with units 's' according to the rule 'safe'"},
+    "np.datetime_as_string(a, 'x')": {"error":"TypeError","message":"Invalid datetime unit \"x\" in metadata"},
+    "np.datetime_as_string('2024-01-01')": {"error":"TypeError","message":"input must have type NumPy datetime"}
+  },
+  "units": {
+    "np.datetime_data('M8[25s]')": {"tuple":["s",25]},
+    "np.datetime_data(np.dtype('m8'))": {"tuple":["generic",1]},
+    "np.datetime_data('i4')": {"error":"TypeError","message":"cannot get datetime metadata from non-datetime type"}
+  }
+}

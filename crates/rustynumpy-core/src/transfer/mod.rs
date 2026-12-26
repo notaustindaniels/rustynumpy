@@ -18,6 +18,7 @@ mod object;
 mod same_value;
 mod steps;
 mod strtod;
+mod swap;
 mod text;
 mod user;
 mod void;
@@ -28,8 +29,10 @@ pub use assign::{
     check_scalar_cast, check_writeable, copy_as_flat, copy_element, fill_with_object,
     invalid_cast_error, is_copy_aligned, is_same_view, to_new,
 };
-pub use copy::{swap_bytes, swap_in_place};
+pub use copy::swap_bytes;
 pub(crate) use datetime::describe_error;
+pub use swap::swap_in_place;
+pub(crate) use swap::swap_run;
 
 use crate::dtype::{DType, TypeNum};
 use crate::error::{Error, Result};

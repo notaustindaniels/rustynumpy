@@ -668,9 +668,22 @@ impl DType {
         }
     }
 
-    /// Fails if the bytes of an element cannot be swapped, which operations of NumPy that move
-    /// elements around with `copyswap` need. This only concerns user-defined dtypes and strings
-    /// of variable width.
+    /// Fails if the class of the dtype does not implement `copyswap`, with which some operations
+    /// of NumPy move elements around or swap their bytes. That only concerns user-defined dtypes
+    /// and strings of variable width. Structs implement it, whatever their fields are.
+    pub fn has_copyswap(&self) -> Result<()> {
+        let is_missing = match self.user() {
+            Some(user) => user.class().functions().swap.is_none(),
+            None => self.num() == TypeNum::VString,
+        };
+        if is_missing {
+            Err(no_swap(self))
+        } else {
+            Ok(())
+        }
+    }
+
+    /// Fails if this dtype or one in it does not implement `copyswap`.
     pub fn check_swappable(&self) -> Result<()> {
         if let Some(fields) = self.fields()
             && self.num() == TypeNum::Void
@@ -679,11 +692,9 @@ impl DType {
                 .iter()
                 .try_for_each(|field| field.dtype.check_swappable());
         }
-        match (self.subarray_info(), self.user()) {
-            (Some((base, _)), _) => base.check_swappable(),
-            (None, Some(user)) if user.class().functions().swap.is_none() => Err(no_swap(self)),
-            _ if self.num() == TypeNum::VString => Err(no_swap(self)),
-            _ => Ok(()),
+        match self.subarray_info() {
+            Some((base, _)) => base.check_swappable(),
+            None => self.has_copyswap(),
         }
     }
 }
