@@ -37,7 +37,31 @@ np.logical_and(a[0], a[:1])
     "a = np.array(['ab', 'c'], dtype='T')\na.byteswap()",
     "a = np.array([['b', 'a'], ['c', None], ['z', 'd']], np.dtypes.StringDType(na_object=None))\na.sort(1)",
     "out = np.zeros(3, dtype='U9')\nnp.multiply('ab', [2, 2**62, 3], out=out)",
+    # Objects that are stored as text.
+    """
+class Text(str):
+    __len__ = lambda self: 1
+    __str__ = lambda self: 'another text'
+a = np.zeros(2, 'S9')
+a[0] = Text('abcd')
+np.array([Text('abcd')]), np.array(Text('abcd'), 'S'), np.array([Text('abcd')], object).astype('U5'), a
+""",
+    "np.format_float_positional(1.0, trim=type('Text', (str,), {'__len__': lambda self: 1})('kk'))",
+    "a = np.zeros(2, 'S3')\na[0] = memoryview(b'a')",
     # Dates.
+    """
+import types
+moment = types.SimpleNamespace(year=2020, month=2**32 + 5, day=1)
+span = types.SimpleNamespace(days=1, seconds=2**32 + 5, microseconds=2**31)
+np.datetime64(moment), np.timedelta64(span)
+""",
+    """
+import datetime
+class Zone(datetime.tzinfo):
+    def fromutc(self, date):
+        return None
+np.datetime_as_string(np.datetime64('2020-01-01T05'), timezone=Zone())
+""",
     "np.array([1, 2]).astype('m8').searchsorted(np.array([1]).astype('M8'))",
     "hash(np.timedelta64(-1000000000000000000, 'fs')), hash(np.timedelta64(-1000, 's'))",
     # The layout of results.

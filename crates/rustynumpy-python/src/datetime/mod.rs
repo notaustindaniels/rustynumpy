@@ -41,10 +41,12 @@ fn offset_from_utc(timezone: &Obj<'_>, utc: &DatetimeStruct) -> PyResult<i32> {
         Some(&*PyTzInfo::utc(py)?),
     )?;
     let local = date.call_method1(intern!(py, "astimezone"), (timezone,))?;
-    match read_date(&local, false)? {
-        Some((local, _)) => Ok(tzoffset_from_fields(utc, &local)),
-        None => Err(PyTypeError::new_err("astimezone() must return a datetime")),
-    }
+    let local = match read_date(&local, false)? {
+        Some((local, _)) => local,
+        // NumPy does not notice that a time zone has returned something else.
+        None => DatetimeStruct::from_date(0, 1, 1),
+    };
+    Ok(tzoffset_from_fields(utc, &local))
 }
 
 /// `np.datetime_as_string(arr, unit=None, timezone="naive", casting="same_kind")`

@@ -6,9 +6,9 @@ use crate::datetime::convert::{self as time, TimeKind};
 use crate::descr::user::Hooks;
 use crate::prelude::*;
 use crate::scalar;
-use crate::support::convert::is_sequence;
+use crate::support::convert::{is_sequence, string_from_ucs4, text_len};
 use crate::support::{View, runtime_warning};
-use pyo3::exceptions::{PyOverflowError, PyValueError};
+use pyo3::exceptions::{PyMemoryError, PyOverflowError, PyValueError};
 use pyo3::types::{PyComplex, PyFloat, PyInt};
 use rustynumpy_core::dtype::Detail;
 use rustynumpy_core::format::parse::numpyos::ascii_strtold;
@@ -135,27 +135,7 @@ pub unsafe fn getitem_of<'py>(
                 let bytes = std::slice::from_raw_parts(data, dtype.itemsize());
                 new_bytes(py, trim_zeros(bytes)).map(Bound::into_any)
             }
-            TypeNum::Unicode => {
-                let mut chars: SmallVec<[u32; 32]> = SmallVec::from_elem(0, dtype.itemsize() / 4);
-                let bytes = std::slice::from_raw_parts_mut(
-                    chars.as_mut_ptr().cast::<u8>(),
-                    dtype.itemsize(),
-                );
-                std::ptr::copy_nonoverlapping(data, bytes.as_mut_ptr(), bytes.len());
-                if dtype.is_swapped() {
-                    transfer::swap_bytes(bytes, 4);
-                }
-                let chars = trim_zeros(&chars);
-                let kind = ffi::PyUnicode_4BYTE_KIND as _;
-                Bound::from_owned_ptr_or_err(
-                    py,
-                    ffi::PyUnicode_FromKindAndData(
-                        kind,
-                        chars.as_ptr().cast(),
-                        chars.len() as isize,
-                    ),
-                )
-            }
+            TypeNum::Unicode => unicode_object(py, dtype, data),
             TypeNum::VString => vstring_object(py, dtype, &vstring::load(data)),
             TypeNum::Void => void_object(py, dtype, data, owner),
             TypeNum::Datetime | TypeNum::Timedelta => {
@@ -188,6 +168,40 @@ pub fn trim_zeros<T: Copy + Default + PartialEq>(text: &[T]) -> &[T] {
         .rposition(|c| *c != T::default())
         .map_or(0, |i| i + 1);
     &text[..n]
+}
+
+/// Room for the characters of an element that is not aligned or not in the native byte order.
+fn ucs4_buffer(len: usize) -> PyResult<SmallVec<[u32; 32]>> {
+    let mut chars = SmallVec::new();
+    chars
+        .try_reserve_exact(len)
+        .map_err(|_| PyMemoryError::new_err(()))?;
+    chars.resize(len, 0);
+    Ok(chars)
+}
+
+/// An element of dtype U as `str`.
+///
+/// # Safety
+/// `data` must be readable.
+unsafe fn unicode_object<'py>(
+    py: Python<'py>,
+    dtype: &DType,
+    data: *const u8,
+) -> PyResult<Obj<'py>> {
+    let len = dtype.itemsize() / 4;
+    if data.cast::<u32>().is_aligned() && !dtype.is_swapped() {
+        // SAFETY: guaranteed by the caller.
+        let chars = unsafe { std::slice::from_raw_parts(data.cast::<u32>(), len) };
+        return string_from_ucs4(py, trim_zeros(chars));
+    }
+    let mut chars = ucs4_buffer(len)?;
+    // SAFETY: the buffer is as long as the element.
+    unsafe { std::ptr::copy_nonoverlapping(data, chars.as_mut_ptr().cast::<u8>(), 4 * len) };
+    if dtype.is_swapped() {
+        chars.iter_mut().for_each(|c| *c = c.swap_bytes());
+    }
+    string_from_ucs4(py, trim_zeros(&chars))
 }
 
 /// A `StringDType` element as `str` or the missing value object.
@@ -607,35 +621,30 @@ unsafe fn set_bytes(dtype: &DType, obj: &Obj<'_>, data: *mut u8) -> PyResult<()>
         // SAFETY: as for the caller.
         return unsafe { retry_with_scalar(dtype, obj, data) };
     }
-    if has_items(obj) && !is_memoryview(obj) {
+    if has_items(obj) {
         return Err(PyValueError::new_err(
             "setting an array element with a sequence",
         ));
     }
-    // SAFETY: all calls get live objects; the copy stays within the element.
-    unsafe {
-        let py = obj.py();
-        let text = if obj.is_instance_of::<PyBytes>() || is_memoryview(obj) {
-            Bound::from_owned_ptr_or_err(py, ffi::PyObject_Bytes(obj.as_ptr()))?
+    // SAFETY: both functions get live objects, the second one a `str`.
+    let text = unsafe {
+        let text = if obj.is_instance_of::<PyBytes>() {
+            ffi::PyObject_Bytes(obj.as_ptr())
+        } else if obj.is_instance_of::<PyString>() {
+            ffi::PyUnicode_AsASCIIString(obj.as_ptr())
         } else {
-            let text = if obj.is_instance_of::<PyString>() {
-                obj.clone()
-            } else {
-                obj.str()?.into_any()
-            };
-            Bound::from_owned_ptr_or_err(py, ffi::PyUnicode_AsASCIIString(text.as_ptr()))?
+            ffi::PyUnicode_AsASCIIString(obj.str()?.as_ptr())
         };
-        let bytes = text.cast::<PyBytes>()?.as_bytes();
-        let n = bytes.len().min(dtype.itemsize());
+        Bound::from_owned_ptr_or_err(obj.py(), text)?
+    };
+    let bytes = text.cast::<PyBytes>()?.as_bytes();
+    let n = bytes.len().min(dtype.itemsize());
+    // SAFETY: the copy stays within the element.
+    unsafe {
         std::ptr::copy_nonoverlapping(bytes.as_ptr(), data, n);
         std::ptr::write_bytes(data.add(n), 0, dtype.itemsize() - n);
     }
     Ok(())
-}
-
-fn is_memoryview(obj: &Obj<'_>) -> bool {
-    // SAFETY: a live object.
-    unsafe { ffi::PyMemoryView_Check(obj.as_ptr()) != 0 }
 }
 
 unsafe fn set_unicode(dtype: &DType, obj: &Obj<'_>, data: *mut u8) -> PyResult<()> {
@@ -648,29 +657,38 @@ unsafe fn set_unicode(dtype: &DType, obj: &Obj<'_>, data: *mut u8) -> PyResult<(
             "setting an array element with a sequence",
         ));
     }
-    let text = if obj.is_instance_of::<PyBytes>() {
+    let mut text = if obj.is_instance_of::<PyBytes>() {
         decode(obj, c"ASCII")?
     } else {
         obj.str()?.into_any()
     };
-    // SAFETY: `chars` has room for the string or its beginning, and the copy
-    // stays within the element.
+    // SAFETY: `text` is a `str`. Its `len` characters are written without a zero behind them, to
+    // the element or, if that is not aligned, first to a buffer.
     unsafe {
-        let len = ffi::PyUnicode_GetLength(text.as_ptr());
-        if len < 0 {
-            return Err(PyErr::fetch(obj.py()));
+        let (py, room) = (obj.py(), dtype.itemsize() / 4);
+        let mut len = text_len(&text).expect("a str");
+        if len > room {
+            len = room;
+            let beginning = ffi::PyUnicode_Substring(text.as_ptr(), 0, len as isize);
+            text = Bound::from_owned_ptr_or_err(py, beginning)?;
         }
-        let room = dtype.itemsize() / 4;
-        let mut chars: SmallVec<[u32; 32]> = SmallVec::from_elem(0, (len as usize).max(room));
-        if ffi::PyUnicode_AsUCS4(text.as_ptr(), chars.as_mut_ptr(), chars.len() as isize, 0)
-            .is_null()
-        {
-            return Err(PyErr::fetch(obj.py()));
+        let write = |chars: *mut u32| {
+            if ffi::PyUnicode_AsUCS4(text.as_ptr(), chars, len as isize, 0).is_null() {
+                return Err(PyErr::fetch(py));
+            }
+            Ok(())
+        };
+        if data.cast::<u32>().is_aligned() {
+            write(data.cast())?;
+        } else {
+            let mut buffer = ucs4_buffer(len)?;
+            write(buffer.as_mut_ptr())?;
+            std::ptr::copy_nonoverlapping(buffer.as_ptr().cast::<u8>(), data, 4 * len);
         }
         if dtype.is_swapped() {
-            chars.iter_mut().for_each(|c| *c = c.swap_bytes());
+            transfer::swap_bytes(std::slice::from_raw_parts_mut(data, 4 * len), 4);
         }
-        std::ptr::copy_nonoverlapping(chars.as_ptr().cast::<u8>(), data, room * 4);
+        std::ptr::write_bytes(data.add(4 * len), 0, dtype.itemsize() - 4 * len);
     }
     Ok(())
 }

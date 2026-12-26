@@ -9,7 +9,7 @@ FIELDS = {
               "0.1", "123456789012345678901234567890", "1.7976931348623157e308", "2.5e", "1d3", "--1", "4.9e-324", "+.5e+1"],
     "complex": ["1+2j", "(1+2j)", "1.5", "-2j", "j", "1+j", "nan+infj", "1 + 2j", "1+2i", "(1", "1e3-2.5e1j", "+1j", "()", "(3)"],
     "text": ["a", "bc", "a b", "\u00e9", "\u65e5\u672c", "", "'q'", "x#y", "long text here", "1", "True", "\U0001f600", "a\0b"],
-    "boolean": ["True", "False", "true", "1", "0", "yes", "", "TRUE", "2"],
+    "boolean": ["1", "0", "1", "True", "False", "true", "yes", "", "TRUE", "2"],
     "date": ["2020-01-02", "1970-01", "NaT", "2020-01-02T03:04", "x", "0", ""],
 }  # fmt: skip
 DTYPES = {
@@ -31,7 +31,8 @@ class Table:
 
     def __init__(self, rng, genfromtxt=False):
         self.rng = rng
-        self.odd = rng.random() < 0.2
+        self.genfromtxt = genfromtxt
+        self.odd = rng.random() < 0.15
         self.kinds = [v.mostly(rng, ["integer", "float"], list(FIELDS), 0.3) for _ in range(rng.choice([1, 1, 2, 2, 3, 4]))]
         self.delimiter = self.option(DELIMITERS, UNUSUAL_DELIMITERS)
         self.comment = rng.choice(["#", "#", "#", "%", "//", "#!"])
@@ -46,6 +47,8 @@ class Table:
     def field(self, kind):
         rng = self.rng
         simple = 4 if kind in ("integer", "float", "complex") else 3
+        if kind == "boolean" and self.genfromtxt:
+            simple = 6
         text = rng.choice(FIELDS[kind] if self.damaged else FIELDS[kind][:simple])
         if self.missing and rng.random() < 0.3:
             text = rng.choice(["", "N/A", "-999", "?", "nan"])
@@ -90,6 +93,10 @@ class Table:
             data = text.encode(encoding)
         except UnicodeEncodeError:
             data = text.encode()
+        if self.odd and rng.random() < 0.2:
+            # Not only lines, and an iterator that fails.
+            lines.insert(rng.randint(0, len(lines)), rng.choice([5, None, b"\xff 1", "1 2\n3 4", "1\r2", ["1"], b"1"]))
+            return rng.choice([repr(lines), f"map(str.strip, {lines!r})", "5", "None", "{'1': 2}", "'missing file'", "b'missing file'"])
         return rng.choice(
             [
                 f"io.StringIO({text!r})",
@@ -141,7 +148,10 @@ class Table:
     def converter(self):
         """A function for a field, as source code."""
         usual = ["float", "lambda s: len(s)", "lambda s: float(s or -1)", "lambda s: float(s.decode() if type(s) is bytes else s)"]
-        unusual = ["lambda s: s.upper()", "int", "lambda s: 1 / 0", "lambda s: s.strip()", "lambda s: None", "str", "'x'", "float.fromhex"]
+        if "text" in self.kinds:
+            usual.append("repr")
+        unusual = ["lambda s: s.upper()", "int", "lambda s: 1 / 0", "lambda s: s.strip()", "lambda s: None", "str", "'x'", "float.fromhex",
+                   "lambda s: [1, 2]", "lambda s: np.array(5)", "lambda s: np.str_(s)", "lambda s: b'12'", "lambda s: '7'", "lambda s: 2**70"]  # fmt: skip
         return self.option(usual, unusual)
 
     def converters(self):
@@ -171,6 +181,45 @@ def loadtxt(rng):
         "like": (0.02, rng.choice(LIKE)),
     }
     return f"np.loadtxt({table.source()}{v.keywords(rng, **options)})"
+
+
+def chunks(rng):
+    """The function behind loadtxt, with text in pieces that begin and end anywhere."""
+    table = Table(rng)
+    table.odd = rng.random() < 0.05
+    text = table.newline.join(table.lines()) + rng.choice([table.newline, "", "\n\n"])
+    pieces = []
+    while text:
+        n = rng.choice([1, 1, 2, 3, 5, 10])
+        pieces.append(text[:n])
+        text = text[n:]
+    if rng.random() < 0.1:
+        pieces = [piece.encode("latin-1", "ignore") for piece in pieces]
+    if table.odd and rng.random() < 0.2:
+        pieces.insert(rng.randint(0, len(pieces)), rng.choice([5, None, b"\xff 1", "", b"1"]))
+    if rng.random() < 0.9:
+        file = f"types.SimpleNamespace(read=lambda n, pieces=iter({pieces!r}): next(pieces, ''))"
+    else:
+        file = table.option([f"iter({pieces!r})"], ["5", "io.StringIO('1')", "[]"])
+    dtype = f"np.dtype({table.dtype()})"
+    unusual = ["None", "'ab'", "''", "5", "'\\n'", "' '", "','", "'#'"]
+    options = v.keywords(
+        rng,
+        delimiter=(0.95, table.option([repr(table.delimiter)], unusual)),
+        comment=(0.3, table.option([repr(table.comment[0]), "None"], unusual)),
+        quote=(0.9, table.option([repr(table.quote)], unusual)),
+        imaginary_unit=(0.2, table.option(["'j'", "'i'"], unusual)),
+        usecols=(0 if table.structured else 0.1, table.option([f"[{rng.randrange(len(table.kinds))}]"], ["1", "['a']", "[]", "[-9]"])),
+        skiplines=(0.1, table.count(0, 1, 2)),
+        max_rows=(0.1, table.count(0, 1, 2)),
+        converters=(0.1, table.converters()),
+        dtype=(0.99, dtype),
+        encoding=(0.1, table.option(["'latin-1'", "'utf-8'", "None"], ["b'utf-8'", "'x'"])),
+        filelike=(0.95 if file.startswith("iter") else 0.05, repr(not file.startswith("iter"))),
+        byte_converters=(0.05, "True"),
+        c_byte_converters=(0.05, "True"),
+    )
+    return f"np._core._multiarray_umath._load_from_filelike({file}{options})"
 
 
 def genfromtxt(rng):
@@ -356,7 +405,7 @@ def tofile(rng):
 
 
 def case(rng):
-    makers = [loadtxt, genfromtxt, savetxt, fromregex, fromstring, fromfile, tofile]
-    text = rng.choices(makers, [8, 8, 3, 1, 3, 3, 2])[0](rng)
-    imports = [name for name in ("io", "re") if f"{name}." in text]
+    makers = [loadtxt, chunks, genfromtxt, savetxt, fromregex, fromstring, fromfile, tofile]
+    text = rng.choices(makers, [8, 3, 8, 3, 1, 3, 3, 2])[0](rng)
+    imports = [name for name in ("io", "re", "types") if f"{name}." in text]
     return "".join(f"import {name}\n" for name in imports) + text

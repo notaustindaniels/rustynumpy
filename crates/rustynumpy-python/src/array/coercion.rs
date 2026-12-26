@@ -12,7 +12,7 @@ use crate::descr::user::{Hooks, is_python_scalar};
 use crate::index::mapping;
 use crate::prelude::*;
 use crate::scalar;
-use crate::support::convert::{CopyMode, FastSequence, is_sequence};
+use crate::support::convert::{CopyMode, FastSequence, is_sequence, text_len};
 use crate::support::{foreign, type_name_of};
 use pyo3::exceptions::*;
 use pyo3::types::{PyComplex, PyFloat, PyInt};
@@ -168,10 +168,9 @@ pub fn discover_descr(class: DTypeClass, obj: &Obj<'_>) -> PyResult<DType> {
     match num {
         TypeNum::String | TypeNum::Unicode => {
             let unit = if num == TypeNum::Unicode { 4 } else { 1 };
-            let length = if obj.is_instance_of::<PyBytes>() || obj.is_instance_of::<PyString>() {
-                obj.len()?
-            } else {
-                obj.str()?.len()?
+            let length = match text_len(obj) {
+                Some(length) => length,
+                None => text_len(obj.str()?.as_any()).expect("a str"),
             };
             if length > i32::MAX as usize / unit {
                 return Err(PyTypeError::new_err(
@@ -519,9 +518,7 @@ impl<'py> Discoverer<'py> {
         requested: Option<&DType>,
     ) -> PyResult<usize> {
         let py = obj.py();
-        let is_text = self.strings_as_sequences
-            && (obj.is_instance_of::<PyBytes>() || obj.is_instance_of::<PyString>())
-            && obj.len()? != 1;
+        let is_text = self.strings_as_sequences && text_len(obj).is_some_and(|len| len != 1);
         if !is_text {
             if let Some(class) = discover_class(obj, true, self.fixed)? {
                 return self.scalar(obj, ndim, max_dims, Some(class));

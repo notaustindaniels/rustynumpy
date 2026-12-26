@@ -120,11 +120,13 @@ pub fn to_pyerr(err: DatetimeError) -> PyErr {
     }
 }
 
-fn int_attr<T: for<'a> FromPyObject<'a, 'a, Error = PyErr>>(
-    obj: &Obj<'_>,
-    name: &str,
-) -> PyResult<T> {
-    obj.getattr(name)?.extract::<T>()
+fn i64_attr(obj: &Obj<'_>, name: &str) -> PyResult<i64> {
+    obj.getattr(name)?.extract()
+}
+
+/// An attribute that NumPy reads as a `long` and stores in an `int`, which keeps the low bits.
+fn i32_attr(obj: &Obj<'_>, name: &str) -> PyResult<i32> {
+    Ok(i64_attr(obj, name)? as i32)
 }
 
 fn has_attrs(obj: &Obj<'_>, names: &[&CStr]) -> bool {
@@ -142,9 +144,9 @@ pub fn read_date<'py>(
         return Ok(None);
     }
     let mut dts = pyfields::pydate_to_datetimestruct(
-        int_attr(obj, "year")?,
-        int_attr(obj, "month")?,
-        int_attr(obj, "day")?,
+        i64_attr(obj, "year")?,
+        i32_attr(obj, "month")?,
+        i32_attr(obj, "day")?,
     )
     .map_err(to_pyerr)?;
     if !has_attrs(obj, &[c"hour", c"minute", c"second", c"microsecond"]) {
@@ -152,10 +154,10 @@ pub fn read_date<'py>(
     }
     pyfields::set_pydatetime_time(
         &mut dts,
-        int_attr(obj, "hour")?,
-        int_attr(obj, "minute")?,
-        int_attr(obj, "second")?,
-        int_attr(obj, "microsecond")?,
+        i32_attr(obj, "hour")?,
+        i32_attr(obj, "minute")?,
+        i32_attr(obj, "second")?,
+        i32_attr(obj, "microsecond")?,
     )
     .map_err(to_pyerr)?;
     if apply_tzinfo && attr::has(obj, c"tzinfo") {
@@ -168,8 +170,8 @@ pub fn read_date<'py>(
                 1,
             )?;
             let offset = tzinfo.call_method1("utcoffset", (obj,))?;
-            let seconds = offset.call_method0("total_seconds")?.extract::<f64>()?;
-            pyfields::apply_utcoffset(&mut dts, seconds as i32);
+            let seconds = offset.call_method0("total_seconds")?.extract()?;
+            pyfields::apply_utcoffset(&mut dts, seconds);
         }
     }
     Ok(Some((dts, true)))
@@ -255,9 +257,9 @@ pub fn with_time_object<R>(
         TimeKind::Timedelta => {
             if has_attrs(obj, &[c"days", c"seconds", c"microseconds"]) {
                 return f(&TimeObject::PyTimedelta {
-                    days: int_attr(obj, "days")?,
-                    seconds: int_attr(obj, "seconds")?,
-                    microseconds: int_attr(obj, "microseconds")?,
+                    days: i64_attr(obj, "days")?,
+                    seconds: i32_attr(obj, "seconds")?,
+                    microseconds: i32_attr(obj, "microseconds")?,
                 });
             }
         }

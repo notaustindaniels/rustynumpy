@@ -1036,6 +1036,46 @@ fn table_of_dtypes() -> np::Result<()> {
     Ok(())
 }
 
+#[test]
+fn polynomials() -> np::Result<()> {
+    use np::polynomial::{Chebyshev, Domain, Integ, Polynomial, polynomial::polyval};
+    let x = np::linspace(0, 1, 5)?;
+    let c = vec![1.0, 2.0, 3.0];
+    assert_eq!(polyval(2, [1, 2, 3], ())?, 17);
+    assert_eq!(polyval(&x, &c, ())?.shape(), [5]);
+    assert_eq!(polyval([0.5], c.as_slice(), false)?.shape(), [1]);
+    let p = Polynomial::new(&c, ())?;
+    let q = Polynomial::new([0, 1], [-1, 1])?;
+    assert_eq!(p.eval(2)?, 17);
+    assert_eq!(p.eval(&x)?.shape(), [5]);
+    assert_eq!(p.eval(&q)?, p);
+    assert_eq!(p.eval(q.clone())?.degree(), 2);
+    assert_eq!((2 * &p + 1 - &q * &q).coef(), [3, 4, 5]);
+    assert_eq!((1.5 * p.clone() / 2 - [0.0, 1.0]).coef().shape(), [3]);
+    assert_eq!((&p % &q + p.pow(2) * &x).degree(), 8);
+    let mut sum = p.clone();
+    sum += &q;
+    sum -= 1;
+    sum *= [1, 1];
+    sum /= 2.0;
+    assert_eq!(sum.eval(1)?, 6);
+    assert_eq!(p.integ(Integ::new().k([1]).lbnd(0.0))?.deriv(())?, p);
+    let options = Domain::new().domain([0, 10]).symbol("t");
+    assert_eq!(Chebyshev::cast(&p, ())?.convert([0, 3])?.eval(2)?.ndim(), 0);
+    assert_eq!(Chebyshev::basis(3, options)?.symbol(), "t");
+    let shifted: Vec<Polynomial> = (0..3).map(|i| &p + i).collect();
+    assert_eq!(shifted[2].coef().get(0)?, 3);
+
+    let p = np::poly1d([1, 2, 3])?;
+    assert_eq!(p.eval(2)?, 11);
+    assert_eq!(p.eval(&p)?.order(), 4);
+    let (quotient, rest) = &p / np::poly1d([1, 1])?;
+    assert_eq!((quotient.order(), rest.order()), (1, 0));
+    assert_eq!((2 * (&p / 2.0) - [1, 2, 3]).coeffs(), [0]);
+    assert_eq!(np::polyval(p.coeffs(), &x)?.shape(), [5]);
+    Ok(())
+}
+
 /// Options that can be given as a number, a range, a slice, a list, or a tuple.
 #[test]
 fn strings_as_people_write_them() -> np::Result<()> {

@@ -1,7 +1,7 @@
 //! Optional arguments.
 
 use super::{IntoAxes, Number, Operand};
-use crate::{Array, DType, IntoDType};
+use crate::{Array, ArrayLike, DType, IntoDType};
 use rustynumpy_core as engine;
 
 /// Defines the options of a function, with a method for each of them.
@@ -282,6 +282,15 @@ impl Single {
         match operand {
             Operand::Number(number) => Single::Number(number),
             operand => Single::Array(operand.into_view().into_owned()),
+        }
+    }
+}
+
+impl ArrayLike for Single {
+    fn operand(&self) -> Operand<'_> {
+        match self {
+            Single::Number(number) => Operand::Number(*number),
+            Single::Array(array) => array.operand(),
         }
     }
 }

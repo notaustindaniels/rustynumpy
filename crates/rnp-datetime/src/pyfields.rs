@@ -75,10 +75,15 @@ pub fn set_pydatetime_time(
 /// UTC, dropping the seconds of the offset.
 ///
 /// For a datetime whose `tzinfo` is not `None`, first issue
-/// [`DatetimeWarning::Timezone`], then call `tzinfo.utcoffset(obj).total_seconds()` and
-/// convert the result to an integer, rounding toward zero.
-pub fn apply_utcoffset(dts: &mut DatetimeStruct, offset_seconds: i32) {
-    add_minutes_to_datetimestruct(dts, -(offset_seconds / 60));
+/// [`DatetimeWarning::Timezone`], then call `tzinfo.utcoffset(obj).total_seconds()`.
+pub fn apply_utcoffset(dts: &mut DatetimeStruct, offset_seconds: f64) {
+    let seconds = if offset_seconds.abs() < 2_f64.powi(31) {
+        offset_seconds as i32
+    } else {
+        // What x86 makes of numbers that do not fit into an `int`.
+        i32::MIN
+    };
+    add_minutes_to_datetimestruct(dts, -(seconds / 60));
 }
 
 /// The last step of `get_tzoffset_from_pytzinfo`: the UTC offset in minutes, from a time
@@ -700,7 +705,7 @@ mod tests {
         );
         set_pydatetime_time(&mut dts, 23, 59, 58, 999_999).unwrap();
         let before = dts;
-        apply_utcoffset(&mut dts, -119);
+        apply_utcoffset(&mut dts, -119.0);
         assert_eq!((dts.month, dts.day, dts.hour, dts.min), (3, 1, 0, 0));
         assert_eq!(tzoffset_from_fields(&before, &dts), 1);
     }
