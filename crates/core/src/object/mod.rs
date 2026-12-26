@@ -123,6 +123,12 @@ pub unsafe trait ObjectRuntime: Send + Sync {
         a.as_raw() == b.as_raw()
     }
 
+    /// Does this runtime store `None` as null? If not, null is memory that never got
+    /// an object. It still reads as `None`, but sorting and `argmax` do not compare it.
+    fn null_is_none(&self) -> bool {
+        true
+    }
+
     /// Box a constant as the natural object (`int`, `float`, `str`, ...).
     #[allow(clippy::wrong_self_convention)]
     fn from_scalar(&self, value: &Scalar) -> Result<ObjectRef>;
