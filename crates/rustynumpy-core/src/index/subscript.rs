@@ -460,7 +460,9 @@ impl Fancy<'_> {
     /// results, but with the axes in the order of iteration.
     fn allocate(&self, axes: &FancyAxes) -> Result<Allocated> {
         let dtype = dtype_of_new(&self.array.dtype);
-        let itemsize = dtype.itemsize() as isize;
+        // New elements for strings without a size have one, but NumPy calculates the
+        // strides before that.
+        let itemsize = self.array.dtype.itemsize() as isize;
         let Some(subspace) = &self.subspace else {
             self.check_count(axes)?;
             axes.check_size()?;

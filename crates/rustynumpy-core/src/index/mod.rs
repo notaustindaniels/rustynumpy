@@ -202,9 +202,10 @@ mod tests {
             for (result, shape) in results.iter().zip(shapes) {
                 assert_eq!(&result.shape[..], shape);
                 assert_eq!(result.dtype, new_dtype.parse().unwrap());
-                // SAFETY: the array owns this memory.
-                let bytes = unsafe { std::slice::from_raw_parts(result.data, result.nbytes()) };
-                assert!(bytes.iter().all(|&byte| byte == 0));
+                // The first bytes of the elements, which may all be in the same place.
+                let bytes = DType::of::<u8>();
+                let bytes = RawArray::new(result.data, shape, &result.strides, bytes, false);
+                assert!(values::<u8>(&bytes).iter().all(|&byte| byte == 0));
             }
         }
     }
