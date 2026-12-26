@@ -40,11 +40,11 @@ pub fn get(ufunc: &str, types: &str) -> Option<LoopFn> {
     let (inputs, _outputs) = types.split_once("->")?;
     match (ufunc, inputs) {
         ("ldexp", "ei") => return Some(half::ldexp_i32()),
-        ("ldexp", "el") => return Some(half::ldexp_i64()),
+        ("ldexp", "el" | "eq") => return Some(half::ldexp_i64()),
         ("ldexp", "fi") => return Some(float::ldexp::<f32, i32>()),
-        ("ldexp", "fl") => return Some(float::ldexp::<f32, i64>()),
+        ("ldexp", "fl" | "fq") => return Some(float::ldexp::<f32, i64>()),
         ("ldexp", "di" | "gi") => return Some(float::ldexp::<f64, i32>()),
-        ("ldexp", "dl" | "gl") => return Some(float::ldexp::<f64, i64>()),
+        ("ldexp", "dl" | "dq" | "gl" | "gq") => return Some(float::ldexp::<f64, i64>()),
         // The one loop that differs from that of `l` and `L`, in the flags it leaves.
         ("left_shift", "qq" | "QQ") => return Some(int::left_shift::<u64>()),
         (_, "qQ") => return compare_i64_u64(ufunc),

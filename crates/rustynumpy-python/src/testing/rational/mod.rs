@@ -356,13 +356,13 @@ fn add_casts(num: TypeNum) -> Result<()> {
     };
     add(TypeNum::Byte, num, cast::<i8, Rational>, true)?;
     add(TypeNum::Short, num, cast::<i16, Rational>, true)?;
-    add(TypeNum::Int, num, cast::<i32, Rational>, true)?;
-    add(TypeNum::Long, num, cast::<i64, Rational>, true)?;
+    add(TypeNum::INT32, num, cast::<i32, Rational>, true)?;
+    add(TypeNum::INT64, num, cast::<i64, Rational>, true)?;
     add(TypeNum::Bool, num, cast::<Bool, Rational>, true)?;
     add(num, TypeNum::Byte, cast::<Rational, i8>, false)?;
     add(num, TypeNum::Short, cast::<Rational, i16>, false)?;
-    add(num, TypeNum::Int, cast::<Rational, i32>, false)?;
-    add(num, TypeNum::Long, cast::<Rational, i64>, false)?;
+    add(num, TypeNum::INT32, cast::<Rational, i32>, false)?;
+    add(num, TypeNum::INT64, cast::<Rational, i64>, false)?;
     add(num, TypeNum::Bool, cast::<Rational, Bool>, false)?;
     add(num, TypeNum::Float, cast::<Rational, f32>, false)?;
     add(num, TypeNum::Double, cast::<Rational, f64>, true)

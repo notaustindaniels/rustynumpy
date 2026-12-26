@@ -5,7 +5,7 @@
 
 use super::ArrayObject;
 use crate::prelude::*;
-use crate::support::runtime_warning;
+use crate::support::{python_functions, runtime_warning};
 use pyo3::exceptions::PyValueError;
 use pyo3::sync::PyOnceLock;
 use std::ffi::{CStr, c_char, c_int, c_uint, c_void};
@@ -111,7 +111,7 @@ pub fn handler_for(py: Python<'_>, flags: ArrayFlags) -> *mut ffi::PyObject {
 /// The name of the memory of arrays for the module `tracemalloc` (`NPY_TRACE_DOMAIN`).
 pub const TRACE_DOMAIN: c_uint = 389047;
 
-unsafe extern "C" {
+python_functions! {
     fn PyTraceMalloc_Track(domain: c_uint, ptr: usize, size: usize) -> c_int;
     fn PyTraceMalloc_Untrack(domain: c_uint, ptr: usize) -> c_int;
 }

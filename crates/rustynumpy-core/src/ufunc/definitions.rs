@@ -5,6 +5,7 @@
 //! [`crate::loops::register`].
 
 use super::{Identity, LoopFlags, TypeResolver};
+use crate::dtype::LONG_IS_64;
 use TypeResolver::*;
 
 /// One entry of the table.
@@ -232,7 +233,12 @@ pub static DEFINITIONS: &[Definition] = &[
     def("modf", 1, 2, Identity::None, None, Default, NONE,
         "e->ee f->ff d->dd g->gg"),
     def("ldexp", 2, 1, Identity::None, None, Default, NONE,
-        "ei->e fi->f el->e fl->f di->d dl->d gi->g gl->g"),
+        // The second integer is `np.int64`.
+        if LONG_IS_64 {
+            "ei->e fi->f el->e fl->f di->d dl->d gi->g gl->g"
+        } else {
+            "ei->e fi->f eq->e fq->f di->d dq->d gi->g gq->g"
+        }),
     def("frexp", 1, 2, Identity::None, None, Default, NONE,
         "e->ei f->fi d->di g->gi"),
     def("gcd", 2, 1, Identity::Zero, None, SimpleUniformOperation, NONE,

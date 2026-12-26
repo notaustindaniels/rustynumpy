@@ -6,6 +6,7 @@
 //! `_core/_internal.py`.
 
 use super::castinfo::{can_cast_safely, cast_to_class};
+use super::typenum::LONG_IS_64;
 use super::{
     DType, DatetimeMeta, Detail, Field, ItemFlags, StructBuilder, Title, TypeNum, requested_class,
 };
@@ -98,12 +99,18 @@ impl fmt::Display for DTypeClass {
                 TypeNum::UByte => "UInt8DType",
                 TypeNum::Short => "Int16DType",
                 TypeNum::UShort => "UInt16DType",
-                TypeNum::Int => "Int32DType",
-                TypeNum::UInt => "UInt32DType",
-                TypeNum::Long => "Int64DType",
-                TypeNum::ULong => "UInt64DType",
-                TypeNum::LongLong => "LongLongDType",
-                TypeNum::ULongLong => "ULongLongDType",
+                TypeNum::Int if LONG_IS_64 => "Int32DType",
+                TypeNum::UInt if LONG_IS_64 => "UInt32DType",
+                TypeNum::Long if LONG_IS_64 => "Int64DType",
+                TypeNum::ULong if LONG_IS_64 => "UInt64DType",
+                TypeNum::LongLong if LONG_IS_64 => "LongLongDType",
+                TypeNum::ULongLong if LONG_IS_64 => "ULongLongDType",
+                TypeNum::Int => "IntDType",
+                TypeNum::UInt => "UIntDType",
+                TypeNum::Long => "Int32DType",
+                TypeNum::ULong => "UInt32DType",
+                TypeNum::LongLong => "Int64DType",
+                TypeNum::ULongLong => "UInt64DType",
                 TypeNum::Half => "Float16DType",
                 TypeNum::Float => "Float32DType",
                 TypeNum::Double => "Float64DType",

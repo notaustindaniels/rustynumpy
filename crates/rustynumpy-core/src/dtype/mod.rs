@@ -32,7 +32,7 @@ pub use promote::{
     promote_classes, promote_to_class, promote_types, result_type,
 };
 pub use structs::StructBuilder;
-pub use typenum::TypeNum;
+pub use typenum::{LONG_IS_64, TypeNum};
 
 use crate::dims::{Dims, MAXDIMS, checked_product};
 use crate::error::{Error, ErrorKind, Result};

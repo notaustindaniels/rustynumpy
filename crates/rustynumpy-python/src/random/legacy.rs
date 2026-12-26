@@ -18,7 +18,7 @@ use crate::prelude::*;
 use crate::support::{Instance, StaticType, deprecated, runtime_warning};
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::types::{PyInt, PySlice};
-use rustynumpy_core::dtype::ByteOrderChange;
+use rustynumpy_core::dtype::{ByteOrderChange, LONG_IS_64};
 use rustynumpy_core::random_kernels::CBitGen;
 use rustynumpy_core::random_kernels::constraints::Constraint;
 use rustynumpy_core::random_kernels::distributions::{
@@ -26,6 +26,7 @@ use rustynumpy_core::random_kernels::distributions::{
     random_standard_uniform_fill,
 };
 use rustynumpy_core::random_kernels::legacy::*;
+use std::ffi::c_long;
 
 pub static RANDOM_STATE: StaticType = StaticType::new();
 
@@ -246,7 +247,7 @@ fn randint<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let int = py.get_type::<PyInt>().into_any();
     let dtype = dtype.unwrap_or(&int);
     let mut descr = if dtype.is(&int) {
-        dtype_of::<i64>()
+        DType::builtin(TypeNum::Long)
     } else {
         construct::from_object(dtype, false)?.dtype().clone()
     };
@@ -323,6 +324,20 @@ fn permutation<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> 
     sampling::permutation(slf, x, None, true)
 }
 
+/// The integers of most functions are a C `long`, which has 32 bits on Windows (`int64_to_long`).
+pub fn as_long(result: Obj<'_>) -> PyResult<Obj<'_>> {
+    if LONG_IS_64 {
+        return Ok(result);
+    }
+    let py = result.py();
+    if let Ok(number) = result.cast::<PyInt>() {
+        return Ok(PyInt::new(py, number.extract::<i64>()? as c_long).into_any());
+    }
+    let kwargs = PyDict::new(py);
+    kwargs.set_item("casting", "unsafe")?;
+    result.call_method("astype", ("l",), Some(&kwargs))
+}
+
 distribution!(tomaxint(); Plain => |rng| random_positive_int(rng));
 distribution!(beta(a: Positive, b: Positive); Paired => |rng| legacy_beta(rng, a, b));
 distribution!(exponential(scale = 1.0: NonNegative); Paired => |rng| legacy_exponential(rng, scale));
@@ -349,18 +364,18 @@ distribution!(logistic(loc = 0.0: None, scale = 1.0: NonNegative); Plain => |rng
 distribution!(lognormal(mean = 0.0: None, sigma = 1.0: NonNegative); Paired => |rng| legacy_lognormal(rng, mean, sigma));
 distribution!(rayleigh(scale = 1.0: NonNegative); Plain => |rng| legacy_rayleigh(rng, scale));
 distribution!(wald(mean: Positive, scale: Positive); Paired => |rng| legacy_wald(rng, mean, scale));
-distribution!(negative_binomial(n: Positive, p: Bounded01); Paired => |rng| legacy_negative_binomial(rng, n, p));
-distribution!(poisson(lam = 1.0: LegacyPoisson); Plain => |rng| legacy_random_poisson(rng, lam));
-distribution!(zipf(a: Gt1); Plain => |rng| legacy_random_zipf(rng, a));
-distribution!(geometric(p: BoundedGt01); Plain => |rng| legacy_random_geometric(rng, p));
-distribution!(logseries(p: BoundedLt01); Plain => |rng| legacy_logseries(rng, p));
+distribution!(negative_binomial(n: Positive, p: Bounded01); Paired => |rng| legacy_negative_binomial(rng, n, p); as_long);
+distribution!(poisson(lam = 1.0: LegacyPoisson); Plain => |rng| legacy_random_poisson(rng, lam); as_long);
+distribution!(zipf(a: Gt1); Plain => |rng| legacy_random_zipf(rng, a); as_long);
+distribution!(geometric(p: BoundedGt01); Plain => |rng| legacy_random_geometric(rng, p); as_long);
+distribution!(logseries(p: BoundedLt01); Plain => |rng| legacy_logseries(rng, p); as_long);
 
 fn binomial<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    sampling::binomial(slf, args, true)
+    as_long(sampling::binomial(slf, args, true)?)
 }
 
 fn hypergeometric<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    sampling::hypergeometric(slf, args, true)
+    as_long(sampling::hypergeometric(slf, args, true)?)
 }
 
 fn multivariate_normal<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
@@ -395,7 +410,7 @@ fn multivariate_normal<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Ob
 fn multinomial<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let py = slf.py();
     let ([n, pvals], [size]) = args.parse_cython("multinomial", ["n", "pvals"], ["size"])?;
-    let n: i64 = c_integer(n, "long")?;
+    let n = c_integer::<c_long>(n, "long")? as i64;
     let wanted = Wanted::from(&dtype_of::<f64>());
     let flags = ArrayFlags::ALIGNED | ArrayFlags::C_CONTIGUOUS;
     let (parr, _) = from_any(pvals, &wanted, 0, 1, flags.into())?;
@@ -419,7 +434,7 @@ fn multinomial<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> 
             }
         })?;
     }
-    Ok(result.into_any())
+    as_long(result.into_any())
 }
 
 /// The global instance, `_rand`.

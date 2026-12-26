@@ -21,6 +21,8 @@ pub use slots::leak_table;
 pub use types::{Collect, Field, Instance, StaticType, check_exact, py_type_name, type_name_of};
 pub use view::View;
 
+use pyo3::ffi::PyObject;
+
 /// All calls of this extension.
 pub static CALLS: calls::Calls = calls::Calls::new();
 
@@ -75,3 +77,23 @@ macro_rules! imported_from {
     }};
 }
 pub(crate) use imported_from;
+
+/// Declares functions of Python that PyO3 does not know. On Windows, every version of Python has a library of
+/// its own.
+macro_rules! python_functions {
+    ($($functions:tt)*) => {
+        #[cfg_attr(all(windows, not(Py_3_13)), link(name = "python312", kind = "raw-dylib"))]
+        #[cfg_attr(all(windows, Py_3_13, not(Py_3_14)), link(name = "python313", kind = "raw-dylib"))]
+        #[cfg_attr(all(windows, Py_3_14, not(Py_3_15)), link(name = "python314", kind = "raw-dylib"))]
+        #[cfg_attr(all(windows, Py_3_15), link(name = "python315", kind = "raw-dylib"))]
+        unsafe extern "C" {
+            $($functions)*
+        }
+    };
+}
+pub(crate) use python_functions;
+
+python_functions! {
+    /// A method: the function with its first argument.
+    pub fn PyMethod_New(function: *mut PyObject, slf: *mut PyObject) -> *mut PyObject;
+}

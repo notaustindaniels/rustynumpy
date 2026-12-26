@@ -4,6 +4,7 @@
 
 use super::draw::{Bits, Param, all, draw, given, to_arrays};
 use super::integers::to_integer;
+use super::legacy::as_long;
 use super::state::{Cached, Paired, Plain, locked, session, state};
 use super::{
     OrRaiseRandom, any_of, c_integer, dtype_of, elements, is_empty_size, np, size_product,
@@ -704,7 +705,11 @@ pub fn choice<'py>(slf: &Obj<'py>, args: Choice<'_, 'py>, legacy: bool) -> PyRes
             })?
             .or_raise()?;
         }
-        indices.into_any()
+        if legacy {
+            as_long(indices.into_any())?
+        } else {
+            indices.into_any()
+        }
     };
     if is_view {
         indices = indices.call_method1("reshape", (shape,))?;

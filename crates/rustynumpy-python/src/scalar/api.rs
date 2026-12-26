@@ -3,7 +3,7 @@
 use super::*;
 use crate::array::element;
 use crate::support::to_pyerr;
-use rustynumpy_core::dtype::Detail;
+use rustynumpy_core::dtype::{Detail, LONG_IS_64};
 use rustynumpy_core::{refs, transfer};
 use std::ptr::copy_nonoverlapping;
 
@@ -300,6 +300,8 @@ pub fn number_of(obj: &Obj<'_>, num: TypeNum) -> Option<Number> {
             TypeNum::UShort => Number::UInt(value::<u16>(obj).into()),
             TypeNum::Int => Number::Int(value::<i32>(obj).into()),
             TypeNum::UInt => Number::UInt(value::<u32>(obj).into()),
+            TypeNum::Long if !LONG_IS_64 => Number::Int(value::<i32>(obj).into()),
+            TypeNum::ULong if !LONG_IS_64 => Number::UInt(value::<u32>(obj).into()),
             TypeNum::Long | TypeNum::LongLong => Number::Int(value(obj)),
             TypeNum::ULong | TypeNum::ULongLong => Number::UInt(value(obj)),
             TypeNum::Half => Number::Float(value::<rustynumpy_core::math::f16>(obj).to_f64()),

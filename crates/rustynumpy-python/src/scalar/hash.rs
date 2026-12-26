@@ -5,11 +5,12 @@ use super::text::time_parts;
 use super::{ObjectScalarObject, VoidScalarObject, typenum_for_method};
 use crate::datetime::convert::to_pyerr;
 use crate::prelude::*;
+use crate::support::python_functions;
 use pyo3::exceptions::PyTypeError;
 use pyo3::types::{PyDateTime, PyDelta};
 use rustynumpy_core::datetime::pyfields::{self, HashKey, PyDatetimeValue, PyTimedeltaValue};
 
-unsafe extern "C" {
+python_functions! {
     /// The hash of a `float`; NaN hashes like the address of `obj`.
     fn _Py_HashDouble(obj: *mut ffi::PyObject, value: f64) -> ffi::Py_hash_t;
 }

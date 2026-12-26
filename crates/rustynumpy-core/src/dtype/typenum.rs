@@ -43,15 +43,25 @@ pub enum TypeNum {
 /// `NPY_VSTRING`
 const VSTRING_NUMBER: i32 = 2056;
 
-const LONG_IS_64: bool = size_of::<c_long>() == 8;
+/// Whether a C `long` has 64 bits, as everywhere but on Windows. The integers of 32 bits are `int`s then, and
+/// `long`s otherwise.
+pub const LONG_IS_64: bool = size_of::<c_long>() == 8;
 
 impl TypeNum {
     pub const INT8: TypeNum = TypeNum::Byte;
     pub const UINT8: TypeNum = TypeNum::UByte;
     pub const INT16: TypeNum = TypeNum::Short;
     pub const UINT16: TypeNum = TypeNum::UShort;
-    pub const INT32: TypeNum = TypeNum::Int;
-    pub const UINT32: TypeNum = TypeNum::UInt;
+    pub const INT32: TypeNum = if LONG_IS_64 {
+        TypeNum::Int
+    } else {
+        TypeNum::Long
+    };
+    pub const UINT32: TypeNum = if LONG_IS_64 {
+        TypeNum::UInt
+    } else {
+        TypeNum::ULong
+    };
     pub const INT64: TypeNum = if LONG_IS_64 {
         TypeNum::Long
     } else {

@@ -4,7 +4,7 @@
 //! ordinary bound methods, can be pickled by their name, and take new attributes.
 
 use crate::prelude::*;
-use crate::support::{Field, Instance, StaticType};
+use crate::support::{Field, Instance, PyMethod_New, StaticType};
 use pyo3::exceptions::PyTypeError;
 use pyo3::types::PyCFunction;
 use std::cell::Cell;
@@ -12,10 +12,6 @@ use std::ffi::CString;
 use std::mem::offset_of;
 
 static FUNCTION: StaticType = StaticType::new();
-
-unsafe extern "C" {
-    fn PyMethod_New(function: *mut ffi::PyObject, slf: *mut ffi::PyObject) -> *mut ffi::PyObject;
-}
 
 /// A wrapper around a builtin function or a method descriptor.
 #[repr(C)]

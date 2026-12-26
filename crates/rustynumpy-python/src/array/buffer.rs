@@ -8,7 +8,7 @@ use crate::scalar;
 use crate::support::{View, warn_with};
 use pyo3::exceptions::*;
 use rustynumpy_core::dims::MAXDIMS;
-use rustynumpy_core::dtype::{ByteOrder, ByteOrderChange, DTypeClass};
+use rustynumpy_core::dtype::{ByteOrder, ByteOrderChange, DTypeClass, LONG_IS_64};
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::ptr::{from_mut, null_mut};
 
@@ -257,8 +257,8 @@ impl Format<'_, '_> {
         let size = dtype.itemsize();
         match num {
             // The standard size of `l` is four bytes.
-            TypeNum::Long if standard_size => self.text.push(b'q'),
-            TypeNum::ULong if standard_size => self.text.push(b'Q'),
+            TypeNum::Long if standard_size && LONG_IS_64 => self.text.push(b'q'),
+            TypeNum::ULong if standard_size && LONG_IS_64 => self.text.push(b'Q'),
             TypeNum::String => self.text.extend(format!("{size}s").bytes()),
             TypeNum::Unicode => self.text.extend(format!("{}w", size / 4).bytes()),
             TypeNum::Void => self.text.extend(format!("{size}x").bytes()),

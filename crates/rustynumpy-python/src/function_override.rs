@@ -4,7 +4,7 @@ use crate::array::ARRAY_TYPE;
 use crate::docs;
 use crate::prelude::*;
 use crate::support::docs::document;
-use crate::support::{StaticType, attr, check_exact};
+use crate::support::{PyMethod_New, StaticType, attr, check_exact};
 use pyo3::exceptions::{PyRuntimeError, PyTypeError};
 use pyo3::sync::PyOnceLock;
 use std::ptr::null_mut;
@@ -444,9 +444,6 @@ unsafe extern "C" fn dispatcher_get(
     obj: *mut ffi::PyObject,
     _cls: *mut ffi::PyObject,
 ) -> *mut ffi::PyObject {
-    unsafe extern "C" {
-        fn PyMethod_New(func: *mut ffi::PyObject, slf: *mut ffi::PyObject) -> *mut ffi::PyObject;
-    }
     // SAFETY: live objects; binding works as for Python functions.
     unsafe {
         if obj.is_null() {

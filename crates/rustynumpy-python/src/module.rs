@@ -11,7 +11,7 @@ use crate::{
 };
 use pyo3::exceptions::{PyException, PyTypeError, PyUserWarning};
 use pyo3::types::PyDict;
-use rustynumpy_core::dtype::DTypeClass;
+use rustynumpy_core::dtype::{DTypeClass, LONG_IS_64};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Creates and fills the module.
@@ -204,10 +204,12 @@ fn add_dtype_aliases(m: &Bound<'_, PyModule>) -> PyResult<()> {
             TypeNum::UByte => Some("UByteDType"),
             TypeNum::Short => Some("ShortDType"),
             TypeNum::UShort => Some("UShortDType"),
-            TypeNum::Int => Some("IntDType"),
-            TypeNum::UInt => Some("UIntDType"),
+            TypeNum::Int if LONG_IS_64 => Some("IntDType"),
+            TypeNum::UInt if LONG_IS_64 => Some("UIntDType"),
             TypeNum::Long => Some("LongDType"),
             TypeNum::ULong => Some("ULongDType"),
+            TypeNum::LongLong if !LONG_IS_64 => Some("LongLongDType"),
+            TypeNum::ULongLong if !LONG_IS_64 => Some("ULongLongDType"),
             _ => None,
         };
         let alias = alias.map(|a| format!(concat!(package!(), ".dtypes.{}"), a));

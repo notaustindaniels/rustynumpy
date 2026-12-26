@@ -563,7 +563,7 @@ pub fn fill<'py, S: Source, O: Output>(
 macro_rules! distribution {
     (
         $name:ident($($param:ident $(= $default:literal)?: $constraint:ident),*);
-        $source:path => |$rng:ident| $draw:expr
+        $source:path => |$rng:ident| $draw:expr $(; $convert:path)?
     ) => {
         fn $name<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
             use $crate::random::draw::draw;
@@ -583,10 +583,12 @@ macro_rules! distribution {
             }),*];
             let size = next();
             let source = $source($crate::random::state::state(slf));
-            draw(args.py(), &source, size, None, params, |$rng, [$($param),*]| {
+            let result = draw(args.py(), &source, size, None, params, |$rng, [$($param),*]| {
                 $(let $param = $crate::random::draw::Bits::f($param);)*
                 $draw
-            })
+            })?;
+            $(let result = $convert(result)?;)?
+            Ok(result)
         }
     };
     (@one) => { 1 };
