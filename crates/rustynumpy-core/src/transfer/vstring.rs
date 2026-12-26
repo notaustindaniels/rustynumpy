@@ -1,12 +1,14 @@
 //! Casts from and to `StringDType` (`stringdtype/casts.cpp`).
 //!
 //! These loops read and write one element at a time, whatever its alignment and
-//! byte order, so no conversion through temporary arrays is needed.
+//! byte order.
 
 mod numbers;
 mod times;
 
-use super::{LoopFlags, Request, Transfer};
+use super::copy::copy_bytes;
+use super::steps::Steps;
+use super::{BLOCK, LoopFlags, Request, Transfer};
 use crate::dtype::{DType, TypeNum};
 use crate::error::{Error, Result, UnicodeEncodeError};
 use crate::vstring::{self, Missing, VString, VStringInfo};
@@ -17,11 +19,69 @@ use std::sync::Arc;
 /// `object`. `None` if there is no such cast.
 pub(super) fn find(request: &Request<'_>) -> Result<Option<Box<dyn Transfer>>> {
     let Request { src, dst, .. } = *request;
-    match (src.vstring_info(), dst.vstring_info()) {
-        (Some(from), Some(to)) => Ok(Some(each(Copy::new(from, to)))),
-        (Some(from), None) => from_vstring(from, dst),
-        (None, Some(to)) => Ok(to_vstring(src, to)),
-        (None, None) => Ok(None),
+    let direct = match (src.vstring_info(), dst.vstring_info()) {
+        (Some(from), Some(to)) => return Ok(Some(each(Copy::new(from, to)))),
+        (Some(from), None) => from_vstring(from, dst)?,
+        (None, Some(to)) => to_vstring(request, to)?,
+        (None, None) => None,
+    };
+    // Apart from the one above, NumPy's loops need aligned elements in native byte order.
+    if request.aligned && !dst.is_swapped() {
+        return Ok(direct);
+    }
+    Ok(direct.map(|main| -> Box<dyn Transfer> {
+        match dst.num() {
+            TypeNum::VString => Box::new(StoreBlocks(main)),
+            _ => Box::new(Steps {
+                before: None,
+                main,
+                after: Some(copy_bytes(dst.itemsize())),
+                sizes: (src.itemsize(), dst.itemsize()),
+                any_alignment: true,
+            }),
+        }
+    }))
+}
+
+/// Makes a block of strings before it stores them, which makes a difference after an error:
+/// nothing of the block has been stored.
+struct StoreBlocks(Box<dyn Transfer>);
+
+impl Transfer for StoreBlocks {
+    unsafe fn run(
+        &self,
+        src: *const u8,
+        ss: isize,
+        dst: *mut u8,
+        ds: isize,
+        n: usize,
+    ) -> Result<()> {
+        let mut block = [VString::EMPTY; BLOCK];
+        for start in (0..n).step_by(BLOCK) {
+            let block = &mut block[..BLOCK.min(n - start)];
+            let items = block.as_mut_ptr().cast::<u8>();
+            // SAFETY: the caller vouches for the runs. All strings of the block are given to
+            // the target or freed.
+            unsafe {
+                let src = src.offset(start as isize * ss);
+                let made = self
+                    .0
+                    .run(src, ss, items, vstring::ITEMSIZE as isize, block.len());
+                if made.is_err() {
+                    (0..block.len()).for_each(|i| vstring::clear(items.add(i * vstring::ITEMSIZE)));
+                    return made;
+                }
+                for (i, text) in block.iter_mut().enumerate() {
+                    let item = dst.offset((start + i) as isize * ds);
+                    vstring::store(item, std::mem::replace(text, VString::EMPTY));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn flags(&self) -> LoopFlags {
+        self.0.flags()
     }
 }
 
@@ -57,8 +117,9 @@ fn from_vstring(info: &VStringInfo, dst: &DType) -> Result<Option<Box<dyn Transf
     }))
 }
 
-fn to_vstring(src: &DType, info: &VStringInfo) -> Option<Box<dyn Transfer>> {
-    Some(match src.num() {
+fn to_vstring(request: &Request<'_>, info: &VStringInfo) -> Result<Option<Box<dyn Transfer>>> {
+    let src = request.src;
+    Ok(Some(match src.num() {
         TypeNum::Bool => each(FromBool),
         TypeNum::Unicode => each(FromUnicode {
             length: src.itemsize() / 4,
@@ -69,15 +130,41 @@ fn to_vstring(src: &DType, info: &VStringInfo) -> Option<Box<dyn Transfer>> {
             invalid: "Invalid UTF-8 bytes found, cannot convert to StringDType",
             out_of_memory: "Failed to allocate string in bytes to string cast",
         }),
-        TypeNum::Void => each(FromBytes {
-            size: src.itemsize(),
-            invalid: "Invalid UTF-8 bytes found, cannot convert to UTF-8",
-            out_of_memory: "Failed to allocate string in void to string cast",
-        }),
+        TypeNum::Void => from_void(request)?,
         num if num.is_datetime() => times::to_vstring(src, info),
         num if num.is_numeric() => numbers::to_vstring(src, info),
-        _ => return None,
-    })
+        _ => return Ok(None),
+    }))
+}
+
+/// Takes the bytes of structs for text, but after their fields have been cast to the canonical
+/// form of the dtype.
+fn from_void(request: &Request<'_>) -> Result<Box<dyn Transfer>> {
+    let canonical = request.src.to_native();
+    let from_bytes = |size| {
+        each(FromBytes {
+            size,
+            invalid: "Invalid UTF-8 bytes found, cannot convert to UTF-8",
+            out_of_memory: "Failed to allocate string in void to string cast",
+        })
+    };
+    // References would have to be counted, and addresses are not text in any case.
+    if canonical == *request.src || canonical.has_refs() {
+        return Ok(from_bytes(request.src.itemsize()));
+    }
+    let before = super::find(&Request {
+        dst: &canonical,
+        dst_stride: None,
+        same_value: false,
+        ..*request
+    })?;
+    Ok(Box::new(Steps {
+        before: Some(before),
+        main: from_bytes(canonical.itemsize()),
+        after: None,
+        sizes: (canonical.itemsize(), vstring::ITEMSIZE),
+        any_alignment: true,
+    }))
 }
 
 /// Converts single elements.
@@ -461,9 +548,9 @@ mod tests {
     use crate::alloc::Allocated;
     use crate::dtype::ByteOrderChange;
     use crate::error::ErrorKind;
-    use crate::flags::Order;
+    use crate::flags::{Casting, Order};
     use crate::raw::RawArray;
-    use crate::transfer::to_new;
+    use crate::transfer::{assign_array, to_new};
     use crate::vstring::{self, Missing, VStringInfo};
     use crate::{DType, Error};
 
@@ -512,6 +599,30 @@ mod tests {
     fn failure<T>(result: Result<T, Error>) -> (ErrorKind, String) {
         let error = result.err().expect("the cast fails");
         (error.kind(), error.message().to_string())
+    }
+
+    /// Elements that NumPy takes for unaligned are written when a block of them is ready.
+    #[test]
+    fn after_errors() {
+        for (size, expected) in [(3, "."), (4, "1"), (5, "."), (8, "1")] {
+            let text = plain(&["1", "é"]);
+            let target = Allocated::zeros(&[2], DType::bytes(size), Order::C).unwrap();
+            unsafe { std::ptr::write_bytes(target.raw().data, b'.', 2 * size) };
+            unsafe { assign_array(target.raw(), text.raw(), None, Casting::Unsafe) }.unwrap_err();
+            let first = unsafe { std::slice::from_raw_parts(target.raw().data, 1) };
+            assert_eq!(first, expected.as_bytes(), "S{size}");
+
+            // Strings that are too long for the element itself.
+            let long = "a long string of text";
+            let target = plain(&[long, long]);
+            let bytes: Vec<u8> = (0..2 * size).map(|i| [b'1', 0xff][i / size]).collect();
+            let bytes =
+                RawArray::contiguous(bytes.as_ptr().cast_mut(), &[2], DType::bytes(size), false);
+            unsafe { assign_array(target.raw(), &bytes, None, Casting::Unsafe) }.unwrap_err();
+            let first = unsafe { vstring::get(target.raw().data) }.unwrap();
+            let text = ["1".repeat(size), long.into()];
+            assert_eq!(first, text[usize::from(expected == ".")], "S{size}");
+        }
     }
 
     fn some(items: &[&str]) -> Vec<Option<String>> {

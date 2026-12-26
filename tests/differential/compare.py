@@ -103,7 +103,7 @@ class Code:
             np.random.seed(12345)
         helpers = helpers_for(np)
         empty_folder()
-        namespace = {"np": np, **helpers}
+        namespace = {"__name__": "__main__", "np": np, **helpers}
         value = error = None
         output = io.StringIO()
         with warnings.catch_warnings(record=True) as caught, contextlib.redirect_stdout(output):
@@ -285,13 +285,13 @@ class Comparison:
                 for name in ("start", "stop", "step")
             )
         if isinstance(x, (set, frozenset)):
-            x, y = (sorted(map(clean, map(repr, v))) for v in (x, y))
+            x, y = (sorted(map(representation, v)) for v in (x, y))
             return None if x == y else f"value: {path} is {show(y)} instead of {show(x)}"
         if isinstance(x, memoryview):
             return self.first(
                 (f"{path}.{name}", getattr(x, name), getattr(y, name))
                 for name in ("format", "itemsize", "shape", "strides", "readonly", "nbytes")
-            ) or (None if x.tobytes() == y.tobytes() else f"value: other bytes in {path}")
+            ) or self.bytes(x, y, path)
         if isinstance(x, self.numpy.random.BitGenerator):
             return self.values(x.state, y.state, f"{path}.state")
         if isinstance(x, self.numpy.random.Generator):
@@ -301,9 +301,15 @@ class Comparison:
             return self.values(*states, f"{path}.get_state(legacy=False)")
         if names[0].startswith("numpy") and hasattr(x, "__dict__"):
             return self.values(dict(vars(x)), dict(vars(y)), f"vars({path})")
-        if clean(repr(x)) != clean(repr(y)):
+        if representation(x) != representation(y):
             return f"value: {path} is {show(y)} instead of {show(x)}"
         return None
+
+    def bytes(self, x, y, path):
+        """Compares what two buffers contain. Those of objects have their addresses."""
+        if "O" in x.format or x.tobytes() == y.tobytes():
+            return None
+        return f"value: other bytes in {path}"
 
     def first(self, triples):
         for path, x, y in triples:
@@ -319,15 +325,14 @@ class Comparison:
                 v, w = getattr(x, name), getattr(y, name)
                 if v != w:
                     return f"dtype: {path}.{name} is {w!r} instead of {v!r} ({show(y)}, {show(x)})"
-        if clean(repr(x)) != clean(repr(y)):
+        if representation(x) != representation(y):
             return f"dtype: {path} is {show(y)} instead of {show(x)}"
         if x.names is not None:
             for name in x.names:
                 difference = self.dtypes(x[name], y[name], f"{path}[{name!r}]")
                 if difference:
                     return difference
-        metadata = [dict(v.metadata) if v.metadata is not None else None for v in (x, y)]
-        return self.values(*metadata, f"{path}.metadata")
+        return self.values(*map(metadata, (x, y)), f"{path}.metadata")
 
     def scalars(self, x, y, path):
         difference = self.dtypes(x.dtype, y.dtype, f"{path}.dtype")
@@ -345,7 +350,7 @@ class Comparison:
             if strides[0] != strides[1]:
                 return f"strides: those of {path} are {y.strides} instead of {x.strides}"
         if x.flags.num != y.flags.num:
-            return f"flags: those of {path} are {flags(y)} instead of {flags(x)}"
+            return f"flags: those of {path} are {flags(y)} instead of {flags(x)} ({y.flags.num:#x}, {x.flags.num:#x})"
         difference = self.elements(x.view(self.numpy.ndarray), y.view(self.port.ndarray), path)
         if difference is None and getattr(x, "__dict__", None):
             difference = self.values(dict(vars(x)), dict(vars(y)), f"vars({path})")
@@ -354,6 +359,8 @@ class Comparison:
     def elements(self, x, y, path):
         """Compares two arrays of the same shape and dtype."""
         if x.dtype.names is not None:
+            if x.ndim > 32:  # leaves room for the dimensions of the fields
+                x, y = x.ravel(), y.ravel()
             for name in x.dtype.names:
                 difference = self.elements(x[name], y[name], f"{path}[{name!r}]")
                 if difference:
@@ -367,6 +374,9 @@ class Comparison:
         memory = [v.tobytes() for v in (x, y)]
         if memory[0] == memory[1]:
             return None
+        if x.dtype.kind in "SU" and "0x" in str(x):
+            # The text of objects can contain their addresses.
+            return self.values(x.tolist(), y.tolist(), path)
         if len(memory[0]) != len(memory[1]):
             return f"value: {path} has {len(memory[1])} bytes instead of {len(memory[0])}"
         x, y = (self.numpy.frombuffer(m, x.dtype).reshape(x.shape) for m in memory)
@@ -413,6 +423,14 @@ def element(array, i):
     return show(array[i])
 
 
+def metadata(dtype):
+    """The metadata of a dtype, which NumPy lets be something else than a dictionary."""
+    try:
+        return None if dtype.metadata is None else dict(dtype.metadata)
+    except (TypeError, ValueError, AttributeError) as e:
+        return str(e)
+
+
 def index(i, shape):
     """The indices of the element with a number in C order."""
     result = []
@@ -427,11 +445,16 @@ def flags(array):
     return " ".join(name for name in names if array.flags[name]) or "none"
 
 
-def show(value, limit=300):
+def representation(value):
+    """What ``repr`` returns or raises. Some dates have no text, for example."""
     try:
-        text = clean(repr(value))
-    except Exception as e:  # Some dates have no text.
-        text = f"a {type(value).__name__} ({type(e).__name__}: {e})"
+        return clean(repr(value))
+    except Exception as e:
+        return f"a {type(value).__name__} ({type(e).__name__}: {clean(str(e))})"
+
+
+def show(value, limit=300):
+    text = representation(value)
     return text if len(text) <= limit else text[:limit] + "..."
 
 
@@ -624,8 +647,8 @@ def work(options):
         count += 1
         try:
             difference = packages.difference(text)
-        except SyntaxError as e:
-            difference = f"syntax: {e}"
+        except Exception as e:
+            difference = f"no comparison: {type(e).__name__}: {e}"
         if difference is None:
             continue
         kind = (kind_of(difference), *called(text))

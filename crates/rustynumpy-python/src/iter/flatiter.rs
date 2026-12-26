@@ -182,7 +182,7 @@ fn array<'py>(slf: &Obj<'py>, _: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
 }
 
 fn copy<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    args.no_keywords("copy")?;
+    args.no_keywords("flatiter.copy")?;
     args.exactly::<0>("")?;
     shapes::flattened(array_of(slf), Order::C).map(Bound::into_any)
 }

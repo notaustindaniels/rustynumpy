@@ -6,7 +6,10 @@
 //! `arraydescr_field_subset_view`, `arraydescr_names_set`) and from
 //! `void_ensure_canonical` in `multiarray/dtypemeta.c`.
 
-use super::{ByteOrder, DType, Descr, Detail, Field, HostSlot, ItemFlags, Title, TypeNum};
+use super::{
+    ByteOrder, DType, Descr, Detail, Field, HostSlot, ItemFlags, Title, TitleKey, TypeNum,
+    find_field,
+};
 use crate::error::{Error, Result};
 use rnp_format::pyrepr::repr_str;
 use std::collections::HashSet;
@@ -24,6 +27,12 @@ fn checked_size(size: usize) -> Result<usize> {
     } else {
         Ok(size)
     }
+}
+
+/// Where a field ends.
+fn field_end(offset: usize, dtype: &DType) -> Result<usize> {
+    let end = offset.checked_add(dtype.itemsize());
+    checked_size(end.ok_or_else(too_large)?)
 }
 
 /// Whether the fields follow each other without gaps and fill the item
@@ -127,7 +136,7 @@ impl StructBuilder {
 
     fn append(&mut self, name: Arc<str>, title: Option<Title>, dtype: DType) -> Result<()> {
         let offset = self.next_offset(&dtype);
-        let end = checked_size(offset + dtype.itemsize())?;
+        let end = field_end(offset, &dtype)?;
         self.insert(name, title, dtype, offset)?;
         self.end = end;
         Ok(())
@@ -146,7 +155,7 @@ impl StructBuilder {
         let offset = match offset {
             None => {
                 let offset = self.next_offset(&dtype);
-                self.end = checked_size(offset + dtype.itemsize())?;
+                self.end = field_end(offset, &dtype)?;
                 offset
             }
             Some(given) => {
@@ -164,8 +173,7 @@ impl StructBuilder {
                         )));
                     }
                 }
-                let end = offset.checked_add(dtype.itemsize()).ok_or_else(too_large)?;
-                self.end = self.end.max(checked_size(end)?);
+                self.end = self.end.max(field_end(offset, &dtype)?);
                 offset
             }
         };
@@ -194,22 +202,31 @@ impl StructBuilder {
         offset: usize,
     ) -> Result<()> {
         self.keys.insert(name.clone());
-        if let Some(title) = string_title(&title)
-            && !self.keys.insert(title)
-        {
-            return Err(Error::value("title already used as a name or title."));
+        let mut title_key = TitleKey::None;
+        if let Some(title) = string_title(&title) {
+            if !self.keys.insert(title) {
+                return Err(Error::value("title already used as a name or title."));
+            }
+            title_key = TitleKey::Last;
         }
         self.fields.push(Field {
             name,
             dtype,
             offset,
             title,
+            title_key,
         });
         Ok(())
     }
 
-    /// The finished dtype. `itemsize` is the `'itemsize'` entry of a dictionary.
-    pub fn finish(self, itemsize: Option<isize>) -> Result<DType> {
+    /// The finished dtype.
+    pub fn finish(self) -> Result<DType> {
+        self.finish_with(|| Ok(None))
+    }
+
+    /// The finished dtype, whose size is maybe given by the `'itemsize'` entry of a
+    /// dictionary. NumPy looks at this entry in the end.
+    pub fn finish_with(self, itemsize: impl FnOnce() -> Result<Option<isize>>) -> Result<DType> {
         let end = checked_size(self.end.next_multiple_of(self.max_align))?;
         let mut flags = inherited_flags(&self.fields);
         if self.out_of_order && flags.contains(ItemFlags::REFCOUNT) {
@@ -217,7 +234,7 @@ impl StructBuilder {
         }
         flags.set(ItemFlags::ALIGNED_STRUCT, self.align);
         let mut size = end;
-        if let Some(itemsize) = itemsize {
+        if let Some(itemsize) = itemsize()? {
             size = usize::try_from(itemsize)
                 .ok()
                 .filter(|&size| size >= end)
@@ -242,6 +259,14 @@ impl StructBuilder {
             flags |= ItemFlags::NOT_TRIVIALLY_COPYABLE;
         }
         Ok(DType::with_layout(self.fields, size, self.max_align, flags))
+    }
+}
+
+/// Where NumPy inserts the title of a field that it copies: every title is a key then.
+fn any_title(field: &Field) -> TitleKey {
+    match field.title {
+        Some(_) => TitleKey::First,
+        None => TitleKey::None,
     }
 }
 
@@ -291,7 +316,7 @@ impl DType {
         for (name, dtype) in fields {
             builder.push(name.into(), None, dtype)?;
         }
-        builder.finish(None)
+        builder.finish()
     }
 
     /// A structured dtype with explicit layout. The caller guarantees that
@@ -356,6 +381,7 @@ impl DType {
             detail: Detail::Struct {
                 fields: fields.into_boxed_slice(),
             },
+            union_fields: None,
             ext: None,
             host: HostSlot::default(),
             is_builtin: false,
@@ -389,10 +415,10 @@ impl DType {
                 let offset = end;
                 end += dtype.itemsize();
                 Field {
-                    name: field.name.clone(),
                     dtype,
                     offset,
-                    title: field.title.clone(),
+                    title_key: any_title(field),
+                    ..field.clone()
                 }
             })
             .collect();
@@ -404,15 +430,15 @@ impl DType {
         DType::from_descr(descr)
     }
 
-    /// `dtype[['a', 'c']]`: the same items with only the given fields.
+    /// `dtype[['a', 'c']]`: the same items with only the given fields
+    /// (`arraydescr_field_subset_view`).
     pub fn select_fields<S: AsRef<str>>(&self, names: &[S]) -> Result<DType> {
+        let all = self.any_fields().unwrap_or_default();
         let mut fields: Vec<Field> = Vec::with_capacity(names.len());
         for name in names {
             let name = name.as_ref();
-            let field = self
-                .field(name)
-                .ok_or_else(|| Error::key(name.to_string()))?;
-            if *field.name != *name {
+            let field = find_field(all, name).ok_or_else(|| Error::key(name.to_string()))?;
+            if string_title(&field.title).is_some_and(|title| *title == *name) {
                 return Err(Error::key("cannot use field titles in multi-field index"));
             }
             if fields.iter().any(|f| *f.name == *name) {
@@ -421,7 +447,10 @@ impl DType {
                     repr_str(name)
                 )));
             }
-            fields.push(field.clone());
+            fields.push(Field {
+                title_key: any_title(field),
+                ..field.clone()
+            });
         }
         let mut flags = self.flags();
         if !is_simple_layout(&fields, self.itemsize()) {
@@ -446,17 +475,28 @@ impl DType {
         } else {
             self.check_union(other)?;
         }
-        if other.has_fields() {
-            if self.datetime_meta().is_some() {
-                return Err(Error::not_implemented("datetime dtypes cannot have fields"));
-            }
-            descr.detail = other.detail().clone();
-        }
         // The other types ignore their fields except for giving access to them.
-        if self.num() == TypeNum::Void {
+        let is_void = self.num() == TypeNum::Void;
+        if let Some(fields) = other.any_fields() {
+            let fields = fields.into();
+            if is_void && !self.has_subarray() {
+                descr.detail = Detail::Struct { fields };
+            } else {
+                descr.union_fields = Some(fields);
+            }
+        }
+        if is_void {
             descr.flags = other.flags();
         }
         Ok(DType::from_descr(descr))
+    }
+
+    /// This dtype with the given fields to access its parts. It must not be a structured one.
+    pub fn with_union_fields(&self, fields: Option<&[Field]>) -> DType {
+        debug_assert!(!self.has_fields());
+        let mut descr = self.to_descr();
+        descr.union_fields = fields.map(Into::into);
+        DType::from_descr(descr)
     }
 
     /// `_validate_union_object_dtype`: references must not be accessible as
@@ -467,8 +507,8 @@ impl DType {
             return Ok(());
         }
         let named_object = self.num().is_object()
-            && !self.has_fields()
-            && matches!(other.fields(), Some([field]) if field.dtype.num().is_object());
+            && self.any_fields().is_none()
+            && matches!(other.any_fields(), Some([field]) if field.dtype.num().is_object());
         if named_object {
             return Ok(());
         }
@@ -477,10 +517,11 @@ impl DType {
         ))
     }
 
-    /// The dtype after `dtype.names = names`.
+    /// The dtype after `dtype.names = names`. The fields are no longer found by their
+    /// titles.
     pub fn with_field_names(&self, names: &[Arc<str>]) -> Result<DType> {
         let fields = self
-            .fields()
+            .any_fields()
             .ok_or_else(|| Error::value("there are no fields defined"))?;
         if fields.len() != names.len() {
             return Err(Error::value(format!(
@@ -489,20 +530,21 @@ impl DType {
             )));
         }
         let mut keys = HashSet::new();
-        for (field, name) in fields.iter().zip(names) {
-            if !keys.insert(name.clone()) {
-                return Err(Error::value("Duplicate field names given."));
-            }
-            keys.extend(string_title(&field.title));
+        if !names.iter().all(|name| keys.insert(name)) {
+            return Err(Error::value("Duplicate field names given."));
         }
         let fields = fields.iter().zip(names).map(|(field, name)| Field {
             name: name.clone(),
+            title_key: TitleKey::None,
             ..field.clone()
         });
+        let fields = fields.collect();
         let mut descr = self.to_descr();
-        descr.detail = Detail::Struct {
-            fields: fields.collect(),
-        };
+        if self.has_fields() {
+            descr.detail = Detail::Struct { fields };
+        } else {
+            descr.union_fields = Some(fields);
+        }
         Ok(DType::from_descr(descr))
     }
 }
@@ -510,6 +552,7 @@ impl DType {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::dtype::ByteOrderChange;
 
     fn dt(text: &str) -> DType {
         DType::parse(text).unwrap()
@@ -533,7 +576,7 @@ mod tests {
         for &(name, format, offset) in fields {
             builder.place(None, dt(format), Some(offset), || Ok(name.into()))?;
         }
-        builder.finish(itemsize)
+        builder.finish_with(|| Ok(itemsize))
     }
 
     #[test]
@@ -716,11 +759,18 @@ mod tests {
             (
                 union.num(),
                 union.flags().0,
-                union.field("b").unwrap().offset
+                union.any_fields().unwrap()[1].offset
             ),
             (TypeNum::Int, 0, 2)
         );
         assert_eq!(union, dt("i4"));
+        assert_eq!(
+            format!("{:?}", union.new_byteorder(ByteOrderChange::Swap)),
+            "dtype((numpy.int32, [('a', '>i2'), ('b', '>i2')]))"
+        );
+        assert!(!union.has_fields());
+        let times = dt("M8[s]").with_fields_of(&list(&[("n", "i8")], false));
+        assert_eq!(times.unwrap().datetime_meta(), dt("M8[s]").datetime_meta());
         assert_eq!(dt("V").with_fields_of(&halves).unwrap(), halves);
         assert_eq!(dt("S").with_fields_of(&dt("i4")).unwrap(), dt("S4"));
         let object = list(&[("n", "O")], false);

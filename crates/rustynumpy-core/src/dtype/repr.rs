@@ -98,7 +98,7 @@ impl DType {
     /// (`_construction_repr`). `with_align` includes the flag for aligned structs.
     fn construction(&self, with_align: bool, short: bool) -> String {
         match self.detail() {
-            Detail::Struct { fields } => self.struct_text(fields, with_align),
+            _ if let Some(fields) = self.any_fields() => self.struct_text(fields, with_align),
             Detail::Subarray { base, shape } => {
                 format!(
                     "({}, {})",
@@ -140,9 +140,10 @@ impl DType {
         } else {
             self.struct_dict_text(fields, with_align && aligned)
         };
-        match self.num() {
-            TypeNum::Void => text,
-            num => format!("({}.{}, {text})", crate::package::name(), num.scalar_name()),
+        match (self.ext().and_then(|ext| ext.type_name()), self.num()) {
+            (Some(name), _) => format!("({name}, {text})"),
+            (None, TypeNum::Void) => text,
+            (None, num) => format!("({}.{}, {text})", crate::package::name(), num.scalar_name()),
         }
     }
 
@@ -226,7 +227,8 @@ fn python_tuple(dims: &[isize]) -> String {
 impl fmt::Display for DType {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&match self.detail() {
-            Detail::Struct { .. } | Detail::Subarray { .. } => self.construction(true, true),
+            _ if self.any_fields().is_some() => self.construction(true, true),
+            Detail::Subarray { .. } => self.construction(true, true),
             Detail::VString(_) => self.typestr(),
             _ if self.num().is_flexible() || self.is_swapped() => self.typestr(),
             _ => match self.new_style_class() {
@@ -344,7 +346,7 @@ mod tests {
         builder
             .push("x".into(), Some(Title::Str("t".into())), dt("i2"))
             .unwrap();
-        let titled = builder.finish(None).unwrap();
+        let titled = builder.finish().unwrap();
         assert_eq!(titled.to_string(), "[(('t', 'x'), '<i2')]");
         let mut builder = StructBuilder::new(false);
         builder
@@ -358,7 +360,7 @@ mod tests {
         let text = "{'names': ['x', 'y'], 'formats': ['<i2', [(('t', 'x'), '<i2')]], 'offsets': [2, 4], \
                     'titles': ['t', None], 'itemsize': 6}";
         assert_eq!(
-            texts(&builder.finish(None).unwrap()),
+            texts(&builder.finish().unwrap()),
             (text.into(), format!("dtype({text})"))
         );
 

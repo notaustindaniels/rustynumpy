@@ -41,6 +41,24 @@ KNOWN = [
         r"^value: .* is np\.(\w+\((0|0\.0|0j)\)|False_) instead of",
         "if there are not enough numbers, the rest is uninitialised memory in NumPy",
     ),
+    # Making arrays
+    (
+        r"(?s)(?=.*('[FAK]'|asfortranarray|require|\.T\b|transpose|swapaxes|moveaxis))"
+        r"(?=.*(astype\(|dtype=|, )"
+        r"(\((np\.\w+|'[^']*'|[a-z]\w*), \(?\d|'(\d+|\([\d, ]+\))[<>=|]?[A-Za-z]\w*'))",
+        r"^(value|type): ",
+        "NumPy writes subarrays in one piece in Fortran order, over each other",
+    ),
+    (
+        r"promote_types|result_type",
+        r"^dtype: .*\.itemsize is \d+ instead of \d+ \((.*, \(\d+,.*), \1\)$",
+        "NumPy does not change the size of a subarray dtype with its base, so that fields overlap",
+    ),
+    (
+        r"__array_struct__",
+        r"^dtype: .*\.itemsize is \d+ instead of \d+ \(dtype\('[<>]U\d+'\), dtype\('[<>]U\d+'\)\)",
+        "NumPy takes the bytes of text for characters, and reads what comes after the array",
+    ),
     # Strings
     (
         r"char\.chararray\((\([^()]*\)|[^(),]*)(, [^(),]*){0,2}\)",

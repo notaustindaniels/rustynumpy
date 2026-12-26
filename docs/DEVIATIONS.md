@@ -53,7 +53,7 @@ The port raises an exception or returns something sensible instead.
 
 * Accesses outside of arrays, in the few places where NumPy trusts its caller, such as
   `numpy.linalg.lapack_lite`, `np.strings.replace` with too large a count, or the states of
-  bit generators, raise exceptions or are cut off.
+  bit generators and dtypes, raise exceptions or are cut off.
 * `np.einsum('ii->i', np.ones((0, 3)))` raises a `ValueError` and does not return three
   numbers from somewhere in memory. A letter may occur more than 127 times in the subscripts.
 * Read-only arrays are never written to. In NumPy, `ufunc.at` does not notice them if there is
@@ -65,6 +65,14 @@ The port raises an exception or returns something sensible instead.
   zeros also if there is nothing to unpack.
 * Reductions of numbers into object arrays, such as `np.mean([1, 2], out=...)`, and running
   totals into arrays without dimensions work or raise an exception.
+* Arrays in Fortran order whose dtype is a subarray have the right values. For
+  `np.array([1, 2], dtype=('i4', 2), order='F')`, NumPy writes each pair in one piece, although
+  its numbers do not lie next to each other: some are overwritten, others never set.
+* The common dtype of two subarray dtypes has the size of its elements. NumPy keeps the size of
+  the first one, which is 6 for `np.promote_types(('i2', 3), ('i4', 3))`. Therefore fields
+  overlap if `np.concatenate` joins structured arrays with such fields.
+* `__array_struct__` works for arrays of text. NumPy takes the number of their bytes for that
+  of their characters, and reads four times as much memory as there is.
 * Dates with a multiple of zero (`[0D]`, `[D/0]`), `np.random` distributions with extreme
   arguments (`zipf(2000)`, `vonmises(0, 1e17)`), sorting `float16` with AVX-512 on processors
   without AVX512-FP16, and lists that contain themselves in object arrays work or raise an
