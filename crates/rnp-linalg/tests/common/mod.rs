@@ -12,6 +12,7 @@ macro_rules! for_all_types {
         $(#[test]
         fn $name() {
             use rnp_math::{c64, c128};
+            let _guard = $crate::common::LEVEL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             $crate::generic::$name::<f32>();
             $crate::generic::$name::<f64>();
             $crate::generic::$name::<c64>();
@@ -19,6 +20,9 @@ macro_rules! for_all_types {
         })+
     };
 }
+
+/// Held by each test, because some choose the instruction set, which is a global setting.
+pub static LEVEL: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// SplitMix64.
 pub struct Rng(pub u64);
