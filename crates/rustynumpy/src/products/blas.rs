@@ -47,7 +47,9 @@ unsafe fn with_whole_strides<'a>(
         return Ok(array);
     }
     // SAFETY: forwarded from the caller.
-    Ok(copy.insert(unsafe { to_new(array, &array.dtype, Order::Any)? }).raw())
+    Ok(copy
+        .insert(unsafe { to_new(array, &array.dtype, Order::Any)? })
+        .raw())
 }
 
 /// `cblas_matrixproduct`
@@ -55,11 +57,7 @@ unsafe fn with_whole_strides<'a>(
 /// # Safety
 /// See [`dot_into`](super::dot_into). The arrays have elements of type `T`, and at most
 /// two axes.
-pub(super) unsafe fn product<T: Scalar>(
-    a: &RawArray,
-    b: &RawArray,
-    out: &RawArray,
-) -> Result<()> {
+pub(super) unsafe fn product<T: Scalar>(a: &RawArray, b: &RawArray, out: &RawArray) -> Result<()> {
     let (mut copy_a, mut copy_b) = (None, None);
     // SAFETY: forwarded from the caller.
     let (a, b) = unsafe {

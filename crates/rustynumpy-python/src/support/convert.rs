@@ -67,23 +67,19 @@ pub fn python_int_arg(obj: &Obj<'_>) -> PyResult<i32> {
         if ffi::PyFloat_Check(obj.as_ptr()) != 0 {
             return Err(PyTypeError::new_err("integer argument expected, got float"));
         }
-        let mut overflow = 0;
-        let value = ffi::PyLong_AsLongAndOverflow(obj.as_ptr(), &mut overflow);
+        let value = ffi::PyLong_AsLong(obj.as_ptr());
         if value == -1
             && let Some(err) = PyErr::take(obj.py())
         {
             return Err(err);
         }
-        match i32::try_from(value) {
-            Ok(value) if overflow == 0 => Ok(value),
-            _ => Err(PyOverflowError::new_err(
-                "Python int too large to convert to C int",
-            )),
-        }
+        i32::try_from(value)
+            .map_err(|_| PyOverflowError::new_err("Python int too large to convert to C int"))
     }
 }
 
-fn dimension(obj: &Obj<'_>) -> PyResult<isize> {
+/// `dimension_from_scalar`
+pub fn dimension(obj: &Obj<'_>) -> PyResult<isize> {
     int_arg(obj).map_err(|err| {
         if err.is_instance_of::<PyOverflowError>(obj.py()) {
             PyValueError::new_err("Maximum allowed dimension exceeded")
@@ -114,7 +110,7 @@ pub fn short_repr(obj: &Obj<'_>) -> PyResult<String> {
 }
 
 /// The items of a sequence argument, or `None` for a single integer.
-fn sequence_items<'py>(obj: &Obj<'py>) -> Option<FastSequence<'py>> {
+pub fn sequence_items<'py>(obj: &Obj<'py>) -> Option<FastSequence<'py>> {
     // SAFETY: plain C API calls on live objects.
     unsafe {
         if ffi::PyLong_CheckExact(obj.as_ptr()) != 0 || ffi::PySequence_Check(obj.as_ptr()) == 0 {
@@ -509,9 +505,11 @@ pub fn clipmode_arg(obj: Option<&Obj<'_>>) -> PyResult<ClipMode> {
         Ok(0) => Ok(ClipMode::Clip),
         Ok(1) => Ok(ClipMode::Wrap),
         Ok(2) => Ok(ClipMode::Raise),
-        Ok(_) => Err(PyValueError::new_err(
-            "integer clipmode must be RAISE, WRAP, or CLIP from 'numpy._core.multiarray'",
-        )),
+        Ok(_) => Err(PyValueError::new_err(concat!(
+            "integer clipmode must be RAISE, WRAP, or CLIP from '",
+            package!(),
+            "._core.multiarray'"
+        ))),
         Err(_) => Err(PyTypeError::new_err("clipmode not understood")),
     }
 }
@@ -702,14 +700,20 @@ pub fn visible_deprecation(py: Python<'_>, message: &str) -> PyResult<()> {
 }
 
 /// The error of `PyArg_ParseTuple` for an argument that has to be of some class.
+/// The name of the function is empty if its format does not have it.
 pub fn wrong_argument(func: &str, position: usize, class: &str, found: &Obj<'_>) -> PyErr {
     let found = if found.is_none() {
         "None".to_string()
     } else {
         type_name_of(found)
     };
+    let func = if func.is_empty() {
+        String::new()
+    } else {
+        format!("{func}() ")
+    };
     PyTypeError::new_err(format!(
-        "{func}() argument {position} must be {class}, not {found}"
+        "{func}argument {position} must be {class}, not {found}"
     ))
 }
 

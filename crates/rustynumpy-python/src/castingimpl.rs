@@ -14,6 +14,11 @@ pub static TYPE: StaticType = StaticType::new();
 /// `NPY_SAME_VALUE_CASTING_FLAG`
 const SAME_VALUE_FLAG: i32 = 64;
 
+// What a method can say about itself (`NPY_METH_*`).
+const REQUIRES_PYAPI: i32 = 1;
+const NO_FLOATINGPOINT_ERRORS: i32 = 2;
+const SUPPORTS_UNALIGNED: i32 = 4;
+
 /// The method for casts between two dtype classes.
 #[derive(Clone, Copy)]
 struct CastMethod {
@@ -26,46 +31,80 @@ impl CastMethod {
         [self.from, self.to]
     }
 
-    /// The name of the method, and whether it supports arrays that are not
-    /// aligned.
-    fn describe(self) -> (String, bool) {
-        use TypeNum::{Datetime, Object, String as Bytes, Timedelta, Unicode, VString, Void};
+    /// The name of the method in NumPy, and its flags there.
+    fn describe(self) -> (String, i32) {
+        use TypeNum::{
+            Bool, Datetime, LongDouble, Object, String as Bytes, Timedelta, Unicode, VString, Void,
+        };
+        const API: i32 = REQUIRES_PYAPI;
+        const NO_ERRORS: i32 = NO_FLOATINGPOINT_ERRORS;
+        const UNALIGNED: i32 = SUPPORTS_UNALIGNED;
         let is_text = |num| matches!(num, Bytes | Unicode);
         let CastMethod { from, to } = self;
-        let (name, unaligned) = match (from, to) {
-            (Object, Object) => ("object_to_object_cast", true),
-            (_, Object) => ("any_to_object_cast", true),
-            (Object, _) => ("object_to_any_cast", true),
-            (VString, Bytes) => ("cast_StringDType_to_byte", false),
-            (VString, _) => return (format!("cast_StringDType_to_{}", c_name(to)), to == VString),
-            (Bytes, VString) => ("cast_byte_to_StringDType", false),
-            (_, VString) => return (format!("cast_{}_to_StringDType", c_name(from)), false),
-            (Void, Void) => ("void_to_void_cast", true),
-            (Void, _) => ("void_to_any_cast", true),
-            (_, Void) => ("any_to_void_cast", true),
-            (Datetime, Datetime) | (Timedelta, Timedelta) => ("datetime_casts", true),
-            (Datetime, Timedelta) => ("datetime_to_timedelta_cast", false),
-            (Timedelta, Datetime) => ("timedelta_and_datetime_cast", false),
-            (Datetime, _) if is_text(to) => ("datetime_to_timedelta_cast", true),
-            (Timedelta, _) if is_text(to) => ("datetime_to_timedelta_cast", false),
-            (_, Datetime) if is_text(from) => ("datetime_to_timedelta_cast", true),
-            _ if is_text(to) && from == to => ("string_to_string_cast", true),
-            _ if is_text(to) => ("legacy_cast_to_string", false),
+        let (name, flags) = match (from, to) {
+            (Object, Object) => ("object_to_object_cast", API | UNALIGNED),
+            (_, Object) => ("any_to_object_cast", API | NO_ERRORS | UNALIGNED),
+            (Object, _) => ("object_to_any_cast", API | NO_ERRORS | UNALIGNED),
+            (VString, VString) => ("cast_StringDType_to_vstring", UNALIGNED),
+            (VString, other) | (other, VString) => {
+                let flags = match other {
+                    LongDouble | Datetime | Timedelta => API | NO_ERRORS,
+                    Bool | Bytes | Unicode | Void => NO_ERRORS,
+                    _ => API,
+                };
+                let other = if other == Bytes {
+                    "byte"
+                } else {
+                    c_name(other)
+                };
+                let name = if from == VString {
+                    format!("cast_StringDType_to_{other}")
+                } else {
+                    format!("cast_{other}_to_StringDType")
+                };
+                return (name, flags);
+            }
+            (Void, Void) => ("void_to_void_cast", API | UNALIGNED),
+            (Void, _) => ("void_to_any_cast", API | UNALIGNED),
+            (_, Void) => ("any_to_void_cast", API | UNALIGNED),
+            (Datetime, Datetime) | (Timedelta, Timedelta) => ("datetime_casts", UNALIGNED),
+            (Datetime, Timedelta) => ("datetime_to_timedelta_cast", API),
+            (Timedelta, Datetime) => ("timedelta_and_datetime_cast", API),
+            (Datetime, _) if is_text(to) => ("datetime_to_timedelta_cast", API | UNALIGNED),
+            (Timedelta, _) if is_text(to) => ("datetime_to_timedelta_cast", API),
+            (Bytes, Datetime) => ("datetime_to_timedelta_cast", UNALIGNED),
+            (Unicode, Datetime) => ("datetime_to_timedelta_cast", API | UNALIGNED),
+            _ if is_text(to) && from == to => {
+                ("string_to_string_cast", API | NO_ERRORS | UNALIGNED)
+            }
+            _ if is_text(to) => ("legacy_cast_to_string", API | NO_ERRORS),
             _ if from.is_numeric() && to.is_numeric() => {
                 let same =
                     from == to || from.is_integer() && to.is_integer() && is_same_integer(from, to);
-                (
-                    if same {
-                        "numeric_copy_or_byteswap"
-                    } else {
-                        "numeric_cast"
-                    },
-                    true,
-                )
+                if same {
+                    ("numeric_copy_or_byteswap", NO_ERRORS | UNALIGNED)
+                } else {
+                    ("numeric_cast", UNALIGNED)
+                }
             }
-            _ => ("legacy_cast", false),
+            _ => ("legacy_cast", API),
         };
-        (name.to_owned(), unaligned)
+        (name.to_owned(), flags)
+    }
+
+    fn supports_unaligned(self) -> bool {
+        self.describe().1 & SUPPORTS_UNALIGNED != 0
+    }
+
+    /// The safety that NumPy gives the method. Casts between instances of the
+    /// classes can be safer, and a few are less safe.
+    fn casting(self) -> i32 {
+        use TypeNum::{Bool, String as Bytes, Unicode, VString, Void};
+        match (self.from, self.to) {
+            (Bool, VString) | (VString, Bool | Void) | (Bytes, Unicode) => Casting::SameKind as i32,
+            (from, to) => cast_info(&DType::builtin(from), &DType::builtin(to))
+                .map_or(Casting::Unsafe as i32, |info| level(&info)),
+        }
     }
 
     /// Checks that an argument has the dtype class of the method.
@@ -136,6 +175,11 @@ impl CastMethod {
         };
         Ok(Some(([from, to], info)))
     }
+}
+
+/// The value of an `NPY_CASTING` with its flag.
+fn level(info: &CastInfo) -> i32 {
+    info.safety.level() | if info.same_value { SAME_VALUE_FLAG } else { 0 }
 }
 
 /// Whether two integer types only differ in their name.
@@ -222,9 +266,8 @@ fn resolve_descriptors<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Ob
     let Some((descrs, info)) = method.resolve(&from, to.as_ref())? else {
         return Ok((-1, py.None(), py.None()).into_pyobject(py)?.into_any());
     };
-    let casting = info.safety.level() as i32 | if info.same_value { SAME_VALUE_FLAG } else { 0 };
     let descrs = PyTuple::new(py, descrs)?;
-    Ok((casting, descrs, info.view_offset)
+    Ok((level(&info), descrs, info.view_offset)
         .into_pyobject(py)?
         .into_any())
 }
@@ -262,7 +305,7 @@ fn simple_strided_call<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Ob
     let aligned = arrays
         .iter()
         .all(|array| array.flags().contains(ArrayFlags::ALIGNED));
-    if !aligned && !method.describe().1 {
+    if !aligned && !method.supports_unaligned() {
         return Err(PyValueError::new_err(
             "method does not support unaligned input.",
         ));
@@ -304,7 +347,7 @@ fn simple_strided_call<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Ob
 }
 
 fn supports_unaligned<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
-    Ok(PyBool::new(slf.py(), method(slf).describe().1)
+    Ok(PyBool::new(slf.py(), method(slf).supports_unaligned())
         .to_owned()
         .into_any())
 }
@@ -346,6 +389,45 @@ pub fn get_castingimpl<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<O
     };
     // SAFETY: the layout of the type.
     unsafe { Instance::create(&TYPE.bind(py), method) }
+}
+
+/// A dict about each of the casts from the concrete classes right below `np.dtype`
+/// that NumPy knows from the start. It adds those that have to do with objects and
+/// structs when they are first used.
+pub fn all_casts(py: Python<'_>) -> PyResult<Bound<'_, PyList>> {
+    use TypeNum::{Object, VString, Void};
+    let result = PyList::empty(py);
+    let classes = py
+        .get_type::<PyDescr>()
+        .call_method0(intern!(py, "__subclasses__"))?;
+    for class in classes.try_iter()? {
+        let Some(DTypeClass::Num(from)) = class_of_object(&class?) else {
+            continue;
+        };
+        for to in TypeNum::ALL {
+            let is_added_later = match (from, to) {
+                (Object, _) | (_, Object) => true,
+                (Void, other) | (other, Void) => other != VString,
+                _ => from == to,
+            };
+            if is_added_later {
+                continue;
+            }
+            let method = CastMethod { from, to };
+            let (name, flags) = method.describe();
+            let info = PyDict::new(py);
+            info.set_item("from", class_object(py, DTypeClass::Num(from)))?;
+            info.set_item("to", class_object(py, DTypeClass::Num(to)))?;
+            info.set_item("legacy", name.starts_with("legacy_") as i32)?;
+            info.set_item("casting", method.casting())?;
+            info.set_item("requires_pyapi", flags & REQUIRES_PYAPI)?;
+            info.set_item("supports_unaligned", flags & SUPPORTS_UNALIGNED)?;
+            info.set_item("no_floatingpoint_errors", flags & NO_FLOATINGPOINT_ERRORS)?;
+            info.set_item("name", name)?;
+            result.append(info)?;
+        }
+    }
+    Ok(result)
 }
 
 pub fn init(py: Python<'_>) -> PyResult<()> {

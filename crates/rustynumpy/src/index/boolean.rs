@@ -163,11 +163,12 @@ impl<'a> Masked<'a> {
                             }
                             // NumPy makes no copy of the values, so that some may
                             // be overwritten before they are used.
-                            if value_stride == itemsize && stride == itemsize {
-                                if let Mover::Bytes(size) = mover {
-                                    std::ptr::copy(src, dst, len * size);
-                                    return Ok(());
-                                }
+                            if value_stride == itemsize
+                                && stride == itemsize
+                                && let Mover::Bytes(size) = mover
+                            {
+                                std::ptr::copy(src, dst, len * size);
+                                return Ok(());
                             }
                             for i in 0..len as isize {
                                 item.copy(src.offset(i * value_stride), dst.offset(i * stride))?;

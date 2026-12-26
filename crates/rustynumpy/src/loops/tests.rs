@@ -13,9 +13,10 @@ use crate::dtype::TypeNum;
 use crate::error::Result;
 use crate::math::f16;
 use crate::math::fpstatus::{self, FpFlags};
-use crate::math::simd::{Level, limit_level};
+use crate::math::simd::{Level, level, limit_level};
 use crate::ufunc::definitions::DEFINITIONS;
 use crate::ufunc::{ArrayMethod, LoopCtx, LoopFlags, LoopFn};
+use std::sync::{Mutex, PoisonError};
 
 fn fnv1a(bytes: &[u8], state: u64) -> u64 {
     let step = |state: u64, &byte| (state ^ byte as u64).wrapping_mul(0x100000001b3);
@@ -322,9 +323,12 @@ fn reported(ufunc: &str, flags: FpFlags) -> FpFlags {
 
 /// Runs a test with the loops for every instruction set that the CPU has.
 ///
-/// Other tests may run at the same time and get these loops, too. That is all right, because
-/// it makes no difference for them.
+/// Tests that do not use this function may get these loops, too, if they run at the same
+/// time. That is all right, because it makes no difference for them.
 fn at_every_level(test: impl Fn()) {
+    static LOCK: Mutex<()> = Mutex::new(());
+    // It does not matter if another test has failed.
+    let _guard = LOCK.lock().unwrap_or_else(PoisonError::into_inner);
     for level in [Level::Baseline, Level::X86V3, Level::X86V4] {
         eprintln!("{level:?}");
         limit_level(level);
@@ -342,13 +346,15 @@ fn cases(text: &'static str) -> impl Iterator<Item = Vec<&'static str>> {
 
 #[test]
 fn copies_for_instruction_sets() {
-    let copies = super::probe();
-    assert_eq!(copies.chosen, copies.usable[0]);
-    assert_eq!(copies.usable.last(), Some(&None));
-    #[cfg(target_arch = "x86_64")]
-    if is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma") {
-        assert_eq!(copies.usable, [Some("X86_V3"), None]);
-    }
+    at_every_level(|| {
+        let copies = super::probe();
+        assert_eq!(copies.chosen, copies.usable[0]);
+        if level() == Level::Baseline {
+            assert_eq!(copies.usable, [None]);
+        } else {
+            assert_eq!(copies.usable, [Some("X86_V3"), None]);
+        }
+    });
 }
 
 #[test]

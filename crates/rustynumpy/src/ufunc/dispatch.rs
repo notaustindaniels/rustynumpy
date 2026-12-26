@@ -5,6 +5,7 @@
 //! wins. If nothing matches, the type resolvers in [`super::resolvers`] choose
 //! other classes, for which there is a method.
 
+use super::once_map::OnceMap;
 use super::resolvers;
 use super::{ArrayMethod, ClassPattern, Implementation, Promoter, Ufunc};
 use crate::dtype::{DType, DTypeClass, OpType, TypeNum};
@@ -12,9 +13,6 @@ use crate::error::{Error, ErrorKind, LoopOperand, Result, UFuncError};
 use crate::flags::Casting;
 use smallvec::SmallVec;
 use std::fmt;
-use std::ptr;
-use std::sync::OnceLock;
-use std::sync::atomic::{AtomicPtr, Ordering};
 
 /// One class per operand. `None` for outputs that do not matter, and for the
 /// first operand of a reduction.
@@ -399,23 +397,9 @@ impl fmt::Display for Tuple {
     }
 }
 
-/// Remembers which method earlier calls ended up with
-/// (`PyArrayIdentityHash`).
-///
-/// Readers never wait: entries are immutable, linked into their bucket with one
-/// atomic operation, and live as long as the cache.
+/// Remembers which method earlier calls ended up with.
 #[derive(Default)]
-pub struct Cache {
-    buckets: OnceLock<Box<[AtomicPtr<Entry>; BUCKETS]>>,
-}
-
-const BUCKETS: usize = 64;
-
-struct Entry {
-    key: u128,
-    position: usize,
-    next: *mut Entry,
-}
+pub struct Cache(OnceMap<u128, usize>);
 
 /// Bits a class takes in a key.
 const CLASS_BITS: u32 = 8;
@@ -446,63 +430,13 @@ impl Cache {
         Some(key)
     }
 
-    fn bucket(key: u128) -> usize {
-        // Fibonacci hashing: the multiplier spreads all classes to the top bits.
-        let folded = key as u64 ^ (key >> 64) as u64;
-        (folded.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> (64 - BUCKETS.trailing_zeros())) as usize
-    }
-
     #[inline]
     fn get(&self, key: u128) -> Option<usize> {
-        let mut entry = self.buckets.get()?[Cache::bucket(key)].load(Ordering::Acquire);
-        // SAFETY: entries are only freed with the cache, and not changed after
-        // they were published.
-        while let Some(current) = unsafe { entry.as_ref() } {
-            if current.key == key {
-                return Some(current.position);
-            }
-            entry = current.next;
-        }
-        None
+        self.0.get(&key).copied()
     }
 
     fn insert(&self, key: u128, position: usize) {
-        if self.get(key).is_some() {
-            return;
-        }
-        let buckets = self
-            .buckets
-            .get_or_init(|| Box::new([const { AtomicPtr::new(ptr::null_mut()) }; BUCKETS]));
-        let head = &buckets[Cache::bucket(key)];
-        let mut next = head.load(Ordering::Acquire);
-        let entry = Box::into_raw(Box::new(Entry {
-            key,
-            position,
-            next,
-        }));
-        // Two threads may add the same key, which does no harm.
-        while let Err(newer) =
-            head.compare_exchange_weak(next, entry, Ordering::AcqRel, Ordering::Acquire)
-        {
-            next = newer;
-            // SAFETY: the entry is not visible to others yet.
-            unsafe { (*entry).next = next };
-        }
-    }
-}
-
-impl Drop for Cache {
-    fn drop(&mut self) {
-        let Some(buckets) = self.buckets.get_mut() else {
-            return;
-        };
-        for head in buckets.iter_mut() {
-            let mut entry = *head.get_mut();
-            while !entry.is_null() {
-                // SAFETY: every entry was made by `Box::into_raw`, and is in one list.
-                entry = unsafe { Box::from_raw(entry) }.next;
-            }
-        }
+        self.0.get_or_insert(key, position);
     }
 }
 

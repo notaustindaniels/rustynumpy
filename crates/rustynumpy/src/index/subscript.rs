@@ -5,7 +5,7 @@
 use super::argument::Input;
 use super::boolean::Masked;
 use super::copy::{CopyItem, Mover, is_like_uint, with_mover};
-use super::fancy::{FancyAxes, FancyAxis, is_plain_intp};
+use super::fancy::{FancyAxes, FancyAxis, is_plain_intp, place_of_new_axes};
 use super::indices::{Axis, Line, Raise, add_offsets, check_run, copy_indexed};
 use super::nonzero::walk_strides;
 use super::prepare::Index;
@@ -16,7 +16,7 @@ use crate::alloc::{Allocated, sorted_stride_perm};
 use crate::dims::{Dims, MAXDIMS, product, shape_string};
 use crate::error::{Error, Result};
 use crate::flags::{Casting, Order};
-use crate::overlap::trivially_iterable;
+use crate::overlap::{trivial_stride, trivially_iterable};
 use crate::raw::RawArray;
 use crate::transfer::{assign_array, to_new};
 use crate::{errstate, index::prepare::Entry};
@@ -155,6 +155,9 @@ impl Fancy<'_> {
         // SAFETY: forwarded.
         unsafe {
             let arrays = &self.index.arrays;
+            if let Some(indices) = self.only_array(arrays) {
+                return self.get_along_axis(indices);
+            }
             let axes = self.axes(arrays)?;
             let mut out = self.allocate(&axes)?;
             // A single index array can be checked while it is used.
@@ -192,6 +195,12 @@ impl Fancy<'_> {
             }
             let copies = self.copy_overlapping()?;
             let arrays = copies.as_deref().unwrap_or(&self.index.arrays);
+            if let Some(indices) = self.only_array(arrays)
+                && source.dtype == self.array.dtype
+                && (source.ndim() == 0 || is_iterated_alike(source, indices))
+            {
+                return self.set_along_axis(indices, source);
+            }
             let axes = self.axes(arrays)?;
             let strides = axes.strides_for_value(source).ok_or_else(|| {
                 Error::value(format!(
@@ -250,6 +259,82 @@ impl Fancy<'_> {
         }
     }
 
+    /// The index array, if there is just one and a single loop goes through its
+    /// indices as they are. That is a lot cheaper to set up than a [`Walk`].
+    fn only_array<'a>(&self, arrays: &'a [Input]) -> Option<&'a RawArray> {
+        let [Entry::Fancy { .. }] = self.index.entries[..] else {
+            return None;
+        };
+        let indices = &*arrays[0];
+        (is_plain_intp(indices) && trivially_iterable(indices)).then_some(indices)
+    }
+
+    /// The axis that the [only](Self::only_array) index array refers to.
+    fn only_axis(&self) -> Axis {
+        let items = Line {
+            data: self.array.data,
+            stride: self.array.strides[0],
+        };
+        Axis {
+            items,
+            len: self.array.shape[0],
+            number: Some(0),
+        }
+    }
+
+    /// [`get`](Self::get) for the [only](Self::only_array) index array
+    /// (`mapiter_trivial_get`).
+    unsafe fn get_along_axis(&self, indices: &RawArray) -> Result<Allocated> {
+        let fortran = indices.is_f_contiguous() && !indices.is_c_contiguous();
+        let order = if fortran { Order::F } else { Order::C };
+        let dtype = &self.array.dtype;
+        let out = Allocated::uninit(&indices.shape, dtype_of_new(dtype), order)?;
+        let mover = Mover::new(dtype, &out.dtype, false, true)?;
+        let to = Line {
+            data: out.data,
+            stride: out.itemsize() as isize,
+        };
+        // SAFETY: forwarded; there is room for one element per index.
+        unsafe {
+            with_mover!(&mover, item => {
+                copy_along_axis::<_, false>(item, single_line(indices), indices.size(), self.only_axis(), to)
+            })?;
+        }
+        Ok(out)
+    }
+
+    /// [`set`](Self::set) for the [only](Self::only_array) index array and a value
+    /// of the array's own dtype, which has no dimensions or is
+    /// [iterated alike](is_iterated_alike) (`mapiter_trivial_set`).
+    unsafe fn set_along_axis(&self, indices: &RawArray, value: &RawArray) -> Result<()> {
+        let mover = self.mover_from(value)?;
+        let (axis, n, line) = (self.only_axis(), indices.size(), single_line(indices));
+        // SAFETY: forwarded.
+        unsafe {
+            check_run(line, n, axis.len, axis.number)?;
+            with_mover!(&mover, item => {
+                copy_along_axis::<_, true>(item, line, n, axis, single_line(value))
+            })
+        }
+    }
+
+    /// The way from elements of `value` to single elements of the array.
+    fn mover_from(&self, value: &RawArray) -> Result<Mover> {
+        let whole = self.inner().is_none()
+            && [self.array, value]
+                .iter()
+                .all(|a| is_like_uint(a.data, &a.shape, &a.strides, a.itemsize()));
+        let aligned = self.array.is_aligned() && value.is_aligned();
+        Mover::new(&value.dtype, &self.array.dtype, aligned, whole)
+    }
+
+    /// Whether NumPy moves the dimensions of the index arrays in the result of
+    /// [`get`](Self::get) after it has made it. What it returns is then a view of
+    /// another new array.
+    pub fn is_transposed(&self) -> bool {
+        place_of_new_axes(&self.index.entries) != 0
+    }
+
     unsafe fn axes(&self, arrays: &[Input]) -> Result<FancyAxes> {
         // SAFETY: forwarded.
         unsafe { FancyAxes::new(self.index, arrays, self.array, self.subspace.as_ref()) }
@@ -303,14 +388,6 @@ impl Fancy<'_> {
         let Some(subspace) = &self.subspace else {
             self.check_count(axes)?;
             axes.check_size()?;
-            if let [array] = &self.index.arrays[..]
-                && is_plain_intp(array)
-                && trivially_iterable(array)
-            {
-                let fortran = array.is_f_contiguous() && !array.is_c_contiguous();
-                let order = if fortran { Order::F } else { Order::C };
-                return Allocated::uninit(&axes.shape, dtype, order);
-            }
             let perm = keep_order(axes.nd_fancy, axes.axes.iter().map(|axis| &axis.key[..]));
             let strides = compatible_strides(&perm, &axes.shape, itemsize);
             return Allocated::with_strides(&axes.shape, &strides, dtype, false);
@@ -350,14 +427,7 @@ impl Fancy<'_> {
         let buffered = conversion.is_some();
         let mover = match conversion {
             Some(conversion) => conversion,
-            None => {
-                let whole = self.inner().is_none()
-                    && [self.array, value]
-                        .iter()
-                        .all(|a| is_like_uint(a.data, &a.shape, &a.strides, a.itemsize()));
-                let aligned = self.array.is_aligned() && value.is_aligned();
-                Mover::new(&value.dtype, &self.array.dtype, aligned, whole)?
-            }
+            None => self.mover_from(value)?,
         };
         if axes.is_empty() {
             return Ok(());
@@ -557,6 +627,48 @@ impl Fancy<'_> {
     }
 }
 
+/// The elements of a [trivially iterable](trivially_iterable) array in the order of
+/// memory.
+fn single_line(array: &RawArray) -> Line {
+    Line {
+        data: array.data,
+        stride: trivial_stride(array),
+    }
+}
+
+/// Whether the [single lines](single_line) of two arrays, of which the second is
+/// trivially iterable, have corresponding elements at the same places
+/// (`PyArray_EQUIVALENTLY_ITERABLE`).
+fn is_iterated_alike(a: &RawArray, b: &RawArray) -> bool {
+    a.shape == b.shape
+        && (a.ndim() == 1
+            || a.is_c_contiguous() && b.is_c_contiguous()
+            || a.is_f_contiguous() && b.is_f_contiguous())
+}
+
+/// Copies elements from an axis to `other`, or the other way around if `SET`. This
+/// checks the indices whether or not that has been done, because it hardly takes
+/// any time.
+///
+/// # Safety
+/// The indices must be readable and aligned, and the elements valid on both
+/// sides.
+#[inline]
+unsafe fn copy_along_axis<I: CopyItem, const SET: bool>(
+    item: &I,
+    indices: Line,
+    n: usize,
+    axis: Axis,
+    other: Line,
+) -> Result<()> {
+    // SAFETY: forwarded.
+    unsafe {
+        copy_indexed::<_, SET>(Raise, indices, n, axis, other, I::SIZE, |from, to| {
+            item.copy(from, to)
+        })
+    }
+}
+
 /// Number of elements whose offsets are worked out together.
 const BLOCK: usize = 128;
 
@@ -644,13 +756,8 @@ unsafe fn copy_items<I: CopyItem, const SET: bool>(
                 data: ptrs[i],
                 stride: strides[i],
             });
-            // SAFETY: forwarded. This checks the indices whether or not that has
-            // been done, because it hardly takes any time.
-            unsafe {
-                copy_indexed::<_, SET>(Raise, indices, n, axis, other, I::SIZE, |from, to| {
-                    item.copy(from, to)
-                })?;
-            }
+            // SAFETY: forwarded.
+            unsafe { copy_along_axis::<_, SET>(item, indices, n, axis, other)? };
             if !walk.advance() {
                 return Ok(());
             }
@@ -681,8 +788,8 @@ unsafe fn copy_items<I: CopyItem, const SET: bool>(
 
 #[cfg(test)]
 mod tests {
+    use super::super::IndexItem;
     use super::super::testing::*;
-    use super::super::{IndexItem, get, set};
     use super::*;
     use IndexItem::{Bool, Converted, Ellipsis, Integer, NewAxis};
 

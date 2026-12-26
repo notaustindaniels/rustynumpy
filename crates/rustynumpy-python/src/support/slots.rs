@@ -186,6 +186,7 @@ pub(crate) use getset_def;
 /// | `subscript`     | `fn(&Bound<T>, &Obj) -> PyResult<Obj>`                   | `mp_subscript`, `tp_getattro` |
 /// | `assign`        | `fn(&Bound<T>, &Obj, Option<&Obj>) -> PyResult<()>`      | `mp_ass_subscript`, `tp_setattro` |
 /// | `item`          | `fn(&Bound<T>, isize) -> PyResult<Obj>`                  | `sq_item` |
+/// | `assign_item`   | `fn(&Bound<T>, isize, Option<&Obj>) -> PyResult<()>`     | `sq_ass_item` |
 /// | `contains`      | `fn(&Bound<T>, &Obj) -> PyResult<bool>`                  | `sq_contains` |
 /// | `len`           | `fn(&Bound<T>) -> PyResult<usize>`                       | `mp_length`, `sq_length` |
 /// | `truth`         | `fn(&Bound<T>) -> PyResult<bool>`                        | `nb_bool` |
@@ -247,6 +248,35 @@ macro_rules! slot {
             $f(slf, index).map(pyo3::Bound::into_ptr)
         })
     };
+    (assign_item $ty:ty, $f:expr) => {{
+        // PyO3 has nothing for this signature, so the index travels as an object.
+        unsafe extern "C" fn assign_item(
+            slf: *mut pyo3::ffi::PyObject,
+            index: isize,
+            value: *mut pyo3::ffi::PyObject,
+        ) -> std::ffi::c_int {
+            fn assign<'py>(
+                slf: &pyo3::Bound<'py, $ty>,
+                index: &pyo3::Bound<'py, pyo3::PyAny>,
+                value: Option<&pyo3::Bound<'py, pyo3::PyAny>>,
+            ) -> pyo3::PyResult<()> {
+                $f(slf, pyo3::types::PyAnyMethods::extract(index)?, value)
+            }
+            // SAFETY: called by the interpreter with live objects.
+            unsafe {
+                let index = pyo3::ffi::PyLong_FromSsize_t(index);
+                if index.is_null() {
+                    return -1;
+                }
+                let assign: pyo3::ffi::objobjargproc =
+                    $crate::support::slots::slot!(assign $ty, assign);
+                let result = assign(slf, index, value);
+                pyo3::ffi::Py_DECREF(index);
+                result
+            }
+        }
+        assign_item
+    }};
     (contains $ty:ty, $f:expr) => {
         $crate::support::slots::trampoline!(objobjproc, |py, slf: *mut pyo3::ffi::PyObject, value: *mut pyo3::ffi::PyObject| -> std::ffi::c_int {
             let slf = unsafe { $crate::support::slots::borrow_as::<$ty>(py, &slf) };

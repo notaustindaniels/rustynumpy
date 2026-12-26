@@ -19,10 +19,14 @@ impl NdIter {
         if iter.itflags.contains(ItFlags::DELAYBUF) {
             iter.allocate_delayed_buffers()?;
         } else if let Some(buffers) = &iter.buffers {
-            // Nothing to do if it is there already.
+            // Nothing to do if it is there already. Single elements can also start in
+            // the middle of the buffers, but an external loop has all of them. (NumPy
+            // makes no difference, so that a loop can go beyond the buffers.)
+            let is_loop_start = iter.iterindex == buffers.iterend - buffers.size;
             if iter.iterindex == iter.iterstart
                 && buffers.size > 0
                 && buffers.loop_end() <= iter.iterend
+                && (is_loop_start || !iter.itflags.contains(ItFlags::EXLOOP))
             {
                 return Ok(());
             }
@@ -315,6 +319,12 @@ impl NdIter {
                 return Err(too_large());
             }
             iter.coalesce_axes();
+            // Merged axes have a new position. NumPy forgets that, and visits the wrong
+            // elements if the range does not start at 0.
+            let iterindex = iter.iterindex;
+            let axes_at = iter.buffers.as_ref().map_or(iterindex, |b| b.start());
+            iter.seek(axes_at);
+            iter.iterindex = iterindex;
             iter.choose_advance();
         }
         Ok(())

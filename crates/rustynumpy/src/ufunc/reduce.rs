@@ -473,12 +473,12 @@ impl PreparedReduce<'_> {
                     } else {
                         let args = [result, input, result];
                         let steps = [result_step, input_step, result_step];
-                        inner.call(dtypes, &args, &[count], &steps)?;
+                        inner.call_part(dtypes, &args, &[count], &steps)?;
                     }
                 }
             }
             if !iter.iternext()? {
-                return Ok(());
+                return inner.finish();
             }
         }
     }
@@ -568,10 +568,6 @@ fn identity_integer(identity: &Identity) -> i128 {
     }
 }
 
-/// A new reference to an identity as a Python object.
-///
-/// # Safety
-/// Requires the host.
 /// Makes an element of a user-defined dtype from the identity, like the host would from an
 /// object. Without a host this is a cast from an integer.
 ///
@@ -591,6 +587,10 @@ unsafe fn store_identity(identity: &Identity, dtype: &DType, out: *mut u8) -> Re
     }
 }
 
+/// A new reference to an identity as a Python object.
+///
+/// # Safety
+/// Requires the host.
 unsafe fn identity_object(identity: &Identity) -> Result<ObjPtr> {
     let vtable = object::vtable()?;
     let (integer, float) = (identity_integer(identity) as i64, f64::NEG_INFINITY);

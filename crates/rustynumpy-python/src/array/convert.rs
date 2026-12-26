@@ -536,8 +536,12 @@ pub fn view_with_dtype<'py>(
             }
             deprecated(
                 py,
-                "numpy.ndarray.view() used a custom `dtype` setter to change the dtype of the view.  Subclasses \
-                 should implement `_set_dtype` instead. (Deprecated NumPy 2.5)",
+                concat!(
+                    package!(),
+                    ".ndarray.view() used a custom `dtype` setter to change the dtype of the \
+                     view.  Subclasses should implement `_set_dtype` instead. (Deprecated NumPy \
+                     2.5)"
+                ),
             )?;
         }
         DTypePath::Afterwards => replace_dtype(&view, descr)?,

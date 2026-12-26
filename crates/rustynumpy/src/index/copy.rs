@@ -140,36 +140,66 @@ impl<const N: usize> CopyItem for Fixed<N> {
         n: usize,
         spare: usize,
     ) -> Result<()> {
-        const BLOCK: usize = 32;
-        const WORD: usize = size_of::<u64>();
-        if N > WORD || !N.is_power_of_two() || spare < BLOCK {
+        if N > HALF_BLOCK || !N.is_power_of_two() || spare < 2 * HALF_BLOCK {
             // SAFETY: forwarded.
             return unsafe { self.run(src, 0, dst, N as isize, n) };
         }
-        // Whole blocks take the same time for a few copies as for none, and
-        // writing one is quick. Otherwise a number that keeps changing would be
-        // hard to predict for the processor.
-        let mut item = [0; WORD];
-        // SAFETY: a valid element.
-        item[..N].copy_from_slice(&unsafe { src.cast::<[u8; N]>().read() });
-        // Multiplying the lowest `N` bytes by this puts copies of them in the others.
-        let factor = u64::MAX / (u64::MAX >> (8 * (WORD - N)));
-        let item = u64::from_le_bytes(item).wrapping_mul(factor).to_le_bytes();
-        let mut offset = 0;
-        loop {
-            // SAFETY: the block starts with a copy or a spare byte, and there is
-            // room for the rest of it.
-            unsafe {
-                dst.add(offset)
-                    .cast::<[[u8; WORD]; BLOCK / WORD]>()
-                    .write([item; BLOCK / WORD]);
-            }
-            offset += BLOCK;
-            if offset >= n * N {
-                return Ok(());
+        // SAFETY: the element is valid, and there is room for a block after the last
+        // copy.
+        unsafe {
+            if N == HALF_BLOCK {
+                fill_with_blocks(src.cast::<u128>().read_unaligned(), dst, n * N);
+            } else {
+                fill_with_blocks([repeated::<N>(src); 2], dst, n * N);
             }
         }
+        Ok(())
     }
+}
+
+/// Copies of small elements are written in blocks of twice this many bytes.
+const HALF_BLOCK: usize = 16;
+
+/// Writes copies of `half`, two at a time, until at least `len` bytes are filled.
+/// The first two are always written: that takes no longer than finding out that
+/// there is nothing to do, and `len` is hard to predict for the processor if it
+/// keeps changing.
+///
+/// # Safety
+/// There must be room for `len` bytes, rounded up to a whole block, and for one
+/// block in any case.
+#[inline(always)]
+unsafe fn fill_with_blocks<T: Copy>(half: T, dst: *mut u8, len: usize) {
+    const { assert!(size_of::<T>() == HALF_BLOCK) };
+    let mut offset = 0;
+    loop {
+        // SAFETY: the block starts before the end or is the first one.
+        unsafe {
+            let block = dst.add(offset).cast::<T>();
+            block.write_unaligned(half);
+            block.add(1).write_unaligned(half);
+        }
+        offset += 2 * HALF_BLOCK;
+        if offset >= len {
+            return;
+        }
+    }
+}
+
+/// Copies of an element of `N` bytes, a power of two up to 8, that fill 8 bytes.
+///
+/// # Safety
+/// The element must be readable.
+#[inline(always)]
+unsafe fn repeated<const N: usize>(item: *const u8) -> u64 {
+    const WORD: usize = size_of::<u64>();
+    let len = N.min(WORD);
+    let mut word = [0; WORD];
+    // SAFETY: guaranteed by the caller.
+    word[..len].copy_from_slice(&unsafe { item.cast::<[u8; N]>().read() }[..len]);
+    // Multiplying the lowest `N` bytes by this puts copies of them in the others.
+    let factor = u64::MAX / (u64::MAX >> (8 * (WORD - len)));
+    u64::from_ne_bytes(u64::from_le_bytes(word).wrapping_mul(factor).to_le_bytes())
 }
 
 /// Plain data of any size.
@@ -201,6 +231,40 @@ impl CopyItem for Bytes {
             unsafe { std::ptr::copy(src, dst, n * self.0) };
         }
         is_block
+    }
+
+    #[inline]
+    unsafe fn fill(
+        &self,
+        src: *const u8,
+        dst: *mut u8,
+        size: usize,
+        n: usize,
+        _spare: usize,
+    ) -> Result<()> {
+        // The copies there are so far can be copied all at once, but only a cache's
+        // worth of them.
+        const MOST: usize = 4096;
+        let (mut together, mut done) = (0, 0);
+        while done < n {
+            // SAFETY: the first copies are complete, and the next ones come after
+            // them.
+            unsafe {
+                let next = dst.add(done * size);
+                if done < 2 {
+                    std::ptr::copy_nonoverlapping(src, next, size);
+                    done += 1;
+                } else {
+                    let count = together.min(n - done);
+                    std::ptr::copy_nonoverlapping(dst, next, count * size);
+                    done += count;
+                }
+            }
+            if together * size < MOST {
+                together = done;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -407,9 +471,9 @@ mod tests {
 
     #[test]
     fn many_copies_of_one_element() {
-        for size in SIZES {
+        for size in SIZES.into_iter().chain([1500]) {
             let mover = mover_for(size);
-            let element: Vec<u8> = (1..=size as u8).collect();
+            let element: Vec<u8> = (1..=250).cycle().take(size).collect();
             for count in [0, 1, 2, 3, 7, 50] {
                 // Whatever is not spare must stay as it is.
                 for spare in [0, 31, 32, 100] {

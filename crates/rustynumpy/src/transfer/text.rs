@@ -9,7 +9,8 @@
 //! `multiarray/dtype_transfer.c`.
 
 use super::copy::{
-    ReadAhead, copy_bytes, copy_swapped, order_unit, swap_adjacent, swap_bytes, swap_unit,
+    ReadAhead, copy_bytes, copy_item, copy_swapped, order_unit, swap_adjacent, swap_bytes,
+    swap_unit, zero_item,
 };
 use super::numcast::{Bool, CLongDouble, LongDouble};
 use super::{BLOCK, LoopFlags, Request, Transfer, strtod};
@@ -111,8 +112,8 @@ impl Transfer for Resize {
             }
             for i in 0..n as isize {
                 let to = dst.offset(i * ds);
-                std::ptr::copy(src.offset(i * ss), to, keep);
-                std::ptr::write_bytes(to.add(keep), 0, self.dst - keep);
+                copy_item(src.offset(i * ss), to, keep);
+                zero_item(to.add(keep), self.dst - keep);
                 if self.unit != 1 {
                     swap_bytes(std::slice::from_raw_parts_mut(to, keep), self.unit);
                 }

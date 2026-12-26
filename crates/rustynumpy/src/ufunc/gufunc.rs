@@ -157,7 +157,13 @@ pub(super) unsafe fn run(call: &Prepared<'_>, core: &Core<'_>) -> Result<Outputs
     iter.remove_multi_index()?;
     iter.enable_external_loop()?;
 
-    steps[..nargs].copy_from_slice(&iter.inner_strides()[..nargs]);
+    for i in 0..nargs {
+        // The strides of arrays without elements may be too large to compute with.
+        let is_empty = iter
+            .operand(i)
+            .is_some_and(|array| array.shape.contains(&0));
+        steps[i] = if is_empty { 0 } else { iter.inner_strides()[i] };
+    }
     let mut dims: Dims = smallvec![0];
     dims.extend_from_slice(&core.sizes);
     let dtypes: SmallVec<[DType; 4]> = iter.dtypes()[..nargs].into();
@@ -171,9 +177,9 @@ pub(super) unsafe fn run(call: &Prepared<'_>, core: &Core<'_>) -> Result<Outputs
             dims[0] = iter.inner_size();
             // SAFETY: the iterator hands out valid, aligned elements, and the core
             // dimensions are within the operands.
-            unsafe { inner.call(&dtypes, iter.data_ptrs(), &dims, &steps)? };
+            unsafe { inner.call_part(&dtypes, iter.data_ptrs(), &dims, &steps)? };
             if !iter.iternext()? {
-                return Ok(());
+                return inner.finish();
             }
         }
     })?;
@@ -543,7 +549,8 @@ impl<'a> Core<'a> {
     }
 
     /// Adds the strides of an operand's core dimensions. They are 0 for those of
-    /// size 1, and for missing ones, so that the loop can broadcast them.
+    /// size 1, and for missing ones, so that the loop can broadcast them. They are also
+    /// 0 for operands without elements.
     fn push_steps(
         &self,
         operand: usize,
@@ -553,13 +560,14 @@ impl<'a> Core<'a> {
     ) {
         // With `keepdims`, outputs have more axes than the signature says.
         let mut axis = shape.len() - self.counts[operand];
+        let is_empty = shape.contains(&0);
         for &dim in &self.signature.operands[operand] {
             if self.missing[dim] {
                 steps.push(0);
                 continue;
             }
             let actual = self.axis(operand, axis);
-            steps.push(if shape[actual] == 1 {
+            steps.push(if is_empty || shape[actual] == 1 {
                 0
             } else {
                 strides[actual]

@@ -89,6 +89,14 @@ impl State {
         }
     }
 
+    /// How many elements are left along the innermost axis before the range ends.
+    /// Such an iterator can only get an external loop later on. In NumPy that has
+    /// the whole axis, and goes beyond the array if the range does not start at 0.
+    pub(super) fn rest_of_axis(&self) -> isize {
+        let rest = self.axes.shape(0) - self.axes.index(0);
+        rest.min(self.iterend - self.iterindex).max(0)
+    }
+
     /// Moves to a position in the order of iteration without looking at buffers
     /// (`npyiter_goto_iterindex`).
     pub(super) fn seek(&mut self, iterindex: isize) {
@@ -123,9 +131,9 @@ impl State {
 impl NdIter {
     /// Fails if this iterator can be built but not iterated: if it is too large,
     /// or if it does without buffers and the external loop was enabled for a
-    /// range. NumPy finds out when it looks for the function that advances the
-    /// iterator (`NpyIter_GetIterNext`), and `np.nditer` does that after every
-    /// change.
+    /// range, unless there is just one inner loop. NumPy finds out when it looks
+    /// for the function that advances the iterator (`NpyIter_GetIterNext`), and
+    /// `np.nditer` does that after every change.
     pub fn check_iterable(&self) -> Result<()> {
         let state = &*self.state;
         if state.itersize < 0 {

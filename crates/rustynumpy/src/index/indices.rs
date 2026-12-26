@@ -43,13 +43,24 @@ impl Rule for Raise {
 impl Rule for Wrap {
     #[inline(always)]
     fn position(self, index: isize, len: isize) -> Option<isize> {
-        let is_position = (index as usize) < len as usize;
-        Some(if is_position {
-            index
+        if (index as usize) < len as usize {
+            return Some(index);
+        }
+        // Hardly any index is further away than this, which saves a division.
+        let next = if index < 0 { index + len } else { index - len };
+        Some(if (next as usize) < len as usize {
+            next
         } else {
-            index.rem_euclid(len)
+            wrap_around(index, len)
         })
     }
+}
+
+/// Not part of the loop, because divisions occupy registers that it needs.
+#[cold]
+#[inline(never)]
+fn wrap_around(index: isize, len: isize) -> isize {
+    index.rem_euclid(len)
 }
 
 impl Rule for Clip {
@@ -110,12 +121,13 @@ pub(super) struct Axis {
 /// the first index that is an error.
 ///
 /// Items of `size` bytes without gaps get a loop of their own if `size` is known
-/// to the compiler.
+/// to the compiler. It keeps everything it needs in registers only because this is
+/// not inlined into functions that have more to do.
 ///
 /// # Safety
 /// The indices must be readable and aligned. `copy` must accept all items of the
 /// axis and `n` items of `other`.
-#[inline]
+#[inline(never)]
 pub(super) unsafe fn copy_indexed<R: Rule, const SET: bool>(
     rule: R,
     indices: Line,

@@ -50,6 +50,23 @@ fn array(dtype: &str, shape: &[isize], values: &[f64]) -> Allocated {
     array
 }
 
+/// Times or integers, which may be too large for [`array`].
+fn integers(dtype: &str, shape: &[isize], values: &[i64]) -> Allocated {
+    let array = Allocated::zeros(shape, dt(dtype), Order::C).unwrap();
+    let mut target = array.raw().clone();
+    target.dtype = dt(if target.dtype.is_swapped() {
+        ">i8"
+    } else {
+        "i8"
+    });
+    // SAFETY: both arrays are alive.
+    unsafe { assign_array(&target, &borrow(shape, values), None, Casting::Unsafe).unwrap() };
+    array
+}
+
+/// An error that does not keep NumPy from computing the rest.
+const OVERFLOW: &str = "OverflowError: Overflow in timedelta64 + timedelta64 addition";
+
 /// `np.arange(n, dtype=dtype).reshape(shape)`
 fn arange(dtype: &str, shape: &[isize]) -> Allocated {
     let values: Vec<f64> = (0..product(shape)).map(|i| i as f64).collect();

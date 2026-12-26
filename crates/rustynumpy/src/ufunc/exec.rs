@@ -612,6 +612,9 @@ impl<'a> Prepared<'a> {
             .collect();
         let options = IterOptions {
             buffer_size: self.args.buffer_size,
+            // What a loop has not written because of an error is written back, too.
+            zero_buffers: self.method.flags.contains(LoopFlags::DEFERS_ERRORS)
+                && matches!(self.method.func, Some(LoopFn::Strided(_))),
             objects: Some(&objects),
             ..IterOptions::default()
         };
@@ -633,13 +636,13 @@ impl<'a> Prepared<'a> {
                     // SAFETY: the iterator hands out valid, aligned elements.
                     unsafe {
                         if mask.is_none() {
-                            inner.call(&dtypes, args, &[n], steps)?;
+                            inner.call_part(&dtypes, args, &[n], steps)?;
                         } else {
                             call_masked(&inner, &dtypes, args, n, steps)?;
                         }
                     }
                     if !iter.iternext()? {
-                        return Ok(());
+                        return inner.finish();
                     }
                 }
             })?;
@@ -719,7 +722,8 @@ pub(super) fn finish(mut iter: NdIter, outputs: std::ops::Range<usize>) -> Resul
 }
 
 /// Calls a loop for every run of true values in the mask, which is the operand
-/// after the loop's own (`generic_masked_strided_loop`).
+/// after the loop's own (`generic_masked_strided_loop`). [`Loop::finish`] has to follow
+/// in the end.
 ///
 /// # Safety
 /// As for [`Loop::call`], for `n` elements.
@@ -738,7 +742,7 @@ pub(super) unsafe fn call_masked(
             for (run, (arg, step)) in run.iter_mut().zip(args.iter().zip(steps)) {
                 *run = arg.wrapping_offset(start as isize * step);
             }
-            inner.call(dtypes, &run, &[len as isize], steps)
+            inner.call_part(dtypes, &run, &[len as isize], steps)
         })
     }
 }

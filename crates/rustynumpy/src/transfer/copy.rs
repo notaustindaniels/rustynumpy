@@ -93,7 +93,7 @@ impl Transfer for CopyBytes {
                 std::ptr::copy(src, dst, n * size);
             } else {
                 for i in 0..n as isize {
-                    std::ptr::copy(src.offset(i * ss), dst.offset(i * ds), size);
+                    copy_item(src.offset(i * ss), dst.offset(i * ds), size);
                 }
             }
         }
@@ -102,6 +102,68 @@ impl Transfer for CopyBytes {
 
     fn flags(&self) -> LoopFlags {
         FLAGS
+    }
+}
+
+/// Copies the `len` bytes of one element, which may overlap. Calling `memmove` would take longer
+/// than that if there are only a few.
+///
+/// # Safety
+/// The bytes must be readable and writable.
+#[inline(always)]
+pub(super) unsafe fn copy_item(src: *const u8, dst: *mut u8, len: usize) {
+    /// Copies one or two integers, which have some bytes in common if `len` is not a multiple of
+    /// their size. Both are read before anything is written.
+    #[inline(always)]
+    unsafe fn copy_ends<T: Copy>(src: *const u8, dst: *mut u8, len: usize) {
+        let second = len - size_of::<T>();
+        // SAFETY: `len` is between one and two times the size of an integer.
+        unsafe {
+            let first = src.cast::<T>().read_unaligned();
+            let last = src.add(second).cast::<T>().read_unaligned();
+            dst.cast::<T>().write_unaligned(first);
+            dst.add(second).cast::<T>().write_unaligned(last);
+        }
+    }
+    // SAFETY: guaranteed by the caller.
+    unsafe {
+        match len {
+            0 => {}
+            1 => dst.write(src.read()),
+            2..=4 => copy_ends::<u16>(src, dst, len),
+            5..=8 => copy_ends::<u32>(src, dst, len),
+            9..=16 => copy_ends::<u64>(src, dst, len),
+            17..=32 => copy_ends::<[u64; 2]>(src, dst, len),
+            _ => std::ptr::copy(src, dst, len),
+        }
+    }
+}
+
+/// Sets the `len` bytes at the end of an element to zero, like [`copy_item`].
+///
+/// # Safety
+/// The bytes must be writable.
+#[inline(always)]
+pub(super) unsafe fn zero_item(dst: *mut u8, len: usize) {
+    #[inline(always)]
+    unsafe fn zero_ends<T>(dst: *mut u8, len: usize) {
+        // SAFETY: as for `copy_ends`.
+        unsafe {
+            std::ptr::write_bytes(dst, 0, size_of::<T>());
+            std::ptr::write_bytes(dst.add(len - size_of::<T>()), 0, size_of::<T>());
+        }
+    }
+    // SAFETY: guaranteed by the caller.
+    unsafe {
+        match len {
+            0 => {}
+            1 => dst.write(0),
+            2..=4 => zero_ends::<u16>(dst, len),
+            5..=8 => zero_ends::<u32>(dst, len),
+            9..=16 => zero_ends::<u64>(dst, len),
+            17..=32 => zero_ends::<[u64; 2]>(dst, len),
+            _ => std::ptr::write_bytes(dst, 0, len),
+        }
     }
 }
 
@@ -121,7 +183,7 @@ impl<const N: usize> Transfer for CopyFixed<N> {
         unsafe {
             if ss == N as isize && ds == ss {
                 std::ptr::copy(src, dst, n * N);
-            } else if ss == 0 && n > 0 && are_disjoint((src, 0, N), (dst, ds, N), n) {
+            } else if ss == 0 && n >= MIN_FILL && are_disjoint((src, 0, N), (dst, ds, N), n) {
                 fill(src.cast::<[u8; N]>().read(), dst, ds, n);
             } else {
                 for i in 0..n as isize {
@@ -137,6 +199,10 @@ impl<const N: usize> Transfer for CopyFixed<N> {
         FLAGS
     }
 }
+
+/// The length of runs from which on it pays off to find out whether a value can be kept in a
+/// register while it is copied to all of their elements.
+pub(super) const MIN_FILL: usize = 8;
 
 /// Whether two runs of `n` elements share no memory.
 #[inline(always)]
@@ -298,6 +364,68 @@ pub(super) unsafe fn swap_adjacent<T: SwapBytes>(src: *const T, dst: *mut T, n: 
     unsafe { swap_all(src, dst, n) }
 }
 
+/// # Safety
+/// The element must be readable.
+#[inline(always)]
+unsafe fn read_swapped<T: SwapBytes, const K: usize>(src: *const u8) -> [T; K] {
+    // SAFETY: guaranteed by the caller.
+    let mut item = unsafe { src.cast::<[T; K]>().read_unaligned() };
+    for part in &mut item {
+        *part = part.swap();
+    }
+    item
+}
+
+/// Copies elements one after the other and reverses the bytes of their parts.
+///
+/// # Safety
+/// As for [`Transfer::run`].
+#[inline]
+unsafe fn swap_strided<T: SwapBytes, const K: usize>(
+    src: *const u8,
+    ss: isize,
+    dst: *mut u8,
+    ds: isize,
+    n: usize,
+) {
+    #[inline(always)]
+    unsafe fn swap_all<T: SwapBytes, const K: usize>(
+        src: *const u8,
+        ss: isize,
+        dst: *mut u8,
+        ds: isize,
+        n: usize,
+    ) {
+        for i in 0..n as isize {
+            // SAFETY: guaranteed by the caller.
+            unsafe {
+                let item = read_swapped::<T, K>(src.offset(i * ss));
+                dst.offset(i * ds).cast::<[T; K]>().write_unaligned(item);
+            }
+        }
+    }
+    /// The same, compiled for CPUs that can shuffle the bytes of several parts at once.
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    unsafe fn swap_all_avx2<T: SwapBytes, const K: usize>(
+        src: *const u8,
+        ss: isize,
+        dst: *mut u8,
+        ds: isize,
+        n: usize,
+    ) {
+        // SAFETY: guaranteed by the caller.
+        unsafe { swap_all::<T, K>(src, ss, dst, ds, n) }
+    }
+    #[cfg(target_arch = "x86_64")]
+    if K > 1 && n >= 16 && is_x86_feature_detected!("avx2") {
+        // SAFETY: the CPU has AVX2; otherwise guaranteed by the caller.
+        return unsafe { swap_all_avx2::<T, K>(src, ss, dst, ds, n) };
+    }
+    // SAFETY: guaranteed by the caller.
+    unsafe { swap_all::<T, K>(src, ss, dst, ds, n) }
+}
+
 impl<T: SwapBytes, const K: usize> Transfer for CopySwapped<T, K> {
     unsafe fn run(
         &self,
@@ -312,21 +440,10 @@ impl<T: SwapBytes, const K: usize> Transfer for CopySwapped<T, K> {
         unsafe {
             if ss == size && ds == size {
                 swap_adjacent(src.cast::<T>(), dst.cast::<T>(), n * K);
-                return Ok(());
-            }
-            let read = |i: isize| {
-                let mut item = src.offset(i * ss).cast::<[T; K]>().read_unaligned();
-                for part in &mut item {
-                    *part = part.swap();
-                }
-                item
-            };
-            if ss == 0 && is_read_once::<K>(src, dst, ds, n, size as usize) {
-                fill(read(0), dst, ds, n);
+            } else if ss == 0 && is_read_once::<K>(src, dst, ds, n, size as usize) {
+                fill(read_swapped::<T, K>(src), dst, ds, n);
             } else {
-                for i in 0..n as isize {
-                    dst.offset(i * ds).cast::<[T; K]>().write_unaligned(read(i));
-                }
+                swap_strided::<T, K>(src, ss, dst, ds, n);
             }
         }
         Ok(())
@@ -411,6 +528,29 @@ mod tests {
                 dtype.itemsize(),
                 unit,
             );
+        }
+    }
+
+    #[test]
+    fn single_elements() {
+        for len in 0..70 {
+            let data: Vec<u8> = (1..=140).collect();
+            // Forwards and backwards within the same memory.
+            for (from, to) in [(0, 70), (0, 1), (1, 0), (5, 9), (9, 5), (3, 3)] {
+                let mut found = data.clone();
+                let start = found.as_mut_ptr();
+                // SAFETY: at most 140 bytes are used.
+                unsafe { copy_item(start.add(from), start.add(to), len) };
+                let mut expected = data.clone();
+                expected.copy_within(from..from + len, to);
+                assert_eq!(found, expected);
+            }
+            let mut found = data.clone();
+            // SAFETY: as above.
+            unsafe { zero_item(found.as_mut_ptr().add(2), len) };
+            let mut expected = data;
+            expected[2..2 + len].fill(0);
+            assert_eq!(found, expected);
         }
     }
 

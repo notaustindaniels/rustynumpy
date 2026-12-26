@@ -134,10 +134,12 @@ fn view_of<'py>(slf: &Arr<'py>, view: &RawArray, keep_class: bool) -> PyResult<A
     unsafe { view_memory(descr, &view.shape, memory) }
 }
 
-/// Gives a new array the class of `slf`, as a view if that is a subclass.
-fn with_class_of<'py>(slf: &Arr<'py>, result: Allocated) -> PyResult<Obj<'py>> {
+/// Gives a new array the class of `slf`. NumPy returns a view of it if that is a
+/// subclass, or if it has moved axes after making the array.
+fn with_class_of<'py>(slf: &Arr<'py>, result: Allocated, moved: bool) -> PyResult<Obj<'py>> {
     let array = PyArray::from_allocated(slf.py(), result)?;
-    if check_exact(slf, &crate::array::ARRAY_TYPE) {
+    let is_exact = check_exact(slf, &crate::array::ARRAY_TYPE);
+    if is_exact && !moved {
         return Ok(array.into_any());
     }
     let class = slf.get_type();
@@ -146,8 +148,8 @@ fn with_class_of<'py>(slf: &Arr<'py>, result: Allocated) -> PyResult<Obj<'py>> {
         strides: Some(array.strides()),
         flags: array.flags(),
         base: Some(array.clone().into_any()),
-        subtype: Some(&class),
-        finalize: Some(slf.as_any()),
+        subtype: (!is_exact).then_some(&class),
+        finalize: (!is_exact).then_some(slf.as_any()),
     };
     // SAFETY: the same memory as `array`, which is the base.
     unsafe { view_memory(array.descr(), array.dims(), memory) }.map(Bound::into_any)
@@ -249,14 +251,14 @@ pub fn subscript<'py>(slf: &Arr<'py>, key: &Obj<'py>) -> PyResult<Obj<'py>> {
             // SAFETY: `slf` and `keep` keep the arrays alive.
             let result =
                 detach_unless(py, needs_api, raw.size(), || unsafe { masked.get() }).or_raise()?;
-            with_class_of(slf, result)
+            with_class_of(slf, result, false)
         }
         Selection::Fancy(fancy) => {
             let size: usize = keep.iter().map(|array| array.size()).sum();
             // SAFETY: as above.
             let result =
                 detach_unless(py, needs_api, size, || unsafe { fancy.get() }).or_raise()?;
-            with_class_of(slf, result)
+            with_class_of(slf, result, fancy.is_transposed())
         }
     }
 }
@@ -356,6 +358,25 @@ pub fn item<'py>(slf: &Arr<'py>, i: isize) -> PyResult<Obj<'py>> {
         return unsafe { from_memory(view.data, slf.descr(), Some(slf.as_any())) };
     }
     view_of(slf, &view, true).map(Bound::into_any)
+}
+
+/// `arr[i] = value` through the sequence protocol, which only C code uses
+/// (`array_assign_item`).
+pub fn assign_item<'py>(slf: &Arr<'py>, i: isize, value: Option<&Obj<'py>>) -> PyResult<()> {
+    let Some(value) = value else {
+        return Err(PyValueError::new_err("cannot delete array elements"));
+    };
+    slf.require_writeable("assignment destination")?;
+    let raw = slf.raw();
+    let view = index::item(&raw, i).or_raise()?;
+    // SAFETY: a writeable element or view of the array.
+    unsafe {
+        if raw.ndim() == 1 {
+            coercion::pack(&raw.dtype, value, view.data)
+        } else {
+            assign::copy_object_to(&view, value)
+        }
+    }
 }
 
 /// `arr[key]` as an array, whatever the class of `arr` makes of it

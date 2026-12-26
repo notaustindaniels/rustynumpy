@@ -570,7 +570,9 @@ fn structured_to_nonstructured(
 /// [`cast_info`] for a cast to a class of which NumPy has to find the instance,
 /// such as `S` without a size.
 pub fn cast_info_to_class(from: &DType, class: TypeNum) -> Option<CastInfo> {
-    resolve_cast_to_class(from, class).ok().map(|(_, info)| info)
+    resolve_cast_to_class(from, class)
+        .ok()
+        .map(|(_, info)| info)
 }
 
 /// `PyArray_CastDescrToDType`: the dtype instance that a cast of `from` to a class

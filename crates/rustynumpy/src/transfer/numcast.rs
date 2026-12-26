@@ -104,7 +104,7 @@ pub trait CastTo<D>: Copy {
     /// # Safety
     /// The elements must be readable and writable. They must not overlap, unless both types
     /// have the same size and `dst` does not start after `src`.
-    #[inline]
+    #[inline(always)]
     unsafe fn cast_adjacent(src: *const Self, dst: *mut D, n: usize) {
         for i in 0..n {
             // SAFETY: guaranteed by the caller.
@@ -116,12 +116,34 @@ pub trait CastTo<D>: Copy {
     }
 }
 
+/// [`CastTo::cast_adjacent`] with the best instructions that this CPU has.
+///
+/// # Safety
+/// The same as there.
+#[inline]
+pub(super) unsafe fn cast_adjacent<S: CastTo<D>, D>(src: *const S, dst: *mut D, n: usize) {
+    #[cfg(target_arch = "x86_64")]
+    {
+        #[target_feature(enable = "avx2")]
+        unsafe fn with_avx2<S: CastTo<D>, D>(src: *const S, dst: *mut D, n: usize) {
+            // SAFETY: forwarded.
+            unsafe { S::cast_adjacent(src, dst, n) }
+        }
+        if n >= 16 && is_x86_feature_detected!("avx2") {
+            // SAFETY: the CPU has AVX2; the rest is up to the caller.
+            return unsafe { with_avx2(src, dst, n) };
+        }
+    }
+    // SAFETY: forwarded.
+    unsafe { S::cast_adjacent(src, dst, n) }
+}
+
 /// Converts through another type, a block at a time, if there are fast loops for
 /// both steps.
 ///
 /// # Safety
 /// As for [`CastTo::cast_adjacent`].
-#[inline]
+#[inline(always)]
 unsafe fn cast_through<S: CastTo<M>, M: CastTo<D> + Default, D>(
     src: *const S,
     dst: *mut D,
@@ -191,11 +213,73 @@ mod x86 {
         }
     }
 
-    /// Loads four numbers and rounds them toward zero.
+    /// Loads the real parts of four numbers and rounds them toward zero.
     pub trait LoadTruncated: Copy {
         /// # Safety
         /// Four elements must be readable.
         unsafe fn load_truncated(src: *const Self) -> __m128i;
+    }
+
+    /// Integers that get the low bits of a conversion to 32 bits.
+    pub trait StoreLow: Copy {
+        /// How many of them fill a vector.
+        const COUNT: usize = 16 / size_of::<Self>();
+
+        /// Stores [`COUNT`](Self::COUNT) integers. `load` gives the `i`-th four of them.
+        ///
+        /// # Safety
+        /// The integers must be writable.
+        unsafe fn store_low(dst: *mut Self, load: impl Fn(usize) -> __m128i);
+    }
+
+    impl StoreLow for i32 {
+        #[inline(always)]
+        unsafe fn store_low(dst: *mut i32, load: impl Fn(usize) -> __m128i) {
+            // SAFETY: guaranteed by the caller.
+            unsafe { _mm_storeu_si128(dst.cast(), load(0)) }
+        }
+    }
+
+    macro_rules! store_low {
+        ($($int:ty: $pack:ident;)*) => {$(
+            impl StoreLow for $int {
+                #[inline(always)]
+                unsafe fn store_low(dst: *mut $int, load: impl Fn(usize) -> __m128i) {
+                    // SAFETY: guaranteed by the caller.
+                    unsafe { _mm_storeu_si128(dst.cast(), $pack(load)) }
+                }
+            }
+        )*};
+    }
+    store_low! {
+        i16: pack_halves;
+        u16: pack_halves;
+        i8: pack_bytes;
+        u8: pack_bytes;
+    }
+
+    /// The low halves of two groups of integers.
+    #[inline(always)]
+    fn pack_halves(load: impl Fn(usize) -> __m128i) -> __m128i {
+        // SAFETY: SSE2 is part of x86-64.
+        unsafe {
+            // Extends the sign of the low half, so that nothing saturates.
+            let low = |i| _mm_srai_epi32::<16>(_mm_slli_epi32::<16>(load(i)));
+            _mm_packs_epi32(low(0), low(1))
+        }
+    }
+
+    /// The low bytes of four groups of integers.
+    #[inline(always)]
+    fn pack_bytes(load: impl Fn(usize) -> __m128i) -> __m128i {
+        // SAFETY: SSE2 is part of x86-64.
+        unsafe {
+            let low = |i| _mm_and_si128(load(i), _mm_set1_epi32(0xff));
+            _mm_packus_epi16(
+                _mm_packs_epi32(low(0), low(1)),
+                _mm_packs_epi32(low(2), low(3)),
+            )
+        }
     }
 
     /// Like [`LoadTruncated`], but for unsigned integers.
@@ -226,6 +310,50 @@ mod x86 {
                 let high = _mm_cvttpd_epi32(_mm_loadu_pd(src.add(2)));
                 _mm_unpacklo_epi64(low, high)
             }
+        }
+    }
+
+    impl LoadTruncated for c64 {
+        #[inline(always)]
+        unsafe fn load_truncated(src: *const c64) -> __m128i {
+            // SAFETY: guaranteed by the caller.
+            unsafe { _mm_cvttps_epi32(load_real_f32(src)) }
+        }
+    }
+
+    impl LoadTruncated for c128 {
+        #[inline(always)]
+        unsafe fn load_truncated(src: *const c128) -> __m128i {
+            // SAFETY: guaranteed by the caller.
+            unsafe {
+                let (low, high) = load_real_f64(src);
+                _mm_unpacklo_epi64(_mm_cvttpd_epi32(low), _mm_cvttpd_epi32(high))
+            }
+        }
+    }
+
+    /// # Safety
+    /// Four elements must be readable.
+    #[inline(always)]
+    unsafe fn load_real_f32(src: *const c64) -> __m128 {
+        // SAFETY: guaranteed by the caller.
+        unsafe {
+            let (low, high) = (_mm_loadu_ps(src.cast()), _mm_loadu_ps(src.add(2).cast()));
+            _mm_shuffle_ps::<0b10_00_10_00>(low, high)
+        }
+    }
+
+    /// # Safety
+    /// Four elements must be readable.
+    #[inline(always)]
+    unsafe fn load_real_f64(src: *const c128) -> (__m128d, __m128d) {
+        // SAFETY: guaranteed by the caller.
+        unsafe {
+            let load = |i| _mm_loadu_pd(src.add(i).cast());
+            (
+                _mm_unpacklo_pd(load(0), load(1)),
+                _mm_unpacklo_pd(load(2), load(3)),
+            )
         }
     }
 
@@ -284,10 +412,7 @@ mod x86 {
         #[inline(always)]
         unsafe fn load_truncated(src: *const c64) -> __m128i {
             // SAFETY: guaranteed by the caller.
-            unsafe {
-                let (low, high) = (_mm_loadu_ps(src.cast()), _mm_loadu_ps(src.add(2).cast()));
-                truncate_f32(_mm_shuffle_ps::<0b10_00_10_00>(low, high))
-            }
+            truncate_f32(unsafe { load_real_f32(src) })
         }
 
         fn groups(n: usize) -> usize {
@@ -299,13 +424,8 @@ mod x86 {
         #[inline(always)]
         unsafe fn load_truncated(src: *const c128) -> __m128i {
             // SAFETY: guaranteed by the caller.
-            unsafe {
-                let load = |i| _mm_loadu_pd(src.add(i).cast());
-                truncate_f64(
-                    _mm_unpacklo_pd(load(0), load(1)),
-                    _mm_unpacklo_pd(load(2), load(3)),
-                )
-            }
+            let (low, high) = unsafe { load_real_f64(src) };
+            truncate_f64(low, high)
         }
 
         fn groups(n: usize) -> usize {
@@ -313,22 +433,24 @@ mod x86 {
         }
     }
 
+    /// Conversions to signed integers of 32 bits, of which smaller ones get the low bits.
+    ///
     /// # Safety
     /// See [`super::CastTo::cast_adjacent`].
-    #[inline]
-    pub unsafe fn to_i32<S: LoadTruncated + super::CastTo<i32>>(
-        src: *const S,
-        dst: *mut i32,
-        n: usize,
-    ) {
-        let mut i = 0;
-        // SAFETY: `i` stays below `n`.
+    #[inline(always)]
+    pub unsafe fn to_low_bits<S, D>(src: *const S, dst: *mut D, n: usize)
+    where
+        S: LoadTruncated + super::CastTo<D>,
+        D: StoreLow,
+    {
+        let groups = n / D::COUNT;
+        // SAFETY: there are no more than `n` elements in the groups.
         unsafe {
-            while i + 4 <= n {
-                _mm_storeu_si128(dst.add(i).cast(), S::load_truncated(src.add(i)));
-                i += 4;
+            for i in 0..groups {
+                let src = src.add(i * D::COUNT);
+                D::store_low(dst.add(i * D::COUNT), |j| S::load_truncated(src.add(4 * j)));
             }
-            for i in i..n {
+            for i in groups * D::COUNT..n {
                 dst.add(i)
                     .write_unaligned(src.add(i).read_unaligned().cast_to());
             }
@@ -340,7 +462,7 @@ mod x86 {
     ///
     /// # Safety
     /// See [`super::CastTo::cast_adjacent`].
-    #[inline]
+    #[inline(always)]
     pub unsafe fn to_u32<S: LoadTruncatedUnsigned + super::CastTo<u32>>(
         src: *const S,
         dst: *mut u32,
@@ -395,13 +517,32 @@ macro_rules! cast {
                 $body
             }
 
-            $(#[inline]
+            $(#[inline(always)]
             unsafe fn cast_adjacent(src: *const $s, dst: *mut $d, n: usize) {
                 // SAFETY: forwarded.
                 unsafe { $adjacent(src, dst, n) }
             })?
         }
     )*};
+}
+
+/// Converts large unsigned integers one by one. That is faster than the code with vectors that
+/// compilers emit for CPUs that have no instruction for this.
+///
+/// # Safety
+/// As for [`CastTo::cast_adjacent`].
+#[inline(never)]
+unsafe fn cast_large<D>(src: *const u64, dst: *mut D, n: usize)
+where
+    u64: CastTo<D>,
+{
+    for i in 0..n {
+        // SAFETY: guaranteed by the caller.
+        unsafe {
+            dst.add(i)
+                .write_unaligned(src.add(i).read_unaligned().cast_to())
+        };
+    }
 }
 
 /// Integers to everything, given the integer types.
@@ -419,14 +560,27 @@ macro_rules! from_int {
             $s => u64: |x| x as u64;
             // Through single precision, as NumPy does.
             $s => f16: |x| f16::from_f32(x as f32), adjacent cast_through::<$s, f32, f16>;
-            $s => f32: |x| x as f32;
             $s => f64: |x| x as f64;
-            $s => c64: |x| c64 { re: x as f32, im: 0.0 };
             $s => c128: |x| c128 { re: x as f64, im: 0.0 };
         }
     )*};
 }
 from_int!(i8 u8 i16 u16 i32 u32 i64 u64);
+
+macro_rules! to_single {
+    ($($s:ty)*) => {$(
+        cast! {
+            $s => f32: |x| x as f32;
+            $s => c64: |x| c64 { re: x as f32, im: 0.0 };
+        }
+    )*};
+}
+to_single!(i8 u8 i16 u16 i32 u32 i64);
+
+cast! {
+    u64 => f32: |x| x as f32, adjacent cast_large;
+    u64 => c64: |x| c64 { re: x as f32, im: 0.0 }, adjacent cast_large;
+}
 
 cast! {
     Bool => Bool: |x| Bool((x.0 != 0) as u8);
@@ -445,10 +599,6 @@ cast! {
     Bool => c128: |x| c128 { re: x.cast_to(), im: 0.0 };
 
     f64 => Bool: |x| Bool((x != 0.0) as u8);
-    f64 => i8: |x| f64_to_i32(x) as i8, adjacent cast_through::<f64, i32, i8>;
-    f64 => u8: |x| f64_to_i32(x) as u8, adjacent cast_through::<f64, i32, u8>;
-    f64 => i16: |x| f64_to_i32(x) as i16, adjacent cast_through::<f64, i32, i16>;
-    f64 => u16: |x| f64_to_i32(x) as u16, adjacent cast_through::<f64, i32, u16>;
     f64 => i64: |x| f64_to_i64(x);
     f64 => u64: |x| f64_to_u64(x);
     f64 => f16: |x| f16::from_f64(x);
@@ -458,10 +608,6 @@ cast! {
     f64 => c128: |x| c128 { re: x, im: 0.0 };
 
     f32 => Bool: |x| Bool((x != 0.0) as u8);
-    f32 => i8: |x| f32_to_i32(x) as i8, adjacent cast_through::<f32, i32, i8>;
-    f32 => u8: |x| f32_to_i32(x) as u8, adjacent cast_through::<f32, i32, u8>;
-    f32 => i16: |x| f32_to_i32(x) as i16, adjacent cast_through::<f32, i32, i16>;
-    f32 => u16: |x| f32_to_i32(x) as u16, adjacent cast_through::<f32, i32, u16>;
     f32 => i64: |x| f32_to_i64(x);
     f32 => u64: |x| f32_to_u64(x);
     f32 => f16: |x| f16::from_f32(x), adjacent super::half::from_f32;
@@ -494,25 +640,47 @@ cast! {
 }
 
 #[cfg(target_arch = "x86_64")]
+macro_rules! to_small_int {
+    ($($d:ty)*) => {$(
+        cast! {
+            f64 => $d: |x| f64_to_i32(x) as $d, adjacent x86::to_low_bits;
+            f32 => $d: |x| f32_to_i32(x) as $d, adjacent x86::to_low_bits;
+            c64 => $d: |x| x.re.cast_to(), adjacent x86::to_low_bits;
+            c128 => $d: |x| x.re.cast_to(), adjacent x86::to_low_bits;
+        }
+    )*};
+}
+
+#[cfg(target_arch = "x86_64")]
 cast! {
-    f64 => i32: |x| f64_to_i32(x), adjacent x86::to_i32;
     // Through 64 bits, which keeps more of what is out of range.
     f64 => u32: |x| f64_to_i64(x) as u32, adjacent x86::to_u32;
-    f32 => i32: |x| f32_to_i32(x), adjacent x86::to_i32;
     f32 => u32: |x| f32_to_i64(x) as u32, adjacent x86::to_u32;
     c64 => u32: |x| x.re.cast_to(), adjacent x86::to_u32;
     c128 => u32: |x| x.re.cast_to(), adjacent x86::to_u32;
 }
 
 #[cfg(not(target_arch = "x86_64"))]
+macro_rules! to_small_int {
+    ($($d:ty)*) => {$(
+        cast! {
+            f64 => $d: |x| f64_to_i32(x) as $d;
+            f32 => $d: |x| f32_to_i32(x) as $d;
+            c64 => $d: |x| x.re.cast_to();
+            c128 => $d: |x| x.re.cast_to();
+        }
+    )*};
+}
+
+#[cfg(not(target_arch = "x86_64"))]
 cast! {
-    f64 => i32: |x| x as i32;
     f64 => u32: |x| x as u32;
-    f32 => i32: |x| x as i32;
     f32 => u32: |x| x as u32;
     c64 => u32: |x| x.re.cast_to();
     c128 => u32: |x| x.re.cast_to();
 }
+
+to_small_int!(i8 u8 i16 u16 i32);
 
 /// The imaginary part is dropped; callers warn about that.
 macro_rules! real_part {
@@ -526,8 +694,8 @@ macro_rules! real_part {
     )*};
 }
 real_part! {
-    c64 => i8 u8 i16 u16 i32 i64 u64 f16 f32 f64;
-    c128 => i8 u8 i16 u16 i32 i64 u64 f16 f32 f64;
+    c64 => i64 u64 f16 f32 f64;
+    c128 => i64 u64 f16 f32 f64;
 }
 
 #[cfg(test)]

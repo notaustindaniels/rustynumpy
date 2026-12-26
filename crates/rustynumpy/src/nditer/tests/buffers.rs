@@ -244,6 +244,38 @@ fn masks() {
     );
 }
 
+/// NumPy 2.5.3 looks at the wrong elements of the mask here.
+#[test]
+fn masks_in_double_loops() {
+    let fill = |ops: &[IterOperand], target: usize| {
+        let mut it = cast_in_buffers(ops, IterFlags::REDUCE_OK, 0);
+        it.reset().unwrap();
+        // SAFETY: the target is iterated as float64.
+        walk(&mut it, |it| unsafe {
+            *it.data_ptrs()[target].cast::<f64>() = 7.0
+        });
+        it.close().unwrap();
+    };
+    let mask_all = arange(&[3, 9], "?");
+    let mask = slice(&mask_all, 1, 0, 4, 1);
+    // SAFETY: the arrays have a first element.
+    unsafe { *mask.data.add(10) = 0 };
+    let out = zeros(&[3, 4], "i4");
+    let sums = zeros(&[3, 1], "f8");
+    let mask = op(&mask, R | OpFlags::ARRAYMASK);
+    let out_op = op_as(&out, RW | OpFlags::WRITEMASKED, "f8");
+    fill(&[mask, out_op, op(&sums, RW)], 1);
+    assert_eq!(read(&out), [0., 7., 7., 7., 7., 0., 7., 7., 7., 7., 7., 7.]);
+
+    let a = zeros(&[3, 4], "f8");
+    let mask = arange(&[3, 1], "?");
+    let sums = zeros(&[3, 1], "i4");
+    let mask = op(&mask, R | OpFlags::ARRAYMASK);
+    let sums_op = op_as(&sums, RW | OpFlags::WRITEMASKED, "f8");
+    fill(&[mask, sums_op, op(&a, R)], 1);
+    assert_eq!(read(&sums), [0., 7., 7.]);
+}
+
 #[test]
 fn copying_in_the_middle() {
     let a = arange(&[4, 5], "i2");

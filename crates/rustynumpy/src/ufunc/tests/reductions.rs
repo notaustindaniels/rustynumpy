@@ -390,3 +390,16 @@ fn floating_point_errors_name_the_method() {
         ["Runtime: overflow encountered in reduce"]
     );
 }
+
+#[test]
+fn other_rows_are_reduced_after_errors() {
+    let times = integers("m8[s]", &[2, 3], &[i64::MAX, 1, 2, 3, 4, 5]);
+    let out = integers("m8[s]", &[2], &[0; 2]);
+    let args = ReduceArgs {
+        axes: ReduceAxes::One(1),
+        out: Some(&out),
+        ..ReduceArgs::new(&times)
+    };
+    assert_eq!(show(reduce("add", args)), OVERFLOW);
+    assert_eq!(show(out), "<m8[s][2] 9223372036854775807 12");
+}

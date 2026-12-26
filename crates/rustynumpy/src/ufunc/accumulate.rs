@@ -219,7 +219,8 @@ impl PreparedAccumulate<'_> {
         errstate::checked(self.operation().name(), check, || {
             // SAFETY: both arrays are aligned and have the loop's dtypes. Shapes
             // and indices were checked.
-            unsafe { row.run(self, result.data, array.data) }
+            unsafe { row.run(self, result.data, array.data)? };
+            row.inner.finish()
         })?;
         Ok(allocated)
     }
@@ -323,6 +324,7 @@ impl PreparedAccumulate<'_> {
                         break;
                     }
                 }
+                row.inner.finish()?;
                 // Writing the result back comes first here, unlike in other places. If
                 // that takes a cast, only the errors of the cast are reported, since
                 // casts start by clearing the status flags.
@@ -428,7 +430,7 @@ impl<'a> Row<'a> {
         ];
         let steps = [self.result_step, self.input_step, self.result_step];
         // SAFETY: this many elements are left.
-        unsafe { self.inner.call(dtypes, &args, &[count], &steps) }
+        unsafe { self.inner.call_part(dtypes, &args, &[count], &steps) }
     }
 
     /// Reduces the elements from each index to the next one, or only takes the
@@ -455,7 +457,7 @@ impl<'a> Row<'a> {
                 let args = [result, input.wrapping_offset(self.input_step), result];
                 let steps = [0, self.input_step, 0];
                 // SAFETY: this many elements are left before the next index.
-                unsafe { self.inner.call(dtypes, &args, &[count], &steps)? };
+                unsafe { self.inner.call_part(dtypes, &args, &[count], &steps)? };
             }
         }
         Ok(())

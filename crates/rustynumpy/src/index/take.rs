@@ -290,20 +290,23 @@ pub unsafe fn repeat(
     // SAFETY: forwarded.
     unsafe {
         let repeats = convert(repeats, &DType::intp(), Casting::Safe, Layout::CArray)?;
-        let counts = repeats.data as *const isize;
-        let same_for_all = repeats.size() == 1;
+        let counts = Line {
+            data: repeats.data,
+            stride: INTP,
+        };
+        let count = |i: isize| counts.item(i).cast::<isize>().read();
+        let same_for_all = (repeats.size() == 1).then(|| count(0));
         let (source, axis) = along_axis(array, axis)?;
         let len = source.shape[axis];
-        let count = |i: isize| counts.offset(if same_for_all { 0 } else { i }).read();
-        if !same_for_all && repeats.size() as isize != len {
-            return Err(Error::value(format!(
-                "operands could not be broadcast together with shape ({len},) ({},)",
-                repeats.size()
-            )));
-        }
-        let total = if same_for_all {
-            count(0).checked_mul(len)
+        let total = if let Some(count) = same_for_all {
+            count.checked_mul(len)
         } else {
+            if repeats.size() as isize != len {
+                return Err(Error::value(format!(
+                    "operands could not be broadcast together with shape ({len},) ({},)",
+                    repeats.size()
+                )));
+            }
             if (0..len).any(|i| count(i) < 0) {
                 return Err(Error::value("repeats may not contain negative values."));
             }
@@ -318,10 +321,6 @@ pub unsafe fn repeat(
             return Ok(out);
         }
         let chunk = Chunk::new(&source, axis, &out)?;
-        let counts = Line {
-            data: repeats.data,
-            stride: if same_for_all { 0 } else { INTP },
-        };
         let mut rest = Rest {
             data: out.data,
             room: out.size() / product(&shape[axis + 1..]) as usize,
@@ -337,7 +336,13 @@ pub unsafe fn repeat(
                     data: ptrs[0].offset(i * strides[0]),
                     stride: source.strides[axis],
                 };
-                repeat_row(&chunk, item, row, counts, len, &mut rest)?;
+                match same_for_all {
+                    Some(count) => repeat_row(&chunk, item, row, len, &mut rest, |_, _| count as usize)?,
+                    None => repeat_row(&chunk, item, row, len, &mut rest, |i, room| {
+                        // There may be more if someone changes them at the same time.
+                        (count(i).max(0) as usize).min(room)
+                    })?,
+                }
             }
             if !outer.advance() {
                 break;
@@ -354,30 +359,28 @@ struct Rest {
     room: usize,
 }
 
-/// Repeats the `len` chunks of a row, each as many times as `counts` says. This is
-/// a function of its own to make the compiler keep all variables of the loop in
-/// registers.
+/// Repeats the `len` chunks of a row, each as many times as `count` says when it
+/// is told which one it is and how many there is room for. This is a function of its
+/// own to make the compiler keep all variables of the loop in registers.
 ///
 /// # Safety
-/// `item` must be the one for the chunk's mover. The row and the counts must be
-/// readable, and the rest writable.
+/// `item` must be the one for the chunk's mover. The row must be readable and the
+/// rest writable. `count` may not return more than there is room for.
 #[inline(never)]
 unsafe fn repeat_row<I: CopyItem>(
     chunk: &Chunk,
     item: &I,
     row: Line,
-    counts: Line,
     len: isize,
     rest: &mut Rest,
+    count: impl Fn(isize, usize) -> usize,
 ) -> Result<()> {
     let Rest { mut data, mut room } = *rest;
     for i in 0..len {
-        // SAFETY: forwarded. The counts are more than there is room for if someone
-        // changes them at the same time.
+        let count = count(i, room);
+        room -= count;
+        // SAFETY: forwarded.
         unsafe {
-            let count = counts.item(i).cast::<isize>().read();
-            let count = (count.max(0) as usize).min(room);
-            room -= count;
             chunk.repeat(item, row.item(i), data, count, room)?;
             data = data.add(count * chunk.len());
         }

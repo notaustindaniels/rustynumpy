@@ -15,11 +15,12 @@ use crate::error::{Error, Result};
 use rnp_math::{c64, c128, f16, fpstatus};
 use std::marker::PhantomData;
 
-/// The checking loop between two numeric types in native byte order.
-pub(super) fn numeric(src: TypeNum, dst: TypeNum) -> Box<dyn Transfer> {
+/// The checking loop between two numeric types in native byte order. As for
+/// [`super::numeric::numeric`], it works on data of any alignment.
+pub(super) fn numeric(src: TypeNum, dst: TypeNum, aligned: bool) -> Box<dyn Transfer> {
     if dst.is_bool() {
         // Everything has a truth value.
-        return super::numeric::numeric(src, dst, true);
+        return super::numeric::numeric(src, dst, aligned);
     }
     with_types!(src, dst, S, D => {
         Box::new(Checked::<S, D> { from: src, to: dst, of: PhantomData })
@@ -222,8 +223,20 @@ where
                     Err(self.failure(""))
                 }
             }
-            Some(im) if im.float() != 0.0 => Err(self.failure(": imag is not 0")),
+            Some(im) if !self.is_zero(im) => Err(self.failure(": imag is not 0")),
             _ => Ok(()),
+        }
+    }
+
+    /// Whether an imaginary part may get lost. NumPy looks at the bits of a number that is going
+    /// to be a half, so that a negative zero does not count.
+    #[inline(always)]
+    fn is_zero(&self, im: S::Part) -> bool {
+        let im = im.float();
+        if self.to == TypeNum::Half && self.from != TypeNum::CLongDouble {
+            im.to_bits() == 0
+        } else {
+            im == 0.0
         }
     }
 
@@ -393,6 +406,9 @@ mod tests {
         check(f64::NAN, TypeNum::LongDouble, "double to longdouble");
         check((1i32 << 24) + 1, TypeNum::CFloat, "int to cfloat");
         check(Bool(7), TypeNum::Byte, "bool to byte");
+        let z = c128 { re: 1.0, im: -0.0 };
+        check(z, TypeNum::Half, "cdouble to half: imag is not 0");
+        assert_eq!(cast::<_, f64>(z, TypeNum::Double).unwrap(), 1.0);
         let z = c128 { re: 1.0, im: 0.1 };
         check(z, TypeNum::CFloat, "cdouble to cfloat");
         check(z, TypeNum::Double, "cdouble to double: imag is not 0");

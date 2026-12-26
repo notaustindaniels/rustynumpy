@@ -570,6 +570,7 @@ fn set_up(slf: &Obj<'_>, args: &Args<'_, '_>) -> PyResult<()> {
         op_axes: axes.as_deref(),
         itershape: itershape.as_deref(),
         buffer_size: buffer_size.try_into().unwrap_or(0),
+        zero_buffers: false,
         oa_ndim: op_axes.as_ref().map(|(ndim, _)| *ndim),
         discover_dtype: Some(&discover_dtype(py)),
         objects: Some(&operands.addresses()),

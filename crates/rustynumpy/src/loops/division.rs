@@ -49,7 +49,6 @@ impl<T: Int> Body for FloorDivide<T> {
         let a = (args[0].cast_const(), steps[0]);
         let b = (args[1].cast_const(), steps[1]);
         let r = (args[2], steps[2]);
-        let size = size_of::<T>() as isize;
         // SAFETY: forwarded from the caller.
         unsafe {
             let Some(divisor) = constant_divisor::<T>(a, b, r, n) else {
@@ -69,7 +68,7 @@ impl<T: Int> Body for FloorDivide<T> {
                 return;
             }
             #[cfg(target_arch = "x86_64")]
-            if T::BITS == 64 && WIDTH >= 32 && a.1 == size && r.1 == size {
+            if T::BITS == 64 && WIDTH >= 32 && (a.1, r.1) == (8, 8) {
                 return quotients::divide::<T, WIDTH>(a.0.cast(), divisor, r.0.cast(), n);
             }
             if let Some(divisor) = Divisor::new(divisor) {

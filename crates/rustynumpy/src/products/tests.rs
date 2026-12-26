@@ -71,7 +71,18 @@ fn shapes_of_products() {
 #[test]
 fn all_kinds_of_operands() {
     let shapes: [&[isize]; 13] = [
-        &[1], &[4], &[4, 1], &[1, 4], &[1, 1], &[4, 4], &[4, 3], &[3, 4], &[0, 4], &[4, 0], &[0], &[2, 3, 4],
+        &[1],
+        &[4],
+        &[4, 1],
+        &[1, 4],
+        &[1, 1],
+        &[4, 4],
+        &[4, 3],
+        &[3, 4],
+        &[0, 4],
+        &[4, 0],
+        &[0],
+        &[2, 3, 4],
         &[2, 4, 3],
     ];
     let mut compared = 0;
@@ -88,7 +99,13 @@ fn all_kinds_of_operands() {
             ] {
                 // SAFETY: the arrays are readable.
                 let result = unsafe { dot(&a, &b).unwrap() };
-                assert_eq!(values::<f64>(&result), expected(&a, &b), "{:?} {:?}", a.shape, b.shape);
+                assert_eq!(
+                    values::<f64>(&result),
+                    expected(&a, &b),
+                    "{:?} {:?}",
+                    a.shape,
+                    b.shape
+                );
                 compared += 1;
             }
         }
@@ -101,7 +118,9 @@ fn reversed(array: &RawArray) -> RawArray {
     let mut array = array.clone();
     for axis in 0..array.ndim() {
         if array.shape[axis] > 0 {
-            array.data = array.data.wrapping_offset((array.shape[axis] - 1) * array.strides[axis]);
+            array.data = array
+                .data
+                .wrapping_offset((array.shape[axis] - 1) * array.strides[axis]);
         }
         array.strides[axis] *= -1;
     }
@@ -118,7 +137,10 @@ fn other_types() {
     // Sums wrap: the last one is 40 * 100, others stay small.
     assert_eq!(values::<i16>(&result), [1000, 1300, 2800, 4000]);
 
-    let a = numbers::<c64>(&[2], |i| Complex { re: 1.0, im: i as f32 });
+    let a = numbers::<c64>(&[2], |i| Complex {
+        re: 1.0,
+        im: i as f32,
+    });
     let result = unsafe { dot(&a, &a).unwrap() };
     assert_eq!(values::<c64>(&result), [Complex { re: 1.0, im: 2.0 }]);
     let result = unsafe { vdot(&a, &a).unwrap() };
@@ -136,7 +158,10 @@ fn inner_products() {
     // SAFETY: the arrays are readable.
     let result = unsafe { inner(&a, &b).unwrap() };
     assert_eq!(&result.raw().shape[..], [2, 2, 2]);
-    assert_eq!(values::<f64>(&result), [5., 14., 23., 32., 14., 50., 86., 122.]);
+    assert_eq!(
+        values::<f64>(&result),
+        [5., 14., 23., 32., 14., 50., 86., 122.]
+    );
 }
 
 #[test]
@@ -155,6 +180,44 @@ fn a_number_times_an_array() {
 }
 
 #[test]
+fn results_in_other_arrays() {
+    let a = numbers::<f64>(&[2, 2], f64::from);
+    let product = |out: &RawArray| {
+        // SAFETY: the arrays are readable, and the output is writable.
+        match unsafe { dot_to(&a, &a, out) } {
+            Ok(()) => "done".into(),
+            Err(err) => err.message().to_string(),
+        }
+    };
+    let out = numbers::<f64>(&[2, 2], |_| 7.0);
+    assert_eq!(product(&out), "done");
+    assert_eq!(values::<f64>(&out), [2.0, 3.0, 6.0, 11.0]);
+    let unacceptable = "output array is not acceptable (must have the right datatype, number of \
+                        dimensions, and be a C-Array)";
+    assert_eq!(product(&out.reversed()), unacceptable);
+    assert_eq!(
+        product(&numbers::<f32>(&[2, 2], |i| i as f32)),
+        unacceptable
+    );
+    assert_eq!(product(&numbers::<f64>(&[4], f64::from)), unacceptable);
+    assert_eq!(
+        product(&numbers::<f64>(&[2, 3], f64::from)),
+        "output array has wrong dimensions"
+    );
+    // An operand is replaced only after the last access to it.
+    assert_eq!(product(&a), "done");
+    assert_eq!(values::<f64>(&a), [2.0, 3.0, 6.0, 11.0]);
+
+    // This is a multiplication, which converts the result.
+    let a = numbers::<i32>(&[3], |i| i);
+    let two = numbers::<i32>(&[], |_| 2);
+    let out = numbers::<f64>(&[3], |_| 7.0);
+    // SAFETY: as above.
+    unsafe { dot_to(&two, &a, &out).unwrap() };
+    assert_eq!(values::<f64>(&out), [0.0, 2.0, 4.0]);
+}
+
+#[test]
 fn correlations() {
     let correlate = |n: usize, m: usize, mode| {
         let (a, v) = (
@@ -169,7 +232,12 @@ fn correlations() {
         );
         // SAFETY: as above.
         let integers = values::<i64>(&unsafe { super::correlate(&a, &v, mode).unwrap() });
-        assert!(floats.iter().zip(&integers).all(|(x, y)| 2.0 * x == *y as f64));
+        assert!(
+            floats
+                .iter()
+                .zip(&integers)
+                .all(|(x, y)| 2.0 * x == *y as f64)
+        );
         integers
     };
     use CorrelateMode::*;

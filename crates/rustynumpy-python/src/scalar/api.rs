@@ -87,10 +87,19 @@ unsafe fn new_void<'py>(
         // SAFETY: guaranteed by the caller.
         return unsafe { crate::array::element::getitem(py, dtype, data) };
     }
-    // SAFETY: every field is set before the object is used. An owned copy gets
-    // its own references.
+    // SAFETY: the type has the layout of `void`. Every field is set before the object
+    // is used. An owned copy gets its own references.
     unsafe {
         let ty = descr.typeobj().as_type_ptr();
+        // C code can make a dtype with any type at all. In NumPy its scalars end up in
+        // memory that is too small for them.
+        if ffi::PyType_IsSubtype(ty, super::type_for(TypeNum::Void)) == 0 {
+            return Err(pyo3::exceptions::PyTypeError::new_err(format!(
+                "{} cannot be the type of a structured scalar because it does not derive from \
+                 `np.void`",
+                descr.typeobj().repr()?.to_string_lossy()
+            )));
+        }
         let ptr = ((*ty).tp_alloc.expect("types have tp_alloc"))(ty, 0);
         let obj = Bound::from_owned_ptr_or_err(py, ptr)?;
         let void = ptr.cast::<VoidScalarObject>();

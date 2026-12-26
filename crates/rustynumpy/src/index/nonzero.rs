@@ -5,7 +5,7 @@
 use super::indices::{INTP, Line};
 use crate::alloc::Allocated;
 use crate::dims::Dims;
-use crate::dtype::DType;
+use crate::dtype::{DType, TypeNum};
 use crate::error::{Error, Result};
 use crate::flags::Order;
 use crate::raw::RawArray;
@@ -55,6 +55,18 @@ impl<T: Copy + BitAnd<Output = T> + PartialEq + From<bool>> Truth for Bits<T> {
         // SAFETY: eight elements have as many words as one has bytes.
         let word = |i: usize| unsafe { items.cast::<u64>().add(i).read_unaligned() };
         (0..size_of::<T>()).fold(0, |bits, i| bits | word(i)) & self.word == 0
+    }
+}
+
+/// Strings of this many bytes are true if any of them is not zero.
+struct Text(usize);
+
+impl Truth for Text {
+    #[inline(always)]
+    unsafe fn test(&self, item: *const u8) -> Result<bool> {
+        // SAFETY: an element has this many bytes.
+        let bytes = unsafe { std::slice::from_raw_parts(item, self.0) };
+        Ok(bytes.iter().any(|&byte| byte != 0))
     }
 }
 
@@ -125,6 +137,10 @@ macro_rules! with_truth {
                     mask,
                     word: mask as u64,
                 };
+                $body
+            }
+            (_, size) if matches!(dtype.num(), TypeNum::String | TypeNum::Unicode) => {
+                let $truth = Text(size);
                 $body
             }
             _ => {
@@ -283,7 +299,8 @@ unsafe fn locate(
                 break;
             }
             index[axis] = 0;
-            row = row.wrapping_offset(-(array.strides[axis] * outer[axis]));
+            let back = array.strides[axis].wrapping_mul(outer[axis]);
+            row = row.wrapping_offset(back.wrapping_neg());
         }
     }
 }

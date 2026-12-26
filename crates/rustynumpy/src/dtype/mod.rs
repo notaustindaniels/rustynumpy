@@ -306,7 +306,8 @@ impl Drop for Descr {
     /// Drops the levels of nested dtypes one after the other. A chain of a hundred
     /// thousand subarrays of subarrays would overflow the stack otherwise.
     fn drop(&mut self) {
-        if self.ext.is_none() && !matches!(self.detail, Detail::Subarray { .. } | Detail::Struct { .. })
+        if self.ext.is_none()
+            && !matches!(self.detail, Detail::Subarray { .. } | Detail::Struct { .. })
         {
             return;
         }

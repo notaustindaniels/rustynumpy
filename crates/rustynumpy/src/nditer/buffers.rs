@@ -28,6 +28,8 @@ pub(super) struct Buffers {
     /// The number of elements buffers have room for. Without any buffers, the
     /// number of elements to handle at a time.
     pub capacity: isize,
+    /// Whether they start with zeros.
+    pub zeroed: bool,
     /// Elements in the current inner loop. 0 also means that the buffers hold
     /// nothing.
     pub size: isize,
@@ -75,6 +77,12 @@ impl BufferedOperand {
 }
 
 impl Buffers {
+    /// Where in the iteration the elements in the buffers start. The axes stay there
+    /// while the buffers are in use.
+    pub fn start(&self) -> isize {
+        self.iterend - (self.reduce_pos + 1) * self.size
+    }
+
     /// The end of all inner loops that can run before the buffers are filled
     /// again.
     pub fn loop_end(&self) -> isize {
@@ -123,6 +131,8 @@ struct Layout {
     /// The operand's stride, or `None` if several axes must be walked.
     stride: Option<isize>,
     buffer_stride: isize,
+    /// How many of the elements belong to one step of the outer loop.
+    per_step: isize,
 }
 
 impl Layout {
@@ -136,12 +146,14 @@ impl Layout {
                 count: buffers.outer_size,
                 stride: Some(op.axis_stride),
                 buffer_stride: op.outer_stride,
+                per_step: 1,
             };
         }
         let mut layout = Layout {
             count,
             stride: None,
             buffer_stride: buffers.strides[iop],
+            per_step: buffers.size,
         };
         if is_reduced {
             // All steps of the outer loop see the same elements.
@@ -204,6 +216,51 @@ impl Layout {
     }
 }
 
+/// The mask of an operand that is being written back.
+struct Mask {
+    start: *mut u8,
+    /// The strides of the mask in the inner loop and in the outer one. NumPy uses the
+    /// first of them for all elements, so that from the second step of the outer loop
+    /// on it takes the wrong ones, which can lie outside of the mask.
+    stride: isize,
+    outer_stride: isize,
+    /// How many elements of the operand belong to one step of the outer loop.
+    per_step: isize,
+}
+
+impl Mask {
+    /// Calls `f(i, n)` for all runs of elements to be written among the `len` that
+    /// follow the first `done` ones. `i` counts from there.
+    ///
+    /// # Safety
+    /// The mask must be readable for all of them.
+    unsafe fn for_each_run(
+        &self,
+        done: isize,
+        len: usize,
+        mut f: impl FnMut(isize, usize) -> Result<()>,
+    ) -> Result<()> {
+        let end = done + len as isize;
+        let mut at = done;
+        while at < end {
+            let (step, inner) = (at / self.per_step, at % self.per_step);
+            let n = (self.per_step - inner).min(end - at);
+            let offset = step * self.outer_stride + inner * self.stride;
+            // SAFETY: guaranteed by the caller.
+            unsafe {
+                for_true_runs(
+                    self.start.wrapping_offset(offset),
+                    self.stride,
+                    n as usize,
+                    |i, n| f(at - done + i as isize, n),
+                )?
+            };
+            at += n;
+        }
+        Ok(())
+    }
+}
+
 impl State {
     /// Finds the axes to walk in one inner loop, or in the double loop of a
     /// reduction, and the operands that need a buffer for that
@@ -212,7 +269,7 @@ impl State {
     /// Merging one more axis makes inner loops longer, but operands may have to
     /// be buffered for it. The cost of a setup is taken to be the number of inner
     /// loops times one more than the number of buffers.
-    pub(super) fn find_buffering_setup(&mut self, buffer_size: usize) {
+    pub(super) fn find_buffering_setup(&mut self, buffer_size: usize, zeroed: bool) {
         let nop = self.nop;
         let max_size = match isize::try_from(buffer_size) {
             Ok(0) => DEFAULT_BUFFER_SIZE as isize,
@@ -332,6 +389,7 @@ impl State {
         }
         self.buffers = Some(Box::new(Buffers {
             capacity: best_size,
+            zeroed,
             size: 0,
             iterend: 0,
             reduce_pos: 0,
@@ -427,7 +485,8 @@ impl State {
         let mut allocate = || -> Result<()> {
             for (iop, op) in buffers.ops.iter_mut().enumerate() {
                 if !self.op_itflags[iop].contains(OpItFlags::BUFNEVER) {
-                    op.memory = Some(new_buffer(&self.dtypes[iop], buffers.capacity)?);
+                    let (count, zeroed) = (buffers.capacity, buffers.zeroed);
+                    op.memory = Some(new_buffer(&self.dtypes[iop], count, zeroed)?);
                 }
             }
             Ok(())
@@ -472,12 +531,17 @@ impl State {
                 let mask = match self.maskop {
                     Some(maskop) if itflags.contains(OpItFlags::WRITEMASKED) => {
                         let is_buffered = !self.op_itflags[maskop].contains(OpItFlags::BUFNEVER);
-                        let start = if is_buffered {
-                            buffers.ops[maskop].buffer()
-                        } else {
-                            self.data_ptrs[maskop]
-                        };
-                        Some((start, buffers.strides[maskop]))
+                        let op = &buffers.ops[maskop];
+                        Some(Mask {
+                            start: if is_buffered {
+                                op.buffer()
+                            } else {
+                                self.data_ptrs[maskop]
+                            },
+                            stride: buffers.strides[maskop],
+                            outer_stride: op.outer_stride,
+                            per_step: layout.per_step,
+                        })
                     }
                     _ => None,
                 };
@@ -491,22 +555,13 @@ impl State {
                         // SAFETY: the caller vouches for the operand. The buffer has
                         // at least `count` elements, and so has the mask.
                         unsafe {
-                            match mask {
+                            match &mask {
                                 None => write.run(src, stride, ptr, op_stride, n),
-                                Some((mask, mask_stride)) => {
-                                    let mask = mask.wrapping_offset(done * mask_stride);
-                                    for_true_runs(mask, mask_stride, n, |i, n| {
-                                        let i = i as isize;
-                                        let src = src.wrapping_offset(i * stride);
-                                        write.run(
-                                            src,
-                                            stride,
-                                            ptr.wrapping_offset(i * op_stride),
-                                            op_stride,
-                                            n,
-                                        )
-                                    })
-                                }
+                                Some(mask) => mask.for_each_run(done, n, |i, n| {
+                                    let src = src.wrapping_offset(i * stride);
+                                    let ptr = ptr.wrapping_offset(i * op_stride);
+                                    write.run(src, stride, ptr, op_stride, n)
+                                }),
                             }
                         }
                     },
@@ -548,7 +603,9 @@ impl State {
         count = count.min(self.iterend - self.iterindex).max(0);
         buffers.size = count;
         if count == 0 {
+            // `np.nditer` offers current elements in some cases even if there are none.
             buffers.iterend = self.iterindex;
+            self.rewind_buffers();
             return Ok(());
         }
         if self.itflags.contains(ItFlags::REDUCE) {
@@ -668,14 +725,14 @@ impl State {
     }
 }
 
-/// Memory for `count` elements, zeroed if they can hold references.
-pub(super) fn new_buffer(dtype: &DType, count: isize) -> Result<Buffer> {
+/// Memory for `count` elements, zeroed if that is wanted or they can hold references.
+fn new_buffer(dtype: &DType, count: isize, zeroed: bool) -> Result<Buffer> {
     let size = dtype
         .itemsize()
         .checked_mul(count as usize)
         .filter(|&size| size <= isize::MAX as usize);
     let buffer = match size {
-        Some(size) if dtype.needs_init() || dtype.has_refs() => Buffer::zeroed(size),
+        Some(size) if zeroed || dtype.needs_init() || dtype.has_refs() => Buffer::zeroed(size),
         Some(size) => Buffer::uninit(size),
         None => return Err(Error::memory("")),
     };

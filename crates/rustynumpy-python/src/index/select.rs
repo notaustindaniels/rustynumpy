@@ -338,17 +338,14 @@ pub fn compress<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>>
 pub fn repeat<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let ([repeats], [axis]) = args.parse_c("repeat", ["repeats"], ["axis"])?;
     let axis = axis_arg(axis)?;
-    let repeats = convert(repeats, &DType::intp(), Casting::Safe)?;
-    let repeats: &RawArray = repeats.borrow();
-    if repeats.ndim() > 1 {
-        return Err(PyValueError::new_err("object too deep for desired array"));
-    }
+    // Errors in the counts come before those in the axis.
+    let wanted = Wanted::from(&DType::intp());
+    let (repeats, _) = from_any(repeats, &wanted, 0, 1, Requirements::NONE)?;
     let (array, axis) = along_axis(slf, axis)?;
-    let raw = array.raw();
-    let needs_api = raw.dtype.needs_api() || repeats.dtype.needs_api();
-    let result = detach_unless(slf.py(), needs_api, raw.size(), || {
+    let (raw, repeats) = (array.raw(), repeats.raw());
+    let result = detach_unless(slf.py(), raw.dtype.needs_api(), raw.size(), || {
         // SAFETY: the arrays are valid.
-        unsafe { index::repeat(&raw, repeats, Some(axis as isize)) }
+        unsafe { index::repeat(&raw, &*repeats, Some(axis as isize)) }
     });
     finish(&array, Some(result.or_raise()?), None)
 }

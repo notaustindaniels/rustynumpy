@@ -160,10 +160,16 @@ impl MapIter {
     /// the dimensions of the index arrays somewhere else than first, and
     /// broadcasts it to [`shape`](Self::shape).
     pub fn broadcast(&self, other: &RawArray) -> Result<RawArray> {
-        let strides = self
-            .axes
-            .strides_for_operand(&other.shape, &other.strides)
-            .ok_or_else(|| Error::value("array is not broadcastable to correct shape"))?;
+        let strides = if self.axes.consec != 0 {
+            // NumPy reshapes the operand before it moves the axes, which drops extra
+            // leading ones. (It works by luck, as there is no room for these where
+            // the new shape is put together, and only for some results.)
+            self.axes.strides_for_value(other)
+        } else {
+            self.axes.strides_for_operand(&other.shape, &other.strides)
+        };
+        let strides =
+            strides.ok_or_else(|| Error::value("array is not broadcastable to correct shape"))?;
         Ok(RawArray::new(
             other.data,
             &self.axes.shape,
@@ -380,6 +386,31 @@ mod tests {
         let items = vec![all, ints(&[0, 2, 2], &[3])];
         add_at(&floats(&mut a, &[2, 3]), items, &floats(&mut b, &[2, 3])).unwrap();
         assert_eq!(a, [1.0, 0.0, 5.0, 10.0, 0.0, 50.0]);
+    }
+
+    #[test]
+    fn extra_leading_axes_of_operands() {
+        // np.add.at(np.zeros((3, 4)), (slice(None), 3), [[1, 2, 3]])
+        let (mut a, mut b) = ([0.0; 12], [1.0, 2.0, 3.0]);
+        let (raw, b) = (floats(&mut a, &[3, 4]), floats(&mut b, &[1, 3]));
+        let all = IndexItem::Slice {
+            start: None,
+            stop: None,
+            step: None,
+        };
+        add_at(&raw, vec![all, IndexItem::Integer(3)], &b).unwrap();
+        // Only if axes are moved, though.
+        let error = add_at(
+            &raw,
+            vec![ints(&[0, 1, 2], &[3]), IndexItem::Integer(3)],
+            &b,
+        );
+        assert_eq!(
+            error.unwrap_err().message(),
+            "array is not broadcastable to correct shape"
+        );
+        assert_eq!([a[3], a[7], a[11]], [1.0, 2.0, 3.0]);
+        assert_eq!(a.iter().sum::<f64>(), 6.0);
     }
 
     #[test]

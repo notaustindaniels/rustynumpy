@@ -103,6 +103,17 @@ pub enum Order {
     Keep = 2,
 }
 
+/// `NPY_COPYMODE`: whether a function may answer with the memory of its argument.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[repr(i32)]
+pub enum CopyMode {
+    /// Fail if there would have to be a copy.
+    Never = 0,
+    Always = 1,
+    #[default]
+    IfNeeded = 2,
+}
+
 /// `NPY_CASTING`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 #[repr(i32)]

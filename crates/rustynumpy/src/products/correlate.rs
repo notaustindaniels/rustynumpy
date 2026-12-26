@@ -29,7 +29,9 @@ impl Correlation {
     pub fn new(a: usize, v: usize, mode: CorrelateMode) -> Result<Correlation> {
         for (len, name) in [(a, "first"), (v, "second")] {
             if len == 0 {
-                return Err(Error::value(format!("{name} array argument cannot be empty")));
+                return Err(Error::value(format!(
+                    "{name} array argument cannot be empty"
+                )));
             }
         }
         let (long, short) = (a.max(v), a.min(v));

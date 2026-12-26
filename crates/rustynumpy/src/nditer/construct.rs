@@ -84,7 +84,7 @@ impl NdIter {
             iter.replace_empty_operands()?;
         }
         if iter.itflags.contains(ItFlags::BUFFER) {
-            iter.find_buffering_setup(options.buffer_size);
+            iter.find_buffering_setup(options.buffer_size, options.zero_buffers);
             iter.find_transfers()?;
             if !iter.itflags.contains(ItFlags::DELAYBUF) {
                 iter.allocate_buffers()?;

@@ -190,7 +190,12 @@ unsafe fn binary(operation: ObjBinary, a: ObjPtr, b: ObjPtr) -> Result<ObjPtr> {
             return Ok(new(match (operation, x, y) {
                 (ObjBinary::Add, Value::Int(x), Value::Int(y)) => Value::Int(x + y),
                 (ObjBinary::Add, Value::Str(x), Value::Str(y)) => Value::Str(x + &y),
-                (ObjBinary::Add, Value::Float(x), Value::Float(y)) => Value::Float(x + y),
+                (ObjBinary::Subtract, Value::Int(x), Value::Int(y)) => Value::Int(x - y),
+                (ObjBinary::Add | ObjBinary::Subtract, x, y) => match (number(&x), number(&y)) {
+                    (Some(x), Some(y)) if operation == ObjBinary::Add => Value::Float(x + y),
+                    (Some(x), Some(y)) => Value::Float(x - y),
+                    _ => return Err(unsupported(operation)),
+                },
                 (ObjBinary::Multiply, Value::Int(x), Value::Int(y)) => Value::Int(x * y),
                 (ObjBinary::Multiply, Value::Str(x), Value::Int(y)) => {
                     Value::Str(x.repeat(y as usize))

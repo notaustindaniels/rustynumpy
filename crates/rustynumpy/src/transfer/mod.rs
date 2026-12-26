@@ -25,7 +25,7 @@ mod vstring;
 pub use assign::{
     assign_array, assign_scalar, assign_zero, cast_element, cast_raw_arrays, check_cast,
     check_scalar_cast, check_writeable, copy_as_flat, copy_element, fill_with_object,
-    is_copy_aligned, is_same_view, to_new,
+    invalid_cast_error, is_copy_aligned, is_same_view, to_new,
 };
 pub use copy::swap_bytes;
 pub(crate) use datetime::describe_error;
@@ -55,6 +55,11 @@ bit_flags! {
         /// says. Set for the boolean loops of `logical_and` and friends, where
         /// that cast is what defines the truth value.
         FORCE_CAST_INPUTS = 0x10;
+        /// An error does not end the iteration that calls the loop: the other elements
+        /// are computed as well, and the last error is raised in the end. All that the
+        /// older loops of NumPy can do is to leave an exception behind, which nobody
+        /// looks for before.
+        DEFERS_ERRORS = 0x20;
     }
 }
 

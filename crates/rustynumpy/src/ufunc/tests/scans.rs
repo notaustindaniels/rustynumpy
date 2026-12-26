@@ -230,3 +230,30 @@ fn floating_point_errors_name_the_method() {
         ["Runtime: divide by zero encountered in accumulate"]
     );
 }
+
+#[test]
+fn other_rows_are_computed_after_errors() {
+    let times = integers("m8[s]", &[2, 3], &[i64::MAX, 1, 2, 3, 4, 5]);
+    for (dtype, expected) in [
+        ("m8[s]", "<m8[s][2,3] 9223372036854775807 0 0 3 7 12"),
+        // This is a copy, which is not written back.
+        (">m8[s]", ">m8[s][2,3] 0 0 0 0 0 0"),
+    ] {
+        let out = integers(dtype, &[2, 3], &[0; 6]);
+        let args = AccumulateArgs {
+            axes: ReduceAxes::One(1),
+            out: Some(&out),
+            ..AccumulateArgs::new(&times)
+        };
+        assert_eq!(show(accumulate("add", args)), OVERFLOW);
+        assert_eq!(show(out), expected);
+    }
+    let times = integers("m8[s]", &[4], &[i64::MAX, 1, 2, 3]);
+    let out = integers("m8[s]", &[2], &[0; 2]);
+    let args = AccumulateArgs {
+        out: Some(&out),
+        ..AccumulateArgs::new(&times)
+    };
+    assert_eq!(show(reduceat("add", args, &[0, 2])), OVERFLOW);
+    assert_eq!(show(out), "<m8[s][2] 9223372036854775807 5");
+}

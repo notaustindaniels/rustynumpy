@@ -6,8 +6,8 @@
 
 use super::division::{FloorDivide, divmod, fmod, remainder};
 use super::drive::{
-    Column, binary_in_order, broadcast_value, custom, fill, independent, map, map_in_order,
-    preserving_flags, quiet, reducing, unary, zip, zip_commutative, zip_in_order, zip2_in_order,
+    Column, broadcast_value, custom, fill, independent, map, map_in_order, preserving_flags, quiet,
+    reducing, unary, zip, zip_commutative, zip_in_order, zip2_in_order,
 };
 use super::isa::{avx2, avx512, avx512_exchanged, plain};
 use crate::error::{Error, Result};

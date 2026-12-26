@@ -5,7 +5,7 @@ use super::dispatch::{self, Classes};
 use super::operands::{self, LoopDtypes, Operand, Operands, Selection};
 use super::{ArrayMethod, Loop, LoopFlags, Ufunc};
 use crate::alloc::Allocated;
-use crate::dtype::DType;
+use crate::dtype::{DType, requested_class};
 use crate::error::{Error, Result};
 use crate::errstate;
 use crate::flags::Casting;
@@ -163,7 +163,8 @@ impl PreparedAt<'_> {
                         } else {
                             self.call(&inner, run)
                         }
-                    })
+                    })?;
+                    inner.finish()
                 })?;
             }
             iter.finish()
@@ -173,7 +174,7 @@ impl PreparedAt<'_> {
     /// Calls the loop for elements that need no cast.
     ///
     /// # Safety
-    /// See [`Loop::call`].
+    /// See [`Loop::call_part`].
     #[inline]
     unsafe fn call(&self, inner: &Loop<'_>, run: Run) -> Result<()> {
         let count = [run.count as isize];
@@ -183,9 +184,9 @@ impl PreparedAt<'_> {
             if self.other.is_some() {
                 let args = [item, run.other, item];
                 let steps = [step, run.other_stride, step];
-                inner.call(&self.dtypes, &args, &count, &steps)
+                inner.call_part(&self.dtypes, &args, &count, &steps)
             } else {
-                inner.call(&self.dtypes, &[item; 2], &count, &[step; 2])
+                inner.call_part(&self.dtypes, &[item; 2], &count, &[step; 2])
             }
         }
     }
@@ -225,14 +226,15 @@ impl PreparedAt<'_> {
                         let target = result.place(run.item);
                         if let Some(value) = &mut value {
                             let args = [first, value.load(run.other)?, target];
-                            inner.call(dtypes, &args, &[1], &[0; 3])?;
+                            inner.call_part(dtypes, &args, &[1], &[0; 3])?;
                         } else {
-                            inner.call(dtypes, &[first, target], &[1], &[0; 2])?;
+                            inner.call_part(dtypes, &[first, target], &[1], &[0; 2])?;
                         }
                         result.store(run.item)
                     }
                 })
-            })
+            })?;
+            inner.finish()
         })
     }
 }
@@ -254,15 +256,27 @@ fn each_element(run: Run, mut f: impl FnMut(Run) -> Result<()>) -> Result<()> {
     Ok(())
 }
 
+/// The dtype that the loop gets to see. The iterator of NumPy takes generic units for a
+/// request to keep the dtype of the array, so that loops misread times whose bytes are
+/// swapped.
+fn buffer_dtype<'a>(array: &'a RawArray, dtype: &'a DType) -> &'a DType {
+    match requested_class(dtype) {
+        Some(class) if class == array.dtype.num() => &array.dtype,
+        _ => dtype,
+    }
+}
+
 /// How an element gets to the loop: directly, or through a buffer.
 struct Buffered(Option<(Box<dyn Transfer>, Allocated)>);
 
 impl Buffered {
     fn input(array: &RawArray, dtype: &DType) -> Result<Buffered> {
+        let dtype = buffer_dtype(array, dtype);
         Buffered::new(array, dtype, &array.dtype, dtype)
     }
 
     fn output(array: &RawArray, dtype: &DType) -> Result<Buffered> {
+        let dtype = buffer_dtype(array, dtype);
         Buffered::new(array, dtype, dtype, &array.dtype)
     }
 

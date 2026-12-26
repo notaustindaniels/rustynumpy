@@ -97,6 +97,12 @@ impl RawArray {
         self.flags.contains(ArrayFlags::F_CONTIGUOUS)
     }
 
+    /// Fortran-contiguous, but not C-contiguous at the same time (`PyArray_ISFORTRAN`).
+    #[inline]
+    pub fn is_fortran(&self) -> bool {
+        self.is_f_contiguous() && !self.is_c_contiguous()
+    }
+
     #[inline]
     pub fn is_aligned(&self) -> bool {
         self.flags.contains(ArrayFlags::ALIGNED)
@@ -140,6 +146,20 @@ impl RawArray {
         self.flags.set(ArrayFlags::F_CONTIGUOUS, f);
         let aligned = is_aligned_for(self.data, &self.shape, &self.strides, self.dtype.alignment());
         self.flags.set(ArrayFlags::ALIGNED, aligned);
+    }
+
+    /// The same memory with other axes. It is up to the caller that they do not lead
+    /// out of the array.
+    pub fn with_layout(&self, shape: &[isize], strides: &[isize]) -> RawArray {
+        let mut out = RawArray {
+            data: self.data,
+            shape: Dims::from_slice(shape),
+            strides: Dims::from_slice(strides),
+            dtype: self.dtype.clone(),
+            flags: self.flags.without(ArrayFlags::OWNDATA | ArrayFlags::WRITEBACKIFCOPY),
+        };
+        out.update_flags();
+        out
     }
 
     /// Same memory seen with other axes; `axes` is a permutation.
@@ -309,8 +329,8 @@ impl<const N: usize> StridedLoop<N> {
         for (dim, strides) in this.shape.iter().zip(this.strides.iter_mut()) {
             if strides[0] < 0 {
                 for (p, s) in this.data.iter_mut().zip(strides.iter_mut()) {
-                    *p = p.wrapping_offset(*s * (dim - 1));
-                    *s = -*s;
+                    *p = p.wrapping_offset(s.wrapping_mul(dim - 1));
+                    *s = s.wrapping_neg();
                 }
             }
         }
@@ -348,6 +368,13 @@ impl<const N: usize> StridedLoop<N> {
     fn collect(shape: &[isize], ops: [(*mut u8, &[isize]); N]) -> StridedLoop<N> {
         let mut this =
             StridedLoop { shape: Dims::new(), strides: SmallVec::new(), data: ops.map(|(p, _)| p) };
+        if shape.contains(&0) {
+            // The strides of arrays without elements may be anything, even numbers that are
+            // too large to compute with.
+            this.shape.push(0);
+            this.strides.push([0; N]);
+            return this;
+        }
         for (axis, &dim) in shape.iter().enumerate().rev() {
             if dim != 1 {
                 this.shape.push(dim);
@@ -407,7 +434,8 @@ impl<const N: usize> StridedLoop<N> {
                 }
                 index[axis] = 0;
                 for k in 0..N {
-                    ptrs[k] = ptrs[k].wrapping_offset(-self.strides[axis][k] * (self.shape[axis] - 1));
+                    let distance = self.strides[axis][k].wrapping_mul(self.shape[axis] - 1);
+                    ptrs[k] = ptrs[k].wrapping_offset(distance.wrapping_neg());
                 }
                 axis += 1;
             }
@@ -457,6 +485,9 @@ mod tests {
         assert_eq!(runs(&[2, 3], &[32, 8]), [(0, 8, 3), (32, 8, 3)]);
         assert_eq!(runs(&[], &[]), [(0, 0, 1)]);
         assert_eq!(runs(&[0, 3], &[24, 8]), []);
+        // Strides without a meaning.
+        assert_eq!(runs(&[3, 0, 2], &[isize::MIN, 1, isize::MAX]), []);
+        assert_eq!(runs(&[1, 3, 1], &[isize::MIN, 8, isize::MAX]), [(0, 8, 3)]);
         assert_eq!(runs(&[4], &[-8]), [(-24, 8, 4)]);
     }
 

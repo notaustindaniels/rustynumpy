@@ -622,3 +622,103 @@ fn single_numbers_take_a_short_cut() {
     call("sqrt", &[(&integer).into()]).unwrap();
     assert_eq!(number(find("sqrt"), TypeNum::Long), None);
 }
+
+/// The loops for times and those for integer powers leave their errors for the end.
+#[test]
+fn everything_else_is_computed_after_errors() {
+    const POWER: &str = "ValueError: Integers to negative integer powers are not allowed.";
+    // 16 of the 40 elements fit into a buffer.
+    let buffered = |name: &str, a: &RawArray, b: &RawArray, out: &str| {
+        let out = integers(out, &[40], &[-5; 40]);
+        let inputs = [a.into(), b.into()];
+        let args = CallArgs {
+            outputs: &[Some(&out)],
+            buffer_size: 16,
+            ..CallArgs::new(&inputs)
+        };
+        (show(call_with(name, args)), elements(&out))
+    };
+    let numbers = |dtype: &str, large: &[(usize, i64)]| {
+        let mut values: Vec<i64> = (0..40).collect();
+        large.iter().for_each(|&(i, value)| values[i] = value);
+        integers(dtype, &[40], &values)
+    };
+    let expected = |error: &str, f: &dyn Fn(i64) -> i64| {
+        let values: Vec<String> = (0..40).map(|i| f(i).to_string()).collect();
+        (error.to_string(), values)
+    };
+    let one = integers("m8[s]", &[], &[1]);
+    let times = numbers(">m8[s]", &[(20, i64::MAX)]);
+    assert_eq!(
+        buffered("add", &times, &one, "m8[s]"),
+        expected(OVERFLOW, &|i| if (20..32).contains(&i) {
+            -5
+        } else {
+            i + 1
+        })
+    );
+    // Results that have to be cast have a buffer. It keeps what was in it.
+    let sum = |i| if (18..32).contains(&i) { i - 15 } else { i + 1 };
+    let times = numbers(">m8[s]", &[(18, i64::MAX)]);
+    assert_eq!(
+        buffered("add", &times, &one, "m8[ns]"),
+        expected(OVERFLOW, &|i| sum(i) * 1_000_000_000)
+    );
+    // In NumPy it can have any contents at first.
+    let times = numbers(">m8[s]", &[(3, i64::MAX)]);
+    assert_eq!(
+        buffered("add", &times, &one, "m8[ms]"),
+        expected(OVERFLOW, &|i| if (3..16).contains(&i) {
+            0
+        } else {
+            (i + 1) * 1000
+        })
+    );
+    // A cast that fails is the end.
+    let times = numbers(">m8[s]", &[(18, i64::MAX), (36, 1 << 62)]);
+    assert_eq!(
+        buffered("add", &times, &one, "m8[ns]"),
+        expected(
+            "OverflowError: Overflow when converting between datetime64 units",
+            &|i| if i < 36 { sum(i) * 1_000_000_000 } else { -5 }
+        )
+    );
+    let mut exponents = [2; 40];
+    exponents[17] = -1;
+    assert_eq!(
+        buffered(
+            "power",
+            &numbers(">i8", &[]),
+            &integers("i8", &[40], &exponents),
+            "i8"
+        ),
+        expected(POWER, &|i| if (17..32).contains(&i) { -5 } else { i * i })
+    );
+
+    // Every row is computed by itself.
+    let times = integers("m8[s]", &[2, 3], &[i64::MAX, 1, 2, 3, 4, 5]);
+    let [left, right] = [0, 1].map(|offset| view(&times, offset, &[2, 2], &[3, 1]));
+    let sums = integers("m8[s]", &[2, 3], &[0; 6]);
+    let out = view(&sums, 1, &[2, 2], &[3, 1]);
+    let inputs = [(&left).into(), (&right).into()];
+    let args = CallArgs {
+        outputs: &[Some(&out)],
+        ..CallArgs::new(&inputs)
+    };
+    assert_eq!(show(call_with("add", args)), OVERFLOW);
+    assert_eq!(show(sums), "<m8[s][2,3] 0 0 0 0 7 9");
+
+    // So is every part that a mask leaves.
+    let powers = integers("i8", &[4], &[9; 4]);
+    let bases = integers("i8", &[4], &[2, 3, 4, 5]);
+    let exponents = integers("i8", &[4], &[-1, 1, 3, 2]);
+    let mask = array("?", &[4], &[1.0, 0.0, 1.0, 1.0]);
+    let inputs = [(&bases).into(), (&exponents).into()];
+    let args = CallArgs {
+        outputs: &[Some(&powers)],
+        where_: Some(&mask),
+        ..CallArgs::new(&inputs)
+    };
+    assert_eq!(show(call_with("power", args)), POWER);
+    assert_eq!(show(powers), "<i8[4] 9 9 64 25");
+}

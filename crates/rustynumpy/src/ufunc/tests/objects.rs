@@ -137,8 +137,10 @@ fn numbers_as_strings() {
     let [short, long] = &numbers;
     assert_eq!(add(short, short), "1.51.5");
     assert_eq!(add(short, long), "1.51234567890123456789");
-    // SAFETY: nobody uses them any more.
-    objects.map(|object| unsafe { testing::release(object) });
+    for object in objects {
+        // SAFETY: nobody uses them any more.
+        unsafe { testing::release(object) };
+    }
 }
 
 #[test]

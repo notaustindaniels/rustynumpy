@@ -1,8 +1,9 @@
 //! `np.maximum`, `np.minimum`, `np.fmax` and `np.fmin` for floating point numbers, ported
 //! from `loops_minmax.dispatch.c.src`.
 //!
-//! The order in which a reduction combines the elements matters only for the sign of a
-//! zero. It depends on the instruction set, as in NumPy.
+//! Zeros of different signs are equal, so which one is the result depends on the order of
+//! the operands, and for reductions on the order in which they combine the elements. Both
+//! differ between instruction sets, and are as in NumPy's binaries for x86-64.
 
 use super::drive::{Column, broadcast_value, independent, is_reduction, zip};
 use super::isa::Body;
@@ -46,9 +47,7 @@ impl<T: Float, const MAX: bool, const IGNORE_NAN: bool> Body for Extremum<T, MAX
 /// The function for two numbers.
 ///
 /// This is what the instructions `maxps` and `minps` compute, followed by one selection:
-/// equal values, such as zeros of different sign, give `b`. NumPy calls the C functions
-/// `fmax` and `fmin` for the elements that do not fill a vector. They have the same rule,
-/// but C compilers swap their arguments in some places.
+/// equal values, such as zeros of different sign, give `b`.
 #[inline(always)]
 fn extremum<T: Float, const MAX: bool, const IGNORE_NAN: bool>(a: T, b: T) -> T {
     let greater = if MAX { a > b } else { a < b };
@@ -94,6 +93,28 @@ fn is_ordered<T: Float>(x: T) -> bool {
     x == x
 }
 
+/// For which elements after the last whole vector the operands of [`extremum`] are
+/// exchanged, as a mask that starts with the first of them.
+///
+/// NumPy calls the C functions `fmax` and `fmin` where it does not use vectors. The
+/// compiler replaced the calls by instructions, and because it considers the functions to
+/// be commutative, it chose an order of the operands for each copy of the code.
+#[inline(always)]
+fn exchanged<T, const N: usize>(strides: [isize; 3]) -> u32 {
+    if !cfg!(target_arch = "x86_64") {
+        return 0;
+    }
+    let contiguous = strides == [size_of::<T>() as isize; 3];
+    match (size_of::<T>(), N) {
+        (4, 4) | (8, 4) => 0b11,
+        (4, 8) if contiguous => 0b1111,
+        (4, 16) if contiguous => 0b1,
+        (8, 8) if contiguous => 0b11_0111,
+        (8, 8) if strides.iter().all(|&stride| stride >= 0) => 0b1,
+        _ => 0,
+    }
+}
+
 /// The loop for two inputs, `N` elements at a time.
 ///
 /// # Safety
@@ -113,29 +134,54 @@ unsafe fn elementwise<T: Float, const MAX: bool, const IGNORE_NAN: bool, const N
         // SAFETY: called with an input that is contiguous.
         move |i: usize| unsafe { p.cast::<T>().add(i).cast::<[T; N]>().read() }
     };
-    // SAFETY: forwarded from the caller. The conditions are those of `overlapping`.
+    let exchanged = if IGNORE_NAN {
+        exchanged::<T, N>([a.1, b.1, r.1])
+    } else {
+        0
+    };
+    // SAFETY: forwarded from the caller. The conditions are those of `overlapping`, and
+    // independent elements may be computed in any order.
     unsafe {
-        if n >= N && r.1 == size && independent::<T, T>(a, r, n) && independent::<T, T>(b, r, n) {
+        let independent = independent::<T, T>(a, r, n) && independent::<T, T>(b, r, n);
+        if n >= N && r.1 == size && independent {
+            let to = r.0.cast();
             if a.1 == size && b.1 == size {
-                return overlapping::<T, MAX, IGNORE_NAN, N>(load(a), load(b), r.0.cast(), n);
+                let (x, y) = (load(a), load(b));
+                return overlapping::<T, MAX, IGNORE_NAN, N>(x, y, to, n, exchanged);
             }
             if a.1 == size
                 && let Some(y) = broadcast_value::<T, T>(b, r, n)
             {
-                return overlapping::<T, MAX, IGNORE_NAN, N>(load(a), |_| [y; N], r.0.cast(), n);
+                let (x, y) = (load(a), |_| [y; N]);
+                return overlapping::<T, MAX, IGNORE_NAN, N>(x, y, to, n, exchanged);
             }
             if b.1 == size
                 && let Some(x) = broadcast_value::<T, T>(a, r, n)
             {
-                return overlapping::<T, MAX, IGNORE_NAN, N>(|_| [x; N], load(b), r.0.cast(), n);
+                let (x, y) = (|_| [x; N], load(b));
+                return overlapping::<T, MAX, IGNORE_NAN, N>(x, y, to, n, exchanged);
             }
         }
-        zip(extremum::<T, MAX, IGNORE_NAN>).run::<0>(args, dims, steps);
+        let f = zip(extremum::<T, MAX, IGNORE_NAN>);
+        if exchanged == 0 || !independent {
+            return f.run::<0>(args, dims, steps);
+        }
+        let whole = n - n % N;
+        f.run::<0>(args, &[whole as isize], steps);
+        for i in whole..n {
+            let at = |k: usize| args[k].wrapping_offset(i as isize * steps[k]).cast::<T>();
+            let (x, y) = (at(0).read(), at(1).read());
+            at(2).write(if exchanged >> (i - whole) & 1 == 1 {
+                extremum::<T, MAX, IGNORE_NAN>(y, x)
+            } else {
+                extremum::<T, MAX, IGNORE_NAN>(x, y)
+            });
+        }
     }
 }
 
 /// Computes `n` elements of `r`, at least `N`. The functions give the operands for the
-/// elements from an index on.
+/// elements from an index on. For the last argument see [`exchanged`].
 ///
 /// # Safety
 /// `r` must be valid for writing them. See also [`vector::max`].
@@ -145,23 +191,30 @@ unsafe fn overlapping<T: Float, const MAX: bool, const IGNORE_NAN: bool, const N
     b: impl Fn(usize) -> [T; N],
     r: *mut T,
     n: usize,
+    exchanged: u32,
 ) {
-    let compute = |i: usize| {
+    let compute = |i: usize, exchanged: u32| {
+        let (x, y) = (a(i), b(i));
         // SAFETY: forwarded from the caller; `i + N` is at most `n`.
         unsafe {
-            let extrema = vector_extremum::<T, MAX, IGNORE_NAN, N>(a(i), b(i));
+            let mut extrema = vector_extremum::<T, MAX, IGNORE_NAN, N>(x, y);
+            for k in 0..N {
+                if exchanged >> k & 1 == 1 && x[k] == y[k] {
+                    extrema[k] = x[k];
+                }
+            }
             r.add(i).cast::<[T; N]>().write(extrema);
         }
     };
     let whole = n - n % N;
     for i in (0..whole).step_by(N) {
-        compute(i);
+        compute(i, 0);
     }
     if whole != n {
         // The last vector contains some elements for the second time. That is harmless even
         // if the result replaces an input: combining it with the other one again does not
         // change it.
-        compute(n - N);
+        compute(n - N, exchanged << (N - n % N));
     }
 }
 
@@ -217,8 +270,15 @@ unsafe fn reduce_slice<T: Float, const MAX: bool, const IGNORE_NAN: bool, const 
     let acc = black_box(acc);
     // SAFETY: forwarded from the caller.
     let acc = unsafe { across::<T, MAX, IGNORE_NAN, N>(acc) };
-    rest.iter()
-        .fold(acc, |acc, &x| extremum::<T, MAX, IGNORE_NAN>(acc, x))
+    // See `exchanged`.
+    let exchanged = IGNORE_NAN && cfg!(target_arch = "x86_64") && N > 2;
+    rest.iter().fold(acc, |acc, &x| {
+        if exchanged {
+            extremum::<T, MAX, IGNORE_NAN>(x, acc)
+        } else {
+            extremum::<T, MAX, IGNORE_NAN>(acc, x)
+        }
+    })
 }
 
 /// The extremum of the elements of one vector (`npyv_reduce_max_f32` and relatives).
@@ -304,7 +364,13 @@ fn reduce_strided<T: Float, const MAX: bool, const IGNORE_NAN: bool>(
     let whole = n - n % 8;
     for i in (8..whole).step_by(8) {
         for k in 0..8 {
-            m[k] = op(m[k], items.get(i + k));
+            let x = items.get(i + k);
+            // See `exchanged`.
+            m[k] = if IGNORE_NAN && cfg!(target_arch = "x86_64") {
+                op(x, m[k])
+            } else {
+                op(m[k], x)
+            };
         }
     }
     let first = op(op(m[0], m[1]), op(m[2], m[3]));

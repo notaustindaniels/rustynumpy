@@ -6,9 +6,10 @@
 use crate::dims::Dims;
 use crate::dtype::DType;
 use crate::error::{Error, Result};
-use crate::flags::Order;
+use crate::flags::{ArrayFlags, Order};
 use crate::raw::{RawArray, strides_for};
 use crate::refs;
+use crate::shape::Resize;
 use std::mem::ManuallyDrop;
 use std::ptr::NonNull;
 
@@ -195,6 +196,22 @@ impl Allocated {
         self.raw = RawArray::new(self.raw.data, shape, strides, self.raw.dtype.clone(), true);
     }
 
+    /// `arr.resize(shape)`: changes the number of elements in place. They keep their order in
+    /// memory. Surplus ones are dropped, and new ones are zero.
+    pub fn resize(&mut self, shape: &[isize]) -> Result<()> {
+        let Allocated { raw, buffer } = self;
+        raw.flags |= ArrayFlags::OWNDATA;
+        // SAFETY: the memory is ours alone.
+        let result = Resize::new(raw, shape).and_then(|resize| unsafe {
+            resize.run(raw, |_, size| match buffer.resize(size) {
+                Ok(()) => buffer.as_ptr(),
+                Err(_) => std::ptr::null_mut(),
+            })
+        });
+        raw.flags = raw.flags.without(ArrayFlags::OWNDATA);
+        result
+    }
+
     /// Hands over the memory and, with it, any references in the elements.
     pub fn into_parts(self) -> (RawArray, Buffer) {
         let mut this = ManuallyDrop::new(self);
@@ -280,7 +297,7 @@ pub fn strides_like(prototype: &RawArray, order: Order, itemsize: usize, shape: 
     let mut stride = itemsize as isize;
     for &axis in sorted_stride_perm(&prototype.strides).iter().rev() {
         strides[axis] = stride;
-        stride *= shape[axis];
+        stride = stride.wrapping_mul(shape[axis]);
     }
     strides
 }
@@ -289,7 +306,8 @@ pub fn strides_like(prototype: &RawArray, order: Order, itemsize: usize, shape: 
 /// (`PyArray_CreateSortedStridePerm`).
 pub fn sorted_stride_perm(strides: &[isize]) -> smallvec::SmallVec<[usize; 4]> {
     let mut perm: smallvec::SmallVec<[usize; 4]> = (0..strides.len()).collect();
-    perm.sort_by_key(|&axis| std::cmp::Reverse(strides[axis].unsigned_abs()));
+    // Meaningless strides may be the smallest integer, which stays negative in C, too.
+    perm.sort_by_key(|&axis| std::cmp::Reverse(strides[axis].wrapping_abs()));
     perm
 }
 

@@ -296,11 +296,6 @@ impl<T: Copy> Column<T> {
         self.len
     }
 
-    #[inline(always)]
-    pub(super) fn stride(self) -> isize {
-        self.stride
-    }
-
     /// The element at `i`, which must be less than the length.
     #[inline(always)]
     pub(super) fn get(self, i: usize) -> T {

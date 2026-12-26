@@ -73,12 +73,12 @@ pub(super) fn subspace(index: &mut Index, array: &RawArray) -> Result<RawArray> 
         match entry {
             Entry::Integer(i) => {
                 let i = normalize_index(*i, array.shape[axis], Some(axis))?;
-                data = data.wrapping_offset(i * array.strides[axis]);
+                data = data.wrapping_offset(array.strides[axis].wrapping_mul(i));
                 axis += 1;
             }
             Entry::Slice { start, stop, step } => {
                 let (start, count, step) = slice_indices(*start, *stop, *step, array.shape[axis])?;
-                data = data.wrapping_offset(start * array.strides[axis]);
+                data = data.wrapping_offset(array.strides[axis].wrapping_mul(start));
                 shape.push(count);
                 // The stride is meaningless if there is only one element.
                 strides.push(array.strides[axis].wrapping_mul(step));

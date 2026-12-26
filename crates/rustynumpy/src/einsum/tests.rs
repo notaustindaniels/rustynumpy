@@ -387,6 +387,10 @@ fn mistakes_in_the_subscripts() {
         "dimensions in single operand for collapsing index 'i' don't match (0 != 3)"
     );
     assert_eq!(
+        message("iii->i", &[&numbers(&[0, 1, 0])]),
+        "dimensions in single operand for collapsing index 'i' don't match (1 != 0)"
+    );
+    assert_eq!(
         message("i,jj", &[&v, &b]),
         "dimensions in operand 1 for collapsing index 'j' don't match (2 != 3)"
     );

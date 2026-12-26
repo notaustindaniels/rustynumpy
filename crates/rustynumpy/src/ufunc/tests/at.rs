@@ -103,6 +103,43 @@ fn any_index_works() {
     assert_eq!(show(a), "<i8[3,4] 0 1 16 29 16 1 36 49 8 4 12 14");
 }
 
+/// A generic unit asks to keep the dtype of an array, here even if its bytes are swapped.
+#[test]
+fn swapped_times_with_generic_units() {
+    let times = integers("m8", &[3], &[5, 6, 7]);
+    for (dtype, expected) in [
+        (">m8", "864691128455135233 2 432345564227567619"),
+        (">m8[s]", "13 2 9"),
+    ] {
+        let a = integers(dtype, &[3], &[1, 2, 3]);
+        at("add", &a, vec![positions(&[0, 2, 0])], Some(&times)).unwrap();
+        assert_eq!(elements(&a).join(" "), expected, "{dtype}");
+    }
+}
+
+#[test]
+fn other_elements_are_computed_after_errors() {
+    let run = |name: &str, dtype: &str, values: [i64; 3], others: &RawArray| {
+        let a = integers(dtype, &[3], &values);
+        let index = vec![positions(&[0, 1, 1])];
+        (
+            show(at(name, &a, index, Some(others))),
+            elements(&a)[1..].join(" "),
+        )
+    };
+    let times = integers("m8[s]", &[3], &[1, 5, 6]);
+    for dtype in ["m8[s]", ">m8[s]"] {
+        let result = run("add", dtype, [i64::MAX, 1, 2], &times);
+        assert_eq!(result, (OVERFLOW.to_string(), "12 2".to_string()));
+    }
+    let (error, values) = run("power", "i8", [2, 3, 4], &integers("i8", &[3], &[-1, 2, 2]));
+    assert_eq!(
+        error,
+        "ValueError: Integers to negative integer powers are not allowed."
+    );
+    assert_eq!(values, "81 4");
+}
+
 #[test]
 fn elements_see_earlier_changes() {
     // The other operand is the array itself.

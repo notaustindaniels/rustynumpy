@@ -57,6 +57,9 @@ pub fn example<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>>
 | `PyArg_ParseTuple` | `exactly::<N>(func)`, `between(func, min, max)`, `one`, `none` |
 | `NpyArg_ParseKeywords` | `parse_keywords([…])` |
 
+`parse` complains about missing arguments before anything is converted. NumPy does it the
+other way round, which matters if both are wrong; `parse_with` offers that.
+
 The converters of `conversion_utils.c` are in `support/convert.rs`: `axis_arg`,
 `multi_axis_arg`, `normalize_axis`, `shape_arg`, `bool_arg`, `int_arg`, `c_int_arg`,
 `order_arg`, `casting_arg`, `sortkind_arg`, `clipmode_arg`, `copy_arg`, `out_arg`,

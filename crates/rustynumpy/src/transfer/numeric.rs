@@ -3,7 +3,7 @@
 //! Ported from the casts of `multiarray/lowlevel_strided_loops.c.src` and
 //! `get_nbo_cast_numeric_transfer_function` in `multiarray/dtype_transfer.c`.
 
-use super::copy::{are_disjoint, copy_bytes, copy_swapped, fill, order_unit, swap_unit};
+use super::copy::{MIN_FILL, are_disjoint, copy_bytes, copy_swapped, fill, order_unit, swap_unit};
 use super::numcast::{self, CastTo, Unaligned};
 use super::{BLOCK, LoopFlags, Request, Transfer, same_value};
 use crate::dtype::{TypeNum, same_representation};
@@ -36,7 +36,7 @@ pub(super) fn find(request: &Request<'_>) -> Result<Box<dyn Transfer>> {
         )?;
     }
     if check {
-        return Ok(same_value::numeric(from, to));
+        return Ok(same_value::numeric(from, to, request.aligned));
     }
     // With buffers on both sides, the loop between them works on aligned data.
     let aligned = request.aligned || src.is_swapped() && dst.is_swapped();
@@ -116,10 +116,10 @@ impl<S: Element + CastTo<D>, D: Element> Transfer for Numeric<S, D> {
             if ss == from as isize && ds == to as isize {
                 // Elements of the same size may also replace those that have been read.
                 if from == to && dst.addr() <= src.addr() || is_disjoint() {
-                    S::cast_adjacent(src.cast(), dst.cast(), n);
+                    numcast::cast_adjacent::<S, D>(src.cast(), dst.cast(), n);
                     return Ok(());
                 }
-            } else if ss == 0 && is_disjoint() {
+            } else if ss == 0 && n >= MIN_FILL && is_disjoint() {
                 fill::<D>(src.cast::<S>().read_unaligned().cast_to(), dst, ds, n);
                 return Ok(());
             }

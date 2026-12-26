@@ -514,6 +514,7 @@ pub fn init(py: Python<'_>) -> PyResult<()> {
                 sq_length: Some(slot!(len PyArray, object::len)),
                 sq_concat: Some(slot!(binary concatenate::concat)),
                 sq_item: Some(slot!(item PyArray, crate::index::mapping::item)),
+                sq_ass_item: Some(slot!(assign_item PyArray, crate::index::mapping::assign_item)),
                 sq_contains: Some(slot!(contains PyArray, object::contains)),
                 ..std::mem::zeroed()
             }]);

@@ -110,6 +110,9 @@ pub struct IterOptions<'a> {
     pub itershape: Option<&'a [isize]>,
     /// Number of elements per buffer; 0 for the default.
     pub buffer_size: usize,
+    /// Whether the buffers are filled with zeros at the start. This is for loops that may
+    /// leave out elements of an output, whose buffer is written back nevertheless.
+    pub zero_buffers: bool,
     /// The number of iterator axes, which is the length of each entry of
     /// `op_axes` and of `itershape`. `None` (-1 in C) if neither is given: then it
     /// is that of the operand with the most dimensions.
@@ -204,9 +207,11 @@ impl NdIter {
     /// (`*NpyIter_GetInnerLoopSizePtr`). For external loops only.
     #[inline]
     pub fn inner_size(&self) -> isize {
-        match &self.state.buffers {
+        let iter = &*self.state;
+        match &iter.buffers {
             Some(buffers) => buffers.size,
-            None => self.state.axes.shape(0),
+            None if iter.itflags.contains(ItFlags::RANGE) => iter.rest_of_axis(),
+            None => iter.axes.shape(0),
         }
     }
 

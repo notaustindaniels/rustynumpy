@@ -71,7 +71,7 @@ pub fn op_type(obj: &Obj<'_>, array: &Arr<'_>) -> OpType {
 }
 
 /// `PyArray_IsPythonNumber`
-fn is_python_number(obj: &Obj<'_>) -> bool {
+pub fn is_python_number(obj: &Obj<'_>) -> bool {
     obj.is_instance_of::<PyFloat>()
         || obj.is_instance_of::<PyComplex>()
         || obj.is_instance_of::<PyInt>()

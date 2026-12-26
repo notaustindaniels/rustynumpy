@@ -69,6 +69,7 @@ fn native_module<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py
         "_umath_linalg" => Some(linalg::umath_linalg(py)?),
         "lapack_lite" => Some(linalg::lapack_lite(py)?),
         "_pocketfft_umath" => Some(fft::pocketfft_umath(py)?),
+        "_multiarray_tests" => Some(testing::multiarray_tests(py)?),
         "_umath_tests" => Some(testing::umath_tests(py)?),
         "_rational_tests" => Some(testing::rational_tests(py)?),
         "_struct_ufunc_tests" => Some(testing::struct_ufunc_tests(py)?),

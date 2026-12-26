@@ -30,10 +30,11 @@ pub fn checked_product(dims: &[isize]) -> Option<isize> {
     dims.iter().try_fold(1isize, |acc, &d| acc.checked_mul(d))
 }
 
-/// Product of `dims` for shapes already known to be valid.
+/// Product of `dims` for shapes already known to be valid. Arrays whose elements have no
+/// bytes may have more elements than fit, which NumPy does not notice either.
 #[inline]
 pub fn product(dims: &[isize]) -> isize {
-    dims.iter().product()
+    dims.iter().fold(1, |product, &dim| product.wrapping_mul(dim))
 }
 
 /// Strides of a C-contiguous array, computed the way NumPy does: dimensions of

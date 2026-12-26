@@ -169,7 +169,7 @@ pub fn void_sequence() -> *mut ffi::PySequenceMethods {
     crate::support::leak_table([ffi::PySequenceMethods {
         sq_length: Some(slot!(len PyAny, void_len)),
         sq_item: Some(slot!(item PyAny, void_item)),
-        sq_ass_item: Some(void_assign_slot),
+        sq_ass_item: Some(slot!(assign_item PyAny, void_assign_item)),
         ..empty
     }])
 }
@@ -749,25 +749,6 @@ pub fn void_subscript<'py>(slf: &Obj<'py>, key: &Obj<'py>) -> PyResult<Obj<'py>>
     match mapping::subscript(&array, key)?.cast_into::<PyArray>() {
         Ok(result) => unwrap_0d(result),
         Err(err) => Ok(err.into_inner()),
-    }
-}
-
-/// `sq_ass_item`, which numbers the field with an integer object.
-unsafe extern "C" fn void_assign_slot(
-    slf: *mut ffi::PyObject,
-    index: ffi::Py_ssize_t,
-    value: *mut ffi::PyObject,
-) -> std::ffi::c_int {
-    // SAFETY: called by the interpreter with live objects.
-    unsafe {
-        let key = ffi::PyLong_FromSsize_t(index);
-        if key.is_null() {
-            return -1;
-        }
-        let assign: ffi::objobjargproc = slot!(assign PyAny, void_assign);
-        let result = assign(slf, key, value);
-        ffi::Py_DECREF(key);
-        result
     }
 }
 

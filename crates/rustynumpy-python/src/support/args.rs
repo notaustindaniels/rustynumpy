@@ -134,6 +134,21 @@ impl<'a, 'py> Args<'a, 'py> {
         Ok(out)
     }
 
+    /// Like [`Args::parse`], with a function that converts the arguments. It runs
+    /// before missing arguments are reported, which is the order in NumPy.
+    pub fn parse_with<T, const N: usize>(
+        &self,
+        func: &str,
+        spec: [&str; N],
+        convert: impl FnOnce([Option<&'a Obj<'py>>; N]) -> PyResult<T>,
+    ) -> PyResult<T> {
+        let mut out = [None; N];
+        let nrequired = self.match_names(func, &spec, &mut out)?;
+        let converted = convert(out)?;
+        self.check_missing(func, &spec, &out[..nrequired])?;
+        Ok(converted)
+    }
+
     /// Like [`Args::parse`], with the first `R` parameters required and
     /// returned as plain references.
     #[inline]
@@ -400,6 +415,18 @@ impl<'a, 'py> Args<'a, 'py> {
         spec: &[&str],
         out: &mut [Option<&'a Obj<'py>>],
     ) -> PyResult<()> {
+        let nrequired = self.match_names(func, spec, out)?;
+        self.check_missing(func, spec, &out[..nrequired])
+    }
+
+    /// Puts the arguments in the order of the parameters, and returns how many of
+    /// these are required.
+    fn match_names(
+        &self,
+        func: &str,
+        spec: &[&str],
+        out: &mut [Option<&'a Obj<'py>>],
+    ) -> PyResult<usize> {
         let mut nrequired = 0;
         let mut npositional = 0;
         for name in spec {
@@ -436,8 +463,18 @@ impl<'a, 'py> Args<'a, 'py> {
             }
             out[i] = Some(value);
         }
-        if given < nrequired
-            && let Some(i) = out[..nrequired].iter().position(Option::is_none)
+        Ok(nrequired)
+    }
+
+    /// Complains about the first of the required parameters without an argument.
+    fn check_missing(
+        &self,
+        func: &str,
+        spec: &[&str],
+        required: &[Option<&'a Obj<'py>>],
+    ) -> PyResult<()> {
+        if self.positional.len() < required.len()
+            && let Some(i) = required.iter().position(Option::is_none)
         {
             return Err(PyTypeError::new_err(match bare(spec[i]) {
                 "" => format!("{func}() missing required positional argument {i}"),

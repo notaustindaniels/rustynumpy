@@ -89,10 +89,10 @@ fn tuple_string(shape: &[isize]) -> String {
 /// a position, which NumPy shows as attributes of `arr.flat`.
 #[derive(Clone, Debug)]
 pub struct FlatIter {
-    array: RawArray,
+    pub(super) array: RawArray,
     /// The shape that the array is iterated over in, and its strides then.
-    shape: Dims,
-    strides: Dims,
+    pub(super) shape: Dims,
+    pub(super) strides: Dims,
     /// Number of elements, as the shape of what an index refers to.
     size: [isize; 1],
     is_contiguous: bool,
@@ -152,6 +152,12 @@ impl FlatIter {
         if !self.is_contiguous {
             return Dims::from_slice(&self.coordinates[..self.array.ndim()]);
         }
+        self.position()
+    }
+
+    /// The indices of the current element along the axes of the shape that is
+    /// iterated over. At the end the first one is as large as that axis is long.
+    pub(super) fn position(&self) -> Dims {
         let mut rest = self.index;
         let mut factor = self.size();
         let shape = self.shape.iter();
@@ -200,8 +206,15 @@ impl FlatIter {
         }
     }
 
+    /// Goes to the element at `index`, counted from the end if it is negative
+    /// (`PyArray_ITER_GOTO1D`).
+    pub fn seek(&mut self, index: isize) -> Result<()> {
+        self.move_to(normalize_index(index, self.size(), None)?);
+        Ok(())
+    }
+
     /// Goes to an element that exists.
-    fn seek(&mut self, index: isize) {
+    fn move_to(&mut self, index: isize) {
         self.index = index;
         self.data = self.item(index);
         if self.line().is_none() {
@@ -530,6 +543,10 @@ impl FlatEntry {
 }
 
 /// What `iter[index] = value` changes, from [`FlatIter::select`].
+#[expect(
+    clippy::large_enum_variant,
+    reason = "there is one for each assignment, on the stack"
+)]
 pub enum FlatSelection<'a> {
     Nothing,
     /// The element at the iterator's position. NumPy assigns to it with the rules
@@ -620,7 +637,7 @@ impl FlatElements<'_> {
         let result = write();
         // Unlike the others this leaves the iterator where it was last used.
         if let Some(index) = last {
-            iter.seek(index);
+            iter.move_to(index);
         }
         result
     }
@@ -724,7 +741,7 @@ impl Values {
         }
         match self.0.index + count as isize {
             index if index == self.0.size() => self.0.reset(),
-            index => self.0.seek(index),
+            index => self.0.move_to(index),
         }
     }
 }

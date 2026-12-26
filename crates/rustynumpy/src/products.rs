@@ -20,9 +20,10 @@ use crate::errstate;
 use crate::flags::{Casting, Order};
 use crate::loops;
 use crate::math::{Complex, Float, c64, c128};
+use crate::overlap::{Overlap, solve_may_share_memory};
 use crate::raw::{RawArray, StridedLoop};
 use crate::refs;
-use crate::transfer::check_scalar_cast;
+use crate::transfer::{assign_array, check_scalar_cast};
 use crate::ufunc::exec::{CallArgs, Input, prepare};
 use crate::ufunc::{Kernel, LoopFn, registry};
 
@@ -73,9 +74,7 @@ pub fn is_multiplication(a: &RawArray, b: &RawArray) -> bool {
 
 fn uses_blas(a: &RawArray, b: &RawArray) -> bool {
     use TypeNum::*;
-    a.ndim() <= 2
-        && b.ndim() <= 2
-        && matches!(a.dtype.num(), Float | Double | CFloat | CDouble)
+    a.ndim() <= 2 && b.ndim() <= 2 && matches!(a.dtype.num(), Float | Double | CFloat | CDouble)
 }
 
 /// `dot(a, b)` as a new array.
@@ -84,21 +83,82 @@ fn uses_blas(a: &RawArray, b: &RawArray) -> bool {
 /// The arrays must be readable.
 pub unsafe fn dot(a: &RawArray, b: &RawArray) -> Result<Allocated> {
     if is_multiplication(a, b) {
-        let multiply = registry::get("multiply").expect("a built-in ufunc");
-        let inputs = [Input::Array(a), Input::Array(b)];
         // SAFETY: forwarded from the caller.
-        let outputs = unsafe { prepare(multiply, &CallArgs::new(&inputs))?.run()? };
-        return Ok(outputs
-            .into_iter()
-            .next()
-            .flatten()
-            .expect("a new array, since none was given"));
+        let product = unsafe { multiply(a, b, None)? };
+        return Ok(product.expect("a new array, since none was given"));
     }
     let shape = dot_shape(&a.shape, &b.shape)?;
     let out = Allocated::zeros(&shape, a.dtype.clone(), Order::C)?;
     // SAFETY: as above, and the output is new.
     unsafe { dot_into(a, b, &out)? };
     Ok(out)
+}
+
+/// `np.multiply(a, b, out)`, which returns a new array if there is no output.
+///
+/// # Safety
+/// See [`dot`] and [`dot_to`].
+unsafe fn multiply(
+    a: &RawArray,
+    b: &RawArray,
+    out: Option<&RawArray>,
+) -> Result<Option<Allocated>> {
+    let multiply = registry::get("multiply").expect("a built-in ufunc");
+    let inputs = [Input::Array(a), Input::Array(b)];
+    let args = CallArgs {
+        outputs: &[out],
+        ..CallArgs::new(&inputs)
+    };
+    // SAFETY: forwarded from the caller.
+    let outputs = unsafe { prepare(multiply, &args)?.run()? };
+    Ok(outputs.into_iter().next().flatten())
+}
+
+/// `dot(a, b, out)`: writes the product to an array that the caller has chosen, which may
+/// overlap the operands. See [`check_output`] for what it has to look like.
+///
+/// # Safety
+/// The arrays must be readable, and `out` writable, with valid or zeroed elements.
+pub unsafe fn dot_to(a: &RawArray, b: &RawArray, out: &RawArray) -> Result<()> {
+    // SAFETY: forwarded from the caller. The arrays for the result are as described for this
+    // module.
+    unsafe {
+        if is_multiplication(a, b) {
+            return multiply(a, b, Some(out)).map(drop);
+        }
+        let shape = dot_shape(&a.shape, &b.shape)?;
+        if check_output(out, &shape, [a, b])? {
+            return dot_into(a, b, out);
+        }
+        let result = Allocated::zeros(&shape, a.dtype.clone(), Order::C)?;
+        dot_into(a, b, &result)?;
+        assign_array(out, &result, None, Casting::Equiv)
+    }
+}
+
+/// Checks an array that is given for the result of a product (`new_array_for_sum`): It must
+/// have the dtype and the shape of the result, and be C-contiguous, aligned and writeable.
+///
+/// Tells whether it can be written to directly. If it overlaps one of the operands, the result
+/// has to be computed somewhere else first.
+pub fn check_output(out: &RawArray, shape: &[isize], operands: [&RawArray; 2]) -> Result<bool> {
+    if out.ndim() != shape.len()
+        || !out.dtype.equiv(&operands[0].dtype)
+        || !out.is_c_contiguous()
+        || !out.is_aligned()
+        || !out.is_writeable()
+    {
+        return Err(Error::value(
+            "output array is not acceptable (must have the right datatype, number of dimensions, \
+             and be a C-Array)",
+        ));
+    }
+    if out.shape[..] != *shape {
+        return Err(Error::value("output array has wrong dimensions"));
+    }
+    Ok(operands
+        .iter()
+        .all(|operand| solve_may_share_memory(out, operand, 1) == Overlap::No))
 }
 
 /// Writes `dot(a, b)` to `out`, which has the shape given by [`dot_shape`]. Not for the
@@ -155,6 +215,9 @@ unsafe fn row_by_column(a: &RawArray, b: &RawArray, out: &RawArray) -> Result<()
     let Some(dot) = loops::dot(num) else {
         return Err(Error::value("dot not available for this type"));
     };
+    if out.size() == 0 {
+        return Ok(());
+    }
     let size = out.itemsize() as isize;
     // Rows of `a`, and columns of `b`. A vector is a matrix with just one of them.
     let last = a.ndim() - 1;
@@ -197,7 +260,8 @@ unsafe fn row_by_column(a: &RawArray, b: &RawArray, out: &RawArray) -> Result<()
                             // those of matrices that are part of the arrays.
                             unsafe {
                                 if let Some(multiply) = matrix_loop {
-                                    let steps = [0, 0, 0, row_step, sa, sb, column_step, row_size, size];
+                                    let steps =
+                                        [0, 0, 0, row_step, sa, sb, column_step, row_size, size];
                                     multiply(&[a, b, to], &[1, m, terms, p], &steps);
                                 } else {
                                     for (i, j) in (0..m).flat_map(|i| (0..p).map(move |j| (i, j))) {
@@ -306,7 +370,10 @@ unsafe fn conjugate_products<T: Float>(
     out: *mut u8,
     n: usize,
 ) {
-    let mut sum = Complex { re: T::ZERO, im: T::ZERO };
+    let mut sum = Complex {
+        re: T::ZERO,
+        im: T::ZERO,
+    };
     for i in 0..n as isize {
         // SAFETY: guaranteed by the caller.
         let (a, b) = unsafe {

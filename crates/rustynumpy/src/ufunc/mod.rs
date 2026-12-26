@@ -27,6 +27,7 @@ pub mod exec;
 mod extend;
 mod gufunc;
 pub mod literal;
+pub mod once_map;
 mod operands;
 mod promoters;
 pub mod reduce;
@@ -560,6 +561,8 @@ impl Ufunc {
         if types.iter().any(needs_host) {
             // Objects can raise errors of all sorts.
             flags = flags.without(LoopFlags::NO_FP_ERRORS) | LoopFlags::NEEDS_HOST;
+        } else {
+            flags |= LoopFlags::DEFERS_ERRORS;
         }
         if types == [TypeNum::Bool; 3]
             && matches!(&*self.name, "logical_and" | "logical_or" | "logical_xor")

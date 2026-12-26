@@ -7,6 +7,7 @@ use crate::flags::{Casting, Order};
 use crate::transfer::assign_array;
 
 mod buffers;
+mod moves;
 
 fn dt(text: &str) -> DType {
     DType::parse(text).unwrap()

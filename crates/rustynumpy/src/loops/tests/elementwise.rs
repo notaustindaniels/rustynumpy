@@ -3,6 +3,8 @@
 use super::{Array, Digest, Item, Random, at_every_level, call, cases, reported, run};
 use crate::loops::{get, indexed};
 use crate::math::int::{self, Int};
+#[cfg(target_arch = "x86_64")]
+use crate::math::simd::{Level, level};
 use crate::math::{f16, fpstatus};
 use crate::ufunc::LoopFn;
 use crate::ufunc::definitions::DEFINITIONS;
@@ -304,5 +306,121 @@ fn constant_divisors() {
         check::<c_uint>('I');
         check::<i64>('q');
         check::<u64>('Q');
+    });
+}
+
+/// Which of two zeros with different signs `np.fmax` and `np.fmin` return. This tests the
+/// results that NumPy has with each instruction set (`NPY_DISABLE_CPU_FEATURES`).
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn zeros_of_both_signs() {
+    /// The sign of the first zero, and the name of the function.
+    const CASES: [(f64, &str); 4] = [(1.0, "fmax"), (-1.0, "fmax"), (1.0, "fmin"), (-1.0, "fmin")];
+
+    fn is_negative(mut array: Array, index: isize) -> bool {
+        let item = array.at(index);
+        // SAFETY: the caller chooses an index of an item.
+        unsafe { item.add(array.size as usize - 1).read() == 0x80 }
+    }
+
+    /// `tail` tells for the elements after the last whole vector which operand they are.
+    fn check(code: u8, vector: usize, strides: [isize; 3], tail: &str) {
+        let types = format!("{0}{0}->{0}", code as char);
+        for (n, (sign, name)) in (0..40).flat_map(|n| CASES.map(|case| (n, case))) {
+            let whole = n - n % vector;
+            let zeros = |sign: f64| Array::new(code, &vec![Item::from_f64(code, 0.0 * sign); 80]);
+            let start = |k: usize| if strides[k] < 0 { 79 } else { 0 };
+            let (mut a, mut b, mut r) = (zeros(sign), zeros(-sign), zeros(1.0));
+            let args = [a.at(start(0)), b.at(start(1)), r.at(start(2))];
+            let steps = strides.map(|stride| stride * r.size);
+            // SAFETY: the arrays have twice as many elements.
+            unsafe { call(name, &types, &args, &[n as isize], &steps) };
+            for i in 0..n {
+                let first = i >= whole && tail.as_bytes()[i - whole] == b'1';
+                let result = is_negative(r.clone(), start(2) + i as isize * strides[2]);
+                assert_eq!(
+                    result,
+                    (sign < 0.0) == first,
+                    "{name} {types} {n} {i} {strides:?}"
+                );
+            }
+        }
+    }
+
+    /// Reduces `n` elements that are NaN except for two zeros. The index 0 stands for the
+    /// start value.
+    fn check_reduction(code: u8, stride: isize, n: isize, [first, second]: [isize; 2], result: u8) {
+        for (sign, name) in CASES {
+            let mut array = Array::new(code, &vec![Item::from_f64(code, f64::NAN); 80]);
+            for (index, zero) in [(first, 0.0 * sign), (second, 0.0 * -sign)] {
+                let item = Item::from_f64(code, zero);
+                // SAFETY: the element is one of the array.
+                unsafe {
+                    array
+                        .at(index * stride)
+                        .copy_from(item.bytes.as_ptr(), item.size)
+                };
+            }
+            let args = [array.at(0), array.at(stride), array.at(0)];
+            let types = format!("{0}{0}->{0}", code as char);
+            // SAFETY: all elements are in the array.
+            unsafe { call(name, &types, &args, &[n], &[0, stride * array.size, 0]) };
+            let expected = (sign < 0.0) == (result == 1);
+            let case = format!("{name} {types} {stride} {n} {first} {second}");
+            assert_eq!(is_negative(array, 0), expected, "{case}");
+        }
+    }
+
+    at_every_level(|| {
+        let level = level();
+        let (f32_tail, f64_tail) = match level {
+            Level::Baseline => ("112", "2"),
+            Level::X86V3 => ("1111222", "112"),
+            Level::X86V4 => ("122222222222222", "1112112"),
+        };
+        let vector = 16 << (level as usize - 1);
+        check(b'f', vector / 4, [1; 3], f32_tail);
+        check(b'd', vector / 8, [1; 3], f64_tail);
+        for strides in [[2, 1, 1], [1, 1, 2], [0, 1, 1], [-1, 1, 1], [1, 1, -2]] {
+            let f32_tail = if level == Level::Baseline {
+                "112"
+            } else {
+                "222222222222222"
+            };
+            let f64_tail = match level {
+                Level::X86V4 if strides.contains(&-1) || strides.contains(&-2) => "2222222",
+                Level::X86V4 => "1222222",
+                _ => f64_tail,
+            };
+            check(b'f', vector / 4, strides, f32_tail);
+            check(b'd', vector / 8, strides, f64_tail);
+        }
+        check_reduction(b'f', 1, 1, [0, 1], 1);
+        check_reduction(
+            b'd',
+            1,
+            1,
+            [0, 1],
+            if level == Level::Baseline { 2 } else { 1 },
+        );
+        for code in [b'f', b'd'] {
+            check_reduction(code, 2, 1, [0, 1], 2);
+            for k in 1..=8 {
+                check_reduction(code, 2, 16, [k, k + 8], 1);
+            }
+            for pair in [
+                [1, 2],
+                [3, 4],
+                [5, 6],
+                [7, 8],
+                [1, 3],
+                [5, 7],
+                [1, 5],
+                [0, 1],
+                [1, 17],
+            ] {
+                check_reduction(code, 2, 17, pair, 2);
+            }
+        }
     });
 }

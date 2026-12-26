@@ -132,7 +132,11 @@ unsafe fn choose_bits_at<T: Copy>(args: &[*mut u8; 4], steps: [isize; 4], n: usi
         unsafe {
             let x = x.offset(i * steps[2]).cast::<T>().read_unaligned();
             let y = y.offset(i * steps[3]).cast::<T>().read_unaligned();
-            let chosen = if *condition.offset(i * steps[1]) != 0 { x } else { y };
+            let chosen = if *condition.offset(i * steps[1]) != 0 {
+                x
+            } else {
+                y
+            };
             out.offset(i * steps[0]).cast::<T>().write_unaligned(chosen);
         }
     }
@@ -162,7 +166,13 @@ unsafe fn choose_runs(
         let (transfer, operand) = if chosen { (from_x, 2) } else { (from_y, 3) };
         // SAFETY: guaranteed by the caller.
         unsafe {
-            transfer.run(at(operand, start), steps[operand], at(0, start), steps[0], len)?;
+            transfer.run(
+                at(operand, start),
+                steps[operand],
+                at(0, start),
+                steps[0],
+                len,
+            )?;
         }
         start += len;
     }
@@ -238,7 +248,10 @@ mod tests {
             array
         };
         let condition = array::<i64>(&[4], &[1, 1, 0, 1]);
-        let (x, y) = (text(&["a", "bc", "d", "ef"], 2), text(&["one", "two", "six", "ten"], 3));
+        let (x, y) = (
+            text(&["a", "bc", "d", "ef"], 2),
+            text(&["one", "two", "six", "ten"], 3),
+        );
         // SAFETY: the arrays are readable.
         let result = unsafe { choose(&condition, &x, &y, &y.raw().dtype).unwrap() };
         // SAFETY: twelve bytes.

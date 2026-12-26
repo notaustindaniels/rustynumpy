@@ -5,12 +5,15 @@ use super::{ArrayMethod, BoundLoop, LoopFlags, LoopFn, LoopRequest, Ufunc};
 use crate::dtype::{DType, DTypeClass};
 use crate::error::{Error, LoopOperand, Result, UFuncError};
 use smallvec::SmallVec;
+use std::cell::Cell;
 
 /// An inner loop for certain dtypes, ready to run.
 pub struct Loop<'a> {
     /// Usually the method that dispatching has found.
     method: &'a ArrayMethod,
     bound: BoundLoop,
+    /// The last error of a loop that [defers](LoopFlags::DEFERS_ERRORS) them.
+    deferred: Cell<Option<Error>>,
 }
 
 impl<'a> Loop<'a> {
@@ -35,7 +38,11 @@ impl<'a> Loop<'a> {
             // Nothing is known about the new loop.
             bound.flags = bound.flags.without(LoopFlags::NO_FP_ERRORS);
         }
-        Ok(Loop { method, bound })
+        Ok(Loop {
+            method,
+            bound,
+            deferred: Cell::new(None),
+        })
     }
 
     /// Uses a function instead of the method's own loop.
@@ -45,7 +52,11 @@ impl<'a> Loop<'a> {
             data: None,
             flags: method.flags,
         };
-        Loop { method, bound }
+        Loop {
+            method,
+            bound,
+            deferred: Cell::new(None),
+        }
     }
 
     pub fn method(&self) -> &'a ArrayMethod {
@@ -71,6 +82,36 @@ impl<'a> Loop<'a> {
     ) -> Result<()> {
         // SAFETY: guaranteed by the caller.
         unsafe { self.bound.call(self.method, dtypes, args, dims, steps) }
+    }
+
+    /// Runs the loop for a part of the elements. The iteration goes on after errors that
+    /// the loop [defers](LoopFlags::DEFERS_ERRORS), and [`finish`](Self::finish) returns
+    /// them when it is over.
+    ///
+    /// # Safety
+    /// See [`call`](Self::call).
+    #[inline]
+    pub(super) unsafe fn call_part(
+        &self,
+        dtypes: &[DType],
+        args: &[*mut u8],
+        dims: &[isize],
+        steps: &[isize],
+    ) -> Result<()> {
+        // SAFETY: guaranteed by the caller.
+        match unsafe { self.call(dtypes, args, dims, steps) } {
+            Err(error) if self.flags().contains(LoopFlags::DEFERS_ERRORS) => {
+                self.deferred.set(Some(error));
+                Ok(())
+            }
+            result => result,
+        }
+    }
+
+    /// Ends an iteration that uses [`call_part`](Self::call_part).
+    #[inline]
+    pub(super) fn finish(&self) -> Result<()> {
+        self.deferred.take().map_or(Ok(()), Err)
     }
 }
 

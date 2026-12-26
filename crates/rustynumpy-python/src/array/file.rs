@@ -453,23 +453,33 @@ pub fn fromstring<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'p
             ));
         }
         let descr = descr.unwrap_or_else(|| PyDescr::builtin(py, TypeNum::Double));
-        let dtype = descr.dtype();
-        if dtype.has_refs() {
-            return Err(PyValueError::new_err(
-                "Cannot create an object array from a string",
-            ));
-        }
-        if dtype.itemsize() == 0 {
-            return Err(PyValueError::new_err("zero-valued itemsize"));
-        }
-        if !has_text(dtype, true) {
-            return Err(PyValueError::new_err(
-                "don't know how to read character strings with that array type",
-            ));
-        }
-        let (array, _) = read_text(py, text, dtype, usize::try_from(count).ok(), sep)?;
-        Ok(array.into_any())
+        let count = usize::try_from(count).ok();
+        Ok(from_text(py, text, descr.dtype(), count, sep)?.into_any())
     })
+}
+
+/// Reads numbers with a separator between them (`PyArray_FromString`).
+pub fn from_text<'py>(
+    py: Python<'py>,
+    text: &[u8],
+    dtype: &DType,
+    count: Option<usize>,
+    separator: &str,
+) -> PyResult<Arr<'py>> {
+    if dtype.has_refs() {
+        return Err(PyValueError::new_err(
+            "Cannot create an object array from a string",
+        ));
+    }
+    if dtype.itemsize() == 0 {
+        return Err(PyValueError::new_err("zero-valued itemsize"));
+    }
+    if !has_text(dtype, true) {
+        return Err(PyValueError::new_err(
+            "don't know how to read character strings with that array type",
+        ));
+    }
+    Ok(read_text(py, text, dtype, count, separator)?.0)
 }
 
 /// `np.fromfile(file, dtype=float, count=-1, sep="", offset=0, *, like=None)`

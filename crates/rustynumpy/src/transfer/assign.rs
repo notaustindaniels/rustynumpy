@@ -16,24 +16,29 @@ use crate::raw::{RawArray, StridedLoop, broadcast_strides, is_aligned_for};
 use crate::refs;
 use smallvec::SmallVec;
 
-/// Fails unless `casting` allows converting an array of `src` to `dst`
-/// (`npy_set_invalid_cast_error`).
+/// Fails unless `casting` allows converting an array of `src` to `dst`.
 pub fn check_cast(src: &DType, dst: &DType, casting: Casting) -> Result<()> {
-    check_cast_of("array data", src, dst, casting)
+    if can_cast_types(src, dst, casting) {
+        return Ok(());
+    }
+    Err(invalid_cast_error(src, dst, casting, false))
 }
 
 /// [`check_cast`] for scalars and 0-d arrays, about which the message differs.
 pub fn check_scalar_cast(src: &DType, dst: &DType, casting: Casting) -> Result<()> {
-    check_cast_of("scalar", src, dst, casting)
-}
-
-fn check_cast_of(what: &str, src: &DType, dst: &DType, casting: Casting) -> Result<()> {
     if can_cast_types(src, dst, casting) {
         return Ok(());
     }
-    Err(Error::type_(format!(
+    Err(invalid_cast_error(src, dst, casting, true))
+}
+
+/// Says that a cast is not allowed (`npy_set_invalid_cast_error`).
+#[cold]
+pub fn invalid_cast_error(src: &DType, dst: &DType, casting: Casting, is_scalar: bool) -> Error {
+    let what = if is_scalar { "scalar" } else { "array data" };
+    Error::type_(format!(
         "Cannot cast {what} from {src:?} to {dst:?} according to the rule '{casting}'"
-    )))
+    ))
 }
 
 /// `PyArray_FailUnlessWriteable`. It is up to the host to warn about arrays that will not

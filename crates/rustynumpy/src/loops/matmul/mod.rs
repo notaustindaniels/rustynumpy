@@ -7,7 +7,7 @@
 pub(super) mod generic;
 
 use super::dot::{blas_dot, without_stray_flags};
-use super::isa::{Adapter, Body, avx512, avx512_adapted, plain};
+use super::isa::{Adapter, avx512, avx512_adapted};
 use super::object;
 use crate::linalg_kernels::Scalar;
 use crate::linalg_kernels::blas::{self, Operand};

@@ -243,6 +243,7 @@ fn view_of(operand: &RawArray, labels: &Labels, output: &Labels) -> Result<Optio
     let mut shape: [Option<isize>; crate::MAXDIMS] = [None; crate::MAXDIMS];
     let mut strides = Dims::from_elem(0, output.len());
     let mut broadcast = (0..output.len()).filter(|&axis| output[axis] == Label::Broadcast);
+    let mut empty = None;
     for (axis, &label) in labels.iter().enumerate() {
         let to = match label {
             Label::Broadcast => broadcast.next(),
@@ -252,19 +253,27 @@ fn view_of(operand: &RawArray, labels: &Labels, output: &Labels) -> Result<Optio
             return Ok(None);
         };
         let len = operand.shape[axis];
-        // NumPy forgets to complain if the first length is 0, and reads foreign memory.
         if let Some(previous) = shape[to]
             && previous != len
             && let Label::Letter(letter) = label
         {
-            return Err(Error::value(format!(
+            let error = Error::value(format!(
                 "dimensions in single operand for collapsing index '{}' don't match \
                  ({previous} != {len})",
                 letter as char
-            )));
+            ));
+            if previous != 0 {
+                return Err(error);
+            }
+            // NumPy forgets to complain, and goes on with the other length.
+            empty.get_or_insert(error);
         }
         shape[to] = Some(len);
-        strides[to] += operand.strides[axis];
+        strides[to] = strides[to].wrapping_add(operand.strides[axis]);
+    }
+    if let Some(error) = empty {
+        // The operand has no elements that the view could show.
+        return Err(error);
     }
     let shape: Dims = shape[..output.len()]
         .iter()
@@ -296,7 +305,7 @@ fn diagonal(operand: &RawArray, iop: usize, labels: &mut Labels) -> Result<RawAr
                     letter as char, shape[first]
                 )));
             }
-            strides[first] += stride;
+            strides[first] = strides[first].wrapping_add(stride);
         } else {
             combined.push(label);
             shape.push(len);

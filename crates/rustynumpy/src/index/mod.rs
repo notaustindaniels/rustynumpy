@@ -24,7 +24,8 @@
 //!
 //! Ported from `mapping.c`, the `mapiter` functions of
 //! `lowlevel_strided_loops.c.src`, the indexing functions of `item_selection.c`
-//! and `compiled_base.c`, and the subscript functions of `iterators.c`.
+//! and `compiled_base.c`, and the subscript functions and the neighborhood
+//! iterator of `iterators.c`.
 
 mod argument;
 mod boolean;
@@ -35,6 +36,7 @@ mod flat;
 mod indices;
 mod mapiter;
 mod multi_index;
+mod neighborhood;
 mod nonzero;
 mod prepare;
 mod put;
@@ -51,6 +53,7 @@ pub use choose::choose;
 pub use flat::{FlatElements, FlatIter, FlatSelection, broadcast, flat_item_error, set_flat};
 pub use mapiter::{IndexedRun, MapIter, Run};
 pub use multi_index::{empty_sequence_error, ravel_multi_index, unravel_index};
+pub use neighborhood::{Center, Neighborhood, Padding};
 pub use nonzero::{nonzero, nonzero_column};
 pub use prepare::{Index, IndexBuilder, IndexItem, Indexed};
 pub use put::{place, put, putmask};
@@ -165,7 +168,7 @@ mod tests {
                     repeat(&strings, view(&[3isize, 1], &[2]), Some(0)).unwrap(),
                     choose(
                         &indices.index_axis(0, 0),
-                        &[strings.clone()],
+                        std::slice::from_ref(&strings),
                         &strings.dtype,
                         None,
                         ClipMode::Raise,

@@ -115,6 +115,7 @@ impl DType {
         let order = self.order_text();
         let kind = self.kind() as char;
         let size = self.itemsize();
+        let has_order = matches!(self.byteorder(), ByteOrder::Swapped | ByteOrder::Explicit);
         match self.num() {
             TypeNum::User(user) if user.class().is_legacy() => user.class().describe(self),
             TypeNum::User(_) => format!("'{order}{}'", self.name()),
@@ -124,7 +125,7 @@ impl DType {
             num if num.is_flexible() && size == 0 => format!("'{order}{kind}'"),
             TypeNum::Unicode => format!("'{order}{kind}{}'", size / 4),
             num if num.is_datetime() => format!("'{order}{kind}8{}'", self.unit_text()),
-            num if num.is_number() && !short && !self.is_swapped() => format!("'{}'", self.name()),
+            num if num.is_number() && !short && !has_order => format!("'{}'", self.name()),
             _ => format!("'{order}{kind}{size}'"),
         }
     }
@@ -257,7 +258,7 @@ impl fmt::Debug for DType {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dtype::StructBuilder;
+    use crate::dtype::{ByteOrderChange, StructBuilder};
 
     fn dt(text: &str) -> DType {
         DType::parse(text).unwrap()
@@ -301,6 +302,19 @@ mod tests {
                 (name.into(), (str.into(), repr.into()))
             );
         }
+    }
+
+    #[test]
+    fn explicit_byte_order() {
+        let swap = ByteOrderChange::Swap;
+        let twice = |text: &str| texts(&dt(text).new_byteorder(swap).new_byteorder(swap));
+        let native = char::from(ByteOrder::NATIVE_CHAR);
+        let expected = |str: &str, repr: String| (str.to_string(), repr);
+        assert_eq!(
+            twice("f8"),
+            expected("float64", format!("dtype('{native}f8')"))
+        );
+        assert_eq!(twice("i1"), expected("int8", "dtype('int8')".into()));
     }
 
     #[test]

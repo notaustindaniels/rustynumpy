@@ -50,8 +50,7 @@ pub(super) struct FancyAxes {
     pub shape: Dims,
     /// Number of dimensions that belong to the index arrays.
     pub nd_fancy: usize,
-    /// Where these dimensions go in the result. They come first unless all
-    /// index arrays (and integers) are next to each other.
+    /// [Where](place_of_new_axes) these dimensions go in the result.
     pub consec: usize,
     /// Converted index arrays that `axes` points into.
     _converted: SmallVec<[Allocated; 1]>,
@@ -71,38 +70,9 @@ impl FancyAxes {
     ) -> Result<FancyAxes> {
         let nd_fancy = index.fancy_ndim;
         let mut shape = Dims::from_elem(1, nd_fancy);
-        let mut consec = 0;
-        // Before, among, and after the first group of index arrays.
-        enum Group {
-            Before,
-            Inside,
-            After,
-            Several,
-        }
-        let mut group = Group::Before;
-        let mut result_dim = 0;
         let mut axis = 0;
         let mut found: SmallVec<[(usize, Option<usize>); 2]> = SmallVec::new();
         for entry in &index.entries {
-            // Integers are treated like index arrays when it comes to transposing.
-            if matches!(
-                entry,
-                Entry::Fancy { .. } | Entry::Bool { .. } | Entry::Integer(_)
-            ) {
-                match group {
-                    Group::Before => {
-                        consec = result_dim;
-                        group = Group::Inside;
-                    }
-                    Group::After => {
-                        consec = 0;
-                        group = Group::Several;
-                    }
-                    Group::Inside | Group::Several => {}
-                }
-            } else if matches!(group, Group::Inside) {
-                group = Group::After;
-            }
             if matches!(entry, Entry::Fancy { .. } | Entry::Bool { .. }) && found.len() >= MAXDIMS {
                 return Err(Error::index(format!(
                     "too many advanced (array) indices. This probably means you are indexing with too many \
@@ -131,16 +101,9 @@ impl FancyAxes {
                     }
                     *dim *= count;
                 }
-                Entry::Integer(_) => axis += 1,
-                Entry::Slice { .. } | Entry::InvalidSlice(_) => {
-                    axis += 1;
-                    result_dim += 1;
-                }
-                Entry::Ellipsis(n) => {
-                    axis += n;
-                    result_dim += n;
-                }
-                Entry::NewAxis => result_dim += 1,
+                Entry::Integer(_) | Entry::Slice { .. } | Entry::InvalidSlice(_) => axis += 1,
+                Entry::Ellipsis(n) => axis += n,
+                Entry::NewAxis => {}
             }
         }
         let mut converted = SmallVec::new();
@@ -180,7 +143,7 @@ impl FancyAxes {
             axes,
             shape,
             nd_fancy,
-            consec,
+            consec: place_of_new_axes(&index.entries),
             _converted: converted,
         })
     }
@@ -330,6 +293,26 @@ impl FancyAxes {
     }
 }
 
+/// Where the dimensions of the index arrays go in the result. They take the place
+/// of the axes they refer to if these are next to each other, and come first if not.
+/// Integers are treated like index arrays.
+pub(super) fn place_of_new_axes(entries: &[Entry]) -> usize {
+    let dims = |entry: &Entry| match *entry {
+        Entry::Fancy { .. } | Entry::Bool { .. } | Entry::Integer(_) => None,
+        Entry::Slice { .. } | Entry::InvalidSlice(_) | Entry::NewAxis => Some(1),
+        Entry::Ellipsis(n) => Some(n),
+    };
+    let Some(first) = entries.iter().position(|entry| dims(entry).is_none()) else {
+        return 0;
+    };
+    let (before, group) = entries.split_at(first);
+    let mut after = group.iter().skip_while(|entry| dims(entry).is_none());
+    if after.any(|entry| dims(entry).is_none()) {
+        return 0;
+    }
+    before.iter().filter_map(dims).sum()
+}
+
 /// Whether an array holds indices that can be used as they are.
 pub(super) fn is_plain_intp(array: &RawArray) -> bool {
     array.itemsize() == size_of::<isize>() && array.dtype.num().is_signed() && array.is_behaved_ro()
@@ -367,6 +350,36 @@ fn broadcast_error(index: &Index, arrays: &[Input]) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn places_of_new_axes() {
+        let i = || Entry::Fancy {
+            array: 0,
+            mask_len: None,
+        };
+        let all = || Entry::Slice {
+            start: None,
+            stop: None,
+            step: None,
+        };
+        let n = Entry::Integer;
+        let rest = Entry::Ellipsis;
+        // The position of the 7 in np.empty((3,) * 5)[index].shape for an index array
+        // of length 7.
+        let cases = [
+            (vec![i()], 0),
+            (vec![all(), i()], 1),
+            (vec![rest(3), Entry::NewAxis, i(), i()], 4),
+            (vec![all(), n(0), i(), n(1), rest(1)], 1),
+            (vec![all(), i(), rest(0), i()], 0),
+            (vec![n(0), all(), i()], 0),
+            // There are none.
+            (vec![all(), Entry::NewAxis], 0),
+        ];
+        for (entries, expected) in cases {
+            assert_eq!(place_of_new_axes(&entries), expected, "{entries:?}");
+        }
+    }
 
     #[test]
     fn transposing_and_back() {

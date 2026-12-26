@@ -196,10 +196,13 @@ pub struct IndexBuilder<'a> {
 
 impl<'a> IndexBuilder<'a> {
     /// Starts an index with `count` entries into an array of the given shape.
+    #[inline]
     pub fn new(shape: &'a [isize], count: usize) -> Result<IndexBuilder<'a>> {
         IndexBuilder::with_target(shape, count, Indexed::Array)
     }
 
+    // Inline, so that the index with its room for several entries is made in place.
+    #[inline]
     pub(super) fn with_target(
         shape: &'a [isize],
         count: usize,
@@ -416,35 +419,27 @@ impl<'a> IndexBuilder<'a> {
     }
 
     /// Completes the index: fills in the ellipsis and compares dimensions.
-    pub fn finish(self) -> Result<Index> {
-        let IndexBuilder {
-            shape,
-            count,
-            indexed,
-            mut index,
-            mut used,
-            mut new,
-            ellipsis,
-            ..
-        } = self;
+    pub fn finish(mut self) -> Result<Index> {
+        let index = &mut self.index;
+        let (shape, name) = (self.shape, self.indexed.name());
         let ndim = shape.len();
-        if used < ndim {
+        if self.used < ndim {
             // Unmentioned axes are kept whole, wherever the ellipsis is.
-            let rest = ndim - used;
-            match ellipsis {
+            let rest = ndim - self.used;
+            match self.ellipsis {
                 Some(position) => index.entries[position] = Entry::Ellipsis(rest),
                 None => {
                     index.kind |= IndexKind::ELLIPSIS;
                     index.entries.push(Entry::Ellipsis(rest));
                 }
             }
-            new += rest;
-        } else if used > ndim {
+            self.new += rest;
+        } else if self.used > ndim {
             return Err(Error::index(format!(
-                "too many indices for {0}: {0} is {ndim}-dimensional, but {used} were indexed",
-                indexed.name()
+                "too many indices for {name}: {name} is {ndim}-dimensional, but {} were indexed",
+                self.used
             )));
-        } else if count == 0 {
+        } else if self.count == 0 {
             // `arr[()]` on a 0-d array is a full integer index.
             index.kind = IndexKind::INTEGER;
         }
@@ -455,7 +450,7 @@ impl<'a> IndexBuilder<'a> {
             // The result is a copy, or an element, in any case.
             index.kind = index.kind.without(IndexKind::SCALAR_ARRAY);
         }
-        index.ndim = new + index.fancy_ndim;
+        index.ndim = self.new + index.fancy_ndim;
         if index.kind.intersects(IndexKind::NEWAXIS | IndexKind::FANCY) {
             if index.ndim > MAXDIMS {
                 return Err(Error::index(format!(
@@ -463,28 +458,27 @@ impl<'a> IndexBuilder<'a> {
                     index.ndim
                 )));
             }
-            used = 0;
+            let mut axis = 0;
             for entry in &index.entries {
                 match entry {
                     // Like NumPy, let boolean axes of length 0 pass.
                     Entry::Fancy {
                         mask_len: Some(len),
                         ..
-                    } if *len > 0 && *len != shape[used] => {
+                    } if *len > 0 && *len != shape[axis] => {
                         return Err(Error::index(format!(
-                            "boolean index did not match indexed {} along axis {used}; \
+                            "boolean index did not match indexed {name} along axis {axis}; \
                              size of axis is {} but size of corresponding boolean axis is {len}",
-                            indexed.name(),
-                            shape[used]
+                            shape[axis]
                         )));
                     }
-                    Entry::Ellipsis(n) => used += n,
+                    Entry::Ellipsis(n) => axis += n,
                     Entry::NewAxis | Entry::Bool { .. } => {}
-                    _ => used += 1,
+                    _ => axis += 1,
                 }
             }
         }
-        Ok(index)
+        Ok(self.index)
     }
 }
 
