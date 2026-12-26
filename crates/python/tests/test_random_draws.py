@@ -497,7 +497,6 @@ r.choice([5, 6, 7, 8], ()), r.choice([5, 6, 7, 8], (2, 2), False), r.choice([5, 
 r.choice([5, 6, 7, 8], (2, 2), True, [0.1, 0.2, 0.3, 0.4]), r.random()
 r.choice(np.array([None, (1, 2), "a"]), ())
 
-# late: needs Y5 (the ufunc object add)
 g.multinomial(10, np.array([0.4, 0.7, 0.1], "f4"))
 g.multinomial(10, np.array([[0.4, 0.7, 0.1]], "f2"))
 g.multinomial(10, np.array([0.4, 0.60004, 0.1], "f4"))

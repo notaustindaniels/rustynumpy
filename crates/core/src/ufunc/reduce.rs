@@ -656,7 +656,7 @@ fn fill(target: &NdArray, value: &NdArray) -> Result<()> {
 }
 
 /// Copy elements between arrays that do not overlap. The floating point errors of the cast
-/// are reported and also returned; `None` if it cannot raise any.
+/// are reported and also returned; `None` if NumPy does not look for any.
 ///
 /// The status flags stay set, as in NumPy: an error of the first conversion counts for the
 /// loop as well, unless the kernel clears them.
@@ -664,7 +664,11 @@ pub(super) fn write(from: &NdArray, to: &NdArray) -> Result<Option<FpFlags>> {
     let cast = get_cast(from.dtype(), to.dtype(), CastOpts::default())?;
     let ops = [(from.data_ptr(), from.strides()), (to.data_ptr(), to.strides())];
     let nest = LoopNest::new(from.shape(), &ops, NestOrder::KNoFlip);
-    let no_fpe = cast.flags.contains(CastFlags::NO_FPE);
+    // NumPy excludes errors only between types that differ in name or byte order alone.
+    let (a, b) = (from.dtype(), to.dtype());
+    let numbers = [a, b].iter().all(|d| d.num().is_number() || d.num().is_bool());
+    let converts = numbers && (a.kind(), a.itemsize()) != (b.kind(), b.itemsize());
+    let no_fpe = cast.flags.contains(CastFlags::NO_FPE) && !converts;
     if !no_fpe {
         fpe::clear();
     }

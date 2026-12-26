@@ -62,7 +62,6 @@ class F(np.ndarray):\n  __array_finalize__ = None;; np.arange(4).view(F)
 class F(np.ndarray):\n  __array_finalize__ = 5;; np.arange(4).view(F)
 class S(np.ndarray):\n  __array_priority__=100\n  def __radd__(s,o): return 'radd';; np.arange(3)+np.arange(3).view(S)
 
-# late: needs Y5
 class W(np.ndarray):\n  def __array_wrap__(self, arr, context=None, return_scalar=False): return (type(arr).__name__, return_scalar, context and len(context));; np.arange(3).view(W)+1
 
 class Sub(np.ndarray): pass;; np.arange(4).view(Sub)==1

@@ -5,19 +5,24 @@ use std::ptr;
 
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::ffi;
+use pyo3::intern;
 use pyo3::prelude::*;
-use rustynumpy_core::args::Order;
+use pyo3::types::PyDict;
+use rustynumpy_core::args::{Order, normalize_axis_index};
 use rustynumpy_core::create;
-use rustynumpy_core::dtype::{DType, TypeNum};
+use rustynumpy_core::dtype::{DType, DTypeClass, TypeNum};
 use smallvec::SmallVec;
 
 use super::shape::new_copy;
-use super::{is_array, new, require_writeable, scalar_or_array, this};
+use super::{
+    create as new_array, is_array, new, require_writeable, scalar_or_array, this, view_of,
+};
 use crate::coerce::{self, converters};
 use crate::runtime::args::{any, boolean, int, number, with};
 use crate::runtime::imports::Import;
 use crate::runtime::{Args, Object, OrRaise};
-use crate::{dtype, parse_args, parse_tuple, ufunc};
+use crate::ufunc::ops::{self, Op};
+use crate::{dtype, parse_args, parse_tuple};
 
 /// Call `function(slf, *args, **kwargs)` (`NPY_FORWARD_NDARRAY_METHOD`).
 pub(super) fn forward<'py>(
@@ -85,7 +90,7 @@ pub(super) fn cumsum<'py>(
     parse_tuple!(args, kwargs, c"|O&O&O&:cumsum", [c"axis", c"dtype", c"out"],
         axis: with(converters::axis), dtype: with(dtype::optional_from_object),
         out: with(converters::output));
-    accumulate(slf, "add", axis.flatten(), dtype.flatten(), out.flatten())
+    accumulate(slf, &ops::ADD, axis.flatten(), dtype.flatten(), out.flatten())
 }
 
 /// `cumprod(axis=None, dtype=None, out=None)`
@@ -97,18 +102,53 @@ pub(super) fn cumprod<'py>(
     parse_tuple!(args, kwargs, c"|O&O&O&:cumprod", [c"axis", c"dtype", c"out"],
         axis: with(converters::axis), dtype: with(dtype::optional_from_object),
         out: with(converters::output));
-    accumulate(slf, "multiply", axis.flatten(), dtype.flatten(), out.flatten())
+    accumulate(slf, &ops::MULTIPLY, axis.flatten(), dtype.flatten(), out.flatten())
 }
 
-/// `PyArray_GenericAccumulateFunction`
+/// `ufunc.accumulate(slf, axis, dtype, out)` (`PyArray_CumSum`, `PyArray_GenericAccumulateFunction`)
 fn accumulate<'py>(
-    _slf: &Object<'py>,
-    name: &'static str,
-    _axis: Option<isize>,
-    _dtype: Option<DType>,
-    _out: Option<Object<'py>>,
+    slf: &Object<'py>,
+    ufunc: &'static Op,
+    axis: Option<isize>,
+    dtype: Option<DType>,
+    out: Option<Object<'py>>,
 ) -> PyResult<Object<'py>> {
-    not_ported(&format!("{name}.accumulate"))
+    let py = slf.py();
+    let ndim = this(slf).borrow().ndim();
+    let array = match (axis, ndim) {
+        (_, 0) | (None, 2..) => {
+            let flat = this(slf).handle().ravel_order(Order::C).or_raise()?;
+            match flat.storage().ptr_eq(this(slf).borrow().storage()) {
+                true => view_of(slf, flat)?,
+                false => new_array(py, &slf.get_type(), flat, Some(slf), None)?,
+            }
+        }
+        _ => slf.clone(),
+    };
+    let axis = normalize_axis_index(axis.unwrap_or(0), ndim.max(1), None).or_raise()?;
+    let method = ufunc.object(py)?.getattr(intern!(py, "accumulate"))?;
+    method.call((array, axis), keywords(py, dtype, out.as_ref())?.as_ref())
+}
+
+/// `dtype=` and `out=` where they are given (`_get_keywords`). NumPy only passes the number of the
+/// dtype on.
+fn keywords<'py>(
+    py: Python<'py>,
+    dtype: Option<DType>,
+    out: Option<&Object<'py>>,
+) -> PyResult<Option<Bound<'py, PyDict>>> {
+    if dtype.is_none() && out.is_none() {
+        return Ok(None);
+    }
+    let kwargs = PyDict::new(py);
+    if let Some(dtype) = dtype {
+        let class = DTypeClass::from(dtype.num()).default_dtype();
+        kwargs.set_item(intern!(py, "dtype"), dtype::object(py, &class)?)?;
+    }
+    if let Some(out) = out {
+        kwargs.set_item(intern!(py, "out"), out)?;
+    }
+    Ok(Some(kwargs))
 }
 
 /// `trace(offset=0, axis1=0, axis2=1, dtype=None, out=None)`
@@ -117,11 +157,14 @@ pub(super) fn trace<'py>(slf: &Object<'py>, args: Args<'_, 'py>) -> PyResult<Obj
         offset: "|offset" => int; 0,
         axis1: "|axis1" => int; 0,
         axis2: "|axis2" => int; 1,
-        _dtype: "|dtype" => dtype::optional_from_object; None,
-        _out: "|out" => converters::output; None,
+        dtype: "|dtype" => dtype::optional_from_object; None,
+        out: "|out" => converters::output; None,
     );
-    let _diagonal = super::select::diagonal_of(slf, offset, axis1, axis2)?;
-    not_ported("add.reduce")
+    let py = slf.py();
+    let diagonal = super::select::diagonal_of(slf, offset, axis1, axis2)?;
+    let method = ops::ADD.object(py)?.getattr(intern!(py, "reduce"))?;
+    let result = method.call((diagonal, -1), keywords(py, dtype, out.as_ref())?.as_ref())?;
+    returned(result, out.is_some())
 }
 
 /// `dot(b, out=None)`
@@ -147,7 +190,7 @@ pub(super) fn conjugate<'py>(slf: &Object<'py>, args: &Object<'py>) -> PyResult<
     if num.is_complex() || num == TypeNum::Object {
         let mut arguments = vec![slf];
         arguments.extend(&out);
-        return ufunc::call(slf.py(), "conjugate", &arguments, None);
+        return ops::CONJUGATE.call(slf.py(), &arguments);
     }
     if !(num.is_number() || num.is_bool()) {
         return Err(PyTypeError::new_err("cannot conjugate non-numeric dtype"));
@@ -224,12 +267,12 @@ fn rounded<'py>(
         if decimals == 0 {
             let mut arguments = vec![slf];
             arguments.extend(out);
-            return ufunc::call(py, "rint", &arguments, None);
+            return ops::RINT.call(py, &arguments);
         }
     }
     let (first, second) = match decimals {
-        0.. => ("multiply", "divide"),
-        _ => ("divide", "multiply"),
+        0.. => (&ops::MULTIPLY, &ops::DIVIDE),
+        _ => (&ops::DIVIDE, &ops::MULTIPLY),
     };
     let integers = num.is_integer() && out.is_none();
     let order = if handle.flags().fnc() { Order::F } else { Order::C };
@@ -242,9 +285,9 @@ fn rounded<'py>(
     };
     let factor = power_of_ten(decimals.checked_abs().unwrap_or(i32::MAX));
     let factor = factor.into_pyobject(py)?.into_any();
-    let result = ufunc::call(py, first, &[slf, &factor, &result], None)?;
-    ufunc::call(py, "rint", &[&result, &result], None)?;
-    ufunc::call(py, second, &[&result, &factor, &result], None)?;
+    let result = first.call(py, &[slf, &factor, &result])?;
+    ops::RINT.call(py, &[&result, &result])?;
+    second.call(py, &[&result, &factor, &result])?;
     if !integers {
         return Ok(result);
     }

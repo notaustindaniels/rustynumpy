@@ -86,7 +86,7 @@ pub fn any(py: Python<'_>, name: &'static str, a: &NdArray, b: &NdArray) -> PyRe
     };
     let (Some(x), Some(y)) = (Numbers::new(a)?, Numbers::new(b)?) else {
         let (a, b) = (array::new(py, a.clone())?, array::new(py, b.clone())?);
-        let result = ufunc::call(py, name, &[&a, &b], None)?;
+        let result = ufunc::by_name(py, name)?.call1((&a, &b))?;
         return any_true(&coerce::to_array(&result, None)?);
     };
     let shape = broadcast_operands(&[a.shape(), b.shape()]).or_raise()?;

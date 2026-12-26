@@ -232,9 +232,13 @@ def np():
         namespace.random = sys.modules["numpy.random"]
     namespace.nan = float("nan")
     namespace.umath = module
-    for name in ("ndarray", "dtype"):  # where `pickle` looks for them
+    # Where `pickle` and `like=` look for them.
+    for name in ("ndarray", "dtype", "array", "zeros", "empty", "arange"):
         if not hasattr(sys.modules["numpy"], name):
             setattr(sys.modules["numpy"], name, getattr(module, name))
+    if not hasattr(sys.modules["numpy"], "matrix"):
+        # `ufunc.outer` looks for matrices.
+        sys.modules["numpy"].matrix = type("matrix", (module.ndarray,), {})
     return namespace
 
 

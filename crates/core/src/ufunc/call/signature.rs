@@ -103,8 +103,11 @@ impl UFunc {
     }
 }
 
-/// A dtype can stand for its class if nothing gets lost.
-pub(in crate::ufunc) fn check_instance(dtype: &DType) -> Result<()> {
+/// Can a dtype stand for its class in `dtype=` and `signature=`? Only if nothing gets lost.
+///
+/// The calls check this, too. Bindings use it to report the error before they convert other
+/// arguments (`_get_dtype`).
+pub fn check_instance(dtype: &DType) -> Result<()> {
     let class = dtype.class();
     if !class.is_legacy() {
         bail!(

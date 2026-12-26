@@ -19,8 +19,7 @@ pub(crate) use bind::Bound;
 pub use bind::{DTypeArg, ResolveOpts, ResolvedLoop};
 pub(super) use operand::{Held, converted};
 pub(super) use run::Settled;
-pub use signature::DTypeSignature;
-pub(super) use signature::check_instance;
+pub use signature::{DTypeSignature, check_instance};
 
 use super::{Classes, UFunc, gufunc};
 use crate::args::{Axis, Casting, Order};
@@ -269,7 +268,10 @@ impl UFunc {
 }
 
 /// `where=` as a boolean array (`_wheremask_converter`).
-pub(super) fn as_mask(mask: &NdArray) -> Result<NdArray> {
+///
+/// The calls do this themselves. Bindings use it to report its errors before they convert other
+/// arguments.
+pub fn as_mask(mask: &NdArray) -> Result<NdArray> {
     if mask.dtype().num() == TypeNum::Bool {
         return Ok(mask.clone());
     }

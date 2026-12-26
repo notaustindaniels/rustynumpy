@@ -13,12 +13,14 @@
 
 use std::ffi::{CStr, c_int, c_void};
 use std::ptr;
+use std::sync::LazyLock;
 use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 
 use pyo3::exceptions::{PyImportError, PySystemError};
 use pyo3::ffi;
 use pyo3::prelude::*;
 use pyo3::types::{PyFloat, PyModule, PyString};
+use rustynumpy_core::ufunc::UFunc;
 
 use super::placeholder;
 use crate::runtime::types::StaticType;
@@ -39,6 +41,7 @@ enum Make {
     Text(&'static str),
     Alias(&'static str),
     Import(&'static str, &'static str),
+    Ufunc(&'static LazyLock<UFunc>),
     MissingFunction,
     MissingUfunc(usize, usize),
     MissingClass(placeholder::Class),
@@ -52,6 +55,10 @@ pub const fn function(method: Method) -> Entry {
 /// A type.
 pub const fn class(name: &'static CStr, class: &'static StaticType) -> Entry {
     Entry { name, make: Make::Class(class) }
+}
+/// A ufunc of NumPy's table.
+pub const fn ufunc(name: &'static CStr, ufunc: &'static LazyLock<UFunc>) -> Entry {
+    Entry { name, make: Make::Ufunc(ufunc) }
 }
 /// Any object, made when the module starts.
 pub const fn object(
@@ -128,6 +135,7 @@ impl Entry {
             Make::Function(method) => new_function(method, module.as_any(), &module.name()?),
             Make::Class(class) => Ok(class.get(py)?.into_any()),
             Make::Object(make) => make(py),
+            Make::Ufunc(ufunc) => crate::ufunc::object(py, ufunc).cloned(),
             Make::Int(value) => Ok(value.into_pyobject(py)?.into_any()),
             Make::Float(value) => Ok(PyFloat::new(py, *value).into_any()),
             Make::Text(value) => Ok(PyString::new(py, value).into_any()),
@@ -138,7 +146,8 @@ impl Entry {
                 placeholder::function(self.name, qualified()?, &module.name()?)
             }
             Make::MissingUfunc(nin, nout) => {
-                placeholder::ufunc(self.name, qualified()?, *nin, *nout)
+                let (name, qualified) = (self.name.to_string_lossy(), qualified()?);
+                crate::ufunc::placeholder(py, &name, &qualified.to_string_lossy(), *nin, *nout)
             }
             Make::MissingClass(class) => class.make(module, qualified()?),
             Make::MissingObject => placeholder::object(qualified()?),

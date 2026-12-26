@@ -71,7 +71,7 @@ impl UFunc {
         opts: &AccumulateOpts,
     ) -> Result<NdArray> {
         self.check_reducible("reduceat")?;
-        let indices = as_indices(indices)?;
+        let indices = reduceat_indices(indices)?;
         // Conversions of objects can change the array after the check, but not this.
         let starts: Vec<i64> = indices.to_vec()?;
         let (bound, axis) = self.prepare(a, Some(&starts), opts, "reduceat")?;
@@ -152,8 +152,11 @@ fn finish(name: &str, done: Finished) -> Result<NdArray> {
     Ok(done.result)
 }
 
-/// `indices` as a contiguous one-dimensional array of `int64`.
-fn as_indices(indices: &NdArray) -> Result<NdArray> {
+/// The indices of `reduceat` as a contiguous one-dimensional array of `int64`.
+///
+/// `reduceat` calls this itself. Bindings use it to report its errors before they convert other
+/// arguments.
+pub fn reduceat_indices(indices: &NdArray) -> Result<NdArray> {
     match indices.ndim() {
         0 => bail!(Value, "object of too small depth for desired array"),
         1 => {}

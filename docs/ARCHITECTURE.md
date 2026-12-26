@@ -402,6 +402,8 @@ edges exist; add files below a directory you own instead of touching `lib.rs` an
 * Where NumPy hands out memory it has never written, the port gives zeros or an error: `fromstring` with a separator that
   finds fewer than `count` numbers, and `unpackbits` of an empty array with a positive `count`, fill up with zeros;
   `frombuffer` over an array of objects or of `StringDType` is a `TypeError`, where NumPy returns addresses.
+* `ufunc.at` refuses arrays that are not writeable. NumPy writes to them, even if the memory belongs to a `bytes` object.
+  It also reads behind the end of a second operand with one dimension if the index of a one-dimensional array has more.
 * `fromstring` and `fromfile` in text mode give the right numbers for byte-swapped dtypes; NumPy forgets to swap them.
 * An integer `power` with a negative exponent that has to go through a buffer leaves `out` as it was; NumPy copies the
   buffer to it, with whatever was in there. If a conversion of the same call raises a floating point error as well,

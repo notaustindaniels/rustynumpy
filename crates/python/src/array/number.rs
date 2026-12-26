@@ -16,8 +16,9 @@ use rustynumpy_core::dtype_ops::is_true as is_true_element;
 use super::convert::natural;
 use super::lookup::should_defer;
 use super::{Array, NDARRAY, this};
+use crate::dtype;
 use crate::runtime::{Object, OrRaise, Slot, imports, slot, types};
-use crate::{dtype, ufunc};
+use crate::ufunc::ops::{self, Op};
 
 /// One of the functions in `tp_as_number`, to see whether two types have the same.
 type Number = fn(&ffi::PyNumberMethods) -> usize;
@@ -46,70 +47,70 @@ fn binary<'py>(
     a: &Object<'py>,
     b: &Object<'py>,
     number: Number,
-    name: &'static str,
+    ufunc: &'static Op,
 ) -> PyResult<Object<'py>> {
     if gives_up(a, b, number, false) {
         return not_implemented(a);
     }
-    ufunc::call(a.py(), name, &[a, b], None)
+    ufunc.call(a.py(), &[a, b])
 }
 
 fn inplace<'py>(
     a: &Object<'py>,
     b: &Object<'py>,
     number: Number,
-    name: &'static str,
+    ufunc: &'static Op,
 ) -> PyResult<Object<'py>> {
     if gives_up(a, b, number, true) {
         return not_implemented(a);
     }
-    ufunc::call(a.py(), name, &[a, b, a], None)
+    ufunc.call(a.py(), &[a, b, a])
 }
 
-/// `slot::nb_add` for the ufunc of a name.
+/// `slot::nb_add` and so on for a ufunc.
 macro_rules! operators {
-    ($($function:ident $slot:ident $name:literal;)*) => {[$(
-        slot::$slot(|a, b| $function(a, b, |n| n.$slot.map_or(0, |f| f as usize), $name))
+    ($($function:ident $slot:ident $ufunc:ident;)*) => {[$(
+        slot::$slot(|a, b| $function(a, b, |n| n.$slot.map_or(0, |f| f as usize), &ops::$ufunc))
     ),*]};
 }
 macro_rules! unary {
-    ($($slot:ident $name:literal;)*) => {
-        [$(slot::$slot(|a| ufunc::call(a.py(), $name, &[a], None))),*]
+    ($($slot:ident $ufunc:ident;)*) => {
+        [$(slot::$slot(|a| ops::$ufunc.call(a.py(), &[a]))),*]
     };
 }
 
 pub(super) static OPERATORS: &[Slot] = &operators! {
-    binary nb_add "add";
-    binary nb_subtract "subtract";
-    binary nb_multiply "multiply";
-    binary nb_remainder "remainder";
-    binary nb_divmod "divmod";
-    binary nb_lshift "left_shift";
-    binary nb_rshift "right_shift";
-    binary nb_and "bitwise_and";
-    binary nb_xor "bitwise_xor";
-    binary nb_or "bitwise_or";
-    binary nb_floor_divide "floor_divide";
-    binary nb_true_divide "divide";
-    binary nb_matrix_multiply "matmul";
-    inplace nb_inplace_add "add";
-    inplace nb_inplace_subtract "subtract";
-    inplace nb_inplace_multiply "multiply";
-    inplace nb_inplace_remainder "remainder";
-    inplace nb_inplace_lshift "left_shift";
-    inplace nb_inplace_rshift "right_shift";
-    inplace nb_inplace_and "bitwise_and";
-    inplace nb_inplace_xor "bitwise_xor";
-    inplace nb_inplace_or "bitwise_or";
-    inplace nb_inplace_floor_divide "floor_divide";
-    inplace nb_inplace_true_divide "divide";
+    binary nb_add ADD;
+    binary nb_subtract SUBTRACT;
+    binary nb_multiply MULTIPLY;
+    binary nb_remainder REMAINDER;
+    binary nb_divmod DIVMOD;
+    binary nb_lshift LEFT_SHIFT;
+    binary nb_rshift RIGHT_SHIFT;
+    binary nb_and BITWISE_AND;
+    binary nb_xor BITWISE_XOR;
+    binary nb_or BITWISE_OR;
+    binary nb_floor_divide FLOOR_DIVIDE;
+    binary nb_true_divide DIVIDE;
+    binary nb_matrix_multiply MATMUL;
+    inplace nb_inplace_add ADD;
+    inplace nb_inplace_subtract SUBTRACT;
+    inplace nb_inplace_multiply MULTIPLY;
+    inplace nb_inplace_remainder REMAINDER;
+    inplace nb_inplace_lshift LEFT_SHIFT;
+    inplace nb_inplace_rshift RIGHT_SHIFT;
+    inplace nb_inplace_and BITWISE_AND;
+    inplace nb_inplace_xor BITWISE_XOR;
+    inplace nb_inplace_or BITWISE_OR;
+    inplace nb_inplace_floor_divide FLOOR_DIVIDE;
+    inplace nb_inplace_true_divide DIVIDE;
 };
 
 pub(super) static UNARY: &[Slot] = &unary! {
-    nb_negative "negative";
-    nb_positive "positive";
-    nb_absolute "absolute";
-    nb_invert "invert";
+    nb_negative NEGATIVE;
+    nb_positive POSITIVE;
+    nb_absolute ABSOLUTE;
+    nb_invert INVERT;
 };
 
 pub(super) static SLOTS: &[Slot] = &[
@@ -126,25 +127,25 @@ pub(super) static SLOTS: &[Slot] = &[
 // powers
 
 /// The ufunc that replaces `a ** exponent` for some plain numbers (`fast_scalar_power`).
-fn fast_power(a: &Object<'_>, exponent: &Object<'_>) -> Option<&'static str> {
+fn fast_power(a: &Object<'_>, exponent: &Object<'_>) -> Option<&'static Op> {
     // The other operand can be the array of a reflected operation.
     let num = types::data::<Array>(a)?.borrow().dtype().num();
-    let name = if exponent.is_exact_instance_of::<PyInt>() {
+    let (ufunc, integers) = if exponent.is_exact_instance_of::<PyInt>() {
         match exponent.extract::<i64>() {
-            Ok(-1) => "reciprocal",
-            Ok(2) => "square",
+            Ok(-1) => (&ops::RECIPROCAL, false),
+            Ok(2) => (&ops::SQUARE, true),
             _ => return None,
         }
     } else if exponent.is_exact_instance_of::<PyFloat>() {
         match exponent.extract::<f64>() {
-            Ok(0.5) => "sqrt",
+            Ok(0.5) => (&ops::SQRT, false),
             _ => return None,
         }
     } else {
         return None;
     };
-    let fits = num != TypeNum::Object && (name == "square" || num.is_float() || num.is_complex());
-    fits.then_some(name)
+    let fits = num != TypeNum::Object && (integers || num.is_float() || num.is_complex());
+    fits.then_some(ufunc)
 }
 
 fn power<'py>(a: &Object<'py>, b: &Object<'py>, modulo: &Object<'py>) -> PyResult<Object<'py>> {
@@ -153,8 +154,8 @@ fn power<'py>(a: &Object<'py>, b: &Object<'py>, modulo: &Object<'py>) -> PyResul
         return not_implemented(a);
     }
     match fast_power(a, b) {
-        Some(name) => ufunc::call(a.py(), name, &[a], None),
-        None => ufunc::call(a.py(), "power", &[a, b], None),
+        Some(ufunc) => ufunc.call(a.py(), &[a]),
+        None => ops::POWER.call(a.py(), &[a, b]),
     }
 }
 
@@ -168,8 +169,8 @@ fn inplace_power<'py>(
         return not_implemented(a);
     }
     match fast_power(a, b) {
-        Some(name) => ufunc::call(a.py(), name, &[a, a], None),
-        None => ufunc::call(a.py(), "power", &[a, b, a], None),
+        Some(ufunc) => ufunc.call(a.py(), &[a, a]),
+        None => ops::POWER.call(a.py(), &[a, b, a]),
     }
 }
 
@@ -193,7 +194,7 @@ fn inplace_matmul<'py>(a: &Object<'py>, b: &Object<'py>) -> PyResult<Object<'py>
             _ => axes(&[&[-2, -1], &[-2, -1], &[-2, -1]])?,
         },
     )?;
-    ufunc::call(py, "matmul", &[a, b, a], Some(&kwargs)).map_err(|error| {
+    ops::MATMUL.object(py)?.call((a, b, a), Some(&kwargs)).map_err(|error| {
         match error.matches(py, imports::AXIS_ERROR.get(py).ok()).unwrap_or(false) {
             true => PyValueError::new_err(
                 "inplace matrix multiplication requires the first operand to have at least one \

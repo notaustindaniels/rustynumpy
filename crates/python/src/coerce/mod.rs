@@ -26,6 +26,7 @@ use crate::dtype;
 use crate::parse_args;
 use crate::runtime::args::{any, boolean};
 use crate::runtime::{Args, Object, OrRaise, objects, pyint};
+use crate::ufunc::array_function;
 
 /// The value of an object that is not an array for the core crates. With `objects` every value that
 /// is no list or tuple, or is nested deeper than `depth`, stands for itself.
@@ -193,6 +194,18 @@ pub unsafe fn store(value: &Object<'_>, array: &NdArray, at: *mut u8) -> PyResul
 // ---------------------------------------------------------------------------------------------
 // module functions
 
+/// The result of the argument `like=` for the function `np.<name>`, if it has one.
+fn taken_over<'py>(
+    name: &str,
+    like: Option<&Object<'py>>,
+    args: Args<'_, 'py>,
+) -> PyResult<Option<Object<'py>>> {
+    match like {
+        Some(like) if !like.is_none() => array_function::creation(name, like, args),
+        _ => Ok(None),
+    }
+}
+
 /// `np.array(object, dtype=None, *, copy=True, order='K', subok=False, ndmin=0)`
 pub fn array<'py>(slf: &Object<'py>, args: Args<'_, 'py>) -> PyResult<Object<'py>> {
     parse_args!(args, "array",
@@ -202,9 +215,12 @@ pub fn array<'py>(slf: &Object<'py>, args: Args<'_, 'py>) -> PyResult<Object<'py
         order: "$order" => converters::order; None,
         subok: "$subok" => boolean; false,
         ndmin: "$ndmin" => converters::int; 0,
-        _like: "$like" ? any,
+        like: "$like" ? any,
     );
     let wanted = dtype.map_or(Ok(None), dtype::optional_for_new_array)?;
+    if let Some(result) = taken_over("array", like, args)? {
+        return Ok(result);
+    }
     let opts = ArrayOpts {
         dtype: wanted.clone(),
         copy: match copy {
@@ -251,9 +267,12 @@ fn filled<'py>(slf: &Object<'py>, args: Args<'_, 'py>, zero: bool) -> PyResult<O
         dtype: "|dtype" ? any,
         order: "|order" => converters::order; None,
         _device: "$device" ? converters::device,
-        _like: "$like" ? any,
+        like: "$like" ? any,
     );
     let wanted = dtype.map_or(Ok(DType::F64), dtype::for_new_array)?;
+    if let Some(result) = taken_over(if zero { "zeros" } else { "empty" }, like, args)? {
+        return Ok(result);
+    }
     let shape = array::make::lengths(&shape)?;
     let order = order.unwrap_or(Order::C);
     let handle = match zero {
@@ -275,8 +294,12 @@ pub fn arange<'py>(slf: &Object<'py>, args: Args<'_, 'py>) -> PyResult<Object<'p
         step: "|step" ? any,
         dtype: "|dtype" ? any,
         _device: "$device" ? converters::device,
-        _like: "$like" ? any,
+        like: "$like" ? any,
     );
+    let dtype = dtype.map_or(Ok(None), dtype::optional_for_new_array)?;
+    if let Some(result) = taken_over("arange", like, args)? {
+        return Ok(result);
+    }
     let number = |given: Option<&Object<'py>>, default: i64| match given {
         Some(value) if !value.is_none() => operand(value),
         _ => Ok(Operand::from(default)),
@@ -285,9 +308,6 @@ pub fn arange<'py>(slf: &Object<'py>, args: Args<'_, 'py>) -> PyResult<Object<'p
         Some(stop) if !stop.is_none() => (number(start, 0)?, operand(stop)?),
         _ => (Operand::from(0i64), number(start, 0)?),
     };
-    let opts = ArangeOpts {
-        dtype: dtype.map_or(Ok(None), dtype::optional_for_new_array)?,
-        ..Default::default()
-    };
+    let opts = ArangeOpts { dtype, ..Default::default() };
     array::new(slf.py(), create::arange_with(start, stop, number(step, 1)?, &opts).or_raise()?)
 }

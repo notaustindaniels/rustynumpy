@@ -55,6 +55,7 @@ imports! {
         MATH_FLOOR = "floor", MATH_CEIL = "ceil", MATH_TRUNC = "trunc", MATH_GCD = "gcd",
     }
     "os" { FSPATH = "fspath", PATH_LIKE = "PathLike" }
+    "types" { METHOD_TYPE = "MethodType" }
     "zipfile" { BAD_ZIP_FILE = "BadZipFile" }
     "zlib" { ZLIB_ERROR = "error" }
     "pickle" { PICKLE_BUFFER = "PickleBuffer", UNPICKLING_ERROR = "UnpicklingError" }
@@ -68,7 +69,10 @@ imports! {
         TOO_HARD_ERROR = "TooHardError",
         VISIBLE_DEPRECATION_WARNING = "VisibleDeprecationWarning",
     }
-    "numpy._globals" { COPY_MODE = "_CopyMode", NO_VALUE = "_NoValue" }
+    "numpy._globals" {
+        COPY_MODE = "_CopyMode", NO_VALUE = "_NoValue",
+        SIGNATURE_DESCRIPTOR = "_signature_descriptor",
+    }
     "numpy.dtypes" { ADD_DTYPE_HELPER = "_add_dtype_helper" }
     "numpy._core._dtype" { DTYPE_NAME = "_name_get", DTYPE_REPR = "__repr__", DTYPE_STR = "__str__" }
     "numpy._core._dtype_ctypes" { DTYPE_FROM_CTYPES_TYPE = "dtype_from_ctypes_type" }

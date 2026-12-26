@@ -16,8 +16,9 @@ use rustynumpy_core::warnings::Category;
 use super::lookup::should_defer;
 use super::wrap::Wrap;
 use super::{is_exact, new, scalar_or_array, this, wrap_result};
+use crate::coerce;
 use crate::runtime::{Object, OrRaise, caused_by, imports, warnings};
-use crate::{coerce, ufunc};
+use crate::ufunc::ops;
 
 fn not_implemented(py: Python<'_>) -> Object<'_> {
     py.NotImplemented().into_bound(py)
@@ -29,13 +30,13 @@ pub(super) fn rich_compare<'py>(
     op: c_int,
 ) -> PyResult<Object<'py>> {
     let py = slf.py();
-    let name = match op {
-        ffi::Py_LT => "less",
-        ffi::Py_LE => "less_equal",
-        ffi::Py_EQ => "equal",
-        ffi::Py_NE => "not_equal",
-        ffi::Py_GT => "greater",
-        ffi::Py_GE => "greater_equal",
+    let ufunc = match op {
+        ffi::Py_LT => &ops::LESS,
+        ffi::Py_LE => &ops::LESS_EQUAL,
+        ffi::Py_EQ => &ops::EQUAL,
+        ffi::Py_NE => &ops::NOT_EQUAL,
+        ffi::Py_GT => &ops::GREATER,
+        ffi::Py_GE => &ops::GREATER_EQUAL,
         _ => return Ok(not_implemented(py)),
     };
     // Python does not tell whether this is `slf < other` or a reflected `other > slf`. Both sides
@@ -50,7 +51,7 @@ pub(super) fn rich_compare<'py>(
             Err(error) => incomparable(py, op, error),
         };
     }
-    let error = match ufunc::call(py, name, &[slf, other], None) {
+    let error = match ufunc.call(py, &[slf, other]) {
         Err(error) if equality => error,
         result => return result,
     };

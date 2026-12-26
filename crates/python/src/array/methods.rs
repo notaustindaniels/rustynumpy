@@ -12,9 +12,9 @@ use super::{
     attributes, calculation, convert, may_become_writeable, number, pickle, select, shape, text,
     this, wrap,
 };
-use crate::parse_tuple;
 use crate::runtime::args::optional;
 use crate::runtime::{Method, Object, imports};
+use crate::{parse_tuple, ufunc};
 
 macro_rules! forwarded {
     ($($name:literal $function:ident;)*) => {
@@ -45,12 +45,8 @@ pub(super) static METHODS: &[Method] = &[
     Method::varargs_keywords(c"__array__", convert::array),
     Method::one_arg(c"__array_finalize__", |slf, _| none(slf.py())),
     Method::varargs(c"__array_wrap__", wrap::array_wrap),
-    Method::varargs_keywords(c"__array_ufunc__", |_, _, _| {
-        Err(PyNotImplementedError::new_err("ndarray.__array_ufunc__ is not ported yet"))
-    }),
-    Method::varargs_keywords(c"__array_function__", |_, _, _| {
-        Err(PyNotImplementedError::new_err("ndarray.__array_function__ is not ported yet"))
-    }),
+    Method::varargs_keywords(c"__array_ufunc__", ufunc::overrides::array_ufunc),
+    Method::varargs_keywords(c"__array_function__", ufunc::array_function::array_function),
     // the modules `sys`, `copy` and `pickle`
     Method::no_args(c"__sizeof__", convert::size_of)
         .doc(c"__sizeof__($self, /)\n--\n\nSize in memory."),

@@ -11,11 +11,13 @@ use crate::datetime::calendar::{DateTimeItem, TimeDeltaItem, datetime_item, time
 use crate::dtype::{DType, Field, TypeNum};
 use crate::element::{Element, c128};
 use crate::error::{Error, Result};
+use crate::errstate;
 use crate::object::{ObjectRef, runtime};
 use crate::operand::{Operand, WeakScalar};
 use crate::pytext;
 use crate::scalar::Scalar;
 use crate::warnings::{self, Category};
+use rustynumpy_math::fpe::FpFlags;
 
 /// `dst[...] = value`: lists become an array that is broadcast. Values are
 /// converted like Python objects, but arrays without checks.
@@ -164,7 +166,14 @@ fn store_python(out: &NdArray, a: &NdArray) -> Result<()> {
     {
         return out.assign(&value);
     }
-    out.assign(&a.with_inner_ones(out.ndim() - a.ndim())?)
+    let assign = || out.assign(&a.with_inner_ones(out.ndim() - a.ndim())?);
+    match to.real_part() {
+        // Of the elements stored one by one only an overflow is reported.
+        TypeNum::Half | TypeNum::Float => {
+            errstate::ignoring(FpFlags::UNDERFLOW | FpFlags::INVALID, assign)
+        }
+        _ => assign(),
+    }
 }
 
 /// A single text that ends with null characters, which array elements lose.

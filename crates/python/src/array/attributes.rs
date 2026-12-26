@@ -20,7 +20,8 @@ use rustynumpy_core::warnings::Category;
 use super::{Array, buffer, create as create_array, flags, make, require_writeable, this, view_of};
 use crate::coerce::{self, converters};
 use crate::runtime::{Object, OrRaise, Property, imports, types, warnings};
-use crate::{dtype, nditer, ufunc};
+use crate::ufunc::ops::{self, Op};
+use crate::{dtype, nditer};
 
 pub(super) static PROPERTIES: &[Property] = &[
     Property::read_only(c"ndim", |slf| number(slf.py(), this(slf).borrow().ndim())),
@@ -204,8 +205,8 @@ fn has_parts(num: TypeNum) -> bool {
 
 /// The part of an object array, which is a new array. Writing to it would have no effect on the
 /// array, so that is refused.
-fn object_part<'py>(slf: &Object<'py>, name: &'static str) -> PyResult<Object<'py>> {
-    let part = ufunc::call(slf.py(), name, &[slf], None)?;
+fn object_part<'py>(slf: &Object<'py>, ufunc: &'static Op) -> PyResult<Object<'py>> {
+    let part = ufunc.call(slf.py(), &[slf])?;
     if let Some(array) = types::data::<Array>(&part) {
         array.update(|a| _ = a.force_writeable(false));
     }
@@ -215,7 +216,7 @@ fn object_part<'py>(slf: &Object<'py>, name: &'static str) -> PyResult<Object<'p
 fn real<'py>(slf: &Object<'py>) -> PyResult<Object<'py>> {
     let handle = this(slf).handle();
     match handle.dtype().num() {
-        TypeNum::Object => object_part(slf, "real"),
+        TypeNum::Object => object_part(slf, &ops::REAL),
         num if num.is_complex() => view_of(slf, handle.real().or_raise()?),
         _ => Ok(slf.clone()),
     }
@@ -248,7 +249,7 @@ fn imag<'py>(slf: &Object<'py>) -> PyResult<Object<'py>> {
     let handle = this(slf).handle();
     let dtype = handle.dtype();
     if dtype.num() == TypeNum::Object {
-        return object_part(slf, "imag");
+        return object_part(slf, &ops::IMAG);
     }
     if dtype.num().is_complex() {
         return view_of(slf, handle.imag().or_raise()?);

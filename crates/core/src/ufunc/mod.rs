@@ -33,10 +33,12 @@ use std::sync::{Arc, RwLock};
 use bitflags::bitflags;
 use smallvec::SmallVec;
 
-pub use accumulate::AccumulateOpts;
+pub use accumulate::{AccumulateOpts, reduceat_indices};
 pub use builder::UFuncBuilder;
 pub(crate) use call::{Bound, check_convertible};
-pub use call::{DTypeArg, DTypeSignature, ResolveOpts, ResolvedLoop, UFuncOpts};
+pub use call::{
+    DTypeArg, DTypeSignature, ResolveOpts, ResolvedLoop, UFuncOpts, as_mask, check_instance,
+};
 pub use dispatch::{default_promoter, logical_promoter, object_only_promoter};
 pub use pyfunc::{FromPyFuncOpts, ObjectFn, ObjectIdentity, Objects, frompyfunc, frompyfunc_with};
 pub use reduce::{Initial, ReduceOpts};

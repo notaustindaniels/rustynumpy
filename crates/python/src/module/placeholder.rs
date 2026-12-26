@@ -1,8 +1,7 @@
-//! Stand-ins for functions, ufuncs and types that are not ported yet. They have the right names, and
+//! Stand-ins for functions and types that are not ported yet. They have the right names, and
 //! say what is missing when they are used.
 
 use std::ffi::CStr;
-use std::mem::offset_of;
 
 use pyo3::exceptions::PyNotImplementedError;
 use pyo3::ffi;
@@ -11,7 +10,7 @@ use pyo3::types::{PyModule, PyString, PyType};
 
 use super::table::new_function;
 use crate::runtime::types::{Payload, StaticType, TypeBuilder, data_unchecked, new_instance};
-use crate::runtime::{Method, Object, Property, imports, slot};
+use crate::runtime::{Method, Object, imports, slot};
 
 /// Attribute of placeholder types with the full name of what is missing.
 pub const MARK: &str = "_not_ported";
@@ -35,78 +34,6 @@ pub(super) fn function<'py>(
         Err(not_ported(&name.str()?.to_string_lossy()))
     }
     new_function(&Method::varargs_keywords(name, call), qualified.as_any(), module)
-}
-
-/// What a missing ufunc knows.
-struct Ufunc {
-    /// NumPy's Python files set `__module__`, `__doc__` and more.
-    dict: *mut ffi::PyObject,
-    name: &'static CStr,
-    qualified: Py<PyString>,
-    nin: usize,
-    nout: usize,
-}
-
-/// `numpy.ufunc` as long as it is not ported.
-pub static UFUNC: StaticType = StaticType::new(|py| {
-    TypeBuilder::new(c"numpy.ufunc")
-        .instances_of::<Ufunc>()
-        .slots(&[
-            slot::tp_new(new_placeholder),
-            slot::tp_call(|slf, _, _| Err(missing(slf))),
-            slot::tp_repr(|slf| {
-                let name = ufunc_data(slf).name.to_string_lossy();
-                Ok(PyString::new(slf.py(), &format!("<ufunc '{name}'>")).into_any())
-            }),
-        ])
-        .methods(&[
-            Method::varargs_keywords(c"reduce", |slf, _, _| Err(missing(slf))),
-            Method::varargs_keywords(c"accumulate", |slf, _, _| Err(missing(slf))),
-            Method::varargs_keywords(c"reduceat", |slf, _, _| Err(missing(slf))),
-            Method::varargs_keywords(c"outer", |slf, _, _| Err(missing(slf))),
-            Method::varargs_keywords(c"at", |slf, _, _| Err(missing(slf))),
-        ])
-        .properties(&[
-            Property::read_only(c"__name__", |slf| {
-                let name = ufunc_data(slf).name.to_string_lossy();
-                Ok(PyString::new(slf.py(), &name).into_any())
-            }),
-            Property::read_only(c"nin", |slf| int(slf, |u| u.nin)),
-            Property::read_only(c"nout", |slf| int(slf, |u| u.nout)),
-            Property::read_only(c"nargs", |slf| int(slf, |u| u.nin + u.nout)),
-        ])
-        .attribute(MARK, PyString::new(py, "numpy.ufunc").into_any())
-        .build(py)
-});
-
-// SAFETY: `UFUNC` is built with `instances_of::<Ufunc>()`.
-unsafe impl Payload for Ufunc {
-    type Head = ffi::PyObject;
-    const CLASS: &'static StaticType = &UFUNC;
-    const DICT: Option<usize> = Some(offset_of!(Ufunc, dict));
-}
-
-fn ufunc_data<'a>(slf: &'a Object<'_>) -> &'a Ufunc {
-    // SAFETY: only called with `self`.
-    unsafe { data_unchecked::<Ufunc>(slf) }
-}
-fn missing(slf: &Object<'_>) -> PyErr {
-    not_ported(&ufunc_data(slf).qualified.bind(slf.py()).to_string_lossy())
-}
-fn int<'py>(slf: &Object<'py>, get: impl Fn(&Ufunc) -> usize) -> PyResult<Object<'py>> {
-    Ok(get(ufunc_data(slf)).into_pyobject(slf.py())?.into_any())
-}
-
-pub(super) fn ufunc<'py>(
-    name: &'static CStr,
-    qualified: Bound<'py, PyString>,
-    nin: usize,
-    nout: usize,
-) -> PyResult<Object<'py>> {
-    let py = qualified.py();
-    let dict = std::ptr::null_mut();
-    let data = Ufunc { dict, name, qualified: qualified.unbind(), nin, nout };
-    new_instance(py, None, data)
 }
 
 /// A type that is not ported.

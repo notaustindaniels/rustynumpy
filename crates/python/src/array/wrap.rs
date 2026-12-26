@@ -3,9 +3,7 @@
 
 use pyo3::exceptions::PyTypeError;
 use pyo3::prelude::*;
-use pyo3::types::{
-    PyBool, PyBytes, PyComplex, PyFloat, PyInt, PySequence, PyString, PyTuple, PyType,
-};
+use pyo3::types::{PyBool, PyBytes, PyComplex, PyFloat, PyInt, PyString, PyTuple, PyType};
 use rustynumpy_core::warnings::Category;
 
 use super::lookup::{self, PRIORITY, SCALAR_PRIORITY};
@@ -26,7 +24,7 @@ pub struct Wrap<'py> {
 pub struct Context<'a, 'py> {
     pub ufunc: &'a Object<'py>,
     /// The arguments as they were given.
-    pub inputs: &'a Bound<'py, PyTuple>,
+    pub inputs: &'a [Object<'py>],
     /// The tuple `out=`, if any.
     pub outputs: Option<&'a Bound<'py, PyTuple>>,
     /// Which output is wrapped.
@@ -133,13 +131,8 @@ impl<'py> Wrap<'py> {
 impl<'py> Context<'_, 'py> {
     /// `(ufunc, args, output)`
     fn to_python(&self) -> PyResult<Object<'py>> {
-        let args = match self.outputs {
-            Some(outputs) => {
-                let inputs = self.inputs.as_any().cast::<PySequence>()?;
-                inputs.concat(outputs.as_any().cast::<PySequence>()?)?.into_any()
-            }
-            None => self.inputs.clone().into_any(),
-        };
+        let outputs = self.outputs.map_or(&[][..], |outputs| outputs.as_slice());
+        let args = PyTuple::new(self.ufunc.py(), [self.inputs, outputs].concat())?;
         Ok((self.ufunc, args, self.output).into_pyobject(self.ufunc.py())?.into_any())
     }
 }

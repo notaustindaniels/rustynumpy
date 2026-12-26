@@ -805,8 +805,6 @@ def test_old_pickles():
 
     where = pathlib.Path(conftest.real("np.random.__path__")[0]) / "tests/data"
     for name in ("generator_pcg64_np121", "generator_pcg64_np126", "sfc64_np126"):
-        if name.startswith("sfc64") and not hasattr(conftest.np().dtype, "__setstate__"):
-            pytest.skip("late: needs Y2")
         file = where / f"{name}.pkl.gz"
         with gzip.open(file) as opened:
             got = pickle.load(opened)
