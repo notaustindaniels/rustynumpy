@@ -534,7 +534,7 @@ fn structured(
         let name = builder.next_name(&name, None)?;
         builder.push(name, None, dtype.into_engine())?;
     }
-    DType::new(builder.finish(None)?)
+    DType::new(builder.finish()?)
 }
 
 /// `(base, shape)`. Without dimensions this is the base itself.
@@ -606,7 +606,7 @@ mod comma_string {
         for dtype in dtypes {
             builder.push_unnamed(dtype)?;
         }
-        builder.finish(None)
+        builder.finish()
     }
 
     /// Splits text after the bytes that fulfil a condition.

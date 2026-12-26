@@ -402,6 +402,13 @@ impl State {
         Ok(())
     }
 
+    /// Whether a single element stands in for an operand without elements, see
+    /// [`replace_empty_operands`](Self::replace_empty_operands).
+    pub(super) fn is_replaced(&self, iop: usize) -> bool {
+        let operand = self.operands[iop].as_ref();
+        operand.is_some_and(|operand| operand.placeholder.is_some())
+    }
+
     /// Fails if a reduction would have several mask values for one element
     /// (`check_mask_for_writemasked_reduction`).
     fn check_masked_reductions(&self) -> Result<()> {

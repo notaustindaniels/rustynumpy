@@ -260,15 +260,16 @@ fn evaluate(operation: &str, args: &[&str]) -> String {
             let input = Elements::with_strings(src_layout, encoding, itemsize, &strings);
             let mut output = Elements::with_ints(dst_layout, &vec![UNTOUCHED; strings.len()]);
             let (src, dst) = (input.source(), output.target());
+            let aligned = input.is_aligned() && output.is_aligned();
             let count = strings.len();
             // SAFETY: there are as many elements as strings on both sides.
             let done = unsafe {
                 match self::kind(kind) {
                     TimeKind::Datetime => cast_strings_to_datetime(
-                        &meta, src, encoding, itemsize, dst, count, &mut env,
+                        &meta, src, encoding, itemsize, dst, aligned, count, &mut env,
                     ),
                     TimeKind::Timedelta => cast_strings_to_timedelta(
-                        &meta, src, encoding, itemsize, dst, count, &mut env,
+                        &meta, src, encoding, itemsize, dst, aligned, count, &mut env,
                     ),
                 }
             };
@@ -791,6 +792,17 @@ impl Elements {
             itemsize,
             count,
         }
+    }
+
+    /// Whether NumPy calls them aligned: only if they have the size of an integer, which it
+    /// copies them with.
+    fn is_aligned(&self) -> bool {
+        let alignment = match self.itemsize {
+            size @ (1 | 2 | 4 | 8) => size,
+            16 => 8,
+            _ => return false,
+        };
+        (self.offset | self.stride).is_multiple_of(alignment)
     }
 
     fn with_ints(layout: &str, values: &[i64]) -> Elements {

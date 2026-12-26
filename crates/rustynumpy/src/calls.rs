@@ -398,15 +398,9 @@ pub fn nonzero(array: &ArrayView<'_>) -> Result<Vec<Array>> {
     Ok(columns.collect())
 }
 
-/// `np.argwhere(array)`: the indices of elements that are not zero, one after the other.
+/// `np.argwhere(array)`: the indices of elements that are not zero, one after the other. Not for
+/// arrays without axes.
 pub fn argwhere(array: &ArrayView<'_>) -> Result<Array> {
-    if array.ndim() == 0 {
-        return Err(Error::value(
-            "Calling nonzero on 0d arrays is not allowed. Use np.atleast_1d(scalar).nonzero() \
-             instead. If the context of this error is of the form `arr[nonzero(cond)]`, just use \
-             `arr[cond]`.",
-        ));
-    }
     // SAFETY: the array can be read, and the result was written completely.
     unsafe { wrap(engine::index::nonzero(array.raw())?) }
 }
@@ -1562,10 +1556,19 @@ pub fn field<'a>(array: &ArrayView<'a>, name: &str) -> Result<ArrayView<'a>> {
     Ok(unsafe { array.with_raw(raw) })
 }
 
-/// The dimensions that arrays are broadcast to.
+/// `np.broadcast(*arrays).shape`, for any number of arrays.
 pub fn broadcast_shape(arrays: &[&ArrayView<'_>]) -> Result<Dims> {
-    let shapes: Vec<&[isize]> = arrays.iter().map(|array| &array.raw().shape[..]).collect();
-    dims::broadcast_shapes(&shapes)
+    let raws: Vec<&RawArray> = arrays.iter().map(|array| array.raw()).collect();
+    let (first, others) = raws.split_at(raws.len().min(32));
+    let mut shape = engine::index::broadcast(first)?;
+    for others in others.chunks(31) {
+        let before = raws[0].with_layout(&shape, &dims::c_strides(&shape, 0));
+        let arrays: Vec<&RawArray> = std::iter::once(&before)
+            .chain(others.iter().copied())
+            .collect();
+        shape = engine::index::broadcast(&arrays)?;
+    }
+    Ok(shape)
 }
 
 /// The strings of an array of strings of any length, in C order. Missing ones have the text that
@@ -1803,3 +1806,6 @@ pub fn datetime_as_string(
     // SAFETY: the engine has written all elements.
     unsafe { wrap(array) }
 }
+
+#[cfg(test)]
+mod tests;

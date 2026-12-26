@@ -14,6 +14,7 @@ use pyo3::exceptions::{PyMemoryError, PyTypeError, PyValueError};
 use rustynumpy_core::alloc::sorted_stride_perm;
 use rustynumpy_core::dtype::{ByteOrder, ByteOrderChange, ItemFlags};
 use rustynumpy_core::raw::strides_for;
+use rustynumpy_core::transfer;
 
 /// Whether the elements are pickled one by one, as a list of objects.
 fn pickles_as_list(dtype: &DType) -> bool {
@@ -255,10 +256,11 @@ pub fn setstate<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>>
             unsafe {
                 std::ptr::copy_nonoverlapping(content.as_ptr(), array.data(), content.len());
                 if swapped {
-                    super::convert::swap_in_place(&RawArray {
+                    let swapped = RawArray {
                         dtype,
                         ..array.raw().detached()
-                    })?;
+                    };
+                    transfer::swap_in_place(&swapped).or_raise()?;
                 }
             }
             array

@@ -8,8 +8,9 @@
 Code is what one would type into a cell of a notebook. Both packages run it in a
 namespace of their own, in which ``np`` is the package. They must agree about
 
-* the value of the last line, if that is an expression, and the variables: the type,
-  dtype, shape, strides, flags and elements of arrays, and all this inside of containers;
+* the value of the last line, if that is an expression, and the variables whose names do
+  not begin with ``_``: the type, dtype, shape, strides, flags and elements of arrays, and
+  all this inside of containers;
 * the exception and its message, the warnings, and what the code prints.
 
 ``code`` shows both results. ``cases`` runs the code in ``cases/*.py``, which is there
@@ -125,7 +126,7 @@ class Code:
         variables = {
             k: v
             for k, v in namespace.items()
-            if not (k.startswith("__") or k in helpers or isinstance(v, types.ModuleType))
+            if not (k.startswith("_") or k in helpers or isinstance(v, types.ModuleType))
         }
         # Those about open files depend on the garbage collector, and may be about other code.
         caught = [w for w in caught if w.category is not ResourceWarning]
@@ -260,7 +261,9 @@ class Comparison:
         modules = [getattr(type(v), "__module__", None) for v in (x, y)]
         names = [clean(f"{m}.{type(v).__qualname__}") for m, v in zip(modules, (x, y))]
         if names[0] != names[1]:
-            return f"type: {path} is a {names[1]} instead of a {names[0]}"
+            # `attempt` returns the text of an exception.
+            texts = [f" {show(v)}" if isinstance(v, str) else "" for v in (x, y)]
+            return f"type: {path} is a {names[1]}{texts[1]} instead of a {names[0]}{texts[0]}"
         if path.count("[") > NESTING:
             return None
         if isinstance(x, self.numpy.ndarray):

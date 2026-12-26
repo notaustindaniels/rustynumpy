@@ -170,18 +170,6 @@ pub fn check_copyswap(dtype: &DType) -> PyResult<()> {
     Ok(())
 }
 
-/// Reverses the bytes of every number in an array, but not its dtype.
-///
-/// # Safety
-/// The array must be writeable.
-pub unsafe fn swap_in_place(array: &RawArray) -> PyResult<()> {
-    array.dtype.check_swappable().or_raise()?;
-    let mut swapped = array.clone();
-    swapped.dtype = array.dtype.new_byteorder(ByteOrderChange::Swap);
-    // SAFETY: guaranteed by the caller.
-    unsafe { transfer::assign_array(&swapped, array, None, Casting::Unsafe).or_raise() }
-}
-
 pub fn byteswap<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let ([], [inplace]) = args.parse_c("byteswap", [], ["inplace"])?;
     let array = if bool_arg(inplace, false)? {
@@ -191,7 +179,7 @@ pub fn byteswap<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>>
         new_copy(slf, Order::Any)?
     };
     // SAFETY: the array is writeable.
-    unsafe { swap_in_place(&array.raw())? };
+    unsafe { transfer::swap_in_place(&array.raw()).or_raise()? };
     Ok(array.into_any())
 }
 

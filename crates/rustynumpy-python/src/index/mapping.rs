@@ -182,7 +182,7 @@ fn field_view<'py>(slf: &Arr<'py>, key: &Obj<'py>) -> PyResult<Option<Arr<'py>>>
         return unsafe { view_memory(&PyDescr::from_dtype(py, &field.dtype), &raw.shape, memory) }
             .map(Some);
     }
-    if key.is_instance_of::<PyTuple>() || key.is_instance_of::<PyArray>() || !is_sequence(key) {
+    if key.is_instance_of::<PyTuple>() || !is_sequence(key) {
         return Ok(None);
     }
     let Some(names) = names_of(key) else {
@@ -379,15 +379,4 @@ pub fn assign_item<'py>(slf: &Arr<'py>, i: isize, value: Option<&Obj<'py>>) -> P
         return unsafe { coercion::pack(&view.dtype, value, view.data) };
     }
     assign::copy_object(&row(slf, i)?, value)
-}
-
-/// `arr[key]` as an array, whatever the class of `arr` makes of it
-/// (`array_subscript_asarray`).
-pub fn subscript_as_array<'py>(slf: &Arr<'py>, key: &Obj<'py>) -> PyResult<Arr<'py>> {
-    as_any_array(&subscript(slf, key)?)
-}
-
-/// The error for an index that must not be used.
-pub fn unsupported_index() -> PyErr {
-    PyIndexError::new_err("unsupported iterator index")
 }

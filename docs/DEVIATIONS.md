@@ -106,6 +106,17 @@ The port raises an exception or returns something sensible instead.
   Python returns too few numbers.
 * Neighborhood iterators work wherever they are moved to. In a one-dimensional array, NumPy's
   still show the surroundings of the first elements after `PyArray_ITER_GOTO1D`.
+* `np.nditer` and `np.nested_iters` show zeros if there is something to iterate over although an
+  array has no elements. With buffers, `index` is that of the first element in them, as
+  `multi_index` is in NumPy. An iterator with `delay_bufalloc` cannot be used before its
+  `reset()`, and if an element cannot be converted, those that follow it keep their values.
+* `arr.flat[True]`, the current element, raises an `IndexError` behind the last one. Numbers
+  other than 0, 1 and 2 are no `mode` for `np.take`, `np.put` and the like.
+* Lengths that do not fit into an integer raise an exception. In NumPy, `np.arange(2**63)` is an
+  empty array.
+* Short strings of `StringDType` do not become empty when they are copied onto themselves, for
+  example by `a[[0]] = a[0]`.
+* Dates and times with a unit cannot be assigned to `arr.flat` if those in `arr` have none.
 
 NumPy's other mistakes are repeated if somebody could rely on them, for example that
 `np.lexsort` reverses the characters of byte-swapped strings.
@@ -119,5 +130,8 @@ NumPy's other mistakes are repeated if somebody could rely on them, for example 
   NumPy, and `rustynumpy.__rustynumpy_version__` that of the port.
 * If several comparisons or additions of an object array fail, only the first exception is
   raised, and the loop stops there. NumPy may go on.
-* More or less memory is used in places: sorting needs a buffer that NumPy does not need, and
-  the plans of Fourier transforms are kept (at most 128 MiB).
+* Names and titles of fields are always plain `str` objects. NumPy keeps those of subclasses,
+  such as `np.str_('x')` from an array of names, and shows them like that.
+* More or less memory is used in places: sorting needs a buffer that NumPy does not need, the
+  plans of Fourier transforms are kept (at most 128 MiB), and `take` and `repeat` do not copy an
+  array first if its elements are not next to each other.

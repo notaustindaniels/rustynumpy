@@ -1,10 +1,12 @@
 """Everything that reads, writes or arranges elements by their position.
 
 * `reading`, `writing`: ``a[i]``, ``a[i] = x`` and ``a[i] += x`` with all kinds of indices
+* `long`, `huge`: the same and more with many elements
 * `flat`: iterators over all elements, ``a.flat``
 * `selecting`: ``take``, ``put``, ``choose``, ``compress``, ``where``, ``select``, ...
 * `along_axes`: diagonals, ``take_along_axis``, ``delete``, ``insert``, ``append``, ...
 * `making_indices`: ``ix_``, ``unravel_index``, ``r_``, ``mgrid``, ``tril_indices``, ...
+* `references`: all of these with object arrays, and how many references are left
 * iterators.py: ``nditer``, ``broadcast`` and arrays with unusual strides
 * records.py: structured arrays, records and ``numpy.lib.recfunctions``
 """
@@ -24,8 +26,8 @@ NAMESPACE = {"np": numpy, **helpers_for(numpy)}
 
 def case(rng):
     [make] = rng.choices(
-        [reading, writing, flat, selecting, along_axes, making_indices, iterators.case, records.case],
-        [16, 20, 8, 18, 12, 10, 24, 16],
+        [reading, writing, long, huge, flat, selecting, along_axes, making_indices, references, iterators.case, records.case],
+        [16, 20, 8, 3, 8, 18, 12, 10, 8, 24, 16],
     )
     return make(rng)
 
@@ -42,18 +44,15 @@ def evaluate(expression, statements=""):
             return None
 
 
-def array(rng, shape, dtypes=None, layout=0.6):
+def array(rng, shape, dtypes=None, layout=0.6, writeable=False):
     """An array of any dtype, though more often one of numbers."""
     dtype = rng.choice(dtypes or (v.NUMBERS if rng.random() < 0.5 else DTYPES))
-    return v.array(rng, v.swapped(rng, dtype), shape, layout)
+    return v.array(rng, v.swapped(rng, dtype), shape, layout, writeable)
 
 
-def writeable(rng, make):
-    """An array from a function that makes random ones. Few of them are read-only."""
-    while True:
-        text = make()
-        if rng.random() < 0.05 or not ("readonly(" in text or "broadcast_to(" in text):
-            return text
+def target(rng, shape):
+    """An array to write to. Few of them are read-only."""
+    return subclassed(rng, array(rng, shape, writeable=rng.random() < 0.95))
 
 
 def subclassed(rng, text, probability=0.08):
@@ -111,17 +110,21 @@ def slices(rng, n):
     return f"{bound()}:{bound()}{step}"
 
 
-def positions(rng, n, shape, wrong=0.03):
-    """Lists or arrays of integers for a dimension of length n."""
+# The integers that are safe to cast to `intp`, which many functions insist on.
+SAFE = [dtype for dtype in v.INTEGERS if dtype != "u8"]
+
+
+def positions(rng, n, shape, wrong=0.03, dtypes=v.INTEGERS, negative=True):
+    """Lists or arrays of integers for a dimension of length n. Some of them may be `wrong`."""
     spread = n + 2 if rng.random() < wrong else n
-    dtype = rng.choice(v.INTEGERS) if rng.random() < 0.5 else "i8"
-    low = 0 if dtype[0] == "u" or rng.random() < 0.4 else -spread
+    dtype = rng.choice(dtypes) if rng.random() < 0.5 else "i8"
+    low = 0 if dtype[0] == "u" or not negative or rng.random() < 0.4 else -spread
     if 0 in shape or spread == 0:
-        return f"np.zeros({shape}, {rng.choice([dtype, dtype, 'f8'])!r})" if shape != (0,) else "[]"
+        return "[]" if shape == (0,) and rng.random() < 0.7 else f"np.zeros({shape}, {dtype!r})"
     data = v.nested(rng, shape, lambda: str(rng.randrange(low, spread)))
     if rng.random() < 0.3:
         return data
-    if rng.random() < wrong:
+    if rng.random() < 0.03:
         dtype = rng.choice(["f8", "O", "U1", "m8", "c8", "S2"])
     return v.laid_out(rng, f"np.array({data}, {v.swapped(rng, dtype)!r})", shape, 0.4)
 
@@ -217,11 +220,16 @@ def shape_of(shape, index):
     return () if result is None else result.shape
 
 
-def indexed(rng, dtypes=DTYPES):
-    """An array of any dtype and an index for it, with the shape of the result."""
+def indexed(rng, dtypes=DTYPES, plain=True):
+    """An array of one of the dtypes and an index for it, with the shape of the result.
+
+    There are more `plain` ones, of numbers, unless that is not wanted.
+    """
     shape = v.shape(rng)
-    dtype = rng.choice(v.NUMBERS if rng.random() < 0.4 else dtypes)
-    a = writeable(rng, lambda: v.array(rng, v.swapped(rng, dtype), shape))
+    if rng.random() < 0.01:
+        shape = (1,) * rng.randint(28, 64 - len(shape)) + shape
+    dtype = rng.choice(v.NUMBERS if plain and rng.random() < 0.4 else dtypes)
+    a = v.array(rng, v.swapped(rng, dtype), shape, writeable=rng.random() < 0.95)
     a = rng.choice([f"np.asmatrix({a})", f"{a}.view(Subclass)"]) if rng.random() < 0.08 else a
     if not isinstance(dtype, str) or "," in dtype:
         if rng.random() < 0.5:
@@ -245,14 +253,19 @@ def reading(rng):
     return text + rng.choice(["getattr(b, 'base', None) is a", "np.shares_memory(a, b)", "type(b)", "list(a)", "len(a)", "a.item(0)"])
 
 
-OPERATORS = "+= -= *= /= //= %= **= <<= >>= &= |= ^= @=".split()
-
-
 def writing(rng):
     """``a[i] = x`` and ``a[i] += x``, also with values that overlap the array."""
-    operator = "=" if rng.random() < 0.75 else rng.choice(OPERATORS)
-    a, index, shape, dtype = indexed(rng, DTYPES if operator == "=" else v.INTEGERS)
-    chosen = rng.random()
+    operator, dtypes = "=", DTYPES
+    if rng.random() < 0.25:
+        operator, dtypes = rng.choice([
+            (rng.choice("+= -= *= //= %= <<= >>= &= |= ^=".split()), v.INTEGERS),
+            (rng.choice("+= -= *= /= //= %= **=".split()), v.FLOATS),
+            (rng.choice("+= -= *= /= **=".split()), v.COMPLEX),
+            (rng.choice("&= |= ^= *=".split()), v.BOOL),
+            (rng.choice("/= **= @= += &=".split()), DTYPES),
+        ])  # fmt: skip
+    a, index, shape, dtype = indexed(rng, dtypes, plain=operator == "=")
+    chosen = rng.random() if operator == "=" else rng.uniform(0, 0.7)
     if chosen < 0.35:
         x = v.array(rng, dtype, v.broadcastable(rng, shape))
     elif chosen < 0.45:
@@ -267,9 +280,106 @@ def writing(rng):
     if rng.random() < 0.06:
         a, x = f"np.arange(9, dtype={rng.choice(v.INTEGERS)!r})", "np.arange(3)"
         index = rng.choice(["a[:3]", "a[::3]", "(a[:3],)", "a[:9].reshape(3, 3) // 3, None", "a % 2 == 1", "a > 5"])
-    if rng.random() < 0.01:
+    if rng.random() < 0.004:
         return f"a = {a}\ndel a[{index}]"
     return f"a = {a}\na[{index}] {operator} {x}"
+
+
+# Long arrays -------------------------------------------------------------------
+
+
+def long_array(rng, dtypes, shape):
+    """An array in which a few elements come again and again."""
+    dtype = v.swapped(rng, rng.choice(dtypes))
+    few = v.array(rng, dtype, (rng.choice([2, 5, 11, 23]),), 0)
+    return v.laid_out(rng, f"np.resize({few}, {shape})", shape, 0.5, dtype != "T", True)
+
+
+def long(rng):
+    """Arrays that are longer than the vectors, blocks and buffers of all kinds of loops."""
+    n = rng.choice([17, 64, 129, 300, 1025, 9000, *(rng.randint(10, 700) for _ in range(6))])
+    axis = rng.choice([0, 0, 0, 1])
+    shape = (2, n) if axis else rng.choice([(n,), (n,), (n, 2)])
+    dtypes = rng.choice([v.NUMBERS, v.NUMBERS, v.NUMBERS, v.OTHERS, ["T"], v.STRUCTS])
+    count = rng.choice([n, rng.randint(1, n)])
+    step = rng.choice([1, 7, 37, 1009])
+    spots = f"np.arange({count}) * {step} % {n}{rng.choice(['', '', f' - {n}'])}"
+    if rng.random() < 0.3:
+        spots = f"({spots}).astype({v.swapped(rng, rng.choice(['i4', 'i8', 'f8', 'O', 'i2']))!r})"
+    condition = f"np.arange({n}) * {step} % {rng.choice([2, 3, 64, 1000])} < {rng.choice([1, 2, 60])}"
+    before = ":, " * axis
+    some = rng.choice([spots, condition, f"::{rng.choice([-1, 2, -3])}", f"{rng.randint(0, n)}:"])
+    values = long_array(rng, dtypes if rng.random() < 0.5 else [*v.NUMBERS, *v.OTHERS, "T"], shape)
+    x = rng.choice(["b", "b", f"b[{before}{some}]", f"b[{before}{some}]", f"b[{before}{some}]", f"a[{before}{some}]", v.number(rng)])
+    text = f"a = {long_array(rng, dtypes, shape)}\nb = {values}\n"
+    return text + rng.choice([
+        f"a[{before}{some}]",
+        f"a[{before}{some}] = {x}",
+        f"a[{before}{some}] = {x}",
+        f"a[{before}{some}] = {x}",
+        f"a[{before}{condition}, {'0' if len(shape) == 2 and not axis else '...'}] = {x}",
+        f"a.take({spots}, {axis}{rng.choice(['', ', mode=' + repr('clip')])})",
+        f"a.put({spots}, {x})",
+        f"a.compress({condition}, {axis})",
+        f"a.repeat({rng.choice(['2', f'np.arange({n}) % 3'])}, {axis})",
+        f"np.place(a, a == a[0], {x})" if len(shape) == 1 else "a.nonzero()",
+        f"np.putmask(a, b == a[..., :1], {x})",
+        f"np.copyto(a, b, 'unsafe', {condition if axis or len(shape) == 1 else 'True'})",
+        "np.nonzero(a), np.count_nonzero(a), np.flatnonzero(a)",
+        f"np.nonzero({condition})",
+        f"np.where({condition if axis or len(shape) == 1 else 'a == b'}, a, b)",
+        f"np.where({condition if axis or len(shape) == 1 else 'a == b'}, a, {v.number(rng)})",
+        f"np.choose({condition if axis or len(shape) == 1 else 'np.arange(2)'}, [a, b])",
+        f"a.flat[{some if len(shape) == 1 else spots}]",
+        f"a.flat[{some if len(shape) == 1 else spots}] = {x}",
+        f"a.flat = {x}",
+        f"np.delete(a, {some if ':' not in some else 'np.s_[' + some + ']'}, {axis})",
+        f"np.insert(a, {rng.choice([spots, str(rng.randint(-n, n))])}, {v.number(rng)}, {axis})",
+        f"np.take_along_axis(a, np.argsort(b, {axis}, 'stable'), {axis})",
+        f"np.trim_zeros(a{'' if len(shape) == 1 else '[0]'})",
+        f"[x.copy() for x in np.nditer(a, ['buffered', 'external_loop', 'refs_ok']{v.keywords(rng, buffersize=(0.5, str(rng.choice([10, 100, 1000]))), order=(0.3, repr('F')))})]",
+        f"with np.nditer([a, b], ['buffered', 'external_loop', 'refs_ok'], [['readonly'], ['readwrite']], [a.dtype, a.dtype], casting='unsafe') as it:\n    for _x, _y in it:\n        _y[...] = _x[::-1]",
+    ])  # fmt: skip
+
+
+def huge(rng):
+    """Arrays with more elements than a number of 32 bits can count. They share a few bytes."""
+    n = rng.choice([2**31, 2**31 + 5, 2**32 + 1, 2**40, 2**59])
+    dtype = rng.choice(["i1", "?", "i2", "f4", "S3", "f8"])
+
+    def row():
+        k = rng.randint(0, 3)
+        return rng.choice([k, n - 1 - k, k - n, -1 - k, n // 2 + k, 2**31 + k, n + k, -n - k])
+
+    def rows():
+        i, k = row(), rng.randint(1, 3)
+        return rng.choice([
+            f"{i}:{i + k}", f"{i + k}:{i}:-1", f"-{k}:", f":{k}", f"{n - k}:{n + k}", f"::{n // k}", f"::-{n // k}",
+            f"{i}::{n // 2}",
+        ])  # fmt: skip
+
+    def step():
+        i, k = 3 * row() + rng.randint(0, 2), rng.randint(-1, 3)
+        return rng.choice([
+            f"_a[{row()}]", f"_a[{row()}, {k}]", f"_a[{rows()}]", f"_a[{rows()}]", f"_a[{rows()}, ::-1]", f"_a[{rows()}, [0, {k}]]",
+            f"_a[[{row()}, {row()}]]", f"_a[[{row()}], {k}]", f"_a[None, {row()}, None]", f"_a.T[..., {rows()}]", f"_a.flat[{i}]",
+            f"_a.flat[[{i}, 0]]", f"_a.flat[{3 * n - k}:]", f"_a.item({i})", f"_a.item({row()}, {k})", f"_a.diagonal({row()})",
+            f"np.diagonal(_a.T, {row()})", "(_a.size, _a.nbytes, _a.strides, _a[:, 1].shape)", f"np.unravel_index({i}, _a.shape)",
+            f"np.ravel_multi_index(({row()}, {k}), _a.shape)", f"[setattr(it, 'iterindex', {i}), it.multi_index, it[0].copy()]",
+            f"[setattr(it, 'multi_index', ({row()}, {k})), it.iterindex, next(it) and it[0].copy()]", "(it.itersize, it.iterrange)",
+            f"[setattr(r, 'iterrange', ({i}, {i + k})), [x.copy() for x in r]]", "[next(b), b.index, b.size]",
+            f"[setattr(outer, 'iterindex', {row()}), [x.copy() for x in inner]]",
+        ])  # fmt: skip
+
+    buffers = rng.choice(["", ", 'buffered'", ", 'buffered', 'external_loop'"])
+    return (
+        f"_a = np.broadcast_to(np.arange(3).astype({dtype!r}), ({n}, 3))\n"
+        f"b = np.broadcast(_a, 1)\n"
+        f"it = np.nditer(_a, ['multi_index'], order={rng.choice('CFK')!r})\n"
+        f"r = np.nditer(_a, ['ranged'{buffers}], order={rng.choice('CK')!r})\n"
+        f"outer, inner = np.nested_iters(_a, [[0], [1]])\n"
+        f"[{', '.join(f'attempt(lambda: {step()})' for _ in range(3))}]"
+    )
 
 
 # Flat iterators ----------------------------------------------------------------
@@ -293,7 +403,7 @@ def flat(rng):
     """Calls of everything that ``a.flat`` has, one after the other."""
     shape = v.shape(rng)
     size = math.prod(shape)
-    a = subclassed(rng, writeable(rng, lambda: array(rng, shape)))
+    a = target(rng, shape)
 
     def step():
         item = flat_subscript(rng, size)
@@ -317,14 +427,31 @@ def flat(rng):
 
 # Functions that select ---------------------------------------------------------
 
-MODES = ["'raise'", "'wrap'", "'clip'", "'raise'", "'wrap'", "'clip'", "'r'", "'WRAP'", "0", "1", "'x'", "None", "3", "b'clip'"]
+# What to do about indices that are out of bounds. There are no other integers here: they set
+# an exception, but NumPy goes on with them, and anything can happen.
+WRAPPING = ["'wrap'", "'w'", "'WRAP'", "1", "b'wrap'"]
+MODES = ["'raise'", "'clip'", "'wrap'"]
+OTHER_MODES = [*WRAPPING, "'r'", "'CLIP'", "0", "2", "None", "'x'"]
 
 
 def mode(rng):
-    return rng.choice(MODES[:6] if rng.random() < 0.85 else MODES)
+    return rng.choice(MODES if rng.random() < 0.85 else OTHER_MODES)
 
 
-def with_out(rng, statements, call, probability=0.25):
+def indices_and_mode(rng, n, shape):
+    """Arguments of `take` and `put` for a dimension of length n."""
+    how = mode(rng) if rng.random() < 0.5 else ""
+    if rng.random() < 0.9:
+        indices = positions(rng, n, shape, 0.4 if how else 0.1, SAFE)
+    elif how in WRAPPING:
+        # NumPy goes around the array step by step, which takes forever for large ones.
+        indices = rng.choice(["7", "[-8, 9]", "[[3], [-3]]", "1.5", "np.array(5)", "[]", "'a'"])
+    else:
+        indices = rng.choice([position(rng, n), v.array(rng, rng.choice(v.NUMBERS), (2,)), v.odd(rng)])
+    return indices, f", mode={how}" if how else ""
+
+
+def with_out(rng, statements, call, probability=0.25, layout=0.6):
     """Code with a call, which maybe gets an output array."""
     if rng.random() >= probability:
         return statements + call
@@ -337,18 +464,25 @@ def with_out(rng, statements, call, probability=0.25):
     if chosen > 0.95 and "a = " in statements:
         out = rng.choice(["a", "a[::-1]", "a.T", "a[:1]"])
     else:
-        out = writeable(rng, lambda: v.array(rng, dtype, shape))
+        out = v.array(rng, dtype, shape, layout, writeable=rng.random() < 0.95)
     return f"{statements}out = {v.maybe_odd(rng, out, 0.02)}\n{call[:-1]}, out=out)"
+
+
+def length_along(shape, axis):
+    """The length of the dimension that an argument ``axis`` is about."""
+    if axis == "None" or not shape:
+        return math.prod(shape)
+    return shape[int(axis) % len(shape)] if axis.lstrip("-").isdigit() else 2
 
 
 def take(rng):
     shape = v.shape(rng)
     axis = v.axis(rng, len(shape), none=0.35, several=0.02)
-    n = math.prod(shape) if axis == "None" or not shape else shape[int(axis) % len(shape)] if axis.lstrip("-").isdigit() else 2
-    indices = positions(rng, n, v.shape(rng, rng.choice([0, 1, 1, 2]), 3), 0.25)
-    if rng.random() < 0.1:
-        indices = rng.choice([position(rng, n), v.array(rng, rng.choice(v.NUMBERS), (2,)), v.odd(rng)])
-    arguments = f"{indices}{v.keywords(rng, axis=(0.8, axis), mode=(0.5, mode(rng)))})"
+    n = length_along(shape, axis)
+    if n == 0 and rng.random() < 0.8:
+        shape, axis, n = (3, 2), "0", 3
+    indices, how = indices_and_mode(rng, n, v.shape(rng, rng.choice([0, 1, 1, 2]), 3))
+    arguments = f"{indices}{v.keywords(rng, axis=(0.8, axis))}{how})"
     statements = f"a = {subclassed(rng, array(rng, shape))}\n"
     return with_out(rng, statements, rng.choice(["a.take(", "np.take(a, "]) + arguments)
 
@@ -356,27 +490,36 @@ def take(rng):
 def put(rng):
     shape = v.shape(rng)
     size = math.prod(shape)
+    if size == 0 and rng.random() < 0.8:
+        shape, size = (2, 2), 4
     count = rng.choice([1, 2, 3, 5])
-    indices = positions(rng, size, (count,), 0.25) if rng.random() < 0.9 else v.odd(rng)
-    x = value(rng, (rng.choice([1, 2, count]),))
-    arguments = f"{indices}, {x}{v.keywords(rng, mode=(0.5, mode(rng)))})"
-    a = subclassed(rng, writeable(rng, lambda: array(rng, shape)))
+    indices, how = indices_and_mode(rng, size, (count,))
+    arguments = f"{indices}, {value(rng, (rng.choice([1, 2, count]),))}{how})"
+    a = target(rng, shape)
     return f"a = {a}\n{rng.choice(['a.put(', 'np.put(a, '])}{arguments}"
+
+
+def matching(rng, shapes):
+    """Arrays with dtypes that mostly have a common one."""
+    dtypes = rng.choice([v.NUMBERS, v.NUMBERS, v.INTEGERS, [rng.choice(DTYPES)], [rng.choice(DTYPES)], ["S3", "U2", "i4", "T"], DTYPES])
+    return [array(rng, shape, dtypes) for shape in shapes]
 
 
 def choose(rng):
     shape = v.shape(rng)
     count = rng.choice([1, 2, 2, 3, 3, 4])
-    choices = [array(rng, v.broadcastable(rng, shape)) for _ in range(count)]
+    choices = matching(rng, [v.broadcastable(rng, shape) for _ in range(count)])
     if rng.random() < 0.15:
         choices = [v.number(rng) for _ in range(count)]
     choices = f"[{', '.join(choices)}]"
     if rng.random() < 0.1:
         choices = array(rng, (count, *shape))
-    selector = positions(rng, count, v.broadcastable(rng, shape), 0.25)
-    keywords = v.keywords(rng, mode=(0.6, mode(rng)))
+    how = mode(rng) if rng.random() < 0.5 else ""
+    selector = positions(rng, count, v.broadcastable(rng, shape), 0.4 if how else 0.05, SAFE, negative=bool(how))
+    keywords = f", mode={how}" if how else ""
     call = f"np.array({selector}).choose({choices}{keywords})" if rng.random() < 0.3 else f"np.choose({selector}, {choices}{keywords})"
-    return with_out(rng, "", call)
+    # Without errors for indices, NumPy writes to other places if the output has gaps.
+    return with_out(rng, "", call, layout=0 if how else 0.6)
 
 
 def compress(rng):
@@ -395,19 +538,20 @@ def compress(rng):
 def place(rng):
     """``place``, ``putmask``, ``extract`` and ``copyto`` with a mask."""
     shape = v.shape(rng)
-    condition = mask(rng, shape if rng.random() < 0.85 else v.shape(rng))
+    condition = mask(rng, shape if rng.random() < 0.92 else v.shape(rng))
     if rng.random() < 0.15:
         condition = array(rng, shape)
     x = value(rng, (rng.choice([1, 2, 3, 5]),) if rng.random() < 0.8 else shape)
-    statements = f"a = {subclassed(rng, writeable(rng, lambda: array(rng, shape)))}\n"
+    first, reverse, shorter = ("[:1]", "[::-1]", "[1:]") if shape else ("", "", "")
+    statements = f"a = {target(rng, shape)}\n"
     return statements + rng.choice([
         f"np.place(a, {condition}, {x})",
         f"np.putmask(a, {condition}, {x})",
         f"np.extract({condition}, a)",
         f"np.copyto(a, {x}, where={condition}{v.keywords(rng, casting=(0.5, repr('unsafe')))})",
-        f"np.place(a, {condition}, a[:1])",
-        f"np.putmask(a, {condition}, a[::-1])",
-        f"np.putmask(a[1:], {condition}, a[:-1])",
+        f"np.place(a, {condition}, a{first})",
+        f"np.putmask(a, {condition}, a{reverse})",
+        f"np.putmask(a{shorter}, {mask(rng, (max(shape[0] - 1, 0), *shape[1:]) if shape else ())}, a)",
     ])  # fmt: skip
 
 
@@ -418,10 +562,9 @@ def where(rng):
         condition = array(rng, v.broadcastable(rng, shape))
     if rng.random() < 0.25:
         return f"np.where({v.maybe_odd(rng, condition)})"
-    x, y = (v.number(rng) if rng.random() < 0.25 else array(rng, v.broadcastable(rng, shape)) for _ in range(2))
-    if rng.random() < 0.4:
-        dtype = rng.choice(DTYPES)
-        x, y = (v.array(rng, v.swapped(rng, dtype), v.broadcastable(rng, shape)) for _ in range(2))
+    x, y = matching(rng, [v.broadcastable(rng, shape) for _ in range(2)])
+    if rng.random() < 0.25:
+        x = v.number(rng)
     if rng.random() < 0.02:
         return f"np.where({condition}, {x})"
     return f"np.where({v.maybe_odd(rng, condition)}, {v.maybe_odd(rng, x)}, {v.maybe_odd(rng, y)})"
@@ -444,21 +587,25 @@ def piecewise(rng):
     shape = v.shape(rng)
     count = rng.choice([1, 1, 2, 3])
     conditions = [mask(rng, shape) for _ in range(count)]
-    functions = ["lambda x: -x", "lambda x: x + 1", "lambda x: x[::-1]", "lambda x, *y, **z: x * len(y) + len(z)", "np.sqrt", "len"]
-    chosen = [rng.choice(functions) if rng.random() < 0.6 else v.number(rng) for _ in range(count + rng.choice([0, 0, 1, 1, 2]))]
-    conditions = conditions[0] if count == 1 and rng.random() < 0.5 else f"[{', '.join(conditions)}]"
     more = rng.choice(["", "", "", ", 1, 2", ", k=3"])
+    functions = ["lambda x, *y, **z: x * len(y) + len(z)", "lambda x, *y, k=1, **z: x * k"]
+    if not more or rng.random() < 0.05:
+        functions += ["lambda x: -x", "lambda x: x + 1", "lambda x: x[::-1]", "np.sqrt", "len"]
+    n = count + (rng.choice([0, 1]) if rng.random() < 0.95 else 2)
+    chosen = [rng.choice(functions) if rng.random() < 0.6 else v.number(rng) for _ in range(n)]
+    conditions = conditions[0] if count == 1 and rng.random() < 0.5 else f"[{', '.join(conditions)}]"
     return f"np.piecewise({subclassed(rng, array(rng, shape, v.NUMBERS))}, {v.maybe_odd(rng, conditions)}, [{', '.join(chosen)}]{more})"
 
 
 def repeat(rng):
     shape = v.shape(rng)
     axis = v.axis(rng, len(shape), none=0.35, several=0.02)
-    n = math.prod(shape) if axis == "None" or not shape else shape[int(axis) % len(shape)] if axis.lstrip("-").isdigit() else 2
+    n = length_along(shape, axis)
     repeats = str(rng.randint(0, 3))
     if rng.random() < 0.6:
-        count = rng.choice([n, n, n, 1, 2])
-        repeats = v.laid_out(rng, f"np.array({[rng.randint(0, 3) for _ in range(count)]}, {rng.choice([*v.INTEGERS, 'f8'])!r})", (count,), 0.3)
+        count = rng.choice([n, n, n, n, 1, 1, 2])
+        dtype = rng.choice(SAFE) if rng.random() < 0.95 else rng.choice(["u8", "f8"])
+        repeats = v.laid_out(rng, f"np.array({[rng.randint(0, 3) for _ in range(count)]}, {dtype!r})", (count,), 0.3)
     elif rng.random() < 0.15:
         repeats = rng.choice(["-1", "[1, -1]", "2.0", "[[1]]", v.odd(rng)])
     keywords = v.keywords(rng, axis=(0.8, axis))
@@ -485,7 +632,7 @@ def item(rng):
     chosen = rng.random()
     if chosen < 0.2:
         arguments = ""
-        if rng.random() < 0.6:
+        if rng.random() < 0.8:
             a = array(rng, (1,) * rng.randint(0, 3))
     elif chosen < 0.5:
         arguments = position(rng, size)
@@ -493,7 +640,7 @@ def item(rng):
         arguments = ", ".join(position(rng, n) for n in shape)
         if chosen > 0.8:
             arguments = f"({arguments},)" if arguments else "()"
-    if rng.random() < 0.08:
+    if rng.random() < 0.05:
         arguments = rng.choice([v.odd(rng), "0, 0, 0, 0, 0", "*(0,) * 65", "(0,), 0", "None"])
     return f"{a}.item({arguments})"
 
@@ -510,17 +657,21 @@ def selecting(rng):
 
 def two_axes(rng, ndim):
     """Different axes, most of the time."""
-    if ndim < 2 or rng.random() < 0.06:
+    if ndim < 2 or rng.random() < 0.03:
         return v.axis(rng, ndim, 0.02, 0), v.axis(rng, ndim, 0.02, 0)
     return tuple(str(a - rng.choice([0, ndim])) for a in rng.sample(range(ndim), 2))
 
 
 def diagonal(rng):
-    ndim = rng.choice([2, 2, 2, 3, 3, 4, 1, 0])
+    ndim = rng.choice([2, 2, 3, 3, 4]) if rng.random() < 0.95 else rng.choice([0, 1])
     a = subclassed(rng, array(rng, v.shape(rng, ndim)))
     first, second = two_axes(rng, ndim)
     offset = v.maybe_odd(rng, v.integer(rng, rng.randint(-4, 4)))
-    keywords = v.keywords(rng, offset=(0.6, offset), axis1=(0.5, first), axis2=(0.5, second))
+    keywords = v.keywords(rng, offset=(0.6, offset))
+    if rng.random() < 0.6:
+        keywords += f", axis1={first}, axis2={second}"
+    elif rng.random() < 0.1:
+        keywords += v.keywords(rng, axis1=(0.5, first), axis2=(0.5, second))
     chosen = rng.random()
     if chosen < 0.3:
         return f"a = {a}\na.diagonal({keywords[2:]})"
@@ -530,13 +681,14 @@ def diagonal(rng):
         return f"np.trace({array(rng, v.shape(rng, ndim), v.NUMBERS)}{keywords})"
     k = v.keywords(rng, k=(0.6, offset))
     name = rng.choice(["diag", "diag", "diagflat"])
-    return f"np.{name}({subclassed(rng, array(rng, v.shape(rng, rng.choice([0, 1, 1, 2, 2, 3]))))}{k})"
+    ndim = rng.choice([1, 2]) if name == "diag" and rng.random() < 0.93 else rng.randint(0, 3)
+    return f"np.{name}({subclassed(rng, array(rng, v.shape(rng, ndim)))}{k})"
 
 
 def fill_diagonal(rng):
-    ndim = rng.choice([2, 2, 2, 3, 4, 1])
+    ndim = rng.choice([2, 2, 2, 3, 4]) if rng.random() < 0.95 else 1
     shape = v.shape(rng, ndim, 5) if ndim < 3 or rng.random() < 0.1 else (rng.randint(0, 3),) * ndim
-    a = subclassed(rng, writeable(rng, lambda: array(rng, shape)))
+    a = target(rng, shape)
     x = value(rng, (rng.choice([1, 2, 3, 4]),))
     return f"a = {a}\nnp.fill_diagonal(a, {x}{v.keywords(rng, wrap=(0.4, rng.choice(['True', 'False'])))})"
 
@@ -555,7 +707,7 @@ def along_axis(rng):
         indices = positions(rng, math.prod(shape), (rng.randint(0, 4),), 0.1)
     if not indices.startswith("np.") and rng.random() < 0.8:
         indices = f"np.array({indices}, int)"
-    a = f"a = {subclassed(rng, writeable(rng, lambda: array(rng, shape)))}\n"
+    a = f"a = {target(rng, shape)}\n"
     if rng.random() < 0.5:
         return f"{a}np.take_along_axis(a, {indices}{v.keywords(rng, axis=(0.9, text))})"
     return f"{a}np.put_along_axis(a, {indices}, {value(rng, chosen)}, axis={text})"
@@ -565,7 +717,7 @@ def deletion(rng):
     """``delete`` and ``insert``, which accept the same kinds of indices."""
     shape = v.shape(rng)
     axis = v.axis(rng, len(shape), none=0.3, several=0.02)
-    n = math.prod(shape) if axis == "None" or not shape else shape[int(axis) % len(shape)] if axis.lstrip("-").isdigit() else 2
+    n = length_along(shape, axis)
     count = rng.choice([0, 1, 1, 2, 3])
     index = rng.choice([
         lambda: position(rng, n + 1, 0.1),
@@ -587,8 +739,13 @@ def deletion(rng):
 def append(rng):
     shape = v.shape(rng)
     axis = v.axis(rng, len(shape), none=0.3, several=0.02)
-    other = tuple(n if rng.random() < 0.95 else 2 for n in shape)
-    return f"np.append({array(rng, shape)}, {value(rng, other)}{v.keywords(rng, axis=(0.8, axis))})"
+    other = list(shape)
+    if axis.lstrip("-").isdigit() and shape:
+        other[int(axis) % len(shape)] = rng.randint(0, 3)
+    a, b = matching(rng, [shape, tuple(other)])
+    if rng.random() < 0.2:
+        b = value(rng, tuple(other))
+    return f"np.append({a}, {b}{v.keywords(rng, axis=(0.8, axis))})"
 
 
 def trim_zeros(rng):
@@ -597,13 +754,14 @@ def trim_zeros(rng):
     elements = ["0", "0", "0", "1", "2"] if kind not in ("U1", "S1", "T") else ["''", "''", "'a'"]
     data = v.nested(rng, shape, lambda: rng.choice(elements))
     filt = data if rng.random() < 0.3 else f"np.array({data}, {kind!r})"
-    trim = rng.choice(["'fb'", "'f'", "'b'", "'B'", "'bf'", "''", "'x'", "None"])
+    trim = rng.choice(["'fb'", "'f'", "'b'", "'B'", "'bf'", "''"]) if rng.random() < 0.95 else rng.choice(["'x'", "None"])
     return f"np.trim_zeros({filt}{v.keywords(rng, trim=(0.5, trim), axis=(0.4, v.axis(rng, len(shape))))})"
 
 
 def triangle(rng):
     """``tril`` and ``triu`` of arrays."""
-    a = subclassed(rng, array(rng, v.shape(rng, rng.choice([2, 2, 2, 3, 1, 0]))))
+    ndim = rng.choice([2, 2, 2, 3]) if rng.random() < 0.95 else rng.choice([0, 1])
+    a = subclassed(rng, array(rng, v.shape(rng, ndim)))
     k = v.keywords(rng, k=(0.6, v.maybe_odd(rng, v.integer(rng, rng.randint(-4, 4)))))
     return f"np.{rng.choice(['tril', 'triu'])}({a}{k})"
 
@@ -620,44 +778,47 @@ def along_axes(rng):
 
 def multi_index(rng):
     """``ravel_multi_index`` and ``unravel_index``."""
-    dims = v.shape(rng, rng.choice([1, 2, 2, 3, 3, 0]), 5)
+    dims = v.shape(rng, rng.choice([1, 2, 2, 3, 3]) if rng.random() < 0.96 else 0, 5)
+    if rng.random() < 0.9:
+        dims = tuple(max(n, 1) for n in dims)  # There is no index into an empty array.
     shape = v.shape(rng, rng.choice([0, 1, 1, 2]), 3)
-    order = rng.choice(["'C'", "'F'", "'C'", "'F'", "'A'", "'K'", "None", "'x'", "0"])
+    order = rng.choice(["'C'", "'F'"] if rng.random() < 0.95 else ["'A'", "'K'", "None", "'x'", "0"])
     if rng.random() < 0.5:
-        indices = positions(rng, math.prod(dims), shape, 0.15) if rng.random() < 0.9 else v.odd(rng)
-        dims = rng.choice([str(dims), str(list(dims)), v.odd(rng)] if rng.random() < 0.2 else [str(dims)])
-        name = rng.choice(["shape", "shape", "shape", "dims"]) if rng.random() < 0.3 else None
-        return f"np.unravel_index({indices}, {f'{name}=' if name else ''}{dims}{v.keywords(rng, order=(0.5, order))})"
-    indices = [positions(rng, n, v.broadcastable(rng, shape), 0.15) for n in dims]
+        indices = v.maybe_odd(rng, positions(rng, math.prod(dims), shape, 0.1, negative=rng.random() < 0.1))
+        dims = rng.choice([str(dims), str(list(dims)), v.maybe_odd(rng, str(dims), 0.1)])
+        name = rng.choice(["", "", "shape="]) if rng.random() < 0.98 else "dims="
+        return f"np.unravel_index({indices}, {name}{dims}{v.keywords(rng, order=(0.5, order))})"
+    modes = mode(rng) if rng.random() < 0.5 else ""
+    indices = [positions(rng, n, v.broadcastable(rng, shape), 0.4 if modes else 0.05, negative=bool(modes)) for n in dims]
     if rng.random() < 0.05:
         indices.append("0")
     indices = f"({', '.join(indices)},)" if indices else "()"
     if rng.random() < 0.2:
-        indices = rng.choice([positions(rng, 3, (len(dims), *shape), 0.1), f"[{indices[1:-1]}]", v.odd(rng)])
-    modes = mode(rng)
-    if rng.random() < 0.3:
-        modes = f"[{', '.join(mode(rng) for _ in range(rng.choice([len(dims), len(dims), 1])))}]"
-    return f"np.ravel_multi_index({indices}, {v.maybe_odd(rng, str(dims))}{v.keywords(rng, mode=(0.5, modes), order=(0.4, order))})"
+        indices = rng.choice([positions(rng, min(dims, default=0), (len(dims), *shape), 0.1, negative=False), f"[{indices[1:-1]}]", v.odd(rng)])
+    if modes and rng.random() < 0.3:
+        modes = f"[{', '.join(mode(rng) for _ in range(len(dims) if rng.random() < 0.9 else 1))}]"
+    how = f", mode={modes}" if modes else ""
+    return f"np.ravel_multi_index({indices}, {v.maybe_odd(rng, str(dims))}{how}{v.keywords(rng, order=(0.4, order))})"
 
 
 def concatenator(rng):
-    """``r_`` and ``c_``"""
-
-    def part():
-        chosen = rng.random()
-        if chosen < 0.3:
-            return grid_slice(rng)
-        if chosen < 0.45:
-            return v.number(rng)
-        if chosen < 0.55:
-            return rng.choice(["'r'", "'c'", "'0'", "'-1'", "'0,2'", "'1,2,0'", "'0,3,1'", "'a'", "'0,'", v.odd(rng)])
-        return array(rng, shape if rng.random() < 0.8 else v.shape(rng, 1))
-
-    shape = v.shape(rng, rng.choice([1, 1, 2, 3]), 3)
-    parts = [part() for _ in range(rng.choice([1, 2, 2, 3]))]
-    if rng.random() < 0.3:
-        parts.insert(0, rng.choice(["'r'", "'c'", "'0'", "'1'", "'-1'", "'0,2'", "'1,2,0'", "'0,3,1'", "'0,2,-1'"]))
-    return f"np.{rng.choice('rc')}_[{', '.join(parts)}]"
+    """``r_`` and ``c_``. The first part can be a text that says how to concatenate."""
+    ndim = rng.choice([1, 1, 1, 2, 3])
+    shape = v.shape(rng, ndim, 3)
+    count = rng.choice([1, 2, 2, 3])
+    parts = matching(rng, [shape] * count)
+    for i in range(count):
+        if ndim == 1 and rng.random() < 0.5:
+            parts[i] = grid_slice(rng) if rng.random() < 0.6 else v.number(rng)
+        elif rng.random() < 0.06:
+            parts[i] = rng.choice([array(rng, v.shape(rng)), "'a'", "'0'", v.odd(rng)])
+    if rng.random() < 0.4:
+        axis = rng.randint(-ndim, ndim - 1)
+        more = rng.randint(ndim, 3)
+        parts.insert(0, repr(rng.choice(["r", "c", f"{axis}", f"{axis}", f"{axis},{more}", f"{axis},{more},{rng.randint(-1, 1)}"])))
+    elif rng.random() < 0.03:
+        parts.insert(0, rng.choice(["'0,'", "'x'", "'0,2,1,3'", "'3'", "b'r'"]))
+    return f"np.{rng.choice('rrc')}_[{', '.join(parts)}]"
 
 
 def grid_slice(rng):
@@ -666,7 +827,7 @@ def grid_slice(rng):
     steps = ["", "", ":1", ":2", ":-1", ":0.5", ":3j", ":1j", ":5j", ":0j", ":np.complex64(4j)", ":2.5j", ":np.float32(0.1)"]
     if rng.random() < 0.04:
         steps = [":0", ":'a'", ":None", ":[1]", ":np.nan"]
-    stop = rng.choice(numbers[:-2] if rng.random() < 0.95 else numbers)
+    stop = rng.choice(numbers[:-2] if rng.random() < 0.98 else numbers)
     return f"{rng.choice(numbers)}:{stop}{rng.choice(steps)}"
 
 
@@ -682,21 +843,22 @@ def grid(rng):
 
 def triangle_indices(rng):
     """``tri`` and the functions whose names end with ``_indices`` or ``_from``."""
-    n = v.maybe_odd(rng, v.integer(rng, rng.randint(-1, 5)))
+    n = v.maybe_odd(rng, v.integer(rng, rng.randint(0, 5) if rng.random() < 0.95 else -1))
     k = v.maybe_odd(rng, v.integer(rng, rng.randint(-4, 4)))
     m = v.maybe_odd(rng, v.integer(rng, rng.randint(0, 5)))
-    square = (rng.randint(0, 4),) * rng.choice([2, 2, 3, 1])
-    a = array(rng, square if rng.random() < 0.8 else v.shape(rng, rng.choice([1, 2, 3])))
+    square = (rng.randint(0, 4),) * 2 if rng.random() < 0.95 else v.shape(rng, rng.choice([1, 2, 3]))
+    a = array(rng, square)
+    cube = array(rng, (rng.randint(0, 3),) * rng.choice([2, 3]) if rng.random() < 0.95 else v.shape(rng))
     which = rng.choice(["tril", "triu"])
     return rng.choice([
         f"np.tri({n}{v.keywords(rng, M=(0.5, m), k=(0.5, k), dtype=(0.4, v.dtype(rng, DTYPES)))})",
         f"np.{which}_indices({n}{v.keywords(rng, k=(0.5, k), m=(0.5, m))})",
         f"np.{which}_indices_from({a}{v.keywords(rng, k=(0.5, k))})",
         f"np.diag_indices({n}{v.keywords(rng, ndim=(0.5, m))})",
-        f"np.diag_indices_from({a})",
+        f"np.diag_indices_from({cube})",
         f"np.mask_indices({n}, np.{which}{v.keywords(rng, k=(0.5, k))})",
         f"a = {a}\na[np.{which}_indices_from(a)] = {v.number(rng)}",
-        f"a = {a}\na[np.diag_indices(len(a), a.ndim)]",
+        f"a = {cube}\na[np.diag_indices(len(a), a.ndim)]",
     ])  # fmt: skip
 
 
@@ -730,3 +892,19 @@ MAKING_INDICES = [multi_index, multi_index, concatenator, concatenator, grid, tr
 
 def making_indices(rng):
     return rng.choice(MAKING_INDICES)(rng)
+
+
+# References --------------------------------------------------------------------
+
+
+def references(rng):
+    """Code with elements that are objects, and how many references to two of them are left."""
+    makers = [reading, writing, flat, selecting, along_axes, making_indices, iterators.case, records.case]
+    text = ""
+    while "10**30" not in text:
+        text = rng.choice(makers)(rng)
+    body = text.replace("10**30", "one").replace("2.5", "two").replace("\n", "\n    ")
+    return (
+        f"import sys\none, two = Index(3), Index(1)\ntry:\n    {body}\nexcept Exception:\n    pass\n"
+        "sys.getrefcount(one), sys.getrefcount(two)"
+    )

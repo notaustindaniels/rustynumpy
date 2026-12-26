@@ -128,7 +128,7 @@ impl<'a> Masked<'a> {
         if count == 0 {
             return Ok(());
         }
-        let aligned = self.array.is_aligned() && value.is_aligned();
+        let aligned = self.array.is_copy_aligned() && value.is_copy_aligned();
         let mover = Mover::new(&value.dtype, &self.array.dtype, aligned, false)?;
         // Visiting order does not matter for a single value.
         let mut walk = self.walk(value_stride == 0);

@@ -118,7 +118,12 @@ impl<'a, A: Borrow<RawArray>> Concatenation<'a, A> {
 
     /// The dtype of a new result, for the `dtype` argument if there was one.
     pub fn dtype(&self, requested: Option<&DType>) -> Result<DType> {
-        concatenation_dtype(self.ops, requested)
+        match (self.arrays, requested) {
+            // Nothing is promoted for a single array, so that a Python number has the dtype of
+            // an array of it, which may be `uint64` or `object`.
+            ([array], None) => Ok(array.borrow().dtype.to_native()),
+            _ => concatenation_dtype(self.ops, requested),
+        }
     }
 
     /// The strides of a new result with elements of this size, which has the memory layout of

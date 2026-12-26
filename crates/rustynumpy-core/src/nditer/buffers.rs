@@ -431,7 +431,7 @@ impl State {
                 && self.axes.shape(0) == 1
                 && stride == Some(0);
             let to_buffer = Request {
-                aligned: array.is_aligned(),
+                aligned: array.is_copy_aligned(),
                 src_stride: stride.filter(|_| !may_change),
                 dst_stride: Some(dtype.itemsize() as isize),
                 ..Request::new(&array.dtype, dtype)

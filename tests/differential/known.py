@@ -25,7 +25,16 @@ KNOWN = [
         r"^error: ValueError: assignment destination is read-only",
         "NumPy writes to read-only arrays without dimensions",
     ),
-    (r"", r"instead of SystemError", "NumPy returns a result and an exception"),
+    (
+        r"",
+        r"instead of ['\"]?(SystemError|.* returned a result with an exception set)",
+        "NumPy returns a result and an exception",
+    ),
+    (
+        r"",
+        r"^value: .* is (np\.\w+\()?b?'<?r[a-z.]*'\)? instead of (np\.\w+\()?b?'<?n[a-z.]*'",
+        "the name of the package is not the same where a text is cut off",
+    ),
     (
         r"partition\(.*order=",
         r"^dtype: a\.dtype is .* instead of dtype\(\{'names'",
@@ -60,6 +69,22 @@ KNOWN = [
         r"(frompyfunc|vectorize)\((lambda x: )?(repr|str)\b",
         r"^warnings: .*'invalid value encountered in (repr|str|<lambda>|_?func) \(vectorized\)'",
         "Python's repr of floats also looks at the unused half of a vector register",
+    ),
+    # Indexing
+    (
+        r"(arange|tri|_indices)\(",
+        r"^error: ValueError: array is too big; .* maximum possible size\., but NumPy has a result",
+        "a length that does not fit into an integer is undefined in C and gives an empty array",
+    ),
+    (
+        r"\.flat\b",
+        r"(is (a builtins\.str )?['\"]|^error: )IndexError: index (\d+) is out of bounds for size \3\b",
+        "the current element of an iterator that is at the end is memory behind the array",
+    ),
+    (
+        r"diagonal\([^)]*-2147483648\)",
+        r"^shape: .* is \(.*0,?\) instead of ",
+        "the length of this diagonal overflows, and NumPy takes elements from outside of the array",
     ),
     # Making arrays
     (
@@ -102,9 +127,10 @@ KNOWN = [
         "NumPy also shows the memory behind the string",
     ),
     (
-        r"(\w+)(\.flat)?(\[\S+\])? = \1\b",
-        r"^(value|type): ",
-        "NumPy loses strings of StringDType that are copied onto themselves",
+        r"(?s)(?=.*('T'|StringDType))"
+        r"(?=.*(\b(\w+)(\.flat|\[[^\n]*\])+ (= \3\b|[-+*]= )|np\.(place|putmask)\((\w+), [^\n]*\b\7\b))",
+        r"^(value|type): .* instead of ''( |$)|int\(\) with base 10: ''$",
+        "NumPy loses short strings of StringDType that are copied onto themselves",
     ),
     (
         r"(?s)(?=.*(StringDType|'T'))(?=.*\.accumulate\((\w[^,()]*)(, [^()]*)?, out=\2\))",

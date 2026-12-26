@@ -27,7 +27,8 @@ CASES = [
     "a = np.array([1, 2, 3, 4], 'i4')\nnp.multiply.at(a, [0, 1, 2, 3], ['3', 'b', 'a', '2'])",
     "a = np.array(['1', None, '3', None], np.dtypes.StringDType(na_object=None))\nnp.maximum.at(a, [0, 1, 2, 3], '2')",
     "a = np.arange(4)\nnp.power.at(a, [0, 1, 2, 3], [1, -1, 2, 3])",
-    "out = np.array([[b'a'], [b'b']])\nnp.power(True, [[2], [-1]], out=out)",
+    # NumPy copies a buffer to the output, of which it has only written the first element.
+    "attempt(np.power, True, [[2], [-1]], out=np.array([[b'a'], [b'b']]))",
     "out = np.array(4, 'u1')\nnp.multiply.reduce([4, 3], out=out, dtype=np.dtypes.StringDType)",
     # Comparisons of arrays that have no common dtype.
     "0.0 != np.asfortranarray([['N', 0], ['N', 0]])",
@@ -48,6 +49,9 @@ CASES = [
     "np.format_float_positional(np.bytes_())",
     "np.format_float_scientific(np.str_('1'))",
     "np.bytes_().__sizeof__()",
+    # A signalling NaN raises a flag where NumPy does not clear it.
+    "a = np.array([0x7FF0000000000001, 0], 'u8').view('c16')\na == a, a != a, np.logical_not(a), np.logical_and(a, a)",
+    "a = np.array([0x7FF0000000000001], 'u8').view('f8')\na == a, np.logical_not(a), np.logical_and(a, a), np.logical_xor(a, a)",
     # Arguments with integers.
     "np.nditer([1], buffersize=1.5)",
     "np.nditer([1], flags=['multi_index']).remove_axis(2**31)",

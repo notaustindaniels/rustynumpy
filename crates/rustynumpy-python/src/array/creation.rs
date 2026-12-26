@@ -1,7 +1,6 @@
 //! Array creation functions of the module (`multiarraymodule.c`, `ctors.c`).
 
 use super::coercion::{self, adapt_to_array};
-use super::convert::swap_in_place;
 use super::ctors::*;
 use super::shape::resize_memory;
 use super::{NewArray, new_array};
@@ -509,7 +508,7 @@ fn range<'py>(
             }
         }
         if !dtype.is_native() {
-            swap_in_place(&array.raw())?;
+            transfer::swap_in_place(&array.raw()).or_raise()?;
             super::set_descr(&array, &descr);
         }
     }

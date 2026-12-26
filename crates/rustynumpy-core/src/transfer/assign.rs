@@ -472,9 +472,8 @@ pub unsafe fn copy_as_flat(dst: &RawArray, src: &RawArray, order: Order) -> Resu
         return Ok(());
     }
     let (mut to, mut from) = (FlatRuns::new(dst, order), FlatRuns::new(src, order));
-    let is_aligned = |a: &RawArray| is_copy_aligned(a.data, &a.shape, &a.strides, &a.dtype);
     let transfer = find(&Request {
-        aligned: is_aligned(src) && is_aligned(dst),
+        aligned: src.is_copy_aligned() && dst.is_copy_aligned(),
         src_stride: Some(from.stride()),
         dst_stride: Some(to.stride()),
         ..Request::new(&src.dtype, &dst.dtype)

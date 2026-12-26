@@ -28,7 +28,7 @@ pub use assign::{
     check_scalar_cast, check_writeable, copy_as_flat, copy_element, fill_with_object,
     invalid_cast_error, is_copy_aligned, is_same_view, to_new,
 };
-pub use copy::swap_bytes;
+pub use copy::{swap_bytes, swap_in_place};
 pub(crate) use datetime::describe_error;
 
 use crate::dtype::{DType, TypeNum};

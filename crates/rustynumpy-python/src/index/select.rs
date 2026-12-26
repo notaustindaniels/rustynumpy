@@ -395,7 +395,7 @@ pub fn putmask<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>>
     let [array, mask, values] = [array, mask, values].map(|arg| arg.expect("required arguments"));
     let Ok(array) = array.cast::<PyArray>() else {
         return Err(PyTypeError::new_err(
-            "argument a of putmask must be a numpy array",
+            "putmask: first argument must be an array",
         ));
     };
     array.require_writeable("putmask: output array")?;
@@ -427,7 +427,12 @@ fn choices_of<'py>(choices: &Obj<'py>) -> PyResult<(Vec<Arr<'py>>, Vec<RawArray>
         types.push(op_type(&choice, &array));
         arrays.push(array);
     }
-    let dtype = result_type(&types).or_raise()?;
+    // Nothing is promoted for a single choice, so that a Python number has the dtype of an
+    // array of it, which may be `uint64` or `object`.
+    let dtype = match &arrays[..] {
+        [only] => only.dtype().to_native(),
+        _ => result_type(&types).or_raise()?,
+    };
     for (array, from) in arrays.iter().zip(&types) {
         // Dates and times have a common dtype, too.
         if !can_cast_pyscalar(from, &dtype, Casting::Safe) {
@@ -441,6 +446,13 @@ fn choices_of<'py>(choices: &Obj<'py>) -> PyResult<(Vec<Arr<'py>>, Vec<RawArray>
         }
     }
     let raws = arrays.iter().map(|array| array.raw().detached()).collect();
+    // The result has the dtype of the first choice, which is not converted to an equivalent one.
+    let first = arrays[0].dtype();
+    let dtype = if first.equiv(&dtype) {
+        first.clone()
+    } else {
+        dtype
+    };
     Ok((arrays, raws, dtype))
 }
 

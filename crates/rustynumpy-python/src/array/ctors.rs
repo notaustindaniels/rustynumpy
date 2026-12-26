@@ -897,9 +897,9 @@ impl<'py> rustynumpy_core::index::Argument for ObjectArg<'_, 'py> {
     ) -> rustynumpy_core::Result<ConvertedArg<'py>> {
         let array = match self.0.cast_exact::<PyArray>() {
             // The engine casts it.
-            Ok(array) => array.clone(),
+            Ok(array) if requested_class(dtype).is_none() => array.clone(),
             // This includes subclasses, whose `__array_finalize__` is told about a cast.
-            Err(_) => {
+            _ => {
                 let flags = match casting {
                     Casting::Unsafe => ArrayFlags::FORCECAST,
                     _ => ArrayFlags::NONE,

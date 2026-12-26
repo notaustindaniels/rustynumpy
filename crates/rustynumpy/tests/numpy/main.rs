@@ -23,4 +23,13 @@
 #[macro_use]
 mod harness;
 
+mod creation;
+mod indexing;
+mod logic;
+mod manipulation;
+mod mathematics;
+mod products;
 mod reductions;
+mod sorting;
+mod twodim;
+mod types;

@@ -3,7 +3,7 @@
 use super::api::{Number, data_of, descr_of, from_memory, number_of, unwrap_0d};
 use super::{COMPLEX_FLOATING, VoidScalarObject, typenum_of};
 use crate::array::ctors::{from_scalar, new_copy};
-use crate::array::{self, ARRAY_TYPE, convert::swap_in_place, element};
+use crate::array::{self, ARRAY_TYPE, element};
 use crate::descr::construct::from_object;
 use crate::docs;
 use crate::index::mapping;
@@ -16,6 +16,7 @@ use pyo3::basic::CompareOp;
 use pyo3::exceptions::*;
 use pyo3::types::{PyComplex, PyInt};
 use rustynumpy_core::dtype::ItemFlags;
+use rustynumpy_core::transfer;
 
 pub fn generic_methods() -> *mut ffi::PyMethodDef {
     let methods = methods!(PyAny {
@@ -326,7 +327,7 @@ pub fn byteswap<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>>
     let array = new_copy(&from_scalar(slf, None)?, Order::Keep)?;
     // SAFETY: a new array with one element.
     unsafe {
-        swap_in_place(&array.raw())?;
+        transfer::swap_in_place(&array.raw()).or_raise()?;
         from_memory(array.data(), array.descr(), Some(array.as_any()))
     }
 }
@@ -730,6 +731,8 @@ fn field_name<'py>(slf: &Obj<'py>, index: isize) -> PyResult<Obj<'py>> {
     let len = names.len() as isize;
     let position = if index < 0 { index + len } else { index };
     if !(0..len).contains(&position) {
+        // NumPy prints it as an `int`.
+        let position = position as i32;
         return Err(PyIndexError::new_err(format!("invalid index ({position})")));
     }
     names.get_item(position as usize)

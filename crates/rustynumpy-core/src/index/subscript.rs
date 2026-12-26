@@ -400,7 +400,7 @@ impl Fancy<'_> {
             && [self.array, value]
                 .iter()
                 .all(|a| is_like_uint(a.data, &a.shape, &a.strides, a.itemsize()));
-        let aligned = self.array.is_aligned() && value.is_aligned();
+        let aligned = self.array.is_copy_aligned() && value.is_copy_aligned();
         Mover::new(&value.dtype, &self.array.dtype, aligned, whole)
     }
 

@@ -6,6 +6,7 @@
 
 use super::copy::{ReadAhead, are_disjoint, copy_bytes, copy_swapped, swap_unit};
 use super::numcast::CastTo;
+use super::steps::Steps;
 use super::text::invalid_character;
 use super::{BLOCK, LoopFlags, Request, ThroughNative, Transfer, numeric};
 use crate::datetime::NAT;
@@ -66,7 +67,13 @@ pub(super) fn find(request: &Request<'_>) -> Result<Option<Box<dyn Transfer>>> {
                 dst_swapped: b.swapped,
             };
             if a.swapped && !aligned {
-                Box::new(InBlocks(cast))
+                Box::new(Steps {
+                    before: None,
+                    main: Box::new(cast),
+                    after: Some(copy_bytes(8)),
+                    sizes: (8, 8),
+                    any_alignment: true,
+                })
             } else {
                 Box::new(cast)
             }
@@ -95,16 +102,13 @@ pub(super) fn find(request: &Request<'_>) -> Result<Option<Box<dyn Transfer>>> {
                 TimeKind::Datetime => bytes_to_datetime && !time.swapped,
                 TimeKind::Timedelta => is_plain,
             };
-            let cast = FromText { time, text };
+            let cast = FromText {
+                text,
+                time,
+                aligned,
+            };
             // The text must not change while it is parsed.
-            read_ahead(
-                if is_direct { 1 } else { BLOCK },
-                if aligned || bytes_to_datetime {
-                    Box::new(cast)
-                } else {
-                    Box::new(InBlocks(cast))
-                },
-            )
+            read_ahead(if is_direct { 1 } else { BLOCK }, Box::new(cast))
         }
         (Some(_), None) if to.is_numeric() => number(numeric(TypeNum::LongLong, to, aligned)),
         (None, Some(_)) if from.is_numeric() => number(match from {
@@ -117,43 +121,6 @@ pub(super) fn find(request: &Request<'_>) -> Result<Option<Box<dyn Transfer>>> {
         }),
         _ => return Ok(None),
     }))
-}
-
-/// Converts a block of elements to ticks before it writes the first of them. NumPy does so if
-/// the arrays are not aligned, and then nothing of a block is written if there is an error in
-/// it. The kernel does the same, but only if a run itself is not aligned.
-struct InBlocks<T>(T);
-
-impl<T: Transfer> Transfer for InBlocks<T> {
-    unsafe fn run(
-        &self,
-        src: *const u8,
-        src_stride: isize,
-        dst: *mut u8,
-        dst_stride: isize,
-        n: usize,
-    ) -> Result<()> {
-        let mut ticks = [0i64; BLOCK];
-        for start in (0..n).step_by(BLOCK) {
-            let count = BLOCK.min(n - start);
-            // SAFETY: the caller vouches for both runs, and there is room for a block.
-            unsafe {
-                let src = src.offset(start as isize * src_stride);
-                self.0
-                    .run(src, src_stride, ticks.as_mut_ptr().cast(), 8, count)?;
-                let dst = dst.offset(start as isize * dst_stride);
-                for (i, &value) in ticks[..count].iter().enumerate() {
-                    let dst = dst.offset(i as isize * dst_stride);
-                    dst.cast::<i64>().write_unaligned(value);
-                }
-            }
-        }
-        Ok(())
-    }
-
-    fn flags(&self) -> LoopFlags {
-        self.0.flags()
-    }
 }
 
 /// What there is to know about a dtype of times.
@@ -402,6 +369,7 @@ impl Transfer for ToText {
 struct FromText {
     text: Text,
     time: Time,
+    aligned: bool,
 }
 
 /// Whether Python can make a string of these characters. It only looks for one that does not
@@ -478,7 +446,11 @@ impl Transfer for FromText {
         dst_stride: isize,
         n: usize,
     ) -> Result<()> {
-        let FromText { text, time } = self;
+        let FromText {
+            text,
+            time,
+            aligned,
+        } = self;
         let src = Source {
             ptr: src,
             stride: src_stride,
@@ -499,13 +471,15 @@ impl Transfer for FromText {
             match time.kind {
                 TimeKind::Datetime => (
                     n,
-                    cast_strings_to_datetime(meta, src, encoding, itemsize, dst, n, env),
+                    cast_strings_to_datetime(meta, src, encoding, itemsize, dst, *aligned, n, env),
                 ),
                 TimeKind::Timedelta => {
                     let count = text.count_valid(src, n);
                     (
                         count,
-                        cast_strings_to_timedelta(meta, src, encoding, itemsize, dst, count, env),
+                        cast_strings_to_timedelta(
+                            meta, src, encoding, itemsize, dst, *aligned, count, env,
+                        ),
                     )
                 }
             }

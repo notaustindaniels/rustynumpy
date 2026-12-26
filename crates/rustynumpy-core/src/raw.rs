@@ -9,6 +9,7 @@ use crate::dtype::DType;
 use crate::error::{Error, Result};
 use crate::flags::{ArrayFlags, Order};
 use crate::overlap;
+use crate::transfer;
 use crate::warn::{WarningKind, warn};
 use smallvec::SmallVec;
 
@@ -116,6 +117,12 @@ impl RawArray {
     #[inline]
     pub fn is_aligned(&self) -> bool {
         self.flags.contains(ArrayFlags::ALIGNED)
+    }
+
+    /// Whether NumPy takes the array for aligned when it casts or copies elements
+    /// ([`transfer::is_copy_aligned`]).
+    pub fn is_copy_aligned(&self) -> bool {
+        transfer::is_copy_aligned(self.data, &self.shape, &self.strides, &self.dtype)
     }
 
     #[inline]

@@ -42,7 +42,12 @@ impl<'py> Parts<'py> {
         dtype: Option<&DType>,
         shape: &[isize],
     ) -> PyResult<Arr<'py>> {
-        let dtype = concatenation_dtype(&self.ops, dtype).or_raise()?;
+        let dtype = match (&self.arrays[..], dtype) {
+            // Nothing is promoted for a single array, so that a Python number has the dtype of
+            // an array of it, which may be `uint64` or `object`.
+            ([array], None) => array.dtype().to_native(),
+            _ => concatenation_dtype(&self.ops, dtype).or_raise()?,
+        };
         let mut strides = Dims::from_elem(0, shape.len());
         let mut stride = dtype.itemsize() as isize;
         for &axis in self.stride_order(shape.len()).iter().rev() {
