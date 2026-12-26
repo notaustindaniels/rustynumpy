@@ -7,7 +7,7 @@
 
 #![allow(unsafe_code)]
 
-use crate::args::{Axes, Call, Index, Item, Number, Operand, Reduce, Sort};
+use crate::args::{Axes, Call, Index, Item, Number, Operand, Reduce, Single, Sort};
 use crate::array::{check_shape, shape_of, with_axes_of};
 use crate::{Array, ArrayView, DType, Elements, dtype};
 use engine::alloc::Allocated;

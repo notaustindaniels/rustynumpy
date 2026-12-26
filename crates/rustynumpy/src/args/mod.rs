@@ -7,6 +7,7 @@ mod integers;
 mod lists;
 pub(crate) mod options;
 mod out;
+mod per_axis;
 
 pub use arrays::ArrayList;
 pub use index::{
@@ -20,5 +21,7 @@ pub(crate) use integers::{Axes, distinct_axes};
 pub use integers::{Integer, IntoAxes, IntoFloat, IntoInteger, IntoShape, Shape};
 pub use lists::ListItem;
 pub use options::{Accumulate, Call, Casting, ClipMode, Order, Reduce, Sort, Var, axis};
-pub(crate) use options::{GivenDType, Single};
+pub(crate) use options::{GivenDType, Single, accept};
 pub use out::{Output, Outputs, Writable};
+pub(crate) use per_axis::ForAxes;
+pub use per_axis::{AxisValues, PerAxis};

@@ -1,6 +1,6 @@
 //! What `test!` returns, and how results are compared.
 
-use np::{Array, ArrayView, DType, Error, Kind, complex128};
+use np::{Array, ArrayView, DType, ErrMode, ErrState, Error, Kind, complex128};
 use rustynumpy as np;
 use serde_json::{Map, Value};
 use std::cell::RefCell;
@@ -114,6 +114,22 @@ impl Test {
     pub fn fails_with<T: Debug>(&self, code: &str, result: np::Result<T>, error: &str) {
         self.result(code)["error"].as_str().expect("an error");
         self.compare_error(code, result, error);
+    }
+
+    /// Both must report the same warnings, also about floating point errors. The results are not
+    /// compared: this needs a call of `check` with code that is written in another way.
+    #[track_caller]
+    pub fn warns<T: Debug>(&self, code: &str, function: impl FnOnce() -> np::Result<T>) {
+        let (result, warnings) =
+            np::warnings::catch(|| np::errstate(ErrState::all(ErrMode::Warn), function));
+        let actual: Vec<String> = warnings.iter().map(ToString::to_string).collect();
+        let expected = &self.result(code)["warnings"];
+        let difference = match result {
+            Err(error) => Some(format!("{error:?}")),
+            Ok(_) if Value::from(actual.clone()) == *expected => None,
+            Ok(_) => Some(format!("warnings {actual:?}\n    instead of {expected}")),
+        };
+        self.report(code, difference);
     }
 
     #[track_caller]

@@ -61,6 +61,7 @@ What a function returns:
 | an integer that can be left out (`k=0`, `decimals=0`) | `impl IntoInteger`: also `()` |
 | a number that can be left out (`rcond=None`, `d=1.0`) | `impl IntoFloat`: also `()` |
 | `axis`: int, tuple or None | `impl IntoAxes`, if it is no option |
+| something for all axes, or for each of them (`bins` of `histogram2d`, `*varargs` of `gradient`) | `impl PerAxis`, as an option: `per_axis` |
 | `dtype` | `impl IntoDType` |
 | an index | `impl IntoIndex<'i>` |
 | one of a few strings (`mode="wrap"`) | an enum, like `ClipMode`; or `&str`, if NumPy has many of them (`method=` of `percentile`, `mode=` of `pad`) |
@@ -162,7 +163,7 @@ Each function has:
   `python tools/expected_values.py <module>`, with NumPy 2.5.3 installed, stores the results; the
   tests themselves need neither. Every function has a test, and every option, the common dtypes
   (integers, `f4`, complex numbers, where they matter also strings and dates), empty arrays, arrays
-  without dimensions, NaN, and the errors.
+  without dimensions, NaN, and the errors. `t.warns("...", || ...)` compares the warnings.
 * `tests/usage.rs` has programs as people write them. It is about type inference: whatever works there
   has to go on working.
 * `src/rejected.rs` has programs that must not compile.

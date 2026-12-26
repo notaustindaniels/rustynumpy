@@ -6,7 +6,7 @@ use super::{
 };
 use crate::args::{
     Ellipsis, NewAxis, Reduce, distinct_axes,
-    options::{options, unexpected},
+    options::{accept, options, unexpected},
 };
 use crate::error::Result;
 use crate::ufunc::{ADD, MAXIMUM, MINIMUM, POWER};
@@ -91,8 +91,8 @@ options! {
         axis: axes;
         /// `keepdims=`: whether these axes stay, with length 1.
         keepdims: flag;
-        /// What was given as an option of another reduction, and which norms do not have.
-        unexpected: hidden(Option<&'static str>);
+        /// An option of other reductions that was given, but does not exist here.
+        refused: hidden(Option<&'static str>);
     }
 }
 
@@ -100,7 +100,7 @@ options! {
 impl From<Reduce> for Norm {
     fn from(options: Reduce) -> Norm {
         Norm {
-            unexpected: options.other_than(&["keepdims"]),
+            refused: options.first_except(&["keepdims"]),
             axis: options.axis,
             keepdims: options.keepdims,
             ..Norm::default()
@@ -112,15 +112,6 @@ impl Reduce {
     /// `ord=`, which only [norms](crate::linalg::norm) have.
     pub fn ord(self, ord: impl Into<NormOrder>) -> Norm {
         Norm::from(self).ord(ord)
-    }
-}
-
-impl Norm {
-    fn check(&self, function: &str) -> engine::Result<()> {
-        match self.unexpected {
-            Some(name) => Err(unexpected(function, name)),
-            None => Ok(()),
-        }
     }
 }
 
@@ -149,7 +140,7 @@ impl Norm {
 #[track_caller]
 pub fn norm(x: impl ArrayLike, options: impl Into<Norm>) -> Result<Array> {
     let options = options.into();
-    options.check("norm")?;
+    accept("norm", options.refused)?;
     let axes = options.axis.list();
     Ok(norm_along(
         x.asarray(),
@@ -324,7 +315,7 @@ fn invalid_order() -> Error {
 #[track_caller]
 pub fn matrix_norm(x: impl ArrayLike, options: impl Into<Norm>) -> Result<Array> {
     let options = options.into();
-    options.check("matrix_norm")?;
+    accept("matrix_norm", options.refused)?;
     if options.axis.list().is_some() {
         return Err(unexpected("matrix_norm", "axis"))?;
     }
@@ -353,7 +344,7 @@ pub fn matrix_norm(x: impl ArrayLike, options: impl Into<Norm>) -> Result<Array>
 #[track_caller]
 pub fn vector_norm(x: impl ArrayLike, options: impl Into<Norm>) -> Result<Array> {
     let (x, options) = (x.asarray(), options.into());
-    options.check("vector_norm")?;
+    accept("vector_norm", options.refused)?;
     let axes = match options.axis.list() {
         None => (0..x.ndim()).collect(),
         Some(axes) => distinct_axes(axes, x.ndim(), None)?,

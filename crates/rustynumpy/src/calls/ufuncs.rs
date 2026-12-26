@@ -73,8 +73,20 @@ fn input<'a>(operand: &'a Operand<'_>, literal: &'a Option<Literal>) -> Input<'a
     }
 }
 
+/// If there are only integers, they are arrays of integers. NumPy calculates the same, but
+/// compares them as Python objects, which do not exist here.
+fn integers(operands: &[Operand<'_>]) -> Option<SmallVec<[Operand<'static>; 2]>> {
+    let array = |operand: &Operand<'_>| match operand {
+        Operand::Number(number @ Number::Int(_)) => Some(Operand::View(number.array().into())),
+        _ => None,
+    };
+    operands.iter().map(array).collect()
+}
+
 /// Calls a ufunc with its default options.
 pub fn ufunc(ufunc: &Ufunc, operands: &[Operand<'_>]) -> Result<Results> {
+    let integers = integers(operands);
+    let operands = integers.as_deref().unwrap_or(operands);
     let literals = literals(operands);
     let inputs = inputs(operands, &literals);
     let prepared = prepare(ufunc, &CallArgs::new(&inputs))?;
@@ -176,6 +188,8 @@ pub fn ufunc_into(
     targets: &mut [crate::ArrayViewMut<'_>],
     options: &Call,
 ) -> Result<()> {
+    let integers = integers(operands);
+    let operands = integers.as_deref().unwrap_or(operands);
     let outputs: SmallVec<[_; 2]> = targets
         .iter_mut()
         .map(|target| Some(target.raw_mut()))
@@ -205,6 +219,8 @@ pub fn update(
 
 /// Calls a ufunc with options.
 pub fn ufunc_with(ufunc: &Ufunc, operands: &[Operand<'_>], options: &Call) -> Result<Results> {
+    let integers = integers(operands);
+    let operands = integers.as_deref().unwrap_or(operands);
     let literals = literals(operands);
     let inputs = inputs(operands, &literals);
     let Some(mask) = &options.where_ else {
@@ -354,7 +370,8 @@ fn reduction(
     target: Option<&mut Elements<'_>>,
     options: &Reduce,
 ) -> Result<Option<Allocated>> {
-    let initial = options.initial.as_ref().map(single_literal).transpose()?;
+    let initial = options.initial.as_ref().map(Single::number).transpose()?;
+    let initial = initial.map(Number::literal);
     let args = ReduceArgs {
         axes: reduce_axes(&options.axis),
         dtype: options.dtype.get()?.map(class_of).transpose()?,
@@ -368,30 +385,6 @@ fn reduction(
     check_dtypes(prepared.dtypes())?;
     // SAFETY: the array and the mask can be read, and share no memory with the target.
     unsafe { prepared.run() }
-}
-
-/// A number that was given as an option, perhaps as an array with one element.
-fn single_literal(value: &crate::args::Single) -> Result<Literal> {
-    use crate::args::Single;
-    let array = match value {
-        Single::Number(number) => return Ok(number.literal()),
-        Single::Array(array) => array,
-    };
-    let num = array.raw().dtype.num();
-    if num.is_bool() || num.is_unsigned() {
-        Ok(Literal::int(array.item::<u64>()?.into()))
-    } else if num.is_integer() {
-        Ok(Literal::int(array.item::<i64>()?.into()))
-    } else if num.is_float() {
-        Ok(Literal::float(array.item()?))
-    } else if num.is_complex() {
-        Ok(Literal::complex(array.item()?))
-    } else {
-        Err(Error::type_(format!(
-            "a value of {:?} is not supported here, only numbers",
-            array.dtype()
-        )))
-    }
 }
 
 /// `ufunc.accumulate(array, axis, dtype)`

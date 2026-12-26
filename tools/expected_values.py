@@ -44,7 +44,7 @@ FEATURES = "X86_V4 AVX512_ICL AVX512_SPR"
 
 STRING = r'(?:r#"(?P<hashed>.*?)"#|r"(?P<raw>[^"]*)"|"(?P<plain>(?:[^"\\]|\\.)*)")'
 TEST = re.compile(r"\btest!\(\s*(?P<test>\w+)\s*\)")
-CALL = re.compile(r"\.\s*(?P<method>given|check|check_close|fails|fails_with)\(\s*" + STRING, re.S)
+CALL = re.compile(r"\.\s*(?P<method>given|check|check_close|fails|fails_with|warns)\(\s*" + STRING, re.S)
 COMMENT = re.compile(r"^\s*//.*$", re.M)
 ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "0": "\0", "\\": "\\", '"': '"', "'": "'"}
 
@@ -199,6 +199,11 @@ def evaluate(np, test, calls, path):
                     sys.exit(f"{where}\n    given() needs an assignment to one variable")
                 exec(code, scope)
                 result = value(np, scope[name.strip()])
+            elif method == "warns":
+                with warnings.catch_warnings(record=True) as caught, np.errstate(all="warn"):
+                    warnings.simplefilter("always")
+                    eval(code, scope)
+                result = {"warnings": [f"{w.category.__name__}: {w.message}" for w in caught]}
             else:
                 result = value(np, eval(code, scope))
         except Exception as error:

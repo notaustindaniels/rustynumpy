@@ -23,6 +23,8 @@
     "a = rng.integers(-50, 50, size=(4, 6))": {"dtype":"<i8","shape":[4,6],"data":[19,-28,28,-19,-30,29,14,17,48,-11,33,-17,6,9,-29,-32,-28,17,11,44,20,-26,41,44]},
     "a.max()": {"dtype":"<i8","shape":[],"data":[48]},
     "a.min(-1)": {"dtype":"<i8","shape":[4],"data":[-30,-17,-32,-26]},
+    "np.amax(a, 1)": {"dtype":"<i8","shape":[4],"data":[29,48,17,44]},
+    "np.amin(a)": {"dtype":"<i8","shape":[],"data":[-32]},
     "a.argmax(0)": {"dtype":"<i8","shape":[6],"data":[0,3,1,1,3,3]},
     "a.argmin(1, keepdims=True)": {"dtype":"<i8","shape":[4,1],"data":[4,5,3,3]},
     "gaps = np.array([1.5, np.nan, -np.inf])": {"dtype":"<f8","shape":[3],"data":[1.5,"nan","-inf"]},

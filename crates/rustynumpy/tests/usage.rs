@@ -189,6 +189,62 @@ fn options() -> np::Result<()> {
     Ok(())
 }
 
+/// Quantiles, histograms and derivatives take many different things as their first option.
+#[test]
+fn first_options() -> np::Result<()> {
+    let a = np::array([[1.0, 2.0, 4.0], [6.0, 7.0, 9.0]]);
+    let x = np::array([0.0, 1.0, 3.0]);
+
+    np::median(&a, ())?;
+    np::median(&a, 0)?;
+    np::median(&a, (0, 1))?;
+    np::median(&a, None)?;
+    np::nanmedian(&a, np::axis(0).keepdims(true))?;
+    np::percentile(&a, 50, ())?;
+    np::percentile(&a, [5, 50, 95], 0)?;
+    np::percentile(&a, vec![5.0, 95.0], [0, 1])?;
+    np::quantile(&a, 0.5, "hazen")?;
+    np::quantile(&a, &x / 3.0, np::Quantile::new().axis(1).method("lower"))?;
+    np::average(&a, np::Average::new().axis(1).weights(&x))?;
+    np::cov(&a, ())?;
+    np::cov(&x, [1, 2, 3])?;
+    np::corrcoef(&x, &x * 2.0)?;
+
+    np::histogram(&a, ())?;
+    np::histogram(&a, 5)?;
+    np::histogram(&a, "auto")?;
+    np::histogram(&a, [0, 5, 10])?;
+    np::histogram(&a, vec![0.0, 5.0, 10.0])?;
+    np::histogram(&a, &x)?;
+    np::histogram(&a, np::linspace(0, 10, 3)?)?;
+    np::histogram(&a, np::Histogram::new().bins(5).range((0, 10)))?;
+    np::histogram(&a, np::Histogram::new().bins(&x).range([0.0, 10.0]))?;
+    np::histogram2d(&x, &x, (3, 4))?;
+    np::histogram2d(&x, &x, [3, 4])?;
+    np::histogram2d(&x, &x, (&x, &x))?;
+    np::histogram2d(&x, &x, [&x, &x])?;
+    np::histogram2d(&x, &x, (2, &x))?;
+    np::histogramdd(&a, vec![2, 2, 2])?;
+    np::histogramdd(&a, vec![&x; 3])?;
+
+    np::gradient(&x, ())?;
+    np::gradient(&x, 0.5)?;
+    np::gradient(&x, &x)?;
+    np::gradients(&a, (1, &x))?;
+    np::gradients(&a, np::Gradient::new().spacing((0.5, 2.0)).axis((0, 1)))?;
+    np::trapezoid(&a, &x)?;
+    np::trapezoid(&a, np::Trapezoid::new().dx(0.5).axis(0))?;
+    np::interp(1.5, &x, [1, 2, 3], ())?;
+    np::interp(&a, &x, &x, np::Interp::new().left(-1).right(np::nan))?;
+    np::digitize(&a, &x, true)?;
+    np::bincount([1, 2], [0.5, 0.5])?;
+    np::unwrap(&x, np::Unwrap::new().period(360))?;
+    np::angle(np::complex128::new(1.0, 2.0), true)?;
+    np::kaiser(5, 14)?;
+    np::hanning(a.size())?;
+    Ok(())
+}
+
 #[test]
 fn ufuncs() -> np::Result<()> {
     use np::ufunc::{ADD, DIVMOD, MULTIPLY, POWER, SQRT};

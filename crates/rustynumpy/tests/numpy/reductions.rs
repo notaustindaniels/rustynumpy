@@ -38,6 +38,8 @@ fn largest_and_smallest() {
     let a = t.given("a = rng.integers(-50, 50, size=(4, 6))");
     t.check("a.max()", a.max(()));
     t.check("a.min(-1)", a.min(-1));
+    t.check("np.amax(a, 1)", np::amax(&a, 1));
+    t.check("np.amin(a)", np::amin(&a, ()));
     t.check("a.argmax(0)", a.argmax(0));
     t.check(
         "a.argmin(1, keepdims=True)",

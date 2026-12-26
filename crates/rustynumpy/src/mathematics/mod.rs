@@ -1,6 +1,12 @@
 //! Mathematical functions that are no ufuncs (`numpy/_core/fromnumeric.py`,
 //! `numpy/lib/_function_base_impl.py`).
 
+mod calculus;
+mod special;
+
+pub use calculus::*;
+pub use special::*;
+
 use crate::args::{Accumulate, IntoInteger, Operand, Reduce, along, options::options};
 use crate::error::Result;
 use crate::ufunc::{self, UFunc};
@@ -173,6 +179,92 @@ pub fn cumsum(a: impl ArrayLike, options: impl Into<Accumulate>) -> Result<Array
 #[track_caller]
 pub fn cumprod(a: impl ArrayLike, options: impl Into<Accumulate>) -> Result<Array> {
     Ok(accumulated(&ufunc::MULTIPLY, a.asarray(), options.into())?)
+}
+
+options! {
+    /// Options of [`np::cumulative_sum`](crate::cumulative_sum) and
+    /// [`np::cumulative_prod`](crate::cumulative_prod). The axis can also be given directly.
+    Cumulative from axes {
+        /// `axis=`: the axis. It may only be left out if there is only one.
+        axis: axes;
+        /// `dtype=`: the dtype of the result.
+        dtype: dtype;
+        /// `include_initial=`: whether the result begins with the sum or product of no elements,
+        /// so that it is longer by one.
+        include_initial: flag;
+    }
+}
+
+/// `np.cumulative_sum(x, axis, dtype, include_initial)`: the sums of all elements up to each place,
+/// along an axis.
+///
+/// ```
+/// # use rustynumpy as np;
+/// assert_eq!(np::cumulative_sum([1, 2, 3], ())?, [1, 3, 6]);
+/// let with_zero = np::Cumulative::new().include_initial(true);
+/// assert_eq!(np::cumulative_sum([1, 2, 3], with_zero)?, [0, 1, 3, 6]);
+/// # Ok::<(), np::Error>(())
+/// ```
+///
+/// Unlike [`np::cumsum`](cumsum), this never flattens an array.
+///
+/// # Errors
+/// If there are several axes and none is given, there is no such axis, or the elements cannot be
+/// added.
+#[track_caller]
+pub fn cumulative_sum(x: impl ArrayLike, options: impl Into<Cumulative>) -> Result<Array> {
+    Ok(cumulative(&ufunc::ADD, 0, x.asarray(), options.into())?)
+}
+
+/// `np.cumulative_prod(x, axis, dtype, include_initial)`: the products of all elements up to each
+/// place, along an axis.
+///
+/// ```
+/// # use rustynumpy as np;
+/// assert_eq!(np::cumulative_prod([[1, 2], [3, 4]], 1)?, [[1, 2], [3, 12]]);
+/// # Ok::<(), np::Error>(())
+/// ```
+///
+/// Unlike [`np::cumprod`](cumprod), this never flattens an array.
+///
+/// # Errors
+/// If there are several axes and none is given, there is no such axis, or the elements cannot be
+/// multiplied.
+#[track_caller]
+pub fn cumulative_prod(x: impl ArrayLike, options: impl Into<Cumulative>) -> Result<Array> {
+    Ok(cumulative(
+        &ufunc::MULTIPLY,
+        1,
+        x.asarray(),
+        options.into(),
+    )?)
+}
+
+/// `_cumulative_func`
+fn cumulative(
+    ufunc: &UFunc<2, 1>,
+    initial: i64,
+    x: ArrayView<'_>,
+    options: Cumulative,
+) -> engine::Result<Array> {
+    let x = crate::atleast_1d(x);
+    let axis = match options.axis.one(None)? {
+        Some(axis) => normalize_axis(axis, x.ndim())?,
+        None if x.ndim() == 1 => 0,
+        None => {
+            return Err(Error::value(
+                "For arrays which have more than one dimension ``axis`` argument is required.",
+            ));
+        }
+    };
+    let result = calls::accumulate(ufunc.engine(), &x, axis as isize, options.dtype.get()?)?;
+    if !options.include_initial {
+        return Ok(result);
+    }
+    let mut shape = x.shape().to_vec();
+    shape[axis] = 1;
+    let first = crate::full(shape, initial, result.dtype())?;
+    Ok(crate::concatenate((first, result), axis)?)
 }
 
 /// Unlike the method of the ufunc, this flattens arrays by default.

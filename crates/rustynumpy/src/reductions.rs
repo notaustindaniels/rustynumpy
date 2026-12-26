@@ -79,6 +79,12 @@ reductions! {
     min = MINIMUM ["keepdims" "initial" "where"];
 }
 
+/// Another name of [`np::max`](max).
+pub use self::max as amax;
+
+/// Another name of [`np::min`](min).
+pub use self::min as amin;
+
 fn reduce(
     ufunc: &UFunc<2, 1>,
     name: &str,
@@ -183,7 +189,7 @@ pub fn mean(a: impl ArrayLike, options: impl Into<Reduce>) -> Result<Array> {
         }
     }
     let mut mean = calls::reduce(ufunc::ADD.engine(), &a, &options)?;
-    divide(&mut mean, &count.into_array())?;
+    divide_in_place(&mut mean, &count.into_array())?;
     match is_half {
         true => mean.astype(crate::float16),
         false => Ok(mean),
@@ -192,7 +198,7 @@ pub fn mean(a: impl ArrayLike, options: impl Into<Reduce>) -> Result<Array> {
 
 /// Divides sums by numbers of elements. The quotient has 64 bits before it is rounded to the
 /// dtype of the sums.
-fn divide(sums: &mut Array, counts: &Array) -> Result<()> {
+pub(crate) fn divide_in_place(sums: &mut Array, counts: &Array) -> Result<()> {
     let casting = crate::Call::new().casting(crate::Casting::Unsafe);
     ufunc::DIVIDE.update(sums, counts, casting)
 }
@@ -246,7 +252,7 @@ pub fn var(a: impl ArrayLike, options: impl Into<Var>) -> Result<Array> {
                 0 => count.clone(),
                 _ => count.reshape(mean.shape())?.into_owned(),
             };
-            divide(&mut mean, &count)?;
+            divide_in_place(&mut mean, &count)?;
             mean
         }
     };
@@ -257,7 +263,7 @@ pub fn var(a: impl ArrayLike, options: impl Into<Var>) -> Result<Array> {
     };
     let mut variance = calls::reduce(ufunc::ADD.engine(), &squares, &sum)?;
     let freedom = crate::maximum(count - options.ddof, 0)?;
-    divide(&mut variance, &freedom)?;
+    divide_in_place(&mut variance, &freedom)?;
     Ok(variance)
 }
 

@@ -1,7 +1,7 @@
 //! Optional arguments.
 
 use super::{IntoAxes, Number, Operand};
-use crate::{Array, ArrayLike, DType, IntoDType};
+use crate::{Array, ArrayLike, DType, IntoDType, Kind};
 use rustynumpy_core as engine;
 
 /// Defines the options of a function, with a method for each of them.
@@ -34,12 +34,13 @@ use rustynumpy_core as engine;
 /// | `dtype` | `impl IntoDType` | [`GivenDType`]: use its method `get` |
 /// | `array` | `impl ArrayLike` | `Option<Array>` |
 /// | `number` | a number, or an array with one element | `Option<Single>` |
-/// | `hidden(T)` | (there is no method) | `T` |
+/// | `per_axis` | `impl PerAxis`: something for all axes, or for each | `Option<AxisValues>` |
+/// | `hidden`, `hidden(T)` | (there is no method) | `bool`, `T` |
 ///
 /// `Reduce from axes { .. }` makes it possible to give the axes directly instead of the
 /// options. There must be a field `axis: axes` for that. `from dtype` does the same for a field
-/// `dtype: dtype`, and `from integer(k)`, `from number(nan)`, `from shape(s)`,
-/// `from array(weights)` and `from value(order: Order)` for a field of any name.
+/// `dtype: dtype`, and `from integer(k)`, `from array(weights)`, `from number(nan)`,
+/// `from shape(s)`, `from per_axis(bins)` and `from value(order: Order)` for a field of any name.
 /// `from into(ord: NormOrder)` accepts whatever this type can be made from, which has to include
 /// `()`.
 ///
@@ -98,6 +99,8 @@ macro_rules! options {
     (@type dtype) => { $crate::args::GivenDType };
     (@type array) => { Option<$crate::Array> };
     (@type number) => { Option<$crate::args::Single> };
+    (@type per_axis) => { Option<$crate::args::AxisValues> };
+    (@type hidden) => { bool };
     (@type hidden($t:ty)) => { $t };
 
     (@default) => { Default::default() };
@@ -141,6 +144,15 @@ macro_rules! options {
 
         impl<A: $crate::ArrayLike> From<A> for $Name {
             fn from($field: A) -> Self {
+                Self::new().$field($field)
+            }
+        }
+    };
+    (@from [per_axis($field:ident)] $Name:ident) => {
+        $crate::args::options::options! { @from [] $Name }
+
+        impl<V: $crate::args::PerAxis> From<V> for $Name {
+            fn from($field: V) -> Self {
                 Self::new().$field($field)
             }
         }
@@ -252,7 +264,13 @@ macro_rules! options {
             Self { $field: Some($crate::args::Single::new($field.value())), ..self }
         }
     };
-    (@method hidden $(#[$doc:meta])* $field:ident($t:ty)) => {};
+    (@method per_axis $(#[$doc:meta])* $field:ident) => {
+        $(#[$doc])*
+        pub fn $field(self, $field: impl $crate::args::PerAxis) -> Self {
+            Self { $field: Some($field.into_axis_values()), ..self }
+        }
+    };
+    (@method hidden $(#[$doc:meta])* $field:ident $(($t:ty))?) => {};
 }
 pub(crate) use options;
 
@@ -292,6 +310,32 @@ impl Single {
         match operand {
             Operand::Number(number) => Single::Number(number),
             operand => Single::Array(operand.into_view().into_owned()),
+        }
+    }
+
+    /// The number, or the only element of the array.
+    pub fn number(&self) -> engine::Result<Number> {
+        let array = match self {
+            Single::Number(number) => return Ok(*number),
+            Single::Array(array) => array,
+        };
+        match array.dtype().kind() {
+            Kind::Bool | Kind::UnsignedInteger => Ok(Number::Int(array.only_item::<u64>()?.into())),
+            Kind::SignedInteger => Ok(Number::Int(array.only_item::<i64>()?.into())),
+            Kind::Float => Ok(Number::Float(array.only_item()?)),
+            Kind::Complex => Ok(Number::Complex(array.only_item()?)),
+            _ => Err(engine::Error::type_(format!(
+                "a value of {:?} is not supported here, only numbers",
+                array.dtype()
+            ))),
+        }
+    }
+
+    /// The number, if this is a real one and not an array.
+    pub fn as_float(&self) -> Option<f64> {
+        match self {
+            Single::Number(Number::Complex(_)) | Single::Array(_) => None,
+            Single::Number(number) => Some(number.to_f64()),
         }
     }
 }
@@ -374,8 +418,8 @@ options! {
         ddof: into(f64) = 0.0;
         /// `mean=`: the mean, if it is known, with the axes that disappear as axes of length 1.
         mean: array;
-        /// Whether these were options of another reduction with `initial`.
-        has_initial: hidden(bool);
+        /// An option of other reductions that was given, but does not exist here.
+        refused: hidden(Option<&'static str>);
     }
 }
 
@@ -456,35 +500,36 @@ impl Reduce {
 
     /// Refuses the options that a function does not have, with the text of Python's error.
     pub(crate) fn only(&self, function: &str, accepted: &[&str]) -> engine::Result<()> {
-        match self.other_than(accepted) {
-            Some(name) => Err(unexpected(function, name)),
-            None => Ok(()),
-        }
+        accept(function, self.first_except(accepted))
     }
 
-    /// An option that was given besides the axis and those which a function has.
-    pub(crate) fn other_than(&self, accepted: &[&str]) -> Option<&'static str> {
+    /// An option that is given, but not accepted.
+    pub(crate) fn first_except(&self, accepted: &[&str]) -> Option<&'static str> {
         let options = [
             ("keepdims", self.keepdims),
             ("dtype", self.dtype.is_given()),
             ("initial", self.initial.is_some()),
             ("where", self.where_.is_some()),
         ];
-        options
+        let mut refused = options
             .into_iter()
-            .filter(|(_, is_given)| *is_given)
-            .map(|(name, _)| name)
-            .find(|name| !accepted.contains(name))
+            .filter(|(name, is_given)| *is_given && !accepted.contains(name));
+        refused.next().map(|(name, _)| name)
     }
 }
 
 impl Var {
     /// Refuses `initial`, which only the options of other reductions have.
     pub(crate) fn only(&self, function: &str) -> engine::Result<()> {
-        match self.has_initial {
-            true => Err(unexpected(function, "initial")),
-            false => Ok(()),
-        }
+        accept(function, self.refused)
+    }
+}
+
+/// Fails if there is an option that a function does not have.
+pub(crate) fn accept(function: &str, refused: Option<&str>) -> engine::Result<()> {
+    match refused {
+        Some(option) => Err(unexpected(function, option)),
+        None => Ok(()),
     }
 }
 
@@ -499,11 +544,11 @@ pub(crate) fn unexpected(function: &str, option: &str) -> engine::Error {
 impl From<Reduce> for Var {
     fn from(options: Reduce) -> Var {
         Var {
+            refused: options.first_except(&["keepdims", "dtype", "where"]),
             axis: options.axis,
             keepdims: options.keepdims,
             dtype: options.dtype,
             where_: options.where_,
-            has_initial: options.initial.is_some(),
             ..Var::default()
         }
     }
