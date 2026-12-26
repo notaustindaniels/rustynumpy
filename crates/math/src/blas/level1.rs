@@ -170,7 +170,32 @@ pub(super) unsafe fn add_scaled<T: BlasScalar>(
 }
 
 /// `x *= alpha`. A zero `alpha` multiplies too: NaN and inf give NaN.
+///
+/// If `alpha` is 1, nothing changes. If one part of a complex `alpha` is zero, only the other
+/// one is used, except in contiguous blocks of 128 bytes. This decides about the signs of
+/// zeros, and is what OpenBLAS does on CPUs with AVX2: LAPACK looks at the sign of zeros in
+/// some places, for example to choose that of a reflector.
 pub unsafe fn scal<T: BlasScalar>(n: usize, alpha: T, x: *mut T, incx: isize) {
+    if alpha == T::ONE {
+        return;
+    }
+    let zero = T::Real::ZERO;
+    if T::IS_COMPLEX && (alpha.imag() == zero || alpha.real() == zero) {
+        let whole = if incx == 1 { n - n % (128 / size_of::<T>()) } else { 0 };
+        if whole > 0 {
+            (kernel::current::<T>().scal)(whole, alpha, x);
+        }
+        for i in whole as isize..n as isize {
+            let p = x.offset(i * incx);
+            let v = *p;
+            *p = if alpha.imag() == zero {
+                v.scale(alpha.real())
+            } else {
+                T::from_parts(-(alpha.imag() * v.imag()), alpha.imag() * v.real())
+            };
+        }
+        return;
+    }
     if incx == 1 {
         return (kernel::current::<T>().scal)(n, alpha, x);
     }
