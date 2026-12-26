@@ -24,6 +24,7 @@
 //! ports of FreeBSD's msun in [`crate::cmath::msun`].
 
 use crate::complex::Complex;
+use crate::fpstatus::{self, FpFlags};
 
 /// Declares libm functions by glibc version, on x86-64 and on AArch64. Elsewhere, and in
 /// static executables, the plain name has to do.
@@ -87,6 +88,7 @@ macro_rules! c_math {
             $(fn $unary(self) -> Self;)*
             $(fn $versioned(self) -> Self;)*
             $(fn $binary(self, y: Self) -> Self;)*
+            fn c_exp2(self) -> Self;
             fn c_fmod(self, y: Self) -> Self;
             fn c_hypot(self, y: Self) -> Self;
             $(fn $complex(z: Complex<Self>) -> Complex<Self>;)*
@@ -102,6 +104,8 @@ macro_rules! c_math {
                 $(pub safe fn $u32(x: f32) -> f32;)*
                 $(pub safe fn $b64(x: f64, y: f64) -> f64;)*
                 $(pub safe fn $b32(x: f32, y: f32) -> f32;)*
+                pub safe fn exp2(x: f64) -> f64;
+                pub safe fn exp2f(x: f32) -> f32;
                 pub safe fn logf(x: f32) -> f32;
                 pub safe fn log2f(x: f32) -> f32;
                 pub safe fn hypot(x: f64, y: f64) -> f64;
@@ -161,6 +165,7 @@ macro_rules! c_math {
             $(#[inline] fn $unary(self) -> f64 { ffi::$u64(self) })*
             $(#[inline] fn $versioned(self) -> f64 { ffi::$v64(self) })*
             $(#[inline] fn $binary(self, y: f64) -> f64 { ffi::$b64(self, y) })*
+            #[inline] fn c_exp2(self) -> f64 { report_underflow!(self, ffi::exp2(self)) }
             #[inline] fn c_fmod(self, y: f64) -> f64 { ffi::fmod(self, y) }
             #[inline] fn c_hypot(self, y: f64) -> f64 { ffi::hypot(self, y) }
             $(#[inline] fn $complex(z: Complex<f64>) -> Complex<f64> { cffi::$c64(z) })*
@@ -177,12 +182,24 @@ macro_rules! c_math {
             $(#[inline] fn $unary(self) -> f32 { ffi::$u32(self) })*
             $(#[inline] fn $versioned(self) -> f32 { ffi::$v32(self) })*
             $(#[inline] fn $binary(self, y: f32) -> f32 { ffi::$b32(self, y) })*
+            #[inline] fn c_exp2(self) -> f32 { report_underflow!(self, ffi::exp2f(self)) }
             #[inline] fn c_fmod(self, y: f32) -> f32 { ffi::fmodf(self, y) }
             #[inline] fn c_hypot(self, y: f32) -> f32 { ffi::hypotf(self, y) }
             $(#[inline] fn $complex(z: Complex<f32>) -> Complex<f32> { cffi::$c32(z) })*
             #[inline] fn c_cpow(z: Complex<f32>, w: Complex<f32>) -> Complex<f32> { cffi::cpowf(z, w) }
         }
     };
+}
+
+/// The result of `exp2`. Newer versions of Windows do not raise `underflow` if it is zero.
+macro_rules! report_underflow {
+    ($x:expr, $result:expr) => {{
+        let result = $result;
+        if cfg!(windows) && result == 0.0 && $x.is_finite() {
+            fpstatus::raise(FpFlags::UNDERFLOW);
+        }
+        result
+    }};
 }
 
 /// Passes a floating point value through an empty `asm!` statement.
@@ -231,7 +248,6 @@ c_math! {
         c_acosh: acosh acoshf;
         c_atanh: atanh atanhf;
         c_exp: exp expf;
-        c_exp2: exp2 exp2f;
         c_expm1: expm1 expm1f;
         c_log10: log10 log10f;
         c_log1p: log1p log1pf;

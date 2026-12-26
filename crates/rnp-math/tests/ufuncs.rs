@@ -3,8 +3,11 @@
 
 mod common;
 
+use std::hint::black_box;
+
 use common::Accuracy::{Exact, OtherLibrary, Quiet, QuietLibrary};
 use common::{Element, Reference, exact_library, library};
+use rnp_math::fpstatus::{FpFlags, capture};
 use rnp_math::int::Int;
 use rnp_math::{Complex, Float, c64, c128, cmath, f16, half_ops, int, real};
 
@@ -158,6 +161,20 @@ fn float16() {
         half_ops::ldexp_i64(x, n as i64)
     });
     r.finish();
+}
+
+/// The C library of Windows does not do it.
+#[test]
+fn exp2_reports_underflow() {
+    for x in [-2000.0, f32::MIN, f32::NEG_INFINITY] {
+        let flags = if x.is_finite() {
+            FpFlags::UNDERFLOW
+        } else {
+            FpFlags::NONE
+        };
+        assert_eq!(capture(|| real::exp2(black_box(x))), (0.0, flags));
+        assert_eq!(capture(|| real::exp2(black_box(x as f64))), (0.0, flags));
+    }
 }
 
 fn check_complex<T: Float + Element>()
