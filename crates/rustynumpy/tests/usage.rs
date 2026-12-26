@@ -918,6 +918,70 @@ fn ranges_from_arrays() -> np::Result<()> {
 
 /// The first example of the README, with what it prints.
 #[test]
+fn grids_and_joined_ranges() -> np::Result<()> {
+    let (a, n, step) = (np::array([10, 20]), 3usize, 0.5);
+    let (rows, columns) = (np::arange(2)?, vec![0, 1]);
+
+    assert_eq!(np::r_((0, &a, 1..4))?, [0, 10, 20, 1, 2, 3]);
+    assert_eq!(np::r_((&a, a.max(())?, n))?, [10, 20, 20, 3]);
+    assert_eq!(np::r_((a.get(1..)?, 0..n))?, [20, 0, 1, 2]);
+    assert_eq!(np::r_(((0, 2, step), true))?, [0.0, 0.5, 1.0, 1.5, 1.0]);
+    assert_eq!(np::r_([&a, &a])?.size(), 4);
+    assert_eq!(np::r_(vec![0..2, 5..7])?, [0, 1, 5, 6]);
+    assert_eq!(np::c_((&a, 0..2, vec![7, 8]))?, [[10, 0, 7], [20, 1, 8]]);
+
+    assert_eq!(np::mgrid((0..n, 0..2))?.shape(), [2, 3, 2]);
+    assert_eq!(np::mgrid(((0, n), (0, 2, step), 5))?.shape(), [3, 3, 4, 5]);
+    assert_eq!(np::ogrid([0..2, 0..n])?.len(), 2);
+    let [y, x] = np::mgrid((0..2, np::points(0, 1, n)))?.unpack::<Array, 2>()?;
+    assert_eq!((y + x).get((1, 1))?, 1.5);
+
+    let [x, y] = np::meshgrid((&a, [0.5, 1.5]), "ij")?.unpack()?;
+    assert_eq!((x * y).shape(), [2, 2]);
+    let m = numbers();
+    assert_eq!(m.get(np::ix_((&rows, &columns))?)?, [[0, 1], [4, 5]]);
+    assert_eq!(m.get(np::ix_(([true, false, true], [0]))?)?, [[0], [8]]);
+
+    let table = np::fromfunction(|[i, j]| 10 * i + j, (2, 3), ())?;
+    assert_eq!(table.get((1, 2))?, 12.0);
+    let fallible = np::fromfunction(|[i, j]| np::maximum(i, j), (n, n), np::int64)?;
+    assert_eq!(fallible.get((2, 0))?, 2);
+    assert_eq!(np::fromiter([1.5, 2.5], ())?, [1.5, 2.5]);
+    assert_eq!(
+        np::fromiter(columns.iter().copied(), "f4")?.dtype(),
+        np::float32
+    );
+
+    let mut m = np::zeros((3, 3), ())?;
+    np::fill_diagonal(&mut m, 1, ())?;
+    np::fill_diagonal(&mut m.slice_mut((..2, ..2))?, [5, 6], ())?;
+    assert_eq!(np::diag(&m, ())?, [5.0, 6.0, 1.0]);
+    assert_eq!(m.get(np::triu_indices(3, 1)?)?, [0.0; 3]);
+    Ok(())
+}
+
+#[test]
+fn questions_about_types() -> np::Result<()> {
+    let a = np::array([1.5f32, 2.5]);
+    assert!(np::issubdtype(a.dtype(), np::floating)?);
+    assert!(np::issubdtype(&a.dtype(), np::float32)? && np::issubdtype("i4", np::integer)?);
+    assert!(np::isdtype(a.dtype(), ("integral", "real floating"))?);
+    assert!(np::isdtype(&a.dtype(), [np::float32, np::float64])?);
+    assert_eq!(np::nan_to_num(&a, 0)?, a);
+    assert_eq!(np::nan_to_num(np::nan, np::NanToNum::new().nan(-1))?, -1.0);
+    assert_eq!(np::common_type([&a])?, np::float32);
+    assert_eq!(np::logspace(0, 2, 3)?, np::geomspace(1, 100, 3)?);
+    assert_eq!(np::frombuffer(&a.tobytes(())?, np::float32)?, a);
+    assert_eq!(np::frombuffer(b"\x01\x02", "u1")?, [1, 2]);
+    assert_eq!(
+        (np::base_repr(10, 2)?, np::binary_repr(5u8, 8)?),
+        ("1010".into(), "00000101".into())
+    );
+    assert_eq!(np::emath::sqrt(-4)?, np::complex128::new(0.0, 2.0));
+    Ok(())
+}
+
+#[test]
 fn introduction() -> np::Result<()> {
     let a = np::arange(12)?.reshape((3, 4))?;
     let b = np::array([0.5, 1.0, 1.5, 2.0]);

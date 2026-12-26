@@ -38,9 +38,10 @@ use rustynumpy_core as engine;
 ///
 /// `Reduce from axes { .. }` makes it possible to give the axes directly instead of the
 /// options. There must be a field `axis: axes` for that. `from dtype` does the same for a field
-/// `dtype: dtype`, and `from integer(k)`, `from shape(s)`, `from array(weights)` and
-/// `from value(order: Order)` for a field of any name. `from into(ord: NormOrder)` accepts
-/// whatever this type can be made from, which has to include `()`.
+/// `dtype: dtype`, and `from integer(k)`, `from number(nan)`, `from shape(s)`,
+/// `from array(weights)` and `from value(order: Order)` for a field of any name.
+/// `from into(ord: NormOrder)` accepts whatever this type can be made from, which has to include
+/// `()`.
 ///
 /// The rules for all options, besides those of the macro:
 ///
@@ -74,7 +75,7 @@ macro_rules! options {
         impl $Name {
             /// The defaults, which `()` stands for, too.
             pub fn new() -> Self {
-                Self::default()
+                <Self as Default>::default()
             }
 
             $($crate::args::options::options! {
@@ -144,6 +145,15 @@ macro_rules! options {
             }
         }
     };
+    (@from [number($field:ident)] $Name:ident) => {
+        $crate::args::options::options! { @from [] $Name }
+
+        impl<V: $crate::args::Value> From<V> for $Name {
+            fn from($field: V) -> Self {
+                Self::new().$field($field)
+            }
+        }
+    };
     (@from [integer($field:ident)] $Name:ident) => {
         $crate::args::options::options! { @from [] $Name }
 
@@ -165,7 +175,7 @@ macro_rules! options {
     (@from [] $Name:ident) => {
         impl From<()> for $Name {
             fn from((): ()) -> Self {
-                Self::default()
+                <Self as Default>::default()
             }
         }
     };
@@ -270,7 +280,7 @@ impl GivenDType {
     }
 }
 
-/// One value: a number, or an array that has to have one element.
+/// A number, or an array, which has to have one element for most functions.
 #[derive(Clone, Debug)]
 pub(crate) enum Single {
     Number(Number),

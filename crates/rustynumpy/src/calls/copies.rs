@@ -111,6 +111,13 @@ pub fn copy_as_flat(array: &mut Elements<'_>, value: &ArrayView<'_>, order: Orde
     unsafe { transfer::copy_as_flat(array.raw_mut(), value.raw(), order) }
 }
 
+/// Reverses the bytes of all numbers, but does not change the dtype.
+pub fn swap_bytes(array: &mut Elements<'_>) -> Result<()> {
+    // SAFETY: only we have the elements, whose bytes may get any value. The engine refuses those
+    // that own memory.
+    unsafe { transfer::swap_in_place(array.raw_mut()) }
+}
+
 /// All bytes of a contiguous array.
 pub fn as_bytes<'a>(array: &'a ArrayView<'_>) -> Option<&'a [u8]> {
     let raw = array.raw();

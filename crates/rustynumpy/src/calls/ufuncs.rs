@@ -19,6 +19,12 @@ pub fn result_type(operands: &[Operand<'_>]) -> Result<DType> {
     DType::new(engine::dtype::result_type(&types)?)
 }
 
+/// `np.min_scalar_type(array)`
+pub fn min_scalar_type(array: &ArrayView<'_>) -> Result<DType> {
+    // SAFETY: the array can be read.
+    DType::new(unsafe { engine::dtype::min_scalar_type(array.raw()) })
+}
+
 pub(super) fn to_array<'a>(operand: &'a Operand<'_>) -> Cow<'a, ArrayView<'a>> {
     match operand {
         Operand::Borrowed(array) => Cow::Borrowed(array),

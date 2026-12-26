@@ -1,6 +1,9 @@
 use super::*;
 
 pub const TESTS: &[(&str, Test)] = &[
+    ("min_scalar_type", |rng| {
+        min_scalar_type(&rng.array()).map(drop)
+    }),
     ("ufunc", |rng| {
         let (ufunc, arrays) = rng.ufunc();
         let operands: Vec<_> = arrays.iter().map(|array| rng.operand(array)).collect();

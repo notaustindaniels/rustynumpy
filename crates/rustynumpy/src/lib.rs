@@ -66,17 +66,18 @@ pub use args::{
 };
 pub(crate) use array::dims_of;
 pub use array::{
-    Array, ArrayView, ArrayViewMut, Elements, IntoIter, Iter, NotBool, PartsMut, TypedIter,
+    Array, ArrayView, ArrayViewMut, Elements, Flags, IntoIter, Iter, NotBool, PartsMut, TypedIter,
     TypedIterMut, TypedView, TypedViewMut, Unpack, array, asarray, may_share_memory, shares_memory,
 };
 pub use arrays::Arrays;
 pub use constants::*;
 pub use creation::*;
 pub use datetimes::*;
+pub use dtype::names::*;
 pub use dtype::{
-    DType, Endian, Field, IntoDType, Kind, bool, bool_, bytes_, complex64, complex128, dtype,
-    float16, float32, float64, int8, int16, int32, int64, intp, str_, uint8, uint16, uint32,
-    uint64, uintp, void,
+    DType, Endian, Field, IntoDType, Kind, bool, bool_, bytes_, clongdouble, complex64, complex128,
+    dtype, float16, float32, float64, int8, int16, int32, int64, intp, longdouble, str_, uint8,
+    uint16, uint32, uint64, uintp, void,
 };
 pub use einsum::*;
 pub use element::{Element, Scalar};

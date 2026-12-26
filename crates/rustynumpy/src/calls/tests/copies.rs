@@ -20,4 +20,5 @@ pub const TESTS: &[(&str, Test)] = &[
         let value = rng.array();
         rng.change(|to, rng| copy_as_flat(to, &value, rng.order()))
     }),
+    ("swap_bytes", |rng| rng.change(|to, _| swap_bytes(to))),
 ];

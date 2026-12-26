@@ -3,7 +3,7 @@
 use super::{Array, ArrayView};
 use crate::args::{Ellipsis, Integer, IntoAxes, IntoIndex, IntoShape, NewAxis};
 use crate::error::Result;
-use crate::{IntoDType, calls};
+use crate::{IntoDType, Kind, calls};
 use rustynumpy_core as engine;
 use rustynumpy_core::flags::{CopyMode, Order};
 
@@ -132,10 +132,32 @@ impl<'a> ArrayView<'a> {
         })
     }
 
+    /// `a.conj()`: the complex conjugates. Other numbers stay as they are.
+    ///
+    /// ```
+    /// # use rustynumpy as np;
+    /// let z = np::array([np::complex128::new(1.0, 2.0)]);
+    /// assert_eq!(z.conj()?, [np::complex128::new(1.0, -2.0)]);
+    /// # Ok::<(), np::Error>(())
+    /// ```
+    ///
+    /// # Errors
+    /// If these are no numbers.
+    #[doc(alias = "conjugate")]
+    #[track_caller]
+    pub fn conj(&self) -> Result<ArrayView<'a>> {
+        match self.dtype().kind() {
+            Kind::Complex => Ok(crate::conjugate(self)?.into()),
+            kind if kind.is_number() || kind == Kind::Bool => Ok(self.clone()),
+            _ => Err(engine::Error::type_("cannot conjugate non-numeric dtype"))?,
+        }
+    }
+
     pub(super) fn part_of_complex(&self, part: isize) -> engine::Result<Option<ArrayView<'a>>> {
         let float = match self.raw().dtype.num() {
             engine::TypeNum::COMPLEX64 => crate::float32,
             engine::TypeNum::COMPLEX128 => crate::float64,
+            engine::TypeNum::CLongDouble => crate::longdouble,
             _ => return Ok(None),
         };
         let float = match self.raw().dtype.is_swapped() {

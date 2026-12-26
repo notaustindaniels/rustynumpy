@@ -1,182 +1,15 @@
-//! New arrays (`numpy/_core/numeric.py`, `numpy/_core/function_base.py`).
+//! Numbers from a start to a stop (`numpy/_core/function_base.py`).
 
-use crate::args::{Integer, IntoShape, Number, Operand, Order, Shape, options::options};
+use super::with_ndmin;
+use crate::args::{Number, Operand, Single, options::options};
 use crate::error::Result;
-use crate::{Array, ArrayLike, ArrayView, DType, IntoDType, Value, calls, dtype, float64};
+use crate::{Array, ArrayLike, ArrayView, DType, calls, float64};
 use rustynumpy_core as engine;
 use std::ops::Range;
 
-/// `np.zeros(shape, dtype)`: an array of zeros. The dtype is `np::float64` if it is `()`.
-///
-/// ```
-/// # use rustynumpy as np;
-/// assert_eq!(np::zeros((2, 2), ())?, [[0.0, 0.0], [0.0, 0.0]]);
-/// assert_eq!(np::zeros(3, np::int64)?.dtype(), np::int64);
-/// # Ok::<(), np::Error>(())
-/// ```
-///
-/// This is also the replacement of `np.empty`, since Rust programs must not see memory that
-/// nobody has initialised. For large arrays there is no difference in speed: the operating
-/// system fills the memory with zeros anyway.
-///
-/// # Errors
-/// If there is not enough memory, a dimension is negative, or there is no such dtype.
-#[doc(alias = "empty")]
-#[track_caller]
-pub fn zeros(shape: impl IntoShape, dtype: impl IntoDType) -> Result<Array> {
-    let dtype = dtype.into_dtype()?.unwrap_or(float64);
-    Ok(Array::zeroed(&shape.into_shape().0, &dtype)?)
-}
-
-/// `np.ones(shape, dtype)`: an array of ones. The dtype is `np::float64` if it is `()`.
-///
-/// # Errors
-/// If there is not enough memory, a dimension is negative, or there is no such dtype.
-#[track_caller]
-pub fn ones(shape: impl IntoShape, dtype: impl IntoDType) -> Result<Array> {
-    let dtype = dtype.into_dtype()?.unwrap_or(float64);
-    Ok(filled(shape, &dtype, &Operand::Number(Number::Int(1)))?)
-}
-
-/// `np.full(shape, value, dtype)`: an array with the same value everywhere, or with those of an
-/// array that is broadcast to the shape. The dtype is that of the value if it is `()`.
-///
-/// ```
-/// # use rustynumpy as np;
-/// assert_eq!(np::full((2, 2), 0.5, ())?, [[0.5, 0.5], [0.5, 0.5]]);
-/// assert_eq!(np::full((2, 2), [1, 2], ())?, [[1, 2], [1, 2]]);
-/// # Ok::<(), np::Error>(())
-/// ```
-///
-/// # Errors
-/// If there is not enough memory, a dimension is negative, or the value does not fit the shape
-/// or dtype.
-#[track_caller]
-pub fn full(shape: impl IntoShape, value: impl Value, dtype: impl IntoDType) -> Result<Array> {
-    let value = value.value();
-    let dtype = match dtype.into_dtype()? {
-        Some(dtype) => dtype,
-        None => match &value {
-            Operand::Number(number) => number.array().dtype(),
-            Operand::Borrowed(array) => array.dtype(),
-            Operand::Owned(array) | Operand::View(array) => array.dtype(),
-        },
-    };
-    Ok(filled(shape, &dtype, &value)?)
-}
-
-fn filled(shape: impl IntoShape, dtype: &DType, value: &Operand<'_>) -> engine::Result<Array> {
-    let mut array = Array::zeroed(&shape.into_shape().0, dtype)?;
-    calls::assign(&mut *array.elements_mut()?, value)?;
-    Ok(array)
-}
-
 options! {
-    /// Options of [`np::zeros_like`](crate::zeros_like), [`np::ones_like`](crate::ones_like) and
-    /// [`np::full_like`](crate::full_like). The dtype can also be given directly.
-    Like from dtype {
-        /// `dtype=`: the dtype, if it is not that of the array.
-        dtype: dtype;
-        /// `order=`: the order of the elements in memory. By default it is that of the array.
-        order: value(Order) = Order::K;
-        /// `shape=`: the shape, if it is not that of the array.
-        shape: some_into(NewShape);
-    }
-}
-
-/// The shape for the option of the same name.
-#[derive(Clone, Debug)]
-pub struct NewShape(Shape);
-
-impl<S: IntoShape> From<S> for NewShape {
-    fn from(shape: S) -> NewShape {
-        NewShape(shape.into_shape())
-    }
-}
-
-/// `np.zeros_like(a, ...)`: an array of zeros with the shape and dtype of another one.
-///
-/// ```
-/// # use rustynumpy as np;
-/// let a = np::array([[1.5, 2.5]]);
-/// assert_eq!(np::zeros_like(&a, ())?, [[0.0, 0.0]]);
-/// assert_eq!(np::zeros_like(&a, np::int64)?.dtype(), np::int64);
-/// # Ok::<(), np::Error>(())
-/// ```
-///
-/// # Errors
-/// If there is not enough memory.
-#[doc(alias = "empty_like")]
-#[track_caller]
-pub fn zeros_like(a: impl ArrayLike, options: impl Into<Like>) -> Result<Array> {
-    Ok(like(&a.asarray(), &options.into())?)
-}
-
-/// `np.ones_like(a, ...)`: an array of ones with the shape and dtype of another one.
-///
-/// # Errors
-/// If there is not enough memory.
-#[track_caller]
-pub fn ones_like(a: impl ArrayLike, options: impl Into<Like>) -> Result<Array> {
-    full_like(a, 1, options)
-}
-
-/// `np.full_like(a, fill_value, ...)`: an array with the same value everywhere, and the shape and
-/// dtype of another one.
-///
-/// ```
-/// # use rustynumpy as np;
-/// assert_eq!(np::full_like([1, 2, 3], 7, ())?, [7, 7, 7]);
-/// assert_eq!(np::full_like([1, 2, 3], 0.5, np::float64)?, [0.5, 0.5, 0.5]);
-/// # Ok::<(), np::Error>(())
-/// ```
-///
-/// The value is converted to the dtype, even if something gets lost: with `0.5`, an array of
-/// integers is full of zeros.
-///
-/// # Errors
-/// If there is not enough memory, or the value does not fit the shape or dtype.
-#[track_caller]
-pub fn full_like(
-    a: impl ArrayLike,
-    fill_value: impl Value,
-    options: impl Into<Like>,
-) -> Result<Array> {
-    let mut array = like(&a.asarray(), &options.into())?;
-    array.fill(fill_value)?;
-    Ok(array)
-}
-
-fn like(a: &ArrayView<'_>, options: &Like) -> engine::Result<Array> {
-    let dtype = options.dtype.get()?.cloned().unwrap_or(a.dtype());
-    match &options.shape {
-        Some(NewShape(shape)) => {
-            let order = match options.order {
-                Order::F => engine::Order::F,
-                Order::A | Order::K if a.is_f_contiguous() && !a.is_c_contiguous() => {
-                    engine::Order::F
-                }
-                _ => engine::Order::C,
-            };
-            Array::zeroed_in(&shape.0, &dtype, order)
-        }
-        None => a.zeroed_as(&dtype, options.order.engine()),
-    }
-}
-
-/// `np.identity(n, dtype)`: a square matrix with ones on the diagonal, and zeros elsewhere. The dtype
-/// is `np::float64` if it is `()`.
-///
-/// # Errors
-/// If there is not enough memory, or `n` is negative.
-#[track_caller]
-pub fn identity(n: impl Integer, dtype: impl IntoDType) -> Result<Array> {
-    eye(n, Eye::new().dtype(dtype.into_dtype()?.unwrap_or(float64)))
-}
-
-options! {
-    /// Options of [`np::linspace`](crate::linspace). The number of values can also be given
-    /// directly.
+    /// Options of [`np::linspace`](crate::linspace) and [`np::geomspace`](crate::geomspace). The
+    /// number of values can also be given directly.
     Linspace from integer(num) {
         /// `num=`: how many values there are.
         num: integer = 50;
@@ -236,13 +69,13 @@ pub fn linspace_step(
             "Number of samples, {num}, must be non-negative."
         )))?;
     }
-    let (start, stop) = (start.asarray(), stop.asarray());
     // Numbers have no influence on the dtype of the other one.
     let float = calls::result_type(&[
         start.operand(),
         stop.operand(),
         Operand::Number(Number::Float(0.0)),
     ])?;
+    let (start, stop) = (start.asarray(), stop.asarray());
     let dtype = options.dtype.get()?.cloned().unwrap_or(float.clone());
     let delta = crate::ufunc::SUBTRACT.call((&stop, &start), crate::Call::new().dtype(&float))?;
     let mut shape = vec![1; delta.ndim() + 1];
@@ -274,47 +107,141 @@ pub fn linspace_step(
     if dtype.kind().is_integer() {
         y = crate::floor(y)?;
     }
-    let y = match dtype == y.dtype() {
-        true => y,
-        false => y.astype(&dtype)?,
-    };
-    Ok((y, step))
+    Ok((with_dtype(y, &dtype)?, step))
+}
+
+/// `y.astype(dtype, copy=False)`
+fn with_dtype(y: Array, dtype: &DType) -> engine::Result<Array> {
+    match *dtype == y.dtype() {
+        true => Ok(y),
+        false => y.cast_to(dtype.engine()),
+    }
 }
 
 options! {
-    /// Options of [`np::eye`](crate::eye). The number of columns can also be given directly.
-    Eye from integer(columns) {
-        /// `M=`: the number of columns, if it is not that of the rows.
-        columns: some_integer;
-        /// `k=`: which diagonal consists of ones. Positive numbers are above the main one.
-        k: integer;
-        /// `dtype=`: `np::float64` by default.
+    /// Options of [`np::logspace`](crate::logspace). The number of values can also be given
+    /// directly.
+    Logspace from integer(num) {
+        /// `num=`: how many values there are.
+        num: integer = 50;
+        /// `endpoint=`: whether `base ** stop` is the last value.
+        endpoint: value(bool) = true;
+        /// `base=`: whose powers these are, 10 by default. This can also be an array.
+        base: number;
+        /// `dtype=`: the dtype of the result. By default these are floats.
         dtype: dtype;
+        /// `axis=`: the axis of the result along which the values are, if `start`, `stop` or
+        /// `base` are arrays. It is the first one by default.
+        axis: axes;
     }
 }
 
-/// `np.eye(n, M, k, dtype)`: a matrix with ones on a diagonal, and zeros elsewhere.
+/// `np.logspace(start, stop, num, ...)`: numbers from `base ** start` to `base ** stop`, each of
+/// which is the one before it times the same factor. These are 50 numbers if no other number is
+/// given, and the base is 10.
 ///
 /// ```
 /// # use rustynumpy as np;
-/// assert_eq!(np::eye(2, ())?, [[1.0, 0.0], [0.0, 1.0]]);
-/// assert_eq!(np::eye(2, 3)?, [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]);
-/// assert_eq!(np::eye(2, np::Eye::new().k(-1).dtype("i8"))?, [[0, 0], [1, 0]]);
+/// assert_eq!(np::logspace(0, 3, 4)?, [1.0, 10.0, 100.0, 1000.0]);
+/// assert_eq!(np::logspace(0, 3, np::Logspace::new().num(4).base(2))?, [1.0, 2.0, 4.0, 8.0]);
 /// # Ok::<(), np::Error>(())
 /// ```
 ///
+/// [`np::geomspace`](geomspace) takes the first and the last number instead of the exponents.
+///
 /// # Errors
-/// If there is not enough memory, or a dimension is negative.
+/// If the number of values is negative, or the shapes of `start`, `stop` and `base` do not fit
+/// together.
 #[track_caller]
-pub fn eye(n: impl Integer, options: impl Into<Eye>) -> Result<Array> {
+pub fn logspace(
+    start: impl ArrayLike,
+    stop: impl ArrayLike,
+    options: impl Into<Logspace>,
+) -> Result<Array> {
     let options = options.into();
-    let (rows, k) = (n.to_isize(), options.k);
-    let columns = options.columns.unwrap_or(rows);
-    let mut array = Array::zeroed(&[rows, columns], options.dtype.get()?.unwrap_or(&float64))?;
-    if -rows < k && k < columns {
-        array.view_mut()?.into_diagonal(k)?.fill(1)?;
+    let base = options.base.unwrap_or(Single::Number(Number::Float(10.0)));
+    let exponents = Linspace {
+        num: options.num,
+        endpoint: options.endpoint,
+        axis: options.axis,
+        ..Linspace::default()
+    };
+    let y = match base.asarray() {
+        bases if bases.ndim() > 0 => {
+            // The base may have an influence on how the axis is interpreted.
+            let (start, stop) = (start.asarray(), stop.asarray());
+            let ndim = calls::broadcast_shape(&[&start, &stop, &bases])?.len();
+            let axis = exponents.axis.one(Some(0))?.unwrap_or(0);
+            let bases = crate::expand_dims(with_ndmin(&bases, ndim)?, axis)?;
+            let (start, stop) = (with_ndmin(&start, ndim)?, with_ndmin(&stop, ndim)?);
+            crate::power(bases, linspace(start, stop, exponents)?)?
+        }
+        _ => crate::power(&base, linspace(start, stop, exponents)?)?,
+    };
+    match options.dtype.get()? {
+        Some(dtype) => Ok(with_dtype(y, dtype)?),
+        None => Ok(y),
     }
-    Ok(array)
+}
+
+/// `np.geomspace(start, stop, num, ...)`: numbers from `start` to `stop`, each of which is the one
+/// before it times the same factor. These are 50 numbers if no other number is given.
+///
+/// ```
+/// # use rustynumpy as np;
+/// assert_eq!(np::geomspace(1, 1000, 4)?, [1.0, 10.0, 100.0, 1000.0]);
+/// assert_eq!(np::geomspace(-100, -1, 3)?, [-100.0, -10.0, -1.0]);
+/// # Ok::<(), np::Error>(())
+/// ```
+///
+/// The options are those of [`np::linspace`](linspace).
+///
+/// # Errors
+/// If `start` or `stop` is 0, the number of values is negative, or the shapes of `start` and `stop`
+/// do not fit together.
+#[track_caller]
+pub fn geomspace(
+    start: impl ArrayLike,
+    stop: impl ArrayLike,
+    options: impl Into<Linspace>,
+) -> Result<Array> {
+    let (start, stop, mut options) = (start.asarray(), stop.asarray(), options.into());
+    if crate::equal(&start, 0)?.any_true()? || crate::equal(&stop, 0)?.any_true()? {
+        return Err(engine::Error::value(
+            "Geometric sequence cannot include zero",
+        ))?;
+    }
+    let given = options.dtype.get()?;
+    let common = calls::result_type(&[
+        start.operand(),
+        stop.operand(),
+        Operand::Number(Number::Float(0.0)),
+        Operand::View(Array::zeroed(&[], given.unwrap_or(&float64))?.0),
+    ])?;
+    let dtype = given.unwrap_or(&common).clone();
+    // The logarithms are those of positive real numbers: everything is rotated so that `start`
+    // is one, and back at the end.
+    let start = start.cast_to(common.engine())?;
+    let sign = crate::sign(&start)?;
+    let start = crate::divide(start, &sign)?;
+    let stop = crate::divide(stop.cast_to(common.engine())?, &sign)?;
+    let (num, axis) = (options.num, options.axis.one(Some(0))?.unwrap_or(0));
+    options.axis = Default::default();
+    options.dtype = Default::default();
+    let exponents = linspace(crate::log10(&start)?, crate::log10(&stop)?, options.clone())?;
+    let mut result = with_dtype(crate::power(10.0, exponents)?, &common)?;
+    // These could be a bit off, since `10 ** log10(x)` is not always `x`.
+    if num > 0 {
+        result.set(0, &start)?;
+        if num > 1 && options.endpoint {
+            result.set(-1, &stop)?;
+        }
+    }
+    let mut result = crate::multiply(result, &sign)?;
+    if axis != 0 {
+        result = crate::moveaxis(result, 0, axis)?.into_owned();
+    }
+    Ok(with_dtype(result, &dtype)?)
 }
 
 /// The start, stop or step of [`np::arange`](arange): a number, or an array without dimensions,
@@ -437,7 +364,9 @@ pub fn arange(range: impl IntoRange) -> Result<Array> {
     Ok(arange_of(range.into_range())?)
 }
 
-fn arange_of([start, stop, step]: [Option<Operand<'static>>; 3]) -> engine::Result<Array> {
+pub(crate) fn arange_of(
+    [start, stop, step]: [Option<Operand<'static>>; 3],
+) -> engine::Result<Array> {
     let is_time = |operand: &Operand<'_>| match operand {
         Operand::View(array) => array.raw().dtype.datetime_meta().is_some(),
         _ => false,
@@ -452,23 +381,18 @@ fn arange_of([start, stop, step]: [Option<Operand<'static>>; 3]) -> engine::Resu
         Some(operand) => number_of(operand),
     };
     let numbers = [number(start, 0)?, number(stop, 0)?, number(step, 1)?];
-    let float = |number| match number {
-        Number::Int(number) => number as f64,
-        Number::Float(number) => number,
-        Number::Complex(number) => number.re,
-    };
-    let [start, stop, step] = numbers.map(float);
+    let [start, stop, step] = numbers.map(Number::to_f64);
     if let [Number::Int(start), Number::Int(_), Number::Int(step)] = numbers {
         let start = i64::try_from(start);
         let step = i64::try_from(step);
         if let (Ok(first), Ok(step)) = (start, step) {
             // The length is found with floats, like in NumPy; the numbers are exact.
-            let len = range_length(float(numbers[0]), stop, step as f64)?;
+            let len = range_length(numbers[0].to_f64(), stop, step as f64)?;
             let numbers = (0..len as i64).map(|i| first.wrapping_add(i.wrapping_mul(step)));
             return Ok(Array::of_vec(numbers.collect()));
         }
     }
-    calls::arange(start, stop, step, &dtype::float64)
+    calls::arange(start, stop, step, &float64)
 }
 
 /// The value of an array without dimensions.

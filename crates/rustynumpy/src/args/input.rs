@@ -104,6 +104,15 @@ impl Number {
         }
     }
 
+    /// `float(number)`. The imaginary part is lost.
+    pub(crate) fn to_f64(self) -> f64 {
+        match self {
+            Number::Int(number) => number as f64,
+            Number::Float(number) => number,
+            Number::Complex(number) => number.re,
+        }
+    }
+
     /// `np.asarray(number)`
     pub(crate) fn array(self) -> Array {
         match self {
@@ -124,6 +133,17 @@ impl<'a> Operand<'a> {
             Operand::Borrowed(array) => array.view(),
             Operand::Owned(array) | Operand::View(array) => array,
             Operand::Number(number) => number.array().0,
+        }
+    }
+}
+
+/// For functions that calculate with their arguments before these become arrays.
+impl ArrayLike for Operand<'_> {
+    fn operand(&self) -> Operand<'_> {
+        match self {
+            Operand::Borrowed(array) => Operand::Borrowed(array),
+            Operand::Owned(array) | Operand::View(array) => Operand::Borrowed(array),
+            Operand::Number(number) => Operand::Number(*number),
         }
     }
 }
