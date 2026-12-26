@@ -12,6 +12,7 @@ mod pack;
 mod setitem;
 
 pub use arange::{ArangeOpts, arange, arange_with};
+pub(crate) use arange::{divide as python_divide, subtract as python_subtract};
 pub use convert::{
     ArrayOpts, AsContiguousOpts, AsarrayOpts, Requirement, array, array_with, asanyarray,
     asanyarray_with, asarray, asarray_with, ascontiguousarray, ascontiguousarray_with,
@@ -29,5 +30,5 @@ pub use join::{
     fromiter, resize,
 };
 pub use nested::{IntoArray, Nested};
-pub(crate) use pack::{assign_element, assign_value, fill};
-pub(crate) use setitem::{store_weak, weak_to_array};
+pub(crate) use pack::{assign_element, assign_value, fill, weak_from_scalar};
+pub(crate) use setitem::{python_type, store_weak, truncate, weak_to_array};

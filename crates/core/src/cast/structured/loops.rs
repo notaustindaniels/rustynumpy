@@ -7,12 +7,13 @@ use super::super::numeric::normalize_bool;
 use super::super::steps::{BLOCK, chain, swap_loop, swap_unit};
 use super::super::strings::{checked_copy, pad_loop, void_to_number};
 use super::super::{
-    CastFlags, CastLoop, CastOpts, Place, clear_elements, copy_loop, kernel, no_cast_error,
+    CastFlags, CastLoop, CastOpts, Place, cast_info, clear_elements, copy_loop, kernel,
+    no_cast_error,
 };
 use crate::dtype::{DType, ExtKind, Field, TypeNum};
-use crate::error::Result;
+use crate::err;
+use crate::error::{ErrorKind, Result};
 use crate::object::{clone_elements, release_elements};
-use crate::{bail, err};
 
 /// See [`super::super::get_cast`].
 pub(in super::super) fn cast_loop(
@@ -21,23 +22,28 @@ pub(in super::super) fn cast_loop(
     opts: CastOpts,
     place: Place,
 ) -> Result<CastLoop> {
-    if from.is_equivalent(to) && !to.is_refcounted() && !to.has_holes() {
+    // Fields without a conversion make one of the whole dtypes impossible.
+    find_loop(from, to, opts, place).map_err(|e| match cast_info(from, to) {
+        Ok(None) if e.kind() == ErrorKind::Type => no_cast_error(from, to),
+        _ => e,
+    })
+}
+
+fn find_loop(from: &DType, to: &DType, opts: CastOpts, place: Place) -> Result<CastLoop> {
+    // Bytes between the fields stay as they are, except for the padding of aligned fields.
+    if from.is_equivalent(to) && !to.is_refcounted() && !from.has_holes() && !to.has_holes() {
         return Ok(copy_loop(to.itemsize()));
     }
     let (kernel, in_place) = match (from.ext_kind(), to.ext_kind()) {
         (ExtKind::Struct { fields: a, .. }, ExtKind::Struct { fields: b, .. }) => {
             if a.len() != b.len() {
-                bail!(Value, "structures must have the same size");
+                return Err(no_cast_error(from, to));
             }
             fields_loop(a.iter().map(as_part).zip(b.iter().map(as_part)), opts)?
         }
         (ExtKind::Struct { fields, .. }, _) => {
             let [field] = &fields[..] else {
-                bail!(
-                    Value,
-                    "Can't cast from structure to non-structure, except if the structure only \
-                     has a single field."
-                );
+                return Err(no_cast_error(from, to));
             };
             fields_loop([(as_part(field), (to, 0))].into_iter(), opts)?
         }

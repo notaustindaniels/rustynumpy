@@ -484,7 +484,7 @@ pub(super) fn require_record_cast(from: &DType, to: &DType) -> Result<()> {
 }
 
 /// The Python number of a numeric scalar.
-pub(super) fn weak_from_scalar(value: &Scalar) -> Result<WeakScalar> {
+pub(crate) fn weak_from_scalar(value: &Scalar) -> Result<WeakScalar> {
     use Scalar::*;
     Ok(match value {
         Bool(v) => WeakScalar::Int((*v as i64).into()),

@@ -396,9 +396,9 @@ impl<'a> MapIter<'a> {
         let bufsize = errstate::current()?.bufsize;
         let opts = BufferedOpts { order, bufsize, grow_inner: true, mask: None };
         let mut nest = BufferedNest::new(&self.shape, &ops, opts)?;
-        // Errors can only come from conversions of the other array. Those of `f` are left to
-        // the caller.
-        let quiet = same || nest.flags().contains(CastFlags::NO_FPE);
+        // Conversions of positions raise no errors, so what is found without other conversions
+        // comes from `f`, which reports it by itself.
+        let quiet = with.dtype.is_same(with.loop_dtype) || nest.flags().contains(CastFlags::NO_FPE);
         // SAFETY: as above.
         let mut walk = || unsafe { nest.run(|run| part(run.ptrs, run.steps, run.n)) };
         if quiet { walk() } else { errstate::checked("cast", walk) }

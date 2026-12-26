@@ -18,13 +18,14 @@ use super::Index;
 use crate::args::{Dims, Order};
 use crate::array::NdArray;
 use crate::array::overlap::arrays_overlap;
-use crate::cast::{CastOpts, equiv_types, get_cast};
+use crate::cast::{CastOpts, cast_info, equiv_types, get_cast};
 use crate::create::Nested;
-use crate::error::Result;
+use crate::error::{ErrorKind, Result};
 use crate::index::assign_element;
 use crate::operand::Operand;
 use crate::strided::NestOrder;
 use crate::ufunc::buffer::Access;
+use crate::ufunc::check_convertible;
 
 /// `a[index]`. A copy if the index contains arrays, otherwise a view, except that a
 /// single element is a copy, too.
@@ -202,7 +203,29 @@ pub fn set(a: &NdArray, index: &[Index], value: &Operand) -> Result<()> {
 fn set_fancy(a: &NdArray, map: &MapIter, value: &NdArray) -> Result<()> {
     let Some(strides) = map.value_strides(value) else { return Err(map.value_error(value)) };
     map.check_size()?;
-    map.check()?;
+    if !map.uses_subspace() {
+        // An iterator over the positions converts the values: a single one right away, even
+        // if there are no positions.
+        if cast_info(value.dtype(), a.dtype())?.is_none()
+            && let Err(e) = get_cast(value.dtype(), a.dtype(), CastOpts::default())
+        {
+            if e.kind() == ErrorKind::Type {
+                check_convertible(1, value, a.dtype(), false)?;
+            }
+            return Err(e);
+        }
+        if value.ndim() == 0 && !equiv_types(value.dtype(), a.dtype()) {
+            return set_fancy(a, map, &value.astype(a.dtype())?);
+        }
+    }
+    if let Err(error) = map.check() {
+        // NumPy prepares the conversion of single elements before it looks at the positions,
+        // so that its warnings and errors come first.
+        if !map.uses_subspace() {
+            get_cast(value.dtype(), a.dtype(), CastOpts::default())?;
+        }
+        return Err(error);
+    }
     // Converting and releasing objects can run code that changes the positions.
     let check = a.dtype().is_refcounted() || value.dtype().is_refcounted();
     let (fancy_st, sub_st) = strides.split_at(map.shape.len());

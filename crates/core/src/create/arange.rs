@@ -11,7 +11,7 @@ use super::pack::{real_number, weak_from_scalar};
 use super::setitem::{python_type, store_weak, to_complex, to_float};
 use crate::args::Order;
 use crate::array::NdArray;
-use crate::dtype::{DType, TypeNum, promote_types};
+use crate::dtype::{DType, ResultArg, TypeNum, promote_types, result_type};
 use crate::element::{Complex, Element, c64, c128, f16};
 use crate::error::{Error, ErrorKind, Result};
 use crate::errstate::{self, ErrCall, ErrMode};
@@ -159,7 +159,7 @@ fn length_and_next(
         v => {
             let v = to_float(&v)?;
             // The quotient can underflow, and the step can be infinite.
-            if v == 0.0 && moves { !v.is_sign_negative() as isize } else { ceil(v)? }
+            if moves && !is_nonzero(&steps)? { !v.is_sign_negative() as isize } else { ceil(v)? }
         }
     };
     if length <= 0 {
@@ -264,7 +264,9 @@ impl ErrCall for Raised {
 
 /// The arithmetic of NumPy's scalars (`scalarmath.c.src`): results of the ufunc, but errors have
 /// a name of their own, and integers report an overflow. `exact` is the result for integers.
-/// `arrays`: one of the numbers is an array, for which there is only the ufunc.
+///
+/// There is only the ufunc if one of the numbers is an array (`arrays`), if NumPy's `bool` has
+/// to do the work, and if the common dtype is not the one of a NumPy scalar.
 fn arithmetic(
     name: &str,
     a: &Operand,
@@ -273,13 +275,28 @@ fn arithmetic(
     ufunc: impl FnOnce(&Operand, &Operand) -> Result<NdArray>,
     exact: impl FnOnce(BigInt, BigInt) -> BigInt,
 ) -> Result<Operand> {
+    let is_bool = |v: &Operand| matches!(v, Operand::Array(a) if a.dtype().num().is_bool());
     let is_number = |v: &Operand| match v {
         Operand::Weak(_) => true,
-        Operand::Array(a) => a.ndim() == 0 && a.dtype().num().is_number(),
+        Operand::Array(a) => a.ndim() == 0 && (a.dtype().num().is_number() || is_bool(v)),
     };
-    if arrays || !is_number(a) || !is_number(b) {
+    let by_bool = is_bool(a) || is_bool(b) && matches!(a, Operand::Weak(_));
+    if arrays || by_bool || !is_number(a) || !is_number(b) {
         return Ok(ufunc(a, b)?.into());
     }
+    let dtype = result_type([ResultArg::from(a), ResultArg::from(b)])?;
+    let has_it = |v: &Operand| matches!(v, Operand::Array(a) if a.dtype().num() == dtype.num());
+    if !has_it(a) && !has_it(b) {
+        return Ok(ufunc(a, b)?.into());
+    }
+    // The conversion of Python's number to a small float overflows under a name of its own.
+    let converted = |v: &Operand| match v {
+        Operand::Weak(w) if dtype.num().is_float() || dtype.num().is_complex() => {
+            Ok(w.to_array(&dtype)?.into())
+        }
+        v => Ok::<Operand, Error>(v.clone()),
+    };
+    let (a, b) = (&converted(a)?, &converted(b)?);
     let raised = Arc::new(Raised::default());
     let mut state = errstate::current()?.with_mode(errstate::ALL, ErrMode::Call);
     state.call = Some(raised.clone());
@@ -287,7 +304,7 @@ fn arithmetic(
     let mut flags = *raised.0.lock().unwrap_or_else(PoisonError::into_inner);
     let integer = |v: &Operand| match v {
         Operand::Weak(WeakScalar::Int(v)) => Ok(Some(v.to_bigint())),
-        Operand::Array(a) if a.dtype().num().is_integer() => {
+        Operand::Array(a) if a.dtype().num().is_integer() || a.dtype().num().is_bool() => {
             weak_from_scalar(&a.to_scalar()?).map(|v| match v {
                 WeakScalar::Int(v) => Some(v.to_bigint()),
                 _ => None,
@@ -304,7 +321,20 @@ fn arithmetic(
     Ok(result)
 }
 
-fn subtract(a: &Operand, b: &Operand, arrays: bool) -> Result<Operand> {
+/// `float64` is a Python `float`, so `complex` numbers on its left calculate without NumPy.
+fn for_complex(a: &Operand, b: &Operand, arrays: bool) -> Result<Operand> {
+    match (a, b) {
+        (Operand::Weak(WeakScalar::Complex(_)), Operand::Array(v))
+            if !arrays && v.ndim() == 0 && v.dtype().num() == TypeNum::Double =>
+        {
+            Ok(Operand::Weak(weak_from_scalar(&v.to_scalar()?)?))
+        }
+        _ => Ok(b.clone()),
+    }
+}
+
+pub(crate) fn subtract(a: &Operand, b: &Operand, arrays: bool) -> Result<Operand> {
+    let b = &for_complex(a, b, arrays)?;
     let (Operand::Weak(x), Operand::Weak(y)) = (a, b) else {
         reject_text('-', a, b)?;
         return arithmetic(
@@ -329,6 +359,7 @@ fn subtract(a: &Operand, b: &Operand, arrays: bool) -> Result<Operand> {
 }
 
 fn add(a: &Operand, b: &Operand, arrays: bool) -> Result<Operand> {
+    let b = &for_complex(a, b, arrays)?;
     let (Operand::Weak(x), Operand::Weak(y)) = (a, b) else {
         return arithmetic("scalar add", a, b, arrays, |a, b| umath::add(a, b), |x, y| x + y);
     };
@@ -344,7 +375,8 @@ fn add(a: &Operand, b: &Operand, arrays: bool) -> Result<Operand> {
     }))
 }
 
-fn divide(a: &Operand, b: &Operand, arrays: bool) -> Result<Operand> {
+pub(crate) fn divide(a: &Operand, b: &Operand, arrays: bool) -> Result<Operand> {
+    let b = &for_complex(a, b, arrays)?;
     let (Operand::Weak(x), Operand::Weak(y)) = (a, b) else {
         reject_text('/', a, b)?;
         // The quotient of integers is a float, for which there is no exact result to compare.
@@ -402,7 +434,8 @@ fn divide_big(x: &BigInt, y: &BigInt) -> Result<f64> {
     let mut left = -shift;
     while left != 0 && v != 0.0 && v.is_finite() {
         let part = left.clamp(-1000, 1000);
-        v *= 2f64.powi(part as i32);
+        // The power of two from its exponent: `powi` need not be exact.
+        v *= f64::from_bits(((1023 + part) as u64) << 52);
         left -= part;
     }
     if v.is_infinite() {

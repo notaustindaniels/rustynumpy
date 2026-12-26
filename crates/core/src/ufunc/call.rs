@@ -305,7 +305,7 @@ fn conversion(from: &DType, to: &DType, casting: Casting) -> Result<Conversion> 
 
 /// Check that there is a conversion from operand `i` to the dtype of the loop, and back if the
 /// operand is `written` (`npyiter_check_casting` with `casting='unsafe'`).
-pub(super) fn check_convertible(i: usize, a: &NdArray, want: &DType, written: bool) -> Result<()> {
+pub(crate) fn check_convertible(i: usize, a: &NdArray, want: &DType, written: bool) -> Result<()> {
     let refused = |from: &DType, to: &DType| -> Result<bool> {
         Ok(matches!(conversion(from, to, Casting::Unsafe)?, Conversion::Refused))
     };

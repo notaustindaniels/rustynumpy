@@ -669,13 +669,27 @@ fn recycled(ops: &[Operand], dtype: &DType, shape: &[usize], c: bool) -> Option<
                 && a.dtype().is_same(dtype)
                 && a.is_temporary()
                 && a.is_aligned()
-                && (if c { a.is_c_contiguous() } else { a.is_f_contiguous() })
-                && !shape.contains(&0) =>
+                && !shape.contains(&0)
+                && has_new_strides(a, c) =>
         {
             Some(a.clone())
         }
         _ => None,
     })
+}
+
+/// Does the array have the strides of a new one in C or Fortran order? Contiguous arrays can
+/// have others along axes of length 1.
+#[inline]
+fn has_new_strides(a: &NdArray, c: bool) -> bool {
+    let mut step = a.itemsize() as isize;
+    let mut expected = |(&n, &stride): (&usize, &isize)| {
+        let same = stride == step;
+        step *= n as isize;
+        same
+    };
+    let mut axes = a.shape().iter().zip(a.strides());
+    if c { axes.rev().all(expected) } else { axes.all(&mut expected) }
 }
 
 /// Strides of an operand for each axis of the common shape; 0 where it is repeated or
