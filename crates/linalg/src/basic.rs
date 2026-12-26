@@ -39,7 +39,7 @@ impl CommonType {
         let (mut double, mut complex) = (false, false);
         for a in arrays {
             let num = a.dtype().num();
-            match num.canonical() {
+            match num {
                 TypeNum::Float | TypeNum::CFloat => {}
                 TypeNum::Half | TypeNum::LongDouble | TypeNum::CLongDouble => {
                     bail!(Type, "array type {} is unsupported in linalg", a.dtype().name())
@@ -69,6 +69,11 @@ impl CommonType {
         } else {
             DType::F64
         }
+    }
+
+    /// The complex dtype with the precision of the results (`_complexType`).
+    pub fn complex_result(&self) -> DType {
+        if self.real_result() == DType::F32 { DType::C64 } else { DType::C128 }
     }
 }
 
@@ -100,10 +105,12 @@ pub(crate) fn as_dtype(a: &NdArray, dtype: &DType) -> Result<NdArray> {
 }
 
 /// `signature=signature`, where a character of `signature` is `D` for the type of the calculation
-/// or `d` for its real type.
+/// or `d` for its real type, `C` for `complex128` in any case, or `i` for a C `int`.
 pub(crate) fn with_signature(signature: &str, complex: bool) -> UFuncOpts {
     let class = |c| match c {
         'D' if complex => TypeNum::CDouble,
+        'C' => TypeNum::CDouble,
+        'i' => TypeNum::Int,
         _ => TypeNum::Double,
     };
     let signature = signature.chars().map(|c| Some(TypeArg::Class(DTypeClass::from(class(c)))));

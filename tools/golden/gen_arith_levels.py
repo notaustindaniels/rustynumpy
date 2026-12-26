@@ -98,4 +98,18 @@ for t in "FD":
                         a = numbers(t, n)
                         g.case(name, ufunc, a[part], out=a.view(real)[start:][:m],
                                mutates=(0, "out"))
+
+# Zeros, infinities and NaNs in short arrays, where a compiler that puts one number into a vector
+# would calculate with whatever is in its unused half.
+parts = [0.0, 1.0, -2.0, np.inf, -np.inf, np.nan]
+numbers_of_parts = np.array([complex(x, y) for x in parts for y in parts])
+for t in "FD":
+    a = numbers_of_parts.astype(t)
+    for b in [a.conj(), np.roll(a, 16)]:
+        for n in (1, 3):
+            for i in range(0, len(a), n):
+                x, y = a[i : i + n].copy(), b[i : i + n].copy()
+                g.case("multiply", np.multiply, x, y)
+                g.case("multiply", np.multiply, x, y[::-1])
+                g.case("multiply", np.multiply, x[::-1], strided(y, 2))
 g.save()

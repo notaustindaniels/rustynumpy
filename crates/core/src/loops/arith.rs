@@ -3,9 +3,9 @@
 //! `loops_unary_fp.dispatch.c.src`, `loops_arithm_fp.dispatch.c.src`).
 //!
 //! What needs more than a formula for one element is in modules of its own: integer
-//! division, half precision, and squares and absolute values of complex numbers.
+//! division, half precision, and products, squares and absolute values of complex numbers.
 
-mod complex;
+pub(super) mod complex;
 mod half;
 mod int;
 mod invariant;

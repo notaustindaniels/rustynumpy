@@ -55,7 +55,7 @@ fn time(mut f: impl FnMut()) -> f64 {
 #[test]
 #[ignore = "measures time and needs an optimised build"]
 fn speed() {
-    let names = "absolute conjugate negative positive reciprocal sign square divide \
+    let names = "multiply absolute conjugate negative positive reciprocal sign square divide \
                  floor_divide remainder divmod";
     for name in names.split_whitespace() {
         let ufunc = table::ALL.iter().find(|u| u.name() == name).unwrap();

@@ -1,4 +1,4 @@
-//! Squares and absolute values of complex numbers (`loops_arithm_fp.dispatch.c.src`,
+//! Products, squares and absolute values of complex numbers (`loops_arithm_fp.dispatch.c.src`,
 //! `loops_unary_complex.dispatch.c.src`).
 //!
 //! NumPy's vector loops use fused operations where the CPU has them, its scalar loops do not,
@@ -20,7 +20,7 @@ use crate::loops::kernel::{CpuLevel, Kernel, cpu_level, select};
 use crate::ufunc::{LoopCtx, LoopFn};
 
 /// Component of a complex number.
-pub(super) trait Part:
+pub(in crate::loops) trait Part:
     Element
     + Pin
     + Default
@@ -169,6 +169,142 @@ unsafe fn squares<T: Part + real::Float, const FUSED: bool>(
             };
             Complex::write(o.wrapping_offset(i * so), r);
         }
+    }
+}
+
+/// `CFLOAT_multiply`, `CDOUBLE_multiply`. NumPy's vector loops fuse one of the two products of
+/// each part (`FUSED`) where the CPU can, but not in reductions, on partially overlapping
+/// operands and for steps that they cannot take.
+struct Multiply<T, const FUSED: bool>(PhantomData<T>);
+impl<T: Part + real::Float, const FUSED: bool> Kernel for Multiply<T, FUSED>
+where
+    Complex<T>: Element,
+{
+    #[inline(always)]
+    unsafe fn run(_: &LoopCtx, args: &[*mut u8], dims: &[usize], steps: &[isize]) -> Result<()> {
+        let (o, so, n) = (args[2], steps[2], dims[0]);
+        let ((a, sa), (b, sb)) =
+            ((args[0].cast_const(), steps[0]), (args[1].cast_const(), steps[1]));
+        if n == 0 {
+            return Ok(());
+        }
+        let size = size_of::<Complex<T>>() as isize;
+        // The operands that NumPy's vector loop accepts.
+        let fits = |p: *const u8, s: isize| {
+            let loadable = match size_of::<T>() {
+                4 => loadable_stride::<4>(CpuLevel::V3, s),
+                _ => loadable_stride::<8>(CpuLevel::V3, s),
+            };
+            loadable && !is_mem_overlap(p.cast_mut(), s, o, so, n)
+        };
+        // SAFETY: the operands are valid for `n` elements at their steps. Only operands that
+        // are the output or do not overlap with it are read in blocks.
+        unsafe {
+            if so == 0 || !fits(a, sa) || !fits(b, sb) {
+                for i in 0..n as isize {
+                    let x = Complex::<T>::read(a.wrapping_offset(i * sa));
+                    let y = Complex::<T>::read(b.wrapping_offset(i * sb));
+                    Complex::write(o.wrapping_offset(i * so), cmath::multiply(x, y));
+                }
+            } else if so != size {
+                products::<T, FUSED>((a, sa), (b, sb), (o, so), n);
+            } else if sa == size && sb == size {
+                // Constant steps make a much faster loop.
+                products::<T, FUSED>((a, size), (b, size), (o, size), n);
+            } else if sa == 0 && sb == size {
+                products::<T, FUSED>((a, 0), (b, size), (o, size), n);
+            } else if sa == size && sb == 0 {
+                products::<T, FUSED>((a, size), (b, 0), (o, size), n);
+            } else {
+                products::<T, FUSED>((a, sa), (b, sb), (o, size), n);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The products of the numbers at `a` and `b`, each with its step.
+///
+/// # Safety
+/// As for [`LoopFn`], and `n > 0`. An operand that overlaps with the output has its address
+/// and step.
+#[inline(always)]
+unsafe fn products<T: Part + real::Float, const FUSED: bool>(
+    (a, sa): (*const u8, isize),
+    (b, sb): (*const u8, isize),
+    (o, so): (*mut u8, isize),
+    n: usize,
+) where
+    Complex<T>: Element,
+{
+    // SAFETY: see above. The output does not change an operand with step 0, which is read once.
+    let (x0, y0) = unsafe { (Complex::<T>::read(a), Complex::<T>::read(b)) };
+    let read = |i: usize| unsafe {
+        let i = i as isize;
+        let x = if sa == 0 { x0 } else { Complex::<T>::read(a.wrapping_offset(i * sa)) };
+        let y = if sb == 0 { y0 } else { Complex::<T>::read(b.wrapping_offset(i * sb)) };
+        (x, y)
+    };
+    let write = |i: usize, z| unsafe { Complex::<T>::write(o.wrapping_offset(i as isize * so), z) };
+    let product = |x: Complex<T>, y: Complex<T>| {
+        let (first, second) = (x.im * y.im, x.im * y.re);
+        if FUSED {
+            Complex::new(Part::mul_add(x.re, y.re, -first), Part::mul_add(x.re, y.im, second))
+        } else {
+            Complex::new(x.re * y.re + -first, x.re * y.im + second)
+        }
+    };
+
+    // One number in a vector is safe here: two parts of 8 bytes leave no lane unused, and a
+    // fused operation has the sign in its operand. Without it, the compiler may add and
+    // subtract in both lanes and drop half of the results, but not their errors.
+    if FUSED && size_of::<T>() == 8 {
+        for i in 0..n {
+            let (x, y) = read(i);
+            write(i, product(x, y));
+        }
+        return;
+    }
+    let blocks = n - n % BLOCK;
+    for first in (0..blocks).step_by(BLOCK) {
+        let zero = || Block([T::default(); BLOCK], [T::default(); BLOCK]);
+        let (mut p, mut q, mut r) = (zero(), zero(), zero());
+        for k in 0..BLOCK {
+            let (x, y) = read(first + k);
+            (p.0[k], p.1[k], q.0[k], q.1[k]) = (x.re, x.im, y.re, y.im);
+        }
+        for k in 0..BLOCK {
+            let z = product(Complex::new(p.0[k], p.1[k]), Complex::new(q.0[k], q.1[k]));
+            (r.0[k], r.1[k]) = (z.re, z.im);
+        }
+        for k in 0..BLOCK {
+            write(first + k, Complex::new(r.0[k], r.1[k]));
+        }
+    }
+    for i in blocks..n {
+        let (x, y) = read(i);
+        let z = if FUSED {
+            // One operation after the other, see `cmath::multiply`.
+            let first = x.im * y.im;
+            let second = x.im.pin_after(first) * y.re;
+            let re = Part::mul_add(x.re, y.re, -first);
+            Complex::new(re, Part::mul_add(x.re.pin_after(re), y.im, second))
+        } else {
+            cmath::multiply(x, y)
+        };
+        write(i, z);
+    }
+}
+
+/// The kernel of `multiply`. `extended`: for `clongdouble`, which has no vector loop.
+pub(in crate::loops) fn multiply<T: Part + real::Float>(extended: bool) -> LoopFn
+where
+    Complex<T>: Element,
+{
+    if !extended && cpu_level() >= CpuLevel::V3 {
+        select::<Multiply<T, true>>()
+    } else {
+        select::<Multiply<T, false>>()
     }
 }
 

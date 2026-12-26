@@ -154,6 +154,20 @@ impl Elements {
         }
     }
 
+    /// The length of `bytes` for elements of a fixed size.
+    pub fn nbytes(&self) -> usize {
+        self.count() * self.dtype.itemsize()
+    }
+
+    /// An array with these elements, which must not be objects or strings of any length.
+    pub fn to_array(&self) -> NdArray {
+        assert!(!self.dtype.is_refcounted() && self.bytes.len() == self.nbytes());
+        let a = NdArray::zeros(&self.shape[..], &self.dtype).expect("a small array");
+        // SAFETY: `a` is C-contiguous and has as many bytes.
+        unsafe { a.data_ptr().copy_from_nonoverlapping(self.bytes.as_ptr(), self.bytes.len()) };
+        a
+    }
+
     /// Number of elements.
     pub fn count(&self) -> usize {
         self.shape.iter().product()

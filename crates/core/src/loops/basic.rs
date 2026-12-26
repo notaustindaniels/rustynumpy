@@ -3,15 +3,15 @@
 
 use std::marker::PhantomData;
 use std::mem::size_of;
-use std::ops::{Add, Mul, Neg, Sub};
+use std::ops::Add;
 
 use rustynumpy_math::fpe::{self, FpFlags};
 
-use super::kernel::lanes::{is_mem_overlap, loadable_stride};
+use super::arith::complex::multiply;
 use super::kernel::pairwise::{self, Summand};
-use super::kernel::{Binary, CpuLevel, Kernel, binary, cpu_level, reorderable, select};
+use super::kernel::{Binary, Kernel, binary, reorderable, select};
 use crate::dtype::ClassPattern;
-use crate::element::{Complex, Element, c64, c128, f16};
+use crate::element::{Element, c64, c128, f16};
 use crate::error::Result;
 use crate::ufunc::logical_promoter;
 use crate::ufunc::{LoopCtx, LoopFn, UFuncBuilder};
@@ -101,119 +101,6 @@ fn half<F: Fn(f32, f32) -> f32 + Copy + 'static, const SUM: bool>(_: F) -> LoopF
     select::<Half<F, SUM>>()
 }
 
-/// Component type of a complex number.
-trait Float:
-    Copy
-    + PartialOrd
-    + Add<Output = Self>
-    + Sub<Output = Self>
-    + Mul<Output = Self>
-    + Neg<Output = Self>
-{
-    fn mul_add(self, b: Self, c: Self) -> Self;
-}
-impl Float for f32 {
-    #[inline(always)]
-    fn mul_add(self, b: f32, c: f32) -> f32 {
-        f32::mul_add(self, b, c)
-    }
-}
-impl Float for f64 {
-    #[inline(always)]
-    fn mul_add(self, b: f64, c: f64) -> f64 {
-        f64::mul_add(self, b, c)
-    }
-}
-
-/// Product of complex numbers. NumPy's vector loops fuse one of the two products
-/// of each component (`FUSED`) where the CPU can, but not in reductions, on
-/// partially overlapping operands and for steps that they cannot take.
-struct MulComplex<T, const FUSED: bool>(PhantomData<T>);
-impl<T: Float + 'static, const FUSED: bool> Kernel for MulComplex<T, FUSED>
-where
-    Complex<T>: Element,
-{
-    #[inline(always)]
-    unsafe fn run(_: &LoopCtx, args: &[*mut u8], dims: &[usize], steps: &[isize]) -> Result<()> {
-        let (a, b, o, n) = (args[0], args[1], args[2], dims[0]);
-        let (sa, sb, so) = (steps[0], steps[1], steps[2]);
-        if n == 0 {
-            return Ok(());
-        }
-        let z = size_of::<Complex<T>>();
-        let plain = |x: Complex<T>, y: Complex<T>| {
-            Complex::new(x.re * y.re - x.im * y.im, x.re * y.im + x.im * y.re)
-        };
-        let fused = |x: Complex<T>, y: Complex<T>| {
-            Complex::new(x.re.mul_add(y.re, -(x.im * y.im)), x.re.mul_add(y.im, x.im * y.re))
-        };
-        // The operands that NumPy's vector loop accepts.
-        let fits = |p: *mut u8, s: isize| {
-            let loadable = match size_of::<T>() {
-                4 => loadable_stride::<4>(CpuLevel::V3, s),
-                _ => loadable_stride::<8>(CpuLevel::V3, s),
-            };
-            loadable && !is_mem_overlap(p, s, o, so, n)
-        };
-        // SAFETY: the operands are valid for `n` elements at their steps.
-        unsafe {
-            if FUSED && so != 0 && fits(a, sa) && fits(b, sb) {
-                let c = z as isize;
-                if sa == c && sb == c && so == c {
-                    each(a, c, b, c, o, c, n, fused);
-                } else if sa == 0 && sb == c && so == c && a != o {
-                    let x = Complex::<T>::read(a);
-                    each(b, c, b, c, o, c, n, move |y, _| fused(x, y));
-                } else if sb == 0 && sa == c && so == c && b != o {
-                    let y = Complex::<T>::read(b);
-                    each(a, c, a, c, o, c, n, move |x, _| fused(x, y));
-                } else {
-                    each(a, sa, b, sb, o, so, n, fused);
-                }
-            } else {
-                each(a, sa, b, sb, o, so, n, plain);
-            }
-        }
-        Ok(())
-    }
-}
-
-/// `o[i] = f(a[i], b[i])` for `i < n`, in order.
-///
-/// # Safety
-/// All operands must be valid for `n` elements at their steps.
-#[inline(always)]
-#[allow(clippy::too_many_arguments)]
-unsafe fn each<T: Element>(
-    a: *mut u8,
-    sa: isize,
-    b: *mut u8,
-    sb: isize,
-    o: *mut u8,
-    so: isize,
-    n: usize,
-    f: impl Fn(T, T) -> T,
-) {
-    for i in 0..n as isize {
-        unsafe {
-            let x = T::read(a.wrapping_offset(i * sa));
-            let y = T::read(b.wrapping_offset(i * sb));
-            T::write(o.wrapping_offset(i * so), f(x, y));
-        }
-    }
-}
-
-fn multiply_complex<T: Float + 'static>() -> LoopFn
-where
-    Complex<T>: Element,
-{
-    if cpu_level() >= CpuLevel::V3 {
-        select::<MulComplex<T, true>>()
-    } else {
-        select::<MulComplex<T, false>>()
-    }
-}
-
 /// See [`loops`](crate::loops).
 pub(crate) fn register(ufunc: &str, b: &mut UFuncBuilder) {
     macro_rules! integers {
@@ -255,10 +142,10 @@ pub(crate) fn register(ufunc: &str, b: &mut UFuncBuilder) {
             b.row("ff->f", binary(|x: f32, y: f32| x * y));
             b.row("dd->d", binary(|x: f64, y: f64| x * y));
             b.row("gg->g", binary(|x: f64, y: f64| x * y));
-            b.row_reading_ahead("FF->F", multiply_complex::<f32>());
-            b.row_reading_ahead("DD->D", multiply_complex::<f64>());
+            b.row_reading_ahead("FF->F", multiply::<f32>(false));
+            b.row_reading_ahead("DD->D", multiply::<f64>(false));
             // NumPy has no vector loop for `clongdouble`.
-            b.row("GG->G", select::<MulComplex<f64, false>>());
+            b.row("GG->G", multiply::<f64>(true));
         }
         "logical_and" | "logical_or" | "logical_xor" => {
             b.promoter([ClassPattern::Any; 3], logical_promoter);

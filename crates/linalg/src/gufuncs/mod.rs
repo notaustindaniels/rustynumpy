@@ -26,6 +26,17 @@ use rustynumpy_core::{Element, Error, ErrorKind, Result, TypeNum, c64, c128};
 use rustynumpy_math::blas::{BlasScalar, Mat};
 use rustynumpy_math::fpe::{self, FpFlags};
 
+/// Declare a ufunc whose kernel is generic over the type of the matrices.
+macro_rules! gufuncs {
+    ($($(#[$doc:meta])* $name:ident = $text:literal $signature:literal
+       [$($types:literal: $kernel:expr),*] $(.$method:ident($arg:expr))*;)*) => {$(
+        $(#[$doc])*
+        pub static $name: LazyLock<UFunc> = LazyLock::new(|| {
+            $crate::gufuncs::build($text, $signature, &[$(($types, $kernel)),*]) $(.$method($arg))*
+        });
+    )*};
+}
+
 pub mod factor;
 pub mod spectral;
 
@@ -246,5 +257,5 @@ pub fn build(name: &str, signature: &str, rows: &[(&str, LoopFn)]) -> UFunc {
 
 /// All ufuncs of the module.
 pub fn all() -> impl Iterator<Item = &'static UFunc> {
-    factor::ALL.iter().map(|f| LazyLock::force(f))
+    factor::ALL.iter().chain(&spectral::ALL).map(|f| LazyLock::force(f))
 }

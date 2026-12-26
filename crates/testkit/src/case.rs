@@ -54,6 +54,12 @@ impl Case {
         self.record["op"].as_str().expect("a record has an op")
     }
 
+    /// The arrays of numbers that NumPy returned, for tests with a comparison of their own: the
+    /// result itself or the items of a tuple. Empty if the call raised.
+    pub fn expected_arrays(&self) -> Vec<NdArray> {
+        self.record.get("ok").map_or_else(Vec::new, crate::compare::expected_arrays)
+    }
+
     /// Position in the golden file, for `GOLDEN_CASE=<number>`.
     pub fn index(&self) -> usize {
         self.index

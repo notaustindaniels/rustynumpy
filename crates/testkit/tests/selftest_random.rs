@@ -287,3 +287,26 @@ fn impossible_arrays_are_refused() {
     assert!(refused(r#"{"d":{"vstring":{"coerce":true}},"sh":[2],"st":[8],"buf":0}"#, strings));
     assert!(refused(r#"{"d":"B","sh":[32],"buf":0}"#, strings));
 }
+
+/// Tests with a comparison of their own only get arrays of numbers. Arrays of objects are left
+/// out, also those without elements, which have no recorded bytes like the empty arrays of numbers.
+#[test]
+fn expected_arrays_have_no_objects() {
+    let (mut numbers, mut objects) = (0, 0);
+    let report = golden!("selftest_random").filter("identity").report(|case| {
+        let result = case.arg(0).value();
+        if let Value::Array(a) = &result {
+            let expected = case.expected_arrays();
+            if a.dtype().is_refcounted() {
+                assert!(expected.is_empty());
+                objects += usize::from(a.size() == 0);
+            } else {
+                assert_eq!(expected[0].shape(), a.shape());
+                numbers += 1;
+            }
+        }
+        Ok(result)
+    });
+    assert!(report.failures.is_empty());
+    assert!(numbers > 0 && objects > 0);
+}

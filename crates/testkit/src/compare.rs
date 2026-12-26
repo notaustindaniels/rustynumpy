@@ -105,6 +105,25 @@ pub fn check_result(case: &Case, expected: &Json, actual: &Value, rules: Rules) 
     check(case, &decode(expected)?, actual, rules)
 }
 
+/// The arrays of numbers in a recorded result.
+pub(crate) fn expected_arrays(json: &Json) -> Vec<NdArray> {
+    fn walk(e: Expected, out: &mut Vec<NdArray>) {
+        match e.body {
+            Some(Body::Array(a))
+                if !a.elements.dtype.is_refcounted()
+                    && a.elements.bytes.len() == a.elements.nbytes() =>
+            {
+                out.push(a.elements.to_array());
+            }
+            Some(Body::Sequence { items, .. }) => items.into_iter().for_each(|e| walk(e, out)),
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    walk(decode(json).expect("a readable golden result"), &mut out);
+    out
+}
+
 /// Text of a recorded result.
 pub fn show_expected(json: &Json, limit: usize) -> String {
     fn text(e: &Expected, limit: usize) -> String {

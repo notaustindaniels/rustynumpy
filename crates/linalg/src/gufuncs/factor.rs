@@ -9,7 +9,7 @@ use rustynumpy_core::{Result, bail, c64, c128};
 use rustynumpy_math::blas::{BlasScalar, Mat, RealScalar, Uplo, Vector};
 use rustynumpy_math::fpe::{self, FpFlags};
 
-use super::{LapackScalar, Matrix, Work, build, each_matrix, set_identity};
+use super::{LapackScalar, Matrix, Work, each_matrix, set_identity};
 use crate::lapack::factor::{gesv, getrf, potrf};
 use crate::lapack::householder::{geqrf, orgqr};
 
@@ -26,17 +26,6 @@ pub static ALL: [&LazyLock<UFunc>; 10] = [
     &QR_REDUCED,
     &QR_COMPLETE,
 ];
-
-/// Declare a ufunc whose kernel is generic over the type of the matrices.
-macro_rules! gufuncs {
-    ($($(#[$doc:meta])* $name:ident = $text:literal $signature:literal
-       [$($types:literal: $kernel:expr),*] $(.$method:ident($arg:expr))*;)*) => {$(
-        $(#[$doc])*
-        pub static $name: LazyLock<UFunc> = LazyLock::new(|| {
-            build($text, $signature, &[$(($types, $kernel)),*]) $(.$method($arg))*
-        });
-    )*};
-}
 
 gufuncs! {
     /// Sign and logarithm of the absolute value of determinants.
