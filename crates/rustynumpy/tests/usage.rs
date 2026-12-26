@@ -24,9 +24,9 @@ fn shapes() -> np::Result<()> {
     assert_eq!(np::zeros((2, 3), ())?.shape(), [2, 3]);
     assert_eq!(np::zeros((n, 3), ())?.shape(), [2, 3]);
     assert_eq!(np::zeros((n, 3i8, 4u64), ())?.shape(), [2, 3, 4]);
-    assert_eq!(np::zeros(&[2, 3], ())?.shape(), [2, 3]);
+    assert_eq!(np::zeros([2, 3], ())?.shape(), [2, 3]);
     assert_eq!(np::zeros(vec![2usize, 3], ())?.shape(), [2, 3]);
-    assert_eq!(np::zeros(&vec![2, 3], ())?.shape(), [2, 3]);
+    assert_eq!(np::zeros(vec![2, 3], ())?.shape(), [2, 3]);
     assert_eq!(np::zeros([v.len(), 2 * n], ())?.shape(), [3, 4]);
     assert_eq!(np::zeros(a.shape(), ())?.shape(), [3, 4]);
     assert_eq!(np::zeros(&a.shape()[1..], ())?.shape(), [4]);
@@ -65,7 +65,7 @@ fn indices() -> np::Result<()> {
     assert_eq!(a.get([0, 2])?.shape(), [2, 4]);
     assert_eq!(a.get(&[0usize, 2][..])?.shape(), [2, 4]);
     assert_eq!(a.get(vec![0, 2])?.shape(), [2, 4]);
-    assert_eq!(a.get(&vec![0, 2])?.shape(), [2, 4]);
+    assert_eq!(a.get(vec![0, 2])?.shape(), [2, 4]);
     assert_eq!(a.get([true, false, true])?.shape(), [2, 4]);
     assert_eq!(a.get(&rows)?.shape(), [2, 4]);
     assert_eq!(a.get((&rows, [1, 1]))?, [1, 9]);
@@ -398,7 +398,7 @@ fn dtypes_of_new_arrays() -> np::Result<()> {
     assert_eq!(np::array([1, 2, 3]).dtype(), np::int64);
     assert_eq!(np::array([[1, 2], [3, 4]]).dtype(), np::int64);
     assert_eq!(np::array([[1i32, 2], [3, 4]]).dtype(), np::int64);
-    assert_eq!(np::asarray(&[1, 2]).dtype(), np::int64);
+    assert_eq!(np::asarray([1, 2]).dtype(), np::int64);
     assert_eq!(np::array(5).dtype(), np::int64);
     assert_eq!(Array::from([1, 2]).dtype(), np::int64);
     let small = np::zeros(2, np::int8)?;
@@ -421,7 +421,7 @@ fn dtypes_of_new_arrays() -> np::Result<()> {
     assert_eq!(np::array(&sizes[..]).dtype(), np::int64);
     assert_eq!(np::array(sizes.to_vec()).dtype(), np::int64);
     assert_eq!(np::array(7usize).dtype(), np::int64);
-    assert_eq!(np::array(&sizes) - 2, [-1, 0]);
+    assert_eq!(np::array(sizes) - 2, [-1, 0]);
     assert_eq!(np::array([usize::MAX]).dtype(), np::uint64);
     assert_eq!(np::array(usize::MAX).dtype(), np::uint64);
 
@@ -460,7 +460,7 @@ fn numbers_adapt_to_the_array() -> np::Result<()> {
         2.0 * &a,
         &a * n,
         &a * 2u8,
-        &a * &n,
+        &a * n,
     ] {
         assert_eq!(product.dtype(), np::float32);
         assert_eq!(product, [2, 2, 2]);
@@ -602,7 +602,10 @@ fn elements() -> np::Result<()> {
     assert_eq!(a.iter::<f64>()?.sum::<f64>(), 66.0);
     assert_eq!(a.iter::<f64>()?.fold(f64::INFINITY, f64::min), 0.0);
     assert_eq!(a.iter()?.filter(|x: &i64| *x > 5).count(), 6);
-    assert_eq!(a.iter()?.map(|x: f64| x.sqrt()).count(), 12);
+    assert_eq!(
+        a.iter()?.map(|x: f64| x.sqrt()).collect::<Vec<_>>().len(),
+        12
+    );
     let mut total = 0.0f64;
     for x in a.iter::<f64>()? {
         total += x;
@@ -1077,7 +1080,7 @@ fn arrays_in_other_types() -> np::Result<()> {
 fn comparisons() -> np::Result<()> {
     let a = np::array([1.0, 2.0]);
     let data = vec![1.0, 2.0];
-    assert!(a == [1, 2] && a == [1.0, 2.0] && a == data && a == data[..] && a == &data);
+    assert!(a == [1, 2] && a == [1.0, 2.0] && a == data && a == data[..] && a == data);
     assert!(a != [1, 3] && a != [1, 2, 3] && a != 1 && a != ["1", "2"]);
     assert_eq!(np::array([true, false]), [true, false]);
     assert_eq!(np::array(["a"]), ["a"]);
@@ -1237,9 +1240,9 @@ fn grids_and_joined_ranges() -> np::Result<()> {
 fn questions_about_types() -> np::Result<()> {
     let a = np::array([1.5f32, 2.5]);
     assert!(np::issubdtype(a.dtype(), np::floating)?);
-    assert!(np::issubdtype(&a.dtype(), np::float32)? && np::issubdtype("i4", np::integer)?);
+    assert!(np::issubdtype(a.dtype(), np::float32)? && np::issubdtype("i4", np::integer)?);
     assert!(np::isdtype(a.dtype(), ("integral", "real floating"))?);
-    assert!(np::isdtype(&a.dtype(), [np::float32, np::float64])?);
+    assert!(np::isdtype(a.dtype(), [np::float32, np::float64])?);
     assert_eq!(np::nan_to_num(&a, 0)?, a);
     assert_eq!(np::nan_to_num(np::nan, np::NanToNum::new().nan(-1))?, -1.0);
     assert_eq!(np::common_type([&a])?, np::float32);
@@ -1623,7 +1626,7 @@ fn masked_arrays() -> np::Result<()> {
     assert_eq!(m, [[None, Some(5.0), None], [Some(1.0), None, Some(2.0)]]);
     assert_eq!(m.get(m.greater(1))?.compressed()?, [5.0, 2.0]);
     assert_eq!(ma::sqrt(&m)?.filled(-1)?.get(1)?, [1.0, -1.0, 2f64.sqrt()]);
-    assert_eq!(ma::where_(&m.greater(1), &m, 0)?.sum(())?, 7.0);
+    assert_eq!(ma::where_(m.greater(1), &m, 0)?.sum(())?, 7.0);
     let values: Vec<Option<f64>> = m.get(0)?.to_vec()?;
     assert_eq!(values, [None, Some(5.0), None]);
     let from_iter: ma::MaskedArray = [Some(1), None].into_iter().collect();

@@ -37,6 +37,7 @@ macro_rules! functions {
     ) => {
         #[doc = concat!("The interval that a [`", stringify!($class), "`](super::",
             stringify!($class), ") has as domain and window, if there is none given.")]
+        #[allow(rustdoc::redundant_explicit_links)] // for some of the classes
         #[allow(non_upper_case_globals)]
         pub const $domain: [f64; 2] = <$Basis as Rules>::DOMAIN;
 

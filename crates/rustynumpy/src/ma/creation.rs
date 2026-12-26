@@ -10,7 +10,7 @@ use rustynumpy_core as engine;
 use rustynumpy_core::{Error, ErrorKind};
 
 options! {
-    /// Options of [`np::ma::array`](array). The mask can also be given directly.
+    /// Options of [`np::ma::array`](array()). The mask can also be given directly.
     MaskOptions from number(mask) {
         /// `mask=`: which elements are masked, or a single `bool` for all of them.
         mask: number;

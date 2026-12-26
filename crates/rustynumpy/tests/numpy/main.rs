@@ -20,6 +20,11 @@
 //! cargo test -p rustynumpy --test numpy [TEST]
 //! ```
 
+// `1..-1` is an index here, and `x * 0` a calculation with arrays.
+#![allow(clippy::reversed_empty_ranges, clippy::erasing_op)]
+// Some tests lend a reader, to go on behind what has been read.
+#![allow(clippy::needless_borrows_for_generic_args)]
+
 #[macro_use]
 mod harness;
 

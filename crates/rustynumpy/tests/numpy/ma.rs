@@ -189,11 +189,11 @@ fn mask_functions() {
     );
     t.check(
         "np.ma.mask_or(np.array([True, False]), np.array([False, False]))",
-        ma::mask_or(&np::array([true, false]), &np::array([false, false]), ()),
+        ma::mask_or(np::array([true, false]), np::array([false, false]), ()),
     );
     t.check(
         "np.ma.mask_or(np.ma.nomask, np.array([True, False]))",
-        ma::mask_or(None, &np::array([true, false]), ()),
+        ma::mask_or(None, np::array([true, false]), ()),
     );
     assert!(ma::mask_or(None, None, ()).unwrap().is_none());
     t.check(

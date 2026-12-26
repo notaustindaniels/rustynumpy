@@ -243,7 +243,7 @@ mod tests {
                     x ^= x >> 17;
                     x ^= x << 5;
                     answers.set(x);
-                    x % modulus != 0
+                    !x.is_multiple_of(modulus)
                 };
                 let expected = Vec::from_iter(0..n);
                 for always in [None, Some(true), Some(false)] {

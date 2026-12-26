@@ -366,7 +366,7 @@ fn columns(records: &ArrayView<'_>) -> engine::Result<Vec<Array>> {
     let mut found = Vec::new();
     if let Some(names) = records.dtype().names() {
         for name in names {
-            found.extend(columns(&records.field(&name)?)?);
+            found.extend(columns(&records.field(name)?)?);
         }
         return Ok(found);
     }

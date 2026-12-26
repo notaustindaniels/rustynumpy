@@ -348,7 +348,7 @@ fn copyto() {
     let mut b = a.clone();
     np::copyto(&mut b, "x", ()).unwrap_err();
     assert_eq!(a, b);
-    np::copyto(&mut b.slice_mut(0).unwrap(), a.get(1).unwrap(), ()).unwrap();
+    np::copyto(b.slice_mut(0).unwrap(), a.get(1).unwrap(), ()).unwrap();
     assert_eq!(b, [[3, 4, 5], [3, 4, 5]]);
     np::copyto(b.slice_mut(0).unwrap(), 0, ()).unwrap();
     assert_eq!(b, [[0, 0, 0], [3, 4, 5]]);

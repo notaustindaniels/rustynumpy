@@ -210,7 +210,7 @@ impl Rng {
             let record = crate::dtype([("x", crate::int8), ("y", dtype.clone())]).unwrap();
             let mut records = crate::zeros(shape.to_vec(), record).unwrap();
             records.field_mut("y").unwrap().assign(&values).unwrap();
-            values = records.field("y").unwrap().into();
+            values = records.field("y").unwrap();
         }
         for axis in 0..values.ndim() {
             let part = match self.below(6) {
@@ -445,7 +445,7 @@ impl Rng {
     /// that they belong to afterwards.
     fn change(&mut self, f: impl FnOnce(&mut Elements<'_>, &mut Rng) -> Result<()>) -> Result<()> {
         let mut array = self.array().into_owned();
-        let result = if array.dtype().kind() != crate::Kind::String && self.one_in(4) {
+        if array.dtype().kind() != crate::Kind::String && self.one_in(4) {
             let record = crate::dtype([("x", crate::int8), ("y", array.dtype())]).unwrap();
             let mut records = crate::zeros(array.shape().to_vec(), record).unwrap();
             let result = f(&mut records.field_mut("y").unwrap(), self);
@@ -459,8 +459,7 @@ impl Rng {
             let result = f(&mut part, self);
             look(&array)?;
             result
-        };
-        result
+        }
     }
 }
 

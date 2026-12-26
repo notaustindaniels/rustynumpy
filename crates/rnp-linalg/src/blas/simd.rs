@@ -543,7 +543,7 @@ macro_rules! impl_array {
             }
             #[inline(always)]
             unsafe fn fold(a: Self::V) -> [E; $half] {
-                lanes!($half, i => if $n > 1 { a[i] + a[(i + $half) % $n] } else { a[i] })
+                lanes!($half, i => if $n > 1 { a[i] + a[(i + $half).min($n - 1)] } else { a[i] })
             }
             #[inline(always)]
             unsafe fn sum(mut a: Self::V) -> E {

@@ -54,7 +54,7 @@ fn widths() {
     );
     t.check(
         "np.pad(a, {-1: 2, 0: 1})",
-        np::pad(&a, &BTreeMap::from([(-1, 2), (0, 1)]), ()),
+        np::pad(&a, BTreeMap::from([(-1, 2), (0, 1)]), ()),
     );
     t.check("np.pad(5, 3)", np::pad(5, 3, ()));
     t.check("np.pad(a, 0, 'wrap')", np::pad(&a, 0, "wrap"));

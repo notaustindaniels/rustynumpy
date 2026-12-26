@@ -84,6 +84,7 @@ mod parts {
     }
 
     #[derive(Debug)]
+    #[allow(clippy::large_enum_variant)] // there is one at a time
     pub enum Grid {
         /// `np.mgrid[0:5]`, without a tuple.
         Single(Axis),

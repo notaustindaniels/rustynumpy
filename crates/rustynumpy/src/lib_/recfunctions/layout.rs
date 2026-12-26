@@ -201,7 +201,7 @@ fn to_unstructured<'a>(
         let stop = start + part.shape()[array.ndim()];
         let mut elements = result.elements_mut()?;
         elements
-            .slice_mut(&crate::Index::new(last_axis(start, stop)))?
+            .slice_mut(crate::Index::new(last_axis(start, stop)))?
             .assign(&part)?;
         start = stop;
     }
@@ -221,22 +221,22 @@ fn in_steps<'a>(
     };
     let first = fields[0].2;
     if size == 0
-        || array.itemsize() % size != 0
-        || first % size != 0
+        || !array.itemsize().is_multiple_of(size)
+        || !first.is_multiple_of(size)
         || stride.unsigned_abs() % size != 0
     {
         return Ok(None);
     }
     let count: usize = fields.iter().map(|&(_, count, _)| count).sum();
     let axis = [Item::Ellipsis, Item::NewAxis];
-    let elements = array.get(&crate::Index::new(axis))?.view_as(dtype)?;
+    let elements = array.get(crate::Index::new(axis))?.view_as(dtype)?;
     let (first, step) = ((first / size) as isize, stride / size as isize);
     let stop = first + step * count as isize;
     // A negative index would count from the end.
     let stop = (stop >= 0).then_some(stop);
     let slice = Item::Slice(Slice::new(first, stop, step));
     Ok(Some(
-        elements.get(&crate::Index::new([Item::Ellipsis, slice]))?,
+        elements.get(crate::Index::new([Item::Ellipsis, slice]))?,
     ))
 }
 
@@ -257,7 +257,7 @@ fn parts<'a>(array: &ArrayView<'a>) -> engine::Result<Vec<ArrayView<'a>>> {
         }
         for i in 0..array.shape()[ndim] {
             let index = [Item::Ellipsis, Item::Integer(i as isize)];
-            let element = array.get(&crate::Index::new(index))?;
+            let element = array.get(crate::Index::new(index))?;
             for field in element.dtype().fields() {
                 collect(element.field(&field.name)?, ndim, found)?;
             }
@@ -364,7 +364,7 @@ fn set_parts(
     let count = inner.iter().product::<isize>() as usize;
     if !is_structured(&target.dtype()) {
         let stop = start + count;
-        let part = values.get(&crate::Index::new(last_axis(start, stop)))?;
+        let part = values.get(crate::Index::new(last_axis(start, stop)))?;
         let shape = crate::dims_of(target.shape());
         target.assign(part.reshaped(&shape)?)?;
         return Ok(stop);
@@ -378,7 +378,7 @@ fn set_parts(
             rest /= dim;
         }
         position.extend(indices.into_iter().rev());
-        let mut element = target.slice_mut(&crate::Index(position))?;
+        let mut element = target.slice_mut(crate::Index(position))?;
         for field in element.dtype().fields() {
             start = set_parts(&mut element.field_mut(&field.name)?, ndim, values, start)?;
         }

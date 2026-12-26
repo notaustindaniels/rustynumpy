@@ -180,8 +180,8 @@ fn not_a_byte() -> Error {
 
 /// The characters of an element of the dtype `U`, including the zeros that fill it up.
 pub(crate) fn code_points(item: &[u8], is_swapped: bool) -> impl Iterator<Item = u32> + '_ {
-    item.chunks_exact(4).map(move |bytes| {
-        let code = u32::from_ne_bytes(bytes.try_into().expect("four bytes"));
+    item.as_chunks().0.iter().map(move |&bytes| {
+        let code = u32::from_ne_bytes(bytes);
         if is_swapped { code.swap_bytes() } else { code }
     })
 }

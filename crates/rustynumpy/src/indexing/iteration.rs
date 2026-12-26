@@ -39,6 +39,7 @@ macro_rules! index_tuples {
             }
 
             #[inline]
+            #[allow(clippy::unused_unit)] // for no axes
             fn of(_places: &[usize; $n]) -> Self {
                 ($(_places[$i],)*)
             }

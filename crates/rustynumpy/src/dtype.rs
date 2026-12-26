@@ -391,6 +391,7 @@ impl Field {
 /// Unlike in NumPy, where `==` only asks whether the elements of the right side can be copied
 /// to the left one, so that `M8[1000ms] == M8[s]`, but not the other way round.
 impl PartialEq for DType {
+    #[allow(clippy::eq_op)] // the engine's `==` is that of NumPy
     fn eq(&self, other: &DType) -> bool {
         let (a, b) = (self.engine(), other.engine());
         a.ptr_eq(b) || a == b && b == a

@@ -26,7 +26,7 @@ use rustynumpy_core as engine;
 use rustynumpy_core::Error;
 use std::f64::consts::{FRAC_1_SQRT_2, PI};
 
-/// The basis of [`Chebyshev`](super::Chebyshev): the Chebyshev polynomials.
+/// The basis of [`Chebyshev`]: the Chebyshev polynomials.
 ///
 /// With `x = (z + 1/z) / 2`, the polynomials are `(z**n + z**-n) / 2`. So a series is a symmetric
 /// sum of powers of `z`, positive and negative ones, which is easy to multiply and to divide.

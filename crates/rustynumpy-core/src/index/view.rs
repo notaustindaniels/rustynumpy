@@ -102,6 +102,7 @@ impl<'a> Cut<'a> {
     /// # Panics
     /// If there is none, like the methods that select something.
     #[inline]
+    #[allow(clippy::len_without_is_empty)]
     pub fn len(&self) -> isize {
         self.array.shape[self.axis]
     }

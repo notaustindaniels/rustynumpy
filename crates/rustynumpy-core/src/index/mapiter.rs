@@ -101,7 +101,7 @@ impl MapIter {
     /// requires the host's interpreter lock.
     pub unsafe fn new(array: &RawArray, index: Index, other: Option<&RawArray>) -> Result<MapIter> {
         // SAFETY: forwarded.
-        let mut index = unsafe { index.expand_mask(&array.shape)? };
+        let index = unsafe { index.expand_mask(&array.shape)? };
         let copy = if index.overlaps(array, other) {
             let copy = Allocated::like(array, Order::Any, None, None)?;
             // SAFETY: a fresh array of the same shape and dtype.
@@ -115,7 +115,7 @@ impl MapIter {
         let subspace = if index.kind == IndexKind::FANCY {
             None
         } else {
-            Some(subspace(&mut index, &array)?)
+            Some(subspace(&index, &array)?)
         };
         let subspace_strides = subspace
             .as_ref()

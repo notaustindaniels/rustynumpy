@@ -242,8 +242,8 @@ fn case_5() {
     t.check_close(
         "np.ma.mask_or(np.ma.getmaskarray(a), np.ma.getmaskarray(b), shrink=False)",
         ma::mask_or(
-            &ma::getmaskarray(&a).unwrap(),
-            &ma::getmaskarray(&b).unwrap(),
+            ma::getmaskarray(&a).unwrap(),
+            ma::getmaskarray(&b).unwrap(),
             ma::MaskOr::new().shrink(false),
         ),
     );
@@ -292,8 +292,8 @@ fn case_6() {
     t.check_close(
         "np.ma.mask_or(np.ma.getmaskarray(a), np.ma.getmaskarray(b), shrink=False)",
         ma::mask_or(
-            &ma::getmaskarray(&a).unwrap(),
-            &ma::getmaskarray(&b).unwrap(),
+            ma::getmaskarray(&a).unwrap(),
+            ma::getmaskarray(&b).unwrap(),
             ma::MaskOr::new().shrink(false),
         ),
     );
@@ -400,8 +400,8 @@ fn case_9() {
     t.check_close(
         "np.ma.mask_or(np.ma.getmaskarray(a), np.ma.getmaskarray(b), shrink=False)",
         ma::mask_or(
-            &ma::getmaskarray(&a).unwrap(),
-            &ma::getmaskarray(&b).unwrap(),
+            ma::getmaskarray(&a).unwrap(),
+            ma::getmaskarray(&b).unwrap(),
             ma::MaskOr::new().shrink(false),
         ),
     );
@@ -443,8 +443,8 @@ fn case_10() {
     t.check_close(
         "np.ma.mask_or(np.ma.getmaskarray(a), np.ma.getmaskarray(b), shrink=False)",
         ma::mask_or(
-            &ma::getmaskarray(&a).unwrap(),
-            &ma::getmaskarray(&b).unwrap(),
+            ma::getmaskarray(&a).unwrap(),
+            ma::getmaskarray(&b).unwrap(),
             ma::MaskOr::new().shrink(false),
         ),
     );
@@ -565,8 +565,8 @@ fn case_13() {
     t.check_close(
         "np.ma.mask_or(np.ma.getmaskarray(a), np.ma.getmaskarray(b), shrink=False)",
         ma::mask_or(
-            &ma::getmaskarray(&a).unwrap(),
-            &ma::getmaskarray(&b).unwrap(),
+            ma::getmaskarray(&a).unwrap(),
+            ma::getmaskarray(&b).unwrap(),
             ma::MaskOr::new().shrink(false),
         ),
     );
@@ -1520,8 +1520,8 @@ fn case_38() {
     t.check_close(
         "np.ma.mask_or(np.ma.getmaskarray(a), np.ma.getmaskarray(b), shrink=False)",
         ma::mask_or(
-            &ma::getmaskarray(&a).unwrap(),
-            &ma::getmaskarray(&b).unwrap(),
+            ma::getmaskarray(&a).unwrap(),
+            ma::getmaskarray(&b).unwrap(),
             ma::MaskOr::new().shrink(false),
         ),
     );
@@ -1638,8 +1638,8 @@ fn case_41() {
     t.check_close(
         "np.ma.mask_or(np.ma.getmaskarray(a), np.ma.getmaskarray(b), shrink=False)",
         ma::mask_or(
-            &ma::getmaskarray(&a).unwrap(),
-            &ma::getmaskarray(&b).unwrap(),
+            ma::getmaskarray(&a).unwrap(),
+            ma::getmaskarray(&b).unwrap(),
             ma::MaskOr::new().shrink(false),
         ),
     );
@@ -1703,8 +1703,8 @@ fn case_42() {
     t.check_close(
         "np.ma.mask_or(np.ma.getmaskarray(a), np.ma.getmaskarray(b), shrink=False)",
         ma::mask_or(
-            &ma::getmaskarray(&a).unwrap(),
-            &ma::getmaskarray(&b).unwrap(),
+            ma::getmaskarray(&a).unwrap(),
+            ma::getmaskarray(&b).unwrap(),
             ma::MaskOr::new().shrink(false),
         ),
     );
@@ -1854,8 +1854,8 @@ fn case_46() {
     t.check_close(
         "np.ma.mask_or(np.ma.getmaskarray(a), np.ma.getmaskarray(b), shrink=False)",
         ma::mask_or(
-            &ma::getmaskarray(&a).unwrap(),
-            &ma::getmaskarray(&b).unwrap(),
+            ma::getmaskarray(&a).unwrap(),
+            ma::getmaskarray(&b).unwrap(),
             ma::MaskOr::new().shrink(false),
         ),
     );
@@ -2131,8 +2131,8 @@ fn case_53() {
     t.fails(
         "np.ma.mask_or(np.ma.getmaskarray(a), np.ma.getmaskarray(b), shrink=False)",
         ma::mask_or(
-            &ma::getmaskarray(&a).unwrap(),
-            &ma::getmaskarray(&b).unwrap(),
+            ma::getmaskarray(&a).unwrap(),
+            ma::getmaskarray(&b).unwrap(),
             ma::MaskOr::new().shrink(false),
         ),
     );
@@ -2385,8 +2385,8 @@ fn case_59() {
     t.fails(
         "np.ma.mask_or(np.ma.getmaskarray(a), np.ma.getmaskarray(b), shrink=False)",
         ma::mask_or(
-            &ma::getmaskarray(&a).unwrap(),
-            &ma::getmaskarray(&b).unwrap(),
+            ma::getmaskarray(&a).unwrap(),
+            ma::getmaskarray(&b).unwrap(),
             ma::MaskOr::new().shrink(false),
         ),
     );

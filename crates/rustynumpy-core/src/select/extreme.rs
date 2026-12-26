@@ -264,6 +264,7 @@ mod tests {
 
     /// The versions that this machine can run.
     fn versions<T: Search, const MAX: bool>() -> Vec<FindFn> {
+        #[cfg_attr(not(target_arch = "x86_64"), allow(unused_mut))]
         let mut versions: Vec<FindFn> = vec![baseline::<T, MAX>];
         #[cfg(target_arch = "x86_64")]
         {

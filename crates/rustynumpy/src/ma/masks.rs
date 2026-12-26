@@ -191,7 +191,7 @@ fn replace(
 /// # Ok::<(), np::Error>(())
 /// ```
 ///
-/// A structured array always has a mask. [`getmaskarray`] and [`MaskedArray::mask`] return an array
+/// A structured array always has a mask. [`getmaskarray`] and [`MaskedArray::mask`](super::MaskedArray::mask) return an array
 /// for all others, too.
 pub fn getmask(a: impl MaskedLike) -> Option<Array> {
     let a = a.argument();
@@ -416,7 +416,7 @@ pub fn is_masked(x: impl MaskedLike) -> Result<bool> {
     }
 }
 
-/// `np.ma.isMaskedArray(x)`: whether something is a [`MaskedArray`], for functions that accept
+/// `np.ma.isMaskedArray(x)`: whether something is a [`MaskedArray`](super::MaskedArray), for functions that accept
 /// anything [`MaskedLike`].
 ///
 /// ```

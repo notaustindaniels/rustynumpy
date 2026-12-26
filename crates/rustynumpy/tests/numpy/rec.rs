@@ -127,7 +127,7 @@ fn files() {
     a.tofile(&mut bytes, ()).unwrap();
     t.check(
         "np.rec.fromstring(a.tobytes(), a.dtype)",
-        rec::fromstring(&bytes, &a.dtype()),
+        rec::fromstring(&bytes, a.dtype()),
     );
     t.check(
         "np.rec.fromstring(a.tobytes(), a.dtype, shape=2, offset=a.itemsize)",
@@ -140,7 +140,7 @@ fn files() {
     );
     t.check(
         "np.rec.fromfile(io.BytesIO(a.tobytes()), a.dtype)",
-        rec::fromfile(&bytes, &a.dtype()),
+        rec::fromfile(&bytes, a.dtype()),
     );
     t.check(
         "np.rec.fromfile(io.BytesIO(a.tobytes()), a.dtype, shape=2)",

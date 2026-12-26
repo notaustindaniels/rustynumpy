@@ -403,6 +403,7 @@ pub fn incompatible_size(py: Python<'_>, size: &[isize], inputs: &[isize]) -> Py
 }
 
 /// What to do for a call.
+#[allow(clippy::large_enum_variant)] // there is one at a time
 enum Plan<'py> {
     /// Draw a single number.
     One(SmallVec<[Bits; 3]>),

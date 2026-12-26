@@ -54,9 +54,9 @@ fn main() -> np::Result<()> {
     let mut change = np::empty(99, ())?;
     for _ in 0..500 {
         ADD.call_into((rod.get(..-2)?, rod.get(2..)?), &mut change, ())?;
-        change -= 2 * rod.get(1..-1)?;
+        change -= 2 * rod.get(s![1:-1])?;
         change *= 0.25;
-        *rod.slice_mut(1..-1)? += &change;
+        *rod.slice_mut(s![1:-1])? += &change;
     }
     println!("{} {}", rod.sum(())?.round(6)?, rod.get(45..55)?.round(3)?);
     Ok(())

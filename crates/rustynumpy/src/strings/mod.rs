@@ -801,7 +801,7 @@ fn split_in_three(
 }
 
 options! {
-    /// Which part of each string [`slice`] takes.
+    /// Which part of each string [`slice()`] takes.
     ///
     /// Functions accept ranges like `1..4`, and slices with a step like [`s![::-1]`](crate::s).
     /// A number alone is the end, as in Python's `slice(3)`. `(start, stop)` and

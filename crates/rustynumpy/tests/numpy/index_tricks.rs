@@ -275,7 +275,7 @@ fn diagonals() {
     let mut a = t.given("a = np.arange(16).reshape(4, 4)");
     let values = a.clone();
     np::fill_diagonal(
-        &mut a.slice_mut((1..3, 1..3)).unwrap(),
+        a.slice_mut((1..3, 1..3)).unwrap(),
         values.get((0, ..)).unwrap(),
         FillDiagonal::new(),
     )
@@ -284,7 +284,7 @@ fn diagonals() {
         "[a[0, :].copy(), np.fill_diagonal(a[1:3, 1:3], a[0, :].copy()), a][2]",
         &a,
     );
-    np::fill_diagonal(&mut a.transpose_mut(()).unwrap(), [100, 200, 300, 400], ()).unwrap();
+    np::fill_diagonal(a.transpose_mut(()).unwrap(), [100, 200, 300, 400], ()).unwrap();
     t.check("[np.fill_diagonal(a.T, [100, 200, 300, 400]), a][1]", &a);
 
     t.check("np.diag_indices(4)", np::diag_indices(4, ()));

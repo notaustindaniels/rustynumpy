@@ -76,6 +76,7 @@ macro_rules! options {
             }
         }
 
+        #[allow(clippy::needless_update)] // there may be a single option
         impl $Name {
             /// The defaults, which `()` stands for, too.
             pub fn new() -> Self {

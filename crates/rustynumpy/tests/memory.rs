@@ -680,7 +680,7 @@ fn other_owners() -> np::Result<()> {
     static DATA: [f64; 2] = [1.0, 2.0];
     let shared: Arc<[f64]> = Arc::from(DATA);
     let arrays = [
-        Array::from_owner(&DATA),
+        Array::from_owner(DATA),
         Array::from_owner(shared.clone()),
         Array::from_owner(vec![1.0, 2.0]),
         Array::from_owner(Box::<[f64]>::from(DATA)),

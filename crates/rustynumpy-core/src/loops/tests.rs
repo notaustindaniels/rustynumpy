@@ -52,7 +52,7 @@ impl Random {
                 let re = parts.number(part, special);
                 Item::complex(re, parts.number(part, special))
             }
-            b'e' | b'f' | b'd' => {
+            b'd'..=b'f' => {
                 let [max, tiny, smallest] = match code {
                     b'e' => [65504.0, 2f64.powi(-14), 2f64.powi(-24)],
                     b'f' => [f32::MAX, f32::MIN_POSITIVE, f32::from_bits(1)].map(f64::from),

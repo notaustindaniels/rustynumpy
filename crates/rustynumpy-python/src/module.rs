@@ -81,7 +81,7 @@ fn add_constants(m: &Bound<'_, PyModule>) -> PyResult<()> {
         ("NAN", f64::NAN),
         ("pi", std::f64::consts::PI),
         ("e", std::f64::consts::E),
-        ("euler_gamma", 0.577_215_664_901_532_9),
+        ("euler_gamma", std::f64::consts::EULER_GAMMA),
     ] {
         m.setattr(name, value)?;
     }

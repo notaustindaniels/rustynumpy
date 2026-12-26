@@ -600,10 +600,7 @@ fn with_given_dtype(
                 .datetime_data()
                 .is_some_and(|(unit, _)| unit == "generic") =>
         {
-            let operands: Vec<_> = views
-                .iter()
-                .map(|column| Operand::Borrowed(column))
-                .collect();
+            let operands: Vec<_> = views.iter().map(Operand::Borrowed).collect();
             calls::result_type(&operands)?
         }
         _ => dtype,

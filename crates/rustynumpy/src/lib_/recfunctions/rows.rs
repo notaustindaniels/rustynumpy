@@ -433,7 +433,7 @@ fn join(
         (r2, index2, common2, common + only1, postfix2, &fields2),
     ];
     for (side, (array, index, in_both, start, postfix, fields)) in sides.into_iter().enumerate() {
-        let selected = array.get(&Array::of_sizes(index))?;
+        let selected = array.get(Array::of_sizes(index))?;
         let (other_fields, other_postfix) = match side {
             0 => (&fields2, postfix2),
             _ => (&fields1, postfix1),

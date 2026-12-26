@@ -109,7 +109,7 @@ mod tests {
     fn same_results_as_the_general_way() {
         let numbers = arange(&[12]);
         let backwards = |array: &RawArray, step: isize| {
-            let last = array.data.wrapping_offset(array.nbytes() as isize);
+            let last = array.data.wrapping_add(array.nbytes());
             let size = array.itemsize() as isize;
             let len = array.shape[0] / step;
             let first = last.wrapping_offset(-size);

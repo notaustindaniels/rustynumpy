@@ -1,6 +1,8 @@
 #![doc = include_str!("../README.md")]
 #![deny(unsafe_code)]
 #![warn(missing_docs, missing_debug_implementations)]
+// As an index, `1..-1` is everything but the first and the last element.
+#![allow(clippy::reversed_empty_ranges)]
 
 mod args;
 mod array;

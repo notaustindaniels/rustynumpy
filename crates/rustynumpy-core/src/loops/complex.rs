@@ -110,7 +110,7 @@ unsafe fn multiply<T: Part>(args: &[*mut u8], dims: &[isize], steps: &[isize]) {
         && has_vector_strides::<T>(width, &[a.1, b.1], r.1);
     if let Some(number) = number
         && is_vectorised
-        && n % (width / size_of::<Complex<T>>()) != 0
+        && !n.is_multiple_of(width / size_of::<Complex<T>>())
     {
         black_box(cmath::multiply(
             black_box(number),

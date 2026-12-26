@@ -8,8 +8,7 @@ pub const pi: f64 = std::f64::consts::PI;
 pub const e: f64 = std::f64::consts::E;
 
 /// `np.euler_gamma`: the Euler–Mascheroni constant, 0.57721…
-#[expect(clippy::excessive_precision, reason = "the digits of NumPy")]
-pub const euler_gamma: f64 = 0.577215664901532860606512090082402431;
+pub const euler_gamma: f64 = std::f64::consts::EULER_GAMMA;
 
 /// `np.inf`: positive infinity.
 pub const inf: f64 = f64::INFINITY;

@@ -33,6 +33,8 @@ excessive_precision = "allow"
 missing_safety_doc = "allow"
 # The order of the operands is that of NumPy, whose loops these are. It decides which NaN is kept.
 assign_op_pattern = "allow"
+# `return Err(..)?` converts the error, and says that the function ends here.
+needless_return_with_question_mark = "allow"
 
 # Unoptimised numeric loops are painfully slow, and overflow checks are wanted:
 # every wrap-around that NumPy performs must be spelled out with `wrapping_*`.

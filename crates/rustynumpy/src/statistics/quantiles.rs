@@ -559,6 +559,7 @@ impl Method {
 
     /// How far the result is on the way from one element to the next. `distance` is that from
     /// the index before the virtual one.
+    #[allow(clippy::modulo_one)] // of numbers with a fraction
     fn gamma(self, virtual_index: &Array, distance: Array) -> Result<Array> {
         let gamma = match self {
             Method::AveragedInvertedCdf => crate::where_(distance.equal(0), 0.5, 1.0)?,

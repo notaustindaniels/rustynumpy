@@ -316,10 +316,8 @@ fn is_same_scalar(x: &ArrayView<'_>, y: &ArrayView<'_>) -> engine::Result<bool> 
             is_same_scalar(&x.real()?, &y.real()?)? && is_same_scalar(&x.imag()?, &y.imag()?)?
         );
     }
-    if is_time(x) && is_time(y) {
-        if crate::isnat(x)?.item()? && crate::isnat(y)?.item()? {
-            return Ok(kinds[0] == kinds[1]);
-        }
+    if is_time(x) && is_time(y) && crate::isnat(x)?.item()? && crate::isnat(y)?.item()? {
+        return Ok(kinds[0] == kinds[1]);
     }
     if is_number(x) && is_number(y) {
         let (x, y) = (x.only_item::<f64>()?, y.only_item::<f64>()?);

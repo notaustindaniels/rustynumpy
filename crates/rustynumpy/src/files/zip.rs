@@ -537,7 +537,7 @@ impl Entry {
             if id != EXTRA_64 {
                 continue;
             }
-            let mut numbers = field.chunks_exact(8);
+            let mut numbers = field.as_chunks::<8>().0.iter();
             for number in [&mut size, &mut compressed_size, &mut offset] {
                 if *number == u64::from(u32::MAX) {
                     let large = numbers.next();

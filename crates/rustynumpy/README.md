@@ -91,7 +91,7 @@ And a few things are easy to miss:
 
 ## Examples
 
-[`examples`](examples) has 25 small programs, among them k-means, principal components, a heat
+The folder `examples` has 25 small programs, among them k-means, principal components, a heat
 equation, images, calendars and tables. The comment at the top of each is the same program in
 Python, and a test compares what both of them print. To run one:
 

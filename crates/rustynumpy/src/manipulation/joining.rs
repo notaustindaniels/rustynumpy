@@ -174,7 +174,7 @@ pub fn column_stack(arrays: impl ArrayList) -> Result<Array> {
         0 | 1 => atleast_2d(array).t(),
         _ => array,
     });
-    concatenate(&columns.collect::<Vec<_>>(), 1)
+    concatenate(columns.collect::<Vec<_>>(), 1)
 }
 
 /// What [`np::block`](block) puts together: an array or a number, or a list of these, or a list of

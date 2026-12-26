@@ -37,7 +37,7 @@ options! {
 }
 
 options! {
-    /// Options of [`array`], [`fromarrays`] and [`fromrecords`]. The dtype can also be given
+    /// Options of [`array()`], [`fromarrays`] and [`fromrecords`]. The dtype can also be given
     /// directly.
     FromRecords from dtype {
         /// `dtype=`: the names and dtypes of the fields.
@@ -272,7 +272,7 @@ fn from_columns(columns: &[ArrayView<'_>], options: &FromRecords) -> engine::Res
     Ok(array)
 }
 
-/// Rows with values of different types, for [`np::rec::array`](array): a slice, a `Vec` or a
+/// Rows with values of different types, for [`np::rec::array`](array()): a slice, a `Vec` or a
 /// `[T; N]` of tuples with up to 12 numbers, strings or arrays.
 ///
 /// This trait cannot be implemented by other crates.
