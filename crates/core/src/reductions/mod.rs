@@ -29,6 +29,8 @@ pub use reduce::{
     AnyOpts, MaxOpts, PtpOpts, SumOpts, all, all_with, amax, amax_with, amin, amin_with, any,
     any_with, max, max_with, min, min_with, prod, prod_with, ptp, ptp_with, sum, sum_with,
 };
+#[doc(hidden)]
+pub use rounding::power_of_ten;
 pub use rounding::{
     RoundOpts, TraceOpts, around, around_with, round, round_with, trace, trace_with,
 };

@@ -83,6 +83,12 @@ line = np.arange(10, dtype="B")
 for index in entries[1:]:
     check(line, index)
     check(line, (index,))
+records = np.zeros(2, "i4,f8")
+for index in ([0, 1], [0, 7], ([0, 1], S[:]), ([0, 1], [0, 1]), ([0, 7], S[:]), S[:]):
+    g.set(np.zeros((2, 2)), index, records)
+    g.set(np.zeros((2, 2), "i4,f8,i2"), index, records)
+for index in ([True, True], np.ones((2, 2), bool), (True, S[:])):
+    g.set(np.zeros((2, 2)), index, records[:1])
 g.save()
 
 # --- random ------------------------------------------------------------------------
@@ -142,6 +148,12 @@ for turn in range(5200):
     if plain and rng.integers(0, 5) == 0:
         value = pick(rng, [0, 1, 7, 1.5, True, [[3]]])
     attempt(g.set, target, index, value)
+records = np.zeros(2, "i4,f8")
+for index in ([0, 1], [0, 7], ([0, 1], S[:]), ([0, 1], [0, 1]), ([0, 7], S[:]), S[:]):
+    g.set(np.zeros((2, 2)), index, records)
+    g.set(np.zeros((2, 2), "i4,f8,i2"), index, records)
+for index in ([True, True], np.ones((2, 2), bool), (True, S[:])):
+    g.set(np.zeros((2, 2)), index, records[:1])
 g.save()
 
 # --- special cases -------------------------------------------------------------------
@@ -459,4 +471,10 @@ raw = np.arange(97, 161, dtype="i1")[1:-7]
 for index in (np.arange(7), np.arange(7, dtype="i2"), np.arange(7) % 2 == 0, S[::2]):
     g.get(raw.view("S8"), index)
     g.set(raw.view("S8").copy(), index, np.array(b"b" * 8))
+records = np.zeros(2, "i4,f8")
+for index in ([0, 1], [0, 7], ([0, 1], S[:]), ([0, 1], [0, 1]), ([0, 7], S[:]), S[:]):
+    g.set(np.zeros((2, 2)), index, records)
+    g.set(np.zeros((2, 2), "i4,f8,i2"), index, records)
+for index in ([True, True], np.ones((2, 2), bool), (True, S[:])):
+    g.set(np.zeros((2, 2)), index, records[:1])
 g.save()

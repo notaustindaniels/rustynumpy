@@ -392,8 +392,9 @@ fn clip_array(a: &NdArray, min: &Bound, max: &Bound, opts: &ClipOpts) -> Result<
     Ok(out.pop().expect("a ufunc returns all outputs"))
 }
 
-/// Is `v` at least the largest (`upper`) or at most the smallest number of an integer type?
-fn reaches_end(v: &PyInt, num: TypeNum, upper: bool) -> bool {
+/// Is `v` at least the largest (`upper`) or at most the smallest number of an integer type? Then it
+/// is no bound for [`clip`]. `false` for all other types.
+pub fn reaches_end(v: &PyInt, num: TypeNum, upper: bool) -> bool {
     macro_rules! check {
         ($T:ty) => {
             // The smallest value fits an `i64` for every type, the largest one an `u64`.

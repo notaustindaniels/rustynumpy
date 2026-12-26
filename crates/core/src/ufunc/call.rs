@@ -348,6 +348,9 @@ pub(super) fn copy_elements(from: &NdArray, to: &NdArray) -> Result<()> {
     use crate::strided::{LoopNest, NestOrder, elements_apart};
 
     debug_assert_eq!(from.shape(), to.shape());
+    if matches!(conversion(from.dtype(), to.dtype(), Casting::Unsafe)?, Conversion::Refused) {
+        return Err(cast_error(from.dtype(), to.dtype(), Casting::Unsafe, from.ndim() == 0));
+    }
     let cast = get_cast(from.dtype(), to.dtype(), CastOpts::default())?;
     let ops = [(from.data_ptr(), from.strides()), (to.data_ptr(), to.strides())];
     // As for any assignment.

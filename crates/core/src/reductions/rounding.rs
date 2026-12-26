@@ -128,7 +128,10 @@ free_functions! {
 pub use round as around;
 pub use round_with as around_with;
 
-fn power_of_ten(n: u32) -> f64 {
+/// `10 ** n` as NumPy computes it for rounding: by multiplications, so that large powers differ from
+/// the closest `f64` in the last digits.
+#[doc(hidden)]
+pub fn power_of_ten(n: u32) -> f64 {
     const EXACT: [f64; 9] = [1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8];
     if let Some(p) = EXACT.get(n as usize) {
         return *p;
