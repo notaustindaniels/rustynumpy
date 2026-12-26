@@ -6,7 +6,7 @@
 //! which needs no shuffles beyond exchanging neighbours.
 
 use super::simd::{Kernel, Simd, SimdReal};
-use crate::scalar::Scalar;
+use crate::scalar::{Real, Scalar};
 use crate::view::Vct;
 use rnp_math::Float;
 
@@ -66,7 +66,7 @@ impl<T: Scalar> Kernel<T::Real> for Dot<T> {
 
 /// Dot product of vectors of `len` reals; `conj` conjugates `x`.
 #[inline(always)]
-unsafe fn dot_reals<S: Simd, T: Scalar<Real = S::E>>(
+pub(super) unsafe fn dot_reals<S: Simd, T: Scalar<Real = S::E>>(
     len: usize,
     x: *const S::E,
     y: *const S::E,
@@ -301,7 +301,7 @@ struct Rot<R> {
     s: R,
 }
 
-impl<R: crate::scalar::Real> Kernel<R> for Rot<R> {
+impl<R: Real> Kernel<R> for Rot<R> {
     type Out = ();
 
     #[inline(always)]
@@ -355,6 +355,68 @@ pub unsafe fn rot<T: Scalar>(
             *p = a.mul_real(c) + b.mul_real(s);
             *q = b.mul_real(c) - a.mul_real(s);
         }
+    }
+}
+
+struct RotComplex<T: Scalar> {
+    n: usize,
+    x: *mut T,
+    y: *mut T,
+    c: T::Real,
+    s: T,
+}
+
+impl<T: Scalar> Kernel<T::Real> for RotComplex<T> {
+    type Out = ();
+
+    #[inline(always)]
+    unsafe fn run<S: Simd<E = T::Real>>(self) {
+        #[inline(always)]
+        unsafe fn go<S: Simd, T: Scalar<Real = S::E>>(
+            len: usize,
+            x: *mut S::E,
+            y: *mut S::E,
+            c: S::E,
+            s: T,
+        ) {
+            // SAFETY: the caller vouches for `len` reals at `x` and `y`.
+            unsafe {
+                let vc = S::splat(c);
+                let (s1, s2) = (factors::<S, T>(s, false), factors::<S, T>(-s.conj(), false));
+                let mut i = 0;
+                while len - i >= S::N {
+                    let (a, b) = (S::load(x.add(i)), S::load(y.add(i)));
+                    S::store(x.add(i), mul_add::<S, T>(s1, b, S::mul(vc, a)));
+                    S::store(y.add(i), mul_add::<S, T>(s2, a, S::mul(vc, b)));
+                    i += S::N;
+                }
+                if S::N > T::PARTS && i < len {
+                    go::<S::Half, T>(len - i, x.add(i), y.add(i), c, s)
+                }
+            }
+        }
+        // SAFETY: forwarded.
+        unsafe {
+            let (x, y) = (self.x as *mut S::E, self.y as *mut S::E);
+            go::<S, T>(self.n * T::PARTS, x, y, self.c, self.s)
+        }
+    }
+}
+
+/// Applies a plane rotation with a complex sine to two views of equal length:
+/// `(x, y) = (c * x + s * y, c * y - conj(s) * x)` (`xROT` for complex types).
+#[track_caller]
+pub(crate) fn rot_complex<T: Scalar>(x: Vct<'_, T>, y: Vct<'_, T>, c: T::Real, s: T) {
+    assert_eq!(x.len(), y.len());
+    if x.inc() == 1 && y.inc() == 1 {
+        let k = RotComplex { n: x.len(), x: x.as_ptr(), y: y.as_ptr(), c, s };
+        // SAFETY: views are valid for reads and writes.
+        return unsafe { T::Real::dispatch(k) };
+    }
+    for i in 0..x.len() {
+        let (a, b) = (x.at(i), y.at(i));
+        x.set(i, a.mul_real(c) + s * b);
+        y.set(i, b.mul_real(c) - s.conj() * a);
     }
 }
 
@@ -424,6 +486,44 @@ pub unsafe fn iamax<T: Scalar>(n: usize, x: *const T, incx: isize) -> usize {
     }
 }
 
+/// Euclidean norm of a few numbers with an error of hardly more than half a unit in
+/// the last place.
+///
+/// The signs of eigenvectors of small matrices can depend on the last bit of such
+/// norms, and OpenBLAS computes them in 80-bit arithmetic.
+#[inline(always)]
+pub(crate) fn nrm2_few<R: Real, const N: usize>(x: &[R; N]) -> R {
+    if R::MANTISSA_DIGITS == 24 {
+        // Squares of any `f32` are exact and in range as `f64`.
+        let sum = x.iter().fold(0.0, |sum, v| sum + v.to_f64() * v.to_f64());
+        return R::from_f64(sum.sqrt());
+    }
+    // The square of a number as an unevaluated sum, by Veltkamp and Dekker.
+    let square = |v: R| {
+        let c = (R::TWO.powi(27) + R::ONE) * v;
+        let hi = c - (c - v);
+        let lo = v - hi;
+        let p = v * v;
+        (p, ((hi * hi - p) + R::TWO * hi * lo) + lo * lo)
+    };
+    let (mut hi, mut lo) = (R::ZERO, R::ZERO);
+    for &v in x {
+        let (p, e) = square(v);
+        let sum = hi + p;
+        let z = sum - hi;
+        lo += (hi - (sum - z)) + (p - z) + e;
+        hi = sum;
+    }
+    // Outside of this range errors of products may not be representable.
+    if hi > R::TWO.powi(-900) && hi < R::TWO.powi(900) {
+        let r = hi.sqrt();
+        let (p, e) = square(r);
+        return r + ((hi - p) - e + lo) / (r + r);
+    }
+    // SAFETY: `x` has `N` elements.
+    unsafe { nrm2_scaled(N, x.as_ptr(), 1) }
+}
+
 /// Euclidean norm (`xNRM2`), computed without undue overflow or underflow.
 ///
 /// # Safety
@@ -431,6 +531,15 @@ pub unsafe fn iamax<T: Scalar>(n: usize, x: *const T, incx: isize) -> usize {
 pub unsafe fn nrm2<T: Scalar>(n: usize, x: *const T, incx: isize) -> T::Real {
     // SAFETY: forwarded.
     unsafe {
+        if n <= 2 {
+            let at = |i: usize| if i < n { *x.offset(i as isize * incx) } else { T::zero() };
+            let (a, b) = (at(0), at(1));
+            return if T::COMPLEX {
+                nrm2_few(&[a.re(), a.im(), b.re(), b.im()])
+            } else {
+                nrm2_few(&[a.re(), b.re()])
+            };
+        }
         let sum = dot(n, x, incx, x, incx, true).re();
         // The plain sum of squares is accurate unless squares left the normal
         // range. The bound leaves room for many tiny elements.
@@ -490,7 +599,7 @@ pub(crate) struct Blue<R> {
     pub big_scale: R,
 }
 
-impl<R: crate::scalar::Real> Blue<R> {
+impl<R: Real> Blue<R> {
     pub fn new() -> Blue<R> {
         // For f64: minexponent -1021, maxexponent 1024, digits 53.
         let digits = R::MANTISSA_DIGITS as i32;

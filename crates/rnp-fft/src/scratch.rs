@@ -39,7 +39,8 @@ impl<T: Copy> Scratch<T> {
             .and_then(|bytes| Layout::from_size_align(bytes, MALLOC_ALIGN).ok())
             .ok_or(FftError::OutOfMemory)?;
         // SAFETY: the layout has a nonzero size.
-        let base = NonNull::new(unsafe { std::alloc::alloc(layout) }).ok_or(FftError::OutOfMemory)?;
+        let base =
+            NonNull::new(unsafe { std::alloc::alloc(layout) }).ok_or(FftError::OutOfMemory)?;
         let offset = base.as_ptr().align_offset(ALIGN);
         debug_assert!(offset <= ALIGN - MALLOC_ALIGN);
         // SAFETY: the allocation has room for the padding, which is at most
@@ -91,8 +92,17 @@ mod tests {
 
     #[test]
     fn absurd_sizes_are_errors() {
-        assert!(matches!(Scratch::<f64>::new(usize::MAX), Err(FftError::OutOfMemory)));
-        assert!(matches!(Scratch::<f64>::new(usize::MAX / 8), Err(FftError::OutOfMemory)));
-        assert!(matches!(vec_with_capacity::<f64>(usize::MAX), Err(FftError::OutOfMemory)));
+        assert!(matches!(
+            Scratch::<f64>::new(usize::MAX),
+            Err(FftError::OutOfMemory)
+        ));
+        assert!(matches!(
+            Scratch::<f64>::new(usize::MAX / 8),
+            Err(FftError::OutOfMemory)
+        ));
+        assert!(matches!(
+            vec_with_capacity::<f64>(usize::MAX),
+            Err(FftError::OutOfMemory)
+        ));
     }
 }

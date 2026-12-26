@@ -102,9 +102,9 @@ impl<T: FftFloat> CfftPlan<T> {
         unsafe {
             let data = c.as_mut_ptr().cast::<T>();
             let result = match Level::detect() {
-                Level::Baseline => self.run::<T::One0>(data, work.as_mut_ptr(), forward),
+                Level::Baseline => self.run::<T::One0>(1, data, work.as_mut_ptr(), forward),
                 #[cfg(target_arch = "x86_64")]
-                Level::Avx2 => self.run::<T::One2>(data, work.as_mut_ptr(), forward),
+                Level::Avx2 => self.run::<T::One2>(1, data, work.as_mut_ptr(), forward),
             };
             scale_into(result, data, 2 * self.len, fct);
         }
@@ -137,14 +137,27 @@ impl<T: FftFloat> CfftPlan<T> {
         }
     }
 
+    /// How many blocks to make for [`CfftPlan::run`], such that all passes but the
+    /// first ones work on at most `limit` numbers at a time.
+    pub(crate) fn blocks(&self, limit: usize) -> usize {
+        match &self.algorithm {
+            Algorithm::Direct(plan) => plan.blocks(limit),
+            Algorithm::Bluestein(_) => 1,
+        }
+    }
+
     /// Transforms the data at `data` without scaling. Returns where the result
     /// is, either `data` or `work`.
     ///
+    /// Number `b + blocks * m` of the result is at place `len / blocks * b + m`.
+    ///
     /// # Safety
     /// `data` must be valid for `2 * len` elements and `work`, which must not
-    /// overlap it, for `work_len()`. The CPU must support `M::Isa`.
+    /// overlap it, for `work_len()`. The CPU must support `M::Isa`, and `blocks`
+    /// must be 1 or come from [`CfftPlan::blocks`].
     pub(crate) unsafe fn run<M: Mode<T>>(
         &self,
+        blocks: usize,
         data: *mut M::E,
         work: *mut M::E,
         forward: bool,
@@ -152,8 +165,8 @@ impl<T: FftFloat> CfftPlan<T> {
         // SAFETY: guaranteed by the caller.
         unsafe {
             match (&self.algorithm, forward) {
-                (Algorithm::Direct(plan), true) => plan.passes::<M, true>(data, work),
-                (Algorithm::Direct(plan), false) => plan.passes::<M, false>(data, work),
+                (Algorithm::Direct(plan), true) => plan.passes::<M, true>(blocks, data, work),
+                (Algorithm::Direct(plan), false) => plan.passes::<M, false>(blocks, data, work),
                 (Algorithm::Bluestein(plan), true) => plan.fft::<M, true>(data, work),
                 (Algorithm::Bluestein(plan), false) => plan.fft::<M, false>(data, work),
             }
@@ -203,9 +216,9 @@ impl<T: FftFloat> RfftPlan<T> {
         unsafe {
             let data = c.as_mut_ptr();
             let result = match Level::detect() {
-                Level::Baseline => self.run::<T::One0>(data, work.as_mut_ptr(), forward),
+                Level::Baseline => self.run::<T::One0>(1, data, work.as_mut_ptr(), forward),
                 #[cfg(target_arch = "x86_64")]
-                Level::Avx2 => self.run::<T::One2>(data, work.as_mut_ptr(), forward),
+                Level::Avx2 => self.run::<T::One2>(1, data, work.as_mut_ptr(), forward),
             };
             scale_into(result, data, self.len, fct);
         }
@@ -239,14 +252,29 @@ impl<T: FftFloat> RfftPlan<T> {
         }
     }
 
+    /// How many blocks to make for [`RfftPlan::run`], such that all passes but a
+    /// few work on at most `limit` numbers at a time.
+    pub(crate) fn blocks(&self, limit: usize) -> usize {
+        match &self.algorithm {
+            Algorithm::Direct(plan) => plan.blocks(limit),
+            Algorithm::Bluestein(_) => 1,
+        }
+    }
+
     /// Transforms the data at `data` without scaling. Returns where the result
-    /// is: `data` or somewhere in `work`.
+    /// is: `data` or somewhere in `work`, though not at its start unless it is no
+    /// longer than the data.
+    ///
+    /// Number `b + blocks * m` of the real data, whether they are the input or the
+    /// result, is at place `len / blocks * b + m`.
     ///
     /// # Safety
     /// `data` must be valid for `len` elements and `work`, which must not
-    /// overlap it, for `work_len()`. The CPU must support `M::Isa`.
+    /// overlap it, for `work_len()`. The CPU must support `M::Isa`, and `blocks`
+    /// must be 1 or come from [`RfftPlan::blocks`].
     pub(crate) unsafe fn run<M: Mode<T>>(
         &self,
+        blocks: usize,
         data: *mut M::E,
         work: *mut M::E,
         forward: bool,
@@ -254,8 +282,8 @@ impl<T: FftFloat> RfftPlan<T> {
         // SAFETY: guaranteed by the caller.
         unsafe {
             match (&self.algorithm, forward) {
-                (Algorithm::Direct(plan), true) => plan.passes::<M, true>(data, work),
-                (Algorithm::Direct(plan), false) => plan.passes::<M, false>(data, work),
+                (Algorithm::Direct(plan), true) => plan.passes::<M, true>(blocks, data, work),
+                (Algorithm::Direct(plan), false) => plan.passes::<M, false>(blocks, data, work),
                 (Algorithm::Bluestein(plan), _) => plan.fft_real::<M>(data, work, forward),
             }
         }
@@ -263,6 +291,10 @@ impl<T: FftFloat> RfftPlan<T> {
 }
 
 /// `dst[i] = src[i] * fct`, where `src` may be `dst`.
+///
+/// A factor of one is skipped, except for the one or two numbers of a transform of
+/// one point. That one consists of nothing but the multiplication, which would
+/// turn a signalling NaN into a quiet one.
 ///
 /// # Safety
 /// Both must be valid for `n` elements and must not overlap partially.
@@ -275,7 +307,7 @@ pub(crate) unsafe fn scale_into<F: FftFloat, E: Elem<F>>(
 ) {
     // SAFETY: guaranteed by the caller.
     unsafe {
-        if fct == F::ONE {
+        if fct == F::ONE && n > 2 {
             if src != dst.cast_const() {
                 core::ptr::copy_nonoverlapping(src, dst, n);
             }
@@ -338,7 +370,9 @@ pub struct PlanCache<P> {
 impl<P: CachedPlan> PlanCache<P> {
     /// An empty cache.
     pub const fn new() -> PlanCache<P> {
-        PlanCache { plans: Mutex::new(Vec::new()) }
+        PlanCache {
+            plans: Mutex::new(Vec::new()),
+        }
     }
 
     /// Locks the cache, unless that takes longer than it is worth.
@@ -370,7 +404,10 @@ impl<P: CachedPlan> PlanCache<P> {
         len: usize,
         new: impl FnOnce(usize) -> Result<P, FftError>,
     ) -> Result<Arc<P>, FftError> {
-        if let Some(found) = self.lock().and_then(|mut plans| Self::find(&mut plans, len)) {
+        if let Some(found) = self
+            .lock()
+            .and_then(|mut plans| Self::find(&mut plans, len))
+        {
             return Ok(found);
         }
         let plan = Arc::new(new(len)?);
@@ -393,5 +430,136 @@ impl<P: CachedPlan> PlanCache<P> {
             }
         }
         Ok(plan)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Fake {
+        len: usize,
+        bytes: usize,
+    }
+
+    impl CachedPlan for Fake {
+        fn length(&self) -> usize {
+            self.len
+        }
+        fn bytes(&self) -> usize {
+            self.bytes
+        }
+    }
+
+    /// Lengths of the cached plans, the latest last.
+    fn cached(cache: &PlanCache<Fake>) -> Vec<usize> {
+        cache.plans.lock().unwrap().iter().map(|p| p.len).collect()
+    }
+
+    fn get(cache: &PlanCache<Fake>, len: usize, bytes: usize) -> Arc<Fake> {
+        cache.get(len, |len| Ok(Fake { len, bytes })).unwrap()
+    }
+
+    #[test]
+    fn cache_keeps_the_latest_plans() {
+        let cache = PlanCache::new();
+        for len in 1..=MAX_PLANS {
+            get(&cache, len, 1);
+        }
+        // Using the first one again saves it from being dropped next.
+        let first = get(&cache, 1, 1);
+        assert!(Arc::ptr_eq(&first, &get(&cache, 1, 1)));
+        get(&cache, 100, 1);
+        let expected: Vec<usize> = (3..=MAX_PLANS).chain([1, 100]).collect();
+        assert_eq!(cached(&cache), expected);
+    }
+
+    #[test]
+    fn cache_limits_memory() {
+        let cache = PlanCache::new();
+        get(&cache, 1, MAX_BYTES / 2);
+        get(&cache, 2, MAX_BYTES / 2);
+        assert_eq!(cached(&cache), [1, 2]);
+        get(&cache, 3, 1);
+        assert_eq!(cached(&cache), [2, 3]);
+        // Too big to be worth keeping, and no reason to drop the others.
+        assert_eq!(get(&cache, 4, MAX_BYTES + 1).len, 4);
+        assert_eq!(cached(&cache), [2, 3]);
+        get(&cache, 5, MAX_BYTES);
+        assert_eq!(cached(&cache), [5]);
+    }
+
+    #[test]
+    fn cache_passes_errors_on() {
+        let cache = PlanCache::<Fake>::new();
+        assert!(matches!(
+            cache.get(0, |_| Err(FftError::ZeroLength)),
+            Err(FftError::ZeroLength)
+        ));
+        assert!(cached(&cache).is_empty());
+    }
+
+    #[test]
+    fn cache_does_without_the_lock() {
+        let cache = PlanCache::new();
+        get(&cache, 1, 1);
+        let guard = cache.plans.lock().unwrap();
+        // A thread that holds the lock forever, as seen by a forked process.
+        assert_eq!(get(&cache, 1, 1).len, 1);
+        assert_eq!(get(&cache, 2, 1).len, 2);
+        drop(guard);
+        assert_eq!(cached(&cache), [1]);
+    }
+
+    #[test]
+    fn cache_survives_panics() {
+        let cache = PlanCache::new();
+        get(&cache, 1, 1);
+        std::thread::scope(|scope| {
+            let result = scope.spawn(|| {
+                let _guard = cache.plans.lock();
+                panic!("this is expected");
+            });
+            assert!(result.join().is_err());
+        });
+        assert!(cache.plans.is_poisoned());
+        get(&cache, 2, 1);
+        assert_eq!(get(&cache, 1, 1).len, 1);
+    }
+
+    #[test]
+    fn absurd_lengths_are_errors() {
+        for len in [
+            usize::MAX,
+            usize::MAX / 2,
+            usize::MAX / 16,
+            isize::MAX as usize / 16 + 1,
+        ] {
+            assert!(matches!(
+                CfftPlan::<f64>::new(len),
+                Err(FftError::OutOfMemory)
+            ));
+            assert!(matches!(
+                RfftPlan::<f64>::new(len),
+                Err(FftError::OutOfMemory)
+            ));
+        }
+        assert!(matches!(CfftPlan::<f32>::new(0), Err(FftError::ZeroLength)));
+        assert!(matches!(RfftPlan::<f32>::new(0), Err(FftError::ZeroLength)));
+    }
+
+    #[test]
+    fn one_point_is_multiplied_even_by_one() {
+        // Such a transform turns a signalling NaN into a quiet one, as in C++.
+        let signalling = f64::from_bits(0x7FF0_0000_0000_0001);
+        let quiet = |x: f64| x.is_nan() && x.to_bits() >> 51 & 1 == 1;
+        // Not known to the compiler, which would leave the multiplication out.
+        let one = core::hint::black_box(1.0);
+        let mut c = [Complex::new(signalling, 2.0)];
+        CfftPlan::new(1).unwrap().forward(&mut c, one).unwrap();
+        assert!(quiet(c[0].re) && c[0].im == 2.0);
+        let mut r = [signalling];
+        RfftPlan::new(1).unwrap().backward(&mut r, one).unwrap();
+        assert!(quiet(r[0]));
     }
 }

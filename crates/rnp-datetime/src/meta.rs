@@ -297,10 +297,7 @@ pub fn parse_datetime_metadata_from_metastr(metastr: &[u8]) -> Result<DatetimeMe
     if metastr[0] != b'[' {
         return Err(bad_input(Some(1)));
     }
-    let close = metastr
-        .iter()
-        .position(|&byte| byte == b']')
-        .unwrap_or(len);
+    let close = metastr.iter().position(|&byte| byte == b']').unwrap_or(len);
     if close == len || close == 1 {
         return Err(bad_input(Some(close)));
     }
@@ -958,10 +955,7 @@ mod tests {
                 "[as/10]",
                 "divisor (10) is not a multiple of a lower-unit in datetime metadata \"[as/10]\"",
             ),
-            (
-                "[generic/2]",
-                "Can't use 'den' divisor with generic units",
-            ),
+            ("[generic/2]", "Can't use 'den' divisor with generic units"),
         ] {
             assert_eq!(meta_error(text), message);
         }
@@ -1013,8 +1007,7 @@ mod tests {
 
     #[test]
     fn conversion_factors() {
-        let factor =
-            |src, dst| get_datetime_conversion_factor(&meta(src), &meta(dst)).unwrap();
+        let factor = |src, dst| get_datetime_conversion_factor(&meta(src), &meta(dst)).unwrap();
         assert_eq!(factor("[h]", "[25s]"), (144, 1));
         assert_eq!(factor("[25s]", "[h]"), (1, 144));
         assert_eq!(factor("[Y]", "[M]"), (12, 1));
@@ -1035,6 +1028,29 @@ mod tests {
                 .to_string(),
             "Integer overflow while computing the conversion factor between NumPy datetime units \
              D and as"
+        );
+    }
+
+    /// The product is limited to 56 bits, and wraps around without being missed.
+    #[test]
+    fn unit_factors() {
+        for (index, &coarse) in DatetimeUnit::ALL.iter().enumerate() {
+            for &fine in &DatetimeUnit::ALL[index..] {
+                let exact: u128 = DATETIME_FACTORS[coarse as usize..fine as usize]
+                    .iter()
+                    .map(|&factor| u128::from(factor))
+                    .product();
+                let expected = if exact < 1 << 56 { exact as u64 } else { 0 };
+                assert_eq!(units_factor(coarse, fine), expected, "{coarse} {fine}");
+            }
+        }
+        // 6e19 is more than 64 bits.
+        assert_eq!(
+            get_datetime_conversion_factor(&meta("[m]"), &meta("[as]"))
+                .unwrap_err()
+                .to_string(),
+            "Integer overflow while computing the conversion factor between NumPy datetime units \
+             m and as"
         );
     }
 
@@ -1064,10 +1080,7 @@ mod tests {
         let zero = meta("[0D]");
         assert_eq!(zero.num, 0);
         assert!(!datetime_metadata_divides(&meta("[D]"), &zero, false));
-        assert_eq!(
-            get_datetime_conversion_factor(&zero, &zero),
-            Ok((0, 0)),
-        );
+        assert_eq!(get_datetime_conversion_factor(&zero, &zero), Ok((0, 0)),);
         assert_eq!(
             time_to_time_casting(TimeKind::Datetime, &meta("[1000ms]"), &meta("[0s]"), true).0,
             Casting::SameKind

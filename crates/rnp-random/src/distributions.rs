@@ -7,9 +7,10 @@
 //! may not return at all.
 
 use std::f64::consts::PI;
+use std::hint::black_box;
 
 use crate::bitgen::BitGen;
-use crate::cmath::{pow, powf, to_int64};
+use crate::cmath::{floor_to_int64, pow, powf, to_int64};
 use crate::ziggurat::*;
 
 // ---------------------------------------------------------------------------
@@ -610,9 +611,13 @@ pub(crate) fn vonmises_rejection<B: BitGen + ?Sized>(
     if u < 0.5 {
         result = -result;
     }
-    result += mu;
-    let reduced = (result.abs() + PI) % (2.0 * PI) - PI;
-    if result < 0.0 { -reduced } else { reduced }
+    reduce_angle(result + mu)
+}
+
+/// Reduces an angle to `[-pi, pi]`.
+pub(crate) fn reduce_angle(angle: f64) -> f64 {
+    let reduced = (angle.abs() + PI) % (2.0 * PI) - PI;
+    if angle < 0.0 { -reduced } else { reduced }
 }
 
 /// The parameter `s` of the von Mises rejection method for `1e-5 <= kappa`.
@@ -745,16 +750,19 @@ fn random_poisson_ptrs<B: BitGen + ?Sized>(bitgen: &mut B, lam: f64) -> i64 {
         let u = bitgen.next_f64() - 0.5;
         let v = bitgen.next_f64();
         let us = 0.5 - u.abs();
-        let k = to_int64(((2.0 * a / us + b) * u + lam + 0.43).floor());
+        let k = floor_to_int64((2.0 * a / us + b) * u + lam + 0.43);
         if us >= 0.07 && v <= vr {
             return k;
         }
         if k < 0 || (us < 0.013 && v > us) {
             continue;
         }
+        // Most draws return above. Without `black_box`, the compiler moves this
+        // logarithm out of the loop and computes it for all of them.
+        let log_invalpha = black_box(invalpha).ln();
         // log(v) == log(0.0) is ok here. If u == 0.0 so that us == 0.0, log is
         // ok since it always returns.
-        if (v.ln() + invalpha.ln() - (a / (us * us) + b).ln())
+        if (v.ln() + log_invalpha - (a / (us * us) + b).ln())
             <= (-lam + k as f64 * loglam - random_loggam(k as f64 + 1.0))
         {
             return k;
@@ -826,7 +834,7 @@ impl BinomialCache {
         self.r = if p < 1.0 - p { p } else { 1.0 - p };
         self.q = 1.0 - self.r;
         self.fm = nf * self.r + self.r;
-        self.m = to_int64(self.fm.floor());
+        self.m = floor_to_int64(self.fm);
         self.p1 = (2.195 * (nf * self.r * self.q).sqrt() - 4.6 * self.q).floor() + 0.5;
         self.xm = self.m as f64 + 0.5;
         self.xl = self.xm - self.p1;
@@ -903,7 +911,7 @@ pub(crate) fn binomial_btpe<const LEGACY: bool, B: BitGen + ?Sized>(
         let y;
         if u <= p1 {
             // The triangle.
-            break to_int64((xm - p1 * v + u).floor());
+            break floor_to_int64(xm - p1 * v + u);
         } else if u <= p2 {
             // The parallelograms.
             let x = xl + (u - p1) / c;
@@ -911,10 +919,10 @@ pub(crate) fn binomial_btpe<const LEGACY: bool, B: BitGen + ?Sized>(
             if v > 1.0 {
                 continue;
             }
-            y = to_int64(x.floor());
+            y = floor_to_int64(x);
         } else if u <= p3 {
             // The left tail.
-            y = to_int64((xl + v.ln() / laml).floor());
+            y = floor_to_int64(xl + v.ln() / laml);
             // Reject if v == 0.0 since the previous cast is undefined.
             if y < 0 || v == 0.0 {
                 continue;
@@ -922,7 +930,7 @@ pub(crate) fn binomial_btpe<const LEGACY: bool, B: BitGen + ?Sized>(
             v = v * (u - p2) * laml;
         } else {
             // The right tail.
-            y = to_int64((xr - v.ln() / lamr).floor());
+            y = floor_to_int64(xr - v.ln() / lamr);
             if y > n || v == 0.0 {
                 continue;
             }
@@ -1129,7 +1137,7 @@ pub fn random_logseries<B: BitGen + ?Sized>(bitgen: &mut B, p: f64) -> i64 {
         let u = bitgen.next_f64();
         let q = -(r * u).exp_m1();
         if v <= q * q {
-            let result = to_int64((1.0 + v.ln() / q.ln()).floor());
+            let result = floor_to_int64(1.0 + v.ln() / q.ln());
             if result < 1 || v == 0.0 {
                 continue;
             }
@@ -1211,4 +1219,29 @@ pub(crate) fn zipf_accept(x: f64, v: f64, am1: f64, b: f64) -> Option<i64> {
     }
     let t = pow(1.0 + 1.0 / x, am1);
     (v * x * (t - 1.0) / (b - 1.0) <= t / b).then(|| to_int64(x))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Compared with NumPy's C function.
+    #[test]
+    fn log_gamma() {
+        for (x, expected) in [
+            (0.5, 0.5723649429246992),
+            (1.0, 0.0),
+            (2.0, 0.0),
+            (2.5, 0.2846828704729183),
+            (3.0, 0.6931471805599458),
+            (6.999, 6.577378504451512),
+            (7.0, 6.579251212010101),
+            (10.0, 12.80182748008147),
+            (1e3, 5905.220423209181),
+            (1e15, 3.3538776394910668e+16),
+        ] {
+            let value = random_loggam(x);
+            assert!((value - expected).abs() <= 1e-14 * expected, "{x}: {value}");
+        }
+    }
 }

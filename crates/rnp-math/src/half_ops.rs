@@ -6,8 +6,7 @@
 //! `float32` and `float64` in [`crate::real`].
 //!
 //! NumPy evaluates most `float16` functions in `float32` and rounds the result.
-//! [`via_f32`], [`via_f32_2`] and [`via_f32_3`] do that for any function of
-//! [`crate::real`]:
+//! [`via_f32`] and [`via_f32_2`] do that for any function of [`crate::real`]:
 //!
 //! ```
 //! use rnp_math::{f16, half_ops, real};
@@ -33,12 +32,6 @@ pub fn via_f32(x: f16, f: impl FnOnce(f32) -> f32) -> f16 {
 #[inline]
 pub fn via_f32_2(a: f16, b: f16, f: impl FnOnce(f32, f32) -> f32) -> f16 {
     f16::from_f32(f(a.to_f32(), b.to_f32()))
-}
-
-/// Evaluates a function of three arguments in single precision.
-#[inline]
-pub fn via_f32_3(a: f16, b: f16, c: f16, f: impl FnOnce(f32, f32, f32) -> f32) -> f16 {
-    f16::from_f32(f(a.to_f32(), b.to_f32(), c.to_f32()))
 }
 
 /// `a + b`, computed in single precision.
@@ -77,12 +70,18 @@ pub fn divmod(a: f16, b: f16) -> (f16, f16) {
 }
 
 /// `np.floor_divide`.
+///
+/// The operator `//` of NumPy scalars reports other flags: it is [`divide`] if `b` is
+/// `0.0`, and `divmod(a, b).0` otherwise, also for `-0.0`.
 #[inline]
 pub fn floor_divide(a: f16, b: f16) -> f16 {
     via_f32_2(a, b, real::floor_divide)
 }
 
 /// `np.remainder`.
+///
+/// The operator `%` of NumPy scalars is `divmod(a, b).1`, whose flags include those of
+/// the quotient.
 #[inline]
 pub fn remainder(a: f16, b: f16) -> f16 {
     via_f32_2(a, b, real::remainder)
@@ -208,7 +207,11 @@ pub fn less_equal_nonan(a: f16, b: f16) -> bool {
 #[inline]
 fn order_key(x: f16) -> i16 {
     let magnitude = (x.to_bits() & 0x7fff) as i16;
-    if x.is_sign_negative() { -magnitude } else { magnitude }
+    if x.is_sign_negative() {
+        -magnitude
+    } else {
+        magnitude
+    }
 }
 
 /// `np.maximum`: the larger value, or NaN if either is NaN.
@@ -216,7 +219,11 @@ fn order_key(x: f16) -> i16 {
 /// Equal values give `a`, where [`real::maximum`] gives `b`.
 #[inline]
 pub fn maximum(a: f16, b: f16) -> f16 {
-    if greater_equal(a, b) || a.is_nan() { a } else { b }
+    if greater_equal(a, b) || a.is_nan() {
+        a
+    } else {
+        b
+    }
 }
 
 /// `np.minimum`: the smaller value, or NaN if either is NaN. Equal values give `a`.
@@ -228,7 +235,11 @@ pub fn minimum(a: f16, b: f16) -> f16 {
 /// `np.fmax`: the larger value, ignoring a NaN. Equal values give `a`.
 #[inline]
 pub fn fmax(a: f16, b: f16) -> f16 {
-    if greater_equal(a, b) || b.is_nan() { a } else { b }
+    if greater_equal(a, b) || b.is_nan() {
+        a
+    } else {
+        b
+    }
 }
 
 /// `np.fmin`: the smaller value, ignoring a NaN. Equal values give `a`.

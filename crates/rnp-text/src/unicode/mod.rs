@@ -67,9 +67,12 @@ pub fn is_alnum(c: u32) -> bool {
 /// `Py_UNICODE_ISSPACE`.
 #[inline]
 pub fn is_space(c: u32) -> bool {
-    // Nearly every character that is asked about is ASCII or well above the
-    // last whitespace character, U+3000.
-    c <= 0x3000 && flags(c) & SPACE != 0
+    if c < 0x80 {
+        matches!(c, 0x09..=0x0D | 0x1C..=0x20)
+    } else {
+        // U+3000 is the last one.
+        c <= 0x3000 && flags(c) & SPACE != 0
+    }
 }
 
 /// `Py_UNICODE_ISLOWER`.

@@ -1,0 +1,9 @@
+record sort d9a7f65ff5d0ae72
+record stable_sort d9a7f65ff5d0ae72
+record argsort fa9fde91f4806ab1
+record stable_argsort 77bd0b950a8d6570
+record partition_one d9a7f65ff5d0ae72
+record partition_several d9a7f65ff5d0ae72
+record argpartition_one fa9fde91f4806ab1
+record argpartition_several fa9fde91f4806ab1
+record searchsorted 6df67774509733c7

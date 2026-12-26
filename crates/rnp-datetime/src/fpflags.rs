@@ -5,6 +5,11 @@
 //! floating point instructions do so. This crate returns them instead; the caller
 //! merges them into its own status. The bits are those of `NPY_FPE_*`, so they can be
 //! copied one to one.
+//!
+//! The status register itself means nothing after a call. Functions that compute with
+//! floating point numbers may well raise flags there that NumPy does not report, or not
+//! raise the ones that they return. A caller that uses the register has to restore it and
+//! then raise the returned flags.
 
 /// A set of floating point exception flags, numbered like NumPy's `NPY_FPE_*`.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Default, Debug)]

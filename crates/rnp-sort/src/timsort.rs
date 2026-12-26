@@ -388,12 +388,19 @@ pub(crate) unsafe fn timsort<S: MergeSeq>(
     num: usize,
     policy: MergePolicy,
 ) -> Result<(), SortError<S::Err>> {
-    let mut runs = Runs { stack: [Run::default(); RUN_STACK_SIZE], top: 0 };
+    if num < 2 {
+        return Ok(());
+    }
     let minrun = min_run(num, if policy == MergePolicy::Power { 64 } else { 16 });
+    let mut n = unsafe { count_run(seq, 0, num, minrun) }.map_err(SortError::Compare)?;
+    if n == num {
+        // Small arrays should not have to wait for the stack to be cleared.
+        return Ok(());
+    }
+    let mut runs = Runs { stack: [Run::default(); RUN_STACK_SIZE], top: 0 };
     let mut l = 0;
-    while l < num {
+    loop {
         unsafe {
-            let n = count_run(seq, l, num, minrun).map_err(SortError::Compare)?;
             if policy == MergePolicy::Power {
                 runs.found_new_run(seq, n, num)?;
             }
@@ -403,9 +410,12 @@ pub(crate) unsafe fn timsort<S: MergeSeq>(
                 runs.try_collapse(seq)?;
             }
             l += n;
+            if l >= num {
+                return runs.force_collapse(seq);
+            }
+            n = count_run(seq, l, num, minrun).map_err(SortError::Compare)?;
         }
     }
-    unsafe { runs.force_collapse(seq) }
 }
 
 /// `npy_mergesort0`

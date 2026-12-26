@@ -1,8 +1,32 @@
 //! LAPACK drivers and their building blocks.
 
-mod lu;
+pub(crate) mod bdsdc;
+pub(crate) mod bdsqr;
+pub(crate) mod bidiag;
+pub(crate) mod cholesky;
+pub(crate) mod geev;
+pub(crate) mod gelsd;
+pub(crate) mod gesdd;
+pub(crate) mod hessenberg;
+pub(crate) mod householder;
+pub(crate) mod hqr;
+pub(crate) mod lasq;
+pub(crate) mod lu;
+pub(crate) mod rotations;
+pub(crate) mod secular;
+pub(crate) mod stedc;
+pub(crate) mod steqr;
+pub(crate) mod syevd;
+pub(crate) mod trevc;
+pub(crate) mod tridiag;
 
+pub use cholesky::{potrf, potrs};
+pub use geev::geev;
+pub use gelsd::gelsd;
+pub use gesdd::{SvdVectors, gesdd};
+pub use householder::{geqrf, orgqr, ormqr};
 pub use lu::{gesv, getrf, getri, getrs};
+pub use syevd::heevd;
 
 /// Why a LAPACK routine could not deliver a result.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

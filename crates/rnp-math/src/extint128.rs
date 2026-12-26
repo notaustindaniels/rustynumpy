@@ -32,7 +32,10 @@ impl ExtInt128 {
     /// Builds a number from its parts.
     #[inline]
     pub const fn new(negative: bool, magnitude: u128) -> ExtInt128 {
-        ExtInt128 { negative, magnitude }
+        ExtInt128 {
+            negative,
+            magnitude,
+        }
     }
 
     /// The sign bit. It may be set for zero.
@@ -52,7 +55,14 @@ impl ExtInt128 {
     pub const fn to_i64(self) -> (i64, bool) {
         let limit = i64::MAX as u128 + self.negative as u128;
         let low = self.magnitude as i64;
-        (if self.negative { low.wrapping_neg() } else { low }, self.magnitude > limit)
+        (
+            if self.negative {
+                low.wrapping_neg()
+            } else {
+                low
+            },
+            self.magnitude > limit,
+        )
     }
 
     /// The exact product of two 64-bit integers (`mul_64_64`).
@@ -70,9 +80,15 @@ impl ExtInt128 {
             let (magnitude, overflow) = self.magnitude.overflowing_add(other.magnitude);
             (ExtInt128::new(self.negative, magnitude), overflow)
         } else if self.magnitude >= other.magnitude {
-            (ExtInt128::new(self.negative, self.magnitude - other.magnitude), false)
+            (
+                ExtInt128::new(self.negative, self.magnitude - other.magnitude),
+                false,
+            )
         } else {
-            (ExtInt128::new(other.negative, other.magnitude - self.magnitude), false)
+            (
+                ExtInt128::new(other.negative, other.magnitude - self.magnitude),
+                false,
+            )
         }
     }
 
@@ -191,5 +207,67 @@ impl fmt::Display for ExtInt128 {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let non_negative = !self.negative || self.magnitude == 0;
         f.pad_integral(non_negative, "", &self.magnitude.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn int(x: i128) -> ExtInt128 {
+        x.into()
+    }
+
+    /// Expected values from `numpy._core._multiarray_tests.extint_*`.
+    #[test]
+    fn same_as_numpy() {
+        let (max, min) = (ExtInt128::MAX, ExtInt128::MIN);
+        assert_eq!(ExtInt128::mul_i64(i64::MIN, i64::MIN), int(1 << 126));
+        assert_eq!(
+            ExtInt128::mul_i64(i64::MAX, i64::MIN).to_string(),
+            "-85070591730234615856620279821087277056"
+        );
+        assert_eq!(ExtInt128::from(i64::MIN), int(i64::MIN as i128));
+        assert_eq!(int(1 << 63).to_i64(), (i64::MIN, true));
+        assert_eq!(int(-(1 << 63)).to_i64(), (i64::MIN, false));
+        assert!(int(-(1 << 63) - 1).to_i64().1);
+
+        assert!(max.overflowing_add(ExtInt128::ONE).1);
+        assert_eq!(max.overflowing_add(min), (ExtInt128::ZERO, false));
+        assert!(min.overflowing_sub(ExtInt128::ONE).1);
+        assert_eq!(int(5).overflowing_sub(int(7)), (int(-2), false));
+        assert_eq!(-max, min);
+        assert_eq!(ExtInt128::new(false, 1 << 127).shl(), ExtInt128::ZERO);
+        assert_eq!((int(-3).shl(), int(-3).shr()), (int(-6), int(-1)));
+
+        let (quotient, rem) = min.divmod_i64(10);
+        assert_eq!(
+            quotient.to_string(),
+            "-34028236692093846346337460743176821145"
+        );
+        assert_eq!(rem, -5);
+        assert_eq!(int(-7).divmod_i64(2), (int(-3), -1));
+        assert_eq!(
+            (int(-7).div_floor_i64(2), int(7).div_floor_i64(2)),
+            (int(-4), int(3))
+        );
+        assert_eq!(
+            (int(-7).div_ceil_i64(2), int(7).div_ceil_i64(2)),
+            (int(-3), int(4))
+        );
+        assert_eq!(
+            min.div_floor_i64(i64::MAX).to_string(),
+            "-36893488147419103237"
+        );
+    }
+
+    #[test]
+    fn zeros_are_equal() {
+        let negative_zero = -ExtInt128::ZERO;
+        assert!(negative_zero.is_sign_negative());
+        assert_eq!(negative_zero, ExtInt128::ZERO);
+        assert_eq!(negative_zero.to_string(), "0");
+        assert!(negative_zero > int(-1) && negative_zero < int(1));
+        assert!(int(-2) < int(-1) && ExtInt128::MIN < ExtInt128::MAX);
     }
 }

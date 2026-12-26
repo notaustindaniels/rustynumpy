@@ -10,7 +10,7 @@
 //! small matrix comes out identical to the last bit on machines with FMA.
 
 use super::gemm::{Operand, gemm};
-use super::level1::{axpy, dot, factors, mul_add};
+use super::level1::{axpy_reals, dot_reals, factors, mul_add};
 use super::level2::{Diag, Op, Uplo, gemv};
 use super::simd::{Kernel, Simd, SimdReal, transpose};
 use crate::scalar::Scalar;
@@ -253,6 +253,9 @@ struct Triangle<'a, T> {
     /// Contributions of unknowns before `block[i]` are summed up first and then
     /// subtracted from equation `i` at once.
     block: &'a [usize; SMALL],
+    /// Whether unknown 0 is the first one in memory. Sums always run upwards in
+    /// memory.
+    forward: bool,
     multiply: bool,
 }
 
@@ -337,6 +340,7 @@ unsafe fn triangle_vectors<S: Simd, T: Scalar<Real = S::E>, const U: usize>(
             let start = t.block[i];
             let mut acc = [S::zero(); U];
             for k in 0..start {
+                let k = if t.forward { k } else { start - 1 - k };
                 let f = factors::<S, T>(t.coef[i * SMALL + k], false);
                 let other = unknown(k);
                 for u in 0..U {
@@ -464,8 +468,8 @@ fn triangle_small<T: Scalar>(
         let first = x.wrapping_offset(place(0) as isize * step);
         let step = if forward { step } else { -step };
         let diag = (diag == Diag::NonUnit).then_some(&own);
-        let t =
-            Triangle { n, lanes, x: first, step, coef: &coef, diag, block: &block, multiply };
+        let (coef, block) = (&coef, &block);
+        let t = Triangle { n, lanes, x: first, step, coef, diag, block, forward, multiply };
         // SAFETY: the matrix or buffer behind `x` has `n` columns of `lanes` rows.
         unsafe { T::Real::dispatch(t) }
     };
@@ -602,57 +606,83 @@ pub(crate) fn trmm_v<T: Scalar>(
     trmm_v(side, uplo, op, diag, al, bl);
 }
 
+/// Solves a triangular system of moderate size for one right-hand side.
+struct Substitute<T> {
+    n: usize,
+    a: *const T,
+    ld: isize,
+    x: *mut T,
+    /// Whether the first unknown is solved for first.
+    forward: bool,
+    op: Op,
+    diag: Diag,
+}
+
+impl<T: Scalar> Kernel<T::Real> for Substitute<T> {
+    type Out = ();
+
+    #[inline(always)]
+    unsafe fn run<S: Simd<E = T::Real>>(self) {
+        let Substitute { n, a, ld, x, forward, op, diag } = self;
+        let conj = op == Op::C;
+        // SAFETY: the caller vouches for `n` x `n` elements of A and `n` of x.
+        unsafe {
+            for l in 0..n {
+                let i = if forward { l } else { n - 1 - l };
+                let col = a.offset(i as isize * ld);
+                // The unknowns before (transposed) or after this one.
+                let (from, len) = if forward == (op == Op::N) { (i + 1, n - 1 - i) } else { (0, i) };
+                let (c, y) = (col.add(from) as *const S::E, x.add(from) as *mut S::E);
+                let own = x.add(i);
+                if op != Op::N {
+                    *own -= dot_reals::<S, T>(len * T::PARTS, c, y, conj);
+                }
+                if diag == Diag::NonUnit {
+                    let d = (*col.add(i)).conj_if(conj);
+                    // Complex division is a product with the reciprocal.
+                    *own = if T::COMPLEX { reciprocal(d) * *own } else { *own / d };
+                }
+                if op == Op::N {
+                    axpy_reals::<S, T>(len * T::PARTS, -*own, c, y, false);
+                }
+            }
+        }
+    }
+}
+
 /// Solves `op(A) * x = b` for a triangular matrix and a contiguous vector and
 /// overwrites `b` with `x`, in the order of OpenBLAS's `trsv_L.c` and `trsv_U.c`.
 #[track_caller]
 pub(crate) fn trsv_v<T: Scalar>(uplo: Uplo, op: Op, diag: Diag, a: Mat<'_, T>, x: Vct<'_, T>) {
     const BLOCK: usize = 64;
     let n = a.rows();
-    assert!(a.cols() == n && x.len() == n && x.inc() == 1, "shape mismatch");
-    let conj = op == Op::C;
+    assert!(a.cols() == n && x.len() == n && (x.inc() == 1 || n <= 1), "shape mismatch");
+    let conj = op == Op::C && T::COMPLEX;
     let (ap, ld, xp) = (a.as_ptr() as *const T, a.ld() as isize, x.as_ptr());
     let at = |i: usize, j: usize| ap.wrapping_offset(i as isize + j as isize * ld);
     let forward = (uplo == Uplo::Lower) == (op == Op::N);
-    let divide = |i: usize| {
-        if diag == Diag::NonUnit {
-            // Division by a complex number is a product with the reciprocal.
-            let d = a.at(i, i).conj_if(conj);
-            let v = x.at(i);
-            x.set(i, if T::COMPLEX { reciprocal(d) * v } else { v / d });
-        }
-    };
     let minus = -T::one();
-    // SAFETY: all indices stay below `n`, which the views vouch for.
-    unsafe {
-        let mut done = 0;
-        while done < n {
-            let w = BLOCK.min(n - done);
-            // The block of unknowns `lo..hi`, and what is left after it.
-            let (lo, hi) = if forward { (done, done + w) } else { (n - done - w, n - done) };
+    let mut done = 0;
+    while done < n {
+        let w = BLOCK.min(n - done);
+        // The block of unknowns `lo..hi`.
+        let (lo, hi) = if forward { (done, done + w) } else { (n - done - w, n - done) };
+        // SAFETY: all indices stay below `n`, which the views vouch for.
+        unsafe {
+            if op != Op::N {
+                let (from, len) = if forward { (0, lo) } else { (hi, n - hi) };
+                let known = Operand { ptr: at(from, lo), rs: ld, cs: 1, conj };
+                gemv(w, len, minus, known, xp.add(from), 1, T::one(), xp.add(lo), 1);
+            }
+            let (a, x) = (at(lo, lo), xp.add(lo));
+            T::Real::dispatch(Substitute { n: w, a, ld, x, forward, op, diag });
             if op == Op::N {
-                for l in 0..w {
-                    let i = if forward { lo + l } else { hi - 1 - l };
-                    divide(i);
-                    let (from, len) = if forward { (i + 1, hi - i - 1) } else { (lo, i - lo) };
-                    axpy(len, -x.at(i), at(from, i), 1, xp.add(from), 1, false);
-                }
                 let (from, len) = if forward { (hi, n - hi) } else { (0, lo) };
                 let block = Operand::new(at(from, lo), 1, ld);
                 gemv(len, w, minus, block, xp.add(lo), 1, T::one(), xp.add(from), 1);
-            } else {
-                let (from, len) = if forward { (0, lo) } else { (hi, n - hi) };
-                let block =
-                    Operand { ptr: at(from, lo), rs: ld, cs: 1, conj: conj && T::COMPLEX };
-                gemv(w, len, minus, block, xp.add(from), 1, T::one(), xp.add(lo), 1);
-                for l in 0..w {
-                    let i = if forward { lo + l } else { hi - 1 - l };
-                    let (from, len) = if forward { (lo, i - lo) } else { (i + 1, hi - i - 1) };
-                    x.set(i, x.at(i) - dot(len, at(from, i), 1, xp.add(from), 1, conj));
-                    divide(i);
-                }
             }
-            done += w;
         }
+        done += w;
     }
 }
 

@@ -1,0 +1,345 @@
+libm 999991917e808904
+Generator pcg64 1 random - 10000 exact 21d4c99284fbdefc 0.5118216247002567,0.9504636963259353,0.14415961271963373
+Generator pcg64dxsm 2 standard_normal - 100000 libm 2d1bf3d3f344739a -0.9329041339030163,-0.35329199013028645,0.0449741281426878
+Generator philox 3 standard_exponential - 100000 libm fc923443fa655377 0.022482971925243324,0.04927789320369478,0.506301717777098
+Generator sfc64 4 standard_cauchy - 10000 libm d5092097d5a77fc3 0.7493698166738351,0.015104222776569918,4.470032531498646
+Generator mt19937 5 standard_gamma 0.0 10000 libm 7186f922e2ec063a 0.0,0.0,0.0
+Generator pcg64 6 standard_gamma 0.02 10000 libm 1c7c6db2e2e8535e 3.5135514276440845e-14,2.2660779280595906e-22,0.5843450026889044
+Generator pcg64dxsm 7 standard_gamma 0.7 10000 libm 07ca7f8fcfad4619 0.0357444417800034,1.887351400635713,1.6808322823153585
+Generator philox 8 standard_gamma 1.0 10000 libm 19894d8ffe980668 0.7947085548983,0.0399078299731646,0.34374652881276013
+Generator sfc64 9 standard_gamma 1.01 10000 libm ce9c83d86cf99d29 1.1149961340256782,1.3819490601958884,0.669318695701816
+Generator mt19937 10 standard_gamma 5.5 10000 libm 6dbf54d880d29332 4.672968183523818,10.859700535844413,6.098305498568072
+Generator pcg64 11 standard_gamma 1000000.0 10000 libm 4a7dae36d02e59c6 1000033.8598179372,1001224.8875897431,999701.7267995186
+Generator pcg64dxsm 12 standard_gamma -1.0 10000 ! ValueError shape < 0
+Generator philox 13 standard_gamma nan 10000 libm 00e2e913828feb66 nan,nan,nan
+Generator sfc64 14 gamma 2.5,3.0 10000 libm a2d4eeee032c2a1b 4.892233818501393,9.151488431879901,8.600169212515258
+Generator mt19937 15 gamma 0.4,0.0 10000 libm 7eca71d4ee814921 0.0,0.0,0.0
+Generator pcg64 16 gamma -1.0,1.0 10000 ! ValueError shape < 0
+Generator pcg64dxsm 17 gamma 1.0,-1.0 10000 ! ValueError scale < 0
+Generator philox 18 exponential 2.5 10000 libm a06470f59757a445 3.4907306698797265,0.41985578604992313,0.9486742499073679
+Generator sfc64 19 exponential 0.0 10000 libm 596fbe9cff856622 0.0,0.0,0.0
+Generator mt19937 20 exponential -0.5 10000 ! ValueError scale < 0
+Generator pcg64 21 exponential nan 10000 libm ebe3353f31884a3b nan,nan,nan
+Generator pcg64dxsm 22 normal -3.0,2.5 10000 libm 06810b9c62227ba6 -3.44126924141588,-3.9888515876791244,-8.937789784576838
+Generator philox 23 normal 1.0,0.0 10000 libm 970899b61b47ed29 1.0,1.0,1.0
+Generator sfc64 24 normal inf,1.0 10000 libm e19046c869aa1158 inf,inf,inf
+Generator mt19937 25 normal 0.0,-1.0 10000 ! ValueError scale < 0
+Generator pcg64 26 lognormal 0.5,0.25 10000 libm 441c5d5c2272a7a7 1.0189104554714852,0.7751499320323434,2.2003485654277193
+Generator pcg64dxsm 27 lognormal 1.0,40.0 10000 libm 74b819ae30beeec7 19178567648406.85,4.5751100109644864e-08,3.847390281316173e+17
+Generator philox 28 lognormal 0.0,-1.0 10000 ! ValueError sigma < 0
+Generator sfc64 29 beta 0.5,0.5 10000 libm 41a1aae84765367e 0.9903893325840939,0.040434822862350804,0.7915386725374289
+Generator mt19937 30 beta 1.0,1.0 10000 libm ec015ff9177e5887 0.6876367931290039,0.5765021112899659,0.7919028854276557
+Generator pcg64 31 beta 3.0,2.0 10000 libm 8feb1e8bf26c79de 0.4454029650265982,0.5876702947110223,0.8338928846118867
+Generator pcg64dxsm 32 beta 0.01,20.0 10000 libm 97964d07f07d8cf0 2.1489905696328015e-29,2.683802820228032e-40,2.508113910373957e-203
+Generator philox 33 beta 0.001,0.002 10000 libm 28bc96dfe0f2c7a4 1.0,1.0,1.0
+Generator sfc64 34 beta 0.0,1.0 10000 ! ValueError a <= 0
+Generator mt19937 35 beta 1.0,nan 10000 libm 468bba00b3c49149 nan,nan,nan
+Generator pcg64 36 beta 1e-200,1e-200 10000 libm 4e419186420ee9b9 1.0,1.0,0.0
+Generator pcg64dxsm 37 beta 1e-110,3e-110 10000 libm 6ab5c69ae3cbdecc 0.0,0.0,1.0
+Generator philox 38 chisquare 1.0 10000 libm e9f907ba77283ecb 0.0005303419069410161,1.3853762161716277,0.5288714355717303
+Generator sfc64 39 chisquare 50.0 10000 libm c5664e1221439026 64.99101012962146,45.74806489028538,39.73038656793707
+Generator mt19937 40 chisquare 0.0 10000 ! ValueError df <= 0
+Generator pcg64 41 f 3.0,7.0 10000 libm 174a88278382a58b 0.20557837978775936,0.16804936901849682,0.2597568159546914
+Generator pcg64dxsm 42 f 0.5,100.0 10000 libm 436dfd1d90b6b438 0.6548803441123631,1.6661312830704806,0.07416554237040897
+Generator philox 43 f 0.0,1.0 10000 ! ValueError dfnum <= 0
+Generator sfc64 44 f 1.0,-1.0 10000 ! ValueError dfden <= 0
+Generator mt19937 45 pareto 2.5 10000 libm 37a4df14a0f72eed 1.3182828939264242,0.7869098304867888,0.895294228009626
+Generator pcg64 46 pareto 0.0 10000 ! ValueError a <= 0
+Generator pcg64dxsm 47 weibull 1.5 10000 libm 38ff8bcb0488642c 0.11686089531783148,0.1310796831891351,0.9394357955582151
+Generator philox 48 weibull 0.1 10000 libm 93348c763e4e7254 2.7105298169309555e-15,0.02843241975828609,3.752626353072293e-08
+Generator sfc64 49 weibull 0.0 10000 libm e2339de534ab9d08 0.0,0.0,0.0
+Generator mt19937 50 weibull -1.0 10000 ! ValueError a < 0
+Generator pcg64 51 power 0.5 10000 libm 042981ad304b2650 0.5271639259329959,0.5256308626357532,0.3259179582668475
+Generator pcg64dxsm 52 power 6.0 10000 libm fac09316ff535d95 0.7356109312530397,0.746042588298357,0.9370506589241155
+Generator philox 53 power 0.0 10000 ! ValueError a <= 0
+Generator sfc64 54 laplace 1.0,2.0 10000 libm 1f21024a772c988e -0.8612570647958742,0.9466923079051766,10.414313530683215
+Generator mt19937 55 laplace 0.0,-1.0 10000 ! ValueError scale < 0
+Generator pcg64 56 gumbel 1.0,2.0 10000 libm da466d984b2d0f93 0.48284376512078986,9.143527187438403,-1.748899284403743
+Generator pcg64dxsm 57 gumbel 0.0,-1.0 10000 ! ValueError scale < 0
+Generator philox 58 logistic 1.0,2.0 10000 libm 57d75987386a9ef5 0.4305318745337583,0.3866177254987251,-0.1515838011798456
+Generator sfc64 59 logistic 0.0,-1.0 10000 ! ValueError scale < 0
+Generator mt19937 60 rayleigh 3.0 10000 libm 6335c69c64865cbe 2.4034119769142346,3.8135745560852805,0.5237628518285413
+Generator pcg64 61 rayleigh -1.0 10000 ! ValueError scale < 0
+Generator pcg64dxsm 62 standard_t 3.5 10000 libm 46f1bda61439e800 -0.642341452496788,0.9504628018334662,0.11773337492150608
+Generator philox 63 standard_t 0.0 10000 ! ValueError df <= 0
+Generator sfc64 64 noncentral_chisquare 0.5,2.0 10000 libm 5820e3e51067e343 5.677779329754232,0.43610202581620927,1.6956426775511881
+Generator mt19937 65 noncentral_chisquare 1.0,3.0 10000 libm e7531e7933994fbb 2.604487323229384,0.7679496065098685,19.607827984531472
+Generator pcg64 66 noncentral_chisquare 6.0,2.5 10000 libm e2ec2e810899f674 7.313872610456943,1.9034768944245293,10.074154019660623
+Generator pcg64dxsm 67 noncentral_chisquare 3.0,0.0 10000 libm ed124317e1c873d5 1.0383410747792672,5.6872658800320925,0.05206051707774997
+Generator philox 68 noncentral_chisquare 2.0,nan 10000 libm 389cee33f8f85c4e nan,nan,nan
+Generator sfc64 69 noncentral_chisquare 0.0,1.0 10000 ! ValueError df <= 0
+Generator mt19937 70 noncentral_chisquare 1.0,-1.0 10000 ! ValueError nonc < 0
+Generator pcg64 71 noncentral_f 3.0,5.0,2.0 10000 libm 0d1ad17509572677 1.6424162039898824,1.4822490724308006,0.9145870645342913
+Generator pcg64dxsm 72 noncentral_f 0.5,4.0,0.0 10000 libm 561bcb090e629430 1.8019095375104903,0.07328051707428422,0.0635337144195094
+Generator philox 73 noncentral_f 0.0,1.0,1.0 10000 ! ValueError dfnum <= 0
+Generator sfc64 74 noncentral_f 1.0,0.0,1.0 10000 ! ValueError dfden <= 0
+Generator mt19937 75 noncentral_f 1.0,1.0,-1.0 10000 ! ValueError nonc < 0
+Generator pcg64 76 wald 3.0,2.0 10000 libm 9e445ecf1260882b 5.953983276184426,0.9613549548356921,0.8730536307494922
+Generator pcg64dxsm 77 wald 100000.0,0.1 10000 libm 2727649dd378f121 0.3897655239337716,0.4213613713166531,0.19541191621508247
+Generator philox 78 wald 0.0,1.0 10000 ! ValueError mean <= 0
+Generator sfc64 79 wald 1.0,0.0 10000 ! ValueError scale <= 0
+Generator mt19937 80 vonmises 1.0,0.0 10000 libm 861b981a0db47b34 -1.312268938525123,1.4610678771271441,-0.5653720689879341
+Generator pcg64 81 vonmises 0.5,1e-09 10000 libm a8b35df538bd3c98 -0.4139784012635115,-1.8118926841560046,2.5889068299399307
+Generator pcg64dxsm 82 vonmises 0.5,3e-06 10000 libm 63c969ef40587c18 -1.2078875663491075,-2.8728155339601313,0.008625952997443953
+Generator philox 83 vonmises -3.0,4.0 10000 libm d99d01497136f779 -3.0590154294118523,2.7838927234906157,-2.1899787099960575
+Generator sfc64 84 vonmises 3.0,150.0 10000 libm 575fe5817b80b1ee 2.9267773069235625,3.11650596330397,3.080690091254848
+Generator mt19937 85 vonmises 2.0,5000000.0 10000 libm 86127acbb67efc2f 2.0005235836641164,2.000243626648455,2.0000283213794177
+Generator pcg64 86 vonmises 0.0,nan 10000 libm 1aa0977596d3ac9e nan,nan,nan
+Generator pcg64dxsm 87 vonmises 0.0,-1.0 10000 ! ValueError kappa < 0
+Generator philox 88 triangular 0.0,3.0,10.0 10000 exact 402526581b7e12f7 5.251178419584231,8.854293273025004,3.4930275428065967
+Generator sfc64 89 triangular -2.0,-2.0,1.0 10000 exact 6fc5016f2271b94d -1.889468192195808,-0.8492014295327694,-1.7732286777170456
+Generator mt19937 90 triangular 1.0,0.0,2.0 10000 ! ValueError left > mode
+Generator pcg64 91 triangular 0.0,3.0,2.0 10000 ! ValueError mode > right
+Generator pcg64dxsm 92 triangular 1.0,1.0,1.0 10000 ! ValueError left == right
+Generator philox 93 uniform -1.5,7.25 10000 exact 13c841eaec9fe63f 1.573778468627685,0.2538577416411656,1.0605452940847644
+Generator sfc64 94 uniform 3.0,3.0 10000 exact 0604c56f86a0e1ad 3.0,3.0,3.0
+Generator mt19937 95 uniform 2.0,1.0 10000 ! ValueError high - low < 0
+Generator pcg64 96 uniform 0.0,inf 10000 ! OverflowError high - low range exceeds valid bounds
+Generator pcg64dxsm 97 uniform -1.5e+308,1.5e+308 10000 ! OverflowError high - low range exceeds valid bounds
+Generator philox 98 poisson 0.0 10000 libm 793f94a8ab0c8bdb 0,0,0
+Generator sfc64 99 poisson 0.5 10000 libm f183792698dde4df 0,2,1
+Generator mt19937 100 poisson 9.99 10000 libm 789d83f6d95bae31 8,11,11
+Generator pcg64 101 poisson 10.0 10000 libm 89b2a202d82ce998 16,13,14
+Generator pcg64dxsm 102 poisson 50.5 10000 libm bd96c96003e3adb5 53,61,54
+Generator philox 103 poisson 1000000.0 10000 libm ac7b81c32c21f322 999248,999985,1000713
+Generator sfc64 104 poisson 1e+17 10000 libm 7559abe5cb97d049 99999999934292240,99999999623561824,100000000208479008
+Generator mt19937 105 poisson -1.0 10000 ! ValueError lam < 0 or lam is NaN
+Generator pcg64 106 poisson nan 10000 ! ValueError lam < 0 or lam is NaN
+Generator pcg64dxsm 107 poisson 1e+19 10000 ! ValueError lam value too large
+Generator philox 108 geometric 1.0 10000 libm cf055979dedd2619 1,1,1
+Generator sfc64 109 geometric 0.5 10000 libm 2b8692393d722f48 1,2,1
+Generator mt19937 110 geometric 0.3 10000 libm 82f08656a8c30e59 7,3,2
+Generator pcg64 111 geometric 0.05 10000 libm cf8c400569eb4448 7,20,6
+Generator pcg64dxsm 112 geometric 1e-10 10000 libm 5948fbef4d66607c 2357351534,26148272772,54513668687
+Generator philox 113 geometric 1e-30 10000 libm 6857b73e953671c4 9223372036854775807,9223372036854775807,9223372036854775807
+Generator sfc64 114 geometric 0.0 10000 ! ValueError p <= 0, p > 1 or p contains NaNs
+Generator mt19937 115 geometric 1.5 10000 ! ValueError p <= 0, p > 1 or p contains NaNs
+Generator pcg64 116 zipf 1.05 10000 libm ba6876630678fcce 27566826774541700,158673,490
+Generator pcg64dxsm 117 zipf 2.0 10000 libm ac9ccbbda6ab774b 2,1,1
+Generator philox 118 zipf 4.5 10000 libm e52ac779f1d05994 1,2,1
+Generator sfc64 119 zipf 30.0 10000 libm 909ece37dd45fdf6 1,1,1
+Generator mt19937 120 zipf 1.0 10000 ! ValueError a <= 1 or a is NaN
+Generator pcg64 121 zipf nan 10000 ! ValueError a <= 1 or a is NaN
+Generator pcg64dxsm 122 zipf 1025.0 10000 libm 6db47cb9a5a2af5f 1,1,1
+Generator philox 123 zipf inf 10000 libm d4ad78e6d50014e3 1,1,1
+Generator sfc64 124 logseries 0.0 10000 libm b3aa08bcb2be77af 1,1,1
+Generator mt19937 125 logseries 0.05 10000 libm 484c991027d1010e 1,1,1
+Generator pcg64 126 logseries 0.6 10000 libm ef2bd8eaaafd4135 10,6,1
+Generator pcg64dxsm 127 logseries 0.97 10000 libm e344d25aa11215a4 11,2,10
+Generator philox 128 logseries 0.99999 10000 libm a5a386a402219275 863,2,5121
+Generator sfc64 129 logseries 1.0 10000 ! ValueError p < 0, p >= 1 or p is NaN
+Generator mt19937 130 logseries -0.1 10000 ! ValueError p < 0, p >= 1 or p is NaN
+Generator pcg64 131 negative_binomial 5.0,0.3 10000 libm 7be17194f8b42ac1 11,10,9
+Generator pcg64dxsm 132 negative_binomial 0.3,0.02 10000 libm 55d6289da962cc7e 19,13,0
+Generator philox 133 negative_binomial 100000.0,0.5 10000 libm 0e2e5b52cd02a49e 99872,99751,99843
+Generator sfc64 134 negative_binomial 3.0,1.0 10000 libm d7e23eca2f9636a0 0,0,0
+Generator mt19937 135 negative_binomial 0.0,0.5 10000 ! ValueError n <= 0
+Generator pcg64 136 negative_binomial 1.0,1.5 10000 ! ValueError p <= 0, p > 1 or p contains NaNs
+Generator pcg64dxsm 137 negative_binomial 1.0,0.0 10000 ! ValueError p <= 0, p > 1 or p contains NaNs
+Generator philox 138 negative_binomial 1e+18,0.001 10000 ! ValueError n too large or p too small, see Generator.negative_binomial Notes
+Generator sfc64 139 negative_binomial nan,0.5 10000 ! ValueError n must not be NaN
+Generator mt19937 140 binomial 10,0.3 10000 libm 9c2119303609df1f 5,3,3
+Generator pcg64 141 binomial 10,0.8 10000 libm 09fec87f6cdf9d28 7,4,10
+Generator pcg64dxsm 142 binomial 100,0.4 10000 libm 5c409daf6c3cee87 42,38,34
+Generator philox 143 binomial 100,0.9 10000 libm 2fb908accef7b27b 100,84,92
+Generator sfc64 144 binomial 0,0.5 10000 libm 2e5c0ed6b80b16bd 0,0,0
+Generator mt19937 145 binomial 7,0.0 10000 libm 29408484818596e5 0,0,0
+Generator pcg64 146 binomial 7,1.0 10000 libm 912ce0091d90ce38 7,7,7
+Generator pcg64dxsm 147 binomial 1000000000,0.3 10000 libm 973b86b891a4bb79 299988543,300009797,299999420
+Generator philox 148 binomial 1000000000000000,1e-14 10000 libm 711d0b81359566c5 8,9,9
+Generator sfc64 149 binomial 61,0.5 10000 libm c080654a78cffc56 27,33,32
+Generator mt19937 150 binomial 3000,0.5 10000 libm e5947be60166fceb 1463,1488,1485
+Generator pcg64 151 binomial 100000000000000000,0.7 10000 libm ce0da133af1e9997 69999999907497852,69999999920643408,69999999953493484
+Generator pcg64dxsm 152 binomial -1,0.5 10000 ! ValueError n < 0
+Generator philox 153 binomial 5,-0.5 10000 ! ValueError p < 0, p > 1 or p is NaN
+Generator sfc64 154 binomial 5,nan 10000 ! ValueError p < 0, p > 1 or p is NaN
+Generator mt19937 155 hypergeometric 10,5,3 10000 libm 1dc32a292ad25f53 2,3,2
+Generator pcg64 156 hypergeometric 50,60,40 10000 libm fcabc6b58e32c247 24,18,17
+Generator pcg64dxsm 157 hypergeometric 15,3,17 10000 libm 655aca8d350d1e60 14,14,14
+Generator philox 158 hypergeometric 3,15,17 10000 libm 2d33de5432cbd89d 3,3,3
+Generator sfc64 159 hypergeometric 1000000,10000,100000 10000 libm 2704344ad5ffa25b 98991,99025,99004
+Generator mt19937 160 hypergeometric 1000000,10000,1009999 10000 libm 6e63f0e25b7d9a09 999999,999999,999999
+Generator pcg64 161 hypergeometric 5,0,4 10000 libm 230b5871d88d1f8e 4,4,4
+Generator pcg64dxsm 162 hypergeometric 0,5,4 10000 libm 5f97358b5794f8df 0,0,0
+Generator philox 163 hypergeometric 100,9000,3000 10000 libm deedf02bc816468b 34,30,35
+Generator sfc64 164 hypergeometric -1,5,1 10000 ! ValueError ngood < 0
+Generator mt19937 165 hypergeometric 5,-1,1 10000 ! ValueError nbad < 0
+Generator pcg64 166 hypergeometric 5,5,11 10000 ! ValueError ngood + nbad < nsample
+Generator pcg64dxsm 167 hypergeometric 5,5,-1 10000 ! ValueError nsample < 0
+Generator philox 168 hypergeometric 5,5,0 10000 libm c2068a0fbdeed94d 0,0,0
+Generator sfc64 169 hypergeometric 1000000000,1,1 10000 ! ValueError both ngood and nbad must be less than 1000000000
+Generator mt19937 170 random_f32 - 10000 exact 18c8e112b251f602 0.5219302773475647,0.23713749647140503,0.7579150795936584
+Generator pcg64 171 standard_normal_f32 - 100000 libm 9fe2edaa043d1cd9 0.6510364413261414,-0.17084050178527832,0.775092601776123
+Generator pcg64dxsm 172 standard_exponential_f32 - 100000 libm 189065df8abe54ba 1.7836893796920776,1.2885061502456665,0.9035061001777649
+Generator philox 173 standard_exponential_inv - 10000 libm 505a9511f78ba6e4 0.2300371141130444,2.8709989776509888,0.680162750498404
+Generator sfc64 174 standard_exponential_inv_f32 - 10000 libm 5a93a3515d5de1b8 0.39031171798706055,0.20807749032974243,3.4526779651641846
+Generator mt19937 175 standard_gamma_f32 0.0 10000 libm c3bd040c3e86fa01 0.0,0.0,0.0
+Generator pcg64 176 standard_gamma_f32 0.7 10000 libm bcdc0e2257e696e0 0.11673472076654434,0.6350513100624084,0.8078686594963074
+Generator pcg64dxsm 177 standard_gamma_f32 1.0 10000 libm b35a228e313ed3df 2.1711478233337402,0.4865799844264984,0.13998085260391235
+Generator philox 178 standard_gamma_f32 1.01 10000 libm b1e26ac69c100f57 0.06288717687129974,2.4593660831451416,0.5325862169265747
+Generator sfc64 179 standard_gamma_f32 5.5 10000 libm a5ae9b60803929f2 4.455064296722412,5.781822204589844,9.019926071166992
+Generator mt19937 180 standard_gamma_f32 -1.0 10000 ! ValueError shape < 0
+RandomState mt19937 181 random - 10000 exact 5a63ad7a99986047 0.524023109374771,0.1140895628049603,0.570567216766435
+RandomState mt19937 182 standard_normal - 10000 libm b99f84c480b1ef5a 0.2641628052767934,-0.3491218481619537,-0.11645480887031769
+RandomState mt19937 183 standard_exponential - 10000 libm 9473050944296dd7 1.7336039422096392,2.231402975416365,2.1933982276462713
+RandomState mt19937 184 standard_cauchy - 10000 libm 838ba6d1b725fd3d -0.012239465393246364,3.7547580975533426,1.0802236955150706
+RandomState mt19937 185 standard_gamma 0.0 10000 libm 6cbff217d0a28a46 0.0,0.0,0.0
+RandomState mt19937 186 standard_gamma 0.02 10000 libm 092fdb51b2c04516 5.3448735812841314e-14,5.521942018512309e-15,2.129788941815e-09
+RandomState mt19937 187 standard_gamma 0.7 10000 libm 2d97f3a5b3a93295 0.30116980658366893,0.02308430880269854,0.8549513388007121
+RandomState mt19937 188 standard_gamma 1.0 10000 libm 21c82de0dbdf9abc 0.7173940083469401,1.559172526673965,0.822440917312925
+RandomState mt19937 189 standard_gamma 1.01 10000 libm 632931cfffedbbef 0.09354219489529701,3.592624048499979,1.1059019423205936
+RandomState mt19937 190 standard_gamma 5.5 10000 libm a209819325e45326 6.9535284020630135,8.941012354457893,5.926488738100156
+RandomState mt19937 191 standard_gamma 1000000.0 10000 libm 7591dad8cd494ea0 998349.6167116704,1000280.6683165722,1000952.0159870073
+RandomState mt19937 192 standard_gamma -1.0 10000 ! ValueError shape < 0
+RandomState mt19937 193 standard_gamma nan 10000 libm ba80c22b9f63c3a8 nan,nan,nan
+RandomState mt19937 194 gamma 2.5,3.0 10000 libm e4287741e67a080d 15.365655488005356,21.829382772302726,7.5424477021786345
+RandomState mt19937 195 gamma 0.4,0.0 10000 libm 4ff61cc475c6191d 0.0,0.0,0.0
+RandomState mt19937 196 gamma -1.0,1.0 10000 ! ValueError shape < 0
+RandomState mt19937 197 gamma 1.0,-1.0 10000 ! ValueError scale < 0
+RandomState mt19937 198 exponential 2.5 10000 libm 29497a8d5e72499f 2.3527498003980414,7.979976989768741,0.9192854688964402
+RandomState mt19937 199 exponential 0.0 10000 libm bd011c691f612831 0.0,0.0,0.0
+RandomState mt19937 200 exponential -0.5 10000 ! ValueError scale < 0
+RandomState mt19937 201 exponential nan 10000 libm 86542d9daac71550 nan,nan,nan
+RandomState mt19937 202 normal -3.0,2.5 10000 libm a899904a1a866f16 -4.839684354888977,-5.150382903746232,-5.308206022578153
+RandomState mt19937 203 normal 1.0,0.0 10000 libm b5e16f312d00865b 1.0,1.0,1.0
+RandomState mt19937 204 normal inf,1.0 10000 libm 73541e3b3c9cf3aa inf,inf,inf
+RandomState mt19937 205 normal 0.0,-1.0 10000 ! ValueError scale < 0
+RandomState mt19937 206 lognormal 0.5,0.25 10000 libm f9ade7a5d8a0403f 1.4325327267809222,0.8385379217433513,1.690514985579467
+RandomState mt19937 207 lognormal 1.0,40.0 10000 libm ac835c9a40af96e3 3.7739201788045136e-40,20.71682325133326,3.9763792446684e-36
+RandomState mt19937 208 lognormal 0.0,-1.0 10000 ! ValueError sigma < 0
+RandomState mt19937 209 beta 0.5,0.5 10000 libm 30f612f2f922fbdd 0.8615023719480553,0.19536274641476237,0.9131978168889554
+RandomState mt19937 210 beta 1.0,1.0 10000 libm 49b159a2fa299d7c 0.2480910621408158,0.52380647826013,0.05729825089663337
+RandomState mt19937 211 beta 3.0,2.0 10000 libm 352a851667e07574 0.5420932884685121,0.32326519098101375,0.8122571846933186
+RandomState mt19937 212 beta 0.01,20.0 10000 libm 51981cd718701cba 3.4645290002150835e-65,4.341552147821425e-46,6.076776196969555e-59
+RandomState mt19937 213 beta 0.001,0.002 10000 libm 622f5981d48872a7 0.0,1.0,1.0394518731401724e-47
+RandomState mt19937 214 beta 0.0,1.0 10000 ! ValueError a <= 0
+RandomState mt19937 215 beta 1.0,nan 10000 libm ea28b8c49662e606 nan,nan,nan
+RandomState mt19937 216 chisquare 1.0 10000 libm 10e074275c2a6e9b 0.0025331588210885233,1.0717542740590895,0.1168009340321389
+RandomState mt19937 217 chisquare 50.0 10000 libm 0ed3b2ea02d27028 50.73668298030022,47.47916536044587,74.01975795095282
+RandomState mt19937 218 chisquare 0.0 10000 ! ValueError df <= 0
+RandomState mt19937 219 f 3.0,7.0 10000 libm 7b4d2c4bbcde0e63 0.7815937807835537,2.3442973240127496,0.35695630262514544
+RandomState mt19937 220 f 0.5,100.0 10000 libm c59eac37dc30242a 0.08134111905391148,0.8062985852812398,0.4819998081748674
+RandomState mt19937 221 f 0.0,1.0 10000 ! ValueError dfnum <= 0
+RandomState mt19937 222 f 1.0,-1.0 10000 ! ValueError dfden <= 0
+RandomState mt19937 223 pareto 2.5 10000 libm e93ad6aa141afd26 0.9655931537746534,0.8610867124560548,1.3545675962524526
+RandomState mt19937 224 pareto 0.0 10000 ! ValueError a <= 0
+RandomState mt19937 225 weibull 1.5 10000 libm 1605b4de683fb8c3 0.4924210334185232,0.8372186361095092,0.4086097751776216
+RandomState mt19937 226 weibull 0.1 10000 libm c4c31651b23968c8 3375.6679986029603,0.00018277695320073587,4.2383747686305835
+RandomState mt19937 227 weibull 0.0 10000 libm 3d01ebe9f290613d 0.0,0.0,0.0
+RandomState mt19937 228 weibull -1.0 10000 ! ValueError a < 0
+RandomState mt19937 229 power 0.5 10000 libm 87ef68b218703576 0.009413850527911896,0.5454667480575917,0.4607474657236583
+RandomState mt19937 230 power 6.0 10000 libm 28d02f538b0fad10 0.9261291585366895,0.9793465571620974,0.798162320653351
+RandomState mt19937 231 power 0.0 10000 ! ValueError a <= 0
+RandomState mt19937 232 laplace 1.0,2.0 10000 libm bf7a1c3d193dd70f 0.1512932111243921,0.2644630449944372,-1.4784298628496875
+RandomState mt19937 233 laplace 0.0,-1.0 10000 ! ValueError scale < 0
+RandomState mt19937 234 gumbel 1.0,2.0 10000 libm 67850b8533763143 7.91826962706264,3.4523832176084177,-0.7798765470064146
+RandomState mt19937 235 gumbel 0.0,-1.0 10000 ! ValueError scale < 0
+RandomState mt19937 236 logistic 1.0,2.0 10000 libm ec97bdd210f9b057 -3.943407448834501,3.9093822364480495,-3.0739992322445913
+RandomState mt19937 237 logistic 0.0,-1.0 10000 ! ValueError scale < 0
+RandomState mt19937 238 rayleigh 3.0 10000 libm 406232fb570fa689 1.1028487273521619,2.355528428948195,4.703322052730266
+RandomState mt19937 239 rayleigh -1.0 10000 ! ValueError scale < 0
+RandomState mt19937 240 standard_t 3.5 10000 libm affa24ffb698f0ec -1.744549649458143,-1.5491160047148165,-0.14652153536179588
+RandomState mt19937 241 standard_t 0.0 10000 ! ValueError df <= 0
+RandomState mt19937 242 noncentral_chisquare 0.5,2.0 10000 libm 2269f56db61a4b66 4.469744966521498,0.30661463053189786,3.152359121716445e-05
+RandomState mt19937 243 noncentral_chisquare 1.0,3.0 10000 libm 63bc1cac36f4b881 1.6745895997895779,8.140317990573532,1.9960995082882325
+RandomState mt19937 244 noncentral_chisquare 6.0,2.5 10000 libm d96c6e463a2ad4a1 4.53634094930622,4.588029524887273,19.16078245650812
+RandomState mt19937 245 noncentral_chisquare 3.0,0.0 10000 libm 5f9b69be4a6af2f1 1.8657537947998009,4.585831936775256,6.101777014022039
+RandomState mt19937 246 noncentral_chisquare 2.0,nan 10000 libm b65a1cbd153913a9 nan,nan,nan
+RandomState mt19937 247 noncentral_chisquare 0.0,1.0 10000 ! ValueError df <= 0
+RandomState mt19937 248 noncentral_chisquare 1.0,-1.0 10000 ! ValueError nonc < 0
+RandomState mt19937 249 noncentral_f 3.0,5.0,2.0 10000 libm 87ef0d45e63b5101 2.0279967213436305,8.9474521505966,0.931207313390286
+RandomState mt19937 250 noncentral_f 0.5,4.0,0.0 10000 libm 6a2239facfabd6bc 0.0043540881402006825,5.64351359976605,4.4069526869050755
+RandomState mt19937 251 noncentral_f 0.0,1.0,1.0 10000 ! ValueError dfnum <= 0
+RandomState mt19937 252 noncentral_f 1.0,0.0,1.0 10000 ! ValueError dfden <= 0
+RandomState mt19937 253 noncentral_f 1.0,1.0,-1.0 10000 ! ValueError nonc < 0
+RandomState mt19937 254 wald 3.0,2.0 10000 libm 76d52d84d1ed608f 0.31750170800187094,2.3692088324027543,0.46438474691287945
+RandomState mt19937 255 wald 100000.0,0.1 10000 libm c1962fd68d2e6cd8 0.043664476834237576,2.574996506155003,0.1906788384076208
+RandomState mt19937 256 wald 0.0,1.0 10000 ! ValueError mean <= 0
+RandomState mt19937 257 wald 1.0,0.0 10000 ! ValueError scale <= 0
+RandomState mt19937 258 vonmises 1.0,0.0 10000 libm 1e8d30032185d988 -2.6098642964892393,0.9923280527088106,-0.545084072637642
+RandomState mt19937 259 vonmises 0.5,1e-09 10000 libm 74799090f1458425 1.195186931088095,-2.5079610804042116,-1.469413919059919
+RandomState mt19937 260 vonmises 0.5,3e-06 10000 libm 19a924fc84f549af 0.1964861682126431,-1.9498533938196223,-0.7903415831842686
+RandomState mt19937 261 vonmises -3.0,4.0 10000 libm 6e662986a0e282e0 -2.946569582874247,-2.88616311725554,2.9366290778872832
+RandomState mt19937 262 vonmises 3.0,150.0 10000 libm 87d89c94f639aab7 3.057781681047433,2.9688213367578467,2.933862144297718
+RandomState mt19937 263 vonmises 2.0,5000000.0 10000 libm 96172dda851876ea 2.000564152912876,1.999521357007258,2.0005125819953324
+RandomState mt19937 264 vonmises 0.0,nan 10000 libm d2d11993b0db20b7 nan,nan,nan
+RandomState mt19937 265 vonmises 0.0,-1.0 10000 ! ValueError kappa < 0
+RandomState mt19937 266 triangular 0.0,3.0,10.0 10000 exact 7266588984965393 1.5459372339191957,0.27140601606271564,2.7076789889113813
+RandomState mt19937 267 triangular -2.0,-2.0,1.0 10000 exact 4d7e267beb6cd07c -1.7221915195583288,-0.8645464067887663,-0.7768299277800228
+RandomState mt19937 268 triangular 1.0,0.0,2.0 10000 ! ValueError left > mode
+RandomState mt19937 269 triangular 0.0,3.0,2.0 10000 ! ValueError mode > right
+RandomState mt19937 270 triangular 1.0,1.0,1.0 10000 ! ValueError left == right
+RandomState mt19937 271 uniform -1.5,7.25 10000 exact 276d28bba629ecaa 4.090241539804383,1.4543623288615382,-0.7498520990756077
+RandomState mt19937 272 uniform 3.0,3.0 10000 exact 65f061c500f20fea 3.0,3.0,3.0
+RandomState mt19937 273 uniform 2.0,1.0 10000 exact 795b97e7a62ef203 1.9272714306232,1.9350556830303938,1.9364302395715631
+RandomState mt19937 274 uniform 0.0,inf 10000 ! OverflowError Range exceeds valid bounds
+RandomState mt19937 275 uniform -1.5e+308,1.5e+308 10000 ! OverflowError Range exceeds valid bounds
+RandomState mt19937 276 poisson 0.0 10000 libm 6e39271635ff353f 0,0,0
+RandomState mt19937 277 poisson 0.5 10000 libm 4d770f2ea673987a 0,0,0
+RandomState mt19937 278 poisson 9.99 10000 libm 4daa2a3f29e09013 13,18,17
+RandomState mt19937 279 poisson 10.0 10000 libm ff264d01f980dc2b 11,8,7
+RandomState mt19937 280 poisson 50.5 10000 libm 38344ba45d671d88 41,50,45
+RandomState mt19937 281 poisson 1000000.0 10000 libm 46100e3a4606b1d1 999872,998661,1000432
+RandomState mt19937 282 poisson 1e+17 10000 libm a0b5e783ef16d459 99999999880544832,99999999572699520,100000000570498928
+RandomState mt19937 283 poisson -1.0 10000 ! ValueError lam < 0 or lam is NaN
+RandomState mt19937 284 poisson nan 10000 ! ValueError lam < 0 or lam is NaN
+RandomState mt19937 285 poisson 1e+19 10000 ! ValueError lam value too large
+RandomState mt19937 286 geometric 1.0 10000 libm 7ade140eeba45d1f 1,1,1
+RandomState mt19937 287 geometric 0.5 10000 libm 198e9e46e3c9982c 1,2,4
+RandomState mt19937 288 geometric 0.3 10000 libm fd101a84fdd9cd6c 3,4,5
+RandomState mt19937 289 geometric 0.05 10000 libm 77afd819219f8e11 26,15,4
+RandomState mt19937 290 geometric 1e-10 10000 libm d8422b3b0c845b80 3193964514,3044362698,13591345863
+RandomState mt19937 291 geometric 1e-30 10000 libm 4cce750a2231f2b5 -9223372036854775808,-9223372036854775808,-9223372036854775808
+RandomState mt19937 292 geometric 0.0 10000 ! ValueError p <= 0, p > 1 or p contains NaNs
+RandomState mt19937 293 geometric 1.5 10000 ! ValueError p <= 0, p > 1 or p contains NaNs
+RandomState mt19937 294 zipf 1.05 10000 libm 02ec995afcadae13 3783570978,228391557,8626305898
+RandomState mt19937 295 zipf 2.0 10000 libm 160ee1cc422444e8 2,3,3
+RandomState mt19937 296 zipf 4.5 10000 libm 88d068249c5ebb0a 1,2,1
+RandomState mt19937 297 zipf 30.0 10000 libm 4c8a4f47a8446f9d 1,1,1
+RandomState mt19937 298 zipf 1.0 10000 ! ValueError a <= 1 or a is NaN
+RandomState mt19937 299 zipf nan 10000 ! ValueError a <= 1 or a is NaN
+RandomState mt19937 300 logseries 0.0 10000 libm 5ba9102459aeefe0 1,1,1
+RandomState mt19937 301 logseries 0.05 10000 libm c1de71019230c369 1,1,1
+RandomState mt19937 302 logseries 0.6 10000 libm f45055700f7a32e6 1,1,2
+RandomState mt19937 303 logseries 0.97 10000 libm 00be081648079b75 1,10,2
+RandomState mt19937 304 logseries 0.99999 10000 libm 5b92b93af8749738 12312,7,118
+RandomState mt19937 305 logseries 1.0 10000 ! ValueError p < 0, p >= 1 or p is NaN
+RandomState mt19937 306 logseries -0.1 10000 ! ValueError p < 0, p >= 1 or p is NaN
+RandomState mt19937 307 negative_binomial 5.0,0.3 10000 libm 6b678c962d34de40 7,11,18
+RandomState mt19937 308 negative_binomial 0.3,0.02 10000 libm 379fbc3fe4b3d866 16,7,10
+RandomState mt19937 309 negative_binomial 100000.0,0.5 10000 libm 1e1bc44c86b21b38 100178,99955,100164
+RandomState mt19937 310 negative_binomial 3.0,1.0 10000 libm 7d3cbe4ff79d8da2 0,0,0
+RandomState mt19937 311 negative_binomial 0.0,0.5 10000 ! ValueError n <= 0
+RandomState mt19937 312 negative_binomial 1.0,1.5 10000 ! ValueError p < 0, p > 1 or p is NaN
+RandomState mt19937 313 negative_binomial 1.0,0.0 10000 libm 61f9ff48be0e1437 -9223372036854775808,-9223372036854775808,-9223372036854775808
+RandomState mt19937 314 binomial 10,0.3 10000 libm cbccdd3e82db5041 5,3,2
+RandomState mt19937 315 binomial 10,0.8 10000 libm 2c9c64e14bf48959 8,9,9
+RandomState mt19937 316 binomial 100,0.4 10000 libm 0f98571cc5f1ef6b 32,43,38
+RandomState mt19937 317 binomial 100,0.9 10000 libm b2d7a273bd30a3a5 92,88,84
+RandomState mt19937 318 binomial 0,0.5 10000 libm 8e5cf351508e559f 0,0,0
+RandomState mt19937 319 binomial 7,0.0 10000 libm 39a1e791ff377c02 0,0,0
+RandomState mt19937 320 binomial 7,1.0 10000 libm 134cd7178d5a943e 7,7,7
+RandomState mt19937 321 binomial 1000000000,0.3 10000 libm 749b7cdc1341f579 300009179,300041021,300014944
+RandomState mt19937 322 binomial 1000000000000000,1e-14 10000 libm 23b486febb4049a9 9,7,8
+RandomState mt19937 323 binomial 61,0.5 10000 libm b134be9035e2fc37 27,30,30
+RandomState mt19937 324 binomial 3000,0.5 10000 libm e4042756a146a6a9 1475,1485,1487
+RandomState mt19937 325 binomial 100000000000000000,0.7 10000 libm 61d6afc38bfae60e 70000000034284748,69999999950723576,70000000006522668
+RandomState mt19937 326 binomial -1,0.5 10000 ! ValueError n < 0
+RandomState mt19937 327 binomial 5,-0.5 10000 ! ValueError p < 0, p > 1 or p is NaN
+RandomState mt19937 328 binomial 5,nan 10000 ! ValueError p < 0, p > 1 or p is NaN
+RandomState mt19937 329 hypergeometric 10,5,3 10000 libm decadf5fbe977eea 3,1,3
+RandomState mt19937 330 hypergeometric 50,60,40 10000 libm 9017907016b05d6d 15,20,21
+RandomState mt19937 331 hypergeometric 15,3,17 10000 libm 3821c23da6d0c3a4 15,14,15
+RandomState mt19937 332 hypergeometric 3,15,17 10000 libm c3141a78981de267 3,3,3
+RandomState mt19937 333 hypergeometric 1000000,10000,100000 10000 libm dd18d7abed558b01 98988,99074,99035
+RandomState mt19937 334 hypergeometric 1000000,10000,1009999 10000 libm e41b206007b51b59 999999,999999,999999
+RandomState mt19937 335 hypergeometric 5,0,4 10000 libm ed996598e87bcd5a 4,4,4
+RandomState mt19937 336 hypergeometric 0,5,4 10000 libm 803b375d50819537 0,0,0
+RandomState mt19937 337 hypergeometric 100,9000,3000 10000 libm fa0dccc5744492f0 29,26,29
+RandomState mt19937 338 hypergeometric -1,5,1 10000 ! ValueError ngood < 0
+RandomState mt19937 339 hypergeometric 5,-1,1 10000 ! ValueError nbad < 0
+RandomState mt19937 340 hypergeometric 5,5,11 10000 ! ValueError ngood + nbad < nsample
+RandomState mt19937 341 hypergeometric 5,5,-1 10000 ! ValueError nsample < 1 or nsample is NaN
+RandomState mt19937 342 hypergeometric 5,5,0 10000 ! ValueError nsample < 1 or nsample is NaN
+RandomState mt19937 343 hypergeometric 1000000000000,10000000000000,100000000000 10000 libm 3a88d54c89dbf851 9090890174,9090817654,9090952650
+RandomState mt19937 344 tomaxint - 10000 exact dcc765f37ce68afa 2895085836854770680,7096200031636503075,2796107936704006722

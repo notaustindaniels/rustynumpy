@@ -209,6 +209,19 @@ pub(crate) fn sign<R: Real>(a: R, b: R) -> R {
     Float::copysign(Float::abs(a), b)
 }
 
+/// Fortran's `MAX(a, b)` the way gfortran compiles it: `b` unless `a > b`. That
+/// decides what becomes of NaN, on which some of LAPACK's branches depend.
+#[inline(always)]
+pub(crate) fn fmax<R: Real>(a: R, b: R) -> R {
+    if a > b { a } else { b }
+}
+
+/// Fortran's `MIN(a, b)`: `b` unless `a < b`. See [`fmax`].
+#[inline(always)]
+pub(crate) fn fmin<R: Real>(a: R, b: R) -> R {
+    if a < b { a } else { b }
+}
+
 /// Shorthand for a literal in generic code.
 #[inline(always)]
 pub(crate) fn lit<R: Real>(x: f64) -> R {

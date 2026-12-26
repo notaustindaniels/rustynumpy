@@ -101,6 +101,20 @@ pub fn set_max_level(max: SimdLevel) -> SimdLevel {
     level
 }
 
+/// Runs a test at every level that this machine supports. Tests of results that depend
+/// on the level must use this function, which lets only one of them run at a time.
+#[cfg(test)]
+pub(crate) fn at_every_level(mut test: impl FnMut(SimdLevel)) {
+    static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    for level in SimdLevel::ALL {
+        if set_max_level(level) == level {
+            test(level);
+        }
+    }
+    set_max_level(SimdLevel::Avx512Spr);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

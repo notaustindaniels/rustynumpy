@@ -60,12 +60,22 @@ impl<F: FftFloat> Fftblue<F> {
         // SAFETY: both buffers hold `n2` numbers and `One0` needs no CPU features.
         let result = unsafe {
             let (p1, p2) = (tbkf.as_mut_ptr().cast(), other.as_mut_ptr().cast());
-            plan.passes::<F::One0, true>(p1, p2)
+            plan.passes::<F::One0, true>(1, p1, p2)
         };
-        let result = if result == tbkf.as_mut_ptr().cast() { &tbkf } else { &other };
+        let result = if result == tbkf.as_mut_ptr().cast() {
+            &tbkf
+        } else {
+            &other
+        };
         let mut bkf = vec_with_capacity(n2 / 2 + 1)?;
         bkf.extend_from_slice(&result[..n2 / 2 + 1]);
-        Ok(Fftblue { n, n2, plan, bk, bkf })
+        Ok(Fftblue {
+            n,
+            n2,
+            plan,
+            bk,
+            bkf,
+        })
     }
 
     /// Bytes of heap memory held.
@@ -95,20 +105,39 @@ impl<F: FftFloat> Fftblue<F> {
             let bk = self.bk.as_ptr().cast();
             // initialize a_k and FFT it
             let (p1, p2) = (work, work.add(2 * self.n2));
-            M::Isa::call(ChirpIn::<F, M, FWD> { n: self.n, n2: self.n2, c, bk, akf: p1 });
-            let akf = self.plan.passes::<M, true>(p1, p2);
+            M::Isa::call(ChirpIn::<F, M, FWD> {
+                n: self.n,
+                n2: self.n2,
+                c,
+                bk,
+                akf: p1,
+            });
+            let akf = self.plan.passes::<M, true>(1, p1, p2);
             let other = if akf == p1 { p2 } else { p1 };
             // do the convolution
             let bkf = self.bkf.as_ptr().cast();
             if FWD {
-                M::Isa::call(Convolve::<F, M, false> { n2: self.n2, akf, bkf });
+                M::Isa::call(Convolve::<F, M, false> {
+                    n2: self.n2,
+                    akf,
+                    bkf,
+                });
             } else {
-                M::Isa::call(Convolve::<F, M, true> { n2: self.n2, akf, bkf });
+                M::Isa::call(Convolve::<F, M, true> {
+                    n2: self.n2,
+                    akf,
+                    bkf,
+                });
             }
             // inverse FFT
-            let akf = self.plan.passes::<M, false>(akf, other);
+            let akf = self.plan.passes::<M, false>(1, akf, other);
             // multiply by b_k
-            M::Isa::call(ChirpOut::<F, M, FWD> { n: self.n, akf, bk, c });
+            M::Isa::call(ChirpOut::<F, M, FWD> {
+                n: self.n,
+                akf,
+                bk,
+                c,
+            });
         }
         c
     }
@@ -178,7 +207,15 @@ impl<F: FftFloat, M: Mode<F>, const FWD: bool> Kernel for ChirpIn<F, M, FWD> {
         let Self { n, n2, c, bk, akf } = self;
         // SAFETY: the caller provides `n` and `n2 >= n` complex numbers.
         unsafe {
-            for_span::<F, M, _>(0, n, Chirp::<F, M::E, FWD> { src: c, bk, dst: akf });
+            for_span::<F, M, _>(
+                0,
+                n,
+                Chirp::<F, M::E, FWD> {
+                    src: c,
+                    bk,
+                    dst: akf,
+                },
+            );
             // Zero unless the first number is not finite; then everything
             // becomes NaN, as in the C++ code.
             let zero = [(*akf).scale(F::ZERO), (*akf.add(1)).scale(F::ZERO)];
@@ -204,7 +241,17 @@ impl<F: FftFloat, M: Mode<F>, const FWD: bool> Kernel for ChirpOut<F, M, FWD> {
     unsafe fn run(self) {
         let Self { n, akf, bk, c } = self;
         // SAFETY: the caller provides `n` complex numbers.
-        unsafe { for_span::<F, M, _>(0, n, Chirp::<F, M::E, FWD> { src: akf, bk, dst: c }) }
+        unsafe {
+            for_span::<F, M, _>(
+                0,
+                n,
+                Chirp::<F, M::E, FWD> {
+                    src: akf,
+                    bk,
+                    dst: c,
+                },
+            )
+        }
     }
 }
 
@@ -222,7 +269,9 @@ impl<F: FftFloat, E: Elem<F>, const FWD: bool> Span<F> for Chirp<F, E, FWD> {
         // SAFETY: guaranteed by the caller.
         unsafe {
             let bk = V::load_tw(self.bk.add(2 * m));
-            V::load(self.src.add(2 * m)).mul_tw::<FWD>(bk).store(self.dst.add(2 * m));
+            V::load(self.src.add(2 * m))
+                .mul_tw::<FWD>(bk)
+                .store(self.dst.add(2 * m));
         }
     }
 }
@@ -241,9 +290,17 @@ impl<F: FftFloat, M: Mode<F>, const FWD: bool> Kernel for Convolve<F, M, FWD> {
         let Self { n2, akf, bkf } = self;
         // SAFETY: `akf` holds `n2` numbers and `bkf` `n2 / 2 + 1`.
         unsafe {
-            let single = Chirp::<F, M::E, FWD> { src: akf, bk: bkf, dst: akf };
+            let single = Chirp::<F, M::E, FWD> {
+                src: akf,
+                bk: bkf,
+                dst: akf,
+            };
             single.step::<M::O>(0);
-            for_span::<F, M, _>(1, n2.div_ceil(2), ConvolvePair::<F, M::E, FWD> { n2, akf, bkf });
+            for_span::<F, M, _>(
+                1,
+                n2.div_ceil(2),
+                ConvolvePair::<F, M::E, FWD> { n2, akf, bkf },
+            );
             if n2 & 1 == 0 {
                 single.step::<M::O>(n2 / 2);
             }

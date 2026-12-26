@@ -132,11 +132,7 @@ impl<'a> NullPolicy<'a> {
 
     /// `_center`, `_ljust` and `_rjust`; `ufunc` is the name.
     pub fn pad(&self, ufunc: &str) -> NullAction {
-        self.propagate(|| {
-            Error::value(format!(
-                "Cannot {ufunc} null that is not a nan-like value"
-            ))
-        })
+        self.propagate(|| Error::value(format!("Cannot {ufunc} null that is not a nan-like value")))
     }
 
     /// `_zfill`
@@ -318,4 +314,112 @@ pub fn incompatible_nulls(repr1: &str, repr2: &str) -> Error {
     Error::type_error(format!(
         "Cannot find a compatible null string value for null strings '{repr1}' and '{repr2}'"
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NA: NullPolicy<'static> = NullPolicy::string(b"na");
+
+    /// What each kind of null leads to: `d`efault, `n`ull, `f`alse or `!`.
+    fn summary(action: impl Fn(&NullPolicy<'_>) -> NullAction) -> String {
+        [
+            NullPolicy::UNSET,
+            NullPolicy::NAN_LIKE,
+            NA,
+            NullPolicy::OTHER,
+        ]
+        .iter()
+        .map(|policy| match action(policy) {
+            UseDefault => 'd',
+            Null => 'n',
+            False => 'f',
+            Fail(_) => '!',
+        })
+        .collect()
+    }
+
+    /// `tests/reference` compares the behaviour of all ufuncs with NumPy,
+    /// except for nulls without an `na_object`: NumPy never creates them.
+    #[test]
+    fn all_ufuncs() {
+        assert_eq!(summary(|p| p.add()), "dnd!");
+        assert_eq!(summary(|p| p.multiply()), "dnd!");
+        assert_eq!(summary(|p| p.pad("_center")), "dnd!");
+        assert_eq!(summary(|p| p.zfill()), "dnd!");
+        assert_eq!(summary(|p| p.strip_whitespace()), "dnd!");
+        assert_eq!(summary(|p| p.strip_chars("_strip_chars", false)), "dnd!");
+        assert_eq!(summary(|p| p.strip_chars("_strip_chars", true)), "d!d!");
+        assert_eq!(summary(|p| p.comparison(CompareOp::Eq)), "dfdd");
+        assert_eq!(summary(|p| p.comparison(CompareOp::Ne)), "dfdd");
+        assert_eq!(summary(|p| p.comparison(CompareOp::Lt)), "dfd!");
+        assert_eq!(summary(|p| p.comparison(CompareOp::Ge)), "dfd!");
+        assert_eq!(summary(|p| p.predicate("isalpha")), "!fd!");
+        assert_eq!(summary(|p| p.str_len()), "!!d!");
+        assert_eq!(summary(|p| p.find("find")), "d!d!");
+        assert_eq!(summary(|p| p.tailmatch("endswith")), "dfd!");
+        assert_eq!(summary(|p| p.replace(false)), "dnd!");
+        assert_eq!(summary(|p| p.replace(true)), "d!d!");
+        assert_eq!(summary(|p| p.expandtabs()), "!!d!");
+        assert_eq!(summary(|p| p.partition("_partition")), "!!d!");
+        assert_eq!(summary(|p| p.slice()), "!!!!");
+    }
+
+    #[test]
+    fn default_strings() {
+        assert_eq!(NA.or_default(None), b"na");
+        assert_eq!(NA.or_default(Some(b"a")), b"a");
+        assert_eq!(NullPolicy::UNSET.or_default(None), b"");
+        assert_eq!(NullPolicy::default(), NullPolicy::UNSET);
+    }
+
+    #[test]
+    fn the_first_na_object_counts() {
+        let policies = [NullPolicy::UNSET, NA, NullPolicy::UNSET];
+        assert_eq!(NullPolicy::effective(policies), NA);
+        assert_eq!(NullPolicy::effective([]), NullPolicy::UNSET);
+    }
+
+    #[test]
+    fn order_of_nulls() {
+        use Ordering::{Equal, Greater, Less};
+        let (a, z) = (Some(&b"a"[..]), Some(&b"z"[..]));
+
+        let nan = NullPolicy::NAN_LIKE;
+        assert_eq!(nan.compare(a, z), Ok(Less));
+        assert_eq!(nan.compare(None, z), Ok(Greater));
+        assert_eq!(nan.compare(z, None), Ok(Less));
+        assert_eq!(nan.compare(None, None), Ok(Greater));
+
+        assert_eq!(NA.compare(None, a), Ok(Greater));
+        assert_eq!(NA.compare(None, z), Ok(Less));
+        assert_eq!(NA.compare(None, Some(b"na")), Ok(Equal));
+        assert_eq!(NullPolicy::UNSET.compare(None, Some(b"")), Ok(Equal));
+
+        assert_eq!(NullPolicy::OTHER.compare(z, a), Ok(Greater));
+        let error = NullPolicy::OTHER.compare(None, a).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "ValueError: Cannot compare null that is not a nan-like value"
+        );
+    }
+
+    #[test]
+    fn truth_values() {
+        assert!(NA.is_truthy(Some(b"a")) && !NA.is_truthy(Some(b"")));
+        assert!(NullPolicy::NAN_LIKE.is_truthy(None));
+        assert!(!NullPolicy::OTHER.is_truthy(None) && !NA.is_truthy(None));
+        assert!(NullPolicy::NAN_LIKE.is_nan(true) && !NullPolicy::NAN_LIKE.is_nan(false));
+        assert!(!NullPolicy::OTHER.is_nan(true));
+    }
+
+    #[test]
+    fn message_for_incompatible_nulls() {
+        assert_eq!(
+            incompatible_nulls("nan", "'na'").to_string(),
+            "TypeError: Cannot find a compatible null string value for null strings 'nan' and \
+             ''na''"
+        );
+    }
 }

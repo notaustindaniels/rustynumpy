@@ -1,0 +1,354 @@
+F d -1 '\x20' '' > @0
+S d -1 '\x20' '' >
+F d -1 ',' '' > @0
+S d -1 ',' '' >
+F d -1 ',' '\x20' ! ValueError: string or file could not be read to its end due to unmatched data
+S d -1 ',' '\x20' > -1.0
+F d -1 ',' '1,2,' > 1.0 2.0 @4
+S d -1 ',' '1,2,' > 1.0 2.0
+F d -1 ',' '1,2,\x20' ! ValueError: string or file could not be read to its end due to unmatched data
+S d -1 ',' '1,2,\x20' > 1.0 2.0 -1.0
+F d -1 ',' '1\x20,\x202,3\x20' > 1.0 2.0 3.0 @8
+S d -1 ',' '1\x20,\x202,3\x20' > 1.0 2.0 3.0
+F d -1 '\x20' '\x201\x20\x202\x0a3\x09' > 1.0 2.0 3.0 @8
+S d -1 '\x20' '\x201\x20\x202\x0a3\x09' > 1.0 2.0 3.0
+F d 2 '\x20' '1\x202\x203' > 1.0 2.0 @4
+S d 2 '\x20' '1\x202\x203' > 1.0 2.0
+F d 5 '\x20' '1\x202\x203' > 1.0 2.0 3.0 @5
+S d 5 '\x20' '1\x202\x203' > 1.0 2.0 3.0
+F d 0 '\x20' '1\x202\x203' > @0
+S d 0 '\x20' '1\x202\x203' >
+F l -1 '\x20' '1\x202.5\x203' ! ValueError: string or file could not be read to its end due to unmatched data
+S l -1 '\x20' '1\x202.5\x203' ! ValueError: string or file could not be read to its end due to unmatched data
+F l -1 '\x20' 'abc' ! ValueError: string or file could not be read to its end due to unmatched data
+S l -1 '\x20' 'abc' ! ValueError: string or file could not be read to its end due to unmatched data
+F D -1 '\x20' '1+2j\x203j\x204-5\x201+2\x201+j' ! ValueError: string or file could not be read to its end due to unmatched data
+S D -1 '\x20' '1+2j\x203j\x204-5\x201+2\x201+j' ! ValueError: string or file could not be read to its end due to unmatched data
+F F -1 ',' '1+2j,3\x20,inf+nanj' > 1.0,2.0 3.0,0.0 inf,nan @16
+S F -1 ',' '1+2j,3\x20,inf+nanj' > 1.0,2.0 3.0,0.0 inf,nan
+F ? -1 '\x20' '0\x201\x202\x20-1' > F T T T @8
+S ? -1 '\x20' '0\x201\x202\x20-1' > F T T T
+F b -1 '\x20' '127\x20128\x20-129\x20300' > 127 -128 127 44 @16
+S b -1 '\x20' '127\x20128\x20-129\x20300' > 127 -128 127 44
+F Q -1 '\x20' '18446744073709551615\x20-1\x2018446744073709551616' > 18446744073709551615 18446744073709551615 18446744073709551615 @44
+S Q -1 '\x20' '18446744073709551615\x20-1\x2018446744073709551616' > 18446744073709551615 18446744073709551615 18446744073709551615
+F e -1 '\x20' '65519\x2065520\x201e-8\x200.1\x20-0\x20nan' > 65504.0 inf 0.0 0.0999755859375 -0.0 nan @27
+S e -1 '\x20' '65519\x2065520\x201e-8\x200.1\x20-0\x20nan' > 65504.0 inf 0.0 0.0999755859375 -0.0 nan
+F d -1 '\x20' 'nan(12)\x20-inf\x20Infinity\x20infin\x201' > nan -inf inf inf 1.0 @29
+S d -1 '\x20' 'nan(12)\x20-inf\x20Infinity\x20infin\x201' ! ValueError: string or file could not be read to its end due to unmatched data
+F f -1 '\x20' '0.1\x201e39\x201e-46' > 0.10000000149011612 inf 0.0 @14
+S f -1 '\x20' '0.1\x201e39\x201e-46' > 0.10000000149011612 inf 0.0
+F g -1 ',' '\x20' ! ValueError: string or file could not be read to its end due to unmatched data
+S g -1 ',' '\x20' > 0.0
+F g -1 '\x20' '0x10\x20-0X1.8p3\x200x.fP-2\x200x1.fffffffffffff8\x200x1p20000\x201.5' ! ValueError: string or file could not be read to its end due to unmatched data
+S g -1 '\x20' '0x10\x20-0X1.8p3\x200x.fP-2\x200x1.fffffffffffff8\x200x1p20000\x201.5' > 16.0 -12.0 0.234375 2.0 inf 1.5
+F g -1 '\x20' 'nan(1)\x20-inf\x201e5' > nan -inf 100000.0 @15
+S g -1 '\x20' 'nan(1)\x20-inf\x201e5' > nan -inf 100000.0
+F g -1 '\x20' '0x1\x200x1p' ! ValueError: string or file could not be read to its end due to unmatched data
+S g -1 '\x20' '0x1\x200x1p' ! ValueError: string or file could not be read to its end due to unmatched data
+F ? 1 ';\x20' '1;\x200\x0a;\x200\x20' > T @3
+S ? 1 ';\x20' '1;\x200\x0a;\x200\x20' > T
+F ? -1 ',' '0' > F @1
+S ? -1 ',' '0' > F
+F ? -1 '\x20a\x20\x20b\x20' '0\x0a' > F @2
+S ? -1 '\x20a\x20\x20b\x20' '0\x0a' > F
+F ? 1 '\x20' '255\x0a' > T @4
+S ? 1 '\x20' '255\x0a' > T
+F ? -1 '-' '-14\x0a-nan-nanj\x2065-97' ! ValueError: string or file could not be read to its end due to unmatched data
+S ? -1 '-' '-14\x0a-nan-nanj\x2065-97' ! ValueError: string or file could not be read to its end due to unmatched data
+F ? -1 ',' '' > @0
+S ? -1 ',' '' >
+F ? -1 '\x20a\x20\x20b\x20' '1\x0a\x20a\x20\x20b\x200\x0a\x20a\x20\x20b\x200' > T F F @17
+S ? -1 '\x20a\x20\x20b\x20' '1\x0a\x20a\x20\x20b\x200\x0a\x20a\x20\x20b\x200' > T F F
+F ? 3 '-' '5469' > T @4
+S ? 3 '-' '5469' > T
+F ? -1 '\x20' '36' > T @2
+S ? -1 '\x20' '36' > T
+F b -1 '\x20' '30\x20' > 30 @3
+S b -1 '\x20' '30\x20' > 30
+F b -1 '\x0a,\x09' '' > @0
+S b -1 '\x0a,\x09' '' >
+F b 1 '\x20a\x20\x20b\x20' '114\x20a\x20\x20b\x20115\x20a\x20\x20b\x2061\x0a\x20a\x20\x20b\x206' > 114 @9
+S b 1 '\x20a\x20\x20b\x20' '114\x20a\x20\x20b\x20115\x20a\x20\x20b\x2061\x0a\x20a\x20\x20b\x206' > 114
+F b -1 '\x20' 'iNf\x20' ! ValueError: string or file could not be read to its end due to unmatched data
+S b -1 '\x20' 'iNf\x20' ! ValueError: string or file could not be read to its end due to unmatched data
+F b 0 '\x20,' '69\x0a\x20,39\x20\x20,40\x0a\x20,48\x20\x20,84' > @0
+S b 0 '\x20,' '69\x0a\x20,39\x20\x20,40\x0a\x20,48\x20\x20,84' >
+F b 3 ',' '37,24\x20,74\x0a,83' > 37 24 74 @11
+S b 3 ',' '37,24\x20,74\x0a,83' > 37 24 74
+F b 1 '\x0a,\x09' '-19\x0a,\x0942\x0a,\x0927\x0a\x0a,\x0934\x0a,\x0962' > -19 @6
+S b 1 '\x0a,\x09' '-19\x0a,\x0942\x0a,\x0927\x0a\x0a,\x0934\x0a,\x0962' > -19
+F b -1 ',' '8,90' > 8 90 @4
+S b -1 ',' '8,90' > 8 90
+F b 0 '\x20' '72\x20\x2020x55\x20\x208634' > @0
+S b 0 '\x20' '72\x20\x2020x55\x20\x208634' >
+F B -1 '\x0a,\x09' '93\x0a,\x0921\x20' > 93 21 @8
+S B -1 '\x0a,\x09' '93\x0a,\x0921\x20' > 93 21
+F B -1 'ab' '26\x20ab69\x20ab21\x20' > 26 69 21 @13
+S B -1 'ab' '26\x20ab69\x20ab21\x20' > 26 69 21
+F B -1 ';\x20' '0' > 0 @1
+S B -1 ';\x20' '0' > 0
+F B 1 '\x0a,\x09' '4\x0a\x0a,\x09100\x20\x0a,\x09110' > 4 @5
+S B 1 '\x0a,\x09' '4\x0a\x0a,\x09100\x20\x0a,\x09110' > 4
+F B 0 '1' '16' > @0
+S B 0 '1' '16' >
+F B 1 '\x09' '22\x20\x0943\x0a' > 22 @4
+S B 1 '\x09' '22\x20\x0943\x0a' > 22
+F B -1 '-' '21\x0a-16\x20' > 21 16 @7
+S B -1 '-' '21\x0a-16\x20' > 21 16
+F B 0 ',' '55\x0a,47\x20,73,94' > @0
+S B 0 ',' '55\x0a,47\x20,73,94' >
+F B 3 ',' '1491,51\x0ax63' ! ValueError: string or file could not be read to its end due to unmatched data
+S B 3 ',' '1491,51\x0ax63' ! ValueError: string or file could not be read to its end due to unmatched data
+F h -1 '\x20' '1+2j\x20\x20122\x2073\x0a' ! ValueError: string or file could not be read to its end due to unmatched data
+S h -1 '\x20' '1+2j\x20\x20122\x2073\x0a' ! ValueError: string or file could not be read to its end due to unmatched data
+F h -1 '\x20,' '-7' > -7 @2
+S h -1 '\x20,' '-7' > -7
+F h 1 '\x20' '58\x0a' > 58 @3
+S h 1 '\x20' '58\x0a' > 58
+F h 0 ';\x20' '11\x0a;\x20109\x20' > @0
+S h 0 ';\x20' '11\x0a;\x20109\x20' >
+F h -1 'ab' '1_000108\x20ab3jab99ab-3\x20' ! ValueError: string or file could not be read to its end due to unmatched data
+S h -1 'ab' '1_000108\x20ab3jab99ab-3\x20' ! ValueError: string or file could not be read to its end due to unmatched data
+F h 1 'ab' '36\x20' > 36 @3
+S h 1 'ab' '36\x20' > 36
+F h -1 '\x20a\x20\x20b\x20' 'inf\x20a\x20\x20b\x2015\x20\x2077\x20\x20a\x20\x20b\x20112\x0a' ! ValueError: string or file could not be read to its end due to unmatched data
+S h -1 '\x20a\x20\x20b\x20' 'inf\x20a\x20\x20b\x2015\x20\x2077\x20\x20a\x20\x20b\x20112\x0a' ! ValueError: string or file could not be read to its end due to unmatched data
+F h -1 '\x20' '44\x20\x2016' > 44 16 @6
+S h -1 '\x20' '44\x20\x2016' > 44 16
+F h 1 ';\x20' '103\x20' > 103 @4
+S h 1 ';\x20' '103\x20' > 103
+F H -1 '\x20' '8\x0a' > 8 @2
+S H -1 '\x20' '8\x0a' > 8
+F H -1 ';\x20' '58;\x20109;\x2011;\x2055\x0a' > 58 109 11 55 @16
+S H -1 ';\x20' '58;\x20109;\x2011;\x2055\x0a' > 58 109 11 55
+F H 3 '\x20' '76\x0a' > 76 @3
+S H 3 '\x20' '76\x0a' > 76
+F H 1 '\x09' '00012\x20\x0996\x0982\x20' > 12 @7
+S H 1 '\x09' '00012\x20\x0996\x0982\x20' > 12
+F H -1 '\x20' '54\x2043' > 54 43 @5
+S H -1 '\x20' '54\x2043' > 54 43
+F H 3 '1' '64\x0ax97' ! ValueError: string or file could not be read to its end due to unmatched data
+S H 3 '1' '64\x0ax97' ! ValueError: string or file could not be read to its end due to unmatched data
+F H 1 '\x20,' '9223372036854775807\x20' > 65535 @20
+S H 1 '\x20,' '9223372036854775807\x20' > 65535
+F H -1 '1' '108\x20191115122\x0a189' > 108 20082 89 @17
+S H -1 '1' '108\x20191115122\x0a189' > 108 20082 89
+F H -1 '\x20a\x20\x20b\x20' '' > @0
+S H -1 '\x20a\x20\x20b\x20' '' >
+F i 1 '\x20' '' > @0
+S i 1 '\x20' '' >
+F i -1 '\x20a\x20\x20b\x20' '77\x20\x20a\x20\x20b\x2050\x20a\x20\x20b\x200' > 77 50 0 @18
+S i -1 '\x20a\x20\x20b\x20' '77\x20\x20a\x20\x20b\x2050\x20a\x20\x20b\x200' > 77 50 0
+F i 3 '\x20' '87\x20\x2024\x2093' > 87 24 93 @9
+S i 3 '\x20' '87\x20\x2024\x2093' > 87 24 93
+F i -1 '\x20' '' > @0
+S i -1 '\x20' '' >
+F i -1 '\x20,' '104' > 104 @3
+S i -1 '\x20,' '104' > 104
+F i 1 '\x09' '107\x09106' > 107 @4
+S i 1 '\x09' '107\x09106' > 107
+F i 1 ',' '70\x0a' > 70 @3
+S i 1 ',' '70\x0a' > 70
+F i 0 '\x20a\x20\x20b\x20' '78\x20a\x20\x20b\x20112\x20a\x20\x20b\x201\x20a\x20\x20b\x2020' > @0
+S i 0 '\x20a\x20\x20b\x20' '78\x20a\x20\x20b\x20112\x20a\x20\x20b\x201\x20a\x20\x20b\x2020' >
+F i -1 ',' '73,44' > 73 44 @5
+S i -1 ',' '73,44' > 73 44
+F I 0 '\x09' '26\x20\x0947\x20\x0945\x09111\x20\x0952\x0a' > @0
+S I 0 '\x09' '26\x20\x0947\x20\x0945\x09111\x20\x0952\x0a' >
+F I 3 'ab' '48\x0a' > 48 @3
+S I 3 'ab' '48\x0a' > 48
+F I -1 '\x20' 'nan\x20\x20-19\x2093\x20\x201-2j\x20106\x20' ! ValueError: string or file could not be read to its end due to unmatched data
+S I -1 '\x20' 'nan\x20\x20-19\x2093\x20\x201-2j\x20106\x20' ! ValueError: string or file could not be read to its end due to unmatched data
+F I 1 '\x20a\x20\x20b\x20' '.\x20a\x20\x20b\x20102\x0a\x20a\x20\x20b\x2086\x20' ! ValueError: string or file could not be read to its end due to unmatched data
+S I 1 '\x20a\x20\x20b\x20' '.\x20a\x20\x20b\x20102\x0a\x20a\x20\x20b\x2086\x20' ! ValueError: string or file could not be read to its end due to unmatched data
+F I -1 ';\x20' '53\x0ax-5\x20;\x20114;\x201+2J;\x2014' ! ValueError: string or file could not be read to its end due to unmatched data
+S I -1 ';\x20' '53\x0ax-5\x20;\x20114;\x201+2J;\x2014' ! ValueError: string or file could not be read to its end due to unmatched data
+F I 1 '\x09' '' > @0
+S I 1 '\x09' '' >
+F I -1 '\x20' 'nan\x20.\x20\x2077\x20\x201E5\x20' ! ValueError: string or file could not be read to its end due to unmatched data
+S I -1 '\x20' 'nan\x20.\x20\x2077\x20\x201E5\x20' ! ValueError: string or file could not be read to its end due to unmatched data
+F I 1 '\x20' '86\x20\x2077\x207\x2027\x20\x2043' > 86 @4
+S I 1 '\x20' '86\x20\x2077\x207\x2027\x20\x2043' > 86
+F I -1 ';\x20' '' > @0
+S I -1 ';\x20' '' >
+F l -1 '\x09' '' > @0
+S l -1 '\x09' '' >
+F l 0 '\x20' '40\x0a\x2099' > @0
+S l 0 '\x20' '40\x0a\x2099' >
+F l 3 '\x09' '97' > 97 @2
+S l 3 '\x09' '97' > 97
+F l -1 ',' '59\x0a,112\x0a,12\x0a,24,115\x0a' > 59 112 12 24 115 @20
+S l -1 ',' '59\x0a,112\x0a,12\x0a,24,115\x0a' > 59 112 12 24 115
+F l 0 '-' '75-26\x20-86-76\x0a' > @0
+S l 0 '-' '75-26\x20-86-76\x0a' >
+F l 3 '\x20,' '' > @0
+S l 3 '\x20,' '' >
+F l 0 '\x20a\x20\x20b\x20' '106\x20a\x20\x20b\x2033\x20\x20a\x20\x20b\x2020\x20\x20a\x20\x20b\x20106' > @0
+S l 0 '\x20a\x20\x20b\x20' '106\x20a\x20\x20b\x2033\x20\x20a\x20\x20b\x2020\x20\x20a\x20\x20b\x20106' >
+F l -1 '\x20a\x20\x20b\x20' '29\x20a\x20\x20b\x2046\x0a\x20a\x20\x20b\x2026\x0a' > 29 46 26 @20
+S l -1 '\x20a\x20\x20b\x20' '29\x20a\x20\x20b\x2046\x0a\x20a\x20\x20b\x2026\x0a' > 29 46 26
+F l 1 '1' '20137191' > 20137191 @8
+S l 1 '1' '20137191' > 20137191
+F L -1 '1' '53' > 53 @2
+S L -1 '1' '53' > 53
+F L 3 '\x0a,\x09' '95\x0a,\x0959\x0a,\x0960\x20\x0a,\x0988\x20\x0a,\x09-17' > 95 59 60 @16
+S L 3 '\x0a,\x09' '95\x0a,\x0959\x0a,\x0960\x20\x0a,\x0988\x20\x0a,\x09-17' > 95 59 60
+F L 1 ',' '23' > 23 @2
+S L 1 ',' '23' > 23
+F L 3 '\x0a,\x09' '93\x0a,\x0912\x0a' > 93 12 @8
+S L 3 '\x0a,\x09' '93\x0a,\x0912\x0a' > 93 12
+F L 0 ',' '' > @0
+S L 0 ',' '' >
+F L 0 '\x20,' '66\x20,115\x20\x20,6373\x20' > @0
+S L 0 '\x20,' '66\x20,115\x20\x20,6373\x20' >
+F L -1 ',' '50' > 50 @2
+S L -1 ',' '50' > 50
+F L 0 '-' '18' > @0
+S L 0 '-' '18' >
+F L -1 '\x20' '103' > 103 @3
+S L -1 '\x20' '103' > 103
+F q -1 '\x0a,\x09' '15\x0a,\x0990' > 15 90 @7
+S q -1 '\x0a,\x09' '15\x0a,\x0990' > 15 90
+F q 0 ',' '115\x0a,15\x20,35' > @0
+S q 0 ',' '115\x0a,15\x20,35' >
+F q 3 '\x09' '38\x0a\x09101\x0a\x0912\x0a' > 38 101 12 @12
+S q 3 '\x09' '38\x0a\x09101\x0a\x0912\x0a' > 38 101 12
+F q -1 '\x0a,\x09' '75\x0a,\x09117\x0a,\x09NaN\x20' ! ValueError: string or file could not be read to its end due to unmatched data
+S q -1 '\x0a,\x09' '75\x0a,\x09117\x0a,\x09NaN\x20' ! ValueError: string or file could not be read to its end due to unmatched data
+F q -1 '-' '112' > 112 @3
+S q -1 '-' '112' > 112
+F q -1 '\x20' '6\x20119\x2016\x0a\x20113\x20' > 6 119 16 113 @14
+S q -1 '\x20' '6\x20119\x2016\x0a\x20113\x20' > 6 119 16 113
+F q 3 ',' '255,31,65536,-129\x0a,108\x0a' > 255 31 65536 @13
+S q 3 ',' '255,31,65536,-129\x0a,108\x0a' > 255 31 65536
+F q 3 '\x0a,\x09' '27\x0a' > 27 @3
+S q 3 '\x0a,\x09' '27\x0a' > 27
+F q -1 '\x20' '28\x2093\x0a' > 28 93 @6
+S q -1 '\x20' '28\x2093\x0a' > 28 93
+F Q -1 '1' '114\x20' > 114 @4
+S Q -1 '1' '114\x20' > 114
+F Q -1 ';\x20' '118\x0a' > 118 @4
+S Q -1 ';\x20' '118\x0a' > 118
+F Q -1 '\x0a,\x09' '24\x0a,\x09102\x0a,\x0921\x0a\x0a,\x0929\x20\x0a,\x0939\x0a' > 24 102 21 29 39 @26
+S Q -1 '\x0a,\x09' '24\x0a,\x09102\x0a,\x0921\x0a\x0a,\x0929\x20\x0a,\x0939\x0a' > 24 102 21 29 39
+F Q -1 ';\x20' '-9;\x20127\x20;\x20113' > 18446744073709551607 127 113 @13
+S Q -1 ';\x20' '-9;\x20127\x20;\x20113' > 18446744073709551607 127 113
+F Q -1 '1' '601104\x0a131108' > 601104 31108 @13
+S Q -1 '1' '601104\x0a131108' > 601104 31108
+F Q -1 '\x20' '-9\x20118\x0a\x20-1' > 18446744073709551607 118 18446744073709551615 @10
+S Q -1 '\x20' '-9\x20118\x0a\x20-1' > 18446744073709551607 118 18446744073709551615
+F Q 0 '\x20a\x20\x20b\x20' '69\x20a\x20\x20b\x2013\x0a' > @0
+S Q 0 '\x20a\x20\x20b\x20' '69\x20a\x20\x20b\x2013\x0a' >
+F Q -1 '\x0a,\x09' '112\x0a,\x09112x97\x20' ! ValueError: string or file could not be read to its end due to unmatched data
+S Q -1 '\x0a,\x09' '112\x0a,\x09112x97\x20' ! ValueError: string or file could not be read to its end due to unmatched data
+F Q -1 '\x0a,\x09' '32\x0a,\x0960\x0a,\x0961\x0a\x0a,\x098\x0a\x0a,\x09115' > 32 60 61 8 115 @24
+S Q -1 '\x0a,\x09' '32\x0a,\x0960\x0a,\x0961\x0a\x0a,\x098\x0a\x0a,\x09115' > 32 60 61 8 115
+F e 0 '\x09' '-5908884.201569208\x20\x09-110156.42268524108' > @0
+S e 0 '\x09' '-5908884.201569208\x20\x09-110156.42268524108' >
+F e 0 ';\x20' '-90331.8940702177\x20;\x2074\x20;\x204635353.2277033245;\x2025;\x2014368.236862111595' > @0
+S e 0 ';\x20' '-90331.8940702177\x20;\x2074\x20;\x204635353.2277033245;\x2025;\x2014368.236862111595' >
+F e 0 '\x0a,\x09' '128\x0a,\x09-9.803e-09\x20\x0a,\x091+2j)\x0a-9223372036854775808\x0a,\x090.015774669625\x20' > @0
+S e 0 '\x0a,\x09' '128\x0a,\x09-9.803e-09\x20\x0a,\x091+2j)\x0a-9223372036854775808\x0a,\x090.015774669625\x20' >
+F e 0 '-' '19570161.742754277\x20-0.000149337712-+-1\x0a' > @0
+S e 0 '-' '19570161.742754277\x20-0.000149337712-+-1\x0a' >
+F e -1 '\x20' '-0.00425574136\x209.7364457e-05\x20\x203.735978297967' > -0.0042572021484375 9.739398956298828e-05 3.736328125 @44
+S e -1 '\x20' '-0.00425574136\x209.7364457e-05\x20\x203.735978297967' > -0.0042572021484375 9.739398956298828e-05 3.736328125
+F e 3 ';\x20' '-4.3822911e-05\x20' > -4.380941390991211e-05 @15
+S e 3 ';\x20' '-4.3822911e-05\x20' > -4.380941390991211e-05
+F e 1 '\x20a\x20\x20b\x20' '-0.099678027994' > -0.09967041015625 @15
+S e 1 '\x20a\x20\x20b\x20' '-0.099678027994' > -0.09967041015625
+F e -1 '\x20' '298954.838158659\x0a\x20-0.017553541891' > inf -0.017547607421875 @33
+S e -1 '\x20' '298954.838158659\x0a\x20-0.017553541891' > inf -0.017547607421875
+F e -1 '-' '63-16\x20' > 63.0 16.0 @6
+S e -1 '-' '63-16\x20' > 63.0 16.0
+F f -1 ';\x20' '108165.84566895977\x0a;\x2010\x0a;\x20-11;\x202.837e-09;\x20-431259.3594745232' > 108165.84375 10.0 -11.0 2.8369999682809066e-09 -431259.375 @60
+S f -1 ';\x20' '108165.84566895977\x0a;\x2010\x0a;\x20-11;\x202.837e-09;\x20-431259.3594745232' > 108165.84375 10.0 -11.0 2.8369999682809066e-09 -431259.375
+F f 3 '\x0a,\x09' '1-2j\x20' ! ValueError: string or file could not be read to its end due to unmatched data
+S f 3 '\x0a,\x09' '1-2j\x20' ! ValueError: string or file could not be read to its end due to unmatched data
+F f -1 '\x20,' '-25449562.42111855\x0a\x20,889019.9858419313\x20,53\x2020\x20,16\x0a' ! ValueError: string or file could not be read to its end due to unmatched data
+S f -1 '\x20,' '-25449562.42111855\x0a\x20,889019.9858419313\x20,53\x2020\x20,16\x0a' ! ValueError: string or file could not be read to its end due to unmatched data
+F f -1 '\x20' '0.00016926597\x20-2.1182833e-05' > 0.0001692659716354683 -2.1182833734201267e-05 @28
+S f -1 '\x20' '0.00016926597\x20-2.1182833e-05' > 0.0001692659716354683 -2.1182833734201267e-05
+F f 3 ',' '14805285.191112103\x20,53\x0a106,1.680837e-06\x0a' ! ValueError: string or file could not be read to its end due to unmatched data
+S f 3 ',' '14805285.191112103\x20,53\x0a106,1.680837e-06\x0a' ! ValueError: string or file could not be read to its end due to unmatched data
+F f 0 '\x20,' '27\x20\x20,5.\x0a\x20,-4.956602336482' > @0
+S f 0 '\x20,' '27\x20\x20,5.\x0a\x20,-4.956602336482' >
+F f -1 'ab' '-47.247207863272ab3.3751e-08ab32767\x20' > -47.24720764160156 3.3751000216852844e-08 32767.0 @36
+S f -1 'ab' '-47.247207863272ab3.3751e-08ab32767\x20' > -47.24720764160156 3.3751000216852844e-08 32767.0
+F f -1 '1' '771-0.0025899011071-17' ! ValueError: string or file could not be read to its end due to unmatched data
+S f -1 '1' '771-0.0025899011071-17' ! ValueError: string or file could not be read to its end due to unmatched data
+F f 0 '\x20' '-13377.311719131196\x200.345289506678.585e-09\x0a\x20-0.499409938967\x20102' > @0
+S f 0 '\x20' '-13377.311719131196\x200.345289506678.585e-09\x0a\x20-0.499409938967\x20102' >
+F d 0 ';\x20' '-6.94652e-07\x0a;\x20-136.975764788873\x0a;\x20+' > @0
+S d 0 ';\x20' '-6.94652e-07\x0a;\x20-136.975764788873\x0a;\x20+' >
+F d 3 '\x09' '-2.070014108042\x09105\x20\x09111' > -2.070014108042 105.0 111.0 @24
+S d 3 '\x09' '-2.070014108042\x09105\x20\x09111' > -2.070014108042 105.0 111.0
+F d -1 '\x20,' '0.001205833924' > 0.001205833924 @14
+S d -1 '\x20,' '0.001205833924' > 0.001205833924
+F d -1 '\x20,' '17\x20,-10076.040574401792' > 17.0 -10076.040574401792 @23
+S d -1 '\x20,' '17\x20,-10076.040574401792' > 17.0 -10076.040574401792
+F d 0 ',' '117,0.018832329275' > @0
+S d 0 ',' '117,0.018832329275' >
+F d -1 '\x0a,\x09' '18446744073709551616\x0a\x0a,\x09-215.708202997606\x0a,\x09-26.567195308318\x20\x0a,\x0965535\x0a,\x09-0.344215493113\x0a' > 1.8446744073709552e+19 -215.708202997606 -26.567195308318 65535.0 -0.344215493113 @88
+S d -1 '\x0a,\x09' '18446744073709551616\x0a\x0a,\x09-215.708202997606\x0a,\x09-26.567195308318\x20\x0a,\x0965535\x0a,\x09-0.344215493113\x0a' > 1.8446744073709552e+19 -215.708202997606 -26.567195308318 65535.0 -0.344215493113
+F d 3 '-' '-16.111664978834\x0a--13\x0a-75\x0a-6462.494967446893\x20-64\x20' > -16.111664978834 -13.0 75.0 @27
+S d 3 '-' '-16.111664978834\x0a--13\x0a-75\x0a-6462.494967446893\x20-64\x20' > -16.111664978834 -13.0 75.0
+F d -1 '\x0a,\x09' '125\x20\x0a,\x0915574250.140425073' > 125.0 15574250.140425073 @25
+S d -1 '\x0a,\x09' '125\x20\x0a,\x0915574250.140425073' > 125.0 15574250.140425073
+F d -1 ';\x20' '831899.8854163357;\x2015\x20;\x20-7.0877e-08;\x200.005223335063\x20' > 831899.8854163357 15.0 -7.0877e-08 0.005223335063 @52
+S d -1 ';\x20' '831899.8854163357;\x2015\x20;\x20-7.0877e-08;\x200.005223335063\x20' > 831899.8854163357 15.0 -7.0877e-08 0.005223335063
+F g 0 ',' '-1.37e-10,-219.988302483606,-3.3906e-07,88\x20' > @0
+S g 0 ',' '-1.37e-10,-219.988302483606,-3.3906e-07,88\x20' >
+F g -1 '\x20,' '0.00044479618\x20,103\x20\x20,-2.508193e-06\x20,8.208e-09\x20,-12.134264341513\x20' > 0.00044479618 103.0 -2.508193e-06 8.208e-09 -12.134264341513 @64
+S g -1 '\x20,' '0.00044479618\x20,103\x20\x20,-2.508193e-06\x20,8.208e-09\x20,-12.134264341513\x20' > 0.00044479618 103.0 -2.508193e-06 8.208e-09 -12.134264341513
+F g 1 '1' '5092.28707239009' > 5092.28707239009 @16
+S g 1 '1' '5092.28707239009' > 5092.28707239009
+F g 3 '\x20' 'infinit\x0a\x20-5.677922e-06\x0a\x20nan\x0a' > inf -5.677922e-06 nan @28
+S g 3 '\x20' 'infinit\x0a\x20-5.677922e-06\x0a\x20nan\x0a' ! ValueError: string or file could not be read to its end due to unmatched data
+F g -1 '\x20a\x20\x20b\x20' '' > @0
+S g -1 '\x20a\x20\x20b\x20' '' >
+F g -1 '\x20' '-4.1583337e-05\x0a' > -4.1583337e-05 @15
+S g -1 '\x20' '-4.1583337e-05\x0a' > -4.1583337e-05
+F g -1 '\x20,' '1.7089e-08' > 1.7089e-08 @10
+S g -1 '\x20,' '1.7089e-08' > 1.7089e-08
+F g 1 '\x20' '-4.83e-10\x20-511816.48823769187\x0a\x20-5918931.362490886\x200.000461271071' > -4.83e-10 @10
+S g 1 '\x20' '-4.83e-10\x20-511816.48823769187\x0a\x20-5918931.362490886\x200.000461271071' > -4.83e-10
+F g -1 '1' '53.9085615391951-15.70790724300910.0001296852451-137534.82196566317\x2010.000587601815\x0a' ! ValueError: string or file could not be read to its end due to unmatched data
+S g -1 '1' '53.9085615391951-15.70790724300910.0001296852451-137534.82196566317\x2010.000587601815\x0a' ! ValueError: string or file could not be read to its end due to unmatched data
+F F -1 ',' '24368169.46496498\x0a' > 24368170.0,0.0 @18
+S F -1 ',' '24368169.46496498\x0a' > 24368170.0,0.0
+F F 1 '\x20' '45\x0a-7.57e-10\x200.002355986052\x20' > 45.0,0.0 @3
+S F 1 '\x20' '45\x0a-7.57e-10\x200.002355986052\x20' > 45.0,0.0
+F F 0 '\x20,' '121\x20,12x-16\x20,-1.0+0.5j\x20\x20,1.0+0.75j' > @0
+S F 0 '\x20,' '121\x20,12x-16\x20,-1.0+0.5j\x20\x20,1.0+0.75j' >
+F F 3 ',' '-12555.34148903361,-8.57326e-07\x0a' > -12555.341796875,0.0 -8.573259719923954e-07,0.0 @32
+S F 3 ',' '-12555.34148903361,-8.57326e-07\x0a' > -12555.341796875,0.0 -8.573259719923954e-07,0.0
+F F -1 ';\x20' '' > @0
+S F -1 ';\x20' '' >
+F F -1 '\x20a\x20\x20b\x20' '' > @0
+S F -1 '\x20a\x20\x20b\x20' '' >
+F F 1 '\x09' '-1.25+0.75j\x0918446744073709551616\x0a\x0998\x20\x09-4.79e-10\x0926\x0a' > -1.25,0.75 @12
+S F 1 '\x09' '-1.25+0.75j\x0918446744073709551616\x0a\x0998\x20\x09-4.79e-10\x0926\x0a' > -1.25,0.75
+F F 3 '\x20' '' > @0
+S F 3 '\x20' '' >
+F F 1 ';\x20' '-5\x0a;\x201.0+0.5j\x20;\x20-1.34006e-07;\x20-0.75+0.25j\x20' > -5.0,0.0 @5
+S F 1 ';\x20' '-5\x0a;\x201.0+0.5j\x20;\x20-1.34006e-07;\x20-0.75+0.25j\x20' > -5.0,0.0
+F D 1 '-' '-2.25+1.0j-113\x0a' > -2.25,1.0 @11
+S D 1 '-' '-2.25+1.0j-113\x0a' > -2.25,1.0
+F D 1 '\x20,' '-0.5+1.0j\x0a\x20,-0.08453291353\x20,7641059.904449598\x20,-1.25+1.0j\x20' > -0.5,1.0 @12
+S D 1 '\x20,' '-0.5+1.0j\x0a\x20,-0.08453291353\x20,7641059.904449598\x20,-1.25+1.0j\x20' > -0.5,1.0
+F D 0 '\x20' '0.5+0.5j\x202.0+0.375j\x0a\x20-7.9806157e-05' > @0
+S D 0 '\x20' '0.5+0.5j\x202.0+0.375j\x0a\x20-7.9806157e-05' >
+F D -1 ',' 'nan-nanj\x20-1.087232e-06\x20,77.15811593538,-0.002076247085\x20,-2147483649\x0a' ! ValueError: string or file could not be read to its end due to unmatched data
+S D -1 ',' 'nan-nanj\x20-1.087232e-06\x20,77.15811593538,-0.002076247085\x20,-2147483649\x0a' ! ValueError: string or file could not be read to its end due to unmatched data
+F D -1 ',' '-2.25+0.5j\x20,62' > -2.25,0.5 62.0,0.0 @14
+S D -1 ',' '-2.25+0.5j\x20,62' > -2.25,0.5 62.0,0.0
+F D -1 '\x20,' '31\x20,-3\x20\x20,-0.5+0.5j' > 31.0,0.0 -3.0,0.0 -0.5,0.5 @18
+S D -1 '\x20,' '31\x20,-3\x20\x20,-0.5+0.5j' > 31.0,0.0 -3.0,0.0 -0.5,0.5
+F D -1 '\x20,' '66\x0a' > 66.0,0.0 @3
+S D -1 '\x20,' '66\x0a' > 66.0,0.0
+F D 3 ',' '-2.25+0.875j\x0a,inf,7.403009e-06\x0a' > -2.25,0.875 inf,0.0 7.403009e-06,0.0 @31
+S D 3 ',' '-2.25+0.875j\x0a,inf,7.403009e-06\x0a' > -2.25,0.875 inf,0.0 7.403009e-06,0.0
+F D -1 '1' '(1+2j155\x0a\x20inf\x20' ! ValueError: string or file could not be read to its end due to unmatched data
+S D -1 '1' '(1+2j155\x0a\x20inf\x20' ! ValueError: string or file could not be read to its end due to unmatched data

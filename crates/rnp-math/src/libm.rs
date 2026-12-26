@@ -10,10 +10,14 @@
 //!   arguments NumPy never passes to the function. A call to a foreign function
 //!   only happens when the program makes it.
 //!
-//! `cbrt` and `fmod` need extra care: Rust's `compiler_builtins` defines both, and the
-//! linker prefers those over the shared libm. For `fmod` that makes no difference to
-//! results, only to speed, but its `cbrt` rounds differently. Asking for the symbol
-//! by its glibc version leaves only one candidate.
+//! A few functions need extra care. Asking for a symbol by its glibc version makes sure
+//! that it is the one NumPy uses:
+//!
+//! * Rust's `compiler_builtins` defines `cbrt` and `fmod`, and the linker prefers those
+//!   over the shared libm. For `fmod` that makes no difference to results, only to
+//!   speed, but its `cbrt` rounds differently.
+//! * glibc 2.29 introduced a second version of `log` and `log2`, which returns a NaN with
+//!   the other sign for negative numbers. NumPy's wheels are linked to the first.
 //!
 //! NumPy's `HAVE_CEXP`-style configuration is reproduced as well: with glibc and
 //! on macOS the complex functions are the C library's, elsewhere they are the
@@ -21,8 +25,8 @@
 
 use crate::complex::Complex;
 
-/// Declares libm functions by the glibc version that introduced them, on x86-64 and
-/// on AArch64. Elsewhere, and in static executables, the plain name has to do.
+/// Declares libm functions by glibc version, on x86-64 and on AArch64. Elsewhere, and in
+/// static executables, the plain name has to do.
 macro_rules! glibc_versioned {
     ($($name:ident $x86:literal $arm:literal ($($arg:ident: $t:ty),*) -> $ret:ty;)*) => {
         unsafe extern "C" {$(
@@ -53,6 +57,7 @@ macro_rules! glibc_versioned {
 macro_rules! c_math {
     (
         unary { $($unary:ident: $u64:ident $u32:ident;)* }
+        versioned { $($versioned:ident: $v64:ident $v32:ident;)* }
         binary { $($binary:ident: $b64:ident $b32:ident;)* }
         complex { $($complex:ident: $c64:ident $c32:ident, $msun:ident;)* }
     ) => {
@@ -80,8 +85,8 @@ macro_rules! c_math {
             fn from_raw_bits(bits: u64) -> Self;
 
             $(fn $unary(self) -> Self;)*
+            $(fn $versioned(self) -> Self;)*
             $(fn $binary(self, y: Self) -> Self;)*
-            fn c_cbrt(self) -> Self;
             fn c_fmod(self, y: Self) -> Self;
             fn c_hypot(self, y: Self) -> Self;
             $(fn $complex(z: Complex<Self>) -> Complex<Self>;)*
@@ -95,6 +100,8 @@ macro_rules! c_math {
                 $(pub safe fn $u32(x: f32) -> f32;)*
                 $(pub safe fn $b64(x: f64, y: f64) -> f64;)*
                 $(pub safe fn $b32(x: f32, y: f32) -> f32;)*
+                pub safe fn logf(x: f32) -> f32;
+                pub safe fn log2f(x: f32) -> f32;
                 pub safe fn hypot(x: f64, y: f64) -> f64;
                 #[cfg_attr(target_env = "msvc", link_name = "_hypotf")]
                 pub safe fn hypotf(x: f32, y: f32) -> f32;
@@ -102,6 +109,8 @@ macro_rules! c_math {
             glibc_versioned! {
                 cbrt "cbrt@GLIBC_2.2.5" "cbrt@GLIBC_2.17" (x: f64) -> f64;
                 cbrtf "cbrtf@GLIBC_2.2.5" "cbrtf@GLIBC_2.17" (x: f32) -> f32;
+                log "log@GLIBC_2.2.5" "log@GLIBC_2.17" (x: f64) -> f64;
+                log2 "log2@GLIBC_2.2.5" "log2@GLIBC_2.17" (x: f64) -> f64;
                 fmod "fmod@GLIBC_2.2.5" "fmod@GLIBC_2.17" (x: f64, y: f64) -> f64;
                 fmodf "fmodf@GLIBC_2.2.5" "fmodf@GLIBC_2.17" (x: f32, y: f32) -> f32;
             }
@@ -148,8 +157,8 @@ macro_rules! c_math {
             #[inline] fn raw_bits(self) -> u64 { self.to_bits() }
             #[inline] fn from_raw_bits(bits: u64) -> f64 { f64::from_bits(bits) }
             $(#[inline] fn $unary(self) -> f64 { ffi::$u64(self) })*
+            $(#[inline] fn $versioned(self) -> f64 { ffi::$v64(self) })*
             $(#[inline] fn $binary(self, y: f64) -> f64 { ffi::$b64(self, y) })*
-            #[inline] fn c_cbrt(self) -> f64 { ffi::cbrt(self) }
             #[inline] fn c_fmod(self, y: f64) -> f64 { ffi::fmod(self, y) }
             #[inline] fn c_hypot(self, y: f64) -> f64 { ffi::hypot(self, y) }
             $(#[inline] fn $complex(z: Complex<f64>) -> Complex<f64> { cffi::$c64(z) })*
@@ -164,8 +173,8 @@ macro_rules! c_math {
             #[inline] fn raw_bits(self) -> u64 { self.to_bits() as u64 }
             #[inline] fn from_raw_bits(bits: u64) -> f32 { f32::from_bits(bits as u32) }
             $(#[inline] fn $unary(self) -> f32 { ffi::$u32(self) })*
+            $(#[inline] fn $versioned(self) -> f32 { ffi::$v32(self) })*
             $(#[inline] fn $binary(self, y: f32) -> f32 { ffi::$b32(self, y) })*
-            #[inline] fn c_cbrt(self) -> f32 { ffi::cbrtf(self) }
             #[inline] fn c_fmod(self, y: f32) -> f32 { ffi::fmodf(self, y) }
             #[inline] fn c_hypot(self, y: f32) -> f32 { ffi::hypotf(self, y) }
             $(#[inline] fn $complex(z: Complex<f32>) -> Complex<f32> { cffi::$c32(z) })*
@@ -222,10 +231,13 @@ c_math! {
         c_exp: exp expf;
         c_exp2: exp2 exp2f;
         c_expm1: expm1 expm1f;
-        c_log: log logf;
-        c_log2: log2 log2f;
         c_log10: log10 log10f;
         c_log1p: log1p log1pf;
+    }
+    versioned {
+        c_cbrt: cbrt cbrtf;
+        c_log: log logf;
+        c_log2: log2 log2f;
     }
     binary {
         c_atan2: atan2 atan2f;
@@ -257,14 +269,25 @@ mod tests {
 
     #[test]
     #[cfg(all(target_os = "linux", target_env = "gnu", target_arch = "x86_64"))]
-    fn cbrt_is_glibcs() {
+    fn versions_of_functions() {
         // The correctly rounded result, which `compiler_builtins` gives, ends in 4.
         assert_eq!(3.7f64.c_cbrt(), 1.5466803737720356);
+        // The new versions return a negative NaN.
+        if cfg!(not(target_feature = "crt-static")) {
+            assert!((-1.0f64).c_log().is_sign_positive());
+            assert!((-1.0f64).c_log2().is_sign_positive());
+        }
     }
 
     #[test]
     fn opaque_is_the_identity() {
-        for bits in [0u64, 1, 0x3ff0_0000_0000_0000, 0x7ff0_0000_0000_0000, 0xfff8_0000_0000_0001] {
+        for bits in [
+            0u64,
+            1,
+            0x3ff0_0000_0000_0000,
+            0x7ff0_0000_0000_0000,
+            0xfff8_0000_0000_0001,
+        ] {
             assert_eq!(f64::from_bits(bits).opaque().to_bits(), bits);
         }
         for bits in [0u32, 1, 0x3f80_0000, 0x7f80_0000, 0xffc0_0001] {

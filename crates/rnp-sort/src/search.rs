@@ -7,6 +7,7 @@
 use crate::error::{IndexOutOfRange, Side};
 use crate::key::SortKey;
 use core::cmp::Ordering;
+use core::hint::select_unpredictable;
 
 /// Number of keys that are searched together.
 ///
@@ -162,7 +163,7 @@ unsafe fn search<T: SortKey, const RIGHT: bool>(
                         return Err(IndexOutOfRange);
                     };
                     let right = goes_right::<T, RIGHT>(&middle, &key_at(i));
-                    ret_at(i).write_unaligned(base + right as isize * half);
+                    ret_at(i).write_unaligned(select_unpredictable(right, base + half, base));
                 }
             }
         }
@@ -215,12 +216,26 @@ impl<E: core::fmt::Display> core::fmt::Display for SearchError<E> {
 
 impl<E: core::fmt::Debug + core::fmt::Display> std::error::Error for SearchError<E> {}
 
+/// Tells the CPU to load what is at `p` in the background.
+#[inline(always)]
+pub(crate) fn prefetch(p: *const u8) {
+    #[cfg(target_arch = "x86_64")]
+    {
+        use core::arch::x86_64::{_MM_HINT_T0, _mm_prefetch};
+        // SAFETY: this is a hint, which has no effect if the address is invalid.
+        unsafe { _mm_prefetch::<_MM_HINT_T0>(p.cast()) }
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    let _ = p;
+}
+
 /// `npy_binsearch` and `npy_argbinsearch`: one key after the other, with a
 /// comparison function. `element` returns a pointer to the `i`-th smallest
-/// element, or fails if its index is invalid.
+/// element, or fails if its index is invalid. `expect` announces a call of it.
 #[inline(always)]
 pub(crate) unsafe fn generic_search<E>(
     element: impl Fn(isize) -> Option<*const u8>,
+    expect: impl Fn(isize),
     key: *const u8,
     ret: *mut u8,
     arr_len: isize,
@@ -256,6 +271,10 @@ pub(crate) unsafe fn generic_search<E>(
 
             while min < max {
                 let middle = min + ((max - min) >> 1);
+                // In a large array each step waits for the memory. Load both elements
+                // that can be next while comparing this one.
+                expect(min + ((middle - min) >> 1));
+                expect(middle + 1 + ((max - middle - 1) >> 1));
                 let Some(item) = element(middle) else {
                     return Err(SearchError::IndexOutOfRange);
                 };

@@ -1,8 +1,8 @@
 //! The building blocks of the vector quicksort and quickselect of values.
 //!
 //! Ported from `xss-common-qsort.h`, `xss-pivot-selection.hpp` and
-//! `xss-common-comparators.hpp`. The recursive drivers are in the `drivers!` macro
-//! of the parent module.
+//! `xss-common-comparators.hpp`. The recursive drivers are in the `value_drivers!`
+//! macro of the parent module.
 //!
 //! The partitioning follows Bramas, "A Novel Hybrid Quicksort Algorithm Vectorized
 //! using AVX-512 on Intel Skylake", and Blacher et al., "Fast and Robust Vectorized
@@ -34,12 +34,6 @@ pub(super) struct Split<K> {
     pub(super) biggest: K,
 }
 
-/// Whether a key is NaN: NaN is the only value above the largest key.
-#[inline(always)]
-pub(super) fn is_nan<V: Vector>(key: V::Key) -> bool {
-    V::MAX.less(&key)
-}
-
 /// Moves NaN to the end of the array and returns the number of other keys
 /// (`move_nans_to_end_of_array`).
 ///
@@ -50,15 +44,19 @@ pub(super) unsafe fn move_nans_to_end<V: Vector>(v: *mut V::Key, n: usize) -> us
     let (mut i, mut j) = (0, n - 1);
     unsafe {
         while i < j {
-            if is_nan::<V>(*v.add(i)) {
+            if V::is_nan(*v.add(i)) {
                 ptr::swap(v.add(i), v.add(j));
                 j -= 1;
             } else {
                 i += 1;
+                // Nothing happens to registers without NaN.
+                while i + V::LANES <= j && !V::any_nan(V::load(v.add(i))) {
+                    i += V::LANES;
+                }
             }
         }
         // The key where both indices meet has not been checked yet.
-        i + !is_nan::<V>(*v.add(i)) as usize
+        i + !V::is_nan(*v.add(i)) as usize
     }
 }
 
@@ -171,6 +169,22 @@ pub(super) fn max<K: SortKey>(a: K, b: K) -> K {
 /// Most registers that are held aside or processed at once.
 const MAX_UNROLL: usize = 8;
 
+/// Expands to `$body` for each `$i` in `0..$n`, where `$n` is a constant of at most
+/// 8. Leaving this to the compiler ends with registers being spilled to the stack.
+macro_rules! unroll {
+    ($n:expr, |$i:ident| $body:expr) => {
+        unroll!(@ $n, $i, $body, 0 1 2 3 4 5 6 7)
+    };
+    (@ $n:expr, $i:ident, $body:expr, $($k:literal)*) => {{
+        $(if const { $k < $n } {
+            #[allow(non_upper_case_globals)]
+            const $i: usize = $k;
+            $body;
+        })*
+    }};
+}
+pub(super) use unroll;
+
 /// Moves the keys below `pivot` to the front (`partition_unrolled` and
 /// `partition`).
 ///
@@ -214,9 +228,9 @@ pub(super) unsafe fn partition<V: Vector>(
             high: right,
         };
         if n < 3 * V::UNROLL * V::LANES {
-            state.run(left, right, 1);
+            state.run::<false>(left, right);
         } else {
-            state.run(left, right, V::UNROLL);
+            state.run::<true>(left, right);
         }
         Split {
             mid: state.low,
@@ -256,11 +270,12 @@ impl<V: Vector> Partition<V> {
         }
     }
 
-    /// Partitions `v[left..right]`, a positive multiple of `LANES` keys, `unroll`
-    /// registers at a time.
+    /// Partitions `v[left..right]`, a positive multiple of `LANES` keys. If `WIDE`
+    /// it handles `UNROLL` registers at a time, which there have to be two of.
     #[inline(always)]
-    unsafe fn run(&mut self, mut left: usize, mut right: usize, unroll: usize) {
+    unsafe fn run<const WIDE: bool>(&mut self, mut left: usize, mut right: usize) {
         let v = self.v;
+        let unroll = if WIDE { V::UNROLL } else { 1 };
         let block = unroll * V::LANES;
         unsafe {
             if right - left == V::LANES {
@@ -288,27 +303,13 @@ impl<V: Vector> Partition<V> {
             while left != right {
                 // Read from the side with less free space, so that the next
                 // writes cannot reach keys that have not been read.
-                let from = if self.high - right < left - self.low {
+                if self.high - right < left - self.low {
                     right -= block;
-                    for i in 0..unroll {
-                        let next = v.wrapping_add(right + i * V::LANES).wrapping_sub(block);
-                        _mm_prefetch::<_MM_HINT_T0>(next.cast());
-                    }
-                    right
+                    let ahead = v.wrapping_add(right).wrapping_sub(block);
+                    self.put_block::<WIDE>(right, ahead);
                 } else {
                     left += block;
-                    for i in 0..unroll {
-                        let next = v.wrapping_add(left + i * V::LANES);
-                        _mm_prefetch::<_MM_HINT_T0>(next.cast());
-                    }
-                    left - block
-                };
-                let mut regs = [self.pivot; MAX_UNROLL];
-                for i in 0..unroll {
-                    regs[i] = V::load(v.add(from + i * V::LANES));
-                }
-                for i in 0..unroll {
-                    self.put(regs[i]);
+                    self.put_block::<WIDE>(left - block, v.wrapping_add(left));
                 }
             }
             for i in 0..unroll {
@@ -320,6 +321,21 @@ impl<V: Vector> Partition<V> {
             for i in 0..odd {
                 self.put(held_odd[i]);
             }
+        }
+    }
+
+    /// Partitions the block at `from`, and prefetches the one at `ahead`.
+    #[inline(always)]
+    unsafe fn put_block<const WIDE: bool>(&mut self, from: usize, ahead: *mut V::Key) {
+        unsafe {
+            unroll!(if WIDE { V::UNROLL } else { 1 }, |i| {
+                _mm_prefetch::<_MM_HINT_T0>(ahead.wrapping_add(i * V::LANES).cast())
+            });
+            let mut regs = [self.pivot; MAX_UNROLL];
+            unroll!(if WIDE { V::UNROLL } else { 1 }, |i| {
+                regs[i] = V::load(self.v.add(from + i * V::LANES))
+            });
+            unroll!(if WIDE { V::UNROLL } else { 1 }, |i| self.put(regs[i]));
         }
     }
 }

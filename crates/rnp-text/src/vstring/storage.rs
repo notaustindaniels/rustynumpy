@@ -17,8 +17,9 @@
 //! The size of every arena allocation is stored in front of it, in one byte up
 //! to 255 bytes and in a `usize` above.
 //!
-//! The loops are written against the [`Storage`] trait, so that they also work
-//! for elements that are stored in a different way.
+//! [`AllocatorGuard`] has the safe interface to all of this.  The loops use the
+//! [`Storage`] trait instead, so that they also work for elements that are
+//! stored in a different way.
 
 use std::alloc::{Layout, alloc, alloc_zeroed, dealloc};
 use std::cell::UnsafeCell;
@@ -241,14 +242,7 @@ impl PackedString {
     #[inline]
     fn short_text_mut(&mut self) -> &mut [u8; MAX_SHORT_SIZE] {
         // SAFETY: as above.
-        unsafe {
-            &mut *self
-                .words
-                .as_mut_ptr()
-                .cast::<u8>()
-                .add(TEXT_START)
-                .cast()
-        }
+        unsafe { &mut *self.words.as_mut_ptr().cast::<u8>().add(TEXT_START).cast() }
     }
 }
 
@@ -321,6 +315,29 @@ impl Arena {
         self.buffer.get(offset..offset.checked_add(size)?)
     }
 
+    /// The text of an element, or `None` for null (`NpyString_load`).
+    #[inline]
+    fn load<'s>(&'s self, s: &'s PackedString) -> Result<Option<&'s [u8]>, StorageError> {
+        match s.value() {
+            Value::Null => Ok(None),
+            Value::Text(text) => Ok(Some(text)),
+            Value::Arena(offset, size) => match self.get(offset, size) {
+                Some(text) => Ok(Some(text)),
+                None => Err(StorageError::Load),
+            },
+        }
+    }
+
+    /// Makes an element null (`NpyString_pack_null`).
+    #[inline]
+    fn write_null(&mut self, s: &mut PackedString) -> Result<(), StorageError> {
+        self.free(s)?;
+        // The other flags stay: they are needed to find out later whether
+        // there is a place in the arena.
+        s.set_flag_byte(s.flag_byte() | MISSING);
+        Ok(())
+    }
+
     #[inline]
     fn get_mut(&mut self, offset: usize, size: usize) -> Option<&mut [u8]> {
         self.buffer.get_mut(offset..offset.checked_add(size)?)
@@ -349,7 +366,9 @@ impl Arena {
                 unsafe { dealloc(offset as *mut u8, heap_layout(size)) };
                 s.words[OFFSET_WORD] = 0;
             } else {
-                self.get_mut(offset, size).ok_or(StorageError::Free)?.fill(0);
+                self.get_mut(offset, size)
+                    .ok_or(StorageError::Free)?
+                    .fill(0);
             }
             s.set_long_size(0);
         }
@@ -487,11 +506,7 @@ fn heap_layout(size: usize) -> Layout {
 }
 
 /// Moves an element to the heap.  The memory is initialised only if `zeroed`.
-fn allocate_heap(
-    s: &mut PackedString,
-    size: usize,
-    zeroed: bool,
-) -> Result<*mut u8, StorageError> {
+fn allocate_heap(s: &mut PackedString, size: usize, zeroed: bool) -> Result<*mut u8, StorageError> {
     debug_assert!(0 < size && size <= MAX_SIZE);
     let layout = heap_layout(size);
     // SAFETY: the size is not zero.
@@ -619,7 +634,9 @@ impl Allocator {
     #[inline]
     pub fn try_lock(&self) -> Option<AllocatorGuard<'_>> {
         // Not `then_some`: a guard must not be dropped without the lock.
-        self.lock.try_lock().then(|| AllocatorGuard { allocator: self })
+        self.lock
+            .try_lock()
+            .then(|| AllocatorGuard { allocator: self })
     }
 
     /// Access without locking; the borrow checker ensures that there is no
@@ -695,14 +712,7 @@ impl<'a> AllocatorGuard<'a> {
     /// The text of an element, or `None` for null (`NpyString_load`).
     #[inline]
     pub fn load<'s>(&'s self, s: &'s PackedString) -> Result<Option<&'s [u8]>, StorageError> {
-        match s.value() {
-            Value::Null => Ok(None),
-            Value::Text(text) => Ok(Some(text)),
-            Value::Arena(offset, size) => match self.arena().get(offset, size) {
-                Some(text) => Ok(Some(text)),
-                None => Err(StorageError::Load),
-            },
-        }
+        self.arena().load(s)
     }
 
     /// Replaces the value of an element (`NpyString_pack`).
@@ -718,11 +728,7 @@ impl<'a> AllocatorGuard<'a> {
     /// Makes an element null (`NpyString_pack_null`).
     #[inline]
     pub fn pack_null(&mut self, s: &mut PackedString) -> Result<(), StorageError> {
-        self.arena_mut().free(s)?;
-        // The other flags stay: they are needed to find out later whether
-        // there is a place in the arena.
-        s.set_flag_byte(s.flag_byte() | MISSING);
-        Ok(())
+        self.arena_mut().write_null(s)
     }
 
     /// Replaces the value of an element by `size` zero bytes and returns them,
@@ -749,7 +755,7 @@ impl<'a> AllocatorGuard<'a> {
     pub fn dup(&mut self, s: &PackedString, out: &mut PackedString) -> Result<(), StorageError> {
         let (offset, size) = match s.value() {
             Value::Null => return self.pack_null(out),
-            Value::Text(text) => return self.pack(out, text),
+            Value::Text(text) => return self.dup_text(s, text, out),
             Value::Arena(offset, size) => (offset, size),
         };
         // The arena may move, so copy by offset.
@@ -760,7 +766,10 @@ impl<'a> AllocatorGuard<'a> {
             write_short(out, size)[..size].copy_from_slice(&arena.buffer[offset..offset + size]);
             return Ok(());
         }
-        match arena.allocate_long(out, size).ok_or(StorageError::Allocate)? {
+        match arena
+            .allocate_long(out, size)
+            .ok_or(StorageError::Allocate)?
+        {
             Target::Arena(target) => {
                 arena.get(target, size).ok_or(StorageError::Load)?;
                 arena.buffer.copy_within(offset..offset + size, target);
@@ -784,8 +793,24 @@ impl<'a> AllocatorGuard<'a> {
     ) -> Result<(), StorageError> {
         match other.load(s)? {
             None => self.pack_null(out),
-            Some(text) => self.pack(out, text),
+            Some(text) => self.dup_text(s, text, out),
         }
+    }
+
+    /// Copies the element `s` with the given text, which is not in this arena.
+    #[inline]
+    fn dup_text(
+        &mut self,
+        s: &PackedString,
+        text: &[u8],
+        out: &mut PackedString,
+    ) -> Result<(), StorageError> {
+        if s.is_short() && !text.is_empty() {
+            self.free(out)?;
+            out.words = s.words;
+            return Ok(());
+        }
+        self.pack(out, text)
     }
 
     /// Whether two elements that belong to this allocator have the same place
@@ -853,15 +878,17 @@ impl<'a> OperandGuards<'a> {
             .map(|i| &self.guards[i])
     }
 
-    /// The guards of all operands, as the loops expect them.
-    pub fn storage(&self) -> Vec<Option<&AllocatorGuard<'a>>> {
-        (0..self.operands.len()).map(|i| self.get(i)).collect()
+    /// The locked allocators of all operands, as the loops expect them.
+    pub fn storage(&self) -> Vec<Option<&Allocator>> {
+        (0..self.operands.len())
+            .map(|i| Some(self.get(i)?.allocator()))
+            .collect()
     }
 }
 
 /// A way to store the elements of a StringDType array.
 ///
-/// [`AllocatorGuard`] implements NumPy's; the loops accept any other.
+/// [`Allocator`] implements NumPy's; the loops accept any other.
 ///
 /// # Safety
 /// `load` must return text that stays valid and unchanged until one of the
@@ -876,6 +903,16 @@ pub unsafe trait Storage {
     /// element of this storage, or of one that shares memory with it, has been
     /// written.
     unsafe fn load(&self, element: *const u8) -> Result<Option<&[u8]>, StorageError>;
+
+    /// Whether the element at `element` is null.
+    ///
+    /// # Safety
+    /// As for [`load`](Self::load).
+    #[inline]
+    unsafe fn is_null(&self, element: *const u8) -> bool {
+        // SAFETY: guaranteed by the caller.
+        matches!(unsafe { self.load(element) }, Ok(None))
+    }
 
     /// Replaces the element at `element`.
     ///
@@ -893,24 +930,28 @@ pub unsafe trait Storage {
     unsafe fn store_null(&self, element: *mut u8) -> Result<(), StorageError>;
 }
 
+/// The allocator has to be locked, which is one way to make sure that nobody
+/// else accesses it: see [`OperandGuards::storage`].
 // SAFETY: strings are only moved or freed by the other methods.
-unsafe impl Storage for AllocatorGuard<'_> {
+unsafe impl Storage for Allocator {
     #[inline]
     unsafe fn load(&self, element: *const u8) -> Result<Option<&[u8]>, StorageError> {
+        // SAFETY: the caller guarantees that nobody writes to the element or
+        // the arena as long as the result is in use.
+        unsafe { (*self.arena.get()).load(PackedString::from_ptr(element)) }
+    }
+
+    #[inline]
+    unsafe fn is_null(&self, element: *const u8) -> bool {
         // SAFETY: guaranteed by the caller.
-        self.load(unsafe { PackedString::from_ptr(element) })
+        unsafe { PackedString::from_ptr(element) }.is_null()
     }
 
     #[inline]
     unsafe fn store(&self, element: *mut u8, text: &[u8]) -> Result<(), StorageError> {
-        // SAFETY: the guard holds the lock, and the caller guarantees that
-        // nobody uses the arena or references into it.
-        let (arena, s) = unsafe {
-            (
-                &mut *self.allocator.arena.get(),
-                PackedString::from_mut_ptr(element),
-            )
-        };
+        // SAFETY: the caller guarantees that nobody else uses the element, the
+        // arena, or references into it.
+        let (arena, s) = unsafe { (&mut *self.arena.get(), PackedString::from_mut_ptr(element)) };
         arena.free(s)?;
         arena.write(s, text)
     }
@@ -918,14 +959,373 @@ unsafe impl Storage for AllocatorGuard<'_> {
     #[inline]
     unsafe fn store_null(&self, element: *mut u8) -> Result<(), StorageError> {
         // SAFETY: as above.
-        let (arena, s) = unsafe {
-            (
-                &mut *self.allocator.arena.get(),
-                PackedString::from_mut_ptr(element),
-            )
-        };
-        arena.free(s)?;
-        s.set_flag_byte(s.flag_byte() | MISSING);
-        Ok(())
+        unsafe { (*self.arena.get()).write_null(PackedString::from_mut_ptr(element)) }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+    use std::thread;
+
+    /// Elements of one array, which free their strings at the end.
+    struct Array {
+        allocator: Allocator,
+        elements: Vec<PackedString>,
+    }
+
+    impl Array {
+        fn new(len: usize) -> Self {
+            Array {
+                allocator: Allocator::new(),
+                elements: (0..len).map(|_| PackedString::EMPTY).collect(),
+            }
+        }
+
+        fn pack(&mut self, i: usize, text: &[u8]) {
+            let mut guard = self.allocator.lock();
+            guard.pack(&mut self.elements[i], text).unwrap();
+            assert_eq!(guard.load(&self.elements[i]), Ok(Some(text)));
+            assert_eq!(self.elements[i].len(), text.len());
+        }
+
+        fn load(&self, i: usize) -> Option<Vec<u8>> {
+            let guard = self.allocator.lock();
+            guard.load(&self.elements[i]).unwrap().map(<[u8]>::to_vec)
+        }
+
+        fn flags(&self, i: usize) -> u8 {
+            self.elements[i].flag_byte()
+        }
+    }
+
+    impl Drop for Array {
+        fn drop(&mut self) {
+            let mut guard = self.allocator.lock();
+            for s in &mut self.elements {
+                guard.free(s).unwrap();
+            }
+        }
+    }
+
+    const SHORT: u8 = INITIALIZED | OUTSIDE_ARENA;
+    const HEAP: u8 = INITIALIZED | OUTSIDE_ARENA | LONG;
+
+    #[test]
+    fn layout_is_that_of_numpy() {
+        assert_eq!(size_of::<PackedString>(), 2 * size_of::<usize>());
+        assert_eq!(align_of::<PackedString>(), align_of::<usize>());
+        let mut array = Array::new(1);
+        assert_eq!(array.elements[0].words, [0, 0]);
+        assert_eq!(array.load(0).unwrap(), b"");
+        assert!(array.elements[0].is_empty() && !array.elements[0].is_null());
+
+        array.pack(0, b"abc");
+        // SAFETY: all bytes are initialised.
+        let bytes: [u8; size_of::<PackedString>()] =
+            unsafe { std::mem::transmute(array.elements[0].words) };
+        if cfg!(target_endian = "little") {
+            assert_eq!(bytes[..3], *b"abc");
+            assert_eq!(bytes[MAX_SHORT_SIZE], SHORT | 3);
+        } else {
+            assert_eq!(bytes[1..4], *b"abc");
+            assert_eq!(bytes[0], SHORT | 3);
+        }
+    }
+
+    #[test]
+    fn new_elements_fill_the_arena() {
+        let sizes = [0, 1, 15, 16, 17, 254, 255, 256, 257, 5000, 16];
+        let mut array = Array::new(sizes.len());
+        let mut cursor = 0;
+        for (i, &size) in sizes.iter().enumerate() {
+            let text = vec![b'a' + i as u8; size];
+            array.pack(i, &text);
+            let (flags, header) = match size {
+                // The element stays as it was.
+                0 => (0, None),
+                1..=15 => (SHORT | size as u8, None),
+                16..=255 => (INITIALIZED, Some(1)),
+                _ => (INITIALIZED | LONG, Some(WORD)),
+            };
+            assert_eq!(array.flags(i), flags, "size {size}");
+            if let Some(header) = header {
+                assert_eq!(array.elements[i].words[OFFSET_WORD], cursor + header);
+                cursor += header + size;
+            }
+            let (arena_size, used) = array.allocator.arena_usage();
+            assert_eq!(used, cursor);
+            assert!(arena_size >= used);
+        }
+        for (i, &size) in sizes.iter().enumerate() {
+            assert_eq!(array.load(i).unwrap(), vec![b'a' + i as u8; size]);
+        }
+    }
+
+    #[test]
+    fn arena_grows_by_a_quarter() {
+        let mut array = Array::new(3);
+        array.pack(0, &[b'x'; 99]);
+        assert_eq!(array.allocator.arena_usage(), (125, 100));
+        array.pack(1, &[b'x'; 24]);
+        assert_eq!(array.allocator.arena_usage(), (125, 125));
+        array.pack(2, &[b'x'; 300]);
+        assert_eq!(array.allocator.arena_usage(), (541, 433));
+    }
+
+    #[test]
+    fn overwritten_strings_stay_in_the_arena_if_they_fit() {
+        for size in [100, 1000] {
+            let mut array = Array::new(1);
+            array.pack(0, &vec![b'a'; size]);
+            let in_arena = array.flags(0);
+            assert_eq!(in_arena & OUTSIDE_ARENA, 0);
+            let usage = array.allocator.arena_usage();
+
+            // Neither a shorter string nor null or the empty string gives up
+            // the place.
+            array.pack(0, &vec![b'b'; size - 80]);
+            assert_eq!(array.flags(0), in_arena);
+            array.pack(0, b"");
+            assert_eq!(array.flags(0), in_arena);
+            array
+                .allocator
+                .lock()
+                .pack_null(&mut array.elements[0])
+                .unwrap();
+            assert_eq!(array.flags(0), in_arena | MISSING);
+            assert_eq!(array.load(0), None);
+            array.pack(0, &vec![b'c'; size]);
+            assert_eq!(array.flags(0), in_arena);
+            assert_eq!(array.allocator.arena_usage(), usage);
+
+            // A longer string moves to the heap and stays there.
+            array.pack(0, &vec![b'd'; size + 1]);
+            assert_eq!(array.flags(0), HEAP);
+            array.pack(0, &vec![b'e'; size]);
+            assert_eq!(array.flags(0), HEAP);
+            assert_eq!(array.allocator.arena_usage(), usage);
+        }
+    }
+
+    #[test]
+    fn short_strings_forget_the_arena() {
+        let mut array = Array::new(1);
+        array.pack(0, &[b'a'; 100]);
+        array.pack(0, b"short");
+        assert_eq!(array.flags(0), SHORT | 5);
+        array.pack(0, &[b'b'; 16]);
+        assert_eq!(array.flags(0), HEAP);
+        array.pack(0, b"");
+        assert_eq!(array.flags(0), SHORT);
+        array
+            .allocator
+            .lock()
+            .pack_null(&mut array.elements[0])
+            .unwrap();
+        assert_eq!(array.flags(0), SHORT | MISSING);
+        assert!(array.elements[0].is_null() && array.elements[0].is_empty());
+        array.pack(0, b"0123456789abcde");
+        assert_eq!(array.flags(0), SHORT | 15);
+    }
+
+    #[test]
+    fn freed_text_is_overwritten_with_zeros() {
+        let mut array = Array::new(2);
+        array.pack(0, &[b'a'; 20]);
+        array.pack(1, &[b'b'; 20]);
+        let mut guard = array.allocator.lock();
+        for _ in 0..2 {
+            guard.free(&mut array.elements[0]).unwrap();
+            assert_eq!(guard.load(&array.elements[0]), Ok(Some(&b""[..])));
+            assert_eq!(
+                guard.arena().buffer[..22],
+                *b"\x14\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x14"
+            );
+        }
+        assert_eq!(guard.load(&array.elements[1]), Ok(Some(&[b'b'; 20][..])));
+    }
+
+    #[test]
+    fn new_strings_are_zero() {
+        let mut array = Array::new(1);
+        for size in [0, 5, 15, 300, 299, 301, 16, 0, 40] {
+            let mut guard = array.allocator.lock();
+            let text = guard.new_empty(&mut array.elements[0], size).unwrap();
+            assert_eq!(text, vec![0; size]);
+            text.fill(b'x');
+            let expected = vec![b'x'; size];
+            assert_eq!(guard.load(&array.elements[0]), Ok(Some(&expected[..])));
+        }
+    }
+
+    #[test]
+    fn copies() {
+        let texts: [&[u8]; 5] = [b"", b"short", &[b'm'; 100], &[b'l'; 1000], &[b'h'; 200]];
+        let mut source = Array::new(texts.len() + 1);
+        for (i, text) in texts.iter().enumerate() {
+            source.pack(i, text);
+        }
+        // Move the last one to the heap.
+        source.pack(4, &[b'h'; 201]);
+        source.pack(4, texts[4]);
+        let null = texts.len();
+        let mut guard = source.allocator.lock();
+        guard.pack_null(&mut source.elements[null]).unwrap();
+
+        // Targets that are new, in the arena, or on the heap.
+        for state in 0..3 {
+            let mut other = Allocator::new();
+            for i in 0..=texts.len() {
+                let expected = texts.get(i).copied();
+
+                let mut copy = PackedString::EMPTY;
+                let prepare = |guard: &mut AllocatorGuard<'_>, copy: &mut PackedString| {
+                    for size in [150, 151].iter().take(state) {
+                        guard.pack(copy, &vec![b'?'; *size]).unwrap();
+                    }
+                };
+                prepare(&mut guard, &mut copy);
+                guard.dup(&source.elements[i], &mut copy).unwrap();
+                assert_eq!(guard.load(&copy), Ok(expected));
+                assert!(!guard.share_memory(&copy, &source.elements[i]));
+                assert!(
+                    expected.is_none_or(|text| text.len() < 16) || guard.share_memory(&copy, &copy)
+                );
+                guard.free(&mut copy).unwrap();
+
+                let mut copy = PackedString::EMPTY;
+                let mut other = other.get_mut();
+                prepare(&mut other, &mut copy);
+                other
+                    .dup_from(&guard, &source.elements[i], &mut copy)
+                    .unwrap();
+                assert_eq!(other.load(&copy), Ok(expected));
+                other.free(&mut copy).unwrap();
+            }
+        }
+        for (s, text) in source.elements.iter().zip(texts) {
+            assert_eq!(guard.load(s), Ok(Some(text)));
+        }
+    }
+
+    #[test]
+    fn elements_of_another_allocator_are_harmless() {
+        let mut array = Array::new(3);
+        array.pack(0, &[b'a'; 1000]);
+        array.pack(1, &[b'b'; 100]);
+        let other = Allocator::new();
+        let mut guard = other.lock();
+        for s in &mut array.elements[..2] {
+            assert_eq!(guard.load(s), Err(StorageError::Load));
+            let mut copy = PackedString::EMPTY;
+            assert_eq!(guard.dup(s, &mut copy), Err(StorageError::Load));
+            assert_eq!(guard.pack(s, b"new"), Err(StorageError::Free));
+            assert_eq!(guard.pack_null(s), Err(StorageError::Free));
+            assert_eq!(guard.free(s), Err(StorageError::Free));
+        }
+        // Still there.
+        drop(guard);
+        assert_eq!(array.load(0).unwrap(), [b'a'; 1000]);
+        assert_eq!(
+            StorageError::Free.in_ufunc("add").to_string(),
+            "MemoryError: Failed to deallocate string in add"
+        );
+    }
+
+    #[test]
+    fn locks() {
+        let mut allocator = Allocator::new();
+        let guard = allocator.lock();
+        assert!(allocator.try_lock().is_none());
+        drop(guard);
+        let guard = allocator.try_lock().unwrap();
+        assert!(allocator.try_lock().is_none());
+        assert!(std::ptr::eq(guard.allocator(), &allocator));
+
+        // Separate calls to lock and unlock.
+        std::mem::forget(guard);
+        assert!(allocator.try_lock().is_none());
+        // SAFETY: the lock is still held.
+        drop(unsafe { allocator.assume_locked() });
+        assert!(allocator.try_lock().is_some());
+        let mut s = PackedString::EMPTY;
+        allocator.get_mut().pack(&mut s, &[b'x'; 50]).unwrap();
+        assert_eq!(allocator.arena_usage().1, 51);
+    }
+
+    #[test]
+    fn several_allocators() {
+        let allocators = [Allocator::new(), Allocator::new()];
+        let [a, b] = &allocators;
+        for operands in [
+            [Some(a), None, Some(b), Some(a)],
+            [Some(b), None, Some(a), Some(b)],
+        ] {
+            assert!(
+                lock_order(&operands)
+                    .iter()
+                    .map(|&x| std::ptr::from_ref(x))
+                    .is_sorted()
+            );
+            let guards = lock_all(&operands);
+            assert!(a.try_lock().is_none() && b.try_lock().is_none());
+            let storage = guards.storage();
+            assert_eq!(storage.len(), 4);
+            for (storage, operand) in storage.iter().zip(operands) {
+                assert_eq!(
+                    storage.map(std::ptr::from_ref),
+                    operand.map(std::ptr::from_ref)
+                );
+            }
+            assert!(guards.get(1).is_none() && guards.get(4).is_none());
+        }
+        assert!(a.try_lock().is_some() && b.try_lock().is_some());
+        assert!(
+            lock_all(&[None, None])
+                .storage()
+                .iter()
+                .all(Option::is_none)
+        );
+    }
+
+    #[test]
+    fn threads_do_not_deadlock_or_interfere() {
+        const THREADS: usize = 4;
+        const ROUNDS: usize = 500;
+        let allocators = Arc::new([Allocator::new(), Allocator::new()]);
+        let threads: Vec<_> = (0..THREADS)
+            .map(|t| {
+                let allocators = Arc::clone(&allocators);
+                thread::spawn(move || {
+                    let [a, b] = &*allocators;
+                    let text = [b'a' + t as u8; 20];
+                    for _ in 0..ROUNDS {
+                        let operands = if t % 2 == 0 { [a, b] } else { [b, a] };
+                        let guards = lock_all(&operands.map(Some));
+                        for storage in guards.storage().into_iter().flatten() {
+                            let mut element = PackedString::EMPTY;
+                            let ptr = std::ptr::from_mut(&mut element).cast::<u8>();
+                            // SAFETY: the element is new, and the storage is
+                            // locked.
+                            unsafe {
+                                Storage::store(storage, ptr, &text).unwrap();
+                                assert_eq!(Storage::load(storage, ptr), Ok(Some(&text[..])));
+                                assert!(!Storage::is_null(storage, ptr));
+                                Storage::store_null(storage, ptr).unwrap();
+                                assert!(Storage::is_null(storage, ptr));
+                            }
+                        }
+                    }
+                })
+            })
+            .collect();
+        for thread in threads {
+            thread.join().unwrap();
+        }
+        for allocator in &*allocators {
+            assert_eq!(allocator.arena_usage().1, THREADS * ROUNDS * 21);
+        }
     }
 }

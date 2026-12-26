@@ -87,7 +87,8 @@ unsafe fn introsort<T: Copy>(mut v: &mut [T], mut depth: u32, less: &impl Fn(T, 
             return;
         }
         depth -= 1;
-        let (low, high) = v.split_at_mut(unsafe { split(v, less) });
+        let cut = unsafe { split(v, less) };
+        let (low, high) = v.split_at_mut(cut);
         unsafe { introsort(high, depth, less) };
         v = low;
     }
@@ -189,7 +190,8 @@ fn fill_hole<T: Copy>(heap: &mut [T], mut hole: usize, x: T, less: &impl Fn(T, T
 fn smallest_to_heap<T: Copy>(v: &mut [T], middle: usize, less: &impl Fn(T, T) -> bool) {
     let (heap, rest) = v.split_at_mut(middle);
     for parent in (0..middle / 2).rev() {
-        fill_hole(heap, parent, heap[parent], less);
+        let x = heap[parent];
+        fill_hole(heap, parent, x, less);
     }
     for x in rest {
         if less(*x, heap[0]) {
@@ -200,8 +202,9 @@ fn smallest_to_heap<T: Copy>(v: &mut [T], middle: usize, less: &impl Fn(T, T) ->
 }
 
 fn heapsort<T: Copy>(v: &mut [T], less: &impl Fn(T, T) -> bool) {
-    smallest_to_heap(v, v.len(), less);
-    for last in (1..v.len()).rev() {
+    let n = v.len();
+    smallest_to_heap(v, n, less);
+    for last in (1..n).rev() {
         let x = v[last];
         v[last] = v[0];
         fill_hole(&mut v[..last], 0, x, less);

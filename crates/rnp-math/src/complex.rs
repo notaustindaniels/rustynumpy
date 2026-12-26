@@ -31,9 +31,18 @@ impl<T> Complex<T> {
 }
 
 impl<T: Float> Complex<T> {
-    pub const ZERO: Complex<T> = Complex { re: T::ZERO, im: T::ZERO };
-    pub const ONE: Complex<T> = Complex { re: T::ONE, im: T::ZERO };
-    pub const I: Complex<T> = Complex { re: T::ZERO, im: T::ONE };
+    pub const ZERO: Complex<T> = Complex {
+        re: T::ZERO,
+        im: T::ZERO,
+    };
+    pub const ONE: Complex<T> = Complex {
+        re: T::ONE,
+        im: T::ZERO,
+    };
+    pub const I: Complex<T> = Complex {
+        re: T::ZERO,
+        im: T::ONE,
+    };
 
     #[inline]
     pub fn from_real(re: T) -> Complex<T> {
@@ -42,7 +51,10 @@ impl<T: Float> Complex<T> {
 
     #[inline]
     pub fn conj(self) -> Complex<T> {
-        Complex { re: self.re, im: -self.im }
+        Complex {
+            re: self.re,
+            im: -self.im,
+        }
     }
 
     /// Magnitude computed with `hypot`, so it neither overflows nor underflows
@@ -66,7 +78,10 @@ impl<T: Float> Complex<T> {
 
     #[inline]
     pub fn scale(self, k: T) -> Complex<T> {
-        Complex { re: self.re * k, im: self.im * k }
+        Complex {
+            re: self.re * k,
+            im: self.im * k,
+        }
     }
 
     #[inline]
@@ -89,7 +104,10 @@ impl<T: Float> Add for Complex<T> {
     type Output = Complex<T>;
     #[inline]
     fn add(self, rhs: Complex<T>) -> Complex<T> {
-        Complex { re: self.re + rhs.re, im: self.im + rhs.im }
+        Complex {
+            re: self.re + rhs.re,
+            im: self.im + rhs.im,
+        }
     }
 }
 
@@ -97,7 +115,10 @@ impl<T: Float> Sub for Complex<T> {
     type Output = Complex<T>;
     #[inline]
     fn sub(self, rhs: Complex<T>) -> Complex<T> {
-        Complex { re: self.re - rhs.re, im: self.im - rhs.im }
+        Complex {
+            re: self.re - rhs.re,
+            im: self.im - rhs.im,
+        }
     }
 }
 
@@ -120,7 +141,10 @@ impl<T: Float> Div for Complex<T> {
         if re_abs >= im_abs {
             if re_abs == T::ZERO && im_abs == T::ZERO {
                 // Divide by zero yields a complex inf or nan.
-                return Complex { re: self.re / re_abs, im: self.im / re_abs };
+                return Complex {
+                    re: self.re / re_abs,
+                    im: self.im / re_abs,
+                };
             }
             let rat = rhs.im / rhs.re;
             let scl = T::ONE / (rhs.re + rhs.im * rat);
@@ -151,7 +175,10 @@ impl<T: Float> Neg for Complex<T> {
     type Output = Complex<T>;
     #[inline]
     fn neg(self) -> Complex<T> {
-        Complex { re: -self.re, im: -self.im }
+        Complex {
+            re: -self.re,
+            im: -self.im,
+        }
     }
 }
 
@@ -193,6 +220,9 @@ impl<T: Float> From<T> for Complex<T> {
 impl From<c64> for c128 {
     #[inline]
     fn from(z: c64) -> c128 {
-        Complex { re: z.re as f64, im: z.im as f64 }
+        Complex {
+            re: z.re as f64,
+            im: z.im as f64,
+        }
     }
 }

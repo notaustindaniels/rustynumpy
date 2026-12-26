@@ -67,7 +67,11 @@ pub fn divmod<T: Float>(a: T, b: T) -> (T, T) {
     let floordiv = if div != T::ZERO {
         let floordiv = div.floor();
         // If the quotient overflowed this is `inf - inf`, which raises `invalid`.
-        if (div - floordiv).opaque() > T::HALF { floordiv + T::ONE } else { floordiv }
+        if (div - floordiv).opaque() > T::HALF {
+            floordiv + T::ONE
+        } else {
+            floordiv
+        }
     } else {
         // If the quotient is zero ensure the correct sign.
         T::ZERO.copysign((a.opaque() / b).opaque())
@@ -80,7 +84,11 @@ pub fn divmod<T: Float>(a: T, b: T) -> (T, T) {
 /// Differs from `divmod(a, b).0` only in not raising `invalid` for `b == 0`.
 #[inline]
 pub fn floor_divide<T: Float>(a: T, b: T) -> T {
-    if b == T::ZERO { a.opaque() / b } else { divmod(a, b).0 }
+    if b == T::ZERO {
+        a.opaque() / b
+    } else {
+        divmod(a, b).0
+    }
 }
 
 /// `np.remainder`: the remainder of [`divmod`], with the sign of `b`.
@@ -241,8 +249,7 @@ pub fn spacing<T: Float>(x: T) -> T {
 /// `np.ldexp`: `x * 2**e`, rounded once.
 #[inline]
 pub fn ldexp<T: Float>(x: T, e: i32) -> T {
-    let pow2 =
-        |e: i32| T::from_raw_bits(((e + T::EXPONENT_BIAS) as u64) << T::SIGNIFICAND_BITS);
+    let pow2 = |e: i32| T::from_raw_bits(((e + T::EXPONENT_BIAS) as u64) << T::SIGNIFICAND_BITS);
     let bias = T::EXPONENT_BIAS;
     let mut x = x;
     let mut e = e;
@@ -621,4 +628,87 @@ libm_functions! {
     log1p => c_log1p;
     /// `np.cbrt`, from the C library.
     cbrt => c_cbrt;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fpstatus::FpFlags;
+
+    fn assert_same(result: &[f64], expected: &[f64]) {
+        let bits = |x: &[f64]| {
+            x.iter()
+                .map(|x| x.to_bits() << x.is_nan() as u32)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            bits(result),
+            bits(expected),
+            "{result:?} instead of {expected:?}"
+        );
+    }
+
+    /// `np.power(x, exponent)` with a scalar exponent.
+    #[test]
+    fn constant_exponents() {
+        const INF: f64 = f64::INFINITY;
+        const NAN: f64 = f64::NAN;
+        let x = [-INF, -8.0, -0.0, 0.0, 4.0, INF, NAN];
+        for (exponent, kernel, expected, flags) in [
+            (
+                -1.0,
+                PowerKernel::Reciprocal,
+                [-0.0, -0.125, -INF, INF, 0.25, 0.0, NAN],
+                FpFlags::DIVIDE_BY_ZERO,
+            ),
+            (0.0, PowerKernel::OnesLike, [1.0; 7], FpFlags::NONE),
+            (-0.0, PowerKernel::OnesLike, [1.0; 7], FpFlags::NONE),
+            (
+                0.5,
+                PowerKernel::Sqrt,
+                [NAN, NAN, -0.0, 0.0, 2.0, INF, NAN],
+                FpFlags::INVALID,
+            ),
+            (1.0, PowerKernel::Positive, x, FpFlags::NONE),
+            (
+                2.0,
+                PowerKernel::Square,
+                [INF, 64.0, 0.0, 0.0, 16.0, INF, NAN],
+                FpFlags::NONE,
+            ),
+            (
+                3.0,
+                PowerKernel::Pow,
+                [-INF, -512.0, -0.0, 0.0, 64.0, INF, NAN],
+                FpFlags::NONE,
+            ),
+        ] {
+            assert_eq!(PowerKernel::for_exponent(exponent), kernel);
+            let (powers, raised) = fpstatus::capture(|| x.map(|x| kernel.apply(x, exponent)));
+            assert_same(&powers, &expected);
+            assert_eq!(raised, flags, "exponent {exponent}");
+        }
+        assert_eq!(PowerKernel::for_exponent(NAN), PowerKernel::Pow);
+    }
+
+    /// `np.clip(x, min, max)` treats zeros differently if the bounds are scalars.
+    #[test]
+    fn constant_bounds() {
+        let x = [-0.0, 0.0, -1.0, 2.0, 1.0, f64::NAN];
+        assert_same(
+            &x.map(|x| clip_const(x, 0.0, 1.0)),
+            &[-0.0, 0.0, 0.0, 1.0, 1.0, f64::NAN],
+        );
+        assert_same(
+            &x.map(|x| clip(x, 0.0, 1.0)),
+            &[0.0, 0.0, 0.0, 1.0, 1.0, f64::NAN],
+        );
+        assert_same(&x.map(|x| clip_const(x, f64::NAN, 1.0)), &[f64::NAN; 6]);
+        assert_same(&x.map(|x| clip_const(x, 0.0, f64::NAN)), &[f64::NAN; 6]);
+        // The upper bound wins.
+        assert_same(
+            &[clip_const(0.0, 3.0, 1.0), clip_const(5.0, 3.0, 1.0)],
+            &[1.0, 1.0],
+        );
+    }
 }

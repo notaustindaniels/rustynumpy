@@ -28,9 +28,9 @@ use crate::error::{Error, ErrorKind, Result};
 ///
 /// # Safety
 /// * `args`, `steps` and `elsizes` have an entry for every operand.
-/// * For every `i` in `0..dims[0]`, `args[k] + i * steps[k]` is aligned for the
-///   element type and valid for reads (inputs) or writes (outputs) of one
-///   element; string elements are `elsizes[k]` bytes long.
+/// * For every `i` in `0..dims[0]`, `args[k] + i * steps[k]` is not null,
+///   aligned for the element type and valid for reads (inputs) or writes
+///   (outputs) of one element; string elements are `elsizes[k]` bytes long.
 /// * Nothing else accesses the operands during the call.
 /// * An output may only overlap an input if the overlapping elements have the
 ///   same index, as is the case for in-place operations.  Inputs are read
@@ -713,6 +713,9 @@ impl LoopSpec {
     ///
     /// The errors are those NumPy raises from `resolve_descriptors`.  Loop
     /// descriptors are always in native byte order.
+    ///
+    /// # Panics
+    /// If `given` does not have one entry for each operand.
     pub fn resolve_elsizes(&self, given: &[Option<usize>]) -> Result<Vec<usize>> {
         assert_eq!(given.len(), self.operands.len());
         let out_missing = given[self.nin..].contains(&None);
@@ -731,11 +734,7 @@ impl LoopSpec {
         match self.sizes {
             SizeRule::Inputs => {}
             SizeRule::Sum => {
-                elsizes[2] = add_elsize(
-                    elsizes[0],
-                    elsizes[1],
-                    self.operands[0] == OperandKind::Unicode,
-                )?;
+                elsizes[2] = add_elsize(elsizes[0], elsizes[1])?;
             }
             SizeRule::LikeFirst => elsizes[self.nin] = elsizes[0],
             SizeRule::LikeFirstWithoutOut => {
@@ -769,16 +768,17 @@ impl LoopSpec {
 
 /// Itemsize of the result of adding strings with the given itemsizes
 /// (`string_addition_resolve_descriptors`).
-pub fn add_elsize(elsize1: usize, elsize2: usize, unicode: bool) -> Result<usize> {
-    let total = elsize1.saturating_add(elsize2);
+pub fn add_elsize(elsize1: usize, elsize2: usize) -> Result<usize> {
+    let length = elsize1.saturating_add(elsize2);
     // Itemsizes can be larger, but some code may still use ints.
-    if total > i32::MAX as usize {
-        let length = if unicode { total / 4 } else { total };
+    if length > i32::MAX as usize {
+        // NumPy means to print the number of characters, but checks the wrong
+        // field of the descriptor for `U`.
         return Err(Error::type_error(format!(
             "addition result string of length {length} is too large to store inside array."
         )));
     }
-    Ok(total)
+    Ok(length)
 }
 
 const MULTIPLY_OUT: SizeRule = SizeRule::OutRequired(
@@ -928,4 +928,128 @@ pub fn loop_specs() -> Vec<LoopSpec> {
     );
 
     specs
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every loop is compared with NumPy in `tests/reference`; this is about
+    /// what the ufuncs do not use or cannot show.
+    #[test]
+    fn comparison_that_ignores_trailing_whitespace() {
+        let a = *b"a b\tb \0c";
+        let b = *b"a\0c b\0 b";
+        let mut out = [false; 4];
+        let mut compare = |op, rstrip| {
+            let args = [
+                a.as_ptr().cast_mut(),
+                b.as_ptr().cast_mut(),
+                out.as_mut_ptr().cast(),
+            ];
+            let inner_loop = comparison_loop::<u8>(op, rstrip);
+            // SAFETY: arrays of four strings with two characters.
+            unsafe { inner_loop(&args, &[4], &[2, 2, 1], &[2, 2, 1]).unwrap() };
+            out
+        };
+        assert_eq!(compare(CompareOp::Eq, true), [true, false, true, false]);
+        assert_eq!(compare(CompareOp::Ne, true), [false, true, false, true]);
+        assert_eq!(compare(CompareOp::Lt, true), [false, true, false, true]);
+        assert_eq!(compare(CompareOp::Ge, true), [true, false, true, false]);
+        assert_eq!(compare(CompareOp::Eq, false), [false; 4]);
+        assert_eq!(compare(CompareOp::Gt, false), [true, false, true, false]);
+    }
+
+    #[test]
+    fn rich_comparisons() {
+        for (i, op) in [
+            "less",
+            "less_equal",
+            "equal",
+            "not_equal",
+            "greater",
+            "greater_equal",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let compare = CompareOp::from_py(i as i32).unwrap();
+            assert_eq!(compare as usize, i);
+            assert_eq!(compare.ufunc_name(), op);
+            assert_eq!(compare.holds(Ordering::Less), op.contains("less") || i == 3);
+            assert_eq!(
+                compare.holds(Ordering::Equal),
+                op.ends_with("equal") && i != 3
+            );
+            assert_eq!(
+                compare.holds(Ordering::Greater),
+                op.contains("greater") || i == 3
+            );
+        }
+        assert_eq!(CompareOp::from_py(6), None);
+        assert_eq!(CompareOp::from_py(-1), None);
+    }
+
+    #[test]
+    fn errors_do_not_stop_all_loops() {
+        // `multiply` leaves the element alone and goes on.
+        let s = *b"ababa\0";
+        let reps = [1i64, i64::MAX, 2];
+        let mut out = [b'?'; 6];
+        let args = [
+            s.as_ptr().cast_mut(),
+            reps.as_ptr().cast_mut().cast(),
+            out.as_mut_ptr(),
+        ];
+        // SAFETY: arrays of three elements, strings have two characters.
+        let result = unsafe { multiply_strint_loop::<u8>(&args, &[3], &[2, 8, 2], &[2, 8, 2]) };
+        let error = result.unwrap_err();
+        assert_eq!(error.message(), "Overflow detected in string multiply");
+        assert_eq!(&out, b"ab??aa");
+
+        // `_slice` stops.
+        let args = [
+            s.as_ptr().cast_mut(),
+            [0isize; 3].as_ptr().cast_mut().cast(),
+            [1isize; 3].as_ptr().cast_mut().cast(),
+            [1isize, 0, 1].as_ptr().cast_mut().cast(),
+            out.as_mut_ptr(),
+        ];
+        // SAFETY: as above.
+        let result = unsafe { slice_loop::<u8>(&args, &[3], &[2, 8, 8, 8, 2], &[2, 8, 8, 8, 2]) };
+        assert_eq!(result.unwrap_err().message(), "slice step cannot be zero");
+        assert_eq!(&out, b"a\0??aa");
+    }
+
+    #[test]
+    fn empty_calls() {
+        for spec in loop_specs() {
+            let args = vec![std::ptr::dangling_mut(); spec.operands.len()];
+            let steps = vec![0; spec.operands.len()];
+            let elsizes = vec![8; spec.operands.len()];
+            // SAFETY: there are no elements.
+            unsafe { (spec.inner_loop)(&args, &[0], &steps, &elsizes) }.unwrap();
+        }
+    }
+
+    #[test]
+    fn sizes_of_sums() {
+        let max = i32::MAX as usize;
+        assert_eq!(add_elsize(max, 0), Ok(max));
+        for (a, b) in [(max, 1), (usize::MAX, 1)] {
+            let error = add_elsize(a, b).unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::Type);
+        }
+    }
+
+    #[test]
+    fn scalar_operands_have_the_size_of_their_type() {
+        let specs = loop_specs();
+        let spec = specs
+            .iter()
+            .find(|spec| spec.ufunc == "startswith")
+            .unwrap();
+        let sizes = spec.resolve_elsizes(&[Some(3), Some(2), None, None, None]);
+        assert_eq!(sizes, Ok(vec![3, 2, 8, 8, 1]));
+    }
 }

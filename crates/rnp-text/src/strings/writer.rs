@@ -77,12 +77,11 @@ impl<T: CodeUnit> FieldWriter<'_, T> {
     #[inline]
     pub fn fill(&mut self, c: T, count: usize) {
         let count = count.min(self.room);
-        for i in 0..count {
-            // SAFETY: `count` is at most the remaining room.
-            unsafe { self.next.add(i).write(c) };
+        // SAFETY: there is room for `count` more units.
+        unsafe {
+            T::fill(self.next, c, count);
+            self.next = self.next.add(count);
         }
-        // SAFETY: as above.
-        self.next = unsafe { self.next.add(count) };
         self.room -= count;
     }
 }
@@ -93,5 +92,45 @@ impl<T: CodeUnit> Drop for FieldWriter<'_, T> {
         // SAFETY: `room` units starting at `next` belong to the element, and
         // zero bytes are the NUL unit.
         unsafe { std::ptr::write_bytes(self.next, 0, self.room) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pads_the_rest_of_the_element() {
+        let mut element = [b'?'; 6];
+        let mut out = FieldWriter::from(&mut element[..5]);
+        out.push_slice(b"ab");
+        out.push(b'c');
+        assert_eq!(out.room(), 2);
+        drop(out);
+        assert_eq!(&element, b"abc\0\0?");
+    }
+
+    #[test]
+    fn cuts_off_what_does_not_fit() {
+        let mut element = [u32::MAX; 5];
+        let mut out = FieldWriter::from(&mut element[..4]);
+        out.push_slice(&[1]);
+        out.fill(2, 2);
+        out.push_slice(&[3, 4, 5]);
+        assert_eq!(out.room(), 0);
+        out.push(6);
+        out.push_slice(&[7]);
+        out.fill(8, usize::MAX);
+        drop(out);
+        assert_eq!(element, [1, 2, 2, 3, u32::MAX]);
+    }
+
+    #[test]
+    fn elements_without_characters() {
+        let mut out = FieldWriter::<u8>::from(&mut [][..]);
+        out.push(b'a');
+        out.push_slice(b"b");
+        out.fill(b'c', 3);
+        assert_eq!(out.room(), 0);
     }
 }

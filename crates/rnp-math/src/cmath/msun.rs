@@ -40,10 +40,12 @@
 //! SUCH DAMAGE.
 //! ```
 
-use super::multiply;
+// `x - x` turns infinity into NaN and raises `invalid`, and leaves NaN alone.
+#![allow(clippy::eq_op)]
+
+use super::{multiply, products, scale};
 use crate::complex::Complex;
 use crate::float::Float;
-use crate::fpstatus;
 use crate::real::{frexp, ldexp};
 
 /// Precision dependent constants of the algorithms below.
@@ -53,7 +55,7 @@ pub trait MsunFloat: Float {
     /// `log(2) + log(MAX) - log(smallest subnormal)`: from here on even scaling
     /// cannot save the result.
     const SCALED_CEXP_UPPER: Self;
-    /// The multiple of `log(2)` that [`scaled_cexp`] subtracts from its argument.
+    /// The multiple of `log(2)` that is subtracted from the argument to scale the result.
     const SCALED_CEXP_K: i32;
     /// From here on `cosh(x)` is `exp(|x|) / 2` to within rounding.
     const COSH_BIG: Self;
@@ -127,7 +129,15 @@ fn scaled_cexp<T: MsunFloat>(x: T, y: T, expt: i32) -> Complex<T> {
     let (mant_cos, ex_cos) = frexp(y.c_cos());
     let (mant_sin, ex_sin) = frexp(y.c_sin());
     let expt = expt + ex + k;
-    Complex::new(ldexp(mant * mant_cos, expt + ex_cos), ldexp(mant * mant_sin, expt + ex_sin))
+    let w = products((mant, mant_cos), (mant, mant_sin));
+    let re = ldexp(w.re, expt + ex_cos).opaque();
+    Complex::new(re, ldexp(w.im, expt + ex_sin))
+}
+
+/// `r * (cos(y) + i sin(y))`.
+#[inline]
+fn polar<T: MsunFloat>(r: T, y: T) -> Complex<T> {
+    products((r, y.c_cos()), (r, y.c_sin()))
 }
 
 /// `exp(z)`.
@@ -146,23 +156,25 @@ pub fn cexp<T: MsunFloat>(z: Complex<T>) -> Complex<T> {
         if r >= T::SCALED_CEXP_LOWER && r <= T::SCALED_CEXP_UPPER {
             return scaled_cexp(r, i, 0);
         }
-        let x = r.c_exp();
-        Complex::new(x * i.c_cos(), x * i.c_sin())
+        polar(r.c_exp(), i)
     } else if r.is_nan() {
-        if i == T::ZERO { z } else { Complex::new(r, T::NAN.copysign(i)) }
+        if i == T::ZERO {
+            z
+        } else {
+            Complex::new(r, T::NAN.copysign(i))
+        }
     } else if r > T::ZERO {
         if i == T::ZERO {
             z
         } else if i.is_finite() {
-            Complex::new(r * i.c_cos(), r * i.c_sin())
+            polar(r, i)
         } else {
-            // +inf and an infinity or NaN.
-            fpstatus::raise_invalid();
+            // +inf and an infinity, which raises `invalid`, or NaN, which does not.
+            let _ = (i - i).opaque();
             Complex::new(r, T::NAN)
         }
     } else if i.is_finite() {
-        let x = r.c_exp();
-        Complex::new(x * i.c_cos(), x * i.c_sin())
+        polar(r.c_exp(), i)
     } else {
         // -inf and an infinity or NaN. The signs are unspecified.
         Complex::new(T::ZERO, T::ZERO.copysign(i))
@@ -178,12 +190,13 @@ pub fn clog<T: MsunFloat>(z: Complex<T>) -> Complex<T> {
     let quarter_max = T::MAX / four();
     let digits = T::MANTISSA_DIGITS as i32;
     let re = if ax > quarter_max || ay > quarter_max {
-        (ax / T::TWO).c_hypot(ay / T::TWO).c_log() + T::LN_2
+        let half = scale(Complex::new(ax, ay), T::HALF);
+        half.re.c_hypot(half.im).c_log() + T::LN_2
     } else if ax < T::MIN_POSITIVE && ay < T::MIN_POSITIVE {
         if ax > T::ZERO || ay > T::ZERO {
             // hypot(ax, ay) would be subnormal.
-            ldexp(ax, digits).c_hypot(ldexp(ay, digits)).c_log()
-                - T::from_i64(digits as i64) * T::LN_2
+            let ax = ldexp(ax, digits).opaque();
+            ax.c_hypot(ldexp(ay, digits)).c_log() - T::from_i64(digits as i64) * T::LN_2
         } else {
             // log(0) is -inf and raises `divide by zero`.
             (-T::ONE / z.re.opaque()).opaque().copysign(-T::ONE)
@@ -239,7 +252,8 @@ pub fn csqrt<T: MsunFloat>(z: Complex<T>) -> Complex<T> {
         0
     };
     if exponent != 0 {
-        (a, b) = (ldexp(a, exponent), ldexp(b, exponent));
+        a = ldexp(a, exponent).opaque();
+        b = ldexp(b, exponent);
     }
 
     // Algorithm 312, CACM vol 10, Oct 1967.
@@ -252,7 +266,7 @@ pub fn csqrt<T: MsunFloat>(z: Complex<T>) -> Complex<T> {
     };
     if exponent != 0 {
         // NumPy forgets the imaginary part here, msun does not.
-        result = result.scale(ldexp(T::ONE, -exponent / 2));
+        result = scale(result, ldexp(T::ONE, -exponent / 2));
     }
     result
 }
@@ -287,11 +301,19 @@ fn multiply_c99<T: Float>(z: Complex<T>, w: Complex<T>) -> Complex<T> {
     }
     if !recalculate && [a * c, b * d, a * d, b * c].iter().any(|x| x.is_infinite()) {
         // Recover infinities from overflow.
-        (a, b, c, d) = (without_nan(a), without_nan(b), without_nan(c), without_nan(d));
+        (a, b, c, d) = (
+            without_nan(a),
+            without_nan(b),
+            without_nan(c),
+            without_nan(d),
+        );
         recalculate = true;
     }
     if recalculate {
-        Complex::new(T::INFINITY * (a * c - b * d), T::INFINITY * (a * d + b * c))
+        scale(
+            multiply(Complex::new(a, b), Complex::new(c, d)),
+            T::INFINITY,
+        )
     } else {
         product
     }
@@ -331,19 +353,19 @@ pub fn ccosh<T: MsunFloat>(z: Complex<T>) -> Complex<T> {
         }
         let abs_x = x.abs();
         if abs_x < T::COSH_BIG {
-            return Complex::new(x.c_cosh() * y.c_cos(), x.c_sinh() * y.c_sin());
+            return products((x.c_cosh(), y.c_cos()), (x.c_sinh(), y.c_sin()));
         }
         // From here on cosh(x) ~= exp(|x|) / 2.
         return if abs_x < T::SCALED_CEXP_LOWER {
             let h = abs_x.c_exp() * T::HALF;
-            Complex::new(h * y.c_cos(), h.copysign(x) * y.c_sin())
+            products((h, y.c_cos()), (h.copysign(x), y.c_sin()))
         } else if abs_x < T::SCALED_CEXP_UPPER {
             let w = scaled_cexp(abs_x, y, -1);
             Complex::new(w.re, w.im * T::ONE.copysign(x))
         } else {
             // The result always overflows.
             let h = T::COSH_HUGE * x;
-            Complex::new(h * h * y.c_cos(), h * y.c_sin())
+            products((h * h, y.c_cos()), (h, y.c_sin()))
         };
     }
 
@@ -356,7 +378,12 @@ pub fn ccosh<T: MsunFloat>(z: Complex<T>) -> Complex<T> {
     // cosh(+-inf +- i 0) = +inf + i (+-)(+-)0
     // cosh(NaN +- i 0)   = NaN + i +-0; the sign is unspecified.
     if y == T::ZERO && !x_finite {
-        return Complex::new(x * x, if x.is_nan() { y } else { T::ZERO.copysign(x) * y });
+        let sign = if x.is_nan() {
+            T::ONE
+        } else {
+            T::ZERO.copysign(x)
+        };
+        return products((x, x), (sign, y));
     }
 
     // cosh(x +- i inf) = NaN + i NaN, raising `invalid` for finite nonzero x.
@@ -371,9 +398,9 @@ pub fn ccosh<T: MsunFloat>(z: Complex<T>) -> Complex<T> {
     // cosh(+-inf + i y)    = +inf cos(y) +- i inf sin(y)
     if x.is_infinite() {
         if !y_finite {
-            return Complex::new(x * x, x * (y - y).opaque());
+            return products((x, x), (x, (y - y).opaque()));
         }
-        return Complex::new((x * x) * y.c_cos(), x * y.c_sin());
+        return products((x * x, y.c_cos()), (x, y.c_sin()));
     }
 
     // cosh(NaN + i NaN)  = NaN + i NaN
@@ -395,19 +422,19 @@ pub fn csinh<T: MsunFloat>(z: Complex<T>) -> Complex<T> {
         }
         let abs_x = x.abs();
         if abs_x < T::COSH_BIG {
-            return Complex::new(x.c_sinh() * y.c_cos(), x.c_cosh() * y.c_sin());
+            return products((x.c_sinh(), y.c_cos()), (x.c_cosh(), y.c_sin()));
         }
         // From here on cosh(x) ~= exp(|x|) / 2.
         return if abs_x < T::SCALED_CEXP_LOWER {
             let h = abs_x.c_exp() * T::HALF;
-            Complex::new(h.copysign(x) * y.c_cos(), h * y.c_sin())
+            products((h.copysign(x), y.c_cos()), (h, y.c_sin()))
         } else if abs_x < T::SCALED_CEXP_UPPER {
             let w = scaled_cexp(abs_x, y, -1);
             Complex::new(w.re * T::ONE.copysign(x), w.im)
         } else {
             // The result always overflows.
             let h = T::COSH_HUGE * x;
-            Complex::new(h * y.c_cos(), h * h * y.c_sin())
+            products((h, y.c_cos()), (h * h, y.c_sin()))
         };
     }
 
@@ -435,9 +462,9 @@ pub fn csinh<T: MsunFloat>(z: Complex<T>) -> Complex<T> {
     // sinh(+-inf + i y)    = +-inf cos(y) + i inf sin(y)
     if x.is_infinite() {
         if !y_finite {
-            return Complex::new(x * x, x * (y - y).opaque());
+            return products((x, x), (x, (y - y).opaque()));
         }
-        return Complex::new(x * y.c_cos(), T::INFINITY * y.c_sin());
+        return products((x, y.c_cos()), (T::INFINITY, y.c_sin()));
     }
 
     // sinh(NaN + i NaN)  = NaN + i NaN
@@ -472,7 +499,11 @@ pub fn ctanh<T: MsunFloat>(z: Complex<T>) -> Complex<T> {
         if x.is_nan() {
             return Complex::new(x, if y == T::ZERO { y } else { x * y });
         }
-        let sign = if y.is_infinite() { y } else { y.c_sin() * y.c_cos() };
+        let sign = if y.is_infinite() {
+            y
+        } else {
+            y.c_sin() * y.c_cos()
+        };
         return Complex::new(T::ONE.copysign(x), T::ZERO.copysign(sign));
     }
 
@@ -498,12 +529,14 @@ pub fn ctanh<T: MsunFloat>(z: Complex<T>) -> Complex<T> {
         );
     }
 
+    // For `opaque` see `products`.
     let t = y.c_tan();
-    let beta = T::ONE + t * t;
+    let beta = (T::ONE + t * t).opaque();
     let s = x.c_sinh();
-    let rho = (T::ONE + s * s).sqrt();
-    let denom = T::ONE + beta * s * s;
-    Complex::new((beta * rho * s) / denom, t / denom)
+    let rho = (T::ONE + s * s).sqrt().opaque();
+    let denom = T::ONE + beta.opaque() * s * s;
+    let re = ((beta * rho * s) / denom).opaque();
+    Complex::new(re, t.opaque() / denom)
 }
 
 // The inverse functions follow "Implementing the complex arcsine and arccosine
@@ -551,12 +584,15 @@ pub fn ctanh<T: MsunFloat>(z: Complex<T>) -> Complex<T> {
 /// `f(a, b) = (hypot(a, b) - b) / 2`, given `hypot(a, b)`.
 #[inline]
 fn half_excess<T: MsunFloat>(a: T, b: T, hypot_a_b: T) -> T {
+    // `opaque` ties the operations to their branch, and those of two calls in a row to
+    // their call.
     if b < T::ZERO {
-        (hypot_a_b - b) / T::TWO
+        ((hypot_a_b.opaque() - b) / T::TWO).opaque()
     } else if b == T::ZERO {
-        a / T::TWO
+        (a.opaque() / T::TWO).opaque()
     } else {
-        a * a / (hypot_a_b + b) / T::TWO
+        let a = a.opaque();
+        (a * a / (hypot_a_b + b) / T::TWO).opaque()
     }
 }
 
@@ -580,7 +616,7 @@ fn inverse_core<T: MsunFloat>(x: T, y: T) -> (T, ArcArgument<T>) {
     let eps = T::EPSILON;
 
     let r = x.c_hypot(y + one); // |z+i|
-    let s = x.c_hypot(y - one); // |z-i|
+    let s = x.c_hypot(y.opaque() - one); // |z-i|
 
     // Mathematically A >= 1, but rounding errors may get in the way.
     let mut a = (r + s) / T::TWO;
@@ -611,8 +647,14 @@ fn inverse_core<T: MsunFloat>(x: T, y: T) -> (T, ArcArgument<T>) {
     if y < T::FOUR_SQRT_MIN {
         // y/A might underflow. For casinh that would be legitimate, but atan2 will
         // take care of it later on. For cacos it would not be legitimate.
-        let scale = T::TWO / eps;
-        return (rx, ArcArgument::Pair { sqrt_a2_y2: a * scale, y: y * scale });
+        let scaled = scale(Complex::new(a, y), T::TWO / eps);
+        return (
+            rx,
+            ArcArgument::Pair {
+                sqrt_a2_y2: scaled.re,
+                y: scaled.im,
+            },
+        );
     }
 
     // B = (|z+i| - |z-i|) / 2 = y/A
@@ -641,7 +683,13 @@ fn inverse_core<T: MsunFloat>(x: T, y: T) -> (T, ArcArgument<T>) {
         // fm = 1-y >= EPSILON, fp is of order x^2, and A = 1 (inexactly).
         ((one - y) * (one + y)).sqrt()
     };
-    (rx, ArcArgument::Pair { sqrt_a2_y2, y: new_y })
+    (
+        rx,
+        ArcArgument::Pair {
+            sqrt_a2_y2,
+            y: new_y,
+        },
+    )
 }
 
 /// `clog(x + iy)` for finite `|z|` larger than about `1 / EPSILON`, and infinities.
@@ -652,8 +700,7 @@ fn clog_for_large_values<T: MsunFloat>(x: T, y: T) -> Complex<T> {
         // hypot(x, y) could overflow. Divide by e and add 1 to the logarithm; that
         // works because e is larger than sqrt(2).
         let e = T::from_f64(core::f64::consts::E);
-        // `opaque` puts the divisions in sequence. As a vector operation they would
-        // divide zero by zero in the unused lanes and raise `invalid`.
+        // For `opaque` see `products`.
         let scaled = (x / e).opaque();
         scaled.c_hypot(y.opaque() / e).c_log() + T::ONE
     } else if ax > T::QUARTER_SQRT_MAX || ay < T::SQRT_MIN {
@@ -705,9 +752,10 @@ pub fn cacos<T: MsunFloat>(z: Complex<T>) -> Complex<T> {
     let (ry, argument) = inverse_core(ay, ax);
     let rx = match argument {
         ArcArgument::Direct(b) => (if x.is_sign_negative() { -b } else { b }).c_acos(),
-        ArcArgument::Pair { sqrt_a2_y2, y: new_x } => {
-            sqrt_a2_y2.c_atan2(if x.is_sign_negative() { -new_x } else { new_x })
-        }
+        ArcArgument::Pair {
+            sqrt_a2_y2,
+            y: new_x,
+        } => sqrt_a2_y2.c_atan2(if x.is_sign_negative() { -new_x } else { new_x }),
     };
     Complex::new(rx, if y.is_sign_negative() { ry } else { -ry })
 }
@@ -794,7 +842,10 @@ pub fn casinh<T: MsunFloat>(z: Complex<T>) -> Complex<T> {
     let (rx, argument) = inverse_core(ax, ay);
     let ry = match argument {
         ArcArgument::Direct(b) => b.c_asin(),
-        ArcArgument::Pair { sqrt_a2_y2, y: new_y } => new_y.c_atan2(sqrt_a2_y2),
+        ArcArgument::Pair {
+            sqrt_a2_y2,
+            y: new_y,
+        } => new_y.c_atan2(sqrt_a2_y2),
     };
     Complex::new(rx.copysign(x), ry.copysign(y))
 }
@@ -805,7 +856,11 @@ pub fn casinh<T: MsunFloat>(z: Complex<T>) -> Complex<T> {
 /// `|x| >= EPSILON`.
 #[inline]
 fn sum_squares<T: MsunFloat>(x: T, y: T) -> T {
-    if y < T::SQRT_MIN { x * x } else { x * x + y * y }
+    if y < T::SQRT_MIN {
+        x * x
+    } else {
+        x * x + y * y
+    }
 }
 
 /// `Re(1 / (x + iy)) = x / (x*x + y*y)` without unwarranted underflow.
@@ -817,8 +872,7 @@ fn sum_squares<T: MsunFloat>(x: T, y: T) -> T {
 /// Inspired by the C99 document n1124, section G.5.1, example 2.
 fn real_part_reciprocal<T: MsunFloat>(x: T, y: T) -> T {
     let max_exponent = T::EXPONENT_BIAS + 1;
-    let exponent =
-        |v: T| (v.raw_bits() >> T::SIGNIFICAND_BITS) as i32 & (2 * T::EXPONENT_BIAS + 1);
+    let exponent = |v: T| (v.raw_bits() >> T::SIGNIFICAND_BITS) as i32 & (2 * T::EXPONENT_BIAS + 1);
     // Just half or one guard digit.
     let cutoff = T::MANTISSA_DIGITS as i32 / 2 + 1;
     let (ix, iy) = (exponent(x), exponent(y));
@@ -832,10 +886,9 @@ fn real_part_reciprocal<T: MsunFloat>(x: T, y: T) -> T {
         return x / (x * x + y * y);
     }
     // 2**(1-ilogb(x))
-    let scale =
-        T::from_raw_bits(((2 * T::EXPONENT_BIAS + 1 - ix) as u64) << T::SIGNIFICAND_BITS);
-    let (x, y) = (x * scale, y * scale);
-    x / (x * x + y * y) * scale
+    let factor = T::from_raw_bits(((2 * T::EXPONENT_BIAS + 1 - ix) as u64) << T::SIGNIFICAND_BITS);
+    let z = scale(Complex::new(x, y), factor);
+    z.re / (z.re * z.re + z.im * z.im) * factor
 }
 
 /// `arctanh(z)`: the principal value, with branch cuts along the real axis outside of

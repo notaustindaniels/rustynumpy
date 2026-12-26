@@ -59,7 +59,11 @@ impl Operands {
             outer: dims[0] as usize,
             outer_steps: [steps[0], steps[1], steps[2]],
             n_out: dims[2] as usize,
-            points: Points { n_in: dims[1] as usize, step_in: steps[3], step_out: steps[4] },
+            points: Points {
+                n_in: dims[1] as usize,
+                step_in: steps[3],
+                step_out: steps[4],
+            },
         }
     }
 
@@ -88,13 +92,16 @@ impl Operands {
                 input: self.input.wrapping_offset(step_in.wrapping_mul(i)),
                 // SAFETY: there is a factor for every outer iteration.
                 fct: unsafe {
-                    *self.fct.wrapping_offset(step_fct.wrapping_mul(i)).cast::<T>()
+                    *self
+                        .fct
+                        .wrapping_offset(step_fct.wrapping_mul(i))
+                        .cast::<T>()
                 },
                 output: self.output.wrapping_offset(step_out.wrapping_mul(i)),
             }
         });
         // SAFETY: guaranteed by the caller.
-        unsafe { run_lines(job, lines) }
+        unsafe { run_lines(job, self.points, lines) }
     }
 }
 
@@ -118,7 +125,13 @@ unsafe fn c2c<T: FftFloat>(
     }
     let plan = CfftPlan::get(ops.n_out)?;
     // SAFETY: guaranteed by the caller.
-    unsafe { ops.run::<T>(&C2c { plan: &plan, points: ops.points, forward }) }
+    unsafe {
+        ops.run::<T>(&C2c {
+            plan: &plan,
+            points: ops.points,
+            forward,
+        })
+    }
 }
 
 /// `rfft_impl`: a real transform of `npts` points.
@@ -134,7 +147,13 @@ unsafe fn r2c<T: FftFloat>(
     }
     let plan = RfftPlan::get(npts)?;
     // SAFETY: guaranteed by the caller.
-    unsafe { ops.run::<T>(&R2c { plan: &plan, points: ops.points, forward: true }) }
+    unsafe {
+        ops.run::<T>(&R2c {
+            plan: &plan,
+            points: ops.points,
+            forward: true,
+        })
+    }
 }
 
 /// Forward complex transforms. `T` is the type of the real and imaginary parts.
@@ -174,7 +193,10 @@ pub unsafe fn try_rfft_n_even_loop<T: FftFloat>(
     steps: &[isize],
 ) -> Result<(), FftError> {
     // Without output points there is no matching number of input points.
-    let npts = (dims[2] as usize).checked_sub(1).ok_or(FftError::ZeroLength)? * 2;
+    let npts = (dims[2] as usize)
+        .checked_sub(1)
+        .ok_or(FftError::ZeroLength)?
+        * 2;
     // SAFETY: guaranteed by the caller.
     unsafe { r2c::<T>(args, dims, steps, npts) }
 }
@@ -190,7 +212,11 @@ pub unsafe fn try_rfft_n_odd_loop<T: FftFloat>(
     steps: &[isize],
 ) -> Result<(), FftError> {
     // Without output points there is no matching number of input points.
-    let npts = (dims[2] as usize).checked_sub(1).ok_or(FftError::ZeroLength)? * 2 + 1;
+    let npts = (dims[2] as usize)
+        .checked_sub(1)
+        .ok_or(FftError::ZeroLength)?
+        * 2
+        + 1;
     // SAFETY: guaranteed by the caller.
     unsafe { r2c::<T>(args, dims, steps, npts) }
 }
@@ -210,7 +236,13 @@ pub unsafe fn try_irfft_loop<T: FftFloat>(
     }
     let plan = RfftPlan::get(ops.n_out)?;
     // SAFETY: guaranteed by the caller.
-    unsafe { ops.run::<T>(&C2r { plan: &plan, points: ops.points, forward: false }) }
+    unsafe {
+        ops.run::<T>(&C2r {
+            plan: &plan,
+            points: ops.points,
+            forward: false,
+        })
+    }
 }
 
 macro_rules! inner_loop {
@@ -232,21 +264,26 @@ macro_rules! inner_loop {
 }
 inner_loop!(
     /// [`try_fft_loop`] as an inner loop.
-    fft_loop, try_fft_loop
+    fft_loop,
+    try_fft_loop
 );
 inner_loop!(
     /// [`try_ifft_loop`] as an inner loop.
-    ifft_loop, try_ifft_loop
+    ifft_loop,
+    try_ifft_loop
 );
 inner_loop!(
     /// [`try_rfft_n_even_loop`] as an inner loop.
-    rfft_n_even_loop, try_rfft_n_even_loop
+    rfft_n_even_loop,
+    try_rfft_n_even_loop
 );
 inner_loop!(
     /// [`try_rfft_n_odd_loop`] as an inner loop.
-    rfft_n_odd_loop, try_rfft_n_odd_loop
+    rfft_n_odd_loop,
+    try_rfft_n_odd_loop
 );
 inner_loop!(
     /// [`try_irfft_loop`] as an inner loop.
-    irfft_loop, try_irfft_loop
+    irfft_loop,
+    try_irfft_loop
 );

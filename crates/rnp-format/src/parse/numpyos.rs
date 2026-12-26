@@ -7,6 +7,7 @@
 
 use super::{at, count_spaces, is_space};
 use crate::dragon4::exact_digits;
+use rnp_math::fpstatus;
 
 /// A decimal number as found by [`scan_decimal`].
 struct Decimal {
@@ -85,6 +86,28 @@ impl Decimal {
             .copysign(if self.negative { -1.0 } else { 1.0 })
     }
 
+    fn is_zero(&self, text: &[u8]) -> bool {
+        let digits = &text[self.digits.clone()];
+        digits.iter().all(|&ch| ch == b'0' || ch == b'.')
+    }
+
+    /// Whether there are more than `limit` digits behind the decimal point, or in total
+    /// if the zeros at the start are left out.
+    fn has_more_digits_than(&self, limit: usize, text: &[u8]) -> bool {
+        if self.digits.len() <= limit {
+            return false;
+        }
+        let digits = &text[self.digits.clone()];
+        let point = digits.iter().position(|&ch| ch == b'.');
+        let behind_point = point.map_or(0, |point| digits.len() - point - 1);
+        let start = digits
+            .iter()
+            .position(|&ch| ch != b'0' && ch != b'.')
+            .unwrap_or(digits.len());
+        let has_point = point.is_some_and(|point| point > start);
+        behind_point > limit || digits.len() - start - has_point as usize > limit
+    }
+
     /// The significant digits, without zeros at either end, and the base 10
     /// exponent of the first one.
     fn normalize(&self, text: &[u8]) -> (Vec<u8>, i64) {
@@ -112,6 +135,59 @@ impl Decimal {
     fn magnitude_of_long_number(&self, text: &[u8]) -> f64 {
         let (digits, exponent) = self.normalize(text);
         round_decimal(digits, exponent)
+    }
+}
+
+/// Raises the floating point flag that CPython's `strtod` raises for `d.ddd *
+/// 10^exponent`, a number that becomes infinite or zero.
+///
+/// CPython has no intention to raise any.  It multiplies the first 16 digits by powers of
+/// ten, and scales the number for the last step to stay clear of the limits: by `2^-53` if
+/// it is large, and by `2^106` if it is small.  This is not enough for numbers above
+/// `1.6e324` or below `2.7e-340`.  It takes no calculation to recognize the ones that are
+/// even further away, and nothing is raised for those.
+#[cold]
+fn raise_strtod_flags(digits: &[u8], exponent: i64) {
+    const TENS: [f64; 16] = [
+        1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15,
+    ];
+    const DOWN: f64 = 1.0 / (1u64 << 53) as f64;
+    const UP: f64 = (1u128 << 106) as f64;
+
+    // The value is the integer `digits` times `10^exponent`.
+    let digits = &digits[..digits.len().min(16)];
+    let exponent = exponent - (digits.len() as i64 - 1);
+    let steps = exponent.unsigned_abs() / 16;
+    let to_float = |digits: &[u8]| {
+        let digits = digits.iter().map(|&digit| (digit - b'0') as u32);
+        digits.fold(0, |value, digit| 10 * value + digit) as f64
+    };
+    // Every operation has to round like the one of CPython.
+    let (head, tail) = digits.split_at(digits.len().min(9));
+    let mut value = to_float(head);
+    if !tail.is_empty() {
+        value = TENS[tail.len()] * value + to_float(tail);
+    }
+    let rest = TENS[(exponent.unsigned_abs() % 16) as usize];
+    let multiply = |value: f64, powers: [f64; 4]| {
+        let used = (0..4).filter(|step| steps >> step & 1 == 1);
+        used.fold(value, |value, step| value * powers[step])
+    };
+    if exponent > 0 {
+        // The last factor is 1e256, unless the number is far too small to overflow.
+        if (16..=19).contains(&steps) {
+            let value = multiply(value * rest, [1e16, 1e32, 1e64, 1e128]);
+            if (value * DOWN * 1e256).is_infinite() {
+                fpstatus::raise_overflow();
+            }
+        }
+    } else if (16..=31).contains(&steps) {
+        let value = multiply(value / rest, [1e-16, 1e-32, 1e-64, 1e-128]);
+        // This is `value * (1e-256 * UP)`, computed in a range without underflow.
+        const RANGE: f64 = (1u128 << 127) as f64;
+        if value * (1e-256 * UP * RANGE) < f64::MIN_POSITIVE * RANGE {
+            fpstatus::raise_underflow();
+        }
     }
 }
 
@@ -145,7 +221,12 @@ fn starts_with_ignore_case(text: &[u8], word: &str) -> bool {
 ///
 /// Returns the value and the length of the longest prefix that is a number, or
 /// `None` if there is none.  Whitespace is not skipped, and out of range values
-/// become infinite or zero.
+/// become infinite or zero.  Like CPython, this does not accept more than a billion digits.
+///
+/// The function raises the same floating point flags as CPython (see
+/// [`rnp_math::fpstatus`]), because NumPy reports them after a cast.  Only a part of the
+/// numbers that are out of range has this effect: `1e-400` underflows and `123456789e319`
+/// overflows, but nothing is raised for `1e-600`, `1e310` and `1e400`.
 ///
 /// ```
 /// use rnp_format::parse::numpyos::string_to_double;
@@ -155,7 +236,15 @@ fn starts_with_ignore_case(text: &[u8], word: &str) -> bool {
 /// ```
 pub fn string_to_double(text: &[u8]) -> Option<(f64, usize)> {
     if let Some(number) = scan_decimal(text) {
-        return Some((number.value(text), number.len));
+        if number.has_more_digits_than(1_000_000_000, text) {
+            return None;
+        }
+        let value = number.value(text);
+        if value.is_infinite() || (value == 0.0 && !number.is_zero(text)) {
+            let (digits, exponent) = number.normalize(text);
+            raise_strtod_flags(&digits, exponent);
+        }
+        return Some((value, number.len));
     }
     // _Py_parse_inf_or_nan
     let negative = at(text, 0) == b'-';
@@ -247,6 +336,8 @@ pub struct Strtold {
     pub len: usize,
     /// Whether the number is too large or too small to be represented, for which C
     /// sets `errno` to `ERANGE`.
+    ///
+    /// The overflow or underflow flag is raised as well.
     pub range_error: bool,
 }
 
@@ -264,10 +355,19 @@ pub struct Strtold {
 pub fn ascii_strtold(text: &[u8]) -> Strtold {
     let start = count_spaces(text, 0);
     let text = &text[start..];
-    let done = |value, len, range_error| Strtold {
-        value,
-        len: start + len,
-        range_error,
+    let done = |value: f64, len, range_error| {
+        if range_error {
+            fpstatus::raise(if value.is_infinite() {
+                fpstatus::FpFlags::OVERFLOW
+            } else {
+                fpstatus::FpFlags::UNDERFLOW
+            });
+        }
+        Strtold {
+            value,
+            len: start + len,
+            range_error,
+        }
     };
     if let Some((value, len)) = parse_inf_or_nan(text) {
         return done(value, len, false);
@@ -281,11 +381,10 @@ pub fn ascii_strtold(text: &[u8]) -> Strtold {
     let value = number.value(text);
     let range_error = if value.is_infinite() {
         true
-    } else if value.abs() <= f64::MIN_POSITIVE {
+    } else if value.abs() <= f64::MIN_POSITIVE && !number.is_zero(text) {
         let (digits, exponent) = number.normalize(text);
         // Subnormal numbers are fine as long as they are exact.
-        !digits.is_empty()
-            && (value == 0.0 || exact_digits(value, 1100) != (digits.clone(), exponent as i32))
+        (value == 0.0 || exact_digits(value, 1100) != (digits.clone(), exponent as i32))
             && is_tiny(&digits, exponent)
     } else {
         false
@@ -999,6 +1098,105 @@ mod tests {
         let result = ascii_strtold(exact.as_bytes());
         assert_eq!((result.value, result.range_error), (5e-324, false));
         assert!(ascii_strtold(format!("{exact}1").as_bytes()).range_error);
+    }
+
+    #[test]
+    fn limit_of_the_digits() {
+        for (text, few_enough) in [
+            ("1234", true),
+            ("12345", false),
+            ("12340", false),
+            ("00000000", true),
+            ("000001234e99999", true),
+            ("0000012345", false),
+            ("12.34", true),
+            ("123.45", false),
+            ("012.34", true),
+            ("1234.", true),
+            ("12345.", false),
+            (".1234", true),
+            (".0001", true),
+            (".00001", false),
+            ("0000.0000", true),
+            ("0000.00000", false),
+            ("1.0000", false),
+            ("1.000", true),
+        ] {
+            let number = scan_decimal(text.as_bytes()).unwrap();
+            let result = number.has_more_digits_than(4, text.as_bytes());
+            assert_eq!(result, !few_enough, "{text}");
+        }
+    }
+
+    /// The flags that a cast in NumPy reports.
+    #[test]
+    fn strtod_flags() {
+        let none = fpstatus::FpFlags::NONE;
+        let overflow = fpstatus::FpFlags::OVERFLOW;
+        let underflow = fpstatus::FpFlags::UNDERFLOW;
+        for (text, flags) in [
+            ("0", none),
+            ("0e-400", none),
+            ("0e400", none),
+            ("inf", none),
+            ("1.7976931348623159e308", none),
+            ("1e310", none),
+            ("1e400", none),
+            ("123456789e319", overflow),
+            ("-1234567890123456e319", overflow),
+            ("-1234567890123456e320", none),
+            ("0.001234567890123456e337", overflow),
+            ("0.001234567890123456e338", none),
+            ("123456789012345678e317", overflow),
+            ("123456789012345678e318", none),
+            // Close to the limit, 2^1077.
+            ("1619218026458484e309", none),
+            ("1619218026458485e309", overflow),
+            ("1e-310", none),
+            ("5e-324", none),
+            ("1e-330", none),
+            ("1e-339", none),
+            ("1e-340", underflow),
+            ("-1e-511", underflow),
+            ("1e-512", none),
+            ("1e-9999999999999", none),
+            // The exponent refers to the first digit, but the limit to the last one, and to
+            // the last of 16 digits if there are more.
+            ("9e-340", none),
+            ("9e-341", underflow),
+            ("1.234567890123456e-496", underflow),
+            ("1.234567890123456e-497", none),
+            ("1.2345678901234567e-496", underflow),
+            ("1.2345678901234567e-497", none),
+            ("123456789012345678901234567890e-368", none),
+            ("123456789012345678901234567890e-369", underflow),
+            ("0.0001000e-335", none),
+            ("0.0001000e-336", underflow),
+            // Close to the limit, 2^-1128.
+            ("2742615278446250e-355", underflow),
+            ("2742615278446251e-355", none),
+        ] {
+            let (result, raised) = fpstatus::capture(|| string_to_double(text.as_bytes()));
+            assert_eq!(raised, flags, "{text}");
+            let value: f64 = text.parse().unwrap();
+            assert_eq!(result, Some((value, text.len())));
+        }
+    }
+
+    #[test]
+    fn strtold_flags() {
+        for (text, flags) in [
+            ("1", fpstatus::FpFlags::NONE),
+            ("-1e400", fpstatus::FpFlags::OVERFLOW),
+            ("0x1p1024", fpstatus::FpFlags::OVERFLOW),
+            ("1e-400", fpstatus::FpFlags::UNDERFLOW),
+            ("1e-310", fpstatus::FpFlags::UNDERFLOW),
+            ("0x1p-1074", fpstatus::FpFlags::NONE),
+            ("inf", fpstatus::FpFlags::NONE),
+        ] {
+            let (_, raised) = fpstatus::capture(|| ascii_strtold(text.as_bytes()));
+            assert_eq!(raised, flags, "{text}");
+        }
     }
 
     #[test]

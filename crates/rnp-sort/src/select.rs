@@ -8,10 +8,9 @@
 //! median of medians of 5, which is linear in the worst case.
 
 use crate::error::KthOutOfBounds;
-use crate::introsort::msb;
+use crate::introsort::{msb, swap_misplaced};
 use crate::key::Kind;
-use crate::key::SortKey;
-use crate::seq::Seq;
+use crate::seq::{Seq, infallible};
 use core::convert::Infallible;
 
 /// `NPY_MAX_PIVOT_STACK`
@@ -111,15 +110,15 @@ pub(crate) const fn inexact(kind: Kind) -> bool {
 trait Infallibly: Seq<Err = Infallible> {
     #[inline(always)]
     unsafe fn less(&mut self, i: isize, j: isize) -> bool {
-        unsafe { crate::seq::infallible(self.lt(i as usize, j as usize)) }
+        unsafe { infallible(self.lt(i as usize, j as usize)) }
     }
     #[inline(always)]
     unsafe fn less_held(&mut self, i: isize, held: Self::Held) -> bool {
-        unsafe { crate::seq::infallible(self.lt_held(i as usize, held)) }
+        unsafe { infallible(self.lt_held(i as usize, held)) }
     }
     #[inline(always)]
     unsafe fn held_less(&mut self, held: Self::Held, i: isize) -> bool {
-        unsafe { crate::seq::infallible(self.held_lt(held, i as usize)) }
+        unsafe { infallible(self.held_lt(held, i as usize)) }
     }
     #[inline(always)]
     unsafe fn exchange(&mut self, i: isize, j: isize) {
@@ -196,6 +195,12 @@ unsafe fn unguarded_partition<S: Seq<Err = Infallible>>(
     mut ll: isize,
     mut hh: isize,
 ) -> (isize, isize) {
+    if const { S::CHEAP } {
+        // SAFETY: the range is in bounds.
+        let done = unsafe { swap_misplaced(seq, pivot, ll as usize, hh as usize) };
+        let (i, j) = infallible(done);
+        (ll, hh) = (i as isize, j as isize);
+    }
     loop {
         unsafe {
             loop {

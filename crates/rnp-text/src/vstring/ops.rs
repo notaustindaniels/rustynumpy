@@ -17,7 +17,8 @@ use std::cmp::Ordering;
 use super::storage::StorageError;
 use super::utf8;
 use crate::error::{Error, Result};
-use crate::strings::{Justify, Side, Strip, fastsearch, ops as fixed};
+use crate::strings::ops::{self as fixed, Piece};
+use crate::strings::{Justify, Side, Strip, fastsearch};
 use crate::unicode;
 
 /// Compares two strings (`NpyString_cmp`).  The order of the bytes is also that
@@ -217,8 +218,14 @@ pub fn tailmatch(s: &[u8], affix: &[u8], start: i64, end: i64, side: Side) -> bo
         return false;
     };
     match side {
-        Side::Front => window.bytes.starts_with(affix),
-        Side::Back => window.bytes.ends_with(affix),
+        Side::Front => {
+            window.bytes.len() >= affix.len()
+                && fixed::equal_ends(&window.bytes[..affix.len()], affix)
+        }
+        Side::Back => {
+            window.bytes.len() >= affix.len()
+                && fixed::equal_ends(&window.bytes[window.bytes.len() - affix.len()..], affix)
+        }
     }
 }
 
@@ -384,12 +391,12 @@ pub fn replace(s: &[u8], old: &[u8], new: &[u8], count: i64, out: &mut Vec<u8>) 
 /// `numpy.strings.expandtabs`
 #[inline]
 pub fn expandtabs(s: &[u8], tabsize: i64, out: &mut Vec<u8>) -> Result<()> {
-    let s = utf8::valid_prefix(s);
+    let s = utf8::valid_prefix(s).as_bytes();
     let mut size = 0i64;
-    for_expanded_tabs(s, tabsize, |piece| {
+    fixed::for_expanded_tabs(s, tabsize, utf8::num_codepoints, |piece| {
         size = size.wrapping_add(match piece {
+            Piece::Text(text) => text.len() as i64,
             Piece::Spaces(count) => count,
-            Piece::Char(len) => len as i64,
         });
         if size > i64::from(i32::MAX) || size < 0 {
             return Err(fixed::expandtabs_too_long());
@@ -397,61 +404,14 @@ pub fn expandtabs(s: &[u8], tabsize: i64, out: &mut Vec<u8>) -> Result<()> {
         Ok(())
     })?;
     start(out, size as usize, "expandtabs")?;
-    let mut rest = s.as_bytes();
-    for_expanded_tabs(s, tabsize, |piece| {
+    fixed::for_expanded_tabs(s, tabsize, utf8::num_codepoints, |piece| {
         match piece {
+            Piece::Text(text) => out.extend_from_slice(text),
             // At most `i32::MAX`, or the first pass would have failed.
             Piece::Spaces(count) => out.resize(out.len() + count as usize, b' '),
-            Piece::Char(len) => out.extend_from_slice(&rest[..len]),
         }
-        rest = &rest[piece.source_len()..];
         Ok(())
     })
-}
-
-/// What a character becomes if tabs are expanded.
-#[derive(Clone, Copy)]
-enum Piece {
-    /// A tab, replaced by a number of spaces.
-    Spaces(i64),
-    /// Any other character of the given size.
-    Char(usize),
-}
-
-impl Piece {
-    #[inline]
-    fn source_len(self) -> usize {
-        match self {
-            Piece::Spaces(_) => 1,
-            Piece::Char(len) => len,
-        }
-    }
-}
-
-#[inline]
-fn for_expanded_tabs(
-    s: &str,
-    tabsize: i64,
-    mut f: impl FnMut(Piece) -> Result<()>,
-) -> Result<()> {
-    let mut line_pos = 0i64;
-    for c in s.chars() {
-        if c == '\t' {
-            let mut spaces = 0;
-            if tabsize > 0 {
-                spaces = tabsize - line_pos % tabsize;
-                line_pos = line_pos.wrapping_add(spaces);
-            }
-            f(Piece::Spaces(spaces))?;
-        } else {
-            line_pos += 1;
-            if c == '\n' || c == '\r' {
-                line_pos = 0;
-            }
-            f(Piece::Char(c.len_utf8()))?;
-        }
-    }
-    Ok(())
 }
 
 /// Name of the ufunc that pads a string.
@@ -469,13 +429,7 @@ pub(crate) fn pad_ufunc(justify: Justify) -> &'static str {
 /// caller has to check that there is exactly one: "The fill character must be
 /// exactly one character long" is raised in Python.
 #[inline]
-pub fn pad(
-    s: &[u8],
-    width: i64,
-    fill: &[u8],
-    justify: Justify,
-    out: &mut Vec<u8>,
-) -> Result<()> {
+pub fn pad(s: &[u8], width: i64, fill: &[u8], justify: Justify, out: &mut Vec<u8>) -> Result<()> {
     let ufunc = pad_ufunc(justify);
     let fill = utf8::encode_char(utf8::decode_char(fill));
     let len = utf8::num_codepoints(s);
@@ -586,4 +540,228 @@ pub fn slice(
         i = i.wrapping_add(step);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const END: i64 = i64::MAX;
+
+    /// Results come from the functions of `numpy.strings`.
+    #[track_caller]
+    fn check(expected: &str, f: impl FnOnce(&mut Vec<u8>) -> Result<()>) {
+        // The previous contents of the buffer do not matter.
+        let mut out = b"previous".to_vec();
+        f(&mut out).unwrap();
+        assert_eq!(std::str::from_utf8(&out), Ok(expected));
+    }
+
+    fn b(s: &str) -> &[u8] {
+        s.as_bytes()
+    }
+
+    #[test]
+    fn positions_count_characters() {
+        let s = b("héllo héllo");
+        assert_eq!(find(s, b"llo", 3, END), 8);
+        assert_eq!(rfind(s, b"llo", 0, END), 8);
+        assert_eq!(rfind(s, b"llo", 0, -1), 2);
+        assert_eq!(index(s, b("é"), 2, END), Ok(7));
+        assert_eq!(rindex(s, b("é"), 0, 7), Ok(1));
+        assert_eq!(
+            index(s, b"x", 0, END),
+            Err(Error::value("substring not found"))
+        );
+        assert_eq!(find(b("é"), b"", 1, END), 1);
+        assert_eq!(find(b("é"), b"", 2, END), -1);
+        assert_eq!(rfind(b("éa"), b"", 0, 1), 1);
+        assert_eq!(count(b("ééé"), b("éé"), 0, END), 1);
+        assert_eq!(count(b("éé"), b"", 0, END), 3);
+        assert_eq!(count(b("éaé"), b("é"), 1, END), 1);
+        assert!(startswith(b("éab"), b"ab", 1, END));
+        assert!(endswith(b("éab"), b("é"), 0, 1));
+        assert!(!startswith(b("éab"), b"", 4, END));
+        assert!(!endswith(b"ab", b"abc", 0, END));
+    }
+
+    #[test]
+    fn nuls_are_characters() {
+        assert_eq!(str_len(b("hé\0")), 3);
+        assert_eq!(str_len(b"\0\0"), 2);
+        assert_eq!(compare(b"a\0", b"a"), Ordering::Greater);
+        assert_eq!(find(b"a\0", b"\0", 0, END), 1);
+        assert_eq!(strip_whitespace(b"a\0 ", Strip::Both), b"a\0");
+    }
+
+    #[test]
+    fn character_classes() {
+        assert!(isalpha(b("é中")) && !isalpha(b("é1")) && !isalpha(b""));
+        assert!(isalnum(b("a½")) && !isalnum(b"a-"));
+        assert!(isspace(b("\u{2003}\u{1c}")) && !isspace(b"a ") && !isspace(b""));
+        assert!(isdigit(b("²")) && !isdigit(b"1a"));
+        assert!(!isdecimal(b("²")) && isdecimal(b("\u{661}")));
+        assert!(isnumeric(b("½")) && isnumeric(b("一")) && !isnumeric(b"a"));
+        assert!(istitle(b("\u{1c5}a")) && !istitle(b("\u{1c5}A")));
+        assert!(!islower(b("\u{1c5}a")) && islower(b("\u{aa}")));
+        assert!(!isupper(b("\u{1c5}")) && isupper(b"A1"));
+    }
+
+    #[test]
+    fn strip() {
+        assert_eq!(
+            strip_whitespace(b("\u{2003} aé\u{3000}"), Strip::Both),
+            b("aé")
+        );
+        assert_eq!(strip_whitespace(b" a ", Strip::Left), b"a ");
+        assert_eq!(strip_whitespace(b" a ", Strip::Right), b" a");
+        assert_eq!(strip_whitespace(b("\u{3000} "), Strip::Right), b"");
+        assert_eq!(strip_chars(b("xéax"), b("xé"), Strip::Both), b"a");
+        assert_eq!(strip_chars(b"a", b"", Strip::Both), b"a");
+    }
+
+    /// NumPy does not find `x`, the third byte of two characters.
+    #[test]
+    fn strip_misses_ascii_characters_after_others() {
+        assert_eq!(strip_chars(b("éxé"), b("éx"), Strip::Both), b"x");
+        assert_eq!(strip_chars(b("xéx"), b("éx"), Strip::Both), b("xéx"));
+        assert_eq!(strip_chars(b("xéx"), b("xé"), Strip::Both), b"");
+    }
+
+    #[test]
+    fn replacement() {
+        check("-é-a-", |out| replace(b("éa"), b"", b"-", -1, out));
+        check("-é-a", |out| replace(b("éa"), b"", b"-", 2, out));
+        check("-é-a-", |out| replace(b("éa"), b"", b"-", 9, out));
+        check("eeaé", |out| replace(b("éaé"), b("é"), b"ee", 1, out));
+        check("ba", |out| replace(b"aaa", b"aa", b"b", -1, out));
+        check("aaa", |out| replace(b"aaa", b"aa", b"b", 0, out));
+        check("aaa", |out| replace(b"aaa", b"aa", b"aa", -1, out));
+    }
+
+    #[test]
+    fn new_strings() {
+        check("aé", |out| add(b"a", b("é"), out));
+        check("ééé", |out| multiply(b("é"), 3, out));
+        check("aaa", |out| multiply(b"a", 3, out));
+        check("", |out| multiply(b"a", 0, out));
+        check("", |out| multiply(b"", u64::MAX, out));
+        check("é   b\n    ", |out| expandtabs(b("é\tb\n\t"), 4, out));
+        check("éb\n", |out| expandtabs(b("é\tb\n\t"), 0, out));
+        check("-00é", |out| zfill(b("-é"), 4, out));
+        check("+000", |out| zfill(b"+", 4, out));
+        check("0000", |out| zfill(b"", 4, out));
+        check("12345", |out| zfill(b"12345", 4, out));
+    }
+
+    #[test]
+    fn padding() {
+        let fill = b("中");
+        check("中中é中中", |out| {
+            pad(b("é"), 5, fill, Justify::Center, out)
+        });
+        check("中中éa中", |out| {
+            pad(b("éa"), 5, fill, Justify::Center, out)
+        });
+        check("é  ", |out| pad(b("é"), 3, b" ", Justify::Left, out));
+        check("00é", |out| pad(b("é"), 3, b"0", Justify::Right, out));
+        check("é", |out| pad(b("é"), i64::MIN, b"0", Justify::Right, out));
+    }
+
+    #[test]
+    fn partitions() {
+        let (s, sep) = (b("aébéc"), b("é"));
+        assert_eq!(partition(s, sep, Side::Front), Ok([b"a", sep, b("béc")]));
+        assert_eq!(partition(s, sep, Side::Back), Ok([b("aéb"), sep, b"c"]));
+        assert_eq!(partition(s, b"x", Side::Front), Ok([s, b"", b""]));
+        assert_eq!(partition(s, b"x", Side::Back), Ok([b"", b"", s]));
+        assert_eq!(
+            partition(s, b"", Side::Back),
+            Err(Error::value("empty separator"))
+        );
+    }
+
+    #[test]
+    fn slices() {
+        let s = b("hél中o");
+        let mut offsets = Vec::new();
+        let mut check_slice = |start, stop, step, expected| {
+            check(expected, |out| {
+                slice(s, start, stop, step, &mut offsets, out)
+            });
+        };
+        check_slice(1, 4, 1, "él中");
+        check_slice(-1, isize::MIN, -2, "olh");
+        check_slice(-2, isize::MAX, 1, "中o");
+        check_slice(4, 1, 1, "");
+        check_slice(0, 5, isize::MAX, "h");
+        let error = Error::value("slice step cannot be zero");
+        assert_eq!(slice(s, 0, 1, 0, &mut offsets, &mut Vec::new()), Err(error));
+    }
+
+    #[test]
+    fn results_that_are_too_long() {
+        let mut out = Vec::new();
+        let error = |message| Err(Error::overflow(message));
+        assert_eq!(
+            multiply(b"ab", i64::MAX as u64, &mut out),
+            error("Overflow encountered in string multiply")
+        );
+        assert_eq!(
+            multiply(b"ab", u64::MAX, &mut out),
+            error("Overflow encountered in string multiply")
+        );
+        assert_eq!(
+            expandtabs(b"a\t", 1 << 31, &mut out),
+            error("new string is too long")
+        );
+        assert_eq!(
+            pad(b"a", i64::MAX, b("é"), Justify::Left, &mut out),
+            error("Overflow encountered in _ljust")
+        );
+        // The size of the string fits, but there is not so much memory.
+        for result in [
+            multiply(b"a", i64::MAX as u64, &mut out),
+            pad(b"", i64::MAX, b"x", Justify::Center, &mut out),
+            zfill(b"", i64::MAX, &mut out),
+        ] {
+            let message = result.unwrap_err().to_string();
+            let start = "MemoryError: Failed to allocate string in ";
+            assert!(message.starts_with(start), "{message}");
+        }
+    }
+
+    /// Whatever the bytes are, nothing panics.
+    #[test]
+    fn malformed_strings() {
+        let bytes = [0x00, b'\t', b'a', 0x80, 0xC3, 0xE4, 0xF0, 0xFF];
+        let strings: Vec<Vec<u8>> = (0..512usize)
+            .map(|i| [i % 8, i / 8 % 8, i / 64].map(|k| bytes[k]).to_vec())
+            .collect();
+        let mut out = Vec::new();
+        let mut offsets = Vec::new();
+        for (s, other) in strings.iter().zip(strings.iter().rev()) {
+            for class in [isalpha, isdecimal, isnumeric, isspace, islower, istitle] {
+                class(s);
+            }
+            for (start, end) in [(0, END), (1, 2), (-2, -1)] {
+                find(s, other, start, end);
+                rfind(s, &other[1..], start, end);
+                count(s, &other[2..], start, end);
+                startswith(s, &other[2..], start, end);
+                endswith(s, &other[1..], start, end);
+                let (start, end) = (start as isize, end as isize);
+                slice(s, start, end, 1, &mut offsets, &mut out).unwrap();
+                slice(s, end, start, -1, &mut offsets, &mut out).unwrap();
+            }
+            strip_whitespace(s, Strip::Both);
+            strip_chars(s, other, Strip::Both);
+            replace(s, b"", other, -1, &mut out).unwrap();
+            replace(s, &other[2..], b"xy", -1, &mut out).unwrap();
+            expandtabs(s, 4, &mut out).unwrap();
+            pad(s, 5, other, Justify::Center, &mut out).unwrap();
+            zfill(s, 5, &mut out).unwrap();
+            partition(s, &other[2..], Side::Back).unwrap();
+        }
+    }
 }

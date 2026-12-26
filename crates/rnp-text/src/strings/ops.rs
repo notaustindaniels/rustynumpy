@@ -47,16 +47,7 @@ pub enum Justify {
 /// Length without trailing NULs, `numpy.strings.str_len`.
 #[inline]
 pub fn str_len<T: CodeUnit>(s: &[T]) -> usize {
-    // Padding can be long, so skip it in blocks.
-    const BLOCK: usize = 8;
-    let mut rest = s;
-    while let Some((head, block)) = rest.split_last_chunk::<BLOCK>() {
-        if !block.iter().fold(true, |zero, &c| zero & (c == T::NUL)) {
-            break;
-        }
-        rest = head;
-    }
-    rest.iter().rposition(|&c| c != T::NUL).map_or(0, |i| i + 1)
+    T::trimmed_len(s)
 }
 
 /// The string without its padding.
@@ -312,8 +303,20 @@ pub fn tailmatch<T: CodeUnit>(s: &[T], affix: &[T], start: i64, end: i64, side: 
         return false;
     };
     match side {
-        Side::Front => s[range].starts_with(affix),
-        Side::Back => s[range].ends_with(affix),
+        Side::Front => equal_ends(&s[range.start..range.start + affix.len()], affix),
+        Side::Back => equal_ends(&s[range.end - affix.len()..range.end], affix),
+    }
+}
+
+/// `a == b` for slices of the same length.  Most of the time one of the ends
+/// differs, or there is nothing between them, so that no call is needed.
+#[inline]
+pub(crate) fn equal_ends<T: CodeUnit>(a: &[T], b: &[T]) -> bool {
+    match (a, b) {
+        ([a_first, a_mid @ .., a_last], [b_first, b_mid @ .., b_last]) => {
+            a_first == b_first && a_last == b_last && (a_mid.is_empty() || a_mid == b_mid)
+        }
+        _ => a == b,
     }
 }
 
@@ -506,27 +509,61 @@ pub fn replace<'o, T: CodeUnit>(
 #[inline]
 pub fn expandtabs_length<T: CodeUnit>(s: &[T], tabsize: i64) -> Result<isize> {
     let mut new_len = 0i64;
-    let mut line_pos = 0i64;
-    for &c in trimmed(s) {
-        let c = c.to_u32();
-        if c == u32::from(b'\t') {
-            if tabsize > 0 {
-                let incr = tabsize - line_pos % tabsize;
-                line_pos = line_pos.wrapping_add(incr);
-                new_len = new_len.wrapping_add(incr);
-            }
-        } else {
-            line_pos += 1;
-            new_len += size_of::<T>() as i64;
-            if c == u32::from(b'\n') || c == u32::from(b'\r') {
-                line_pos = 0;
-            }
-        }
+    for_expanded_tabs(trimmed(s), tabsize, <[T]>::len, |piece| {
+        new_len = new_len.wrapping_add(match piece {
+            Piece::Text(text) => size_of_val(text) as i64,
+            Piece::Spaces(count) => count,
+        });
         if new_len > i64::from(i32::MAX) || new_len < 0 {
             return Err(expandtabs_too_long());
         }
-    }
+        Ok(())
+    })?;
     Ok(new_len as isize)
+}
+
+/// A part of a string whose tabs are expanded.
+pub(crate) enum Piece<'a, T> {
+    /// Characters that stay as they are.
+    Text(&'a [T]),
+    /// A tab, replaced by this number of spaces.
+    Spaces(i64),
+}
+
+/// Calls `f` for the parts of the expanded string.  `width` counts the
+/// characters of a text.
+#[inline]
+pub(crate) fn for_expanded_tabs<T: CodeUnit>(
+    s: &[T],
+    tabsize: i64,
+    width: impl Fn(&[T]) -> usize,
+    mut f: impl FnMut(Piece<'_, T>) -> Result<()>,
+) -> Result<()> {
+    // Start of the characters that `f` has not seen yet, and its position in
+    // the line.  Huge tabs can overflow the latter if `f` does not stop.
+    let mut start = 0;
+    let mut line_pos = 0i64;
+    for (i, &c) in s.iter().enumerate() {
+        if c > T::from_ascii(b'\r') {
+            continue;
+        }
+        if c == T::from_ascii(b'\t') {
+            let text = &s[start..i];
+            line_pos = line_pos.wrapping_add(width(text) as i64);
+            f(Piece::Text(text))?;
+            start = i + 1;
+            if tabsize > 0 {
+                let spaces = tabsize.wrapping_sub(line_pos % tabsize);
+                line_pos = line_pos.wrapping_add(spaces);
+                f(Piece::Spaces(spaces))?;
+            }
+        } else if c == T::from_ascii(b'\n') || c == T::from_ascii(b'\r') {
+            f(Piece::Text(&s[start..=i]))?;
+            start = i + 1;
+            line_pos = 0;
+        }
+    }
+    f(Piece::Text(&s[start..]))
 }
 
 /// Error of `expandtabs`.
@@ -539,25 +576,17 @@ pub(crate) fn expandtabs_too_long() -> Error {
 #[inline]
 pub fn expandtabs<'o, T: CodeUnit>(s: &[T], tabsize: i64, out: impl Into<FieldWriter<'o, T>>) {
     let mut out = out.into();
-    let mut line_pos = 0i64;
-    for &c in trimmed(s) {
-        if c == T::from_ascii(b'\t') {
-            if tabsize > 0 {
-                let incr = tabsize.wrapping_sub(line_pos % tabsize);
-                line_pos = line_pos.wrapping_add(incr);
-                out.fill(
-                    T::from_ascii(b' '),
-                    usize::try_from(incr).unwrap_or(usize::MAX),
-                );
-            }
-        } else {
-            line_pos = line_pos.wrapping_add(1);
-            out.push(c);
-            if c == T::from_ascii(b'\n') || c == T::from_ascii(b'\r') {
-                line_pos = 0;
-            }
+    let written = for_expanded_tabs(trimmed(s), tabsize, <[T]>::len, |piece| {
+        match piece {
+            Piece::Text(text) => out.push_slice(text),
+            Piece::Spaces(count) => out.fill(
+                T::from_ascii(b' '),
+                usize::try_from(count).unwrap_or(usize::MAX),
+            ),
         }
-    }
+        Ok(())
+    });
+    debug_assert!(written.is_ok());
 }
 
 /// Splits `pad` fill characters into those on the left and those on the right
@@ -704,4 +733,294 @@ pub fn slice<'o, T: CodeUnit>(
         i = i.wrapping_add(step);
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const END: i64 = i64::MAX;
+
+    fn chars(s: &str) -> Vec<u32> {
+        s.chars().map(u32::from).collect()
+    }
+
+    /// Runs `f` with an element of `len` characters.
+    fn written<T: CodeUnit>(len: usize, f: impl FnOnce(&mut [T])) -> Vec<T> {
+        let mut out = vec![T::from_ascii(b'?'); len];
+        f(&mut out);
+        out
+    }
+
+    #[test]
+    fn padding_is_not_part_of_strings() {
+        assert_eq!(str_len(b"ab\0c\0\0"), 4);
+        assert_eq!(trimmed(b"ab\0c\0\0"), b"ab\0c");
+        assert_eq!(compare(b"a\0\0", b"a", false), Ordering::Equal);
+        assert_eq!(compare(b"a\0b", b"a", false), Ordering::Greater);
+        assert!(equal(b"a", b"a\0\0", false));
+        assert!(!equal(b"a", b"a\0b", false));
+        assert!(!equal(b"a\0b", b"a", false));
+    }
+
+    #[test]
+    fn comparison_without_trailing_whitespace() {
+        // Results of `np.char.compare_chararrays`.
+        let cases: [(&str, &str, Ordering); 9] = [
+            ("a ", "a", Ordering::Equal),
+            ("a\t\0 \n", "a", Ordering::Equal),
+            ("a \r\n\u{b}\u{c}", "a", Ordering::Equal),
+            ("", "  ", Ordering::Equal),
+            (" a", "a", Ordering::Less),
+            ("a\0b", "a", Ordering::Greater),
+            ("a\u{1c}", "a", Ordering::Greater),
+            ("a\u{2003}", "a", Ordering::Greater),
+            ("\u{101}", "z", Ordering::Greater),
+        ];
+        for (a, b, expected) in cases {
+            let (a, b) = (chars(a), chars(b));
+            assert_eq!(compare(&a, &b, true), expected, "{a:?}");
+            assert_eq!(compare(&b, &a, true), expected.reverse(), "{a:?}");
+            assert_eq!(equal(&a, &b, true), expected.is_eq(), "{a:?}");
+        }
+        assert_eq!(compare(b"\xff", b"a", true), Ordering::Greater);
+        assert_eq!(compare(b"a ", b"a", false), Ordering::Greater);
+    }
+
+    #[test]
+    fn case_of_strings() {
+        // U+01C5 is a title case letter, U+24D0 has the property Lowercase but
+        // is not a letter.
+        assert!(islower(&chars("a1")) && islower(&chars("\u{aa}")));
+        assert!(islower(&chars("\u{24d0}")));
+        assert!(!islower(&chars("\u{1c5}a")) && !islower(&chars("1")) && !islower::<u32>(&[]));
+        assert!(isupper(&chars("A1")) && isupper(&chars("\u{24b6}")));
+        assert!(!isupper(&chars("\u{1c5}")) && !isupper(&chars("1")));
+        for title in ["\u{1c5}a", "Ab Cd", "A1B", "\u{1c5}"] {
+            assert!(istitle(&chars(title)), "{title}");
+        }
+        for other in ["\u{1c5}A", "aB", "A1b", "", "1"] {
+            assert!(!istitle(&chars(other)), "{other}");
+        }
+    }
+
+    #[test]
+    fn offsets_follow_the_rules_of_python() {
+        assert_eq!(adjust_offsets(0, END, 3), (0, 3));
+        assert_eq!(adjust_offsets(-2, -1, 3), (1, 2));
+        assert_eq!(adjust_offsets(i64::MIN, i64::MIN, 3), (0, 0));
+        assert_eq!(adjust_offsets(5, 4, 3), (5, 3));
+        assert_eq!(window(4, END, 3, 0), None);
+        assert_eq!(window(3, END, 3, 0), Some(3..3));
+        assert_eq!(window(1, END, 3, 3), None);
+    }
+
+    #[test]
+    fn empty_substrings_match_everywhere() {
+        let s = chars("abc");
+        assert_eq!(find(&s, &[], 3, END), 3);
+        assert_eq!(find(&s, &[], 4, END), -1);
+        assert_eq!(rfind(&s, &[], 0, END), 3);
+        assert_eq!(rfind(&s, &[], 4, END), -1);
+        assert_eq!(count(&s, &[], 0, END), 4);
+        assert_eq!(count(&s, &[], 1, 2), 2);
+        assert_eq!(count(&s, &[], 4, END), 0);
+        assert!(startswith(&s, &[], 3, END) && !startswith(&s, &[], 4, END));
+        assert!(endswith(&s, &[], 1, 1) && !endswith(&s, &[], 2, 1));
+    }
+
+    #[test]
+    fn positions_count_from_the_start_of_the_string() {
+        assert_eq!(find(b"abcabc", b"bc", 2, END), 4);
+        assert_eq!(find(b"abcabc", b"bc", 2, -1), -1);
+        assert_eq!(rfind(b"abcabc", b"bc", 0, 5), 1);
+        assert_eq!(find(b"ab\0cd", b"\0c", 0, END), 2);
+        // The substring is padded, too.
+        assert_eq!(find(b"abc", b"b\0\0", 0, END), 1);
+        assert_eq!(index(b"abcabc", b"bc", 2, END), Ok(4));
+        let error = Error::value("substring not found");
+        assert_eq!(index(b"abc", b"x", 0, END), Err(error.clone()));
+        assert_eq!(rindex(b"abc", b"x", 0, END), Err(error));
+        assert_eq!(count(b"aaaa", b"aa", 0, END), 2);
+        assert!(endswith(b"abc", b"b", 0, -1));
+    }
+
+    #[test]
+    fn strip() {
+        assert_eq!(stripped_whitespace(b" \ta b\0 \n", Strip::Both), b"a b");
+        assert_eq!(stripped_whitespace(b" a ", Strip::Left), b"a ");
+        assert_eq!(stripped_whitespace(b" a ", Strip::Right), b" a");
+        assert_eq!(stripped_whitespace(b" \0a", Strip::Left), b"\0a");
+        assert_eq!(stripped_whitespace(b"  \0", Strip::Both), b"");
+        assert_eq!(stripped_chars(b"xyaxy", b"yx", Strip::Both), b"a");
+        assert_eq!(stripped_chars(b"xya", b"", Strip::Both), b"xya");
+        // NULs only count as padding at the end of the element.
+        assert_eq!(stripped_chars(b"a\0 ", b" ", Strip::Right), b"a\0");
+        let s = [0x2003u32, 0x61, 0x3000];
+        assert_eq!(stripped_whitespace(&s, Strip::Both), [0x61]);
+        assert_eq!(
+            written(3, |out| strip_whitespace(b" a ", Strip::Both, out)),
+            b"a\0\0"
+        );
+        assert_eq!(
+            written(3, |out| strip_chars(b"bab", b"b", Strip::Left, out)),
+            b"ab\0"
+        );
+    }
+
+    #[test]
+    fn multiplication() {
+        assert_eq!(
+            written(5, |out| multiply(b"ab", 2, out).unwrap()),
+            b"abab\0"
+        );
+        assert_eq!(written(3, |out| multiply(b"ab", 2, out).unwrap()), b"aba");
+        assert_eq!(written(2, |out| multiply(b"ab", -1, out).unwrap()), b"\0\0");
+        // Only the length of longer strings is checked.
+        assert_eq!(
+            written(3, |out| multiply(b"a", i64::MAX, out).unwrap()),
+            b"aaa"
+        );
+        let mut out = *b"???";
+        let error = Error::overflow("Overflow detected in string multiply");
+        assert_eq!(multiply(b"ab", i64::MAX, &mut out[..]), Err(error));
+        assert_eq!(&out, b"???");
+    }
+
+    #[test]
+    fn replacement() {
+        let replaced = |s: &[u8], old: &[u8], new: &[u8], count| {
+            let out = written(9, |out| replace(s, old, new, count, out));
+            trimmed(&out).to_vec()
+        };
+        assert_eq!(replaced(b"aXbXc", b"X", b"--", 9), b"a--b--c");
+        assert_eq!(replaced(b"aXbXc", b"X", b"--", 1), b"a--bXc");
+        assert_eq!(replaced(b"aXbXc", b"X", b"", 2), b"abc");
+        assert_eq!(replaced(b"aXbXc", b"X", b"Y", 0), b"aXbXc");
+        assert_eq!(replaced(b"aXbXc", b"X", b"Y", -1), b"aXbXc");
+        assert_eq!(replaced(b"abc", b"", b"-", 4), b"-a-b-c-");
+        assert_eq!(replaced(b"abc", b"", b"-", 2), b"-a-bc");
+        assert_eq!(replaced(b"abc", b"", b"-", 99), b"-a-b-c-");
+        assert_eq!(replaced(b"", b"", b"-", 1), b"-");
+        assert_eq!(replaced(b"ab", b"abc", b"-", 1), b"ab");
+    }
+
+    #[test]
+    fn tabs() {
+        let s = chars("a\tb\n12\tc\r\tx");
+        let expected = chars("a   b\n12  c\r    x");
+        let out = written(expected.len(), |out| expandtabs(&s, 4, out));
+        assert_eq!(out, expected);
+        assert_eq!(written(3, |out| expandtabs(b"a\tb", 0, out)), b"ab\0");
+        assert_eq!(expandtabs_length(b"a\tb", 8), Ok(9));
+        // Four bytes for every character that is not a tab.
+        assert_eq!(expandtabs_length(&chars("a\tb"), 8), Ok(15));
+        let error = Error::overflow("new string is too long");
+        assert_eq!(
+            expandtabs_length(b"\t", i64::from(i32::MAX)),
+            Ok(i32::MAX as isize)
+        );
+        assert_eq!(
+            expandtabs_length(b"\t", i64::from(i32::MAX) + 1),
+            Err(error.clone())
+        );
+        assert_eq!(expandtabs_length(b"a\t\t", i64::MAX), Err(error));
+        // Too long for any array, but safe.
+        assert_eq!(
+            written(3, |out| expandtabs(b"a\t\t\n", i64::MAX, out)),
+            b"a  "
+        );
+    }
+
+    #[test]
+    fn padding() {
+        let padded = |s: &[u8], width, justify| {
+            let out = written(7, |out| pad(s, width, b'*', justify, out));
+            trimmed(&out).to_vec()
+        };
+        assert_eq!(padded(b"a", 4, Justify::Center), b"*a**");
+        assert_eq!(padded(b"ab", 5, Justify::Center), b"**ab*");
+        assert_eq!(padded(b"a", 5, Justify::Center), b"**a**");
+        assert_eq!(padded(b"ab", 4, Justify::Center), b"*ab*");
+        assert_eq!(padded(b"ab", 4, Justify::Left), b"ab**");
+        assert_eq!(padded(b"ab", 4, Justify::Right), b"**ab");
+        assert_eq!(padded(b"ab", 1, Justify::Right), b"ab");
+        assert_eq!(padded(b"ab", i64::MIN, Justify::Right), b"ab");
+        for (s, expected) in [
+            ("", "00000"),
+            ("+", "+0000"),
+            ("-1", "-0001"),
+            ("+-1", "+00-1"),
+            ("a", "0000a"),
+            ("12345", "12345"),
+        ] {
+            let out = written(5, |out| zfill(s.as_bytes(), 5, out));
+            assert_eq!(out, expected.as_bytes());
+        }
+    }
+
+    #[test]
+    fn partitions() {
+        let parts = |index, side| partition_index(b"a--b\0", b"--\0", index, side).unwrap();
+        assert_eq!(parts(1, Side::Front), [&b"a"[..], b"--", b"b"]);
+        assert_eq!(parts(1, Side::Back), [&b"a"[..], b"--", b"b"]);
+        assert_eq!(parts(-1, Side::Front), [&b"a--b"[..], b"", b""]);
+        assert_eq!(parts(-1, Side::Back), [&b""[..], b"", b"a--b"]);
+        // Not the position of the separator, but harmless.
+        assert_eq!(parts(3, Side::Front), [&b"a--"[..], b"--", b""]);
+        assert_eq!(parts(i64::MAX, Side::Front), [&b"a--b"[..], b"--", b""]);
+        assert_eq!(
+            partition_index(b"a", b"\0", 0, Side::Front),
+            Err(Error::value("empty separator"))
+        );
+    }
+
+    #[test]
+    fn slices_select_the_same_items_as_in_python() {
+        let bounds = [isize::MIN, -4, -3, -1, 0, 1, 2, 3, 4, isize::MAX];
+        let steps = [isize::MIN, -3, -2, -1, 1, 2, 3, isize::MAX];
+        for len in 0..4isize {
+            // The bound as a position, where `end` stands for the position
+            // after the last item in the direction of the step.
+            let position = |i: isize| if i < 0 { i.saturating_add(len) } else { i };
+            for start in bounds {
+                for stop in bounds {
+                    for step in steps {
+                        let mut expected = Vec::new();
+                        let mut i = position(start);
+                        i = if step > 0 { i.max(0) } else { i.min(len - 1) };
+                        let stop_at = position(stop);
+                        while (0..len).contains(&i)
+                            && if step > 0 { i < stop_at } else { i > stop_at }
+                        {
+                            expected.push(i);
+                            i = i.saturating_add(step);
+                        }
+                        let (first, count) = adjust_slice(len as usize, start, stop, step);
+                        let actual: Vec<isize> = (0..count as isize)
+                            .map(|k| first + k.wrapping_mul(step))
+                            .collect();
+                        assert_eq!(actual, expected, "{len} [{start}:{stop}:{step}]");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn slices() {
+        let sliced = |start, stop, step| {
+            let out = written(4, |out| slice(b"abcd", start, stop, step, out).unwrap());
+            trimmed(&out).to_vec()
+        };
+        assert_eq!(sliced(1, 3, 1), b"bc");
+        assert_eq!(sliced(-1, isize::MIN, -1), b"dcba");
+        assert_eq!(sliced(0, 4, 3), b"ad");
+        assert_eq!(sliced(3, 1, 1), b"");
+        assert_eq!(sliced(0, 4, isize::MAX), b"a");
+        let mut out = *b"??";
+        let error = Error::value("slice step cannot be zero");
+        assert_eq!(slice(b"ab", 0, 2, 0, &mut out[..]), Err(error));
+        assert_eq!(&out, b"??");
+    }
 }

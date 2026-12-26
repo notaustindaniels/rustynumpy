@@ -53,10 +53,13 @@ pub fn getrf<T: Scalar>(a: Mat<'_, T>, pivots: &mut [usize]) -> Option<usize> {
         if let Some(i) = getrf(panel, &mut pivots[j..j + jb]) {
             singular = singular.or(Some(j + i));
         }
+        for p in &mut pivots[j..j + jb] {
+            *p += j;
+        }
         let right = n - j - jb;
         if right > 0 {
+            swap_rows(a.sub(0, j + jb, m, right), j, &pivots[j..j + jb]);
             let rest = a.sub(j, j + jb, m - j, right);
-            swap_rows(rest, &pivots[j..j + jb]);
             let (top, bottom) = (rest.sub(0, 0, jb, right), rest.sub(jb, 0, m - j - jb, right));
             let l11 = panel.sub(0, 0, jb, jb);
             trsm_v(Side::Left, Uplo::Lower, Op::N, Diag::Unit, l11, top);
@@ -68,23 +71,19 @@ pub fn getrf<T: Scalar>(a: Mat<'_, T>, pivots: &mut [usize]) -> Option<usize> {
     // The left parts of the rows have not taken part in later exchanges yet.
     let mut j = 0;
     while j < min {
-        let jb = block.min(min - j);
-        let end = j + jb;
-        swap_rows(a.sub(end, j, m - end, jb), &pivots[end..]);
-        for p in &mut pivots[j..end] {
-            *p += j;
-        }
+        let end = j + block.min(min - j);
+        swap_rows(a.sub(0, j, m, end - j), end, &pivots[end..]);
         j = end;
     }
     singular
 }
 
-/// Exchanges row `i` with row `pivots[i]` for ascending `i` (`xLASWP`).
+/// Exchanges row `first + i` with row `pivots[i]` for ascending `i` (`xLASWP`).
 #[track_caller]
-fn swap_rows<T: Scalar>(a: Mat<'_, T>, pivots: &[usize]) {
+fn swap_rows<T: Scalar>(a: Mat<'_, T>, first: usize, pivots: &[usize]) {
     for j in 0..a.cols() {
         let col = a.col(j);
-        for (i, &p) in pivots.iter().enumerate() {
+        for (i, &p) in (first..).zip(pivots) {
             if p != i {
                 let x = col.at(i);
                 col.set(i, col.at(p));
@@ -121,7 +120,7 @@ impl<T: Scalar> Kernel<T::Real> for Getf2<'_, '_, T> {
                     core::ptr::swap(col.add(i), col.add(p));
                 }
                 for i in 1..done {
-                    *col.add(i) -= row_dot::<S, T>(i, a.add(i), ld, col);
+                    *col.add(i) -= strided_dot::<S, T>(i, |k| (*a.add(i + k * ld), *col.add(k)));
                 }
                 if j >= m {
                     continue;
@@ -130,7 +129,8 @@ impl<T: Scalar> Kernel<T::Real> for Getf2<'_, '_, T> {
                 let len = m - j;
                 // Whole groups of four rows and the rest round differently.
                 let groups = len / 4 * 4;
-                subtract_columns::<S, T>(groups * T::PARTS, j, a.add(j), ld, col, below);
+                let x = |k: usize| *col.add(k);
+                subtract_columns::<S, T>(groups * T::PARTS, j, a.add(j), ld, x, true, below);
                 for i in groups..len {
                     let mut sum = T::zero();
                     for k in 0..j {
@@ -166,7 +166,7 @@ impl<T: Scalar> Kernel<T::Real> for Getf2<'_, '_, T> {
 
 /// `a * b + c`, fused for real types if the instruction set can.
 #[inline(always)]
-unsafe fn fused<S: Simd, T: Scalar<Real = S::E>>(a: T, b: T, c: T) -> T {
+pub(crate) unsafe fn fused<S: Simd, T: Scalar<Real = S::E>>(a: T, b: T, c: T) -> T {
     if T::COMPLEX {
         return a * b + c;
     }
@@ -174,18 +174,15 @@ unsafe fn fused<S: Simd, T: Scalar<Real = S::E>>(a: T, b: T, c: T) -> T {
     T::from_real(unsafe { S::mul_add_scalar(a.re(), b.re(), c.re()) })
 }
 
-/// The product of `i` elements of a row with a column, summed like OpenBLAS's
-/// `ddot.c` does for strided vectors.
+/// `sum(x(k) * y(k))` for `k < i`, added up like OpenBLAS's `ddot.c` does for
+/// strided vectors.
 #[inline(always)]
-unsafe fn row_dot<S: Simd, T: Scalar<Real = S::E>>(
+pub(crate) unsafe fn strided_dot<S: Simd, T: Scalar<Real = S::E>>(
     i: usize,
-    row: *const T,
-    ld: usize,
-    col: *const T,
+    at: impl Fn(usize) -> (T, T),
 ) -> T {
-    // SAFETY: the caller vouches for the elements.
+    // SAFETY: the caller runs on a CPU that supports `S`.
     unsafe {
-        let at = |k: usize| (*row.add(k * ld), *col.add(k));
         let mul_add = |k: usize, c: T| fused::<S, T>(at(k).0, at(k).1, c);
         let (mut even, mut odd) = (T::zero(), T::zero());
         let whole = i / 4 * 4;
@@ -204,15 +201,16 @@ unsafe fn row_dot<S: Simd, T: Scalar<Real = S::E>>(
     }
 }
 
-/// `y -= A * x` for `n` columns of `len` reals, combining four columns, then two,
-/// then one, like OpenBLAS's `dgemv_n_4.c`.
+/// `y -= A * x` for `n` columns of `len` reals, combining four columns, then two
+/// if `pairs` is set, then one, like OpenBLAS's `dgemv_n_4.c`.
 #[inline(always)]
-unsafe fn subtract_columns<S: Simd, T: Scalar<Real = S::E>>(
+pub(crate) unsafe fn subtract_columns<S: Simd, T: Scalar<Real = S::E>>(
     len: usize,
     n: usize,
     a: *const T,
     ld: usize,
-    x: *const T,
+    x: impl Fn(usize) -> T,
+    pairs: bool,
     y: *mut T,
 ) {
     // SAFETY: the caller vouches for the operands.
@@ -220,19 +218,20 @@ unsafe fn subtract_columns<S: Simd, T: Scalar<Real = S::E>>(
         let mut k = 0;
         while n - k >= 4 {
             let col = [0, 1, 2, 3].map(|c| a.add((k + c) * ld) as *const S::E);
-            let x = [0, 1, 2, 3].map(|c| *x.add(k + c));
+            let x = [0, 1, 2, 3].map(|c| x(k + c));
             subtract_group::<S, T, 4>(len, col, x, y as *mut S::E);
             k += 4;
         }
-        if n - k >= 2 {
+        if pairs && n - k >= 2 {
             let col = [0, 1].map(|c| a.add((k + c) * ld) as *const S::E);
-            let x = [0, 1].map(|c| *x.add(k + c));
+            let x = [0, 1].map(|c| x(k + c));
             subtract_group::<S, T, 2>(len, col, x, y as *mut S::E);
             k += 2;
         }
-        if n - k >= 1 {
+        while k < n {
             let col = [a.add(k * ld) as *const S::E];
-            subtract_group::<S, T, 1>(len, col, [*x.add(k)], y as *mut S::E);
+            subtract_group::<S, T, 1>(len, col, [x(k)], y as *mut S::E);
+            k += 1;
         }
     }
 }
@@ -276,7 +275,7 @@ unsafe fn subtract_group<S: Simd, T: Scalar<Real = S::E>, const C: usize>(
 
 /// `x *= f` for `len` reals.
 #[inline(always)]
-unsafe fn scale_column<S: Simd, T: Scalar<Real = S::E>>(len: usize, f: T, x: *mut T) {
+pub(crate) unsafe fn scale_column<S: Simd, T: Scalar<Real = S::E>>(len: usize, f: T, x: *mut T) {
     // SAFETY: forwarded.
     unsafe {
         let k = factors::<S, T>(f, false);
@@ -309,7 +308,7 @@ pub fn getrs<T: Scalar>(op: Op, lu: Mat<'_, T>, pivots: &[usize], b: Mat<'_, T>)
         }
     };
     if op == Op::N {
-        swap_rows(b, pivots);
+        swap_rows(b, 0, pivots);
         solve(Uplo::Lower, Diag::Unit);
         solve(Uplo::Upper, Diag::NonUnit);
     } else {

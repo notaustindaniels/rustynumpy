@@ -172,6 +172,7 @@ pub trait Simd: Copy + 'static {
     unsafe fn add(a: Self::V, b: Self::V) -> Self::V;
     unsafe fn sub(a: Self::V, b: Self::V) -> Self::V;
     unsafe fn mul(a: Self::V, b: Self::V) -> Self::V;
+    unsafe fn div(a: Self::V, b: Self::V) -> Self::V;
     /// `a * b + c`, fused if the instruction set can.
     unsafe fn mul_add(a: Self::V, b: Self::V, c: Self::V) -> Self::V;
     /// `c - a * b`, fused if the instruction set can.
@@ -426,6 +427,10 @@ macro_rules! impl_array {
                 lanes!($n, i => a[i] * b[i])
             }
             #[inline(always)]
+            unsafe fn div(a: Self::V, b: Self::V) -> Self::V {
+                lanes!($n, i => a[i] / b[i])
+            }
+            #[inline(always)]
             unsafe fn mul_add(a: Self::V, b: Self::V, c: Self::V) -> Self::V {
                 if FUSED {
                     lanes!($n, i => Float::mul_add(a[i], b[i], c[i]))
@@ -625,7 +630,7 @@ mod x86 {
     /// Methods whose intrinsics only differ in their names.
     macro_rules! common {
         ($e:ident, $v:ident, $zero:ident, $set1:ident, $loadu:ident, $storeu:ident, $add:ident,
-         $sub:ident, $mul:ident, $fmadd:ident, $fnmadd:ident, $max:ident) => {
+         $sub:ident, $mul:ident, $div:ident, $fmadd:ident, $fnmadd:ident, $max:ident) => {
             type E = $e;
             type V = $v;
 
@@ -661,6 +666,10 @@ mod x86 {
                 unsafe { $mul(a, b) }
             }
             #[inline(always)]
+            unsafe fn div(a: $v, b: $v) -> $v {
+                unsafe { $div(a, b) }
+            }
+            #[inline(always)]
             unsafe fn mul_add(a: $v, b: $v, c: $v) -> $v {
                 unsafe { $fmadd(a, b, c) }
             }
@@ -692,8 +701,8 @@ mod x86 {
         type Half = F64x4;
         const N: usize = 8;
         common!(f64, __m512d, _mm512_setzero_pd, _mm512_set1_pd, _mm512_loadu_pd, _mm512_storeu_pd,
-                _mm512_add_pd, _mm512_sub_pd, _mm512_mul_pd, _mm512_fmadd_pd, _mm512_fnmadd_pd,
-                _mm512_max_pd);
+                _mm512_add_pd, _mm512_sub_pd, _mm512_mul_pd, _mm512_div_pd, _mm512_fmadd_pd,
+                _mm512_fnmadd_pd, _mm512_max_pd);
 
         #[inline(always)]
         unsafe fn alternate(a: f64, b: f64) -> __m512d {
@@ -776,8 +785,8 @@ mod x86 {
         type Half = F32x8;
         const N: usize = 16;
         common!(f32, __m512, _mm512_setzero_ps, _mm512_set1_ps, _mm512_loadu_ps, _mm512_storeu_ps,
-                _mm512_add_ps, _mm512_sub_ps, _mm512_mul_ps, _mm512_fmadd_ps, _mm512_fnmadd_ps,
-                _mm512_max_ps);
+                _mm512_add_ps, _mm512_sub_ps, _mm512_mul_ps, _mm512_div_ps, _mm512_fmadd_ps,
+                _mm512_fnmadd_ps, _mm512_max_ps);
 
         #[inline(always)]
         unsafe fn alternate(a: f32, b: f32) -> __m512 {
@@ -859,8 +868,8 @@ mod x86 {
         type Half = Array<f64, 2, true>;
         const N: usize = 4;
         common!(f64, __m256d, _mm256_setzero_pd, _mm256_set1_pd, _mm256_loadu_pd, _mm256_storeu_pd,
-                _mm256_add_pd, _mm256_sub_pd, _mm256_mul_pd, _mm256_fmadd_pd, _mm256_fnmadd_pd,
-                _mm256_max_pd);
+                _mm256_add_pd, _mm256_sub_pd, _mm256_mul_pd, _mm256_div_pd, _mm256_fmadd_pd,
+                _mm256_fnmadd_pd, _mm256_max_pd);
 
         #[inline(always)]
         unsafe fn alternate(a: f64, b: f64) -> __m256d {
@@ -947,8 +956,8 @@ mod x86 {
         type Half = Array<f32, 4, true>;
         const N: usize = 8;
         common!(f32, __m256, _mm256_setzero_ps, _mm256_set1_ps, _mm256_loadu_ps, _mm256_storeu_ps,
-                _mm256_add_ps, _mm256_sub_ps, _mm256_mul_ps, _mm256_fmadd_ps, _mm256_fnmadd_ps,
-                _mm256_max_ps);
+                _mm256_add_ps, _mm256_sub_ps, _mm256_mul_ps, _mm256_div_ps, _mm256_fmadd_ps,
+                _mm256_fnmadd_ps, _mm256_max_ps);
 
         #[inline(always)]
         unsafe fn alternate(a: f32, b: f32) -> __m256 {

@@ -145,20 +145,15 @@ fn horspool<T: CodeUnit, V: Visitor>(s: &[T], p: &[T], mut visitor: V) -> V::Out
     let last = p[mlast];
     let (mask, gap) = bloom_and_gap(p);
 
+    // Whether a character after the window can be part of a match.
+    let possible = |next: T| mask & bloom_bit(next) != 0;
+
     let mut i = 0;
-    while i <= w {
-        // SAFETY: i <= w = n - m, hence i + mlast < n.
-        let c = unsafe { *s.get_unchecked(i + mlast) };
-        // Whether the character after the window can be part of a match.
-        // Reading past the end gives NUL, as in NumPy; the loop ends then.
-        let next_possible = |i: usize| {
-            let next = s.get(i + m).copied().unwrap_or(T::NUL);
-            mask & bloom_bit(next) != 0
-        };
-        if c == last {
-            // SAFETY: i + mlast < n as above.
-            let window = unsafe { s.get_unchecked(i..i + mlast) };
-            let mismatch = window.iter().zip(p).position(|(a, b)| a != b);
+    while i < w {
+        // SAFETY: i < w = n - m, hence i + m < n.
+        let (window, next) = unsafe { (s.get_unchecked(i..i + m), *s.get_unchecked(i + m)) };
+        if window[mlast] == last {
+            let mismatch = window[..mlast].iter().zip(p).position(|(a, b)| a != b);
             match mismatch {
                 None => {
                     if let Some(result) = visitor.matched(i) {
@@ -170,14 +165,21 @@ fn horspool<T: CodeUnit, V: Visitor>(s: &[T], p: &[T], mut visitor: V) -> V::Out
                     if let Some(result) = visitor.mismatched(i, prefix) {
                         return result;
                     }
-                    i += 1 + if next_possible(i) { gap } else { m };
+                    i += 1 + if possible(next) { gap } else { m };
                 }
             }
-        } else if next_possible(i) {
+        } else if possible(next) {
             i += 1;
         } else {
             i += 1 + m;
         }
+    }
+    // No character follows the last window.
+    if i == w
+        && s[w..] == *p
+        && let Some(result) = visitor.matched(w)
+    {
+        return result;
     }
     visitor.finished()
 }
@@ -343,15 +345,17 @@ fn default_rfind<T: CodeUnit>(s: &[T], p: &[T]) -> Option<usize> {
     let mut end = n - m + 1;
     while end > 0 {
         let i = end - 1;
+        // SAFETY: i <= n - m, because `end` only decreases.
+        let window = unsafe { s.get_unchecked(i..i + m) };
         // Whether the character before the window can be part of a match.
-        let previous_possible = i == 0 || mask & bloom_bit(s[i - 1]) != 0;
-        if s[i] == first {
-            if s[i + 1..i + m] == p[1..] {
+        let previous_possible = || i == 0 || mask & bloom_bit(s[i - 1]) != 0;
+        if window[0] == first {
+            if window[1..].iter().zip(&p[1..]).all(|(a, b)| a == b) {
                 return Some(i);
             }
-            end = i.saturating_sub(if previous_possible { skip } else { m });
+            end = i.saturating_sub(if previous_possible() { skip } else { m });
         } else {
-            end = i.saturating_sub(if previous_possible { 0 } else { m });
+            end = i.saturating_sub(if previous_possible() { 0 } else { m });
         }
     }
     None
@@ -583,4 +587,117 @@ fn two_way_count<T: CodeUnit>(haystack: &[T], needle: &[T], max_count: usize) ->
         index += result + needle.len();
     }
     count
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn naive_find<T: CodeUnit>(s: &[T], sub: &[T]) -> Option<usize> {
+        s.windows(sub.len()).position(|w| w == sub)
+    }
+
+    fn naive_count<T: CodeUnit>(mut s: &[T], sub: &[T]) -> usize {
+        let mut count = 0;
+        while let Some(i) = naive_find(s, sub) {
+            s = &s[i + sub.len()..];
+            count += 1;
+        }
+        count
+    }
+
+    fn check<T: CodeUnit>(s: &[T], sub: &[T]) {
+        let first = naive_find(s, sub);
+        let last = s.windows(sub.len()).rposition(|w| w == sub);
+        let total = naive_count(s, sub);
+        assert_eq!(find(s, sub), first, "{s:?} {sub:?}");
+        assert_eq!(rfind(s, sub), last, "{s:?} {sub:?}");
+        for max_count in 0..total + 2 {
+            assert_eq!(count(s, sub, max_count), total.min(max_count));
+        }
+    }
+
+    /// The `len` lowest bits of `bits` as characters.
+    fn letters<T: CodeUnit>(bits: u32, len: usize) -> Vec<T> {
+        (0..len)
+            .map(|i| T::from_ascii(b'a' + (bits >> i & 1) as u8))
+            .collect()
+    }
+
+    #[test]
+    fn all_short_strings_of_two_letters() {
+        for n in 1..=9 {
+            for m in 1..=n.min(5) {
+                for s in 0..1 << n {
+                    for sub in 0..1 << m {
+                        check::<u8>(&letters(s, n), &letters(sub, m));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn two_way_finds_all_short_needles() {
+        // The public functions only use the algorithm for long strings.
+        for n in 2..=9 {
+            for m in 2..=n.min(6) {
+                for s in 0..1 << n {
+                    let s = letters::<u8>(s, n);
+                    for sub in 0..1 << m {
+                        let sub = letters::<u8>(sub, m);
+                        let prework = Prework::new(&sub);
+                        assert_eq!(two_way(&s, &prework), naive_find(&s, &sub));
+                        assert_eq!(
+                            two_way_count(&s, &sub, usize::MAX),
+                            naive_count(&s, &sub),
+                            "{s:?} {sub:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn single_characters_at_every_position() {
+        for n in 0..100 {
+            let mut s = vec![0u32; n];
+            assert_eq!(find_char(&s, 1), None);
+            assert_eq!(rfind_char(&s, 1), None);
+            for i in 0..n {
+                s[i] = 1;
+                assert_eq!(find_char(&s, 1), Some(i));
+                assert_eq!(rfind_char(&s, 1), Some(i));
+                assert_eq!(count(&s, &[1], usize::MAX), 1);
+                assert_eq!(count(&s, &[0], usize::MAX), n - 1);
+                s[i] = 0;
+            }
+        }
+    }
+
+    #[test]
+    fn nothing_to_search() {
+        assert_eq!(find::<u8>(b"abc", b""), None);
+        assert_eq!(rfind::<u8>(b"abc", b""), None);
+        assert_eq!(count::<u8>(b"abc", b"", usize::MAX), 0);
+        assert_eq!(find::<u8>(b"", b"a"), None);
+        assert_eq!(find::<u8>(b"a", b"ab"), None);
+        assert_eq!(rfind::<u8>(b"a", b"ab"), None);
+        assert_eq!(count::<u8>(b"a", b"ab", usize::MAX), 0);
+    }
+
+    /// NumPy compares only a quarter of the characters to find out whether an
+    /// UCS4 needle is periodic.
+    #[test]
+    fn wrong_matches_of_numpy() {
+        // The left half of the needle repeats, except for one character that
+        // is not looked at.
+        let mut needle = [1u32; 24];
+        needle[8] = 0;
+        needle[23] = 2;
+        let as_bytes: Vec<u8> = needle.iter().map(|&c| c as u8).collect();
+        assert!(Prework::new(&needle).is_periodic);
+        assert!(!Prework::new(&as_bytes).is_periodic);
+    }
 }

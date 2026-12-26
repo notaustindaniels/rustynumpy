@@ -4,9 +4,9 @@ use std::hint::black_box;
 
 /// `pow` from the C library.
 ///
-/// The optimiser replaces `powf` by `exp2`, a multiplication or a square root
-/// once it sees a constant argument, and these round differently from the `pow`
-/// call that NumPy makes. `black_box` hides constants from it.
+/// The optimiser replaces `powf` by other functions once it sees a constant
+/// argument, for example `2.0.powf(x)` by `exp2(x)`, and these round differently
+/// from the `pow` call that NumPy makes. `black_box` hides constants from it.
 #[inline]
 pub(crate) fn pow(x: f64, y: f64) -> f64 {
     black_box(x).powf(black_box(y))
@@ -38,9 +38,23 @@ pub(crate) fn to_int64(x: f64) -> i64 {
     }
 }
 
+/// The C expression `(int64_t)floor(x)`.
+///
+/// `f64::floor` is a function call on targets without SSE4.1, and most of the
+/// samplers with rejection need it for every candidate.
+#[inline]
+pub(crate) fn floor_to_int64(x: f64) -> i64 {
+    let truncated = to_int64(x);
+    // Truncation rounds negative numbers up. The minimum stands for all values
+    // that are too small and must stay as it is.
+    let above = truncated as f64 > x && truncated != i64::MIN;
+    truncated.wrapping_sub(above as i64)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{BitGen, SplitMix64};
 
     #[test]
     fn casts() {
@@ -54,10 +68,42 @@ mod tests {
     }
 
     #[test]
+    fn floor_and_cast() {
+        let check = |x: f64| assert_eq!(floor_to_int64(x), to_int64(x.floor()), "{x:e}");
+        let mut edges = vec![
+            0.0,
+            f64::MIN_POSITIVE,
+            5e-324,
+            f64::MAX,
+            f64::INFINITY,
+            f64::NAN,
+        ];
+        for k in 0..70 {
+            let power = 2f64.powi(k);
+            edges.extend([-1.5, -1.0, -0.5, 0.0, 0.5, 1.0, 1.5].map(|d| power + d));
+            edges.extend([power.next_up(), power.next_down()]);
+        }
+        for x in edges {
+            check(x);
+            check(-x);
+        }
+        let mut bits = SplitMix64::new(1);
+        for _ in 0..100_000 {
+            // Any bit pattern, and numbers of moderate size.
+            check(f64::from_bits(bits.next_u64()));
+            check((bits.next_f64() - 0.5) * 1e4);
+        }
+    }
+
+    #[test]
     fn pow_is_not_replaced_by_exp2() {
-        // The two functions of glibc differ here; `exp2` would be exact.
-        let x = 0.1f64;
-        assert!((pow(2.0, x) - 1.0717734625362931).abs() < 1e-15);
         assert_eq!(pow(2.0, 10.0), 1024.0);
+        // In glibc the two functions differ for about one argument in a
+        // thousand.
+        #[cfg(target_env = "gnu")]
+        assert!((0..100_000).any(|i| {
+            let x = i as f64 * 1e-4 - 5.0;
+            pow(2.0, x) != black_box(x).exp2()
+        }));
     }
 }

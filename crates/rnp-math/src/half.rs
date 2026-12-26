@@ -154,9 +154,7 @@ impl PartialEq for f16 {
     #[inline]
     fn eq(&self, other: &f16) -> bool {
         // Equal bits, or both zeros of either sign; NaN never compares equal.
-        !self.is_nan()
-            && !other.is_nan()
-            && (self.0 == other.0 || (self.0 | other.0) & 0x7fff == 0)
+        !self.is_nan() && !other.is_nan() && (self.0 == other.0 || (self.0 | other.0) & 0x7fff == 0)
     }
 }
 
@@ -373,7 +371,10 @@ mod tests {
         assert_eq!(f16::from_f64(1.0 + 2f64.powi(-11)).to_bits(), 0x3c00);
         assert_eq!(f16::from_f64(1.0 + 3.0 * 2f64.powi(-11)).to_bits(), 0x3c02);
         // No double rounding: slightly above the tie must round up.
-        assert_eq!(f16::from_f64(1.0 + 2f64.powi(-11) + 2f64.powi(-40)).to_bits(), 0x3c01);
+        assert_eq!(
+            f16::from_f64(1.0 + 2f64.powi(-11) + 2f64.powi(-40)).to_bits(),
+            0x3c01
+        );
         assert_eq!(f16::from_f32(65519.0).to_bits(), 0x7bff);
         assert_eq!(f16::from_f32(65520.0).to_bits(), 0x7c00);
     }

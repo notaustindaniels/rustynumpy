@@ -8,6 +8,7 @@
 //! exactly as in the original.
 
 use crate::seq::Seq;
+use core::mem::MaybeUninit;
 
 /// Partitions of at most `SMALL_QUICKSORT + 1` elements are insertion sorted.
 const SMALL_QUICKSORT: usize = 15;
@@ -125,6 +126,134 @@ pub(crate) unsafe fn heapsort<S: Seq>(seq: &mut S, start: usize, n: usize) -> Re
     Ok(())
 }
 
+/// How many elements [`swap_misplaced`] compares at a time.
+const BLOCK: usize = 64;
+
+/// Positions of elements that are on the wrong side of a pivot, relative to the end of
+/// a range.
+struct Misplaced {
+    offsets: [MaybeUninit<u8>; 3 * BLOCK],
+    /// The offsets that have not been used yet are `offsets[next..end]`.
+    next: usize,
+    end: usize,
+}
+
+impl Misplaced {
+    const fn new() -> Misplaced {
+        Misplaced { offsets: [MaybeUninit::uninit(); 3 * BLOCK], next: 0, end: 0 }
+    }
+
+    /// Finds all `k < n` for which the condition holds, without branching on it.
+    ///
+    /// # Safety
+    /// `n` must not exceed `3 * BLOCK`.
+    #[inline(always)]
+    unsafe fn find<E>(
+        &mut self,
+        n: usize,
+        mut misplaced: impl FnMut(usize) -> Result<bool, E>,
+    ) -> Result<(), E> {
+        let mut end = 0;
+        for k in 0..n {
+            // SAFETY: `end <= k`
+            unsafe { self.offsets.get_unchecked_mut(end) }.write(k as u8);
+            end += misplaced(k)? as usize;
+        }
+        (self.next, self.end) = (0, end);
+        Ok(())
+    }
+
+    #[inline(always)]
+    fn len(&self) -> usize {
+        self.end - self.next
+    }
+
+    /// The first unused offset.
+    ///
+    /// # Safety
+    /// There must be one.
+    #[inline(always)]
+    unsafe fn first(&self) -> usize {
+        // SAFETY: initialised by `find`
+        unsafe { self.offsets.get_unchecked(self.next).assume_init() as usize }
+    }
+}
+
+/// Does the swaps of a Hoare partition without branches that depend on the data.
+///
+/// The original loops stop at the elements after `low` that are not less than the pivot
+/// and at those before `high` that are not greater. They swap the first of one kind with
+/// the first of the other, then the second ones and so on until the positions cross.
+/// Every stop costs a mispredicted branch. This function makes lists of the elements to
+/// stop at and then swaps the same pairs, as "BlockQuicksort" by Edelkamp and Weiss does.
+///
+/// Returns the positions from which the original loops find that they are done.
+///
+/// # Safety
+/// The positions between `low` and `high` must be in bounds.
+#[inline(always)]
+pub(crate) unsafe fn swap_misplaced<S: Seq>(
+    seq: &mut S,
+    pivot: S::Held,
+    low: usize,
+    high: usize,
+) -> Result<(usize, usize), S::Err> {
+    let (mut left, mut right) = (Misplaced::new(), Misplaced::new());
+    // Nothing has been compared in `start..end`. The offsets count from `left_base`
+    // to the right and from `right_base` to the left.
+    let (mut start, mut end) = (low + 1, high);
+    let (mut left_base, mut right_base) = (start, end);
+    // The last two elements swapped.
+    let (mut i, mut j) = (low, high);
+
+    // SAFETY: all offsets are of elements between `low` and `high`.
+    unsafe {
+        while end - start >= 2 * BLOCK {
+            if left.len() == 0 {
+                left_base = start;
+                left.find(BLOCK, |k| Ok(!seq.lt_held(left_base + k, pivot)?))?;
+                start += BLOCK;
+            }
+            if right.len() == 0 {
+                right_base = end;
+                right.find(BLOCK, |k| Ok(!seq.held_lt(pivot, right_base - 1 - k)?))?;
+                end -= BLOCK;
+            }
+            for _ in 0..left.len().min(right.len()) {
+                (i, j) = (left_base + left.first(), right_base - 1 - right.first());
+                seq.swap(i, j);
+                left.next += 1;
+                right.next += 1;
+            }
+        }
+
+        // The rest includes the elements of one side that are left over. No list knows
+        // about all elements in the range now, so make new ones.
+        if left.len() != 0 {
+            start = left_base + left.first();
+        }
+        if right.len() != 0 {
+            end = right_base - right.first();
+        }
+        left.find(end - start, |k| Ok(!seq.lt_held(start + k, pivot)?))?;
+        right.find(end - start, |k| Ok(!seq.held_lt(pivot, end - 1 - k)?))?;
+        // If there is none left then the loops stop at the next element after the range.
+        // It has been compared or swapped, or is the one at `low` or `high`.
+        loop {
+            let next_i = if left.len() != 0 { start + left.first() } else { end };
+            let next_j = if right.len() != 0 { end - 1 - right.first() } else { start - 1 };
+            if next_i >= next_j {
+                // They stop at swapped elements as well.
+                return Ok((next_i.min(j) - 1, next_j.max(i) + 1));
+            }
+            (i, j) = (next_i, next_j);
+            seq.swap(i, j);
+            left.next += 1;
+            right.next += 1;
+        }
+    }
+}
+
 /// Introsort of the first `num` elements (`quicksort_`, `npy_quicksort_impl` and
 /// their argsort counterparts).
 ///
@@ -139,8 +268,9 @@ pub(crate) unsafe fn introsort<S: Seq, const GUARDED: bool>(
     seq: &mut S,
     num: usize,
 ) -> Result<(), S::Err> {
-    if num < 2 {
-        return Ok(());
+    if num <= SMALL_QUICKSORT + 1 {
+        // The loop below comes to the same result, but has to clear the stack first.
+        return unsafe { insertion_sort(seq, 0, 1.min(num), num) };
     }
     // The larger partition is pushed and the smaller one processed first, so
     // there are never more than log2(num) pending entries.
@@ -169,6 +299,9 @@ pub(crate) unsafe fn introsort<S: Seq, const GUARDED: bool>(
                     let mut pi = pl;
                     let mut pj = pr - 1;
                     seq.swap(pm, pj);
+                    if const { S::CHEAP } {
+                        (pi, pj) = swap_misplaced(seq, pivot, pi, pj)?;
+                    }
                     loop {
                         loop {
                             pi += 1;
@@ -212,7 +345,7 @@ pub(crate) unsafe fn introsort<S: Seq, const GUARDED: bool>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::seq::{Indices, Items, Values, infallible};
+    use crate::seq::{Indices, Items, RankedIndices, Values, infallible};
     use core::cmp::Ordering;
 
     fn random(seed: &mut u64) -> u64 {
@@ -266,23 +399,95 @@ mod tests {
         }
     }
 
+    /// The order in which `ItemIndices` leaves equal keys, whose comparisons the
+    /// partitions do one at a time as in the original.
+    fn reference_order(v: &[u32], heap: bool) -> Vec<isize> {
+        let cmp = |x: *const u8, y: *const u8| -> Result<Ordering, core::convert::Infallible> {
+            unsafe { Ok((*x.cast::<u32>()).cmp(&*y.cast::<u32>())) }
+        };
+        let mut perm: Vec<isize> = (0..v.len() as isize).collect();
+        unsafe {
+            let mut s = crate::seq::ItemIndices::new(perm.as_mut_ptr(), v.as_ptr().cast(), 4, cmp);
+            if heap {
+                infallible(heapsort(&mut s, 0, v.len()));
+            } else {
+                infallible(introsort::<_, true>(&mut s, v.len()));
+            }
+        }
+        perm
+    }
+
+    /// Checks that finding misplaced elements in blocks does not change the order.
+    fn check_ties(v: &[u32]) {
+        let expected = reference_order(v, false);
+        let mut perm: Vec<isize> = (0..v.len() as isize).collect();
+        let mut ranks = v.to_vec();
+        unsafe {
+            let mut s = Indices::<u32, false>::new(perm.as_mut_ptr(), v.as_ptr());
+            infallible(introsort::<_, false>(&mut s, v.len()));
+            assert_eq!(perm, expected);
+            perm.sort();
+            let mut s = RankedIndices::new(ranks.as_mut_ptr(), perm.as_mut_ptr());
+            infallible(introsort::<_, false>(&mut s, v.len()));
+            assert_eq!(perm, expected);
+        }
+        assert!(ranks.iter().zip(&perm).all(|(&x, &i)| x == v[i as usize]));
+    }
+
     #[test]
-    fn guarded_and_unguarded_agree_on_ties() {
+    fn blocks_do_not_change_the_order_of_ties() {
         let mut seed = 7;
-        for n in [17, 40, 333, 2000] {
-            let v: Vec<u8> = (0..n).map(|_| (random(&mut seed) % 7) as u8).collect();
-            let mut a: Vec<isize> = (0..n as isize).collect();
-            let mut b = a.clone();
-            let cmp = |x: *const u8, y: *const u8| -> Result<Ordering, core::convert::Infallible> {
-                unsafe { Ok((*x).cmp(&*y)) }
+        for n in (2..300).chain([383, 384, 385, 500, 1000, 5000]) {
+            for modulus in [1, 2, 7, 100, u64::MAX] {
+                let mut v: Vec<u32> = (0..n).map(|_| (random(&mut seed) % modulus) as u32).collect();
+                check_ties(&v);
+                if n % 5 == 0 || n > 300 {
+                    v.sort();
+                    check_ties(&v);
+                    v.reverse();
+                    check_ties(&v);
+                    v.rotate_left(n / 3);
+                    check_ties(&v);
+                }
+            }
+        }
+    }
+
+    /// The input from M. D. McIlroy, "A Killer Adversary for Quicksort", which has not
+    /// decided on the order of the keys before the algorithm asks for it.
+    #[test]
+    fn heapsort_takes_over_in_the_worst_case() {
+        for n in [100usize, 1000, 20_000] {
+            let undecided = n as u32;
+            let keys: Vec<u32> = (0..undecided).collect();
+            let mut v = vec![undecided; n];
+            let (mut decided, mut candidate, mut comparisons) = (0, 0, 0u64);
+            let mut perm: Vec<isize> = (0..n as isize).collect();
+            let cmp = |a: *const u8, b: *const u8| -> Result<Ordering, core::convert::Infallible> {
+                comparisons += 1;
+                let (x, y) = unsafe { (*a.cast::<u32>() as usize, *b.cast::<u32>() as usize) };
+                if v[x] == undecided && v[y] == undecided {
+                    v[if x == candidate { x } else { y }] = decided;
+                    decided += 1;
+                }
+                if v[x] == undecided {
+                    candidate = x;
+                } else if v[y] == undecided {
+                    candidate = y;
+                }
+                Ok(v[x].cmp(&v[y]))
             };
             unsafe {
-                let mut s = Indices::<u8, false>::new(a.as_mut_ptr(), v.as_ptr());
-                infallible(introsort::<_, false>(&mut s, n));
-                let mut s = crate::seq::ItemIndices::new(b.as_mut_ptr(), v.as_ptr(), 1, cmp);
+                let keys = keys.as_ptr().cast();
+                let mut s = crate::seq::ItemIndices::new(perm.as_mut_ptr(), keys, 4, cmp);
                 infallible(introsort::<_, true>(&mut s, n));
             }
-            assert_eq!(a, b);
+            let log = n.ilog2() as u64 + 1;
+            assert!(comparisons < 6 * n as u64 * log, "{comparisons} comparisons for {n} keys");
+            // Every partition only made progress by about two elements until the limit on
+            // the depth was reached.
+            assert!(comparisons > n as u64 * log, "the input was too easy");
+            check_ties(&v);
         }
     }
 

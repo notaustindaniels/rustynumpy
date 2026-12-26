@@ -15,16 +15,35 @@ pub enum ErrorClass {
     Memory,
     /// `ValueError`, raised by the Python layer.
     Value,
-    /// `numpy.exceptions.AxisError`, raised by `normalize_axis_index`.
+    /// `numpy.exceptions.AxisError`
     Axis,
     /// `ZeroDivisionError`, raised by `fftfreq` and `rfftfreq`.
     ZeroDivision,
+    /// `IndexError`, raised for some of the axes that do not exist.
+    Index,
+}
+
+/// How NumPy finds out that an axis does not exist, which decides what it raises.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AxisCheck {
+    /// By `normalize_axis_index`, when it transforms the axis.
+    Normalize,
+    /// By `numpy.take(shape, axes)`, when it looks up the lengths of all axes
+    /// because `s` is not given.
+    Take,
+    /// By `shape[axis]`, when it looks up one length: because `s` is -1 there, or
+    /// for `fftshift` and `ifftshift`.
+    Index,
 }
 
 /// Why a transform could not be planned or run.
 ///
-/// `Display` gives exactly the text NumPy attaches to its exception and
-/// [`FftError::class`] says which exception that is.
+/// `Display` gives exactly the text NumPy attaches to its exception, and
+/// [`FftError::class`] says which exception that is. Only [`OutOfMemory`] has a
+/// text here and none in Python, and there is no counterpart of [`OutOfBounds`].
+///
+/// [`OutOfMemory`]: FftError::OutOfMemory
+/// [`OutOfBounds`]: FftError::OutOfBounds
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum FftError {
@@ -56,9 +75,13 @@ pub enum FftError {
         axis: i64,
         /// Number of dimensions of the array.
         ndim: usize,
+        /// What notices it.
+        check: AxisCheck,
     },
     /// `fftfreq` or `rfftfreq` with `n * d == 0`.
     ZeroDivision,
+    /// `rfftn` or `irfftn` over no axes at all.
+    NoAxes,
     /// Shape, strides and slice length do not fit together. Only the safe Rust
     /// interface can detect this; NumPy has no such error.
     OutOfBounds,
@@ -80,7 +103,11 @@ impl FftError {
             | FftError::ShapeAxesMismatch
             | FftError::WrongOutputShape
             | FftError::OutOfBounds => ErrorClass::Value,
-            FftError::AxisOutOfBounds { .. } => ErrorClass::Axis,
+            FftError::AxisOutOfBounds {
+                check: AxisCheck::Normalize,
+                ..
+            } => ErrorClass::Axis,
+            FftError::AxisOutOfBounds { .. } | FftError::NoAxes => ErrorClass::Index,
             FftError::ZeroDivision => ErrorClass::ZeroDivision,
         }
     }
@@ -105,10 +132,26 @@ impl fmt::Display for FftError {
             ),
             FftError::ShapeAxesMismatch => f.write_str("Shape and axes have different lengths."),
             FftError::WrongOutputShape => f.write_str("output array has wrong shape."),
-            FftError::AxisOutOfBounds { axis, ndim } => {
-                write!(f, "axis {axis} is out of bounds for array of dimension {ndim}")
-            }
+            FftError::AxisOutOfBounds { axis, ndim, check } => match check {
+                AxisCheck::Normalize => {
+                    write!(
+                        f,
+                        "axis {axis} is out of bounds for array of dimension {ndim}"
+                    )
+                }
+                AxisCheck::Take if *ndim == 0 => {
+                    f.write_str("cannot do a non-empty take from an empty axes.")
+                }
+                AxisCheck::Take => {
+                    write!(
+                        f,
+                        "index {axis} is out of bounds for axis 0 with size {ndim}"
+                    )
+                }
+                AxisCheck::Index => f.write_str("tuple index out of range"),
+            },
             FftError::ZeroDivision => f.write_str("float division by zero"),
+            FftError::NoAxes => f.write_str("list index out of range"),
             FftError::OutOfBounds => f.write_str("shape and strides do not fit the buffer"),
         }
     }

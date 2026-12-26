@@ -1279,6 +1279,82 @@ mod tests {
         }
     }
 
+    /// Whatever the options are, no arithmetic overflows and the output is limited.
+    #[test]
+    fn extreme_options() {
+        let numbers = [
+            i32::MIN,
+            i32::MIN + 1,
+            i32::MIN + BUFFER_SIZE,
+            -2,
+            -1,
+            0,
+            1,
+            5,
+            17,
+            309,
+            1074,
+            BUFFER_SIZE - 3,
+            BUFFER_SIZE - 2,
+            BUFFER_SIZE - 1,
+            BUFFER_SIZE,
+            BUFFER_SIZE + 1,
+            i32::MAX - BUFFER_SIZE,
+            i32::MAX - 1,
+            i32::MAX,
+        ];
+        let trims = [
+            TrimMode::None,
+            TrimMode::LeaveOneZero,
+            TrimMode::Zeros,
+            TrimMode::DptZeros,
+        ];
+        let values = [
+            0.0,
+            1.0,
+            0.1,
+            123456789.125,
+            999.9999,
+            1e16,
+            f64::MAX,
+            f64::MIN_POSITIVE,
+            f64::from_bits(1),
+            f64::INFINITY,
+            f64::NAN,
+        ];
+        let mut random = Random::new(7);
+        for _ in 0..20_000 {
+            let mut number = || {
+                let usual = random.below(2) == 0;
+                if usual { -1 } else { random.choose(&numbers) }
+            };
+            let (precision, min_digits) = (number(), number());
+            let (pad_left, pad_right, exp_digits) = (number(), number(), number());
+            let opts = Dragon4Options {
+                digit_mode: random.choose(&[DigitMode::Unique, DigitMode::Exact]),
+                cutoff_mode: random.choose(&[CutoffMode::TotalLength, CutoffMode::FractionLength]),
+                precision,
+                min_digits,
+                sign: random.choose(&[false, true]),
+                trim: random.choose(&trims),
+                pad_left,
+                pad_right,
+                exp_digits,
+            };
+            let x = random.choose(&values) * random.choose(&[1.0, -1.0]);
+            for result in [dragon4_positional(x, &opts), dragon4_scientific(x, &opts)] {
+                let needs_precision = opts.digit_mode == DigitMode::Exact && precision < 0;
+                match result {
+                    Ok(text) => assert!(!needs_precision && text.len() < 2 * BUFFER_SIZE as usize),
+                    Err(error) if needs_precision => {
+                        assert_eq!(error.kind(), ErrorKind::TypeError);
+                    }
+                    Err(error) => assert_eq!(error, too_large()),
+                }
+            }
+        }
+    }
+
     #[test]
     fn digits_agree_with_the_standard_library() {
         let mut random = Random::new(2);

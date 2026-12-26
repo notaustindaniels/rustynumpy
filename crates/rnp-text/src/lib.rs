@@ -2,6 +2,7 @@
 
 mod error;
 pub mod strings;
+pub mod textread;
 pub mod unicode;
 pub mod vstring;
 

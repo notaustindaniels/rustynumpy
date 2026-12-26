@@ -9,8 +9,13 @@
 //! factors. The C++ code always runs through `i` inside `k`, one number at a
 //! time. Here either loop is vectorised, whichever is long enough; the numbers
 //! are independent of each other, so the order does not matter.
+//!
+//! For the same reason, not every pass has to be finished before the next one
+//! starts. After passes with a combined radix of `B`, the data consist of `B`
+//! blocks of consecutive numbers, and all passes that follow combine only numbers
+//! from the same block. Finishing one block after the other keeps the data in the
+//! first level cache.
 
-use core::array::from_fn;
 use core::marker::PhantomData;
 use core::ptr::copy_nonoverlapping;
 
@@ -81,7 +86,11 @@ impl<F: FftFloat> Cfftp<F> {
     pub(crate) fn new(length: usize) -> Result<Cfftp<F>, FftError> {
         debug_assert!(length > 0);
         if length == 1 {
-            return Ok(Cfftp { length, mem: Vec::new(), fact: Vec::new() });
+            return Ok(Cfftp {
+                length,
+                mem: Vec::new(),
+                fact: Vec::new(),
+            });
         }
         let radices = factorize(length);
 
@@ -116,8 +125,7 @@ impl<F: FftFloat> Cfftp<F> {
 
     /// Bytes of heap memory held.
     pub(crate) fn heap_bytes(&self) -> usize {
-        self.mem.capacity() * size_of::<Complex<F>>()
-            + self.fact.capacity() * size_of::<Factor>()
+        self.mem.capacity() * size_of::<Complex<F>>() + self.fact.capacity() * size_of::<Factor>()
     }
 
     /// Whether [`Cfftp::passes`] leaves the result in its second buffer.
@@ -126,51 +134,131 @@ impl<F: FftFloat> Cfftp<F> {
         self.fact.iter().filter(|f| has_pass(f.fct)).count() % 2 == 1
     }
 
+    /// How many blocks to make for [`Cfftp::passes`], such that none has more than
+    /// `limit` numbers.
+    pub(crate) fn blocks(&self, limit: usize) -> usize {
+        blocks(self.length, limit, self.fact.iter().map(|f| f.fct))
+    }
+
     /// Runs all passes without normalisation on the data in `p1`. Returns where
     /// the result is: `p1` or `p2`. The other buffer holds garbage afterwards.
+    ///
+    /// `blocks` must be the product of the radices of the first passes, possibly
+    /// none of them. Number `b + blocks * m` of the result is at place
+    /// `length / blocks * b + m`.
     ///
     /// # Safety
     /// `p1` and `p2` must not overlap and be valid for `2 * length` elements.
     /// The CPU must support `M::Isa`.
     pub(crate) unsafe fn passes<M: Mode<F>, const FWD: bool>(
         &self,
+        blocks: usize,
         mut p1: *mut M::E,
         mut p2: *mut M::E,
     ) -> *mut M::E {
+        let mut passes = &self.fact[..];
         let mut l1 = 1;
-        for f in &self.fact {
-            let ip = f.fct;
-            let l2 = ip * l1;
-            let ido = self.length / l2;
-            let wa = self.mem[f.tw..].as_ptr().cast::<F>();
-            macro_rules! pass {
-                ($radix:ident, $r:literal) => {
-                    Pass::<F, M, $radix, $r, FWD> { ido, l1, cc: p1, ch: p2, wa, _radix: PhantomData }
+        // SAFETY: the caller vouches for the buffers and the CPU. The blocks are
+        // consecutive parts of both buffers.
+        unsafe {
+            while l1 < blocks {
+                let Some((f, rest)) = passes.split_first() else {
+                    break;
                 };
+                self.pass::<M, FWD>(f, self.length, l1, &mut p1, &mut p2);
+                l1 *= f.fct;
+                passes = rest;
             }
-            // SAFETY: the caller vouches for the buffers and the CPU, and the
-            // plan holds the twiddle factors of each pass.
-            unsafe {
-                match ip {
-                    2 => M::Isa::call(pass!(Radix2, 2)),
-                    3 => M::Isa::call(pass!(Radix3, 3)),
-                    4 => M::Isa::call(pass!(Radix4, 4)),
-                    5 => M::Isa::call(pass!(Radix5, 5)),
-                    7 => M::Isa::call(pass!(Radix7, 7)),
-                    8 => M::Isa::call(pass!(Radix8, 8)),
-                    11 => M::Isa::call(pass!(Radix11, 11)),
-                    _ => {
-                        let csarr = self.mem[f.tws..].as_ptr().cast::<F>();
-                        M::Isa::call(GenericPass::<F, M, FWD> { ido, ip, l1, cc: p1, ch: p2, wa, csarr });
-                        core::mem::swap(&mut p1, &mut p2);
-                    }
+            debug_assert_eq!(l1, blocks);
+            let length = self.length / blocks;
+            let mut result = p1;
+            for b in (0..blocks).rev() {
+                let (mut q1, mut q2) = (p1.add(2 * length * b), p2.add(2 * length * b));
+                let mut l1 = 1;
+                for f in passes {
+                    self.pass::<M, FWD>(f, length, l1, &mut q1, &mut q2);
+                    l1 *= f.fct;
+                }
+                // The first block is the last one.
+                result = q1;
+            }
+            result
+        }
+    }
+
+    /// Runs one pass on `length` numbers at `p1`, and exchanges `p1` and `p2` if
+    /// that is necessary for the result to be at `p1`.
+    ///
+    /// # Safety
+    /// As for [`Cfftp::passes`], for `2 * length` elements. The pass must be one of
+    /// this plan, and `l1` its product of the preceding radices, starting with the
+    /// block.
+    unsafe fn pass<M: Mode<F>, const FWD: bool>(
+        &self,
+        f: &Factor,
+        length: usize,
+        l1: usize,
+        p1: &mut *mut M::E,
+        p2: &mut *mut M::E,
+    ) {
+        let ip = f.fct;
+        let ido = length / (l1 * ip);
+        let (cc, ch) = (*p1, *p2);
+        let wa = self.mem[f.tw..].as_ptr().cast::<F>();
+        macro_rules! pass {
+            ($radix:ident, $r:literal) => {
+                M::Isa::call(Pass::<F, M, $radix, $r, FWD> {
+                    ido,
+                    l1,
+                    cc,
+                    ch,
+                    wa,
+                    _radix: PhantomData,
+                })
+            };
+        }
+        // SAFETY: guaranteed by the caller. The plan holds the twiddle factors.
+        unsafe {
+            match ip {
+                2 => pass!(Radix2, 2),
+                3 => pass!(Radix3, 3),
+                4 => pass!(Radix4, 4),
+                5 => pass!(Radix5, 5),
+                7 => pass!(Radix7, 7),
+                8 => pass!(Radix8, 8),
+                11 => pass!(Radix11, 11),
+                _ => {
+                    let csarr = self.mem[f.tws..].as_ptr().cast::<F>();
+                    M::Isa::call(GenericPass::<F, M, FWD> {
+                        ido,
+                        ip,
+                        l1,
+                        cc,
+                        ch,
+                        wa,
+                        csarr,
+                    });
                 }
             }
-            core::mem::swap(&mut p1, &mut p2);
-            l1 = l2;
         }
-        p1
+        // The generic pass leaves its result where its input was.
+        if has_pass(ip) {
+            core::mem::swap(p1, p2);
+        }
     }
+}
+
+/// The product of the first of the given radices, taking as few as possible for
+/// `length / product` not to exceed `limit`.
+pub(crate) fn blocks(length: usize, limit: usize, radices: impl Iterator<Item = usize>) -> usize {
+    let mut blocks = 1;
+    for radix in radices {
+        if length / blocks <= limit {
+            break;
+        }
+        blocks *= radix;
+    }
+    blocks
 }
 
 /// Whether there is a hard-coded pass for this radix.
@@ -218,22 +306,38 @@ impl<F: FftFloat> Butterfly<F, 4> for Radix4 {
     }
 }
 
+/// Outputs `l` and `R - l` of a transform of odd length `R = 2 * N + 1`
+/// (`PMSIGNC`, `PM` and `PARTSTEP` of the C++ code). `sum[j]` and `diff[j]` are
+/// the sum and the difference of inputs `j + 1` and `R - 1 - j`.
+#[inline(always)]
+fn odd_pair<F: FftFloat, V: CVec<F>, const N: usize>(
+    first: V,
+    sum: [V; N],
+    diff: [V; N],
+    re: [F; N],
+    im: [F; N],
+) -> (V, V) {
+    let mut ca = first.add(sum[0].scale(re[0]));
+    let mut cb = diff[0].scale(im[0]);
+    for j in 1..N {
+        ca = ca.add(sum[j].scale(re[j]));
+        cb = cb.add(diff[j].scale(im[j]));
+    }
+    let cb = cb.rot90();
+    (ca.add(cb), ca.sub(cb))
+}
+
 struct Radix5;
 impl<F: FftFloat> Butterfly<F, 5> for Radix5 {
     #[inline(always)]
     fn run<V: CVec<F>, const FWD: bool>([t0, c1, c2, c3, c4]: [V; 5]) -> [V; 5] {
         let [(tw1r, s1), (tw2r, s2)] = F::TW5;
         let (tw1i, tw2i) = (sine::<F, FWD>(s1), sine::<F, FWD>(s2));
-        let (t1, t4) = (c1.add(c4), c1.sub(c4));
-        let (t2, t3) = (c2.add(c3), c2.sub(c3));
-        let step = |xr: [F; 2], xi: [F; 2]| {
-            let ca = t0.add(t1.scale(xr[0])).add(t2.scale(xr[1]));
-            let cb = t4.scale(xi[0]).add(t3.scale(xi[1])).rot90();
-            (ca.add(cb), ca.sub(cb))
-        };
-        let (y1, y4) = step([tw1r, tw2r], [tw1i, tw2i]);
-        let (y2, y3) = step([tw2r, tw1r], [tw2i, -tw1i]);
-        [t0.add(t1).add(t2), y1, y2, y3, y4]
+        let sum = [c1.add(c4), c2.add(c3)];
+        let diff = [c1.sub(c4), c2.sub(c3)];
+        let (y1, y4) = odd_pair(t0, sum, diff, [tw1r, tw2r], [tw1i, tw2i]);
+        let (y2, y3) = odd_pair(t0, sum, diff, [tw2r, tw1r], [tw2i, -tw1i]);
+        [t0.add(sum[0]).add(sum[1]), y1, y2, y3, y4]
     }
 }
 
@@ -245,18 +349,20 @@ impl<F: FftFloat> Butterfly<F, 7> for Radix7 {
         let tw1i = sine::<F, FWD>(s1);
         let tw2i = sine::<F, FWD>(s2);
         let tw3i = sine::<F, FWD>(s3);
-        let (t2, t7) = (c1.add(c6), c1.sub(c6));
-        let (t3, t6) = (c2.add(c5), c2.sub(c5));
-        let (t4, t5) = (c3.add(c4), c3.sub(c4));
-        let step = |xr: [F; 3], xi: [F; 3]| {
-            let ca = t1.add(t2.scale(xr[0])).add(t3.scale(xr[1])).add(t4.scale(xr[2]));
-            let cb = t7.scale(xi[0]).add(t6.scale(xi[1])).add(t5.scale(xi[2])).rot90();
-            (ca.add(cb), ca.sub(cb))
-        };
-        let (y1, y6) = step([tw1r, tw2r, tw3r], [tw1i, tw2i, tw3i]);
-        let (y2, y5) = step([tw2r, tw3r, tw1r], [tw2i, -tw3i, -tw1i]);
-        let (y3, y4) = step([tw3r, tw1r, tw2r], [tw3i, -tw1i, tw2i]);
-        [t1.add(t2).add(t3).add(t4), y1, y2, y3, y4, y5, y6]
+        let sum = [c1.add(c6), c2.add(c5), c3.add(c4)];
+        let diff = [c1.sub(c6), c2.sub(c5), c3.sub(c4)];
+        let (y1, y6) = odd_pair(t1, sum, diff, [tw1r, tw2r, tw3r], [tw1i, tw2i, tw3i]);
+        let (y2, y5) = odd_pair(t1, sum, diff, [tw2r, tw3r, tw1r], [tw2i, -tw3i, -tw1i]);
+        let (y3, y4) = odd_pair(t1, sum, diff, [tw3r, tw1r, tw2r], [tw3i, -tw1i, tw2i]);
+        [
+            t1.add(sum[0]).add(sum[1]).add(sum[2]),
+            y1,
+            y2,
+            y3,
+            y4,
+            y5,
+            y6,
+        ]
     }
 }
 
@@ -303,36 +409,101 @@ impl<F: FftFloat> Butterfly<F, 11> for Radix11 {
         let tw4i = sine::<F, FWD>(s4);
         let tw5i = sine::<F, FWD>(s5);
         let t1 = c[0];
-        let (t2, t11) = (c[1].add(c[10]), c[1].sub(c[10]));
-        let (t3, t10) = (c[2].add(c[9]), c[2].sub(c[9]));
-        let (t4, t9) = (c[3].add(c[8]), c[3].sub(c[8]));
-        let (t5, t8) = (c[4].add(c[7]), c[4].sub(c[7]));
-        let (t6, t7) = (c[5].add(c[6]), c[5].sub(c[6]));
-        let step = |xr: [F; 5], xi: [F; 5]| {
-            let ca = t1
-                .add(t2.scale(xr[0]))
-                .add(t3.scale(xr[1]))
-                .add(t4.scale(xr[2]))
-                .add(t5.scale(xr[3]))
-                .add(t6.scale(xr[4]));
-            let cb = t11
-                .scale(xi[0])
-                .add(t10.scale(xi[1]))
-                .add(t9.scale(xi[2]))
-                .add(t8.scale(xi[3]))
-                .add(t7.scale(xi[4]))
-                .rot90();
-            (ca.add(cb), ca.sub(cb))
-        };
-        let (y1, y10) = step([tw1r, tw2r, tw3r, tw4r, tw5r], [tw1i, tw2i, tw3i, tw4i, tw5i]);
-        let (y2, y9) = step([tw2r, tw4r, tw5r, tw3r, tw1r], [tw2i, tw4i, -tw5i, -tw3i, -tw1i]);
-        let (y3, y8) = step([tw3r, tw5r, tw2r, tw1r, tw4r], [tw3i, -tw5i, -tw2i, tw1i, tw4i]);
-        let (y4, y7) = step([tw4r, tw3r, tw1r, tw5r, tw2r], [tw4i, -tw3i, tw1i, tw5i, -tw2i]);
-        let (y5, y6) = step([tw5r, tw1r, tw4r, tw2r, tw3r], [tw5i, -tw1i, tw4i, -tw2i, tw3i]);
-        [
-            t1.add(t2).add(t3).add(t4).add(t5).add(t6),
-            y1, y2, y3, y4, y5, y6, y7, y8, y9, y10,
-        ]
+        let sum = [
+            c[1].add(c[10]),
+            c[2].add(c[9]),
+            c[3].add(c[8]),
+            c[4].add(c[7]),
+            c[5].add(c[6]),
+        ];
+        let diff = [
+            c[1].sub(c[10]),
+            c[2].sub(c[9]),
+            c[3].sub(c[8]),
+            c[4].sub(c[7]),
+            c[5].sub(c[6]),
+        ];
+        let (y1, y10) = odd_pair(
+            t1,
+            sum,
+            diff,
+            [tw1r, tw2r, tw3r, tw4r, tw5r],
+            [tw1i, tw2i, tw3i, tw4i, tw5i],
+        );
+        let (y2, y9) = odd_pair(
+            t1,
+            sum,
+            diff,
+            [tw2r, tw4r, tw5r, tw3r, tw1r],
+            [tw2i, tw4i, -tw5i, -tw3i, -tw1i],
+        );
+        let (y3, y8) = odd_pair(
+            t1,
+            sum,
+            diff,
+            [tw3r, tw5r, tw2r, tw1r, tw4r],
+            [tw3i, -tw5i, -tw2i, tw1i, tw4i],
+        );
+        let (y4, y7) = odd_pair(
+            t1,
+            sum,
+            diff,
+            [tw4r, tw3r, tw1r, tw5r, tw2r],
+            [tw4i, -tw3i, tw1i, tw5i, -tw2i],
+        );
+        let (y5, y6) = odd_pair(
+            t1,
+            sum,
+            diff,
+            [tw5r, tw1r, tw4r, tw2r, tw3r],
+            [tw5i, -tw1i, tw4i, -tw2i, tw3i],
+        );
+        let y0 = t1
+            .add(sum[0])
+            .add(sum[1])
+            .add(sum[2])
+            .add(sum[3])
+            .add(sum[4]);
+        [y0, y1, y2, y3, y4, y5, y6, y7, y8, y9, y10]
+    }
+}
+
+/// Loads the inputs of a butterfly, which are `next` elements apart.
+///
+/// Not written with closures, because the compiler does not always inline those
+/// into the functions that enable the instruction set, which is slow.
+///
+/// # Safety
+/// `V::load` must be possible at all these places.
+#[inline(always)]
+unsafe fn loads<F, V: CVec<F>, const R: usize>(p: *const V::E, next: usize) -> [V; R] {
+    // SAFETY: guaranteed by the caller.
+    unsafe {
+        let mut x = [V::load(p); R];
+        for b in 1..R {
+            x[b] = V::load(p.add(next * b));
+        }
+        x
+    }
+}
+
+/// [`loads`] with [`CVec::load_step`].
+///
+/// # Safety
+/// `V::load_step` must be possible at all these places.
+#[inline(always)]
+unsafe fn load_steps<F, V: CVec<F>, const R: usize>(
+    p: *const V::E,
+    next: usize,
+    step: usize,
+) -> [V; R] {
+    // SAFETY: guaranteed by the caller.
+    unsafe {
+        let mut x = [V::load_step(p, step); R];
+        for b in 1..R {
+            x[b] = V::load_step(p.add(next * b), step);
+        }
+        x
     }
 }
 
@@ -410,12 +581,13 @@ impl<F: FftFloat, M: Mode<F>, B: Butterfly<F, R>, const R: usize, const FWD: boo
         let step_out = 2 * self.ido;
         // SAFETY: `k + SLOTS <= l1`.
         unsafe {
-            let y = B::run::<V, FWD>(from_fn(|b| V::load_step(self.cc(0, b, k), step_in)));
+            let next_b = 2 * self.ido;
+            let y = B::run::<V, FWD>(load_steps(self.cc(0, 0, k), next_b, step_in));
             for c in 0..R {
                 y[c].store_step(self.ch(0, k, c), step_out);
             }
             for i in 1..self.ido {
-                let y = B::run::<V, FWD>(from_fn(|b| V::load_step(self.cc(i, b, k), step_in)));
+                let y = B::run::<V, FWD>(load_steps(self.cc(i, 0, k), next_b, step_in));
                 y[0].store_step(self.ch(i, k, 0), step_out);
                 for c in 1..R {
                     y[c].mul_tw::<FWD>(V::splat_tw(self.wa(c - 1, i)))
@@ -430,7 +602,7 @@ impl<F: FftFloat, M: Mode<F>, B: Butterfly<F, R>, const R: usize, const FWD: boo
     unsafe fn first_i<V: CVec<F, E = M::E>>(&self, k: usize) {
         // SAFETY: `k < l1`.
         unsafe {
-            let y = B::run::<V, FWD>(from_fn(|b| V::load(self.cc(0, b, k))));
+            let y = B::run::<V, FWD>(loads(self.cc(0, 0, k), 2 * self.ido));
             for c in 0..R {
                 y[c].store(self.ch(0, k, c));
             }
@@ -450,7 +622,7 @@ impl<F: FftFloat, M: Mode<F>, B: Butterfly<F, R>, const R: usize, const FWD: boo
         let pass = self.0;
         // SAFETY: `k + SLOTS <= l1`.
         unsafe {
-            let y = B::run::<V, FWD>(from_fn(|b| V::load_step(pass.cc(0, b, k), 2 * R)));
+            let y = B::run::<V, FWD>(load_steps(pass.cc(0, 0, k), 2, 2 * R));
             for c in 0..R {
                 y[c].store(pass.ch(0, k, c));
             }
@@ -470,10 +642,11 @@ impl<F: FftFloat, M: Mode<F>, B: Butterfly<F, R>, const R: usize, const FWD: boo
         let (pass, k) = (self.0, self.1);
         // SAFETY: `k < l1` and `i + SLOTS <= ido`.
         unsafe {
-            let y = B::run::<V, FWD>(from_fn(|b| V::load(pass.cc(i, b, k))));
+            let y = B::run::<V, FWD>(loads(pass.cc(i, 0, k), 2 * pass.ido));
             y[0].store(pass.ch(i, k, 0));
             for c in 1..R {
-                y[c].mul_tw::<FWD>(V::load_tw(pass.wa(c - 1, i))).store(pass.ch(i, k, c));
+                y[c].mul_tw::<FWD>(V::load_tw(pass.wa(c - 1, i)))
+                    .store(pass.ch(i, k, c));
             }
         }
     }
@@ -500,7 +673,15 @@ impl<F: FftFloat, M: Mode<F>, const FWD: bool> Kernel for GenericPass<F, M, FWD>
 
     #[inline(always)]
     unsafe fn run(self) {
-        let Self { ido, ip, l1, cc, ch, wa, .. } = self;
+        let Self {
+            ido,
+            ip,
+            l1,
+            cc,
+            ch,
+            wa,
+            ..
+        } = self;
         let ipph = ip.div_ceil(2);
         let idl1 = ido * l1;
         // SAFETY: indices are those of the C++ pass.
@@ -514,12 +695,16 @@ impl<F: FftFloat, M: Mode<F>, const FWD: bool> Kernel for GenericPass<F, M, FWD>
                     copy_nonoverlapping(c0, h0, 2 * ido);
                     for j in 1..ipph {
                         let jc = ip - j;
-                        for_span::<F, M, _>(0, ido, SumDiff {
-                            a: c0.add(2 * ido * j),
-                            b: c0.add(2 * ido * jc),
-                            sum: h0.add(2 * idl1 * j),
-                            diff: h0.add(2 * idl1 * jc),
-                        });
+                        for_span::<F, M, _>(
+                            0,
+                            ido,
+                            SumDiff {
+                                a: c0.add(2 * ido * j),
+                                b: c0.add(2 * ido * jc),
+                                sum: h0.add(2 * idl1 * j),
+                                diff: h0.add(2 * idl1 * jc),
+                            },
+                        );
                     }
                 }
             }
@@ -535,18 +720,37 @@ impl<F: FftFloat, M: Mode<F>, const FWD: bool> Kernel for GenericPass<F, M, FWD>
                 let jc = ip - j;
                 let (x1, x2) = (cc.add(2 * idl1 * j), cc.add(2 * idl1 * jc));
                 if ido == 1 {
-                    for_span::<F, M, _>(0, l1, SumDiff { a: x1, b: x2, sum: x1, diff: x2 });
+                    for_span::<F, M, _>(
+                        0,
+                        l1,
+                        SumDiff {
+                            a: x1,
+                            b: x2,
+                            sum: x1,
+                            diff: x2,
+                        },
+                    );
                     continue;
                 }
                 for k in 0..l1 {
                     let (x1, x2) = (x1.add(2 * ido * k), x2.add(2 * ido * k));
-                    SumDiff { a: x1, b: x2, sum: x1, diff: x2 }.step::<M::O>(0);
-                    for_span::<F, M, _>(1, ido, TwiddledSumDiff::<F, M::E, FWD> {
-                        x1,
-                        x2,
-                        w1: wa.add(2 * (j - 1) * (ido - 1)),
-                        w2: wa.add(2 * (jc - 1) * (ido - 1)),
-                    });
+                    SumDiff {
+                        a: x1,
+                        b: x2,
+                        sum: x1,
+                        diff: x2,
+                    }
+                    .step::<M::O>(0);
+                    for_span::<F, M, _>(
+                        1,
+                        ido,
+                        TwiddledSumDiff::<F, M::E, FWD> {
+                            x1,
+                            x2,
+                            w1: wa.add(2 * (j - 1) * (ido - 1)),
+                            w2: wa.add(2 * (jc - 1) * (ido - 1)),
+                        },
+                    );
                 }
             }
         }
@@ -559,7 +763,12 @@ impl<F: FftFloat, M: Mode<F>, const FWD: bool> GenericPass<F, M, FWD> {
     unsafe fn wal(&self, i: usize) -> (F, F) {
         debug_assert!(i < self.ip);
         // SAFETY: there are `ip` of them.
-        unsafe { (*self.csarr.add(2 * i), sine::<F, FWD>(*self.csarr.add(2 * i + 1))) }
+        unsafe {
+            (
+                *self.csarr.add(2 * i),
+                sine::<F, FWD>(*self.csarr.add(2 * i + 1)),
+            )
+        }
     }
 
     /// The linear combinations for the numbers `start..end` of each row.
@@ -573,15 +782,28 @@ impl<F: FftFloat, M: Mode<F>, const FWD: bool> GenericPass<F, M, FWD> {
             let cx2 = |b: usize| cc.add(2 * idl1 * b);
             let ch2 = |b: usize| ch.add(2 * idl1 * b).cast_const();
 
-            for_span::<F, M, _>(start, end, SumAll { first: ch, step: 2 * idl1, n: ipph, out: cc });
+            for_span::<F, M, _>(
+                start,
+                end,
+                SumAll {
+                    first: ch,
+                    step: 2 * idl1,
+                    n: ipph,
+                    out: cc,
+                },
+            );
             for l in 1..ipph {
                 let lc = ip - l;
-                for_span::<F, M, _>(start, end, CombineFirst {
-                    c: [ch2(0), ch2(1), ch2(2)],
-                    s: [ch2(ip - 1), ch2(ip - 2)],
-                    w: [self.wal(l), self.wal(2 * l)],
-                    out: [cx2(l), cx2(lc)],
-                });
+                for_span::<F, M, _>(
+                    start,
+                    end,
+                    CombineFirst {
+                        c: [ch2(0), ch2(1), ch2(2)],
+                        s: [ch2(ip - 1), ch2(ip - 2)],
+                        w: [self.wal(l), self.wal(2 * l)],
+                        out: [cx2(l), cx2(lc)],
+                    },
+                );
                 let mut iwal = 2 * l;
                 let mut next_wal = || {
                     iwal += l;
@@ -593,22 +815,30 @@ impl<F: FftFloat, M: Mode<F>, const FWD: bool> GenericPass<F, M, FWD> {
                 let (mut j, mut jc) = (3, ip - 3);
                 while j < ipph - 1 {
                     let w = [next_wal(), next_wal()];
-                    for_span::<F, M, _>(start, end, CombineTwo {
-                        c: [ch2(j), ch2(j + 1)],
-                        s: [ch2(jc), ch2(jc - 1)],
-                        w,
-                        out: [cx2(l), cx2(lc)],
-                    });
+                    for_span::<F, M, _>(
+                        start,
+                        end,
+                        CombineTwo {
+                            c: [ch2(j), ch2(j + 1)],
+                            s: [ch2(jc), ch2(jc - 1)],
+                            w,
+                            out: [cx2(l), cx2(lc)],
+                        },
+                    );
                     j += 2;
                     jc -= 2;
                 }
                 if j < ipph {
-                    for_span::<F, M, _>(start, end, CombineOne {
-                        c: ch2(j),
-                        s: ch2(jc),
-                        w: next_wal(),
-                        out: [cx2(l), cx2(lc)],
-                    });
+                    for_span::<F, M, _>(
+                        start,
+                        end,
+                        CombineOne {
+                            c: ch2(j),
+                            s: ch2(jc),
+                            w: next_wal(),
+                            out: [cx2(l), cx2(lc)],
+                        },
+                    );
                 }
             }
         }
@@ -630,10 +860,11 @@ impl<F: FftFloat, E: Elem<F>> Span<F> for Gather<E> {
         let Self { cc, ch, ip, l1 } = *self;
         // SAFETY: guaranteed by the caller.
         unsafe {
-            let load = |j: usize| V::load_step(cc.add(2 * (j + ip * k)), 2 * ip);
-            load(0).store(ch.add(2 * k));
+            let at = |j: usize| cc.add(2 * (j + ip * k));
+            V::load_step(at(0), 2 * ip).store(ch.add(2 * k));
             for j in 1..ip.div_ceil(2) {
-                let (a, b) = (load(j), load(ip - j));
+                let a = V::load_step(at(j), 2 * ip);
+                let b = V::load_step(at(ip - j), 2 * ip);
                 a.add(b).store(ch.add(2 * (k + l1 * j)));
                 a.sub(b).store(ch.add(2 * (k + l1 * (ip - j))));
             }
@@ -725,9 +956,13 @@ impl<F: FftFloat, E: Elem<F>> Span<F> for CombineFirst<F, E> {
         let [w1, w2] = self.w;
         // SAFETY: guaranteed by the caller.
         unsafe {
-            let [c0, c1, c2] = self.c.map(|p| V::load(p.add(2 * i)));
-            c0.add(c1.scale(w1.0)).add(c2.scale(w2.0)).store(self.out[0].add(2 * i));
-            let [s1, s2] = self.s.map(|p| V::load(p.add(2 * i)));
+            let [c0, c1, c2] = self.c.map(|p| p.add(2 * i));
+            let (c0, c1, c2) = (V::load(c0), V::load(c1), V::load(c2));
+            c0.add(c1.scale(w1.0))
+                .add(c2.scale(w2.0))
+                .store(self.out[0].add(2 * i));
+            let [s1, s2] = self.s.map(|p| p.add(2 * i));
+            let (s1, s2) = (V::load(s1), V::load(s2));
             // (-a.i - b.i, a.r + b.r)
             let (a, b) = (s1.scale(w1.1).swap(), s2.scale(w2.1).swap());
             a.neg_re().addsub(b).store(self.out[1].add(2 * i));
@@ -750,11 +985,17 @@ impl<F: FftFloat, E: Elem<F>> Span<F> for CombineTwo<F, E> {
         let [w1, w2] = self.w;
         // SAFETY: guaranteed by the caller.
         unsafe {
-            let [c1, c2] = self.c.map(|p| V::load(p.add(2 * i)));
-            let [s1, s2] = self.s.map(|p| V::load(p.add(2 * i)));
+            let [c1, c2] = self.c.map(|p| p.add(2 * i));
+            let (c1, c2) = (V::load(c1), V::load(c2));
+            let [s1, s2] = self.s.map(|p| p.add(2 * i));
+            let (s1, s2) = (V::load(s1), V::load(s2));
             let [o1, o2] = self.out.map(|p| p.add(2 * i));
-            V::load(o1).add(c1.scale(w1.0).add(c2.scale(w2.0))).store(o1);
-            V::load(o2).addsub(s1.scale(w1.1).add(s2.scale(w2.1)).swap()).store(o2);
+            V::load(o1)
+                .add(c1.scale(w1.0).add(c2.scale(w2.0)))
+                .store(o1);
+            V::load(o2)
+                .addsub(s1.scale(w1.1).add(s2.scale(w2.1)).swap())
+                .store(o2);
         }
     }
 }
@@ -777,6 +1018,95 @@ impl<F: FftFloat, E: Elem<F>> Span<F> for CombineOne<F, E> {
             let [o1, o2] = self.out.map(|p| p.add(2 * i));
             V::load(o1).add(c.scale(self.w.0)).store(o1);
             V::load(o2).addsub(s.scale(self.w.1).swap()).store(o2);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::float::Engine;
+
+    #[test]
+    fn radices_in_the_order_of_the_cpp_code() {
+        let expected: [(usize, &[usize]); 14] = [
+            (1, &[]),
+            (2, &[2]),
+            (4, &[4]),
+            (8, &[8]),
+            (16, &[2, 8]),
+            (32, &[8, 4]),
+            (48, &[2, 8, 3]),
+            (96, &[8, 4, 3]),
+            (1000, &[8, 5, 5, 5]),
+            (1024, &[2, 8, 8, 8]),
+            (1155, &[3, 5, 7, 11]),
+            (2 * 13 * 13, &[2, 13, 13]),
+            (4 * 1009, &[4, 1009]),
+            (9 * 25 * 49, &[3, 3, 5, 5, 7, 7]),
+        ];
+        for (length, radices) in expected {
+            assert_eq!(factorize(length), radices, "{length}");
+        }
+        for length in 1..3000 {
+            assert_eq!(factorize(length).iter().product::<usize>(), length);
+        }
+    }
+
+    #[test]
+    fn as_few_blocks_as_possible() {
+        let blocks = |limit| blocks(1000, limit, [8, 5, 5, 5].into_iter());
+        assert_eq!(
+            [1001, 1000, 999, 125, 124, 25, 24, 5, 4, 1, 0].map(blocks),
+            [1, 1, 8, 8, 40, 40, 200, 200, 1000, 1000, 1000]
+        );
+    }
+
+    /// Going block by block after any number of passes gives the same result in
+    /// another order.
+    #[test]
+    fn blocks_do_not_change_the_result() {
+        fn check<const FWD: bool>(length: usize) {
+            let plan = Cfftp::<f64>::new(length).unwrap();
+            let run = |blocks: usize| {
+                let mut data: Vec<_> = (0..length)
+                    .map(|i| Complex::new((i * i % 17) as f64 - 8.3, (i * i % 11) as f64 - 5.1))
+                    .collect();
+                let mut other = vec![Complex::ZERO; length];
+                let (p1, p2) = (data.as_mut_ptr().cast(), other.as_mut_ptr().cast());
+                // SAFETY: the buffers have the right size, and every CPU will do.
+                let result = unsafe { plan.passes::<<f64 as Engine>::One0, FWD>(blocks, p1, p2) };
+                assert_eq!(result == p2, plan.result_in_second());
+                let result = if result == p1 { data } else { other };
+                (0..length)
+                    .map(|i| result[length / blocks * (i % blocks) + i / blocks])
+                    .flat_map(|z| [z.re.to_bits(), z.im.to_bits()])
+                    .collect::<Vec<_>>()
+            };
+            let expected = run(1);
+            let mut blocks = 1;
+            for radix in factorize(length) {
+                blocks *= radix;
+                assert!(run(blocks) == expected, "{blocks} blocks of {length}");
+            }
+        }
+        for length in [
+            2,
+            8,
+            13,
+            30,
+            77,
+            96,
+            121,
+            128,
+            210,
+            1000,
+            1024,
+            1386,
+            13 * 17 * 4,
+        ] {
+            check::<true>(length);
+            check::<false>(length);
         }
     }
 }

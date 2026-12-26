@@ -282,16 +282,7 @@ mod tests {
         );
         // MICRO SIGN (U+00B5) is a different character and is not accepted.
         for bad in [
-            "",
-            "y",
-            "d",
-            "H",
-            "S",
-            "Ms",
-            "\u{b5}s",
-            "YY",
-            "Generic",
-            "s\0",
+            "", "y", "d", "H", "S", "Ms", "\u{b5}s", "YY", "Generic", "s\0",
         ] {
             assert_eq!(DatetimeUnit::from_bytes(bad.as_bytes()), None, "{bad:?}");
         }

@@ -6,7 +6,7 @@
 
 use crate::bitgen::BitGen;
 use crate::bounded::random_interval;
-use crate::cmath::to_int64;
+use crate::cmath::floor_to_int64;
 use crate::error::{RandomError, Result};
 
 /// `log(k!)` for k = 0, 1, 2, ..., 125.
@@ -129,8 +129,8 @@ fn hypergeometric_hrua<B: BitGen + ?Sized>(
     // mountain" function that dominates the scaled probability mass function.
     let h = D1 * c + D2;
 
-    let m = to_int64(
-        ((computed_sample + 1) as f64 * (mingoodbad + 1) as f64 / (popsize + 2) as f64).floor(),
+    let m = floor_to_int64(
+        (computed_sample + 1) as f64 * (mingoodbad + 1) as f64 / popsize.saturating_add(2) as f64,
     );
 
     let log_weight = |k: i64| {
@@ -145,7 +145,7 @@ fn hypergeometric_hrua<B: BitGen + ?Sized>(
     // standard deviations beyond the mean, where values have negligible
     // probabilities.
     let support = (computed_sample.min(mingoodbad) + 1) as f64;
-    let far_out = (a + 16.0 * c).floor();
+    let far_out = floor_to_int64(a + 16.0 * c) as f64;
     let b = if support < far_out { support } else { far_out };
 
     let mut k = loop {
@@ -157,7 +157,7 @@ fn hypergeometric_hrua<B: BitGen + ?Sized>(
         if x < 0.0 || x >= b {
             continue;
         }
-        let k = to_int64(x.floor());
+        let k = floor_to_int64(x);
         let t = g - log_weight(k);
 
         // Fast acceptance.
@@ -353,4 +353,27 @@ pub fn random_multivariate_hypergeometric_count<B: BitGen + ?Sized>(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Compared with NumPy's C function. The end of the table is at 125.
+    #[test]
+    fn log_factorials() {
+        for (k, expected) in [
+            (0, 0.0),
+            (5, 4.787491742782046),
+            (125, 481.87297922988796),
+            (126, 486.7092611368394),
+            (127, 491.553448223298),
+            (1000, 5912.128178488163),
+            (10000000, 151180965.48756957),
+            (1 << 62, 1.9357609798221378e+20),
+        ] {
+            let value = logfactorial(k);
+            assert!((value - expected).abs() <= 1e-15 * expected, "{k}: {value}");
+        }
+    }
 }

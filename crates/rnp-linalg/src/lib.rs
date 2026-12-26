@@ -3,6 +3,7 @@
 pub mod blas;
 pub mod lapack;
 pub mod scalar;
+pub mod umath;
 pub mod view;
 
 pub use scalar::{Real, Scalar};

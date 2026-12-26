@@ -55,6 +55,9 @@ pub enum Element<'a> {
 }
 
 /// An array that can be printed.
+///
+/// The functions that print arrays panic if [`PrintableArray::element`] returns another
+/// variant than the dtype calls for.
 pub trait PrintableArray {
     /// The size of each dimension.
     fn shape(&self) -> &[usize];

@@ -30,7 +30,7 @@
 
 use crate::error::{Side, SortError, SortKind};
 use crate::introsort::{heapsort, introsort};
-use crate::search::{SearchError, generic_search};
+use crate::search::{SearchError, generic_search, prefetch};
 use crate::seq::{ItemIndices, Items, MergeSeq, Seq};
 use crate::timsort::{MergePolicy, timsort};
 use core::cmp::Ordering;
@@ -233,8 +233,9 @@ where
     F: FnMut(Operand, *const u8, *const u8) -> Result<Ordering, E>,
 {
     let element = |i: isize| Some(unsafe { arr.offset(i * arr_str) });
+    let expect = |i: isize| prefetch(arr.wrapping_offset(i * arr_str));
     let found = unsafe {
-        generic_search(element, key, ret, arr_len, key_len, key_str, ret_str, side, cmp)
+        generic_search(element, expect, key, ret, arr_len, key_len, key_str, ret_str, side, cmp)
     };
     match found {
         Ok(()) => Ok(()),
@@ -267,11 +268,12 @@ pub unsafe fn argsearchsorted<E, F>(
 where
     F: FnMut(Operand, *const u8, *const u8) -> Result<Ordering, E>,
 {
+    let expect = |i: isize| prefetch(sort.wrapping_offset(i * sort_str));
     let element = |i: isize| unsafe {
         let index = sort.offset(i * sort_str).cast::<isize>().read_unaligned();
         (0..arr_len).contains(&index).then(|| arr.offset(index * arr_str))
     };
-    unsafe { generic_search(element, key, ret, arr_len, key_len, key_str, ret_str, side, cmp) }
+    unsafe { generic_search(element, expect, key, ret, arr_len, key_len, key_str, ret_str, side, cmp) }
 }
 
 #[cfg(test)]

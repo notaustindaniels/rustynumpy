@@ -6,11 +6,11 @@
 //! [`distributions`](crate::distributions), they do not check their parameters.
 
 use crate::bitgen::BitGen;
-use crate::cmath::{pow, to_int64};
+use crate::cmath::{floor_to_int64, pow, to_int64};
 use crate::distributions::{
     BinomialCache, binomial_btpe, binomial_inversion_search, multinomial_with,
-    random_geometric_search, random_loggam, random_poisson, vonmises_rejection, vonmises_s,
-    zipf_accept,
+    random_geometric_search, random_loggam, random_poisson, reduce_angle, vonmises_rejection,
+    vonmises_s, zipf_accept,
 };
 use crate::hypergeometric::{D1, D2};
 
@@ -272,9 +272,11 @@ pub fn legacy_f<B: BitGen + ?Sized>(aug: &mut AugBitGen<B>, dfnum: f64, dfden: f
 
 /// The von Mises distribution on `[-pi, pi]`, `kappa >= 0`.
 ///
-/// Returns NaN if `kappa` is infinite, where the C function loops forever.
+/// For `kappa` above roughly `2e16` the C function never returns. This one
+/// returns `mu`, reduced to `[-pi, pi]`, to which the distribution has collapsed
+/// by then.
 pub fn legacy_vonmises<B: BitGen + ?Sized>(bitgen: &mut B, mu: f64, kappa: f64) -> f64 {
-    if kappa.is_nan() || kappa == f64::INFINITY {
+    if kappa.is_nan() {
         return f64::NAN;
     }
     if kappa < 1e-8 {
@@ -288,6 +290,10 @@ pub fn legacy_vonmises<B: BitGen + ?Sized>(bitgen: &mut B, mu: f64, kappa: f64) 
     } else {
         vonmises_s(kappa)
     };
+    if s == 1.0 || s.is_nan() {
+        // Every proposal would be rejected.
+        return reduce_angle(mu);
+    }
     vonmises_rejection(bitgen, mu, kappa, s)
 }
 
@@ -354,7 +360,7 @@ fn hypergeometric_hyp<B: BitGen + ?Sized>(bitgen: &mut B, good: i64, bad: i64, s
     let mut k = sample;
     while y > 0.0 {
         let u = bitgen.next_f64();
-        y -= to_int64((u + y / d1.wrapping_add(k) as f64).floor()) as f64;
+        y -= floor_to_int64(u + y / d1.wrapping_add(k) as f64) as f64;
         k -= 1;
         if k == 0 {
             break;
@@ -371,8 +377,9 @@ fn hypergeometric_hrua<B: BitGen + ?Sized>(
     bad: i64,
     sample: i64,
 ) -> i64 {
-    // All sums wrap around, as good + bad may come close to the maximum.
-    let loggam = |k: i64| random_loggam(k.wrapping_add(1) as f64);
+    // good + bad may be as large as the maximum. If one of the sums below
+    // overflows then, the C function never returns; saturation avoids that.
+    let loggam = |k: i64| random_loggam(k.saturating_add(1) as f64);
 
     let mingoodbad = good.min(bad);
     let maxgoodbad = good.max(bad);
@@ -386,10 +393,9 @@ fn hypergeometric_hrua<B: BitGen + ?Sized>(
         + 0.5)
         .sqrt();
     let d8 = D1 * d7 + D2;
-    let d9 = to_int64(
-        (m.wrapping_add(1) as f64 * mingoodbad.wrapping_add(1) as f64
-            / popsize.wrapping_add(2) as f64)
-            .floor(),
+    let d9 = floor_to_int64(
+        m.wrapping_add(1) as f64 * mingoodbad.wrapping_add(1) as f64
+            / popsize.saturating_add(2) as f64,
     );
     let log_weight = |k: i64| {
         loggam(k)
@@ -400,7 +406,7 @@ fn hypergeometric_hrua<B: BitGen + ?Sized>(
     let d10 = log_weight(d9);
     // 16 for 16-decimal-digit precision in D1 and D2.
     let support = m.min(mingoodbad) as f64 + 1.0;
-    let far_out = (d6 + 16.0 * d7).floor();
+    let far_out = floor_to_int64(d6 + 16.0 * d7) as f64;
     let d11 = if support < far_out { support } else { far_out };
 
     let mut z = loop {
@@ -412,7 +418,7 @@ fn hypergeometric_hrua<B: BitGen + ?Sized>(
         if w < 0.0 || w >= d11 {
             continue;
         }
-        let z = to_int64(w.floor());
+        let z = floor_to_int64(w);
         let t = d10 - log_weight(z);
 
         // Fast acceptance.
@@ -468,7 +474,7 @@ pub fn legacy_logseries<B: BitGen + ?Sized>(bitgen: &mut B, p: f64) -> i64 {
         let u = bitgen.next_f64();
         let q = 1.0 - (r * u).exp();
         if v <= q * q {
-            let result = to_int64((1.0 + v.ln() / q.ln()).floor());
+            let result = floor_to_int64(1.0 + v.ln() / q.ln());
             if result < 1 || v == 0.0 {
                 continue;
             }

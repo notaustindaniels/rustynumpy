@@ -1,0 +1,1148 @@
+@ f8 ',' '"' '#' 'j' - 0 -1 T
+'1,2\x0a3,4\x0a'
+> 2 2
+1.0 2.0
+3.0 4.0
+@ f8 ',' '"' '#' 'j' - 0 -1 T
+''
+> 0 1
+@ f8 ',' '"' '#' 'j' - 0 -1 T
+'#\x20only\x20a\x20comment\x0a\x0a'
+> 0 1
+@ i4 ',' '"' '#' 'j' - 0 -1 T
+'1,2\x0a3,x\x0a'
+! ValueError: could not convert string 'x' to int32 at row 1, column 2.
+@ i4 ',' '"' '#' 'j' - 0 -1 T
+'1,2\x0a3,4,5\x0a'
+! ValueError: the number of columns changed from 2 to 3 at row 2; use `usecols` to select a subset and avoid this error
+@ i4 ',' '"' '#' 'j' - 0 -1 T
+'1,2\x0a\x0a#\x0a3\x0a'
+! ValueError: the number of columns changed from 2 to 1 at row 2; use `usecols` to select a subset and avoid this error
+@ i4 - '"' '#' 'j' - 0 -1 T
+'1\x202\x0a\x203\x20\x204\x20\x0a\x0a'
+> 2 2
+1 2
+3 4
+@ f8 ',' '"' '#' 'j' 2,0 0 -1 T
+'1,2,3\x0a4,5,6\x0a'
+> 2 2
+3.0 1.0
+6.0 4.0
+@ f8 ',' '"' '#' 'j' -1 0 -1 T
+'1,2,3\x0a4,5,6\x0a'
+> 2 1
+3.0
+6.0
+@ f8 ',' '"' '#' 'j' 3 0 -1 T
+'1,2,3\x0a4,5,6\x0a'
+! ValueError: invalid column index 3 at row 1 with 3 columns
+@ f8 ',' '"' '#' 'j' -3 0 -1 T
+'1,2,3\x0a4,5\x0a'
+! ValueError: invalid column index -3 at row 2 with 2 columns
+@ f8 ',' '"' '#' 'j' 0,-1 0 -1 T
+'1,2,3\x0a4,5\x0a'
+> 2 2
+1.0 3.0
+4.0 5.0
+@ i4,f8 ',' '"' '#' 'j' - 0 -1 T
+'1,2,3\x0a'
+! ValueError: the dtype passed requires 2 columns but 3 were found at row 1; use `usecols` to select a subset and avoid this error
+@ i4,f8 ',' '"' '#' 'j' 0 0 -1 T
+'1,2,3\x0a'
+! TypeError: If a structured dtype is used, the number of columns in `usecols` must match the effective number of fields. But 1 usecols were given and the number of fields is 2.
+@ i4,f8 ',' '"' '#' 'j' 0,2 0 -1 T
+'1,2,3\x0a'
+> 1 2
+1 3.0
+@ U5 ',' '"' '#' 'j' - 0 -1 T
+'"a,b",\x27c\x27\x0d\x0a"d""e","f\x0ag"\x0a'
+> 2 2
+'a,b' '\x27c\x27'
+'d"e' 'f\x0ag'
+@ U5 ',' '"' '#' 'j' - 0 -1 T
+'"a"\x20b,"c"d\x0a'
+> 1 2
+'a\x20b' 'cd'
+@ U5 ',' '"' '#' 'j' - 0 -1 F
+'"a\x0a'
+'b,c\x0a'
+'d"\x0a'
+> 1 1
+'a\x0ab,c'
+@ U5 ',' '"' '#' 'j' - 0 -1 F
+'a\x0ab\x0a'
+'c\x0a'
+! ValueError: Found an unquoted embedded newline within a single line of input.  This is currently not supported.
+@ U5 ',' '"' '#' 'j' - 0 -1 F
+'a\x0a\x0a'
+! ValueError: Found an unquoted embedded newline within a single line of input.  This is currently not supported.
+@ U5 ',' '"' '#' 'j' - 0 -1 F
+'a'
+'b\x0d'
+'c\x0d\x0a'
+''
+'d'
+> 4 1
+'a'
+'b'
+'c'
+'d'
+@ S3 ',' '"' '#' 'j' - 0 -1 T
+'ab,\xe9\x0a'
+'\u4e00,x\x0a'
+! ValueError: could not convert string '\u4e00' to |S3 at row 1, column 1.
+@ f8 ',' '"' '#' 'j' - 2 2 T
+'1,2\x0a'
+'1,2\x0a'
+'1,2\x0a'
+'1,2\x0a'
+'1,2\x0a'
+> 2 2
+1.0 2.0
+1.0 2.0
+@ f8 ',' '"' '#' 'j' - 3 -1 T
+'1,2\x0a'
+'1,2\x0a'
+> 0 1
+@ f8 ',' '"' '#' 'j' - 0 -1 T
+'1,2\x0d'
+'\x0a3,4\x0d'
+> 2 2
+1.0 2.0
+3.0 4.0
+@ f8 '\x0a' '"' '#' 'j' - 0 -1 T
+'1,2\x0a'
+! TypeError: control character 'delimiter' cannot be a newline (`\x5cr` or `\x5cn`).
+@ f8 ',' ',' '#' 'j' - 0 -1 T
+'1,2\x0a'
+! TypeError: The values for control characters 'quotechar' and 'delimiter' are incompatible
+@ f8 '#' '"' '#' 'j' - 0 -1 T
+'1#2\x0a'
+! TypeError: The values for control characters 'comment' and 'delimiter' are incompatible
+@ U4 '\u03b1' '"' '#' 'j' - 0 -1 T
+'\U0001f600,\u03b1x\u03b1y\x0a'
+> 1 3
+'\U0001f600,' 'x' 'y'
+@ c16 ',' '"' '#' 'i' - 0 -1 T
+'1+2i,(3-4i)\x0a'
+> 1 2
+1.0,2.0 3.0,-4.0
+@ f8 ',' '"' '#' 'j' - 0 -1 T
+'\u0661\x0a'
+! ValueError: could not convert string '\u0661' to float64 at row 0, column 1. <- ValueError: could not convert string to float: ''
+@ f8 ',' '"' '#' 'j' - 0 -1 T
+'1\x00\x0a'
+! ValueError: could not convert string '1\x5cx00' to float64 at row 0, column 1.
+@ i8 ',' '"' '#' 'j' - 0 -1 T
+'1.5\x0a'
+! ValueError: could not convert string '1.5' to int64 at row 0, column 1.
+@ u1 ',' '"' '#' 'j' - 0 -1 T
+'-1\x0a'
+! ValueError: could not convert string '-1' to uint8 at row 0, column 1.
+@ U1 'a' - '#' 'i' - 1 0 T
+'1\xe9\u4e00\u4e00a\x20b'
+> 0 1
+@ ? ',' '\x27' '%' 'i' - 0 -1 T
+'\x0d'
+> 0 1
+@ S5 ';' '"' - 'j' -2,-3,-2 0 -1 T
+> 0 3
+@ >i8 ',' '\x27' '%' 'i' - 1 -1 T
+'-6,54,\x20\x2769\x27\x20\x0d\x0a\x20\x0d\x0a'
+! ValueError: could not convert string ' ' to >i8 at row 0, column 1.
+@ c16 '\x09' '\x27' '#' 'j' - 0 -1 T
+'\x0d'
+> 0 1
+@ i4,U2,? ',' '"' '%' 'j' 1,-2,1 0 -1 F
+> 0 3
+@ >i8 - '"' - 'j' - 0 -1 T
+'81\x20\x2082\x20\x20"83"'
+> 1 3
+81 82 83
+@ >c16 '\u2003' '"' '%' 'j' 0,0,0 0 -1 F
+'"63"'
+'109'
+'\x85-6.56321e-07\x20'
+'25'
+> 4 3
+63.0,0.0 63.0,0.0 63.0,0.0
+109.0,0.0 109.0,0.0 109.0,0.0
+-6.56321e-07,0.0 -6.56321e-07,0.0 -6.56321e-07,0.0
+25.0,0.0 25.0,0.0 25.0,0.0
+@ c8 '\x09' - '#' 'j' - 0 -1 F
+> 0 1
+@ c16 - '"' - 'j' 1,-3 0 -1 T
+'"0.5+0.25j"\x2067\x20-1.5+0.625j\x0a"-20'
+'"\x20'
+'\x20"67.687115321692"\x20\x20122\x0a34036.70143252167\x09"128'
+'"\x09"0.25+0.5j"\x0a'
+> 3 2
+67.0,0.0 0.5,0.25
+67.687115321692,0.0 -20.0,0.0
+128.0,0.0 34036.70143252167,0.0
+@ >f8 ';' - '%' 'j' - 0 -1 T
+'-62936.53663174294;4.496e-08;\x204294967295\x0a'
+> 1 3
+-62936.53663174294 4.496e-08 4294967295.0
+@ i8 'a' - - 'i' - 1 -1 T
+'3'
+> 0 1
+@ u4 ',' '"' '%' 'i' -1,-1,0 0 -1 F
+'84\x0a'
+'114\x0a'
+'20\x0a'
+'"118"\x0a'
+> 4 3
+84 84 84
+114 114 114
+20 20 20
+118 118 118
+@ c16 'a' '"' - 'j' - 0 -1 F
+'-2.25+0.75ja-1e400a1+-2j\x0a'
+'\x09\x0a'
+'102a9223372036854775808a75\x0a'
+! ValueError: the number of columns changed from 3 to 1 at row 2; use `usecols` to select a subset and avoid this error
+@ i4,U2,? ',' '"' '#' 'i' - 0 -1 F
+'81,1e400+1j,"1_000"\x0d\x0a'
+'-10,\x093j\x20,00012\x0d\x0a'
+'70,aa11,-32769\x0d\x0a'
+'30,"a\x201\x20",.\x0d\x0a'
+! ValueError: could not convert string '1_000' to bool at row 0, column 3.
+@ >i2 '\u2003' '"' '%' 'j' - 0 -1 T
+'38\x0d\x0a119\x0d\x0a\x20'
+'29\x20%c\x0d\x0a\x09\x0d\x0a'
+! ValueError: could not convert string '\x5ct' to >i2 at row 3, column 1.
+@ ? ',' '"' '#' 'i' -1,-1 0 -1 F
+'1'
+'1'
+> 2 2
+T T
+T T
+@ f4 - '\x27' '#' 'j' -1,-2,-2 0 -1 T
+'\x270.001079890818\x27\x20\x20'
+'68\x0a'
+> 1 3
+68.0 0.0010798907605931163 0.0010798907605931163
+@ u1 ',' '"' '#' 'j' - 0 -1 F
+'-0,9223372036854775807'
+! ValueError: could not convert string '-0' to uint8 at row 0, column 1.
+@ f8 '\u2003' '\x27' - 'j' - 0 -1 T
+'-93.532172716574\x0a\x85\x271396303.121'
+'0408774\x27\x20'
+! ValueError: could not convert string "\x5cx85'1396303.1210408774' " to float64 at row 1, column 1. <- ValueError: could not convert string to float: ''1396303.1210408774' '
+@ c16 'a' '"' - 'i' - 0 -1 T
+'-1'
+'.'
+'5+0.375ja-0.25+0.875ja1.'
+'0+0.125j\x0a'
+! ValueError: could not convert string '-1.5+0.375j' to complex128 at row 0, column 1.
+@ i4 'a' '"' '#' 'j' - 0 -1 T
+'\x8529a\x85"1-2j"a.\x0d\x0a'
+! ValueError: could not convert string '\x5cx85"1-2j"' to int32 at row 0, column 2.
+@ c8 'a' '"' - 'j' - 0 -1 T
+'"-1e400"a-0.389579935282a0x10\x0d\x0a9223372036854775807a-0.75+0.75ja-0.5+1.0j\x0d\x0a355317.2051'
+'287615a"1.25+1.0j"a1.0+0.5j'
+! ValueError: could not convert string '0x10' to complex64 at row 0, column 3.
+@ i2 'a' '\x27' '%' 'j' - 0 -1 T
+'\x2733\x27a20\x0a23a81\x0a46a26\x0a97a53'
+> 4 2
+33 20
+23 81
+46 26
+97 53
+@ f8 ',' '"' '%' 'j' - 0 -1 T
+'\x20-28.173590991158\x20,2.1162053e-05\x0d\x0a"52",4.72906e-07\x0d\x0a\x093919.616719543651\x20,5.15e-10\x0d\x0a64580931.79309637,"-102.094488789026"'
+> 4 2
+-28.173590991158 2.1162053e-05
+52.0 4.72906e-07
+3919.616719543651 5.15e-10
+64580931.79309637 -102.094488789026
+@ >i2 ',' '"' '#' 'i' - 0 1 T
+'"49"'
+> 1 1
+49
+@ c16 ',' '"' '%' 'i' - 2 -1 T
+'2.0+0.25j,34,0.0+0.375j'
+> 0 1
+@ c16 ';' '\x27' '%' 'j' - 0 3 T
+'\x27-8\x27\x0a%x,1\x0a'
+> 1 1
+-8.0,0.0
+@ i1 '\u2003' '"' '#' 'j' - 1 -1 T
+'\x0d'
+> 0 1
+@ i2 - '\x27' '#' 'j' - 0 -1 F
+> 0 1
+@ f4 '\u2003' '\x27' '%' 'j' 0 1 -1 T
+'12.735292908277\u20031.5963833e-05\u20030.0224360'
+'24162\x0a-1.70586e-07\u2003'
+'-453424.4'
+'899082038\u20030.000139508599\x0a75\u20033.626173935374\u200340%c\x0a11\u2003\x27-1.365e-09\x27\u2003\x850.080790316539'
+> 3 1
+-1.7058600576547178e-07
+75.0
+11.0
+@ ? '\u2003' '\x27' '%' 'j' - 0 -1 F
+> 0 1
+@ f4 ',' '\x27' - 'i' 0,0 1 -1 F
+'7183574.558120392\x0d\x0a'
+'109\x0d\x0a'
+'1.0678064e-05\x0d\x0a'
+> 2 2
+109.0 109.0
+1.067806442733854e-05 1.067806442733854e-05
+@ >i8 '\u2003' '"' - 'j' - 0 -1 T
+'45\u200329\x0d\x0a'
+> 1 2
+45 29
+@ >f4 ';' - '%' 'j' - 0 -1 F
+'\x201e5.5\x20;(1+2j)\x0a'
+'\x09-1.37e-10\x20;\x09-0.009802724821\x20%c\x0a'
+'\x2053;0.015774669625\x0a'
+'-0.027236217159;-9.131e-09\x0a'
+! ValueError: could not convert string ' 1e5.5 ' to >f4 at row 0, column 1.
+@ U1 ',' - - 'i' - 2 -1 F
+',\xe9b\x0a'
+'\xe9\xe91,a\x0a'
+> 0 1
+@ f8,S3,c16 '\x09' '"' - 'i' 0,0,0 1 -1 T
+'3\x09a1\x091.25+1.0j\x0d34\x09"1a\xe9\x20"""\x09-2.25+0.'
+'5j\x0d'
+> 1 3
+34.0 '34' 34.0,0.0
+@ i1 'a' '\x27' '%' 'j' - 0 -1 T
+'101'
+> 1 1
+101
+@ c16 - '"' '%' 'j' -2 0 -1 F
+'-0.25+0.875j\x09"-0.75+0.5j"\x0d'
+'-3.772483e-06\x20\x201.696316e-06\x0d'
+'1.692659700267\x20-2118.283316536289\x0d'
+'1.75+0.5j\x0978\x0d'
+> 4 1
+-0.25,0.875
+-3.772483e-06,0.0
+1.692659700267,0.0
+1.75,0.5
+@ u1 '\u2003' '"' '#' 'j' -1,-3,0 0 1 T
+'33\u2003"82"\u200337'
+'\x0d69\u2003\x0936\x20'
+'\u200384'
+> 1 3
+37 33 33
+@ S5 ',' - '%' 'j' -2 0 -1 T
+'a\u4e001'
+'\x20a'
+',a'
+! ValueError: could not convert string 'a\u4e001 a' to |S5 at row 0, column 1.
+@ f4 '\u2003' '"' '%' 'j' - 0 -1 T
+'\x0d-0.499409938967%c\x0d7\x0d\x850.065897357573\x20\x0d'
+> 3 1
+-0.499409943819046
+7.0
+0.06589736044406891
+@ u8 ';' - - 'j' - 0 -1 T
+'63;30;100\x0a105;15;74'
+> 2 3
+63 30 100
+105 15 74
+@ f8 ',' '"' '#' 'j' - 0 -1 T
+'90\x0d"44'
+'"\x0d'
+'\x090.018832329275\x0d60'
+> 4 1
+90.0
+44.0
+0.018832329275
+60.0
+@ u2 '\x09' '"' '#' 'i' - 0 -1 F
+'65\x0d'
+> 1 1
+65
+@ >f8 '\u2003' '"' '#' 'j' - 2 -1 T
+'-0.004480754321\u200364\u20036.41e-10'
+> 0 1
+@ S5 '\u2003' - '%' 'j' - 0 -1 F
+> 0 1
+@ c16 '\u2003' '"' '#' 'i' - 0 1 T
+> 0 1
+@ c16 - - - 'j' 0 0 -1 T
+'44'
+> 1 1
+44.0,0.0
+@ >f8 'a' '"' - 'j' - 0 -1 T
+'-142.38020541556a72a\x20"74"\x20\x0d\x0a-121342.64341513223a-388'
+'558.2889192764a\x09"-62349.233199989176"'
+! ValueError: could not convert string ' "74" ' to >f8 at row 0, column 3. <- ValueError: could not convert string to float: '"74" '
+@ i1 'a' '\x27' '%' 'j' - 2 -1 T
+'-11a74a-17\x0d-12'
+'a\x27110\x27a\x85-16\x0d50a\x201+2J\x20a49'
+'\x0d'
+! ValueError: could not convert string ' 1+2J ' to int8 at row 0, column 2.
+@ >i2 ',' '\x27' '#' 'i' - 0 -1 T
+'75,'
+'\x2799'
+'\x27\x0d'
+'\x0a'
+> 1 2
+75 99
+@ >U3 - '"' '#' 'j' - 0 -1 T
+'18446744073709551616\x09\x20\x09\u4e00aabb#c\x0a\u4e00\u4e001\x20\x201ab\x20"-"\x0a1\x20\x20\x20\u4e00\xe9\u4e00\x20\x20b1\x20\x0aab\x202147483647\x20'
+! ValueError: the number of columns changed from 2 to 3 at row 2; use `usecols` to select a subset and avoid this error
+@ i4,U2,? ',' - '#' 'i' - 1 -1 F
+'\x8564\x20,\u4e00,1'
+> 0 3
+@ f4 'a' '\x27' '#' 'i' -2 0 -1 T
+> 0 1
+@ S1 '\x09' '"' '#' 'j' 1,-1,-2 0 -1 F
+> 0 3
+@ f8 ';' - '#' 'i' - 0 2 T
+'28;47343.23612715153\x0d\x0a6.28e-10;-8.7088394'
+'66232\x0d\x0a\x8546;66.749594218661\x0d'
+'\x0a\x095034697.006686104\x20;-96.30779'
+'2009887'
+> 2 2
+28.0 47343.23612715153
+6.28e-10 -8.708839466232
+@ i8 ',' '\x27' '#' 'j' 0,0,-1 0 -1 T
+'11\x0a\x09119\x20'
+'\x0a6\x0a22\x0a'
+> 4 3
+11 11 11
+119 119 119
+6 6 6
+22 22 22
+@ >c16 ',' '"' '#' 'i' - 0 3 T
+'62'
+',98,\x2031\x0a-'
+'0.5+0.5j,-7.5371522e-05,-3.7360'
+'92e-06\x0a'
+! ValueError: could not convert string '-0.5+0.5j' to >c16 at row 1, column 1.
+@ >c16 'a' '\x27' '#' 'i' - 0 3 F
+'-0.00068491877\x0a'
+'\x0a'
+'\x275.\x27\x0a'
+> 2 1
+-0.00068491877,0.0
+5.0,0.0
+@ i8 ',' '"' '#' 'j' - 1 -1 T
+'112,'
+'3'
+'2'
+'\x0a'
+> 0 1
+@ f8 'a' '\x27' '#' 'j' - 2 -1 F
+> 0 1
+@ f4 - - '#' 'i' 2,-1,1 0 -1 F
+'73\x20-17136.07900939605\x20-22.66095596455\x0a'
+> 1 3
+-22.66095542907715 -22.66095542907715 -17136.078125
+@ >c16 ',' '\x27' '%' 'j' - 0 -1 F
+> 0 1
+@ U5 ',' '"' - 'i' - 2 0 F
+'1b,"1""\u4e00",\u4e001a1\xe9'
+'"",\x20ab\xe9,'
+'b\xe9\u4e00,\x20\xe9a\u4e00b,\x201'
+> 0 1
+@ i2 - '\x27' '%' 'j' - 0 -1 T
+'6'
+'3'
+> 1 1
+63
+@ u4 '\x09' '"' - 'j' - 0 -1 F
+'23\x09\x2087\x0d'
+'97\x09106\x0d'
+> 2 2
+23 87
+97 106
+@ u4 ';' - '#' 'j' - 0 -1 T
+'66'
+'\x0a'
+'1e400'
+'\x0a78\x0a'
+! ValueError: could not convert string '1e400' to uint32 at row 1, column 1.
+@ u8 - '"' '#' 'j' -1 0 -1 T
+'"'
+'51"\x20\x207\x0a27\x09110\x0a'
+'28\x2053'
+'\x0a'
+> 3 1
+7
+110
+53
+@ f8 'a' '\x27' - 'j' - 0 -1 F
+'5463831.520378183a\x277.13e-10\x27\x0a'
+'\x20\x0a'
+'-0.002675696008a1685930.1699854785#c\x0a'
+! ValueError: the number of columns changed from 2 to 1 at row 2; use `usecols` to select a subset and avoid this error
+@ ? 'a' '"' - 'i' - 0 0 F
+'1a0a0\x0a'
+'\x20"1"\x20a0a"0"\x0a'
+> 0 1
+@ i8 ',' - '#' 'j' - 0 -1 T
+'89,97'
+> 1 2
+89 97
+@ i8,f8 ',' '\x27' '%' 'j' - 0 0 F
+'82,4.3292e-08\x0d\x0a'
+> 0 2
+@ f8,S3,c16 '\u2003' '"' '#' 'i' - 0 2 F
+'117\u2003\x09baa\x20\u2003\x20"-nan"\x20#c'
+'5.0163e-08\u2003\x85\u200337'
+'-128\u2003a\u2003-0.25+1.0j'
+'-1.90764e-07\u20031e400+1j\u2003129'
+! ValueError: could not convert string ' "-nan" ' to complex128 at row 0, column 3. <- ValueError: could not convert string to float: '"-nan" '
+@ i4,U2,? ',' - '%' 'j' 0,0,0 2 -1 T
+'119,'
+'\x201\xe9b\u4e00,1\x0a105,b\x20\x20,1\x0a\x8540\x20,,0%c\x0a'
+> 1 3
+40 '\x854' T
+@ >U3 ';' '\x27' - 'j' - 0 -1 T
+> 0 1
+@ f8,S3,c16 ';' - '#' 'j' - 0 -1 T
+'52;;69'
+> 1 3
+52.0 '' 69.0,0.0
+@ c16 '\x09' '\x27' '%' 'j' - 0 -1 F
+'-2.25+0.625j\x0973\x09\x20\x2759\x27\x20'
+! ValueError: could not convert string " '59' " to complex128 at row 0, column 3. <- ValueError: could not convert string to float: ''59' '
+@ >f8 '\u2003' '"' '%' 'j' - 0 -1 T
+'-2.620844478154\u2003\x20-3.4384275e-05\x20\u2003-3.81086e-07\x0a9.750690633584\u20036.8058742e-05\u2003"-1"\x0a-14.457393705542\u2003"-1.1234e-08"\u20033528430.665414196\x0a%x,1'
+> 3 3
+-2.620844478154 -3.4384275e-05 -3.81086e-07
+9.750690633584 6.8058742e-05 -1.0
+-14.457393705542 -1.1234e-08 3528430.665414196
+@ ? ',' - '#' 'j' - 0 -1 F
+'1e400,97,32767\x0d\x0a'
+'\x2035\x20,88,9\x0d\x0a'
+! ValueError: could not convert string '1e400' to bool at row 0, column 1.
+@ >U3 ',' '"' '#' 'i' - 0 -1 T
+'\x0a\x0a'
+'"a\xe9"\x0a\x0a'
+> 1 1
+'a\xe9'
+@ >f8 'a' '\x27' '#' 'j' 0 0 -1 T
+'-2.171e'
+'-09\x0d\x0a1.435e-08\x0d\x0a-1001.3163554060'
+'62\x0d\x0a\x20\x0d\x0a'
+! ValueError: could not convert string ' ' to >f8 at row 3, column 1.
+@ f8 'a' '\x27' - 'j' - 0 -1 F
+'-nana59\x0d'
+'3ja0.163685810242\x0d'
+! ValueError: could not convert string '-n' to float64 at row 0, column 1. <- ValueError: could not convert string to float: '-n'
+@ u4 - '\x27' '#' 'i' -2,0 2 -1 T
+'16\x20\x203\x20\x2037\x0d\x2796\x27\x20113\x20111\x0d59\x20\x2037\x20\x2097\x0d'
+> 1 2
+37 59
+@ c8 ',' '"' - 'j' - 0 -1 F
+> 0 1
+@ >f8 '\u2003' '"' - 'j' -1,0,-1 0 1 T
+> 0 3
+@ U5 '\u2003' '\x27' '#' 'j' -1 0 -1 F
+'\x09\u4e00\x201'
+'\x27\x27\x27\x27\x27\x27'
+'11\x20\xe9'
+> 3 1
+'\x09\u4e00\x201'
+'\x27\x27'
+'11\x20\xe9'
+@ i4 - '"' '#' 'i' - 0 -1 T
+'"53"\x0a99#c'
+> 2 1
+53
+99
+@ c16 'a' '"' '#' 'j' - 0 -1 T
+'\x0a'
+> 0 1
+@ f4 'a' '\x27' '#' 'j' 0 0 -1 T
+'1.0924e-08a-0.0'
+'06839822793\x0d\x0a-69.12877317114a-968764.337764905\x0d\x0a599671.0397942385a-19\x0d\x0a\x8546a-5.363e-09'
+> 4 1
+1.0924000370948761e-08
+-69.12877655029297
+599671.0625
+46.0
+@ >c16 ';' - '#' 'j' - 0 -1 F
+> 0 1
+@ >f4 'a' '"' '#' 'i' 0,-2,0 0 -1 F
+'-1201.709098906435a"32768"\x0a'
+'-0.023106469802a"6"\x0a'
+'+-1a27#c\x0a'
+! ValueError: could not convert string '+-1' to >f4 at row 2, column 1. <- ValueError: could not convert string to float: '+-1'
+@ i4,U2,? '\x09' '\x27' '#' 'j' - 0 3 F
+'56\x09\u4e00\u4e00\x09\x20\x271\x27\x0d\x0a'
+'107\x09a\x20\x20\x20\x09\x270\x27\x0d\x0a'
+! ValueError: could not convert string " '1'" to bool at row 0, column 3.
+@ >i8 ';' '"' '%' 'j' - 0 -1 F
+'76;59'
+'"36";\x2028\x20'
+'\x0929\x20;62'
+> 3 2
+76 59
+36 28
+29 62
+@ f8 - '"' '%' 'j' -2,2,-1 0 -1 T
+'"121"\x20"5.205526799385"\x20"2147483647"\x0d\x0a1.74706e-06\x09-8725.968783202321\x09"2.2438572e-05"\x0d\x0a"56"\x091.518483239542\x0918446744073709551615%c\x0d\x0a1396.699049515465\x20\x2020\x20\x20-16'
+> 4 3
+5.205526799385 2147483647.0 2147483647.0
+-8725.968783202321 2.2438572e-05 2.2438572e-05
+1.518483239542 1.8446744073709552e+19 1.8446744073709552e+19
+20.0 -16.0 -16.0
+@ >c16 ';' - '#' 'i' - 2 -1 F
+'1017.541690716428;\x091e0000000005\x20'
+'18446744073709551616;-13'
+'1-2j'
+! ValueError: could not convert string '1-2j' to >c16 at row 0, column 1.
+@ i4,U2,? ';' '\x27' '%' 'j' - 0 3 T
+'\x2717\x27;;1'
+> 1 3
+17 '' T
+@ f8 '\x09' - '%' 'j' - 0 -1 F
+'\x203.664407e-06\x20\x091+2'
+'\x20'
+! ValueError: could not convert string '1+2' to float64 at row 0, column 2.
+@ u4 'a' '"' - 'j' 2,-1,-1 0 -1 F
+'"24"a"23"a101'
+'103a1a\x2086\x20'
+'76a"6"a83'
+'\x09'
+! ValueError: invalid column index 2 at row 4 with 1 columns
+@ u4 '\x09' - '#' 'i' - 0 -1 T
+'\x09\x0a1+infj\x09109'
+! ValueError: could not convert string '' to uint32 at row 0, column 1.
+@ >i2 'a' '\x27' '#' 'i' - 0 -1 T
+'\x2011\x20'
+'a7'
+'5'
+> 1 2
+11 75
+@ i4,U2,? '\x09' '"' '#' 'j' - 0 2 T
+'102\x09\x20\x091\x0a'
+> 1 3
+102 '\x20' T
+@ u8 - - - 'j' - 2 -1 F
+'60'
+> 0 1
+@ u8 '\u2003' - '#' 'j' - 0 3 T
+'33\x0d\x8523\x20\x0d'
+> 2 1
+33
+23
+@ >i2 '\x09' - '#' 'j' - 0 -1 T
+'\x09\x0a65#'
+'c\x0a74\x0a'
+! ValueError: could not convert string '' to >i2 at row 0, column 1.
+@ f8 'a' '"' '#' 'j' - 0 -1 T
+'\x0a'
+> 0 1
+@ i1 '\u2003' '"' - 'j' - 0 -1 T
+> 0 1
+@ f8 'a' '"' - 'j' - 0 -1 T
+'6.8329e-08a125a4.3427593e-05\x0a'
+> 1 3
+6.8329e-08 125.0 4.3427593e-05
+@ U5 '\x09' '"' - 'i' - 0 -1 T
+'a\u4e00a\u4e00b\x09\x20a\x09\x20\xe9\u4e001\x20a\x20\x0d\x0aa\xe9\xe9\x09\x09"\x20\xe9"\x0d\x0a\x20\x0d\x0ab1'
+'\x20\u4e001\x09\u4e00bb\x20\x20\x09\u4e00'
+! ValueError: the number of columns changed from 3 to 1 at row 3; use `usecols` to select a subset and avoid this error
+@ u2 ',' '"' - 'j' 0,0,0 0 0 T
+> 0 3
+@ S1 'a' '"' '#' 'j' -3,-1,1 0 -1 F
+'a1b\xe9ba\x0a'
+'\x201\x20a"a\u4e00"a\x20a\xe9\x20\x0a'
+'\x20b\xe9baa1b\x20a\xe911\u4e00\x0a'
+'a1aa"1\x20""1"a1\u4e00\x0a'
+> 4 3
+'' '' '1'
+'a' '\xe9' 'a'
+'' '\xe9' ''
+'' '1' '1'
+@ i1 ',' '"' '#' 'i' - 0 -1 T
+'6'
+'4'
+> 1 1
+64
+@ >i2 '\u2003' - '%' 'j' - 0 -1 T
+> 0 1
+@ U5 'a' '\x27' '#' 'j' -1,0,-1 0 -1 T
+> 0 3
+@ i4,U2,? ';' '\x27' '%' 'j' -2,-2,-2 0 1 F
+'\x859;\x20a;\x091\x0d\x0a'
+'\x09\x2732\x27\x20;\xe9\x20\x201;\x090\x20\x0d\x0a'
+'\x09\x2748\x27\x20;\u4e00;0\x0d\x0a'
+'66;\u4e00b\xe9a;0\x0d\x0a'
+! ValueError: could not convert string ' a' to int32 at row 0, column 2.
+@ >f4 ',' - '#' 'i' - 0 -1 T
+'-'
+'2.5036042e-05,-11,\x09'
+'70\x20'
+> 1 3
+-2.503604264347814e-05 -11.0 70.0
+@ f8 ',' - '#' 'j' -2 0 -1 F
+> 0 1
+@ i2 'a' - - 'j' - 0 -1 T
+'7a-32769\x0d\x0a53a1e400+1j\x0d\x0a51a2147483647\x0d\x0a(1+2j)a-92233720368'
+'54775809\x0d\x0a'
+! ValueError: could not convert string '-32769' to int16 at row 0, column 2.
+@ u8 'a' '"' '#' 'j' - 1 3 F
+'1+2Ja\x09"83"\x20'
+'1E5a119'
+'71a"47"'
+'29a78'
+! ValueError: could not convert string '1E5' to uint64 at row 0, column 1.
+@ i1 - - '#' 'j' - 0 -1 T
+'116\x0d\x0a4'
+'9\x0d\x0a100'
+> 3 1
+116
+49
+100
+@ u4 ',' '\x27' - 'j' - 1 -1 T
+'\x8591,102\x0a1e-400,\x2779\x27\x0a'
+! ValueError: could not convert string '1e-400' to uint32 at row 0, column 1.
+@ i8,f8 ',' - - 'j' - 0 0 T
+'69,10\x0d\x0a52,0.152781446552\x0d\x0a\x8581,3.698601e-05\x0d\x0a'
+> 0 2
+@ f4 'a' - '#' 'j' - 1 0 F
+'9.220801214643#c\x0a'
+> 0 1
+@ >f4 ';' - '%' 'i' -3 2 3 T
+'103;0.001495590587;-0.748348953255'
+> 0 1
+@ f8 - '"' '#' 'j' - 0 -1 T
+'"121"\x20\x207.51'
+'927e-07\x0d#x,1\x0d64\x20\x20.'
+! ValueError: could not convert string '.' to float64 at row 1, column 2. <- ValueError: could not convert string to float: '.'
+@ c8 ';' '"' '#' 'j' - 0 -1 T
+'\x85-11113.109286057143\x20;2.0+0.25j\x0d\x0a"-1.0+0.375j";70\x0d\x0a\x09\x0d\x0a\x2081\x20;\x2099\x20'
+! ValueError: the number of columns changed from 2 to 1 at row 3; use `usecols` to select a subset and avoid this error
+@ >i8 ',' '"' '#' 'i' - 0 -1 F
+'77#c\x0a'
+'16\x0a'
+> 2 1
+77
+16
+@ c8 ',' '"' '#' 'j' - 0 3 T
+> 0 1
+@ i4,U2,? ',' - '#' 'i' - 0 -1 F
+'68,abb11,0#c\x0a'
+'78,\x09a\x20\x20,\x200\x20\x0a'
+'46,\x20\u4e00,1\x0a'
+'1,\u4e00a\xe9,1\x0a'
+> 4 3
+68 'ab' F
+78 '\x09a' F
+46 '\x20\u4e00' T
+1 '\u4e00a' T
+@ i2 '\u2003' '"' '#' 'j' - 0 -1 T
+'\x8596\x20\u200321\u2003112\x0d\x204'
+'7\u200363\u200378\x0d76\u200370\u2003"6"#c\x0d'
+> 3 3
+96 21 112
+47 63 78
+76 70 6
+@ S5 ',' - '#' 'j' - 0 -1 F
+'\x20\u4e00\x0d'
+'\u4e00b#c\x0d'
+'b\u4e00ab\x0d'
+! ValueError: could not convert string ' \u4e00' to |S5 at row 0, column 1.
+@ i1 ',' '"' - 'j' - 0 -1 T
+'\x20\x0a80,52,"65"\x0a\x0962\x20,8,\x85114\x0a'
+! ValueError: could not convert string ' ' to int8 at row 0, column 1.
+@ i1 ',' '"' '%' 'j' - 0 -1 F
+'"103",36,"86"\x0a'
+> 1 3
+103 36 86
+@ >U3 'a' '"' '#' 'j' - 0 -1 F
+> 0 1
+@ >f4 - '\x27' '#' 'j' - 0 -1 T
+'\x0d'
+> 0 1
+@ u8 'a' '"' '#' 'j' -3,-3,-1 0 1 T
+'32a\x2098a24'
+> 1 3
+32 32 24
+@ ? - - '#' 'i' - 0 -1 T
+> 0 1
+@ ? ',' '"' '%' 'j' - 0 1 T
+'0,1,0\x0a\x09\x0a%x,'
+'1'
+> 1 3
+F T F
+@ S5 'a' - - 'j' - 1 -1 T
+'1-2ja-2147483649abbb1\u4e00\x0d\x0a#x,1\x0d\x0aab\xe9a\x20a\xe9\xe9a\x85\x20\xe9\x0d\x0a'
+! ValueError: the number of columns changed from 1 to 5 at row 2; use `usecols` to select a subset and avoid this error
+@ f8 '\x09' '\x27' - 'i' - 1 -1 T
+'\x27-5\x27\x0a'
+'256#c\x0a'
+! ValueError: could not convert string '256#c' to float64 at row 0, column 1.
+@ u1 'a' '"' '#' 'i' - 0 -1 F
+> 0 1
+@ >i2 'a' '"' '#' 'i' - 0 -1 F
+> 0 1
+@ S1 ',' - '%' 'j' -2 0 1 T
+'\x20\x20,b\x20\x0d1,b1'
+> 1 1
+'\x20'
+@ f8 ';' '"' '#' 'j' - 0 -1 F
+> 0 1
+@ >f4 'a' '"' '#' 'i' - 0 -1 T
+'\x09922.8330825'
+'01077a3276'
+'7a"1'
+'e400+1j"\x0d\x0a'
+! ValueError: could not convert string '1e400+1j' to >f4 at row 0, column 3.
+@ i4,U2,? '\u2003' '"' '%' 'i' - 0 -1 F
+'107\u2003\x20a\x20\u2003"0"'
+'110\u2003\xe9\xe9a\u2003"0"'
+> 2 3
+107 '\x20a' F
+110 '\xe9\xe9' F
+@ f8,S3,c16 'a' '"' - 'j' -3,-3,-3 0 -1 F
+'\x09-17150.550348255936\x20aa-12'
+'22708.810554063617a1\x20\xe9\x20a\x8522\x20'
+> 2 3
+-17150.550348255936 '\x09-1' -17150.550348255936,0.0
+22708.810554063617 '227' 22708.810554063617,0.0
+@ >f8 '\u2003' '"' '#' 'j' - 2 -1 T
+'124\x0a\x0a-9715787.871998888'
+> 1 1
+-9715787.871998888
+@ u4 ';' '\x27' '#' 'j' -2,0 0 -1 T
+'\x20\x2772\x27\x20;'
+'\x2776\x27\x0d\x0a\x09100\x20;50#c'
+! ValueError: could not convert string " '72' " to uint32 at row 0, column 1.
+@ ? ',' '"' '#' 'j' - 0 -1 T
+'\x09\x0a0,1,1'
+! ValueError: could not convert string '\x5ct' to bool at row 0, column 1.
+@ U5 - '"' - 'j' - 1 2 F
+'""\x2032767\x20a1b1'
+'9223372036854775807\x09-0.0\x0900012'
+'\xe9\x20\u4e00\x20\x201b\x20"\u4e00\xe9"'
+'\x20\x20\u4e001bb'
+! ValueError: the number of columns changed from 3 to 4 at row 2; use `usecols` to select a subset and avoid this error
+@ c8 '\u2003' '"' '#' 'j' - 0 2 T
+'2.'
+'0+0.5j\x0d1.75+'
+'0.25j\x0d\x09-1195.516'
+'73867492\x20\x0d75'
+> 2 1
+2.0,0.5
+1.75,0.25
+@ >c16 '\u2003' '\x27' '%' 'j' -2 0 -1 T
+'1.5+0.375j\u2003-0.2'
+'5+'
+'0.'
+'875j'
+> 1 1
+1.5,0.375
+@ >i2 ';' '\x27' - 'i' -3,-1 1 -1 T
+'\x0a'
+> 0 2
+@ >f4 '\x09' '"' '%' 'j' - 0 -1 T
+'"4.795609e-06"\x0d\x0a-0.036167792867\x0d\x0a-1515587.1606282936\x0d\x0a"3.0156e-08"\x0d\x0a'
+> 4 1
+4.795609129359946e-06
+-0.03616779297590256
+-1515587.125
+3.015599858713358e-08
+@ i8,f8 ',' '\x27' '%' 'j' - 0 -1 F
+'\x0d'
+'82,-1591424.3012161546%c\x0d'
+'15,\x27-3.8632e-08\x27\x0d'
+> 2 2
+82 -1591424.3012161546
+15 -3.8632e-08
+@ f8 - - - 'j' - 0 -1 F
+'2715254.0326032713\x09-7209.344261722188\x0d'
+'83.215350881695\x20-2.334758e-06\x0d'
+'\x09\x0d'
+> 2 2
+2715254.0326032713 -7209.344261722188
+83.215350881695 -2.334758e-06
+@ >U3 '\u2003' - '#' 'i' - 0 -1 T
+'\xe9\u2003\x85bb\x20\u2003\x85\x20\x0d\x0ab1a\x20\u2003\x09baa\x20\u2003\x85\x20\xe9\xe9\x20\x20\x0d\x0a\u2003\u2003\u4e00'
+> 3 3
+'\xe9' '\x85bb' '\x85\x20'
+'b1a' '\x09ba' '\x85\x20\xe9'
+'' '' '\u4e00'
+@ f8 ';' '"' '#' 'j' - 0 -1 T
+'2\x0d-0.505510251113\x0d"-4270269.464763495"\x0d\x20\x0d'
+! ValueError: could not convert string ' ' to float64 at row 3, column 1.
+@ f8 ',' '\x27' '#' 'j' - 0 -1 T
+'\x85-12.870494354518\x20,\x09-74907.52930244972\x20,\x09-103499.11079036312\x0d\x85334.620411491678\x20,128,\x20\x275\x27\x20\x0d-4.27928e-07,1.246895e-06,-3865267.6036007875\x0d\x20-8.71092e-07\x20,-1.05244e-07,-0.000886195002\x0d'
+! ValueError: could not convert string " '5' " to float64 at row 1, column 3. <- ValueError: could not convert string to float: ''5' '
+@ >u4 - '\x27' '#' 'j' - 0 2 F
+'3\x20\x2062\x20\x2029\x0a'
+> 1 3
+3 62 29
+@ S1 '\u2003' '"' '#' 'j' - 0 -1 T
+'1e-400\x0d\u4e00aa\x0d"65536"\x0d"aa""\xe9"\u2003\x09""\x20\x0d'
+! ValueError: could not convert string '\u4e00aa' to |S1 at row 1, column 1.
+@ >f8 ',' '\x27' '#' 'j' - 1 -1 T
+> 0 1
+@ f8 ';' '\x27' '#' 'j' - 0 2 T
+'-68543433.99011101;-8.026e-09;-14'
+> 1 3
+-68543433.99011101 -8.026e-09 -14.0
+@ i1 ',' '"' '#' 'j' 0,0,0 0 -1 F
+> 0 3
+@ >c16 ';' '"' '#' 'i' - 0 3 T
+'\x0a'
+> 0 1
+@ >c16 ';' '"' '#' 'j' 2,2 0 -1 T
+> 0 2
+@ i8,f8 'a' '\x27' '#' 'j' - 2 -1 T
+'20a3093378.4011591077\x0a81a88\x0a128a\x0988\x0a'
+> 1 2
+128 88.0
+@ i4,U2,? - '"' '%' 'j' -3,-3,-3 0 -1 T
+'"94"\x20\x20"1"\x0a70\x09\x20\x091\x0a\x0a'
+! ValueError: invalid column index -3 at row 1 with 2 columns
+@ >i2 ',' '"' '#' 'j' - 2 1 F
+'78'
+'8'
+'11'
+'49'
+> 1 1
+11
+@ u4 '\x09' '"' '#' 'j' - 0 -1 T
+'6\x0d\x0a'
+> 1 1
+6
+@ >i8 '\x09' '"' '%' 'i' -1 0 1 T
+'70\x0d\x2070\x20\x0d47\x0d"67"'
+> 1 1
+70
+@ S1 'a' - '#' 'j' - 0 -1 F
+'aa1a'
+> 1 4
+'' '' '1' ''
+@ >f4 '\u2003' '"' '#' 'j' - 0 3 F
+'-1.4789e-08\u2003-2334746.2529350137'
+'\x0960\u200364'
+'\x20116\u2003\x201.57e-10'
+'-98130146.44069265\u20038.62e-10#c'
+> 3 2
+-1.4789000246651085e-08 -2334746.25
+60.0 64.0
+116.0 1.5699999633689288e-10
+@ c8 'a' - '%' 'j' - 0 -1 T
+'1.75+0.75ja-1.5+0.625j\x0d\x0a-1.5+1.0ja110'
+> 2 2
+1.75,0.75 -1.5,0.625
+-1.5,1.0 110.0,0.0
+@ >f4 - '\x27' '#' 'j' - 0 1 T
+'71\x20-2.156e-09\x20148727678.87696046\x0a117\x09-730.548017851629\x0928\x0a1.341508852306\x20\x2093\x20\x20-161615.01486613337\x0a'
+> 1 3
+71.0 -2.156000045161477e-09 148727680.0
+@ >i8 - '"' '#' 'j' - 0 -1 T
+'38\x0918\x0d\x0a97\x0948\x0d\x0a\x20\x0d\x0a31\x09"65"\x0d\x0a'
+> 3 2
+38 18
+97 48
+31 65
+@ i8,f8 ',' '\x27' '%' 'i' -2,1 0 -1 F
+'\x20100,45\x0d'
+'\x0d'
+> 1 2
+100 45.0
+@ >f4 ';' '\x27' '#' 'j' 0,-1,-1 1 -1 T
+'-18;126\x0a'
+> 0 3
+@ i2 ',' '"' - 'j' 0,0 0 -1 T
+'(1+2j),64,14,"4294967295"'
+! ValueError: could not convert string '(1+2j)' to int16 at row 0, column 1.
+@ c8 ',' '"' '%' 'j' - 0 -1 T
+'\x09121\x20,32,\x20"2.0+0.75j"\x0d-1.75+0.375j,1.75+0.5j,\x85-2.25+0.375j\x20\x0d1.75+1.0j,0.008442989518,-2.25+'
+'0.375j%c\x0d'
+! ValueError: could not convert string ' "2.0+0.75j"' to complex64 at row 0, column 3. <- ValueError: could not convert string to float: '"2.0+0.75j"'
+@ c8 'a' - - 'i' - 0 0 F
+'0.0+0.25ja-5.393009e-06#c\x0a'
+'\x0917a\x85-1.0834658e-05\x20\x0a'
+> 0 1
+@ >i2 - '"' '%' 'j' - 0 -1 T
+'42\x0931\x0a76\x0934\x0a25\x20\x2089\x0a36\x20\x20110\x0a'
+> 4 2
+42 31
+76 34
+25 89
+36 110
+@ S1 - '\x27' '%' 'j' - 0 -1 T
+'ab\xe9\u4e00a\x0d\xe9ab\x0da\u4e00\xe9bb\x0d1\xe9\x0d'
+> 4 1
+'a'
+'\xe9'
+'a'
+'1'
+@ i1 - '"' '%' 'j' - 0 -1 T
+> 0 1
+@ U5 '\x09' - '%' 'j' - 0 1 F
+'a\xe9\x0a'
+'\x0a'
+'b\x0a'
+'\x20\x20\x201%c\x0a'
+> 1 1
+'a\xe9'
+@ c16 ';' '"' '#' 'j' - 0 -1 T
+'\x20"0.25+0.'
+'62'
+'5j'
+'"\x20'
+! ValueError: could not convert string ' "0.25+0.625j" ' to complex128 at row 0, column 1. <- ValueError: could not convert string to float: '"0.25+0.625j" '
+@ i1 - '\x27' '%' 'i' - 2 -1 F
+'86\x0985\x09115'
+> 0 1
+@ f8 'a' '"' '#' 'i' 0,-1,0 1 0 T
+'\x0a'
+> 0 3
+@ S1 ';' '\x27' '#' 'j' - 0 -1 F
+> 0 1
+@ i4 ',' '\x27' - 'j' - 0 -1 T
+'5,'
+'98\x0a85,\x27'
+'116\x27\x0a'
+> 2 2
+5 98
+85 116
+@ ? ',' '"' '#' 'j' - 0 -1 T
+> 0 1
+@ i2 '\u2003' - '%' 'j' - 0 -1 T
+'103\u200356\u200352'
+'\x0d\x0a'
+'\x09\x0d\x0a1e5.5\u200367'
+'\u200313'
+! ValueError: the number of columns changed from 3 to 1 at row 2; use `usecols` to select a subset and avoid this error
+@ >c16 'a' '\x27' - 'j' - 0 -1 T
+'-1.50230775007\x0a-9.079e-09\x0a\x09\x27-1.312e-09\x27\x20\x0a-56955862.75888467\x0a'
+! ValueError: could not convert string "\x5ct'-1.312e-09' " to >c16 at row 2, column 1. <- ValueError: could not convert string to float: ''-1.312e-09' '
+@ U1 ',' '\x27' '#' 'i' - 2 -1 T
+'11\xe91,\u4e00'
+'1\xe9,\x27\x201a\x27\x27\x27\x0ab1ba,\x20\xe9\xe91,a\x0a\x09\x0a\x20a,\x271\u4e00\x27,a\x0a'
+! ValueError: the number of columns changed from 1 to 3 at row 2; use `usecols` to select a subset and avoid this error
+@ u2 ';' '"' '#' 'i' - 0 -1 F
+'\x2014\x20'
+'50'
+'103'
+'85'
+> 4 1
+14
+50
+103
+85
+@ f8 '\u2003' - '#' 'i' - 0 3 T
+'\x2031\u200363\u2003100\x0a18\u200331\u200377#c\x0a5948.364346021309\u2003105\u2003-153.205687784305\x0a\x20'
+> 3 3
+31.0 63.0 100.0
+18.0 31.0 77.0
+5948.364346021309 105.0 -153.205687784305
+@ f8 '\x09' '"' '%' 'j' - 0 -1 T
+'"-7226350.231826092"\x090.002226403612\x0972\x0d\x0a"-42264981.40649549"\x09\x201.132416040977\x20\x09\x20-0.002070972626\x0d\x0a-1.0331e-08\x09-0.000436557826\x09"-0.001372134176"\x0d\x0a"638.693815252377"\x09-8.33097e-07\x0977\x0d\x0a'
+> 4 3
+-7226350.231826092 0.002226403612 72.0
+-42264981.40649549 1.132416040977 -0.002070972626
+-1.0331e-08 -0.000436557826 -0.001372134176
+638.693815252377 -8.33097e-07 77.0
+@ >i8 '\x09' - '#' 'j' - 0 -1 T
+'5\x097\x09118'
+'\x0d\x0a15\x09\x2066\x0941\x0d\x0a'
+> 2 3
+5 7 118
+15 66 41
+@ S5 ',' '"' '#' 'i' - 2 -1 T
+'a,'
+'\x20\x20\xe9\u4e001\u4e00\x20'
+',\x85\x201\x20\u4e00\x20\x0d'
+> 0 1
+@ S1 ',' - '#' 'i' - 0 -1 T
+','
+'\x0d1,\xe9\xe9\x0d'
+> 2 2
+'' ''
+'1' '\xe9'
+@ >i2 'a' '\x27' - 'j' - 0 -1 F
+'119'
+> 1 1
+119
+@ c8 '\x09' - '#' 'j' - 0 -1 F
+'-1.475138e-06\x09\x20-6155.741833074528\x20\x0d'
+'-1.75+0.25j\x090.5+0.25j\x099223372036854775807\x0d'
+'#x,1\x0d'
+! ValueError: the number of columns changed from 2 to 3 at row 2; use `usecols` to select a subset and avoid this error
+@ f8,S3,c16 '\u2003' - '#' 'i' 1,1,1 0 -1 T
+'256\u2003\xe91\u200369\x0d\x0a-443.321056019119\u2003\x20\u4e00\xe9\u200310\x0d\x0a'
+! ValueError: could not convert string '\xe91' to float64 at row 0, column 2. <- ValueError: could not convert string to float: ''
+@ i8 - '"' '#' 'j' 0 0 -1 T
+'"111"\x094\x0931\x0a38\x0946\x09"94"\x0a"77"\x20103\x20"42"\x0a43\x2091\x20109\x0a'
+> 4 1
+111
+38
+77
+43
+@ u8 '\x09' - - 'j' - 0 -1 T
+'\x0a'
+> 0 1
+@ U1 ';' '"' - 'i' - 0 -1 T
+'\u4e00b1'
+'\u4e00;\x09\x20b1\x20\x20'
+'\x0a\x20\xe9;"1'
+'+2i"'
+> 2 2
+'\u4e00' '\x09'
+'\x20' '1'
+@ S5 ';' '"' - 'j' - 1 -1 T
+'\x0a\u4e00;\u4e001'
+! ValueError: could not convert string '\u4e00' to |S5 at row 0, column 1.
+@ i1 ',' '\x27' '#' 'j' - 1 -1 F
+'\x27105\x27,46,\x8564\x0a'
+> 0 1
+@ ? ',' '"' '%' 'j' - 0 -1 T
+'\x850\x0a"0"'
+> 2 1
+F
+F
+@ U1 '\x09' '\x27' - 'j' - 0 1 T
+'\xe9\xe9a1a\x09\x20\x0a'
+> 1 2
+'\xe9' '\x20'
+@ >i2 ',' '"' '#' 'i' 0,0,-1 0 -1 T
+'83\x0a4\x0a'
+> 2 3
+83 83 83
+4 4 4
+@ i8,f8 - '"' '#' 'j' - 0 0 T
+'\x20\x0a95\x09-6175152.28165946\x0a'
+> 0 2
+@ >c16 '\u2003' '"' '%' 'j' - 0 1 T
+'0.000176'
+'895963\u2003-0.5+1.0j\x0a30\u2003-0.5+0.25j\x0a"0.5+0.25j"\u20031.085052330816%c\x0a'
+> 1 2
+0.000176895963,0.0 -0.5,1.0
+@ >u4 ',' '"' '#' 'j' - 0 -1 T
+'103,52,40\x0a"39","6",72\x0a'
+> 2 3
+103 52 40
+39 6 72
+@ >f8 - '"' - 'j' - 0 -1 T
+'35\x20\x20-1.892425e-06\x20\x206.13e-10\x0d\x20\x0d1e'
+'+\x20\x20iNf\x20\x20"-Inf"\x0d'
+! ValueError: could not convert string '1e+' to >f8 at row 1, column 1.
+@ i2 ';' - '%' 'j' 0 0 -1 T
+'33;103;118\x0d\x20\x0d82;\x2020;\x0966\x20\x0d'
+! ValueError: could not convert string ' ' to int16 at row 1, column 1.
+@ c8 ',' '"' - 'j' 0,1 0 -1 T
+'-1.5+0.75j,-1.5+0.25j,10.898408306087\x0d-1.0829491e-05,\x09"34",110\x0d'
+! ValueError: could not convert string '\x5ct"34"' to complex64 at row 1, column 2. <- ValueError: could not convert string to float: '"34"'
+@ U5 ';' '"' '#' 'j' - 0 2 T
+'\x0d\x0a'
+> 0 1
+@ >f4 ',' - '#' 'j' 2,0 0 -1 F
+'36,\x0915\x20,0.009921357113\x0d'
+'\x20-3.781116004099\x20,1.0384663e-05,\x2034\x20\x0d'
+'-179221.90772139933,-0.000121119649,\x8568\x20\x0d'
+'-0.001007557964,-0.000527596733,19\x0d'
+> 4 2
+0.009921357035636902 36.0
+34.0 -3.781116008758545
+68.0 -179221.90625
+19.0 -0.0010075579630210996

@@ -9,9 +9,13 @@
 //! Arithmetic wraps around silently, as it does for arrays. Python's operators on
 //! NumPy *scalars* report overflow; [`scalar`] has the functions for those.
 //!
-//! Division by zero gives 0 and raises `divide by zero`. The only other thing that
-//! raises a floating point flag is dividing the most negative value by -1, which
-//! raises `overflow`.
+//! Division by zero gives 0 and raises `divide by zero`. Dividing the most negative
+//! value by -1 raises `overflow`. Nothing else raises a floating point flag, except for
+//! the oddity described at [`reciprocal`].
+//!
+//! Signed and unsigned 64-bit integers have no common type that holds both, so there are
+//! functions to compare them by their mathematical value: [`less_i64_u64`] and so on.
+//! With the `u64` on the left use the mirrored one: `a < b` is `greater_i64_u64(b, a)`.
 
 pub mod divisor;
 pub mod scalar;
@@ -321,7 +325,11 @@ pub fn lcm<T: Int>(a: T, b: T) -> T {
 pub fn left_shift<T: Int>(a: T, b: T) -> T {
     // A negative count is a huge unsigned one.
     let n = b.to_u64_wrapping();
-    if n < T::BITS as u64 { a.wrapping_shl(n as u32) } else { T::ZERO }
+    if n < T::BITS as u64 {
+        a.wrapping_shl(n as u32)
+    } else {
+        T::ZERO
+    }
 }
 
 /// `np.right_shift`, copying the sign bit if signed. Counts that are negative or not
@@ -384,9 +392,17 @@ pub fn square<T: Int>(x: T) -> T {
 pub fn reciprocal<T: Int>(x: T) -> T {
     if x == T::ZERO {
         raise(FpFlags::DIVIDE_BY_ZERO | FpFlags::INVALID);
-        return if T::SIGNED && T::BITS >= 32 { T::MIN } else { T::ZERO };
+        return if T::SIGNED && T::BITS >= 32 {
+            T::MIN
+        } else {
+            T::ZERO
+        };
     }
-    if x == T::ONE || (T::SIGNED && x == !T::ZERO) { x } else { T::ZERO }
+    if x == T::ONE || (T::SIGNED && x == !T::ZERO) {
+        x
+    } else {
+        T::ZERO
+    }
 }
 
 /// `np.maximum` and `np.fmax`.
@@ -407,11 +423,10 @@ pub fn clip<T: Int>(x: T, min: T, max: T) -> T {
     minimum(maximum(x, min), max)
 }
 
-/// Comparisons of signed with unsigned 64-bit integers by their mathematical value.
-///
-/// Converting either side to a common type would lose information, so NumPy has
-/// dedicated loops (`LONGLONG_qQ_bool_less` and so on). For `u64` on the left use the
-/// mirrored function: `a < b` is `greater_i64_u64(b, a)`.
+// Comparisons of signed with unsigned 64-bit integers by their mathematical value.
+//
+// Converting either side to a common type would lose information, so NumPy has
+// dedicated loops (`LONGLONG_qQ_bool_less` and so on).
 macro_rules! mixed_comparisons {
     ($($(#[$doc:meta])* $name:ident $negative:literal $op:tt;)*) => {$(
         $(#[$doc])*
@@ -440,5 +455,38 @@ mixed_comparisons! {
 /// Three-way comparison of a signed and an unsigned integer.
 #[inline]
 pub fn cmp_i64_u64(a: i64, b: u64) -> core::cmp::Ordering {
-    if a < 0 { core::cmp::Ordering::Less } else { (a as u64).cmp(&b) }
+    if a < 0 {
+        core::cmp::Ordering::Less
+    } else {
+        (a as u64).cmp(&b)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn powers_wrap_around() {
+        assert_eq!(power(3i32, 4), Ok(81));
+        assert_eq!(power(-3i8, 5), Ok((-243i32) as i8));
+        assert_eq!(power(7u32, 0), Ok(1));
+        assert_eq!(power(0i64, 0), Ok(1));
+        assert_eq!(power(2u64, 64), Ok(0));
+        // An exponent whose top bit is set.
+        assert_eq!(power(3u8, 200), Ok(3u32.wrapping_pow(200) as u8));
+        assert_eq!(power(1i16, -1), Err(NegativePower));
+        assert_eq!(
+            NegativePower.to_string(),
+            "Integers to negative integer powers are not allowed."
+        );
+    }
+
+    #[test]
+    fn order_of_signed_and_unsigned_integers() {
+        let (a, b) = ([i64::MIN, -1, 0, 1, i64::MAX], [0, 1, 1 << 63, u64::MAX]);
+        for (a, b) in a.iter().flat_map(|&a| b.map(|b| (a, b))) {
+            assert_eq!(cmp_i64_u64(a, b), (a as i128).cmp(&(b as i128)), "{a}, {b}");
+        }
+    }
 }

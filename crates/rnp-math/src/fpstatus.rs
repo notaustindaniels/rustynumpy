@@ -233,6 +233,15 @@ pub fn raise(flags: FpFlags) {
     imp::raise(flags)
 }
 
+/// Makes `flags`, usually from an earlier call of [`get`], the only pending ones.
+#[inline]
+pub fn restore(flags: FpFlags) {
+    if get() != flags {
+        clear();
+        raise(flags);
+    }
+}
+
 /// Reads the pending flags once `value` has been computed
 /// (`npy_get_floatstatus_barrier`).
 ///
@@ -276,10 +285,8 @@ pub fn capture<R>(f: impl FnOnce() -> R) -> (R, FpFlags) {
 pub fn suppress<R>(f: impl FnOnce() -> R) -> R {
     let before = get();
     let result = f();
-    if get_barrier(&result) != before {
-        clear();
-        raise(before);
-    }
+    black_box(&result);
+    restore(before);
     result
 }
 
@@ -341,6 +348,16 @@ mod tests {
         raise_overflow();
         let q = suppress(|| black_box(1.0f64) / black_box(0.0));
         assert_eq!((q, take()), (f64::INFINITY, FpFlags::OVERFLOW));
+    }
+
+    #[test]
+    fn restore_replaces_what_is_pending() {
+        clear();
+        raise_invalid();
+        restore(FpFlags::OVERFLOW | FpFlags::UNDERFLOW);
+        assert_eq!(get(), FpFlags::OVERFLOW | FpFlags::UNDERFLOW);
+        restore(FpFlags::NONE);
+        assert_eq!(get(), FpFlags::NONE);
     }
 
     #[test]

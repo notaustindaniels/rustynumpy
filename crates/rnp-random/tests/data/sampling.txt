@@ -1,0 +1,313 @@
+Generator pcg64 1001 integers bool 0,1 exact 11c630ba1196a680 0,0,0
+RandomState pcg64dxsm 1002 integers bool 0,1 exact 88e587d3cbd14a30 0,1,1
+Generator philox 1003 integers bool 0,0 exact 20dcc5ac75d96620 0,0,0
+RandomState sfc64 1004 integers bool 0,0 exact c64d66e4966410a7 0,0,0
+Generator mt19937 1005 integers bool 0,0 exact 48dcd421cf211073 0,0,0
+RandomState pcg64 1006 integers bool 0,0 exact 1fd3881c5311a625 0,0,0
+Generator pcg64dxsm 1007 integers bool 0,1 exact 9b10184b308bcf94 0,1,0
+RandomState philox 1008 integers bool 0,1 exact 6afa1cc06e6aa59b 0,0,0
+Generator sfc64 1009 integers bool 1,1 exact eba0d7c49aea9f0e 1,1,1
+RandomState mt19937 1010 integers bool 1,1 exact 40a1d43729ad81fe 1,1,1
+Generator pcg64 1011 integers_array bool 0,0,1 0,1,1 exact 4d744d02324b2a73 0,0,1
+RandomState pcg64dxsm 1012 integers_array bool 0,0,1 0,1,1 exact 3c9d4dc51bc99100 0,0,1
+Generator philox 1013 integers int8 -128,127 exact 36e860541e9ea153 109,-34,48
+RandomState sfc64 1014 integers int8 -128,127 exact b92c0e80363a25bb -1,72,82
+Generator mt19937 1015 integers int8 -128,126 exact d89b823746b7e1e4 -52,-67,43
+RandomState pcg64 1016 integers int8 -128,126 exact ebff2b7b2a15fd4e -36,41,-61
+Generator pcg64dxsm 1017 integers int8 0,0 exact 8ac502d61cf17eba 0,0,0
+RandomState philox 1018 integers int8 0,0 exact b11f9f0dfe899d8c 0,0,0
+Generator sfc64 1019 integers int8 0,1 exact df988530331ae6ce 1,1,0
+RandomState mt19937 1020 integers int8 0,1 exact beca70e9755a072b 1,0,0
+Generator pcg64 1021 integers int8 127,127 exact 5e872282ea9ae89e 127,127,127
+RandomState pcg64dxsm 1022 integers int8 127,127 exact 9b03831e22c40b9a 127,127,127
+Generator philox 1023 integers int8 3,100 exact f6ac71677707b88a 99,6,86
+RandomState sfc64 1024 integers int8 3,100 exact 1460d1a58347284e 19,64,59
+Generator mt19937 1025 integers int8 -100,27 exact d6ce9f097d3a23be 23,-1,-68
+RandomState pcg64 1026 integers int8 -100,27 exact b8a798f43adab8bd 8,27,-38
+Generator pcg64dxsm 1027 integers_array int8 0,5,-7,-128,127 3,127,7,127,127 exact f71405925d158a51 0,12,0
+RandomState philox 1028 integers_array int8 0,5,-7,-128,127 3,127,7,127,127 exact 7c5d8eacb9dd2dd3 1,53,-1
+Generator sfc64 1029 integers uint8 0,255 exact 307b087e9390c39d 207,169,102
+RandomState mt19937 1030 integers uint8 0,255 exact d22ccf9b7c70b4a8 157,96,147
+Generator pcg64 1031 integers uint8 0,254 exact 11a8ae7b5b5a637f 111,150,104
+RandomState pcg64dxsm 1032 integers uint8 0,254 exact 6e5813e44bc4e8fe 202,32,237
+Generator philox 1033 integers uint8 0,0 exact e153ab7a38e0d8ad 0,0,0
+RandomState sfc64 1034 integers uint8 0,0 exact 457ef57b13176cd6 0,0,0
+Generator mt19937 1035 integers uint8 0,1 exact 53d5468a13164fc3 1,0,0
+RandomState pcg64 1036 integers uint8 0,1 exact 1589eb061dd4cafd 0,1,1
+Generator pcg64dxsm 1037 integers uint8 255,255 exact e4690a5fe5af834e 255,255,255
+RandomState philox 1038 integers uint8 255,255 exact 5b3eb2ab6a1a9437 255,255,255
+Generator sfc64 1039 integers uint8 3,100 exact 3cffcd7e69802b33 58,5,26
+RandomState mt19937 1040 integers uint8 3,100 exact b48743977ff5a8ba 85,99,6
+Generator pcg64 1041 integers uint8 0,127 exact b2db1c0375f5c2fd 75,74,74
+RandomState pcg64dxsm 1042 integers uint8 0,127 exact 3c3511fb17d56662 110,28,6
+Generator philox 1043 integers uint8 0,128 exact 1a06ed8f2c4ae5f2 74,95,91
+RandomState sfc64 1044 integers uint8 0,128 exact cc21948fa2e28f1c 54,17,79
+Generator mt19937 1045 integers_array uint8 0,5,0,0,255 3,255,7,255,255 exact 2c7098538839fbcb 3,224,3
+RandomState pcg64 1046 integers_array uint8 0,5,0,0,255 3,255,7,255,255 exact f63fa5edc7106d56 1,186,1
+Generator pcg64dxsm 1047 integers int16 -32768,32767 exact bb4dfadc8dadb87a 32226,16854,14482
+RandomState philox 1048 integers int16 -32768,32767 exact 313e61799dd1cbfb -26163,30254,13678
+Generator sfc64 1049 integers int16 -32768,32766 exact 8023e1fef0e92e4c -29468,-28115,3988
+RandomState mt19937 1050 integers int16 -32768,32766 exact 1d717e5ab2a374c2 27178,24164,27391
+Generator pcg64 1051 integers int16 0,0 exact 71570adb3abdacf6 0,0,0
+RandomState pcg64dxsm 1052 integers int16 0,0 exact 481020a703867be4 0,0,0
+Generator philox 1053 integers int16 0,1 exact 83c8f0e976530d54 1,1,1
+RandomState sfc64 1054 integers int16 0,1 exact dd5867668532e7cb 1,1,0
+Generator mt19937 1055 integers int16 32767,32767 exact a6dfecb22cb705f7 32767,32767,32767
+RandomState pcg64 1056 integers int16 32767,32767 exact 16ef1cfbb1c284fb 32767,32767,32767
+Generator pcg64dxsm 1057 integers int16 3,100 exact 895657e65432e254 8,76,92
+RandomState philox 1058 integers int16 3,100 exact 1bf839f924af6e23 38,40,16
+Generator sfc64 1059 integers int16 0,127 exact b49ed760bbfbdea8 118,111,57
+RandomState mt19937 1060 integers int16 0,127 exact d1dc935d90cf1ec4 94,91,16
+Generator pcg64 1061 integers int16 0,128 exact 3f67ab6e8715d5cc 91,125,67
+RandomState pcg64dxsm 1062 integers int16 0,128 exact 0fb7c039b4de3406 112,28,78
+Generator philox 1063 integers int16 -100,27 exact 81e404aeca9da38a -75,-40,-6
+RandomState sfc64 1064 integers int16 -100,27 exact bd6875ef93c578e2 -13,-49,-60
+Generator mt19937 1065 integers int16 0,1000 exact 348b01d64b96f5b0 626,604,574
+RandomState pcg64 1066 integers int16 0,1000 exact 5897761cf37f386e 956,298,905
+Generator pcg64dxsm 1067 integers_array int16 0,5,-7,-32768,32767 3,260,7,32767,32767 exact 63c50b8e982ad981 0,52,5
+RandomState philox 1068 integers_array int16 0,5,-7,-32768,32767 3,260,7,32767,32767 exact 9f85c3bc13bf29f6 0,196,7
+Generator sfc64 1069 integers uint16 0,65535 exact 823edd5ffed1b04f 28623,6655,56968
+RandomState mt19937 1070 integers uint16 0,65535 exact 8c88c2db525afc0d 115,63805,44883
+Generator pcg64 1071 integers uint16 0,65534 exact d7166aaa346aa2b0 11394,47259,37292
+RandomState pcg64dxsm 1072 integers uint16 0,65534 exact 48232e6c70ddfb99 43508,16673,62361
+Generator philox 1073 integers uint16 0,0 exact f24276db515bcc32 0,0,0
+RandomState sfc64 1074 integers uint16 0,0 exact 7c7bc6820f1f8c75 0,0,0
+Generator mt19937 1075 integers uint16 0,1 exact ec132965d4ee52c9 0,0,1
+RandomState pcg64 1076 integers uint16 0,1 exact 71471093aceaf89c 1,1,0
+Generator pcg64dxsm 1077 integers uint16 65535,65535 exact 121a9f5b65f7ebdd 65535,65535,65535
+RandomState philox 1078 integers uint16 65535,65535 exact 4ea40829bd7780de 65535,65535,65535
+Generator sfc64 1079 integers uint16 3,100 exact 6d01a1db3f5a1b24 34,99,14
+RandomState mt19937 1080 integers uint16 3,100 exact 87f84073039559d1 51,24,43
+Generator pcg64 1081 integers uint16 0,127 exact 8288fbd87021b6d1 34,73,31
+RandomState pcg64dxsm 1082 integers uint16 0,127 exact 8087046f17d7e929 6,121,79
+Generator philox 1083 integers uint16 0,128 exact 86392fd18e68f0e7 35,38,82
+RandomState sfc64 1084 integers uint16 0,128 exact c35253d0b6183cd4 41,81,127
+Generator mt19937 1085 integers uint16 0,1000 exact 0e67d75e3bf7d2e5 287,951,970
+RandomState pcg64 1086 integers uint16 0,1000 exact cb3adbfdd9cb9f8d 100,351,461
+Generator pcg64dxsm 1087 integers_array uint16 0,5,0,0,65535 3,260,7,65535,65535 exact 2aea34f3868891c1 3,14,2
+RandomState philox 1088 integers_array uint16 0,5,0,0,65535 3,260,7,65535,65535 exact fdd5382456e9fde9 0,152,5
+Generator sfc64 1089 integers int32 -2147483648,2147483647 exact 7ba373a0339a7c73 -334576244,2146885500,-483554724
+RandomState mt19937 1090 integers int32 -2147483648,2147483647 exact 14c691ec80c74cde -577784273,-1930670333,1345619615
+Generator pcg64 1091 integers int32 -2147483648,2147483646 exact ce0b9af08b03d3ab 446131457,-1816973005,-437834752
+RandomState pcg64dxsm 1092 integers int32 -2147483648,2147483646 exact 0351413dd520a9f2 -533576174,1465723628,-209279295
+Generator philox 1093 integers int32 0,0 exact dc2fa01d409775ee 0,0,0
+RandomState sfc64 1094 integers int32 0,0 exact dae866def678944f 0,0,0
+Generator mt19937 1095 integers int32 0,1 exact 8b05448830ddbac0 1,1,1
+RandomState pcg64 1096 integers int32 0,1 exact 8e13f5b3f30c3c53 0,0,1
+Generator pcg64dxsm 1097 integers int32 2147483647,2147483647 exact 9b1506d3bb00fb15 2147483647,2147483647,2147483647
+RandomState philox 1098 integers int32 2147483647,2147483647 exact 7594ca1730d8993b 2147483647,2147483647,2147483647
+Generator sfc64 1099 integers int32 3,100 exact 0b83d7656d08d062 95,86,35
+RandomState mt19937 1100 integers int32 3,100 exact 836453642d064076 10,35,19
+Generator pcg64 1101 integers int32 0,127 exact cda5a34040506344 27,113,73
+RandomState pcg64dxsm 1102 integers int32 0,127 exact 850a60d993a6a7d3 116,40,63
+Generator philox 1103 integers int32 0,128 exact 986f172eae63e9d7 62,6,9
+RandomState sfc64 1104 integers int32 0,128 exact 30ee8e7e8625b8ac 4,32,60
+Generator mt19937 1105 integers int32 -100,27 exact 51be20fccbb19719 -97,-19,-38
+RandomState pcg64 1106 integers int32 -100,27 exact cc37bb04d7e480e2 -10,-66,-21
+Generator pcg64dxsm 1107 integers int32 0,1000 exact dcf43e5706c1c802 183,89,898
+RandomState philox 1108 integers int32 0,1000 exact ee9892665e8d38d1 450,670,803
+Generator sfc64 1109 integers_array int32 0,5,-7,-2147483648,2147483647 3,260,7,2147483647,2147483647 exact 86eb1dffa0ea8332 3,259,-3
+RandomState mt19937 1110 integers_array int32 0,5,-7,-2147483648,2147483647 3,260,7,2147483647,2147483647 exact 915f6fc13cc4d546 1,60,2
+Generator pcg64 1111 integers uint32 0,4294967295 exact 253d74a87c23a6ba 3606754443,3690855894,4270361771
+RandomState pcg64dxsm 1112 integers uint32 0,4294967295 exact 56f87139f568c187 838438826,4113972077,2571548525
+Generator philox 1113 integers uint32 0,4294967294 exact 6cac8b29b8c40853 3291034824,1519219078,2386477349
+RandomState sfc64 1114 integers uint32 0,4294967294 exact c52417cd67f6462e 796829890,940687794,3311229088
+Generator mt19937 1115 integers uint32 0,0 exact 458adb557e7ec6e4 0,0,0
+RandomState pcg64 1116 integers uint32 0,0 exact dafddef9b242926a 0,0,0
+Generator pcg64dxsm 1117 integers uint32 0,1 exact 3f4857d05f49b168 0,1,1
+RandomState philox 1118 integers uint32 0,1 exact 5b2e86d74bed56aa 0,0,0
+Generator sfc64 1119 integers uint32 4294967295,4294967295 exact 829d99ed3c9ab13e 4294967295,4294967295,4294967295
+RandomState mt19937 1120 integers uint32 4294967295,4294967295 exact 9af9929ccacf95a5 4294967295,4294967295,4294967295
+Generator pcg64 1121 integers uint32 3,100 exact 26d6508ebf17db3d 24,15,36
+RandomState pcg64dxsm 1122 integers uint32 3,100 exact 6149d2aaf110dfba 36,57,65
+Generator philox 1123 integers uint32 0,127 exact a985fcba0b9eceb5 94,54,3
+RandomState sfc64 1124 integers uint32 0,127 exact 1b616b84855b7071 52,36,34
+Generator mt19937 1125 integers uint32 0,128 exact d02074bd88497c9e 116,13,82
+RandomState pcg64 1126 integers uint32 0,128 exact b42d1847f918b38b 75,97,101
+Generator pcg64dxsm 1127 integers uint32 0,1000 exact e5c0b3ff39954afe 558,651,738
+RandomState philox 1128 integers uint32 0,1000 exact 97e17a9bd5ab57b6 266,799,174
+Generator sfc64 1129 integers_array uint32 0,5,0,0,4294967295 3,260,7,4294967295,4294967295 exact ec4fd8fc99e155ee 1,191,6
+RandomState mt19937 1130 integers_array uint32 0,5,0,0,4294967295 3,260,7,4294967295,4294967295 exact 4853361580d4f5c5 3,56,6
+Generator pcg64 1131 integers int64 -9223372036854775808,9223372036854775807 exact cf25ce8337af2a0d 2672742065246609423,-8855443099772719974,758019162700573758
+RandomState pcg64dxsm 1132 integers int64 -9223372036854775808,9223372036854775807 exact 4a46a055ea65b329 -2288889755844999322,-2600112489663408880,6193617455877205506
+Generator philox 1133 integers int64 -9223372036854775808,9223372036854775806 exact 2af26e04c26cc3ef -6409207932157979997,7501172896196395002,3451575755212383733
+RandomState sfc64 1134 integers int64 -9223372036854775808,9223372036854775806 exact 67a101b6cdc884af -2545956928020000598,2153356124964909702,608702800989802462
+Generator mt19937 1135 integers int64 0,0 exact 858c9eea436d2f69 0,0,0
+RandomState pcg64 1136 integers int64 0,0 exact e8c33bdfb6f089ca 0,0,0
+Generator pcg64dxsm 1137 integers int64 0,1 exact 2efe3e59bb06176e 1,0,0
+RandomState philox 1138 integers int64 0,1 exact afee6651551928ed 0,0,1
+Generator sfc64 1139 integers int64 9223372036854775807,9223372036854775807 exact 91e715fd83feed30 9223372036854775807,9223372036854775807,9223372036854775807
+RandomState mt19937 1140 integers int64 9223372036854775807,9223372036854775807 exact a64bda0aa9b6be31 9223372036854775807,9223372036854775807,9223372036854775807
+Generator pcg64 1141 integers int64 3,100 exact c13fc21dd94b391e 73,20,80
+RandomState pcg64dxsm 1142 integers int64 3,100 exact 85b7be1e830f6f4d 12,31,68
+Generator philox 1143 integers int64 0,127 exact bcd06a64b8ccfa97 103,111,123
+RandomState sfc64 1144 integers int64 0,127 exact 6803afa1708cde91 116,108,11
+Generator mt19937 1145 integers int64 0,128 exact 48cd3780a72b4aa7 17,37,90
+RandomState pcg64 1146 integers int64 0,128 exact 53d64a1cc6a7bfd0 99,79,19
+Generator pcg64dxsm 1147 integers int64 -100,27 exact 3d583deb00704caa -80,13,-92
+RandomState philox 1148 integers int64 -100,27 exact 8411a64a04adf8db -91,4,-52
+Generator sfc64 1149 integers int64 0,1000 exact e695a4ed8dd8866f 981,521,810
+RandomState mt19937 1150 integers int64 0,1000 exact 12cb0f7b33aaf841 222,173,307
+Generator pcg64 1151 integers int64 0,4294967295 exact 3fbbf8e0b79c8f0d 2964551474,3228810051,899154714
+RandomState pcg64dxsm 1152 integers int64 0,4294967295 exact 313e78a0782876e4 3175623205,1008708343,2444199996
+Generator philox 1153 integers int64 0,4294967296 exact 86a66ff6b974f84e 2608552912,1844698411,2395909176
+RandomState sfc64 1154 integers int64 0,4294967296 exact dc7b4ddb3706c0b6 479370086,3888875273,955633868
+Generator mt19937 1155 integers int64 -5,1099511627776 exact 6683f028bfb74d6f 986270258915,68874826546,781133922330
+RandomState pcg64 1156 integers int64 -5,1099511627776 exact e38480a4e56daf81 911159722172,164064742752,674613584495
+Generator pcg64dxsm 1157 integers_array int64 0,5,-7,-9223372036854775808,9223372036854775807 3,260,7,9223372036854775807,9223372036854775807 exact 64641701f41e1c2c 3,68,5
+RandomState philox 1158 integers_array int64 0,5,-7,-9223372036854775808,9223372036854775807 3,260,7,9223372036854775807,9223372036854775807 exact 5399c62165044c63 3,220,-1
+Generator sfc64 1159 integers uint64 0,18446744073709551615 exact 0793ab0c1dd685d4 3943076785324162172,4423689103360889851,11266499181385207852
+RandomState mt19937 1160 integers uint64 0,18446744073709551615 exact 08c665bfa7b8cb16 8525537311108258521,12412010615071406300,9695652216228888061
+Generator pcg64 1161 integers uint64 0,18446744073709551614 exact 87ba94ca91f2b0b4 13384726844643410622,12653540233944546508,15205298932067218176
+RandomState pcg64dxsm 1162 integers uint64 0,18446744073709551614 exact 63ee1735567038e6 18408094140340494914,10945241048668761177,12688431760581848559
+Generator philox 1163 integers uint64 0,0 exact 4daa67eb7d29a923 0,0,0
+RandomState sfc64 1164 integers uint64 0,0 exact 5eccc173f403572a 0,0,0
+Generator mt19937 1165 integers uint64 0,1 exact 211a22a4d681c74d 0,0,0
+RandomState pcg64 1166 integers uint64 0,1 exact 4205cd1b96d50f00 1,1,1
+Generator pcg64dxsm 1167 integers uint64 18446744073709551615,18446744073709551615 exact 8b9276ad0e7a2f89 18446744073709551615,18446744073709551615,18446744073709551615
+RandomState philox 1168 integers uint64 18446744073709551615,18446744073709551615 exact bcc8178bdd229c6a 18446744073709551615,18446744073709551615,18446744073709551615
+Generator sfc64 1169 integers uint64 3,100 exact bf10ddc6bc30a126 74,65,58
+RandomState mt19937 1170 integers uint64 3,100 exact 3d5c125463cb6f44 8,15,27
+Generator pcg64 1171 integers uint64 0,127 exact 7d1d8d910b5f74e4 118,82,71
+RandomState pcg64dxsm 1172 integers uint64 0,127 exact e2dd6cf5df3fb2eb 36,28,31
+Generator philox 1173 integers uint64 0,128 exact 159742f2a7ffc75d 121,75,94
+RandomState sfc64 1174 integers uint64 0,128 exact 67074436f0fd63cc 45,73,4
+Generator mt19937 1175 integers uint64 0,1000 exact 5b51b1778b72849f 909,981,363
+RandomState pcg64 1176 integers uint64 0,1000 exact 754d493547fcce84 655,888,206
+Generator pcg64dxsm 1177 integers uint64 0,4294967295 exact 0411e6d74d67f054 1720792089,3008278628,3373939140
+RandomState philox 1178 integers uint64 0,4294967295 exact 08e38b3835343199 4153512801,2236515596,803702051
+Generator sfc64 1179 integers uint64 0,4294967296 exact d06372ed9cd36218 2611573334,1664167202,2662861667
+RandomState mt19937 1180 integers uint64 0,4294967296 exact 8fc1245c0500fdae 2817289162,1112276475,1898374540
+Generator pcg64 1181 integers uint64 0,9223372036854775808 exact 5968526305f9f967 7177604482718062222,1151252192681511193,5619874491304580041
+RandomState pcg64dxsm 1182 integers uint64 0,9223372036854775808 exact baf6cb1bb5fbd277 8358294533693737739,5467637827810520627,2367231202301070035
+Generator philox 1183 integers_array uint64 0,5,0,0,18446744073709551615 3,260,7,18446744073709551615,18446744073709551615 exact 6ab055d2cb26a40f 2,201,0
+RandomState sfc64 1184 integers_array uint64 0,5,0,0,18446744073709551615 3,260,7,18446744073709551615,18446744073709551615 exact 0c886b92951b5f33 2,89,0
+Generator mt19937 1185 bytes 0 exact d84dd91307b3d0f5 -
+RandomState pcg64 1186 bytes 0 exact e10c4ac55422f358 -
+Generator pcg64dxsm 1187 bytes 1 exact f814ebaee1c3e566 121
+RandomState philox 1188 bytes 1 exact 1032daa5d75b80bc 222
+Generator sfc64 1189 bytes 3 exact b7c6512e554bebe3 230,182,179
+RandomState mt19937 1190 bytes 3 exact 74c081ac31b9a655 55,155,92
+Generator pcg64 1191 bytes 4 exact f3512d56842c6776 95,221,172
+RandomState pcg64dxsm 1192 bytes 4 exact 971c54f6f3a0315b 127,176,3
+Generator philox 1193 bytes 5 exact 10a20e8ed0a50bf9 92,182,168
+RandomState sfc64 1194 bytes 5 exact 4fc25d0f48d28e8d 10,161,211
+Generator mt19937 1195 bytes 18 exact 3ace8c95dac2e41f 235,211,200
+RandomState pcg64 1196 bytes 18 exact ccfe3958e9458183 166,135,205
+Generator pcg64dxsm 1197 permutation 0 exact 1830beb1d8f80da4 -
+RandomState philox 1198 permutation 0 exact a8dcf34b898fe3f6 -
+Generator sfc64 1199 shuffle 0 exact 0ef85e6b80422c7d -
+RandomState mt19937 1200 shuffle 0 exact 48bbfc990cb319ca -
+Generator pcg64 1201 permutation 1 exact 8e9489607bbc7949 0
+RandomState pcg64dxsm 1202 permutation 1 exact 2efe4c2976e4c003 0
+Generator philox 1203 shuffle 1 exact 20c3dcccb6330b42 0
+RandomState sfc64 1204 shuffle 1 exact 3da1fee5515e41aa 0
+Generator mt19937 1205 permutation 2 exact 7154c3b19550cee3 1,0
+RandomState pcg64 1206 permutation 2 exact 70545405f8516ecd 0,1
+Generator pcg64dxsm 1207 shuffle 2 exact 3d9b927c14162b5f 0,1
+RandomState philox 1208 shuffle 2 exact ce70eb4de1f14600 1,0
+Generator sfc64 1209 permutation 7 exact 6dd85b7521f8b857 4,6,0
+RandomState mt19937 1210 permutation 7 exact 7357f0b510b2692e 0,1,6
+Generator pcg64 1211 shuffle 7 exact e5da0a3dc7d49c47 2,4,0
+RandomState pcg64dxsm 1212 shuffle 7 exact 6e0a1ab7ac6767c2 2,6,4
+Generator philox 1213 permutation 1000 exact 62391a2becf85ed5 67,458,259
+RandomState sfc64 1214 permutation 1000 exact 450003d06c6b7444 642,574,581
+Generator mt19937 1215 shuffle 1000 exact e1329a22839e361b 548,836,339
+RandomState pcg64 1216 shuffle 1000 exact 5e324991aca6e5b6 715,382,721
+Generator pcg64dxsm 1217 choice 10,1000,1,0,1 exact 038e4eb1d454894b 6,5,5
+RandomState philox 1218 choice 10,1000,1,0,1 exact dc0447a54b824060 1,5,5
+Generator sfc64 1219 choice 10,1000,1,1,1 exact 245b39eb82f7373d 7,8,8
+RandomState mt19937 1220 choice 10,1000,1,1,1 exact 6d61ebc0a755fc55 5,6,8
+Generator pcg64 1221 choice 1,5,1,0,1 exact 7a53d9622867ee8c 0,0,0
+RandomState pcg64dxsm 1222 choice 1,5,1,0,1 exact 7c6fe368df8b3ac5 0,0,0
+Generator philox 1223 choice 0,0,1,0,1 exact 81469c078b278a30 -
+RandomState sfc64 1224 choice 0,0,1,0,1 exact 0657e0934fe477e5 -
+Generator mt19937 1225 choice 0,1,1,0,1 ! ValueError a must be a positive integer unless no samples are taken
+RandomState pcg64 1226 choice 0,1,1,0,1 ! ValueError a must be greater than 0 unless no samples are taken
+Generator pcg64dxsm 1227 choice 10,10,0,0,1 exact e2f0fed945e5540e 5,9,8
+RandomState philox 1228 choice 10,10,0,0,1 exact 5c1274d7bd0ffa7f 3,9,2
+Generator sfc64 1229 choice 10,10,0,0,0 exact ab10459b1dfedfe2 0,1,2
+Generator pcg64 1231 choice 10,4,0,0,1 exact 1422c4af5ce47c5a 1,0,7
+RandomState pcg64dxsm 1232 choice 10,4,0,0,1 exact 9c890a6a371bdf6c 7,4,3
+Generator philox 1233 choice 10,4,0,0,0 exact b8db86197c80661e 1,7,0
+Generator mt19937 1235 choice 12000,100,0,0,1 exact 78490560e022d71d 4135,160,6087
+RandomState pcg64 1236 choice 12000,100,0,0,1 exact 59a089bddcf22250 3165,11201,5250
+Generator pcg64dxsm 1237 choice 12000,240,0,0,1 exact e7462e9f38786c4c 955,9238,603
+RandomState philox 1238 choice 12000,240,0,0,1 exact 5e14d3e931359838 11812,3922,4643
+Generator sfc64 1239 choice 12000,241,0,0,1 exact 4507f215a0b719d5 177,7501,8540
+RandomState mt19937 1240 choice 12000,241,0,0,1 exact d016b82db83e9847 2464,5476,7374
+Generator pcg64 1241 choice 12000,5000,0,0,1 exact 2b5a990feeeae7ec 998,10985,3218
+RandomState pcg64dxsm 1242 choice 12000,5000,0,0,1 exact 3d246a8b673d6565 3498,1918,9735
+Generator philox 1243 choice 12000,100,0,0,0 exact 9ce2b616f906dc35 1918,1593,3966
+Generator mt19937 1245 choice 12000,600,0,0,0 exact 6d27387a6fddfbb7 11120,3323,946
+Generator pcg64dxsm 1247 choice 12000,601,0,0,0 exact 84b694746343feec 3564,8425,10223
+Generator sfc64 1249 choice 12000,5000,0,0,0 exact abebce573c414b7b 10357,10578,975
+Generator pcg64 1251 choice 10000,501,0,0,1 exact 91a5a1eeea1ff645 5291,5507,7500
+RandomState pcg64dxsm 1252 choice 10000,501,0,0,1 exact d02dec92915f9da2 6531,1441,2702
+Generator philox 1253 choice 10001,501,0,0,1 exact 903e7aed69090764 5987,5743,6543
+RandomState sfc64 1254 choice 10001,501,0,0,1 exact f83afb79dc368062 830,9037,7792
+Generator mt19937 1255 choice 10000000,50,0,0,1 exact d1e8e4f3125c3905 7537679,1628172,4358294
+RandomState pcg64 1256 choice 10000000,50,0,0,1 exact 417cbf26825d360f 1917202,3693101,7899737
+Generator pcg64dxsm 1257 choice 10000000,50,0,0,0 exact d99e0282fd3002bb 5012663,6515127,5484149
+Generator sfc64 1259 choice 300,100,0,1,1 exact 31a48679a49e133f 42,84,71
+RandomState mt19937 1260 choice 300,100,0,1,1 exact aacf036e33666d18 172,20,72
+Generator pcg64 1261 choice 300,280,0,1,1 exact 4d109d6f235a9920 90,97,242
+RandomState pcg64dxsm 1262 choice 300,280,0,1,1 exact b5f7608da0ceaf10 49,82,77
+Generator philox 1263 choice 300,299,0,1,1 ! ValueError Fewer non-zero entries in p than size
+RandomState sfc64 1264 choice 300,299,0,1,1 ! ValueError Fewer non-zero entries in p than size
+Generator mt19937 1265 choice 5,6,0,0,1 ! ValueError Cannot take a larger sample than population when replace is False
+RandomState pcg64 1266 choice 5,6,0,0,1 ! ValueError Cannot take a larger sample than population when 'replace=False'
+Generator pcg64dxsm 1267 choice 5,6,0,1,1 ! ValueError Cannot take a larger sample than population when replace is False
+RandomState philox 1268 choice 5,6,0,1,1 ! ValueError Cannot take a larger sample than population when 'replace=False'
+Generator sfc64 1269 multinomial 20 0.16666666666666666,0.16666666666666666,0.16666666666666666,0.16666666666666666,0.16666666666666666,0.16666666666666666 300 libm 6652a3101fad899f 3,2,2
+RandomState mt19937 1270 multinomial 20 0.16666666666666666,0.16666666666666666,0.16666666666666666,0.16666666666666666,0.16666666666666666,0.16666666666666666 300 libm a0bf3418770bdc4e 6,1,4
+Generator pcg64 1271 multinomial 100 0.1,0.2,0.7 300 libm 82c87ffbc681c029 14,20,66
+RandomState pcg64dxsm 1272 multinomial 100 0.1,0.2,0.7 300 libm 8c5f1b1f97da44a0 6,9,85
+Generator philox 1273 multinomial 1000000 0.5,0.0,0.25,0.25 300 libm 1d2c4505ad96a6c1 500976,0,250026
+RandomState sfc64 1274 multinomial 1000000 0.5,0.0,0.25,0.25 300 libm cd998e57cd0962ec 499845,0,250241
+Generator mt19937 1275 multinomial 5 1.0,0.0 3 libm 6cef821f5d79c690 5,0,5
+RandomState pcg64 1276 multinomial 5 1.0,0.0 3 libm 083321380cb2e741 5,0,5
+Generator pcg64dxsm 1277 multinomial 0 0.5,0.5 3 libm 3a6350980c8dc3cd 0,0,0
+RandomState philox 1278 multinomial 0 0.5,0.5 3 libm 3027a2c9ea67a1ae 0,0,0
+Generator sfc64 1279 multinomial 7 0.3 3 libm df50f52f10063b45 7,7,7
+RandomState mt19937 1280 multinomial 7 0.3 3 libm 34b6d9c66d9d7486 7,7,7
+Generator pcg64 1281 multinomial -1 0.5,0.5 1 ! ValueError n < 0
+RandomState pcg64dxsm 1282 multinomial -1 0.5,0.5 1 ! ValueError n < 0
+Generator philox 1283 multinomial 5 0.6,0.6,0.1 1 ! ValueError sum(pvals[:-1]) > 1.0
+RandomState sfc64 1284 multinomial 5 0.6,0.6,0.1 1 ! ValueError sum(pvals[:-1]) > 1.0
+Generator mt19937 1285 multinomial 5 -0.1,0.5 1 ! ValueError pvals < 0, pvals > 1 or pvals contains NaNs
+RandomState pcg64 1286 multinomial 5 -0.1,0.5 1 ! ValueError pvals < 0, pvals > 1 or pvals contains NaNs
+Generator pcg64dxsm 1287 multinomial 5 0.1,nan 1 ! ValueError pvals < 0, pvals > 1 or pvals contains NaNs
+RandomState philox 1288 multinomial 5 0.1,nan 1 ! ValueError pvals < 0, pvals > 1 or pvals contains NaNs
+Generator sfc64 1289 multivariate_hypergeometric 20,30,50 10 marginals 300 libm 69137df0a6cf70fd 2,3,5
+Generator pcg64 1291 multivariate_hypergeometric 20,30,50 80 marginals 300 libm b1f6dd987e1b0ab9 15,25,40
+Generator philox 1293 multivariate_hypergeometric 8,0,3,5 16 marginals 3 libm 34bd0318f7005d53 8,0,3
+Generator mt19937 1295 multivariate_hypergeometric 4,4 0 marginals 2 libm 8cc7e7f05d928cb1 0,0,0
+Generator pcg64dxsm 1297 multivariate_hypergeometric 0,1 1 marginals 2 libm e95ed5e25d940d8a 0,1,0
+Generator sfc64 1299 multivariate_hypergeometric 3,5,2 11 marginals 1 ! ValueError nsample > sum(colors)
+Generator pcg64 1301 multivariate_hypergeometric -1,5 2 marginals 1 ! ValueError colors must be a one-dimensional sequence of nonnegative integers not exceeding 9223372036854775807.
+Generator philox 1303 multivariate_hypergeometric 3,5,2 -1 marginals 1 ! ValueError nsample must be nonnegative.
+Generator mt19937 1305 multivariate_hypergeometric 20,30,50 10 count 300 libm ecf734bf953aa301 4,3,3
+Generator pcg64dxsm 1307 multivariate_hypergeometric 20,30,50 80 count 300 libm 84582cf1348460f1 16,25,39
+Generator sfc64 1309 multivariate_hypergeometric 8,0,3,5 16 count 3 libm 8668233bb9c1b93a 8,0,3
+Generator pcg64 1311 multivariate_hypergeometric 4,4 0 count 2 libm 7c61818ceec3c171 0,0,0
+Generator philox 1313 multivariate_hypergeometric 0,1 1 count 2 libm b796553429805f01 0,1,0
+Generator mt19937 1315 multivariate_hypergeometric 3,5,2 11 count 1 ! ValueError nsample > sum(colors)
+Generator pcg64dxsm 1317 multivariate_hypergeometric -1,5 2 count 1 ! ValueError colors must be a one-dimensional sequence of nonnegative integers not exceeding 9223372036854775807.
+Generator sfc64 1319 multivariate_hypergeometric 3,5,2 -1 count 1 ! ValueError nsample must be nonnegative.
+Generator pcg64 1321 dirichlet 1.0,2.0,5.0 300 libm 6103b594887c4e48 0.1890119401555216,0.07145163864919346,0.7395364211952848
+RandomState pcg64dxsm 1322 dirichlet 1.0,2.0,5.0 300 libm 62effce5f30188d8 0.05035791622287217,0.20427909161189678,0.745362992165231
+Generator philox 1323 dirichlet 0.05,0.02,0.08 300 libm 13b839a77f00b222 0.0010112767329759002,2.1602916126279378e-66,0.9989887232670241
+RandomState sfc64 1324 dirichlet 0.05,0.02,0.08 300 libm 0c6eb6aaabbca6b0 0.08682859742492441,0.9131714025750757,3.2164411510897005e-17
+Generator mt19937 1325 dirichlet 0.05,0.0,0.0 5 libm 192a8bcba163ad81 1.0,0.0,0.0
+RandomState pcg64 1326 dirichlet 0.05,0.0,0.0 5 ! ValueError alpha <= 0
+Generator pcg64dxsm 1327 dirichlet 0.3,0.0,9.0 5 libm 59f0df2f42a32e9b 3.24853728816378e-07,0.0,0.9999996751462713
+RandomState philox 1328 dirichlet 0.3,0.0,9.0 5 ! ValueError alpha <= 0
+Generator sfc64 1329 dirichlet 1e-300,1e-300 5 libm be8c5e390ae8cf7d 0.0,1.0,0.0
+RandomState mt19937 1330 dirichlet 1e-300,1e-300 5 libm 002d836fc5bc2038 nan,nan,nan
+Generator pcg64 1331 dirichlet 0.0,0.0 2 libm d1dae230d4525fad 0.0,0.0,0.0
+RandomState pcg64dxsm 1332 dirichlet 0.0,0.0 2 ! ValueError alpha <= 0
+Generator philox 1333 dirichlet 1.0,-1.0 1 ! ValueError alpha < 0
+RandomState sfc64 1334 dirichlet 1.0,-1.0 1 ! ValueError alpha <= 0
+Generator mt19937 1335 dirichlet 2.0,nan 1 libm 687be16832d8645f nan,nan
+RandomState pcg64 1336 dirichlet 2.0,nan 1 libm fa0ff9ef04d523bb nan,nan

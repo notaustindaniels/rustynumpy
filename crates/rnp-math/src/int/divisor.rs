@@ -77,7 +77,8 @@ impl<T: Int> Divisor<T> {
         let divisor_negative = one_if(self.divisor < T::ZERO);
         let a_negative = one_if(a < divisor_negative);
         let n = a.wrapping_add(a_negative.wrapping_sub(divisor_negative));
-        self.trunc_divide(n).wrapping_sub(a_negative ^ divisor_negative)
+        self.trunc_divide(n)
+            .wrapping_sub(a_negative ^ divisor_negative)
     }
 
     /// Signed division rounding towards zero.
@@ -138,5 +139,79 @@ pub fn floor_divide_slice<T: Int>(src: &[T], divisor: T, dst: &mut [T]) {
     }
     for (x, out) in src.iter().zip(dst) {
         *out = d.floor_divide(*x);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fpstatus::FpFlags;
+    use crate::int;
+
+    fn check<T: Int>(numbers: &[T]) {
+        for &b in numbers {
+            let Some(divisor) = Divisor::new(b) else {
+                assert_eq!(b, T::ZERO);
+                continue;
+            };
+            assert_eq!(divisor.get(), b);
+            let expected: Vec<T> = numbers.iter().map(|&a| int::floor_divide(a, b)).collect();
+            for (&a, &quotient) in numbers.iter().zip(&expected) {
+                assert_eq!(divisor.floor_divide(a), quotient, "{a} // {b}");
+                assert_eq!(divisor.remainder(a), int::remainder(a, b), "{a} % {b}");
+            }
+            let mut quotients = vec![T::ZERO; numbers.len()];
+            let ((), flags) = fpstatus::capture(|| floor_divide_slice(numbers, b, &mut quotients));
+            assert_eq!(quotients, expected);
+            let overflow = T::SIGNED && b == !T::ZERO && numbers.contains(&T::MIN);
+            assert_eq!(
+                flags,
+                if overflow {
+                    FpFlags::OVERFLOW
+                } else {
+                    FpFlags::NONE
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn all_small_integers() {
+        check(&(i8::MIN..=i8::MAX).collect::<Vec<_>>());
+        check(&(u8::MIN..=u8::MAX).collect::<Vec<_>>());
+    }
+
+    /// Numbers that differ little from a power of two, or from a fraction of the largest.
+    #[test]
+    fn large_integers() {
+        fn numbers<T: Int>() -> Vec<T> {
+            let mut some = vec![];
+            let centers = (0..T::BITS).map(|n| T::ONE.wrapping_shl(n));
+            let fractions = [3, 7, 10, 1000].map(|n| T::MAX.wrapping_div(T::from_u64_wrapping(n)));
+            for x in centers.chain([T::ZERO, T::MIN, T::MAX]).chain(fractions) {
+                for x in [x, x.wrapping_neg()] {
+                    some.extend([x.wrapping_sub(T::ONE), x, x.wrapping_add(T::ONE)]);
+                }
+            }
+            some.sort();
+            some.dedup();
+            some
+        }
+        // 1000 does not fit into the 8-bit types.
+        check(&numbers::<i16>());
+        check(&numbers::<u16>());
+        check(&numbers::<i32>());
+        check(&numbers::<u32>());
+        check(&numbers::<i64>());
+        check(&numbers::<u64>());
+    }
+
+    #[test]
+    fn division_by_zero() {
+        let mut quotients = [7u16; 3];
+        let ((), flags) = fpstatus::capture(|| floor_divide_slice(&[1, 2, 3], 0, &mut quotients));
+        assert_eq!((quotients, flags), ([0; 3], FpFlags::DIVIDE_BY_ZERO));
+        let ((), flags) = fpstatus::capture(|| floor_divide_slice(&[], 0u16, &mut []));
+        assert_eq!(flags, FpFlags::NONE);
     }
 }

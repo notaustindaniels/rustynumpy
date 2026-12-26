@@ -7,7 +7,7 @@
 //! variant.
 
 use crate::error::NoMemory;
-use crate::key::{SortKey, before};
+use crate::key::{Kind, Rank, SortKey, before};
 use core::cmp::Ordering;
 use core::convert::Infallible;
 use core::marker::PhantomData;
@@ -28,6 +28,9 @@ pub(crate) trait Seq {
     /// An element that was copied out of the sequence. At most one is live at a
     /// time, so implementations may keep the bytes in a scratch buffer.
     type Held: Copy;
+    /// Whether comparisons are so fast that it pays to make more of them in order to
+    /// save branches. They must not fail or have side effects in this case.
+    const CHEAP: bool;
 
     /// `cmp(seq[i], seq[j]) < 0`
     unsafe fn lt(&mut self, i: usize, j: usize) -> Result<bool, Self::Err>;
@@ -106,6 +109,12 @@ impl<T: Copy> Buffer<T> {
     }
 }
 
+/// Whether keys compare without branches. The order of complex numbers has too many
+/// cases for that.
+const fn cheap(kind: Kind) -> bool {
+    !matches!(kind, Kind::C64 | Kind::C128)
+}
+
 /// Typed values sorted in place.
 pub(crate) struct Values<T, const DESC: bool> {
     base: *mut T,
@@ -121,6 +130,7 @@ impl<T: SortKey, const DESC: bool> Values<T, DESC> {
 impl<T: SortKey, const DESC: bool> Seq for Values<T, DESC> {
     type Err = Infallible;
     type Held = T;
+    const CHEAP: bool = cheap(T::KIND);
 
     #[inline(always)]
     unsafe fn lt(&mut self, i: usize, j: usize) -> Result<bool, Infallible> {
@@ -184,6 +194,68 @@ impl<T: SortKey, const DESC: bool> MergeSeq for Values<T, DESC> {
     }
 }
 
+/// Indices along with the ranks of their keys, both in the same order. The result is
+/// that of sorting [`Indices`]. It takes less time because ranks are easier to compare
+/// than most keys, and because they do not have to be looked up at random.
+pub(crate) struct RankedIndices<R> {
+    ranks: *mut R,
+    base: *mut isize,
+}
+
+impl<R: Rank> RankedIndices<R> {
+    pub(crate) fn new(ranks: *mut R, base: *mut isize) -> Self {
+        RankedIndices { ranks, base }
+    }
+}
+
+impl<R: Rank> Seq for RankedIndices<R> {
+    type Err = Infallible;
+    type Held = (R, isize);
+    const CHEAP: bool = true;
+
+    #[inline(always)]
+    unsafe fn lt(&mut self, i: usize, j: usize) -> Result<bool, Infallible> {
+        unsafe { Ok(*self.ranks.add(i) < *self.ranks.add(j)) }
+    }
+    #[inline(always)]
+    unsafe fn le(&mut self, i: usize, j: usize) -> Result<bool, Infallible> {
+        unsafe { Ok(*self.ranks.add(i) <= *self.ranks.add(j)) }
+    }
+    #[inline(always)]
+    unsafe fn hold(&mut self, i: usize) -> (R, isize) {
+        unsafe { (*self.ranks.add(i), *self.base.add(i)) }
+    }
+    #[inline(always)]
+    unsafe fn put(&mut self, i: usize, held: (R, isize)) {
+        unsafe {
+            *self.ranks.add(i) = held.0;
+            *self.base.add(i) = held.1;
+        }
+    }
+    #[inline(always)]
+    unsafe fn lt_held(&mut self, i: usize, held: (R, isize)) -> Result<bool, Infallible> {
+        unsafe { Ok(*self.ranks.add(i) < held.0) }
+    }
+    #[inline(always)]
+    unsafe fn held_lt(&mut self, held: (R, isize), i: usize) -> Result<bool, Infallible> {
+        unsafe { Ok(held.0 < *self.ranks.add(i)) }
+    }
+    #[inline(always)]
+    unsafe fn swap(&mut self, i: usize, j: usize) {
+        unsafe {
+            ptr::swap(self.ranks.add(i), self.ranks.add(j));
+            ptr::swap(self.base.add(i), self.base.add(j));
+        }
+    }
+    #[inline(always)]
+    unsafe fn copy(&mut self, dst: usize, src: usize) {
+        unsafe {
+            *self.ranks.add(dst) = *self.ranks.add(src);
+            *self.base.add(dst) = *self.base.add(src);
+        }
+    }
+}
+
 /// Indices sorted by the typed keys they refer to.
 pub(crate) struct Indices<T, const DESC: bool> {
     base: *mut isize,
@@ -206,6 +278,7 @@ impl<T: SortKey, const DESC: bool> Seq for Indices<T, DESC> {
     type Err = Infallible;
     /// The key travels with its index so that it is loaded only once.
     type Held = (T, isize);
+    const CHEAP: bool = cheap(T::KIND);
 
     #[inline(always)]
     unsafe fn lt(&mut self, i: usize, j: usize) -> Result<bool, Infallible> {
@@ -346,6 +419,7 @@ where
 {
     type Err = E;
     type Held = ();
+    const CHEAP: bool = false;
 
     #[inline(always)]
     unsafe fn lt(&mut self, i: usize, j: usize) -> Result<bool, E> {
@@ -469,6 +543,7 @@ where
 {
     type Err = E;
     type Held = isize;
+    const CHEAP: bool = false;
 
     #[inline(always)]
     unsafe fn lt(&mut self, i: usize, j: usize) -> Result<bool, E> {

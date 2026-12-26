@@ -496,7 +496,11 @@ mod tests {
     fn weekmask_strings() {
         let mask = |text: &str| {
             weekmask_from_bytes(text.as_bytes())
-                .map(|mask| mask.iter().map(|&day| if day { '1' } else { '0' }).collect())
+                .map(|mask| {
+                    mask.iter()
+                        .map(|&day| if day { '1' } else { '0' })
+                        .collect()
+                })
                 .map_err(|error| error.to_string())
         };
         assert_eq!(mask("1111100"), Ok("1111100".to_owned()));
@@ -631,7 +635,10 @@ mod tests {
         assert_eq!(calendar.offset(0, 1, Roll::Following), Err(error.clone()));
         let null = core::ptr::null_mut();
         // SAFETY: there are no elements.
-        assert_eq!(unsafe { calendar.count_strided([null; 3], [0; 3], 0) }, Err(error));
+        assert_eq!(
+            unsafe { calendar.count_strided([null; 3], [0; 3], 0) },
+            Err(error)
+        );
     }
 
     #[test]

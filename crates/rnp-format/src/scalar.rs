@@ -11,7 +11,7 @@ use crate::dragon4::{
 };
 use crate::error::Error;
 use crate::pyrepr::{HEX_UPPER, push_hex, repr_bytes, repr_ucs4};
-use rnp_math::{Complex, f16};
+use rnp_math::{Complex, f16, fpstatus};
 
 /// The `legacy` print option: which NumPy version's output to imitate.
 ///
@@ -67,6 +67,9 @@ pub trait FloatScalar: Dragon4Float {
     /// Significant digits of `str` and `repr` in NumPy 1.13.
     #[doc(hidden)]
     const LEGACY_PRECISION: (usize, usize);
+    /// Whether NumPy compares the number with zero before it looks for NaNs.
+    #[doc(hidden)]
+    const NAN_IS_COMPARED: bool = false;
     /// What an array needs to print in scientific notation, see [`ArrayLimits`].
     #[doc(hidden)]
     const ARRAY_LIMITS: ArrayLimits;
@@ -93,6 +96,7 @@ impl FloatScalar for f16 {
     const MAX_POSITIONAL: f64 = 1e3;
     // Converted to float32 first.
     const LEGACY_PRECISION: (usize, usize) = (6, 8);
+    const NAN_IS_COMPARED: bool = true;
     const ARRAY_LIMITS: ArrayLimits = ArrayLimits {
         min: 0.00010001659393310547,
         max: 1e3,
@@ -183,6 +187,9 @@ fn write_float<T: FloatScalar>(out: &mut Vec<u8>, x: T, legacy: LegacyMode, kind
     if legacy <= LegacyMode::V1_13 {
         write_legacy_float(out, x, kind);
     } else {
+        if T::NAN_IS_COMPARED && x.widen().is_nan() {
+            fpstatus::raise_invalid();
+        }
         write_either(
             out,
             x,
@@ -196,7 +203,10 @@ fn write_float<T: FloatScalar>(out: &mut Vec<u8>, x: T, legacy: LegacyMode, kind
 
 /// Appends `str(x)` of a floating point scalar to `out`, as ASCII.
 ///
-/// This is also the text that casting to a string dtype stores.
+/// This is also the text that casting to a string dtype stores.  As in NumPy, a NaN of
+/// type `float16` raises the invalid flag (see [`rnp_math::fpstatus`]).  This has an
+/// effect in casts to `StringDType`: they report floating point errors, in contrast to
+/// the ones to the older string types.
 pub fn write_float_str<T: FloatScalar>(out: &mut Vec<u8>, x: T, legacy: LegacyMode) {
     write_float(out, x, legacy, Kind::Str);
 }
@@ -621,6 +631,25 @@ mod tests {
         assert_eq!(LegacyMode::from_int(i64::MAX), Some(LegacyMode::Off));
         assert_eq!(LegacyMode::from_version("1.14"), None);
         assert_eq!(LegacyMode::from_int(114), None);
+    }
+
+    #[test]
+    fn flags_of_nans() {
+        fn flags<T: FloatScalar>(x: T, legacy: LegacyMode) -> fpstatus::FpFlags {
+            let (text, str_flags) = fpstatus::capture(|| float_str(x, legacy));
+            assert_eq!(text, "nan");
+            let (_, repr_flags) = fpstatus::capture(|| float_repr(x, legacy));
+            assert_eq!(str_flags, repr_flags);
+            str_flags
+        }
+        for legacy in [LegacyMode::V1_21, LegacyMode::V1_25, LegacyMode::Off] {
+            assert_eq!(flags(f16::NAN, legacy), fpstatus::FpFlags::INVALID);
+            assert_eq!(flags(f32::NAN, legacy), fpstatus::FpFlags::NONE);
+            assert_eq!(flags(f64::NAN, legacy), fpstatus::FpFlags::NONE);
+        }
+        assert_eq!(flags(f16::NAN, LegacyMode::V1_13), fpstatus::FpFlags::NONE);
+        let (_, raised) = fpstatus::capture(|| float_str(f16::INFINITY, LegacyMode::Off));
+        assert_eq!(raised, fpstatus::FpFlags::NONE);
     }
 
     #[test]

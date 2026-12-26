@@ -7,9 +7,7 @@ use crate::NAT;
 use crate::calendar::{cast_datetime_to_datetime, cast_timedelta_to_timedelta};
 use crate::env::Environment;
 use crate::error::{DatetimeError, Result, TimeKind};
-use crate::meta::{
-    DatetimeMetaData, TimeType, compute_datetime_metadata_greatest_common_divisor,
-};
+use crate::meta::{DatetimeMetaData, TimeType, compute_datetime_metadata_greatest_common_divisor};
 use crate::pyfields::{TimeObject, convert_pyobject_to_datetime, convert_pyobject_to_timedelta};
 use crate::unit::Casting;
 
@@ -46,8 +44,12 @@ pub fn convert_pyobjects_to_datetimes<const N: usize>(
     let mut strict = objects[0].1 == TimeKind::Timedelta;
     for (found, (_, kind)) in rest.iter().zip(&objects[1..]) {
         let is_timedelta = *kind == TimeKind::Timedelta;
-        common =
-            compute_datetime_metadata_greatest_common_divisor(found, &common, is_timedelta, strict)?;
+        common = compute_datetime_metadata_greatest_common_divisor(
+            found,
+            &common,
+            is_timedelta,
+            strict,
+        )?;
         strict |= is_timedelta;
     }
     for (index, (_, kind)) in objects.iter().enumerate() {
@@ -128,10 +130,7 @@ pub fn datetime_arange(
 
     // The stop value may be relative to a datetime start.
     let stop_is_relative = stop.is_any_timedelta()
-        || matches!(
-            stop,
-            TimeObject::Integer(_) | TimeObject::NumpyInteger(_)
-        );
+        || matches!(stop, TimeObject::Integer(_) | TimeObject::NumpyInteger(_));
     let stop_kind = if kind == TimeKind::Timedelta || stop_is_relative {
         TimeKind::Timedelta
     } else {
@@ -245,12 +244,22 @@ mod tests {
             Ok((dates(Day), vec![10, 11, 12]))
         );
         assert_eq!(
-            range(datetime(Day, 0), timedelta(Hour, 48), timedelta(Day, 1), None),
+            range(
+                datetime(Day, 0),
+                timedelta(Hour, 48),
+                timedelta(Day, 1),
+                None
+            ),
             Ok((dates(Hour), vec![0, 24]))
         );
         let text = Some(TimeObject::Text(b"1970-01-03"));
         assert_eq!(
-            range(Some(TimeObject::Text(b"1970")), text, None, Some(dates(Day))),
+            range(
+                Some(TimeObject::Text(b"1970")),
+                text,
+                None,
+                Some(dates(Day))
+            ),
             Ok((dates(Day), vec![0, 1]))
         );
     }
@@ -275,8 +284,14 @@ mod tests {
     fn bad_arguments() {
         let none = Some(TimeObject::None);
         for (result, error) in [
-            (range(None, None, None, None), DatetimeError::ArangeMissingStop),
-            (range(none, none, none, None), DatetimeError::ArangeMissingStop),
+            (
+                range(None, None, None, None),
+                DatetimeError::ArangeMissingStop,
+            ),
+            (
+                range(none, none, none, None),
+                DatetimeError::ArangeMissingStop,
+            ),
             (
                 range(datetime(Day, 0), datetime(Day, 1), datetime(Day, 1), None),
                 DatetimeError::ArangeDatetimeStep,

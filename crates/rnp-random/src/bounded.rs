@@ -29,7 +29,7 @@ pub struct BitBuffer {
 
 /// The smallest bit mask that covers `max`.
 #[inline]
-fn gen_mask(max: u64) -> u64 {
+pub(crate) fn gen_mask(max: u64) -> u64 {
     u64::MAX.checked_shr(max.leading_zeros()).unwrap_or(0)
 }
 
@@ -409,6 +409,12 @@ impl Draw for bool {
     }
 }
 
+/// The value as an `i128`, the type of the bounds that
+/// [`check_integer_bounds`] takes.
+pub fn to_i128<T: BoundedInt>(value: T) -> i128 {
+    value.to_i128()
+}
+
 /// Draws one integer, uniform on `low..=high`.
 ///
 /// Pass the same `buffer` for all elements of one output array. `use_masked`
@@ -494,6 +500,51 @@ pub fn check_integer_bounds<T: BoundedInt>(low: i128, high: i128, closed: bool) 
     Ok((T::from_i128(low), T::from_i128(high)))
 }
 
+/// Checks array bounds of `integers` and `randint` for the type `T`.
+///
+/// `low` and `high` yield the elements of either array, and `pairs` those of
+/// both after broadcasting. `closed` tells whether `high` is inclusive. After
+/// success, `low` and `high - !closed` fit `T`, as [`random_bounded_broadcast`]
+/// needs them.
+pub fn check_integer_bounds_broadcast<T: BoundedInt>(
+    low: impl IntoIterator<Item = i128>,
+    high: impl IntoIterator<Item = i128>,
+    pairs: impl IntoIterator<Item = (i128, i128)>,
+    closed: bool,
+) -> Result<()> {
+    let (min, max) = (T::MIN.to_i128(), T::MAX.to_i128());
+    let open = !closed as i128;
+    // NumPy has separate code for 64-bit types, which finds some errors in a
+    // different order.
+    let wide = size_of::<T>() == 8;
+    let out_of_bounds =
+        |name| RandomError::value(format!("{name} is out of bounds for {}", T::NAME));
+
+    let mut low_is_zero = true;
+    for low in low {
+        if low < min || (wide && low > max) {
+            return Err(out_of_bounds("low"));
+        }
+        low_is_zero &= low == 0;
+    }
+    for high in high {
+        let last = high.saturating_sub(open);
+        if last > max {
+            return Err(out_of_bounds("high"));
+        }
+        if wide && last < min {
+            return Err(empty_interval_error(closed, low_is_zero));
+        }
+    }
+    if pairs
+        .into_iter()
+        .any(|(low, high)| low > high.saturating_sub(open))
+    {
+        return Err(empty_interval_error(closed, low_is_zero));
+    }
+    Ok(())
+}
+
 /// Fills `out` with random bytes, as `Generator.bytes` and `RandomState.bytes`
 /// do: the bytes of 32-bit draws, lowest first.
 ///
@@ -502,8 +553,12 @@ pub fn random_bytes<B: BitGen + ?Sized>(bitgen: &mut B, out: &mut [u8]) {
     if out.is_empty() {
         bitgen.next_u32();
     }
-    for chunk in out.chunks_mut(4) {
+    let (chunks, rest) = out.as_chunks_mut::<4>();
+    for chunk in chunks {
+        *chunk = bitgen.next_u32().to_le_bytes();
+    }
+    if !rest.is_empty() {
         let bytes = bitgen.next_u32().to_le_bytes();
-        chunk.copy_from_slice(&bytes[..chunk.len()]);
+        rest.copy_from_slice(&bytes[..rest.len()]);
     }
 }

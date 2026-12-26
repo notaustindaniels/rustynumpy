@@ -580,7 +580,7 @@ mod tests {
         assert_eq!(divide_float(i64::MAX, 0.5), (NAT, FpFlags::INVALID));
         assert_eq!(divide_float(1, 1.7e308), (0, FpFlags::UNDERFLOW));
         // 2^-1023 is subnormal, but exact.
-        assert_eq!(divide_float(1, 2f64.powi(1023)), (0, none));
+        assert_eq!(divide_float(1, f64::from_bits(0x7fe << 52)), (0, none));
     }
 
     #[test]

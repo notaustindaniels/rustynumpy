@@ -161,11 +161,7 @@ impl TimeCast {
     /// Fails if there is no conversion factor. For the odd metadata with multiplier
     /// zero, on which NumPy crashes or raises `SystemError`, this is
     /// [`DatetimeError::UnitOverflow`].
-    pub fn new(
-        kind: TimeKind,
-        src: &DatetimeMetaData,
-        dst: &DatetimeMetaData,
-    ) -> Result<TimeCast> {
+    pub fn new(kind: TimeKind, src: &DatetimeMetaData, dst: &DatetimeMetaData) -> Result<TimeCast> {
         if src == dst {
             return Ok(TimeCast { plan: Plan::Copy });
         }
@@ -716,7 +712,12 @@ impl Output {
 
 /// Whether NumPy takes an array of strings and the target of a cast to be aligned. It uses
 /// integers to copy strings of certain sizes, and calls all others unaligned.
-fn strings_are_aligned(src: Source, encoding: StringEncoding, itemsize: usize, dst: Target) -> bool {
+fn strings_are_aligned(
+    src: Source,
+    encoding: StringEncoding,
+    itemsize: usize,
+    dst: Target,
+) -> bool {
     let alignment = match (itemsize, encoding) {
         (1, StringEncoding::Bytes) => 1,
         (2, StringEncoding::Bytes) => 2,
@@ -744,8 +745,8 @@ pub unsafe fn cast_strings_to_datetime(
     env: &mut dyn Environment,
 ) -> Result<()> {
     // Only the loop for bytes supports unaligned arrays.
-    let unaligned = encoding == StringEncoding::Ucs4
-        && !strings_are_aligned(src, encoding, itemsize, dst);
+    let unaligned =
+        encoding == StringEncoding::Ucs4 && !strings_are_aligned(src, encoding, itemsize, dst);
     let mut output = Output::new(dst, dst.swapped || unaligned);
     let mut dts = DatetimeStruct::NAT;
     // SAFETY: guaranteed by the caller.
@@ -811,7 +812,8 @@ pub unsafe fn cast_strings_to_timedelta(
     let mut output = Output::new(dst, dst.swapped || !aligned);
     let mut convert = |text: &[u8]| -> Result<()> {
         let input = TimeObject::Text(text);
-        let (_, value) = convert_pyobject_to_timedelta(Some(*meta), &input, Casting::SameKind, env)?;
+        let (_, value) =
+            convert_pyobject_to_timedelta(Some(*meta), &input, Casting::SameKind, env)?;
         // SAFETY: this is called for every element in turn.
         unsafe { output.push(value) };
         Ok(())
@@ -1112,7 +1114,9 @@ mod tests {
             let mut input: Vec<i64> = (0..200).collect();
             input[150] = 1 << 62;
             if src_swapped {
-                input.iter_mut().for_each(|value| *value = value.swap_bytes());
+                input
+                    .iter_mut()
+                    .for_each(|value| *value = value.swap_bytes());
             }
             let mut out = vec![-1i64; 201];
             let dst = Target {
@@ -1126,9 +1130,20 @@ mod tests {
             for index in 0..200usize {
                 // SAFETY: as above.
                 let value = unsafe { dst.ptr.add(8 * index).cast::<i64>().read_unaligned() };
-                let value = if dst_swapped { value.swap_bytes() } else { value };
-                let expected = if index < expected { index as i64 * 3600 } else { -1 };
-                assert_eq!(value, expected, "{src_swapped} {dst_swapped} {offset} {index}");
+                let value = if dst_swapped {
+                    value.swap_bytes()
+                } else {
+                    value
+                };
+                let expected = if index < expected {
+                    index as i64 * 3600
+                } else {
+                    -1
+                };
+                assert_eq!(
+                    value, expected,
+                    "{src_swapped} {dst_swapped} {offset} {index}"
+                );
             }
         }
     }
@@ -1179,7 +1194,10 @@ mod tests {
         assert_eq!(time_from_f64(-3.7), (-3, FpFlags::NONE));
         assert_eq!(time_from_f64(f64::INFINITY), (NAT, FpFlags::INVALID));
         assert_eq!(time_from_f64(9.3e18), (NAT, FpFlags::INVALID));
-        assert_eq!(time_from_f64(-9.223372036854775808e18), (NAT, FpFlags::NONE));
+        assert_eq!(
+            time_from_f64(-9.223372036854775808e18),
+            (NAT, FpFlags::NONE)
+        );
         assert_eq!(time_from_f32(-9.3e18), (NAT, FpFlags::INVALID));
         assert_eq!(time_from_f32(1e10), (10_000_000_000, FpFlags::NONE));
     }
@@ -1245,6 +1263,77 @@ mod tests {
                 reason: "ordinal not in range(128)"
             })
         );
+    }
+
+    /// How many elements are written before a bad string at index 150. The expected numbers
+    /// are those of NumPy 2.5.3.
+    #[test]
+    fn partial_output_after_a_bad_string() {
+        use StringEncoding::{Bytes, Ucs4};
+
+        // The target is in native byte order and aligned, and then not aligned. A block of
+        // 128 elements is all there is for the other byte order.
+        for (kind, encoding, chars, expected) in [
+            (TimeKind::Datetime, Bytes, 8usize, [150, 150]),
+            (TimeKind::Datetime, Bytes, 10, [150, 150]),
+            (TimeKind::Datetime, Ucs4, 4, [150, 128]),
+            (TimeKind::Datetime, Ucs4, 5, [128, 128]),
+            (TimeKind::Timedelta, Bytes, 8, [150, 128]),
+            (TimeKind::Timedelta, Bytes, 10, [128, 128]),
+            (TimeKind::Timedelta, Ucs4, 4, [150, 128]),
+            (TimeKind::Timedelta, Ucs4, 5, [128, 128]),
+        ] {
+            let char_size = if encoding == Ucs4 { 4 } else { 1 };
+            let itemsize = chars * char_size;
+            let mut input = vec![0u64; (200 * itemsize).div_ceil(8)];
+            // SAFETY: the bytes of integers can be written one by one.
+            let bytes = unsafe {
+                core::slice::from_raw_parts_mut(input.as_mut_ptr().cast::<u8>(), 200 * itemsize)
+            };
+            for (index, element) in bytes.chunks_mut(itemsize).enumerate() {
+                let text = if index == 150 { "oops" } else { "1970" };
+                for (c, slot) in text.chars().zip(element.chunks_mut(char_size)) {
+                    slot.copy_from_slice(&u32::from(c).to_ne_bytes()[..char_size]);
+                }
+            }
+            for (swapped, offset, expected) in [
+                (false, 0, expected[0]),
+                (false, 4, expected[1]),
+                (true, 0, 128),
+                (true, 4, 128),
+            ] {
+                let mut out = vec![-1i64; 201];
+                let dst = Target {
+                    ptr: out.as_mut_ptr().cast::<u8>().wrapping_add(offset),
+                    stride: 8,
+                    swapped,
+                };
+                let src = Source {
+                    ptr: input.as_ptr().cast(),
+                    stride: itemsize as isize,
+                    swapped: false,
+                };
+                let cast = match kind {
+                    TimeKind::Datetime => cast_strings_to_datetime,
+                    TimeKind::Timedelta => cast_strings_to_timedelta,
+                };
+                let mut env = FixedEnvironment::default();
+                // SAFETY: there are 200 elements on both sides, even after the offset.
+                let error = unsafe {
+                    cast(&unit(Day), src, encoding, itemsize, dst, 200, &mut env).unwrap_err()
+                };
+                assert_eq!(error.exception().name(), "ValueError");
+                let written = (0..200usize)
+                    // SAFETY: as above.
+                    .map(|index| unsafe { dst.ptr.add(8 * index).cast::<i64>().read_unaligned() })
+                    .take_while(|&value| value != -1)
+                    .count();
+                assert_eq!(
+                    written, expected,
+                    "{kind:?} {encoding:?} {chars} {swapped} {offset}"
+                );
+            }
+        }
     }
 
     #[test]
@@ -1338,9 +1427,7 @@ mod tests {
             Err(DatetimeError::UnconvertibleObject(TimeKind::Timedelta))
         );
         assert_eq!(
-            run(&[[0x31, 0xd800, 0]], &mut out)
-                .unwrap_err()
-                .to_string(),
+            run(&[[0x31, 0xd800, 0]], &mut out).unwrap_err().to_string(),
             "'utf-8' codec can't encode character '\\ud800' in position 1: surrogates not allowed"
         );
     }
@@ -1430,12 +1517,34 @@ mod tests {
         assert_eq!(out, [ucs4::<7>("6 days"), ucs4::<7>("NaT")]);
     }
 
+    /// NumPy casts to strings of 21 characters at most, and then to the wanted size.
+    #[test]
+    fn long_timedelta_strings_are_cut() {
+        let input = [-i64::MAX, 5, NAT];
+        let expected = ["-9223372036854775807 ", "5 generic time units", "NaT"];
+        let mut bytes = [[b'#'; 30]; 3];
+        let mut wide = [[7u32; 30]; 3];
+        // SAFETY: every output element has thirty characters.
+        unsafe {
+            for (dst, encoding, itemsize) in [
+                (target(&mut bytes, false), StringEncoding::Bytes, 30),
+                (target(&mut wide, false), StringEncoding::Ucs4, 120),
+            ] {
+                let src = source(&input, false);
+                cast_timedelta_to_strings(&unit(Generic), src, dst, encoding, itemsize, 3);
+            }
+        }
+        for (index, expected) in expected.into_iter().enumerate() {
+            assert_eq!(wide[index], ucs4::<30>(expected));
+            assert_eq!(bytes[index].map(u32::from), ucs4::<30>(expected));
+        }
+    }
+
     #[test]
     fn string_sizes() {
         use StringEncoding::{Bytes, Ucs4};
-        let size = |kind, encoding, given| {
-            time_to_string_itemsize(kind, &unit(Second), encoding, given)
-        };
+        let size =
+            |kind, encoding, given| time_to_string_itemsize(kind, &unit(Second), encoding, given);
         assert_eq!(size(TimeKind::Datetime, Bytes, None), 38);
         assert_eq!(size(TimeKind::Datetime, Ucs4, None), 152);
         assert_eq!(size(TimeKind::Datetime, Bytes, Some(5)), 5);

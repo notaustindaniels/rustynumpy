@@ -659,11 +659,7 @@ fn struct_to_ticks(base: DatetimeUnit, dts: &DatetimeStruct) -> i64 {
     match base {
         DatetimeUnit::Year => return dts.year.wrapping_sub(1970),
         DatetimeUnit::Month => {
-            return add(
-                dts.year.wrapping_sub(1970),
-                12,
-                dts.month.wrapping_sub(1),
-            );
+            return add(dts.year.wrapping_sub(1970), 12, dts.month.wrapping_sub(1));
         }
         _ => {}
     }
@@ -699,9 +695,7 @@ fn struct_to_ticks(base: DatetimeUnit, dts: &DatetimeStruct) -> i64 {
         DatetimeUnit::Microsecond => microseconds,
         DatetimeUnit::Nanosecond => add(microseconds, 1000, dts.ps / 1000),
         DatetimeUnit::Picosecond => add(microseconds, MILLION, dts.ps),
-        DatetimeUnit::Femtosecond => {
-            add(add(microseconds, MILLION, dts.ps), 1000, dts.as_ / 1000)
-        }
+        DatetimeUnit::Femtosecond => add(add(microseconds, MILLION, dts.ps), 1000, dts.as_ / 1000),
         _ => add(add(microseconds, MILLION, dts.ps), MILLION, dts.as_),
     }
 }
@@ -948,7 +942,9 @@ mod tests {
         let atto = DatetimeMetaData::unit(DatetimeUnit::Attosecond);
         let dts = convert_datetime64_to_datetimestruct(&atto, i64::MIN + 1).unwrap();
         assert_eq!(
-            (dts.year, dts.hour, dts.min, dts.sec, dts.us, dts.ps, dts.as_),
+            (
+                dts.year, dts.hour, dts.min, dts.sec, dts.us, dts.ps, dts.as_
+            ),
             (1969, 23, 59, 50, 776_627, 963_145, 224_193)
         );
     }

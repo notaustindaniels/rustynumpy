@@ -241,10 +241,7 @@ fn parse_regular(
 
     // There may be no digits at all, as in "+-01", and too many wrap around.
     while let Some(digit) = cursor.digit() {
-        dts.year = dts
-            .year
-            .wrapping_mul(10)
-            .wrapping_add(i64::from(digit));
+        dts.year = dts.year.wrapping_mul(10).wrapping_add(i64::from(digit));
     }
     // NumPy looks at the start of the string here, so a minus sign after leading white
     // space has no effect.
@@ -788,7 +785,11 @@ mod tests {
     use crate::env::FixedEnvironment;
     use DatetimeUnit::*;
 
-    fn parse_as(text: &str, unit: Option<DatetimeUnit>, casting: Casting) -> Result<ParsedDatetime> {
+    fn parse_as(
+        text: &str,
+        unit: Option<DatetimeUnit>,
+        casting: Casting,
+    ) -> Result<ParsedDatetime> {
         parse_iso_8601_datetime(
             text.as_bytes(),
             unit,
@@ -835,9 +836,7 @@ mod tests {
         ] {
             assert_eq!(parse(text).unwrap().bestunit, unit, "{text}");
         }
-        let dts = parse("1950-03-12T13:05:20.312345678901234567")
-            .unwrap()
-            .dts;
+        let dts = parse("1950-03-12T13:05:20.312345678901234567").unwrap().dts;
         assert_eq!((dts.us, dts.ps, dts.as_), (312_345, 678_901, 234_567));
         assert_eq!(parse("1950-03-12T13:05:20.3").unwrap().dts.us, 300_000);
     }
@@ -919,8 +918,7 @@ mod tests {
         }
         // The warning comes before the syntax error, and can replace it.
         let mut env = FixedEnvironment::default();
-        let result =
-            parse_iso_8601_datetime(b"1980-01-02T00x", None, Casting::SameKind, &mut env);
+        let result = parse_iso_8601_datetime(b"1980-01-02T00x", None, Casting::SameKind, &mut env);
         assert!(matches!(result, Err(DatetimeError::ParseError { .. })));
         assert_eq!(env.warnings.len(), 1);
         env.warnings_are_errors = true;
@@ -934,9 +932,8 @@ mod tests {
     fn special_strings() {
         // 2023-12-31T23:30:15 UTC, seen from one hour further east.
         let mut env = FixedEnvironment::new(1_704_065_415, 60);
-        let mut parse = |text: &[u8], unit| {
-            parse_iso_8601_datetime(text, unit, Casting::SameKind, &mut env)
-        };
+        let mut parse =
+            |text: &[u8], unit| parse_iso_8601_datetime(text, unit, Casting::SameKind, &mut env);
         let today = parse(b"ToDay", None).unwrap();
         assert_eq!(today.dts, DatetimeStruct::from_date(2024, 1, 1));
         assert_eq!((today.bestunit, today.special), (Day, true));
@@ -983,9 +980,7 @@ mod tests {
 
     #[test]
     fn formats_every_precision() {
-        let dts = parse("2011-03-12T13:05:07.123456789012345678")
-            .unwrap()
-            .dts;
+        let dts = parse("2011-03-12T13:05:07.123456789012345678").unwrap().dts;
         for (base, expected) in [
             (Year, "2011"),
             (Month, "2011-03"),
@@ -1027,7 +1022,11 @@ mod tests {
             ("2011-03", Timezone::Naive, "2011-03-01"),
             ("2011-03-12T13", Timezone::Naive, "2011-03-12T13:00"),
             ("2011-03-12", Timezone::Offset(0), "2011-03-12T00:00+0000"),
-            ("2011-03-12T13:05:07.1", Timezone::Utc, "2011-03-12T13:05:07.100Z"),
+            (
+                "2011-03-12T13:05:07.1",
+                Timezone::Utc,
+                "2011-03-12T13:05:07.100Z",
+            ),
             ("1969-03-12T13", Timezone::Local, "1969-03-12T13:00"),
             ("10000-03-12T13", Timezone::Local, "10000-03-12T13:00"),
         ] {

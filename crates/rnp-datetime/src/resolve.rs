@@ -26,7 +26,9 @@ pub enum OperandType {
     Float,
     /// `object`
     Object,
-    /// All other legacy dtypes: complex numbers, `S`, `U`, `V`, and user-defined ones.
+    /// A user-defined dtype of the legacy kind (`PyArray_RegisterDataType`).
+    UserDefined,
+    /// All other legacy dtypes: complex numbers, `S`, `U` and `V`.
     ///
     /// NumPy does not get here for new-style dtypes like `StringDType`, which have no loop
     /// together with datetimes. Neither does it for `multiply` with `S` or `U`, where the
@@ -44,6 +46,11 @@ impl OperandType {
 
     const fn is_integer(self) -> bool {
         matches!(self, OperandType::Integer | OperandType::Uint64)
+    }
+
+    /// Whether resolvers that need a common dtype leave this to the default resolver.
+    const fn is_custom_or_object(self) -> bool {
+        matches!(self, OperandType::Object | OperandType::UserDefined)
     }
 }
 
@@ -79,10 +86,10 @@ pub enum Resolution {
     /// timedeltas in ufuncs like `maximum`.
     Loop(LoopTypes),
     /// The rules for other types apply (`PyUFunc_DefaultTypeResolver`): no operand is a
-    /// datetime or timedelta, or one is an `object`.
+    /// datetime or timedelta, or one is an `object` or has a user-defined type.
     Default,
     /// Raise `_UFuncBinaryResolutionError(ufunc, (dtype1, dtype2))`: "ufunc 'add' cannot
-    /// use operands with types dtype('<M8[D]') and dtype('<M8[D]')".
+    /// use operands with types `dtype('<M8[D]')` and `dtype('<M8[D]')`".
     BinaryError,
     /// Raise `_UFuncNoLoopError`: "ufunc 'less' did not contain a loop with signature
     /// matching types ...".
@@ -106,10 +113,7 @@ pub fn promote_types(type1: &TimeType, type2: &TimeType) -> Result<TimeType> {
     } else {
         TimeKind::Datetime
     };
-    datetime_type_promotion(
-        &TimeType { kind, ..*type1 },
-        &TimeType { kind, ..*type2 },
-    )
+    datetime_type_promotion(&TimeType { kind, ..*type1 }, &TimeType { kind, ..*type2 })
 }
 
 /// `PyArray_ResultType` for two or three operands, of which at least one is a datetime or
@@ -169,10 +173,7 @@ pub fn resolve(ufunc: TimeUfunc, operands: &[OperandType]) -> Result<Resolution>
     use TimeKind::{Datetime, Timedelta};
 
     assert_eq!(operands.len(), ufunc.nin(), "wrong number of operands");
-    if !operands
-        .iter()
-        .any(|operand| matches!(operand, Time(_)))
-    {
+    if !operands.iter().any(|operand| matches!(operand, Time(_))) {
         return match ufunc {
             TimeUfunc::Isnat => Err(DatetimeError::IsNatType),
             _ => Ok(Resolution::Default),
@@ -314,7 +315,7 @@ pub fn resolve(ufunc: TimeUfunc, operands: &[OperandType]) -> Result<Resolution>
             | TimeUfunc::NotEqual,
             _,
         ) => match operands {
-            [Object, _] | [_, Object] => Ok(Resolution::Default),
+            [other, _] | [_, other] if other.is_custom_or_object() => Ok(Resolution::Default),
             [Time(time1), Time(time2)] if time1.kind != time2.kind => Ok(Resolution::BinaryError),
             _ => match result_type(operands)? {
                 Some(time) => {
@@ -334,7 +335,7 @@ pub fn resolve(ufunc: TimeUfunc, operands: &[OperandType]) -> Result<Resolution>
             | TimeUfunc::Clip,
             _,
         ) => {
-            if operands.contains(&Object) {
+            if operands.iter().any(|operand| operand.is_custom_or_object()) {
                 return Ok(Resolution::Default);
             }
             match result_type(operands)? {
@@ -350,6 +351,89 @@ pub fn resolve(ufunc: TimeUfunc, operands: &[OperandType]) -> Result<Resolution>
     }
 }
 
+/// What becomes of the types that a caller asks for with `dtype=` or `signature=`, see
+/// [`use_signature`].
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SignatureUse<T> {
+    /// They do not matter. The loop is the one that [`resolve`] finds.
+    Ignored,
+    /// Every operand of the loop has this type.
+    Uniform(T),
+    /// The loop is the first one with these types to which the inputs can be cast safely
+    /// (`type_tuple_type_resolver`).
+    Search,
+    /// The rules for other types apply: no operand is a datetime or timedelta.
+    Default,
+}
+
+/// The part that the types given by `dtype=` or `signature=` play in the choice of a loop.
+///
+/// `signature` has an item for every input and output. Its type `T` can be anything that
+/// tells dtype classes apart; units do not belong to a signature.
+///
+/// NumPy goes through these steps (`promote_and_get_ufuncimpl`, `resolve_descriptors`):
+///
+/// 1. It takes the classes of the inputs, replaces them by those in the signature, and
+///    looks for a loop that has these types and the outputs in the signature.
+/// 2. If there is none, it does what this function says.
+/// 3. If the loop has datetimes or timedeltas, it calls [`resolve`]. The result holds, even
+///    if it does not fit the signature or is an error. For other loops, the usual rules
+///    apply to casts from datetimes and timedeltas.
+///
+/// Fails if `isnat` is used with something other than a datetime or timedelta.
+///
+/// # Panics
+///
+/// If the number of operands or the length of the signature is not that of the ufunc.
+pub fn use_signature<T: Copy + PartialEq>(
+    ufunc: TimeUfunc,
+    operands: &[OperandType],
+    signature: &[Option<T>],
+) -> Result<SignatureUse<T>> {
+    use OperandType::{Object, Time};
+    use TimeUfunc::*;
+
+    assert_eq!(operands.len(), ufunc.nin(), "wrong number of operands");
+    assert_eq!(
+        signature.len(),
+        ufunc.nin() + ufunc.nout(),
+        "wrong length of the signature"
+    );
+    if !operands.iter().any(|operand| matches!(operand, Time(_))) {
+        return match ufunc {
+            Isnat => Err(DatetimeError::IsNatType),
+            _ => Ok(SignatureUse::Default),
+        };
+    }
+    Ok(match ufunc {
+        Isnat | Isfinite | Isinf | Isnan | Add | Subtract | Multiply | Remainder | Divmod => {
+            SignatureUse::Ignored
+        }
+        Divide | FloorDivide if !operands.contains(&Object) => SignatureUse::Ignored,
+        Sign if matches!(operands, [Time(time)] if time.kind == TimeKind::Timedelta) => {
+            SignatureUse::Ignored
+        }
+        Negative | Positive | Absolute | Sign | OnesLike | Maximum | Minimum | Fmax | Fmin
+        | Clip
+            if !operands.iter().any(|operand| operand.is_custom_or_object()) =>
+        {
+            let (inputs, outputs) = signature.split_at(ufunc.nin());
+            // Outputs must be given, and nothing may differ from them.
+            match outputs[0] {
+                Some(output)
+                    if outputs[1..].iter().all(|&item| item == Some(output))
+                        && inputs.iter().all(|&item| item.is_none_or(|item| item == output)) =>
+                {
+                    SignatureUse::Uniform(output)
+                }
+                _ => SignatureUse::Search,
+            }
+        }
+        // Comparisons, objects and user-defined types
+        _ => SignatureUse::Search,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -363,6 +447,7 @@ mod tests {
             "u8" => OperandType::Uint64,
             "f8" => OperandType::Float,
             "O" => OperandType::Object,
+            "user" => OperandType::UserDefined,
             "S" => OperandType::Other,
             _ => {
                 let kind = if text.starts_with('M') {
@@ -428,6 +513,7 @@ mod tests {
             ("divide", "m8[D] ?", "BinaryError"),
             ("divide", "m8[D] O", "Default"),
             ("divide", "f8 m8[D]", "BinaryError"),
+            ("divide", "m8[D] user", "BinaryError"),
             ("remainder", "m8[D] m8[h]", "m8[h] m8[h] m8[h]"),
             ("remainder", "m8[D] i8", "BinaryError"),
             ("divmod", "m8[D] m8[h]", "m8[h] m8[h] q m8[h]"),
@@ -452,6 +538,9 @@ mod tests {
             ("equal", "m8[D] u8", "NoLoop"),
             ("equal", "S m8[D]", "NoLoop"),
             ("equal", "O m8[D]", "Default"),
+            ("equal", "user m8[D]", "Default"),
+            ("equal", "m8[D] user", "Default"),
+            ("maximum", "m8[D] user", "Default"),
             ("maximum", "M8[D] m8[h]", "M8[h] M8[h] M8[h]"),
             ("maximum", "? m8", "m8 m8 m8"),
             ("maximum", "M8 ?", "NoLoop"),
@@ -483,7 +572,7 @@ mod tests {
     /// Whatever is resolved has a loop.
     #[test]
     fn resolved_types_have_loops() {
-        let types = ["M8[D]", "m8[s]", "?", "i8", "u8", "f8", "O", "S"].map(operand);
+        let types = ["M8[D]", "m8[s]", "?", "i8", "u8", "f8", "O", "user", "S"].map(operand);
         for ufunc in TimeUfunc::ALL {
             for first in types {
                 for second in types {

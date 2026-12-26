@@ -40,8 +40,9 @@ pub fn decode_char(s: &[u8]) -> u32 {
         // 110yyyyy 10zzzzzz -> 00000yyy yyzzzzzz
         0x80..=0xDF => ((c << 6) + byte(1)).wrapping_sub((0xC0 << 6) + 0x80),
         // 1110xxxx 10yyyyyy 10zzzzzz -> xxxxyyyy yyzzzzzz
-        0xE0..=0xEF => ((c << 12) + (byte(1) << 6) + byte(2))
-            .wrapping_sub((0xE0 << 12) + (0x80 << 6) + 0x80),
+        0xE0..=0xEF => {
+            ((c << 12) + (byte(1) << 6) + byte(2)).wrapping_sub((0xE0 << 12) + (0x80 << 6) + 0x80)
+        }
         // 11110www 10xxxxxx 10yyyyyy 10zzzzzz -> 000wwwxx xxxxyyyy yyzzzzzz
         _ => ((c << 18) + (byte(1) << 12) + (byte(2) << 6) + byte(3))
             .wrapping_sub((0xF0 << 18) + (0x80 << 12) + (0x80 << 6) + 0x80),
@@ -74,10 +75,7 @@ pub fn encode_char(code: u32) -> EncodedChar {
         0..=0x7F => ([code as u8, 0, 0, 0], 1),
         0x80..=0x07FF => ([0xC0 | (code >> 6) as u8, tail(0), 0, 0], 2),
         0x0800..=0xFFFF => ([0xE0 | (code >> 12) as u8, tail(6), tail(0), 0], 3),
-        _ => (
-            [0xF0 | (code >> 18) as u8, tail(12), tail(6), tail(0)],
-            4,
-        ),
+        _ => ([0xF0 | (code >> 18) as u8, tail(12), tail(6), tail(0)], 4),
     };
     EncodedChar { bytes, len }
 }
@@ -160,7 +158,28 @@ pub fn valid_prefix(s: &[u8]) -> &str {
 /// (`num_codepoints_for_utf8_bytes`).
 #[inline]
 pub fn num_codepoints(s: &[u8]) -> usize {
+    if is_ascii(s) {
+        return s.len();
+    }
     valid_prefix(s).chars().count()
+}
+
+/// Like `s.is_ascii()`, but faster for the short strings that are typical for
+/// arrays.
+#[inline]
+pub(crate) fn is_ascii(s: &[u8]) -> bool {
+    const HIGH_BITS: u64 = 0x8080_8080_8080_8080;
+    if s.len() > 16 {
+        s.is_ascii()
+    } else if let (Some(first), Some(last)) = (s.first_chunk(), s.last_chunk()) {
+        // The two words may overlap.
+        (u64::from_ne_bytes(*first) | u64::from_ne_bytes(*last)) & HIGH_BITS == 0
+    } else if let (Some(first), Some(last)) = (s.first_chunk(), s.last_chunk()) {
+        let bits = u32::from_ne_bytes(*first) | u32::from_ne_bytes(*last);
+        bits & HIGH_BITS as u32 == 0
+    } else {
+        s.iter().fold(0, |bits, &c| bits | c) < 0x80
+    }
 }
 
 /// Position in bytes of character `index`, or the length of `s` if there are

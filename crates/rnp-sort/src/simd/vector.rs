@@ -36,6 +36,16 @@ pub(super) trait Vector: Copy + 'static {
 
     /// `next_value`: a pivot that separates `key` from everything above it.
     fn next_above(key: Self::Key) -> Self::Key;
+    /// `is_a_nan`. NaN sorts last, so it is the only value above the largest key.
+    #[inline(always)]
+    fn is_nan(key: Self::Key) -> bool {
+        Self::MAX.less(&key)
+    }
+    /// Whether any lane is NaN.
+    #[inline(always)]
+    unsafe fn any_nan(r: Self::Reg) -> bool {
+        unsafe { !Self::is_full(Self::eq(r, r)) }
+    }
 
     unsafe fn load(p: *const Self::Key) -> Self::Reg;
     unsafe fn store(p: *mut Self::Key, r: Self::Reg);

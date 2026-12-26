@@ -16,8 +16,9 @@ use crate::strings::{Justify, Side, Strip};
 ///
 /// `args` are the operand pointers, inputs first, `dims[0]` is the number of
 /// elements and `steps` the stride of each operand in bytes.  `storage` has the
-/// storage of every operand that is a string; operands may share one.  `nulls`
-/// tells how to treat null operands, see [`NullPolicy::effective`].
+/// storage of every operand that is a string; operands may share one.  For
+/// NumPy's storage this is [`OperandGuards::storage`].  `nulls` tells how to
+/// treat null operands, see [`NullPolicy::effective`].
 ///
 /// Integers are `i64` or `u64` (`isize` for the arguments of `_slice` and all
 /// integer results), booleans one byte.
@@ -32,12 +33,16 @@ use crate::strings::{Justify, Side, Strip};
 ///   points to an element that is valid for reads (inputs) or writes (outputs).
 ///   Outputs have to be valid elements, too, because their old value is freed.
 /// * String elements belong to the `storage` of the operand.
-/// * Nothing else accesses the operands or their storage during the call.
+/// * Nothing else accesses the operands or their storage during the call.  An
+///   [`Allocator`] has to be locked.
 /// * An output may only overlap an input if the overlapping elements have the
 ///   same index, as is the case for in-place operations.
 ///
 /// # Panics
 /// If `storage` is `None` for a string operand.
+///
+/// [`OperandGuards::storage`]: super::storage::OperandGuards::storage
+/// [`Allocator`]: super::storage::Allocator
 pub type VStringLoop<S> = unsafe fn(
     args: &[*mut u8],
     dims: &[isize],
@@ -375,7 +380,10 @@ unsafe fn tailmatch<S: Storage>(
         // SAFETY: covered by the contract of `VStringLoop`.
         unsafe {
             let operands = [s.load(i)?, affix.load(i)?];
-            let result = match ops.nulls.resolve(operands, |nulls| nulls.tailmatch(ufunc))? {
+            let result = match ops
+                .nulls
+                .resolve(operands, |nulls| nulls.tailmatch(ufunc))?
+            {
                 Resolved::Strings([s, affix]) => {
                     ops::tailmatch(s, affix, start.get(i), end.get(i), side)
                 }
@@ -437,10 +445,9 @@ unsafe fn strip_chars<S: Storage>(
                 result = Err(error);
                 chars = Some(&[]);
             }
-            match ops
-                .nulls
-                .resolve([s, chars], |nulls| nulls.strip_chars(ufunc, chars.is_none()))?
-            {
+            match ops.nulls.resolve([s, chars], |nulls| {
+                nulls.strip_chars(ufunc, chars.is_none())
+            })? {
                 Resolved::Strings([s, chars]) => {
                     out.store_copy(i, ops::strip_chars(s, chars, strip), &mut buffer)?;
                 }
@@ -491,8 +498,9 @@ unsafe fn partition<S: Storage>(
         unsafe {
             let operands = [s.load(i)?, sep.load(i)?];
             // `NullPolicy::partition` never makes the results null.
-            let Resolved::Strings([s, sep]) =
-                ops.nulls.resolve(operands, |nulls| nulls.partition(ufunc))?
+            let Resolved::Strings([s, sep]) = ops
+                .nulls
+                .resolve(operands, |nulls| nulls.partition(ufunc))?
             else {
                 continue;
             };
@@ -535,8 +543,14 @@ loops! {
     fn isnan_loop(ops) {
         let s = ops.string(0, "isnan");
         let out = ops.scalar::<bool>(1);
-        for i in 0..ops.n {
-            out.set(i, ops.nulls.is_nan(s.load(i)?.is_none()));
+        if ops.nulls.is_nan(true) {
+            for i in 0..ops.n {
+                out.set(i, s.storage.is_null(s.at(i)));
+            }
+        } else {
+            for i in 0..ops.n {
+                out.set(i, false);
+            }
         }
         Ok(())
     }
@@ -823,7 +837,13 @@ pub fn loop_specs<S: Storage>() -> Vec<VStringLoopSpec<S>> {
         spec("not_equal", 2, COMPARISON, NoStrings, not_equal_loop),
         spec("less", 2, COMPARISON, NoStrings, less_loop),
         spec("less_equal", 2, COMPARISON, NoStrings, less_equal_loop),
-        spec("greater_equal", 2, COMPARISON, NoStrings, greater_equal_loop),
+        spec(
+            "greater_equal",
+            2,
+            COMPARISON,
+            NoStrings,
+            greater_equal_loop,
+        ),
         spec("greater", 2, COMPARISON, NoStrings, greater_loop),
         spec("isnan", 1, PREDICATE, NoStrings, isnan_loop),
         spec("isalpha", 1, PREDICATE, NoStrings, isalpha_loop),
@@ -841,8 +861,20 @@ pub fn loop_specs<S: Storage>() -> Vec<VStringLoopSpec<S>> {
         spec("add", 2, BINARY, New, add_loop),
         spec("multiply", 2, WITH_INT, New, multiply_string_i64_loop),
         spec("multiply", 2, &[Int64, T, T], New, multiply_i64_string_loop),
-        spec("multiply", 2, &[T, UInt64, T], New, multiply_string_u64_loop),
-        spec("multiply", 2, &[UInt64, T, T], New, multiply_u64_string_loop),
+        spec(
+            "multiply",
+            2,
+            &[T, UInt64, T],
+            New,
+            multiply_string_u64_loop,
+        ),
+        spec(
+            "multiply",
+            2,
+            &[UInt64, T, T],
+            New,
+            multiply_u64_string_loop,
+        ),
         spec("find", 4, FIND, NoStrings, find_loop),
         spec("rfind", 4, FIND, NoStrings, rfind_loop),
         spec("index", 4, FIND, NoStrings, index_loop),
@@ -864,6 +896,197 @@ pub fn loop_specs<S: Storage>() -> Vec<VStringLoopSpec<S>> {
         spec("_zfill", 2, WITH_INT, New, zfill_loop),
         spec("_partition", 2, PARTITION, NewWithoutOut, partition_loop),
         spec("_rpartition", 2, PARTITION, NewWithoutOut, rpartition_loop),
-        spec("_slice", 4, &[T, Intp, Intp, Intp, T], NewWithoutOut, slice_loop),
+        spec(
+            "_slice",
+            4,
+            &[T, Intp, Intp, Intp, T],
+            NewWithoutOut,
+            slice_loop,
+        ),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use super::*;
+
+    /// Elements that hold up to seven bytes, the last byte being the size.
+    /// 0xFF stands for null, 0xFE for an element that cannot be loaded and 0xFD
+    /// for one that cannot be freed.
+    #[derive(Default)]
+    struct Inline {
+        stored: Cell<usize>,
+    }
+
+    // SAFETY: the storage does not own anything.
+    unsafe impl Storage for Inline {
+        unsafe fn load(&self, element: *const u8) -> Result<Option<&[u8]>, StorageError> {
+            // SAFETY: elements have eight bytes.
+            let bytes = unsafe { &*element.cast::<[u8; 8]>() };
+            match bytes[7] {
+                0xFF => Ok(None),
+                0xFE => Err(StorageError::Load),
+                size => Ok(Some(&bytes[..usize::from(size)])),
+            }
+        }
+
+        unsafe fn store(&self, element: *mut u8, text: &[u8]) -> Result<(), StorageError> {
+            // SAFETY: as above, and `text` is not part of an element.
+            let bytes = unsafe { &mut *element.cast::<[u8; 8]>() };
+            if bytes[7] == 0xFD {
+                return Err(StorageError::Free);
+            }
+            let place = bytes[..7]
+                .get_mut(..text.len())
+                .ok_or(StorageError::Allocate)?;
+            place.copy_from_slice(text);
+            bytes[7] = text.len() as u8;
+            self.stored.set(self.stored.get() + 1);
+            Ok(())
+        }
+
+        unsafe fn store_null(&self, element: *mut u8) -> Result<(), StorageError> {
+            // SAFETY: as above.
+            unsafe { element.add(7).write(0xFF) };
+            Ok(())
+        }
+    }
+
+    fn text(s: &str) -> [u8; 8] {
+        let mut element = [0; 8];
+        element[..s.len()].copy_from_slice(s.as_bytes());
+        element[7] = s.len() as u8;
+        element
+    }
+
+    const NULL: [u8; 8] = [0xFF; 8];
+    const BROKEN: [u8; 8] = [0xFE; 8];
+    const STUCK: [u8; 8] = [0xFD; 8];
+
+    /// Adds strings and returns the outputs.
+    fn add(
+        a: &[[u8; 8]],
+        b: &[[u8; 8]],
+        out: [u8; 8],
+        nulls: NullPolicy<'_>,
+    ) -> (Vec<[u8; 8]>, usize, Result<()>) {
+        let mut out = vec![out; a.len()];
+        let args = [
+            a.as_ptr().cast::<u8>().cast_mut(),
+            b.as_ptr().cast::<u8>().cast_mut(),
+            out.as_mut_ptr().cast(),
+        ];
+        let storage = Inline::default();
+        // SAFETY: arrays of `n` elements of this storage.
+        let result = unsafe {
+            add_loop(
+                &args,
+                &[a.len() as isize],
+                &[8; 3],
+                &[Some(&storage); 3],
+                nulls,
+            )
+        };
+        (out, storage.stored.get(), result)
+    }
+
+    #[test]
+    fn any_storage_works() {
+        let (out, stored, result) = add(
+            &[text("a"), NULL, text("")],
+            &[text("bc"), text("d"), text("e")],
+            text("old"),
+            NullPolicy::NAN_LIKE,
+        );
+        assert_eq!(result, Ok(()));
+        assert_eq!(out[0][..2], *b"ab");
+        assert_eq!((out[0][7], out[1], out[2][7]), (3, text_null(b"old"), 1));
+        assert_eq!(stored, 2);
+    }
+
+    /// An element that became null keeps its other bytes.
+    fn text_null(old: &[u8]) -> [u8; 8] {
+        let mut element = [0; 8];
+        element[..old.len()].copy_from_slice(old);
+        element[7] = 0xFF;
+        element
+    }
+
+    #[test]
+    fn errors_name_the_ufunc() {
+        let message = |a, b, out| {
+            let (_, _, result) = add(&[a], &[b], out, NullPolicy::OTHER);
+            result.unwrap_err().to_string()
+        };
+        let (a, old) = (text("abcd"), text("old"));
+        assert_eq!(
+            message(BROKEN, a, old),
+            "MemoryError: Failed to load string in add"
+        );
+        assert_eq!(
+            message(a, a, old),
+            "MemoryError: Failed to allocate string in add"
+        );
+        assert_eq!(
+            message(a, text(""), STUCK),
+            "MemoryError: Failed to deallocate string in add"
+        );
+        assert_eq!(
+            message(a, NULL, old),
+            "ValueError: Cannot add null that is not a nan-like value"
+        );
+    }
+
+    #[test]
+    fn loops_stop_at_the_first_error() {
+        let (a, x) = (text("a"), text("x"));
+        let (out, stored, result) = add(&[a, NULL, a], &[x; 3], text("old"), NullPolicy::OTHER);
+        assert!(result.is_err());
+        assert_eq!(stored, 1);
+        assert_eq!(out[2], text("old"));
+    }
+
+    #[test]
+    fn some_loops_go_on_after_an_error() {
+        // `str_len` leaves out the element.
+        let s = [text("a"), NULL, text("abc")];
+        let mut len = [-1isize; 3];
+        let args = [s.as_ptr().cast::<u8>().cast_mut(), len.as_mut_ptr().cast()];
+        let storage = Inline::default();
+        // SAFETY: arrays of three elements.
+        let result = unsafe {
+            str_len_loop(
+                &args,
+                &[3],
+                &[8, 8],
+                &[Some(&storage), None],
+                NullPolicy::UNSET,
+            )
+        };
+        let error = result.unwrap_err();
+        assert_eq!(error.message(), "The length of a null string is undefined");
+        assert_eq!(len, [1, -1, 3]);
+    }
+
+    #[test]
+    fn empty_calls() {
+        for spec in loop_specs::<Inline>() {
+            let k = spec.operands.len();
+            let args = vec![std::ptr::dangling_mut(); k];
+            let storage = Inline::default();
+            // SAFETY: there are no elements.
+            unsafe {
+                (spec.inner_loop)(
+                    &args,
+                    &[0],
+                    &vec![0; k],
+                    &vec![Some(&storage); k],
+                    NullPolicy::OTHER,
+                )
+            }
+            .unwrap();
+        }
+    }
 }

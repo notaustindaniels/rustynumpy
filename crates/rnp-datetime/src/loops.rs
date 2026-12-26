@@ -33,8 +33,7 @@ use crate::ops;
 /// # Safety
 ///
 /// See the [module documentation](self).
-pub type TimeLoop =
-    unsafe fn(args: &[*mut u8], dims: &[isize], steps: &[isize]) -> Result<FpFlags>;
+pub type TimeLoop = unsafe fn(args: &[*mut u8], dims: &[isize], steps: &[isize]) -> Result<FpFlags>;
 
 const NO_FLAGS: Result<FpFlags> = Ok(FpFlags::NONE);
 
@@ -198,10 +197,10 @@ unsafe fn binary_with_steps<A: Copy, B: Copy, R>(
     flags
 }
 
-/// Whether a loop is a reduction, `IS_BINARY_REDUCE`.
+/// Whether a loop is a reduction, `IS_BINARY_REDUCE`, with anything to do.
 #[inline(always)]
-fn is_reduction(args: &[*mut u8], steps: &[isize]) -> bool {
-    core::ptr::eq(args[0], args[2]) && steps[0] == 0 && steps[2] == 0
+fn is_reduction(args: &[*mut u8], dims: &[isize], steps: &[isize]) -> bool {
+    core::ptr::eq(args[0], args[2]) && steps[0] == 0 && steps[2] == 0 && dims[0] > 0
 }
 
 /// [`binary`] for operations that are often used in reductions: `maximum` and its
@@ -219,7 +218,7 @@ unsafe fn binary_or_reduce(
 ) -> Result<FpFlags> {
     // SAFETY: guaranteed by the caller.
     unsafe {
-        if !is_reduction(args, steps) {
+        if !is_reduction(args, dims, steps) {
             binary(args, dims, steps, |a, b| (f(a, b), FpFlags::NONE));
         } else if is_contiguous::<i64>(steps[1]) {
             reduce([args[0], args[1]], dims[0], size_of::<i64>() as isize, f);
@@ -265,7 +264,7 @@ unsafe fn checked(
 ) -> Result<FpFlags> {
     let n = dims[0];
     let (in1, in2, output) = (args[0], args[1], args[2]);
-    if is_reduction(args, steps) {
+    if is_reduction(args, dims, steps) {
         // SAFETY: guaranteed by the caller. Input and output are the same element.
         unsafe {
             let mut result = in1.cast::<i64>().read();
@@ -1167,7 +1166,7 @@ mod tests {
             args[2] = (&raw mut high).cast();
             assert_eq!(clip(&args, &[3], &[8, 0, 0, 8]), NO_FLAGS);
             assert_eq!(out2, [1, NAT, -1]);
-            args[1] = input.as_mut_ptr().cast();
+            args[1] = args[0];
             assert_eq!(clip(&args, &[3], &[8, 8, 0, 8]), NO_FLAGS);
             assert_eq!(out2, [1, NAT, -5]);
             let args = [args[0], args[3]];
@@ -1177,6 +1176,20 @@ mod tests {
             assert_eq!(out2, [1, NAT, 1]);
             assert_eq!(isfinite(&args, &[3], &[8, 1]), NO_FLAGS);
             assert_eq!(out2[0].to_ne_bytes()[..3], [1, 0, 1]);
+        }
+    }
+
+    /// The pointers of empty arrays can be anything, even for reductions and scalar
+    /// operands.
+    #[test]
+    fn empty_loops_touch_nothing() {
+        let nowhere = core::ptr::dangling_mut::<i64>().cast::<u8>();
+        for entry in &LOOPS {
+            for steps in [[0; 4], [8; 4], [0, 8, 0, 0], [8, 0, 8, 8]] {
+                // SAFETY: there are no elements.
+                let flags = unsafe { (entry.run)(&[nowhere; 4], &[0], &steps) };
+                assert_eq!(flags, NO_FLAGS, "{entry:?} {steps:?}");
+            }
         }
     }
 

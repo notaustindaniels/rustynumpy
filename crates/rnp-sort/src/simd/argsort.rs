@@ -1,10 +1,10 @@
 //! The building blocks of the vector argsort and argselect.
 //!
-//! Ported from `xss-common-argsort.h`. The recursive drivers are in the `drivers!`
-//! macro of the parent module.
+//! Ported from `xss-common-argsort.h`. The recursive drivers are in the
+//! `index_drivers!` macro of the parent module.
 
 use super::network::{IndexReg, sort_lanes};
-use super::qsort::{Split, is_nan, max, min};
+use super::qsort::{Split, max, min, unroll};
 use super::vector::{KeyVector, Vector};
 use crate::key::SortKey;
 use core::ptr;
@@ -15,13 +15,12 @@ pub(super) unsafe fn has_nan<V: Vector>(keys: *const V::Key, n: usize) -> bool {
     let mut i = 0;
     unsafe {
         while i + V::LANES <= n {
-            let r = V::load(keys.add(i));
-            if !V::is_full(V::eq(r, r)) {
+            if V::any_nan(V::load(keys.add(i))) {
                 return true;
             }
             i += V::LANES;
         }
-        (i..n).any(|i| is_nan::<V>(*keys.add(i)))
+        (i..n).any(|i| V::is_nan(*keys.add(i)))
     }
 }
 
@@ -161,36 +160,39 @@ impl<V: KeyVector> Partition<V> {
                 self.put(self.get(left));
                 return;
             }
-            let mut held_left = [self.get(left); BLOCK];
-            let mut held_right = [self.get(right - block); BLOCK];
-            for i in 1..BLOCK {
-                held_left[i] = self.get(left + i * V::LANES);
-                held_right[i] = self.get(right - block + i * V::LANES);
-            }
+            let held_left = self.get_block::<BLOCK>(left);
+            let held_right = self.get_block::<BLOCK>(right - block);
             left += block;
             right -= block;
             while left != right {
-                let from = if self.high - right < left - self.low {
+                if self.high - right < left - self.low {
                     right -= block;
-                    right
+                    let regs = self.get_block::<BLOCK>(right);
+                    self.put_block(regs);
                 } else {
                     left += block;
-                    left - block
-                };
-                let mut regs = [self.get(from); BLOCK];
-                for i in 1..BLOCK {
-                    regs[i] = self.get(from + i * V::LANES);
-                }
-                for i in 0..BLOCK {
-                    self.put(regs[i]);
+                    let regs = self.get_block::<BLOCK>(left - block);
+                    self.put_block(regs);
                 }
             }
-            for i in 0..BLOCK {
-                self.put(held_left[i]);
-            }
-            for i in 0..BLOCK {
-                self.put(held_right[i]);
-            }
+            self.put_block(held_left);
+            self.put_block(held_right);
         }
+    }
+
+    #[inline(always)]
+    unsafe fn get_block<const BLOCK: usize>(&self, from: usize) -> [(V::Reg, IndexReg<V>); BLOCK] {
+        unsafe {
+            let mut regs = [self.get(from); BLOCK];
+            unroll!(BLOCK, |i| if i > 0 {
+                regs[i] = self.get(from + i * V::LANES)
+            });
+            regs
+        }
+    }
+
+    #[inline(always)]
+    unsafe fn put_block<const BLOCK: usize>(&mut self, regs: [(V::Reg, IndexReg<V>); BLOCK]) {
+        unsafe { unroll!(BLOCK, |i| self.put(regs[i])) }
     }
 }

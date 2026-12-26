@@ -44,8 +44,8 @@ pub struct Error {
     cause: Option<Box<Error>>,
 }
 
-/// Shorthand for results with this crate's [`Error`].
-pub type Result<T> = std::result::Result<T, Error>;
+/// `Result` with this crate's [`Error`] as the default error type.
+pub type Result<T, E = Error> = std::result::Result<T, E>;
 
 impl Error {
     /// Creates an error of the given kind.

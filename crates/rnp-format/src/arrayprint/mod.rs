@@ -465,6 +465,10 @@ pub fn struct_scalar_str<A: PrintableArray + ?Sized>(
 ///     "np.void((1.0, 0.3333333333333333), dtype=[('x', '<f8'), ('y', '<f8')])"
 /// );
 /// ```
+///
+/// # Panics
+///
+/// If the dtype is not a [`DType::Struct`].
 pub fn struct_scalar_repr<A: PrintableArray + ?Sized>(
     scalar: &A,
     options: &PrintOptions,

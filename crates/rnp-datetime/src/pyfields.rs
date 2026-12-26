@@ -216,9 +216,7 @@ pub fn convert_pyobject_to_datetime(
             return Ok((meta, cast_datetime_to_datetime(&src, &meta, value)?));
         }
         TimeObject::PyDate(dts) => (dts, DatetimeUnit::Day, CastSource::PyDate),
-        TimeObject::PyDatetime(dts) => {
-            (dts, DatetimeUnit::Microsecond, CastSource::PyDatetime)
-        }
+        TimeObject::PyDatetime(dts) => (dts, DatetimeUnit::Microsecond, CastSource::PyDatetime),
         _ => {
             // Unsafe casting turns anything into NaT.
             if casting == Casting::Unsafe
@@ -324,9 +322,7 @@ pub fn convert_pyobject_to_timedelta(
     }
 
     // Unsafe casting turns anything else into NaT, even NumPy integers.
-    if casting == Casting::Unsafe
-        || (*input == TimeObject::None && casting == Casting::SameKind)
-    {
+    if casting == Casting::Unsafe || (*input == TimeObject::None && casting == Casting::SameKind) {
         return Ok((meta_or_generic, NAT));
     }
     if let TimeObject::NumpyInteger(value) = *input {
@@ -624,10 +620,7 @@ pub fn timedelta64_repr(meta: &DatetimeMetaData, td: i64, module: &str) -> Strin
     if meta.is_generic() {
         format!("{module}.timedelta64({value})")
     } else {
-        format!(
-            "{module}.timedelta64({value},'{}')",
-            meta.to_metastr(true)
-        )
+        format!("{module}.timedelta64({value},'{}')", meta.to_metastr(true))
     }
 }
 
@@ -802,10 +795,7 @@ mod tests {
             assert_eq!(warnings(None, input), [DatetimeWarning::GenericUnit]);
             assert_eq!(warnings(Some(unit(Day)), input), []);
         }
-        for input in [
-            TimeObject::None,
-            TimeObject::NumpyInteger(Some(1)),
-        ] {
+        for input in [TimeObject::None, TimeObject::NumpyInteger(Some(1))] {
             assert_eq!(warnings(None, input), []);
         }
     }
@@ -883,10 +873,7 @@ mod tests {
         for (input, expected) in [
             (TimeObject::Text(b"2000"), unit(Year)),
             (TimeObject::Text(b"garbage"), unit(Year)),
-            (
-                TimeObject::PyDate(DatetimeStruct::EPOCH),
-                unit(Day),
-            ),
+            (TimeObject::PyDate(DatetimeStruct::EPOCH), unit(Day)),
             (TimeObject::Integer(Some(4)), unit(Day)),
             (
                 TimeObject::Datetime64 {
@@ -1009,9 +996,8 @@ mod tests {
 
     #[test]
     fn representations() {
-        let repr = |base, num, dt| {
-            datetime64_repr(&DatetimeMetaData::new(base, num), dt, "np").unwrap()
-        };
+        let repr =
+            |base, num, dt| datetime64_repr(&DatetimeMetaData::new(base, num), dt, "np").unwrap();
         assert_eq!(repr(Day, 1, 0), "np.datetime64('1970-01-01')");
         assert_eq!(repr(Hour, 1, 0), "np.datetime64('1970-01-01T00','h')");
         assert_eq!(repr(Week, 1, 1), "np.datetime64('1970-01-08')");
@@ -1023,8 +1009,7 @@ mod tests {
         assert_eq!(repr(Second, 25, NAT), "np.datetime64('NaT','25s')");
         assert!(datetime64_repr(&DatetimeMetaData::GENERIC, 1, "np").is_err());
 
-        let repr =
-            |base, num, td| timedelta64_repr(&DatetimeMetaData::new(base, num), td, "numpy");
+        let repr = |base, num, td| timedelta64_repr(&DatetimeMetaData::new(base, num), td, "numpy");
         assert_eq!(repr(Second, 1, -5), "numpy.timedelta64(-5,'s')");
         assert_eq!(repr(Second, 25, 5), "numpy.timedelta64(5,'25s')");
         assert_eq!(repr(Generic, 1, 5), "numpy.timedelta64(5)");

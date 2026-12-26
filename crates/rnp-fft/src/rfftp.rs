@@ -13,13 +13,19 @@
 //! `cc[a + ido * (k + l1 * b)]` and write `CH(a, b, k)` to
 //! `ch[a + ido * (b + R * k)]`; for the backward passes it is the other way
 //! round.
+//!
+//! As explained in [`cfftp`](crate::cfftp), the passes can work on one block of
+//! the data after the other. The backward transform does so once it has done a
+//! few passes, and the forward transform, which runs through the same passes in
+//! reverse, until there are just a few left.
 
 use core::marker::PhantomData;
+use core::mem::MaybeUninit;
 use core::ptr::copy_nonoverlapping;
 
 use rnp_math::Complex;
 
-use crate::cfftp::push_odd_factors;
+use crate::cfftp::{blocks, push_odd_factors};
 use crate::error::FftError;
 use crate::float::FftFloat;
 use crate::scratch::vec_with_capacity;
@@ -67,7 +73,11 @@ impl<F: FftFloat> Rfftp<F> {
     pub(crate) fn new(length: usize) -> Result<Rfftp<F>, FftError> {
         debug_assert!(length > 0);
         if length == 1 {
-            return Ok(Rfftp { length, mem: Vec::new(), fact: Vec::new() });
+            return Ok(Rfftp {
+                length,
+                mem: Vec::new(),
+                fact: Vec::new(),
+            });
         }
         let radices = factorize(length);
 
@@ -110,8 +120,7 @@ impl<F: FftFloat> Rfftp<F> {
 
     /// Bytes of heap memory held.
     pub(crate) fn heap_bytes(&self) -> usize {
-        self.mem.capacity() * size_of::<Complex<F>>()
-            + self.fact.capacity() * size_of::<Factor>()
+        self.mem.capacity() * size_of::<Complex<F>>() + self.fact.capacity() * size_of::<Factor>()
     }
 
     /// Whether [`Rfftp::passes`] leaves the result of a forward (`FWD`) transform
@@ -122,63 +131,142 @@ impl<F: FftFloat> Rfftp<F> {
         swaps % 2 == 1
     }
 
+    /// How many blocks to make for [`Rfftp::passes`], such that none has more than
+    /// `limit` numbers.
+    pub(crate) fn blocks(&self, limit: usize) -> usize {
+        blocks(self.length, limit, self.fact.iter().map(|f| f.fct))
+    }
+
     /// Runs all passes of a real to half-complex (`FWD`) or half-complex to real
     /// transform, without normalisation, on the data in `p1`. Returns where the
     /// result is: `p1` or `p2`. The other buffer holds garbage afterwards.
+    ///
+    /// `blocks` must be the product of the first radices, possibly none of them.
+    /// Number `b + blocks * m` of the real data is at place
+    /// `length / blocks * b + m`.
     ///
     /// # Safety
     /// `p1` and `p2` must not overlap and be valid for `length` elements. The
     /// CPU must support `M::Isa`.
     pub(crate) unsafe fn passes<M: Mode<F>, const FWD: bool>(
         &self,
+        blocks: usize,
         mut p1: *mut M::E,
         mut p2: *mut M::E,
     ) -> *mut M::E {
-        let nf = self.fact.len();
-        let mut l1 = if FWD { self.length } else { 1 };
-        for n in 0..nf {
-            let f = &self.fact[if FWD { nf - 1 - n } else { n }];
+        // The passes on everything come first in the list.
+        let mut count = 0;
+        let mut product = 1;
+        while product < blocks && count < self.fact.len() {
+            product *= self.fact[count].fct;
+            count += 1;
+        }
+        debug_assert_eq!(product, blocks);
+        let (whole, parts) = self.fact.split_at(count);
+        let length = self.length / blocks;
+        // SAFETY: the caller vouches for the buffers and the CPU. The blocks are
+        // consecutive parts of both buffers.
+        unsafe {
+            if !FWD {
+                self.run::<M, FWD>(whole, self.length, &mut p1, &mut p2);
+            }
+            let (mut r1, mut r2) = (p1, p2);
+            for b in (0..blocks).rev() {
+                // The first block is the last one.
+                (r1, r2) = (p1.add(length * b), p2.add(length * b));
+                self.run::<M, FWD>(parts, length, &mut r1, &mut r2);
+            }
+            if FWD {
+                self.run::<M, FWD>(whole, self.length, &mut r1, &mut r2);
+            }
+            r1
+        }
+    }
+
+    /// Runs passes on `length` numbers at `p1`, and exchanges `p1` and `p2` if that
+    /// is necessary for the result to be at `p1`.
+    ///
+    /// # Safety
+    /// As for [`Rfftp::passes`], for `length` elements. The passes must follow one
+    /// another in this plan.
+    unsafe fn run<M: Mode<F>, const FWD: bool>(
+        &self,
+        passes: &[Factor],
+        length: usize,
+        p1: &mut *mut M::E,
+        p2: &mut *mut M::E,
+    ) {
+        let mut l1 = if FWD {
+            passes.iter().map(|f| f.fct).product()
+        } else {
+            1
+        };
+        for n in 0..passes.len() {
+            let f = &passes[if FWD { passes.len() - 1 - n } else { n }];
             let ip = f.fct;
             if FWD {
                 l1 /= ip;
             }
-            let ido = self.length / (l1 * ip);
+            let ido = length / (l1 * ip);
+            let (cc, ch) = (*p1, *p2);
             let wa = self.mem[f.tw..].as_ptr().cast::<F>();
             macro_rules! pass {
                 ($radix:ident) => {
-                    Pass::<F, M, $radix> { ido, l1, cc: p1, ch: p2, wa, _radix: PhantomData }
+                    M::Isa::call(Pass::<F, M, $radix> {
+                        ido,
+                        l1,
+                        cc,
+                        ch,
+                        wa,
+                        _radix: PhantomData,
+                    })
                 };
             }
-            // SAFETY: the caller vouches for the buffers and the CPU, and the
-            // plan holds the twiddle factors of each pass.
+            // SAFETY: guaranteed by the caller. The plan holds the twiddle factors.
             unsafe {
                 match (FWD, ip) {
-                    (true, 2) => M::Isa::call(pass!(RadF2)),
-                    (true, 3) => M::Isa::call(pass!(RadF3)),
-                    (true, 4) => M::Isa::call(pass!(RadF4)),
-                    (true, 5) => M::Isa::call(pass!(RadF5)),
-                    (false, 2) => M::Isa::call(pass!(RadB2)),
-                    (false, 3) => M::Isa::call(pass!(RadB3)),
-                    (false, 4) => M::Isa::call(pass!(RadB4)),
-                    (false, 5) => M::Isa::call(pass!(RadB5)),
+                    (true, 2) => pass!(RadF2),
+                    (true, 3) => pass!(RadF3),
+                    (true, 4) => pass!(RadF4),
+                    (true, 5) => pass!(RadF5),
+                    (false, 2) => pass!(RadB2),
+                    (false, 3) => pass!(RadB3),
+                    (false, 4) => pass!(RadB4),
+                    (false, 5) => pass!(RadB5),
                     _ => {
                         let csarr = self.mem[f.tws..].as_ptr().cast::<F>();
                         if FWD {
-                            M::Isa::call(RadFG::<F, M> { ido, ip, l1, cc: p1, ch: p2, wa, csarr });
-                            // radfg leaves its result where its input was
-                            core::mem::swap(&mut p1, &mut p2);
+                            M::Isa::call(RadFG::<F, M> {
+                                ido,
+                                ip,
+                                l1,
+                                cc: *p1,
+                                ch,
+                                wa,
+                                csarr,
+                            });
                         } else {
-                            M::Isa::call(RadBG::<F, M> { ido, ip, l1, cc: p1, ch: p2, wa, csarr });
+                            M::Isa::call(RadBG::<F, M> {
+                                ido,
+                                ip,
+                                l1,
+                                cc: *p1,
+                                ch,
+                                wa,
+                                csarr,
+                            });
                         }
                     }
                 }
             }
-            core::mem::swap(&mut p1, &mut p2);
+            // `radfg` leaves its result where its input was.
+            if !FWD || ip <= 5 {
+                core::mem::swap(p1, p2);
+            }
             if !FWD {
                 l1 *= ip;
             }
         }
-        p1
     }
 }
 
@@ -198,6 +286,11 @@ struct Pass<F, M: Mode<F>, B> {
 
 /// What the hard-coded passes do for one value of `k`.
 trait Radix<F: FftFloat>: Sized {
+    /// Radix of the pass.
+    const R: usize;
+    /// Whether this is a pass of the forward transform.
+    const FWD: bool;
+
     /// The purely real elements: the first of each row and, if `ido` is even,
     /// the last.
     ///
@@ -215,12 +308,128 @@ impl<F: FftFloat, M: Mode<F>, B: Radix<F>> Kernel for Pass<F, M, B> {
     type Out = ();
     #[inline(always)]
     unsafe fn run(self) {
-        for k in 0..self.l1 {
-            // SAFETY: `k < l1`.
-            unsafe {
-                B::ends(&self, k);
-                for_span::<F, M, _>(0, (self.ido - 1) / 2, Pairs(&self, k));
+        let mut k = 0;
+        let lanes = <<M::Batch as Mode<F>>::E as Elem<F>>::LANES;
+        // Short rows are not worth vectorising over `i`. Doing it over `k`
+        // instead takes a transposition, which pays off up to this length.
+        if <M::E as Elem<F>>::LANES == 1 && self.ido <= 2 * lanes {
+            while k + lanes <= self.l1 {
+                // SAFETY: `k + lanes <= l1`. With one lane, `M::E` is `F`.
+                unsafe { self.block_of_k::<M::Batch>(k) };
+                k += lanes;
             }
+        }
+        while k < self.l1 {
+            // SAFETY: `k < l1`.
+            unsafe { self.single_k(k) };
+            k += 1;
+        }
+    }
+}
+
+impl<F: FftFloat, M: Mode<F>, B: Radix<F>> Pass<F, M, B> {
+    #[inline(always)]
+    unsafe fn single_k(&self, k: usize) {
+        // SAFETY: guaranteed by the caller.
+        unsafe {
+            B::ends(self, k);
+            for_span::<F, M, _>(0, (self.ido - 1) / 2, Pairs(self, k));
+        }
+    }
+
+    /// Handles as many values of `k` as `V::E` has lanes. The rows are transposed
+    /// such that the pass can treat them like a batch of transforms.
+    #[inline(always)]
+    unsafe fn block_of_k<V: Mode<F>>(&self, k: usize) {
+        let mut input = [const { MaybeUninit::<V::E>::uninit() }; MAX_BLOCK];
+        let mut output = [const { MaybeUninit::<V::E>::uninit() }; MAX_BLOCK];
+        let input = input.as_mut_ptr().cast::<V::E>();
+        let output = output.as_mut_ptr().cast::<V::E>();
+        let (ido, l1) = (self.ido, self.l1);
+        let all = ido * B::R;
+        debug_assert!(all <= MAX_BLOCK);
+        let (cc, ch) = (self.cc.cast::<F>(), self.ch.cast::<F>());
+        // SAFETY: guaranteed by the caller.
+        unsafe {
+            if B::FWD {
+                for b in 0..B::R {
+                    load_rows(cc.add(ido * (k + l1 * b)), ido, input.add(ido * b));
+                }
+            } else {
+                load_rows(cc.add(all * k), all, input);
+            }
+            let wa = self.wa;
+            Pass::<F, V, B> {
+                ido,
+                l1: 1,
+                cc: input,
+                ch: output,
+                wa,
+                _radix: PhantomData,
+            }
+            .single_k(0);
+            if B::FWD {
+                store_rows(output, all, ch.add(all * k));
+            } else {
+                for c in 0..B::R {
+                    store_rows(output.add(ido * c), ido, ch.add(ido * (k + l1 * c)));
+                }
+            }
+        }
+    }
+}
+
+/// Room for twice as many numbers as any vector has lanes times the largest radix.
+const MAX_BLOCK: usize = 2 * 8 * 5;
+
+/// Transposes as many contiguous rows of `len` floats as `E` has lanes.
+///
+/// # Safety
+/// The rows must be readable and `len` elements writable at `to`.
+#[inline(always)]
+unsafe fn load_rows<F: FftFloat, E: Elem<F>>(rows: *const F, len: usize, to: *mut E) {
+    // SAFETY: guaranteed by the caller.
+    unsafe {
+        if len == 1 {
+            to.write(E::read(rows));
+            return;
+        }
+        let mut i = 0;
+        while i + 4 <= len {
+            to.add(i)
+                .cast::<[E; 4]>()
+                .write(E::gather4(|j| rows.add(len * j + i)));
+            i += 4;
+        }
+        while i < len {
+            to.add(i).write(E::gather1(|j| rows.add(len * j + i)));
+            i += 1;
+        }
+    }
+}
+
+/// Counterpart of [`load_rows`].
+///
+/// # Safety
+/// `len` elements must be readable at `from` and the rows writable.
+#[inline(always)]
+unsafe fn store_rows<F: FftFloat, E: Elem<F>>(from: *const E, len: usize, rows: *mut F) {
+    // SAFETY: guaranteed by the caller.
+    unsafe {
+        if len == 1 {
+            (*from).write(rows);
+            return;
+        }
+        let mut i = 0;
+        while i + 4 <= len {
+            E::scatter4(from.add(i).cast::<[E; 4]>().read(), |j| {
+                rows.add(len * j + i)
+            });
+            i += 4;
+        }
+        while i < len {
+            (*from.add(i)).scatter1(|j| rows.add(len * j + i));
+            i += 1;
         }
     }
 }
@@ -267,6 +476,9 @@ impl<F: FftFloat, M: Mode<F>, B> Pass<F, M, B> {
 
 struct RadF2;
 impl<F: FftFloat> Radix<F> for RadF2 {
+    const R: usize = 2;
+    const FWD: bool = true;
+
     #[inline(always)]
     unsafe fn ends<M: Mode<F>>(s: &Pass<F, M, Self>, k: usize) {
         let ido = s.ido;
@@ -288,10 +500,10 @@ impl<F: FftFloat> Radix<F> for RadF2 {
         let (up, down) = (Pass::<F, M, Self>::up(p), s.down(p));
         // SAFETY: indices are those of radf2.
         unsafe {
-            let cc = |b| V::load(s.cc.add(s.by_k(up, k, b)));
+            let cc = |b| s.cc.add(s.by_k(up, k, b));
             let ch = |a, b| s.ch.add(s.by_radix(a, b, k, 2));
-            let c0 = cc(0);
-            let t2 = cc(1).mul_tw::<true>(s.tw::<V>(0, p));
+            let c0 = V::load(cc(0));
+            let t2 = V::load(cc(1)).mul_tw::<true>(s.tw::<V>(0, p));
             c0.add(t2).store(ch(up, 0));
             c0.sub_conj(t2).store_rev(ch(down, 1));
         }
@@ -300,6 +512,9 @@ impl<F: FftFloat> Radix<F> for RadF2 {
 
 struct RadF3;
 impl<F: FftFloat> Radix<F> for RadF3 {
+    const R: usize = 3;
+    const FWD: bool = true;
+
     #[inline(always)]
     unsafe fn ends<M: Mode<F>>(s: &Pass<F, M, Self>, k: usize) {
         // SAFETY: indices are those of radf3.
@@ -318,11 +533,11 @@ impl<F: FftFloat> Radix<F> for RadF3 {
         let (up, down) = (Pass::<F, M, Self>::up(p), s.down(p));
         // SAFETY: indices are those of radf3.
         unsafe {
-            let cc = |b| V::load(s.cc.add(s.by_k(up, k, b)));
+            let cc = |b| s.cc.add(s.by_k(up, k, b));
             let ch = |a, b| s.ch.add(s.by_radix(a, b, k, 3));
-            let c0 = cc(0);
-            let d2 = cc(1).mul_tw::<true>(s.tw::<V>(0, p));
-            let d3 = cc(2).mul_tw::<true>(s.tw::<V>(1, p));
+            let c0 = V::load(cc(0));
+            let d2 = V::load(cc(1)).mul_tw::<true>(s.tw::<V>(0, p));
+            let d3 = V::load(cc(2)).mul_tw::<true>(s.tw::<V>(1, p));
             let (d2, d3) = (d2.add(d3), d2.rot_diff(d3));
             c0.add(d2).store(ch(up, 0));
             let t2 = c0.add(d2.scale(-F::HALF));
@@ -335,6 +550,9 @@ impl<F: FftFloat> Radix<F> for RadF3 {
 
 struct RadF4;
 impl<F: FftFloat> Radix<F> for RadF4 {
+    const R: usize = 4;
+    const FWD: bool = true;
+
     #[inline(always)]
     unsafe fn ends<M: Mode<F>>(s: &Pass<F, M, Self>, k: usize) {
         let ido = s.ido;
@@ -365,12 +583,12 @@ impl<F: FftFloat> Radix<F> for RadF4 {
         let (up, down) = (Pass::<F, M, Self>::up(p), s.down(p));
         // SAFETY: indices are those of radf4.
         unsafe {
-            let cc = |b| V::load(s.cc.add(s.by_k(up, k, b)));
+            let cc = |b| s.cc.add(s.by_k(up, k, b));
             let ch = |a, b| s.ch.add(s.by_radix(a, b, k, 4));
-            let c1 = cc(0);
-            let c2 = cc(1).mul_tw::<true>(s.tw::<V>(0, p));
-            let c3 = cc(2).mul_tw::<true>(s.tw::<V>(1, p));
-            let c4 = cc(3).mul_tw::<true>(s.tw::<V>(2, p));
+            let c1 = V::load(cc(0));
+            let c2 = V::load(cc(1)).mul_tw::<true>(s.tw::<V>(0, p));
+            let c3 = V::load(cc(2)).mul_tw::<true>(s.tw::<V>(1, p));
+            let c4 = V::load(cc(3)).mul_tw::<true>(s.tw::<V>(2, p));
             let (t1, t4) = (c4.add(c2), c2.rot_diff(c4));
             let (t2, t3) = (c1.add(c3), c1.sub(c3));
             t2.add(t1).store(ch(up, 0));
@@ -383,6 +601,9 @@ impl<F: FftFloat> Radix<F> for RadF4 {
 
 struct RadF5;
 impl<F: FftFloat> Radix<F> for RadF5 {
+    const R: usize = 5;
+    const FWD: bool = true;
+
     #[inline(always)]
     unsafe fn ends<M: Mode<F>>(s: &Pass<F, M, Self>, k: usize) {
         let [(tr11, ti11), (tr12, ti12)] = F::TW5;
@@ -406,13 +627,13 @@ impl<F: FftFloat> Radix<F> for RadF5 {
         let (up, down) = (Pass::<F, M, Self>::up(p), s.down(p));
         // SAFETY: indices are those of radf5.
         unsafe {
-            let cc = |b| V::load(s.cc.add(s.by_k(up, k, b)));
+            let cc = |b| s.cc.add(s.by_k(up, k, b));
             let ch = |a, b| s.ch.add(s.by_radix(a, b, k, 5));
-            let c0 = cc(0);
-            let d2 = cc(1).mul_tw::<true>(s.tw::<V>(0, p));
-            let d3 = cc(2).mul_tw::<true>(s.tw::<V>(1, p));
-            let d4 = cc(3).mul_tw::<true>(s.tw::<V>(2, p));
-            let d5 = cc(4).mul_tw::<true>(s.tw::<V>(3, p));
+            let c0 = V::load(cc(0));
+            let d2 = V::load(cc(1)).mul_tw::<true>(s.tw::<V>(0, p));
+            let d3 = V::load(cc(2)).mul_tw::<true>(s.tw::<V>(1, p));
+            let d4 = V::load(cc(3)).mul_tw::<true>(s.tw::<V>(2, p));
+            let d5 = V::load(cc(4)).mul_tw::<true>(s.tw::<V>(3, p));
             let (d2, d5) = (d2.add(d5), d2.rot_diff(d5));
             let (d3, d4) = (d3.add(d4), d3.rot_diff(d4));
             c0.add(d2).add(d3).store(ch(up, 0));
@@ -430,6 +651,9 @@ impl<F: FftFloat> Radix<F> for RadF5 {
 
 struct RadB2;
 impl<F: FftFloat> Radix<F> for RadB2 {
+    const R: usize = 2;
+    const FWD: bool = false;
+
     #[inline(always)]
     unsafe fn ends<M: Mode<F>>(s: &Pass<F, M, Self>, k: usize) {
         let ido = s.ido;
@@ -462,6 +686,9 @@ impl<F: FftFloat> Radix<F> for RadB2 {
 
 struct RadB3;
 impl<F: FftFloat> Radix<F> for RadB3 {
+    const R: usize = 3;
+    const FWD: bool = false;
+
     #[inline(always)]
     unsafe fn ends<M: Mode<F>>(s: &Pass<F, M, Self>, k: usize) {
         // SAFETY: indices are those of radb3.
@@ -482,9 +709,9 @@ impl<F: FftFloat> Radix<F> for RadB3 {
         let (up, down) = (Pass::<F, M, Self>::up(p), s.down(p));
         // SAFETY: indices are those of radb3.
         unsafe {
-            let cc = |b| V::load(s.cc.add(s.by_radix(up, b, k, 3)));
+            let cc = |b| s.cc.add(s.by_radix(up, b, k, 3));
             let ch = |b| s.ch.add(s.by_k(up, k, b));
-            let (c0, a) = (cc(0), cc(2));
+            let (c0, a) = (V::load(cc(0)), V::load(cc(2)));
             let b = V::load_rev(s.cc.add(s.by_radix(down, 1, k, 3)));
             let t2 = a.add_conj(b);
             let c2 = c0.add(t2.scale(-F::HALF));
@@ -501,6 +728,9 @@ impl<F: FftFloat> Radix<F> for RadB3 {
 
 struct RadB4;
 impl<F: FftFloat> Radix<F> for RadB4 {
+    const R: usize = 4;
+    const FWD: bool = false;
+
     #[inline(always)]
     unsafe fn ends<M: Mode<F>>(s: &Pass<F, M, Self>, k: usize) {
         let ido = s.ido;
@@ -533,12 +763,12 @@ impl<F: FftFloat> Radix<F> for RadB4 {
         let (up, down) = (Pass::<F, M, Self>::up(p), s.down(p));
         // SAFETY: indices are those of radb4.
         unsafe {
-            let cc = |b| V::load(s.cc.add(s.by_radix(up, b, k, 4)));
-            let cc_rev = |b| V::load_rev(s.cc.add(s.by_radix(down, b, k, 4)));
+            let cc = |b| s.cc.add(s.by_radix(up, b, k, 4));
+            let cc_rev = |b| s.cc.add(s.by_radix(down, b, k, 4));
             let ch = |b| s.ch.add(s.by_k(up, k, b));
-            let (a, d) = (cc(0), cc_rev(3));
+            let (a, d) = (V::load(cc(0)), V::load_rev(cc_rev(3)));
             let (t2, t1) = (a.add_conj(d), a.addsub(d));
-            let (c, b) = (cc(2), cc_rev(1));
+            let (c, b) = (V::load(cc(2)), V::load_rev(cc_rev(1)));
             let (t3, t4) = (c.add_conj(b), c.addsub(b).swap());
             t2.add(t3).store(ch(0));
             let c3 = t2.sub(t3);
@@ -553,6 +783,9 @@ impl<F: FftFloat> Radix<F> for RadB4 {
 
 struct RadB5;
 impl<F: FftFloat> Radix<F> for RadB5 {
+    const R: usize = 5;
+    const FWD: bool = false;
+
     #[inline(always)]
     unsafe fn ends<M: Mode<F>>(s: &Pass<F, M, Self>, k: usize) {
         let [(tr11, ti11), (tr12, ti12)] = F::TW5;
@@ -583,13 +816,13 @@ impl<F: FftFloat> Radix<F> for RadB5 {
         let (up, down) = (Pass::<F, M, Self>::up(p), s.down(p));
         // SAFETY: indices are those of radb5.
         unsafe {
-            let cc = |b| V::load(s.cc.add(s.by_radix(up, b, k, 5)));
-            let cc_rev = |b| V::load_rev(s.cc.add(s.by_radix(down, b, k, 5)));
+            let cc = |b| s.cc.add(s.by_radix(up, b, k, 5));
+            let cc_rev = |b| s.cc.add(s.by_radix(down, b, k, 5));
             let ch = |b| s.ch.add(s.by_k(up, k, b));
-            let c0 = cc(0);
-            let (a, b) = (cc(2), cc_rev(1));
+            let c0 = V::load(cc(0));
+            let (a, b) = (V::load(cc(2)), V::load_rev(cc_rev(1)));
             let (t2, t5) = (a.add_conj(b), a.addsub(b));
-            let (a, b) = (cc(4), cc_rev(3));
+            let (a, b) = (V::load(cc(4)), V::load_rev(cc_rev(3)));
             let (t3, t4) = (a.add_conj(b), a.addsub(b));
             c0.add(t2).add(t3).store(ch(0));
             let c2 = c0.add(t2.scale(tr11)).add(t3.scale(tr12));
@@ -627,7 +860,15 @@ impl<F: FftFloat, M: Mode<F>> Kernel for RadFG<F, M> {
     type Out = ();
     #[inline(always)]
     unsafe fn run(self) {
-        let Self { ido, ip, l1, cc, ch, wa, csarr } = self;
+        let Self {
+            ido,
+            ip,
+            l1,
+            cc,
+            ch,
+            wa,
+            csarr,
+        } = self;
         let ipph = ip.div_ceil(2);
         let idl1 = ido * l1;
         let half = (ido - 1) / 2;
@@ -641,12 +882,16 @@ impl<F: FftFloat, M: Mode<F>> Kernel for RadFG<F, M> {
                     let (x, y) = (*a, *b);
                     *b = y.sub(x);
                     *a = y.add(x);
-                    for_span::<F, M, _>(0, half, FoldTwiddled {
-                        a: a.add(1),
-                        b: b.add(1),
-                        w1: wa.add(2 * (j - 1) * half),
-                        w2: wa.add(2 * (jc - 1) * half),
-                    });
+                    for_span::<F, M, _>(
+                        0,
+                        half,
+                        FoldTwiddled {
+                            a: a.add(1),
+                            b: b.add(1),
+                            w1: wa.add(2 * (j - 1) * half),
+                            w2: wa.add(2 * (jc - 1) * half),
+                        },
+                    );
                 }
             }
             for_blocks(ip, idl1, M::W::SLOTS, |start, end| {
@@ -666,7 +911,17 @@ impl<F: FftFloat, M: Mode<F>> Kernel for RadFG<F, M> {
                     let direct = c.add(ido * (j2 + 1));
                     *mirrored.add(ido - 1) = *a;
                     *direct = *b;
-                    for_span::<F, M, _>(0, half, Unfold { ido, a, b, direct, mirrored });
+                    for_span::<F, M, _>(
+                        0,
+                        half,
+                        Unfold {
+                            ido,
+                            a,
+                            b,
+                            direct,
+                            mirrored,
+                        },
+                    );
                 }
             }
         }
@@ -739,7 +994,15 @@ impl<F: FftFloat, M: Mode<F>> Kernel for RadBG<F, M> {
     type Out = ();
     #[inline(always)]
     unsafe fn run(self) {
-        let Self { ido, ip, l1, cc, ch, wa, csarr } = self;
+        let Self {
+            ido,
+            ip,
+            l1,
+            cc,
+            ch,
+            wa,
+            csarr,
+        } = self;
         let ipph = ip.div_ceil(2);
         let idl1 = ido * l1;
         let half = (ido - 1) / 2;
@@ -757,7 +1020,17 @@ impl<F: FftFloat, M: Mode<F>> Kernel for RadBG<F, M> {
                     let direct = c.add(ido * (j2 + 1)).cast_const();
                     *a = (*mirrored.add(ido - 1)).scale(F::TWO);
                     *b = (*direct).scale(F::TWO);
-                    for_span::<F, M, _>(0, half, Fold { ido, direct, mirrored, a, b });
+                    for_span::<F, M, _>(
+                        0,
+                        half,
+                        Fold {
+                            ido,
+                            direct,
+                            mirrored,
+                            a,
+                            b,
+                        },
+                    );
                 }
             }
             for_blocks(ip, idl1, M::W::SLOTS, |start, end| {
@@ -771,14 +1044,18 @@ impl<F: FftFloat, M: Mode<F>> Kernel for RadBG<F, M> {
                     let (x, y) = (*cc.add(at_j), *cc.add(at_jc));
                     *ch.add(at_jc) = x.add(y);
                     *ch.add(at_j) = x.sub(y);
-                    for_span::<F, M, _>(0, half, UnfoldTwiddled {
-                        a: cc.add(at_j + 1),
-                        b: cc.add(at_jc + 1),
-                        w1: wa.add(2 * (j - 1) * half),
-                        w2: wa.add(2 * (jc - 1) * half),
-                        out1: ch.add(at_j + 1),
-                        out2: ch.add(at_jc + 1),
-                    });
+                    for_span::<F, M, _>(
+                        0,
+                        half,
+                        UnfoldTwiddled {
+                            a: cc.add(at_j + 1),
+                            b: cc.add(at_jc + 1),
+                            w1: wa.add(2 * (j - 1) * half),
+                            w2: wa.add(2 * (jc - 1) * half),
+                            out1: ch.add(at_j + 1),
+                            out2: ch.add(at_jc + 1),
+                        },
+                    );
                 }
             }
         }
@@ -830,7 +1107,9 @@ impl<F: FftFloat, E: Elem<F>> Span<F> for UnfoldTwiddled<F, E> {
             let w1 = V::load_tw(self.w1.add(2 * p));
             let w2 = V::load_tw(self.w2.add(2 * p));
             a.addsub(b).mul_tw::<false>(w1).store(self.out1.add(2 * p));
-            a.add_conj(b).mul_tw::<false>(w2).store(self.out2.add(2 * p));
+            a.add_conj(b)
+                .mul_tw::<false>(w2)
+                .store(self.out2.add(2 * p));
         }
     }
 }
@@ -893,8 +1172,16 @@ unsafe fn combine_rows<F: FftFloat, E: Elem<F>>(
             let (mut j, mut jc) = (3, ip - 3);
             while j < ipph - 3 {
                 let w = [next_root(), next_root(), next_root(), next_root()];
-                add4(y, [row(j), row(j + 1), row(j + 2), row(j + 3)], w.map(|w| w.0));
-                add4(yc, [row(jc), row(jc - 1), row(jc - 2), row(jc - 3)], w.map(|w| w.1));
+                add4(
+                    y,
+                    [row(j), row(j + 1), row(j + 2), row(j + 3)],
+                    w.map(|w| w.0),
+                );
+                add4(
+                    yc,
+                    [row(jc), row(jc - 1), row(jc - 2), row(jc - 3)],
+                    w.map(|w| w.1),
+                );
                 j += 4;
                 jc -= 4;
             }
@@ -998,5 +1285,83 @@ fn add2<F: FftFloat, E: Elem<F>>(y: &mut [E], [a, b]: [&[E]; 2], k: [F; 2]) {
 fn add1<F: FftFloat, E: Elem<F>>(y: &mut [E], a: &[E], k: F) {
     for (y, a) in y.iter_mut().zip(a) {
         *y = y.add(a.scale(k));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::float::Engine;
+
+    #[test]
+    fn radices_in_the_order_of_the_cpp_code() {
+        let expected: [(usize, &[usize]); 11] = [
+            (1, &[]),
+            (2, &[2]),
+            (4, &[4]),
+            (8, &[2, 4]),
+            (16, &[4, 4]),
+            (24, &[2, 4, 3]),
+            (1000, &[2, 4, 5, 5, 5]),
+            (1024, &[4, 4, 4, 4, 4]),
+            (1155, &[3, 5, 7, 11]),
+            (2 * 13 * 13, &[2, 13, 13]),
+            (4 * 1009, &[4, 1009]),
+        ];
+        for (length, radices) in expected {
+            assert_eq!(factorize(length), radices, "{length}");
+        }
+        for length in 1..3000 {
+            assert_eq!(factorize(length).iter().product::<usize>(), length);
+        }
+    }
+
+    /// Going block by block before or after any number of passes gives the same
+    /// result, given the real data in another order.
+    #[test]
+    fn blocks_do_not_change_the_result() {
+        fn check<const FWD: bool>(length: usize) {
+            let plan = Rfftp::<f64>::new(length).unwrap();
+            let run = |blocks: usize| {
+                let place = |i: usize| length / blocks * (i % blocks) + i / blocks;
+                let mut data = vec![0.0; length];
+                for i in 0..length {
+                    data[if FWD { place(i) } else { i }] = (i * i % 17) as f64 - 8.3;
+                }
+                let mut other = vec![0.0; length];
+                let (p1, p2) = (data.as_mut_ptr(), other.as_mut_ptr());
+                // SAFETY: the buffers have the right size, and every CPU will do.
+                let result = unsafe { plan.passes::<<f64 as Engine>::One0, FWD>(blocks, p1, p2) };
+                assert_eq!(result == p2, plan.result_in_second::<FWD>());
+                let result = if result == p1 { data } else { other };
+                (0..length)
+                    .map(|i| result[if FWD { i } else { place(i) }].to_bits())
+                    .collect::<Vec<_>>()
+            };
+            let expected = run(1);
+            let mut blocks = 1;
+            for radix in factorize(length) {
+                blocks *= radix;
+                assert!(run(blocks) == expected, "{blocks} blocks of {length}");
+            }
+        }
+        for length in [
+            2,
+            8,
+            13,
+            30,
+            77,
+            96,
+            121,
+            128,
+            210,
+            1000,
+            1024,
+            1386,
+            13 * 17 * 4,
+        ] {
+            check::<true>(length);
+            check::<false>(length);
+        }
     }
 }

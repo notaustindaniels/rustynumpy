@@ -143,7 +143,8 @@ pub fn words_from_le_bytes(bytes: &[u8]) -> Vec<u32> {
 /// a sequence: hexadecimal after `"0x"`, decimal otherwise.
 ///
 /// Accepts the ASCII subset of what Python's `int` does, including single
-/// underscores between digits and trailing white space.
+/// underscores between digits and trailing white space. Python's own limit on
+/// the number of decimal digits (`sys.set_int_max_str_digits`) does not apply.
 pub fn entropy_from_str(text: &str) -> Result<Vec<u32>> {
     let (base, digits) = match text.strip_prefix("0x") {
         // A separator is allowed right after the prefix.
@@ -152,12 +153,15 @@ pub fn entropy_from_str(text: &str) -> Result<Vec<u32>> {
         None => return Err(RandomError::value("unrecognized seed string")),
     };
     let invalid = || {
+        let quoted: String = python_repr(text).chars().take(200).collect();
         RandomError::value(format!(
-            "invalid literal for int() with base {base}: '{text}'"
+            "invalid literal for int() with base {base}: {quoted}"
         ))
     };
+    // White space as in C, which includes the vertical tab.
+    let digits = digits.trim_end_matches([' ', '\t', '\n', '\x0b', '\x0c', '\r']);
     let mut words = vec![0u32];
-    for group in digits.trim_ascii_end().split('_') {
+    for group in digits.split('_') {
         if group.is_empty() {
             return Err(invalid());
         }
@@ -174,6 +178,30 @@ pub fn entropy_from_str(text: &str) -> Result<Vec<u32>> {
         }
     }
     Ok(words)
+}
+
+/// Quotes text like Python's `repr`, except that characters outside ASCII are
+/// always kept.
+fn python_repr(text: &str) -> String {
+    let quote = if text.contains('\'') && !text.contains('"') {
+        '"'
+    } else {
+        '\''
+    };
+    let mut out = String::from(quote);
+    for c in text.chars() {
+        match c {
+            '\t' => out.push_str("\\t"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\\' => out.push_str("\\\\"),
+            _ if c == quote => out.extend(['\\', c]),
+            _ if c.is_ascii_control() => out.push_str(&format!("\\x{:02x}", c as u32)),
+            _ => out.push(c),
+        }
+    }
+    out.push(quote);
+    out
 }
 
 /// `n_words` words of fresh, unpredictable entropy from the operating system.
@@ -438,7 +466,8 @@ impl SeedSequence {
     /// Creates `n_children` independent sequences by extending the spawn key.
     ///
     /// Later calls continue counting, so children never repeat. Fails when the
-    /// total number of children no longer fits 32 bits.
+    /// total number of children no longer fits 32 bits. (NumPy counts with a
+    /// 32-bit variable, which wraps around then, so its loop never ends.)
     pub fn spawn(&mut self, n_children: usize) -> Result<Vec<SeedSequence>> {
         let first = self.n_children_spawned;
         let end = u32::try_from(n_children)
@@ -554,13 +583,20 @@ mod tests {
         );
         assert_eq!(entropy_from_str("0x12345").unwrap(), [74565]);
         assert_eq!(entropy_from_str("0x_1_2345 ").unwrap(), [74565]);
-        assert_eq!(entropy_from_str("0012").unwrap(), [12]);
+        assert_eq!(entropy_from_str("0012\t\x0b\n").unwrap(), [12]);
         for (text, message) in [
             ("", "unrecognized seed string"),
             ("-1", "unrecognized seed string"),
             ("0x", "invalid literal for int() with base 16: '0x'"),
             ("12a", "invalid literal for int() with base 10: '12a'"),
             ("1__2", "invalid literal for int() with base 10: '1__2'"),
+            // Quoted like Python's repr.
+            ("1'2", "invalid literal for int() with base 10: \"1'2\""),
+            ("1'\"2", "invalid literal for int() with base 10: '1\\'\"2'"),
+            (
+                "4\t\\\x01",
+                "invalid literal for int() with base 10: '4\\t\\\\\\x01'",
+            ),
         ] {
             assert_eq!(entropy_from_str(text).unwrap_err().message(), message);
         }

@@ -1,0 +1,2031 @@
+@ equal TT>? unset
+'\U0001f600\u4e00a\xe9\xc9' '\U0001f600\u4e00a\xe9\xc9' > T
+'\xe9' '\xe9' > T
+'a' '' > F
+'a\U0001f600\u4e00\u4e00a\xe9\u4e00' 'a\u4e00\xc9a\u4e00a\U0001f600' > F
+'a' 'a' > T
+@ equal TT>? nan
+- '' > F
+@ equal TT>? nan
+'a\x00\x00b\x00a' - > F
+@ equal TT>? nan
+- - > F
+@ equal TT>? nan
+'abab' 'abab' > T
+'\x00b\x00ba\x00\x00' '\x00b\x00ba\x00\x00' > T
+'' '' > T
+'a\x00' 'baabbb' > F
+'ab\x00a\x00ab' '' > F
+@ equal TT>? other
+- '\x09\x0a' > F
+@ equal TT>? other
+'\x0a\x0a\x20a' - > F
+@ equal TT>? other
+- - > T
+@ equal TT>? other
+'\x09\x20\x0a\x09\x20' '' > F
+'\x0aa\x09a\x09\x20\x0aa' 'a' > F
+'\x09' '\x0a' > F
+'\x20a' '\x20a' > T
+'\x09a\x09\x20\x20a\x0a\x09' '\x09a\x09\x20\x20a\x0a\x09' > T
+@ equal TT>? 'na'
+- '' > F
+@ equal TT>? 'na'
+'aabb' - > F
+@ equal TT>? 'na'
+- - > T
+@ equal TT>? 'na'
+'aaa' 'bbaabb' > F
+'baabbb' 'a' > F
+'bbabaa' 'baa' > F
+'baba' 'ba' > F
+'b' '' > F
+@ equal TT>? ''
+- '\x20\x20\x20\x20000+1-+0+\x20111-0-11-' > F
+@ equal TT>? ''
+'+++\x200-a1--0\x200a-0aa010-' - > F
+@ equal TT>? ''
+- - > T
+@ equal TT>? ''
+'-0' '-0aa' > F
+'00+-aaa\x20\x20-\x20a+-a-aa++\x20' '00+-aaa\x20\x20-\x20a+-a-aa++\x20' > T
+'\x201+11-++-0-a\x201\x20+\x20\x201a+10a+00-' '0--0-a1\x20\x201a+-+0a000' > F
+'1+a\x20-+-+01a00+-' 'a00+-' > F
+'110\x20011' 'a+0--00\x201-1a' > F
+@ not_equal TT>? unset
+'a++a++a\x200+00\x2011\x20-1001a-\x200-1\x20--' 'a++a++a\x200+00\x2011\x20-1001a-\x200-1\x20--' > F
+'a' 'a' > F
+'-1' '1' > T
+'0\x20-110+0a\x20+01+00\x2011\x200' '0\x20-110+0a\x20+01+00\x2011\x200' > F
+'0a1a-aa1\x2010-a111-\x201a\x20a0+a\x20' '\x20a0+a\x20' > T
+@ not_equal TT>? nan
+- '\x09\x0a\x20\x0a\x09\x09\x09' > F
+@ not_equal TT>? nan
+'\x20\x20' - > F
+@ not_equal TT>? nan
+- - > F
+@ not_equal TT>? nan
+'\x20\x20a' '\x09\x20' > T
+'\x20' '\x20' > F
+'\x0a\x09\x0aaa\x09\x09a' '\x0a\x09\x20\x09' > T
+'\x20a\x20a\x0a' '\x20a\x20a\x0a' > F
+'\x20\x0a\x20\x0a\x0a\x20' '\x20\x0a\x20' > T
+@ not_equal TT>? other
+- '+a0-' > T
+@ not_equal TT>? other
+'0a0' - > T
+@ not_equal TT>? other
+- - > F
+@ not_equal TT>? other
+'a0+-01' 'a0+-01' > F
+'a\x20a+' 'a+' > T
+'\x20\x20-aa' '' > T
+'-0aa\x20' '-0aa\x20' > F
+'0+a-a' '0+a-a' > F
+@ not_equal TT>? 'na'
+- '' > T
+@ not_equal TT>? 'na'
+'b\x00\x00bb' - > T
+@ not_equal TT>? 'na'
+- - > F
+@ not_equal TT>? 'na'
+'\x00a\x00a\x00\x00b\x00b\x00\x00babb\x00aa\x00abbab\x00\x00bbaa' 'b\x00b\x00\x00babb\x00aa\x00abbab\x00\x00bbaa' > T
+'b\x00\x00ab\x00bababa\x00\x00aa\x00\x00aabaabb' '\x00aab' > T
+'\x00a\x00aab\x00\x00b\x00' 'bbabab\x00\x00\x00' > T
+'aaa\x00\x00a\x00aba\x00bbbaa\x00\x00\x00\x00ba\x00a\x00\x00b\x00' 'aaa\x00\x00a\x00aba\x00bbbaa\x00\x00\x00\x00ba\x00a\x00\x00b\x00' > F
+'a\x00a\x00\x00bbb\x00a' 'a\x00a\x00\x00bbb\x00a' > F
+@ less TT>? unset
+'\u0345\u0345\xb2\u0661\u0661B\u0661\u0661\x1c\xaa\xb2B\u3000\xaa\u01c5B\u01c5\xaa\u3000a\xbd\u0661\xaa\u3000' '\u0345\u0345\xb2\u0661\u0661B\u0661\u0661\x1c\xaa\xb2B\u3000\xaa\u01c5B\u01c5\xaa\u3000a\xbd\u0661\xaa\u3000' > F
+'\xaaB\xb2a\u0345\u01c5B\x85\u3000\xbd\u0345\u01c5\xbd\u0345\xbd\xb2\u01c5\x85\u0345\x1c\xaa\xaa\xbd\xaa\x1c' '\xb2B\xbd\xaaB\u0345a\u01c5a\xbd\u0661' > T
+'\u01c5\xbd\xaa\xb2' '\u01c5\xbd\xaa\xb2' > F
+'\u01c5\x85\x1c\u0345\xb2\x85\u0661\x1c\u0661\xbd\xb2\x85\u0661\xaaa\u0661a\x1c\u0661' '\x85\u0345\u01c5\xbd\xbd\xb2\u0661\u0661\xaa\x1cB\u01c5\u0661\xaa\x1c\u0345\x1c\u3000\u3000\u01c5\u0661\x1ca\u3000\xbd\x1c' > F
+'\u01c5\u0345\xbda\xaa\xbd\xaaaB\x85\u0661B\x1c\u01c5\x1cB\u0661\x85\u3000' 'B\x85\u0661' > F
+@ less TT>? nan
+- 'abbb' > F
+@ less TT>? nan
+'a' - > F
+@ less TT>? nan
+- - > F
+@ less TT>? nan
+'' 'ba' > T
+'b' 'aabb' > F
+'baa' 'baa' > F
+'a' 'aaaa' > T
+'abab' 'abab' > F
+@ less TT>? other
+- '+'
+! ValueError: 'less' not supported for null values that are not nan-like or strings.
+@ less TT>? other
+'\x20a1a' -
+! ValueError: 'less' not supported for null values that are not nan-like or strings.
+@ less TT>? other
+- -
+! ValueError: 'less' not supported for null values that are not nan-like or strings.
+@ less TT>? other
+'0--' '-' > F
+'a' 'a' > F
+'a-\x20aa\x20a\x20' '--' > F
+'1\x20-\x20-1' '1' > F
+'+a-1' '+a-1' > F
+@ less TT>? 'na'
+- '\x00' > F
+@ less TT>? 'na'
+'bb' - > T
+@ less TT>? 'na'
+- - > F
+@ less TT>? 'na'
+'ab\x00' '\x00\x00abbaba' > F
+'a\x00\x00\x00a\x00\x00' 'a\x00\x00\x00a\x00\x00' > F
+'b' 'b' > F
+'\x00\x00\x00b\x00b' 'b' > T
+'\x00a\x00\x00\x00a' '\x00a\x00\x00\x00a' > F
+@ less_equal TT>? unset
+'\x00baabbbb' '\x00aabb\x00\x00abab\x00abb' > F
+'a' 'a' > T
+'b\x00bb\x00\x00abb\x00\x00\x00aba\x00a\x00\x00\x00bab' 'b\x00bb\x00\x00abb\x00\x00\x00aba\x00a\x00\x00\x00bab' > T
+'\x00\x00bbaaaab\x00a\x00\x00\x00bbb\x00bab\x00\x00aa\x00a' '\x00\x00bbaaaab\x00a\x00\x00\x00bbb\x00bab\x00\x00aa\x00a' > T
+'ba\x00b\x00bbb\x00ba\x00\x00a\x00babbbba\x00aa\x00abbb' 'ba\x00b\x00bbb\x00ba\x00\x00a\x00babbbba\x00aa\x00abbb' > T
+@ less_equal TT>? nan
+- 'zzz1' > F
+@ less_equal TT>? nan
+'b' - > F
+@ less_equal TT>? nan
+- - > F
+@ less_equal TT>? nan
+'\x0dB' '' > F
+'b' '' > F
+'\x09ba1' '\x09ba1' > T
+'B' '\x0daa' > F
+'1' '1' > T
+@ less_equal TT>? other
+- ''
+! ValueError: 'less_equal' not supported for null values that are not nan-like or strings.
+@ less_equal TT>? other
+'' -
+! ValueError: 'less_equal' not supported for null values that are not nan-like or strings.
+@ less_equal TT>? other
+- -
+! ValueError: 'less_equal' not supported for null values that are not nan-like or strings.
+@ less_equal TT>? other
+'\x0a' '\x0a\x20Z\x20' > T
+'\x0da' '\x20\x20' > T
+'Ba1A' 'Ba1A' > T
+'\x20Zz\x0d' '\x20Z' > F
+'\x20\x20z\x0d' 'Z1Bz' > T
+@ less_equal TT>? 'na'
+- '1BB' > F
+@ less_equal TT>? 'na'
+'\x0d\x0aba\x0aB\x0a' - > T
+@ less_equal TT>? 'na'
+- - > T
+@ less_equal TT>? 'na'
+'aZZ' 'Z' > F
+'1\x0d\x20' '' > F
+'\x0abAB1ZBz' '\x0abAB' > F
+'1az' 'az' > T
+'aAA1z' '1z' > F
+@ greater TT>? unset
+'A' 'A' > F
+'\x0az' '\x0az' > F
+'Bb' '\x0abZ' > T
+'\x20\x09z' '\x20\x09z' > F
+'1b\x09' '\x09' > T
+@ greater TT>? nan
+- 'ab' > F
+@ greater TT>? nan
+'aabb' - > F
+@ greater TT>? nan
+- - > F
+@ greater TT>? nan
+'ba' 'b' > T
+'b' 'ab' > T
+'abb' 'aaaa' > T
+'' '' > F
+'bba' 'bba' > F
+@ greater TT>? other
+- ''
+! ValueError: 'greater' not supported for null values that are not nan-like or strings.
+@ greater TT>? other
+'Z1\x20' -
+! ValueError: 'greater' not supported for null values that are not nan-like or strings.
+@ greater TT>? other
+- -
+! ValueError: 'greater' not supported for null values that are not nan-like or strings.
+@ greater TT>? other
+'AaaZ\x0a\x0aa' 'aaZ\x0a' > F
+'zZAZ' 'Z' > T
+'' '' > F
+'BB' 'BB' > F
+'za\x0aa' '' > T
+@ greater TT>? 'na'
+- 'a\x0daA\x0dZ\x20Ba\x0dB1B\x09bAA\x09a\x20\x20AaAaAza\x0d' > T
+@ greater TT>? 'na'
+'Z\x0aaA\x20B1a1a\x0db' - > F
+@ greater TT>? 'na'
+- - > F
+@ greater TT>? 'na'
+'bb\x20Zb\x09\x20b' '\x20b' > T
+'Z\x0dbZb11zZB\x20ZBBbz\x091ba1\x0d\x0d\x09' '11zZB\x20ZBBbz\x091ba1\x0d\x0d\x09' > T
+'\x0d\x09\x0az\x20B1\x0aaAAA\x0a\x0aa1Z\x201az' '\x0d\x09\x0az\x20B1\x0aaAAA\x0a\x0aa1Z\x201az' > F
+'\x0a\x0d1z\x0dBZ\x09AA' '\x0a\x0d1z\x0dBZ\x09AA' > F
+'1ba\x0a\x0d\x0d1AAA\x20\x20b\x09ab\x09zB' '\x0a\x0911BBZ\x20\x0dzA\x0a\x0abZZZb1AZa1ZZ\x09A\x0dbb' > T
+@ greater_equal TT>? unset
+'b\x00a' 'bba' > F
+'\x00\x00ab' '' > T
+'b' '\x00b' > T
+'a' '' > T
+'a' 'a' > T
+@ greater_equal TT>? nan
+- 'bab' > F
+@ greater_equal TT>? nan
+'abbab' - > F
+@ greater_equal TT>? nan
+- - > F
+@ greater_equal TT>? nan
+'abab' 'b' > F
+'' 'aabb' > F
+'baaaa' 'baaaa' > T
+'' '' > T
+'bbbbbbba' 'bbbba' > T
+@ greater_equal TT>? other
+- '\xc9\xe9\xe9a'
+! ValueError: 'greater_equal' not supported for null values that are not nan-like or strings.
+@ greater_equal TT>? other
+'\xc9a\u4e00\u4e00\U0001f600\u4e00\xe9' -
+! ValueError: 'greater_equal' not supported for null values that are not nan-like or strings.
+@ greater_equal TT>? other
+- -
+! ValueError: 'greater_equal' not supported for null values that are not nan-like or strings.
+@ greater_equal TT>? other
+'\U0001f600\U0001f600' '\U0001f600\U0001f600' > T
+'a' 'a' > T
+'\xc9' '' > T
+'a\U0001f600a\xc9' 'a\U0001f600a\xc9' > T
+'\xe9\xc9\xe9\xc9\xe9\xc9a' '\xc9\xe9\xc9\xe9' > T
+@ greater_equal TT>? 'na'
+- '' > T
+@ greater_equal TT>? 'na'
+'\xbd\xb2B\xbd' - > T
+@ greater_equal TT>? 'na'
+- - > T
+@ greater_equal TT>? 'na'
+'\u0345' '\u0345' > T
+'\x1c\x85\x1c\xaa' '\x1c\x85\x1c\xaa' > T
+'\u01c5' '\u01c5' > T
+'\u0661\u01c5\x1c\xaa' '\u3000\u01c5\u0345' > F
+'a\u0661\x1c\xaa' '' > T
+@ isnan T>? unset
+'\x20\x09' > F
+'' > F
+'\x20\x20\x0a\x0a\x20\x20\x20' > F
+'\x0a\x0a\x0a' > F
+'\x0a\x20' > F
+@ isnan T>? nan
+- > T
+@ isnan T>? nan
+- > T
+@ isnan T>? nan
+'ab' > F
+'ababaaa' > F
+'' > F
+'abbbbba' > F
+'bbbabbab' > F
+@ isnan T>? other
+- > F
+@ isnan T>? other
+- > F
+@ isnan T>? other
+'\xe9a\xc9\xe9\xc9\U0001f600' > F
+'' > F
+'\U0001f600\xc9\u4e00\xe9a' > F
+'\xc9a' > F
+'\xe9\U0001f600\xe9\u4e00' > F
+@ isnan T>? 'na'
+- > F
+@ isnan T>? 'na'
+- > F
+@ isnan T>? 'na'
+'aa\x0a\x20' > F
+'\x20a\x20a\x20\x0a' > F
+'a\x0a\x0a\x20\x09' > F
+'\x09\x09\x0a\x20\x09a\x20a' > F
+'\x09' > F
+@ isalpha T>? unset
+'\x09bB1AB' > F
+'\x20' > F
+'\x09Aza' > F
+'Ba\x20' > F
+'1AAab\x0aBz' > F
+@ isalpha T>? nan
+- > F
+@ isalpha T>? nan
+- > F
+@ isalpha T>? nan
+'aaabbaab' > T
+'baaaa' > T
+'baabaa' > T
+'ba' > T
+'babbba' > T
+@ isalpha T>? other
+-
+! ValueError: Cannot use the isalpha function with a null that is not a nan-like value
+@ isalpha T>? other
+-
+! ValueError: Cannot use the isalpha function with a null that is not a nan-like value
+@ isalpha T>? other
+'\x00b' > F
+'ab' > T
+'bba' > T
+'\x00\x00a' > F
+'\x00b' > F
+@ isalpha T>? 'na'
+- > T
+@ isalpha T>? 'na'
+- > T
+@ isalpha T>? 'na'
+'\x20' > F
+'' > F
+'a\x20\x0a' > F
+'' > F
+'\x20\x0aa\x09' > F
+@ isdecimal T>? unset
+'zAAbZbB' > F
+'Z11\x20\x091a\x09bBZ\x091ZZb\x20z\x20BZbZ1\x20z' > F
+'a\x09\x0dAZa1\x0d\x20z\x0a\x09\x20\x09\x20\x0dZ\x20AAAbA\x0aza' > F
+'bA\x09aBzBab' > F
+'\x0aAZ\x09AZ\x0ab' > F
+@ isdecimal T>? nan
+- > F
+@ isdecimal T>? nan
+- > F
+@ isdecimal T>? nan
+'\x1c\u0345\u0661\xbd\xb2\xbd\u0345\u01c5\xb2\x85\x85\xbd\u0345' > F
+'aaB\xb2\u01c5\xaa\xb2\u01c5\x1ca\u0345\u0345\u0345\xaa\u0345\xb2B\xbd\xaa\u3000a\x85\x1c\x1c\u3000B\u0345' > F
+'\x1c\u3000\u3000\u0661\u0345\x1c\xb2\x1c\u0661\x1c\xbd\xb2\u0345\x1c\u01c5\u0661a' > F
+'\u01c5\u0345aa\x85B\xbd\u01c5\u0345B\u3000\x1c\xbd\xbd\u01c5\u3000\u01c5B' > F
+'\u3000\x1c\x1c\u0345\xb2\u01c5' > F
+@ isdecimal T>? other
+-
+! ValueError: Cannot use the isdecimal function with a null that is not a nan-like value
+@ isdecimal T>? other
+-
+! ValueError: Cannot use the isdecimal function with a null that is not a nan-like value
+@ isdecimal T>? other
+'+-+' > F
+'-0+' > F
+'+\x20-0aa-\x20' > F
+'-\x200' > F
+'+10' > F
+@ isdecimal T>? 'na'
+- > F
+@ isdecimal T>? 'na'
+- > F
+@ isdecimal T>? 'na'
+'aa\x0a\x0a' > F
+'\x09\x0a\x20a' > F
+'\x0a' > F
+'\x0a\x20' > F
+'a\x09\x09a' > F
+@ isdigit T>? unset
+'A\x09' > F
+'1\x0a' > F
+'A\x20\x09' > F
+'a' > F
+'' > F
+@ isdigit T>? nan
+- > F
+@ isdigit T>? nan
+- > F
+@ isdigit T>? nan
+'aaabab\x00' > F
+'a\x00' > F
+'a\x00bb\x00\x00b' > F
+'abaabab' > F
+'ba' > F
+@ isdigit T>? other
+-
+! ValueError: Cannot use the isdigit function with a null that is not a nan-like value
+@ isdigit T>? other
+-
+! ValueError: Cannot use the isdigit function with a null that is not a nan-like value
+@ isdigit T>? other
+'\x00\x00ab\x00abaabababaabaa\x00\x00a\x00a\x00bba\x00' > F
+'aaabaaab\x00\x00b\x00baba\x00\x00bbaaba' > F
+'\x00bbaa\x00bb\x00\x00a\x00baaabb\x00\x00\x00\x00\x00aa' > F
+'\x00ba\x00ab\x00aabb\x00bb\x00abaa' > F
+'bbb\x00\x00\x00bba\x00aabaab\x00\x00a\x00\x00\x00ab\x00ab\x00b' > F
+@ isdigit T>? 'na'
+- > F
+@ isdigit T>? 'na'
+- > F
+@ isdigit T>? 'na'
+'\x00\x00b' > F
+'baa\x00aa' > F
+'ba\x00abb\x00\x00' > F
+'a\x00bba' > F
+'' > F
+@ isnumeric T>? unset
+'abb\x00aa' > F
+'\x00\x00b\x00\x00b\x00\x00' > F
+'b\x00b' > F
+'bbb' > F
+'aaa' > F
+@ isnumeric T>? nan
+- > F
+@ isnumeric T>? nan
+- > F
+@ isnumeric T>? nan
+'bb\x00bab\x00a' > F
+'\x00b\x00ba' > F
+'\x00\x00b\x00' > F
+'\x00' > F
+'\x00\x00bbab\x00b' > F
+@ isnumeric T>? other
+-
+! ValueError: Cannot use the isnumeric function with a null that is not a nan-like value
+@ isnumeric T>? other
+-
+! ValueError: Cannot use the isnumeric function with a null that is not a nan-like value
+@ isnumeric T>? other
+'\x20\x20\x09\x0a\x09' > F
+'\x20\x09\x09\x20a' > F
+'\x20\x20\x0a\x20' > F
+'\x09\x20\x09\x0a\x20\x20\x09' > F
+'a\x09a\x0aa\x09\x20' > F
+@ isnumeric T>? 'na'
+- > F
+@ isnumeric T>? 'na'
+- > F
+@ isnumeric T>? 'na'
+'a\xc9a\xc9\xe9\xe9\u4e00\u4e00' > F
+'a\xc9\xc9\U0001f600' > F
+'\xc9a\U0001f600' > F
+'\u4e00\xc9\U0001f600' > F
+'a\xe9\U0001f600a\xe9' > F
+@ isspace T>? unset
+'bb\x0d\x0dz\x20\x20Bz1z\x0aZZ\x20\x09z1z1\x0db\x201a' > F
+'\x09' > T
+'z\x0dBz' > F
+'' > F
+'\x09ZZ\x20\x20Aazz\x0a\x0a\x20A\x0a\x0dAZ\x09z1b\x09bb\x09a\x0dZ' > F
+@ isspace T>? nan
+- > F
+@ isspace T>? nan
+- > F
+@ isspace T>? nan
+'\u0661\u0661a\u0661\x85' > F
+'B\x1ca\u3000\xbda\x1c\u0661aa' > F
+'\xbd\x85\xaa\xaaB\u3000\u01c5\xbd\x1c\x85a\xb2\u0661\xaa\x85' > F
+'\x85\xbd\xbd\xb2\xaa\u0661\xb2\x85B\x1ca\xb2B\x1c\xbd\x85\xbd\u0345' > F
+'\xb2a\u0661\xb2\u0661\x1c\xb2' > F
+@ isspace T>? other
+-
+! ValueError: Cannot use the isspace function with a null that is not a nan-like value
+@ isspace T>? other
+-
+! ValueError: Cannot use the isspace function with a null that is not a nan-like value
+@ isspace T>? other
+'\u0661' > F
+'B\u01c5\xbd\xb2\xaa\xbd\x1c\u01c5\u0345' > F
+'\xb2\u0661\x1c\xbd\u0661\xaa\xbd\x85\xbd\x85' > F
+'\u0345\x1c\xaaB\xbd\x85a\xaa\u0345a\xb2\x1c\xaaa\x1c\x85\x85\u01c5B\u0661\xbd\xbd\x85a\x85' > F
+'\u3000\xb2\u0661\x85\u01c5\u0345\x85\xbd\xaa\xaa\xaa' > F
+@ isspace T>? 'na'
+- > F
+@ isspace T>? 'na'
+- > F
+@ isspace T>? 'na'
+'\u01c5\u3000B\x1c\xb2B\xaa\xbd\u3000\xbdB\xaaBB\u0661\u3000\xb2a\u0661\x1c\x1c\x1c' > F
+'\x85a' > F
+'\u01c5\x1c\x85\u0661\u0661\xaa\u01c5a\x85\u01c5' > F
+'B\xbd\x1cBB\u3000\u01c5\xaaaa\xaa\x1c\xaa\u0661\xb2\xb2\u0345\xb2' > F
+'\u3000' > T
+@ isalnum T>? unset
+'z1\x20zaZ\x20b' > F
+'Ba\x0a\x09a\x20\x0dz' > F
+'\x09Z\x09\x0aBZ' > F
+'zB' > T
+'\x20' > F
+@ isalnum T>? nan
+- > F
+@ isalnum T>? nan
+- > F
+@ isalnum T>? nan
+'' > F
+'\xc9a\xe9\U0001f600' > F
+'\xe9\U0001f600\u4e00' > F
+'' > F
+'' > F
+@ isalnum T>? other
+-
+! ValueError: Cannot use the isalnum function with a null that is not a nan-like value
+@ isalnum T>? other
+-
+! ValueError: Cannot use the isalnum function with a null that is not a nan-like value
+@ isalnum T>? other
+'\u0345\xbd\xbd\x1c\u0345\u0345\x1c\u3000\u0345\u01c5\u0661\xb2B\x85\xb2\u0661\x1c\u0661\u0661\x1c\xb2\x1c\x1c\x85' > F
+'\x1c\x1c\u0661\u01c5\x85\u3000a\xb2a\u0345' > F
+'\u3000' > F
+'\u0661\u3000B\u3000\u0345\u0345' > F
+'\u0345\u0661\xb2\u0661\u0661\x85\xaa\u01c5\x85\xbd\u0345B\x1c\xbd\x1c\u3000' > F
+@ isalnum T>? 'na'
+- > T
+@ isalnum T>? 'na'
+- > T
+@ isalnum T>? 'na'
+'\x09\x0a\x09\x20\x20' > F
+'\x09' > F
+'\x0a\x20\x0a\x0a\x20\x09a\x09' > F
+'\x0a\x09a\x0a' > F
+'\x0a' > F
+@ istitle T>? unset
+'\xe9\U0001f600' > F
+'\xc9a\xe9\xe9a\xe9\xe9' > T
+'\xe9\u4e00aaaa' > F
+'\u4e00\U0001f600\xc9\xc9\U0001f600' > F
+'\U0001f600\xe9\U0001f600' > F
+@ istitle T>? nan
+- > F
+@ istitle T>? nan
+- > F
+@ istitle T>? nan
+'\x09bB\x0a\x0dZ\x20\x09\x09z1' > F
+'\x20' > F
+'ba\x0aA' > F
+'A\x0d1a1BbAzb\x0azA\x0dA1' > F
+'Aab\x20\x0dAa\x0aBZzB\x09\x0dbb\x09zA\x0d1B\x0911b\x0dB' > F
+@ istitle T>? other
+-
+! ValueError: Cannot use the istitle function with a null that is not a nan-like value
+@ istitle T>? other
+-
+! ValueError: Cannot use the istitle function with a null that is not a nan-like value
+@ istitle T>? other
+'ab' > F
+'aababb' > F
+'a' > F
+'abaaaaaa' > F
+'bbaa' > F
+@ istitle T>? 'na'
+- > F
+@ istitle T>? 'na'
+- > F
+@ istitle T>? 'na'
+'a\x00ba' > F
+'' > F
+'\x00' > F
+'ba\x00\x00' > F
+'baa\x00' > F
+@ isupper T>? unset
+'\x09\x09a\x0a' > F
+'\x20a\x09\x20' > F
+'\x0a\x09\x20\x0a' > F
+'' > F
+'a' > F
+@ isupper T>? nan
+- > F
+@ isupper T>? nan
+- > F
+@ isupper T>? nan
+'+-+0\x20-0' > F
+'' > F
+'+\x201-++1' > F
+'\x20000a11a' > F
+'-1+' > F
+@ isupper T>? other
+-
+! ValueError: Cannot use the isupper function with a null that is not a nan-like value
+@ isupper T>? other
+-
+! ValueError: Cannot use the isupper function with a null that is not a nan-like value
+@ isupper T>? other
+'\u4e00\U0001f600' > F
+'a\xc9\u4e00a\U0001f600\xe9a\U0001f600\xc9a\u4e00\u4e00\U0001f600\u4e00\u4e00\U0001f600\xc9\xe9\xe9aa\xe9\xc9\xe9\xe9\u4e00\U0001f600\U0001f600\xc9' > F
+'\u4e00\U0001f600\u4e00\xc9\xc9\u4e00a' > F
+'\U0001f600' > F
+'\U0001f600\xc9' > T
+@ isupper T>? 'na'
+- > F
+@ isupper T>? 'na'
+- > F
+@ isupper T>? 'na'
+'aabbbbabbbababbbabbaba' > F
+'babababbaabbaabbaabaababababa' > F
+'baabbaabbab' > F
+'aaabaaaababbaabaabbbaaa' > F
+'aaabbaaababaabbbaaaaaa' > F
+@ islower T>? unset
+'\xc9\U0001f600\U0001f600' > F
+'\xe9\u4e00a' > T
+'a\u4e00' > T
+'' > F
+'a\xc9\xc9\u4e00' > F
+@ islower T>? nan
+- > F
+@ islower T>? nan
+- > F
+@ islower T>? nan
+'\xbdB\xb2\x85a\u0345' > F
+'\x1c\xbd\x1c\x85\xaaB\x85' > F
+'B' > F
+'\x85\u3000\u0345\u01c5\u0661B' > F
+'\x85\u3000\xbd' > F
+@ islower T>? other
+-
+! ValueError: Cannot use the islower function with a null that is not a nan-like value
+@ islower T>? other
+-
+! ValueError: Cannot use the islower function with a null that is not a nan-like value
+@ islower T>? other
+'\x0dA\x09\x20zb1' > F
+'\x20azbbZ1z' > F
+'1' > F
+'Aa\x201b' > F
+'' > F
+@ islower T>? 'na'
+- > T
+@ islower T>? 'na'
+- > T
+@ islower T>? 'na'
+'' > F
+'\x20babz' > T
+'\x091\x0azAb\x0ab' > F
+'\x0dzaa' > T
+'' > F
+@ str_len T>p unset
+'' > 0
+'-' > 1
+'-aaa' > 4
+'10-' > 3
+'a\x200' > 3
+@ str_len T>p nan
+-
+! ValueError: The length of a null string is undefined
+@ str_len T>p nan
+-
+! ValueError: The length of a null string is undefined
+@ str_len T>p nan
+'' > 0
+'aab' > 3
+'bb' > 2
+'a' > 1
+'a' > 1
+@ str_len T>p other
+-
+! ValueError: The length of a null string is undefined
+@ str_len T>p other
+-
+! ValueError: The length of a null string is undefined
+@ str_len T>p other
+'\x20' > 1
+'\x20' > 1
+'a\x20\x20\x09a' > 5
+'\x20\x20a\x20' > 4
+'' > 0
+@ str_len T>p 'na'
+- > 2
+@ str_len T>p 'na'
+- > 2
+@ str_len T>p 'na'
+'\x0a\x09a\x20\x0aa' > 6
+'\x20a\x09\x09\x09' > 5
+'' > 0
+'a\x09\x20\x09\x0a\x09\x0a\x09' > 8
+'\x20\x09\x0a\x20\x20' > 5
+@ str_len T>p ''
+- > 0
+@ str_len T>p ''
+- > 0
+@ str_len T>p ''
+'00a0' > 4
+'\x20\x20\x20' > 3
+'' > 0
+'-+-' > 3
+'a1--' > 4
+@ minimum TT>T unset
+'a\x1c\xbd\x85\xb2\x85\u3000' '' > ''
+'a\u0345\x85aa\x1c\u3000' '\u3000' > 'a\u0345\x85aa\x1c\u3000'
+'\u3000\u0345\u01c5\xaaB\u0661\u0661B' '' > ''
+'\u01c5' '\x1c\x1c\xbd\u0661\u0345BB' > '\x1c\x1c\xbd\u0661\u0345BB'
+'\u01c5\u0345\xbd\xbd\u0661a\u01c5' '\u0661a\u01c5' > '\u01c5\u0345\xbd\xbd\u0661a\u01c5'
+@ minimum TT>T nan
+- '\x0db\x20B\x09B1' > '\x0db\x20B\x09B1'
+@ minimum TT>T nan
+'\x20B\x0aa\x0a' - > '\x20B\x0aa\x0a'
+@ minimum TT>T nan
+- - > -
+@ minimum TT>T nan
+'\x09' '\x09' > '\x09'
+'' '' > ''
+'' '' > ''
+'A1' 'Z' > 'A1'
+'' '' > ''
+@ minimum TT>T other
+- '\x20aa\x200a0010+-1+\x20a\x20+'
+! ValueError: Cannot compare null that is not a nan-like value
+@ minimum TT>T other
+'00a0+aa1++11-' -
+! ValueError: Cannot compare null that is not a nan-like value
+@ minimum TT>T other
+- -
+! ValueError: Cannot compare null that is not a nan-like value
+@ minimum TT>T other
+'\x20\x200+0\x20+00' '\x20\x200+0\x20+00' > '\x20\x200+0\x20+00'
+'0-a101\x20-+0\x2010+\x200+a0110---+a0+' '0-a101\x20-+0\x2010+\x200+a0110---+a0+' > '0-a101\x20-+0\x2010+\x200+a0110---+a0+'
+'\x200' '++aa11a0\x201-001a-1\x20a-\x20-1a-a+0' > '\x200'
+'\x20+\x20aa-a1+1+01-01+\x20' '-01+\x20' > '\x20+\x20aa-a1+1+01-01+\x20'
+'a\x2011+++-' '++-' > '++-'
+@ minimum TT>T 'na'
+- 'a' > 'a'
+@ minimum TT>T 'na'
+'aaba' - > 'aaba'
+@ minimum TT>T 'na'
+- - > 'na'
+@ minimum TT>T 'na'
+'bba' 'ab' > 'ab'
+'aa' 'bb' > 'aa'
+'bbb' 'bbb' > 'bbb'
+'aaa' 'bab' > 'aaa'
+'a' 'a' > 'a'
+@ maximum TT>T unset
+'bbab' 'aaba' > 'bbab'
+'b' 'bbaa' > 'bbaa'
+'bbbb' 'bbbb' > 'bbbb'
+'' '' > ''
+'bbaa' '' > 'bbaa'
+@ maximum TT>T nan
+- 'bbb' > -
+@ maximum TT>T nan
+'b' - > -
+@ maximum TT>T nan
+- - > -
+@ maximum TT>T nan
+'b\x00aa' '' > 'b\x00aa'
+'\x00\x00' 'b' > 'b'
+'baa' 'a\x00' > 'baa'
+'a' '\x00aa' > 'a'
+'' '' > ''
+@ maximum TT>T other
+- '\x0a\x0d\x20B1\x0dbz\x0a1z'
+! ValueError: Cannot compare null that is not a nan-like value
+@ maximum TT>T other
+'\x0d\x20A\x0aba\x0911ZBZ\x0aaZB1BB\x09aZ' -
+! ValueError: Cannot compare null that is not a nan-like value
+@ maximum TT>T other
+- -
+! ValueError: Cannot compare null that is not a nan-like value
+@ maximum TT>T other
+'ZzBba\x0dz' '\x09' > 'ZzBba\x0dz'
+'B\x0d1\x20\x0a\x20ba' 'ZBZ\x0dZZaabZ' > 'ZBZ\x0dZZaabZ'
+'bbZA\x0aA\x09aB\x0aZaab\x09a1\x09AAa\x09\x09\x20\x0d\x0a\x0aAZ' 'aB\x0aZaab\x09a1\x09AAa\x09\x09\x20\x0d' > 'bbZA\x0aA\x09aB\x0aZaab\x09a1\x09AAa\x09\x09\x20\x0d\x0a\x0aAZ'
+'1B\x0a\x0a\x091\x0dz\x0d\x09AZa\x09\x09Aaz1\x0a\x201bAbBba\x20' '1B\x0a\x0a\x091\x0dz\x0d\x09AZa\x09\x09Aaz1\x0a\x201bAbBba\x20' > '1B\x0a\x0a\x091\x0dz\x0d\x09AZa\x09\x09Aaz1\x0a\x201bAbBba\x20'
+'ab\x0a' 'ab\x0a' > 'ab\x0a'
+@ maximum TT>T 'na'
+- '+1001+a-0\x200\x20+100\x20a\x2010' > 'na'
+@ maximum TT>T 'na'
+'aa1\x200\x20-\x20\x20-\x200' - > 'na'
+@ maximum TT>T 'na'
+- - > 'na'
+@ maximum TT>T 'na'
+'+1+0-1-\x20-+--+a\x20-\x20\x2011' '1+0-1-\x20-+--+a\x20-\x20\x20' > '1+0-1-\x20-+--+a\x20-\x20\x20'
+'1-1+1a0\x20\x200\x201\x200+11' '1-1+1a0\x20\x200\x201\x200+11' > '1-1+1a0\x20\x200\x201\x200+11'
+'1-1110--1\x20-+aa' '1-1110--1\x20-+aa' > '1-1110--1\x20-+aa'
+'00-\x20\x200a-0aa1+-a1\x20\x20' '\x20\x20' > '00-\x20\x200a-0aa1+-a1\x20\x20'
+'\x20\x20+\x20--\x20a' '--\x20a' > '--\x20a'
+@ add TT>T unset
+'b\x0dzZa1\x09\x09\x091BB\x0d\x0dB\x20A\x0a1ZBz11' 'Bz11' > 'b\x0dzZa1\x09\x09\x091BB\x0d\x0dB\x20A\x0a1ZBz11Bz11'
+'BaBb' 'Bb' > 'BaBbBb'
+'\x20b\x20zAA\x0dZB11AB\x20AaAbAZ11az' 'zAA\x0dZB11AB\x20AaAbAZ11az' > '\x20b\x20zAA\x0dZB11AB\x20AaAbAZ11azzAA\x0dZB11AB\x20AaAbAZ11az'
+'\x201zAA\x0dzbB\x0d\x0aABzBB\x09\x09\x20\x09' '\x201zAA\x0dzbB\x0d\x0aABzBB\x09\x09\x20\x09' > '\x201zAA\x0dzbB\x0d\x0aABzBB\x09\x09\x20\x09\x201zAA\x0dzbB\x0d\x0aABzBB\x09\x09\x20\x09'
+'\x20\x0aAB\x0dZZ\x09\x0d\x20\x091\x20\x20aB1A\x0az1BBZ' 'Z' > '\x20\x0aAB\x0dZZ\x09\x0d\x20\x091\x20\x20aB1A\x0az1BBZZ'
+@ add TT>T nan
+- 'B\xbd\xaa\u0661Ba\xbdB\x85\u01c5\u0661\u3000\x1c\x85' > -
+@ add TT>T nan
+'\xaa\xaa\xb2\x1caaB\x1c\xbd\xbd\x1ca\u0661\xbd\xb2\u01c5\u3000aa\u01c5\x1c\xaa\xaa\u3000\u3000aB\u01c5' - > -
+@ add TT>T nan
+- - > -
+@ add TT>T nan
+'\xb2\xbd\xbd\xbd\xbd\x1c\x1c' '\x1c\x1c' > '\xb2\xbd\xbd\xbd\xbd\x1c\x1c\x1c\x1c'
+'\u01c5\x1ca\u0345B\u01c5a\u3000\u01c5\xb2\xbd\u0661' '\u01c5\xb2\xbd\u0661' > '\u01c5\x1ca\u0345B\u01c5a\u3000\u01c5\xb2\xbd\u0661\u01c5\xb2\xbd\u0661'
+'' '' > ''
+'\u3000\u3000\u0661\u0345\x1c\u01c5\x85\u01c5\u0661\x85\u01c5\xaa\u0661\u0345\u0661\x1c\u0345\xbd\x85\u0345\u0661\xaa\x1cB\u01c5B\x85\xb2\x85\u3000' '\u0345\x1c\u01c5\x85\u01c5\u0661\x85\u01c5\xaa\u0661\u0345' > '\u3000\u3000\u0661\u0345\x1c\u01c5\x85\u01c5\u0661\x85\u01c5\xaa\u0661\u0345\u0661\x1c\u0345\xbd\x85\u0345\u0661\xaa\x1cB\u01c5B\x85\xb2\x85\u3000\u0345\x1c\u01c5\x85\u01c5\u0661\x85\u01c5\xaa\u0661\u0345'
+'\u0345\u0345\xb2\xb2\xbd\xaa\u01c5\xbd' '\u01c5\xbd' > '\u0345\u0345\xb2\xb2\xbd\xaa\u01c5\xbd\u01c5\xbd'
+@ add TT>T other
+- '\U0001f600\xe9\U0001f600'
+! ValueError: Cannot add null that is not a nan-like value
+@ add TT>T other
+'\xc9aa\xc9\xc9\u4e00\U0001f600\u4e00\u4e00' -
+! ValueError: Cannot add null that is not a nan-like value
+@ add TT>T other
+- -
+! ValueError: Cannot add null that is not a nan-like value
+@ add TT>T other
+'\xc9\U0001f600a\xe9aa\u4e00\u4e00\U0001f600\xc9\u4e00aa' '\xc9\U0001f600a\xe9aa\u4e00\u4e00\U0001f600\xc9\u4e00aa' > '\xc9\U0001f600a\xe9aa\u4e00\u4e00\U0001f600\xc9\u4e00aa\xc9\U0001f600a\xe9aa\u4e00\u4e00\U0001f600\xc9\u4e00aa'
+'a\U0001f600\u4e00\xc9\u4e00\xc9\u4e00\xe9a\U0001f600a\xe9\xc9a\U0001f600\u4e00\U0001f600a\U0001f600\u4e00\U0001f600' 'aa\u4e00a\xe9\xc9\xe9aa\U0001f600\U0001f600\xc9a' > 'a\U0001f600\u4e00\xc9\u4e00\xc9\u4e00\xe9a\U0001f600a\xe9\xc9a\U0001f600\u4e00\U0001f600a\U0001f600\u4e00\U0001f600aa\u4e00a\xe9\xc9\xe9aa\U0001f600\U0001f600\xc9a'
+'\xe9\xc9a\xe9\u4e00\U0001f600\xc9\u4e00\u4e00a\u4e00\u4e00\U0001f600\U0001f600' '\U0001f600\U0001f600' > '\xe9\xc9a\xe9\u4e00\U0001f600\xc9\u4e00\u4e00a\u4e00\u4e00\U0001f600\U0001f600\U0001f600\U0001f600'
+'\U0001f600\xe9\U0001f600\u4e00\u4e00\xe9a\u4e00\xc9\U0001f600\xe9\U0001f600\xc9\xc9' '\xc9\xc9' > '\U0001f600\xe9\U0001f600\u4e00\u4e00\xe9a\u4e00\xc9\U0001f600\xe9\U0001f600\xc9\xc9\xc9\xc9'
+'\xc9a\xc9\xe9aa\xe9\u4e00a\u4e00\U0001f600\xe9\u4e00a\U0001f600\xc9\u4e00\xc9a\U0001f600\u4e00\xc9\xe9' '\U0001f600\xe9\u4e00a\U0001f600\xc9\u4e00\xc9a\U0001f600\u4e00\xc9\xe9' > '\xc9a\xc9\xe9aa\xe9\u4e00a\u4e00\U0001f600\xe9\u4e00a\U0001f600\xc9\u4e00\xc9a\U0001f600\u4e00\xc9\xe9\U0001f600\xe9\u4e00a\U0001f600\xc9\u4e00\xc9a\U0001f600\u4e00\xc9\xe9'
+@ add TT>T 'na'
+- '1a+a0\x20' > 'na1a+a0\x20'
+@ add TT>T 'na'
+'0aa0\x20' - > '0aa0\x20na'
+@ add TT>T 'na'
+- - > 'nana'
+@ add TT>T 'na'
+'110a+' '1' > '110a+1'
+'0-01aa\x20-' '0-01aa\x20-' > '0-01aa\x20-0-01aa\x20-'
+'+-' '-' > '+--'
+'+-\x20-01' '+1' > '+-\x20-01+1'
+'11' '11' > '1111'
+@ add TT>T ''
+- '\xe9\xe9a\xc9\xc9\xc9\u4e00' > '\xe9\xe9a\xc9\xc9\xc9\u4e00'
+@ add TT>T ''
+'\xc9\xe9\xc9\xc9a\U0001f600' - > '\xc9\xe9\xc9\xc9a\U0001f600'
+@ add TT>T ''
+- - > ''
+@ add TT>T ''
+'' '' > ''
+'\U0001f600\U0001f600a' '' > '\U0001f600\U0001f600a'
+'aa\u4e00' 'aa\u4e00' > 'aa\u4e00aa\u4e00'
+'\U0001f600\U0001f600\xe9\xc9\u4e00\xe9' '\U0001f600\U0001f600\xe9\xc9\u4e00\xe9' > '\U0001f600\U0001f600\xe9\xc9\u4e00\xe9\U0001f600\U0001f600\xe9\xc9\u4e00\xe9'
+'a' '\U0001f600a\U0001f600\u4e00aa\U0001f600' > 'a\U0001f600a\U0001f600\u4e00aa\U0001f600'
+@ multiply Tl>T unset
+'aaa\xe9\u4e00\xe9a\u4e00\xc9\U0001f600\U0001f600\xc9\u4e00\xe9\u4e00\U0001f600a\xe9\u4e00\U0001f600\U0001f600\xc9\U0001f600\u4e00\u4e00' -1 > ''
+'\u4e00\U0001f600\u4e00\xc9\U0001f600\U0001f600a\xc9a\U0001f600\U0001f600a\u4e00\u4e00\u4e00\xe9\xc9a\xc9\xe9\xc9\u4e00a\xe9a\xc9\xc9\U0001f600' 0 > ''
+'\U0001f600\xe9\xc9\xc9\u4e00\xc9\u4e00\U0001f600\U0001f600\xc9\xe9' 2 > '\U0001f600\xe9\xc9\xc9\u4e00\xc9\u4e00\U0001f600\U0001f600\xc9\xe9\U0001f600\xe9\xc9\xc9\u4e00\xc9\u4e00\U0001f600\U0001f600\xc9\xe9'
+'\u4e00\xc9\xc9\u4e00\xe9\u4e00\U0001f600\u4e00\xe9\U0001f600\U0001f600\u4e00\xc9\xc9\u4e00\xe9\xe9\U0001f600\xc9\xc9\xe9\xc9a\u4e00\u4e00\xc9\xe9' 2 > '\u4e00\xc9\xc9\u4e00\xe9\u4e00\U0001f600\u4e00\xe9\U0001f600\U0001f600\u4e00\xc9\xc9\u4e00\xe9\xe9\U0001f600\xc9\xc9\xe9\xc9a\u4e00\u4e00\xc9\xe9\u4e00\xc9\xc9\u4e00\xe9\u4e00\U0001f600\u4e00\xe9\U0001f600\U0001f600\u4e00\xc9\xc9\u4e00\xe9\xe9\U0001f600\xc9\xc9\xe9\xc9a\u4e00\u4e00\xc9\xe9'
+'a\xe9\u4e00\xc9' -1 > ''
+@ multiply Tl>T nan
+- 2 > -
+@ multiply Tl>T nan
+- 1 > -
+@ multiply Tl>T nan
+'\x0a' 0 > ''
+'a\x09a' 2 > 'a\x09aa\x09a'
+'' 1 > ''
+'\x20\x20\x20' 2 > '\x20\x20\x20\x20\x20\x20'
+'aa' 3 > 'aaaaaa'
+@ multiply Tl>T other
+- 1
+! TypeError: Cannot multiply null that is not a nan-like value
+@ multiply Tl>T other
+- 2
+! TypeError: Cannot multiply null that is not a nan-like value
+@ multiply Tl>T other
+'' 2 > ''
+'a\x09\x0a\x09\x09\x09\x0aa\x0a\x09\x20\x20\x20\x0aa\x09\x20\x0a\x20\x09\x20\x09\x20a\x09\x20' 2 > 'a\x09\x0a\x09\x09\x09\x0aa\x0a\x09\x20\x20\x20\x0aa\x09\x20\x0a\x20\x09\x20\x09\x20a\x09\x20a\x09\x0a\x09\x09\x09\x0aa\x0a\x09\x20\x20\x20\x0aa\x09\x20\x0a\x20\x09\x20\x09\x20a\x09\x20'
+'\x20\x20\x0a\x09\x09\x09a\x09\x09\x0a\x09\x09\x0a\x20aa\x0a\x0a\x09\x0a\x09\x20aa\x09\x0a' 2 > '\x20\x20\x0a\x09\x09\x09a\x09\x09\x0a\x09\x09\x0a\x20aa\x0a\x0a\x09\x0a\x09\x20aa\x09\x0a\x20\x20\x0a\x09\x09\x09a\x09\x09\x0a\x09\x09\x0a\x20aa\x0a\x0a\x09\x0a\x09\x20aa\x09\x0a'
+'a\x09\x0a\x20a\x20\x0a\x0a\x0aaa\x0a\x20a\x20\x0a\x20\x20a\x20\x20\x0aa\x20' 3 > 'a\x09\x0a\x20a\x20\x0a\x0a\x0aaa\x0a\x20a\x20\x0a\x20\x20a\x20\x20\x0aa\x20a\x09\x0a\x20a\x20\x0a\x0a\x0aaa\x0a\x20a\x20\x0a\x20\x20a\x20\x20\x0aa\x20a\x09\x0a\x20a\x20\x0a\x0a\x0aaa\x0a\x20a\x20\x0a\x20\x20a\x20\x20\x0aa\x20'
+'\x09a\x0a\x20\x20aa\x0aa\x20\x09\x0aa\x0a' 0 > ''
+@ multiply Tl>T 'na'
+- 1 > 'na'
+@ multiply Tl>T 'na'
+- -1 > ''
+@ multiply Tl>T 'na'
+'\x0a\x09\x0a\x09\x20\x09\x09' 2 > '\x0a\x09\x0a\x09\x20\x09\x09\x0a\x09\x0a\x09\x20\x09\x09'
+'\x20\x09' 1 > '\x20\x09'
+'\x09\x0a\x20\x09\x09' 2 > '\x09\x0a\x20\x09\x09\x09\x0a\x20\x09\x09'
+'\x20\x0a' 0 > ''
+'\x20\x0a\x0a\x20' 0 > ''
+@ multiply lT>T unset
+3 'B\x85\xbd\x85' > 'B\x85\xbd\x85B\x85\xbd\x85B\x85\xbd\x85'
+1 '\x85\x85\u3000\xb2' > '\x85\x85\u3000\xb2'
+1 '\x85' > '\x85'
+0 '' > ''
+0 '\u0661\xaa\xbd' > ''
+@ multiply lT>T nan
+0 - > -
+@ multiply lT>T nan
+-1 - > -
+@ multiply lT>T nan
+3 '\x20\x0d\x0d\x20\x09bBBAa1baz' > '\x20\x0d\x0d\x20\x09bBBAa1baz\x20\x0d\x0d\x20\x09bBBAa1baz\x20\x0d\x0d\x20\x09bBBAa1baz'
+3 '\x0db1' > '\x0db1\x0db1\x0db1'
+-1 'a\x091\x20Z\x20\x20AZazbA\x09z\x09aa\x09azabBz\x20B' > ''
+1 'AZbZbAAZ\x20bBa1zZ\x201\x0abB\x09\x0dZ1b\x0az\x0d' > 'AZbZbAAZ\x20bBa1zZ\x201\x0abB\x09\x0dZ1b\x0az\x0d'
+2 'a\x20Ab\x09zA\x09ab1abAz1\x20\x0d' > 'a\x20Ab\x09zA\x09ab1abAz1\x20\x0da\x20Ab\x09zA\x09ab1abAz1\x20\x0d'
+@ multiply lT>T other
+0 -
+! TypeError: Cannot multiply null that is not a nan-like value
+@ multiply lT>T other
+2 -
+! TypeError: Cannot multiply null that is not a nan-like value
+@ multiply lT>T other
+1 'a10\x20' > 'a10\x20'
+1 'a\x20\x20\x201-\x201' > 'a\x20\x20\x201-\x201'
+-1 '+0' > ''
+2 '1' > '11'
+0 'a+a1' > ''
+@ multiply lT>T 'na'
+3 - > 'nanana'
+@ multiply lT>T 'na'
+3 - > 'nanana'
+@ multiply lT>T 'na'
+-1 '\u0661\x1c' > ''
+0 '\xbd\xb2B\xb2\xbd\x85\xbd\u3000\xbd\x1c\u01c5B\xaa\u3000\u0661\u3000\x85\xb2\xb2' > ''
+1 '\u01c5\u3000' > '\u01c5\u3000'
+3 'B\x1ca\u3000B\xb2\u3000\u3000\xaa\u0661\xbd\u0661\xbd\u01c5\xaa\x85\x1c\xb2\x85\u0345\u0661' > 'B\x1ca\u3000B\xb2\u3000\u3000\xaa\u0661\xbd\u0661\xbd\u01c5\xaa\x85\x1c\xb2\x85\u0345\u0661B\x1ca\u3000B\xb2\u3000\u3000\xaa\u0661\xbd\u0661\xbd\u01c5\xaa\x85\x1c\xb2\x85\u0345\u0661B\x1ca\u3000B\xb2\u3000\u3000\xaa\u0661\xbd\u0661\xbd\u01c5\xaa\x85\x1c\xb2\x85\u0345\u0661'
+-1 '\u0661\x1c\u0661B\x85aa\u01c5\u3000\xaa\u0345\xbd\xb2\xb2\u3000\u0661\u0345\x1c\u3000\xb2\x1ca\x1c\xb2a\x1c\x1c\u01c5B\xbd' > ''
+@ multiply TL>T unset
+'100-1+aa\x20\x2011--1a1aa-' 0 > ''
+'11\x20-+--' 2 > '11\x20-+--11\x20-+--'
+'01' 0 > ''
+'0\x20+-+\x20\x20a\x200\x201++\x200aa\x20-1a\x20' 2 > '0\x20+-+\x20\x20a\x200\x201++\x200aa\x20-1a\x200\x20+-+\x20\x20a\x200\x201++\x200aa\x20-1a\x20'
+'--a\x20001+\x20\x20a+10--1aa1' 0 > ''
+@ multiply TL>T nan
+- 3 > -
+@ multiply TL>T nan
+- 0 > -
+@ multiply TL>T nan
+'' 1 > ''
+'-' 3 > '---'
+'\x200' 3 > '\x200\x200\x200'
+'1+-' 1 > '1+-'
+'1\x20' 3 > '1\x201\x201\x20'
+@ multiply TL>T other
+- 0
+! TypeError: Cannot multiply null that is not a nan-like value
+@ multiply TL>T other
+- 0
+! TypeError: Cannot multiply null that is not a nan-like value
+@ multiply TL>T other
+'\xe9\u4e00\xc9\u4e00a' 2 > '\xe9\u4e00\xc9\u4e00a\xe9\u4e00\xc9\u4e00a'
+'\u4e00\U0001f600a\u4e00\xe9' 3 > '\u4e00\U0001f600a\u4e00\xe9\u4e00\U0001f600a\u4e00\xe9\u4e00\U0001f600a\u4e00\xe9'
+'\xe9\xe9\xe9\xe9\xe9a\xc9\u4e00' 2 > '\xe9\xe9\xe9\xe9\xe9a\xc9\u4e00\xe9\xe9\xe9\xe9\xe9a\xc9\u4e00'
+'\u4e00\xc9\u4e00' 1 > '\u4e00\xc9\u4e00'
+'\xc9\U0001f600' 3 > '\xc9\U0001f600\xc9\U0001f600\xc9\U0001f600'
+@ multiply TL>T 'na'
+- 3 > 'nanana'
+@ multiply TL>T 'na'
+- 1 > 'na'
+@ multiply TL>T 'na'
+'1' 0 > ''
+'0' 3 > '000'
+'-aa-' 2 > '-aa--aa-'
+'a' 1 > 'a'
+'+1' 2 > '+1+1'
+@ multiply LT>T unset
+3 '\u01c5\xbd\u01c5\u01c5\u01c5\xaa' > '\u01c5\xbd\u01c5\u01c5\u01c5\xaa\u01c5\xbd\u01c5\u01c5\u01c5\xaa\u01c5\xbd\u01c5\u01c5\u01c5\xaa'
+0 '\x1c' > ''
+1 '\u0345\x1c\xbd\u0661\x85' > '\u0345\x1c\xbd\u0661\x85'
+1 'B' > 'B'
+0 'B\xbdBa\u01c5' > ''
+@ multiply LT>T nan
+1 - > -
+@ multiply LT>T nan
+0 - > -
+@ multiply LT>T nan
+1 '1-+a+' > '1-+a+'
+0 'a-+a' > ''
+0 '-0a-' > ''
+0 '+0' > ''
+0 '' > ''
+@ multiply LT>T other
+3 -
+! TypeError: Cannot multiply null that is not a nan-like value
+@ multiply LT>T other
+2 -
+! TypeError: Cannot multiply null that is not a nan-like value
+@ multiply LT>T other
+0 'b1\x09\x20zabza\x20\x0a\x0dzb\x20Zb' > ''
+0 '\x0azZ\x0dbAa' > ''
+3 '\x0aa\x0a1\x0d\x09bZAZAa\x20\x0ab' > '\x0aa\x0a1\x0d\x09bZAZAa\x20\x0ab\x0aa\x0a1\x0d\x09bZAZAa\x20\x0ab\x0aa\x0a1\x0d\x09bZAZAa\x20\x0ab'
+3 '1\x20ZAAAzbbZ1z' > '1\x20ZAAAzbbZ1z1\x20ZAAAzbbZ1z1\x20ZAAAzbbZ1z'
+2 'b\x0d1z\x0d\x09' > 'b\x0d1z\x0d\x09b\x0d1z\x0d\x09'
+@ multiply LT>T 'na'
+2 - > 'nana'
+@ multiply LT>T 'na'
+1 - > 'na'
+@ multiply LT>T 'na'
+3 'aa\x00' > 'aa\x00aa\x00aa\x00'
+3 '\x00\x00a' > '\x00\x00a\x00\x00a\x00\x00a'
+3 'a' > 'aaa'
+0 '' > ''
+2 '\x00' > '\x00\x00'
+@ find TTll>p unset
+'' '' 0 9223372036854775807 > 0
+'\x00\x00' '\x00\x00' -4 -3 > -1
+'bbbbbbab' '' -5 -10 > -1
+'aaa\x00\x00\x00bb' 'aa' 0 9223372036854775807 > 0
+'\x00b' '\x00b' -4 -1 > -1
+@ find TTll>p nan
+- 'a\x00' 1 -13
+! ValueError: 'find' not supported for null values that are not strings.
+@ find TTll>p nan
+'aaab\x00b' - 7 -4
+! ValueError: 'find' not supported for null values that are not strings.
+@ find TTll>p nan
+- - 0 9223372036854775807
+! ValueError: 'find' not supported for null values that are not strings.
+@ find TTll>p nan
+'b\x00aa\x00baab\x00b\x00b\x00' '\x00b\x00' -13 16 > 9
+'aa\x00\x00\x00\x00b\x00a\x00a\x00\x00b\x00\x00\x00\x00\x00b\x00a\x00aa\x00' '\x00b' -4 12 > -1
+'\x00\x00bbbbaa\x00bbaaa\x00' 'bb' 0 9223372036854775807 > 2
+'\x00a\x00\x00\x00b\x00ba\x00b\x00a\x00\x00\x00\x00\x00\x00a\x00a' '\x00' 5 -10 > 6
+'a\x00\x00a\x00a\x00abaabbbaa\x00' 'a\x00' 0 9223372036854775807 > 0
+@ find TTll>p other
+- 'b' 5 8
+! ValueError: 'find' not supported for null values that are not strings.
+@ find TTll>p other
+'aba' - -4 1
+! ValueError: 'find' not supported for null values that are not strings.
+@ find TTll>p other
+- - 9223372036854775807 4
+! ValueError: 'find' not supported for null values that are not strings.
+@ find TTll>p other
+'aaaababaabaaabbbbabbbabab' 'a' 10 9223372036854775807 > 10
+'babaabaaaaababab' 'a' 13 14 > -1
+'ababbaaabaabaababb' 'aba' 13 6 > -1
+'a' '' 0 0 > 0
+'baaabaabaabbbaab' '' 0 9223372036854775807 > 0
+@ find TTll>p 'na'
+- '\x0a' 1 1 > -1
+@ find TTll>p 'na'
+'z' - 1 2 > -1
+@ find TTll>p 'na'
+- - 0 9223372036854775807 > 0
+@ find TTll>p 'na'
+'AZ' 'AZ' 0 9223372036854775807 > 0
+'' '' 1 1 > -1
+'B' 'B' 3 -3 > -1
+'B' '' 2 3 > -1
+'az' '' 0 9223372036854775807 > 0
+@ rfind TTll>p unset
+'+\x2011\x20' '' 0 9223372036854775807 > 5
+'\x20\x20-1-' '' 4 -3 > -1
+'\x20+' '' 0 9223372036854775807 > 2
+'' '' 2 -1 > -1
+'--+-a0-' '0-' -6 9 > 5
+@ rfind TTll>p nan
+- 'B' 0 9223372036854775807
+! ValueError: 'rfind' not supported for null values that are not strings.
+@ rfind TTll>p nan
+'A' - -3 0
+! ValueError: 'rfind' not supported for null values that are not strings.
+@ rfind TTll>p nan
+- - 0 9223372036854775807
+! ValueError: 'rfind' not supported for null values that are not strings.
+@ rfind TTll>p nan
+'a\x0da' '\x0da' 5 -3 > -1
+'z' 'z' 0 9223372036854775807 > 0
+'ab\x09' 'b\x09' 4 -1 > -1
+'\x20zA' '' 0 9223372036854775807 > 3
+'B\x0d\x0a' '' -3 3 > 3
+@ rfind TTll>p other
+- '' 9223372036854775807 2
+! ValueError: 'rfind' not supported for null values that are not strings.
+@ rfind TTll>p other
+'\xc9' - 0 9223372036854775807
+! ValueError: 'rfind' not supported for null values that are not strings.
+@ rfind TTll>p other
+- - -7 -3
+! ValueError: 'rfind' not supported for null values that are not strings.
+@ rfind TTll>p other
+'\U0001f600\xe9\u4e00\U0001f600a\xe9' '\U0001f600' -7 -7 > -1
+'a\xe9\xe9\u4e00\u4e00\xe9' '\u4e00' -5 -2 > 3
+'\xe9\xc9\u4e00\u4e00\u4e00\u4e00\xe9a' '\xc9\u4e00' -7 3 > 1
+'aa\u4e00\u4e00' '\u4e00' 0 9223372036854775807 > 3
+'\u4e00\xc9\xc9\xc9aa' 'a' 0 9223372036854775807 > 5
+@ rfind TTll>p 'na'
+- '' 0 9223372036854775807 > 2
+@ rfind TTll>p 'na'
+'1' - 9223372036854775807 3 > -1
+@ rfind TTll>p 'na'
+- - 0 9223372036854775807 > 0
+@ rfind TTll>p 'na'
+'\x0d' '' -3 -2 > 0
+'' '' 0 9223372036854775807 > 0
+'Az' '' -3 -1 > 1
+'' '' 0 1 > 0
+'' '' 0 9223372036854775807 > 0
+@ index TTll>p unset
+'\x85\u0661a' '' 0 9223372036854775807 > 0
+'\u3000a\x1c' '\x1c' 0 9223372036854775807 > 2
+'\x85\xbd\xaa' '' 0 9223372036854775807 > 0
+'\x85\u01c5a' '' 0 9223372036854775807 > 0
+'\xb2\x1ca' '\xb2\x1c' 0 9223372036854775807 > 0
+@ index TTll>p nan
+- 'a' 0 9223372036854775807
+! ValueError: 'index' not supported for null values that are not strings.
+@ index TTll>p nan
+'\x0a\x0a\x0a\x0aaa\x09' - 0 9223372036854775807
+! ValueError: 'index' not supported for null values that are not strings.
+@ index TTll>p nan
+- - 0 9223372036854775807
+! ValueError: 'index' not supported for null values that are not strings.
+@ index TTll>p nan
+'\x20\x20\x09\x20\x09\x09' '' 0 9223372036854775807 > 0
+'' '' 0 9223372036854775807 > 0
+'' '' 0 9223372036854775807 > 0
+'\x20aaa\x0a\x09' 'a' 0 9223372036854775807 > 1
+'' '' 0 9223372036854775807 > 0
+@ index TTll>p other
+- 'ba' 0 9223372036854775807
+! ValueError: 'index' not supported for null values that are not strings.
+@ index TTll>p other
+'' - 0 9223372036854775807
+! ValueError: 'index' not supported for null values that are not strings.
+@ index TTll>p other
+- - 0 9223372036854775807
+! ValueError: 'index' not supported for null values that are not strings.
+@ index TTll>p other
+'' '' 0 9223372036854775807 > 0
+'bab' 'b' 0 9223372036854775807 > 0
+'bbba' 'ba' 0 9223372036854775807 > 2
+'b' 'b' 0 9223372036854775807 > 0
+'abb' 'bb' 0 9223372036854775807 > 1
+@ index TTll>p 'na'
+- '\x00a' 0 9223372036854775807
+! ValueError: substring not found
+@ index TTll>p 'na'
+'aba\x00b\x00bb' - 0 9223372036854775807
+! ValueError: substring not found
+@ index TTll>p 'na'
+- - 0 9223372036854775807 > 0
+@ index TTll>p 'na'
+'a\x00aba\x00' '\x00' 0 9223372036854775807 > 1
+'' '' 0 9223372036854775807 > 0
+'\x00\x00a\x00\x00' '\x00\x00' 0 9223372036854775807 > 0
+'\x00ba' '' 0 9223372036854775807 > 0
+'\x00\x00\x00' '\x00' 0 9223372036854775807 > 0
+@ rindex TTll>p unset
+'\x20-1' '1' 0 9223372036854775807 > 2
+'' '' 0 9223372036854775807 > 0
+'000-a' '' 0 9223372036854775807 > 5
+'' '' 0 9223372036854775807 > 0
+'100+aa' '' 0 9223372036854775807 > 6
+@ rindex TTll>p nan
+- '' 0 9223372036854775807
+! ValueError: 'rindex' not supported for null values that are not strings.
+@ rindex TTll>p nan
+'\u01c5\x85\x85B\u0345\xb2\u01c5\xaa\u3000\u01c5\x1c\xbdBB\x85\x1c\u01c5B\xbd\xb2\u0661B' - 0 9223372036854775807
+! ValueError: 'rindex' not supported for null values that are not strings.
+@ rindex TTll>p nan
+- - 0 9223372036854775807
+! ValueError: 'rindex' not supported for null values that are not strings.
+@ rindex TTll>p nan
+'\u3000\x1c\x85' '\u3000\x1c' 0 9223372036854775807 > 0
+'\x85\u3000aB\xbd\u0345\u01c5\u0345\xbdBa\xbd\x1c\u3000\u0661\x85\u0661' '' 0 9223372036854775807 > 17
+'\u01c5\x85\u0345\u01c5\u3000BB\u3000\u3000\u3000\u01c5\u0661\u0345' '\x85' 0 9223372036854775807 > 1
+'\xbda\u0661\u0345\xb2B\u0345\xb2B\xaa\u01c5\u3000\xbd\xaa' '' 0 9223372036854775807 > 14
+'\x85\x85\x85\u0345\u0661\u3000\u3000' '\x85\u0345' 0 9223372036854775807 > 2
+@ rindex TTll>p other
+- '' 0 9223372036854775807
+! ValueError: 'rindex' not supported for null values that are not strings.
+@ rindex TTll>p other
+'\u4e00\xe9\xc9\xc9\u4e00\u4e00\U0001f600\u4e00\U0001f600\U0001f600\xc9\U0001f600\xe9\u4e00\U0001f600\xe9a\U0001f600\U0001f600\xc9' - 0 9223372036854775807
+! ValueError: 'rindex' not supported for null values that are not strings.
+@ rindex TTll>p other
+- - 0 9223372036854775807
+! ValueError: 'rindex' not supported for null values that are not strings.
+@ rindex TTll>p other
+'\U0001f600\U0001f600' '' 0 9223372036854775807 > 2
+'\u4e00\xe9\u4e00\xe9\xc9\xc9\xe9\xe9\U0001f600\xe9\U0001f600\U0001f600a\U0001f600a\xc9\xe9\xc9a\xc9\U0001f600\u4e00a\U0001f600\xc9\xe9a' 'a\xc9' 0 9223372036854775807 > 18
+'\xc9' '' 0 9223372036854775807 > 1
+'\xe9a\xe9\U0001f600\u4e00a\u4e00a\U0001f600\xc9\U0001f600a\U0001f600\u4e00\U0001f600aaaa\u4e00\xc9' '' 0 9223372036854775807 > 21
+'\U0001f600\u4e00a\xe9a\u4e00\U0001f600\xc9\xc9\u4e00\U0001f600\u4e00\U0001f600\u4e00\u4e00\u4e00\xc9\u4e00\xe9\xe9\u4e00\xc9\U0001f600\xc9\xe9\xe9\U0001f600a\u4e00' 'a' 0 9223372036854775807 > 27
+@ rindex TTll>p 'na'
+- '' 0 9223372036854775807 > 2
+@ rindex TTll>p 'na'
+'a\x00\x00\x00\x00b' - 0 9223372036854775807
+! ValueError: substring not found
+@ rindex TTll>p 'na'
+- - 0 9223372036854775807 > 0
+@ rindex TTll>p 'na'
+'bab' '' 0 9223372036854775807 > 3
+'bb\x00ba\x00' 'a' 0 9223372036854775807 > 4
+'b\x00a\x00b\x00aa' '\x00a' 0 9223372036854775807 > 5
+'b' '' 0 9223372036854775807 > 1
+'' '' 0 9223372036854775807 > 0
+@ count TTll>p unset
+'bab\x00\x00\x00\x00a\x00aa\x00b\x00aa' '' -7 -11 > 0
+'a\x00\x00\x00a\x00aaab\x00ab\x00aa\x00' 'a' 0 -2 > 7
+'\x00\x00bbaa\x00\x00a\x00aa' 'a\x00' -14 14 > 2
+'bb\x00\x00b\x00\x00' 'b' 4 5 > 1
+'baaa\x00aba' 'aa' -9 -2 > 1
+@ count TTll>p nan
+- 'bZ' -18 -14
+! ValueError: 'count' not supported for null values that are not strings.
+@ count TTll>p nan
+'1\x09z' - -3 -2
+! ValueError: 'count' not supported for null values that are not strings.
+@ count TTll>p nan
+- - 0 9223372036854775807
+! ValueError: 'count' not supported for null values that are not strings.
+@ count TTll>p nan
+'\x09z1\x0d\x0dzbbaz\x20BaB\x0a\x09' 'az' 0 9223372036854775807 > 1
+'\x0a\x0a\x20azZ\x0az\x0d\x20B\x0a\x0d\x0a' '\x0a' -12 -16 > 0
+'AbAz' 'A' 0 9223372036854775807 > 2
+'Z\x0aa1aabA1z\x0dZzBaZZA\x20\x0a\x0a1z\x0dZB' 'z' 0 9223372036854775807 > 3
+'ZZAbbzBAaAZ\x09aa\x0d\x20' '' 0 9223372036854775807 > 17
+@ count TTll>p other
+- '' 1 10
+! ValueError: 'count' not supported for null values that are not strings.
+@ count TTll>p other
+'a' - 1 2
+! ValueError: 'count' not supported for null values that are not strings.
+@ count TTll>p other
+- - -21 5
+! ValueError: 'count' not supported for null values that are not strings.
+@ count TTll>p other
+'\u4e00\U0001f600\xe9aa\xe9\u4e00\xc9a\U0001f600\U0001f600\xe9\u4e00\U0001f600' '\U0001f600\xe9a' -12 -9223372036854775808 > 0
+'\U0001f600\xc9\xc9\u4e00\u4e00\xe9\u4e00\xc9\u4e00\U0001f600\xc9\u4e00\xe9\U0001f600a\xc9\U0001f600\U0001f600\U0001f600a\xe9\xc9a\u4e00a\xe9\u4e00\xc9' '\U0001f600' 0 9223372036854775807 > 6
+'\u4e00\U0001f600\xc9\xc9\u4e00\xc9\xc9a\U0001f600\u4e00\xc9\u4e00\xe9\U0001f600aa\xe9\U0001f600a\U0001f600a\u4e00\u4e00\xe9a\u4e00\u4e00\U0001f600' '\u4e00' 0 9223372036854775807 > 8
+'\xc9\xe9\U0001f600\xe9\u4e00\xc9\xc9\xc9\xc9\U0001f600\U0001f600' '\xc9\xc9' -11 -5 > 0
+'\xc9\xc9\xe9\xe9\U0001f600\u4e00\xe9\xe9\U0001f600\U0001f600\U0001f600\u4e00\u4e00\xe9a\U0001f600a\u4e00\xe9a\u4e00\xe9\xc9aa\xc9\u4e00' '\u4e00' 0 9223372036854775807 > 6
+@ count TTll>p 'na'
+- '' -8 -5 > 1
+@ count TTll>p 'na'
+'B\x091\x09B' - -5 -2 > 0
+@ count TTll>p 'na'
+- - 2 4 > 0
+@ count TTll>p 'na'
+'\x0a\x20' '\x20' -1 -3 > 0
+'zA' '' -2 -1 > 2
+'az1A\x201\x0d' 'az' -4 -7 > 0
+'BAA' 'A' -2 -2 > 0
+'Zz\x20B\x20a' 'Z' -7 3 > 1
+@ startswith TTll>? unset
+'0' '0' 0 1 > T
+'+a-' 'a-' 0 9223372036854775807 > F
+'+' '+' 2 0 > F
+'10\x20' '' -3 -9223372036854775808 > T
+'' '' 0 1 > T
+@ startswith TTll>? nan
+- '\u01c5' -4 -1 > F
+@ startswith TTll>? nan
+'\u3000\xbd\x85\u3000' - 0 9223372036854775807 > F
+@ startswith TTll>? nan
+- - 0 9223372036854775807 > F
+@ startswith TTll>? nan
+'\xbd\x85' '\xbd' -4 9223372036854775807 > T
+'\xbdBa\u01c5' '' -6 6 > T
+'\x1c' '' -9223372036854775808 -3 > T
+'\u0661' '\u0661' 0 9223372036854775807 > T
+'\xaa\xb2\xb2\xb2' '\xaa\xb2' 3 3 > F
+@ startswith TTll>? other
+- '' -1 0
+! ValueError: 'startswith' not supported for null values that are not nan-like or strings.
+@ startswith TTll>? other
+'1' - 0 1
+! ValueError: 'startswith' not supported for null values that are not nan-like or strings.
+@ startswith TTll>? other
+- - 4 -6
+! ValueError: 'startswith' not supported for null values that are not nan-like or strings.
+@ startswith TTll>? other
+'' '' -2 -2 > T
+'\x20' '\x20' 0 0 > F
+'a' '' 0 9223372036854775807 > T
+'\x0da\x0aZZbA' 'a\x0a' -2 0 > F
+'Z' 'Z' 0 2 > T
+@ startswith TTll>? 'na'
+- 'aab' 0 5 > F
+@ startswith TTll>? 'na'
+'bbaabbbbababbbbabb' - 11 0 > F
+@ startswith TTll>? 'na'
+- - 0 6 > T
+@ startswith TTll>? 'na'
+'baabbaaaaabaaaaaaaabbba' 'a' 5 2 > F
+'babaababbaabbbabbbaabbbba' 'b' 2 -22 > T
+'bbbabaabbababaaabaaabaaa' '' 12 -11 > T
+'baaaabbbaa' 'aa' 0 9223372036854775807 > F
+'abaabaabbbbaabababababaabaabb' 'ba' 31 -8 > F
+@ endswith TTll>? unset
+'' '' -1 9223372036854775807 > T
+'a\xe9\u4e00\xe9' '\u4e00' 4 5 > F
+'\xc9' '' 0 9223372036854775807 > T
+'\u4e00a' '' 4 -3 > F
+'\u4e00a' 'a' -2 0 > F
+@ endswith TTll>? nan
+- '' 0 9223372036854775807 > F
+@ endswith TTll>? nan
+'a' - -2 -9223372036854775808 > F
+@ endswith TTll>? nan
+- - 0 -2 > F
+@ endswith TTll>? nan
+'-a00-0a+' '' 3 -3 > T
+'+' '' -1 2 > T
+'\x201-1' '' 4 4 > T
+'00-+\x20' '00-' 0 9223372036854775807 > F
+'+-a++' '' 0 9223372036854775807 > T
+@ endswith TTll>? other
+- '\xc9' -3 1
+! ValueError: 'endswith' not supported for null values that are not nan-like or strings.
+@ endswith TTll>? other
+'\U0001f600' - 0 9223372036854775807
+! ValueError: 'endswith' not supported for null values that are not nan-like or strings.
+@ endswith TTll>? other
+- - 2 -2
+! ValueError: 'endswith' not supported for null values that are not nan-like or strings.
+@ endswith TTll>? other
+'\xc9\U0001f600' '\xc9\U0001f600' -3 9223372036854775807 > T
+'\xe9' '' 0 9223372036854775807 > T
+'\u4e00\U0001f600\xe9' '\xe9' 0 9223372036854775807 > T
+'' '' 2 -9223372036854775808 > F
+'\u4e00a\u4e00' '\u4e00a\u4e00' 1 -1 > F
+@ endswith TTll>? 'na'
+- '' -2 3 > T
+@ endswith TTll>? 'na'
+'zzb\x0db\x0d' - -8 3 > F
+@ endswith TTll>? 'na'
+- - 0 9223372036854775807 > T
+@ endswith TTll>? 'na'
+'\x0abBb\x0a\x20\x20' '' 0 9223372036854775807 > T
+'' '' -2 1 > T
+'\x20a\x0azaaBB' '' 0 9223372036854775807 > T
+'' '' 0 0 > T
+'b\x0dZ' '\x0dZ' -2 -2 > F
+@ _lstrip_whitespace T>T unset
+'\u0661a\xb2\xaa\u0345\xaa\xb2\u0345' > '\u0661a\xb2\xaa\u0345\xaa\xb2\u0345'
+'\x1c\u3000B\x85' > 'B\x85'
+'\xaa\u01c5\u01c5\u3000\x85a' > '\xaa\u01c5\u01c5\u3000\x85a'
+'a\x1c\xbd' > 'a\x1c\xbd'
+'\x1ca\xbd\u3000\xaa\u01c5\u0661a\u0661\x1cBaB\x1c\xbd\xb2\x1c\u3000\xb2\x85BB\xaaB\xbd\u0345B\xbd\x1cB' > 'a\xbd\u3000\xaa\u01c5\u0661a\u0661\x1cBaB\x1c\xbd\xb2\x1c\u3000\xb2\x85BB\xaaB\xbd\u0345B\xbd\x1cB'
+@ _lstrip_whitespace T>T nan
+- > -
+@ _lstrip_whitespace T>T nan
+- > -
+@ _lstrip_whitespace T>T nan
+'' > ''
+'B\x0a\x20' > 'B\x0a\x20'
+'Z' > 'Z'
+'\x09a' > 'a'
+'B' > 'B'
+@ _lstrip_whitespace T>T other
+-
+! ValueError: Can only strip null values that are strings or NaN-like values
+@ _lstrip_whitespace T>T other
+-
+! ValueError: Can only strip null values that are strings or NaN-like values
+@ _lstrip_whitespace T>T other
+'' > ''
+'' > ''
+'\x20\x09' > ''
+'\x09\x0aa' > 'a'
+'\x20\x0a' > ''
+@ _lstrip_whitespace T>T 'na'
+- > 'na'
+@ _lstrip_whitespace T>T 'na'
+- > 'na'
+@ _lstrip_whitespace T>T 'na'
+'aaabaaabbaaaaabbbabaabbaba' > 'aaabaaabbaaaaabbbabaabbaba'
+'aba' > 'aba'
+'babababbbabbaa' > 'babababbbabbaa'
+'babbaababbaabbabaaaba' > 'babbaababbaabbabaaaba'
+'ababbbaabbbbbbaabaabbabbb' > 'ababbbaabbbbbbaabaabbabbb'
+@ _lstrip_chars TT>T unset
+'a\x09\x0a\x09a' '' > 'a\x09\x0a\x09a'
+'\x09' '\x09' > ''
+'\x0a\x20\x09\x09' '' > '\x0a\x20\x09\x09'
+'\x20\x0aa\x0a' '\x09' > '\x20\x0aa\x0a'
+'\x09\x20\x0a\x20' '' > '\x09\x20\x0a\x20'
+@ _lstrip_chars TT>T nan
+- '\xe9\xe9' > -
+@ _lstrip_chars TT>T nan
+'' -
+! ValueError: Cannot use a null string that is not a string as the _lstrip_chars delimiter
+@ _lstrip_chars TT>T nan
+- -
+! ValueError: Cannot use a null string that is not a string as the _lstrip_chars delimiter
+@ _lstrip_chars TT>T nan
+'a\u4e00a\xe9\U0001f600a\xc9\U0001f600' 'a' > '\u4e00a\xe9\U0001f600a\xc9\U0001f600'
+'' '\xc9\u4e00\xc9' > ''
+'a\xc9\xc9\xe9\xe9\xe9\U0001f600' '\u4e00\xc9' > 'a\xc9\xc9\xe9\xe9\xe9\U0001f600'
+'\U0001f600\xe9\u4e00\U0001f600\xc9\xc9\xc9' '\u4e00' > '\U0001f600\xe9\u4e00\U0001f600\xc9\xc9\xc9'
+'\xe9\U0001f600\xe9\xc9\U0001f600' '\xe9\xe9\xc9' > '\U0001f600\xe9\xc9\U0001f600'
+@ _lstrip_chars TT>T other
+- '\x20\x09\x0a'
+! ValueError: Can only strip null values that are strings or NaN-like values
+@ _lstrip_chars TT>T other
+'\x0a\x20a\x09\x20\x20a\x20' -
+! ValueError: Can only strip null values that are strings or NaN-like values
+@ _lstrip_chars TT>T other
+- -
+! ValueError: Can only strip null values that are strings or NaN-like values
+@ _lstrip_chars TT>T other
+'' '\x20a\x0a' > ''
+'aa' '' > 'aa'
+'\x0a\x0a\x09a\x0a' 'a' > '\x0a\x0a\x09a\x0a'
+'\x09\x09aa' '\x0aa' > '\x09\x09aa'
+'' '\x20a' > ''
+@ _lstrip_chars TT>T 'na'
+- '\u0345' > 'na'
+@ _lstrip_chars TT>T 'na'
+'\x1c\x85' - > '\x1c\x85'
+@ _lstrip_chars TT>T 'na'
+- - > ''
+@ _lstrip_chars TT>T 'na'
+'\u3000\xaa' '' > '\u3000\xaa'
+'' '\u01c5B\u0661' > ''
+'a' '\u3000\xbd\u01c5' > 'a'
+'a\x1c\u0345' '\xaa' > 'a\x1c\u0345'
+'\xb2a' '\xb2aa' > ''
+@ _rstrip_whitespace T>T unset
+'\x09\x20bAaB\x0d\x20' > '\x09\x20bAaB'
+'\x0d' > ''
+'' > ''
+'baB\x0d' > 'baB'
+'z\x0db1' > 'z\x0db1'
+@ _rstrip_whitespace T>T nan
+- > -
+@ _rstrip_whitespace T>T nan
+- > -
+@ _rstrip_whitespace T>T nan
+'' > ''
+'babbbba' > 'babbbba'
+'ababb' > 'ababb'
+'baabbbab' > 'baabbbab'
+'a' > 'a'
+@ _rstrip_whitespace T>T other
+-
+! ValueError: Can only strip null values that are strings or NaN-like values
+@ _rstrip_whitespace T>T other
+-
+! ValueError: Can only strip null values that are strings or NaN-like values
+@ _rstrip_whitespace T>T other
+'\u0661\u01c5' > '\u0661\u01c5'
+'\u01c5\xaa\u0661' > '\u01c5\xaa\u0661'
+'\u3000\xbdB\u01c5' > '\u3000\xbdB\u01c5'
+'\xb2' > '\xb2'
+'\u0345B\x85' > '\u0345B'
+@ _rstrip_whitespace T>T 'na'
+- > 'na'
+@ _rstrip_whitespace T>T 'na'
+- > 'na'
+@ _rstrip_whitespace T>T 'na'
+'bababbabbbab' > 'bababbabbbab'
+'aaabbabb' > 'aaabbabb'
+'abbaabbbaaabaabaabaaaba' > 'abbaabbbaaabaabaabaaaba'
+'baabaababaaaaaaabbaa' > 'baabaababaaaaaaabbaa'
+'baabb' > 'baabb'
+@ _rstrip_chars TT>T unset
+'aaab\x00ab\x00ba\x00b\x00' 'a' > 'aaab\x00ab\x00ba\x00b\x00'
+'babaabb\x00a\x00aba' '\x00\x00' > 'babaabb\x00a\x00aba'
+'bbb\x00aabbabaaa\x00b\x00b\x00bbaabba\x00aaaa' 'a' > 'bbb\x00aabbabaaa\x00b\x00b\x00bbaabba\x00'
+'b\x00a\x00a\x00b\x00\x00\x00\x00\x00\x00aa\x00ab\x00\x00ab' '\x00ab' > ''
+'\x00bbb\x00\x00bb\x00' '' > '\x00bbb\x00\x00bb\x00'
+@ _rstrip_chars TT>T nan
+- 'a\x20a' > -
+@ _rstrip_chars TT>T nan
+'\x20\x09\x20\x0a' -
+! ValueError: Cannot use a null string that is not a string as the _rstrip_chars delimiter
+@ _rstrip_chars TT>T nan
+- -
+! ValueError: Cannot use a null string that is not a string as the _rstrip_chars delimiter
+@ _rstrip_chars TT>T nan
+'\x20\x20\x09' '\x20' > '\x20\x20\x09'
+'\x20\x20\x09\x20' '\x20\x09' > ''
+'\x09\x20' '\x09' > '\x09\x20'
+'\x09' 'a' > '\x09'
+'aa\x09' '\x0a\x20' > 'aa\x09'
+@ _rstrip_chars TT>T other
+- '\u3000'
+! ValueError: Can only strip null values that are strings or NaN-like values
+@ _rstrip_chars TT>T other
+'\u01c5a\x1c\u01c5a\u0345\xbd\u0661\xb2\u0661B\x1c\u0345B\u0661\xb2B\u3000\u01c5' -
+! ValueError: Can only strip null values that are strings or NaN-like values
+@ _rstrip_chars TT>T other
+- -
+! ValueError: Can only strip null values that are strings or NaN-like values
+@ _rstrip_chars TT>T other
+'\u01c5\x1c\x1cB\xb2\u01c5\u3000\u3000\u0345a' '\x1c\x85' > '\u01c5\x1c\x1cB\xb2\u01c5\u3000\u3000\u0345a'
+'\u3000\xb2\u3000' 'a' > '\u3000\xb2\u3000'
+'\xbda\u0661\xbd\u01c5aa\x85\xbd\xb2\x1c' '' > '\xbda\u0661\xbd\u01c5aa\x85\xbd\xb2\x1c'
+'\u3000\x85' '' > '\u3000\x85'
+'\x85\xbda\xaa\u01c5\xaa\x85\u01c5\u01c5\x1c\xaa\xaaa\xaa\xbd\xb2\x1c\xaa\xb2\xaa\u3000\u0345\u3000' '' > '\x85\xbda\xaa\u01c5\xaa\x85\u01c5\u01c5\x1c\xaa\xaaa\xaa\xbd\xb2\x1c\xaa\xb2\xaa\u3000\u0345\u3000'
+@ _rstrip_chars TT>T 'na'
+- '' > 'na'
+@ _rstrip_chars TT>T 'na'
+'a' - > ''
+@ _rstrip_chars TT>T 'na'
+- - > ''
+@ _rstrip_chars TT>T 'na'
+'bba' 'baa' > ''
+'aba' 'bb' > 'aba'
+'bbba' 'b' > 'bbba'
+'bba' '' > 'bba'
+'bb' 'bbb' > ''
+@ _strip_whitespace T>T unset
+'\u4e00\U0001f600' > '\u4e00\U0001f600'
+'\xc9a' > '\xc9a'
+'\U0001f600a\U0001f600\xc9' > '\U0001f600a\U0001f600\xc9'
+'\U0001f600a' > '\U0001f600a'
+'\u4e00' > '\u4e00'
+@ _strip_whitespace T>T nan
+- > -
+@ _strip_whitespace T>T nan
+- > -
+@ _strip_whitespace T>T nan
+'\xc9\U0001f600\u4e00a\xc9\u4e00\xc9a\xe9\xc9\xc9\xe9\u4e00\xc9\u4e00\u4e00\xc9\xe9\xe9\u4e00' > '\xc9\U0001f600\u4e00a\xc9\u4e00\xc9a\xe9\xc9\xc9\xe9\u4e00\xc9\u4e00\u4e00\xc9\xe9\xe9\u4e00'
+'\xc9\xc9a\xc9\u4e00a\u4e00\xc9\U0001f600\u4e00a\xe9\U0001f600\U0001f600\xc9a\xc9a\u4e00a\U0001f600a\U0001f600\U0001f600\xe9\U0001f600\U0001f600\U0001f600\U0001f600' > '\xc9\xc9a\xc9\u4e00a\u4e00\xc9\U0001f600\u4e00a\xe9\U0001f600\U0001f600\xc9a\xc9a\u4e00a\U0001f600a\U0001f600\U0001f600\xe9\U0001f600\U0001f600\U0001f600\U0001f600'
+'\u4e00' > '\u4e00'
+'\xc9\xe9a\xe9\xe9\xc9\xe9aa\U0001f600\U0001f600\u4e00\xc9\xc9\xe9\U0001f600aa\U0001f600\xc9\u4e00a\xc9\xe9\U0001f600\xe9a' > '\xc9\xe9a\xe9\xe9\xc9\xe9aa\U0001f600\U0001f600\u4e00\xc9\xc9\xe9\U0001f600aa\U0001f600\xc9\u4e00a\xc9\xe9\U0001f600\xe9a'
+'\xc9\U0001f600\U0001f600\U0001f600a\u4e00a\U0001f600\xc9a\U0001f600\xe9a\u4e00\u4e00\U0001f600\xe9\xc9\u4e00\xc9\xc9\xc9\xe9\xe9\u4e00\xe9\xe9\U0001f600\xe9\xe9' > '\xc9\U0001f600\U0001f600\U0001f600a\u4e00a\U0001f600\xc9a\U0001f600\xe9a\u4e00\u4e00\U0001f600\xe9\xc9\u4e00\xc9\xc9\xc9\xe9\xe9\u4e00\xe9\xe9\U0001f600\xe9\xe9'
+@ _strip_whitespace T>T other
+-
+! ValueError: Can only strip null values that are strings or NaN-like values
+@ _strip_whitespace T>T other
+-
+! ValueError: Can only strip null values that are strings or NaN-like values
+@ _strip_whitespace T>T other
+'bbbaabbbbabbaabaab' > 'bbbaabbbbabbaabaab'
+'abbbab' > 'abbbab'
+'bbaabbbabaab' > 'bbaabbbabaab'
+'ababbaabbb' > 'ababbaabbb'
+'aaaabaa' > 'aaaabaa'
+@ _strip_whitespace T>T 'na'
+- > 'na'
+@ _strip_whitespace T>T 'na'
+- > 'na'
+@ _strip_whitespace T>T 'na'
+'\xe9' > '\xe9'
+'a\xe9aa' > 'a\xe9aa'
+'\U0001f600\u4e00\xc9' > '\U0001f600\u4e00\xc9'
+'' > ''
+'\U0001f600' > '\U0001f600'
+@ _strip_chars TT>T unset
+'000\x20' 'a00' > '\x20'
+'\x20' '0' > '\x20'
+'11\x20a' '1-' > '\x20a'
+'' '+a+' > ''
+'a' '\x200-' > 'a'
+@ _strip_chars TT>T nan
+- '\u3000\x85' > -
+@ _strip_chars TT>T nan
+'\xb2\xbd\u0661a\u0345\x1cBaa\xb2\xaa\u0345\xb2a' -
+! ValueError: Cannot use a null string that is not a string as the _strip_chars delimiter
+@ _strip_chars TT>T nan
+- -
+! ValueError: Cannot use a null string that is not a string as the _strip_chars delimiter
+@ _strip_chars TT>T nan
+'\x85\xaa\u3000' 'B\xbd' > '\x85\xaa\u3000'
+'\xb2\xbd\x85\u01c5\xaa\xb2\xaa\x1c\u0661\xaa\u0345\u3000\u3000\xbd\xbd\u3000\u3000a\xbd\xb2\xb2a\x85B\xbd\xaa' '\xb2a\u01c5' > '\xbd\x85\u01c5\xaa\xb2\xaa\x1c\u0661\xaa\u0345\u3000\u3000\xbd\xbd\u3000\u3000a\xbd\xb2\xb2a\x85B\xbd\xaa'
+'\xaa\x1c\u3000B\u3000B\u01c5\u01c5B\u0661\u0661\xbd\xb2' 'a\x85' > '\xaa\x1c\u3000B\u3000B\u01c5\u01c5B\u0661\u0661\xbd\xb2'
+'\x1cB\xbd\x85\u0345\x85B\xb2\u0345' '\x1c\u0661' > 'B\xbd\x85\u0345\x85B\xb2\u0345'
+'\x85\u0661\xb2\u3000\u0345' '\xbda' > '\x85\u0661\xb2\u3000\u0345'
+@ _strip_chars TT>T other
+- 'a'
+! ValueError: Can only strip null values that are strings or NaN-like values
+@ _strip_chars TT>T other
+'babb\x00bb\x00\x00abbaaa\x00aaababa\x00\x00\x00baaa' -
+! ValueError: Can only strip null values that are strings or NaN-like values
+@ _strip_chars TT>T other
+- -
+! ValueError: Can only strip null values that are strings or NaN-like values
+@ _strip_chars TT>T other
+'b\x00aaabbbbbaab\x00a\x00a' '\x00\x00b' > 'aaabbbbbaab\x00a\x00a'
+'\x00\x00aabaaaa\x00a\x00a\x00b\x00\x00\x00\x00b\x00\x00abb\x00a\x00\x00\x00' '' > '\x00\x00aabaaaa\x00a\x00a\x00b\x00\x00\x00\x00b\x00\x00abb\x00a\x00\x00\x00'
+'\x00aa\x00aaaa\x00\x00\x00\x00abbab\x00aababab' 'b' > '\x00aa\x00aaaa\x00\x00\x00\x00abbab\x00aababa'
+'a\x00aaabbb\x00\x00\x00aaaababa\x00b\x00b' 'bba' > '\x00aaabbb\x00\x00\x00aaaababa\x00b\x00'
+'\x00b\x00bbbb\x00\x00\x00a\x00\x00abb\x00bba\x00\x00ab\x00bbbb' '\x00' > 'b\x00bbbb\x00\x00\x00a\x00\x00abb\x00bba\x00\x00ab\x00bbbb'
+@ _strip_chars TT>T 'na'
+- '' > 'na'
+@ _strip_chars TT>T 'na'
+'\xc9a\xe9\u4e00a\U0001f600\xc9\xc9\xe9aa\xc9aa' - > '\xc9a\xe9\u4e00a\U0001f600\xc9\xc9\xe9aa\xc9'
+@ _strip_chars TT>T 'na'
+- - > ''
+@ _strip_chars TT>T 'na'
+'\xc9a\U0001f600\xc9\xc9\xc9\u4e00' '\u4e00' > '\xc9a\U0001f600\xc9\xc9\xc9'
+'\u4e00a' '\xe9a\u4e00' > ''
+'' '\xc9\xc9\u4e00' > ''
+'\u4e00\xe9\xc9\U0001f600\U0001f600\U0001f600\xe9\u4e00a\xe9\u4e00\xc9\U0001f600\u4e00\xe9\U0001f600a\u4e00a\xe9\xe9\xc9a\xe9\U0001f600' '\U0001f600a' > '\u4e00\xe9\xc9\U0001f600\U0001f600\U0001f600\xe9\u4e00a\xe9\u4e00\xc9\U0001f600\u4e00\xe9\U0001f600a\u4e00a\xe9\xe9\xc9a\xe9'
+'\xc9\xe9\u4e00\U0001f600\u4e00\xc9\u4e00\u4e00\u4e00\U0001f600a\xe9\u4e00a\U0001f600a\xe9aa\U0001f600a\U0001f600\xc9\U0001f600\u4e00' '' > '\xc9\xe9\u4e00\U0001f600\u4e00\xc9\u4e00\u4e00\u4e00\U0001f600a\xe9\u4e00a\U0001f600a\xe9aa\U0001f600a\U0001f600\xc9\U0001f600\u4e00'
+@ _replace TTTl>T unset
+'baaa' 'a' '' 3 > 'b'
+'babb' 'b' 'b' 4 > 'babb'
+'ba' '' 'ba' 0 > 'ba'
+'' '' 'b' 3 > 'b'
+'aaaa' '' 'ba' 2 > 'baabaaaa'
+@ _replace TTTl>T nan
+- '' '\x09\x20\x09' 2 > -
+@ _replace TTTl>T nan
+'\x09\x09\x0a\x0a\x20\x09a' - '\x20\x20' 0
+! ValueError: Null values are not supported as search patterns or replacement strings for replace
+@ _replace TTTl>T nan
+'\x20\x20\x20' '' - 4
+! ValueError: Null values are not supported as search patterns or replacement strings for replace
+@ _replace TTTl>T nan
+- - - 1
+! ValueError: Null values are not supported as search patterns or replacement strings for replace
+@ _replace TTTl>T nan
+'\x0a\x09\x0a\x09\x09\x09\x0a' '' '' 2 > '\x0a\x09\x0a\x09\x09\x09\x0a'
+'' '' '' 2 > ''
+'aa\x20\x0aaa\x09\x0a\x09\x09a\x09\x0a\x20\x09\x09\x09\x0aa\x20\x0aa\x0a' '\x0a\x09' '\x20' 2 > 'aa\x20\x0aaa\x09\x20\x09a\x09\x0a\x20\x09\x09\x09\x0aa\x20\x0aa\x0a'
+'\x0a\x09a\x20\x20a\x09aaaa\x09' '' '\x09\x09' 3 > '\x09\x09\x0a\x09\x09\x09\x09\x09a\x20\x20a\x09aaaa\x09'
+'' '' '\x0a\x20\x20' 0 > ''
+@ _replace TTTl>T other
+- '' 'zz' 2
+! ValueError: Only string or NaN-like null strings can be used as search strings for replace
+@ _replace TTTl>T other
+'\x0dA1BB1\x091' - 'z\x0aB' 4
+! ValueError: Null values are not supported as search patterns or replacement strings for replace
+@ _replace TTTl>T other
+'\x0a\x091Bz\x20Z\x20aBbb\x0a1\x09\x09\x09\x09za\x09\x09\x0aaZ\x09Z\x0a\x0d' 'Bz' - 4
+! ValueError: Null values are not supported as search patterns or replacement strings for replace
+@ _replace TTTl>T other
+- - - 0
+! ValueError: Null values are not supported as search patterns or replacement strings for replace
+@ _replace TTTl>T other
+'\x20aZB1A\x0a\x20z\x0d1Ab\x20' '' 'a' 2 > 'a\x20aaZB1A\x0a\x20z\x0d1Ab\x20'
+'\x0dBbZ\x091B\x20b1bZ\x0aB\x09b\x0dZz\x09Za\x0aBAba' '' 'zZa' 4 > 'zZa\x0dzZaBzZabzZaZ\x091B\x20b1bZ\x0aB\x09b\x0dZz\x09Za\x0aBAba'
+'ZZAA\x09z\x0a\x09\x20B\x0da\x20bzab\x20\x0dZaazb\x09\x0a\x0aaa' 'a' 'BZ' 3 > 'ZZAA\x09z\x0a\x09\x20B\x0dBZ\x20bzBZb\x20\x0dZBZazb\x09\x0a\x0aaa'
+'\x20azAZ1\x0dbb\x0azAzb\x09\x09BzB\x20\x09AZ\x09B' 'B\x20' 'aAz' 4 > '\x20azAZ1\x0dbb\x0azAzb\x09\x09BzaAz\x09AZ\x09B'
+'Z\x20\x09\x09\x0a\x20\x09\x09BzZBB' 'BB' 'a' 1 > 'Z\x20\x09\x09\x0a\x20\x09\x09BzZa'
+@ _replace TTTl>T 'na'
+- '' 'b' 3 > 'bnbab'
+@ _replace TTTl>T 'na'
+'aab' - 'bb' -1 > 'aab'
+@ _replace TTTl>T 'na'
+'ababb' '' - 0 > 'ababb'
+@ _replace TTTl>T 'na'
+- - - 0 > 'na'
+@ _replace TTTl>T 'na'
+'aabab' 'b' 'b' 1 > 'aabab'
+'aa' '' 'ab' 3 > 'abaabaab'
+'abaabbaa' 'a' '' 1 > 'baabbaa'
+'aaaabbb' 'bb' 'ba' 4 > 'aaaabab'
+'a' '' 'aaa' -1 > 'aaaaaaa'
+@ _expandtabs Tl>T unset
+'Ba\xb2\xbd' 0 > 'Ba\xb2\xbd'
+'\x85\x85\xbd\u0661\u3000\xbd\xb2' 5 > '\x85\x85\xbd\u0661\u3000\xbd\xb2'
+'\u01c5\xb2a\x1c\xbd' 4 > '\u01c5\xb2a\x1c\xbd'
+'\u3000B\u0661B\u01c5\xb2\xaa' 1 > '\u3000B\u0661B\u01c5\xb2\xaa'
+'\u3000B\xb2\xaa' 3 > '\u3000B\xb2\xaa'
+@ _expandtabs Tl>T nan
+- 7
+! ValueError: Null values are not supported arguments for expandtabs
+@ _expandtabs Tl>T nan
+- 3
+! ValueError: Null values are not supported arguments for expandtabs
+@ _expandtabs Tl>T nan
+'' 4 > ''
+'\x1c\xaa' 2 > '\x1c\xaa'
+'\x85a' 2 > '\x85a'
+'\x85\u01c5\x1c' 7 > '\x85\u01c5\x1c'
+'\u01c5\xaa' 3 > '\u01c5\xaa'
+@ _expandtabs Tl>T other
+- 8
+! ValueError: Null values are not supported arguments for expandtabs
+@ _expandtabs Tl>T other
+- -1
+! ValueError: Null values are not supported arguments for expandtabs
+@ _expandtabs Tl>T other
+'\x20\x20+1' 7 > '\x20\x20+1'
+'+a' 6 > '+a'
+'1+a\x20a' 4 > '1+a\x20a'
+'1a+000++a' 1 > '1a+000++a'
+'1\x200\x20\x20-a0' 2 > '1\x200\x20\x20-a0'
+@ _expandtabs Tl>T 'na'
+- 8 > 'na'
+@ _expandtabs Tl>T 'na'
+- 4 > 'na'
+@ _expandtabs Tl>T 'na'
+'baab' 0 > 'baab'
+'' -1 > ''
+'bbb' 3 > 'bbb'
+'abbbabb' 7 > 'abbbabb'
+'bbbabbbb' 3 > 'bbbabbbb'
+@ _center TlT>T unset
+'a' 0 '0' > 'a'
+'ab' 6 '\x20' > '\x20\x20ab\x20\x20'
+'' -1 '\x20' > ''
+'' 3 '\x20' > '\x20\x20\x20'
+'bba' 6 '\x20' > '\x20bba\x20\x20'
+@ _center TlT>T nan
+- 3 '\x20' > -
+@ _center TlT>T nan
+'B' 6 - > -
+@ _center TlT>T nan
+- 6 - > -
+@ _center TlT>T nan
+'' 3 '*' > '***'
+'\x85\x85\xb2' 6 '\x20' > '\x20\x85\x85\xb2\x20\x20'
+'' 0 '0' > ''
+'\xaa\u3000' 2 '\x20' > '\xaa\u3000'
+'' 1 '*' > '*'
+@ _center TlT>T other
+- -2 '0'
+! ValueError: Cannot _center null that is not a nan-like value
+@ _center TlT>T other
+'\x09\x20a\x09' 0 -
+! ValueError: Cannot _center null that is not a nan-like value
+@ _center TlT>T other
+- 5 -
+! ValueError: Cannot _center null that is not a nan-like value
+@ _center TlT>T other
+'\x20\x20\x20' 1 '0' > '\x20\x20\x20'
+'\x20\x09\x20' 2 '*' > '\x20\x09\x20'
+'\x20\x09\x09' 3 '*' > '\x20\x09\x09'
+'\x0a' 9 '\x20' > '\x20\x20\x20\x20\x0a\x20\x20\x20\x20'
+'\x0a\x0a' 0 '*' > '\x0a\x0a'
+@ _center TlT>T 'na'
+- 5 '\x20' > '\x20\x20na\x20'
+@ _center TlT>T 'na'
+'b' 7 - > 'nnnbnnn'
+@ _center TlT>T 'na'
+- 7 - > 'nnnnann'
+@ _center TlT>T 'na'
+'bb' 6 '\x20' > '\x20\x20bb\x20\x20'
+'' 9 '\x20' > '\x20\x20\x20\x20\x20\x20\x20\x20\x20'
+'ba' 2 '\x20' > 'ba'
+'abbabab' 8 '\x20' > 'abbabab\x20'
+'aa' -2 '\x20' > 'aa'
+@ _ljust TlT>T unset
+'\u3000\xaa\u01c5' 1 '\x20' > '\u3000\xaa\u01c5'
+'\xaa\u0345\xbd\u3000\xb2\x85' 4 '0' > '\xaa\u0345\xbd\u3000\xb2\x85'
+'B\u0661\u3000BB\x1c' 1 '\x20' > 'B\u0661\u3000BB\x1c'
+'\u3000\u0345a\u3000B' -2 '*' > '\u3000\u0345a\u3000B'
+'\x85B\u01c5a\xaa' 0 '*' > '\x85B\u01c5a\xaa'
+@ _ljust TlT>T nan
+- -1 '*' > -
+@ _ljust TlT>T nan
+'' 7 - > -
+@ _ljust TlT>T nan
+- 5 - > -
+@ _ljust TlT>T nan
+'\xaa\u0345' 8 '\x20' > '\xaa\u0345\x20\x20\x20\x20\x20\x20'
+'\xaa\xaa\u0345' 8 '*' > '\xaa\xaa\u0345*****'
+'\u0661' 4 '0' > '\u0661000'
+'a' 8 '0' > 'a0000000'
+'\u0661' 7 '0' > '\u0661000000'
+@ _ljust TlT>T other
+- 2 '\x20'
+! ValueError: Cannot _ljust null that is not a nan-like value
+@ _ljust TlT>T other
+'\u4e00\xe9\xe9' 5 -
+! ValueError: Cannot _ljust null that is not a nan-like value
+@ _ljust TlT>T other
+- 7 -
+! ValueError: Cannot _ljust null that is not a nan-like value
+@ _ljust TlT>T other
+'\U0001f600\xe9\U0001f600' 3 '*' > '\U0001f600\xe9\U0001f600'
+'\u4e00' 0 '\x20' > '\u4e00'
+'\U0001f600\U0001f600\xe9' 8 '\x20' > '\U0001f600\U0001f600\xe9\x20\x20\x20\x20\x20'
+'\U0001f600' 0 '\x20' > '\U0001f600'
+'\u4e00\U0001f600\U0001f600\xc9' 9 '0' > '\u4e00\U0001f600\U0001f600\xc900000'
+@ _ljust TlT>T 'na'
+- 18 '*' > 'na****************'
+@ _ljust TlT>T 'na'
+'1\x20\x20\x20BabB\x0aZBBa\x201ZbbbbB\x0azb1\x20\x20aa' 35 - > '1\x20\x20\x20BabB\x0aZBBa\x201ZbbbbB\x0azb1\x20\x20aannnnnn'
+@ _ljust TlT>T 'na'
+- 33 - > 'nannnnnnnnnnnnnnnnnnnnnnnnnnnnnnn'
+@ _ljust TlT>T 'na'
+'\x09\x0az\x09\x20z\x09\x20a\x20\x0a' 6 '0' > '\x09\x0az\x09\x20z\x09\x20a\x20\x0a'
+'zb\x20aAZ\x20\x0dZaaAaZ\x09' 0 '*' > 'zb\x20aAZ\x20\x0dZaaAaZ\x09'
+'\x0az\x091\x0aaaz\x0a' 18 '*' > '\x0az\x091\x0aaaz\x0a*********'
+'zZ\x20A\x09B1\x09Z\x0911\x20' 19 '\x20' > 'zZ\x20A\x09B1\x09Z\x0911\x20\x20\x20\x20\x20\x20\x20'
+'1\x0a\x0a1Z\x09\x09Z\x09\x0dbaZ1A\x09\x0a' 34 '*' > '1\x0a\x0a1Z\x09\x09Z\x09\x0dbaZ1A\x09\x0a*****************'
+@ _rjust TlT>T unset
+'\xaa' 2 '0' > '0\xaa'
+'\xbd\u01c5a\xb2\u0661\u01c5\u0345\u01c5' 13 '\x20' > '\x20\x20\x20\x20\x20\xbd\u01c5a\xb2\u0661\u01c5\u0345\u01c5'
+'\u0345\xbd\u3000a\x1c\xaa\xbd\u3000' 5 '0' > '\u0345\xbd\u3000a\x1c\xaa\xbd\u3000'
+'\x85\xb2' 12 '*' > '**********\x85\xb2'
+'' 10 '\x20' > '\x20\x20\x20\x20\x20\x20\x20\x20\x20\x20'
+@ _rjust TlT>T nan
+- 32 '\x20' > -
+@ _rjust TlT>T nan
+'0a+11\x201++aaa1a+\x200++-+\x200-0a\x20+' 32 - > -
+@ _rjust TlT>T nan
+- 6 - > -
+@ _rjust TlT>T nan
+'0a\x20+\x20--1aa++a+0+\x20\x20-1a01\x20' 2 '*' > '0a\x20+\x20--1aa++a+0+\x20\x20-1a01\x20'
+'-01-+--\x201-0\x20-\x20+00+-101a++' 20 '*' > '-01-+--\x201-0\x20-\x20+00+-101a++'
+'0-a\x2001a' 30 '*' > '***********************0-a\x2001a'
+'001\x20-1-+aa+-\x200-a\x20\x20-0\x20a+--\x20+11+' 7 '*' > '001\x20-1-+aa+-\x200-a\x20\x20-0\x20a+--\x20+11+'
+'--\x20\x201a01a-01-01\x20-a1--\x20a0-1--++' 1 '*' > '--\x20\x201a01a-01-01\x20-a1--\x20a0-1--++'
+@ _rjust TlT>T other
+- -2 '*'
+! ValueError: Cannot _rjust null that is not a nan-like value
+@ _rjust TlT>T other
+'\x20\x0a' 1 -
+! ValueError: Cannot _rjust null that is not a nan-like value
+@ _rjust TlT>T other
+- 2 -
+! ValueError: Cannot _rjust null that is not a nan-like value
+@ _rjust TlT>T other
+'\x09\x20\x09\x09' 4 '\x20' > '\x09\x20\x09\x09'
+'' 0 '\x20' > ''
+'\x20' 2 '0' > '0\x20'
+'\x0a\x09' 0 '*' > '\x0a\x09'
+'\x20\x09' -2 '\x20' > '\x20\x09'
+@ _rjust TlT>T 'na'
+- 6 '0' > '0000na'
+@ _rjust TlT>T 'na'
+'\u0345\x1c\u0345B\x1c\u3000' -1 - > '\u0345\x1c\u0345B\x1c\u3000'
+@ _rjust TlT>T 'na'
+- 6 - > 'nnnnna'
+@ _rjust TlT>T 'na'
+'\x1c' 2 '*' > '*\x1c'
+'\xaa\x85\xaa\xaa\xbda' 13 '0' > '0000000\xaa\x85\xaa\xaa\xbda'
+'\xb2\u01c5\x85\x85' 2 '\x20' > '\xb2\u01c5\x85\x85'
+'\u01c5' -2 '\x20' > '\u01c5'
+'\xaaB' 8 '0' > '000000\xaaB'
+@ _zfill Tl>T unset
+'' 8 > '00000000'
+'\x09\x20\x0a' 3 > '\x09\x20\x0a'
+'\x0a\x0a' 9 > '0000000\x0a\x0a'
+'' -1 > ''
+'a\x0a\x20' 8 > '00000a\x0a\x20'
+@ _zfill Tl>T nan
+- 4 > -
+@ _zfill Tl>T nan
+- 13 > -
+@ _zfill Tl>T nan
+'\u01c5a\x1c\x1c\u0345' 1 > '\u01c5a\x1c\x1c\u0345'
+'\xbd' 0 > '\xbd'
+'\xaa\u01c5\u0661\xaa\xbda\u0345\x1c' 8 > '\xaa\u01c5\u0661\xaa\xbda\u0345\x1c'
+'\x85' 11 > '0000000000\x85'
+'\xaaa' 11 > '000000000\xaaa'
+@ _zfill Tl>T other
+- 3
+! TypeError: Cannot zfill null string that is not a nan-like value
+@ _zfill Tl>T other
+- 5
+! TypeError: Cannot zfill null string that is not a nan-like value
+@ _zfill Tl>T other
+'0\x200' 1 > '0\x200'
+'1011a' 7 > '001011a'
+'-' 1 > '-'
+'aa+-10a-' 1 > 'aa+-10a-'
+'0\x20' 3 > '00\x20'
+@ _zfill Tl>T 'na'
+- 11 > '000000000na'
+@ _zfill Tl>T 'na'
+- 6 > '0000na'
+@ _zfill Tl>T 'na'
+'\x00a\x00b\x00\x00\x00' 9 > '00\x00a\x00b\x00\x00\x00'
+'\x00' 3 > '00\x00'
+'aaa\x00aab' -1 > 'aaa\x00aab'
+'ba\x00\x00' 6 > '00ba\x00\x00'
+'b' 7 > '000000b'
+@ _partition TT>TTT unset
+'bbb\x00bbaa\x00\x00a\x00\x00\x00b\x00b' 'b' > '' 'b' 'bb\x00bbaa\x00\x00a\x00\x00\x00b\x00b'
+'a\x00bbb\x00b\x00bb\x00\x00\x00a\x00aabbaab' 'b' > 'a\x00' 'b' 'bb\x00b\x00bb\x00\x00\x00a\x00aabbaab'
+'b\x00\x00bbabb\x00abba\x00\x00\x00baaaaaa\x00\x00\x00b' 'aa' > 'b\x00\x00bbabb\x00abba\x00\x00\x00b' 'aa' 'aaaa\x00\x00\x00b'
+'ba\x00\x00\x00abaab\x00\x00b\x00\x00ab\x00\x00bb' 'b\x00' > 'ba\x00\x00\x00abaa' 'b\x00' '\x00b\x00\x00ab\x00\x00bb'
+'a' 'a' > '' 'a' ''
+@ _partition TT>TTT nan
+- '\x09'
+! ValueError: Null values are not supported in _partition
+@ _partition TT>TTT nan
+'1AZ' -
+! ValueError: Null values are not supported in _partition
+@ _partition TT>TTT nan
+- -
+! ValueError: Null values are not supported in _partition
+@ _partition TT>TTT nan
+'A' 'A' > '' 'A' ''
+'\x0dz\x0d' '\x09' > '\x0dz\x0d' '' ''
+'\x20Z1' '\x0d' > '\x20Z1' '' ''
+'a' 'a' > '' 'a' ''
+'' '\x09' > '' '' ''
+@ _partition TT>TTT other
+- 'a'
+! ValueError: Null values are not supported in _partition
+@ _partition TT>TTT other
+'abbbbaabbbbabba' -
+! ValueError: Null values are not supported in _partition
+@ _partition TT>TTT other
+- -
+! ValueError: Null values are not supported in _partition
+@ _partition TT>TTT other
+'aaabbbaaaababbabaaaa' 'b' > 'aaa' 'b' 'bbaaaababbabaaaa'
+'baaaabaabaabbaaaba' 'ab' > 'baaa' 'ab' 'aabaabbaaaba'
+'baaabbaaaabbbbbbbbbababba' 'b' > '' 'b' 'aaabbaaaabbbbbbbbbababba'
+'aabababbaabbbaababbaabbabbab' 'ba' > 'aa' 'ba' 'babbaabbbaababbaabbabbab'
+'aaaab' 'a' > '' 'a' 'aaab'
+@ _partition TT>TTT 'na'
+- 'a' > 'n' 'a' ''
+@ _partition TT>TTT 'na'
+'\x09' - > '\x09' '' ''
+@ _partition TT>TTT 'na'
+- - > '' 'na' ''
+@ _partition TT>TTT 'na'
+'\x0a\x09\x0a' '\x20' > '\x0a\x09\x0a' '' ''
+'\x20\x0a\x0aa' '\x20' > '' '\x20' '\x0a\x0aa'
+'\x0a\x20\x20' '\x0a' > '' '\x0a' '\x20\x20'
+'\x09a\x20' 'a' > '\x09' 'a' '\x20'
+'' '\x0a' > '' '' ''
+@ _rpartition TT>TTT unset
+'' 'a' > '' '' ''
+'bbba' 'b' > 'bb' 'b' 'a'
+'' 'a' > '' '' ''
+'' 'b' > '' '' ''
+'bbb' 'a' > '' '' 'bbb'
+@ _rpartition TT>TTT nan
+- 'Z'
+! ValueError: Null values are not supported in _rpartition
+@ _rpartition TT>TTT nan
+'\x09\x09ba\x0aA\x20\x0a1\x0aa' -
+! ValueError: Null values are not supported in _rpartition
+@ _rpartition TT>TTT nan
+- -
+! ValueError: Null values are not supported in _rpartition
+@ _rpartition TT>TTT nan
+'aB\x09b\x20\x09\x0dBB\x20b\x20bb1\x0d1Aa\x0a\x0dBz\x0aA' 'a' > 'aB\x09b\x20\x09\x0dBB\x20b\x20bb1\x0d1A' 'a' '\x0a\x0dBz\x0aA'
+'\x0a\x09zz1\x0aZz1aB\x20\x09B' '1' > '\x0a\x09zz1\x0aZz' '1' 'aB\x20\x09B'
+'BB\x0a\x201AAzB1B\x0a\x09\x201' 'B\x0a' > 'BB\x0a\x201AAzB1' 'B\x0a' '\x09\x201'
+'A' 'b' > '' '' 'A'
+'\x20\x20\x09Ab\x09a\x0a\x0d\x0dab\x0a\x09' '\x20\x20' > '' '\x20\x20' '\x09Ab\x09a\x0a\x0d\x0dab\x0a\x09'
+@ _rpartition TT>TTT other
+- '\u4e00'
+! ValueError: Null values are not supported in _rpartition
+@ _rpartition TT>TTT other
+'\U0001f600a' -
+! ValueError: Null values are not supported in _rpartition
+@ _rpartition TT>TTT other
+- -
+! ValueError: Null values are not supported in _rpartition
+@ _rpartition TT>TTT other
+'\u4e00aa\u4e00\u4e00\u4e00\u4e00aa' '\u4e00a' > '\u4e00aa\u4e00\u4e00\u4e00' '\u4e00a' 'a'
+'\u4e00a\xc9\xc9\xe9a\xc9\u4e00a\xe9\xc9\xe9\xc9\xc9\xe9\xe9\U0001f600\U0001f600\xe9\xc9\xe9\xc9a\U0001f600\U0001f600a\xe9\xc9' 'a' > '\u4e00a\xc9\xc9\xe9a\xc9\u4e00a\xe9\xc9\xe9\xc9\xc9\xe9\xe9\U0001f600\U0001f600\xe9\xc9\xe9\xc9a\U0001f600\U0001f600' 'a' '\xe9\xc9'
+'a\xc9\xc9\xe9\xe9\U0001f600\xc9a' '\xc9' > 'a\xc9\xc9\xe9\xe9\U0001f600' '\xc9' 'a'
+'\u4e00\xe9a\U0001f600a\xe9\U0001f600\xe9\xe9\u4e00a\xc9\xe9\u4e00\xe9\u4e00\xc9\u4e00a\xc9\xe9\xe9a' '\xe9a' > '\u4e00\xe9a\U0001f600a\xe9\U0001f600\xe9\xe9\u4e00a\xc9\xe9\u4e00\xe9\u4e00\xc9\u4e00a\xc9\xe9' '\xe9a' ''
+'\U0001f600\xc9\xc9\U0001f600\u4e00\xc9\xc9\U0001f600\u4e00\xc9\u4e00\U0001f600a\xe9\U0001f600\xc9\xc9a\u4e00\xe9\U0001f600a\u4e00\xc9\u4e00\xe9\xc9\U0001f600\u4e00a' '\U0001f600a' > '\U0001f600\xc9\xc9\U0001f600\u4e00\xc9\xc9\U0001f600\u4e00\xc9\u4e00\U0001f600a\xe9\U0001f600\xc9\xc9a\u4e00\xe9' '\U0001f600a' '\u4e00\xc9\u4e00\xe9\xc9\U0001f600\u4e00a'
+@ _rpartition TT>TTT 'na'
+- 'Z' > '' '' 'na'
+@ _rpartition TT>TTT 'na'
+'a' - > '' '' 'a'
+@ _rpartition TT>TTT 'na'
+- - > '' 'na' ''
+@ _rpartition TT>TTT 'na'
+'' 'z' > '' '' ''
+'a\x20' '\x20' > 'a' '\x20' ''
+'' 'Z' > '' '' ''
+'' '1' > '' '' ''
+'' 'z' > '' '' ''
+@ _slice Tppp>T unset
+'\xaaB' -9 5 2 > '\xaa'
+'' -1 7 9223372036854775807 > ''
+'\xaaa' -3 6 2 > '\xaa'
+'\u01c5\u3000\u01c5\x1c' 1 3 1 > '\u3000\u01c5'
+'\u01c5a\xbd\x1c\xaa\xb2\x85\xb2' 6 1 -9223372036854775807 > '\x85'
+@ _slice Tppp>T nan
+- 7 -4 1
+! TypeError: Cannot slice null string
+@ _slice Tppp>T nan
+- -2 -4 3
+! TypeError: Cannot slice null string
+@ _slice Tppp>T nan
+'aaa' 1 -2 1 > ''
+'\x0a\x0a\x09' -9 -9 -9223372036854775807 > ''
+'' 0 2 -2 > ''
+'\x20\x09a\x0a\x0a\x0a' -1 6 1 > '\x0a'
+'a\x0a\x09aa\x0a\x0a\x0a' 3 4 -2 > ''
+@ _slice Tppp>T other
+- -3 -4 1
+! TypeError: Cannot slice null string
+@ _slice Tppp>T other
+- 3 -4 -2
+! TypeError: Cannot slice null string
+@ _slice Tppp>T other
+'aaabba' 3 -1 -1 > ''
+'aaabba' -9 4 1 > 'aaab'
+'aabbaa' 2 -2 9223372036854775807 > 'b'
+'bba' 4 -5 2 > ''
+'bb' -5 -4 -2 > ''
+@ _slice Tppp>T 'na'
+- -6 6 -2
+! TypeError: Cannot slice null string
+@ _slice Tppp>T 'na'
+- 2 -9 1
+! TypeError: Cannot slice null string
+@ _slice Tppp>T 'na'
+'\x1c' 3 -6 1 > ''
+'\x85\u01c5\u0345\xb2' 5 7 1 > ''
+'\u3000B' -4 -5 1 > ''
+'B\u0661B' 3 -4 9223372036854775807 > ''
+'\u3000B\u01c5\x85' 4 -9 -1 > '\x85\u01c5B\u3000'
+@ index TTll>p unset
+'ab' 'x' 0 2
+! ValueError: substring not found
+@ rindex TTll>p unset
+'ab' 'b' 0 1
+! ValueError: substring not found
+@ _slice Tppp>T unset
+'ab' 0 2 0
+! ValueError: slice step cannot be zero
+@ _partition TT>TTT unset
+'ab' ''
+! ValueError: empty separator
+@ _rpartition TT>TTT unset
+'ab' ''
+! ValueError: empty separator
+@ multiply Tl>T unset
+'ab' 9223372036854775807
+! OverflowError: Overflow encountered in string multiply
+@ multiply TL>T unset
+'abc' 18446744073709551615
+! OverflowError: Overflow encountered in string multiply
+@ _expandtabs Tl>T unset
+'a\x09b' 1099511627776
+! OverflowError: new string is too long
+@ _center TlT>T unset
+'ab' 9223372036854775807 '\u4e00'
+! OverflowError: Overflow encountered in _center
+@ _rjust TlT>T unset
+'ab' 9223372036854775807 '\U0001f600'
+! OverflowError: Overflow encountered in _rjust
+@ _strip_chars TT>T unset
+'x\xe9abc\xe9x' '\xe9x' > 'x\xe9abc\xe9x'
+@ _strip_chars TT>T unset
+'x\xe9abc\xe9x' 'x\xe9' > 'abc'

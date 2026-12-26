@@ -74,7 +74,13 @@ impl SinCos2PiByN {
         let mut v2 = vec_with_capacity(len2)?;
         v2.push(Complex::ONE);
         v2.extend((1..len2).map(|i| calc(i * (mask + 1), n, ang)));
-        Ok(SinCos2PiByN { n, mask, shift, v1, v2 })
+        Ok(SinCos2PiByN {
+            n,
+            mask,
+            shift,
+            v1,
+            v2,
+        })
     }
 
     /// `exp(2*pi*i*k/n)`; `k` must not exceed `n`.
@@ -85,7 +91,10 @@ impl SinCos2PiByN {
         let (x1, x2) = (self.v1[k & self.mask], self.v2[k >> self.shift]);
         let re = T::from_f64(x1.re * x2.re - x1.im * x2.im);
         let im = T::from_f64(x1.re * x2.im + x1.im * x2.re);
-        Complex { re, im: if upper { -im } else { im } }
+        Complex {
+            re,
+            im: if upper { -im } else { im },
+        }
     }
 }
 
