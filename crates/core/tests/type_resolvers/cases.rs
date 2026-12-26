@@ -14,13 +14,22 @@ use rustynumpy_testkit::raw::{Checker, Value, records};
 /// Operand of a query: a dtype, whether it is a plain number, or nothing.
 pub type Op = Option<(DType, bool)>;
 
+fn unit_name(unit: DateTimeUnit) -> String {
+    use DateTimeUnit::*;
+    match unit {
+        Y | M | W | D => format!("{unit:?}"),
+        Min => "m".to_owned(),
+        _ => format!("{unit:?}").to_lowercase(),
+    }
+}
+
 fn unit(text: &str) -> DateTimeMeta {
     use DateTimeUnit::*;
     let Some(text) = text.strip_prefix('[') else { return DateTimeMeta::GENERIC };
     let text = text.strip_suffix(']').unwrap();
     let digits = text.find(|c: char| !c.is_ascii_digit()).unwrap();
-    let units = [("Y", Y), ("M", M), ("D", D), ("h", H), ("s", S), ("ms", Ms), ("ns", Ns)];
-    let base = units.iter().find(|u| u.0 == &text[digits..]).unwrap().1;
+    let units = [Y, M, W, D, H, Min, S, Ms, Us, Ns, Ps, Fs, As];
+    let base = *units.iter().find(|&&u| unit_name(u) == text[digits..]).unwrap();
     DateTimeMeta::new(base, text[..digits].parse().unwrap_or(1))
 }
 
@@ -71,12 +80,7 @@ fn code(d: &DType) -> String {
             let num = if meta.num == 1 { String::new() } else { meta.num.to_string() };
             match meta.base {
                 DateTimeUnit::Generic => c.to_string(),
-                DateTimeUnit::H => format!("{c}[{num}h]"),
-                DateTimeUnit::Min => format!("{c}[{num}m]"),
-                DateTimeUnit::Y | DateTimeUnit::M | DateTimeUnit::W | DateTimeUnit::D => {
-                    format!("{c}[{num}{:?}]", meta.base)
-                }
-                base => format!("{c}[{num}{}]", format!("{base:?}").to_lowercase()),
+                base => format!("{c}[{num}{}]", unit_name(base)),
             }
         }
         TypeNum::String | TypeNum::Void => match d.ext_kind() {
@@ -205,6 +209,7 @@ impl Case<'_> {
         let texts = self.names.iter().chain(signature).copied().chain(result.split(' '));
         let casts = texts.map(|text| match text.trim_start_matches('>').chars().next() {
             _ if matches!(text, "int" | "float" | "complex") => Casts::Numbers,
+            _ if text.contains(":m[") => Casts::DateTimes, // a field
             Some('S' | 'U' | 'V' | '{') => Casts::Strings,
             Some('O') => Casts::Objects,
             Some('m' | 'M') => Casts::DateTimes,

@@ -260,12 +260,15 @@ impl<'a> Settled<'a> {
         reuse: Option<&[Operand]>,
         result: &mut Option<NdArray>,
     ) -> Result<Option<FpFlags>> {
+        // Whether a missing kernel matters depends on the shapes, which are left to the
+        // general case.
+        let Ok(func) = self.bound.kernel() else { return Ok(None) };
         let held = &self.held;
         let flat =
             std::array::from_fn(|i| Flat { ptr: held[i].data_ptr(), array: held[i].array() });
         let no_fpe = self.bound.has(LoopFlags::NO_FPE);
         let (out, order) = (self.given(0), self.opts.order);
-        run_flat::<N>(&self.bound.ctx(), self.bound.func, no_fpe, flat, out, order, reuse, result)
+        run_flat::<N>(&self.bound.ctx(), func, no_fpe, flat, out, order, reuse, result)
     }
 
     /// The general case (`execute_ufunc_loop`).
@@ -487,8 +490,11 @@ impl<'a> Settled<'a> {
             aligned && (same_number(dtype, want) || equiv_types(dtype, want))
         };
         let ctx = self.bound.ctx();
-        let func = self.bound.func;
         if (0..nargs).all(fits) {
+            if shape.contains(&0) {
+                return Ok(FpFlags::EMPTY);
+            }
+            let func = self.bound.kernel()?;
             // Nobody can see the order if the results go to new memory.
             let hidden = (0..targets.len()).all(|i| self.given(i).is_none())
                 && !self.bound.dtypes.iter().any(DType::is_refcounted);
@@ -552,6 +558,7 @@ impl<'a> Settled<'a> {
         if shape.contains(&0) {
             return Ok(FpFlags::EMPTY);
         }
+        let func = self.bound.kernel()?;
         let no_fpe = self.bound.has(LoopFlags::NO_FPE) && nest.flags().contains(CastFlags::NO_FPE);
         // SAFETY: as above.
         with_flags(no_fpe, || unsafe {

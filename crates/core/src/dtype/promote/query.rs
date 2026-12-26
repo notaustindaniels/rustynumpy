@@ -252,7 +252,12 @@ fn stands_for_class(to: &DType) -> bool {
 
 /// May `from` be cast to a dtype of the given class?
 pub fn can_cast_to_class(from: &DType, to: DTypeClass, casting: Casting) -> bool {
-    matches!(cast_info_to_class(from, to), Ok(Some(cast)) if casting.allows(&cast))
+    match cast_info_to_class(from, to) {
+        Ok(Some(cast)) => casting.allows(&cast),
+        Ok(None) => false,
+        // The parameters depend on the objects, but `unsafe` does not ask for them.
+        Err(_) => from.num() == TypeNum::Object && casting == Casting::Unsafe,
+    }
 }
 
 /// May a number without a dtype be cast to `to` (`can_cast_pyscalar_scalar_to`)? This is the

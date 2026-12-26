@@ -5,6 +5,8 @@ import itertools
 from golden import *  # must come before numpy
 import numpy as np
 
+from legacy_resolver import forget
+
 g = Golden("core", "ufunc_calls", duplicates="skip")
 rng = g.rng
 UFUNCS = {"add": np.add, "subtract": np.subtract, "multiply": np.multiply}
@@ -230,6 +232,8 @@ for a in OTHER:
     if a not in TEXT:
         call("multiply", (np.zeros(2, a), 3))
     call("multiply", (2.5, np.zeros(2, a)))
+    # The error would name another casting rule if a call with other fields had succeeded.
+    forget(np.multiply)
     call("multiply", (np.zeros(2, a), values("d", 3)), dtype=np.dtype("d"))
 for n, bad in [(3, 0), (3, 2), (40, 5), (40, 20), (40, 39)]:
     for text in ["U2", "S2"]:

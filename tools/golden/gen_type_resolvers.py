@@ -4,6 +4,7 @@
 * `user_type_resolvers`: the same with loops registered at run time, for the user dtype
   `rational` (code `r`) and for structures.
 * `resolve_dtypes`: `ufunc.resolve_dtypes`, the whole way from operands to loop.
+* `random_resolve_dtypes`: the same for operands of more kinds, all of them random.
 
 The first record holds all outcomes; `"r"` of the others indexes it, one entry for each
 element of the product of the lists in `"ops"` (last operand fastest). See `code` for the
@@ -71,6 +72,10 @@ STRUCTS = {
         np.dtype(">u8,>u8,>u8"),
         np.dtype("u4,u4,u4"),
         np.dtype({"names": ["a", "b"], "formats": [">i2", "f4"], "offsets": [2, 8]}),
+        np.dtype([("a", "i4")]),
+        np.dtype([("a", ">f8")]),
+        np.dtype([("a", "f8"), ("b", "m8[s]")]),
+        np.dtype([("x", "S3"), ("y", "?")]),
     ]
 }
 _dtypes = {}
@@ -318,4 +323,61 @@ if __name__ == "__main__" and "--direct" not in sys.argv:
     for ops in ["S0 S0 -", "U0 U3 -", "V0 V8 -", "S0 int -"]:
         for name in ["equal", "less", "add"]:
             t.add(name, ops.split())
+    t.save()
+
+    t = Table("random_resolve_dtypes", whole)
+    rng = np.random.default_rng(77)
+
+    def pick(options, p=None):
+        return str(rng.choice(options, p=p))
+
+    def time():
+        c = pick(["m", "M"])
+        if rng.random() > 0.12:
+            n = int(rng.choice([1, 1, 1, 2, 3, 7, 10, 12, 60, 1000, 86400, 2**31 - 1,
+                                rng.integers(1, 5000)]))
+            c += f"[{'' if n == 1 else n}{pick('Y M W D h m s ms us ns ps fs as'.split())}]"
+        return ">" * int(rng.random() < 0.15) + c
+
+    SWAPPED = [">" + c for c in "hHiIlLqQefdFD"]
+    FLEXIBLE = "S0 S1 S5 S300 U0 U1 U3 >U3 U99 V0 V1 V8 V16".split() + list(STRUCTS)
+
+    def operand(plain):
+        if plain and rng.random() < 0.18:
+            return pick(list(WEAK))
+        kind = pick(["number", "time", "flexible", "O"], [0.42, 0.33, 0.15, 0.1])
+        text = {"number": lambda: pick(NUMBERS + SWAPPED), "time": time,
+                "flexible": lambda: pick(FLEXIBLE), "O": lambda: "O"}[kind]()
+        return text + "#" * int(rng.random() < 0.08 and text[0] != "{")
+
+    # Without a length, the output stands for all of its class.
+    for name, ops in [("positive", ["l"]), ("add", ["d", "O"])]:
+        for casting in CASTINGS:
+            t.add(name, [*ops, ["V0", "S0", "U0", "M", "m"]], casting, "O" * len(ops) + "O")
+    for _ in range(20000):
+        name = pick(UNARY_KINDS + BINARY_KINDS if rng.random() < 0.8 else NAMES)
+        ufunc = getattr(compiled, name)
+        ops = [operand(ufunc.nin > 1) for _ in range(ufunc.nin)]
+        if ufunc.nin > 1 and rng.random() < 0.25:  # operands that have to do with each other
+            ops[-1] = time() if ops[0].strip(">")[0] in "mM" else ops[0]
+        sig = None
+        if rng.random() < 0.5:
+            known = [t for t in ufunc.types if not set("gG") & set(t)]
+            if known and rng.random() < 0.4:
+                sig = [c if rng.random() < 0.7 else "-" for c in pick(known).replace("->", "")]
+            else:
+                sig = [pick(list("?bBhilLqQefdDFOmMSUV")) if rng.random() < 0.4 else "-"
+                       for _ in range(ufunc.nargs)]
+        options = {}
+        if name in BINARY and ufunc.nout == 1 and ufunc.types and rng.random() < 0.2:
+            options["reduction"] = True
+            ops = ["d" if o in WEAK else o for o in ops]
+            ops = [ops[0] if rng.random() < 0.5 else "-", ops[1], "-"]
+            sig = sig and [*sig[:2], "-"]
+        else:
+            ops += [operand(False) if rng.random() < 0.3 else "-" for _ in range(ufunc.nout)]
+        if sig and set(sig) == {"-"}:
+            sig = None
+        casting = pick(["no", "equiv", "safe", "same_kind", "unsafe"], [0.1, 0.1, 0.2, 0.3, 0.3])
+        t.add(name, ops, casting, sig, **options)
     t.save()

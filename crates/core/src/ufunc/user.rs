@@ -6,6 +6,7 @@ use std::sync::{Arc, PoisonError};
 use smallvec::SmallVec;
 
 use super::dispatch::tuple_text;
+use super::resolve::StructLoop;
 use super::{LoopDef, PromoteFn, Promoter, UFunc};
 use crate::args::Casting;
 use crate::bail;
@@ -74,12 +75,11 @@ impl UFunc {
 
     /// Add an old style loop for a user dtype (`PyUFunc_RegisterLoopForType`), or
     /// replace the one with the same classes. `usertype` is the user dtype, or
-    /// `void` for loops on structured dtypes (see [`resolve::StructLoop`]).
+    /// `void` for loops on structured dtypes (see [`StructLoop`]).
     ///
     /// The loop takes part in the old promotion rules: it is also found for operands
     /// that can be cast to its classes safely.
     ///
-    /// [`resolve::StructLoop`]: super::resolve::StructLoop
     pub fn register_loop(&self, usertype: DTypeClass, def: LoopDef) -> Result<()> {
         let known = match usertype {
             DTypeClass::User(u) => u.get().is_legacy(),
@@ -89,6 +89,9 @@ impl UFunc {
             bail!(Type, "unknown user-defined type");
         }
         self.check_length(def.types.len())?;
+        if let Some(structures) = StructLoop::of(&def) {
+            self.check_length(structures.dtypes.len())?;
+        }
         let types = patterns(&def.types);
         // Settled before the lock is taken, because it may ask the user dtypes.
         let place = |all: &[Arc<LoopDef>]| {

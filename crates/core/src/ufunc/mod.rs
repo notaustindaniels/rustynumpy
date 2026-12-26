@@ -133,6 +133,9 @@ pub struct Resolved {
     pub func: Option<LoopFn>,
     /// Passed on as [`LoopCtx::data`].
     pub data: Option<Arc<AnyData>>,
+    /// The type resolver of the ufunc chose the dtypes. It has then decided about the casts,
+    /// and the kernel is that of the old style loop with these dtypes.
+    pub by_type_resolver: bool,
 }
 
 impl Resolved {
@@ -143,6 +146,7 @@ impl Resolved {
             level: CastLevel::No,
             func: None,
             data: None,
+            by_type_resolver: false,
         }
     }
 }

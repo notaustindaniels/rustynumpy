@@ -10,12 +10,14 @@ use super::operand::Held;
 use crate::args::Casting;
 use crate::bail;
 use crate::cast::{CastInfo, equiv_types};
-use crate::dtype::{DType, DTypeClass, TypeNum, cast_dtype_to_class, common_class};
+use crate::dtype::{DType, DTypeClass, TypeArg, TypeNum, cast_dtype_to_class, common_class};
 use crate::error::Result;
 use crate::operand::WeakScalar;
 use crate::pytext::{repr_complex, repr_f64};
 use crate::ufunc::dispatch::{LoopQuery, LoopRef};
-use crate::ufunc::{AnyData, Classes, LoopCtx, LoopFlags, LoopFn, ResolveArgs, UFunc, resolve};
+use crate::ufunc::{
+    AnyData, Classes, LoopCtx, LoopFlags, LoopFn, ResolveArgs, ResolveFn, UFunc, resolve,
+};
 
 /// What is known about an operand before the loop is chosen.
 #[derive(Clone, Copy)]
@@ -54,8 +56,12 @@ pub(in crate::ufunc) struct Bound<'u> {
     pub def: LoopRef<'u>,
     /// Dtypes that the kernel works on.
     pub dtypes: SmallVec<[DType; 4]>,
-    pub func: LoopFn,
+    /// See [`Bound::kernel`].
+    func: Option<LoopFn>,
     pub data: Option<Arc<AnyData>>,
+    /// Has the type resolver of the ufunc settled the dtypes? It has then decided about
+    /// `casting`, too.
+    checked: bool,
 }
 
 impl Bound<'_> {
@@ -70,17 +76,24 @@ impl Bound<'_> {
     pub fn has(&self, flag: LoopFlags) -> bool {
         self.def.flags.contains(flag)
     }
-    /// Has the type resolver of the ufunc settled the dtypes? It has then decided about
-    /// `casting`, too.
-    fn is_checked(&self) -> bool {
-        let checked: crate::ufunc::ResolveFn = resolve::by_type_resolver;
-        std::ptr::fn_addr_eq(self.def.resolve, checked)
+
+    /// The kernel for the dtypes.
+    ///
+    /// The type resolver may have settled on dtypes that the ufunc has no loop for. As in
+    /// NumPy this is only an error if the loop has to run, and not for a question about the
+    /// dtypes or a call without elements.
+    #[inline]
+    pub fn kernel(&self) -> Result<LoopFn> {
+        self.func.ok_or_else(|| {
+            let dtypes = self.dtypes.iter().map(|d| Some(TypeArg::Instance(d.clone())));
+            resolve::no_loop_error(self.ufunc, dtypes)
+        })
     }
 
     /// Can the operands be converted to the dtypes of the loop and the results to those
     /// of the outputs (`validate_casting`)?
     pub fn validate(&self, operands: &[Option<DType>], casting: Casting) -> Result<()> {
-        if self.is_checked() {
+        if self.checked {
             return Ok(());
         }
         if self.has(LoopFlags::FORCE_CAST_INPUTS) {
@@ -132,10 +145,10 @@ impl UFunc {
             signature: signature.clone(),
             operands: &operands,
         };
-        let def = self.find_loop(&mut query, for_reduction)?;
+        let mut def = self.find_loop(&mut query, for_reduction)?;
         let mut numbers = Numbers::new();
 
-        let simple: crate::ufunc::ResolveFn = resolve::fixed;
+        let simple: ResolveFn = resolve::fixed;
         let is_plain = |d: &DType| {
             let n = d.num();
             (n.is_number() || n.is_bool() || n == TypeNum::Object) && d.ext().is_none()
@@ -152,8 +165,9 @@ impl UFunc {
                 });
             }
             let dtypes = def.types.iter().map(|c| c.default_dtype()).collect();
-            let func = def.func;
-            return Ok((Bound { ufunc: self, def, dtypes, func, data: None }, numbers));
+            let func = Some(def.func);
+            let bound = Bound { ufunc: self, def, dtypes, func, data: None, checked: false };
+            return Ok((bound, numbers));
         }
 
         let mut original: SmallVec<[Option<DType>; 4]> = SmallVec::new();
@@ -213,9 +227,17 @@ impl UFunc {
                 self.name()
             );
         }
-        let func = resolved.func.unwrap_or(def.func);
-        let bound = Bound { ufunc: self, def, dtypes: resolved.dtypes, func, data: resolved.data };
-        Ok((bound, numbers))
+        let (dtypes, data) = (resolved.dtypes, resolved.data);
+        let mut func = resolved.func.or(Some(def.func));
+        let checked = resolved.by_type_resolver;
+        // The type resolver does not know which classes led to `def`, and may have settled
+        // on others: `add(i1, i1, signature='mm->m')` is `bb->b`.
+        if checked && !def.types.iter().copied().eq(dtypes.iter().map(DType::class)) {
+            let other = self.old_style_loop(&dtypes);
+            func = other.as_ref().map(|other| other.func);
+            def = other.unwrap_or(def);
+        }
+        Ok((Bound { ufunc: self, def, dtypes, func, data, checked }, numbers))
     }
 
     /// Loop and dtypes of a reduction of `arr` into `out`
@@ -378,6 +400,7 @@ impl UFunc {
         dtypes: &[DTypeArg],
         opts: &ResolveOpts,
     ) -> Result<ResolvedLoop<'_>> {
+        opts.casting.reject_same_value()?;
         if opts.reduction && (self.nin(), self.nout()) != (2, 1) {
             bail!(Value, "ufunc is not compatible with reduction operations.");
         }
@@ -464,6 +487,7 @@ impl ResolvedLoop<'_> {
         if fixed_strides.is_some_and(|s| s.len() != ufunc.nargs()) {
             bail!(Type, "_get_strided_loop(): fixed_strides must be a tuple or None");
         }
+        self.bound.kernel()?;
         self.filled = true;
         Ok(())
     }
@@ -482,6 +506,7 @@ impl ResolvedLoop<'_> {
     /// # Safety
     /// See [`LoopFn`].
     pub unsafe fn call(&self, args: &[*mut u8], dims: &[usize], steps: &[isize]) -> Result<()> {
-        unsafe { (self.bound.func)(&self.bound.ctx(), args, dims, steps) }
+        let func = self.bound.kernel()?;
+        unsafe { func(&self.bound.ctx(), args, dims, steps) }
     }
 }

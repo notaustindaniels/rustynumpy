@@ -19,7 +19,8 @@ use rustynumpy_core::dtype_ops::{DTypeOps, dtype_ops};
 use rustynumpy_core::error::Result;
 use rustynumpy_core::ufunc::resolve::{self, StructLoop};
 use rustynumpy_core::ufunc::{
-    Identity, LoopCtx, LoopData, LoopDef, ResolveArgs, Resolved, TypeQuery, UFunc, UFuncOpts, table,
+    DTypeArg, Identity, LoopCtx, LoopData, LoopDef, ResolveArgs, ResolveOpts, Resolved, TypeQuery,
+    UFunc, UFuncOpts, table,
 };
 use rustynumpy_core::{c128, create::array, operand::WeakScalar};
 use rustynumpy_testkit::raw::Checker;
@@ -186,6 +187,21 @@ fn structures() {
     check(Casts::Strings);
 }
 
+#[test]
+fn structures_for_another_number_of_operands() {
+    unsafe fn nothing(_: &LoopCtx, _: &[*mut u8], _: &[usize], _: &[isize]) -> Result<()> {
+        Ok(())
+    }
+    let ufunc = UFunc::new("f", 2, 1, Identity::None, None, vec![]).unwrap();
+    for n in [0, 2, 4] {
+        let fields = StructLoop { dtypes: smallvec![dtype("V8"); n], data: LoopData::None };
+        let def = LoopDef::new([DTypeClass::from(TypeNum::Void); 3], nothing)
+            .data(LoopData::Dyn(Arc::new(fields)));
+        let e = ufunc.register_loop(TypeNum::Void.into(), def).unwrap_err();
+        assert_eq!(e.message(), "DType tuple length does not match ufunc number of operands");
+    }
+}
+
 /// Functions made by `frompyfunc` take and return objects.
 #[test]
 fn objects_only() {
@@ -255,4 +271,62 @@ fn numbers_as_strings() {
             }
         }
     }
+}
+
+/// The type resolver may settle on dtypes of other classes than those of the loop that the
+/// signature leads to. The kernel has to be the one for the dtypes.
+#[test]
+fn kernel_for_the_settled_dtypes() {
+    unsafe fn wrong(_: &LoopCtx, _: &[*mut u8], _: &[usize], _: &[isize]) -> Result<()> {
+        panic!("not the kernel for these dtypes")
+    }
+    unsafe fn add(_: &LoopCtx, args: &[*mut u8], dims: &[usize], steps: &[isize]) -> Result<()> {
+        for i in 0..dims[0] as isize {
+            // SAFETY: the operands have `dims[0]` elements of type `i8`.
+            unsafe {
+                let [a, b, out] = [0, 1, 2].map(|k| args[k].offset(i * steps[k]).cast::<i8>());
+                out.write(*a + *b);
+            }
+        }
+        Ok(())
+    }
+    let row = |types: [&str; 3], func| LoopDef::new(types.map(|t| dtype(t).class()), func);
+    let rows = vec![row(["b"; 3], add), row(["V0"; 3], wrong)];
+    let ufunc = UFunc::new("f", 2, 1, Identity::None, None, rows).unwrap();
+    let opts = UFuncOpts {
+        signature: ufunc.signature_from_str("VV->V").unwrap(),
+        casting: Casting::Unsafe,
+        ..UFuncOpts::default()
+    };
+    let numbers = array([1_i8, 2, 3]).unwrap();
+    let out = ufunc.call_with(&[numbers.clone().into(), numbers.into()], &opts).unwrap();
+    assert_eq!(out[0].to_vec::<i8>().unwrap(), [2, 4, 6]);
+}
+
+/// Searches remember what they found, also while other threads search and register loops.
+#[test]
+fn threads_share_what_they_found() {
+    unsafe fn nothing(_: &LoopCtx, _: &[*mut u8], _: &[usize], _: &[isize]) -> Result<()> {
+        Ok(())
+    }
+    let row = |t: &str| LoopDef::new([dtype(t).class(); 2], nothing);
+    let ufunc = UFunc::new("f", 1, 1, Identity::None, None, vec![row("h"), row("d")]).unwrap();
+    let ask = |t: &str| {
+        let operands = [dtype(t).into(), DTypeArg::Missing];
+        ufunc.resolve_dtypes(&operands, &ResolveOpts::default()).unwrap()[1].clone()
+    };
+    std::thread::scope(|s| {
+        for _ in 0..3 {
+            s.spawn(|| {
+                for _ in 0..3 {
+                    assert_eq!(ask("b"), dtype("h"));
+                    assert_eq!(ask("f"), dtype("d"));
+                    let found = ask("i");
+                    assert!([dtype("d"), dtype("i")].contains(&found));
+                }
+            });
+        }
+        s.spawn(|| ufunc.add_loop(row("i")).unwrap());
+    });
+    assert_eq!([ask("b"), ask("i"), ask("f")], [dtype("h"), dtype("i"), dtype("d")]);
 }

@@ -1,11 +1,15 @@
 //! Elementwise calls of ufuncs, against `tools/golden/gen_ufunc_{calls,objects,random,fused}.py`.
 
 use rustynumpy_core::args::{Casting, Order};
-use rustynumpy_core::dtype::{DTypeClass, TypeArg};
-use rustynumpy_core::error::Result;
+use rustynumpy_core::array::NdArray;
+use rustynumpy_core::create::zeros;
+use rustynumpy_core::dtype::{DType, DTypeClass, TypeArg, TypeNum};
+use rustynumpy_core::error::{ErrorKind, Result};
 use rustynumpy_core::errstate::{self, ErrMode, ErrState};
 use rustynumpy_core::loops::kernel::{CpuLevel, cpu_level};
-use rustynumpy_core::ufunc::{DTypeArg, DTypeSignature, ResolveOpts, UFunc, UFuncOpts, table};
+use rustynumpy_core::ufunc::{
+    DTypeArg, DTypeSignature, LoopCtx, LoopDef, ResolveOpts, UFunc, UFuncOpts, table,
+};
 use rustynumpy_testkit::{Arg, Case, Value, golden, unknown};
 
 /// `signature=` in any of its forms, or `dtype=`.
@@ -123,6 +127,100 @@ fn calls() {
         "multiply small buffer" => small_buffer(&table::MULTIPLY, case),
         other => unknown(other),
     });
+}
+
+/// The type resolver may settle on dtypes of other classes than those that led to the loop.
+/// The kernel has to be the one for the dtypes.
+fn settled(part: &str) {
+    golden!("ufunc_settled").layout().filter(part).run(|case| {
+        let (_, name) = case.op().split_once(' ').unwrap();
+        call(ufunc(name), case)
+    });
+}
+
+#[test]
+#[ignore = "late: needs W-datetime"]
+fn settled_on_other_numbers() {
+    settled("numbers");
+}
+
+#[test]
+#[ignore = "late: needs W-datetime"]
+fn settled_without_a_loop() {
+    settled("strings");
+}
+
+/// Asking for the dtypes is no error, but preparing the kernel is.
+#[test]
+#[ignore = "late: needs W-datetime"]
+fn no_loop_to_prepare() {
+    let equal = &table::EQUAL;
+    let operands = [DType::bytes(5).into(), DType::bytes(5).into(), DTypeArg::Missing];
+    let opts = ResolveOpts {
+        signature: equal.signature_from_str("MM->?").unwrap(),
+        casting: Casting::Unsafe,
+        reduction: false,
+    };
+    let mut found = equal.resolve_loop(&operands, &opts).unwrap();
+    assert_eq!(found.dtypes(), [DType::bytes(5), DType::bytes(5), DType::BOOL]);
+    let e = found.get_strided_loop(equal, None).unwrap_err();
+    let wanted = "ufunc 'equal' did not contain a loop with signature matching types \
+                  (dtype('S5'), dtype('S5')) -> dtype('bool')";
+    assert_eq!(e.message(), wanted);
+}
+
+/// The type resolver may also settle on dtypes without a loop. That is an error if there are
+/// elements to run it on, but not before the shapes have been looked at.
+///
+/// The results are those of `np.greater(a, b, signature="MM->?", casting="unsafe")` for
+/// strings. Here a loop for structures leads to the type resolver.
+#[test]
+fn no_kernel_for_the_settled_dtypes() {
+    unsafe fn wrong(_: &LoopCtx, _: &[*mut u8], _: &[usize], _: &[isize]) -> Result<()> {
+        panic!("not the kernel for these dtypes")
+    }
+    let greater = &table::GREATER;
+    let types = [TypeNum::Void, TypeNum::Void, TypeNum::Bool].map(DTypeClass::from);
+    greater.register_loop(TypeNum::Void.into(), LoopDef::new(types, wrong)).unwrap();
+    let strings = |shape: &[usize]| zeros(shape, DType::bytes(5)).unwrap();
+    let call = |a: NdArray, b: NdArray, out: Option<NdArray>, mask: Option<NdArray>| {
+        let opts = UFuncOpts {
+            signature: greater.signature_from_str("VV->?").unwrap(),
+            casting: Casting::Unsafe,
+            out: out.into_iter().map(Some).collect(),
+            mask,
+            ..UFuncOpts::default()
+        };
+        greater.call_with(&[a.into(), b.into()], &opts).map(|out| out[0].clone())
+    };
+    let shapes = |a: &[usize], b: &[usize]| call(strings(a), strings(b), None, None);
+    let missing = |result: Result<NdArray>| {
+        let e = result.unwrap_err();
+        assert_eq!(e.kind(), ErrorKind::UFuncNoLoop);
+        assert_eq!(
+            e.message(),
+            "ufunc 'greater' did not contain a loop with signature matching types \
+             (dtype('S5'), dtype('S5')) -> dtype('bool')"
+        );
+    };
+    missing(shapes(&[5], &[5]));
+    missing(shapes(&[], &[]));
+    missing(shapes(&[2, 3], &[3]));
+    missing(call(strings(&[5]), strings(&[5]), None, Some(zeros(5, DType::BOOL).unwrap())));
+    missing(call(strings(&[3]), strings(&[3]), Some(zeros(3, DType::F32).unwrap()), None));
+
+    let e = shapes(&[2], &[3]).unwrap_err();
+    assert_eq!(e.kind(), ErrorKind::Value);
+    assert_eq!(e.message(), "operands could not be broadcast together with shapes (2,) (3,) ");
+
+    for (a, b, shape) in [(&[0][..], &[0][..], &[0][..]), (&[0, 1], &[3], &[0, 3])] {
+        let out = shapes(a, b).unwrap();
+        assert_eq!((out.shape(), out.dtype()), (shape, &DType::BOOL));
+    }
+    for t in [DType::BOOL, DType::F32] {
+        let out = call(strings(&[0]), strings(&[0]), Some(zeros(0, t.clone()).unwrap()), None);
+        assert_eq!(out.unwrap().dtype(), &t);
+    }
 }
 
 /// Op names are `<ufunc> <buffer size> <errstate>`.

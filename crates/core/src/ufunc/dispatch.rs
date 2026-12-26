@@ -302,6 +302,17 @@ impl UFunc {
         }
     }
 
+    /// The old style loop for exactly these dtypes
+    /// (`PyUFunc_DefaultLegacyInnerLoopSelector`).
+    pub(crate) fn old_style_loop(&self, dtypes: &[DType]) -> Option<LoopRef<'_>> {
+        let fits = |types: &[DTypeClass]| types.iter().copied().eq(dtypes.iter().map(DType::class));
+        let user = self.user.read().unwrap_or_else(|e| e.into_inner());
+        if let Some(def) = user.iter().find(|def| fits(&def.types)) {
+            return Some(LoopRef::Shared(def.clone()));
+        }
+        self.rows.iter().find(|row| fits(row.types())).map(|row| LoopRef::Static(&row.def))
+    }
+
     /// The best match among all loops and promoters (`resolve_implementation_info`).
     fn best_match(&self, classes: &[Option<DTypeClass>]) -> Result<Option<Match>> {
         let (user, extra) = self.run_time_entries();
@@ -458,10 +469,11 @@ impl UFunc {
         }
         // They look at the operands themselves, but the key shows a fixed input as fixed, and
         // outputs not at all. Of these, objects bring the loops for objects into play, and
-        // there may be no cast to a user dtype.
+        // there may be no cast to a user dtype. Casts of structures depend on the fields.
         let odd = |d: &DType| matches!(d.num(), TypeNum::Object | TypeNum::User);
         let hidden = q.signature[..self.nin].iter().any(Option::is_some)
-            || operands[self.nin..].iter().flatten().any(odd);
+            || operands[self.nin..].iter().flatten().any(odd)
+            || operands.iter().flatten().any(|d| d.num() == TypeNum::Void);
         match found {
             Some(found) if !overruled && !hidden => remember(found),
             other => Ok(other),

@@ -71,7 +71,7 @@ pub fn by_type_resolver(args: &ResolveArgs) -> Result<Resolved> {
         signature: &[],
     };
     let dtypes = (args.ufunc.resolver)(args.ufunc, &query)?;
-    Ok(Resolved::new(dtypes))
+    Ok(Resolved { by_type_resolver: true, ..Resolved::new(dtypes) })
 }
 
 /// The dtype of input `i`.

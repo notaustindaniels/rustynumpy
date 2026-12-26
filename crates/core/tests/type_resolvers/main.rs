@@ -196,6 +196,16 @@ fn signature_of_wrong_length() {
     assert_eq!(e.message(), "a type-tuple must be specified of length 3 for ufunc 'add'");
 }
 
+/// Only `astype` knows this rule. NumPy looks at it before anything else.
+#[test]
+fn same_value_is_no_casting_rule() {
+    let opts = ResolveOpts { casting: Casting::SameValue, ..ResolveOpts::default() };
+    let e = table::ADD.resolve_dtypes(&[], &opts).unwrap_err();
+    let wanted = "casting must be one of 'no', 'equiv', 'safe', 'same_kind', 'unsafe' (got \
+                  'same_value')";
+    assert_eq!(e.message(), wanted);
+}
+
 /// Whose loops does a case ask for?
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Loops {
@@ -222,10 +232,11 @@ fn loops(case: &Case) -> Loops {
     // The ufuncs that are only for strings have no old style rows.
     let strings = case.ufunc.types().is_empty() || texts.copied().any(|t| is_string(&t));
     // Two plain integers are compared as objects.
-    let others = case.names.iter().any(|t| t.trim_start_matches('>').starts_with(['O', 'm', 'M']));
+    let inputs = &case.names[..case.ufunc.nin()];
+    let others = inputs.iter().any(|t| t.trim_start_matches('>').starts_with(['O', 'm', 'M']));
     let plain_integer = comparison && found && case.names.contains(&"int") && !others;
-    // An object as it is still has to be cast to its own dtype.
-    let object = case.names.contains(&"O") && found;
+    // An object as it is still has to be cast to its own dtype, also where the output fails later.
+    let object = case.names.contains(&"O") && (found || case.expected.contains("OutputCasting"));
     match case.kinds() {
         _ if matches!(name, "real" | "imag") && !object => Loops::RealImag,
         _ if strings => Loops::Strings,
@@ -240,7 +251,7 @@ fn loops(case: &Case) -> Loops {
 /// The whole way, from operands to loop (`ufunc.resolve_dtypes`).
 fn resolve_dtypes(part: Loops) {
     let mut c = Checker::new(format!("resolve_dtypes, loops: {part:?}"));
-    replay("resolve_dtypes", builtin, |case: &Case| {
+    let mut check = |case: &Case| {
         if loops(case) != part {
             return;
         }
@@ -259,7 +270,9 @@ fn resolve_dtypes(part: Loops) {
             reduction: case.reduction,
         };
         case.check(&mut c, case.ufunc.resolve_dtypes(&dtypes, &opts));
-    });
+    };
+    replay("resolve_dtypes", builtin, &mut check);
+    replay("random_resolve_dtypes", builtin, &mut check);
     c.finish();
 }
 
@@ -332,5 +345,19 @@ fn earlier_calls_have_no_influence() {
         assert_eq!(e.message(), unsupported);
         dtypes[2] = dtype("O").into();
         let _ = table::REMAINDER.resolve_dtypes(&dtypes, &opts);
+    }
+    // Casts of structures depend on the fields, not only on the class.
+    let ask = |text: &str, casting| {
+        let signature = [None, Some(TypeArg::Class(dtype("e").class()))];
+        let opts =
+            ResolveOpts { signature: signature.into_iter().collect(), casting, reduction: false };
+        table::POSITIVE.resolve_dtypes(&[dtype(text).into(), DTypeArg::Missing], &opts)
+    };
+    for _ in 0..2 {
+        assert_eq!(ask("V8", Casting::Unsafe).unwrap()[..], [dtype("e"), dtype("e")]);
+        let e = ask("{f0:i@0,f1:d@4}12", Casting::Safe).unwrap_err();
+        let wanted = "Cannot cast ufunc 'positive' input from dtype([('f0', '<i4'), ('f1', \
+                      '<f8')]) to dtype('float16') with casting rule 'unsafe'";
+        assert_eq!(e.message(), wanted);
     }
 }
