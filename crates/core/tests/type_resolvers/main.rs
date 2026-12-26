@@ -237,9 +237,13 @@ fn loops(case: &Case) -> Loops {
     let plain_integer = comparison && found && case.names.contains(&"int") && !others;
     // An object as it is still has to be cast to its own dtype, also where the output fails later.
     let object = case.names.contains(&"O") && (found || case.expected.contains("OutputCasting"));
+    let times = case.names.iter().any(|t| t.trim_start_matches('>').starts_with(['m', 'M']));
     match case.kinds() {
         _ if matches!(name, "real" | "imag") && !object => Loops::RealImag,
         _ if strings => Loops::Strings,
+        // The result may still have to be cast to the dtype of the output.
+        _ if plain_integer && (object || case.expected.contains('O')) => Loops::Objects,
+        _ if plain_integer && (times || case.expected.contains(['m', 'M'])) => Loops::DateTimes,
         _ if plain_integer => Loops::PlainIntegers,
         Casts::Numbers => Loops::Rows,
         Casts::Strings => Loops::Structures,
@@ -282,7 +286,6 @@ fn resolve_dtypes_with_numbers() {
 }
 
 #[test]
-#[ignore = "late: needs W-compare"]
 fn resolve_dtypes_with_plain_integers() {
     resolve_dtypes(Loops::PlainIntegers);
 }

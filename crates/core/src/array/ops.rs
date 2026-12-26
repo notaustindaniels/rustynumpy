@@ -10,6 +10,7 @@ use std::ops::*;
 use super::NdArray;
 use crate::element::{c64, c128};
 use crate::error::Result;
+use crate::object::CmpOp;
 use crate::operand::Operand;
 use crate::ufunc::UFunc;
 use crate::umath::{self, ufuncs};
@@ -107,26 +108,26 @@ unary! {
 }
 
 macro_rules! comparisons {
-    ($($(#[$doc:meta])* $method:ident $name:ident;)*) => {
+    ($($(#[$doc:meta])* $method:ident $op:ident;)*) => {
         impl NdArray {$(
             $(#[$doc])*
             pub fn $method(&self, other: impl Into<Operand>) -> Result<NdArray> {
-                umath::$name(self, other)
+                self.rich_compare(&other.into(), CmpOp::$op)
             }
         )*}
     };
 }
 comparisons! {
-    /// Elementwise `a == b`.
-    eq equal;
+    /// Elementwise `a == b`, for all dtypes: see [`NdArray::rich_compare`].
+    eq Eq;
     /// Elementwise `a != b`.
-    ne not_equal;
+    ne Ne;
     /// Elementwise `a < b`.
-    lt less;
+    lt Lt;
     /// Elementwise `a <= b`.
-    le less_equal;
+    le Le;
     /// Elementwise `a > b`.
-    gt greater;
+    gt Gt;
     /// Elementwise `a >= b`.
-    ge greater_equal;
+    ge Ge;
 }

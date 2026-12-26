@@ -198,8 +198,6 @@ np.arange(4)**3
 np.arange(4.)**np.array(2)
 a=np.arange(4);; a**=3;; a
 
-# late: needs W-compare
-np.array(['a','b'])=='a'
 np.arange(4)==2
 np.arange(4)!=2
 np.arange(4)<2
@@ -209,6 +207,17 @@ np.arange(4)>=2
 np.array(1)==1
 np.zeros(3,[('a','i4')])==np.zeros(3,[('a','i4')])
 np.zeros(3,[('a','i4')])==5
+np.zeros(3,[('a','i4')])!=np.zeros((2,1),[('a','i4')])
+np.zeros(3,'V4')==np.zeros(3,'V4')
+np.zeros((),'V4')==np.zeros((),'V4')
+np.zeros(3,'V4')==np.zeros(3,'V5')
+np.zeros(3,[('a','i4')])==np.zeros(3,'V4')
+np.zeros(3,[('a','i4')])==np.zeros(3,[('b','i4')])
+np.zeros(2,[('a','i4',(2,))])==np.zeros(2,[('a','i4',(2,))])
+np.zeros((),[])==np.zeros((),[])
+class S(np.ndarray): pass;; np.zeros(3,[('a','i4')]).view(S)==np.zeros(3,[('a','i4')])
+class S(np.ndarray): pass;; np.zeros(3,[('a','i4')])==np.zeros(3,[('a','i4')]).view(S)
+class S(np.ndarray): pass;; np.zeros(3,'V4').view(S)==np.zeros(3,'V4')
 
 # late: needs W-datetime
 bool(np.array('NaT','M8[s]'))
@@ -230,6 +239,7 @@ np.arange(6).argmax()
 np.arange(6).argmax(1)
 
 # late: needs W-strings
+np.array(['a','b'])=='a'
 'a'*np.array(3)
 np.array(3)*'a'
 

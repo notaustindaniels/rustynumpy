@@ -3,16 +3,18 @@
 
 use std::ffi::c_int;
 
-use pyo3::exceptions::{PyNotImplementedError, PyTypeError};
+use pyo3::exceptions::PyNotImplementedError;
 use pyo3::ffi;
 use pyo3::prelude::*;
 use rustynumpy_core::args::Strides;
 use rustynumpy_core::array::{NdArray, broadcast_operands};
 use rustynumpy_core::dtype::{DType, TypeNum};
 use rustynumpy_core::error::Result;
+use rustynumpy_core::object::CmpOp;
 use rustynumpy_core::warnings::Category;
 
 use super::lookup::should_defer;
+use super::wrap::Wrap;
 use super::{is_exact, new, scalar_or_array, this, wrap_result};
 use crate::runtime::{Object, OrRaise, caused_by, imports, warnings};
 use crate::{coerce, ufunc};
@@ -44,7 +46,7 @@ pub(super) fn rich_compare<'py>(
     let equality = matches!(op, ffi::Py_EQ | ffi::Py_NE);
     if equality && this(slf).borrow().dtype().num() == TypeNum::Void {
         return match coerce::to_array(other, None) {
-            Ok(other) => compare_void(&this(slf).handle(), &other, op),
+            Ok(array) => compare_void(slf, other, &array, op),
             Err(error) => incomparable(py, op, error),
         };
     }
@@ -113,22 +115,19 @@ fn incomparable(py: Python<'_>, op: c_int, cause: PyErr) -> PyResult<Object<'_>>
 }
 
 /// `==` and `!=` for structured and raw elements (`_void_compare`).
-fn compare_void<'py>(a: &NdArray, b: &NdArray, _: c_int) -> PyResult<Object<'py>> {
-    let (a, b) = (a.dtype(), b.dtype());
-    if b.num() != TypeNum::Void {
-        return Err(PyTypeError::new_err("Cannot compare structured or void to non-void arrays."));
+fn compare_void<'py>(
+    a: &Object<'py>,
+    b: &Object<'py>,
+    handle: &NdArray,
+    op: c_int,
+) -> PyResult<Object<'py>> {
+    let py = a.py();
+    let left = this(a).handle();
+    let op = if op == ffi::Py_EQ { CmpOp::Eq } else { CmpOp::Ne };
+    let result = new(py, left.rich_compare(&handle.into(), op).or_raise()?)?;
+    if left.dtype().names().is_none_or(|mut names| names.next().is_none()) {
+        return Ok(result);
     }
-    if a.has_fields() != b.has_fields() {
-        return Err(PyTypeError::new_err(
-            "Cannot compare structured with unstructured void arrays. (unreachable error, please \
-             report to NumPy devs.)",
-        ));
-    }
-    if !a.has_fields() && a.itemsize() != b.itemsize() {
-        return Err(PyTypeError::new_err(
-            "cannot compare unstructured voids of different length. Use bytes to compare. (This \
-             may return array of False in the future.)",
-        ));
-    }
-    Err(PyNotImplementedError::new_err("comparisons of structured arrays are not ported yet"))
+    // The results for the fields come from ufuncs, which return scalars and wrap arrays.
+    Wrap::find(py, &[a.clone(), b.clone()])?.apply(&result, None, None, true, false)
 }

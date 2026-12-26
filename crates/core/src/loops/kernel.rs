@@ -20,7 +20,9 @@ use crate::element::Element;
 use crate::error::Result;
 use crate::ufunc::{LoopCtx, LoopFn};
 
-pub use extremum::float_extremum;
+pub(crate) use extremum::interleaved;
+pub use extremum::{Real, float_extremum};
+pub(crate) use logical::Logical;
 pub use logical::{all, any, logical_and, logical_or};
 pub use masked::{Mask, run_masked};
 
@@ -113,7 +115,7 @@ pub fn select<K: Kernel>() -> LoopFn {
 
 /// The value of a closure that captures nothing.
 #[inline(always)]
-pub(in crate::loops) fn conjure<F: Copy>() -> F {
+pub(crate) fn conjure<F: Copy>() -> F {
     const { assert!(size_of::<F>() == 0, "loop closures cannot capture") };
     // SAFETY: `F` is zero-sized and `Copy`, and the caller owned a value of it.
     unsafe { std::mem::transmute_copy(&()) }
@@ -184,7 +186,7 @@ pub struct Ordered<T, F>(PhantomData<(T, F)>);
 impl<T: Element, F: Fn(T, T) -> T + Copy + 'static> Kernel for Ordered<T, F> {
     #[inline(always)]
     unsafe fn run(c: &LoopCtx, args: &[*mut u8], dims: &[usize], steps: &[isize]) -> Result<()> {
-        if args[0] != args[2] || steps[0] != 0 || steps[2] != 0 {
+        if !is_reduction(args, steps) {
             return unsafe { Binary::<T, T, T, F>::run(c, args, dims, steps) };
         }
         let f = conjure::<F>();
@@ -199,12 +201,33 @@ impl<T: Element, F: Fn(T, T) -> T + Copy + 'static> Kernel for Ordered<T, F> {
     }
 }
 
+/// [`Binary`] of a closure whose type has no name.
+///
+/// # Safety
+/// As for [`LoopFn`].
+#[inline(always)]
+pub(crate) unsafe fn run_binary<T: Element, O: Element, F: Fn(T, T) -> O + Copy + 'static>(
+    _: F,
+    c: &LoopCtx,
+    args: &[*mut u8],
+    dims: &[usize],
+    steps: &[isize],
+) -> Result<()> {
+    unsafe { Binary::<T, T, O, F>::run(c, args, dims, steps) }
+}
+
+/// Is a binary loop called with `[out, in, out]` by a reduction?
+#[inline(always)]
+pub(crate) fn is_reduction(args: &[*mut u8], steps: &[isize]) -> bool {
+    args[0] == args[2] && steps[0] == 0 && steps[2] == 0
+}
+
 /// [`Binary`] whose reduction may be evaluated in any order.
 pub struct Reorderable<T, F>(PhantomData<(T, F)>);
 impl<T: Element, F: Fn(T, T) -> T + Copy + 'static> Kernel for Reorderable<T, F> {
     #[inline(always)]
     unsafe fn run(c: &LoopCtx, args: &[*mut u8], dims: &[usize], steps: &[isize]) -> Result<()> {
-        if args[0] != args[2] || steps[0] != 0 || steps[2] != 0 {
+        if !is_reduction(args, steps) {
             return unsafe { Binary::<T, T, T, F>::run(c, args, dims, steps) };
         }
         let (p, s, n, f) = (args[1], steps[1], dims[0], conjure::<F>());
@@ -239,11 +262,19 @@ pub unsafe fn fold<T: Element, const L: usize>(
     let mut i = 0;
     unsafe {
         if s == z as isize && n >= L {
+            if n * z >= 8192 {
+                // Reads across cache lines take twice as long. A reduction usually starts at
+                // the second element.
+                while i < 64 / z && !(p as usize + i * z).is_multiple_of(64) {
+                    acc = f(acc, T::read(p.add(i * z)));
+                    i += 1;
+                }
+            }
             let mut lanes = [acc; L];
             for (k, r) in lanes.iter_mut().enumerate() {
-                *r = T::read(p.add(k * z));
+                *r = T::read(p.add((i + k) * z));
             }
-            i = L;
+            i += L;
             while i + L <= n {
                 for (k, r) in lanes.iter_mut().enumerate() {
                     *r = f(*r, T::read(p.add((i + k) * z)));

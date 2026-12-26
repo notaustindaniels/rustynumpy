@@ -4,7 +4,7 @@
 use std::marker::PhantomData;
 use std::mem::size_of;
 
-use super::{Kernel, select};
+use super::{Kernel, is_reduction, run_binary, select};
 use crate::cast::CastTo;
 use crate::element::Element;
 use crate::error::Result;
@@ -64,16 +64,14 @@ pub unsafe fn all<T: Element + CastTo<bool>>(p: *const u8, s: isize, n: usize) -
     unsafe { !contains::<T, false>(p, s, n) }
 }
 
-struct Logical<T, const OR: bool>(PhantomData<T>);
+pub(crate) struct Logical<T, const OR: bool>(PhantomData<T>);
 impl<T: Element + CastTo<bool>, const OR: bool> Kernel for Logical<T, OR> {
     #[inline(always)]
-    unsafe fn run(_: &LoopCtx, args: &[*mut u8], dims: &[usize], steps: &[isize]) -> Result<()> {
-        let (a, b, o, n) = (args[0], args[1], args[2], dims[0]);
-        let (sa, sb, so) = (steps[0], steps[1], steps[2]);
-        let z = size_of::<T>();
+    unsafe fn run(c: &LoopCtx, args: &[*mut u8], dims: &[usize], steps: &[isize]) -> Result<()> {
         let f = |x: T, y: T| if OR { x.cast_to() | y.cast_to() } else { x.cast_to() & y.cast_to() };
         unsafe {
-            if a == o && sa == 0 && so == 0 {
+            if is_reduction(args, steps) {
+                let (a, b, o, sb, n) = (args[0], args[1], args[2], steps[1], dims[0]);
                 // The first operand is the result so far, a bool.
                 let acc = bool::read(a);
                 if acc != OR {
@@ -81,16 +79,8 @@ impl<T: Element + CastTo<bool>, const OR: bool> Kernel for Logical<T, OR> {
                 } else {
                     bool::write(o, acc);
                 }
-            } else if sa == z as isize && sb == z as isize && so == 1 {
-                for i in 0..n {
-                    bool::write(o.add(i), f(T::read(a.add(i * z)), T::read(b.add(i * z))));
-                }
             } else {
-                for i in 0..n as isize {
-                    let x = T::read(a.wrapping_offset(i * sa));
-                    let y = T::read(b.wrapping_offset(i * sb));
-                    bool::write(o.wrapping_offset(i * so), f(x, y));
-                }
+                run_binary(f, c, args, dims, steps)?;
             }
         }
         Ok(())

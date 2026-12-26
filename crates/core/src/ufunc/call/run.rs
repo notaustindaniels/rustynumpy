@@ -154,7 +154,8 @@ pub(super) fn run_flat<const N: usize>(
             }
             if in_place && n == 1 {
                 // NumPy leaves this to its iterator, where single elements have no step and
-                // operands with unequal strides are copied.
+                // operands with unequal strides are copied. It shows in `clip`, which has another
+                // rule for equal numbers without steps.
                 steps = [0; MAX_FLAT];
             }
         }

@@ -112,11 +112,16 @@ fn row_flags(spec: &Spec, types: &[DTypeClass]) -> LoopFlags {
         // Truth values are what these ufuncs are about, so any input may be cast.
         flags |= LoopFlags::FORCE_CAST_INPUTS;
     }
-    // NumPy 2.5.3 sets this too late for it to have any effect. That shows where loops do
-    // raise errors, which are those that calculate the length of a complex number.
-    let length = matches!(spec.name, "absolute" | "sign")
-        && [TypeNum::CFloat, TypeNum::CDouble, TypeNum::CLongDouble].iter().any(|t| types[0] == *t);
-    if spec.no_fpe && !length && !types.iter().any(|t| *t == TypeNum::Object) {
+    // NumPy 2.5.3 sets this too late for it to have any effect. That shows where loops do leave
+    // errors: those that calculate the length of a complex number, and `<` and its relatives for
+    // complex NaNs.
+    let reports = matches!(
+        spec.name,
+        "absolute" | "sign" | "less" | "less_equal" | "greater" | "greater_equal"
+    );
+    let complex = types[0].type_num().is_some_and(TypeNum::is_complex);
+    let object = types.iter().any(|t| *t == TypeNum::Object);
+    if spec.no_fpe && !object && !(reports && complex) {
         flags |= LoopFlags::NO_FPE;
     }
     flags

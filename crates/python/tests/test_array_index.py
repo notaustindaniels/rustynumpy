@@ -115,7 +115,7 @@ a=np.arange(6).reshape(2,3);; a[(None,)*63+([0],)]
 a=np.arange(6).reshape(2,3);; a[(None,)*62+([[0]],)]
 class S(np.ndarray): __getitem__=lambda s,i:1/0;; a=np.arange(3).view(S);; a[1:,2]=5
 
-# late: needs W-compare
+# late: needs Y3
 np.array([1,2]).__contains__(1)
 np.array(5).__contains__(5)
 2 in np.arange(4)
