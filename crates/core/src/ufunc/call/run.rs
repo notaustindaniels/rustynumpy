@@ -152,6 +152,10 @@ pub(super) fn run_flat<const N: usize>(
                 }
                 in_place |= same;
             }
+            if in_place && step == 0 && n > 1 {
+                // All results go to one element, but NumPy reads the input before the first one.
+                return Ok(None);
+            }
             if in_place && n == 1 {
                 // NumPy leaves this to its iterator, where single elements have no step and
                 // operands with unequal strides are copied. It shows in `clip`, which has another

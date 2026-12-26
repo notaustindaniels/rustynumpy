@@ -451,4 +451,15 @@ edges exist; add files below a directory you own instead of touching `lib.rs` an
   memory. In double precision NumPy raises `RuntimeError: stride mismatch`.
 * `arange` and `rfftfreq` of 2**63 elements are a `ValueError`. NumPy converts the length to an integer that is
   out of range and returns an empty array.
+* Buffered `nditer`s give defined results where NumPy 2.5.3 gives wrong values, reads memory it has not written or
+  crashes: `remove_multi_index()`, also with a range that does not start at 0; reductions that start inside a chunk after
+  `iterindex=`, `iterrange=` or `copy()`, or whose range is shortened; masks inside a buffered reduction; an external
+  loop enabled in the middle of a chunk; an index with buffers; delayed buffers before `reset()`; an empty range, which
+  is finished after `reset()`. Nested buffered `writeonly` operands start with zeros. `debug_print` shows another
+  `REDUCE OuterSize` after the range is shortened.
+* `flat[True]` is an `IndexError` when the iterator is at its end; NumPy reads what lies behind the array. Indexing the
+  iterator of a 0-d operand of a `broadcast` stays inside its memory, too.
+* Neighbourhood iterators with mirror or circular padding refuse arrays without elements, where NumPy divides by zero.
+  In a one-dimensional array they start at the position of the iterator they are made for; NumPy does not move its
+  coordinates there.
 * Windows: `datetime64` strings in local time are not supported.

@@ -1,6 +1,8 @@
 //! Assignment between arrays (`array_assign_array.c`, `array_assign_scalar.c`,
 //! `PyArray_CopyObject`, `PyArray_Pack`).
 
+use smallvec::SmallVec;
+
 use super::NdArray;
 use crate::args::{Casting, Order, Strides, fmt_shape};
 use crate::cast::{self, CastLoop, CastOpts};
@@ -270,6 +272,9 @@ fn run(
 ) -> Result<()> {
     // Objects can observe the order in which they are used.
     let objects = dst.dtype.is_refcounted() || src_dtype.is_refcounted();
+    if mask.is_none() && !objects && overlaps_itself(dst) {
+        return run_in_target_order(dst, src, src_st, kernel);
+    }
     let order = if objects { NestOrder::K } else { NestOrder::Any };
     let Some((mask, mask_st)) = mask else {
         let nest = LoopNest::new(&dst.shape, &[(dst.data, &dst.strides), (src, src_st)], order);
@@ -302,6 +307,53 @@ fn run(
             Ok(())
         })
     }
+}
+
+/// Can two elements share memory? False if each axis steps over all of the shorter ones.
+fn overlaps_itself(a: &NdArray) -> bool {
+    if a.is_c_contiguous() {
+        return false;
+    }
+    let axes = a.shape.iter().zip(&a.strides).filter(|(n, _)| **n > 1);
+    let mut axes: SmallVec<[(usize, usize); 4]> =
+        axes.map(|(&n, s)| (s.unsigned_abs(), n)).collect();
+    axes.sort_unstable();
+    let mut extent = a.dtype.itemsize();
+    axes.iter().any(|&(step, n)| {
+        let overlap = step < extent;
+        extent = extent.saturating_add(step.saturating_mul(n - 1));
+        overlap
+    })
+}
+
+/// NumPy's order of an assignment (`PyArray_PrepareTwoRawArrayIter`): along the target, whatever the
+/// steps of the source are. Of elements that share memory the last one remains.
+fn run_in_target_order(
+    dst: &NdArray,
+    src: *mut u8,
+    src_st: &[isize],
+    kernel: &CastLoop,
+) -> Result<()> {
+    let mut axes: SmallVec<[usize; 4]> = (0..dst.ndim()).collect();
+    axes.sort_by_key(|&i| std::cmp::Reverse(dst.strides[i].unsigned_abs()));
+    let mut ptrs = [dst.data, src];
+    let mut shape: SmallVec<[usize; 4]> = SmallVec::new();
+    let (mut to, mut from) = (Strides::new(), Strides::new());
+    for i in axes {
+        let (n, mut steps) = (dst.shape[i], [dst.strides[i], src_st[i]]);
+        if n > 0 && steps[0] < 0 {
+            for (p, step) in ptrs.iter_mut().zip(&mut steps) {
+                *p = p.wrapping_offset(*step * (n as isize - 1));
+                *step = -*step;
+            }
+        }
+        shape.push(n);
+        to.push(steps[0]);
+        from.push(steps[1]);
+    }
+    let nest = LoopNest::new(&shape, &[(ptrs[0], &to), (ptrs[1], &from)], NestOrder::C);
+    // SAFETY: the elements of both arrays in another order.
+    unsafe { nest.run(|p, s, n| kernel.call(p[1], s[1], p[0], s[0], n)) }
 }
 
 /// Number of zeros at the start of `n` bytes, rounded down to whole words.

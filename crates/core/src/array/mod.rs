@@ -160,7 +160,13 @@ impl NdArray {
         a
     }
 
-    fn allocate(shape: Dims, dtype: DType, mut strides: Strides, zero: bool) -> Result<NdArray> {
+    /// New array with contiguous elements in the order that `strides` say.
+    pub(crate) fn allocate(
+        shape: Dims,
+        dtype: DType,
+        mut strides: Strides,
+        zero: bool,
+    ) -> Result<NdArray> {
         // Subarray dtypes add their dimensions to the array's.
         if let Some((base, sub)) = dtype.subarray_parts() {
             let fortran = matches!(&strides[..], [a, .., b] if a.unsigned_abs() < b.unsigned_abs());

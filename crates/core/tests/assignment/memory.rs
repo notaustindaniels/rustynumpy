@@ -62,6 +62,31 @@ fn overlapping_views() {
     }
 }
 
+/// Which of the values remains if elements of the target share memory: that of the last element in
+/// the order of the target's axes. The numbers are those of NumPy.
+#[test]
+fn targets_that_overlap_themselves() {
+    #[rustfmt::skip]
+    let cases: [(&[usize], &[isize], &[isize], usize, &[i64]); 3] = [
+        (&[3, 3], &[-2, -2], &[0, 1], 4, &[8, -1, 5, -1, 2, -1, 1, -1, 0]),
+        (&[2, 3, 4], &[2, -2, -1], &[2, 0, 1], 5, &[20, 14, 23, 17, 22, 16, 21, 15, 9, 3]),
+        (&[1, 2, 3, 2], &[1, 2, 1, -4], &[3, 1, 0, 2], 8, &[6, 7, 9, 10, 0, 1, 3, 4, 5]),
+    ];
+    for (shape, strides, order, first, expected) in cases {
+        let own: Vec<_> = order.iter().map(|&i| shape[i as usize] as isize).collect();
+        let mut back = vec![0; order.len()];
+        order.iter().enumerate().for_each(|(i, &axis)| back[axis as usize] = i as isize);
+        let numbers = create::arange(0i64, shape.iter().product::<usize>() as i64, 1).unwrap();
+        let values = numbers.reshape(&own[..]).unwrap().transpose(&back[..]).unwrap();
+        let memory = create::full(24, -1i64).unwrap().astype(DType::I8).unwrap();
+        let target = memory.view_layout(12, shape.into(), strides.into()).unwrap();
+        target.assign(&values).unwrap();
+        let mut whole = vec![-1; 24];
+        whole[first..first + expected.len()].copy_from_slice(expected);
+        assert_eq!(memory.astype(DType::I64).unwrap().to_vec::<i64>().unwrap(), whole);
+    }
+}
+
 #[test]
 fn copies_of_all_layouts() {
     let a = NdArray::from_shape_vec([2, 3, 4], (0..24i64).collect()).unwrap();
