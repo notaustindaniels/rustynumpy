@@ -1,0 +1,75 @@
+name: Other systems
+
+# Only when started by hand, since GitHub charges several times as much for some of these machines.
+on:
+  workflow_dispatch:
+    inputs:
+      system:
+        description: Where to run the tests
+        type: choice
+        options: [all, macos-latest, windows-latest, ubuntu-24.04-arm]
+        default: all
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  tests:
+    name: ${{ matrix.system }}
+    strategy:
+      fail-fast: false
+      matrix:
+        system: ${{ fromJSON(inputs.system == 'all' && '["macos-latest", "windows-latest", "ubuntu-24.04-arm"]' || format('["{0}"]', inputs.system)) }}
+    runs-on: ${{ matrix.system }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: rustup toolchain install stable --profile minimal
+      # What users get.
+      - run: pip wheel . --wheel-dir dist
+      - run: pip install --no-index --find-links dist rustynumpy
+      - run: python -P -c "import rustynumpy as np; print(np.linalg.inv(np.eye(3) + 1))"
+      # The others go on when one fails, so that one run finds everything.
+      - name: Rust tests
+        if: ${{ !cancelled() }}
+        run: cargo +stable test --workspace --exclude rustynumpy-python --no-fail-fast
+      - name: NumPy's tests
+        if: ${{ !cancelled() }}
+        run: |
+          pip install pytest hypothesis certifi
+          export SSL_CERT_FILE=$(python -m certifi)
+          package=$(python -P -c "import os, rustynumpy; print(os.path.dirname(rustynumpy.__file__))")
+          python tools/numpy_tests.py prepare --directory "$package"
+          python tools/numpy_tests.py run --directory "$package" || { python tools/numpy_tests.py compare; exit 1; }
+
+  other-pythons:
+    name: Python ${{ matrix.python }}
+    if: inputs.system == 'all'
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.14"]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - run: rustup toolchain install stable --profile minimal
+      - run: pip wheel . --wheel-dir dist
+      - run: pip install --no-index --find-links dist rustynumpy
+      - run: python -P -c "import rustynumpy as np; print(np.linalg.inv(np.eye(3) + 1))"

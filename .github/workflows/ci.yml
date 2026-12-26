@@ -20,41 +20,18 @@ jobs:
   rust:
     name: Rust
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
       - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
       - run: cargo +stable fmt --all --check
       - run: cargo +stable clippy --workspace --all-targets -- --deny warnings
-      - run: cargo +stable test --workspace --exclude rustynumpy-python
-
-  platforms:
-    name: ${{ matrix.system }}, Python ${{ matrix.python }}
-    # Only when started by hand, since GitHub charges several times as much for some of these.
-    if: github.event_name == 'workflow_dispatch'
-    strategy:
-      fail-fast: false
-      matrix:
-        system: [macos-latest, ubuntu-24.04-arm, windows-latest]
-        python: ["3.13"]
-        include:
-          - { system: ubuntu-latest, python: "3.12" }
-          - { system: ubuntu-latest, python: "3.14" }
-    runs-on: ${{ matrix.system }}
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
-        with:
-          python-version: ${{ matrix.python }}
-      - run: rustup toolchain install stable --profile minimal
-      - run: cargo +stable test --workspace --exclude rustynumpy-python
-        if: matrix.system != 'ubuntu-latest'
-      - run: pip wheel . --wheel-dir dist
-      - run: pip install --no-index --find-links dist rustynumpy
-      - run: python -P -c "import rustynumpy as np; print(np.linalg.inv(np.eye(3) + 1))"
+      - run: cargo +stable test --workspace --exclude rustynumpy-python --no-fail-fast
 
   oldest-rust:
     name: Oldest supported Rust
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
       - run: rustup toolchain install 1.101 --profile minimal
@@ -63,6 +40,7 @@ jobs:
   memory:
     name: Memory safety
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     env:
       # The tools need a nightly version of Rust. A certain one, so that only our changes can break this.
       NIGHTLY: nightly-2026-12-25
@@ -85,6 +63,7 @@ jobs:
   crates:
     name: Rust packages
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
       - run: rustup toolchain install stable --profile minimal
@@ -93,6 +72,7 @@ jobs:
   numpy:
     name: NumPy's tests
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -117,6 +97,7 @@ jobs:
   package:
     name: Python package
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
