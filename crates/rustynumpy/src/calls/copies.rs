@@ -105,12 +105,6 @@ pub fn copy_to(
     unsafe { transfer::assign_array(raw, value.raw(), mask.map(ArrayView::raw), casting) }
 }
 
-/// Copies all elements in the order of both arrays, which need not have the same shape.
-pub fn copy_as_flat(array: &mut Elements<'_>, value: &ArrayView<'_>, order: Order) -> Result<()> {
-    // SAFETY: the value can be read, and shares no memory with the elements.
-    unsafe { transfer::copy_as_flat(array.raw_mut(), value.raw(), order) }
-}
-
 /// Reverses the bytes of all numbers, but does not change the dtype.
 pub fn swap_bytes(array: &mut Elements<'_>) -> Result<()> {
     // SAFETY: only we have the elements, whose bytes may get any value. The engine refuses those

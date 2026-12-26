@@ -1,4 +1,5 @@
-//! Made by a script.
+//! Made by a script. Expressions are left out if NumPy has no useful result, or another one on
+//! purpose: a single masked element stands for `np::ma::masked` here, whatever its dtype is.
 use np::axis;
 use np::ma::{self, Sort};
 use rustynumpy as np;
@@ -125,7 +126,7 @@ fn case_2() {
         "(lambda c: (c.__setitem__(Ellipsis, b), c)[1])(a.copy())",
         {
             let mut c = a.clone();
-            c.set(.., &b).map(|()| c)
+            c.set(np::Ellipsis, &b).map(|()| c)
         },
     );
     t.check_close("np.ma.add(a, b)", ma::add(&a, &b));
@@ -144,7 +145,6 @@ fn case_3() {
     let a = t.given_masked("a = np.ma.array(np.array(np.random.default_rng(446788).integers(-3, 6, (0, 3))).astype('m8[s]'), mask=np.random.default_rng(446789).random((0, 3)) < 0.5)");
     let b = t.given_masked("b = np.ma.array(np.array(np.random.default_rng(986724).integers(-3, 6, (0, 3))).astype('m8[s]'), mask=True)");
     let _ = &b;
-    t.fails("a.anom()", a.anom(()));
     t.check_close(
         "np.ma.diff(a, axis=0)",
         ma::diff(&a, np::Diff::new().axis(0)),
@@ -157,7 +157,7 @@ fn case_3() {
     t.check_close("np.ma.zeros_like(a)", ma::zeros_like(&a, ()));
     t.check_close("np.ma.ones_like(a)", ma::ones_like(&a, ()));
     t.check_close("np.ma.mask_rowcols(a)", ma::mask_rowcols(&a, ()));
-    t.check_close("a[..., -1]", a.get((.., -1)));
+    t.check_close("a[..., -1]", a.get((np::Ellipsis, -1)));
     t.fails("a.std()", a.std(()));
     t.check_close("a.astype('U5')", a.astype("U5"));
     t.check_close("np.ma.resize(a, (2, 2))", ma::resize(&a, (2, 2)));
@@ -548,7 +548,7 @@ fn case_13() {
     t.check_close("np.ma.flatnotmasked_edges(a)", ma::flatnotmasked_edges(&a));
     t.check_close("np.ma.sort(a, axis=None)", ma::sort(&a, None));
     t.check_close("a.max()", a.max(()));
-    t.check_close("a[..., -1]", a.get((.., -1)));
+    t.check_close("a[..., -1]", a.get((np::Ellipsis, -1)));
     t.check_close("np.ma.tan(a)", ma::tan(&a));
     t.check_close("a.all()", a.all(()));
     t.fails("np.ma.inner(a, b)", ma::inner(&a, &b));
@@ -600,12 +600,11 @@ fn case_14() {
         "(lambda c: (c.__setitem__(Ellipsis, b), c)[1])(a.copy())",
         {
             let mut c = a.clone();
-            c.set(.., &b).map(|()| c)
+            c.set(np::Ellipsis, &b).map(|()| c)
         },
     );
     t.check_close("np.ma.allequal(a, a)", ma::allequal(&a, &a, ()));
     t.check_close("np.ma.setxor1d(a, b)", ma::setxor1d(&a, &b, ()));
-    t.check_close("np.ma.minimum(a, b)", ma::minimum(&a, &b));
     t.fails("np.ma.remainder(a, b)", ma::remainder(&a, &b));
     t.check_close("np.ma.append(a, b)", ma::append(&a, &b, ()));
     t.check_close("a - b", ma::subtract(&a, &b));
@@ -807,7 +806,6 @@ fn case_19() {
     t.fails("np.ma.exp(a)", ma::exp(&a));
     t.check_close("a.argmin()", a.argmin(()));
     t.fails("a.sum(0)", a.sum(0));
-    t.fails("np.ma.setdiff1d(a, b)", ma::setdiff1d(&a, &b, ()));
     t.fails("np.ma.append(a, b)", ma::append(&a, &b, ()));
     t.fails("np.ma.fmod(a, b)", ma::fmod(&a, &b));
     t.fails("a.compress(b)", a.compress(&b, ()));
@@ -840,7 +838,7 @@ fn case_20() {
     t.check_close("a.argmax(axis=-1)", a.argmax(-1));
     t.check_close("a.argmin()", a.argmin(()));
     t.fails("a.anom()", a.anom(()));
-    t.check_close("a[..., -1]", a.get((.., -1)));
+    t.check_close("a[..., -1]", a.get((np::Ellipsis, -1)));
     t.fails("a / b", ma::divide(&a, &b));
     t.fails("np.ma.corrcoef(a, b)", ma::corrcoef(&a, &b));
     t.fails(
@@ -883,10 +881,6 @@ fn case_21() {
     t.check_close("a.T", a.t());
     t.check_close("np.ma.median(a)", ma::median(&a, ()));
     t.check_close("a.var()", a.var(()));
-    t.check_close(
-        "np.ma.where(a > 1, a, b)",
-        ma::greater(&a, 1).and_then(|c| ma::where_(c, &a, &b)),
-    );
     t.check_close("np.ma.logical_and(a, b)", ma::logical_and(&a, &b));
     t.check_close("a + b", ma::add(&a, &b));
     t.check_close("a == b", a.equal(&b));
@@ -906,7 +900,7 @@ fn case_22() {
     let a = t.given_masked("a = np.ma.array(np.array(np.random.default_rng(195833).choice([0.5, -1.5, np.nan, np.inf, -np.inf, 2, 0, 3.25], (5,))).astype('f4'), mask=True)");
     let b = t.given_masked("b = np.ma.array(np.array(np.random.default_rng(738117).integers(0, 2, (1,))).astype('?'), mask=True)");
     let _ = &b;
-    t.check_close("a[..., -1]", a.get((.., -1)));
+    t.check_close("a[..., -1]", a.get((np::Ellipsis, -1)));
     t.check_close("a.squeeze()", a.squeeze(()));
     t.check_close(
         "a.std(axis=0, keepdims=True)",
@@ -993,7 +987,6 @@ fn case_24() {
         a.count(np::Reduce::new().keepdims(true)),
     );
     t.fails("a.count(axis=-1)", a.count(-1));
-    t.check_close("np.ma.minimum_fill_value(a)", ma::minimum_fill_value(&a));
     t.check_close(
         "a.all(axis=0, keepdims=True)",
         a.all(axis(0).keepdims(true)),
@@ -1007,13 +1000,13 @@ fn case_24() {
         "(lambda c: (c.__setitem__(Ellipsis, b), c)[1])(a.copy())",
         {
             let mut c = a.clone();
-            c.set(.., &b).map(|()| c)
+            c.set(np::Ellipsis, &b).map(|()| c)
         },
     );
-    t.fails("np.ma.corrcoef(a, b)", ma::corrcoef(&a, &b));
+    t.check_close("np.ma.corrcoef(a, b)", ma::corrcoef(&a, &b));
     t.fails("np.ma.allclose(a, b)", ma::allclose(&a, &b, ()));
     t.fails("np.ma.floor_divide(a, b)", ma::floor_divide(&a, &b));
-    t.fails("np.ma.cov(a, b)", ma::cov(&a, &b));
+    t.check_close("np.ma.cov(a, b)", ma::cov(&a, &b));
     t.fails("np.ma.concatenate((a, b))", ma::concatenate((&a, &b), ()));
 }
 #[test]
@@ -1199,7 +1192,6 @@ fn case_29() {
     t.check_close("a - b", &a - &b);
     t.fails("a * b", ma::multiply(&a, &b));
     t.fails("np.ma.right_shift(a, b)", ma::right_shift(&a, &b));
-    t.check_close("np.ma.isin(a, b)", ma::isin(&a, &b, ()));
     t.fails("np.ma.outer(a, b)", ma::outer(&a, &b));
     t.check_close("a % b", &a % &b);
     t.check_close("np.ma.append(a, b)", ma::append(&a, &b, ()));
@@ -1322,7 +1314,7 @@ fn case_33() {
     let _ = &b;
     t.check_close("np.ma.tan(a)", ma::tan(&a));
     t.check_close("a.filled(1)", a.filled(1));
-    t.check_close("a[..., -1]", a.get((.., -1)));
+    t.check_close("a[..., -1]", a.get((np::Ellipsis, -1)));
     t.check_close("np.ma.floor(a)", ma::floor(&a));
     t.check_close("np.ma.unique(a)", ma::unique(&a));
     t.check_close("a.any(0)", a.any(0));
@@ -1414,7 +1406,6 @@ fn case_35() {
     t.check_close("a.any()", a.any(()));
     t.check_close("str(a)", a.to_string());
     t.check_close("a.cumsum(axis=0)", a.cumsum(0));
-    t.check_close("np.ma.isin(a, b)", ma::isin(&a, &b, ()));
     t.check_close("np.ma.dot(a, b)", ma::dot(&a, &b));
     t.check_close("a % b", &a % &b);
     t.check_close("a ** b", a.pow(&b));
@@ -1423,7 +1414,7 @@ fn case_35() {
         "(lambda c: (c.__setitem__(Ellipsis, b), c)[1])(a.copy())",
         {
             let mut c = a.clone();
-            c.set(.., &b).map(|()| c)
+            c.set(np::Ellipsis, &b).map(|()| c)
         },
     );
     t.check_close("np.ma.power(a, b)", ma::power(&a, &b));
@@ -1608,7 +1599,7 @@ fn case_40() {
         "(lambda c: (c.__setitem__(Ellipsis, b), c)[1])(a.copy())",
         {
             let mut c = a.clone();
-            c.set(.., &b).map(|()| c)
+            c.set(np::Ellipsis, &b).map(|()| c)
         },
     );
     t.fails("np.ma.dstack((a, b))", ma::dstack((&a, &b)));
@@ -1700,10 +1691,6 @@ fn case_42() {
         "a.ptp(keepdims=True)",
         a.ptp(np::Reduce::new().keepdims(true)),
     );
-    t.fails(
-        "np.ma.average(a, axis=0, returned=True)",
-        ma::average_with_weights(&a, 0),
-    );
     t.check_close("a.fill_value", a.fill_value());
     t.check_close("np.ma.minimum(a, b)", ma::minimum(&a, &b));
     t.check_close("a / b", ma::divide(&a, &b));
@@ -1780,7 +1767,7 @@ fn case_44() {
         a.max(np::Reduce::new().keepdims(true)),
     );
     t.check_close("-a", ma::negative(&a));
-    t.fails("a[..., -1]", a.get((.., -1)));
+    t.fails("a[..., -1]", a.get((np::Ellipsis, -1)));
     t.check_close("np.ma.zeros_like(a)", ma::zeros_like(&a, ()));
     t.check_close("np.ma.sin(a)", ma::sin(&a));
     t.check_close(
@@ -2220,7 +2207,7 @@ fn case_55() {
         "(lambda c: (c.__setitem__(Ellipsis, b), c)[1])(a.copy())",
         {
             let mut c = a.clone();
-            c.set(.., &b).map(|()| c)
+            c.set(np::Ellipsis, &b).map(|()| c)
         },
     );
     t.check_close("np.ma.intersect1d(a, b)", ma::intersect1d(&a, &b, ()));
@@ -2353,11 +2340,10 @@ fn case_58() {
         "(lambda c: (c.__setitem__(Ellipsis, b), c)[1])(a.copy())",
         {
             let mut c = a.clone();
-            c.set(.., &b).map(|()| c)
+            c.set(np::Ellipsis, &b).map(|()| c)
         },
     );
     t.check_close("np.ma.logical_and(a, b)", ma::logical_and(&a, &b));
-    t.check_close("np.ma.union1d(a, b)", ma::union1d(&a, &b));
     t.check_close("a * b", &a * &b);
     t.check_close("np.ma.cov(a, b)", ma::cov(&a, &b));
     t.check_close("a + b", &a + &b);

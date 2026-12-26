@@ -169,6 +169,7 @@ pub fn mean(a: impl ArrayLike, options: impl Into<Reduce>) -> Result<Array> {
     let mut options = options.into();
     options.only("mean", &["keepdims", "dtype", "where"])?;
     let a = a.asarray();
+    check_axes(&a, &options.axis, options.where_.is_some())?;
     let count = count_items(
         &a,
         &options.axis,
@@ -198,6 +199,17 @@ pub fn mean(a: impl ArrayLike, options: impl Into<Reduce>) -> Result<Array> {
 
 /// Divides sums by numbers of elements. The quotient has 64 bits before it is rounded to the
 /// dtype of the sums.
+/// Other reductions accept the axis 0 or -1 of an array without dimensions, but NumPy counts the
+/// elements in Python here, which is stricter without `where=`.
+fn check_axes(a: &ArrayView<'_>, axes: &Axes, has_where: bool) -> Result<()> {
+    if !has_where {
+        for &axis in axes.list().unwrap_or_default() {
+            engine::dims::normalize_axis(axis, a.ndim())?;
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn divide_in_place(sums: &mut Array, counts: &Array) -> Result<()> {
     let casting = crate::Call::new().casting(crate::Casting::Unsafe);
     ufunc::DIVIDE.update(sums, counts, casting)
@@ -227,6 +239,7 @@ pub fn var(a: impl ArrayLike, options: impl Into<Var>) -> Result<Array> {
     let mut options = options.into();
     options.only("var")?;
     let a = a.asarray();
+    check_axes(&a, &options.axis, options.where_.is_some())?;
     let mask = options.where_.as_deref();
     let count = count_items(&a, &options.axis, options.keepdims, mask)?.into_array();
     if crate::less_equal(&count, options.ddof)?.any_true()? {

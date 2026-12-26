@@ -1,6 +1,6 @@
 //! Optional arguments.
 
-use super::{IntoAxes, Number, Operand};
+use super::{IntoAxes, Number, Operand, Strings};
 use crate::{Array, ArrayLike, ArrayView, DType, IntoDType, Kind};
 use rustynumpy_core as engine;
 
@@ -512,7 +512,7 @@ options! {
         /// `descending=`: whether to start with the largest element.
         descending: flag;
         /// `order=`: the fields of a structured array to compare first.
-        order: into(Vec<String>) = Vec::new();
+        order: into(Strings) = Strings::default();
     }
 }
 

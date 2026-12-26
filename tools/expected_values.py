@@ -17,6 +17,7 @@ need neither Python nor NumPy.
 
     expected_values.py                  update the files of all modules
     expected_values.py statistics       update the file of one module
+    expected_values.py examples         update what the programs in examples/ have to print
     expected_values.py --check          fail if a file does not fit to its tests
 
 In a test, `np` is NumPy and `rng` a random generator that starts anew in every
@@ -29,6 +30,7 @@ Results that depend on the CPU are those that NumPy has without AVX-512.
 """
 
 import argparse
+import contextlib
 import datetime
 import io
 import json
@@ -36,11 +38,13 @@ import math
 import os
 import re
 import sys
+import textwrap
 import warnings
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 TESTS = ROOT / "crates" / "rustynumpy" / "tests" / "numpy"
+EXAMPLES = ROOT / "crates" / "rustynumpy" / "examples"
 VERSION = "2.5.3"
 # What the environment has to say when NumPy is imported.
 ENVIRONMENT = {
@@ -55,6 +59,11 @@ TEST = re.compile(r"\btest!\(\s*(?P<test>\w+)\s*\)")
 CALL = re.compile(
     r"\.\s*(?P<method>given|given_masked|check|check_close|fails|fails_with|panics|warns)\(\s*" + STRING, re.S
 )
+LITERAL = re.compile(STRING, re.S)
+ASSIGNMENT = re.compile(r'"\w+ = ')
+# A macro in a test that passes on Python code.
+MACRO = re.compile(r"^    macro_rules! (?P<name>\w+) \{", re.M)
+PASSES_CODE = re.compile(r"\.\s*(given_masked|check)\(\$")
 COMMENT = re.compile(r"^\s*//.*$", re.M)
 ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "0": "\0", "\\": "\\", '"': '"', "'": "'"}
 
@@ -75,9 +84,36 @@ def unescape(text):
     return re.sub(r"\\(u\{[0-9a-fA-F_]+\}|x[0-7][0-9a-fA-F]|\n\s*|.)", escape, text)
 
 
+def block(source, start):
+    """Where the block ends that begins with the next brace. Strings must not contain single braces."""
+    depth = 0
+    for match in re.compile(r"[{}]").finditer(source, start):
+        depth += 1 if match[0] == "{" else -1
+        if depth == 0:
+            return match.end()
+    sys.exit("a block has no end")
+
+
+def without_macros(source):
+    """Writes the calls of `check` and `given_masked` that a test makes with a macro of its own.
+
+    Each string that such a macro gets is an expression, or an assignment.
+    """
+    for definition in reversed([*MACRO.finditer(source)]):
+        end = block(source, definition.start())
+        if not PASSES_CODE.search(source, definition.start(), end):
+            continue
+        for call in reversed([*re.compile(rf"\b{definition['name']}!\s*{{").finditer(source, end)]):
+            stop = block(source, call.start())
+            strings = [match[0] for match in LITERAL.finditer(source, call.start(), stop)]
+            calls = [f".{'given_masked' if ASSIGNMENT.match(code) else 'check'}({code}" for code in strings]
+            source = source[: call.start()] + "\n".join(calls) + source[stop:]
+    return source
+
+
 def calls_in(source, path):
     """The Python code of each test: `{test: [(method, code), ...]}`."""
-    source = COMMENT.sub("", source)
+    source = without_macros(COMMENT.sub("", source))
     found = sorted([*TEST.finditer(source), *CALL.finditer(source)], key=lambda match: match.start())
     tests = {}
     current = None
@@ -96,6 +132,16 @@ def calls_in(source, path):
             code = match["raw"] if match["hashed"] is None else match["hashed"]
         current.append((match["method"], code))
     return tests
+
+
+def program_in(example):
+    """The Python program in the comment at the top of an example."""
+    comment = example.read_text().split("\n\n", 1)[0]
+    lines = [line.removeprefix("//") for line in comment.split("\n")]
+    program = textwrap.dedent("\n".join(line for line in lines if not line or line.startswith("     ")))
+    if "print(" not in program:
+        sys.exit(f"{example}: no Python program at the top")
+    return program.strip("\n") + "\n"
 
 
 def number(x):
@@ -138,11 +184,16 @@ def element(np, x):
 def value(np, x):
     """What an expression returned, as JSON."""
     if isinstance(x, np.ma.MaskedArray) and x is not np.ma.masked:
+        # Whoever looks at the fill value turns the default into one that was given.
+        given = x._fill_value
+        fill_value = x.fill_value
+        x._fill_value = given
         # The data below the mask are not defined, and stored as 0.
         return {
             "masked": value(np, x.filled(np.zeros((), x.dtype))),
-            "mask": value(np, np.ma.getmaskarray(x)),
-            "fill_value": value(np, x.fill_value),
+            # The mask itself is a masked array after `maximum.outer`.
+            "mask": value(np, np.asarray(np.ma.getmaskarray(x))),
+            "fill_value": value(np, fill_value),
         }
     if x is np.ma.masked:
         return {"masked": None}
@@ -218,6 +269,8 @@ def evaluate(np, test, calls, path):
     results = {}
     for method, code in calls:
         where = f"{path.name}, {test}: {code}"
+        # Whoever looks at the fill value of an array gives it one. The next expression starts anew.
+        fill_values = [(x, x._fill_value) for x in scope.values() if isinstance(x, np.ma.MaskedArray)]
         try:
             if method.startswith("given"):
                 name, equals, _ = code.partition("=")
@@ -225,11 +278,18 @@ def evaluate(np, test, calls, path):
                     sys.exit(f"{where}\n    given() needs an assignment to one variable")
                 exec(code, scope)
                 given = scope[name.strip()]
+                has_default = method == "given_masked" and given._fill_value is None
                 result = value(np, given)
                 if method == "given_masked":
                     result["masked"] = value(np, given.data)
+                    if has_default:
+                        result["fill_value"] = None
                     if given.mask is np.ma.nomask:
                         result["mask"] = None
+            elif method == "prints":
+                with contextlib.redirect_stdout(io.StringIO()) as output:
+                    exec(code, {"__name__": "__main__"})
+                result = {"prints": output.getvalue().splitlines()}
             elif method == "warns":
                 with warnings.catch_warnings(record=True) as caught, np.errstate(all="warn"):
                     warnings.simplefilter("always")
@@ -244,6 +304,8 @@ def evaluate(np, test, calls, path):
         else:
             if method.startswith(("fails", "panics")):
                 sys.exit(f"{where}\n    does not fail with NumPy")
+        for x, fill_value in fill_values:
+            x._fill_value = fill_value
         if results.setdefault(code, result) != result:
             sys.exit(f"{where}\n    has two different results in this test")
     return results
@@ -283,7 +345,10 @@ def main():
             sys.exit(f"this needs NumPy {VERSION}, not {np.__version__}")
     outdated = []
     for path in sources:
-        tests = {test: calls for test, calls in calls_in(path.read_text(), path).items() if calls}
+        if path.stem == "examples":
+            tests = {example.stem: [("prints", program_in(example))] for example in sorted(EXAMPLES.glob("*.rs"))}
+        else:
+            tests = {test: calls for test, calls in calls_in(path.read_text(), path).items() if calls}
         target = path.parent / "expected" / f"{path.stem}.json"
         if not tests and not target.exists():
             continue

@@ -87,7 +87,9 @@ pub fn unary(
         None => a.mask().cloned(),
     };
     if result.ndim() == 0 {
-        return single(result, mask);
+        let result = single(result, mask)?;
+        let mask = result.known_mask().cloned();
+        return Ok(derived(result.data().clone(), mask, &[a]));
     }
     if let Some(mask) = &mask {
         keep_masked(&mut result, &data, mask, Casting::SameKind);

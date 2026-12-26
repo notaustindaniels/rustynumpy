@@ -92,9 +92,12 @@ fn shapes() {
         "np.ma.column_stack((v, m.T[:2]))",
         ma::column_stack((&v, m.t().get(..2).unwrap())),
     );
-    t.check("[m[:, :1], m[:, 1:]]", ma::hsplit(&m, [1]));
     t.check(
-        "[m[0, i:i + 1] for i in range(3)]",
+        "[np.ma.array(m.data[:, i], mask=m.mask[:, i]) for i in (slice(1), slice(1, 3))]",
+        ma::hsplit(&m, [1]),
+    );
+    t.check(
+        "[np.ma.array(m.data[0, i:i + 1], mask=m.mask[0, i:i + 1]) for i in range(3)]",
         ma::hsplit(m.get(0).unwrap(), 3),
     );
     t.check(

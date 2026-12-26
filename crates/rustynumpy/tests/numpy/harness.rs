@@ -88,7 +88,10 @@ impl Test {
     pub fn given_masked(&self, code: &str) -> MaskedArray {
         let expected = self.result(code);
         let make = || {
-            let options = MaskOptions::new().fill_value(array_from(&expected["fill_value"])?);
+            let options = match &expected["fill_value"] {
+                Value::Null => MaskOptions::new(),
+                fill_value => MaskOptions::new().fill_value(array_from(fill_value)?),
+            };
             let options = match &expected["mask"] {
                 Value::Null => options,
                 mask => options.mask(array_from(mask)?),
@@ -190,6 +193,20 @@ impl Drop for Test {
     }
 }
 
+/// What the Python program in the comment of an example prints.
+pub fn printed(example: &str) -> String {
+    let examples = expected("examples");
+    let programs = examples.get(example).and_then(Value::as_object);
+    let lines = programs
+        .and_then(|programs| programs.values().next())
+        .and_then(|output| output["prints"].as_array())
+        .unwrap_or_else(|| {
+            panic!("no output of NumPy for {example}.rs: run tools/expected_values.py examples")
+        });
+    let lines = lines.iter().filter_map(Value::as_str);
+    lines.flat_map(|line| [line, "\n"]).collect()
+}
+
 /// What can be compared with a result of NumPy.
 pub trait Actual {
     /// Describes a difference. `tolerance` is a multiple of the distance between two numbers of
@@ -224,6 +241,11 @@ impl Actual for ArrayView<'_> {
             // Python functions that return a Python number.
             return match (self.ndim(), number_of(expected)) {
                 (0, Some(number)) => compare_floats(self, &[json(number)], tolerance),
+                (0, None) if expected.get("complex").is_some() => {
+                    let data = [expected["complex"].clone()];
+                    compare(self, &data, tolerance)
+                        .unwrap_or_else(|error| Some(format!("{error:?}")))
+                }
                 _ => Some(format!("{self:?}\n    instead of {expected}")),
             };
         };
@@ -256,10 +278,7 @@ impl Actual for MaskedArray {
                 let difference = elements
                     .difference(data, tolerance)
                     .or_else(|| mask.difference(&expected["mask"], tolerance))
-                    .or_else(|| {
-                        self.fill_value()
-                            .difference(&expected["fill_value"], tolerance)
-                    });
+                    .or_else(|| fill_value_difference(self, &expected["fill_value"], tolerance));
                 (true, difference)
             }
         };
@@ -268,6 +287,21 @@ impl Actual for MaskedArray {
             let difference = difference.unwrap_or_else(|| format!("instead of {expected}"));
             format!("{self:?}\n    {difference}")
         })
+    }
+}
+
+/// NumPy converts the default to the dtype of the array as soon as somebody has looked at it, which
+/// also some functions do. Both are fine for an array that nobody has given a fill value.
+fn fill_value_difference(array: &MaskedArray, expected: &Value, tolerance: f64) -> Option<String> {
+    let fill_value = array.fill_value();
+    let difference = fill_value.difference(expected, tolerance)?;
+    let default = np::ma::default_fill_value(array.dtype()).ok()?;
+    let bytes = |value: &Array| value.tobytes(()).ok();
+    let is_default = default.dtype() == fill_value.dtype() && bytes(&default) == bytes(&fill_value);
+    let converted = default.astype(array.dtype());
+    match converted {
+        Ok(value) if is_default && value.difference(expected, tolerance).is_none() => None,
+        _ => Some(difference),
     }
 }
 

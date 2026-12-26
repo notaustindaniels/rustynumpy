@@ -50,7 +50,8 @@ fn with_masked(values: Array, has_masked: bool) -> engine::Result<MaskedArray> {
 /// # Ok::<(), np::Error>(())
 /// ```
 ///
-/// With `return_index` or `return_inverse` this is [`np::ma::unique_all`](unique_all).
+/// With `return_index` or `return_inverse` this is [`np::ma::unique_all`](unique_all). A complex NaN
+/// comes before the masked element, unlike in NumPy.
 ///
 /// # Errors
 /// If the elements cannot be compared.
@@ -200,6 +201,9 @@ pub fn setdiff1d(
 /// assert_eq!(np::ma::isin(&m, [Some(2), None], ())?, [Some(false), Some(true), None]);
 /// # Ok::<(), np::Error>(())
 /// ```
+///
+/// If there is a masked one among the `test_elements`, NumPy also masks the result for the largest
+/// element, just because these two are neighbours after sorting. That does not happen here.
 ///
 /// # Errors
 /// If the elements cannot be compared.

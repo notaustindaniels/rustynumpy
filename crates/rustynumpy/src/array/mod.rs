@@ -16,7 +16,6 @@ mod view_mut;
 pub(crate) use convert::Elements as ElementIter;
 pub use convert::{IntoIter, Iter, Unpack};
 pub(crate) use fmt::Printer;
-pub use index::Brackets;
 pub use layout::Flags;
 pub use owned::Array;
 pub use typed::{TypedIter, TypedIterMut, TypedView, TypedViewMut};

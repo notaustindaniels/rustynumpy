@@ -58,6 +58,15 @@ pub fn filled_with_extremum(array: &MaskedArray, smallest: bool) -> engine::Resu
 
 /// `np.ma.count`, for the options of other reductions.
 fn count_along(array: &MaskedArray, axis: &Axes, keepdims: bool) -> engine::Result<Array> {
+    if array.ndim() == 0 && array.known_mask().is_none() {
+        // The functions that add elements up are not as strict.
+        if let Some(&axis) = axis
+            .list()
+            .and_then(|axes| axes.iter().find(|&&axis| axis != 0))
+        {
+            return Err(engine::Error::axis(axis, 0));
+        }
+    }
     let mask = masks::inverted(&array.full_mask()?)?;
     let options = Reduce::new().axis(axis.clone()).keepdims(keepdims);
     Ok(crate::sum(mask, options.dtype(crate::intp))?)
@@ -260,7 +269,13 @@ impl MaskedArray {
         options.only("var")?;
         accept("var", options.where_.as_ref().map(|_| "where"))?;
         let Some(mask) = self.known_mask() else {
-            return Ok(self.derive(crate::var(self.data(), options)?, None));
+            let variance = crate::var(self.data(), options)?;
+            return Ok(match self.dtype().kind() {
+                Kind::SignedInteger | Kind::UnsignedInteger | Kind::Float => {
+                    self.derive(variance, None)
+                }
+                _ => variance.into(),
+            });
         };
         let sum = Reduce::new()
             .axis(options.axis.clone())

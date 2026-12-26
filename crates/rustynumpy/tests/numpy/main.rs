@@ -29,6 +29,7 @@ mod creation;
 mod datetimes;
 mod einsum;
 mod emath;
+mod examples;
 mod fft;
 mod files;
 mod format;

@@ -25,11 +25,6 @@ macro_rules! ufuncs {
                 pub use self::$name as $alias;
             )+)?
         )*
-
-        /// Every ufunc, for tests.
-        #[cfg(test)]
-        pub(crate) const NAMES: &[(&str, usize, usize)] =
-            &[$((stringify!($name), $nin, $nout)),*];
     };
     (@function 1 1 $NAME:ident $name:ident $doc:literal) => {
         #[doc = concat!("`np.", stringify!($name), "(x)`: ", $doc)]

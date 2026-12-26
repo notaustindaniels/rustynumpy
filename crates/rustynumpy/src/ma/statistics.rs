@@ -144,9 +144,15 @@ pub fn average_with_weights(
 pub fn median(a: impl MaskedLike, options: impl Into<Quantile>) -> Result<MaskedArray> {
     let (a, options) = (a.argument().into_masked_array(), options.into());
     options.only_axes("median")?;
-    let mask = match a.known_mask() {
-        Some(mask) if a.size() > 0 => mask,
-        _ => return Ok(crate::median(a.data(), options)?.into()),
+    if a.size() == 0 && a.known_mask().is_some() {
+        return a.mean(Reduce::new().axis(options.axis).keepdims(options.keepdims));
+    }
+    let Some(mask) = a.known_mask() else {
+        let median = crate::median(a.data(), options)?;
+        return Ok(match a.dtype().kind() {
+            Kind::Float | Kind::Complex => median.into(),
+            _ => a.derive(median, None),
+        });
     };
     let (axis, keepdims) = (options.axis, options.keepdims);
     let data = along_one_axis(
@@ -206,8 +212,9 @@ fn deviations(x: &MaskedArray, options: &Cov) -> engine::Result<(Array, Array)> 
     if !rowvar {
         x = x.t();
     }
-    let x = super::subtract(&x, x.mean(crate::axis(1).keepdims(true))?)?;
     let is_valid = masks::inverted(&x.full_mask()?)?;
+    // Where the mean is not finite, this masks the variable, for which only zeros are left.
+    let x = super::subtract(&x, x.mean(crate::axis(1).keepdims(true))?)?;
     Ok((x.filled(0)?, is_valid.astype(crate::float64)?))
 }
 

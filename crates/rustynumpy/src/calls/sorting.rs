@@ -24,14 +24,14 @@ fn in_field_order<'a>(raw: &'a RawArray, order: &[String]) -> Result<Cow<'a, Raw
 
 /// `array.sort(...)`
 pub fn sort(array: &mut Elements<'_>, axis: isize, options: &Sort) -> Result<()> {
-    let raw = in_field_order(array.raw_mut(), &options.order)?;
+    let raw = in_field_order(array.raw_mut(), options.order.as_slice())?;
     // SAFETY: only we have the elements.
     unsafe { engine::select::sort(&raw, axis, sort_flags(options)) }
 }
 
 /// `array.argsort(...)`, flattened if there is no axis.
 pub fn argsort(array: &ArrayView<'_>, axis: Option<isize>, options: &Sort) -> Result<Array> {
-    let raw = in_field_order(array.raw(), &options.order)?;
+    let raw = in_field_order(array.raw(), options.order.as_slice())?;
     // SAFETY: the array can be read, and the result was written completely.
     unsafe { wrap(engine::select::argsort(&raw, axis, sort_flags(options))?) }
 }

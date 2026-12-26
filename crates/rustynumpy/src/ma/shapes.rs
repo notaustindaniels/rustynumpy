@@ -342,7 +342,13 @@ pub fn resize(x: impl MaskedLike, new_shape: impl IntoShape) -> Result<MaskedArr
 #[track_caller]
 pub fn diag(v: impl MaskedLike, k: impl IntoInteger) -> Result<MaskedArray> {
     let k = k.into_integer().unwrap_or(0);
-    Ok(renewed(v, |array| Ok(crate::diag(array, k)?.into_owned()))?)
+    let v = v.argument().into_masked_array();
+    let diagonal = |array: &Array| Ok(crate::diag(array, k)?.into_owned());
+    Ok(match v.ndim() {
+        1 => renewed(v, diagonal)?,
+        // A part of the array keeps its fill value.
+        _ => v.both(diagonal)?,
+    })
 }
 
 /// `np.ma.diagflat(v, k)`: a matrix with the flattened elements on a diagonal.
@@ -452,14 +458,14 @@ impl MaskedArray {
         unwrap(self.both(|array| Ok(array.t().into_owned())))
     }
 
-    /// `m.mT`: the matrices in the last two axes, transposed.
+    /// `m.mT`: the matrices in the last two axes, transposed. The result has the default fill value.
     ///
     /// # Errors
     /// If the array has less than two dimensions.
     #[doc(alias = "mT")]
     #[track_caller]
     pub fn mt(&self) -> Result<MaskedArray> {
-        self.with_view(|array| array.mt())
+        Ok(renewed(self, |array| Ok(array.mt()?.into_owned()))?)
     }
 
     /// `m.transpose(axes)`: another order of the axes, which is the reverse one by default.

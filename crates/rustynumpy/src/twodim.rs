@@ -169,7 +169,7 @@ pub fn vander(x: impl ArrayLike, options: impl Into<Vander>) -> Result<Array> {
         let factors = powers.get((.., 1..))?;
         powers.set(
             (.., 1..),
-            MULTIPLY.accumulate(factors, Accumulate::new().axis(1).dtype(dtype))?,
+            MULTIPLY.accumulate(factors, Accumulate::new().axis(1))?,
         )?;
     }
     match options.increasing {

@@ -1,6 +1,7 @@
 //! Sorting, with the masked elements at one end.
 
 use super::{MaskedArray, MaskedLike, fill_values};
+use crate::args::Strings;
 use crate::args::options::options;
 use crate::error::Result;
 use crate::{Array, ArrayLike as _, Kind, calls};
@@ -16,7 +17,7 @@ options! {
         /// `kind="stable"`: whether elements that are equal stay in their order.
         stable: flag;
         /// `order=`: the fields of a structured array to compare first.
-        order: into(Vec<String>) = Vec::new();
+        order: into(Strings) = Strings::default();
         /// `endwith=`: whether the masked elements come last, which is the default, or first.
         endwith: value(bool) = true;
         /// `fill_value=`: sorts as if the masked elements had this value. `endwith` does not matter

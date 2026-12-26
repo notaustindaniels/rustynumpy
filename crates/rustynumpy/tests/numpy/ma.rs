@@ -231,13 +231,13 @@ fn fill_values() {
         assert!(defaults.is_ok(), "{name}: {defaults:?}");
     }
     t.check(
-        "[np.ma.default_fill_value(x) for x in (1, 1.0, 1j, True, 'a')]",
+        "[np.array(np.ma.default_fill_value(x)) for x in (1, 1.0, 1j, True, 'a')]",
         [
             ma::default_fill_value(1),
             ma::default_fill_value(1.0),
             ma::default_fill_value(np::complex128::new(0.0, 1.0)),
             ma::default_fill_value(np::dtype("?").unwrap()),
-            ma::default_fill_value("a"),
+            ma::default_fill_value(np::array("a")),
         ],
     );
     t.check(
@@ -364,8 +364,8 @@ fn elements() {
     t.check(
         "(lambda n: (np.ma.putmask(n, n > 5, [[-1], [-2], [-3]]), n)[1])(m.copy())",
         changed(&|m| {
-            let mask = m.greater(5).filled(false)?;
-            ma::putmask(m, mask, [[-1], [-2], [-3]])
+            let is_greater = m.greater(5);
+            ma::putmask(m, is_greater.data(), [[-1], [-2], [-3]])
         }),
     );
 }
@@ -565,7 +565,7 @@ fn functions() {
         "np.ma.subtract(a, b)" subtract;
         "np.ma.maximum(a, b)" maximum;
         "np.ma.minimum(a, b)" minimum;
-        "np.ma.power(a.astype(float), b)" power;
+        "np.ma.power(a, b)" power;
     }
     t.check("np.ma.left_shift(b, 1)", ma::left_shift(&b, 1));
     t.check("np.ma.right_shift(b, 1)", ma::right_shift(&b, 1));
@@ -764,7 +764,7 @@ fn printing() {
         "n = np.ma.array([[1, 2, 3]], mask=[[0, 1, 0]], fill_value=7)" "str(n)" "repr(n)";
         "o = np.ma.array(5)" "str(o)" "repr(o)";
         "p = np.ma.array([(1, 2.5), (3, 4)], dtype=[('x', int), ('y', float)], mask=[(0, 1), (0, 0)])" "str(p)" "repr(p)";
-        "q = np.ma.array([1.5, -2], dtype='g', mask=[0, 1])" "str(q)" "repr(q)";
+        "q = np.ma.array([1.5, -2], dtype='f2', mask=[0, 1])" "str(q)" "repr(q)";
         "r = np.ma.array([1, 2], dtype='u2', mask=[0, 1])" "str(r)" "repr(r)";
         "s = np.ma.array([1, 2], dtype='m8[s]', mask=[0, 1])" "str(s)" "repr(s)";
         "u = np.ma.array(np.arange(8).reshape(2, 2, 2), mask=np.arange(8).reshape(2, 2, 2) == 3)" "str(u)" "repr(u)";
