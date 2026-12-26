@@ -1,8 +1,8 @@
 # Handover, 26 December 2026
 
 NumPy was ported to Rust twice at the same time, on this branch and on `claude/affectionate-cannon-uylwrt`, by two
-sessions that did not know of each other. Only one of them goes on. This file says what this branch has, what is not
-finished, and what is worth taking from the other one, whose own notes are in its `docs/HANDOVER.md`.
+sessions that did not know of each other. Only this one goes on; the other branch stays as it is. This file says what is
+here, what is not finished, and what is worth taking from the other one, whose own notes are in its `docs/HANDOVER.md`.
 
 ## What is here
 
@@ -46,22 +46,25 @@ errors only show with `--profile release`. So build both before a change counts 
 
 ## What is not finished
 
-* The crash tests that still fail are listed below. Their programs are in the commit that this file's commit has as a
-  second parent (`git show COMMIT --stat`), so that they are on GitHub without being part of the project.
-* The third parent is a change that did not fit any more: with it, classes derived from `ndarray` see the copies that
-  functions of the engine make (`__array_finalize__`).
-* Linear algebra ends the process if there is no memory left for its work arrays, instead of raising a `MemoryError`.
+* It has never run on macOS or Windows; it has only been compiled for them. The workflow for GitHub has never run.
+* Known weaknesses that NumPy has as well. The bytes of an array that contains references can be changed through a
+  `memoryview` or DLPack. An object array that contains itself is never released, since arrays do not take part in
+  Python's search for cycles. `nditer` with buffers keeps references that it was given after an error. Python code
+  that a ufunc made by `np.frompyfunc` calls can replace the element that it was given. In linear algebra, only the
+  buffers for the matrices are checked: if there is no memory for the smaller work arrays, the process ends.
+* Classes derived from `ndarray` do not see the copies that functions of the engine make (`__array_finalize__` is not
+  called for them).
 * Of the public names of NumPy, the Rust library lacks about 90. Most of them make sense in Python only. `argmax`,
   `argmin`, `ndim`, `shape` and `size` exist as methods; `matrix`, `memmap`, `vectorize` and `nditer` do not exist.
-* The library needs a review of its documentation, and examples. `docs/COMPATIBILITY.md` is written by
-  `tools/numpy_tests.py report --write`.
-* It has never run on macOS or Windows; it only has been compiled for them. The workflow for GitHub has never run.
 * Left out on purpose: the C API for compiled extensions such as SciPy or pandas, f2py, `_simd`, and a `longdouble` that
   is longer than a `double`.
 
 ## What to take from the other branch
 
+* `tools/fuzz` makes random calls of all public functions and compares the results with NumPy. This port has been
+  tested with it. The differences that are left are rounding in linear algebra and what
+  [DEVIATIONS.md](DEVIATIONS.md) says.
 * `crates/*/tests/golden/*.jsonl.gz`: 855,978 calls with the results of NumPy 2.5.3, which do not depend on its code. A
-  program that replays them with this port would be the best next test.
-* Section 11 of its `docs/ARCHITECTURE.md`: 55 differences from NumPy, most of them mistakes of NumPy. Each is a call that
-  is worth trying here.
+  program that replays them with this port has not been written.
+* The mistakes of NumPy in section 11 of its `docs/ARCHITECTURE.md` have been tried here. In none of them, this port
+  crashes, does not return, or reads memory that it must not.
