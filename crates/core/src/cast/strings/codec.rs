@@ -2,9 +2,9 @@
 
 use smallvec::SmallVec;
 
+use crate::bail;
 use crate::dtype::{DType, TypeNum};
-use crate::error::Result;
-use crate::{bail, err};
+use crate::error::{Error, Result};
 
 /// Largest code point (`sys.maxunicode`).
 const MAX_CHAR: u32 = 0x10ffff;
@@ -104,14 +104,9 @@ impl Layout {
 
 /// `bytes.decode("ascii")` would succeed.
 pub(super) fn check_ascii_bytes(s: &[u32]) -> Result<()> {
-    match s.iter().position(|&c| c >= 0x80) {
-        None => Ok(()),
-        Some(at) => Err(err!(
-            UnicodeDecode,
-            "'ascii' codec can't decode byte 0x{:x} in position {at}: ordinal not in range(128)",
-            s[at]
-        )),
-    }
+    let Some(at) = s.iter().position(|&c| c >= 0x80) else { return Ok(()) };
+    let bytes: Vec<u8> = s.iter().map(|&c| c as u8).collect();
+    Err(Error::unicode_decode("ascii", &bytes, at, at + 1, "ordinal not in range(128)"))
 }
 
 /// `str.encode("ascii")` would succeed.
@@ -125,25 +120,15 @@ pub(super) fn check_utf8_chars(s: &[u32]) -> Result<()> {
 }
 
 /// The error for the first run of characters that a codec cannot encode.
-fn check_chars(s: &[u32], codec: &str, valid: impl Fn(u32) -> bool, reason: &str) -> Result<()> {
+fn check_chars(
+    s: &[u32],
+    codec: &'static str,
+    valid: impl Fn(u32) -> bool,
+    reason: &'static str,
+) -> Result<()> {
     let Some(start) = s.iter().position(|&c| !valid(c)) else { return Ok(()) };
     let run = s[start..].iter().take_while(|&&c| !valid(c)).count();
-    if run > 1 {
-        bail!(
-            UnicodeEncode,
-            "'{codec}' codec can't encode characters in position {start}-{}: {reason}",
-            start + run - 1
-        );
-    }
-    let shown = match s[start] {
-        c @ 0..0x100 => format!("\\x{c:02x}"),
-        c @ 0x100..0x10000 => format!("\\u{c:04x}"),
-        c => format!("\\U{c:08x}"),
-    };
-    Err(err!(
-        UnicodeEncode,
-        "'{codec}' codec can't encode character '{shown}' in position {start}: {reason}"
-    ))
+    Err(Error::unicode_encode(codec, s, start, start + run, reason))
 }
 
 /// `bytes.decode("utf-8")`, with Python's `UnicodeDecodeError`.
@@ -156,18 +141,6 @@ pub(super) fn decode_utf8(s: &[u8]) -> Result<&str> {
             Some(len) if matches!(s[start], 0xc2..0xf5) => (len, "invalid continuation byte"),
             Some(len) => (len, "invalid start byte"),
         };
-        if len == 1 {
-            err!(
-                UnicodeDecode,
-                "'utf-8' codec can't decode byte 0x{:02x} in position {start}: {reason}",
-                s[start]
-            )
-        } else {
-            err!(
-                UnicodeDecode,
-                "'utf-8' codec can't decode bytes in position {start}-{}: {reason}",
-                start + len - 1
-            )
-        }
+        Error::unicode_decode("utf-8", s, start, start + len, reason)
     })
 }

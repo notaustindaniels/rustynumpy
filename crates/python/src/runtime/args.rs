@@ -422,7 +422,7 @@ pub fn number<T>(default: T) -> Number<T> {
     Number(default)
 }
 /// `O&`: an `Option` of what the converter returns.
-pub fn with<T, F: FnMut(&Object<'_>) -> PyResult<T>>(convert: F) -> With<T, F> {
+pub fn with<'py, T, F: FnMut(&Object<'py>) -> PyResult<T>>(convert: F) -> With<T, F> {
     With { convert, value: None }
 }
 
@@ -543,12 +543,17 @@ impl<'a, 'py: 'a> Unit<'a, 'py> for SizedText {
 }
 
 /// The converter Python calls for `O&`.
-unsafe extern "C" fn run_converter<T, F>(object: *mut ffi::PyObject, with: *mut c_void) -> c_int
+unsafe extern "C" fn run_converter<'py, T, F>(
+    object: *mut ffi::PyObject,
+    with: *mut c_void,
+) -> c_int
 where
-    F: FnMut(&Object<'_>) -> PyResult<T>,
+    F: FnMut(&Object<'py>) -> PyResult<T>,
 {
     unsafe {
-        super::call::ffi_call(|py| {
+        super::call::ffi_call(|_| {
+            // The token of the function that calls the parser: results may contain objects.
+            let py = Python::<'py>::assume_attached();
             let with = &mut *(with as *mut With<T, F>);
             with.value = Some((with.convert)(borrow(py, &object))?);
             Ok(true)
@@ -556,11 +561,11 @@ where
         .max(0)
     }
 }
-impl<'a, 'py: 'a, T, F: FnMut(&Object<'_>) -> PyResult<T>> Unit<'a, 'py> for With<T, F> {
+impl<'a, 'py: 'a, T, F: FnMut(&Object<'py>) -> PyResult<T>> Unit<'a, 'py> for With<T, F> {
     const CODE: &'static str = "O&";
     type Output = Option<T>;
     fn arguments(&mut self, out: &mut SmallVec<[*mut c_void; 16]>) {
-        out.push(run_converter::<T, F> as *mut c_void);
+        out.push(run_converter::<'py, T, F> as *mut c_void);
         out.push((&raw mut *self).cast());
     }
     fn finish(self, _: Python<'py>, _: PhantomData<&'a ()>) -> PyResult<Option<T>> {
@@ -748,20 +753,24 @@ macro_rules! parse_tuple {
     };
     (@call $args:expr, $kwargs:expr, $format:literal, $names:block, $($name:ident : $unit:expr),*) => {
         let arguments = $crate::runtime::args::own_nested($args, $format)?;
+        #[allow(clippy::unused_unit)]
         let ($($name,)*) = {
             use $crate::runtime::args::Unit;
+            #[allow(dead_code)]
             fn code<'a, 'py: 'a, U: Unit<'a, 'py>>(_: &U) -> &'static str { U::CODE }
             let (args, kwargs, format, names) = (&arguments, $kwargs, $format, $names);
+            #[allow(unused_variables)]
             let lifetime = $crate::runtime::args::lifetime(args, kwargs);
             $(let mut $name = $unit;)*
             // Before the addresses are taken, which no other use of the variables may follow.
-            let units = [$(code(&$name)),*];
-            let mut out = ::smallvec::SmallVec::new();
+            let units: &[&'static str] = &[$(code(&$name)),*];
+            #[allow(unused_mut)]
+            let mut out = ::smallvec::SmallVec::<[*mut ::std::ffi::c_void; 16]>::new();
             $($name.arguments(&mut out);)*
             // SAFETY: the function checks that the variables belong to the format string, and
             // they are not moved before it returns.
             unsafe {
-                $crate::runtime::args::parse_tuple_raw(args, kwargs, format, names, &units, &out)?;
+                $crate::runtime::args::parse_tuple_raw(args, kwargs, format, names, units, &out)?;
             }
             ($($name.finish(args.py(), lifetime)?,)*)
         };

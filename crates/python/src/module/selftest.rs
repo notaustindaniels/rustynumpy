@@ -69,6 +69,10 @@ static ENTRIES: &[Entry] = &[
     function(Method::no_args(c"panic", |_| panic!("no reason"))),
     function(Method::one_arg(c"derive_node", derive_node)),
     function(Method::one_arg(c"use_fakes", use_fakes)),
+    function(Method::fastcall(c"set_base", set_base)),
+    function(Method::fastcall(c"set_writeback_base", set_writeback_base)),
+    function(Method::one_arg(c"resolve_writeback", resolve_writeback)),
+    function(Method::one_arg(c"discard_writeback", discard_writeback)),
     class(c"Node", &NODE),
 ];
 
@@ -495,6 +499,31 @@ fn use_fakes<'py>(_: &Object<'py>, namespace: &Object<'py>) -> PyResult<Object<'
     hooks::ARRAY_SCALAR.set(|o| o.getattr("scalar"));
     hooks::IS_BOOL_SCALAR.set(|o| is_fake(o, "Bool"));
     none(namespace.py())
+}
+
+// ---------------------------------------------------------------------------------------------
+// the base objects of arrays
+
+fn set_base<'py>(module: &Object<'py>, args: &[Object<'py>]) -> PyResult<Object<'py>> {
+    let [array, base] = arguments(args)?;
+    crate::array::set_base(array, base.clone())?;
+    none(module.py())
+}
+
+fn set_writeback_base<'py>(module: &Object<'py>, args: &[Object<'py>]) -> PyResult<Object<'py>> {
+    let [copy, original] = arguments(args)?;
+    crate::array::set_writeback_base(copy, original)?;
+    none(module.py())
+}
+
+fn resolve_writeback<'py>(_: &Object<'py>, copy: &Object<'py>) -> PyResult<Object<'py>> {
+    let done = crate::array::resolve_writeback(copy)?;
+    Ok(done.into_pyobject(copy.py())?.to_owned().into_any())
+}
+
+fn discard_writeback<'py>(_: &Object<'py>, copy: &Object<'py>) -> PyResult<Object<'py>> {
+    crate::array::discard_writeback(copy);
+    none(copy.py())
 }
 
 // ---------------------------------------------------------------------------------------------

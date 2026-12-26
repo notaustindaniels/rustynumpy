@@ -18,6 +18,8 @@ pub mod call;
 pub mod defs;
 pub mod errors;
 pub mod errstate;
+#[cfg(unix)]
+pub mod files;
 pub mod hooks;
 pub mod imports;
 pub mod objects;
@@ -31,7 +33,7 @@ use pyo3::prelude::*;
 pub use args::any;
 pub use call::{Args, Object, ffi_call};
 pub use defs::{Member, Method, Property, Slot, slot};
-pub use errors::{OrCore, OrRaise};
+pub use errors::{OrCore, OrRaise, caused_by};
 pub use types::{Payload, StaticType, TypeBuilder};
 
 /// Connect the core crates to Python. Every module of the library calls this when it starts,

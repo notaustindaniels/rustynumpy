@@ -494,6 +494,33 @@ impl NdArray {
         Ok(())
     }
 
+    /// Set the writeable flag of this handle without asking the array that owns the
+    /// memory, for callers that know who may write. Returns false, and changes nothing,
+    /// if the memory cannot be written at all.
+    #[must_use]
+    pub fn force_writeable(&mut self, writeable: bool) -> bool {
+        if writeable && !self.storage.is_writeable() {
+            return false;
+        }
+        self.flags.set(ArrayFlags::WRITEABLE, writeable);
+        if !writeable {
+            self.warn_on_write.set(false);
+        }
+        true
+    }
+
+    /// Set `ALIGNED`, as `setflags(align=...)` does. Aligned arrays may be marked as misaligned, which
+    /// only makes loops more careful. Returns `false` and changes nothing if a misaligned array
+    /// should be marked as aligned.
+    #[must_use]
+    pub fn force_aligned(&mut self, aligned: bool) -> bool {
+        if aligned && !self.has_aligned_layout() {
+            return false;
+        }
+        self.flags.set(ArrayFlags::ALIGNED, aligned);
+        true
+    }
+
     /// Set `OWNDATA`, `WRITEBACKIFCOPY` or `WARN_ON_WRITE`, which have no
     /// meaning for the memory safety of this crate.
     pub fn set_flag(&mut self, flag: ArrayFlags, value: bool) {

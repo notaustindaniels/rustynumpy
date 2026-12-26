@@ -1,0 +1,278 @@
+//! `a[index]`, iteration and the rest of the sequence protocol (the slots in
+//! `_core/src/multiarray/mapping.c` and `sequence.c`, `array_iter` in `arrayobject.c`).
+
+use pyo3::exceptions::{PyIndexError, PyRuntimeError, PyTypeError, PyValueError};
+use pyo3::ffi;
+use pyo3::prelude::*;
+use pyo3::types::{PyInt, PySlice, PyTuple};
+use rustynumpy_core::args::Order;
+use rustynumpy_core::array::NdArray;
+use rustynumpy_core::index::{Index, Indices};
+use smallvec::SmallVec;
+
+use super::convert::wrap;
+use super::shape::new_copy;
+use super::{create, is_array, is_exact, new, require_writeable, this, view_of};
+use crate::coerce;
+use crate::index::{self, Kind};
+use crate::runtime::{Object, OrRaise, Slot, imports, slot};
+use crate::scalars;
+
+pub(super) static SLOTS: &[Slot] = &[
+    slot::sq_length(length),
+    slot::sq_item(item),
+    slot::sq_ass_item(assign_item),
+    slot::sq_contains(contains),
+    slot::sq_concat(|_, _| {
+        Err(PyTypeError::new_err(
+            "Concatenation operation is not implemented for NumPy arrays, use np.concatenate() \
+             instead. Please do not rely on this error; it may not be given on all Python \
+             implementations.",
+        ))
+    }),
+    slot::mp_length(length),
+    slot::mp_subscript(subscript),
+    slot::mp_ass_subscript(assign_subscript),
+];
+
+fn length(slf: &Object<'_>) -> PyResult<isize> {
+    match this(slf).borrow().shape().first() {
+        Some(&n) => Ok(n as isize),
+        None => Err(PyTypeError::new_err("len() of unsized object")),
+    }
+}
+
+/// `iter(a)`: the entries `a[0]`, `a[1]`, ... until there is an `IndexError`.
+pub(super) fn iter<'py>(slf: &Object<'py>) -> PyResult<Object<'py>> {
+    if this(slf).borrow().ndim() == 0 {
+        return Err(PyTypeError::new_err("iteration over a 0-d array"));
+    }
+    // SAFETY: a valid object; the call returns a new reference or an exception.
+    unsafe { Bound::from_owned_ptr_or_err(slf.py(), ffi::PySeqIter_New(slf.as_ptr())) }
+}
+
+/// `el in a`, which is `(a == el).any()`
+fn contains(slf: &Object<'_>, element: &Object<'_>) -> PyResult<bool> {
+    let equal = slf.rich_compare(element, pyo3::basic::CompareOp::Eq)?;
+    let equal = match is_array(&equal) {
+        true => equal,
+        false => coerce::from_any(&equal, None)?,
+    };
+    imports::ANY.get(slf.py())?.call1((equal,))?.is_truthy()
+}
+
+// ---------------------------------------------------------------------------------------------
+// one index
+
+/// The address of `a[i]` for an array with one axis.
+fn address(handle: &NdArray, i: isize) -> PyResult<*mut u8> {
+    let length = handle.shape()[0];
+    match wrap(i, length) {
+        Some(i) => Ok(handle.data_ptr().wrapping_offset(i as isize * handle.strides()[0])),
+        None => Err(PyIndexError::new_err(format!(
+            "index {i} is out of bounds for axis 0 with size {length}"
+        ))),
+    }
+}
+
+/// `a[i]` for an array with axes.
+fn entry<'py>(slf: &Object<'py>, handle: &NdArray, i: isize) -> PyResult<Object<'py>> {
+    if handle.ndim() == 1 {
+        let at = address(handle, i)?;
+        // SAFETY: the address of an element.
+        return unsafe { scalars::from_ptr(handle.dtype(), at, slf) };
+    }
+    view_at(slf, Index::Int(i))
+}
+
+fn view_at<'py>(slf: &Object<'py>, index: Index) -> PyResult<Object<'py>> {
+    let view = this(slf).borrow().basic_view(&[index]);
+    view_of(slf, view.or_raise()?)
+}
+
+/// Python has added the length to negative indices. If the result is still negative, the message
+/// should show what was given.
+fn given(handle: &NdArray, i: isize) -> PyResult<isize> {
+    match handle.shape().first() {
+        None => Err(PyIndexError::new_err("too many indices for array")),
+        Some(&length) if i < 0 => Ok(i - length as isize),
+        Some(_) => Ok(i),
+    }
+}
+
+fn item<'py>(slf: &Object<'py>, i: isize) -> PyResult<Object<'py>> {
+    let handle = this(slf).handle();
+    let i = given(&handle, i)?;
+    entry(slf, &handle, i)
+}
+
+fn deletion() -> PyErr {
+    PyValueError::new_err("cannot delete array elements")
+}
+
+fn assign_item(slf: &Object<'_>, i: isize, value: Option<&Object<'_>>) -> PyResult<()> {
+    let value = value.ok_or_else(deletion)?;
+    require_writeable(slf, "assignment destination")?;
+    let handle = this(slf).handle();
+    let i = given(&handle, i)?;
+    assign_entry(&handle, i, value)
+}
+
+/// `a[i] = value` for an array with axes.
+fn assign_entry(handle: &NdArray, i: isize, value: &Object<'_>) -> PyResult<()> {
+    if handle.ndim() == 1 {
+        let at = address(handle, i)?;
+        // SAFETY: the address of an element of this array, which is writeable.
+        return unsafe { coerce::store(value, handle, at) };
+    }
+    coerce::copy_object(&handle.basic_view(&[Index::Int(i)]).or_raise()?, value)
+}
+
+// ---------------------------------------------------------------------------------------------
+// any index
+
+/// The index if it is an `int` that can be used as such.
+#[inline]
+fn integer(handle: &NdArray, index: &Object<'_>) -> Option<isize> {
+    if handle.ndim() == 0 || !index.is_exact_instance_of::<PyInt>() {
+        return None;
+    }
+    let mut overflow = 0;
+    // SAFETY: an `int`; numbers that do not fit are reported by `overflow`.
+    let value = unsafe { ffi::PyLong_AsLongLongAndOverflow(index.as_ptr(), &mut overflow) };
+    if overflow == 0 { isize::try_from(value).ok() } else { None }
+}
+
+/// The address of the element for a tuple with an `int` for each axis.
+fn element(handle: &NdArray, index: &Object<'_>) -> PyResult<Option<*mut u8>> {
+    if !index.is_exact_instance_of::<PyTuple>() {
+        return Ok(None);
+    }
+    let Ok(index) = index.cast::<PyTuple>() else { return Ok(None) };
+    if index.len() != handle.ndim() {
+        return Ok(None);
+    }
+    let mut integers = SmallVec::<[isize; 8]>::new();
+    for i in index.as_slice() {
+        match integer(handle, i) {
+            Some(i) => integers.push(i),
+            None => return Ok(None),
+        }
+    }
+    handle.element_ptr(&integers).or_raise().map(Some)
+}
+
+/// `a[index]` (`array_subscript`)
+pub(super) fn subscript<'py>(slf: &Object<'py>, index: &Object<'py>) -> PyResult<Object<'py>> {
+    let array = this(slf);
+    let ndim = array.borrow().ndim();
+    // The most frequent indices, without a handle of their own.
+    if ndim > 1
+        && let Some(i) = integer(&array.borrow(), index)
+    {
+        return view_at(slf, Index::Int(i));
+    }
+    if ndim != 0
+        && let Ok(slice) = index.cast::<PySlice>()
+    {
+        return view_at(slf, Index::Slice(index::bounds(slice)?));
+    }
+    let handle = array.handle();
+    // SAFETY: only the address is used.
+    if index.as_ptr() == unsafe { ffi::Py_Ellipsis() } {
+        return view_of(slf, handle);
+    }
+    if let Some(i) = integer(&handle, index) {
+        return entry(slf, &handle, i);
+    }
+    if let Some(at) = element(&handle, index)? {
+        // SAFETY: the address of an element.
+        return unsafe { scalars::from_ptr(handle.dtype(), at, slf) };
+    }
+    if handle.dtype().has_fields()
+        && let Some(view) = index::field_view(&handle, index)?
+    {
+        return view_of(slf, view);
+    }
+    let mut parts = Indices::new();
+    let kind = index::parse(&handle, index, &mut parts)?;
+    if kind != Kind::Fancy {
+        let result = handle.basic_view(&parts).or_raise()?;
+        return match kind {
+            // SAFETY: the address of an element.
+            Kind::Element => unsafe { scalars::from_ptr(handle.dtype(), result.data_ptr(), slf) },
+            Kind::ScalarArrays => new_copy(&view_of(slf, result)?, Order::K),
+            _ => view_of(slf, result),
+        };
+    }
+    let result = handle.i(parts).or_raise()?;
+    let py = slf.py();
+    let elements = new(py, result.clone())?;
+    match is_exact(slf) {
+        true => Ok(elements),
+        false => create(py, &slf.get_type(), result, Some(slf), Some(elements)),
+    }
+}
+
+/// `a[index] = value` (`array_assign_subscript`)
+pub(super) fn assign_subscript(
+    slf: &Object<'_>,
+    index: &Object<'_>,
+    value: Option<&Object<'_>>,
+) -> PyResult<()> {
+    let value = value.ok_or_else(deletion)?;
+    require_writeable(slf, "assignment destination")?;
+    let handle = this(slf).handle();
+    if let Some(i) = integer(&handle, index)
+        && (handle.ndim() == 1 || is_exact(slf))
+    {
+        return assign_entry(&handle, i, value);
+    }
+    if let Some(at) = element(&handle, index)? {
+        // SAFETY: the address of an element of this array, which is writeable.
+        return unsafe { coerce::store(value, &handle, at) };
+    }
+    if handle.dtype().has_fields()
+        && let Some(view) = index::field_view(&handle, index)?
+    {
+        return coerce::copy_object(&view, value);
+    }
+    let mut parts = Indices::new();
+    let kind = index::parse(&handle, index, &mut parts)?;
+    match kind {
+        Kind::Element => {
+            let element = handle.basic_view(&parts).or_raise()?;
+            // SAFETY: the address of an element of this array, which is writeable.
+            unsafe { coerce::store(value, &handle, element.data_ptr()) }
+        }
+        Kind::Whole if slf.is(value) => Ok(()),
+        Kind::Whole => coerce::copy_object(&handle, value),
+        Kind::View if !is_exact(slf) => {
+            // Subclasses find the part to assign to in their own way.
+            let part = slf.get_item(index)?;
+            if !is_array(&part) {
+                return Err(PyRuntimeError::new_err("Getitem not returning array"));
+            }
+            require_writeable(&part, "assignment destination")?;
+            coerce::copy_object(&this(&part).handle(), value)
+        }
+        Kind::View | Kind::ScalarArrays => {
+            coerce::copy_object(&handle.basic_view(&parts).or_raise()?, value)
+        }
+        Kind::Fancy => {
+            // An index that cannot be right is reported before the value is looked at.
+            index::check_integers(&handle, &parts)?;
+            // SAFETY: a valid object.
+            let is_sequence = unsafe { ffi::PySequence_Check(value.as_ptr()) } != 0;
+            let source = if is_array(value) || !(handle.dtype().has_object() && is_sequence) {
+                coerce::to_array(value, Some(handle.dtype()))?
+            } else {
+                // Only the shape of the destination tells which sequences are elements.
+                let source = handle.i(parts.clone()).or_raise()?;
+                coerce::copy_object(&source, value)?;
+                source
+            };
+            handle.set_i(parts, &source).or_raise()
+        }
+    }
+}

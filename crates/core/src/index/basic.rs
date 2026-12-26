@@ -32,14 +32,24 @@ fn is_element(a: &NdArray, index: &[Index]) -> bool {
 }
 
 /// View of the part of `a` that the index selects.
-fn view(a: &NdArray, index: &[Index]) -> Result<NdArray> {
+pub(super) fn view(a: &NdArray, index: &[Index]) -> Result<NdArray> {
     if index.len() > 2 * MAXDIMS {
         crate::bail!(Index, "too many indices for array");
     }
-    let used = index.iter().filter(|i| matches!(i, Index::Int(_) | Index::Slice(_))).count();
-    if index.iter().filter(|i| matches!(i, Index::Ellipsis)).count() > 1 {
+    let (mut removed, mut slices, mut ellipses, mut added) = (0, 0, 0, 0);
+    for entry in index {
+        match entry {
+            Index::Int(_) => removed += 1,
+            Index::Slice(_) => slices += 1,
+            Index::Ellipsis => ellipses += 1,
+            Index::NewAxis => added += 1,
+            Index::Array(_) | Index::Field(_) | Index::Fields(_) => {}
+        }
+    }
+    if ellipses > 1 {
         crate::bail!(Index, "an index can only have a single ellipsis ('...')");
     }
+    let used = removed + slices;
     if used > a.ndim() {
         crate::bail!(
             Index,
@@ -47,8 +57,6 @@ fn view(a: &NdArray, index: &[Index]) -> Result<NdArray> {
             a.ndim()
         );
     }
-    let removed = index.iter().filter(|i| matches!(i, Index::Int(_))).count();
-    let added = index.iter().filter(|i| matches!(i, Index::NewAxis)).count();
     let ndim = a.ndim() - removed + added;
     if ndim > MAXDIMS {
         crate::bail!(
@@ -103,5 +111,8 @@ fn view(a: &NdArray, index: &[Index]) -> Result<NdArray> {
         keep(&mut shape, &mut strides, axis);
         axis += 1;
     }
-    a.view_layout(offset, shape, strides)
+    // SAFETY: every element of the view is an element of the array, or there are none.
+    Ok(unsafe {
+        a.view_raw(a.data_ptr().wrapping_offset(offset), a.dtype().clone(), shape, strides)
+    })
 }

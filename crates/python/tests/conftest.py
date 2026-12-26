@@ -16,8 +16,12 @@ import pathlib
 import pickle
 import subprocess
 import sys
+import tempfile
 import textwrap
 import types
+import warnings
+
+import pytest
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 TOOLS = ROOT / "tools/python"
@@ -145,16 +149,23 @@ while True:
 """
 
 _worker = None
+# Where the other process runs, as some tests write files.
+_directory = None
 
 
 def _ask(source, name, args):
-    global _worker
+    global _worker, _directory
     if _worker is None or _worker.poll() is not None:
+        _directory = _directory or tempfile.TemporaryDirectory(prefix="rustynumpy-")
         python = os.environ.get("REAL_NUMPY_PYTHON", sys.executable)
         env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "PYTHONDEVMODE")}
         env["PYTHONPATH"] = str(pathlib.Path(__file__).parent)
         _worker = subprocess.Popen(
-            [python, "-c", WORKER], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env
+            [python, "-c", WORKER],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            env=env,
+            cwd=_directory.name,
         )
     pickle.dump((source, name, args), _worker.stdin)
     _worker.stdin.flush()
@@ -169,6 +180,7 @@ def pytest_unconfigure():
         _worker.stdin.close()
         _worker.stdout.close()
         _worker.wait()
+        _directory.cleanup()
 
 
 def real_outcome(what, *args):
@@ -185,3 +197,75 @@ def real(what, *args):
     if kind != "value":
         raise AssertionError(f"the real NumPy raises {rest[0]}: {rest[1]}")
     return rest[0]
+
+
+# ----------------------------------------------------------------------------------------
+# the same code with both
+
+
+def np():
+    """What stands for `np` in tests of single modules: the names that are there already."""
+    module = compiled("numpy._core._multiarray_umath")
+    namespace = types.SimpleNamespace(**vars(module))
+    namespace.errstate = errstate
+    for name in ("ndarray", "dtype"):  # where `pickle` looks for them
+        if not hasattr(sys.modules["numpy"], name):
+            setattr(sys.modules["numpy"], name, getattr(module, name))
+    return namespace
+
+
+def same(function, *args):
+    """Run a function that needs nothing but `np`, `sys`, `warnings` and its arguments with both
+    libraries. Everything about the results must be the same: see `shown.show`. Returns it."""
+    from shown import observe
+
+    name = function.__name__
+    source = textwrap.dedent(inspect.getsource(function))
+    assert source.startswith("def "), "same() needs a function made with `def`"
+    scope = {"np": np(), "sys": sys, "warnings": warnings}
+    exec(source, scope)
+    got = observe(scope[name], *args)
+    source += f"\ndef observed(*args):\n    from shown import observe\n    return observe({name}, *args)\n"
+    kind, *want = _ask(source, "observed", args)
+    assert kind == "value", want
+    assert got == want[0], f"{name}{args}"
+    return got[0]
+
+
+def same_line(line, late=None):
+    """`same` for a line of a table from `lines`: expressions and statements between `;;`, of which
+    the last is the result."""
+    from shown import observe
+
+    parts = [part.strip() if "\n" not in part else part for part in line.replace("\\n", "\n").split(";;")]
+    try:
+        compile(parts[-1], line, "eval")
+    except SyntaxError:
+        parts.append("a")  # a statement: what became of `a`?
+    body = textwrap.indent("\n".join(parts[:-1]), "    ")
+    source = f"def run():\n{body}\n    return {parts[-1]}\n"
+    scope = {"np": np(), "sys": sys, "warnings": warnings}
+    exec(source, scope)
+    got = observe(scope["run"])
+    source += "def observed():\n    from shown import observe\n    return observe(run)\n"
+    kind, *want = _ask(source, "observed", ())
+    assert kind == "value", want
+    if late and got != want[0]:
+        # As soon as everything is there, the test counts.
+        missing = pytest.skip if "NotImplementedError" in str(got) else pytest.xfail
+        missing(f"late: needs {late}")
+    assert got == want[0]
+
+
+def lines(table):
+    """Parameters for tests with `same_line`: a line each, with the package it waits for if there is
+    a comment `# late: needs ...` above its block."""
+    params, late = [], None
+    for line in table.strip().split("\n"):
+        if not line:
+            late = None
+        elif line.startswith("# late: needs "):
+            late = line.removeprefix("# late: needs ")
+        elif not line.startswith("#"):
+            params.append(pytest.param(line, late, id=line[:80]))
+    return pytest.mark.parametrize("line, late", params)

@@ -7,7 +7,7 @@
 
 use pyo3::exceptions as exc;
 use pyo3::prelude::*;
-use pyo3::types::{PyTuple, PyType};
+use pyo3::types::{PyBytes, PyTuple, PyType};
 use rustynumpy_core::error::{Detail, Error, ErrorKind};
 
 use super::call::Object;
@@ -131,6 +131,10 @@ fn exception(py: Python<'_>, kind: ErrorKind, message: String, detail: &Detail) 
         Detail::Encode { encoding, text, start, end, reason } => {
             let text = super::text::from_code_points(py, text)?;
             class((*encoding, text, *start, *end, *reason).into_pyobject(py)?)
+        }
+        Detail::Decode { encoding, bytes, start, end, reason } => {
+            let bytes = PyBytes::new(py, bytes);
+            class((*encoding, bytes, *start, *end, *reason).into_pyobject(py)?)
         }
         Detail::UFuncTypes { ufunc, dtypes } => {
             let Some(object) = hooks::TYPE_ARG_OBJECT.get() else {

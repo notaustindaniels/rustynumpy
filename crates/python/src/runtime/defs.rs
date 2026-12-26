@@ -126,6 +126,20 @@ impl Property {
             closure: ptr::null_mut(),
         })
     }
+    /// `fn set(self, value or None to delete)`; reading is an `AttributeError`.
+    pub const fn write_only<S>(name: &'static CStr, set: S) -> Property
+    where
+        S: for<'a, 'py> Fn(&'a Object<'py>, Option<&'a Object<'py>>) -> PyResult<()> + Copy,
+    {
+        let _ = set;
+        Property(ffi::PyGetSetDef {
+            name: name.as_ptr(),
+            get: None,
+            set: Some(call::set::<S>),
+            doc: ptr::null(),
+            closure: ptr::null_mut(),
+        })
+    }
     /// `fn get(self) -> value`, `fn set(self, value or None to delete)`
     pub const fn new<G, S>(name: &'static CStr, get: G, set: S) -> Property
     where

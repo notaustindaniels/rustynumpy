@@ -83,6 +83,7 @@ imports! {
     }
     "numpy._core.numeric" { FROMBUFFER = "_frombuffer" }
     "numpy._core._internal" {
+        CTYPES = "_ctypes", NEWNAMES = "_newnames",
         ARRAY_FUNCTION_ERRMSG_FORMATTER = "array_function_errmsg_formatter",
         ARRAY_UFUNC_ERRMSG_FORMATTER = "array_ufunc_errmsg_formatter",
         COMMASTRING = "_commastring",
@@ -96,6 +97,7 @@ imports! {
         USEFIELDS = "_usefields",
         VIEW_IS_SAFE = "_view_is_safe",
     }
+    "numpy._core._multiarray_umath" { RECONSTRUCT = "_reconstruct" }
     "numpy._core._methods" {
         ALL = "_all", AMAX = "_amax", AMIN = "_amin", ANY = "_any", CLIP = "_clip",
         DUMP = "_dump", DUMPS = "_dumps", MEAN = "_mean", PROD = "_prod", STD = "_std",

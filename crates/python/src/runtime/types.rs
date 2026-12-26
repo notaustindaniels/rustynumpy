@@ -420,6 +420,7 @@ impl<T: Payload> Instance<T> {
 }
 
 /// Make an instance of `T::CLASS` or, with `cls`, of a subclass (what `tp_new` receives).
+#[inline(always)]
 pub fn new_instance<'py, T: Payload>(
     py: Python<'py>,
     cls: Option<&Bound<'py, PyType>>,

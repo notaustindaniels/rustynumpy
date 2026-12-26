@@ -128,6 +128,14 @@ pub enum Detail {
         end: usize,
         reason: &'static str,
     },
+    /// The arguments of a `UnicodeDecodeError`.
+    Decode {
+        encoding: &'static str,
+        bytes: Vec<u8>,
+        start: usize,
+        end: usize,
+        reason: &'static str,
+    },
     Foreign(Box<dyn std::error::Error + Send + Sync + 'static>),
 }
 
@@ -214,6 +222,31 @@ impl Error {
             ErrorKind::UnicodeEncode,
             message,
             Detail::Encode { encoding, text: text.to_vec(), start, end, reason },
+        )
+    }
+
+    /// `UnicodeDecodeError(encoding, bytes, start, end, reason)`: `bytes[start..end]` is no text.
+    pub fn unicode_decode(
+        encoding: &'static str,
+        bytes: &[u8],
+        start: usize,
+        end: usize,
+        reason: &'static str,
+    ) -> Self {
+        let single = bytes.get(start).filter(|_| end == start + 1);
+        let message = match single {
+            Some(&byte) => format!(
+                "'{encoding}' codec can't decode byte 0x{byte:02x} in position {start}: {reason}"
+            ),
+            None => format!(
+                "'{encoding}' codec can't decode bytes in position {start}-{}: {reason}",
+                end as i128 - 1
+            ),
+        };
+        Self::with_detail(
+            ErrorKind::UnicodeDecode,
+            message,
+            Detail::Decode { encoding, bytes: bytes.to_vec(), start, end, reason },
         )
     }
 
@@ -349,6 +382,17 @@ mod tests {
             "'ascii' codec can't encode characters in position 0-1: ordinal not in range(128)"
         );
         assert!(matches!(e.detail(), Detail::Encode { start: 0, end: 2, .. }));
+        let e = Error::unicode_decode("utf-8", b"a\xff", 1, 2, "invalid start byte");
+        assert_eq!(
+            e.message(),
+            "'utf-8' codec can't decode byte 0xff in position 1: invalid start byte"
+        );
+        assert!(matches!(e.detail(), Detail::Decode { start: 1, end: 2, .. }));
+        let e = Error::unicode_decode("utf-8", b"\xe2\x82", 0, 2, "unexpected end of data");
+        assert_eq!(
+            e.message(),
+            "'utf-8' codec can't decode bytes in position 0-1: unexpected end of data"
+        );
         // `UnicodeEncodeError` takes positions outside of the text as well.
         for (start, end, positions) in [(1, 2, "1-1"), (0, 0, "0--1"), (3, 1, "3-0")] {
             let e = Error::unicode_encode("ascii", &[97], start, end, "why");

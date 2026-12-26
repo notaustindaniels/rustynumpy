@@ -62,6 +62,10 @@ impl NdArray {
     /// The bytes of elements that are references (`object`, `StringDType`) are
     /// addresses without a meaning outside of this process.
     pub fn tobytes(&self, order: Order) -> Result<Vec<u8>> {
+        if self.nbytes() == 0 {
+            // A copy of an array of empty texts would have texts of length one.
+            return Ok(Vec::new());
+        }
         let (c, f) = (self.is_c_contiguous(), self.is_f_contiguous());
         if order == Order::K && !c && needs_init(self.dtype()) {
             return self.bytes_as_in_memory();

@@ -1,0 +1,189 @@
+"""Methods that convert elements or get at their bytes. Every line runs with both libraries."""
+
+from conftest import lines, same_line
+
+
+@lines(r"""
+np.array([1,2]).__copy__('F')
+np.array([1,2]).__copy__(1)
+np.arange(3).view(dtype='f4', type=np.ndarray)
+np.arange(3).view(None)
+np.arange(3).view()
+np.arange(3).view('V3')
+np.arange(4,dtype='i1').view('V3')
+np.arange(4,dtype='i1').view([('a','i1'),('b','i1')])
+np.arange(0).view('i4')
+np.zeros((3,0)).view('i4')
+np.zeros((0,3),'i4').view('i8')
+np.arange(4).view('S')
+np.arange(4).view('U')
+np.array(['a','b']).view('U0')
+np.zeros(3,'O').view('i8')
+np.zeros(3,'O').view('O')
+np.zeros(3,[('a','O')]).view('O')
+np.arange(3).astype('i4',order='Z')
+np.arange(3).astype(int,copy=2)
+np.arange(3).astype(copy=True,dtype='f4')
+np.arange(3).astype('f4',subok=None)
+np.arange(3).astype('bogus')
+np.arange(3).astype([('a','i4'),('b','f4')])
+np.zeros(2,[('a','i4'),('b','f4')]).astype('i4')
+np.array([1.5,np.array(2.)[()]]).astype('i4')
+np.array([1e20,-1e20]).astype('i4')
+np.array([1j]).astype('f8')
+np.array([1j]).astype('f8',casting='same_kind')
+np.array(['1','x']).astype('i4')
+np.array(['1','2.5']).astype('f4')
+np.array(['a',5]).astype('U')
+np.arange(300,302).astype('i1')
+np.arange(3).astype('?')
+np.arange(6).item(True)
+np.arange(6).item(1.5)
+np.arange(6).item((1,))
+np.arange(6).item(((1,),))
+np.arange(6).item(-7)
+np.arange(6).item(None)
+np.array(5).item()
+np.array(5).item(())
+np.array(5).item(0)
+np.array(5).item(1)
+np.array([5]).item()
+np.zeros((2,2)).item(0)
+np.zeros((2,2)).item(4)
+np.zeros((2,2)).item(0,2)
+np.zeros((2,2)).item(0,-3)
+np.zeros(2,[('a','i4'),('b','S3')]).item(0)
+np.zeros(2,[('a','i4'),('b','S3',2)]).item(0)
+np.zeros(2,'V3').item(0)
+np.zeros(2,'V3').tolist()
+np.zeros(2,[('a','i4'),('b','S3')]).tolist()
+np.array(['ab','c'],'S3').tolist()
+np.array(['ab','c'],'U3').tolist()
+np.array([1.5,2],'f2').tolist()
+np.array([True,False]).tolist()
+np.array(b'a\x00b').item()
+np.array(None).tolist()
+np.zeros((2,0,3)).tolist()
+np.array([1,'a',None],'O').tolist()
+np.arange(6).fill()
+np.arange(6).fill(1,2)
+a=np.zeros(3,'S2');; a.fill('abc');; a
+a=np.zeros(3,'i4');; a.fill(np.arange(3));; a
+a=np.zeros(3,'i4');; a.fill(np.array([7]));; a
+a=np.zeros(3,'i4');; a.fill(None);; a
+a=np.zeros(3,'i4');; a.fill(2.9);; a
+a=np.zeros(3,'i4');; a.fill(1e30);; a
+a=np.zeros(3,'i1');; a.fill(1000);; a
+a=np.zeros(3,'O');; a.fill(np.arange(3));; a
+a=np.zeros(3,[('a','i4'),('b','f4')]);; a.fill((1,2));; a
+a=np.zeros(3,[('a','i4'),('b','f4')]);; a.fill(3);; a
+np.arange(6).setfield(1)
+np.arange(6).setfield([1,2],'i4')
+np.arange(6).getfield()
+np.arange(6).getfield('O')
+np.zeros(3,'O').getfield('i4')
+np.arange(6).getfield('i4',offset=4)
+np.zeros(3,[('a','i4'),('b','f4')]).getfield('f4',4)
+np.arange(6).byteswap(inplace=1)
+np.array(['ab']).byteswap()
+np.zeros(3,'O').byteswap()
+np.zeros(1,[('a','i4'),('b','f4')]).byteswap()
+a=np.arange(6);; a._set_dtype('f8');; a
+a=np.arange(6);; a._set_shape((3,2));; a
+isinstance(np.arange(3), __import__('collections.abc').abc.Sequence)
+sorted(np.array([3,1,2]).tolist())
+np.arange(6).tolist()
+np.arange(6).item(3)
+np.arange(6).item()
+np.arange(6).item(8)
+np.arange(6).item('a')
+np.arange(6).tobytes()
+np.arange(6).tobytes(order='A')
+np.arange(6).tobytes(5)
+np.arange(6).astype('f4')
+np.arange(6).astype('S')
+np.arange(6).astype('U3')
+np.arange(6.).astype('i4',casting='safe')
+np.arange(6.).astype('i4',casting='bogus')
+np.arange(6).astype('i8',copy=False)
+np.arange(6).astype()
+np.arange(6).astype('i4','K','unsafe',True,True,1)
+np.arange(6).view('f8')
+np.arange(6).view('i4')
+np.arange(6,dtype='i4').view('i8')
+np.arange(5,dtype='i4').view('i8')
+np.array(5).view('i4')
+np.arange(6).view('O')
+np.arange(6).view(int,int)
+np.arange(6).view(type=5)
+np.arange(6).copy('F')
+np.arange(6).byteswap()
+np.arange(6).byteswap(True)
+a=np.arange(6);; a.fill(3);; a
+a=np.arange(6);; a.fill('x');; a
+a=np.arange(6);; a.fill([1]);; a
+a=np.arange(6);; a.fill([1,2]);; a
+a=np.zeros(2,'O');; a.fill([1,2]);; a
+np.arange(6).getfield('i4',4)
+np.arange(6).getfield('i4',6)
+np.arange(6).getfield('i4',-1)
+a=np.arange(6);; a.setfield(9,'i4',4);; a
+np.array(5).view('S8')
+np.arange(4,dtype='S')
+import io;; f=io.BytesIO();; np.arange(3).tofile(f)
+import tempfile;; f=tempfile.TemporaryFile();; np.arange(3).tofile(f);; f.write(b'x');; f.seek(0);; r=f.read();; f.close();; r
+import tempfile;; f=tempfile.TemporaryFile();; f.write(b'x');; np.arange(3).tofile(f, sep=',');; f.write(b'x');; f.seek(0);; r=f.read();; f.close();; r
+import tempfile;; f=tempfile.TemporaryFile();; np.arange(3).tofile(f, sep=',', format='%04d');; f.seek(0);; r=f.read();; f.close();; r
+import tempfile;; f=tempfile.TemporaryFile();; np.arange(3).tofile(f, sep=',', format='%s%s') if False else 0;; f.seek(0);; r=f.read();; f.close();; r
+np.array([None]).tofile('rustynumpy-test.bin')
+np.arange(3).tofile('rustynumpy-test.bin');; open('rustynumpy-test.bin','rb').read()
+np.arange(3).tofile('/nonexistent/x.bin')
+np.arange(3).tofile()
+np.arange(3).nonzero(1)
+np.arange(4).sort(kind='q',stable=True)
+np.arange(4).sort(kind='bogus')
+np.arange(4).sort(order='a')
+np.arange(4).partition(2,kind='x')
+np.arange(4).searchsorted(2,'x')
+np.arange(4).choose()
+np.arange(4).dot(np.arange(4),5)
+np.arange(4).getfield('S',2).tobytes()
+np.arange(4).getfield('U',2).tobytes('F')
+a=np.zeros(2,[('y','(2,)i2')]);; b=a.tolist()[0][0];; b[0]=7;; (b.base is a, b.flags, a)
+a=np.zeros(2,[('y','(2,)i2')]);; a.flags.writeable=False;; b=a.item(1)[0];; (b.base is a, b.flags)
+a=np.zeros(4,[('b','i1'),('z',[('q','(2,2)f4'),('n','i4')])]);; b=a[::2].tolist()[1];; (b, b[1][0].base is a, b[1][0].flags)
+class S(np.ndarray): pass;; a=np.zeros(4,[('y','(2,)i4')]).view(S);; b=a.item(1);; (type(b[0]).__name__, type(b[0].base).__name__)
+
+# late: needs F-object
+np.array([None]).astype('f4')
+np.array([None]).astype('i4')
+np.array(['a',None]).astype('S')
+
+# late: needs W-datetime
+np.arange(3).astype('M8[s]')
+np.arange(3).astype('m8[s]')
+
+# late: needs W-index
+np.arange(3).take([1,2])
+np.arange(3).put([1],[2])
+np.arange(3).repeat(2)
+np.arange(3).nonzero()
+np.arange(4).compress([1,0,1])
+
+# late: needs W-linear
+np.arange(4).dot(np.arange(4))
+
+# late: needs W-sort
+np.arange(4).argsort()
+np.arange(4).partition(2)
+np.arange(4).searchsorted(2)
+
+# late: needs Y3
+np.array([1.5,2],'g').tolist()
+np.array([1.5,2],'G').tolist()
+np.array([1.5,2],'G').item(0)
+""")
+def test_convert(line, late, tmp_path, monkeypatch):
+    # Some lines write files.
+    monkeypatch.chdir(tmp_path)
+    same_line(line, late)

@@ -324,6 +324,20 @@ pub unsafe fn load<'py>(py: Python<'py>, dtype: &DType, src: *const u8) -> PyRes
             return Ok(from_element(py, unsafe { ObjectRef::load(src) }));
         }
         TypeNum::LongDouble | TypeNum::CLongDouble => {}
+        // The most frequent ones without detours, for `tolist` and iteration.
+        TypeNum::Bool => {
+            // SAFETY: elements of this type are one byte.
+            return Ok(PyBool::new(py, unsafe { *src } != 0).to_owned().into_any());
+        }
+        TypeNum::Double if dtype.is_native() => {
+            // SAFETY: the type of the element.
+            return Ok(PyFloat::new(py, unsafe { (src as *const f64).read_unaligned() }).into_any());
+        }
+        TypeNum::Long | TypeNum::LongLong if dtype.itemsize() == 8 && dtype.is_native() => {
+            // SAFETY: the type of the element.
+            let value = unsafe { (src as *const i64).read_unaligned() };
+            return Ok(value.into_pyobject(py)?.into_any());
+        }
         _ => {
             let mut copy = [0u8; 16];
             // SAFETY: numbers have at most 16 bytes.

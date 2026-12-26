@@ -1,0 +1,37 @@
+"""Pickles and copies. Every line runs with both libraries."""
+
+from conftest import lines, same_line
+
+
+@lines(r"""
+np.arange(3).__reduce_ex__('a')
+np.arange(3).__reduce_ex__()
+np.arange(3).__reduce__(1)
+np.array([1,2]).__deepcopy__()
+np.arange(3).__reduce__()[1:]
+np.arange(6).reshape(2,3).T.__reduce__()[2]
+np.array([1,None]).__reduce__()[2]
+np.arange(24).reshape(2,3,4)[::-1].__reduce_ex__(5)[1:]
+import pickle;; pickle.loads(pickle.dumps(np.arange(3),2))
+a=np.zeros(3);; a.__setstate__((1,(2,),np.dtype('i4'),False,b'abcdefgh'));; a
+a=np.zeros(3);; a.__setstate__(((2,),np.dtype('i4'),False,b'abcdefgh'));; a
+a=np.zeros(3);; a.__setstate__((1,(2,),np.dtype('i4'),False,b'abcdefg'));; a
+a=np.zeros(3);; a.__setstate__((3,(2,),np.dtype('i4'),False,b'abcdefg'));; a
+a=np.zeros(3);; a.__setstate__((1,(2,),np.dtype('i4'),False,5));; a
+a=np.zeros(3);; a.__setstate__((1,(2,),np.dtype('O'),False,5));; a
+a=np.zeros(3);; a.__setstate__((1,(-2,),np.dtype('i4'),False,b''));; a
+a=np.zeros(3);; a.__setstate__((1,(2,),np.dtype('>i4'),False,'abcdefg\xff'));; a
+a=np.zeros(3);; a.__setstate__((1,(2,2),np.dtype('i2'),True,b'abcdefgh'));; a
+a=np.zeros(3);; a.__setstate__(5);; a
+import copy;; copy.copy(np.arange(6).reshape(2,3).T)
+import copy;; a=np.array([[1],None]);; b=copy.deepcopy(a);; b[0].append(2);; (a,b)
+import copy;; a=np.zeros(2,[('x','O'),('y','i4')]);; a['x'][0]=[];; b=copy.deepcopy(a);; b['x'][0].append(2);; (a.tolist(),b.tolist())
+
+# late: needs Y3
+np.arange(3).dumps()
+np.arange(3).__reduce_ex__(5)[1][1:]
+np.arange(6).reshape(2,3).T.__reduce_ex__(5)[1][1:]
+np.arange(24).reshape(2,3,4).transpose(1,0,2).__reduce_ex__(5)[1][1:]
+""")
+def test_pickle(line, late):
+    same_line(line, late)

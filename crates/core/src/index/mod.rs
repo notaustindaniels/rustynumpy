@@ -201,6 +201,11 @@ impl IntoIndex for Vec<Index> {
         self.into_iter().collect()
     }
 }
+impl IntoIndex for Indices {
+    fn into_index(self) -> Indices {
+        self
+    }
+}
 impl IntoIndex for &[Index] {
     fn into_index(self) -> Indices {
         self.iter().cloned().collect()
@@ -253,6 +258,31 @@ impl NdArray {
     pub fn i(&self, index: impl IntoIndex) -> Result<NdArray> {
         let index = index.into_index();
         if is_basic(&index) { basic::get(self, &index) } else { advanced::get(self, &index) }
+    }
+
+    /// [`i`](NdArray::i) for an index without arrays and field names, but always a view: also one
+    /// integer for every axis gives a view of the element.
+    pub fn basic_view(&self, index: &[Index]) -> Result<NdArray> {
+        if !is_basic(index) {
+            crate::bail!(System, "basic_view() with an index that selects a copy");
+        }
+        basic::view(self, index)
+    }
+
+    /// The address of the element `a[index]`, with one integer for each axis.
+    pub fn element_ptr(&self, index: &[isize]) -> Result<*mut u8> {
+        if index.len() != self.ndim() {
+            crate::bail!(System, "element_ptr() with {} of {} integers", index.len(), self.ndim());
+        }
+        let mut offset = 0;
+        for (axis, &i) in index.iter().enumerate() {
+            let n = self.shape()[axis] as isize;
+            if i < -n || i >= n {
+                crate::bail!(Index, "index {i} is out of bounds for axis {axis} with size {n}");
+            }
+            offset += (if i < 0 { i + n } else { i }) * self.strides()[axis];
+        }
+        Ok(self.data_ptr().wrapping_offset(offset))
     }
 
     /// `a[index] = value`. The value is an array, a number or anything else that

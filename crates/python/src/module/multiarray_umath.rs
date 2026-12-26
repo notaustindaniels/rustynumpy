@@ -7,12 +7,15 @@ use pyo3::prelude::*;
 use pyo3::types::PyModule;
 
 use super::table::{
-    Entry, Module, alias, float, function, int, missing_class, missing_function, missing_object,
-    missing_ufunc, object, text,
+    Entry, Module, alias, class, float, function, int, missing_class, missing_function,
+    missing_object, missing_ufunc, object, text,
 };
 use super::{capi, cpu, docstring, functions};
-use crate::dtype::DTYPE_META;
-use crate::runtime::{Method, errstate};
+use crate::array::flags::FLAGS;
+use crate::array::{self, NDARRAY, make};
+use crate::dtype::{self, DTYPE, DTYPE_META};
+use crate::runtime::{Method, errstate, hooks};
+use crate::{coerce, scalars};
 
 /// The module.
 pub static MODULE: Module = Module::new(c"numpy._core._multiarray_umath", &[ENTRIES])
@@ -23,6 +26,12 @@ pub static MODULE: Module = Module::new(c"numpy._core._multiarray_umath", &[ENTR
 fn before(py: Python<'_>) -> PyResult<()> {
     cpu::init(py)?;
     functions::warn_if_no_mem_policy();
+    array::install();
+    hooks::DTYPE_OBJECT.set(dtype::object);
+    hooks::TYPE_ARG_OBJECT.set(dtype::type_arg);
+    hooks::ARRAY_SCALAR.set(scalars::from_array0d);
+    hooks::LOAD.set(scalars::load_other);
+    hooks::STORE.set(coerce::store_other);
     functions::handler_variable(py).map(drop)
 }
 
@@ -37,20 +46,20 @@ const EULER_GAMMA: f64 = std::f64::consts::EULER_GAMMA;
 static ENTRIES: &[Entry] = &[
     missing_function(c"_get_implementing_args"),
     function(Method::no_args(c"_get_ndarray_c_version", functions::get_ndarray_c_version)),
-    missing_function(c"_reconstruct"),
+    function(Method::varargs(c"_reconstruct", make::reconstruct)),
     function(Method::varargs_keywords(c"set_datetimeparse_function", functions::set_datetimeparse_function)),
-    missing_function(c"set_typeDict"),
-    missing_function(c"array"),
+    function(Method::varargs(c"set_typeDict", make::set_type_dict)),
+    function(Method::fastcall_keywords(c"array", coerce::array)),
     missing_function(c"asarray"),
     missing_function(c"asanyarray"),
     missing_function(c"ascontiguousarray"),
     missing_function(c"asfortranarray"),
     missing_function(c"copyto"),
     missing_function(c"nested_iters"),
-    missing_function(c"arange"),
-    missing_function(c"zeros"),
+    function(Method::fastcall_keywords(c"arange", coerce::arange)),
+    function(Method::fastcall_keywords(c"zeros", coerce::zeros)),
     missing_function(c"count_nonzero"),
-    missing_function(c"empty"),
+    function(Method::fastcall_keywords(c"empty", coerce::empty)),
     missing_function(c"empty_like"),
     missing_function(c"scalar"),
     missing_function(c"where"),
@@ -138,12 +147,12 @@ static ENTRIES: &[Entry] = &[
     int(c"MAXDIMS", 64),
     int(c"MAY_SHARE_BOUNDS", 0),
     int(c"MAY_SHARE_EXACT", -1),
-    missing_class(c"ndarray", c"numpy.ndarray").subclassable(),
+    class(c"ndarray", &NDARRAY),
     missing_class(c"flatiter", c"numpy.flatiter"),
     missing_class(c"nditer", c"numpy.nditer"),
     missing_class(c"broadcast", c"numpy.broadcast"),
-    missing_class(c"dtype", c"numpy.dtype").metaclass(&DTYPE_META).subclassable(),
-    missing_class(c"flagsobj", c"numpy._core.multiarray.flagsobj"),
+    class(c"dtype", &DTYPE),
+    class(c"flagsobj", &FLAGS),
     missing_class(c"busdaycalendar", c"numpy.busdaycalendar"),
     object(c"_flagdict", functions::flag_dict),
     missing_class(c"generic", c"numpy.generic").subclassable(),
