@@ -9,6 +9,7 @@ use crate::array::NdArray;
 use crate::cast;
 use crate::datetime::calendar::{DateTimeItem, TimeDeltaItem, datetime_item, timedelta_item};
 use crate::dtype::{DType, Field, TypeNum};
+use crate::dtype_ops::truth_value;
 use crate::element::{Element, c128};
 use crate::error::{Error, Result};
 use crate::errstate;
@@ -321,6 +322,10 @@ fn pack(out: &NdArray, dtype: &DType, value: &Nested) -> Result<()> {
     }
 }
 
+fn no_scalar() -> Error {
+    Error::type_("only 0-dimensional arrays can be converted to Python scalars")
+}
+
 /// `setitem` of a list or an array with dimensions, which only few dtypes take.
 fn pack_list(out: &NdArray, dtype: &DType, value: &Nested) -> Result<()> {
     use TypeNum::*;
@@ -357,13 +362,21 @@ fn pack_list(out: &NdArray, dtype: &DType, value: &Nested) -> Result<()> {
         (TimeDelta, _) => Error::value("Could not convert object to NumPy timedelta"),
         (_, None) if num.is_integer() => not_an_integer(list),
         (_, None) if num.is_complex() => Error::type_(format!("must be real number, not {list}")),
-        (LongDouble, None) => Error::type_(format!(
-            "float() argument must be a string or a real number, not '{list}'"
-        )),
-        (_, Some(_)) if num.is_complex() || num == LongDouble => {
-            Error::type_("only 0-dimensional arrays can be converted to Python scalars")
+        (_, Some(_)) if num.is_complex() || num == LongDouble => no_scalar(),
+        (Bool, Some(a)) => {
+            let error = Error::value(SEQUENCE);
+            match truth_value(a) {
+                Err(cause) => error.with_cause(cause),
+                Ok(_) => error,
+            }
         }
-        _ => Error::value(SEQUENCE),
+        (_, Some(_)) => Error::value(SEQUENCE).with_cause(no_scalar()),
+        (_, None) => {
+            let cause = Error::type_(format!(
+                "float() argument must be a string or a real number, not '{list}'"
+            ));
+            if num == LongDouble { cause } else { Error::value(SEQUENCE).with_cause(cause) }
+        }
     })
 }
 

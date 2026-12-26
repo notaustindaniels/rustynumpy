@@ -315,23 +315,30 @@ impl NdArray {
                      set refcheck=False to disable this check"
                 );
             }
-            let mut storage = Storage::zeroed(nbytes)
-                .ok_or_else(|| err!(Memory, "cannot allocate memory for array"))?;
-            storage.set_owner_read_only(self.storage.is_owner_read_only());
-            let kept = nbytes.min(old_nbytes);
-            // SAFETY: both blocks have at least `kept` bytes, the array is contiguous,
-            // and nothing refers to the new block yet. The references copied are
-            // registered for the new block after they have been counted.
-            unsafe {
-                let new = storage.as_ptr();
-                new.copy_from_nonoverlapping(self.data, kept);
-                object::clone_elements(new, &self.dtype, kept / item);
-                storage.set_items(&self.dtype, nbytes / item);
-                fill_zero_objects(self, new, kept / item, nbytes / item)?;
+            // Faster than a new block, but only without references and other handles.
+            let is_whole =
+                self.data == self.storage.as_ptr() && self.storage.nbytes() == old_nbytes;
+            if is_whole && item > 0 && self.storage.try_resize(nbytes) {
+                self.data = self.storage.as_ptr();
+            } else {
+                let mut storage = Storage::zeroed(nbytes)
+                    .ok_or_else(|| err!(Memory, "cannot allocate memory for array"))?;
+                storage.set_owner_read_only(self.storage.is_owner_read_only());
+                let kept = nbytes.min(old_nbytes);
+                // SAFETY: both blocks have at least `kept` bytes, the array is contiguous,
+                // and nothing refers to the new block yet. The references copied are
+                // registered for the new block after they have been counted.
+                unsafe {
+                    let new = storage.as_ptr();
+                    new.copy_from_nonoverlapping(self.data, kept);
+                    object::clone_elements(new, &self.dtype, kept / item);
+                    storage.set_items(&self.dtype, nbytes / item);
+                    fill_zero_objects(self, new, kept / item, nbytes / item)?;
+                }
+                self.data = storage.as_ptr();
+                // The old block goes away here, or stays with those who still use it.
+                self.storage = storage;
             }
-            self.data = storage.as_ptr();
-            // The old block goes away here, or stays with those who still use it.
-            self.storage = storage;
         }
         self.strides = strides_for(&shape, item, if fortran { Order::F } else { Order::C });
         self.shape = shape;

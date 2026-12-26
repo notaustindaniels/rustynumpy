@@ -87,12 +87,67 @@ fn starts_with_word(s: &[u8], word: &[u8]) -> bool {
     s.len() >= word.len() && s[..word.len()].eq_ignore_ascii_case(word)
 }
 
+/// Powers of ten that `f64` holds exactly.
+const EXACT_POWERS: [f64; 23] = [
+    1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16,
+    1e17, 1e18, 1e19, 1e20, 1e21, 1e22,
+];
+
+/// A number without a sign at the start of `s` and its length, if its digits and its power of ten
+/// are exact: a single operation then rounds correctly. `None` says nothing about `s`.
+fn short_number(s: &[u8]) -> Option<(f64, usize)> {
+    let mut mantissa = 0u64;
+    let mut add_digits = |s: &[u8]| {
+        let mut count = 0;
+        for &c in s {
+            let digit = c.wrapping_sub(b'0');
+            if digit > 9 {
+                break;
+            }
+            // Too many digits are found out below.
+            mantissa = mantissa.wrapping_mul(10).wrapping_add(digit as u64);
+            count += 1;
+        }
+        count
+    };
+    let whole = add_digits(s);
+    let mut len = whole;
+    let mut fraction = 0;
+    if s.get(len) == Some(&b'.') {
+        fraction = add_digits(&s[len + 1..]);
+        len += 1 + fraction;
+    }
+    if !(1..=19).contains(&(whole + fraction)) || mantissa > 1 << 53 {
+        return None;
+    }
+    let mut power = -(fraction as i32);
+    if let Some(b'e' | b'E') = s.get(len) {
+        // Two digits, as they are usually printed.
+        let [sign @ (b'+' | b'-'), a @ b'0'..=b'9', b @ b'0'..=b'9'] = *s.get(len + 1..len + 4)?
+        else {
+            return None;
+        };
+        if s.get(len + 4).is_some_and(u8::is_ascii_digit) {
+            return None;
+        }
+        let exponent = (a - b'0') as i32 * 10 + (b - b'0') as i32;
+        power += if sign == b'-' { -exponent } else { exponent };
+        len += 4;
+    }
+    let factor = *EXACT_POWERS.get(power.unsigned_abs() as usize)?;
+    let mantissa = mantissa as f64;
+    Some((if power < 0 { mantissa / factor } else { mantissa * factor }, len))
+}
+
 /// `PyOS_string_to_double`: the longest number, `inf`, `infinity` or `nan` at the start of
 /// `s` and its length. There is no white space, and too large numbers are infinite.
-fn string_to_double(s: &[u8]) -> Option<(f64, usize)> {
+pub(crate) fn string_to_double(s: &[u8]) -> Option<(f64, usize)> {
     let sign_len = matches!(s.first(), Some(b'+' | b'-')) as usize;
     let negative = s.first() == Some(&b'-');
     let body = &s[sign_len..];
+    if let Some((v, len)) = short_number(body) {
+        return Some((if negative { -v } else { v }, sign_len + len));
+    }
 
     let whole = count_digits(body);
     let has_point = body.get(whole) == Some(&b'.');

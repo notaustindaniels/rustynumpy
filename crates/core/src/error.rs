@@ -82,6 +82,10 @@ kinds! {
     MaskedArray => "MAError",
     /// from `numpy.polynomial.polyutils`
     PolyDomain => "PolyDomainError",
+    /// from `numpy.lib._iotools`
+    Converter => "ConverterError",
+    /// from `numpy.lib._iotools`: a `ConverterError`
+    ConverterLock => "ConverterLockError",
     /// from `numpy.exceptions`: a `RuntimeError`
     TooHard => "TooHardError",
     /// from `numpy.exceptions`: a `TypeError`

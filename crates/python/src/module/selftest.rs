@@ -200,6 +200,8 @@ const KINDS: &[ErrorKind] = {
         Mask,
         MaskedArray,
         PolyDomain,
+        Converter,
+        ConverterLock,
         TooHard,
         DTypePromotion,
         UFuncNoLoop,

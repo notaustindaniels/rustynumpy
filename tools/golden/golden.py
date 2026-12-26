@@ -633,7 +633,7 @@ _EXCEPTIONS = set(
     NotImplementedError RuntimeError RecursionError BufferError OSError FileNotFoundError EOFError
     LookupError SyntaxError SystemError StopIteration UnicodeError UnicodeEncodeError
     UnicodeDecodeError AssertionError BadZipFile UnpicklingError TokenError LinAlgError MaskError
-    MAError PolyDomainError TooHardError DTypePromotionError _UFuncNoLoopError
+    MAError PolyDomainError ConverterError ConverterLockError TooHardError DTypePromotionError _UFuncNoLoopError
     _UFuncBinaryResolutionError _UFuncInputCastingError
     _UFuncOutputCastingError""".split()
 )

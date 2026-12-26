@@ -97,6 +97,8 @@ pub fn exception_class(py: Python<'_>, kind: ErrorKind) -> PyResult<Bound<'_, Py
         K::Mask => &imports::MASK_ERROR,
         K::MaskedArray => &imports::MA_ERROR,
         K::PolyDomain => &imports::POLY_DOMAIN_ERROR,
+        K::Converter => &imports::CONVERTER_ERROR,
+        K::ConverterLock => &imports::CONVERTER_LOCK_ERROR,
         K::TooHard => &imports::TOO_HARD_ERROR,
         K::DTypePromotion => &imports::DTYPE_PROMOTION_ERROR,
         K::UFuncNoLoop => &imports::UFUNC_NO_LOOP_ERROR,

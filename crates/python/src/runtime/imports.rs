@@ -112,7 +112,10 @@ imports! {
         DUMP = "_dump", DUMPS = "_dumps", MEAN = "_mean", PROD = "_prod", STD = "_std",
         SUM = "_sum", VAR = "_var",
     }
-    "numpy.lib._iotools" { CONVERSION_WARNING = "ConversionWarning" }
+    "numpy.lib._iotools" {
+        CONVERSION_WARNING = "ConversionWarning", CONVERTER_ERROR = "ConverterError",
+        CONVERTER_LOCK_ERROR = "ConverterLockError",
+    }
     "numpy.linalg" { LIN_ALG_ERROR = "LinAlgError" }
     "numpy.ma" { MASK_ERROR = "MaskError", MA_ERROR = "MAError" }
     "numpy.polynomial.polyutils" { POLY_DOMAIN_ERROR = "PolyDomainError" }

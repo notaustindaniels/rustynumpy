@@ -4,7 +4,7 @@
 //! created and dropped all the time. Large blocks come straight from `calloc`,
 //! which hands out zero pages that cost nothing until they are touched.
 
-use std::alloc::{Layout, alloc, alloc_zeroed, dealloc};
+use std::alloc::{Layout, alloc, alloc_zeroed, dealloc, realloc};
 use std::any::Any;
 use std::cell::{Cell, UnsafeCell};
 use std::ptr::NonNull;
@@ -180,6 +180,45 @@ impl Storage {
     /// Every byte must be written before it is read.
     pub unsafe fn uninit(nbytes: usize) -> Option<Storage> {
         Self::allocate(nbytes, false)
+    }
+
+    /// Change the size of a large block of plain data that nobody else uses; new bytes are zero.
+    /// The system often does so without copying. Returns false if this is no such block or
+    /// there is no memory: then nothing happens.
+    pub(crate) fn try_resize(&mut self, nbytes: usize) -> bool {
+        let block = self.block();
+        let Kind::Large(old_total) = block.kind else { return false };
+        if nbytes <= SMALL_MAX || !self.is_unique() || block.items.is_some() {
+            return false;
+        }
+        let (old_ptr, old_nbytes) = (block.ptr, block.nbytes);
+        let raw = self.0.as_ptr() as *mut u8;
+        let Some(total) = nbytes.checked_add(HDR + PAD) else { return false };
+        if Layout::from_size_align(total, 16).is_err() {
+            return false;
+        }
+        // SAFETY: `Kind::Large` blocks have this layout. The header moves with the data, and
+        // this is the only handle, so no other pointer to the block is left behind. Data of
+        // `nbytes` fits wherever it is aligned, as `total` has room for the padding.
+        unsafe {
+            let old_offset = old_ptr.offset_from(raw) as usize;
+            let raw = realloc(raw, Layout::from_size_align_unchecked(old_total, 16), total);
+            let Some(block) = NonNull::new(raw as *mut Block) else { return false };
+            self.0 = block;
+            let data = raw.add(HDR);
+            let ptr = data.add(data.align_offset(ALLOC_ALIGN));
+            let kept = old_nbytes.min(nbytes);
+            // The new address can need other padding.
+            if ptr != raw.add(old_offset) {
+                ptr.copy_from(raw.add(old_offset), kept);
+            }
+            ptr.add(kept).write_bytes(0, nbytes - kept);
+            let block = self.0.as_mut();
+            block.ptr = ptr;
+            block.nbytes = nbytes;
+            block.kind = Kind::Large(total);
+        }
+        true
     }
 
     /// Memory owned by something else, kept alive by `owner`.
@@ -362,7 +401,32 @@ mod tests {
         std::thread::spawn(|| (0..100).for_each(|i| drop(Storage::zeroed(i * 11)))).join().unwrap();
         drop((0..40).map(|_| Storage::zeroed(100).unwrap()).collect::<Vec<_>>());
         let v = Storage::from_vec(vec![1u32, 2, 3]);
+        assert!(!v.clone().try_resize(2000));
         assert_eq!(v.nbytes(), 12);
         Storage::from_vec(Vec::<u64>::new());
+    }
+
+    #[test]
+    fn large_blocks_change_their_size() {
+        let mut s = Storage::zeroed(1500).unwrap();
+        // SAFETY: the block has this many bytes, all of them initialised.
+        let bytes = |s: &Storage| unsafe { std::slice::from_raw_parts_mut(s.as_ptr(), s.nbytes()) };
+        bytes(&s).fill(7);
+        let sizes: &[usize] =
+            if cfg!(miri) { &[3000, 1100] } else { &[3000, 9 << 20, 70_000, 1100] };
+        for &n in sizes {
+            let kept = s.nbytes().min(n);
+            assert!(s.try_resize(n));
+            assert_eq!((s.nbytes(), s.as_ptr() as usize % ALLOC_ALIGN), (n, 0));
+            assert!(bytes(&s)[..kept].iter().all(|&b| b == 7));
+            assert!(bytes(&s)[kept..].iter().all(|&b| b == 0));
+            bytes(&s).fill(7);
+        }
+        let shared = s.clone();
+        assert!(!s.try_resize(5000));
+        drop(shared);
+        assert!(!s.try_resize(10) && !s.try_resize(usize::MAX - 5));
+        assert!(!Storage::zeroed(10).unwrap().try_resize(5000));
+        assert_eq!(bytes(&s), [7; 1100]);
     }
 }

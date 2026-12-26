@@ -1,5 +1,5 @@
 //! `text % value` for the scalars of NumPy: `PyUnicode_Format` and `_PyBytes_FormatEx` of
-//! CPython with a single argument that is no tuple.
+//! CPython with a single argument that is no tuple, or with a tuple of scalars.
 //!
 //! This module finds out what a conversion makes of a scalar; the padding and the digits of
 //! numbers come from [`percent_format_u32`].
@@ -12,21 +12,36 @@ use num_traits::FromPrimitive;
 use super::codec::escape;
 use super::text::{Text, as_index, raw_bytes, type_name};
 use super::time::{TimeItem, time_item};
+use crate::array::NdArray;
 use crate::error::{Error, Result};
-use crate::printing::{scalar_repr, scalar_str};
+use crate::object;
+use crate::printing::{array_repr, array_str, scalar_repr, scalar_str};
+use crate::pyint::PyInt;
 use crate::pytext::{self, FormatArg, percent_format_u32};
 use crate::scalar::Scalar;
 use crate::warnings::{self, Category};
 use crate::{bail, err};
 
+/// `format % tuple(values)`. Arrays among the values are [`Scalar::Void`]s that have dimensions.
+pub(crate) fn format_values(format: &[u32], values: &[Scalar]) -> Result<Vec<u32>> {
+    Formatter::new(format, values, false, None).run()
+}
+
 /// `format % value`
 pub(super) fn format(format: &Text, value: &Scalar) -> Result<Text> {
+    let bytes = matches!(format, Text::Bytes(_));
+    let is_mapping = match value {
+        Scalar::Str(_) | Scalar::VString(_) => false,
+        Scalar::Bytes(_) => !bytes,
+        _ => true,
+    };
+    let (values, mapping) = (std::slice::from_ref(value), is_mapping.then_some(value));
     match format {
-        Text::Str(s) => Formatter::new(s, value, false).run().map(Text::Str),
+        Text::Str(s) => Formatter::new(s, values, false, mapping).run().map(Text::Str),
         Text::Bytes(b) => {
             // A character for every byte, so that both kinds share their code.
             let codes: Vec<u32> = b.iter().map(|&b| b as u32).collect();
-            let result = Formatter::new(&codes, value, true).run()?;
+            let result = Formatter::new(&codes, values, true, mapping).run()?;
             let mut bytes = Vec::new();
             reserve(&mut bytes, result.len())?;
             bytes.extend(result.into_iter().map(|c| c as u8));
@@ -40,8 +55,12 @@ struct Formatter<'a> {
     at: usize,
     /// The format is a `bytes` object.
     bytes: bool,
+    /// The arguments that are left.
+    rest: &'a [Scalar],
+    /// The current argument.
     value: Cow<'a, Scalar>,
-    used: bool,
+    /// `value` came from a key and is not used yet.
+    keyed: bool,
     /// The last character was not read as a part of a number. CPython forgets then that the
     /// bytes of a `bytes` object are not negative.
     signed: bool,
@@ -51,15 +70,14 @@ struct Formatter<'a> {
 }
 
 impl<'a> Formatter<'a> {
-    fn new(format: &'a [u32], value: &'a Scalar, bytes: bool) -> Self {
-        let is_mapping = match value {
-            Scalar::Str(_) | Scalar::VString(_) => false,
-            Scalar::Bytes(_) => !bytes,
-            _ => true,
-        };
-        let mapping = is_mapping.then_some(value);
-        let value = Cow::Borrowed(value);
-        Formatter { format, at: 0, bytes, value, used: false, signed: true, mapping }
+    fn new(
+        format: &'a [u32],
+        rest: &'a [Scalar],
+        bytes: bool,
+        mapping: Option<&'a Scalar>,
+    ) -> Self {
+        let value = Cow::Owned(Scalar::Bool(false));
+        Formatter { format, at: 0, bytes, rest, value, keyed: false, signed: true, mapping }
     }
 
     fn run(mut self) -> Result<Vec<u32>> {
@@ -79,7 +97,7 @@ impl<'a> Formatter<'a> {
                 out.append(&mut text);
             }
         }
-        if !self.used && self.mapping.is_none() {
+        if !self.rest.is_empty() && self.mapping.is_none() {
             let kind = if self.bytes { "bytes" } else { "string" };
             bail!(Type, "not all arguments converted during {kind} formatting");
         }
@@ -92,11 +110,15 @@ impl<'a> Formatter<'a> {
         Ok(*c)
     }
 
-    /// The only argument there is, once.
+    /// Go to the next argument.
     fn argument(&mut self) -> Result<()> {
-        if std::mem::replace(&mut self.used, true) {
-            bail!(Type, "not enough arguments for format string");
+        if std::mem::take(&mut self.keyed) {
+            return Ok(());
         }
+        let Some((value, rest)) = self.rest.split_first() else {
+            bail!(Type, "not enough arguments for format string");
+        };
+        (self.value, self.rest) = (Cow::Borrowed(value), rest);
         Ok(())
     }
 
@@ -155,7 +177,8 @@ impl<'a> Formatter<'a> {
             _ => bail!(Index, "invalid index to scalar variable."),
         };
         self.value = Cow::Owned(item);
-        self.used = false;
+        self.keyed = true;
+        self.rest = &[];
         Ok(())
     }
 
@@ -241,9 +264,12 @@ impl<'a> Formatter<'a> {
                 })?),
                 c,
             ),
-            'o' | 'x' | 'X' => match as_index(&self.value) {
-                Some(i) => (Argument::Int(i), c),
-                None => {
+            'o' | 'x' | 'X' => match (as_index(&self.value), object_number(&self.value)) {
+                (Some(i), _) | (None, Some(Argument::Int(i))) => (Argument::Int(i), c),
+                _ if self.array().is_some() => {
+                    bail!(Type, "%{kind} format: an integer is required, not numpy.ndarray")
+                }
+                _ => {
                     let name = type_name(&self.value);
                     bail!(Type, "%{kind} format: an integer is required, not {name}")
                 }
@@ -265,7 +291,18 @@ impl<'a> Formatter<'a> {
         })
     }
 
+    /// The current argument if it is an array.
+    fn array(&self) -> Option<&NdArray> {
+        match &*self.value {
+            Scalar::Void(a) if a.ndim() > 0 => Some(a),
+            _ => None,
+        }
+    }
+
     fn str(&self) -> Result<Vec<u32>> {
+        if let Some(a) = self.array() {
+            return Ok(code_points(&array_str(a)?));
+        }
         Ok(match &*self.value {
             Scalar::Str(s) => s.clone(),
             Scalar::VString(Some(s)) => code_points(s),
@@ -275,6 +312,9 @@ impl<'a> Formatter<'a> {
     }
 
     fn repr(&self) -> Result<Vec<u32>> {
+        if let Some(a) = self.array() {
+            return Ok(code_points(&array_repr(a)?));
+        }
         Ok(match &*self.value {
             Scalar::VString(Some(s)) => code_points(&pytext::repr_str(&code_points(s))),
             value => code_points(&scalar_repr(value)?),
@@ -283,15 +323,23 @@ impl<'a> Formatter<'a> {
 
     /// `int(value)`
     fn truncated(&self, kind: char) -> Result<BigInt> {
+        if self.array().is_some() {
+            bail!(Type, "%{kind} format: a real number is required, not numpy.ndarray");
+        }
         if let Some(i) = as_index(&self.value) {
             return Ok(i);
         }
+        let from_object = match object_number(&self.value) {
+            Some(Argument::Int(i)) => return Ok(i),
+            Some(Argument::Float(v)) => Some(Scalar::F64(v)),
+            _ => None,
+        };
         let whole = |v: f64, what: &str| match BigInt::from_f64(v) {
             Some(i) => Ok(i),
             None if v.is_nan() => bail!(Value, "cannot convert {what} NaN to integer"),
             None => bail!(Overflow, "cannot convert {what} infinity to integer"),
         };
-        match &*self.value {
+        match from_object.as_ref().unwrap_or(&self.value) {
             Scalar::Bool(v) => Ok((*v as u8).into()),
             Scalar::F16(v) => whole(v.to_f64(), "float"),
             Scalar::F32(v) => whole(*v as f64, "float"),
@@ -321,6 +369,14 @@ impl<'a> Formatter<'a> {
 
     /// `float(value)`
     fn float(&self) -> Result<f64> {
+        if self.array().is_some() {
+            bail!(Type, "only 0-dimensional arrays can be converted to Python scalars");
+        }
+        match object_number(&self.value) {
+            Some(Argument::Float(v)) => return Ok(v),
+            Some(Argument::Int(i)) => return PyInt::from(i).to_f64(),
+            _ => {}
+        }
         let error = match &*self.value {
             Scalar::Bool(v) => return Ok(*v as u8 as f64),
             Scalar::F16(v) => return Ok(v.to_f64()),
@@ -389,6 +445,18 @@ enum Argument {
     Int(BigInt),
     Float(f64),
     Text(Vec<u32>),
+}
+
+/// The value of a Python `int`, `bool` or `float` in an object array.
+fn object_number(value: &Scalar) -> Option<Argument> {
+    let Scalar::Object(o) = value else { return None };
+    let text = |o| object::runtime().repr(o).ok();
+    match object::runtime().type_name(o).as_str() {
+        "int" => pytext::parse_int(&code_points(&text(o)?), 10).map(Argument::Int),
+        "bool" => Some(Argument::Int(((text(o)? == "True") as u8).into())),
+        "float" => pytext::parse_float(&code_points(&text(o)?)).map(Argument::Float),
+        _ => None,
+    }
 }
 
 fn code_points(s: &str) -> Vec<u32> {

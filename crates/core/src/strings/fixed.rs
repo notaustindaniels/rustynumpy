@@ -7,7 +7,7 @@ mod codec;
 mod funcs;
 pub(crate) mod loops;
 pub(crate) mod method;
-mod percent;
+pub(crate) mod percent;
 mod resolve;
 pub(crate) mod text;
 pub(crate) mod time;

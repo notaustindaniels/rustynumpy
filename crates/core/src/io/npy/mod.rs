@@ -146,7 +146,7 @@ fn no_hooks(what: &str) -> Error {
 
 /// An error of a stream. Errors of this crate that went through a [`Read`] or [`Write`]
 /// come out unchanged.
-fn from_io(e: std::io::Error) -> Error {
+pub(in crate::io) fn from_io(e: std::io::Error) -> Error {
     match e.downcast::<Error>() {
         Ok(e) => e,
         Err(e) => os_error(&e, None),
@@ -158,7 +158,7 @@ fn to_io(e: Error) -> std::io::Error {
 }
 
 /// The text of Python's `OSError`: `[Errno 2] No such file or directory: 'x'`.
-fn os_error(e: &std::io::Error, path: Option<&Path>) -> Error {
+pub(in crate::io) fn os_error(e: &std::io::Error, path: Option<&Path>) -> Error {
     let kind = match e.kind() {
         IoKind::NotFound => ErrorKind::FileNotFound,
         IoKind::UnexpectedEof => ErrorKind::Eof,
@@ -186,7 +186,7 @@ fn open_to_read(path: &Path) -> Result<File> {
     Ok(file)
 }
 
-fn refuse_directory(file: &File, path: &Path) -> Result<()> {
+pub(in crate::io) fn refuse_directory(file: &File, path: &Path) -> Result<()> {
     if file.metadata().is_ok_and(|m| m.is_dir()) {
         bail!(Os, "[Errno 21] Is a directory: {}", repr_path(path));
     }
