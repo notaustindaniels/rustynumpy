@@ -8,11 +8,10 @@
 use std::ops::*;
 
 use super::NdArray;
-use crate::args::Casting;
 use crate::element::{c64, c128};
 use crate::error::Result;
 use crate::operand::Operand;
-use crate::ufunc::{UFunc, UFuncOpts};
+use crate::ufunc::UFunc;
 use crate::umath::{self, ufuncs};
 
 #[track_caller]
@@ -26,9 +25,7 @@ fn must<T>(result: Result<T>) -> T {
 /// `a op= b`: the result has to fit into `a`.
 #[track_caller]
 fn in_place(ufunc: &UFunc, a: &NdArray, b: Operand) {
-    let out = smallvec::smallvec![Some(a.clone())];
-    let opts = UFuncOpts { out, casting: Casting::SameKind, ..Default::default() };
-    must(ufunc.call_with(&[a.into(), b], &opts));
+    must(ufunc.call_into([a.into(), b], a));
 }
 
 macro_rules! binary {

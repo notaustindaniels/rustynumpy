@@ -79,7 +79,6 @@ bitflags! {
 /// `Sync`. All element access goes through raw pointer reads and writes, never
 /// through long-lived `&[T]`/`&mut [T]`, which is what makes aliasing handles
 /// sound within one thread.
-#[derive(Clone)]
 pub struct NdArray {
     data: *mut u8,
     dtype: DType,
@@ -91,6 +90,36 @@ pub struct NdArray {
     /// though writing needs `&self` only.
     warn_on_write: Cell<bool>,
     storage: Storage,
+}
+
+/// Copy of a shape or strides. Every call of a ufunc makes handles to arrays, and most
+/// arrays have few axes, for which this is much faster than `SmallVec::clone`.
+#[inline]
+fn short_vec<T: Copy + Default>(s: &[T]) -> SmallVec<[T; 4]> {
+    let o = T::default();
+    match *s {
+        [] => SmallVec::new(),
+        [a] => SmallVec::from_buf_and_len([a, o, o, o], 1),
+        [a, b] => SmallVec::from_buf_and_len([a, b, o, o], 2),
+        [a, b, c] => SmallVec::from_buf_and_len([a, b, c, o], 3),
+        _ => SmallVec::from_slice(s),
+    }
+}
+
+impl Clone for NdArray {
+    /// Another handle to the same elements.
+    #[inline]
+    fn clone(&self) -> NdArray {
+        NdArray {
+            data: self.data,
+            dtype: self.dtype.clone(),
+            shape: short_vec(&self.shape),
+            strides: short_vec(&self.strides),
+            flags: self.flags,
+            warn_on_write: self.warn_on_write.clone(),
+            storage: self.storage.clone(),
+        }
+    }
 }
 
 impl NdArray {
@@ -195,6 +224,48 @@ impl NdArray {
         Self::with_order(&shape.into_shape(), dtype.into_dtype()?, order, false)
     }
 
+    /// [`NdArray::uninit`] for the results of loops on numbers and booleans: single
+    /// elements and vectors skip what only other arrays need.
+    ///
+    /// # Safety
+    /// See [`NdArray::uninit`].
+    #[inline]
+    pub(crate) unsafe fn uninit_numbers(
+        shape: &[usize],
+        dtype: &DType,
+        order: Order,
+    ) -> Result<NdArray> {
+        debug_assert!(dtype.num().is_number() || dtype.num().is_bool());
+        let n = match *shape {
+            [] => 1,
+            [n] => n,
+            _ => return unsafe { Self::uninit(Dims::from_slice(shape), dtype, order) },
+        };
+        let item = dtype.itemsize();
+        let storage = match n.checked_mul(item) {
+            Some(nbytes) if nbytes <= isize::MAX as usize => unsafe { Storage::uninit(nbytes) },
+            _ => None,
+        };
+        let Some(storage) = storage else {
+            // For the error message.
+            return unsafe { Self::uninit(Dims::from_slice(shape), dtype, order) };
+        };
+        let step = if n == 0 { 0 } else { item as isize };
+        Ok(NdArray {
+            data: storage.as_ptr(),
+            dtype: dtype.clone(),
+            shape: short_vec(shape),
+            strides: short_vec(&[step][..shape.len()]),
+            flags: ArrayFlags::C_CONTIGUOUS
+                | ArrayFlags::F_CONTIGUOUS
+                | ArrayFlags::OWNDATA
+                | ArrayFlags::ALIGNED
+                | ArrayFlags::WRITEABLE,
+            warn_on_write: Cell::new(false),
+            storage,
+        })
+    }
+
     /// Like [`NdArray::uninit`], laid out so that iterating it matches the
     /// combined memory order of `like` (the `order='K'` rule).
     ///
@@ -205,11 +276,25 @@ impl NdArray {
         dtype: impl IntoDType,
         like: &[&[isize]],
     ) -> Result<NdArray> {
+        // SAFETY: the same rules.
+        unsafe { Self::uninit_axis_order(shape, dtype, &best_axis_order(shape, like)) }
+    }
+
+    /// Like [`NdArray::uninit`], with the axes from the slowest to the fastest one in the
+    /// order `axes`.
+    ///
+    /// # Safety
+    /// See [`NdArray::uninit`]. `axes` must be a permutation of the axes.
+    pub(crate) unsafe fn uninit_axis_order(
+        shape: &[usize],
+        dtype: impl IntoDType,
+        axes: &[usize],
+    ) -> Result<NdArray> {
         let dtype = dtype.into_dtype()?;
         checked_nbytes(shape, dtype.itemsize())?;
         let mut st: Strides = SmallVec::from_elem(0, shape.len());
         let mut acc = dtype.itemsize() as isize;
-        for &ax in best_axis_order(shape, like).iter().rev() {
+        for &ax in axes.iter().rev() {
             st[ax] = acc;
             acc *= shape[ax].max(1) as isize;
         }

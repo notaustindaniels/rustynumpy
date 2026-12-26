@@ -34,7 +34,8 @@ use bitflags::bitflags;
 use smallvec::SmallVec;
 
 pub use builder::UFuncBuilder;
-pub use call::UFuncOpts;
+pub use call::{DTypeArg, DTypeSignature, ResolveOpts, ResolvedLoop, UFuncOpts};
+pub use dispatch::{default_promoter, logical_promoter, object_only_promoter};
 pub use signature::{CoreDim, CoreSignature};
 
 use crate::args::Casting;
@@ -107,13 +108,19 @@ pub enum LoopData {
 pub struct ResolveArgs<'a> {
     pub ufunc: &'a UFunc,
     pub def: &'a LoopDef,
+    pub casting: Casting,
     /// Dtype of every operand, already cast to the classes of the loop; `None`
     /// for outputs that were not given. Weak scalars have their default dtype.
     pub given: &'a [Option<DType>],
     /// The value of operands that were given as plain numbers.
     pub scalars: &'a [Option<&'a WeakScalar>],
-    /// The dtypes the operands really have, for error messages.
+    /// The dtypes the operands really have: for error messages, and for
+    /// [`resolve::by_type_resolver`]. Plain numbers have been converted for the loop, and
+    /// a missing first operand of a reduction is like the second one.
     pub original: &'a [Option<DType>],
+    /// Which of them are still plain numbers for the old rules: floating point and complex
+    /// ones that did not have to be converted.
+    pub weak: &'a [bool],
 }
 
 /// Outcome of [`LoopDef::resolve`].
@@ -179,12 +186,17 @@ pub struct LoopDef {
 }
 
 impl LoopDef {
-    /// A loop for dtypes without parameters.
+    /// A loop whose dtypes follow from the operands and the classes alone. If a
+    /// class has parameters (datetime units, fields), the type resolver of the
+    /// ufunc settles them; loops for which this is wrong set
+    /// [`resolve`](LoopDef::resolve).
     pub fn new(types: impl IntoIterator<Item = DTypeClass>, func: LoopFn) -> LoopDef {
+        let types: SmallVec<[DTypeClass; 4]> = types.into_iter().collect();
+        let parametric = types.iter().any(|c| c.is_legacy() && c.is_parametric());
         LoopDef {
-            types: types.into_iter().collect(),
+            types,
             func,
-            resolve: resolve::fixed,
+            resolve: if parametric { resolve::by_type_resolver } else { resolve::fixed },
             data: LoopData::None,
             initial: None,
             flags: LoopFlags::empty(),
@@ -230,10 +242,22 @@ pub struct Promoter {
 /// Input of a [`TypeResolver`].
 pub struct TypeQuery<'a> {
     pub casting: Casting,
-    /// Dtypes of the operands; `None` for outputs that were not given.
+    /// Dtypes of the operands; `None` for outputs that were not given. Plain
+    /// numbers have the default dtype of their class: `int64`, `float64` or
+    /// `complex128`, whatever their value is.
     pub operands: &'a [Option<DType>],
-    /// Classes fixed by `signature=` or `dtype=`.
+    /// Which of the operands are plain numbers, which adapt to the others.
+    /// Operands beyond the end of the slice are not.
+    pub weak: &'a [bool],
+    /// Classes fixed by `signature=` or `dtype=`; may be empty.
     pub signature: &'a [Option<DTypeClass>],
+}
+
+impl TypeQuery<'_> {
+    /// Is operand `i` a plain number?
+    pub fn is_weak(&self, i: usize) -> bool {
+        self.weak.get(i).is_some_and(|&w| w)
+    }
 }
 
 /// Old style type resolution (`ufunc_type_resolution.c`): dtypes for all
@@ -261,23 +285,20 @@ pub enum Identity {
 
 /// An old style row: one entry of `ufunc.types`.
 #[derive(Clone)]
-pub enum Row {
-    Loop(LoopDef),
-    /// Listed by NumPy, but no kernel was registered.
-    Missing(SmallVec<[DTypeClass; 4]>),
+pub struct Row {
+    pub def: LoopDef,
+    /// NumPy lists the row, but no kernel was registered. Dispatch finds it, and calls
+    /// raise `NotImplementedError`.
+    pub missing: bool,
 }
 
 impl Row {
     pub fn types(&self) -> &[DTypeClass] {
-        match self {
-            Row::Loop(d) => &d.types,
-            Row::Missing(t) => t,
-        }
+        &self.def.types
     }
 }
 
 /// A universal function.
-#[allow(dead_code)] // the search for loops, which needs all of it, comes with `dispatch`
 pub struct UFunc {
     pub(crate) name: String,
     pub(crate) nin: usize,
@@ -285,6 +306,7 @@ pub struct UFunc {
     pub(crate) identity: Identity,
     /// Core dimensions of a generalized ufunc.
     pub(crate) signature: Option<CoreSignature>,
+    #[allow(dead_code)] // for `gufunc`
     pub(crate) core_dims: Option<CoreDimsHook>,
     pub(crate) resolver: TypeResolver,
     /// The rows of `ufunc.types`, in NumPy's order: the search is linear.
@@ -295,6 +317,10 @@ pub struct UFunc {
     pub(crate) promoters: Vec<Promoter>,
     /// Loops registered at run time.
     pub(crate) user: RwLock<Vec<Arc<LoopDef>>>,
+    /// New style loops and promoters added at run time.
+    pub(crate) extra: RwLock<Vec<user::Extra>>,
+    /// Results of earlier searches.
+    pub(crate) cache: dispatch::Cache,
 }
 
 impl UFunc {
@@ -321,6 +347,10 @@ impl UFunc {
     /// `ufunc.signature`
     pub fn signature(&self) -> Option<&CoreSignature> {
         self.signature.as_ref()
+    }
+    /// The old style type resolution of this ufunc.
+    pub fn type_resolver(&self) -> TypeResolver {
+        self.resolver
     }
     /// `ufunc.types`: old style rows such as `dd->d`.
     pub fn types(&self) -> Vec<String> {
@@ -358,7 +388,7 @@ mod tests {
     fn every_row_has_a_kernel() {
         let mut missing = vec![];
         for u in table::ALL {
-            let rows = u.rows.iter().zip(u.types()).filter(|(r, _)| matches!(r, Row::Missing(_)));
+            let rows = u.rows.iter().zip(u.types()).filter(|(r, _)| r.missing);
             missing.extend(rows.map(|(_, types)| format!("{} {types}", u.name)));
         }
         assert!(missing.is_empty(), "{} rows without kernel: {missing:?}", missing.len());

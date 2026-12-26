@@ -93,6 +93,11 @@ impl UserClass {
         REGISTRY.read().unwrap_or_else(|e| e.into_inner())[self.0 as usize]
     }
 
+    /// Position in the order of registration.
+    pub(crate) fn index(self) -> u16 {
+        self.0
+    }
+
     /// `dtype.num`: 256 and up for old style classes, else -1.
     pub fn number(self) -> i32 {
         if self.get().is_legacy() { FIRST + self.0 as i32 } else { -1 }

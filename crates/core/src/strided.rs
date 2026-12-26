@@ -156,6 +156,12 @@ impl LoopNest {
         self.dims.len()
     }
 
+    /// Extents and strides (`strides[d * operands + op]`) of the merged axes, innermost
+    /// first, and the pointers of the first iteration. No axes for a single element.
+    pub(crate) fn layout(&self) -> (&[usize], &[isize], &[*mut u8]) {
+        (&self.dims, &self.strides, &self.ptrs)
+    }
+
     /// If the whole nest is one run, its `(pointers, strides, length)`.
     pub fn as_single_run(&self) -> Option<(&[*mut u8], &[isize], usize)> {
         (self.dims.len() == 1).then(|| (&self.ptrs[..], &self.strides[..], self.dims[0]))

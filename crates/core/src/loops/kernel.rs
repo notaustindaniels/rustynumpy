@@ -6,6 +6,11 @@
 //! costs nothing extra. Debug builds compile the base level only: test the others
 //! with `--profile fastrel`.
 
+mod extremum;
+mod logical;
+mod masked;
+pub mod pairwise;
+
 use std::marker::PhantomData;
 use std::mem::size_of;
 use std::sync::OnceLock;
@@ -13,6 +18,10 @@ use std::sync::OnceLock;
 use crate::element::Element;
 use crate::error::Result;
 use crate::ufunc::{LoopCtx, LoopFn};
+
+pub use extremum::float_extremum;
+pub use logical::{all, any, logical_and, logical_or};
+pub use masked::{Mask, run_masked};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum CpuLevel {
@@ -103,7 +112,7 @@ pub fn select<K: Kernel>() -> LoopFn {
 
 /// The value of a closure that captures nothing.
 #[inline(always)]
-fn conjure<F: Copy>() -> F {
+pub(super) fn conjure<F: Copy>() -> F {
     const { assert!(size_of::<F>() == 0, "loop closures cannot capture") };
     // SAFETY: `F` is zero-sized and `Copy`, and the caller owned a value of it.
     unsafe { std::mem::transmute_copy(&()) }

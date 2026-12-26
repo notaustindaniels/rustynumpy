@@ -4,10 +4,12 @@ use std::sync::RwLock;
 
 use smallvec::SmallVec;
 
+use super::dispatch::Cache;
 use super::{
-    CoreDimsHook, CoreSignature, Identity, LoopDef, LoopFlags, LoopFn, Promoter, Row, TypeResolver,
-    UFunc, resolve,
+    CoreDimsHook, CoreSignature, Identity, LoopCtx, LoopDef, LoopFlags, LoopFn, Promoter, Row,
+    TypeResolver, UFunc, resolve,
 };
+use crate::bail;
 use crate::dtype::{ClassPattern, DTypeClass, TypeNum};
 use crate::error::Result;
 use crate::loops;
@@ -90,6 +92,27 @@ fn row_types(types: &str) -> SmallVec<[DTypeClass; 4]> {
         .collect()
 }
 
+/// Stands for the kernel of a row that nobody has registered.
+unsafe fn no_kernel(ctx: &LoopCtx, _: &[*mut u8], _: &[usize], _: &[isize]) -> Result<()> {
+    let types: String = ctx.dtypes.iter().map(|d| d.num().char()).collect();
+    let (inputs, outputs) = types.split_at(ctx.ufunc.nin());
+    bail!(NotImplemented, "ufunc '{}' has no kernel for {inputs}->{outputs} yet", ctx.ufunc.name())
+}
+
+/// Flags of the row with these types (`PyArray_NewLegacyWrappingArrayMethod`).
+fn row_flags(spec: &Spec, types: &[DTypeClass]) -> LoopFlags {
+    let mut flags = LoopFlags::empty();
+    let logical = matches!(spec.name, "logical_and" | "logical_or" | "logical_xor");
+    if logical && types.iter().all(|t| *t == TypeNum::Bool) {
+        // Truth values are what these ufuncs are about, so any input may be cast.
+        flags |= LoopFlags::FORCE_CAST_INPUTS;
+    }
+    if spec.no_fpe && !types.iter().any(|t| *t == TypeNum::Object) {
+        flags |= LoopFlags::NO_FPE;
+    }
+    flags
+}
+
 /// Build a ufunc of the table with everything the loop modules have for it.
 pub(super) fn build(spec: &Spec) -> UFunc {
     let mut b = UFuncBuilder {
@@ -105,11 +128,11 @@ pub(super) fn build(spec: &Spec) -> UFunc {
     let rows = spec.types.iter().map(|text| {
         let types = row_types(text);
         // The last registration wins: a specialised kernel replaces a generic one.
-        match b.rows.iter().rev().find(|d| d.types == types) {
-            Some(d) if spec.no_fpe => Row::Loop(d.clone().flags(LoopFlags::NO_FPE)),
-            Some(d) => Row::Loop(d.clone()),
-            None => Row::Missing(types),
-        }
+        let known = b.rows.iter().rev().find(|d| d.types == types).cloned();
+        let missing = known.is_none();
+        let def = known.unwrap_or_else(|| LoopDef::new(types, no_kernel));
+        let flags = row_flags(spec, &def.types);
+        Row { def: def.flags(flags), missing }
     });
     UFunc {
         name: spec.name.to_owned(),
@@ -125,6 +148,8 @@ pub(super) fn build(spec: &Spec) -> UFunc {
         methods: b.methods,
         promoters: b.promoters,
         user: RwLock::new(Vec::new()),
+        extra: RwLock::new(Vec::new()),
+        cache: Cache::new(),
     }
 }
 
@@ -156,10 +181,12 @@ impl UFunc {
             signature: signature.filter(|s| !s.is_scalar()),
             core_dims: None,
             resolver: resolve::default,
-            rows: rows.into_iter().map(Row::Loop).collect(),
+            rows: rows.into_iter().map(|def| Row { def, missing: false }).collect(),
             methods: Vec::new(),
             promoters: Vec::new(),
             user: RwLock::new(Vec::new()),
+            extra: RwLock::new(Vec::new()),
+            cache: Cache::new(),
         })
     }
 }
