@@ -20,6 +20,7 @@ use crate::dtype::{DType, TypeNum};
 use crate::environment::HostEnvironment;
 use crate::error::{Error, Result, UnicodeDecodeError, UnicodeEncodeError};
 use crate::math::{c64, c128, f16};
+use std::hint::black_box;
 use std::marker::PhantomData;
 
 /// Called by [`super::find`] when either side is a datetime or timedelta and
@@ -278,7 +279,12 @@ impl ToTicks for f64 {
     fn to_ticks(self) -> i64 {
         let is_nan = self.is_nan();
         // Converting the NaN would raise the flag, even if the result is not used.
-        let ticks: i64 = if is_nan { 0.0 } else { self }.cast_to();
+        let mut number = if is_nan { 0.0 } else { self };
+        if !cfg!(target_arch = "x86_64") {
+            // Here, the compiler knows that the result is the same without the zero.
+            number = black_box(number);
+        }
+        let ticks: i64 = number.cast_to();
         if is_nan { NAT } else { ticks }
     }
 }
@@ -717,12 +723,8 @@ mod tests {
             };
             fpstatus::take()
         };
-        for value in [0.0f64, 1.5, -9.2e18] {
+        for value in [0.0, 1.5, -9.2e18, f64::NAN] {
             assert_eq!(raised("f8", &value.to_ne_bytes()), FpFlags::NONE, "{value}");
-        }
-        // On ARM it is quicker to convert everything, and to replace the result then.
-        if cfg!(target_arch = "x86_64") {
-            assert_eq!(raised("f8", &f64::NAN.to_ne_bytes()), FpFlags::NONE);
         }
         for value in [9.3e18, f64::NEG_INFINITY, snan] {
             assert_eq!(

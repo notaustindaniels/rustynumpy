@@ -135,11 +135,12 @@ pub fn check(
             return;
         }
         (["!", ..], Ok(_)) => panic!("no error in {line}"),
-        // The mean must be in the range of a C `long`, which has 32 bits on Windows.
-        (_, Err(error))
-            if cfg!(windows) && line.contains("RandomState mt19937 282 poisson 1e+17 ") =>
-        {
-            assert_eq!(error.message(), "lam value too large");
+        // Some arguments must fit a C `long`, which has 32 bits on Windows.
+        (_, Err(error)) if cfg!(windows) && line.starts_with("RandomState") => {
+            let message = error.message();
+            let is_too_large =
+                message == "lam value too large" || message.contains(" is out of bounds for long,");
+            assert!(is_too_large, "{message} in {line}");
             return;
         }
         (_, Err(error)) => panic!("{error} in {line}"),
