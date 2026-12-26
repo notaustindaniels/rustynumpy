@@ -44,16 +44,21 @@ purpose.
   fail. Without the lock, loops over such arrays have to keep the GIL.
 * **Mistakes of NumPy with `StringDType` are not repeated** where they give wrong results:
   string functions respect the byte order of integers, `argsort(axis=None)` and `lexsort`
-  work for arrays that are not contiguous, and errors about dates do not quote what happens
-  to be in memory after the text.
+  work for arrays that are not contiguous, arrays can be assigned to parts of themselves
+  (`a.flat = a`), and errors about dates do not quote what happens to be in memory after the
+  text.
+* **Searches in long strings of dtype `U` are right.** If a string has at least 2500
+  characters, NumPy's `find`, `count` and similar functions can find some substrings that
+  consist of repetitions where they are not, or miss them. For the same reason, NumPy's
+  `replace` can write outside of its result.
 
 ## Where NumPy crashes, hangs or reads what it must not
 
 The port raises an exception or returns something sensible instead.
 
 * Accesses outside of arrays, in the few places where NumPy trusts its caller, such as
-  `numpy.linalg.lapack_lite`, `np.strings.replace` with too large a count, or the states of
-  bit generators and dtypes, raise exceptions or are cut off.
+  `numpy.linalg.lapack_lite`, the ufuncs behind `np.strings` with an output that is too
+  short, or the states of bit generators and dtypes, raise exceptions or are cut off.
 * `np.einsum('ii->i', np.ones((0, 3)))` raises a `ValueError` and does not return three
   numbers from somewhere in memory. A letter may occur more than 127 times in the subscripts.
 * Read-only arrays are never written to. In NumPy, `ufunc.at` does not notice them if there is
@@ -62,7 +67,8 @@ The port raises an exception or returns something sensible instead.
 * Results that NumPy leaves unwritten when a calculation is not finished, such as the output of
   `np.power` after "Integers to negative integer powers are not allowed", hold what has been
   calculated so far, and zeros or old values in the rest. `np.unpackbits` with a `count` adds
-  zeros also if there is nothing to unpack.
+  zeros also if there is nothing to unpack, and so does `np.fromstring` if there are fewer
+  numbers in the text.
 * Reductions of numbers into object arrays, such as `np.mean([1, 2], out=...)`, and running
   totals into arrays without dimensions work or raise an exception.
 * Arrays in Fortran order whose dtype is a subarray have the right values. For
@@ -75,14 +81,14 @@ The port raises an exception or returns something sensible instead.
   of their characters, and reads four times as much memory as there is.
 * Dates with a multiple of zero (`[0D]`, `[D/0]`), `np.random` distributions with extreme
   arguments (`zipf(2000)`, `vonmises(0, 1e17)`), sorting `float16` with AVX-512 on processors
-  without AVX512-FP16, and lists that contain themselves in object arrays work or raise an
-  exception.
+  without AVX512-FP16, lists that contain themselves in object arrays, `np.busday_count` with
+  the last possible dates, `np.fill_diagonal` with a duration for an array of durations
+  without a unit, and memory maps of strings without a size work or raise an exception.
 * Neighborhood iterators work wherever they are moved to. In a one-dimensional array, NumPy's
   still show the surroundings of the first elements after `PyArray_ITER_GOTO1D`.
 
 NumPy's other mistakes are repeated if somebody could rely on them, for example that
-`np.lexsort` reverses the characters of byte-swapped strings, or that `find` can miss
-occurrences of some long, periodic substrings.
+`np.lexsort` reverses the characters of byte-swapped strings.
 
 ## Python
 

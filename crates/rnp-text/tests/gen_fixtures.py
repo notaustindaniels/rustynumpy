@@ -539,9 +539,10 @@ def search():
         for _ in range(changes):
             i = generator.below(m)
             needle[i] = generator.below(letters)
-        dtype = np.uint8 if kind == "S" else np.uint32
+        # NumPy makes mistakes in long strings of dtype U, so the results are
+        # those for the same characters with dtype S.
         a, b = (
-            (np.array(x, dtype) + dtype(97)).view(f"{kind}{len(x)}")
+            (np.array(x, np.uint8) + np.uint8(97)).view(f"S{len(x)}")
             for x in (haystack, needle)
         )
         result = [f(a, b, 0, MAX)[0] for f in (um.find, um.rfind, um.count)]

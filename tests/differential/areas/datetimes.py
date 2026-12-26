@@ -138,8 +138,8 @@ def operand(rng, kinds, shape):
         return v.array(rng, rng.choice(v.INTEGERS + v.FLOATS + v.NUMBERS), v.broadcastable(rng, shape), 0.2)
     if rng.random() < 0.25:
         return scalar(rng, kind)
-    if rng.random() < 0.03:
-        return rng.choice(OBJECTS + ARRAYS)
+    if rng.random() < 0.05:
+        return rng.choice([rng.choice(OBJECTS + ARRAYS), repr(date(rng))])
     return array(rng, kind, v.broadcastable(rng, shape))
 
 
