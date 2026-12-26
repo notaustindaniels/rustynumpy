@@ -28,6 +28,7 @@ where
     S: Element + CastTo<D> + CastTo<f32> + CastTo<f64>,
     D: Element,
     i32: CastTo<D>,
+    f16: CastTo<D>,
     f32: CastTo<D>,
     f64: CastTo<D>,
 {
@@ -117,6 +118,7 @@ where
     S: Element + CastTo<D> + CastTo<f32> + CastTo<f64>,
     D: Element,
     i32: CastTo<D>,
+    f16: CastTo<D>,
     f32: CastTo<D>,
     f64: CastTo<D>,
 {
@@ -139,8 +141,8 @@ where
                 |buf, dst, len| each::<i32, D>(buf as *const u8, dst, len, CastTo::cast_to),
             ),
             (Half, Float) => half::f16_to_f32_raw(src as *const f16, dst as *mut f32, n),
-            (Half, Double) => half_to_f64(src, dst, n),
-            (Half, CFloat | CDouble | Long | ULong) => two_steps::<S, f32, D>(
+            (Half, Double | CDouble) => half_to_wide::<D>(src, dst, n),
+            (Half, CFloat | Long | ULong) => two_steps::<S, f32, D>(
                 src,
                 dst,
                 n,
@@ -240,16 +242,25 @@ where
     }
 }
 
-/// Exact, and keeps signalling NaNs as they are without raising INVALID.
-unsafe fn half_to_f64(src: *const u8, dst: *mut u8, n: usize) {
+/// To `f64` or `c128`: exact, and keeps signalling NaNs as they are without raising INVALID.
+///
+/// # Safety
+/// `src` must be readable and `dst` writable for `n` elements.
+unsafe fn half_to_wide<D: Element>(src: *const u8, dst: *mut u8, n: usize)
+where
+    f16: CastTo<D>,
+    f32: CastTo<D>,
+{
     let mut buffer = [0.0f32; BLOCK];
+    // SAFETY: the caller guarantees `n` elements, and the blocks lie inside these.
     blocks(n, |start, len| unsafe {
-        let (src, dst) = (src.add(2 * start), dst.add(8 * start));
-        half::f16_to_f32_raw(src as *const f16, buffer.as_mut_ptr(), len);
-        if buffer[..len].iter().fold(false, |any, x| any | x.is_nan()) {
-            each::<f16, f64>(src, dst, len, CastTo::cast_to);
+        let (src, dst) = (src.add(2 * start), dst.add(size_of::<D>() * start));
+        // The halves are asked, not the floats: a comparison of these would raise INVALID.
+        if (0..len).fold(false, |any, i| any | half::isnan(f16::read(src.add(2 * i)))) {
+            each::<f16, D>(src, dst, len, CastTo::cast_to);
         } else {
-            each::<f32, f64>(buffer.as_ptr() as *const u8, dst, len, CastTo::cast_to);
+            half::f16_to_f32_raw(src as *const f16, buffer.as_mut_ptr(), len);
+            each::<f32, D>(buffer.as_ptr() as *const u8, dst, len, CastTo::cast_to);
         }
     });
 }

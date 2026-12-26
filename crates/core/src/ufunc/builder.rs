@@ -53,6 +53,11 @@ impl UFuncBuilder {
     pub fn row(&mut self, types: &str, func: LoopFn) -> &mut Self {
         self.row_def(LoopDef::new(row_types(types), func))
     }
+    /// [`UFuncBuilder::row`] with [`LoopFlags::READS_AHEAD`].
+    pub fn row_reading_ahead(&mut self, types: &str, func: LoopFn) -> &mut Self {
+        let flags = LoopFlags::READS_AHEAD;
+        self.row_def(LoopDef { flags, ..LoopDef::new(row_types(types), func) })
+    }
     /// Old style row with a resolver, data or flags of its own.
     pub fn row_def(&mut self, def: LoopDef) -> &mut Self {
         debug_assert_eq!(def.types.len(), self.nin + self.nout);
@@ -107,7 +112,11 @@ fn row_flags(spec: &Spec, types: &[DTypeClass]) -> LoopFlags {
         // Truth values are what these ufuncs are about, so any input may be cast.
         flags |= LoopFlags::FORCE_CAST_INPUTS;
     }
-    if spec.no_fpe && !types.iter().any(|t| *t == TypeNum::Object) {
+    // NumPy 2.5.3 sets this too late for it to have any effect. That shows where loops do
+    // raise errors, which are those that calculate the length of a complex number.
+    let length = matches!(spec.name, "absolute" | "sign")
+        && [TypeNum::CFloat, TypeNum::CDouble, TypeNum::CLongDouble].iter().any(|t| types[0] == *t);
+    if spec.no_fpe && !length && !types.iter().any(|t| *t == TypeNum::Object) {
         flags |= LoopFlags::NO_FPE;
     }
     flags

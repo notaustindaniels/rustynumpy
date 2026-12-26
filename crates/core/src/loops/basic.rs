@@ -7,6 +7,7 @@ use std::ops::{Add, Mul, Neg, Sub};
 
 use rustynumpy_math::fpe::{self, FpFlags};
 
+use super::kernel::lanes::{is_mem_overlap, loadable_stride};
 use super::kernel::pairwise::{self, Summand};
 use super::kernel::{Binary, CpuLevel, Kernel, binary, cpu_level, reorderable, select};
 use crate::dtype::ClassPattern;
@@ -124,18 +125,9 @@ impl Float for f64 {
     }
 }
 
-/// Bytes `[low, high)` that `n` elements of `size` bytes cover.
-#[inline(always)]
-fn extent(p: *mut u8, step: isize, size: usize, n: usize) -> (usize, usize) {
-    let last = (p as isize).wrapping_add(step.wrapping_mul(n as isize - 1)) as usize;
-    let p = p as usize;
-    (p.min(last), p.max(last).wrapping_add(size))
-}
-
 /// Product of complex numbers. NumPy's vector loops fuse one of the two products
 /// of each component (`FUSED`) where the CPU can, but not in reductions, on
-/// partially overlapping operands, for elements that are not aligned and for some
-/// strides of single precision.
+/// partially overlapping operands and for steps that they cannot take.
 struct MulComplex<T, const FUSED: bool>(PhantomData<T>);
 impl<T: Float + 'static, const FUSED: bool> Kernel for MulComplex<T, FUSED>
 where
@@ -155,25 +147,17 @@ where
         let fused = |x: Complex<T>, y: Complex<T>| {
             Complex::new(x.re.mul_add(y.re, -(x.im * y.im)), x.re.mul_add(y.im, x.im * y.re))
         };
-        let part = size_of::<T>() as isize;
-        let (from, to) = extent(o, so, z, n);
-        // Operands are in the way of each other unless they are apart or the same.
-        let clear = |p: *mut u8, s: isize| {
-            let (lo, hi) = extent(p, s, z, n);
-            (lo == from && hi == to) || lo >= to || hi <= from
+        // The operands that NumPy's vector loop accepts.
+        let fits = |p: *mut u8, s: isize| {
+            let loadable = match size_of::<T>() {
+                4 => loadable_stride::<4>(CpuLevel::V3, s),
+                _ => loadable_stride::<8>(CpuLevel::V3, s),
+            };
+            loadable && !is_mem_overlap(p, s, o, so, n)
         };
-        // `npyv_loadable_stride_f32` for AVX2, where backward strides count as too large.
-        let loadable = |s: isize| part != 4 || (0..=i32::MAX as isize / 8).contains(&(s / part));
         // SAFETY: the operands are valid for `n` elements at their steps.
         unsafe {
-            if FUSED
-                && so != 0
-                && clear(a, sa)
-                && clear(b, sb)
-                && loadable(sa)
-                && loadable(sb)
-                && [sa, sb, so].iter().all(|s| s % part == 0)
-            {
+            if FUSED && so != 0 && fits(a, sa) && fits(b, sb) {
                 let c = z as isize;
                 if sa == c && sb == c && so == c {
                     each(a, c, b, c, o, c, n, fused);
@@ -271,8 +255,8 @@ pub(crate) fn register(ufunc: &str, b: &mut UFuncBuilder) {
             b.row("ff->f", binary(|x: f32, y: f32| x * y));
             b.row("dd->d", binary(|x: f64, y: f64| x * y));
             b.row("gg->g", binary(|x: f64, y: f64| x * y));
-            b.row("FF->F", multiply_complex::<f32>());
-            b.row("DD->D", multiply_complex::<f64>());
+            b.row_reading_ahead("FF->F", multiply_complex::<f32>());
+            b.row_reading_ahead("DD->D", multiply_complex::<f64>());
             // NumPy has no vector loop for `clongdouble`.
             b.row("GG->G", select::<MulComplex<f64, false>>());
         }

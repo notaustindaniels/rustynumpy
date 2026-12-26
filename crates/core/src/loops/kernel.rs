@@ -7,6 +7,7 @@
 //! with `--profile fastrel`.
 
 mod extremum;
+pub mod lanes;
 mod logical;
 mod masked;
 pub mod pairwise;
@@ -112,7 +113,7 @@ pub fn select<K: Kernel>() -> LoopFn {
 
 /// The value of a closure that captures nothing.
 #[inline(always)]
-pub(super) fn conjure<F: Copy>() -> F {
+pub(in crate::loops) fn conjure<F: Copy>() -> F {
     const { assert!(size_of::<F>() == 0, "loop closures cannot capture") };
     // SAFETY: `F` is zero-sized and `Copy`, and the caller owned a value of it.
     unsafe { std::mem::transmute_copy(&()) }
@@ -173,6 +174,26 @@ impl<A: Element, B: Element, O: Element, F: Fn(A, B) -> O + Copy + 'static> Kern
                     O::write(o.wrapping_offset(i * so), f(x, y));
                 }
             }
+        }
+        Ok(())
+    }
+}
+
+/// [`Binary`] whose reduction runs strictly in order, with the result so far in a register.
+pub struct Ordered<T, F>(PhantomData<(T, F)>);
+impl<T: Element, F: Fn(T, T) -> T + Copy + 'static> Kernel for Ordered<T, F> {
+    #[inline(always)]
+    unsafe fn run(c: &LoopCtx, args: &[*mut u8], dims: &[usize], steps: &[isize]) -> Result<()> {
+        if args[0] != args[2] || steps[0] != 0 || steps[2] != 0 {
+            return unsafe { Binary::<T, T, T, F>::run(c, args, dims, steps) };
+        }
+        let f = conjure::<F>();
+        unsafe {
+            let mut acc = T::read(args[0]);
+            for i in 0..dims[0] as isize {
+                acc = f(acc, T::read(args[1].wrapping_offset(i * steps[1])));
+            }
+            T::write(args[2], acc);
         }
         Ok(())
     }
@@ -257,6 +278,10 @@ pub fn binary<A: Element, B: Element, O: Element, F: Fn(A, B) -> O + Copy + 'sta
     _: F,
 ) -> LoopFn {
     select::<Binary<A, B, O, F>>()
+}
+/// `ordered(|a: f64, b: f64| a / b)`: like [`binary`], and faster in reductions.
+pub fn ordered<T: Element, F: Fn(T, T) -> T + Copy + 'static>(_: F) -> LoopFn {
+    select::<Ordered<T, F>>()
 }
 /// `reorderable(|a: i64, b: i64| a.max(b))`: only for operations whose result
 /// does not depend on grouping (min, max, and, or, xor, integer add, multiply).

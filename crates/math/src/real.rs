@@ -547,11 +547,12 @@ fn wide_floor_divide<F: Float>(x: F, y: F) -> F {
 #[inline]
 fn wide_remainder<F: Float>(x: F, y: F) -> F {
     let modulus = F::c_fmod(x, y);
-    // Without the quotient, whose errors are not raised here.
+    // Without the quotient, whose errors are not raised here. (Vectorised comparisons raise
+    // INVALID for NaN; those with `y` must not be moved to where it may be one.)
     if y == F::from(0.0) || F::isnan(modulus) {
         return modulus;
     }
-    python_modulus(guarded(modulus), y).0
+    python_modulus(guarded(modulus), guarded(y)).0
 }
 
 /// Corrects the result of `fmod`: C truncates the quotient, Python rounds it down. Also
@@ -562,7 +563,8 @@ fn python_modulus<F: Float>(modulus: F, y: F) -> (F, bool) {
     if modulus == zero {
         (F::copysign(zero, y), false)
     } else if (y < zero) != (modulus < zero) {
-        (modulus + y, true)
+        // With the other sign, the sum could overflow.
+        (guarded(modulus) + y, true)
     } else {
         (modulus, false)
     }
@@ -577,7 +579,7 @@ fn wide_divmod<F: Float>(x: F, y: F) -> (F, F) {
     if F::isnan(modulus) {
         return (modulus, modulus);
     }
-    let modulus = guarded(modulus);
+    let (modulus, y) = (guarded(modulus), guarded(y));
     // Very nearly an integer.
     let mut quotient = (x - modulus) / y;
     let (modulus, one_less) = python_modulus(modulus, y);

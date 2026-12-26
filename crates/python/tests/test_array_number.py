@@ -160,7 +160,6 @@ class P:\n  __array_priority__=-100\n  def __radd__(s,o): return 'radd';; a=np.a
 # late: needs F-reduce
 np.arange(6).cumsum()
 
-# late: needs W-arith-a
 np.arange(1,4.)**-1
 np.arange(6.).round(2)
 (np.arange(3)*1j).conj()

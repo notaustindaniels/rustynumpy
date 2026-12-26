@@ -81,6 +81,7 @@ fn filled(case: &Case) -> Result<Value> {
         "arange" | "arange typed" | "arange time" => {
             let opts = ArangeOpts {
                 dtype: case.kwarg_or("dtype", None, Arg::opt_dtype),
+                arrays: std::array::from_fn(|i| case.arg(i).is_array()),
                 ..Default::default()
             };
             let v = |i| operand(case.arg(i));

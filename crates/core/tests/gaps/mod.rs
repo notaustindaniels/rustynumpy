@@ -38,7 +38,8 @@ fn package_of(failure: &Failure) -> Option<&'static str> {
     let text = format!("{} {}", failure.call, failure.problems.join(" "));
     let has = |part: &str| text.contains(part);
     Some(match () {
-        _ if has("ufunc '") => "W-arith-a",
+        // Differences of things that are not numbers.
+        _ if has("ufunc '") => "F-object",
         _ if has("[Field(") => "W-index",
         _ if has("StringDType") => "W-vstring",
         _ if has("datetime64") || has("timedelta64") => "W-datetime",
@@ -63,7 +64,7 @@ fn dump(report: &Report) {
 macro_rules! late_tests {
     ($all:path) => {
         $crate::gaps::late_tests!($all;
-            late_objects "late: needs F-object", late_arithmetic "late: needs W-arith-a",
+            late_objects "late: needs F-object",
             late_times "late: needs W-datetime", late_indexing "late: needs W-index", late_vstrings "late: needs W-vstring");
     };
     ($all:path; $($name:ident $reason:literal),*) => {$(

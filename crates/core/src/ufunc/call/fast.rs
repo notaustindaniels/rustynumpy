@@ -16,7 +16,7 @@ use crate::dtype::{DType, DTypeClass};
 use crate::error::Result;
 use crate::operand::Operand;
 use crate::ufunc::dispatch::KeyBuilder;
-use crate::ufunc::{LoopCtx, LoopFlags, UFunc};
+use crate::ufunc::{LoopCtx, UFunc};
 
 /// Class of a number in native byte order without metadata.
 #[inline]
@@ -109,8 +109,7 @@ impl UFunc {
             Operand::Weak(_) => Flat::element(&slots[i]),
         });
         let ctx = LoopCtx { ufunc: self, dtypes, static_data: &def.data, data: None };
-        let no_fpe = def.flags.contains(LoopFlags::NO_FPE);
-        run_flat(&ctx, def.func, no_fpe, flat, out, order, consume.then_some(inputs), result)
+        run_flat(&ctx, def.func, def.flags, flat, out, order, consume.then_some(inputs), result)
     }
 
     /// [`UFunc::call_simple`] for any number of inputs.

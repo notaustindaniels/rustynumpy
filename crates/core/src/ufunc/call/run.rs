@@ -76,7 +76,7 @@ fn apart(a: (*mut u8, isize), b: (*mut u8, isize), n: usize, itemsize: usize) ->
 pub(super) fn run_flat<const N: usize>(
     ctx: &LoopCtx,
     func: LoopFn,
-    no_fpe: bool,
+    loop_flags: LoopFlags,
     inputs: [Flat; N],
     out: Option<&NdArray>,
     order: Order,
@@ -84,6 +84,7 @@ pub(super) fn run_flat<const N: usize>(
     result: &mut Option<NdArray>,
 ) -> Result<Option<FpFlags>> {
     const { assert!(N < MAX_FLAT) };
+    let no_fpe = loop_flags.contains(LoopFlags::NO_FPE);
     let dtypes = &ctx.dtypes[..=N];
     let mut ptrs = [std::ptr::null_mut(); MAX_FLAT];
     let mut steps = [0isize; MAX_FLAT];
@@ -140,7 +141,14 @@ pub(super) fn run_flat<const N: usize>(
                 let item = a.itemsize().max(out.itemsize());
                 let far = n > 0 && apart((ptrs[i], steps[i]), (ptrs[N], step), n, item);
                 if !same && !far && arrays_overlap(out, a) {
-                    return Ok(None);
+                    let ahead = if steps[i] < 0 {
+                        ptrs[i] <= ptrs[N]
+                    } else {
+                        steps[i] >= step && step != 0 && ptrs[i] >= ptrs[N]
+                    };
+                    if n == 1 || !ahead || !loop_flags.contains(LoopFlags::READS_AHEAD) {
+                        return Ok(None);
+                    }
                 }
                 in_place |= same;
             }
@@ -165,7 +173,9 @@ pub(super) fn run_flat<const N: usize>(
                 },
             };
             ptrs[N] = new.data_ptr();
-            steps[N] = dtype.itemsize() as isize;
+            // A function of one number is where NumPy avoids vectors (`try_trivial_scalar_call`).
+            let scalar = N == 1 && shape.is_empty();
+            steps[N] = if scalar { 0 } else { dtype.itemsize() as isize };
             *result = Some(new);
         }
     }
@@ -175,7 +185,8 @@ pub(super) fn run_flat<const N: usize>(
             fpe::clear();
         }
         // SAFETY: all operands have `n` elements at these steps, are aligned and have the
-        // dtypes of the loop. The output is one of the inputs or apart from all of them.
+        // dtypes of the loop. The output is one of the inputs or apart from all of them, or
+        // the loop permits that they are ahead of it.
         unsafe { func(ctx, &ptrs[..=N], &[n], &steps[..=N])? };
         if !no_fpe {
             flags = fpe::take();
@@ -266,9 +277,9 @@ impl<'a> Settled<'a> {
         let held = &self.held;
         let flat =
             std::array::from_fn(|i| Flat { ptr: held[i].data_ptr(), array: held[i].array() });
-        let no_fpe = self.bound.has(LoopFlags::NO_FPE);
+        let flags = self.bound.def.flags;
         let (out, order) = (self.given(0), self.opts.order);
-        run_flat::<N>(&self.bound.ctx(), func, no_fpe, flat, out, order, reuse, result)
+        run_flat::<N>(&self.bound.ctx(), func, flags, flat, out, order, reuse, result)
     }
 
     /// The general case (`execute_ufunc_loop`).
@@ -307,11 +318,16 @@ impl<'a> Settled<'a> {
             _ if fortran => (0..shape.len()).rev().collect(),
             _ => (0..shape.len()).collect(),
         };
-        let order = match self.opts.order {
-            Order::K if new_output => NestOrder::KNoFlip,
-            Order::K => NestOrder::K,
-            _ => NestOrder::C,
-        };
+        let order = if self.opts.order == Order::K { NestOrder::KNoFlip } else { NestOrder::C };
+        // Axes that are walked from their end. The operands decide, not copies of them: these are
+        // walked backwards then, in steps that some loops calculate in another way for.
+        let may_flip = self.opts.order == Order::K && !new_output;
+        let backwards: SmallVec<[usize; 4]> = (0..shape.len())
+            .filter(|&d| {
+                let mut steps = strides.iter().map(|s| s[d]);
+                may_flip && steps.clone().all(|s| s <= 0) && steps.any(|s| s < 0)
+            })
+            .collect();
 
         // Outputs: new ones, given ones, and copies of those that overlap with an input.
         let mut outputs = Outputs::new();
@@ -343,7 +359,15 @@ impl<'a> Settled<'a> {
             shape.reverse();
             strides.iter_mut().for_each(|s| s.reverse());
         }
-        let mut flags = self.run_over(&shape, &strides, &targets, order)?;
+        let mut ptrs: SmallVec<[*mut u8; 4]> = self.held.iter().map(Held::data_ptr).collect();
+        ptrs.extend(targets.iter().chain(&self.mask).map(NdArray::data_ptr));
+        for d in backwards {
+            for (ptr, st) in ptrs.iter_mut().zip(&mut strides) {
+                *ptr = ptr.wrapping_offset(st[d] * (shape[d] as isize - 1));
+                st[d] = -st[d];
+            }
+        }
+        let mut flags = self.run_over(&shape, &ptrs, &strides, &targets, order)?;
         let copied = |(out, target): &(&NdArray, &NdArray)| !out.storage().ptr_eq(target.storage());
         if reports && outputs.iter().zip(&targets).any(|pair| copied(&pair)) {
             errstate::report(self.bound.ufunc.name(), std::mem::take(&mut flags))?;
@@ -471,16 +495,13 @@ impl<'a> Settled<'a> {
     fn run_over(
         &self,
         shape: &[usize],
+        ptrs: &[*mut u8],
         strides: &[Strides],
         targets: &[NdArray],
         order: NestOrder,
     ) -> Result<FpFlags> {
         let nin = self.held.len();
         let nargs = self.bound.dtypes.len();
-        let mut ptrs: SmallVec<[*mut u8; 4]> = self.held.iter().map(Held::data_ptr).collect();
-        ptrs.extend(targets.iter().map(NdArray::data_ptr));
-        ptrs.extend(self.mask.iter().map(NdArray::data_ptr));
-
         let fits = |i: usize| {
             let want = &self.bound.dtypes[i];
             let (dtype, aligned) = match self.held.get(i) {
@@ -491,7 +512,12 @@ impl<'a> Settled<'a> {
         };
         let ctx = self.bound.ctx();
         let inner = |func, late_errors| Inner { ctx: &ctx, func, nargs, late_errors, error: None };
-        if (0..nargs).all(fits) && !self.bound.has(LoopFlags::EXACT_RUNS) {
+        // Loops that calculate in another way for some steps have to get NumPy's runs, which go
+        // through buffers even if there is nothing to convert: some for every call, others only
+        // for several axes.
+        let own_runs = !self.bound.has(LoopFlags::EXACT_RUNS)
+            && (shape.len() < 2 || !self.bound.has(LoopFlags::READS_AHEAD));
+        if own_runs && (0..nargs).all(fits) {
             if shape.contains(&0) {
                 return Ok(FpFlags::EMPTY);
             }
@@ -540,7 +566,7 @@ impl<'a> Settled<'a> {
         }
         if let Some(mask) = &self.mask {
             ops.push(BufferedOp {
-                ptr: mask.data_ptr(),
+                ptr: ptrs[nargs],
                 strides: &strides[nargs],
                 aligned: true,
                 dtype: mask.dtype(),

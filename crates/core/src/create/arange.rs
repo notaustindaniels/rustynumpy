@@ -1,8 +1,11 @@
 //! `np.arange` (`PyArray_ArangeObj` in `ctors.c`, the `fill` functions of
 //! `arraytypes.c.src`).
 
+use std::sync::{Arc, Mutex, PoisonError};
+
 use num_bigint::BigInt;
 use num_traits::{Signed, ToPrimitive};
+use rustynumpy_math::fpe::FpFlags;
 
 use super::pack::{real_number, weak_from_scalar};
 use super::setitem::{python_type, store_weak, to_complex, to_float};
@@ -11,6 +14,7 @@ use crate::array::NdArray;
 use crate::dtype::{DType, TypeNum, promote_types};
 use crate::element::{Complex, Element, c64, c128, f16};
 use crate::error::{Error, ErrorKind, Result};
+use crate::errstate::{self, ErrCall, ErrMode};
 use crate::object::{BinOp, ObjectRef, runtime};
 use crate::operand::{Operand, WeakScalar};
 use crate::umath;
@@ -21,6 +25,9 @@ pub struct ArangeOpts {
     /// Dtype of the result. By default the common one of the arguments, and at
     /// least `int64`.
     pub dtype: Option<DType>,
+    /// Which of `start`, `stop` and `step` are arrays without axes, not NumPy's scalars. Those
+    /// wrap around silently, while scalars warn about "overflow encountered in scalar add".
+    pub arrays: [bool; 3],
     #[doc(hidden)]
     pub __more: (),
 }
@@ -80,9 +87,8 @@ pub fn arange_with(
         )));
     }
 
-    let (length, next) =
-        length_and_next(&plain(&start)?, &plain(&stop)?, &plain(&step)?, num.is_complex())
-            .map_err(|e| if e.kind() == ErrorKind::Overflow { too_long() } else { e })?;
+    let (length, next) = length_and_next([&start, &stop, &step], opts.arrays, num.is_complex())
+        .map_err(|e| if e.kind() == ErrorKind::Overflow { too_long() } else { e })?;
     // SAFETY: the elements exist, all are written, and `out` is new.
     let out = unsafe {
         let out = NdArray::uninit(length, &native, Order::C)?;
@@ -135,14 +141,16 @@ unsafe fn store_operand(value: &Operand, dtype: &DType, dst: *mut u8) -> Result<
 
 /// `_calc_length`: number of elements, and the second of them if there is any.
 fn length_and_next(
-    start: &Operand,
-    stop: &Operand,
-    step: &Operand,
+    [start, stop, step]: [&Operand; 3],
+    arrays: [bool; 3],
     complex: bool,
 ) -> Result<(usize, Operand)> {
-    let distance = subtract(stop, start)?;
+    let (start, stop, step) = (&plain(start)?, &plain(stop)?, &plain(step)?);
+    let [start_array, stop_array, step_array] = arrays;
+    // Every result is a scalar, if it has no axes.
+    let distance = subtract(stop, start, stop_array || start_array)?;
     let moves = is_nonzero(&distance)?;
-    let steps = divide(&distance, step)?;
+    let steps = divide(&distance, step, step_array)?;
     let length = match as_number(&steps, complex)? {
         WeakScalar::Complex(v) if complex => ceil(v.re)?.min(ceil(v.im)?),
         WeakScalar::Complex(_) => {
@@ -157,7 +165,7 @@ fn length_and_next(
     if length <= 0 {
         return Ok((0, 0.into()));
     }
-    Ok((length as usize, add(start, step)?))
+    Ok((length as usize, add(start, step, start_array || step_array)?))
 }
 
 /// `_arange_safe_ceil_to_intp`
@@ -241,10 +249,72 @@ fn reject_text(op: char, a: &Operand, b: &Operand) -> Result<()> {
     }
 }
 
-fn subtract(a: &Operand, b: &Operand) -> Result<Operand> {
+/// Keeps the errors of a ufunc, to report them under another name.
+#[derive(Default)]
+struct Raised(Mutex<FpFlags>);
+impl ErrCall for Raised {
+    fn call(&self, _: &str, flags: FpFlags) -> Result<()> {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) |= flags;
+        Ok(())
+    }
+    fn write(&self, _: &str) -> Result<()> {
+        Ok(())
+    }
+}
+
+/// The arithmetic of NumPy's scalars (`scalarmath.c.src`): results of the ufunc, but errors have
+/// a name of their own, and integers report an overflow. `exact` is the result for integers.
+/// `arrays`: one of the numbers is an array, for which there is only the ufunc.
+fn arithmetic(
+    name: &str,
+    a: &Operand,
+    b: &Operand,
+    arrays: bool,
+    ufunc: impl FnOnce(&Operand, &Operand) -> Result<NdArray>,
+    exact: impl FnOnce(BigInt, BigInt) -> BigInt,
+) -> Result<Operand> {
+    let is_number = |v: &Operand| match v {
+        Operand::Weak(_) => true,
+        Operand::Array(a) => a.ndim() == 0 && a.dtype().num().is_number(),
+    };
+    if arrays || !is_number(a) || !is_number(b) {
+        return Ok(ufunc(a, b)?.into());
+    }
+    let raised = Arc::new(Raised::default());
+    let mut state = errstate::current()?.with_mode(errstate::ALL, ErrMode::Call);
+    state.call = Some(raised.clone());
+    let result = Operand::from(errstate::with(state, || ufunc(a, b))?);
+    let mut flags = *raised.0.lock().unwrap_or_else(PoisonError::into_inner);
+    let integer = |v: &Operand| match v {
+        Operand::Weak(WeakScalar::Int(v)) => Ok(Some(v.to_bigint())),
+        Operand::Array(a) if a.dtype().num().is_integer() => {
+            weak_from_scalar(&a.to_scalar()?).map(|v| match v {
+                WeakScalar::Int(v) => Some(v.to_bigint()),
+                _ => None,
+            })
+        }
+        _ => Ok(None),
+    };
+    if let (Some(x), Some(y), Some(r)) = (integer(a)?, integer(b)?, integer(&result)?)
+        && exact(x, y) != r
+    {
+        flags |= FpFlags::OVERFLOW;
+    }
+    errstate::report(name, flags)?;
+    Ok(result)
+}
+
+fn subtract(a: &Operand, b: &Operand, arrays: bool) -> Result<Operand> {
     let (Operand::Weak(x), Operand::Weak(y)) = (a, b) else {
         reject_text('-', a, b)?;
-        return Ok(umath::subtract(a, b)?.into());
+        return arithmetic(
+            "scalar subtract",
+            a,
+            b,
+            arrays,
+            |a, b| umath::subtract(a, b),
+            |x, y| x - y,
+        );
     };
     Ok(Operand::Weak(match (x, y) {
         (WeakScalar::Int(x), WeakScalar::Int(y)) => match (x.as_i64(), y.as_i64()) {
@@ -258,8 +328,10 @@ fn subtract(a: &Operand, b: &Operand) -> Result<Operand> {
     }))
 }
 
-fn add(a: &Operand, b: &Operand) -> Result<Operand> {
-    let (Operand::Weak(x), Operand::Weak(y)) = (a, b) else { return Ok(umath::add(a, b)?.into()) };
+fn add(a: &Operand, b: &Operand, arrays: bool) -> Result<Operand> {
+    let (Operand::Weak(x), Operand::Weak(y)) = (a, b) else {
+        return arithmetic("scalar add", a, b, arrays, |a, b| umath::add(a, b), |x, y| x + y);
+    };
     Ok(Operand::Weak(match (x, y) {
         (WeakScalar::Int(x), WeakScalar::Int(y)) => match (x.as_i64(), y.as_i64()) {
             (Some(x), Some(y)) if x.checked_add(y).is_some() => WeakScalar::Int((x + y).into()),
@@ -272,10 +344,18 @@ fn add(a: &Operand, b: &Operand) -> Result<Operand> {
     }))
 }
 
-fn divide(a: &Operand, b: &Operand) -> Result<Operand> {
+fn divide(a: &Operand, b: &Operand, arrays: bool) -> Result<Operand> {
     let (Operand::Weak(x), Operand::Weak(y)) = (a, b) else {
         reject_text('/', a, b)?;
-        return Ok(umath::true_divide(a, b)?.into());
+        // The quotient of integers is a float, for which there is no exact result to compare.
+        return arithmetic(
+            "scalar divide",
+            a,
+            b,
+            arrays,
+            |a, b| umath::true_divide(a, b),
+            |x, _| x,
+        );
     };
     Ok(Operand::Weak(match (x, y) {
         (WeakScalar::Int(x), WeakScalar::Int(y)) => {

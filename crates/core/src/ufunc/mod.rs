@@ -89,6 +89,9 @@ impl LoopCtx<'_> {
 ///   what iteration `i - 1` wrote;
 /// * reduce: `args = [out, in, out]`, `steps = [0, s, 0]`.
 ///
+/// With [`LoopFlags::READS_AHEAD`], inputs may also lie ahead of the output: what an
+/// iteration writes, no later one reads.
+///
 /// Therefore loop over raw pointers. Never build `&[T]` or `&mut [T]` from
 /// `args` before having ruled out all three.
 pub type LoopFn =
@@ -181,6 +184,10 @@ bitflags! {
         /// Calls are divided into runs, and operands copied to buffers, exactly as NumPy's
         /// iterator does it, even if no operand has to be converted.
         const EXACT_RUNS = 32;
+        /// The kernel takes inputs that lie ahead of the output in memory, where NumPy makes no
+        /// copy either, and calculates in another way then (products of complex numbers). The
+        /// steps decide about that, so calls on several axes make the same runs as NumPy's.
+        const READS_AHEAD = 64;
     }
 }
 

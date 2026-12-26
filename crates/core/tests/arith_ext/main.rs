@@ -173,7 +173,6 @@ fn reductions() {
 
 /// The exponents for which `**` calls `square` and `reciprocal`.
 #[test]
-#[ignore = "late: needs W-arith-a"]
 fn square_and_reciprocal_by_operator() {
     golden!("arith_ext_short_cuts").layout().filter("square").run(power_operator);
     golden!("arith_ext_short_cuts").layout().filter("reciprocal").run(power_operator);

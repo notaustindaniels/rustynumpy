@@ -576,12 +576,15 @@ for dtype in NUMBERS + "m":
         if getattr(e, "ndim", 0) and e.size == 2:
             e = np.resize(e, x.shape)
         target, by = (short, SHORT_CUTS[e]) if replaced(x, e) else (g, "")
+        base = x.copy()
+        if by == " square" and dt.kind == "c":
+            base[3:] = 1e30  # the square of 1e30-1e30j depends on the CPU
         for name, fn, kw in [("**" + by, operator.pow, {}),
                              ("**=" + by, in_place(operator.ipow), {"mutates": 0})]:
             if dtype in "gG" and target is g:
                 continue  # as above
             try:
-                target.case(name, fn, x.copy(), e, **kw)
+                target.case(name, fn, base.copy(), e, **kw)
             except Unencodable as error:
                 if "longdouble" not in str(error):
                     raise
