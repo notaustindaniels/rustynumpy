@@ -7,7 +7,7 @@ use std::arch::x86_64::*;
 /// Whether the functions of this module may be called.
 #[inline]
 pub(super) fn available() -> bool {
-    is_x86_feature_detected!("avx512f")
+    is_x86_feature_detected!("avx512f") && is_x86_feature_detected!("popcnt")
 }
 
 /// Vectors in the largest sorting network.
@@ -27,14 +27,14 @@ macro_rules! quicksort {
             /// to predict.
             const LONG: usize = 1024;
 
-            /// Sort in ascending order. The CPU must have AVX-512F.
-            #[target_feature(enable = "avx512f")]
+            /// Sort in ascending order. The CPU must have AVX-512F and `popcnt`.
+            #[target_feature(enable = "avx512f,popcnt")]
             pub fn sort(v: &mut [$t]) {
                 let depth = 2 * v.len().max(1).ilog2();
                 sort_range(v, depth);
             }
 
-            #[target_feature(enable = "avx512f")]
+            #[target_feature(enable = "avx512f,popcnt")]
             fn sort_range(mut v: &mut [$t], mut depth: u32) {
                 while v.len() > SHORT {
                     if depth == 0 {
@@ -64,7 +64,7 @@ macro_rules! quicksort {
             }
 
             /// The median of some numbers from all over the range.
-            #[target_feature(enable = "avx512f")]
+            #[target_feature(enable = "avx512f,popcnt")]
             fn choose_pivot(v: &[$t]) -> $t {
                 let count = if v.len() < 4096 { 2 * LANES } else { SHORT };
                 let mut sample = [0; SHORT];
@@ -81,7 +81,7 @@ macro_rules! quicksort {
             /// Move numbers greater than the pivot to the end, or with `OR_EQUAL`
             /// also those equal to it. Returns how many stay in front. Reads `STEP`
             /// vectors at a time.
-            #[target_feature(enable = "avx512f")]
+            #[target_feature(enable = "avx512f,popcnt")]
             fn partition<const OR_EQUAL: bool, const STEP: usize>(v: &mut [$t], pivot: $t) -> usize {
                 let block_len = STEP * LANES;
                 assert!(v.len() >= 2 * block_len + LANES);
@@ -100,7 +100,9 @@ macro_rules! quicksort {
                         high -= big as usize;
                     }
                     let load = |at: usize| _mm512_loadu_si512(base.add(at).cast());
-                    // Put the numbers of one vector on their sides.
+                    // Put the numbers of one vector on their sides. The distance of `low`
+                    // and `high` is known, so there is only one count to wait for.
+                    let mut room = high - low;
                     macro_rules! place {
                         ($x:expr) => {
                             let x = $x;
@@ -110,10 +112,10 @@ macro_rules! quicksort {
                             // The small numbers followed by the big ones, stored at
                             // both ends of the room.
                             let parted = $part(x, big);
+                            room -= LANES;
                             _mm512_storeu_si512(base.add(low).cast(), parted);
-                            _mm512_storeu_si512(base.add(high - LANES).cast(), parted);
+                            _mm512_storeu_si512(base.add(low + room).cast(), parted);
                             low += LANES - count;
-                            high -= count;
                         };
                     }
                     // Holding the first and the last block makes room in the slice:
@@ -127,7 +129,7 @@ macro_rules! quicksort {
                     }
                     let (mut read_low, mut read_high) = (low + block_len, high - block_len);
                     while read_high - read_low >= block_len {
-                        let from_low = read_low - low <= high - read_high;
+                        let from_low = read_low - low <= low + room - read_high;
                         let at = if from_low { read_low } else { read_high - block_len };
                         read_low += if from_low { block_len } else { 0 };
                         read_high -= if from_low { 0 } else { block_len };
@@ -141,7 +143,7 @@ macro_rules! quicksort {
                     }
                     while read_low < read_high {
                         let x;
-                        if read_low - low <= high - read_high {
+                        if read_low - low <= low + room - read_high {
                             x = load(read_low);
                             read_low += LANES;
                         } else {
@@ -154,12 +156,11 @@ macro_rules! quicksort {
                         place!(x);
                     }
                 }
-                debug_assert_eq!(low, high);
                 low
             }
 
             /// Sort up to `SHORT` numbers.
-            #[target_feature(enable = "avx512f")]
+            #[target_feature(enable = "avx512f,popcnt")]
             fn sort_short(v: &mut [$t]) {
                 match v.len().div_ceil(LANES) {
                     0 => {}
@@ -174,7 +175,7 @@ macro_rules! quicksort {
             /// Compare lanes whose numbers differ by the bits of `distance` and put
             /// the smaller number into the lower lane.
             #[inline]
-            #[target_feature(enable = "avx512f")]
+            #[target_feature(enable = "avx512f,popcnt")]
             fn exchange_lanes(x: __m512i, distance: usize) -> __m512i {
                 let mut partner = [0; LANES];
                 let mut upper: $mask = 0;
@@ -190,7 +191,7 @@ macro_rules! quicksort {
             }
 
             /// Bitonic sorting network over `N` vectors.
-            #[target_feature(enable = "avx512f")]
+            #[target_feature(enable = "avx512f,popcnt")]
             fn network<const N: usize>(v: &mut [$t]) {
                 let len = v.len();
                 assert!(len <= N * LANES);
@@ -274,7 +275,7 @@ static PART_ORDERS: [[u8; 8]; 256] = {
 
 /// Move the lanes in `big` behind the others, keeping the order inside both parts.
 #[inline]
-#[target_feature(enable = "avx512f")]
+#[target_feature(enable = "avx512f,popcnt")]
 fn part_epi64(x: __m512i, big: __mmask8) -> __m512i {
     let order = u64::from_le_bytes(PART_ORDERS[big as usize]);
     _mm512_permutexvar_epi64(_mm512_cvtepu8_epi64(_mm_cvtsi64_si128(order as i64)), x)
@@ -282,7 +283,7 @@ fn part_epi64(x: __m512i, big: __mmask8) -> __m512i {
 
 /// See [`part_epi64`].
 #[inline]
-#[target_feature(enable = "avx512f")]
+#[target_feature(enable = "avx512f,popcnt")]
 fn part_epi32(x: __m512i, big: __mmask16) -> __m512i {
     static LANES: [i32; 32] = {
         let mut lanes = [0; 32];
@@ -304,7 +305,7 @@ fn part_epi32(x: __m512i, big: __mmask16) -> __m512i {
 /// The smaller of each pair of lanes, or the larger one for lanes in `upper`. The
 /// pairs are the same number in `x` and another lane of `x`.
 #[inline]
-#[target_feature(enable = "avx512f")]
+#[target_feature(enable = "avx512f,popcnt")]
 fn exchange_epi64(x: __m512i, other: __m512i, upper: __mmask8) -> __m512i {
     // A comparison is cheaper than a minimum of 64-bit integers. Which of two equal
     // numbers is taken does not matter.
@@ -313,7 +314,7 @@ fn exchange_epi64(x: __m512i, other: __m512i, upper: __mmask8) -> __m512i {
 
 /// See [`exchange_epi64`].
 #[inline]
-#[target_feature(enable = "avx512f")]
+#[target_feature(enable = "avx512f,popcnt")]
 fn exchange_epi32(x: __m512i, other: __m512i, upper: __mmask16) -> __m512i {
     _mm512_mask_blend_epi32(upper, _mm512_min_epi32(x, other), _mm512_max_epi32(x, other))
 }

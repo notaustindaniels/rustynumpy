@@ -12,19 +12,19 @@
 //! one has to do it. NaNs come out in their original order.
 //!
 //! Times in ms for random numbers, best of several runs on a Xeon with AVX-512;
-//! measured with the test `speed` of `tests/k_sort` and the profile `fastrel`, and
+//! measured with the test `speed` of `tests/k_sort` and the profile `release`, and
 //! with NumPy 2.5.3 with and without its use of vector instructions:
 //!
 //! | numbers | type | AVX-512 | without | introsort | NumPy  | NumPy without |
 //! |--------:|------|--------:|--------:|----------:|-------:|--------------:|
-//! | 1000    | f64  | 0.0067  | 0.0067  | 0.0093    | 0.0026 | 0.0066        |
-//! | 1000    | i32  | 0.0031  | 0.0043  | 0.0064    | 0.0015 | 0.0066        |
-//! | 10^6    | f64  | 10.8    | 15.9    | 61.9      | 5.6    | 65.5          |
-//! | 10^6    | f32  | 7.5     | 7.1     | 62.5      | 3.5    | 66.2          |
-//! | 10^6    | i64  | 9.7     | 14.7    | 34.8      | 6.1    | 58.7          |
-//! | 10^6    | i32  | 6.8     | 5.6     | 35.0      | 3.0    | 59.4          |
-//! | 10^6    | i16  |         | 2.6     | 30.2      | 2.6    | 52.4          |
-//! | 10^6    | u8   |         | 1.2     | 14.4      | 31.4   | 31.4          |
+//! | 1000    | f64  | 0.0065  | 0.0067  | 0.0086    | 0.0026 | 0.0066        |
+//! | 1000    | i32  | 0.0030  | 0.0038  | 0.0065    | 0.0014 | 0.0066        |
+//! | 10^6    | f64  | 10.7    | 16.0    | 57.8      | 5.5    | 65.5          |
+//! | 10^6    | f32  | 7.0     | 7.1     | 59.2      | 3.4    | 66.2          |
+//! | 10^6    | i64  | 9.4     | 14.7    | 36.0      | 6.0    | 58.7          |
+//! | 10^6    | i32  | 6.1     | 5.4     | 34.9      | 3.0    | 59.4          |
+//! | 10^6    | i16  |         | 2.4     | 31.7      | 2.6    | 52.4          |
+//! | 10^6    | u8   |         | 1.2     | 19.3      | 31.4   | 31.4          |
 //!
 //! A radix sort of 64-bit integers takes 12 to 14 ms, no better than the standard
 //! library, and as much memory again.
@@ -37,8 +37,20 @@ use crate::f16;
 use super::key::SortKey;
 use super::radix::{RadixKey, radixsort};
 
-/// Shorter ranges are left to insertion sort.
+/// Ranges of up to this many numbers are left to insertion sort, unless there are
+/// vector instructions.
 const SHORT: usize = 16;
+
+/// How many numbers are better sorted by insertion.
+#[inline]
+fn insertion_limit(vectors: bool) -> usize {
+    #[cfg(target_arch = "x86_64")]
+    if vectors && super::avx512::available() {
+        return 4;
+    }
+    let _ = vectors;
+    SHORT
+}
 
 /// A signed integer type with a fast sort.
 pub(super) trait Lane: Copy + Ord + std::ops::Not<Output = Self> + 'static {
@@ -143,10 +155,10 @@ trait Float: Mapped {
 /// Sort 32-bit and 64-bit integers.
 #[allow(private_bounds)]
 pub(super) fn integers<T: Mapped>(v: &mut [T], descending: bool, vectors: bool) -> bool {
-    if v.len() <= SHORT {
+    if v.len() <= insertion_limit(vectors) {
         return false;
     }
-    if nearly_sorted(v, descending) {
+    if v.len() > SHORT && nearly_sorted(v, descending) {
         return super::timsort(v, descending).is_ok();
     }
     sort_mapped(v, descending, vectors, T::to_lane, T::from_lane);
@@ -160,7 +172,7 @@ pub(super) fn small_integers<T: RadixKey>(v: &mut [T], descending: bool, _vector
 
 /// Sort dates: `i64::MIN` is NaT and goes to the end.
 pub(super) fn times(v: &mut [i64], descending: bool, vectors: bool) -> bool {
-    if v.len() <= SHORT {
+    if v.len() <= insertion_limit(vectors) {
         return false;
     }
     // In descending order NaT is the last one anyway.
@@ -178,7 +190,7 @@ pub(super) fn times(v: &mut [i64], descending: bool, vectors: bool) -> bool {
 /// Sort floating point numbers.
 #[allow(private_bounds)]
 pub(super) fn floats<T: Float>(v: &mut [T], descending: bool, vectors: bool) -> bool {
-    if v.len() <= SHORT {
+    if v.len() <= insertion_limit(vectors) {
         return false;
     }
     let (mut zeros, mut missing) = (0, 0);
@@ -186,10 +198,10 @@ pub(super) fn floats<T: Float>(v: &mut [T], descending: bool, vectors: bool) -> 
         zeros |= x.zero_class();
         missing += x.is_missing() as usize;
     }
-    if zeros == 3 {
+    if zeros == 3 || (missing > 0 && v.len() <= SHORT) {
         return false;
     }
-    if nearly_sorted(v, descending) {
+    if v.len() > SHORT && nearly_sorted(v, descending) {
         return super::timsort(v, descending).is_ok();
     }
     let mut numbers = v.len();

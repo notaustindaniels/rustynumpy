@@ -11,7 +11,7 @@ use pyo3::ffi;
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyInt, PyList, PySequence, PyString, PyTuple};
 use rustynumpy_core::args::{Casting, MAXDIMS, NewShape, Order};
-use rustynumpy_math::sorting::{Side, SortKind};
+use rustynumpy_core::sorting::{SearchSide, SortKind};
 
 use crate::runtime::args::{index_or, int_from_index};
 use crate::runtime::{Object, imports, objects, text};
@@ -198,8 +198,8 @@ pub fn sort_kind(object: &Object<'_>) -> PyResult<Option<SortKind>> {
     }
     keyword(object, "sort kind", "must be one of 'quick', 'heap', or 'stable'", |s| {
         Ok(match s.as_bytes().first() {
-            Some(b'q' | b'Q') => Some(SortKind::Quick),
-            Some(b'h' | b'H') => Some(SortKind::Heap),
+            Some(b'q' | b'Q') => Some(SortKind::Quicksort),
+            Some(b'h' | b'H') => Some(SortKind::Heapsort),
             Some(b'm' | b'M' | b's' | b'S') => Some(SortKind::Stable),
             _ => None,
         })
@@ -215,10 +215,10 @@ pub fn select_kind(object: &Object<'_>) -> PyResult<()> {
 }
 
 /// `side=` of `searchsorted` (`PyArray_SearchsideConverter`).
-pub fn search_side(object: &Object<'_>) -> PyResult<Side> {
+pub fn search_side(object: &Object<'_>) -> PyResult<SearchSide> {
     keyword(object, "search side", "must be 'left' or 'right'", |s| match s {
-        "left" => Ok(Some(Side::Left)),
-        "right" => Ok(Some(Side::Right)),
+        "left" => Ok(Some(SearchSide::Left)),
+        "right" => Ok(Some(SearchSide::Right)),
         _ if s.starts_with(['l', 'L', 'r', 'R']) => {
             Err(PyValueError::new_err("search side must be one of 'left' or 'right'"))
         }

@@ -1,12 +1,13 @@
 //! bool, integers, floats and complex numbers.
 
 use rustynumpy_core::cast::{self, CastOpts};
+use rustynumpy_core::dtype::ByteOrder;
 use rustynumpy_core::{DType, ErrorKind, NdArray, Result};
 use rustynumpy_math::fpe;
 use rustynumpy_testkit::adapt;
 use rustynumpy_testkit::{Case, Outcome, Value, run_golden, unknown};
 
-use crate::common::{astype, copy};
+use crate::common::{astype, copy, raising};
 
 /// Pointer to each element of a one-dimensional array, and the stride.
 fn elements(a: &NdArray) -> impl Iterator<Item = *mut u8> + '_ {
@@ -106,4 +107,22 @@ fn values_flags_and_exact_conversions() {
 #[test]
 fn layouts_and_byte_orders() {
     run_golden!("casting_layout", replay);
+}
+
+/// NumPy widens halves by their bits: `np.uint16([0x7c01]).view("f2").astype("f8")` gives no
+/// warning for any length or byte order.
+#[test]
+fn signalling_halves_are_silent() {
+    for n in [1, 3, 8, 48, 200] {
+        for from in [DType::F16, DType::F16.with_byteorder(ByteOrder::Swapped)] {
+            let bits = NdArray::zeros(n, DType::U16).unwrap();
+            // SAFETY: the array has `n` elements.
+            unsafe { bits.data_ptr().cast::<u16>().add(n / 2).write(0x7c01) };
+            let halves = bits.view_dtype(DType::F16).unwrap().astype(from).unwrap();
+            for to in [DType::F32, DType::F64, DType::C64, DType::C128] {
+                let wide = raising(|| halves.astype(&to)).unwrap();
+                assert_eq!(wide.shape(), [n]);
+            }
+        }
+    }
 }

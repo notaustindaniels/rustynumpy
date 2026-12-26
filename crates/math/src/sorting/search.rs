@@ -1,6 +1,7 @@
 //! Binary search for insertion points (`npysort/binsearch.cpp`).
 
 use std::cmp::Ordering;
+use std::hint::select_unpredictable;
 
 use super::key::SortKey;
 
@@ -133,8 +134,9 @@ unsafe fn search_all<T: SortKey>(
         len -= half;
         for j in 0..m {
             let base = place(j).read_unaligned() as usize;
-            let step = before(item(base + half)?, key(j)) as usize * half;
-            place(j).write_unaligned((base + step) as i64);
+            // Half of the branches would be mispredicted, so there must not be any.
+            let next = select_unpredictable(before(item(base + half)?, key(j)), base + half, base);
+            place(j).write_unaligned(next as i64);
         }
     }
     for j in 0..m {

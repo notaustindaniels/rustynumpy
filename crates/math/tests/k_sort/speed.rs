@@ -1,5 +1,5 @@
 //! Measurements, not a test:
-//! `cargo test --profile fastrel -p rustynumpy-math --test k_sort -- --ignored --nocapture`
+//! `cargo test --release -p rustynumpy-math --test k_sort -- --ignored --nocapture`
 
 use std::time::Instant;
 

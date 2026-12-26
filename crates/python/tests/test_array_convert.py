@@ -173,10 +173,50 @@ np.arange(4).compress([1,0,1])
 # late: needs W-linear
 np.arange(4).dot(np.arange(4))
 
-# late: needs W-sort
+# late: needs Y3
+np.arange(4).searchsorted(2)
+
 np.arange(4).argsort()
 np.arange(4).partition(2)
-np.arange(4).searchsorted(2)
+a=np.array([3,1,2]);; a.sort();; a
+a=np.array([[3,1],[2,9]]);; a.sort(0);; a
+a=np.array([[3,1],[2,9]]);; a.sort(axis=2);; a
+a=np.array([3.,float('nan'),2]);; a.sort(descending=True);; a
+a=np.array([3,1,2]);; a.sort(kind='stable',stable=True)
+a=np.array([3,1,2]);; a.sort(kind='x')
+a=np.array([3,1,2]);; a.sort(order='f')
+a=np.array([3,1,2]);; a.flags.writeable=False;; a.sort()
+a=np.array([3,1,2]);; a.flags.writeable=False;; a.sort(1)
+a=np.array([3,1,2]);; a.flags._warn_on_write=True;; a.sort();; a.sort();; a
+a=np.array([(2,1),(1,3),(1,2)],'i4,i4');; a.sort();; a
+a=np.array([(2,1),(1,3),(1,2)],'i4,i4');; a.sort(order='f1');; a
+a=np.array([(2,1),(1,3),(1,2)],'i4,i4');; a.sort(order=['f1','f0']);; a
+a=np.array([(2,1),(1,3),(1,2)],'i4,i4');; a.sort(order='g')
+a=np.array([(2,1),(1,3),(1,2)],'i4,i4');; a.sort(order=['f0','f0'])
+np.array([(2,1),(1,3),(1,2)],'i4,i4').argsort(order='f1')
+np.array([(2,1),(1,3),(1,2)],'i4,i4').argpartition(1,order='f1')
+np.array([[3,1],[2,9]]).argsort(axis=None)
+np.array([[3,1],[2,9]]).argsort(0,'stable')
+np.array(5).argsort()
+np.array(5).sort()
+class S(np.ndarray): pass;; np.array([3,1,2]).view(S).argsort()
+class S(np.ndarray): pass;; np.array([3,1,2]).view(S).argpartition(1)
+class S(np.ndarray): pass;; np.array([1,2,3]).view(S).searchsorted([2,3])
+a=np.array([3,1,2,0]);; a.partition([1,-1]);; a
+a=np.array([3,1,2,0]);; a.partition(4)
+a=np.array([3,1,2,0]);; a.partition(1.5)
+a=np.array([3,1,2,0]);; a.partition([[1]])
+a=np.array([3,1,2,0]);; a.partition(np.array([[1]]))
+a=np.array([3,1,2,0]);; a.partition(1,kind='x')
+np.array([3,1,2,0]).argpartition(2)
+np.array([[3,1],[2,0]]).argpartition(2,axis=None)
+np.arange(4).searchsorted([2,9,-1],side='right')
+np.arange(4).searchsorted([2.5,0],'left')
+np.array([3,1,2]).searchsorted([1,2],sorter=[1,2,0])
+np.array([3,1,2]).searchsorted([1,2],sorter=[1,2])
+np.array([3,1,2]).searchsorted([1,2],sorter=[1.,2,0])
+np.array([3,1,2]).searchsorted([1,2],sorter=[1,2,9])
+np.arange(4).searchsorted([1],side='x')
 
 # late: needs Y3
 np.array([1.5,2],'g').tolist()

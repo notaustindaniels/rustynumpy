@@ -397,6 +397,9 @@ edges exist; add files below a directory you own instead of touching `lib.rs` an
   0 and 1 (from a view) wrongly for the last few elements; how many depends on the CPU.
 * `argsort`, `partition` and `argpartition` arrange equal elements like NumPy's portable code. NumPy itself arranges
   them differently on CPUs with AVX2 or AVX-512.
+* `argsort` with `axis=None` of a `StringDType` array that is not C-contiguous returns the right order. NumPy reads long
+  strings of its flattened copy from the memory of the original array and returns wrong indices. `lexsort` of
+  `StringDType` keys works where NumPy crashes because it has to copy them.
 * `isnan`, `isinf`, `isfinite` and `signbit` of floats are right for every `out=`. NumPy 2.5.3 gives wrong answers when
   `out` has gaps between its elements and there are 16 or more of them, e.g. `np.isnan(x, out=y[::2])`.
 * Byte-swapped `timedelta64` without a unit is padded to the width of its longest element. NumPy forgets to swap it when

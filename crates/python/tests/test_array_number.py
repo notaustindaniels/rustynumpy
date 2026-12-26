@@ -234,7 +234,7 @@ a=np.arange(2.);; a@=np.arange(2.);; a
 np.arange(4.)**0.5
 a=np.arange(4.);; a**=0.5;; a
 
-# late: needs W-sort
+# late: needs Y3
 np.arange(6).argmax()
 np.arange(6).argmax(1)
 

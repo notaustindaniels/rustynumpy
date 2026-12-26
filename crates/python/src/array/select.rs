@@ -4,12 +4,14 @@
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyTuple;
-use rustynumpy_math::sorting::{Side, SortKind};
+use rustynumpy_core::array::{ArrayFlags, NdArray};
+use rustynumpy_core::sorting::{PartitionOpts, SearchSide, SearchsortedOpts, SortKind, SortOpts};
 
-use super::{Array, this};
+use super::{Array, create, new, require_writeable, scalar_or_array, this};
 use crate::coerce::converters::{self, ClipMode};
+use crate::coerce::{to_array, to_vector};
 use crate::runtime::args::{any, int, number, optional_boolean, required, with};
-use crate::runtime::{Args, Object, OrRaise, imports, types};
+use crate::runtime::{Args, Object, OrRaise, imports};
 use crate::{parse_args, parse_tuple};
 
 /// The error for functions of the core crate that are not there yet.
@@ -109,103 +111,115 @@ pub(super) fn diagonal_of<'py>(
 // ---------------------------------------------------------------------------------------------
 // sorting
 
-/// The order of `kind=`, or the one the keywords ask for.
-fn sorting(
+/// The options of `sort` and `argsort`.
+fn sort_options(
+    slf: &Object<'_>,
     kind: Option<SortKind>,
+    order: Option<&Object<'_>>,
     stable: Option<bool>,
     descending: Option<bool>,
-) -> PyResult<(SortKind, bool)> {
-    match kind {
-        Some(kind) if stable.is_none() && descending.is_none() => Ok((kind, false)),
-        Some(_) => Err(PyValueError::new_err(
+) -> PyResult<SortOpts> {
+    if kind.is_some() && (stable.is_some() || descending.is_some()) {
+        return Err(PyValueError::new_err(
             "`kind` and keyword parameters can't be provided at the same time. Use only one of \
              them.",
-        )),
-        None => {
-            let kind = if stable == Some(true) { SortKind::Stable } else { SortKind::Quick };
-            Ok((kind, descending == Some(true)))
-        }
+        ));
     }
+    let order = field_order(slf, order)?;
+    Ok(SortOpts { kind, order, stable, descending, ..Default::default() })
 }
 
-/// Run `f` on the array with its fields in the order `order=` asks for. NumPy changes the dtype of
-/// the array for that time; here `f` gets another handle to the same elements.
-fn with_order<'py, T>(
-    slf: &Object<'py>,
-    order: Option<&Object<'py>>,
-    f: impl FnOnce(rustynumpy_core::array::NdArray) -> PyResult<T>,
-) -> PyResult<T> {
+/// All fields of the array in the order `order=` asks for.
+fn field_order(slf: &Object<'_>, order: Option<&Object<'_>>) -> PyResult<Option<Vec<String>>> {
     let py = slf.py();
-    let handle = this(slf).handle();
-    let Some(order) = order.filter(|o| !o.is_none()) else {
-        return f(handle);
-    };
-    if !handle.dtype().has_fields() {
+    let Some(order) = order.filter(|o| !o.is_none()) else { return Ok(None) };
+    let array: &Array = this(slf);
+    if !array.borrow().dtype().has_fields() {
         return Err(PyValueError::new_err("Cannot specify order when the array has no fields."));
     }
-    let dtype = match types::data::<Array>(slf) {
-        Some(array) => array.dtype_object(py)?,
-        None => return f(handle),
-    };
-    let names: Vec<String> = imports::NEWNAMES.get(py)?.call1((dtype, order))?.extract()?;
-    let sorted = handle.dtype().select_fields(&names).or_raise()?;
-    f(handle.with_dtype(sorted))
+    let dtype = array.dtype_object(py)?;
+    Ok(Some(imports::NEWNAMES.get(py)?.call1((dtype, order))?.extract()?))
+}
+
+/// The handle to sort in place. The core crate reports read-only arrays, after errors in the
+/// arguments that NumPy reports first.
+fn handle_to_sort(slf: &Object<'_>, what: &str) -> PyResult<NdArray> {
+    if this(slf).borrow().flags().contains(ArrayFlags::WRITEABLE) {
+        require_writeable(slf, what)?;
+    }
+    Ok(this(slf).handle())
+}
+
+/// Indices into `slf`, as an array of its type.
+fn indices<'py>(slf: &Object<'py>, result: NdArray) -> PyResult<Object<'py>> {
+    scalar_or_array(create(slf.py(), &slf.get_type(), result, Some(slf), None)?)
 }
 
 /// `sort(axis=-1, kind=None, order=None, *, stable=None, descending=None)`
 pub(super) fn sort<'py>(slf: &Object<'py>, args: Args<'_, 'py>) -> PyResult<Object<'py>> {
     parse_args!(args, "sort",
-        _axis: "|axis" => int; -1,
+        axis: "|axis" => int; -1,
         kind: "|kind" => converters::sort_kind; None,
         order: "|order" ? any,
         stable: "$stable" => optional_boolean; None,
         descending: "$descending" => optional_boolean; None,
     );
-    let (_kind, _descending) = sorting(kind, stable, descending)?;
-    with_order(slf, order, |_| not_ported("sort"))
+    let opts = sort_options(slf, kind, order, stable, descending)?;
+    handle_to_sort(slf, "sort array")?.sort_with(axis as isize, &opts).or_raise()?;
+    Ok(slf.py().None().into_bound(slf.py()))
 }
 
 /// `argsort(axis=-1, kind=None, order=None, *, stable=None, descending=None)`
 pub(super) fn argsort<'py>(slf: &Object<'py>, args: Args<'_, 'py>) -> PyResult<Object<'py>> {
     parse_args!(args, "argsort",
-        _axis: "|axis" => converters::axis; Some(-1),
+        axis: "|axis" => converters::axis; Some(-1),
         kind: "|kind" => converters::sort_kind; None,
         order: "|order" ? any,
         stable: "$stable" => optional_boolean; None,
         descending: "$descending" => optional_boolean; None,
     );
-    let (_kind, _descending) = sorting(kind, stable, descending)?;
-    with_order(slf, order, |_| not_ported("argsort"))
+    let opts = sort_options(slf, kind, order, stable, descending)?;
+    indices(slf, this(slf).handle().argsort_with(axis, &opts).or_raise()?)
 }
 
 /// `partition(kth, axis=-1, kind='introselect', order=None)`
 pub(super) fn partition<'py>(slf: &Object<'py>, args: Args<'_, 'py>) -> PyResult<Object<'py>> {
     parse_args!(args, "partition",
-        _kth: "kth" => any,
-        _axis: "|axis" => int; -1,
+        kth: "kth" => any,
+        axis: "|axis" => int; -1,
         _kind: "|kind" => converters::select_kind; (),
         order: "|order" ? any,
     );
-    with_order(slf, order, |_| not_ported("partition"))
+    let opts = PartitionOpts { order: field_order(slf, order)?, ..Default::default() };
+    let kth = to_vector(kth)?;
+    let handle = handle_to_sort(slf, "partition array")?;
+    handle.partition_with(kth, axis as isize, &opts).or_raise()?;
+    Ok(slf.py().None().into_bound(slf.py()))
 }
 
 /// `argpartition(kth, axis=-1, kind='introselect', order=None)`
 pub(super) fn argpartition<'py>(slf: &Object<'py>, args: Args<'_, 'py>) -> PyResult<Object<'py>> {
     parse_args!(args, "argpartition",
-        _kth: "kth" => any,
-        _axis: "|axis" => converters::axis; Some(-1),
+        kth: "kth" => any,
+        axis: "|axis" => converters::axis; Some(-1),
         _kind: "|kind" => converters::select_kind; (),
         order: "|order" ? any,
     );
-    with_order(slf, order, |_| not_ported("argpartition"))
+    let opts = PartitionOpts { order: field_order(slf, order)?, ..Default::default() };
+    let kth = to_vector(kth)?;
+    indices(slf, this(slf).handle().argpartition_with(kth, axis, &opts).or_raise()?)
 }
 
 /// `searchsorted(v, side='left', sorter=None)`
-pub(super) fn searchsorted<'py>(_slf: &Object<'py>, args: Args<'_, 'py>) -> PyResult<Object<'py>> {
+pub(super) fn searchsorted<'py>(slf: &Object<'py>, args: Args<'_, 'py>) -> PyResult<Object<'py>> {
     parse_args!(args, "searchsorted",
-        _keys: "v" => any,
-        _side: "|side" => converters::search_side; Side::Left,
-        _sorter: "|sorter" ? any,
+        keys: "v" => any,
+        side: "|side" => converters::search_side; SearchSide::Left,
+        sorter: "|sorter" ? any,
     );
-    not_ported("searchsorted")
+    let keys = to_array(keys, None)?;
+    let sorter = sorter.filter(|s| !s.is_none()).map(|s| to_array(s, None)).transpose()?;
+    let opts = SearchsortedOpts { side, sorter, ..Default::default() };
+    let found = this(slf).handle().searchsorted_with(keys, &opts).or_raise()?;
+    scalar_or_array(new(slf.py(), found)?)
 }
