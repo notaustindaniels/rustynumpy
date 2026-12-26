@@ -173,6 +173,14 @@ bitflags! {
         /// The kernel handles `[out, in, out]` with zero steps itself; without
         /// this the loop cannot be used for reductions of refcounted dtypes.
         const REDUCES = 8;
+        /// NumPy looks for errors of this loop only after the last run of it, so the
+        /// other runs of a call or reduction still take place and fill the output:
+        /// `power` of integers. This matters only for an output that was given.
+        const LATE_ERRORS = 16;
+        /// Results depend on the steps: `power` has short cuts for an exponent with step 0.
+        /// Calls are divided into runs, and operands copied to buffers, exactly as NumPy's
+        /// iterator does it, even if no operand has to be converted.
+        const EXACT_RUNS = 32;
     }
 }
 

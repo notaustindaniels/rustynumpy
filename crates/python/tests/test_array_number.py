@@ -182,22 +182,21 @@ np.arange(6).round(-1)
 (np.arange(6)*(1+2j)/7).round(1)
 a=np.zeros(6);; (np.arange(6)/7).round(1,a);; a
 a=np.zeros(5);; (np.arange(6)/7).round(1,a);; a
+np.arange(4)**2
+a=np.arange(4);; a**=2;; a
 
-# late: needs W-arith-b
 np.arange(4)<<1
 np.arange(4)>>1
 np.arange(4)&1
 np.arange(4)|1
 np.arange(4)^1
 ~np.arange(4)
-np.arange(4)**2
 np.arange(4)**2.0
 np.arange(4)**0.5
 np.arange(4)**-1
 np.arange(4)**3
 2**np.arange(4)
 np.arange(4.)**np.array(2)
-a=np.arange(4);; a**=2;; a
 a=np.arange(4);; a**=3;; a
 
 # late: needs W-compare

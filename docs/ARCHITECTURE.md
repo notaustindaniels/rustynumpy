@@ -388,6 +388,11 @@ edges exist; add files below a directory you own instead of touching `lib.rs` an
   proposal of the hypergeometric rejection sampler; sums of hypergeometric arguments near 2**63; datetime units with
   a multiplier or divisor of 0; casts of the five smallest `datetime64[D]` values to a multiple of weeks;
   `busday_offset` that walks past the largest date.
+* An integer `power` with a negative exponent that has to go through a buffer leaves `out` as it was; NumPy copies the
+  buffer to it, with whatever was in there. If a conversion of the same call raises a floating point error as well,
+  the port still gives the `ValueError`, NumPy a `SystemError` or `FloatingPointError`.
+* `bitwise_xor` of truth values takes every byte but 0 as true. NumPy compares a repeated operand with a byte other than
+  0 and 1 (from a view) wrongly for the last few elements; how many depends on the CPU.
 * `argsort`, `partition` and `argpartition` arrange equal elements like NumPy's portable code. NumPy itself arranges
   them differently on CPUs with AVX2 or AVX-512.
 * `isnan`, `isinf`, `isfinite` and `signbit` of floats are right for every `out=`. NumPy 2.5.3 gives wrong answers when

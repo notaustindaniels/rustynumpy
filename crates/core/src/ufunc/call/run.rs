@@ -13,7 +13,7 @@ use crate::array::NdArray;
 use crate::array::overlap::{Overlap, arrays_overlap, solve_may_have_internal_overlap};
 use crate::cast::{CastFlags, equiv_types};
 use crate::dtype::DType;
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::loops::kernel::{Mask, run_masked};
 use crate::operand::Operand;
 use crate::strided::{LoopNest, NestOrder, best_axis_order};
@@ -490,11 +490,12 @@ impl<'a> Settled<'a> {
             aligned && (same_number(dtype, want) || equiv_types(dtype, want))
         };
         let ctx = self.bound.ctx();
-        if (0..nargs).all(fits) {
+        let inner = |func, late_errors| Inner { ctx: &ctx, func, nargs, late_errors, error: None };
+        if (0..nargs).all(fits) && !self.bound.has(LoopFlags::EXACT_RUNS) {
             if shape.contains(&0) {
                 return Ok(FpFlags::EMPTY);
             }
-            let func = self.bound.kernel()?;
+            let mut inner = inner(self.bound.kernel()?, self.bound.has(LoopFlags::LATE_ERRORS));
             // Nobody can see the order if the results go to new memory.
             let hidden = (0..targets.len()).all(|i| self.given(i).is_none())
                 && !self.bound.dtypes.iter().any(DType::is_refcounted);
@@ -510,7 +511,8 @@ impl<'a> Settled<'a> {
             // SAFETY: the operands have been broadcast to the shape, and outputs that
             // overlap with inputs were replaced by copies.
             return with_flags(no_fpe, || unsafe {
-                nest.run(|p, s, n| run_inner(&ctx, func, nargs, p, s, n))
+                nest.run(|p, s, n| inner.run(p, s, n))?;
+                inner.finish()
             });
         }
 
@@ -558,31 +560,52 @@ impl<'a> Settled<'a> {
         if shape.contains(&0) {
             return Ok(FpFlags::EMPTY);
         }
-        let func = self.bound.kernel()?;
+        // An error ends the call even if it could be late: the rest of the buffer of the
+        // output has not been written. NumPy copies what is there to the output.
+        let mut inner = inner(self.bound.kernel()?, false);
         let no_fpe = self.bound.has(LoopFlags::NO_FPE) && nest.flags().contains(CastFlags::NO_FPE);
         // SAFETY: as above.
-        with_flags(no_fpe, || unsafe {
-            nest.run(|run| run_inner(&ctx, func, nargs, run.ptrs, run.steps, run.n))
-        })
+        with_flags(no_fpe, || unsafe { nest.run(|run| inner.run(run.ptrs, run.steps, run.n)) })
     }
 }
 
-/// One run of the loop. An operand after the `nargs` of the loop is its mask.
-#[inline]
-unsafe fn run_inner(
-    ctx: &LoopCtx,
+/// The loop of a call that takes several runs.
+struct Inner<'a> {
+    ctx: &'a LoopCtx<'a>,
     func: LoopFn,
     nargs: usize,
-    ptrs: &[*mut u8],
-    steps: &[isize],
-    n: usize,
-) -> Result<()> {
-    if ptrs.len() == nargs {
-        return unsafe { func(ctx, ptrs, &[n], steps) };
+    /// [`LoopFlags::LATE_ERRORS`]
+    late_errors: bool,
+    /// The first error, if they are late.
+    error: Option<Error>,
+}
+
+impl Inner<'_> {
+    /// One run. An operand after the `nargs` of the loop is its mask.
+    #[inline]
+    unsafe fn run(&mut self, ptrs: &[*mut u8], steps: &[isize], n: usize) -> Result<()> {
+        let mut call = |ptrs: &[*mut u8], steps: &[isize], n: usize| match unsafe {
+            (self.func)(self.ctx, ptrs, &[n], steps)
+        } {
+            Err(e) if self.late_errors => {
+                self.error.get_or_insert(e);
+                Ok(())
+            }
+            other => other,
+        };
+        let nargs = self.nargs;
+        if ptrs.len() == nargs {
+            return call(ptrs, steps, n);
+        }
+        let mask = Mask { ptr: ptrs[nargs], step: steps[nargs] };
+        let steps = &steps[..nargs];
+        unsafe { run_masked(mask, &ptrs[..nargs], steps, n, |p, n| call(p, steps, n)) }
     }
-    let mask = Mask { ptr: ptrs[nargs], step: steps[nargs] };
-    let steps = &steps[..nargs];
-    unsafe { run_masked(mask, &ptrs[..nargs], steps, n, |p, n| func(ctx, p, &[n], steps)) }
+
+    /// The late error, after the last run.
+    fn finish(&mut self) -> Result<()> {
+        self.error.take().map_or(Ok(()), Err)
+    }
 }
 
 /// Run `f` and return the floating point errors it raised, unless there are none worth
