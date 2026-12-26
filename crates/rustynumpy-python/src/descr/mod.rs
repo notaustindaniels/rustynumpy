@@ -10,7 +10,7 @@ pub mod methods;
 pub mod user;
 
 use crate::prelude::*;
-use crate::support::docs::document;
+use crate::support::docs::{document, document_attributes};
 use crate::support::{StaticType, leak_table, slots};
 use crate::{docs, scalar};
 use pyo3::exceptions::PyTypeError;
@@ -551,10 +551,11 @@ pub fn init(py: Python<'_>) -> PyResult<()> {
                 flags,
                 |t| {
                     if num == TypeNum::VString {
-                        t.tp_getset = getset!(PyDescr {
+                        let attributes = getset!(PyDescr {
                             "na_object" => methods::na_object, set slots::readonly;
                             "coerce" => methods::coerce, set slots::readonly;
                         });
+                        t.tp_getset = document_attributes(attributes, docs::STRING_DTYPE);
                     }
                 },
             )?;

@@ -14,7 +14,7 @@ use rustynumpy_core::dims::MAXDIMS;
 use rustynumpy_core::index;
 use rustynumpy_core::math::c128;
 use std::borrow::Borrow;
-use std::ffi::{CStr, c_char};
+use std::ffi::{CStr, CString, c_char};
 
 /// `_place(input, mask, vals)`
 pub fn place<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
@@ -292,6 +292,11 @@ pub fn add_docstring<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj
             if (*field).is_null() {
                 *field = doc;
                 ffi::Py_INCREF(text.as_ptr());
+            } else if CStr::from_ptr(*field).to_bytes().ends_with(b"\n--\n\n") {
+                // It is only a signature so far. The interpreter gives one to C functions that
+                // have no parameters or just one, but not to ours.
+                let both = [*field, doc].map(|text| CStr::from_ptr(text).to_bytes());
+                *field = CString::new(both.concat())?.into_raw();
             } else if CStr::from_ptr(*field) != CStr::from_ptr(doc) {
                 let name = CStr::from_ptr(name).to_string_lossy();
                 return Err(PyRuntimeError::new_err(format!(
