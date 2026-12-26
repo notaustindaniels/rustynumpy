@@ -70,6 +70,12 @@ pub unsafe fn sort(array: &RawArray, axis: isize, flags: SortFlags) -> Result<()
     unsafe { permute_lanes(array, axis, |lane| sorter.sort(lane, len)) }
 }
 
+/// Fails if [`argsort`] cannot sort elements of this type with these flags. NumPy
+/// reports this before a wrong axis.
+pub fn check_argsort(dtype: &DType, flags: SortFlags) -> Result<()> {
+    sorter(dtype, flags, "argsort").map(drop)
+}
+
 /// The indices that sort an array along an axis, or its elements in C order for
 /// `None` (`ndarray.argsort`, `PyArray_ArgSort`).
 ///

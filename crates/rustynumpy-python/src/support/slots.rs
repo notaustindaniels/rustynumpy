@@ -4,6 +4,8 @@
 //! Every adapter goes through PyO3's trampolines, which catch panics and turn
 //! `Err` into a raised exception.
 
+use crate::prelude::Obj;
+use pyo3::exceptions::PyAttributeError;
 use pyo3::ffi;
 use pyo3::prelude::*;
 
@@ -174,6 +176,12 @@ macro_rules! getset_def {
     };
 }
 pub(crate) use getset_def;
+
+/// A setter that always refuses. Attributes that are members of C structs in NumPy have it,
+/// because Python words the error differently for them.
+pub fn readonly<T>(_: &T, _: Option<&Obj<'_>>) -> PyResult<()> {
+    Err(PyAttributeError::new_err("readonly attribute"))
+}
 
 /// Adapts a Rust function to a type slot. The first word names the signature:
 ///

@@ -56,11 +56,15 @@ The port raises an exception or returns something sensible instead.
   bit generators, raise exceptions or are cut off.
 * `np.einsum('ii->i', np.ones((0, 3)))` raises a `ValueError` and does not return three
   numbers from somewhere in memory. A letter may occur more than 127 times in the subscripts.
-* `ufunc.at` never writes to read-only arrays. NumPy does not notice them if there is an
-  integer index for every axis.
+* Read-only arrays are never written to. In NumPy, `ufunc.at` does not notice them if there is
+  an integer index for every axis, nor does an assignment of a number to `.real` of an array
+  without dimensions.
 * Results that NumPy leaves unwritten when a calculation is not finished, such as the output of
   `np.power` after "Integers to negative integer powers are not allowed", hold what has been
-  calculated so far, and zeros or old values in the rest.
+  calculated so far, and zeros or old values in the rest. `np.unpackbits` with a `count` adds
+  zeros also if there is nothing to unpack.
+* Reductions of numbers into object arrays, such as `np.mean([1, 2], out=...)`, and running
+  totals into arrays without dimensions work or raise an exception.
 * Dates with a multiple of zero (`[0D]`, `[D/0]`), `np.random` distributions with extreme
   arguments (`zipf(2000)`, `vonmises(0, 1e17)`), sorting `float16` with AVX-512 on processors
   without AVX512-FP16, and lists that contain themselves in object arrays work or raise an

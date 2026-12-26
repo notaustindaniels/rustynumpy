@@ -1,10 +1,11 @@
 //! Iterators of the C API that Python code cannot get at (`iterators.c`,
 //! `nditer_api.c`).
 
-use super::arguments::{c_int, int_as_ssize, ssize, unpack, unpack_optional};
+use super::arguments::{unpack, unpack_optional};
 use crate::array::coercion::common_dtype;
 use crate::array::ctors::{Wanted, from_any};
 use crate::prelude::*;
+use crate::support::convert::{parsed_index, parsed_int, parsed_ssize};
 use pyo3::exceptions::{PySystemError, PyTypeError, PyValueError};
 use rustynumpy_core::index::{Center, FlatIter, Neighborhood, Padding};
 use rustynumpy_core::nditer::{IterFlags, IterOperand, IterOptions, NdIter, OpFlags};
@@ -51,7 +52,7 @@ fn bounds_arg(sequence: &Obj<'_>, ndim: usize) -> PyResult<Dims> {
     (0..2 * ndim)
         .map(|i| {
             let bound = sequence.get_item(i)?;
-            int_as_ssize(&bound).map_err(|_| PyValueError::new_err("bound is invalid"))
+            parsed_index(&bound).map_err(|_| PyValueError::new_err("bound is invalid"))
         })
         .collect()
 }
@@ -90,8 +91,8 @@ unsafe fn surround<C: Center>(
 pub fn neighborhoods<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let func = "test_neighborhood_iterator";
     let ([x, bounds, fill, mode], [start]) = unpack_optional(args, func)?;
-    let mode = c_int(mode)?;
-    let start = start.map_or(Ok(0), ssize)?;
+    let mode = parsed_int(mode)?;
+    let start = start.map_or(Ok(0), parsed_ssize)?;
     check_sequence(bounds, func)?;
     let dtype = object_type(&[x, fill])?;
     let array = from_object(x, &dtype, 1, 10)?;
@@ -138,7 +139,7 @@ pub fn neighborhoods<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj
 pub fn nested_neighborhoods<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let func = "test_neighborhood_iterator_oob";
     let [x, bounds1, mode1, bounds2, mode2] = unpack(args, func)?;
-    let (mode1, mode2) = (c_int(mode1)?, c_int(mode2)?);
+    let (mode1, mode2) = (parsed_int(mode1)?, parsed_int(mode2)?);
     check_sequence(bounds1, func)?;
     check_sequence(bounds2, func)?;
     let dtype = object_type(&[x])?;
@@ -184,7 +185,7 @@ fn center(x: &Obj<'_>, array: &Arr<'_>) -> PyResult<FlatIter> {
 /// functions that notice whether the iterator is usable.
 pub fn nditer_too_large<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let [arrays, axis, mode] = unpack(args, "test_nditer_too_large")?;
-    let (axis, mode) = (c_int(axis)?, c_int(mode)?);
+    let (axis, mode) = (parsed_int(axis)?, parsed_int(mode)?);
     let Ok(arrays) = arrays.cast_exact::<PyTuple>() else {
         return Err(PyValueError::new_err("tuple required as first argument"));
     };

@@ -33,14 +33,19 @@ STRING = r'[rR]?(?P<q>"""|\'\'\'|")(?:\\.|(?!(?P=q)).)*(?P=q)'
 DEFINITION = re.compile(
     r"^(?P<indent>[ ]*)(?P<kind>cdef class|class|def)\s+(?P<name>\w+)"
     r"(?P<args>\((?:[^()]|\([^()]*\))*\))?\s*:[ \t]*\n"
-    r"(?:[ \t]*(?:#[^\n]*)?\n)*[ ]+(?P<doc>" + STRING + ")",
+    r"((?:[ \t]*(?:#[^\n]*)?\n)*[ ]+(?P<doc>" + STRING + "))?",
     re.M | re.S,
 )
 CLASS = re.compile(r"^(?:cdef )?class\s+(\w+)", re.M)
+# Methods that have only a signature.
+WITHOUT_DOC = ["__getstate__", "__setstate__", "__reduce__"]
 
 
 def text_signature(name, args, is_method):
-    """The form `inspect` understands, or None if a default is no plain value."""
+    """The parameters in the form that CPython recognises.
+
+    `random/function.rs` evaluates it, so defaults can be types of NumPy.
+    """
     args = re.sub(r"\s+", " ", args)[1:-1].strip()
     parts = [part.strip() for part in re.split(r",(?![^(]*\))", args) if part.strip()]
     out = []
@@ -48,10 +53,6 @@ def text_signature(name, args, is_method):
         param, eq, default = part.partition("=")
         param = param.split()[-1]  # drops C types
         if eq:
-            try:
-                ast.literal_eval(default.strip())
-            except (ValueError, SyntaxError):
-                return None
             param += "=" + default.strip()
         out.append(param)
     if is_method:
@@ -72,7 +73,9 @@ def entries(source, wanted):
         yield "", ast.literal_eval(module[1])
     classes = [(m.start(), m[1]) for m in CLASS.finditer(source)]
     for m in DEFINITION.finditer(source):
-        doc = ast.literal_eval(m["doc"])
+        if m["doc"] is None and m["name"] not in WITHOUT_DOC:
+            continue
+        doc = ast.literal_eval(m["doc"] or "''")
         inside = [name for start, name in classes if start <= m.start()]
         owner = inside[-1] if inside and m["indent"] else None
         if m["kind"] != "def":
@@ -81,7 +84,7 @@ def entries(source, wanted):
         elif owner == wanted:
             if "embedsignature(True)" in source[:m.start()].rstrip().rpartition("\n")[2]:
                 doc = f"{m['name']}{m['args']}\n\n{inspect.cleandoc(doc)}"
-            yield m["name"], (text_signature(m["name"], m["args"], owner is not None) or "") + doc
+            yield m["name"], text_signature(m["name"], m["args"], owner is not None) + doc
 
 
 def main():

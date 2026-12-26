@@ -5,10 +5,11 @@ use crate::array::ctors::{Requirements, Wanted, from_any};
 use crate::array::object::might_be_written;
 use crate::array::wrap::{self, Context, Wrap};
 use crate::casting::weak_class;
-use crate::descr::construct::{DTypeArg, from_object};
-use crate::descr::{AbstractClass, class_object};
+use crate::descr::construct::from_object;
+use crate::descr::{AbstractClass, class_object, class_of_object};
 use crate::index::mapping;
 use crate::prelude::*;
+use crate::scalar::{api::from_memory, builtin_typenum, value_ptr};
 use crate::support::convert::{c_int_arg, casting_arg, not_no_value, order_arg, python_int_arg};
 use crate::support::{deprecated, detach_unless, foreign, py_type_name, to_pyerr, warn_with};
 use pyo3::exceptions::*;
@@ -18,15 +19,15 @@ use rustynumpy_core::math::c128;
 use rustynumpy_core::object::ObjPtr;
 use rustynumpy_core::ufunc::accumulate::{AccumulateArgs, prepare_accumulate, prepare_reduceat};
 use rustynumpy_core::ufunc::at::{self, prepare_at};
-use rustynumpy_core::ufunc::exec::{AxesList, CallArgs, CoreAxes, Input, prepare};
+use rustynumpy_core::ufunc::exec::{
+    AxesList, CallArgs, CoreAxes, Input, call_number as call_unary, prepare,
+};
 use rustynumpy_core::ufunc::reduce::{Initial, ReduceArgs, prepare_reduce};
 use rustynumpy_core::ufunc::reduction::{ReduceAxes, Reduction};
 use rustynumpy_core::ufunc::resolve::{OperandSpec, Resolved, resolve_dtypes as resolve};
 use rustynumpy_core::ufunc::{Literal, Loop, LoopFlags, Ufunc, registry};
 use std::ffi::{c_char, c_int, c_void};
 use std::ptr::null_mut;
-
-type Arrays<'py> = SmallVec<[Arr<'py>; 4]>;
 
 /// The classes that `dtype=` or `signature=` demand of the operands.
 type Classes = SmallVec<[Option<DTypeClass>; 4]>;
@@ -182,14 +183,13 @@ impl Signature {
 
 /// The class that a dtype given to a ufunc stands for (`_get_dtype`).
 fn class_arg(obj: &Obj<'_>) -> PyResult<Demand> {
-    let py = obj.py();
-    let arg = DTypeArg::required(obj)?;
-    let descr = match (arg.descr, arg.class, arg.abstract_class) {
-        (Some(descr), ..) => descr,
-        (None, Some(class), _) => return Ok(Demand::Class(class)),
-        (None, None, Some(class)) => return Ok(Demand::Abstract(class)),
-        (None, None, None) => from_object(obj, false)?,
-    };
+    if let Some(class) = AbstractClass::from_object(obj) {
+        return Ok(Demand::Abstract(class));
+    }
+    if let Some(class) = class_of_object(obj) {
+        return Ok(Demand::Class(class));
+    }
+    let descr = from_object(obj, false)?;
     let dtype = descr.dtype();
     let num = dtype.num();
     if !num.is_legacy() {
@@ -198,8 +198,7 @@ fn class_arg(obj: &Obj<'_>) -> PyResult<Demand> {
              class instead.",
         ));
     }
-    let default = PyDescr::builtin(py, num);
-    if !default.is(&descr) && !default.dtype().equiv(dtype) {
+    if !DType::builtin_ref(num).equiv(dtype) {
         return Err(PyTypeError::new_err(
             "The `dtype` and `signature` arguments to ufuncs only select the general DType and not details such as \
              the byte order or time unit. You can avoid this error by using the scalar types `np.float64` or the \
@@ -389,6 +388,46 @@ impl Views {
     }
 }
 
+/// Calls a unary ufunc for a Python number or an array scalar without making arrays
+/// (`try_trivial_scalar_call`). `None` if the general way has to be taken.
+fn call_number<'py>(slf: &Bound<'py, PyUfunc>, obj: &Obj<'py>) -> PyResult<Option<Obj<'py>>> {
+    let (truth, integer, float, complex): (bool, i64, f64, c128);
+    let (num, input): (TypeNum, *const u8) = if let Ok(value) = obj.cast::<PyBool>() {
+        truth = value.is_true();
+        (TypeNum::Bool, (&raw const truth).cast())
+    } else if let Ok(value) = obj.cast_exact::<PyFloat>() {
+        float = value.value();
+        (TypeNum::Double, (&raw const float).cast())
+    } else if let Ok(value) = obj.cast_exact::<PyInt>() {
+        match value.extract::<i64>() {
+            Ok(value) => integer = value,
+            Err(_) => return Ok(None),
+        }
+        (TypeNum::INTP, (&raw const integer).cast())
+    } else if let Ok(value) = obj.cast_exact::<PyComplex>() {
+        complex = c128::new(value.real(), value.imag());
+        (TypeNum::CDouble, (&raw const complex).cast())
+    } else {
+        match builtin_typenum(obj.get_type_ptr()) {
+            Some(num) if num.is_numeric() => {
+                // SAFETY: a scalar of this type.
+                (num, unsafe { value_ptr(obj.as_ptr(), num) })
+            }
+            _ => return Ok(None),
+        }
+    };
+    // Large and aligned enough for a number of any type.
+    let mut output = c128::new(0.0, 0.0);
+    let output = (&raw mut output).cast::<u8>();
+    // SAFETY: the input is of this type, and the output has one if the call was possible.
+    unsafe {
+        if !call_unary(slf.ufunc(), num, input, output).or_raise_for(slf)? {
+            return Ok(None);
+        }
+        from_memory(output, &PyDescr::builtin(slf.py(), num), None).map(Some)
+    }
+}
+
 /// `ufunc(*inputs, out=None, ...)`
 pub fn call<'py>(slf: &Bound<'py, PyUfunc>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     generic_call(slf, args, false)
@@ -402,6 +441,11 @@ fn generic_call<'py>(
 ) -> PyResult<Obj<'py>> {
     let py = slf.py();
     let ufunc = slf.ufunc();
+    if let ([obj], false) = (args.positional, args.has_keywords())
+        && let Some(result) = call_number(slf, obj)?
+    {
+        return Ok(result);
+    }
     let (nin, nout, nargs) = (ufunc.nin, ufunc.nout, ufunc.nargs());
     let given = args.positional.len();
     if !(nin..=nargs).contains(&given) {
@@ -522,16 +566,19 @@ fn generic_call<'py>(
     let signature = fixed_signature(ufunc, dtype, signature)?;
 
     // Everything stays alive in these until the results are wrapped.
-    let mut arrays: Arrays<'py> = SmallVec::new();
+    let mut arrays: SmallVec<[Option<Arr<'py>>; 4]> = SmallVec::new();
     let mut views = Views::new();
     let mut operands: SmallVec<[Result<usize, Literal>; 4]> = SmallVec::new();
     for input in inputs {
         operands.push(match literal_of(input)? {
-            Some(literal) => Err(literal),
+            Some(literal) => {
+                arrays.push(None);
+                Err(literal)
+            }
             None => {
                 let array = operand(input)?;
                 let index = views.add(&array);
-                arrays.push(array);
+                arrays.push(Some(array));
                 Ok(index)
             }
         });
@@ -566,6 +613,11 @@ fn generic_call<'py>(
         let convert_axis =
             || c_int_arg(axis.expect("only called if there is one")).map_err(foreign);
         let axes = axes.map(AxesArg);
+        let finalize = |input: usize, dtype: &DType| {
+            let array = arrays[input].as_ref().expect("only arrays are copied");
+            finalize_copy(array, dtype).map_err(foreign)
+        };
+        let has_subclasses = arrays.iter().flatten().any(|array| !array.is_base_class());
         let call = CallArgs {
             outputs: if outputs.is_some() { &out_views } else { &[] },
             where_: mask.as_deref(),
@@ -579,6 +631,7 @@ fn generic_call<'py>(
                 (None, None) => CoreAxes::Default,
             },
             keepdims,
+            on_copy: has_subclasses.then_some(&finalize),
             ..CallArgs::new(&inputs)
         };
         signature.check(slf, |i| match &inputs[i] {
@@ -636,6 +689,17 @@ fn generic_call<'py>(
         .map(|(i, result)| wrapped(i, result))
         .collect::<PyResult<_>>()?;
     Ok(PyTuple::new(py, results)?.into_any())
+}
+
+/// Lets the class of an input see an array for a copy of it, as if the engine made its copies
+/// like `PyArray_CastToType`. `np.char.chararray` for example refuses everything but strings.
+fn finalize_copy(input: &Arr<'_>, dtype: &DType) -> PyResult<()> {
+    if input.is_base_class() {
+        return Ok(());
+    }
+    let copy = Allocated::uninit(input.dims(), dtype.clone(), Order::C).or_raise()?;
+    let class = input.get_type();
+    PyArray::from_allocated_as(input.py(), copy, Some(&class), Some(input.as_any())).map(drop)
 }
 
 /// Gives the first operand axes of length one for those of the second
@@ -825,10 +889,11 @@ fn reduction<'py>(
         .filter(|dtype| !dtype.is_none())
         .map(class_arg)
         .transpose()?;
-    let out_obj = outputs
-        .as_ref()
-        .map(|outputs| outputs.get_item(0))
-        .transpose()?;
+    let out_obj = match &outputs {
+        Some(outputs) => Some(outputs.get_item(0)?),
+        // NumPy takes a tuple with nothing but `None` for the array, which fails.
+        None => out.filter(|_| return_scalar).cloned(),
+    };
     let out = out_obj.as_ref().map(output).transpose()?.flatten();
     let keepdims = match keepdims {
         Some(keepdims) => python_int_arg(keepdims)? != 0,

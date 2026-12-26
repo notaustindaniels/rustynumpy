@@ -3,7 +3,7 @@
 use super::flatiter;
 use crate::array::ctors::{Requirements, Wanted, from_any};
 use crate::prelude::*;
-use crate::support::{Instance, StaticType};
+use crate::support::{Instance, StaticType, slots};
 use pyo3::exceptions::PyValueError;
 use std::cell::Cell;
 
@@ -139,9 +139,9 @@ pub fn init(py: Python<'_>) -> PyResult<()> {
                 t.tp_iternext = Some(slot!(next PyAny, next));
                 t.tp_methods = methods!(PyAny { "reset" => reset });
                 t.tp_getset = getset!(PyAny {
-                    "numiter" => numiter;
-                    "nd" => ndim;
-                    "ndim" => ndim;
+                    "numiter" => numiter, set slots::readonly;
+                    "nd" => ndim, set slots::readonly;
+                    "ndim" => ndim, set slots::readonly;
                     "size" => size;
                     "index" => index;
                     "shape" => shape;

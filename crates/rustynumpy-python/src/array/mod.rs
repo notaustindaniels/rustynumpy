@@ -515,7 +515,7 @@ pub fn init(py: Python<'_>) -> PyResult<()> {
                 sq_concat: Some(slot!(binary concatenate::concat)),
                 sq_item: Some(slot!(item PyArray, crate::index::mapping::item)),
                 sq_ass_item: Some(slot!(assign_item PyArray, crate::index::mapping::assign_item)),
-                sq_contains: Some(slot!(contains PyArray, object::contains)),
+                sq_contains: Some(slot!(contains PyArray, crate::index::select::contains)),
                 ..std::mem::zeroed()
             }]);
             t.tp_as_mapping = leak_table([ffi::PyMappingMethods {

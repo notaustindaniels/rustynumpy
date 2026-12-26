@@ -297,7 +297,7 @@ impl MissingNumber {
         // SAFETY: guaranteed by the caller; both references are alive while they are
         // compared.
         unsafe {
-            let number = (vtable.getitem)(dtype, item)?;
+            let number = (vtable.scalar)(dtype, item)?;
             let equal = (vtable.compare_bool)(Compare::Eq, number, object.as_ptr());
             (vtable.decref)(number);
             // Objects that cannot be compared are different.

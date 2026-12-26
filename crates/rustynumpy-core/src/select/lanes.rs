@@ -262,7 +262,8 @@ fn is_in_place(array: &RawArray, axis: usize) -> bool {
 /// contiguous elements (`_new_sortlike`).
 ///
 /// If `f` fails, lanes that did not need a buffer in NumPy are left the way `f` left
-/// them, and others are not changed.
+/// them, and others are not changed. The remaining lanes are only done for variable-width
+/// strings, where NumPy looks for errors at the very end.
 ///
 /// # Safety
 /// The array must be readable and writable. `f` must leave a permutation of the
@@ -277,26 +278,34 @@ pub(super) unsafe fn permute_lanes(
         return Ok(());
     }
     let mut scratch = Scratch::if_needed(array, axis, len)?;
-    let keep_partial = is_in_place(array, axis);
+    let ends_early = array.dtype.num() != TypeNum::VString;
+    let keep_partial = !ends_early || is_in_place(array, axis);
+    let mut outcome = Ok(());
     lanes(&array.shape, axis, [(array.data, &array.strides)]).for_each(|[p], [step], n| {
         for i in 0..n as isize {
             let lane = p.wrapping_offset(i * step);
-            let Some(scratch) = &mut scratch else {
-                f(lane)?;
-                continue;
+            let result = match &mut scratch {
+                None => f(lane),
+                // SAFETY: the lane is part of the array.
+                Some(scratch) => unsafe {
+                    scratch.load(lane, stride, len)?;
+                    let result = f(scratch.as_ptr());
+                    if result.is_ok() || keep_partial {
+                        scratch.store(lane, stride, len)?;
+                    }
+                    result
+                },
             };
-            // SAFETY: the lane is part of the array.
-            unsafe {
-                scratch.load(lane, stride, len)?;
-                let result = f(scratch.as_ptr());
-                if result.is_ok() || keep_partial {
-                    scratch.store(lane, stride, len)?;
+            if let Err(error) = result {
+                if ends_early {
+                    return Err(error);
                 }
-                result?;
+                outcome = Err(error);
             }
         }
         Ok(())
-    })
+    })?;
+    outcome
 }
 
 /// Computes one permutation of indices for every lane (`_new_argsortlike`). `f` gets

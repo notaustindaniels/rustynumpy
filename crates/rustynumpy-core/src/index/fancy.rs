@@ -41,6 +41,16 @@ impl FancyAxis {
     }
 }
 
+impl Index {
+    /// Where the arrays for the [axes](FancyAxes::axes) are among those of the index.
+    pub(super) fn positions(&self) -> impl Iterator<Item = usize> {
+        self.entries.iter().filter_map(|entry| match entry {
+            Entry::Fancy { array, .. } | Entry::Bool { array, .. } => Some(*array),
+            _ => None,
+        })
+    }
+}
+
 /// The index arrays of an index, broadcast together
 /// (`PyArrayMapIterObject` without its iterators).
 pub(super) struct FancyAxes {
@@ -256,11 +266,7 @@ impl FancyAxes {
         if self.fancy_shape().contains(&0) {
             return Ok(());
         }
-        let positions = index.entries.iter().filter_map(|entry| match entry {
-            Entry::Fancy { array, .. } | Entry::Bool { array, .. } => Some(*array),
-            _ => None,
-        });
-        for (axis, position) in self.axes.iter().zip(positions) {
+        for (axis, position) in self.axes.iter().zip(index.positions()) {
             let source = &*arrays[position];
             // The original shape visits each index once. The order in which
             // NumPy visits them decides which bad index it reports.

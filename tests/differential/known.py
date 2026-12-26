@@ -13,13 +13,83 @@ KNOWN = [
         r"",
         "long double is the same as double",
     ),
+    (
+        r"genfromtxt\(",
+        r"^dtype: .* instead of .*(float128|<f16)"
+        r"|^warnings: \[\('RuntimeWarning', 'overflow encountered in conversion from string'\)",
+        "genfromtxt tries long double for numbers that Python does not understand",
+    ),
     (r"\.at\(", r"iterator write flag set is read-only", "NumPy writes to read-only arrays"),
+    (
+        r"\.(real|imag) = |\.?(round|around)\(",
+        r"^error: ValueError: assignment destination is read-only",
+        "NumPy writes to read-only arrays without dimensions",
+    ),
     (r"", r"instead of SystemError", "NumPy returns a result and an exception"),
     (
-        r"np\.power.*-|-.*np\.power",
+        r"partition\(.*order=",
+        r"^dtype: a\.dtype is .* instead of dtype\(\{'names'",
+        "if it fails, NumPy leaves the array with the dtype that has the fields in another order",
+    ),
+    (
+        r"np\.power.*-|-.*np\.power|\*\*=",
         r"^value: .* is np\.(u?int\d+\(0\)|False_) instead of",
         "after an error, NumPy leaves uninitialised memory in the output",
     ),
+    # Strings
+    (
+        r"char\.chararray\((\([^()]*\)|[^(),]*)(, [^(),]*){0,2}\)",
+        r"^value: ",
+        "a chararray without a buffer is uninitialised memory",
+    ),
+    (
+        r"char\.chararray\([^)]*\)?, (0|False)\b",
+        r"^(strides: .* instead of \(0(, 0)*,?\)$|value: .* is np\.(bytes|str)_\(b?''\) instead of)",
+        "NumPy uses the strides for elements without a size for new elements with one",
+    ),
+    (
+        r"(?s)(?=.*'>i[48]')(?=.*('T'|StringDType))"
+        r"(?=.*(multiply|center|just|zfill|find|index|count|swith|replace|expandtabs|slice))",
+        r"",
+        "NumPy ignores the byte order of integers in functions for StringDType",
+    ),
+    (
+        r"StringDType|'T'",
+        r"(?s)^message: \w+: ['\"](.*(?:string|parse) \")(.*)(\".*)['\"] instead of ['\"]\1\2.+\3['\"]$",
+        "NumPy also shows the memory behind the string",
+    ),
+    (
+        r"(\w+)\.flat(\[\S+\])? = \1\b",
+        r"^(value|type): ",
+        "NumPy loses strings of StringDType that are copied onto themselves",
+    ),
+    (
+        r"(?s)multiply\(.*2 \*\* 6[23]",
+        r"^value: out\[.*\] is .* instead of ''( |$)",
+        "NumPy removes the old string of an output before it allocates memory for the new one",
+    ),
+    (
+        r"(?s)(?=.*na_object)(?=.*(unique_values|sorted=False))",
+        r"^(value|type): the result\[",
+        "the order of unique values depends on the address of missing ones",
+    ),
+    # Random numbers
+    (
+        r"np\.ma\.a.*\n?.*\.(shuffle|permutation)\(",
+        r"^value: ",
+        "NumPy swaps masked elements by way of uninitialised memory",
+    ),
+    (
+        r"\b(integers|randint)\(",
+        r"^error: ValueError: Output size .* is not compatible with .*, but NumPy has a result",
+        "NumPy reads bounds from arrays without elements",
+    ),
+    (
+        r"\b(PCG64(DXSM)?|MT19937|Philox|SFC64|SeedSequence|RandomState|default_rng|seed)\((None)?\)",
+        r"^value: ",
+        "generators without a seed are different each time",
+    ),
+    (r"\.ctypes\b", r"_frozen_importlib\.interface", "NumPy's class has the name of the module that imports it"),
 ]
 
 _COMPILED = [(re.compile(code), re.compile(difference), why) for code, difference, why in KNOWN]

@@ -4,6 +4,7 @@ use super::api::{Number, number_of};
 use super::{DatetimeScalarObject, VoidScalarObject, typenum_of, value};
 use crate::datetime::convert::{to_kernel, to_pyerr};
 use crate::prelude::*;
+use crate::support::convert::wrong_argument;
 use pyo3::exceptions::*;
 use pyo3::types::PyComplex;
 use rustynumpy_core::datetime::{iso8601, pyfields};
@@ -210,10 +211,7 @@ pub fn format<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     args.no_keywords("generic.__format__")?;
     let [spec] = args.exactly("__format__")?;
     if !spec.is_instance_of::<PyString>() {
-        return Err(PyTypeError::new_err(format!(
-            "__format__() argument 1 must be str, not {}",
-            crate::support::type_name_of(spec)
-        )));
+        return Err(wrong_argument("__format__", 1, "str", spec));
     }
     let num = typenum_of(slf).expect("a method of scalars");
     let value = match number_of(slf, num) {

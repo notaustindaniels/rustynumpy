@@ -8,6 +8,7 @@ use crate::dtype::{ByteOrderChange, DType, TypeNum};
 use crate::error::{ErrorKind, Result};
 use crate::flags::{ArrayFlags, Order, SearchSide, SortFlags};
 use crate::math::c128;
+use crate::object::HostObject;
 use crate::raw::RawArray;
 use crate::transfer::to_new;
 use crate::vstring::{self, Missing, VStringInfo};
@@ -386,6 +387,21 @@ fn searchsorted_converts_to_a_common_type() {
 }
 
 #[test]
+fn searchsorted_finds_times_without_a_unit_among_others() {
+    let (times, keys) = (view(&[1i64, 2, 5], &[3]), view(&[5i64, 0], &[2]));
+    let search = |times: &RawArray, keys: &RawArray| {
+        // SAFETY: the arrays are valid.
+        unsafe { searchsorted(times, keys, SearchSide::Left, None) }
+    };
+    let dates = with_type(&times, "M8");
+    assert_eq!(indices(search(&dates, &with_type(&keys, "m8"))), [2, 0]);
+    assert_eq!(
+        message(search(&dates, &with_type(&keys, "m8[s]"))).1,
+        "Cannot cast array data from dtype('<m8[s]') to dtype('<M8[s]') according to the rule 'safe'"
+    );
+}
+
+#[test]
 fn searchsorted_with_a_sorter() {
     let (array, keys) = ([30i64, 10, 20], [5i64, 10, 15, 20, 30, 31]);
     let (array, keys) = (view(&array, &[3]), view(&keys, &[6]));
@@ -683,6 +699,27 @@ fn missing_strings_go_last() {
             );
         }
     });
+}
+
+/// NumPy sorts all lanes before it looks for errors.
+#[test]
+fn an_error_in_a_lane_of_strings_does_not_stop_the_others() {
+    let strings = [Some("b"), None, Some("b"), Some("a")];
+    // SAFETY: nobody looks at the object, as there is no host.
+    let missing = Missing::Other(unsafe { HostObject::from_owned(std::ptr::dangling_mut()) });
+    let array = variable_width(&strings, missing);
+    let lanes = RawArray::contiguous(array.data, &[2, 2], array.dtype.clone(), true);
+    // SAFETY: the array is valid.
+    unsafe {
+        let error = message(sort(&lanes, 1, QUICK));
+        let expected = "Cannot compare null that is not a nan-like value";
+        assert_eq!(error, (ErrorKind::Value, expected.into()));
+        let text = |i| vstring::get(array.data.add(i * vstring::ITEMSIZE));
+        assert_eq!(
+            [0, 1, 2, 3].map(text),
+            [Some("b"), None, Some("a"), Some("b")]
+        );
+    }
 }
 
 #[test]

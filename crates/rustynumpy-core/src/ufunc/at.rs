@@ -149,10 +149,13 @@ impl PreparedAt<'_> {
             } else {
                 // NumPy calls the loop for every element. Most loops do not notice. But
                 // the division of timedeltas by integers reports zeros only if its
-                // divisor has a step of zero, and messages about objects tell their
-                // position.
+                // divisor has a step of zero, products of complex numbers are rounded
+                // differently then, and messages about objects tell their position.
                 let one_by_one = inner.flags().contains(LoopFlags::NEEDS_HOST)
-                    || self.dtypes.iter().any(|dtype| dtype.num().is_datetime());
+                    || self.dtypes.iter().any(|dtype| {
+                        let num = dtype.num();
+                        num.is_datetime() || num.is_complex()
+                    });
                 let check = !inner.flags().contains(LoopFlags::NO_FP_ERRORS);
                 errstate::checked("at", check, || {
                     iter.for_each_run(other.as_ref(), |run| {
@@ -218,6 +221,9 @@ impl PreparedAt<'_> {
             .fold(inner.flags(), |flags, operand| flags & operand.flags());
         let check = !flags.contains(LoopFlags::NO_FP_ERRORS);
         errstate::checked("at", check, || {
+            // If a result cannot be converted, NumPy notices it after it has called the
+            // loop for the next element, too, and an error of that call takes its place.
+            let mut stored = Ok(());
             iter.for_each_run(other, |run| {
                 each_element(run, |run| {
                     // SAFETY: the elements are valid, and buffers have room for one.
@@ -230,10 +236,13 @@ impl PreparedAt<'_> {
                         } else {
                             inner.call_part(dtypes, &[first, target], &[1], &[0; 2])?;
                         }
-                        result.store(run.item)
+                        std::mem::replace(&mut stored, Ok(()))?;
+                        stored = result.store(run.item);
+                        Ok(())
                     }
                 })
             })?;
+            stored?;
             inner.finish()
         })
     }

@@ -19,9 +19,7 @@ use rustynumpy_core::datetime::arange::datetime_arange;
 use rustynumpy_core::datetime::error::TimeKind;
 use rustynumpy_core::datetime::meta::TimeType;
 use rustynumpy_core::dims::MAXDIMS;
-use rustynumpy_core::dtype::{
-    DTypeClass, DatetimeUnit, dtype_for_scalar, is_view_safe_cast, promote_types,
-};
+use rustynumpy_core::dtype::{DTypeClass, DatetimeUnit, dtype_for_scalar, is_view_safe_cast};
 use rustynumpy_core::match_numeric;
 use rustynumpy_core::math::{c64, c128, f16};
 use rustynumpy_core::transfer;
@@ -440,11 +438,7 @@ fn range<'py>(
         None => {
             let mut dtype = DType::builtin(TypeNum::INTP);
             for obj in [Some(start), stop, step].into_iter().flatten() {
-                if let Some(found) =
-                    coercion::discover(obj, MAXDIMS, None, None, CopyMode::IfNeeded)?.dtype
-                {
-                    dtype = promote_types(&dtype, &found).or_raise()?;
-                }
+                dtype = coercion::dtype_after(&dtype, obj)?;
             }
             PyDescr::from_dtype(py, &dtype)
         }
@@ -739,11 +733,8 @@ fn datetime_range<'py>(
         let values = unsafe {
             std::slice::from_raw_parts_mut(array.data().cast::<i64>(), found.length as usize)
         };
+        // NumPy does not swap the bytes if the dtype is not in native order.
         found.fill(values);
-        if !dtype.is_native() {
-            // SAFETY: a new array.
-            unsafe { swap_in_place(&array.raw())? };
-        }
     }
     Ok(array)
 }

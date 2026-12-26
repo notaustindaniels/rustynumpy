@@ -4,6 +4,7 @@
 //! asynchronous task has its own.
 
 use crate::prelude::*;
+use crate::support::attr::call_method;
 use crate::support::convert::int_arg;
 use crate::support::runtime_warning;
 use pyo3::exceptions::*;
@@ -271,7 +272,8 @@ pub fn handle_errors(py: Python<'_>, operation: &str, flags: FpFlags) -> PyResul
                 )));
             }
             Mode::Log => {
-                callback.call_method1(intern!(py, "write"), (format!("Warning: {message}\n"),))?;
+                let text = format!("Warning: {message}\n");
+                call_method(callback, intern!(py, "write"), (text,))?;
             }
         }
     }

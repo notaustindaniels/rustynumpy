@@ -1,13 +1,12 @@
 //! Basic object protocol of arrays (`arrayobject.c`, `strfuncs.c`,
 //! `sequence.c`).
 
+use super::ArrayObject;
 use super::ctors::{Layout, Memory, Options, allocate, fill_none, view_memory};
-use super::{ArrayObject, ctors};
 use crate::descr::construct::from_object;
 use crate::prelude::*;
 use crate::support::convert::{Chunk, buffer_arg, optional_shape_arg, order_arg, shape_arg};
 use crate::support::{deprecated, runtime_warning};
-use pyo3::basic::CompareOp;
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use rustynumpy_core::{dims, transfer};
 use std::ffi::c_int;
@@ -161,12 +160,6 @@ pub fn len(array: &Arr<'_>) -> PyResult<usize> {
         [] => Err(PyTypeError::new_err("len() of unsized object")),
         [n, ..] => Ok(*n as usize),
     }
-}
-
-/// `value in arr`
-pub fn contains(array: &Arr<'_>, value: &Obj<'_>) -> PyResult<bool> {
-    let equal = ctors::ensure_any_array(&array.as_any().rich_compare(value, CompareOp::Eq)?)?;
-    equal.call_method0(intern!(array.py(), "any"))?.is_truthy()
 }
 
 /// `PyArray_FailUnlessWriteable`

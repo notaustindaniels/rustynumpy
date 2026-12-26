@@ -100,6 +100,8 @@ pub struct ObjectVTable {
     /// Boxes an element of any dtype (`PyArray_GETITEM`, but giving the array
     /// scalar types where NumPy's cast to object does).
     pub getitem: unsafe fn(&DType, *const u8) -> Result<ObjPtr>,
+    /// The array scalar of an element of a numeric dtype (`PyArray_Scalar`).
+    pub scalar: unsafe fn(&DType, *const u8) -> Result<ObjPtr>,
     /// Stores an object into an element of any dtype (`PyArray_Pack`).
     pub setitem: unsafe fn(&DType, ObjPtr, *mut u8) -> Result<()>,
     pub is_true: unsafe fn(ObjPtr) -> Result<bool>,

@@ -16,6 +16,7 @@ namespace of their own, in which ``np`` is the package. They must agree about
 because it once made a difference. ``fuzz`` makes up code: ``areas/NAME.py`` has a
 function ``case(rng)`` that returns some. It reports each kind of difference once, with
 the smallest code that shows it. Crashes and endless loops count as differences.
+``fuzz NAME.FUNCTION`` takes another function of the file, for code of one sort only.
 
 A comment ``# ulps: 4`` in the code allows this distance between floating-point numbers.
 Differences that are intended are in ``known.py``.
@@ -23,10 +24,13 @@ Differences that are intended are in ``known.py``.
 
 import argparse
 import ast
+import atexit
 import collections
 import contextlib
 import contextvars
+import dataclasses
 import faulthandler
+import gzip
 import importlib
 import io
 import json
@@ -35,6 +39,7 @@ import os
 import random
 import re
 import resource
+import shutil
 import signal
 import struct
 import subprocess
@@ -48,16 +53,24 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 
-# With AVX-512, NumPy calculates many functions with a library of Intel, whose results
-# differ in the last bits. Without it both use the same algorithms.
-os.environ.setdefault("NPY_DISABLE_CPU_FEATURES", "X86_V4 AVX512_ICL AVX512_SPR")
-# Threads do not help with small arrays.
-os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+# What the environment of a process has to say when it starts.
+ENVIRONMENT = {
+    # With AVX-512, NumPy calculates many functions with a library of Intel, whose results
+    # differ in the last bits. Without it both use the same algorithms.
+    "NPY_DISABLE_CPU_FEATURES": "X86_V4 AVX512_ICL AVX512_SPR",
+    # Threads do not help with small arrays.
+    "OPENBLAS_NUM_THREADS": "1",
+    # All memory comes from `malloc`, which can fill it with garbage (see garbage.py).
+    "PYTHONMALLOC": "malloc",
+    "GLIBC_TUNABLES": "glibc.malloc.tcache_count=0",
+}
 
 # The seconds after which a piece of code counts as an endless loop, and the memory that
 # a process may use.
 PATIENCE = 15
 MEMORY = 4 << 30
+# Lists and arrays can contain themselves. What is deeper than this is not compared.
+NESTING = 30
 
 
 # Running code ----------------------------------------------------------------
@@ -79,14 +92,17 @@ class Code:
         found = re.search(r"# ulps: (\d+)", text)
         self.ulps = int(found[1]) if found else 0
 
-    def run(self, np):
+    def run(self, np, prepare=lambda: None):
         # The settings of NumPy are context variables, so they end with the code.
-        return contextvars.Context().run(self._run, np)
+        context = contextvars.Context()
+        context.run(prepare)
+        return context.run(self._run, np)
 
     def _run(self, np):
         if "random" in self.text:
             np.random.seed(12345)
         helpers = helpers_for(np)
+        empty_folder()
         namespace = {"np": np, **helpers}
         value = error = None
         output = io.StringIO()
@@ -106,8 +122,20 @@ class Code:
             for k, v in namespace.items()
             if not (k.startswith("__") or k in helpers or isinstance(v, types.ModuleType))
         }
+        # Those about open files depend on the garbage collector, and may be about other code.
+        caught = [w for w in caught if w.category is not ResourceWarning]
         messages = [(w.category.__name__, clean(str(w.message))) for w in caught]
         return Outcome(value, variables, error, messages, clean(output.getvalue()))
+
+
+@dataclasses.dataclass(frozen=True)
+class Index:
+    """An object that can take the place of an integer, but is none."""
+
+    value: int
+
+    def __index__(self):
+        return self.value
 
 
 def helpers_for(np):
@@ -118,8 +146,12 @@ def helpers_for(np):
     def unaligned(array):
         """A copy whose elements start at an odd address."""
         array = np.asarray(array)
-        memory = np.zeros(array.nbytes + 1, np.uint8)[1:]
-        copy = np.ndarray(array.shape, array.dtype, memory.data)
+        if array.dtype.hasobject:
+            # Objects cannot be in memory from elsewhere, but in a field at any place.
+            copy = np.zeros(array.shape, [("pad", "u1"), ("data", array.dtype)])["data"]
+        else:
+            memory = np.zeros(array.nbytes + 1, np.uint8)[1:]
+            copy = np.ndarray(array.shape, array.dtype, memory.data)
         copy[...] = array
         return copy
 
@@ -129,17 +161,50 @@ def helpers_for(np):
         view.flags.writeable = False
         return view
 
-    _HELPERS[np.__name__] = {"unaligned": unaligned, "readonly": readonly}
+    class Subclass(np.ndarray):
+        """An array that knows what it was made from."""
+
+        def __array_finalize__(self, origin):
+            self.origin = type(origin).__name__
+
+    def attempt(function, *arguments, **keywords):
+        """The result of a call, or a text about the exception that it raises."""
+        try:
+            return function(*arguments, **keywords)
+        except Exception as e:
+            return clean(f"{type(e).__name__}: {e}")
+
+    helpers = [unaligned, readonly, path, Index, Subclass, attempt]
+    _HELPERS[np.__name__] = {helper.__name__: helper for helper in helpers}
     return _HELPERS[np.__name__]
 
 
 _HELPERS = {}
 
+# The folder for files that code makes. Both packages must see the same names.
+FOLDER = Path(tempfile.gettempdir()) / f"compare-{os.getpid()}"
+atexit.register(shutil.rmtree, FOLDER, ignore_errors=True)
+
+
+def empty_folder():
+    """Removes the files of other code. The folder is the current one, for names without a path."""
+    shutil.rmtree(FOLDER, ignore_errors=True)
+    FOLDER.mkdir()
+    os.chdir(FOLDER)
+
+
+def path(content=None, suffix=""):
+    """The name of a file for this piece of code. It exists only if it has a content."""
+    name = FOLDER / f"file{len(list(FOLDER.iterdir()))}{suffix}"
+    if content is not None:
+        name.write_bytes(gzip.compress(content) if suffix == ".gz" else content)
+    return str(name)
+
 
 def clean(text):
     """Removes what must differ from a message: the name of the package and addresses."""
     text = text.replace("rustynumpy", "numpy")
-    return re.sub(r"\b0x[0-9a-f]{6,}", "0x...", text)
+    return re.sub(r"\b0x[0-9a-fA-F]{6,}", "0x...", text)
 
 
 # Comparing results -----------------------------------------------------------
@@ -181,9 +246,13 @@ class Comparison:
         return None
 
     def values(self, x, y, path):
-        names = [clean(f"{type(v).__module__}.{type(v).__qualname__}") for v in (x, y)]
+        # Classes that code makes with `type` can have no module.
+        modules = [getattr(type(v), "__module__", None) for v in (x, y)]
+        names = [clean(f"{m}.{type(v).__qualname__}") for m, v in zip(modules, (x, y))]
         if names[0] != names[1]:
             return f"type: {path} is a {names[1]} instead of a {names[0]}"
+        if path.count("[") > NESTING:
+            return None
         if isinstance(x, self.numpy.ndarray):
             return self.arrays(x, y, path)
         if isinstance(x, self.numpy.generic):
@@ -204,10 +273,17 @@ class Comparison:
             if len(x) != len(y):
                 return f"length: {path} has {len(y)} items instead of {len(x)}"
             return self.first((f"{path}[{i}]", v, w) for i, (v, w) in enumerate(zip(x, y)))
-        if isinstance(x, (int, str, bytes, bytearray, slice, range, type(None))):
+        if isinstance(x, str):
+            x, y = clean(x), clean(y)
+        if isinstance(x, (int, str, bytes, bytearray, range, type(None))):
             if x != y:
                 return f"value: {path} is {show(y)} instead of {show(x)}"
             return None
+        if isinstance(x, slice):
+            return self.first(
+                (f"{path}.{name}", getattr(x, name), getattr(y, name))
+                for name in ("start", "stop", "step")
+            )
         if isinstance(x, (set, frozenset)):
             x, y = (sorted(map(clean, map(repr, v))) for v in (x, y))
             return None if x == y else f"value: {path} is {show(y)} instead of {show(x)}"
@@ -221,8 +297,9 @@ class Comparison:
         if isinstance(x, self.numpy.random.Generator):
             return self.values(x.bit_generator, y.bit_generator, f"{path}.bit_generator")
         if isinstance(x, self.numpy.random.RandomState):
-            return self.values(x.get_state(), y.get_state(), f"{path}.get_state()")
-        if type(x).__module__.startswith("numpy") and hasattr(x, "__dict__"):
+            states = [v.get_state(legacy=False) for v in (x, y)]
+            return self.values(*states, f"{path}.get_state(legacy=False)")
+        if names[0].startswith("numpy") and hasattr(x, "__dict__"):
             return self.values(dict(vars(x)), dict(vars(y)), f"vars({path})")
         if clean(repr(x)) != clean(repr(y)):
             return f"value: {path} is {show(y)} instead of {show(x)}"
@@ -295,7 +372,9 @@ class Comparison:
         x, y = (self.numpy.frombuffer(m, x.dtype).reshape(x.shape) for m in memory)
         if x.dtype.kind in "fc":
             return self.floats(x, y, path)
-        wrong = [i for i in self.numpy.ndindex(x.shape) if x[i].tobytes() != y[i].tobytes()]
+        n = x.itemsize
+        pairs = ([m[i * n : i * n + n] for m in memory] for i in range(x.size))
+        wrong = [i for i, (v, w) in zip(self.numpy.ndindex(x.shape), pairs) if v != w]
         return self.wrong(x, y, wrong, path)
 
     def floats(self, x, y, path):
@@ -322,7 +401,16 @@ class Comparison:
         i = wrong[0]
         more = f" ({len(wrong)} of {x.size} differ)" if x.size > 1 else ""
         where = f"[{', '.join(map(str, i))}]" if i else ""
-        return f"value: {path}{where} is {y[i]!r} instead of {x[i]!r}{more}"
+        return f"value: {path}{where} is {element(y, i)} instead of {element(x, i)}{more}"
+
+
+def element(array, i):
+    """An element as text. Some are garbage that the package cannot show."""
+    try:
+        repr(array[i])
+    except Exception:
+        return show(array[(*i, ...)].tobytes())
+    return show(array[i])
 
 
 def index(i, shape):
@@ -340,19 +428,34 @@ def flags(array):
 
 
 def show(value, limit=300):
-    text = clean(repr(value))
+    try:
+        text = clean(repr(value))
+    except Exception as e:  # Some dates have no text.
+        text = f"a {type(value).__name__} ({type(e).__name__}: {e})"
     return text if len(text) <= limit else text[:limit] + "..."
 
 
-class Packages:
-    """Both packages, and what to do with code."""
+def load(name):
+    """Imports a package and those of its modules that it does not import itself."""
+    package = importlib.import_module(name)
+    importlib.import_module(f"{name}.lib.recfunctions")
+    return package
 
-    def __init__(self, note=lambda text, who: None):
-        self.numpy = importlib.import_module("numpy")
-        self.port = importlib.import_module("rustynumpy")
+
+class Packages:
+    """Both packages, and what to do with code.
+
+    `note` is told which code runs with which package, and `by_chance` about code for which
+    NumPy does not always have the same result.
+    """
+
+    def __init__(self, note=lambda text, who: None, by_chance=lambda text: None):
+        self.numpy, self.port = load("numpy"), load("rustynumpy")
         self.note = note
+        self.by_chance = by_chance
         sys.path.insert(0, str(HERE))
         self.known = importlib.import_module("known")
+        self.garbage = importlib.import_module("garbage").Garbage(self.numpy)
 
     def difference(self, text):
         """Returns the difference that some code makes, or None."""
@@ -363,9 +466,21 @@ class Packages:
         y = code.run(self.port)
         self.note(text, "C")
         difference = Comparison(self.numpy, self.port, code.ulps).outcomes(x, y)
-        if difference and self.known.reason(text, difference):
+        if difference is None or self.known.reason(text, difference):
+            return None
+        if self.depends_on_chance(code, x):
+            self.by_chance(text)
             return None
         return difference
+
+    def depends_on_chance(self, code, outcome):
+        """Whether NumPy has another result when there is something else in unused memory."""
+        byte = random.randrange(256)
+        self.note(code.text, "N")
+        again = code.run(self.numpy, lambda: self.garbage.use(byte))
+        self.garbage.end()
+        self.note(code.text, "C")
+        return Comparison(self.numpy, self.numpy, code.ulps).outcomes(outcome, again) is not None
 
 
 # Making code smaller ---------------------------------------------------------
@@ -485,14 +600,27 @@ def work(options):
     """Compares code from an area until the time is over, and writes what it finds as JSON."""
     resource.setrlimit(resource.RLIMIT_AS, (MEMORY, MEMORY))
     faulthandler.enable()
-    packages = Packages(Note(options.note).write)
-    area = importlib.import_module(f"areas.{options.area}")
+    # LAPACK prints messages about wrong arguments to the standard output.
+    messages = os.fdopen(os.dup(1), "w")
+    os.dup2(os.open(os.devnull, os.O_WRONLY), 1)
+    by_chance = set()
+
+    def report_chance(text):
+        kind = tuple(called(text))
+        if kind not in by_chance:
+            by_chance.add(kind)
+            what = "a result that depends on chance"
+            print(json.dumps({"code": text, "stock": what}), file=messages, flush=True)
+
+    packages = Packages(Note(options.note).write, report_chance)
+    area, _, function = options.area.partition(".")
+    case = getattr(importlib.import_module(f"areas.{area}"), function or "case")
     rng = random.Random(options.seed)
-    seen = collections.Counter()
+    seen = set()
     end = time.monotonic() + options.seconds
     count = 0
     while time.monotonic() < end:
-        text = area.case(rng)
+        text = case(rng)
         count += 1
         try:
             difference = packages.difference(text)
@@ -501,11 +629,11 @@ def work(options):
         if difference is None:
             continue
         kind = (kind_of(difference), *called(text))
-        seen[kind] += 1
-        if seen[kind] == 1:
+        if kind not in seen:
+            seen.add(kind)
             text, difference = shrink(text, difference, packages)
-            print(json.dumps({"code": text, "difference": difference}), flush=True)
-    print(json.dumps({"count": count, "differences": seen.total()}), flush=True)
+            print(json.dumps({"code": text, "difference": difference}), file=messages, flush=True)
+    print(json.dumps({"count": count}), file=messages, flush=True)
 
 
 def called(text):
@@ -522,7 +650,6 @@ class Report:
         self.found = {}
         self.stock = {}
         self.count = 0
-        self.differences = 0
 
     def add(self, code, difference):
         kind = (kind_of(difference), *called(code))
@@ -531,20 +658,35 @@ class Report:
             if old is None or len(code) < len(old[0]):
                 self.found[kind] = (code, difference)
 
+    def add_stock(self, code, what):
+        """Adds something that is wrong with NumPy itself."""
+        kind = (what, *called(code))
+        with self.lock:
+            old = self.stock.get(kind)
+            if old is None or len(code) < len(old):
+                self.stock[kind] = code
+
 
 def supervise(options, seed, report):
     """Runs one worker after the other until the time is over: a new one after each crash."""
     end = time.monotonic() + options.seconds
     while (left := end - time.monotonic()) > 1:
-        with tempfile.NamedTemporaryFile() as file:
-            file.truncate(Note.SIZE)
+        # The files of a worker that dies go away with this folder.
+        with tempfile.TemporaryDirectory() as folder:
+            note_path = os.path.join(folder, "note")
+            with open(note_path, "wb") as file:
+                file.truncate(Note.SIZE)
             command = [sys.executable, __file__, "work", options.area]
-            command += ["--seed", str(seed), "--seconds", str(left), "--note", file.name]
+            command += ["--seed", str(seed), "--seconds", str(left), "--note", note_path]
             seed += 1
             worker = subprocess.Popen(
-                command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+                command,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                env={**os.environ, "TMPDIR": folder},
             )
-            note = Note(file.name)
+            note = Note(note_path)
             hung = threading.Event()
             watcher = threading.Thread(target=watch, args=(worker, note, hung), daemon=True)
             watcher.start()
@@ -553,26 +695,29 @@ def supervise(options, seed, report):
             reader.start()
             for line in worker.stdout:
                 message = json.loads(line)
-                if "code" in message:
+                if "stock" in message:
+                    report.add_stock(message["code"], message["stock"])
+                elif "code" in message:
                     report.add(message["code"], message["difference"])
                 else:
                     with report.lock:
                         report.count += message["count"]
-                        report.differences += message["differences"]
             status = worker.wait()
             reader.join(5)
             if status == 0:
                 continue
             count, who, text = note.read()
-            if who == "C" or not text:
+            if status > 0 or not text:
                 sys.stderr.write("".join(errors[-30:]))
                 raise SystemExit(f"a worker failed with status {status} outside of the code")
             what = "an endless loop" if hung.is_set() else f"a crash ({name_of(status)})"
             with report.lock:
                 report.count += count // 3
             if who == "N":
-                with report.lock:
-                    report.stock.setdefault((what, *called(text)), text)
+                report.add_stock(text, what)
+            elif who == "C":
+                # NumPy has views of memory that is not there any more.
+                report.add_stock(text, f"{what} when the result is compared")
             else:
                 report.add(text, f"crash: {what}")
 
@@ -610,8 +755,8 @@ def fuzz(options):
     for job in jobs:
         job.join()
     print(
-        f"{options.area}: {report.count} pieces of code, {report.differences} made a "
-        f"difference, of {len(report.found)} kinds (seed {seed})"
+        f"{options.area}: {report.count} pieces of code, {len(report.found)} kinds of "
+        f"differences (seed {seed})"
     )
     for (what, *_), text in list(report.stock.items())[: options.limit]:
         print(f"\nNumPy itself has {what}:\n    {indented(text)}")
@@ -630,7 +775,8 @@ def indented(text):
 
 
 def show_code(options):
-    packages = Packages()
+    by_chance = []
+    packages = Packages(by_chance=by_chance.append)
     text = options.code if options.code != "-" else sys.stdin.read()
     code = Code(text)
     for name, np in [("NumPy", packages.numpy), ("rustynumpy", packages.port)]:
@@ -642,7 +788,8 @@ def show_code(options):
             elif title in ("value", "variables") or value:
                 print(f"    {title}: {indented(repr(value))}")
     difference = packages.difference(text)
-    print(difference or "no difference")
+    chance = "NumPy's result depends on chance" if by_chance else "no difference"
+    print(difference or chance)
     return 1 if difference else 0
 
 
@@ -664,6 +811,9 @@ def run_cases(options):
 
 
 def main():
+    if not ENVIRONMENT.keys() <= os.environ.keys():
+        environment = {**ENVIRONMENT, **os.environ}
+        os.execve(sys.executable, [sys.executable, *sys.argv], environment)
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )

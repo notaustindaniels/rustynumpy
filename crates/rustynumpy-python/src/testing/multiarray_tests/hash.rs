@@ -2,8 +2,9 @@
 //! in which ufuncs remember the method for the dtypes of a call. Unlike in C it
 //! holds references to its keys and values.
 
-use super::arguments::{c_int, unpack};
+use super::arguments::unpack;
 use crate::prelude::*;
+use crate::support::convert::parsed_int;
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::types::PyCapsule;
 use rustynumpy_core::ufunc::once_map::{Key, OnceMap};
@@ -41,7 +42,7 @@ struct IdentityHash {
 /// `create_identity_hash(key_len)`
 pub fn create<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let [key_len] = unpack(args, "create_identity_hash")?;
-    let key_len = c_int(key_len)?;
+    let key_len = parsed_int(key_len)?;
     // `NPY_MAXARGS` is 64.
     if !(1..64).contains(&key_len) {
         return Err(PyValueError::new_err("must have 1 to max-args keys."));

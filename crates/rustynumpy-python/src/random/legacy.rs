@@ -1,15 +1,15 @@
 //! `RandomState` and the functions that use its global instance: `mtrand.pyx`.
 
-use super::draw::{Param, distribution, draw, fill, given, to_arrays};
+use super::draw::{Param, distribution, draw, fill, given};
 use super::generator::{as_python_type, check_pvals, unsupported_dtype};
-use super::integers::{Method, integers};
+use super::integers::{self, Method};
 use super::sampling::{
     self, Choice, Multivariate, check_covariance, is_decomposition_of, prepare_multivariate_normal,
     shape_with,
 };
 use super::state::{self, Cached, Paired, Plain, State, session, state};
 use super::{
-    OrRaiseRandom, any_of, bitgens, c_integer, class_attributes, class_doc, docs, document,
+    OrRaiseRandom, bitgens, c_integer, class_attributes, class_doc, docs, document,
     document_attributes, dtype_of, elements, finish_functions, native, np, set_module, with_lock,
 };
 use crate::array::ctors::{Wanted, from_any};
@@ -20,7 +20,7 @@ use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::types::{PyInt, PySlice};
 use rustynumpy_core::dtype::ByteOrderChange;
 use rustynumpy_core::random_kernels::CBitGen;
-use rustynumpy_core::random_kernels::constraints::{Constraint, check_legacy_hypergeometric_total};
+use rustynumpy_core::random_kernels::constraints::Constraint;
 use rustynumpy_core::random_kernels::distributions::{
     random_gumbel, random_laplace, random_logistic, random_positive_int,
     random_standard_uniform_fill,
@@ -263,14 +263,15 @@ fn randint<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
         )?;
         descr = descr.new_byteorder(ByteOrderChange::Swap);
     }
+    if !integers::is_supported(&descr) {
+        return Err(unsupported_dtype(py, &descr, "randint"));
+    }
     let method = Method {
         use_masked: true,
         closed: false,
     };
-    match integers(&Plain(state(slf)), &descr, low, high, size, method)? {
-        Some(result) => as_python_type(result, size, Some(dtype)),
-        None => Err(unsupported_dtype(py, &descr, "randint")),
-    }
+    let result = integers::integers(&Plain(state(slf)), &descr, low, high, size, method)?;
+    as_python_type(result, size, Some(dtype))
 }
 
 fn random_integers<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
@@ -376,33 +377,7 @@ fn binomial<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
 }
 
 fn hypergeometric<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    let py = slf.py();
-    let ([ngood, nbad, nsample], [size]) =
-        args.parse_cython("hypergeometric", ["ngood", "nbad", "nsample"], ["size"])?;
-    let params = [
-        Param::int64(ngood, "ngood", Constraint::LegacyNonNegativeInboundsLong),
-        Param::int64(nbad, "nbad", Constraint::NonNegative),
-        Param::int64(nsample, "nsample", Constraint::Gte1),
-    ];
-    if let Some([good, bad, sample]) = to_arrays(py, &params)? {
-        let total = np(py)?.call_method1("add", (good, bad))?;
-        if any_of("less", &total, &sample)? {
-            check_legacy_hypergeometric_total([(0, 0, 1)]).or_raise()?;
-        }
-    } else {
-        let [good, bad, sample] = &params;
-        let params = (good.integer()?, bad.integer()?, sample.integer()?);
-        check_legacy_hypergeometric_total([params]).or_raise()?;
-    }
-    let source = Plain(state(slf));
-    draw(
-        py,
-        &source,
-        size,
-        None,
-        params,
-        |rng, [good, bad, sample]| legacy_random_hypergeometric(rng, good.i(), bad.i(), sample.i()),
-    )
+    sampling::hypergeometric(slf, args, true)
 }
 
 fn multivariate_normal<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {

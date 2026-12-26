@@ -313,7 +313,11 @@ impl PreparedReduce<'_> {
         // SAFETY: the caller provides the host if it is needed.
         let initial = unsafe { self.initial_value(&dtypes, is_empty)? };
         let inner = self.bind(&dtypes, iter.inner_strides())?;
-        let check = may_raise_fp_errors(inner.flags(), iter.transfer_flags());
+        // The cast of the first elements reports its errors, and they are found once more
+        // at the end.
+        let casts_first_elements = initial.is_none() && array.dtype != dtypes[0];
+        let check =
+            casts_first_elements || may_raise_fp_errors(inner.flags(), iter.transfer_flags());
         errstate::checked("reduce", check, || {
             let Some(result) = iter.operand(0) else {
                 return Err(Error::runtime("the result of a reduction is missing"));

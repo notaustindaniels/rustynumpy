@@ -14,11 +14,13 @@ use super::walk::{AxisPerm, Operand, Walk, compatible_strides, keep_order};
 use super::{IndexKind, dtype_of_new, shares_memory};
 use crate::alloc::{Allocated, sorted_stride_perm};
 use crate::dims::{Dims, MAXDIMS, product, shape_string};
+use crate::dtype::DType;
 use crate::error::{Error, Result};
 use crate::flags::{Casting, Order};
+use crate::nditer::{DiscoverDType, IterFlags, IterOperand, IterOptions, NdIter, OpFlags};
 use crate::overlap::{trivial_stride, trivially_iterable};
 use crate::raw::RawArray;
-use crate::transfer::{assign_array, to_new};
+use crate::transfer::{LoopFlags, assign_array, to_new};
 use crate::{errstate, index::prepare::Entry};
 use smallvec::SmallVec;
 
@@ -131,7 +133,7 @@ pub unsafe fn set(array: &RawArray, mut index: Index, value: &RawArray) -> Resul
                 assign_array(&view, value, None, Casting::Unsafe)
             }
             Selection::Masked(masked) => masked.set(value),
-            Selection::Fancy(fancy) => fancy.set(value),
+            Selection::Fancy(fancy) => fancy.set(value, None),
         }
     }
 }
@@ -181,10 +183,13 @@ impl Fancy<'_> {
     /// checked before anything is written. If an element is selected more than
     /// once, the last value wins, going by NumPy's order of iteration.
     ///
+    /// `discover` is needed for a value that holds objects if the dtype of the array has no
+    /// unit (see [`IterOptions::discover_dtype`]).
+    ///
     /// # Safety
     /// The array must be writable, `value` and the index arrays readable. Arrays
     /// holding objects require the host's interpreter lock.
-    pub unsafe fn set(&self, value: &RawArray) -> Result<()> {
+    pub unsafe fn set(&self, value: &RawArray, discover: Option<&DiscoverDType<'_>>) -> Result<()> {
         // SAFETY: forwarded.
         unsafe {
             let copied;
@@ -211,24 +216,95 @@ impl Fancy<'_> {
             })?;
             self.check_count(&axes)?;
             axes.check_size()?;
-            let converted;
-            let mut conversion = None;
-            let dtype = &self.array.dtype;
-            if self.inner().is_none() && source.dtype != *dtype {
-                // NumPy prepares for this before it checks the indices. It
-                // converts a value without dimensions right away, others in a
-                // buffer. Transposing the value gives it dimensions.
-                if source.ndim() == 0 && axes.consec == 0 {
-                    converted = to_new(source, dtype, Order::C)?;
-                    source = &converted;
-                } else {
-                    let aligned = source.is_aligned();
-                    conversion = Some(Mover::new(&source.dtype, dtype, aligned, false)?);
-                }
+            if self.inner().is_none() && source.dtype != self.array.dtype {
+                return self.convert_and_set(&axes, arrays, source, &strides, discover);
             }
             axes.check_indices(self.index, arrays)?;
-            self.scatter(&axes, source, &strides, conversion)
+            self.scatter(&axes, source, &strides)
         }
+    }
+
+    /// Assigns values of another dtype to single elements. An iterator converts them in a
+    /// buffer, so that nothing is written if one of the first few thousand is invalid. It also
+    /// has its own idea of what to convert them to if the dtype has no unit: that of the values.
+    ///
+    /// # Safety
+    /// As for [`set`](Self::set); neither the value nor the index arrays may overlap with the
+    /// array. `strides` are those of the value in the order of iteration.
+    unsafe fn convert_and_set(
+        &self,
+        axes: &FancyAxes,
+        arrays: &[Input],
+        value: &RawArray,
+        strides: &[isize],
+        discover: Option<&DiscoverDType<'_>>,
+    ) -> Result<()> {
+        let dtype = &self.array.dtype;
+        let intp = DType::intp();
+        let mut ops: SmallVec<[IterOperand; 4]> = self
+            .index
+            .positions()
+            .map(|position| IterOperand {
+                array: Some(RawArray::clone(&arrays[position])),
+                flags: OpFlags::READONLY | OpFlags::NBO | OpFlags::ALIGNED,
+                dtype: Some(intp.clone()),
+            })
+            .collect();
+        let count = ops.len();
+        // A value without axes is converted right away, but transposing it gives it some.
+        let array = match value.ndim() == 0 && axes.consec == 0 {
+            true => value.clone(),
+            false => value.with_layout(axes.fancy_shape(), &strides[..axes.nd_fancy]),
+        };
+        ops.push(IterOperand {
+            array: Some(array),
+            flags: OpFlags::READONLY,
+            dtype: Some(dtype.clone()),
+        });
+        let mut flags = IterFlags::EXTERNAL_LOOP
+            | IterFlags::BUFFERED
+            | IterFlags::DELAY_BUFALLOC
+            | IterFlags::GROWINNER
+            | IterFlags::REFS_OK
+            | IterFlags::ZEROSIZE_OK;
+        // NumPy guarantees logical order for the most common kind of index.
+        let keep_direction = count == 1 && axes.nd_fancy == 1;
+        flags.set(IterFlags::DONT_NEGATE_STRIDES, keep_direction);
+        let options = IterOptions {
+            discover_dtype: discover,
+            ..IterOptions::default()
+        };
+        // SAFETY: forwarded.
+        let mut iter = unsafe { NdIter::new(&ops, flags, Order::Keep, Casting::Unsafe, options)? };
+        // SAFETY: as above.
+        unsafe { axes.check_indices(self.index, arrays)? };
+        let whole = [self.array, value]
+            .iter()
+            .all(|a| is_like_uint(a.data, &a.shape, &a.strides, a.itemsize()));
+        let mover = Mover::new(&iter.dtypes()[count], dtype, self.array.is_aligned(), whole)?;
+        if axes.is_empty() {
+            return Ok(());
+        }
+        let may_raise = !iter.transfer_flags().contains(LoopFlags::NO_FP_ERRORS);
+        errstate::checked("cast", may_raise || mover.may_raise(), || {
+            iter.reset()?;
+            loop {
+                let run = (
+                    iter.data_ptrs(),
+                    iter.inner_strides(),
+                    iter.inner_size() as usize,
+                );
+                // SAFETY: the indices are in bounds, and the iterator gives as many values.
+                unsafe {
+                    with_mover!(&mover, item => {
+                        copy_run::<_, true>(item, run, self.base(), &axes.axes, false)?
+                    });
+                }
+                if !iter.iternext()? {
+                    return Ok(());
+                }
+            }
+        })
     }
 
     /// Like [`set`](Self::set) for a value that is not an array but fits into
@@ -255,7 +331,7 @@ impl Fancy<'_> {
                 true,
             ))?;
             axes.check_indices(self.index, arrays)?;
-            self.scatter(&axes, &value, &value.strides, None)
+            self.scatter(&axes, &value, &value.strides)
         }
     }
 
@@ -411,34 +487,19 @@ impl Fancy<'_> {
     }
 
     /// Writes values to the selected elements. `strides` are those of `value` in
-    /// the order of iteration. If there is a `conversion`, values pass through a
-    /// buffer.
+    /// the order of iteration.
     ///
     /// # Safety
     /// As for [`set`](Self::set); all indices must be in bounds, and the array
     /// must not overlap with the value or the index arrays.
-    unsafe fn scatter(
-        &self,
-        axes: &FancyAxes,
-        value: &RawArray,
-        strides: &[isize],
-        conversion: Option<Mover>,
-    ) -> Result<()> {
-        let buffered = conversion.is_some();
-        let mover = match conversion {
-            Some(conversion) => conversion,
-            None => self.mover_from(value)?,
-        };
+    unsafe fn scatter(&self, axes: &FancyAxes, value: &RawArray, strides: &[isize]) -> Result<()> {
+        let mover = self.mover_from(value)?;
         if axes.is_empty() {
             return Ok(());
         }
         // SAFETY: forwarded.
         errstate::checked("cast", mover.may_raise(), || unsafe {
-            if buffered {
-                self.convert_and_scatter(axes, &mover, value, strides)
-            } else {
-                self.copy::<true>(axes, &mover, value, strides, false)
-            }
+            self.copy::<true>(axes, &mover, value, strides, false)
         })
     }
 
@@ -537,7 +598,7 @@ impl Fancy<'_> {
         // SAFETY: as above.
         unsafe {
             with_mover!(mover, item => {
-                for_each_block(&mut outer, &axes.axes, check, &mut [0; BLOCK], |offsets, ptr, stride| {
+                let mut copy = |offsets: &[isize], ptr: *mut u8, stride: isize| {
                     for (i, &offset) in offsets.iter().enumerate() {
                         let shift = ptr as isize - other.data as isize + i as isize * stride;
                         loop {
@@ -555,75 +616,15 @@ impl Fancy<'_> {
                         }
                     }
                     Ok(())
-                })
-            })
-        }
-    }
-
-    /// Assigns values of another dtype to single elements. Like `nditer` this
-    /// converts them in batches, so that nothing is written if one of the first
-    /// few thousand is invalid.
-    ///
-    /// # Safety
-    /// As for [`scatter`](Self::scatter).
-    unsafe fn convert_and_scatter(
-        &self,
-        axes: &FancyAxes,
-        conversion: &Mover,
-        value: &RawArray,
-        strides: &[isize],
-    ) -> Result<()> {
-        /// Default buffer size of `nditer`.
-        const BATCH: usize = 8192;
-        let dtype = &self.array.dtype;
-        let itemsize = dtype.itemsize() as isize;
-        let batch = BATCH.min(product(axes.fancy_shape()) as usize);
-        let converted = Allocated::uninit(&[batch as isize], dtype.clone(), Order::C)?;
-        let whole = is_like_uint(
-            self.array.data,
-            &self.array.shape,
-            &self.array.strides,
-            dtype.itemsize(),
-        );
-        let mover = Mover::new(&converted.dtype, dtype, self.array.is_aligned(), whole)?;
-        let base = self.base();
-        let mut pending: Vec<isize> = Vec::with_capacity(batch);
-        // SAFETY: the converted elements are valid, and so are the offsets.
-        let write = |pending: &[isize]| unsafe {
-            with_mover!(&mover, item => {
-                for (i, &offset) in pending.iter().enumerate() {
-                    item.copy(converted.data.offset(i as isize * itemsize), base.offset(offset))?;
-                }
-                Ok(())
-            })
-        };
-        let mut walk = self.walk_items::<true>(axes, value.data, strides);
-        // SAFETY: forwarded; at most `batch` elements are pending at any time.
-        unsafe {
-            for_each_block(
-                &mut walk,
-                &axes.axes,
-                false,
-                &mut [0; BLOCK],
-                |offsets, ptr, stride| {
-                    let mut start = 0;
-                    while start < offsets.len() {
-                        let count = (offsets.len() - start).min(batch - pending.len());
-                        let from = ptr.offset(start as isize * stride);
-                        let to = converted.data.offset(pending.len() as isize * itemsize);
-                        with_mover!(conversion, item => item.run(from, stride, to, itemsize, count))?;
-                        pending.extend_from_slice(&offsets[start..start + count]);
-                        if pending.len() == batch {
-                            write(&pending)?;
-                            pending.clear();
-                        }
-                        start += count;
+                };
+                loop {
+                    for_each_block(outer.run(), &axes.axes, check, &mut [0; BLOCK], &mut copy)?;
+                    if !outer.advance() {
+                        return Ok(());
                     }
-                    Ok(())
-                },
-            )?;
+                }
+            })
         }
-        write(&pending)
     }
 }
 
@@ -682,65 +683,68 @@ fn operands<'a>(
     indices.chain([(other, strides)]).collect()
 }
 
-/// Turns indices into offsets from position 0, some at a time, and hands them to
-/// `f` together with a pointer to the corresponding elements of the operand that
-/// follows the index arrays in `walk`, and the stride between them.
+/// An inner loop: a pointer and a stride for each operand, and the number of elements.
+type Run<'a> = (&'a [*mut u8], &'a [isize], usize);
+
+/// Turns the indices of an inner loop into offsets from position 0, some at a time, and hands
+/// them to `f` together with a pointer to the corresponding elements of the operand that
+/// follows the index arrays, and the stride between them.
 ///
 /// # Safety
 /// The index arrays must be readable, and in bounds unless `check` is set.
 #[inline]
 unsafe fn for_each_block(
-    walk: &mut Walk,
+    (ptrs, strides, n): Run<'_>,
     axes: &[FancyAxis],
     check: bool,
     offsets: &mut [isize; BLOCK],
     mut f: impl FnMut(&[isize], *mut u8, isize) -> Result<()>,
 ) -> Result<()> {
-    loop {
-        let (ptrs, strides, n) = walk.run();
-        let mut start = 0;
-        while start < n {
-            let count = BLOCK.min(n - start);
-            let offsets = &mut offsets[..count];
-            offsets.fill(0);
-            for (axis, (ptr, &stride)) in axes.iter().zip(ptrs.iter().zip(strides)) {
-                // SAFETY: within the index array.
-                unsafe {
-                    let data = ptr.offset(start as isize * stride);
-                    let indices = Line { data, stride };
-                    if check {
-                        check_run(indices, count, axis.len, axis.number())?;
-                    }
-                    add_offsets(indices, axis.len, axis.stride, offsets);
+    let mut start = 0;
+    while start < n {
+        let count = BLOCK.min(n - start);
+        let offsets = &mut offsets[..count];
+        offsets.fill(0);
+        for (axis, (ptr, &stride)) in axes.iter().zip(ptrs.iter().zip(strides)) {
+            // SAFETY: within the index array.
+            unsafe {
+                let data = ptr.offset(start as isize * stride);
+                let indices = Line { data, stride };
+                if check {
+                    check_run(indices, count, axis.len, axis.number())?;
                 }
+                add_offsets(indices, axis.len, axis.stride, offsets);
             }
-            let stride = strides[axes.len()];
-            f(
-                offsets,
-                ptrs[axes.len()].wrapping_offset(start as isize * stride),
-                stride,
-            )?;
-            start += count;
         }
-        if !walk.advance() {
-            return Ok(());
-        }
+        let stride = strides[axes.len()];
+        f(
+            offsets,
+            ptrs[axes.len()].wrapping_offset(start as isize * stride),
+            stride,
+        )?;
+        start += count;
     }
+    Ok(())
 }
 
 /// Copies single elements between where the index arrays point and the last
-/// operand of `walk`.
+/// operand of an inner loop.
 ///
 /// # Safety
 /// As for [`for_each_block`]; the elements must be valid on both sides.
-unsafe fn copy_items<I: CopyItem, const SET: bool>(
+unsafe fn copy_run<I: CopyItem, const SET: bool>(
     item: &I,
-    walk: &mut Walk,
+    run: Run<'_>,
     base: *mut u8,
     axes: &[FancyAxis],
     check: bool,
 ) -> Result<()> {
     if let [axis] = axes {
+        let (ptrs, strides, n) = run;
+        let [indices, other] = [0, 1].map(|i| Line {
+            data: ptrs[i],
+            stride: strides[i],
+        });
         let items = Line {
             data: base,
             stride: axis.stride,
@@ -750,39 +754,45 @@ unsafe fn copy_items<I: CopyItem, const SET: bool>(
             len: axis.len,
             number: axis.number(),
         };
-        loop {
-            let (ptrs, strides, n) = walk.run();
-            let [indices, other] = [0, 1].map(|i| Line {
-                data: ptrs[i],
-                stride: strides[i],
-            });
-            // SAFETY: forwarded.
-            unsafe { copy_along_axis::<_, SET>(item, indices, n, axis, other)? };
-            if !walk.advance() {
-                return Ok(());
+        // SAFETY: forwarded.
+        return unsafe { copy_along_axis::<_, SET>(item, indices, n, axis, other) };
+    }
+    let copy = |offsets: &[isize], other: *mut u8, stride| {
+        for (i, &offset) in offsets.iter().enumerate() {
+            // SAFETY: forwarded; the offsets lead to elements of the array.
+            unsafe {
+                let selected = base.offset(offset);
+                let other = other.offset(i as isize * stride);
+                if SET {
+                    item.copy(other, selected)?;
+                } else {
+                    item.copy(selected, other)?;
+                }
             }
         }
-    }
-    // SAFETY: forwarded; the offsets lead to elements of the array.
-    unsafe {
-        for_each_block(
-            walk,
-            axes,
-            check,
-            &mut [0; BLOCK],
-            |offsets, other, stride| {
-                for (i, &offset) in offsets.iter().enumerate() {
-                    let selected = base.offset(offset);
-                    let other = other.offset(i as isize * stride);
-                    if SET {
-                        item.copy(other, selected)?;
-                    } else {
-                        item.copy(selected, other)?;
-                    }
-                }
-                Ok(())
-            },
-        )
+        Ok(())
+    };
+    // SAFETY: forwarded.
+    unsafe { for_each_block(run, axes, check, &mut [0; BLOCK], copy) }
+}
+
+/// [`copy_run`] for all inner loops of `walk`.
+///
+/// # Safety
+/// As for [`copy_run`].
+unsafe fn copy_items<I: CopyItem, const SET: bool>(
+    item: &I,
+    walk: &mut Walk,
+    base: *mut u8,
+    axes: &[FancyAxis],
+    check: bool,
+) -> Result<()> {
+    loop {
+        // SAFETY: forwarded.
+        unsafe { copy_run::<_, SET>(item, walk.run(), base, axes, check)? };
+        if !walk.advance() {
+            return Ok(());
+        }
     }
 }
 

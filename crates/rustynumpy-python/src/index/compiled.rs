@@ -3,14 +3,13 @@
 use crate::array::coercion;
 use crate::array::convert::check_copyswap;
 use crate::array::ctors::*;
-use crate::array::element::as_f64;
 use crate::prelude::*;
 use crate::scalar::api::unwrap_0d;
 use crate::support::convert::*;
 use crate::support::{detach_unless, foreign};
 use pyo3::exceptions::{PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::types::PyInt;
-use rustynumpy_core::compiled::{self, Bincount, BitOrder, Interpolation, Ordinate};
+use rustynumpy_core::compiled::{self, Bincount, BitOrder, Interpolation, Ordinate, PackedBits};
 use rustynumpy_core::dims::MAXDIMS;
 use rustynumpy_core::index;
 use rustynumpy_core::math::c128;
@@ -130,7 +129,7 @@ fn interpolate<'py, T: Ordinate>(
 }
 
 pub fn interp<'py>(_: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    interpolate::<f64>(args, "interp", as_f64)
+    interpolate::<f64>(args, "interp", |obj| obj.extract())
 }
 
 pub fn interp_complex<'py>(_: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
@@ -358,14 +357,13 @@ pub fn unpackbits<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'p
         None => BitOrder::Big,
     };
     let array = as_any_array(array)?;
+    let raw = array.raw();
+    // SAFETY: the array is valid.
+    let bits = unsafe { PackedBits::new(&raw, axis) }.or_raise()?;
     let count = count
         .filter(|count| !count.is_none())
         .map(int_arg)
         .transpose()?;
-    let raw = array.raw();
-    // SAFETY: the array is valid.
-    let result = detach_unless(py, false, raw.size(), || unsafe {
-        compiled::unpackbits(&raw, axis, count, order)
-    });
+    let result = detach_unless(py, false, raw.size(), || bits.unpack(count, order));
     as_class_of(&array, result.or_raise()?)
 }

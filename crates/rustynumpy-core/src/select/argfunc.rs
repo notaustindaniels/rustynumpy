@@ -170,6 +170,9 @@ unsafe fn fill<const MAX: bool>(
         Method::Numbers(_) => Scratch::if_needed(array, axis, len)?,
         _ => None,
     };
+    // Like NumPy, goes on with the next lane if two objects cannot be compared, and
+    // reports the last of these errors.
+    let mut error = None;
     lanes(&array.shape, axis, [(array.data, &array.strides)]).for_each(|[p], [step], n| {
         for i in 0..n as isize {
             let lane = p.wrapping_offset(i * step);
@@ -182,7 +185,11 @@ unsafe fn fill<const MAX: bool>(
                         scratch.load(lane, stride, len)?;
                         find(scratch.as_ptr(), len)
                     }
-                    (Method::Objects(vtable), _) => find_object::<MAX>(vtable, lane, stride, len)?,
+                    (Method::Objects(vtable), _) => find_object::<MAX>(vtable, lane, stride, len)
+                        .unwrap_or_else(|failure| {
+                            error = Some(failure);
+                            0
+                        }),
                     (Method::Strings(cmp), _) => find_string::<MAX>(cmp, lane, stride, len)?,
                 };
                 *out = index as isize;
@@ -190,7 +197,8 @@ unsafe fn fill<const MAX: bool>(
             }
         }
         Ok(())
-    })
+    })?;
+    error.map_or(Ok(()), Err)
 }
 
 /// A reference that is given up at the end of a scope.

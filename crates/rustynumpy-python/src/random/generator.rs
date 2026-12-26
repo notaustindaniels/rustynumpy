@@ -1,10 +1,10 @@
 //! `Generator` and `default_rng`: `_generator.pyx`.
 
-use super::draw::{Param, all, distribution, draw, fill, given, to_arrays};
-use super::integers::{Method, integers};
+use super::draw::{Param, distribution, draw, fill, given};
+use super::integers::{self, Method};
 use super::sampling::{
-    self, Choice, Multivariate, check_covariance, is_decomposition_of, prepare_multivariate_normal,
-    shape_with,
+    self, Choice, Multivariate, check_covariance, is_decomposition_of, joined_shape,
+    prepare_multivariate_normal, shape_with,
 };
 use super::state::{self, Cached, Plain, State, session, state};
 use super::{
@@ -21,13 +21,13 @@ use pyo3::basic::CompareOp;
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::types::{PyFloat, PyInt};
 use rustynumpy_core::random_kernels::constraints::{
-    Constraint, POISSON_LAM_MAX, check_hypergeometric, check_multinomial_pvals,
-    check_negative_binomial, check_negative_binomial_lam,
+    Constraint, POISSON_LAM_MAX, check_multinomial_pvals, check_negative_binomial,
+    check_negative_binomial_lam,
 };
 use rustynumpy_core::random_kernels::distributions::*;
 use rustynumpy_core::random_kernels::sampling::shuffle_raw;
 use rustynumpy_core::random_kernels::{
-    CBitGen, MvhgMethod, check_multivariate_hypergeometric, random_hypergeometric,
+    CBitGen, MvhgMethod, check_multivariate_hypergeometric,
     random_multivariate_hypergeometric_count, random_multivariate_hypergeometric_marginals,
 };
 use rustynumpy_core::raw::StridedLoop;
@@ -223,23 +223,26 @@ fn random_integers<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'p
         Some(high) => (low, high),
         None => (&zero, low),
     };
-    let method = Method {
-        use_masked: false,
-        closed: bool_arg(endpoint, false)?,
-    };
     let descr = match dtype {
         Some(dtype) => construct::from_object(dtype, false)?.dtype().clone(),
         None => dtype_of::<i64>(),
     };
-    let source = Plain(state(slf));
-    match integers(&source, &descr, low, high, size, method)? {
-        Some(result) => as_python_type(result, size, dtype),
-        None if !descr.is_native() => Err(PyValueError::new_err(
-            "Providing a dtype with a non-native byteorder is not supported. If you require \
-             platform-independent byteorder, call byteswap when required.",
-        )),
-        None => Err(unsupported_dtype(py, &descr, "integers")),
+    if !integers::is_supported(&descr) {
+        return Err(if descr.is_native() {
+            unsupported_dtype(py, &descr, "integers")
+        } else {
+            PyValueError::new_err(
+                "Providing a dtype with a non-native byteorder is not supported. If you require \
+                 platform-independent byteorder, call byteswap when required.",
+            )
+        });
     }
+    let method = Method {
+        use_masked: false,
+        closed: bool_arg(endpoint, false)?,
+    };
+    let result = integers::integers(&Plain(state(slf)), &descr, low, high, size, method)?;
+    as_python_type(result, size, dtype)
 }
 
 /// Turns a single number into an `int` or `bool` if the caller asked for one of
@@ -315,10 +318,6 @@ fn binomial<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
 fn negative_binomial<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let py = slf.py();
     let ([n, p], [size]) = args.parse_cython("negative_binomial", ["n", "p"], ["size"])?;
-    let params = [
-        Param::new(p, "p", Constraint::BoundedGt01),
-        Param::new(n, "n", Constraint::PositiveNotNan),
-    ];
     let source = Plain(state(slf));
     let sample = |params: [Param<'_, 'py>; 2]| {
         draw(py, &source, size, None, params, |rng, [n, p]| {
@@ -326,14 +325,18 @@ fn negative_binomial<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<
         })
     };
     let any = Constraint::None;
-    let Some([p, n]) = to_arrays(py, &params)? else {
-        let [p, n] = &params;
-        let (p, n) = (p.double()?, n.double()?);
+    let p_param = Param::new(p, "p", Constraint::BoundedGt01);
+    let n_param = Param::new(n, "n", Constraint::PositiveNotNan);
+    // Single numbers are read from arrays, too, so that they can be strings.
+    let (p, n) = (p_param.to_array(py)?, n_param.to_array(py)?);
+    if p.ndim() == 0 && n.ndim() == 0 {
+        // SAFETY: aligned arrays of `double` with one element.
+        let (p, n) = unsafe { (elements::<f64>(&p)[0], elements::<f64>(&n)[0]) };
         check_negative_binomial(n, p).or_raise()?;
         return sample([Param::known(n, "n", any), Param::known(p, "p", any)]);
-    };
-    params[1].check_array(&n)?;
-    params[0].check_array(&p)?;
+    }
+    n_param.check_array(&n)?;
+    p_param.check_array(&p)?;
     let number = |value: f64| PyFloat::new(py, value).into_any();
     let root = np(py)?.call_method1("sqrt", (&n,))?;
     let lam = number(1.0)
@@ -347,37 +350,7 @@ fn negative_binomial<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<
 }
 
 fn hypergeometric<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    let py = slf.py();
-    let ([ngood, nbad, nsample], [size]) =
-        args.parse_cython("hypergeometric", ["ngood", "nbad", "nsample"], ["size"])?;
-    let params = [
-        Param::int64(ngood, "ngood", Constraint::NonNegative),
-        Param::int64(nbad, "nbad", Constraint::NonNegative),
-        Param::int64(nsample, "nsample", Constraint::NonNegative),
-    ];
-    if let Some([good, bad, sample]) = to_arrays(py, &params)? {
-        const MAX: i64 = 1000000000;
-        if !all(&good, |good| good.i() < MAX) || !all(&bad, |bad| bad.i() < MAX) {
-            check_hypergeometric([(MAX, MAX, 0)]).or_raise()?;
-        }
-        let total = np(py)?.call_method1("add", (good, bad))?;
-        if any_of("less", &total, &sample)? {
-            check_hypergeometric([(0, 0, 1)]).or_raise()?;
-        }
-    } else {
-        let [good, bad, sample] = &params;
-        let params = (good.integer()?, bad.integer()?, sample.integer()?);
-        check_hypergeometric([params]).or_raise()?;
-    }
-    let source = Plain(state(slf));
-    draw(
-        py,
-        &source,
-        size,
-        None,
-        params,
-        |rng, [good, bad, sample]| random_hypergeometric(rng, good.i(), bad.i(), sample.i()),
-    )
+    sampling::hypergeometric(slf, args, false)
 }
 
 fn multivariate_normal<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
@@ -622,14 +595,14 @@ fn multivariate_hypergeometric<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyR
     let colors = unsafe { elements::<i64>(&colors) };
     check_multivariate_hypergeometric(colors, nsample, method).or_raise()?;
 
-    let mut shape = match given(size) {
-        None => Dims::new(),
+    let shape = match given(size) {
+        None => PyTuple::empty(py).into_any(),
         Some(size) if np.call_method1("isscalar", (size,))?.is_truthy()? => {
-            shape_arg(PyTuple::new(py, [size])?.as_any())?
+            PyTuple::new(py, [size])?.into_any()
         }
-        Some(size) => shape_arg(&py.get_type::<PyTuple>().call1((size,))?)?,
+        Some(size) => py.get_type::<PyTuple>().call1((size,))?,
     };
-    shape.push(colors.len() as isize);
+    let shape = joined_shape(&shape, colors.len() as isize)?;
     let result = PyArray::zeros(py, &shape, &dtype_of::<i64>(), Order::C)?;
     if colors.is_empty() {
         return Ok(result.into_any());

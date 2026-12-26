@@ -3,9 +3,10 @@
 
 use crate::index::compiled::add_docstring;
 use crate::prelude::*;
+use crate::support::convert::parsed_int;
 use crate::support::type_name_of;
 use crate::ufunc::{self, PyUfunc, UfuncMethods};
-use pyo3::exceptions::{PyOverflowError, PyRuntimeError, PyTypeError, PyValueError};
+use pyo3::exceptions::{PyRuntimeError, PyTypeError, PyValueError};
 use rustynumpy_core::loops;
 use rustynumpy_core::ufunc::{
     ArrayMethod, CoreSignature, Identity, LoopCtx, LoopFlags, LoopFn, Ufunc,
@@ -496,24 +497,6 @@ unsafe fn constant_42(args: &[*mut u8], dims: &[isize], steps: &[isize]) {
     }
 }
 
-/// An argument that `PyArg_ParseTuple` would read with the format `i`.
-fn int_arg(obj: &Obj<'_>) -> PyResult<i32> {
-    // SAFETY: a live object.
-    let value = unsafe { ffi::PyLong_AsLong(obj.as_ptr()) };
-    if value == -1
-        && let Some(err) = PyErr::take(obj.py())
-    {
-        return Err(err);
-    }
-    i32::try_from(value).map_err(|_| {
-        PyOverflowError::new_err(if value > 0 {
-            "signed integer is greater than maximum"
-        } else {
-            "signed integer is less than minimum"
-        })
-    })
-}
-
 /// An argument that has to be a ufunc.
 fn ufunc_arg<'a, 'py>(obj: &'a Obj<'py>) -> PyResult<&'a Bound<'py, PyUfunc>> {
     obj.cast().map_err(|_| {
@@ -538,7 +521,7 @@ fn test_signature<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'p
 
     args.no_keywords("test_signature")?;
     let [nin, nout, signature] = args.exactly::<3>("")?;
-    let (nin, nout) = (int_arg(nin)?, int_arg(nout)?);
+    let (nin, nout) = (parsed_int(nin)?, parsed_int(nout)?);
     let bytes = if let Ok(bytes) = signature.cast::<PyBytes>() {
         bytes.clone()
     } else if let Ok(text) = signature.cast::<PyString>() {

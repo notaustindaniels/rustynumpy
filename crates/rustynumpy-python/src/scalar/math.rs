@@ -21,7 +21,7 @@ use pyo3::impl_::trampoline::{
 };
 use pyo3::types::{PyComplex, PyFloat, PyInt};
 use rustynumpy_core::dtype::can_cast_safely;
-use rustynumpy_core::math::fpstatus::{FpFlags, capture};
+use rustynumpy_core::math::fpstatus::{FpFlags, capture, raise_invalid};
 use rustynumpy_core::math::{c64, c128, cmath, f16, half_ops, int, real};
 use rustynumpy_core::warn::{self, WarningKind};
 use std::ffi::c_int;
@@ -31,8 +31,6 @@ use std::marker::PhantomData;
 enum Outcome<T> {
     One(T),
     Two(T, T),
-    /// The type does not support the operator.
-    NotImplemented,
     NegativePower,
 }
 
@@ -65,6 +63,15 @@ fn ordered<T: PartialOrd>(a: T, b: T, op: CompareOp) -> bool {
         CompareOp::Gt => a > b,
         CompareOp::Ge => a >= b,
     }
+}
+
+/// Like the operators of C, those for the order raise the "invalid" flag for NaN.
+/// A ufunc that compares scalars in an object array reports it.
+fn ordered_floats<T: PartialOrd>(a: T, b: T, op: CompareOp) -> bool {
+    if !matches!(op, CompareOp::Eq | CompareOp::Ne) && a.partial_cmp(&b).is_none() {
+        raise_invalid();
+    }
+    ordered(a, b, op)
 }
 
 macro_rules! integers {
@@ -151,7 +158,9 @@ integers! { i8 u8 i16 u16 i32 u32 i64 u64 }
 
 /// The parts that all floating point types share. `$narrow` rounds a `f64`.
 macro_rules! float_value {
-    ($t:ty, $narrow:expr, $wide:expr, $binary:expr, $negative:path, $absolute:path) => {
+    (
+        $t:ty, $narrow:expr, $wide:expr, $binary:expr, $negative:path, $absolute:path, $compare:path
+    ) => {
         impl Value for $t {
             type Magnitude = $t;
 
@@ -206,7 +215,7 @@ macro_rules! float_value {
 
             #[inline(always)]
             fn compare(self, other: $t, op: CompareOp) -> bool {
-                ordered(self, other, op)
+                $compare(self, other, op)
             }
 
             #[inline]
@@ -231,7 +240,7 @@ fn float_binary<T: rustynumpy_core::math::Float>(op: Op, a: T, b: T) -> Outcome<
             let (quotient, remainder) = real::divmod(a, b);
             return Outcome::Two(quotient, remainder);
         }
-        _ => return Outcome::NotImplemented,
+        _ => unreachable!("not a binary operator of floats"),
     })
 }
 
@@ -242,14 +251,16 @@ fn half_binary(op: Op, a: f16, b: f16) -> Outcome<f16> {
         Op::subtract => half_ops::subtract(a, b),
         Op::multiply => half_ops::multiply(a, b),
         Op::divide => half_ops::divide(a, b),
-        Op::floor_divide => half_ops::floor_divide(a, b),
+        // Division by -0.0 has the flags of the remainder, too.
+        Op::floor_divide if b.to_bits() == 0 => half_ops::divide(a, b),
+        Op::floor_divide => half_ops::divmod(a, b).0,
         Op::remainder => half_ops::divmod(a, b).1,
         Op::power => half_ops::via_f32_2(a, b, real::power),
         Op::divmod => {
             let (quotient, remainder) = half_ops::divmod(a, b);
             return Outcome::Two(quotient, remainder);
         }
-        _ => return Outcome::NotImplemented,
+        _ => unreachable!("not a binary operator of floats"),
     })
 }
 
@@ -259,7 +270,8 @@ float_value!(
     f16::to_f64,
     half_binary,
     half_ops::negative,
-    half_ops::absolute
+    half_ops::absolute,
+    ordered
 );
 float_value!(
     f32,
@@ -267,7 +279,8 @@ float_value!(
     f64::from,
     float_binary,
     real::negative,
-    real::absolute
+    real::absolute,
+    ordered_floats
 );
 float_value!(
     f64,
@@ -275,7 +288,8 @@ float_value!(
     |x: f64| x,
     float_binary,
     real::negative,
-    real::absolute
+    real::absolute,
+    ordered_floats
 );
 
 macro_rules! complex_value {
@@ -318,7 +332,7 @@ macro_rules! complex_value {
                         Op::multiply => cmath::multiply(a, b),
                         Op::divide => cmath::divide(a, b),
                         Op::power => cmath::power(a, b),
-                        _ => return Outcome::NotImplemented,
+                        _ => unreachable!("not a binary operator of complex numbers"),
                     })
                 })
             }
@@ -344,8 +358,8 @@ macro_rules! complex_value {
             #[inline(always)]
             fn compare(self, other: $t, op: CompareOp) -> bool {
                 match self.re == other.re {
-                    true => ordered(self.im, other.im, op),
-                    false => ordered(self.re, other.re, op),
+                    true => ordered_floats(self.im, other.im, op),
+                    false => ordered_floats(self.re, other.re, op),
                 }
             }
 
@@ -585,7 +599,6 @@ fn binary<'py, K: Kind>(a: &Obj<'py>, b: &Obj<'py>, op: Op) -> PyResult<Obj<'py>
             let results = [create(py, K::NUM, first)?, create(py, K::NUM, second)?];
             Ok(PyTuple::new(py, results)?.into_any())
         }
-        Outcome::NotImplemented => not_implemented(py),
         Outcome::NegativePower => Err(PyValueError::new_err(
             "Integers to negative integer powers are not allowed.",
         )),
@@ -763,6 +776,11 @@ fn table<K: Kind>() -> ffi::PyNumberMethods {
             Some($kind::<Slot<K, { Op::$op as usize }>>)
         };
     }
+    macro_rules! undefined {
+        () => {
+            Some(slot!(binary |a: &Obj<'py>, _: &Obj<'py>| not_implemented(a.py())))
+        };
+    }
     let integer = K::NUM.is_integer();
     // SAFETY: null slots are valid; they are inherited from `generic`.
     let mut table: ffi::PyNumberMethods = unsafe { std::mem::zeroed() };
@@ -780,6 +798,12 @@ fn table<K: Kind>() -> ffi::PyNumberMethods {
     table.nb_int = Some(unaryfunc::<Slot<K, INT>>);
     table.nb_float = Some(unaryfunc::<Slot<K, FLOAT>>);
     table.nb_bool = Some(inquiry::<Slot<K, 0>>);
+    if K::NUM.is_complex() {
+        // Null would mean to inherit those of `generic`, which ask the ufuncs.
+        table.nb_remainder = undefined!();
+        table.nb_divmod = undefined!();
+        table.nb_floor_divide = undefined!();
+    }
     if integer {
         table.nb_index = Some(unaryfunc::<Slot<K, INT>>);
         table.nb_invert = op!(unaryfunc, invert);

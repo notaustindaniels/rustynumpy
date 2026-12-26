@@ -5,7 +5,7 @@ use crate::array::{coercion, compare, shape as shapes};
 use crate::index::mapping::{Keep, push_items, unpack_tuple};
 use crate::prelude::*;
 use crate::scalar::api::from_memory;
-use crate::support::{Instance, StaticType, leak_table};
+use crate::support::{Instance, StaticType, leak_table, slots};
 use pyo3::basic::CompareOp;
 use pyo3::exceptions::PyTypeError;
 use rustynumpy_core::index::{
@@ -230,7 +230,7 @@ pub fn init(py: Python<'_>) -> PyResult<()> {
                 t.tp_iternext = Some(slot!(next PyAny, next));
                 t.tp_methods = methods!(PyAny { "__array__" => array, "copy" => copy });
                 t.tp_getset =
-                    getset!(PyAny { "base" => base; "index" => index; "coords" => coords; });
+                    getset!(PyAny { "base" => base, set slots::readonly; "index" => index; "coords" => coords; });
             },
         )
     }

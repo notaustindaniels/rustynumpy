@@ -86,6 +86,7 @@ fn install_host() {
             release: decref,
             none: || unreachable!(),
             getitem: |_, _| unreachable!(),
+            scalar: |_, _| unreachable!(),
             setitem: |_, _, _| unreachable!(),
             is_true: |_| unreachable!(),
             unary: |_, _| unreachable!(),

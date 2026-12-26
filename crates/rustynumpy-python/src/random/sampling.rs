@@ -3,8 +3,9 @@
 //! some errors, which `legacy` selects.
 
 use super::draw::{Bits, Param, all, draw, given, to_arrays};
+use super::integers::to_integer;
 use super::state::{Paired, Plain, locked, session, state};
-use super::{OrRaiseRandom, any_of, c_integer, dtype_of, elements, np};
+use super::{OrRaiseRandom, any_of, c_integer, dtype_of, elements, is_empty_size, np, product};
 use crate::array::ctors::{Wanted, as_array_of, ensure_array, from_any};
 use crate::prelude::*;
 use crate::support::convert::{bool_arg, normalize_axis, python_int_arg, shape_arg};
@@ -16,10 +17,14 @@ use pyo3::types::{PyInt, PySlice};
 use rustynumpy_core::random_kernels::bounded::{random_bytes, random_interval};
 use rustynumpy_core::random_kernels::constraints::{Constraint, check_triangular, kahan_sum};
 use rustynumpy_core::random_kernels::distributions::{random_triangular, random_uniform};
+use rustynumpy_core::random_kernels::legacy::legacy_random_hypergeometric;
 use rustynumpy_core::random_kernels::sampling::{
-    self, P_TOLERANCE_F16, P_TOLERANCE_F32, P_TOLERANCE_F64, shuffle_raw, shuffle_with,
+    self, P_TOLERANCE_F16, P_TOLERANCE_F32, P_TOLERANCE_F64, check_nonzero_count, shuffle_raw,
+    shuffle_with,
 };
-use rustynumpy_core::random_kernels::{ChoiceOptions, legacy_dirichlet, random_dirichlet};
+use rustynumpy_core::random_kernels::{
+    ChoiceOptions, legacy_dirichlet, random_dirichlet, random_hypergeometric,
+};
 use rustynumpy_core::raw::{StridedLoop, contiguity};
 
 /// `isinstance(x, (int, np.integer))`
@@ -36,21 +41,23 @@ pub fn is_integer(x: &Obj<'_>) -> PyResult<bool> {
 ///     shape = tuple(size) + (last,)
 /// ```
 pub fn shape_with(size: Option<&Obj<'_>>, last: isize) -> PyResult<Dims> {
-    let mut shape = match given(size) {
-        None => Dims::new(),
-        Some(size) => {
-            let py = size.py();
-            // SAFETY: a plain C API call on a live object.
-            let index =
-                unsafe { Bound::from_owned_ptr_or_err(py, ffi::PyNumber_Index(size.as_ptr())) };
-            match index {
-                Ok(index) => shape_arg(&index)?,
-                Err(_) => shape_arg(&py.get_type::<PyTuple>().call1((size,))?)?,
-            }
-        }
+    let Some(size) = given(size) else {
+        return Ok(Dims::from_slice(&[last]));
     };
-    shape.push(last);
-    Ok(shape)
+    let py = size.py();
+    // SAFETY: a plain C API call on a live object.
+    let index = unsafe { Bound::from_owned_ptr_or_err(py, ffi::PyNumber_Index(size.as_ptr())) };
+    let shape = match index {
+        Ok(index) => PyTuple::new(py, [index])?.into_any(),
+        Err(_) => py.get_type::<PyTuple>().call1((size,))?,
+    };
+    joined_shape(&shape, last)
+}
+
+/// `shape + (last,)`
+pub fn joined_shape(shape: &Obj<'_>, last: isize) -> PyResult<Dims> {
+    let last = PyTuple::new(shape.py(), [last])?;
+    shape_arg(&shape.add(last)?)
 }
 
 /// `bytes(length)`
@@ -150,6 +157,71 @@ pub fn triangular<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py
         }
     }
     sample([&left, &mode, &right].map(|param| Param::new(param, "", any)))
+}
+
+/// `hypergeometric(ngood, nbad, nsample, size=None)`
+pub fn hypergeometric<'py>(
+    slf: &Obj<'py>,
+    args: &Args<'_, 'py>,
+    legacy: bool,
+) -> PyResult<Obj<'py>> {
+    const MAX: i64 = 1000000000;
+    let py = slf.py();
+    let (given, [size]) =
+        args.parse_cython("hypergeometric", ["ngood", "nbad", "nsample"], ["size"])?;
+    let (for_good, for_sample) = if legacy {
+        (Constraint::LegacyNonNegativeInboundsLong, Constraint::Gte1)
+    } else {
+        (Constraint::NonNegative, Constraint::NonNegative)
+    };
+    let params = |[good, bad, sample]: [_; 3]| {
+        [
+            Param::int64(good, "ngood", for_good),
+            Param::int64(bad, "nbad", Constraint::NonNegative),
+            Param::int64(sample, "nsample", for_sample),
+        ]
+    };
+    let too_many = || PyValueError::new_err(format!("both ngood and nbad must be less than {MAX}"));
+    let too_few = || PyValueError::new_err("ngood + nbad < nsample");
+
+    // They are converted only once, because that can give a warning.
+    let given = params(given);
+    let [good, bad, sample] = if let Some([good, bad, sample]) = to_arrays(py, &given)? {
+        let is_small = |array| all(array, |n| n.i() < MAX);
+        if !legacy && !(is_small(&good) && is_small(&bad)) {
+            return Err(too_many());
+        }
+        let total = np(py)?.call_method1("add", (&good, &bad))?;
+        if any_of("less", &total, &sample)? {
+            return Err(too_few());
+        }
+        [good, bad, sample].map(Bound::into_any)
+    } else {
+        let [good, bad, sample] = &given;
+        let (good, bad, sample) = (good.integer()?, bad.integer()?, sample.integer()?);
+        if !legacy && (good >= MAX || bad >= MAX) {
+            return Err(too_many());
+        }
+        if good.wrapping_add(bad) < sample {
+            return Err(too_few());
+        }
+        [good, bad, sample].map(|n| PyInt::new(py, n).into_any())
+    };
+    let random = if legacy {
+        legacy_random_hypergeometric
+    } else {
+        random_hypergeometric
+    };
+    let params = params([&good, &bad, &sample]);
+    let source = Plain(state(slf));
+    draw(
+        py,
+        &source,
+        size,
+        None,
+        params,
+        |rng, [good, bad, sample]| random(rng, good.i(), bad.i(), sample.i()),
+    )
 }
 
 /// `dirichlet(alpha, size=None)`
@@ -432,13 +504,7 @@ pub fn choice<'py>(slf: &Obj<'py>, args: Choice<'_, 'py>, legacy: bool) -> PyRes
         PyValueError::new_err(if legacy { old } else { new })
     };
     let size = given(args.size);
-    let wants_samples = || -> PyResult<bool> {
-        match size.map(shape_arg) {
-            None => Ok(true),
-            Some(Ok(shape)) => Ok(!shape.contains(&0)),
-            Some(Err(_)) => np.call_method1("prod", (size,))?.ne(0),
-        }
-    };
+    let wants_samples = || size.map_or(Ok(true), |size| Ok::<_, PyErr>(!is_empty_size(size)?));
 
     let a = np
         .call_method1("asarray", (args.a,))?
@@ -473,13 +539,7 @@ pub fn choice<'py>(slf: &Obj<'py>, args: Choice<'_, 'py>, legacy: bool) -> PyRes
                 "a must be a positive integer unless no samples are taken",
             ));
         }
-        len.extract::<i64>().map_err(|err| {
-            if err.is_instance_of::<PyOverflowError>(py) {
-                PyValueError::new_err("high is out of bounds for int64")
-            } else {
-                err
-            }
-        })?
+        to_integer(&len)?
     } else {
         if legacy && a.ndim() != 1 {
             return Err(PyValueError::new_err("a must be 1-dimensional"));
@@ -489,7 +549,7 @@ pub fn choice<'py>(slf: &Obj<'py>, args: Choice<'_, 'py>, legacy: bool) -> PyRes
                 .as_any()
                 .get_item(axis)?
                 .extract()?,
-            None => a.dims()[0] as i64,
+            None => a.dims()[0],
         };
         if len == 0 && wants_samples()? {
             return Err(error(
@@ -497,12 +557,24 @@ pub fn choice<'py>(slf: &Obj<'py>, args: Choice<'_, 'py>, legacy: bool) -> PyRes
                 "a cannot be empty unless no samples are taken",
             ));
         }
-        len
+        len as i128
     };
 
     let p = match given(args.p) {
         Some(p) => Some(probabilities(p, population, &error)?),
         None => None,
+    };
+    let total = match size {
+        None => 1,
+        Some(size) => match shape_arg(size) {
+            Ok(shape) => product(&shape),
+            // What is wrong with the size is found when the array is made.
+            Err(_) => {
+                let kwargs = PyDict::new(py);
+                kwargs.set_item("dtype", np.getattr("intp")?)?;
+                np.call_method("prod", (size,), Some(&kwargs))?.extract()?
+            }
+        },
     };
     let options = ChoiceOptions {
         replace: bool_arg(args.replace, true)?,
@@ -513,24 +585,13 @@ pub fn choice<'py>(slf: &Obj<'py>, args: Choice<'_, 'py>, legacy: bool) -> PyRes
             .as_ref()
             .map_or(P_TOLERANCE_F64, |&(_, tolerance)| tolerance),
     };
-    let shape = match size {
-        None => Dims::new(),
-        Some(size) => shape_arg(size).map_err(|err| {
-            // The error of `np.prod` comes first.
-            let dtype = [("dtype", np.getattr("intp"))];
-            let prod = dtype.into_iter().try_for_each(|(name, dtype)| {
-                let kwargs = PyDict::new(py);
-                kwargs.set_item(name, dtype?)?;
-                np.call_method("prod", (size,), Some(&kwargs)).map(drop)
-            });
-            prod.err().unwrap_or(err)
-        })?,
-    };
-    if !options.replace {
-        let total = shape
-            .iter()
-            .fold(1, |total: isize, &dim| total.wrapping_mul(dim)) as i64;
-        if total > population {
+    if options.replace {
+        // The checks of `integers`, which computes another product.
+        if p.is_none() && wants_samples()? && population > 1 << 63 {
+            return Err(PyValueError::new_err("high is out of bounds for int64"));
+        }
+    } else {
+        if total as i128 > population {
             return Err(error(
                 "Cannot take a larger sample than population when 'replace=False'",
                 "Cannot take a larger sample than population when replace is False",
@@ -542,38 +603,60 @@ pub fn choice<'py>(slf: &Obj<'py>, args: Choice<'_, 'py>, legacy: bool) -> PyRes
                 "negative dimensions are not allowed",
             ));
         }
+        if let Some(p) = options.p {
+            check_nonzero_count(p, total as usize).or_raise()?;
+        } else if population > i64::MAX as i128 && !legacy {
+            return Err(PyOverflowError::new_err(
+                "Python int too large to convert to C long",
+            ));
+        }
     }
 
-    let indices = PyArray::empty(py, &shape, &dtype_of::<i64>(), Order::C)?;
-    if indices.size() != 0 {
-        // SAFETY: a new contiguous array of this type, which nobody else has.
-        let values =
-            unsafe { std::slice::from_raw_parts_mut(indices.data().cast::<i64>(), indices.size()) };
-        let choose = if legacy {
-            sampling::legacy_choice
+    // Without probabilities, a choice without replacement is a reshaped array.
+    let is_view = !options.replace && p.is_none();
+    let empty = PyTuple::empty(py).into_any();
+    let shape = size.unwrap_or(&empty);
+    let mut indices = if is_view && legacy {
+        let population = slf.call_method1("permutation", (population,))?;
+        population.get_item(PySlice::new(py, 0, total, 1))?
+    } else {
+        let shape = if is_view {
+            Dims::from_slice(&[total])
         } else {
-            sampling::choice
+            shape_arg(shape)?
         };
-        session(py, &Plain(state(slf)), true, |rng| {
-            choose(rng, population as usize, &options, values)
-        })?
-        .or_raise()?;
+        let indices = PyArray::empty(py, &shape, &dtype_of::<i64>(), Order::C)?;
+        if indices.size() != 0 {
+            // SAFETY: a new contiguous array of this type, which nobody else has.
+            let values = unsafe {
+                std::slice::from_raw_parts_mut(indices.data().cast::<i64>(), indices.size())
+            };
+            let choose = if legacy {
+                sampling::legacy_choice
+            } else {
+                sampling::choice
+            };
+            session(py, &Plain(state(slf)), true, |rng| {
+                choose(rng, population as usize, &options, values)
+            })?
+            .or_raise()?;
+        }
+        indices.into_any()
+    };
+    if is_view {
+        indices = indices.call_method1("reshape", (shape,))?;
     }
 
-    let indices = if size.is_none() {
-        // SAFETY: the only element of the array.
-        PyInt::new(py, unsafe { indices.data().cast::<i64>().read() }).into_any()
-    } else if a.ndim() == 0 {
-        indices.into_any()
-    } else if indices.ndim() == 0 && a.ndim() == 1 {
+    if size.is_none() {
+        indices = indices.call_method1("item", (0,))?;
+    }
+    if a.ndim() == 0 {
+        return Ok(indices);
+    }
+    if size.is_some() && a.ndim() == 1 && indices.cast::<PyArray>()?.ndim() == 0 {
         let result = PyArray::empty(py, &[], a.dtype(), Order::C)?;
         result.set_item(PyTuple::empty(py), a.get_item(indices)?)?;
         return Ok(result.into_any());
-    } else {
-        indices.into_any()
-    };
-    if a.ndim() == 0 {
-        return Ok(indices);
     }
     if legacy {
         return a.get_item(indices);
@@ -590,7 +673,7 @@ pub fn choice<'py>(slf: &Obj<'py>, args: Choice<'_, 'py>, legacy: bool) -> PyRes
 /// Checks the argument `p` of `choice`. Also returns how far the sum may be off.
 fn probabilities<'py>(
     p: &Obj<'py>,
-    population: i64,
+    population: i128,
     error: &dyn Fn(&'static str, &'static str) -> PyErr,
 ) -> PyResult<(Arr<'py>, f64)> {
     let len = p.len()?;
@@ -608,7 +691,7 @@ fn probabilities<'py>(
         ));
     }
     debug_assert_eq!(len, p.size());
-    if p.size() as i64 != population {
+    if p.size() as i128 != population {
         return Err(error(
             "'a' and 'p' must have same size",
             "a and p must have same size",

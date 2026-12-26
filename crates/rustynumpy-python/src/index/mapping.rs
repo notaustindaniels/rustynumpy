@@ -306,7 +306,7 @@ pub fn assign_subscript<'py>(
     }
     if !kind.intersects(IndexKind::FANCY | IndexKind::SCALAR_ARRAY | IndexKind::BOOL)
         && kind != IndexKind::INTEGER
-        && !check_exact(slf, &crate::array::ARRAY_TYPE)
+        && !slf.is_base_class()
     {
         // Subclasses may have their own ideas about what is being assigned to.
         let view = slf.as_any().get_item(key)?;
@@ -319,10 +319,14 @@ pub fn assign_subscript<'py>(
     match index.select(&raw).or_raise()? {
         // SAFETY: a writeable element of the array.
         Selection::Element(item) => unsafe { coercion::pack(&raw.dtype, value, item) },
-        // SAFETY: a view of a writeable array.
-        Selection::View(view) | Selection::CopiedView(view) => unsafe {
-            assign::copy_object_to(&view, value)
-        },
+        Selection::View(view) | Selection::CopiedView(view) => {
+            if slf.is_base_class() {
+                // SAFETY: a view of a writeable array.
+                unsafe { assign::copy_object_to(&view, value) }
+            } else {
+                assign::copy_object(&view_of(slf, &view, true)?, value)
+            }
+        }
         Selection::Masked(masked) => {
             let value = value_array(slf, value)?;
             let value = value.raw();
@@ -343,21 +347,29 @@ pub fn assign_subscript<'py>(
             let value = value.raw();
             let needs_api = raw.dtype.needs_api() || value.dtype.needs_api();
             let size: usize = keep.iter().map(|array| array.size()).sum();
-            // SAFETY: as above.
-            detach_unless(py, needs_api, size, || unsafe { fancy.set(&value) }).or_raise()
+            let discover = coercion::discover_for_iterator(py);
+            let set = || {
+                // SAFETY: as above.
+                unsafe { fancy.set(&value, Some(&discover)) }
+            };
+            detach_unless(py, needs_api, size, set).or_raise()
         }
     }
 }
 
 /// `arr[i]` through the sequence protocol, as iteration uses it (`array_item`).
 pub fn item<'py>(slf: &Arr<'py>, i: isize) -> PyResult<Obj<'py>> {
-    let raw = slf.raw();
-    let view = index::item(&raw, i).or_raise()?;
-    if raw.ndim() == 1 {
+    if slf.ndim() == 1 {
+        let view = index::item(&slf.raw(), i).or_raise()?;
         // SAFETY: an element of the array.
         return unsafe { from_memory(view.data, slf.descr(), Some(slf.as_any())) };
     }
-    view_of(slf, &view, true).map(Bound::into_any)
+    row(slf, i).map(Bound::into_any)
+}
+
+/// `arr[i, ...]`, which is an array of the same class (`array_item_asarray`).
+pub fn row<'py>(slf: &Arr<'py>, i: isize) -> PyResult<Arr<'py>> {
+    view_of(slf, &index::item(&slf.raw(), i).or_raise()?, true)
 }
 
 /// `arr[i] = value` through the sequence protocol, which only C code uses
@@ -367,16 +379,12 @@ pub fn assign_item<'py>(slf: &Arr<'py>, i: isize, value: Option<&Obj<'py>>) -> P
         return Err(PyValueError::new_err("cannot delete array elements"));
     };
     slf.require_writeable("assignment destination")?;
-    let raw = slf.raw();
-    let view = index::item(&raw, i).or_raise()?;
-    // SAFETY: a writeable element or view of the array.
-    unsafe {
-        if raw.ndim() == 1 {
-            coercion::pack(&raw.dtype, value, view.data)
-        } else {
-            assign::copy_object_to(&view, value)
-        }
+    if slf.ndim() == 1 {
+        let view = index::item(&slf.raw(), i).or_raise()?;
+        // SAFETY: a writeable element of the array.
+        return unsafe { coercion::pack(&view.dtype, value, view.data) };
     }
+    assign::copy_object(&row(slf, i)?, value)
 }
 
 /// `arr[key]` as an array, whatever the class of `arr` makes of it

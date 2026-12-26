@@ -489,7 +489,8 @@ pub enum PyTimedeltaValue {
     Timedelta {
         /// -999999999 to 999999999
         days: i32,
-        /// 0 to 86399
+        /// 0 to 86399, or any number of them for a hash in units finer than picoseconds,
+        /// which are not split into days
         seconds: i32,
         /// 0 to 999999
         microseconds: i32,

@@ -11,7 +11,7 @@ pub mod user;
 
 use crate::prelude::*;
 use crate::support::docs::document;
-use crate::support::{StaticType, leak_table};
+use crate::support::{StaticType, leak_table, slots};
 use crate::{docs, scalar};
 use pyo3::exceptions::PyTypeError;
 use rustynumpy_core::dtype::{DTypeClass, Detail, Field, ItemFlags};
@@ -168,18 +168,23 @@ pub enum AbstractClass {
     Integer,
     Float,
     Complex,
+    /// `np.dtype` itself.
+    Any,
 }
 
 impl AbstractClass {
-    /// `None` if `ty` is no abstract class, or `np.dtype` itself.
+    /// `None` if `ty` is no abstract class.
     pub fn from_object(ty: &Obj<'_>) -> Option<AbstractClass> {
-        [Self::Integer, Self::Float, Self::Complex]
+        [Self::Integer, Self::Float, Self::Complex, Self::Any]
             .into_iter()
             .find(|class| class.storage().as_ptr().cast() == ty.as_ptr())
     }
 
     fn storage(self) -> &'static StaticType<DTypeMetaObject> {
-        &ABSTRACT_CLASSES[self as usize]
+        match self {
+            Self::Any => &DESCR_TYPE,
+            class => &ABSTRACT_CLASSES[class as usize],
+        }
     }
 
     pub fn object<'py>(self, py: Python<'py>) -> Bound<'py, PyType> {
@@ -405,14 +410,14 @@ pub fn init(py: Python<'_>) -> PyResult<()> {
             } class { "__class_getitem__" => methods::class_getitem });
             t.tp_methods = document(methods, docs::DTYPE);
             t.tp_getset = getset!(PyDescr {
-                "type" => methods::type_;
-                "kind" => methods::kind;
-                "char" => methods::char;
-                "num" => methods::num;
-                "byteorder" => methods::byteorder;
-                "itemsize" => methods::itemsize;
-                "alignment" => methods::alignment;
-                "flags" => methods::flags;
+                "type" => methods::type_, set slots::readonly;
+                "kind" => methods::kind, set slots::readonly;
+                "char" => methods::char, set slots::readonly;
+                "num" => methods::num, set slots::readonly;
+                "byteorder" => methods::byteorder, set slots::readonly;
+                "itemsize" => methods::itemsize, set slots::readonly;
+                "alignment" => methods::alignment, set slots::readonly;
+                "flags" => methods::flags, set slots::readonly;
                 "subdtype" => methods::subdtype;
                 "descr" => methods::descr;
                 "str" => methods::typestr;
@@ -518,8 +523,8 @@ pub fn init(py: Python<'_>) -> PyResult<()> {
                 |t| {
                     if num == TypeNum::VString {
                         t.tp_getset = getset!(PyDescr {
-                            "na_object" => methods::na_object;
-                            "coerce" => methods::coerce;
+                            "na_object" => methods::na_object, set slots::readonly;
+                            "coerce" => methods::coerce, set slots::readonly;
                         });
                     }
                 },

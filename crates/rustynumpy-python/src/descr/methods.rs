@@ -391,8 +391,8 @@ pub fn richcompare<'py>(slf: &Descr<'py>, other: &Obj<'py>, op: CompareOp) -> Py
     boolean(
         py,
         match op {
-            CompareOp::Eq => a.equiv(b),
-            CompareOp::Ne => !a.equiv(b),
+            CompareOp::Eq => a == b,
+            CompareOp::Ne => a != b,
             CompareOp::Lt => !a.equiv(b) && castable(a, b),
             CompareOp::Le => castable(a, b),
             CompareOp::Gt => !a.equiv(b) && castable(b, a),
@@ -735,9 +735,10 @@ pub fn setstate<'py>(slf: &Descr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py
     if !fields.is_none() && !fields.is_instance_of::<PyDict>() {
         return Err(bad_state("non-dict fields in Numpy dtype unpickling"));
     }
+    // The order of this machine always becomes `=`, unlike in `newbyteorder`.
     let order = match endian {
-        b'<' => ByteOrderChange::Little,
-        b'>' => ByteOrderChange::Big,
+        b'<' if cfg!(target_endian = "big") => ByteOrderChange::Little,
+        b'>' if cfg!(target_endian = "little") => ByteOrderChange::Big,
         b'|' => ByteOrderChange::Ignore,
         _ => ByteOrderChange::Native,
     };
@@ -848,7 +849,7 @@ fn unpickle_subarray(subarray: &Obj<'_>) -> PyResult<DType> {
     } else {
         return Err(bad_state("incorrect subarray shape in __setstate__"));
     };
-    DType::subarray(base.dtype().clone(), &shape).or_raise()
+    DType::block(base.dtype().clone(), &shape).or_raise()
 }
 
 fn unpickle_fields(names: &Bound<'_, PyTuple>, fields: &Bound<'_, PyDict>) -> PyResult<Vec<Field>> {

@@ -7,6 +7,7 @@ use pyo3::exceptions::{PyOverflowError, PyTypeError, PyValueError};
 use rustynumpy_core::dims::MAXDIMS;
 use rustynumpy_core::dtype::ByteOrderChange;
 use rustynumpy_core::flags::{ClipMode, CorrelateMode, SearchSide, SortFlags};
+use std::ffi::{c_long, c_longlong};
 
 /// `PyArray_PyIntAsIntp`: anything with `__index__`, except bools.
 #[inline]
@@ -59,8 +60,8 @@ pub fn c_int_arg_or(obj: &Obj<'_>, message: &'static str) -> PyResult<i32> {
         .map_err(|_| PyValueError::new_err("integer won't fit into a C int"))
 }
 
-/// `PyArray_PythonPyIntFromInt`: what `PyArg_Parse` does for `i`. Bools count as
-/// integers here.
+/// `PyArray_PythonPyIntFromInt`: almost what `PyArg_Parse` does for `i` (see
+/// [`parsed_int`]), but with other messages. Bools count as integers here.
 pub fn python_int_arg(obj: &Obj<'_>) -> PyResult<i32> {
     // SAFETY: plain C API calls on live objects.
     unsafe {
@@ -76,6 +77,56 @@ pub fn python_int_arg(obj: &Obj<'_>) -> PyResult<i32> {
         i32::try_from(value)
             .map_err(|_| PyOverflowError::new_err("Python int too large to convert to C int"))
     }
+}
+
+/// Converts an integer with a function of CPython that returns -1 if it fails.
+fn parsed<T: PartialEq + From<i8>>(
+    obj: &Obj<'_>,
+    convert: unsafe extern "C" fn(*mut ffi::PyObject) -> T,
+) -> PyResult<T> {
+    // SAFETY: a live object, and the interpreter is attached.
+    let value = unsafe { convert(obj.as_ptr()) };
+    if value == T::from(-1)
+        && let Some(err) = PyErr::take(obj.py())
+    {
+        return Err(err);
+    }
+    Ok(value)
+}
+
+/// An argument that NumPy leaves to `PyArg_ParseTupleAndKeywords` with the format `i`, which
+/// has messages of its own.
+pub fn parsed_int(obj: &Obj<'_>) -> PyResult<i32> {
+    let value = parsed_long(obj)?;
+    i32::try_from(value).map_err(|_| {
+        PyOverflowError::new_err(match value {
+            ..0 => "signed integer is less than minimum",
+            _ => "signed integer is greater than maximum",
+        })
+    })
+}
+
+/// The format `l`. See [`parsed_int`].
+pub fn parsed_long(obj: &Obj<'_>) -> PyResult<c_long> {
+    parsed(obj, ffi::PyLong_AsLong)
+}
+
+/// The format `L`. See [`parsed_int`].
+pub fn parsed_long_long(obj: &Obj<'_>) -> PyResult<c_longlong> {
+    parsed(obj, ffi::PyLong_AsLongLong)
+}
+
+/// The format `n`. See [`parsed_int`].
+pub fn parsed_ssize(obj: &Obj<'_>) -> PyResult<isize> {
+    // SAFETY: returns a new reference or fails.
+    let index =
+        unsafe { Bound::from_owned_ptr_or_err(obj.py(), ffi::PyNumber_Index(obj.as_ptr()))? };
+    parsed_index(&index)
+}
+
+/// `PyLong_AsSsize_t`, which does not take anything but integers.
+pub fn parsed_index(obj: &Obj<'_>) -> PyResult<isize> {
+    parsed(obj, ffi::PyLong_AsSsize_t)
 }
 
 /// `dimension_from_scalar`

@@ -1,5 +1,47 @@
-"""Elementwise functions with numbers, and their reductions."""
+"""Ufuncs, operators and scalars."""
 
 CASES = [
+    # Which loop is used. That for a single number is known after the first call.
+    "np.square(complex(7.82, 7.86))\nnp.square(complex(7.82, 7.86))",
+    "np.equal('a', 'b', signature='mm->?')",
+    "np.equal('a', 'b', signature=('m', 'm', None))",
+    "np.add('a', 'b', signature='mM->M')",
+    # Objects.
+    "np.floor(np.array([(1.5,), None], 'O')[:1])",
+    "np.ceil(np.array([(), None], 'O')[:1])",
+    "class C:\n    conjugate = 1\nnp.vdot(np.array([C()]), np.array([C()]))",
+    # Reductions.
+    "np.add.reduce(0, out=(None,))",
     "np.fmin.reduce(1e+39, dtype='i')",
+    "np.maximum.reduce([[1e39, 1]], dtype='i', axis=())",
+    "np.divide.reduceat(np.array([[1, 'a', 1, b'x']], 'O'), [0, 2, 3], axis=1)",
+    "np.divide.reduceat(np.array([1, 'a', 1, b'x'], 'O'), [0, 2], out=np.zeros(2, 'O'))",
+    # ufunc.at.
+    "a = np.array([complex(1.5, -4.22)])\nnp.multiply.at(a, True, complex(1.5, -4.22))",
+    "a = np.array([complex(7.82, 7.86)])\nnp.square.at(a, -1)",
+    "f = np.frompyfunc(divmod, 2, 1)\na = np.array([1, 2, 3])\nf.at(a, [0, 1, 2], [1, 0, 1])",
+    "f = np.frompyfunc(lambda x, y: 'a', 2, 1)\na = np.array([1, 2, 3])\nf.at(a, [0, 1], 1)",
+    "a = np.array(['', '', ''], 'S')\nnp.add.at(a, [0, 1, 2], ['a', '\\xe4', '\\xfc'])",
+    # Comparisons of arrays that have no common dtype.
+    "0.0 != np.asfortranarray([['N', 0], ['N', 0]])",
+    "np.zeros((2, 3, 4)).transpose(2, 0, 1) != np.array('a')",
+    "class C(np.ndarray):\n    pass\n'a' != np.array([]).view(C)",
+    # np.frompyfunc and np.errstate.
+    "np.frompyfunc(1, 1.0)",
+    "np.frompyfunc(max, nin=1, nout='a', spam=2)",
+    "np.frompyfunc(max, 10**10, np.int64(2))",
+    "class C:\n    write = 1\nwith np.errstate(invalid='log', call=C):\n    np.subtract(np.inf, np.inf)",
+    # Scalars.
+    "max(np.float32(np.nan), np.float32(1))",
+    "np.vectorize(max)(np.array(1.5, dtype='f'), np.complex64(np.nan))",
+    "'d' // np.complex128()",
+    "divmod(np.complex64(), ())",
+    "np.complex64() % 1e+39",
+    "1 // np.float16(-0.0)",
+    "np.format_float_positional(np.bytes_())",
+    "np.format_float_scientific(np.str_('1'))",
+    "np.bytes_().__sizeof__()",
+    # Arguments with integers.
+    "np.nditer([1], buffersize=1.5)",
+    "np.nditer([1], flags=['multi_index']).remove_axis(2**31)",
 ]

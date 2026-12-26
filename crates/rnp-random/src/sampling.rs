@@ -275,6 +275,14 @@ fn check_choice(
     Ok(())
 }
 
+/// Checks that `size` different items can be chosen with the probabilities `p`.
+pub fn check_nonzero_count(p: &[f64], size: usize) -> Result<()> {
+    if p.iter().filter(|&&p| p > 0.0).count() < size {
+        return Err(RandomError::value("Fewer non-zero entries in p than size"));
+    }
+    Ok(())
+}
+
 /// Non-uniform choice by inversion of the cumulative distribution.
 fn choice_with_p<B: BitGen + ?Sized>(
     bitgen: &mut B,
@@ -291,9 +299,7 @@ fn choice_with_p<B: BitGen + ?Sized>(
         return Ok(());
     }
 
-    if p.iter().filter(|&&p| p > 0.0).count() < out.len() {
-        return Err(RandomError::value("Fewer non-zero entries in p than size"));
-    }
+    check_nonzero_count(p, out.len())?;
     // Draw as many items as are missing, drop those that occur more than once
     // and start over with the probabilities of the others.
     let mut p = p.to_vec();

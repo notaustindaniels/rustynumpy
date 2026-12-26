@@ -1,0 +1,370 @@
+"""Functions for strings: np.strings, np.char with chararray, and the ufuncs behind them.
+
+The arrays have fixed-width strings (S and U) or variable ones (StringDType, T here).
+What else StringDType can do is in stringdtype.py.
+"""
+
+import values as v
+
+# Functions of np.strings and np.char, by their arguments: see `arguments`.
+UNARY = """
+    str_len isalpha isdigit isspace isalnum islower isupper istitle isdecimal isnumeric
+    upper lower swapcase capitalize title
+""".split()
+COMPARISONS = "equal not_equal less less_equal greater greater_equal".split()
+SEARCHES = "find rfind index rindex count startswith endswith".split()
+STRIPS = "strip lstrip rstrip".split()
+PADDING = "center ljust rjust".split()
+PARTITIONS = "partition rpartition".split()
+# Ufuncs that are not only for strings, so they are in np itself.
+GENERAL = [*COMPARISONS, "add", "multiply", "maximum", "minimum"]
+FUNCTIONS = [
+    *UNARY, *COMPARISONS, *SEARCHES * 3, *STRIPS * 3, *PADDING * 3, *PARTITIONS * 2,
+    *["add", "multiply", "zfill", "replace", "expandtabs", "slice"] * 4,
+    *["mod", "encode", "decode", "translate"] * 2,
+]  # fmt: skip
+# Only np.char has these.
+CHAR_ONLY = "join split rsplit splitlines".split()
+UFUNCS = [*GENERAL, *["add", "multiply"] * 2, *SEARCHES, *UNARY[:10]]
+
+ENCODINGS = """
+    utf-8 ascii latin-1 utf-16 utf-16-le utf-32 cp1252 utf-7 punycode idna rot13 hex nonsense
+""".split()
+ERRORS = "strict ignore replace backslashreplace xmlcharrefreplace surrogateescape nonsense".split()
+FORMATS = ["%s", "%d", "%5.2f", "%%", "%r", "%-4s|", "%x", "%(a)s", "%", "%s%s", "a", "%c", "%b"]
+
+
+class Words:
+    """Strings that belong together, so that functions find parts of one in another."""
+
+    def __init__(self, rng, kind):
+        self.rng = rng
+        self.bytes = kind == "S"
+        make = v.data if self.bytes else v.text
+        self.words = [make(rng) for _ in range(rng.randint(1, 4))]
+
+    def word(self):
+        return self.rng.choice(self.words)
+
+    def part(self):
+        """A piece of a word, often a single character."""
+        word = self.word()
+        start = self.rng.randint(0, max(len(word) - 1, 0))
+        return word[start : start + self.rng.choice([0, 1, 1, 1, 1, 1, 1, 2, 2, 3, 20])]
+
+    def character(self):
+        """A single character, or rarely something that is longer or empty."""
+        chosen = self.part()[:1]
+        if self.rng.random() < 0.4 or not chosen:
+            chosen = " " if self.rng.random() < 0.5 else self.rng.choice("xé\0")
+            chosen = chosen.encode("latin-1") if self.bytes else chosen
+        return chosen if self.rng.random() < 0.95 else self.word()
+
+
+def dtype(rng, kind):
+    """The dtype argument for an array of strings, as source code."""
+    if kind == "T":
+        return rng.choice(
+            ["'T'", "'T'", "np.dtypes.StringDType(na_object=np.nan)", "np.dtypes.StringDType(coerce=False)"]
+        )
+    size = rng.choice(["", "", "", "1", "2", "5", "20"])
+    return repr(rng.choice(["", "", ">"]) + kind + size)
+
+
+def array(rng, kind, shape, source):
+    """An array of strings that a function returns, maybe with an unusual layout."""
+    if kind == "O":
+        elements = v.nested(rng, shape, lambda: repr(source()) if rng.random() < 0.8 else v.element(rng, "O"))
+        return f"np.array({elements}, dtype=object)" if 0 not in shape else f"np.zeros({shape}, object)"
+    if 0 in shape:
+        text = f"np.zeros({shape}, dtype={dtype(rng, kind)})"
+    else:
+        text = f"np.array({v.nested(rng, shape, lambda: repr(source()))}, dtype={dtype(rng, kind)})"
+    return v.laid_out(rng, text, shape, 0.4, bytewise=kind != "T")
+
+
+def operand(rng, kind, shape, source):
+    """An array, or something that becomes one: a string, a scalar, or lists."""
+    chosen = rng.random()
+    if chosen < 0.12:
+        return repr(source())
+    if chosen < 0.17 and kind in "SU":
+        return f"np.{'bytes_' if kind == 'S' else 'str_'}({source()!r})"
+    if chosen < 0.25 and 0 not in shape:
+        return v.nested(rng, shape, lambda: repr(source()))
+    if chosen < 0.28:
+        return array(rng, "O", shape, source)
+    if chosen < 0.30:
+        return rng.choice(["None", "1", "2.5", "[1, 2]", "np.array('NaT', 'M8')", "[None]", "[]", "[b'a', 'b']"])
+    return array(rng, kind, shape, source)
+
+
+def other(rng, kind, shape, source):
+    """The second operand: of the same kind, or rarely of another one. The source is a method of Words."""
+    if rng.random() < 0.1:
+        kind = rng.choice([k for k in "SUT" if k != kind])
+        if source.__self__.bytes != (kind == "S"):
+            source = Words(rng, kind).word
+    return operand(rng, kind, v.broadcastable(rng, shape), source)
+
+
+def integer(rng, shape, low, high):
+    """An integer argument: a number, an array, or something that is not allowed."""
+    chosen = rng.random()
+    if chosen < 0.55:
+        return str(rng.randint(low, high))
+    if chosen < 0.60:
+        return rng.choice(["2**63 - 1", "-2**63", "2**63", "10**20", "-2**31 - 1", "2**62"])
+    if chosen < 0.66:
+        return rng.choice(["None", "1.0", "'1'", "True", "np.nan", "[]", "np.array(2.5)", "1j", "[1, None]"])
+    if chosen < 0.72:
+        return f"np.{rng.choice(['int8', 'uint8', 'int64', 'uint64', 'int32'])}({max(low, 0)})"
+    code = rng.choice(["i1", "i2", "i4", "i8", "i8", "i8", "u1", "u4", "u8", ">i4", ">i8", "?", "f8", "O"])
+    if code in ("u1", "u4", "u8", "?"):
+        low = 0
+    numbers = v.nested(rng, v.broadcastable(rng, shape), lambda: str(rng.randint(low, high)))
+    return f"np.array({numbers}, dtype={code!r})" if rng.random() < 0.7 else numbers
+
+
+def bounds(rng, shape):
+    """The start and end arguments of functions that search."""
+    start, end = (integer(rng, shape, -6, 9) for _ in range(2))
+    return rng.choice(
+        ["", "", f", {start}", f", {start}, {end}", f", start={start}", f", end={end}", f", {start}, None"]
+    )
+
+
+def table(rng, kind, words):
+    """The arguments of translate."""
+    if kind == "S":
+        tables = ["bytes.maketrans(b'ab', b'xy')", "None", "bytes(range(255, -1, -1))", "b'abc'", "'a' * 256"]
+        delete = rng.choice(["", "", f", {words.part()!r}", ", None", f", deletechars={words.part()!r}"])
+        return f", {rng.choice(tables)}{delete}"
+    old, new = words.part(), words.part()
+    n = min(len(old), len(new))
+    tables = [
+        f"str.maketrans({old[:n]!r}, {new[:n]!r})", f"str.maketrans('', '', {old!r})",
+        "{97: 'xyz', 98: None, 99: 100}", "{97: 1.5}", "{97: 2**40}", "'bcd' * 50", "None", "{}",
+    ]  # fmt: skip
+    return f", {rng.choice(tables)}" + rng.choice(["", "", "", ", 'a'", ", deletechars=None"])
+
+
+def arguments(rng, name, kind, shape, words):
+    """What follows the first argument of a function, with a comma in front."""
+
+    def strings(source):
+        return other(rng, kind, shape, source)
+
+    if name in UNARY:
+        return ""
+    if name in COMPARISONS or name in ("add", "maximum", "minimum"):
+        return f", {strings(words.word)}"
+    if name in SEARCHES:
+        return f", {strings(words.part)}{bounds(rng, shape)}"
+    if name in STRIPS:
+        chars = strings(rng.choice([words.part, words.word]))
+        return rng.choice(["", ", None", f", {chars}", f", {chars}", f", chars={chars}"])
+    if name in PADDING:
+        fill = strings(words.character)
+        width = integer(rng, shape, -1, 25)
+        return f", {width}" + rng.choice(["", "", f", {fill}", f", {fill}", f", fillchar={fill}"])
+    if name in PARTITIONS:
+        return f", {strings(words.part)}"
+    if name == "multiply":
+        return f", {integer(rng, shape, -1, 5)}"
+    if name == "zfill":
+        return f", {integer(rng, shape, -1, 25)}"
+    if name == "replace":
+        count = integer(rng, shape, -1, 4)
+        new = strings(rng.choice([words.part, words.word]))
+        return f", {strings(words.part)}, {new}" + rng.choice(["", "", f", {count}", f", count={count}"])
+    if name == "expandtabs":
+        size = integer(rng, shape, -1, 9)
+        return rng.choice(["", f", {size}", f", {size}", f", tabsize={size}"])
+    if name == "slice":
+        numbers = [integer(rng, shape, -5, 6) for _ in range(rng.choice([1, 2, 2, 3, 3, 3, 0, 4]))]
+        return "".join(f", {n}" for n in numbers)
+    if name == "mod":
+        values = v.nested(rng, v.broadcastable(rng, shape), lambda: v.element(rng, rng.choice(["i8", "f8", "U", "S", "O"])))
+        return ", " + rng.choice([values, values, values, "3", "'a'", "{'a': 1}", "(1, 2)", strings(words.word)])
+    if name in ("encode", "decode"):
+        encoding, errors = rng.choice(ENCODINGS), rng.choice(ERRORS)
+        return rng.choice(
+            ["", f", {encoding!r}", f", {encoding!r}, {errors!r}", f", errors={errors!r}", f", None, {errors!r}"]
+        )
+    if name == "translate":
+        return table(rng, kind, words)
+    if name == "join":
+        lists = v.nested(rng, v.broadcastable(rng, shape), lambda: f"[{words.word()!r}, {words.part()!r}]")
+        return ", " + rng.choice([strings(words.word), strings(words.word), lists])
+    if name in ("split", "rsplit"):
+        limit = integer(rng, shape, -1, 3)
+        return rng.choice(["", f", {strings(words.part)}", f", {strings(words.part)}, {limit}", f", maxsplit={limit}", f", None, {limit}"])
+    if name == "splitlines":
+        return rng.choice(["", ", True", ", False", ", None", f", {integer(rng, shape, 0, 1)}", ", keepends=1"])
+    raise ValueError(f"no arguments for {name}")
+
+
+def kind_and_words(rng, name):
+    """The kind of an array that a function is for, and the words in it."""
+    kind = rng.choice("SSUUUTTT")
+    if name in ("decode", "encode") and rng.random() < 0.85:
+        kind = "S" if name == "decode" else "U"
+    if name in ("isdecimal", "isnumeric") and kind == "S" and rng.random() < 0.85:
+        kind = "U"
+    if name in ("maximum", "minimum") and rng.random() < 0.9:
+        kind = "T"
+    words = Words(rng, kind)
+    if name == "mod" and rng.random() < 0.9:
+        formats = rng.sample(FORMATS, 2)
+        words.words = [f.encode() for f in formats] if kind == "S" else formats
+    return kind, words
+
+
+def function(rng):
+    """A call of a function of np.strings or np.char."""
+    module = rng.choice(["strings", "char"])
+    name = rng.choice(CHAR_ONLY if module == "char" and rng.random() < 0.2 else FUNCTIONS)
+    kind, words = kind_and_words(rng, name)
+    shape = v.shape(rng, largest=3)
+    return f"np.{module}.{name}({operand(rng, kind, shape, words.word)}{arguments(rng, name, kind, shape, words)})"
+
+
+def ufunc(rng):
+    """A ufunc with its own arguments, or one of its methods."""
+    name = rng.choice(UFUNCS)
+    kind, words = kind_and_words(rng, name)
+    shape = v.shape(rng, largest=3)
+    module = "np" if name in GENERAL else "np.strings"
+    first = operand(rng, kind, shape, words.word)
+    second = arguments(rng, name, kind, shape, words)
+    if name in SEARCHES:
+        # The ufuncs of these names have no defaults.
+        module = "np._core.umath"
+        second = f", {other(rng, kind, shape, words.part)}, {integer(rng, shape, -3, 4)}, {integer(rng, shape, -3, 9)}"
+    if name in GENERAL and name != "multiply" and rng.random() < 0.3:
+        return method(rng, f"np.{name}", kind, shape, words)
+    results = [f"out = {array(rng, kind, shape, words.word)}", f"out = np.zeros({shape}, {v.dtype(rng, ['?', 'i8', 'i4', 'O', 'f8'])})"]
+    where = v.array(rng, "?", v.broadcastable(rng, shape), 0.2)
+    options = v.keywords(
+        rng,
+        out=(0.4 if name != "multiply" else 0.8, "out"),
+        dtype=(0.1, rng.choice([dtype(rng, kind), dtype(rng, "U"), "bool", "object", "int", "'T'"])),
+        casting=(0.1, rng.choice(["'no'", "'safe'", "'same_kind'", "'unsafe'"])),
+        where=(0.1, where),
+    )
+    if "where" in options and "out=out" not in options:
+        options += ", out=out"
+    before = rng.choice(results) + "\n" if "out=out" in options else ""
+    return f"{before}{module}.{name}({first}{second}{options})"
+
+
+def method(rng, name, kind, shape, words):
+    """reduce, accumulate, reduceat, outer or at."""
+    chosen = rng.choice(["reduce", "reduce", "accumulate", "outer", "at", "reduceat"])
+    a = array(rng, kind, shape, words.word)
+    if chosen == "reduce":
+        options = v.keywords(
+            rng,
+            axis=(0.6, v.axis(rng, len(shape))),
+            initial=(0.2, rng.choice([repr(words.word()), "None", "''", "1", "np.nan"])),
+            keepdims=(0.2, "True"),
+        )
+        return f"{name}.reduce({a}{options})"
+    if chosen == "accumulate":
+        return f"{name}.accumulate({a}, axis={v.axis(rng, len(shape), none=0.05, several=0)})"
+    if chosen == "outer":
+        return f"{name}.outer({a}, {other(rng, kind, v.shape(rng, 1, 3), words.word)})"
+    n = shape[0] if shape else 0
+    indices = [rng.randrange(n) for _ in range(rng.randint(0, 4))] if n else []
+    if chosen == "at":
+        return f"a = {a}\n{name}.at(a, {indices}, {other(rng, kind, (len(indices),), words.word)})"
+    return f"{name}.reduceat({a}, np.array({indices}, dtype=int))"
+
+
+def chararray(rng):
+    """The methods and operators of chararray, and the functions that make one."""
+    name = rng.choice([*FUNCTIONS, *CHAR_ONLY * 3])
+    kind, words = kind_and_words(rng, name)
+    if kind == "T" and rng.random() < 0.9:
+        kind = "U"
+    shape = v.shape(rng, largest=3)
+    create = rng.choice(
+        [
+            f"np.char.array({operand(rng, kind, shape, words.word)}{creation(rng)})",
+            f"np.char.asarray({operand(rng, kind, shape, words.word)}{creation(rng)})",
+            f"{array(rng, kind, shape, words.word)}.view(np.char.chararray)",
+            f"np.char.chararray({shape}, {rng.randint(0, 4)}, {kind == 'U'}, {words.word()!r})",
+        ]
+    )
+    chosen = rng.random()
+    if chosen < 0.12:
+        return create
+    if chosen < 0.6 and name not in COMPARISONS + ["add", "multiply", "mod", "slice", "str_len"]:
+        return f"{create}.{name}({arguments(rng, name, kind, shape, words)[2:]})"
+    if chosen < 0.7:
+        index = rng.choice(["0", "-1", "...", "()", "None", "::2", "[0, 0]", "0, 0", "5"])
+        return f"c = {create}\nc[{index}]"
+    if chosen < 0.75:
+        sort = rng.choice(["argsort()", "argsort(axis=0)", "argsort(kind='stable')", "sort()", "tolist()", "T", "copy()"])
+        return f"c = {create}\nc.{sort}"
+    second = other(rng, kind, shape, words.word)
+    if name == "mod" or rng.random() < 0.1:
+        return f"{create} % {arguments(rng, 'mod', kind, shape, words)[2:]}"
+    expressions = [f"{create} {operator} {second}" for operator in ("==", "!=", "<", "<=", ">", ">=", "+", "+")]
+    number = integer(rng, shape, -1, 4)
+    expressions += [f"{second} + {create}", f"{create} * {number}", f"{number} * {create}", f"{second} % {create}"]
+    return rng.choice(expressions)
+
+
+def creation(rng):
+    """The options of np.char.array."""
+    return v.keywords(
+        rng,
+        itemsize=(0.2, rng.choice(["1", "2", "10", "0", "-1", "None", "2.5", "'a'"])),
+        unicode=(0.2, rng.choice(["True", "False", "None", "1"])),
+        order=(0.1, rng.choice(["'C'", "'F'", "'A'", "None", "'x'"])),
+    )
+
+
+def internal(rng):
+    """Functions that np.strings and np.char are made of."""
+    kind, words = kind_and_words(rng, "add")
+    shape = v.shape(rng, largest=3)
+    compare = rng.random() < 0.5
+    if compare and kind == "T" and rng.random() < 0.9:
+        kind = "U"
+    a = operand(rng, kind, shape, words.word)
+    if compare:
+        operator = v.mostly(rng, ["'=='", "'!='", "'<'", "'<='", "'>'", "'>='"], ["'=>'", "'x'", "b'=='", "None"])
+        rstrip = rng.choice(["True", "False", "True", "1", "None"])
+        return f"np.char.compare_chararrays({a}, {other(rng, kind, shape, words.word)}, {operator}, {rstrip})"
+    if rng.random() < 0.5:
+        # Methods of str and bytes, with any type for the result.
+        call = rng.choice(
+            ["'upper'", "'zfill', (5,)", "'zfill', ([1, 2, 3],)", "'nonsense'", "'__len__'", "'find', ('a',)",
+             "'isalpha'", "'encode', ('utf-8',)", "'__getitem__', (0,)", "'split'", "'zfill', (5, 6)", "1"]
+        )  # fmt: skip
+        result = rng.choice(["object", "'S'", "'U'", "'S2'", "'U4'", "int", "bool", "float", "'T'"])
+        return f"np._core.multiarray._vec_string({a}, {result}, {call})"
+    names = ["_center", "_ljust", "_rjust", "_zfill", "_expandtabs", "_replace", "_lstrip_whitespace", "_rstrip_chars",
+             "_partition_index", "_rpartition", "_slice", "_expandtabs_length"]  # fmt: skip
+    name = rng.choice(names)
+    second = {
+        "_replace": f", {other(rng, kind, shape, words.part)}, {other(rng, kind, shape, words.part)}, 9",
+        "_lstrip_whitespace": "",
+        "_rstrip_chars": f", {other(rng, kind, shape, words.part)}",
+        "_partition_index": f", {other(rng, kind, shape, words.part)}, {rng.randint(-1, 2)}",
+        "_rpartition": f", {other(rng, kind, shape, words.part)}",
+        "_slice": f", {rng.randint(-3, 3)}, {rng.randint(-3, 5)}, {rng.choice([1, 1, 2, -1, -2, 0])}",
+    }.get(name, f", {v.nested(rng, v.broadcastable(rng, shape), lambda: str(rng.randint(-1, 9)))}")
+    if name in ("_center", "_ljust", "_rjust"):
+        second += f", {other(rng, kind, shape, words.character)}"
+    # These need `out` for S and U, but NumPy writes behind the elements if they are too short.
+    out = f", out=np.zeros({shape}, 'T')" if kind == "T" and rng.random() < 0.3 else ""
+    return f"np._core.umath.{name}({a}{second}{out})"
+
+
+def case(rng):
+    make = rng.choices([function, ufunc, chararray, internal], [10, 5, 5, 2])[0]
+    return make(rng)

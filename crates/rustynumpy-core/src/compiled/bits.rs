@@ -7,7 +7,7 @@ use crate::dtype::{DType, TypeNum};
 use crate::error::{Error, Result};
 use crate::flags::Order;
 use crate::raw::RawArray;
-use crate::select::lanes::{check_axis, lanes};
+use crate::select::lanes::{AxisView, check_axis, lanes};
 
 /// Which bit of a byte belongs to the first of eight elements.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -290,6 +290,59 @@ unsafe fn unpack_lane(mut src: Lane, n: usize, mut dst: Lane, padding: usize, or
     (0..padding).for_each(|_| store(&[0]));
 }
 
+/// Bytes that are going to be unpacked, the first half of [`unpackbits`].
+///
+/// NumPy checks the array and the axis before it looks at the number of bits. This type
+/// allows doing the same.
+pub struct PackedBits<'a> {
+    bytes: AxisView<'a>,
+    axis: usize,
+}
+
+impl<'a> PackedBits<'a> {
+    /// Checks that the elements have type `uint8`, and the axis along which to unpack
+    /// them.
+    ///
+    /// # Safety
+    /// The array must be readable for as long as the result is used.
+    pub unsafe fn new(array: &'a RawArray, axis: Option<isize>) -> Result<PackedBits<'a>> {
+        if array.dtype.num() != TypeNum::UByte {
+            let message = "Expected an input array of unsigned byte data type";
+            return Err(Error::type_(message));
+        }
+        // SAFETY: guaranteed by the caller.
+        let (bytes, axis) = unsafe { check_axis(array, axis)? };
+        Ok(PackedBits { bytes, axis })
+    }
+
+    /// Unpacks `count` bits along the axis, see [`unpackbits`].
+    pub fn unpack(&self, count: Option<isize>, order: BitOrder) -> Result<Allocated> {
+        let (bytes, axis) = (&*self.bytes, self.axis);
+        // Arrays with more elements than this only exist if they have a stride of zero.
+        // The result cannot be allocated in any case.
+        let available = bytes.shape[axis].saturating_mul(8);
+        let n = match count {
+            None => available,
+            Some(count) if count < 0 => available + count,
+            Some(count) => count,
+        };
+        if n < 0 {
+            return Err(Error::value("-count larger than number of elements"));
+        }
+        let mut shape = bytes.shape.clone();
+        shape[axis] = n;
+        let out = Allocated::uninit(&shape, DType::of::<u8>(), contiguous_order(bytes))?;
+        let bits = n.min(available);
+        let (bits, padding) = (bits as usize, (n - bits) as usize);
+        for_lanes(bytes, &out, axis, |src, dst| {
+            // SAFETY: visits each lane of both arrays once. The caller of `new`
+            // guarantees that the bytes can be read.
+            unsafe { unpack_lane(src, bits, dst, padding, order) };
+        })?;
+        Ok(out)
+    }
+}
+
 /// Unpacks the bits of an array of type `uint8` into zeros and ones, also of type
 /// `uint8` (`np.unpackbits`).
 ///
@@ -305,31 +358,6 @@ pub unsafe fn unpackbits(
     count: Option<isize>,
     order: BitOrder,
 ) -> Result<Allocated> {
-    if array.dtype.num() != TypeNum::UByte {
-        let message = "Expected an input array of unsigned byte data type";
-        return Err(Error::type_(message));
-    }
     // SAFETY: guaranteed by the caller.
-    let (array, axis) = unsafe { check_axis(array, axis)? };
-    // Arrays with more elements than this only exist if they have a stride of zero. The
-    // result cannot be allocated in any case.
-    let available = array.shape[axis].saturating_mul(8);
-    let n = match count {
-        None => available,
-        Some(count) if count < 0 => available + count,
-        Some(count) => count,
-    };
-    if n < 0 {
-        return Err(Error::value("-count larger than number of elements"));
-    }
-    let mut shape = array.shape.clone();
-    shape[axis] = n;
-    let out = Allocated::uninit(&shape, DType::of::<u8>(), contiguous_order(&array))?;
-    let bits = n.min(available);
-    let (bits, padding) = (bits as usize, (n - bits) as usize);
-    for_lanes(&array, &out, axis, |src, dst| {
-        // SAFETY: visits each lane of both arrays once.
-        unsafe { unpack_lane(src, bits, dst, padding, order) };
-    })?;
-    Ok(out)
+    unsafe { PackedBits::new(array, axis)? }.unpack(count, order)
 }

@@ -12,6 +12,7 @@ mod seed;
 mod state;
 
 use crate::prelude::*;
+use crate::support::convert::shape_arg;
 use crate::support::docs::{Docs, class_doc, document, document_attributes, document_functions};
 use pyo3::exceptions::{PyOverflowError, PyTypeError};
 use pyo3::sync::PyOnceLock;
@@ -122,6 +123,9 @@ fn with_lock<T>(lock: &Obj<'_>, f: impl FnOnce() -> PyResult<T>) -> PyResult<T> 
 
 /// Converts an argument that is a C integer in Cython. Everything with
 /// `__int__` is allowed, so floats are truncated.
+///
+/// The message for a number that does not fit depends on whether Cython reads the digits of
+/// the number itself: up to two of 30 bits each if the type has more bits than one digit.
 fn c_integer<T: TryFrom<i128>>(obj: &Obj<'_>, c_name: &str) -> PyResult<T> {
     // SAFETY: only looks at the slots of a valid type.
     let has_int = unsafe {
@@ -134,19 +138,36 @@ fn c_integer<T: TryFrom<i128>>(obj: &Obj<'_>, c_name: &str) -> PyResult<T> {
     // SAFETY: calls that slot on a live object.
     let number =
         unsafe { Bound::from_owned_ptr_or_err(obj.py(), ffi::PyNumber_Long(obj.as_ptr()))? };
-    let value: i128 = number.extract().unwrap_or(i128::MAX);
+    let value: i128 = match number.extract() {
+        Ok(value) => value,
+        Err(_) if number.lt(0)? => i128::MIN,
+        Err(_) => i128::MAX,
+    };
     T::try_from(value).map_err(|_| {
         let is_unsigned = T::try_from(-1).is_err();
         PyOverflowError::new_err(if is_unsigned && value < 0 {
             format!("can't convert negative value to {c_name}")
         } else if is_unsigned && u64::try_from(value).is_err() {
             "Python int too large to convert to C unsigned long".to_owned()
-        } else if !is_unsigned && i64::try_from(value).is_err() {
-            "Python int too large to convert to C long".to_owned()
+        } else if !is_unsigned && value.unsigned_abs() >> 60 != 0 {
+            let read_as = if size_of::<T>() == 4 { "int" } else { "long" };
+            format!("Python int too large to convert to C {read_as}")
         } else {
             format!("value too large to convert to {c_name}")
         })
     })
+}
+
+/// Converts an argument that is a `Py_ssize_t` in Cython: anything with `__index__`.
+fn c_ssize(obj: &Obj<'_>) -> PyResult<isize> {
+    // SAFETY: plain C API calls on live objects.
+    unsafe {
+        let index = Bound::from_owned_ptr_or_err(obj.py(), ffi::PyNumber_Index(obj.as_ptr()))?;
+        match ffi::PyLong_AsSsize_t(index.as_ptr()) {
+            -1 => PyErr::take(obj.py()).map_or(Ok(-1), Err),
+            value => Ok(value),
+        }
+    }
 }
 
 /// `np.any(np.<ufunc>(a, b))`
@@ -154,6 +175,20 @@ fn any_of<'py>(ufunc: &str, a: &Obj<'py>, b: &Obj<'py>) -> PyResult<bool> {
     let np = np(a.py())?;
     let truth = np.getattr(ufunc)?.call1((a, b))?;
     np.call_method1("any", (truth,))?.is_truthy()
+}
+
+/// The number of elements that NumPy computes for a shape. The product can wrap around.
+fn product(shape: &[isize]) -> isize {
+    shape.iter().fold(1, |n, &dim| n.wrapping_mul(dim))
+}
+
+/// `np.prod(size) == 0`
+fn is_empty_size(size: &Obj<'_>) -> PyResult<bool> {
+    match shape_arg(size) {
+        Ok(shape) => Ok(product(&shape) == 0),
+        // Not a shape, but the error of `np.prod` comes first.
+        Err(_) => np(size.py())?.call_method1("prod", (size,))?.eq(0),
+    }
 }
 
 /// The dtype of a Rust number type.

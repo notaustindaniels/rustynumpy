@@ -446,6 +446,7 @@ impl<'a> Row<'a> {
         input: *mut u8,
     ) -> Result<()> {
         let dtypes = &prepared.dtypes;
+        let mut outcome = Ok(());
         for (i, &start) in indices.iter().enumerate() {
             let end = indices.get(i + 1).copied().unwrap_or(self.len);
             let result = result.wrapping_offset(i as isize * self.result_step);
@@ -457,9 +458,17 @@ impl<'a> Row<'a> {
                 let args = [result, input.wrapping_offset(self.input_step), result];
                 let steps = [0, self.input_step, 0];
                 // SAFETY: this many elements are left before the next index.
-                unsafe { self.inner.call_part(dtypes, &args, &[count], &steps)? };
+                let computed = unsafe { self.inner.call_part(dtypes, &args, &[count], &steps) };
+                if computed.is_err() {
+                    outcome = computed;
+                    // With an iterator, NumPy only looks at the end of the row whether
+                    // there was an error, and then the last one is left.
+                    if !prepared.needs_iterator() {
+                        break;
+                    }
+                }
             }
         }
-        Ok(())
+        outcome
     }
 }

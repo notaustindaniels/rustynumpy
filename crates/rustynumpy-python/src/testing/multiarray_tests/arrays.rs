@@ -1,14 +1,14 @@
 //! Things that C code can do with arrays, scalars and dtypes and Python code
 //! cannot, or not directly.
 
-use super::arguments::{c_int, long, no_arguments, single, ssize, unpack, unpack_optional};
+use super::arguments::{no_arguments, single, unpack, unpack_optional};
 use crate::array::ctors::{Memory, Wanted, check_from_any, from_array, new_copy, view_memory};
 use crate::array::{element, file, object};
 use crate::castingimpl;
 use crate::descr::{HostData, fields};
 use crate::prelude::*;
 use crate::scalar::{self, VoidScalarObject};
-use crate::support::convert::wrong_argument;
+use crate::support::convert::{parsed_int, parsed_long, parsed_ssize, wrong_argument};
 use pyo3::exceptions::{PyIndexError, PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::types::PyFloat;
 use rustynumpy_core::dims::MAXDIMS;
@@ -48,7 +48,7 @@ pub fn custom_field_dtype<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResul
     let Ok(class) = class.cast::<PyType>() else {
         return Err(wrong_argument("", 2, "type", class));
     };
-    let error_path = c_int(error_path)?;
+    let error_path = parsed_int(error_path)?;
     let dtype = descr.dtype();
     let is_single_field = dtype.num() == TypeNum::Void
         && fields(dtype).is_some_and(|fields| fields.len() == 1)
@@ -298,8 +298,8 @@ pub fn c_wrapping_array<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<
 /// mode is 0, and sets it if the mode is 1.
 pub fn sequence_item<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let ([mode, obj, i], [value]) = unpack_optional(args, "array_indexing")?;
-    let mode = c_int(mode)?;
-    let i = ssize(i)?;
+    let mode = parsed_int(mode)?;
+    let i = parsed_ssize(i)?;
     // SAFETY: plain C API calls on live objects. Without a value, the item is deleted.
     unsafe {
         match mode {
@@ -327,9 +327,9 @@ pub fn c_array_item<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<
     let Ok(array) = array.cast::<PyArray>() else {
         return Err(wrong_argument("", 1, full_name!(".ndarray"), array));
     };
-    let mut index = [long(i)?, 0, 0];
+    let mut index = [parsed_long(i)?, 0, 0];
     for (index, given) in index[1..].iter_mut().zip([j, k]) {
-        *index = given.map_or(Ok(0), long)?;
+        *index = given.map_or(Ok(0), parsed_long)?;
     }
     if !(1..=3).contains(&array.ndim()) {
         return Err(PyValueError::new_err("array.ndim not in [1, 3]"));

@@ -103,6 +103,7 @@ fn without_leaks(test: impl FnOnce()) {
         release: decref,
         none: || new_object(NONE),
         getitem,
+        scalar: |_, _| unreachable!(),
         setitem,
         is_true: |_| unreachable!(),
         unary: |_, _| unreachable!(),

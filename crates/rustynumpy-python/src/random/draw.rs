@@ -129,20 +129,18 @@ impl<'a, 'py> Param<'a, 'py> {
     }
 
     /// Whether the parameter is a plain Python number, which would become an
-    /// array without dimensions. The conversion to `float` can give a warning
-    /// and has to happen.
+    /// array without dimensions. The conversion can fail for large integers, and the one to
+    /// `float` can give a warning, so these have to happen.
     fn is_plain(&self) -> bool {
         self.object.is_none_or(|object| {
             // SAFETY: plain C API calls on a live object.
-            let is_exact = |check: unsafe fn(*mut ffi::PyObject) -> std::ffi::c_int| unsafe {
-                check(object.as_ptr()) != 0
-            };
-            match self.kind {
-                Kind::Int64 => is_exact(ffi::PyLong_CheckExact),
-                Kind::Double => {
-                    is_exact(ffi::PyLong_CheckExact) || is_exact(ffi::PyFloat_CheckExact)
+            unsafe {
+                let (ptr, mut overflow) = (object.as_ptr(), 0);
+                if self.kind == Kind::Float || ffi::PyLong_CheckExact(ptr) == 0 {
+                    return self.kind == Kind::Double && ffi::PyFloat_CheckExact(ptr) != 0;
                 }
-                Kind::Float => false,
+                ffi::PyLong_AsLongLongAndOverflow(ptr, &mut overflow);
+                overflow == 0
             }
         })
     }
@@ -180,7 +178,7 @@ impl<'a, 'py> Param<'a, 'py> {
     }
 
     /// The parameter as an array of `double` or `int64_t`.
-    fn to_array(self, py: Python<'py>) -> PyResult<Arr<'py>> {
+    pub fn to_array(self, py: Python<'py>) -> PyResult<Arr<'py>> {
         let aligned = ArrayFlags::ALIGNED;
         let Some(object) = self.object else {
             let number = PyFloat::new(py, self.default);

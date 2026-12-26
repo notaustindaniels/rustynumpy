@@ -143,6 +143,33 @@ pub(crate) fn without_stray_flags<T: Scalar, R>(
     result
 }
 
+/// The inner product of vectors, or that with the conjugate of the first one, as
+/// OpenBLAS computes it. The distances are counted in elements.
+///
+/// It puts a complex number together with `re + im * I`. That is a product of complex
+/// numbers, so an infinite imaginary part makes the real part NaN.
+///
+/// # Safety
+/// Both vectors must have `n` elements that are readable.
+pub(crate) unsafe fn vector_product<T: Scalar>(
+    n: usize,
+    a: *const T,
+    sa: isize,
+    b: *const T,
+    sb: isize,
+    conjugate: bool,
+) -> T {
+    let compute = || {
+        // SAFETY: guaranteed by the caller.
+        let sums = unsafe { blas::dot(n, a, sa, b, sb, conjugate) };
+        if !T::COMPLEX {
+            return sums;
+        }
+        T::new(sums.re() + sums.im() * T::Real::ZERO, sums.im())
+    };
+    without_stray_flags::<T, _>(compute, |value| value.has_nan())
+}
+
 /// The inner product as computed by BLAS, which NumPy uses unless the vectors have
 /// unusual strides.
 ///
@@ -161,11 +188,7 @@ pub(super) unsafe fn blas_dot<T: Scalar + Term<Sum = T>, const CONJUGATE: bool>(
     // SAFETY: forwarded from the caller.
     unsafe {
         let value = if suits_blas(sa) && suits_blas(sb) {
-            let (a, b, sa, sb) = (a.cast(), b.cast(), sa / size, sb / size);
-            without_stray_flags::<T, _>(
-                || blas::dot::<T>(n, a, sa, b, sb, CONJUGATE),
-                |value| value.has_nan(),
-            )
+            vector_product::<T>(n, a.cast(), sa / size, b.cast(), sb / size, CONJUGATE)
         } else {
             let (a, b) = (Column::new(a, sa, n), Column::new(b, sb, n));
             if CONJUGATE {

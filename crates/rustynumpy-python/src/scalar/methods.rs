@@ -3,7 +3,7 @@
 use super::api::{Number, data_of, descr_of, from_memory, number_of, unwrap_0d};
 use super::{COMPLEX_FLOATING, VoidScalarObject, typenum_of};
 use crate::array::ctors::{from_scalar, new_copy};
-use crate::array::{self, ARRAY_TYPE, convert::swap_in_place};
+use crate::array::{self, ARRAY_TYPE, convert::swap_in_place, element};
 use crate::descr::construct::from_object;
 use crate::docs;
 use crate::index::mapping;
@@ -419,7 +419,7 @@ pub fn reduce<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
                 n => std::slice::from_raw_parts(data_of(slf)?, n),
             }
         };
-        PyBytes::new(py, bytes).into_any()
+        element::new_bytes(py, bytes)?.into_any()
     };
     Ok((scalar, (descr, value)).into_pyobject(py)?.into_any())
 }

@@ -4,6 +4,7 @@ use super::ctors::{Layout, Options, allocate, as_any_array};
 use super::number::{Op, apply, ufunc_of};
 use super::shape::reshape_to_dims;
 use super::wrap;
+use crate::iter::nditer;
 use crate::prelude::*;
 use crate::scalar::types::bool_singleton;
 use crate::support::binop::should_defer;
@@ -12,6 +13,7 @@ use pyo3::basic::CompareOp;
 use pyo3::exceptions::PyTypeError;
 use rustynumpy_core::dims::broadcast_shapes;
 use rustynumpy_core::dtype::{Field, promote_types};
+use rustynumpy_core::nditer::{IterFlags, IterOperand, IterOptions, NdIter, OpFlags};
 use rustynumpy_core::raw::StridedLoop;
 
 /// `a == b` and the other comparisons
@@ -62,7 +64,8 @@ pub fn richcompare<'py>(slf: &Arr<'py>, other: &Obj<'py>, op: CompareOp) -> PyRe
     if slf.ndim() == 0 && other.ndim() == 0 {
         return Ok(bool_singleton(py, !is_eq));
     }
-    let result = filled(py, slf, &other, !is_eq)?;
+    let result = new_result(slf, &other)?;
+    fill(&result, !is_eq);
     if slf.is_base_class() {
         Ok(result.into_any())
     } else {
@@ -70,13 +73,33 @@ pub fn richcompare<'py>(slf: &Arr<'py>, other: &Obj<'py>, op: CompareOp) -> PyRe
     }
 }
 
-/// A bool array of the shape of both arrays together, full of one value.
-fn filled<'py>(py: Python<'py>, a: &Arr<'py>, b: &Arr<'py>, value: bool) -> PyResult<Arr<'py>> {
-    let shape = broadcast_shapes(&[a.dims(), b.dims()]).or_raise()?;
-    let result = PyArray::empty(py, &shape, &DType::boolean(), Order::C)?;
-    // SAFETY: a new contiguous array of bytes.
-    unsafe { std::ptr::write_bytes(result.data(), value as u8, result.size()) };
-    Ok(result)
+/// A bool array for both arrays with the class and the order of the axes that an iterator
+/// chooses for its output.
+fn new_result<'py>(a: &Arr<'py>, b: &Arr<'py>) -> PyResult<Arr<'py>> {
+    let input = |array: &Arr<'py>| IterOperand {
+        array: Some(array.raw().clone()),
+        flags: OpFlags::READONLY,
+        dtype: None,
+    };
+    let output = IterOperand {
+        array: None,
+        flags: OpFlags::WRITEONLY | OpFlags::ALLOCATE,
+        dtype: Some(DType::boolean()),
+    };
+    let ops = [input(a), input(b), output];
+    let flags = IterFlags::ZEROSIZE_OK | IterFlags::REFS_OK;
+    let options = IterOptions::default();
+    // SAFETY: the iterator only decides about the layout. It accesses no elements.
+    let mut iter =
+        unsafe { NdIter::new(&ops, flags, Order::Keep, Casting::No, options).or_raise()? };
+    let result = iter.take_allocated(2).expect("an allocated operand");
+    nditer::output(a.py(), result, nditer::priority_class([a, b]).as_ref())
+}
+
+/// Fills a new bool array, which has no gaps.
+fn fill(array: &Arr<'_>, value: bool) {
+    // SAFETY: as many bytes as there are elements.
+    unsafe { std::ptr::write_bytes(array.data(), value as u8, array.size()) };
 }
 
 /// Compares structured and unstructured voids (`_void_compare`).
@@ -151,7 +174,12 @@ fn compare_void<'py>(a: &Arr<'py>, b: &Arr<'py>, is_eq: bool) -> PyResult<Obj<'p
     match result {
         Some(result) => Ok(result),
         // Without fields everything is equal.
-        None => Ok(filled(py, a, b, is_eq)?.into_any()),
+        None => {
+            let shape = broadcast_shapes(&[a.dims(), b.dims()]).or_raise()?;
+            let result = PyArray::empty(py, &shape, &DType::boolean(), Order::C)?;
+            fill(&result, is_eq);
+            Ok(result.into_any())
+        }
     }
 }
 

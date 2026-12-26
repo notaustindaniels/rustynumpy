@@ -543,12 +543,18 @@ impl DType {
     /// A fixed-shape block of `base` elements, `np.dtype((base, shape))`. A block
     /// of blocks stays one. An empty shape gives `base` itself.
     pub fn subarray(base: DType, shape: &[isize]) -> Result<DType> {
+        if shape.is_empty() {
+            return Ok(base);
+        }
+        DType::block(base, shape)
+    }
+
+    /// Like [`subarray`](Self::subarray), but an empty shape makes a block of a single element.
+    /// NumPy has them for empty shapes that are no tuple.
+    pub fn block(base: DType, shape: &[isize]) -> Result<DType> {
         let invalid = |what: &str| Error::value(format!("invalid shape in fixed-type tuple{what}"));
         if shape.len() > MAXDIMS {
             return Err(invalid("."));
-        }
-        if shape.is_empty() {
-            return Ok(base);
         }
         for &dim in shape {
             if dim < 0 {
@@ -1071,6 +1077,12 @@ mod tests {
             DType::subarray(DType::of::<f32>(), &[1]).unwrap(),
             DType::of::<f32>()
         );
+        // An empty shape gives the elements themselves, or a block of one of them.
+        let float = DType::of::<f32>();
+        assert_eq!(DType::subarray(float.clone(), &[]).unwrap(), float);
+        let single = DType::block(float.clone(), &[]).unwrap();
+        let (base, shape) = single.subarray_info().unwrap();
+        assert_eq!((base, shape.len(), single.itemsize()), (&float, 0, 4));
 
         let message = |shape: &[isize]| {
             DType::subarray(DType::of::<f32>(), shape)

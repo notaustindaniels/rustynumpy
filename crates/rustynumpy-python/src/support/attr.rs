@@ -1,6 +1,9 @@
-//! Looking up NumPy's special attributes (`get_attr_string.h`).
+//! Looking up NumPy's special attributes (`get_attr_string.h`), and calling methods.
 
 use crate::prelude::*;
+use crate::support::type_name_of;
+use pyo3::call::PyCallArgs;
+use pyo3::exceptions::PyTypeError;
 
 /// Whether objects of this type cannot have any of NumPy's special attributes
 /// (`_is_basic_python_type`).
@@ -51,4 +54,21 @@ pub fn special<'py>(obj: &Obj<'py>, name: &Bound<'py, PyString>) -> PyResult<Opt
         return Ok(None);
     }
     ty.getattr_opt(name)
+}
+
+/// Calls a method like `PyObject_CallMethod`, which has its own message for attributes that
+/// cannot be called.
+pub fn call_method<'py>(
+    obj: &Obj<'py>,
+    name: &Bound<'py, PyString>,
+    args: impl PyCallArgs<'py>,
+) -> PyResult<Obj<'py>> {
+    let method = obj.getattr(name)?;
+    if !method.is_callable() {
+        return Err(PyTypeError::new_err(format!(
+            "attribute of type '{}' is not callable",
+            type_name_of(&method)
+        )));
+    }
+    method.call1(args)
 }

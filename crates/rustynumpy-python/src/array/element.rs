@@ -86,6 +86,16 @@ trait Item: Copy {
     fn from_python(obj: &Obj<'_>, num: TypeNum) -> PyResult<Self>;
 }
 
+/// A `bytes` object with a copy of some memory. Unlike `PyBytes::new` this does not panic if
+/// there is not enough memory for another one.
+pub fn new_bytes<'py>(py: Python<'py>, bytes: &[u8]) -> PyResult<Bound<'py, PyBytes>> {
+    // SAFETY: the function gives a new object of this type, or null with an exception.
+    unsafe {
+        let copy = ffi::PyBytes_FromStringAndSize(bytes.as_ptr().cast(), bytes.len() as isize);
+        Ok(Bound::from_owned_ptr_or_err(py, copy)?.cast_into_unchecked())
+    }
+}
+
 /// The element as the closest Python object: `arr.item()`.
 ///
 /// # Safety
@@ -122,7 +132,7 @@ pub unsafe fn getitem_of<'py>(
             }
             TypeNum::String => {
                 let bytes = std::slice::from_raw_parts(data, dtype.itemsize());
-                Ok(PyBytes::new(py, trim_zeros(bytes)).into_any())
+                new_bytes(py, trim_zeros(bytes)).map(Bound::into_any)
             }
             TypeNum::Unicode => {
                 let mut chars: SmallVec<[u32; 32]> = SmallVec::from_elem(0, dtype.itemsize() / 4);
@@ -253,7 +263,8 @@ unsafe fn void_object<'py>(
                 Ok(PyArray::from_allocated(py, copy)?.into_any())
             }
             _ => {
-                Ok(PyBytes::new(py, std::slice::from_raw_parts(data, dtype.itemsize())).into_any())
+                let bytes = std::slice::from_raw_parts(data, dtype.itemsize());
+                new_bytes(py, bytes).map(Bound::into_any)
             }
         }
     }
@@ -765,7 +776,8 @@ unsafe fn set_void(dtype: &DType, obj: &Obj<'_>, data: *mut u8) -> PyResult<()> 
                 }
                 let mut view = view.assume_init();
                 let n = (view.len as usize).min(dtype.itemsize());
-                std::ptr::copy_nonoverlapping(view.buf.cast::<u8>(), data, n);
+                // The object can be an array with this element.
+                std::ptr::copy(view.buf.cast::<u8>(), data, n);
                 std::ptr::write_bytes(data.add(n), 0, dtype.itemsize() - n);
                 ffi::PyBuffer_Release(&mut view);
                 Ok(())

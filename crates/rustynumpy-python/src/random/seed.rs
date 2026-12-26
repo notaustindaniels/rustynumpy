@@ -2,14 +2,15 @@
 //! class `BitGenerator` is in `bitgens`.
 
 use super::docs;
-use super::{array_of, c_integer, class_doc, document, elements_of, finish_functions, np};
+use super::{array_of, c_integer, c_ssize, class_doc, document, elements_of, finish_functions, np};
 use crate::prelude::*;
 use crate::scalar;
-use crate::support::convert::{int_arg, shape_arg};
-use crate::support::{Collect, Field, Instance, StaticType, check_exact};
+use crate::support::convert::shape_arg;
+use crate::support::{Collect, Field, Instance, StaticType, check_exact, type_name_of};
 use pyo3::IntoPyObjectExt;
-use pyo3::exceptions::{PyNotImplementedError, PyTypeError, PyValueError};
+use pyo3::exceptions::{PyNotImplementedError, PyOverflowError, PyTypeError, PyValueError};
 use pyo3::sync::PyOnceLock;
+use pyo3::types::PyInt;
 use rustynumpy_core::random_kernels::seed_sequence::{
     DEFAULT_POOL_SIZE, assemble_entropy, generate_state_u32, generate_state_u64, mix_entropy,
     words_from_le_bytes,
@@ -59,10 +60,18 @@ fn as_words<'a, 'py>(obj: &'a Obj<'py>) -> Option<&'a Arr<'py>> {
 /// (`_int_to_uint32_array`).
 fn append_integer(obj: &Obj<'_>, words: &mut Vec<u32>) -> PyResult<()> {
     let py = obj.py();
+    if obj.lt(0)? {
+        return Err(PyValueError::new_err("expected non-negative integer"));
+    }
+    if obj.eq(0)? {
+        let zero = np(py)?.getattr(intern!(py, "uint32"))?.call1((obj,))?;
+        words.push(zero.extract()?);
+    }
     // SAFETY: a plain C API call on a live object.
     let number = unsafe { Bound::from_owned_ptr_or_err(py, ffi::PyNumber_Long(obj.as_ptr()))? };
-    if number.lt(0)? {
-        return Err(PyValueError::new_err("expected non-negative integer"));
+    if number.le(0)? {
+        // Zero, or the integer behind NaT, which is not less than zero itself.
+        return Ok(());
     }
     if let Ok(small) = number.extract::<u64>() {
         words.push(small as u32);
@@ -87,7 +96,7 @@ fn append_words(obj: &Obj<'_>, words: &mut Vec<u32>) -> PyResult<()> {
     }
     if let Ok(string) = obj.cast::<PyString>() {
         let text = string.to_cow()?;
-        let int = py.get_type::<pyo3::types::PyInt>();
+        let int = py.get_type::<PyInt>();
         let number = if text.starts_with("0x") {
             int.call1((string, 16))?
         } else if text.starts_with(|c: char| c.is_ascii_digit()) {
@@ -97,7 +106,7 @@ fn append_words(obj: &Obj<'_>, words: &mut Vec<u32>) -> PyResult<()> {
         };
         return append_integer(&number, words);
     }
-    if obj.is_instance_of::<pyo3::types::PyInt>() || is_integer_scalar(obj) {
+    if obj.is_instance_of::<PyInt>() || is_integer_scalar(obj) {
         return append_integer(obj, words);
     }
     let is_inexact = scalar::typenum_of(obj).is_some_and(|num| num.is_inexact());
@@ -124,19 +133,28 @@ fn is_integer_scalar(obj: &Obj<'_>) -> bool {
     scalar::typenum_of(obj).is_some_and(|num| num.is_integer() || num == TypeNum::Timedelta)
 }
 
-/// `_coerce_to_uint32_array(x)`, in a form that can be joined with others.
-fn words_of(obj: &Obj<'_>) -> PyResult<Vec<u32>> {
-    let py = obj.py();
-    if let Some(array) = as_words(obj)
+/// The entropy and the spawn key as one sequence of words (`get_assembled_entropy`).
+fn assembled_entropy(
+    entropy: &Obj<'_>,
+    spawn_key: &Obj<'_>,
+    pool_size: usize,
+) -> PyResult<Vec<u32>> {
+    let py = entropy.py();
+    let (mut run_entropy, mut spawn_entropy) = (Vec::new(), Vec::new());
+    append_words(entropy, &mut run_entropy)?;
+    append_words(spawn_key, &mut spawn_entropy)?;
+    if let Some(array) = as_words(entropy)
         && array.ndim() != 1
     {
+        if !spawn_entropy.is_empty() {
+            // There is none without a dimension.
+            entropy.len()?;
+        }
         // Raises an error about the number of dimensions.
         let none = array_of::<u32>(py, &[])?;
-        np(py)?.call_method1("concatenate", ((obj, none),))?;
+        np(py)?.call_method1("concatenate", ((entropy, none),))?;
     }
-    let mut words = Vec::new();
-    append_words(obj, &mut words)?;
-    Ok(words)
+    Ok(assemble_entropy(&run_entropy, &spawn_entropy, pool_size))
 }
 
 fn coerce_to_uint32_array<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
@@ -177,21 +195,21 @@ fn init_seed_sequence<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<()>
         ["entropy", "$spawn_key", "$pool_size", "$n_children_spawned"],
     )?;
     let pool_size = match pool_size {
-        Some(size) if size.lt(DEFAULT_POOL_SIZE)? => {
-            return Err(PyValueError::new_err(format!(
-                "The size of the entropy pool should be at least {DEFAULT_POOL_SIZE}"
-            )));
-        }
-        Some(size) => index_arg(size)?,
-        None => DEFAULT_POOL_SIZE as isize,
+        Some(size) => size.clone(),
+        None => DEFAULT_POOL_SIZE.into_bound_py_any(py)?,
     };
+    if pool_size.lt(DEFAULT_POOL_SIZE)? {
+        return Err(PyValueError::new_err(format!(
+            "The size of the entropy pool should be at least {DEFAULT_POOL_SIZE}"
+        )));
+    }
     let entropy = match entropy {
         Some(entropy) if !entropy.is_none() => entropy.clone(),
         _ => super::native(py, "bit_generator")?
             .getattr("randbits")?
-            .call1((pool_size * 32,))?,
+            .call1((pool_size.mul(32)?,))?,
     };
-    let is_valid = entropy.is_instance_of::<pyo3::types::PyInt>()
+    let is_valid = entropy.is_instance_of::<PyInt>()
         || is_integer_scalar(&entropy)
         || entropy.is_instance_of::<PyList>()
         || entropy.is_instance_of::<PyTuple>()
@@ -207,33 +225,24 @@ fn init_seed_sequence<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<()>
         Some(key) => py.get_type::<PyTuple>().call1((key,))?,
         None => PyTuple::empty(py).into_any(),
     };
+    let pool_size = c_ssize(&pool_size)?;
     let n_children_spawned = match n_children_spawned {
         Some(n) => c_integer(n, "uint32_t")?,
         None => 0,
     };
-    let words = assemble_entropy(
-        &words_of(&entropy)?,
-        &words_of(&spawn_key)?,
-        pool_size as usize,
-    );
-    let mut pool = vec![0; pool_size as usize];
-    mix_entropy(&mut pool, &words);
+    let pool = PyArray::zeros(py, &[pool_size], &super::dtype_of::<u32>(), Order::C)?;
+    let words = assembled_entropy(&entropy, &spawn_key, pool.size())?;
+    // SAFETY: a new contiguous array of that many elements.
+    let mixer = unsafe { std::slice::from_raw_parts_mut(pool.data().cast(), pool.size()) };
+    mix_entropy(mixer, &words);
 
     let this = value(slf);
-    this.pool.set(array_of(py, &pool)?.into_any());
+    this.pool.set(pool.into_any());
     this.entropy.set(entropy);
     this.spawn_key.set(spawn_key);
     this.pool_size.set(pool_size);
     this.n_children_spawned.set(n_children_spawned);
     Ok(())
-}
-
-/// Something with `__index__`.
-fn index_arg(obj: &Obj<'_>) -> PyResult<isize> {
-    // SAFETY: a plain C API call on a live object.
-    let index =
-        unsafe { Bound::from_owned_ptr_or_err(obj.py(), ffi::PyNumber_Index(obj.as_ptr()))? };
-    index.extract()
 }
 
 fn repr<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
@@ -272,15 +281,6 @@ fn state<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
     Ok(dict.into_any())
 }
 
-/// The words of the entropy pool.
-fn pool_of(this: &SeedSequence, py: Python<'_>, n_words: usize) -> PyResult<Vec<u32>> {
-    let pool = elements_of::<u32>(&this.pool.get(py))?;
-    if pool.is_empty() && n_words > 0 {
-        return Err(PyValueError::new_err("the entropy pool is empty"));
-    }
-    Ok(pool)
-}
-
 fn generate_state<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let py = slf.py();
     let ([n_words], [dtype]) = args.parse_cython("generate_state", ["n_words"], ["|dtype"])?;
@@ -297,37 +297,68 @@ fn generate_state<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py
             }
         }
     };
-    shape_arg(n_words)?;
-    let n_words = index_arg(n_words)?;
-    if n_words < 0 {
-        return Err(PyValueError::new_err("negative dimensions are not allowed"));
+    // The number of 32-bit words. NumPy uses it as the shape of an array and in a loop.
+    let n_words = if is_64_bit {
+        let two = PyInt::new(py, 2);
+        // SAFETY: a plain C API call on live objects.
+        unsafe {
+            let twice = ffi::PyNumber_InPlaceMultiply(n_words.as_ptr(), two.as_ptr());
+            Bound::from_owned_ptr_or_err(py, twice)?
+        }
+    } else {
+        n_words.clone()
+    };
+    shape_arg(&n_words)?;
+    let n_words = c_ssize(&n_words)?;
+    if is_64_bit {
+        generate::<u64>(py, value(slf), n_words / 2)
+    } else {
+        generate::<u32>(py, value(slf), n_words)
     }
-    generate(py, value(slf), n_words as usize, is_64_bit)
 }
 
-fn generate<'py>(
+/// The words of a state, which have 32 or 64 bits.
+pub trait StateWord: rustynumpy_core::Element + Default + TryFrom<i128> {
+    /// The name of the dtype.
+    const NAME: &str;
+    const C_NAME: &str;
+
+    fn generate(pool: &[u32], words: &mut [Self]);
+}
+
+impl StateWord for u32 {
+    const NAME: &str = "uint32";
+    const C_NAME: &str = "uint32_t";
+
+    fn generate(pool: &[u32], words: &mut [u32]) {
+        generate_state_u32(pool, words);
+    }
+}
+
+impl StateWord for u64 {
+    const NAME: &str = "uint64";
+    const C_NAME: &str = "uint64_t";
+
+    fn generate(pool: &[u32], words: &mut [u64]) {
+        generate_state_u64(pool, words);
+    }
+}
+
+fn generate<'py, T: StateWord>(
     py: Python<'py>,
     this: &SeedSequence,
-    n_words: usize,
-    is_64_bit: bool,
+    n_words: isize,
 ) -> PyResult<Obj<'py>> {
-    let pool = pool_of(this, py, n_words)?;
-    let shape = [n_words as isize];
-    // SAFETY (both): new contiguous arrays of that many elements.
-    let array = if is_64_bit {
-        let array = PyArray::zeros(py, &shape, &super::dtype_of::<u64>(), Order::C)?;
-        generate_state_u64(&pool, unsafe {
-            std::slice::from_raw_parts_mut(array.data().cast(), n_words)
-        });
-        array
-    } else {
-        let array = PyArray::zeros(py, &shape, &super::dtype_of::<u32>(), Order::C)?;
-        generate_state_u32(&pool, unsafe {
-            std::slice::from_raw_parts_mut(array.data().cast(), n_words)
-        });
-        array
-    };
-    Ok(array.into_any())
+    let state = PyArray::zeros(py, &[n_words], &super::dtype_of::<T>(), Order::C)?;
+    let pool = elements_of::<u32>(&this.pool.get(py))?;
+    if pool.is_empty() && state.size() > 0 {
+        return Err(PyValueError::new_err("the entropy pool is empty"));
+    }
+    // SAFETY: a new contiguous array of that many elements.
+    T::generate(&pool, unsafe {
+        std::slice::from_raw_parts_mut(state.data().cast(), state.size())
+    });
+    Ok(state.into_any())
 }
 
 fn negative_children() -> PyErr {
@@ -340,27 +371,23 @@ fn spawn<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     if n_children.lt(0)? {
         return Err(negative_children());
     }
-    let n_children = index_arg(n_children)?;
     let this = value(slf);
     let class = slf.get_type();
-    let first = this.n_children_spawned.get() as isize;
+    let first = this.n_children_spawned.get();
+    let end = c_ssize(&first.into_pyobject(py)?.add(n_children)?)?;
+    // NumPy would run out of memory first.
+    let end = u32::try_from(end)
+        .map_err(|_| PyOverflowError::new_err("value too large to convert to uint32_t"))?;
     let children = PyList::empty(py);
-    for i in first..first.saturating_add(n_children) {
-        let i: u32 = i.try_into().map_err(|_| too_many_children())?;
+    for i in first..end {
         let kwargs = PyDict::new(py);
         let key = this.spawn_key.get(py).add(PyTuple::new(py, [i])?)?;
         kwargs.set_item(intern!(py, "spawn_key"), key)?;
         kwargs.set_item(intern!(py, "pool_size"), this.pool_size.get())?;
         children.append(class.call((this.entropy.get(py),), Some(&kwargs))?)?;
     }
-    let spawned = this.n_children_spawned.get() as isize + n_children;
-    this.n_children_spawned
-        .set(spawned.try_into().map_err(|_| too_many_children())?);
+    this.n_children_spawned.set(end);
     Ok(children.into_any())
-}
-
-fn too_many_children() -> PyErr {
-    pyo3::exceptions::PyOverflowError::new_err("value too large to convert to uint32_t")
 }
 
 /// The checksum that Cython computed for the attributes of the class. Any of
@@ -407,7 +434,7 @@ fn set_state<'py>(slf: &Obj<'py>, state: &Obj<'py>) -> PyResult<()> {
     this.n_children_spawned
         .set(c_integer(&state.get_item(1)?, "uint32_t")?);
     this.pool.set(state.get_item(2)?);
-    this.pool_size.set(int_arg(&state.get_item(3)?)?);
+    this.pool_size.set(c_ssize(&state.get_item(3)?)?);
     let spawn_key = state.get_item(4)?;
     if !spawn_key.is_none() && !spawn_key.is_instance_of::<PyTuple>() {
         return Err(PyTypeError::new_err(format!(
@@ -720,25 +747,43 @@ pub fn new_seed_sequence<'py>(py: Python<'py>, entropy: Option<&Obj<'py>>) -> Py
 }
 
 /// `seed_seq.generate_state(n_words, np.uint32)` or `np.uint64`.
-pub fn state_words<T: rustynumpy_core::Element>(
-    seed_seq: &Obj<'_>,
-    n_words: usize,
-) -> PyResult<Vec<T>> {
+fn generated_state<'py, T: StateWord>(seed_seq: &Obj<'py>, n_words: usize) -> PyResult<Obj<'py>> {
     let py = seed_seq.py();
-    let is_64_bit = size_of::<T>() == 8;
-    let state = if check_exact(seed_seq, &SEED_SEQUENCE) {
-        generate(py, value(seed_seq), n_words, is_64_bit)?
-    } else {
-        let name = if is_64_bit { "uint64" } else { "uint32" };
-        let dtype = np(py)?.getattr(name)?;
-        seed_seq.call_method1(intern!(py, "generate_state"), (n_words, dtype))?
-    };
-    let words = elements_of::<T>(&state)?;
-    if words.len() < n_words {
-        return Err(PyValueError::new_err(format!(
-            "generate_state returned {} words instead of {n_words}",
-            words.len()
+    if check_exact(seed_seq, &SEED_SEQUENCE) {
+        return generate::<T>(py, value(seed_seq), n_words as isize);
+    }
+    let dtype = np(py)?.getattr(T::NAME)?;
+    seed_seq.call_method1(intern!(py, "generate_state"), (n_words, dtype))
+}
+
+/// The state that a seed sequence generates, for bit generators that read the memory of an
+/// array. Unlike NumPy, this checks that it is there.
+pub fn state_words<T: StateWord, const N: usize>(seed_seq: &Obj<'_>) -> PyResult<[T; N]> {
+    let state = generated_state::<T>(seed_seq, N)?;
+    if !state.is_instance_of::<PyArray>() {
+        return Err(PyTypeError::new_err(format!(
+            "Cannot convert {} to numpy.ndarray",
+            type_name_of(&state)
         )));
     }
-    Ok(words)
+    let words = elements_of::<T>(&state)?;
+    words.first_chunk().copied().ok_or_else(|| {
+        PyValueError::new_err(format!(
+            "generate_state returned {} words instead of {N}",
+            words.len()
+        ))
+    })
+}
+
+/// The state that a seed sequence generates, for bit generators that get its items.
+pub fn state_items<T: StateWord, const N: usize>(seed_seq: &Obj<'_>) -> PyResult<[T; N]> {
+    if check_exact(seed_seq, &SEED_SEQUENCE) {
+        return state_words(seed_seq);
+    }
+    let state = generated_state::<T>(seed_seq, N)?;
+    let mut items = [T::default(); N];
+    for (i, item) in items.iter_mut().enumerate() {
+        *item = c_integer(&state.get_item(i)?, T::C_NAME)?;
+    }
+    Ok(items)
 }

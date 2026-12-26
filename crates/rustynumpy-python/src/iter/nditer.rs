@@ -1,6 +1,6 @@
 //! `np.nditer` and `np.nested_iters` (`nditer_pywrap.c`).
 
-use crate::array::coercion::discover_descr;
+use crate::array::coercion::discover_for_iterator;
 use crate::array::ctors::{Memory, Requirements, Wanted, from_any, view_memory};
 use crate::array::{assign, object};
 use crate::descr::construct::optional_descr;
@@ -8,14 +8,13 @@ use crate::docs;
 use crate::prelude::*;
 use crate::support::binop::priority;
 use crate::support::convert::{
-    c_int_arg, casting_arg, int_arg, optional_shape_arg, order_arg, python_int_arg,
+    c_int_arg, casting_arg, int_arg, optional_shape_arg, order_arg, parsed_int, parsed_ssize,
 };
 use crate::support::docs::document;
-use crate::support::{Instance, StaticType, foreign, leak_table, runtime_warning};
+use crate::support::{Instance, StaticType, leak_table, runtime_warning};
 use pyo3::exceptions::{PyAttributeError, PyIndexError, PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::types::{PyInt, PySlice};
 use rustynumpy_core::dims::MAXDIMS;
-use rustynumpy_core::dtype::DTypeClass;
 use rustynumpy_core::nditer::{
     IterFlags, IterOperand, IterOptions, NdIter, NestedAxes, OpFlags, OperandKind,
     nested_iters as nested_iterators,
@@ -38,6 +37,9 @@ struct Iterator {
     /// A closed iterator cannot be used any more. It is kept because arrays may still
     /// refer to its buffers.
     closed: bool,
+    /// Whether `multi_index` can be read. NumPy does not notice when an iterator around this
+    /// one has allocated the buffers that were delayed.
+    has_position: bool,
     /// The next iterator from `np.nested_iters`, which moves along with this one.
     child: Option<Py<PyAny>>,
 }
@@ -81,6 +83,11 @@ impl Iterator {
     fn rewind(&mut self) {
         let is_empty = self.iter.iter_size() == 0;
         (self.started, self.finished) = (is_empty, is_empty);
+    }
+
+    /// Notes whether `multi_index` can be read (`npyiter_cache_values`).
+    fn check_multi_index(&mut self) {
+        self.has_position = self.iter.has_multi_index() && !self.iter.has_delayed_buffers();
     }
 
     /// Moves the iterators inside this one to its current position
@@ -208,6 +215,42 @@ impl Iterator {
     }
 }
 
+/// The class of new arrays, which is that of the most important input
+/// (`npyiter_get_priority_subtype`). `None` stands for the base class.
+pub fn priority_class<'a, 'py: 'a>(
+    inputs: impl IntoIterator<Item = &'a Arr<'py>>,
+) -> Option<Bound<'py, PyType>> {
+    let mut found = None;
+    let mut highest = 0.0;
+    for array in inputs {
+        if array.is_base_class() {
+            continue;
+        }
+        let priority = priority(array.as_any(), 0.0);
+        if priority > highest {
+            highest = priority;
+            found = Some(array.get_type());
+        }
+    }
+    found
+}
+
+/// Makes an array of what an iterator has allocated for an output.
+pub fn output<'py>(
+    py: Python<'py>,
+    memory: Allocated,
+    class: Option<&Bound<'py, PyType>>,
+) -> PyResult<Arr<'py>> {
+    let shape = Dims::from_slice(&memory.raw().shape);
+    let array = PyArray::from_allocated_as(py, memory, class, None)?;
+    if class.is_some() && array.dims() != &shape[..] {
+        return Err(PyRuntimeError::new_err(
+            "Iterator automatic output has an array subtype which changed the dimensions of the output",
+        ));
+    }
+    Ok(array)
+}
+
 /// Makes Python arrays of what the iterator has allocated.
 fn finish_operands<'py>(
     py: Python<'py>,
@@ -215,20 +258,9 @@ fn finish_operands<'py>(
     arrays: &[Option<Arr<'py>>],
     flags: &[OpFlags],
 ) -> PyResult<Vec<Py<PyArray>>> {
-    // New arrays get the class of the most important input.
-    let mut subtype: Option<(f64, Bound<'py, PyType>)> = None;
-    for (i, array) in arrays.iter().enumerate() {
-        let Some(array) = array
-            .as_ref()
-            .filter(|array| iter.is_read(i) && !array.is_base_class())
-        else {
-            continue;
-        };
-        let priority = priority(array.as_any(), 0.0);
-        if priority > subtype.as_ref().map_or(0.0, |found| found.0) {
-            subtype = Some((priority, array.get_type()));
-        }
-    }
+    let inputs = arrays.iter().enumerate();
+    let class =
+        priority_class(inputs.filter_map(|(i, array)| array.as_ref().filter(|_| iter.is_read(i))));
     let mut operands = Vec::with_capacity(arrays.len());
     for (i, array) in arrays.iter().enumerate() {
         let kind = iter.operand_kind(i);
@@ -240,21 +272,11 @@ fn finish_operands<'py>(
                         "the iterator has no array for an operand",
                     ));
                 };
-                let shape = Dims::from_slice(&memory.raw().shape);
                 let is_new = kind == OperandKind::Allocated;
-                let use_subtype = is_new
+                let use_class = is_new
                     && !flags[i].contains(OpFlags::NO_SUBTYPE)
                     && !flags[i].contains(OpFlags::VIRTUAL);
-                let subtype = subtype
-                    .as_ref()
-                    .filter(|_| use_subtype)
-                    .map(|(_, subtype)| subtype);
-                let operand = PyArray::from_allocated_as(py, memory, subtype, None)?;
-                if subtype.is_some() && operand.dims() != &shape[..] {
-                    return Err(PyRuntimeError::new_err(
-                        "Iterator automatic output has an array subtype which changed the dimensions of the output",
-                    ));
-                }
+                let operand = output(py, memory, class.as_ref().filter(|_| use_class))?;
                 if let (Some(array), OperandKind::Copied { write_back: true }) = (array, kind) {
                     object::set_writeback_base(&operand, array)?;
                 }
@@ -499,18 +521,6 @@ fn op_axes_arg(obj: Option<&Obj<'_>>, nop: usize) -> PyResult<Option<OpAxes>> {
     }
 }
 
-/// For [`IterOptions::discover_dtype`].
-fn discover_dtype(
-    py: Python<'_>,
-) -> impl Fn(rustynumpy_core::object::ObjPtr, TypeNum) -> rustynumpy_core::Result<DType> {
-    move |obj, num| {
-        // SAFETY: a pointer from an array of objects. Null stands for `None`.
-        let obj = unsafe { Bound::from_borrowed_ptr_or_opt(py, obj.cast()) };
-        let obj = obj.unwrap_or_else(|| py.None().into_bound(py));
-        discover_descr(DTypeClass::Num(num), &obj).map_err(foreign)
-    }
-}
-
 /// `np.nditer(op, flags=None, op_flags=None, op_dtypes=None, order="K",
 /// casting="safe", op_axes=None, itershape=None, buffersize=0)`
 fn set_up(slf: &Obj<'_>, args: &Args<'_, '_>) -> PyResult<()> {
@@ -548,7 +558,7 @@ fn set_up(slf: &Obj<'_>, args: &Args<'_, '_>) -> PyResult<()> {
     let order = order_arg(order, Order::Keep)?;
     let casting = casting_arg(casting, Casting::Safe)?;
     let itershape = optional_shape_arg(itershape)?;
-    let buffer_size = buffersize.map_or(Ok(0), python_int_arg)?;
+    let buffer_size = buffersize.map_or(Ok(0), parsed_int)?;
     let mut operands = Operands::convert(op, op_flags)?;
     operands.set_dtypes(op_dtypes)?;
     let mut op_axes = op_axes_arg(op_axes, operands.ops.len())?;
@@ -572,7 +582,7 @@ fn set_up(slf: &Obj<'_>, args: &Args<'_, '_>) -> PyResult<()> {
         buffer_size: buffer_size.try_into().unwrap_or(0),
         zero_buffers: false,
         oa_ndim: op_axes.as_ref().map(|(ndim, _)| *ndim),
-        discover_dtype: Some(&discover_dtype(py)),
+        discover_dtype: Some(&discover_for_iterator(py)),
         objects: Some(&operands.addresses()),
     };
     // SAFETY: the iterator object holds references to the arrays.
@@ -592,9 +602,11 @@ fn install(slf: &Obj<'_>, iter: NdIter, operands: Vec<Py<PyArray>>) -> PyResult<
         started: false,
         finished: false,
         closed: false,
+        has_position: false,
         child: None,
     };
     this.rewind();
+    this.check_multi_index();
     let previous = borrow(slf)?.replace(this);
     drop(previous);
     Ok(())
@@ -618,7 +630,7 @@ pub fn nested_iters<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<
     let flags = global_flags(flags)?;
     let order = order_arg(order, Order::Keep)?;
     let casting = casting_arg(casting, Casting::Safe)?;
-    let buffer_size = buffersize.map_or(Ok(0), python_int_arg)?;
+    let buffer_size = buffersize.map_or(Ok(0), parsed_int)?;
     let is_list = |obj: &Obj<'_>| obj.is_instance_of::<PyTuple>() || obj.is_instance_of::<PyList>();
     if !is_list(axes) {
         return Err(PyValueError::new_err("axes must be a tuple of axis arrays"));
@@ -643,7 +655,7 @@ pub fn nested_iters<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<
     operands.set_dtypes(op_dtypes)?;
     let options = IterOptions {
         buffer_size: buffer_size.try_into().unwrap_or(0),
-        discover_dtype: Some(&discover_dtype(py)),
+        discover_dtype: Some(&discover_for_iterator(py)),
         objects: Some(&operands.addresses()),
         ..IterOptions::default()
     };
@@ -669,6 +681,14 @@ pub fn nested_iters<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<
     for (outer, inner) in objects.iter().zip(&objects[1..]) {
         with_open(outer, |outer| {
             outer.child = Some(inner.clone().unbind());
+            Ok(())
+        })?;
+    }
+    if let Some(innermost) = objects.last()
+        && flags.contains(IterFlags::BUFFERED | IterFlags::DELAY_BUFALLOC)
+    {
+        with_open(innermost, |innermost| {
+            innermost.has_position = false;
             Ok(())
         })?;
     }
@@ -709,6 +729,7 @@ fn reset<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     with_open(slf, |this| {
         this.iter.reset().or_raise()?;
         this.rewind();
+        this.check_multi_index();
         this.move_children(slf.py())
     })?;
     Ok(slf.py().None().into_bound(slf.py()))
@@ -718,7 +739,7 @@ fn copy<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     args.none("nditer.copy")?;
     let py = slf.py();
     let copied = with_open(slf, |this| {
-        Ok(Iterator {
+        let mut copied = Iterator {
             iter: this.iter.try_clone().or_raise()?,
             operands: this
                 .operands
@@ -728,8 +749,11 @@ fn copy<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
             started: this.started,
             finished: this.finished,
             closed: false,
+            has_position: false,
             child: None,
-        })
+        };
+        copied.check_multi_index();
+        Ok(copied)
     })?;
     // SAFETY: the layout of the type.
     unsafe { Instance::create(&TYPE.bind(py), State::new(Some(copied))) }
@@ -754,6 +778,7 @@ fn change<'py>(
         f(&mut this.iter).or_raise()?;
         this.iter.check_iterable().or_raise()?;
         this.rewind();
+        this.check_multi_index();
         Ok(())
     })?;
     Ok(slf.py().None().into_bound(slf.py()))
@@ -762,7 +787,7 @@ fn change<'py>(
 fn remove_axis<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     with_open(slf, |_| Ok(()))?;
     let [axis] = args.exactly("remove_axis")?;
-    let axis = python_int_arg(axis)?;
+    let axis = parsed_int(axis)?;
     change(slf, |iter| {
         iter.remove_axis(usize::try_from(axis).unwrap_or(usize::MAX))
     })
@@ -867,6 +892,9 @@ fn multi_index<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
             return Err(no_multi_index());
         }
         this.check_buffers()?;
+        if !this.has_position {
+            return Err(PyValueError::new_err("Iterator is in an invalid state"));
+        }
         Ok(PyTuple::new(slf.py(), this.iter.multi_index().or_raise()?)?.into_any())
     })
 }
@@ -953,10 +981,16 @@ fn iterrange<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
 fn set_iterrange(slf: &Obj<'_>, value: Option<&Obj<'_>>) -> PyResult<()> {
     let value = to_set(value, "iterrange")?;
     with_open(slf, |this| {
-        let (start, end) = value.extract::<(isize, isize)>()?;
+        let Ok(range) = value.cast::<PyTuple>() else {
+            return Err(PyTypeError::new_err("iterrange must be set with a tuple"));
+        };
+        let range: Vec<_> = range.iter().collect();
+        let [start, end] = Args::from_slice(slf.py(), &range).exactly("")?;
+        let (start, end) = (parsed_ssize(start)?, parsed_ssize(end)?);
         this.iter.reset_to_iter_index_range(start, end).or_raise()?;
         let is_empty = start >= end;
         (this.started, this.finished) = (is_empty, is_empty);
+        this.check_multi_index();
         this.move_children(slf.py())
     })
 }
@@ -971,7 +1005,7 @@ macro_rules! properties {
 }
 properties! {
     has_delayed_bufalloc => |this| this.iter.has_delayed_buffers();
-    iterationneedsapi => |this| this.iter.needs_host();
+    iterationneedsapi => |this| this.iter.iteration_needs_api();
     has_multi_index => |this| this.iter.has_multi_index();
     has_index => |this| this.iter.has_index();
     ndim => |this| this.iter.ndim();

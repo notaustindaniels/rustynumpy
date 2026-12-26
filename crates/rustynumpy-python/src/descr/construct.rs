@@ -492,7 +492,7 @@ fn from_tuple<'py>(tuple: &Bound<'py, PyTuple>, align: bool) -> PyResult<Descr<'
     }
     Ok(PyDescr::from_dtype(
         py,
-        &DType::subarray(dtype.clone(), &shape).or_raise()?,
+        &DType::block(dtype.clone(), &shape).or_raise()?,
     ))
 }
 
@@ -803,7 +803,8 @@ impl<'py> DTypeArg<'py> {
     /// `np.dtype` accepts.
     pub fn required(obj: &Obj<'py>) -> PyResult<DTypeArg<'py>> {
         if super::is_dtype_class(obj) {
-            if obj.is(super::DESCR_TYPE.bind(obj.py())) {
+            let abstract_class = AbstractClass::from_object(obj);
+            if abstract_class == Some(AbstractClass::Any) {
                 return Err(PyTypeError::new_err(
                     "Cannot convert np.dtype into a dtype.",
                 ));
@@ -811,7 +812,7 @@ impl<'py> DTypeArg<'py> {
             return Ok(DTypeArg {
                 class: class_of_object(obj),
                 descr: None,
-                abstract_class: AbstractClass::from_object(obj),
+                abstract_class,
             });
         }
         from_object(obj, false).map(DTypeArg::from_descr)

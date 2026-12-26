@@ -1,13 +1,12 @@
 //! Random integers between two bounds: `_bounded_integers.pyx`.
 
-use super::draw::{empty, given};
+use super::draw::{empty, given, incompatible_size};
 use super::state::{Source, session};
-use super::{OrRaiseRandom, any_of, dtype_of, np};
+use super::{OrRaiseRandom, any_of, dtype_of, is_empty_size, np};
 use crate::array::ctors::{as_array_of, ensure_array, new_like};
 use crate::array::element::for_each;
 use crate::prelude::*;
 use crate::scalar;
-use crate::support::convert::shape_arg;
 use pyo3::exceptions::PyValueError;
 use rustynumpy_core::Element;
 use rustynumpy_core::dtype::can_cast_types;
@@ -30,29 +29,47 @@ pub struct Method {
 
 /// Types that random integers can have.
 trait RandomInt: BoundedInt + Element {
+    /// The type in which NumPy compares upper bounds with the first number that is too large.
+    /// Bounds of 64 bits are compared as Python integers instead.
+    type Limit: RandomInt;
+
     /// The low bits of a word.
     fn from_word(word: u64) -> Self;
 }
 
 macro_rules! random_int {
-    ($($t:ty)*) => {$(
+    ($($t:ty: $limit:ty,)*) => {$(
         impl RandomInt for $t {
+            type Limit = $limit;
+
             fn from_word(word: u64) -> $t {
                 word as $t
             }
         }
     )*};
 }
-random_int!(i8 u8 i16 u16 i32 u32 i64 u64);
+random_int! {
+    i8: u16, u8: u16,
+    i16: u32, u16: u32,
+    i32: u64, u32: u64,
+    i64: u64, u64: u64,
+}
 
 impl RandomInt for bool {
+    type Limit = u8;
+
     fn from_word(word: u64) -> bool {
         word & 1 != 0
     }
 }
 
-/// Draws integers from `low` up to `high`. Returns `None` for dtypes that are
-/// not supported.
+/// Whether there are random integers of this type.
+pub fn is_supported(dtype: &DType) -> bool {
+    let num = dtype.num();
+    (num.is_integer() || num.is_bool()) && dtype.is_native()
+}
+
+/// Draws integers from `low` up to `high`, of a supported dtype.
 pub fn integers<'py>(
     source: &impl Source<Rng = CBitGen>,
     dtype: &DType,
@@ -60,11 +77,8 @@ pub fn integers<'py>(
     high: &Obj<'py>,
     size: Option<&Obj<'py>>,
     method: Method,
-) -> PyResult<Option<Obj<'py>>> {
+) -> PyResult<Obj<'py>> {
     let num = dtype.num();
-    if !(num.is_integer() || num.is_bool()) || !dtype.is_native() {
-        return Ok(None);
-    }
     let draw = match (num.is_bool(), num.is_signed(), num.itemsize()) {
         (true, ..) => rand::<bool, _>,
         (_, true, 1) => rand::<i8, _>,
@@ -76,7 +90,7 @@ pub fn integers<'py>(
         (_, _, 4) => rand::<u32, _>,
         _ => rand::<u64, _>,
     };
-    draw(source, low, high, given(size), method).map(Some)
+    draw(source, low, high, given(size), method)
 }
 
 /// `_rand_int32` and so on.
@@ -89,15 +103,10 @@ fn rand<'py, T: RandomInt, S: Source<Rng = CBitGen>>(
 ) -> PyResult<Obj<'py>> {
     let py = low.py();
     let Method { use_masked, closed } = method;
-    if let Some(size) = size {
-        let is_empty = match shape_arg(size) {
-            Ok(shape) => shape.contains(&0),
-            // Not a shape, so the error of `np.prod` comes first.
-            Err(_) => np(py)?.call_method1("prod", (size,))?.eq(0)?,
-        };
-        if is_empty {
-            return Ok(empty(size, &dtype_of::<T>())?.into_any());
-        }
+    if let Some(size) = size
+        && is_empty_size(size)?
+    {
+        return Ok(empty(size, &dtype_of::<T>())?.into_any());
     }
 
     // Plain integers would become arrays without dimensions.
@@ -150,7 +159,7 @@ unsafe fn elements_mut<'a, T>(array: &'a Arr<'_>) -> &'a mut [T] {
 }
 
 /// `int(obj)`. Numbers beyond the range of `i128` become its limits.
-fn to_integer(obj: &Obj<'_>) -> PyResult<i128> {
+pub fn to_integer(obj: &Obj<'_>) -> PyResult<i128> {
     let py = obj.py();
     let mut overflow = 0;
     // SAFETY: plain C API calls on live objects.
@@ -190,12 +199,12 @@ fn rand_broadcast<'py, T: RandomInt, S: Source<Rng = CBitGen>>(
 
     let (low, high) = if size_of::<T>() < 8 {
         // The upper bounds of small types fit the next larger type.
-        let number = |value: i128| scalar::new_scalar(py, value as i64);
-        if !is_in_range(&low) && any_of("less", &low, &number(min))? {
+        if !is_in_range(&low) && any_of("less", &low, &scalar::new_scalar(py, T::MIN))? {
             return Err(out_of_bounds("low"));
         }
         let is_too_high = if closed { "greater_equal" } else { "greater" };
-        if !is_in_range(&high) && any_of(is_too_high, &high, &number(max + 1))? {
+        let limit = T::Limit::from_word((max + 1) as u64);
+        if !is_in_range(&high) && any_of(is_too_high, &high, &scalar::new_scalar(py, limit))? {
             return Err(out_of_bounds("high"));
         }
         let is_empty = if closed { "greater" } else { "greater_equal" };
@@ -249,6 +258,10 @@ fn rand_broadcast<'py, T: RandomInt, S: Source<Rng = CBitGen>>(
         }
     };
     let shape = broadcast(&[&low_raw, &high_raw, &result.raw().detached()]).or_raise()?;
+    if shape.contains(&0) && result.size() > 0 {
+        // NumPy reads bounds from arrays without elements.
+        return Err(incompatible_size(py, result.dims(), &shape)?);
+    }
     let low_strides = low_raw.broadcast_strides(&shape).or_raise()?;
     let high_strides = high_raw.broadcast_strides(&shape).or_raise()?;
     let ops = [

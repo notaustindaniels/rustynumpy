@@ -73,6 +73,7 @@ fn install() {
         release: decref,
         none: || new_object(0),
         getitem,
+        scalar: |_, _| unreachable!(),
         setitem,
         is_true: |_| unreachable!(),
         unary: |_, _| unreachable!(),

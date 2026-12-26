@@ -669,7 +669,8 @@ impl DType {
     }
 
     /// Fails if the bytes of an element cannot be swapped, which operations of NumPy that move
-    /// elements around with `copyswap` need. This only concerns user-defined dtypes.
+    /// elements around with `copyswap` need. This only concerns user-defined dtypes and strings
+    /// of variable width.
     pub fn check_swappable(&self) -> Result<()> {
         if let Some(fields) = self.fields()
             && self.num() == TypeNum::Void
@@ -681,6 +682,7 @@ impl DType {
         match (self.subarray_info(), self.user()) {
             (Some((base, _)), _) => base.check_swappable(),
             (None, Some(user)) if user.class().functions().swap.is_none() => Err(no_swap(self)),
+            _ if self.num() == TypeNum::VString => Err(no_swap(self)),
             _ => Ok(()),
         }
     }

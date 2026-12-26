@@ -1,9 +1,8 @@
 //! The equations behind `np.shares_memory` (`mem_overlap.c`).
 
-use super::arguments::{c_int, int_as_ssize, ssize};
 use crate::array::ctors::as_any_array;
 use crate::prelude::*;
-use crate::support::convert::wrong_argument;
+use crate::support::convert::{parsed_index, parsed_int, parsed_ssize, wrong_argument};
 use crate::support::detach_if;
 use pyo3::exceptions::{PyOverflowError, PyRuntimeError, PyValueError};
 use rustynumpy_core::dims::MAXDIMS;
@@ -28,10 +27,10 @@ pub fn solve_diophantine<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult
             .map_err(|_| wrong_argument("", position, "tuple", obj))
     };
     let (a, ub) = (tuple(a, 1)?, tuple(ub, 2)?);
-    let b = ssize(b)? as i64;
-    let max_work = max_work.map_or(Ok(MAY_SHARE_EXACT), ssize)?;
-    let simplify = simplify.map_or(Ok(0), c_int)? != 0;
-    let nontrivial = nontrivial.map_or(Ok(0), c_int)? != 0;
+    let b = parsed_ssize(b)? as i64;
+    let max_work = max_work.map_or(Ok(MAY_SHARE_EXACT), parsed_ssize)?;
+    let simplify = simplify.map_or(Ok(0), parsed_int)? != 0;
+    let nontrivial = nontrivial.map_or(Ok(0), parsed_int)? != 0;
     if a.len() > MAX_TERMS {
         return Err(PyValueError::new_err("too many terms in equation"));
     }
@@ -43,8 +42,8 @@ pub fn solve_diophantine<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult
         .zip(ub.iter())
         .map(|(a, ub)| {
             Ok(Term {
-                a: int_as_ssize(&a)? as i64,
-                ub: int_as_ssize(&ub)? as i64,
+                a: parsed_index(&a)? as i64,
+                ub: parsed_index(&ub)? as i64,
             })
         })
         .collect::<PyResult<SmallVec<[Term; 12]>>>()?;
@@ -69,7 +68,7 @@ pub fn solve_diophantine<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult
 pub fn internal_overlap<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let ([array], [max_work]) = args.parse_c("", ["self"], ["max_work"])?;
     let array = as_any_array(array)?;
-    let max_work = max_work.map_or(Ok(MAY_SHARE_EXACT), ssize)?;
+    let max_work = max_work.map_or(Ok(MAY_SHARE_EXACT), parsed_ssize)?;
     if max_work < -2 {
         return Err(PyValueError::new_err("Invalid value for max_work"));
     }

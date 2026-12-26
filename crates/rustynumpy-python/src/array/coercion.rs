@@ -9,15 +9,18 @@ use super::{ctors, element};
 use crate::casting::cast_descr_to_class;
 use crate::datetime::convert::{self as time, TimeKind};
 use crate::descr::user::{Hooks, is_python_scalar};
+use crate::index::mapping;
 use crate::prelude::*;
 use crate::scalar;
 use crate::support::convert::{CopyMode, FastSequence};
-use crate::support::type_name_of;
+use crate::support::{foreign, type_name_of};
 use pyo3::exceptions::*;
 use pyo3::types::{PyComplex, PyFloat, PyInt};
 use rustynumpy_core::dims::MAXDIMS;
 use rustynumpy_core::dtype::{self, DTypeClass, promote_types};
+use rustynumpy_core::object::ObjPtr;
 use rustynumpy_core::{refs, transfer};
+use std::collections::VecDeque;
 
 /// The class for exact Python types, and for the exact types of array scalars.
 /// `Some(None)` stands for types that are known not to be scalars.
@@ -276,6 +279,8 @@ enum Value<'py> {
     Array(Arr<'py>),
 }
 
+type Cache<'py> = VecDeque<Found<'py>>;
+
 /// What [`discover`] found out about an object.
 pub struct Discovery<'py> {
     pub shape: Dims,
@@ -284,7 +289,7 @@ pub struct Discovery<'py> {
     pub dtype: Option<DType>,
     /// Sequences and arrays in the order they were seen. Empty if the object is
     /// a scalar.
-    cache: std::collections::VecDeque<Found<'py>>,
+    cache: Cache<'py>,
     /// `__array__` was asked for a copy and made one.
     pub copied_by_array: bool,
 }
@@ -309,7 +314,7 @@ struct Discoverer<'py> {
     descriptor_was_set: bool,
     dtype: Option<DType>,
     shape: [isize; MAXDIMS],
-    cache: std::collections::VecDeque<Found<'py>>,
+    cache: Cache<'py>,
     max_dims_was_reached: bool,
     ragged: bool,
     strings_as_sequences: bool,
@@ -343,6 +348,14 @@ pub fn common_dtype(objects: &[&Obj<'_>]) -> PyResult<DType> {
         || DType::builtin(TypeNum::Double),
         |dtype| dtype.to_native(),
     ))
+}
+
+/// The dtype of an array that could hold what `obj` contains next to elements of dtype
+/// `before` (`PyArray_DescrFromObject`).
+pub fn dtype_after(before: &DType, obj: &Obj<'_>) -> PyResult<DType> {
+    let before = Some(before.clone());
+    let found = discover_after(before, obj, MAXDIMS, None, None, CopyMode::Always)?;
+    Ok(found.dtype.expect("there was one before"))
 }
 
 /// [`discover`], where the elements must share an array with some of dtype `before`.
@@ -456,7 +469,8 @@ impl<'py> Discoverer<'py> {
             self.dtype = Some(dtype);
             return Ok(());
         };
-        if old.ptr_eq(&dtype) {
+        // Two equal dtypes can have another one in common: the native or packed form.
+        if old.ptr_eq(&dtype) && dtype.is_native() && dtype.num() != TypeNum::Void {
             return Ok(());
         }
         self.dtype = Some(match promote_types(&dtype, old) {
@@ -674,6 +688,19 @@ pub fn adapt_to_array(array: &Arr<'_>, class: DTypeClass) -> PyResult<DType> {
     Ok(descr_from_array(array, Some(class))?.unwrap_or_else(|| class.default_dtype()))
 }
 
+/// Finds the dtypes of objects for an iterator (see
+/// [`IterOptions::discover_dtype`](rustynumpy_core::nditer::IterOptions::discover_dtype)).
+pub fn discover_for_iterator(
+    py: Python<'_>,
+) -> impl Fn(ObjPtr, TypeNum) -> rustynumpy_core::Result<DType> {
+    move |obj, num| {
+        // SAFETY: a pointer from an array of objects. Null stands for `None`.
+        let obj = unsafe { Bound::from_borrowed_ptr_or_opt(py, obj.cast()) };
+        let obj = obj.unwrap_or_else(|| py.None().into_bound(py));
+        discover_descr(DTypeClass::Num(num), &obj).map_err(foreign)
+    }
+}
+
 /// Every element of an object array in C order.
 fn object_elements<'py>(array: &Arr<'py>) -> Vec<Obj<'py>> {
     let py = array.py();
@@ -717,74 +744,164 @@ fn changed_during_creation(detail: &str) -> PyErr {
     ))
 }
 
+/// What a sequence is assigned to: an array or a row of one.
+trait Rows: Sized {
+    /// The length and the stride of the first axis.
+    fn first_axis(&self) -> (usize, isize);
+    fn first_element(&self) -> *mut u8;
+    fn element_dtype(&self) -> &DType;
+    fn whole(&self) -> RawArray;
+    /// What the item `i` of a nested sequence is assigned to.
+    fn row(&self, i: usize) -> PyResult<Self>;
+}
+
+/// The part of an array that begins at `data` and has the axes from `depth` on.
+struct PlainRows<'a> {
+    array: &'a RawArray,
+    depth: usize,
+    data: *mut u8,
+}
+
+impl Rows for PlainRows<'_> {
+    fn first_axis(&self) -> (usize, isize) {
+        let (shape, strides) = (&self.array.shape, &self.array.strides);
+        (shape[self.depth] as usize, strides[self.depth])
+    }
+
+    fn first_element(&self) -> *mut u8 {
+        self.data
+    }
+
+    fn element_dtype(&self) -> &DType {
+        &self.array.dtype
+    }
+
+    fn whole(&self) -> RawArray {
+        let RawArray {
+            shape,
+            strides,
+            dtype,
+            ..
+        } = self.array;
+        let (shape, strides) = (&shape[self.depth..], &strides[self.depth..]);
+        RawArray::new(self.data, shape, strides, dtype.clone(), true)
+    }
+
+    fn row(&self, i: usize) -> PyResult<Self> {
+        let (_, stride) = self.first_axis();
+        Ok(PlainRows {
+            array: self.array,
+            depth: self.depth + 1,
+            data: self.data.wrapping_offset(i as isize * stride),
+        })
+    }
+}
+
+/// A subclass makes the rows itself, and may give them another shape: those of a matrix have
+/// two axes.
+impl Rows for Arr<'_> {
+    fn first_axis(&self) -> (usize, isize) {
+        match (self.dims(), self.strides()) {
+            ([len, ..], [stride, ..]) => (*len as usize, *stride),
+            _ => (1, 0),
+        }
+    }
+
+    fn first_element(&self) -> *mut u8 {
+        self.data()
+    }
+
+    fn element_dtype(&self) -> &DType {
+        self.dtype()
+    }
+
+    fn whole(&self) -> RawArray {
+        self.raw().detached()
+    }
+
+    fn row(&self, i: usize) -> PyResult<Self> {
+        mapping::row(self, i as isize)
+    }
+}
+
 /// Fills an array with what was found in nested sequences
 /// (`PyArray_AssignFromCache`).
 ///
 /// # Safety
 /// `array` must be writable, with the shape that was found.
 pub unsafe fn assign_from_cache(array: &RawArray, found: Discovery<'_>) -> PyResult<()> {
-    let mut cache = found.cache;
+    let rows = PlainRows {
+        array,
+        depth: 0,
+        data: array.data,
+    };
     // SAFETY: guaranteed by the caller.
-    unsafe { assign_level(array, 0, array.data, &mut cache)? };
+    unsafe { assign_all(&rows, array.ndim(), found.cache) }
+}
+
+/// [`assign_from_cache`] for an array of a subclass.
+///
+/// # Safety
+/// See [`assign_from_cache`].
+pub unsafe fn assign_from_cache_to(array: &Arr<'_>, found: Discovery<'_>) -> PyResult<()> {
+    // SAFETY: guaranteed by the caller.
+    unsafe { assign_all(array, array.ndim(), found.cache) }
+}
+
+unsafe fn assign_all(rows: &impl Rows, ndim: usize, mut cache: Cache<'_>) -> PyResult<()> {
+    // SAFETY: guaranteed by the caller.
+    unsafe { assign_level(rows, ndim, &mut cache)? };
     if !cache.is_empty() {
         return Err(changed_during_creation("cache not consumed"));
     }
     Ok(())
 }
 
-unsafe fn assign_level(
-    array: &RawArray,
-    depth: usize,
-    data: *mut u8,
-    cache: &mut std::collections::VecDeque<Found<'_>>,
-) -> PyResult<()> {
+/// Assigns the next sequence or array to an array with `ndim` axes, or to a row of it.
+unsafe fn assign_level(rows: &impl Rows, ndim: usize, cache: &mut Cache<'_>) -> PyResult<()> {
     let Some(found) = cache.pop_front() else {
         return Err(changed_during_creation("length inconsistent"));
     };
     let sequence = match found.value {
         Value::Array(src) => {
-            let dst = RawArray::new(
-                data,
-                &array.shape[depth..],
-                &array.strides[depth..],
-                array.dtype.clone(),
-                true,
-            );
             // SAFETY: guaranteed by the caller.
-            return unsafe { transfer::assign_array(&dst, &src.raw(), None, Casting::Unsafe) }
-                .or_raise();
+            return unsafe {
+                transfer::assign_array(&rows.whole(), &src.raw(), None, Casting::Unsafe)
+            }
+            .or_raise();
         }
         Value::Sequence(sequence) => sequence,
     };
-    let len = sequence.len();
-    if len as isize != array.shape[depth] {
-        return Err(changed_during_creation("length inconsistent"));
-    }
-    let stride = array.strides[depth];
-    let is_last = depth + 1 == array.ndim();
+    let (len, stride) = rows.first_axis();
+    let is_last = found.depth + 1 == ndim;
     let mut i = 0;
-    if is_last && cache.is_empty() {
+    if is_last && cache.is_empty() && sequence.len() == len {
         // SAFETY: guaranteed by the caller.
-        i = unsafe { fill_simple(&array.dtype, &sequence, data, stride) };
+        i = unsafe {
+            fill_simple(
+                rows.element_dtype(),
+                &sequence,
+                rows.first_element(),
+                stride,
+            )
+        };
     }
     while i < len {
-        let Some(value) = sequence.get(i) else {
-            return Err(changed_during_creation("length inconsistent"));
-        };
+        let value = sequence.get(i).filter(|_| sequence.len() == len);
+        let value = value.ok_or_else(|| changed_during_creation("length inconsistent"))?;
         // SAFETY: within the axis.
         unsafe {
-            let item = data.offset(i as isize * stride);
             if is_last {
-                pack(&array.dtype, &value, item)?;
+                let item = rows.first_element().offset(i as isize * stride);
+                pack(rows.element_dtype(), &value, item)?;
                 // Array-likes that count as elements were remembered, too. The depth tells
                 // them from the next row, which can be the same object.
-                let is_element =
-                    |next: &Found<'_>| next.depth == array.ndim() && next.converted.is(&value);
+                let is_element = |next: &Found<'_>| next.depth == ndim && next.converted.is(&value);
                 if cache.front().is_some_and(is_element) {
                     cache.pop_front();
                 }
             } else {
-                assign_level(array, depth + 1, item, cache)?;
+                assign_level(&rows.row(i)?, ndim, cache)?;
             }
         }
         i += 1;

@@ -8,6 +8,7 @@ use crate::support::{Field, Instance, StaticType};
 use pyo3::exceptions::PyTypeError;
 use pyo3::types::PyCFunction;
 use std::cell::Cell;
+use std::ffi::CString;
 use std::mem::offset_of;
 
 static FUNCTION: StaticType = StaticType::new();
@@ -23,10 +24,15 @@ struct Function {
     dict: Field,
     weak_references: Cell<*mut ffi::PyObject>,
     wrapped: Py<PyAny>,
+    /// Whether Cython itself notices that a method is called without an object. Otherwise,
+    /// it is the descriptor that does.
+    checks_self: bool,
     name: Field,
     qualname: Field,
     module: Field,
     doc: Field,
+    /// See [`parameters`]. `None` until somebody asks.
+    parameters: Field,
 }
 
 fn this<'a>(slf: &'a Obj<'_>) -> &'a Function {
@@ -44,7 +50,20 @@ unsafe extern "C" fn vectorcall(
     // arguments as they are.
     unsafe {
         let function = Instance::<Function>::value_of(slf);
+        if function.checks_self && ffi::PyVectorcall_NARGS(nargs) == 0 {
+            let py = Python::assume_attached();
+            missing_self(function.wrapped.bind(py)).restore(py);
+            return std::ptr::null_mut();
+        }
         ffi::PyObject_Vectorcall(function.wrapped.as_ptr(), args, nargs, names)
+    }
+}
+
+/// The error for a method that is called without an object.
+fn missing_self(method: &Obj<'_>) -> PyErr {
+    match method.getattr(intern!(method.py(), "__name__")) {
+        Ok(name) => PyTypeError::new_err(format!("{name}() needs an argument")),
+        Err(err) => err,
     }
 }
 
@@ -91,18 +110,47 @@ fn reduce<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     Ok(this(slf).qualname.get(slf.py()))
 }
 
-/// For `inspect.signature`, which NumPy's functions tell the parameters by a code object.
-fn text_signature<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
+/// A Python function with the same parameters, which does nothing. It has what
+/// `inspect.signature` wants to know about a function.
+fn parameters<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
     let py = slf.py();
-    let signature = this(slf)
-        .wrapped
-        .bind(py)
-        .getattr(intern!(py, "__text_signature__"))?;
-    match signature.cast::<PyString>() {
-        // The dollar sign would make it a positional-only parameter.
-        Ok(text) => Ok(PyString::new(py, &text.to_str()?.replacen("($", "(", 1)).into_any()),
-        Err(_) => Ok(signature),
+    let this = this(slf);
+    let known = this.parameters.get(py);
+    if !known.is_none() {
+        return Ok(known);
     }
+    let wrapped = this.wrapped.bind(py);
+    let signature = wrapped.getattr(intern!(py, "__text_signature__"))?;
+    let name = wrapped.getattr(intern!(py, "__name__"))?;
+    let signature = match signature.cast::<PyString>() {
+        // `$` marks the object that a method belongs to.
+        Ok(signature) => signature.to_str()?.replacen("($", "(", 1),
+        Err(_) => "(self)".to_owned(),
+    };
+    let code = CString::new(format!("def {name}{signature}: pass"))?;
+    let scope = PyDict::new(py);
+    // For defaults that are types.
+    scope.set_item("np", super::np(py)?)?;
+    py.run(&code, Some(&scope), None)?;
+    let function = scope.as_any().get_item(name)?;
+    this.parameters.set(function.clone());
+    Ok(function)
+}
+
+/// Getters of attributes that say something about the parameters.
+macro_rules! parameter_attributes {
+    ($($get:ident, $name:literal;)*) => { $(
+        fn $get<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
+            parameters(slf)?.getattr($name)
+        }
+    )* };
+}
+
+parameter_attributes! {
+    code, "__code__";
+    defaults, "__defaults__";
+    kwdefaults, "__kwdefaults__";
+    annotations, "__annotations__";
 }
 
 /// Getters and setters of attributes that are strings.
@@ -189,14 +237,17 @@ pub fn init(py: Python<'_>) -> PyResult<()> {
                     "__module__" => module, set set_module;
                     "__doc__" => doc, set set_doc;
                     "__dict__" => dict, set set_dict;
-                    "__text_signature__" => text_signature;
+                    "__code__" => code;
+                    "__defaults__" => defaults;
+                    "__kwdefaults__" => kwdefaults;
+                    "__annotations__" => annotations;
                 });
             },
         )
     }
 }
 
-fn wrap<'py>(wrapped: &Obj<'py>, module: &Obj<'py>) -> PyResult<Obj<'py>> {
+fn wrap<'py>(wrapped: &Obj<'py>, module: &Obj<'py>, checks_self: bool) -> PyResult<Obj<'py>> {
     let py = wrapped.py();
     let attribute = |name: &str| wrapped.getattr(name).map(Field::new);
     let function = Function {
@@ -204,10 +255,12 @@ fn wrap<'py>(wrapped: &Obj<'py>, module: &Obj<'py>) -> PyResult<Obj<'py>> {
         dict: Field::new(PyDict::new(py).into_any()),
         weak_references: Cell::new(std::ptr::null_mut()),
         wrapped: wrapped.clone().unbind(),
+        checks_self,
         name: attribute("__name__")?,
         qualname: attribute("__qualname__")?,
         module: Field::new(module.clone()),
         doc: attribute("__doc__")?,
+        parameters: Field::none(py),
     };
     // SAFETY: the type for this layout.
     unsafe { Instance::create(&FUNCTION.bind(py), function) }
@@ -224,7 +277,10 @@ pub fn wrap_methods(class: &Bound<'_, PyType>) -> PyResult<()> {
         let dict = dict.cast::<PyDict>()?;
         for (name, value) in dict.copy()? {
             if ffi::Py_TYPE(value.as_ptr()) == &raw mut ffi::PyMethodDescr_Type {
-                dict.set_item(name, wrap(&value, &module)?)?;
+                // Functions that take any number of arguments are called in another way.
+                let signature = value.getattr(intern!(py, "__text_signature__"))?;
+                let checks_self = !signature.str()?.to_str()?.contains("*args");
+                dict.set_item(name, wrap(&value, &module, checks_self)?)?;
             }
         }
         ffi::PyType_Modified(ptr);
@@ -242,7 +298,7 @@ pub fn wrap_functions(module: &Bound<'_, PyModule>) -> PyResult<()> {
                 .getattr(intern!(module.py(), "__module__"))?
                 .eq(&name)?
         {
-            dict.set_item(key, wrap(&value, &name)?)?;
+            dict.set_item(key, wrap(&value, &name, false)?)?;
         }
     }
     Ok(())

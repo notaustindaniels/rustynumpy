@@ -1,12 +1,13 @@
 //! Functions of the C library, and facts about the machine and the compiler
 //! (`npy_math.h`).
 
-use super::arguments::{c_int, unpack};
+use super::arguments::unpack;
 use crate::array::ctors::as_array_of;
 use crate::array::element;
 use crate::prelude::*;
 use crate::scalar;
 use crate::scalar::api::{Number, number_of};
+use crate::support::convert::parsed_int;
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use rustynumpy_core::math::{c64, c128, cmath, real};
 use std::ffi::CStr;
@@ -70,7 +71,7 @@ math_functions! {
 /// to print a float, to check `np.format_float_*` against.
 pub fn printf_g<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let [value, precision] = args.exactly("format_float_OSprintf_g")?;
-    let precision = c_int(precision)?;
+    let precision = parsed_int(precision)?;
     if precision < 0 {
         return Err(PyTypeError::new_err("precision must be non-negative"));
     }

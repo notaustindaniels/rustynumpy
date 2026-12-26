@@ -77,6 +77,12 @@ fn uses_blas(a: &RawArray, b: &RawArray) -> bool {
     a.ndim() <= 2 && b.ndim() <= 2 && matches!(a.dtype.num(), Float | Double | CFloat | CDouble)
 }
 
+/// Whether `dot(a, b)` treats `b` as the first operand when it chooses the class of the
+/// result. NumPy's code for BLAS swaps the operands if the first one is a single number.
+pub fn swaps_operands(a: &RawArray, b: &RawArray) -> bool {
+    uses_blas(a, b) && matches!(a.shape[..], [] | [0 | 1] | [0 | 1, 1])
+}
+
 /// `dot(a, b)` as a new array.
 ///
 /// # Safety

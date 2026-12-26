@@ -24,8 +24,13 @@ pub(super) fn register(ufunc: &mut Ufunc) {
         spec.inner_loop = inner_loop(&spec);
         let classes: SmallVec<[DTypeClass; 6]> =
             spec.operands.iter().map(|&kind| class(kind)).collect();
+        let mut flags = LoopFlags::NO_FP_ERRORS;
+        if matches!(spec.ufunc, "multiply" | "_expandtabs_length") {
+            // Strings that would be too long are left out, and the loop goes on.
+            flags |= LoopFlags::DEFERS_ERRORS;
+        }
         ufunc.add_method(ArrayMethod {
-            flags: LoopFlags::NO_FP_ERRORS,
+            flags,
             resolve,
             func: Some(LoopFn::Strided(run)),
             data: Some(Arc::new(spec)),

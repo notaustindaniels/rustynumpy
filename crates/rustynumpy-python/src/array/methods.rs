@@ -7,7 +7,7 @@ use crate::casting::can_cast_array_to;
 use crate::descr::construct::optional_descr;
 use crate::prelude::*;
 use crate::scalar::api::unwrap_0d;
-use crate::support::convert::{CopyMode, FastSequence, copy_arg, optional_bool_arg};
+use crate::support::convert::{CopyMode, FastSequence, copy_arg, optional_bool_arg, text_arg};
 use crate::support::type_name_of;
 use crate::ufunc::overrides::has_override;
 use pyo3::exceptions::{PyTypeError, PyValueError};
@@ -122,9 +122,8 @@ pub fn array_finalize<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj
 /// `arr.__array_wrap__(array, context=None, return_scalar=False)`: `array` with
 /// the class of `arr`.
 pub fn array_wrap<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    args.no_keywords("ndarray.__array_wrap__")?;
-    let ([array], [_context, return_scalar]) =
-        args.parse_required("__array_wrap__", [""], ["|", "|"])?;
+    args.between("ndarray.__array_wrap__", 1, 3)?;
+    let (array, return_scalar) = (&args.positional[0], args.positional.get(2));
     let Ok(array) = array.cast::<PyArray>() else {
         return Err(PyTypeError::new_err(format!(
             "__array_wrap__() argument 1 must be {}.ndarray, not {}",
@@ -343,18 +342,12 @@ pub fn array_namespace<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Ob
 /// Checks the arguments of `to_device(device, /, *, stream=None)`.
 pub fn check_to_device(args: &Args<'_, '_>) -> PyResult<()> {
     let ([device], [stream]) = args.parse_c("to_device", [""], ["$stream"])?;
+    let device = text_arg(device, "to_device", 1)?;
     if stream.is_some_and(|stream| !stream.is_none()) {
         return Err(PyValueError::new_err(
             "The stream argument in to_device() is not supported",
         ));
     }
-    let Ok(device) = device.cast::<PyString>() else {
-        return Err(PyTypeError::new_err(format!(
-            "to_device() argument 1 must be str, not {}",
-            type_name_of(device)
-        )));
-    };
-    let device = device.to_string_lossy();
     if device != "cpu" {
         return Err(PyValueError::new_err(format!(
             "Unsupported device: {device}. Only 'cpu' is accepted."

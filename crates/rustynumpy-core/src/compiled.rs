@@ -7,7 +7,7 @@ mod bits;
 mod interp;
 
 pub use bincount::{Bincount, bincount, monotonicity};
-pub use bits::{BitOrder, packbits, unpackbits};
+pub use bits::{BitOrder, PackedBits, packbits, unpackbits};
 pub use interp::{Interpolation, Ordinate, interp};
 
 use crate::Element;

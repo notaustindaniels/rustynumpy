@@ -1,6 +1,5 @@
 //! Number formatting (`dragon4.c`, `multiarraymodule.c`).
 
-use crate::array::element::as_f64;
 use crate::prelude::*;
 use crate::scalar::{typenum_of, value};
 use crate::support::convert::python_int_arg;
@@ -25,7 +24,7 @@ impl Float {
                 Some(TypeNum::Half) => Float::Half(value(obj)),
                 Some(TypeNum::Float) => Float::Single(value(obj)),
                 Some(TypeNum::Double | TypeNum::LongDouble) => Float::Double(value(obj)),
-                _ => Float::Double(as_f64(obj)?),
+                _ => Float::Double(obj.extract()?),
             })
         }
     }

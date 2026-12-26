@@ -54,7 +54,10 @@ pub static SEED_SEQUENCE: &Docs = &[
     ),
     (
         "generate_state",
-        cr#"
+        cr#"generate_state($self, n_words, dtype=np.uint32)
+--
+
+
         generate_state(n_words, dtype=np.uint32)
 
         Return the requested number of words for PRNG seeding.
@@ -137,7 +140,10 @@ pub static I_SEED_SEQUENCE: &Docs = &[
     ),
     (
         "generate_state",
-        cr#"
+        cr#"generate_state($self, n_words, dtype=np.uint32)
+--
+
+
         generate_state(n_words, dtype=np.uint32)
 
         Return the requested number of words for PRNG seeding.
@@ -225,6 +231,27 @@ pub static BIT_GENERATOR: &Docs = &[
     --------
     SeedSequence
     "#,
+    ),
+    (
+        "__getstate__",
+        cr#"__getstate__($self)
+--
+
+"#,
+    ),
+    (
+        "__setstate__",
+        cr#"__setstate__($self, state_seed_seq)
+--
+
+"#,
+    ),
+    (
+        "__reduce__",
+        cr#"__reduce__($self)
+--
+
+"#,
     ),
     (
         "state",
@@ -1268,6 +1295,18 @@ pub static GENERATOR: &Docs = &[
     --------
     default_rng : Recommended constructor for `Generator`.
     "#),
+    ("__getstate__", cr#"__getstate__($self)
+--
+
+"#),
+    ("__setstate__", cr#"__setstate__($self, bit_gen)
+--
+
+"#),
+    ("__reduce__", cr#"__reduce__($self)
+--
+
+"#),
     ("bit_generator", cr#"bit_generator($self)
 --
 
@@ -1337,7 +1376,10 @@ pub static GENERATOR: &Docs = &[
         >>> nested_spawn = child_rng1.spawn(20)
 
         "#),
-    ("random", cr#"
+    ("random", cr#"random($self, size=None, dtype=np.float64, out=None)
+--
+
+
         random(size=None, dtype=np.float64, out=None)
 
         Return random floats in the half-open interval [0.0, 1.0).
@@ -1544,7 +1586,10 @@ pub static GENERATOR: &Docs = &[
                https://en.wikipedia.org/wiki/Exponential_distribution
 
         "#),
-    ("standard_exponential", cr#"
+    ("standard_exponential", cr#"standard_exponential($self, size=None, dtype=np.float64, method='zig', out=None)
+--
+
+
         standard_exponential(size=None, dtype=np.float64, method='zig', out=None)
 
         Draw samples from the standard exponential distribution.
@@ -1588,7 +1633,10 @@ pub static GENERATOR: &Docs = &[
         >>> n = rng.standard_exponential((3, 8000))
 
         "#),
-    ("integers", cr#"
+    ("integers", cr#"integers($self, low, high=None, size=None, dtype=np.int64, endpoint=False)
+--
+
+
         integers(low, high=None, size=None, dtype=np.int64, endpoint=False)
 
         Return random integers from `low` (inclusive) to `high` (exclusive), or
@@ -1882,7 +1930,10 @@ pub static GENERATOR: &Docs = &[
         >>> plt.show()
 
         "#),
-    ("standard_normal", cr#"
+    ("standard_normal", cr#"standard_normal($self, size=None, dtype=np.float64, out=None)
+--
+
+
         standard_normal(size=None, dtype=np.float64, out=None)
 
         Draw samples from a standard Normal distribution (mean=0, stdev=1).
@@ -2046,7 +2097,10 @@ pub static GENERATOR: &Docs = &[
                [ 0.39924804,  4.68456316,  4.99394529,  4.84057254]])  # random
 
         "#),
-    ("standard_gamma", cr#"
+    ("standard_gamma", cr#"standard_gamma($self, shape, size=None, dtype=np.float64, out=None)
+--
+
+
         standard_gamma(shape, size=None, dtype=np.float64, out=None)
 
         Draw samples from a standard Gamma distribution.
@@ -5050,6 +5104,18 @@ pub static RANDOM_STATE: &Docs = &[
     numpy.random.BitGenerator
 
     "#),
+    ("__getstate__", cr#"__getstate__($self)
+--
+
+"#),
+    ("__setstate__", cr#"__setstate__($self, state)
+--
+
+"#),
+    ("__reduce__", cr#"__reduce__($self)
+--
+
+"#),
     ("seed", cr#"seed($self, seed=None)
 --
 
@@ -5440,7 +5506,10 @@ pub static RANDOM_STATE: &Docs = &[
                 [ True,  True]]])
 
         "#),
-    ("randint", cr#"
+    ("randint", cr#"randint($self, low, high=None, size=None, dtype=int)
+--
+
+
         randint(low, high=None, size=None, dtype=int)
 
         Return random integers from `low` (inclusive) to `high` (exclusive).

@@ -260,6 +260,22 @@ impl<'a, 'py> Args<'a, 'py> {
         required: [&str; R],
         optional: [&str; N],
     ) -> PyResult<([&'a Obj<'py>; R], [Option<&'a Obj<'py>>; N])> {
+        self.parse_c_with(func, required, optional, |required, optional| {
+            let required: SmallVec<[_; 4]> = required.into_iter().collect::<PyResult<_>>()?;
+            Ok((std::array::from_fn(|i| required[i]), optional))
+        })
+    }
+
+    /// Like [`Args::parse_c`], with a function that converts the arguments. It runs
+    /// before unexpected arguments are reported, and gets an error for a required one
+    /// that is missing: Python only finds out after it has converted those before it.
+    pub fn parse_c_with<T, const R: usize, const N: usize>(
+        &self,
+        func: &str,
+        required: [&str; R],
+        optional: [&str; N],
+        convert: impl FnOnce([PyResult<&'a Obj<'py>>; R], [Option<&'a Obj<'py>>; N]) -> PyResult<T>,
+    ) -> PyResult<T> {
         let name = CalledFunction(func);
         let total = R + N;
         let given = self.positional.len();
@@ -277,6 +293,11 @@ impl<'a, 'py> Args<'a, 'py> {
             .position(|name| name.starts_with('$'))
             .unwrap_or(N);
         if given > npositional {
+            if npositional == 0 {
+                return Err(PyTypeError::new_err(format!(
+                    "{name} takes no positional arguments"
+                )));
+            }
             return Err(PyTypeError::new_err(format!(
                 "{name} takes {} {npositional} positional argument{} ({given} given)",
                 if N > 0 { "at most" } else { "exactly" },
@@ -293,10 +314,10 @@ impl<'a, 'py> Args<'a, 'py> {
                 value
             });
         }
-        if let Some(i) = out[..R].iter().position(Option::is_none) {
+        let missing = |i: usize| {
             let unnamed = names().take_while(|name| name.is_empty()).count().min(R);
-            if i < unnamed {
-                return Err(PyTypeError::new_err(format!(
+            PyTypeError::new_err(if i < unnamed {
+                format!(
                     "{name} takes {} {unnamed} positional argument{} ({given} given)",
                     if unnamed < npositional {
                         "at least"
@@ -304,14 +325,19 @@ impl<'a, 'py> Args<'a, 'py> {
                         "exactly"
                     },
                     plural(unnamed)
-                )));
-            }
-            return Err(PyTypeError::new_err(format!(
-                "{name} missing required argument '{}' (pos {})",
-                bare(required[i]),
-                i + 1
-            )));
-        }
+                )
+            } else {
+                format!(
+                    "{name} missing required argument '{}' (pos {})",
+                    bare(required[i]),
+                    i + 1
+                )
+            })
+        };
+        let converted = convert(
+            std::array::from_fn(|i| out[i].ok_or_else(|| missing(i))),
+            std::array::from_fn(|i| out[R + i]),
+        )?;
         if found < self.values.len() {
             for (i, name) in names().take(given).enumerate() {
                 if self.keyword(name).is_some() {
@@ -336,10 +362,7 @@ impl<'a, 'py> Args<'a, 'py> {
                 }
             }
         }
-        Ok((
-            std::array::from_fn(|i| out[i].expect("required parameters were checked")),
-            std::array::from_fn(|i| out[R + i]),
-        ))
+        Ok(converted)
     }
 
     /// Like [`Args::parse_required`] with the messages of Cython, in which the

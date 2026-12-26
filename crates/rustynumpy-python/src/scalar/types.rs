@@ -58,7 +58,8 @@ fn basicsize(num: TypeNum) -> usize {
         TypeNum::Unicode => size_of::<UnicodeScalarObject>(),
         TypeNum::Void => size_of::<VoidScalarObject>(),
         TypeNum::Object => size_of::<ObjectScalarObject>(),
-        TypeNum::String => 0, // inherited from bytes
+        // Larger than that of `bytes`, which leaves out the padding.
+        TypeNum::String => size_of::<ffi::PyBytesObject>(),
         _ => (size_of::<ffi::PyObject>() + num.itemsize())
             .next_multiple_of(align_of::<ffi::PyObject>()),
     }

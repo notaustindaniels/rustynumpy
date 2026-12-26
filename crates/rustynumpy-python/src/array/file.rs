@@ -557,7 +557,7 @@ fn read_binary<'py>(
 ) -> PyResult<(Arr<'py>, usize)> {
     let itemsize = dtype.itemsize();
     let count = match count {
-        Some(count) => count,
+        Some(count) => count as isize,
         None => {
             let remaining = || {
                 let start = stream.position()?;
@@ -566,11 +566,12 @@ fn read_binary<'py>(
             };
             let remaining =
                 remaining().ok_or_else(|| PyOSError::new_err("could not seek in file"))?;
-            usize::try_from(remaining).unwrap_or(0) / itemsize
+            // Negative, and an error, if the position is behind the end.
+            (remaining / itemsize as off_t) as isize
         }
     };
-    let array = allocate(py, dtype, &[count as isize], Layout::C, Options::default())?;
-    let data = array.data();
+    let array = allocate(py, dtype, &[count], Layout::C, Options::default())?;
+    let (data, count) = (array.data(), count as usize);
     // SAFETY: a new array of this size.
     let found = detach_if(py, true, || unsafe { stream.read(data, itemsize, count) });
     Ok((array, found))

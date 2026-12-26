@@ -1,13 +1,12 @@
 //! `BitGenerator` and its subclasses: `bit_generator.pyx`, `_mt19937.pyx`,
 //! `_pcg64.pyx`, `_philox.pyx` and `_sfc64.pyx`.
 
-use super::seed::{self, state_words};
+use super::seed::{self, state_items, state_words};
 use super::{
-    OrRaiseRandom, array_of, c_integer, class_doc, class_name, docs, document, document_attributes,
-    elements_of, np, with_lock,
+    OrRaiseRandom, array_of, c_integer, c_ssize, class_doc, class_name, docs, document,
+    document_attributes, elements_of, np, with_lock,
 };
 use crate::prelude::*;
-use crate::support::convert::int_arg;
 use crate::support::{Collect, Field, Instance, StaticType, detach_if};
 use pyo3::exceptions::{
     PyAttributeError, PyImportError, PyNotImplementedError, PyTypeError, PyValueError,
@@ -206,6 +205,18 @@ fn with_generator<G: Blank, T>(slf: &Obj<'_>, f: impl FnOnce(&mut G) -> T) -> Py
     })
 }
 
+/// Changes the state of a generator step by step. If a step fails, those before it have
+/// their effect, like in NumPy.
+fn change_state<G: Blank + Clone>(
+    slf: &Obj<'_>,
+    change: impl FnOnce(&mut G) -> PyResult<()>,
+) -> PyResult<()> {
+    let mut state = with_generator(slf, |this: &mut G| this.clone())?;
+    let result = change(&mut state);
+    with_generator(slf, |this: &mut G| *this = state)?;
+    result
+}
+
 /// Sets the interface up.
 fn connect<G: Blank>(slf: &Obj<'_>) {
     // SAFETY: only called for instances of the class for `G`, whose generator
@@ -364,7 +375,7 @@ fn random_raw<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
         let n = np(py)?
             .call_method1("asarray", (size,))?
             .call_method0("sum")?;
-        let n = int_arg(&n)?;
+        let n = c_ssize(&n)?;
         with_lock(&lock, || {
             detach_if(py, true, || {
                 for _ in 0..n {
@@ -394,7 +405,7 @@ fn random_raw<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
 fn benchmark<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let ([cnt], [method]) = args.parse_cython("_benchmark", ["cnt"], ["|method"])?;
     let py = slf.py();
-    let cnt = int_arg(cnt)?;
+    let cnt = c_ssize(cnt)?;
     let mut bitgen = interface_of(slf)?;
     let is_double = match method {
         None => false,
@@ -518,25 +529,26 @@ fn seed_seq<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
     Ok(base(slf).seed_seq.get(slf.py()))
 }
 
-/// `{'bit_generator': …, 'state': …}`
-fn state_dict<'py>(slf: &Obj<'py>, state: &[(&str, Obj<'py>)]) -> PyResult<Bound<'py, PyDict>> {
-    let py = slf.py();
+/// `{'bit_generator': name, 'state': {…}}`
+fn state_dict<'py>(name: &Obj<'py>, state: &[(&str, Obj<'py>)]) -> PyResult<Bound<'py, PyDict>> {
+    let py = name.py();
     let inner = PyDict::new(py);
     for (name, value) in state {
         inner.set_item(name, value)?;
     }
     let dict = PyDict::new(py);
-    dict.set_item(intern!(py, "bit_generator"), class_name(slf)?)?;
+    dict.set_item(intern!(py, "bit_generator"), name)?;
     dict.set_item(intern!(py, "state"), inner)?;
     Ok(dict)
 }
 
-/// Checks that `value` is the state of a generator of the same class.
-fn state_for<'a, 'py>(
+/// Checks that `value` is the state of a generator of the same class. The message can have
+/// the name of the class in it.
+fn check_state<'py>(
     slf: &Obj<'py>,
-    value: &'a Obj<'py>,
-    kind: &str,
-) -> PyResult<&'a Bound<'py, PyDict>> {
+    value: &Obj<'py>,
+    message: fn(&Obj<'py>) -> String,
+) -> PyResult<()> {
     let Ok(dict) = value.cast::<PyDict>() else {
         return Err(PyTypeError::new_err("state must be a dict"));
     };
@@ -545,21 +557,21 @@ fn state_for<'a, 'py>(
         Some(given) => !given.ne(&name)?,
         None => false,
     };
-    if !is_same {
-        return Err(PyValueError::new_err(format!(
-            "state must be for a {} {kind}",
-            name.str()?
-        )));
+    if is_same {
+        Ok(())
+    } else {
+        Err(PyValueError::new_err(message(&name)))
     }
-    Ok(dict)
 }
 
-/// `has_uint32` and `uinteger` of a state.
-fn buffered(state: &Obj<'_>) -> PyResult<(i32, u32)> {
-    Ok((
-        c_integer(&state.get_item("has_uint32")?, "int")?,
-        c_integer(&state.get_item("uinteger")?, "uint32_t")?,
-    ))
+/// `value['has_uint32']`
+fn has_uint32_of(value: &Obj<'_>) -> PyResult<i32> {
+    c_integer(&value.get_item("has_uint32")?, "int")
+}
+
+/// `value['uinteger']`
+fn uinteger_of(value: &Obj<'_>) -> PyResult<u32> {
+    c_integer(&value.get_item("uinteger")?, "uint32_t")
 }
 
 /// A new generator of the same class with the same state, for `jumped`.
@@ -594,9 +606,8 @@ fn int_to_array<const N: usize>(value: &Obj<'_>, name: &str) -> PyResult<[u64; N
     let py = value.py();
     let bits = N as u32 * 64;
     let value = np(py)?.call_method1("asarray", (value,))?;
-    let array = value.cast::<PyArray>()?;
-    if array.ndim() == 0 {
-        let value = py.get_type::<PyInt>().call1((array,))?;
+    if value.cast::<PyArray>()?.ndim() == 0 {
+        let value = py.get_type::<PyInt>().call1((value,))?;
         if value.lt(0)? || value.ge(power_of_two(py, bits)?)? {
             return Err(PyValueError::new_err(format!(
                 "{name} must be positive and less than 2**{bits}."
@@ -608,12 +619,14 @@ fn int_to_array<const N: usize>(value: &Obj<'_>, name: &str) -> PyResult<[u64; N
             |i: usize| u64::from_le_bytes(bytes[i * 8..][..8].try_into().expect("eight bytes"));
         return Ok(std::array::from_fn(word));
     }
-    if array.dims() != [N as isize] {
+    let uint64 = PyDescr::from_dtype(py, &super::dtype_of::<u64>());
+    let words = value.call_method1(intern!(py, "astype"), (uint64,))?;
+    if words.cast::<PyArray>()?.dims() != [N as isize] {
         return Err(PyValueError::new_err(format!(
             "{name} must have {N} elements when using array form"
         )));
     }
-    let words = elements_of::<u64>(&value)?;
+    let words = elements_of::<u64>(&words)?;
     Ok(words.try_into().expect("the shape was checked"))
 }
 
@@ -621,14 +634,8 @@ fn int_to_array<const N: usize>(value: &Obj<'_>, name: &str) -> PyResult<[u64; N
 
 fn init_mt19937<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<()> {
     init_engine(slf, args, |seed_seq| {
-        Ok(Mt19937::from_seed_words(&mt19937_words(seed_seq)?))
+        Ok(Mt19937::from_seed_words(&state_items(seed_seq)?))
     })
-}
-
-fn mt19937_words(seed_seq: &Obj<'_>) -> PyResult<[u32; 624]> {
-    let mut words = [0; 624];
-    words.copy_from_slice(&state_words::<u32>(seed_seq, 624)?[..624]);
-    Ok(words)
 }
 
 /// `_legacy_seeding(seed)`: what `np.random.seed` does.
@@ -651,7 +658,7 @@ pub fn reseed<'py>(slf: &Obj<'py>, seed: Option<&Obj<'py>>) -> PyResult<()> {
             Err(err) => return Err(err),
         },
         _ => {
-            let words = mt19937_words(&seed::new_seed_sequence(py, None)?)?;
+            let words = state_items(&seed::new_seed_sequence(py, None)?)?;
             with_generator(slf, |this: &mut Mt19937| this.replace_key(&words))?;
         }
     }
@@ -718,46 +725,41 @@ fn mt19937_state<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
         ("key", array_of(py, &key)?.into_any()),
         ("pos", pos.into_pyobject(py)?.into_any()),
     ];
-    Ok(state_dict(slf, &state)?.into_any())
+    Ok(state_dict(&class_name(slf)?, &state)?.into_any())
 }
 
 fn set_mt19937_state<'py>(slf: &Obj<'py>, value: Option<&Obj<'py>>) -> PyResult<()> {
-    let value = not_deleted(value)?;
-    let (key, pos) = if let Ok(legacy) = value.cast::<PyTuple>() {
+    let py = slf.py();
+    let mut value = not_deleted(value)?.clone();
+    if let Ok(legacy) = value.cast::<PyTuple>() {
         if legacy.get_item(0)?.ne("MT19937")? || ![3, 5].contains(&legacy.len()) {
             return Err(PyValueError::new_err("state is not a legacy MT19937 state"));
         }
-        if class_name(slf)?.ne("MT19937")? {
-            return Err(PyValueError::new_err(format!(
-                "state must be for a {} PRNG",
-                class_name(slf)?.str()?
-            )));
-        }
-        (legacy.get_item(1)?, legacy.get_item(2)?)
-    } else {
-        let state = state_for(slf, value, "PRNG")?
-            .as_any()
-            .get_item(intern!(slf.py(), "state"))?;
-        (state.get_item("key")?, state.get_item("pos")?)
-    };
-    let mut words = [0; 624];
-    match key.cast::<PyArray>() {
-        Ok(array)
-            if *array.dtype() == super::dtype_of::<u32>()
-                && array.ndim() == 1
-                && array.size() >= 624 =>
-        {
-            words.copy_from_slice(&elements_of::<u32>(&key)?[..624]);
-        }
-        _ => {
-            for (i, word) in words.iter_mut().enumerate() {
-                *word = c_integer(&key.get_item(i)?, "uint32_t")?;
+        let state = [("key", legacy.get_item(1)?), ("pos", legacy.get_item(2)?)];
+        value = state_dict(PyString::new(py, "MT19937").as_any(), &state)?.into_any();
+    }
+    check_state(slf, &value, |name| {
+        format!("state must be for a {name} PRNG")
+    })?;
+    let state = value.get_item("state")?;
+    let key = state.get_item("key")?;
+    change_state(slf, |this: &mut Mt19937| {
+        match key.cast::<PyArray>() {
+            Ok(array)
+                if *array.dtype() == super::dtype_of::<u32>()
+                    && array.ndim() == 1
+                    && array.size() >= 624 =>
+            {
+                this.key.copy_from_slice(&elements_of::<u32>(&key)?[..624]);
+            }
+            _ => {
+                for (i, word) in this.key.iter_mut().enumerate() {
+                    *word = c_integer(&key.get_item(i)?, "uint32_t")?;
+                }
             }
         }
-    }
-    let pos = c_integer(&pos, "int")?;
-    with_generator(slf, |this: &mut Mt19937| {
-        *this = Mt19937 { key: words, pos }
+        this.pos = c_integer(&state.get_item("pos")?, "int")?;
+        Ok(())
     })
 }
 
@@ -805,14 +807,13 @@ impl_pcg!(Pcg64Dxsm, PCG64DXSM);
 
 fn init_pcg<'py, G: Pcg>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<()> {
     init_engine(slf, args, |seed_seq| {
-        let words = state_words::<u64>(seed_seq, 4)?;
-        Ok(G::from_words([words[0], words[1], words[2], words[3]]))
+        state_words(seed_seq).map(G::from_words)
     })
 }
 
 fn pcg_advance<'py, G: Pcg>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let ([delta], []) = args.parse_cython("advance", ["delta"], [])?;
-    let delta: u128 = wrap_int(delta, 128)?.extract()?;
+    let delta = split_words(&wrap_int(delta, 128)?)?;
     with_generator(slf, |this: &mut G| this.advance_by(delta))?;
     Ok(slf.clone())
 }
@@ -839,7 +840,7 @@ fn pcg_state<'py, G: Pcg>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
         ("state", state.into_pyobject(py)?.into_any()),
         ("inc", inc.into_pyobject(py)?.into_any()),
     ];
-    let dict = state_dict(slf, &state)?;
+    let dict = state_dict(&class_name(slf)?, &state)?;
     dict.set_item("has_uint32", has_uint32)?;
     dict.set_item("uinteger", uinteger)?;
     Ok(dict.into_any())
@@ -858,12 +859,12 @@ fn split_words(value: &Obj<'_>) -> PyResult<u128> {
 }
 
 fn set_pcg_state<'py, G: Pcg>(slf: &Obj<'py>, value: Option<&Obj<'py>>) -> PyResult<()> {
-    let value = state_for(slf, not_deleted(value)?, "RNG")?.as_any();
+    let value = not_deleted(value)?;
+    check_state(slf, value, |name| format!("state must be for a {name} RNG"))?;
     let state = value.get_item("state")?;
     let number = split_words(&state.get_item("state")?)?;
     let inc = split_words(&state.get_item("inc")?)?;
-    let (has_uint32, uinteger) = buffered(value)?;
-    let state = G::from_parts(number, inc, has_uint32, uinteger);
+    let state = G::from_parts(number, inc, has_uint32_of(value)?, uinteger_of(value)?);
     with_generator(slf, |this: &mut G| *this = state)
 }
 
@@ -884,10 +885,7 @@ fn init_philox<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<()> {
             this.seed_seq.set(py.None().into_bound(py));
             key
         }
-        None => {
-            let words = state_words::<u64>(&this.seed_seq.get(py), 2)?;
-            [words[0], words[1]]
-        }
+        None => state_items(&this.seed_seq.get(py))?,
     };
     let counter = match counter {
         Some(counter) => int_to_array::<4>(counter, "counter")?,
@@ -906,7 +904,7 @@ fn philox_state<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
         ("counter", array_of(py, &this.counter)?.into_any()),
         ("key", array_of(py, &this.key)?.into_any()),
     ];
-    let dict = state_dict(slf, &state)?;
+    let dict = state_dict(&class_name(slf)?, &state)?;
     dict.set_item("buffer", array_of(py, &this.buffer)?)?;
     dict.set_item("buffer_pos", this.buffer_pos)?;
     dict.set_item("has_uint32", this.has_uint32)?;
@@ -914,32 +912,26 @@ fn philox_state<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
     Ok(dict.into_any())
 }
 
-/// The first `N` items of a sequence of integers.
-fn words_from<const N: usize>(items: &Obj<'_>) -> PyResult<[u64; N]> {
-    let mut words = [0; N];
-    for (i, word) in words.iter_mut().enumerate() {
-        *word = c_integer(&items.get_item(i)?, "uint64_t")?;
-    }
-    Ok(words)
-}
-
 fn set_philox_state<'py>(slf: &Obj<'py>, value: Option<&Obj<'py>>) -> PyResult<()> {
-    let value = state_for(slf, not_deleted(value)?, "PRNG")?.as_any();
-    let state = value.get_item("state")?;
-    let counter = words_from(&state.get_item("counter")?)?;
-    let key = words_from(&state.get_item("key")?)?;
-    let buffer = words_from(&value.get_item("buffer")?)?;
-    let (has_uint32, uinteger) = buffered(value)?;
-    let buffer_pos = c_integer(&value.get_item("buffer_pos")?, "int")?;
-    with_generator(slf, |this: &mut Philox| {
-        *this = Philox {
-            counter,
-            key,
-            buffer,
-            buffer_pos,
-            has_uint32,
-            uinteger,
+    let value = not_deleted(value)?;
+    check_state(slf, value, |name| {
+        format!("state must be for a {name} PRNG")
+    })?;
+    let word = |items: &Obj<'py>, i: usize| c_integer(&items.get_item(i)?, "uint64_t");
+    change_state(slf, |this: &mut Philox| {
+        for i in 0..4 {
+            this.counter[i] = word(&value.get_item("state")?.get_item("counter")?, i)?;
+            if i < 2 {
+                this.key[i] = word(&value.get_item("state")?.get_item("key")?, i)?;
+            }
         }
+        for i in 0..4 {
+            this.buffer[i] = word(&value.get_item("buffer")?, i)?;
+        }
+        this.has_uint32 = has_uint32_of(value)?;
+        this.uinteger = uinteger_of(value)?;
+        this.buffer_pos = c_integer(&value.get_item("buffer_pos")?, "int")?;
+        Ok(())
     })
 }
 
@@ -967,15 +959,15 @@ fn philox_jumped<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>
 
 fn init_sfc64<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<()> {
     init_engine(slf, args, |seed_seq| {
-        let words = state_words::<u64>(seed_seq, 3)?;
-        Ok(Sfc64::from_seed_words([words[0], words[1], words[2]]))
+        state_words(seed_seq).map(Sfc64::from_seed_words)
     })
 }
 
 fn sfc64_state<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
     let py = slf.py();
     let this = with_generator(slf, |this: &mut Sfc64| this.clone())?;
-    let dict = state_dict(slf, &[("state", array_of(py, &this.state)?.into_any())])?;
+    let state = [("state", array_of(py, &this.state)?.into_any())];
+    let dict = state_dict(&class_name(slf)?, &state)?;
     dict.set_item("has_uint32", this.has_uint32)?;
     dict.set_item("uinteger", this.uinteger)?;
     Ok(dict.into_any())
@@ -983,20 +975,22 @@ fn sfc64_state<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
 
 fn set_sfc64_state<'py>(slf: &Obj<'py>, value: Option<&Obj<'py>>) -> PyResult<()> {
     let py = slf.py();
-    let value = state_for(slf, not_deleted(value)?, "RNG")?.as_any();
+    let value = not_deleted(value)?;
+    check_state(slf, value, |_| {
+        // NumPy forgot that this is a template.
+        "state must be for a {self.__class__.__name__} RNG".to_owned()
+    })?;
     let words = PyArray::empty(py, &[4], &super::dtype_of::<u64>(), Order::C)?;
     // Broadcasts and converts like any assignment to an array.
     let all = pyo3::types::PySlice::full(py);
     words.set_item(all, value.get_item("state")?.get_item("state")?)?;
     let words = elements_of::<u64>(&words)?;
-    let (has_uint32, uinteger) = buffered(value)?;
-    with_generator(slf, |this: &mut Sfc64| {
-        *this = Sfc64 {
-            state: [words[0], words[1], words[2], words[3]],
-            has_uint32,
-            uinteger,
-        }
-    })
+    let state = Sfc64 {
+        state: [words[0], words[1], words[2], words[3]],
+        has_uint32: has_uint32_of(value)?,
+        uinteger: uinteger_of(value)?,
+    };
+    with_generator(slf, |this: &mut Sfc64| *this = state)
 }
 
 /// Fills in one of the subclasses.

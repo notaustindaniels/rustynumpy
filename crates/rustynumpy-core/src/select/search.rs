@@ -7,7 +7,7 @@ use super::compare::{Comparator, chars};
 use super::convert::{Converted, check_one_dimensional, check_safe_cast, convert};
 use crate::alloc::Allocated;
 use crate::dtype::user::UserType;
-use crate::dtype::{DType, TypeNum, can_cast_types, promote_types};
+use crate::dtype::{DType, TypeNum, can_cast_types, promote_types, requested_class};
 use crate::error::{Error, Result};
 use crate::flags::{Casting, Order, SearchSide};
 use crate::match_numeric;
@@ -22,6 +22,17 @@ use std::convert::Infallible;
 /// their common dtype, or `object` if there is none.
 pub fn search_dtype(haystack: &DType, keys: &DType) -> DType {
     promote_types(keys, haystack).map_or_else(|_| DType::object(), |common| common.to_native())
+}
+
+/// What an array is converted to before the search: the common dtype. But a time without a
+/// unit fits any array for NumPy, so that a duration can be searched among dates.
+fn searched_as(array: &DType, common: &DType) -> DType {
+    let fits = array.num().is_datetime() && requested_class(common).is_some();
+    if fits {
+        array.to_native()
+    } else {
+        common.clone()
+    }
 }
 
 /// The arguments of the kernels.
@@ -142,17 +153,19 @@ pub unsafe fn searchsorted(
     if dtype.user().is_some_and(UserType::is_unordered) {
         return Err(Error::type_("compare not supported for type"));
     }
-    check_safe_cast(keys, &dtype)?;
+    let wanted = searched_as(&keys.dtype, &dtype);
+    check_safe_cast(keys, &wanted)?;
     // SAFETY: guaranteed by the caller.
-    let keys = unsafe { convert(keys, &dtype, true)? };
+    let keys = unsafe { convert(keys, &wanted, true)? };
 
     check_one_dimensional(haystack)?;
-    check_safe_cast(haystack, &dtype)?;
+    let wanted = searched_as(&haystack.dtype, &dtype);
+    check_safe_cast(haystack, &wanted)?;
     // If there are more keys than elements, a contiguous copy of the elements makes
     // better use of the cache.
     let contiguous = keys.size() > haystack.size();
     // SAFETY: guaranteed by the caller.
-    let haystack = unsafe { convert(haystack, &dtype, contiguous)? };
+    let haystack = unsafe { convert(haystack, &wanted, contiguous)? };
 
     let sorter = match sorter {
         None => None,

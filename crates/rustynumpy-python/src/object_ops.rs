@@ -3,6 +3,8 @@
 
 use crate::array::{coercion, element};
 use crate::prelude::*;
+use crate::scalar::api::from_memory;
+use crate::support::attr::call_method;
 use crate::support::{foreign, py_type_name, warn_hook};
 use pyo3::exceptions::PyTypeError;
 use pyo3::types::PyInt;
@@ -33,6 +35,7 @@ pub fn install_hooks() {
             unsafe { ffi::Py_NewRef(ffi::Py_None()).cast() }
         },
         getitem,
+        scalar,
         setitem,
         is_true,
         unary,
@@ -78,6 +81,14 @@ unsafe fn getitem(dtype: &DType, data: *const u8) -> rustynumpy_core::Result<Obj
     give(unsafe { element::getitem(token(), dtype, data) })
 }
 
+unsafe fn scalar(dtype: &DType, data: *const u8) -> rustynumpy_core::Result<ObjPtr> {
+    // SAFETY: guaranteed by the engine.
+    give(unsafe {
+        let descr = PyDescr::from_dtype(token(), dtype);
+        from_memory(data, &descr, None)
+    })
+}
+
 unsafe fn setitem(dtype: &DType, value: ObjPtr, data: *mut u8) -> rustynumpy_core::Result<()> {
     // SAFETY: guaranteed by the engine.
     unsafe {
@@ -99,6 +110,15 @@ macro_rules! call_ffi {
     };
 }
 
+/// Calls a function like `PyObject_CallFunction` with the format "O", for which a tuple holds
+/// all arguments.
+fn call_with<'py>(function: &Obj<'py>, arg: &Obj<'py>) -> PyResult<Obj<'py>> {
+    match arg.cast::<PyTuple>() {
+        Ok(args) => function.call1(args),
+        Err(_) => function.call1((arg,)),
+    }
+}
+
 unsafe fn unary(op: ObjUnary, a: ObjPtr) -> rustynumpy_core::Result<ObjPtr> {
     // SAFETY: guaranteed by the engine.
     let py = unsafe { token() };
@@ -116,11 +136,11 @@ unsafe fn unary(op: ObjUnary, a: ObjPtr) -> rustynumpy_core::Result<ObjPtr> {
         ObjUnary::Square => call_ffi!(py, PyNumber_Multiply(a, a)),
         ObjUnary::Reciprocal => call_ffi!(py, PyNumber_TrueDivide(PyInt::new(py, 1), a)),
         ObjUnary::OnesLike => Ok(PyInt::new(py, 1).into_any()),
-        ObjUnary::Floor => imported_from!(py, "math", "floor").and_then(|f| f.call1((a,))),
-        ObjUnary::Ceil => imported_from!(py, "math", "ceil").and_then(|f| f.call1((a,))),
-        ObjUnary::Trunc => imported_from!(py, "math", "trunc").and_then(|f| f.call1((a,))),
+        ObjUnary::Floor => imported_from!(py, "math", "floor").and_then(|f| call_with(f, &a)),
+        ObjUnary::Ceil => imported_from!(py, "math", "ceil").and_then(|f| call_with(f, &a)),
+        ObjUnary::Trunc => imported_from!(py, "math", "trunc").and_then(|f| call_with(f, &a)),
         ObjUnary::Method { name, index } => unary_method(&a, name, index).and_then(|f| f.call0()),
-        ObjUnary::Conjugate => a.call_method0("conjugate"),
+        ObjUnary::Conjugate => call_method(&a, intern!(py, "conjugate"), ()),
         ObjUnary::Real => a
             .getattr_opt("real")
             .map(|real| real.unwrap_or_else(|| a.to_owned())),

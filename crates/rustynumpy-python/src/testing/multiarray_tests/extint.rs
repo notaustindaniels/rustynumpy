@@ -1,8 +1,9 @@
 //! Integers with a sign and 128 bits, and arithmetic that notices overflow
 //! (`npy_extint128.h`).
 
-use super::arguments::{c_int, long_long, unpack};
+use super::arguments::unpack;
 use crate::prelude::*;
+use crate::support::convert::{parsed_int, parsed_long_long};
 use pyo3::exceptions::{PyOverflowError, PyValueError};
 use pyo3::types::PyInt;
 use rustynumpy_core::math::extint128::ExtInt128;
@@ -45,8 +46,8 @@ fn exact<T>((value, overflows): (T, bool)) -> PyResult<T> {
 /// `extint_safe_binop(a, b, op)`: 64-bit addition, subtraction or multiplication.
 pub fn safe_binop<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let [a, b, op] = unpack(args, "extint_safe_binop")?;
-    let (a, b) = (long_long(a)?, long_long(b)?);
-    let result = match c_int(op)? {
+    let (a, b) = (parsed_long_long(a)?, parsed_long_long(b)?);
+    let result = match parsed_int(op)? {
         1 => a.overflowing_add(b),
         2 => a.overflowing_sub(b),
         3 => a.overflowing_mul(b),
@@ -57,7 +58,7 @@ pub fn safe_binop<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'p
 
 pub fn to_128<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let [a] = unpack(args, "extint_to_128")?;
-    python_int(py, long_long(a)?.into())
+    python_int(py, parsed_long_long(a)?.into())
 }
 
 pub fn to_64<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
@@ -67,7 +68,10 @@ pub fn to_64<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
 
 pub fn mul_64_64<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let [a, b] = unpack(args, "extint_mul_64_64")?;
-    python_int(py, ExtInt128::mul_i64(long_long(a)?, long_long(b)?))
+    python_int(
+        py,
+        ExtInt128::mul_i64(parsed_long_long(a)?, parsed_long_long(b)?),
+    )
 }
 
 pub fn add_128<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
@@ -104,7 +108,7 @@ pub fn gt_128<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> 
 /// The arguments of the divisions, whose divisor must be positive.
 fn operands(args: &Args<'_, '_>, name: &str) -> PyResult<(ExtInt128, i64)> {
     let [a, b] = unpack(args, name)?;
-    let b = long_long(b)?;
+    let b = parsed_long_long(b)?;
     if b <= 0 {
         return Err(PyValueError::new_err(""));
     }

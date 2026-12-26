@@ -248,6 +248,7 @@ pub(super) static VTABLE: ObjectVTable = ObjectVTable {
     release: decref,
     none: || new(Value::None),
     getitem,
+    scalar: getitem,
     setitem,
     // SAFETY: guaranteed by the caller, here and below.
     is_true: |a| Ok(is_true(&unsafe { value(a) })),

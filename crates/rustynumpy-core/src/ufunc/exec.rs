@@ -76,7 +76,13 @@ pub struct CallArgs<'a> {
     pub axes: CoreAxes<'a>,
     /// `keepdims=` of generalised ufuncs, if it was given.
     pub keepdims: Option<bool>,
+    /// Called before a small input is cast or copied as a whole, with its position and the
+    /// dtype of the copy. For NumPy the copy is an instance of the same class, which can refuse.
+    pub on_copy: Option<&'a CopyHook<'a>>,
 }
+
+/// See [`CallArgs::on_copy`].
+pub type CopyHook<'a> = dyn Fn(usize, &DType) -> Result<()> + 'a;
 
 impl<'a> CallArgs<'a> {
     pub fn new(inputs: &'a [Input<'a>]) -> CallArgs<'a> {
@@ -90,6 +96,7 @@ impl<'a> CallArgs<'a> {
             buffer_size: DEFAULT_BUFFER_SIZE,
             axes: CoreAxes::Default,
             keepdims: None,
+            on_copy: None,
         }
     }
 }
@@ -288,6 +295,7 @@ impl<'a> Prepared<'a> {
     /// with objects.
     pub fn needs_host(&self) -> bool {
         self.method.flags.contains(LoopFlags::NEEDS_HOST)
+            || self.args.on_copy.is_some()
             || self.dtypes.iter().any(DType::needs_api)
             || self
                 .operands
@@ -439,6 +447,9 @@ impl<'a> Prepared<'a> {
                 Some(class) if class == own.num() => own,
                 _ => dtype,
             };
+            if let Some(on_copy) = self.args.on_copy {
+                on_copy(i, dtype)?;
+            }
             // SAFETY: inputs are readable.
             let ready = unsafe {
                 if shape.is_empty() && Cell::can_hold(dtype) {

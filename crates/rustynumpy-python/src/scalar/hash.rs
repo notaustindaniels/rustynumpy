@@ -79,7 +79,7 @@ fn time_hash(slf: &Obj<'_>, num: TypeNum) -> PyResult<isize> {
             days,
             seconds,
             microseconds,
-        }) => PyDelta::new(py, days, seconds, microseconds, false)?.hash(),
+        }) => PyDelta::new(py, days, seconds, microseconds, true)?.hash(),
         HashKey::Datetime(_) | HashKey::Timedelta(_) => {
             unreachable!("the kernel only gives full values")
         }

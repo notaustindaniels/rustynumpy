@@ -113,7 +113,12 @@ fn product_of<'py>(
         apply(Op::multiply, &args)?
     } else {
         let shape = products::dot_shape(a.dims(), b.dims()).or_raise()?;
-        let result = output(a, b, out, &shape, dtype)?;
+        let (first, second) = if products::swaps_operands(&a.raw(), &b.raw()) {
+            (b, a)
+        } else {
+            (a, b)
+        };
+        let result = output(first, second, out, &shape, dtype)?;
         {
             let (a, b, result) = (a.raw(), b.raw(), result.raw());
             let terms = a.shape.last().map_or(1, |&n| n as usize);

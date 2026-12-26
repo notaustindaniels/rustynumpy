@@ -104,16 +104,20 @@ fn adapted<'py>(array: &Arr<'py>, wanted: &DTypeArg<'py>) -> PyResult<Descr<'py>
 }
 
 pub fn astype<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    let ([dtype], [order, casting, subok, copy]) = args.parse_required(
+    let (wanted, order, casting, subok, copy) = args.parse_with(
         "astype",
-        ["dtype"],
-        ["|order", "|casting", "|subok", "|copy"],
+        ["dtype", "|order", "|casting", "|subok", "|copy"],
+        |[dtype, order, casting, subok, copy]| {
+            Ok((
+                dtype.map(DTypeArg::required).transpose()?,
+                order_arg(order, Order::Keep)?,
+                casting_arg_same_value(casting, Casting::Unsafe)?,
+                subok.map_or(Ok(1), python_int_arg)? != 0,
+                astype_copy_arg(copy)?,
+            ))
+        },
     )?;
-    let wanted = DTypeArg::required(dtype)?;
-    let order = order_arg(order, Order::Keep)?;
-    let casting = casting_arg_same_value(casting, Casting::Unsafe)?;
-    let subok = subok.map_or(Ok(1), python_int_arg)? != 0;
-    let copy = astype_copy_arg(copy)?;
+    let wanted = wanted.expect("a required argument");
     let descr = adapted(slf, &wanted)?;
     let dtype = descr.dtype();
     let flags = slf.flags();
@@ -193,7 +197,7 @@ pub fn byteswap<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>>
         slf.require_writeable("array to be byte-swapped")?;
         slf.clone()
     } else {
-        new_copy(slf, Order::Keep)?
+        new_copy(slf, Order::Any)?
     };
     // SAFETY: the array is writeable.
     unsafe { swap_in_place(&array.raw())? };
@@ -261,14 +265,14 @@ fn may_have_objects(dtype: &DType) -> bool {
 pub fn getfield<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let ([dtype], [offset]) = args.parse_c("getfield", ["dtype"], ["offset"])?;
     let descr = from_object_or_default(dtype)?;
-    let offset = offset.map_or(Ok(0), |offset| offset.extract::<i32>())?;
+    let offset = offset.map_or(Ok(0), parsed_int)?;
     Ok(field(slf, &descr, offset)?.into_any())
 }
 
 pub fn setfield<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let ([value, dtype], [offset]) = args.parse_c("setfield", ["value", "dtype"], ["offset"])?;
     let descr = from_object_or_default(dtype)?;
-    let offset = offset.map_or(Ok(0), |offset| offset.extract::<i32>())?;
+    let offset = offset.map_or(Ok(0), parsed_int)?;
     slf.require_writeable("assignment destination")?;
     assign::copy_object(&field(slf, &descr, offset)?, value)?;
     Ok(slf.py().None().into_bound(slf.py()))
@@ -370,7 +374,7 @@ pub fn bytes_of<'py>(slf: &Arr<'py>, mut order: Order) -> PyResult<Bound<'py, Py
             nbytes,
         )
     };
-    Ok(PyBytes::new(py, bytes))
+    element::new_bytes(py, bytes)
 }
 
 /// `arr.tolist()` (`recursive_tolist`)

@@ -2,7 +2,7 @@
 //! `PyUFunc_DefaultLegacyInnerLoopSelector` in `ufunc_type_resolution.c`).
 
 use super::{ArrayMethod, BoundLoop, LoopFlags, LoopFn, LoopRequest, Ufunc};
-use crate::dtype::{DType, DTypeClass};
+use crate::dtype::{DType, DTypeClass, TypeNum};
 use crate::error::{Error, LoopOperand, Result, UFuncError};
 use smallvec::SmallVec;
 use std::cell::Cell;
@@ -117,7 +117,8 @@ impl<'a> Loop<'a> {
 
 /// The method whose loop computes with these dtypes. This is another one than the
 /// given method if a type resolver chose the dtypes and the user had fixed some of
-/// them, which the resolver was not told. There may be none.
+/// them, which the resolver was not told. Only the loops that resolvers know about are
+/// found again (`PyUFunc_DefaultLegacyInnerLoopSelector`): not those for strings.
 fn method_for<'a>(
     ufunc: &'a Ufunc,
     method: &'a ArrayMethod,
@@ -127,8 +128,14 @@ fn method_for<'a>(
     if !method.by_type_resolver || classes().eq(method.classes.iter().copied()) {
         return Ok(method);
     }
+    let nums: SmallVec<[TypeNum; 4]> = dtypes.iter().map(DType::num).collect();
+    let is_known = ufunc.types.iter().any(|types| types[..] == nums[..])
+        || nums.iter().any(|&num| {
+            let loops = ufunc.user_loops.of(num);
+            loops.iter().any(|user| user.types == nums)
+        });
     let classes: SmallVec<[DTypeClass; 4]> = classes().collect();
-    match ufunc.method_for(&classes) {
+    match ufunc.method_for(&classes).filter(|_| is_known) {
         Some(method) => Ok(method),
         None => Err(Error::ufunc(UFuncError::NoLoop {
             ufunc: ufunc.name.to_string(),

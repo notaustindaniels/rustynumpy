@@ -4,7 +4,7 @@ use crate::alloc::Allocated;
 use crate::error::Result;
 use crate::flags::Order;
 use crate::linalg_kernels::{Scalar, blas};
-use crate::loops::{gemm, gemv, gram, matrix_operand, without_stray_flags};
+use crate::loops::{gemm, gemv, gram, matrix_operand, vector_product, without_stray_flags};
 use crate::raw::{RawArray, StridedLoop, strides_for};
 use crate::transfer::to_new;
 
@@ -85,10 +85,7 @@ pub(super) unsafe fn product<T: Scalar>(a: &RawArray, b: &RawArray, out: &RawArr
             (Shape::Column | Shape::Row, Shape::Column) => {
                 let (n, last) = (b.shape[0] as usize, a.ndim() - 1);
                 let (sa, sb) = (a.strides[last] / size, b.strides[0] / size);
-                let sum = without_stray_flags::<T, _>(
-                    || blas::dot::<T>(n, a.data.cast(), sa, b.data.cast(), sb, false),
-                    |sum| sum.has_nan(),
-                );
+                let sum = vector_product::<T>(n, a.data.cast(), sa, b.data.cast(), sb, false);
                 to.cast::<T>().write(sum);
             }
             (Shape::Matrix, Shape::Column) => {

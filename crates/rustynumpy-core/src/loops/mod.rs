@@ -21,8 +21,8 @@ mod parts;
 mod tests;
 mod vector;
 
-pub(crate) use dot::without_stray_flags;
 pub use dot::{DotFn, dot, dotc};
+pub(crate) use dot::{vector_product, without_stray_flags};
 pub use indexed::get as indexed;
 pub use isa::{Copies, probe};
 pub(crate) use matmul::{gemm, gemv, gram, operand as matrix_operand};

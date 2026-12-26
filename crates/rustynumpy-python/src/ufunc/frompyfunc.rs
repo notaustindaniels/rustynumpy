@@ -2,7 +2,7 @@
 //! element.
 
 use crate::prelude::*;
-use crate::support::convert::python_int_arg;
+use crate::support::convert::parsed_int;
 use crate::support::foreign;
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use rustynumpy_core::object::{HostObject, ObjPtr};
@@ -15,9 +15,15 @@ struct Callable(Py<PyAny>);
 
 /// `np.frompyfunc(func, /, nin, nout, *, identity)`
 pub fn frompyfunc<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    let ([function, nin, nout], [identity]) =
-        args.parse_c("frompyfunc", ["", "nin", "nout"], ["$identity"])?;
-    let (nin, nout) = (python_int_arg(nin)?, python_int_arg(nout)?);
+    let (function, nin, nout, identity) = args.parse_c_with(
+        "frompyfunc",
+        ["", "nin", "nout"],
+        ["$identity"],
+        |[function, nin, nout], [identity]| {
+            let function = function?;
+            Ok((function, parsed_int(nin?)?, parsed_int(nout?)?, identity))
+        },
+    )?;
     if !function.is_callable() {
         return Err(PyTypeError::new_err("function must be callable"));
     }

@@ -160,13 +160,13 @@ pub unsafe fn view_memory<'py>(
     }
     let (base, inner) = undecorate(descr.dtype());
     let base_descr;
-    let (descr, shape) = if inner.is_empty() {
-        (descr, Dims::from_slice(shape))
-    } else {
+    let (descr, shape) = if descr.dtype().has_subarray() {
         base_descr = PyDescr::from_dtype(py, &base);
         let mut full = Dims::from_slice(shape);
         full.extend_from_slice(&inner);
         (&base_descr, full)
+    } else {
+        (descr, Dims::from_slice(shape))
     };
     let itemsize = base.itemsize();
     rustynumpy_core::alloc::allocation_size(&shape, itemsize).or_raise()?;
@@ -879,15 +879,20 @@ impl<'py> rustynumpy_core::index::Argument for ObjectArg<'_, 'py> {
         dtype: &DType,
         casting: Casting,
     ) -> rustynumpy_core::Result<ConvertedArg<'py>> {
-        let array = match self.0.cast::<PyArray>() {
+        let array = match self.0.cast_exact::<PyArray>() {
+            // The engine casts it.
             Ok(array) => array.clone(),
+            // This includes subclasses, whose `__array_finalize__` is told about a cast.
             Err(_) => {
-                let flags = if casting == Casting::Unsafe {
-                    ArrayFlags::FORCECAST
-                } else {
-                    ArrayFlags::NONE
+                let flags = match casting {
+                    Casting::Unsafe => ArrayFlags::FORCECAST,
+                    _ => ArrayFlags::NONE,
                 };
-                from_any(self.0, &Wanted::from(dtype), 0, 0, flags.into())
+                let wanted = Requirements {
+                    flags,
+                    same_kind: casting == Casting::SameKind,
+                };
+                from_any(self.0, &Wanted::from(dtype), 0, 0, wanted)
                     .map_err(foreign)?
                     .0
             }
