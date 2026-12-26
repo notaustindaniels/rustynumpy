@@ -1,0 +1,314 @@
+//! `np.maximum`, `np.minimum`, `np.fmax` and `np.fmin` for floating point numbers, ported
+//! from `loops_minmax.dispatch.c.src`.
+//!
+//! The order in which a reduction combines the elements matters only for the sign of a
+//! zero. It depends on the instruction set, as in NumPy.
+
+use super::drive::{Column, broadcast_value, independent, is_reduction, zip};
+use super::isa::Body;
+use super::vector::{self, per_vector};
+use crate::math::{Float, fpstatus};
+use std::hint::black_box;
+use std::marker::PhantomData;
+
+/// The loop of `np.maximum` (`MAX`) or `np.minimum`, or, if `IGNORE_NAN`, of `np.fmax` or
+/// `np.fmin`.
+pub(super) struct Extremum<T, const MAX: bool, const IGNORE_NAN: bool>(PhantomData<T>);
+
+impl<T, const MAX: bool, const IGNORE_NAN: bool> Extremum<T, MAX, IGNORE_NAN> {
+    pub(super) const NEW: Self = Extremum(PhantomData);
+}
+
+impl<T, const MAX: bool, const IGNORE_NAN: bool> Clone for Extremum<T, MAX, IGNORE_NAN> {
+    #[inline(always)]
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T, const MAX: bool, const IGNORE_NAN: bool> Copy for Extremum<T, MAX, IGNORE_NAN> {}
+
+impl<T: Float, const MAX: bool, const IGNORE_NAN: bool> Body for Extremum<T, MAX, IGNORE_NAN> {
+    #[inline(always)]
+    unsafe fn run<const WIDTH: usize>(self, args: &[*mut u8], dims: &[isize], steps: &[isize]) {
+        // SAFETY: forwarded from the caller.
+        unsafe {
+            if is_reduction(args, steps) {
+                per_vector!(WIDTH, reduction::<T, MAX, IGNORE_NAN>(args, dims, steps));
+            } else {
+                per_vector!(WIDTH, elementwise::<T, MAX, IGNORE_NAN>(args, dims, steps));
+            }
+        }
+        fpstatus::clear();
+    }
+}
+
+/// The function for two numbers.
+///
+/// This is what the instructions `maxps` and `minps` compute, followed by one selection:
+/// equal values, such as zeros of different sign, give `b`. NumPy calls the C functions
+/// `fmax` and `fmin` for the elements that do not fill a vector. They have the same rule,
+/// but C compilers swap their arguments in some places.
+#[inline(always)]
+fn extremum<T: Float, const MAX: bool, const IGNORE_NAN: bool>(a: T, b: T) -> T {
+    let greater = if MAX { a > b } else { a < b };
+    let unordered = if IGNORE_NAN { b.is_nan() } else { a.is_nan() };
+    if greater || unordered { a } else { b }
+}
+
+/// [`extremum`] of the elements of two vectors.
+///
+/// # Safety
+/// See [`vector::max`].
+#[inline(always)]
+unsafe fn vector_extremum<T: Float, const MAX: bool, const IGNORE_NAN: bool, const N: usize>(
+    a: [T; N],
+    b: [T; N],
+) -> [T; N] {
+    // SAFETY: forwarded from the caller.
+    let mut r = unsafe {
+        if MAX {
+            vector::max(a, b)
+        } else {
+            vector::min(a, b)
+        }
+    };
+    for i in 0..N {
+        let x = if IGNORE_NAN { b[i] } else { a[i] };
+        // The compiler makes the first form a mask of the instruction, for which one needs
+        // AVX-512. Otherwise the second form is better.
+        r[i] = if N * size_of::<T>() == 64 {
+            if is_ordered(x) { r[i] } else { a[i] }
+        } else {
+            if x.is_nan() { a[i] } else { r[i] }
+        };
+    }
+    r
+}
+
+/// Whether the number is not NaN. Not the same as `!x.is_nan()` for the compiler, which
+/// turns that into a condition for NaN with exchanged consequences.
+#[inline(always)]
+#[allow(clippy::eq_op)]
+fn is_ordered<T: Float>(x: T) -> bool {
+    x == x
+}
+
+/// The loop for two inputs, `N` elements at a time.
+///
+/// # Safety
+/// As for [`Body::run`], where `N` elements are as large as a vector.
+#[inline(always)]
+unsafe fn elementwise<T: Float, const MAX: bool, const IGNORE_NAN: bool, const N: usize>(
+    args: &[*mut u8],
+    dims: &[isize],
+    steps: &[isize],
+) {
+    let n = dims[0] as usize;
+    let a = (args[0].cast_const(), steps[0]);
+    let b = (args[1].cast_const(), steps[1]);
+    let r = (args[2], steps[2]);
+    let size = size_of::<T>() as isize;
+    let load = |(p, _): (*const u8, isize)| {
+        // SAFETY: called with an input that is contiguous.
+        move |i: usize| unsafe { p.cast::<T>().add(i).cast::<[T; N]>().read() }
+    };
+    // SAFETY: forwarded from the caller. The conditions are those of `overlapping`.
+    unsafe {
+        if n >= N && r.1 == size && independent::<T, T>(a, r, n) && independent::<T, T>(b, r, n) {
+            if a.1 == size && b.1 == size {
+                return overlapping::<T, MAX, IGNORE_NAN, N>(load(a), load(b), r.0.cast(), n);
+            }
+            if a.1 == size
+                && let Some(y) = broadcast_value::<T, T>(b, r, n)
+            {
+                return overlapping::<T, MAX, IGNORE_NAN, N>(load(a), |_| [y; N], r.0.cast(), n);
+            }
+            if b.1 == size
+                && let Some(x) = broadcast_value::<T, T>(a, r, n)
+            {
+                return overlapping::<T, MAX, IGNORE_NAN, N>(|_| [x; N], load(b), r.0.cast(), n);
+            }
+        }
+        zip(extremum::<T, MAX, IGNORE_NAN>).run::<0>(args, dims, steps);
+    }
+}
+
+/// Computes `n` elements of `r`, at least `N`. The functions give the operands for the
+/// elements from an index on.
+///
+/// # Safety
+/// `r` must be valid for writing them. See also [`vector::max`].
+#[inline(always)]
+unsafe fn overlapping<T: Float, const MAX: bool, const IGNORE_NAN: bool, const N: usize>(
+    a: impl Fn(usize) -> [T; N],
+    b: impl Fn(usize) -> [T; N],
+    r: *mut T,
+    n: usize,
+) {
+    let compute = |i: usize| {
+        // SAFETY: forwarded from the caller; `i + N` is at most `n`.
+        unsafe {
+            let extrema = vector_extremum::<T, MAX, IGNORE_NAN, N>(a(i), b(i));
+            r.add(i).cast::<[T; N]>().write(extrema);
+        }
+    };
+    let whole = n - n % N;
+    for i in (0..whole).step_by(N) {
+        compute(i);
+    }
+    if whole != n {
+        // The last vector contains some elements for the second time. That is harmless even
+        // if the result replaces an input: combining it with the other one again does not
+        // change it.
+        compute(n - N);
+    }
+}
+
+/// The loop for a reduction.
+///
+/// # Safety
+/// As for [`elementwise`].
+#[inline(always)]
+unsafe fn reduction<T: Float, const MAX: bool, const IGNORE_NAN: bool, const N: usize>(
+    args: &[*mut u8],
+    dims: &[isize],
+    steps: &[isize],
+) {
+    let acc = args[0].cast::<T>();
+    // SAFETY: forwarded from the caller. The accumulator is not one of the elements that
+    // are combined with it.
+    unsafe {
+        let items = Column::<T>::new(args[1], steps[1], dims[0] as usize);
+        *acc = match items.as_slice() {
+            Some(items) => reduce_slice::<T, MAX, IGNORE_NAN, N>(*acc, items),
+            None => reduce_strided::<T, MAX, IGNORE_NAN>(*acc, items),
+        };
+    }
+}
+
+/// `simd_reduce_c_@intrin@_@sfx@`, for vectors of `N` numbers.
+///
+/// # Safety
+/// See [`vector::max`].
+#[inline(always)]
+unsafe fn reduce_slice<T: Float, const MAX: bool, const IGNORE_NAN: bool, const N: usize>(
+    init: T,
+    items: &[T],
+) -> T {
+    if items.is_empty() {
+        return init;
+    }
+    // SAFETY: forwarded from the caller.
+    let op = |a, b| unsafe { vector_extremum::<T, MAX, IGNORE_NAN, N>(a, b) };
+    let (vectors, rest) = items.as_chunks::<N>();
+    let (groups, vectors) = vectors.as_chunks::<8>();
+    let mut acc = [init; N];
+    for v in groups {
+        let first = op(op(v[0], v[1]), op(v[2], v[3]));
+        let second = op(op(v[4], v[5]), op(v[6], v[7]));
+        acc = op(acc, op(first, second));
+    }
+    for v in vectors {
+        acc = op(acc, *v);
+    }
+    // The compiler would keep the elements apart from each other in the loops above, if it
+    // knew that this looks at them one by one.
+    let acc = black_box(acc);
+    // SAFETY: forwarded from the caller.
+    let acc = unsafe { across::<T, MAX, IGNORE_NAN, N>(acc) };
+    rest.iter()
+        .fold(acc, |acc, &x| extremum::<T, MAX, IGNORE_NAN>(acc, x))
+}
+
+/// The extremum of the elements of one vector (`npyv_reduce_max_f32` and relatives).
+///
+/// # Safety
+/// See [`vector::max`].
+#[inline(always)]
+unsafe fn across<T: Float, const MAX: bool, const IGNORE_NAN: bool, const N: usize>(
+    mut v: [T; N],
+) -> T {
+    let mut nan = [false; N];
+    for i in 0..N {
+        nan[i] = v[i].is_nan();
+    }
+    if IGNORE_NAN {
+        if nan.iter().fold(true, |all, &nan| all & nan) {
+            return v[0];
+        }
+        let neutral = if MAX { T::NEG_INFINITY } else { T::INFINITY };
+        for i in 0..N {
+            v[i] = if nan[i] { neutral } else { v[i] };
+        }
+    } else if nan.iter().fold(false, |any, &nan| any | nan) {
+        return T::NAN;
+    }
+    // SAFETY: forwarded from the caller. An instruction set has the instructions for smaller
+    // vectors, too.
+    unsafe {
+        if N > 8 {
+            combine_halves::<T, MAX, N, 8>(&mut v);
+        }
+        if N > 4 {
+            combine_halves::<T, MAX, N, 4>(&mut v);
+        }
+        if N > 2 {
+            combine_halves::<T, MAX, N, 2>(&mut v);
+        }
+        combine_halves::<T, MAX, N, 1>(&mut v);
+    }
+    v[0]
+}
+
+/// Combines the first `HALF` elements of a vector of `N` numbers with the next ones.
+///
+/// # Safety
+/// See [`vector::max`].
+#[inline(always)]
+unsafe fn combine_halves<T: Float, const MAX: bool, const N: usize, const HALF: usize>(
+    v: &mut [T; N],
+) {
+    let lower: [T; HALF] = std::array::from_fn(|i| v[i]);
+    let upper: [T; HALF] = std::array::from_fn(|i| v[HALF + i]);
+    // For AVX-512 NumPy uses a compiler intrinsic that has them the other way round, except
+    // within the smallest vector.
+    let (a, b) = if N * size_of::<T>() == 64 && HALF * size_of::<T>() >= 16 {
+        (upper, lower)
+    } else {
+        (lower, upper)
+    };
+    // SAFETY: forwarded from the caller.
+    let extrema = unsafe {
+        if MAX {
+            vector::max(a, b)
+        } else {
+            vector::min(a, b)
+        }
+    };
+    v[..HALF].copy_from_slice(&extrema);
+}
+
+/// The reduction of numbers that are not contiguous, for all instruction sets.
+#[inline(always)]
+fn reduce_strided<T: Float, const MAX: bool, const IGNORE_NAN: bool>(
+    init: T,
+    items: Column<T>,
+) -> T {
+    let op = extremum::<T, MAX, IGNORE_NAN>;
+    let n = items.len();
+    if n < 8 {
+        return items.fold(init, op);
+    }
+    let mut m: [T; 8] = std::array::from_fn(|k| items.get(k));
+    let whole = n - n % 8;
+    for i in (8..whole).step_by(8) {
+        for k in 0..8 {
+            m[k] = op(m[k], items.get(i + k));
+        }
+    }
+    let first = op(op(m[0], m[1]), op(m[2], m[3]));
+    let second = op(op(m[4], m[5]), op(m[6], m[7]));
+    let acc = op(init, op(first, second));
+    items.part(whole, n % 8).fold(acc, op)
+}

@@ -6,22 +6,27 @@
 //! extension module on top of it.
 
 pub mod alloc;
+mod append_only;
 pub mod compiled;
+pub mod conditional;
 pub mod creation;
 pub mod datetimes;
 pub mod dims;
 pub mod dtype;
 pub mod einsum;
 pub mod element;
+pub mod environment;
 pub mod error;
 pub mod errstate;
 pub mod flags;
 pub mod gufuncs;
 pub mod index;
+pub mod legacy;
 pub mod loops;
 pub mod nditer;
 pub mod object;
 pub mod overlap;
+pub mod package;
 pub mod products;
 pub mod raw;
 pub mod refs;

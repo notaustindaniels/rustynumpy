@@ -1,11 +1,18 @@
-//! Casting safety and type promotion.
+//! What several dtypes have in common.
 //!
-//! Ported from `can_cast_table.h`, `legacy_dtype_implementation.c`,
-//! `common_dtype.c`, `abstractdtypes.c` and `convert_datatype.c`.
+//! Ported from `multiarray/common_dtype.c`, `multiarray/abstractdtypes.c`, the
+//! promotion parts of `multiarray/convert_datatype.c`, the `common_dtype` and
+//! `common_instance` slots of `multiarray/dtypemeta.c`, and `_promote_fields` of
+//! `_core/_internal.py`.
 
-use super::{DType, TypeNum};
+use super::castinfo::{can_cast_safely, cast_to_class};
+use super::{
+    DType, DatetimeMeta, Detail, Field, ItemFlags, StructBuilder, Title, TypeNum, requested_class,
+};
 use crate::error::{Error, Result};
-use crate::flags::Casting;
+use rnp_datetime::meta::{TimeType, datetime_type_promotion};
+use rnp_format::pyrepr::repr_str;
+use smallvec::SmallVec;
 use std::fmt;
 use std::sync::LazyLock;
 
@@ -47,17 +54,38 @@ impl From<DType> for OpType {
 }
 
 impl DTypeClass {
-    /// The dtype a class stands for when nothing else decides.
-    pub fn default_dtype(self) -> DType {
-        DType::builtin(match self {
+    /// The type number of [`DTypeClass::default_dtype`].
+    #[inline]
+    pub const fn default_num(self) -> TypeNum {
+        match self {
             DTypeClass::Num(num) => num,
             DTypeClass::PyInt => TypeNum::INTP,
             DTypeClass::PyFloat => TypeNum::Double,
             DTypeClass::PyComplex => TypeNum::CDouble,
-        })
+        }
+    }
+
+    /// The dtype a class stands for when nothing else decides
+    /// (`NPY_DT_CALL_default_descr`).
+    pub fn default_dtype(self) -> DType {
+        match self.default_num() {
+            TypeNum::String => DType::bytes(1),
+            TypeNum::Unicode => DType::unicode(1),
+            // The size `np.array([], "V")` always had, that of the float64 it is
+            // made from.
+            TypeNum::Void => DType::void(8),
+            num => DType::builtin(num),
+        }
+    }
+
+    /// `str()` of the class, as error messages show it: `<class 'numpy.dtypes.Float64DType'>`.
+    pub fn repr(self) -> ClassRepr {
+        ClassRepr(self)
     }
 }
 
+/// The name of the class without its module, `Float64DType`. For user-defined classes it is the
+/// whole name.
 impl fmt::Display for DTypeClass {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let name = match self {
@@ -90,52 +118,30 @@ impl fmt::Display for DTypeClass {
                 TypeNum::Datetime => "DateTime64DType",
                 TypeNum::Timedelta => "TimeDelta64DType",
                 TypeNum::VString => "StringDType",
+                TypeNum::User(user) => user.class().name(),
             },
         };
         f.write_str(name)
     }
 }
 
-const N: usize = TypeNum::NTYPES_LEGACY;
+/// See [`DTypeClass::repr`].
+pub struct ClassRepr(DTypeClass);
 
-/// `_npy_can_cast_safely_table`: safety between types regardless of any
-/// instance parameters.
-pub const fn can_cast_safely(from: TypeNum, to: TypeNum) -> bool {
-    use TypeNum::*;
-    if matches!(from, VString) || matches!(to, VString) {
-        return matches!((from, to), (VString, VString | Object));
-    }
-    // Sizes of the real part, since complex types follow their parts.
-    const fn part(t: TypeNum) -> usize {
-        if t.is_complex() { t.itemsize() / 2 } else { t.itemsize() }
-    }
-    let (f, t) = (part(from), part(to));
-    let to_float = f < t || (f == t && f >= 8);
-    match (from.kind(), to.kind()) {
-        (_, b'O') => true,
-        // Bool goes anywhere but datetime, which has no zero.
-        (b'b', k) => k != b'M',
-        (b'i' | b'u' | b'f' | b'c', b'S' | b'U' | b'V') => true,
-        (b'i', b'i') | (b'u', b'u') => f <= t,
-        (b'u', b'i') => f < t,
-        (b'i' | b'u', b'f' | b'c') => to_float,
-        (b'i', b'm') => f <= 8,
-        (b'u', b'm') => f < 8,
-        (b'f', b'f') | (b'c', b'c') => f <= t,
-        // Half is the exception that has no complex type of its own size.
-        (b'f', b'c') => f <= t,
-        (b'S', b'S' | b'U' | b'V') => true,
-        (b'U', b'U' | b'V') => true,
-        (b'V', b'V') => true,
-        (b'M', b'S' | b'U' | b'V' | b'M') => true,
-        (b'm', b'S' | b'U' | b'V' | b'm') => true,
-        _ => false,
+impl fmt::Display for ClassRepr {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            DTypeClass::Num(TypeNum::User(user)) => write!(f, "<class '{}'>", user.class().name()),
+            class => write!(f, "<class '{}.dtypes.{class}'>", crate::package::name()),
+        }
     }
 }
 
+const N: usize = TypeNum::NTYPES_LEGACY;
+
 /// `_npy_scalar_kinds_table`
-const fn scalar_kind(t: TypeNum) -> Option<usize> {
-    match t.kind() {
+const fn scalar_kind(kind: u8) -> Option<usize> {
+    match kind {
         b'b' => Some(0),
         b'u' => Some(1),
         b'i' => Some(2),
@@ -190,12 +196,16 @@ static PROMOTION: LazyLock<[[Option<TypeNum>; N]; N]> = LazyLock::new(|| {
     table
 });
 
+/// `i` does not come after `j`.
 fn compute_promotion(i: TypeNum, j: TypeNum) -> Option<TypeNum> {
-    let contents = |t: TypeNum| t.is_flexible() || t.is_datetime();
-    if contents(i) || contents(j) {
-        // These need a look at the instances, except that object absorbs all.
-        return (i.is_object() || j.is_object()).then_some(TypeNum::Object);
+    if i.is_object() || j.is_object() {
+        return Some(TypeNum::Object);
     }
+    if i.is_flexible() || i.is_datetime() || j.is_flexible() {
+        // These need a look at the instances.
+        return None;
+    }
+    // This makes a timedelta of it and an integer.
     if i == j || can_cast_safely(i, j) {
         return Some(j);
     }
@@ -203,245 +213,425 @@ fn compute_promotion(i: TypeNum, j: TypeNum) -> Option<TypeNum> {
         return Some(i);
     }
     // Neither holds the other: climb until some type holds both.
-    let (ki, kj) = (scalar_kind(i)?, scalar_kind(j)?);
-    let (mut kind, mut k) = if ki > kj { (ki, i) } else { (kj, j) };
+    let (ki, kj) = (scalar_kind(i.kind())?, scalar_kind(j.kind())?);
+    let (kind, k) = if ki > kj { (ki, i) } else { (kj, j) };
+    first_common(i, j, kind, next_larger(k))
+}
+
+/// The first type that both can be cast to safely, from `candidate` upwards. This is a type of
+/// `kind`, or missing if there is no larger one of that kind.
+fn first_common(
+    a: TypeNum,
+    b: TypeNum,
+    mut kind: usize,
+    mut candidate: Option<TypeNum>,
+) -> Option<TypeNum> {
     loop {
-        k = match next_larger(k) {
-            Some(larger) => larger,
+        let num = match candidate {
+            Some(num) => num,
             None => {
                 kind += 1;
                 *SMALLEST_OF_KIND.get(kind)?
             }
         };
-        if can_cast_safely(i, k) && can_cast_safely(j, k) {
-            return Some(k);
+        if can_cast_safely(a, num) && can_cast_safely(b, num) {
+            return Some(num);
         }
+        candidate = next_larger(num);
     }
+}
+
+/// The smallest type for the values of two types if at least one of them is user-defined and
+/// neither can be cast to the other. Both need to have the kind of a number.
+pub(super) fn smallest_common(a: TypeNum, b: TypeNum) -> Option<TypeNum> {
+    let kind = |num: TypeNum| {
+        let kind = scalar_kind(DType::builtin_ref(num).kind());
+        kind.filter(|&kind| SMALLEST_OF_KIND[kind] != TypeNum::Object)
+    };
+    let kind = kind(a)?.max(kind(b)?);
+    first_common(a, b, kind, Some(SMALLEST_OF_KIND[kind]))
 }
 
 /// The type both numeric types can be safely cast to. `None` for pairs that
 /// depend on dtype parameters or cannot be combined.
 pub fn common_typenum(a: TypeNum, b: TypeNum) -> Option<TypeNum> {
-    if a == TypeNum::VString || b == TypeNum::VString {
+    *PROMOTION.get(a.index()?)?.get(b.index()?)?
+}
+
+/// The DType's own answer to what it has in common with `other`
+/// (`NPY_DT_CALL_common_dtype`), or `None` for `NotImplemented`, in which case the
+/// other one is asked. Numbers and text are ordered such that the more general
+/// type knows the answer.
+fn common_dtype(class: DTypeClass, other: DTypeClass) -> Option<DTypeClass> {
+    use DTypeClass::*;
+    let num = match class {
+        Num(TypeNum::User(user)) => return user.class().common_dtype(TypeNum::User(user), other),
+        Num(num) => num,
+        // The Python scalars: only among each other, and with types that have to
+        // give way.
+        PyInt => {
+            return match other {
+                Num(TypeNum::Bool) => Some(Num(TypeNum::INTP)),
+                Num(n) => ask_legacy(n, &[TypeNum::UINT8, TypeNum::INT8, TypeNum::INTP]),
+                _ => None,
+            };
+        }
+        PyFloat => {
+            return match other {
+                Num(n) if n.is_bool() || n.is_integer() => Some(Num(TypeNum::Double)),
+                Num(n) => ask_legacy(n, &[TypeNum::Half, TypeNum::Double]),
+                PyInt => Some(PyFloat),
+                _ => None,
+            };
+        }
+        PyComplex => {
+            return match other {
+                Num(n) if n.is_bool() || n.is_integer() => Some(Num(TypeNum::CDouble)),
+                Num(n) => ask_legacy(n, &[TypeNum::CFloat, TypeNum::CDouble]),
+                PyInt | PyFloat => Some(PyComplex),
+                _ => None,
+            };
+        }
+    };
+    match (num, other) {
+        (TypeNum::Object, _) => Some(class),
+        // Not bytes, although they can be cast.
+        (TypeNum::VString, _) => (other == Num(TypeNum::Unicode)).then_some(class),
+        (TypeNum::Unicode, Num(TypeNum::String)) => Some(class),
+        (TypeNum::Unicode | TypeNum::String, Num(n)) if n.is_numeric() => Some(class),
+        (TypeNum::Unicode | TypeNum::String, _) => None,
+        // `np.add` relies on this for a datetime and a timedelta.
+        (TypeNum::Datetime, Num(TypeNum::Timedelta)) => Some(class),
+        (_, PyComplex) if num.is_complex() => Some(class),
+        (_, PyComplex) => num.to_complex().map(Num),
+        (_, PyFloat) => num.is_inexact().then_some(class),
+        (_, PyInt) => (num.is_number() || num == TypeNum::Timedelta).then_some(class),
+        // The larger type number decides, which is right for half as well.
+        (_, Num(n)) if n > num => None,
+        (_, Num(n)) => common_typenum(num, n).map(Num),
+    }
+}
+
+/// User-defined types of the old kind do not know about Python's scalars. They are asked for
+/// what they have in common with types that could hold the scalar, one after the other.
+fn ask_legacy(num: TypeNum, stand_ins: &[TypeNum]) -> Option<DTypeClass> {
+    if !num.is_user() || !num.is_legacy() {
         return None;
     }
-    PROMOTION[a as usize][b as usize]
+    let mut stand_ins = stand_ins.iter();
+    stand_ins.find_map(|&other| common_dtype(DTypeClass::Num(num), DTypeClass::Num(other)))
 }
 
 /// `PyArray_CommonDType`: promotes two classes.
 pub fn common_class(a: DTypeClass, b: DTypeClass) -> Result<DTypeClass> {
-    use DTypeClass::*;
     if a == b {
         return Ok(a);
     }
-    let no_common = || {
+    common_dtype(a, b).or_else(|| common_dtype(b, a)).ok_or_else(|| {
         Error::promotion(format!(
-            "The DTypes <class 'numpy.dtypes.{a}'> and <class 'numpy.dtypes.{b}'> do not have a \
-             common DType. For example they cannot be stored in a single array unless the dtype \
-             is `object`."
+            "The DTypes {} and {} do not have a common DType. For example they cannot be stored in \
+             a single array unless the dtype is `object`.",
+            a.repr(),
+            b.repr()
         ))
-    };
-    Ok(match (a, b) {
-        (Num(x), Num(y)) => {
-            if let Some(num) = common_typenum(x, y) {
-                return Ok(Num(num));
-            }
-            match (x, y) {
-                (TypeNum::VString, TypeNum::Object) | (TypeNum::Object, TypeNum::VString) => {
-                    Num(TypeNum::Object)
-                }
-                (TypeNum::VString, s) | (s, TypeNum::VString) if s.is_string() => {
-                    Num(TypeNum::VString)
-                }
-                (TypeNum::String, TypeNum::Unicode) | (TypeNum::Unicode, TypeNum::String) => {
-                    Num(TypeNum::Unicode)
-                }
-                // Numbers become text.
-                (s, n) | (n, s) if s.is_string() && n.is_numeric() => Num(s),
-                // Integers count timedelta units; datetime absorbs timedelta.
-                (TypeNum::Timedelta, n) | (n, TypeNum::Timedelta)
-                    if n.is_bool() || n.is_integer() =>
-                {
-                    Num(TypeNum::Timedelta)
-                }
-                (TypeNum::Datetime, TypeNum::Timedelta)
-                | (TypeNum::Timedelta, TypeNum::Datetime) => Num(TypeNum::Datetime),
-                _ => return Err(no_common()),
+    })
+}
+
+/// `reduce_dtypes_to_most_knowledgeable`: moves the class that is likely to know
+/// all others to the front, and removes those that make no difference. Returns
+/// what the first two have in common, if one of them told.
+fn reduce_to_most_knowledgeable(mut classes: &mut [Option<DTypeClass>]) -> Option<DTypeClass> {
+    loop {
+        let length = classes.len();
+        let mut result = None;
+        for low in 0..length / 2 {
+            let high = length - 1 - low;
+            let (Some(a), Some(b)) = (classes[low], classes[high]) else {
+                unreachable!("only classes that are not looked at again are removed")
+            };
+            result = if a == b { Some(a) } else { common_dtype(a, b) };
+            match result {
+                None => classes.swap(low, high),
+                Some(common) if common == a => classes[high] = None,
+                Some(_) => {}
             }
         }
-        (PyInt, PyFloat) | (PyFloat, PyInt) => PyFloat,
-        (PyComplex, _) | (_, PyComplex) if !matches!((a, b), (Num(_), _) | (_, Num(_))) => PyComplex,
-        (Num(n), py) | (py, Num(n)) => match (py, n.kind()) {
-            (_, b'O') => Num(TypeNum::Object),
-            (PyInt, b'b') => Num(TypeNum::INTP),
-            (PyInt, b'i' | b'u' | b'f' | b'c' | b'm') => Num(n),
-            (PyFloat, b'b' | b'i' | b'u') => Num(TypeNum::Double),
-            (PyFloat, b'f' | b'c') => Num(n),
-            (PyComplex, b'b' | b'i' | b'u') => Num(TypeNum::CDouble),
-            (PyComplex, b'f') => Num(n.to_complex().expect("floats have a complex type")),
-            (PyComplex, b'c') => Num(n),
-            (_, b'S' | b'U') => Num(n),
-            _ => return Err(no_common()),
-        },
-        _ => return Err(no_common()),
-    })
+        if length == 2 {
+            return result;
+        }
+        classes = &mut classes[..length - length / 2];
+    }
 }
 
 /// `PyArray_PromoteDTypeSequence`: promotes many classes so that the result does
-/// not depend on their order.
+/// not depend on their order, even where promoting them one after another would.
 pub fn promote_classes(classes: &[DTypeClass]) -> Result<DTypeClass> {
-    // Folding in order of decreasing generality gives the "most knowledgeable"
-    // class first, as the original's pairwise reduction does.
-    let rank = |c: &DTypeClass| match c {
-        DTypeClass::Num(n) => match n.kind() {
-            b'O' => 0,
-            b'T' => 1,
-            b'U' => 2,
-            b'S' => 3,
-            b'V' => 4,
-            b'M' => 5,
-            b'm' => 6,
-            b'c' => 7,
-            b'f' => 8,
-            b'i' => 9,
-            b'u' => 10,
-            _ => 11,
-        },
-        DTypeClass::PyComplex => 12,
-        DTypeClass::PyFloat => 13,
-        DTypeClass::PyInt => 14,
-    };
-    let mut sorted = classes.to_vec();
-    sorted.sort_by_key(rank);
-    let (&first, rest) =
-        sorted.split_first().ok_or_else(|| Error::value("at least one array or dtype is required"))?;
-    rest.iter().try_fold(first, |acc, &c| common_class(acc, c))
+    match classes {
+        [] => return Err(Error::type_("at least one type needed to promote")),
+        [single] => return Ok(*single),
+        _ => {}
+    }
+    let mut sorted: SmallVec<[Option<DTypeClass>; 16]> =
+        classes.iter().copied().map(Some).collect();
+    let mut result = reduce_to_most_knowledgeable(&mut sorted);
+    let main = sorted[0].expect("the first class is never removed");
+    // The first two are taken care of if there is a result.
+    let start = if result.is_some() { 2 } else { 1 };
+    for &class in sorted[start..].iter().flatten() {
+        let promotion = common_dtype(main, class).ok_or_else(|| {
+            let all: Vec<String> = classes.iter().map(|class| class.repr().to_string()).collect();
+            Error::promotion(format!(
+                "The DType {} could not be promoted by {}. This means that no common DType exists for \
+                 the given inputs. For example they cannot be stored in a single array unless the \
+                 dtype is `object`. The full list of DTypes is: ({})",
+                class.repr(),
+                main.repr(),
+                all.join(", ")
+            ))
+        })?;
+        result = Some(match result {
+            None => promotion,
+            Some(result) => common_class(result, promotion)?,
+        });
+    }
+    Ok(result.unwrap_or(main))
 }
 
-/// How safe the cast between two dtype instances is, or `None` when NumPy has
-/// no such cast (`PyArray_GetCastInfo`).
-pub fn cast_safety(from: &DType, to: &DType) -> Option<Casting> {
-    if from.ptr_eq(to) || from.equiv(to) {
-        return Some(Casting::No);
-    }
-    let (f, t) = (from.num(), to.num());
-    if f.is_numeric() && t.is_numeric() {
-        if from.kind() == to.kind() && from.itemsize() == to.itemsize() {
-            // Same representation, so only the byte order can differ.
-            return Some(Casting::Equiv);
-        }
-        return Some(numeric_cast_safety(f, t));
-    }
-    Some(match (from.kind(), to.kind()) {
-        (_, b'O') => Casting::Safe,
-        (b'O', _) => Casting::Unsafe,
-        (b'S', b'S') | (b'U', b'U') => {
-            if from.itemsize() == to.itemsize() {
-                Casting::Equiv
-            } else if from.itemsize() < to.itemsize() {
-                Casting::Safe
-            } else {
-                Casting::SameKind
-            }
-        }
-        (b'S', b'U') => {
-            if from.itemsize() * 4 <= to.itemsize() { Casting::Safe } else { Casting::SameKind }
-        }
-        (a, b) if a == b && from.itemsize() == to.itemsize() && from.datetime_meta() == to.datetime_meta() => {
-            Casting::Equiv
-        }
-        _ if can_cast_safely(f, t) => Casting::Safe,
-        _ => Casting::Unsafe,
-    })
-}
-
-/// `PyArray_CanCastSafely` / same-kind rule for bool and number types
-/// (`add_numeric_cast`).
-pub fn numeric_cast_safety(from: TypeNum, to: TypeNum) -> Casting {
-    if can_cast_safely(from, to) {
-        return Casting::Safe;
-    }
-    // NPY_SCALARKIND ordering decides what counts as the same kind.
-    match (scalar_kind(from), scalar_kind(to)) {
-        (Some(f), Some(t)) if f <= t => Casting::SameKind,
-        _ => Casting::Unsafe,
-    }
-}
-
-/// `PyArray_CanCastTypeTo`
-pub fn can_cast_types(from: &DType, to: &DType, casting: Casting) -> bool {
-    cast_safety(from, to).is_some_and(|safety| safety.permitted_by(casting))
-}
-
-/// `np.promote_types`
+/// `np.promote_types` (`PyArray_PromoteTypes`)
 pub fn promote_types(a: &DType, b: &DType) -> Result<DType> {
-    if a.ptr_eq(b) && a.is_native() {
+    if a.ptr_eq(b) && !a.is_swapped() && a.num().is_legacy() && a.num() != TypeNum::Void {
         return Ok(a.clone());
     }
     let class = common_class(DTypeClass::Num(a.num()), DTypeClass::Num(b.num()))?;
-    common_instance(class, &[a, b])
-}
-
-/// Finds the instance of `class` that fits all `dtypes`
-/// (`PyArray_CastToDTypeAndPromoteDescriptors`).
-fn common_instance(class: DTypeClass, dtypes: &[&DType]) -> Result<DType> {
-    let num = match class {
-        DTypeClass::Num(num) => num,
-        other => return Ok(other.default_dtype()),
+    let DTypeClass::Num(num) = class else {
+        return Ok(class.default_dtype());
     };
-    if num.is_numeric() || num.is_object() {
+    if !is_parametric(num) {
         return Ok(DType::builtin(num));
     }
-    if num.is_string() {
-        let chars = dtypes.iter().map(|d| string_length_for(d)).max().unwrap_or(0);
-        return Ok(if num == TypeNum::String { DType::bytes(chars) } else { DType::unicode(chars) });
-    }
-    let mut candidates = dtypes.iter().filter(|d| d.num() == num);
-    let first = candidates.next().map(|d| d.to_native()).unwrap_or_else(|| DType::builtin(num));
-    if candidates.all(|d| **d == first || d.to_native() == first) {
-        return Ok(first);
-    }
-    Err(Error::type_("invalid type promotion with structured datatype(s)."))
+    common_instance(&cast_to_class(a, num)?, &cast_to_class(b, num)?)
 }
 
-/// How many characters the text form of any value of a dtype can take.
-fn string_length_for(d: &DType) -> usize {
-    use TypeNum::*;
-    match d.num() {
-        String => d.itemsize(),
-        Unicode => d.itemsize() / 4,
-        Bool => 5,
-        num if num.is_integer() => {
-            let digits = match num.itemsize() {
-                1 => 3,
-                2 => 5,
-                4 => 10,
-                _ => 20,
+/// Whether the class has more than one instance (`NPY_DT_is_parametric`), byte
+/// orders aside.
+pub(super) fn is_parametric(num: TypeNum) -> bool {
+    match num {
+        TypeNum::User(user) => user.class().is_parametric(),
+        num => !num.is_numeric() && !num.is_object(),
+    }
+}
+
+/// The `common_instance` slots: the instance that fits values of two instances of
+/// the same parametric class.
+fn common_instance(a: &DType, b: &DType) -> Result<DType> {
+    match a.num() {
+        TypeNum::String | TypeNum::Unicode => Ok(if a.itemsize() >= b.itemsize() {
+            a.to_native()
+        } else {
+            b.to_native()
+        }),
+        TypeNum::VString => crate::vstring::common_instance(a, b),
+        TypeNum::Void => common_void(a, b),
+        TypeNum::User(user) => user.class().common_instance(a, b),
+        _ => {
+            let time = |dtype: &DType| {
+                let meta = dtype
+                    .datetime_meta()
+                    .unwrap_or(DatetimeMeta::GENERIC)
+                    .into();
+                if dtype.num() == TypeNum::Datetime {
+                    TimeType::datetime(meta)
+                } else {
+                    TimeType::timedelta(meta)
+                }
             };
-            digits + (num.is_signed() || num.itemsize() == 8 && num.is_unsigned()) as usize
-                - (num.itemsize() == 8 && num.is_unsigned()) as usize
+            let common = datetime_type_promotion(&time(a), &time(b))?;
+            Ok(DType::builtin(a.num()).with_datetime_meta(common.meta.into()))
         }
-        num if num.is_float() => 32,
-        num if num.is_complex() => 64,
-        _ => d.itemsize(),
     }
 }
 
-/// `np.result_type` for dtypes and Python scalars.
-pub fn result_type(ops: &[OpType]) -> Result<DType> {
-    if let [OpType::Concrete(d)] = ops {
-        return Ok(d.to_native());
+/// `void_common_instance`
+fn common_void(a: &DType, b: &DType) -> Result<DType> {
+    match (a.detail(), b.detail()) {
+        (Detail::Struct { fields: x }, Detail::Struct { fields: y }) => promote_fields(a, x, b, y),
+        (
+            Detail::Subarray { base: x, shape },
+            Detail::Subarray {
+                base: y,
+                shape: other_shape,
+            },
+        ) => {
+            if shape != other_shape {
+                return Err(Error::promotion(
+                    "invalid type promotion with subarray datatypes (shape mismatch).",
+                ));
+            }
+            let base = promote_types(x, y)?;
+            if a.ptr_eq(b) && base.ptr_eq(x) {
+                return Ok(a.clone());
+            }
+            // NumPy keeps the size of the first one whatever the new base is.
+            Ok(a.with_subarray_base(base, shape))
+        }
+        (Detail::Struct { .. } | Detail::Subarray { .. }, _)
+        | (_, Detail::Struct { .. } | Detail::Subarray { .. }) => Err(Error::promotion(
+            "invalid type promotion with structured datatype(s).",
+        )),
+        _ if a.itemsize() != b.itemsize() => Err(Error::promotion(
+            "Invalid type promotion with void datatypes of different lengths. Use the `np.bytes_` \
+             datatype instead to pad the shorter value with trailing zero bytes.",
+        )),
+        _ => Ok(a.clone()),
     }
-    let classes: Vec<DTypeClass> = ops.iter().map(OpType::class).collect();
+}
+
+/// `_promote_fields`: field by field, which have to have the same names and titles
+/// in the same order.
+fn promote_fields(a: &DType, x: &[Field], b: &DType, y: &[Field]) -> Result<DType> {
+    if x.len() != y.len() || x.iter().zip(y).any(|(x, y)| x.name != y.name) {
+        return Err(Error::promotion(format!(
+            "field names `{}` and `{}` mismatch.",
+            names_repr(x),
+            names_repr(y)
+        )));
+    }
+    let same_title = |x: &Field, y: &Field| match (&x.title, &y.title) {
+        (None, None) => true,
+        (Some(Title::Str(x)), Some(Title::Str(y))) => x == y,
+        (Some(Title::Foreign(x)), Some(Title::Foreign(y))) => x == y,
+        _ => false,
+    };
+    let is_aligned = |dtype: &DType| dtype.flags().contains(ItemFlags::ALIGNED_STRUCT);
+    let mut unchanged = a.ptr_eq(b);
+    let mut builder = StructBuilder::new(is_aligned(a) || is_aligned(b));
+    for (x, y) in x.iter().zip(y) {
+        let dtype = promote_types(&x.dtype, &y.dtype)?;
+        unchanged &= dtype.ptr_eq(&x.dtype);
+        if !same_title(x, y) {
+            return Err(Error::promotion(format!(
+                "field titles of field '{}' mismatch",
+                x.name
+            )));
+        }
+        builder.push(x.name.clone(), x.title.clone(), dtype)?;
+    }
+    let result = builder.finish(None)?;
+    // The identity is kept where possible, and with it the metadata.
+    let same_layout = result.itemsize() == a.itemsize()
+        && result
+            .fields()
+            .is_some_and(|fields| fields.iter().zip(x).all(|(f, x)| f.offset == x.offset));
+    Ok(if unchanged && same_layout {
+        a.clone()
+    } else {
+        result
+    })
+}
+
+/// `repr(dtype.names)`
+fn names_repr(fields: &[Field]) -> String {
+    match fields {
+        [field] => format!("({},)", repr_str(&field.name)),
+        _ => format!(
+            "({})",
+            fields
+                .iter()
+                .map(|f| repr_str(&f.name))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    }
+}
+
+/// `PyArray_CastToDTypeAndPromoteDescriptors`: the instance of a class that fits
+/// the values of all `dtypes`, of which there has to be at least one.
+pub fn promote_to_class<'a>(
+    dtypes: impl IntoIterator<Item = &'a DType>,
+    class: TypeNum,
+) -> Result<DType> {
+    if !is_parametric(class) {
+        return Ok(DType::builtin(class));
+    }
+    let mut dtypes = dtypes.into_iter();
+    let first = dtypes
+        .next()
+        .ok_or_else(|| Error::type_("at least one type needed to promote"))?;
+    dtypes.try_fold(cast_to_class(first, class)?, |result, dtype| {
+        common_instance(&result, &cast_to_class(dtype, class)?)
+    })
+}
+
+/// `np.result_type` (`PyArray_ResultType`). NumPy puts dtypes before arrays, which
+/// can make a difference for which error is raised.
+pub fn result_type(ops: &[OpType]) -> Result<DType> {
+    match ops {
+        [] => {
+            return Err(Error::type_(
+                "no arrays or types available to calculate result type",
+            ));
+        }
+        [OpType::Concrete(dtype)] => return Ok(dtype.to_native()),
+        [scalar] => return Ok(scalar.class().default_dtype()),
+        _ => {}
+    }
+    let classes: SmallVec<[DTypeClass; 16]> = ops.iter().map(OpType::class).collect();
     let class = promote_classes(&classes)?;
-    let concrete: Vec<&DType> = ops
+    let num = match class {
+        DTypeClass::Num(num) if is_parametric(num) => num,
+        _ => return Ok(class.default_dtype()),
+    };
+    let mut dtypes = ops
         .iter()
         .filter_map(|op| match op {
-            OpType::Concrete(d) => Some(d),
+            OpType::Concrete(dtype) => Some(dtype),
             _ => None,
         })
+        .peekable();
+    if dtypes.peek().is_none() {
+        Ok(class.default_dtype())
+    } else {
+        promote_to_class(dtypes, num)
+    }
+}
+
+/// `PyArray_FindConcatenationDescriptor`: the dtype of arrays joined together, with
+/// the `dtype` argument if there was one. `arrays` must not be empty.
+pub fn concatenation_dtype(arrays: &[OpType], requested: Option<&DType>) -> Result<DType> {
+    let Some(requested) = requested else {
+        return result_type(arrays);
+    };
+    let Some(class) = requested_class(requested) else {
+        if requested.has_subarray() {
+            return Err(Error::type_(format!(
+                "The dtype `{requested:?}` is not a valid dtype for concatenation since it is a \
+                 subarray dtype (the subarray dimensions would be added as array dimensions)."
+            )));
+        }
+        return Ok(requested.clone());
+    };
+    let dtypes: SmallVec<[DType; 8]> = arrays
+        .iter()
+        .map(|op| match op {
+            OpType::Concrete(dtype) => dtype.clone(),
+            scalar => scalar.class().default_dtype(),
+        })
         .collect();
-    common_instance(class, &concrete)
+    promote_to_class(&dtypes, class)
+}
+
+/// `npy_find_descr_for_scalar`: the dtype a Python scalar is given next to an
+/// operand of another class. `original` is the dtype it has on its own.
+pub fn dtype_for_scalar(original: &DType, scalar: DTypeClass, operand: DTypeClass) -> DType {
+    let own_class = DTypeClass::Num(original.num());
+    if own_class == operand {
+        return original.clone();
+    }
+    match common_class(scalar, operand) {
+        Ok(common) if common != own_class => common.default_dtype(),
+        // Without a common class the scalar's own dtype may still do.
+        _ => original.clone(),
+    }
 }
 
 #[cfg(test)]
@@ -472,19 +662,161 @@ mod tests {
         assert_eq!(r(&[DType::builtin(Byte).into(), OpType::PyInt]), Byte);
         assert_eq!(r(&[DType::builtin(Half).into(), OpType::PyFloat]), Half);
         assert_eq!(r(&[DType::builtin(Byte).into(), OpType::PyFloat]), Double);
-        assert_eq!(r(&[DType::builtin(Float).into(), OpType::PyComplex]), CFloat);
-        assert_eq!(r(&[DType::builtin(Bool).into(), OpType::PyInt]), TypeNum::INTP);
+        assert_eq!(
+            r(&[DType::builtin(Float).into(), OpType::PyComplex]),
+            CFloat
+        );
+        assert_eq!(
+            r(&[DType::builtin(Bool).into(), OpType::PyInt]),
+            TypeNum::INTP
+        );
         assert_eq!(r(&[OpType::PyInt, OpType::PyFloat]), Double);
     }
 
+    fn dt(text: &str) -> DType {
+        DType::parse(text).unwrap()
+    }
+
+    fn promote(a: &str, b: &str) -> std::string::String {
+        match promote_types(&dt(a), &dt(b)) {
+            Ok(dtype) => dtype.typestr(),
+            Err(error) => error.message().to_string(),
+        }
+    }
+
     #[test]
-    fn same_kind_rule() {
-        let c = |a: TypeNum, b: TypeNum, k| can_cast_types(&a.into(), &b.into(), k);
-        assert!(c(Double, Float, Casting::SameKind));
-        assert!(!c(Double, Float, Casting::Safe));
-        assert!(!c(Double, Long, Casting::SameKind));
-        assert!(c(UInt, Int, Casting::SameKind));
-        assert!(!c(Int, UInt, Casting::SameKind));
-        assert!(c(CDouble, Bool, Casting::Unsafe));
+    fn parametric_promotion() {
+        for (a, b, expected) in [
+            ("S5", "i4", "|S11"),
+            ("S5", ">U3", "<U5"),
+            (">U3", "U2", "<U3"),
+            ("?", "m8[s]", "<m8[s]"),
+            ("M8[s]", "m8[ns]", "<M8[ns]"),
+            ("m8[s]", "m8[3h]", "<m8[s]"),
+            ("M8", "M8[us]", "<M8[us]"),
+            ("V3", "V3", "|V3"),
+            ("U3", "O", "|O"),
+            (
+                "m8[Y]",
+                "m8[s]",
+                "Cannot get a common metadata divisor for Numpy datetime metadata [Y] and [s] because \
+                 they have incompatible nonlinear base time units.",
+            ),
+            (
+                "u8",
+                "m8[s]",
+                "The DTypes <class 'numpy.dtypes.UInt64DType'> and <class 'numpy.dtypes.TimeDelta64DType'> \
+                 do not have a common DType. For example they cannot be stored in a single array unless the \
+                 dtype is `object`.",
+            ),
+            (
+                "V3",
+                "V4",
+                "Invalid type promotion with void datatypes of different lengths. Use the `np.bytes_` \
+                 datatype instead to pad the shorter value with trailing zero bytes.",
+            ),
+        ] {
+            assert_eq!(promote(a, b), expected);
+        }
+    }
+
+    #[test]
+    fn structs_and_subarrays() {
+        let list = |fields: &[(&str, &str)], align| {
+            DType::structured(
+                fields.iter().map(|&(name, format)| (name, dt(format))),
+                align,
+            )
+            .unwrap()
+        };
+        let plain = list(&[("a", "i4"), ("b", "f4")], false);
+        let other = list(&[("a", "i8"), ("b", ">i2")], true);
+        let common = promote_types(&plain, &other).unwrap();
+        assert_eq!(common, list(&[("a", "i8"), ("b", "f4")], true));
+        assert!(common.flags().contains(ItemFlags::ALIGNED_STRUCT));
+        assert!(promote_types(&plain, &plain).unwrap().ptr_eq(&plain));
+        // On its own it gets canonicalised, which gives a new instance.
+        assert!(!result_type(&[plain.clone().into()]).unwrap().ptr_eq(&plain));
+        let error = |a: &DType, b: &DType| promote_types(a, b).unwrap_err().message().to_string();
+        assert_eq!(
+            error(&plain, &list(&[("b", "i4"), ("a", "f4")], false)),
+            "field names `('a', 'b')` and `('b', 'a')` mismatch."
+        );
+        assert_eq!(
+            error(&plain, &list(&[("a", "i4")], false)),
+            "field names `('a', 'b')` and `('a',)` mismatch."
+        );
+        assert_eq!(
+            error(&plain, &DType::void(8)),
+            "invalid type promotion with structured datatype(s)."
+        );
+        let block = |text, shape: &[isize]| DType::subarray(dt(text), shape).unwrap();
+        assert_eq!(
+            promote_types(&block("i4", &[2]), &block("f4", &[2])).unwrap(),
+            block("f8", &[2])
+        );
+        assert_eq!(
+            error(&block("i4", &[2]), &block("i4", &[1, 2])),
+            "invalid type promotion with subarray datatypes (shape mismatch)."
+        );
+    }
+
+    #[test]
+    fn many_types() {
+        let r = |ops: &[OpType]| match result_type(ops) {
+            Ok(dtype) => dtype.typestr(),
+            Err(error) => error.message().to_string(),
+        };
+        // One after another this would be float32, or float64.
+        assert_eq!(
+            r(&[dt("u1").into(), dt("i1").into(), dt("e").into()]),
+            "<f2"
+        );
+        assert_eq!(
+            r(&[dt("i1").into(), dt("e").into(), dt("u1").into()]),
+            "<f2"
+        );
+        assert_eq!(r(&[dt(">m8[s]").into(), OpType::PyInt]), ">m8[s]");
+        assert_eq!(
+            r(&[
+                dt("S2").into(),
+                dt("i1").into(),
+                dt("U1").into(),
+                dt("f4").into()
+            ]),
+            "<U32"
+        );
+        assert_eq!(
+            r(&[OpType::PyInt, dt("S3").into()]),
+            "The DType <class 'numpy.dtypes._PyLongDType'> could not be promoted by <class \
+             'numpy.dtypes.BytesDType'>. This means that no common DType exists for the given inputs. For \
+             example they cannot be stored in a single array unless the dtype is `object`. The full list of \
+             DTypes is: (<class 'numpy.dtypes._PyLongDType'>, <class 'numpy.dtypes.BytesDType'>)"
+        );
+        assert_eq!(
+            r(&[]),
+            "no arrays or types available to calculate result type"
+        );
+    }
+
+    #[test]
+    fn joining_arrays() {
+        let arrays = [OpType::Concrete(dt("i4")), dt("S3").into(), OpType::PyFloat];
+        let join = |requested| match concatenation_dtype(&arrays, Some(&dt(requested))) {
+            Ok(dtype) => dtype.typestr(),
+            Err(error) => error.message().to_string(),
+        };
+        assert_eq!(join("S"), "|S32");
+        assert_eq!(join("U5"), "<U5");
+        assert_eq!(join(">i2"), ">i2");
+        assert_eq!(concatenation_dtype(&arrays[..2], None).unwrap(), dt("S11"));
+        let block = DType::subarray(dt("i4"), &[2]).unwrap();
+        assert_eq!(
+            concatenation_dtype(&arrays, Some(&block))
+                .unwrap_err()
+                .message(),
+            "The dtype `dtype(('<i4', (2,)))` is not a valid dtype for concatenation since it is a \
+             subarray dtype (the subarray dimensions would be added as array dimensions)."
+        );
     }
 }

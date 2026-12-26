@@ -20,4 +20,4 @@ rnp-math.workspace = true
 rnp-random.workspace = true
 rnp-sort.workspace = true
 rnp-text.workspace = true
-smallvec = "1.15"
+smallvec = { version = "1.15", features = ["union"] }

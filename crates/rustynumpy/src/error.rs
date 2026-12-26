@@ -1,10 +1,13 @@
 //! Errors, each tagged with the Python exception class NumPy raises for it.
 
-use crate::dtype::DType;
+mod kernels;
+
+use crate::dtype::{DType, DTypeClass};
 use crate::flags::Casting;
 use std::any::Any;
 use std::borrow::Cow;
 use std::fmt;
+use std::ops::Range;
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
@@ -44,11 +47,34 @@ pub enum ErrorKind {
     Foreign,
 }
 
+/// What [`UFuncError::NoLoop`] says about one operand.
+#[derive(Clone, PartialEq, Debug)]
+pub enum LoopOperand {
+    /// The class the search was made for.
+    Class(DTypeClass),
+    /// The operand's dtype, where the search did not get as far as classes.
+    DType(DType),
+    /// An output that was left open (`None`).
+    Open,
+}
+
+impl fmt::Display for LoopOperand {
+    /// `repr()` of what NumPy puts into the exception's `dtypes`.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            LoopOperand::Class(class) => write!(f, "{}", class.repr()),
+            LoopOperand::DType(dtype) => write!(f, "{dtype:?}"),
+            LoopOperand::Open => f.write_str("None"),
+        }
+    }
+}
+
 /// Structured details for failures that NumPy reports with dedicated classes.
 #[derive(Clone, Debug)]
 pub enum UFuncError {
-    /// No loop matches the operand types (`_UFuncNoLoopError`).
-    NoLoop { ufunc: String, dtypes: Vec<DType> },
+    /// No loop matches the operand types (`_UFuncNoLoopError`). The first `nin`
+    /// operands are inputs; outputs may be missing.
+    NoLoop { ufunc: String, nin: usize, operands: Vec<LoopOperand> },
     /// `+` and friends found no loop for a pair (`_UFuncBinaryResolutionError`).
     BinaryResolution { ufunc: String, dtypes: [DType; 2] },
     /// An input cannot be cast under the casting rule (`_UFuncInputCastingError`).
@@ -57,11 +83,61 @@ pub enum UFuncError {
     OutputCasting { ufunc: String, casting: Casting, from: DType, to: DType, index: usize, nout: usize },
 }
 
+/// The arguments of a `UnicodeEncodeError`.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct UnicodeEncodeError {
+    pub encoding: &'static str,
+    /// The code points of the string, which may include surrogates.
+    pub object: Box<[u32]>,
+    /// Which characters are at fault.
+    pub range: Range<usize>,
+    pub reason: &'static str,
+}
+
+impl fmt::Display for UnicodeEncodeError {
+    /// `str()` of the exception.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let UnicodeEncodeError { encoding, object, range, reason } = self;
+        write!(f, "'{encoding}' codec can't encode ")?;
+        match object.get(range.clone()) {
+            Some(&[c @ 0..=0xff]) => write!(f, "character '\\x{c:02x}'")?,
+            Some(&[c @ 0..=0xffff]) => write!(f, "character '\\u{c:04x}'")?,
+            Some(&[c]) => write!(f, "character '\\U{c:08x}'")?,
+            _ => return write!(f, "characters in position {}-{}: {reason}", range.start, range.end as isize - 1),
+        }
+        write!(f, " in position {}: {reason}", range.start)
+    }
+}
+
+/// The arguments of a `UnicodeDecodeError`.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct UnicodeDecodeError {
+    pub encoding: &'static str,
+    pub object: Box<[u8]>,
+    /// Which bytes are at fault.
+    pub range: Range<usize>,
+    pub reason: &'static str,
+}
+
+impl fmt::Display for UnicodeDecodeError {
+    /// `str()` of the exception.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let UnicodeDecodeError { encoding, object, range, reason } = self;
+        write!(f, "'{encoding}' codec can't decode ")?;
+        match object.get(range.clone()) {
+            Some(&[byte]) => write!(f, "byte 0x{byte:02x} in position {}: {reason}", range.start),
+            _ => write!(f, "bytes in position {}-{}: {reason}", range.start, range.end as isize - 1),
+        }
+    }
+}
+
 #[derive(Debug)]
 enum Payload {
     None,
     Axis { axis: isize, ndim: usize, prefix: Option<Cow<'static, str>> },
     UFunc(UFuncError),
+    UnicodeEncode(UnicodeEncodeError),
+    UnicodeDecode(UnicodeDecodeError),
     Memory { shape: Box<[isize]>, dtype: DType },
     Foreign(Box<dyn Any + Send + Sync>),
 }
@@ -70,6 +146,7 @@ struct Repr {
     kind: ErrorKind,
     message: Cow<'static, str>,
     payload: Payload,
+    cause: Option<Error>,
 }
 
 /// An error from the array engine. One pointer wide, so `Result<()>` stays cheap
@@ -89,7 +166,28 @@ macro_rules! constructors {
 impl Error {
     #[cold]
     pub fn new(kind: ErrorKind, message: impl Into<Cow<'static, str>>) -> Error {
-        Error(Box::new(Repr { kind, message: message.into(), payload: Payload::None }))
+        Error::with_payload(kind, message.into(), Payload::None)
+    }
+
+    fn with_payload(kind: ErrorKind, message: Cow<'static, str>, payload: Payload) -> Error {
+        Error(Box::new(Repr { kind, message, payload, cause: None }))
+    }
+
+    /// Records the error that led to this one, which Python shows as
+    /// `__cause__` (`raise ... from cause`).
+    #[cold]
+    pub fn caused_by(mut self, cause: Error) -> Error {
+        self.0.cause = Some(cause);
+        self
+    }
+
+    pub fn cause(&self) -> Option<&Error> {
+        self.0.cause.as_ref()
+    }
+
+    /// Moves the cause out, for conversion into another error type.
+    pub fn take_cause(&mut self) -> Option<Error> {
+        self.0.cause.take()
     }
 
     constructors! {
@@ -140,7 +238,7 @@ impl Error {
             crate::dims::shape_string(shape),
         );
         let payload = Payload::Memory { shape: shape.into(), dtype: dtype.clone() };
-        Error(Box::new(Repr { kind: ErrorKind::Memory, message: message.into(), payload }))
+        Error::with_payload(ErrorKind::Memory, message.into(), payload)
     }
 
     /// Shape and dtype of the array that could not be allocated.
@@ -163,48 +261,70 @@ impl Error {
         if let Some(prefix) = &prefix {
             message = format!("{prefix}: {message}");
         }
-        Error(Box::new(Repr {
-            kind: ErrorKind::Axis,
-            message: message.into(),
-            payload: Payload::Axis { axis, ndim, prefix },
-        }))
+        Error::with_payload(ErrorKind::Axis, message.into(), Payload::Axis { axis, ndim, prefix })
     }
 
+    /// One of the exceptions of `numpy/_core/_exceptions.py`, worded like there.
     #[cold]
     pub fn ufunc(details: UFuncError) -> Error {
+        // Operands are numbered if there are several.
+        let number = |index: usize, count: usize| match count {
+            1 => String::new(),
+            _ => format!("{index} "),
+        };
         let message = match &details {
-            UFuncError::NoLoop { ufunc, dtypes } => {
-                let types: Vec<String> = dtypes.iter().map(|d| d.to_string()).collect();
+            UFuncError::NoLoop { ufunc, nin, operands } => {
+                let tuple = |operands: &[LoopOperand]| match operands {
+                    [operand] => operand.to_string(),
+                    _ => {
+                        let texts: Vec<String> = operands.iter().map(LoopOperand::to_string).collect();
+                        format!("({})", texts.join(", "))
+                    }
+                };
+                let (inputs, outputs) = operands.split_at((*nin).min(operands.len()));
                 format!(
-                    "ufunc '{ufunc}' did not contain a loop with signature matching types ({})",
-                    types.join(", ")
+                    "ufunc '{ufunc}' did not contain a loop with signature matching types {} -> {}",
+                    tuple(inputs),
+                    tuple(outputs)
                 )
             }
             UFuncError::BinaryResolution { ufunc, dtypes: [a, b] } => {
-                format!("ufunc '{ufunc}' cannot use operands with types {a} and {b}")
+                format!("ufunc '{ufunc}' cannot use operands with types {a:?} and {b:?}")
             }
-            UFuncError::InputCasting { ufunc, casting, from, to, .. } => format!(
-                "Cannot cast ufunc '{ufunc}' input from {from} to {to} with casting rule '{casting}'"
+            UFuncError::InputCasting { ufunc, casting, from, to, index, nin } => format!(
+                "Cannot cast ufunc '{ufunc}' input {}from {from:?} to {to:?} with casting rule '{casting}'",
+                number(*index, *nin)
             ),
-            UFuncError::OutputCasting { ufunc, casting, from, to, .. } => format!(
-                "Cannot cast ufunc '{ufunc}' output from {from} to {to} with casting rule '{casting}'"
+            UFuncError::OutputCasting { ufunc, casting, from, to, index, nout } => format!(
+                "Cannot cast ufunc '{ufunc}' output {}from {from:?} to {to:?} with casting rule '{casting}'",
+                number(*index, *nout)
             ),
         };
-        Error(Box::new(Repr {
-            kind: ErrorKind::UFunc,
-            message: message.into(),
-            payload: Payload::UFunc(details),
-        }))
+        Error::with_payload(ErrorKind::UFunc, message.into(), Payload::UFunc(details))
+    }
+
+    /// `UnicodeEncodeError`
+    #[cold]
+    pub fn unicode_encode(details: UnicodeEncodeError) -> Error {
+        let message = details.to_string().into();
+        Error::with_payload(ErrorKind::UnicodeEncode, message, Payload::UnicodeEncode(details))
+    }
+
+    /// `UnicodeDecodeError`
+    #[cold]
+    pub fn unicode_decode(details: UnicodeDecodeError) -> Error {
+        let message = details.to_string().into();
+        Error::with_payload(ErrorKind::UnicodeDecode, message, Payload::UnicodeDecode(details))
     }
 
     /// Wraps an exception that belongs to the host language (a `PyErr`, say).
     #[cold]
     pub fn foreign(exception: impl Any + Send + Sync) -> Error {
-        Error(Box::new(Repr {
-            kind: ErrorKind::Foreign,
-            message: "an exception was raised by the host language".into(),
-            payload: Payload::Foreign(Box::new(exception)),
-        }))
+        Error::with_payload(
+            ErrorKind::Foreign,
+            "an exception was raised by the host language".into(),
+            Payload::Foreign(Box::new(exception)),
+        )
     }
 
     pub fn kind(&self) -> ErrorKind {
@@ -230,20 +350,33 @@ impl Error {
         }
     }
 
+    /// The exception's arguments for [`ErrorKind::UnicodeEncode`], if they are known.
+    pub fn unicode_encode_details(&self) -> Option<&UnicodeEncodeError> {
+        match &self.0.payload {
+            Payload::UnicodeEncode(details) => Some(details),
+            _ => None,
+        }
+    }
+
+    /// The exception's arguments for [`ErrorKind::UnicodeDecode`], if they are known.
+    pub fn unicode_decode_details(&self) -> Option<&UnicodeDecodeError> {
+        match &self.0.payload {
+            Payload::UnicodeDecode(details) => Some(details),
+            _ => None,
+        }
+    }
+
     /// Recovers the value given to [`Error::foreign`].
     pub fn into_foreign<T: Any>(self) -> std::result::Result<T, Error> {
-        let Repr { kind, message, payload } = *self.0;
-        match payload {
+        let Repr { kind, message, payload, cause } = *self.0;
+        let payload = match payload {
             Payload::Foreign(value) => match value.downcast::<T>() {
-                Ok(value) => Ok(*value),
-                Err(value) => Err(Error(Box::new(Repr {
-                    kind,
-                    message,
-                    payload: Payload::Foreign(value),
-                }))),
+                Ok(value) => return Ok(*value),
+                Err(value) => Payload::Foreign(value),
             },
-            payload => Err(Error(Box::new(Repr { kind, message, payload }))),
-        }
+            payload => payload,
+        };
+        Err(Error(Box::new(Repr { kind, message, payload, cause })))
     }
 }
 
@@ -259,4 +392,69 @@ impl fmt::Debug for Error {
     }
 }
 
-impl std::error::Error for Error {}
+impl std::error::Error for Error {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        self.cause().map(|cause| cause as _)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dtype::TypeNum;
+
+    #[test]
+    fn ufunc_errors_read_like_numpys() {
+        let message = |details| Error::ufunc(details).message().to_owned();
+        let class = |num| LoopOperand::Class(DTypeClass::Num(num));
+        let f8 = DType::of::<f64>();
+        // np.less(np.array(['a']), 1)
+        assert_eq!(
+            message(UFuncError::NoLoop {
+                ufunc: "less".into(),
+                nin: 2,
+                operands: vec![class(TypeNum::Unicode), LoopOperand::Class(DTypeClass::PyInt), LoopOperand::Open],
+            }),
+            "ufunc 'less' did not contain a loop with signature matching types \
+             (<class 'numpy.dtypes.StrDType'>, <class 'numpy.dtypes._PyLongDType'>) -> None"
+        );
+        assert_eq!(
+            message(UFuncError::NoLoop {
+                ufunc: "modf".into(),
+                nin: 1,
+                operands: vec![LoopOperand::DType(f8.clone()), LoopOperand::Open, LoopOperand::Open],
+            }),
+            "ufunc 'modf' did not contain a loop with signature matching types dtype('float64') -> (None, None)"
+        );
+        assert_eq!(
+            message(UFuncError::InputCasting {
+                ufunc: "add".into(),
+                casting: Casting::SameKind,
+                from: f8.clone(),
+                to: DType::of::<i32>(),
+                index: 1,
+                nin: 2,
+            }),
+            "Cannot cast ufunc 'add' input 1 from dtype('float64') to dtype('int32') with casting rule 'same_kind'"
+        );
+        assert_eq!(
+            message(UFuncError::OutputCasting {
+                ufunc: "sin".into(),
+                casting: Casting::SameKind,
+                from: f8,
+                to: DType::of::<i32>(),
+                index: 1,
+                nout: 1,
+            }),
+            "Cannot cast ufunc 'sin' output from dtype('float64') to dtype('int32') with casting rule 'same_kind'"
+        );
+    }
+
+    #[test]
+    fn causes_are_kept() {
+        let mut error = Error::type_("outer").caused_by(Error::value("inner"));
+        assert_eq!(error.cause().map(Error::message), Some("inner"));
+        assert_eq!(error.take_cause().map(|e| e.kind()), Some(ErrorKind::Value));
+        assert!(error.cause().is_none());
+    }
+}

@@ -4,10 +4,12 @@
 //! [`Array`](crate::Array) type and the Python extension's `ndarray` both lend
 //! their memory to the engine in this form.
 
-use crate::dims::{Dims, c_strides, f_strides, product, shape_string};
+use crate::dims::{Dims, c_strides, copy_dims, f_strides, product, shape_string};
 use crate::dtype::DType;
 use crate::error::{Error, Result};
 use crate::flags::{ArrayFlags, Order};
+use crate::overlap;
+use crate::warn::{WarningKind, warn};
 use smallvec::SmallVec;
 
 /// An unowned n-dimensional view of memory.
@@ -16,13 +18,26 @@ use smallvec::SmallVec;
 /// function that takes a `RawArray` requires that all elements reachable through
 /// `data`, `shape` and `strides` are valid for the access it makes (reads for
 /// inputs, writes for outputs) for the duration of the call.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct RawArray {
     pub data: *mut u8,
     pub shape: Dims,
     pub strides: Dims,
     pub dtype: DType,
     pub flags: ArrayFlags,
+}
+
+impl Clone for RawArray {
+    #[inline]
+    fn clone(&self) -> RawArray {
+        RawArray {
+            data: self.data,
+            shape: copy_dims(&self.shape),
+            strides: copy_dims(&self.strides),
+            dtype: self.dtype.clone(),
+            flags: self.flags,
+        }
+    }
 }
 
 impl RawArray {
@@ -92,6 +107,26 @@ impl RawArray {
         self.flags.contains(ArrayFlags::WRITEABLE)
     }
 
+    /// Fails if the array is read-only; `name` starts the message. Warns about an
+    /// array that came out of `np.broadcast_arrays`
+    /// (`PyArray_FailUnlessWriteable`): the host has to clear
+    /// [`WARN_ON_WRITE`](ArrayFlags::WARN_ON_WRITE) in the array object and its
+    /// bases, so that there is only one warning.
+    pub fn fail_unless_writeable(&self, name: &str) -> Result<()> {
+        if !self.is_writeable() {
+            return Err(Error::value(format!("{name} is read-only")));
+        }
+        if self.flags.contains(ArrayFlags::WARN_ON_WRITE) {
+            warn(
+                WarningKind::Deprecation,
+                "Numpy has detected that you (may be) writing to an array with\n\
+                 overlapping memory from np.broadcast_arrays. If this is intentional\n\
+                 set the WRITEABLE flag True or make a copy immediately before writing.",
+            )?;
+        }
+        Ok(())
+    }
+
     /// Aligned and in native byte order, so elements can be read directly.
     #[inline]
     pub fn is_behaved_ro(&self) -> bool {
@@ -137,9 +172,11 @@ impl RawArray {
     }
 
     /// Strides to view this array with a larger shape by repeating length-1 and
-    /// missing leading dimensions.
+    /// missing leading dimensions. Extra leading dimensions of length 1 are dropped.
     pub fn broadcast_strides(&self, shape: &[isize]) -> Result<Dims> {
-        broadcast_strides(shape, &self.shape, &self.strides, "input array")
+        let extra = self.ndim().saturating_sub(shape.len());
+        let extra = self.shape[..extra].iter().take_while(|&&dim| dim == 1).count();
+        broadcast_strides(shape, &self.shape[extra..], &self.strides[extra..], "input array")
     }
 
     /// Read-only broadcast view.
@@ -151,24 +188,16 @@ impl RawArray {
     /// The lowest and one-past-the-highest byte the array can touch
     /// (`offset_bounds_from_strides`). Equal when there are no elements.
     pub fn byte_bounds(&self) -> (usize, usize) {
+        let (lower, upper) = overlap::offset_bounds(&self.shape, &self.strides, self.itemsize());
         let base = self.data as usize;
-        if self.shape.contains(&0) {
-            return (base, base);
-        }
-        let (mut lo, mut hi) = (0isize, 0isize);
-        for (&dim, &stride) in self.shape.iter().zip(&self.strides) {
-            let reach = stride * (dim - 1);
-            if reach > 0 { hi += reach } else { lo += reach }
-        }
-        (base.wrapping_add_signed(lo), base.wrapping_add_signed(hi + self.itemsize() as isize))
+        (base.wrapping_add_signed(lower), base.wrapping_add_signed(upper))
     }
 
-    /// Cheap overlap test on address ranges (`arrays_overlap` with bounds only).
+    /// Cheap overlap test on address ranges, the same as
+    /// [`arrays_overlap`](overlap::arrays_overlap).
     /// False positives are possible, false negatives are not.
     pub fn may_overlap(&self, other: &RawArray) -> bool {
-        let (a0, a1) = self.byte_bounds();
-        let (b0, b1) = other.byte_bounds();
-        a0 < b1 && b0 < a1
+        overlap::arrays_overlap(self, other)
     }
 }
 
@@ -228,13 +257,9 @@ pub fn broadcast_strides(
             shape_string(to_shape)
         ))
     };
-    // Extra leading dimensions of length 1 may be dropped.
-    let extra = from_shape.len().saturating_sub(to_shape.len());
-    if from_shape[..extra].iter().any(|&d| d != 1) {
+    let Some(lead) = to_shape.len().checked_sub(from_shape.len()) else {
         return Err(fail());
-    }
-    let (from_shape, from_strides) = (&from_shape[extra..], &from_strides[extra..]);
-    let lead = to_shape.len() - from_shape.len();
+    };
     let mut out: Dims = SmallVec::from_elem(0, to_shape.len());
     for i in 0..from_shape.len() {
         if from_shape[i] == 1 {
@@ -298,6 +323,26 @@ impl<const N: usize> StridedLoop<N> {
         let mut this = Self::collect(shape, ops);
         this.coalesce();
         this
+    }
+
+    /// Prepares for copying from the second operand to the first when they share memory: if
+    /// a single run covers everything, and the source starts before the target and reaches
+    /// into it, the run goes from the end to the start. Then no element is overwritten
+    /// before it was read, unless the steps of the operands differ.
+    pub fn against_overwriting(mut self) -> StridedLoop<N> {
+        let last = self.shape[0] - 1;
+        let steps = &mut self.strides[0];
+        let (dst, src) = (self.data[0].addr(), self.data[1].addr());
+        if self.shape.len() == 1
+            && src < dst
+            && src.wrapping_add_signed(steps[1].wrapping_mul(last + 1)) > dst
+        {
+            for (p, step) in self.data.iter_mut().zip(steps) {
+                *p = p.wrapping_offset(*step * last);
+                *step = -*step;
+            }
+        }
+        self
     }
 
     fn collect(shape: &[isize], ops: [(*mut u8, &[isize]); N]) -> StridedLoop<N> {
@@ -421,6 +466,12 @@ mod tests {
         assert_eq!(a.broadcast_strides(&[2, 3, 4]).unwrap().as_slice(), [0, 8, 0]);
         let e = a.broadcast_strides(&[4]).unwrap_err();
         assert_eq!(e.message(), "could not broadcast input array from shape (3,1) into shape (4,)");
+        let a = view(&[1, 1, 3], &[8, 8, 8]);
+        assert_eq!(a.broadcast_strides(&[2, 3]).unwrap().as_slice(), [0, 8]);
+        let e = a.broadcast_strides(&[2]).unwrap_err();
+        assert_eq!(e.message(), "could not broadcast input array from shape (3,) into shape (2,)");
+        let e = broadcast_strides(&[3], &[1, 3], &[8, 8], "where mask").unwrap_err();
+        assert_eq!(e.message(), "could not broadcast where mask from shape (1,3) into shape (3,)");
     }
 
     #[test]

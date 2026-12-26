@@ -27,7 +27,9 @@ fn for_each_owner(dtype: &DType, offset: usize, f: &mut dyn FnMut(usize, TypeNum
                 for_each_owner(base, offset + i * base.itemsize(), f);
             }
         }
-        _ => f(offset, dtype.num()),
+        // A plain `void` may claim to have references, but there is no telling where.
+        _ if matches!(dtype.num(), TypeNum::Object | TypeNum::VString) => f(offset, dtype.num()),
+        _ => {}
     }
 }
 
@@ -46,7 +48,7 @@ pub fn owners(dtype: &DType) -> Vec<(usize, TypeNum)> {
 /// The elements must be valid or zeroed and writable. Clearing objects requires
 /// the host's interpreter lock.
 pub unsafe fn clear_strided(dtype: &DType, data: *mut u8, stride: isize, n: usize) {
-    for (offset, num) in owners(dtype) {
+    for_each_owner(dtype, 0, &mut |offset, num| {
         let mut p = data.wrapping_add(offset);
         for _ in 0..n {
             // SAFETY: `p` addresses an owning part of a valid element.
@@ -64,7 +66,7 @@ pub unsafe fn clear_strided(dtype: &DType, data: *mut u8, stride: isize, n: usiz
             }
             p = p.wrapping_offset(stride);
         }
-    }
+    });
 }
 
 trait ReplaceUnaligned<T> {
@@ -91,11 +93,12 @@ pub unsafe fn clear(array: &RawArray) {
     if !array.dtype.has_refs() {
         return;
     }
-    let _ = StridedLoop::new(&array.shape, [(array.data, &array.strides)]).for_each(|[p], [s], n| {
-        // SAFETY: the loop stays within the array.
-        unsafe { clear_strided(&array.dtype, p, s, n) };
-        Ok(())
-    });
+    let _ =
+        StridedLoop::new(&array.shape, [(array.data, &array.strides)]).for_each(|[p], [s], n| {
+            // SAFETY: the loop stays within the array.
+            unsafe { clear_strided(&array.dtype, p, s, n) };
+            Ok(())
+        });
 }
 
 /// Puts the integer 0 into the object parts of zeroed elements, which is what
@@ -108,7 +111,14 @@ pub unsafe fn zero_fill(array: &RawArray) -> Result<()> {
         return Ok(());
     }
     // SAFETY: boxing a valid intp.
-    unsafe { fill_objects(array, |vtable| (vtable.getitem)(DType::builtin_ref(TypeNum::INTP), (&0isize as *const isize).cast())) }
+    unsafe {
+        fill_objects(array, |vtable| {
+            (vtable.getitem)(
+                DType::builtin_ref(TypeNum::INTP),
+                (&0isize as *const isize).cast(),
+            )
+        })
+    }
 }
 
 /// Replaces nulls in the object parts of zeroed elements by `None`
@@ -128,27 +138,31 @@ unsafe fn fill_objects(
     array: &RawArray,
     make: impl FnOnce(&object::ObjectVTable) -> Result<ObjPtr>,
 ) -> Result<()> {
-    let offsets: Vec<usize> =
-        owners(&array.dtype).into_iter().filter(|o| o.1 == TypeNum::Object).map(|o| o.0).collect();
+    let offsets: Vec<usize> = owners(&array.dtype)
+        .into_iter()
+        .filter(|o| o.1 == TypeNum::Object)
+        .map(|o| o.0)
+        .collect();
     if offsets.is_empty() {
         return Ok(());
     }
     let vtable = object::vtable()?;
     let object = make(vtable)?;
-    let result = StridedLoop::new(&array.shape, [(array.data, &array.strides)]).for_each(|[p], [s], n| {
-        for &offset in &offsets {
-            let mut p = p.wrapping_add(offset);
-            for _ in 0..n {
-                // SAFETY: within the array; the element holds nothing yet.
-                unsafe {
-                    (vtable.incref)(object);
-                    p.cast::<ObjPtr>().write_unaligned(object);
+    let result =
+        StridedLoop::new(&array.shape, [(array.data, &array.strides)]).for_each(|[p], [s], n| {
+            for &offset in &offsets {
+                let mut p = p.wrapping_add(offset);
+                for _ in 0..n {
+                    // SAFETY: within the array; the element holds nothing yet.
+                    unsafe {
+                        (vtable.incref)(object);
+                        p.cast::<ObjPtr>().write_unaligned(object);
+                    }
+                    p = p.wrapping_offset(s);
                 }
-                p = p.wrapping_offset(s);
             }
-        }
-        Ok(())
-    });
+            Ok(())
+        });
     // SAFETY: drops the reference `make` returned.
     unsafe { (vtable.decref)(object) };
     result

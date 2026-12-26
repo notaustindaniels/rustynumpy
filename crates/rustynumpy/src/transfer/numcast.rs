@@ -1,109 +1,405 @@
 //! Conversions between numeric elements, with the results a C cast gives.
 //!
-//! C leaves out-of-range float to integer conversions undefined, but programs
-//! do see what the hardware produces. On x86-64 that is the "integer indefinite"
-//! value `0x80…0`, truncated for narrower targets; elsewhere conversions
-//! saturate, as Rust's `as` does.
+//! C leaves the conversion of floating point numbers to integers that cannot hold
+//! them undefined, but programs do see what the hardware produces. On x86-64 that is
+//! the "integer indefinite" value `0x80…0`, truncated for narrower targets; elsewhere
+//! conversions saturate, as Rust's `as` does.
+//!
+//! Ported from the `_CONVERT_FN` definitions in
+//! `multiarray/lowlevel_strided_loops.c.src`.
 
+use crate::dtype::TypeNum;
+use crate::element::Element;
 use rnp_math::{c64, c128, f16};
+use std::hint::black_box;
 
-/// A numpy bool: any nonzero byte is true.
+/// The elements of a bool array, which may be any byte: all but zero are true.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(transparent)]
 pub struct Bool(pub u8);
 
-/// `D` value of an `S` element after a C-style cast.
-pub trait CastTo<D> {
-    fn cast(self) -> D;
+// SAFETY: a byte, like NumPy's bool.
+unsafe impl Element for Bool {
+    const TYPE: TypeNum = TypeNum::Bool;
 }
 
-#[inline(always)]
-fn f64_to_i32(x: f64) -> i32 {
-    #[cfg(target_arch = "x86_64")]
-    // SAFETY: SSE2 is part of x86-64.
-    unsafe {
-        use std::arch::x86_64::*;
-        _mm_cvttsd_si32(_mm_set_sd(x))
-    }
-    #[cfg(not(target_arch = "x86_64"))]
-    {
-        x as i32
-    }
+/// A longdouble, for the one conversion that is not that of a double.
+#[derive(Clone, Copy)]
+#[repr(transparent)]
+pub(super) struct LongDouble(pub(super) f64);
+
+// SAFETY: this is how the engine stores longdoubles.
+unsafe impl Element for LongDouble {
+    const TYPE: TypeNum = TypeNum::LongDouble;
 }
 
-#[inline(always)]
-fn f64_to_i64(x: f64) -> i64 {
-    #[cfg(target_arch = "x86_64")]
-    // SAFETY: SSE2 is part of x86-64.
-    unsafe {
-        use std::arch::x86_64::*;
-        _mm_cvttsd_si64(_mm_set_sd(x))
-    }
-    #[cfg(not(target_arch = "x86_64"))]
-    {
-        x as i64
+impl CastTo<f16> for LongDouble {
+    #[inline(always)]
+    fn cast_to(self) -> f16 {
+        f16::from_f32(self.0 as f32)
     }
 }
 
-#[inline(always)]
-fn f32_to_i32(x: f32) -> i32 {
-    #[cfg(target_arch = "x86_64")]
-    // SAFETY: SSE is part of x86-64.
-    unsafe {
-        use std::arch::x86_64::*;
-        _mm_cvttss_si32(_mm_set_ss(x))
-    }
-    #[cfg(not(target_arch = "x86_64"))]
-    {
-        x as i32
+/// A clongdouble, like [`LongDouble`].
+#[derive(Clone, Copy)]
+#[repr(transparent)]
+pub(super) struct CLongDouble(pub(super) c128);
+
+// SAFETY: this is how the engine stores clongdoubles.
+unsafe impl Element for CLongDouble {
+    const TYPE: TypeNum = TypeNum::CLongDouble;
+}
+
+impl CastTo<f16> for CLongDouble {
+    #[inline(always)]
+    fn cast_to(self) -> f16 {
+        LongDouble(self.0.re).cast_to()
     }
 }
 
-#[inline(always)]
-fn f32_to_i64(x: f32) -> i64 {
-    #[cfg(target_arch = "x86_64")]
-    // SAFETY: SSE is part of x86-64.
-    unsafe {
-        use std::arch::x86_64::*;
-        _mm_cvttss_si64(_mm_set_ss(x))
-    }
-    #[cfg(not(target_arch = "x86_64"))]
-    {
-        x as i64
+/// A complex number in a loop for unaligned data. Compilers do not vectorise these, which
+/// makes a difference to numbers that are out of range and to signalling NaNs.
+#[derive(Clone, Copy)]
+#[repr(transparent)]
+pub(super) struct Unaligned<Z>(Z);
+
+macro_rules! unaligned {
+    ($($complex:ty: $type:ident, $real:ty, $bits:ty;)*) => {$(
+        // SAFETY: like the complex number.
+        unsafe impl Element for Unaligned<$complex> {
+            const TYPE: TypeNum = TypeNum::$type;
+        }
+
+        impl CastTo<u32> for Unaligned<$complex> {
+            #[inline(always)]
+            fn cast_to(self) -> u32 {
+                self.0.re.cast_to()
+            }
+        }
+
+        impl CastTo<Bool> for Unaligned<$complex> {
+            /// Compares the imaginary part only if the real part is zero. Rust's compiler does
+            /// not care about the invalid flag and would always compare both.
+            #[inline(always)]
+            fn cast_to(self) -> Bool {
+                let re = self.0.re != 0.0;
+                let mask = <$bits>::from(re).wrapping_sub(1);
+                let im = black_box(<$real>::from_bits(self.0.im.to_bits() & mask));
+                Bool((re || im != 0.0) as u8)
+            }
+        }
+    )*};
+}
+unaligned! {
+    c64: CFloat, f32, u32;
+    c128: CDouble, f64, u64;
+}
+
+/// Conversion to elements of type `D` like by a C cast.
+pub trait CastTo<D>: Copy {
+    fn cast_to(self) -> D;
+
+    /// Converts `n` adjacent elements, which need not be aligned.
+    ///
+    /// # Safety
+    /// The elements must be readable and writable. They must not overlap, unless both types
+    /// have the same size and `dst` does not start after `src`.
+    #[inline]
+    unsafe fn cast_adjacent(src: *const Self, dst: *mut D, n: usize) {
+        for i in 0..n {
+            // SAFETY: guaranteed by the caller.
+            unsafe {
+                dst.add(i)
+                    .write_unaligned(src.add(i).read_unaligned().cast_to())
+            };
+        }
     }
 }
 
-const TWO_63: f64 = 9_223_372_036_854_775_808.0;
-
-#[inline(always)]
-fn f64_to_u64(x: f64) -> u64 {
-    if cfg!(target_arch = "x86_64") {
-        // What compilers emit without AVX-512: the signed conversion, shifted
-        // down for the upper half.
-        if x >= TWO_63 { (f64_to_i64(x - TWO_63) as u64) ^ (1 << 63) } else { f64_to_i64(x) as u64 }
-    } else {
-        x as u64
+/// Converts through another type, a block at a time, if there are fast loops for
+/// both steps.
+///
+/// # Safety
+/// As for [`CastTo::cast_adjacent`].
+#[inline]
+unsafe fn cast_through<S: CastTo<M>, M: CastTo<D> + Default, D>(
+    src: *const S,
+    dst: *mut D,
+    n: usize,
+) {
+    const BLOCK: usize = 64;
+    let mut block = [M::default(); BLOCK];
+    let mut done = 0;
+    while done < n {
+        let count = BLOCK.min(n - done);
+        // SAFETY: both parts of the run are valid, and `block` has room for them.
+        unsafe {
+            S::cast_adjacent(src.add(done), block.as_mut_ptr(), count);
+            M::cast_adjacent(block.as_ptr(), dst.add(done), count);
+        }
+        done += count;
     }
 }
 
-#[inline(always)]
-fn f32_to_u64(x: f32) -> u64 {
-    if cfg!(target_arch = "x86_64") {
+#[cfg(target_arch = "x86_64")]
+mod x86 {
+    use rnp_math::{c64, c128};
+    use std::arch::x86_64::*;
+
+    // SAFETY of the functions below: SSE2 is part of x86-64.
+
+    #[inline(always)]
+    pub fn f64_to_i32(x: f64) -> i32 {
+        unsafe { _mm_cvttsd_si32(_mm_set_sd(x)) }
+    }
+
+    #[inline(always)]
+    pub fn f64_to_i64(x: f64) -> i64 {
+        unsafe { _mm_cvttsd_si64(_mm_set_sd(x)) }
+    }
+
+    #[inline(always)]
+    pub fn f32_to_i32(x: f32) -> i32 {
+        unsafe { _mm_cvttss_si32(_mm_set_ss(x)) }
+    }
+
+    #[inline(always)]
+    pub fn f32_to_i64(x: f32) -> i64 {
+        unsafe { _mm_cvttss_si64(_mm_set_ss(x)) }
+    }
+
+    const TWO_63: f64 = 9_223_372_036_854_775_808.0;
+
+    /// What compilers emit without AVX-512: the signed conversion, shifted down for
+    /// the upper half.
+    #[inline(always)]
+    pub fn f64_to_u64(x: f64) -> u64 {
+        if x >= TWO_63 {
+            (f64_to_i64(x - TWO_63) as u64) ^ (1 << 63)
+        } else {
+            f64_to_i64(x) as u64
+        }
+    }
+
+    #[inline(always)]
+    pub fn f32_to_u64(x: f32) -> u64 {
         const LIMIT: f32 = TWO_63 as f32;
-        if x >= LIMIT { (f32_to_i64(x - LIMIT) as u64) ^ (1 << 63) } else { f32_to_i64(x) as u64 }
-    } else {
-        x as u64
+        if x >= LIMIT {
+            (f32_to_i64(x - LIMIT) as u64) ^ (1 << 63)
+        } else {
+            f32_to_i64(x) as u64
+        }
+    }
+
+    /// Loads four numbers and rounds them toward zero.
+    pub trait LoadTruncated: Copy {
+        /// # Safety
+        /// Four elements must be readable.
+        unsafe fn load_truncated(src: *const Self) -> __m128i;
+    }
+
+    /// Like [`LoadTruncated`], but for unsigned integers.
+    pub trait LoadTruncatedUnsigned: Copy {
+        /// # Safety
+        /// Four elements must be readable.
+        unsafe fn load_truncated(src: *const Self) -> __m128i;
+
+        /// How many groups of a run NumPy converts like this. For the real parts of complex
+        /// numbers, compilers leave the last elements out, which are followed by a gap.
+        fn groups(n: usize) -> usize;
+    }
+
+    impl LoadTruncated for f32 {
+        #[inline(always)]
+        unsafe fn load_truncated(src: *const f32) -> __m128i {
+            // SAFETY: guaranteed by the caller.
+            unsafe { _mm_cvttps_epi32(_mm_loadu_ps(src)) }
+        }
+    }
+
+    impl LoadTruncated for f64 {
+        #[inline(always)]
+        unsafe fn load_truncated(src: *const f64) -> __m128i {
+            // SAFETY: guaranteed by the caller.
+            unsafe {
+                let low = _mm_cvttpd_epi32(_mm_loadu_pd(src));
+                let high = _mm_cvttpd_epi32(_mm_loadu_pd(src.add(2)));
+                _mm_unpacklo_epi64(low, high)
+            }
+        }
+    }
+
+    #[inline(always)]
+    fn truncate_f32(x: __m128) -> __m128i {
+        // SAFETY: SSE2 is part of x86-64.
+        unsafe {
+            let limit = _mm_set1_ps(2_147_483_648.0);
+            let is_large = _mm_cmple_ps(limit, x);
+            let reduced = _mm_sub_ps(x, _mm_and_ps(is_large, limit));
+            let high_bit = _mm_slli_epi32::<31>(_mm_castps_si128(is_large));
+            _mm_xor_si128(_mm_cvttps_epi32(reduced), high_bit)
+        }
+    }
+
+    #[inline(always)]
+    fn truncate_f64(low: __m128d, high: __m128d) -> __m128i {
+        // SAFETY: SSE2 is part of x86-64.
+        unsafe {
+            let limit = _mm_set1_pd(2_147_483_648.0);
+            let half = |x: __m128d| {
+                let is_large = _mm_cmple_pd(limit, x);
+                let reduced = _mm_cvttpd_epi32(_mm_sub_pd(x, _mm_and_pd(is_large, limit)));
+                let mask = _mm_shuffle_epi32::<0b1000>(_mm_castpd_si128(is_large));
+                _mm_xor_si128(reduced, _mm_slli_epi32::<31>(mask))
+            };
+            _mm_unpacklo_epi64(half(low), half(high))
+        }
+    }
+
+    impl LoadTruncatedUnsigned for f32 {
+        #[inline(always)]
+        unsafe fn load_truncated(src: *const f32) -> __m128i {
+            // SAFETY: guaranteed by the caller.
+            truncate_f32(unsafe { _mm_loadu_ps(src) })
+        }
+
+        fn groups(n: usize) -> usize {
+            n / 4
+        }
+    }
+
+    impl LoadTruncatedUnsigned for f64 {
+        #[inline(always)]
+        unsafe fn load_truncated(src: *const f64) -> __m128i {
+            // SAFETY: guaranteed by the caller.
+            unsafe { truncate_f64(_mm_loadu_pd(src), _mm_loadu_pd(src.add(2))) }
+        }
+
+        fn groups(n: usize) -> usize {
+            n / 4
+        }
+    }
+
+    impl LoadTruncatedUnsigned for c64 {
+        #[inline(always)]
+        unsafe fn load_truncated(src: *const c64) -> __m128i {
+            // SAFETY: guaranteed by the caller.
+            unsafe {
+                let (low, high) = (_mm_loadu_ps(src.cast()), _mm_loadu_ps(src.add(2).cast()));
+                truncate_f32(_mm_shuffle_ps::<0b10_00_10_00>(low, high))
+            }
+        }
+
+        fn groups(n: usize) -> usize {
+            n.saturating_sub(1) / 4
+        }
+    }
+
+    impl LoadTruncatedUnsigned for c128 {
+        #[inline(always)]
+        unsafe fn load_truncated(src: *const c128) -> __m128i {
+            // SAFETY: guaranteed by the caller.
+            unsafe {
+                let load = |i| _mm_loadu_pd(src.add(i).cast());
+                truncate_f64(
+                    _mm_unpacklo_pd(load(0), load(1)),
+                    _mm_unpacklo_pd(load(2), load(3)),
+                )
+            }
+        }
+
+        fn groups(n: usize) -> usize {
+            if n > 5 { (n - 1) / 4 } else { 0 }
+        }
+    }
+
+    /// # Safety
+    /// See [`super::CastTo::cast_adjacent`].
+    #[inline]
+    pub unsafe fn to_i32<S: LoadTruncated + super::CastTo<i32>>(
+        src: *const S,
+        dst: *mut i32,
+        n: usize,
+    ) {
+        let mut i = 0;
+        // SAFETY: `i` stays below `n`.
+        unsafe {
+            while i + 4 <= n {
+                _mm_storeu_si128(dst.add(i).cast(), S::load_truncated(src.add(i)));
+                i += 4;
+            }
+            for i in i..n {
+                dst.add(i)
+                    .write_unaligned(src.add(i).read_unaligned().cast_to());
+            }
+        }
+    }
+
+    /// The vector instructions give other results for what is out of range than those
+    /// for single elements. NumPy uses the former for groups of four elements, too.
+    ///
+    /// # Safety
+    /// See [`super::CastTo::cast_adjacent`].
+    #[inline]
+    pub unsafe fn to_u32<S: LoadTruncatedUnsigned + super::CastTo<u32>>(
+        src: *const S,
+        dst: *mut u32,
+        n: usize,
+    ) {
+        let groups = S::groups(n);
+        // SAFETY: there are no more than `n` elements in the groups.
+        unsafe {
+            for i in 0..groups {
+                _mm_storeu_si128(dst.add(4 * i).cast(), S::load_truncated(src.add(4 * i)));
+            }
+            for i in 4 * groups..n {
+                dst.add(i)
+                    .write_unaligned(src.add(i).read_unaligned().cast_to());
+            }
+        }
     }
 }
+
+#[cfg(target_arch = "x86_64")]
+use x86::{f32_to_i32, f32_to_i64, f32_to_u64, f64_to_i32, f64_to_i64, f64_to_u64};
+
+#[cfg(not(target_arch = "x86_64"))]
+mod portable {
+    macro_rules! saturating {
+        ($($name:ident: $from:ty => $to:ty,)*) => {$(
+            #[inline(always)]
+            pub fn $name(x: $from) -> $to {
+                x as $to
+            }
+        )*};
+    }
+    saturating! {
+        f32_to_i32: f32 => i32,
+        f32_to_i64: f32 => i64,
+        f32_to_u64: f32 => u64,
+        f64_to_i32: f64 => i32,
+        f64_to_i64: f64 => i64,
+        f64_to_u64: f64 => u64,
+    }
+}
+
+#[cfg(not(target_arch = "x86_64"))]
+use portable::{f32_to_i32, f32_to_i64, f32_to_u64, f64_to_i32, f64_to_i64, f64_to_u64};
 
 macro_rules! cast {
-    ($($s:ty => $d:ty : |$x:ident| $body:expr;)*) => {$(
+    ($($s:ty => $d:ty : |$x:ident| $body:expr $(, adjacent $adjacent:expr)?;)*) => {$(
         impl CastTo<$d> for $s {
             #[inline(always)]
-            fn cast(self) -> $d {
+            fn cast_to(self) -> $d {
                 let $x = self;
                 $body
             }
+
+            $(#[inline]
+            unsafe fn cast_adjacent(src: *const $s, dst: *mut $d, n: usize) {
+                // SAFETY: forwarded.
+                unsafe { $adjacent(src, dst, n) }
+            })?
         }
     )*};
 }
@@ -122,7 +418,7 @@ macro_rules! from_int {
             $s => i64: |x| x as i64;
             $s => u64: |x| x as u64;
             // Through single precision, as NumPy does.
-            $s => f16: |x| f16::from_f32(x as f32);
+            $s => f16: |x| f16::from_f32(x as f32), adjacent cast_through::<$s, f32, f16>;
             $s => f32: |x| x as f32;
             $s => f64: |x| x as f64;
             $s => c64: |x| c64 { re: x as f32, im: 0.0 };
@@ -133,13 +429,26 @@ macro_rules! from_int {
 from_int!(i8 u8 i16 u16 i32 u32 i64 u64);
 
 cast! {
+    Bool => Bool: |x| Bool((x.0 != 0) as u8);
+    Bool => i8: |x| (x.0 != 0) as i8;
+    Bool => u8: |x| (x.0 != 0) as u8;
+    Bool => i16: |x| (x.0 != 0) as i16;
+    Bool => u16: |x| (x.0 != 0) as u16;
+    Bool => i32: |x| (x.0 != 0) as i32;
+    Bool => u32: |x| (x.0 != 0) as u32;
+    Bool => i64: |x| (x.0 != 0) as i64;
+    Bool => u64: |x| (x.0 != 0) as u64;
+    Bool => f16: |x| f16::from_bits(if x.0 != 0 { 0x3c00 } else { 0 });
+    Bool => f32: |x| (x.0 != 0) as u8 as f32;
+    Bool => f64: |x| (x.0 != 0) as u8 as f64;
+    Bool => c64: |x| c64 { re: x.cast_to(), im: 0.0 };
+    Bool => c128: |x| c128 { re: x.cast_to(), im: 0.0 };
+
     f64 => Bool: |x| Bool((x != 0.0) as u8);
-    f64 => i8: |x| f64_to_i32(x) as i8;
-    f64 => u8: |x| f64_to_i32(x) as u8;
-    f64 => i16: |x| f64_to_i32(x) as i16;
-    f64 => u16: |x| f64_to_i32(x) as u16;
-    f64 => i32: |x| f64_to_i32(x);
-    f64 => u32: |x| if cfg!(target_arch = "x86_64") { f64_to_i64(x) as u32 } else { x as u32 };
+    f64 => i8: |x| f64_to_i32(x) as i8, adjacent cast_through::<f64, i32, i8>;
+    f64 => u8: |x| f64_to_i32(x) as u8, adjacent cast_through::<f64, i32, u8>;
+    f64 => i16: |x| f64_to_i32(x) as i16, adjacent cast_through::<f64, i32, i16>;
+    f64 => u16: |x| f64_to_i32(x) as u16, adjacent cast_through::<f64, i32, u16>;
     f64 => i64: |x| f64_to_i64(x);
     f64 => u64: |x| f64_to_u64(x);
     f64 => f16: |x| f16::from_f64(x);
@@ -149,24 +458,33 @@ cast! {
     f64 => c128: |x| c128 { re: x, im: 0.0 };
 
     f32 => Bool: |x| Bool((x != 0.0) as u8);
-    f32 => i8: |x| f32_to_i32(x) as i8;
-    f32 => u8: |x| f32_to_i32(x) as u8;
-    f32 => i16: |x| f32_to_i32(x) as i16;
-    f32 => u16: |x| f32_to_i32(x) as u16;
-    f32 => i32: |x| f32_to_i32(x);
-    f32 => u32: |x| if cfg!(target_arch = "x86_64") { f32_to_i64(x) as u32 } else { x as u32 };
+    f32 => i8: |x| f32_to_i32(x) as i8, adjacent cast_through::<f32, i32, i8>;
+    f32 => u8: |x| f32_to_i32(x) as u8, adjacent cast_through::<f32, i32, u8>;
+    f32 => i16: |x| f32_to_i32(x) as i16, adjacent cast_through::<f32, i32, i16>;
+    f32 => u16: |x| f32_to_i32(x) as u16, adjacent cast_through::<f32, i32, u16>;
     f32 => i64: |x| f32_to_i64(x);
     f32 => u64: |x| f32_to_u64(x);
-    f32 => f16: |x| f16::from_f32(x);
+    f32 => f16: |x| f16::from_f32(x), adjacent super::half::from_f32;
     f32 => f32: |x| x;
     f32 => f64: |x| x as f64;
     f32 => c64: |x| c64 { re: x, im: 0.0 };
     f32 => c128: |x| c128 { re: x as f64, im: 0.0 };
 
+    f16 => Bool: |x| Bool((x.to_bits() & 0x7fff != 0) as u8);
+    f16 => i8: |x| x.to_f32().cast_to(), adjacent cast_through::<f16, f32, i8>;
+    f16 => u8: |x| x.to_f32().cast_to(), adjacent cast_through::<f16, f32, u8>;
+    f16 => i16: |x| x.to_f32().cast_to(), adjacent cast_through::<f16, f32, i16>;
+    f16 => u16: |x| x.to_f32().cast_to(), adjacent cast_through::<f16, f32, u16>;
+    f16 => i32: |x| x.to_f32().cast_to(), adjacent cast_through::<f16, f32, i32>;
+    f16 => u32: |x| x.to_f32().cast_to();
+    f16 => i64: |x| x.to_f32().cast_to(), adjacent cast_through::<f16, f32, i64>;
+    f16 => u64: |x| x.to_f32().cast_to(), adjacent cast_through::<f16, f32, u64>;
     f16 => f16: |x| x;
-    f16 => f64: |x| x.to_f64();
+    f16 => f32: |x| x.to_f32(), adjacent super::half::to_f32;
+    f16 => f64: |x| x.to_f64(), adjacent super::half::to_f64;
+    f16 => c64: |x| c64 { re: x.to_f32(), im: 0.0 };
     f16 => c128: |x| c128 { re: x.to_f64(), im: 0.0 };
-    f16 => Bool: |x| Bool((x.to_f32() != 0.0) as u8);
+
     c64 => Bool: |x| Bool((x.re != 0.0 || x.im != 0.0) as u8);
     c64 => c64: |x| x;
     c64 => c128: |x| c128 { re: x.re as f64, im: x.im as f64 };
@@ -175,24 +493,41 @@ cast! {
     c128 => c128: |x| x;
 }
 
-/// Conversions that go through another type first.
-macro_rules! via {
-    ($($s:ty => |$x:ident| $mid:expr => $($d:ty)*;)*) => {$(
+#[cfg(target_arch = "x86_64")]
+cast! {
+    f64 => i32: |x| f64_to_i32(x), adjacent x86::to_i32;
+    // Through 64 bits, which keeps more of what is out of range.
+    f64 => u32: |x| f64_to_i64(x) as u32, adjacent x86::to_u32;
+    f32 => i32: |x| f32_to_i32(x), adjacent x86::to_i32;
+    f32 => u32: |x| f32_to_i64(x) as u32, adjacent x86::to_u32;
+    c64 => u32: |x| x.re.cast_to(), adjacent x86::to_u32;
+    c128 => u32: |x| x.re.cast_to(), adjacent x86::to_u32;
+}
+
+#[cfg(not(target_arch = "x86_64"))]
+cast! {
+    f64 => i32: |x| x as i32;
+    f64 => u32: |x| x as u32;
+    f32 => i32: |x| x as i32;
+    f32 => u32: |x| x as u32;
+    c64 => u32: |x| x.re.cast_to();
+    c128 => u32: |x| x.re.cast_to();
+}
+
+/// The imaginary part is dropped; callers warn about that.
+macro_rules! real_part {
+    ($($s:ty => $($d:ty)*;)*) => {$(
         $(impl CastTo<$d> for $s {
             #[inline(always)]
-            fn cast(self) -> $d {
-                let $x = self;
-                $mid.cast()
+            fn cast_to(self) -> $d {
+                self.re.cast_to()
             }
         })*
     )*};
 }
-via! {
-    f16 => |x| x.to_f32() => i8 u8 i16 u16 i32 u32 i64 u64 f32 c64;
-    // The imaginary part is dropped; callers warn about that.
-    c64 => |x| x.re => i8 u8 i16 u16 i32 u32 i64 u64 f16 f32 f64;
-    c128 => |x| x.re => i8 u8 i16 u16 i32 u32 i64 u64 f16 f32 f64;
-    Bool => |x| x.0 => Bool i8 u8 i16 u16 i32 u32 i64 u64 f16 f32 f64 c64 c128;
+real_part! {
+    c64 => i8 u8 i16 u16 i32 i64 u64 f16 f32 f64;
+    c128 => i8 u8 i16 u16 i32 i64 u64 f16 f32 f64;
 }
 
 #[cfg(test)]
@@ -201,29 +536,83 @@ mod tests {
 
     #[test]
     fn floats_to_integers_like_c() {
-        let i: i8 = 300.7f64.cast();
+        let i: i8 = 300.7f64.cast_to();
         assert_eq!(i, 44);
-        let i: i64 = (-1.9f64).cast();
+        let i: i64 = (-1.9f64).cast_to();
         assert_eq!(i, -1);
-        let u: u64 = 1.5e19f64.cast();
+        let u: u64 = 1.5e19f64.cast_to();
         assert_eq!(u, 15_000_000_000_000_000_000);
-        if cfg!(target_arch = "x86_64") {
-            let i: i32 = f64::NAN.cast();
-            assert_eq!(i, i32::MIN);
-            let u: u8 = 1e20f64.cast();
-            assert_eq!(u, 0);
-            let u: u64 = (-1.0f64).cast();
-            assert_eq!(u, u64::MAX);
+    }
+
+    #[test]
+    #[cfg(target_arch = "x86_64")]
+    fn out_of_range() {
+        let i: i32 = f64::NAN.cast_to();
+        assert_eq!(i, i32::MIN);
+        let u: u8 = 1e20f64.cast_to();
+        assert_eq!(u, 0);
+        let u: u64 = (-1.0f64).cast_to();
+        assert_eq!(u, u64::MAX);
+        // np.full(5, x).astype("u4")
+        for (x, group, single) in [
+            (-3e9, 2147483648, 1294967296),
+            (5e9, 0, 705032704),
+            (-1.0, 4294967295, 4294967295),
+            (3e9, 3000000000, 3000000000),
+            (f64::NAN, 2147483648, 0),
+            (f64::INFINITY, 0, 0),
+        ] {
+            let mut out = [0u32; 5];
+            // SAFETY: both arrays have five elements.
+            unsafe { f64::cast_adjacent([x; 5].as_ptr(), out.as_mut_ptr(), 5) };
+            assert_eq!(out, [group, group, group, group, single], "{x}");
+            // SAFETY: as above.
+            unsafe { f32::cast_adjacent([x as f32; 5].as_ptr(), out.as_mut_ptr(), 5) };
+            assert_eq!(out, [group, group, group, group, single], "{x}");
         }
     }
 
     #[test]
     fn truth_values() {
-        let b: Bool = f64::NAN.cast();
+        let b: Bool = f64::NAN.cast_to();
         assert_eq!(b, Bool(1));
-        let b: Bool = c128 { re: 0.0, im: 2.0 }.cast();
+        let b: Bool = c128 { re: 0.0, im: 2.0 }.cast_to();
         assert_eq!(b, Bool(1));
-        let b: Bool = (-0.0f32).cast();
+        let b: Bool = (-0.0f32).cast_to();
         assert_eq!(b, Bool(0));
+        // Any byte but zero is true.
+        let i: i32 = Bool(7).cast_to();
+        assert_eq!(i, 1);
+        let x: f16 = Bool(255).cast_to();
+        assert_eq!(x, f16::from_f32(1.0));
+    }
+
+    #[test]
+    fn blocks_give_the_same_as_single_elements() {
+        fn check<S: CastTo<D>, D: Copy + PartialEq + std::fmt::Debug + Default>(values: &[S]) {
+            for n in [0, 1, 7, 64, 65, values.len()] {
+                let mut out = vec![D::default(); n];
+                // SAFETY: both have `n` elements.
+                unsafe { S::cast_adjacent(values.as_ptr(), out.as_mut_ptr(), n) };
+                let expected: Vec<D> = values[..n].iter().map(|x| x.cast_to()).collect();
+                assert_eq!(out, expected);
+            }
+        }
+        let doubles: Vec<f64> = (0..200).map(|i| (i - 100) as f64 * 1.37).collect();
+        let singles: Vec<f32> = doubles.iter().map(|&x| x as f32).collect();
+        let halves: Vec<f16> = singles.iter().map(|&x| f16::from_f32(x)).collect();
+        let ints: Vec<i64> = (0..200).map(|i| (i - 100) * 700).collect();
+        check::<f64, i8>(&doubles);
+        check::<f64, u16>(&doubles);
+        check::<f64, i32>(&doubles);
+        check::<f32, i32>(&singles);
+        check::<f32, u8>(&singles);
+        check::<f32, f16>(&singles);
+        check::<f16, f32>(&halves);
+        check::<f16, f64>(&halves);
+        check::<f16, i16>(&halves);
+        check::<f16, u64>(&halves);
+        check::<i64, f16>(&ints);
+        check::<i64, f64>(&ints);
     }
 }

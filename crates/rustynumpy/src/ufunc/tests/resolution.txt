@@ -1,0 +1,875 @@
+_center;<u2,<U1,float,<U1;-,-,-,-;no;call;UFuncTypeError: ufunc '_center' did not contain a loop with signature matching types (<class 'numpy.dtypes.UInt16DType'>, <class 'numpy.dtypes.StrDType'>, <class 'numpy.dtypes._PyFloatDType'>) -> None
+_center;<u4,float,<u4,-;-,-,-,-;same_kind;call;UFuncTypeError: ufunc '_center' did not contain a loop with signature matching types (<class 'numpy.dtypes.UInt32DType'>, <class 'numpy.dtypes._PyFloatDType'>, <class 'numpy.dtypes.UInt32DType'>) -> None
+_center;T,T,|u1,-;-,-,-,-;unsafe;call;T <i8 T T
+_center;>U3,float,<m8[3M],<m8[3M];-,-,-,-;unsafe;call;<U3 <i8 <U21 <U21
+_center;<f8,|b1,<f8,-;T,-,-,-;same_kind;call;T <i8 T T
+_center;T,int,T,T;-,-,-,-;safe;call;T <i8 T T
+_expandtabs;<u4,<c8,-;-,-,-;same_kind;call;UFuncTypeError: ufunc '_expandtabs' did not contain a loop with signature matching types (<class 'numpy.dtypes.UInt32DType'>, <class 'numpy.dtypes.Complex64DType'>) -> None
+_expandtabs;<M8[W],<u2,-;-,-,-;no;call;UFuncTypeError: ufunc '_expandtabs' did not contain a loop with signature matching types (<class 'numpy.dtypes.DateTime64DType'>, <class 'numpy.dtypes.UInt16DType'>) -> None
+_expandtabs;T,<u2,-;-,-,-;same_kind;call;T <i8 T
+_expandtabs;T,|u1,-;-,-,-;same_kind;call;T <i8 T
+_expandtabs;|S5,int,|S5;-,-,-;no;call;|S5 <i8 |S5
+_expandtabs;T,<u2,-;-,-,-;same_kind;call;T <i8 T
+_expandtabs;T,>i4,-;-,-,-;same_kind;call;T <i8 T
+_expandtabs_length;>i4,>i4,-;-,-,-;no;call;UFuncTypeError: ufunc '_expandtabs_length' did not contain a loop with signature matching types (<class 'numpy.dtypes.Int32DType'>, <class 'numpy.dtypes.Int32DType'>) -> None
+_expandtabs_length;|S0,complex,-;F,-,-;same_kind;call;UFuncTypeError: ufunc '_expandtabs_length' did not contain a loop with signature matching types (<class 'numpy.dtypes.Complex64DType'>, <class 'numpy.dtypes._PyComplexDType'>) -> None
+_expandtabs_length;<U1,<u2,-;-,-,-;unsafe;call;<U1 <i8 <i8
+_expandtabs_length;>U3,int,>U3;-,-,-;unsafe;call;<U3 <i8 <i8
+_expandtabs_length;|S0,|i1,-;-,-,-;same_kind;call;|S0 <i8 <i8
+_expandtabs_length;<U20,int,-;-,-,-;same_kind;call;<U20 <i8 <i8
+_expandtabs_length;>U3,|b1,-;-,-,-;unsafe;call;<U3 <i8 <i8
+_ljust;complex,float,<f8,-;-,-,-,d;same_kind;call;UFuncTypeError: ufunc '_ljust' did not contain a loop with signature matching types (<class 'numpy.dtypes._PyComplexDType'>, <class 'numpy.dtypes._PyFloatDType'>, <class 'numpy.dtypes.Float64DType'>) -> <class 'numpy.dtypes.Float64DType'>
+_ljust;q,int,q,-;-,-,-,-;same_kind;call;UFuncTypeError: ufunc '_ljust' did not contain a loop with signature matching types (<class 'numpy.dtypes.LongLongDType'>, <class 'numpy.dtypes._PyLongDType'>, <class 'numpy.dtypes.LongLongDType'>) -> None
+_ljust;T,int,<m8[W],-;-,-,-,-;same_kind;call;T <i8 T T
+_ljust;T,int,<M8,-;-,-,-,-;same_kind;call;T <i8 T T
+_ljust;T,int,T,T;-,-,-,-;same_kind;call;T <i8 T T
+_ljust;T,<i4,>i4,-;-,-,-,-;same_kind;call;T <i8 T T
+_ljust;T,q,q,-;-,-,-,-;same_kind;call;T <i8 T T
+_lstrip_chars;<m8[s],<m8[s],-;-,-,-;same_kind;call;UFuncTypeError: ufunc '_lstrip_chars' did not contain a loop with signature matching types (<class 'numpy.dtypes.TimeDelta64DType'>, <class 'numpy.dtypes.TimeDelta64DType'>) -> None
+_lstrip_chars;<m8[ms],int,-;-,-,-;equiv;call;UFuncTypeError: ufunc '_lstrip_chars' did not contain a loop with signature matching types (<class 'numpy.dtypes.TimeDelta64DType'>, <class 'numpy.dtypes._PyLongDType'>) -> None
+_lstrip_chars;>U3,>U3,-;-,-,-;safe;call;<U3 <U3 <U3
+_lstrip_chars;<U1,<U1,-;-,-,-;safe;call;<U1 <U1 <U1
+_lstrip_chars;>U3,>U3,-;-,-,-;same_kind;call;<U3 <U3 <U3
+_lstrip_chars;>U3,>U3,-;-,-,-;same_kind;call;<U3 <U3 <U3
+_lstrip_chars;<U20,<U20,-;-,-,-;equiv;call;<U20 <U20 <U20
+_lstrip_whitespace;<m8[Y],-;-,-;equiv;call;UFuncTypeError: ufunc '_lstrip_whitespace' did not contain a loop with signature matching types <class 'numpy.dtypes.TimeDelta64DType'> -> None
+_lstrip_whitespace;|b1,-;-,-;same_kind;call;UFuncTypeError: ufunc '_lstrip_whitespace' did not contain a loop with signature matching types <class 'numpy.dtypes.BoolDType'> -> None
+_lstrip_whitespace;<U1,-;-,-;same_kind;call;<U1 <U1
+_lstrip_whitespace;|S0,-;-,-;same_kind;call;|S0 |S0
+_lstrip_whitespace;<U1,-;-,-;unsafe;call;<U1 <U1
+_lstrip_whitespace;|S0,|S0;-,-;equiv;call;|S0 |S0
+_lstrip_whitespace;<U1,-;-,-;same_kind;call;<U1 <U1
+_ones_like;q,-;-,-;equiv;call;q q
+_ones_like;<c16,-;-,-;unsafe;call;<c16 <c16
+_ones_like;<c16,-;-,-;same_kind;call;<c16 <c16
+_ones_like;<u4,-;M,m;same_kind;call;TypeError: No loop matching the specified signature and casting was found for ufunc _ones_like
+_ones_like;<M8[W],-;-,-;no;call;<M8[W] <M8[W]
+_ones_like;Q,|u1;Q,B;no;call;TypeError: No loop matching the specified signature and casting was found for ufunc _ones_like
+_ones_like;float,-;-,-;no;call;<f8 <f8
+_partition;complex,<m8[W],-,-,-;-,-,-,-,-;same_kind;call;UFuncTypeError: ufunc '_partition' did not contain a loop with signature matching types (<class 'numpy.dtypes._PyComplexDType'>, <class 'numpy.dtypes.TimeDelta64DType'>) -> (None, None, None)
+_partition;q,|b1,-,-,-;-,-,?,b,q;unsafe;call;UFuncTypeError: ufunc '_partition' did not contain a loop with signature matching types (<class 'numpy.dtypes.LongLongDType'>, <class 'numpy.dtypes.BoolDType'>) -> (<class 'numpy.dtypes.BoolDType'>, <class 'numpy.dtypes.Int8DType'>, <class 'numpy.dtypes.LongLongDType'>)
+_partition;T,T,-,-,-;-,-,-,-,-;same_kind;call;T T T T T
+_partition_index;<u2,<M8[ms],<M8[ms],-,-,-;-,-,-,M,T,B;same_kind;call;UFuncTypeError: ufunc '_partition_index' did not contain a loop with signature matching types (<class 'numpy.dtypes.UInt16DType'>, <class 'numpy.dtypes.DateTime64DType'>, <class 'numpy.dtypes.DateTime64DType'>) -> (<class 'numpy.dtypes.DateTime64DType'>, <class 'numpy.dtypes.StringDType'>, <class 'numpy.dtypes.UInt8DType'>)
+_partition_index;<i8,>m8[D],<M8,-,-,-;-,-,-,-,-,-;same_kind;call;UFuncTypeError: ufunc '_partition_index' did not contain a loop with signature matching types (<class 'numpy.dtypes.Int64DType'>, <class 'numpy.dtypes.TimeDelta64DType'>, <class 'numpy.dtypes.DateTime64DType'>) -> (None, None, None)
+_replace;<f4,<i8,int,<U20,<m8[W];-,-,-,-,-;same_kind;call;UFuncTypeError: ufunc '_replace' did not contain a loop with signature matching types (<class 'numpy.dtypes.Float32DType'>, <class 'numpy.dtypes.Int64DType'>, <class 'numpy.dtypes._PyLongDType'>, <class 'numpy.dtypes.StrDType'>) -> None
+_replace;>i4,<i2,<m8[3M],int,-;-,-,-,-,-;unsafe;call;UFuncTypeError: ufunc '_replace' did not contain a loop with signature matching types (<class 'numpy.dtypes.Int32DType'>, <class 'numpy.dtypes.Int16DType'>, <class 'numpy.dtypes.TimeDelta64DType'>, <class 'numpy.dtypes._PyLongDType'>) -> None
+_replace;T,T,T,int,-;-,-,-,-,-;safe;call;T T T <i8 T
+_rjust;<f2,<f2,|S0,<i8;-,-,-,-;same_kind;call;UFuncTypeError: ufunc '_rjust' did not contain a loop with signature matching types (<class 'numpy.dtypes.Float16DType'>, <class 'numpy.dtypes.Float16DType'>, <class 'numpy.dtypes.BytesDType'>) -> None
+_rjust;<u8,int,<c16,<U1;-,m,-,q;same_kind;call;UFuncTypeError: ufunc '_rjust' did not contain a loop with signature matching types (<class 'numpy.dtypes.UInt64DType'>, <class 'numpy.dtypes.TimeDelta64DType'>, <class 'numpy.dtypes.Complex128DType'>) -> <class 'numpy.dtypes.LongLongDType'>
+_rjust;T,T,T,<M8[Y];-,-,-,-;unsafe;call;T <i8 T T
+_rjust;T,complex,float,<f8;-,-,-,-;unsafe;call;T <i8 T T
+_rjust;T,q,|b1,-;-,-,-,-;same_kind;call;T <i8 T T
+_rjust;T,int,T,-;-,-,-,-;safe;call;T <i8 T T
+_rpartition;float,<M8[3M],-,-,-;-,-,-,-,-;same_kind;call;UFuncTypeError: ufunc '_rpartition' did not contain a loop with signature matching types (<class 'numpy.dtypes._PyFloatDType'>, <class 'numpy.dtypes.DateTime64DType'>) -> (None, None, None)
+_rpartition;q,float,-,-,-;-,-,-,-,-;same_kind;call;UFuncTypeError: ufunc '_rpartition' did not contain a loop with signature matching types (<class 'numpy.dtypes.LongLongDType'>, <class 'numpy.dtypes._PyFloatDType'>) -> (None, None, None)
+_rpartition_index;<u8,>M8[s],<c8,-,-,-;-,-,-,-,-,-;same_kind;call;UFuncTypeError: ufunc '_rpartition_index' did not contain a loop with signature matching types (<class 'numpy.dtypes.UInt64DType'>, <class 'numpy.dtypes.DateTime64DType'>, <class 'numpy.dtypes.Complex64DType'>) -> (None, None, None)
+_rpartition_index;<M8[D],complex,<f8,-,-,-;-,-,-,-,-,-;no;call;UFuncTypeError: ufunc '_rpartition_index' did not contain a loop with signature matching types (<class 'numpy.dtypes.DateTime64DType'>, <class 'numpy.dtypes._PyComplexDType'>, <class 'numpy.dtypes.Float64DType'>) -> (None, None, None)
+_rstrip_chars;<c16,<f2,<i4;-,-,-;safe;call;UFuncTypeError: ufunc '_rstrip_chars' did not contain a loop with signature matching types (<class 'numpy.dtypes.Complex128DType'>, <class 'numpy.dtypes.Float16DType'>) -> None
+_rstrip_chars;<m8[s],int,-;-,-,-;same_kind;call;UFuncTypeError: ufunc '_rstrip_chars' did not contain a loop with signature matching types (<class 'numpy.dtypes.TimeDelta64DType'>, <class 'numpy.dtypes._PyLongDType'>) -> None
+_rstrip_chars;<U1,<U1,-;-,-,-;same_kind;call;<U1 <U1 <U1
+_rstrip_chars;|S0,|S0,-;-,-,-;equiv;call;|S0 |S0 |S0
+_rstrip_chars;T,T,-;-,-,-;unsafe;call;T T T
+_rstrip_chars;<U1,<U1,-;-,-,-;same_kind;call;<U1 <U1 <U1
+_rstrip_chars;<U1,<U1,-;-,-,-;same_kind;call;<U1 <U1 <U1
+_rstrip_whitespace;float,|i1;-,-;safe;call;UFuncTypeError: ufunc '_rstrip_whitespace' did not contain a loop with signature matching types <class 'numpy.dtypes._PyFloatDType'> -> None
+_rstrip_whitespace;int,-;-,-;equiv;call;UFuncTypeError: ufunc '_rstrip_whitespace' did not contain a loop with signature matching types <class 'numpy.dtypes._PyLongDType'> -> None
+_rstrip_whitespace;|S0,-;-,-;safe;call;|S0 |S0
+_rstrip_whitespace;|S0,-;-,-;safe;call;|S0 |S0
+_rstrip_whitespace;<u8,-;U,-;same_kind;call;<U20 <U20
+_rstrip_whitespace;>U3,-;-,-;same_kind;call;<U3 <U3
+_rstrip_whitespace;<U20,-;-,-;same_kind;call;<U20 <U20
+_slice;<u8,<M8[7s],<m8[W],|b1,-;-,-,-,-,-;same_kind;call;UFuncTypeError: ufunc '_slice' did not contain a loop with signature matching types (<class 'numpy.dtypes.UInt64DType'>, <class 'numpy.dtypes.DateTime64DType'>, <class 'numpy.dtypes.TimeDelta64DType'>, <class 'numpy.dtypes.BoolDType'>) -> None
+_slice;<c8,<M8[25us],q,<M8[D],-;-,-,-,-,-;same_kind;call;UFuncTypeError: ufunc '_slice' did not contain a loop with signature matching types (<class 'numpy.dtypes.Complex64DType'>, <class 'numpy.dtypes.DateTime64DType'>, <class 'numpy.dtypes.LongLongDType'>, <class 'numpy.dtypes.DateTime64DType'>) -> None
+_slice;|S5,<u8,|O,Q,-;-,-,-,-,-;unsafe;call;|S5 <i8 <i8 <i8 |S5
+_slice;<U20,<U20,<i8,<i8,-;-,-,-,-,-;unsafe;call;<U20 <i8 <i8 <i8 <U20
+_slice;<U1,<u4,|b1,q,-;-,-,-,-,-;same_kind;call;<U1 <i8 <i8 <i8 <U1
+_slice;<U1,<m8[ns],<m8[3M],<m8[3M],-;-,-,-,-,-;unsafe;call;<U1 <i8 <i8 <i8 <U1
+_slice;T,int,<M8[Y],<M8[Y],-;-,-,-,-,-;unsafe;call;T <i8 <i8 <i8 T
+_strip_chars;int,|u1,-;-,-,-;same_kind;call;UFuncTypeError: ufunc '_strip_chars' did not contain a loop with signature matching types (<class 'numpy.dtypes._PyLongDType'>, <class 'numpy.dtypes.UInt8DType'>) -> None
+_strip_chars;<u8,<u8,-;-,-,-;same_kind;call;UFuncTypeError: ufunc '_strip_chars' did not contain a loop with signature matching types (<class 'numpy.dtypes.UInt64DType'>, <class 'numpy.dtypes.UInt64DType'>) -> None
+_strip_chars;|S5,|S5,-;-,-,-;no;call;|S5 |S5 |S5
+_strip_chars;T,T,-;-,-,-;safe;call;T T T
+_strip_chars;>U3,>U3,-;-,-,-;equiv;call;<U3 <U3 <U3
+_strip_chars;>U3,>U3,-;-,-,-;same_kind;call;<U3 <U3 <U3
+_strip_chars;<U20,T,-;-,-,-;same_kind;call;T T T
+_strip_whitespace;|b1,-;-,q;same_kind;call;UFuncTypeError: ufunc '_strip_whitespace' did not contain a loop with signature matching types <class 'numpy.dtypes.BoolDType'> -> <class 'numpy.dtypes.LongLongDType'>
+_strip_whitespace;<u4,-;-,-;equiv;call;UFuncTypeError: ufunc '_strip_whitespace' did not contain a loop with signature matching types <class 'numpy.dtypes.UInt32DType'> -> None
+_strip_whitespace;|S0,-;-,-;same_kind;call;|S0 |S0
+_strip_whitespace;<U1,-;-,-;same_kind;call;<U1 <U1
+_strip_whitespace;|S0,-;-,-;same_kind;call;|S0 |S0
+_strip_whitespace;<U1,-;-,U;same_kind;call;<U1 <U1
+_strip_whitespace;|S0,-;-,-;same_kind;call;|S0 |S0
+_zfill;<u8,<u8,-;-,-,-;unsafe;call;UFuncTypeError: ufunc '_zfill' did not contain a loop with signature matching types (<class 'numpy.dtypes.UInt64DType'>, <class 'numpy.dtypes.UInt64DType'>) -> None
+_zfill;<f8,<m8,<c16;-,-,-;same_kind;call;UFuncTypeError: ufunc '_zfill' did not contain a loop with signature matching types (<class 'numpy.dtypes.Float64DType'>, <class 'numpy.dtypes.TimeDelta64DType'>) -> None
+_zfill;T,|b1,-;-,-,-;same_kind;call;T <i8 T
+_zfill;T,|b1,-;-,-,-;unsafe;call;T <i8 T
+_zfill;T,<i2,-;-,-,-;same_kind;call;T <i8 T
+_zfill;|S5,int,<m8[ns];-,-,-;unsafe;call;|S5 <i8 |S21
+absolute;<i2,-;-,S;same_kind;call;UFuncTypeError: ufunc 'absolute' did not contain a loop with signature matching types <class 'numpy.dtypes.Int16DType'> -> <class 'numpy.dtypes.BytesDType'>
+absolute;<u8,-;-,-;same_kind;call;<u8 <u8
+absolute;<c16,-;-,-;same_kind;call;<c16 <f8
+absolute;<m8[Y],-;-,-;equiv;call;<m8[Y] <m8[Y]
+absolute;Q,-;-,-;same_kind;call;Q Q
+absolute;<u2,-;-,-;same_kind;call;<u2 <u2
+absolute;<M8[M],-;-,-;same_kind;call;UFuncTypeError: ufunc 'absolute' did not contain a loop with signature matching types <class 'numpy.dtypes.DateTime64DType'> -> None
+add;<i8,int,-;-,-,-;no;call;<i8 <i8 <i8
+add;<c8,<c8,-;-,-,-;same_kind;call;<c8 <c8 <c8
+add;-,<M8[ms],-;-,-,-;same_kind;reduce;UFuncTypeError: ufunc 'add' cannot use operands with types dtype('<M8[ms]') and dtype('<M8[ms]')
+add;<f8,float,-;d,-,-;same_kind;call;<f8 <f8 <f8
+add;float,<M8[25us],-;-,-,-;no;call;UFuncTypeError: ufunc 'add' cannot use operands with types dtype('float64') and dtype('<M8[25us]')
+add;|i1,int,<f4;-,-,-;same_kind;call;|i1 |i1 |i1
+add;<u8,<m8[7s],-;-,-,-;same_kind;call;<m8[7s] <m8[7s] <m8[7s]
+arccos;complex,|u1;-,-;same_kind;call;UFuncTypeError: Cannot cast ufunc 'arccos' output from dtype('complex128') to dtype('uint8') with casting rule 'same_kind'
+arccos;<m8[ms],-;-,-;same_kind;call;TypeError: ufunc 'arccos' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''
+arccos;<c16,-;-,-;same_kind;call;<c16 <c16
+arccos;complex,-;-,-;same_kind;call;<c16 <c16
+arccos;int,-;-,-;same_kind;call;<f8 <f8
+arccos;complex,-;-,-;same_kind;call;<c16 <c16
+arccos;<f2,-;-,-;no;call;<f2 <f2
+arccosh;float,-;-,-;same_kind;call;<f8 <f8
+arccosh;<u2,-;-,-;same_kind;call;<f4 <f4
+arccosh;<M8[Y],-;-,-;same_kind;call;TypeError: ufunc 'arccosh' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''
+arccosh;q,-;-,-;no;call;UFuncTypeError: Cannot cast ufunc 'arccosh' input from dtype('int64') to dtype('float64') with casting rule 'no'
+arccosh;|u1,-;-,-;same_kind;call;<f2 <f2
+arccosh;<f2,-;-,-;same_kind;call;<f2 <f2
+arccosh;<f4,-;-,-;safe;call;<f4 <f4
+arcsin;>i4,-;-,-;same_kind;call;<f8 <f8
+arcsin;q,q;-,-;same_kind;call;UFuncTypeError: Cannot cast ufunc 'arcsin' output from dtype('float64') to dtype('int64') with casting rule 'same_kind'
+arcsin;complex,-;-,-;unsafe;call;<c16 <c16
+arcsin;|b1,-;-,-;same_kind;call;<f2 <f2
+arcsin;<i8,-;-,-;same_kind;call;<f8 <f8
+arcsin;float,-;-,-;safe;call;<f8 <f8
+arcsin;<M8,-;-,-;same_kind;call;TypeError: ufunc 'arcsin' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''
+arcsinh;Q,-;Q,Q;same_kind;call;TypeError: No loop matching the specified signature and casting was found for ufunc arcsinh
+arcsinh;complex,-;-,-;same_kind;call;<c16 <c16
+arcsinh;|u1,-;-,-;equiv;call;UFuncTypeError: Cannot cast ufunc 'arcsinh' input from dtype('uint8') to dtype('float16') with casting rule 'equiv'
+arcsinh;<u2,-;-,-;same_kind;call;<f4 <f4
+arcsinh;<i2,-;-,-;same_kind;call;<f4 <f4
+arcsinh;|u1,-;-,-;safe;call;<f2 <f2
+arcsinh;int,-;-,-;unsafe;call;<f8 <f8
+arctan;<f4,-;-,-;same_kind;call;<f4 <f4
+arctan;<u2,-;-,-;same_kind;call;<f4 <f4
+arctan;|b1,-;-,-;same_kind;call;<f2 <f2
+arctan;int,<u4;-,B;same_kind;call;TypeError: No loop matching the specified signature and casting was found for ufunc arctan
+arctan;<U20,<U20;-,-;same_kind;call;TypeError: ufunc 'arctan' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''
+arctan;int,-;-,-;same_kind;call;<f8 <f8
+arctan;float,-;-,-;same_kind;call;<f8 <f8
+arctan2;|S0,int,-;-,-,-;equiv;call;TypeError: ufunc 'arctan2' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''
+arctan2;<M8[7s],<M8[7s],-;-,-,-;same_kind;call;TypeError: ufunc 'arctan2' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''
+arctan2;|u1,|u1,-;-,-,-;same_kind;call;<f2 <f2 <f2
+arctan2;int,<u8,-;-,-,-;same_kind;call;<f8 <f8 <f8
+arctan2;|u1,|O,|O;-,-,-;same_kind;call;|O |O |O
+arctan2;-,|b1,-;-,-,-;same_kind;reduce;<f2 <f2 <f2
+arctan2;<u2,<u2,-;-,-,-;same_kind;call;<f4 <f4 <f4
+arctanh;<i4,-;-,-;same_kind;call;<f8 <f8
+arctanh;<M8[3M],-;-,-;same_kind;call;TypeError: ufunc 'arctanh' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''
+arctanh;|u1,-;-,-;same_kind;call;<f2 <f2
+arctanh;<m8,-;-,-;unsafe;call;TypeError: ufunc 'arctanh' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''
+arctanh;|i1,-;-,-;same_kind;call;<f2 <f2
+arctanh;q,-;-,-;same_kind;call;<f8 <f8
+arctanh;int,-;-,-;same_kind;call;<f8 <f8
+bitwise_and;<M8[M],float,<M8[M];-,-,-;equiv;call;TypeError: ufunc 'bitwise_and' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''
+bitwise_and;|b1,<M8[ns],-;-,-,-;same_kind;call;TypeError: ufunc 'bitwise_and' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''
+bitwise_and;|u1,q,-;-,-,-;unsafe;call;<i8 <i8 <i8
+bitwise_and;-,Q,-;-,-,-;same_kind;reduce;Q Q Q
+bitwise_and;int,<u2,-;-,-,-;same_kind;call;<u2 <u2 <u2
+bitwise_and;<u2,Q,-;-,-,-;same_kind;call;<u8 <u8 <u8
+bitwise_and;|i1,|b1,-;-,-,-;unsafe;call;|i1 |i1 |i1
+bitwise_count;<c16,-;-,-;same_kind;call;TypeError: ufunc 'bitwise_count' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''
+bitwise_count;|S5,-;-,e;unsafe;call;TypeError: No loop matching the specified signature and casting was found for ufunc bitwise_count
+bitwise_count;|b1,-;-,-;same_kind;call;|i1 |u1
+bitwise_count;|u1,-;-,-;equiv;call;|u1 |u1
+bitwise_count;<u4,-;-,-;same_kind;call;<u4 |u1
+bitwise_count;<i2,T;-,-;same_kind;call;<i2 |u1
+bitwise_count;<i8,|O;-,-;same_kind;call;<i8 |u1
+bitwise_or;-,<f2,-;-,-,-;equiv;reduce;TypeError: ufunc 'bitwise_or' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''
+bitwise_or;<i8,float,-;-,-,-;same_kind;call;TypeError: ufunc 'bitwise_or' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''
+bitwise_or;Q,Q,-;-,-,-;unsafe;call;Q Q Q
+bitwise_or;<i8,<i8,-;-,-,-;same_kind;call;<i8 <i8 <i8
+bitwise_or;-,<u2,-;-,-,-;same_kind;reduce;<u2 <u2 <u2
+bitwise_or;q,q,-;-,-,-;same_kind;call;q q q
+bitwise_or;<u2,<i2,-;-,-,-;same_kind;call;<i4 <i4 <i4
+bitwise_xor;float,Q,-;-,-,-;same_kind;call;TypeError: ufunc 'bitwise_xor' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''
+bitwise_xor;<i8,<i8,-;-,-,-;safe;call;<i8 <i8 <i8
+bitwise_xor;complex,complex,-;-,-,-;no;call;TypeError: ufunc 'bitwise_xor' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''
+bitwise_xor;|i1,|i1,-;-,-,-;same_kind;call;|i1 |i1 |i1
+bitwise_xor;|b1,|b1,-;-,-,-;same_kind;call;|b1 |b1 |b1
+bitwise_xor;<i4,|i1,-;-,-,-;unsafe;call;<i4 <i4 <i4
+bitwise_xor;-,<i2,-;-,-,-;equiv;reduce;<i2 <i2 <i2
+cbrt;<f2,-;-,-;same_kind;call;<f2 <f2
+cbrt;<i8,-;-,-;unsafe;call;<f8 <f8
+cbrt;|i1,-;-,-;same_kind;call;<f2 <f2
+cbrt;<f8,-;-,-;same_kind;call;<f8 <f8
+cbrt;<u8,<m8[M];-,-;same_kind;call;UFuncTypeError: Cannot cast ufunc 'cbrt' output from dtype('float64') to dtype('<m8[M]') with casting rule 'same_kind'
+cbrt;|u1,-;-,-;same_kind;call;<f2 <f2
+cbrt;q,-;-,-;no;call;UFuncTypeError: Cannot cast ufunc 'cbrt' input from dtype('int64') to dtype('float64') with casting rule 'no'
+ceil;<i4,-;-,-;same_kind;call;<i4 <i4
+ceil;<u4,-;-,m;unsafe;call;TypeError: No loop matching the specified signature and casting was found for ufunc ceil
+ceil;<f2,-;-,-;same_kind;call;<f2 <f2
+ceil;T,<m8[Y];-,-;same_kind;call;UFuncTypeError: ufunc 'ceil' did not contain a loop with signature matching types <class 'numpy.dtypes.StringDType'> -> None
+ceil;<i8,-;l,-;same_kind;call;<i8 <i8
+ceil;<u2,-;-,-;safe;call;<u2 <u2
+ceil;int,-;-,-;unsafe;call;<i8 <i8
+clip;complex,<f8,complex,-;-,-,-,-;same_kind;call;<c16 <c16 <c16 <c16
+clip;<m8,<u4,<u4,<f2;-,-,-,-;no;call;UFuncTypeError: Cannot cast ufunc 'clip' input 1 from dtype('uint32') to dtype('<m8') with casting rule 'no'
+clip;<i4,<c16,<c16,-;-,-,-,-;same_kind;call;<c16 <c16 <c16 <c16
+clip;<m8[3M],<m8[W],|b1,-;-,-,-,-;same_kind;call;TypeError: Cannot get a common metadata divisor for Numpy datetime metadata [3M] and [W] because they have incompatible nonlinear base time units.
+clip;<f4,<f4,<f4,-;-,-,-,-;safe;call;<f4 <f4 <f4 <f4
+clip;<i4,<i4,<i4,-;-,-,-,-;same_kind;call;<i4 <i4 <i4 <i4
+clip;|b1,|b1,|i1,-;-,-,-,-;same_kind;call;|i1 |i1 |i1 |i1
+conjugate;float,-;-,-;same_kind;call;<f8 <f8
+conjugate;<u2,-;H,-;safe;call;<u2 <u2
+conjugate;complex,-;-,-;unsafe;call;<c16 <c16
+conjugate;<i2,-;-,-;same_kind;call;<i2 <i2
+conjugate;<i4,|u1;-,-;same_kind;call;UFuncTypeError: Cannot cast ufunc 'conjugate' output from dtype('int32') to dtype('uint8') with casting rule 'same_kind'
+conjugate;q,-;-,-;same_kind;call;q q
+conjugate;float,|u1;-,-;same_kind;call;UFuncTypeError: Cannot cast ufunc 'conjugate' output from dtype('float64') to dtype('uint8') with casting rule 'same_kind'
+copysign;<u4,>M8[s],-;-,-,-;same_kind;call;TypeError: ufunc 'copysign' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''
+copysign;|i1,>M8[s],-;-,-,M;safe;call;TypeError: No loop matching the specified signature and casting was found for ufunc copysign
+copysign;|i1,<u4,-;-,-,-;same_kind;call;<f8 <f8 <f8
+copysign;-,|b1,-;-,-,-;same_kind;reduce;<f2 <f2 <f2
+copysign;-,<i2,-;-,-,-;same_kind;reduce;<f4 <f4 <f4
+copysign;<i4,<i4,-;-,-,-;safe;call;<f8 <f8 <f8
+copysign;float,float,-;-,-,-;same_kind;call;<f8 <f8 <f8
+cos;complex,-;-,-;same_kind;call;<c16 <c16
+cos;<i8,-;-,-;same_kind;call;<f8 <f8
+cos;>m8[D],-;-,-;equiv;call;TypeError: ufunc 'cos' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''
+cos;<i8,-;-,-;same_kind;call;<f8 <f8
+cos;<c16,-;-,-;safe;call;<c16 <c16
+cos;<f8,-;-,-;same_kind;call;<f8 <f8
+cos;<m8,-;-,-;equiv;call;TypeError: ufunc 'cos' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''
+cosh;<i4,-;-,-;same_kind;call;<f8 <f8
+cosh;Q,-;-,-;same_kind;call;<f8 <f8
+cosh;<M8[ns],-;-,-;same_kind;call;TypeError: ufunc 'cosh' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''
+cosh;<f4,-;-,-;same_kind;call;<f4 <f4
+cosh;<u4,-;-,-;same_kind;call;<f8 <f8
+cosh;|S0,-;-,-;no;call;TypeError: ufunc 'cosh' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''
+cosh;complex,-;-,-;same_kind;call;<c16 <c16
+count;int,<f4,Q,complex,-;-,-,-,-,-;same_kind;call;UFuncTypeError: ufunc 'count' did not contain a loop with signature matching types (<class 'numpy.dtypes._PyLongDType'>, <class 'numpy.dtypes.Float32DType'>, <class 'numpy.dtypes.ULongLongDType'>, <class 'numpy.dtypes._PyComplexDType'>) -> None
+count;<f8,<M8[D],<M8[3M],<M8[3M],-;-,-,-,-,-;same_kind;call;UFuncTypeError: ufunc 'count' did not contain a loop with signature matching types (<class 'numpy.dtypes.Float64DType'>, <class 'numpy.dtypes.DateTime64DType'>, <class 'numpy.dtypes.DateTime64DType'>, <class 'numpy.dtypes.DateTime64DType'>) -> None
+count;|S0,|S0,|S0,|S0,-;-,-,-,-,-;unsafe;call;|S0 |S0 <i8 <i8 <i8
+count;T,T,|i1,Q,-;-,-,-,-,-;same_kind;call;T T <i8 <i8 <i8
+count;<U1,<U1,|u1,<i4,-;-,-,-,-,-;same_kind;call;<U1 <U1 <i8 <i8 <i8
+count;|S0,|S0,<u8,<u8,-;-,-,-,-,-;same_kind;call;|S0 |S0 <i8 <i8 <i8
+count;<U1,<U1,q,q,-;-,-,-,-,-;no;call;<U1 <U1 <i8 <i8 <i8
+deg2rad;<f4,-;-,-;no;call;<f4 <f4
+deg2rad;<u4,<m8[ns];-,-;no;call;UFuncTypeError: Cannot cast ufunc 'deg2rad' input from dtype('uint32') to dtype('float64') with casting rule 'no'
+deg2rad;complex,-;-,-;unsafe;call;TypeError: ufunc 'deg2rad' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''
+deg2rad;<f4,-;-,-;same_kind;call;<f4 <f4
+deg2rad;<i2,-;-,-;same_kind;call;<f4 <f4
+deg2rad;<u2,-;-,-;same_kind;call;<f4 <f4
+deg2rad;<u2,-;-,-;same_kind;call;<f4 <f4
+degrees;<f8,-;-,m;same_kind;call;TypeError: No loop matching the specified signature and casting was found for ufunc degrees
+degrees;q,q;-,-;safe;call;UFuncTypeError: Cannot cast ufunc 'degrees' output from dtype('float64') to dtype('int64') with casting rule 'safe'
+degrees;<u4,-;-,-;same_kind;call;<f8 <f8
+degrees;<f8,-;-,-;no;call;<f8 <f8
+degrees;<f2,-;-,-;same_kind;call;<f2 <f2
+degrees;<f4,-;-,-;safe;call;<f4 <f4
+degrees;<i8,-;-,-;same_kind;call;<f8 <f8
+divide;int,Q,-;-,-,-;same_kind;call;<f8 <f8 <f8
+divide;complex,<u2,-;-,-,-;same_kind;call;<c16 <c16 <c16
+divide;|b1,<i2,-;-,-,-;same_kind;call;<f8 <f8 <f8
+divide;|i1,<M8[D],-;-,-,-;equiv;call;UFuncTypeError: ufunc 'divide' cannot use operands with types dtype('int8') and dtype('<M8[D]')
+divide;<u4,complex,-;-,-,-;same_kind;call;<c16 <c16 <c16
+divide;<f4,float,-;-,-,-;same_kind;call;<f4 <f4 <f4
+divide;<u4,complex,<u4;-,-,-;no;call;UFuncTypeError: Cannot cast ufunc 'divide' input 0 from dtype('uint32') to dtype('complex128') with casting rule 'no'
+divmod;T,<f2,-,-;-,-,M,m;same_kind;call;UFuncTypeError: ufunc 'divmod' did not contain a loop with signature matching types (<class 'numpy.dtypes.StringDType'>, <class 'numpy.dtypes.Float16DType'>) -> (<class 'numpy.dtypes.DateTime64DType'>, <class 'numpy.dtypes.TimeDelta64DType'>)
+divmod;<c8,<c8,-,-;-,-,-,-;equiv;call;TypeError: ufunc 'divmod' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''
+divmod;<f8,|i1,-,-;-,-,-,-;safe;call;<f8 <f8 <f8 <f8
+divmod;<i2,<i2,-,-;-,-,-,-;same_kind;call;<i2 <i2 <i2 <i2
+divmod;<f8,<u8,-,-;-,-,-,-;same_kind;call;<f8 <f8 <f8 <f8
+divmod;<f8,<u8,-,-;-,-,-,-;safe;call;<f8 <f8 <f8 <f8
+divmod;<i8,q,-,-;-,-,-,-;safe;call;<i8 <i8 <i8 <i8
+endswith;<m8[ms],<m8[ms],<m8[ms],<m8[ms],-;-,-,-,-,-;same_kind;call;UFuncTypeError: ufunc 'endswith' did not contain a loop with signature matching types (<class 'numpy.dtypes.TimeDelta64DType'>, <class 'numpy.dtypes.TimeDelta64DType'>, <class 'numpy.dtypes.TimeDelta64DType'>, <class 'numpy.dtypes.TimeDelta64DType'>) -> None
+endswith;<u8,q,int,q,-;-,-,-,-,-;same_kind;call;UFuncTypeError: ufunc 'endswith' did not contain a loop with signature matching types (<class 'numpy.dtypes.UInt64DType'>, <class 'numpy.dtypes.LongLongDType'>, <class 'numpy.dtypes._PyLongDType'>, <class 'numpy.dtypes.LongLongDType'>) -> None
+endswith;<U20,<U20,int,<u4,<u4;-,-,-,-,-;same_kind;call;<U20 <U20 <i8 <i8 |b1
+endswith;|S5,|S5,|S5,<m8[M],-;-,-,-,-,-;unsafe;call;|S5 |S5 <i8 <i8 |b1
+endswith;|S0,|S0,<c8,<c8,-;-,-,-,-,-;unsafe;call;|S0 |S0 <i8 <i8 |b1
+equal;|i1,<u2,-;H,-,H;same_kind;call;TypeError: No loop matching the specified signature and casting was found for ufunc equal
+equal;|u1,|u1,-;-,-,-;same_kind;call;|u1 |u1 |b1
+equal;<i2,<M8[25us],-;-,-,-;same_kind;call;UFuncTypeError: ufunc 'equal' did not contain a loop with signature matching types (<class 'numpy.dtypes.Int16DType'>, <class 'numpy.dtypes.DateTime64DType'>) -> None
+equal;<f4,<f4,<f4;-,-,-;same_kind;call;<f4 <f4 |b1
+equal;int,<f8,<f8;-,-,-;same_kind;call;<f8 <f8 |b1
+equal;<c8,int,-;-,-,-;same_kind;call;<c8 <c8 |b1
+equal;<i8,<i8,-;-,-,-;equiv;call;<i8 <i8 |b1
+exp;q,-;-,-;no;call;UFuncTypeError: Cannot cast ufunc 'exp' input from dtype('int64') to dtype('float64') with casting rule 'no'
+exp;complex,-;-,-;same_kind;call;<c16 <c16
+exp;<c8,-;-,-;unsafe;call;<c8 <c8
+exp;|i1,-;-,-;same_kind;call;<f2 <f2
+exp;int,<U20;-,-;same_kind;call;<f8 <f8
+exp;float,-;-,-;equiv;call;<f8 <f8
+exp;<M8[ms],-;i,i;same_kind;call;TypeError: No loop matching the specified signature and casting was found for ufunc exp
+exp2;<c8,-;-,-;same_kind;call;<c8 <c8
+exp2;complex,-;-,-;same_kind;call;<c16 <c16
+exp2;>M8[s],<M8[h];-,S;unsafe;call;TypeError: No loop matching the specified signature and casting was found for ufunc exp2
+exp2;<M8[M],-;-,-;same_kind;call;TypeError: ufunc 'exp2' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''
+exp2;<i8,-;-,-;same_kind;call;<f8 <f8
+exp2;<f4,-;-,-;same_kind;call;<f4 <f4
+exp2;<c16,-;-,-;same_kind;call;<c16 <c16
+expm1;complex,-;-,-;same_kind;call;<c16 <c16
+expm1;float,-;-,-;same_kind;call;<f8 <f8
+expm1;int,-;-,-;same_kind;call;<f8 <f8
+expm1;float,-;-,-;same_kind;call;<f8 <f8
+expm1;<f4,-;m,f;safe;call;TypeError: No loop matching the specified signature and casting was found for ufunc expm1
+expm1;q,-;U,-;no;call;TypeError: No loop matching the specified signature and casting was found for ufunc expm1
+expm1;<i4,-;-,-;same_kind;call;<f8 <f8
+fabs;|i1,-;-,b;safe;call;TypeError: No loop matching the specified signature and casting was found for ufunc fabs
+fabs;complex,-;-,-;equiv;call;TypeError: ufunc 'fabs' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''
+fabs;<u8,-;-,-;same_kind;call;<f8 <f8
+fabs;<u2,-;-,-;safe;call;<f4 <f4
+fabs;<f8,-;-,-;same_kind;call;<f8 <f8
+fabs;int,-;-,-;same_kind;call;<f8 <f8
+fabs;<f2,-;-,-;same_kind;call;<f2 <f2
+find;|b1,<M8[25us],<f2,<u8,-;m,L,-,-,M;unsafe;call;UFuncTypeError: ufunc 'find' did not contain a loop with signature matching types (<class 'numpy.dtypes.TimeDelta64DType'>, <class 'numpy.dtypes.UInt64DType'>, <class 'numpy.dtypes.Float16DType'>, <class 'numpy.dtypes.UInt64DType'>) -> <class 'numpy.dtypes.DateTime64DType'>
+find;<u8,<u8,<m8[D],<m8[D],-;-,-,-,-,-;safe;call;UFuncTypeError: ufunc 'find' did not contain a loop with signature matching types (<class 'numpy.dtypes.UInt64DType'>, <class 'numpy.dtypes.UInt64DType'>, <class 'numpy.dtypes.TimeDelta64DType'>, <class 'numpy.dtypes.TimeDelta64DType'>) -> None
+find;>U3,>U3,int,|u1,-;-,-,-,-,-;same_kind;call;<U3 <U3 <i8 <i8 <i8
+find;T,T,T,T,-;-,-,-,-,-;unsafe;call;T T <i8 <i8 <i8
+find;>U3,>U3,|b1,|b1,-;-,-,-,-,-;same_kind;call;<U3 <U3 <i8 <i8 <i8
+find;>U3,>U3,int,<i2,<i2;-,-,-,-,-;same_kind;call;<U3 <U3 <i8 <i8 <i8
+find;<U1,<U1,<U1,>m8[D],-;-,-,-,-,-;unsafe;call;<U1 <U1 <i8 <i8 <i8
+float_power;<u4,float,-;-,-,-;same_kind;call;<f8 <f8 <f8
+float_power;|u1,|u1,-;-,-,-;safe;call;<f8 <f8 <f8
+float_power;|i1,|i1,|i1;-,-,-;same_kind;call;UFuncTypeError: Cannot cast ufunc 'float_power' output from dtype('float64') to dtype('int8') with casting rule 'same_kind'
+float_power;<f4,|b1,-;-,M,-;same_kind;call;TypeError: No loop matching the specified signature and casting was found for ufunc float_power
+float_power;|i1,int,-;-,-,-;same_kind;call;<f8 <f8 <f8
+float_power;-,<u4,-;-,-,-;same_kind;reduce;<f8 <f8 <f8
+float_power;-,<f4,-;-,-,-;safe;reduce;<f8 <f8 <f8
+floor;complex,-;-,-;no;call;TypeError: ufunc 'floor' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''
+floor;<u4,-;I,-;same_kind;call;<u4 <u4
+floor;<i4,-;-,-;same_kind;call;<i4 <i4
+floor;<f8,-;-,-;unsafe;call;<f8 <f8
+floor;<m8[M],-;-,-;safe;call;TypeError: ufunc 'floor' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''
+floor;<u2,<u2;-,-;same_kind;call;<u2 <u2
+floor;<f2,-;-,-;no;call;<f2 <f2
+floor_divide;<m8[s],<m8[s],-;-,-,-;no;call;<m8[s] <m8[s] q
+floor_divide;<c16,float,-;-,D,-;same_kind;call;TypeError: No loop matching the specified signature and casting was found for ufunc floor_divide
+floor_divide;<f8,<M8[h],-;-,-,-;same_kind;call;UFuncTypeError: ufunc 'floor_divide' cannot use operands with types dtype('float64') and dtype('<M8[h]')
+floor_divide;<f2,<f8,-;-,-,-;unsafe;call;<f8 <f8 <f8
+floor_divide;|b1,|b1,-;-,-,-;same_kind;call;|i1 |i1 |i1
+floor_divide;<f8,<f8,-;-,-,-;same_kind;call;<f8 <f8 <f8
+floor_divide;<m8[ns],<m8[ns],|O;-,-,-;safe;call;<m8[ns] <m8[ns] q
+fmax;-,<c16,-;f,-,-;unsafe;reduce;<f4 <f4 <f4
+fmax;-,Q,-;-,-,-;no;reduce;Q Q Q
+fmax;<i4,<i4,-;-,-,-;unsafe;call;<i4 <i4 <i4
+fmax;<m8[ns],<u8,-;-,e,-;safe;call;TypeError: No loop matching the specified signature and casting was found for ufunc fmax
+fmax;<u4,<M8,-;-,-,-;same_kind;call;UFuncTypeError: ufunc 'fmax' did not contain a loop with signature matching types (<class 'numpy.dtypes.UInt32DType'>, <class 'numpy.dtypes.DateTime64DType'>) -> None
+fmax;<u4,int,-;-,-,-;same_kind;call;<u4 <u4 <u4
+fmax;<m8[7s],<m8[7s],<m8[D];-,-,-;unsafe;call;<m8[7s] <m8[7s] <m8[7s]
+fmin;T,>m8[D],<c16;-,-,h;same_kind;call;UFuncTypeError: ufunc 'fmin' did not contain a loop with signature matching types (<class 'numpy.dtypes.StringDType'>, <class 'numpy.dtypes.TimeDelta64DType'>) -> <class 'numpy.dtypes.Int16DType'>
+fmin;-,<f8,-;-,-,-;same_kind;reduce;<f8 <f8 <f8
+fmin;|u1,Q,-;F,-,-;same_kind;call;TypeError: No loop matching the specified signature and casting was found for ufunc fmin
+fmin;-,<f4,-;-,-,-;no;reduce;<f4 <f4 <f4
+fmin;-,|i1,-;-,-,-;same_kind;reduce;|i1 |i1 |i1
+fmin;complex,<i2,-;-,-,-;safe;call;<c16 <c16 <c16
+fmin;float,Q,-;-,-,-;same_kind;call;<f8 <f8 <f8
+fmod;complex,<f8,-;-,-,-;safe;call;TypeError: ufunc 'fmod' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''
+fmod;<U1,<u4,<i4;-,-,-;same_kind;call;TypeError: ufunc 'fmod' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''
+fmod;q,float,-;-,-,-;same_kind;call;<f8 <f8 <f8
+fmod;|u1,<u2,-;-,-,-;same_kind;call;<u2 <u2 <u2
+fmod;|i1,|i1,-;-,-,-;same_kind;call;|i1 |i1 |i1
+fmod;-,Q,-;-,-,-;no;reduce;Q Q Q
+fmod;int,<i2,-;-,-,-;same_kind;call;<i2 <i2 <i2
+frexp;<c16,-,-;-,-,-;safe;call;TypeError: ufunc 'frexp' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''
+frexp;<c16,-,-;i,-,-;unsafe;call;TypeError: No loop matching the specified signature and casting was found for ufunc frexp
+frexp;<f4,-,-;-,-,-;same_kind;call;<f4 <f4 <i4
+frexp;|i1,-,-;-,-,-;unsafe;call;<f2 <f2 <i4
+frexp;<u4,-,-;-,-,-;same_kind;call;<f8 <f8 <i4
+frexp;int,-,-;-,-,-;same_kind;call;<f8 <f8 <i4
+frexp;<f8,-,<f8;-,-,-;same_kind;call;<f8 <f8 <i4
+gcd;<c8,<c8,-;-,-,-;no;call;UFuncTypeError: ufunc 'gcd' did not contain a loop with signature matching types (<class 'numpy.dtypes.Complex64DType'>, <class 'numpy.dtypes.Complex64DType'>) -> None
+gcd;<M8[W],<u8,-;L,-,-;unsafe;call;<u8 <u8 <u8
+gcd;complex,q,-;-,-,-;same_kind;call;UFuncTypeError: ufunc 'gcd' did not contain a loop with signature matching types (<class 'numpy.dtypes._PyComplexDType'>, <class 'numpy.dtypes.LongLongDType'>) -> None
+gcd;q,q,-;-,-,-;same_kind;call;q q q
+gcd;q,q,-;-,-,-;same_kind;call;q q q
+gcd;<u2,int,-;-,-,-;safe;call;<u2 <u2 <u2
+gcd;>i4,>i4,-;-,-,-;safe;call;<i4 <i4 <i4
+greater;<u2,<f8,-;-,-,-;same_kind;call;<f8 <f8 |b1
+greater;<M8[ms],<M8[ms],-;-,-,-;same_kind;call;<M8[ms] <M8[ms] |b1
+greater;<f2,<i8,-;-,-,-;same_kind;call;<f8 <f8 |b1
+greater;complex,float,-;-,-,-;unsafe;call;<c16 <c16 |b1
+greater;<m8[s],|u1,-;-,B,I;same_kind;call;TypeError: No loop matching the specified signature and casting was found for ufunc greater
+greater;float,<f2,-;-,-,-;same_kind;call;<f2 <f2 |b1
+greater;-,<c16,-;-,-,-;equiv;reduce;TypeError: No loop matching the specified signature and casting was found for ufunc greater
+greater_equal;|S5,<u4,-;-,-,-;same_kind;call;UFuncTypeError: ufunc 'greater_equal' did not contain a loop with signature matching types (<class 'numpy.dtypes.BytesDType'>, <class 'numpy.dtypes.UInt32DType'>) -> None
+greater_equal;|i1,<i4,-;-,-,-;same_kind;call;<i4 <i4 |b1
+greater_equal;<u8,float,-;-,-,-;safe;call;<f8 <f8 |b1
+greater_equal;<f2,int,-;-,-,-;same_kind;call;<f2 <f2 |b1
+greater_equal;float,<c8,-;-,-,-;same_kind;call;<c8 <c8 |b1
+greater_equal;|i1,float,<c16;-,-,-;equiv;call;UFuncTypeError: Cannot cast ufunc 'greater_equal' input 0 from dtype('int8') to dtype('float64') with casting rule 'equiv'
+greater_equal;>M8[s],>M8[s],-;-,-,-;same_kind;call;<M8[s] <M8[s] |b1
+heaviside;<f4,float,-;-,-,-;no;call;<f4 <f4 <f4
+heaviside;|u1,<m8[ns],-;-,-,-;unsafe;call;TypeError: ufunc 'heaviside' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''
+heaviside;|b1,<m8,<m8[W];-,-,-;same_kind;call;TypeError: ufunc 'heaviside' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''
+heaviside;int,<f2,-;-,-,-;same_kind;call;<f2 <f2 <f2
+heaviside;<f8,<f8,-;-,-,-;same_kind;call;<f8 <f8 <f8
+heaviside;|i1,|i1,-;-,-,-;same_kind;call;<f2 <f2 <f2
+heaviside;int,<i8,-;-,-,-;same_kind;call;<f8 <f8 <f8
+hypot;<u2,<f2,-;-,-,-;equiv;call;UFuncTypeError: Cannot cast ufunc 'hypot' input 0 from dtype('uint16') to dtype('float32') with casting rule 'equiv'
+hypot;<M8[Y],<M8[ns],-;-,-,-;same_kind;call;TypeError: ufunc 'hypot' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''
+hypot;<i2,float,-;-,-,-;same_kind;call;<f8 <f8 <f8
+hypot;<i8,|b1,-;-,-,-;same_kind;call;<f8 <f8 <f8
+hypot;<f4,>i4,-;-,-,-;same_kind;call;<f8 <f8 <f8
+hypot;<u8,|i1,-;-,-,-;same_kind;call;<f8 <f8 <f8
+hypot;Q,<i8,|V8;-,-,-;same_kind;call;<f8 <f8 <f8
+imag;<m8,-;-,-;equiv;call;UFuncTypeError: ufunc 'imag' did not contain a loop with signature matching types <class 'numpy.dtypes.TimeDelta64DType'> -> None
+imag;<m8,<m8;-,-;same_kind;call;UFuncTypeError: ufunc 'imag' did not contain a loop with signature matching types <class 'numpy.dtypes.TimeDelta64DType'> -> None
+imag;<c16,-;-,-;same_kind;call;<c16 <f8
+imag;<c8,-;-,-;unsafe;call;<c8 <f4
+imag;<c8,-;F,-;same_kind;call;<c8 <f4
+imag;|O,-;-,-;equiv;call;|O |O
+imag;<c16,-;-,-;same_kind;call;<c16 <f8
+index;Q,<m8[s],float,<u4,<c8;l,-,q,I,l;same_kind;call;UFuncTypeError: ufunc 'index' did not contain a loop with signature matching types (<class 'numpy.dtypes.Int64DType'>, <class 'numpy.dtypes.TimeDelta64DType'>, <class 'numpy.dtypes.LongLongDType'>, <class 'numpy.dtypes.UInt32DType'>) -> <class 'numpy.dtypes.Int64DType'>
+index;<c8,<m8[3M],<i8,<i8,-;m,-,-,-,-;equiv;call;UFuncTypeError: ufunc 'index' did not contain a loop with signature matching types (<class 'numpy.dtypes.TimeDelta64DType'>, <class 'numpy.dtypes.TimeDelta64DType'>, <class 'numpy.dtypes.Int64DType'>, <class 'numpy.dtypes.Int64DType'>) -> None
+index;T,T,<m8[M],<i4,-;-,-,-,-,-;unsafe;call;T T <i8 <i8 <i8
+index;<U1,<U1,<U1,|b1,-;-,-,-,-,-;unsafe;call;<U1 <U1 <i8 <i8 <i8
+index;|S0,|S0,<i2,<i2,-;-,-,-,-,-;safe;call;|S0 |S0 <i8 <i8 <i8
+index;>U3,>U3,<c16,<i8,<f8;-,-,-,-,-;unsafe;call;<U3 <U3 <i8 <i8 <i8
+index;|S0,|S0,complex,|S0,q;-,-,-,-,-;unsafe;call;|S0 |S0 <i8 <i8 <i8
+invert;int,-;-,-;same_kind;call;<i8 <i8
+invert;<i8,-;-,-;unsafe;call;<i8 <i8
+invert;<u4,-;-,-;same_kind;call;<u4 <u4
+invert;<i2,<m8[ms];-,-;no;call;UFuncTypeError: Cannot cast ufunc 'invert' output from dtype('int16') to dtype('<m8[ms]') with casting rule 'no'
+invert;<M8[7s],<M8[ns];-,-;same_kind;call;TypeError: ufunc 'invert' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''
+invert;<i4,-;-,-;same_kind;call;<i4 <i4
+invert;Q,-;-,-;equiv;call;Q Q
+isalnum;int,-;-,-;equiv;call;UFuncTypeError: ufunc 'isalnum' did not contain a loop with signature matching types <class 'numpy.dtypes._PyLongDType'> -> None
+isalnum;|V8,-;-,-;same_kind;call;UFuncTypeError: ufunc 'isalnum' did not contain a loop with signature matching types <class 'numpy.dtypes.VoidDType'> -> None
+isalnum;<i2,-;U,-;same_kind;call;<U6 |b1
+isalnum;|S5,-;-,-;safe;call;|S5 |b1
+isalnum;<U1,-;-,-;same_kind;call;<U1 |b1
+isalnum;|S0,-;-,-;safe;call;|S0 |b1
+isalnum;T,-;-,-;same_kind;call;T |b1
+isalpha;|i1,-;-,-;same_kind;call;UFuncTypeError: ufunc 'isalpha' did not contain a loop with signature matching types <class 'numpy.dtypes.Int8DType'> -> None
+isalpha;complex,-;-,-;same_kind;call;UFuncTypeError: ufunc 'isalpha' did not contain a loop with signature matching types <class 'numpy.dtypes._PyComplexDType'> -> None
+isalpha;|S5,-;-,-;no;call;|S5 |b1
+isalpha;<U1,-;-,-;unsafe;call;<U1 |b1
+isalpha;float,-;U,-;same_kind;call;<U1 |b1
+isalpha;|S5,-;-,-;equiv;call;|S5 |b1
+isalpha;|S0,Q;-,-;same_kind;call;|S0 |b1
+isdecimal;<f2,<f2;-,-;same_kind;call;UFuncTypeError: ufunc 'isdecimal' did not contain a loop with signature matching types <class 'numpy.dtypes.Float16DType'> -> None
+isdecimal;<i2,-;-,-;same_kind;call;UFuncTypeError: ufunc 'isdecimal' did not contain a loop with signature matching types <class 'numpy.dtypes.Int16DType'> -> None
+isdecimal;<U1,-;-,-;same_kind;call;<U1 |b1
+isdecimal;>U3,-;-,-;same_kind;call;<U3 |b1
+isdecimal;>U3,-;-,-;unsafe;call;<U3 |b1
+isdecimal;T,-;-,-;equiv;call;T |b1
+isdecimal;<U1,-;-,-;no;call;<U1 |b1
+isdigit;<c8,-;-,-;same_kind;call;UFuncTypeError: ufunc 'isdigit' did not contain a loop with signature matching types <class 'numpy.dtypes.Complex64DType'> -> None
+isdigit;<u2,-;-,-;same_kind;call;UFuncTypeError: ufunc 'isdigit' did not contain a loop with signature matching types <class 'numpy.dtypes.UInt16DType'> -> None
+isdigit;<U1,-;-,-;same_kind;call;<U1 |b1
+isdigit;|S5,-;-,-;unsafe;call;|S5 |b1
+isdigit;T,-;-,-;equiv;call;T |b1
+isdigit;|S5,|S5;-,-;safe;call;|S5 |b1
+isdigit;|S0,-;-,-;same_kind;call;|S0 |b1
+isfinite;<u8,-;-,-;safe;call;<u8 |b1
+isfinite;complex,-;-,-;same_kind;call;<c16 |b1
+isfinite;<u8,-;-,-;safe;call;<u8 |b1
+isfinite;q,-;-,-;same_kind;call;q |b1
+isfinite;<i2,-;-,-;equiv;call;<i2 |b1
+isfinite;<U1,-;-,-;same_kind;call;TypeError: ufunc 'isfinite' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''
+isfinite;float,-;-,e;safe;call;TypeError: No loop matching the specified signature and casting was found for ufunc isfinite
+isinf;<u2,-;-,-;equiv;call;<u2 |b1
+isinf;complex,<U20;-,-;same_kind;call;<c16 |b1
+isinf;>m8[D],-;-,-;same_kind;call;<m8[D] |b1
+isinf;<u4,-;-,-;equiv;call;<u4 |b1
+isinf;int,-;-,-;no;call;<i8 |b1
+isinf;T,-;-,-;equiv;call;UFuncTypeError: ufunc 'isinf' did not contain a loop with signature matching types <class 'numpy.dtypes.StringDType'> -> None
+isinf;<f4,-;f,f;equiv;call;TypeError: No loop matching the specified signature and casting was found for ufunc isinf
+islower;q,-;-,-;unsafe;call;UFuncTypeError: ufunc 'islower' did not contain a loop with signature matching types <class 'numpy.dtypes.LongLongDType'> -> None
+islower;float,-;-,-;equiv;call;UFuncTypeError: ufunc 'islower' did not contain a loop with signature matching types <class 'numpy.dtypes._PyFloatDType'> -> None
+islower;<U1,-;-,-;same_kind;call;<U1 |b1
+islower;>U3,-;-,-;same_kind;call;<U3 |b1
+islower;<U20,-;-,-;same_kind;call;<U20 |b1
+islower;|S5,-;-,-;same_kind;call;|S5 |b1
+islower;|S5,-;S,-;no;call;|S5 |b1
+isnan;float,|b1;-,-;same_kind;call;<f8 |b1
+isnan;<c16,-;-,-;same_kind;call;<c16 |b1
+isnan;float,-;-,-;safe;call;<f8 |b1
+isnan;complex,-;-,-;same_kind;call;<c16 |b1
+isnan;|O,|O;-,-;unsafe;call;TypeError: ufunc 'isnan' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''
+isnan;<u2,-;-,-;same_kind;call;<u2 |b1
+isnan;<u4,-;I,M;unsafe;call;TypeError: No loop matching the specified signature and casting was found for ufunc isnan
+isnat;int,<f2;-,-;same_kind;call;TypeError: ufunc 'isnat' is only defined for np.datetime64 and np.timedelta64.
+isnat;>i4,-;-,-;no;call;TypeError: ufunc 'isnat' is only defined for np.datetime64 and np.timedelta64.
+isnat;<M8[ms],-;-,-;same_kind;call;<M8[ms] |b1
+isnat;<M8[Y],-;-,-;same_kind;call;<M8[Y] |b1
+isnat;<m8[D],-;-,-;unsafe;call;<m8[D] |b1
+isnat;<m8[D],-;-,-;same_kind;call;<m8[D] |b1
+isnat;<m8[3M],q;-,-;same_kind;call;<m8[3M] |b1
+isnumeric;<u8,-;-,-;no;call;UFuncTypeError: ufunc 'isnumeric' did not contain a loop with signature matching types <class 'numpy.dtypes.UInt64DType'> -> None
+isnumeric;Q,-;-,-;same_kind;call;UFuncTypeError: ufunc 'isnumeric' did not contain a loop with signature matching types <class 'numpy.dtypes.ULongLongDType'> -> None
+isnumeric;<U20,-;-,-;no;call;<U20 |b1
+isnumeric;<U1,-;-,-;same_kind;call;<U1 |b1
+isnumeric;<U20,-;-,-;same_kind;call;<U20 |b1
+isnumeric;>U3,-;-,-;safe;call;<U3 |b1
+isnumeric;<U20,-;-,-;equiv;call;<U20 |b1
+isspace;<m8[7s],-;-,-;no;call;UFuncTypeError: ufunc 'isspace' did not contain a loop with signature matching types <class 'numpy.dtypes.TimeDelta64DType'> -> None
+isspace;|O,-;-,-;equiv;call;UFuncTypeError: ufunc 'isspace' did not contain a loop with signature matching types <class 'numpy.dtypes.ObjectDType'> -> None
+isspace;|S0,-;-,-;equiv;call;|S0 |b1
+isspace;|S5,-;-,-;same_kind;call;|S5 |b1
+isspace;>U3,-;-,-;same_kind;call;<U3 |b1
+isspace;|S0,-;-,-;same_kind;call;|S0 |b1
+isspace;<u2,-;U,-;same_kind;call;<U5 |b1
+istitle;<M8,-;-,H;same_kind;call;UFuncTypeError: ufunc 'istitle' did not contain a loop with signature matching types <class 'numpy.dtypes.DateTime64DType'> -> <class 'numpy.dtypes.UInt16DType'>
+istitle;<f4,<f4;-,-;same_kind;call;UFuncTypeError: ufunc 'istitle' did not contain a loop with signature matching types <class 'numpy.dtypes.Float32DType'> -> None
+istitle;|S0,-;-,-;same_kind;call;|S0 |b1
+istitle;T,-;-,-;unsafe;call;T |b1
+istitle;T,-;-,-;same_kind;call;T |b1
+istitle;<U1,-;-,-;same_kind;call;<U1 |b1
+istitle;|S5,-;-,-;same_kind;call;|S5 |b1
+isupper;<f4,-;-,-;unsafe;call;UFuncTypeError: ufunc 'isupper' did not contain a loop with signature matching types <class 'numpy.dtypes.Float32DType'> -> None
+isupper;|u1,-;-,-;same_kind;call;UFuncTypeError: ufunc 'isupper' did not contain a loop with signature matching types <class 'numpy.dtypes.UInt8DType'> -> None
+isupper;<U1,-;-,-;same_kind;call;<U1 |b1
+isupper;|S5,-;-,-;same_kind;call;|S5 |b1
+isupper;<U20,-;-,-;safe;call;<U20 |b1
+isupper;|S0,-;-,-;unsafe;call;|S0 |b1
+isupper;<U20,-;-,-;equiv;call;<U20 |b1
+lcm;-,|u1,-;-,-,-;same_kind;reduce;|u1 |u1 |u1
+lcm;-,<f2,-;-,-,-;same_kind;reduce;UFuncTypeError: ufunc 'lcm' did not contain a loop with signature matching types (None, <class 'numpy.dtypes.Float16DType'>) -> None
+lcm;complex,Q,-;-,-,-;unsafe;call;UFuncTypeError: ufunc 'lcm' did not contain a loop with signature matching types (<class 'numpy.dtypes._PyComplexDType'>, <class 'numpy.dtypes.ULongLongDType'>) -> None
+lcm;q,|b1,-;-,-,-;same_kind;call;q q q
+lcm;-,<i2,-;-,-,-;same_kind;reduce;<i2 <i2 <i2
+lcm;int,|u1,-;-,-,-;safe;call;|u1 |u1 |u1
+lcm;-,q,-;-,-,-;same_kind;reduce;q q q
+ldexp;<f2,<f2,-;-,-,-;same_kind;call;TypeError: ufunc 'ldexp' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''
+ldexp;<i2,complex,-;-,-,-;same_kind;call;TypeError: ufunc 'ldexp' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''
+ldexp;int,<u2,-;-,-,-;same_kind;call;<f2 <i4 <f2
+ldexp;<i8,<i8,-;-,-,-;same_kind;call;<f8 <i8 <f8
+ldexp;<u4,<u4,-;-,-,-;unsafe;call;<f8 <i8 <f8
+ldexp;<i8,int,-;-,-,-;unsafe;call;<f8 <i4 <f8
+ldexp;<u4,|b1,-;-,-,-;safe;call;<f8 <i4 <f8
+left_shift;complex,complex,>m8[D];-,-,-;same_kind;call;TypeError: ufunc 'left_shift' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''
+left_shift;Q,Q,-;-,-,-;same_kind;call;Q Q Q
+left_shift;q,q,-;-,-,-;same_kind;call;q q q
+left_shift;int,<U1,-;U,U,-;same_kind;call;TypeError: No loop matching the specified signature and casting was found for ufunc left_shift
+left_shift;Q,Q,-;-,-,-;same_kind;call;Q Q Q
+left_shift;|b1,|b1,-;-,-,-;unsafe;call;|i1 |i1 |i1
+left_shift;<i8,int,<i8;-,-,-;safe;call;<i8 <i8 <i8
+less;|S5,|S5,-;-,-,-;same_kind;call;|S5 |S5 |b1
+less;|i1,<M8[7s],<M8[7s];-,-,-;same_kind;call;UFuncTypeError: ufunc 'less' did not contain a loop with signature matching types (<class 'numpy.dtypes.Int8DType'>, <class 'numpy.dtypes.DateTime64DType'>) -> None
+less;-,<u4,-;-,-,-;same_kind;reduce;TypeError: No loop matching the specified signature and casting was found for ufunc less
+less;<f8,<f4,-;-,-,-;same_kind;call;<f8 <f8 |b1
+less;<i4,<i4,<u2;-,-,-;same_kind;call;<i4 <i4 |b1
+less;|u1,|u1,-;-,-,-;no;call;|u1 |u1 |b1
+less;|S0,|S0,-;-,-,-;same_kind;call;|S0 |S0 |b1
+less_equal;<M8[ns],<m8[D],-;-,-,-;same_kind;call;UFuncTypeError: ufunc 'less_equal' cannot use operands with types dtype('<M8[ns]') and dtype('<m8[D]')
+less_equal;complex,q,-;-,-,-;same_kind;call;<c16 <c16 |b1
+less_equal;<u4,<u4,-;-,-,-;no;call;<u4 <u4 |b1
+less_equal;int,int,-;-,-,-;equiv;call;|O |O |b1
+less_equal;<f4,<f4,-;-,-,-;same_kind;call;<f4 <f4 |b1
+less_equal;|u1,<M8[h],-;-,-,-;same_kind;call;UFuncTypeError: ufunc 'less_equal' did not contain a loop with signature matching types (<class 'numpy.dtypes.UInt8DType'>, <class 'numpy.dtypes.DateTime64DType'>) -> None
+less_equal;<f8,float,-;-,-,-;same_kind;call;<f8 <f8 |b1
+log;Q,-;-,-;same_kind;call;<f8 <f8
+log;<i8,-;-,-;same_kind;call;<f8 <f8
+log;|b1,-;-,-;unsafe;call;<f2 <f2
+log;<m8[D],-;-,-;same_kind;call;TypeError: ufunc 'log' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''
+log;complex,-;-,-;same_kind;call;<c16 <c16
+log;<i4,|u1;-,-;same_kind;call;UFuncTypeError: Cannot cast ufunc 'log' output from dtype('float64') to dtype('uint8') with casting rule 'same_kind'
+log;<i8,>f8;-,-;same_kind;call;<f8 <f8
+log10;complex,-;-,-;same_kind;call;<c16 <c16
+log10;complex,-;M,-;unsafe;call;TypeError: No loop matching the specified signature and casting was found for ufunc log10
+log10;Q,-;-,-;no;call;UFuncTypeError: Cannot cast ufunc 'log10' input from dtype('uint64') to dtype('float64') with casting rule 'no'
+log10;float,-;-,-;same_kind;call;<f8 <f8
+log10;<c16,-;-,-;same_kind;call;<c16 <c16
+log10;|O,-;-,-;safe;call;|O |O
+log10;<c8,-;-,-;safe;call;<c8 <c8
+log1p;|i1,-;-,-;no;call;UFuncTypeError: Cannot cast ufunc 'log1p' input from dtype('int8') to dtype('float16') with casting rule 'no'
+log1p;<i2,-;-,-;same_kind;call;<f4 <f4
+log1p;float,-;-,-;same_kind;call;<f8 <f8
+log1p;float,-;-,-;same_kind;call;<f8 <f8
+log1p;<u4,-;-,-;same_kind;call;<f8 <f8
+log1p;complex,<f2;-,-;same_kind;call;UFuncTypeError: Cannot cast ufunc 'log1p' output from dtype('complex128') to dtype('float16') with casting rule 'same_kind'
+log1p;|b1,-;-,-;same_kind;call;<f2 <f2
+log2;<u2,<c8;-,-;equiv;call;UFuncTypeError: Cannot cast ufunc 'log2' input from dtype('uint16') to dtype('float32') with casting rule 'equiv'
+log2;float,<i4;-,-;unsafe;call;<f8 <f8
+log2;|O,-;O,M;safe;call;TypeError: No loop matching the specified signature and casting was found for ufunc log2
+log2;int,-;-,-;same_kind;call;<f8 <f8
+log2;int,-;-,-;same_kind;call;<f8 <f8
+log2;|i1,-;-,-;same_kind;call;<f2 <f2
+log2;Q,-;-,-;same_kind;call;<f8 <f8
+logaddexp;|b1,float,-;-,-,-;equiv;call;UFuncTypeError: Cannot cast ufunc 'logaddexp' input 0 from dtype('bool') to dtype('float64') with casting rule 'equiv'
+logaddexp;|i1,<c16,-;-,-,-;same_kind;call;TypeError: ufunc 'logaddexp' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''
+logaddexp;-,<f4,-;-,-,-;same_kind;reduce;<f4 <f4 <f4
+logaddexp;int,<u4,-;-,-,-;same_kind;call;<f8 <f8 <f8
+logaddexp;<f2,<f2,-;-,-,-;same_kind;call;<f2 <f2 <f2
+logaddexp;<u4,int,-;-,-,-;same_kind;call;<f8 <f8 <f8
+logaddexp;<u4,<u4,-;-,-,-;same_kind;call;<f8 <f8 <f8
+logaddexp2;<f8,<m8,-;-,-,-;same_kind;call;TypeError: ufunc 'logaddexp2' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''
+logaddexp2;complex,complex,<i8;-,-,-;no;call;TypeError: ufunc 'logaddexp2' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''
+logaddexp2;|b1,|b1,-;-,-,-;same_kind;call;<f2 <f2 <f2
+logaddexp2;|i1,<u2,-;-,-,-;same_kind;call;<f4 <f4 <f4
+logaddexp2;Q,Q,-;-,-,-;same_kind;call;<f8 <f8 <f8
+logaddexp2;<u4,<u4,-;-,-,-;same_kind;call;<f8 <f8 <f8
+logaddexp2;-,Q,-;-,-,-;same_kind;reduce;<f8 <f8 <f8
+logical_and;<f4,<f4,-;-,-,-;safe;call;<f4 <f4 |b1
+logical_and;float,<U20,-;-,-,-;same_kind;call;|b1 |b1 |b1
+logical_and;-,<m8[h],-;-,-,-;same_kind;reduce;|b1 |b1 |b1
+logical_and;<u8,|u1,-;-,-,-;same_kind;call;|b1 |b1 |b1
+logical_and;<u2,>i4,-;-,-,-;same_kind;call;|b1 |b1 |b1
+logical_and;<f2,<f2,-;-,H,-;same_kind;call;TypeError: No loop matching the specified signature and casting was found for ufunc logical_and
+logical_and;<m8[h],<f4,-;-,-,M;same_kind;call;TypeError: No loop matching the specified signature and casting was found for ufunc logical_and
+logical_not;|i1,-;-,-;no;call;|i1 |b1
+logical_not;int,-;-,-;unsafe;call;<i8 |b1
+logical_not;float,-;-,-;same_kind;call;<f8 |b1
+logical_not;T,-;-,-;same_kind;call;UFuncTypeError: ufunc 'logical_not' did not contain a loop with signature matching types <class 'numpy.dtypes.StringDType'> -> None
+logical_not;<u4,-;-,-;no;call;<u4 |b1
+logical_not;float,-;-,-;same_kind;call;<f8 |b1
+logical_not;<m8[D],-;-,-;same_kind;call;TypeError: ufunc 'logical_not' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''
+logical_or;<u4,<u4,-;-,-,-;same_kind;call;<u4 <u4 |b1
+logical_or;complex,<u2,-;-,-,-;same_kind;call;|b1 |b1 |b1
+logical_or;<i8,float,-;-,-,-;same_kind;call;|b1 |b1 |b1
+logical_or;-,<i4,-;-,-,-;same_kind;reduce;|b1 |b1 |b1
+logical_or;complex,q,-;-,-,-;safe;call;|b1 |b1 |b1
+logical_or;<u4,<u4,-;-,I,i;safe;call;TypeError: No loop matching the specified signature and casting was found for ufunc logical_or
+logical_or;<f4,float,<m8[ns];-,-,-;no;call;UFuncTypeError: Cannot cast ufunc 'logical_or' output from dtype('bool') to dtype('<m8[ns]') with casting rule 'no'
+logical_xor;complex,|b1,|b1;-,-,-;unsafe;call;|b1 |b1 |b1
+logical_xor;q,|b1,<f2;?,-,?;same_kind;call;|b1 |b1 |b1
+logical_xor;float,|b1,-;-,-,-;no;call;|b1 |b1 |b1
+logical_xor;<u2,float,-;-,-,-;same_kind;call;|b1 |b1 |b1
+logical_xor;<u4,float,-;D,-,Q;safe;call;TypeError: No loop matching the specified signature and casting was found for ufunc logical_xor
+logical_xor;|b1,float,-;-,-,-;equiv;call;|b1 |b1 |b1
+logical_xor;Q,Q,<M8[h];-,Q,-;same_kind;call;UFuncTypeError: Cannot cast ufunc 'logical_xor' output from dtype('bool') to dtype('<M8[h]') with casting rule 'same_kind'
+matmul;>m8[D],<M8[ns],-;-,-,-;same_kind;call;UFuncTypeError: ufunc 'matmul' did not contain a loop with signature matching types (<class 'numpy.dtypes.TimeDelta64DType'>, <class 'numpy.dtypes.DateTime64DType'>) -> None
+matmul;|i1,<c8,-;-,-,-;same_kind;call;<c8 <c8 <c8
+matmul;<f4,<f4,-;-,-,-;same_kind;call;<f4 <f4 <f4
+matmul;complex,<f8,-;-,-,-;equiv;call;UFuncTypeError: Cannot cast ufunc 'matmul' input 1 from dtype('float64') to dtype('complex128') with casting rule 'equiv'
+matmul;float,>f8,-;-,-,-;same_kind;call;<f8 <f8 <f8
+matmul;float,<i4,-;-,-,-;same_kind;call;<f8 <f8 <f8
+matmul;q,q,-;-,-,-;no;call;q q q
+matvec;-,<u4,-;-,-,-;no;reduce;<u4 <u4 <u4
+matvec;<i4,complex,-;-,-,-;same_kind;call;<c16 <c16 <c16
+matvec;complex,<M8[ns],-;M,-,M;equiv;call;UFuncTypeError: ufunc 'matvec' did not contain a loop with signature matching types (<class 'numpy.dtypes.DateTime64DType'>, <class 'numpy.dtypes.DateTime64DType'>) -> <class 'numpy.dtypes.DateTime64DType'>
+matvec;|S0,float,-;-,-,-;equiv;call;UFuncTypeError: ufunc 'matvec' did not contain a loop with signature matching types (dtype('S'), dtype('float64')) -> None
+matvec;<f8,int,-;-,-,-;same_kind;call;<f8 <f8 <f8
+matvec;float,<i4,-;-,-,-;same_kind;call;<f8 <f8 <f8
+matvec;|i1,|i1,q;-,-,-;same_kind;call;|i1 |i1 |i1
+maximum;<m8[ns],|u1,-;-,-,-;same_kind;call;<m8[ns] <m8[ns] <m8[ns]
+maximum;-,<f2,-;-,-,-;unsafe;reduce;<f2 <f2 <f2
+maximum;<c8,complex,-;-,-,-;safe;call;<c8 <c8 <c8
+maximum;|u1,<m8[7s],-;-,m,M;same_kind;call;TypeError: No loop matching the specified signature and casting was found for ufunc maximum
+maximum;|b1,|S0,-;-,-,-;same_kind;call;UFuncTypeError: ufunc 'maximum' did not contain a loop with signature matching types (dtype('bool'), dtype('S')) -> None
+maximum;Q,<u4,-;-,-,-;same_kind;call;Q Q Q
+maximum;<i2,<i2,-;-,-,-;same_kind;call;<i2 <i2 <i2
+minimum;<i2,<i2,-;-,-,-;unsafe;call;<i2 <i2 <i2
+minimum;-,<u2,-;-,-,-;no;reduce;<u2 <u2 <u2
+minimum;<M8[s],<M8[3M],-;-,-,-;same_kind;call;<M8[s] <M8[s] <M8[s]
+minimum;-,|i1,-;-,b,-;safe;reduce;|i1 |i1 |i1
+minimum;|u1,|u1,-;-,-,-;same_kind;call;|u1 |u1 |u1
+minimum;<c16,<U20,-;-,-,-;unsafe;call;UFuncTypeError: ufunc 'minimum' did not contain a loop with signature matching types (dtype('complex128'), dtype('<U20')) -> None
+minimum;<i4,|i1,-;-,-,-;no;call;UFuncTypeError: Cannot cast ufunc 'minimum' input 1 from dtype('int8') to dtype('int32') with casting rule 'no'
+modf;<c8,-,-;-,-,-;same_kind;call;TypeError: ufunc 'modf' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''
+modf;<i2,-,-;-,F,h;same_kind;call;TypeError: No loop matching the specified signature and casting was found for ufunc modf
+modf;q,-,-;-,-,-;same_kind;call;<f8 <f8 <f8
+modf;<f2,-,-;-,-,-;no;call;<f2 <f2 <f2
+modf;<i8,-,-;-,-,-;same_kind;call;<f8 <f8 <f8
+modf;<u4,-,-;-,-,-;same_kind;call;<f8 <f8 <f8
+modf;int,-,-;-,-,-;same_kind;call;<f8 <f8 <f8
+multiply;<u8,<i8,-;-,?,l;unsafe;call;TypeError: No loop matching the specified signature and casting was found for ufunc multiply
+multiply;|i1,<f4,-;-,-,-;unsafe;call;<f4 <f4 <f4
+multiply;float,<f8,-;-,-,-;no;call;<f8 <f8 <f8
+multiply;float,>i4,-;-,-,-;no;call;UFuncTypeError: Cannot cast ufunc 'multiply' input 1 from dtype('>i4') to dtype('float64') with casting rule 'no'
+multiply;<f4,<u2,-;-,-,-;same_kind;call;<f4 <f4 <f4
+multiply;<c8,float,-;-,-,-;same_kind;call;<c8 <c8 <c8
+multiply;<i8,int,-;-,-,-;no;call;<i8 <i8 <i8
+negative;<u4,-;-,-;equiv;call;<u4 <u4
+negative;int,-;-,-;equiv;call;<i8 <i8
+negative;<i8,-;-,-;same_kind;call;<i8 <i8
+negative;<c8,-;-,-;unsafe;call;<c8 <c8
+negative;|i1,-;-,-;same_kind;call;|i1 |i1
+negative;|S5,-;-,-;same_kind;call;UFuncTypeError: ufunc 'negative' did not contain a loop with signature matching types <class 'numpy.dtypes.BytesDType'> -> None
+negative;>U3,-;-,-;safe;call;UFuncTypeError: ufunc 'negative' did not contain a loop with signature matching types <class 'numpy.dtypes.StrDType'> -> None
+nextafter;q,q,-;-,-,-;same_kind;call;<f8 <f8 <f8
+nextafter;<f2,float,-;-,-,-;same_kind;call;<f2 <f2 <f2
+nextafter;<c16,<c16,-;-,-,-;same_kind;call;TypeError: ufunc 'nextafter' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''
+nextafter;int,int,-;-,-,-;same_kind;call;<f8 <f8 <f8
+nextafter;<i8,|V8,<c8;-,-,-;safe;call;TypeError: ufunc 'nextafter' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''
+nextafter;<f2,<f2,-;-,-,-;no;call;<f2 <f2 <f2
+nextafter;<i4,<i4,-;-,-,-;same_kind;call;<f8 <f8 <f8
+not_equal;<u4,<u2,-;-,-,-;same_kind;call;<u4 <u4 |b1
+not_equal;-,<i8,-;-,-,-;same_kind;reduce;TypeError: No loop matching the specified signature and casting was found for ufunc not_equal
+not_equal;>i4,<i4,-;-,i,i;unsafe;call;TypeError: No loop matching the specified signature and casting was found for ufunc not_equal
+not_equal;int,<i8,-;-,-,-;equiv;call;<i8 <i8 |b1
+not_equal;int,<f8,-;-,-,-;same_kind;call;<f8 <f8 |b1
+not_equal;<f8,complex,-;-,-,-;same_kind;call;<c16 <c16 |b1
+not_equal;<m8[Y],int,-;-,-,-;same_kind;call;<m8[Y] <m8[Y] |b1
+positive;<i8,-;-,-;safe;call;<i8 <i8
+positive;<f8,<f8;-,-;same_kind;call;<f8 <f8
+positive;<i8,-;-,-;equiv;call;<i8 <i8
+positive;complex,|i1;-,-;same_kind;call;UFuncTypeError: Cannot cast ufunc 'positive' output from dtype('complex128') to dtype('int8') with casting rule 'same_kind'
+positive;<f8,<u4;-,-;same_kind;call;UFuncTypeError: Cannot cast ufunc 'positive' output from dtype('float64') to dtype('uint32') with casting rule 'same_kind'
+positive;<f2,-;-,-;unsafe;call;<f2 <f2
+positive;|i1,-;-,-;same_kind;call;|i1 |i1
+power;<f4,int,>U3;-,-,-;same_kind;call;<f4 <f4 <f4
+power;<f4,<M8[D],<u4;-,-,-;same_kind;call;TypeError: ufunc 'power' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''
+power;<c16,<u8,-;-,-,-;same_kind;call;<c16 <c16 <c16
+power;<m8[ns],<u2,<u2;-,-,-;same_kind;call;TypeError: ufunc 'power' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''
+power;-,<i8,-;-,-,-;same_kind;reduce;<i8 <i8 <i8
+power;complex,<f2,-;-,-,-;same_kind;call;<c8 <c8 <c8
+power;complex,complex,-;-,-,-;same_kind;call;<c16 <c16 <c16
+rad2deg;<i4,-;-,-;same_kind;call;<f8 <f8
+rad2deg;<u8,-;-,-;no;call;UFuncTypeError: Cannot cast ufunc 'rad2deg' input from dtype('uint64') to dtype('float64') with casting rule 'no'
+rad2deg;<u8,-;-,-;equiv;call;UFuncTypeError: Cannot cast ufunc 'rad2deg' input from dtype('uint64') to dtype('float64') with casting rule 'equiv'
+rad2deg;|b1,-;-,-;same_kind;call;<f2 <f2
+rad2deg;<i8,-;-,-;same_kind;call;<f8 <f8
+rad2deg;float,-;-,-;same_kind;call;<f8 <f8
+rad2deg;q,-;-,-;same_kind;call;<f8 <f8
+radians;Q,-;l,-;safe;call;TypeError: No loop matching the specified signature and casting was found for ufunc radians
+radians;<c16,-;-,-;same_kind;call;TypeError: ufunc 'radians' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''
+radians;<u4,-;-,-;same_kind;call;<f8 <f8
+radians;>i4,-;-,-;unsafe;call;<f8 <f8
+radians;|i1,-;-,-;same_kind;call;<f2 <f2
+radians;<i2,-;-,-;same_kind;call;<f4 <f4
+radians;<i4,-;-,-;same_kind;call;<f8 <f8
+real;<f8,-;-,-;unsafe;call;UFuncTypeError: ufunc 'real' did not contain a loop with signature matching types <class 'numpy.dtypes.Float64DType'> -> None
+real;q,-;q,-;same_kind;call;UFuncTypeError: ufunc 'real' did not contain a loop with signature matching types <class 'numpy.dtypes.LongLongDType'> -> None
+real;<c8,-;-,-;same_kind;call;<c8 <f4
+real;<c16,-;-,-;no;call;<c16 <f8
+real;<c8,-;-,-;equiv;call;<c8 <f4
+real;|O,-;-,O;same_kind;call;|O |O
+real;<c8,-;-,-;unsafe;call;<c8 <f4
+reciprocal;<u2,-;-,-;no;call;<u2 <u2
+reciprocal;q,-;-,-;safe;call;q q
+reciprocal;|b1,-;i,?;same_kind;call;TypeError: No loop matching the specified signature and casting was found for ufunc reciprocal
+reciprocal;<c16,-;-,-;equiv;call;<c16 <c16
+reciprocal;int,-;V,-;unsafe;call;TypeError: No loop matching the specified signature and casting was found for ufunc reciprocal
+reciprocal;<c8,-;-,-;same_kind;call;<c8 <c8
+reciprocal;q,-;-,-;unsafe;call;q q
+remainder;<c8,<i8,-;-,-,-;same_kind;call;TypeError: ufunc 'remainder' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''
+remainder;q,q,q;-,-,-;same_kind;call;q q q
+remainder;|V8,<i8,|i1;l,-,-;same_kind;call;UFuncTypeError: Cannot cast ufunc 'remainder' input 0 from dtype('V8') to dtype('int64') with casting rule 'same_kind'
+remainder;int,int,-;-,-,-;same_kind;call;<i8 <i8 <i8
+remainder;<f2,<f2,<f2;-,-,-;safe;call;<f2 <f2 <f2
+remainder;<u2,|u1,-;-,-,-;same_kind;call;<u2 <u2 <u2
+remainder;<i4,<i4,-;-,-,-;same_kind;call;<i4 <i4 <i4
+rfind;<i2,|O,>m8[D],>m8[D],-;-,-,-,-,-;same_kind;call;UFuncTypeError: ufunc 'rfind' did not contain a loop with signature matching types (<class 'numpy.dtypes.Int16DType'>, <class 'numpy.dtypes.ObjectDType'>, <class 'numpy.dtypes.TimeDelta64DType'>, <class 'numpy.dtypes.TimeDelta64DType'>) -> None
+rfind;<i2,<c16,float,<u4,-;I,-,-,-,I;same_kind;call;UFuncTypeError: ufunc 'rfind' did not contain a loop with signature matching types (<class 'numpy.dtypes.UInt32DType'>, <class 'numpy.dtypes.Complex128DType'>, <class 'numpy.dtypes._PyFloatDType'>, <class 'numpy.dtypes.UInt32DType'>) -> <class 'numpy.dtypes.UInt32DType'>
+rfind;<U1,<U1,<i4,<u2,-;-,-,-,-,-;same_kind;call;<U1 <U1 <i8 <i8 <i8
+rfind;T,T,T,<M8[Y],-;-,-,-,-,-;unsafe;call;T T <i8 <i8 <i8
+rfind;|S0,|S0,>M8[s],>M8[s],-;-,-,-,-,-;unsafe;call;|S0 |S0 <i8 <i8 <i8
+rfind;|S5,|S5,float,|u1,-;-,-,-,-,-;unsafe;call;|S5 |S5 <i8 <i8 <i8
+right_shift;<i2,<u2,-;-,-,-;equiv;call;UFuncTypeError: Cannot cast ufunc 'right_shift' input 0 from dtype('int16') to dtype('int32') with casting rule 'equiv'
+right_shift;complex,float,-;-,-,-;same_kind;call;TypeError: ufunc 'right_shift' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''
+right_shift;int,|i1,-;-,-,-;safe;call;|i1 |i1 |i1
+right_shift;<u2,<u2,-;-,-,-;safe;call;<u2 <u2 <u2
+right_shift;<i2,<i2,-;-,-,-;same_kind;call;<i2 <i2 <i2
+right_shift;-,>i4,-;-,-,-;safe;reduce;<i4 <i4 <i4
+right_shift;q,<i8,-;-,-,-;same_kind;call;<i8 <i8 <i8
+rindex;complex,<u4,<f8,<f8,-;-,-,-,-,-;safe;call;UFuncTypeError: ufunc 'rindex' did not contain a loop with signature matching types (<class 'numpy.dtypes._PyComplexDType'>, <class 'numpy.dtypes.UInt32DType'>, <class 'numpy.dtypes.Float64DType'>, <class 'numpy.dtypes.Float64DType'>) -> None
+rindex;float,<c8,<c8,<f8,-;-,-,-,-,-;same_kind;call;UFuncTypeError: ufunc 'rindex' did not contain a loop with signature matching types (<class 'numpy.dtypes._PyFloatDType'>, <class 'numpy.dtypes.Complex64DType'>, <class 'numpy.dtypes.Complex64DType'>, <class 'numpy.dtypes.Float64DType'>) -> None
+rindex;|S0,|S0,<m8[Y],<m8[Y],-;-,-,-,-,-;unsafe;call;|S0 |S0 <i8 <i8 <i8
+rindex;|S5,|S5,Q,Q,-;-,-,-,-,-;same_kind;call;|S5 |S5 <i8 <i8 <i8
+rindex;|S0,|S0,|S0,|S0,-;-,-,-,-,-;unsafe;call;|S0 |S0 <i8 <i8 <i8
+rindex;|S0,|S0,q,|i1,-;-,-,-,-,-;same_kind;call;|S0 |S0 <i8 <i8 <i8
+rint;<c8,-;-,-;same_kind;call;<c8 <c8
+rint;q,-;-,-;same_kind;call;<f8 <f8
+rint;<c8,-;-,-;same_kind;call;<c8 <c8
+rint;<c16,-;-,-;same_kind;call;<c16 <c16
+rint;<i8,-;-,-;safe;call;<f8 <f8
+rint;q,-;-,-;equiv;call;UFuncTypeError: Cannot cast ufunc 'rint' input from dtype('int64') to dtype('float64') with casting rule 'equiv'
+rint;<f4,-;i,-;unsafe;call;TypeError: No loop matching the specified signature and casting was found for ufunc rint
+sign;|u1,-;-,-;same_kind;call;|u1 |u1
+sign;<m8[D],-;?,-;safe;call;<m8[D] <f8
+sign;int,-;-,-;same_kind;call;<i8 <i8
+sign;T,-;-,-;same_kind;call;UFuncTypeError: ufunc 'sign' did not contain a loop with signature matching types <class 'numpy.dtypes.StringDType'> -> None
+sign;<f2,-;-,-;same_kind;call;<f2 <f2
+sign;<f8,-;-,-;same_kind;call;<f8 <f8
+sign;complex,-;?,-;no;call;TypeError: No loop matching the specified signature and casting was found for ufunc sign
+signbit;<m8[ms],-;-,-;no;call;TypeError: ufunc 'signbit' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''
+signbit;int,-;B,?;no;call;TypeError: No loop matching the specified signature and casting was found for ufunc signbit
+signbit;<f8,-;-,-;same_kind;call;<f8 |b1
+signbit;Q,-;-,-;same_kind;call;<f8 |b1
+signbit;|i1,-;-,-;same_kind;call;<f2 |b1
+signbit;<i8,-;-,-;same_kind;call;<f8 |b1
+signbit;<u8,-;-,-;same_kind;call;<f8 |b1
+sin;<m8,-;-,-;same_kind;call;TypeError: ufunc 'sin' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''
+sin;<c8,-;-,-;unsafe;call;<c8 <c8
+sin;Q,-;-,-;same_kind;call;<f8 <f8
+sin;<f4,-;-,-;same_kind;call;<f4 <f4
+sin;<u8,-;-,-;same_kind;call;<f8 <f8
+sin;<m8[M],-;-,-;same_kind;call;TypeError: ufunc 'sin' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''
+sin;int,-;-,-;unsafe;call;<f8 <f8
+sinh;<f2,-;-,-;same_kind;call;<f2 <f2
+sinh;<M8[W],-;-,-;same_kind;call;TypeError: ufunc 'sinh' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''
+sinh;<f4,-;-,-;equiv;call;<f4 <f4
+sinh;<u4,-;-,-;same_kind;call;<f8 <f8
+sinh;float,-;-,-;same_kind;call;<f8 <f8
+sinh;<c8,-;F,I;same_kind;call;TypeError: No loop matching the specified signature and casting was found for ufunc sinh
+sinh;Q,-;-,-;same_kind;call;<f8 <f8
+spacing;q,-;-,-;same_kind;call;<f8 <f8
+spacing;int,-;-,-;safe;call;<f8 <f8
+spacing;<c16,-;-,-;same_kind;call;TypeError: ufunc 'spacing' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''
+spacing;complex,-;-,-;same_kind;call;TypeError: ufunc 'spacing' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''
+spacing;<f8,-;-,-;same_kind;call;<f8 <f8
+spacing;float,-;-,-;unsafe;call;<f8 <f8
+spacing;<i4,-;-,-;same_kind;call;<f8 <f8
+sqrt;int,-;-,-;equiv;call;TypeError: cannot cast Python int to float64 under the casting rule 'equiv'
+sqrt;<c16,-;i,D;same_kind;call;TypeError: No loop matching the specified signature and casting was found for ufunc sqrt
+sqrt;<i4,-;-,-;same_kind;call;<f8 <f8
+sqrt;|u1,-;-,-;same_kind;call;<f2 <f2
+sqrt;complex,-;-,-;no;call;<c16 <c16
+sqrt;float,-;-,-;no;call;<f8 <f8
+sqrt;<c8,-;-,-;no;call;<c8 <c8
+square;<c16,-;-,-;same_kind;call;<c16 <c16
+square;<f2,-;-,-;same_kind;call;<f2 <f2
+square;|u1,-;-,-;same_kind;call;|u1 |u1
+square;<i8,-;-,-;same_kind;call;<i8 <i8
+square;<u8,-;L,-;same_kind;call;<u8 <u8
+square;<M8[25us],|u1;-,-;same_kind;call;TypeError: ufunc 'square' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''
+square;|O,-;V,m;no;call;TypeError: No loop matching the specified signature and casting was found for ufunc square
+startswith;Q,int,>f8,>f8,-;-,-,-,-,-;same_kind;call;UFuncTypeError: ufunc 'startswith' did not contain a loop with signature matching types (<class 'numpy.dtypes.ULongLongDType'>, <class 'numpy.dtypes._PyLongDType'>, <class 'numpy.dtypes.Float64DType'>, <class 'numpy.dtypes.Float64DType'>) -> None
+startswith;float,<i8,<i8,<u4,-;-,-,-,-,-;safe;call;UFuncTypeError: ufunc 'startswith' did not contain a loop with signature matching types (<class 'numpy.dtypes._PyFloatDType'>, <class 'numpy.dtypes.Int64DType'>, <class 'numpy.dtypes.Int64DType'>, <class 'numpy.dtypes.UInt32DType'>) -> None
+startswith;|S5,|S5,|S5,q,-;-,-,-,-,-;unsafe;call;|S5 |S5 <i8 <i8 |b1
+startswith;|S0,|S0,|i1,|i1,-;-,-,-,-,-;same_kind;call;|S0 |S0 <i8 <i8 |b1
+startswith;<U20,<U20,<u2,<u2,-;-,-,-,-,-;same_kind;call;<U20 <U20 <i8 <i8 |b1
+str_len;<i2,-;-,-;safe;call;UFuncTypeError: ufunc 'str_len' did not contain a loop with signature matching types <class 'numpy.dtypes.Int16DType'> -> None
+str_len;<f2,-;-,e;same_kind;call;UFuncTypeError: ufunc 'str_len' did not contain a loop with signature matching types <class 'numpy.dtypes.Float16DType'> -> <class 'numpy.dtypes.Float16DType'>
+str_len;T,-;-,-;safe;call;T <i8
+str_len;T,-;-,-;same_kind;call;T <i8
+str_len;|S5,-;-,-;same_kind;call;|S5 <i8
+str_len;<U20,-;-,-;unsafe;call;<U20 <i8
+str_len;<U1,-;-,-;same_kind;call;<U1 <i8
+subtract;>i4,>i4,-;-,-,-;same_kind;call;<i4 <i4 <i4
+subtract;<u4,<u4,-;-,-,-;safe;call;<u4 <u4 <u4
+subtract;<i8,int,-;-,-,-;same_kind;call;<i8 <i8 <i8
+subtract;|u1,complex,-;-,-,-;same_kind;call;<c16 <c16 <c16
+subtract;q,float,|b1;-,-,-;same_kind;call;UFuncTypeError: Cannot cast ufunc 'subtract' output from dtype('float64') to dtype('bool') with casting rule 'same_kind'
+subtract;|b1,<f4,-;-,f,M;same_kind;call;TypeError: No loop matching the specified signature and casting was found for ufunc subtract
+subtract;-,|i1,-;-,-,-;same_kind;reduce;|i1 |i1 |i1
+tan;|i1,-;-,-;same_kind;call;<f2 <f2
+tan;Q,-;-,-;same_kind;call;<f8 <f8
+tan;int,-;-,-;same_kind;call;<f8 <f8
+tan;<i2,<m8[s];-,-;no;call;UFuncTypeError: Cannot cast ufunc 'tan' input from dtype('int16') to dtype('float32') with casting rule 'no'
+tan;<c8,-;-,-;same_kind;call;<c8 <c8
+tan;<u2,-;-,-;same_kind;call;<f4 <f4
+tan;q,-;-,-;equiv;call;UFuncTypeError: Cannot cast ufunc 'tan' input from dtype('int64') to dtype('float64') with casting rule 'equiv'
+tanh;<i4,-;-,-;equiv;call;UFuncTypeError: Cannot cast ufunc 'tanh' input from dtype('int32') to dtype('float64') with casting rule 'equiv'
+tanh;int,-;-,-;no;call;<f8 <f8
+tanh;T,-;-,-;equiv;call;UFuncTypeError: ufunc 'tanh' did not contain a loop with signature matching types <class 'numpy.dtypes.StringDType'> -> None
+tanh;<f8,-;-,-;same_kind;call;<f8 <f8
+tanh;|O,|O;-,-;no;call;|O |O
+tanh;<f8,-;-,-;same_kind;call;<f8 <f8
+tanh;|i1,-;-,-;same_kind;call;<f2 <f2
+trunc;<m8[Y],-;-,-;unsafe;call;TypeError: ufunc 'trunc' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''
+trunc;|u1,-;-,-;same_kind;call;|u1 |u1
+trunc;|O,-;-,-;equiv;call;|O |O
+trunc;<f4,-;-,-;same_kind;call;<f4 <f4
+trunc;<m8[ms],<m8[ms];-,-;same_kind;call;TypeError: ufunc 'trunc' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''
+trunc;|u1,|u1;-,-;same_kind;call;|u1 |u1
+trunc;<f4,-;-,-;same_kind;call;<f4 <f4
+vecdot;q,q,-;-,-,-;same_kind;call;q q q
+vecdot;int,<u2,-;-,-,-;safe;call;<u2 <u2 <u2
+vecdot;|b1,|b1,-;-,-,-;same_kind;call;|b1 |b1 |b1
+vecdot;>M8[s],float,-;-,-,m;equiv;call;UFuncTypeError: ufunc 'vecdot' did not contain a loop with signature matching types (<class 'numpy.dtypes.DateTime64DType'>, <class 'numpy.dtypes._PyFloatDType'>) -> <class 'numpy.dtypes.TimeDelta64DType'>
+vecdot;float,<U20,>M8[s];-,-,-;equiv;call;UFuncTypeError: ufunc 'vecdot' did not contain a loop with signature matching types (dtype('float64'), dtype('<U20')) -> None
+vecdot;-,<i2,-;-,-,-;same_kind;reduce;<i2 <i2 <i2
+vecdot;<c16,|O,-;-,-,-;safe;call;|O |O |O
+vecmat;T,>M8[s],-;-,-,-;safe;call;UFuncTypeError: ufunc 'vecmat' did not contain a loop with signature matching types (<class 'numpy.dtypes.StringDType'>, <class 'numpy.dtypes.DateTime64DType'>) -> None
+vecmat;<u4,<u4,-;-,-,-;unsafe;call;<u4 <u4 <u4
+vecmat;<i8,<f4,|i1;-,-,-;safe;call;UFuncTypeError: Cannot cast ufunc 'vecmat' output from dtype('float64') to dtype('int8') with casting rule 'safe'
+vecmat;<u8,float,-;-,-,-;same_kind;call;<f8 <f8 <f8
+vecmat;<i4,<f2,-;-,-,-;same_kind;call;<f8 <f8 <f8
+vecmat;<i2,int,-;-,-,-;same_kind;call;<i2 <i2 <i2
+vecmat;-,Q,-;-,-,-;equiv;reduce;Q Q Q
+str_len;float,-;S,-;unsafe;call;|S1 <i8
+str_len;float,-;S,-;equiv;call;TypeError: cannot cast Python float to |S0 under the casting rule 'equiv'
+isalpha;int,-;U,-;unsafe;call;<U1 |b1
+isalpha;int,-;U,-;equiv;call;TypeError: cannot cast Python int to <U0 under the casting rule 'equiv'

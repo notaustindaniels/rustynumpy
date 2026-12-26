@@ -1,0 +1,621 @@
+//! The storage of `StringDType` elements.
+//!
+//! NumPy keeps long strings in an arena that belongs to the dtype instance
+//! (`static_string.c`), which needs a lock for every operation and a dtype per
+//! array. Here every element owns its string, so that elements can be moved
+//! between arrays and threads freely.
+
+use super::info::{Missing, VStringInfo};
+use crate::error::{Error, Result};
+use std::cmp::Ordering;
+use std::hash::{Hash, Hasher};
+
+/// Bytes per element of a `StringDType` array.
+pub const ITEMSIZE: usize = 16;
+/// Longest string stored inside the element itself.
+pub const MAX_INLINE: usize = ITEMSIZE - 1;
+
+const TAG: usize = ITEMSIZE - 1;
+const TAG_MISSING: u8 = 0x80;
+const TAG_HEAP: u8 = 0x40;
+/// Where the tag is in the second word.
+const TAG_SHIFT: u32 = 56;
+/// The largest length that leaves room for the tag, far beyond any address
+/// space.
+const MAX_LEN: u64 = (1 << TAG_SHIFT) - 1;
+
+/// One element of a `StringDType` array: 16 bytes that hold a short UTF-8
+/// string directly, or the address of a longer one.
+///
+/// The last byte is a tag. Inline strings store their length there, and the
+/// bytes they do not use are zero; zeroed memory is the empty string.
+/// [`TAG_HEAP`] elements keep a `malloc`ed pointer in the first and the length in
+/// the second word; [`TAG_MISSING`] marks a missing value.
+///
+/// Copying one does not copy the string behind it: like a raw pointer, a
+/// `VString` says nothing about who frees it. Elements of an array own their
+/// strings.
+///
+/// The type has two words, whose lowest bytes come first on any machine, since
+/// compilers copy an array of bytes in pieces that are slow to read as a whole.
+#[derive(Clone, Copy)]
+#[repr(C, align(8))]
+pub struct VString([u64; 2]);
+
+impl VString {
+    pub const EMPTY: VString = VString([0; 2]);
+    pub const MISSING: VString = VString([0, ((TAG_MISSING as u64) << TAG_SHIFT).to_le()]);
+
+    /// Word `i` as a number.
+    #[inline(always)]
+    fn word(&self, i: usize) -> u64 {
+        u64::from_le(self.0[i])
+    }
+
+    /// All bytes, the first one in memory the lowest.
+    #[inline(always)]
+    fn bits(&self) -> u128 {
+        u128::from(self.word(0)) | u128::from(self.word(1)) << 64
+    }
+
+    #[inline(always)]
+    fn from_words(low: u64, high: u64) -> VString {
+        VString([low.to_le(), high.to_le()])
+    }
+
+    #[inline(always)]
+    fn tag(&self) -> u8 {
+        (self.word(1) >> TAG_SHIFT) as u8
+    }
+
+    #[inline]
+    pub fn is_missing(&self) -> bool {
+        self.tag() & TAG_MISSING != 0
+    }
+
+    #[inline]
+    fn is_inline(&self) -> bool {
+        self.tag() <= MAX_INLINE as u8
+    }
+
+    /// Address and length of a string that is not stored inline.
+    #[inline]
+    fn heap(&self) -> Option<(*mut u8, usize)> {
+        if self.tag() & TAG_HEAP == 0 {
+            return None;
+        }
+        Some((
+            self.word(0) as usize as *mut u8,
+            (self.word(1) & MAX_LEN) as usize,
+        ))
+    }
+
+    /// A string of `len` bytes that `write` produces.
+    ///
+    /// # Safety
+    /// `write` is given memory for `len` bytes and has to fill all of them, with
+    /// valid UTF-8.
+    #[inline]
+    pub unsafe fn with_len(len: usize, write: impl FnOnce(*mut u8)) -> Result<VString> {
+        if len <= MAX_INLINE {
+            let mut bytes = [0; ITEMSIZE];
+            write(bytes.as_mut_ptr());
+            return Ok(VString::inline(u128::from_le_bytes(bytes), len));
+        }
+        // SAFETY: malloc has no preconditions.
+        let ptr = unsafe { libc::malloc(len) } as *mut u8;
+        if ptr.is_null() || len as u64 > MAX_LEN {
+            // SAFETY: a fresh allocation or null.
+            unsafe { libc::free(ptr.cast()) };
+            return Err(out_of_memory());
+        }
+        write(ptr);
+        Ok(VString::from_words(
+            ptr as usize as u64,
+            len as u64 | u64::from(TAG_HEAP) << TAG_SHIFT,
+        ))
+    }
+
+    /// An inline string of `len` bytes. They are at the start of `text`, in the
+    /// order of memory; the others have to be zero.
+    #[inline]
+    fn inline(text: u128, len: usize) -> VString {
+        VString::from_words(text as u64, (text >> 64) as u64 | (len as u64) << TAG_SHIFT)
+    }
+
+    /// Stores a string, allocating if it does not fit inline. `text` has to be
+    /// valid UTF-8, or operations on the element give wrong results.
+    #[inline]
+    pub fn new(text: &[u8]) -> Result<VString> {
+        if text.len() <= MAX_INLINE {
+            return Ok(VString::inline(short_text(text), text.len()));
+        }
+        // SAFETY: fills all bytes.
+        unsafe {
+            VString::with_len(text.len(), |out| {
+                std::ptr::copy_nonoverlapping(text.as_ptr(), out, text.len());
+            })
+        }
+    }
+
+    /// Joins two strings.
+    #[inline]
+    pub fn concat(a: &[u8], b: &[u8]) -> Result<VString> {
+        // Slices cannot be large enough for the sum to overflow.
+        // SAFETY: fills all bytes.
+        unsafe {
+            VString::with_len(a.len() + b.len(), |out| {
+                std::ptr::copy_nonoverlapping(a.as_ptr(), out, a.len());
+                std::ptr::copy_nonoverlapping(b.as_ptr(), out.add(a.len()), b.len());
+            })
+        }
+    }
+
+    /// Joins the strings of two elements that are not missing.
+    ///
+    /// # Safety
+    /// The strings must be valid.
+    #[inline]
+    pub(crate) unsafe fn join(a: &VString, b: &VString) -> Result<VString> {
+        // The tags of strings that are not inline are larger than any length.
+        let len = a.tag() as usize + b.tag() as usize;
+        if len <= MAX_INLINE {
+            let text = |s: &VString| s.bits() << 8 >> 8;
+            return Ok(VString::inline(text(a) | text(b) << (8 * a.tag()), len));
+        }
+        // SAFETY: guaranteed by the caller.
+        let texts = unsafe { (a.as_bytes(), b.as_bytes()) };
+        VString::concat(texts.0.unwrap_or_default(), texts.1.unwrap_or_default())
+    }
+
+    /// The UTF-8 bytes, or `None` for a missing value.
+    ///
+    /// # Safety
+    /// The string must not be freed for as long as the result is used.
+    #[inline]
+    pub unsafe fn as_bytes(&self) -> Option<&[u8]> {
+        // SAFETY: guaranteed by the caller.
+        unsafe { text(self.0.as_ptr().cast()) }
+    }
+
+    /// The string, or `None` for a missing value.
+    ///
+    /// # Safety
+    /// The string must not be freed for as long as the result is used.
+    #[inline]
+    pub unsafe fn as_str(&self) -> Option<&str> {
+        // SAFETY: guaranteed by the caller; elements hold valid UTF-8.
+        unsafe {
+            self.as_bytes()
+                .map(|text| std::str::from_utf8_unchecked(text))
+        }
+    }
+}
+
+/// Up to [`MAX_INLINE`] bytes with zeros behind them, such that the first byte is the
+/// lowest. This is faster than copying a number of bytes that is not known.
+#[inline]
+fn short_text(text: &[u8]) -> u128 {
+    let n = text.len();
+    // The two halves may overlap, where they are the same.
+    if let (Some(first), Some(last)) = (text.first_chunk(), text.last_chunk()) {
+        let (first, last) = (u64::from_le_bytes(*first), u64::from_le_bytes(*last));
+        u128::from(first) | u128::from(last) << (8 * (n - 8))
+    } else if let (Some(first), Some(last)) = (text.first_chunk(), text.last_chunk()) {
+        let (first, last) = (u32::from_le_bytes(*first), u32::from_le_bytes(*last));
+        u128::from(first) | u128::from(last) << (8 * (n - 4))
+    } else if n > 0 {
+        let byte = |i: usize| u128::from(text[i]) << (8 * i);
+        byte(0) | byte(n / 2) | byte(n - 1)
+    } else {
+        0
+    }
+}
+
+#[cold]
+fn out_of_memory() -> Error {
+    Error::memory("Failed to allocate string")
+}
+
+/// Borrows the UTF-8 bytes of the element at `item`; `None` if it is missing.
+///
+/// # Safety
+/// `item` must be a valid element, and neither it nor its string may be changed
+/// while the result is used.
+#[inline]
+pub unsafe fn text<'a>(item: *const u8) -> Option<&'a [u8]> {
+    // SAFETY: guaranteed by the caller. The tag tells where the bytes are.
+    unsafe {
+        let tag = *item.add(TAG);
+        if tag <= MAX_INLINE as u8 {
+            return Some(std::slice::from_raw_parts(item, tag as usize));
+        }
+        load(item)
+            .heap()
+            .map(|(ptr, len)| std::slice::from_raw_parts(ptr, len))
+    }
+}
+
+/// Borrows the string at `item`; `None` if it is missing.
+///
+/// # Safety
+/// As for [`text`].
+#[inline]
+pub unsafe fn get<'a>(item: *const u8) -> Option<&'a str> {
+    // SAFETY: guaranteed by the caller; elements hold valid UTF-8.
+    unsafe { text(item).map(|text| std::str::from_utf8_unchecked(text)) }
+}
+
+/// Replaces the element at `item` by a copy of `value`, or by a missing value.
+///
+/// # Safety
+/// `item` must be a valid, writable element. `value` may be the string it holds.
+pub unsafe fn set(item: *mut u8, value: Option<&str>) -> Result<()> {
+    let value = match value {
+        Some(text) => VString::new(text.as_bytes())?,
+        None => VString::MISSING,
+    };
+    // SAFETY: guaranteed by the caller.
+    unsafe { store(item, value) };
+    Ok(())
+}
+
+/// Reads the element at `item` without taking ownership.
+///
+/// # Safety
+/// `item` must be a valid element.
+#[inline]
+pub unsafe fn load(item: *const u8) -> VString {
+    // SAFETY: guaranteed by the caller.
+    unsafe { item.cast::<VString>().read_unaligned() }
+}
+
+/// Replaces the element at `item`, freeing the string it held.
+///
+/// # Safety
+/// `item` must be a valid, writable element, and `value` not owned elsewhere.
+#[inline]
+pub unsafe fn store(item: *mut u8, value: VString) {
+    // SAFETY: the element owns the string that is freed.
+    unsafe {
+        if let Some((ptr, _)) = load(item).heap() {
+            libc::free(ptr.cast());
+        }
+        item.cast::<VString>().write_unaligned(value);
+    }
+}
+
+/// Frees the string held by an element and leaves the empty string behind.
+///
+/// # Safety
+/// `item` must be a valid, writable element.
+#[inline]
+pub unsafe fn clear(item: *mut u8) {
+    // SAFETY: guaranteed by the caller.
+    unsafe { store(item, VString::EMPTY) }
+}
+
+/// An element of its own with the string at `item` (`NpyString_dup`).
+///
+/// # Safety
+/// `item` must be a valid element.
+#[inline]
+pub unsafe fn duplicate(item: *const u8) -> Result<VString> {
+    // SAFETY: guaranteed by the caller.
+    unsafe {
+        let original = load(item);
+        match original.heap() {
+            Some((ptr, len)) => VString::new(std::slice::from_raw_parts(ptr, len)),
+            None => Ok(original),
+        }
+    }
+}
+
+/// Gives a bitwise copy of an element its own copy of the string.
+///
+/// # Safety
+/// `item` must be a bitwise copy of a valid element.
+pub unsafe fn adopt_copy(item: *mut u8) {
+    // SAFETY: the original is valid, so its string can be read; the copy's
+    // pointer is replaced without being freed.
+    unsafe {
+        // Out of memory degrades to a missing value rather than aliasing.
+        let copy = duplicate(item).unwrap_or(VString::MISSING);
+        item.cast::<VString>().write_unaligned(copy);
+    }
+}
+
+/// Sets `n` elements to copies of `value`, which must not be one of them.
+///
+/// # Safety
+/// The elements must be valid and writable, and `value` be valid.
+pub unsafe fn fill(items: *mut u8, stride: isize, n: usize, value: &VString) -> Result<()> {
+    let mut p = items;
+    for _ in 0..n {
+        // SAFETY: guaranteed by the caller.
+        unsafe { store(p, duplicate(value.0.as_ptr().cast())?) };
+        p = p.wrapping_offset(stride);
+    }
+    Ok(())
+}
+
+/// Orders two elements that are not missing by code points
+/// (`NpyString_cmp`).
+///
+/// # Safety
+/// The strings must be valid.
+#[inline]
+pub(crate) unsafe fn compare_present(a: &VString, b: &VString) -> Ordering {
+    if a.is_inline() && b.is_inline() {
+        // Bytes that are not used are zero, so the length only decides if the
+        // shorter string is a prefix and the longer one continues with NULs.
+        return a.bits().swap_bytes().cmp(&b.bits().swap_bytes());
+    }
+    // SAFETY: guaranteed by the caller.
+    unsafe { a.as_bytes().cmp(&b.as_bytes()) }
+}
+
+/// Whether two elements that are not missing hold the same string.
+///
+/// # Safety
+/// The strings must be valid.
+#[inline]
+pub(crate) unsafe fn equal_present(a: &VString, b: &VString) -> bool {
+    if a.is_inline() || b.is_inline() {
+        // An inline string is never equal to a longer one, whose tag differs.
+        return a.0 == b.0;
+    }
+    // SAFETY: guaranteed by the caller.
+    unsafe { a.as_bytes() == b.as_bytes() }
+}
+
+/// Which element sorts first (`_compare` in `stringdtype/dtype.c`): strings in
+/// the order of their code points, after them missing values if they are like
+/// NaN. Of two of those the first is the larger one.
+///
+/// Fails for missing values that are neither strings nor like NaN.
+///
+/// # Safety
+/// Both must be valid elements of a dtype with these parameters. For elements of
+/// different dtypes, use their [common](VStringInfo::common) parameters.
+#[inline]
+pub unsafe fn compare(info: &VStringInfo, a: *const u8, b: *const u8) -> Result<Ordering> {
+    // SAFETY: guaranteed by the caller.
+    unsafe {
+        let (x, y) = (load(a), load(b));
+        if (x.tag() | y.tag()) & TAG_MISSING == 0 {
+            return Ok(compare_present(&x, &y));
+        }
+        compare_missing(info, x.as_bytes(), y.as_bytes())
+    }
+}
+
+#[cold]
+fn compare_missing(info: &VStringInfo, a: Option<&[u8]>, b: Option<&[u8]>) -> Result<Ordering> {
+    info.null_policy()
+        .compare(a, b)
+        .map_err(|error| Error::value(error.message().to_string()))
+}
+
+/// Truth value of an element (`nonzero`): missing values like NaN are true, as in
+/// Python; other missing values are false, even if a string stands for them.
+///
+/// # Safety
+/// `item` must be a valid element of a dtype with these parameters.
+#[inline]
+pub unsafe fn is_nonzero(info: &VStringInfo, item: *const u8) -> bool {
+    // SAFETY: guaranteed by the caller.
+    let item = unsafe { load(item) };
+    item.tag() != 0 && (!item.is_missing() || matches!(info.missing(), Missing::NanLike(_)))
+}
+
+/// Index of the first largest element (`argmax`), or the last missing value if
+/// they are like NaN. 0 without elements.
+///
+/// # Safety
+/// The elements must be valid and of a dtype with these parameters.
+pub unsafe fn argmax(
+    info: &VStringInfo,
+    items: *const u8,
+    stride: isize,
+    n: usize,
+) -> Result<usize> {
+    // SAFETY: guaranteed by the caller.
+    unsafe { arg_extremum(info, items, stride, n, Ordering::Greater) }
+}
+
+/// Index of the first smallest element (`argmin`). 0 without elements.
+///
+/// # Safety
+/// The elements must be valid and of a dtype with these parameters.
+pub unsafe fn argmin(
+    info: &VStringInfo,
+    items: *const u8,
+    stride: isize,
+    n: usize,
+) -> Result<usize> {
+    // SAFETY: guaranteed by the caller.
+    unsafe { arg_extremum(info, items, stride, n, Ordering::Less) }
+}
+
+unsafe fn arg_extremum(
+    info: &VStringInfo,
+    items: *const u8,
+    stride: isize,
+    n: usize,
+    wanted: Ordering,
+) -> Result<usize> {
+    let mut best = 0;
+    let mut best_item = items;
+    for i in 1..n {
+        let item = items.wrapping_offset(i as isize * stride);
+        // SAFETY: guaranteed by the caller.
+        if unsafe { compare(info, item, best_item)? } == wanted {
+            best = i;
+            best_item = item;
+        }
+    }
+    Ok(best)
+}
+
+/// Feeds an element into a hasher, such that equal strings hash equally and
+/// missing values all alike.
+///
+/// # Safety
+/// `item` must be a valid element.
+pub unsafe fn hash<H: Hasher>(item: *const u8, state: &mut H) {
+    // SAFETY: guaranteed by the caller.
+    unsafe { text(item) }.hash(state);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Owns some elements.
+    pub struct Items(Vec<VString>);
+
+    impl Items {
+        pub fn new(strings: &[Option<&str>]) -> Items {
+            let make = |s: &Option<&str>| {
+                s.map_or(VString::MISSING, |s| VString::new(s.as_bytes()).unwrap())
+            };
+            Items(strings.iter().map(make).collect())
+        }
+
+        fn item(&self, i: usize) -> *const u8 {
+            (&raw const self.0[i]).cast()
+        }
+    }
+
+    impl Drop for Items {
+        fn drop(&mut self) {
+            for item in &mut self.0 {
+                unsafe { clear((&raw mut *item).cast()) };
+            }
+        }
+    }
+
+    const TEXTS: [&str; 6] = [
+        "",
+        "short",
+        "exactly 15 byte",
+        "sixteen bytes ok",
+        "a considerably longer string",
+        "\0a\0",
+    ];
+
+    #[test]
+    fn elements_round_trip() {
+        for text in TEXTS {
+            let mut slot = VString::EMPTY;
+            let p = (&raw mut slot).cast::<u8>();
+            unsafe {
+                store(p, VString::new(text.as_bytes()).unwrap());
+                assert_eq!(get(p), Some(text));
+                let mut copy = load(p);
+                let q = (&raw mut copy).cast::<u8>();
+                adopt_copy(q);
+                clear(p);
+                assert_eq!(get(p), Some(""));
+                assert_eq!(get(q), Some(text));
+                // A string may be stored over itself.
+                set(q, get(q)).unwrap();
+                assert_eq!(get(q), Some(text));
+                set(q, None).unwrap();
+                assert_eq!(get(q), None);
+            }
+        }
+        assert!(VString::MISSING.is_missing());
+        assert!(unsafe { VString::MISSING.as_bytes() }.is_none());
+    }
+
+    #[test]
+    fn all_short_lengths() {
+        let text = "abcdefghijklmnopq";
+        for n in 0..text.len() {
+            let mut item = VString::new(&text.as_bytes()[..n]).unwrap();
+            assert_eq!(unsafe { item.as_str() }, Some(&text[..n]));
+            assert_eq!(item.is_inline(), n <= MAX_INLINE);
+            unsafe { clear((&raw mut item).cast()) };
+        }
+    }
+
+    #[test]
+    fn concatenation() {
+        for a in TEXTS {
+            for b in TEXTS {
+                let expected = [a, b].concat();
+                let items = Items::new(&[Some(a), Some(b)]);
+                let joined = unsafe { VString::join(&items.0[0], &items.0[1]) }.unwrap();
+                for mut joined in [VString::concat(a.as_bytes(), b.as_bytes()).unwrap(), joined] {
+                    unsafe {
+                        assert_eq!(joined.as_str(), Some(&*expected));
+                        clear((&raw mut joined).cast());
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn order_of_strings() {
+        // Prefixes, NULs at the end and in the middle, both sides of 15 bytes.
+        let texts = [
+            "",
+            "\0",
+            "\0\0",
+            "\0a",
+            "a",
+            "a\0",
+            "a\0\0",
+            "a\0b",
+            "aa",
+            "exactly 15 byte",
+            "exactly 15 bytE",
+            "exactly 15 byte\0",
+            "exactly 15 byte and more",
+            "exactly 15 byte and less",
+            "z",
+            "é",
+            "\u{10ffff}",
+        ];
+        let items = Items::new(&texts.map(Some));
+        let info = VStringInfo::default();
+        for (i, a) in texts.iter().enumerate() {
+            for (j, b) in texts.iter().enumerate() {
+                let (p, q) = (items.item(i), items.item(j));
+                assert_eq!(
+                    unsafe { compare(&info, p, q) }.unwrap(),
+                    a.cmp(b),
+                    "{a:?} {b:?}"
+                );
+                assert_eq!(
+                    unsafe { equal_present(&load(p), &load(q)) },
+                    a == b,
+                    "{a:?} {b:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn missing_values_in_searches() {
+        let items = Items::new(&[Some("b"), None, Some("a"), None]);
+        let run = |missing| {
+            let info = VStringInfo::without_host(missing, true);
+            let arg = |f: unsafe fn(&VStringInfo, *const u8, isize, usize) -> Result<usize>| {
+                unsafe { f(&info, items.item(0), ITEMSIZE as isize, 4) }.unwrap()
+            };
+            let nonzero = [0, 1, 2, 3].map(|i| unsafe { is_nonzero(&info, items.item(i)) });
+            (arg(argmax), arg(argmin), nonzero)
+        };
+        // Values from the reference.
+        assert_eq!(run(Missing::nan()), (3, 2, [true; 4]));
+        assert_eq!(
+            run(Missing::string("xx")),
+            (1, 2, [true, false, true, false])
+        );
+        assert_eq!(run(Missing::None), (0, 1, [true, false, true, false]));
+    }
+}

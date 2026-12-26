@@ -3,7 +3,7 @@
 //! Plain `malloc`/`calloc`, because the Python extension hands ownership of these
 //! blocks to `ndarray` objects, which may resize or free them later.
 
-use crate::dims::{Dims, checked_product};
+use crate::dims::Dims;
 use crate::dtype::DType;
 use crate::error::{Error, Result};
 use crate::flags::Order;
@@ -44,11 +44,15 @@ pub fn human_size(bytes: usize) -> String {
     if unit == 0 {
         return format!("{bytes} bytes");
     }
-    let text = match value {
-        v if v >= 100.0 => format!("{v:.0}."),
-        v if v >= 10.0 => format!("{v:.1}"),
-        v => format!("{v:.2}"),
-    };
+    // Three significant digits, counted after rounding, but never dropping any
+    // before the point (`%#.3g`).
+    let mut text = format!("{value:.2}");
+    if text.len() > 4 {
+        text = format!("{value:.1}");
+    }
+    if text.len() > 4 {
+        text = format!("{value:.0}.");
+    }
     format!("{text} {}", UNITS[unit])
 }
 
@@ -125,6 +129,8 @@ pub struct Allocated {
 // SAFETY: uniquely owned memory. Object elements follow the host's rules for
 // moving references between threads, which require its interpreter lock.
 unsafe impl Send for Allocated {}
+// SAFETY: shared access only exposes the description of the array.
+unsafe impl Sync for Allocated {}
 
 impl Allocated {
     /// Allocates without initialising. Elements that hold references start out
@@ -163,6 +169,7 @@ impl Allocated {
     /// strides must be a permutation of contiguous ones.
     pub fn with_strides(shape: &[isize], strides: &[isize], dtype: DType, zeroed: bool) -> Result<Allocated> {
         let nbytes = allocation_size(shape, dtype.itemsize())?;
+        let dtype = crate::vstring::claim(dtype)?;
         let buffer = if zeroed || dtype.needs_init() { Buffer::zeroed(nbytes) } else { Buffer::uninit(nbytes) }
             .map_err(|_| array_memory_error(shape, &dtype, nbytes))?;
         let no_strides: Dims;
@@ -203,6 +210,12 @@ impl std::ops::Deref for Allocated {
     }
 }
 
+impl std::borrow::Borrow<RawArray> for Allocated {
+    fn borrow(&self) -> &RawArray {
+        &self.raw
+    }
+}
+
 impl Drop for Allocated {
     fn drop(&mut self) {
         if self.raw.dtype.has_refs() {
@@ -224,18 +237,23 @@ pub fn allocation_size(shape: &[isize], itemsize: usize) -> Result<usize> {
             crate::MAXDIMS
         )));
     }
-    if shape.iter().any(|&d| d < 0) {
-        return Err(Error::value("negative dimensions are not allowed"));
-    }
-    let nonzero: Dims = shape.iter().copied().filter(|&d| d != 0).collect();
-    let nbytes = checked_product(&nonzero)
-        .and_then(|n| n.checked_mul(itemsize as isize))
-        .ok_or_else(|| {
+    let mut nbytes = itemsize as isize;
+    let mut is_empty = false;
+    for &dim in shape {
+        if dim == 0 {
+            is_empty = true;
+            continue;
+        }
+        if dim < 0 {
+            return Err(Error::value("negative dimensions are not allowed"));
+        }
+        nbytes = nbytes.checked_mul(dim).ok_or_else(|| {
             Error::value(
                 "array is too big; `arr.size * arr.dtype.itemsize` is larger than the maximum possible size.",
             )
         })?;
-    Ok(if nonzero.len() == shape.len() { nbytes as usize } else { 0 })
+    }
+    Ok(if is_empty { 0 } else { nbytes as usize })
 }
 
 #[cold]
@@ -277,7 +295,7 @@ pub fn sorted_stride_perm(strides: &[isize]) -> smallvec::SmallVec<[usize; 4]> {
 
 #[cfg(test)]
 mod tests {
-    use super::human_size;
+    use super::{allocation_size, human_size};
 
     #[test]
     fn sizes_read_like_numpys() {
@@ -287,5 +305,28 @@ mod tests {
         assert_eq!(human_size(1024 * 1024 - 1), "1.00 MiB");
         assert_eq!(human_size((1024.0 * 1024.0 * 123.4) as usize), "123. MiB");
         assert_eq!(human_size(1 << 60), "1.00 EiB");
+        assert_eq!(human_size(1152), "1.12 KiB");
+        assert_eq!(human_size(10_234), "9.99 KiB");
+        assert_eq!(human_size(10_239), "10.0 KiB");
+        assert_eq!(human_size(102_348), "99.9 KiB");
+        assert_eq!(human_size(102_399), "100. KiB");
+        assert_eq!(human_size(1023 * 1024), "1023. KiB");
+    }
+
+    #[test]
+    fn sizes_that_do_not_fit() {
+        const N: isize = 1 << 40;
+        let message = |shape: &[isize], itemsize| match allocation_size(shape, itemsize) {
+            Ok(size) => size.to_string(),
+            Err(error) => error.message().split(';').next().unwrap().to_owned(),
+        };
+        assert_eq!(message(&[3, 4], 8), "96");
+        assert_eq!(message(&[3, 0, 4], 8), "0");
+        assert_eq!(message(&[N, N, 0], 8), "array is too big");
+        // Items without bytes never need too much memory.
+        assert_eq!(message(&[N, N], 0), "0");
+        // The first problem counts.
+        assert_eq!(message(&[N, N, -1], 8), "array is too big");
+        assert_eq!(message(&[0, -1], 8), "negative dimensions are not allowed");
     }
 }

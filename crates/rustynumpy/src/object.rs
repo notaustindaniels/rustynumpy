@@ -4,6 +4,9 @@
 //! language. The Python extension installs a table of operations at start-up;
 //! until then, anything that needs to look inside an object fails cleanly.
 
+#[cfg(test)]
+pub(crate) mod testing;
+
 use crate::dtype::DType;
 use crate::error::{Error, Result};
 use std::ffi::c_void;
@@ -28,8 +31,20 @@ pub enum ObjUnary {
     Ceil,
     Trunc,
     /// Calls the method of this name with no arguments (`np.sin` on objects
-    /// calls `obj.sin()`).
-    Method(&'static str),
+    /// calls `obj.sin()`). If there is none, the error is the `TypeError` of
+    /// `PyUFunc_O_O_method`, which mentions the position of the object in the inner
+    /// loop, `index`.
+    Method {
+        name: &'static str,
+        index: usize,
+    },
+    /// Calls the method `conjugate`. Unlike with `Method`, it is an `AttributeError` if
+    /// there is none.
+    Conjugate,
+    /// The attribute `real`, or the object itself if there is none.
+    Real,
+    /// The attribute `imag`, or the integer 0 if there is none.
+    Imag,
 }
 
 /// Binary operations of the object loops.
@@ -49,11 +64,14 @@ pub enum ObjBinary {
     Xor,
     LogicalAnd,
     LogicalOr,
+    /// `Method("logical_xor")`
     LogicalXor,
     Maximum,
     Minimum,
     Gcd,
     Lcm,
+    /// Calls the method of this name of the first object with the second one. It is an
+    /// `AttributeError` if there is none.
     Method(&'static str),
 }
 
@@ -103,9 +121,13 @@ pub fn set_vtable(vtable: ObjectVTable) -> bool {
 /// The host's object operations, or an error in programs without a host.
 #[inline]
 pub fn vtable() -> Result<&'static ObjectVTable> {
-    VTABLE.get().ok_or_else(|| {
-        Error::type_("object arrays are only supported when running inside Python")
-    })
+    #[cfg(test)]
+    if testing::is_installed() {
+        return Ok(&testing::VTABLE);
+    }
+    VTABLE
+        .get()
+        .ok_or_else(|| Error::type_("object arrays are only supported when running inside Python"))
 }
 
 /// An owned reference to a host object, for the places where NumPy lets any

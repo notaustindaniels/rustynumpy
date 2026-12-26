@@ -1,0 +1,431 @@
+//! Loops of the generalised ufuncs `matmul`, `matvec`, `vecmat` and `vecdot`.
+//!
+//! Ported from `matmul.c.src`. The products of `float32`, `float64`, `complex64` and
+//! `complex128` go to the BLAS functions of [`crate::linalg_kernels`] under the same
+//! conditions as in NumPy, and otherwise, like those of all other types, to [`generic`].
+
+pub(super) mod generic;
+
+use super::dot::{blas_dot, without_stray_flags};
+use super::isa::{Adapter, Body, avx512, avx512_adapted, plain};
+use super::object;
+use crate::linalg_kernels::Scalar;
+use crate::linalg_kernels::blas::{self, Operand};
+use crate::math::{c64, c128, f16};
+use crate::ufunc::{Kernel, LoopFn};
+use generic::{Bool, Matrix, Multiply, Term};
+
+/// The loop of a ufunc whose operands are all of one type.
+pub(super) fn get(ufunc: &str, code: u8) -> Option<LoopFn> {
+    match code {
+        b'?' => for_any::<Bool>(ufunc),
+        b'b' | b'B' => for_any::<u8>(ufunc),
+        b'h' | b'H' => for_any::<u16>(ufunc),
+        b'i' | b'I' => for_any::<u32>(ufunc),
+        b'l' | b'L' if size_of::<std::ffi::c_long>() == 4 => for_any::<u32>(ufunc),
+        b'l' | b'L' | b'q' | b'Q' => for_any::<u64>(ufunc),
+        b'e' => for_any::<f16>(ufunc),
+        b'f' => for_blas::<f32>(ufunc),
+        b'd' | b'g' => for_blas::<f64>(ufunc),
+        b'F' => for_blas::<c64>(ufunc),
+        b'D' | b'G' => for_blas::<c128>(ufunc),
+        b'O' => object::product(ufunc),
+        _ => None,
+    }
+}
+
+fn for_any<T: Term>(ufunc: &str) -> Option<LoopFn> {
+    let multiply = Multiply::<T>::NEW;
+    Some(match ufunc {
+        "matmul" => avx512(multiply),
+        "matvec" => avx512_adapted::<Matvec, _>(multiply),
+        "vecmat" => avx512_adapted::<Vecmat, _>(multiply),
+        "vecdot" => avx512_adapted::<Vecdot, _>(multiply),
+        _ => return None,
+    })
+}
+
+fn for_blas<T: Scalar + Term<Sum = T>>(ufunc: &str) -> Option<LoopFn> {
+    Some(LoopFn::Kernel(match ufunc {
+        "matmul" => matmul::<T>,
+        "matvec" => matvec::<T>,
+        "vecmat" if T::COMPLEX => vecmat::<T, true>,
+        "vecmat" => vecmat::<T, false>,
+        "vecdot" if T::COMPLEX => vecdot::<T, true>,
+        "vecdot" => vecdot::<T, false>,
+        _ => return None,
+    }))
+}
+
+/// `(m,n),(n)->(m)` as a product with a matrix of one column.
+struct Matvec;
+
+impl Adapter for Matvec {
+    #[inline(always)]
+    unsafe fn adapt(args: &[*mut u8], dims: &[isize], steps: &[isize], run: Kernel) {
+        let &[outer, m, n] = dims.first_chunk().expect("two core dimensions");
+        let &[s0, s1, s2, is1_m, is1_n, is2_n, os_m] = steps.first_chunk().expect("four of them");
+        // SAFETY: forwarded from the caller.
+        unsafe {
+            run(
+                args,
+                &[outer, m, n, 1],
+                &[s0, s1, s2, is1_m, is1_n, is2_n, 0, os_m, 0],
+            )
+        }
+    }
+}
+
+/// `(n),(n,m)->(m)` as a product with a matrix of one row.
+struct Vecmat;
+
+impl Adapter for Vecmat {
+    #[inline(always)]
+    unsafe fn adapt(args: &[*mut u8], dims: &[isize], steps: &[isize], run: Kernel) {
+        let &[outer, n, m] = dims.first_chunk().expect("two core dimensions");
+        let &[s0, s1, s2, is1_n, is2_n, is2_m, os_m] = steps.first_chunk().expect("four of them");
+        // SAFETY: forwarded from the caller.
+        unsafe {
+            run(
+                args,
+                &[outer, 1, n, m],
+                &[s0, s1, s2, 0, is1_n, is2_n, is2_m, 0, os_m],
+            )
+        }
+    }
+}
+
+/// `(n),(n)->()` as a product of matrices with one row and one column.
+struct Vecdot;
+
+impl Adapter for Vecdot {
+    #[inline(always)]
+    unsafe fn adapt(args: &[*mut u8], dims: &[isize], steps: &[isize], run: Kernel) {
+        let &[outer, n] = dims.first_chunk().expect("one core dimension");
+        let &[s0, s1, s2, is1, is2] = steps.first_chunk().expect("two of them");
+        // SAFETY: forwarded from the caller.
+        unsafe { run(args, &[outer, 1, n, 1], &[s0, s1, s2, 0, is1, is2, 0, 0, 0]) }
+    }
+}
+
+/// Whether BLAS can use a matrix with these distances in bytes between its rows and
+/// between the `columns` elements of a row (`is_blasable2d`).
+fn has_blas_rows(rs: isize, cs: isize, columns: isize, size: isize) -> bool {
+    cs == size && rs % size == 0 && rs / size >= columns
+}
+
+/// Whether BLAS can use an `m` x `n` matrix as it is or transposed.
+fn suits_blas(rs: isize, cs: isize, m: isize, n: isize, size: isize) -> bool {
+    has_blas_rows(rs, cs, n, size) || has_blas_rows(cs, rs, m, size)
+}
+
+/// Whether the strides are such that BLAS can write a matrix without writing any element
+/// twice.
+fn is_writable(rs: isize, cs: isize, m: isize, n: isize, size: isize) -> bool {
+    let (inner, len, outer) = if rs.abs() < cs.abs() {
+        (rs.abs(), m, cs.abs())
+    } else {
+        (cs.abs(), n, rs.abs())
+    };
+    let apart = (inner != 0 || len == 1) && outer >= inner.saturating_mul(len);
+    apart && rs % size == 0 && cs % size == 0
+}
+
+/// How NumPy computes a product for given dimensions and strides.
+enum Method {
+    /// Without BLAS.
+    Generic,
+    InnerProduct,
+    VectorMatrix,
+    MatrixVector,
+    Matrices,
+}
+
+/// `@TYPE@_matmul`
+///
+/// # Safety
+/// See [`Kernel`].
+unsafe fn matmul<T: Scalar + Term<Sum = T>>(args: &[*mut u8], dims: &[isize], steps: &[isize]) {
+    let size = size_of::<T>() as isize;
+    let &[outer, m, n, p] = dims.first_chunk().expect("three core dimensions");
+    let &[s0, s1, s2, is1_m, is1_n, is2_n, is2_p, os_m, os_p] =
+        steps.first_chunk().expect("six of them");
+    let suits_blas_1 = || suits_blas(is1_m, is1_n, m, n, size);
+    let suits_blas_2 = || suits_blas(is2_n, is2_p, n, p, size);
+    let method = if m == 0 || n == 0 || p == 0 {
+        Method::Generic
+    } else if m == 1 && p == 1 {
+        Method::InnerProduct
+    } else if !is_writable(os_m, os_p, m, p, size) || n == 1 && (m == 1 || p == 1) {
+        Method::Generic
+    } else if m == 1 && suits_blas_2() && has_blas_rows(is1_n, size, 1, size) {
+        Method::VectorMatrix
+    } else if p == 1 && suits_blas_1() && has_blas_rows(is2_n, size, 1, size) {
+        Method::MatrixVector
+    } else if m == 1 || n == 1 || p == 1 {
+        Method::Generic
+    } else if [is1_m, is1_n, is2_n, is2_p]
+        .iter()
+        .all(|stride| stride % size == 0)
+    {
+        // NumPy copies matrices with other strides than BLAS accepts. Ours takes any.
+        Method::Matrices
+    } else {
+        Method::Generic
+    };
+    for i in 0..outer {
+        let a = args[0].wrapping_offset(i * s0);
+        let b = args[1].wrapping_offset(i * s1);
+        let c = args[2].wrapping_offset(i * s2);
+        // SAFETY: forwarded from the caller. The output does not overlap the inputs, and
+        // its elements are distinct if BLAS is used.
+        unsafe {
+            match method {
+                Method::Generic => generic::multiply::<T, 16>(
+                    (m as usize, n as usize, p as usize),
+                    Matrix::new(a, is1_m, is1_n),
+                    Matrix::new(b, is2_n, is2_p),
+                    Matrix::new(c, os_m, os_p),
+                ),
+                Method::InnerProduct => inner_product::<T, false>(a, is1_n, b, is2_n, c, n),
+                Method::VectorMatrix => gemv::<T>(b, is2_p, is2_n, a, is1_n, c, os_p, p, n),
+                Method::MatrixVector => gemv::<T>(a, is1_m, is1_n, b, is2_n, c, os_m, m, n),
+                Method::Matrices => {
+                    let (left, right) = (operand(a, is1_m, is1_n), operand(b, is2_n, is2_p));
+                    if a == b && m == p && is1_m == is2_p && is1_n == is2_n {
+                        // A matrix times its transpose, which is exactly symmetric.
+                        gram::<T>(left, c, os_m, os_p, m, n);
+                    } else {
+                        gemm::<T>(left, right, c, os_m, os_p, m, n, p);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Whether a matrix with these strides in bytes has a NaN.
+///
+/// # Safety
+/// Its elements must be valid for reads.
+unsafe fn has_nan<T: Scalar>(c: *const u8, rs: isize, cs: isize, m: isize, n: isize) -> bool {
+    (0..m).any(|i| {
+        let row = c.wrapping_offset(i * rs);
+        // SAFETY: guaranteed by the caller.
+        (0..n).any(|j| unsafe { row.wrapping_offset(j * cs).cast::<T>().read() }.has_nan())
+    })
+}
+
+/// A matrix whose strides in bytes are multiples of the size of an element.
+pub(crate) fn operand<T>(ptr: *const u8, rs: isize, cs: isize) -> Operand<T> {
+    let size = size_of::<T>() as isize;
+    Operand::new(ptr.cast(), rs / size, cs / size)
+}
+
+/// `y = A * x` for an `m` x `n` matrix (`@name@_gemv`).
+///
+/// # Safety
+/// See [`blas::gemv`]; the strides are in bytes and multiples of the size of an element.
+pub(crate) unsafe fn gemv<T: Scalar>(
+    a: *const u8,
+    rs: isize,
+    cs: isize,
+    x: *const u8,
+    sx: isize,
+    y: *mut u8,
+    sy: isize,
+    m: isize,
+    n: isize,
+) {
+    let size = size_of::<T>() as isize;
+    let (one, zero, a, incx, incy) = (
+        T::one(),
+        T::zero(),
+        operand(a, rs, cs),
+        sx / size,
+        sy / size,
+    );
+    // SAFETY: forwarded from the caller.
+    unsafe {
+        without_stray_flags::<T, _>(
+            || {
+                blas::gemv(
+                    m as usize,
+                    n as usize,
+                    one,
+                    a,
+                    x.cast(),
+                    incx,
+                    zero,
+                    y.cast(),
+                    incy,
+                )
+            },
+            |_| has_nan::<T>(y, 0, sy, 1, m),
+        )
+    }
+}
+
+/// `C = A * B` for an `m` x `n` matrix `A` and an `n` x `p` matrix `B`
+/// (`@name@_matmul_matrixmatrix`).
+///
+/// # Safety
+/// See [`blas::gemm`]; the strides are in bytes and multiples of the size of an element.
+pub(crate) unsafe fn gemm<T: Scalar>(
+    a: Operand<T>,
+    b: Operand<T>,
+    c: *mut u8,
+    rs: isize,
+    cs: isize,
+    m: isize,
+    n: isize,
+    p: isize,
+) {
+    let size = size_of::<T>() as isize;
+    let (one, zero, to, rsc, csc) = (T::one(), T::zero(), c.cast::<T>(), rs / size, cs / size);
+    let (rows, columns, terms) = (m as usize, p as usize, n as usize);
+    // SAFETY: forwarded from the caller.
+    unsafe {
+        without_stray_flags::<T, _>(
+            || blas::gemm(rows, columns, terms, one, a, b, zero, to, rsc, csc),
+            |_| has_nan::<T>(c, rs, cs, m, p),
+        )
+    }
+}
+
+/// `C = A * A^T` for an `m` x `n` matrix.
+///
+/// # Safety
+/// See [`blas::gram`]; the strides are in bytes and multiples of the size of an element.
+pub(crate) unsafe fn gram<T: Scalar>(
+    a: Operand<T>,
+    c: *mut u8,
+    rs: isize,
+    cs: isize,
+    m: isize,
+    n: isize,
+) {
+    let size = size_of::<T>() as isize;
+    let (to, rsc, csc) = (c.cast::<T>(), rs / size, cs / size);
+    // SAFETY: forwarded from the caller.
+    unsafe {
+        without_stray_flags::<T, _>(
+            || blas::gram(m as usize, n as usize, a, to, rsc, csc),
+            |_| has_nan::<T>(c, rs, cs, m, m),
+        )
+    }
+}
+
+/// Writes the product of a row and a column to `out`.
+///
+/// # Safety
+/// See [`DotFn`](super::dot::DotFn).
+unsafe fn inner_product<T: Scalar + Term<Sum = T>, const CONJUGATE: bool>(
+    a: *const u8,
+    sa: isize,
+    b: *const u8,
+    sb: isize,
+    out: *mut u8,
+    n: isize,
+) {
+    // SAFETY: forwarded from the caller.
+    let result = unsafe { blas_dot::<T, CONJUGATE>(a, sa, b, sb, out, n as usize) };
+    debug_assert!(result.is_ok());
+}
+
+/// `@TYPE@_matvec`
+///
+/// # Safety
+/// See [`Kernel`].
+unsafe fn matvec<T: Scalar + Term<Sum = T>>(args: &[*mut u8], dims: &[isize], steps: &[isize]) {
+    let size = size_of::<T>() as isize;
+    let &[outer, m, n] = dims.first_chunk().expect("two core dimensions");
+    let &[s0, s1, s2, is1_m, is1_n, is2_n, os_m] = steps.first_chunk().expect("four of them");
+    let use_blas = m > 1
+        && n > 1
+        && suits_blas(is1_m, is1_n, m, n, size)
+        && has_blas_rows(is2_n, size, 1, size)
+        && is_writable(os_m, 0, m, 1, size);
+    for i in 0..outer {
+        let a = args[0].wrapping_offset(i * s0);
+        let b = args[1].wrapping_offset(i * s1);
+        let c = args[2].wrapping_offset(i * s2);
+        // SAFETY: forwarded from the caller.
+        unsafe {
+            if use_blas {
+                gemv::<T>(a, is1_m, is1_n, b, is2_n, c, os_m, m, n);
+                continue;
+            }
+            for j in 0..m {
+                let (row, out) = (a.wrapping_offset(j * is1_m), c.wrapping_offset(j * os_m));
+                inner_product::<T, false>(row, is1_n, b, is2_n, out, n);
+            }
+        }
+    }
+}
+
+/// `@TYPE@_vecmat`, which conjugates the vector if it is complex.
+///
+/// # Safety
+/// See [`Kernel`].
+unsafe fn vecmat<T: Scalar + Term<Sum = T>, const CONJUGATE: bool>(
+    args: &[*mut u8],
+    dims: &[isize],
+    steps: &[isize],
+) {
+    let size = size_of::<T>() as isize;
+    let &[outer, n, m] = dims.first_chunk().expect("two core dimensions");
+    let &[s0, s1, s2, is1_n, is2_n, is2_m, os_m] = steps.first_chunk().expect("four of them");
+    let use_blas = m > 1
+        && n > 1
+        && suits_blas(is2_n, is2_m, n, m, size)
+        && has_blas_rows(is1_n, size, 1, size)
+        && is_writable(os_m, 0, m, 1, size);
+    for i in 0..outer {
+        let a = args[0].wrapping_offset(i * s0);
+        let b = args[1].wrapping_offset(i * s1);
+        let c = args[2].wrapping_offset(i * s2);
+        // SAFETY: forwarded from the caller.
+        unsafe {
+            if use_blas && !CONJUGATE {
+                gemv::<T>(b, is2_m, is2_n, a, is1_n, c, os_m, m, n);
+                continue;
+            }
+            if use_blas {
+                // The product with a vector cannot conjugate it, that with a matrix can.
+                let row = Operand {
+                    conj: true,
+                    ..operand::<T>(a, 0, is1_n)
+                };
+                let (m, n, matrix) = (m as usize, n as usize, operand(b, is2_n, is2_m));
+                let (one, zero) = (T::one(), T::zero());
+                blas::gemm(1, m, n, one, row, matrix, zero, c.cast(), 0, os_m / size);
+                continue;
+            }
+            for j in 0..m {
+                let (column, out) = (b.wrapping_offset(j * is2_m), c.wrapping_offset(j * os_m));
+                inner_product::<T, CONJUGATE>(a, is1_n, column, is2_n, out, n);
+            }
+        }
+    }
+}
+
+/// `@TYPE@_vecdot`, which conjugates the first vector if it is complex.
+///
+/// # Safety
+/// See [`Kernel`].
+unsafe fn vecdot<T: Scalar + Term<Sum = T>, const CONJUGATE: bool>(
+    args: &[*mut u8],
+    dims: &[isize],
+    steps: &[isize],
+) {
+    let &[outer, n] = dims.first_chunk().expect("one core dimension");
+    let &[s0, s1, s2, is1, is2] = steps.first_chunk().expect("two of them");
+    for i in 0..outer {
+        let a = args[0].wrapping_offset(i * s0);
+        let b = args[1].wrapping_offset(i * s1);
+        let c = args[2].wrapping_offset(i * s2);
+        // SAFETY: forwarded from the caller.
+        unsafe { inner_product::<T, CONJUGATE>(a, is1, b, is2, c, n) };
+    }
+}

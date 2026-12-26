@@ -10,6 +10,8 @@ macro_rules! bit_flags {
         #[repr(transparent)]
         pub struct $name(pub $repr);
 
+        // Private flags may not need everything.
+        #[allow(dead_code)]
         impl $name {
             pub const NONE: $name = $name(0);
             $($(#[$fdoc])* pub const $flag: $name = $name($value);)*
@@ -130,6 +132,20 @@ impl Casting {
     /// The weaker (less strict) of two safety levels (`PyArray_MinCastSafety`).
     pub fn min_safety(self, other: Casting) -> Casting {
         if self.level() > other.level() { self } else { other }
+    }
+}
+
+/// For the datetime kernels, which have the same rules.
+impl From<Casting> for rnp_datetime::unit::Casting {
+    fn from(casting: Casting) -> Self {
+        match casting {
+            Casting::No => Self::No,
+            Casting::Equiv => Self::Equiv,
+            Casting::Safe => Self::Safe,
+            Casting::SameKind => Self::SameKind,
+            Casting::Unsafe => Self::Unsafe,
+            Casting::SameValue => Self::SameValue,
+        }
     }
 }
 

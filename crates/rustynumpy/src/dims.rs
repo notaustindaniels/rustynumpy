@@ -6,6 +6,17 @@ use smallvec::SmallVec;
 /// A shape, a strides vector, or a list of axes. Signed like `npy_intp`.
 pub type Dims = SmallVec<[isize; 4]>;
 
+/// Copies a shape or strides. `clone` would do it number by number.
+#[inline]
+pub fn copy_dims(dims: &Dims) -> Dims {
+    if dims.spilled() {
+        return Dims::from_slice(dims);
+    }
+    // SAFETY: Up to four numbers are stored in the vector itself. Then it owns
+    // nothing else, and can be copied like an array.
+    unsafe { std::ptr::read(dims) }
+}
+
 /// The largest number of dimensions an array may have (`NPY_MAXDIMS`).
 pub const MAXDIMS: usize = 64;
 
@@ -77,11 +88,14 @@ pub fn index_out_of_bounds(index: isize, len: isize, axis: Option<usize>) -> Err
     })
 }
 
-/// Formats a shape like Python formats the tuple: `()`, `(3,)`, `(2,3)`.
-/// `convert_shape_to_string` puts no space after commas.
+/// Formats a shape for error messages: `()`, `(3,)`, `(2,3)`. Negative lengths
+/// stand for new axes; leading ones are left out (`convert_shape_to_string`).
 pub fn shape_string(shape: &[isize]) -> String {
+    let Some(first) = shape.iter().position(|&dim| dim >= 0) else {
+        return "()".to_owned();
+    };
     let mut s = String::from("(");
-    for (i, dim) in shape.iter().enumerate() {
+    for (i, dim) in shape[first..].iter().enumerate() {
         if i > 0 {
             s.push(',');
         }
@@ -91,10 +105,8 @@ pub fn shape_string(shape: &[isize]) -> String {
             s.push_str(&dim.to_string());
         }
     }
-    if shape.len() == 1 {
-        s.push(',');
-    }
-    s.push(')');
+    // This goes by all axes, not by those shown: `(newaxis, 3)` gives `(3)`.
+    s.push_str(if shape.len() == 1 { ",)" } else { ")" });
     s
 }
 
@@ -129,6 +141,16 @@ mod tests {
         assert_eq!(f_strides(&[2, 3, 4], 8).as_slice(), [8, 16, 48]);
         assert_eq!(c_strides(&[2, 0, 4], 8).as_slice(), [32, 32, 8]);
         assert!(c_strides(&[], 8).is_empty());
+    }
+
+    #[test]
+    fn shapes_in_messages() {
+        assert_eq!(shape_string(&[]), "()");
+        assert_eq!(shape_string(&[3]), "(3,)");
+        assert_eq!(shape_string(&[2, 3]), "(2,3)");
+        assert_eq!(shape_string(&[-1, -1]), "()");
+        assert_eq!(shape_string(&[-1, 3]), "(3)");
+        assert_eq!(shape_string(&[-1, 3, -1, 2]), "(3,newaxis,2)");
     }
 
     #[test]

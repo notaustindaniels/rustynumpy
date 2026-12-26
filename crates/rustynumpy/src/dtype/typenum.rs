@@ -1,42 +1,47 @@
 //! Type numbers (`NPY_TYPES`) and their static properties.
 
+use super::user::UserType;
 use std::ffi::{c_int, c_long, c_longlong, c_short};
 use std::mem::{align_of, size_of};
 
-/// NumPy's type numbers. `Long` and `LongLong` stay distinct even where they
-/// have the same size, because NumPy exposes them as different scalar types.
+/// NumPy's type numbers, in their order. `Long` and `LongLong` stay distinct even where
+/// they have the same size, because NumPy exposes them as different scalar types.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
-#[repr(u16)]
 pub enum TypeNum {
-    Bool = 0,
-    Byte = 1,
-    UByte = 2,
-    Short = 3,
-    UShort = 4,
-    Int = 5,
-    UInt = 6,
-    Long = 7,
-    ULong = 8,
-    LongLong = 9,
-    ULongLong = 10,
-    Float = 11,
-    Double = 12,
+    Bool,
+    Byte,
+    UByte,
+    Short,
+    UShort,
+    Int,
+    UInt,
+    Long,
+    ULong,
+    LongLong,
+    ULongLong,
+    Float,
+    Double,
     /// Rust has no 80-bit or 128-bit float, so this has the layout of `f64`,
     /// as NumPy itself does with MSVC and on 64-bit ARM macOS.
-    LongDouble = 13,
-    CFloat = 14,
-    CDouble = 15,
-    CLongDouble = 16,
-    Object = 17,
-    String = 18,
-    Unicode = 19,
-    Void = 20,
-    Datetime = 21,
-    Timedelta = 22,
-    Half = 23,
+    LongDouble,
+    CFloat,
+    CDouble,
+    CLongDouble,
+    Object,
+    String,
+    Unicode,
+    Void,
+    Datetime,
+    Timedelta,
+    Half,
     /// `numpy.dtypes.StringDType`.
-    VString = 2056,
+    VString,
+    /// A class from [`user::register`](super::user::register).
+    User(UserType),
 }
+
+/// `NPY_VSTRING`
+const VSTRING_NUMBER: i32 = 2056;
 
 const LONG_IS_64: bool = size_of::<c_long>() == 8;
 
@@ -47,8 +52,16 @@ impl TypeNum {
     pub const UINT16: TypeNum = TypeNum::UShort;
     pub const INT32: TypeNum = TypeNum::Int;
     pub const UINT32: TypeNum = TypeNum::UInt;
-    pub const INT64: TypeNum = if LONG_IS_64 { TypeNum::Long } else { TypeNum::LongLong };
-    pub const UINT64: TypeNum = if LONG_IS_64 { TypeNum::ULong } else { TypeNum::ULongLong };
+    pub const INT64: TypeNum = if LONG_IS_64 {
+        TypeNum::Long
+    } else {
+        TypeNum::LongLong
+    };
+    pub const UINT64: TypeNum = if LONG_IS_64 {
+        TypeNum::ULong
+    } else {
+        TypeNum::ULongLong
+    };
     pub const FLOAT16: TypeNum = TypeNum::Half;
     pub const FLOAT32: TypeNum = TypeNum::Float;
     pub const FLOAT64: TypeNum = TypeNum::Double;
@@ -75,20 +88,109 @@ impl TypeNum {
     pub const ALL: [TypeNum; 25] = {
         use TypeNum::*;
         [
-            Bool, Byte, UByte, Short, UShort, Int, UInt, Long, ULong, LongLong, ULongLong, Float,
-            Double, LongDouble, CFloat, CDouble, CLongDouble, Object, String, Unicode, Void,
-            Datetime, Timedelta, Half, VString,
+            Bool,
+            Byte,
+            UByte,
+            Short,
+            UShort,
+            Int,
+            UInt,
+            Long,
+            ULong,
+            LongLong,
+            ULongLong,
+            Float,
+            Double,
+            LongDouble,
+            CFloat,
+            CDouble,
+            CLongDouble,
+            Object,
+            String,
+            Unicode,
+            Void,
+            Datetime,
+            Timedelta,
+            Half,
+            VString,
         ]
     };
 
-    pub const fn from_i32(num: i32) -> Option<TypeNum> {
-        if num >= 0 && num < Self::NTYPES_LEGACY as i32 {
-            Some(Self::ALL[num as usize])
-        } else if num == TypeNum::VString as i32 {
-            Some(TypeNum::VString)
-        } else {
-            None
+    /// The position in [`TypeNum::ALL`]. User-defined types have none.
+    #[inline]
+    pub const fn index(self) -> Option<usize> {
+        use TypeNum::*;
+        Some(match self {
+            Bool => 0,
+            Byte => 1,
+            UByte => 2,
+            Short => 3,
+            UShort => 4,
+            Int => 5,
+            UInt => 6,
+            Long => 7,
+            ULong => 8,
+            LongLong => 9,
+            ULongLong => 10,
+            Float => 11,
+            Double => 12,
+            LongDouble => 13,
+            CFloat => 14,
+            CDouble => 15,
+            CLongDouble => 16,
+            Object => 17,
+            String => 18,
+            Unicode => 19,
+            Void => 20,
+            Datetime => 21,
+            Timedelta => 22,
+            Half => 23,
+            VString => 24,
+            User(_) => return None,
+        })
+    }
+
+    /// A small number that no other type has.
+    pub(crate) const fn code(self) -> u32 {
+        match (self, self.index()) {
+            (_, Some(index)) => index as u32,
+            (TypeNum::User(user), None) => Self::ALL.len() as u32 + user.index() as u32,
+            (_, None) => unreachable!(),
         }
+    }
+
+    /// `dtype.num`
+    pub fn number(self) -> i32 {
+        match (self, self.index()) {
+            (TypeNum::User(user), _) => user.number(),
+            (TypeNum::VString, _) => VSTRING_NUMBER,
+            (_, index) => index.map_or(-1, |index| index as i32),
+        }
+    }
+
+    /// The type with this `dtype.num`.
+    pub fn from_number(number: i32) -> Option<TypeNum> {
+        match usize::try_from(number) {
+            Ok(index) if index < Self::NTYPES_LEGACY => Some(Self::ALL[index]),
+            _ if number == VSTRING_NUMBER => Some(TypeNum::VString),
+            _ => UserType::from_number(number).map(TypeNum::User),
+        }
+    }
+
+    /// Whether the class is of the old kind (`NPY_DT_is_legacy`), like all but `StringDType`
+    /// and some user-defined ones.
+    #[inline]
+    pub fn is_legacy(self) -> bool {
+        match self {
+            TypeNum::VString => false,
+            TypeNum::User(user) => user.class().is_legacy(),
+            _ => true,
+        }
+    }
+
+    #[inline]
+    pub const fn is_user(self) -> bool {
+        matches!(self, TypeNum::User(_))
     }
 
     /// Resolves a one-character type code (`dtype.char`), including the
@@ -126,7 +228,7 @@ impl TypeNum {
         })
     }
 
-    /// `dtype.char`.
+    /// `dtype.char`, or 0 for user-defined types; see [`DType::char`](super::DType::char).
     pub const fn char(self) -> u8 {
         match self {
             TypeNum::Bool => b'?',
@@ -154,10 +256,12 @@ impl TypeNum {
             TypeNum::Timedelta => b'm',
             TypeNum::Half => b'e',
             TypeNum::VString => b'T',
+            TypeNum::User(_) => 0,
         }
     }
 
-    /// `dtype.kind`.
+    /// `dtype.kind`, or 0 for user-defined types, which are not numbers even if their kind is
+    /// that of a number. See [`DType::kind`](super::DType::kind).
     pub const fn kind(self) -> u8 {
         use TypeNum::*;
         match self {
@@ -173,10 +277,11 @@ impl TypeNum {
             Datetime => b'M',
             Timedelta => b'm',
             VString => b'T',
+            User(_) => 0,
         }
     }
 
-    /// Element size in bytes; 0 for the flexible types.
+    /// Element size in bytes; 0 for the flexible and user-defined types.
     pub const fn itemsize(self) -> usize {
         use TypeNum::*;
         match self {
@@ -194,6 +299,7 @@ impl TypeNum {
             String | Unicode | Void => 0,
             Datetime | Timedelta => 8,
             VString => 16,
+            User(_) => 0,
         }
     }
 
@@ -212,6 +318,7 @@ impl TypeNum {
             Unicode => 4,
             Datetime | Timedelta => align_of::<i64>(),
             VString => align_of::<usize>(),
+            User(_) => 1,
         }
     }
 
@@ -299,6 +406,7 @@ impl TypeNum {
                 | TypeNum::String
                 | TypeNum::Void
                 | TypeNum::VString
+                | TypeNum::User(_)
         )
     }
 
@@ -337,7 +445,8 @@ impl TypeNum {
         }
     }
 
-    /// Name of the scalar type (`np.float64.__name__`).
+    /// Name of the scalar type (`np.float64.__name__`). User-defined types have names of their
+    /// own.
     pub const fn scalar_name(self) -> &'static str {
         match self {
             TypeNum::Bool => "bool",
@@ -346,22 +455,46 @@ impl TypeNum {
             TypeNum::Short => "int16",
             TypeNum::UShort => "uint16",
             TypeNum::Int => {
-                if LONG_IS_64 { "int32" } else { "intc" }
+                if LONG_IS_64 {
+                    "int32"
+                } else {
+                    "intc"
+                }
             }
             TypeNum::UInt => {
-                if LONG_IS_64 { "uint32" } else { "uintc" }
+                if LONG_IS_64 {
+                    "uint32"
+                } else {
+                    "uintc"
+                }
             }
             TypeNum::Long => {
-                if LONG_IS_64 { "int64" } else { "int32" }
+                if LONG_IS_64 {
+                    "int64"
+                } else {
+                    "int32"
+                }
             }
             TypeNum::ULong => {
-                if LONG_IS_64 { "uint64" } else { "uint32" }
+                if LONG_IS_64 {
+                    "uint64"
+                } else {
+                    "uint32"
+                }
             }
             TypeNum::LongLong => {
-                if LONG_IS_64 { "longlong" } else { "int64" }
+                if LONG_IS_64 {
+                    "longlong"
+                } else {
+                    "int64"
+                }
             }
             TypeNum::ULongLong => {
-                if LONG_IS_64 { "ulonglong" } else { "uint64" }
+                if LONG_IS_64 {
+                    "ulonglong"
+                } else {
+                    "uint64"
+                }
             }
             TypeNum::Half => "float16",
             TypeNum::Float => "float32",
@@ -377,6 +510,7 @@ impl TypeNum {
             TypeNum::Datetime => "datetime64",
             TypeNum::Timedelta => "timedelta64",
             TypeNum::VString => "str",
+            TypeNum::User(_) => "generic",
         }
     }
 }
@@ -388,10 +522,12 @@ mod tests {
     #[test]
     fn numbers_and_chars_round_trip() {
         for t in TypeNum::ALL {
-            assert_eq!(TypeNum::from_i32(t as i32), Some(t));
+            assert_eq!(TypeNum::from_number(t.number()), Some(t));
+            assert_eq!(TypeNum::ALL[t.index().unwrap()], t);
             assert_eq!(TypeNum::from_char(t.char()), Some(t));
         }
-        assert_eq!(TypeNum::from_i32(24), None);
-        assert_eq!(TypeNum::from_i32(-1), None);
+        assert_eq!(TypeNum::VString.number(), 2056);
+        assert_eq!(TypeNum::from_number(24), None);
+        assert_eq!(TypeNum::from_number(-1), None);
     }
 }

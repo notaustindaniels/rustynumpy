@@ -2,15 +2,45 @@
 //! reordering and merging, casting through buffers, reductions, overlap
 //! detection and allocation of missing operands.
 //!
-//! A port of `nditer_constr.c`, `nditer_api.c` and `nditer_templ.c.src`. Methods
-//! are named after the `NpyIter_*` functions.
+//! A port of `nditer_impl.h`, `nditer_constr.c`, `nditer_api.c`,
+//! `nditer_templ.c.src` and the parts of `nditer_pywrap.c` that do not depend on
+//! Python. Methods are named after the `NpyIter_*` functions.
+//!
+//! * `construct`: checking the arguments, broadcasting, choosing dtypes.
+//! * `operands`: allocating and copying arrays, and writing copies back.
+//! * `axes`: order and direction of the axes, and merging them.
+//! * `buffers`: buffered iteration.
+//! * `next`: advancing.
+//! * `control`: moving the iterator, and changes after its construction.
+//! * `nested`: iterators for nested loops, and names of flags.
+
+mod axes;
+mod buffers;
+mod construct;
+mod control;
+mod debug;
+mod nested;
+mod next;
+mod operands;
+mod state;
+#[cfg(test)]
+mod tests;
+
+pub use nested::{NestedAxes, nested_iters};
 
 use crate::alloc::Allocated;
-use crate::dtype::DType;
-use crate::error::Result;
-use crate::flags::{Casting, Order, bit_flags};
+use crate::dims::Dims;
+use crate::dtype::{DType, ItemFlags, TypeNum};
+use crate::error::{Error, Result};
+use crate::flags::bit_flags;
+use crate::object::ObjPtr;
 use crate::raw::RawArray;
 use crate::transfer::LoopFlags;
+use axes::original_axis;
+use operands::Backing;
+use smallvec::SmallVec;
+use state::{ItFlags, OpItFlags, State};
+use std::sync::Arc;
 
 bit_flags! {
     /// Global iterator flags, with the values of `NPY_ITER_*`.
@@ -64,20 +94,34 @@ pub struct IterOperand {
     pub dtype: Option<DType>,
 }
 
+/// Finds the instance of a class of dtypes that an object needs, which only the host
+/// can know. For `TypeNum::String` that is one with room for `str(object)`, for
+/// example.
+pub type DiscoverDType<'a> = dyn Fn(ObjPtr, TypeNum) -> Result<DType> + 'a;
+
 /// The rarely needed arguments of `NpyIter_AdvancedNew`.
 #[derive(Clone, Copy, Default)]
 pub struct IterOptions<'a> {
     /// For each operand, which of its axes each iterator axis walks: an axis
     /// number, -1 for a new axis, or [`reduction_axis`]`(n)`. `None` for default
-    /// broadcasting.
+    /// broadcasting. Needs `oa_ndim`.
     pub op_axes: Option<&'a [Option<&'a [i32]>]>,
     /// Shape of the iterator, with -1 for axes to infer. Needs `op_axes`.
     pub itershape: Option<&'a [isize]>,
     /// Number of elements per buffer; 0 for the default.
     pub buffer_size: usize,
-    /// How each operand is accessed inside a buffered reduction's core loop and
-    /// similar special cases belong to the implementation, not here.
+    /// The number of iterator axes, which is the length of each entry of
+    /// `op_axes` and of `itershape`. `None` (-1 in C) if neither is given: then it
+    /// is that of the operand with the most dimensions.
     pub oa_ndim: Option<usize>,
+    /// Needed to iterate over arrays of objects with a requested dtype that leaves
+    /// something open, such as `'S'` (`PyArray_AdaptDescriptorToArray`).
+    pub discover_dtype: Option<&'a DiscoverDType<'a>>,
+    /// Something that identifies the array object of each operand, such as its
+    /// address, if several operands may be the same object. The values for missing
+    /// operands do not matter. An object can be the target of only one temporary
+    /// copy.
+    pub objects: Option<&'a [usize]>,
 }
 
 /// Marks an axis an output is explicitly reduced over (`NPY_ITER_REDUCTION_AXIS`).
@@ -89,16 +133,15 @@ pub const fn reduction_axis(axis: i32) -> i32 {
 pub const DEFAULT_BUFFER_SIZE: usize = 8192;
 
 /// Where an operand of a finished iterator construction lives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OperandKind {
     /// The array that was passed in.
     Original,
-    /// A new array for a missing operand.
+    /// A new array for a missing operand, also for a virtual one.
     Allocated,
     /// A temporary copy of the array that was passed in. If `write_back` is set
     /// its contents are copied back when the iterator is closed.
     Copied { write_back: bool },
-    /// No array at all.
-    Virtual,
 }
 
 /// See the [module documentation](self).
@@ -116,140 +159,360 @@ pub enum OperandKind {
 /// }
 /// iter.close()?;
 /// ```
+///
+/// The last line is what writes the remaining buffers and temporary copies back.
+/// Without it, when an error made the caller return early, they are discarded.
 pub struct NdIter {
-    _private: (),
+    /// Boxed, so that an iterator is cheap to move.
+    state: Box<State>,
 }
 
-#[allow(unused_variables)]
+// SAFETY: The contract of `new` covers all threads that use the iterator. What it
+// owns can be sent to other threads, and it is only changed through `&mut self`.
+unsafe impl Send for NdIter {}
+// SAFETY: as above.
+unsafe impl Sync for NdIter {}
+
 impl NdIter {
-    /// `NpyIter_AdvancedNew`
-    ///
-    /// # Safety
-    /// The operands must be valid for the accesses their flags announce until
-    /// the iterator is closed.
-    pub unsafe fn new(
-        ops: &[IterOperand],
-        flags: IterFlags,
-        order: Order,
-        casting: Casting,
-        options: IterOptions<'_>,
-    ) -> Result<NdIter> {
-        todo!()
-    }
-
-    /// Advances to the next element or inner loop. False when finished. Can fail
-    /// because buffers are filled and flushed here.
+    /// Advances to the next element, or to the next inner loop with an external
+    /// loop. False when finished; the iterator must be reset then. Can fail
+    /// because buffers are written back and filled here, which casts elements.
+    /// Going on after an error is possible, but the current elements have
+    /// unspecified values until the buffers are filled again.
+    #[inline]
     pub fn iternext(&mut self) -> Result<bool> {
-        todo!()
+        // SAFETY: `choose_advance` was called after the last change, and `new`
+        // requires the operands to be valid.
+        unsafe { (self.state.advance)(&mut self.state) }
     }
 
-    /// Pointers to the current elements (`NpyIter_GetDataPtrArray`).
+    /// Pointers to the current elements (`NpyIter_GetDataPtrArray`). They can point
+    /// into buffers. Not valid before the first [`reset`](Self::reset) if the
+    /// allocation of buffers was delayed.
+    #[inline]
     pub fn data_ptrs(&self) -> &[*mut u8] {
-        todo!()
+        &self.state.user_ptrs()[..self.state.nop]
+    }
+
+    /// Pointers to the first elements in the order of iteration, always in the
+    /// operands (`NpyIter_GetInitialDataPtrArray`).
+    pub fn initial_data_ptrs(&self) -> &[*mut u8] {
+        &self.state.reset_ptrs[..self.state.nop]
     }
 
     /// Number of elements the inner loop has to process
-    /// (`*NpyIter_GetInnerLoopSizePtr`).
+    /// (`*NpyIter_GetInnerLoopSizePtr`). For external loops only.
+    #[inline]
     pub fn inner_size(&self) -> isize {
-        todo!()
+        match &self.state.buffers {
+            Some(buffers) => buffers.size,
+            None => self.state.axes.shape(0),
+        }
     }
 
-    /// `NpyIter_GetInnerStrideArray`
+    /// Distance between the elements in the inner loop
+    /// (`NpyIter_GetInnerStrideArray`).
+    #[inline]
     pub fn inner_strides(&self) -> &[isize] {
-        todo!()
+        match &self.state.buffers {
+            Some(buffers) => &buffers.strides,
+            None => &self.state.axes.strides(0)[..self.state.nop],
+        }
     }
 
     /// The inner strides that are the same for every inner loop, `None` for the
-    /// others (`NpyIter_GetInnerFixedStrideArray`).
-    pub fn inner_fixed_strides(&self) -> smallvec::SmallVec<[Option<isize>; 4]> {
-        todo!()
+    /// others (`NpyIter_GetInnerFixedStrideArray`). Since NumPy 2.3 all of them
+    /// are.
+    pub fn inner_fixed_strides(&self) -> SmallVec<[Option<isize>; 4]> {
+        self.inner_strides().iter().copied().map(Some).collect()
     }
 
+    /// The number of elements, or -1 if it does not fit into an `isize`
+    /// (`NpyIter_GetIterSize`). The latter is possible with a multi-index, as long
+    /// as axes may still be removed.
     pub fn iter_size(&self) -> isize {
-        todo!()
+        self.state.itersize
     }
 
     pub fn ndim(&self) -> usize {
-        todo!()
+        self.state.ndim
     }
 
     pub fn nop(&self) -> usize {
-        todo!()
+        self.state.nop
     }
 
-    /// The iteration shape, in C order of the original axes.
-    pub fn shape(&self) -> Result<crate::dims::Dims> {
-        todo!()
+    /// The shape of the iteration (`NpyIter_GetShape`): with a multi-index in the
+    /// order of the original axes. Without one the original axes are unknown, and
+    /// these are the axes of the iterator, fastest first.
+    pub fn shape(&self) -> Dims {
+        let iter = &*self.state;
+        let mut shape = Dims::from_elem(0, iter.ndim);
+        for axis in 0..iter.ndim {
+            let to = if self.has_multi_index() {
+                original_axis(&iter.perm, axis, iter.ndim).0 as usize
+            } else {
+                axis
+            };
+            shape[to] = iter.axes.shape(axis);
+        }
+        shape
     }
 
-    /// The dtypes elements are presented in.
+    /// The position along each of the original axes
+    /// (`NpyIter_GetGetMultiIndex`). With buffers it is the position of the
+    /// buffers' first element.
+    pub fn multi_index(&self) -> Result<Dims> {
+        let iter = &*self.state;
+        if !self.has_multi_index() {
+            return Err(Error::value(
+                "Cannot retrieve a GetMultiIndex function for an iterator that doesn't track a \
+                 multi-index.",
+            ));
+        }
+        if self.has_delayed_buffers() {
+            return Err(Error::value(
+                "Cannot retrieve a GetMultiIndex function for an iterator that used DELAY_BUFALLOC \
+                 before a Reset call",
+            ));
+        }
+        let mut index = Dims::from_elem(0, iter.ndim);
+        iter.current_multi_index(&mut index);
+        Ok(index)
+    }
+
+    /// The flat index of the current element, if one is tracked
+    /// (`*NpyIter_GetIndexPtr`). With buffers it is the index of the buffers' first
+    /// element.
+    pub fn index(&self) -> Option<isize> {
+        self.has_index()
+            .then(|| self.state.user_ptrs()[self.state.nop] as isize)
+    }
+
+    /// The dtypes elements are presented in (`NpyIter_GetDescrArray`).
     pub fn dtypes(&self) -> &[DType] {
-        todo!()
+        &self.state.dtypes
     }
 
-    /// The array behind an operand: the one passed in, or its replacement.
+    /// The array behind an operand: the one passed in, or its replacement
+    /// (`NpyIter_GetOperandArray`).
     pub fn operand(&self, i: usize) -> Option<&RawArray> {
-        todo!()
+        self.state.array(i)
     }
 
     pub fn operand_kind(&self, i: usize) -> OperandKind {
-        todo!()
+        match self.state.operands[i]
+            .as_ref()
+            .map(|operand| &operand.backing)
+        {
+            Some(Backing::Allocated(_)) => OperandKind::Allocated,
+            Some(Backing::Copied { write_back, .. }) => OperandKind::Copied {
+                write_back: write_back.is_some(),
+            },
+            Some(Backing::Original) | None => OperandKind::Original,
+        }
     }
 
-    /// Hands over an operand the iterator allocated.
+    /// Hands over the memory of an operand that the iterator allocated, either for
+    /// a missing one or for a temporary copy. `None` for the caller's own arrays,
+    /// if it was handed over already, or if a copy of the iterator shares it.
+    ///
+    /// The iterator goes on using the memory, see the contract of
+    /// [`new`](Self::new).
     pub fn take_allocated(&mut self, i: usize) -> Option<Allocated> {
-        todo!()
+        let memory = match &mut self.state.operands[i].as_mut()?.backing {
+            Backing::Original => return None,
+            Backing::Allocated(memory) | Backing::Copied { memory, .. } => memory,
+        };
+        match Arc::try_unwrap(memory.take()?) {
+            Ok(allocated) => Some(allocated),
+            Err(shared) => {
+                *memory = Some(shared);
+                None
+            }
+        }
     }
 
-    /// Whether running the iterator needs the host interpreter
-    /// (`NpyIter_IterationNeedsAPI`).
+    /// An array with the elements of an operand and the axes of the iterator,
+    /// slowest first (`NpyIter_GetIterView`).
+    pub fn iter_view(&self, i: usize) -> Result<RawArray> {
+        let iter = &*self.state;
+        let Some(Some(operand)) = iter.operands.get(i) else {
+            return Err(Error::index(
+                "index provided for an iterator view was out of bounds",
+            ));
+        };
+        if self.is_buffered() {
+            return Err(Error::value(
+                "cannot provide an iterator view when buffering is enabled",
+            ));
+        }
+        if operand.placeholder.is_some() {
+            return Err(Error::value(
+                "cannot provide an iterator view of an operand without elements",
+            ));
+        }
+        let axes = (0..iter.ndim).rev();
+        let shape: Dims = axes.clone().map(|axis| iter.axes.shape(axis)).collect();
+        let strides: Dims = axes.map(|axis| iter.axes.strides(axis)[i]).collect();
+        let dtype = operand.array.dtype.clone();
+        Ok(RawArray::new(
+            iter.reset_ptrs[i],
+            &shape,
+            &strides,
+            dtype,
+            self.is_written(i),
+        ))
+    }
+
+    /// The strides of all operands along an axis (`NpyIter_GetAxisStrideArray`),
+    /// which is one of the original axes with a multi-index, and one of the
+    /// iterator's otherwise, fastest first.
+    pub fn axis_strides(&self, axis: usize) -> Result<&[isize]> {
+        let iter = &*self.state;
+        if axis >= iter.ndim {
+            return Err(Error::value(
+                "axis out of bounds in iterator GetStrideAxisArray",
+            ));
+        }
+        let position = if self.has_multi_index() {
+            (0..iter.ndim).find(|&i| original_axis(&iter.perm, i, iter.ndim).0 == axis as isize)
+        } else {
+            Some(axis)
+        };
+        match position {
+            Some(position) => Ok(&iter.axes.strides(position)[..iter.nop]),
+            None => Err(Error::runtime("internal error in iterator perm")),
+        }
+    }
+
+    /// Strides for an array of the iterator's shape that is laid out in the order
+    /// of iteration, with `itemsize` bytes per element
+    /// (`NpyIter_CreateCompatibleStrides`).
+    pub fn create_compatible_strides(&self, itemsize: isize) -> Result<Dims> {
+        let iter = &*self.state;
+        if !self.has_multi_index() {
+            return Err(Error::runtime(
+                "Iterator CreateCompatibleStrides may only be called if a multi-index is being tracked",
+            ));
+        }
+        let mut stride = itemsize;
+        let mut strides = Dims::from_elem(0, iter.ndim);
+        for axis in 0..iter.ndim {
+            let (original, flipped) = original_axis(&iter.perm, axis, iter.ndim);
+            if flipped {
+                return Err(Error::runtime(
+                    "Iterator CreateCompatibleStrides may only be called if DONT_NEGATE_STRIDES was used \
+                     to prevent reverse iteration of an axis",
+                ));
+            }
+            strides[original as usize] = stride;
+            stride = stride.wrapping_mul(iter.axes.shape(axis));
+        }
+        Ok(strides)
+    }
+
+    /// Whether iterating needs the host interpreter.
     pub fn needs_host(&self) -> bool {
-        todo!()
+        self.state.transfer_flags.contains(LoopFlags::NEEDS_HOST) || self.has_host_dtypes()
     }
 
-    /// Combined flags of all casts (`NpyIter_GetTransferFlags`).
+    /// Whether iterating needs the Python API in NumPy
+    /// (`NpyIter_IterationNeedsAPI`), which is what `np.nditer.iterationneedsapi`
+    /// tells. NumPy's casts need it more often than those here: only
+    /// [`needs_host`](Self::needs_host) counts for what may be done without the
+    /// interpreter lock.
+    pub fn iteration_needs_api(&self) -> bool {
+        self.state.needs_api_in_numpy || self.has_host_dtypes()
+    }
+
+    fn has_host_dtypes(&self) -> bool {
+        let host_flags = ItemFlags::REFCOUNT | ItemFlags::IS_POINTER | ItemFlags::NEEDS_PYAPI;
+        self.state
+            .dtypes
+            .iter()
+            .any(|dtype| dtype.flags().intersects(host_flags))
+    }
+
+    /// Combined flags of all casts (`NpyIter_GetTransferFlags`). Floating point
+    /// errors in casts are not checked for here: callers that report them must do
+    /// it unless [`LoopFlags::NO_FP_ERRORS`] is set.
     pub fn transfer_flags(&self) -> LoopFlags {
-        todo!()
+        self.state.transfer_flags
     }
 
     /// Whether a reduction operand is seen for the first time, so that it must
-    /// be initialised (`NpyIter_IsFirstVisit`).
+    /// be initialised (`NpyIter_IsFirstVisit`). For external loops only. If the
+    /// inner stride of the operand is 0, that is true for the first element of the
+    /// inner loop only.
     pub fn is_first_visit(&self, i: usize) -> bool {
-        todo!()
+        let iter = &*self.state;
+        let seen_before =
+            |axis: usize| iter.axes.strides(axis)[i] == 0 && iter.axes.index(axis) != 0;
+        if (0..iter.ndim).any(seen_before) {
+            return false;
+        }
+        match &iter.buffers {
+            Some(buffers) => buffers.reduce_pos == 0 || buffers.ops[i].outer_stride != 0,
+            None => true,
+        }
     }
 
-    pub fn reset(&mut self) -> Result<()> {
-        todo!()
+    pub fn is_buffered(&self) -> bool {
+        self.state.itflags.contains(ItFlags::BUFFER)
     }
 
-    /// `NpyIter_ResetBasePointers`
-    ///
-    /// # Safety
-    /// The new pointers must be valid like the operands of [`NdIter::new`].
-    pub unsafe fn reset_base_pointers(&mut self, pointers: &[*mut u8]) -> Result<()> {
-        todo!()
+    /// Whether some operand needs a cast (`NpyIter_RequiresBuffering`). Buffers
+    /// can be used without that, for longer inner loops.
+    pub fn requires_buffering(&self) -> bool {
+        self.is_buffered()
+            && self
+                .state
+                .op_itflags
+                .iter()
+                .any(|itflags| itflags.contains(OpItFlags::CAST))
     }
 
-    pub fn reset_to_iter_index_range(&mut self, start: isize, end: isize) -> Result<()> {
-        todo!()
+    /// Whether inner loops can be longer than the buffer size if there are no
+    /// buffers.
+    pub fn is_grow_inner(&self) -> bool {
+        self.state.itflags.contains(ItFlags::GROWINNER)
     }
 
-    pub fn remove_axis(&mut self, axis: usize) -> Result<()> {
-        todo!()
+    /// The number of elements per buffer, 0 without buffering
+    /// (`NpyIter_GetBufferSize`).
+    pub fn buffer_size(&self) -> isize {
+        self.state
+            .buffers
+            .as_ref()
+            .map_or(0, |buffers| buffers.capacity)
     }
 
-    pub fn remove_multi_index(&mut self) -> Result<()> {
-        todo!()
+    /// Whether the iterator must be reset before it can be used
+    /// (`NpyIter_HasDelayedBufAlloc`).
+    pub fn has_delayed_buffers(&self) -> bool {
+        self.state.itflags.contains(ItFlags::DELAYBUF)
     }
 
-    pub fn enable_external_loop(&mut self) -> Result<()> {
-        todo!()
+    pub fn has_external_loop(&self) -> bool {
+        self.state.itflags.contains(ItFlags::EXLOOP)
     }
 
-    /// Flushes buffers and writes temporary copies back
-    /// (`NpyIter_Deallocate`). Dropping the iterator does the same but cannot
-    /// report errors.
-    pub fn close(self) -> Result<()> {
-        todo!()
+    pub fn has_multi_index(&self) -> bool {
+        self.state.itflags.contains(ItFlags::HASMULTIINDEX)
+    }
+
+    pub fn has_index(&self) -> bool {
+        self.state.itflags.contains(ItFlags::HASINDEX)
+    }
+
+    /// Whether an operand was flagged for reading (`NpyIter_GetReadFlags`).
+    pub fn is_read(&self, i: usize) -> bool {
+        self.state.op_itflags[i].contains(OpItFlags::READ)
+    }
+
+    /// Whether an operand was flagged for writing (`NpyIter_GetWriteFlags`).
+    pub fn is_written(&self, i: usize) -> bool {
+        self.state.op_itflags[i].contains(OpItFlags::WRITE)
     }
 }

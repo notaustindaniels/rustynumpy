@@ -34,13 +34,21 @@ pub fn report(operation: &str, flags: FpFlags) -> Result<()> {
 }
 
 /// Runs `f` and reports the floating point errors it raised, if `check` is set.
+///
+/// As in NumPy, the status flags stay set. An operation that converts data on the
+/// way reports the errors of the conversion again as its own.
 #[inline]
 pub fn checked<T>(operation: &str, check: bool, f: impl FnOnce() -> Result<T>) -> Result<T> {
     if !check {
         return f();
     }
-    fpstatus::clear();
+    // This also resets the flag for inexact results, which nobody looks at, and the
+    // next operation that sets it again takes as long as a hundred others. So it
+    // should not happen every time.
+    if !fpstatus::get().is_empty() {
+        fpstatus::clear();
+    }
     let value = f()?;
-    report(operation, fpstatus::take())?;
+    report(operation, fpstatus::get())?;
     Ok(value)
 }

@@ -17,6 +17,11 @@ pub struct Definition {
     pub signature: Option<&'static str>,
     pub resolver: TypeResolver,
     /// Applies to every loop of the ufunc.
+    ///
+    /// `NO_FP_ERRORS` is only for ufuncs whose loops never leave floating point errors
+    /// behind. `generate_umath.py` has the attribute `no_float_errors` for more of them,
+    /// but sets it when the loops already exist, which has no effect: NumPy does report
+    /// an invalid value for `np.less` of complex NaNs, or an overflow for `np.absolute`.
     pub flags: LoopFlags,
     /// `ufunc.types`, space separated, in registration order. A type may occur
     /// twice where NumPy has a vectorised and a generic loop; the first wins.
@@ -36,12 +41,24 @@ const fn def(
     flags: LoopFlags,
     types: &'static str,
 ) -> Definition {
-    Definition { name, nin, nout, identity, signature, resolver, flags, types }
+    Definition {
+        name,
+        nin,
+        nout,
+        identity,
+        signature,
+        resolver,
+        flags,
+        types,
+    }
 }
 
 /// Names that refer to the same ufunc object as another one.
-pub const ALIASES: [(&str, &str); 3] =
-    [("true_divide", "divide"), ("conj", "conjugate"), ("mod", "remainder")];
+pub const ALIASES: [(&str, &str); 3] = [
+    ("true_divide", "divide"),
+    ("conj", "conjugate"),
+    ("mod", "remainder"),
+];
 
 #[rustfmt::skip]
 pub static DEFINITIONS: &[Definition] = &[
@@ -69,7 +86,7 @@ pub static DEFINITIONS: &[Definition] = &[
         "bb->b BB->B hh->h HH->H ii->i II->I ll->l LL->L qq->q QQ->Q ee->e ff->f dd->d ee->e ff->f dd->d gg->g FF->F DD->D GG->G OO->O"),
     def("float_power", 2, 1, Identity::None, None, Default, NONE,
         "dd->d gg->g DD->D GG->G"),
-    def("absolute", 1, 1, Identity::None, None, Absolute, NO_FP_ERRORS,
+    def("absolute", 1, 1, Identity::None, None, Absolute, NONE,
         "?->? b->b B->B h->h H->H i->i I->I l->l L->L q->q Q->Q e->e f->f d->d g->g m->m F->f D->d G->g O->O"),
     def("_arg", 1, 1, Identity::None, None, Default, NONE,
         "F->f D->d G->g"),
@@ -77,15 +94,15 @@ pub static DEFINITIONS: &[Definition] = &[
         "b->b B->B h->h H->H i->i I->I l->l L->L q->q Q->Q e->e f->f d->d g->g m->m F->F D->D G->G O->O"),
     def("positive", 1, 1, Identity::None, None, SimpleUniformOperation, NO_FP_ERRORS,
         "b->b B->B h->h H->H i->i I->I l->l L->L q->q Q->Q e->e f->f d->d g->g m->m F->F D->D G->G O->O"),
-    def("sign", 1, 1, Identity::None, None, Sign, NO_FP_ERRORS,
+    def("sign", 1, 1, Identity::None, None, Sign, NONE,
         "b->b B->B h->h H->H i->i I->I l->l L->L q->q Q->Q e->e f->f d->d g->g m->d F->F D->D G->G O->O"),
-    def("greater", 2, 1, Identity::None, None, SimpleBinaryComparison, NO_FP_ERRORS,
+    def("greater", 2, 1, Identity::None, None, SimpleBinaryComparison, NONE,
         "??->? bb->? BB->? hh->? HH->? ii->? II->? ll->? LL->? qq->? QQ->? qQ->? Qq->? ee->? ff->? dd->? gg->? FF->? DD->? GG->? MM->? mm->? OO->? OO->O"),
-    def("greater_equal", 2, 1, Identity::None, None, SimpleBinaryComparison, NO_FP_ERRORS,
+    def("greater_equal", 2, 1, Identity::None, None, SimpleBinaryComparison, NONE,
         "??->? bb->? BB->? hh->? HH->? ii->? II->? ll->? LL->? qq->? QQ->? qQ->? Qq->? ee->? ff->? dd->? gg->? FF->? DD->? GG->? MM->? mm->? OO->? OO->O"),
-    def("less", 2, 1, Identity::None, None, SimpleBinaryComparison, NO_FP_ERRORS,
+    def("less", 2, 1, Identity::None, None, SimpleBinaryComparison, NONE,
         "??->? bb->? BB->? hh->? HH->? ii->? II->? ll->? LL->? qq->? QQ->? qQ->? Qq->? ee->? ff->? dd->? gg->? FF->? DD->? GG->? MM->? mm->? OO->? OO->O"),
-    def("less_equal", 2, 1, Identity::None, None, SimpleBinaryComparison, NO_FP_ERRORS,
+    def("less_equal", 2, 1, Identity::None, None, SimpleBinaryComparison, NONE,
         "??->? bb->? BB->? hh->? HH->? ii->? II->? ll->? LL->? qq->? QQ->? qQ->? Qq->? ee->? ff->? dd->? gg->? FF->? DD->? GG->? MM->? mm->? OO->? OO->O"),
     def("equal", 2, 1, Identity::None, None, SimpleBinaryComparison, NO_FP_ERRORS,
         "??->? bb->? BB->? hh->? HH->? ii->? II->? ll->? LL->? qq->? QQ->? qQ->? Qq->? ee->? ff->? dd->? gg->? FF->? DD->? GG->? MM->? mm->? OO->? OO->O"),
@@ -99,9 +116,9 @@ pub static DEFINITIONS: &[Definition] = &[
         "??->? bb->? BB->? hh->? HH->? ii->? II->? ll->? LL->? qq->? QQ->? ee->? ff->? dd->? gg->? FF->? DD->? GG->? OO->O"),
     def("logical_xor", 2, 1, Identity::False, None, SimpleBinaryComparison, NO_FP_ERRORS,
         "??->? bb->? BB->? hh->? HH->? ii->? II->? ll->? LL->? qq->? QQ->? ee->? ff->? dd->? gg->? FF->? DD->? GG->? OO->O"),
-    def("maximum", 2, 1, Identity::ReorderableNone, None, SimpleUniformOperation, NO_FP_ERRORS,
+    def("maximum", 2, 1, Identity::ReorderableNone, None, SimpleUniformOperation, NONE,
         "??->? bb->b BB->B hh->h HH->H ii->i II->I ll->l LL->L qq->q QQ->Q ee->e ff->f dd->d gg->g FF->F DD->D GG->G mm->m MM->M OO->O"),
-    def("minimum", 2, 1, Identity::ReorderableNone, None, SimpleUniformOperation, NO_FP_ERRORS,
+    def("minimum", 2, 1, Identity::ReorderableNone, None, SimpleUniformOperation, NONE,
         "??->? bb->b BB->B hh->h HH->H ii->i II->I ll->l LL->L qq->q QQ->Q ee->e ff->f dd->d gg->g FF->F DD->D GG->G mm->m MM->M OO->O"),
     def("clip", 3, 1, Identity::ReorderableNone, None, SimpleUniformOperation, NONE,
         "???->? bbb->b BBB->B hhh->h HHH->H iii->i III->I lll->l LLL->L qqq->q QQQ->Q eee->e fff->f ddd->d ggg->g FFF->F DDD->D GGG->G mmm->m MMM->M OOO->O"),
