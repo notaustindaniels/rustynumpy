@@ -127,7 +127,6 @@ a=np.zeros(2,'M8[D]');; a[0]='2020-01-01';; a
 # late: needs Y3
 dict(np.arange(4).reshape(2,2))
 
-# late: needs W-index
 a=np.zeros(3,[('a','i4'),('b','S3')]);; a[['a']]
 a=np.zeros(3,[('a','i4'),('b','S3')]);; a[['b','a']]
 a=np.zeros(3,[('a','i4'),('b','S3')]);; a[['a','a']]

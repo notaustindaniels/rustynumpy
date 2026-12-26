@@ -17,6 +17,7 @@ pub use convert::{
     asanyarray_with, asarray, asarray_with, ascontiguousarray, ascontiguousarray_with,
     asfortranarray, asfortranarray_with, copy, copy_order, require, require_with,
 };
+pub(crate) use copyto::number_for;
 pub use copyto::{CopytoOpts, copyto, copyto_with};
 pub use filled::{
     FullOpts, LikeOpts, empty, empty_like, empty_like_with, empty_order, full, full_like,

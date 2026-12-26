@@ -9,10 +9,33 @@ use std::ops::{Range, RangeFrom, RangeFull, RangeTo};
 
 use smallvec::{SmallVec, smallvec};
 
+use self::advanced::Target;
 use crate::array::NdArray;
 use crate::create::{self, ArrayOpts, IntoArray, Nested};
+use crate::dtype::TypeNum;
 use crate::error::Result;
 use crate::operand::Operand;
+
+/// Product of the lengths up to the first 0, or `None` if that is too large
+/// (`PyArray_OverflowMultiplyList`).
+fn multiply_list(shape: &[usize]) -> Option<usize> {
+    let mut product = 1isize;
+    for &n in shape {
+        if n == 0 {
+            return Some(0);
+        }
+        product = product.checked_mul(isize::try_from(n).ok()?)?;
+    }
+    Some(product as usize)
+}
+
+/// Fail if there are more elements of this shape than an index can count.
+fn check_iteration(shape: &[usize]) -> Result<()> {
+    match multiply_list(shape) {
+        Some(_) => Ok(()),
+        None => crate::bail!(Value, "iterator is too large"),
+    }
+}
 
 /// One entry of an index such as `a[0, 1:3, ..., mask]`.
 #[derive(Clone, Debug)]
@@ -256,8 +279,12 @@ impl NdArray {
     /// # Ok::<(), rustynumpy_core::Error>(())
     /// ```
     pub fn i(&self, index: impl IntoIndex) -> Result<NdArray> {
-        let index = index.into_index();
-        if is_basic(&index) { basic::get(self, &index) } else { advanced::get(self, &index) }
+        self.index(&index.into_index())
+    }
+
+    /// `a[index]` for a list of entries: see [`NdArray::i`].
+    pub fn index(&self, index: &[Index]) -> Result<NdArray> {
+        if is_basic(index) { basic::get(self, index) } else { advanced::get(self, index) }
     }
 
     /// [`i`](NdArray::i) for an index without arrays and field names, but always a view: also one
@@ -289,21 +316,44 @@ impl NdArray {
     /// `np::array` takes. It is broadcast to the shape of `a[index]`. Arrays are
     /// converted without checks, but plain numbers must fit the dtype.
     pub fn set_i(&self, index: impl IntoIndex, value: impl IntoArray) -> Result<()> {
-        let index = index.into_index();
-        if is_basic(&index) {
-            return basic::set(self, &index, value);
+        self.set_index(&index.into_index(), value)
+    }
+
+    /// `a[index] = value` for a list of entries: see [`NdArray::set_i`].
+    pub fn set_index(&self, index: &[Index], value: impl IntoArray) -> Result<()> {
+        if is_basic(index) {
+            return basic::set(self, index, value);
         }
         let value = match (value.as_weak(), value.into_nested()) {
             (Some(v), _) => Operand::Weak(v),
             (_, Nested::Array(a)) => Operand::Array(a),
-            (_, list) if matches!(index[..], [Index::Field(_) | Index::Fields(_)]) => {
-                return create::assign_value(&advanced::get(self, &index)?, list);
-            }
             (_, list) => {
-                let opts = ArrayOpts { dtype: Some(self.dtype().clone()), ..Default::default() };
-                Operand::Array(create::array_with(list, &opts)?)
+                self.require_writeable("assignment destination")?;
+                match advanced::target(self, index)? {
+                    Target::View(view) => return create::assign_value(&view, list),
+                    Target::Element(element) => return assign_element(&element, &list),
+                    Target::Space(space) => {
+                        create::assign_value(&space, list)?;
+                        Operand::Array(space)
+                    }
+                    Target::Any => {
+                        let dtype = Some(self.dtype().clone());
+                        let opts = ArrayOpts { dtype, ..Default::default() };
+                        Operand::Array(create::array_with(list, &opts)?)
+                    }
+                }
             }
         };
-        advanced::set(self, &index, &value)
+        advanced::set(self, index, &value)
     }
+}
+
+/// `a[0] = value` for the element `dst` that the index selects.
+fn assign_element(dst: &NdArray, value: &Nested) -> Result<()> {
+    if dst.dtype().num() == TypeNum::Object && matches!(value, Nested::Array(_)) {
+        dst.require_writeable("assignment destination")?;
+        // The array itself becomes the element, also if it has no dimensions.
+        crate::bail!(NotImplemented, "arrays cannot become elements of an object array");
+    }
+    create::assign_element(dst, value)
 }

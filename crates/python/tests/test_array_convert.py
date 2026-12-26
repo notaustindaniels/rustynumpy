@@ -163,7 +163,7 @@ np.array(['a',None]).astype('S')
 np.arange(3).astype('M8[s]')
 np.arange(3).astype('m8[s]')
 
-# late: needs W-index
+# late: needs Y3
 np.arange(3).take([1,2])
 np.arange(3).put([1],[2])
 np.arange(3).repeat(2)

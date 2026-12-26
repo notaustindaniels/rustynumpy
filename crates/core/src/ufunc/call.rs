@@ -14,7 +14,8 @@ mod signature;
 use rustynumpy_math::fpe::FpFlags;
 use smallvec::SmallVec;
 
-pub(super) use bind::{ArgSpec, Bound};
+pub(super) use bind::ArgSpec;
+pub(crate) use bind::Bound;
 pub use bind::{DTypeArg, ResolveOpts, ResolvedLoop};
 pub(super) use operand::{Held, converted};
 pub(super) use run::Settled;

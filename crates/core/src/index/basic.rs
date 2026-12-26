@@ -21,7 +21,7 @@ pub(super) fn set(a: &NdArray, index: &[Index], value: impl IntoArray) -> Result
     let v = view(a, index)?;
     match value.as_weak() {
         Some(value) => v.assign_operand(&Operand::Weak(value)),
-        None if is_element(a, index) => create::assign_element(&v, &value.into_nested()),
+        None if is_element(a, index) => super::assign_element(&v, &value.into_nested()),
         None => create::assign_value(&v, value.into_nested()),
     }
 }

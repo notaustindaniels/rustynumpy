@@ -217,7 +217,8 @@ macro_rules! complex_misc {
     ($($c:ty),*) => {$(
         impl CastTo<bool> for $c {
             #[inline(always)]
-            fn cast_to(self) -> bool { self.re != 0.0 || self.im != 0.0 }
+            // Always looks at both parts, like NumPy: either can be a signalling NaN.
+            fn cast_to(self) -> bool { (self.re != 0.0) | (self.im != 0.0) }
         }
         impl CastTo<$c> for bool {
             #[inline(always)]
@@ -313,8 +314,11 @@ pub(super) fn cast_loop(
         // SAFETY: `swapping` passes on what its caller guarantees.
         swapping(from, to, move |src, ss, dst, ds, n| unsafe { kernel(src, ss, dst, ds, n) })
     };
-    // No use looking for errors where there are none.
-    let exact = f.is_bool() || t.is_bool() || f.is_integer() && t.is_integer();
+    // No use looking for errors where there are none. Comparing a signalling NaN with 0 is
+    // one, but not for halves, which are compared as integers.
+    let exact = f.is_bool()
+        || f.is_integer() && (t.is_integer() || t.is_bool())
+        || f == TypeNum::Half && t.is_bool();
     Ok(if exact { cast.no_fpe() } else { cast })
 }
 

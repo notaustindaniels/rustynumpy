@@ -117,6 +117,15 @@ def main():
                 if b.char in "gG" and a.char in "lLqQ":
                     y = np.array([v for v in x.tolist() if abs(v) <= 2**53], a)
                 g.case("same_value", same_value, y, b)
+    # Comparing signalling NaNs with 0 is an error, except for halves.
+    for a, bits in ("e", 0x7C01), ("f", 0x7F800001), ("d", 0x7FF0000000000001):
+        x = np.zeros((4, 2), f"u{np.dtype(a).itemsize}")
+        x[[0, 1, 2], [0, 1, 1]] = bits
+        x[2, 0] = np.ones(1, a).view(x.dtype)[0]
+        for d in (a, a.upper()) if a != "e" else a:
+            y = x.view(d).ravel()
+            for y in y, y.byteswap().view(y.dtype.newbyteorder("S")):
+                g.case("flags", flags, y, np.dtype("?"), (1, 67))
     g.save()
 
     g = Golden("core", "casting_layout", duplicates="skip")

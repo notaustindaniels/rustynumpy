@@ -486,23 +486,15 @@ def test_global_functions():
 
 
 OTHER = r"""
-# late: needs W-index
 g.permutation(x), g.random()
 g.permutation(x, axis=1), g.random()
 g.permutation(x.T, axis=-2), g.random()
 r.permutation(x), r.random()
 r.permutation([[1, 2], [3, 4]]), r.random()
-g.permutation(np.array([["a", None], [1, 2], [3, 4]]), axis=1)
-g.choice([5, 6, 7, 8]), g.choice([5, 6, 7, 8], 3), g.choice(x, 2), g.choice(x, (2, 2), axis=1), g.random()
-g.choice([5, 6, 7, 8], ()), g.choice(["a", "bc"]), g.choice(x), g.choice(x, axis=1, size=1), g.random()
-g.choice([5, 6, 7, 8], (2, 2), replace=False), g.choice(x, 2, False, [0.2, 0.3, 0.5])
-g.choice([5, 6, 7, 8], 2, True, [0.1, 0.2, 0.3, 0.4]), g.choice(x, 2, False, shuffle=False)
 g.choice([5, 6, 7, 8], 2, axis=1)
-g.choice(np.array([["a", None], [1, 2]]), ())
 r.choice([5, 6, 7, 8]), r.choice([5, 6, 7, 8], 3), r.choice(["a", "bc"]), r.random()
 r.choice([5, 6, 7, 8], ()), r.choice([5, 6, 7, 8], (2, 2), False), r.choice([5, 6], 1, False, [0.1, 0.9])
 r.choice([5, 6, 7, 8], (2, 2), True, [0.1, 0.2, 0.3, 0.4]), r.random()
-g.choice([], 0), r.choice([], 0)
 r.choice(np.array([None, (1, 2), "a"]), ())
 
 # late: needs Y5 (the ufunc object add)
@@ -512,7 +504,16 @@ g.multinomial(10, np.array([0.4, 0.60004, 0.1], "f4"))
 g.multinomial(10, np.array([0.5, 0.50001, 0.0], "f4"))
 r.multinomial(10, np.array([0.5, 0.50001, 0.0], "f4"))
 
+# late: needs Y3 (the method take)
+g.choice([5, 6, 7, 8]), g.choice([5, 6, 7, 8], 3), g.choice(x, 2), g.choice(x, (2, 2), axis=1), g.random()
+g.choice([5, 6, 7, 8], ()), g.choice(["a", "bc"]), g.choice(x), g.choice(x, axis=1, size=1), g.random()
+g.choice([5, 6, 7, 8], (2, 2), replace=False), g.choice(x, 2, False, [0.2, 0.3, 0.5])
+g.choice([5, 6, 7, 8], 2, True, [0.1, 0.2, 0.3, 0.4]), g.choice(x, 2, False, shuffle=False)
+g.choice([], 0), r.choice([], 0)
+
 # late: needs F-object
+g.permutation(np.array([["a", None], [1, 2], [3, 4]]), axis=1)
+g.choice(np.array([["a", None], [1, 2]]), ())
 g.permuted([1, None, "a"], out=np.array([None] * 3))
 g.beta(None, 1)
 g.beta([None], 1)

@@ -35,7 +35,7 @@ impl Style {
 }
 
 /// `repr(s)` of a Python `str`.
-pub(super) fn repr_str(s: &str) -> String {
+pub(crate) fn repr_str(s: &str) -> String {
     let s: Vec<u32> = s.chars().map(u32::from).collect();
     pytext::repr_str(&s)
 }

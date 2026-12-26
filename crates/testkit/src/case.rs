@@ -519,6 +519,13 @@ fn index_item(value: &Value) -> Option<Index> {
         Value::Slice(s) => {
             Index::Slice(Slice { start: bound(&s[0])?, stop: bound(&s[1])?, step: bound(&s[2])? })
         }
+        // An integer scalar is an integer, but an array without dimensions is an array.
+        Value::NpScalar(a) if a.dtype().num().is_integer() => {
+            match a.astype(DType::ULONGLONG).ok()?.to_vec::<u64>().ok()?[0] {
+                v if a.dtype().num().is_signed() => Index::Int(v as isize),
+                v => isize::try_from(v).map_or(Index::Array(a.clone()), Index::Int),
+            }
+        }
         Value::Array(a) | Value::NpScalar(a) => Index::Array(a.clone()),
         Value::Str(_) => Index::Field(to_text(value)?),
         Value::List(items) if !items.is_empty() && items.iter().all(|v| to_text(v).is_some()) => {

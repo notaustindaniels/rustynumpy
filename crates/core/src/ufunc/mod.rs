@@ -14,7 +14,7 @@
 //! [`table`]; the kernels come from the modules in [`loops`](crate::loops).
 
 mod accumulate;
-mod buffer;
+pub(crate) mod buffer;
 mod builder;
 mod call;
 mod dispatch;
@@ -35,6 +35,7 @@ use smallvec::SmallVec;
 
 pub use accumulate::AccumulateOpts;
 pub use builder::UFuncBuilder;
+pub(crate) use call::Bound;
 pub use call::{DTypeArg, DTypeSignature, ResolveOpts, ResolvedLoop, UFuncOpts};
 pub use dispatch::{default_promoter, logical_promoter, object_only_promoter};
 pub use pyfunc::{FromPyFuncOpts, ObjectFn, ObjectIdentity, Objects, frompyfunc, frompyfunc_with};

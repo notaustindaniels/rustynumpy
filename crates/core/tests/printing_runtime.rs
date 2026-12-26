@@ -1,5 +1,8 @@
 //! Printing with an object runtime whose objects can be arrays, print options as state, and
 //! formats that golden files cannot hold. What is expected here was printed by NumPy.
+//!
+//! Every test starts with `set_runtime`: there is one runtime for the process, and the first
+//! use of an object without it would install the default one for all threads.
 
 use std::sync::Arc;
 
@@ -357,6 +360,7 @@ fn elements_of_other_types() {
 /// Numbers with fields print as numbers, scalars of foreign classes with their `str`.
 #[test]
 fn unusual_scalar_types() {
+    set_runtime(&Runtime);
     let halves = DType::from_text("i2,i2", false).unwrap();
     let union = DType::from_tuple(DType::I32, TupleArg::DType(&halves)).unwrap();
     let a = NdArray::from([1i32, -20]).view_dtype(&union).unwrap();
@@ -391,6 +395,7 @@ fn unusual_scalar_types() {
 /// The examples of NumPy's tests with functions of their own.
 #[test]
 fn custom_formatters() {
+    set_runtime(&Runtime);
     let text = |a: &NdArray, key: FormatterKey, f: fn(&Scalar) -> Result<String>| {
         let formatter = Some(Formatters::new().with(key, f));
         array2string_with(a, &Array2StringOpts { formatter, ..Default::default() }).unwrap()
@@ -421,6 +426,7 @@ fn custom_formatters() {
 
 #[test]
 fn subclasses_have_their_own_name() {
+    set_runtime(&Runtime);
     let name = |a: &NdArray| {
         let opts = ArrayReprOpts { class_name: "sub".to_owned(), ..Default::default() };
         array_repr_with(a, &opts).unwrap()
@@ -436,6 +442,7 @@ fn subclasses_have_their_own_name() {
 
 #[test]
 fn override_repr() {
+    set_runtime(&Runtime);
     let a = NdArray::from([0i64, 1]);
     let replaced = Some(OverrideRepr::new(|a| Ok(format!("{} elements", a.size()))));
     let opts = PrintOpts { override_repr: replaced, ..Default::default() };
@@ -456,6 +463,7 @@ fn active() -> isize {
 
 #[test]
 fn options_end_with_their_block() {
+    set_runtime(&Runtime);
     set_printoptions(&precision(5)).unwrap();
     let inner = printoptions(&precision(2), |options| {
         assert_eq!((options.precision, active()), (2, 2));
@@ -490,6 +498,7 @@ fn options_end_with_their_block() {
 /// Only what is shown is read: the memory of this array does not exist.
 #[test]
 fn huge_arrays() {
+    set_runtime(&Runtime);
     let one = NdArray::from([1.5f64]);
     let n = 100_000_000;
     let a = one.broadcast_to([n, 3, n / 1000]).unwrap();
@@ -503,6 +512,7 @@ fn huge_arrays() {
 /// Elements of every kind at odd addresses and in both byte orders.
 #[test]
 fn packed_elements() {
+    set_runtime(&Runtime);
     let text = "i1,>f8,U1,>c8,>M8[D],S2,(2,2)>i2,>U1,e,V2,m8[s]";
     let mut bytes = [0u8; 110];
     for i in [3, 17, 24, 31, 38, 45, 52, 59, 73, 80, 87, 101, 108] {

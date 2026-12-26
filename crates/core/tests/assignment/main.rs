@@ -74,7 +74,10 @@ fn python(value: &Scalar) -> Result<Value> {
         },
         Scalar::Void(a) => match a.dtype().fields() {
             Some(fields) => {
-                let field = |f: &Field| python(&a.i(&*f.name)?.to_scalar()?);
+                let field = |f: &Field| match a.i(&*f.name)? {
+                    part if part.ndim() > 0 => Ok(part.into()),
+                    part => python(&part.to_scalar()?),
+                };
                 Value::Tuple(fields.iter().map(field).collect::<Result<_>>()?)
             }
             None => Value::Bytes(a.tobytes(Order::C)?),

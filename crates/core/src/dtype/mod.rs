@@ -21,6 +21,7 @@ use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 pub use class::{ClassPattern, DTypeClass, TypeArg};
+pub(crate) use names::repr_str;
 pub use names::{Descr, DescrField};
 pub use parse::{IntoDType, parse_type_string};
 pub use promote::{

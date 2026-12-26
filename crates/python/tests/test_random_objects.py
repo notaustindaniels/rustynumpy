@@ -342,7 +342,6 @@ r.permutation(2**70)
 g.permutation(2**70)
 g.integers(5,size=(2,'a'))
 
-# late: needs W-compare
 g.integers([1j],3,dtype='i1')
 
 # late: needs W-datetime
@@ -781,7 +780,6 @@ s = Seeds() ;; PCG64(s).spawn(2)
 s = Seeds() ;; PCG64(s).random_raw(3).tolist()
 s = Seeds() ;; MT19937(s).random_raw(3).tolist()
 
-# late: needs W-index
 r.choice([], size=(0,)).shape
 r.choice(["a", "b"], size=(3, 0, 4)).shape
 

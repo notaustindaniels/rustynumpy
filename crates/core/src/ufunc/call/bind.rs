@@ -52,7 +52,7 @@ impl ArgSpec<'_> {
 }
 
 /// A loop with everything it needs except for the operands.
-pub(in crate::ufunc) struct Bound<'u> {
+pub(crate) struct Bound<'u> {
     pub ufunc: &'u UFunc,
     pub def: LoopRef<'u>,
     /// Dtypes that the kernel works on.
@@ -239,6 +239,19 @@ impl UFunc {
             def = other.unwrap_or(def);
         }
         Ok((Bound { ufunc: self, def, dtypes, func, data, checked }, numbers))
+    }
+
+    /// Loop and dtypes of an operation that replaces elements of dtype `a` whatever
+    /// conversions that takes (`ufunc_at`). `b` is the dtype of the second operand.
+    pub(crate) fn bind_at(&self, a: &DType, b: Option<&DType>) -> Result<Bound<'_>> {
+        let a = ArgSpec::Dtype(a);
+        let args: SmallVec<[ArgSpec; 3]> =
+            [Some(a), b.map(ArgSpec::Dtype), Some(a)].into_iter().flatten().collect();
+        let signature = SmallVec::from_elem(None, args.len());
+        let (bound, _) = self.bind(&args, signature, Casting::Unsafe, false)?;
+        let operands: SmallVec<[Option<DType>; 3]> = args.iter().map(ArgSpec::dtype).collect();
+        bound.validate(&operands, Casting::Unsafe)?;
+        Ok(bound)
     }
 
     /// Loop and dtypes of a reduction of `arr` into `out`

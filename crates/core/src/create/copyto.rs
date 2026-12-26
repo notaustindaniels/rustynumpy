@@ -69,7 +69,7 @@ fn dtype_beside(value: &WeakScalar, other: &DType) -> DType {
 }
 
 /// The array a plain number becomes on its way into an array of `dtype`.
-fn number_for(value: &WeakScalar, dtype: &DType, casting: Casting) -> Result<NdArray> {
+pub(crate) fn number_for(value: &WeakScalar, dtype: &DType, casting: Casting) -> Result<NdArray> {
     let is_nan = matches!(value, WeakScalar::Float(v) if v.is_nan());
     let to = if dtype.num() == TypeNum::TimeDelta && !is_nan {
         dtype.clone()

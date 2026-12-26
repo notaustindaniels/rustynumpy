@@ -40,10 +40,11 @@ fn package_of(failure: &Failure) -> Option<&'static str> {
     Some(match () {
         // Differences of things that are not numbers.
         _ if has("ufunc '") => "F-object",
-        _ if has("[Field(") => "W-index",
         _ if has("StringDType") => "W-vstring",
         _ if has("datetime64") || has("timedelta64") => "W-datetime",
-        _ if has("object[") || has("object(") || has("dtype object") => "F-object",
+        _ if has("object[") || has("object(") || has("dtype object") || has("dtype('O')") => {
+            "F-object"
+        }
         _ if has(": object @") || has("objects from ") || has("elements of an object array") => {
             "F-object"
         }
@@ -52,7 +53,7 @@ fn package_of(failure: &Failure) -> Option<&'static str> {
 }
 
 /// With `GOLDEN_DUMP=<directory>`, write all failures to `<topic>.txt`.
-fn dump(report: &Report) {
+pub fn dump(report: &Report) {
     let Ok(directory) = std::env::var("GOLDEN_DUMP") else { return };
     let line = |f: &Failure| format!("#{} {} => {}\n", f.index, f.call, f.problems.join(" | "));
     let text: String = report.failures.iter().map(line).collect();
@@ -65,7 +66,7 @@ macro_rules! late_tests {
     ($all:path) => {
         $crate::gaps::late_tests!($all;
             late_objects "late: needs F-object",
-            late_times "late: needs W-datetime", late_indexing "late: needs W-index", late_vstrings "late: needs W-vstring");
+            late_times "late: needs W-datetime", late_vstrings "late: needs W-vstring");
     };
     ($all:path; $($name:ident $reason:literal),*) => {$(
         #[test]
