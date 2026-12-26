@@ -1,8 +1,9 @@
 //! The `__array_interface__` and `__array_struct__` protocols (`getset.c`,
 //! `common.c`, `ctors.c`).
 
-use super::ctors::{Layout, Memory, Options, allocate, from_scalar, view_memory};
-use super::{coercion, set_dims};
+use super::ArrayObject;
+use super::coercion;
+use super::ctors::{Layout, Memory, Options, allocate, from_scalar, is_unbound, view_memory};
 use crate::descr::construct::from_object;
 use crate::prelude::*;
 use crate::scalar;
@@ -11,7 +12,6 @@ use crate::support::convert::int_arg;
 use pyo3::exceptions::*;
 use pyo3::types::PyInt;
 use rustynumpy_core::dims::MAXDIMS;
-use rustynumpy_core::transfer;
 use std::ffi::{c_char, c_int};
 use std::ptr::{null, null_mut};
 
@@ -61,9 +61,9 @@ pub fn struct_<'py>(slf: &Arr<'py>) -> PyResult<Obj<'py>> {
     flags = flags.without(ArrayFlags::WRITEBACKIFCOPY | ArrayFlags::OWNDATA);
     flags.set(ArrayFlags::NOTSWAPPED, dtype.is_native());
     let mut flags = flags.0 as c_int;
-    let descr = match dtype.any_fields() {
-        Some(_) => slf.descr().getattr(intern!(py, "descr")).ok(),
-        None => None,
+    let descr = match dtype.has_fields() {
+        true => slf.descr().getattr(intern!(py, "descr")).ok(),
+        false => None,
     };
     if descr.is_some() {
         // This also clears the other flags, as in NumPy.
@@ -173,7 +173,7 @@ pub fn from_struct<'py>(obj: &Obj<'py>) -> PyResult<Option<Arr<'py>>> {
     let invalid = || PyValueError::new_err("invalid __array_struct__");
     // SAFETY: a type check on a live object.
     if unsafe { ffi::PyCapsule_CheckExact(attr.as_ptr()) } == 0 {
-        return if attr::is_unbound(obj, &attr) {
+        return if is_unbound(obj, &attr)? {
             Ok(None)
         } else {
             Err(invalid())
@@ -192,7 +192,7 @@ pub fn from_struct<'py>(obj: &Obj<'py>) -> PyResult<Option<Arr<'py>>> {
     if inter.two != 2 {
         return Err(invalid());
     }
-    let flags = ArrayFlags(inter.flags);
+    let mut flags = ArrayFlags(inter.flags);
     let mut descr = None;
     if inter.flags & HAS_DESCR != 0 && !inter.descr.is_null() {
         // SAFETY: a live object by the protocol. Bad descriptions are ignored.
@@ -207,14 +207,11 @@ pub fn from_struct<'py>(obj: &Obj<'py>) -> PyResult<Option<Arr<'py>>> {
             } else {
                 '>'
             };
-            let kind = inter.typekind as u8 as char;
-            // NumPy takes the number of bytes for that of characters, and then reads what
-            // comes after the elements.
-            let size = inter.itemsize / if kind == 'U' { 4 } else { 1 };
-            let typestr = format!("{order}{kind}{size}");
+            let typestr = format!("{order}{}{}", inter.typekind as u8 as char, inter.itemsize);
             from_object(PyString::new(py, &typestr).as_any(), false)?
         }
     };
+    flags = flags & (ArrayFlags::BEHAVED | ArrayFlags::C_CONTIGUOUS | ArrayFlags::F_CONTIGUOUS);
     let nd = usize::try_from(inter.nd).unwrap_or(usize::MAX);
     if nd > MAXDIMS {
         return Err(PyValueError::new_err(format!(
@@ -273,14 +270,30 @@ pub fn from_interface<'py>(obj: &Obj<'py>) -> PyResult<Option<Arr<'py>>> {
         return Ok(None);
     };
     let Ok(iface) = attr.cast::<PyDict>() else {
-        if attr::is_unbound(obj, &attr) {
+        if is_unbound(obj, &attr)? {
             return Ok(None);
         }
         return Err(PyValueError::new_err(
             "Invalid __array_interface__ value, must be a dict",
         ));
     };
-    let descr = interface_descr(iface)?;
+    let Some(typestr) = iface.get_item("typestr")? else {
+        return Err(PyValueError::new_err("Missing __array_interface__ typestr"));
+    };
+    if !typestr.is_instance_of::<PyBytes>() && !typestr.is_instance_of::<PyString>() {
+        return Err(PyTypeError::new_err(
+            "__array_interface__ typestr must be a string",
+        ));
+    }
+    let mut descr = from_object(&typestr, false)?;
+    if descr.dtype().num() == TypeNum::Void
+        && let Some(fields) = iface.get_item("descr")?
+        && !is_default_descr(&fields, &typestr)?
+        && !fields.is_none()
+    {
+        // More detailed than raw bytes.
+        descr = from_object(&fields, false)?;
+    }
     let data = iface.get_item("data")?;
     let shape: Dims = match iface.get_item("shape")? {
         None if data.is_some() => {
@@ -300,69 +313,41 @@ pub fn from_interface<'py>(obj: &Obj<'py>) -> PyResult<Option<Arr<'py>>> {
             shape.iter().map(|n| int_arg(&n)).collect::<PyResult<_>>()?
         }
     };
-    let array = match data {
-        Some(data) => {
-            let memory = interface_memory(obj, iface, data)?;
-            interface_view(&descr, &shape, memory)?
-        }
-        None => interface_scalar(obj, &descr, &shape)?,
-    };
-    if let Some(strides) = iface.get_item("strides")?
-        && !strides.is_none()
+    let mut flags = ArrayFlags::BEHAVED;
+    let strides = match iface
+        .get_item("strides")?
+        .filter(|strides| !strides.is_none())
     {
-        let Ok(strides) = strides.cast::<PyTuple>() else {
-            return Err(PyTypeError::new_err("strides must be a tuple"));
-        };
-        if strides.len() != shape.len() {
+        None => None,
+        Some(strides) => {
+            let Ok(strides) = strides.cast::<PyTuple>() else {
+                return Err(PyTypeError::new_err("strides must be a tuple"));
+            };
+            if strides.len() != shape.len() {
+                return Err(PyValueError::new_err(
+                    "mismatch in length of strides and shape",
+                ));
+            }
+            Some(
+                strides
+                    .iter()
+                    .map(|n| int_arg(&n))
+                    .collect::<PyResult<Dims>>()?,
+            )
+        }
+    };
+    let Some(data) = data else {
+        // Without memory the object itself is the value.
+        let array = PyArray::empty(py, &shape, descr.dtype(), Order::C)?;
+        if array.size() > 1 {
             return Err(PyValueError::new_err(
-                "mismatch in length of strides and shape",
+                "cannot coerce scalar to array with size > 1",
             ));
         }
-        let mut all: Dims = strides
-            .iter()
-            .map(|n| int_arg(&n))
-            .collect::<PyResult<_>>()?;
-        // Those of a subarray dtype stay as they are.
-        all.extend_from_slice(&array.strides()[shape.len()..]);
-        let shape = Dims::from_slice(array.dims());
-        // SAFETY: the object vouches for its memory. Arrays with memory of their own have
-        // at most one element.
-        unsafe { set_dims(&array, &shape, &all)? };
-        array.update_flags();
-    }
-    Ok(Some(array))
-}
-
-/// The dtype of an `__array_interface__`.
-fn interface_descr<'py>(iface: &Bound<'py, PyDict>) -> PyResult<Descr<'py>> {
-    let Some(typestr) = iface.get_item("typestr")? else {
-        return Err(PyValueError::new_err("Missing __array_interface__ typestr"));
+        // SAFETY: at least one element is always allocated.
+        unsafe { coercion::pack(array.dtype(), obj, array.data())? };
+        return Ok(Some(array));
     };
-    if !typestr.is_instance_of::<PyBytes>() && !typestr.is_instance_of::<PyString>() {
-        return Err(PyTypeError::new_err(
-            "__array_interface__ typestr must be a string",
-        ));
-    }
-    let descr = from_object(&typestr, false)?;
-    if descr.dtype().num() == TypeNum::Void
-        && let Some(fields) = iface.get_item("descr")?
-        && !is_default_descr(&fields, &typestr)?
-        && !fields.is_none()
-    {
-        // More detailed than raw bytes.
-        return from_object(&fields, false);
-    }
-    Ok(descr)
-}
-
-/// The memory that the `data` of an `__array_interface__` stands for.
-fn interface_memory<'py>(
-    obj: &Obj<'py>,
-    iface: &Bound<'py, PyDict>,
-    data: Obj<'py>,
-) -> PyResult<Memory<'py, 'py>> {
-    let py = obj.py();
-    let mut flags = ArrayFlags::BEHAVED;
     let base;
     let mut ptr: *mut u8;
     if let Ok(tuple) = data.cast::<PyTuple>() {
@@ -414,72 +399,43 @@ fn interface_memory<'py>(
             ptr = ptr.wrapping_offset(offset as isize);
         }
     }
-    Ok(Memory {
+    let nbytes =
+        rustynumpy_core::alloc::allocation_size(&shape, descr.dtype().itemsize()).or_raise()?;
+    if ptr.is_null() {
+        if nbytes != 0 {
+            return Err(PyValueError::new_err(
+                "data is NULL but array contains data, in older versions of NumPy this may have used the scalar \
+                 path.  To get the scalar path you must leave the data field undefined.",
+            ));
+        }
+        // As in NumPy, this array has both its own memory and a base.
+        let options = Options {
+            allow_empty_string: true,
+            ..Options::default()
+        };
+        let array = allocate(py, descr.dtype(), &shape, Layout::C, options)?;
+        // SAFETY: a new array without a base. It has no elements, so that any strides are fine.
+        unsafe {
+            let object = array.as_ptr().cast::<ArrayObject>();
+            (*object).base = base.into_ptr();
+            if let Some(strides) = &strides {
+                let count = strides.len().min(array.ndim());
+                (*object)
+                    .strides
+                    .copy_from_nonoverlapping(strides.as_ptr(), count);
+            }
+        }
+        array.update_flags();
+        return Ok(Some(array));
+    }
+    let memory = Memory {
         data: ptr,
-        strides: None,
+        strides: strides.as_deref(),
         flags,
         base: Some(base),
         subtype: None,
         finalize: None,
-    })
-}
-
-/// An array around the memory of an `__array_interface__`.
-fn interface_view<'py>(
-    descr: &Descr<'py>,
-    shape: &[isize],
-    memory: Memory<'_, 'py>,
-) -> PyResult<Arr<'py>> {
-    if !memory.data.is_null() {
-        // SAFETY: the object vouches for the memory.
-        return unsafe { view_memory(descr, shape, memory) };
-    }
-    let array = allocate(
-        descr.py(),
-        descr.dtype(),
-        shape,
-        Layout::C,
-        Options::default(),
-    )?;
-    if array.size() != 0 && array.itemsize() != 0 {
-        return Err(PyValueError::new_err(
-            "data is NULL but array contains data, in older versions of NumPy this may have used the scalar path.  \
-             To get the scalar path you must leave the data field undefined.",
-        ));
-    }
-    // As in NumPy, this array has both its own memory and a base.
-    if let Some(base) = memory.base {
-        // SAFETY: a new array, which has no base yet.
-        unsafe { (*array.as_array_ptr()).base = base.into_ptr() };
-    }
-    Ok(array)
-}
-
-/// An array with the object itself as its only element, for an `__array_interface__`
-/// without `data`.
-fn interface_scalar<'py>(
-    obj: &Obj<'py>,
-    descr: &Descr<'py>,
-    shape: &[isize],
-) -> PyResult<Arr<'py>> {
-    let array = allocate(
-        obj.py(),
-        descr.dtype(),
-        shape,
-        Layout::C,
-        Options::default(),
-    )?;
-    if array.size() > 1 {
-        return Err(PyValueError::new_err(
-            "cannot coerce scalar to array with size > 1",
-        ));
-    }
-    // NumPy also writes to the memory of arrays without elements.
-    let element = Allocated::zeros(&[], array.dtype().clone(), Order::C).or_raise()?;
-    // SAFETY: a new element for a new array.
-    unsafe {
-        coercion::pack(array.dtype(), obj, element.data)?;
-        transfer::assign_array(&array.raw(), &element, None, Casting::Unsafe).or_raise()?;
-    }
-    Ok(array)
+    };
+    // SAFETY: the object vouches for the memory.
+    unsafe { view_memory(&descr, &shape, memory).map(Some) }
 }

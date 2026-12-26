@@ -6,7 +6,6 @@
 //! In between, a host can look at [`Prepared::needs_host`] and give up its
 //! interpreter lock for the second step.
 
-use super::bind::is_stored_by_python;
 use super::dispatch::{self, Classes};
 use super::literal::{Cell, Literal};
 use super::operands::{self, LoopDtypes, Operand, Operands, Selection, View};
@@ -639,15 +638,6 @@ impl<'a> Prepared<'a> {
             let dtypes: SmallVec<[DType; 4]> = iter.dtypes()[..nargs].into();
             let inner = self.bind(&dtypes, &iter.inner_strides()[..nargs])?;
             let check = may_raise_fp_errors(inner.flags(), iter.transfer_flags());
-            let by_python =
-                dtypes[nin..]
-                    .iter()
-                    .zip(&self.operands[nin..])
-                    .any(|(from, output)| {
-                        output
-                            .dtype()
-                            .is_some_and(|to| is_stored_by_python(from, to))
-                    });
             errstate::checked(&self.ufunc.name, check, || {
                 // This can already cast elements into the buffers.
                 iter.reset()?;
@@ -662,7 +652,7 @@ impl<'a> Prepared<'a> {
                             call_masked(&inner, &dtypes, args, n, steps)?;
                         }
                     }
-                    if by_python && inner.has_error() || !iter.iternext()? {
+                    if !iter.iternext()? {
                         return inner.finish();
                     }
                 }

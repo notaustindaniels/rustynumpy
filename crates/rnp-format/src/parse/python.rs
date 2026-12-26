@@ -9,7 +9,7 @@
 
 use super::numpyos::{ascii_strtold, string_to_double};
 use super::{at, count_spaces, is_space};
-use crate::error::{Error, Undecodable};
+use crate::error::{Error, ErrorKind};
 use crate::pyrepr::{repr_bytes, repr_ucs4};
 use crate::scalar::{IntScalar, LegacyMode, bytes_repr, str_repr};
 use crate::unicode;
@@ -392,16 +392,21 @@ pub fn complex_from_bytes(text: &[u8]) -> Result<c128, Error> {
 fn decode_utf8(bytes: &[u8]) -> Result<&str, Error> {
     std::str::from_utf8(bytes).map_err(|error| {
         let start = error.valid_up_to();
+        let first = bytes[start];
         let (end, reason) = match error.error_len() {
             None => (bytes.len(), "unexpected end of data"),
-            Some(1) if !matches!(bytes[start], 0xc2..=0xf4) => (start + 1, "invalid start byte"),
+            Some(1) if !matches!(first, 0xc2..=0xf4) => (start + 1, "invalid start byte"),
             Some(len) => (start + len, "invalid continuation byte"),
         };
-        Error::undecodable(Undecodable {
-            object: bytes.into(),
-            range: start..end,
-            reason,
-        })
+        let what = if end == start + 1 {
+            format!("byte 0x{first:02x} in position {start}")
+        } else {
+            format!("bytes in position {start}-{}", end - 1)
+        };
+        Error::new(
+            ErrorKind::UnicodeDecodeError,
+            format!("'utf-8' codec can't decode {what}: {reason}"),
+        )
     })
 }
 
@@ -458,7 +463,6 @@ pub fn float_from_double(value: f64) -> (f32, bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::error::ErrorKind;
 
     fn ucs4(text: &str) -> Vec<u32> {
         text.chars().map(u32::from).collect()

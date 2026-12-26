@@ -1,19 +1,19 @@
 //! Creating dtypes from Python objects (`descriptor.c`).
 
 use super::{AbstractClass, DT_LEGACY, HostData, class_of_object, class_storage};
+use crate::datetime::convert::from_kernel;
 use crate::prelude::*;
 use crate::scalar;
-use crate::support::attr::is_unbound;
-use crate::support::convert::{
-    c_int_arg, int_arg, shape_arg, short_repr, visible_deprecation, wrong_argument,
-};
-use crate::support::{Recursion, foreign};
+use crate::support::convert::{c_int_arg, int_arg, shape_arg, short_repr, visible_deprecation};
+use crate::support::{Recursion, foreign, type_name_of};
 use pyo3::exceptions::{
     PyRuntimeError, PySystemError, PyTypeError, PyUnicodeDecodeError, PyValueError,
 };
 use pyo3::types::{PyFloat, PyInt};
+use rustynumpy_core::datetime::meta::parse_dtype_from_datetime_typestr;
 use rustynumpy_core::dtype::{
-    DTypeClass, StructBuilder, Title, TypeCode, is_removed, requested_class,
+    ByteOrder, ByteOrderChange, DTypeClass, Detail, ItemFlags, StructBuilder, Title,
+    requested_class,
 };
 use rustynumpy_core::object::HostObject;
 use rustynumpy_core::vstring::{Missing, Nan, VStringInfo};
@@ -111,7 +111,7 @@ fn from_dtype_attr<'py>(obj: &Obj<'py>) -> PyResult<Option<Descr<'py>>> {
         return Ok(Some(descr.clone()));
     }
     // A property of a class rather than a dtype.
-    if is_unbound(obj, &attr) {
+    if obj.is_instance_of::<PyType>() && attr.hasattr("__get__")? {
         return Ok(None);
     }
     Err(PyValueError::new_err(format!(
@@ -209,7 +209,7 @@ pub fn from_scalar_type<'py>(ty: &Bound<'py, PyType>) -> PyResult<Descr<'py>> {
     if unsafe { ffi::PyType_IsSubtype(ptr, scalar::builtin_type(TypeNum::Void).as_ptr()) } != 0 {
         if let Some(attr) = ty.getattr_opt(intern!(py, "dtype"))?
             && !attr.is_instance_of::<PyDescr>()
-            && !is_unbound(ty, &attr)
+            && !attr.hasattr("__get__")?
         {
             return Err(PyValueError::new_err(format!(
                 "`.dtype` attribute {} is not a valid dtype instance",
@@ -248,6 +248,43 @@ pub fn set_type_dict<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj
     Ok(py.None().into_bound(py))
 }
 
+/// Whether a string describes several fields or a repetition, which Python code
+/// parses (`_check_for_commastring`).
+fn is_comma_string(text: &[u8]) -> bool {
+    let body = match text {
+        [b'<' | b'>' | b'|' | b'=', rest @ ..] => rest,
+        text => text,
+    };
+    if body.first().is_some_and(u8::is_ascii_digit) || body.starts_with(b"()") {
+        return true;
+    }
+    let mut depth = 0;
+    for byte in text {
+        match byte {
+            b',' if depth == 0 => return true,
+            b'[' => depth += 1,
+            b']' => depth -= 1,
+            _ => {}
+        }
+    }
+    false
+}
+
+/// What `strtol` makes of the digits in "S10": spaces and a sign are allowed.
+fn parse_size(text: &str) -> Option<i64> {
+    let text = text.trim_start_matches([' ', '\t', '\n', '\r', '\x0b', '\x0c']);
+    let digits = text.strip_prefix(['+', '-']).unwrap_or(text);
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let magnitude = digits.parse::<i64>().unwrap_or(i64::MAX);
+    Some(if text.starts_with('-') {
+        -magnitude
+    } else {
+        magnitude
+    })
+}
+
 /// `_convert_from_str`
 fn from_str<'py>(obj: &Bound<'py, PyString>, align: bool) -> PyResult<Descr<'py>> {
     let py = obj.py();
@@ -258,7 +295,10 @@ fn from_str<'py>(obj: &Bound<'py, PyString>, align: bool) -> PyResult<Descr<'py>
             obj.repr()?.to_string_lossy()
         )))
     };
-    if DType::is_comma_string(text) {
+    if text.is_empty() {
+        return not_understood();
+    }
+    if is_comma_string(text.as_bytes()) {
         let parsed = imported!(py, "._core._internal", "_commastring")?.call1((obj,))?;
         return if parsed.cast::<PyTuple>().is_ok_and(|t| t.len() == 2) {
             from_object(&parsed, align)
@@ -272,14 +312,57 @@ fn from_str<'py>(obj: &Bound<'py, PyString>, align: bool) -> PyResult<Descr<'py>
             ))
         };
     }
-    if text.strip_prefix(['<', '>', '=', '|']).unwrap_or(text) == "c" {
-        return Ok(PyDescr::from_dtype(py, &char_dtype()));
+    let (order, body) = match text.as_bytes()[0] {
+        ByteOrder::NATIVE_CHAR | b'=' | b'|' => (ByteOrderChange::Native, &text[1..]),
+        b'<' => (ByteOrderChange::Little, &text[1..]),
+        b'>' => (ByteOrderChange::Big, &text[1..]),
+        _ => (ByteOrderChange::Native, text),
+    };
+    let ordered = |dtype: &DType| {
+        let dtype = match order {
+            ByteOrderChange::Native => dtype.clone(),
+            order => dtype.new_byteorder(order),
+        };
+        Ok(PyDescr::from_dtype(py, &dtype))
+    };
+    if body.is_empty() {
+        return not_understood();
     }
-    match DType::parse_code(text).or_raise()? {
-        TypeCode::DType(dtype) => return Ok(PyDescr::from_dtype(py, &dtype)),
-        TypeCode::Invalid => return not_understood(),
-        TypeCode::Name => {}
+    if is_datetime_string(body) {
+        let parsed = parse_dtype_from_datetime_typestr(body.as_bytes())
+            .map_err(crate::datetime::convert::to_pyerr)?;
+        let meta = from_kernel(parsed.meta);
+        return ordered(&match parsed.kind {
+            crate::datetime::convert::TimeKind::Datetime => DType::datetime64(meta),
+            crate::datetime::convert::TimeKind::Timedelta => DType::timedelta64(meta),
+        });
     }
+    if let Some(dtype) = match body.len() {
+        1 => match body.as_bytes()[0] {
+            b'c' => Some(char_dtype()),
+            // The C code cannot tell a type number from a character.
+            num @ 0..25 => TypeNum::from_number(num.into()).map(DType::builtin),
+            code => TypeNum::from_char(code).map(DType::builtin),
+        },
+        _ => match body
+            .is_char_boundary(1)
+            .then(|| parse_size(&body[1..]))
+            .flatten()
+        {
+            Some(size) if !(0..=i32::MAX as i64).contains(&size) => return not_understood(),
+            Some(size) => match (body.as_bytes()[0], size as usize) {
+                (b'S', n) => Some(DType::bytes(n)),
+                (b'U', n) if n > i32::MAX as usize / 4 => return not_understood(),
+                (b'U', n) => Some(DType::unicode(n)),
+                (b'V', n) => Some(DType::void(n)),
+                (kind, n) => from_kind_and_size(kind, n).map(DType::builtin),
+            },
+            None => None,
+        },
+    } {
+        return ordered(&dtype);
+    }
+    // Everything else is looked up by name.
     let dict = TYPE_DICT
         .lock()
         .expect("not poisoned")
@@ -291,13 +374,41 @@ fn from_str<'py>(obj: &Bound<'py, PyString>, align: bool) -> PyResult<Descr<'py>
     if let Some(item) = dict.get_item(obj)? {
         return from_object(&item, align);
     }
-    if is_removed(text) {
+    if matches!(
+        body,
+        "int0" | "uint0" | "void0" | "object0" | "str0" | "bytes0" | "bool8"
+    ) {
         return Err(PyTypeError::new_err(format!(
             "Alias {} was removed in NumPy 2.0. Use a name without a digit at the end.",
             obj.repr()?.to_string_lossy()
         )));
     }
     not_understood()
+}
+
+/// `is_datetime_typestr`
+fn is_datetime_string(text: &str) -> bool {
+    ["M8", "m8", "datetime64", "timedelta64"]
+        .iter()
+        .any(|prefix| text.starts_with(prefix))
+}
+
+/// The type of a kind character with a size in bytes (`PyArray_TypestrConvert`).
+pub fn from_kind_and_size(kind: u8, size: usize) -> Option<TypeNum> {
+    match (kind, size) {
+        (b'b', 1) => Some(TypeNum::Bool),
+        (b'i', n) => TypeNum::integer(n, true),
+        (b'u', n) => TypeNum::integer(n, false),
+        (b'f', 2) => Some(TypeNum::Half),
+        (b'f', 4) => Some(TypeNum::Float),
+        (b'f', 8) => Some(TypeNum::Double),
+        (b'c', 8) => Some(TypeNum::CFloat),
+        (b'c', 16) => Some(TypeNum::CDouble),
+        (b'O', 4 | 8) => Some(TypeNum::Object),
+        (b'M', 8) => Some(TypeNum::Datetime),
+        (b'm', 8) => Some(TypeNum::Timedelta),
+        _ => None,
+    }
 }
 
 /// `np.dtype('c')`: single characters, which arrays take from strings as if they
@@ -346,9 +457,7 @@ fn from_tuple<'py>(tuple: &Bound<'py, PyTuple>, align: bool) -> PyResult<Descr<'
                 "invalid itemsize in generic type tuple",
             ));
         }
-        // Always a new instance.
-        let sized = dtype.duplicate().with_itemsize(size as usize);
-        return Ok(PyDescr::from_dtype(py, &sized));
+        return Ok(PyDescr::from_dtype(py, &dtype.with_itemsize(size as usize)));
     }
     if is_dict(&value)
         && let Some(metadata) = HostData::of(dtype).and_then(|host| host.metadata.as_ref())
@@ -415,15 +524,69 @@ fn from_inherit_tuple<'py>(base: &Descr<'py>, value: &Obj<'py>) -> PyResult<Opti
     if !dtype.num().is_legacy() || !other.num().is_legacy() {
         return Ok(None);
     }
-    let mut result = dtype.with_fields_of(other).or_raise()?;
+    let mut host = HostData::of(dtype)
+        .map(|host| host.duplicate(py))
+        .unwrap_or_default();
     if let Some(metadata) = HostData::of(other).and_then(|host| host.metadata.as_ref()) {
-        let mut host = HostData::of(dtype)
-            .map(|host| host.duplicate(py))
-            .unwrap_or_default();
         host.metadata = Some(metadata.clone_ref(py));
-        result = host.attach(&result);
     }
-    Ok(Some(PyDescr::from_dtype(py, &result)))
+    let union_fields = super::fields(other).is_some();
+    if !dtype.is_unsized() {
+        if dtype.itemsize() != other.itemsize() {
+            return Err(PyValueError::new_err(
+                "mismatch in size of old and new data-descriptor",
+            ));
+        }
+        if dtype.flags().contains(ItemFlags::REFCOUNT)
+            || other.flags().contains(ItemFlags::REFCOUNT)
+        {
+            // An object with a single field that is an object too is harmless.
+            let harmless = dtype.num() == TypeNum::Object
+                && super::fields(dtype).is_none()
+                && super::fields(other)
+                    .is_some_and(|f| f.len() == 1 && f[0].dtype.num() == TypeNum::Object);
+            if !harmless {
+                return Err(PyValueError::new_err(
+                    "dtypes of the form (old_dtype, new_dtype) containing the object dtype are not supported",
+                ));
+            }
+        }
+    }
+    let result = if dtype.num() == TypeNum::Void {
+        host.union_fields = None;
+        match other.detail() {
+            Detail::Struct { fields } => DType::structured_unchecked(
+                fields.to_vec(),
+                other.itemsize(),
+                dtype.alignment(),
+                false,
+            )
+            .with_flags(other.flags()),
+            _ => match super::fields(other) {
+                Some(fields) => DType::structured_unchecked(
+                    fields.to_vec(),
+                    other.itemsize(),
+                    dtype.alignment(),
+                    false,
+                ),
+                None => dtype
+                    .with_ext(None)
+                    .with_itemsize(other.itemsize())
+                    .with_flags(other.flags()),
+            },
+        }
+    } else {
+        if union_fields {
+            host.union_fields = Some(other.clone());
+        }
+        let size = if dtype.is_unsized() {
+            other.itemsize()
+        } else {
+            dtype.itemsize()
+        };
+        dtype.with_itemsize(size)
+    };
+    Ok(Some(PyDescr::from_dtype(py, &host.attach(&result))))
 }
 
 /// A field title: any object, but only strings can be used to look fields up.
@@ -485,7 +648,7 @@ fn from_field_list<'py>(list: &Bound<'py, PyList>, align: bool) -> PyResult<Desc
             .push(name, title, descr.dtype().clone())
             .or_raise()?;
     }
-    Ok(PyDescr::from_dtype(py, &builder.finish().or_raise()?))
+    Ok(PyDescr::from_dtype(py, &builder.finish(None).or_raise()?))
 }
 
 /// A list of dtypes, from strings such as `"i4, f8"` (`_convert_from_list`).
@@ -506,7 +669,7 @@ fn from_dtype_list<'py>(list: &Bound<'py, PyList>, align: bool) -> PyResult<Desc
         let descr = from_object(&item, align)?;
         builder.push_unnamed(descr.dtype().clone()).or_raise()?;
     }
-    let dtype = builder.finish().or_raise()?;
+    let dtype = builder.finish(None).or_raise()?;
     Ok(PyDescr::from_dtype(list.py(), &dtype))
 }
 
@@ -521,17 +684,12 @@ fn from_dict<'py>(dict: &Obj<'py>, align: bool) -> PyResult<Descr<'py>> {
         return Ok(descr.cast_into::<PyDescr>()?);
     };
     let (offsets, titles) = (entry("offsets"), entry("titles"));
-    let n = names.len();
-    let is_short = |list: &Obj<'py>| match (list.len(), &n) {
-        (Ok(len), Ok(n)) => len < *n,
-        (Err(_), Ok(_)) => true,
-        (_, Err(_)) => false,
+    let n = names.len()?;
+    let long_enough = |list: &Option<Obj<'py>>| {
+        list.as_ref()
+            .is_none_or(|list| list.len().is_ok_and(|len| len >= n))
     };
-    if [Some(&formats), offsets.as_ref(), titles.as_ref()]
-        .into_iter()
-        .flatten()
-        .any(is_short)
-    {
+    if formats.len()? < n || !long_enough(&offsets) || !long_enough(&titles) {
         return Err(PyValueError::new_err(
             "'names', 'formats', 'offsets', and 'titles' dict entries must have the same length",
         ));
@@ -546,14 +704,6 @@ fn from_dict<'py>(dict: &Obj<'py>, align: bool) -> PyResult<Descr<'py>> {
             ));
         }
     }
-    let n = match n {
-        Ok(n) => n,
-        Err(no_len) => {
-            names.try_iter()?;
-            // Names of fields that do not exist, for NumPy.
-            return Err(no_len);
-        }
-    };
     let mut builder = StructBuilder::new(align);
     for i in 0..n {
         let title = titles
@@ -579,14 +729,11 @@ fn from_dict<'py>(dict: &Obj<'py>, align: bool) -> PyResult<Descr<'py>> {
             })
             .or_raise()?;
     }
-    let itemsize = || {
-        entry("itemsize")
-            .map(|size| Ok(c_int_arg(&size)? as isize))
-            .transpose()
+    let itemsize = match entry("itemsize") {
+        Some(itemsize) => Some(c_int_arg(&itemsize)? as isize),
+        None => None,
     };
-    let dtype = builder
-        .finish_with(|| itemsize().map_err(foreign))
-        .or_raise()?;
+    let dtype = builder.finish(itemsize).or_raise()?;
     let host = HostData {
         metadata: entry("metadata").map(Bound::unbind),
         ..HostData::default()
@@ -719,7 +866,10 @@ pub fn dtype_new<'py>(cls: &Bound<'py, PyType>, args: &Args<'_, 'py>) -> PyResul
     if let Some(metadata) = metadata
         && !metadata.is_instance_of::<PyDict>()
     {
-        return Err(wrong_argument("dtype", 4, "dict", metadata));
+        return Err(PyTypeError::new_err(format!(
+            "dtype() argument 4 must be dict, not {}",
+            type_name_of(metadata)
+        )));
     }
     let copy = copy_arg.map_or(Ok(false), |copy| copy.is_truthy())?;
     let mut align = false;
@@ -749,7 +899,8 @@ pub fn dtype_new<'py>(cls: &Bound<'py, PyType>, args: &Args<'_, 'py>) -> PyResul
         && DType::builtin_ref(descr.dtype().num()).ptr_eq(descr.dtype())
     {
         // Only the default instances are shared. Unpickling changes the copy.
-        descr = PyDescr::from_dtype(py, &descr.dtype().duplicate());
+        let dtype = descr.dtype();
+        descr = PyDescr::from_dtype(py, &dtype.with_flags(dtype.flags()));
     }
     if let Some(metadata) = metadata {
         let dtype = descr.dtype();

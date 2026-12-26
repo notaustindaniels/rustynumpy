@@ -65,7 +65,7 @@ impl Subscripts {
         };
         let ndim_broadcast = operands
             .iter()
-            .map(|labels: &Labels| labels.iter().filter(|&&l| l == Label::Broadcast).count())
+            .map(|labels| labels.iter().filter(|&&l| l == Label::Broadcast).count())
             .max()
             .unwrap_or(0);
 

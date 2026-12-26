@@ -26,7 +26,6 @@ pub use castinfo::{
     cast_safety, cast_to_class, is_view_safe_cast, resolve_cast_to_class, same_value_name,
 };
 pub use minimal::min_scalar_type;
-pub use parse::{TypeCode, is_removed};
 pub use promote::{
     DTypeClass, OpType, common_class, common_typenum, concatenation_dtype, dtype_for_scalar,
     promote_classes, promote_to_class, promote_types, result_type,
@@ -241,36 +240,16 @@ impl From<rnp_datetime::meta::DatetimeMetaData> for DatetimeMeta {
     }
 }
 
-/// What the host language attaches to a dtype. The Python extension keeps the
-/// scalar type override and the metadata dict here, so that both survive a trip
-/// through the engine, which only needs the parts that text forms of dtypes show.
-pub trait Extension: Any + Send + Sync {
-    /// The scalar type with its module, such as `numpy.record`, if it is not the
-    /// one of the type number.
-    fn type_name(&self) -> Option<String>;
-}
-
-pub type Ext = Arc<dyn Extension>;
+/// Opaque data the host language attaches to a dtype. The Python extension
+/// keeps the scalar type override and the metadata dict here, so that both
+/// survive a trip through the engine.
+pub type Ext = Arc<dyn Any + Send + Sync>;
 
 /// A field title. NumPy allows any object; only strings mean something here.
 #[derive(Clone)]
 pub enum Title {
     Str(Arc<str>),
     Foreign(HostObject),
-}
-
-/// Whether `dtype.fields` has the title of a field among its keys, so that the field
-/// is found by its title as well.
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub enum TitleKey {
-    /// There is no title, or a new dtype has one that is no string. NumPy also loses
-    /// all titles when it renames the fields or changes their byte order.
-    #[default]
-    None,
-    /// Before the name: canonical dtypes and selections of fields, with any title.
-    First,
-    /// After the name: new dtypes.
-    Last,
 }
 
 /// One field of a structured dtype.
@@ -280,24 +259,6 @@ pub struct Field {
     pub dtype: DType,
     pub offset: usize,
     pub title: Option<Title>,
-    pub title_key: TitleKey,
-}
-
-impl Field {
-    /// The title if the field can be found by it.
-    pub fn key_title(&self) -> Option<&Arc<str>> {
-        match &self.title {
-            Some(Title::Str(title)) if self.title_key != TitleKey::None => Some(title),
-            _ => None,
-        }
-    }
-}
-
-/// Finds a field by its name or its title.
-pub fn find_field<'a>(fields: &'a [Field], name: &str) -> Option<&'a Field> {
-    let has_title = |field: &&Field| field.key_title().is_some_and(|title| **title == *name);
-    let named = fields.iter().find(|field| *field.name == *name);
-    named.or_else(|| fields.iter().find(has_title))
 }
 
 /// What distinguishes instances that share a type number.
@@ -327,8 +288,6 @@ pub struct Descr {
     itemsize: usize,
     alignment: usize,
     detail: Detail,
-    /// See [`DType::with_fields_of`].
-    union_fields: Option<Box<[Field]>>,
     ext: Option<Ext>,
     host: HostSlot,
     /// Whether this is one of [`BUILTINS`].
@@ -336,7 +295,7 @@ pub struct Descr {
 }
 
 /// The parts of a dtype that can contain other dtypes.
-type Parts = (Detail, Option<Box<[Field]>>, Option<Ext>);
+type Parts = (Detail, Option<Ext>);
 
 thread_local! {
     /// What is left to drop of the dtype that this thread is dropping.
@@ -348,14 +307,12 @@ impl Drop for Descr {
     /// thousand subarrays of subarrays would overflow the stack otherwise.
     fn drop(&mut self) {
         if self.ext.is_none()
-            && self.union_fields.is_none()
             && !matches!(self.detail, Detail::Subarray { .. } | Detail::Struct { .. })
         {
             return;
         }
         let parts = (
             mem::replace(&mut self.detail, Detail::Plain),
-            self.union_fields.take(),
             self.ext.take(),
         );
         let outer = DROPPING.get();
@@ -477,7 +434,6 @@ impl DType {
             } else {
                 Detail::Plain
             },
-            union_fields: None,
             ext: None,
             host: HostSlot::default(),
             is_builtin: false,
@@ -499,7 +455,6 @@ impl DType {
             itemsize: layout.itemsize,
             alignment: layout.alignment,
             detail: layout.params.map_or(Detail::Plain, Detail::User),
-            union_fields: None,
             ext: None,
             host: HostSlot::default(),
             // The registry keeps it forever.
@@ -625,7 +580,6 @@ impl DType {
                 base,
                 shape: shape.into(),
             },
-            union_fields: None,
             ext: None,
             host: HostSlot::default(),
             is_builtin: false,
@@ -655,16 +609,10 @@ impl DType {
             itemsize: d.itemsize,
             alignment: d.alignment,
             detail: d.detail.clone(),
-            union_fields: d.union_fields.clone(),
             ext: d.ext.clone(),
             host: HostSlot::default(),
             is_builtin: false,
         }
-    }
-
-    /// A new instance with the same contents (`PyArray_DescrNew`).
-    pub fn duplicate(&self) -> DType {
-        DType::from_descr(self.to_descr())
     }
 
     /// Same dtype with another element size, for the flexible types.
@@ -677,8 +625,10 @@ impl DType {
         DType::from_descr(descr)
     }
 
-    /// Always a new instance, even for the unit that the builtin dtype has.
     pub fn with_datetime_meta(&self, meta: DatetimeMeta) -> DType {
+        if self.datetime_meta() == Some(meta) {
+            return self.clone();
+        }
         let mut descr = self.to_descr();
         descr.detail = Detail::Datetime(meta);
         DType::from_descr(descr)
@@ -708,15 +658,12 @@ impl DType {
         DType::from_descr(descr)
     }
 
-    /// Same dtype with another byte order for its own bytes, not for those of fields and
-    /// sub-arrays; see [`new_byteorder`](Self::new_byteorder).
-    pub fn with_byteorder(&self, byteorder: ByteOrder) -> DType {
+    fn with_byteorder(&self, byteorder: ByteOrder) -> DType {
         if self.0.byteorder == byteorder {
             return self.clone();
         }
         if byteorder == ByteOrder::Native
             && self.0.ext.is_none()
-            && self.0.union_fields.is_none()
             && !promote::is_parametric(self.0.num)
         {
             return DType::builtin(self.0.num);
@@ -740,29 +687,25 @@ impl DType {
             (_, ByteOrderChange::Big) if !little => ByteOrder::Explicit,
             (_, ByteOrderChange::Little | ByteOrderChange::Big) => ByteOrder::Swapped,
         };
-        let changed = |fields: &[Field]| -> Box<[Field]> {
-            let change = |field: &Field| Field {
-                dtype: field.dtype.new_byteorder(change),
-                title_key: TitleKey::None,
-                ..field.clone()
-            };
-            fields.iter().map(change).collect()
-        };
         let detail = match &self.0.detail {
             Detail::Struct { fields } => Detail::Struct {
-                fields: changed(fields),
+                fields: fields
+                    .iter()
+                    .map(|f| Field {
+                        dtype: f.dtype.new_byteorder(change),
+                        ..f.clone()
+                    })
+                    .collect(),
             },
             Detail::Subarray { base, shape } => Detail::Subarray {
                 base: base.new_byteorder(change),
                 shape: shape.clone(),
             },
-            _ if self.0.union_fields.is_none() => return self.with_byteorder(order),
-            detail => detail.clone(),
+            _ => return self.with_byteorder(order),
         };
         let mut descr = self.to_descr();
         descr.byteorder = order;
         descr.detail = detail;
-        descr.union_fields = self.0.union_fields.as_deref().map(changed);
         DType::from_descr(descr)
     }
 
@@ -885,7 +828,10 @@ impl DType {
         self.itemsize() == 0 && self.num().is_flexible() && !self.has_fields()
     }
 
-    /// The fields if this is a structured dtype (even with zero fields).
+    /// The fields if this is a structured dtype (even with zero fields), or a type
+    /// that gives access to parts of its elements by name; see
+    /// [`with_fields_of`](Self::with_fields_of). Look at the type number to tell
+    /// one from the other.
     #[inline]
     pub fn fields(&self) -> Option<&[Field]> {
         match &self.0.detail {
@@ -894,20 +840,20 @@ impl DType {
         }
     }
 
+    /// `PyDataType_HASFIELDS`
     #[inline]
     pub fn has_fields(&self) -> bool {
         matches!(self.0.detail, Detail::Struct { .. })
     }
 
-    /// `dtype.fields`: those of a structured dtype, or of another type that gives access
-    /// to parts of its elements by name; see [`with_fields_of`](Self::with_fields_of).
-    pub fn any_fields(&self) -> Option<&[Field]> {
-        self.fields().or(self.0.union_fields.as_deref())
-    }
-
-    /// Finds a field by its name or its title.
+    /// Finds a field by name, or by title if that is a string.
     pub fn field(&self, name: &str) -> Option<&Field> {
-        find_field(self.fields()?, name)
+        let fields = self.fields()?;
+        fields.iter().find(|f| &*f.name == name).or_else(|| {
+            fields
+                .iter()
+                .find(|f| matches!(&f.title, Some(Title::Str(t)) if &**t == name))
+        })
     }
 
     /// `(base, shape)` if this is a sub-array dtype.
@@ -1199,12 +1145,12 @@ mod tests {
         builder
             .push("a".into(), title("t"), DType::of::<i32>())
             .unwrap();
-        let aligned = builder.finish().unwrap();
+        let aligned = builder.finish(None).unwrap();
         let mut builder = StructBuilder::new(false);
         builder
             .push("a".into(), title("t"), DType::builtin(TypeNum::Int))
             .unwrap();
-        let packed = builder.finish().unwrap();
+        let packed = builder.finish(None).unwrap();
         let time = |unit, num| DType::datetime64(DatetimeMeta::new(unit, num));
         for (a, b) in [
             (aligned, packed),

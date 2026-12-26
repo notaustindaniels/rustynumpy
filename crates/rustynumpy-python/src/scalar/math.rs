@@ -551,11 +551,6 @@ fn name_of(op: Op) -> &'static str {
 #[inline]
 fn binary<'py, K: Kind>(a: &Obj<'py>, b: &Obj<'py>, op: Op) -> PyResult<Obj<'py>> {
     let py = a.py();
-    if K::NUM.is_complex() && matches!(op, Op::floor_divide | Op::remainder | Op::divmod) {
-        // Complex numbers have no remainder, whatever the other operand is. The slots only
-        // exist in order not to inherit those of `generic`.
-        return not_implemented(py);
-    }
     let own = type_of::<K>();
     // Python calls this with an instance on either side.
     let forward = if a.get_type_ptr() == own {

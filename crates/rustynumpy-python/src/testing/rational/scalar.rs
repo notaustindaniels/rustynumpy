@@ -71,20 +71,10 @@ fn create_as<'py>(ty: &Bound<'py, PyType>, value: Rational) -> PyResult<Obj<'py>
     unsafe { Instance::create(ty, value) }
 }
 
-/// `PyLong_AsLong`
-fn as_long(obj: &Obj<'_>) -> PyResult<i64> {
+/// `PyLong_AsLong`, which is the same as `PyLong_AsLongLong` here.
+pub fn as_long(obj: &Obj<'_>) -> PyResult<i64> {
     // SAFETY: a live object.
-    checked(obj, unsafe { ffi::PyLong_AsLong(obj.as_ptr()) })
-}
-
-/// `PyLong_AsLongLong`, which is the same here but for the message about large numbers.
-pub fn as_long_long(obj: &Obj<'_>) -> PyResult<i64> {
-    // SAFETY: a live object.
-    checked(obj, unsafe { ffi::PyLong_AsLongLong(obj.as_ptr()) })
-}
-
-/// The result of a function of Python for `obj`, which is -1 if there is an exception.
-fn checked(obj: &Obj<'_>, value: i64) -> PyResult<i64> {
+    let value = unsafe { ffi::PyLong_AsLong(obj.as_ptr()) };
     match PyErr::take(obj.py()) {
         Some(err) if value == -1 => Err(err),
         _ => Ok(value),

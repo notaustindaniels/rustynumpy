@@ -4,7 +4,6 @@ use crate::prelude::*;
 use crate::support::type_name_of;
 use pyo3::call::PyCallArgs;
 use pyo3::exceptions::PyTypeError;
-use std::ffi::CStr;
 
 /// Whether objects of this type cannot have any of NumPy's special attributes
 /// (`_is_basic_python_type`).
@@ -55,18 +54,6 @@ pub fn special<'py>(obj: &Obj<'py>, name: &Bound<'py, PyString>) -> PyResult<Opt
         return Ok(None);
     }
     ty.getattr_opt(name)
-}
-
-/// Whether an object has an attribute. An error counts as its absence, and Python merely prints
-/// it (`PyObject_HasAttrString`).
-pub fn has(obj: &Obj<'_>, name: &CStr) -> bool {
-    // SAFETY: a live object.
-    unsafe { ffi::PyObject_HasAttrString(obj.as_ptr(), name.as_ptr()) != 0 }
-}
-
-/// Whether an attribute found on a class is a method or property for its instances.
-pub fn is_unbound(obj: &Obj<'_>, attr: &Obj<'_>) -> bool {
-    obj.is_instance_of::<PyType>() && has(attr, c"__get__")
 }
 
 /// Calls a method like `PyObject_CallMethod`, which has its own message for attributes that

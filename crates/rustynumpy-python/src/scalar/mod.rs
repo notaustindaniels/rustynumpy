@@ -139,7 +139,6 @@ pub fn is_scalar(obj: &Obj<'_>) -> bool {
 
 /// Address of the value inside a scalar object (`scalar_value`). For `bytes_`
 /// it is the character buffer, for `void` the data it views. Not for `str_`.
-/// Never null.
 ///
 /// # Safety
 /// `num` must be the scalar's type number.
@@ -148,11 +147,7 @@ pub unsafe fn value_ptr(obj: *mut ffi::PyObject, num: TypeNum) -> *mut u8 {
     unsafe {
         match num {
             TypeNum::String => ffi::PyBytes_AsString(obj).cast::<u8>(),
-            TypeNum::Void => {
-                // Without elements there may be no memory.
-                let data = std::ptr::NonNull::new((*obj.cast::<VoidScalarObject>()).obval);
-                data.unwrap_or(std::ptr::NonNull::dangling()).as_ptr()
-            }
+            TypeNum::Void => (*obj.cast::<VoidScalarObject>()).obval,
             TypeNum::User(class) => {
                 let header = obj.cast::<u8>().add(size_of::<ffi::PyObject>());
                 header.add(header.align_offset(class.default_dtype().alignment()))

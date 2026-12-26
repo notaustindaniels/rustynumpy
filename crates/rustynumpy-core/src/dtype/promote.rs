@@ -516,7 +516,7 @@ fn promote_fields(a: &DType, x: &[Field], b: &DType, y: &[Field]) -> Result<DTyp
         }
         builder.push(x.name.clone(), x.title.clone(), dtype)?;
     }
-    let result = builder.finish()?;
+    let result = builder.finish(None)?;
     // The identity is kept where possible, and with it the metadata.
     let same_layout = result.itemsize() == a.itemsize()
         && result

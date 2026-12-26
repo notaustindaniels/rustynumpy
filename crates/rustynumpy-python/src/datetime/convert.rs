@@ -3,7 +3,7 @@
 
 use crate::prelude::*;
 use crate::scalar::{self, DatetimeScalarObject};
-use crate::support::{attr, warn_with};
+use crate::support::warn_with;
 use pyo3::exceptions::*;
 use pyo3::types::{PyDate, PyDateTime, PyDelta, PyInt};
 use rustynumpy_core::datetime::calendar::DatetimeStruct;
@@ -15,7 +15,6 @@ use rustynumpy_core::datetime::meta::{self as kernel_meta, DatetimeMetaData};
 use rustynumpy_core::datetime::pyfields::{self, PyDatetimeValue, PyTimedeltaValue, TimeObject};
 use rustynumpy_core::datetime::unit;
 use rustynumpy_core::dtype::{DatetimeMeta, DatetimeUnit};
-use std::ffi::CStr;
 
 pub use rustynumpy_core::datetime::error::TimeKind;
 
@@ -126,8 +125,13 @@ fn int_attr<T: for<'a> FromPyObject<'a, 'a, Error = PyErr>>(
     obj.getattr(name)?.extract::<T>()
 }
 
-fn has_attrs(obj: &Obj<'_>, names: &[&CStr]) -> bool {
-    names.iter().all(|name| attr::has(obj, name))
+fn has_attrs(obj: &Obj<'_>, names: &[&str]) -> PyResult<bool> {
+    for name in names {
+        if !obj.hasattr(*name)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// Reads the attributes of a `date` or `datetime`, or of anything that has them
@@ -137,7 +141,7 @@ pub fn read_date<'py>(
     obj: &Obj<'py>,
     apply_tzinfo: bool,
 ) -> PyResult<Option<(DatetimeStruct, bool)>> {
-    if !has_attrs(obj, &[c"year", c"month", c"day"]) {
+    if !has_attrs(obj, &["year", "month", "day"])? {
         return Ok(None);
     }
     let mut dts = pyfields::pydate_to_datetimestruct(
@@ -146,7 +150,7 @@ pub fn read_date<'py>(
         int_attr(obj, "day")?,
     )
     .map_err(to_pyerr)?;
-    if !has_attrs(obj, &[c"hour", c"minute", c"second", c"microsecond"]) {
+    if !has_attrs(obj, &["hour", "minute", "second", "microsecond"])? {
         return Ok(Some((dts, false)));
     }
     pyfields::set_pydatetime_time(
@@ -157,7 +161,7 @@ pub fn read_date<'py>(
         int_attr(obj, "microsecond")?,
     )
     .map_err(to_pyerr)?;
-    if apply_tzinfo && attr::has(obj, c"tzinfo") {
+    if apply_tzinfo && obj.hasattr("tzinfo")? {
         let tzinfo = obj.getattr("tzinfo")?;
         if !tzinfo.is_none() {
             let warning = DatetimeWarning::Timezone;
@@ -252,7 +256,7 @@ pub fn with_time_object<R>(
             }
         }
         TimeKind::Timedelta => {
-            if has_attrs(obj, &[c"days", c"seconds", c"microseconds"]) {
+            if has_attrs(obj, &["days", "seconds", "microseconds"])? {
                 return f(&TimeObject::PyTimedelta {
                     days: int_attr(obj, "days")?,
                     seconds: int_attr(obj, "seconds")?,
@@ -326,13 +330,7 @@ pub fn discover_meta(obj: &Obj<'_>, kind: TimeKind) -> PyResult<DatetimeMeta> {
     match kind {
         TimeKind::Datetime => {
             if obj.is_instance_of::<PyString>() || obj.is_instance_of::<PyBytes>() {
-                match with_time_object(obj, kind, find) {
-                    // Text that cannot be decoded is reported later, when it is converted.
-                    Err(err) if err.is_instance_of::<PyUnicodeError>(py) => {
-                        Ok(DatetimeMeta::GENERIC)
-                    }
-                    found => found,
-                }
+                with_time_object(obj, kind, find)
             } else if obj.is_instance_of::<PyDateTime>() {
                 find(&TimeObject::PyDatetime(epoch))
             } else if obj.is_instance_of::<PyDate>() {
@@ -348,19 +346,6 @@ pub fn discover_meta(obj: &Obj<'_>, kind: TimeKind) -> PyResult<DatetimeMeta> {
         }),
         TimeKind::Timedelta => Ok(DatetimeMeta::GENERIC),
     }
-}
-
-/// The coarsest unit in which both units are whole numbers, as it is chosen for
-/// arrays of datetime strings.
-pub fn finer(a: DatetimeMeta, b: DatetimeMeta) -> PyResult<DatetimeMeta> {
-    kernel_meta::compute_datetime_metadata_greatest_common_divisor(
-        &to_kernel(a),
-        &to_kernel(b),
-        false,
-        false,
-    )
-    .map(from_kernel)
-    .map_err(to_pyerr)
 }
 
 /// The Python object for a value: `None`, an `int` or something from the

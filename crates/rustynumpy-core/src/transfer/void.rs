@@ -28,8 +28,7 @@ pub(super) fn find(request: &Request<'_>) -> Result<Box<dyn Transfer>> {
     let Request { src, dst, .. } = *request;
     let (from_void, to_void) = (src.num() == TypeNum::Void, dst.num() == TypeNum::Void);
     // Numbers may have fields, too, but this alone does not make them structured.
-    let is_struct =
-        from_void && src.any_fields().is_some() || to_void && dst.any_fields().is_some();
+    let is_struct = from_void && src.fields().is_some() || to_void && dst.fields().is_some();
     if is_struct && from_void && to_void && src == dst && is_trivially_copyable(dst) {
         // Copies the padding as well.
         return Ok(copy_bytes(src.itemsize()));
@@ -121,7 +120,7 @@ fn fields(request: &Request<'_>) -> Result<Box<dyn Transfer>> {
             transfer: super::find(&request)?,
         })
     };
-    let transfers: Result<_> = match (src.any_fields(), dst.any_fields()) {
+    let transfers: Result<_> = match (src.fields(), dst.fields()) {
         // The same value goes into every field.
         (None, Some(to)) => to
             .iter()

@@ -67,13 +67,8 @@ pub fn bytes<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let length: isize = c_integer(length, "Py_ssize_t")?;
     let fill = |out: &mut [u8]| session(py, &Plain(state(slf)), true, |rng| random_bytes(rng, out));
     if length >= 0 {
-        let bytes = PyBytes::new_with(py, length as usize, |out| fill(out));
-        return bytes.map(Bound::into_any).map_err(|error| {
-            // NumPy makes an array of 32-bit numbers first. So that is what does not fit.
-            let numbers = [(length - 1) / 4 + 1];
-            let array = Allocated::uninit(&numbers, DType::of::<u32>(), Order::C);
-            array.or_raise().err().unwrap_or(error)
-        });
+        let bytes = PyBytes::new_with(py, length as usize, |out| fill(out))?;
+        return Ok(bytes.into_any());
     }
     // The length counts from the end of whole 32-bit numbers. C rounds the
     // quotient towards zero.

@@ -44,28 +44,6 @@ FLOAT_EDGES = [
 ]  # fmt: skip
 WORDS = ["", "a", "b", "ab", "abc", " x ", "Hello", "é", "ß", "日本", "0", "12", "-3", "1.5", "nan", "True", "a b", "xyzzy"]
 
-# Every type character apart from those of long doubles, and every name of a type.
-TYPE_CODES = list("?bhilqnpBHILQNPefdFDSUVOMmcT")
-TYPE_NAMES = """
-    bool bool_ int8 int16 int32 int64 uint8 uint16 uint32 uint64 byte ubyte short ushort intc
-    uintc long ulong longlong ulonglong intp uintp int int_ uint half single double float float16
-    float32 float64 csingle cdouble complex complex64 complex128 object object_ bytes bytes_ str
-    str_ unicode void datetime64 timedelta64 datetime64[ns] timedelta64[7D]
-""".split()
-WRONG_NAMES = "int0 bool8 str0 Float64 integer generic string a5 b8 i3 f1 c4 S-1 O2 M4 T8 x".split()
-PYTHON_TYPES = "int float complex bool str bytes object memoryview".split()
-OTHER_TYPES = "list dict tuple type(None) slice range bytearray type np.ndarray np.dtype".split()
-NUMPY_TYPES = """
-    bool_ int8 uint16 int32 int64 longlong ulonglong intp float16 float32 float64 complex64
-    complex128 object_ bytes_ str_ void datetime64 timedelta64 record
-""".split()
-ABSTRACT_TYPES = "generic number integer signedinteger unsignedinteger inexact floating complexfloating flexible character".split()
-DTYPE_CLASSES = """
-    BoolDType Int8DType ByteDType UInt16DType Int32DType LongDType LongLongDType UInt64DType
-    Float16DType Float32DType Float64DType Complex64DType Complex128DType ObjectDType BytesDType
-    StrDType VoidDType DateTime64DType TimeDelta64DType StringDType
-""".split()
-
 
 def mostly(rng, usual, unusual, rate=0.1):
     """One of the usual texts, or sometimes an unusual one, which is often an error."""
@@ -78,159 +56,6 @@ def dtype(rng, choices=NUMBERS, swapped=0.1):
     if isinstance(chosen, str) and rng.random() < swapped and chosen[0] in "iufcMmU":
         chosen = ">" + chosen
     return repr(chosen)
-
-
-def garbled(rng, text, letters="0123456789,.()[]<>|=-+/ iufSUVMmxe\n"):
-    """Text with a typing error: a character is missing, doubled, replaced or added."""
-    i = rng.randint(0, len(text))
-    letter = rng.choice([rng.choice(letters), rng.choice(text or " ")])
-    return text[:i] + rng.choice([letter, "", letter]) + text[i + rng.randint(0, 1) :]
-
-
-def type_string(rng, wrong=0.06):
-    """Text that describes one type, such as ``<i4``, ``float`` or ``M8[3h]``."""
-    chosen = rng.random()
-    if chosen < 0.2:
-        text = rng.choice(TYPE_CODES)
-    elif chosen < 0.35:
-        return rng.choice(TYPE_NAMES if rng.random() > wrong else WRONG_NAMES)
-    else:
-        text = rng.choice([*NUMBERS, *OTHERS, "b1", "O8", "S0", "U0", "V0", "V1", "M8[25us]"] if chosen < 0.95 else TIMES)
-    text = rng.choice(["", "", "", "<", ">", "=", "|"]) + text
-    return garbled(rng, text) if rng.random() < wrong else text
-
-
-def comma_string(rng, wrong=0.06, empty=True):
-    """Text that describes several fields or a subarray, such as ``(2,3)i4, f8``."""
-    repeats = ["", "", "", "1", "2", "3", "()", "(2,3)", "(2,)", "(3)", "( 1 , 2 )"]
-    if empty:
-        repeats += ["0", "(2,0)"]
-    if rng.random() < wrong:
-        repeats = ["-1", "(2,-1)", "(a)", "2.5", "(2", "[2]", "99999999999", "((2,),)"]
-    parts = [rng.choice(repeats) + type_string(rng, wrong / 2) for _ in range(rng.randint(1, 3))]
-    text = rng.choice([",", ", ", " , "]).join(parts) + rng.choice(["", "", "", ",", " "])
-    return garbled(rng, text) if rng.random() < wrong / 2 else text
-
-
-def description(rng, depth=0, wrong=0.06, empty=True):
-    """Something that `np.dtype` accepts, as source code. Subarrays can be `empty`."""
-    chosen = rng.random()
-    if depth > 1:
-        chosen *= 0.62
-    if chosen < 0.34:
-        return repr(type_string(rng, wrong))
-    if chosen < 0.4:
-        return rng.choice(PYTHON_TYPES if rng.random() > wrong else OTHER_TYPES)
-    if chosen < 0.5:
-        return "np." + rng.choice(NUMPY_TYPES if rng.random() > wrong else ABSTRACT_TYPES)
-    if chosen < 0.54:
-        return f"np.dtype({description(rng, depth + 1, wrong, empty)})"
-    if chosen < 0.57:
-        return f"np.dtypes.{rng.choice(DTYPE_CLASSES)}()"
-    if chosen < 0.58:
-        return rng.choice(["None", repr(type_string(rng).encode())])
-    if chosen < 0.68:
-        return repr(comma_string(rng, wrong, empty))
-    if chosen < 0.78:
-        return subarray(rng, depth, wrong, empty)
-    if chosen < 0.9:
-        return field_list(rng, depth, wrong, empty)
-    return field_dict(rng, depth, wrong, empty)
-
-
-def subarray(rng, depth=0, wrong=0.06, empty=True):
-    """A tuple with a dtype and what makes something else of it."""
-    chosen = rng.random()
-    base = description(rng, depth + 1, wrong, empty)
-    if chosen < 0.7:
-        shapes = ["2", "1", "(2,)", "(1,)", "(2, 3)", "(3, 1)", "()", "[2, 2]", "np.int8(3)", "np.array(2)"]
-        if empty:
-            shapes.append("(0,)")
-        if rng.random() < wrong:
-            shapes = ["-1", "(2, -1)", "2.0", "None", "'a'", "(2**31,)", "(2**16, 2**16)", "2**70", "(1,) * 70"]
-        return f"({base}, {rng.choice(shapes)})"
-    if chosen < 0.85:
-        size = rng.choice(["0", "1", "5", "np.int64(4)", "(3,)"] if rng.random() > wrong else ["-1", "2**31", "2**29", "None", "1.5"])
-        return f"({rng.choice(['str', 'bytes', 'np.void', repr('S'), repr('U'), repr('>U'), repr('V')])}, {size})"
-    if chosen < 0.95:
-        return rng.choice([
-            f"(np.record, {field_list(rng, depth + 1, wrong, empty)})",
-            f"(np.void, {field_list(rng, depth + 1, wrong, empty)})",
-            "('i4', [('low', 'i2'), ('high', 'u2')])",
-            "('<f8', {'real': ('f4', 0), 'imag': ('f4', 4, 'title')})",
-            "('O', [('a', 'O')])",
-            "('i8', 'M8[s]')",
-            f"({base}, {{'some': 'metadata'}})",
-            f"({base}, {description(rng, depth + 1, wrong, empty)})",
-        ])
-    return f"({base}, {rng.choice(['2, 3', base])}, 1)" if rng.random() < 0.3 else f"({base},)"
-
-
-NAMES_OF_FIELDS = ["'a'", "'b'", "'c'", "'x'", "'y'", "'f0'", "'f1'", "'é'", "'a b'", "\"it's\"", "''"]
-TITLES = ["'t'", "'Title'", "'a'", "None", "1", "('a', 2)", "''", "'b'"]
-
-
-def field_list(rng, depth=0, wrong=0.06, empty=True):
-    """A list of tuples with names, dtypes and maybe shapes and titles."""
-    items = []
-    for name in rng.sample(NAMES_OF_FIELDS, rng.choice([0, 1, 1, 2, 2, 2, 3, 4])):
-        if rng.random() < 0.12:
-            name = f"({rng.choice(TITLES)}, {name})"
-        if rng.random() < wrong / 2:
-            name = rng.choice(["'a'", "1", "None", "b'a'", "('a',)", "('t', 1)", "(1, 2, 3)"])
-        item = [name, description(rng, depth + 1, wrong / 2, empty)]
-        if rng.random() < 0.2:
-            item.append(rng.choice(["2", "(2,)", "(1,)", "(2, 2)", "()", "(0,)" if empty else "3", "1"]))
-        if rng.random() < wrong / 3:
-            item = rng.choice([item[:1], [*item, "1", "2"]])
-        items.append(f"({', '.join(item)},)" if len(item) == 1 else f"({', '.join(item)})")
-    return f"[{', '.join(items)}]"
-
-
-def field_dict(rng, depth=0, wrong=0.06, empty=True):
-    """The dictionaries with the names, dtypes, offsets and titles of fields."""
-    sizes = {"u1": 1, "i2": 2, ">i4": 4, "f8": 8, "S3": 3, "U2": 8, "O": 8, "V5": 5, "?": 1, "M8[s]": 8, "(2,)i2": 4}
-    names = rng.sample(NAMES_OF_FIELDS, rng.choice([0, 1, 2, 2, 3]))
-    formats, offsets, end = [], [], 0
-    for _ in names:
-        if rng.random() < 0.8:
-            format, size = rng.choice(list(sizes.items()))
-            formats.append(repr(format))
-        else:
-            size = 8
-            formats.append(description(rng, depth + 1, wrong / 2, empty))
-        offsets.append(max(0, end + rng.choice([0, 0, 0, 1, 2, 4, 8, -1, -4])))
-        end = max(end, offsets[-1] + size)
-    if rng.random() < 0.2:
-        rng.shuffle(offsets)
-    offsets = [str(n) for n in offsets]
-    if offsets and rng.random() < wrong:
-        offsets[0] = rng.choice(["-1", "2**31", "'0'", "None", "1.0", "np.int16(3)", "True"])
-    titles = [rng.choice(["None", *TITLES]) for _ in names]
-    if rng.random() < 0.3:
-        # The other form, which old versions of Python did not sort.
-        fields = [
-            f"{name}: ({', '.join([format, offset, *([title] if rng.random() < 0.3 else [])])})"
-            for name, format, offset, title in zip(names, formats, offsets, titles)
-        ]
-        if fields and rng.random() < wrong:
-            fields[-1] = rng.choice(["'z': ('i4',)", "'z': 'i4'", "1: ('i4', 0)", "'z': ('i4', 'a')", "'z': ['i4', 0]"])
-        return f"{{{', '.join(fields)}}}"
-    entries = {"names": f"[{', '.join(names)}]", "formats": f"[{', '.join(formats)}]"}
-    if rng.random() < 0.6:
-        entries["offsets"] = f"[{', '.join(offsets)}]"
-    if rng.random() < 0.2:
-        entries["titles"] = f"[{', '.join(titles)}]"
-    if rng.random() < 0.3:
-        entries["itemsize"] = str(end + rng.choice([0, 1, 3, 8, 16])) if rng.random() > wrong else rng.choice(["1", "-1", "2.5", "None", "2**31"])
-    if rng.random() < 0.2:
-        entries["aligned"] = rng.choice(["True", "False"] if rng.random() > wrong else ["1", "None"])
-    if rng.random() < 0.05:
-        entries["metadata"] = "{'some': 'metadata'}"
-    if rng.random() < wrong:
-        chosen = rng.choice(list(entries))
-        entries[chosen] = rng.choice(["[]", "None", "()", "'ab'", "['a']", "['i4', 'i4', 'i4', 'i4']", "{}"])
-    return "{" + ", ".join(f"{key!r}: {value}" for key, value in entries.items()) + "}"
 
 
 def shape(rng, ndim=None, largest=4):
@@ -317,38 +142,6 @@ def array(rng, dtype, shape, layout=0.6, writeable=False):
     return laid_out(rng, text, shape, layout, dtype != "T", writeable)
 
 
-def whole(rng, dtype, shape, layout=0.6, largest=9, special=()):
-    """An array of small whole numbers of any numeric dtype, or of objects.
-
-    Sums of their products are exact. For other numbers the results of BLAS depend on the
-    order in which it adds them, which no other library has to have. The `special` ones, like
-    ``np.inf``, take the place of a few floating-point numbers.
-    """
-    kind = dtype.lstrip("<>=|")[0]
-    if kind not in "iufcO":
-        return array(rng, dtype, shape, layout)
-    low = 0 if kind == "u" else -largest
-    size = math.prod(shape)
-    if size > 40:
-        numbers = f"np.arange({size}) * {rng.choice([1, 3, 5, 7])} % {largest - low + 1}"
-        text = f"({numbers} - {-low})" if low else f"({numbers})"
-        if kind == "c":
-            text = f"({text} * {rng.choice(['1j', '(1-1j)', '(1+1j)'])})"
-        return laid_out(rng, f"{text}.reshape({shape}).astype({dtype!r})", shape, layout)
-
-    def number():
-        real, imag = rng.randint(low, largest), rng.randint(low, largest)
-        if special and kind in "fc" and rng.random() < 0.1:
-            real = rng.choice(special)
-            return f"complex({', '.join(rng.sample([str(real), str(imag)], 2))})" if kind == "c" else real
-        return f"{real}{imag:+}j" if kind == "c" else str(real)
-
-    text = f"np.array({nested(rng, shape, number)}, dtype={dtype!r})"
-    if size == 0:
-        text = f"np.zeros({shape}, dtype={dtype!r})"
-    return laid_out(rng, text, shape, layout)
-
-
 def strings(rng, shape, layout=0.6, writeable=False):
     """An array of a StringDType, maybe with missing values."""
     arguments = rng.choice(list(STRING_DTYPES))
@@ -389,20 +182,6 @@ def exponents(rng, shape):
     return f"np.array({nested(rng, shape, lambda: str(rng.randint(-2, 5)))}, dtype='O').reshape({shape})"
 
 
-def exact(rng, dtype, shape, layout=0.6):
-    """An array of small integers, whose products can be added in any order.
-
-    Only the signs of zeros still depend on it, which ``# ulps: 1`` ignores.
-    """
-    size, least = math.prod(shape), 0 if dtype[0] == "u" else -5
-    text = f"np.array({nested(rng, shape, lambda: str(rng.randint(least, 5)))}).reshape({shape})"
-    if size > 12:
-        text = f"(np.arange({size}).reshape({shape}) % 11 {'- 5' if least else '// 2'})"
-    if dtype[0] == "c" and rng.random() < 0.7:
-        text = f"({text} * (1 - 2j))"
-    return laid_out(rng, f"{text}.astype({dtype!r})", shape, layout)
-
-
 def any_array(rng, dtype, shape, layout=0.6, writeable=False):
     """Like `array`, but also for ``T``, a StringDType, and with better objects."""
     if dtype in ["O", "T"]:
@@ -411,11 +190,10 @@ def any_array(rng, dtype, shape, layout=0.6, writeable=False):
     return array(rng, swapped(rng, dtype, 0.08), shape, layout, writeable)
 
 
-def laid_out(rng, text, shape, probability=0.6, bytewise=True, writeable=False, exact=False):
-    """An array of the same shape, maybe with another layout in memory.
+def laid_out(rng, text, shape, probability=0.6, bytewise=True, writeable=False):
+    """The same array, maybe with another layout in memory. The shape stays the same.
 
-    Without `bytewise`, the dtype is one that cannot be used with memory from elsewhere. If
-    it has to be `exact`, the elements stay the same, too.
+    Without `bytewise`, the dtype is one that cannot be used with memory from elsewhere.
     """
     if rng.random() >= probability:
         return text
@@ -425,7 +203,7 @@ def laid_out(rng, text, shape, probability=0.6, bytewise=True, writeable=False, 
         choices += ["reversed", "strided"]
     if not writeable:
         choices.append("readonly")
-        if ndim >= 1 and not exact:
+        if ndim >= 1:
             choices.append("broadcast")
     if ndim >= 2:
         choices += ["fortran", "transposed", "moved"]
@@ -438,8 +216,6 @@ def laid_out(rng, text, shape, probability=0.6, bytewise=True, writeable=False, 
         return f"{text}.copy()"
     if chosen == "reversed":
         axis = rng.randrange(ndim)
-        if exact:
-            text = f"np.flip({text}, {axis}).copy()"
         return f"np.flip({text}, {axis})"
     if chosen == "strided":
         axis = rng.randrange(ndim)
@@ -516,14 +292,6 @@ OTHER_SCALARS = [
 def any_scalar(rng):
     """A scalar of the package, of which many are no numbers."""
     return rng.choice(OTHER_SCALARS) if rng.random() < 0.7 else scalar(rng)
-
-
-def subclass(rng, text, ndim):
-    """An array as an instance of a class that is derived from `ndarray`."""
-    if ndim == 2 and rng.random() < 0.5:
-        return f"np.asmatrix({text})"
-    options = rng.choice(["", "", "'__array_priority__': 5.0", "'__array_priority__': -5.0"])
-    return f"{text}.view(type('Sub', (np.ndarray,), {{{options}}}))"
 
 
 def axis(rng, ndim, none=0.2, several=0.2, wrong=0.03):

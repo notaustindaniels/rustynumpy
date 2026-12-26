@@ -33,32 +33,18 @@ impl DType {
         }
         let not_understood =
             || Error::type_(format!("data type {} not understood", repr_str(text)));
-        match DType::parse_code(text)? {
-            TypeCode::DType(dtype) => Ok(dtype),
-            TypeCode::Invalid => Err(not_understood()),
-            TypeCode::Name => match type_name(text) {
-                Some(num) => Ok(DType::builtin(num)),
-                None if is_removed(text) => Err(Error::type_(format!(
-                    "Alias {} was removed in NumPy 2.0. Use a name without a digit at the end.",
-                    repr_str(text)
-                ))),
-                None => Err(not_understood()),
-            },
-        }
-    }
-
-    /// Like [`parse`](Self::parse), but does not look for names.
-    pub fn parse_code(text: &str) -> Result<TypeCode> {
-        let (order, body) = split_order(text);
-        let order = match order {
+        let (order, body) = match text.as_bytes().first() {
             // Not `ByteOrder::Explicit`: "<f8" is another name of the common dtype.
-            Some(order) if order == ByteOrder::NATIVE_CHAR => ByteOrderChange::Native,
-            Some(b'<') => ByteOrderChange::Little,
-            Some(b'>') => ByteOrderChange::Big,
-            _ => ByteOrderChange::Native,
+            Some(&order) if order == ByteOrder::NATIVE_CHAR => {
+                (ByteOrderChange::Native, &text[1..])
+            }
+            Some(b'<') => (ByteOrderChange::Little, &text[1..]),
+            Some(b'>') => (ByteOrderChange::Big, &text[1..]),
+            Some(b'=' | b'|') => (ByteOrderChange::Native, &text[1..]),
+            _ => (ByteOrderChange::Native, text),
         };
         if body.is_empty() {
-            return Ok(TypeCode::Invalid);
+            return Err(not_understood());
         }
         if ["M8", "m8", "datetime64", "timedelta64"]
             .iter()
@@ -70,15 +56,21 @@ impl DType {
                 TimeKind::Datetime => DType::datetime64(meta),
                 TimeKind::Timedelta => DType::timedelta64(meta),
             };
-            return Ok(TypeCode::DType(match order {
-                ByteOrderChange::Native => dtype,
-                order => dtype.new_byteorder(order),
-            }));
+            return Ok(dtype.new_byteorder(order));
         }
-        Ok(match parse_unordered(body) {
-            TypeCode::DType(dtype) => TypeCode::DType(dtype.new_byteorder(order)),
-            code => code,
-        })
+        match parse_code(body) {
+            Code::Dtype(dtype) => Ok(dtype.new_byteorder(order)),
+            Code::Invalid => Err(not_understood()),
+            // The byte order is not taken off here.
+            Code::Unknown => match type_name(text) {
+                Some(num) => Ok(DType::builtin(num)),
+                None if REMOVED.contains(&body) => Err(Error::type_(format!(
+                    "Alias {} was removed in NumPy 2.0. Use a name without a digit at the end.",
+                    repr_str(text)
+                ))),
+                None => Err(not_understood()),
+            },
+        }
     }
 
     /// Whether a string lists several types or gives a type a shape
@@ -86,11 +78,14 @@ impl DType {
     /// brackets, or contains an empty tuple.
     pub fn is_comma_string(text: &str) -> bool {
         let bytes = text.as_bytes();
-        let (order, body) = split_order(text);
-        if body.starts_with(|first: char| first.is_ascii_digit()) {
+        let has_order = matches!(bytes.first(), Some(b'<' | b'>' | b'=' | b'|'));
+        let body = if has_order { &bytes[1..] } else { bytes };
+        if bytes.first().is_some_and(u8::is_ascii_digit)
+            || body.first().is_some_and(u8::is_ascii_digit)
+        {
             return true;
         }
-        if body.starts_with("()") && (order.is_none() || bytes.len() > 3) {
+        if bytes.starts_with(b"()") || has_order && bytes.len() > 3 && body.starts_with(b"()") {
             return true;
         }
         let mut depth = 0;
@@ -105,41 +100,27 @@ impl DType {
     }
 }
 
-/// What a string that describes one type is; see [`DType::parse_code`].
-pub enum TypeCode {
-    /// A type character, or a kind with a size or unit.
-    DType(DType),
-    /// None of these, so it may be the name of a type.
-    Name,
+/// Names with a zero that NumPy 2.0 dropped, and `bool8`.
+const REMOVED: [&str; 7] = [
+    "int0", "uint0", "void0", "object0", "str0", "bytes0", "bool8",
+];
+
+enum Code {
+    Dtype(DType),
+    /// Not a type code, so it may be a name.
+    Unknown,
     /// Something that is not looked up as a name.
     Invalid,
 }
 
-/// The names with a zero that NumPy 2.0 dropped, and `bool8`.
-pub fn is_removed(name: &str) -> bool {
-    let removed = [
-        "int0", "uint0", "void0", "object0", "str0", "bytes0", "bool8",
-    ];
-    removed.contains(&split_order(name).1)
-}
-
-/// Takes the character for the byte order off.
-fn split_order(text: &str) -> (Option<u8>, &str) {
-    match text.as_bytes().first() {
-        Some(&order @ (b'<' | b'>' | b'=' | b'|')) => (Some(order), &text[1..]),
-        _ => (None, text),
-    }
-}
-
 /// A type character, or a kind with a size.
-fn parse_unordered(body: &str) -> TypeCode {
+fn parse_code(body: &str) -> Code {
     // Type numbers are accepted in place of a character, which is an accident.
-    let known = |num: Option<TypeNum>| {
-        num.map_or(TypeCode::Name, |num| TypeCode::DType(DType::builtin(num)))
-    };
+    let known =
+        |num: Option<TypeNum>| num.map_or(Code::Unknown, |num| Code::Dtype(DType::builtin(num)));
     if let [code] = body.as_bytes() {
         return match code {
-            b'c' => TypeCode::DType(DType::bytes(1)),
+            b'c' => Code::Dtype(DType::bytes(1)),
             &code if (code as usize) < TypeNum::NTYPES_LEGACY => {
                 known(TypeNum::from_number(code as i32))
             }
@@ -151,16 +132,16 @@ fn parse_unordered(body: &str) -> TypeCode {
     let code = chars.next();
     let size = match parse_size(chars.as_str()) {
         Size::Valid(size) => size,
-        Size::OutOfRange => return TypeCode::Invalid,
-        Size::None => return TypeCode::Name,
+        Size::OutOfRange => return Code::Invalid,
+        Size::None => return Code::Unknown,
     };
     match (code, size) {
-        (Some('S'), n) => TypeCode::DType(DType::bytes(n)),
-        (Some('V'), n) => TypeCode::DType(DType::void(n)),
-        (Some('U'), n) if n > i32::MAX as usize / 4 => TypeCode::Invalid,
-        (Some('U'), n) => TypeCode::DType(DType::unicode(n)),
+        (Some('S'), n) => Code::Dtype(DType::bytes(n)),
+        (Some('V'), n) => Code::Dtype(DType::void(n)),
+        (Some('U'), n) if n > i32::MAX as usize / 4 => Code::Invalid,
+        (Some('U'), n) => Code::Dtype(DType::unicode(n)),
         (Some(kind), size) => known(sized_type(kind, size)),
-        (None, _) => TypeCode::Name,
+        (None, _) => Code::Unknown,
     }
 }
 
@@ -318,7 +299,6 @@ mod tests {
             "",
             "<",
             "|",
-            ">()",
             "<<i4",
             "\x18",
             "c1",

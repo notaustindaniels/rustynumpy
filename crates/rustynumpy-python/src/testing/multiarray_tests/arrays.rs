@@ -5,7 +5,7 @@ use super::arguments::{no_arguments, single, unpack, unpack_optional};
 use crate::array::ctors::{Memory, Wanted, check_from_any, from_array, new_copy, view_memory};
 use crate::array::{element, file, object};
 use crate::castingimpl;
-use crate::descr::HostData;
+use crate::descr::{HostData, fields};
 use crate::prelude::*;
 use crate::scalar::{self, VoidScalarObject};
 use crate::support::convert::{parsed_int, parsed_long, parsed_ssize, wrong_argument};
@@ -51,7 +51,7 @@ pub fn custom_field_dtype<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResul
     let error_path = parsed_int(error_path)?;
     let dtype = descr.dtype();
     let is_single_field = dtype.num() == TypeNum::Void
-        && dtype.any_fields().is_some_and(|fields| fields.len() == 1)
+        && fields(dtype).is_some_and(|fields| fields.len() == 1)
         && dtype.has_refs()
         && dtype.itemsize() == size_of::<*mut ffi::PyObject>();
     if !is_single_field {

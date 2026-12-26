@@ -224,13 +224,9 @@ macro_rules! integers {
                 // SAFETY: guaranteed by the caller.
                 unsafe {
                     let value = parse_int(self.0.text(src)?, buffer)?;
-                    if <$widest>::try_from(value).is_err() {
-                        return Err(out_of_bounds::<$widest>(value, self.0.name));
-                    }
-                    // NumPy only looks after this whether the number has changed.
-                    self.0.write(dst, value as $int);
-                    if <$int>::try_from(value).is_err() {
-                        return Err(out_of_bounds::<$widest>(value, self.0.name));
+                    match <$int>::try_from(value) {
+                        Ok(value) => self.0.write(dst, value),
+                        Err(_) => return Err(out_of_bounds::<$widest>(value, self.0.name)),
                     }
                 }
                 Ok(())

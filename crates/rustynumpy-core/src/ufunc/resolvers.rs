@@ -83,8 +83,8 @@ struct Call<'a> {
 }
 
 /// Why no row of `Ufunc::types` was good enough: the first output that could not
-/// be cast, from and to, as the characters of the dtypes.
-type UncastableOutput = Option<(u8, u8)>;
+/// be cast, from and to.
+type UncastableOutput = Option<(TypeNum, TypeNum)>;
 
 fn is_int_or_bool(num: TypeNum) -> bool {
     num.is_integer() || num.is_bool()
@@ -571,7 +571,9 @@ impl Search<'_> {
             Some((from, to)) => format!(
                 "ufunc '{}' output (typecode '{}') could not be coerced to provided output parameter \
                  (typecode '{}') according to the casting rule ''{casting}''",
-                ufunc.name, from as char, to as char,
+                ufunc.name,
+                from.char() as char,
+                to.char() as char,
             ),
             None => format!(
                 "ufunc '{}' not supported for the input types, and the inputs could not be safely \
@@ -729,7 +731,7 @@ impl Search<'_> {
                 && !is_fixed(i)
                 && !can_cast_types(DType::builtin_ref(types[i]), output.dtype, casting)
             {
-                uncastable.get_or_insert((types[i].char(), output.dtype.char()));
+                uncastable.get_or_insert((types[i], output.dtype.num()));
                 return false;
             }
         }

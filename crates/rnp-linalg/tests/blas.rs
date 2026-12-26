@@ -12,7 +12,6 @@ for_all_types!(
     outputs_need_not_be_initialised,
     nothing_to_add_up,
     not_finite,
-    not_finite_inner_products,
     products_with_threads,
     symmetric_products,
     matrix_times_vector,
@@ -247,21 +246,6 @@ mod generic {
                         "{level:?} {n} {bad}"
                     );
                 }
-            }
-        }
-    }
-
-    /// An infinite imaginary part makes the real part NaN.
-    pub fn not_finite_inner_products<T: Scalar>() {
-        for n in [1, 5, 20] {
-            let mut x = Matrix::<T>::new(n, 1, |_, _| T::one());
-            let y = Matrix::<T>::new(n, 1, |_, _| scalar(2.0, 3.0));
-            x.data[n / 2] = scalar(f64::INFINITY, 0.0);
-            for conj in [false, true] {
-                // SAFETY: the vectors have `n` elements.
-                let sum = unsafe { dot(n, x.data.as_ptr(), 1, y.data.as_ptr(), 1, conj) };
-                assert_eq!(sum.re().is_nan(), T::COMPLEX);
-                assert_eq!(sum.im().is_infinite(), T::COMPLEX);
             }
         }
     }

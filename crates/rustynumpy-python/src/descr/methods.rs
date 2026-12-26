@@ -10,9 +10,9 @@ use pyo3::basic::CompareOp;
 use pyo3::exceptions::*;
 use pyo3::types::{PyInt, PyMappingProxy};
 use rustynumpy_core::dtype::{
-    ByteOrder, ByteOrderChange, Detail, Field, ItemFlags, Title, TitleKey, can_cast_types,
+    ByteOrder, ByteOrderChange, Detail, Field, ItemFlags, Title, can_cast_types,
 };
-use std::ffi::CStr;
+use std::hash::{BuildHasher, Hash, Hasher};
 
 fn none(py: Python<'_>) -> PyResult<Obj<'_>> {
     Ok(py.None().into_bound(py))
@@ -29,6 +29,45 @@ fn integer(py: Python<'_>, value: i64) -> PyResult<Obj<'_>> {
 /// One of the characters stored in the object as a `str`.
 fn character(py: Python<'_>, c: u8) -> PyResult<Obj<'_>> {
     Ok(PyString::new(py, (c as char).encode_utf8(&mut [0; 4])).into_any())
+}
+
+pub fn type_<'py>(slf: &Descr<'py>) -> PyResult<Obj<'py>> {
+    // SAFETY: a type that the object owns, or null.
+    let ty = unsafe {
+        let ptr = (*slf.as_descr_ptr()).typeobj.cast();
+        Bound::from_borrowed_ptr_or_opt(slf.py(), ptr)
+    };
+    ty.map_or_else(|| none(slf.py()), Ok)
+}
+
+pub fn kind<'py>(slf: &Descr<'py>) -> PyResult<Obj<'py>> {
+    character(slf.py(), slf.dtype().kind())
+}
+
+pub fn char<'py>(slf: &Descr<'py>) -> PyResult<Obj<'py>> {
+    // SAFETY: a live dtype object.
+    character(slf.py(), unsafe { (*slf.as_descr_ptr()).type_char })
+}
+
+pub fn num<'py>(slf: &Descr<'py>) -> PyResult<Obj<'py>> {
+    integer(slf.py(), slf.dtype().num().number().into())
+}
+
+pub fn byteorder<'py>(slf: &Descr<'py>) -> PyResult<Obj<'py>> {
+    character(slf.py(), slf.dtype().byteorder().char())
+}
+
+pub fn itemsize<'py>(slf: &Descr<'py>) -> PyResult<Obj<'py>> {
+    integer(slf.py(), slf.dtype().itemsize() as i64)
+}
+
+pub fn alignment<'py>(slf: &Descr<'py>) -> PyResult<Obj<'py>> {
+    integer(slf.py(), slf.dtype().alignment() as i64)
+}
+
+pub fn flags<'py>(slf: &Descr<'py>) -> PyResult<Obj<'py>> {
+    // SAFETY: a live dtype object.
+    integer(slf.py(), unsafe { (*slf.as_descr_ptr()).flags } as i64)
 }
 
 pub fn subdtype<'py>(slf: &Descr<'py>) -> PyResult<Obj<'py>> {
@@ -84,7 +123,7 @@ pub fn name<'py>(slf: &Descr<'py>) -> PyResult<Obj<'py>> {
 /// `dtype.descr`, the description used by the array interface.
 pub fn descr<'py>(slf: &Descr<'py>) -> PyResult<Obj<'py>> {
     let py = slf.py();
-    if slf.dtype().any_fields().is_some() {
+    if super::fields(slf.dtype()).is_some() {
         return imported!(py, "._core._internal", "_array_descr")?.call1((slf,));
     }
     Ok(PyList::new(py, [("", typestr_text(slf))])?.into_any())
@@ -110,18 +149,13 @@ pub fn isnative<'py>(slf: &Descr<'py>) -> PyResult<Obj<'py>> {
     let dtype = slf.dtype();
     // Sub-arrays always count as native.
     let native =
-        dtype.has_subarray() || dtype.any_fields().map_or(dtype.is_native(), fields_native);
+        dtype.has_subarray() || super::fields(dtype).map_or(dtype.is_native(), fields_native);
     boolean(slf.py(), native)
 }
 
 fn fields_native(fields: &[Field]) -> bool {
     fields.iter().all(|f| {
-        let native = || {
-            f.dtype
-                .any_fields()
-                .map_or(f.dtype.is_native(), fields_native)
-        };
-        f.dtype.has_subarray() || native()
+        f.dtype.has_subarray() || super::fields(&f.dtype).map_or(f.dtype.is_native(), fields_native)
     })
 }
 
@@ -165,8 +199,8 @@ pub fn title_object<'py>(py: Python<'py>, title: &Title) -> Obj<'py> {
     }
 }
 
-/// The dict behind `dtype.fields`, keyed by names and titles (see [`TitleKey`]). `None`
-/// without fields.
+/// The dict behind `dtype.fields`, keyed by names and titles. `None` without
+/// fields.
 pub fn fields_dict<'py>(slf: &Descr<'py>) -> PyResult<Option<Bound<'py, PyDict>>> {
     let py = slf.py();
     let cache = &raw mut slf_cache(slf).fields;
@@ -178,22 +212,15 @@ pub fn fields_dict<'py>(slf: &Descr<'py>) -> PyResult<Option<Bound<'py, PyDict>>
             ));
         }
     }
-    let Some(fields) = slf.dtype().any_fields() else {
+    let Some(fields) = super::fields(slf.dtype()) else {
         return Ok(None);
     };
     let dict = PyDict::new(py);
     for field in fields {
         let tuple = field_tuple(py, field)?;
-        let insert_title = || match &field.title {
-            Some(title) => dict.set_item(title_object(py, title), &tuple),
-            None => Ok(()),
-        };
-        if field.title_key == TitleKey::First {
-            insert_title()?;
-        }
         dict.set_item(&*field.name, &tuple)?;
-        if field.title_key == TitleKey::Last {
-            insert_title()?;
+        if let Some(Title::Str(title)) = &field.title {
+            dict.set_item(&**title, &tuple)?;
         }
     }
     // SAFETY: fills the empty cache, which takes over a reference.
@@ -213,7 +240,7 @@ pub fn names_tuple<'py>(slf: &Descr<'py>) -> PyResult<Option<Bound<'py, PyTuple>
             ));
         }
     }
-    let Some(fields) = slf.dtype().any_fields() else {
+    let Some(fields) = super::fields(slf.dtype()) else {
         return Ok(None);
     };
     // Interned like names in source code, so that lookups are quick.
@@ -246,25 +273,28 @@ pub fn names<'py>(slf: &Descr<'py>) -> PyResult<Obj<'py>> {
 
 /// `dtype.names = (...)` renames the fields in place.
 pub fn set_names<'py>(slf: &Descr<'py>, value: Option<&Obj<'py>>) -> PyResult<()> {
+    let py = slf.py();
     let Some(value) = value else {
         return Err(PyAttributeError::new_err(
             "Cannot delete dtype names attribute",
         ));
     };
-    let Some(fields) = slf.dtype().any_fields() else {
+    let Some(fields) = super::fields(slf.dtype()) else {
         return Err(PyValueError::new_err("there are no fields defined"));
     };
-    let len = fields.len();
+    let mut fields = fields.to_vec();
     // SAFETY: a protocol check on a live object.
     let is_sequence = unsafe { ffi::PySequence_Check(value.as_ptr()) } != 0;
-    if !is_sequence || value.len().ok() != Some(len) {
+    if !is_sequence || value.len().ok() != Some(fields.len()) {
         // As in C, an error from `len()` itself is replaced.
         return Err(PyValueError::new_err(format!(
-            "must replace all names at once with a sequence of length {len}"
+            "must replace all names at once with a sequence of length {}",
+            fields.len()
         )));
     }
-    let mut names = Vec::with_capacity(len);
-    for i in 0..len {
+    let mut seen = std::collections::HashSet::new();
+    let mut names = Vec::with_capacity(fields.len());
+    for i in 0..fields.len() {
         let item = value.get_item(i)?;
         let Ok(name) = item.cast::<PyString>() else {
             return Err(PyValueError::new_err(format!(
@@ -272,9 +302,36 @@ pub fn set_names<'py>(slf: &Descr<'py>, value: Option<&Obj<'py>>) -> PyResult<()
                 type_name_of(&item)
             )));
         };
-        names.push(name.to_str()?.into());
+        names.push(name.to_str()?.to_owned());
     }
-    slf.replace_dtype(slf.dtype().with_field_names(&names).or_raise()?);
+    for (field, name) in fields.iter_mut().zip(names) {
+        if !seen.insert(name.clone()) {
+            return Err(PyValueError::new_err("Duplicate field names given."));
+        }
+        field.name = name.into();
+    }
+    let dtype = slf.dtype();
+    let renamed = match dtype.detail() {
+        Detail::Struct { .. } => {
+            let aligned = dtype.flags().contains(ItemFlags::ALIGNED_STRUCT);
+            DType::structured_unchecked(fields, dtype.itemsize(), dtype.alignment(), aligned)
+                .with_flags(dtype.flags())
+                .with_ext(dtype.ext().cloned())
+        }
+        _ => {
+            let mut host = HostData::of(dtype)
+                .map(|host| host.duplicate(py))
+                .unwrap_or_default();
+            let old = host
+                .union_fields
+                .take()
+                .expect("the fields came from there");
+            let new = DType::structured_unchecked(fields, old.itemsize(), old.alignment(), false);
+            host.union_fields = Some(new.with_flags(old.flags()));
+            host.attach(dtype)
+        }
+    };
+    slf.replace_dtype(renamed);
     Ok(())
 }
 
@@ -292,57 +349,31 @@ pub fn str<'py>(slf: &Descr<'py>) -> PyResult<Obj<'py>> {
     imported!(slf.py(), "._core._dtype", "__str__")?.call1((slf,))
 }
 
-/// The hash of a tuple with everything that counts, which is kept until the dtype is changed.
-/// Type numbers, units and metadata do not.
+/// Equal dtypes have equal hashes; type numbers, titles and metadata are not
+/// taken into account.
 pub fn hash(slf: &Descr<'_>) -> PyResult<isize> {
-    let py = slf.py();
     let obj = slf.as_descr_ptr();
-    // SAFETY: a live object.
-    let known = unsafe { (*obj).hash };
-    if known != -1 {
-        return Ok(known);
-    }
-    let items = PyList::empty(py);
-    match slf.dtype().vstring_info() {
-        Some(info) => {
-            items.append(i32::from(info.coerce()))?;
-            if let Some(missing) = na_object_of(py, info) {
-                items.append(missing)?;
-            }
+    // SAFETY: a live object; the field caches the result until the dtype is
+    // changed.
+    unsafe {
+        if (*obj).hash == -1
+            && let Some(info) = slf.dtype().vstring_info()
+        {
+            let py = slf.py();
+            let coerce = i32::from(info.coerce());
+            (*obj).hash = match na_object_of(py, info) {
+                None => (coerce,).into_pyobject(py)?.hash()?,
+                Some(missing) => (coerce, missing).into_pyobject(py)?.hash()?,
+            };
+        } else if (*obj).hash == -1 {
+            let state = std::hash::BuildHasherDefault::<std::hash::DefaultHasher>::default();
+            let mut hasher = state.build_hasher();
+            slf.dtype().hash(&mut hasher);
+            let hash = hasher.finish() as isize;
+            (*obj).hash = if hash == -1 { -2 } else { hash };
         }
-        None => add_hashed_items(slf.dtype(), &items)?,
+        Ok((*obj).hash)
     }
-    let hash = items.to_tuple().hash()?;
-    // SAFETY: as above.
-    unsafe { (*obj).hash = hash };
-    Ok(hash)
-}
-
-/// `_array_descr_walk`: one flat list for the dtype and all its parts.
-fn add_hashed_items<'py>(dtype: &DType, items: &Bound<'py, PyList>) -> PyResult<()> {
-    let py = items.py();
-    if let Some(fields) = dtype.any_fields() {
-        for field in fields {
-            items.append(&*field.name)?;
-            add_hashed_items(&field.dtype, items)?;
-            items.append(field.offset)?;
-            if let Some(title) = &field.title {
-                items.append(title_object(py, title))?;
-            }
-        }
-    } else if let Some((base, shape)) = dtype.subarray_info() {
-        for len in shape {
-            items.append(len)?;
-        }
-        add_hashed_items(base, items)?;
-    } else {
-        items.append(PyBytes::new(py, &[dtype.kind()]))?;
-        items.append(PyBytes::new(py, &[explicit_byteorder(dtype)]))?;
-        items.append(super::visible_flags(dtype).0)?;
-        items.append(dtype.itemsize())?;
-        items.append(dtype.alignment())?;
-    }
-    Ok(())
 }
 
 pub fn richcompare<'py>(slf: &Descr<'py>, other: &Obj<'py>, op: CompareOp) -> PyResult<Obj<'py>> {
@@ -377,7 +408,7 @@ pub fn truth(_slf: &Descr<'_>) -> PyResult<bool> {
 
 /// Number of fields.
 pub fn len(slf: &Descr<'_>) -> PyResult<usize> {
-    Ok(slf.dtype().any_fields().map_or(0, <[_]>::len))
+    Ok(super::fields(slf.dtype()).map_or(0, <[_]>::len))
 }
 
 /// `dtype * n`
@@ -440,36 +471,57 @@ pub fn list_of_strings<'py>(obj: &Obj<'py>) -> Option<Vec<Bound<'py, PyString>>>
         .collect()
 }
 
-/// The dtype of `arr[["a", "b"]]`: some of the fields at their old offsets.
+/// The dtype of `arr[["a", "b"]]`: some of the fields at their old offsets
+/// (`arraydescr_field_subset_view`).
 pub fn field_subset(slf: &Descr<'_>, names: &[Bound<'_, PyString>]) -> PyResult<DType> {
-    let names = names.iter().map(|name| name.to_str());
-    slf.dtype()
-        .select_fields(&names.collect::<PyResult<Vec<_>>>()?)
-        .or_raise()
-}
-
-/// Whether a dtype and all its parts are of the old style.
-fn is_legacy(dtype: &DType) -> bool {
-    match dtype.detail() {
-        Detail::Struct { fields } => fields.iter().all(|field| is_legacy(&field.dtype)),
-        Detail::Subarray { base, .. } => is_legacy(base),
-        _ => dtype.num().is_legacy(),
+    let dtype = slf.dtype();
+    let all = super::fields(dtype).unwrap_or_default();
+    let mut fields: Vec<Field> = Vec::with_capacity(names.len());
+    for name in names {
+        let text = name.to_str()?;
+        let is_title = |f: &Field| matches!(&f.title, Some(Title::Str(title)) if &**title == text);
+        if all.iter().any(is_title) {
+            return Err(PyKeyError::new_err(
+                "cannot use field titles in multi-field index",
+            ));
+        }
+        let Some(field) = all.iter().find(|f| &*f.name == text) else {
+            return Err(PyKeyError::new_err(name.clone().unbind()));
+        };
+        if fields.iter().any(|f| f.name == field.name) {
+            return Err(PyValueError::new_err(format!(
+                "duplicate field of name {}",
+                name.repr()?.to_string_lossy()
+            )));
+        }
+        fields.push(field.clone());
     }
+    let subset = DType::structured_unchecked(fields, dtype.itemsize(), 1, false);
+    let flags = dtype.flags() | (subset.flags() & ItemFlags::NOT_TRIVIALLY_COPYABLE);
+    Ok(subset.with_flags(flags))
 }
 
 /// `PyArray_DescrNewByteorder`
 pub fn with_byteorder(slf: &Descr<'_>, change: ByteOrderChange) -> PyResult<DType> {
     let dtype = slf.dtype();
-    if !is_legacy(dtype) {
+    if !dtype.num().is_legacy() {
         return Err(PyTypeError::new_err(
             "Cannot use DescrNewByteOrder for this new style DTypes.",
         ));
     }
-    Ok(dtype.new_byteorder(change))
+    let swapped = dtype.new_byteorder(change);
+    match HostData::of(dtype) {
+        Some(host) if host.union_fields.is_some() => {
+            let mut host = host.duplicate(slf.py());
+            host.union_fields = host.union_fields.map(|fields| fields.new_byteorder(change));
+            Ok(host.attach(&swapped))
+        }
+        _ => Ok(swapped),
+    }
 }
 
 pub fn newbyteorder<'py>(slf: &Descr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    args.between("dtype.newbyteorder", 0, 1)?;
+    args.between("newbyteorder", 0, 1)?;
     let change = args
         .positional
         .first()
@@ -478,7 +530,7 @@ pub fn newbyteorder<'py>(slf: &Descr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj
 }
 
 pub fn class_getitem<'py>(cls: &Bound<'py, PyType>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    let args = args.one("dtype.__class_getitem__")?;
+    let args = args.one("__class_getitem__")?;
     let count = args.cast::<PyTuple>().map_or(1, |t| t.len());
     if count != 1 {
         let what = if count > 1 { "many" } else { "few" };
@@ -503,7 +555,7 @@ fn explicit_byteorder(dtype: &DType) -> u8 {
 }
 
 pub fn reduce<'py>(slf: &Descr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    args.none("dtype.__reduce__")?;
+    args.none("__reduce__")?;
     let py = slf.py();
     let dtype = slf.dtype();
     let num = dtype.num();
@@ -515,7 +567,7 @@ pub fn reduce<'py>(slf: &Descr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>>
             None => (build, (coerce,)).into_pyobject(py)?.into_any(),
         });
     }
-    let own_type = slf.getattr(intern!(py, "type"))?;
+    let own_type = type_(slf)?;
     let class = super::DESCR_TYPE.bind(py);
     if num.is_user() && is_singleton(dtype) {
         // NumPy gives a state as well, which it sets on the shared instance. Without one, copies
@@ -579,87 +631,66 @@ fn bad_state(message: &str) -> PyErr {
 
 pub fn setstate<'py>(slf: &Descr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let py = slf.py();
-    args.no_keywords("dtype.__setstate__")?;
-    let old = slf.dtype();
-    let num = old.num();
-    if !num.is_legacy() {
+    args.no_keywords("__setstate__")?;
+    if !slf.dtype().num().is_legacy() {
         return Err(PyRuntimeError::new_err(
             "Cannot unpickle new style DType without custom methods.",
         ));
     }
-    if is_singleton(old) {
+    if is_singleton(slf.dtype()) {
         return none(py);
     }
-    let state = match args.positional {
-        [state] if state.is_instance_of::<PyTuple>() => state,
-        _ => return Err(PyTypeError::new_err("the state of a dtype must be a tuple")),
+    let [state] = args.positional else {
+        return Err(PySystemError::new_err("bad argument to internal function"));
     };
-    let non_dict_fields = || bad_state("non-dict fields in Numpy dtype unpickling");
-    // Older versions left out some of the entries.
-    let tuple = PyTuple::new(py, [state])?;
+    let state = state
+        .cast::<PyTuple>()
+        .map_err(|_| PySystemError::new_err("bad argument to internal function"))?;
+    let item = |i: usize| state.get_item(i);
     let nothing = none(py)?;
-    let [
-        mut endian,
-        mut subarray,
-        mut names,
-        mut fields,
-        mut metadata,
-    ] = [nothing.as_ptr(); 5];
-    let (mut version, mut size, mut alignment, mut flags) = (0, -1isize, -1isize, 0);
-    // SAFETY: the pointers fit to the formats. The objects are borrowed from the state.
-    let parsed = unsafe {
-        let mut parse = |format: &CStr| {
-            ffi::PyArg_ParseTuple(
-                tuple.as_ptr(),
-                format.as_ptr(),
-                &raw mut version,
-                &raw mut endian,
-                &raw mut subarray,
-                &raw mut names,
-                &raw mut fields,
-                &raw mut size,
-                &raw mut alignment,
-                &raw mut flags,
-                &raw mut metadata,
-            )
-        };
-        match state.len()? {
-            9 => parse(c"(iOOOOnnkO):__setstate__"),
-            8 => parse(c"(iOOOOnnk):__setstate__"),
-            7 => parse(c"(iOOOOnn):__setstate__"),
-            6 => ffi::PyArg_ParseTuple(
-                tuple.as_ptr(),
-                c"(iOOOnn):__setstate__".as_ptr(),
-                &raw mut version,
-                &raw mut endian,
-                &raw mut subarray,
-                &raw mut fields,
-                &raw mut size,
-                &raw mut alignment,
+    // Older versions left out some of the entries.
+    let (mut version, endian, subarray, mut names, fields, size, alignment, flags, metadata) =
+        match state.len() {
+            n @ 7..=9 => (
+                item(0)?.extract::<i32>()?,
+                item(1)?,
+                item(2)?,
+                item(3)?,
+                item(4)?,
+                item(5)?,
+                item(6)?,
+                if n > 7 { item(7)?.extract::<i64>()? } else { 0 },
+                if n > 8 { item(8)? } else { nothing.clone() },
             ),
-            5 => ffi::PyArg_ParseTuple(
-                tuple.as_ptr(),
-                c"(OOOnn):__setstate__".as_ptr(),
-                &raw mut endian,
-                &raw mut subarray,
-                &raw mut fields,
-                &raw mut size,
-                &raw mut alignment,
+            6 => (
+                item(0)?.extract::<i32>()?,
+                item(1)?,
+                item(2)?,
+                nothing.clone(),
+                item(3)?,
+                item(4)?,
+                item(5)?,
+                0,
+                nothing.clone(),
+            ),
+            5 => (
+                0,
+                item(0)?,
+                item(1)?,
+                nothing.clone(),
+                item(2)?,
+                item(3)?,
+                item(4)?,
+                0,
+                nothing.clone(),
             ),
             _ => {
                 return Err(bad_state(
                     "Invalid state while unpickling. Is the pickle corrupted or created with a newer NumPy version?",
                 ));
             }
-        }
-    };
-    if parsed == 0 {
-        return Err(PyErr::fetch(py));
-    }
-    // SAFETY: borrowed references to live objects.
-    let [endian, subarray, mut names, fields, metadata] =
-        [endian, subarray, names, fields, metadata]
-            .map(|obj| unsafe { Bound::from_borrowed_ptr(py, obj) });
+        };
+    let (size, alignment) = (size.extract::<isize>()?, alignment.extract::<isize>()?);
     if !(0..=4).contains(&version) {
         return Err(bad_state(&format!(
             "can't handle version {version} of numpy.dtype pickle"
@@ -667,28 +698,28 @@ pub fn setstate<'py>(slf: &Descr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py
     }
     if version < 2 {
         // The names were stored in the dict under the key -1.
-        names = match fields.is_none() {
-            true => none(py)?,
-            false => {
-                let dict = fields.cast::<PyDict>().map_err(|_| non_dict_fields())?;
-                let missing = || bad_state("missing names in Numpy dtype unpickling");
-                let names = dict.get_item(-1)?.ok_or_else(missing)?;
+        names = match fields.cast::<PyDict>() {
+            Ok(dict) => {
+                let names = dict
+                    .get_item(-1)?
+                    .ok_or_else(|| PySystemError::new_err("names are missing"))?;
                 dict.del_item(-1)?;
                 names
             }
+            Err(_) => nothing.clone(),
         };
+        version = 1;
     }
-    let endian = if endian.is_instance_of::<PyString>() {
-        endian.call_method1(intern!(py, "encode"), ("ascii",))?
-    } else {
-        endian
+    let endian = match (endian.cast::<PyString>(), endian.cast::<PyBytes>()) {
+        (Ok(text), _) => text.to_str()?.as_bytes().to_vec(),
+        (_, Ok(bytes)) => bytes.as_bytes().to_vec(),
+        _ => {
+            return Err(bad_state(
+                "endian is not a string in Numpy dtype unpickling",
+            ));
+        }
     };
-    let Ok(endian) = endian.cast::<PyBytes>() else {
-        return Err(bad_state(
-            "endian is not a string in Numpy dtype unpickling",
-        ));
-    };
-    let &[endian] = endian.as_bytes() else {
+    let [endian] = endian[..] else {
         return Err(bad_state(
             "endian is not 1-char string in Numpy dtype unpickling",
         ));
@@ -702,77 +733,79 @@ pub fn setstate<'py>(slf: &Descr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py
         return Err(bad_state("non-tuple names in Numpy dtype unpickling"));
     }
     if !fields.is_none() && !fields.is_instance_of::<PyDict>() {
-        return Err(non_dict_fields());
+        return Err(bad_state("non-dict fields in Numpy dtype unpickling"));
     }
+    // The order of this machine always becomes `=`, unlike in `newbyteorder`.
+    let order = match endian {
+        b'<' if cfg!(target_endian = "big") => ByteOrderChange::Little,
+        b'>' if cfg!(target_endian = "little") => ByteOrderChange::Big,
+        b'|' => ByteOrderChange::Ignore,
+        _ => ByteOrderChange::Native,
+    };
 
-    let own_layout = (old.itemsize() as isize, old.alignment() as isize);
-    if !num.is_flexible() && !num.is_user() {
-        (size, alignment) = own_layout;
-    }
-    let invalid_layout = || bad_state("invalid size or alignment in Numpy dtype unpickling");
+    let old = slf.dtype().clone();
+    let num = old.num();
+    let extended = matches!(num, TypeNum::String | TypeNum::Unicode | TypeNum::Void);
     // User-defined types only have functions for one size.
-    if size < 0 || alignment < 0 || num.is_user() && (size, alignment) != own_layout {
-        return Err(invalid_layout());
+    let own_layout = (old.itemsize() as isize, old.alignment() as isize);
+    if extended && (size < 0 || alignment < 0) || num.is_user() && (size, alignment) != own_layout {
+        return Err(bad_state(
+            "invalid size or alignment in Numpy dtype unpickling",
+        ));
     }
-    let (size, alignment) = (size as usize, alignment as usize);
-    let structured = match fields.cast::<PyDict>() {
-        Ok(fields) => Some(unpickle_fields(names.cast::<PyTuple>()?, fields)?),
-        // Without fields in the state, those from before stay.
-        Err(_) => old.any_fields().map(<[_]>::to_vec),
-    }
-    .map(|fields| DType::from_layout(fields, size, alignment, ItemFlags::default()))
-    .transpose()
-    .or_raise()?;
-    let mut host = HostData::of(old)
+    let (size, alignment) = if extended {
+        (size as usize, alignment as usize)
+    } else {
+        (old.itemsize(), old.alignment())
+    };
+    // `signed char` flags of very old versions.
+    let flags = if (-128..0).contains(&flags) {
+        flags + 128
+    } else {
+        flags
+    };
+    let Ok(flags) = u64::try_from(flags) else {
+        return Err(bad_state("incorrect value for flags variable (overflow)"));
+    };
+    let mut host = HostData::of(&old)
         .map(|host| host.duplicate(py))
         .unwrap_or_default();
-    let is_packed = structured.as_ref().is_none_or(DType::is_packed);
-    let has_subarray = !subarray.is_none();
-    let mut dtype = match structured {
-        Some(structured) if num == TypeNum::Void && !has_subarray => structured,
-        structured => {
-            let byteorder = match endian {
-                _ if DType::builtin_ref(num).byteorder() == ByteOrder::NotApplicable => {
-                    ByteOrder::NotApplicable
-                }
-                b'|' => ByteOrder::NotApplicable,
-                ByteOrder::SWAPPED_CHAR => ByteOrder::Swapped,
-                _ => ByteOrder::Native,
-            };
-            let plain = match has_subarray {
-                true => unpickle_subarray(&subarray)?,
-                false => DType::builtin(num)
-                    .with_itemsize(size)
-                    .with_byteorder(byteorder),
-            };
-            if plain.itemsize() != size {
-                return Err(invalid_layout());
-            }
-            plain
-                .with_alignment(alignment)
-                .with_union_fields(structured.as_ref().and_then(DType::fields))
+    let mut dtype = old.clone();
+    if !subarray.is_none() {
+        dtype = unpickle_subarray(&subarray)?;
+    } else if !fields.is_none() {
+        let fields = unpickle_fields(names.cast::<PyTuple>()?, fields.cast::<PyDict>()?)?;
+        if fields.iter().any(|f| f.offset + f.dtype.itemsize() > size) {
+            return Err(bad_state(
+                "field does not fit into the dtype in Numpy dtype unpickling",
+            ));
         }
-    };
-    let has_objects = dtype.flags().contains(ItemFlags::REFCOUNT);
-    let mut flags = match flags as i64 {
-        // They were not stored.
-        _ if version < 3 && has_objects => ItemFlags::OBJECT,
-        _ if version < 3 => ItemFlags::NONE,
-        // Very old versions stored a `signed char`.
-        flags @ -128..0 => ItemFlags((flags + 128) as u64),
-        flags => ItemFlags(flags as u64),
-    };
-    // Whether there are objects is found out rather than trusted, because the memory
-    // management depends on it.
-    let pointers = ItemFlags::REFCOUNT | ItemFlags::IS_POINTER;
-    if has_objects {
-        flags |= dtype.flags() & (pointers | ItemFlags::NEEDS_INIT);
+        let structured = DType::structured_unchecked(fields, size, alignment, false);
+        if num == TypeNum::Void {
+            dtype = structured;
+        } else {
+            host.union_fields = Some(structured);
+        }
     } else {
-        flags = flags.without(pointers);
+        if extended {
+            dtype = dtype.with_itemsize(size).with_alignment(alignment);
+        }
+        dtype = dtype.new_byteorder(order);
     }
-    if !is_packed {
-        flags |= ItemFlags::NOT_TRIVIALLY_COPYABLE;
+    // Object flags are recomputed rather than trusted, because the memory
+    // management depends on them.
+    let mut new_flags = if version < 3 {
+        dtype.flags()
+    } else {
+        ItemFlags(flags)
+    };
+    let object_flags = ItemFlags::REFCOUNT | ItemFlags::IS_POINTER | ItemFlags::NEEDS_INIT;
+    new_flags = new_flags.without(object_flags) | (dtype.flags() & object_flags);
+    new_flags |= dtype.flags() & ItemFlags::NOT_TRIVIALLY_COPYABLE;
+    if matches!(dtype.detail(), Detail::Struct { .. }) && !dtype.needs_api() {
+        new_flags = new_flags.without(ItemFlags::NEEDS_PYAPI);
     }
+    dtype = dtype.with_flags(new_flags);
 
     let mut metadata = metadata;
     if num.is_datetime() {
@@ -794,7 +827,9 @@ pub fn setstate<'py>(slf: &Descr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py
         metadata = parts.get_item(0)?;
     }
     host.metadata = (!metadata.is_none()).then(|| metadata.unbind());
-    slf.replace_dtype(host.attach(&dtype.with_flags(flags)));
+    // A dtype of its own, even if nothing changed.
+    let dtype = host.attach(&dtype.with_flags(dtype.flags()));
+    slf.replace_dtype(dtype);
     none(py)
 }
 
@@ -807,10 +842,8 @@ fn unpickle_subarray(subarray: &Obj<'_>) -> PyResult<DType> {
     let base = base
         .cast::<PyDescr>()
         .map_err(|_| bad_state("incorrect subarray in __setstate__"))?;
-    // SAFETY: a protocol check on a live object.
-    let shape: Dims = if unsafe { ffi::PyNumber_Check(shape.as_ptr()) } != 0 {
-        let n = shape.py().get_type::<PyInt>().call1((shape,))?;
-        Dims::from_slice(&[n.extract()?])
+    let shape: Dims = if let Ok(n) = shape.extract::<isize>() {
+        Dims::from_slice(&[n])
     } else if let Ok(shape) = shape.extract::<Vec<isize>>() {
         Dims::from_vec(shape)
     } else {
@@ -820,41 +853,30 @@ fn unpickle_subarray(subarray: &Obj<'_>) -> PyResult<DType> {
 }
 
 fn unpickle_fields(names: &Bound<'_, PyTuple>, fields: &Bound<'_, PyDict>) -> PyResult<Vec<Field>> {
-    let keys = fields.keys();
-    // Python 2 pickled names as bytes. NumPy makes a new dict in this case.
-    let is_new = !names.iter().all(|name| name.is_instance_of::<PyString>());
     names
         .iter()
         .map(|name| {
-            let missing = || bad_state("missing field in Numpy dtype unpickling");
-            let field = fields.get_item(&name)?.ok_or_else(missing)?;
-            let invalid = || bad_state("invalid field in Numpy dtype unpickling");
-            let field = field.cast::<PyTuple>().map_err(|_| invalid())?;
-            let position = |key: &Obj<'_>| keys.index(key).ok();
-            let (title, title_key) = match field.len() {
-                2 => (None, TitleKey::None),
-                3 => {
-                    let title = field.get_item(2)?;
-                    let title_key = match position(&title) {
-                        Some(_) if is_new => TitleKey::None,
-                        Some(first) if Some(first) < position(&name) => TitleKey::First,
-                        Some(_) => TitleKey::Last,
-                        None => TitleKey::None,
-                    };
-                    (Some(title_from_object(&title)?), title_key)
-                }
-                _ => return Err(invalid()),
+            let field = fields
+                .get_item(&name)?
+                .and_then(|f| f.cast_into::<PyTuple>().ok())
+                .filter(|f| matches!(f.len(), 2 | 3))
+                .ok_or_else(|| PySystemError::new_err("bad argument to internal function"))?;
+            // Python 2 pickled names as bytes.
+            let text = match name.cast::<PyBytes>() {
+                Ok(bytes) => String::from_utf8(bytes.as_bytes().to_vec())?,
+                Err(_) => name.extract::<String>()?,
             };
-            let name = match name.is_instance_of::<PyBytes>() {
-                true => name.call_method1(intern!(name.py(), "decode"), ("ascii",))?,
-                false => name,
+            let descr = field.get_item(0)?;
+            let descr = descr.cast::<PyDescr>()?;
+            let title = match field.len() {
+                3 => Some(title_from_object(&field.get_item(2)?)?),
+                _ => None,
             };
             Ok(Field {
-                name: name.extract::<String>()?.into(),
-                dtype: field.get_item(0)?.cast::<PyDescr>()?.dtype().clone(),
+                name: text.into(),
+                dtype: descr.dtype().clone(),
                 offset: field.get_item(1)?.extract::<usize>()?,
                 title,
-                title_key,
             })
         })
         .collect()

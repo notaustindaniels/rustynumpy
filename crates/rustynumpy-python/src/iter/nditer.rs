@@ -786,7 +786,7 @@ fn change<'py>(
 
 fn remove_axis<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     with_open(slf, |_| Ok(()))?;
-    let [axis] = args.exactly("nditer.remove_axis")?;
+    let [axis] = args.exactly("remove_axis")?;
     let axis = parsed_int(axis)?;
     change(slf, |iter| {
         iter.remove_axis(usize::try_from(axis).unwrap_or(usize::MAX))
@@ -830,7 +830,7 @@ fn enter<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
 }
 
 fn exit<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    args.no_keywords("nditer.__exit__")?;
+    args.no_keywords("__exit__")?;
     if let Some(this) = &mut *borrow(slf)? {
         this.close(slf.py())?;
     }

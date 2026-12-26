@@ -302,7 +302,7 @@ unsafe fn compare_objects(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dtype::{ByteOrderChange, TitleKey};
+    use crate::dtype::ByteOrderChange;
     use crate::math::{c128, f16};
     use crate::vstring::{Missing, VString};
     use std::sync::Arc;
@@ -446,7 +446,6 @@ mod tests {
             dtype: swapped.clone(),
             offset,
             title: None,
-            title_key: TitleKey::None,
         };
         let reversed = DType::structured_unchecked(vec![field("b", 2), field("a", 0)], 4, 1, false);
         let items = [(1i16, -2i16), (0, -2), (-300, 1)];

@@ -586,11 +586,10 @@ pub fn cast_to_class(from: &DType, class: TypeNum) -> Result<DType> {
     }
     match resolve_cast_to_class(from, class) {
         Ok((dtype, _)) => Ok(dtype),
-        Err(error) => Err(Error::type_(format!(
+        Err(_) => Err(Error::type_(format!(
             "cannot cast dtype {from} to {}.",
             DTypeClass::Num(class).repr()
-        ))
-        .caused_by(error)),
+        ))),
     }
 }
 
@@ -772,7 +771,6 @@ pub fn is_view_safe_cast(from: &DType, to: &DType) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dtype::TitleKey;
 
     fn dt(text: &str) -> DType {
         DType::parse(text).unwrap()
@@ -868,7 +866,6 @@ mod tests {
                 dtype: dt("i4"),
                 offset,
                 title: None,
-                title_key: TitleKey::None,
             };
             DType::structured_unchecked(vec![field], offset + 4, 1, false)
         };

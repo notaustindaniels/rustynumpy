@@ -134,7 +134,7 @@ unsafe fn setitem(_: &DType, obj: &Obj<'_>, data: *mut u8) -> PyResult<()> {
     let value = match scalar::value(obj) {
         Some(value) => value,
         None => {
-            let n = scalar::as_long_long(obj)?;
+            let n = scalar::as_long(obj)?;
             if !obj.eq(n)? {
                 return Err(PyTypeError::new_err(format!(
                     "expected rational, got {}",

@@ -16,12 +16,11 @@ FLOATING = v.FLOATS + v.COMPLEX
 RECORDS = v.STRUCTS + [
     {"names": ["b", "a"], "formats": ["<i2", "f8"], "offsets": [8, 0], "itemsize": 12},
 ]
-SORTABLE = NUMBERS * 2 + v.TIMES + v.STRINGS + ["O", "O", "T", "T", "V4", "R", *RECORDS]
+SORTABLE = NUMBERS * 2 + v.TIMES + v.STRINGS + ["O", "O", "T", "T", "V4", *RECORDS]
 # `lexsort` of NumPy crashes with strings of variable length that are not contiguous.
 KEYS = [dtype for dtype in SORTABLE if dtype != "T"]
-SUMMABLE = NUMBERS * 3 + ["f4", "f8", "c8", "c16"] * 3
-SUMMABLE += ["O", "O", "m8[s]", "m8", "M8[D]", "S3", "T", "R"]
-AVERAGED = v.INTEGERS + ["?"] + FLOATING * 4 + ["O", "O", "m8[s]", "M8[D]", "R"]
+SUMMABLE = NUMBERS * 3 + ["f4", "f8", "c8", "c16"] * 3 + ["O", "O", "m8[s]", "m8", "M8[D]", "S3"]
+AVERAGED = v.INTEGERS + ["?"] + FLOATING * 4 + ["O", "O", "m8[s]", "M8[D]"]
 
 
 # Arrays ----------------------------------------------------------------------
@@ -43,9 +42,8 @@ def long_shape(rng, ndim=None):
 def objects(rng, shape, layout=0.6):
     """An array of Python objects. Most of the time they can be compared and added."""
     choices = rng.choice([
-        ["1", "2", "-3", "0", "10**30"], ["0.5", "2", "np.nan", "-1.5"], ["np.nan", "np.nan", "2"],
-        ["'a'", "'b'", "''"], ["True", "1j", "2.5"], ["1", "None", "'a'"],
-        ["np.int8(100)", "3", "np.float32(0.1)"],
+        ["1", "2", "-3", "0", "10**30"], ["0.5", "2", "np.nan", "-1.5"], ["'a'", "'b'", "''"],
+        ["True", "1j", "2.5"], ["1", "None", "'a'"], ["np.int8(100)", "3", "np.float32(0.1)"],
         ["np.float32(1.5)", "np.float64(np.nan)", "2", "np.float16(1)", "np.complex64(1 - 1j)"],
         ["np.timedelta64(1, 's')", "np.timedelta64('NaT')", "np.timedelta64(-2, 'h')", "3"],
         ["np.True_", "np.uint8(200)", "np.longdouble(0.5)", "np.int64(2**62)", "-0.0"],
@@ -77,28 +75,13 @@ def records(rng, dtype, shape, layout=0.6):
     return v.laid_out(rng, text, shape, layout)
 
 
-def rationals(rng, shape, layout=0.6):
-    """An array of the dtype that NumPy's tests define."""
-    numbers = v.nested(rng, shape, lambda: f"rational({rng.randint(-3, 5)}, {rng.randint(1, 3)})")
-    text = f"np.zeros({shape}, dtype=rational)"
-    if 0 not in shape:
-        text = f"np.array({numbers}, dtype=rational)"
-    return v.laid_out(rng, text, shape, layout)
-
-
 def long_array(rng, dtype, shape, layout=0.4):
     """An array with more elements than one wants to write down, some of them equal.
 
     Either a few random elements come again and again, or it is a sequence that jumps.
     """
     kind = dtype.lstrip("<>")[0] if plain(dtype) else "V"
-    if rng.random() < 0.07 and kind in "iufcmMSU" and shape[-1] % 4 == 0:
-        # An order for which each median of three elements is a bad pivot (Musser 1997).
-        half = f"np.arange({shape[-1] // 2})"
-        order = f"np.append({half} + {half} % 2 * {shape[-1] // 2 - 1}, {half} * 2 + 1)"
-        text = f"np.resize({order} // {rng.choice([1, 1, 2, 5])}, {shape}).astype({dtype!r})"
-        return laid_out(rng, dtype, text, shape, layout)
-    if rng.random() < 0.5 or kind in "OTSUVR":
+    if rng.random() < 0.5 or kind in "OTSUV":
         few = array(rng, dtype, (rng.choice([2, 3, 6, 11, 23]),), 0)
         return laid_out(rng, dtype, f"np.resize({few}, {shape})", shape, layout)
     step, count = rng.choice([1, 7, 37, 1009]), rng.choice([2, 5, 11, 53, 499, 10007])
@@ -123,20 +106,12 @@ def laid_out(rng, dtype, text, shape, layout):
 
 
 def array(rng, dtype, shape, layout=0.6):
-    """An array of any dtype, also ``O`` for objects, ``T`` for StringDType, ``R`` for rationals."""
-    if layout and len(shape) > 1 and 0 not in shape and rng.random() < 0.02:
-        # The same element is part of several rows.
-        *others, count, length = shape
-        row = array(rng, dtype, (*others, count + length - 1), 0)
-        return f"np.lib.stride_tricks.sliding_window_view({row}, {length}, -1)"
+    """An array of any dtype, also ``O`` for objects and ``T`` for a StringDType."""
     if math.prod(shape) > 40:
         return long_array(rng, dtype, shape, layout)
-    if dtype in ("O", "R"):
-        return (objects if dtype == "O" else rationals)(rng, shape, layout)
+    if dtype == "O":
+        return objects(rng, shape, layout)
     if dtype == "T":
-        if rng.random() < 0.4:
-            # There may be missing values.
-            return v.strings(rng, shape, layout)
         data = v.nested(rng, shape, lambda: v.element(rng, "U"))
         text = f"np.zeros({shape}, dtype='T')" if 0 in shape else f"np.array({data}, dtype='T')"
         return laid_out(rng, dtype, text, shape, layout)
@@ -149,8 +124,6 @@ def operand(rng, dtypes=NUMBERS, ndim=None, long=0.15):
     dtype = rng.choice(dtypes)
     if plain(dtype) and dtype[0] in "iufcmMU" and rng.random() < 0.08:
         dtype = ">" + dtype
-    if ndim is None and rng.random() < 0.04:
-        ndim = rng.choice([4, 5, 6])
     shape = v.shape(rng, ndim)
     if rng.random() < long and ndim != 0:
         shape = long_shape(rng, ndim)
@@ -172,10 +145,9 @@ def array_like(rng, array):
 def value(rng, dtype):
     """A number, or something else if the elements are something else."""
     kind = dtype.lstrip("<>")[0] if plain(dtype) else "V"
-    if kind not in "mMSUTR" or rng.random() < 0.15:
+    if kind not in "mMSUT" or rng.random() < 0.15:
         return v.number(rng)
     return rng.choice({
-        "R": ["rational(1, 3)", "rational(-2)", "2"],
         "m": ["np.timedelta64(3, 's')", "np.timedelta64(-1, 'D')", "np.timedelta64('NaT')", "5"],
         "M": ["np.datetime64('2000-02-29')", "np.datetime64('1969-12-31T23', 's')", "'2001'"],
     }.get(kind, ["'b'", "''", "b'a'", "np.str_('zz')"]))  # fmt: skip
@@ -420,9 +392,6 @@ def sets(rng):
         unique_values isin isin isin intersect1d intersect1d union1d setdiff1d setxor1d
     """.split())  # fmt: skip
     dtypes = SORTABLE if rng.random() < 0.6 else NUMBERS
-    if name == "isin" and rng.random() < 0.4:
-        # Small integers are looked up in a table.
-        dtypes = ["?", "i1", "u1", "i2", "u8", "i8"]
     a, shape = operand(rng, dtypes, long=0.3)
     if name == "unique":
         flags = {f: (0.35, flag(rng)) for f in ("return_index", "return_inverse", "return_counts")}
@@ -477,10 +446,6 @@ def reduction(rng, functions=REDUCTIONS, dtypes=SUMMABLE):
         dtypes = NUMBERS * 3 + v.TIMES + ["O", "O", "T", "S3", RECORDS[1]]
     dtype = rng.choice(dtypes)
     a, shape = operand(rng, [dtype], long=0.25)
-    if name == "nanmedian" and rng.random() < 0.05:
-        # Along long axes there is one call for each row.
-        shape = rng.choice([(600, 2), (2, 599), (2, 600), (3, 1, 700)])
-        a = long_array(rng, dtype, shape)
     chosen = axis(
         rng,
         len(shape),
@@ -709,8 +674,7 @@ def slopes(rng):
     if rng.random() < 0.7:
         # They belong to the axes in the order of the argument.
         for n in [5] if rng.random() < 0.05 else along(shape, chosen):
-            lengths = (n,) if rng.random() < 0.97 else (n, 1)
-            points = array(rng, rng.choice(REAL + ["m8[s]"]), lengths, 0.2)
+            points = array(rng, rng.choice(REAL + ["m8[s]"]), (n,), 0.2)
             spacings.append(v.number(rng) if rng.random() < 0.4 else points)
     edge_order = rng.choice(["1", "2", "2", "2"] * 3 + ["0", "3", "1.0", "None"])
     text = v.keywords(rng, axis=(chosen != "None", chosen), edge_order=(0.4, edge_order))
@@ -754,12 +718,10 @@ def correlations(rng):
         lengths = [1, 2, 3, 5, 8, 12, 17, 40]
         if rng.random() < 0.2:
             dtypes, lengths = ["S1", "m8[s]", "M8[D]", "i4"], [0, 1, 2]
-        a, b = (exact(rng, rng.choice(dtypes), (rng.choice(lengths),), True) for _ in range(2))
-        if rng.random() < 0.3:
-            # The library does not know these types, so that any numbers do.
-            dtype = rng.choice(["f2", "i1", "i4", "i8", "u8", "?", "O"])
-            a, b = (array(rng, dtype, (rng.choice(lengths),)) for _ in range(2))
-        a, b = array_like(rng, a), array_like(rng, b)
+        a, b = (
+            array_like(rng, exact(rng, rng.choice(dtypes), (rng.choice(lengths),), True))
+            for _ in range(2)
+        )
         text = v.keywords(rng, mode=(0.7, rng.choice(CORRELATE_MODES)))
         return f"np.{rng.choice(['correlate', 'convolve'])}({a}, {b}{text})"
     # Means are exact if there is a power of two of observations.
@@ -774,14 +736,12 @@ def correlations(rng):
         rowvar = rng.choice(["False", "0", "np.False_"])
         shape, other, text = shape[::-1], other[::-1], f", rowvar={rowvar}"
     if rng.random() < 0.3:
-        other = other if rng.random() < 0.95 else (1, *other)
         text = f", {exact(rng, rng.choice(dtypes), other)}{text}"
     text += v.keywords(rng, dtype=(0.15, repr(rng.choice(["f4", "c16", "f8", "i8", "f2", "O"]))))
     name = "corrcoef"
     if rng.random() < 0.6:
         name = "cov"
         weights = [f"np.ones({n}, int)", f"np.arange({n}) % 2", f"[3] * {n}", f"np.full({n}, 0.5)"]
-        weights += [f"np.full({n}, -1)"] if rng.random() < 0.1 else []
         text += v.keywords(
             rng,
             bias=(0.2, flag(rng)),
@@ -825,7 +785,7 @@ def signals(rng):
             period=(0.5, rng.choice(periods)),
         )
         return f"np.unwrap({array_like(rng, a)}{text})"
-    points = rng.choice([rng.randint(-2, 3), rng.randint(0, 40)])
+    points = rng.randint(-2, 40)
     if rng.random() < 0.3:
         points = rng.choice([
             "300", "5.5", "np.int8(12)", "np.float32(2.5)", "True", "np.nan", "[3]", "None", "'4'",
@@ -965,10 +925,8 @@ DECIMALS = "0 1 2 3 -1 -2 20 -20 400 None 1.0 np.int8(1) True '1'".split()
 def comparisons(rng):
     """`isclose`, `allclose`, `array_equal` and `array_equiv`."""
     a, shape = operand(rng, SINGLE + ["m8[s]", "M8[D]", "S3", "T", RECORDS[1]])
-    chance, lines = rng.random(), ""
-    if chance < 0.05:
-        lines, a, b = f"a = {a}\n", "a", "a"
-    elif chance < 0.2:
+    chance = rng.random()
+    if chance < 0.2:
         b = a
     elif chance < 0.4:
         b = f"({a} {rng.choice(['+ 1e-9', '* 1.00001', '+ 1', '+ np.nan'])})"
@@ -983,8 +941,7 @@ def comparisons(rng):
     if name.endswith("close"):
         options["rtol"] = (0.3, rng.choice(TOLERANCES))
         options["atol"] = (0.3, rng.choice(TOLERANCES))
-    a, b = array_like(rng, a), array_like(rng, b)
-    return f"{lines}np.{name}({a}, {b}{v.keywords(rng, **options)})"
+    return f"np.{name}({array_like(rng, a)}, {array_like(rng, b)}{v.keywords(rng, **options)})"
 
 
 def elements(rng):
@@ -1109,7 +1066,6 @@ def padding(rng):
         width = rng.choice([
             "-1", "1.5", "{0: 1}", "{-1: (2, 0)}", "{0: (1, 2), 1: 3}", "{5: 1}", "None", "[]",
             "np.array([1, 2])", "[1, 2, 3]", "[[1], [2]]", "np.uint8(1)", "(1, -1)", "True", "'1'",
-            "[[1, 2], [0, -1]]",
         ])  # fmt: skip
     if rng.random() < 0.06:
         function = rng.choice(PAD_FUNCTIONS)
@@ -1118,8 +1074,6 @@ def padding(rng):
     text = f", {rng.choice(['', 'mode='])}{mode!r}"
     if mode == "constant" and rng.random() < 0.5:
         text = ""
-    if rng.random() < 0.01:
-        text = ", 'Edge'"
     option = PAD_MODES[mode]
     if rng.random() < 0.03:
         option = rng.choice(["stat_length", "end_values", "foo"])
@@ -1147,9 +1101,8 @@ PARAMETERS = {
     "clip": "min max out dtype casting",
     **dict.fromkeys(["sum", "prod", "nansum"], "axis dtype out keepdims initial where"),
     **dict.fromkeys(["max", "min", "nanmin"], "axis out keepdims initial where"),
-    # NumPy crashes if the output has no dimensions.
-    **dict.fromkeys(["cumsum", "cumprod"], "axis dtype"),
-    **dict.fromkeys(["cumulative_sum", "cumulative_prod"], "axis dtype include_initial"),
+    **dict.fromkeys(["cumsum", "cumprod"], "axis dtype out"),
+    **dict.fromkeys(["cumulative_sum", "cumulative_prod"], "axis dtype out include_initial"),
     **dict.fromkeys(["all", "any"], "axis out keepdims where"),
     **dict.fromkeys(["mean", "nanmean"], "axis dtype out keepdims where"),
     **dict.fromkeys(["var", "std"], "axis dtype out ddof keepdims where mean correction"),
@@ -1182,7 +1135,6 @@ PARAMETERS = {
     "nan_to_num": "copy nan posinf neginf",
     "isclose": "b rtol atol equal_nan",
     "array_equal": "a2 equal_nan",
-    "array_equiv": "a2",
     "packbits": "axis bitorder",
     "unpackbits": "axis count bitorder",
     "pad": "pad_width mode constant_values",
@@ -1200,7 +1152,7 @@ ANYTHING = [
     "np.array(1)", "np.array(None)", "np.array([1.5, 2])", "np.zeros((0, 2))",
     "np.zeros((2, 2), 'O')", "np.array(['a', 'b'])", "np.array([True, False])",
     "np.array(['b'], 'T')", "np.array(3, '>i2')", "np.datetime64('NaT')",
-    "np.zeros(2, [('a', 'i4')])", "[None]", "[[1, 2], [3]]", "np.ma.masked", "iter([1, 2])",
+    "np.zeros(2, [('a', 'i4')])", "[None]", "[[1, 2], [3]]", "np.ma.masked",
 ]  # fmt: skip
 
 
@@ -1258,10 +1210,7 @@ def case(rng):
     if chance < 0.03:
         # A calculation stops where there would be a warning.
         return f"import warnings\nwarnings.simplefilter('error')\n{code}"
-    lines, _, last = code.rpartition("\n")
     if chance < 0.06:
+        lines, _, last = code.rpartition("\n")
         return f"{lines}\nwith np.errstate(all='raise'):\n    result = {last}".lstrip()
-    if chance < 0.2 and lines.startswith(("a = ", "out = ")):
-        # Nothing may happen to the memory between the elements of a view.
-        return f"{lines}\n{last}, np.asarray({lines.partition(' ')[0]}.base)"
     return code

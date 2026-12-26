@@ -71,9 +71,10 @@ fn trim_arg(obj: Option<&Obj<'_>>) -> PyResult<TrimMode> {
     {
         return Ok(mode);
     }
-    let found: String = obj.str()?.to_string_lossy().chars().take(100).collect();
+    // NumPy probably wanted to limit the length.
     Err(PyTypeError::new_err(format!(
-        "if supplied, trim must be 'k', '.', '0' or '-' found `{found}`"
+        "if supplied, trim must be 'k', '.', '0' or '-' found `{:>100}`",
+        obj.str()?.to_string_lossy()
     )))
 }
 

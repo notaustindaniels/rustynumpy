@@ -573,14 +573,12 @@ pub fn integer_is_integer<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult
     Ok(PyBool::new(slf.py(), true).to_owned().into_any())
 }
 
-/// The name of a method that every number type has for itself.
-fn own_method(slf: &Obj<'_>, name: &str) -> String {
-    let class = type_name_of(slf);
-    format!("{}.{name}", class.rsplit('.').next().unwrap_or(&class))
-}
-
 pub fn bit_count<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    args.none(&own_method(slf, "bit_count"))?;
+    let name = type_name_of(slf);
+    args.none(&format!(
+        "{}.bit_count",
+        name.rsplit('.').next().unwrap_or(&name)
+    ))?;
     let count = match typenum_of(slf).and_then(|num| number_of(slf, num)) {
         // The sign does not count.
         Some(Number::Int(value)) => value.unsigned_abs().count_ones(),
@@ -598,7 +596,7 @@ fn float_value(slf: &Obj<'_>) -> f64 {
 }
 
 pub fn float_is_integer<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    args.none(&own_method(slf, "is_integer"))?;
+    args.none("is_integer")?;
     let value = float_value(slf);
     Ok(
         PyBool::new(slf.py(), value.is_finite() && value.floor() == value)
@@ -609,7 +607,7 @@ pub fn float_is_integer<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<O
 
 pub fn as_integer_ratio<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let py = slf.py();
-    args.none(&own_method(slf, "as_integer_ratio"))?;
+    args.none("as_integer_ratio")?;
     let value = float_value(slf);
     if value.is_nan() {
         return Err(PyValueError::new_err("cannot convert NaN to integer ratio"));

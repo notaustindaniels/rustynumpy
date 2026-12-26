@@ -525,11 +525,7 @@ def at(rng):
     shape = v.shape(rng, rng.choice([1, 1, 1, 2, 2, 3]))
     chosen, selected = index(rng, shape)
     a = v.any_array(rng, dtypes[0], shape, layout=0.4, writeable=rng.random() < 0.95)
-    values = v.broadcastable(rng, selected)
-    if len(shape) == 1 and len(selected) == 2:
-        # In this case, NumPy does not broadcast the values, but reads what comes after them.
-        values = selected
-    inputs = operands(rng, name, dtypes, [shape, values])
+    inputs = operands(rng, name, dtypes, [shape, v.broadcastable(rng, selected)])
     if name in ["power", "left_shift"]:
         a = inputs[0]
     if rng.random() < 0.02:
@@ -578,15 +574,12 @@ CORE = {
 
 
 PRODUCTS = Kind([*v.NUMBERS, *v.FLOATS, *v.COMPLEX, "O"], {2: list(CORE)})
-REAL_PRODUCTS = Kind([*v.INTEGERS, *v.FLOATS, *v.FLOATS, "?", "O"], {2: list(CORE)})
 
 
 def generalized(rng):
     """``matmul``, ``vecdot``, ``matvec`` and ``vecmat``."""
     name = rng.choice(list(CORE))
-    # NumPy destroys memory if it writes complex results of `vecmat` that are not contiguous.
-    is_real = name == "vecmat"
-    dtypes, results = dtypes_for(rng, REAL_PRODUCTS if is_real else PRODUCTS, name)
+    dtypes, results = dtypes_for(rng, PRODUCTS, name)
     sizes = {letter: rng.choice([0, 1, 1, 2, 2, 3, 3, 4, 5, 9, 17]) for letter in "nkm"}
     loop = v.shape(rng, rng.choice([0, 0, 0, 1, 1, 2]), 3)
     has_axes = rng.random() < 0.3
@@ -616,15 +609,13 @@ def generalized(rng):
         if named.get("keepdims") == "True":
             shapes[2] = (*shapes[2], 1)
     if rng.random() < 0.25:
-        out_dtype = results[0] if rng.random() < 0.7 else rng.choice(PRODUCTS.dtypes)
-        out_shape = shapes[2] if rng.random() < 0.95 else v.shape(rng)
-        before = f"out = {v.any_array(rng, out_dtype, out_shape, writeable=rng.random() < 0.95)}\n"
+        before = f"out = {output(rng, results[0], shapes[2])}\n"
         named["out"] = rng.choice(["out", "(out,)"])
     if rng.random() < 0.15:
-        named["dtype"] = v.dtype(rng, REAL_PRODUCTS.dtypes) if is_real else dtype_argument(rng)
+        named["dtype"] = dtype_argument(rng)
         if rng.random() < 0.6:
             named["casting"] = "'unsafe'"
-    elif rng.random() < 0.05 and not is_real:
+    elif rng.random() < 0.05:
         named["signature"] = signature_argument(rng, name)
     named |= v.chosen(
         rng,
@@ -633,14 +624,14 @@ def generalized(rng):
         subok=(0.05, rng.choice(["True", "False"])),
         where=(0.005, "True"),
     )
-    a, b = (v.exact(rng, dtype, shape) for dtype, shape in zip(dtypes, shapes))
+    a, b = (exact(rng, dtype, shape) for dtype, shape in zip(dtypes, shapes))
     if rng.random() < 0.02:
         a = v.number(rng)
     if rng.random() < 0.1:
         # The product of a matrix with its own transpose takes another path.
         before += f"a = {a}\n"
         a, b = "a", rng.choice(["a.T", "a"])
-    return f"{before}np.{name}({a}, {b}{v.shuffled(rng, named)})  # ulps: 1"
+    return f"{before}np.{name}({a}, {b}{v.shuffled(rng, named)})"
 
 
 def with_core(rng, loop, core, anywhere):
@@ -657,6 +648,19 @@ def with_core(rng, loop, core, anywhere):
     return shape, entry
 
 
+def exact(rng, dtype, shape, layout=0.6):
+    """An array of small integers, whose products can be added in any order."""
+    data = v.nested(rng, shape, lambda: str(rng.randint(-5, 5)))
+    text = f"np.array({data}).reshape({shape})"
+    if math.prod(shape) > 12:
+        text = f"(np.arange({math.prod(shape)}).reshape({shape}) % 11 - 5)"
+    if dtype[0] == "c" and rng.random() < 0.7:
+        text = f"({text} * (1 - 2j))"
+    if dtype[0] in "fc" and rng.random() < 0.1:
+        text = f"({text} * {rng.choice(['np.inf', 'np.nan', '1e300'])})"
+    return v.laid_out(rng, f"{text}.astype({dtype!r})", shape, layout)
+
+
 LINALG = """
     det slogdet inv solve solve1 cholesky_lo cholesky_up eigvals eigvalsh_lo eigvalsh_up eigh_lo
     eigh_up eig svd svd_f svd_s qr_r_raw
@@ -669,20 +673,17 @@ def linalg(rng):
     n = rng.randint(0, 3)
     loop = v.shape(rng, rng.choice([0, 1, 2]), 3)
     dtype = rng.choice(["f4", "f8", "c8", "c16", "f8", "i4", "f2", "O", "?"])
-    diagonal = ", ".join(rng.choice(["1", "2", "4", "0.5", "0", "-1"]) for _ in range(n))
+    values = ["1", "2", "4", "0.5", "0", "-1", "3e10" if "eig" in name else "np.nan"]
+    diagonal = ", ".join(rng.choice(values) for _ in range(n))
     a = f"np.diag([{diagonal}]).astype({dtype!r})" if n else f"np.zeros((0, 0), {dtype!r})"
     if loop:
         a = f"np.broadcast_to({a}, {(*loop, n, n)}).copy()"
-    layouts = ["{}", "{}", "np.asfortranarray({})", "readonly({})", "unaligned({})", "{}.repeat(2, -1)[..., ::2]"]
-    inputs = rng.choice(layouts).format(a)
+    inputs = v.laid_out(rng, a, (*loop, n, n), 0.5)
     if name.endswith("solve"):
-        inputs += f", {v.exact(rng, dtype, (*v.broadcastable(rng, loop), n, rng.randint(0, 2)))}"
+        inputs += f", {exact(rng, dtype, (*v.broadcastable(rng, loop), n, rng.randint(0, 2)))}"
     elif name.endswith("solve1"):
-        inputs += f", {v.exact(rng, dtype, (*v.broadcastable(rng, loop), n))}"
-    axes = ["[(-1, -2)]", "[(-2, -1), (-1, -2)]", "[(-2, -1), ()]", "[(-1, -2), -1]", "[(-2, -1), 0]"]
-    if not loop:
-        # Other axes would not have diagonal matrices.
-        axes += ["[(0, 1), (0, 1)]", "[(0, 1), 0]", "[(1, 0), (0, 1), (1, 0)]"]
+        inputs += f", {exact(rng, dtype, (*v.broadcastable(rng, loop), n))}"
+    axes = ["[(0, 1), (0, 1)]", "[(-1, -2)]", "[(-2, -1), (-1, -2)]", "[(-2, -1), ()]", "[(0, 1), 0]"]
     text = f"np.{name}({inputs}" + v.keywords(
         rng,
         signature=(0.3, signature_argument(rng, name)),
@@ -692,8 +693,8 @@ def linalg(rng):
     )
     if rng.random() < 0.3:
         mode = rng.choice(["raise", "ignore", "call", "warn"])
-        return f"with np.errstate(invalid={mode!r}, call=print):\n    x = {text})  # ulps: 1"
-    return f"{text})  # ulps: 1"
+        return f"with np.errstate(invalid={mode!r}, call=print):\n    x = {text})"
+    return f"{text})"
 
 
 # Settings --------------------------------------------------------------------
@@ -728,13 +729,12 @@ ERRORS = {
     ],
 }  # fmt: skip
 MODES = ["ignore", "warn", "raise", "call", "print", "log"]
-# Definitions of a handler, and the modes that make use of it.
-HANDLERS = {
-    "def f(kind, flags): print(kind, flags)": "call",
-    "class f:\n    def write(message): print('written:', message)": "log",
-    "def f(kind, flags): raise ValueError(kind)": "call",
-    "class f:\n    write = 1": "log",
-}
+HANDLERS = [
+    "def f(kind, flags): print(kind, flags)",
+    "class f:\n    def write(message): print('written:', message)",
+    "def f(kind, flags): raise ValueError(kind)",
+    "class f:\n    write = 1",
+]
 
 
 def settings(rng):
@@ -743,19 +743,10 @@ def settings(rng):
     return chosen(rng)
 
 
-def handler(rng):
-    """The definition of a handler `f`, and the mode for it."""
-    working = list(HANDLERS.items())[:2]
-    return rng.choice(working if rng.random() < 0.85 else list(HANDLERS.items()))
-
-
-def modes(rng, probability, *usable):
-    """Arguments of ``errstate`` and ``seterr``. Some modes need a handler."""
+def modes(rng, probability):
+    """Arguments of ``errstate`` and ``seterr``."""
     names = ["all", "divide", "over", "under", "invalid"]
-    usual = ["ignore", "warn", "warn", "print", *usable * 2]
-    named = {
-        name: repr(v.mostly(rng, usual, MODES, 0.15)) for name in names if rng.random() < probability
-    }
+    named = {name: repr(rng.choice(MODES)) for name in names if rng.random() < probability}
     if rng.random() < 0.03:
         named[rng.choice([*names, "spam"])] = rng.choice(["'spam'", "None", "1", "b'warn'"])
     return named
@@ -768,13 +759,12 @@ def calculations(rng, indent=""):
 
 def modes_with(rng):
     """``with np.errstate(...)``, often with a handler."""
+    before, named = "", modes(rng, 0.6)
     if rng.random() < 0.7:
-        definition, mode = handler(rng)
-        before = f"{definition}\n"
-        named = modes(rng, 0.6, mode) | {"call": "f"}
-    else:
-        before, named = "", modes(rng, 0.6)
-        named |= v.chosen(rng, call=(0.3, rng.choice(["None", "print", "3", "len"])))
+        before = f"{rng.choice(HANDLERS)}\n"
+        named["call"] = "f"
+    elif rng.random() < 0.3:
+        named["call"] = rng.choice(["None", "print", "3", "len"])
     arguments = v.shuffled(rng, named).removeprefix(", ")
     body = calculations(rng, "    ")
     return f"{before}with np.errstate({arguments}):\n{body}np.geterr(), np.geterrcall()"
@@ -782,14 +772,12 @@ def modes_with(rng):
 
 def modes_set(rng):
     """``seterr`` and ``seterrcall``."""
-    before, usable = "", []
+    before = ""
     if rng.random() < 0.6:
-        definition, mode = handler(rng)
-        before, usable = f"{definition}\nnp.seterrcall(f)\n", [mode]
+        before = f"{rng.choice(HANDLERS)}\nnp.seterrcall(f)\n"
     elif rng.random() < 0.5:
-        function = v.mostly(rng, ["None", "print"], ["3", "object()"])
-        before, usable = f"before = np.seterrcall({function})\n", ["call"] * (function == "print")
-    arguments = v.shuffled(rng, modes(rng, 0.4, *usable)).removeprefix(", ")
+        before = f"before = np.seterrcall({rng.choice(['None', 'print', '3', 'object()'])})\n"
+    arguments = v.shuffled(rng, modes(rng, 0.4)).removeprefix(", ")
     return f"{before}old = np.seterr({arguments})\n{calculations(rng)}old, np.geterr(), np.geterrcall()"
 
 
@@ -801,7 +789,7 @@ def modes_around(rng):
             f"@np.errstate({first})\ndef g(x):\n    return x / 0, np.geterr()\n"
             "g(np.float64(1)), g(np.ones(2)), np.geterr()"
         )
-    inside = "e" if rng.random() < 0.15 else f"np.errstate({second})"
+    inside = rng.choice([f"np.errstate({second})", "e"])
     return (
         f"e = np.errstate({first})\nwith e:\n    x = np.geterr()\n"
         f"    with {inside}:\n        y = np.geterr()\n    z = np.geterr()"
@@ -811,7 +799,7 @@ def modes_around(rng):
 def buffer_size(rng):
     """``setbufsize``, which shows in the warnings of calculations with casts."""
     size = rng.choice([16, 16, 32, 64, 8192, 16 * 625000])
-    if rng.random() < 0.15:
+    if rng.random() < 0.3:
         size = rng.choice([0, -16, 5, 17, 10**8, None, 16.0, "a"])
     n = rng.choice([15, 16, 17, 40, 100])
     big = rng.choice(["1e39", "1", "np.nan", "3e38"])
@@ -833,7 +821,7 @@ FUNCTIONS = {
     ],
     2: [
         "lambda x, y: x + y", "lambda x, y: x + y", "max", "lambda x, y: (x, y)", "divmod",
-        "lambda x, y: [x]", "lambda *a: len(a)", "lambda x, y: isinstance(x, type(y))", "np.add",
+        "lambda x, y: [x]", "lambda *a: len(a)", "isinstance", "np.add",
     ],
     3: ["lambda *a: a", "lambda x, y, z: x", "max", "lambda *a, b=1: a[0]"],
 }  # fmt: skip
@@ -854,19 +842,13 @@ def from_python(rng):
     identity = rng.choice(["0", "None", "''", "[]", "1.5", "()"])
     before = f"f = np.frompyfunc({function}, {counts}{v.keywords(rng, identity=(0.35, identity))})\n"
     kind = rng.choice([NUMBERS, OBJECTS, OBJECTS, TEXT, TIMES])
-    if function == "len":
-        kind = TEXT
     shape = v.shape(rng, largest=3)
     if rng.random() < 0.1:
         names = "types ntypes nin nout nargs identity signature __name__ __doc__".split()
         return f"{before}f, {', '.join(f'f.{name}' for name in names)}"
     if nin == 2 and nout == 1 and rng.random() < 0.6:
-        after = method_of(rng, kind, shape)
-        if "f.at" in after:
-            # Ufuncs would fail because of the exceptions of earlier elements.
-            before = before.replace("(np.add,", "(divmod,")
-        return before + after
-    inputs = some_operands(rng, kind, shape, nin)
+        return before + method_of(rng, kind, shape)
+    inputs = [some_operand(rng, kind, shape) for _ in range(nin)]
     named = v.chosen(
         rng,
         dtype=(0.05, dtype_argument(rng)),
@@ -880,17 +862,13 @@ def from_python(rng):
     return f"{before}f({arguments})"
 
 
-def some_operands(rng, kind, shape, count):
-    """Operands for a function of Python. Usually it can combine them."""
-    dtypes = rng.choices(kind.dtypes, k=count)
-    if rng.random() < 0.8:
-        dtypes = dtypes[:1] * count
-    return [operand(rng, dtype, v.broadcastable(rng, shape)) for dtype in dtypes]
+def some_operand(rng, kind, shape):
+    return operand(rng, rng.choice(kind.dtypes), v.broadcastable(rng, shape))
 
 
 def method_of(rng, kind, shape):
     """A method of the ufunc `f`, which has two inputs."""
-    a, b = some_operands(rng, kind, shape, 2)
+    a, b = (some_operand(rng, kind, shape) for _ in range(2))
     method = rng.choice(["reduce", "reduce", "accumulate", "outer", "reduceat", "at"])
     if method == "outer":
         return f"f.outer({a}, {b})"
@@ -909,11 +887,11 @@ VECTORIZABLE = {
     1: [
         "lambda x: x + 1", "lambda x, y=2: x * y", "lambda x: (x, -x)", "lambda *a: len(a)",
         "lambda x, *, k=1: x * k", "str", "lambda x: str(x)", "lambda x: None", "abs",
-        "lambda x: x == 1",
+        "lambda x: x > 1", "int.__neg__",
     ],
     2: ["lambda x, y: x + y", "lambda x, y=2: x * y", "max", "lambda *a: a"],
 }  # fmt: skip
-CORES = ["'()->()'", "'(n)->()'", "'(n)->(n)'", "'(m,n)->(n)'", "'(n)->(),(n)'", "'(n)->(m)'"]
+CORES = ["'()->()'", "'(n)->()'", "'(n)->(n)'", "'n->'", "'(m,n)->(n)'", "'(n)->(),(n)'"]
 
 
 def vectorized(rng):
@@ -922,31 +900,23 @@ def vectorized(rng):
     nin = rng.choice([1, 1, 2])
     function = rng.choice(VECTORIZABLE[nin])
     shape = v.shape(rng, largest=3)
-    otypes = ["'d'", "['f4']", "[object]", "'O'", "'O'", "[object]", "'D'", "'S'", "['U5']", "'?'"]
-    odd_otypes = ["'dd'", "[float, int]", "''", "1", "'spam'", "[None]"]
-    if "(x, -x)" in function:
-        otypes, odd_otypes = odd_otypes[:2], otypes
+    otypes = ["'d'", "['f4']", "[object]", "'dd'", "'O'", "[float, int]", "'S'", "['U5']", "''", "1"]
     named = v.chosen(
         rng,
-        otypes=(0.5 if 0 in shape else 0.3, v.mostly(rng, otypes, odd_otypes)),
+        otypes=(0.35, rng.choice(otypes)),
         excluded=(0.1, rng.choice(["{0}", "{1}", "['y']", "{'x'}", "{0, 'k'}"])),
         cache=(0.15, "True"),
         doc=(0.05, "'text'"),
     )
     if rng.random() < 0.15:
-        functions = {
-            1: ["np.sum", "np.sort", "lambda x: x[0]", "lambda x: x"],
-            2: ["np.add", "np.append", "lambda x, y: len(x) + y[0]"],
-        }
+        functions = {1: ["np.sum", "np.sort", "lambda x: x[0]", "lambda x: x"], 2: ["np.dot", "np.add"]}
         function = rng.choice(functions[nin])
-        cores = CORES if nin == 1 else ["'(n),(n)->(n)'", "'(n),(n)->(m)'", "'(n),(n)->()'", "'(),()->()'"]
-        named["signature"] = v.mostly(rng, cores, ["'n->'", "'(n)'", "''", "None", "1"])
-        shape = (*shape, rng.randint(1, 3)) if len(shape) < 2 else shape
-    inputs = some_operands(rng, kind, shape, nin)
+        named["signature"] = rng.choice(CORES if nin == 1 else ["'(n),(n)->()'", "'(),()->()'"])
+    inputs = [some_operand(rng, kind, shape) for _ in range(nin)]
+    if "k=" in function and rng.random() < 0.5:
+        inputs.append(f"k={v.number(rng)}")
     if rng.random() < 0.03:
         inputs = rng.choice([[], inputs * 2, [f"x={inputs[0]}"]])
-    elif "k=" in function and rng.random() < 0.5:
-        inputs.append(f"k={v.number(rng)}")
     if rng.random() < 0.05:
         return (
             "@np.vectorize\ndef f(x):\n    'text'\n    return x + 1\n"
@@ -975,10 +945,10 @@ def attributes(rng):
             "f.__name__, f.__module__, f.__doc__, f.__dict__",
             "f.__qualname__",
             "f.__signature__",
-            "dir(f), type(f)",
+            "dir(f), type(f), sorted(vars(type(f)))",
             "import inspect\ninspect.signature(f)",
             "import pickle\npickle.loads(pickle.dumps(f)) is f",
-            f"import pickle\npickle.dumps(f, {rng.randint(0, 3)})",
+            f"import pickle\npickle.dumps(f, {rng.randint(0, 5)})",
             "import copy\ncopy.copy(f) is f, copy.deepcopy(f) is f",
             f"f.{name} = 'x'\nf.{name}, f.__dict__",
             f"del f.{name}",

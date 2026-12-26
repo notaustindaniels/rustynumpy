@@ -149,48 +149,73 @@ fn add_types(m: &Bound<'_, PyModule>) -> PyResult<()> {
         m.setattr(ty.name()?, ty)?;
     }
     let info = PyDict::new(py);
-    for (num, constant, c_name) in TYPES {
+    for &num in TypeNum::ALL.iter().filter(|&&num| num != TypeNum::VString) {
         let dtype = PyDescr::builtin(py, num);
-        // Most integer types are named after their size.
-        let name = scalar::builtin_type(num).bind(py).name()?;
+        let (c_name, name) = c_names(num);
+        info.set_item(format!("NPY_{c_name}"), &dtype)?;
         info.set_item(name, &dtype)?;
-        info.set_item(c_name, &dtype)?;
-        info.set_item(constant, &dtype)?;
     }
-    for (name, num) in [("intp", TypeNum::INTP), ("uintp", TypeNum::UINTP)] {
+    // Names that depend on the platform. `long` comes last for the 64-bit
+    // integers because it is NumPy's default integer.
+    for (name, num) in [
+        ("float16", TypeNum::Half),
+        ("float32", TypeNum::Float),
+        ("float64", TypeNum::Double),
+        ("complex64", TypeNum::CFloat),
+        ("complex128", TypeNum::CDouble),
+        ("int8", TypeNum::Byte),
+        ("uint8", TypeNum::UByte),
+        ("int16", TypeNum::Short),
+        ("uint16", TypeNum::UShort),
+        ("int32", TypeNum::Int),
+        ("uint32", TypeNum::UInt),
+        ("int64", TypeNum::integer(8, true).expect("exists")),
+        ("uint64", TypeNum::integer(8, false).expect("exists")),
+        (
+            "intp",
+            TypeNum::integer(size_of::<isize>(), true).expect("exists"),
+        ),
+        (
+            "uintp",
+            TypeNum::integer(size_of::<usize>(), false).expect("exists"),
+        ),
+    ] {
         info.set_item(name, PyDescr::builtin(py, num))?;
     }
     m.setattr("typeinfo", info)
 }
 
-/// The types with their names in `numpy/ndarraytypes.h` and in Python, in the order of
-/// `set_typeinfo`, which is also that of `np.sctypeDict`.
-const TYPES: [(TypeNum, &str, &str); 24] = [
-    (TypeNum::Bool, "NPY_BOOL", "bool"),
-    (TypeNum::Half, "NPY_HALF", "float16"),
-    (TypeNum::Float, "NPY_FLOAT", "float32"),
-    (TypeNum::Double, "NPY_DOUBLE", "float64"),
-    (TypeNum::LongDouble, "NPY_LONGDOUBLE", "longdouble"),
-    (TypeNum::CFloat, "NPY_CFLOAT", "complex64"),
-    (TypeNum::CDouble, "NPY_CDOUBLE", "complex128"),
-    (TypeNum::CLongDouble, "NPY_CLONGDOUBLE", "clongdouble"),
-    (TypeNum::String, "NPY_STRING", "bytes_"),
-    (TypeNum::Unicode, "NPY_UNICODE", "str_"),
-    (TypeNum::Void, "NPY_VOID", "void"),
-    (TypeNum::Object, "NPY_OBJECT", "object_"),
-    (TypeNum::Datetime, "NPY_DATETIME", "datetime64"),
-    (TypeNum::Timedelta, "NPY_TIMEDELTA", "timedelta64"),
-    (TypeNum::Byte, "NPY_BYTE", "byte"),
-    (TypeNum::UByte, "NPY_UBYTE", "ubyte"),
-    (TypeNum::Short, "NPY_SHORT", "short"),
-    (TypeNum::UShort, "NPY_USHORT", "ushort"),
-    (TypeNum::Int, "NPY_INT", "intc"),
-    (TypeNum::UInt, "NPY_UINT", "uintc"),
-    (TypeNum::Long, "NPY_LONG", "long"),
-    (TypeNum::ULong, "NPY_ULONG", "ulong"),
-    (TypeNum::LongLong, "NPY_LONGLONG", "longlong"),
-    (TypeNum::ULongLong, "NPY_ULONGLONG", "ulonglong"),
-];
+/// The names of a type in `numpy/ndarraytypes.h` and of its scalar type.
+fn c_names(num: TypeNum) -> (&'static str, &'static str) {
+    match num {
+        TypeNum::Bool => ("BOOL", "bool"),
+        TypeNum::Byte => ("BYTE", "byte"),
+        TypeNum::UByte => ("UBYTE", "ubyte"),
+        TypeNum::Short => ("SHORT", "short"),
+        TypeNum::UShort => ("USHORT", "ushort"),
+        TypeNum::Int => ("INT", "intc"),
+        TypeNum::UInt => ("UINT", "uintc"),
+        TypeNum::Long => ("LONG", "long"),
+        TypeNum::ULong => ("ULONG", "ulong"),
+        TypeNum::LongLong => ("LONGLONG", "longlong"),
+        TypeNum::ULongLong => ("ULONGLONG", "ulonglong"),
+        TypeNum::Half => ("HALF", "float16"),
+        TypeNum::Float => ("FLOAT", "float32"),
+        TypeNum::Double => ("DOUBLE", "float64"),
+        TypeNum::LongDouble => ("LONGDOUBLE", "longdouble"),
+        TypeNum::CFloat => ("CFLOAT", "complex64"),
+        TypeNum::CDouble => ("CDOUBLE", "complex128"),
+        TypeNum::CLongDouble => ("CLONGDOUBLE", "clongdouble"),
+        TypeNum::Object => ("OBJECT", "object_"),
+        TypeNum::String => ("STRING", "bytes_"),
+        TypeNum::Unicode => ("UNICODE", "str_"),
+        TypeNum::Void => ("VOID", "void"),
+        TypeNum::Datetime => ("DATETIME", "datetime64"),
+        TypeNum::Timedelta => ("TIMEDELTA", "timedelta64"),
+        TypeNum::VString => ("VSTRING", "StringDType"),
+        TypeNum::User(_) => unreachable!("only the builtin types have names in C"),
+    }
+}
 
 /// Publishes the dtype classes in `numpy.dtypes`, also under their C names.
 fn add_dtype_aliases(m: &Bound<'_, PyModule>) -> PyResult<()> {

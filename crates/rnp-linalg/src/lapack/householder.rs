@@ -6,8 +6,8 @@
 //! `beta * e1` with `beta` real and of the opposite sign of the leading element,
 //! and `Q = H(1) * H(2) * ... * H(k)`. This fixes the signs of `Q` and `R`.
 //!
-//! Panels of large matrices are factored recursively as in `xGEQRT3`, which performs the
-//! same reflections as `xGEQR2` but spends its time in matrix products.
+//! Panels are factored recursively as in `xGEQRT3`, which performs the same
+//! reflections as `xGEQR2` but spends its time in matrix products.
 //!
 //! There are no separate `xGELQF` and friends: the LQ factorisation of `A` is
 //! the QR factorisation of `A^H`, reflection for reflection.
@@ -388,24 +388,6 @@ fn subtract<T: Scalar>(a: Mat<'_, T>, b: Mat<'_, T>) {
     }
 }
 
-/// QR factorisation with one reflection after the other (`xGEQR2`).
-///
-/// NaN in one column stays out of the others then, as far as they do not depend on it. A
-/// block of reflections would spread it.
-fn geqr2<T: Scalar>(a: Mat<'_, T>, tau: &mut [T]) {
-    let (m, n) = (a.rows(), a.cols());
-    let mut work = vec![T::zero(); n];
-    for (i, tau) in tau.iter_mut().enumerate() {
-        let v = a.col_at(i, i, m - i);
-        let (beta, factor) = larfg(v.at(0), v.sub(1, m - i - 1));
-        v.set(0, T::one());
-        let rest = a.sub(i, i + 1, m - i, n - i - 1);
-        larf(Side::Left, v, factor.conj(), rest, &mut work);
-        v.set(0, T::from_real(beta));
-        *tau = factor;
-    }
-}
-
 /// Computes the QR factorisation `A = Q * R` in place (`xGEQRF`).
 ///
 /// `R` replaces the upper triangle. The part below holds the vectors of the
@@ -416,9 +398,6 @@ pub fn geqrf<T: Scalar>(a: Mat<'_, T>, tau: &mut [T]) {
     let (m, n) = (a.rows(), a.cols());
     let k = m.min(n);
     assert_eq!(tau.len(), k, "one factor per reflection is needed");
-    if k <= NB {
-        return geqr2(a, tau);
-    }
     let mut buf = Stack::<T, { NB * NB }>::new();
     let mut i = 0;
     while i < k {
@@ -440,22 +419,6 @@ pub fn geqrf<T: Scalar>(a: Mat<'_, T>, tau: &mut [T]) {
     }
 }
 
-/// Forms `Q` by applying one reflection after the other to columns of the identity
-/// (`xORG2R`). Those without a reflection must be initialized.
-fn org2r<T: Scalar>(a: Mat<'_, T>, tau: &[T]) {
-    let (m, n) = (a.rows(), a.cols());
-    let mut work = vec![T::zero(); n];
-    for (i, &tau) in tau.iter().enumerate().rev() {
-        let v = a.col_at(i, i, m - i);
-        v.set(0, T::one());
-        let rest = a.sub(i, i + 1, m - i, n - i - 1);
-        larf(Side::Left, v, tau, rest, &mut work);
-        scal_v(-tau, v.sub(1, m - i - 1));
-        v.set(0, T::one() - tau);
-        a.col_at(0, i, i).fill(T::zero());
-    }
-}
-
 /// Overwrites `a`, whose first `tau.len()` columns hold reflections as left by
 /// [`geqrf`], with the leading columns of `Q` (`xORGQR`, `xUNGQR`).
 ///
@@ -470,9 +433,6 @@ pub fn orgqr<T: Scalar>(a: Mat<'_, T>, tau: &[T]) {
     a.sub(0, k, m, n - k).fill(zero, zero);
     for j in k..n {
         a.set(j, j, one);
-    }
-    if k <= NB {
-        return org2r(a, tau);
     }
     let mut tbuf = Stack::<T, { NB * NB }>::new();
     let mut wbuf = Stack::<T, { NB * NB }>::new();

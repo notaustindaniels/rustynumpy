@@ -1,7 +1,6 @@
 //! `ufunc.at`: changing the elements an index selects in place, one after the
 //! other (`ufunc_at` in `ufunc_object.c`).
 
-use super::bind::is_stored_by_python;
 use super::dispatch::{self, Classes};
 use super::operands::{self, LoopDtypes, Operand, Operands, Selection};
 use super::{ArrayMethod, Loop, LoopFlags, Ufunc};
@@ -151,10 +150,8 @@ impl PreparedAt<'_> {
                 // NumPy calls the loop for every element. Most loops do not notice. But
                 // the division of timedeltas by integers reports zeros only if its
                 // divisor has a step of zero, products of complex numbers are rounded
-                // differently then, powers of integers end the loop if the exponent is
-                // negative, and messages about objects tell their position.
+                // differently then, and messages about objects tell their position.
                 let one_by_one = inner.flags().contains(LoopFlags::NEEDS_HOST)
-                    || self.ufunc.name == "power"
                     || self.dtypes.iter().any(|dtype| {
                         let num = dtype.num();
                         num.is_datetime() || num.is_complex()
@@ -201,10 +198,6 @@ impl PreparedAt<'_> {
     /// on one at a time also makes the status flags come out like NumPy's: some loops
     /// clear those of the casts before them.
     ///
-    /// NumPy goes on after a result that cannot be cast, and the last exception is left at
-    /// the end. But loops for objects look for any exception when they are done, which ends
-    /// the iteration after the next call.
-    ///
     /// # Safety
     /// See [`run`](Self::run).
     unsafe fn run_cast(
@@ -227,10 +220,10 @@ impl PreparedAt<'_> {
             .flatten()
             .fold(inner.flags(), |flags, operand| flags & operand.flags());
         let check = !flags.contains(LoopFlags::NO_FP_ERRORS);
-        let notices_errors = inner.flags().contains(LoopFlags::NEEDS_HOST)
-            && dtypes.iter().all(|dtype| dtype.num().is_legacy());
-        let by_python = is_stored_by_python(&dtypes[dtypes.len() - 1], &array.dtype);
         errstate::checked("at", check, || {
+            // If a result cannot be converted, NumPy notices it after it has called the
+            // loop for the next element, too, and an error of that call takes its place.
+            let mut stored = Ok(());
             iter.for_each_run(other, |run| {
                 each_element(run, |run| {
                     // SAFETY: the elements are valid, and buffers have room for one.
@@ -243,16 +236,13 @@ impl PreparedAt<'_> {
                         } else {
                             inner.call_part(dtypes, &[first, target], &[1], &[0; 2])?;
                         }
-                        if notices_errors {
-                            inner.finish()?;
-                        }
-                        if !(by_python && inner.has_error()) {
-                            inner.defer(result.store(run.item));
-                        }
+                        std::mem::replace(&mut stored, Ok(()))?;
+                        stored = result.store(run.item);
+                        Ok(())
                     }
-                    Ok(())
                 })
             })?;
+            stored?;
             inner.finish()
         })
     }

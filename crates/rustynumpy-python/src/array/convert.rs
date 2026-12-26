@@ -3,8 +3,7 @@
 
 use super::creation::is_fortran;
 use super::ctors::{
-    Layout, Memory, Options, allocate, fill_elements, new_copy, new_like, undecorate, view_as,
-    view_memory,
+    Layout, Memory, Options, allocate, new_copy, new_like, undecorate, view_as, view_memory,
 };
 use super::{assign, coercion, element, object, set_descr, set_dims, shape};
 use crate::casting::{can_cast_array_to, invalid_cast_error};
@@ -148,15 +147,25 @@ pub fn astype<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
         ));
     }
     let result = new_like(slf, order, Some(dtype), None, subok)?;
+    let nd = slf.ndim();
+    let mut dst = result.raw();
+    if dst.ndim() != nd {
+        // The axes of a subarray dtype belong to its elements while copying.
+        *dst = RawArray::new(
+            dst.data,
+            &dst.shape[..nd],
+            &dst.strides[..nd],
+            dtype.clone(),
+            true,
+        );
+    }
     let casting = if casting == Casting::SameValue {
         casting
     } else {
         Casting::Unsafe
     };
-    fill_elements(&result, dtype, slf.ndim(), |result| {
-        // SAFETY: a new array of the same shape.
-        unsafe { transfer::assign_array(result, &slf.raw(), None, casting).or_raise() }
-    })?;
+    // SAFETY: a new array of the same shape.
+    unsafe { transfer::assign_array(&dst, &slf.raw(), None, casting).or_raise()? };
     Ok(result.into_any())
 }
 
@@ -250,8 +259,7 @@ fn field<'py>(array: &Arr<'py>, descr: &Descr<'py>, offset: i32) -> PyResult<Arr
 /// Whether elements may contain references that must not be reinterpreted
 /// (`_may_have_objects`).
 fn may_have_objects(dtype: &DType) -> bool {
-    let (base, _) = undecorate(dtype);
-    base.any_fields().is_some() || base.has_refs()
+    undecorate(dtype).0.has_fields() || undecorate(dtype).0.has_refs()
 }
 
 pub fn getfield<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {

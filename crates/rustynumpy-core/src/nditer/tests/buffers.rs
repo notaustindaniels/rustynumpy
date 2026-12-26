@@ -427,7 +427,6 @@ fn need_for_the_api() {
     let field = |name: &str, dtype: &str, offset| Field {
         name: name.into(),
         title: None,
-        title_key: TitleKey::None,
         offset,
         dtype: dt(dtype),
     };

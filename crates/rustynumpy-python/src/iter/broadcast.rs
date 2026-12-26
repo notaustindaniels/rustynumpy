@@ -87,7 +87,7 @@ fn next<'py>(slf: &Obj<'py>) -> PyResult<Option<Obj<'py>>> {
 }
 
 fn reset<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    args.no_keywords("broadcast.reset")?;
+    args.no_keywords("reset")?;
     args.exactly::<0>("")?;
     let state = state(slf);
     state.index.set(0);

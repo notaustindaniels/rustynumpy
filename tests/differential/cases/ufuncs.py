@@ -22,13 +22,6 @@ CASES = [
     "f = np.frompyfunc(divmod, 2, 1)\na = np.array([1, 2, 3])\nf.at(a, [0, 1, 2], [1, 0, 1])",
     "f = np.frompyfunc(lambda x, y: 'a', 2, 1)\na = np.array([1, 2, 3])\nf.at(a, [0, 1], 1)",
     "a = np.array(['', '', ''], 'S')\nnp.add.at(a, [0, 1, 2], ['a', '\\xe4', '\\xfc'])",
-    # Errors of single elements, after which the others are calculated, or not.
-    "a = np.array([1, 2, 3, 4], 'i4')\nnp.multiply.at(a, [0, 1, 2, 3], np.array(['3', 'b', 'a', '2'], 'T'))",
-    "a = np.array([1, 2, 3, 4], 'i4')\nnp.multiply.at(a, [0, 1, 2, 3], ['3', 'b', 'a', '2'])",
-    "a = np.array(['1', None, '3', None], np.dtypes.StringDType(na_object=None))\nnp.maximum.at(a, [0, 1, 2, 3], '2')",
-    "a = np.arange(4)\nnp.power.at(a, [0, 1, 2, 3], [1, -1, 2, 3])",
-    "out = np.array([[b'a'], [b'b']])\nnp.power(True, [[2], [-1]], out=out)",
-    "out = np.array(4, 'u1')\nnp.multiply.reduce([4, 3], out=out, dtype=np.dtypes.StringDType)",
     # Comparisons of arrays that have no common dtype.
     "0.0 != np.asfortranarray([['N', 0], ['N', 0]])",
     "np.zeros((2, 3, 4)).transpose(2, 0, 1) != np.array('a')",

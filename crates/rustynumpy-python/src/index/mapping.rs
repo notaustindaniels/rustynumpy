@@ -11,7 +11,7 @@ use crate::support::convert::int_arg;
 use crate::support::{check_exact, detach_unless, foreign};
 use pyo3::exceptions::{PyIndexError, PyRuntimeError, PyValueError};
 use pyo3::types::{PyInt, PySlice};
-use rustynumpy_core::dtype::find_field;
+use rustynumpy_core::dtype::{Field, Title};
 use rustynumpy_core::index::{self, Index, IndexBuilder, IndexItem, IndexKind, Selection};
 
 /// The arrays an index was made of, which must live as long as the index.
@@ -161,9 +161,15 @@ fn field_view<'py>(slf: &Arr<'py>, key: &Obj<'py>) -> PyResult<Option<Arr<'py>>>
     let py = slf.py();
     let raw = slf.raw();
     if let Ok(name) = key.cast::<PyString>() {
-        let fields = raw.dtype.any_fields().unwrap_or_default();
-        let found = name.to_str().ok().and_then(|name| find_field(fields, name));
-        let Some(field) = found else {
+        let found = name.to_str().ok().and_then(|name| {
+            let is_called = |field: &&Field| {
+                &*field.name == name
+                    || matches!(&field.title, Some(Title::Str(title)) if &**title == name)
+            };
+            let field = crate::descr::fields(&raw.dtype)?.iter().find(is_called)?;
+            Some((field.dtype.clone(), field.offset))
+        });
+        let Some((dtype, offset)) = found else {
             return Err(PyValueError::new_err(format!(
                 "no field of name {}",
                 name.to_string_lossy()
@@ -171,7 +177,7 @@ fn field_view<'py>(slf: &Arr<'py>, key: &Obj<'py>) -> PyResult<Option<Arr<'py>>>
         };
         let class = slf.get_type();
         let memory = Memory {
-            data: raw.data.wrapping_add(field.offset),
+            data: raw.data.wrapping_add(offset),
             strides: Some(&raw.strides),
             flags: slf.flags(),
             base: Some(slf.clone().into_any()),
@@ -179,7 +185,7 @@ fn field_view<'py>(slf: &Arr<'py>, key: &Obj<'py>) -> PyResult<Option<Arr<'py>>>
             finalize: Some(slf.as_any()),
         };
         // SAFETY: fields are within the elements.
-        return unsafe { view_memory(&PyDescr::from_dtype(py, &field.dtype), &raw.shape, memory) }
+        return unsafe { view_memory(&PyDescr::from_dtype(py, &dtype), &raw.shape, memory) }
             .map(Some);
     }
     if key.is_instance_of::<PyTuple>() || key.is_instance_of::<PyArray>() || !is_sequence(key) {
@@ -221,7 +227,7 @@ fn sequence_item<'py>(obj: &Obj<'py>, i: isize) -> PyResult<Obj<'py>> {
 /// `arr[key]` (`array_subscript`)
 pub fn subscript<'py>(slf: &Arr<'py>, key: &Obj<'py>) -> PyResult<Obj<'py>> {
     let py = slf.py();
-    if slf.dtype().any_fields().is_some()
+    if slf.dtype().has_fields()
         && let Some(view) = field_view(slf, key)?
     {
         return Ok(view.into_any());
@@ -283,7 +289,7 @@ pub fn assign_subscript<'py>(
         return Err(PyValueError::new_err("cannot delete array elements"));
     };
     slf.require_writeable("assignment destination")?;
-    if slf.dtype().any_fields().is_some()
+    if slf.dtype().has_fields()
         && let Some(view) = field_view(slf, key)?
     {
         return assign::copy_object(&view, value);
