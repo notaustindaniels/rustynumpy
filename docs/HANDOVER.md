@@ -36,6 +36,10 @@ GitHub runs two workflows. `CI` starts with every push to `main`, and takes less
 Mac, on Windows and on Linux with an Arm processor, and runs the tests of the Rust code and those of NumPy there. As
 long as the repository is private, GitHub charges for the minutes, and several times as much for those of a Mac.
 
+There, NumPy's tests run on Ubuntu 24.04. Ubuntu 26.04 has a second C library for newer processors (`amd64v3`), whose
+`cbrt` can be wrong by 3 units in the last place. `test_validate_transcendentals` allows 2, and so it fails with that
+library, as it does with NumPy itself on processors without AVX-512.
+
 Most of what goes wrong on these systems also does on Linux, in an emulator: with Wine, or with QEMU after building for
 `aarch64-unknown-linux-gnu`. With `RUSTFLAGS="-C target-cpu=apple-m1"`, the compiler does what it does on a Mac. It then
 divides in some places before it is known whether the result is needed, which must not lead to a warning; `opaque` in
