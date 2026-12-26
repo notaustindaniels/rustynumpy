@@ -89,6 +89,16 @@ And a few things are easy to miss:
 * `np::array([])` does not say what is missing in it; write `np::zeros(0, ())?`.
 * Arrays of Python objects do not exist.
 
+## Examples
+
+[`examples`](examples) has 25 small programs, among them k-means, principal components, a heat
+equation, images, calendars and tables. The comment at the top of each is the same program in
+Python, and a test compares what both of them print. To run one:
+
+```sh
+cargo run --example kmeans
+```
+
 ## Dtypes
 
 The Rust types of elements have the same names as the dtypes: `np::float32` is `f32`.
@@ -110,7 +120,7 @@ The Rust types of elements have the same names as the dtypes: `np::float32` is `
 * `ndarray017`: conversions from and to the arrays of the crate `ndarray` without copying.
 * `num-complex04`, `half2`: the types of these crates as elements.
 
-It needs Rust 1.89 or newer.
+It needs Rust 1.101 or newer.
 
 ## Stability
 
