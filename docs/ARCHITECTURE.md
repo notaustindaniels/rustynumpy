@@ -422,4 +422,7 @@ edges exist; add files below a directory you own instead of touching `lib.rs` an
 * Memory maps of dtypes with objects are a `ValueError`. NumPy takes the bytes of the file for addresses.
 * `np.load(path, mmap_mode='w+')` and `open_memmap(path, 'w+', shape=None)` fail and leave the file as it was. NumPy
   empties it before it fails.
+* `vecmat` of complex numbers with gaps between the elements of `out=`, and `matvec` with an `out=` whose elements share
+  one place in memory, write the right values. NumPy hands wrong steps to BLAS there: the first writes to other
+  elements, the second prints a message and leaves `out` as it was.
 * Windows: `datetime64` strings in local time are not supported.

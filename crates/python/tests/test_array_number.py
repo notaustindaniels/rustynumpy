@@ -222,8 +222,9 @@ class S(np.ndarray): pass;; np.zeros(3,'V4').view(S)==np.zeros(3,'V4')
 # late: needs W-datetime
 bool(np.array('NaT','M8[s]'))
 
-# late: needs W-linear
+# late: needs F-object
 np.array([1,2])@object()
+
 np.arange(4)@np.arange(4)
 np.arange(4).reshape(2,2)@np.arange(4).reshape(2,2)
 np.arange(4)@5

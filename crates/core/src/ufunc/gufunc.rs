@@ -6,7 +6,7 @@
 use rustynumpy_math::fpe::{self, FpFlags};
 use smallvec::SmallVec;
 
-use super::call::{Outputs, copy_elements};
+use super::call::{Bound, Outputs, copy_elements};
 use super::reduce::remap::{AxisData, IterOp, OpAxis, fill_axis_data, new_temp_array};
 use super::{CoreDimsHook, CoreSignature, LoopFlags, UFunc, UFuncOpts};
 use crate::args::{Axis, Dims, MAXARGS, MAXDIMS, Order, Strides, normalize_axis_index};
@@ -272,18 +272,21 @@ impl<'a> Core<'a> {
         Ok(())
     }
 
-    /// Steps of the core dimensions of operand `i`, which is `a`.
-    fn steps(&self, i: usize, a: &NdArray) -> SmallVec<[isize; 4]> {
+    /// Append the steps of the core dimensions of operand `i`, which is `a`.
+    fn push_steps<const N: usize>(&self, i: usize, a: &NdArray, steps: &mut SmallVec<[isize; N]>)
+    where
+        [isize; N]: smallvec::Array<Item = isize>,
+    {
         let mut axis = a.ndim() - self.ndims[i];
-        let step = |&dim: &usize| {
+        for &dim in self.dims(i) {
             if self.missing[dim] {
-                return 0;
+                steps.push(0);
+                continue;
             }
             axis += 1;
             let axis = self.axis(i, axis - 1);
-            if a.shape()[axis] == 1 { 0 } else { a.strides()[axis] }
-        };
-        self.dims(i).iter().map(step).collect()
+            steps.push(if a.shape()[axis] == 1 { 0 } else { a.strides()[axis] });
+        }
     }
 }
 
@@ -332,6 +335,18 @@ pub(super) fn call(
         core.set_axes(axes, &ops, loop_ndim)?;
     }
     core.find_sizes(&ops)?;
+    let once = loop_ndim == 0
+        && ufunc.signature.is_some()
+        && ufunc.in_place == 0
+        && opts.keepdims.is_none()
+        && matches!(opts.order, Order::K | Order::C)
+        && core.remap.iter().all(Option::is_none)
+        && settled.out.iter().all(Option::is_none)
+        && (ops.iter().flatten().zip(&bound.dtypes))
+            .all(|(op, dtype)| op.is_aligned() && equiv_types(op.dtype(), dtype));
+    if once {
+        return call_once(&core, bound, ops, report);
+    }
 
     // NumPy's iterator also runs over the core dimensions of the outputs, so that new
     // outputs get the right order of axes.
@@ -420,9 +435,9 @@ pub(super) fn call(
 
     let mut dims: SmallVec<[usize; 8]> = SmallVec::from_elem(0, 1);
     dims.extend(core.sizes.iter().map(|n| n.unwrap_or(1)));
-    let mut steps: SmallVec<[isize; 8]> = SmallVec::from_elem(0, targets.len());
+    let mut steps: SmallVec<[isize; 16]> = SmallVec::from_elem(0, targets.len());
     for (i, target) in targets.iter().enumerate() {
-        steps.extend(core.steps(i, target));
+        core.push_steps(i, target, &mut steps);
     }
     let nest = outer_loop(&data, &order, loop_ndim, &targets, settled.mask.as_ref(), &backward)?;
 
@@ -463,6 +478,38 @@ pub(super) fn call(
         }
     }
     Ok((outputs, flags))
+}
+
+/// A call without dimensions but those of the core, and without conversions: it takes one run of the
+/// loop and new outputs. The general way takes longer than the products of small matrices.
+fn call_once(core: &Core, bound: &Bound, mut ops: Ops, report: bool) -> Result<(Outputs, FpFlags)> {
+    let nin = core.ufunc.nin;
+    for (i, op) in ops.iter_mut().enumerate().skip(nin) {
+        let kept = core.dims(i).iter().filter(|dim| !core.missing[**dim]);
+        let shape: Dims = kept.map(|dim| core.sizes[*dim].expect("the sizes are known")).collect();
+        // SAFETY: the loop writes all elements.
+        *op = Some(unsafe { NdArray::uninit(shape, &bound.dtypes[i], Order::C)? });
+    }
+    let mut dims: SmallVec<[usize; 8]> = SmallVec::from_elem(1, 1);
+    dims.extend(core.sizes.iter().map(|n| n.unwrap_or(1)));
+    let mut steps: SmallVec<[isize; 16]> = SmallVec::from_elem(0, ops.len());
+    let mut args: SmallVec<[*mut u8; 4]> = SmallVec::new();
+    for (i, op) in ops.iter().flatten().enumerate() {
+        core.push_steps(i, op, &mut steps);
+        args.push(op.data_ptr());
+    }
+    let no_fpe = bound.has(LoopFlags::NO_FPE);
+    if !no_fpe {
+        fpe::clear();
+    }
+    // SAFETY: the operands have the core dimensions of the signature with these sizes and the
+    // dtypes of the loop.
+    unsafe { bound.kernel()?(&bound.ctx(), &args, &dims, &steps)? };
+    let mut flags = if no_fpe { FpFlags::EMPTY } else { fpe::take() };
+    if report {
+        errstate::report(&core.ufunc.name, std::mem::replace(&mut flags, FpFlags::EMPTY))?;
+    }
+    Ok((ops.into_iter().skip(nin).flatten().collect(), flags))
 }
 
 /// Does operand `i`, which is written, share memory with one that is read

@@ -362,7 +362,6 @@ fn generalized() {
 
 /// The usual products. NumPy copies their outputs if they overlap any input.
 #[test]
-#[ignore = "late: needs W-linear"]
 fn products_of_matrices() {
     golden!("ufunc_matmul").layout().run(|case| call(real(case.op()), case));
 }

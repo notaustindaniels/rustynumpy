@@ -170,7 +170,7 @@ np.arange(3).repeat(2)
 np.arange(3).nonzero()
 np.arange(4).compress([1,0,1])
 
-# late: needs W-linear
+# late: needs Y3
 np.arange(4).dot(np.arange(4))
 
 # late: needs Y3
