@@ -242,12 +242,6 @@ impl Source {
         })
     }
 
-    /// Draw with the lock held.
-    #[inline]
-    pub fn draw<R>(&self, py: Python<'_>, body: impl FnOnce(&mut Bits) -> R) -> PyResult<R> {
-        self.locked(py, |bits| Ok(body(bits)))
-    }
-
     pub fn traverse(&self, visit: &mut Visit) {
         for cell in [&self.bit_generator, &self.owner, &self.capsule, &self.lock] {
             cell.traverse(visit);

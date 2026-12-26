@@ -8,16 +8,16 @@ use num_bigint::BigInt;
 use pyo3::exceptions::{PyNotImplementedError, PyTypeError, PyValueError};
 use pyo3::intern;
 use pyo3::prelude::*;
-use pyo3::types::{PyDict, PyInt, PyTuple};
+use pyo3::types::{PyDict, PyInt, PyString, PyTuple};
 use rustynumpy_core::Result as CoreResult;
 use rustynumpy_core::args::Casting;
 use rustynumpy_core::array::NdArray;
 use rustynumpy_core::dtype::DType;
-use rustynumpy_core::element::Element;
 use rustynumpy_random::bitgen::{
     self, BitGenerator as Engine, BitGeneratorState, ISeedSequence, LegacySeed, Mt19937State,
     Pcg64State, PhiloxState, Seed, Sfc64State,
 };
+use rustynumpy_random::generator::StateValue;
 
 use super::bit_generator::{BIT_GENERATOR, NEW, SEED, this};
 use super::convert::{self, elements, int, int64, uint32, uint64};
@@ -163,17 +163,28 @@ fn given<'a, 'py>(value: Option<&'a Object<'py>>) -> PyResult<&'a Object<'py>> {
     value.ok_or_else(|| PyNotImplementedError::new_err("__del__"))
 }
 
-fn state_dict<'py>(slf: &Object<'py>, state: Bound<'py, PyDict>) -> PyResult<Bound<'py, PyDict>> {
-    let made = PyDict::new(slf.py());
+/// The state of a generator as a dictionary, with the name of its class.
+fn state_dict<'py, T: Engine>(slf: &Object<'py>) -> PyResult<Object<'py>> {
+    let made = python_value(slf.py(), &StateValue::from(&current::<T>(slf)?))?;
     made.set_item("bit_generator", slf.get_type().name()?)?;
-    made.set_item("state", state)?;
     Ok(made)
 }
 
-fn finish<'py>(made: Bound<'py, PyDict>, has_uint32: i32, uinteger: u32) -> PyResult<Object<'py>> {
-    made.set_item("has_uint32", has_uint32)?;
-    made.set_item("uinteger", uinteger)?;
-    Ok(made.into_any())
+fn python_value<'py>(py: Python<'py>, value: &StateValue) -> PyResult<Object<'py>> {
+    Ok(match value {
+        StateValue::Text(text) => PyString::new(py, text).into_any(),
+        StateValue::Integer(value) => value.into_pyobject(py)?.into_any(),
+        StateValue::Words32(words) => array::new(py, NdArray::from_slice(words))?,
+        StateValue::Words64(words) => array::new(py, NdArray::from_slice(words))?,
+        StateValue::Dict(items) => {
+            let made = PyDict::new(py);
+            for (key, value) in items {
+                made.set_item(key, python_value(py, value)?)?;
+            }
+            made.into_any()
+        }
+        other => unreachable!("{other:?} is no part of a state"),
+    })
 }
 
 /// The state of a generator, read with the lock held.
@@ -184,10 +195,6 @@ fn current<T: Engine>(slf: &Object<'_>) -> PyResult<BitGeneratorState> {
 
 fn restore<T: Engine>(slf: &Object<'_>, state: &BitGeneratorState) -> PyResult<()> {
     this(slf).with_engine(|engine: &mut T| engine.set_state(state))?.or_raise()
-}
-
-fn array_of<'py, T: Element>(py: Python<'py>, values: &[T]) -> PyResult<Object<'py>> {
-    array::new(py, NdArray::from_slice(values))
 }
 
 /// Read `N` items from any object with `__getitem__`.
@@ -256,7 +263,9 @@ pub static MT19937: StaticType = StaticType::new(|py| {
         docs: docs::MT19937,
         scope: &MT19937_SCOPE,
         methods: &METHODS,
-        state: Property::new(c"state", get_mt19937, |slf, value| set_mt19937(slf, given(value)?)),
+        state: Property::new(c"state", state_dict::<bitgen::MT19937>, |slf, value| {
+            set_mt19937(slf, given(value)?)
+        }),
     }
     .build(
         py,
@@ -270,16 +279,6 @@ pub static MT19937: StaticType = StaticType::new(|py| {
         }),
     )
 });
-
-fn get_mt19937<'py>(slf: &Object<'py>) -> PyResult<Object<'py>> {
-    let BitGeneratorState::MT19937(state) = current::<bitgen::MT19937>(slf)? else {
-        unreachable!("the state of a MT19937");
-    };
-    let made = PyDict::new(slf.py());
-    made.set_item("key", array_of(slf.py(), &state.key[..])?)?;
-    made.set_item("pos", state.pos)?;
-    Ok(state_dict(slf, made)?.into_any())
-}
 
 fn set_mt19937<'py>(slf: &Object<'py>, value: &Object<'py>) -> PyResult<()> {
     let mut value = value.clone();
@@ -397,19 +396,12 @@ macro_rules! pcg64 {
                 docs: docs::PCG64,
                 scope: &$scope,
                 methods: &METHODS,
-                state: Property::new(
-                    c"state",
-                    |slf| match current::<bitgen::$class>(slf)? {
-                        BitGeneratorState::$class(state) => pcg64_dict(slf, &state),
-                        _ => unreachable!("the state of this class"),
-                    },
-                    |slf, value| {
-                        let state = pcg64_state(slf, given(value)?)?;
-                        this(slf).locked(slf.py(), || {
-                            restore::<bitgen::$class>(slf, &BitGeneratorState::$class(state))
-                        })
-                    },
-                ),
+                state: Property::new(c"state", state_dict::<bitgen::$class>, |slf, value| {
+                    let state = pcg64_state(slf, given(value)?)?;
+                    this(slf).locked(slf.py(), || {
+                        restore::<bitgen::$class>(slf, &BitGeneratorState::$class(state))
+                    })
+                }),
             }
             .build(
                 py,
@@ -427,13 +419,6 @@ macro_rules! pcg64 {
 }
 pcg64!(PCG64, "numpy.random._pcg64.PCG64", PCG64_SCOPE);
 pcg64!(PCG64DXSM, "numpy.random._pcg64.PCG64DXSM", PCG64DXSM_SCOPE);
-
-fn pcg64_dict<'py>(slf: &Object<'py>, state: &Pcg64State) -> PyResult<Object<'py>> {
-    let made = PyDict::new(slf.py());
-    made.set_item("state", state.state)?;
-    made.set_item("inc", state.inc)?;
-    finish(state_dict(slf, made)?, state.has_uint32, state.uinteger)
-}
 
 fn pcg64_state<'py>(slf: &Object<'py>, value: &Object<'py>) -> PyResult<Pcg64State> {
     check_state(slf, value, "RNG")?;
@@ -484,7 +469,9 @@ pub static PHILOX: StaticType = StaticType::new(|py| {
         docs: docs::PHILOX,
         scope: &PHILOX_SCOPE,
         methods: &METHODS,
-        state: Property::new(c"state", get_philox, |slf, value| set_philox(slf, given(value)?)),
+        state: Property::new(c"state", state_dict::<bitgen::Philox>, |slf, value| {
+            set_philox(slf, given(value)?)
+        }),
     }
     .build(
         py,
@@ -549,20 +536,6 @@ fn int_to_array<const N: usize>(value: &Object<'_>, name: &str) -> PyResult<[u64
     Ok(words)
 }
 
-fn get_philox<'py>(slf: &Object<'py>) -> PyResult<Object<'py>> {
-    let py = slf.py();
-    let BitGeneratorState::Philox(state) = current::<bitgen::Philox>(slf)? else {
-        unreachable!("the state of a Philox");
-    };
-    let inner = PyDict::new(py);
-    inner.set_item("counter", array_of(py, &state.counter)?)?;
-    inner.set_item("key", array_of(py, &state.key)?)?;
-    let made = state_dict(slf, inner)?;
-    made.set_item("buffer", array_of(py, &state.buffer)?)?;
-    made.set_item("buffer_pos", state.buffer_pos)?;
-    finish(made, state.has_uint32, state.uinteger)
-}
-
 fn set_philox<'py>(slf: &Object<'py>, value: &Object<'py>) -> PyResult<()> {
     check_state(slf, value, "PRNG")?;
     this(slf).locked(slf.py(), || {
@@ -592,7 +565,9 @@ pub static SFC64: StaticType = StaticType::new(|py| {
         docs: docs::SFC64,
         scope: &SFC64_SCOPE,
         methods: &[],
-        state: Property::new(c"state", get_sfc64, |slf, value| set_sfc64(slf, given(value)?)),
+        state: Property::new(c"state", state_dict::<bitgen::SFC64>, |slf, value| {
+            set_sfc64(slf, given(value)?)
+        }),
     }
     .build(
         py,
@@ -606,15 +581,6 @@ pub static SFC64: StaticType = StaticType::new(|py| {
         }),
     )
 });
-
-fn get_sfc64<'py>(slf: &Object<'py>) -> PyResult<Object<'py>> {
-    let BitGeneratorState::SFC64(state) = current::<bitgen::SFC64>(slf)? else {
-        unreachable!("the state of a SFC64");
-    };
-    let made = PyDict::new(slf.py());
-    made.set_item("state", array_of(slf.py(), &state.state)?)?;
-    finish(state_dict(slf, made)?, state.has_uint32, state.uinteger)
-}
 
 fn set_sfc64<'py>(slf: &Object<'py>, value: &Object<'py>) -> PyResult<()> {
     if let Err(error) = check_state(slf, value, "RNG") {

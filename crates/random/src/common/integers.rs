@@ -1,23 +1,20 @@
 //! Integers from a range, for `Generator.integers` and `RandomState.randint`
 //! (`random/_bounded_integers.pyx.in`).
 
-use pyo3::exceptions::{PyOverflowError, PyValueError};
-use pyo3::intern;
-use pyo3::prelude::*;
-use pyo3::types::PyInt;
 use rustynumpy_core::args::{Casting, Order};
-use rustynumpy_core::array::NdArray;
-use rustynumpy_core::create;
+use rustynumpy_core::array::{NdArray, broadcast};
+use rustynumpy_core::create::{LikeOpts, empty_like_with};
 use rustynumpy_core::dtype::{DType, can_cast_dtypes};
 use rustynumpy_core::element::Element;
-use rustynumpy_random::dist::{self, BoundedBuffer, BoundedInt};
+use rustynumpy_core::error::{Error, Result};
+use rustynumpy_core::{bail, err};
 
-use super::arrays::{any, any_true, product_is_zero};
-use super::common::{broadcast_shapes, new_output};
-use super::convert::{self, Walk, elements};
-use super::source::Source;
-use crate::runtime::{Object, OrRaise};
-use crate::{array, coerce, scalars};
+use super::argument::{Argument, SizeArg};
+use super::arith::{any, any_true, space};
+use super::draws::{Drawn, FillKernel, Stream, Target};
+use super::walk::{Walk, cast, elements};
+use crate::BitSource;
+use crate::dist::{self, BoundedBuffer, BoundedInt};
 
 /// A type of integers to draw.
 trait Integer: BoundedInt + Element + Copy {
@@ -71,23 +68,41 @@ impl Integer for bool {
 }
 
 /// The arguments besides the dtype.
-pub struct Range<'a, 'py> {
-    pub low: &'a Object<'py>,
-    pub high: &'a Object<'py>,
-    pub size: Option<&'a Object<'py>>,
-    /// The method of `RandomState`.
+#[derive(Clone, Copy)]
+pub struct Range<'a> {
+    /// The lower limit, which can be drawn.
+    pub low: &'a dyn Argument,
+    /// The upper limit.
+    pub high: &'a dyn Argument,
+    /// The dimensions of the result.
+    pub size: Option<&'a dyn SizeArg>,
+    /// The method of `RandomState`: draw bits until they are in the range.
     pub masked: bool,
     /// Can the results be `high`?
     pub closed: bool,
 }
 
-impl<'py> Range<'_, 'py> {
-    /// Integers of a dtype, or `None` if it is not one of the nine that are possible.
-    pub fn draw(&self, source: &Source, dtype: &DType) -> PyResult<Option<Object<'py>>> {
+/// Fills a slice with numbers between two limits.
+struct Between<T> {
+    low: T,
+    high: T,
+    masked: bool,
+}
+
+impl<T: Integer> FillKernel<T> for Between<T> {
+    fn run<B: BitSource + ?Sized>(self, bits: &mut B, out: &mut [T]) {
+        dist::bounded_fill(bits, self.low, self.high, self.masked, out);
+    }
+}
+
+impl Range<'_> {
+    /// Integers of a dtype, or `None` if it is not one of the nine that are possible. A single one
+    /// is a [`Drawn::Scalar`].
+    pub fn draw<S: Stream>(&self, stream: &S, dtype: &DType) -> Result<Option<Drawn>> {
         macro_rules! one_of {
             ($($t:ident)*) => {
                 $(if dtype.is_equivalent(&<$t as Element>::DTYPE) {
-                    return self.typed::<$t>(source).map(Some);
+                    return self.typed::<$t, S>(stream).map(Some);
                 })*
             };
         }
@@ -95,29 +110,27 @@ impl<'py> Range<'_, 'py> {
         Ok(None)
     }
 
-    fn typed<T: Integer>(&self, source: &Source) -> PyResult<Object<'py>> {
-        let py = self.low.py();
+    fn typed<T: Integer, S: Stream>(&self, stream: &S) -> Result<Drawn> {
         if let Some(size) = self.size
-            && product_is_zero(size)?
+            && size.is_empty()?
         {
-            return Ok(new_output::<T>(py, &convert::shape(size)?)?.0);
+            return Ok(Target::<T>::zeros(&size.dims()?)?.into_drawn());
         }
-        let (low_int, high_int) = (small(self.low), small(self.high));
-        let (low, high) = match (low_int, high_int) {
+        let (low, high) = match (self.low.integer(), self.high.integer()) {
             (Some(low), Some(high)) => (low, high),
             _ => {
-                let low = coerce::to_array(self.low, None)?;
-                let high = coerce::to_array(self.high, None)?;
+                let low = limits(self.low)?;
+                let high = limits(self.high)?;
                 if low.ndim() != 0 || high.ndim() != 0 {
                     return match size_of::<T>() {
-                        8 => self.broadcast_64::<T>(source, low, high),
-                        _ => self.broadcast::<T>(source, low, high),
+                        8 => self.broadcast_64::<T, S>(stream, low, high),
+                        _ => self.broadcast::<T, S>(stream, low, high),
                     };
                 }
-                (whole(py, low)?, whole(py, high)?)
+                (whole(self.low, &low)?, whole(self.high, &high)?)
             }
         };
-        let high = if self.closed { high } else { high.saturating_sub(1) };
+        let high: i128 = if self.closed { high } else { high.saturating_sub(1) };
         if low < T::MIN {
             return Err(out_of_bounds::<T>("low"));
         }
@@ -128,21 +141,21 @@ impl<'py> Range<'_, 'py> {
             return Err(self.empty_range(low != 0));
         }
         let (low, high) = (T::wrap(low), T::wrap(high));
+        let kernel = Between { low, high, masked: self.masked };
         let Some(size) = self.size else {
             let mut value = [low];
-            source.draw(py, |bits| dist::bounded_fill(bits, low, high, self.masked, &mut value))?;
-            return scalar(py, value[0]);
+            stream.fill(kernel, &mut value)?;
+            return Ok(Drawn::Scalar(NdArray::from_elem(value[0])));
         };
-        let (result, target) = new_output::<T>(py, &convert::shape(size)?)?;
+        let target = Target::<T>::zeros(&size.dims()?)?;
         // SAFETY: a new array.
-        let out = unsafe { target.slice() };
-        source.draw(py, |bits| dist::bounded_fill(bits, low, high, self.masked, out))?;
-        Ok(result)
+        stream.fill(kernel, unsafe { target.slice() })?;
+        Ok(target.into_drawn())
     }
 
     /// `format_bounds_error`. If `low` is 0, that is most likely its default.
-    fn empty_range(&self, low: bool) -> PyErr {
-        PyValueError::new_err(match (low, self.closed) {
+    fn empty_range(&self, low: bool) -> Error {
+        Error::value(match (low, self.closed) {
             (false, true) => "high < 0",
             (false, false) => "high <= 0",
             (true, true) => "low > high",
@@ -151,19 +164,17 @@ impl<'py> Range<'_, 'py> {
     }
 
     /// Arrays of limits for types of up to 32 bits: comparisons with a larger type are exact.
-    fn broadcast<T: Integer>(
+    fn broadcast<T: Integer, S: Stream>(
         &self,
-        source: &Source,
+        stream: &S,
         low: NdArray,
         high: NdArray,
-    ) -> PyResult<Object<'py>> {
-        let py = self.low.py();
-        let outside = |array: &NdArray, name, limit: i128, dtype: &DType| -> PyResult<bool> {
+    ) -> Result<Drawn> {
+        let outside = |array: &NdArray, name, limit: i128, dtype: &DType| -> Result<bool> {
             if can_cast_dtypes(array.dtype(), &T::DTYPE, Casting::Safe) {
                 return Ok(false);
             }
-            let limit = NdArray::from_elem(limit as i64).astype(dtype).or_raise()?;
-            any(py, name, array, &limit)
+            any(name, array, &NdArray::from_elem(limit as i64).astype(dtype)?)
         };
         if outside(&low, "less", T::MIN, &T::DTYPE)? {
             return Err(out_of_bounds::<T>("low"));
@@ -174,40 +185,41 @@ impl<'py> Range<'_, 'py> {
         if outside(&high, too_high, T::MAX + 1, &T::UP)? {
             return Err(out_of_bounds::<T>("high"));
         }
-        if any(py, above, &low, &high)? {
+        if any(above, &low, &high)? {
             return Err(self.empty_range(any_true(&low)?));
         }
-        let low = convert::cast(&low, &DType::I64, Casting::Unsafe)?;
-        let high = convert::cast(&high, &DType::I64, Casting::Unsafe)?;
+        let low = cast(&low, &DType::I64, Casting::Unsafe)?;
+        let high = cast(&high, &DType::I64, Casting::Unsafe)?;
         // SAFETY: elements of aligned arrays of `int64`.
-        self.fill(source, &low, &high, !self.closed, |at, open| unsafe {
+        self.fill(stream, &low, &high, !self.closed, |at, open| unsafe {
             T::wrap(at.cast::<i64>().read().limit(open) as i128)
         })
     }
 
     /// Arrays of limits for the largest types. What cannot be cast goes through integers of any
     /// size.
-    fn broadcast_64<T: Integer>(
+    fn broadcast_64<T: Integer, S: Stream>(
         &self,
-        source: &Source,
+        stream: &S,
         low: NdArray,
         high: NdArray,
-    ) -> PyResult<Object<'py>> {
-        let py = self.low.py();
+    ) -> Result<Drawn> {
         let mut open = !self.closed;
-        let safe = |array: &NdArray| can_cast_dtypes(array.dtype(), &T::DTYPE, Casting::Safe);
-        let low = if safe(&low) {
-            convert::cast(&low, &T::DTYPE, Casting::Safe)?
+        let safe = |given: &dyn Argument, array: &NdArray| {
+            huge(given).is_none() && can_cast_dtypes(array.dtype(), &T::DTYPE, Casting::Safe)
+        };
+        let low = if safe(self.low, &low) {
+            cast(&low, &T::DTYPE, Casting::Safe)?
         } else {
-            convert_all::<T>(py, &low, |value| match value < T::MIN || value > T::MAX {
+            convert_all::<T>(self.low, &low, |value| match value < T::MIN || value > T::MAX {
                 true => Err(out_of_bounds::<T>("low")),
                 false => Ok(value),
             })?
         };
-        let high = if safe(&high) {
-            convert::cast(&high, &T::DTYPE, Casting::Safe)?
+        let high = if safe(self.high, &high) {
+            cast(&high, &T::DTYPE, Casting::Safe)?
         } else {
-            let made = convert_all::<T>(py, &high, |value| {
+            let made = convert_all::<T>(self.high, &high, |value| {
                 let value = value.saturating_sub(open.into());
                 if value > T::MAX {
                     return Err(out_of_bounds::<T>("high"));
@@ -220,36 +232,35 @@ impl<'py> Range<'_, 'py> {
             open = false;
             made
         };
-        if any(py, if open { "greater_equal" } else { "greater" }, &low, &high)? {
+        if any(if open { "greater_equal" } else { "greater" }, &low, &high)? {
             return Err(self.empty_range(any_true(&low)?));
         }
         // SAFETY: elements of aligned arrays of `T`.
-        self.fill(source, &low, &high, open, |at, open| unsafe {
+        self.fill(stream, &low, &high, open, |at, open| unsafe {
             at.cast::<T>().read().limit(open)
         })
     }
 
     /// One integer for each pair of limits. `limit` reads an element, or the number before it.
-    fn fill<T: Integer>(
+    fn fill<T: Integer, S: Stream>(
         &self,
-        source: &Source,
+        stream: &S,
         low: &NdArray,
         high: &NdArray,
         open: bool,
         limit: impl Fn(*mut u8, bool) -> T,
-    ) -> PyResult<Object<'py>> {
-        let py = self.low.py();
+    ) -> Result<Drawn> {
         let shape = match self.size {
-            Some(size) => convert::shape(size)?,
-            None => broadcast_shapes(&[low.shape(), high.shape()])?,
+            Some(size) => size.dims()?,
+            None => broadcast(&[low.shape(), high.shape()])?,
         };
-        let (result, target) = new_output::<T>(py, &shape)?;
+        let target = Target::<T>::zeros(&shape)?;
         // Unlike other methods this one does not mind if there are more limits than results.
-        let shape = broadcast_shapes(&[low.shape(), high.shape(), &shape])?;
+        let shape = broadcast(&[low.shape(), high.shape(), &shape])?;
         let mut walk = Walk::new(&shape, [low, high]);
         // SAFETY: a new array.
         let out = unsafe { target.slice() };
-        source.draw(py, |bits| {
+        stream.draw(|bits| {
             let mut buffer = BoundedBuffer::new();
             for value in out {
                 let Some([low, high]) = walk.next() else { break };
@@ -257,58 +268,45 @@ impl<'py> Range<'_, 'py> {
                 *value = dist::bounded(bits, &mut buffer, low, high, self.masked);
             }
         })?;
-        Ok(result)
+        Ok(target.into_drawn())
     }
 }
 
-fn out_of_bounds<T: Integer>(what: &str) -> PyErr {
-    PyValueError::new_err(format!("{what} is out of bounds for {}", T::NAME))
+fn out_of_bounds<T: Integer>(what: &str) -> Error {
+    err!(Value, "{what} is out of bounds for {}", T::NAME)
 }
 
-/// `np.T(value)`
-fn scalar<T: Integer>(py: Python<'_>, value: T) -> PyResult<Object<'_>> {
-    scalars::from_array0d(&array::new(py, NdArray::from_elem(value))?)
+/// The value of an integer that fits neither `int64` nor `uint64`.
+fn huge(given: &dyn Argument) -> Option<i128> {
+    given.integer().filter(|&value| i64::try_from(value).is_err() && u64::try_from(value).is_err())
 }
 
-/// The value of an `int`, the way most limits are given. `None` for other objects and large
-/// numbers.
-fn small(object: &Object<'_>) -> Option<i128> {
-    if !object.is_exact_instance_of::<PyInt>() {
-        return None;
+/// The array of an argument. An integer that is too large for one becomes the smallest or largest
+/// `int64`, which is just as far out of bounds for all smaller types.
+fn limits(given: &dyn Argument) -> Result<NdArray> {
+    match huge(given) {
+        Some(value) => Ok(NdArray::from_elem(if value < 0 { i64::MIN } else { i64::MAX })),
+        None => given.as_array(),
     }
-    object.extract::<i64>().ok().map(i128::from)
 }
 
-/// `int(array)` for an array without dimensions. Numbers too large for the result become the
-/// largest, which is out of bounds for every type.
-fn whole(py: Python<'_>, array: NdArray) -> PyResult<i128> {
-    let num = array.dtype().num();
-    if num.is_float() {
-        let array = convert::cast(&array, &DType::F64, Casting::Unsafe)?;
+/// `int(x)` for an argument whose array has no dimensions. Numbers too large for the result become
+/// the largest, which is out of bounds for every type.
+fn whole(given: &dyn Argument, array: &NdArray) -> Result<i128> {
+    if array.dtype().num().is_float() {
+        let array = cast(array, &DType::F64, Casting::Unsafe)?;
         return truncate(elements::<f64>(&array).next().unwrap_or_default());
     }
-    saturate(&int(&array::new(py, array)?)?)
+    Ok(given.whole_numbers(array)?.first().copied().unwrap_or_default())
 }
 
-/// `int(object)`
-fn int<'py>(object: &Object<'py>) -> PyResult<Object<'py>> {
-    object.py().get_type::<PyInt>().call1((object,))
-}
-
-fn saturate(value: &Object<'_>) -> PyResult<i128> {
-    match value.extract::<i128>() {
-        Ok(value) => Ok(value),
-        Err(_) if value.lt(0)? => Ok(i128::MIN),
-        Err(_) => Ok(i128::MAX),
-    }
-}
-
-fn truncate(value: f64) -> PyResult<i128> {
+/// `int(value)`
+pub fn truncate(value: f64) -> Result<i128> {
     if value.is_nan() {
-        return Err(PyValueError::new_err("cannot convert float NaN to integer"));
+        bail!(Value, "cannot convert float NaN to integer");
     }
     if value.is_infinite() {
-        return Err(PyOverflowError::new_err("cannot convert float infinity to integer"));
+        bail!(Overflow, "cannot convert float infinity to integer");
     }
     Ok(value as i128)
 }
@@ -319,37 +317,35 @@ fn truncate(value: f64) -> PyResult<i128> {
 /// stored, although they are read in C order. NumPy mixes up the limits for arrays in Fortran order
 /// that way, and existing programs get their numbers from that.
 fn convert_all<T: Integer>(
-    py: Python<'_>,
+    given: &dyn Argument,
     array: &NdArray,
-    convert: impl Fn(i128) -> PyResult<i128>,
-) -> PyResult<NdArray> {
-    let opts = create::LikeOpts { order: Order::K, dtype: Some(T::DTYPE), ..Default::default() };
-    let made = create::empty_like_with(array, &opts).or_raise()?;
+    convert: impl Fn(i128) -> Result<i128>,
+) -> Result<NdArray> {
+    if let Some(value) = given.integer() {
+        return Ok(NdArray::from_elem(T::wrap(convert(value)?)));
+    }
+    let opts = LikeOpts { order: Order::K, dtype: Some(T::DTYPE), ..Default::default() };
+    let made = empty_like_with(array, &opts)?;
     let num = array.dtype().num();
-    let mut values = Vec::with_capacity(array.size());
+    let mut values = space(array.size())?;
+    let mut add = |value: i128| -> Result<()> {
+        values.push(T::wrap(convert(value)?));
+        Ok(())
+    };
     if num.is_float() {
-        for value in elements::<f64>(&convert::cast(array, &DType::F64, Casting::Unsafe)?) {
-            values.push(T::wrap(convert(truncate(value)?)?));
+        for value in elements::<f64>(&cast(array, &DType::F64, Casting::Unsafe)?) {
+            add(truncate(value)?)?;
         }
     } else if num.is_signed() {
-        for value in elements::<i64>(&convert::cast(array, &DType::I64, Casting::Unsafe)?) {
-            values.push(T::wrap(convert(value.into())?));
+        for value in elements::<i64>(&cast(array, &DType::I64, Casting::Unsafe)?) {
+            add(value.into())?;
         }
     } else if num.is_unsigned() || num.is_bool() {
-        for value in elements::<u64>(&convert::cast(array, &DType::U64, Casting::Unsafe)?) {
-            values.push(T::wrap(convert(value.into())?));
+        for value in elements::<u64>(&cast(array, &DType::U64, Casting::Unsafe)?) {
+            add(value.into())?;
         }
     } else {
-        let flat = array::new(py, array.reshape(-1).or_raise()?)?;
-        for i in 0..array.size() {
-            let item = flat.get_item(i)?;
-            let item = match array::is_array(&item) {
-                // What stands for a scalar.
-                true => item.call_method0(intern!(py, "item"))?,
-                false => item,
-            };
-            values.push(T::wrap(convert(saturate(&int(&item)?)?)?));
-        }
+        given.whole_numbers(array)?.into_iter().try_for_each(add)?;
     }
     let to = made.data_ptr().cast::<T>();
     for (i, value) in values.into_iter().enumerate() {

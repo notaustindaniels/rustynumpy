@@ -7,26 +7,31 @@ use pyo3::ffi;
 use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyBytes, PyDict, PyInt, PyList, PyString, PyTuple};
+use rustynumpy_core::Result as CoreResult;
 use rustynumpy_core::array::NdArray;
 use rustynumpy_core::dtype::DType;
-use rustynumpy_random::dist::{self, Binomial};
+use rustynumpy_random::common::{
+    self as shared, ChoiceMessages, Drawn, Float, POISSON_LAM_MAX, Range, Stream, distributions,
+    float_type, unsupported,
+};
+use rustynumpy_random::dist::Binomial;
 
-use super::arrays::{product, product_is_zero, space};
-use super::common::{Constraint as C, Number, POISSON_LAM_MAX, Param, draws, fill, float_draws};
+use super::arrays::{product, product_is_zero};
+use super::common::{Arguments, Draws, finish, given, out_array, saturate, size_arg, value_error};
 use super::convert::{self, int, int64};
 use super::cyfunction::{Call, Function, Parameters, Scope};
 use super::docs;
 use super::engines::PCG64;
-use super::integers::Range;
 use super::multivariate::{self, Normal};
-use super::parameters;
-use super::shuffling::{self, Kind, Messages};
-use super::source::{Bits, CAPSULE_NAME, Source};
+use super::shuffling::{self, Kind};
+use super::source::{CAPSULE_NAME, Source};
 use crate::array;
 use crate::dtype;
 use crate::runtime::imports::Import;
 use crate::runtime::types::{Visit, data, new_instance};
-use crate::runtime::{Args, Method, Object, Payload, Property, StaticType, TypeBuilder, slot};
+use crate::runtime::{
+    Args, Method, Object, OrRaise, Payload, Property, StaticType, TypeBuilder, slot,
+};
 
 const FILE: &str = "numpy/random/_generator.pyx";
 const MODULE: &str = "numpy.random._generator";
@@ -127,48 +132,42 @@ impl Generator {
 
 type Made<'py> = PyResult<Object<'py>>;
 
-/// One or more `float64` variates with `N` parameters.
-fn floats<'py, const N: usize>(
+/// Variates from a function of the random crate.
+fn variates<'py>(
     slf: &Object<'py>,
-    params: [Param<'_, 'py>; N],
-    size: Option<&Object<'py>>,
-    draw: impl FnMut(&mut Bits, [Number; N]) -> f64,
+    call: &Call<'_, 'py>,
+    draw: impl FnOnce(&Draws<'_, 'py>, Arguments<'_, '_, 'py>) -> CoreResult<Drawn>,
 ) -> Made<'py> {
-    draws(&this(slf).source, slf.py(), params, size, None, draw)
-}
-
-/// The same for `int64`.
-fn ints<'py, const N: usize>(
-    slf: &Object<'py>,
-    params: [Param<'_, 'py>; N],
-    size: Option<&Object<'py>>,
-    draw: impl FnMut(&mut Bits, [Number; N]) -> i64,
-) -> Made<'py> {
-    draws(&this(slf).source, slf.py(), params, size, None, draw)
-}
-
-enum Float {
-    Single,
-    Double,
+    let draws = Draws { source: &this(slf).source, py: call.py() };
+    finish(call.py(), draw(&draws, Arguments(call)), None)
 }
 
 /// The argument `dtype` of methods that can draw `float32`.
-fn float_type(given: Option<&Object<'_>>, method: &str) -> PyResult<Float> {
-    let Some(given) = given else { return Ok(Float::Double) };
-    let wanted = dtype::from_object(given)?;
-    if wanted.is_equivalent(&DType::F64) {
-        Ok(Float::Double)
-    } else if wanted.is_equivalent(&DType::F32) {
-        Ok(Float::Single)
-    } else {
-        Err(unsupported(given.py(), &wanted, method)?)
+fn float(given: Option<&Object<'_>>, method: &str) -> PyResult<Float> {
+    match given {
+        None => Ok(Float::Double),
+        Some(given) => float_type(&dtype::from_object(given)?, method).or_raise(),
     }
 }
 
-pub(super) fn unsupported(py: Python<'_>, dtype: &DType, method: &str) -> PyResult<PyErr> {
-    let shown = dtype::object(py, dtype)?.repr()?;
-    let shown = shown.to_string_lossy();
-    Ok(PyTypeError::new_err(format!("Unsupported dtype {shown} for {method}")))
+/// The arguments `size` and `out` of methods that fill arrays.
+fn fill<'py>(
+    slf: &Object<'py>,
+    [size, out]: [Option<&Object<'py>>; 2],
+    (float, c_order): (Float, bool),
+    draw: impl FnOnce(
+        &Draws<'_, 'py>,
+        Option<&dyn shared::SizeArg>,
+        Option<&NdArray>,
+    ) -> CoreResult<Drawn>,
+) -> Made<'py> {
+    let wanted = match float {
+        Float::Single => DType::F32,
+        Float::Double => DType::F64,
+    };
+    let draws = Draws { source: &this(slf).source, py: slf.py() };
+    let array = out_array(out, &wanted, c_order)?;
+    finish(slf.py(), draw(&draws, size_arg(size), array.as_ref()), out)
 }
 
 #[rustfmt::skip]
@@ -204,45 +203,30 @@ static METHODS: [Function; 47] = [
         Ok(made.into_any())
     }),
     Function::new("random", "size=None, dtype=np.float64, out=None", |slf, call| {
-        let (source, py, size, out) = (&this(slf).source, call.py(), call.given(0), call.given(2));
-        match float_type(call.get(1), "random")? {
-            Float::Double => fill(source, py, size, out, dist::standard_uniform_fill),
-            Float::Single => fill(source, py, size, out, dist::standard_uniform_fill_f32),
-        }
+        let float = float(call.get(1), "random")?;
+        fill(slf, [call.given(0), call.given(2)], (float, false), |draws, size, out| {
+            distributions::random(draws, size, float, out)
+        })
     }),
     Function::new("beta", "a, b, size=None", |slf, call| {
-        let params = [
-            Param::new(call.required(0), "a", C::Positive),
-            Param::new(call.required(1), "b", C::Positive),
-        ];
-        floats(slf, params, call.given(2), |bits, [a, b]| dist::beta(bits, a.f(), b.f()))
+        variates(slf, call, |draws, args| {
+            distributions::beta(draws, args.required(0), args.required(1), args.size(2))
+        })
     }),
     Function::new("exponential", "scale=1.0, size=None", |slf, call| {
-        let params = [Param::or(call.get(0), 1.0, "scale", C::NonNegative)];
-        floats(slf, params, call.given(1), |bits, [scale]| dist::exponential(bits, scale.f()))
+        variates(slf, call, |draws, args| {
+            distributions::exponential(draws, args.optional(0), args.size(1))
+        })
     }),
     Function::new(
         "standard_exponential",
         "size=None, dtype=np.float64, method='zig', out=None",
         |slf, call| {
-            let (source, py) = (&this(slf).source, call.py());
-            let (size, out) = (call.given(0), call.given(3));
-            let float = float_type(call.get(1), "standard_exponential")?;
-            let ziggurat = call.get(2).map_or(Ok(true), |method| method.eq("zig"))?;
-            match (float, ziggurat) {
-                (Float::Double, true) => {
-                    fill(source, py, size, out, dist::standard_exponential_fill)
-                }
-                (Float::Double, false) => {
-                    fill(source, py, size, out, dist::standard_exponential_inv_fill)
-                }
-                (Float::Single, true) => {
-                    fill(source, py, size, out, dist::standard_exponential_fill_f32)
-                }
-                (Float::Single, false) => {
-                    fill(source, py, size, out, dist::standard_exponential_inv_fill_f32)
-                }
-            }
+            let float = float(call.get(1), "standard_exponential")?;
+            let inversion = call.get(2).map_or(Ok(false), |method| method.ne("zig"))?;
+            fill(slf, [call.given(0), call.given(3)], (float, false), |draws, size, out| {
+                distributions::standard_exponential(draws, size, float, inversion, out)
+            })
         },
     ),
     Function::new(
@@ -257,194 +241,159 @@ static METHODS: [Function; 47] = [
         choice,
     ),
     Function::new("uniform", "low=0.0, high=1.0, size=None", |slf, call| {
-        let arguments = [call.get(0), call.get(1), call.given(2)];
-        parameters::uniform(&this(slf).source, call.py(), arguments, true)
+        variates(slf, call, |draws, args| {
+            shared::uniform(draws, [args.optional(0), args.optional(1)], args.size(2), true)
+        })
     }),
     Function::new("standard_normal", "size=None, dtype=np.float64, out=None", |slf, call| {
-        let (source, py, size, out) = (&this(slf).source, call.py(), call.given(0), call.given(2));
-        match float_type(call.get(1), "standard_normal")? {
-            Float::Double => fill(source, py, size, out, dist::standard_normal_fill),
-            Float::Single => fill(source, py, size, out, dist::standard_normal_fill_f32),
-        }
+        let float = float(call.get(1), "standard_normal")?;
+        fill(slf, [call.given(0), call.given(2)], (float, false), |draws, size, out| {
+            distributions::standard_normal(draws, size, float, out)
+        })
     }),
     Function::new("normal", "loc=0.0, scale=1.0, size=None", |slf, call| {
-        let params = [
-            Param::or(call.get(0), 0.0, "", C::None),
-            Param::or(call.get(1), 1.0, "scale", C::NonNegative),
-        ];
-        floats(slf, params, call.given(2), |bits, [loc, scale]| {
-            dist::normal(bits, loc.f(), scale.f())
+        variates(slf, call, |draws, args| {
+            distributions::normal(draws, args.optional(0), args.optional(1), args.size(2))
         })
     }),
     Function::new(
         "standard_gamma",
         "shape, size=None, dtype=np.float64, out=None",
         |slf, call| {
-            let (source, py) = (&this(slf).source, call.py());
-            let (shape, size, out) = (call.required(0), call.given(1), call.given(3));
-            match float_type(call.get(2), "standard_gamma")? {
-                Float::Double => {
-                    let params = [Param::new(shape, "shape", C::NonNegative)];
-                    draws(source, py, params, size, out, |bits, [shape]| {
-                        dist::standard_gamma(bits, shape.f())
-                    })
-                }
-                Float::Single => {
-                    let param = (shape, "shape", C::NonNegative);
-                    float_draws(source, py, param, size, out, dist::standard_gamma_f32)
-                }
-            }
+            let float = float(call.get(2), "standard_gamma")?;
+            fill(slf, [call.given(1), call.given(3)], (float, true), |draws, size, out| {
+                distributions::standard_gamma(draws, given(call.required(0)), size, float, out)
+            })
         },
     ),
     Function::new("gamma", "shape, scale=1.0, size=None", |slf, call| {
-        let params = [
-            Param::new(call.required(0), "shape", C::NonNegative),
-            Param::or(call.get(1), 1.0, "scale", C::NonNegative),
-        ];
-        floats(slf, params, call.given(2), |bits, [shape, scale]| {
-            dist::gamma(bits, shape.f(), scale.f())
+        variates(slf, call, |draws, args| {
+            distributions::gamma(draws, args.required(0), args.optional(1), args.size(2))
         })
     }),
     Function::new("f", "dfnum, dfden, size=None", |slf, call| {
-        let params = [
-            Param::new(call.required(0), "dfnum", C::Positive),
-            Param::new(call.required(1), "dfden", C::Positive),
-        ];
-        floats(slf, params, call.given(2), |bits, [num, den]| dist::f(bits, num.f(), den.f()))
+        variates(slf, call, |draws, args| {
+            distributions::f(draws, args.required(0), args.required(1), args.size(2))
+        })
     }),
     Function::new("noncentral_f", "dfnum, dfden, nonc, size=None", |slf, call| {
-        let params = [
-            Param::new(call.required(0), "dfnum", C::Positive),
-            Param::new(call.required(1), "dfden", C::Positive),
-            Param::new(call.required(2), "nonc", C::NonNegative),
-        ];
-        floats(slf, params, call.given(3), |bits, [num, den, nonc]| {
-            dist::noncentral_f(bits, num.f(), den.f(), nonc.f())
+        variates(slf, call, |draws, args| {
+            distributions::noncentral_f(draws, args.required(0), args.required(1), args.required(2), args.size(3))
         })
     }),
     Function::new("chisquare", "df, size=None", |slf, call| {
-        let params = [Param::new(call.required(0), "df", C::Positive)];
-        floats(slf, params, call.given(1), |bits, [df]| dist::chisquare(bits, df.f()))
+        variates(slf, call, |draws, args| {
+            distributions::chisquare(draws, args.required(0), args.size(1))
+        })
     }),
     Function::new("noncentral_chisquare", "df, nonc, size=None", |slf, call| {
-        let params = [
-            Param::new(call.required(0), "df", C::Positive),
-            Param::new(call.required(1), "nonc", C::NonNegative),
-        ];
-        floats(slf, params, call.given(2), |bits, [df, nonc]| {
-            dist::noncentral_chisquare(bits, df.f(), nonc.f())
+        variates(slf, call, |draws, args| {
+            distributions::noncentral_chisquare(draws, args.required(0), args.required(1), args.size(2))
         })
     }),
     Function::new("standard_cauchy", "size=None", |slf, call| {
-        floats(slf, [], call.given(0), |bits, []| dist::standard_cauchy(bits))
+        variates(slf, call, |draws, args| {
+            distributions::standard_cauchy(draws, args.size(0))
+        })
     }),
     Function::new("standard_t", "df, size=None", |slf, call| {
-        let params = [Param::new(call.required(0), "df", C::Positive)];
-        floats(slf, params, call.given(1), |bits, [df]| dist::standard_t(bits, df.f()))
+        variates(slf, call, |draws, args| {
+            distributions::standard_t(draws, args.required(0), args.size(1))
+        })
     }),
     Function::new("vonmises", "mu, kappa, size=None", |slf, call| {
-        let params = [
-            Param::new(call.required(0), "mu", C::None),
-            Param::new(call.required(1), "kappa", C::NonNegative),
-        ];
-        floats(slf, params, call.given(2), |bits, [mu, kappa]| {
-            dist::vonmises(bits, mu.f(), kappa.f())
+        variates(slf, call, |draws, args| {
+            distributions::vonmises(draws, args.required(0), args.required(1), args.size(2))
         })
     }),
     Function::new("pareto", "a, size=None", |slf, call| {
-        let params = [Param::new(call.required(0), "a", C::Positive)];
-        floats(slf, params, call.given(1), |bits, [a]| dist::pareto(bits, a.f()))
+        variates(slf, call, |draws, args| {
+            distributions::pareto(draws, args.required(0), args.size(1))
+        })
     }),
     Function::new("weibull", "a, size=None", |slf, call| {
-        let params = [Param::new(call.required(0), "a", C::NonNegative)];
-        floats(slf, params, call.given(1), |bits, [a]| dist::weibull(bits, a.f()))
+        variates(slf, call, |draws, args| {
+            distributions::weibull(draws, args.required(0), args.size(1))
+        })
     }),
     Function::new("power", "a, size=None", |slf, call| {
-        let params = [Param::new(call.required(0), "a", C::Positive)];
-        floats(slf, params, call.given(1), |bits, [a]| dist::power(bits, a.f()))
+        variates(slf, call, |draws, args| {
+            distributions::power(draws, args.required(0), args.size(1))
+        })
     }),
     Function::new("laplace", "loc=0.0, scale=1.0, size=None", |slf, call| {
-        floats(slf, loc_scale(call), call.given(2), |bits, [loc, scale]| {
-            dist::laplace(bits, loc.f(), scale.f())
+        variates(slf, call, |draws, args| {
+            distributions::laplace(draws, args.optional(0), args.optional(1), args.size(2))
         })
     }),
     Function::new("gumbel", "loc=0.0, scale=1.0, size=None", |slf, call| {
-        floats(slf, loc_scale(call), call.given(2), |bits, [loc, scale]| {
-            dist::gumbel(bits, loc.f(), scale.f())
+        variates(slf, call, |draws, args| {
+            distributions::gumbel(draws, args.optional(0), args.optional(1), args.size(2))
         })
     }),
     Function::new("logistic", "loc=0.0, scale=1.0, size=None", |slf, call| {
-        floats(slf, loc_scale(call), call.given(2), |bits, [loc, scale]| {
-            dist::logistic(bits, loc.f(), scale.f())
+        variates(slf, call, |draws, args| {
+            distributions::logistic(draws, args.optional(0), args.optional(1), args.size(2))
         })
     }),
     Function::new("lognormal", "mean=0.0, sigma=1.0, size=None", |slf, call| {
-        let params = [
-            Param::or(call.get(0), 0.0, "mean", C::None),
-            Param::or(call.get(1), 1.0, "sigma", C::NonNegative),
-        ];
-        floats(slf, params, call.given(2), |bits, [mean, sigma]| {
-            dist::lognormal(bits, mean.f(), sigma.f())
+        variates(slf, call, |draws, args| {
+            distributions::lognormal(draws, args.optional(0), args.optional(1), args.size(2))
         })
     }),
     Function::new("rayleigh", "scale=1.0, size=None", |slf, call| {
-        let params = [Param::or(call.get(0), 1.0, "scale", C::NonNegative)];
-        floats(slf, params, call.given(1), |bits, [scale]| dist::rayleigh(bits, scale.f()))
+        variates(slf, call, |draws, args| {
+            distributions::rayleigh(draws, args.optional(0), args.size(1))
+        })
     }),
     Function::new("wald", "mean, scale, size=None", |slf, call| {
-        let params = [
-            Param::new(call.required(0), "mean", C::Positive),
-            Param::new(call.required(1), "scale", C::Positive),
-        ];
-        floats(slf, params, call.given(2), |bits, [mean, scale]| {
-            dist::wald(bits, mean.f(), scale.f())
+        variates(slf, call, |draws, args| {
+            distributions::wald(draws, args.required(0), args.required(1), args.size(2))
         })
     }),
     Function::new("triangular", "left, mode, right, size=None", |slf, call| {
-        let arguments = [call.required(0), call.required(1), call.required(2)];
-        parameters::triangular(&this(slf).source, call.py(), arguments, call.given(3))
+        variates(slf, call, |draws, args| {
+            shared::triangular(draws, [0, 1, 2].map(|i| args.required(i)), args.size(3))
+        })
     }),
     Function::new("binomial", "n, p, size=None", |slf, call| {
-        let params = [
-            Param::new(call.required(1), "p", C::Bounded01),
-            Param::new(call.required(0), "n", C::NonNegative).integer(),
-        ];
         this(slf).with_binomial(|cache| {
-            ints(slf, params, call.given(2), |bits, [p, n]| {
-                dist::binomial(bits, p.f(), n.i(), cache)
+            variates(slf, call, |draws, args| {
+                let (n, p) = (args.required(0), args.required(1));
+                distributions::binomial(draws, n, p, args.size(2), cache)
             })
         })
     }),
     Function::new("negative_binomial", "n, p, size=None", |slf, call| {
-        let arguments = [call.required(0), call.required(1)];
-        parameters::negative_binomial(&this(slf).source, call.py(), arguments, call.given(2))
+        variates(slf, call, |draws, args| {
+            shared::negative_binomial(draws, [args.required(0), args.required(1)], args.size(2))
+        })
     }),
     Function::new("poisson", "lam=1.0, size=None", |slf, call| {
-        let params = [Param::or(call.get(0), 1.0, "lam", C::Poisson)];
-        ints(slf, params, call.given(1), |bits, [lam]| dist::poisson(bits, lam.f()))
+        variates(slf, call, |draws, args| {
+            distributions::poisson(draws, args.optional(0), args.size(1))
+        })
     }),
     Function::new("zipf", "a, size=None", |slf, call| {
-        let params = [Param::new(call.required(0), "a", C::Gt1)];
-        ints(slf, params, call.given(1), |bits, [a]| dist::zipf(bits, a.f()))
+        variates(slf, call, |draws, args| {
+            distributions::zipf(draws, args.required(0), args.size(1))
+        })
     }),
     Function::new("geometric", "p, size=None", |slf, call| {
-        let params = [Param::new(call.required(0), "p", C::BoundedGt01)];
-        ints(slf, params, call.given(1), |bits, [p]| dist::geometric(bits, p.f()))
+        variates(slf, call, |draws, args| {
+            distributions::geometric(draws, args.required(0), args.size(1))
+        })
     }),
     Function::new("hypergeometric", "ngood, nbad, nsample, size=None", |slf, call| {
-        parameters::hypergeometric(
-            &this(slf).source,
-            call.py(),
-            [call.required(0), call.required(1), call.required(2)],
-            call.given(3),
-            Some(1_000_000_000),
-            [C::NonNegative; 3],
-            dist::hypergeometric,
-        )
+        variates(slf, call, |draws, args| {
+            let params = [0, 1, 2].map(|i| args.required(i));
+            distributions::hypergeometric(draws, params, args.size(3))
+        })
     }),
     Function::new("logseries", "p, size=None", |slf, call| {
-        let params = [Param::new(call.required(0), "p", C::BoundedLt01)];
-        ints(slf, params, call.given(1), |bits, [p]| dist::logseries(bits, p.f()))
+        variates(slf, call, |draws, args| {
+            distributions::logseries(draws, args.required(0), args.size(1))
+        })
     }),
     Function::new(
         "multivariate_normal",
@@ -494,14 +443,6 @@ static METHODS: [Function; 47] = [
     }),
 ];
 
-/// `loc=0.0, scale=1.0`
-pub(super) fn loc_scale<'a, 'py>(call: &Call<'a, 'py>) -> [Param<'a, 'py>; 2] {
-    [
-        Param::or(call.get(0), 0.0, "loc", C::None),
-        Param::or(call.get(1), 1.0, "scale", C::NonNegative),
-    ]
-}
-
 /// The arguments `low` and `high`: a single one is `high`.
 pub(super) fn limits<'a, 'py>(
     call: &Call<'a, 'py>,
@@ -537,14 +478,15 @@ fn integers<'a, 'py>(slf: &'a Object<'py>, call: &Call<'a, 'py>) -> Made<'py> {
     let (low, high) = limits(call, &zero);
     let dtype = call.get(3).map_or(Ok(DType::I64), dtype::from_object)?;
     let closed = call.truth(4, false)?;
-    let range = Range { low, high, size: call.given(2), masked: false, closed };
-    match range.draw(&this(slf).source, &dtype)? {
-        Some(result) => as_python(result, call.given(2), call.get(3)),
-        None if !dtype.is_native() => Err(PyValueError::new_err(
+    let (low, high, size) = (given(low), given(high), size_arg(call.given(2)));
+    let range = Range { low, high, size, masked: false, closed };
+    match range.draw(&Draws { source: &this(slf).source, py }, &dtype).or_raise()? {
+        Some(drawn) => as_python(finish(py, Ok(drawn), None)?, call.given(2), call.get(3)),
+        None if !dtype.is_native() => value_error(
             "Providing a dtype with a non-native byteorder is not supported. If you require \
              platform-independent byteorder, call byteswap when required.",
-        )),
-        None => Err(unsupported(py, &dtype, "integers")?),
+        ),
+        None => Err(unsupported(&dtype, "integers")).or_raise(),
     }
 }
 
@@ -559,7 +501,7 @@ pub(super) fn bytes<'py>(slf: &Object<'py>, call: &Call<'_, 'py>, integers: &str
     kwargs.set_item(intern!(py, "dtype"), dtype::object(py, &DType::U32)?)?;
     let drawn = slf.call_method(integers, (0, 1i64 << 32), Some(&kwargs))?;
     let drawn = convert::to_array(&drawn, &DType::U32, rustynumpy_core::args::Casting::Unsafe)?;
-    let mut bytes = space(drawn.size() * 4)?;
+    let mut bytes = shared::space(drawn.size() * 4).or_raise()?;
     convert::elements::<u32>(&drawn).for_each(|word| bytes.extend_from_slice(&word.to_le_bytes()));
     // `[:length]`, which counts from the end if it is negative.
     let end = match usize::try_from(length) {
@@ -569,7 +511,7 @@ pub(super) fn bytes<'py>(slf: &Object<'py>, call: &Call<'_, 'py>, integers: &str
     Ok(PyBytes::new(py, &bytes[..end]).into_any())
 }
 
-const MESSAGES: Messages = Messages {
+const MESSAGES: ChoiceMessages = ChoiceMessages {
     dimensions: "p must be 1-dimensional",
     size: "a and p must have same size",
     nan: "Probabilities contain NaN",
@@ -581,7 +523,7 @@ fn choice<'a, 'py>(slf: &'a Object<'py>, call: &Call<'a, 'py>) -> Made<'py> {
     let (py, source) = (call.py(), &this(slf).source);
     let size = call.given(1);
     let shuffle = call.truth(5, true)?;
-    let error = |message: &'static str| Err(PyValueError::new_err(message));
+    let error = value_error;
     // `np.prod(size) != 0`
     let wanted = || size.map_or(Ok(true), |size| product_is_zero(size).map(|zero| !zero));
 
@@ -614,7 +556,7 @@ fn choice<'a, 'py>(slf: &'a Object<'py>, call: &Call<'a, 'py>) -> Made<'py> {
             number
         }
     };
-    let n = shuffling::count(&population)?;
+    let n = saturate(&population)?;
     let p = call.given(3).map(|p| shuffling::probabilities(p, n, &MESSAGES)).transpose()?;
 
     let shape = size.map_or_else(|| PyTuple::empty(py).into_any(), Clone::clone);
@@ -639,20 +581,18 @@ fn choice<'a, 'py>(slf: &'a Object<'py>, call: &Call<'a, 'py>) -> Made<'py> {
             return error("negative dimensions are not allowed");
         }
         match p {
-            Some(p) => shuffling::different_indices(p, count as usize, &shape, |n| {
-                slf.call_method1(intern!(py, "random"), ((n,),))
-            })?,
+            Some(p) => {
+                let uniform = |n: usize| slf.call_method1(intern!(py, "random"), ((n,),));
+                let found = shuffling::different_indices(p, count as usize, size, uniform)?;
+                array::new(py, found)?
+            }
             None => {
                 let population = int64(&population)?;
-                let drawn = source.locked(py, |bits| {
-                    shuffling::different_integers(
-                        bits,
-                        population as usize,
-                        count as usize,
-                        shuffle,
-                    )
-                })?;
-                array::new(py, NdArray::from_vec(drawn))?
+                let drawn = Draws { source, py }.locked(|bits| {
+                    let (population, count) = (population as usize, count as usize);
+                    shared::different_integers(bits, population, count, shuffle)
+                });
+                array::new(py, NdArray::from_vec(drawn.or_raise()?))?
                     .call_method1(intern!(py, "reshape"), (&shape,))?
             }
         }

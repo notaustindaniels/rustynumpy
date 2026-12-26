@@ -121,6 +121,13 @@ impl From<()> for LegacySeed {
     }
 }
 
+// The only `Option`, so that a literal `None` is not ambiguous.
+impl From<Option<LegacySeed>> for LegacySeed {
+    fn from(v: Option<LegacySeed>) -> LegacySeed {
+        v.unwrap_or_default()
+    }
+}
+
 /// The Mersenne Twister: 32-bit outputs from a state of 624 words.
 ///
 /// A `u64` and a double take two outputs each, the more significant one first.

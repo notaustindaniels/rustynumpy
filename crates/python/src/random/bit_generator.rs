@@ -13,6 +13,7 @@ use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyList};
 use rustynumpy_core::dtype::DType;
 use rustynumpy_random::bitgen::BitGenerator as Engine;
+use rustynumpy_random::common::Target;
 
 use super::cell::ObjectCell;
 use super::common;
@@ -25,7 +26,7 @@ use crate::array;
 use crate::coerce;
 use crate::runtime::imports::Import;
 use crate::runtime::types::{Visit, data, new_instance};
-use crate::runtime::{Object, Payload, Property, Slot, StaticType, TypeBuilder, slot};
+use crate::runtime::{Object, OrRaise, Payload, Property, Slot, StaticType, TypeBuilder, slot};
 
 /// An instance of `BitGenerator` or of a class derived from it.
 pub struct BitGenerator {
@@ -271,10 +272,10 @@ static METHODS: [Function; 6] = [
         let Some(size) = size else {
             return Ok(this.draw(py, next)?.into_pyobject(py)?.into_any());
         };
-        let (result, target) = common::new_output::<u64>(py, &convert::shape(size)?)?;
+        let target = Target::<u64>::zeros(&convert::shape(size)?).or_raise()?;
         // SAFETY: a new array.
         this.draw(py, |bits| unsafe { target.fill(|| next(bits)) })?;
-        Ok(result)
+        common::finish(py, Ok(target.into_drawn()), None)
     }),
     Function::new("_benchmark", "cnt, method='uint64'", |slf, call| {
         let py = call.py();

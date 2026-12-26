@@ -519,34 +519,12 @@ g.uniform([0, -2**70], 1)
 g.triangular(None, 1, 2)
 g.standard_gamma([1, 2**70], dtype="f4")
 RandomState([None])
-
-# late: needs numpy.linalg
-g.multivariate_normal([1, 2], [[2, 1], [1, 2]]), g.random()
-g.multivariate_normal([1, 2], [[2, 1], [1, 2]], 3), g.random()
-g.multivariate_normal([1, 2], [[2, 1], [1, 2]], (2, 2), method="eigh"), g.random()
-g.multivariate_normal([1, 2], [[2, 1], [1, 2]], [2, 0], method="cholesky"), g.random()
-g.multivariate_normal([1, 2, 3], [[2, 1, 0], [1, 2, 0.5], [0, 0.5, 1]], 4, "raise", 1e-5)
-g.multivariate_normal([1, 2], [[1, 2], [2, 1]])
-g.multivariate_normal([1, 2], [[1, 2], [2, 1]], method="eigh")
-g.multivariate_normal([1, 2], [[1, 2], [2, 1]], check_valid="raise")
-g.multivariate_normal([1, 2], [[1, 2], [2, 1]], check_valid="raise", method="eigh")
-g.multivariate_normal([1, 2], [[1, 2], [2, 1]], check_valid="ignore")
-g.multivariate_normal([1, 2], [[1, 2], [2, 1]], check_valid="ignore", method="eigh")
-g.multivariate_normal([1, 2], [[1, 2], [2, 1]], method="cholesky")
-g.multivariate_normal([1, 2], [[1, 2], [2, 1]], check_valid="other")
-r.multivariate_normal([1, 2], [[2, 1], [1, 2]]), r.random()
-r.multivariate_normal([1, 2], [[2, 1], [1, 2]], 3), r.random()
-r.multivariate_normal([1, 2, 3], [[2, 1, 0], [1, 2, 0.5], [0, 0.5, 1]], (4, 1))
-r.multivariate_normal([1, 2], [[1, 2], [2, 1]])
-r.multivariate_normal([1, 2], [[1, 2], [2, 1]], None, "raise")
-r.multivariate_normal([1, 2], [[1, 2], [2, 1]], None, "ignore")
-r.multivariate_normal([1, 2], [[1, 2], [2, 1]], None, "other")
 """
 
 
 @lines(OTHER)
 def test_other_packages(line, late):
-    """Methods whose results come from indexing, sums or linear algebra."""
+    """Methods whose results come from indexing or sums."""
     setup = "from random_setup import names ;; globals().update(names(np)) ;; x = np.arange(12).reshape(3, 4) ;; "
     same_line(setup + line, late)
 
@@ -569,6 +547,33 @@ r.multivariate_normal([1, 2], [2, 1])
 r.multivariate_normal([1, 2, 3], [[2, 1], [1, 2]])
 """)
 def test_multivariate_normal_arguments(line, late):
+    same_line("from random_setup import names ;; globals().update(names(np)) ;; " + line, late)
+
+
+@lines(r"""
+(g.multivariate_normal([1, 2], [[2, 1], [1, 2]])).round(10), g.random()
+(g.multivariate_normal([1, 2], [[2, 1], [1, 2]], 3)).round(10), g.random()
+(g.multivariate_normal([1, 2], [[2, 1], [1, 2]], (2, 2), method="eigh")).round(10), g.random()
+(g.multivariate_normal([1, 2], [[2, 1], [1, 2]], [2, 0], method="cholesky")).round(10), g.random()
+(g.multivariate_normal([1, 2, 3], [[2, 1, 0], [1, 2, 0.5], [0, 0.5, 1]], 4, "raise", 1e-5)).round(10)
+(g.multivariate_normal([1, 2], [[1, 2], [2, 1]])).round(10)
+(g.multivariate_normal([1, 2], [[1, 2], [2, 1]], method="eigh")).round(10)
+(g.multivariate_normal([1, 2], [[1, 2], [2, 1]], check_valid="raise")).round(10)
+(g.multivariate_normal([1, 2], [[1, 2], [2, 1]], check_valid="raise", method="eigh")).round(10)
+(g.multivariate_normal([1, 2], [[1, 2], [2, 1]], check_valid="ignore")).round(10)
+(g.multivariate_normal([1, 2], [[1, 2], [2, 1]], check_valid="ignore", method="eigh")).round(10)
+(g.multivariate_normal([1, 2], [[1, 2], [2, 1]], method="cholesky")).round(10)
+(g.multivariate_normal([1, 2], [[1, 2], [2, 1]], check_valid="other")).round(10)
+(r.multivariate_normal([1, 2], [[2, 1], [1, 2]])).round(10), r.random()
+(r.multivariate_normal([1, 2], [[2, 1], [1, 2]], 3)).round(10), r.random()
+(r.multivariate_normal([1, 2, 3], [[2, 1, 0], [1, 2, 0.5], [0, 0.5, 1]], (4, 1))).round(10)
+(r.multivariate_normal([1, 2], [[1, 2], [2, 1]])).round(10)
+(r.multivariate_normal([1, 2], [[1, 2], [2, 1]], None, "raise")).round(10)
+(r.multivariate_normal([1, 2], [[1, 2], [2, 1]], None, "ignore")).round(10)
+(r.multivariate_normal([1, 2], [[1, 2], [2, 1]], None, "other")).round(10)
+""")
+def test_multivariate_normal(line, late):
+    """The last digits of the results depend on the library for linear algebra."""
     same_line("from random_setup import names ;; globals().update(names(np)) ;; " + line, late)
 
 
