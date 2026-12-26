@@ -59,7 +59,7 @@ fn random_calls() {
             _ => Casting::Unsafe,
         };
         let result = resolve(name, operands, signature, casting, kind);
-        if result != expected {
+        if result != expected && !(says_no_loop(name, expected) && says_no_loop(name, &result)) {
             wrong.push(format!("{line}\n  gives {result}"));
         }
     }

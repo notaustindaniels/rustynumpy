@@ -1,7 +1,7 @@
 //! `c_einsum`, the part of `np.einsum` that does the sums (`multiarraymodule.c`).
 
 use crate::array::ctors::{Memory, ensure_array, view_memory};
-use crate::array::object::might_be_written;
+use crate::array::object::writing_to;
 use crate::descr::construct::optional_descr;
 use crate::prelude::*;
 use crate::scalar::api::unwrap_0d;
@@ -45,16 +45,15 @@ pub fn c_einsum<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>
         }
     };
 
-    out.map_or(Ok(()), might_be_written)?;
     let sum = {
         let arrays: SmallVec<[RawArray; 4]> =
             operands.iter().map(|op| op.raw().detached()).collect();
-        let out = out.map(|out| out.raw());
+        let raw_out = out.map(|out| out.raw());
         let options = Options {
             dtype: dtype.as_ref().map(|descr| descr.dtype()),
             order,
             casting,
-            out: out.as_deref(),
+            out: raw_out.as_deref(),
         };
         let dtypes = arrays.iter().map(|array| &array.dtype);
         let needs_api = dtypes
@@ -67,8 +66,10 @@ pub fn c_einsum<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>
             .fold(1usize, |size, array| size.saturating_mul(array.size()));
         // SAFETY: we hold references to the arrays. Other threads may write to them while
         // the interpreter is released, as in NumPy.
-        detach_unless(py, needs_api, size, || unsafe {
-            einsum(&subscripts, &arrays, options)
+        writing_to(out.as_slice(), || {
+            detach_unless(py, needs_api, size, || unsafe {
+                einsum(&subscripts, &arrays, options)
+            })
         })
         .or_raise()?
     };

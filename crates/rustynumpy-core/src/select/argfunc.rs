@@ -127,8 +127,8 @@ unsafe fn extreme_index<const MAX: bool>(
     let is_plain =
         |array: &RawArray| array.is_c_contiguous() && array.is_aligned() && array.is_writeable();
     let direct = is_plain(out) && out.dtype.equiv(&DType::intp());
-    if !out.is_writeable() {
-        return Err(Error::value("WRITEBACKIFCOPY base is read-only"));
+    if !direct {
+        out.fail_unless_writeable("WRITEBACKIFCOPY base")?;
     }
     // NumPy reads everything before it writes if the array is not contiguous after
     // the axis was moved to the end.

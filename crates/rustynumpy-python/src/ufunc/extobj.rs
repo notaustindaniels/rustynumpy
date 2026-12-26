@@ -11,6 +11,7 @@ use pyo3::exceptions::*;
 use pyo3::sync::PyOnceLock;
 use rustynumpy_core::math::fpstatus::FpFlags;
 use std::ffi::{CStr, c_void};
+use std::io::Write;
 use std::ptr::null_mut;
 
 /// What to do about one kind of floating point error.
@@ -82,7 +83,10 @@ unsafe extern "C" fn destroy(capsule: *mut ffi::PyObject) {
     unsafe {
         let ptr = ffi::PyCapsule_GetPointer(capsule, NAME.as_ptr()).cast::<ExtObj>();
         if !ptr.is_null() {
-            drop(Box::from_raw(ptr));
+            let object = Box::from_raw(ptr);
+            // This thread has the lock of the interpreter. PyO3 does not know that, and would
+            // keep the callback until later.
+            ffi::Py_DECREF(object.callback.into_ptr());
         }
     }
 }
@@ -257,7 +261,8 @@ pub fn handle_errors(py: Python<'_>, operation: &str, flags: FpFlags) -> PyResul
             Mode::Ignore => {}
             Mode::Warn => runtime_warning(py, &message)?,
             Mode::Raise => return Err(PyFloatingPointError::new_err(message)),
-            Mode::Print => eprintln!("Warning: {message}"),
+            // Not `eprintln!`, which panics if the text cannot be written.
+            Mode::Print => drop(writeln!(std::io::stderr(), "Warning: {message}")),
             Mode::Call if callback.is_none() => {
                 return Err(PyNameError::new_err(format!(
                     "python callback specified for {problem} (in  {operation}) but no function found."

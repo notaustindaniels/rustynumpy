@@ -4,7 +4,7 @@
 use crate::alloc::Allocated;
 use crate::dims::normalize_axis;
 use crate::dtype::{DType, can_cast_types, requested_class};
-use crate::error::{Error, Result};
+use crate::error::Result;
 use crate::flags::{Casting, Order};
 use crate::raw::{RawArray, contiguity};
 use crate::transfer::{assign_array, invalid_cast_error, to_new};
@@ -180,9 +180,7 @@ pub(super) unsafe fn through_copy(
         // SAFETY: forwarded.
         unsafe { to_new(array, dtype, Order::C)? }
     };
-    if !array.is_writeable() {
-        return Err(Error::value("WRITEBACKIFCOPY base is read-only"));
-    }
+    array.fail_unless_writeable("WRITEBACKIFCOPY base")?;
     f(&copy)?;
     // SAFETY: forwarded; the shapes are the same.
     unsafe { assign_array(array, &copy, None, Casting::Unsafe) }

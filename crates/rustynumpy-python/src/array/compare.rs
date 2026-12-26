@@ -7,7 +7,7 @@ use super::wrap;
 use crate::iter::nditer;
 use crate::prelude::*;
 use crate::scalar::types::bool_singleton;
-use crate::support::binop::{class_among, should_defer};
+use crate::support::binop::should_defer;
 use crate::support::deprecated;
 use pyo3::basic::CompareOp;
 use pyo3::exceptions::PyTypeError;
@@ -94,7 +94,7 @@ fn new_result<'py>(a: &Arr<'py>, b: &Arr<'py>) -> PyResult<Arr<'py>> {
     let mut iter =
         unsafe { NdIter::new(&ops, flags, Order::Keep, Casting::No, options).or_raise()? };
     let result = iter.take_allocated(2).expect("an allocated operand");
-    nditer::output(a.py(), result, class_among([a, b]).as_ref())
+    nditer::output_for(a.py(), result, [a, b])
 }
 
 /// Fills a new bool array, which has no gaps.
@@ -135,13 +135,15 @@ fn compare_void<'py>(a: &Arr<'py>, b: &Arr<'py>, is_eq: bool) -> PyResult<Obj<'p
              must be defined.",
         ));
     }
-    let (a_dtype, b_dtype) = (a.dtype().clone(), b.dtype().clone());
-    let fields = a_dtype
+    // Comparing the elements of one field can run Python code that changes the arrays.
+    let (raw_a, raw_b) = (a.raw(), b.raw());
+    let fields = raw_a
+        .dtype
         .fields()
         .unwrap_or(&[])
         .iter()
-        .zip(b_dtype.fields().unwrap_or(&[]));
-    let ndim = a.ndim().max(b.ndim());
+        .zip(raw_b.dtype.fields().unwrap_or(&[]));
+    let ndim = raw_a.ndim().max(raw_b.ndim());
     let combine = if is_eq {
         Op::logical_and
     } else {
@@ -150,12 +152,13 @@ fn compare_void<'py>(a: &Arr<'py>, b: &Arr<'py>, is_eq: bool) -> PyResult<Obj<'p
     let op = if is_eq { CompareOp::Eq } else { CompareOp::Ne };
     let mut result: Option<Obj<'py>> = None;
     for (field_a, field_b) in fields {
-        let (x, y) = (field_view(a, field_a)?, field_view(b, field_b)?);
+        let x = field_view(a, &raw_a, field_a)?;
+        let y = field_view(b, &raw_b, field_b)?;
         // The dtypes agree about the shapes of subarrays, but `np.matrix` gives views of more
         // than two dimensions another shape.
-        let subarray_x = x.dims().iter().skip(a.ndim());
-        let subarray_y = y.dims().iter().skip(b.ndim());
-        if x.ndim() + b.ndim() != y.ndim() + a.ndim() || subarray_x.ne(subarray_y) {
+        let subarray_x = x.dims().iter().skip(raw_a.ndim());
+        let subarray_y = y.dims().iter().skip(raw_b.ndim());
+        if x.ndim() + raw_b.ndim() != y.ndim() + raw_a.ndim() || subarray_x.ne(subarray_y) {
             return Err(PyTypeError::new_err(
                 "Cannot compare subarrays with different shapes. (unreachable error, please report to NumPy devs.)",
             ));
@@ -185,7 +188,7 @@ fn compare_void<'py>(a: &Arr<'py>, b: &Arr<'py>, is_eq: bool) -> PyResult<Obj<'p
         Some(result) => Ok(result),
         // Without fields everything is equal. NumPy finds the shape like `np.broadcast`.
         None => {
-            let shape = broadcast(&[&a.raw(), &b.raw()]).or_raise()?;
+            let shape = broadcast(&[&raw_a, &raw_b]).or_raise()?;
             let result = PyArray::empty(py, &shape, &DType::boolean(), Order::C)?;
             fill(&result, is_eq);
             Ok(result.into_any())
@@ -193,17 +196,13 @@ fn compare_void<'py>(a: &Arr<'py>, b: &Arr<'py>, is_eq: bool) -> PyResult<Obj<'p
     }
 }
 
-/// `arr[name]`
-fn field_view<'py>(array: &Arr<'py>, field: &Field) -> PyResult<Arr<'py>> {
+/// `arr[name]` for an array and its layout.
+fn field_view<'py>(array: &Arr<'py>, layout: &RawArray, field: &Field) -> PyResult<Arr<'py>> {
     let class = array.get_type();
-    let (shape, strides) = (
-        Dims::from_slice(array.dims()),
-        Dims::from_slice(array.strides()),
-    );
     let memory = super::ctors::Memory {
-        data: array.data().wrapping_add(field.offset),
-        strides: Some(&strides),
-        flags: array.flags(),
+        data: layout.data.wrapping_add(field.offset),
+        strides: Some(&layout.strides),
+        flags: layout.flags,
         base: Some(array.clone().into_any()),
         subtype: Some(&class),
         finalize: Some(array.as_any()),
@@ -212,7 +211,7 @@ fn field_view<'py>(array: &Arr<'py>, field: &Field) -> PyResult<Arr<'py>> {
     unsafe {
         super::ctors::view_memory(
             &PyDescr::from_dtype(array.py(), &field.dtype),
-            &shape,
+            &layout.shape,
             memory,
         )
     }

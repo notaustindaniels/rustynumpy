@@ -118,12 +118,7 @@ pub fn allocate<'py>(
     }
     let sized;
     let dtype = if dtype.num().is_string() && dtype.itemsize() == 0 && !options.allow_empty_string {
-        let unit = if dtype.num() == TypeNum::Unicode {
-            4
-        } else {
-            1
-        };
-        sized = dtype.with_itemsize(unit);
+        sized = dtype.of_new_array();
         &sized
     } else {
         dtype
@@ -193,7 +188,7 @@ pub fn without_memory<'py>(
     }
     if let Some(base) = memory.base {
         // SAFETY: a new array, which has no base yet.
-        unsafe { (*array.as_array_ptr()).base = base.into_ptr() };
+        unsafe { super::set_base(&array, &base) };
     }
     Ok(array)
 }
@@ -334,8 +329,15 @@ pub fn fill_elements(
 /// alike, but other users of the memory may not.
 pub fn fill_none(array: &Arr<'_>) -> PyResult<()> {
     if array.dtype().has_refs() {
-        // SAFETY: the caller has just created the array.
-        unsafe { refs::none_fill(&array.raw()).or_raise()? };
+        let raw = array.raw();
+        // SAFETY: the caller has just created the array. That of a derived class may have got
+        // other elements by `__array_finalize__`.
+        unsafe {
+            if !array.is_base_class() {
+                refs::clear(&raw);
+            }
+            refs::none_fill(&raw).or_raise()?;
+        }
     }
     Ok(())
 }
@@ -854,7 +856,7 @@ impl PyArray {
         finalize: Option<&Obj<'py>>,
     ) -> PyResult<Arr<'py>> {
         let dtype = &array.raw().dtype;
-        if dtype.num().is_string() && dtype.itemsize() == 0 {
+        if dtype.num().is_string() && dtype.is_unsized() {
             // New arrays have room for at least one character.
             let options = Options {
                 subtype,

@@ -17,7 +17,10 @@ use super::algorithms::{
     self, add, count, count_along, from_power, spread, sub, symmetric, to_power, with_zero,
 };
 use super::functions::{functions, imports::*};
+use super::solving;
+use crate::linalg::eigvalsh;
 use rustynumpy_core as engine;
+use std::f64::consts::PI;
 
 /// The basis of [`Hermite`](super::Hermite): the Hermite polynomials of the physicists.
 #[derive(Clone, Copy, Debug, Default)]
@@ -118,6 +121,7 @@ functions! {
     hermint = [1.0, 0.5, 0.5, 0.5];
     hermfromroots = [-0.5, 0.0, 0.25];
     hermcompanion = [[0.0, 0.589], [0.707, -0.333]];
+    hermroots hermfit hermfit_full;
     hermtrim;
 }
 
@@ -161,4 +165,56 @@ pub fn herm2poly(c: impl ArrayLike) -> Result<Array> {
 #[track_caller]
 pub fn hermweight(x: impl ArrayLike) -> Result<Array> {
     crate::exp(crate::negative(crate::power(x, 2)?)?)
+}
+
+/// `np.polynomial.hermite.hermgauss(deg)`: points and weights for the integral of a function times
+/// `exp(-x**2)` on the whole line (Gauss-Hermite quadrature). It is exact for polynomials up to the
+/// degree `2 * deg - 1`.
+///
+/// ```
+/// # use rustynumpy as np;
+/// use np::polynomial::hermite::hermgauss;
+/// let (x, w) = hermgauss(5)?;
+/// let integral = (&w * &x * &x).sum(())?;
+/// assert!(np::allclose(integral, np::pi.sqrt() / 2.0, ())?);
+/// # Ok::<(), np::Error>(())
+/// ```
+///
+/// # Errors
+/// If the number is not positive.
+#[track_caller]
+pub fn hermgauss(deg: impl Integer) -> Result<(Array, Array)> {
+    Ok(gauss::<HermiteBasis>(deg.to_isize(), 2.0)?)
+}
+
+/// The value of a Hermite polynomial divided by the root of its norm. `factor` is 2 for those of
+/// the physicists and 1 for the other ones.
+fn normed(x: &Array, n: usize, factor: f64) -> engine::Result<Array> {
+    let norm = (2.0 / factor * PI).sqrt().sqrt();
+    if n == 0 {
+        return Ok(crate::full(x.shape(), 1.0 / norm, ())?);
+    }
+    let (mut c0, mut c1) = (crate::array(0.0), crate::array(1.0 / norm));
+    for k in (2..=n).rev() {
+        let k = k as f64;
+        let next = c0 + &c1 * x * (factor / k).sqrt();
+        c0 = -c1 * ((k - 1.0) / k).sqrt();
+        c1 = next;
+    }
+    Ok(c0 + c1 * x * factor.sqrt())
+}
+
+/// The points and weights of a Gauss-Hermite quadrature, like
+/// [`gauss`](super::solving::gauss). But the polynomials are normed, since their values are too
+/// large otherwise.
+pub(super) fn gauss<B: Rules>(degree: isize, factor: f64) -> engine::Result<(Array, Array)> {
+    let degree = algorithms::positive(degree)?;
+    let mut c = crate::zeros(degree + 1, ())?;
+    c.set(degree, 1)?;
+    let mut x = eigvalsh(algorithms::companion::<B>(&c)?, ())?;
+    let slope = normed(&x, degree - 1, factor)? * (factor * degree as f64).sqrt();
+    x -= normed(&x, degree, factor)? / slope;
+    let before = solving::scaled(normed(&x, degree - 1, factor)?)?;
+    let weights = 1.0 / (&before * &before);
+    solving::symmetric_rule(&x, &weights, (2.0 / factor * PI).sqrt())
 }

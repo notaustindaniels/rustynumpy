@@ -387,15 +387,9 @@ fn dtypes_can_be_demanded() {
         add((&Literal::float(1.5)).into(), [None, long, None], same_kind),
         "<i8[2] 1 2"
     );
-    assert_eq!(
-        add(
-            (&a).into(),
-            [Some(Num(TypeNum::Float)), long, None],
-            same_kind
-        ),
-        "TypeError: No loop matching the specified signature and casting was found for \
-         ufunc add"
-    );
+    let float = Some(Num(TypeNum::Float));
+    let error = add((&a).into(), [float, long, None], same_kind);
+    assert!(says_no_loop("add", &error), "{error}");
     assert_eq!(
         add((&a).into(), [None, None, None], Casting::No),
         "<i4[2] 0 2"

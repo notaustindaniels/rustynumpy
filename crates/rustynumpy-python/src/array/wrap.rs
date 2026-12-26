@@ -37,7 +37,7 @@ pub struct Context<'a, 'py> {
 }
 
 /// `PyArray_IsAnyScalar`
-fn is_any_scalar(obj: &Obj<'_>) -> bool {
+pub fn is_any_scalar(obj: &Obj<'_>) -> bool {
     scalar::is_scalar(obj)
         || obj.is_instance_of::<PyFloat>()
         || obj.is_instance_of::<PyInt>()

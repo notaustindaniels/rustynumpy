@@ -9,7 +9,7 @@ use super::copy::{CopyItem, Mover, with_mover};
 use super::indices::{Axis, INTP, Line, Raise, copy_indexed};
 use super::prepare::{Entry, Index, Indexed};
 use super::subscript::Subscript;
-use super::{MAXARGS, dtype_of_new, size_in_order};
+use super::{MAXARGS, size_in_order};
 use crate::alloc::Allocated;
 use crate::dims::{Dims, c_strides, check_flat_ndim, normalize_index, python_tuple};
 use crate::dtype::DType;
@@ -305,7 +305,7 @@ impl FlatIter {
             } else {
                 Subscript::New(Allocated::uninit(
                     &[0],
-                    dtype_of_new(&self.array.dtype),
+                    self.array.dtype.of_new_array(),
                     Order::C,
                 )?)
             });
@@ -334,7 +334,7 @@ impl FlatIter {
                 }
                 FlatEntry::Indices => {
                     let indices = &index.arrays[0];
-                    let out = Allocated::uninit(&indices.shape, dtype_of_new(dtype), Order::C)?;
+                    let out = Allocated::uninit(&indices.shape, dtype.of_new_array(), Order::C)?;
                     check_flat_ndim(indices.ndim())?;
                     let indices =
                         convert(&**indices, &DType::intp(), Casting::Unsafe, Layout::CArray)?;
@@ -358,7 +358,7 @@ impl FlatIter {
     /// The iterated array must be readable.
     unsafe fn read_slice(&self, slice: (isize, isize, isize)) -> Result<Allocated> {
         let dtype = &self.array.dtype;
-        let out = Allocated::uninit(&[slice.1], dtype_of_new(dtype), Order::C)?;
+        let out = Allocated::uninit(&[slice.1], dtype.of_new_array(), Order::C)?;
         let itemsize = out.itemsize();
         let mover = Mover::new(dtype, &out.dtype, self.array.is_aligned(), true)?;
         let mut to = out.data;
@@ -442,8 +442,9 @@ impl FlatIter {
         }
         self.reset();
         if let FlatEntry::Item(i) = entry {
-            let i = normalize_index(i, self.size(), None)?;
-            return Ok(FlatSelection::Element(self.item(i)));
+            let index = normalize_index(i, self.size(), None)?;
+            let item = self.item(index);
+            return Ok(FlatSelection::Element { index, item });
         }
         Ok(FlatSelection::Several(FlatElements {
             iter: self,
@@ -520,9 +521,13 @@ pub enum FlatSelection<'a> {
     /// The element at the iterator's position. NumPy assigns to it with the rules
     /// for scalars (`PyArray_Pack`).
     Current(*mut u8),
-    /// A single element. NumPy assigns to it like to `Current`, but replaces any
-    /// error by [`flat_item_error`].
-    Element(*mut u8),
+    /// A single element and its index. NumPy goes there, assigns to it like to
+    /// `Current`, but replaces any error by [`flat_item_error`], and goes back to the
+    /// start.
+    Element {
+        index: isize,
+        item: *mut u8,
+    },
     Several(FlatElements<'a>),
 }
 
@@ -981,7 +986,7 @@ mod tests {
             Ok(match selection {
                 FlatSelection::Nothing => None,
                 FlatSelection::Current(item) => Some((item, true)),
-                FlatSelection::Element(item) => Some((item, false)),
+                FlatSelection::Element { item, .. } => Some((item, false)),
                 FlatSelection::Several(_) => Some((std::ptr::null_mut(), false)),
             })
         };

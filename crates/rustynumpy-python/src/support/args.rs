@@ -6,6 +6,9 @@ use pyo3::types::PyDict;
 use std::ffi::{CString, c_char};
 use std::ptr::{null, null_mut};
 
+/// No function has more parameters than this.
+const MAX_PARAMETERS: usize = 14;
+
 /// The arguments of a call as the vectorcall protocol delivers them.
 #[derive(Clone, Copy)]
 pub struct Args<'a, 'py> {
@@ -131,9 +134,25 @@ impl<'a, 'py> Args<'a, 'py> {
         func: &str,
         spec: [&str; N],
     ) -> PyResult<[Option<&'a Obj<'py>>; N]> {
+        if self.are_first_of(&spec) {
+            return Ok(std::array::from_fn(|i| self.positional.get(i)));
+        }
         let mut out = [None; N];
         self.parse_into(func, &spec, &mut out)?;
         Ok(out)
+    }
+
+    /// Whether all arguments are positional, and enough but not too many: then there is nothing
+    /// to match. Inline, since most of it is known when the call is compiled.
+    #[inline(always)]
+    fn are_first_of(&self, spec: &[&str]) -> bool {
+        let given = self.positional.len();
+        self.values.is_empty()
+            && given <= spec.len()
+            && spec[..given].iter().all(|name| !name.starts_with('$'))
+            && spec[given..]
+                .iter()
+                .all(|name| name.starts_with(['|', '$']))
     }
 
     /// Like [`Args::parse`], with a function that converts the arguments. It runs
@@ -144,6 +163,9 @@ impl<'a, 'py> Args<'a, 'py> {
         spec: [&str; N],
         convert: impl FnOnce([Option<&'a Obj<'py>>; N]) -> PyResult<T>,
     ) -> PyResult<T> {
+        if self.are_first_of(&spec) {
+            return convert(std::array::from_fn(|i| self.positional.get(i)));
+        }
         let mut out = [None; N];
         let nrequired = self.match_names(func, &spec, &mut out)?;
         let converted = convert(out)?;
@@ -160,11 +182,30 @@ impl<'a, 'py> Args<'a, 'py> {
         required: [&str; R],
         optional: [&str; N],
     ) -> PyResult<([&'a Obj<'py>; R], [Option<&'a Obj<'py>>; N])> {
-        let mut spec: SmallVec<[&str; 12]> = SmallVec::new();
-        spec.extend_from_slice(&required);
-        spec.extend_from_slice(&optional);
-        let mut out: SmallVec<[Option<&'a Obj<'py>>; 12]> = SmallVec::from_elem(None, R + N);
-        self.parse_into(func, &spec, &mut out)?;
+        if let Some((first, positional)) = self.positional.split_first_chunk()
+            && (Args {
+                positional,
+                ..*self
+            })
+            .are_first_of(&optional)
+        {
+            return Ok((first.each_ref(), std::array::from_fn(|i| positional.get(i))));
+        }
+        self.match_required(func, required, optional)
+    }
+
+    fn match_required<const R: usize, const N: usize>(
+        &self,
+        func: &str,
+        required: [&str; R],
+        optional: [&str; N],
+    ) -> PyResult<([&'a Obj<'py>; R], [Option<&'a Obj<'py>>; N])> {
+        const { assert!(R + N <= MAX_PARAMETERS) };
+        let mut spec = [""; MAX_PARAMETERS];
+        spec[..R].copy_from_slice(&required);
+        spec[R..R + N].copy_from_slice(&optional);
+        let mut out = [None; MAX_PARAMETERS];
+        self.parse_into(func, &spec[..R + N], &mut out[..R + N])?;
         Ok((
             std::array::from_fn(|i| out[i].expect("required parameters were checked")),
             std::array::from_fn(|i| out[R + i]),
@@ -206,8 +247,7 @@ impl<'a, 'py> Args<'a, 'py> {
     }
 
     /// A fixed number of positional arguments, like `PyArg_ParseTuple` without
-    /// optional ones. The name of the class in `func` is only used in the message
-    /// about keywords. An empty name is one the function did not tell.
+    /// optional ones. An empty name is one the function did not tell.
     pub fn exactly<const N: usize>(&self, func: &str) -> PyResult<&'a [Obj<'py>; N]> {
         self.no_keywords(func)?;
         self.positional
@@ -242,15 +282,35 @@ impl<'a, 'py> Args<'a, 'py> {
         ))
     }
 
+    /// The arguments if all of them are positional, and enough but not too many. See
+    /// [`Args::parse_c`] for the names.
+    #[inline(always)]
+    fn split_positional<const R: usize, const N: usize>(
+        &self,
+        optional: &[&str; N],
+    ) -> Option<([&'a Obj<'py>; R], [Option<&'a Obj<'py>>; N])> {
+        let (required, others) = self.positional.split_first_chunk()?;
+        let is_simple = self.values.is_empty()
+            && others.len() <= N
+            && !optional[..others.len()]
+                .iter()
+                .any(|name| name.starts_with('$'));
+        is_simple.then(|| (required.each_ref(), std::array::from_fn(|i| others.get(i))))
+    }
+
     /// Like [`Args::parse_required`] with the messages of
     /// `PyArg_ParseTupleAndKeywords`, which NumPy's older functions use.
+    #[inline]
     pub fn parse_c<const R: usize, const N: usize>(
         &self,
         func: &str,
         required: [&str; R],
         optional: [&str; N],
     ) -> PyResult<([&'a Obj<'py>; R], [Option<&'a Obj<'py>>; N])> {
-        self.parse_c_with(func, required, optional, |required, optional| {
+        if let Some(arguments) = self.split_positional(&optional) {
+            return Ok(arguments);
+        }
+        self.match_c(func, required, optional, |required, optional| {
             let required: SmallVec<[_; 4]> = required.into_iter().collect::<PyResult<_>>()?;
             Ok((std::array::from_fn(|i| required[i]), optional))
         })
@@ -260,6 +320,19 @@ impl<'a, 'py> Args<'a, 'py> {
     /// before unexpected arguments are reported, and gets an error for a required one
     /// that is missing: Python only finds out after it has converted those before it.
     pub fn parse_c_with<T, const R: usize, const N: usize>(
+        &self,
+        func: &str,
+        required: [&str; R],
+        optional: [&str; N],
+        convert: impl FnOnce([PyResult<&'a Obj<'py>>; R], [Option<&'a Obj<'py>>; N]) -> PyResult<T>,
+    ) -> PyResult<T> {
+        match self.split_positional(&optional) {
+            Some((required, optional)) => convert(required.map(Ok), optional),
+            None => self.match_c(func, required, optional, convert),
+        }
+    }
+
+    fn match_c<T, const R: usize, const N: usize>(
         &self,
         func: &str,
         required: [&str; R],
@@ -279,7 +352,8 @@ impl<'a, 'py> Args<'a, 'py> {
         // parameter that must have a name.
         let too_many = given > npositional;
         let seen = if too_many { npositional } else { R + N };
-        let mut out: SmallVec<[Option<&'a Obj<'py>>; 12]> = SmallVec::from_elem(None, R + N);
+        const { assert!(R + N <= MAX_PARAMETERS) };
+        let mut out: [Option<&'a Obj<'py>>; MAX_PARAMETERS] = [None; _];
         let mut found = 0;
         let names = required.iter().chain(&optional).map(|name| bare(name));
         for (i, (slot, name)) in out.iter_mut().zip(names).enumerate().take(seen) {
@@ -331,9 +405,9 @@ impl<'a, 'py> Args<'a, 'py> {
             (Ok(args), Ok(kwargs)) => (args, kwargs),
             (Err(err), _) | (_, Err(err)) => return err,
         };
-        let mut values = [null_mut::<ffi::PyObject>(); 12];
+        let mut values = [null_mut::<ffi::PyObject>(); MAX_PARAMETERS];
         assert!(names.len() <= values.len(), "too many parameters");
-        let [a, b, c, d, e, f, g, h, i, j, k, l] = values.each_mut().map(std::ptr::from_mut);
+        let [a, b, c, d, e, f, g, h, i, j, k, l, m, n] = values.each_mut().map(std::ptr::from_mut);
         // SAFETY: a tuple and a dict or null, an `O` for each of the names, which are followed by
         // null, and at least as many places for the arguments.
         unsafe {
@@ -341,7 +415,8 @@ impl<'a, 'py> Args<'a, 'py> {
                 args.as_ptr(),
                 kwargs.map_or(null_mut(), |kwargs| kwargs.as_ptr()),
                 format.as_ptr(),
-                keywords.as_ptr().cast(),
+                // The type of this argument depends on the version of Python.
+                keywords.as_mut_ptr().cast(),
                 a,
                 b,
                 c,
@@ -354,6 +429,8 @@ impl<'a, 'py> Args<'a, 'py> {
                 j,
                 k,
                 l,
+                m,
+                n,
             );
         }
         PyErr::fetch(self.py)
@@ -524,8 +601,7 @@ impl<'a, 'py> Args<'a, 'py> {
         }
     }
 
-    /// Fails if keyword arguments were given, for `METH_VARARGS` functions. The
-    /// message has the names of methods with their class.
+    /// Fails if keyword arguments were given, for `METH_VARARGS` functions of modules.
     pub fn no_keywords(&self, func: &str) -> PyResult<()> {
         if self.values.is_empty() {
             return Ok(());
@@ -557,7 +633,10 @@ fn is_named(key: &Obj<'_>, name: &str) -> bool {
     let mut len = 0;
     // SAFETY: the pointer is an object; the UTF-8 buffer lives as long as it.
     unsafe {
-        if ffi::PyUnicode_Check(key.as_ptr()) == 0 {
+        // Names of parameters are ASCII, so most others already have a different length.
+        if ffi::PyUnicode_Check(key.as_ptr()) == 0
+            || ffi::PyUnicode_GET_LENGTH(key.as_ptr()) as usize != name.len()
+        {
             return false;
         }
         let text = ffi::PyUnicode_AsUTF8AndSize(key.as_ptr(), &mut len);
@@ -583,8 +662,7 @@ fn wrong_positional_count(func: &str, required: usize, max: usize, given: usize)
 
 /// Arguments collected from an `(args, kwargs)` pair.
 pub struct OwnedArgs<'py> {
-    py: Python<'py>,
-    positional: Vec<Obj<'py>>,
+    positional: Bound<'py, PyTuple>,
     values: Vec<Obj<'py>>,
     names: Vec<Obj<'py>>,
 }
@@ -593,8 +671,7 @@ impl<'py> OwnedArgs<'py> {
     pub fn new(args: &Bound<'py, PyTuple>, kwargs: Option<&Bound<'py, PyDict>>) -> OwnedArgs<'py> {
         let (names, values) = kwargs.map(|d| d.iter().unzip()).unwrap_or_default();
         OwnedArgs {
-            py: args.py(),
-            positional: args.iter().collect(),
+            positional: args.clone(),
             values,
             names,
         }
@@ -618,8 +695,8 @@ impl<'py> OwnedArgs<'py> {
 
     pub fn as_args(&self) -> Args<'_, 'py> {
         Args {
-            py: self.py,
-            positional: &self.positional,
+            py: self.positional.py(),
+            positional: self.positional.as_slice(),
             values: &self.values,
             names: &self.names,
         }

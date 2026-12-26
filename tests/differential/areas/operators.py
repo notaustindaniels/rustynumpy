@@ -7,6 +7,7 @@ Each of these functions makes code of one sort, which ``fuzz operators.NAME`` ru
     inplace         += and so on
     comparison      == != < <= > >=, also of strings and structured arrays
     unary           - + ~ abs, and the conversions to Python's numbers
+    large           expressions with operands of 256 KiB, which can be overwritten by results
 """
 
 import values as v
@@ -169,7 +170,49 @@ def unary(rng):
     return f"{rng.choice(['-', '-', '+', 'abs'])}({v.any_array(rng, dtype, v.shape(rng))})"
 
 
-FAMILIES = {binary: 40, product: 5, inplace: 25, comparison: 20, unary: 10}
+def large(rng):
+    """Expressions with arrays that are just large enough for NumPy to reuse those without a name.
+
+    ``abs`` is not among them. As a function it does not overwrite its argument in the port.
+    """
+    dtype = rng.choice(v.NUMBERS)
+    n = 2**18 // int(dtype[1:] or 1) + rng.choice([-64, 0, 0, 0, 640])
+    shape = rng.choice([(n,), (n // 64, 64), (64, n // 64), (8, n // 64, 8)])
+    operators = ARITHMETIC if dtype[0] in "?iu" else [o for o in ARITHMETIC if o not in BITWISE]
+
+    def array():
+        same = rng.random() < 0.7
+        text = f"(np.arange({n}) % {rng.choice([2, 100, 251])})"
+        text += f".astype({v.swapped(rng, dtype if same else rng.choice(v.NUMBERS))!r})"
+        return f"{text}.reshape({shape}, order={rng.choice('CCF')!r})"
+
+    def operand(depth):
+        if depth and rng.random() < 0.7:
+            return f"({expression(depth - 1)})"
+        return rng.choice("ab") + rng.choice(["", "", ".copy()", ".copy('K')", ".copy('K')"])
+
+    def other(depth):
+        chosen = rng.random()
+        if chosen < 0.07:
+            return v.number_like(rng, dtype)
+        if chosen < 0.1:
+            return rng.choice(["a[:1]", "a.view(Subclass)", f"np.array(2, {dtype!r}).view(Subclass)"])
+        return operand(depth)
+
+    def expression(depth):
+        chosen = rng.random()
+        if chosen < 0.12:
+            return f"{rng.choice('-+~')}{operand(depth)}"
+        if chosen < 0.22:
+            return f"{operand(depth)} ** {rng.choice(['2', '2', '-1', '0.5', '3'])}"
+        # At least one of the operands is an array.
+        left, right = rng.sample([operand(depth), other(depth)], 2)
+        return f"{left} {rng.choice(operators)} {right}"
+
+    return f"a = {array()}\nb = {array()}\n{expression(rng.choice([1, 1, 2, 3]))}"
+
+
+FAMILIES = {binary: 40, product: 5, inplace: 25, comparison: 20, unary: 10, large: 2}
 
 
 def case(rng):

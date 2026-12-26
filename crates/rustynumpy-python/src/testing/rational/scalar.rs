@@ -51,9 +51,7 @@ pub fn ready(py: Python<'_>) -> PyResult<()> {
 
 /// The value of an instance of `rational` or one of its subclasses.
 pub fn value(obj: &Obj<'_>) -> Option<Rational> {
-    // SAFETY: the type exists as soon as anyone can ask for the value.
-    let is_rational = unsafe { ffi::PyObject_TypeCheck(obj.as_ptr(), RATIONAL.as_ptr()) } != 0;
-    is_rational.then(|| own_value(obj))
+    RATIONAL.is_type_of(obj).then(|| own_value(obj))
 }
 
 /// The value of an object that is known to have one.

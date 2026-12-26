@@ -62,9 +62,13 @@ impl State {
         if !bitgens::is_capsule(&capsule) {
             return Err(PyValueError::new_err(problem));
         }
+        let owner = match bitgens::is_capsule_of(&capsule, bit_generator) {
+            true => bit_generator.clone(),
+            false => PyTuple::new(py, [bit_generator, &capsule])?.into_any(),
+        };
         // The old bit generator must not be used any more when it goes.
         self.bitgen.set(bitgens::from_capsule(&capsule));
-        self.owner.set(bit_generator.clone());
+        self.owner.set(owner);
         self.lock.set(bit_generator.getattr(intern!(py, "lock"))?);
         Ok(())
     }

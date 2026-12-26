@@ -2,18 +2,19 @@
 
 use super::api::{from_memory, unwrap_0d};
 use super::types::bool_singleton;
-use super::{DatetimeScalarObject, VoidScalarObject, value_ptr};
+use super::{DatetimeScalarObject, VoidScalarObject, builtin_type, new_scalar, value_ptr};
 use crate::array::ctors::{Wanted, from_any};
+use crate::array::pickle::pickles_as_list;
 use crate::datetime::convert as time;
 use crate::descr::construct::optional_descr;
 use crate::prelude::*;
 use crate::support::convert::wrong_argument;
 use crate::support::deprecated;
 use pyo3::exceptions::*;
-use pyo3::types::{PyComplex, PyInt};
+use pyo3::types::{PyComplex, PyFloat, PyInt};
 use rustynumpy_core::Casting;
 use rustynumpy_core::datetime::error::TimeKind;
-use rustynumpy_core::dtype::{DatetimeMeta, DatetimeUnit, ItemFlags};
+use rustynumpy_core::dtype::{DatetimeMeta, DatetimeUnit};
 use std::ptr::null_mut;
 
 /// `tp_new` for a concrete scalar type.
@@ -62,6 +63,13 @@ fn from_superclass<'py>(
     cls: &Bound<'py, PyType>,
     args: &Args<'_, 'py>,
 ) -> PyResult<Option<Obj<'py>>> {
+    if num == TypeNum::Double
+        && let ([value], []) = (args.positional, args.values)
+        && let Ok(value) = value.cast_exact::<PyFloat>()
+        && cls.as_type_ptr() == builtin_type(num).as_ptr()
+    {
+        return Ok(Some(new_scalar(cls.py(), value.value())));
+    }
     let superclass = match num {
         TypeNum::Double => &raw mut ffi::PyFloat_Type,
         TypeNum::String => &raw mut ffi::PyBytes_Type,
@@ -312,8 +320,7 @@ pub fn scalar<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> 
         Ok((descr, value))
     })?;
     let dtype = descr.dtype();
-    let flags = dtype.flags();
-    if flags.contains(ItemFlags::LIST_PICKLE) {
+    if pickles_as_list(dtype) {
         if dtype.num() == TypeNum::Object {
             return Err(PyTypeError::new_err(
                 "Cannot unpickle a scalar with object dtype.",
@@ -332,23 +339,29 @@ pub fn scalar<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> 
                  corrupted?",
             ));
         };
-        if !array.dtype().equiv(dtype) {
+        if array.size() == 0 || !array.dtype().equiv(dtype) {
             return Err(PyRuntimeError::new_err(
                 "Pickled array is not compatible with requested scalar dtype.  The pickle file may be corrupted?",
             ));
         }
-        // SAFETY: the dtypes are equivalent.
+        // SAFETY: the array has a first element, and the dtypes are equivalent.
         return unsafe { from_memory(array.data(), descr, Some(array.as_any())) };
     }
     let Some(value) = value else {
-        let dtype = if dtype.itemsize() == 0 {
-            dtype.with_itemsize(1)
-        } else {
-            dtype.clone()
+        // NumPy makes room for one byte, and even changes the dtype that it was given.
+        let dtype = match (dtype.num(), dtype.fields()) {
+            (_, Some(fields)) if dtype.itemsize() == 0 => {
+                DType::from_layout(fields.to_vec(), 1, dtype.alignment(), dtype.flags())
+                    .or_raise()?
+            }
+            _ if !dtype.is_unsized() => dtype.clone(),
+            (TypeNum::Unicode, _) => dtype.with_itemsize(4),
+            _ => dtype.with_itemsize(1),
         };
-        let zero = Allocated::zeros(&[], dtype.clone(), Order::C).or_raise()?;
-        // SAFETY: the array has one element.
-        return unsafe { from_memory(zero.raw().data, &PyDescr::from_dtype(py, &dtype), None) };
+        // Nobody looks at the dtype of this memory.
+        let zeros = Allocated::zeros(&[], DType::void(dtype.itemsize()), Order::C).or_raise()?;
+        // SAFETY: there are enough zeros for an element, which has no references.
+        return unsafe { from_memory(zeros.raw().data, &PyDescr::from_dtype(py, &dtype), None) };
     };
     // Python 2 pickles have strings.
     let encoded;

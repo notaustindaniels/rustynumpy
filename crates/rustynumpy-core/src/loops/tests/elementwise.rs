@@ -2,8 +2,8 @@
 
 use super::{Array, Digest, Item, Random, at_every_level, call, cases, reported, run};
 use crate::loops::{get, indexed};
+use crate::math::fpstatus::FpFlags;
 use crate::math::int::{self, Int};
-#[cfg(target_arch = "x86_64")]
 use crate::math::simd::{Level, level};
 use crate::math::{f16, fpstatus};
 use crate::ufunc::LoopFn;
@@ -308,6 +308,68 @@ fn constant_divisors() {
         check::<c_uint>('I');
         check::<i64>('q');
         check::<u64>('Q');
+    });
+}
+
+/// `np.frexp` reports signalling NaNs and makes them quiet, unless it is NumPy's own code for
+/// AVX-512.
+#[cfg(target_arch = "x86_64")]
+#[test]
+fn frexp_of_signalling_nan() {
+    at_every_level(|| {
+        let cases = [
+            ("f->fi", 0x7fa0_0000, 0x7fe0_0000),
+            ("d->di", 0x7ff4_0000_0000_0000, 0x7ffc_0000_0000_0000),
+        ];
+        for (types, signalling, quiet) in cases {
+            let code = types.as_bytes()[0];
+            let mut array = Array::new(code, &[Item::from_bits(code, signalling); 20]);
+            let (mut mantissas, mut exponents) = (Array::zeros(code, 20), Array::zeros(b'i', 20));
+            let args = [array.at(0), mantissas.at(0), exponents.at(0)];
+            let steps = [array.size, mantissas.size, exponents.size];
+            // SAFETY: the arrays have as many elements.
+            let flags = unsafe { call("frexp", types, &args, &[20], &steps) };
+            let (expected, bits) = if level() == Level::X86V4 {
+                (FpFlags::NONE, signalling)
+            } else {
+                (FpFlags::INVALID, quiet)
+            };
+            assert_eq!(flags, expected, "{types}");
+            let expected = Array::new(code, &[Item::from_bits(code, bits); 20]);
+            assert_eq!(mantissas.data, expected.data, "{types}");
+        }
+    });
+}
+
+/// NumPy also multiplies a single number by the `1 + 1j` that fills up its last vector. That
+/// can overflow, although no result does.
+#[test]
+fn products_in_unused_lanes() {
+    at_every_level(|| {
+        for (types, part, max) in [("FF->F", b'f', f32::MAX.into()), ("DD->D", b'd', f64::MAX)] {
+            let real = |x| Item::from_f64(part, x);
+            let complex = |re, im| Item::complex(real(re), real(im));
+            let code = types.as_bytes()[0];
+            let mut number = Array::new(code, &[complex(max, max)]);
+            let mut ones = Array::new(code, &[complex(1.0, 0.0); 9]);
+            let mut results = Array::zeros(code, 9);
+            let vector = if level() == Level::Baseline { 16 } else { 32 };
+            for len in 0..=9 {
+                let expected = match len * number.size % vector {
+                    0 => FpFlags::NONE,
+                    _ => FpFlags::OVERFLOW,
+                };
+                let (number, ones) = ((number.at(0), 0), (ones.at(0), ones.size));
+                for (a, b) in [(number, ones), (ones, number)] {
+                    let args = [a.0, b.0, results.at(0)];
+                    // SAFETY: the arrays have at least as many elements, except for the one
+                    // whose stride is 0.
+                    let flags =
+                        unsafe { call("multiply", types, &args, &[len], &[a.1, b.1, ones.1]) };
+                    assert_eq!(flags, expected, "{types} {len}");
+                }
+            }
+        }
     });
 }
 

@@ -792,8 +792,8 @@ impl<L: Body> Body for Quiet<L> {
 #[derive(Clone, Copy)]
 pub(super) struct PreservingFlags<L>(L);
 
-/// A loop for integers for which the compiler uses floating point instructions. It leaves
-/// the flags as they were.
+/// A loop that leaves the flags as they were. It is for integers for which the compiler uses
+/// floating point instructions, and for functions that NumPy calculates in another way.
 #[inline(always)]
 pub(super) fn preserving_flags<L: Body>(body: L) -> PreservingFlags<L> {
     PreservingFlags(body)

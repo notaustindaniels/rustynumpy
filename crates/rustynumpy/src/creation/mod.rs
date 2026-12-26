@@ -112,7 +112,7 @@ options! {
 
 /// The shape for the option of the same name.
 #[derive(Clone, Debug)]
-pub struct NewShape(Shape);
+pub struct NewShape(pub(crate) Shape);
 
 impl<S: IntoShape> From<S> for NewShape {
     fn from(shape: S) -> NewShape {

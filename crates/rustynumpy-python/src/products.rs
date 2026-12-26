@@ -5,6 +5,7 @@ use crate::array::ctors::*;
 use crate::array::number::{Op, apply};
 use crate::array::object::{resolve_writeback, set_writeback_base};
 use crate::array::shape::{matrix_transposed, reshape_to_dims};
+use crate::array::storage::Checked;
 use crate::prelude::*;
 use crate::scalar::api::unwrap_0d;
 use crate::support::binop::priority;
@@ -24,12 +25,32 @@ fn operands<'py>(
     b: &Obj<'py>,
     depth: usize,
     flags: ArrayFlags,
-) -> PyResult<(Arr<'py>, Arr<'py>, DType)> {
+) -> PyResult<(Checked<'py>, Checked<'py>, DType)> {
     let dtype = common_dtype(&[a, b])?;
-    let wanted = Wanted::from(&dtype);
-    let (a, _) = from_any(a, &wanted, depth, depth, flags.into())?;
-    let (b, _) = from_any(b, &wanted, depth, depth, flags.into())?;
+    let a = operand(a, &dtype, depth, flags)?;
+    let b = operand(b, &dtype, depth, flags)?;
     Ok((a, b, dtype))
+}
+
+fn operand<'py>(
+    obj: &Obj<'py>,
+    dtype: &DType,
+    depth: usize,
+    flags: ArrayFlags,
+) -> PyResult<Checked<'py>> {
+    let (array, _) = from_any(obj, &Wanted::from(dtype), depth, depth, flags.into())?;
+    Ok(Checked::new(array))
+}
+
+/// A view of an operand that has axes. Its class may change nothing but the shape.
+fn view_of_operand<'py>(view: Arr<'py>, dtype: &DType) -> PyResult<Checked<'py>> {
+    let view = Checked::new(view);
+    let layout = &view.layout;
+    let is_plain = layout.is_aligned() && !layout.dtype.is_swapped() && layout.ndim() > 0;
+    match is_plain && layout.dtype.equiv(dtype) {
+        true => Ok(view),
+        false => Err(changed_by_finalize(&view.array)),
+    }
 }
 
 /// The array that a product is written to (`new_array_for_sum`): a new one, whose class is
@@ -39,13 +60,14 @@ fn operands<'py>(
 /// Its memory is also returned as an array of the given shape, because `__array_finalize__` may
 /// have changed that of the new one. `np.matrix` does it, for example.
 fn output<'py>(
-    a: &Arr<'py>,
-    b: &Arr<'py>,
+    a: &Checked<'py>,
+    b: &Checked<'py>,
     out: Option<&Arr<'py>>,
     shape: &[isize],
     dtype: &DType,
 ) -> PyResult<(Arr<'py>, RawArray)> {
     let Some(out) = out else {
+        let (a, b) = (&a.array, &b.array);
         let like = if a.get_type().is(b.get_type())
             || priority(b.as_any(), 0.0) <= priority(a.as_any(), 0.0)
         {
@@ -78,8 +100,9 @@ fn output<'py>(
     if out.dims() != shape {
         return Err(PyValueError::new_err("output array has wrong dimensions"));
     }
-    let is_apart =
-        |array: &Arr<'py>| solve_may_share_memory(&out.raw(), &array.raw(), 1) == Overlap::No;
+    let is_apart = |operand: &Checked<'py>| {
+        solve_may_share_memory(&out.raw(), &operand.layout, 1) == Overlap::No
+    };
     let result = if is_apart(a) && is_apart(b) {
         out.clone()
     } else {
@@ -109,16 +132,15 @@ pub fn matrix_product<'py>(
 }
 
 fn product_of<'py>(
-    a: &Arr<'py>,
-    b: &Arr<'py>,
+    a: &Checked<'py>,
+    b: &Checked<'py>,
     dtype: &DType,
     out: Option<&Arr<'py>>,
 ) -> PyResult<Obj<'py>> {
-    let py = a.py();
-    // Before `__array_finalize__` of the result can change them.
-    let (raw_a, raw_b) = (a.raw(), b.raw());
-    let result = if products::is_multiplication(&raw_a, &raw_b) {
-        let args: SmallVec<[&Obj<'py>; 3]> = [Some(a), Some(b), out]
+    let py = a.array.py();
+    let (raw_a, raw_b) = (&a.layout, &b.layout);
+    let result = if products::is_multiplication(raw_a, raw_b) {
+        let args: SmallVec<[&Obj<'py>; 3]> = [Some(&a.array), Some(&b.array), out]
             .into_iter()
             .flatten()
             .map(|array| array.as_any())
@@ -126,7 +148,7 @@ fn product_of<'py>(
         apply(Op::multiply, &args)?
     } else {
         let shape = products::dot_shape(&raw_a.shape, &raw_b.shape).or_raise()?;
-        let (first, second) = if products::swaps_operands(&raw_a, &raw_b) {
+        let (first, second) = if products::swaps_operands(raw_a, raw_b) {
             (b, a)
         } else {
             (a, b)
@@ -137,7 +159,7 @@ fn product_of<'py>(
         // SAFETY: arrays of the same dtype, which are aligned and in native byte order.
         // The memory has the right shape, is contiguous and overlaps none of them.
         detach_unless(py, dtype.needs_api(), work, || unsafe {
-            products::dot_into(&raw_a, &raw_b, &memory)
+            products::dot_into(raw_a, raw_b, &memory)
         })
         .or_raise()?;
         resolve_writeback(&result)?;
@@ -159,8 +181,11 @@ pub fn dot<'py>(_py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
 pub fn inner<'py>(_py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let ([a, b], []) = args.parse_required("innerproduct", ["", ""], [])?;
     let (a, b, dtype) = operands(a, b, 0, ArrayFlags::ALIGNED)?;
-    match b.ndim() {
-        2.. if a.ndim() > 0 => product_of(&a, &matrix_transposed(&b)?, &dtype, None),
+    match b.layout.ndim() {
+        2.. if a.layout.ndim() > 0 => {
+            let b = view_of_operand(matrix_transposed(&b.array)?, &dtype)?;
+            product_of(&a, &b, &dtype, None)
+        }
         _ => product_of(&a, &b, &dtype, None),
     }
 }
@@ -169,19 +194,18 @@ pub fn inner<'py>(_py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> 
 pub fn vdot<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let ([a, b], []) = args.parse_required("vdot", ["", ""], [])?;
     let dtype = common_dtype(&[a, b])?;
-    let array = |obj: &Obj<'py>| {
-        let flags = ArrayFlags::ALIGNED.into();
-        from_any(obj, &Wanted::from(&dtype), 0, 0, flags)
+    let flat = |obj: &Obj<'py>, len: isize| {
+        let array = operand(obj, &dtype, 0, ArrayFlags::ALIGNED)?.array;
+        view_of_operand(reshape_to_dims(&array, &[len])?, &dtype)
     };
     // An `np.matrix` still has two axes after that, and only the first one counts. The second
     // array must have as many elements as the first one, nevertheless.
-    let a = reshape_to_dims(&array(a)?.0, &[-1])?;
-    let b = reshape_to_dims(&array(b)?.0, &[a.size() as isize])?;
-    let (raw_a, raw_b) = (a.raw(), b.raw());
+    let a = flat(a, -1)?;
+    let b = flat(b, a.layout.size() as isize)?;
     let (result, memory) = output(&a, &b, None, &[], &dtype)?;
     // SAFETY: as in `product_of`.
-    detach_unless(py, dtype.needs_api(), raw_a.size(), || unsafe {
-        products::vdot_into(&raw_a, &raw_b, &memory)
+    detach_unless(py, dtype.needs_api(), a.layout.size(), || unsafe {
+        products::vdot_into(&a.layout, &b.layout, &memory)
     })
     .or_raise()?;
     unwrap_0d(result)
@@ -200,17 +224,17 @@ fn correlate_with<'py>(
     let flags = ArrayFlags::C_CONTIGUOUS | ArrayFlags::ALIGNED | ArrayFlags::WRITEABLE;
     let (a, v, dtype) = operands(a, v, 1, flags)?;
     let v = if is_new && dtype.num().is_complex() {
-        lookup(py, "conjugate")?.call1((v,))?.cast_into()?
+        let conjugate = lookup(py, "conjugate")?.call1((v.array,))?;
+        operand(&conjugate, &dtype, 1, flags)?
     } else {
         v
     };
-    let plan = Correlation::new(a.size(), v.size(), mode).or_raise()?;
+    let plan = Correlation::new(a.layout.size(), v.layout.size(), mode).or_raise()?;
     let (long, short) = if plan.is_inverted { (&v, &a) } else { (&a, &v) };
-    let (raw_long, raw_short) = (long.raw(), short.raw());
     let (result, memory) = output(long, short, None, &[plan.len as isize], &dtype)?;
     // SAFETY: as in `product_of`. The vectors have the lengths of the plan.
     detach_unless(py, dtype.needs_api(), memory.size(), || unsafe {
-        plan.run(&raw_long, &raw_short, &memory)?;
+        plan.run(&long.layout, &short.layout, &memory)?;
         if is_new && plan.is_inverted {
             products::reverse(&memory);
         }

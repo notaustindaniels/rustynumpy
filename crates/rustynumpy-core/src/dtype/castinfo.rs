@@ -711,7 +711,7 @@ pub fn can_cast_types(from: &DType, to: &DType, casting: Casting) -> bool {
     if registered(from.num(), to.num()).is_some_and(|info| info.permitted_by(casting)) {
         return true;
     }
-    let info = if to.is_unsized() && !to.has_subarray() {
+    let info = if to.is_unsized() {
         cast_info_to_class(from, to.num())
     } else {
         cast_info(from, to)
@@ -728,7 +728,7 @@ pub fn can_cast_pyscalar(from: &OpType, to: &DType, casting: Casting) -> bool {
         return can_cast_types(from, to, casting);
     }
     let anything = matches!(casting, Casting::Unsafe | Casting::SameValue);
-    if to.is_unsized() && !to.has_subarray() {
+    if to.is_unsized() {
         // NumPy asks for the class, with the default dtype of the scalar.
         return can_cast_types(&from.class().default_dtype(), to, casting);
     }

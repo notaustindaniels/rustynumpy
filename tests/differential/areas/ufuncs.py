@@ -10,7 +10,10 @@ Each of these functions makes code of one sort, which ``fuzz ufuncs.NAME`` runs 
     resolve_dtypes
     generalized     matmul and its relatives, with axes, axis and keepdims
     linalg          the ufuncs behind np.linalg
+    rational        ufuncs with loops for a dtype that is not built in
+    extensions      other ufuncs that NumPy's tests define, most of them with core dimensions
     settings        errstate, seterr, seterrcall, setbufsize, for errors of all four kinds
+    circumstances   code of the other sorts with such settings
     from_python     frompyfunc
     vectorized      vectorize
     attributes      what ufuncs say about themselves
@@ -778,6 +781,144 @@ def linalg(rng):
     return f"{text})  # ulps: 1"
 
 
+# Ufuncs of NumPy's tests -----------------------------------------------------
+
+RATIONAL = {
+    1: """
+        negative absolute floor ceil trunc rint square reciprocal sign isfinite positive
+        _core._rational_tests.numerator _core._rational_tests.denominator
+    """.split(),
+    2: """
+        add subtract multiply divide floor_divide remainder minimum maximum equal not_equal less
+        less_equal greater greater_equal power logical_and _core._rational_tests.test_add
+        _core._rational_tests.test_add_rationals _core._rational_tests.gcd
+    """.split(),
+}
+
+
+def rational(rng):
+    """Calls and methods with rational numbers, together with integers and other numbers."""
+
+    def operand(shape):
+        if rng.random() < 0.7:
+            return v.rationals(rng, shape)
+        others = [*v.INTEGERS, *v.INTEGERS, "f8", "f4", "O", "?"]
+        return rng.choice(
+            [v.any_array(rng, rng.choice(others), shape), "rational(1, 2)", "2", "1.5"]
+        )
+
+    shape = v.shape(rng)
+    chosen = rng.random()
+    if chosen < 0.2:
+        operator = rng.choice(["+", "-", "*", "/", "//", "%", "==", "<", ">=", "**"])
+        return f"({operand(shape)}) {operator} ({operand(v.broadcastable(rng, shape))})"
+    if chosen < 0.45:
+        name = rng.choice(
+            ["add", "add", "multiply", "minimum", "maximum", "subtract", "divide", "equal"]
+        )
+        array = v.rationals(rng, shape)
+        axis = v.axis(rng, len(shape))
+        method = rng.choice(["reduce", "reduce", "accumulate", "reduceat", "outer", "at"])
+        if method == "reduce":
+            initial = rng.choice(["rational(1, 2)", "0", "1.5", "None"])
+            named = v.keywords(
+                rng, axis=(0.8, axis), keepdims=(0.2, "True"), initial=(0.3, initial)
+            )
+            return f"np.{name}.reduce({array}{named})"
+        if method == "accumulate":
+            return f"np.{name}.accumulate({array}, {axis})"
+        if method == "outer":
+            return f"np.{name}.outer({array}, {operand(v.shape(rng, 1))})"
+        indices = [rng.randint(0, 3) for _ in range(rng.randint(0, 3))]
+        if method == "reduceat":
+            return f"np.{name}.reduceat({array}, {indices})"
+        array = v.rationals(rng, shape, writeable=True)
+        other = operand(v.broadcastable(rng, (len(indices),)))
+        return f"a = {array}\nnp.{name}.at(a, {indices}, {other})"
+    nin = rng.choice([1, 2, 2])
+    inputs = [operand(v.broadcastable(rng, shape)) for _ in range(nin)]
+    named, before = {}, ""
+    if rng.random() < 0.15:
+        out = v.rationals(rng, shape, writeable=True)
+        if rng.random() < 0.4:
+            out = v.any_array(rng, rng.choice(["O", "f8", "i8", "?"]), shape)
+        before = f"out = {out}\n"
+        named |= v.chosen(rng, out=(1.0, "out"), where=(0.2, where_argument(rng, shape)))
+    named |= v.chosen(
+        rng,
+        dtype=(0.1, rng.choice(["rational", "'f8'", "object", "'i8'"])),
+        casting=(0.1, casting_argument(rng)),
+    )
+    return f"{before}np.{rng.choice(RATIONAL[nin])}({', '.join(inputs)}{v.shuffled(rng, named)})"
+
+
+# The core dimensions of all operands. The size `p` follows from the others.
+EXTENSIONS = {
+    "inner1d": ["i", "i", ""],
+    "innerwt": ["i", "i", "i", ""],
+    "cumsum": ["i", "i"],
+    "cross1d": ["3", "3", "3"],
+    "euclidean_pdist": ["nd", "p"],
+    "conv1d_full": ["m", "n", "p"],
+    "matmul": ["mn", "nk", "mk"],
+    "matrix_multiply": ["mn", "nk", "mk"],
+    "always_error": ["", "", ""],
+    "always_error_unary": ["", ""],
+    "always_error_gufunc": ["i", "", ""],
+}
+
+
+def extensions(rng):
+    """Ufuncs with fixed, optional, missing and calculated core dimensions, and ones that fail."""
+    fails = rng.random() < 0.08
+    name = rng.choice([name for name in EXTENSIONS if ("error" in name) == fails])
+    sizes = {letter: rng.choice([0, 1, 2, 2, 3, 3, 4]) for letter in "imndk"}
+    sizes["3"] = rng.choice([3] * 9 + [2, 1])
+    n = sizes["n"]
+    is_distance = name == "euclidean_pdist"
+    sizes["p"] = n * (n - 1) // 2 if is_distance else max(sizes["m"] + n - 1, 0)
+    # The distances need an output. NumPy does not check its size.
+    if not is_distance and rng.random() < 0.05:
+        sizes["p"] += 1
+    loop = v.shape(rng, rng.choice([0, 0, 1, 2]), 3)
+    *inputs, result = EXTENSIONS[name]
+    has_axes = any(inputs) and rng.random() < 0.25
+    shapes, axes = [], []
+    for letters in inputs:
+        core = [sizes[letter] for letter in letters]
+        if core and not is_distance and rng.random() < 0.03:
+            core[0] += 1
+        shape, entry = with_core(rng, v.broadcastable(rng, loop), core, has_axes)
+        shapes.append(shape)
+        axes.append(entry)
+    shape, entry = with_core(rng, loop, [sizes[letter] for letter in result], has_axes)
+    axes.append(entry)
+    dtype = rng.choice(
+        ["c16", "O"] if rng.random() < 0.05 else [*v.INTEGERS, "f2", "f4", "f8", "f8"]
+    )
+    named, before = {"axes": str(axes)} if has_axes else {}, ""
+    # Results of a calculation that fails would come from memory that is not initialised.
+    if not fails and rng.random() < (0.9 if is_distance else 0.25):
+        out_dtype = rng.choice(["f8", "f8", "f8", "i8", "f4", "c16", "O"])
+        before = f"out = {v.any_array(rng, out_dtype, shape, writeable=True)}\n"
+        named["out"] = "out"
+    named |= v.chosen(
+        rng,
+        axis=(0.03, rng.choice(["0", "-1", "1", "None"])),
+        keepdims=(0.05, "True"),
+        dtype=(0.05, rng.choice(["'f8'", "float", "'f4'", dtype_argument(rng)])),
+        casting=(0.05, casting_argument(rng)),
+        order=(0.05, order_argument(rng)),
+        where=(0.01, "True"),
+    )
+    arrays = ", ".join(v.exact(rng, dtype, shape) for shape in shapes)
+    function = f"np._core._umath_tests.{name}"
+    if rng.random() < 0.03:
+        method = rng.choice(["reduce", "accumulate", "reduceat", "at", "outer"])
+        return f"{function}.{method}({arrays}{', [0]' if method == 'reduceat' else ''})"
+    return f"{before}{function}({arrays}{v.shuffled(rng, named)})  # ulps: 1"
+
+
 # Settings --------------------------------------------------------------------
 
 # Calculations with errors, by the name of the setting for them.
@@ -905,6 +1046,25 @@ def buffer_size(rng):
         f"y = np.add.reduce(np.full((3, {n}), {big}), axis={rng.choice([0, 1])}, dtype='f4')\n"
         "old, np.getbufsize(), np.geterr()"
     )
+
+
+CIRCUMSTANCES = [
+    "np.setbufsize(16)",
+    "np.setbufsize(48)",
+    "np.seterr(all='warn')",
+    "np.seterr(all='ignore')",
+    "np.seterr(all='raise')",
+    "__import__('warnings').simplefilter('error')",
+]
+
+
+def circumstances(rng):
+    """Code of other sorts, with small buffers, or with warnings or errors as exceptions."""
+    families = [family for family in FAMILIES if family not in [settings, circumstances]]
+    weights = [FAMILIES[family] for family in families]
+    code = rng.choices(families, weights)[0](rng)
+    before = rng.sample(CIRCUMSTANCES, rng.choice([1, 1, 1, 2]))
+    return "\n".join([*before, code])
 
 
 # Functions of Python as ufuncs -----------------------------------------------
@@ -1091,7 +1251,10 @@ FAMILIES = {
     resolve_dtypes: 3,
     generalized: 7,
     linalg: 1,
+    rational: 2,
+    extensions: 2,
     settings: 4,
+    circumstances: 12,
     from_python: 3,
     vectorized: 2,
     attributes: 1,

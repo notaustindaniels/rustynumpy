@@ -3,6 +3,8 @@
 use crate::array::coercion;
 use crate::array::convert::check_copyswap;
 use crate::array::ctors::*;
+use crate::array::object::writing_to;
+use crate::iter::nditer;
 use crate::prelude::*;
 use crate::scalar::api::unwrap_0d;
 use crate::support::convert::*;
@@ -30,10 +32,12 @@ pub fn place<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
             Ok((array, mask?, values?))
         },
     )?;
-    array.require_writeable("WRITEBACKIFCOPY base")?;
     check_copyswap(array.dtype())?;
     // SAFETY: the array is valid.
-    unsafe { index::place(&array.raw(), ObjectArg(mask), ObjectArg(values)) }.or_raise()?;
+    writing_to(&[array], || unsafe {
+        index::place(&array.raw(), ObjectArg(mask), ObjectArg(values))
+    })
+    .or_raise()?;
     Ok(py.None().into_bound(py))
 }
 
@@ -196,20 +200,20 @@ pub fn ravel_multi_index<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult
     } else {
         usize::from(dims.is_empty())
     };
+    let mut arrays = Vec::new();
     let items = (0..count).map(|i| {
         let array = indices
             .get_item(i)
             .and_then(|item| any_int(&item))
             .map_err(foreign)?;
-        Ok(HeldArray {
-            raw: array.raw().detached(),
-            _array: array,
-        })
+        let raw = array.raw().detached();
+        arrays.push(array);
+        Ok(raw)
     });
-    // SAFETY: the arrays are kept alive by the items.
+    // SAFETY: `arrays` keeps the arrays alive.
     let result =
         unsafe { index::ravel_multi_index(items, &dims, |axis| modes[axis], order) }.or_raise()?;
-    unwrap_0d(PyArray::from_allocated(py, result)?)
+    unwrap_0d(nditer::output_for(py, result, &arrays)?)
 }
 
 /// An array object along with its description for the engine.
@@ -270,6 +274,13 @@ pub fn add_docstring<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj
     };
     let differs =
         |what: &str| PyRuntimeError::new_err(format!("{what} already has a different docstring"));
+    if let Ok(class) = obj.cast::<PyType>()
+        // SAFETY: a plain C API call on a live object.
+        && unsafe { ffi::PyType_HasFeature(class.as_type_ptr(), ffi::Py_TPFLAGS_HEAPTYPE) != 0 }
+    {
+        // Such a class releases the memory of its docstring when it goes.
+        return document_class(class, text);
+    }
     // SAFETY: each struct is only accessed after its type was checked. The
     // string is kept alive forever by the reference that is leaked.
     unsafe {
@@ -339,6 +350,25 @@ pub fn add_docstring<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj
             "Cannot set a docstring for that object",
         )),
     }
+}
+
+/// `add_docstring` for a class that was made by Python code.
+fn document_class<'py>(
+    class: &Bound<'py, PyType>,
+    text: &Bound<'py, PyString>,
+) -> PyResult<Obj<'py>> {
+    let py = class.py();
+    let key = intern!(py, "__doc__");
+    let old = class.getattr(key)?;
+    if old.is_none() {
+        class.setattr(key, text)?;
+    } else if old.ne(text)? {
+        return Err(PyRuntimeError::new_err(format!(
+            "{} method already has a different docstring",
+            class.name()?
+        )));
+    }
+    Ok(py.None().into_bound(py))
 }
 
 /// A result of the same class as `array`, which does not get to know that array.

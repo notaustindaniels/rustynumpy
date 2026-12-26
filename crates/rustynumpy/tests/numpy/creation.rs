@@ -75,6 +75,14 @@ fn linspace() {
         "np.linspace(np.float32(0), np.float32(1), 3)",
         np::linspace(np::array(0f32), np::array(1f32), 3),
     );
+    t.check(
+        "np.linspace(3.497, np.float16(-4.608), 3, dtype='D')",
+        np::linspace(
+            3.497,
+            np::array(-4.608).astype("f2").unwrap(),
+            Linspace::new().num(3).dtype("D"),
+        ),
+    );
     t.check("np.linspace(0, 5e-324, 4)", np::linspace(0, 5e-324, 4));
     t.check(
         "np.linspace(1j, 2, 3)",

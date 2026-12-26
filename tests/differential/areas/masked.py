@@ -87,6 +87,9 @@ def masked(rng, dtype=None, shape=None, layout=0.3):
     if len(shape) == 2 and rng.random() < 0.04:
         # `*` is the matrix product.
         data = f"np.asmatrix({exact(rng, dtype if dtype in NUMBERS else 'i4', shape)})"
+    elif rng.random() < 0.05:
+        # It remembers what the array below the mask was made from.
+        data = f"{data}.view(Subclass)"
     text = f"np.ma.array({data}{options(rng, shape, dtype)})"
     if len(shape) and rng.random() < 0.1:
         # A view shares the mask.
@@ -285,7 +288,7 @@ def arithmetic(rng):
     if chosen < 0.85:
         return f"{lines}r = m {rng.choice(COMPARISONS)} n"
     if chosen < 0.88:
-        return f"m = {m}\nr = {rng.choice(['-m', '+m', '~m', 'abs(m)', 'divmod(m, 2)', 'divmod(7, m)', 'bool(m)', 'float(m)', 'int(m)', 'complex(m)', 'len(m)', 'm.__index__()', 'm.real, m.imag', 'm.conj()', 'round(m)', '3 in m', 'np.ma.masked in m', 'm in m', 'hash(m)'])}"
+        return f"m = {m}\nr = {rng.choice(['-m', '+m', '~m', 'abs(m)', 'divmod(m, 2)', 'divmod(7, m)', 'bool(m)', 'float(m)', 'int(m)', 'complex(m)', 'len(m)', 'm.__index__()', 'm.real, m.imag', 'm.conj()', 'round(m)', '3 in m', 'np.ma.masked in m', 'm in m', 'hash(np.ma.array(m))'])}"
     # The functions of numpy itself.
     one, two = (where(rng, shape, 0.1) for _ in range(2))
     return rng.choice([
@@ -472,6 +475,29 @@ def unaware(rng):
     if chosen < 0.3:
         return f"{lines}r = np.{rng.choice(CHANGES)}"
     return f"{lines}r = np.{rng.choice(UNAWARE)}"
+
+
+OWN = """class Own(np.ma.MaskedArray):
+    def __array_finalize__(self, origin):
+        super().__array_finalize__(origin)
+        seen.append((type(origin).__name__, self.shape, self.dtype))
+"""
+METHODS = [
+    "m + 1", "2 - m", "m * m", "m / m", "m ** 2", "-m", "m > 0", "m == m", "m[0]", "m[:]", "m[[0, -1]]", "m[m > 0]", "m[...]", "m[0, ...]",
+    "m.sum()", "m.sum(axis=0)", "m.mean(axis=0)", "m.max()", "m.min(axis=0)", "m.std()", "m.cumsum()", "m.prod(axis=0)", "m.all()", "m.argmax()",
+    "m.copy()", "m.view()", "m.view(np.ndarray)", "m.astype('f4')", "m.reshape(-1)", "m.ravel()", "m.T", "m.flatten()", "m.squeeze()",
+    "m.filled(0)", "m.compressed()", "m.data", "m.mask", "m.take([0])", "m.repeat(2)", "m.sort()", "m.argsort()", "m.swapaxes(0, -1)", "m.real",
+    "m.fill(3)", "m.put(0, 5)", "m.clip(0, 1)", "m.round()", "m.dot(m)", "m.tolist()", "m.nonzero()", "m.diagonal()", "m.trace()", "m.item(0)",
+    "m.byteswap()", "m.conj()", "m.searchsorted(1)", "list(m)", "str(m)", "repr(m)", "m.__setitem__(0, 1)", "m.__iadd__(1)", "m.flat[0]",
+    "m.__setitem__(0, np.ma.masked)", "abs(m)", "m & m", "divmod(m, 2)", "m.__copy__()", "np.ma.array(m)", "np.ma.array(m, copy=True)",
+]  # fmt: skip
+
+
+def own(rng):
+    """Instances of a class that takes note of every new one."""
+    m = masked_exact(rng, rng.choice(NUMBERS), small_shape(rng, 1, 1, 2, 2, 3, 0))
+    use = rng.choice([rng.choice(METHODS), f"np.{rng.choice(UNAWARE + CHANGES)}", f"np.ma.{rng.choice(UNARY)}(m)", f"np.ma.{rng.choice(BINARY)}(m, n)"])
+    return f"seen = []\n{OWN}m = {m}.view(Own)\nn = {rng.choice(['m[::-1]', '2', 'm.data', 'np.ma.array(m)'])}\nr = {use}\ndel Own"
 
 
 # Indexing --------------------------------------------------------------------

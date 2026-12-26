@@ -226,8 +226,7 @@ fn method(slf: &Obj<'_>) -> CastMethod {
 }
 
 /// The two elements of the only argument.
-fn pair<'py>(args: &Args<'_, 'py>, func: &str, what: &str) -> PyResult<[Obj<'py>; 2]> {
-    let arg = args.one(func)?;
+fn pair<'py>(arg: &Obj<'py>, func: &str, what: &str) -> PyResult<[Obj<'py>; 2]> {
     if let Ok(tuple) = arg.cast_exact::<PyTuple>()
         && tuple.len() == 2
     {
@@ -239,11 +238,11 @@ fn pair<'py>(args: &Args<'_, 'py>, func: &str, what: &str) -> PyResult<[Obj<'py>
 }
 
 /// `method._resolve_descriptors((from, to))`
-fn resolve_descriptors<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
+fn resolve_descriptors<'py>(slf: &Obj<'py>, dtypes: &Obj<'py>) -> PyResult<Obj<'py>> {
     let py = slf.py();
     let method = method(slf);
     let mut given = [None, None];
-    for (i, obj) in pair(args, "_resolve_descriptors", "elements")?
+    for (i, obj) in pair(dtypes, "_resolve_descriptors", "elements")?
         .iter()
         .enumerate()
     {
@@ -274,10 +273,10 @@ fn resolve_descriptors<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Ob
 
 /// `method._simple_strided_call((from, to))`: copies between one-dimensional
 /// arrays.
-fn simple_strided_call<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
+fn simple_strided_call<'py>(slf: &Obj<'py>, arrays: &Obj<'py>) -> PyResult<Obj<'py>> {
     let py = slf.py();
     let method = method(slf);
-    let objects = pair(args, "_simple_strided_call", "arrays")?;
+    let objects = pair(arrays, "_simple_strided_call", "arrays")?;
     let mut arrays: SmallVec<[&Arr<'py>; 2]> = SmallVec::new();
     for (i, obj) in objects.iter().enumerate() {
         if !check_exact(obj, &crate::array::ARRAY_TYPE) {
@@ -439,7 +438,7 @@ pub fn init(py: Python<'_>) -> PyResult<()> {
                 t.tp_flags |= ffi::Py_TPFLAGS_DISALLOW_INSTANTIATION;
                 t.tp_dealloc = Some(slot!(dealloc Instance::<CastMethod>::dealloc));
                 t.tp_repr = Some(slot!(unary PyAny, repr));
-                t.tp_methods = methods!(PyAny {
+                t.tp_methods = methods!(PyAny {} one {
                     "_resolve_descriptors" => resolve_descriptors,
                     "_simple_strided_call" => simple_strided_call,
                 });

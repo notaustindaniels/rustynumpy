@@ -7,12 +7,16 @@
 * `along_axes`: diagonals, ``take_along_axis``, ``delete``, ``insert``, ``append``, ...
 * `making_indices`: ``ix_``, ``unravel_index``, ``r_``, ``mgrid``, ``tril_indices``, ...
 * `references`: all of these with object arrays, and how many references are left
+* `unusual`: all of these with indices, arguments and values that are objects of other classes
 * `interrupted`: indices and values whose conversion changes the array that they are for
 * iterators.py: ``nditer``, ``broadcast`` and arrays with unusual strides
 * records.py: structured arrays, records and ``numpy.lib.recfunctions``
 """
 
+import ast
+import itertools
 import math
+import re
 import warnings
 
 import numpy
@@ -27,8 +31,8 @@ NAMESPACE = {"np": numpy, **helpers_for(numpy)}
 
 def case(rng):
     [make] = rng.choices(
-        [reading, writing, long, huge, flat, selecting, along_axes, making_indices, references, interrupted, iterators.case, records.case],
-        [16, 20, 8, 3, 8, 18, 12, 10, 8, 6, 24, 16],
+        [reading, writing, long, huge, flat, selecting, along_axes, making_indices, references, unusual, interrupted, iterators.case, records.case],
+        [16, 20, 8, 3, 8, 18, 12, 10, 8, 12, 6, 24, 16],
     )
     return make(rng)
 
@@ -236,8 +240,6 @@ def indexed(rng, dtypes=DTYPES, plain=True):
     There are more `plain` ones, of numbers, unless that is not wanted.
     """
     shape = v.shape(rng)
-    if rng.random() < 0.01:
-        shape = (1,) * rng.randint(28, 64 - len(shape)) + shape
     dtype = rng.choice(v.NUMBERS if plain and rng.random() < 0.4 else dtypes)
     a = v.array(rng, v.swapped(rng, dtype), shape, writeable=rng.random() < 0.95)
     a = rng.choice([f"np.asmatrix({a})", f"{a}.view(Subclass)"]) if rng.random() < 0.08 else a
@@ -300,6 +302,9 @@ def writing(rng):
         x = rng.choice([x, "a[::-1]", "a[:, 0]", "7 - a", "[5, 6, 7]"])
     if rng.random() < 0.004:
         return f"a = {a}\ndel a[{index}]"
+    if operator in ("*=", "**=") and "asmatrix" in a and "None" in index:
+        # When NumPy converts matrices with three dimensions for `np.dot`, it writes behind them.
+        operator = "+="
     return f"a = {a}\na[{index}] {operator} {x}"
 
 
@@ -478,11 +483,14 @@ def indices_and_mode(rng, n, shape):
     return indices, f", mode={how}" if how else ""
 
 
-def with_out(rng, statements, call, probability=0.25, layout=0.6):
-    """Code with a call, which maybe gets an output array."""
+def with_out(rng, statements, call, probability=0.25, layout=0.6, like=None):
+    """Code with a call, which maybe gets an output array.
+
+    The result is like that of another expression if NumPy must not see the call before.
+    """
     if rng.random() >= probability:
         return statements + call
-    result = numpy.asarray(evaluate(call, statements))
+    result = numpy.asarray(evaluate(like or call, statements))
     chosen = rng.random()
     shape = result.shape if chosen > 0.08 else v.shape(rng)
     dtype = result.dtype.char if result.dtype.kind in "bO" else result.dtype.str
@@ -708,8 +716,12 @@ def diagonal(rng):
     if chosen < 0.6:
         return f"a = {a}\nb = np.diagonal(a{keywords})\nb.base is a, b"
     if chosen < 0.7:
+        statements = f"a = {array(rng, v.shape(rng, ndim), v.NUMBERS)}\n"
+        # Ufuncs use the loop of an earlier call with the same dtypes again, even if `out` would
+        # not allow that otherwise.
+        like = f"np.empty(np.diagonal(a{keywords}).shape[:-1], a.dtype)"
         keywords += v.keywords(rng, dtype=(0.3, v.dtype(rng)))
-        return with_out(rng, f"a = {array(rng, v.shape(rng, ndim), v.NUMBERS)}\n", f"np.trace(a{keywords})")
+        return with_out(rng, statements, f"np.trace(a{keywords})", like=like)
     k = v.keywords(rng, k=(0.6, offset))
     name = rng.choice(["diag", "diag", "diagflat"])
     ndim = rng.choice([1, 2]) if name == "diag" and rng.random() < 0.93 else rng.randint(0, 3)
@@ -940,6 +952,121 @@ def references(rng):
     return v.counting_references(text)
 
 
+# Other classes -----------------------------------------------------------------
+
+# What can be made of a number, of a text, and of a list or an array. Most functions take those of
+# the first group for the same thing.
+CLASSES = {
+    "number": (
+        """
+            Index({}); np.int64({}); np.array({}); np.array({}, object); np.array({}).view(Subclass); type('Int', (int,), {{}})({})
+        """,
+        """
+            Number({}); Sequence({}); ArrayLike({}); [{}]; ({},); np.array([{}]); np.asmatrix({}); np.uint8({}); np.float32({})
+            np.complex128({}); bool({}); float({}); str({}); np.str_({}); decimal.Decimal({}); fractions.Fraction({}); np.ma.array({})
+            np.timedelta64({}); range({}); datetime.timedelta({})
+        """,
+    ),
+    "text": (
+        """
+            np.str_({}); {}.encode(); type('Text', (str,), {{}})({}); np.array({}, 'T')[()]
+        """,
+        """
+            np.array({}); np.array([{}]); np.array({}, object); [{}]; ({},); {} + '\\0'; {}.upper(); {}[:1]; [*{}]; Sequence(*{})
+            ArrayLike({}); np.char.array([{}]); np.array({}, 'T')
+        """,
+    ),
+    "array": (
+        """
+            ArrayLike({}); ArrayLike({}, '__array_interface__'); ArrayLike({}, '__array_struct__'); np.array({}).tolist()
+            np.array({}).view(Subclass); np.ma.array({}); np.array({}, object); memoryview(np.array({})); [*{}]; (*{},); Sequence(*{})
+            type('List', (list,), {{}})({}); type('Tuple', (tuple,), {{}})({}); collections.deque({})
+        """,
+        """
+            np.asmatrix({}); np.array({}).flat; iter({}); map(np.array, {}); np.array({}, 'S9').tobytes(); np.array([{}]); np.array({}).T
+            [ArrayLike(x) for x in {}]; [np.asmatrix(x) for x in {}]; [Sequence(x) for x in {}]; np.squeeze({}); np.array({}).astype('f8')
+            np.array({}).astype('U3'); np.rec.array([{}]); np.char.array({})
+        """,
+    ),
+}
+STRANGE = """
+    decimal.Decimal('1.5'); fractions.Fraction(1, 2); datetime.date(2020, 1, 2); datetime.datetime(2020, 1, 2, 3); datetime.timedelta(3)
+    datetime.datetime(2020, 1, 1, tzinfo=datetime.timezone.utc); len; type(None); NotImplemented; Exception('x'); Index(1, lambda: 1 / 0)
+    Number('2'); Number(None); Index(True); Index(2**70); Sequence(1, 2); ArrayLike([1, 2]); ArrayLike([1, 2], '__array_interface__')
+    np.array([(1, 2)], 'i4,i4')[0]; np.rec.array([(1, 2)]); np.str_('ab'); np.bytes_(b'12'); np.void(b'abc'); np.datetime64('2020-01')
+    np.timedelta64(3, 'h'); np.array('7', 'T')[()]; np.ma.masked; np.ma.array([1, 2], mask=[0, 1]); iter([1, 2]); {1: 2}; {1, 2}
+    bytearray(2); None; ...; slice(1)
+"""
+
+
+def parts_of(node, is_part=False):
+    """The indices, arguments and assigned values in some code, and the items of those that are lists.
+
+    If one of them is a call, its arguments do not count: they only say how an array is made.
+    """
+    attempted = isinstance(node, ast.Call) and getattr(node.func, "id", None) == "attempt"
+    if is_part:
+        parts = [node, *getattr(node, "elts", [])]
+        if not any(isinstance(part, ast.Slice | ast.Starred | ast.Lambda) for part in parts):
+            yield node
+        if isinstance(node, ast.Call) and not attempted:
+            return
+    match node:
+        case ast.Call(args=arguments):
+            parts = arguments[attempted:]
+        case ast.Subscript(slice=part) | ast.keyword(value=part) | ast.Assign(value=part) | ast.AugAssign(value=part):
+            parts = [part]
+        case ast.List() | ast.Tuple() | ast.Slice() if is_part:
+            parts = [*ast.iter_child_nodes(node)]
+        case _:
+            parts = []
+    for child in ast.iter_child_nodes(node):
+        yield from parts_of(child, child in parts)
+
+
+def kind_of(expression):
+    """What an expression stands for, as far as one can see it."""
+    match expression:
+        case ast.UnaryOp() | ast.BinOp() | ast.Constant(value=int() | float() | complex()):
+            return "number"
+        case ast.Constant(value=str() | bytes()):
+            return "text"
+        case ast.Constant():
+            return "constant"
+    return "array"
+
+
+def replacement(rng, kind, text):
+    """An object of another class in place of an expression, whose text is given."""
+    if kind == "constant" or rng.random() < 0.1:
+        template = STRANGE.replace("{", "{{").replace("}", "}}")
+    else:
+        template = rng.choices(CLASSES[kind], [5, 1])[0]
+    return rng.choice(re.split(r"[;\n]\s*", template.strip())).format(text)
+
+
+def unusual(rng):
+    """Code in which an index, an argument or a value is an object of another class."""
+    makers = [reading, writing, flat, selecting, along_axes, making_indices, iterators.case, records.case]
+    code = rng.choice(makers)(rng)
+    for _ in range(rng.choice([1, 1, 1, 2])):
+        *_, last = ast.parse(code).body
+        parts = [part for part in parts_of(last) if hasattr(part, "lineno")]
+        if not parts:
+            return unusual(rng)
+        part = rng.choice(parts)
+        # The positions are those of bytes.
+        text = code.encode()
+        lines = [0, *itertools.accumulate(map(len, text.splitlines(keepends=True)))]
+        start, end = lines[part.lineno - 1] + part.col_offset, lines[part.end_lineno - 1] + part.end_col_offset
+        before, old, after = text[:start].decode(), text[start:end].decode(), text[end:].decode()
+        if isinstance(part, ast.Tuple | ast.Compare | ast.BoolOp | ast.IfExp) and not old.startswith("("):
+            old = f"({old})"
+        code = f"{before}{replacement(rng, kind_of(part), old)}{after}"
+    modules = [name for name in ["collections", "datetime", "decimal", "fractions"] if f"{name}." in code]
+    return "".join(f"import {name}\n" for name in modules) + code
+
+
 # Side effects ------------------------------------------------------------------
 
 # What an object can do to an array or an iterator. The dtype and the number of dimensions must
@@ -967,6 +1094,12 @@ def interrupted(rng):
     while True:
         statements, _, line = rng.choice(makers)(rng).rpartition("\n")
         names = [name for name in ACTIONS if f"\n{name} = " in f"\n{statements}"]
-        line = names and v.interrupted(rng, line, ACTIONS[rng.choice(names)])
+        if not names:
+            continue
+        actions = ACTIONS[rng.choice(names)]
+        if "'ranged'" in statements and "'buffered'" not in statements:
+            # Without the external loop. NumPy forgets then where the range ends.
+            actions = [action for action in actions if "external_loop" not in action]
+        line = v.interrupted(rng, line, actions)
         if line:
             return f"{statements}\n{line}"

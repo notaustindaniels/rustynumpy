@@ -40,9 +40,12 @@ pub mod polynomial;
 pub mod polyutils;
 mod rules;
 mod series;
+pub(crate) mod solving;
 
+use crate::Array;
 use crate::args::options::options;
 
+pub use crate::poly::Polyfit;
 pub use format::{PrintStyle, set_default_printstyle};
 pub use operands::{Argument, Operative};
 pub use series::Series;
@@ -117,8 +120,8 @@ options! {
 }
 
 options! {
-    /// The variable of a polynomial: options of [`Series::new`], and of the other functions that make
-    /// a [`Series`]. The domain can also be given directly.
+    /// The variable of a polynomial: options of [`Series::new`], and of the other functions that
+    /// make a [`Series`]. The domain can also be given directly.
     Domain from array(domain) {
         /// `domain=`: the interval that is mapped to the window, with two numbers.
         domain: array;
@@ -128,6 +131,42 @@ options! {
         /// `symbol=`: the name of the variable in texts, `x` by default.
         symbol: some_into(String);
     }
+}
+
+options! {
+    /// Options of [`Series::fit`]. The domain can also be given directly.
+    Fit from array(domain) {
+        /// `domain=`: the domain of the result. By default, this is the interval with all points.
+        domain: array;
+        /// `rcond=`: singular values of the equations that are smaller than this times the largest
+        /// one count as 0. By default, this is the precision of the dtype times the number of
+        /// points.
+        rcond: some(f64);
+        /// `w=`: weights for the distances of the points, before these are squared.
+        w: array;
+        /// `window=`: the window of the result.
+        window: array;
+        /// `symbol=`: the name of the variable in texts, `x` by default.
+        symbol: some_into(String);
+    }
+}
+
+/// Details about a fit: what the functions with names like
+/// [`polyfit_full`](polynomial::polyfit_full) return besides the polynomial.
+#[derive(Clone, Debug)]
+#[non_exhaustive]
+pub struct FitStatus {
+    /// The sum of the squares of the distances, for each column of the values. This is empty if the
+    /// points do not determine the polynomial, or not more points than coefficients.
+    pub residuals: Array,
+    /// The rank of the matrix of the equations, which is the number of coefficients if the points
+    /// determine them.
+    pub rank: usize,
+    /// The singular values of this matrix.
+    pub singular_values: Array,
+    /// The precision that was used: singular values that are smaller than this times the largest
+    /// one count as 0.
+    pub rcond: f64,
 }
 
 options! {

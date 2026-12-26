@@ -314,7 +314,15 @@ pub(super) fn swap_first_axes(n1: usize, n2: usize, ndim: usize) -> AxisPerm {
 
 /// Whether an array holds indices that can be used as they are.
 pub(super) fn is_plain_intp(array: &RawArray) -> bool {
-    array.itemsize() == size_of::<isize>() && array.dtype.num().is_signed() && array.is_behaved_ro()
+    holds_intp(&array.dtype, array.is_aligned())
+}
+
+/// Whether elements of a dtype are indices that can be used as they are.
+pub(super) fn holds_intp(dtype: &DType, is_aligned: bool) -> bool {
+    dtype.itemsize() == size_of::<isize>()
+        && dtype.num().is_signed()
+        && is_aligned
+        && !dtype.is_swapped()
 }
 
 /// Converts an index array, if necessary. Large unsigned numbers wrap around to

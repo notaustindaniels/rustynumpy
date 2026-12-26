@@ -97,15 +97,26 @@ fn all<'py>(slf: &Obj<'py>, flags: ArrayFlags) -> PyResult<Obj<'py>> {
 
 /// Like [`all`] for flags whose meaning depends on an array being writeable.
 fn all_warn<'py>(slf: &Obj<'py>, flags: ArrayFlags) -> PyResult<Obj<'py>> {
-    if flags_of(slf).contains(ArrayFlags::WARN_ON_WRITE) {
-        warn_with(
-            slf.py().get_type::<PyFutureWarning>().as_any(),
-            "future versions will not create a writeable array from broadcast_array. Set the writable flag \
-             explicitly to avoid this warning.",
-            1,
-        )?;
-    }
+    warn_if_broadcast(slf.py(), flags_of(slf))?;
     all(slf, flags)
+}
+
+fn warn_if_broadcast(py: Python<'_>, flags: ArrayFlags) -> PyResult<()> {
+    if !flags.contains(ArrayFlags::WARN_ON_WRITE) {
+        return Ok(());
+    }
+    warn_with(
+        py.get_type::<PyFutureWarning>().as_any(),
+        "future versions will not create a writeable array from broadcast_array. Set the writable flag \
+         explicitly to avoid this warning.",
+        1,
+    )
+}
+
+/// `array.flags.writeable`
+pub fn is_writeable(array: &Arr<'_>) -> PyResult<bool> {
+    warn_if_broadcast(array.py(), array.flags())?;
+    Ok(array.flags().contains(ArrayFlags::WRITEABLE))
 }
 
 fn contiguous<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
@@ -307,7 +318,7 @@ fn repr<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
 
 fn richcompare<'py>(slf: &Obj<'py>, other: &Obj<'py>, op: CompareOp) -> PyResult<Obj<'py>> {
     let py = slf.py();
-    let same_type = other.is_instance(TYPE.bind(py).as_any())?;
+    let same_type = TYPE.is_type_of(other);
     match op {
         CompareOp::Eq if same_type => bool_object(py, flags_of(slf) == flags_of(other)),
         CompareOp::Ne if same_type => bool_object(py, flags_of(slf) != flags_of(other)),

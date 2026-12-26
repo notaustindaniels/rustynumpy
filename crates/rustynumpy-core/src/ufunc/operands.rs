@@ -9,7 +9,7 @@ use crate::alloc::Allocated;
 use crate::dtype::{DType, DTypeClass, cast_to_class, dtype_for_scalar};
 use crate::error::{Error, Result};
 use crate::flags::{ArrayFlags, Casting, Order};
-use crate::raw::RawArray;
+use crate::raw::{RawArray, View};
 use smallvec::SmallVec;
 use std::ops::Deref;
 use std::ptr;
@@ -33,29 +33,6 @@ pub(super) enum Operand<'a> {
 }
 
 pub(super) type Operands<'a> = SmallVec<[Operand<'a>; 4]>;
-
-/// The parts of an array that loops look at.
-#[derive(Clone, Copy)]
-pub(super) struct View<'a> {
-    pub data: *mut u8,
-    pub shape: &'a [isize],
-    pub strides: &'a [isize],
-    pub dtype: &'a DType,
-    pub flags: ArrayFlags,
-}
-
-impl<'a> From<&'a RawArray> for View<'a> {
-    #[inline]
-    fn from(array: &'a RawArray) -> View<'a> {
-        View {
-            data: array.data,
-            shape: &array.shape,
-            strides: &array.strides,
-            dtype: &array.dtype,
-            flags: array.flags,
-        }
-    }
-}
 
 impl Operand<'_> {
     /// What dispatching sees, `None` for open operands.

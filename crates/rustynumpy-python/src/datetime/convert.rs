@@ -199,7 +199,8 @@ fn scalar_kind(obj: &Obj<'_>) -> Option<TimeKind> {
     }
 }
 
-fn time_object<'a>(kind: TimeKind, meta: DatetimeMetaData, value: i64) -> TimeObject<'a> {
+/// A `datetime64` or `timedelta64` in the kernel's terms.
+pub fn time_object<'a>(kind: TimeKind, meta: DatetimeMetaData, value: i64) -> TimeObject<'a> {
     match kind {
         TimeKind::Datetime => TimeObject::Datetime64 { meta, value },
         TimeKind::Timedelta => TimeObject::Timedelta64 { meta, value },
@@ -208,7 +209,7 @@ fn time_object<'a>(kind: TimeKind, meta: DatetimeMetaData, value: i64) -> TimeOb
 
 /// Calls `f` with the object in the kernel's terms, as far as it matters for a
 /// conversion to `kind`.
-pub fn with_time_object<R>(
+fn with_time_object<R>(
     obj: &Obj<'_>,
     kind: TimeKind,
     f: impl FnOnce(&TimeObject<'_>) -> PyResult<R>,
@@ -272,8 +273,7 @@ pub fn with_time_object<R>(
     if obj.is_none() {
         return f(&TimeObject::None);
     }
-    // SAFETY: a live object and a valid type.
-    if unsafe { ffi::PyObject_TypeCheck(obj.as_ptr(), scalar::INTEGER.as_ptr()) } != 0 {
+    if scalar::INTEGER.is_type_of(obj) {
         return f(&TimeObject::NumpyInteger(obj.extract::<i64>().ok()));
     }
     f(&TimeObject::Other)

@@ -27,8 +27,22 @@ CASES = [
     "d = np.dtype([('a', 'i4')], copy=True)\nd.__setstate__((1, '|', None, ('x',), None, 8, 1))\nd",
     "d = np.dtype('V8', copy=True)\nd.__setstate__((3, '|', (np.dtype('i4'), 2.5), None, None, 8, 1, 0))",
     "d = np.dtype('O', copy=True)\nd.__setstate__(('|', None, None, -1, -1))\n(d, d.flags)",
-    "import pickle\nd = np.dtype((('M8[s]', 0), 1))\nd = pickle.loads(pickle.dumps(d))\n(d.shape, d.itemsize)",
+    "import pickle\nd = np.dtype(('M8[s]', 0))\nd = pickle.loads(pickle.dumps(d))\n(d.shape, d.itemsize)",
     "d = np.dtype('V8', copy=True)\nd.__setstate__((3, '|', (np.dtype('i4'), [2]), None, None, 8, 1, 0))",
+    "d = np.dtype('V8', copy=True)\nd.__setstate__((3, '|', False, ('a',), {'a': (5, 1)}, 8, 1, 0))",
+    "np.dtype({'names': iter([]), 'formats': [], 'itemsize': 5})",
+    "np.dtype({'names': np.dtype('i4'), 'formats': []})",
+    "np.dtype('i4,i4')[[np.str_('a')]]",
+    "np.dtype('i4,i4')[[np.str_('f0'), 'f0']]",
+    "memoryview(np.zeros(2, [('a\\0b', 'i4')])).format",
+    "class NA:\n    def __repr__(self):\n        raise ValueError('no')\n    def __str__(self):\n        return 'x'\n"
+    "np.dtypes.StringDType(na_object=NA()).coerce",
+    "class NA:\n    def __str__(self):\n        return '\\udc80'\nnp.dtypes.StringDType(na_object=NA())",
+    "class NA(str):\n    def __repr__(self):\n        return '\\udc80'\nnp.dtypes.StringDType(na_object=NA()).str",
+    # Text with fields has a size, even if it is zero.
+    "np.zeros(2, ('U', [])), np.dtype((('S', []), 3)), np.can_cast('U3', ('U', []))",
+    "np.array(['a', 'bc'], 'T').astype(('S', []))",
+    "np._core.multiarray.scalar(np.dtype([]))",
     # Classes that extend the type of a scalar and have another base before it.
     "class M(float):\n    pass\nclass A(M, np.float64):\n    pass\nnp.dtype(A), np.array(A(1.5))",
     "class M(str):\n    pass\nclass A(M, np.str_):\n    pass\nnp.dtype(A), np.array(A('ab'))",
@@ -78,6 +92,9 @@ CASES = [
     "    __array_interface__ = {'typestr': '<f8', 'shape': (2,), 'data': b'', 'offset': 'x', 'strides': ()}\n"
     "np.array(A())",
     "class A:\n    __array_interface__ = {'typestr': 'S0', 'shape': (2,), 'data': (0, False)}\nnp.array(A())",
+    "np.frombuffer(b'abcdefgh', count=2**63 - 1)",
+    "np.zeros(2, device='\\udc80')",
+    "np._core.multiarray._reconstruct(None, (0,), b'b')",
     # Ranges.
     "np.arange(2 ** 63)",
     "np.arange('2001', '2002', dtype='>M8[M]')",

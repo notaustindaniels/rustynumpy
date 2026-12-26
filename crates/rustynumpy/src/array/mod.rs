@@ -3,7 +3,7 @@
 #![allow(unsafe_code)]
 
 mod convert;
-mod fmt;
+pub(crate) mod fmt;
 mod index;
 mod layout;
 mod memory;

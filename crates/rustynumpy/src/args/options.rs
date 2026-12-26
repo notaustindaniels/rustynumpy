@@ -31,16 +31,19 @@ use rustynumpy_core as engine;
 /// | `some_integer` | any integer | `Option<isize>` |
 /// | `shape` | `impl IntoShape` | `Dims`, without any by default |
 /// | `axes` | `impl IntoAxes` | `Axes` |
+/// | `some_shape` | `impl IntoShape` | `Option<Dims>` |
 /// | `dtype` | `impl IntoDType` | [`GivenDType`]: use its method `get` |
 /// | `array` | `impl ArrayLike` | `Option<Array>` |
+/// | `masked` | `impl MaskedLike` | `Option<MaskedArray>` |
 /// | `number` | a number, or an array with one element | `Option<Single>` |
 /// | `per_axis` | `impl PerAxis`: something for all axes, or for each | `Option<AxisValues>` |
 /// | `hidden`, `hidden(T)` | (there is no method) | `bool`, `T` |
 ///
 /// `Reduce from axes { .. }` makes it possible to give the axes directly instead of the
 /// options. There must be a field `axis: axes` for that. `from dtype` does the same for a field
-/// `dtype: dtype`, and `from integer(k)`, `from array(weights)`, `from number(nan)`,
-/// `from shape(s)`, `from per_axis(bins)` and `from value(order: Order)` for a field of any name.
+/// `dtype: dtype`, and `from integer(k)`, `from array(weights)`, `from masked(y)`,
+/// `from number(nan)`, `from shape(s)`, `from per_axis(bins)` and `from value(order: Order)` for a
+/// field of any name.
 /// `from into(ord: NormOrder)` accepts whatever this type can be made from, which has to include
 /// `()`.
 ///
@@ -96,8 +99,10 @@ macro_rules! options {
     (@type some_integer) => { Option<isize> };
     (@type shape) => { rustynumpy_core::dims::Dims };
     (@type axes) => { $crate::args::Axes };
+    (@type some_shape) => { Option<rustynumpy_core::dims::Dims> };
     (@type dtype) => { $crate::args::GivenDType };
     (@type array) => { Option<$crate::Array> };
+    (@type masked) => { Option<$crate::ma::MaskedArray> };
     (@type number) => { Option<$crate::args::Single> };
     (@type per_axis) => { Option<$crate::args::AxisValues> };
     (@type hidden) => { bool };
@@ -143,6 +148,15 @@ macro_rules! options {
         $crate::args::options::options! { @from [] $Name }
 
         impl<A: $crate::ArrayLike> From<A> for $Name {
+            fn from($field: A) -> Self {
+                Self::new().$field($field)
+            }
+        }
+    };
+    (@from [masked($field:ident)] $Name:ident) => {
+        $crate::args::options::options! { @from [] $Name }
+
+        impl<A: $crate::ma::MaskedLike> From<A> for $Name {
             fn from($field: A) -> Self {
                 Self::new().$field($field)
             }
@@ -246,6 +260,12 @@ macro_rules! options {
             Self { $field: $field.into_axes(), ..self }
         }
     };
+    (@method some_shape $(#[$doc:meta])* $field:ident) => {
+        $(#[$doc])*
+        pub fn $field(self, $field: impl $crate::args::IntoShape) -> Self {
+            Self { $field: Some($field.into_shape().0), ..self }
+        }
+    };
     (@method dtype $(#[$doc:meta])* $field:ident) => {
         $(#[$doc])*
         pub fn $field(self, $field: impl $crate::IntoDType) -> Self {
@@ -255,7 +275,13 @@ macro_rules! options {
     (@method array $(#[$doc:meta])* $field:ident) => {
         $(#[$doc])*
         pub fn $field(self, $field: impl $crate::ArrayLike) -> Self {
-            Self { $field: Some($field.asarray().into_owned()), ..self }
+            Self { $field: Some($field.operand().into_array()), ..self }
+        }
+    };
+    (@method masked $(#[$doc:meta])* $field:ident) => {
+        $(#[$doc])*
+        pub fn $field(self, $field: impl $crate::ma::MaskedLike) -> Self {
+            Self { $field: Some($field.argument().into_masked_array()), ..self }
         }
     };
     (@method number $(#[$doc:meta])* $field:ident) => {
@@ -309,7 +335,7 @@ impl Single {
     pub fn new(operand: Operand<'_>) -> Single {
         match operand {
             Operand::Number(number) => Single::Number(number),
-            operand => Single::Array(operand.into_view().into_owned()),
+            operand => Single::Array(operand.into_array()),
         }
     }
 

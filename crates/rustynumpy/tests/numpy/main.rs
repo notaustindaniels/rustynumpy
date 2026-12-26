@@ -24,6 +24,7 @@
 mod harness;
 
 mod array_utils;
+mod bit_generators;
 mod creation;
 mod datetimes;
 mod einsum;
@@ -38,6 +39,8 @@ mod limits;
 mod linalg;
 mod logic;
 mod ma;
+mod ma_functions;
+mod ma_fuzz;
 mod manipulation;
 mod mathematics;
 mod nanfunctions;
@@ -47,6 +50,7 @@ mod polynomial;
 mod printing;
 mod products;
 mod random;
+mod random_state;
 mod rec;
 mod recfunctions;
 mod reductions;

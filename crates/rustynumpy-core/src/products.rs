@@ -76,9 +76,14 @@ pub fn is_multiplication(a: &RawArray, b: &RawArray) -> bool {
     (a.ndim() == 0 || b.ndim() == 0) && !uses_blas(a, b)
 }
 
-fn uses_blas(a: &RawArray, b: &RawArray) -> bool {
+/// Whether BLAS has functions for a type.
+fn is_blas_type(num: TypeNum) -> bool {
     use TypeNum::*;
-    a.ndim() <= 2 && b.ndim() <= 2 && matches!(a.dtype.num(), Float | Double | CFloat | CDouble)
+    matches!(num, Float | Double | CFloat | CDouble)
+}
+
+fn uses_blas(a: &RawArray, b: &RawArray) -> bool {
+    a.ndim() <= 2 && b.ndim() <= 2 && is_blas_type(a.dtype.num())
 }
 
 /// Whether `dot(a, b)` treats `b` as the first operand when it chooses the class of the
@@ -230,8 +235,8 @@ pub unsafe fn dot_into(a: &RawArray, b: &RawArray, out: &RawArray) -> Result<()>
 /// for each element of the result. It is faster, because it goes through both matrices in
 /// the order in which their elements are stored.
 fn matrix_loop(num: TypeNum) -> Option<Kernel> {
-    if num.is_object() {
-        // It treats missing objects differently.
+    if num.is_object() || is_blas_type(num) {
+        // It treats missing objects differently, and BLAS adds the terms in another order.
         return None;
     }
     let code = num.char() as char;

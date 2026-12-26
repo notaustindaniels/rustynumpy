@@ -55,6 +55,8 @@
     "names = np.array([['b', 'a'], ['a', 'b'], ['b', 'a']])": {"dtype":"<U1","shape":[3,2],"data":["b","a","a","b","b","a"]},
     "np.unique(names, axis=0)": {"dtype":"<U1","shape":[2,2],"data":["a","b","b","a"]},
     "np.unique(a, axis=3)": {"error":"AxisError","message":"axis 3 is out of bounds for array of dimension 3"},
+    "text = np.array([['a', 'b']], 'T')": {"dtype":"T","shape":[1,2],"data":["a","b"]},
+    "np.unique(text, axis=0)": {"error":"TypeError","message":"The axis argument to unique is not supported for dtype StringDType()"},
     "np.unique([1, 2], axis=1)": {"error":"AxisError","message":"axis 1 is out of bounds for array of dimension 1"}
   },
   "two_sets": {

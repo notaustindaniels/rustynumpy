@@ -1,0 +1,66 @@
+# Handover, 26 December 2026
+
+NumPy was ported to Rust twice at the same time, on this branch and on `claude/affectionate-cannon-uylwrt`, by two
+sessions that did not know of each other. Only one of them goes on. This file says what this branch has, what is not
+finished, and what is worth taking from the other one, whose own notes are in its `docs/HANDOVER.md`.
+
+## What is here
+
+| | |
+| --- | --- |
+| `crates/rnp-*` | numeric kernels without arrays: math, sorting, FFT, linear algebra, random numbers, formatting of numbers, dates, text |
+| `crates/rustynumpy-core` | the array engine without Python |
+| `crates/rustynumpy-python`, `python/` | the extension that replaces NumPy's compiled modules, and NumPy's own Python files on top of it |
+| `crates/rustynumpy` | the safe library for Rust |
+| `tools`, `tests` | NumPy's test suite, comparisons with the real NumPy, speed, crash tests |
+
+[ARCHITECTURE.md](ARCHITECTURE.md) explains the engine, [EXTENSION.md](EXTENSION.md) the extension,
+[RUST_API.md](RUST_API.md) the rules of the library, and [DEVIATIONS.md](DEVIATIONS.md) what differs from NumPy on
+purpose.
+
+## How to work on it
+
+```sh
+python3 tools/dev.py build                      # the extension; --profile release for speed
+python3 tools/numpy_tests.py prepare && python3 tools/numpy_tests.py run && python3 tools/numpy_tests.py compare
+python3 tools/dev.py python tests/differential/compare.py cases          # recorded snippets
+python3 tools/dev.py python tests/differential/compare.py fuzz ufuncs    # random programs; see `areas/`
+python3 tools/dev.py python tests/memory/run.py                          # Python code that changes arrays in use
+cargo test --workspace --exclude rustynumpy-python
+```
+
+`cargo check` does not find everything that a build of the extension does (constants in generic functions), and some
+errors only show with `--profile release`. So build both before a change counts as done.
+
+## Rules for the extension that are easy to break
+
+* Python code can run in most operations: `__float__`, `__index__`, `__array_finalize__`, `__buffer__`, destructors. It
+  can resize the array in use, or change its shape or dtype. NumPy crashes then. Here, arrays keep their old memory while
+  a call is running or somebody can know the address (`array/storage.rs`, `support/calls.rs`).
+* Look at an array once, after the last Python code has run (`Checked`), and read an element with a reference right
+  before it is used.
+* Check an index whenever it is read. Another thread may have changed it since the last check.
+* `Pinned` counts who remembers the address of an array. Whoever gives up such a reference has to go through it.
+
+## What is not finished
+
+* The crash tests that still fail are listed below. Their programs are in the commit that this file's commit has as a
+  second parent (`git show COMMIT --stat`), so that they are on GitHub without being part of the project.
+* The third parent is a change that did not fit any more: with it, classes derived from `ndarray` see the copies that
+  functions of the engine make (`__array_finalize__`).
+* Linear algebra ends the process if there is no memory left for its work arrays, instead of raising a `MemoryError`.
+* Of the public names of NumPy, the Rust library lacks about 90. Most of them make sense in Python only. `argmax`,
+  `argmin`, `ndim`, `shape` and `size` exist as methods; `matrix`, `memmap`, `vectorize` and `nditer` do not exist.
+* The library needs a review of its documentation, and examples. `docs/COMPATIBILITY.md` is written by
+  `tools/numpy_tests.py report --write`.
+* It has never run on macOS or Windows; it only has been compiled for them. The workflow for GitHub has never run.
+* Left out on purpose: the C API for compiled extensions such as SciPy or pandas, f2py, `_simd`, and a `longdouble` that
+  is longer than a `double`.
+
+## What to take from the other branch
+
+* `crates/*/tests/golden/*.jsonl.gz`: 855,978 calls with the results of NumPy 2.5.3, which do not depend on its code. A
+  program that replays them with this port would be the best next test.
+* Section 11 of its `docs/ARCHITECTURE.md`: 55 differences from NumPy, most of them mistakes of NumPy. Each is a call that
+  is worth trying here.
+* It needs Rust 1.101.0 or newer, because the owner of the project wants that. This branch still allows 1.89.

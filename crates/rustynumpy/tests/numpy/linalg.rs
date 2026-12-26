@@ -265,8 +265,8 @@ fn eigenvalues() {
 #[test]
 fn decompositions() {
     let t = test!(decompositions);
-    let a = t.given("a = rng.normal(size=(2, 3, 3))");
-    let z = t.given("z = a[0] + 1j * a[1]");
+    let _a = t.given("a = rng.normal(size=(2, 3, 3))");
+    let _z = t.given("z = a[0] + 1j * a[1]");
     let p = t.given("p = a @ a.swapaxes(1, 2)");
     let q = t.given("q = z @ z.conj().T");
     t.check_close("np.linalg.cholesky(p)", linalg::cholesky(&p, ()));

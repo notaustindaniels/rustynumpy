@@ -9,6 +9,7 @@ Each of these functions makes code of one sort, which ``fuzz scalars.NAME`` runs
     text            str, repr, format with all specs, %, also with other print options
     method          what scalars share with arrays, and what only numbers have
     attribute       real, dtype, T, data, ...
+    inherited       all of this for instances of classes that inherit from the types
 """
 
 import values as v
@@ -80,8 +81,8 @@ CONVERSIONS = [
 ]  # fmt: skip
 
 
-def conversion(rng):
-    x = v.scalar(rng) if rng.random() < 0.8 else v.any_scalar(rng)
+def conversion(rng, x=None):
+    x = x or (v.scalar(rng) if rng.random() < 0.8 else v.any_scalar(rng))
     template = rng.choice(CONVERSIONS)
     return template.replace("{0}", "{}").replace("{}", x).replace("{{", "{").replace("}}", "}")
 
@@ -202,11 +203,11 @@ STATIC = [
 ]  # fmt: skip
 
 
-def method(rng):
-    if rng.random() < 0.03:
+def method(rng, x=None):
+    if not x and rng.random() < 0.03:
         text = rng.choice(["'0x1.8p3'", "'1.5'", "'spam'", "'-inf'", "3", "'1'"])
         return rng.choice(STATIC).replace("{}", text)
-    x = v.scalar(rng) if rng.random() < 0.7 else v.any_scalar(rng)
+    x = x or (v.scalar(rng) if rng.random() < 0.7 else v.any_scalar(rng))
     names = METHODS if rng.random() < 0.97 else TEXT_METHODS
     return f"x = {x}\nx.{rng.choice(names)}"
 
@@ -219,14 +220,66 @@ ATTRIBUTES = """
 """.split()
 
 
-def attribute(rng):
-    x = v.scalar(rng) if rng.random() < 0.7 else v.any_scalar(rng)
+def attribute(rng, x=None):
+    x = x or (v.scalar(rng) if rng.random() < 0.7 else v.any_scalar(rng))
     name = rng.choice(ATTRIBUTES)
     if rng.random() < 0.1 and name.isidentifier():
         return f"x = {x}\nx.{name} = 1\nx"
     if name == "flat":
         return f"list({x}.flat)"
     return f"{x}.{name}"
+
+
+BASES = {
+    "float64": ["1.5", "-2", "'nan'"],
+    "float32": ["2.5", "3e10"],
+    "float16": ["0.5"],
+    "int64": ["7", "-1"],
+    "int8": ["100"],
+    "uint8": ["200"],
+    "longlong": ["3"],
+    "complex128": ["1 + 2j", "3"],
+    "complex64": ["2 - 1j"],
+    "str_": ["'ab'", "'12'", "''"],
+    "bytes_": ["b'ab'", "b'7'"],
+    "datetime64": ["'2000-01-01'", "'NaT'"],
+    "timedelta64": ["5, 's'", "3"],
+    "void": ["b'abcd'", "3"],
+}
+BODIES = [
+    "pass",
+    "__slots__ = ()",
+    "__array_priority__ = 1e9",
+    "def __str__(self): return 'S'",
+    "def __repr__(self): return 'R'",
+    "def __format__(self, spec): return 'F' + spec",
+    "def __float__(self): return 10.0\n    def __int__(self): return 11\n    def __index__(self): return 12",
+    "def __complex__(self): return 13j\n    def __bool__(self): return False",
+    "def __eq__(self, other): return 'eq'\n    def __lt__(self, other): return 'lt'\n    def __hash__(self): return 5",
+    "def __eq__(self, other): return NotImplemented",
+    "def __add__(self, other): return 'add', type(other)\n    def __radd__(self, other): return 'radd', type(other)",
+    "def __add__(self, other): return NotImplemented\n    def __rmul__(self, other): return NotImplemented",
+    "def __array__(self, dtype=None, copy=None): return np.array('other')",
+    "def __array_wrap__(self, *args): return 'wrapped', args",
+    "def item(self, *args): return 'item'\n    shape = 'shape'",
+    "def __getitem__(self, index): return 'got' if index == 0 else super().__getitem__(index)",
+    "def __new__(cls, *args):\n        self = super().__new__(cls, *args)\n        self.name = args\n        return self",
+]
+
+
+def inherited(rng):
+    base = rng.choice(list(BASES))
+    before = f"class C(np.{base}):\n    {rng.choice(BODIES)}\n"
+    c = f"C({rng.choice(BASES[base])})"
+    chosen = rng.random()
+    if chosen < 0.65:
+        return before + rng.choice([conversion, conversion, method, attribute])(rng, c)
+    if chosen < 0.75:
+        x = rng.choice(["np.array([c])", "np.array([c], 'U3')", "np.array(c, 'O')", "np.full(2, c)", "np.result_type(c)"])
+        return f"{before}c = {c}\n{x}, getattr(c, '__dict__', None)"
+    operands = [c, rng.choice([operand(rng), c, "C()"])]
+    rng.shuffle(operands)
+    return f"{before}{operands[0]} {rng.choice([*ARITHMETIC, *COMPARISONS])} {operands[1]}"
 
 
 FAMILIES = {
@@ -237,6 +290,7 @@ FAMILIES = {
     text: 12,
     method: 15,
     attribute: 4,
+    inherited: 10,
 }
 
 

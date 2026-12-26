@@ -231,6 +231,8 @@ pub fn from_scalar_type<'py>(ty: &Bound<'py, PyType>) -> PyResult<Descr<'py>> {
     if let Some(Some(class)) = class_of_type(ptr) {
         return Ok(PyDescr::builtin(py, class.default_num()));
     }
+    // A metaclass can put anything there, even the class itself once more.
+    let _guard = Recursion::enter(py, c" while looking for the dtype of a class")?;
     match ty.mro().iter().nth(1) {
         Some(parent) => from_scalar_type(parent.cast::<PyType>()?),
         None => Ok(PyDescr::builtin(py, TypeNum::Object)),
@@ -244,7 +246,9 @@ static TYPE_DICT: Mutex<Option<Py<PyDict>>> = Mutex::new(None);
 pub fn set_type_dict<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let [dict] = args.exactly("set_typeDict")?;
     let dict = dict.cast::<PyDict>()?.clone().unbind();
-    *TYPE_DICT.lock().expect("not poisoned") = Some(dict);
+    let old = TYPE_DICT.lock().expect("not poisoned").replace(dict);
+    // What it contains can run code when it is released, which might need the lock.
+    drop(old);
     Ok(py.None().into_bound(py))
 }
 
@@ -289,6 +293,9 @@ fn from_str<'py>(obj: &Bound<'py, PyString>, align: bool) -> PyResult<Descr<'py>
         return not_understood();
     };
     if let Some(item) = dict.get_item(obj)? {
+        // Two names can stand for each other. NumPy crashes then.
+        let context = c" while trying to convert the given data type from a string";
+        let _guard = Recursion::enter(py, context)?;
         return from_object(&item, align);
     }
     if is_removed(text) {
@@ -315,8 +322,7 @@ fn char_dtype() -> DType {
 
 /// Whether an argument is an integer in the sense of `PyArray_IsScalar(Integer)`.
 fn is_integer_scalar(obj: &Obj<'_>) -> bool {
-    // SAFETY: a type check on a live object.
-    unsafe { ffi::PyObject_TypeCheck(obj.as_ptr(), scalar::INTEGER.as_ptr()) != 0 }
+    scalar::INTEGER.is_type_of(obj)
 }
 
 /// `PyArray_IsIntegerScalar`
@@ -552,16 +558,8 @@ fn from_dict<'py>(dict: &Obj<'py>, align: bool) -> PyResult<Descr<'py>> {
             ));
         }
     }
-    let n = match n {
-        Ok(n) => n,
-        Err(no_len) => {
-            names.try_iter()?;
-            // Names of fields that do not exist, for NumPy.
-            return Err(no_len);
-        }
-    };
     let mut builder = StructBuilder::new(align);
-    for i in 0..n {
+    for i in 0..n.as_ref().map_or(0, |n| *n) {
         let title = titles
             .as_ref()
             .and_then(|titles| titles.get_item(i).ok())
@@ -584,6 +582,11 @@ fn from_dict<'py>(dict: &Obj<'py>, align: bool) -> PyResult<Descr<'py>> {
                 name().map_err(foreign)
             })
             .or_raise()?;
+    }
+    // Finally the names become a tuple. If they have no length, there are no fields for them.
+    let first = names.try_iter()?.next().transpose()?;
+    if let (Err(no_len), Some(_)) = (n, first) {
+        return Err(no_len);
     }
     let itemsize = || {
         entry("itemsize")
@@ -865,8 +868,11 @@ pub fn string_dtype(na_object: Option<&Obj<'_>>, coerce: bool) -> PyResult<DType
     } else {
         Missing::from_object(object).or_raise()?
     };
-    let repr = na.repr()?.to_string_lossy().into_owned();
-    let info =
-        VStringInfo::new(missing, coerce, &repr).with_missing_name(&na.str()?.to_string_lossy());
-    Ok(DType::vstring(info))
+    // Casts to other types write this text for missing values.
+    let text = na.str()?;
+    let name = text.to_str()?;
+    // Only error messages of the engine show this one, so it does not matter if there is none.
+    let repr = na.repr().map(|repr| repr.to_string_lossy().into_owned());
+    let info = VStringInfo::new(missing, coerce, repr.as_deref().unwrap_or(name));
+    Ok(DType::vstring(info.with_missing_name(name)))
 }

@@ -35,7 +35,7 @@ pub use structs::StructBuilder;
 pub use typenum::TypeNum;
 
 use crate::dims::{Dims, MAXDIMS, checked_product};
-use crate::error::{Error, Result};
+use crate::error::{Error, ErrorKind, Result};
 use crate::flags::{Casting, bit_flags};
 use crate::object::HostObject;
 use crate::vstring::VStringInfo;
@@ -331,8 +331,52 @@ pub struct Descr {
     union_fields: Option<Box<[Field]>>,
     ext: Option<Ext>,
     host: HostSlot,
+    nested: Nested,
     /// Whether this is one of [`BUILTINS`].
     is_builtin: bool,
+}
+
+/// How many dtypes can be nested in each other. A struct of numbers has two levels.
+///
+/// Many functions call themselves for the parts of a dtype, and could use up the stack otherwise.
+/// NumPy has no limit, and crashes with some thousand levels.
+pub const MAX_LEVELS: u32 = 100;
+
+/// What a dtype has because of others that it contains.
+#[derive(Clone, Copy, Default)]
+struct Nested {
+    levels: u32,
+    /// The size of the [canonical form](DType::to_native). It is larger than the dtype itself if
+    /// fields overlap.
+    packed: usize,
+}
+
+impl Nested {
+    fn of(descr: &Descr) -> Nested {
+        let deepest = |fields: &[Field]| fields.iter().map(|f| f.dtype.0.nested.levels).max();
+        let (mut inner, packed) = match &descr.detail {
+            Detail::Subarray { base, shape } => {
+                let Nested { levels, packed } = base.0.nested;
+                let items = crate::dims::product(shape) as usize;
+                (levels, packed.saturating_mul(items))
+            }
+            Detail::Struct { fields } => {
+                let aligned = descr.flags.contains(ItemFlags::ALIGNED_STRUCT);
+                let sizes = fields.iter().map(|field| {
+                    let alignment = if aligned { field.dtype.alignment() } else { 1 };
+                    (field.dtype.0.nested.packed, alignment.max(1))
+                });
+                let packed = structs::packed_size(sizes).unwrap_or(usize::MAX);
+                (deepest(fields).unwrap_or(0), packed)
+            }
+            _ => (0, descr.itemsize),
+        };
+        if let Some(fields) = &descr.union_fields {
+            inner = deepest(fields).unwrap_or(0).max(inner);
+        }
+        let levels = inner.saturating_add(1);
+        Nested { levels, packed }
+    }
 }
 
 /// The parts of a dtype that can contain other dtypes.
@@ -344,8 +388,8 @@ thread_local! {
 }
 
 impl Drop for Descr {
-    /// Drops the levels of nested dtypes one after the other. A chain of a hundred
-    /// thousand subarrays of subarrays would overflow the stack otherwise.
+    /// Drops the levels of nested dtypes one after the other. Objects of the host can refer to
+    /// further dtypes, and dropping such a chain would overflow the stack otherwise.
     fn drop(&mut self) {
         if self.ext.is_none()
             && self.union_fields.is_none()
@@ -448,8 +492,22 @@ static BUILTINS: LazyLock<Vec<DType>> = LazyLock::new(|| {
 static VSTRING: LazyLock<DType> = LazyLock::new(|| DType::vstring(VStringInfo::default()));
 
 impl DType {
-    fn from_descr(descr: Descr) -> DType {
+    fn from_descr(mut descr: Descr) -> DType {
+        descr.nested = Nested::of(&descr);
         DType(ManuallyDrop::new(Arc::new(descr)))
+    }
+
+    /// The dtype if it is not nested too deeply, and if its canonical form is not too large. Every
+    /// function that puts dtypes together has to ask for this, unless the result is nested like
+    /// what it was made from.
+    fn checked(self) -> Result<DType> {
+        let Nested { levels, packed } = self.0.nested;
+        if levels > MAX_LEVELS {
+            let message = format!("dtypes cannot be nested in more than {MAX_LEVELS} levels");
+            return Err(Error::new(ErrorKind::Recursion, message));
+        }
+        structs::checked_size(packed)?;
+        Ok(self)
     }
 
     fn new_builtin(num: TypeNum) -> DType {
@@ -483,6 +541,7 @@ impl DType {
             union_fields: None,
             ext: None,
             host: HostSlot::default(),
+            nested: Nested::default(),
             is_builtin: false,
         })
     }
@@ -505,6 +564,7 @@ impl DType {
             union_fields: None,
             ext: None,
             host: HostSlot::default(),
+            nested: Nested::default(),
             // The registry keeps it forever.
             is_builtin: true,
         })
@@ -619,7 +679,7 @@ impl DType {
                 size <= i32::MAX as usize && checked_product(shape) <= Some(i32::MAX as isize)
             })
             .ok_or_else(|| invalid(": dtype size in bytes must fit into a C int."))?;
-        Ok(DType::from_descr(Descr {
+        DType::from_descr(Descr {
             num: TypeNum::Void,
             byteorder: ByteOrder::NotApplicable,
             flags: base.flags(),
@@ -632,24 +692,27 @@ impl DType {
             union_fields: None,
             ext: None,
             host: HostSlot::default(),
+            nested: Nested::default(),
             is_builtin: false,
-        }))
+        })
+        .checked()
     }
 
     /// The same block with another element type.
     fn with_subarray_base(&self, base: DType, shape: &Dims) -> DType {
-        let items = crate::dims::product(shape) as usize;
         let mut descr = self.to_descr();
-        // The size of an empty block can be anything, as in `np.dtype((('i4', 0), 5))`.
-        if items > 0 {
-            descr.itemsize = items * base.itemsize();
-        }
+        descr.itemsize = crate::dims::product(shape) as usize * base.itemsize();
         descr.alignment = base.alignment();
         descr.flags = base.flags();
         descr.detail = Detail::Subarray {
             base,
             shape: shape.clone(),
         };
+        // They came from a dtype of the old size.
+        let size = descr.itemsize;
+        descr
+            .union_fields
+            .take_if(|fields| !structs::are_inside(fields, size));
         DType::from_descr(descr)
     }
 
@@ -665,6 +728,7 @@ impl DType {
             union_fields: d.union_fields.clone(),
             ext: d.ext.clone(),
             host: HostSlot::default(),
+            nested: Nested::default(),
             is_builtin: false,
         }
     }
@@ -674,8 +738,7 @@ impl DType {
         DType::from_descr(self.to_descr())
     }
 
-    /// Same dtype with another element size, for strings, raw bytes and subarrays. Subarrays may
-    /// have unused bytes after their items, as in `np.dtype((('i4', 0), 5))`.
+    /// Same dtype with another element size, for strings and raw bytes.
     ///
     /// # Panics
     /// If elements cannot have this size.
@@ -683,17 +746,23 @@ impl DType {
         if self.itemsize() == itemsize {
             return self.clone();
         }
-        let is_possible = match &self.0.detail {
-            Detail::Plain => self.num().is_flexible(),
-            Detail::Subarray { base, shape } => {
-                crate::dims::product(shape) as usize * base.itemsize() <= itemsize
-            }
-            _ => false,
-        };
-        assert!(is_possible, "{self:?} cannot have {itemsize} bytes");
+        assert!(
+            self.has_any_size() && itemsize.is_multiple_of(self.unit()),
+            "{self:?} cannot have {itemsize} bytes"
+        );
         let mut descr = self.to_descr();
         descr.itemsize = itemsize;
         DType::from_descr(descr)
+    }
+
+    /// The dtype of a new array for elements of this one: text without a size gets room for one
+    /// character (`PyArray_NewFromDescr`).
+    pub fn of_new_array(&self) -> DType {
+        match self.num() {
+            TypeNum::String if self.is_unsized() => self.with_itemsize(1),
+            TypeNum::Unicode if self.is_unsized() => self.with_itemsize(4),
+            _ => self.clone(),
+        }
     }
 
     /// Always a new instance, even for the unit that the builtin dtype has.
@@ -915,10 +984,26 @@ impl DType {
         self.0.flags.contains(ItemFlags::NEEDS_INIT)
     }
 
-    /// `S0`, `U0` or `V0`: a request to find the size from the data
-    /// (`PyDataType_ISUNSIZED`). True for empty sub-arrays as well.
+    /// Whether this is text or raw bytes, whose elements can have any size.
+    fn has_any_size(&self) -> bool {
+        self.num().is_flexible() && matches!(self.0.detail, Detail::Plain)
+    }
+
+    /// What the size of an element must be a multiple of: the size of a character.
+    fn unit(&self) -> usize {
+        if self.num() == TypeNum::Unicode { 4 } else { 1 }
+    }
+
+    /// `S0`, `U0` or `V0`: a request to find the size from the data. False if there is a list of
+    /// fields, even an empty one.
     pub fn is_unsized(&self) -> bool {
-        self.itemsize() == 0 && self.num().is_flexible() && !self.has_fields()
+        self.itemsize() == 0 && self.has_any_size() && self.any_fields().is_none()
+    }
+
+    /// `PyDataType_ISUNSIZED`. This is true for empty sub-arrays as well, but they do not get
+    /// another size here.
+    pub fn looks_unsized(&self) -> bool {
+        self.is_unsized() || self.itemsize() == 0 && self.has_subarray()
     }
 
     /// The fields if this is a structured dtype (even with zero fields).
@@ -1056,6 +1141,18 @@ mod tests {
     use super::*;
     use std::panic::{AssertUnwindSafe, catch_unwind};
 
+    #[test]
+    fn strings_without_a_size() {
+        let dt = |text: &str| text.parse::<DType>().unwrap();
+        for (text, itemsize) in [("S", 1), ("U", 4), ("V", 0), ("S3", 3), ("f8", 8)] {
+            assert_eq!(dt(text).of_new_array().itemsize(), itemsize);
+        }
+        assert!(dt("S").is_unsized() && dt("V").is_unsized() && !dt("S3").is_unsized());
+        let no_fields = DType::structured([] as [(&str, DType); 0], false).unwrap();
+        let text = dt("S").with_fields_of(&no_fields).unwrap();
+        assert!(!text.is_unsized() && text.of_new_array().itemsize() == 0);
+    }
+
     /// Safe code cannot make a dtype whose elements do not have what its type needs.
     #[test]
     fn properties_that_cannot_change() {
@@ -1064,9 +1161,12 @@ mod tests {
         assert_eq!(dt("f8").with_itemsize(8), dt("f8"));
         let structured = || DType::structured([("a", dt("i4")), ("b", dt("O"))], false).unwrap();
         let subarray = || DType::subarray(dt("f8"), &[2]).unwrap();
-        let cases: [(&dyn Fn() -> DType, usize); 4] = [
+        let empty = || DType::subarray(dt("i4"), &[0]).unwrap();
+        let cases: [(&dyn Fn() -> DType, usize); 6] = [
             (&|| dt("f8"), 1),
             (&|| dt("T"), 32),
+            (&|| dt("U"), 6),
+            (&empty, 64),
             (&structured, 4),
             (&subarray, 8),
         ];
@@ -1170,10 +1270,10 @@ mod tests {
         fn build_and_drop(nest: fn(DType) -> DType) {
             let mut dtype = DType::of::<i32>();
             let mut kept = None;
-            for level in 0..100_000 {
+            for level in 1..MAX_LEVELS {
                 dtype = nest(dtype);
                 // A second owner in the middle: dropping has to stop and to go on later.
-                if level == 50_000 {
+                if level == MAX_LEVELS / 2 {
                     kept = Some(dtype.clone());
                 }
             }
@@ -1181,7 +1281,7 @@ mod tests {
             assert!(kept.is_some());
         }
         std::thread::Builder::new()
-            .stack_size(256 * 1024)
+            .stack_size(32 * 1024)
             .spawn(|| {
                 build_and_drop(|dtype| DType::subarray(dtype, &[1]).unwrap());
                 build_and_drop(|dtype| DType::structured([("a", dtype)], false).unwrap());
@@ -1209,10 +1309,9 @@ mod tests {
         let single = DType::block(float.clone(), &[]).unwrap();
         let (base, shape) = single.subarray_info().unwrap();
         assert_eq!((base, shape.len(), single.itemsize()), (&float, 0, 4));
-        // An empty block keeps the size that it was given.
-        let empty = DType::parse(">f4").and_then(|base| DType::block(base, &[0]));
-        let empty = empty.unwrap().with_itemsize(5);
-        assert_eq!(empty.to_native().itemsize(), 5);
+        let empty = DType::block(DType::parse(">f4").unwrap(), &[0]).unwrap();
+        assert_eq!((empty.itemsize(), empty.to_native().itemsize()), (0, 0));
+        assert!(empty.looks_unsized() && !empty.is_unsized());
 
         let message = |shape: &[isize]| {
             DType::subarray(DType::of::<f32>(), shape)

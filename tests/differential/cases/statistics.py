@@ -25,6 +25,8 @@ CASES = [
     "np.random.default_rng(1).standard_exponential(dtype='i4', method=np.arange(2))",
     "np.arange(3).compress(np.ma.array([1, 0, 2]))",
     "np.arange(3).compress(np.array([[1]]).view(Subclass))",
+    "np.array(['abc'], dtype=(np.str_, [])).dtype.itemsize",
+    "np.zeros(2, dtype=np.dtype((np.bytes_, [])))",
     # Masked elements of parameters are not checked, unless all of them are masked.
     "np.random.default_rng(1).normal(0, np.ma.array([-1.0, 1.0], mask=[1, 0]))",
     "np.random.default_rng(1).zipf(np.ma.array([2.0], mask=[1]))",
@@ -68,4 +70,80 @@ CASES = [
     "np.correlate(np.array([complex(np.inf, 1)]), [1])",
     # An order for which quicksort chooses bad pivots, until heapsort goes on.
     "i = np.arange(512)\na = np.append(i + i % 2 * 511, i * 2 + 1) // 3\nnp.argsort(a.astype('M8[s]'))",
+    # Writing to a result of np.broadcast_arrays warns once, if and where NumPy looks at the flag.
+    """
+a = np.broadcast_arrays(np.zeros(1), np.zeros(3))[0]
+np.take(np.arange(5.0), [0, 1, 2], out=a)
+[a, a.flags.num]
+""",
+    """
+a = np.broadcast_arrays(np.zeros((2, 3)), np.zeros((1, 1, 1)))[0]
+np.take(np.arange(6.0).reshape(1, 2, 3), [0], 0, a, "wrap")
+[a, a.flags.num]
+""",
+    "a = np.broadcast_arrays(np.zeros(1), np.zeros(3))[0]\nnp.take([1, 2], 0, out=a)",
+    "a = np.broadcast_arrays(np.zeros(1), np.zeros(3))[0]\nnp.choose([0, 1], [1, 2], a)",
+    """
+a = np.broadcast_arrays(np.zeros(1), np.zeros(3))[0]
+np.choose([0, 1, 0], [1.0, 2.0], a)
+[a, a.flags.num]
+""",
+    """
+a = np.broadcast_arrays(np.zeros(1), np.zeros(3))[0]
+np.concatenate([[1.0], [2.0, 3.0]], out=a)
+np.concatenate([[1.0], [2.0, 3.0]], axis=None, out=a)
+[a, a.flags.num]
+""",
+    "a = np.broadcast_arrays(np.zeros(1), np.zeros(3))[0]\nnp.concatenate([[1j], [2.0, 3.0]], axis=None, out=a)",
+    """
+a = np.broadcast_arrays(np.zeros((2, 1)), np.zeros((2, 3)))[0]
+np.add.at(a, ([0], [1]), 1.0)
+np.add.at(a, [0], 1.0)
+[a, a.flags.num]
+""",
+    "a = np.broadcast_arrays(np.zeros(1), np.zeros(3))[0]\nnp.add.at(a, [0, 1], a[:2])\na.flags.num",
+    "a = np.broadcast_arrays(np.zeros(1), np.zeros(3))[0]\na.flat = [1.0, 2.0]\n[a, a.flags.num]",
+    "a = np.broadcast_arrays(np.zeros(1), np.zeros(3))[0]\nnp.nditer([a, a], [], [['readwrite']] * 2)\na.flags.num",
+    """
+a = np.broadcast_arrays(np.zeros(1, "M8[D]"), np.zeros(3))[0]
+np.busday_offset("2024-01-01", [1, 2, 3], out=a)
+[a, a.flags.num]
+""",
+    # Subarrays whose elements overlap change places as a whole.
+    """
+a = np.broadcast_arrays(np.arange(3), np.zeros((2, 3)))[0]
+np.random.RandomState(1).shuffle(a.T)
+[a, a.flags.num]
+""",
+    """
+a = np.broadcast_arrays(np.arange(5), np.zeros((2, 5)))[0]
+np.random.default_rng(1).shuffle(a, axis=1)
+[a, a.flags.num]
+""",
+    # What CPython says about keywords depends on how it calls a function that takes none.
+    """
+def messages(obj):
+    for name in dir(type(obj)):
+        if name[0] != "_" and callable(getattr(type(obj), name)):
+            try:
+                getattr(obj, name)(unknown=1)
+            except TypeError as error:
+                yield str(error)
+
+a = np.ones((1, 1))
+objects = [a, a.view(np.recarray), np.float64(1), np.dtype("i4"), np.nditer(a), a.flat, np.broadcast(a, 1), np.add]
+[list(messages(obj)) for obj in objects]
+""",
+    "np.arange(3).conj(axis=0)",
+    "np.rec.array((2.5,)).conj(axis=0)",
+    "np.ma.array([1, 2]).transpose(axes=0)",
+    "a = np.arange(3)\na._set_shape(shape=3)",
+    "a = np.arange(3)\na.__array_finalize__()",
+    "np.float64.__class_getitem__(item=3)",
+    "np.dtype.__class_getitem__(1, 2)",
+    # Bytes are a shape, but have no product.
+    "np.random.RandomState(1).choice(5, b'x')",
+    "np.random.default_rng(1).choice([], np.bytes_(b'x'))",
+    "np.random.default_rng(1).integers(5, size=b'')",
+    "np.random.default_rng(1).random(b'\2\3')",
 ]

@@ -4,20 +4,28 @@
 
 use super::draw::{Bits, Param, all, draw, given, to_arrays};
 use super::integers::to_integer;
-use super::state::{Paired, Plain, locked, session, state};
-use super::{OrRaiseRandom, any_of, c_integer, dtype_of, elements, is_empty_size, np, product};
+use super::state::{Cached, Paired, Plain, locked, session, state};
+use super::{
+    OrRaiseRandom, any_of, c_integer, dtype_of, elements, is_empty_size, np, size_product,
+};
 use crate::array::ctors::{Wanted, as_array_of, ensure_array, from_any};
+use crate::array::flags::is_writeable;
 use crate::prelude::*;
 use crate::support::convert::{bool_arg, normalize_axis, python_int_arg, shape_arg};
 use crate::support::{type_name_of, warn_with};
 use pyo3::exceptions::{
     PyIndexError, PyNotImplementedError, PyOverflowError, PyTypeError, PyUserWarning, PyValueError,
 };
-use pyo3::types::{PyInt, PySlice};
+use pyo3::types::{PyFloat, PyInt, PySlice};
+use rustynumpy_core::overlap::{Overlap, solve_may_have_internal_overlap};
 use rustynumpy_core::random_kernels::bounded::{random_bytes, random_interval};
 use rustynumpy_core::random_kernels::constraints::{Constraint, check_triangular, kahan_sum};
-use rustynumpy_core::random_kernels::distributions::{random_triangular, random_uniform};
-use rustynumpy_core::random_kernels::legacy::legacy_random_hypergeometric;
+use rustynumpy_core::random_kernels::distributions::{
+    random_binomial, random_triangular, random_uniform,
+};
+use rustynumpy_core::random_kernels::legacy::{
+    legacy_random_binomial, legacy_random_hypergeometric,
+};
 use rustynumpy_core::random_kernels::sampling::{
     self, P_TOLERANCE_F16, P_TOLERANCE_F32, P_TOLERANCE_F64, check_nonzero_count, shuffle_raw,
     shuffle_with,
@@ -26,6 +34,7 @@ use rustynumpy_core::random_kernels::{
     ChoiceOptions, legacy_dirichlet, random_dirichlet, random_hypergeometric,
 };
 use rustynumpy_core::raw::{StridedLoop, contiguity};
+use std::ptr::null_mut;
 
 /// `isinstance(x, (int, np.integer))`
 pub fn is_integer(x: &Obj<'_>) -> PyResult<bool> {
@@ -121,13 +130,13 @@ pub fn uniform<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>, legacy: bool) -> PyRes
             Param::known(range, "high - low", range_constraint),
         ]);
     };
-    let range = ensure_array(&np(py)?.call_method1("subtract", (high, &low))?)?;
+    let range = ensure_array(&np(py)?.call_method1("subtract", (high.array, &low.array))?)?;
     let range = as_array_of(&range, &dtype_of::<f64>(), ArrayFlags::ALIGNED)?;
-    if !all(&range, |range| range.f().is_finite()) {
+    if !all(&range.raw(), |range| range.f().is_finite()) {
         return Err(PyOverflowError::new_err("Range exceeds valid bounds"));
     }
     sample([
-        Param::new(&low, "", any),
+        Param::new(&low.array, "", any),
         Param::new(&range, "high - low", range_constraint),
     ])
 }
@@ -153,15 +162,55 @@ pub fn triangular<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py
         return sample([left, mode, right].map(|param| Param::known(param, "", any)));
     };
     for (ufunc, a, b, problem) in [
-        ("greater", &left, &mode, "left > mode"),
-        ("greater", &mode, &right, "mode > right"),
-        ("equal", &left, &right, "left == right"),
+        ("greater", &left.array, &mode.array, "left > mode"),
+        ("greater", &mode.array, &right.array, "mode > right"),
+        ("equal", &left.array, &right.array, "left == right"),
     ] {
         if any_of(ufunc, a, b)? {
             return Err(PyValueError::new_err(problem));
         }
     }
-    sample([&left, &mode, &right].map(|param| Param::new(param, "", any)))
+    sample([&left, &mode, &right].map(|param| Param::new(&param.array, "", any)))
+}
+
+/// `binomial(n, p, size=None)`
+pub fn binomial<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>, legacy: bool) -> PyResult<Obj<'py>> {
+    let py = slf.py();
+    let ([n, p], [size]) = args.parse_cython("binomial", ["n", "p"], ["size"])?;
+    let for_n = if legacy {
+        Constraint::LegacyNonNegativeInboundsLong
+    } else {
+        Constraint::NonNegative
+    };
+    let params = |[p, n]: [_; 2]| {
+        [
+            Param::new(p, "p", Constraint::Bounded01),
+            Param::int64(n, "n", for_n),
+        ]
+    };
+    // Both numbers are converted before one of them is checked.
+    let given = params([p, n]);
+    let [p, n] = if let Some(arrays) = to_arrays(py, &given)? {
+        arrays.map(|converted| converted.array.into_any())
+    } else {
+        let [p, n] = &given;
+        let (p, n) = (p.double()?, n.integer()?);
+        [PyFloat::new(py, p).into_any(), PyInt::new(py, n).into_any()]
+    };
+    let random = if legacy {
+        legacy_random_binomial
+    } else {
+        random_binomial
+    };
+    let source = Cached(state(slf));
+    draw(
+        py,
+        &source,
+        size,
+        None,
+        params([&p, &n]),
+        |(rng, cache), [p, n]| random(rng, p.f(), n.i(), cache),
+    )
 }
 
 /// `hypergeometric(ngood, nbad, nsample, size=None)`
@@ -191,7 +240,8 @@ pub fn hypergeometric<'py>(
 
     // They are converted only once, because that can give a warning.
     let given = params(given);
-    let [good, bad, sample] = if let Some([good, bad, sample]) = to_arrays(py, &given)? {
+    let [good, bad, sample] = if let Some(arrays) = to_arrays(py, &given)? {
+        let [good, bad, sample] = arrays.map(|converted| converted.array);
         let max = PyInt::new(py, MAX).into_any();
         let is_large = |array: &Arr<'py>| any_of("greater_equal", array, &max);
         if !legacy && (is_large(&good)? || is_large(&bad)?) {
@@ -285,7 +335,7 @@ pub fn shuffle<'py>(
     let py = slf.py();
     let n = x.len()?;
     if let Ok(array) = x.cast::<PyArray>() {
-        if !array.flags().contains(ArrayFlags::WRITEABLE) {
+        if !is_writeable(array)? {
             return Err(PyValueError::new_err("array is read-only"));
         }
         let axis = match axis {
@@ -295,10 +345,13 @@ pub fn shuffle<'py>(
         if array.size() == 0 {
             return Ok(());
         }
-        return if array.is_base_class() {
+        // Whole subarrays have to change places if their elements overlap.
+        let overlaps =
+            array.ndim() > 1 && solve_may_have_internal_overlap(&array.raw(), 1) != Overlap::No;
+        return if array.is_base_class() && !overlaps {
             shuffle_array(slf, array, axis)
         } else {
-            shuffle_subclass(slf, array, axis, legacy)
+            shuffle_by_indexing(slf, array, axis, legacy)
         };
     }
 
@@ -350,6 +403,11 @@ fn user_warning(py: Python<'_>, message: &str) -> PyResult<()> {
 /// Shuffles the subarrays of a plain array along an axis.
 fn shuffle_array(slf: &Obj<'_>, array: &Arr<'_>, axis: usize) -> PyResult<()> {
     let raw = array.raw().detached();
+    if raw.dtype.has_refs() && solve_may_have_internal_overlap(&raw, 1) != Overlap::No {
+        // Then moving the bytes of the elements could lose some of the references. NumPy always
+        // assigns objects one by one.
+        return shuffle_by_indexing(slf, array, axis, false);
+    }
     let (mut shape, mut strides) = (raw.shape.clone(), raw.strides.clone());
     let (n, step) = (shape.remove(axis) as usize, strides.remove(axis));
     let itemsize = raw.dtype.itemsize();
@@ -389,8 +447,9 @@ fn shuffle_array(slf: &Obj<'_>, array: &Arr<'_>, axis: usize) -> PyResult<()> {
     })
 }
 
-/// Shuffles an instance of a subclass, which can have an opinion about indexing.
-fn shuffle_subclass<'py>(
+/// Shuffles an array with the same operations as NumPy. An instance of a subclass can have an
+/// opinion about indexing.
+fn shuffle_by_indexing<'py>(
     slf: &Obj<'py>,
     array: &Arr<'py>,
     axis: usize,
@@ -570,10 +629,10 @@ pub fn choice<'py>(slf: &Obj<'py>, args: Choice<'_, 'py>, legacy: bool) -> PyRes
     };
     let total = match size {
         None => 1,
-        Some(size) => match shape_arg(size) {
-            Ok(shape) => product(&shape),
+        Some(size) => match size_product(size) {
+            Some(product) => product,
             // What is wrong with the size is found when the array is made.
-            Err(_) => {
+            None => {
                 let kwargs = PyDict::new(py);
                 kwargs.set_item("dtype", np.getattr("intp")?)?;
                 np.call_method("prod", (size,), Some(&kwargs))?.extract()?
@@ -622,7 +681,7 @@ pub fn choice<'py>(slf: &Obj<'py>, args: Choice<'_, 'py>, legacy: bool) -> PyRes
     let shape = size.unwrap_or(&empty);
     let mut indices = if is_view && legacy {
         let population = slf.call_method1("permutation", (population,))?;
-        population.get_item(PySlice::new(py, 0, total, 1))?
+        first_items(&population, total as isize)?
     } else {
         let shape = if is_view {
             Dims::from_slice(&[total])
@@ -672,6 +731,18 @@ pub fn choice<'py>(slf: &Obj<'py>, args: Choice<'_, 'py>, legacy: bool) -> PyRes
     }
     let indices = ensure_array(&indices)?;
     a.call_method("take", (indices,), Some(&kwargs))
+}
+
+/// `obj[:count]`. `PySlice::new` of PyO3 0.30 never releases the integers that it makes.
+fn first_items<'py>(obj: &Obj<'py>, count: isize) -> PyResult<Obj<'py>> {
+    let py = obj.py();
+    let count = count.into_pyobject(py)?;
+    // SAFETY: returns a new reference or fails; null stands for `None`.
+    let slice = unsafe {
+        let slice = ffi::PySlice_New(null_mut(), count.as_ptr(), null_mut());
+        Bound::from_owned_ptr_or_err(py, slice)?
+    };
+    obj.get_item(slice)
 }
 
 /// Checks the argument `p` of `choice`. Also returns how far the sum may be off.

@@ -9,6 +9,7 @@ pub mod meta;
 pub mod methods;
 pub mod user;
 
+use crate::array::storage::release_part;
 use crate::casting::no_instance_error;
 use crate::prelude::*;
 use crate::support::docs::{document, document_attributes};
@@ -18,6 +19,7 @@ use rustynumpy_core::dtype::{DTypeClass, Detail, Extension, ItemFlags};
 use std::any::Any;
 use std::ffi::{CStr, c_char, c_int, c_void};
 use std::mem::{ManuallyDrop, offset_of};
+use std::ptr::null_mut;
 use user::Hooks;
 
 /// A `dtype` instance. Everything up to `c_metadata` mirrors NumPy's
@@ -46,6 +48,9 @@ pub struct DescrObject {
     c_metadata: *mut c_void,
     /// What the engine works with; the fields above are derived from it.
     inner: ManuallyDrop<DType>,
+    /// Whether an array has had this object as its dtype. The size and the type of its elements
+    /// must not change any more.
+    is_used: bool,
 }
 
 /// A class of dtypes such as `Float64DType` (`PyArray_DTypeMeta`).
@@ -210,8 +215,7 @@ impl AbstractClass {
 
 /// Whether an object is a dtype class (an instance of `_DTypeMeta`).
 pub fn is_dtype_class(obj: &Obj<'_>) -> bool {
-    // SAFETY: both pointers are valid.
-    unsafe { ffi::PyObject_TypeCheck(obj.as_ptr(), DTYPE_META.as_ptr()) != 0 }
+    DTYPE_META.is_type_of(obj)
 }
 
 impl PyDescr {
@@ -243,12 +247,13 @@ impl PyDescr {
     }
 }
 
-/// Fills the C-visible fields from `inner` and drops the cached ones.
+/// Fills the C-visible fields from `inner` and empties the cached ones. Returns the references to
+/// Python objects that were there before.
 ///
 /// # Safety
 /// `obj` must be an allocated dtype object whose `inner` is initialised.
-unsafe fn sync_fields(py: Python<'_>, obj: *mut DescrObject) {
-    // SAFETY: guaranteed by the caller; replaced references are released.
+unsafe fn sync_fields(py: Python<'_>, obj: *mut DescrObject) -> [Option<Py<PyAny>>; 4] {
+    // SAFETY: guaranteed by the caller.
     unsafe {
         let dtype: &DType = &(*obj).inner;
         let host = HostData::of(dtype);
@@ -257,13 +262,15 @@ unsafe fn sync_fields(py: Python<'_>, obj: *mut DescrObject) {
             None => scalar::type_for(dtype.num()),
         };
         ffi::Py_XINCREF(typeobj.cast());
-        ffi::Py_XDECREF(std::mem::replace(&mut (*obj).typeobj, typeobj).cast());
         let metadata = host
             .and_then(|h| h.metadata.as_ref())
-            .map_or(std::ptr::null_mut(), |m| m.clone_ref(py).into_ptr());
-        ffi::Py_XDECREF(std::mem::replace(&mut (*obj).metadata, metadata));
-        ffi::Py_XDECREF(std::mem::replace(&mut (*obj).fields, std::ptr::null_mut()));
-        ffi::Py_XDECREF(std::mem::replace(&mut (*obj).names, std::ptr::null_mut()));
+            .map_or(null_mut(), |m| m.clone_ref(py).into_ptr());
+        let former: [*mut ffi::PyObject; 4] = [
+            std::mem::replace(&mut (*obj).typeobj, typeobj).cast(),
+            std::mem::replace(&mut (*obj).metadata, metadata),
+            std::mem::replace(&mut (*obj).fields, null_mut()),
+            std::mem::replace(&mut (*obj).names, null_mut()),
+        ];
         (*obj).kind = dtype.kind();
         (*obj).type_char = if host.is_some_and(|h| h.is_char) {
             b'c'
@@ -276,6 +283,7 @@ unsafe fn sync_fields(py: Python<'_>, obj: *mut DescrObject) {
         (*obj).elsize = dtype.itemsize() as isize;
         (*obj).alignment = dtype.alignment() as isize;
         (*obj).hash = -1;
+        former.map(|part| Bound::from_owned_ptr_or_opt(py, part).map(Bound::unbind))
     }
 }
 
@@ -298,8 +306,15 @@ pub trait DescrMethods<'py> {
     fn dtype(&self) -> &DType;
 
     /// Changes what this object describes, for the few attributes that can be
-    /// assigned (`dtype.names = ...`). Arrays sharing the object follow along.
+    /// assigned (`dtype.names = ...`). Arrays sharing the object follow along, so that the new
+    /// dtype must fit their memory if the object [is used](DescrMethods::is_used).
     fn replace_dtype(&self, dtype: DType);
+
+    /// Whether arrays may have this dtype object.
+    fn is_used(&self) -> bool;
+
+    /// To be called for the dtype object of every array.
+    fn note_use(&self);
 
     /// The scalar type, `dtype.type`. Must not be called for user-defined dtypes, which can be
     /// without one.
@@ -320,17 +335,27 @@ impl<'py> DescrMethods<'py> for Descr<'py> {
 
     fn replace_dtype(&self, dtype: DType) {
         let obj = self.as_descr_ptr();
-        // SAFETY: we hold the interpreter lock, and references from `dtype()`
-        // do not outlive the statement that uses them.
+        // SAFETY: we hold the interpreter lock. The former dtype stays there for those who have a
+        // reference from `dtype()`, and nothing is released before the object is complete.
         unsafe {
-            (*obj).inner.host_slot().set(std::ptr::null_mut());
+            (*obj).inner.host_slot().set(null_mut());
             dtype.host_slot().set(obj.cast());
-            drop(ManuallyDrop::into_inner(std::mem::replace(
-                &mut (*obj).inner,
-                ManuallyDrop::new(dtype),
-            )));
-            sync_fields(self.py(), obj);
+            let former = std::mem::replace(&mut (*obj).inner, ManuallyDrop::new(dtype));
+            let parts = sync_fields(self.py(), obj);
+            release_part((ManuallyDrop::into_inner(former), parts));
         }
+    }
+
+    #[inline]
+    fn is_used(&self) -> bool {
+        // SAFETY: a live object.
+        unsafe { (*self.as_descr_ptr()).is_used }
+    }
+
+    #[inline]
+    fn note_use(&self) {
+        // SAFETY: a live object.
+        unsafe { (*self.as_descr_ptr()).is_used = true };
     }
 
     fn typeobj(&self) -> Bound<'py, PyType> {
@@ -352,7 +377,7 @@ unsafe fn dealloc(_py: Python<'_>, ptr: *mut ffi::PyObject) {
     // released exactly once.
     unsafe {
         let obj = ptr.cast::<DescrObject>();
-        (*obj).inner.host_slot().set(std::ptr::null_mut());
+        (*obj).inner.host_slot().set(null_mut());
         ffi::Py_XDECREF((*obj).typeobj.cast());
         ffi::Py_XDECREF((*obj).metadata);
         ffi::Py_XDECREF((*obj).fields);
@@ -408,7 +433,7 @@ pub fn init(py: Python<'_>) -> PyResult<()> {
             t.tp_str = Some(slot!(unary PyDescr, methods::str));
             t.tp_hash = Some(slot!(hash PyDescr, methods::hash));
             t.tp_richcompare = Some(slot!(richcompare PyDescr, methods::richcompare));
-            let methods = methods!(PyDescr {
+            let methods = methods!(PyDescr {} positional {
                 "__reduce__" => methods::reduce,
                 "__setstate__" => methods::setstate,
                 "newbyteorder" => methods::newbyteorder,
@@ -558,6 +583,9 @@ pub fn init(py: Python<'_>) -> PyResult<()> {
                             "coerce" => methods::coerce, set slots::readonly;
                         });
                         t.tp_getset = document_attributes(attributes, docs::STRING_DTYPE);
+                        t.tp_methods = methods!(PyDescr {} none {
+                            "__reduce__" => methods::reduce_string_dtype,
+                        });
                     }
                 },
             )?;

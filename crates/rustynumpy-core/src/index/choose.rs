@@ -3,7 +3,6 @@
 
 use super::argument::{Input, Layout, convert};
 use super::copy::{CopyItem, Mover, with_mover};
-use super::dtype_of_new;
 use super::flat::broadcast;
 use super::walk::{Operand, Walk};
 use crate::alloc::Allocated;
@@ -54,19 +53,17 @@ pub unsafe fn choose(
         arrays.rotate_right(1);
 
         let Some(out) = out else {
-            let result = Allocated::uninit(&shape, dtype_of_new(dtype), Order::C)?;
+            let result = Allocated::uninit(&shape, dtype.of_new_array(), Order::C)?;
             pick(&arrays, &result, mode)?;
             return Ok(Some(result));
         };
         if out.shape != shape {
             return Err(Error::type_("choose: invalid shape for output array."));
         }
-        if !out.is_writeable() {
-            return Err(Error::value("output array is read-only"));
-        }
+        out.fail_unless_writeable("output array")?;
         let overlaps = arrays[1..].iter().any(|choice| arrays_overlap(out, choice));
         if overlaps || mode == ClipMode::Raise || *dtype != out.dtype {
-            let result = Allocated::uninit(&shape, dtype_of_new(dtype), Order::C)?;
+            let result = Allocated::uninit(&shape, dtype.of_new_array(), Order::C)?;
             pick(&arrays, &result, mode)?;
             assign_array(out, &result, None, Casting::Unsafe)?;
         } else {

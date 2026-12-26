@@ -263,7 +263,8 @@ pub fn array2string<A: PrintableArray + ?Sized>(
     if options.legacy > LegacyMode::V1_13 {
         line_width -= char_count(suffix) as isize;
     } else if array.shape().is_empty() && !is_struct(array) {
-        return Ok(item_repr(array));
+        let element = array.element(&[], &[]);
+        return Ok(item_repr(array.dtype(), element, options.legacy));
     }
     // Treat as a null array if any of the dimensions is 0.
     if size(array) == 0 {
@@ -376,18 +377,7 @@ pub fn array_str<A: PrintableArray + ?Sized>(
     }
     let element = array.element(&[], &[]);
     if options.legacy <= LegacyMode::V1_13 {
-        return Ok(match element {
-            Element::Str(text) => ucs4_to_string(strip_nuls(&text)),
-            Element::String(text) => text.into_owned(),
-            Element::Object { str, .. } => str.into_owned(),
-            Element::Datetime { value, iso } => datetime_item(array.dtype(), value, &iso).0,
-            Element::Timedelta(value) => timedelta_item(array.dtype(), value).0,
-            Element::Float64(x) if is_longdouble(array.dtype()) => float_str(x, options.legacy),
-            Element::Complex128(z) if is_longdouble(array.dtype()) => {
-                complex_str(z, options.legacy)
-            }
-            _ => item_repr(array),
-        });
+        return Ok(item_str(array.dtype(), element, options.legacy));
     }
     Ok(match element {
         Element::Bool(x) => bool_str(x).to_owned(),
@@ -500,20 +490,40 @@ fn is_longdouble(dtype: &DType) -> bool {
     )
 }
 
-/// `repr(array.item())` for an array without dimensions or fields.  This is how NumPy
-/// 1.13 printed them.
-fn item_repr<A: PrintableArray + ?Sized>(array: &A) -> String {
-    let dtype = array.dtype();
-    match array.element(&[], &[]) {
+/// `str(array.item())` for an element of a dtype without fields.  Masked arrays print their
+/// elements like this, and so did NumPy 1.13 with arrays without dimensions.
+pub fn item_str(dtype: &DType, element: Element<'_>, legacy: LegacyMode) -> String {
+    match element {
+        Element::Str(text) => ucs4_to_string(strip_nuls(&text)),
+        Element::String(text) => text.into_owned(),
+        Element::Object { str, .. } => str.into_owned(),
+        Element::Datetime { value, iso } => datetime_item(dtype, value, &iso).0,
+        Element::Timedelta(value) => timedelta_item(dtype, value).0,
+        Element::Float64(x) if is_longdouble(dtype) => float_str(x, legacy),
+        Element::Complex128(z) if is_longdouble(dtype) => complex_str(z, legacy),
+        element => item_repr(dtype, element, legacy),
+    }
+}
+
+/// `repr(array.item())` for an element of a dtype without fields.
+///
+/// ```
+/// use rnp_format::arrayprint::{DType, Element, LegacyMode, Number, item_repr};
+/// let dtype = DType::Number { number: Number::Float32, swapped: false };
+/// let text = item_repr(&dtype, Element::Float32(0.1), LegacyMode::Off);
+/// assert_eq!(text, "0.10000000149011612");
+/// ```
+pub fn item_repr(dtype: &DType, element: Element<'_>, legacy: LegacyMode) -> String {
+    match element {
         Element::Bool(x) => bool_str(x).to_owned(),
         Element::Int(x) => x.to_string(),
         Element::UInt(x) => x.to_string(),
         Element::Float16(x) => python_float_repr(x.to_f64()),
         Element::Float32(x) => python_float_repr(x.into()),
         // There is no Python type for long doubles, so they stay NumPy scalars.
-        Element::Float64(x) if is_longdouble(dtype) => longdouble_repr(x, LegacyMode::V1_13),
+        Element::Float64(x) if is_longdouble(dtype) => longdouble_repr(x, legacy),
         Element::Complex128(z) if is_longdouble(dtype) => {
-            crate::scalar::clongdouble_repr(z, LegacyMode::V1_13)
+            crate::scalar::clongdouble_repr(z, legacy)
         }
         Element::Float64(x) => python_float_repr(x),
         Element::Complex64(z) => {

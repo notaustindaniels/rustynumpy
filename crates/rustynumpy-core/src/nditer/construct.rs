@@ -419,16 +419,20 @@ impl State {
                 )));
             }
             if itflags.contains(OpItFlags::WRITE) && !can_cast_types(to, from, casting) {
-                return Err(Error::type_(format!(
-                    "Iterator requested dtype could not be cast from {to:?} to {from:?}, the operand \
-                     {iop} dtype, according to the rule {}",
-                    rule()
-                )));
+                return Err(output_cast_error(to, from, iop, &rule()));
             }
             self.op_itflags[iop] |= OpItFlags::CAST;
         }
         Ok(())
     }
+}
+
+/// The error for an output whose dtype `to` nothing can be stored in that has the dtype `from`.
+pub(crate) fn output_cast_error(from: &DType, to: &DType, iop: usize, rule: &str) -> Error {
+    Error::type_(format!(
+        "Iterator requested dtype could not be cast from {from:?} to {to:?}, the operand {iop} \
+         dtype, according to the rule {rule}"
+    ))
 }
 
 pub(super) fn too_large() -> Error {

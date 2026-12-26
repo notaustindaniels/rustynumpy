@@ -146,7 +146,7 @@ pub fn select(
     message = "`{Self}` is not a list of functions",
     label = "expected a tuple of functions and numbers, like `(|x: Array| -x, np::sqrt, 0)`"
 )]
-pub trait Pieces<Kinds> {
+pub trait PiecewiseFunctions<Kinds> {
     #[doc(hidden)]
     fn count(&self) -> usize;
 
@@ -161,11 +161,11 @@ pub trait Pieces<Kinds> {
     message = "`{Self}` is neither a function of an array, nor a number",
     label = "expected a number, or a function like `|x: Array| -x`"
 )]
-pub trait Piece<Kind> {
+pub trait PiecewiseFunction<Kind> {
     fn store_piece(self, x: &ArrayView<'_>, condition: &Array, y: &mut Array) -> Result<()>;
 }
 
-/// These keep the two impls of [`Piece`] apart, since a type could be a function and a value.
+/// These keep the two impls of [`PiecewiseFunction`] apart, since a type could be a function and a value.
 mod kinds {
     use std::marker::PhantomData;
 
@@ -176,13 +176,13 @@ mod kinds {
     pub struct Function<V>(PhantomData<V>);
 }
 
-impl<V: Value> Piece<kinds::Constant> for V {
+impl<V: Value> PiecewiseFunction<kinds::Constant> for V {
     fn store_piece(self, _x: &ArrayView<'_>, condition: &Array, y: &mut Array) -> Result<()> {
         y.set(condition, self)
     }
 }
 
-impl<F: FnOnce(Array) -> V, V: IntoValue> Piece<kinds::Function<V>> for F {
+impl<F: FnOnce(Array) -> V, V: IntoValue> PiecewiseFunction<kinds::Function<V>> for F {
     fn store_piece(self, x: &ArrayView<'_>, condition: &Array, y: &mut Array) -> Result<()> {
         let selected = x.get(condition)?.into_owned();
         if selected.size() > 0 {
@@ -194,7 +194,7 @@ impl<F: FnOnce(Array) -> V, V: IntoValue> Piece<kinds::Function<V>> for F {
 
 macro_rules! lists_of_pieces {
     ($([$($n:tt)*] $t:ty;)*) => {$(
-        impl<K, P: Piece<K>, $($n)*> Pieces<K> for $t {
+        impl<K, P: PiecewiseFunction<K>, $($n)*> PiecewiseFunctions<K> for $t {
             fn count(&self) -> usize {
                 self.len()
             }
@@ -216,7 +216,7 @@ lists_of_pieces! {
 
 macro_rules! tuples_of_pieces {
     ($($n:literal: $($P:ident $K:ident $i:tt)*;)*) => {$(
-        impl<$($K, $P: Piece<$K>),*> Pieces<($($K,)*)> for ($($P,)*) {
+        impl<$($K, $P: PiecewiseFunction<$K>),*> PiecewiseFunctions<($($K,)*)> for ($($P,)*) {
             fn count(&self) -> usize {
                 $n
             }
@@ -261,7 +261,7 @@ tuples_of_pieces! {
 pub fn piecewise<Kinds>(
     x: impl ArrayLike,
     condlist: impl ArrayList,
-    funclist: impl Pieces<Kinds>,
+    funclist: impl PiecewiseFunctions<Kinds>,
 ) -> Result<Array> {
     let x = x.asarray();
     let conditions = condlist.views();

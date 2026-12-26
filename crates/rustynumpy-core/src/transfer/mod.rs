@@ -27,7 +27,7 @@ mod vstring;
 pub use assign::{
     assign_array, assign_scalar, assign_zero, cast_element, cast_raw_arrays, check_cast,
     check_scalar_cast, check_writeable, copy_as_flat, copy_element, fill_with_object,
-    invalid_cast_error, is_copy_aligned, is_same_view, to_new,
+    invalid_cast_error, is_copy_aligned, is_same_view, repeat_scalar, to_new,
 };
 pub use copy::swap_bytes;
 pub(crate) use datetime::describe_error;

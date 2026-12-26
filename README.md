@@ -89,7 +89,8 @@ python tools/numpy_tests.py compare                     # why tests fail that pa
 With NumPy 2.5.3 installed, `tests/differential/compare.py` runs the same code with both
 packages and reports every difference, for code that you type, that was wrong once, or that
 it makes up. `tests/differential/objects.py` compares the names, signatures and documentation
-of all public objects, and `tools/benchmark.py` the speed.
+of all public objects, and `tools/benchmark.py` the speed. `tests/memory/run.py` runs programs
+that change arrays while an operation uses them, which must not harm the memory of anybody.
 
 ## Licence
 

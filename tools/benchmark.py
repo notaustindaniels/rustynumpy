@@ -12,6 +12,7 @@ it is the faster one. Nothing else should run on the machine meanwhile.
 """
 
 import argparse
+import ast
 import importlib
 import json
 import math
@@ -181,10 +182,13 @@ def timer(np, setup, statement):
         f"        {statement}",
         "    return _clock() - _start",
     ]
-    if statement.startswith("for "):
-        lines[3] = f"        {statement}"
     namespace = {"np": np, "_clock": time.perf_counter}
     exec(setup, namespace)
+    names = [node for node in ast.walk(ast.parse(statement)) if isinstance(node, ast.Name)]
+    changed = {name.id for name in names if isinstance(name.ctx, ast.Store)} & namespace.keys()
+    if changed:
+        # `a += 1` would make `a` a local variable without a value.
+        lines.insert(1, f"    global {', '.join(sorted(changed))}")
     exec("\n".join(lines), namespace)
     return namespace["run"]
 

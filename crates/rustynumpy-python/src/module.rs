@@ -45,7 +45,7 @@ pub fn create(py: Python<'_>) -> PyResult<Bound<'_, PyModule>> {
 fn add_constants(m: &Bound<'_, PyModule>) -> PyResult<()> {
     let py = m.py();
     m.setattr("error", py.get_type::<PyException>())?;
-    m.setattr("tracemalloc_domain", 389047)?;
+    m.setattr("tracemalloc_domain", array::memory::TRACE_DOMAIN)?;
     m.setattr("__version__", "3.1")?;
     m.setattr("__cpu_targets_info__", PyDict::new(py))?;
     for (name, value) in [

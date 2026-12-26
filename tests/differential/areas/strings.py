@@ -298,6 +298,11 @@ def method(rng, name, kind, shape, words):
     return f"{name}.reduceat({a}, np.array({indices}, dtype=int))"
 
 
+def repeated(rng, array, size):
+    """The elements of a small array often and mixed: other algorithms sort long arrays."""
+    return f"{array}[np.arange({rng.choice([17, 60, 300])}) * {rng.choice([7, 37, 101])} % 97 % {size}]"
+
+
 def ordering(rng):
     """Everything that sorts or finds the place of fixed-width strings."""
     kind = rng.choice("SSUUU")
@@ -305,10 +310,12 @@ def ordering(rng):
     shape = v.shape(rng, rng.choice([0, 1, 1, 1, 2]), rng.choice([5, 5, 20]))
     a, b = operand(rng, kind, shape, words.word), other(rng, kind, shape, words.word)
     axis = f", axis={v.axis(rng, len(shape), several=0)}"
+    if rng.random() < 0.2:
+        a, axis = repeated(rng, array(rng, kind, (5,), words.word), 5), ""
     return rng.choice(
         [
             f"np.{rng.choice(['sort', 'argsort'])}({a}{axis}{v.sorting(rng)})",
-            f"a = {array(rng, kind, shape, words.word)}\na.sort({axis[2:]}{v.sorting(rng)})",
+            f"a = {array(rng, kind, shape, words.word)}\na.sort({(axis + v.sorting(rng))[2:]})",
             f"np.{rng.choice(['partition', 'argpartition'])}({a}, {rng.choice(['0', '1', '-1', '[0, 1]'])}{axis})",
             f"np.searchsorted(np.sort({a}, axis=None), {b}, side={rng.choice(['left', 'right'])!r})",
             f"a = {a}\nnp.searchsorted(a, {b}, sorter=np.argsort(a))",
@@ -343,6 +350,8 @@ def chararray(rng):
         return f"{create}.{name}({arguments(rng, name, kind, shape, words)[2:]})"
     if chosen < 0.7:
         index = rng.choice(["0", "-1", "...", "()", "None", "::2", "[0, 0]", "0, 0", "5"])
+        if rng.random() < 0.3:
+            return f"c = {create}\nc[{index}] = {other(rng, kind, shape, words.word)}"
         return f"c = {create}\nc[{index}]"
     if chosen < 0.75:
         more = v.keywords(rng, axis=(0.3, v.axis(rng, len(shape), several=0)))
@@ -354,6 +363,7 @@ def chararray(rng):
     expressions = [f"{create} {operator} {second}" for operator in ("==", "!=", "<", "<=", ">", ">=", "+", "+")]
     number = integer(rng, shape, -1, 4)
     expressions += [f"{second} + {create}", f"{create} * {number}", f"{number} * {create}", f"{second} % {create}"]
+    expressions += [f"c = {create}\nc {operator}= {value}" for operator, value in [("+", second), ("*", number), ("%", second)]]
     return rng.choice(expressions)
 
 

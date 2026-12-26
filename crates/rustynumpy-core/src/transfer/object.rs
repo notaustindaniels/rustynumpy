@@ -88,14 +88,16 @@ impl Transfer for ToObject {
         let vtable = object::vtable()?;
         for i in 0..n as isize {
             let item = dst.wrapping_offset(i * ds);
-            // SAFETY: the caller vouches for both runs. The element is empty while the host
-            // runs, and stays so after an error.
+            // SAFETY: the caller vouches for both runs. The old object is released last, because
+            // that can run code which uses this element. NumPy empties it first, and does not
+            // notice what has been stored since then.
             unsafe {
-                let old = replace(item, std::ptr::null_mut());
+                let object = (vtable.getitem)(&self.0, src.offset(i * ss));
+                let old = replace(item, *object.as_ref().unwrap_or(&std::ptr::null_mut()));
                 if !old.is_null() {
                     (vtable.decref)(old);
                 }
-                replace(item, (vtable.getitem)(&self.0, src.offset(i * ss))?);
+                object?;
             }
         }
         Ok(())

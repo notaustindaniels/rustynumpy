@@ -41,6 +41,14 @@ impl<T> StaticType<T> {
         unsafe { Bound::from_borrowed_ptr(py, self.as_ptr().cast()).cast_into_unchecked() }
     }
 
+    /// Whether an object has this type or one that is derived from it. Unlike with `isinstance`,
+    /// objects cannot pretend that they do by means of `__class__`.
+    #[inline]
+    pub fn is_type_of(&self, obj: &Obj<'_>) -> bool {
+        // SAFETY: a live object. Types that are not ready yet are not the base of any other.
+        unsafe { ffi::PyObject_TypeCheck(obj.as_ptr(), self.as_ptr()) != 0 }
+    }
+
     /// Fills in the type and hands it to `PyType_Ready`. The closure sets the
     /// slots it needs; everything else is inherited from `tp_base`.
     ///

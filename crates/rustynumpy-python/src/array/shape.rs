@@ -4,11 +4,11 @@
 use super::ctors::{
     Layout, Options, allocate, changed_by_finalize, check_size, new_copy, view_as, view_through,
 };
-use super::{set_layout, wrap};
+use super::{set_layout, storage, wrap};
 use crate::prelude::*;
 use crate::support::convert::*;
 use pyo3::exceptions::*;
-use rustynumpy_core::shape::{self, Reshape, Resize};
+use rustynumpy_core::shape::{self, Reshape};
 use rustynumpy_core::transfer;
 
 /// `arr.reshape(shape, order=order, copy=copy)` (`_reshape_with_copy_arg`)
@@ -108,47 +108,6 @@ pub fn ravel<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     Ok(raveled(slf, order_arg(order, Order::C)?)?.into_any())
 }
 
-const RESIZE_MESSAGE: &str = "cannot resize an array that references or is referenced\n\
-    by another object in this way.\n\
-    Use the np.resize function to get a new resized copy or\n \
-    set refcheck=False to disable this check";
-
-/// Changes the shape and size of an array in place, which moves its memory
-/// (`PyArray_Resize_int`). New elements are zero.
-pub fn resize_memory(array: &Arr<'_>, shape: &[isize], refcheck: bool) -> PyResult<()> {
-    let mut raw = array.raw().detached();
-    let resize = Resize::new(&raw, shape).or_raise()?;
-    if resize.moves_memory() {
-        let obj = array.as_array_ptr();
-        // SAFETY: a live array object.
-        if unsafe { !(*obj).base.is_null() || !(*obj).weakreflist.is_null() } {
-            return Err(PyValueError::new_err(RESIZE_MESSAGE));
-        }
-        if refcheck && is_shared(array) {
-            return Err(PyValueError::new_err(RESIZE_MESSAGE));
-        }
-    }
-    // SAFETY: nobody else uses the memory, or it stays where it is. Memory that belongs to an
-    // array comes from the C allocator. The array object gets to know what has become of it,
-    // also after an error.
-    unsafe {
-        let resized = resize.run(&mut raw, |data, size| {
-            libc::realloc(data.cast(), size).cast::<u8>()
-        });
-        (*array.as_array_ptr()).data = raw.data;
-        set_layout(array, &raw)?;
-        resized.or_raise()
-    }
-}
-
-/// Whether others than the caller of a method have a reference to an array, for example because
-/// they are views of its memory.
-pub fn is_shared(array: &Arr<'_>) -> bool {
-    // One belongs to the caller's variable, and one to its stack.
-    // SAFETY: a live object.
-    unsafe { ffi::Py_REFCNT(array.as_ptr()) > 2 }
-}
-
 pub fn resize<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let none = Ok(slf.py().None().into_bound(slf.py()));
     let refcheck = args.parse_keywords(["refcheck"], |[refcheck]| {
@@ -159,7 +118,7 @@ pub fn resize<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
         [shape] if shape.is_none() => return none,
         _ => {}
     }
-    resize_memory(slf, &spread_shape(args)?, refcheck)?;
+    storage::resize(slf, &spread_shape(args)?, refcheck)?;
     none
 }
 
@@ -184,14 +143,13 @@ pub fn squeeze<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> 
 }
 
 pub fn swapaxes<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    let [axis1, axis2] = args.exactly("ndarray.swapaxes")?;
+    let [axis1, axis2] = args.exactly("swapaxes")?;
     let (axis1, axis2) = (parsed_int(axis1)? as isize, parsed_int(axis2)? as isize);
     let swapped = shape::swap_axes(&slf.raw(), axis1, axis2).or_raise()?;
     Ok(rearranged(slf, &swapped)?.into_any())
 }
 
 pub fn transpose<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    args.no_keywords("ndarray.transpose")?;
     let axes = match args.positional {
         [] => None,
         [axes] if axes.is_none() => None,
@@ -239,8 +197,7 @@ fn rearranged<'py>(slf: &Arr<'py>, layout: &RawArray) -> PyResult<Arr<'py>> {
     Ok(view)
 }
 
-pub fn set_shape<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    let shape = args.one("ndarray._set_shape")?;
+pub fn set_shape<'py>(slf: &Arr<'py>, shape: &Obj<'py>) -> PyResult<Obj<'py>> {
     super::getset::set_shape_in_place(slf, shape)?;
     Ok(slf.py().None().into_bound(slf.py()))
 }

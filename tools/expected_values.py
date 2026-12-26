@@ -20,15 +20,17 @@ need neither Python nor NumPy.
     expected_values.py --check          fail if a file does not fit to its tests
 
 In a test, `np` is NumPy and `rng` a random generator that starts anew in every
-test. The statement of `given` assigns to one variable, which the following
-expressions can use. For np.polynomial, `each("add", a, b)` is a list with the
-results of polyadd, chebadd, ..., `each("x")` one with the constants polyx, chebx,
-..., and `classes` one with the six classes. Results that depend on the CPU are
-those that NumPy has without AVX-512.
+test. `rfn` is `np.lib.recfunctions`, and `written(np.save, a)` is what a function
+writes to a file. The statement of `given` (or `given_masked`, for a masked array)
+assigns to one variable, which the following expressions can use. For np.polynomial,
+`each("add", a, b)` is a list with the results of polyadd, chebadd, ..., `each("x")`
+one with the constants polyx, chebx, ..., and `classes` one with the six classes.
+Results that depend on the CPU are those that NumPy has without AVX-512.
 """
 
 import argparse
 import datetime
+import io
 import json
 import math
 import os
@@ -40,11 +42,19 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 TESTS = ROOT / "crates" / "rustynumpy" / "tests" / "numpy"
 VERSION = "2.5.3"
-FEATURES = "X86_V4 AVX512_ICL AVX512_SPR"
+# What the environment has to say when NumPy is imported.
+ENVIRONMENT = {
+    "NPY_DISABLE_CPU_FEATURES": "X86_V4 AVX512_ICL AVX512_SPR",
+    "OPENBLAS_CORETYPE": "Haswell",
+    # NumPy warns if it cannot disable a feature.
+    "PYTHONWARNINGS": "ignore",
+}
 
 STRING = r'(?:r#"(?P<hashed>.*?)"#|r"(?P<raw>[^"]*)"|"(?P<plain>(?:[^"\\]|\\.)*)")'
 TEST = re.compile(r"\btest!\(\s*(?P<test>\w+)\s*\)")
-CALL = re.compile(r"\.\s*(?P<method>given|check|check_close|fails|fails_with|warns)\(\s*" + STRING, re.S)
+CALL = re.compile(
+    r"\.\s*(?P<method>given|given_masked|check|check_close|fails|fails_with|panics|warns)\(\s*" + STRING, re.S
+)
 COMMENT = re.compile(r"^\s*//.*$", re.M)
 ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "0": "\0", "\\": "\\", '"': '"', "'": "'"}
 
@@ -128,10 +138,10 @@ def element(np, x):
 def value(np, x):
     """What an expression returned, as JSON."""
     if isinstance(x, np.ma.MaskedArray) and x is not np.ma.masked:
-        mask = np.ma.getmaskarray(x)
+        # The data below the mask are not defined, and stored as 0.
         return {
-            "masked": value(np, x.data),
-            "mask": value(np, mask),
+            "masked": value(np, x.filled(np.zeros((), x.dtype))),
+            "mask": value(np, np.ma.getmaskarray(x)),
             "fill_value": value(np, x.fill_value),
         }
     if x is np.ma.masked:
@@ -165,11 +175,20 @@ def value(np, x):
         return {"float": number(x)}
     if isinstance(x, complex):
         return {"complex": [number(x.real), number(x.imag)]}
+    if isinstance(x, slice):
+        return {"slice": [int(x.start), int(x.stop)]}
     if isinstance(x, (datetime.date, datetime.timedelta)):
         return str(x)
     if hasattr(x, "__iter__"):
         return {"tuple": [value(np, y) for y in x]}
     raise TypeError(f"cannot store a {type(x).__name__}")
+
+
+def written(function, *args, **kwargs):
+    """What a function writes to the file that is its first argument."""
+    file = io.BytesIO()
+    function(file, *args, **kwargs)
+    return file.getvalue()
 
 
 def names_for_polynomials(np):
@@ -188,17 +207,29 @@ def names_for_polynomials(np):
 
 def evaluate(np, test, calls, path):
     """The results of the calls of one test."""
-    scope = {"np": np, "rng": np.random.default_rng(12345), **names_for_polynomials(np)}
+    scope = {
+        "np": np,
+        "rng": np.random.default_rng(12345),
+        "rfn": np.lib.recfunctions,
+        "io": io,
+        "written": written,
+        **names_for_polynomials(np),
+    }
     results = {}
     for method, code in calls:
         where = f"{path.name}, {test}: {code}"
         try:
-            if method == "given":
+            if method.startswith("given"):
                 name, equals, _ = code.partition("=")
                 if not equals or not name.strip().isidentifier():
                     sys.exit(f"{where}\n    given() needs an assignment to one variable")
                 exec(code, scope)
-                result = value(np, scope[name.strip()])
+                given = scope[name.strip()]
+                result = value(np, given)
+                if method == "given_masked":
+                    result["masked"] = value(np, given.data)
+                    if given.mask is np.ma.nomask:
+                        result["mask"] = None
             elif method == "warns":
                 with warnings.catch_warnings(record=True) as caught, np.errstate(all="warn"):
                     warnings.simplefilter("always")
@@ -207,11 +238,11 @@ def evaluate(np, test, calls, path):
             else:
                 result = value(np, eval(code, scope))
         except Exception as error:
-            if not method.startswith("fails"):
+            if not method.startswith(("fails", "panics")):
                 sys.exit(f"{where}\n    {type(error).__name__}: {error}")
             result = {"error": type(error).__name__, "message": str(error)}
         else:
-            if method.startswith("fails"):
+            if method.startswith(("fails", "panics")):
                 sys.exit(f"{where}\n    does not fail with NumPy")
         if results.setdefault(code, result) != result:
             sys.exit(f"{where}\n    has two different results in this test")
@@ -243,11 +274,10 @@ def main():
     sources = [TESTS / f"{name}.rs" for name in args.modules] or sorted(TESTS.glob("*.rs"))
     np = None
     if not args.check:
-        if os.environ.get("NPY_DISABLE_CPU_FEATURES") != FEATURES:
-            # The variable must be there when NumPy is imported. NumPy warns if it cannot disable a feature.
-            environment = {**os.environ, "NPY_DISABLE_CPU_FEATURES": FEATURES, "PYTHONWARNINGS": "ignore"}
-            os.execve(sys.executable, [sys.executable, *sys.argv], environment)
+        if not ENVIRONMENT.items() <= os.environ.items():
+            os.execve(sys.executable, [sys.executable, *sys.argv], {**os.environ, **ENVIRONMENT})
         import numpy as np
+        import numpy.lib.recfunctions
 
         if np.__version__ != VERSION:
             sys.exit(f"this needs NumPy {VERSION}, not {np.__version__}")

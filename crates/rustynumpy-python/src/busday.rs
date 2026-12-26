@@ -1,7 +1,9 @@
 //! Business days (`datetime_busday.c`, `datetime_busdaycal.c`).
 
 use crate::array::ctors::{Layout, Options, Requirements, Wanted, allocate, from_any};
+use crate::array::object::writing_to;
 use crate::datetime::convert::to_pyerr;
+use crate::iter::nditer;
 use crate::prelude::*;
 use crate::scalar::api::unwrap_0d;
 use crate::support::convert::{is_sequence, text_or_bytes, wrong_argument};
@@ -165,7 +167,7 @@ impl<'a, 'py> CalendarArgs<'a, 'py> {
         let weekmask = weekmask.map(weekmask_arg).transpose()?;
         let holidays = holidays.map(holidays_arg).transpose()?;
         if let Some(calendar) = calendar
-            && !calendar.is_instance(&TYPE.bind(calendar.py()))?
+            && !TYPE.is_type_of(calendar)
         {
             let class = full_name!(".busdaycalendar");
             return Err(wrong_argument(func, position, class, calendar));
@@ -220,13 +222,14 @@ fn out_arg<'a, 'py>(obj: Option<&'a Obj<'py>>) -> PyResult<Option<&'a Arr<'py>>>
 }
 
 /// The result, or the array it was written to.
-fn finish<'py>(
+fn finish<'a, 'py: 'a>(
     py: Python<'py>,
     result: rustynumpy_core::Result<Option<Allocated>>,
     out: Option<&Arr<'py>>,
+    inputs: impl IntoIterator<Item = &'a Arr<'py>>,
 ) -> PyResult<Obj<'py>> {
     match (result.or_raise()?, out) {
-        (Some(result), _) => unwrap_0d(PyArray::from_allocated(py, result)?),
+        (Some(result), _) => unwrap_0d(nditer::output_for(py, result, inputs)?),
         (None, Some(out)) => Ok(out.clone().into_any()),
         (None, None) => unreachable!("there is a result unless there was an output array"),
     }
@@ -265,7 +268,7 @@ pub fn busday_offset<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj
     let out = out_arg(out)?;
     let output = out.map(|out| out.raw());
     // SAFETY: all of these are arrays, whose elements are valid.
-    let result = unsafe {
+    let result = writing_to(out.as_slice(), || unsafe {
         busday::busday_offset(
             &dates.raw(),
             &offsets.raw(),
@@ -273,8 +276,8 @@ pub fn busday_offset<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj
             &calendar,
             output.as_deref(),
         )
-    };
-    finish(py, result, out)
+    });
+    finish(py, result, out, [&dates, &offsets])
 }
 
 /// `np.busday_count(begindates, enddates, weekmask="1111100", holidays=(),
@@ -300,9 +303,10 @@ pub fn busday_count<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<
     let out = out_arg(out)?;
     let output = out.map(|out| out.raw());
     // SAFETY: all of these are arrays, whose elements are valid.
-    let result =
-        unsafe { busday::busday_count(&begin.raw(), &end.raw(), &calendar, output.as_deref()) };
-    finish(py, result, out)
+    let result = writing_to(out.as_slice(), || unsafe {
+        busday::busday_count(&begin.raw(), &end.raw(), &calendar, output.as_deref())
+    });
+    finish(py, result, out, [&begin, &end])
 }
 
 /// `np.is_busday(dates, weekmask="1111100", holidays=None, busdaycal=None, out=None)`
@@ -321,6 +325,8 @@ pub fn is_busday<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py
     let out = out_arg(out)?;
     let output = out.map(|out| out.raw());
     // SAFETY: both are arrays, whose elements are valid.
-    let result = unsafe { busday::is_busday(&dates.raw(), &calendar, output.as_deref()) };
-    finish(py, result, out)
+    let result = writing_to(out.as_slice(), || unsafe {
+        busday::is_busday(&dates.raw(), &calendar, output.as_deref())
+    });
+    finish(py, result, out, [&dates])
 }

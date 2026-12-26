@@ -4,7 +4,7 @@ use crate::array::ARRAY_TYPE;
 use crate::docs;
 use crate::prelude::*;
 use crate::support::docs::document;
-use crate::support::{StaticType, attr};
+use crate::support::{StaticType, attr, check_exact};
 use pyo3::exceptions::{PyRuntimeError, PyTypeError};
 use pyo3::sync::PyOnceLock;
 use std::ptr::null_mut;
@@ -28,11 +28,16 @@ fn default_method(py: Python<'_>) -> PyResult<&Obj<'_>> {
 /// The `__array_function__` method of an argument's type.
 fn method_of<'py>(obj: &Obj<'py>) -> PyResult<Option<Obj<'py>>> {
     let py = obj.py();
-    if crate::support::check_exact(obj, &ARRAY_TYPE) {
+    if check_exact(obj, &ARRAY_TYPE) {
         return default_method(py).cloned().map(Some);
     }
     // Failing lookups count as missing.
     Ok(attr::special(obj, intern!(py, "__array_function__")).unwrap_or(None))
+}
+
+/// Whether an argument certainly has no method of its own that would have to be tried.
+fn has_no_override(obj: &Obj<'_>) -> bool {
+    check_exact(obj, &ARRAY_TYPE) || attr::is_basic(obj.get_type_ptr())
 }
 
 /// An argument that takes part in the dispatch with its method.
@@ -242,7 +247,7 @@ unsafe extern "C" fn dispatcher_vectorcall(
 }
 
 fn trampoline_vectorcall() -> ffi::PyCFunctionFastWithKeywords {
-    crate::support::slots::trampoline!(
+    crate::support::slots::uncounted_trampoline!(
         fastcall_cfunction_with_keywords,
         |py,
          slf: *mut ffi::PyObject,
@@ -292,6 +297,11 @@ unsafe fn dispatch<'py>(
         } else {
             let relevant = call(this.relevant_arg_func, args, nargsf)
                 .map_err(|err| fix_name(py, this, err))?;
+            if let Ok(relevant) = relevant.cast_exact::<PyTuple>()
+                && relevant.as_slice().iter().all(has_no_override)
+            {
+                return call(this.default_impl, args, nargsf);
+            }
             let relevant = as_iterable(relevant)?;
             (
                 Borrowed::from_ptr(py, slf),

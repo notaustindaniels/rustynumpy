@@ -168,7 +168,7 @@ struct Exported<M> {
     managed: M,
     /// The shape followed by the strides.
     _dims: Vec<i64>,
-    _array: Py<PyArray>,
+    _array: Pinned,
 }
 
 /// The deleter of [`Exported`] tensors. The user of the tensor may call it from any
@@ -392,7 +392,7 @@ fn export<'py, M: Managed>(array: &Arr<'py>, device: Device, copied: bool) -> Py
     let exported = Box::into_raw(Box::new(Exported {
         managed,
         _dims: dims,
-        _array: array.clone().unbind(),
+        _array: Pinned::new(array),
     }));
     // SAFETY: the capsule takes over the tensor.
     unsafe {
@@ -635,6 +635,12 @@ pub fn register_dtype<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Ob
     if !(0..=255).contains(&code) {
         return Err(PyValueError::new_err(
             "register_dlpack_dtype: DLPack code must be in 0..255.",
+        ));
+    }
+    if descr.dtype().has_refs() {
+        // Other libraries would take them for numbers, and could change them.
+        return Err(PyValueError::new_err(
+            "register_dlpack_dtype: elements of the dtype refer to other memory.",
         ));
     }
     let itemsize = descr.dtype().itemsize();

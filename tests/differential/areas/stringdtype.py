@@ -53,12 +53,12 @@ class Source:
     def data(self, shape, missing=0.3):
         return v.nested(self.rng, shape, lambda: self.element(missing))
 
-    def array(self, shape, missing=0.3, layout=0.3):
+    def array(self, shape, missing=0.3, layout=0.3, writeable=False):
         if 0 in shape:
             text = f"np.zeros({shape}, {self.dtype})"
         else:
             text = f"np.array({self.data(shape, missing)}, {self.dtype})"
-        return v.laid_out(self.rng, text, shape, layout, bytewise=False)
+        return v.laid_out(self.rng, text, shape, layout, bytewise=False, writeable=writeable)
 
     def other(self, shape):
         """An operand that goes together with an array of the dtype, more or less."""
@@ -119,13 +119,17 @@ def ordering(rng, s):
     # Values that are neither like NaN nor strings cannot be sorted, so leave them out now and then.
     a = s.array(shape, rng.choice([0.3, 0.3, 0]))
     axis = f", axis={v.axis(rng, len(shape), several=0)}"
+    if rng.random() < 0.2:
+        # The elements of a small array often and mixed: other algorithms sort long arrays.
+        a = f"{s.array((5,), rng.choice([0.2, 0]))}[np.arange({rng.choice([17, 60, 300])}) * {rng.choice([7, 37, 101])} % 97 % 5]"
+        axis = ""
     kind = v.sorting(rng)
     b = s.other(shape)
     return rng.choice(
         [
             f"np.sort({a}{axis}{kind})",
             f"np.argsort({a}{axis}{kind})",
-            f"a = {a}\na.sort({axis[2:]}{kind})",
+            f"a = {a}\na.sort({(axis + kind)[2:]})",
             f"np.unique({a}{rng.choice(['', ', return_index=True, return_inverse=True, return_counts=True', ', equal_nan=False', ', sorted=False'])})",
             f"np.searchsorted(np.sort({a}, axis=None), {b}, side={rng.choice(['left', 'right'])!r})",
             # NumPy crashes when it has to copy the keys, so they are contiguous.
@@ -354,8 +358,42 @@ def strings(rng, s):
     return f"{module}.{name}({a})"
 
 
+def programs(rng, s):
+    """Several statements in a row that change the same arrays, which may share their memory."""
+    n = rng.choice([1, 2, 3, 3, 4])
+    shape = rng.choice([(n,), (n,), (n, n)])
+    views = ["a", "a[:]", "a[::-1]", "a.T", "a.reshape(-1).reshape(a.shape)", "a.view()", "a[..., ::-1]"]
+    # NumPy's ufunc.at writes to read-only arrays, so there are none.
+    a, b = s.array(shape, layout=0.2, writeable=True), s.array(shape, writeable=True)
+    lines = [f"a = {a}", f"b = {rng.choice([b, b, f'np.array({s.other(shape)})', rng.choice(views)])}"]
+    for _ in range(rng.randint(2, 7)):
+        x, y = rng.sample("ab", 2)
+        element, word, mask = s.element(), s.element(0.02), v.array(rng, "?", shape, 0)
+        index = v.mostly(rng, ["0", "-1", "...", ":", "1:", "::2", f"[{n - 1}, 0]", mask], [str(n), "[]"])
+        name = rng.choice(["upper", "lower", "strip", "title", "swapcase"])
+        lines.append(
+            v.mostly(
+                rng,
+                [
+                    f"{x}[...] = {y}", f"{x}[{index}] = {element}", f"{x}[{index}] = {y}[{index}]", f"{x}.fill({element})", f"{x}[0], {x}[-1] = {x}[-1], {x}[0]",
+                    f"{x}[[0, -1]] = {x}[[-1, 0]]", f"{x} += {word}", f"{x} += {y}", f"np.add({x}, {y}, out={rng.choice('ab')})", f"np.maximum({x}, {y}, out={y})",
+                    f"{x}.sort()", f"{x} = {x}.copy()", f"{x} = {y}[:]", f"np.copyto({x}, {y}, where={mask})", f"np.putmask({x}, {mask}, {y})", f"np.put({x}, [0, -1], {y})",
+                    f"{x} = np.strings.{name}({x})", f"{x} = np.strings.replace({x}, 'a', {'x' * rng.choice([0, 3, 20])!r})", f"{x} = np.strings.add({y}, {word})",
+                    f"{x} = {x} * {rng.choice([0, 1, 2, 9])}", f"{x} = np.where({mask}, {x}, {y})", f"{x} = np.roll({x}, 1)", f"{x}.partition(0)", f"c = {x}.tolist()",
+                    f"for e in np.nditer({x}, ['refs_ok'], ['readwrite']):\n    e[...] = {element}", f"for e in np.nditer({x}, ['refs_ok', 'buffered'], ['readwrite']):\n    e[...] = str(e) + '+'",
+                    f"c = list(np.nditer({x}, ['refs_ok', 'buffered'], [{rng.choice(['readwrite', 'readonly'])!r}], [{rng.choice(['T', 'O', 'U9'])!r}], casting='unsafe'))",
+                    f"{x} = np.frompyfunc(lambda e: e, 1, 1)({x}.astype(object)).astype({x}.dtype)", f"{x} = np.concatenate([{x}, {y}])[:{n}]", f"{x} = {x}.astype(object).astype({x}.dtype)",
+                    f"{x}.flat[{rng.choice(['0', '1:', '::2'])}] = {element}", f"np.add.at({x}, [0, 0], {word})", f"{x} = np.take({x}, [0] * {n}, axis=0)", f"{x} = {x}.astype('T')",
+                ],
+                [f"{x}.resize({n + 1})", f"{x} = np.resize({x}, ({n},))", f"del {x}", f"np.random.default_rng(1).shuffle({x})", f"{x} = {x}.astype('U3')"],
+                0.03,
+            )
+        )  # fmt: skip
+    return "\n".join(lines)
+
+
 def case(rng):
-    makers = [comparisons, ordering, casts, dtypes, manipulation, elements, reductions, printing, strings]
+    makers = [comparisons, ordering, casts, dtypes, manipulation, elements, reductions, printing, strings, programs]
     s = Source(rng)
-    maker = rng.choices(makers, [4, 4, 7, 4, 4, 4, 4, 3, 6])[0]
+    maker = rng.choices(makers, [4, 4, 7, 4, 4, 4, 4, 3, 6, 5])[0]
     return s.finish(maker(rng, s))

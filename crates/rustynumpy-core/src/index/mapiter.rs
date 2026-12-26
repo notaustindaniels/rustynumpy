@@ -8,16 +8,17 @@
 
 use super::argument::Input;
 use super::fancy::FancyAxes;
+use super::indices::{INTP, Line, Raise, Rule, add_offsets};
 use super::prepare::Index;
 use super::view::subspace;
 use super::walk::{Operand, Walk};
 use super::{IndexKind, shares_memory};
 use crate::alloc::Allocated;
-use crate::dims::Dims;
+use crate::dims::{Dims, index_out_of_bounds};
 use crate::error::{Error, Result};
 use crate::flags::{Casting, Order};
 use crate::raw::RawArray;
-use crate::transfer::assign_array;
+use crate::transfer::{assign_array, check_writeable};
 use smallvec::SmallVec;
 
 /// An array together with the elements selected from it by an index
@@ -61,11 +62,10 @@ pub struct Run {
 }
 
 /// Indices into a single axis, for loops that do the indexing themselves
-/// (`contiguous_indexed_loop`). All indices are in bounds, but may be negative.
+/// (`contiguous_indexed_loop`). All indices are in bounds, and none is negative.
 #[derive(Clone, Copy, Debug)]
 pub struct IndexedRun {
-    /// The element at index 0; the one at index `i` is `i * stride` bytes on,
-    /// after adding `len` to negative indices.
+    /// The element at index 0; the one at index `i` is `i * stride` bytes on.
     pub base: *mut u8,
     pub stride: isize,
     pub len: isize,
@@ -76,6 +76,17 @@ pub struct IndexedRun {
     pub other: *mut u8,
     pub other_stride: isize,
     pub count: usize,
+}
+
+impl Index {
+    /// Whether `array` shares memory with an index array or with `other`, so that a [`MapIter`]
+    /// has to modify a copy of it.
+    pub fn overlaps(&self, array: &RawArray, other: Option<&RawArray>) -> bool {
+        self.arrays
+            .iter()
+            .any(|a| matches!(a, Input::Given(a) if shares_memory(array, a)))
+            || other.is_some_and(|other| shares_memory(array, other))
+    }
 }
 
 impl MapIter {
@@ -91,18 +102,11 @@ impl MapIter {
     pub unsafe fn new(array: &RawArray, index: Index, other: Option<&RawArray>) -> Result<MapIter> {
         // SAFETY: forwarded.
         let mut index = unsafe { index.expand_mask(&array.shape)? };
-        let overlaps = index
-            .arrays
-            .iter()
-            .any(|a| matches!(a, Input::Given(a) if shares_memory(array, a)))
-            || other.is_some_and(|other| shares_memory(array, other));
-        let copy = if overlaps {
+        let copy = if index.overlaps(array, other) {
             let copy = Allocated::like(array, Order::Any, None, None)?;
             // SAFETY: a fresh array of the same shape and dtype.
             unsafe { assign_array(&copy, array, None, Casting::Unsafe)? };
-            if !array.is_writeable() {
-                return Err(Error::value("WRITEBACKIFCOPY base is read-only"));
-            }
+            array.fail_unless_writeable("WRITEBACKIFCOPY base")?;
             Some((copy, array.clone()))
         } else {
             None
@@ -113,15 +117,20 @@ impl MapIter {
         } else {
             Some(subspace(&mut index, &array)?)
         };
+        let subspace_strides = subspace
+            .as_ref()
+            .filter(|subspace| subspace.size() != 1)
+            .map(|subspace| subspace.strides.clone());
         // SAFETY: the index keeps its arrays readable.
         let axes = unsafe { FancyAxes::new(&index, &index.arrays, &array, subspace.as_ref())? };
         axes.check_size()?;
         // NumPy notices this only if it iterates over a subspace, and otherwise
         // goes on to change the array.
-        if !array.is_writeable() {
-            return Err(Error::value(
-                "operand array with iterator write flag set is read-only",
-            ));
+        let name = "operand array with iterator write flag set";
+        if subspace_strides.is_some() {
+            array.fail_unless_writeable(name)?;
+        } else {
+            check_writeable(&array, name)?;
         }
         // SAFETY: as above.
         unsafe { axes.check_indices(&index, &index.arrays)? };
@@ -129,9 +138,7 @@ impl MapIter {
             base: subspace
                 .as_ref()
                 .map_or(array.data, |subspace| subspace.data),
-            subspace: subspace
-                .filter(|subspace| subspace.size() != 1)
-                .map(|subspace| subspace.strides),
+            subspace: subspace_strides,
             array,
             copy,
             axes,
@@ -214,10 +221,13 @@ impl MapIter {
             for i in 0..n as isize {
                 let mut offset = 0;
                 for ((ptr, stride), axis) in ptrs.iter().zip(strides).zip(&self.axes.axes) {
-                    // SAFETY: the loop stays within the index arrays, which are
-                    // aligned and in bounds.
+                    // SAFETY: the loop stays within the index arrays, which are aligned.
                     let index = unsafe { ptr.offset(i * stride).cast::<isize>().read() };
-                    offset += (if index < 0 { index + axis.len } else { index }) * axis.stride;
+                    // `f` may have changed the index since it was checked.
+                    let Some(position) = Raise.position(index, axis.len) else {
+                        return Err(index_out_of_bounds(index, axis.len, axis.number()));
+                    };
+                    offset += position * axis.stride;
                 }
                 let other_offset = other.map_or(0, |other| {
                     ptrs[nindex] as isize - other.data as isize + i * strides[nindex]
@@ -280,18 +290,36 @@ impl MapIter {
             });
         };
         let mut outer = self.walk_indices(other);
+        // The loops rely on the indices, but another thread may change them. So they get copies.
+        let mut positions = [0; 512];
         loop {
             let (ptrs, strides, count) = outer.run();
-            f(IndexedRun {
-                base: self.base,
-                stride: axis.stride,
-                len: axis.len,
-                index: ptrs[0].cast(),
-                index_stride: strides[0],
-                other: ptrs.get(1).copied().unwrap_or(std::ptr::null_mut()),
-                other_stride: strides.get(1).copied().unwrap_or(0),
-                count,
-            })?;
+            for start in (0..count).step_by(positions.len()) {
+                let count = positions.len().min(count - start);
+                let positions = &mut positions[..count];
+                positions.fill(0);
+                let first = |i: usize| ptrs[i].wrapping_offset(start as isize * strides[i]);
+                let indices = Line {
+                    data: first(0),
+                    stride: strides[0],
+                };
+                // SAFETY: the loop stays within the index array, which is aligned.
+                unsafe { add_offsets(indices, axis.len, axis.number(), 1, positions)? };
+                let (other, other_stride) = match strides.get(1) {
+                    Some(&stride) => (first(1), stride),
+                    None => (std::ptr::null_mut(), 0),
+                };
+                f(IndexedRun {
+                    base: self.base,
+                    stride: axis.stride,
+                    len: axis.len,
+                    index: positions.as_ptr(),
+                    index_stride: INTP,
+                    other,
+                    other_stride,
+                    count,
+                })?;
+            }
             if !outer.advance() {
                 return Ok(());
             }

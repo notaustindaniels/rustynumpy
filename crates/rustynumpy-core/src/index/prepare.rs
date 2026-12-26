@@ -504,6 +504,12 @@ impl IndexBuilder {
     /// Completes the index: fills in the ellipsis and compares dimensions with the
     /// shape of the array.
     pub fn finish(mut self, shape: &[isize]) -> Result<Index> {
+        self.complete(shape)?;
+        Ok(self.index)
+    }
+
+    /// Like [`finish`](Self::finish), without moving the index. This must be the last call.
+    pub fn complete(&mut self, shape: &[isize]) -> Result<&mut Index> {
         let index = &mut self.index;
         let name = self.indexed.name();
         let ndim = shape.len();
@@ -562,7 +568,7 @@ impl IndexBuilder {
                 }
             }
         }
-        Ok(self.index)
+        Ok(index)
     }
 }
 

@@ -4,7 +4,7 @@
 //! and `mapiter_trivial_set` in `lowlevel_strided_loops.c.src`).
 
 use crate::dims::index_out_of_bounds;
-use crate::error::Result;
+use crate::error::{Error, Result};
 
 /// The distance between indices that are next to each other.
 pub(super) const INTP: isize = size_of::<isize>() as isize;
@@ -200,9 +200,7 @@ pub(super) unsafe fn check_run(
             signs |= index.wrapping_add(len) | (len - 1).wrapping_sub(index);
         }
         if signs < 0
-            && let Some(index) = (start..end)
-                .map(at)
-                .find(|&index| Raise.position(index, len).is_none())
+            && let Some(index) = (start..end).map(at).find(|&index| is_beyond(index, len))
         {
             return Err(index_out_of_bounds(index, len, axis));
         }
@@ -211,18 +209,48 @@ pub(super) unsafe fn check_run(
     Ok(())
 }
 
+fn is_beyond(index: isize, len: isize) -> bool {
+    Raise.position(index, len).is_none()
+}
+
 /// Adds how far indices are from position 0, in bytes, to `offsets`.
 ///
+/// This checks the indices as it reads them, whether or not [`check_run`] has done that before.
+/// In between, someone else may have changed them: another thread, or the host while it converted
+/// an object.
+///
 /// # Safety
-/// The indices must be readable, aligned and in bounds.
+/// The indices must be readable and aligned.
 #[inline]
-pub(super) unsafe fn add_offsets(indices: Line, len: isize, stride: isize, offsets: &mut [isize]) {
+pub(super) unsafe fn add_offsets(
+    indices: Line,
+    len: isize,
+    axis: Option<usize>,
+    stride: isize,
+    offsets: &mut [isize],
+) -> Result<()> {
+    // SAFETY: within the run.
+    let at = |i: usize| unsafe { indices.item(i as isize).cast::<isize>().read() };
+    let mut signs = 0;
     for (i, offset) in offsets.iter_mut().enumerate() {
-        // SAFETY: within the run.
-        let index = unsafe { indices.item(i as isize).cast::<isize>().read() };
-        let position = index + (len & (index >> (isize::BITS - 1)));
+        let index = at(i);
+        let position = index.wrapping_add(len & (index >> (isize::BITS - 1)));
+        // One of these is negative if the index is out of bounds.
+        signs |= position | (len - 1).wrapping_sub(position);
         *offset = offset.wrapping_add(position.wrapping_mul(stride));
     }
+    match signs < 0 {
+        true => Err((0..offsets.len())
+            .map(at)
+            .find(|&index| is_beyond(index, len))
+            .map_or_else(changed, |index| index_out_of_bounds(index, len, axis))),
+        false => Ok(()),
+    }
+}
+
+#[cold]
+fn changed() -> Error {
+    Error::index("an index changed while it was used")
 }
 
 #[cfg(test)]
@@ -251,6 +279,13 @@ mod tests {
                 // SAFETY: a run of one index.
                 let checked = unsafe { check_run(line(&[index], 1), 1, len, None) };
                 assert_eq!(checked.is_ok(), expected.is_some(), "{index} {len}");
+                let mut offset = [100];
+                // SAFETY: as above.
+                let added = unsafe { add_offsets(line(&[index], 1), len, None, -8, &mut offset) };
+                assert_eq!(added.is_ok(), expected.is_some(), "{index} {len}");
+                if let Some(position) = expected {
+                    assert_eq!(offset[0], position.wrapping_mul(-8).wrapping_add(100));
+                }
             }
         }
     }

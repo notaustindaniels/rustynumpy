@@ -5,7 +5,7 @@ use crate::alloc::Allocated;
 use crate::dims::{Dims, normalize_axis};
 use crate::dtype::{DType, OpType, can_cast_pyscalar, can_cast_types, concatenation_dtype};
 use crate::error::{Error, Result};
-use crate::flags::{Casting, Order};
+use crate::flags::{ArrayFlags, Casting, Order};
 use crate::raw::RawArray;
 use crate::transfer::{self, invalid_cast_error};
 use std::borrow::Borrow;
@@ -158,8 +158,7 @@ impl<'a, A: Borrow<RawArray>> Concatenation<'a, A> {
         Ok(false)
     }
 
-    /// Copies the elements of all arrays to `out`, one after the other along the axis. It is up
-    /// to the host to warn about arrays that will not be writeable in future versions.
+    /// Copies the elements of all arrays to `out`, one after the other along the axis.
     ///
     /// # Safety
     /// The arrays must be readable. `out` must be writable if it says so, and its elements valid
@@ -180,12 +179,16 @@ impl<'a, A: Borrow<RawArray>> Concatenation<'a, A> {
             // SAFETY: guaranteed by the caller. The window is a part of the output.
             unsafe {
                 if self.axis.is_some() {
+                    window.fail_unless_writeable("assignment destination")?;
                     transfer::assign_array(&window, array, None, casting)?;
                 } else {
                     check_cast(array, op, &out.dtype, casting)?;
+                    window.fail_unless_writeable("destination array")?;
                     transfer::copy_as_flat(&window, array, Order::C)?;
                 }
             }
+            // One warning is enough.
+            window.flags.set(ArrayFlags::WARN_ON_WRITE, false);
             window.data = window
                 .data
                 .wrapping_offset(len.wrapping_mul(window.strides[axis]));

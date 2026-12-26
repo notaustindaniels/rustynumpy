@@ -17,6 +17,7 @@ mod unique;
 
 pub use argfunc::{argmax, argmin};
 pub use compare::Comparator;
+pub use convert::check_safe_cast;
 pub use lexsort::lexsort;
 pub use nonzero::{NonzeroTest, count_nonzero};
 pub use partition::{argpartition, partition};

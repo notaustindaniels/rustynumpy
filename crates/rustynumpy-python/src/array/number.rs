@@ -1,6 +1,6 @@
 //! Operators of arrays, which call the ufunc of the same name (`number.c`).
 
-use super::element;
+use super::{element, temporary};
 use crate::prelude::*;
 use crate::support::Recursion;
 use crate::ufunc::{PyUfunc, lookup};
@@ -104,6 +104,15 @@ impl Op {
             _ => unreachable!("not a binary operator"),
         }
     }
+
+    /// Whether the operands of a binary operator of numbers may change places.
+    pub fn is_commutative(self) -> bool {
+        use Op::*;
+        matches!(
+            self,
+            add | multiply | bitwise_and | bitwise_or | bitwise_xor
+        )
+    }
 }
 
 /// Whether an operator of arrays should be left to the second operand.
@@ -128,12 +137,17 @@ macro_rules! address {
     };
 }
 
+/// The slot of a binary operator. If that of the in-place operator is given as well, large
+/// temporary operands are overwritten.
 macro_rules! binary {
-    ($slot:ident, $op:ident) => {
+    ($slot:ident, $op:ident $(, $inplace_slot:ident)?) => {
         slot!(binary |a: &Obj<'py>, b: &Obj<'py>| -> PyResult<Obj<'py>> {
             if gives_up(a, b, false, address!($slot)) {
                 return not_implemented(a.py());
             }
+            $(if let Some((a, b)) = temporary::find_replaceable(Op::$op, a, b) {
+                return apply_inplace(Op::$op, a, b, address!($inplace_slot));
+            })?
             apply(Op::$op, &[a, b])
         })
     };
@@ -141,19 +155,38 @@ macro_rules! binary {
 
 macro_rules! inplace {
     ($slot:ident, $op:ident) => {
-        slot!(binary |a: &Obj<'py>, b: &Obj<'py>| -> PyResult<Obj<'py>> {
-            if gives_up(a, b, true, address!($slot)) {
-                return not_implemented(a.py());
-            }
-            apply(Op::$op, &[a, b, a])
-        })
+        slot!(binary |a: &Obj<'py>, b: &Obj<'py>| apply_inplace(Op::$op, a, b, address!($slot)))
     };
 }
 
 macro_rules! unary {
     ($op:ident) => {
-        slot!(unary PyAny, |a: &Obj<'py>| apply(Op::$op, &[a]))
+        slot!(unary PyAny, |a: &Obj<'py>| apply_unary(Op::$op, a))
     };
+}
+
+/// Stores the result of an operator in its first operand.
+#[inline]
+fn apply_inplace<'py>(
+    op: Op,
+    a: &Obj<'py>,
+    b: &Obj<'py>,
+    function: impl Fn(&ffi::PyNumberMethods) -> usize,
+) -> PyResult<Obj<'py>> {
+    if gives_up(a, b, true, function) {
+        return not_implemented(a.py());
+    }
+    apply(op, &[a, b, a])
+}
+
+/// Calls an operator with one operand, which is overwritten if it is a large temporary array.
+#[inline]
+fn apply_unary<'py>(op: Op, a: &Obj<'py>) -> PyResult<Obj<'py>> {
+    if temporary::is_replaceable(op, a) {
+        apply(op, &[a, a])
+    } else {
+        apply(op, &[a])
+    }
 }
 
 /// Powers with a faster ufunc of their own (`fast_scalar_power`).
@@ -181,7 +214,7 @@ fn power<'py>(a: &Obj<'py>, b: &Obj<'py>, modulo: &Obj<'py>) -> PyResult<Obj<'py
         return not_implemented(a.py());
     }
     match a.cast::<PyArray>().ok().and_then(|a| fast_power(a, b)) {
-        Some(op) => apply(op, &[a]),
+        Some(op) => apply_unary(op, a),
         None => apply(Op::power, &[a, b]),
     }
 }
@@ -289,9 +322,9 @@ fn index<'py>(array: &Arr<'py>) -> PyResult<Obj<'py>> {
 /// The `tp_as_number` table of `ndarray`.
 pub fn table() -> ffi::PyNumberMethods {
     ffi::PyNumberMethods {
-        nb_add: Some(binary!(nb_add, add)),
-        nb_subtract: Some(binary!(nb_subtract, subtract)),
-        nb_multiply: Some(binary!(nb_multiply, multiply)),
+        nb_add: Some(binary!(nb_add, add, nb_inplace_add)),
+        nb_subtract: Some(binary!(nb_subtract, subtract, nb_inplace_subtract)),
+        nb_multiply: Some(binary!(nb_multiply, multiply, nb_inplace_multiply)),
         nb_remainder: Some(binary!(nb_remainder, remainder)),
         nb_divmod: Some(binary!(nb_divmod, divmod)),
         nb_power: Some(slot!(ternary power)),
@@ -300,11 +333,11 @@ pub fn table() -> ffi::PyNumberMethods {
         nb_absolute: Some(unary!(absolute)),
         nb_bool: Some(slot!(truth PyArray, truth)),
         nb_invert: Some(unary!(invert)),
-        nb_lshift: Some(binary!(nb_lshift, left_shift)),
-        nb_rshift: Some(binary!(nb_rshift, right_shift)),
-        nb_and: Some(binary!(nb_and, bitwise_and)),
-        nb_xor: Some(binary!(nb_xor, bitwise_xor)),
-        nb_or: Some(binary!(nb_or, bitwise_or)),
+        nb_lshift: Some(binary!(nb_lshift, left_shift, nb_inplace_lshift)),
+        nb_rshift: Some(binary!(nb_rshift, right_shift, nb_inplace_rshift)),
+        nb_and: Some(binary!(nb_and, bitwise_and, nb_inplace_and)),
+        nb_xor: Some(binary!(nb_xor, bitwise_xor, nb_inplace_xor)),
+        nb_or: Some(binary!(nb_or, bitwise_or, nb_inplace_or)),
         nb_int: Some(slot!(unary PyArray, int)),
         nb_reserved: std::ptr::null_mut(),
         nb_float: Some(slot!(unary PyArray, float)),
@@ -318,8 +351,12 @@ pub fn table() -> ffi::PyNumberMethods {
         nb_inplace_and: Some(inplace!(nb_inplace_and, bitwise_and)),
         nb_inplace_xor: Some(inplace!(nb_inplace_xor, bitwise_xor)),
         nb_inplace_or: Some(inplace!(nb_inplace_or, bitwise_or)),
-        nb_floor_divide: Some(binary!(nb_floor_divide, floor_divide)),
-        nb_true_divide: Some(binary!(nb_true_divide, divide)),
+        nb_floor_divide: Some(binary!(
+            nb_floor_divide,
+            floor_divide,
+            nb_inplace_floor_divide
+        )),
+        nb_true_divide: Some(binary!(nb_true_divide, divide, nb_inplace_true_divide)),
         nb_inplace_floor_divide: Some(inplace!(nb_inplace_floor_divide, floor_divide)),
         nb_inplace_true_divide: Some(inplace!(nb_inplace_true_divide, divide)),
         nb_index: Some(slot!(unary PyArray, index)),

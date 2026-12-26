@@ -172,6 +172,8 @@ for an array of them. So `np::sum(a == b, ())` must not compile.
   index in brackets, for `np::array` without memory, and for bugs in the program that no input can
   cause.
 * `warnings::warn(kind, text)` reports a warning of NumPy. Programs do not see them unless they ask.
+  The engine calls the handler of the crate, which it gets when the first one is installed. If a
+  program with the feature `unstable-engine` has installed another one before, that stays.
 
 ## Documentation
 

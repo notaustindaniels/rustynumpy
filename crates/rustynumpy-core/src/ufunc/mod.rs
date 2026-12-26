@@ -29,6 +29,7 @@ mod gufunc;
 pub mod literal;
 pub mod once_map;
 mod operands;
+pub mod plain;
 mod promoters;
 pub mod reduce;
 pub mod reduction;

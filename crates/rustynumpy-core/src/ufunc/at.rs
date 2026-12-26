@@ -6,11 +6,12 @@ use super::dispatch::{self, Classes};
 use super::operands::{self, LoopDtypes, Operand, Operands, Selection};
 use super::{ArrayMethod, Loop, LoopFlags, Ufunc};
 use crate::alloc::Allocated;
-use crate::dtype::{DType, requested_class};
+use crate::dtype::{DType, can_cast_types, requested_class};
 use crate::error::{Error, Result};
 use crate::errstate;
 use crate::flags::Casting;
 use crate::index::{Index, MapIter, Run};
+use crate::nditer::output_cast_error;
 use crate::raw::RawArray;
 use crate::transfer::{self, Request, Transfer};
 use smallvec::{SmallVec, smallvec};
@@ -95,6 +96,11 @@ impl PreparedAt<'_> {
             || self.dtypes.iter().any(DType::needs_api)
             || self.array.dtype.needs_api()
             || self.other.is_some_and(|other| other.dtype.needs_api())
+    }
+
+    /// Whether [`run`](Self::run) modifies a copy of the array first.
+    pub fn needs_copy(&self, index: &Index) -> bool {
+        index.overlaps(self.array, self.other)
     }
 
     /// Changes the array.
@@ -220,7 +226,17 @@ impl PreparedAt<'_> {
             Some(other) => Some(Buffered::input(other, &dtypes[1])?),
             None => None,
         };
-        let mut result = Buffered::output(array, &dtypes[dtypes.len() - 1])?;
+        let last = dtypes.len() - 1;
+        if !can_cast_types(&dtypes[last], &array.dtype, Casting::Unsafe) {
+            // Dtypes that are not built in do not have all casts. NumPy's iterator notices.
+            return Err(output_cast_error(
+                &dtypes[last],
+                &array.dtype,
+                last,
+                "'unsafe'",
+            ));
+        }
+        let mut result = Buffered::output(array, &dtypes[last])?;
         let casts = [Some(&item), value.as_ref(), Some(&result)];
         let flags = casts
             .into_iter()
@@ -229,7 +245,7 @@ impl PreparedAt<'_> {
         let check = !flags.contains(LoopFlags::NO_FP_ERRORS);
         let notices_errors = inner.flags().contains(LoopFlags::NEEDS_HOST)
             && dtypes.iter().all(|dtype| dtype.num().is_legacy());
-        let by_python = is_stored_by_python(&dtypes[dtypes.len() - 1], &array.dtype);
+        let by_python = is_stored_by_python(&dtypes[last], &array.dtype);
         errstate::checked("at", check, || {
             iter.for_each_run(other, |run| {
                 each_element(run, |run| {

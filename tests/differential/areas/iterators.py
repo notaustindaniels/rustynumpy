@@ -161,6 +161,15 @@ class Iterator:
         rng.shuffle(flags)
         return flags
 
+    @property
+    def may_lose_axes(self):
+        """Whether the iterator may leave out some axes of the operands.
+
+        Without one that has the length 0, NumPy visits memory outside of the arrays. There may be
+        any number, but no object.
+        """
+        return 0 not in self.shape or all(op.is_number for op in self.operands)
+
     def names(self):
         return "abcdef"[: len(self.operands)]
 
@@ -249,7 +258,7 @@ def reading(rng):
     iterator = Iterator(rng, ["readonly"] * rng.choice([1, 1, 2, 2, 3]))
     prepare = "it.reset()\n" if "delay_bufalloc" in iterator.flags else ""
     removes = "multi_index" in iterator.flags and not {"buffered", "c_index", "f_index"} & {*iterator.flags}
-    if rng.random() < (0.4 if removes else 0.01) and iterator.shape:
+    if rng.random() < (0.4 if removes else 0.01) and iterator.shape and iterator.may_lose_axes:
         prepare += f"it.remove_axis({rng.randrange(len(iterator.shape))})\n"
     return f"{iterator.construct()}{prepare}[{details(iterator)} for _ in it]"
 
@@ -351,12 +360,14 @@ def step(rng, iterator, name="it"):
         ])  # fmt: skip
         return f"attempt(setattr, {name}, {attribute!r}, {x})"
     if chosen < 0.94:
-        return rng.choice([
-            f"attempt({name}.remove_multi_index)",
-            f"attempt({name}.remove_axis, {v.maybe_odd(rng, str(rng.randint(-1 if rng.random() < 0.1 else 0, max(ndim - 1, 0))))})",
-            f"attempt({name}.enable_external_loop)",
-            f"(other := attempt({name}.copy)) and None",
-        ])  # fmt: skip
+        changes = [f"attempt({name}.remove_multi_index)", f"(other := attempt({name}.copy)) and None"]
+        if iterator.may_lose_axes:
+            axis = rng.randint(-1 if rng.random() < 0.1 else 0, max(ndim - 1, 0))
+            changes.append(f"attempt({name}.remove_axis, {v.maybe_odd(rng, str(axis))})")
+        if "ranged" not in iterator.flags or "buffered" in iterator.flags:
+            # Otherwise NumPy forgets where the range ends.
+            changes.append(f"attempt({name}.enable_external_loop)")
+        return rng.choice(changes)
     return rng.choice([
         f"len({name})",
         f"attempt({name}.__setitem__, {rng.choice(['0', '-1', '5', 'slice(None)', 'slice(0, 1)', v.odd(rng)])}, {assigned()})",
@@ -373,6 +384,12 @@ def step(rng, iterator, name="it"):
 def stepping(rng):
     modes = [rng.choice(["readonly", "readonly", "readwrite"]) for _ in range(rng.choice([1, 1, 2, 3]))]
     iterator = Iterator(rng, modes)
+    if modes.count("readwrite") == 0 and rng.random() < 0.15:
+        # Some of the texts are no numbers, so that the iterator may fail on the way.
+        iterator.converts = True
+        for op in iterator.operands:
+            texts = rng.choices(["1", "20", "3.5", "x"], [6, 6, 1, 1], k=math.prod(op.shape))
+            op.dtype, op.text = "S3", f"np.array({texts}, 'S3').reshape({op.shape})"
     steps = [step(rng, iterator) for _ in range(rng.randint(1, 7))]
     if "ranged" in iterator.flags and rng.random() < 0.6:
         start, end = sorted(rng.randint(0, math.prod(iterator.shape)) for _ in range(2))
@@ -395,6 +412,9 @@ def nested(rng):
     shape = v.shape(rng, rng.choice([2, 2, 3, 3, 4]), 3)
     # The axes are those of the operands, so that all need the same number of them.
     for op in iterator.operands:
+        if 0 in shape and not op.is_number:
+            # NumPy reads elements for the inner iterators even though there are none.
+            op.dtype = rng.choice(v.NUMBERS)
         op.text = v.array(rng, op.dtype, shape, writeable=op.is_written and rng.random() < 0.95)
     if 0 in shape and "zerosize_ok" not in iterator.flags and rng.random() < 0.9:
         iterator.flags.append("zerosize_ok")

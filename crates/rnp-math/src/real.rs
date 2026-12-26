@@ -319,7 +319,8 @@ pub fn modf<T: Float>(x: T) -> (T, T) {
     // `inf - inf` would raise `invalid`, and the compiler must not know that it is
     // not needed or it might compute it anyway.
     let finite = if x.is_infinite() { T::ZERO } else { x }.opaque();
-    let integral = finite.trunc();
+    // Like in glibc, the product makes signalling NaNs quiet.
+    let integral = finite.trunc() * T::ONE.opaque();
     let fraction = (finite - integral).copysign(x);
     (fraction, if x.is_infinite() { x } else { integral })
 }

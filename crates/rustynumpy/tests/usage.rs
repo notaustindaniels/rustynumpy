@@ -307,6 +307,70 @@ fn ufuncs() -> np::Result<()> {
 }
 
 /// An output keeps its elements if the function fails, also one that shares its memory.
+/// The type of a result depends on the size and the parameters, and nobody has to write it down.
+#[test]
+fn random_numbers() -> np::Result<()> {
+    use np::random::{Choice, Draw};
+    let mut rng = np::random::default_rng(42)?;
+    let (n, words) = (4usize, ["a", "b", "c"]);
+    let (means, sigma) = (np::array([0.0, 10.0]), 0.5);
+
+    // One number.
+    assert!(rng.random(())? < 1.0);
+    assert!(rng.normal(0.0, 1.0, ())?.abs() < 100.0);
+    assert!(rng.normal(0, 1, ())?.is_finite());
+    assert!((rng.uniform(0.0, 1.0, ())? * 2.0).sqrt() < 1.5);
+    assert!(words.contains(&words[rng.integers(0..words.len(), ())? as usize]));
+    let dice = rng.integers(1..=6, ())? + rng.integers(1..=6, ())?;
+    assert!((2..=12).contains(&dice));
+    let hits = (0..1000).filter(|_| rng.random(()).unwrap() < 0.5).count();
+    assert!(hits > 300 && hits < 700);
+    let x: f64 = rng.exponential(sigma, ())?;
+    assert!(x > 0.0);
+    let largest = [1.0, 2.0]
+        .iter()
+        .map(|scale| rng.normal(0.0, scale, ()).unwrap());
+    assert!(largest.fold(0.0, f64::max) < 100.0);
+
+    // Arrays, because of the size.
+    assert_eq!(rng.random(5)?.shape(), [5]);
+    assert_eq!(rng.random((n, 2 * n))?.shape(), [4, 8]);
+    assert_eq!(rng.random([2, 3])?.sum(0)?.shape(), [3]);
+    assert_eq!(rng.random(means.shape())?.shape(), [2]);
+    assert_eq!(rng.random(vec![n; 3])?.ndim(), 3);
+    assert_eq!((rng.normal(0.0, sigma, n)? * 2.0 + 1.0).shape(), [4]);
+    assert_eq!(rng.integers(0..n, 10)?.dtype(), np::int64);
+    assert_eq!(rng.integers(100, (2, 2))?.shape(), [2, 2]);
+    let single = Draw::new().size(3).dtype(np::float32);
+    assert_eq!(rng.standard_normal(single)?.dtype(), np::float32);
+
+    // Arrays, because of the parameters.
+    assert_eq!(rng.normal(&means, 1.0, ())?.shape(), [2]);
+    assert_eq!(rng.normal(&means, [1.0, 2.0], (5, 2))?.shape(), [5, 2]);
+    assert_eq!(rng.normal(&means + 1.0, vec![1.0, 2.0], ())?.shape(), [2]);
+    assert_eq!(rng.poisson(np::exp(&means)?, ())?.dtype(), np::int64);
+    assert_eq!(rng.integers((0, [10, 100, 1000]), ())?.shape(), [3]);
+
+    let chosen: String = rng.choice(words, ())?.item()?;
+    assert!(words.contains(&chosen.as_str()));
+    assert_eq!(rng.choice(&means, 5)?.shape(), [5]);
+    let sample = rng.choice(100, Choice::new().size(10).replace(false))?;
+    assert_eq!(sample.shape(), [10]);
+    let mut deck: Vec<(char, u8)> = vec![('a', 1), ('b', 2), ('c', 3)];
+    rng.shuffle(&mut deck, ())?;
+    rng.shuffle(&mut deck[1..], ())?;
+    assert_eq!(rng.permutation(n, ())?.sum(())?, 6);
+
+    let handles = rng
+        .spawn(3)?
+        .into_iter()
+        .map(|mut rng| std::thread::spawn(move || rng.random(10).and_then(|x| x.sum(()))));
+    for handle in handles {
+        assert!(handle.join().unwrap()?.item::<f64>()? < 10.0);
+    }
+    Ok(())
+}
+
 #[test]
 fn outputs_after_errors() -> np::Result<()> {
     let original = np::array([1, 2, 3]);
@@ -1163,7 +1227,7 @@ fn grids_and_joined_ranges() -> np::Result<()> {
 
     let mut m = np::zeros((3, 3), ())?;
     np::fill_diagonal(&mut m, 1, ())?;
-    np::fill_diagonal(&mut m.slice_mut((..2, ..2))?, [5, 6], ())?;
+    np::fill_diagonal(m.slice_mut((..2, ..2))?, [5, 6], ())?;
     assert_eq!(np::diag(&m, ())?, [5.0, 6.0, 1.0]);
     assert_eq!(m.get(np::triu_indices(3, 1)?)?, [0.0; 3]);
     Ok(())
@@ -1310,8 +1374,74 @@ fn table_of_dtypes() -> np::Result<()> {
 }
 
 #[test]
+fn files() -> np::Result<()> {
+    use np::{GenFromTxt, LoadTxt, NpzFile, SaveTxt};
+    let folder = std::env::temp_dir().join(format!("rustynumpy-usage-{}", std::process::id()));
+    std::fs::create_dir_all(&folder)?;
+    let (a, path) = (numbers(), folder.join("a.npy"));
+    np::save(&path, &a)?;
+    np::save(path.to_str().expect("UTF-8"), a.get((.., 0))?)?;
+    np::save(path.clone(), [1.0, 2.0])?;
+    np::save(std::fs::File::create(&path)?, 1)?;
+    assert_eq!(np::load(&path)?, 1);
+    assert_eq!(np::load(std::fs::File::open(&path)?)?, 1);
+    assert_eq!(np::load(std::fs::read(&path)?)?, 1);
+    let mut reader = std::io::BufReader::new(std::fs::File::open(&path)?);
+    assert_eq!(np::load(&mut reader)?, 1);
+
+    let archive = folder.join("b.npz");
+    np::savez(&archive, ("a", &a))?;
+    np::savez(&archive, [("a", &a), ("b", &a)])?;
+    np::savez(&archive, vec![("a".to_owned(), a.clone())])?;
+    np::savez_compressed(
+        &archive,
+        (("a", &a), ("epoch", 7), ("lr", 0.1), ("name", "x")),
+    )?;
+    let npz = NpzFile::open(&archive)?;
+    assert_eq!(npz.files(), ["a", "epoch", "lr", "name"]);
+    let epoch: i64 = npz.get("epoch")?.item()?;
+    assert_eq!(epoch, 7);
+
+    let mut text = Vec::new();
+    np::savetxt(&mut text, &a, ())?;
+    text.clear();
+    np::savetxt(&mut text, &a, "%d")?;
+    assert_eq!(np::loadtxt(&text, np::int64)?, a);
+    text.clear();
+    np::savetxt(
+        &mut text,
+        &a,
+        SaveTxt::new()
+            .fmt(["%d", "%.1f", "%g", "%s"])
+            .delimiter(","),
+    )?;
+    let columns = LoadTxt::new().delimiter(",").usecols([0, 2]).skiprows(1);
+    assert_eq!(np::loadtxt(&text, columns)?, [[4.0, 6.0], [8.0, 10.0]]);
+    let columns = LoadTxt::new()
+        .delimiter(',')
+        .usecols(-1)
+        .converter(-1, |s| s.len());
+    assert_eq!(np::loadtxt(&text, columns)?, [1.0, 1.0, 2.0]);
+    assert_eq!(np::loadtxt("1 2".as_bytes(), ())?, [1.0, 2.0]);
+    let table = b"a,b\n1,x\n2,y";
+    let named = GenFromTxt::new()
+        .auto_dtype(true)
+        .delimiter(",")
+        .names(true);
+    let table = np::genfromtxt(table, named.usecols("b"))?;
+    assert_eq!(table.dtype().names().unwrap_or_default().len(), 1);
+
+    np::testing::assert_allclose(&a, &a * (1.0 + 1e-9), 1e-7);
+    np::testing::assert_allclose(a.flatten()?, a.to_vec::<f64>()?, ());
+    np::testing::assert_equal(a.get((0, 1))?, 1, ());
+    np::testing::assert_array_equal(&a, &a, format!("epoch {epoch}"));
+    std::fs::remove_dir_all(&folder)?;
+    Ok(())
+}
+
+#[test]
 fn polynomials() -> np::Result<()> {
-    use np::polynomial::{Chebyshev, Domain, Integ, Polynomial, polynomial::polyval};
+    use np::polynomial::{Chebyshev, Domain, Fit, Integ, Polynomial, polynomial::polyval};
     let x = np::linspace(0, 1, 5)?;
     let c = vec![1.0, 2.0, 3.0];
     assert_eq!(polyval(2, [1, 2, 3], ())?, 17);
@@ -1346,6 +1476,16 @@ fn polynomials() -> np::Result<()> {
     assert_eq!((quotient.order(), rest.order()), (1, 0));
     assert_eq!((2 * (&p / 2.0) - [1, 2, 3]).coeffs(), [0]);
     assert_eq!(np::polyval(p.coeffs(), &x)?.shape(), [5]);
+
+    let y = vec![1.0, 3.0, 5.0, 7.0, 9.0];
+    assert_eq!(np::polyfit(&x, &y, 1, ())?.shape(), [2]);
+    assert_eq!(np::polyfit([0, 1, 2], [1, 3, 5], 1, 1e-9)?.shape(), [2]);
+    let (_, cov) = np::polyfit_cov(&x, &y, 1, np::Polyfit::new().w([1, 1, 2, 1, 1]))?;
+    assert_eq!(cov.shape(), [2, 2]);
+    let line = Polynomial::fit(&x, y.as_slice(), 1, ())?;
+    assert_eq!(line.roots()?.shape(), [1]);
+    let (_, status) = Polynomial::fit_full(&x, &y, [0, 2], Fit::new().rcond(1e-9))?;
+    assert_eq!(status.rank, 2);
     Ok(())
 }
 
@@ -1454,5 +1594,49 @@ fn printing_as_people_write_it() -> np::Result<()> {
         np::format_float_scientific(1500, FormatFloat::new().exp_digits(1))?,
         "1.5e+3"
     );
+    Ok(())
+}
+
+#[test]
+fn masked_arrays() -> np::Result<()> {
+    use np::ma::{self, masked};
+    let data = np::array([[1.0, 2.0, -9.0], [4.0, -9.0, 6.0]]);
+    let mut m = ma::masked_equal(&data, -9)?;
+    assert_eq!(
+        m,
+        [[Some(1.0), Some(2.0), None], [Some(4.0), None, Some(6.0)]]
+    );
+    assert_eq!(m.sum(())?.item::<f64>()?, 13.0);
+    let mean: f64 = m.mean(())?.item()?;
+    assert_eq!(mean, 3.25);
+    assert_eq!(m.get((0, 2))?, masked);
+    assert_ne!(m.get((0, 1))?, masked);
+    assert_eq!((&m - m.mean(0)?).get((0, 0))?, -1.5);
+    assert_eq!(1.0 / &m * 2.0 + [1.0, 1.0, 1.0], 2.0 / &m + 1);
+    assert_eq!(&data * &m, &m * data.view());
+    assert_eq!((-&m).data().get(0)?.at::<f64>(0)?, -1.0);
+    m += 1;
+    m *= &data;
+    m.set((0, 0), masked)?;
+    m.set((1, ..), [Some(1), None, Some(2)])?;
+    m.set((0, 1), 5)?;
+    assert_eq!(m, [[None, Some(5.0), None], [Some(1.0), None, Some(2.0)]]);
+    assert_eq!(m.get(m.greater(1))?.compressed()?, [5.0, 2.0]);
+    assert_eq!(ma::sqrt(&m)?.filled(-1)?.get(1)?, [1.0, -1.0, 2f64.sqrt()]);
+    assert_eq!(ma::where_(&m.greater(1), &m, 0)?.sum(())?, 7.0);
+    let values: Vec<Option<f64>> = m.get(0)?.to_vec()?;
+    assert_eq!(values, [None, Some(5.0), None]);
+    let from_iter: ma::MaskedArray = [Some(1), None].into_iter().collect();
+    assert_eq!(from_iter, [Some(1), None]);
+    assert_eq!(ma::concatenate((&m, [[1.0; 3]]), ())?.shape(), [3, 3]);
+    assert_eq!(ma::median(&m, np::axis(1).keepdims(true))?, [[5.0], [1.5]]);
+    let total: f64 = m
+        .rows()?
+        .filter_map(|row| row.sum(()).ok()?.item::<f64>().ok())
+        .sum();
+    assert_eq!(total, 8.0);
+    let copy = m.clone();
+    m.set(.., 0)?;
+    assert_ne!(m, copy);
     Ok(())
 }

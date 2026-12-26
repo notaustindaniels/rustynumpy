@@ -7,7 +7,7 @@ use crate::descr::user::Hooks;
 use crate::prelude::*;
 use crate::scalar;
 use crate::support::convert::{is_sequence, string_from_ucs4, text_len};
-use crate::support::{View, runtime_warning};
+use crate::support::{Recursion, View, runtime_warning};
 use pyo3::exceptions::{PyMemoryError, PyOverflowError, PyValueError};
 use pyo3::types::{PyComplex, PyFloat, PyInt};
 use rustynumpy_core::dtype::Detail;
@@ -655,16 +655,25 @@ unsafe fn set_unicode(dtype: &DType, obj: &Obj<'_>, data: *mut u8) -> PyResult<(
             "setting an array element with a sequence",
         ));
     }
-    let mut text = if obj.is_instance_of::<PyBytes>() {
+    let text = if obj.is_instance_of::<PyBytes>() {
         decode(obj, c"ASCII")?
     } else {
         obj.str()?.into_any()
     };
+    // SAFETY: guaranteed by the caller.
+    unsafe { write_text(dtype, text, data) }
+}
+
+/// Stores the characters of a `str` into an element of a `U` dtype, as many as fit.
+///
+/// # Safety
+/// `data` must point to an element of `dtype` that may be written.
+pub unsafe fn write_text(dtype: &DType, mut text: Obj<'_>, data: *mut u8) -> PyResult<()> {
+    let (py, room) = (text.py(), dtype.itemsize() / 4);
+    let mut len = text_len(&text).expect("a str");
     // SAFETY: `text` is a `str`. Its `len` characters are written without a zero behind them, to
     // the element or, if that is not aligned, first to a buffer.
     unsafe {
-        let (py, room) = (obj.py(), dtype.itemsize() / 4);
-        let mut len = text_len(&text).expect("a str");
         if len > room {
             len = room;
             let beginning = ffi::PyUnicode_Substring(text.as_ptr(), 0, len as isize);
@@ -740,6 +749,8 @@ unsafe fn set_vstring(dtype: &DType, obj: &Obj<'_>, data: *mut u8) -> PyResult<(
 
 unsafe fn set_void(dtype: &DType, obj: &Obj<'_>, data: *mut u8) -> PyResult<()> {
     let py = obj.py();
+    // An array of objects can be its own element.
+    let _guard = Recursion::enter(py, c" while assigning to an element with fields")?;
     // SAFETY: fields and subarrays lie within the element.
     unsafe {
         match dtype.detail() {

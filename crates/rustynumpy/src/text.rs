@@ -33,7 +33,7 @@ fn from_bytes(item: &[u8]) -> engine::Result<String> {
         Ok(text) => Ok(text.to_owned()),
         Err(error) => {
             let (range, reason) = invalid_utf8(text, 0, error);
-            Err(undecodable("utf-8", text, range, reason))
+            Err(undecodable("utf-8", text[range.start], range, reason))
         }
     }
 }
@@ -53,11 +53,11 @@ pub(crate) fn invalid_utf8(
     }
 }
 
-/// Python's error for bytes that are no text in an encoding.
-pub(crate) fn undecodable(codec: &str, text: &[u8], range: Range<usize>, reason: &str) -> Error {
+/// Python's error for bytes that are no text in an encoding. `byte` is the first one of them.
+pub(crate) fn undecodable(codec: &str, byte: u8, range: Range<usize>, reason: &str) -> Error {
     let (begin, last) = (range.start, range.end - 1);
     let what = match begin == last {
-        true => format!("byte 0x{:02x} in position {begin}", text[begin]),
+        true => format!("byte 0x{byte:02x} in position {begin}"),
         false => format!("bytes in position {begin}-{last}"),
     };
     Error::new(

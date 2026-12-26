@@ -7,7 +7,7 @@
 //! `void_ensure_canonical` in `multiarray/dtypemeta.c`.
 
 use super::{
-    ByteOrder, DType, Descr, Detail, Field, HostSlot, ItemFlags, Title, TitleKey, TypeNum,
+    ByteOrder, DType, Descr, Detail, Field, HostSlot, ItemFlags, Nested, Title, TitleKey, TypeNum,
     find_field,
 };
 use crate::error::{Error, Result};
@@ -21,7 +21,7 @@ fn too_large() -> Error {
     Error::value("dtype size in bytes must fit into a C int.")
 }
 
-fn checked_size(size: usize) -> Result<usize> {
+pub(super) fn checked_size(size: usize) -> Result<usize> {
     if size > i32::MAX as usize {
         Err(too_large())
     } else {
@@ -33,6 +33,16 @@ fn checked_size(size: usize) -> Result<usize> {
 fn field_end(offset: usize, dtype: &DType) -> Result<usize> {
     let end = offset.checked_add(dtype.itemsize());
     checked_size(end.ok_or_else(too_large)?)
+}
+
+/// The size of fields one after the other, given by their sizes and alignments.
+pub(super) fn packed_size(fields: impl Iterator<Item = (usize, usize)>) -> Option<usize> {
+    let (mut end, mut max_align) = (0usize, 1);
+    for (size, alignment) in fields {
+        max_align = max_align.max(alignment);
+        end = end.checked_next_multiple_of(alignment)?.checked_add(size)?;
+    }
+    end.checked_next_multiple_of(max_align)
 }
 
 /// Whether the fields follow each other without gaps and fill the item
@@ -258,8 +268,18 @@ impl StructBuilder {
         if size != end || self.explicit_offsets && !is_simple_layout(&self.fields, size) {
             flags |= ItemFlags::NOT_TRIVIALLY_COPYABLE;
         }
-        Ok(DType::with_layout(self.fields, size, self.max_align, flags))
+        DType::with_layout(self.fields, size, self.max_align, flags).checked()
     }
+}
+
+fn outside() -> Error {
+    Error::value("a field reaches beyond the end of the dtype")
+}
+
+fn unsupported_union() -> Error {
+    Error::value(
+        "dtypes of the form (old_dtype, new_dtype) containing the object dtype are not supported",
+    )
 }
 
 /// Where NumPy inserts the title of a field that it copies: every title is a key then.
@@ -271,7 +291,7 @@ fn any_title(field: &Field) -> TitleKey {
 }
 
 /// Whether an element has room for all fields.
-fn are_inside(fields: &[Field], itemsize: usize) -> bool {
+pub(super) fn are_inside(fields: &[Field], itemsize: usize) -> bool {
     fields.iter().all(|field| {
         let end = field.offset.checked_add(field.dtype.itemsize());
         end.is_some_and(|end| end <= itemsize)
@@ -330,7 +350,7 @@ impl DType {
     /// A structured dtype with explicit layout. The names must be unique.
     ///
     /// # Panics
-    /// If a field reaches beyond the end of the element.
+    /// If a field reaches beyond the end of the element, or if the dtype is nested too deeply.
     pub fn structured_at(
         fields: Vec<Field>,
         itemsize: usize,
@@ -346,12 +366,13 @@ impl DType {
         if !is_simple_layout(&fields, itemsize) && !is_default_layout(&fields, itemsize, aligned) {
             flags |= ItemFlags::NOT_TRIVIALLY_COPYABLE;
         }
-        DType::with_layout(fields, itemsize, alignment, flags)
+        let dtype = DType::with_layout(fields, itemsize, alignment, flags).checked();
+        dtype.unwrap_or_else(|error| panic!("{error}"))
     }
 
     /// A structured dtype from its parts, as they are found in a pickle for
-    /// example. Fails if a field reaches beyond the item, or if the flags do not
-    /// tell that there are references.
+    /// example. Fails if a field reaches beyond the item. That there are references is known
+    /// without the flags.
     pub fn from_layout(
         fields: Vec<Field>,
         itemsize: usize,
@@ -360,18 +381,14 @@ impl DType {
     ) -> Result<DType> {
         checked_size(itemsize)?;
         if !are_inside(&fields, itemsize) {
-            return Err(Error::value("a field reaches beyond the end of the dtype"));
+            return Err(outside());
         }
-        let references = inherited_flags(&fields) & (ItemFlags::REFCOUNT | ItemFlags::NEEDS_INIT);
+        let kept = ItemFlags::REFCOUNT | ItemFlags::NEEDS_INIT | ItemFlags::LIST_PICKLE;
+        let references = inherited_flags(&fields) & kept;
         if references.contains(ItemFlags::REFCOUNT) {
             check_object_overlap(&fields)?;
         }
-        Ok(DType::with_layout(
-            fields,
-            itemsize,
-            alignment.max(1),
-            flags | references,
-        ))
+        DType::with_layout(fields, itemsize, alignment.max(1), flags | references).checked()
     }
 
     fn with_layout(
@@ -392,6 +409,7 @@ impl DType {
             union_fields: None,
             ext: None,
             host: HostSlot::default(),
+            nested: Nested::default(),
             is_builtin: false,
         })
     }
@@ -474,17 +492,28 @@ impl DType {
     /// If `other` carries metadata, the host has to copy it.
     pub fn with_fields_of(&self, other: &DType) -> Result<DType> {
         let mut descr = self.to_descr();
+        let is_void = self.num() == TypeNum::Void;
         if self.is_unsized() {
+            // Raw bytes become a struct, which can have references. Text cannot, but does not care
+            // if there is no field for them. NumPy goes on in any case.
+            if other.has_refs() && is_void != other.any_fields().is_some() {
+                return Err(unsupported_union());
+            }
+            if !other.itemsize().is_multiple_of(self.unit()) {
+                return Err(Error::value(format!(
+                    "Unicode strings cannot have {} bytes, since each character has 4",
+                    other.itemsize()
+                )));
+            }
             descr.itemsize = other.itemsize();
         } else if self.itemsize() != other.itemsize() {
             return Err(Error::value(
                 "mismatch in size of old and new data-descriptor",
             ));
-        } else {
-            self.check_union(other)?;
+        } else if self.has_refs() || other.has_refs() {
+            self.check_named_object(other.any_fields().unwrap_or_default())?;
         }
         // The other types ignore their fields except for giving access to them.
-        let is_void = self.num() == TypeNum::Void;
         if let Some(fields) = other.any_fields() {
             let fields = fields.into();
             if is_void && !self.has_subarray() {
@@ -496,38 +525,32 @@ impl DType {
         if is_void {
             descr.flags = other.flags();
         }
-        Ok(DType::from_descr(descr))
+        DType::from_descr(descr).checked()
     }
 
     /// This dtype with the given fields to access its parts. It must not be a structured one.
-    ///
-    /// # Panics
-    /// If a field reaches beyond the end of the element.
-    pub fn with_union_fields(&self, fields: Option<&[Field]>) -> DType {
+    pub fn with_union_fields(&self, fields: &[Field]) -> Result<DType> {
         debug_assert!(!self.has_fields());
-        let is_inside = fields.is_none_or(|fields| are_inside(fields, self.itemsize()));
-        assert!(is_inside, "a field reaches beyond the end");
+        if !are_inside(fields, self.itemsize()) {
+            return Err(outside());
+        }
+        if self.has_refs() || fields.iter().any(|field| field.dtype.has_refs()) {
+            self.check_named_object(fields)?;
+        }
         let mut descr = self.to_descr();
-        descr.union_fields = fields.map(Into::into);
-        DType::from_descr(descr)
+        descr.union_fields = Some(fields.into());
+        DType::from_descr(descr).checked()
     }
 
     /// `_validate_union_object_dtype`: references must not be accessible as
     /// anything else. The exception is `('O', [('name', 'O')])`, which has been
     /// used to give object arrays a field.
-    fn check_union(&self, other: &DType) -> Result<()> {
-        if !self.has_refs() && !other.has_refs() {
-            return Ok(());
+    fn check_named_object(&self, fields: &[Field]) -> Result<()> {
+        let is_object = self.num().is_object() && self.any_fields().is_none();
+        match fields {
+            [field] if is_object && field.dtype.num().is_object() => Ok(()),
+            _ => Err(unsupported_union()),
         }
-        let named_object = self.num().is_object()
-            && self.any_fields().is_none()
-            && matches!(other.any_fields(), Some([field]) if field.dtype.num().is_object());
-        if named_object {
-            return Ok(());
-        }
-        Err(Error::value(
-            "dtypes of the form (old_dtype, new_dtype) containing the object dtype are not supported",
-        ))
     }
 
     /// The dtype after `dtype.names = names`. The fields are no longer found by their
@@ -565,7 +588,8 @@ impl DType {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dtype::ByteOrderChange;
+    use crate::dtype::{ByteOrderChange, MAX_LEVELS};
+    use crate::error::ErrorKind;
 
     fn dt(text: &str) -> DType {
         DType::parse(text).unwrap()
@@ -785,6 +809,8 @@ mod tests {
         assert_eq!(times.unwrap().datetime_meta(), dt("M8[s]").datetime_meta());
         assert_eq!(dt("V").with_fields_of(&halves).unwrap(), halves);
         assert_eq!(dt("S").with_fields_of(&dt("i4")).unwrap(), dt("S4"));
+        let empty = dt("S").with_fields_of(&list(&[], false)).unwrap();
+        assert!(dt("S").is_unsized() && !empty.is_unsized());
         let object = list(&[("n", "O")], false);
         assert!(dt("O").with_fields_of(&object).is_ok());
         assert_eq!(
@@ -794,6 +820,77 @@ mod tests {
         assert_eq!(
             dt("i8").with_fields_of(&halves).unwrap_err().message(),
             "mismatch in size of old and new data-descriptor"
+        );
+    }
+
+    #[test]
+    fn nesting_has_a_limit() {
+        let in_struct = |dtype| DType::structured([("a", dtype)], false);
+        let in_block = |dtype| DType::block(dtype, &[1]);
+        let in_union = |dtype| dt("V").with_fields_of(&in_struct(dtype)?);
+        let kinds: [&dyn Fn(DType) -> Result<DType>; 3] = [&in_struct, &in_block, &in_union];
+        for nest in kinds {
+            let mut dtype = dt("i8");
+            for _ in 1..MAX_LEVELS {
+                dtype = nest(dtype).unwrap();
+            }
+            // Functions that keep the structure still work.
+            assert_eq!(dtype.new_byteorder(ByteOrderChange::Big).to_native(), dtype);
+            let error = nest(dtype).unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::Recursion, "{error}");
+        }
+    }
+
+    #[test]
+    fn overlapping_fields_have_to_fit_one_after_the_other() {
+        let both = |dtype: DType| {
+            let mut builder = StructBuilder::new(false);
+            for name in ["a", "b"] {
+                builder.place(None, dtype.clone(), Some(0), || Ok(name.into()))?;
+            }
+            builder.finish()
+        };
+        let half = DType::void(1 << 29);
+        let whole = both(half).unwrap();
+        let canonical = whole.to_native();
+        assert_eq!((whole.itemsize(), canonical.itemsize()), (1 << 29, 1 << 30));
+        assert!(both(whole.clone()).is_err() && DType::block(whole, &[2]).is_err());
+        assert!(DType::block(canonical, &[1]).is_ok());
+    }
+
+    #[test]
+    fn fields_of_another_dtype() {
+        let with = |text: &str, other: &DType| dt(text).with_fields_of(other);
+        let object = list(&[("a", "O")], false);
+        // np.dtype(('V', [('a', 'O')])) == np.dtype([('a', 'O')])
+        let same = with("V", &object).unwrap();
+        assert!(same == object && same.has_refs());
+        // np.dtype(('S', 'O'))
+        assert_eq!(with("S", &dt("O")).unwrap(), dt("S8"));
+        let refused = [
+            // Text or raw bytes would be taken for addresses of objects.
+            ("S", object.clone()),
+            ("U", object.clone()),
+            ("V", dt("O")),
+            ("i8", object.clone()),
+            // No whole characters
+            ("U", list(&[("a", "V6")], false)),
+        ];
+        for (text, other) in refused {
+            assert!(with(text, &other).is_err(), "{text} {other:?}");
+        }
+        let fields = |dtype: &DType| dtype.fields().unwrap().to_vec();
+        assert!(dt("i8").with_union_fields(&fields(&object)).is_err());
+        assert!(
+            dt("i4")
+                .with_union_fields(&fields(&list(&[("a", "i8")], false)))
+                .is_err()
+        );
+        assert!(dt("O").with_union_fields(&fields(&object)).is_ok());
+        assert!(
+            dt("i8")
+                .with_union_fields(&fields(&list(&[("a", "i4")], false)))
+                .is_ok()
         );
     }
 }

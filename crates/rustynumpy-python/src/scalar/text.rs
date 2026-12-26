@@ -208,7 +208,6 @@ pub fn repr<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
 /// `format(scalar, spec)`, which Python's number types do.
 pub fn format<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let py = slf.py();
-    args.no_keywords("generic.__format__")?;
     let [spec] = args.exactly("__format__")?;
     if !spec.is_instance_of::<PyString>() {
         return Err(wrong_argument("__format__", 1, "str", spec));

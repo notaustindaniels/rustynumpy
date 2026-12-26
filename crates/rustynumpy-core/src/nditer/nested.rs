@@ -4,7 +4,7 @@
 use super::{IterFlags, IterOperand, IterOptions, NdIter, OpFlags};
 use crate::dims::MAXDIMS;
 use crate::error::{Error, Result};
-use crate::flags::{Casting, Order};
+use crate::flags::{ArrayFlags, Casting, Order};
 use smallvec::SmallVec;
 
 impl IterFlags {
@@ -225,6 +225,10 @@ unsafe fn nest(
         if level == 0 {
             for (iop, (outer, inner)) in outer.iter_mut().zip(&mut inner).enumerate() {
                 outer.array = iter.operand(iop).cloned();
+                if let Some(array) = &mut outer.array {
+                    // The first iterator has given the warning.
+                    array.flags.set(ArrayFlags::WARN_ON_WRITE, false);
+                }
                 inner.array.clone_from(&outer.array);
                 outer.flags = outer.flags.without(copy_flags);
             }

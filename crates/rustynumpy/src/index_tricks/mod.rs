@@ -7,7 +7,7 @@ mod joins;
 pub use grids::*;
 pub use joins::*;
 
-use crate::args::{ArrayList, Integer, IntoInteger, IntoShape, Value, Writable, options::options};
+use crate::args::{ArrayList, Integer, IntoInteger, IntoShape, Output, Value, options::options};
 use crate::error::Result;
 use crate::{Array, ArrayLike, ArrayView, Arrays, DType, IntoDType, Kind, calls, int64};
 use rustynumpy_core as engine;
@@ -199,7 +199,7 @@ options! {
 /// If the array has fewer than two dimensions, or more than two that are not equal.
 #[track_caller]
 pub fn fill_diagonal(
-    a: &mut (impl Writable + ?Sized),
+    mut a: impl Output,
     mut val: impl Value,
     options: impl Into<FillDiagonal>,
 ) -> Result<()> {

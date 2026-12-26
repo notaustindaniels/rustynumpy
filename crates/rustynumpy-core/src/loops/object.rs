@@ -5,6 +5,9 @@
 //! object is up to the [`ObjectVTable`] of the host. All loops stop at the first error.
 //!
 //! Elements may be null, which counts as `None`. The old values of outputs are released.
+//!
+//! Everything that is asked of an object can run code that puts other objects into the arrays, so
+//! an element has to be read right before it is used, and once for each use.
 
 use super::isa::instance;
 use crate::dtype::TypeNum;
@@ -459,12 +462,9 @@ pub(super) unsafe fn dotc(
     for i in 0..n as isize {
         // SAFETY: forwarded from the caller.
         let term = unsafe {
-            let (x, y) = (
-                read(a.wrapping_offset(i * sa)),
-                read(b.wrapping_offset(i * sb)),
-            );
-            let x = host.unary(ObjUnary::Conjugate, x)?;
-            host.binary(ObjBinary::Multiply, x.ptr, y)?
+            let x = host.unary(ObjUnary::Conjugate, read(a.wrapping_offset(i * sa)))?;
+            // Not earlier, since that may have taken elements out of the arrays.
+            host.binary(ObjBinary::Multiply, x.ptr, read(b.wrapping_offset(i * sb)))?
         };
         sum = accumulate(host, sum, term)?;
     }

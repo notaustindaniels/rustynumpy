@@ -3,21 +3,23 @@
 use super::assign::assign_array;
 use super::coercion::{self, adapt_to_array};
 use super::ctors::*;
-use super::shape::resize_memory;
+use super::storage::resize;
 use crate::casting::{update_operand_for_scalar, weak_class};
 use crate::datetime::convert::{self as datetime, PythonEnvironment};
 use crate::descr::construct::{DTypeArg, optional_descr};
 use crate::function_override::{dispatch_like, honour_like};
 use crate::prelude::*;
+use crate::scalar;
 use crate::support::convert::*;
 use crate::support::{detach_unless, type_name_of};
 use pyo3::basic::CompareOp;
 use pyo3::exceptions::*;
-use pyo3::types::{PyComplex, PyFloat};
+use pyo3::types::{PyComplex, PyFloat, PyInt};
 use rustynumpy_core::creation;
 use rustynumpy_core::datetime::arange::datetime_arange;
-use rustynumpy_core::datetime::error::TimeKind;
+use rustynumpy_core::datetime::error::{DatetimeError, TimeKind};
 use rustynumpy_core::datetime::meta::TimeType;
+use rustynumpy_core::datetime::pyfields::TimeObject;
 use rustynumpy_core::dims::MAXDIMS;
 use rustynumpy_core::dtype::{DTypeClass, DatetimeUnit, dtype_for_scalar, is_view_safe_cast};
 use rustynumpy_core::math::c128;
@@ -194,6 +196,13 @@ pub fn array<'py>(_py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> 
 }
 
 fn as_array<'py>(name: &str, args: &Args<'_, 'py>, subok: bool) -> PyResult<Obj<'py>> {
+    // Most calls only make sure that something is an array.
+    if let ([a], false) = (args.positional, args.has_keywords())
+        && let Ok(array) = a.cast::<PyArray>()
+        && (subok || array.is_base_class())
+    {
+        return Ok(a.clone());
+    }
     let (a, dtype, order, copy, like) = args.parse_with(
         name,
         ["a", "|dtype", "|order", "$device", "$copy", "$like"],
@@ -388,17 +397,17 @@ pub fn arange<'py>(_py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>>
     range(start, stop, step, descr).map(Bound::into_any)
 }
 
-fn is_time(obj: &Obj<'_>, kind: TimeKind) -> PyResult<bool> {
+fn is_time(obj: &Obj<'_>, kind: TimeKind) -> bool {
     use pyo3::types::{PyDate, PyDelta};
     let (num, is_builtin) = match kind {
         TimeKind::Datetime => (TypeNum::Datetime, obj.is_instance_of::<PyDate>()),
         TimeKind::Timedelta => (TypeNum::Timedelta, obj.is_instance_of::<PyDelta>()),
     };
-    Ok(is_builtin
-        || crate::scalar::typenum_of(obj) == Some(num)
+    is_builtin
+        || scalar::typenum_of(obj) == Some(num)
         || obj
             .cast::<PyArray>()
-            .is_ok_and(|array| array.dtype().num() == num))
+            .is_ok_and(|array| array.dtype().num() == num)
 }
 
 /// `np.arange` (`PyArray_ArangeObj`)
@@ -411,13 +420,10 @@ fn range<'py>(
     let py = start.py();
     let is_datetime = match &descr {
         Some(descr) => descr.dtype().num().is_datetime(),
-        None => {
-            let mut found = false;
-            for obj in [Some(start), stop, step].into_iter().flatten() {
-                found |= is_time(obj, TimeKind::Datetime)? || is_time(obj, TimeKind::Timedelta)?;
-            }
-            found
-        }
+        None => [Some(start), stop, step]
+            .into_iter()
+            .flatten()
+            .any(|obj| is_time(obj, TimeKind::Datetime) || is_time(obj, TimeKind::Timedelta)),
     };
     if is_datetime {
         return datetime_range(start, stop, step, descr);
@@ -553,51 +559,65 @@ fn datetime_range<'py>(
             meta: datetime::to_kernel(meta),
         }
     });
-    // How the objects are looked at depends on what they become.
-    let none = py.None().into_bound(py);
-    let (stop, step) = (stop.unwrap_or(&none), step.unwrap_or(&none));
-    let is_datetime = match &wanted {
-        Some(wanted) => wanted.kind == TimeKind::Datetime,
-        None => is_time(start, TimeKind::Datetime)? || is_time(stop, TimeKind::Datetime)?,
+    // The kernel checks these things, too. Here, they have to come before the conversions, which
+    // can give warnings and run Python code.
+    let given = |obj: &&Obj<'py>| !obj.is_none();
+    let is_datetime = |obj: &Obj<'py>| is_time(obj, TimeKind::Datetime);
+    let fail = |error| Err(datetime::to_pyerr(error));
+    let step = step.filter(given);
+    let (start, stop) = match (Some(start).filter(given), stop.filter(given)) {
+        (start, Some(stop)) => (start, stop),
+        (Some(stop), None) => (None, stop),
+        (None, None) => return fail(DatetimeError::ArangeMissingStop),
     };
-    let kind = if is_datetime {
-        TimeKind::Datetime
-    } else {
+    if step.is_some_and(is_datetime) {
+        return fail(DatetimeError::ArangeDatetimeStep);
+    }
+    let kind = match &wanted {
+        Some(wanted) => wanted.kind,
+        None if start.is_some_and(is_datetime) || is_datetime(stop) => TimeKind::Datetime,
+        None => TimeKind::Timedelta,
+    };
+    if kind == TimeKind::Datetime && start.is_none() {
+        return fail(DatetimeError::ArangeMissingStart);
+    }
+    let is_relative = is_time(stop, TimeKind::Timedelta)
+        || stop.is_instance_of::<PyInt>()
+        || scalar::typenum_of(stop).is_some_and(|num| num.is_integer());
+    let stop_kind = if is_relative {
         TimeKind::Timedelta
-    };
-    let kind_of = |obj: &Obj<'py>| {
-        is_time(obj, TimeKind::Timedelta)
-            .map(|relative| if relative { TimeKind::Timedelta } else { kind })
-    };
-    let step_kind = if is_time(step, TimeKind::Datetime)? {
-        TimeKind::Datetime
     } else {
-        TimeKind::Timedelta
+        kind
     };
-    let found = datetime::with_time_object(start, kind_of(start)?, |start| {
-        datetime::with_time_object(stop, kind_of(stop)?, |stop| {
-            datetime::with_time_object(step, step_kind, |step| {
-                let mut env = PythonEnvironment::new(py);
-                let found = datetime_arange(
-                    Some(start),
-                    Some(stop),
-                    Some(step),
-                    wanted.as_ref(),
-                    &mut env,
-                );
-                env.finish(found)
-            })
-        })
-    })?;
+    let unit = descr
+        .as_ref()
+        .and_then(|descr| descr.dtype().datetime_meta())
+        .filter(|meta| meta.unit != DatetimeUnit::Generic);
+    let convert = |obj: Option<&Obj<'py>>, kind| -> PyResult<TimeObject<'static>> {
+        let Some(obj) = obj else {
+            return Ok(TimeObject::None);
+        };
+        let (meta, value) = datetime::from_object(obj, kind, unit, Casting::SameKind)?;
+        Ok(datetime::time_object(
+            kind,
+            datetime::to_kernel(meta),
+            value,
+        ))
+    };
+    let start = convert(start, kind)?;
+    let stop = convert(Some(stop), stop_kind)?;
+    let step = convert(step, TimeKind::Timedelta)?;
+    let mut env = PythonEnvironment::new(py);
+    let found = datetime_arange(
+        Some(&start),
+        Some(&stop),
+        Some(&step),
+        wanted.as_ref(),
+        &mut env,
+    );
+    let found = env.finish(found)?;
     let dtype = match descr {
-        Some(descr)
-            if descr
-                .dtype()
-                .datetime_meta()
-                .is_some_and(|meta| meta.unit != DatetimeUnit::Generic) =>
-        {
-            descr.dtype().clone()
-        }
+        Some(descr) if unit.is_some() => descr.dtype().clone(),
         _ => {
             let meta = datetime::from_kernel(found.dtype.meta);
             match found.dtype.kind {
@@ -643,45 +663,9 @@ pub fn frombuffer<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'p
     honour_like!("frombuffer", like, args);
     let descr = descr.unwrap_or_else(|| PyDescr::builtin(py, TypeNum::Double));
     let dtype = descr.dtype();
-    if dtype.has_refs() {
-        return Err(PyValueError::new_err(
-            "cannot create an OBJECT array from memory buffer",
-        ));
-    }
-    if dtype.is_unsized() {
-        return Err(PyValueError::new_err("itemsize cannot be zero in type"));
-    }
+    creation::check_buffer_dtype(dtype).or_raise()?;
     let chunk = memory_of(buffer)?;
-    let length = chunk.len as isize;
-    if offset < 0 || offset > length {
-        return Err(PyValueError::new_err(format!(
-            "offset must be non-negative and no greater than buffer length ({length})"
-        )));
-    }
-    let (available, itemsize) = (length - offset, dtype.itemsize() as isize);
-    let count = if count < 0 {
-        if itemsize == 0 {
-            return Err(PyValueError::new_err(
-                "cannot determine count if itemsize is 0",
-            ));
-        }
-        if available % itemsize != 0 {
-            return Err(PyValueError::new_err(
-                "buffer size must be a multiple of element size",
-            ));
-        }
-        available / itemsize
-    } else {
-        if count
-            .checked_mul(itemsize)
-            .is_none_or(|size| available < size)
-        {
-            return Err(PyValueError::new_err(
-                "buffer is smaller than requested size",
-            ));
-        }
-        count
-    };
+    let count = creation::buffer_count(chunk.len, dtype.itemsize(), count, offset).or_raise()?;
     let memory = Memory {
         data: chunk.data.wrapping_offset(offset),
         strides: None,
@@ -695,7 +679,9 @@ pub fn frombuffer<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'p
         finalize: None,
     };
     // SAFETY: the size has been checked, and the base keeps the buffer alive.
-    unsafe { view_memory(&descr, &[count], memory).map(Bound::into_any) }
+    let array = unsafe { view_memory(&descr, &[count as isize], memory)? };
+    chunk.hold.while_alive(&array);
+    Ok(array.into_any())
 }
 
 /// `np.fromiter(iter, dtype, count=-1, *, like=None)`
@@ -718,7 +704,7 @@ pub fn fromiter<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>
 fn from_iterator<'py>(obj: &Obj<'py>, dtype: &DType, count: isize) -> PyResult<Arr<'py>> {
     let py = obj.py();
     let mut iter = obj.try_iter()?;
-    if dtype.is_unsized() {
+    if dtype.looks_unsized() {
         return Err(PyValueError::new_err(
             "Must specify length when using variable-size data-type.",
         ));
@@ -751,7 +737,7 @@ fn from_iterator<'py>(obj: &Obj<'py>, dtype: &DType, count: isize) -> PyResult<A
             // Grows by half, with some more for small arrays.
             room = (i >> 1) + if i < 4 { 4 } else { 2 } + i;
             shape[0] = room;
-            resize_memory(&array, &shape, false)?;
+            resize(&array, &shape, false)?;
         }
         // SAFETY: there is room for more than `i` elements.
         unsafe { coercion::pack(&element, &value, array.data().add(i as usize * itemsize))? };
@@ -763,6 +749,6 @@ fn from_iterator<'py>(obj: &Obj<'py>, dtype: &DType, count: isize) -> PyResult<A
         )));
     }
     shape[0] = i;
-    resize_memory(&array, &shape, false)?;
+    resize(&array, &shape, false)?;
     Ok(array)
 }

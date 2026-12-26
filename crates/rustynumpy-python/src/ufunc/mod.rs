@@ -6,7 +6,7 @@ pub mod frompyfunc;
 pub mod overrides;
 
 use crate::prelude::*;
-use crate::support::StaticType;
+use crate::support::{StaticType, slots};
 use pyo3::exceptions::{PyKeyError, PyRuntimeError};
 use pyo3::types::PyInt;
 use rustynumpy_core::ufunc::{Identity, Ufunc, registry};
@@ -248,15 +248,14 @@ pub fn init(py: Python<'_>) -> PyResult<()> {
                 "accumulate" => call::accumulate,
                 "reduceat" => call::reduceat,
                 "outer" => call::outer,
-                "at" => call::at,
                 "resolve_dtypes" => call::resolve_dtypes,
                 "_resolve_dtypes_and_context" => call::resolve_dtypes_and_context,
                 "_get_strided_loop" => call::get_strided_loop,
-            });
+            } positional { "at" => call::at });
             t.tp_getset = getset!(PyUfunc {
                 "__doc__" => doc, set set_doc;
                 "__name__" => name;
-                "__dict__" => get_dict;
+                "__dict__" => get_dict, set slots::readonly;
                 "nin" => nin;
                 "nout" => nout;
                 "nargs" => nargs;

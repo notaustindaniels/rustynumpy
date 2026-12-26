@@ -6,7 +6,8 @@ use super::prepare::{Entry, Index};
 use crate::dims::{Dims, MAXDIMS, c_strides, normalize_index};
 use crate::dtype::DType;
 use crate::error::{Error, Result};
-use crate::raw::RawArray;
+use crate::flags::ArrayFlags;
+use crate::raw::{RawArray, View};
 
 /// The address of the element at `index`, which must have an entry for every
 /// axis. Negative entries count from the end.
@@ -62,62 +63,155 @@ pub fn slice_indices(
     })
 }
 
+/// Selects a part of an array, axis by axis.
+pub struct Cut<'a> {
+    array: View<'a>,
+    /// The next axis of the array.
+    axis: usize,
+    data: *mut u8,
+    shape: Dims,
+    strides: Dims,
+}
+
+impl<'a> Cut<'a> {
+    #[inline]
+    pub fn new(array: View<'a>) -> Cut<'a> {
+        Cut {
+            array,
+            axis: 0,
+            data: array.data,
+            shape: Dims::new(),
+            strides: Dims::new(),
+        }
+    }
+
+    /// The number of axes that the part has so far.
+    #[inline]
+    pub fn ndim(&self) -> usize {
+        self.shape.len()
+    }
+
+    /// The number of axes that nothing has been selected of yet.
+    #[inline]
+    pub fn remaining(&self) -> usize {
+        self.array.shape.len() - self.axis
+    }
+
+    /// The length of the next axis.
+    ///
+    /// # Panics
+    /// If there is none, like the methods that select something.
+    #[inline]
+    pub fn len(&self) -> isize {
+        self.array.shape[self.axis]
+    }
+
+    /// One position of the next axis, which the part does not have.
+    #[inline]
+    pub fn integer(&mut self, i: isize) -> Result<()> {
+        let i = normalize_index(i, self.len(), Some(self.axis))?;
+        self.move_by(i);
+        self.axis += 1;
+        Ok(())
+    }
+
+    /// `count` positions of the next axis, as [`slice_indices`] returns them.
+    #[inline]
+    pub fn slice(&mut self, (start, count, step): (isize, isize, isize)) {
+        self.move_by(start);
+        self.shape.push(count);
+        // The stride is meaningless if there is only one element.
+        let stride = self.array.strides[self.axis];
+        self.strides.push(stride.wrapping_mul(step));
+        self.axis += 1;
+    }
+
+    /// The next `count` axes as they are.
+    #[inline]
+    pub fn keep(&mut self, count: usize) {
+        let axes = self.axis..self.axis + count;
+        self.shape
+            .extend_from_slice(&self.array.shape[axes.clone()]);
+        self.strides.extend_from_slice(&self.array.strides[axes]);
+        self.axis += count;
+    }
+
+    /// A new axis of length 1.
+    #[inline]
+    pub fn new_axis(&mut self) {
+        self.shape.push(1);
+        self.strides.push(0);
+    }
+
+    /// The position 0 of the next axis, which may have no length.
+    fn skip(&mut self) {
+        self.axis += 1;
+    }
+
+    #[inline]
+    fn move_by(&mut self, count: isize) {
+        let offset = self.array.strides[self.axis].wrapping_mul(count);
+        self.data = self.data.wrapping_offset(offset);
+    }
+
+    /// What has been selected, if this was done for all axes.
+    #[inline]
+    pub fn view(&self) -> View<'_> {
+        debug_assert_eq!(self.remaining(), 0);
+        let mut view = View {
+            data: self.data,
+            shape: &self.shape,
+            strides: &self.strides,
+            dtype: self.array.dtype,
+            flags: (self.array.flags).without(ArrayFlags::OWNDATA | ArrayFlags::WRITEBACKIFCOPY),
+        };
+        view.update_flags();
+        view
+    }
+}
+
+impl From<Cut<'_>> for RawArray {
+    fn from(cut: Cut<'_>) -> RawArray {
+        let flags = cut.view().flags;
+        RawArray {
+            data: cut.data,
+            shape: cut.shape,
+            strides: cut.strides,
+            dtype: cut.array.dtype.clone(),
+            flags,
+        }
+    }
+}
+
 /// The view selected by the entries that are not index arrays. Axes with index
 /// arrays are left out, as if they were at position 0.
 pub(super) fn subspace(index: &Index, array: &RawArray) -> Result<RawArray> {
-    let mut data = array.data;
-    let mut shape = Dims::with_capacity(index.ndim);
-    let mut strides = Dims::with_capacity(index.ndim);
-    let mut axis = 0;
+    let mut cut = Cut::new(array.into());
     for entry in &index.entries {
         match entry {
-            Entry::Integer(i) => {
-                let i = normalize_index(*i, array.shape[axis], Some(axis))?;
-                data = data.wrapping_offset(array.strides[axis].wrapping_mul(i));
-                axis += 1;
-            }
-            Entry::Slice(slice) => {
-                let (start, count, step) = slice.evaluate(array.shape[axis])?;
-                data = data.wrapping_offset(array.strides[axis].wrapping_mul(start));
-                shape.push(count);
-                // The stride is meaningless if there is only one element.
-                strides.push(array.strides[axis].wrapping_mul(step));
-                axis += 1;
-            }
-            Entry::Ellipsis(n) => {
-                shape.extend_from_slice(&array.shape[axis..axis + *n]);
-                strides.extend_from_slice(&array.strides[axis..axis + *n]);
-                axis += *n;
-            }
-            Entry::NewAxis => {
-                shape.push(1);
-                strides.push(0);
-            }
+            Entry::Integer(i) => cut.integer(*i)?,
+            Entry::Slice(slice) => cut.slice(slice.evaluate(cut.len())?),
+            Entry::Ellipsis(count) => cut.keep(*count),
+            Entry::NewAxis => cut.new_axis(),
             Entry::Bool { .. } => {}
-            Entry::Fancy { .. } => axis += 1,
+            Entry::Fancy { .. } => cut.skip(),
         }
     }
-    let mut view = RawArray {
-        data,
-        shape,
-        strides,
-        dtype: array.dtype.clone(),
-        flags: array.flags,
-    };
-    view.update_flags();
-    Ok(view)
+    Ok(cut.into())
 }
 
 /// `array[i]` through the sequence protocol of the host, which has already added
 /// the length to negative positions. The result is a view with one dimension less,
 /// or without any dimensions for an element of a 1-d array.
-pub fn item(array: &RawArray, i: isize) -> Result<RawArray> {
+pub fn item(array: View<'_>, i: isize) -> Result<Cut<'_>> {
     let Some(&len) = array.shape.first() else {
         return Err(Error::index("too many indices for array"));
     };
+    let mut cut = Cut::new(array);
     // What is still negative is an error. Report the number that was asked for.
-    let i = if i < 0 { i.wrapping_sub(len) } else { i };
-    Ok(array.index_axis(0, normalize_index(i, len, Some(0))?))
+    cut.integer(if i < 0 { i.wrapping_sub(len) } else { i })?;
+    cut.keep(cut.remaining());
+    Ok(cut)
 }
 
 /// The field `name` of a structured array. If its dtype is a sub-array, the
@@ -296,6 +390,7 @@ mod tests {
 
     #[test]
     fn items_of_a_sequence() {
+        let item = |array: &RawArray, i| super::item(array.into(), i).map(RawArray::from);
         let array = arange(&[3, 4]);
         // Python has added the length already.
         for i in [2, -1] {
@@ -311,6 +406,28 @@ mod tests {
             "index -4 is out of bounds for axis 0 with size 3"
         );
         assert_eq!(message(item(&element, 0)).1, "too many indices for array");
+    }
+
+    #[test]
+    fn parts_of_an_array() {
+        let array = arange(&[2, 3, 4]);
+        let mut cut = Cut::new((&*array).into());
+        assert_eq!((cut.remaining(), cut.len()), (3, 2));
+        cut.integer(-1).unwrap();
+        cut.new_axis();
+        cut.keep(1);
+        cut.slice(slice_indices(None, None, Some(-3), cut.len()).unwrap());
+        assert_eq!(cut.remaining(), 0);
+        let expected = [15, 12, 19, 16, 23, 20];
+        assert_array(&cut.into(), &[1, 3, 2], &[0, 32, -24], expected);
+
+        let mut cut = Cut::new((&*array).into());
+        let error = message(cut.integer(2)).1;
+        assert_eq!(error, "index 2 is out of bounds for axis 0 with size 2");
+        cut.keep(3);
+        assert!(cut.view().flags.contains(ArrayFlags::C_CONTIGUOUS));
+        assert!(!cut.view().flags.contains(ArrayFlags::OWNDATA));
+        assert_eq!(cut.view().data, array.data);
     }
 
     #[test]

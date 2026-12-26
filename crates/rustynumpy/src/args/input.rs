@@ -164,6 +164,15 @@ impl<'a> Operand<'a> {
         }
         Ok(Operand::View(converted.0))
     }
+
+    /// An array to keep. Only the elements of a borrowed slice are copied.
+    pub(crate) fn into_array(self) -> Array {
+        match self {
+            Operand::Borrowed(array) => array.to_owned(),
+            Operand::Owned(array) | Operand::View(array) => array.into_owned(),
+            Operand::Number(number) => number.array(),
+        }
+    }
 }
 
 /// For functions that calculate with their arguments before these become arrays.

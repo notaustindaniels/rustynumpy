@@ -619,6 +619,8 @@ fn placeholders() {
         mod_(np::array("%d%%").astype("T").unwrap(), [5, 10])
     });
     t.check("np.strings.mod('%c', [65, 233])", mod_("%c", [65, 233]));
+    let templates = t.given("templates = np.array(['<%c', '%c'], 'T')");
+    t.check("np.strings.mod(templates, 0)", mod_(&templates, 0));
     t.check(
         "np.strings.mod('%3c|', ['a', 'é'])",
         mod_("%3c|", ["a", "é"]),
@@ -665,6 +667,7 @@ fn placeholders() {
     t.fails("np.strings.mod('%x', 1.5)", mod_("%x", 1.5));
     t.fails("np.strings.mod('%o', True)", mod_("%o", true));
     t.fails("np.strings.mod('%f', 'x')", mod_("%f", "x"));
+    t.fails("np.strings.mod('%i', 'a')", mod_("%i", "a"));
     t.fails("np.strings.mod('%c', 'ab')", mod_("%c", "ab"));
     t.fails("np.strings.mod('%c', -1)", mod_("%c", -1));
     t.fails("np.strings.mod('%c', 1.0)", mod_("%c", 1.0));
@@ -702,6 +705,8 @@ fn placeholders() {
     );
     let bytes = |template| np::array(template).astype("S").unwrap();
     t.fails("np.strings.mod(b'%c', 300)", mod_(bytes("%c"), 300));
+    t.fails("np.strings.mod(b'%i', b'a')", mod_(bytes("%i"), bytes("a")));
+    t.fails("np.strings.mod(b'%u', b'a')", mod_(bytes("%u"), bytes("a")));
     t.fails("np.strings.mod(b'%f', b'a')", mod_(bytes("%f"), bytes("a")));
     t.fails("np.strings.mod(b'a', b'a')", mod_(bytes("a"), bytes("a")));
 }

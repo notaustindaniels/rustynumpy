@@ -2,8 +2,8 @@
 //! (`convert.c` and the corresponding parts of `methods.c`).
 
 use super::ctors::{
-    Layout, Memory, Options, allocate, fill_elements, new_copy, new_like, undecorate, view_as,
-    view_memory,
+    Layout, Memory, Options, allocate, changed_by_finalize, fill_elements, new_copy, new_like,
+    undecorate, view_as, view_memory,
 };
 use super::{assign, coercion, element, object, set_descr, set_layout, shape};
 use crate::casting::{can_cast_array_to, invalid_cast_error};
@@ -16,10 +16,9 @@ use rustynumpy_core::dims::{MAXDIMS, normalize_index};
 use rustynumpy_core::dtype::is_view_safe_cast;
 use rustynumpy_core::raw::StridedLoop;
 use rustynumpy_core::{refs, transfer};
-use std::ptr::null_mut;
 
 pub fn copy_keeporder<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    args.exactly::<0>("ndarray.__copy__")?;
+    args.exactly::<0>("__copy__")?;
     Ok(new_copy(slf, Order::Keep)?.into_any())
 }
 
@@ -31,7 +30,7 @@ pub fn copy<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
 /// `arr.__deepcopy__(memo)`, which copies the objects in the array, too.
 pub fn deepcopy<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let py = slf.py();
-    let [memo] = args.exactly("ndarray.__deepcopy__")?;
+    let [memo] = args.exactly("__deepcopy__")?;
     let copy = new_copy(slf, Order::Keep)?;
     if !copy.dtype().has_refs() {
         return Ok(copy.into_any());
@@ -186,7 +185,7 @@ pub fn byteswap<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>>
 }
 
 pub fn fill<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    let [value] = args.exactly("ndarray.fill")?;
+    let [value] = args.exactly("fill")?;
     slf.require_writeable("assignment destination")?;
     let py = slf.py();
     // One element of the right dtype, which then gets copied.
@@ -202,15 +201,13 @@ pub fn fill<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
 /// Part of each element as an array (`PyArray_GetField`).
 fn field<'py>(array: &Arr<'py>, descr: &Descr<'py>, offset: i32) -> PyResult<Arr<'py>> {
     let py = array.py();
-    let (dtype, own) = (descr.dtype(), array.dtype());
-    if may_have_objects(own) || may_have_objects(dtype) {
-        imported!(py, "._core._internal", "_getfield_is_safe")?.call1((
-            array.descr(),
-            descr,
-            offset,
-        ))?;
+    let (dtype, own) = (descr.dtype(), array.descr().clone());
+    if may_have_objects(own.dtype()) || may_have_objects(dtype) {
+        let check = imported!(py, "._core._internal", "_getfield_is_safe")?;
+        check.call1((&own, descr, offset))?;
+        still_has(array, &own)?;
     }
-    let (size, own_size) = (dtype.itemsize(), own.itemsize());
+    let (size, own_size) = (dtype.itemsize(), own.dtype().itemsize());
     if size > own_size {
         return Err(PyValueError::new_err(
             "new type is larger than original type",
@@ -235,6 +232,16 @@ fn field<'py>(array: &Arr<'py>, descr: &Descr<'py>, offset: i32) -> PyResult<Arr
     };
     // SAFETY: the bounds have been checked.
     unsafe { view_memory(descr, &Dims::from_slice(array.dims()), memory) }
+}
+
+/// The checks that are written in Python can run any code, for example that of a debugger.
+fn still_has(array: &Arr<'_>, descr: &Descr<'_>) -> PyResult<()> {
+    match array.descr().is(descr) {
+        true => Ok(()),
+        false => Err(PyRuntimeError::new_err(
+            "the dtype of the array changed while it was used",
+        )),
+    }
 }
 
 /// Whether elements may contain references that must not be reinterpreted
@@ -274,7 +281,6 @@ fn from_object_or_default<'py>(obj: &Obj<'py>) -> PyResult<Descr<'py>> {
 }
 
 pub fn item<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    args.no_keywords("ndarray.item")?;
     let nested;
     let indices = match args.positional {
         [tuple] if tuple.is_instance_of::<PyTuple>() => {
@@ -353,6 +359,9 @@ pub fn bytes_of<'py>(slf: &Arr<'py>, order: Order) -> PyResult<Bound<'py, PyByte
         true => slf.clone(),
         false => shape::raveled(slf, order)?,
     };
+    if contiguous.raw().nbytes() < raw.nbytes() {
+        return Err(changed_by_finalize(&contiguous));
+    }
     // New arrays have room for strings without a length.
     let data = match raw.nbytes() {
         0 => &[],
@@ -363,19 +372,26 @@ pub fn bytes_of<'py>(slf: &Arr<'py>, order: Order) -> PyResult<Bound<'py, PyByte
 }
 
 /// `arr.tolist()` (`recursive_tolist`)
-fn nested_list<'py>(array: &Arr<'py>, data: *mut u8, axis: usize) -> PyResult<Obj<'py>> {
+fn nested_list<'py>(
+    array: &Arr<'py>,
+    raw: &RawArray,
+    data: *mut u8,
+    axis: usize,
+) -> PyResult<Obj<'py>> {
     let py = array.py();
-    if axis == array.ndim() {
+    if axis == raw.ndim() {
         // SAFETY: the address of an element.
-        return unsafe { element::getitem_of(py, array.dtype(), data, Some(array)) };
+        return unsafe { element::getitem_of(py, &raw.dtype, data, Some(array)) };
     }
-    let (n, stride) = (array.dims()[axis], array.strides()[axis]);
+    let (n, stride) = (raw.shape[axis], raw.strides[axis]);
     // SAFETY: a new list is filled completely before anyone sees it; dropping it
     // earlier is fine, too.
     unsafe {
         let list = Bound::from_owned_ptr_or_err(py, ffi::PyList_New(n))?;
         for i in 0..n {
-            let item = nested_list(array, data.wrapping_offset(i * stride), axis + 1)?;
+            // The steps of an array without elements can be anything.
+            let row = data.wrapping_offset(i.wrapping_mul(stride));
+            let item = nested_list(array, raw, row, axis + 1)?;
             ffi::PyList_SET_ITEM(list.as_ptr(), i, item.into_ptr());
         }
         Ok(list)
@@ -383,11 +399,9 @@ fn nested_list<'py>(array: &Arr<'py>, data: *mut u8, axis: usize) -> PyResult<Ob
 }
 
 pub fn tolist<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    if !args.values.is_empty() {
-        args.no_keywords("ndarray.tolist")?;
-    }
     args.exactly::<0>("")?;
-    nested_list(slf, slf.data(), 0)
+    let raw = slf.raw();
+    nested_list(slf, &raw, raw.data, 0)
 }
 
 pub fn view<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
@@ -545,15 +559,17 @@ fn compatible_layout<'py>(
     descr: &Descr<'py>,
 ) -> PyResult<(Descr<'py>, Dims, Dims)> {
     let py = array.py();
-    let (dtype, own) = (descr.dtype(), array.dtype());
-    if may_have_objects(own) || may_have_objects(dtype) {
-        imported!(py, "._core._internal", "_view_is_safe")?.call1((array.descr(), descr))?;
+    let (dtype, own) = (descr.dtype(), array.descr().clone());
+    if may_have_objects(own.dtype()) || may_have_objects(dtype) {
+        let check = imported!(py, "._core._internal", "_view_is_safe")?;
+        check.call1((&own, descr))?;
+        still_has(array, &own)?;
     }
     let (mut shape, mut strides) = (
         Dims::from_slice(array.dims()),
         Dims::from_slice(array.strides()),
     );
-    let (size, own_size) = (dtype.itemsize(), own.itemsize());
+    let (size, own_size) = (dtype.itemsize(), own.dtype().itemsize());
     if dtype.has_subarray() {
         if size != own_size {
             return Err(PyValueError::new_err(
@@ -638,15 +654,15 @@ pub fn set_dtype_in_place<'py>(slf: &Arr<'py>, value: &Obj<'py>) -> PyResult<()>
     replace_dtype(slf, &descr)
 }
 
-pub fn set_dtype<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    set_dtype_in_place(slf, args.one("ndarray._set_dtype")?)?;
+pub fn set_dtype<'py>(slf: &Arr<'py>, dtype: &Obj<'py>) -> PyResult<Obj<'py>> {
+    set_dtype_in_place(slf, dtype)?;
     Ok(slf.py().None().into_bound(slf.py()))
 }
 
 pub fn setflags<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let ([], flags) = args.parse_c("setflags", [], ["write", "align", "uic"])?;
     let [write, align, uic] = flags.map(|flag| flag.filter(|flag| !flag.is_none()));
-    let before = slf.flags();
+    let was_aligned = slf.flags().contains(ArrayFlags::ALIGNED);
     if let Some(align) = align {
         let align = align.is_truthy()?;
         if align && !slf.raw().is_aligned() {
@@ -656,8 +672,8 @@ pub fn setflags<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>>
         }
         slf.set_flag(ArrayFlags::ALIGNED, align);
     }
-    // SAFETY: a live array.
-    let restore = || unsafe { (*slf.as_array_ptr()).flags = before.0 as _ };
+    // Asking the arguments can have changed everything else.
+    let restore = || slf.set_flag(ArrayFlags::ALIGNED, was_aligned);
     if let Some(uic) = uic {
         if uic.is_truthy()? {
             restore();
@@ -668,11 +684,8 @@ pub fn setflags<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>>
         // NumPy also takes away the base of views, which then use memory that may be gone.
         if slf.flags().contains(ArrayFlags::WRITEBACKIFCOPY) {
             slf.set_flag(ArrayFlags::WRITEBACKIFCOPY, false);
-            // SAFETY: as above; the array has its own memory.
-            unsafe {
-                let base = std::mem::replace(&mut (*slf.as_array_ptr()).base, null_mut());
-                ffi::Py_XDECREF(base);
-            }
+            // SAFETY: a live array, which has its own memory.
+            drop(unsafe { super::take_base(slf.py(), slf.as_array_ptr()) });
         }
     }
     if let Some(write) = write {

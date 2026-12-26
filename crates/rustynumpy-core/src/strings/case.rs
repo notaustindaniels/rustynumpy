@@ -136,13 +136,9 @@ pub unsafe fn map_case(array: &RawArray, method: CaseMethod) -> Result<Option<Al
     }
 }
 
-/// A new array for the results. There are no strings of size 0 in new arrays.
-fn output(array: &RawArray, unit: usize) -> Result<Allocated> {
-    let dtype = match array.itemsize() {
-        0 => array.dtype.with_itemsize(unit),
-        _ => array.dtype.clone(),
-    };
-    Allocated::zeros(&array.shape, dtype, Order::C)
+/// A new array for the results.
+fn output(array: &RawArray) -> Result<Allocated> {
+    Allocated::zeros(&array.shape, array.dtype.of_new_array(), Order::C)
 }
 
 /// Calls `f` with a pointer to each element of the result and of the array.
@@ -169,7 +165,7 @@ fn for_each(
 /// # Safety
 /// See [`map_case`]; the dtype is `S`.
 unsafe fn map_bytes(array: &RawArray, method: CaseMethod) -> Result<Allocated> {
-    let result = output(array, 1)?;
+    let result = output(array)?;
     let size = array.itemsize();
     for_each(result.raw(), array, |out, item| {
         // SAFETY: both elements have this size, and the result is a new array.
@@ -186,7 +182,7 @@ unsafe fn map_bytes(array: &RawArray, method: CaseMethod) -> Result<Allocated> {
 /// # Safety
 /// See [`map_case`]; the dtype is `U`.
 unsafe fn map_unicode<const SWAP: bool>(array: &RawArray, method: CaseMethod) -> Result<Allocated> {
-    let result = output(array, 4)?;
+    let result = output(array)?;
     let length = array.itemsize() / 4;
     let mut text = Vec::with_capacity(length);
     for_each(result.raw(), array, |out, item| {
@@ -238,7 +234,7 @@ unsafe fn map_vstring(
         Missing::NanLike(Nan::Float(_)) => None,
         Missing::NanLike(Nan::Object(_)) | Missing::Other(_) => return Ok(None),
     };
-    let result = output(array, vstring::ITEMSIZE)?;
+    let result = output(array)?;
     let no_memory = |_| Error::memory("Failed to pack string during StringDType setitem");
     let mut needs_python = false;
     let (mut chars, mut encoded) = (Vec::new(), Vec::new());

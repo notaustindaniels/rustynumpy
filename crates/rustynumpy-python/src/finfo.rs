@@ -52,6 +52,7 @@ macro_rules! constants {
 
 /// Sets the attributes of an `np.finfo` object from its dtype.
 pub fn populate_finfo_constants<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
+    args.no_keywords("_populate_finfo_constants")?;
     let [finfo, descr] = args.positional else {
         return Err(PyTypeError::new_err("Expected 2 arguments"));
     };

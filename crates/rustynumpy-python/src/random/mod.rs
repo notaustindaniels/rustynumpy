@@ -11,11 +11,13 @@ mod sampling;
 mod seed;
 mod state;
 
+use crate::array::storage::Checked;
 use crate::prelude::*;
 use crate::support::convert::shape_arg;
 use crate::support::docs::{Docs, class_doc, document, document_attributes, document_functions};
 use pyo3::exceptions::{PyOverflowError, PyTypeError};
 use pyo3::sync::PyOnceLock;
+use pyo3::types::PyInt;
 use rustynumpy_core::Element;
 use rustynumpy_core::dtype::DTypeClass;
 use rustynumpy_core::random_kernels::{ErrorKind as RandomErrorKind, RandomError, constraints};
@@ -189,12 +191,25 @@ fn product(shape: &[isize]) -> isize {
     shape.iter().fold(1, |n, &dim| n.wrapping_mul(dim))
 }
 
+/// The product of the lengths in the argument `size`. `None` means that there may be something
+/// wrong with it, which only `np.prod(size)` knows, whose error comes before the one about the
+/// shape. This includes everything but integers: bytes or objects with `__index__` can be the shape
+/// of an array, but have no product.
+fn size_product(size: &Obj<'_>) -> Option<isize> {
+    let is_int = |obj: &Obj<'_>| obj.is_exact_instance_of::<PyInt>();
+    let is_plain = match size.cast::<PyTuple>() {
+        Ok(size) => size.iter().all(|dim| is_int(&dim)),
+        Err(_) => is_int(size),
+    };
+    let shape = if is_plain { shape_arg(size).ok() } else { None };
+    shape.map(|shape| product(&shape))
+}
+
 /// `np.prod(size) == 0`
 fn is_empty_size(size: &Obj<'_>) -> PyResult<bool> {
-    match shape_arg(size) {
-        Ok(shape) => Ok(product(&shape) == 0),
-        // Not a shape, but the error of `np.prod` comes first.
-        Err(_) => np(size.py())?.call_method1("prod", (size,))?.eq(0),
+    match size_product(size) {
+        Some(product) => Ok(product == 0),
+        None => np(size.py())?.call_method1("prod", (size,))?.eq(0),
     }
 }
 

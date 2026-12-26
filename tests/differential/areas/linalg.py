@@ -251,6 +251,10 @@ def scaled(rng):
             # of operations.
             exponents += [-149, -148, -130, -126] if is_single else [-1074, -1073, -1030, -1022, -1020]
         exponent = rng.choice(exponents)
+        if exponent < (-140 if is_single else -1060) or (name == "det" and exponent > 0):
+            # The smallest numbers have only a few bits, and when a complex determinant overflows,
+            # an error of the last bit becomes infinite. So let there be nothing to round.
+            a = f"np.triu({a})"
         options = f", {v.whole(rng, kind, (n, 2))}" if name == "solve" else ""
         # One column may have ordinary numbers.
         scale = rng.choice([f"2.0 ** {exponent}", f"np.where(np.arange({n}) == {rng.randrange(n)}, 1.0, 2.0 ** {exponent})"])
@@ -431,7 +435,11 @@ def norm(rng):
     shape = v.shape(rng, rng.choice([0, 1, 1, 2, 2, 2, 3, 4]))
     ndim = len(shape)
     kind = rng.choice(v.NUMBERS * 3 + ["O"] * 3 + ["S3", "m8[s]", "M8[D]"])
-    a = maybe_other_class(rng, v.whole(rng, kind, shape, special=rng.choice([[], [], ["np.nan", "np.inf", "-np.inf", "-0.0"]])), ndim)
+    if kind in ("f4", "f8", "c8", "c16") and rng.random() < 0.5:
+        a = v.fractions(rng, kind, shape)
+    else:
+        a = v.whole(rng, kind, shape, special=rng.choice([[], [], ["np.nan", "np.inf", "-np.inf", "-0.0"]]))
+    a = maybe_other_class(rng, a, ndim)
     keepdims = v.keywords(rng, keepdims=(0.3, "True"))
     ords = ["None", "2", "1", "-1", "np.inf", "-np.inf", "0", "-2", "3", "0.5", "2.5", "-3", "'fro'", "'nuc'", "'f'", "'x'", "1j", "'inf'"]
     ord = rng.choice(ords[:7]) if rng.random() < 0.6 else rng.choice(ords)

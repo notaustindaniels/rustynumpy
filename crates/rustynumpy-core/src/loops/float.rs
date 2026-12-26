@@ -9,7 +9,7 @@
 
 use super::drive::{
     self, Column, custom, fill, independent, is_reduction, map, map_in_order, map2, map2_in_order,
-    quiet, reducing, zip, zip_commutative, zip_in_order, zip2_in_order,
+    preserving_flags, quiet, reducing, zip, zip_commutative, zip_in_order, zip2_in_order,
 };
 use super::extremum::Extremum;
 use super::int::copy;
@@ -131,7 +131,13 @@ pub(super) fn get<T: Vectorised>(ufunc: &str) -> Option<LoopFn> {
         "nextafter" => plain(zip_in_order(real::nextafter::<T>)),
         "spacing" => plain(map_in_order(real::spacing::<T>)),
         "modf" => plain(map2_in_order::<true, _, _, _, _>(real::modf::<T>)),
-        "frexp" => avx512(map2::<true, _, _, _, _>(frexp::<T>)),
+        // NumPy's own code for AVX-512 does not notice signalling NaNs.
+        "frexp" if simd::level() == Level::X86V4 => {
+            avx512(preserving_flags(map2::<true, _, _, _, _>(
+                frexp::<T, false>,
+            )))
+        }
+        "frexp" => avx512(map2::<true, _, _, _, _>(frexp::<T, true>)),
         "sin" => plain(ArrayFunction(|| T::SIN)),
         "cos" => plain(ArrayFunction(|| T::COS)),
         "tan" => plain(map_in_order(real::tan::<T>)),
@@ -267,9 +273,10 @@ fn powers_of_two<T: Float>(powers: &mut [T], exponent: impl Fn(usize) -> i32) ->
     normal
 }
 
-/// [`real::frexp`] without branches, so that the compiler can vectorise it.
+/// [`real::frexp`] without branches, so that the compiler can vectorise it. Signalling NaNs only
+/// become quiet with `QUIETING`.
 #[inline(always)]
-fn frexp<T: Float>(x: T) -> (T, i32) {
+fn frexp<T: Float, const QUIETING: bool>(x: T) -> (T, i32) {
     let bits = x.raw_bits();
     let implicit = 1 << T::SIGNIFICAND_BITS;
     let (field_mask, half_field) = (2 * T::EXPONENT_BIAS as u64 + 1, T::EXPONENT_BIAS - 1);
@@ -287,11 +294,11 @@ fn frexp<T: Float>(x: T) -> (T, i32) {
         field as i32
     };
     let mantissa = rest | (half_field as u64) << T::SIGNIFICAND_BITS | fraction;
-    // Zeros, infinities and NaN stay as they are. But signalling NaNs become quiet, and the
-    // comparison with zero reports them.
+    // Zeros, infinities and NaN stay as they are. But signalling NaNs become quiet if they
+    // are to be reported, which the comparison with zero does.
     let special = field == field_mask || x == T::ZERO;
     let is_nan = field == field_mask && significand != 0;
-    let quiet = if is_nan { implicit >> 1 } else { 0 };
+    let quiet = if QUIETING && is_nan { implicit >> 1 } else { 0 };
     (
         T::from_raw_bits(if special { bits | quiet } else { mantissa }),
         if special { 0 } else { exponent - half_field },

@@ -33,8 +33,23 @@ pub fn as_vectorcall(function: ffi::PyCFunctionFastWithKeywords) -> ffi::vectorc
     }
 }
 
-/// Defines an `extern "C"` function of one of PyO3's trampoline kinds.
+/// Defines an `extern "C"` function of one of PyO3's trampoline kinds. It counts as a running call
+/// while it lasts, see [`calls`](super::calls).
 macro_rules! trampoline {
+    ($kind:ident, |$py:ident $(, $arg:ident: $ty:ty)*| -> $ret:ty $body:block) => {
+        $crate::support::slots::uncounted_trampoline!(
+            $kind,
+            |$py $(, $arg: $ty)*| -> $ret {
+                let _call = $crate::support::CALLS.begin();
+                $body
+            }
+        )
+    };
+}
+pub(crate) use trampoline;
+
+/// The same for functions that only call other functions, and never use parts of arrays or dtypes.
+macro_rules! uncounted_trampoline {
     ($kind:ident, |$py:ident $(, $arg:ident: $ty:ty)*| -> $ret:ty $body:block) => {{
         unsafe fn inner<'py>(
             $py: pyo3::Python<'py>
@@ -45,7 +60,7 @@ macro_rules! trampoline {
         pyo3::impl_::trampoline::get_trampoline_function!($kind, inner)
     }};
 }
-pub(crate) use trampoline;
+pub(crate) use uncounted_trampoline;
 
 /// Views a raw object pointer as `&Bound<T>`. Only for the adapters below:
 /// CPython passes live objects, and slot functions only see instances of the
@@ -64,7 +79,7 @@ pub unsafe fn borrow_as<'a, 'py, T>(
 
 /// `fn(&Bound<T>, &Args) -> PyResult<Obj>` as a method definition.
 macro_rules! method_def {
-    ($ty:ty, $name:literal, $func:path, $flags:expr) => {
+    ($ty:ty, $name:literal, $func:path) => {
         pyo3::ffi::PyMethodDef {
             ml_name: concat!($name, "\0").as_ptr().cast(),
             ml_meth: pyo3::ffi::PyMethodDefPointer {
@@ -84,12 +99,70 @@ macro_rules! method_def {
                     }
                 ),
             },
-            ml_flags: pyo3::ffi::METH_FASTCALL | pyo3::ffi::METH_KEYWORDS | $flags,
+            ml_flags: pyo3::ffi::METH_FASTCALL | pyo3::ffi::METH_KEYWORDS,
             ml_doc: std::ptr::null(),
         }
     };
 }
 pub(crate) use method_def;
+
+/// The same for a method without keyword arguments. If there are any, CPython complains. As in
+/// NumPy, this is a `METH_VARARGS` function, whose name in the message has a class in front only
+/// if the method was looked up in the class.
+macro_rules! positional_method_def {
+    ($ty:ty, $name:literal, $func:path) => {
+        pyo3::ffi::PyMethodDef {
+            ml_name: concat!($name, "\0").as_ptr().cast(),
+            ml_meth: pyo3::ffi::PyMethodDefPointer {
+                PyCFunction: $crate::support::slots::trampoline!(
+                    binaryfunc,
+                    |py,
+                     slf: *mut pyo3::ffi::PyObject,
+                     args: *mut pyo3::ffi::PyObject|
+                     -> *mut pyo3::ffi::PyObject {
+                        let slf = unsafe { $crate::support::slots::borrow_as::<$ty>(py, &slf) };
+                        // SAFETY: the arguments are a tuple.
+                        let args = unsafe {
+                            $crate::support::slots::borrow_as::<pyo3::types::PyTuple>(py, &args)
+                        };
+                        let args = pyo3::types::PyTupleMethods::as_slice(args);
+                        let args = $crate::support::Args::from_slice(py, args);
+                        $func(slf, &args).map(pyo3::Bound::into_ptr)
+                    }
+                ),
+            },
+            ml_flags: pyo3::ffi::METH_VARARGS,
+            ml_doc: std::ptr::null(),
+        }
+    };
+}
+pub(crate) use positional_method_def;
+
+/// `fn(&Bound<T>, &Obj) -> PyResult<Obj>` as the definition of a method with one argument.
+macro_rules! one_method_def {
+    ($ty:ty, $name:literal, $func:path, $flags:expr) => {
+        pyo3::ffi::PyMethodDef {
+            ml_name: concat!($name, "\0").as_ptr().cast(),
+            ml_meth: pyo3::ffi::PyMethodDefPointer {
+                PyCFunction: $crate::support::slots::trampoline!(
+                    binaryfunc,
+                    |py,
+                     slf: *mut pyo3::ffi::PyObject,
+                     arg: *mut pyo3::ffi::PyObject|
+                     -> *mut pyo3::ffi::PyObject {
+                        let slf = unsafe { $crate::support::slots::borrow_as::<$ty>(py, &slf) };
+                        let arg =
+                            unsafe { $crate::support::slots::borrow_as::<pyo3::PyAny>(py, &arg) };
+                        $func(slf, arg).map(pyo3::Bound::into_ptr)
+                    }
+                ),
+            },
+            ml_flags: pyo3::ffi::METH_O | $flags,
+            ml_doc: std::ptr::null(),
+        }
+    };
+}
+pub(crate) use one_method_def;
 
 /// `fn(&Bound<T>) -> PyResult<Obj>` as the definition of a method without arguments. If there
 /// are any, CPython complains.
@@ -115,16 +188,22 @@ pub(crate) use noargs_def;
 
 /// A `tp_methods` table:
 /// `methods!(PyArray { "reshape" => methods::reshape, })`.
-/// Every function is `fn(&Bound<T>, &Args) -> PyResult<Bound<PyAny>>`. Those after `none` have
-/// no arguments, and the ones after `class` receive the type instead of an instance.
+/// Every function is `fn(&Bound<T>, &Args) -> PyResult<Bound<PyAny>>`. Those after `positional`
+/// have no keyword arguments, those after `one` are called with a single object, and those after
+/// `none` without arguments. The ones after `class` receive the type instead of an instance, and
+/// a single object.
 macro_rules! methods {
     ($ty:ty { $($name:literal => $func:path),* $(,)? }
+     $(positional { $($pname:literal => $pfunc:path),* $(,)? })?
+     $(one { $($oname:literal => $ofunc:path),* $(,)? })?
      $(none { $($nname:literal => $nfunc:path),* $(,)? })?
      $(class { $($cname:literal => $cfunc:path),* $(,)? })?) => {
         $crate::support::leak_table([
-            $($crate::support::slots::method_def!($ty, $name, $func, 0),)*
+            $($crate::support::slots::method_def!($ty, $name, $func),)*
+            $($($crate::support::slots::positional_method_def!($ty, $pname, $pfunc),)*)?
+            $($($crate::support::slots::one_method_def!($ty, $oname, $ofunc, 0),)*)?
             $($($crate::support::slots::noargs_def!($ty, $nname, $nfunc),)*)?
-            $($($crate::support::slots::method_def!(pyo3::types::PyType, $cname, $cfunc, pyo3::ffi::METH_CLASS),)*)?
+            $($($crate::support::slots::one_method_def!(pyo3::types::PyType, $cname, $cfunc, pyo3::ffi::METH_CLASS),)*)?
             pyo3::ffi::PyMethodDef::zeroed(),
         ])
     };

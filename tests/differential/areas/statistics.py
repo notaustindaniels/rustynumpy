@@ -91,15 +91,6 @@ def records(rng, dtype, shape, layout=0.6):
     return v.laid_out(rng, text, shape, layout)
 
 
-def rationals(rng, shape, layout=0.6):
-    """An array of the dtype that NumPy's tests define."""
-    numbers = v.nested(rng, shape, lambda: f"rational({rng.randint(-3, 5)}, {rng.randint(1, 3)})")
-    text = f"np.zeros({shape}, dtype=rational)"
-    if 0 not in shape:
-        text = f"np.array({numbers}, dtype=rational)"
-    return v.laid_out(rng, text, shape, layout)
-
-
 def long_array(rng, dtype, shape, layout=0.4):
     """An array with more elements than one wants to write down, some of them equal.
 
@@ -147,7 +138,7 @@ def array(rng, dtype, shape, layout=0.6):
     if math.prod(shape) > 40:
         return long_array(rng, dtype, shape, layout)
     if dtype in ("O", "R"):
-        return (objects if dtype == "O" else rationals)(rng, shape, layout)
+        return (objects if dtype == "O" else v.rationals)(rng, shape, layout)
     if dtype == "T":
         if rng.random() < 0.4:
             # There may be missing values.
@@ -260,6 +251,10 @@ def output(rng, shape, dtypes=OUTPUTS):
     if rng.random() < 0.05:
         return rng.choice(ODD_OUTPUTS)
     dtype = rng.choice(dtypes)
+    if rng.random() < 0.05:
+        # This warns when it is written to, and several elements may be in the same place.
+        given = f"np.zeros({v.broadcastable(rng, shape)}, dtype='{dtype}')"
+        return f"np.broadcast_arrays({given}, np.zeros({shape}))[0]"
     return f"np.zeros({shape}, dtype=object)" if dtype == "O" else array(rng, dtype, shape)
 
 

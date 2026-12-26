@@ -10,6 +10,12 @@ use crate::scalar::{Real, Scalar};
 use crate::view::Vct;
 use rnp_math::Float;
 
+/// Whether `E` is `f32`. OpenBLAS's kernels for single and for double precision have been
+/// written independently and add in different orders.
+pub(super) const fn is_single<E: Real>() -> bool {
+    size_of::<E>() == 4
+}
+
 /// Factors `(k0, k1)` such that `x * k0 + swap_pairs(x) * k1` is `a * x`, or
 /// `a * conj(x)` if `conj` is set. `k1` is meaningless for real types.
 #[inline(always)]
@@ -22,6 +28,20 @@ pub(crate) unsafe fn factors<S: Simd, T: Scalar<Real = S::E>>(a: T, conj: bool) 
             (S::alternate(a.re(), -a.re()), S::splat(a.im()))
         } else {
             (S::splat(a.re()), S::alternate(-a.im(), a.im()))
+        }
+    }
+}
+
+/// `a * x` for the factors of `a`, without fused operations.
+#[inline(always)]
+pub(crate) unsafe fn mul<S: Simd, T: Scalar<Real = S::E>>(k: (S::V, S::V), x: S::V) -> S::V {
+    // SAFETY: the caller runs on a CPU that supports `S`.
+    unsafe {
+        let product = S::mul(k.0, x);
+        if T::COMPLEX {
+            S::add(product, S::mul(k.1, S::swap_pairs(x)))
+        } else {
+            product
         }
     }
 }
@@ -44,10 +64,17 @@ pub(crate) unsafe fn mul_add<S: Simd, T: Scalar<Real = S::E>>(
     }
 }
 
+/// The dot product of `n` elements, conjugating `x` if `conj` is set.
+///
+/// The order of the additions is that of OpenBLAS's kernels for processors with AVX2
+/// (`[sdcz]dot.c` and the files `*_microk_haswell-2.c` they include), as are the places of
+/// fused operations, so that the result is NumPy's to the last bit.
 struct Dot<T> {
     n: usize,
     x: *const T,
+    incx: isize,
     y: *const T,
+    incy: isize,
     conj: bool,
 }
 
@@ -56,79 +83,79 @@ impl<T: Scalar> Kernel<T::Real> for Dot<T> {
 
     #[inline(always)]
     unsafe fn run<S: Simd<E = T::Real>>(self) -> T {
-        // SAFETY: forwarded.
+        let Dot { n, x, y, .. } = self;
+        let is_contiguous = self.incx == 1 && self.incy == 1;
+        // Four vectors are added at a time.
+        let block = 4 * S::N / T::PARTS;
+        let whole = if is_contiguous { n - n % block } else { 0 };
+        let (from_x, from_y) = (x as *const S::E, y as *const S::E);
+        // SAFETY: the caller vouches for `n` elements of both vectors.
         unsafe {
-            dot_reals::<S, T>(
-                self.n * T::PARTS,
-                self.x as *const S::E,
-                self.y as *const S::E,
-                self.conj,
-            )
-        }
-    }
-}
-
-/// Dot product of vectors of `len` reals; `conj` conjugates `x`.
-#[inline(always)]
-pub(super) unsafe fn dot_reals<S: Simd, T: Scalar<Real = S::E>>(
-    len: usize,
-    x: *const S::E,
-    y: *const S::E,
-    conj: bool,
-) -> T {
-    // SAFETY: the caller vouches for `len` reals at `x` and `y`.
-    unsafe {
-        let mut i = 0;
-        // `par` sums x * y, `cross` sums x * swap(y).
-        let mut par = [S::zero(); 4];
-        let mut cross = [S::zero(); 4];
-        while len - i >= 4 * S::N {
-            for l in 0..4 {
-                let (a, b) = (S::load(x.add(i + l * S::N)), S::load(y.add(i + l * S::N)));
-                par[l] = S::mul_add(a, b, par[l]);
-                if T::COMPLEX {
-                    cross[l] = S::mul_add(a, S::swap_pairs(b), cross[l]);
+            // `par` sums x * y, `cross` sums x * swap(y).
+            let (mut par, mut cross) = ([S::zero(); 4], [S::zero(); 4]);
+            for start in (0..whole * T::PARTS).step_by(4 * S::N) {
+                for l in 0..4 {
+                    let i = start + l * S::N;
+                    let (a, b) = (S::load(from_x.add(i)), S::load(from_y.add(i)));
+                    par[l] = S::mul_add(a, b, par[l]);
+                    if T::COMPLEX {
+                        cross[l] = S::mul_add(a, S::swap_pairs(b), cross[l]);
+                    }
                 }
             }
-            i += 4 * S::N;
-        }
-        while len - i >= S::N {
-            let (a, b) = (S::load(x.add(i)), S::load(y.add(i)));
-            par[0] = S::mul_add(a, b, par[0]);
             if T::COMPLEX {
-                cross[0] = S::mul_add(a, S::swap_pairs(b), cross[0]);
+                let join = |v: [S::V; 4]| S::add(S::add(v[0], v[1]), S::add(v[2], v[3]));
+                let (mut rr, mut ii) = S::sum_pairs(join(par));
+                let (mut ri, mut ir) = S::sum_pairs(join(cross));
+                for i in whole as isize..n as isize {
+                    let (a, b) = (*x.offset(i * self.incx), *y.offset(i * self.incy));
+                    rr += a.re() * b.re();
+                    ii += a.im() * b.im();
+                    ri += a.re() * b.im();
+                    ir += a.im() * b.re();
+                }
+                return if self.conj {
+                    T::new(rr + ii, ri - ir)
+                } else {
+                    T::new(rr - ii, ri + ir)
+                };
             }
-            i += S::N;
-        }
-        let join = |v: [S::V; 4]| S::add(S::add(v[0], v[1]), S::add(v[2], v[3]));
-        let sum = finish_dot::<S, T>(join(par), join(cross), conj);
-        if S::N > T::PARTS && i < len {
-            sum + dot_reals::<S::Half, T>(len - i, x.add(i), y.add(i), conj)
-        } else {
-            sum
-        }
-    }
-}
-
-/// Combines the sums of `x * y` and `x * swap(y)` into a dot product.
-#[inline(always)]
-pub(super) unsafe fn finish_dot<S: Simd, T: Scalar<Real = S::E>>(
-    par: S::V,
-    cross: S::V,
-    conj: bool,
-) -> T {
-    // SAFETY: the caller runs on a CPU that supports `S`.
-    unsafe {
-        if T::COMPLEX {
-            let (rr, ii) = S::sum_pairs(par);
-            let (ri, ir) = S::sum_pairs(cross);
-            if conj {
-                T::new(rr + ii, ri - ir)
-            } else {
-                T::new(rr - ii, ri + ir)
-            }
-        } else {
-            T::from_real(S::sum(par))
+            let halves = par.map(|v| S::fold(v));
+            let sum = S::Half::sum(S::Half::add(
+                S::Half::add(halves[0], halves[1]),
+                S::Half::add(halves[2], halves[3]),
+            ));
+            let product = |i: usize| {
+                let i = i as isize;
+                *from_x.offset(i * self.incx) * *from_y.offset(i * self.incy)
+            };
+            T::from_real(match (is_single::<S::E>(), is_contiguous) {
+                // The rest is added with double precision.
+                (true, true) => {
+                    let rest = (whole..n).fold(0.0, |rest, i| rest + product(i).to_f64());
+                    S::E::from_f64(rest + sum.to_f64())
+                }
+                (true, false) => {
+                    let mut sum = 0.0;
+                    for i in (1..n).step_by(2) {
+                        sum += (product(i - 1) + product(i)).to_f64();
+                    }
+                    if n % 2 == 1 {
+                        sum += product(n - 1).to_f64();
+                    }
+                    S::E::from_f64(sum)
+                }
+                (false, true) => (whole..n).fold(sum, |sum, i| sum + product(i)),
+                (false, false) => {
+                    let (mut even, mut odd) = (S::E::ZERO, S::E::ZERO);
+                    let fours = n - n % 4;
+                    for i in (0..fours).step_by(4) {
+                        even += product(i) + product(i + 2);
+                        odd += product(i + 1) + product(i + 3);
+                    }
+                    (fours..n).fold(even, |sum, i| sum + product(i)) + odd
+                }
+            })
         }
     }
 }
@@ -149,16 +176,16 @@ pub unsafe fn dot<T: Scalar>(
     incy: isize,
     conj: bool,
 ) -> T {
-    // SAFETY: forwarded.
-    let sum = unsafe {
-        if n >= 8 && incx == 1 && incy == 1 {
-            T::Real::dispatch(Dot { n, x, y, conj })
-        } else {
-            (0..n as isize).fold(T::zero(), |sum, i| {
-                sum + (*x.offset(i * incx)).conj_if(conj) * *y.offset(i * incy)
-            })
-        }
+    let kernel = Dot {
+        n,
+        x,
+        incx,
+        y,
+        incy,
+        conj,
     };
+    // SAFETY: forwarded.
+    let sum = unsafe { T::Real::dispatch_256(kernel) };
     if T::COMPLEX {
         T::new(sum.re() + sum.im() * T::Real::ZERO, sum.im())
     } else {
@@ -166,6 +193,7 @@ pub unsafe fn dot<T: Scalar>(
     }
 }
 
+/// `y += a * x` for whole vectors, whatever their width.
 struct Axpy<T> {
     n: usize,
     a: T,
@@ -179,49 +207,14 @@ impl<T: Scalar> Kernel<T::Real> for Axpy<T> {
 
     #[inline(always)]
     unsafe fn run<S: Simd<E = T::Real>>(self) {
-        // SAFETY: forwarded.
+        let (x, y) = (self.x as *const S::E, self.y as *mut S::E);
+        // SAFETY: the caller vouches for `n` elements of both vectors.
         unsafe {
-            axpy_reals::<S, T>(
-                self.n * T::PARTS,
-                self.a,
-                self.x as *const S::E,
-                self.y as *mut S::E,
-                self.conj,
-            )
-        }
-    }
-}
-
-/// `y += a * x` for vectors of `len` reals; `conj` conjugates `x`.
-#[inline(always)]
-pub(super) unsafe fn axpy_reals<S: Simd, T: Scalar<Real = S::E>>(
-    len: usize,
-    a: T,
-    x: *const S::E,
-    y: *mut S::E,
-    conj: bool,
-) {
-    // SAFETY: the caller vouches for `len` reals at `x` and `y`.
-    unsafe {
-        let k = factors::<S, T>(a, conj);
-        let mut i = 0;
-        while len - i >= 2 * S::N {
-            for l in 0..2 {
-                let p = y.add(i + l * S::N);
-                S::store(
-                    p,
-                    mul_add::<S, T>(k, S::load(x.add(i + l * S::N)), S::load(p)),
-                );
+            let k = factors::<S, T>(self.a, self.conj);
+            for i in (0..self.n * T::PARTS).step_by(S::N) {
+                let sum = mul_add::<S, T>(k, S::load(x.add(i)), S::load(y.add(i)));
+                S::store(y.add(i), sum);
             }
-            i += 2 * S::N;
-        }
-        while len - i >= S::N {
-            let p = y.add(i);
-            S::store(p, mul_add::<S, T>(k, S::load(x.add(i)), S::load(p)));
-            i += S::N;
-        }
-        if S::N > T::PARTS && i < len {
-            axpy_reals::<S::Half, T>(len - i, a, x.add(i), y.add(i), conj)
         }
     }
 }
@@ -263,12 +256,25 @@ pub(super) unsafe fn axpy_any<T: Scalar>(
     incy: isize,
     conj: bool,
 ) {
-    // SAFETY: forwarded.
+    // OpenBLAS's kernels for processors with AVX2 use fused operations for whole blocks only.
+    let block = 128 / size_of::<T::Real>();
+    let whole = if incx == 1 && incy == 1 {
+        n - n % block
+    } else {
+        0
+    };
+    // SAFETY: forwarded; a block consists of whole vectors.
     unsafe {
-        if n >= 8 && incx == 1 && incy == 1 {
-            return T::Real::dispatch(Axpy { n, a, x, y, conj });
+        if whole > 0 {
+            T::Real::dispatch(Axpy {
+                n: whole,
+                a,
+                x,
+                y,
+                conj,
+            });
         }
-        for i in 0..n as isize {
+        for i in whole as isize..n as isize {
             *y.offset(i * incy) += a * (*x.offset(i * incx)).conj_if(conj);
         }
     }
@@ -307,12 +313,7 @@ pub(crate) unsafe fn scal_contiguous<S: Simd, T: Scalar<Real = S::E>>(n: usize, 
         let (len, p) = (in_groups * T::PARTS, x as *mut S::E);
         let mut i = 0;
         while len - i >= S::N {
-            let v = S::load(p.add(i));
-            let mut r = S::mul(k.0, v);
-            if T::COMPLEX {
-                r = S::add(r, S::mul(k.1, S::swap_pairs(v)));
-            }
-            S::store(p.add(i), r);
+            S::store(p.add(i), mul::<S, T>(k, S::load(p.add(i))));
             i += S::N;
         }
         for i in i / T::PARTS..n {
@@ -358,38 +359,66 @@ pub unsafe fn scal<T: Scalar>(n: usize, a: T, x: *mut T, incx: isize) {
     }
 }
 
-struct Rot<R> {
+struct Rot<T: Scalar> {
     n: usize,
-    x: *mut R,
-    y: *mut R,
-    c: R,
-    s: R,
+    x: *mut T,
+    incx: isize,
+    y: *mut T,
+    incy: isize,
+    c: T::Real,
+    s: T::Real,
 }
 
-impl<R: Real> Kernel<R> for Rot<R> {
+impl<T: Scalar> Kernel<T::Real> for Rot<T> {
     type Out = ();
 
     #[inline(always)]
-    unsafe fn run<S: Simd<E = R>>(self) {
-        #[inline(always)]
-        unsafe fn go<S: Simd>(n: usize, x: *mut S::E, y: *mut S::E, c: S::E, s: S::E) {
-            // SAFETY: the caller vouches for `n` reals at `x` and `y`.
-            unsafe {
-                let (vc, vs) = (S::splat(c), S::splat(s));
-                let mut i = 0;
-                while n - i >= S::N {
-                    let (a, b) = (S::load(x.add(i)), S::load(y.add(i)));
-                    S::store(x.add(i), S::mul_add(vc, a, S::mul(vs, b)));
-                    S::store(y.add(i), S::neg_mul_add(vs, a, S::mul(vc, b)));
-                    i += S::N;
+    unsafe fn run<S: Simd<E = T::Real>>(self) {
+        let Rot {
+            n,
+            x,
+            incx,
+            y,
+            incy,
+            c,
+            s,
+        } = self;
+        let whole = if incx == 1 && incy == 1 {
+            n - n % (S::N / T::PARTS)
+        } else {
+            0
+        };
+        // SAFETY: the caller vouches for `n` elements of both vectors.
+        unsafe {
+            let (from_x, from_y) = (x as *mut S::E, y as *mut S::E);
+            let (vc, vs, minus_vs) = (S::splat(c), S::splat(s), S::splat(-s));
+            // OpenBLAS uses fused operations for real vectors only.
+            let add = |v: S::V, product: S::V| {
+                if T::COMPLEX {
+                    S::add(S::mul(vc, v), product)
+                } else {
+                    S::mul_add(vc, v, product)
                 }
-                if S::N > 1 && i < n {
-                    go::<S::Half>(n - i, x.add(i), y.add(i), c, s)
+            };
+            for i in (0..whole * T::PARTS).step_by(S::N) {
+                let (a, b) = (S::load(from_x.add(i)), S::load(from_y.add(i)));
+                S::store(from_x.add(i), add(a, S::mul(vs, b)));
+                S::store(from_y.add(i), add(b, S::mul(minus_vs, a)));
+            }
+            let add = |v: T, product: T| {
+                if T::COMPLEX {
+                    v.mul_real(c) + product
+                } else {
+                    T::from_real(S::mul_add_scalar(c, v.re(), product.re()))
                 }
+            };
+            for i in whole as isize..n as isize {
+                let (p, q) = (x.offset(i * incx), y.offset(i * incy));
+                let (a, b) = (*p, *q);
+                *p = add(a, b.mul_real(s));
+                *q = add(b, a.mul_real(-s));
             }
         }
-        // SAFETY: forwarded.
-        unsafe { go::<S>(self.n, self.x, self.y, self.c, self.s) }
     }
 }
 
@@ -408,25 +437,17 @@ pub unsafe fn rot<T: Scalar>(
     c: T::Real,
     s: T::Real,
 ) {
-    // SAFETY: forwarded; an element is `PARTS` reals.
-    unsafe {
-        if n >= 8 && incx == 1 && incy == 1 {
-            let (x, y) = (x as *mut T::Real, y as *mut T::Real);
-            return T::Real::dispatch(Rot {
-                n: n * T::PARTS,
-                x,
-                y,
-                c,
-                s,
-            });
-        }
-        for i in 0..n as isize {
-            let (p, q) = (x.offset(i * incx), y.offset(i * incy));
-            let (a, b) = (*p, *q);
-            *p = a.mul_real(c) + b.mul_real(s);
-            *q = b.mul_real(c) - a.mul_real(s);
-        }
-    }
+    let kernel = Rot {
+        n,
+        x,
+        incx,
+        y,
+        incy,
+        c,
+        s,
+    };
+    // SAFETY: forwarded.
+    unsafe { T::Real::dispatch(kernel) }
 }
 
 struct RotComplex<T: Scalar> {
@@ -457,8 +478,8 @@ impl<T: Scalar> Kernel<T::Real> for RotComplex<T> {
                 let mut i = 0;
                 while len - i >= S::N {
                     let (a, b) = (S::load(x.add(i)), S::load(y.add(i)));
-                    S::store(x.add(i), mul_add::<S, T>(s1, b, S::mul(vc, a)));
-                    S::store(y.add(i), mul_add::<S, T>(s2, a, S::mul(vc, b)));
+                    S::store(x.add(i), S::add(S::mul(vc, a), mul::<S, T>(s1, b)));
+                    S::store(y.add(i), S::add(S::mul(vc, b), mul::<S, T>(s2, a)));
                     i += S::N;
                 }
                 if S::N > T::PARTS && i < len {
@@ -475,7 +496,8 @@ impl<T: Scalar> Kernel<T::Real> for RotComplex<T> {
 }
 
 /// Applies a plane rotation with a complex sine to two views of equal length:
-/// `(x, y) = (c * x + s * y, c * y - conj(s) * x)` (`xROT` for complex types).
+/// `(x, y) = (c * x + s * y, c * y - conj(s) * x)` (`xROT` for complex types, which belongs to
+/// LAPACK and is compiled without fused operations).
 #[track_caller]
 pub(crate) fn rot_complex<T: Scalar>(x: Vct<'_, T>, y: Vct<'_, T>, c: T::Real, s: T) {
     assert_eq!(x.len(), y.len());
@@ -567,42 +589,48 @@ pub unsafe fn iamax<T: Scalar>(n: usize, x: *const T, incx: isize) -> usize {
     }
 }
 
-/// Euclidean norm of a few numbers with an error of hardly more than half a unit in
-/// the last place.
+/// Euclidean norm of some numbers with an error of hardly more than half a unit in the last
+/// place, or `None` if their squares are too large or too small for that.
 ///
-/// The signs of eigenvectors of small matrices can depend on the last bit of such
-/// norms, and OpenBLAS computes them in 80-bit arithmetic.
+/// OpenBLAS adds the squares in 80-bit arithmetic, or with double precision if the numbers
+/// have single precision, so its norms are practically always the same. Reflections depend on
+/// the last bit, and with them sometimes even the signs of eigenvectors of small matrices.
 #[inline(always)]
-pub(crate) fn nrm2_few<R: Real, const N: usize>(x: &[R; N]) -> R {
-    if R::MANTISSA_DIGITS == 24 {
+fn accurate_norm<R: Real>(x: impl Iterator<Item = R>) -> Option<R> {
+    if is_single::<R>() {
         // Squares of any `f32` are exact and in range as `f64`.
-        let sum = x.iter().fold(0.0, |sum, v| sum + v.to_f64() * v.to_f64());
-        return R::from_f64(sum.sqrt());
+        let sum = x.fold(0.0, |sum, v| sum + v.to_f64() * v.to_f64());
+        return Some(R::from_f64(sum.sqrt()));
     }
     // The square of a number as an unevaluated sum, by Veltkamp and Dekker.
+    let splitter = R::TWO.powi(27) + R::ONE;
     let square = |v: R| {
-        let c = (R::TWO.powi(27) + R::ONE) * v;
+        let c = splitter * v;
         let hi = c - (c - v);
         let lo = v - hi;
         let p = v * v;
         (p, ((hi * hi - p) + R::TWO * hi * lo) + lo * lo)
     };
-    let (mut hi, mut lo) = (R::ZERO, R::ZERO);
-    for &v in x {
+    let (hi, lo) = x.fold((R::ZERO, R::ZERO), |(hi, lo), v| {
         let (p, e) = square(v);
         let sum = hi + p;
         let z = sum - hi;
-        lo += (hi - (sum - z)) + (p - z) + e;
-        hi = sum;
-    }
+        (sum, lo + ((hi - (sum - z)) + (p - z) + e))
+    });
     // Outside of this range errors of products may not be representable.
-    if hi > R::TWO.powi(-900) && hi < R::TWO.powi(900) {
-        let r = hi.sqrt();
-        let (p, e) = square(r);
-        return r + ((hi - p) - e + lo) / (r + r);
+    if !(hi > R::TWO.powi(-900) && hi < R::TWO.powi(900)) {
+        return None;
     }
+    let r = hi.sqrt();
+    let (p, e) = square(r);
+    Some(r + ((hi - p) - e + lo) / (r + r))
+}
+
+/// [`nrm2`] for a few numbers that need not be in memory.
+#[inline(always)]
+pub(crate) fn nrm2_few<R: Real, const N: usize>(x: &[R; N]) -> R {
     // SAFETY: `x` has `N` elements.
-    unsafe { nrm2_scaled(N, x.as_ptr(), 1) }
+    accurate_norm(x.iter().copied()).unwrap_or_else(|| unsafe { nrm2_scaled(N, x.as_ptr(), 1) })
 }
 
 /// Euclidean norm (`xNRM2`), computed without undue overflow or underflow.
@@ -610,32 +638,13 @@ pub(crate) fn nrm2_few<R: Real, const N: usize>(x: &[R; N]) -> R {
 /// # Safety
 /// `x + i * incx` must be valid for reads for all `i < n`.
 pub unsafe fn nrm2<T: Scalar>(n: usize, x: *const T, incx: isize) -> T::Real {
+    let parts = (0..n as isize).flat_map(|i| {
+        // SAFETY: forwarded.
+        let v = unsafe { *x.offset(i * incx) };
+        [v.re(), v.im()].into_iter().take(T::PARTS)
+    });
     // SAFETY: forwarded.
-    unsafe {
-        if n <= 2 {
-            let at = |i: usize| {
-                if i < n {
-                    *x.offset(i as isize * incx)
-                } else {
-                    T::zero()
-                }
-            };
-            let (a, b) = (at(0), at(1));
-            return if T::COMPLEX {
-                nrm2_few(&[a.re(), a.im(), b.re(), b.im()])
-            } else {
-                nrm2_few(&[a.re(), b.re()])
-            };
-        }
-        let sum = dot(n, x, incx, x, incx, true).re();
-        // The plain sum of squares is accurate unless squares left the normal
-        // range. The bound leaves room for many tiny elements.
-        let tiny = T::Real::MIN_POSITIVE / (T::Real::EPSILON * T::Real::EPSILON);
-        if sum >= tiny && sum.is_finite() {
-            return sum.sqrt();
-        }
-        nrm2_scaled(n, x, incx)
-    }
+    accurate_norm(parts).unwrap_or_else(|| unsafe { nrm2_scaled(n, x, incx) })
 }
 
 /// Blue's algorithm as in LAPACK 3.10's `dnrm2.f90` and `dlassq.f90`: tiny, huge

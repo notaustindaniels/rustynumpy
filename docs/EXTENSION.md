@@ -37,7 +37,10 @@ pub fn example<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>>
 ```
 
 * Module functions have the signature above, methods get `slf: &Bound<'py, T>` instead of
-  `py`. Class methods come after `class { … }` in `methods!`.
+  `py`. The tables have groups for those without keyword arguments, with just one argument and
+  with none: `positional { … }`, `one { … }` and `none { … }`. CPython checks that itself, and
+  the message is like NumPy's if the flags of the functions are the same. `__class_getitem__`
+  comes after `class { … }`.
 * `functions!(m => { "name" => function, … })?` adds functions to a module;
   `slot!`, `methods!` and `getset!` (`"name" => get, set set;`) make the parts of types.
   `slot!` has a form for every kind of slot, see `support/slots.rs`.
@@ -108,6 +111,32 @@ The converters of `conversion_utils.c` are in `support/convert.rs`: `axis_arg`,
 unless there are too few or `needs_api`: elements of `object` arrays and of
 `StringDType` can only be used with the GIL. Python code can run whenever something is
 called or a reference goes away, so do not hold a borrow of a `RefCell` across that.
+
+## Python code in between
+
+Nearly every operation can run Python code before it is done: `__float__` of a value that is
+stored, `__lt__` of an element, `__array_finalize__` of a result, a handler of warnings, a
+`__del__`, or another thread as soon as the GIL is released. That code may do anything with
+the arrays in use, for example `resize` them. These rules keep the memory valid:
+
+* **What you have got from an array stays valid until the current call from Python
+  returns**: addresses in its memory, `dims()`, `strides()`, `dtype()`, `descr()`. It may be
+  out of date, though. After Python code has run, go on with one consistent set, such as
+  the `raw()` from before; never combine the old dtype with the new strides.
+* Whoever replaces a part of an existing object makes the object complete first and then
+  gives the old part to `array::storage::release_part`. It is released when all calls that
+  are running have returned. `support/calls.rs` explains how that works, and every
+  `trampoline!` counts as a call.
+* Whoever remembers the address of an array's memory for longer than a call has a `Pinned`
+  reference to the array, not a `Py`: views, iterators, structured scalars, DLPack capsules.
+  Whoever gives the address to others, as a buffer or a number, uses `note_export`. In all
+  these cases, `resize` and `__setstate__` let the array keep its old memory for as long as
+  it lives. `storage::keep` does the same with any object.
+* The loops over objects have references of their own to the elements they work with
+  (`object_ops.rs`), because a method can take its own object out of the array.
+* The memory of a dtype object that arrays have (`is_used`) must not get another meaning.
+
+`tests/memory` has programs that try to break this. They crash NumPy.
 
 ## Names
 

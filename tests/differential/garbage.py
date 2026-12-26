@@ -7,8 +7,10 @@ given up. This makes sure that there is something else.
 
 import ctypes
 
-# At most so many bytes of an array are filled.
+# At most so many bytes of an array are filled, and always these behind it: NumPy sometimes
+# reads an element of an array that has none.
 LIMIT = 1 << 20
+BEHIND = 64
 # Lets malloc fill what it hands out (`mallopt`). Python and glibc must not keep memory for
 # themselves: see `ENVIRONMENT` in compare.py.
 M_PERTURB = -6
@@ -46,9 +48,16 @@ class Garbage:
         self.byte = 0
 
         def malloc(_, n):
-            block = libc.malloc(n)
+            block = libc.malloc(n + BEHIND)
             if block:
                 ctypes.memset(block, self.byte, min(n, LIMIT))
+                ctypes.memset(block + n, self.byte, BEHIND)
+            return block
+
+        def calloc(_, count, n):
+            block = libc.calloc(count * n + BEHIND, 1)
+            if block:
+                ctypes.memset(block + count * n, self.byte, BEHIND)
             return block
 
         self.handler = Handler(
@@ -56,7 +65,7 @@ class Garbage:
             1,
             None,
             malloc_type(malloc),
-            calloc_type(lambda _, count, n: libc.calloc(count, n)),
+            calloc_type(calloc),
             realloc_type(lambda _, block, n: libc.realloc(block, n)),
             # Arrays are given up while there is an exception, when Python functions must not
             # be called. Any function of C will do, because the arrays are small and few.
@@ -77,7 +86,7 @@ class Garbage:
     def use(self, byte):
         """Lets NumPy use such memory from now on in this context.
 
-        What does not belong to an array is filled with the complement of the byte.
+        Other memory than that of arrays is filled with the complement of the byte.
         """
         self.byte = byte
         self.set_handler(self.capsule)

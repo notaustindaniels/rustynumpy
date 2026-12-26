@@ -266,7 +266,8 @@ fn check_keepdims_support(ufunc: &Ufunc, signature: &CoreSignature) -> Result<()
 
 /// `_check_axis_support`
 fn check_axis_support(ufunc: &Ufunc, signature: &CoreSignature) -> Result<()> {
-    if signature.dims.len() == 1 {
+    // NumPy does not notice operands that have this dimension more than once, like `(m,m)`.
+    if signature.dims.len() == 1 && signature.operands.iter().all(|dims| dims.len() <= 1) {
         return Ok(());
     }
     Err(Error::type_(format!(

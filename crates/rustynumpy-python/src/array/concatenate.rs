@@ -1,8 +1,9 @@
 //! `np.concatenate` (`multiarraymodule.c`). The rules are those of
 //! [`Concatenation`].
 
-use super::ctors::{as_any_array, check_size, undecorate};
-use super::object::might_be_written;
+use super::ARRAY_TYPE;
+use super::ctors::{as_any_array, check_size, undecorate, view_as};
+use super::object::writing_to;
 use crate::casting::op_type;
 use crate::descr::construct::optional_descr;
 use crate::prelude::*;
@@ -109,7 +110,6 @@ pub fn concatenate<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'
     let (result, raw) = match out {
         Some(out) => {
             joined.check_output(&out.raw()).or_raise()?;
-            might_be_written(out)?;
             (out.clone(), out.raw().detached())
         }
         None => new_result(
@@ -119,7 +119,14 @@ pub fn concatenate<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'
             dtype.as_ref().map(|dtype| dtype.dtype()),
         )?,
     };
+    // Warnings about writing are for a view of the output, which itself keeps the flag.
+    let window = out
+        .map(|out| view_as(out, Some(&ARRAY_TYPE.bind(py))))
+        .transpose()?;
     // SAFETY: the arrays are alive, and the result can be written to.
-    unsafe { joined.run(&raw, casting).or_raise()? };
+    writing_to(window.as_ref().as_slice(), || unsafe {
+        joined.run(&raw, casting)
+    })
+    .or_raise()?;
     Ok(result.into_any())
 }

@@ -120,6 +120,12 @@ LEFT_OUT = {
     "the arena that NumPy keeps long strings of a StringDType array in": [
         "_core/tests/test_stringdtype.py::TestImplementation",
     ],
+    "dtypes that are nested in more than 100 levels": [
+        "_core/tests/test_dtype.py::TestMonsterType::test_deep_subarray_dtype_dealloc",
+    ],
+    "raw bytes that claim to contain objects": [
+        "_core/tests/test_dtype.py::TestRecord::test_nonstructured_with_object",
+    ],
     "a long double that is longer than a double": [
         "_core/tests/test_casting_floatingpoint_errors.py::test_floatingpoint_errors_casting[longdouble-to-f8]",
         "_core/tests/test_scalar_methods.py::TestAsIntegerRatio::test_roundtrip[longdouble-frac_vals3-exp_vals3]",

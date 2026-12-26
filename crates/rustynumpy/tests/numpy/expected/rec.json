@@ -1,0 +1,40 @@
+{
+  "formats": {
+    "np.rec.format_parser(['f8', 'i4', 'S5'], ['a', 'b', 'c'], []).dtype": {"type":[["a","<f8"],["b","<i4"],["c","|S5"]]},
+    "np.rec.format_parser('f8, i4, (2,)f4', 'a, b', []).dtype": {"type":[["a","<f8"],["b","<i4"],["f2","<f4",[2]]]},
+    "np.rec.format_parser('u1,i8', 'a,b', ['A', 'B'], aligned=True).dtype": {"type":[[["A","a"],"|u1"],["","|V7"],[["B","b"],"<i8"]]},
+    "np.rec.format_parser('u1,i8', 'a,b', [], byteorder='>').dtype": {"type":[["a","|u1"],["b",">i8"]]},
+    "np.rec.format_parser('i4', [], []).dtype": {"type":[["f0","<i4"]]},
+    "np.rec.format_parser('i4,i4', 'a,a', [])": {"error":"ValueError","message":"Duplicate field names: ['a']"},
+    "np.rec.format_parser('i4,x9', 'a,b', [])": {"error":"TypeError","message":"data type 'x9' not understood"},
+    "np.rec.find_duplicate(['a', 'b', 'a', 'c', 'b', 'a'])": {"tuple":["a","b"]}
+  },
+  "records": {
+    "x = np.array([1.5, 2.5, 3.5])": {"dtype":"<f8","shape":[3],"data":[1.5,2.5,3.5]},
+    "np.rec.fromarrays([x, [1, 2, 3], ['a', 'b', 'cd']])": {"dtype":[["f0","<f8"],["f1","<i8"],["f2","<U2"]],"shape":[3],"data":[[1.5,1,"a"],[2.5,2,"b"],[3.5,3,"cd"]]},
+    "np.rec.fromarrays([x, [1, 2, 3]], names='x,n')": {"dtype":[["x","<f8"],["n","<i8"]],"shape":[3],"data":[[1.5,1],[2.5,2],[3.5,3]]},
+    "np.rec.fromarrays([x, [1, 2, 3]], [('a', 'f4'), ('b', 'u1')])": {"dtype":[["a","<f4"],["b","|u1"]],"shape":[3],"data":[[1.5,1],[2.5,2],[3.5,3]]},
+    "np.rec.fromarrays([x, np.ones((3, 2))], 'f8,(2,)i4')": {"dtype":[["f0","<f8"],["f1","<i4",[2]]],"shape":[3],"data":[[1.5,[1,1]],[2.5,[1,1]],[3.5,[1,1]]]},
+    "np.rec.fromarrays([x, x], formats='f4,i4', names='a,b', byteorder='>')": {"dtype":[["a",">f4"],["b",">i4"]],"shape":[3],"data":[[1.5,1],[2.5,2],[3.5,3]]},
+    "np.rec.fromarrays([np.eye(2), np.ones((2, 2))])": {"dtype":[["f0","<f8"],["f1","<f8"]],"shape":[2,2],"data":[[1.0,1.0],[0.0,1.0],[0.0,1.0],[1.0,1.0]]},
+    "np.rec.fromarrays([x, [1, 2]])": {"error":"ValueError","message":"array-shape mismatch in array 1 (\"f1\")"},
+    "np.rec.fromarrays([x, x], 'i4')": {"error":"ValueError","message":"mismatch between the number of fields and the number of arrays"},
+    "np.rec.fromarrays([x, x], 'i4,i4,i4')": {"error":"ValueError","message":"mismatch between the number of fields and the number of arrays"},
+    "np.rec.fromrecords([(456, 'dbe', 1.2), (2, 'de', 1.3)])": {"dtype":[["f0","<i8"],["f1","<U3"],["f2","<f8"]],"shape":[2],"data":[[456,"dbe",1.2],[2,"de",1.3]]},
+    "np.rec.fromrecords([(456, 'dbe', 1.2), (2, 'de', 1.3)], names='col1,col2,col3')": {"dtype":[["col1","<i8"],["col2","<U3"],["col3","<f8"]],"shape":[2],"data":[[456,"dbe",1.2],[2,"de",1.3]]},
+    "np.rec.fromrecords([(456, 'dbe', 1.2), (2, 'de', 1.3)], 'u2,U2,f4')": {"dtype":[["f0","<u2"],["f1","<U2"],["f2","<f4"]],"shape":[2],"data":[[456,"db",1.2000000476837158],[2,"de",1.2999999523162842]]},
+    "np.rec.array([(1, 2.), (3, 4.)], [('a', 'i4'), ('b', 'f8')])": {"dtype":[["a","<i4"],["b","<f8"]],"shape":[2],"data":[[1,2.0],[3,4.0]]},
+    "np.rec.array([(1, 2.), (3, 4.)], formats='i4,f8', names='a,b')": {"dtype":[["a","<i4"],["b","<f8"]],"shape":[2],"data":[[1,2.0],[3,4.0]]}
+  },
+  "files": {
+    "a = np.array([(1, 2.5, 'ab'), (3, 4.5, 'c'), (5, 6.5, '')], '>i2,<f8,U2')": {"dtype":[["f0",">i2"],["f1","<f8"],["f2","<U2"]],"shape":[3],"data":[[1,2.5,"ab"],[3,4.5,"c"],[5,6.5,""]]},
+    "np.rec.fromstring(a.tobytes(), a.dtype)": {"dtype":[["f0",">i2"],["f1","<f8"],["f2","<U2"]],"shape":[3],"data":[[1,2.5,"ab"],[3,4.5,"c"],[5,6.5,""]]},
+    "np.rec.fromstring(a.tobytes(), a.dtype, shape=2, offset=a.itemsize)": {"dtype":[["f0",">i2"],["f1","<f8"],["f2","<U2"]],"shape":[2],"data":[[3,4.5,"c"],[5,6.5,""]]},
+    "np.rec.fromfile(io.BytesIO(a.tobytes()), a.dtype)": {"dtype":[["f0",">i2"],["f1","<f8"],["f2","<U2"]],"shape":[3],"data":[[1,2.5,"ab"],[3,4.5,"c"],[5,6.5,""]]},
+    "np.rec.fromfile(io.BytesIO(a.tobytes()), a.dtype, shape=2)": {"dtype":[["f0",">i2"],["f1","<f8"],["f2","<U2"]],"shape":[2],"data":[[1,2.5,"ab"],[3,4.5,"c"]]},
+    "np.rec.fromfile(io.BytesIO(a.tobytes()), a.dtype, shape=(-1, 1))": {"dtype":[["f0",">i2"],["f1","<f8"],["f2","<U2"]],"shape":[3,1],"data":[[1,2.5,"ab"],[3,4.5,"c"],[5,6.5,""]]},
+    "np.rec.fromfile(io.BytesIO(a.tobytes()), a.dtype, shape=9)": {"error":"ValueError","message":"Not enough bytes left in file for specified shape and type."},
+    "np.rec.fromstring(a.tobytes())": {"error":"TypeError","message":"fromstring() needs a 'dtype' or 'formats' argument"},
+    "np.rec.fromstring(a.tobytes(), a.dtype, shape=9)": {"error":"TypeError","message":"buffer is too small for requested array"}
+  }
+}

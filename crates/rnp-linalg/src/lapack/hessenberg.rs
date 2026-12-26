@@ -3,8 +3,9 @@
 //! `xORGHR`/`xUNGHR`.
 
 use super::householder::{NB, apply_block, larf, larfg, larfg_v, orgqr};
+use crate::blas::gemv::gemv_v;
 use crate::blas::level1::{axpy_v, iamax_v, nrm2_v, scal_real, scal_v, swap_v};
-use crate::blas::level2::{Diag, Op, Uplo, gemv_v, trmv};
+use crate::blas::level2::{Diag, Op, Uplo, trmv};
 use crate::blas::level3::{Side, gemm_v, trmm_v};
 use crate::scalar::{Real, Scalar, fmax, fmin, lit};
 use crate::view::{Mat, Vct};

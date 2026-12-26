@@ -41,6 +41,11 @@ KNOWN = [
         "the name of the package is not the same where a text is cut off",
     ),
     (
+        r"",
+        r"^dtype: .* instead of .*np\.str_\(|^(message|value): .*\b(dtype|field|KeyError)\b.* instead of .*np\.str_\(",
+        "the names of fields are plain strings",
+    ),
+    (
         r"partition\(.*order=",
         r"^dtype: a\.dtype is .* instead of dtype\(\{'names'",
         "if it fails, NumPy leaves the array with the dtype that has the fields in another order",
@@ -72,7 +77,8 @@ KNOWN = [
     ),
     (
         r"(frompyfunc|vectorize)\((lambda x: )?(repr|str)\b",
-        r"^warnings: .*'invalid value encountered in (repr|str|<lambda>|_?func) \(vectorized\)'",
+        r"^(warnings: .*'|error: (none instead of )?RuntimeWarning: )"
+        r"invalid value encountered in (repr|str|<lambda>|_?func) \(vectorized\)",
         "Python's repr of floats also looks at the unused half of a vector register",
     ),
     # Indexing
@@ -87,9 +93,20 @@ KNOWN = [
         "the current element of an iterator that is at the end is memory behind the array",
     ),
     (
+        r"\.flat\b",
+        r"ValueError: Cannot convert from specific units to generic units in NumPy datetimes or timedeltas'? "
+        r"instead of '?IndexError: index -?\d+ is out of bounds",
+        "NumPy goes on without a function for the cast, and crashes unless the first index is wrong",
+    ),
+    (
         r"(?s)'[cf]_index'.*(itviews|'ndim'|'shape')",
         r"(is \(1,\) instead of \(1(, 1)+\)|^value: .* is 1 instead of [2-9]\b)",
         "NumPy does not set the strides of the index if there is one element, but compares them",
+    ),
+    (
+        r"(?s)'iterrange', \((\d+), \1\)\).*\breset\).*\bcopy\)",
+        r"^value: ",
+        "with an empty range, a copy of an iterator shows the elements in the buffers of the original",
     ),
     (
         r"diagonal\([^)]*-2147483648\)",
@@ -114,7 +131,7 @@ KNOWN = [
     ),
     (
         r"\b(take|place|putmask|put)\(.*Index\(-?\d+, lambda: a\.",
-        r"^(value|type): |^error: none instead of ValueError: [\w ]+ is read-only|^flags: those of a ",
+        r"^(value|type): |^error: none instead of ValueError: [\w -]+ is read-only|^flags: those of a ",
         "NumPy copies arrays with gaps before it converts the other arguments",
     ),
     (
@@ -147,7 +164,8 @@ KNOWN = [
     ),
     (
         r"__array_struct__",
-        r"^dtype: .*\.itemsize is \d+ instead of \d+ \(dtype\('[<>]U\d+'\), dtype\('[<>]U\d+'\)\)",
+        r"^dtype: .*\.itemsize is \d+ instead of \d+ \(dtype\('[<>]U\d+'\), dtype\('[<>]U\d+'\)\)"
+        r"|^message: .*(<U\d+.* instead of .*<U\d+|unsupported format \d+w)",
         "NumPy takes the bytes of text for characters, and reads what comes after the array",
     ),
     (
@@ -246,7 +264,13 @@ KNOWN = [
     (
         r"(?s)(?=.*('T'|StringDType))"
         r"(?=.*(\b(\w+)(\.flat|\[[^\n]*\])+ (= \3\b|[-+*]= )|np\.(place|putmask)\((\w+), [^\n]*\b\7\b))",
-        r"^(value|type): .* instead of ''( |$)|int\(\) with base 10: ''$",
+        r"^(value|type): .* instead of ''( |$)|(int\(\) with base 10|convert string to float): ''$",
+        "NumPy loses short strings of StringDType that are copied onto themselves",
+    ),
+    (
+        # The same through a view of the array.
+        r"(?s)(?=.*(StringDType|'T'))(?=.*\bb = a(\n|[.\[]))(?=.*(\b[ab](\.flat)?\[[^\n]*\] = [ab]\b|np\.(put|putmask|copyto)\())",
+        r"^value: .* instead of ''( |$)",
         "NumPy loses short strings of StringDType that are copied onto themselves",
     ),
     (
@@ -277,9 +301,15 @@ KNOWN = [
     # Linear algebra
     (
         r"np\.(inf|nan)",
-        r"^warnings: \[((?:\('RuntimeWarning', 'invalid value encountered in (?:dot|matmul|matvec|vecmat)'\)(?:, )?)*)\]"
-        r" instead of \[\1(?:(?:, )?\('RuntimeWarning', 'invalid value encountered in (?:dot|matmul|matvec|vecmat)'\))+\]$",
+        r"^warnings: \[(.*)\] instead of "
+        r"\[\1(?:(?:, )?\('RuntimeWarning', 'invalid value encountered in (?:dot|matmul|matvec|vecmat)'\))+\]$",
         "OpenBLAS also raises flags for numbers that are not part of the result",
+    ),
+    (
+        r"(?s)^with np\.errstate\([^)]*\b(all|invalid)='(raise|print)'.*np\.(inf|nan)",
+        r"^(error: (none|\w+Warning: .*) instead of FloatingPointError: |output: '' instead of 'Warning: )"
+        r"invalid value encountered in (dot|matmul|matvec|vecmat)\b",
+        "the same flags raise an exception or are printed inside of np.errstate",
     ),
     (
         r"(?s)^(?=.*np\.inf)(?=.*np\.nan)",

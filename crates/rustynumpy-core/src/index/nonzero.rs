@@ -193,11 +193,15 @@ pub unsafe fn nonzero(array: &RawArray) -> Result<Allocated> {
         with_truth!(&array.dtype, truth => locate(array, &truth, &columns, ndim, count)?)
     };
     if found != count {
-        return Err(Error::runtime(
-            "number of non-zero array elements changed during function execution.",
-        ));
+        return Err(changed_while_counting());
     }
     Ok(out)
+}
+
+/// Someone else has changed elements between counting and looking for those that are not zero.
+#[cold]
+pub(super) fn changed_while_counting() -> Error {
+    Error::runtime("number of non-zero array elements changed during function execution.")
 }
 
 /// The indices along `axis` in the result of [`nonzero`].

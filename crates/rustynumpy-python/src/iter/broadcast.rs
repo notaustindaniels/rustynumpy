@@ -5,6 +5,7 @@ use crate::array::ctors::{Requirements, Wanted, from_any};
 use crate::prelude::*;
 use crate::support::{Instance, StaticType, slots};
 use pyo3::exceptions::PyValueError;
+use rustynumpy_core::dims::check_flat_ndim;
 use std::cell::Cell;
 
 /// The largest number of arrays that can be broadcast (`NPY_MAXARGS`).
@@ -30,30 +31,45 @@ pub fn type_object(py: Python<'_>) -> PyResult<Bound<'_, PyType>> {
     Ok(TYPE.bind(py))
 }
 
+fn too_many() -> PyErr {
+    PyValueError::new_err(format!(
+        "Need at least 0 and at most {MAXARGS} array objects."
+    ))
+}
+
+/// Adds one of the objects to broadcast as an array, or all arrays of a `np.broadcast`. Errors in
+/// the first object come before those in the others.
+pub fn add_operand<'py>(arrays: &mut Vec<Arr<'py>>, obj: &Obj<'py>) -> PyResult<()> {
+    let py = obj.py();
+    if TYPE.is_type_of(obj) {
+        let more = &state(obj).arrays;
+        if arrays.len() + more.len() > MAXARGS {
+            return Err(too_many());
+        }
+        arrays.extend(more.iter().map(|array| array.bind(py).clone()));
+        return Ok(());
+    }
+    if arrays.len() == MAXARGS {
+        return Err(too_many());
+    }
+    let (array, _) = from_any(obj, &Wanted::ANYTHING, 0, 0, Requirements::NONE)?;
+    check_flat_ndim(array.ndim()).or_raise()?;
+    arrays.push(array);
+    Ok(())
+}
+
 /// `np.broadcast(*args)` (`arraymultiter_new`)
 fn new<'py>(cls: &Bound<'py, PyType>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let py = cls.py();
     if args.has_keywords() {
         return Err(PyValueError::new_err("keyword arguments not accepted."));
     }
-    let too_many = || {
-        PyValueError::new_err(format!(
-            "Need at least 0 and at most {MAXARGS} array objects."
-        ))
-    };
     if args.positional.len() > MAXARGS {
         return Err(too_many());
     }
     let mut arrays: Vec<Arr<'py>> = Vec::with_capacity(args.positional.len());
     for obj in args.positional {
-        if obj.is_instance(&TYPE.bind(py))? {
-            arrays.extend(state(obj).arrays.iter().map(|array| array.bind(py).clone()));
-        } else {
-            arrays.push(from_any(obj, &Wanted::ANYTHING, 0, 0, Requirements::NONE)?.0);
-        }
-        if arrays.len() > MAXARGS {
-            return Err(too_many());
-        }
+        add_operand(&mut arrays, obj)?;
     }
     let raws: Vec<RawArray> = arrays.iter().map(|array| array.raw().detached()).collect();
     let shape = rustynumpy_core::index::broadcast(&raws.iter().collect::<Vec<_>>()).or_raise()?;
@@ -91,7 +107,6 @@ fn next<'py>(slf: &Obj<'py>) -> PyResult<Option<Obj<'py>>> {
 }
 
 fn reset<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    args.no_keywords("broadcast.reset")?;
     args.exactly::<0>("")?;
     let state = state(slf);
     state.index.set(0);
@@ -141,7 +156,7 @@ pub fn init(py: Python<'_>) -> PyResult<()> {
                 t.tp_new = Some(slot!(new new));
                 t.tp_iter = Some(ffi::PyObject_SelfIter);
                 t.tp_iternext = Some(slot!(next PyAny, next));
-                t.tp_methods = methods!(PyAny { "reset" => reset });
+                t.tp_methods = methods!(PyAny {} positional { "reset" => reset });
                 t.tp_getset = getset!(PyAny {
                     "numiter" => numiter, set slots::readonly;
                     "nd" => ndim, set slots::readonly;

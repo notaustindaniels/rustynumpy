@@ -15,6 +15,7 @@
 
 use super::algorithms::{self, add, count_along, repeated, with_zero};
 use super::functions::{functions, imports::*};
+use super::solving;
 use crate::Kind;
 use rustynumpy_core as engine;
 use rustynumpy_core::Error;
@@ -29,6 +30,7 @@ impl Rules for PowerBasis {
     const CLASS: &'static str = "Polynomial";
     const LETTER: Option<&'static str> = None;
     const MAXPOWER: Option<isize> = None;
+    const HAS_REVERSED_COMPANION: bool = false;
     const HAS_REAL_ROOTS: bool = true;
 
     fn next(_: f64, x: &Array, previous: &Array, _: &Array) -> Array {
@@ -117,6 +119,7 @@ functions! {
     polyint = [0, 1, 1, 1];
     polyfromroots = [-1, 0, 1];
     polycompanion = [[0.0, -0.333], [1.0, -0.667]];
+    polyroots polyfit polyfit_full;
     polytrim;
 }
 

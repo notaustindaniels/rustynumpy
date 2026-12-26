@@ -145,6 +145,34 @@ fn compare() {
     assert_eq!(wrong, [""; 0]);
 }
 
+/// BLAS would add up all products there.
+#[test]
+fn the_last_of_the_products_in_one_place_stays() {
+    let mut matrix = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0_f64];
+    let mut vector = [1.0, 1.0_f64];
+    let mut result = 0.0_f64;
+    let args = [
+        matrix.as_mut_ptr().cast(),
+        vector.as_mut_ptr().cast(),
+        (&raw mut result).cast(),
+    ];
+    // SAFETY: a 3 x 2 matrix, a vector of 2 numbers, and room for one number.
+    unsafe {
+        let steps = [0, 0, 0, 16, 8, 8, 0];
+        call("matvec", "dd->d", &args, &[1, 3, 2], &steps);
+        assert_eq!(result, 11.0);
+        let steps = [0, 0, 0, 8, 8, 16, 0];
+        call(
+            "vecmat",
+            "dd->d",
+            &[args[1], args[0], args[2]],
+            &[1, 2, 3],
+            &steps,
+        );
+        assert_eq!(result, 11.0);
+    }
+}
+
 #[test]
 fn types_with_inner_products() {
     use TypeNum::*;

@@ -1,14 +1,13 @@
 //! String functions of the module (`multiarraymodule.c`, `string_ufuncs.cpp`).
 
-use crate::array::ctors::{
-    Layout, Options, Requirements, Wanted, allocate, array_arg, as_any_array, from_any,
-};
+use crate::array::ctors::{Layout, Options, allocate, array_arg, as_any_array};
 use crate::array::element;
 use crate::descr::construct::from_object;
-use crate::iter::flatiter;
+use crate::iter::{broadcast, flatiter, nditer};
 use crate::prelude::*;
 use crate::support::convert::{bool_arg, is_sequence, text_or_buffer};
 use pyo3::exceptions::{PyTypeError, PyValueError};
+use rustynumpy_core::dims::check_flat_ndim;
 use rustynumpy_core::strings;
 
 /// `np.char.compare_chararrays(a1, a2, cmp, rstrip)`
@@ -28,7 +27,7 @@ pub fn compare_chararrays<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResul
     // SAFETY: the arrays are alive.
     let equal = unsafe { strings::compare_chararrays(&a.raw(), &b.raw(), op, rstrip).or_raise()? };
     match equal {
-        Some(equal) => Ok(PyArray::from_allocated(py, equal)?.into_any()),
+        Some(equal) => Ok(nditer::output_for(py, equal, [&a, &b])?.into_any()),
         None => Ok(py.NotImplemented().into_bound(py)),
     }
 }
@@ -68,17 +67,11 @@ pub fn vec_string<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'p
                 MAXARGS - 1
             )));
         }
-        for i in 0..count {
-            arrays.push(
-                from_any(
-                    &more.get_item(i)?,
-                    &Wanted::ANYTHING,
-                    0,
-                    0,
-                    Requirements::NONE,
-                )?
-                .0,
-            );
+        let more = (0..count).map(|i| more.get_item(i));
+        let more = more.collect::<PyResult<Vec<_>>>()?;
+        check_flat_ndim(arrays[0].ndim()).or_raise()?;
+        for obj in &more {
+            broadcast::add_operand(&mut arrays, obj)?;
         }
     }
     let raws: Vec<_> = arrays.iter().map(|array| array.raw()).collect();

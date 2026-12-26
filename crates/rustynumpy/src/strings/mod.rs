@@ -26,6 +26,7 @@ pub use crate::ufunc::functions::{
     add, equal, greater, greater_equal, less, less_equal, not_equal,
 };
 pub use codecs::{Codec, Encoding, OnError, decode, encode};
+pub(crate) use percent::format_rows;
 pub use percent::{Values, mod_};
 pub use translate::{Table, maketrans, translate};
 
@@ -483,7 +484,8 @@ options! {
     }
 }
 
-/// `np.strings.replace(a, old, new, count)`: replaces one string by another one, wherever it occurs.
+/// `np.strings.replace(a, old, new, count)`: replaces one string by another one, wherever it
+/// occurs.
 ///
 /// ```
 /// # use rustynumpy as np;
@@ -953,8 +955,8 @@ cases! {
     /// # Ok::<(), np::Error>(())
     /// ```
     lower: Lower;
-    /// `np.strings.swapcase(a)`: with lowercase letters instead of uppercase ones, and the other way
-    /// round.
+    /// `np.strings.swapcase(a)`: with lowercase letters instead of uppercase ones, and the other
+    /// way round.
     ///
     /// ```
     /// # use rustynumpy as np;
@@ -962,7 +964,8 @@ cases! {
     /// # Ok::<(), np::Error>(())
     /// ```
     swapcase: SwapCase;
-    /// `np.strings.capitalize(a)`: with an uppercase letter at the start, and lowercase ones after it.
+    /// `np.strings.capitalize(a)`: with an uppercase letter at the start, and lowercase ones after
+    /// it.
     ///
     /// ```
     /// # use rustynumpy as np;
@@ -970,8 +973,8 @@ cases! {
     /// # Ok::<(), np::Error>(())
     /// ```
     capitalize: Capitalize;
-    /// `np.strings.title(a)`: with an uppercase letter at the start of each word, and lowercase ones
-    /// after it.
+    /// `np.strings.title(a)`: with an uppercase letter at the start of each word, and lowercase
+    /// ones after it.
     ///
     /// ```
     /// # use rustynumpy as np;

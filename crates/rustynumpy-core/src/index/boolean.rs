@@ -2,9 +2,9 @@
 //! `array_assign_boolean_subscript` in `mapping.c`).
 
 use super::copy::{CopyItem, Mover, with_mover};
-use super::nonzero::walk_strides;
+use super::nonzero::{changed_while_counting, walk_strides};
+use super::shares_memory;
 use super::walk::Walk;
-use super::{dtype_of_new, shares_memory};
 use crate::alloc::Allocated;
 use crate::error::{Error, Result};
 use crate::errstate;
@@ -49,7 +49,7 @@ impl<'a> Masked<'a> {
         // SAFETY: forwarded.
         let count = unsafe { count_nonzero(self.mask)? };
         let dtype = &self.array.dtype;
-        let out = Allocated::uninit(&[count as isize], dtype_of_new(dtype), Order::C)?;
+        let out = Allocated::uninit(&[count as isize], dtype.of_new_array(), Order::C)?;
         if count == 0 {
             return Ok(out);
         }
@@ -88,6 +88,10 @@ impl<'a> Masked<'a> {
                 break;
             }
         });
+        if found < count {
+            // The same as for `np.nonzero`. The other elements have no contents.
+            return Err(changed_while_counting());
+        }
         Ok(out)
     }
 
@@ -143,7 +147,9 @@ impl<'a> Masked<'a> {
         // By then there may be more selected elements than values.
         let available = if value_stride == 0 { usize::MAX } else { count };
         let mut taken = 0;
-        errstate::checked("cast", mover.may_raise(), || {
+        // NumPy looks for errors even if the cast says that it raises none. Those of objects,
+        // which have been reported one by one, come up again.
+        errstate::checked("cast", true, || {
             with_mover!(&mover, item => loop {
                 let (ptrs, strides, n) = walk.run();
                 let (dst, stride) = (ptrs[0], strides[0]);

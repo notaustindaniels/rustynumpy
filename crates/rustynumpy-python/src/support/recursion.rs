@@ -2,10 +2,14 @@
 
 use crate::prelude::*;
 use pyo3::exceptions::PyRecursionError;
+use std::cell::{Cell, RefCell};
 use std::ffi::CStr;
 
 /// Stack that has to be left for whatever is not guarded.
 const RESERVE: usize = 256 << 10;
+
+/// How many objects may be deleted on the stack, each because of the one before.
+const MAX_DELETING: usize = 100;
 
 /// Counts as a nested call of Python while it lives (`Py_EnterRecursiveCall`).
 pub struct Recursion(());
@@ -36,6 +40,51 @@ impl Drop for Recursion {
         // SAFETY: undoes `enter`, on the same thread since this type is used as a local variable only.
         unsafe { ffi::Py_LeaveRecursiveCall() }
     }
+}
+
+thread_local! {
+    /// How many calls of [`release`] are running.
+    static DELETING: Cell<usize> = const { Cell::new(0) };
+    /// References that have to wait because these are too many.
+    static WAITING: RefCell<Vec<*mut ffi::PyObject>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Gives up a reference that an array has.
+///
+/// If it is the last one to another array, this one gives up its references as well, and so on.
+/// Long chains would need too much stack, so that at some depth the references wait until the
+/// objects before them are gone. The containers of Python have the same (the "trashcan").
+///
+/// # Safety
+/// As for `Py_DECREF`.
+pub unsafe fn release(object: *mut ffi::PyObject) {
+    // SAFETY: guaranteed by the caller, also for the references that wait.
+    let decref = |object| unsafe { ffi::Py_DECREF(object) };
+    // SAFETY: a live object.
+    let ends_here = unsafe {
+        ffi::Py_REFCNT(object) > 1
+            || ffi::PyLong_CheckExact(object) != 0
+            || ffi::PyFloat_CheckExact(object) != 0
+            || ffi::PyUnicode_CheckExact(object) != 0
+    };
+    if ends_here {
+        return decref(object);
+    }
+    DELETING.with(|deleting| {
+        let depth = deleting.get();
+        if depth > MAX_DELETING {
+            WAITING.with_borrow_mut(|waiting| waiting.push(object));
+            return;
+        }
+        deleting.set(depth + 1);
+        decref(object);
+        if depth == MAX_DELETING {
+            while let Some(object) = WAITING.with_borrow_mut(Vec::pop) {
+                decref(object);
+            }
+        }
+        deleting.set(depth);
+    });
 }
 
 /// Whether the current thread is about to run out of stack.

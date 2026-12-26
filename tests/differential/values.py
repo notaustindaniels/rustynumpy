@@ -162,13 +162,14 @@ def subarray(rng, depth=0, wrong=0.06, empty=True):
             "('<f8', {'real': ('f4', 0), 'imag': ('f4', 4, 'title')})",
             "('O', [('a', 'O')])",
             "('i8', 'M8[s]')",
+            f"({rng.choice(['str', 'bytes', repr('S4'), repr('>U1')])}, {rng.choice(['[]', field_list(rng, depth + 1, wrong, empty)])})",
             f"({base}, {{'some': 'metadata'}})",
             f"({base}, {description(rng, depth + 1, wrong, empty)})",
         ])
     return f"({base}, {rng.choice(['2, 3', base])}, 1)" if rng.random() < 0.3 else f"({base},)"
 
 
-NAMES_OF_FIELDS = ["'a'", "'b'", "'c'", "'x'", "'y'", "'f0'", "'f1'", "'é'", "'a b'", "\"it's\"", "''"]
+NAMES_OF_FIELDS = ["'a'", "'b'", "'c'", "'x'", "'y'", "'f0'", "'f1'", "'é'", "'a b'", "\"it's\"", "''", "'a\\0b'"]
 TITLES = ["'t'", "'Title'", "'a'", "None", "1", "('a', 2)", "''", "'b'"]
 
 
@@ -231,12 +232,20 @@ def field_dict(rng, depth=0, wrong=0.06, empty=True):
         entries["metadata"] = "{'some': 'metadata'}"
     if rng.random() < wrong:
         chosen = rng.choice(list(entries))
-        entries[chosen] = rng.choice(["[]", "None", "()", "'ab'", "['a']", "['i4', 'i4', 'i4', 'i4']", "{}"])
+        entries[chosen] = rng.choice(
+            ["[]", "None", "()", "'ab'", "['a']", "['i4', 'i4', 'i4', 'i4']", "{}", "iter([])", "np.dtype('i4')"]
+        )
     return "{" + ", ".join(f"{key!r}: {value}" for key, value in entries.items()) + "}"
 
 
 def shape(rng, ndim=None, largest=4):
-    """A tuple. Most dimensions are small, some are 0 or 1, a few are longer than a vector."""
+    """A tuple. Most dimensions are small, some are 0 or 1, a few are longer than a vector.
+
+    Very few shapes have more than 32 dimensions, which some functions do not accept.
+    """
+    if ndim is None and rng.random() < 0.005:
+        first, last = (shape(rng, rng.randint(0, 2), largest) for _ in range(2))
+        return first + (1,) * rng.choice([28, 30, 32, 60]) + last
     if ndim is None:
         ndim = rng.choice([0, 1, 1, 1, 2, 2, 2, 3, 3, 4])
     lengths = [1, *range(1, largest + 1)] * 3 + [0]
@@ -274,6 +283,9 @@ def element(rng, dtype):
     if kind == "f":
         return rng.choice(FLOAT_EDGES) if rng.random() < 0.5 else repr(round(rng.uniform(-9, 9), 2))
     if kind == "c":
+        if rng.random() < 0.05:
+            # The sum of the parts is too large, but not the number itself.
+            return "complex(3e38, 3e38)" if code == "c8" else "complex(1.5e308, 1.5e308)"
         return f"complex({element(rng, 'f8')}, {element(rng, 'f8')})"
     if kind == "M":
         return repr(rng.choice(["1970-01-01", "2000-02-29", "1969-12-31T23", "2024-06-15T12:34:56", "NaT", "0001-01-01"]))
@@ -370,6 +382,16 @@ def whole(rng, dtype, shape, layout=0.6, largest=9, special=()):
     return laid_out(rng, text, shape, layout)
 
 
+def fractions(rng, dtype, shape, layout=0.6):
+    """An array of floating-point numbers between -0.4 and 0.6. All sums and products of them
+    are rounded."""
+    parts = 2 if dtype in COMPLEX else 1
+    factor = rng.choice([0.6180339887, 0.4142135624, 0.7320508076, 0.3819660113])
+    numbers = f"np.arange(1, {parts * math.prod(shape) + 1}) * {factor} % 1 - 0.4"
+    numbers = f"({numbers}).astype('f{int(dtype[1:]) // parts}').view({dtype!r})"
+    return laid_out(rng, f"{numbers}.reshape({shape})", shape, layout)
+
+
 def strings(rng, shape, layout=0.6, writeable=False):
     """An array of a StringDType, maybe with missing values."""
     arguments = rng.choice(list(STRING_DTYPES))
@@ -402,6 +424,15 @@ def objects(rng, shape, layout=0.6, writeable=False):
         text = f"np.fromiter([{data}], dtype='O').reshape({shape})"
     else:
         text = f"np.array({nested(rng, shape, lambda: rng.choice(elements))}, dtype='O')"
+    return laid_out(rng, text, shape, layout, writeable=writeable)
+
+
+def rationals(rng, shape, layout=0.6, writeable=False):
+    """An array of the dtype that NumPy's tests define."""
+    numbers = nested(rng, shape, lambda: f"rational({rng.randint(-3, 5)}, {rng.randint(1, 3)})")
+    text = f"np.zeros({shape}, dtype=rational)"
+    if 0 not in shape:
+        text = f"np.array({numbers}, dtype=rational)"
     return laid_out(rng, text, shape, layout, writeable=writeable)
 
 

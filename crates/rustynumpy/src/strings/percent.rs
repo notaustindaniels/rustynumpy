@@ -81,9 +81,9 @@ tuples! {
 ///   numbers, `#` for a prefix like `0x`;
 /// - the smallest width, and `.` and a precision. `*` takes them from the values.
 ///
-/// The last character says what the value is: `d` an integer, `f`, `e` and `g` a float (`F`, `E` and
-/// `G` with uppercase letters), `x`, `X` and `o` an integer with base 16 or 8, `s` anything as text,
-/// and `c` a single character. `%%` is a percent sign.
+/// The last character says what the value is: `d` an integer, `f`, `e` and `g` a float (`F`, `E`
+/// and `G` with uppercase letters), `x`, `X` and `o` an integer with base 16 or 8, `s` anything as
+/// text, and `c` a single character. `%%` is a percent sign.
 ///
 /// In NumPy, more than one placeholder needs an array of tuples, which are Python objects. `%r` and
 /// `%a` are missing here.
@@ -106,27 +106,17 @@ fn filled(a: &ArrayView<'_>, values: Given<'_>) -> engine::Result<Array> {
     let templates = characters(&calls::broadcast_to(a, &shape)?)?;
     let columns = values
         .iter()
-        .map(|value| Column::new(calls::broadcast_to(value, &shape)?));
-    let mut values = Arguments {
-        columns: columns.collect::<engine::Result<_>>()?,
-        is_tuple,
-        fields: BTreeMap::new(),
-        row: 0,
-        next: 0,
-    };
-
+        .map(|value| calls::broadcast_to(value, &shape));
+    let columns = columns.collect::<engine::Result<_>>()?;
     let kind = a.dtype().kind();
-    let mut texts = Vec::with_capacity(templates.len());
-    for (row, template) in templates.iter().enumerate() {
-        (values.row, values.next) = (row, 0);
-        let mut template = Template {
-            chars: template,
-            position: 0,
-            is_bytes: kind == Kind::Bytes,
-            result: Vec::with_capacity(template.len()),
-        };
-        template.fill(&mut values)?;
-        texts.push(template.result);
+    let templates = templates.iter().map(|template| &template[..]);
+    let mut texts = fill_all(templates, kind == Kind::Bytes, columns, is_tuple)?;
+    if kind == Kind::String {
+        // NumPy makes strings of a fixed width first, which lose the zeros at the end.
+        for text in &mut texts {
+            let end = text.iter().rposition(|&code| code != 0);
+            text.truncate(end.map_or(0, |i| i + 1));
+        }
     }
     // Without any strings, the dtype stays the same.
     let length = texts.is_empty().then(|| match kind {
@@ -134,6 +124,53 @@ fn filled(a: &ArrayView<'_>, values: Given<'_>) -> engine::Result<Array> {
         _ => a.itemsize() / 4,
     });
     from_characters(&texts, kind, length, &shape)
+}
+
+/// `format % row` for each row of a table with these columns.
+pub(crate) fn format_rows(
+    format: &str,
+    columns: Vec<ArrayView<'_>>,
+) -> engine::Result<Vec<String>> {
+    let rows = columns.first().map_or(0, |column| column.size());
+    let template: Vec<u32> = format.chars().map(u32::from).collect();
+    let texts = fill_all(
+        std::iter::repeat_n(&template[..], rows),
+        false,
+        columns,
+        true,
+    )?;
+    texts.iter().map(|text| to_string(text)).collect()
+}
+
+/// Puts the elements of the arrays into the strings. `is_tuple` says whether this is
+/// `template % (a, b)` rather than `template % a`.
+fn fill_all<'a>(
+    templates: impl ExactSizeIterator<Item = &'a [u32]>,
+    is_bytes: bool,
+    columns: Vec<ArrayView<'_>>,
+    is_tuple: bool,
+) -> engine::Result<Vec<Vec<u32>>> {
+    let columns = columns.into_iter().map(Column::new);
+    let mut values = Arguments {
+        columns: columns.collect::<engine::Result<_>>()?,
+        is_tuple,
+        fields: BTreeMap::new(),
+        row: 0,
+        next: 0,
+    };
+    let mut texts = Vec::with_capacity(templates.len());
+    for (row, template) in templates.enumerate() {
+        (values.row, values.next) = (row, 0);
+        let mut template = Template {
+            chars: template,
+            position: 0,
+            is_bytes,
+            result: Vec::with_capacity(template.len()),
+        };
+        template.fill(&mut values)?;
+        texts.push(template.result);
+    }
+    Ok(texts)
 }
 
 /// The elements of one of the arrays with values.
@@ -230,8 +267,8 @@ impl<'a> Column<'a> {
         }
     }
 
-    /// The digits of a value for `%d`, and whether it is negative.
-    fn decimal(&self, row: usize) -> engine::Result<(String, bool)> {
+    /// The digits of a value for `%d`, `%i` or `%u`, and whether it is negative.
+    fn decimal(&self, row: usize, conversion: char) -> engine::Result<(String, bool)> {
         let float = match &self.items {
             Items::Bool(items) => return Ok((u8::from(items[row]).to_string(), false)),
             Items::Int(items) => return Ok(self::digits(items[row], 'd')),
@@ -239,7 +276,7 @@ impl<'a> Column<'a> {
             Items::Complex(items) => real_part(items[row]),
             _ => {
                 return Err(Error::type_(format!(
-                    "%d format: a real number is required, not {}",
+                    "%{conversion} format: a real number is required, not {}",
                     self.class()
                 )));
             }
@@ -477,7 +514,9 @@ impl Template<'_> {
             'd' | 'i' | 'u' | 'x' | 'X' | 'o' => {
                 let (digits, is_negative) = match conversion {
                     'x' | 'X' | 'o' => value.integer(row, conversion)?,
-                    _ => value.decimal(row)?,
+                    // Python's messages for byte strings do the same.
+                    'i' if self.is_bytes => value.decimal(row, 'd')?,
+                    _ => value.decimal(row, conversion)?,
                 };
                 let prefix = match conversion {
                     'x' if style.is_alternative => "0x",

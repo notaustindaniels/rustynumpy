@@ -93,12 +93,7 @@ fn new_array(shape: &[isize], strides: &[isize], dtype: &DType) -> Result<Alloca
         strides.extend(c_strides(inner, base.itemsize() as isize));
         return new_array(&shape, &strides, base);
     }
-    let dtype = match dtype.num() {
-        TypeNum::String if dtype.itemsize() == 0 => dtype.with_itemsize(1),
-        TypeNum::Unicode if dtype.itemsize() == 0 => dtype.with_itemsize(4),
-        _ => dtype.clone(),
-    };
-    Allocated::with_strides(shape, strides, dtype, false)
+    Allocated::with_strides(shape, strides, dtype.of_new_array(), false)
 }
 
 impl State {

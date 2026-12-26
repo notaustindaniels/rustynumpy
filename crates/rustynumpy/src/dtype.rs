@@ -537,6 +537,20 @@ fn structured(
     DType::new(builder.finish()?)
 }
 
+/// A structured dtype with these fields one after the other, wherever they were before.
+pub(crate) fn dtype_of_fields(
+    fields: impl IntoIterator<Item = Field>,
+    align: bool,
+) -> engine::Result<DType> {
+    let mut builder = engine_dtype::StructBuilder::new(align);
+    for field in fields {
+        let title = field.title.map(|title| Title::Str(title.into()));
+        let name = builder.next_name(&field.name, title.as_ref())?;
+        builder.push(name, title, field.dtype.into_engine())?;
+    }
+    DType::new(builder.finish()?)
+}
+
 /// `(base, shape)`. Without dimensions this is the base itself.
 fn subarray(base: Option<DType>, shape: &[isize]) -> engine::Result<DType> {
     let base = base.unwrap_or(float64);

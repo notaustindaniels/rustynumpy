@@ -3,7 +3,8 @@
 
 use super::ctors::{Layout, Options, allocate};
 use super::element;
-use super::shape::resize_memory;
+use super::pickle::pickles_as_list;
+use super::storage::resize;
 use crate::descr::construct::optional_descr;
 use crate::function_override::honour_like;
 use crate::prelude::*;
@@ -11,7 +12,6 @@ use crate::support::convert::{parsed_ssize, text_arg, text_or_buffer};
 use crate::support::detach_if;
 use libc::{FILE, SEEK_CUR, SEEK_END, SEEK_SET};
 use pyo3::exceptions::{PyOSError, PyTypeError, PyValueError};
-use rustynumpy_core::dtype::ItemFlags;
 use rustynumpy_core::format::error::Error as TextError;
 use rustynumpy_core::format::parse::fromstring::{
     LongDouble, LongLong, TextNumber, ULongLong, from_file, from_string,
@@ -318,7 +318,7 @@ fn allocate_file(_: &Stream<'_>, _: usize) -> PyResult<()> {
 
 fn write_binary(array: &Arr<'_>, stream: &Stream<'_>) -> PyResult<()> {
     let py = array.py();
-    if array.dtype().flags().contains(ItemFlags::LIST_PICKLE) {
+    if pickles_as_list(array.dtype()) {
         return Err(PyOSError::new_err(
             "cannot write object arrays to a file in binary mode",
         ));
@@ -591,10 +591,11 @@ fn read_file<'py>(
             "Unable to read character files of that array type",
         ));
     };
-    if requested.is_some_and(|requested| found < requested) {
+    // NumPy keeps the rest of the array, which has no contents, if the size of the file was wrong.
+    if (found as isize) < array.dims()[0] {
         let mut shape = Dims::from_slice(array.dims());
         shape[0] = found as isize;
-        resize_memory(&array, &shape, false)?;
+        resize(&array, &shape, false)?;
     }
     Ok(array)
 }

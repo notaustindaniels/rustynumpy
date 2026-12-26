@@ -472,7 +472,7 @@ fn common_void(a: &DType, b: &DType) -> Result<DType> {
                 return Ok(a.clone());
             }
             // NumPy keeps the size of the first one whatever the new base is.
-            Ok(a.with_subarray_base(base, shape))
+            a.with_subarray_base(base, shape).checked()
         }
         (Detail::Struct { .. } | Detail::Subarray { .. }, _)
         | (_, Detail::Struct { .. } | Detail::Subarray { .. }) => Err(Error::promotion(

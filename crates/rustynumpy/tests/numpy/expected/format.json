@@ -1,0 +1,30 @@
+{
+  "descr": {
+    "repr(np.lib.format.dtype_to_descr(np.dtype('i4')))": "'<i4'",
+    "repr(np.lib.format.dtype_to_descr(np.dtype('>M8[25us]')))": "'>M8[25us]'",
+    "repr(np.lib.format.dtype_to_descr(np.dtype('i4,(2,3)f8')))": "[('f0', '<i4'), ('f1', '<f8', (2, 3))]",
+    "repr(np.lib.format.dtype_to_descr(np.dtype([('ä', 'i4'), ('b', [('c', 'U3'), ('d\\'\"', '?')])])))": "[('ä', '<i4'), ('b', [('c', '<U3'), ('d\\'\"', '|b1')])]",
+    "repr(np.lib.format.dtype_to_descr(np.zeros(1, 'i1,i8,f4')[['f0', 'f2']].dtype))": "[('f0', '|i1'), ('', '|V8'), ('f2', '<f4')]",
+    "np.lib.format.descr_to_dtype('<i4')": {"type":"<i4"},
+    "np.lib.format.descr_to_dtype([('a', '<i4'), ('b', '<f8', (2,))])": {"type":[["a","<i4"],["b","<f8",[2]]]},
+    "str(np.lib.format.descr_to_dtype([(('title', 'a'), '<i4')]))": "[(('title', 'a'), '<i4')]",
+    "str(np.lib.format.descr_to_dtype(('<i4', (2, 3))))": "('<i4', (2, 3))"
+  },
+  "versions": {
+    "a = np.arange(6.).reshape(2, 3)": {"dtype":"<f8","shape":[2,3],"data":[0.0,1.0,2.0,3.0,4.0,5.0]},
+    "written(np.lib.format.write_array, a, version=(1, 0))": {"bytes":"934e554d5059010076007b276465736372273a20273c6638272c2027666f727472616e5f6f72646572273a2046616c73652c20277368617065273a2028322c2033292c207d202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020200a0000000000000000000000000000f03f0000000000000040000000000000084000000000000010400000000000001440"},
+    "written(np.lib.format.write_array, a, version=(2, 0))": {"bytes":"934e554d50590200740000007b276465736372273a20273c6638272c2027666f727472616e5f6f72646572273a2046616c73652c20277368617065273a2028322c2033292c207d20202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020200a0000000000000000000000000000f03f0000000000000040000000000000084000000000000010400000000000001440"},
+    "written(np.lib.format.write_array, a, version=(3, 0))": {"bytes":"934e554d50590300740000007b276465736372273a20273c6638272c2027666f727472616e5f6f72646572273a2046616c73652c20277368617065273a2028322c2033292c207d20202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020200a0000000000000000000000000000f03f0000000000000040000000000000084000000000000010400000000000001440"},
+    "written(np.lib.format.write_array, a, version=(4, 0))": {"error":"ValueError","message":"we only support format version (1,0), (2,0), and (3,0), not (4, 0)"},
+    "np.lib.format.magic(1, 0)": {"bytes":"934e554d50590100"},
+    "np.lib.format.read_magic(io.BytesIO(b'\\x93NUMPX\\x01\\x00'))": {"error":"ValueError","message":"the magic string is not correct; expected b'\\x93NUMPY', got b'\\x93NUMPX'"},
+    "np.lib.format.read_magic(io.BytesIO(b'\\x93NUM'))": {"error":"ValueError","message":"EOF: reading magic string, expected 8 bytes got 4"}
+  },
+  "headers": {
+    "written(np.lib.format.write_array_header_1_0, {'shape': (3, 5), 'fortran_order': False, 'descr': '<i8'})": {"bytes":"934e554d5059010076007b276465736372273a20273c6938272c2027666f727472616e5f6f72646572273a2046616c73652c20277368617065273a2028332c2035292c207d202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020200a"},
+    "written(np.lib.format.write_array_header_2_0, {'shape': (3, 5), 'fortran_order': False, 'descr': '<i8'})": {"bytes":"934e554d50590200740000007b276465736372273a20273c6938272c2027666f727472616e5f6f72646572273a2046616c73652c20277368617065273a2028332c2035292c207d20202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020202020200a"}
+  },
+  "unusual_headers": {
+    "np.load(io.BytesIO(b'\\x93NUMPY\\x01\\x00\\x3a\\x00' + b\"{'descr': '|u1', 'fortran_order': False, 'shape': (2L,), }\" + b'ab'))": {"dtype":"|u1","shape":[2],"data":[97,98]}
+  }
+}

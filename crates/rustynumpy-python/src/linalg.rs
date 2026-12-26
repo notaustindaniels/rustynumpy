@@ -95,6 +95,24 @@ impl Function {
         if array.dtype().is_swapped() {
             return Err(self.fail(py, format!("Parameter {name} has non-native byte order in")));
         }
+        // NumPy does not look at these flags.
+        if !array.flags().contains(ArrayFlags::ALIGNED) {
+            return Err(self.fail(py, format!("Parameter {name} is not aligned in")));
+        }
+        Ok(array)
+    }
+
+    /// The array of a parameter that the function writes to.
+    fn output<'a, 'py, T: Element>(
+        self,
+        obj: &'a Obj<'py>,
+        name: &str,
+        dtype: &str,
+    ) -> PyResult<&'a Arr<'py>> {
+        let array = self.array::<T>(obj, name, dtype)?;
+        if !array.flags().contains(ArrayFlags::WRITEABLE) {
+            return Err(self.fail(obj.py(), format!("Parameter {name} is read-only in")));
+        }
         Ok(array)
     }
 
@@ -170,9 +188,9 @@ fn overlap(a: &Arr<'_>, b: &Arr<'_>) -> bool {
 fn geqrf<'py, T: Number>(func: Function, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let [m, n, a, lda, tau, work, lwork, info] = args.exactly::<8>(func.0)?;
     let [m, n, lda, lwork, _] = ints([m, n, lda, lwork, info])?;
-    let a = func.array::<T>(a, "a", T::NAME)?;
-    let tau = func.array::<T>(tau, "tau", T::NAME)?;
-    let work = func.array::<T>(work, "work", T::NAME)?;
+    let a = func.output::<T>(a, "a", T::NAME)?;
+    let tau = func.output::<T>(tau, "tau", T::NAME)?;
+    let work = func.output::<T>(work, "work", T::NAME)?;
     let is_query = lwork == -1;
     func.check(&[
         (m < 0, 1),
@@ -216,9 +234,9 @@ fn best_size<R: rustynumpy_core::linalg_kernels::Real>(n: i64) -> R {
 fn orgqr<'py, T: Number>(func: Function, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let [m, n, k, a, lda, tau, work, lwork, info] = args.exactly::<9>(func.0)?;
     let [m, n, k, lda, lwork, _] = ints([m, n, k, lda, lwork, info])?;
-    let a = func.array::<T>(a, "a", T::NAME)?;
+    let a = func.output::<T>(a, "a", T::NAME)?;
     let tau = func.array::<T>(tau, "tau", T::NAME)?;
-    let work = func.array::<T>(work, "work", T::NAME)?;
+    let work = func.output::<T>(work, "work", T::NAME)?;
     let is_query = lwork == -1;
     func.check(&[
         (m < 0, 1),
@@ -268,10 +286,10 @@ fn gelsd<'py, T: Number<Real = f64>>(
 ) -> PyResult<Obj<'py>> {
     let [m, n, nrhs, lda, ldb, lwork, _] = ints([m, n, nrhs, lda, ldb, lwork, info])?;
     let rcond: f64 = rcond.extract()?;
-    let a = func.array::<T>(a, "a", T::NAME)?;
-    let b = func.array::<T>(b, "b", T::NAME)?;
-    let s = func.array::<f64>(s, "s", "NPY_DOUBLE")?;
-    let work = func.array::<T>(work, "work", T::NAME)?;
+    let a = func.output::<T>(a, "a", T::NAME)?;
+    let b = func.output::<T>(b, "b", T::NAME)?;
+    let s = func.output::<f64>(s, "s", "NPY_DOUBLE")?;
+    let work = func.output::<T>(work, "work", T::NAME)?;
     if let Some(rwork) = rwork {
         func.array::<f64>(rwork, "rwork", "NPY_DOUBLE")?;
     }
@@ -405,7 +423,9 @@ fn zgelsd<'py>(_: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
 }
 
 /// Shows what an error looks like.
-fn xerbla<'py>(_: Python<'py>, _: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
+fn xerbla<'py>(_: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
+    args.no_keywords("xerbla")?;
+    let [] = args.exactly("")?;
     Err(PyValueError::new_err(
         "On entry to test parameter number -1 had an illegal value",
     ))

@@ -1267,6 +1267,28 @@ fn elements_that_own_memory() {
     }
 }
 
+/// The strings of an operand that is written back stay in the buffers.
+#[test]
+fn strings_that_are_left_in_buffers() {
+    let flags = IterFlags::BUFFERED | IterFlags::REFS_OK;
+    for (access, expected) in [(RW, [1., 1.]), (R, [0., 0.])] {
+        let digits = arange(&[2], "S1");
+        // SAFETY: the array lives until the end.
+        let mut it = unsafe {
+            let ops = [op_as(&digits, access, "T")];
+            let options = with_buffer(0);
+            NdIter::new(&ops, flags, Order::Keep, Casting::Unsafe, options).unwrap()
+        };
+        let dtype = it.dtypes()[0].clone();
+        let buffer = RawArray::contiguous(it.data_ptrs()[0], &[2], dtype, true);
+        walk(&mut it, |_| ());
+        let is_left = zeros(&[2], "?");
+        // SAFETY: the iterator still has its buffer.
+        unsafe { assign_array(&is_left, &buffer, None, Casting::Unsafe).unwrap() };
+        assert_eq!(read(&is_left), expected);
+    }
+}
+
 /// glibc hands out larger blocks a lot slower.
 #[test]
 fn size_of_the_state() {

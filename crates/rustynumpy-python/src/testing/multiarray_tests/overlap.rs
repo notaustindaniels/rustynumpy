@@ -16,21 +16,26 @@ const MAX_TERMS: usize = 2 * MAXDIMS + 2;
 /// `solve_diophantine(A, U, b, max_work=-1, simplify=0, require_ub_nontrivial=0)`:
 /// integers with `sum(A[i] * x[i]) == b` and `0 <= x[i] <= U[i]`, or `None`.
 pub fn solve_diophantine<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    let ([a, ub, b], [max_work, simplify, nontrivial]) = args.parse_c(
-        "",
-        ["A", "U", "b"],
-        ["max_work", "simplify", "require_ub_nontrivial"],
-    )?;
     let tuple = |obj: &Obj<'py>, position| {
         obj.cast::<PyTuple>()
             .cloned()
             .map_err(|_| wrong_argument("", position, "tuple", obj))
     };
-    let (a, ub) = (tuple(a, 1)?, tuple(ub, 2)?);
-    let b = parsed_ssize(b)? as i64;
-    let max_work = max_work.map_or(Ok(MAY_SHARE_EXACT), parsed_ssize)?;
-    let simplify = simplify.map_or(Ok(0), parsed_int)? != 0;
-    let nontrivial = nontrivial.map_or(Ok(0), parsed_int)? != 0;
+    let (a, ub, b, max_work, simplify, nontrivial) = args.parse_c_with(
+        "",
+        ["A", "U", "b"],
+        ["max_work", "simplify", "require_ub_nontrivial"],
+        |[a, ub, b], [max_work, simplify, nontrivial]| {
+            Ok((
+                tuple(a?, 1)?,
+                tuple(ub?, 2)?,
+                parsed_ssize(b?)? as i64,
+                max_work.map_or(Ok(MAY_SHARE_EXACT), parsed_ssize)?,
+                simplify.map_or(Ok(0), parsed_int)? != 0,
+                nontrivial.map_or(Ok(0), parsed_int)? != 0,
+            ))
+        },
+    )?;
     if a.len() > MAX_TERMS {
         return Err(PyValueError::new_err("too many terms in equation"));
     }

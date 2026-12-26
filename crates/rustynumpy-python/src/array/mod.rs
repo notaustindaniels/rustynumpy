@@ -24,17 +24,23 @@ pub mod number;
 pub mod object;
 pub mod pickle;
 pub mod shape;
+pub mod storage;
+pub mod temporary;
 pub mod wrap;
+
+pub use storage::Pinned;
 
 use crate::docs;
 use crate::prelude::*;
 use crate::support::docs::document;
-use crate::support::{StaticType, leak_table};
+use crate::support::{StaticType, leak_table, release};
 use rustynumpy_core::alloc::allocation_size;
+use rustynumpy_core::raw::View;
 use rustynumpy_core::refs;
 use std::ffi::{c_int, c_void};
 use std::marker::PhantomData;
 use std::ptr::null_mut;
+use storage::{Axes, Storage, release_part};
 
 /// An `ndarray` instance.
 #[repr(C)]
@@ -54,6 +60,8 @@ pub struct ArrayObject {
     pub buffer_info: *mut c_void,
     /// The memory policy the data was allocated with; null for the default.
     pub mem_handler: *mut ffi::PyObject,
+    /// NumPy's struct ends before this.
+    storage: Storage,
 }
 
 pub static ARRAY_TYPE: StaticType = StaticType::new();
@@ -109,9 +117,10 @@ unsafe impl PyTypeInfo for PyArray {
 
 /// Accessors for array objects (the `PyArray_*` macros).
 ///
-/// The slices borrow from the array object. Python code can change an array's
-/// shape, so copy them before calling back into the interpreter if they are
-/// needed afterwards.
+/// Python code can change an array, but everything that these functions return stays valid until
+/// the current call from Python returns. The same holds for the memory of the elements. Code that
+/// goes on after Python code has run needs to take care that the parts belong together, though:
+/// [`raw`](ArrayMethods::raw) has all of them.
 pub trait ArrayMethods<'py>: Sized {
     fn as_array_ptr(&self) -> *mut ArrayObject;
     fn ndim(&self) -> usize;
@@ -131,6 +140,8 @@ pub trait ArrayMethods<'py>: Sized {
     fn base(&self) -> Option<&Obj<'py>>;
     /// The array in the form engine functions take.
     fn raw(&self) -> Raw<'_>;
+    /// The same without copies of its parts. The rules of `dims` and `descr` hold for it, too.
+    fn layout(&self) -> View<'_>;
 
     fn set_flag(&self, flag: ArrayFlags, on: bool);
     /// Fails if the array cannot be written to (`PyArray_FailUnlessWriteable`);
@@ -182,8 +193,8 @@ impl<'py> ArrayMethods<'py> for Arr<'py> {
 
     #[inline]
     fn descr(&self) -> &Descr<'py> {
-        // SAFETY: the array owns a reference to its dtype object. The result
-        // borrows the field itself, which must not be reassigned meanwhile.
+        // SAFETY: the array owns a reference to its dtype object. The result borrows the field
+        // itself, which may get another dtype object while it is in use.
         unsafe { Bound::ref_from_ptr(self.py(), &(*self.as_array_ptr()).descr).cast_unchecked() }
     }
 
@@ -237,6 +248,17 @@ impl<'py> ArrayMethods<'py> for Arr<'py> {
     }
 
     #[inline]
+    fn layout(&self) -> View<'_> {
+        View {
+            data: self.data(),
+            shape: self.dims(),
+            strides: self.strides(),
+            dtype: self.dtype(),
+            flags: self.flags(),
+        }
+    }
+
+    #[inline]
     fn set_flag(&self, flag: ArrayFlags, on: bool) {
         let mut flags = self.flags();
         flags.set(flag, on);
@@ -280,13 +302,24 @@ pub struct NewArray<'a, 'py> {
 /// The memory must be valid for the shape, strides and dtype. If its flags
 /// contain `OWNDATA` it must be a block from the C allocator that nobody else
 /// owns; otherwise `base` must keep it alive.
-pub unsafe fn new_array<'py>(
+pub unsafe fn new_array<'a, 'py>(
     descr: &Descr<'py>,
-    memory: &RawArray,
+    memory: impl Into<View<'a>>,
+    how: NewArray<'_, 'py>,
+) -> PyResult<Arr<'py>> {
+    // SAFETY: forwarded.
+    unsafe { new_array_object(descr, memory.into(), how) }
+}
+
+/// # Safety
+/// See [`new_array`].
+unsafe fn new_array_object<'py>(
+    descr: &Descr<'py>,
+    memory: View<'_>,
     how: NewArray<'_, 'py>,
 ) -> PyResult<Arr<'py>> {
     let py = descr.py();
-    allocation_size(&memory.shape, memory.itemsize()).or_raise()?;
+    let size = allocation_size(memory.shape, memory.dtype.itemsize()).or_raise()?;
     let subtype = how.subtype.map_or(ARRAY_TYPE.as_ptr(), |t| t.as_type_ptr());
     // SAFETY: the fields are set before anything can fail or run Python code,
     // so that dropping the object is always valid.
@@ -297,20 +330,19 @@ pub unsafe fn new_array<'py>(
             return Err(PyErr::fetch(py));
         }
         let obj = ptr.cast::<ArrayObject>();
+        // The memory of new objects is zero, which is right for the other fields.
         (*obj).data = memory.data;
-        (*obj).nd = 0;
-        (*obj).dimensions = null_mut();
-        (*obj).strides = null_mut();
-        (*obj).base = null_mut();
+        descr.note_use();
         (*obj).descr = descr.clone().into_ptr();
         (*obj).flags = memory.flags.0 as c_int;
-        (*obj).weakreflist = null_mut();
-        (*obj).buffer_info = null_mut();
         (*obj).mem_handler = memory::handler_for(py, memory.flags);
         let array = Bound::from_owned_ptr(py, ptr).cast_into_unchecked::<PyArray>();
-        set_dims(&array, &memory.shape, &memory.strides)?;
+        Axes::new(memory.shape, memory.strides)?.exchange(obj);
         array
     };
+    if memory.flags.contains(ArrayFlags::OWNDATA) {
+        memory::track(py, memory.data, size);
+    }
     if let Some(base) = how.base {
         set_base_object(&array, base)?;
     }
@@ -324,40 +356,15 @@ pub unsafe fn new_array<'py>(
 /// description of its memory.
 ///
 /// # Safety
-/// The new layout must be valid for the array's memory. No slice from `dims()`
-/// or `strides()` may be in use.
+/// The new layout must be valid for the array's memory. The caller may not use slices from
+/// `dims()` or `strides()` afterwards.
 pub unsafe fn set_layout(array: &Arr<'_>, layout: &RawArray) -> PyResult<()> {
+    let axes = Axes::new(&layout.shape, &layout.strides)?;
     // SAFETY: guaranteed by the caller.
     unsafe {
-        set_dims(array, &layout.shape, &layout.strides)?;
-        (*array.as_array_ptr()).flags = layout.flags.0 as c_int;
-    }
-    Ok(())
-}
-
-/// # Safety
-/// See [`set_layout`].
-unsafe fn set_dims(array: &Arr<'_>, shape: &[isize], strides: &[isize]) -> PyResult<()> {
-    debug_assert_eq!(shape.len(), strides.len());
-    let obj = array.as_array_ptr();
-    let nd = shape.len();
-    // SAFETY: the block has room for both slices, which may alias the old one.
-    unsafe {
-        let block = if nd == 0 {
-            null_mut()
-        } else {
-            let block = ffi::PyMem_Malloc(2 * nd * size_of::<isize>()).cast::<isize>();
-            if block.is_null() {
-                return Err(pyo3::exceptions::PyMemoryError::new_err(()));
-            }
-            std::ptr::copy_nonoverlapping(shape.as_ptr(), block, nd);
-            std::ptr::copy_nonoverlapping(strides.as_ptr(), block.add(nd), nd);
-            block
-        };
-        let old = std::mem::replace(&mut (*obj).dimensions, block);
-        (*obj).strides = if nd == 0 { null_mut() } else { block.add(nd) };
-        (*obj).nd = nd as c_int;
-        ffi::PyMem_Free(old.cast());
+        let obj = array.as_array_ptr();
+        (*obj).flags = layout.flags.0 as c_int;
+        release_part(axes.exchange(obj));
     }
     Ok(())
 }
@@ -417,14 +424,38 @@ pub fn set_base_object<'py>(array: &Arr<'py>, base: Obj<'py>) -> PyResult<()> {
             "Cannot create a circular NumPy array 'base' dependency",
         ));
     }
-    // SAFETY: the array takes over the reference.
-    unsafe { (*array.as_array_ptr()).base = base.into_ptr() };
+    // SAFETY: the array has no base yet.
+    unsafe { set_base(array, &base) };
     Ok(())
 }
 
+/// Sets the base of an array, and nothing else.
+///
+/// # Safety
+/// The array must not have a base.
+unsafe fn set_base(array: &Arr<'_>, base: &Obj<'_>) {
+    // SAFETY: the array takes over the reference.
+    unsafe { (*array.as_array_ptr()).base = Pinned::new(base).into_ptr() };
+}
+
+/// Takes the base away from an array.
+///
+/// # Safety
+/// `array` must be an array object, which may be about to be released. Nobody may need the base any
+/// more.
+unsafe fn take_base(py: Python<'_>, array: *mut ArrayObject) -> Option<Pinned<PyAny>> {
+    // SAFETY: the array gives up its reference.
+    unsafe {
+        let base = std::mem::replace(&mut (*array).base, null_mut());
+        Pinned::from_ptr(py, base)
+    }
+}
+
 /// Exchanges the memory of two arrays along with its description. Their classes and
-/// attributes stay.
+/// attributes stay. If somebody can know the old memory of one of them, the other array has to
+/// be [kept](storage::retire).
 pub fn swap_contents(a: &Arr<'_>, b: &Arr<'_>) {
+    storage::swap_capacity(a, b);
     let (a, b) = (a.as_array_ptr(), b.as_array_ptr());
     macro_rules! swap {
         ($($field:ident)*) => {{ $(std::ptr::swap(&raw mut (*a).$field, &raw mut (*b).$field);)* }};
@@ -436,14 +467,14 @@ pub fn swap_contents(a: &Arr<'_>, b: &Arr<'_>) {
 /// Replaces the dtype object of an array.
 ///
 /// # Safety
-/// The new dtype must describe the array's memory. No borrow of the old one may
-/// be in use.
+/// The new dtype must describe the array's memory. The caller may not use the old one afterwards.
 pub unsafe fn set_descr(array: &Arr<'_>, descr: &Descr<'_>) {
     // SAFETY: the array owns the reference that is replaced.
     unsafe {
+        descr.note_use();
         let field = &raw mut (*array.as_array_ptr()).descr;
-        let old = std::mem::replace(&mut *field, descr.clone().into_ptr());
-        ffi::Py_DECREF(old);
+        let former = std::mem::replace(&mut *field, descr.clone().into_ptr());
+        release_part(Bound::from_owned_ptr(array.py(), former).unbind());
     }
 }
 
@@ -459,7 +490,9 @@ unsafe fn dealloc(py: Python<'_>, ptr: *mut ffi::PyObject) {
         if !(*obj).base.is_null() {
             // Keep the array alive while a pending write-back runs.
             object::finish_writeback(py, obj);
-            ffi::Py_XDECREF(std::mem::replace(&mut (*obj).base, null_mut()));
+            if let Some(base) = take_base(py, obj) {
+                release(base.unpin());
+            }
         }
         if (*obj).flags & ArrayFlags::OWNDATA.0 as c_int != 0 && !(*obj).data.is_null() {
             let descr = Borrowed::from_ptr(py, (*obj).descr).cast_unchecked::<PyDescr>();
@@ -482,6 +515,7 @@ unsafe fn dealloc(py: Python<'_>, ptr: *mut ffi::PyObject) {
             }
             memory::free_data(py, obj);
         }
+        storage::release_kept(obj);
         ffi::PyMem_Free((*obj).dimensions.cast());
         ffi::Py_XDECREF((*obj).mem_handler);
         ffi::Py_XDECREF((*obj).descr);

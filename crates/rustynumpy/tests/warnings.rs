@@ -117,6 +117,27 @@ fn handlers() {
     );
 }
 
+#[test]
+fn old_functions_for_random_numbers() {
+    let mut state = np::random::RandomState::new(1).unwrap();
+    assert_eq!(
+        warnings(|| state.random_integers(1, 6, 10)),
+        [
+            "DeprecationWarning: This function is deprecated. Please call randint(1, 6 + 1) \
+             instead"
+        ]
+    );
+    let swapped = np::random::Draw::new().dtype(">i4");
+    assert_eq!(
+        warnings(|| state.randint(0..10, swapped)),
+        [
+            "DeprecationWarning: Providing a dtype with a non-native byteorder is not supported. \
+             If you require platform-independent byteorder, call byteswap when required.\nIn \
+             future version, providing byteorder will raise a ValueError"
+        ]
+    );
+}
+
 /// The settings are those of a thread.
 #[test]
 fn settings_of_other_threads() {

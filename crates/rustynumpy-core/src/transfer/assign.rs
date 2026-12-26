@@ -260,6 +260,23 @@ pub unsafe fn assign_scalar(
     } else {
         (dtype, value)
     };
+    // SAFETY: the caller's promise, also for the converted value.
+    unsafe { repeat_scalar(dst, dtype, value, mask, casting) }
+}
+
+/// The same without checks, and with a conversion for every element
+/// (`raw_array_assign_scalar`). If a floating-point warning about it is an exception, all
+/// elements have been written.
+///
+/// # Safety
+/// `dst` must be writable. Otherwise as for [`assign_scalar`].
+pub unsafe fn repeat_scalar(
+    dst: &RawArray,
+    dtype: &DType,
+    value: *const u8,
+    mask: Option<&RawArray>,
+    casting: Casting,
+) -> Result<()> {
     let mask_strides = mask_strides(mask, &dst.shape)?;
     let zeros: Dims = SmallVec::from_elem(0, dst.ndim());
     let request = Request {
@@ -365,7 +382,8 @@ pub unsafe fn cast_raw_arrays(
     src_dtype: &DType,
     dst_dtype: &DType,
 ) -> Result<()> {
-    if dst_stride == 0 && count > 1 {
+    // Elements without bytes are no distance apart.
+    if dst_stride == 0 && count > 1 && dst_dtype.itemsize() > 0 {
         return Err(Error::value("NumPy CastRawArrays cannot do a reduction"));
     }
     if count == 0 {

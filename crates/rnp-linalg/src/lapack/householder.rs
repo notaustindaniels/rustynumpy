@@ -12,8 +12,9 @@
 //! There are no separate `xGELQF` and friends: the LQ factorisation of `A` is
 //! the QR factorisation of `A^H`, reflection for reflection.
 
+use crate::blas::gemv::gemv_v;
 use crate::blas::level1::{axpy_v, nrm2_v, scal_real, scal_v};
-use crate::blas::level2::{Diag, Op, Uplo, gemv_v, ger, trmv};
+use crate::blas::level2::{Diag, Op, Uplo, ger, trmv};
 use crate::blas::level3::{Side, gemm_v, trmm_v};
 use crate::blas::scratch::Stack;
 use crate::scalar::{Real, Scalar, sign};

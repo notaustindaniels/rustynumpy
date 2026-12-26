@@ -3,7 +3,7 @@
 
 use crate::array::coercion::pack;
 use crate::array::ctors::{Layout, Options, allocate};
-use crate::array::shape::resize_memory;
+use crate::array::storage::resize;
 use crate::prelude::*;
 use crate::support::convert::{bool_arg, int_arg, short_repr, string_from_ucs4, text_len};
 use crate::support::to_pyerr;
@@ -112,20 +112,20 @@ impl RowStorage<PyErr> for ArrayStorage<'_, '_> {
     ) -> textread::Result<(), PyErr> {
         self.columns = columns;
         let shape = self.shape(rows);
-        let array = allocate(
-            self.dtype.py(),
-            self.dtype.dtype(),
-            &shape,
-            Layout::C,
-            Options::default(),
-        );
+        let dtype = self.dtype.dtype();
+        let options = Options {
+            // The array has room for one character then, which no row stores.
+            zeroed: dtype.itemsize() == 0,
+            ..Options::default()
+        };
+        let array = allocate(self.dtype.py(), dtype, &shape, Layout::C, options);
         self.array = Some(array.map_err(ReadError::External)?);
         Ok(())
     }
 
     fn resize(&mut self, rows: usize) -> textread::Result<(), PyErr> {
         let array = self.array.as_ref().expect("allocated before");
-        resize_memory(array, &self.shape(rows), false).map_err(ReadError::External)
+        resize(array, &self.shape(rows), false).map_err(ReadError::External)
     }
 
     fn data(&mut self) -> &mut [u8] {
@@ -166,7 +166,8 @@ impl PyConverters<'_, '_> {
             .map_err(|_| raise(invalid_converters()))?;
         self.functions = vec![None; columns];
         let overflow = self.py.get_type::<PyIndexError>().into_any();
-        for (key, function) in converters {
+        // Converting a key can change the dictionary.
+        for (key, function) in converters.copy()? {
             let column = match as_index(&key, &overflow) {
                 Ok(column) => column,
                 Err(_) => return Err(raise(invalid_converter_key(&short_repr(&key)?))),

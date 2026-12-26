@@ -127,6 +127,10 @@ CASES = [
     WRAPPING + "np.zeros((2, 3)).view(Wrapping).__array_wrap__()",
     "np.matrix(np.array([0, 7, 1]), dtype=('i', 2))",
     "np.dot(np.matrix([[2]]), [3])",
+    # References in the memory of others.
+    "a = np.ndarray(buffer=b'\\0' * 16, shape=2, dtype=object)\na, a.flags.writeable, a == None",
+    "np.ndarray(buffer=b'\\0' * 16, shape=1, dtype='i8,O')",
+    "a = np.ndarray(buffer=b'\\0' * 16, shape=2, dtype=object)\na[0] = 1",
     # Printing.
     "np.format_float_positional('')",
     "np.format_float_scientific(0.0, trim=1)",
@@ -134,3 +138,21 @@ CASES = [
     "np.set_printoptions(legacy='3')\nrepr(np.array([3], [])[0])",
     "np.bytes_(b'abc').__sizeof__(), np.str_('abc').__sizeof__()",
 ]
+
+RECURSIVE = "a = np.zeros(2, 'O')\na[0] = a\n"
+RECURSION_ERROR = "RecursionError: maximum recursion depth exceeded"
+
+CRASHES = {
+    # An array that contains itself.
+    RECURSIVE + "a == a": RECURSION_ERROR,
+    RECURSIVE + "a + a": RECURSION_ERROR,
+    RECURSIVE + "a.sum()": RECURSION_ERROR,
+    RECURSIVE + "a.sort()": RECURSION_ERROR,
+    RECURSIVE + "a.conj()": RECURSION_ERROR,
+    RECURSIVE + "np.dot(a, a)": RECURSION_ERROR,
+    # A long chain of arrays: of elements, with lists or scalars in between, and of views.
+    "a = None\nfor _ in range(100000):\n    b = np.empty(1, 'O')\n    b[0] = a\n    a = b\ndel a, b\n1": "1",
+    "a = None\nfor _ in range(100000):\n    b = np.empty(1, 'O')\n    b[0] = [a]\n    a = b\ndel a, b\n1": "1",
+    "a = None\nfor _ in range(100000):\n    a = np.array([(a, 1)], 'O,i4')[0]\ndel a\n1": "1",
+    "a = np.arange(3)\nfor _ in range(100000):\n    a = np.asarray(memoryview(a))\ndel a\n1": "1",
+}

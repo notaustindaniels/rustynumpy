@@ -10,7 +10,7 @@ use super::dot::{blas_dot, without_stray_flags};
 use super::isa::{Adapter, avx512, avx512_adapted};
 use super::object;
 use crate::linalg_kernels::Scalar;
-use crate::linalg_kernels::blas::{self, Operand};
+use crate::linalg_kernels::blas::{self, Op, Operand};
 use crate::math::{c64, c128, f16};
 use crate::ufunc::{Kernel, LoopFn};
 use generic::{Bool, Matrix, Multiply, Term};
@@ -120,14 +120,17 @@ fn suits_blas(rs: isize, cs: isize, m: isize, n: isize, size: isize) -> bool {
 }
 
 /// Whether the strides are such that BLAS can write a matrix without writing any element
-/// twice.
+/// twice. (NumPy does not check this for vectors. Its BLAS refuses to write them if the stride
+/// is 0, so that the output stays as it is.)
 fn is_writable(rs: isize, cs: isize, m: isize, n: isize, size: isize) -> bool {
-    let (inner, len, outer) = if rs.abs() < cs.abs() {
-        (rs.abs(), m, cs.abs())
+    let (rows, columns) = ((rs.abs(), m), (cs.abs(), n));
+    let (inner, outer) = if rows.0 < columns.0 {
+        (rows, columns)
     } else {
-        (cs.abs(), n, rs.abs())
+        (columns, rows)
     };
-    let apart = (inner != 0 || len == 1) && outer >= inner.saturating_mul(len);
+    let moves = |(stride, len)| stride != 0 || len == 1;
+    let apart = moves(inner) && moves(outer) && outer.0 >= inner.0.saturating_mul(inner.1);
     apart && rs % size == 0 && cs % size == 0
 }
 
@@ -222,7 +225,7 @@ pub(crate) fn operand<T>(ptr: *const u8, rs: isize, cs: isize) -> Operand<T> {
     Operand::new(ptr.cast(), rs / size, cs / size)
 }
 
-/// `y = A * x` for an `m` x `n` matrix (`@name@_gemv`).
+/// `y = A * x` for an `m` x `n` matrix (`@name@_gemv`), for which [`suits_blas`] is true.
 ///
 /// # Safety
 /// See [`blas::gemv`]; the strides are in bytes and multiples of the size of an element.
@@ -238,22 +241,26 @@ pub(crate) unsafe fn gemv<T: Scalar>(
     n: isize,
 ) {
     let size = size_of::<T>() as isize;
-    let (one, zero, a, incx, incy) = (
-        T::one(),
-        T::zero(),
-        operand(a, rs, cs),
-        sx / size,
-        sy / size,
-    );
+    debug_assert!(suits_blas(rs, cs, m, n, size));
+    // For BLAS the columns of a matrix are contiguous. If it is the rows, they are the columns
+    // of the transposed matrix.
+    let (op, rows, columns, lda) = if has_blas_rows(rs, cs, n, size) {
+        (Op::T, n as usize, m as usize, rs / size)
+    } else {
+        (Op::N, m as usize, n as usize, cs / size)
+    };
+    let (one, zero, incx, incy) = (T::one(), T::zero(), sx / size, sy / size);
     // SAFETY: forwarded from the caller.
     unsafe {
         without_stray_flags::<T, _>(
             || {
                 blas::gemv(
-                    m as usize,
-                    n as usize,
+                    op,
+                    rows,
+                    columns,
                     one,
-                    a,
+                    a.cast(),
+                    lda,
                     x.cast(),
                     incx,
                     zero,

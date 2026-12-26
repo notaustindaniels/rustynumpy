@@ -1,6 +1,7 @@
 //! Plane rotations and 2 x 2 problems: `xLARTG`, `xLASR`, `xLAE2`, `xLAEV2`,
 //! `xLAS2`, `xLASV2`, `xLASCL`, `xLANST`.
 
+use crate::blas::level1::mul;
 use crate::blas::simd::{Kernel, Simd, SimdReal};
 use crate::scalar::{Real, Scalar, fmax, fmin, lit, sign};
 use crate::view::{Mat, Vct};
@@ -485,26 +486,24 @@ unsafe fn rotate_vectors<S: Simd, T: Scalar<Real = S::E>, const U: usize>(
     }
 }
 
-/// `(c * x + s * y, c * y - s * x)`.
+/// `(c * x + s * y, c * y - s * x)` without fused operations, like the Fortran code.
 ///
-/// Fortran converts the factors to complex numbers for complex `x` and `y`. The products
-/// with their imaginary parts change nothing but signs of zeros.
+/// That converts the factors to complex numbers for complex `x` and `y`. The products with
+/// their imaginary parts change nothing but signs of zeros.
 #[inline(always)]
-unsafe fn rotated<S: Simd, T: Scalar>(c: S::V, s: S::V, x: S::V, y: S::V) -> (S::V, S::V) {
+unsafe fn rotated<S: Simd, T: Scalar<Real = S::E>>(
+    c: S::V,
+    s: S::V,
+    x: S::V,
+    y: S::V,
+) -> (S::V, S::V) {
     // SAFETY: the caller runs on a CPU that supports `S`.
     unsafe {
-        if T::COMPLEX {
-            let zeros = S::alternate(-S::E::ZERO, S::E::ZERO);
-            let times = |k: S::V, v: S::V| S::mul_add(k, v, S::mul(zeros, S::swap_pairs(v)));
-            (
-                S::add(times(s, y), times(c, x)),
-                S::sub(times(c, y), times(s, x)),
-            )
-        } else {
-            (
-                S::mul_add(s, y, S::mul(c, x)),
-                S::neg_mul_add(s, x, S::mul(c, y)),
-            )
-        }
+        let zeros = S::alternate(-S::E::ZERO, S::E::ZERO);
+        let times = |k: S::V, v: S::V| mul::<S, T>((k, zeros), v);
+        (
+            S::add(times(s, y), times(c, x)),
+            S::sub(times(c, y), times(s, x)),
+        )
     }
 }

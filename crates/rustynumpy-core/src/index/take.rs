@@ -3,7 +3,6 @@
 
 use super::argument::{Argument, Layout, along_axis, convert, through_copy};
 use super::copy::{CopyItem, Mover, with_mover};
-use super::dtype_of_new;
 use super::indices::{Axis, INTP, Line, check_run, copy_indexed, with_rule};
 use super::nonzero::{nonzero, nonzero_column};
 use super::walk::Walk;
@@ -53,7 +52,7 @@ pub unsafe fn take(
         };
         let dtype = &array.dtype;
         let Some(out) = out else {
-            let result = Allocated::uninit(&shape, dtype_of_new(dtype), Order::C)?;
+            let result = Allocated::uninit(&shape, dtype.of_new_array(), Order::C)?;
             gather(&result)?;
             return Ok(Some(result));
         };
@@ -316,7 +315,7 @@ pub unsafe fn repeat(
         let total = total.ok_or_else(|| Error::value("negative dimensions are not allowed"))?;
         let mut shape = source.shape.clone();
         shape[axis] = total;
-        let out = Allocated::uninit(&shape, dtype_of_new(&array.dtype), Order::C)?;
+        let out = Allocated::uninit(&shape, array.dtype.of_new_array(), Order::C)?;
         if out.size() == 0 {
             return Ok(out);
         }
@@ -348,6 +347,11 @@ pub unsafe fn repeat(
                 break;
             }
         });
+        if rest.room > 0 {
+            return Err(Error::runtime(
+                "the numbers of repeats changed during function execution.",
+            ));
+        }
         Ok(out)
     }
 }

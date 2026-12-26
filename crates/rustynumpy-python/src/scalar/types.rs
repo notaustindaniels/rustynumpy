@@ -33,7 +33,7 @@ unsafe fn void_dealloc(py: Python<'_>, ptr: *mut ffi::PyObject) {
             libc::free((*void).obval.cast());
         }
         ffi::Py_XDECREF((*void).descr);
-        ffi::Py_XDECREF((*void).base);
+        drop(Pinned::from_ptr(py, (*void).base));
         let free = (*ffi::Py_TYPE(ptr)).tp_free.expect("types have tp_free");
         free(ptr.cast());
     }

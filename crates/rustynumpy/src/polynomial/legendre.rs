@@ -15,6 +15,7 @@ use super::algorithms::{
     self, add, add_to, count, count_along, from_power, spread, sub, symmetric, to_power, with_zero,
 };
 use super::functions::{functions, imports::*};
+use super::solving;
 use rustynumpy_core as engine;
 
 /// The basis of [`Legendre`](super::Legendre): the Legendre polynomials.
@@ -104,6 +105,7 @@ functions! {
     legint = [0.333, 0.4, 0.667, 0.6];
     legfromroots = [-0.667, 0.0, 0.667];
     legcompanion = [[0.0, 0.192], [0.577, -0.444]];
+    legroots legfit legfit_full;
     legtrim;
 }
 
@@ -147,4 +149,24 @@ pub fn leg2poly(c: impl ArrayLike) -> Result<Array> {
 #[track_caller]
 pub fn legweight(x: impl ArrayLike) -> Result<Array> {
     crate::add(crate::multiply(x, 0.0)?, 1.0)
+}
+
+/// `np.polynomial.legendre.leggauss(deg)`: points and weights for the integral of a function from
+/// -1 to 1 (Gauss-Legendre quadrature). It is exact for polynomials up to the degree `2 * deg - 1`.
+///
+/// ```
+/// # use rustynumpy as np;
+/// use np::polynomial::legendre::leggauss;
+/// let (x, w) = leggauss(5)?;
+/// let integral = (&w * &x * &x).sum(())?;
+/// assert!(np::allclose(integral, 2.0 / 3.0, ())?);
+/// # Ok::<(), np::Error>(())
+/// ```
+///
+/// # Errors
+/// If the number is not positive.
+#[track_caller]
+pub fn leggauss(deg: impl Integer) -> Result<(Array, Array)> {
+    let (x, weights) = solving::gauss::<LegendreBasis>(deg.to_isize())?;
+    Ok(solving::symmetric_rule(&x, &weights, 2.0)?)
 }

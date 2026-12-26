@@ -137,6 +137,8 @@ fn unique_rows() {
     let names = t.given("names = np.array([['b', 'a'], ['a', 'b'], ['b', 'a']])");
     t.check("np.unique(names, axis=0)", np::unique(&names, 0));
     t.fails("np.unique(a, axis=3)", np::unique(&a, 3));
+    let text = t.given("text = np.array([['a', 'b']], 'T')");
+    t.fails("np.unique(text, axis=0)", np::unique(&text, 0));
     t.fails("np.unique([1, 2], axis=1)", np::unique([1, 2], 1));
 }
 

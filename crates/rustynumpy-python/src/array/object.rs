@@ -8,12 +8,14 @@ use crate::prelude::*;
 use crate::support::convert::{
     Chunk, buffer_arg, optional_shape_arg, order_arg, parsed_long_long, shape_arg,
 };
-use crate::support::{View, deprecated, runtime_warning};
+use crate::support::{View, deprecated, runtime_warning, warn_hook};
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use rustynumpy_core::alloc::allocation_size;
-use rustynumpy_core::raw::strides_for;
+use rustynumpy_core::raw::{WRITE_WARNING, strides_for};
 use rustynumpy_core::shape::strides_fit;
+use rustynumpy_core::warn::{WarningKind, with_hook};
 use rustynumpy_core::{dims, transfer};
+use std::cell::Cell;
 use std::ffi::c_int;
 use std::ptr::null_mut;
 
@@ -41,6 +43,8 @@ pub fn new<'py>(cls: &Bound<'py, PyType>, args: &Args<'_, 'py>) -> PyResult<Obj<
         Order::F => Order::F,
         _ => Order::C,
     };
+    // To NumPy, one at the address 0 is none.
+    let buffer = buffer.filter(|buffer| !buffer.data.is_null());
     let itemsize = descr.dtype().itemsize();
     if let Some(strides) = &strides {
         if strides.len() != shape.len() {
@@ -65,6 +69,18 @@ pub fn new<'py>(cls: &Bound<'py, PyType>, args: &Args<'_, 'py>) -> PyResult<Obj<
     match buffer {
         Some(buffer) => over_buffer(cls, &descr, shape, buffer, offset, strides, order),
         None => {
+            let is_element = |(&len, &stride): (&isize, &isize)| {
+                len == 1 || itemsize == 0 || stride % itemsize as isize == 0
+            };
+            if let Some(strides) = &strides
+                && descr.dtype().has_refs()
+                && !shape.contains(&0)
+                && !shape.iter().zip(strides).all(is_element)
+            {
+                return Err(PyValueError::new_err(
+                    "strides is not compatible with the references in memory",
+                ));
+            }
             let layout = match &strides {
                 Some(strides) => Layout::Strides(strides),
                 None => Layout::fortran(order == Order::F),
@@ -131,12 +147,13 @@ fn over_buffer<'py>(
     if nbytes > 0 && !strides_fit(&shape, steps, itemsize, memory) {
         return Err(too_small());
     }
-    if nbytes > 0 && dtype.has_refs() && !has_same_objects(&buffer.base, dtype, offset, steps) {
+    if nbytes > 0 && dtype.has_refs() && !has_valid_objects(&buffer.base, dtype, offset, steps) {
         return Err(PyValueError::new_err(
             "cannot create an OBJECT array from memory buffer",
         ));
     }
 
+    let hold = buffer.hold;
     let mut flags = ArrayFlags::NONE;
     flags.set(ArrayFlags::WRITEABLE, buffer.writeable);
     flags.set(ArrayFlags::F_CONTIGUOUS, order == Order::F);
@@ -152,12 +169,18 @@ fn over_buffer<'py>(
         return without_memory(descr, &shape, memory, true).map(Bound::into_any);
     }
     // SAFETY: all elements lie in the buffer, which the base keeps alive.
-    unsafe { view_memory(descr, &shape, memory).map(Bound::into_any) }
+    let array = unsafe { view_memory(descr, &shape, memory)? };
+    hold.while_alive(&array);
+    Ok(array.into_any())
 }
 
-/// Whether the elements of an array in the memory of `owner` are such as this has itself, so
-/// that they are valid even if they contain references. They must not be empty.
-pub fn has_same_objects(owner: &Obj<'_>, dtype: &DType, offset: isize, strides: &[isize]) -> bool {
+/// Whether the elements of an array in the memory of `owner` are valid although they contain
+/// references. Either they are such as this has itself, or there is nothing but zeros in a `bytes`
+/// object, which nobody can change. They must not be empty.
+pub fn has_valid_objects(owner: &Obj<'_>, dtype: &DType, offset: isize, strides: &[isize]) -> bool {
+    if let Ok(bytes) = owner.cast_exact::<PyBytes>() {
+        return bytes.as_bytes().iter().all(|&byte| byte == 0);
+    }
     let itemsize = dtype.itemsize() as isize;
     let is_same_dtype = owner
         .cast::<PyArray>()
@@ -201,8 +224,7 @@ pub fn require_writeable(array: &Arr<'_>, name: &str) -> PyResult<()> {
 }
 
 /// Warns once about writing to the result of `np.broadcast_arrays`
-/// (`array_might_be_written`). For functions of the engine that check themselves whether an
-/// array is writeable: they cannot tell the array object that there was a warning.
+/// (`array_might_be_written`), before a function of the engine that does not do so.
 #[inline]
 pub fn might_be_written(array: &Arr<'_>) -> PyResult<()> {
     let flags = array.flags();
@@ -210,6 +232,32 @@ pub fn might_be_written(array: &Arr<'_>) -> PyResult<()> {
         warn_on_write(array)?;
     }
     Ok(())
+}
+
+/// Runs a function of the engine that may give this warning when it comes to writing to one of
+/// the arrays after the other. The engine cannot tell the array objects that this has happened.
+pub fn writing_to<R>(outputs: &[&Arr<'_>], f: impl FnOnce() -> R) -> R {
+    thread_local! {
+        static WARNINGS: Cell<usize> = const { Cell::new(0) };
+    }
+    fn hook(kind: WarningKind, message: &str) -> rustynumpy_core::Result<()> {
+        warn_hook(kind, message)?;
+        if message == WRITE_WARNING {
+            WARNINGS.set(WARNINGS.get() + 1);
+        }
+        Ok(())
+    }
+    let marked = |out: &&&Arr<'_>| out.flags().contains(ArrayFlags::WARN_ON_WRITE);
+    let marked: SmallVec<[&&Arr<'_>; 4]> = outputs.iter().filter(marked).collect();
+    if marked.is_empty() {
+        return f();
+    }
+    let outer = WARNINGS.replace(0);
+    let result = with_hook(hook, f);
+    for out in marked.into_iter().take(WARNINGS.replace(outer)) {
+        do_not_warn_again(out);
+    }
+    result
 }
 
 /// Whether the `WRITEABLE` flag of an array may be set (`_IsWriteable`): not if
@@ -240,23 +288,20 @@ fn buffer_is_writeable(obj: &Obj<'_>) -> bool {
 
 #[cold]
 fn warn_on_write(array: &Arr<'_>) -> PyResult<()> {
-    deprecated(
-        array.py(),
-        "Numpy has detected that you (may be) writing to an array with\n\
-         overlapping memory from np.broadcast_arrays. If this is intentional\n\
-         set the WRITEABLE flag True or make a copy immediately before writing.",
-    )?;
-    let mut array = array.clone();
-    loop {
+    deprecated(array.py(), WRITE_WARNING)?;
+    do_not_warn_again(array);
+    Ok(())
+}
+
+/// Clears the flag of an array and of those that it is a view of.
+fn do_not_warn_again(array: &Arr<'_>) {
+    let mut next = Some(array.clone());
+    while let Some(array) = next {
         array.set_flag(ArrayFlags::WARN_ON_WRITE, false);
-        match array
+        next = array
             .base()
             .and_then(|base| base.cast::<PyArray>().ok())
-            .cloned()
-        {
-            Some(base) => array = base,
-            None => return Ok(()),
-        }
+            .cloned();
     }
 }
 
@@ -272,9 +317,9 @@ pub fn set_writeback_base<'py>(copy: &Arr<'py>, base: &Arr<'py>) -> PyResult<()>
     if base.flags().contains(ArrayFlags::WARN_ON_WRITE) {
         copy.set_flag(ArrayFlags::WARN_ON_WRITE, true);
     }
-    // SAFETY: the array takes over a new reference. Unlike the base of a view,
-    // this must be the very object the copy was made for.
-    unsafe { (*copy.as_array_ptr()).base = base.clone().into_ptr() };
+    // SAFETY: the array has no base yet. Unlike the base of a view, this must be the very object
+    // the copy was made for.
+    unsafe { super::set_base(copy, base) };
     copy.set_flag(ArrayFlags::WRITEBACKIFCOPY, true);
     base.set_flag(ArrayFlags::WRITEABLE, false);
     Ok(())
@@ -298,8 +343,8 @@ unsafe fn resolve_writeback_raw(py: Python<'_>, obj: *mut ArrayObject) -> PyResu
             return Ok(false);
         }
         (*obj).flags &= !ArrayFlags::WRITEBACKIFCOPY.0;
-        let base = std::mem::replace(&mut (*obj).base, null_mut());
-        let base = Bound::from_owned_ptr(py, base).cast_into_unchecked::<PyArray>();
+        let base = super::take_base(py, obj).expect("there is one");
+        let base = base.bind(py).cast_unchecked::<PyArray>();
         base.set_flag(ArrayFlags::WRITEABLE, true);
         let nd = (*obj).nd as usize;
         let (shape, strides) = match nd {
@@ -325,11 +370,8 @@ pub fn discard_writeback(array: &Arr<'_>) {
         base.set_flag(ArrayFlags::WRITEABLE, true);
     }
     array.set_flag(ArrayFlags::WRITEBACKIFCOPY, false);
-    // SAFETY: the array gives up its reference.
-    unsafe {
-        let base = std::mem::replace(&mut (*array.as_array_ptr()).base, null_mut());
-        ffi::Py_XDECREF(base);
-    }
+    // SAFETY: the array has memory of its own.
+    drop(unsafe { super::take_base(array.py(), array.as_array_ptr()) });
 }
 
 /// Frees what `memoryview`s of an array needed.

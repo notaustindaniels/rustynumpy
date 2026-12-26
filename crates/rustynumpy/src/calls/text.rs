@@ -9,16 +9,39 @@ pub fn arange(start: f64, stop: f64, step: f64, dtype: &DType) -> Result<Array> 
     unsafe { wrap(engine::creation::arange(start, stop, step, dtype.engine())?) }
 }
 
-/// `np.fromstring(text, dtype, count, sep)`, for text.
+/// `np.fromstring(text, dtype, count, sep)`, for text. NumPy returns uninitialized memory if there
+/// are fewer than `count` numbers; here this is an error.
 pub fn from_text(
     text: &[u8],
     dtype: &DType,
     count: Option<usize>,
     separator: &str,
 ) -> Result<Array> {
-    let (array, _) =
+    let (array, found) =
         engine::creation::from_text(text, dtype.engine(), count, separator.as_bytes())?;
+    if count.is_some_and(|count| found < count) {
+        return Err(Error::value("string is smaller than requested size"));
+    }
     // SAFETY: the result was written completely.
+    unsafe { wrap(array) }
+}
+
+/// `np.fromfile(file, dtype, count, sep)`, for text.
+pub fn from_text_stream(
+    reader: impl std::io::BufRead,
+    dtype: &DType,
+    count: Option<usize>,
+    separator: &str,
+) -> Result<Array> {
+    let mut stream = engine::format::parse::numpyos::ReadStream::new(reader);
+    let array = engine::creation::from_text_stream(
+        &mut stream,
+        dtype.engine(),
+        count,
+        separator.as_bytes(),
+    )?;
+    // SAFETY: the result was written completely. Without bytes in the elements, there is nothing
+    // to write.
     unsafe { wrap(array) }
 }
 

@@ -118,6 +118,20 @@ pub trait SimdReal: Sized {
         unsafe { Self::dispatch_at(simd_level(), k) }
     }
 
+    /// Runs `k` with vectors of at most 256 bits, like OpenBLAS's kernels for processors
+    /// with AVX2, for sums whose order depends on the number of lanes.
+    ///
+    /// # Safety
+    /// Whatever the kernel requires of its operands must hold.
+    #[inline]
+    unsafe fn dispatch_256<K: Kernel<Self>>(k: K) -> K::Out
+    where
+        Self: Real,
+    {
+        // SAFETY: as in `dispatch`; a processor with AVX-512 has AVX2, too.
+        unsafe { Self::dispatch_at(simd_level().min(SimdLevel::Avx2), k) }
+    }
+
     /// Runs `k` compiled for the given instruction set.
     ///
     /// # Safety
@@ -227,10 +241,21 @@ pub trait Simd: Copy + 'static {
     unsafe fn mul_add_scalar(a: Self::E, b: Self::E, c: Self::E) -> Self::E;
     /// Exchanges lanes 0 and 1, 2 and 3, and so on.
     unsafe fn swap_pairs(a: Self::V) -> Self::V;
-    /// Sum of all lanes.
-    unsafe fn sum(a: Self::V) -> Self::E;
-    /// Sums of the even and of the odd lanes.
-    unsafe fn sum_pairs(a: Self::V) -> (Self::E, Self::E);
+    /// Adds the upper half of the lanes to the lower half.
+    unsafe fn fold(a: Self::V) -> <Self::Half as Simd>::V;
+    /// Sum of all lanes. The order is that of OpenBLAS's kernels: halves are added until
+    /// 128 bits are left, and then neighbours.
+    #[inline(always)]
+    unsafe fn sum(a: Self::V) -> Self::E {
+        // SAFETY: the caller runs on a CPU that supports `Self`, and with it `Half`.
+        unsafe { Self::Half::sum(Self::fold(a)) }
+    }
+    /// Sums of the even and of the odd lanes, by adding halves.
+    #[inline(always)]
+    unsafe fn sum_pairs(a: Self::V) -> (Self::E, Self::E) {
+        // SAFETY: as in `sum`.
+        unsafe { Self::Half::sum_pairs(Self::fold(a)) }
+    }
     /// Lane-wise `|a|`.
     unsafe fn abs(a: Self::V) -> Self::V;
     /// Lane-wise `if b > a { b } else { a }`, so NaN in `b` is ignored.
@@ -517,20 +542,31 @@ macro_rules! impl_array {
                 lanes!($n, i => a[(i ^ 1).min($n - 1)])
             }
             #[inline(always)]
-            unsafe fn sum(a: Self::V) -> E {
-                let mut s = a[0];
-                for &x in &a[1..] {
-                    s += x;
-                }
-                s
+            unsafe fn fold(a: Self::V) -> [E; $half] {
+                lanes!($half, i => if $n > 1 { a[i] + a[(i + $half) % $n] } else { a[i] })
             }
             #[inline(always)]
-            unsafe fn sum_pairs(a: Self::V) -> (E, E) {
-                let mut s = [E::ZERO; 2];
-                for i in 0..$n {
-                    s[i % 2] += a[i];
+            unsafe fn sum(mut a: Self::V) -> E {
+                let mut n = $n;
+                while n > 1 {
+                    n /= 2;
+                    let is_wide = 2 * n * size_of::<E>() > 16;
+                    for i in 0..n {
+                        a[i] = if is_wide { a[i] + a[i + n] } else { a[2 * i] + a[2 * i + 1] };
+                    }
                 }
-                (s[0], s[1])
+                a[0]
+            }
+            #[inline(always)]
+            unsafe fn sum_pairs(mut a: Self::V) -> (E, E) {
+                let mut n = $n;
+                while n > 2 {
+                    n /= 2;
+                    for i in 0..n {
+                        a[i] += a[i + n];
+                    }
+                }
+                (a[0], a.get(1).copied().unwrap_or(E::ZERO))
             }
             #[inline(always)]
             unsafe fn abs(a: Self::V) -> Self::V {
@@ -804,18 +840,8 @@ mod x86 {
             unsafe { _mm512_permute_pd::<0b01010101>(a) }
         }
         #[inline(always)]
-        unsafe fn sum(a: __m512d) -> f64 {
-            unsafe {
-                let half = _mm256_add_pd(_mm512_castpd512_pd256(a), _mm512_extractf64x4_pd::<1>(a));
-                <F64x4 as Simd>::sum(half)
-            }
-        }
-        #[inline(always)]
-        unsafe fn sum_pairs(a: __m512d) -> (f64, f64) {
-            unsafe {
-                let half = _mm256_add_pd(_mm512_castpd512_pd256(a), _mm512_extractf64x4_pd::<1>(a));
-                <F64x4 as Simd>::sum_pairs(half)
-            }
+        unsafe fn fold(a: __m512d) -> __m256d {
+            unsafe { _mm256_add_pd(_mm512_castpd512_pd256(a), _mm512_extractf64x4_pd::<1>(a)) }
         }
         #[inline(always)]
         unsafe fn abs(a: __m512d) -> __m512d {
@@ -900,18 +926,8 @@ mod x86 {
             unsafe { _mm512_permute_ps::<0b10110001>(a) }
         }
         #[inline(always)]
-        unsafe fn sum(a: __m512) -> f32 {
-            unsafe {
-                let half = _mm256_add_ps(_mm512_castps512_ps256(a), _mm512_extractf32x8_ps::<1>(a));
-                <F32x8 as Simd>::sum(half)
-            }
-        }
-        #[inline(always)]
-        unsafe fn sum_pairs(a: __m512) -> (f32, f32) {
-            unsafe {
-                let half = _mm256_add_ps(_mm512_castps512_ps256(a), _mm512_extractf32x8_ps::<1>(a));
-                <F32x8 as Simd>::sum_pairs(half)
-            }
+        unsafe fn fold(a: __m512) -> __m256 {
+            unsafe { _mm256_add_ps(_mm512_castps512_ps256(a), _mm512_extractf32x8_ps::<1>(a)) }
         }
         #[inline(always)]
         unsafe fn abs(a: __m512) -> __m512 {
@@ -1006,17 +1022,11 @@ mod x86 {
             unsafe { _mm256_permute_pd::<0b0101>(a) }
         }
         #[inline(always)]
-        unsafe fn sum(a: __m256d) -> f64 {
+        unsafe fn fold(a: __m256d) -> [f64; 2] {
+            // SAFETY: the vector and the array consist of the same numbers.
             unsafe {
-                let h = _mm_add_pd(_mm256_castpd256_pd128(a), _mm256_extractf128_pd::<1>(a));
-                _mm_cvtsd_f64(_mm_add_sd(h, _mm_unpackhi_pd(h, h)))
-            }
-        }
-        #[inline(always)]
-        unsafe fn sum_pairs(a: __m256d) -> (f64, f64) {
-            unsafe {
-                let h = _mm_add_pd(_mm256_castpd256_pd128(a), _mm256_extractf128_pd::<1>(a));
-                (_mm_cvtsd_f64(h), _mm_cvtsd_f64(_mm_unpackhi_pd(h, h)))
+                let half = _mm_add_pd(_mm256_castpd256_pd128(a), _mm256_extractf128_pd::<1>(a));
+                core::mem::transmute::<__m128d, [f64; 2]>(half)
             }
         }
         #[inline(always)]
@@ -1105,19 +1115,11 @@ mod x86 {
             unsafe { _mm256_permute_ps::<0b10110001>(a) }
         }
         #[inline(always)]
-        unsafe fn sum(a: __m256) -> f32 {
+        unsafe fn fold(a: __m256) -> [f32; 4] {
+            // SAFETY: the vector and the array consist of the same numbers.
             unsafe {
-                let q = _mm_add_ps(_mm256_castps256_ps128(a), _mm256_extractf128_ps::<1>(a));
-                let h = _mm_add_ps(q, _mm_movehl_ps(q, q));
-                _mm_cvtss_f32(_mm_add_ss(h, _mm_shuffle_ps::<1>(h, h)))
-            }
-        }
-        #[inline(always)]
-        unsafe fn sum_pairs(a: __m256) -> (f32, f32) {
-            unsafe {
-                let q = _mm_add_ps(_mm256_castps256_ps128(a), _mm256_extractf128_ps::<1>(a));
-                let h = _mm_add_ps(q, _mm_movehl_ps(q, q));
-                (_mm_cvtss_f32(h), _mm_cvtss_f32(_mm_shuffle_ps::<1>(h, h)))
+                let half = _mm_add_ps(_mm256_castps256_ps128(a), _mm256_extractf128_ps::<1>(a));
+                core::mem::transmute::<__m128, [f32; 4]>(half)
             }
         }
         #[inline(always)]

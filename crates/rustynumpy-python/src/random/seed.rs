@@ -542,7 +542,7 @@ fn seedless_spawn<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py
 fn seedless_reduce<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     args.none("__reduce__")?;
     let py = slf.py();
-    let name = if slf.is_instance(&SEEDLESS_SEQUENCE.bind(py))? {
+    let name = if SEEDLESS_SEQUENCE.is_type_of(slf) {
         "__pyx_unpickle_SeedlessSequence"
     } else {
         "__pyx_unpickle_SeedlessSeedSequence"

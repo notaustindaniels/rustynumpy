@@ -12,6 +12,7 @@ use crate::array::ctors::from_scalar;
 use crate::array::element::setitem;
 use crate::array::number::{Op, apply};
 use crate::prelude::*;
+use crate::support::CALLS;
 use crate::support::binop::gives_up;
 use crate::support::slots::borrow_as;
 use pyo3::basic::CompareOp;
@@ -674,7 +675,10 @@ fn richcompare<'py, K: Kind>(
     let b = match conversion {
         Conversion::Done(b) => b,
         Conversion::Defer => return not_implemented(py),
-        Conversion::Generic => return super::methods::richcompare(slf, other, op),
+        Conversion::Generic => {
+            let _call = CALLS.begin();
+            return super::methods::richcompare(slf, other, op);
+        }
         // Integers of any size compare exactly.
         Conversion::PythonNumber if K::NUM.is_integer() => {
             let result = to_int::<K>(slf)?.rich_compare(other, op)?.is_truthy()?;
@@ -854,6 +858,7 @@ fn bool_table() -> ffi::PyNumberMethods {
 
 /// Binary operators of scalars in general (`gentype_add` and so on).
 fn generic_binary<'py>(a: &Obj<'py>, b: &Obj<'py>, op: Op) -> PyResult<Obj<'py>> {
+    let _call = CALLS.begin();
     let py = a.py();
     match op {
         // `str` and `bytes` do this better.

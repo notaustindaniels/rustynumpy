@@ -6,8 +6,8 @@
 //! come from [`crate::math::simd`].
 
 use super::drive::{
-    Column, custom, fill, independent, is_reduction, map, map_in_order, quiet, repeating, zip,
-    zip_commutative, zip_in_order,
+    Column, broadcast_value, custom, fill, independent, is_reduction, map, map_in_order, quiet,
+    repeating, zip, zip_commutative, zip_in_order,
 };
 use super::int::copy;
 use super::isa::{Body, avx2, plain};
@@ -16,6 +16,7 @@ use super::vector::has_vector_strides;
 use crate::math::simd::{self, Level};
 use crate::math::{Complex, Float, c64, c128, cmath, fpstatus};
 use crate::ufunc::LoopFn;
+use std::hint::black_box;
 
 /// The functions of [`simd`] for complex numbers with parts of this type. Strides are in
 /// bytes.
@@ -81,6 +82,49 @@ unsafe fn add<T: Float>(args: &[*mut u8], dims: &[isize], steps: &[isize]) {
 /// As for a [`Kernel`](crate::ufunc::Kernel).
 #[inline(always)]
 unsafe fn multiply<T: Part>(args: &[*mut u8], dims: &[isize], steps: &[isize]) {
+    let n = dims[0] as usize;
+    let (a, b) = (
+        (args[0].cast_const(), steps[0]),
+        (args[1].cast_const(), steps[1]),
+    );
+    let r = (args[2], steps[2]);
+    // SAFETY: forwarded from the caller.
+    let number = unsafe {
+        broadcast_value::<Complex<T>, Complex<T>>(a, r, n)
+            .or_else(|| broadcast_value::<Complex<T>, Complex<T>>(b, r, n))
+    };
+    // SAFETY: forwarded from the caller.
+    unsafe {
+        repeating::<Complex<T>, _>(custom!(multiply_arrays::<T: Part>)).run::<0>(args, dims, steps);
+    }
+
+    // If one operand is a single number, NumPy also multiplies it by the `1 + 1j` that it puts
+    // into the unused part of its last vector. This raises flags, although the result is lost.
+    let width = match simd::level() {
+        Level::Baseline => 16,
+        Level::X86V3 | Level::X86V4 => 32,
+    };
+    let is_vectorised = r.1 != 0
+        && independent::<Complex<T>, Complex<T>>(a, r, n)
+        && independent::<Complex<T>, Complex<T>>(b, r, n)
+        && has_vector_strides::<T>(width, &[a.1, b.1], r.1);
+    if let Some(number) = number
+        && is_vectorised
+        && n % (width / size_of::<Complex<T>>()) != 0
+    {
+        black_box(cmath::multiply(
+            black_box(number),
+            Complex::new(T::ONE, T::ONE),
+        ));
+    }
+}
+
+/// The products of [`multiply`].
+///
+/// # Safety
+/// As for a [`Kernel`](crate::ufunc::Kernel).
+#[inline(always)]
+unsafe fn multiply_arrays<T: Part>(args: &[*mut u8], dims: &[isize], steps: &[isize]) {
     let (a, b) = (args[0].cast_const().cast(), args[1].cast_const().cast());
     let (n, r) = (dims[0] as usize, args[2].cast());
     // SAFETY: forwarded from the caller.
@@ -127,7 +171,7 @@ pub(super) fn get<T: Part>(ufunc: &str) -> Option<LoopFn> {
     Some(match ufunc {
         "add" => avx2(custom!(add::<T: Float>)),
         "subtract" => avx2(repeating::<Complex<T>, _>(zip(cmath::subtract::<T>))),
-        "multiply" => plain(repeating::<Complex<T>, _>(custom!(multiply::<T: Part>))),
+        "multiply" => plain(custom!(multiply::<T: Part>)),
         "divide" => plain(zip_in_order(cmath::divide::<T>)),
         "square" => plain(custom!(square::<T: Part>)),
         "reciprocal" => plain(map_in_order(cmath::reciprocal::<T>)),

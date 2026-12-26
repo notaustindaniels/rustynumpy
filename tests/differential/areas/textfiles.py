@@ -404,8 +404,52 @@ def tofile(rng):
     return f"{a}.tofile({rng.choice(['io.BytesIO()', repr('/nonexistent/file'), '5', 'None'])}{arguments})"
 
 
+def large_files(rng):
+    """Files that are larger than the blocks in which they are read and written."""
+    n = rng.choice([1000, 5000])
+    separator = rng.choice([",", ";", " "])
+    ends = rng.choice([["\n"], ["\n", "\r\n", " # comment\n", "\n\n"], ["\r"]])
+    items = rng.choice(
+        [
+            "r.choice(['1', '-2.5', 'nan', repr(r.random()), repr(r.uniform(-1e300, 1e300))])",
+            "str(r.randint(-10**9, 10**9))",
+            "r.choice(['1', '0', '17', '007'])",
+            "r.choice(['a', '\u00e9' * 7, '\"a, \\n b\"', '1'])",
+        ]
+    )
+    start = f"r = random.Random({rng.randrange(1000)})\nitems = [{items} for _ in range({3 * n})]\n"
+    if rng.random() < 0.3:
+        dtype = rng.choice(["f8", "f4", "i8", "c16"])
+        form = v.mostly(rng, ["%s", "%r", "%.3f"], ["%d"])
+        write = f"np.arange({n}, dtype={dtype!r}) / 7" if dtype != "i8" else f"np.arange({n})"
+        call = rng.choice([f"({write}).tofile(f, {separator!r}, {form!r})", f"np.savetxt(f, {write}, delimiter={separator!r})"])
+        return f"f = path()\n{call}\nopen(f, 'rb').read()"
+    start += f"text = ''.join({separator!r}.join(items[i : i + 3]) + r.choice({ends}) for i in range(0, {3 * n}, 3))\n"
+    source = rng.choice(["io.StringIO(text)", "io.BytesIO(text.encode())", "path(text.encode())", "text.splitlines(True)", "iter(text.splitlines())"])
+    options = "" if separator == " " else f", delimiter={separator!r}"
+    function = rng.choice(["loadtxt", "loadtxt", "loadtxt", "genfromtxt", "fromfile", "fromstring"])
+    if function == "loadtxt":
+        options += v.keywords(
+            rng,
+            quotechar=(0.8 if "\\n" in items else 0.1, "'\"'"),
+            dtype=(0.9 if "'a'" in items else 0.3, rng.choice(["'U'", "'S'", "'U5'", "object", "'U3,U3,U3'"] if "'a'" in items else ["'f4'", "'U'", "'i8'"])),
+            skiprows=(0.1, str(rng.randint(1, n))),
+            max_rows=(0.1, str(rng.randint(1, n))),
+            usecols=(0.1, "(2, 0)"),
+            unpack=(0.1, "True"),
+            encoding=(0.2, "None"),
+        )
+        return f"{start}np.loadtxt({source}{options})"
+    if function == "genfromtxt":
+        return f"{start}np.genfromtxt({source}{options}, dtype={rng.choice(['float', 'None', 'str'])}{v.keywords(rng, max_rows=(0.2, str(n // 2)))})"
+    if function == "fromstring":
+        return f"{start}np.fromstring({separator!r}.join(items), sep={separator!r})"
+    count = rng.choice(["", f", count={n}"])
+    return f"{start}np.fromfile(path({separator!r}.join(items).encode()), sep={separator!r}{count})"
+
+
 def case(rng):
-    makers = [loadtxt, chunks, genfromtxt, savetxt, fromregex, fromstring, fromfile, tofile]
-    text = rng.choices(makers, [8, 3, 8, 3, 1, 3, 3, 2])[0](rng)
-    imports = [name for name in ("io", "re", "types") if f"{name}." in text]
+    makers = [loadtxt, chunks, genfromtxt, savetxt, fromregex, fromstring, fromfile, tofile, large_files]
+    text = rng.choices(makers, [8, 3, 8, 3, 1, 3, 3, 2, 0.5])[0](rng)
+    imports = [name for name in ("io", "random", "re", "types") if f"{name}." in text]
     return "".join(f"import {name}\n" for name in imports) + text

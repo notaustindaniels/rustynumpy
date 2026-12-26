@@ -1,8 +1,8 @@
 """Products of arrays: dot, inner, outer, matmul, tensordot, kron, cross, trace and so on.
 
 Operands have every dtype, alone and mixed, and shapes that belong together, most of the
-time. What BLAS multiplies has whole numbers, because its results depend on the order of the
-operations otherwise.
+time. Matrices that BLAS multiplies have whole numbers, because the results depend on the
+order of the operations otherwise. Other numbers are left to products with vectors.
 """
 
 import itertools
@@ -210,6 +210,26 @@ def large_product(rng):
         a, b = (v.whole(rng, dtype, (n,)) for _ in range(2))
         return f"np.{rng.choice(['dot', 'vdot', 'inner', 'vecdot'])}({a}, {b})"
     return rng.choice([f"np.dot({a}, {b})", f"{a} @ {b}"])
+
+
+def product_with_vector(rng):
+    """Products with vectors of any numbers. The port adds in the order of OpenBLAS, so that
+    the results are the same to the last bit."""
+    dtype = rng.choice(["f4", "f8", "c8", "c16"])
+    m, n = (rng.choice([*range(1, 18), 23, 31, 32, 33, 47, 48, 65, 100]) for _ in range(2))
+    x = v.fractions(rng, dtype, (n,))
+    chosen = rng.randrange(3)
+    if chosen == 0:
+        y = v.fractions(rng, dtype, (n,))
+        return f"np.{rng.choice(['dot', 'vdot', 'inner', 'vecdot', 'matmul'])}({x}, {y})"
+    a = v.fractions(rng, dtype, (m, n) if chosen == 1 else (n, m))
+    if rng.random() < 0.1:
+        a = v.fractions(rng, dtype, (2, m, n) if chosen == 1 else (2, n, m))
+    if chosen == 1:
+        return rng.choice([f"np.dot({a}, {x})", f"np.inner({a}, {x})", f"{a} @ {x}", f"np.matvec({a}, {x})"])
+    # The conjugate of a vector is multiplied like a matrix, for which the order is free.
+    vecmat = "vecmat" if dtype[0] == "f" else "matmul"
+    return rng.choice([f"np.dot({x}, {a})", f"{x} @ {a}", f"np.{vecmat}({x}, {a})"])
 
 
 def gufunc_shapes(rng, name):
@@ -454,6 +474,7 @@ CASES = [
     (dot, 20),
     (gufunc, 30),
     (large_product, 6),
+    (product_with_vector, 8),
     (overlap, 4),
     (tensordot, 10),
     (multi_dot, 5),

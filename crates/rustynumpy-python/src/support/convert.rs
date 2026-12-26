@@ -1,9 +1,12 @@
 //! Converting arguments to the values NumPy's functions work with
 //! (`conversion_utils.c`).
 
+use crate::array::ARRAY_TYPE;
+use crate::array::storage::keep;
 use crate::prelude::*;
+use crate::support::types::check_exact;
 use crate::support::{View, type_name_of, warn_with};
-use pyo3::exceptions::{PyMemoryError, PyOverflowError, PyTypeError, PyValueError};
+use pyo3::exceptions::{PyIndexError, PyMemoryError, PyOverflowError, PyTypeError, PyValueError};
 use pyo3::types::PyInt;
 use rustynumpy_core::dims::MAXDIMS;
 use rustynumpy_core::dtype::ByteOrderChange;
@@ -302,7 +305,10 @@ pub fn int_sequence(obj: &Obj<'_>) -> PyResult<Dims> {
                 "maximum supported dimension for an ndarray is currently {MAXDIMS}, found {len}"
             )));
         }
-        return items.iter().map(|item| dimension(&item)).collect();
+        // Converting an item can change the list.
+        let missing = || PyIndexError::new_err("list index out of range");
+        let sizes = (0..len).map(|i| dimension(&items.get(i).ok_or_else(missing)?));
+        return sizes.collect();
     }
     match dimension(obj) {
         Ok(value) => Ok(Dims::from_slice(&[value])),
@@ -672,10 +678,12 @@ pub fn check_device(obj: Option<&Obj<'_>>) -> PyResult<()> {
     {
         return Ok(());
     }
-    Err(PyValueError::new_err(format!(
-        "Device not understood. Only \"cpu\" is allowed, but received: {}",
-        obj.str()?.to_string_lossy()
-    )))
+    let message = PyString::new(
+        obj.py(),
+        "Device not understood. Only \"cpu\" is allowed, but received: ",
+    );
+    // The text of the object may have lone surrogates in it.
+    Err(PyValueError::new_err(message.add(obj.str()?)?.unbind()))
 }
 
 /// `PyArray_OutputConverter`: an optional `out=` array.
@@ -704,18 +712,68 @@ pub struct Chunk<'py> {
     pub writeable: bool,
     /// Keeps the memory alive.
     pub base: Obj<'py>,
+    /// See [`Hold`].
+    pub hold: Hold<'py>,
 }
 
-/// Borrows the memory of an object, writeable if it allows that. The buffer is
-/// released right away; NumPy relies on the exporter not moving its memory while
-/// `base` is alive.
-fn borrow<'py>(obj: &Obj<'py>, flags: std::ffi::c_int, base: Obj<'py>) -> PyResult<Chunk<'py>> {
-    let (view, writeable) = View::writeable_or_not(obj, flags)?;
+/// What tells the owner of a buffer that arrays use its memory: a memoryview. Objects such as a
+/// `bytearray` do not move their memory as long as there is one.
+///
+/// NumPy often only has a reference to the owner, and reads released memory after the `bytearray`
+/// was resized for example.
+pub struct Hold<'py>(Option<Obj<'py>>);
+
+impl<'py> Hold<'py> {
+    /// Nothing if the memory stays where it is in any case.
+    ///
+    /// Memory maps are not told either, since programs close them while there are still arrays that
+    /// they do not use any more. Those with `multiprocessing.shared_memory` do so because its
+    /// documentation says that they can.
+    fn of(obj: &Obj<'py>) -> PyResult<Hold<'py>> {
+        let py = obj.py();
+        let stays =
+            |obj: &Obj<'_>| obj.is_exact_instance_of::<PyBytes>() || check_exact(obj, &ARRAY_TYPE);
+        if stays(obj) {
+            return Ok(Hold(None));
+        }
+        let Ok(view) = memoryview(obj) else {
+            // It has no buffer, or not of this kind. Whoever asks for one says so.
+            return Ok(Hold(None));
+        };
+        let owner = view.getattr("obj")?;
+        let is_map = || match imported_from!(py, "mmap", "mmap") {
+            Ok(class) => owner.is_instance(class),
+            // Not every platform has them.
+            Err(_) => Ok(false),
+        };
+        Ok(Hold((!stays(&owner) && !is_map()?).then_some(view)))
+    }
+
+    /// Holds the memory for as long as an array lives. Views of the array refer to it, since its
+    /// base is not an array.
+    pub fn while_alive(self, array: &Arr<'py>) {
+        if let Some(view) = self.0 {
+            keep(array, view.unbind());
+        }
+    }
+}
+
+/// `memoryview(obj)`
+fn memoryview<'py>(obj: &Obj<'py>) -> PyResult<Obj<'py>> {
+    // SAFETY: returns a new reference or fails.
+    unsafe { Bound::from_owned_ptr_or_err(obj.py(), ffi::PyMemoryView_FromObject(obj.as_ptr())) }
+}
+
+/// Borrows the memory of an object, writeable if it allows that.
+pub fn borrow<'py>(obj: &Obj<'py>, flags: std::ffi::c_int, base: Obj<'py>) -> PyResult<Chunk<'py>> {
+    let hold = Hold::of(obj)?;
+    let (view, writeable) = View::writeable_or_not(hold.0.as_ref().unwrap_or(obj), flags)?;
     Ok(Chunk {
         data: view.buf.cast(),
         len: view.len as usize,
         writeable,
         base,
+        hold,
     })
 }
 
@@ -729,6 +787,10 @@ pub fn buffer_arg<'py>(obj: Option<&Obj<'py>>) -> PyResult<Option<Chunk<'py>>> {
         ffi::PyBUF_ANY_CONTIGUOUS | ffi::PyBUF_SIMPLE,
         obj.clone(),
     )?;
+    if chunk.data.is_null() {
+        // An empty buffer without an address is like none.
+        return Ok(None);
+    }
     // Refer to the exporter itself rather than to a memoryview of it.
     // SAFETY: a live object.
     if unsafe { ffi::PyMemoryView_Check(obj.as_ptr()) } != 0 {
@@ -752,15 +814,12 @@ fn wants_release(obj: &Obj<'_>) -> bool {
 /// The memory of an object for `np.frombuffer`. Exporters that want to know when
 /// it is no longer used are held through a memoryview.
 pub fn memory_of<'py>(obj: &Obj<'py>) -> PyResult<Chunk<'py>> {
-    let obj = if wants_release(obj) {
-        // SAFETY: returns a new reference or fails.
-        unsafe {
-            Bound::from_owned_ptr_or_err(obj.py(), ffi::PyMemoryView_FromObject(obj.as_ptr()))?
-        }
+    let base = if wants_release(obj) {
+        memoryview(obj)?
     } else {
         obj.clone()
     };
-    borrow(&obj, ffi::PyBUF_SIMPLE, obj.clone())
+    borrow(&base, ffi::PyBUF_SIMPLE, base.clone())
 }
 
 /// `VisibleDeprecationWarning`

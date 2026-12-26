@@ -38,6 +38,7 @@ mod mapiter;
 mod multi_index;
 mod neighborhood;
 mod nonzero;
+mod plain;
 mod prepare;
 mod put;
 mod subscript;
@@ -55,13 +56,13 @@ pub use mapiter::{IndexedRun, MapIter, Run};
 pub use multi_index::{empty_sequence_error, ravel_multi_index, unravel_index};
 pub use neighborhood::{Center, Neighborhood, Padding};
 pub use nonzero::{nonzero, nonzero_column};
+pub use plain::get_plain;
 pub use prepare::{Index, IndexBuilder, IndexItem, Indexed, LateSlice};
 pub use put::{place, put, putmask};
 pub use subscript::{Fancy, Selection, Subscript, get, set};
 pub use take::{compress, repeat, take};
-pub use view::{diagonal, element, field, fields, item, slice_indices};
+pub use view::{Cut, diagonal, element, field, fields, item, slice_indices};
 
-use crate::dtype::{DType, TypeNum};
 use crate::flags::bit_flags;
 use crate::overlap::{Overlap, solve_may_share_memory};
 use crate::raw::RawArray;
@@ -99,16 +100,6 @@ fn size_in_order(shape: &[isize]) -> Option<isize> {
     Some(size)
 }
 
-/// The dtype of new arrays for elements of `dtype`: empty strings get room for
-/// one character (`PyArray_NewFromDescr`).
-fn dtype_of_new(dtype: &DType) -> DType {
-    match dtype.num() {
-        TypeNum::String if dtype.itemsize() == 0 => dtype.with_itemsize(1),
-        TypeNum::Unicode if dtype.itemsize() == 0 => dtype.with_itemsize(4),
-        _ => dtype.clone(),
-    }
-}
-
 /// Whether writing to one array may change the other, going by a quick check
 /// that errs on the safe side.
 fn shares_memory(a: &RawArray, b: &RawArray) -> bool {
@@ -120,6 +111,7 @@ mod tests {
     use super::testing::*;
     use super::*;
     use crate::alloc::Allocated;
+    use crate::dtype::DType;
     use crate::flags::ClipMode;
 
     /// There are no arrays of empty strings except for views, so whatever is

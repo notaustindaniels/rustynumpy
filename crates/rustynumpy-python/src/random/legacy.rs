@@ -1,6 +1,6 @@
 //! `RandomState` and the functions that use its global instance: `mtrand.pyx`.
 
-use super::draw::{Param, distribution, draw, fill, given};
+use super::draw::{distribution, fill, given};
 use super::generator::{as_python_type, check_pvals, unsupported_dtype};
 use super::integers::{self, Method};
 use super::sampling::{
@@ -64,15 +64,11 @@ fn reset_gauss(slf: &Obj<'_>) -> PyResult<()> {
     })
 }
 
-fn is_mt19937(bit_generator: &Obj<'_>) -> PyResult<bool> {
-    bit_generator.is_instance(&bitgens::MT19937.bind(bit_generator.py()))
-}
-
 fn seed<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let py = slf.py();
     let ([], [seed]) = args.parse_cython("seed", [], ["seed"])?;
     let bit_generator = state(slf).bit_generator(py);
-    if !is_mt19937(&bit_generator)? {
+    if !bitgens::MT19937.is_type_of(&bit_generator) {
         return Err(PyTypeError::new_err(
             "can only re-seed a MT19937 BitGenerator",
         ));
@@ -135,7 +131,7 @@ fn get_state<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     if !legacy {
         return Ok(st);
     }
-    if !is_mt19937(&bit_generator)? {
+    if !bitgens::MT19937.is_type_of(&bit_generator) {
         return Err(PyValueError::new_err(
             "legacy can only be True when the underlying bitgenerator is an instance of MT19937.",
         ));
@@ -360,20 +356,7 @@ distribution!(geometric(p: BoundedGt01); Plain => |rng| legacy_random_geometric(
 distribution!(logseries(p: BoundedLt01); Plain => |rng| legacy_logseries(rng, p));
 
 fn binomial<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    let ([n, p], [size]) = args.parse_cython("binomial", ["n", "p"], ["size"])?;
-    let params = [
-        Param::new(p, "p", Constraint::Bounded01),
-        Param::int64(n, "n", Constraint::LegacyNonNegativeInboundsLong),
-    ];
-    let source = Cached(state(slf));
-    draw(
-        args.py(),
-        &source,
-        size,
-        None,
-        params,
-        |(rng, cache), [p, n]| legacy_random_binomial(rng, p.f(), n.i(), cache),
-    )
+    sampling::binomial(slf, args, true)
 }
 
 fn hypergeometric<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
@@ -450,7 +433,7 @@ fn global_seed<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>>
     let seed = seed.unwrap_or(&none);
     let rand = global(py)?;
     let bit_generator = rand.getattr("_bit_generator")?;
-    if is_mt19937(&bit_generator)? {
+    if bitgens::MT19937.is_type_of(&bit_generator) {
         return rand.call_method1("seed", (seed,));
     }
     let state = bit_generator.get_type().call1((seed,))?.getattr("state")?;
@@ -466,7 +449,7 @@ fn global_bit_generator<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<
 fn set_global_bit_generator<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let ([bitgen], []) = args.parse_cython("set_bit_generator", ["bitgen"], [])?;
     let rand = global(py)?;
-    if !rand.is_instance(&RANDOM_STATE.bind(py))? {
+    if !RANDOM_STATE.is_type_of(&rand) {
         return Err(PyTypeError::new_err(format!(
             "Cannot convert {} to {}",
             rand.get_type().name()?,

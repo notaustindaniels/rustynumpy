@@ -32,11 +32,7 @@ fn running_totals() {
         along("add", 2),
         "AxisError: axis 2 is out of bounds for array of dimension 2"
     );
-    assert_eq!(
-        along("less", 1),
-        "TypeError: No loop matching the specified signature and casting was found for \
-         ufunc less"
-    );
+    assert!(says_no_loop("less", &along("less", 1)));
     let args = AccumulateArgs {
         axes: ReduceAxes::All,
         ..AccumulateArgs::new(&a)

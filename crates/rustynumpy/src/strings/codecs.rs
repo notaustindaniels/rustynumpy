@@ -185,7 +185,8 @@ fn decode_one(bytes: &[u8], options: &Codec) -> engine::Result<Vec<u32>> {
         position = range.end;
         match options.errors {
             OnError::Strict => {
-                return Err(undecodable(options.encoding.name(), bytes, range, reason));
+                let byte = bytes[range.start];
+                return Err(undecodable(options.encoding.name(), byte, range, reason));
             }
             OnError::Ignore => {}
             OnError::Replace => text.push(char::REPLACEMENT_CHARACTER.into()),

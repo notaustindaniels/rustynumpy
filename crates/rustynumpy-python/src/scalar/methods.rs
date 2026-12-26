@@ -3,6 +3,7 @@
 use super::api::{Number, data_of, descr_of, from_memory, number_of, unwrap_0d, value_descr};
 use super::{COMPLEX_FLOATING, VoidScalarObject, typenum_of};
 use crate::array::ctors::{from_scalar, new_copy};
+use crate::array::pickle::pickles_as_list;
 use crate::array::{self, ARRAY_TYPE, element};
 use crate::descr::construct::from_object;
 use crate::docs;
@@ -15,13 +16,10 @@ use crate::support::py_type_name;
 use pyo3::basic::CompareOp;
 use pyo3::exceptions::*;
 use pyo3::types::{PyComplex, PyInt};
-use rustynumpy_core::dtype::ItemFlags;
 use rustynumpy_core::transfer;
 
 pub fn generic_methods() -> *mut ffi::PyMethodDef {
     let methods = methods!(PyAny {
-        "tolist" => tolist,
-        "item" => item,
         "tobytes" => tobytes,
         "tofile" => tofile,
         "byteswap" => byteswap,
@@ -30,15 +28,6 @@ pub fn generic_methods() -> *mut ffi::PyMethodDef {
         "setfield" => setfield,
         "copy" => copy,
         "resize" => resize,
-        "__array__" => get_array,
-        "__array_wrap__" => array_wrap,
-        "__deepcopy__" => deepcopy,
-        "__reduce__" => reduce,
-        "__setstate__" => setstate,
-        "dumps" => dumps,
-        "dump" => dump,
-        "fill" => fill,
-        "transpose" => transpose,
         "take" => take,
         "put" => put,
         "repeat" => repeat,
@@ -51,16 +40,12 @@ pub fn generic_methods() -> *mut ffi::PyMethodDef {
         "reshape" => reshape,
         "squeeze" => squeeze,
         "view" => view,
-        "swapaxes" => swapaxes,
         "max" => max,
         "min" => min,
         "mean" => mean,
         "trace" => trace,
         "diagonal" => diagonal,
         "clip" => clip,
-        "conj" => conj,
-        "conjugate" => conjugate,
-        "nonzero" => nonzero,
         "std" => std,
         "var" => var,
         "sum" => sum,
@@ -73,10 +58,26 @@ pub fn generic_methods() -> *mut ffi::PyMethodDef {
         "flatten" => flatten,
         "ravel" => ravel,
         "round" => round,
-        "__format__" => super::text::format,
         "setflags" => setflags,
         "__array_namespace__" => array_namespace,
         "to_device" => to_device,
+    } positional {
+        "tolist" => tolist,
+        "item" => item,
+        "__array__" => get_array,
+        "__array_wrap__" => array_wrap,
+        "__deepcopy__" => deepcopy,
+        "__reduce__" => reduce,
+        "__setstate__" => setstate,
+        "dumps" => dumps,
+        "dump" => dump,
+        "fill" => fill,
+        "transpose" => transpose,
+        "swapaxes" => swapaxes,
+        "conj" => conj,
+        "conjugate" => conjugate,
+        "nonzero" => nonzero,
+        "__format__" => super::text::format,
     } none {
         "__sizeof__" => sizeof,
         "__copy__" => shallow_copy,
@@ -279,13 +280,9 @@ fn forward<'py>(
 }
 
 macro_rules! forwarded {
-    ($($name:ident)* ; positional: $($positional:ident)*) => {
+    ($($name:ident)*) => {
         $(pub fn $name<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
             forward(slf, args, intern!(slf.py(), stringify!($name)))
-        })*
-        $(pub fn $positional<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-            args.no_keywords(concat!("generic.", stringify!($positional)))?;
-            forward(slf, args, intern!(slf.py(), stringify!($positional)))
         })*
     };
 }
@@ -293,8 +290,7 @@ macro_rules! forwarded {
 forwarded! {
     tobytes tofile astype getfield copy resize take put repeat choose sort argsort searchsorted argmax argmin
     reshape squeeze view max min mean trace diagonal clip std var sum cumsum prod cumprod all any compress flatten
-    ravel round;
-    positional: tolist fill transpose swapaxes conj conjugate nonzero
+    ravel round tolist fill transpose swapaxes conj conjugate nonzero
 }
 
 pub fn item<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
@@ -316,7 +312,6 @@ pub fn item<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
             _ => {}
         }
     }
-    args.no_keywords("generic.item")?;
     forward(slf, args, intern!(py, "item"))
 }
 
@@ -342,7 +337,6 @@ pub fn setfield<'py>(_slf: &Obj<'py>, _args: &Args<'_, 'py>) -> PyResult<Obj<'py
 }
 
 pub fn get_array<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    args.no_keywords("generic.__array__")?;
     args.between("__array__", 0, 1)?;
     let descr = args
         .positional
@@ -353,7 +347,7 @@ pub fn get_array<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>
 }
 
 pub fn array_wrap<'py>(_slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    match array::methods::array_wrap_args(args, "generic.__array_wrap__", true)? {
+    match array::methods::array_wrap_args(args, true)? {
         (array, true) => unwrap_0d(array.clone()),
         (array, false) => Ok(array.clone().into_any()),
     }
@@ -389,7 +383,6 @@ pub fn shallow_copy<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
 }
 
 pub fn deepcopy<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    args.no_keywords("generic.__deepcopy__")?;
     if is_void(slf) || args.positional.len() != 1 {
         return forward(slf, args, intern!(slf.py(), "__deepcopy__"));
     }
@@ -397,13 +390,12 @@ pub fn deepcopy<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>>
 }
 
 /// Pickles a scalar as its dtype and bytes.
-pub fn reduce<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
+pub fn reduce<'py>(slf: &Obj<'py>, _args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let py = slf.py();
-    args.no_keywords("generic.__reduce__")?;
     let scalar = imported!(py, "._core._multiarray_umath", "scalar")?;
     let descr = value_descr(slf)?;
     let dtype = descr.dtype();
-    let value = if dtype.flags().contains(ItemFlags::LIST_PICKLE) {
+    let value = if pickles_as_list(dtype) {
         from_scalar(slf, None)?.into_any()
     } else {
         // SAFETY: the value of the scalar has this size.
@@ -418,19 +410,16 @@ pub fn reduce<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     Ok((scalar, (descr, value)).into_pyobject(py)?.into_any())
 }
 
-pub fn setstate<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    args.no_keywords("generic.__setstate__")?;
+pub fn setstate<'py>(slf: &Obj<'py>, _args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     Ok(slf.py().None().into_bound(slf.py()))
 }
 
 pub fn dumps<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    args.no_keywords("generic.dumps")?;
     args.exactly::<0>("")?;
     imported!(slf.py(), "._core._methods", "_dumps")?.call1((slf, 2))
 }
 
 pub fn dump<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    args.no_keywords("generic.dump")?;
     let [file] = args.exactly("dump")?;
     imported!(slf.py(), "._core._methods", "_dump")?.call1((slf, file, 2))?;
     Ok(slf.py().None().into_bound(slf.py()))
@@ -629,24 +618,19 @@ pub fn complex<'py>(slf: &Obj<'py>, _args: &Args<'_, 'py>) -> PyResult<Obj<'py>>
     }
 }
 
-fn alias<'py>(cls: &Bound<'py, PyType>, item: &Obj<'py>) -> PyResult<Obj<'py>> {
+/// `np.bool[...]` and `np.datetime64[...]`
+pub fn generic_alias<'py>(cls: &Bound<'py, PyType>, item: &Obj<'py>) -> PyResult<Obj<'py>> {
     // SAFETY: returns a new reference or fails.
     unsafe {
         Bound::from_owned_ptr_or_err(cls.py(), ffi::Py_GenericAlias(cls.as_ptr(), item.as_ptr()))
     }
 }
 
-/// `np.bool[...]` and `np.datetime64[...]`
-pub fn generic_alias<'py>(cls: &Bound<'py, PyType>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    alias(cls, args.one("__class_getitem__")?)
-}
-
 /// `np.floating[...]` and other abstract types.
 pub fn abstract_class_getitem<'py>(
     cls: &Bound<'py, PyType>,
-    args: &Args<'_, 'py>,
+    item: &Obj<'py>,
 ) -> PyResult<Obj<'py>> {
-    let item = args.one("number.__class_getitem__")?;
     let given = item.cast::<PyTuple>().map_or(1, |items| items.len());
     let expected = if cls.is_subclass(&COMPLEX_FLOATING.bind(cls.py()))? {
         2
@@ -660,15 +644,14 @@ pub fn abstract_class_getitem<'py>(
             py_type_name(cls)
         )));
     }
-    alias(cls, item)
+    generic_alias(cls, item)
 }
 
 /// `np.float64[...]` and other types that say all there is to say.
 pub fn concrete_class_getitem<'py>(
     cls: &Bound<'py, PyType>,
-    args: &Args<'_, 'py>,
+    _item: &Obj<'py>,
 ) -> PyResult<Obj<'py>> {
-    args.one("__class_getitem__")?;
     Err(PyTypeError::new_err(format!(
         "There are no type variables left in {}",
         py_type_name(cls)

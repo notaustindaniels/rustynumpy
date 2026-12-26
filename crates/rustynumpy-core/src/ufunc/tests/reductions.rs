@@ -287,11 +287,7 @@ fn unsuitable_ufuncs() {
         of("matmul"),
         "RuntimeError: Reduction not defined on ufunc with signature"
     );
-    assert_eq!(
-        of("less"),
-        "TypeError: No loop matching the specified signature and casting was found for \
-         ufunc less"
-    );
+    assert!(says_no_loop("less", &of("less")));
     assert_eq!(
         of("ldexp"),
         "TypeError: ufunc 'ldexp' not supported for the input types, and the inputs \

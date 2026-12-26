@@ -133,8 +133,7 @@ pub fn typenum_of(obj: &Obj<'_>) -> Option<TypeNum> {
 /// Whether an object is an array scalar (`PyArray_IsScalar(obj, Generic)`).
 #[inline]
 pub fn is_scalar(obj: &Obj<'_>) -> bool {
-    // SAFETY: valid pointers.
-    unsafe { ffi::PyObject_TypeCheck(obj.as_ptr(), GENERIC.as_ptr()) != 0 }
+    GENERIC.is_type_of(obj)
 }
 
 /// Address of the value inside a scalar object (`scalar_value`). For `bytes_`

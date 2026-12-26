@@ -327,7 +327,7 @@ impl PreparedReduce<'_> {
                 let initial = initial.raw();
                 // SAFETY: the iterator's result array is writable.
                 unsafe {
-                    transfer::assign_scalar(
+                    transfer::repeat_scalar(
                         result,
                         &initial.dtype,
                         initial.data,

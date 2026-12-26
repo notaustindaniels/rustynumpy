@@ -26,7 +26,7 @@ use rnp_datetime::meta::DatetimeMetaData;
 /// the generic unit.
 pub fn requested_class(dtype: &DType) -> Option<TypeNum> {
     let is_generic = |meta: DatetimeMeta| meta.unit == DatetimeUnit::Generic;
-    (dtype.is_unsized() || dtype.datetime_meta().is_some_and(is_generic)).then(|| dtype.num())
+    (dtype.looks_unsized() || dtype.datetime_meta().is_some_and(is_generic)).then(|| dtype.num())
 }
 
 /// The dtype that `array` gets when it is converted to `requested`, which may leave

@@ -18,6 +18,7 @@ use super::algorithms::{
 };
 use super::functions::{functions, imports::*};
 use super::polyutils::mapdomain;
+use super::solving;
 use super::{Chebyshev, Domain};
 use crate::args::options::unexpected;
 use crate::{IntoValue, Value};
@@ -166,6 +167,7 @@ functions! {
     chebint = [0.5, -0.5, 0.5, 0.5];
     chebfromroots = [-0.5, 0.0, 0.5];
     chebcompanion = [[0.0, 0.471], [0.707, -0.333]];
+    chebroots chebfit chebfit_full;
     chebtrim;
 }
 
@@ -238,8 +240,8 @@ pub fn chebinterpolate<V: IntoValue>(
 }
 
 /// `np.polynomial.chebyshev.chebgauss(deg)`: points and weights for the integral of a function
-/// times [`chebweight`] from -1 to 1 (Gauss-Chebyshev quadrature). It is exact for polynomials up to
-/// the degree `2 * deg - 1`.
+/// times [`chebweight`] from -1 to 1 (Gauss-Chebyshev quadrature). It is exact for polynomials up
+/// to the degree `2 * deg - 1`.
 ///
 /// ```
 /// # use rustynumpy as np;

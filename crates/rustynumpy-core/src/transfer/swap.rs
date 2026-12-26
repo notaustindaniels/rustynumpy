@@ -96,7 +96,7 @@ pub(crate) unsafe fn swap_run(dtype: &DType, data: *mut u8, step: isize, n: usiz
         return outcome;
     }
     let unit = order_unit(dtype);
-    if unit == 1 {
+    if unit == 1 || size == 0 {
         return Ok(());
     }
     // SAFETY: guaranteed by the caller.
@@ -187,6 +187,12 @@ mod tests {
             swapped(&both_at_0([&i2, &i4]), &[1], &[4])[..5],
             [3, 2, 0, 1, 4]
         );
+
+        // Nor does text without characters.
+        let dt = |text: &str| DType::parse(text).unwrap();
+        let fields = [("a", dt("U0")), ("b", dt("i2")), ("c", dt("U"))];
+        let dtype = DType::structured(fields, false).unwrap();
+        assert_eq!(swapped(&dtype, &[2], &[2])[..5], [1, 0, 3, 2, 4]);
 
         // One that cannot be swapped does not matter for the others.
         let texts = DType::subarray(DType::vstring(VStringInfo::default()), &[1]).unwrap();

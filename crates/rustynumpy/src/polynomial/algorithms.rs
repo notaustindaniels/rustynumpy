@@ -268,8 +268,8 @@ pub fn vandernd<B: Rules, const N: usize>(
     Ok(product.reshape(shape)?.into_owned())
 }
 
-/// Calls a function with the coefficients, after the axis of the degrees was moved to the front, and
-/// moves it back in the result.
+/// Calls a function with the coefficients, after the axis of the degrees was moved to the front,
+/// and moves it back in the result.
 fn along(c: &ArrayView<'_>, axis: isize, f: impl FnOnce(Array) -> Result<Array>) -> Result<Array> {
     let c = coefficients(c.clone())?;
     let axis = normalize_axis(axis, c.ndim())?;
@@ -385,7 +385,7 @@ pub fn companion<B: Rules>(c: &ArrayView<'_>) -> Result<Array> {
     }
 }
 
-fn single_root<B: Rules>(c: &Array) -> Result<Array> {
+pub fn single_root<B: Rules>(c: &Array) -> Result<Array> {
     Ok(B::single_root(c.get(..1)?, c.get(1..)?))
 }
 

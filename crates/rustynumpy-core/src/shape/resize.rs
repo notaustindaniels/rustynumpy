@@ -69,6 +69,11 @@ impl Resize {
         self.old_nbytes != self.nbytes
     }
 
+    /// How many bytes the elements need afterwards.
+    pub fn nbytes(&self) -> usize {
+        self.nbytes
+    }
+
     /// Does it. Surplus elements are released, and new ones are zero.
     ///
     /// `realloc` works like the C function: It gets the memory of the array and the number of
@@ -87,11 +92,39 @@ impl Resize {
             // SAFETY: guaranteed by the caller.
             unsafe { self.move_memory(array, realloc)? };
         }
+        self.describe(array);
+        Ok(())
+    }
+
+    /// Gives an array the new shape. Its memory must already have the new size.
+    pub fn describe(&self, array: &mut RawArray) {
         array.shape = self.shape.clone();
         array.strides = self.strides.clone();
         if !self.shape.is_empty() {
             // NumPy forgets about this if there are no axes left.
             array.set_order(self.order);
+        }
+    }
+
+    /// Fills the elements that the array did not have before with zeros.
+    ///
+    /// # Safety
+    /// `array` must be the array that this was made for, but with writable memory for
+    /// [`nbytes`](Resize::nbytes) bytes, and no elements in the ones that are new.
+    pub unsafe fn fill_added(&self, array: &RawArray) -> Result<()> {
+        let (old, new) = (self.old_nbytes, self.nbytes);
+        if new <= old {
+            return Ok(());
+        }
+        // SAFETY: guaranteed by the caller.
+        unsafe {
+            let added = array.data.add(old);
+            added.write_bytes(0, new - old);
+            if array.is_writeable() {
+                let shape = [((new - old) / array.itemsize()) as isize];
+                let dtype = array.dtype.clone();
+                refs::zero_fill(&RawArray::contiguous(added, &shape, dtype, true))?;
+            }
         }
         Ok(())
     }
@@ -122,16 +155,7 @@ impl Resize {
                 return Err(Error::memory("cannot allocate memory for array"));
             }
             array.data = data;
-            if new > old {
-                let added = data.add(old);
-                added.write_bytes(0, new - old);
-                if array.is_writeable() {
-                    let shape = [((new - old) / itemsize) as isize];
-                    let dtype = array.dtype.clone();
-                    refs::zero_fill(&RawArray::contiguous(added, &shape, dtype, true))?;
-                }
-            }
+            self.fill_added(array)
         }
-        Ok(())
     }
 }

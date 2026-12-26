@@ -80,6 +80,15 @@ KINDS = {
     "low": "0 -1 -2.5 0.0 0.5 -1e10",
     "high": "1 1.5 2 1e10 3 0.5",
 }
+# Anything between: the smallest and the largest power of ten, or bounds for even distributions.
+RANGES = {
+    "real": (-20, 20), "probability": (0, 1), "success": (0.001, 1), "series": (0, 0.9999), "trials": (0, 300), "few": (0, 40),
+    "left": (-2, 0), "mode": (0, 1), "right": (1, 3), "low": (-5, 1), "high": (1, 5),
+}  # fmt: skip
+POWERS = {
+    "positive": (-3, 3), "scale": (-3, 3), "nonc": (-2, 2), "lam": (-2, 4), "kappa": (-7, 7), "small_kappa": (-7, 6),
+    "exponent": (0.02, 3), "small_exponent": (0.02, 2),
+}  # fmt: skip
 ODD_NUMBERS = ["-1", "-0.0", "0", "2", "1.5", "-2.5", "np.nan", "-np.inf", "-1e308"]
 HUGE_NUMBERS = ["np.inf", "1e308", "2**63", "10**400", "2**62"]
 ODD_OBJECTS = ["None", "'a'", "'1.5'", "1j", "True", "[]", "[[]]", "{}", "np.array(0.5, dtype=object)", "np.array('x')",
@@ -347,7 +356,12 @@ def parameter(rng, kind, shape, odd=0.05):
     """An argument for a parameter: a number or an array that broadcasts to a shape."""
 
     def number():
-        return choose(rng, KINDS[kind])
+        if rng.random() < 0.7:
+            return choose(rng, KINDS[kind])
+        if kind in POWERS:
+            return f"{10 ** rng.uniform(*POWERS[kind]):.4g}"
+        low, high = RANGES[kind]
+        return str(rng.randint(low, high)) if kind in ("trials", "few") else f"{rng.uniform(low, high):.4g}"
 
     if rng.random() < odd:
         text = rng.choice(ODD_NUMBERS if kind.startswith("small") else ODD_NUMBERS + HUGE_NUMBERS)
@@ -420,6 +434,10 @@ def draws(rng, target, table):
     calls = [distribution(rng, target, table) for _ in range(rng.randint(2, 3))]
     if rng.random() < 0.3:
         calls = [calls[0]] * 2
+    elif target == "r" and rng.random() < 0.3:
+        # Both kinds of generators can use the same bit generator.
+        calls.insert(1, distribution(rng, "np.random.RandomState(r._bit_generator)", LEGACY))
+        calls.insert(1, distribution(rng, "np.random.Generator(r._bit_generator)", GENERATOR))
     return "\n".join(f"x{i} = {call}" for i, call in enumerate(calls))
 
 
@@ -651,6 +669,7 @@ def generator_case(rng):
     """What `Generator` and `default_rng` do besides drawing."""
     draw = rng.choice(["integers(100, dtype=np.uint8)", "normal(size=2)", "random(3, dtype=np.float32)", "integers(10, size=3)"])
     r = f"r = {generator(rng)}\nr.random(dtype=np.float32)\n"
+    replaced = rng.choice(["bit_generator", "_bit_generator", "random", "other"])
     return rng.choice([
         f"{r}c = r.spawn({v.mostly(rng, ['2', '1', '0', 'np.int64(2)'], ['-1', '1.5', 'None', '2**40'], 0.2)})\n[x.{draw} for x in c]",
         f"{r}import pickle\nc = pickle.loads(pickle.dumps(r))\nc.{draw}, r.{draw}",
@@ -658,7 +677,8 @@ def generator_case(rng):
         f"{r}str(r), repr(r).split(' at ')[0], r.__reduce__(), r.__getstate__(), r._poisson_lam_max",
         f"{r}r.__setstate__({rng.choice(['r.bit_generator.state', 'None', '{}'])})",
         f"{r}r.bit_generator, r._bit_generator is r.bit_generator, np.random.default_rng(r) is r",
-        f"{r}r.{rng.choice(['bit_generator', '_bit_generator', 'random', 'other'])} = np.random.SFC64(3)\nr.{draw}",
+        # NumPy goes on to use the old bit generator, and does not keep it alive.
+        f"{r}b = r.bit_generator\nr.{replaced} = np.random.SFC64(3)\nr.{draw}",
         f"c = np.random.default_rng({seed(rng, 0.2)})\nc.{draw}",
         f"b = {bit_generator(rng)}\nc = np.random.default_rng(b)\nc.{draw}, c.bit_generator is b",
         f"c = np.random.default_rng(np.random.RandomState({legacy_seed(rng)}))\nc.{draw}",

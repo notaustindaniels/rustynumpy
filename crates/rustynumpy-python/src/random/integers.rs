@@ -2,8 +2,8 @@
 
 use super::draw::{empty, given, incompatible_size};
 use super::state::{Source, session};
-use super::{OrRaiseRandom, any_of, dtype_of, is_empty_size, np};
-use crate::array::ctors::{as_array_of, ensure_array, new_like};
+use super::{Checked, OrRaiseRandom, any_of, dtype_of, is_empty_size, np};
+use crate::array::ctors::{as_array_of, changed_by_finalize, ensure_array, new_like};
 use crate::array::element::for_each;
 use crate::prelude::*;
 use crate::scalar;
@@ -213,11 +213,12 @@ fn rand_broadcast<'py, T: RandomInt, S: Source<Rng = CBitGen>>(
             return Err(no_values(&low)?);
         }
         let flags = ArrayFlags::ALIGNED | ArrayFlags::FORCECAST;
-        let to_words = |array: &Arr<'py>| as_array_of(array, &dtype_of::<i64>(), flags);
+        let to_words =
+            |array: &Arr<'py>| as_array_of(array, &dtype_of::<i64>(), flags).map(Checked::new);
         (to_words(&low)?, to_words(&high)?)
     } else {
         let low = if is_in_range(&low) {
-            as_array_of(&low, &dtype, ArrayFlags::ALIGNED)?
+            Checked::new(as_array_of(&low, &dtype, ArrayFlags::ALIGNED)?)
         } else {
             exact_integers(&low, &dtype, |low| {
                 if (min..=max).contains(&low) {
@@ -228,14 +229,14 @@ fn rand_broadcast<'py, T: RandomInt, S: Source<Rng = CBitGen>>(
             })?
         };
         let high = if is_in_range(&high) {
-            as_array_of(&high, &dtype, ArrayFlags::ALIGNED)?
+            Checked::new(as_array_of(&high, &dtype, ArrayFlags::ALIGNED)?)
         } else {
             let high = exact_integers(&high, &dtype, |high| {
                 let last = high.saturating_sub(is_open as i128);
                 if last > max {
                     Err(out_of_bounds("high"))
                 } else if last < min {
-                    Err(no_values(&low)?)
+                    Err(no_values(&low.array)?)
                 } else {
                     Ok(last)
                 }
@@ -244,13 +245,13 @@ fn rand_broadcast<'py, T: RandomInt, S: Source<Rng = CBitGen>>(
             high
         };
         let is_empty = if is_open { "greater_equal" } else { "greater" };
-        if any_of(is_empty, &low, &high)? {
-            return Err(no_values(&low)?);
+        if any_of(is_empty, &low.array, &high.array)? {
+            return Err(no_values(&low.array)?);
         }
         (low, high)
     };
 
-    let (low_raw, high_raw) = (low.raw().detached(), high.raw().detached());
+    let (low_raw, high_raw) = (low.layout, high.layout);
     let result = match size {
         Some(size) => empty(size, &dtype)?,
         None => {
@@ -304,13 +305,16 @@ fn exact_integers<'py>(
     array: &Arr<'py>,
     dtype: &DType,
     convert: impl Fn(i128) -> PyResult<i128>,
-) -> PyResult<Arr<'py>> {
-    let result = new_like(array, Order::Keep, Some(dtype), None, true)?;
-    let mut target = result.data().cast::<u64>();
-    let descr = array.descr();
-    for_each(&array.raw().detached(), |ptr| {
+) -> PyResult<Checked<'py>> {
+    let result = Checked::new(new_like(array, Order::Keep, Some(dtype), None, true)?);
+    let (descr, source) = (array.descr().clone(), array.raw().detached());
+    if result.layout.size() != source.size() || result.layout.dtype != *dtype {
+        return Err(changed_by_finalize(&result.array));
+    }
+    let mut target = result.layout.data.cast::<u64>();
+    for_each(&source, |ptr| {
         // SAFETY: an element of the array, which is alive.
-        let element = unsafe { scalar::api::from_memory(ptr, descr, None)? };
+        let element = unsafe { scalar::api::from_memory(ptr, &descr, None)? };
         let value = convert(to_integer(&element)?)?;
         // SAFETY: the new array has as many elements and is contiguous.
         unsafe {

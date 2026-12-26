@@ -1,11 +1,11 @@
 //! `np.polynomial`.
 
 use np::polynomial::{
-    Chebyshev, Domain, Hermite, HermiteE, Integ, Laguerre, Legendre, Linspace, Polynomial,
-    PrintStyle, chebyshev::*, hermite::*, hermite_e::*, laguerre::*, legendre::*, polynomial::*,
-    polyutils,
+    Chebyshev, Domain, Fit, FitStatus, Hermite, HermiteE, Integ, Laguerre, Legendre, Linspace,
+    Polynomial, PrintStyle, chebyshev::*, hermite::*, hermite_e::*, laguerre::*, legendre::*,
+    polynomial::*, polyutils,
 };
-use np::polynomial::{Der, Int, Val};
+use np::polynomial::{Der, Int, Polyfit, Val};
 use rustynumpy as np;
 
 /// The results of a function of all six modules: `each!(add(&a, &b))`.
@@ -53,6 +53,11 @@ macro_rules! each {
     };
     (line $args:tt) => { each!(@$args polyline chebline legline lagline hermline hermeline) };
     (trim $args:tt) => { each!(@$args polytrim chebtrim legtrim lagtrim hermtrim hermetrim) };
+    (roots $args:tt) => { each!(@$args polyroots chebroots legroots lagroots hermroots hermeroots) };
+    (fit $args:tt) => { each!(@$args polyfit chebfit legfit lagfit hermfit hermefit) };
+    (fit_full $args:tt) => {
+        each!(@$args polyfit_full chebfit_full legfit_full lagfit_full hermfit_full hermefit_full)
+    };
     (@$args:tt $($function:ident)*) => { [$($function $args),*] };
 }
 
@@ -952,4 +957,174 @@ fn texts() {
         "[str(C([1, 2])) for C in classes]",
         classes!(C => C::new([1, 2], ())?.to_string()),
     );
+}
+
+#[test]
+fn roots() {
+    let t = test!(roots);
+    let c = t.given("c = rng.normal(size=6)");
+    let real = t.given("real = np.array([-3, 1, 4], 'f4')");
+    let complex = t.given("complex = np.array([1 + 2j, 3, 4j])");
+    t.check_close("each('roots', c)", each!(roots(&c)));
+    t.check_close("each('roots', real)", each!(roots(&real)));
+    t.check_close("each('roots', complex)", each!(roots(&complex)));
+    t.check("each('roots', [1, 2])", each!(roots([1, 2])));
+    t.check("each('roots', [1, 0])", each!(roots([1, 0])));
+    t.check("each('roots', [0])", each!(roots([0])));
+    for result in each!(roots([1.0, f64::NAN, 1.0])) {
+        t.fails("each('roots', [1, np.nan, 1])", result);
+    }
+    t.check_close(
+        "[C(c, [0, 2]).roots() for C in classes]",
+        classes!(C => C::new(&c, [0, 2])?.roots()?),
+    );
+}
+
+#[test]
+fn quadratures() {
+    let t = test!(quadratures);
+    t.check_close("np.polynomial.legendre.leggauss(1)", leggauss(1));
+    t.check_close("np.polynomial.legendre.leggauss(20)", leggauss(20));
+    t.fails("np.polynomial.legendre.leggauss(0)", leggauss(0));
+    t.check_close("np.polynomial.laguerre.laggauss(1)", laggauss(1));
+    t.check_close("np.polynomial.laguerre.laggauss(20)", laggauss(20));
+    t.fails("np.polynomial.laguerre.laggauss(-1)", laggauss(-1));
+    t.check_close("np.polynomial.hermite.hermgauss(1)", hermgauss(1));
+    t.check_close("np.polynomial.hermite.hermgauss(21)", hermgauss(21));
+    t.fails("np.polynomial.hermite.hermgauss(0)", hermgauss(0));
+    t.check_close("np.polynomial.hermite_e.hermegauss(1)", hermegauss(1));
+    t.check_close("np.polynomial.hermite_e.hermegauss(21)", hermegauss(21));
+    t.fails("np.polynomial.hermite_e.hermegauss(0)", hermegauss(0));
+}
+
+fn status(result: np::Result<(np::Array, FitStatus)>) -> impl crate::harness::Actual {
+    result.map(|(coef, status)| {
+        let FitStatus {
+            residuals,
+            rank,
+            singular_values,
+            rcond,
+            ..
+        } = status;
+        (coef, (residuals, rank, singular_values, rcond))
+    })
+}
+
+#[test]
+fn fits() {
+    let t = test!(fits);
+    let x = t.given("x = np.linspace(-1, 2, 12)");
+    let y = t.given("y = np.exp(x)");
+    let columns = t.given("columns = rng.normal(size=(12, 3))");
+    let w = t.given("w = rng.uniform(1, 2, size=12)");
+    t.check_close("each('fit', x, y, 3)", each!(fit(&x, &y, 3, ())));
+    t.check_close("each('fit', x, y, 0)", each!(fit(&x, &y, 0, ())));
+    t.check_close(
+        "each('fit', x, columns, 2)",
+        each!(fit(&x, &columns, 2, ())),
+    );
+    t.check_close("each('fit', x, y, [3, 1])", each!(fit(&x, &y, [3, 1], ())));
+    t.check_close(
+        "each('fit', x, columns, [0, 3])",
+        each!(fit(&x, &columns, [0, 3], ())),
+    );
+    t.check_close(
+        "each('fit', x, y, 3, w=w)",
+        each!(fit(&x, &y, 3, Polyfit::new().w(&w))),
+    );
+    t.check_close(
+        "each('fit', x, columns, 3, w=w)",
+        each!(fit(&x, &columns, 3, Polyfit::new().w(&w))),
+    );
+    t.check_close("each('fit', x, y, 3, 0.2)", each!(fit(&x, &y, 3, 0.2)));
+    t.check_close(
+        "each('fit', x, y * 1j, 2)",
+        each!(fit(&x, &y * np::complex128::new(0.0, 1.0), 2, ())),
+    );
+    t.check_close(
+        "each('fit', x.astype('f4'), y.astype('f4'), 2)",
+        each!(fit(x.astype("f4").unwrap(), y.astype("f4").unwrap(), 2, ())),
+    );
+    t.check_close(
+        "[(c, tuple(s)) for c, s in each('fit', x, y, 3, full=True)]",
+        each!(fit_full(&x, &y, 3, ())).map(status),
+    );
+    t.check_close(
+        "[(c, tuple(s)) for c, s in each('fit', x[:2], y[:2], 1, full=True, rcond=0.5)]",
+        each!(fit_full(x.get(..2).unwrap(), y.get(..2).unwrap(), 1, 0.5)).map(status),
+    );
+    let ((), warnings) = np::warnings::catch(|| {
+        t.check_close(
+            "each('fit', x[:2], y[:2], 3)",
+            each!(fit(x.get(..2).unwrap(), y.get(..2).unwrap(), 3, ())),
+        );
+    });
+    assert_eq!(warnings.len(), 6);
+    assert_eq!(warnings[0].message, "The fit may be poorly conditioned");
+}
+
+#[test]
+fn errors_of_fits() {
+    let t = test!(errors_of_fits);
+    let none = [0.0; 0];
+    for result in each!(fit([1, 2], [1, 2], -1, ())) {
+        t.fails("each('fit', [1, 2], [1, 2], -1)", result);
+    }
+    for result in each!(fit([1, 2], [1, 2], none, ())) {
+        t.fails("each('fit', [1, 2], [1, 2], [])", result);
+    }
+    for result in each!(fit([1, 2], [1, 2], 1.5, ())) {
+        t.fails("each('fit', [1, 2], [1, 2], 1.5)", result);
+    }
+    for result in each!(fit([[1, 2]], [1, 2], 1, ())) {
+        t.fails("each('fit', [[1, 2]], [1, 2], 1)", result);
+    }
+    for result in each!(fit(none, [1, 2], 1, ())) {
+        t.fails("each('fit', [], [1, 2], 1)", result);
+    }
+    for result in each!(fit([1, 2], 1, 1, ())) {
+        t.fails("each('fit', [1, 2], 1, 1)", result);
+    }
+    for result in each!(fit([1, 2], [1, 2, 3], 1, ())) {
+        t.fails("each('fit', [1, 2], [1, 2, 3], 1)", result);
+    }
+    for result in each!(fit([1, 2], [1, 2], 1, Polyfit::new().w(1))) {
+        t.fails("each('fit', [1, 2], [1, 2], 1, w=1)", result);
+    }
+    for result in each!(fit([1, 2], [1, 2], 1, Polyfit::new().w([1]))) {
+        t.fails("each('fit', [1, 2], [1, 2], 1, w=[1])", result);
+    }
+}
+
+#[test]
+fn fits_of_classes() {
+    let t = test!(fits_of_classes);
+    let x = t.given("x = np.linspace(0, 5, 12)");
+    let y = t.given("y = np.exp(x)");
+    t.check_close(
+        "[(p.coef, p.domain, p.window, p.symbol) for p in [C.fit(x, y, 3) for C in classes]]",
+        classes!(C => parts(&C::fit(&x, &y, 3, ())?)),
+    );
+    t.check_close(
+        "[(p.coef, p.domain, p.window, p.symbol) for p in \
+            [C.fit(x, y, [0, 2], [], w=x + 1, window=[0, 1], symbol='t') for C in classes]]",
+        classes!(C => {
+            let options = Fit::from(C::DOMAIN).w(&x + 1).window([0, 1]).symbol("t");
+            parts(&C::fit(&x, &y, [0, 2], options)?)
+        }),
+    );
+    t.check_close(
+        "[C.fit([2, 2], [1, 3], 0).domain for C in classes]",
+        classes!(C => C::fit([2, 2], [1, 3], 0, ())?.domain().into_owned()),
+    );
+    t.check_close(
+        "[(p.coef, s[1], s[2]) for p, s in [C.fit(x, y, 2, full=True) for C in classes]]",
+        classes!(C => {
+            let (p, status) = C::fit_full(&x, &y, 2, ())?;
+            (p.coef().into_owned(), status.rank, status.singular_values)
+        }),
+    );
+    for result in classes!(C => C::fit([[1, 2]], [1, 2], 1, ())?.degree()) {
+        t.fails("[C.fit([[1, 2]], [1, 2], 1) for C in classes]", result);
+    }
 }

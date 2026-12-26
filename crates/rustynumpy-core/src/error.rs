@@ -41,6 +41,8 @@ pub enum ErrorKind {
     TooHard,
     /// `numpy.linalg.LinAlgError`.
     LinAlg,
+    /// `numpy.ma.MaskError`.
+    Mask,
     /// One of the `numpy._core._exceptions._UFunc*Error` classes; see [`UFuncError`].
     UFunc,
     /// An exception raised by the host language, carried through unchanged.

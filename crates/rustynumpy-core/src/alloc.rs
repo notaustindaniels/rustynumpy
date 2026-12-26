@@ -7,7 +7,7 @@ use crate::dims::Dims;
 use crate::dtype::DType;
 use crate::error::{Error, Result};
 use crate::flags::{ArrayFlags, Order};
-use crate::raw::{RawArray, strides_for};
+use crate::raw::{RawArray, is_aligned_for, strides_for};
 use crate::refs;
 use crate::shape::Resize;
 use smallvec::SmallVec;
@@ -162,10 +162,29 @@ impl Allocated {
     }
 
     fn in_order(shape: &[isize], dtype: DType, order: Order, zeroed: bool) -> Result<Allocated> {
-        let strides = strides_for(shape, dtype.itemsize(), order);
-        let mut out = Allocated::with_strides(shape, &strides, dtype, zeroed)?;
-        out.raw.set_order(order);
-        Ok(out)
+        let (buffer, dtype) = memory_for(shape, dtype, zeroed)?;
+        let (itemsize, alignment) = (dtype.itemsize(), dtype.alignment());
+        let strides = match buffer.size() {
+            // Without elements NumPy reports zero strides.
+            0 => Dims::from_elem(0, shape.len()),
+            _ => strides_for(shape, itemsize, order),
+        };
+        let mut raw = RawArray {
+            data: buffer.as_ptr(),
+            shape: Dims::from_slice(shape),
+            strides,
+            dtype,
+            flags: ArrayFlags::WRITEABLE,
+        };
+        raw.set_order(order);
+        // The block starts at an address for elements of any dtype.
+        let is_aligned = itemsize & alignment.saturating_sub(1) == 0
+            || is_aligned_for(raw.data, shape, &raw.strides, alignment);
+        raw.flags.set(ArrayFlags::ALIGNED, is_aligned);
+        Ok(Allocated {
+            raw,
+            buffer: ManuallyDrop::new(buffer),
+        })
     }
 
     /// Allocates an array with the memory layout of `prototype`
@@ -199,17 +218,10 @@ impl Allocated {
         dtype: DType,
         zeroed: bool,
     ) -> Result<Allocated> {
-        let nbytes = allocation_size(shape, dtype.itemsize())?;
-        let dtype = crate::vstring::claim(dtype)?;
-        let buffer = if zeroed || dtype.needs_init() {
-            Buffer::zeroed(nbytes)
-        } else {
-            Buffer::uninit(nbytes)
-        }
-        .map_err(|_| array_memory_error(shape, &dtype, nbytes))?;
+        let (buffer, dtype) = memory_for(shape, dtype, zeroed)?;
         let no_strides: Dims;
-        let strides = if nbytes == 0 {
-            // Without elements NumPy reports zero strides.
+        let strides = if buffer.size() == 0 {
+            // See above.
             no_strides = Dims::from_elem(0, shape.len());
             &no_strides
         } else {
@@ -298,6 +310,19 @@ impl Drop for Allocated {
         // SAFETY: not used after this.
         unsafe { ManuallyDrop::drop(&mut self.buffer) }
     }
+}
+
+/// The memory for an array, and the dtype that belongs to it from now on.
+fn memory_for(shape: &[isize], dtype: DType, zeroed: bool) -> Result<(Buffer, DType)> {
+    let nbytes = allocation_size(shape, dtype.itemsize())?;
+    let dtype = crate::vstring::claim(dtype)?;
+    let buffer = if zeroed || dtype.needs_init() {
+        Buffer::zeroed(nbytes)
+    } else {
+        Buffer::uninit(nbytes)
+    }
+    .map_err(|_| array_memory_error(shape, &dtype, nbytes))?;
+    Ok((buffer, dtype))
 }
 
 /// Panics unless all elements are inside the memory that a contiguous array of this shape has.
@@ -411,6 +436,7 @@ mod tests {
     use super::{Allocated, allocation_size, human_size};
     use crate::DType;
     use crate::flags::Order;
+    use crate::raw::{RawArray, strides_for};
     use std::panic::catch_unwind;
 
     /// Safe code cannot describe memory that is not there, nor the same element twice.
@@ -463,6 +489,56 @@ mod tests {
         assert!(!change(&[3], &[32]));
         assert!(!change(&[-1, -6], &[16, 16]));
         assert!(!change(&[isize::MAX, 2], &[16, 16]));
+    }
+
+    /// New arrays are described as [`RawArray::new`] would do it.
+    #[test]
+    fn descriptions_of_allocations() {
+        let packed = vec![("a", DType::of::<u8>()), ("b", DType::of::<f64>())];
+        let dtypes = [
+            DType::of::<f64>(),
+            DType::of::<u8>(),
+            "S3".parse().unwrap(),
+            "S0".parse().unwrap(),
+            DType::structured(packed.clone(), false).unwrap(),
+            DType::structured(packed, true).unwrap(),
+        ];
+        let shapes: [&[isize]; 9] = [
+            &[],
+            &[0],
+            &[5],
+            &[2, 3],
+            &[1, 3, 1],
+            &[2, 0, 3],
+            &[4, 1, 2, 3],
+            &[1],
+            &[0, 1],
+        ];
+        for (dtype, shape) in dtypes
+            .iter()
+            .flat_map(|d| shapes.iter().map(move |s| (d, s)))
+        {
+            for order in [Order::C, Order::F, Order::Any, Order::Keep] {
+                let array = Allocated::uninit(shape, dtype.clone(), order).unwrap();
+                let strides = &array.strides;
+                let mut expected = RawArray::new(array.data, shape, strides, dtype.clone(), true);
+                expected.set_order(order);
+                assert_eq!(array.flags, expected.flags, "{dtype:?} {shape:?} {order:?}");
+                if array.nbytes() != 0 {
+                    let expected = strides_for(shape, dtype.itemsize(), order);
+                    assert_eq!(*strides, expected);
+                }
+                let zeros = Allocated::zeros(shape, dtype.clone(), order).unwrap();
+                assert_eq!((&zeros.strides, zeros.flags), (strides, array.flags));
+            }
+        }
+        // np.zeros((2, 0, 3)).strides
+        assert_eq!(
+            Allocated::uninit(&[2, 0, 3], DType::of::<f64>(), Order::C)
+                .unwrap()
+                .strides[..],
+            [0; 3]
+        );
     }
 
     #[test]

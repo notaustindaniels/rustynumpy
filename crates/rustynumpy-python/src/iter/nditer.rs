@@ -1,8 +1,11 @@
 //! `np.nditer` and `np.nested_iters` (`nditer_pywrap.c`).
 
+use crate::array::assign;
 use crate::array::coercion::discover_for_iterator;
-use crate::array::ctors::{Memory, Requirements, Wanted, from_any, view_memory};
-use crate::array::{assign, object};
+use crate::array::ctors::{
+    Memory, Requirements, Wanted, changed_by_finalize, from_any, view_memory,
+};
+use crate::array::object::{self, writing_to};
 use crate::descr::construct::optional_descr;
 use crate::docs;
 use crate::prelude::*;
@@ -25,14 +28,15 @@ use std::io::Write;
 
 pub static TYPE: StaticType = StaticType::new();
 
-/// `None` until `__init__` has run.
+/// `None` until `__init__` has run, which is possible once. Arrays that refer to the buffers of an
+/// iterator, and the iterators around it, keep it alive and rely on it to stay the same.
 type State = RefCell<Option<Iterator>>;
 
 struct Iterator {
     iter: NdIter,
     /// The arrays behind all operands. They own all memory that `iter` uses, except
     /// for its buffers.
-    operands: Vec<Py<PyArray>>,
+    operands: Vec<Pinned>,
     started: bool,
     finished: bool,
     /// A closed iterator cannot be used any more. It is kept because arrays may still
@@ -202,16 +206,6 @@ impl Iterator {
         self.iter.check_iterable().is_ok()
     }
 
-    /// Advances. False behind the last element.
-    fn advance(&mut self, py: Python<'_>) -> PyResult<bool> {
-        if !self.iter.iternext().or_raise()? {
-            self.finished = true;
-            return Ok(false);
-        }
-        self.move_children(py)?;
-        Ok(true)
-    }
-
     fn has_write_back(&self) -> bool {
         (0..self.iter.nop()).any(|i| self.iter.has_write_back(i))
     }
@@ -241,18 +235,35 @@ impl Iterator {
     }
 }
 
+/// Makes an array of the result of a function for which NumPy leaves this to an iterator: it gets
+/// the class of the most important input.
+pub fn output_for<'a, 'py: 'a>(
+    py: Python<'py>,
+    memory: Allocated,
+    inputs: impl IntoIterator<Item = &'a Arr<'py>>,
+) -> PyResult<Arr<'py>> {
+    output(py, memory, class_among(inputs).as_ref())
+}
+
 /// Makes an array of what an iterator has allocated for an output.
-pub fn output<'py>(
+fn output<'py>(
     py: Python<'py>,
     memory: Allocated,
     class: Option<&Bound<'py, PyType>>,
 ) -> PyResult<Arr<'py>> {
-    let shape = Dims::from_slice(&memory.raw().shape);
+    if class.is_none() {
+        return PyArray::from_allocated_as(py, memory, None, None);
+    }
+    let layout = memory.raw().clone();
     let array = PyArray::from_allocated_as(py, memory, class, None)?;
-    if class.is_some() && array.dims() != &shape[..] {
+    if array.dims() != &layout.shape[..] {
         return Err(PyRuntimeError::new_err(
             "Iterator automatic output has an array subtype which changed the dimensions of the output",
         ));
+    }
+    if array.data() != layout.data || array.dtype() != &layout.dtype {
+        // The iterator goes on with the memory that it has allocated.
+        return Err(changed_by_finalize(&array));
     }
     Ok(array)
 }
@@ -263,7 +274,7 @@ fn finish_operands<'py>(
     iter: &mut NdIter,
     arrays: &[Option<Arr<'py>>],
     flags: &[OpFlags],
-) -> PyResult<Vec<Py<PyArray>>> {
+) -> PyResult<Vec<Pinned>> {
     // New arrays get the class of the most important input.
     let inputs = arrays.iter().enumerate();
     let class =
@@ -290,7 +301,7 @@ fn finish_operands<'py>(
                 operand
             }
         };
-        operands.push(operand.unbind());
+        operands.push(Pinned::new(&operand));
     }
     Ok(operands)
 }
@@ -303,24 +314,22 @@ fn flag_names<'py>(obj: &Obj<'py>, error: &'static str) -> PyResult<Vec<Obj<'py>
     obj.try_iter()?.collect()
 }
 
-/// The bytes of a flag (`PyUnicode_AsASCIIString`, `PyBytes_AsStringAndSize`).
+/// The bytes of a flag (`PyUnicode_AsASCIIString`, `PyBytes_AsStringAndSize`) up to the first
+/// NUL, where a text ends in C.
 fn flag_name(obj: &Obj<'_>) -> PyResult<String> {
-    if let Ok(text) = obj.cast::<PyString>() {
+    let encoded = match obj.cast::<PyString>() {
         // SAFETY: returns a new bytes object or fails.
-        let bytes = unsafe {
+        Ok(text) => unsafe {
             Bound::from_owned_ptr_or_err(obj.py(), ffi::PyUnicode_AsASCIIString(text.as_ptr()))?
-        };
-        return Ok(String::from_utf8_lossy(bytes.cast::<PyBytes>()?.as_bytes()).into_owned());
-    }
-    match obj.cast::<PyBytes>() {
-        Ok(bytes) => Ok(String::from_utf8_lossy(bytes.as_bytes()).into_owned()),
-        Err(_) => {
-            let found = crate::support::type_name_of(obj);
-            Err(PyTypeError::new_err(format!(
-                "expected bytes, {found} found"
-            )))
-        }
-    }
+        },
+        Err(_) => obj.clone(),
+    };
+    let bytes = encoded.cast::<PyBytes>().map_err(|_| {
+        let found = crate::support::type_name_of(obj);
+        PyTypeError::new_err(format!("expected bytes, {found} found"))
+    })?;
+    let name = bytes.as_bytes().split(|&byte| byte == 0).next();
+    Ok(String::from_utf8_lossy(name.unwrap_or_default()).into_owned())
 }
 
 /// `NpyIter_GlobalFlagsConverter`
@@ -363,6 +372,11 @@ fn all_operand_flags(obj: &Obj<'_>, nop: usize) -> PyResult<Vec<OpFlags>> {
     Ok(vec![operand_flags(obj)?; nop])
 }
 
+/// Whether the iterator may write to the operand.
+fn is_output(flags: OpFlags) -> bool {
+    flags.intersects(OpFlags::READWRITE | OpFlags::WRITEONLY)
+}
+
 /// The arguments that both functions share.
 struct Operands<'py> {
     arrays: Vec<Option<Arr<'py>>>,
@@ -400,8 +414,7 @@ impl<'py> Operands<'py> {
             let array = match obj.is_none() {
                 true => None,
                 false => {
-                    let is_written = flags.intersects(OpFlags::READWRITE | OpFlags::WRITEONLY);
-                    let requirements = match is_written {
+                    let requirements = match is_output(flags) {
                         true => ArrayFlags::WRITEBACKIFCOPY.into(),
                         false => Requirements::NONE,
                     };
@@ -414,14 +427,17 @@ impl<'py> Operands<'py> {
                              to via WRITEBACKIFCOPY",
                         )
                     });
-                    let array = array?.0;
-                    if is_written {
-                        object::might_be_written(&array)?;
-                    }
-                    Some(array)
+                    Some(array?.0)
                 }
             };
-            let raw = array.as_ref().map(|array| array.raw().detached());
+            let raw = array.as_ref().map(|array| {
+                let mut raw = array.raw().detached();
+                if is_output(flags) && operands.outputs().iter().any(|output| output.is(array)) {
+                    // There is a warning about writing to it already.
+                    raw.flags.set(ArrayFlags::WARN_ON_WRITE, false);
+                }
+                raw
+            });
             operands.ops.push(IterOperand {
                 array: raw,
                 flags,
@@ -471,6 +487,15 @@ impl<'py> Operands<'py> {
 
     fn flags(&self) -> Vec<OpFlags> {
         self.ops.iter().map(|op| op.flags).collect()
+    }
+
+    /// The arrays that are to be written to.
+    fn outputs(&self) -> Vec<&Arr<'py>> {
+        let arrays = self.arrays.iter().zip(&self.ops);
+        arrays
+            .filter(|(_, op)| is_output(op.flags))
+            .filter_map(|(array, _)| array.as_ref())
+            .collect()
     }
 }
 
@@ -532,8 +557,8 @@ fn op_axes_arg(obj: Option<&Obj<'_>>, nop: usize) -> PyResult<Option<OpAxes>> {
 /// casting="safe", op_axes=None, itershape=None, buffersize=0)`
 fn set_up(slf: &Obj<'_>, args: &Args<'_, '_>) -> PyResult<()> {
     let py = slf.py();
-    if borrow(slf)?.as_ref().is_some_and(|this| !this.closed) {
-        return Err(PyValueError::new_err("Iterator was already initialized"));
+    if borrow(slf)?.is_some() {
+        return Err(set_up_twice());
     }
     let (op, flags, op_flags, op_dtypes, order, casting, op_axes, itershape, buffer_size) = args
         .parse_c_with(
@@ -600,15 +625,21 @@ fn set_up(slf: &Obj<'_>, args: &Args<'_, '_>) -> PyResult<()> {
         objects: Some(&operands.addresses()),
     };
     // SAFETY: the iterator object holds references to the arrays.
-    let mut iter =
-        unsafe { NdIter::new(&operands.ops, flags, order, casting, options).or_raise()? };
+    let mut iter = writing_to(&operands.outputs(), || unsafe {
+        NdIter::new(&operands.ops, flags, order, casting, options)
+    })
+    .or_raise()?;
     let arrays = finish_operands(py, &mut iter, &operands.arrays, &operands.flags())?;
     install(slf, iter, arrays)
 }
 
+fn set_up_twice() -> PyErr {
+    PyValueError::new_err("Iterator was already initialized")
+}
+
 /// Fills in a new iterator object. If it is an error, copies are written back when the object
 /// goes away, as from any other iterator.
-fn install(slf: &Obj<'_>, iter: NdIter, operands: Vec<Py<PyArray>>) -> PyResult<()> {
+fn install(slf: &Obj<'_>, iter: NdIter, operands: Vec<Pinned>) -> PyResult<()> {
     let mut this = Iterator {
         iter,
         operands,
@@ -620,8 +651,11 @@ fn install(slf: &Obj<'_>, iter: NdIter, operands: Vec<Py<PyArray>>) -> PyResult<
     };
     this.rewind();
     this.check_multi_index();
-    let previous = borrow(slf)?.replace(this);
-    drop(previous);
+    if borrow(slf)?.is_some() {
+        // Something that ran while the arguments were converted was faster.
+        return Err(set_up_twice());
+    }
+    borrow(slf)?.replace(this);
     // With a multi-index, one that is too large would be fine until it is used.
     with_open(slf, |this| this.iter.check_iterable().or_raise())
 }
@@ -682,8 +716,9 @@ pub fn nested_iters<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<
         ..IterOptions::default()
     };
     // SAFETY: all iterator objects hold references to the arrays.
-    let (iters, result) =
-        unsafe { nested_iterators(&operands.ops, &nested, flags, order, casting, options) };
+    let (iters, result) = writing_to(&operands.outputs(), || unsafe {
+        nested_iterators(&operands.ops, &nested, flags, order, casting, options)
+    });
     let mut arrays = Vec::new();
     let mut objects = Vec::with_capacity(iters.len());
     for (level, mut iter) in iters.into_iter().enumerate() {
@@ -787,8 +822,12 @@ fn iternext<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
     let py = slf.py();
     let more = match &mut *borrow(slf)? {
         Some(this) if !this.closed && !this.finished => {
-            this.finished = !this.can_advance();
-            !this.finished && this.advance(py)?
+            let more = this.can_advance() && this.iter.iternext().or_raise()?;
+            this.finished = !more;
+            if more {
+                this.move_children(py)?;
+            }
+            more
         }
         _ => false,
     };
@@ -812,7 +851,7 @@ fn change<'py>(
 
 fn remove_axis<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     with_open(slf, |_| Ok(()))?;
-    let [axis] = args.exactly("nditer.remove_axis")?;
+    let [axis] = args.exactly("remove_axis")?;
     let axis = parsed_int(axis)?;
     change(slf, |iter| {
         iter.remove_axis(usize::try_from(axis).unwrap_or(usize::MAX))
@@ -858,16 +897,21 @@ fn close<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
     Ok(slf.py().None().into_bound(slf.py()))
 }
 
-fn exit<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    args.no_keywords("nditer.__exit__")?;
+fn exit<'py>(slf: &Obj<'py>, _args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     close(slf)
 }
 
 fn next<'py>(slf: &Obj<'py>) -> PyResult<Option<Obj<'py>>> {
     match &mut *borrow(slf)? {
         Some(this) if !this.closed && !this.finished && this.can_advance() => {
-            if this.started && !this.advance(slf.py())? {
-                return Ok(None);
+            if this.started {
+                // Unlike `iternext()`, this ends the iteration after an error.
+                let more = this.iter.iternext().or_raise();
+                this.finished = !matches!(more, Ok(true));
+                if !more? {
+                    return Ok(None);
+                }
+                this.move_children(slf.py())?;
             }
             this.started = true;
             this.value(slf).map(Some)
@@ -882,7 +926,8 @@ fn value<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
 
 fn operands<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
     with_open(slf, |this| {
-        Ok(PyTuple::new(slf.py(), &this.operands)?.into_any())
+        let operands = this.operands.iter().map(|array| array.bind(slf.py()));
+        Ok(PyTuple::new(slf.py(), operands)?.into_any())
     })
 }
 
@@ -1121,7 +1166,7 @@ fn assign_subscript(slf: &Obj<'_>, index: &Obj<'_>, value: Option<&Obj<'_>>) -> 
             assign::copy_object(&output, value)
         }
         Key::Slice(range) => {
-            if !is_sequence(value) || value.len()? != range.len() {
+            if !is_sequence(value) || value.len().ok() != Some(range.len()) {
                 return Err(PyValueError::new_err(
                     "Wrong size to assign to iterator slice",
                 ));
@@ -1159,7 +1204,7 @@ pub fn init(py: Python<'_>) -> PyResult<()> {
                     mp_subscript: Some(slot!(subscript PyAny, subscript)),
                     mp_ass_subscript: Some(slot!(assign PyAny, assign_subscript)),
                 }]);
-                let methods = methods!(PyAny {
+                let methods = methods!(PyAny {} positional {
                     "remove_axis" => remove_axis,
                     "__exit__" => exit,
                 } none {

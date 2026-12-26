@@ -13,6 +13,7 @@
 
 use super::algorithms::{self, add, add_to, count, from_power, spread, sub, symmetric, to_power};
 use super::functions::{functions, imports::*};
+use super::solving;
 use rustynumpy_core as engine;
 
 /// The basis of [`Laguerre`](super::Laguerre): the Laguerre polynomials.
@@ -116,6 +117,7 @@ functions! {
     lagint = [1, 1, 1, -3];
     lagfromroots = [1, -4, 2];
     lagcompanion = [[1.0, -0.333], [-1.0, 4.333]];
+    lagroots lagfit lagfit_full;
     lagtrim;
 }
 
@@ -159,4 +161,26 @@ pub fn lag2poly(c: impl ArrayLike) -> Result<Array> {
 #[track_caller]
 pub fn lagweight(x: impl ArrayLike) -> Result<Array> {
     crate::exp(crate::negative(x)?)
+}
+
+/// `np.polynomial.laguerre.laggauss(deg)`: points and weights for the integral of a function times
+/// `exp(-x)` from 0 to infinity (Gauss-Laguerre quadrature). It is exact for polynomials up to the
+/// degree `2 * deg - 1`.
+///
+/// ```
+/// # use rustynumpy as np;
+/// use np::polynomial::laguerre::laggauss;
+/// let (x, w) = laggauss(5)?;
+/// let integral = (&w * &x * &x).sum(())?;
+/// assert!(np::allclose(integral, 2, ())?);
+/// # Ok::<(), np::Error>(())
+/// ```
+///
+/// # Errors
+/// If the number is not positive.
+#[track_caller]
+pub fn laggauss(deg: impl Integer) -> Result<(Array, Array)> {
+    let (x, weights) = solving::gauss::<LaguerreBasis>(deg.to_isize())?;
+    let sum = weights.sum(())?;
+    Ok((x, weights / sum))
 }

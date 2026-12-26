@@ -11,7 +11,7 @@
 
 use np::prelude::*;
 use np::ufunc::{ADD, DIVMOD, EQUAL, LOGICAL_AND, MAXIMUM, MULTIPLY, NEGATIVE, SQRT, SUBTRACT};
-use np::{Call, DType, Item, Slice};
+use np::{Call, ClipMode, CopyTo, DType, Item, Slice};
 use rustynumpy as np;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -257,7 +257,7 @@ impl Program {
         let is_text = [&*a, &other]
             .iter()
             .any(|array| array.dtype().char() == 'T');
-        let choice = rng.below(48);
+        let choice = rng.below(56);
         if std::env::var_os("VERBOSE").is_some() {
             let arrays = [&*a, &other].map(|a| (a.shape(), a.strides(), a.dtype()));
             println!("operation {choice}, axis {axis}: {arrays:?}");
@@ -384,6 +384,36 @@ impl Program {
             },
             45 if !is_text => std::mem::take(a) * other,
             46 => a.mean(np::axis(axis))? + a.max(())?,
+            47 | 48 => {
+                let places = rng.integers(4, -3, 8);
+                let mode = rng.pick(&[ClipMode::Raise, ClipMode::Wrap, ClipMode::Clip]);
+                let source = match rng.one_in(3) {
+                    true => a.t().into_owned(),
+                    false => other,
+                };
+                return match rng.below(6) {
+                    0 => np::copyto(a, source, CopyTo::new().where_(&mask)),
+                    1 => np::copyto(a, source, np::Casting::Unsafe),
+                    2 => np::put(a, places, source, mode),
+                    3 => np::putmask(a, mask, source),
+                    4 => np::place(a, mask, source),
+                    _ => np::put_along_axis(a, np::argsort(&source, 0)?, source, 0),
+                };
+            }
+            49 => np::insert(&*a, rng.integers(3, -2, 3), &other, axis)?,
+            50 => np::delete(&*a, rng.integers(3, -2, 3), axis)?,
+            51 => {
+                a.resize(shape(rng))?;
+                return Ok(());
+            }
+            52 => {
+                let width = [rng.between(0, 3), rng.between(0, 3)];
+                let mode =
+                    rng.pick(&["constant", "edge", "linear_ramp", "mean", "reflect", "wrap"]);
+                np::pad(&*a, width, mode)?
+            }
+            53 => np::choose(a.not_equal(0), (&other, &*a), ())?,
+            54 => np::block(((&*a, &other), (other.t(), a.t())))?,
             _ => {
                 if let Ok(numbers) = std::mem::take(a).into_vec::<f64>() {
                     *a = np::array(numbers);

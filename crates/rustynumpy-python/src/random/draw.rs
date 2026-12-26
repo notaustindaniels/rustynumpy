@@ -1,7 +1,7 @@
 //! Drawing from distributions into arrays: the shared code of `_common.pyx`.
 
 use super::state::{Source, session};
-use super::{OrRaiseRandom, all_of, any_of, c_integer, dtype_of, np};
+use super::{Checked, OrRaiseRandom, all_of, any_of, c_integer, dtype_of, np};
 use crate::array::ctors::as_array_of;
 use crate::prelude::*;
 use crate::support::convert::{shape_arg, vec_for};
@@ -181,13 +181,13 @@ impl<'a, 'py> Param<'a, 'py> {
     }
 
     /// The parameter as an array of `double` or `int64_t`.
-    pub fn to_array(self, py: Python<'py>) -> PyResult<Arr<'py>> {
+    pub fn to_array(self, py: Python<'py>) -> PyResult<Checked<'py>> {
         let aligned = ArrayFlags::ALIGNED;
         let Some(object) = self.object else {
             let number = PyFloat::new(py, self.default);
-            return as_array_of(&number, &dtype_of::<f64>(), aligned);
+            return as_array_of(&number, &dtype_of::<f64>(), aligned).map(Checked::new);
         };
-        match self.kind {
+        let array = match self.kind {
             Kind::Int64 => as_array_of(object, &dtype_of::<i64>(), aligned),
             Kind::Double => as_array_of(object, &dtype_of::<f64>(), aligned),
             Kind::Float => {
@@ -195,7 +195,8 @@ impl<'a, 'py> Param<'a, 'py> {
                 let array = as_array_of(object, &dtype_of::<f32>(), flags)?;
                 as_array_of(&array, &dtype_of::<f64>(), aligned)
             }
-        }
+        };
+        array.map(Checked::new)
     }
 
     fn as_double(&self, value: Bits) -> f64 {
@@ -212,17 +213,17 @@ impl<'a, 'py> Param<'a, 'py> {
     }
 
     /// `check_array_constraint`
-    pub fn check_array(&self, array: &Arr<'py>) -> PyResult<()> {
+    pub fn check_array(&self, Checked { array, layout }: &Checked<'py>) -> PyResult<()> {
         if matches!(self.constraint, Constraint::None) {
             return Ok(());
         }
         // NumPy also looks at the numbers themselves in one case.
-        let is_contiguous = array.raw().is_c_contiguous() || array.raw().is_f_contiguous();
+        let is_contiguous = layout.is_c_contiguous() || layout.is_f_contiguous();
         let is_plain = matches!(self.constraint, Constraint::Bounded01) && is_contiguous;
         if !array.is_base_class() && !is_plain {
             return self.check_by_functions(array);
         }
-        let is_valid = all(array, |value| {
+        let is_valid = all(layout, |value| {
             self.constraint
                 .check(self.name, self.as_double(value))
                 .is_ok()
@@ -231,8 +232,8 @@ impl<'a, 'py> Param<'a, 'py> {
             return Ok(());
         }
         // Which error it is depends on all elements.
-        let mut values = vec_for(array.size())?;
-        all(array, |value| {
+        let mut values = vec_for(layout.size())?;
+        all(layout, |value| {
             values.push(self.as_double(value));
             true
         });
@@ -294,8 +295,7 @@ impl<'a, 'py> Param<'a, 'py> {
 }
 
 /// Whether `f` is true for all elements of an array of `double` or `int64_t`.
-pub fn all(array: &Arr<'_>, mut f: impl FnMut(Bits) -> bool) -> bool {
-    let array = array.raw();
+pub fn all(array: &RawArray, mut f: impl FnMut(Bits) -> bool) -> bool {
     let ops = [(array.data, &array.strides[..])];
     let mut result = true;
     StridedLoop::new_c_order(&array.shape, ops)
@@ -313,13 +313,13 @@ pub fn all(array: &Arr<'_>, mut f: impl FnMut(Bits) -> bool) -> bool {
 pub fn to_arrays<'py, const N: usize>(
     py: Python<'py>,
     params: &[Param<'_, 'py>; N],
-) -> PyResult<Option<[Arr<'py>; N]>> {
+) -> PyResult<Option<[Checked<'py>; N]>> {
     let mut arrays = [const { None }; N];
     let mut is_scalar = true;
     for (slot, param) in arrays.iter_mut().zip(params) {
         if !param.is_plain() {
             let array = param.to_array(py)?;
-            is_scalar &= array.ndim() == 0;
+            is_scalar &= array.layout.ndim() == 0;
             *slot = Some(array);
         }
     }
@@ -353,7 +353,7 @@ fn check_output<'py>(
     dtype: &DType,
     size: Option<&Obj<'py>>,
     require_c_array: bool,
-) -> PyResult<Arr<'py>> {
+) -> PyResult<Checked<'py>> {
     let py = out.py();
     let Ok(array) = out.cast::<PyArray>() else {
         return Err(PyTypeError::new_err(format!(
@@ -376,6 +376,7 @@ fn check_output<'py>(
             array.descr().str()?,
         )));
     }
+    let checked = Checked::new(array.clone());
     if let Some(size) = size {
         let size = match py.get_type::<PyTuple>().call1((size,)) {
             Err(err) if err.is_instance_of::<PyTypeError>(py) => {
@@ -383,13 +384,13 @@ fn check_output<'py>(
             }
             size => size?,
         };
-        if size.ne(PyTuple::new(py, array.dims())?)? {
+        if size.ne(PyTuple::new(py, &checked.layout.shape[..])?)? {
             return Err(PyValueError::new_err(
                 "size must match out.shape when used together",
             ));
         }
     }
-    Ok(array.clone())
+    Ok(checked)
 }
 
 /// The error of `validate_output_shape`.
@@ -406,9 +407,9 @@ enum Plan<'py> {
     /// Draw a single number.
     One(SmallVec<[Bits; 3]>),
     /// Fill an array, always with the same parameters.
-    Same(SmallVec<[Bits; 3]>, Arr<'py>),
+    Same(SmallVec<[Bits; 3]>, Checked<'py>),
     /// Fill an array from parameters with these strides.
-    Each(SmallVec<[(Arr<'py>, Dims); 3]>, Arr<'py>),
+    Each(SmallVec<[(Checked<'py>, Dims); 3]>, Checked<'py>),
 }
 
 fn plan<'py, const N: usize>(
@@ -432,7 +433,7 @@ fn plan<'py, const N: usize>(
         }
         return Ok(match (out, size) {
             (Some(out), _) => Plan::Same(values, out),
-            (None, Some(size)) => Plan::Same(values, empty(size, dtype)?),
+            (None, Some(size)) => Plan::Same(values, Checked::new(empty(size, dtype)?)),
             (None, None) => Plan::One(values),
         });
     };
@@ -440,31 +441,30 @@ fn plan<'py, const N: usize>(
     for (param, array) in params.iter().zip(&arrays) {
         param.check_array(array)?;
     }
-    let raws: SmallVec<[RawArray; 4]> = arrays.iter().map(|array| array.raw().detached()).collect();
-    let output;
-    let mut inputs: SmallVec<[&RawArray; 4]> = raws.iter().collect();
+    // The shape that all arrays have together.
+    let broadcast = |result: Option<&Checked<'py>>| {
+        let arrays = result.into_iter().chain(&arrays);
+        let layouts: SmallVec<[&RawArray; 4]> = arrays.map(|array| &array.layout).collect();
+        rustynumpy_core::index::broadcast(&layouts).or_raise()
+    };
     let result = match (out, size) {
-        (None, None) => {
-            let shape = rustynumpy_core::index::broadcast(&inputs).or_raise()?;
-            PyArray::empty(py, &shape, dtype, Order::C)?
-        }
+        (None, None) => Checked::new(PyArray::empty(py, &broadcast(None)?, dtype, Order::C)?),
         (out, size) => {
             let result = match (out, size) {
                 (Some(out), _) => out,
-                (None, size) => empty(size.expect("out or size is given"), dtype)?,
+                (None, size) => Checked::new(empty(size.expect("out or size is given"), dtype)?),
             };
-            output = result.raw().detached();
-            inputs.insert(0, &output);
-            let shape = rustynumpy_core::index::broadcast(&inputs).or_raise()?;
-            if shape[..] != *result.dims() {
-                return Err(incompatible_size(py, result.dims(), &shape)?);
+            let shape = broadcast(Some(&result))?;
+            if shape != result.layout.shape {
+                return Err(incompatible_size(py, &result.layout.shape, &shape)?);
             }
             result
         }
     };
     let mut operands = SmallVec::new();
-    for (array, raw) in arrays.into_iter().zip(&raws) {
-        operands.push((array, raw.broadcast_strides(result.dims()).or_raise()?));
+    for array in arrays {
+        let strides = array.layout.broadcast_strides(&result.layout.shape);
+        operands.push((array, strides.or_raise()?));
     }
     Ok(Plan::Each(operands, result))
 }
@@ -487,7 +487,7 @@ pub fn draw<'py, S: Source, O: Output, const N: usize>(
         }
         Plan::Same(values, result) => {
             let values: [Bits; N] = std::array::from_fn(|i| values[i]);
-            let (target, len) = (result.data().cast::<O>(), result.size());
+            let (target, len) = (result.layout.data.cast::<O>(), result.layout.size());
             session(py, source, true, |rng| {
                 for i in 0..len {
                     // SAFETY: the array is contiguous and aligned, and has `len`
@@ -500,10 +500,10 @@ pub fn draw<'py, S: Source, O: Output, const N: usize>(
         Plan::Each(operands, result) => {
             let ops: [_; N] = std::array::from_fn(|i| {
                 let (array, strides) = &operands[i];
-                (array.data(), &strides[..])
+                (array.layout.data, &strides[..])
             });
-            let run = StridedLoop::new_c_order(result.dims(), ops);
-            let mut target = result.data().cast::<O>();
+            let run = StridedLoop::new_c_order(&result.layout.shape, ops);
+            let mut target = result.layout.data.cast::<O>();
             session(py, source, true, |rng| {
                 let done = run.for_each(|mut params, strides, n| {
                     for _ in 0..n {
@@ -526,7 +526,7 @@ pub fn draw<'py, S: Source, O: Output, const N: usize>(
             result
         }
     };
-    Ok(result.into_any())
+    Ok(result.array.into_any())
 }
 
 /// `double_fill` and `float_fill`: distributions that have a function to fill
@@ -540,13 +540,13 @@ pub fn fill<'py, S: Source, O: Output>(
 ) -> PyResult<Obj<'py>> {
     match plan(py, &[], &dtype_of::<O>(), size, out)? {
         Plan::Same(_, result) => {
-            let (data, len) = (result.data().cast::<O>(), result.size());
+            let (data, len) = (result.layout.data.cast::<O>(), result.layout.size());
             session(py, source, true, |rng| {
                 // SAFETY: the array is contiguous and aligned, and has `len`
                 // elements. As in NumPy, nobody must use `out` meanwhile.
                 f(rng, unsafe { std::slice::from_raw_parts_mut(data, len) });
             })?;
-            Ok(result.into_any())
+            Ok(result.array.into_any())
         }
         _ => {
             let mut value = [O::default()];

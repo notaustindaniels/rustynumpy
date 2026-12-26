@@ -141,8 +141,8 @@ options! {
     /// Options of [`np::datetime_as_string`](crate::datetime_as_string). The unit can also be
     /// given directly.
     DatetimeAsString {
-        /// `unit=`: how precise the text is, like `"D"` or `"ms"`. With `"auto"` it is as precise as
-        /// necessary. The default is the unit of the dates.
+        /// `unit=`: how precise the text is, like `"D"` or `"ms"`. With `"auto"` it is as precise
+        /// as necessary. The default is the unit of the dates.
         unit: some_into(String);
         /// `timezone=`: whether the text has a time zone.
         timezone: value(TimeZone) = TimeZone::Naive;
@@ -278,8 +278,8 @@ fn day() -> engine::DType {
     engine::DType::datetime64(DatetimeMeta::new(engine::dtype::DatetimeUnit::Day, 1))
 }
 
-/// `np.busdaycalendar(weekmask, holidays)`: a calendar for the functions for business days, which saves
-/// the time to read the options again.
+/// `np.busdaycalendar(weekmask, holidays)`: a calendar for the functions for business days, which
+/// saves the time to read the options again.
 ///
 /// ```
 /// # use rustynumpy as np;
@@ -303,8 +303,8 @@ pub fn busdaycalendar(options: impl Into<BusDay>) -> Result<BusDayCalendar> {
     Ok(BusDayCalendar(calendar.map_err(Error::from)?))
 }
 
-/// `np.busday_offset(dates, offsets, ...)`: goes this number of business days forwards, or backwards
-/// if it is negative.
+/// `np.busday_offset(dates, offsets, ...)`: goes this number of business days forwards, or
+/// backwards if it is negative.
 ///
 /// ```
 /// # use rustynumpy as np;
@@ -344,8 +344,8 @@ pub fn busday_offset(
     Ok(calls::busday_offset(&dates, &offsets, roll, &calendar)?)
 }
 
-/// `np.busday_count(begindates, enddates, ...)`: how many business days there are from one date up to
-/// another one, which is not included.
+/// `np.busday_count(begindates, enddates, ...)`: how many business days there are from one date up
+/// to another one, which is not included.
 ///
 /// ```
 /// # use rustynumpy as np;

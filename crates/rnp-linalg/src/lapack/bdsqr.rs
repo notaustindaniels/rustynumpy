@@ -8,7 +8,7 @@
 use super::Error;
 use super::lasq::lasq1;
 use super::rotations::{lartg, las2, lasv2, rotate_columns};
-use crate::blas::level1::{scal_v, swap_v};
+use crate::blas::level1::{rot_v, scal_v, swap_v};
 use crate::scalar::{Real, fmax, fmin, lit, sign};
 use crate::view::Mat;
 use rnp_math::Float;
@@ -83,6 +83,14 @@ pub(crate) fn bdsqr<R: Real>(
 fn swap_columns<R: Real>(a: Mat<'_, R>, i: usize, j: usize) {
     if a.rows() > 0 {
         swap_v(a.col(i), a.col(j));
+    }
+}
+
+/// Rotates columns `i` and `i + 1` with a routine of the BLAS, which rounds products less often
+/// than [`rotate_columns`] does.
+fn rotate_pair<R: Real>(a: Mat<'_, R>, i: usize, c: R, s: R) {
+    if a.rows() > 0 {
+        rot_v(a.col(i), a.col(i + 1), c, s);
     }
 }
 
@@ -201,8 +209,8 @@ fn iterate<R: Real>(d: &mut [R], e: &mut [R], v: Mat<'_, R>, u: Mat<'_, R>) -> R
             d[ll] = r.ssmax;
             e[ll] = zero;
             d[ll + 1] = r.ssmin;
-            rotate(true, &[r.csr], &[r.snr], v, ll);
-            rotate(true, &[r.csl], &[r.snl], u, ll);
+            rotate_pair(v, ll, r.csr, r.snr);
+            rotate_pair(u, ll, r.csl, r.snl);
             m -= 2;
             continue;
         }

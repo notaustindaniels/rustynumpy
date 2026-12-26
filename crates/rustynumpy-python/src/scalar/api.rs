@@ -1,9 +1,11 @@
 //! Conversions between scalars, elements and 0-d arrays (`scalarapi.c`).
 
 use super::*;
+use crate::array::element;
 use crate::support::to_pyerr;
 use rustynumpy_core::dtype::Detail;
 use rustynumpy_core::{refs, transfer};
+use std::ptr::copy_nonoverlapping;
 
 /// Creates the array scalar for an element in memory (`PyArray_Scalar`).
 ///
@@ -26,7 +28,7 @@ pub unsafe fn from_memory<'py>(
         TypeNum::Bool => return Ok(types::bool_singleton(py, unsafe { *data } != 0)),
         // SAFETY: guaranteed by the caller.
         TypeNum::Object | TypeNum::VString | TypeNum::User(_) => {
-            return unsafe { crate::array::element::getitem(py, dtype, data) };
+            return unsafe { element::getitem(py, dtype, data) };
         }
         // SAFETY: guaranteed by the caller.
         TypeNum::Unicode => return unsafe { new_str(descr, data) },
@@ -44,8 +46,17 @@ pub unsafe fn from_memory<'py>(
         if let Some(meta) = dtype.datetime_meta() {
             (*ptr.cast::<DatetimeScalarObject>()).obmeta = meta;
         }
-        let native = dtype.to_native();
-        transfer::cast_element(dtype, data, &native, value_ptr(ptr, num)).map_err(to_pyerr)?;
+        let value = value_ptr(ptr, num);
+        if dtype.is_swapped() {
+            transfer::cast_element(dtype, data, &dtype.to_native(), value).map_err(to_pyerr)?;
+        } else {
+            // One of the sizes of numbers, for which this is a load and a store.
+            match dtype.itemsize() {
+                8 => copy_nonoverlapping(data, value, 8),
+                4 => copy_nonoverlapping(data, value, 4),
+                size => copy_nonoverlapping(data, value, size),
+            }
+        }
         Ok(obj)
     }
 }
@@ -54,7 +65,7 @@ unsafe fn new_str<'py>(descr: &Descr<'py>, data: *const u8) -> PyResult<Obj<'py>
     let py = descr.py();
     // SAFETY: a valid element; `str.__new__` makes the subclass instance.
     unsafe {
-        let text = crate::array::element::getitem(py, descr.dtype(), data)?;
+        let text = element::getitem(py, descr.dtype(), data)?;
         let ty = descr.typeobj().as_type_ptr();
         let args = PyTuple::new(py, [text])?;
         let new = (*ty).tp_new.expect("str has tp_new");
@@ -71,7 +82,7 @@ unsafe fn new_bytes<'py>(descr: &Descr<'py>, data: *const u8) -> PyResult<Obj<'p
         let ty = descr.typeobj().as_type_ptr();
         let ptr = ((*ty).tp_alloc.expect("types have tp_alloc"))(ty, n as isize);
         let obj = Bound::from_owned_ptr_or_err(descr.py(), ptr)?;
-        std::ptr::copy_nonoverlapping(data, ffi::PyBytes_AsString(ptr).cast(), n);
+        copy_nonoverlapping(data, ffi::PyBytes_AsString(ptr).cast(), n);
         Ok(obj)
     }
 }
@@ -85,7 +96,7 @@ unsafe fn new_void<'py>(
     let dtype = descr.dtype();
     if let Detail::Subarray { .. } = dtype.detail() {
         // SAFETY: guaranteed by the caller.
-        return unsafe { crate::array::element::getitem(py, dtype, data) };
+        return unsafe { element::getitem(py, dtype, data) };
     }
     // SAFETY: the type has the layout of `void`. Every field is set before the object
     // is used. An owned copy gets its own references.
@@ -106,6 +117,7 @@ unsafe fn new_void<'py>(
         (*void).obval = std::ptr::null_mut();
         (*void).base = std::ptr::null_mut();
         (*void).buffer_info = std::ptr::null_mut();
+        descr.note_use();
         (*void).descr = descr.clone().into_ptr();
         (*void).ob_base.ob_size = dtype.itemsize() as isize;
         let owned = ArrayFlags::CARRAY | ArrayFlags::F_CONTIGUOUS | ArrayFlags::OWNDATA;
@@ -113,7 +125,7 @@ unsafe fn new_void<'py>(
         if let (Some(base), true) = (base, dtype.has_fields()) {
             let flags = base.cast::<PyArray>().map_or(owned, |a| a.flags());
             (*void).flags = flags.without(ArrayFlags::OWNDATA).0;
-            (*void).base = base.clone().into_ptr();
+            (*void).base = Pinned::new(base).into_ptr();
             (*void).obval = data.cast_mut();
             return Ok(obj);
         }
@@ -122,7 +134,7 @@ unsafe fn new_void<'py>(
             if copy.is_null() {
                 return Err(pyo3::exceptions::PyMemoryError::new_err(()));
             }
-            std::ptr::copy_nonoverlapping(data, copy, dtype.itemsize());
+            copy_nonoverlapping(data, copy, dtype.itemsize());
             refs::adopt_copy(dtype, copy);
             (*void).obval = copy;
         }
@@ -196,10 +208,11 @@ pub unsafe fn write_value(obj: &Obj<'_>, dst: *mut u8) -> PyResult<()> {
     let descr = value_descr(obj)?;
     let dtype = descr.dtype();
     match dtype.num() {
+        // Subclasses of `str_` can have a `__str__` that returns another text.
         // SAFETY: guaranteed by the caller.
-        TypeNum::Unicode | TypeNum::Object | TypeNum::User(_) => unsafe {
-            crate::array::element::setitem(dtype, obj, dst)
-        },
+        TypeNum::Unicode => unsafe { element::write_text(dtype, obj.clone(), dst) },
+        // SAFETY: guaranteed by the caller.
+        TypeNum::Object | TypeNum::User(_) => unsafe { element::setitem(dtype, obj, dst) },
         num => {
             // SAFETY: the scalar's value is a valid native element.
             unsafe { transfer::copy_element(dtype, value_ptr(obj.as_ptr(), num), dst) };

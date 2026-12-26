@@ -14,7 +14,8 @@ namespace of their own, in which ``np`` is the package. They must agree about
 * the exception and its message, the warnings, and what the code prints.
 
 ``code`` shows both results. ``cases`` runs the code in ``cases/*.py``, which is there
-because it once made a difference. ``fuzz`` makes up code: ``areas/NAME.py`` has a
+because it once made a difference. If NumPy crashes, the beginning of the right result is
+written there instead (``CRASHES``). ``fuzz`` makes up code: ``areas/NAME.py`` has a
 function ``case(rng)`` that returns some. It reports each kind of difference once, with
 the smallest code that shows it. Crashes and endless loops count as differences.
 ``fuzz NAME.FUNCTION`` takes another function of the file, for code of one sort only.
@@ -152,8 +153,43 @@ class Index:
         return self.value
 
 
+@dataclasses.dataclass(frozen=True)
+class Number:
+    """An object that can become any of Python's numbers, but is no index."""
+
+    value: object
+
+    def __bool__(self):
+        return bool(self.value)
+
+    def __int__(self):
+        return int(self.value)
+
+    def __float__(self):
+        return float(self.value)
+
+    def __complex__(self):
+        return complex(self.value)
+
+
+class Sequence:
+    """A sequence that is neither a list nor a tuple."""
+
+    def __init__(self, *items):
+        self.items = items
+
+    def __repr__(self):
+        return f"Sequence{self.items}"
+
+    def __len__(self):
+        return len(self.items)
+
+    def __getitem__(self, i):
+        return self.items[i]
+
+
 def helpers_for(np):
-    """Functions that code can use without defining them."""
+    """Functions and classes that code can use without defining them."""
     if np.__name__ in _HELPERS:
         return _HELPERS[np.__name__]
 
@@ -181,6 +217,21 @@ def helpers_for(np):
         def __array_finalize__(self, origin):
             self.origin = type(origin).__name__
 
+    class ArrayLike:
+        """An object that is no array, but offers one in one of the ways that NumPy knows."""
+
+        def __init__(self, array, protocol="__array__"):
+            self.array = np.array(array)
+            self.protocol = protocol
+
+        def __repr__(self):
+            return f"ArrayLike({self.array!r})"
+
+        def __getattr__(self, name):
+            if name != self.__dict__.get("protocol"):
+                raise AttributeError(name)
+            return getattr(self.array, name)
+
     def attempt(function, *arguments, **keywords):
         """The result of a call, or a text about the exception that it raises."""
         try:
@@ -191,7 +242,7 @@ def helpers_for(np):
     # The type of the numbers for which NumPy's tests define a dtype.
     rational = importlib.import_module(f"{np.__name__}._core._rational_tests").rational
 
-    helpers = [unaligned, readonly, path, Index, Subclass, attempt, rational]
+    helpers = [unaligned, readonly, path, Index, Number, Sequence, ArrayLike, Subclass, attempt, rational]
     _HELPERS[np.__name__] = {helper.__name__: helper for helper in helpers}
     return _HELPERS[np.__name__]
 
@@ -248,7 +299,7 @@ class Comparison:
         if difference is None:
             difference = self.values(x.variables, y.variables, "the variables")
         if difference is None and x.warnings != y.warnings:
-            difference = f"warnings: {show(y.warnings)} instead of {show(x.warnings)}"
+            difference = f"warnings: {show(y.warnings, 1000)} instead of {show(x.warnings, 1000)}"
         if difference is None and x.output != y.output:
             difference = f"output: {show(y.output)} instead of {show(x.output)}"
         return difference
@@ -507,7 +558,8 @@ def show(value, limit=300):
 def load(name):
     """Imports a package and those of its modules that it does not import itself."""
     package = importlib.import_module(name)
-    for module in ("lib.introspect", "lib.recfunctions", "lib.user_array", "testing.overrides"):
+    modules = ["lib.introspect", "lib.recfunctions", "lib.user_array", "testing.overrides"]
+    for module in [*modules, "_core._umath_tests"]:
         importlib.import_module(f"{name}.{module}")
     return package
 
@@ -546,8 +598,9 @@ class Packages:
     def depends_on_chance(self, code, outcome):
         """Whether NumPy has another result when there is something else in unused memory."""
         comparison = Comparison(self.numpy, self.numpy, **code.tolerance)
-        # Most bytes make numbers so large that other dtypes have no room for them. Zeros do not.
-        for byte in (0xFF, random.randrange(0xFF)):
+        # Most bytes make numbers so large that other dtypes have no room for them, and all but
+        # zeros are true.
+        for byte in (0xFF, 0, random.randrange(1, 0xFF)):
             self.note(code.text, "N")
             again = code.run(self.numpy, lambda: self.garbage.use(byte))
             self.garbage.end()
@@ -889,6 +942,14 @@ def run_cases(options):
             if difference:
                 failed += 1
                 print(f"{path.stem}: {difference}\n    {indented(text)}")
+        for text, expected in getattr(module, "CRASHES", {}).items():
+            count += 1
+            outcome = Code(text).run(packages.port)
+            error = outcome.error
+            result = repr(outcome.value) if error is None else f"{type(error).__name__}: {error}"
+            if not result.startswith(expected):
+                failed += 1
+                print(f"{path.stem}: {result} instead of {expected}\n    {indented(text)}")
     print(f"{count} cases, {failed} make a difference")
     return 1 if failed else 0
 

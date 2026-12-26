@@ -24,6 +24,7 @@ mod calls;
 mod extend;
 mod gufuncs;
 mod objects;
+mod plain;
 mod reductions;
 mod resolution;
 mod scans;
@@ -196,6 +197,19 @@ impl<T: Show> Show for Result<T> {
 
 fn show(value: impl Show) -> String {
     value.show()
+}
+
+/// Whether the text of an error says that a ufunc has no loop for a signature. As in NumPy, it
+/// depends on the loops that earlier calls have found without a signature, and the tests share
+/// the ufuncs.
+fn says_no_loop(ufunc: &str, error: &str) -> bool {
+    let for_new_types = format!(
+        "TypeError: No loop matching the specified signature and casting was found for ufunc {ufunc}"
+    );
+    let for_known_types = format!(
+        "UFuncTypeError: ufunc '{ufunc}' did not contain a loop with signature matching types "
+    );
+    error == for_new_types || error.starts_with(&for_known_types)
 }
 
 /// The class and the message of the Python exception.

@@ -58,8 +58,7 @@ pub fn get_sfloat_dtype<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<
             let num = register(ScaledFloat(hooks), layout).or_raise()?;
             NUM.set(num).expect("this only happens once");
             create_class(py, num, qualified!("._ScaledFloatTestDType"), |t| {
-                let methods = methods!(PyDescr {
-                    "scaled_by" => scaled_by,
+                let methods = methods!(PyDescr {} one { "scaled_by" => scaled_by } none {
                     "get_scaling" => get_scaling,
                     "__reduce__" => reduce,
                 });
@@ -171,8 +170,7 @@ fn own_type() -> TypeNum {
     *NUM.get().expect("the class is registered")
 }
 
-fn scaled_by<'py>(slf: &Bound<'py, PyDescr>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    let factor = args.one("_ScaledFloatTestDType.scaled_by")?;
+fn scaled_by<'py>(slf: &Bound<'py, PyDescr>, factor: &Obj<'py>) -> PyResult<Obj<'py>> {
     let factor = factor
         .cast::<PyFloat>()
         .map_err(|_| PyTypeError::new_err("Scaling factor must be a python float."))?;
@@ -180,13 +178,11 @@ fn scaled_by<'py>(slf: &Bound<'py, PyDescr>, args: &Args<'_, 'py>) -> PyResult<O
     Ok(PyDescr::from_dtype(slf.py(), &dtype).into_any())
 }
 
-fn get_scaling<'py>(slf: &Bound<'py, PyDescr>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    args.none("_ScaledFloatTestDType.get_scaling")?;
+fn get_scaling<'py>(slf: &Bound<'py, PyDescr>) -> PyResult<Obj<'py>> {
     Ok(PyFloat::new(slf.py(), scaling(slf.dtype())).into_any())
 }
 
-fn reduce<'py>(slf: &Bound<'py, PyDescr>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    args.none("_ScaledFloatTestDType.__reduce__")?;
+fn reduce<'py>(slf: &Bound<'py, PyDescr>) -> PyResult<Obj<'py>> {
     let state = (slf.get_type(), (scaling(slf.dtype()),));
     Ok(state.into_pyobject(slf.py())?.into_any())
 }

@@ -1,11 +1,15 @@
 //! Polynomials with the highest power first (`numpy/lib/_polynomial_impl.py`).
 
-use crate::args::{Integer, IntoInteger, Number, Operand, options::options};
+use crate::args::{Integer, IntoInteger, NewAxis, Number, Operand, options::options};
 use crate::error::{Result, unwrap};
+use crate::linalg::{eigvals, inv, lstsq};
 use crate::math::{c64, c128, f16};
+use crate::polynomial::FitStatus;
 use crate::polynomial::format::between_parentheses;
 use crate::polynomial::operands::{Argument, Evaluate, Operative};
-use crate::{Array, ArrayLike, ArrayView, Element, IsClose, ufunc};
+use crate::polynomial::solving::{check_points, real_if_possible};
+use crate::warnings::{WarningKind, warn};
+use crate::{Array, ArrayLike, ArrayView, Element, IsClose, Kind, ufunc};
 use rustynumpy_core as engine;
 use rustynumpy_core::Error;
 use rustynumpy_core::format::scalar::format_g;
@@ -197,6 +201,212 @@ fn exponents(n: usize) -> Array {
 }
 
 options! {
+    /// Options of [`np::polyfit`](polyfit) and the similar functions of
+    /// [`np::polynomial`](crate::polynomial). `rcond` can also be given directly.
+    Polyfit from value(rcond: f64) {
+        /// `rcond=`: singular values of the equations that are smaller than this times the largest
+        /// one count as 0. By default, this is the precision of the dtype times the number of
+        /// points.
+        rcond: some(f64);
+        /// `w=`: weights for the distances of the points, before these are squared. For errors with
+        /// a normal distribution, `1 / sigma` is right.
+        w: array;
+    }
+}
+
+/// `np.polyfit(x, y, deg, rcond, w)`: the polynomial of the degree `deg` that is as close as
+/// possible to the values `y` at the points `x`.
+///
+/// ```
+/// # use rustynumpy as np;
+/// let x = np::arange(5)?;
+/// let line = np::polyfit(&x, [1.0, 2.9, 5.1, 7.0, 9.0], 1, ())?;
+/// assert!(np::allclose(line, [2.01, 0.98], ())?);
+/// # Ok::<(), np::Error>(())
+/// ```
+///
+/// The sum of the squares of the distances is as small as possible. If `y` has two dimensions, each
+/// column is for another polynomial, which are the columns of the result. In Python, other
+/// arguments change the result, for which there are functions here:
+///
+/// | Python | Rust |
+/// |---|---|
+/// | `full=True` | [`np::polyfit_full`](polyfit_full) |
+/// | `cov=True` | [`np::polyfit_cov`](polyfit_cov) |
+/// | `cov='unscaled'` | [`np::polyfit_cov_unscaled`](polyfit_cov_unscaled) |
+///
+/// This is a `RankWarning` if the points do not determine the polynomial. For new programs, NumPy
+/// recommends [`Polynomial::fit`](crate::polynomial::Polynomial::fit), which is more precise.
+///
+/// # Errors
+/// If the points do not have one dimension or there are none, the shapes do not fit together, or
+/// the degree is negative.
+#[track_caller]
+pub fn polyfit(
+    x: impl ArrayLike,
+    y: impl ArrayLike,
+    deg: impl Integer,
+    options: impl Into<Polyfit>,
+) -> Result<Array> {
+    let equations = Equations::new(&x.asarray(), &y.asarray(), deg.to_isize(), &options.into())?;
+    let (coef, status) = equations.solve()?;
+    equations.warn_if_poor(&status);
+    Ok(coef)
+}
+
+/// `np.polyfit(x, y, deg, rcond, full=True, w=w)`: the result of [`np::polyfit`](polyfit) and
+/// details about the calculation.
+///
+/// ```
+/// # use rustynumpy as np;
+/// let (line, status) = np::polyfit_full([0, 1, 2], [0, 1, 0], 1, ())?;
+/// assert!(np::allclose(line, [0.0, 1.0 / 3.0], ())?);
+/// assert!(np::allclose(status.residuals, [2.0 / 3.0], ())?);
+/// assert_eq!(status.rank, 2);
+/// # Ok::<(), np::Error>(())
+/// ```
+///
+/// # Errors
+/// The same as those of [`np::polyfit`](polyfit).
+#[track_caller]
+pub fn polyfit_full(
+    x: impl ArrayLike,
+    y: impl ArrayLike,
+    deg: impl Integer,
+    options: impl Into<Polyfit>,
+) -> Result<(Array, FitStatus)> {
+    let equations = Equations::new(&x.asarray(), &y.asarray(), deg.to_isize(), &options.into())?;
+    Ok(equations.solve()?)
+}
+
+/// `np.polyfit(x, y, deg, rcond, w=w, cov=True)`: the result of [`np::polyfit`](polyfit) and the
+/// covariance matrix of the coefficients, whose diagonal has their variances.
+///
+/// ```
+/// # use rustynumpy as np;
+/// let (line, cov) = np::polyfit_cov([0, 1, 2, 3], [0.0, 1.1, 1.9, 3.0], 1, ())?;
+/// let variances = np::diag(&cov, ())?;
+/// assert!(np::allclose(line, [0.98, 0.03], ())?);
+/// assert!(np::allclose(variances, [0.0018, 0.0063], ())?);
+/// # Ok::<(), np::Error>(())
+/// ```
+///
+/// The matrix is scaled as if the errors of the values were not known, except for their ratios. If
+/// `y` has two dimensions, there is a matrix `cov[.., .., i]` for each column.
+///
+/// # Errors
+/// The same as those of [`np::polyfit`](polyfit), or if there are not more points than
+/// coefficients.
+#[track_caller]
+pub fn polyfit_cov(
+    x: impl ArrayLike,
+    y: impl ArrayLike,
+    deg: impl Integer,
+    options: impl Into<Polyfit>,
+) -> Result<(Array, Array)> {
+    let equations = Equations::new(&x.asarray(), &y.asarray(), deg.to_isize(), &options.into())?;
+    let (coef, status) = equations.solve()?;
+    equations.warn_if_poor(&status);
+    let cov = equations.covariance()?;
+    let [points, unknowns] = equations.matrix.dims()?;
+    if points <= unknowns {
+        return Err(Error::value(
+            "the number of data points must exceed order to scale the covariance matrix",
+        ))?;
+    }
+    Ok((coef, cov * (status.residuals / (points - unknowns))))
+}
+
+/// `np.polyfit(x, y, deg, rcond, w=w, cov='unscaled')`: the result of [`np::polyfit`](polyfit) and
+/// the covariance matrix of the coefficients, if the weights are the inverses of the errors.
+///
+/// # Errors
+/// The same as those of [`np::polyfit`](polyfit).
+#[track_caller]
+pub fn polyfit_cov_unscaled(
+    x: impl ArrayLike,
+    y: impl ArrayLike,
+    deg: impl Integer,
+    options: impl Into<Polyfit>,
+) -> Result<(Array, Array)> {
+    let equations = Equations::new(&x.asarray(), &y.asarray(), deg.to_isize(), &options.into())?;
+    let (coef, status) = equations.solve()?;
+    equations.warn_if_poor(&status);
+    Ok((coef, equations.covariance()?))
+}
+
+/// The equations `matrix @ (coef * scale) == values` for the coefficients of a polynomial.
+struct Equations {
+    matrix: Array,
+    values: Array,
+    scale: Array,
+    rcond: f64,
+}
+
+impl Equations {
+    fn new(
+        x: &ArrayView<'_>,
+        y: &ArrayView<'_>,
+        deg: isize,
+        options: &Polyfit,
+    ) -> engine::Result<Equations> {
+        let x = crate::add(x, 0.0)?;
+        let mut values = crate::add(y, 0.0)?;
+        if deg < 0 {
+            return Err(Error::value("expected deg >= 0"));
+        }
+        check_points(&x, &values)?;
+        let mut matrix = crate::vander(&x, deg + 1)?;
+        if let Some(w) = options.weights(
+            x.size(),
+            "expected a 1-d array for weights",
+            "expected w and y to have the same length",
+        )? {
+            let column = w.get((.., NewAxis))?;
+            matrix *= &column;
+            values *= if values.ndim() == 2 { &column } else { &w };
+        }
+        let scale = crate::sqrt((&matrix * &matrix).sum(0)?)?;
+        matrix /= &scale;
+        Ok(Equations {
+            matrix,
+            values,
+            scale,
+            rcond: options.precision(&x)?,
+        })
+    }
+
+    fn solve(&self) -> engine::Result<(Array, FitStatus)> {
+        let solution = lstsq(&self.matrix, &self.values, self.rcond)?;
+        let coef = (solution.x.t() / &self.scale).t().into_owned();
+        let status = FitStatus {
+            residuals: solution.residuals,
+            rank: solution.rank,
+            singular_values: solution.s,
+            rcond: self.rcond,
+        };
+        Ok((coef, status))
+    }
+
+    fn warn_if_poor(&self, status: &FitStatus) {
+        if status.rank != self.scale.size() {
+            warn(WarningKind::Rank, "Polyfit may be poorly conditioned");
+        }
+    }
+
+    /// The covariance matrix of the coefficients, before it is scaled. With several columns of
+    /// values, there is a new last axis for them.
+    fn covariance(&self) -> engine::Result<Array> {
+        let inverse = inv(crate::dot(self.matrix.t(), &self.matrix)?)?;
+        let cov = inverse / crate::outer(&self.scale, &self.scale)?;
+        Ok(match self.values.ndim() {
+            1 => cov,
+            _ => cov.get((.., .., NewAxis))?.into_owned(),
+        })
+    }
+}
+
+options! {
     /// Options of [`np::polyint`](polyint). The number of integrations can also be given directly.
     Polyint from integer(m) {
         /// `m=`: how many times to integrate.
@@ -250,6 +460,93 @@ fn integral(p: ArrayView<'_>, options: Polyint) -> engine::Result<Array> {
         len += 1;
     }
     Ok(p)
+}
+
+/// `np.poly(seq_of_zeros)`: the polynomial with these roots, or the characteristic polynomial of a
+/// square matrix.
+///
+/// ```
+/// # use rustynumpy as np;
+/// assert_eq!(np::poly([1, 2])?, [1, -3, 2]); // (x - 1) (x - 2)
+/// assert!(np::allclose(np::poly([[0.0, 1.0], [1.0, 0.0]])?, [1, 0, -1], ())?);
+/// # Ok::<(), np::Error>(())
+/// ```
+///
+/// # Errors
+/// If this is neither a list of numbers nor a square matrix.
+#[track_caller]
+pub fn poly(seq_of_zeros: impl ArrayLike) -> Result<Array> {
+    let zeros = crate::atleast_1d(seq_of_zeros.asarray());
+    let zeros = match *zeros.shape() {
+        [n, m] if n == m && n > 0 => eigvals(&zeros)?,
+        [_] => {
+            let letter = zeros.dtype().char().to_string();
+            zeros.astype(&crate::mintypecode(&letter, ())?.to_string())?
+        }
+        _ => {
+            return Err(Error::value(
+                "input must be 1d or non-empty square 2d array.",
+            ))?;
+        }
+    };
+    if zeros.size() == 0 {
+        return Ok(crate::array(1.0));
+    }
+    let mut c = crate::ones(1, zeros.dtype())?;
+    for zero in zeros.rows()? {
+        let factor = crate::stack([crate::ones((), zeros.dtype())?, -zero], ())?;
+        c = crate::convolve(c, factor, ())?;
+    }
+    if c.dtype().kind() == Kind::Complex {
+        // The coefficients are real if there is the conjugate of each root, too.
+        let zeros = zeros.astype(crate::complex128)?;
+        if crate::sort(&zeros, ())? == crate::sort(crate::conjugate(&zeros)?, ())? {
+            c = c.real()?.copy()?;
+        }
+    }
+    Ok(c)
+}
+
+/// `np.roots(p)`: the roots of a polynomial.
+///
+/// ```
+/// # use rustynumpy as np;
+/// let roots = np::roots([1, -3, 2])?; // x**2 - 3 x + 2
+/// assert!(np::allclose(np::sort(roots, ())?, [1, 2], ())?);
+/// assert!(np::allclose(np::roots([1, 0, 1])?.imag()?, [1, -1], ())?);
+/// # Ok::<(), np::Error>(())
+/// ```
+///
+/// They are real numbers if none of them is complex.
+///
+/// # Errors
+/// If the coefficients have more than one dimension, or one of them is infinite or not a number.
+#[track_caller]
+pub fn roots(p: impl ArrayLike) -> Result<Array> {
+    let p = crate::atleast_1d(p.asarray());
+    if p.ndim() != 1 {
+        return Err(Error::value("Input must be a rank-1 array."))?;
+    }
+    let places = crate::flatnonzero(&p)?.to_vec::<usize>()?;
+    let (Some(&first), Some(&last)) = (places.first(), places.last()) else {
+        return crate::zeros(0, ());
+    };
+    let zeros_at_end = p.size() - 1 - last;
+    let mut p = p.get(first..=last)?;
+    if !matches!(p.dtype().kind(), Kind::Float | Kind::Complex) {
+        p = p.astype(crate::float64)?.into();
+    }
+    let roots = match p.size() - 1 {
+        0 => crate::zeros(0, ())?,
+        n => {
+            let mut companion = crate::zeros((n, n), p.dtype())?;
+            companion.view_mut()?.into_diagonal(-1)?.fill(1)?;
+            companion.set(0, -p.get(1..)? / p.get(0)?)?;
+            real_if_possible(eigvals(&companion)?, &companion)?
+        }
+    };
+    let zeros = crate::zeros(zeros_at_end, roots.dtype())?;
+    crate::concatenate((roots, zeros), 0)
 }
 
 /// `np.poly1d(c)`: a polynomial, given by its coefficients, with that of the highest power first.
@@ -331,13 +628,23 @@ impl Poly1d {
         self.coeffs.size() - 1
     }
 
+    /// `p.roots`: the points where the polynomial is 0. See [`np::roots`](roots).
+    ///
+    /// # Errors
+    /// If a coefficient is infinite or not a number.
+    #[doc(alias = "r")]
+    #[track_caller]
+    pub fn roots(&self) -> Result<Array> {
+        roots(&self.coeffs)
+    }
+
     /// `p.variable`: the name of the variable in texts.
     pub fn variable(&self) -> &str {
         &self.variable
     }
 
-    /// `p(x)`: the values of the polynomial at some points. If `x` is another `Poly1d`, that one takes
-    /// the place of the variable, and the result is a polynomial.
+    /// `p(x)`: the values of the polynomial at some points. If `x` is another `Poly1d`, that one
+    /// takes the place of the variable, and the result is a polynomial.
     ///
     /// ```
     /// # use rustynumpy as np;

@@ -92,6 +92,8 @@ kinds! {
     TooHard = "TooHardError",
     /// in `numpy.linalg`
     LinAlg = "LinAlgError",
+    /// in `numpy.ma`
+    Mask = "MaskError",
     /// A ufunc has no loop for these dtypes, or must not cast to them.
     UFunc = "UFuncTypeError",
 }

@@ -11,7 +11,7 @@ use super::nonzero::walk_strides;
 use super::prepare::Index;
 use super::view::{element, subspace};
 use super::walk::{AxisPerm, Operand, Walk, compatible_strides, keep_order};
-use super::{IndexKind, dtype_of_new, shares_memory};
+use super::{IndexKind, shares_memory};
 use crate::alloc::{Allocated, sorted_stride_perm};
 use crate::dims::{Dims, MAXDIMS, product, shape_string};
 use crate::dtype::DType;
@@ -106,7 +106,7 @@ pub unsafe fn get(array: &RawArray, index: Index) -> Result<Subscript> {
             Selection::Element(item) => Subscript::Element(item),
             Selection::View(view) => Subscript::View(view),
             Selection::CopiedView(view) => {
-                Subscript::New(to_new(&view, &dtype_of_new(&view.dtype), Order::Keep)?)
+                Subscript::New(to_new(&view, &view.dtype.of_new_array(), Order::Keep)?)
             }
             Selection::Masked(masked) => Subscript::New(masked.get()?),
             Selection::Fancy(fancy) => {
@@ -169,14 +169,14 @@ impl Fancy<'_> {
             }
             let axes = self.axes(arrays)?;
             let out = self.allocate(&axes)?;
-            // A single index array can be checked while it is used.
-            let check_first = axes.axes.len() > 1 || axes.is_empty();
-            if check_first {
+            // All of them are checked while they are used, too, but the elements that one of several
+            // arrays selects are no reason to report an index of another one first.
+            if axes.axes.len() > 1 || axes.is_empty() {
                 axes.check_indices(self.index, arrays)?;
             }
             if !axes.is_empty() {
                 let mover = Mover::new(&self.array.dtype, &out.dtype, false, true)?;
-                self.copy::<false>(&axes, &mover, &out, &out.strides, !check_first)?;
+                self.copy::<false>(&axes, &mover, &out, &out.strides)?;
             }
             Ok(out)
         }
@@ -186,9 +186,12 @@ impl Fancy<'_> {
     /// (`PyArray_MapIterSwapAxes`), or `None` if they are there already.
     pub fn in_result_order(&self, array: &RawArray) -> Option<RawArray> {
         let before = place_of_new_axes(&self.index.entries);
+        if before == 0 {
+            return None;
+        }
         let others = self.subspace.as_ref().map_or(0, RawArray::ndim);
         let perm = swap_first_axes(array.ndim() - others, before, array.ndim());
-        (before != 0).then(|| array.transpose(&perm))
+        Some(array.transpose(&perm))
     }
 
     /// Assigns `value`, broadcast and converted as necessary. All indices are
@@ -306,10 +309,10 @@ impl Fancy<'_> {
                     iter.inner_strides(),
                     iter.inner_size() as usize,
                 );
-                // SAFETY: the indices are in bounds, and the iterator gives as many values.
+                // SAFETY: the iterator gives as many values as indices.
                 unsafe {
                     with_mover!(&mover, item => {
-                        copy_run::<_, true>(item, run, self.base(), &axes.axes, false)?
+                        copy_run::<_, true>(item, run, self.base(), &axes.axes)?
                     });
                 }
                 if !iter.iternext()? {
@@ -369,7 +372,7 @@ impl Fancy<'_> {
         let fortran = indices.is_f_contiguous() && !indices.is_c_contiguous();
         let order = if fortran { Order::F } else { Order::C };
         let dtype = &self.array.dtype;
-        let out = Allocated::uninit(&indices.shape, dtype_of_new(dtype), order)?;
+        let out = Allocated::uninit(&indices.shape, dtype.of_new_array(), order)?;
         let mover = Mover::new(dtype, &out.dtype, false, true)?;
         let to = Line {
             data: out.data,
@@ -457,7 +460,7 @@ impl Fancy<'_> {
     /// An array for the selected elements in the memory layout of NumPy's
     /// results, but with the axes in the order of iteration.
     fn allocate(&self, axes: &FancyAxes) -> Result<Allocated> {
-        let dtype = dtype_of_new(&self.array.dtype);
+        let dtype = self.array.dtype.of_new_array();
         // New elements for strings without a size have one, but NumPy calculates the
         // strides before that.
         let itemsize = self.array.dtype.itemsize() as isize;
@@ -490,16 +493,19 @@ impl Fancy<'_> {
     /// the order of iteration.
     ///
     /// # Safety
-    /// As for [`set`](Self::set); all indices must be in bounds, and the array
-    /// must not overlap with the value or the index arrays.
+    /// As for [`set`](Self::set); the array must not overlap with the value or the
+    /// index arrays.
     unsafe fn scatter(&self, axes: &FancyAxes, value: &RawArray, strides: &[isize]) -> Result<()> {
         let mover = self.mover_from(value)?;
         if axes.is_empty() {
             return Ok(());
         }
+        // With a subspace, NumPy looks for errors even if the cast says that it raises none.
+        // Those of objects, which have been reported one by one, come up again.
+        let may_raise = self.inner().is_some() || mover.may_raise();
         // SAFETY: forwarded.
-        errstate::checked("cast", mover.may_raise(), || unsafe {
-            self.copy::<true>(axes, &mover, value, strides, false)
+        errstate::checked("cast", may_raise, || unsafe {
+            self.copy::<true>(axes, &mover, value, strides)
         })
     }
 
@@ -546,22 +552,20 @@ impl Fancy<'_> {
     /// elements if `SET`. `strides` describes `other` in the order of iteration.
     ///
     /// # Safety
-    /// As for [`get`](Self::get) or [`set`](Self::set). All indices must be in
-    /// bounds unless `check` is set.
+    /// As for [`get`](Self::get) or [`set`](Self::set).
     unsafe fn copy<const SET: bool>(
         &self,
         axes: &FancyAxes,
         mover: &Mover,
         other: &RawArray,
         strides: &[isize],
-        check: bool,
     ) -> Result<()> {
         let base = self.base();
         let Some(subspace) = self.inner() else {
             let mut walk = self.walk_items::<SET>(axes, other.data, strides);
             // SAFETY: all operands were broadcast to the shape of the loop.
             return unsafe {
-                with_mover!(mover, item => copy_items::<_, SET>(item, &mut walk, base, &axes.axes, check))
+                with_mover!(mover, item => copy_items::<_, SET>(item, &mut walk, base, &axes.axes))
             };
         };
         let (outer_strides, inner_strides) = strides.split_at(axes.nd_fancy);
@@ -592,7 +596,7 @@ impl Fancy<'_> {
             outer.shift(axes.axes.len(), shift);
             // SAFETY: as above.
             return unsafe {
-                with_mover!(&block, item => copy_items::<_, SET>(item, &mut outer, base, &axes.axes, check))
+                with_mover!(&block, item => copy_items::<_, SET>(item, &mut outer, base, &axes.axes))
             };
         }
         // SAFETY: as above.
@@ -618,7 +622,7 @@ impl Fancy<'_> {
                     Ok(())
                 };
                 loop {
-                    for_each_block(outer.run(), &axes.axes, check, &mut [0; BLOCK], &mut copy)?;
+                    for_each_block(outer.run(), &axes.axes, &mut [0; BLOCK], &mut copy)?;
                     if !outer.advance() {
                         return Ok(());
                     }
@@ -655,7 +659,7 @@ fn is_iterated_alike(a: &RawArray, b: &RawArray) -> bool {
 /// The indices must be readable and aligned, and the elements valid on both
 /// sides.
 #[inline]
-unsafe fn copy_along_axis<I: CopyItem, const SET: bool>(
+pub(super) unsafe fn copy_along_axis<I: CopyItem, const SET: bool>(
     item: &I,
     indices: Line,
     n: usize,
@@ -691,12 +695,11 @@ type Run<'a> = (&'a [*mut u8], &'a [isize], usize);
 /// follows the index arrays, and the stride between them.
 ///
 /// # Safety
-/// The index arrays must be readable, and in bounds unless `check` is set.
+/// The index arrays must be readable.
 #[inline]
 unsafe fn for_each_block(
     (ptrs, strides, n): Run<'_>,
     axes: &[FancyAxis],
-    check: bool,
     offsets: &mut [isize; BLOCK],
     mut f: impl FnMut(&[isize], *mut u8, isize) -> Result<()>,
 ) -> Result<()> {
@@ -710,10 +713,7 @@ unsafe fn for_each_block(
             unsafe {
                 let data = ptr.offset(start as isize * stride);
                 let indices = Line { data, stride };
-                if check {
-                    check_run(indices, count, axis.len, axis.number())?;
-                }
-                add_offsets(indices, axis.len, axis.stride, offsets);
+                add_offsets(indices, axis.len, axis.number(), axis.stride, offsets)?;
             }
         }
         let stride = strides[axes.len()];
@@ -737,7 +737,6 @@ unsafe fn copy_run<I: CopyItem, const SET: bool>(
     run: Run<'_>,
     base: *mut u8,
     axes: &[FancyAxis],
-    check: bool,
 ) -> Result<()> {
     if let [axis] = axes {
         let (ptrs, strides, n) = run;
@@ -773,7 +772,7 @@ unsafe fn copy_run<I: CopyItem, const SET: bool>(
         Ok(())
     };
     // SAFETY: forwarded.
-    unsafe { for_each_block(run, axes, check, &mut [0; BLOCK], copy) }
+    unsafe { for_each_block(run, axes, &mut [0; BLOCK], copy) }
 }
 
 /// [`copy_run`] for all inner loops of `walk`.
@@ -785,11 +784,10 @@ unsafe fn copy_items<I: CopyItem, const SET: bool>(
     walk: &mut Walk,
     base: *mut u8,
     axes: &[FancyAxis],
-    check: bool,
 ) -> Result<()> {
     loop {
         // SAFETY: forwarded.
-        unsafe { copy_run::<_, SET>(item, walk.run(), base, axes, check)? };
+        unsafe { copy_run::<_, SET>(item, walk.run(), base, axes)? };
         if !walk.advance() {
             return Ok(());
         }

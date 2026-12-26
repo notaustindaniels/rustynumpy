@@ -1,6 +1,7 @@
 //! The old functions for polynomials: `np.poly1d` and others.
 
-use np::Polyint;
+use np::polynomial::FitStatus;
+use np::{Polyfit, Polyint};
 use rustynumpy as np;
 
 #[test]
@@ -119,6 +120,7 @@ fn polynomials() -> np::Result<()> {
     t.check("(-np.poly1d(c)).c", (-&p).coeffs());
     t.check("np.poly1d(c)([1, 2])", p.eval([1, 2]));
     t.check("np.poly1d(c)(np.poly1d([2, 0, 3])).c", p.eval(&q)?.coeffs());
+    t.check_close("np.poly1d(c).roots", p.roots());
     t.check("np.poly1d(c).deriv().c", p.deriv(())?.coeffs());
     let integral = p.integ(Polyint::new().m(2).k([3, 4]))?;
     t.check("np.poly1d(c).integ(2, k=[3, 4]).c", integral.coeffs());
@@ -171,4 +173,143 @@ fn texts() -> np::Result<()> {
         format!("{:?}", np::poly1d([1.0, 2.5])?),
     );
     Ok(())
+}
+
+#[test]
+fn from_roots() {
+    let t = test!(from_roots);
+    let zeros = t.given("zeros = rng.normal(size=6)");
+    let matrix = t.given("matrix = rng.normal(size=(4, 4))");
+    t.check("np.poly(zeros)", np::poly(&zeros));
+    t.check("np.poly([1, 2, 3])", np::poly([1, 2, 3]));
+    t.check("np.poly([])", np::poly([0.0; 0]));
+    t.check(
+        "np.poly(zeros.astype('f4'))",
+        np::poly(zeros.astype("f4").unwrap()),
+    );
+    t.check(
+        "np.poly(zeros.astype('f2'))",
+        np::poly(zeros.astype("f2").unwrap()),
+    );
+    let complex = t.given("complex = np.array([1j, -1j, 2])");
+    t.check("np.poly(complex)", np::poly(&complex));
+    t.check("np.poly(complex[1:])", np::poly(complex.get(1..).unwrap()));
+    t.check(
+        "np.poly(complex.astype('c8'))",
+        np::poly(complex.astype("c8").unwrap()),
+    );
+    t.check_close("np.poly(matrix)", np::poly(&matrix));
+    t.fails("np.poly(matrix[:2])", np::poly(matrix.get(..2).unwrap()));
+    t.fails(
+        "np.poly(np.zeros((0, 0)))",
+        np::poly(np::zeros((0, 0), ()).unwrap()),
+    );
+}
+
+#[test]
+fn roots() {
+    let t = test!(roots);
+    let p = t.given("p = rng.normal(size=6)");
+    t.check_close("np.roots(p)", np::roots(&p));
+    t.check_close("np.roots([1, -3, 2])", np::roots([1, -3, 2]));
+    t.check_close(
+        "np.roots([0, 0, 2, 3, 4, 0, 0])",
+        np::roots([0, 0, 2, 3, 4, 0, 0]),
+    );
+    t.check("np.roots([0, 0])", np::roots([0, 0]));
+    t.check("np.roots([])", np::roots([0.0; 0]));
+    t.check("np.roots([3, 0])", np::roots([3, 0]));
+    t.check_close(
+        "np.roots(p.astype('f4'))",
+        np::roots(p.astype("f4").unwrap()),
+    );
+    let complex = t.given("complex = np.array([1 + 2j, 3, 4j])");
+    t.check_close("np.roots(complex)", np::roots(&complex));
+    t.fails("np.roots([[1, 2]])", np::roots([[1, 2]]));
+}
+
+#[test]
+fn fits() {
+    let t = test!(fits);
+    let x = t.given("x = np.linspace(-1, 2, 12)");
+    let y = t.given("y = np.exp(x)");
+    let columns = t.given("columns = rng.normal(size=(12, 3))");
+    let w = t.given("w = rng.uniform(1, 2, size=12)");
+    let weighted = || Polyfit::new().w(&w);
+    t.check_close("np.polyfit(x, y, 3)", np::polyfit(&x, &y, 3, ()));
+    t.check_close(
+        "np.polyfit(x, columns, 2)",
+        np::polyfit(&x, &columns, 2, ()),
+    );
+    t.check_close(
+        "np.polyfit(x, y, 3, w=w)",
+        np::polyfit(&x, &y, 3, weighted()),
+    );
+    t.check_close(
+        "np.polyfit(x, columns, 2, w=w)",
+        np::polyfit(&x, &columns, 2, weighted()),
+    );
+    t.check_close("np.polyfit(x, y, 3, 0.2)", np::polyfit(&x, &y, 3, 0.2));
+    t.check_close(
+        "np.polyfit(x.astype('f4'), y, 2)",
+        np::polyfit(x.astype("f4").unwrap(), &y, 2, ()),
+    );
+    t.check_close(
+        "np.polyfit(x, y * 1j, 2)",
+        np::polyfit(&x, &y * np::complex128::new(0.0, 1.0), 2, ()),
+    );
+    t.check_close(
+        "np.polyfit([1, 2, 3], [True, False, True], 1)",
+        np::polyfit([1, 2, 3], [true, false, true], 1, ()),
+    );
+    let full = np::polyfit_full(&x, &y, 3, ()).map(|(coef, status)| {
+        let FitStatus {
+            residuals,
+            rank,
+            singular_values,
+            rcond,
+            ..
+        } = status;
+        (coef, (residuals, rank), (singular_values, rcond))
+    });
+    t.check_close(
+        "[(c, (r, n), (s, rcond)) for c, r, n, s, rcond in [np.polyfit(x, y, 3, full=True)]][0]",
+        full,
+    );
+    t.check_close(
+        "np.polyfit(x, y, 2, cov=True)",
+        np::polyfit_cov(&x, &y, 2, ()),
+    );
+    t.check_close(
+        "np.polyfit(x, columns, 2, w=w, cov=True)",
+        np::polyfit_cov(&x, &columns, 2, weighted()),
+    );
+    t.check_close(
+        "np.polyfit(x, y, 2, cov='unscaled')",
+        np::polyfit_cov_unscaled(&x, &y, 2, ()),
+    );
+    t.check_close(
+        "np.polyfit(x, columns, 2, cov='unscaled')",
+        np::polyfit_cov_unscaled(&x, &columns, 2, ()),
+    );
+    t.fails(
+        "np.polyfit([1, 2], [1, 2], 1, cov=True)",
+        np::polyfit_cov([1, 2], [1, 2], 1, ()),
+    );
+    t.fails("np.polyfit(x, y, -1)", np::polyfit(&x, &y, -1, ()));
+    t.fails(
+        "np.polyfit([[1, 2]], y, 1)",
+        np::polyfit([[1, 2]], &y, 1, ()),
+    );
+    t.fails("np.polyfit([], y, 1)", np::polyfit([0.0; 0], &y, 1, ()));
+    t.fails("np.polyfit(x, 1, 1)", np::polyfit(&x, 1, 1, ()));
+    t.fails("np.polyfit(x, [1, 2], 1)", np::polyfit(&x, [1, 2], 1, ()));
+    t.fails(
+        "np.polyfit(x, y, 1, w=1)",
+        np::polyfit(&x, &y, 1, Polyfit::new().w(1)),
+    );
+    t.fails(
+        "np.polyfit(x, y, 1, w=[1])",
+        np::polyfit(&x, &y, 1, Polyfit::new().w([1])),
+    );
 }

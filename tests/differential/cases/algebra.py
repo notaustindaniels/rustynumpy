@@ -27,6 +27,12 @@ CASES = [
     "np.linalg.inv(np.array([[1, 2j], [4, 3]]) * 1e-310)",
     # The products of the smallest matrices are fused, too: only one of the terms overflows.
     "np.array([[1e200, 1e200], [1, 1]]) @ [[1e200, 0], [-1e200, 1]]",
+    # Products with vectors have the last bits of OpenBLAS's kernels for processors with AVX2.
+    *[
+        f"a = (np.arange(1, 1227) * 0.6180339887 % 1 - 0.4).astype({part!r}).view({dtype!r})[:611].reshape(13, 47)\n"
+        "[a @ a[3], a[:, 2] @ a, a.T @ a[:, 5], np.dot(a[::2, ::3], a[0, :16]), np.dot(a[0], a[1]), np.dot(a[:, 0], a[:, 1])]"
+        for part, dtype in [("f4", "f4"), ("f8", "f8"), ("f4", "c8"), ("f8", "c16")]
+    ],
     # LAPACK's order of operations decides about the signs of zeros of complex numbers.
     "np.linalg.det([[0, 1], [5 + 0j, 0]])",
     "np.linalg.cholesky([[4, 1j], [-1j, 5]], upper=True)",

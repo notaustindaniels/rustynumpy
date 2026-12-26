@@ -24,17 +24,19 @@ purpose.
   `exp`, `sin`, `power` and others with a library of Intel (SVML), whose results differ in
   the last one to four bits from those that NumPy itself has on other processors. The port
   always gives the latter.
+* **Which NaN** the result is if two operands are NaN: their signs and spare bits, which
+  `np.signbit` shows, may be those of the other operand.
 * **Linear algebra agrees up to rounding.** The order of the additions is not always that of
-  OpenBLAS, where it also depends on the processor. Factors of small matrices are those of
-  processors with AVX-512 to the last bit, and with them whether a matrix that is singular
-  except for rounding raises `LinAlgError`. The rank at the threshold or the order of the
-  eigenvalues of a large nonsymmetric matrix can differ. Products of matrices with whole
-  numbers are exact. `lstsq` and `svd` always return, also for matrices with infinities or
-  NaN, where LAPACK may run forever. `det`, `inv` and `solve` give NaN for a matrix with NaN,
-  where OpenBLAS's search for the largest number of a column goes wrong and NumPy may call
-  the matrix singular or return ordinary numbers. Only products with at least 192³
-  multiplications use threads; `RNP_NUM_THREADS`, `OPENBLAS_NUM_THREADS` or
-  `OMP_NUM_THREADS` limit their number.
+  OpenBLAS, where it also depends on the processor. Products with vectors are those of
+  processors with AVX2 to the last bit. Factors of small matrices are those of processors with
+  AVX-512, and with them whether a matrix that is singular except for rounding raises
+  `LinAlgError`. The rank at the threshold or the order of the eigenvalues of a large
+  nonsymmetric matrix can differ. Products of matrices with whole numbers are exact. `lstsq`
+  and `svd` always return, also for matrices with infinities or NaN, where LAPACK may run
+  forever. `det`, `inv` and `solve` give NaN for a matrix with NaN, where OpenBLAS's search for
+  the largest number of a column goes wrong and NumPy may call the matrix singular or return
+  ordinary numbers. Only products with at least 192³ multiplications use threads;
+  `RNP_NUM_THREADS`, `OPENBLAS_NUM_THREADS` or `OMP_NUM_THREADS` limit their number.
 * **Stray floating-point warnings** of NumPy are missing, for example an "overflow" in
   `np.fft.fft` of infinite numbers that comes from the vectorisation of the C++ code, or an
   "invalid value" in products of matrices with infinities that comes from the padding in
@@ -67,14 +69,24 @@ The port raises an exception or returns something sensible instead.
 * `np.einsum('ii->i', np.ones((0, 3)))` raises a `ValueError` and does not return three
   numbers from somewhere in memory, nor does it if a letter stands for axes of length 0 and
   1. A letter may occur more than 127 times in the subscripts.
+* `np.matvec` and similar products with an output whose elements lie in the same place, as in
+  a result of `np.broadcast_arrays`, leave the last number there. NumPy leaves the output as
+  it was, and its BLAS prints a message.
 * Arrays do not leave the memory that they are made for. `np.ndarray(...)` with a negative
   offset, with strides for an empty buffer or with strides and lengths that overflow, a buffer
   in `__array_interface__` that is too small, `a.strides = ...` beyond the ends of the memory,
   a negative length behind a zero in `a.resize`, and `-1` as the number of elements without a
   size raise exceptions. So do references to objects in foreign memory (also in `np.memmap` and
   `np.rec.fromstring`), strides that do not end at references, and an `__array_finalize__` that
-  exchanges the memory of a new array. `a.__setstate__(...)` never releases memory that views
-  of `a` still use.
+  exchanges the memory of a new array.
+* Python code cannot pull the memory out from under an operation or a view. If a method of an
+  element, an `__array_finalize__` or another thread gives an array another size, shape or dtype
+  while it is in use, the operation goes on with the old one. After `a.resize(...,
+  refcheck=False)` or `a.__setstate__(...)`, views, iterators and buffers of `a` still have the
+  old memory. `a.resize(...)` with `refcheck` always notices views and iterators. The state of a
+  dtype that arrays use cannot be set, as this would give their memory another meaning.
+* Operations on an object array that contains itself, such as `a == a` or `a.sum()`, raise a
+  `RecursionError`. Long chains of arrays, each of which is an element of the next, can be deleted.
 * `np.stack` and `np.dstack` of matrices, from which `np.matrix` removes the new axis again,
   either fail as in NumPy or have the right values. NumPy can write to other memory. So does it if
   it transposes a matrix with three dimensions, like `m[..., None]`: the port has the right result.
@@ -96,6 +108,13 @@ The port raises an exception or returns something sensible instead.
   `OverflowError`. NumPy crashes in `ufunc.at`, and if there are more than 500 of them.
 * Arrays with more than 32 axes can be written with `tofile`, and work with `ufunc.at` and an
   in-place `byteswap`.
+* Results of operators only replace arrays that nobody can see. NumPy stores a result of 256 KiB
+  or more in an operand to which there is one reference, assuming that it is a temporary one. This
+  changes elements of object arrays in `np.add(objects, 1)`, the argument of
+  `functools.partial(operator.add, array)`, and arrays that have weak references. Therefore only
+  the operators themselves do this here, and not functions that call them, such as `abs(a + b)`
+  (they do with Python 3.14, which can tell what is a temporary object). Results of such functions
+  can have another byte order or memory order than in NumPy.
 * An output with a step does not harm the results. In NumPy, `isfinite`, `isinf`, `isnan` and
   `signbit` only write some of them if there are 16 or more, and `np.vecmat` puts complex
   numbers into the gaps, or behind the end of the array.
@@ -127,6 +146,12 @@ The port raises an exception or returns something sensible instead.
   elements if `integers` or `randint` have a `size` with some, for methods with another object
   as `self`, such as `np.random.Generator.random(5)`, and if a seed sequence that is written in
   Python returns too few numbers.
+* Dtypes can be nested in 100 levels at most, and more raise a `RecursionError`. NumPy crashes when
+  it shows, compares or hashes dtypes that are nested very deeply.
+* `np.dtype((np.void, object))`, which `np.recarray(shape, dtype=object)` needs as well, raises a
+  `ValueError`. NumPy makes raw bytes of it that claim to contain objects.
+* `np.dtype((np.dtype(('M8[s]', 0)), 1))` has the shape `(1,)`. NumPy takes the 1 for the size of an
+  element, although there is a shape without elements already.
 * Neighborhood iterators work wherever they are moved to. In a one-dimensional array, NumPy's
   still show the surroundings of the first elements after `PyArray_ITER_GOTO1D`.
 * `np.nditer` and `np.nested_iters` show zeros if there is something to iterate over although an
@@ -137,14 +162,14 @@ The port raises an exception or returns something sensible instead.
   step, NumPy can fail, or write only the first of the five numbers and leave the others as they
   are in memory. With the flag `ranged`, all elements of the range are visited, and none behind
   it. NumPy skips most of them if there is an index as well, and forgets the end of the range if
-  the external loop is enabled later.
+  the external loop is enabled later. If the range is empty, a copy of the iterator offers zeros
+  after `reset()`. That of NumPy offers what is in the buffers of the original, even if they
+  have been freed.
 * `arr.flat[True]`, the current element, raises an `IndexError` behind the last one, and an
   `np.broadcast` object ends if one of its `iters` has been used up. Numbers other than 0, 1 and
   2 are no `mode` for `np.take`, `np.put` and the like.
 * Lengths that do not fit into an integer raise an exception. In NumPy, `np.arange(2**63)` is an
   empty array.
-* Short strings of `StringDType` do not become empty when they are copied onto themselves, for
-  example by `a[[0]] = a[0]`.
 * Dates and times with a unit cannot be assigned to `arr.flat` if those in `arr` have none.
 * Scalars have working methods if their class has another base before that of NumPy, as in
   `class Length(Named, np.float64)`. Like in NumPy, their `dtype` is `object`, but there
@@ -166,8 +191,10 @@ NumPy's other mistakes are repeated if somebody could rely on them, for example 
 * If several comparisons or additions of an object array fail, only the first exception is
   raised, and the loop stops there. NumPy may go on.
 * Names and titles of fields are always plain `str` objects. NumPy keeps those of subclasses,
-  such as `np.str_('x')` from an array of names, and shows them like that. They cannot have
-  a surrogate without its partner in them, such as `'\udc80'`.
+  such as `np.str_('x')` from an array of names, and shows them like that, also if a field
+  that is asked for does not exist. They cannot have a surrogate without its partner in them,
+  such as `'\udc80'`.
 * More or less memory is used in places: sorting needs a buffer that NumPy does not need, the
   plans of Fourier transforms are kept (at most 128 MiB), and `take` and `repeat` do not copy an
-  array first if its elements are not next to each other.
+  array first if its elements are not next to each other. An array object itself is 16 bytes
+  larger, which `sys.getsizeof` does not tell.

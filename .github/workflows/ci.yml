@@ -28,21 +28,26 @@ jobs:
       - run: cargo +stable test --workspace --exclude rustynumpy-python
 
   platforms:
-    name: ${{ matrix.system }}
-    # Rarely fails if the other jobs pass, and takes long.
-    if: github.event_name != 'pull_request'
+    name: ${{ matrix.system }}, Python ${{ matrix.python }}
+    # Only when started by hand, since GitHub charges several times as much for some of these.
+    if: github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:
         system: [macos-latest, ubuntu-24.04-arm, windows-latest]
+        python: ["3.13"]
+        include:
+          - { system: ubuntu-latest, python: "3.12" }
+          - { system: ubuntu-latest, python: "3.14" }
     runs-on: ${{ matrix.system }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with:
-          python-version: "3.13"
+          python-version: ${{ matrix.python }}
       - run: rustup toolchain install stable --profile minimal
       - run: cargo +stable test --workspace --exclude rustynumpy-python
+        if: matrix.system != 'ubuntu-latest'
       - run: pip wheel . --wheel-dir dist
       - run: pip install --no-index --find-links dist rustynumpy
       - run: python -P -c "import rustynumpy as np; print(np.linalg.inv(np.eye(3) + 1))"
@@ -95,7 +100,8 @@ jobs:
           python-version: "3.13"
       - run: pip install pytest hypothesis numpy==2.5.3
       - run: python -m pytest
-      - run: python tools/dev.py build
+      # What users get. Mistakes in unsafe code may not show in builds that are optimised less.
+      - run: python tools/dev.py build --profile release
       - run: python tools/numpy_tests.py prepare
       # Fails if a test does not pass that does with NumPy, unless rustynumpy leaves out
       # what it is about.
@@ -104,6 +110,7 @@ jobs:
         if: failure()
       - run: python tools/dev.py python tests/differential/compare.py cases
       - run: python tools/dev.py python tests/differential/objects.py
+      - run: python tools/dev.py python tests/memory/run.py
       # What NumPy returns for the examples in the tests of the Rust library.
       - run: python tools/expected_values.py --check
 

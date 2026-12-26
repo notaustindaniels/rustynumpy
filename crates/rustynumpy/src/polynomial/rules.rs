@@ -40,6 +40,9 @@ pub trait Rules: Copy + Default + Send + Sync + 'static {
     const DOMAIN: [f64; 2] = [-1.0, 1.0];
     /// The largest exponent of the function that calculates powers.
     const MAXPOWER: Option<isize> = Some(16);
+    /// Whether the rows and columns of the companion matrix are reversed before its eigenvalues are
+    /// calculated, which makes them more precise.
+    const HAS_REVERSED_COMPANION: bool = true;
     /// Whether roots are real numbers if they can be. NumPy forgets that for some bases.
     const HAS_REAL_ROOTS: bool;
 

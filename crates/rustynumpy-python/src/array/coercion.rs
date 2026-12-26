@@ -5,6 +5,7 @@
 //! `__array__` can only be asked once. [`assign_from_cache`] then fills the new
 //! array from what was remembered.
 
+use super::storage::Checked;
 use super::{ctors, element};
 use crate::casting::cast_descr_to_class;
 use crate::datetime::convert::{self as time, TimeKind};
@@ -329,6 +330,9 @@ pub fn discover<'py>(
 /// The dtype of an array that could hold what all of these objects contain
 /// (`PyArray_DTypeFromObject`, called for one after the other).
 pub fn common_dtype(objects: &[&Obj<'_>]) -> PyResult<DType> {
+    if let Some(dtype) = shared_dtype(objects) {
+        return Ok(dtype);
+    }
     let mut dtype = None;
     for obj in objects {
         dtype = discover_after(dtype, obj, MAXDIMS, None, None, CopyMode::Always)?.dtype;
@@ -337,6 +341,18 @@ pub fn common_dtype(objects: &[&Obj<'_>]) -> PyResult<DType> {
         || DType::builtin(TypeNum::Double),
         |dtype| dtype.to_native(),
     ))
+}
+
+/// The dtype of all these objects, if they are arrays of the same numbers in native byte order.
+fn shared_dtype(objects: &[&Obj<'_>]) -> Option<DType> {
+    let mut dtypes = objects
+        .iter()
+        .map(|obj| Some(obj.cast::<PyArray>().ok()?.dtype()));
+    let first = dtypes.next()??;
+    let is_shared = first.num().is_numeric()
+        && first.is_native()
+        && dtypes.all(|dtype| dtype.is_some_and(|dtype| dtype.ptr_eq(first)));
+    is_shared.then(|| first.clone())
 }
 
 /// The dtype of an array that could hold what `obj` contains next to elements of dtype
@@ -785,29 +801,29 @@ impl Rows for PlainRows<'_> {
 }
 
 /// A subclass makes the rows itself, and may give them another shape: those of a matrix have
-/// two axes.
-impl Rows for Arr<'_> {
+/// two axes. Converting an element can change them, which has no effect here.
+impl Rows for Checked<'_> {
     fn first_axis(&self) -> (usize, isize) {
-        match (self.dims(), self.strides()) {
+        match (&self.layout.shape[..], &self.layout.strides[..]) {
             ([len, ..], [stride, ..]) => (*len as usize, *stride),
             _ => (1, 0),
         }
     }
 
     fn first_element(&self) -> *mut u8 {
-        self.data()
+        self.layout.data
     }
 
     fn element_dtype(&self) -> &DType {
-        self.dtype()
+        &self.layout.dtype
     }
 
     fn whole(&self) -> RawArray {
-        self.raw().detached()
+        self.layout.clone()
     }
 
     fn row(&self, i: usize) -> PyResult<Self> {
-        mapping::row(self, i as isize)
+        mapping::row(&self.array, i as isize).map(Checked::new)
     }
 }
 
@@ -831,22 +847,29 @@ pub unsafe fn assign_from_cache(array: &RawArray, found: Discovery<'_>) -> PyRes
 /// # Safety
 /// See [`assign_from_cache`].
 pub unsafe fn assign_from_cache_to(array: &Arr<'_>, found: Discovery<'_>) -> PyResult<()> {
+    let rows = Checked::new(array.clone());
     // SAFETY: guaranteed by the caller.
-    unsafe { assign_all(array, array.ndim(), found.cache) }
+    unsafe { assign_all(&rows, rows.layout.ndim(), found.cache) }
 }
 
 unsafe fn assign_all(rows: &impl Rows, ndim: usize, mut cache: Cache<'_>) -> PyResult<()> {
     // SAFETY: guaranteed by the caller.
-    unsafe { assign_level(rows, ndim, &mut cache)? };
+    unsafe { assign_level(rows, 0, ndim, &mut cache)? };
     if !cache.is_empty() {
         return Err(changed_during_creation("cache not consumed"));
     }
     Ok(())
 }
 
-/// Assigns the next sequence or array to an array with `ndim` axes, or to a row of it.
-unsafe fn assign_level(rows: &impl Rows, ndim: usize, cache: &mut Cache<'_>) -> PyResult<()> {
-    let Some(found) = cache.pop_front() else {
+/// Assigns the next sequence or array to an array with `ndim` axes, or to a row of it that has
+/// lost the first `depth` of them.
+unsafe fn assign_level(
+    rows: &impl Rows,
+    depth: usize,
+    ndim: usize,
+    cache: &mut Cache<'_>,
+) -> PyResult<()> {
+    let Some(found) = cache.pop_front().filter(|found| found.depth == depth) else {
         return Err(changed_during_creation("length inconsistent"));
     };
     let sequence = match found.value {
@@ -860,7 +883,7 @@ unsafe fn assign_level(rows: &impl Rows, ndim: usize, cache: &mut Cache<'_>) -> 
         Value::Sequence(sequence) => sequence,
     };
     let (len, stride) = rows.first_axis();
-    let is_last = found.depth + 1 == ndim;
+    let is_last = depth + 1 == ndim;
     let mut i = 0;
     if is_last && cache.is_empty() && sequence.len() == len {
         // SAFETY: guaranteed by the caller.
@@ -888,7 +911,7 @@ unsafe fn assign_level(rows: &impl Rows, ndim: usize, cache: &mut Cache<'_>) -> 
                     cache.pop_front();
                 }
             } else {
-                assign_level(&rows.row(i)?, ndim, cache)?;
+                assign_level(&rows.row(i)?, depth + 1, ndim, cache)?;
             }
         }
         i += 1;

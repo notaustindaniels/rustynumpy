@@ -92,7 +92,13 @@ pub fn datetime_as_string<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResul
         datetimes::datetime_as_string(&raw, unit.map(str::as_bytes), timezone, casting, &mut env)
             .or_raise()?
     };
-    unwrap_0d(PyArray::from_allocated(py, result)?)
+    let class = (!array.is_base_class()).then(|| array.get_type());
+    unwrap_0d(PyArray::from_allocated_as(
+        py,
+        result,
+        class.as_ref(),
+        Some(array.as_any()),
+    )?)
 }
 
 /// `np.set_datetimeparse_function`: what remains of it.

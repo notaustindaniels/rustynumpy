@@ -32,7 +32,7 @@ pub(super) struct Buffers {
     /// Whether they start with zeros.
     pub zeroed: bool,
     /// Elements in the current inner loop. 0 also means that the buffers hold
-    /// nothing.
+    /// nothing but strings that have been written back.
     pub size: isize,
     /// Where in the iteration the current inner loop ends.
     pub iterend: isize,
@@ -107,6 +107,9 @@ impl Buffers {
     /// A copy whose buffers are still to be allocated.
     pub fn without_memory(&self) -> Buffers {
         Buffers {
+            // Nothing gets into the buffers if the range is empty, but `np.nditer` can show them
+            // even so. NumPy would then show those of the original.
+            zeroed: self.zeroed || self.size == 0,
             strides: self.strides.clone(),
             user_ptrs: self.user_ptrs.clone(),
             ops: self
@@ -122,6 +125,26 @@ impl Buffers {
             ..*self
         }
     }
+
+    /// Releases what the elements in the buffers own.
+    pub fn release(&mut self, dtypes: &[DType]) {
+        for (op, dtype) in self.ops.iter().zip(dtypes) {
+            let may_own = self.size != 0 && dtype.has_refs() || is_string(dtype);
+            if let Some(memory) = op.memory.as_ref().filter(|_| may_own) {
+                let (itemsize, count) = (dtype.itemsize() as isize, self.capacity as usize);
+                // SAFETY: the whole buffer is initialised, because such dtypes get zeroed
+                // memory.
+                unsafe { refs::clear_strided(dtype, memory.as_ptr(), itemsize, count) };
+            }
+        }
+        self.size = 0;
+    }
+}
+
+/// Whether the elements are strings of any length. Unlike objects, those that have been written
+/// back stay in the buffer, where `np.nditer` still shows them.
+fn is_string(dtype: &DType) -> bool {
+    dtype.num() == TypeNum::VString
 }
 
 /// How the elements of a buffer lie in the operand
@@ -230,8 +253,9 @@ struct Mask {
 }
 
 impl Mask {
-    /// Calls `f(i, n)` for all runs of elements to be written among the `len` that
-    /// follow the first `done` ones. `i` counts from there.
+    /// Divides the `len` elements that follow the first `done` ones into runs of
+    /// those to be written and of others. Calls `f(i, n, is_written)` for each of
+    /// them, where `i` counts from there.
     ///
     /// # Safety
     /// The mask must be readable for all of them.
@@ -239,7 +263,7 @@ impl Mask {
         &self,
         done: isize,
         len: usize,
-        mut f: impl FnMut(isize, usize) -> Result<()>,
+        mut f: impl FnMut(isize, usize, bool) -> Result<()>,
     ) -> Result<()> {
         let end = done + len as isize;
         let mut at = done;
@@ -247,15 +271,23 @@ impl Mask {
             let (step, inner) = (at / self.per_step, at % self.per_step);
             let n = (self.per_step - inner).min(end - at);
             let offset = step * self.outer_stride + inner * self.stride;
+            let mask = self.start.wrapping_offset(offset);
+            let mut run = |from: usize, to: usize, is_written| {
+                if from == to {
+                    return Ok(());
+                }
+                f(at - done + from as isize, to - from, is_written)
+            };
+            let mut next = 0;
             // SAFETY: guaranteed by the caller.
             unsafe {
-                for_true_runs(
-                    self.start.wrapping_offset(offset),
-                    self.stride,
-                    n as usize,
-                    |i, n| f(at - done + i as isize, n),
-                )?
+                for_true_runs(mask, self.stride, n as usize, |i, n| {
+                    run(next, i, false)?;
+                    next = i + n;
+                    run(i, next, true)
+                })?
             };
+            run(next, n as usize, false)?;
             at += n;
         }
         Ok(())
@@ -500,15 +532,19 @@ impl State {
             Ok(())
         };
         let result = allocate();
-        if result.is_err() {
-            buffers.ops.iter_mut().for_each(|op| op.memory = None);
+        match result {
+            Ok(()) => self.rewind_buffers(),
+            Err(_) => buffers.ops.iter_mut().for_each(|op| op.memory = None),
         }
         result
     }
 
     /// Writes the buffers back into the operands
     /// (`npyiter_copy_from_buffers`). The iterator must be positioned at the
-    /// start of the buffers. They no longer hold references afterwards.
+    /// start of the buffers. They no longer hold references to objects afterwards.
+    ///
+    /// The strings of a `StringDType` that is written back stay there as in NumPy, so that
+    /// whoever still looks at an element after the last step sees its value.
     ///
     /// # Safety
     /// The operands must be valid as described for [`NdIter::new`](super::NdIter::new).
@@ -528,12 +564,15 @@ impl State {
             if itflags.contains(OpItFlags::BUFNEVER) {
                 continue;
             }
-            let has_refs = self.dtypes[iop].has_refs();
+            let dtype = &self.dtypes[iop];
+            let has_refs = dtype.has_refs();
             if has_refs {
                 self.op_itflags[iop].set(OpItFlags::BUF_REUSABLE, false);
             }
             let buffer = buffers.ops[iop].buffer();
+            let mut keeps_elements = false;
             if let Some(write) = &buffers.ops[iop].write {
+                keeps_elements = self.dtypes[iop].num() == TypeNum::VString;
                 let layout = Layout::new(buffers, &self.axes, itflags, iop, count);
                 let stride = layout.buffer_stride;
                 let mask = match self.maskop {
@@ -565,18 +604,22 @@ impl State {
                         unsafe {
                             match &mask {
                                 None => write.run(src, stride, ptr, op_stride, n),
-                                Some(mask) => mask.for_each_run(done, n, |i, n| {
+                                Some(mask) => mask.for_each_run(done, n, |i, n, is_written| {
                                     let src = src.wrapping_offset(i * stride);
                                     let ptr = ptr.wrapping_offset(i * op_stride);
-                                    write.run(src, stride, ptr, op_stride, n)
+                                    if is_written {
+                                        write.run(src, stride, ptr, op_stride, n)?;
+                                    } else if is_string(dtype) {
+                                        refs::clear_strided(dtype, src, stride, n);
+                                    }
+                                    Ok(())
                                 }),
                             }
                         }
                     },
                 )?;
             }
-            if has_refs {
-                let dtype = &self.dtypes[iop];
+            if has_refs && !keeps_elements {
                 // SAFETY: all elements of a buffer are valid or zeroed.
                 unsafe {
                     refs::clear_strided(dtype, buffer, dtype.itemsize() as isize, count as usize)
@@ -611,9 +654,9 @@ impl State {
         count = count.min(self.iterend - self.iterindex).max(0);
         buffers.size = count;
         if count == 0 {
-            // `np.nditer` offers current elements in some cases even if there are none.
+            // The pointers stay where they are. After a reset, `np.nditer` offers the elements
+            // that were there before even if the range is empty.
             buffers.iterend = self.iterindex;
-            self.rewind_buffers();
             return Ok(());
         }
         if self.itflags.contains(ItFlags::REDUCE) {
@@ -688,8 +731,10 @@ impl State {
         Ok(())
     }
 
-    /// Empties the buffers without writing anything back, for use after an error
-    /// (`npyiter_clear_buffers`).
+    /// Empties the buffers without writing anything back (`npyiter_clear_buffers`), after an
+    /// error or in the end. Unlike NumPy, this also looks for references if the buffers have
+    /// been written back, because [`flush_buffers`](Self::flush_buffers) leaves strings, and
+    /// the elements of `np.nditer` can still be assigned to.
     pub(super) fn clear_buffers(&mut self) {
         let Some(buffers) = self.buffers.as_deref_mut() else {
             return;
@@ -697,20 +742,10 @@ impl State {
         if buffers.size == 0 {
             return;
         }
-        for (iop, dtype) in self.dtypes.iter().enumerate() {
-            self.op_itflags[iop].set(OpItFlags::BUF_REUSABLE, false);
-            if let Some(memory) = &buffers.ops[iop].memory
-                && dtype.has_refs()
-            {
-                let itemsize = dtype.itemsize() as isize;
-                // SAFETY: the whole buffer is initialised, because such dtypes
-                // get zeroed memory.
-                unsafe {
-                    refs::clear_strided(dtype, memory.as_ptr(), itemsize, buffers.capacity as usize)
-                };
-            }
+        buffers.release(&self.dtypes);
+        for itflags in &mut self.op_itflags {
+            itflags.set(OpItFlags::BUF_REUSABLE, false);
         }
-        buffers.size = 0;
         self.rewind_buffers();
     }
 

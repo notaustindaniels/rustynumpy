@@ -2,6 +2,7 @@
 
 use super::convert::check_copyswap;
 use super::ctors::{Layout, Memory, ObjectArg, Options, allocate, check_size, view_memory};
+use super::storage::note_export;
 use super::{assign, set_layout, shape as shapes};
 use crate::prelude::*;
 use crate::support::convert::optional_shape_arg;
@@ -11,7 +12,6 @@ use rustynumpy_core::dtype::ByteOrderChange;
 use rustynumpy_core::index::Argument;
 use rustynumpy_core::shape;
 use std::borrow::Borrow;
-use std::ops::Range;
 
 /// The `tp_getset` table of `ndarray`.
 pub fn table() -> *mut ffi::PyGetSetDef {
@@ -98,6 +98,7 @@ pub fn device<'py>(slf: &Arr<'py>) -> PyResult<Obj<'py>> {
 
 pub fn ctypes<'py>(slf: &Arr<'py>) -> PyResult<Obj<'py>> {
     let address = slf.data() as usize;
+    note_export(slf);
     imported!(slf.py(), "._core._internal", "_ctypes")?.call1((slf, address))
 }
 
@@ -168,7 +169,35 @@ pub fn set_strides<'py>(slf: &Arr<'py>, value: Option<&Obj<'py>>) -> PyResult<()
         _ => return Err(PyTypeError::new_err("invalid strides")),
     };
     // The array may only use the memory of the array or buffer it is a view of.
-    let mut owner = slf.clone();
+    let owner = last_owner(slf);
+    let base = owner.base().cloned();
+    // An object that does not support this has none. Asking can run Python code.
+    let buffer = base
+        .as_ref()
+        .and_then(|base| View::of(base, ffi::PyBUF_SIMPLE).ok());
+    let has_same_base = match (&base, owner.base()) {
+        (Some(before), Some(now)) => now.is(before),
+        (before, now) => before.is_none() && now.is_none(),
+    };
+    if !last_owner(slf).is(&owner) || !has_same_base {
+        return Err(PyRuntimeError::new_err(
+            "the memory of the array changed while its strides were set",
+        ));
+    }
+    let raw = slf.raw();
+    // Its bytes are counted from the first element.
+    let bytes = buffer.as_ref().map(|view| {
+        let start = view.buf.addr().wrapping_sub(raw.data.addr()) as isize;
+        start..start.wrapping_add(view.len)
+    });
+    let layout = shape::with_strides(&raw, &strides, &owner.raw(), bytes).or_raise()?;
+    // SAFETY: the layout stays inside the available memory.
+    unsafe { set_layout(slf, &layout) }
+}
+
+/// The array at the end of a chain of views.
+fn last_owner<'py>(array: &Arr<'py>) -> Arr<'py> {
+    let mut owner = array.clone();
     while let Some(base) = owner
         .base()
         .and_then(|base| base.cast::<PyArray>().ok())
@@ -176,18 +205,7 @@ pub fn set_strides<'py>(slf: &Arr<'py>, value: Option<&Obj<'py>>) -> PyResult<()
     {
         owner = base;
     }
-    let buffer = owner.base().and_then(|base| buffer_of(base, &slf.raw()));
-    let layout = shape::with_strides(&slf.raw(), &strides, &owner.raw(), buffer).or_raise()?;
-    // SAFETY: the layout stays inside the available memory.
-    unsafe { set_layout(slf, &layout) }
-}
-
-/// The bytes of an object with the buffer protocol, counted from the first element of an array
-/// in it. `None` if it does not support this.
-fn buffer_of(obj: &Obj<'_>, array: &RawArray) -> Option<Range<isize>> {
-    let view = View::of(obj, ffi::PyBUF_SIMPLE).ok()?;
-    let start = view.buf.addr().wrapping_sub(array.data.addr()) as isize;
-    Some(start..start.wrapping_add(view.len))
+    owner
 }
 
 pub fn set_dtype<'py>(slf: &Arr<'py>, value: Option<&Obj<'py>>) -> PyResult<()> {

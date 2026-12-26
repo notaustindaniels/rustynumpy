@@ -2,13 +2,14 @@
 //! `common.c`, `ctors.c`).
 
 use super::ctors::{Layout, Memory, Options, allocate, from_scalar, view_memory};
-use super::object::has_same_objects;
+use super::object::has_valid_objects;
+use super::storage::note_export;
 use super::{coercion, set_layout};
 use crate::descr::construct::from_object;
 use crate::prelude::*;
 use crate::scalar;
-use crate::support::convert::int_arg;
-use crate::support::{View, attr};
+use crate::support::attr;
+use crate::support::convert::{Hold, borrow, int_arg};
 use pyo3::exceptions::*;
 use pyo3::types::PyInt;
 use rustynumpy_core::dims::MAXDIMS;
@@ -105,6 +106,7 @@ pub fn struct_<'py>(slf: &Arr<'py>) -> PyResult<Obj<'py>> {
         let capsule = ffi::PyCapsule_New(inter.cast(), null(), Some(free_struct));
         let capsule = Bound::from_owned_ptr_or_err(py, capsule)?;
         ffi::PyCapsule_SetContext(capsule.as_ptr(), slf.clone().into_ptr().cast());
+        note_export(slf);
         Ok(capsule)
     }
 }
@@ -143,6 +145,7 @@ pub fn interface<'py>(slf: &Arr<'py>) -> PyResult<Obj<'py>> {
         true => py.None().into_bound(py),
         false => PyTuple::new(py, slf.strides())?.into_any(),
     };
+    note_export(slf);
     describe(
         slf.descr(),
         (slf.data() as usize, !writeable),
@@ -306,10 +309,14 @@ pub fn from_interface<'py>(obj: &Obj<'py>) -> PyResult<Option<Arr<'py>>> {
     let mut buffer = None;
     let array = match data {
         Some(data) => {
-            let memory;
-            (memory, buffer) = interface_memory(obj, iface, data)?;
+            let (memory, borrowed) = interface_memory(obj, iface, data)?;
             // SAFETY: the object vouches for the memory.
-            unsafe { view_memory(&descr, &shape, memory)? }
+            let array = unsafe { view_memory(&descr, &shape, memory)? };
+            if let Some((range, hold)) = borrowed {
+                hold.while_alive(&array);
+                buffer = Some(range);
+            }
+            array
         }
         None => interface_scalar(obj, &descr, &shape)?,
     };
@@ -375,7 +382,7 @@ fn check_buffer(layout: &RawArray, array: &Arr<'_>, buffer: Range<isize>) -> PyR
             "the buffer in __array_interface__ is too small for its shape and strides",
         ));
     }
-    let is_valid = |owner| has_same_objects(owner, &layout.dtype, -buffer.start, strides);
+    let is_valid = |owner| has_valid_objects(owner, &layout.dtype, -buffer.start, strides);
     if layout.dtype.has_refs() && !array.base().is_some_and(is_valid) {
         return Err(PyValueError::new_err(
             "cannot create an OBJECT array from memory buffer",
@@ -384,17 +391,19 @@ fn check_buffer(layout: &RawArray, array: &Arr<'_>, buffer: Range<isize>) -> PyR
     Ok(())
 }
 
-/// The memory that the `data` of an `__array_interface__` stands for. If it is a buffer, its
-/// bytes are also returned, counted from the first element.
+/// The bytes of a buffer, counted from the first element of an array.
+type Borrowed<'py> = (Range<isize>, Hold<'py>);
+
+/// The memory that the `data` of an `__array_interface__` stands for, which can be a buffer.
 fn interface_memory<'py>(
     obj: &Obj<'py>,
     iface: &Bound<'py, PyDict>,
     data: Obj<'py>,
-) -> PyResult<(Memory<'py, 'py>, Option<Range<isize>>)> {
+) -> PyResult<(Memory<'py, 'py>, Option<Borrowed<'py>>)> {
     let py = obj.py();
     let mut flags = ArrayFlags::BEHAVED;
     let base;
-    let mut buffer = None;
+    let mut borrowed = None;
     let mut ptr: *mut u8;
     if let Ok(tuple) = data.cast::<PyTuple>() {
         if tuple.len() != 2 {
@@ -418,11 +427,11 @@ fn interface_memory<'py>(
         flags.set(ArrayFlags::WRITEABLE, !tuple.get_item(1)?.is_truthy()?);
         base = obj.clone();
     } else {
-        base = if data.is_none() { obj.clone() } else { data };
-        // Like NumPy this relies on the memory staying where it is while the object lives.
-        let (view, writeable) = View::writeable_or_not(&base, ffi::PyBUF_SIMPLE)?;
-        flags.set(ArrayFlags::WRITEABLE, writeable);
-        ptr = view.buf.cast();
+        let owner = if data.is_none() { obj.clone() } else { data };
+        let chunk = borrow(&owner, ffi::PyBUF_SIMPLE, owner.clone())?;
+        flags.set(ArrayFlags::WRITEABLE, chunk.writeable);
+        base = chunk.base;
+        ptr = chunk.data;
         let mut offset = 0;
         if let Some(number) = iface.get_item("offset")? {
             offset = number.extract().map_err(|_| {
@@ -430,7 +439,8 @@ fn interface_memory<'py>(
             })?;
         }
         ptr = ptr.wrapping_offset(offset);
-        buffer = Some(offset.wrapping_neg()..view.len.wrapping_sub(offset));
+        let end = (chunk.len as isize).wrapping_sub(offset);
+        borrowed = Some((offset.wrapping_neg()..end, chunk.hold));
     }
     let memory = Memory {
         data: ptr,
@@ -440,7 +450,7 @@ fn interface_memory<'py>(
         subtype: None,
         finalize: None,
     };
-    Ok((memory, buffer))
+    Ok((memory, borrowed))
 }
 
 /// An array with the object itself as its only element, for an `__array_interface__`

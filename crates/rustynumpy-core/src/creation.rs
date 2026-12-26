@@ -31,7 +31,7 @@ pub fn check_buffer_dtype(dtype: &DType) -> Result<()> {
             "cannot create an OBJECT array from memory buffer",
         ));
     }
-    if dtype.is_unsized() {
+    if dtype.looks_unsized() {
         return Err(Error::value("itemsize cannot be zero in type"));
     }
     Ok(())

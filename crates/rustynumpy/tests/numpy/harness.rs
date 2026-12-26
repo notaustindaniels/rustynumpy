@@ -1,11 +1,13 @@
 //! What `test!` returns, and how results are compared.
 
+use np::ma::{MaskOptions, MaskedArray};
 use np::{Array, ArrayView, DType, ErrMode, ErrState, Error, Kind, complex128};
 use rustynumpy as np;
 use serde_json::{Map, Value};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fmt::Debug;
+use std::ops::Range;
 use std::panic::Location;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -81,6 +83,21 @@ impl Test {
         array_from(self.result(code)).unwrap_or_else(|error| panic!("`{code}`: {error:?}"))
     }
 
+    /// The same for a masked array.
+    #[track_caller]
+    pub fn given_masked(&self, code: &str) -> MaskedArray {
+        let expected = self.result(code);
+        let make = || {
+            let options = MaskOptions::new().fill_value(array_from(&expected["fill_value"])?);
+            let options = match &expected["mask"] {
+                Value::Null => options,
+                mask => options.mask(array_from(mask)?),
+            };
+            np::ma::masked_array(array_from(&expected["masked"])?, options)
+        };
+        make().unwrap_or_else(|error: Error| panic!("`{code}`: {error:?}"))
+    }
+
     /// Shape, dtype and elements must be the same as those of NumPy. Floats may have an error in
     /// the last digits, compared with the largest element.
     #[track_caller]
@@ -114,6 +131,23 @@ impl Test {
     pub fn fails_with<T: Debug>(&self, code: &str, result: np::Result<T>, error: &str) {
         self.result(code)["error"].as_str().expect("an error");
         self.compare_error(code, result, error);
+    }
+
+    /// NumPy must fail with an `AssertionError`, and the function panic with the same message.
+    #[track_caller]
+    pub fn panics(&self, code: &str, function: impl FnOnce()) {
+        let expected = self.result(code);
+        assert_eq!(expected["error"], "AssertionError", "{code}");
+        let expected = expected["message"].as_str().expect("a message").trim();
+        let function = std::panic::AssertUnwindSafe(function);
+        let difference = match std::panic::catch_unwind(function) {
+            Ok(()) => Some(format!("no panic\n    instead of {expected}")),
+            Err(message) => {
+                let message = message.downcast_ref::<String>().expect("a message").trim();
+                (message != expected).then(|| format!("{message}\n    instead of\n{expected}"))
+            }
+        };
+        self.report(code, difference);
     }
 
     /// Both must report the same warnings, also about floating point errors. The results are not
@@ -205,6 +239,45 @@ impl Actual for ArrayView<'_> {
     }
 }
 
+/// The data below the mask are not defined, and not compared. A result without dimensions can
+/// also be a number in Python, or `np.ma.masked`.
+impl Actual for MaskedArray {
+    fn difference(&self, expected: &Value, tolerance: f64) -> Option<String> {
+        let mask = match np::ma::getmaskarray(self) {
+            Ok(mask) => mask,
+            Err(error) => return Some(format!("{error:?}")),
+        };
+        let is_masked = matches!(mask.any(()).and_then(|any| any.truth()), Ok(true));
+        let (is_same, difference) = match expected.get("masked") {
+            None => (!is_masked, self.data().difference(expected, tolerance)),
+            Some(Value::Null) => (is_masked && self.ndim() == 0, None),
+            Some(data) => {
+                let elements = np::zeros((), self.dtype()).and_then(|zero| self.filled(zero));
+                let difference = elements
+                    .difference(data, tolerance)
+                    .or_else(|| mask.difference(&expected["mask"], tolerance))
+                    .or_else(|| {
+                        self.fill_value()
+                            .difference(&expected["fill_value"], tolerance)
+                    });
+                (true, difference)
+            }
+        };
+        let is_same = is_same && difference.is_none();
+        (!is_same).then(|| {
+            let difference = difference.unwrap_or_else(|| format!("instead of {expected}"));
+            format!("{self:?}\n    {difference}")
+        })
+    }
+}
+
+impl Actual for Range<usize> {
+    fn difference(&self, expected: &Value, _: f64) -> Option<String> {
+        let slice = Value::from(vec![self.start, self.end]);
+        (expected["slice"] != slice).then(|| format!("{self:?} instead of {expected}"))
+    }
+}
+
 fn number_of(value: &Value) -> Option<f64> {
     match value {
         Value::Bool(value) => Some(f64::from(u8::from(*value))),
@@ -229,6 +302,12 @@ macro_rules! numbers {
 }
 
 numbers! { bool usize i64 f64 }
+
+impl Actual for i32 {
+    fn difference(&self, expected: &Value, tolerance: f64) -> Option<String> {
+        i64::from(*self).difference(expected, tolerance)
+    }
+}
 
 impl Actual for isize {
     fn difference(&self, expected: &Value, tolerance: f64) -> Option<String> {
@@ -264,6 +343,13 @@ impl Actual for DType {
     }
 }
 
+/// `None`
+impl Actual for () {
+    fn difference(&self, expected: &Value, _: f64) -> Option<String> {
+        (!expected.is_null()).then(|| format!("nothing instead of {expected}"))
+    }
+}
+
 impl<T: Actual> Actual for Option<T> {
     fn difference(&self, expected: &Value, tolerance: f64) -> Option<String> {
         match self {
@@ -296,6 +382,22 @@ impl<T: Actual> Actual for [T] {
                 let difference = actual.difference(item, tolerance)?;
                 Some(format!("result {i}: {difference}"))
             })
+    }
+}
+
+/// The contents of a file.
+impl Actual for Vec<u8> {
+    fn difference(&self, expected: &Value, _: f64) -> Option<String> {
+        let hex: String = self.iter().map(|byte| format!("{byte:02x}")).collect();
+        let expected = expected["bytes"].as_str().expect("bytes");
+        let text = |hex: &str| -> String {
+            let bytes = (0..hex.len())
+                .step_by(2)
+                .map(|i| u8::from_str_radix(&hex[i..i + 2], 16));
+            let bytes: Vec<u8> = bytes.map(|byte| byte.expect("hexadecimal")).collect();
+            bytes.escape_ascii().to_string()
+        };
+        (hex != expected).then(|| format!("{}\n    instead of {}", text(&hex), text(expected)))
     }
 }
 
@@ -375,17 +477,16 @@ fn compare(a: &ArrayView<'_>, data: &[Value], tolerance: f64) -> Difference {
         }),
         Kind::Void if dtype.fields().is_empty() => list(a, &bytes_of(a)?, data, |x, y| {
             let hex: String = x.iter().map(|byte| format!("{byte:02x}")).collect();
-            y.as_str() == Some(&hex)
+            y.as_str() == Some(&hex) || x.is_empty() && *y == Value::Array(Vec::new())
         }),
         Kind::Void => {
             for (i, field) in dtype.fields().iter().enumerate() {
-                let mut column = Vec::new();
-                data.iter().for_each(|item| flatten(&item[i], &mut column));
                 let part = a.field(&field.name)?;
-                if part.size() != column.len() {
-                    // A field with fields: the list has too many levels.
-                    column = data.iter().map(|item| item[i].clone()).collect();
-                }
+                // The field can be a subarray, which is a list of lists.
+                let levels = part.ndim() - a.ndim();
+                let mut column = Vec::new();
+                data.iter()
+                    .for_each(|item| flatten(&item[i], levels, &mut column));
                 if let Some(difference) = compare(&part, &column, tolerance)? {
                     return Ok(Some(format!("field {}: {difference}", field.name)));
                 }
@@ -396,9 +497,11 @@ fn compare(a: &ArrayView<'_>, data: &[Value], tolerance: f64) -> Difference {
     })
 }
 
-fn flatten(value: &Value, list: &mut Vec<Value>) {
+fn flatten(value: &Value, levels: usize, list: &mut Vec<Value>) {
     match value {
-        Value::Array(items) => items.iter().for_each(|item| flatten(item, list)),
+        Value::Array(items) if levels > 0 => items
+            .iter()
+            .for_each(|item| flatten(item, levels - 1, list)),
         _ => list.push(value.clone()),
     }
 }
@@ -505,9 +608,15 @@ fn same_dtype(dtype: &DType, expected: &Value) -> bool {
                 let expected = field_dtype(item).expect("a valid dtype");
                 let begin = offset;
                 offset += expected.itemsize();
-                item[0] == ""
+                // A name can be a pair of the title and the name.
+                let (title, name) = match &item[0] {
+                    Value::Array(pair) => (pair[0].as_str(), &pair[1]),
+                    name => (None, name),
+                };
+                name == ""
                     || fields.next().is_some_and(|field| {
-                        item[0] == field.name.as_str()
+                        *name == field.name.as_str()
+                            && title == field.title.as_deref()
                             && field.offset == begin
                             && field.dtype == expected
                     })
@@ -533,14 +642,30 @@ fn field_dtype(item: &Value) -> np::Result<DType> {
 
 fn dtype_from(expected: &Value) -> np::Result<DType> {
     match expected {
-        Value::Array(items) => {
-            let fields = items.iter().map(|item| {
-                let name = item[0].as_str().expect("a name").to_owned();
-                Ok((name, field_dtype(item)?))
-            });
-            np::dtype(fields.collect::<np::Result<Vec<_>>>()?)
-        }
+        Value::Array(_) => np::lib::format::descr_to_dtype(&literal(expected)),
         _ => np::dtype(expected.as_str().expect("a dtype")),
+    }
+}
+
+/// The list of fields of a dtype as a literal of Python.
+fn literal(value: &Value) -> String {
+    let item = |item: &Value| {
+        let name = match &item[0] {
+            Value::Array(pair) => format!("({}, {})", pair[0], pair[1]),
+            name => name.to_string(),
+        };
+        let dtype = literal(&item[1]);
+        match item.get(2).and_then(Value::as_array) {
+            None => format!("({name}, {dtype}), "),
+            Some(shape) => {
+                let shape: String = shape.iter().map(|n| format!("{n}, ")).collect();
+                format!("({name}, {dtype}, ({shape})), ")
+            }
+        }
+    };
+    match value {
+        Value::Array(items) => format!("[{}]", items.iter().map(item).collect::<String>()),
+        _ => value.to_string(),
     }
 }
 
@@ -605,7 +730,10 @@ fn elements_from(data: &[Value], dtype: &DType) -> np::Result<Array> {
                 let mut column: Vec<Value> = data.iter().map(|item| item[i].clone()).collect();
                 if shape.len() > 1 {
                     let nested = std::mem::take(&mut column);
-                    nested.iter().for_each(|item| flatten(item, &mut column));
+                    let levels = shape.len() - 1;
+                    nested
+                        .iter()
+                        .for_each(|item| flatten(item, levels, &mut column));
                 }
                 part.assign(elements_from(&column, &base)?.reshape(shape)?)?;
             }

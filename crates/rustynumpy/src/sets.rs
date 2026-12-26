@@ -5,6 +5,7 @@ use crate::error::Result;
 use crate::{Array, ArrayLike, ArrayView, Kind, Side, calls};
 use rustynumpy_core as engine;
 use rustynumpy_core::dims::normalize_axis;
+use rustynumpy_core::{Error, ErrorKind};
 
 options! {
     /// Options of [`np::unique`](crate::unique) and its relatives. The axis can also be given
@@ -201,11 +202,18 @@ fn find_unique(ar: &ArrayView<'_>, options: &Unique, wanted: &Wanted) -> engine:
     let (count, width) = (shape[0], shape[1..].iter().product::<usize>());
     let rows = rows.flatten()?.reshape((count, width))?.into_owned();
     let field = |i| (format!("f{i}"), rows.dtype());
-    let record = crate::dtype((0..width).map(field).collect::<Vec<_>>())?;
-    let records = match width {
-        0 => crate::zeros(count, &record)?,
-        _ => rows.view_as(&record)?.flatten()?,
-    };
+    let record = crate::dtype((0..width).map(field).collect::<Vec<_>>());
+    let records = record.and_then(|record| match width {
+        0 => crate::zeros(count, &record),
+        _ => rows.view_as(&record)?.flatten(),
+    });
+    let records = records.map_err(|error| match Error::from(error) {
+        error if error.kind() == ErrorKind::Type => Error::type_(format!(
+            "The axis argument to unique is not supported for dtype {}",
+            ar.dtype()
+        )),
+        error => error,
+    })?;
     let mut found = find_in_vector(records, equal_nan, sorted, wanted)?;
     shape[0] = found.values.size();
     let values = match width {
@@ -475,8 +483,8 @@ pub fn union1d(ar1: impl ArrayLike, ar2: impl ArrayLike) -> Result<Array> {
     unique(crate::concatenate((ar1, ar2), None)?, ())
 }
 
-/// `np.setdiff1d(ar1, ar2, assume_unique)`: the elements of the first array that are not in the second
-/// one, sorted.
+/// `np.setdiff1d(ar1, ar2, assume_unique)`: the elements of the first array that are not in the
+/// second one, sorted.
 ///
 /// ```
 /// # use rustynumpy as np;

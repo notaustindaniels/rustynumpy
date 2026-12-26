@@ -17,7 +17,8 @@ use super::algorithms::{
     self, add, count, count_along, from_power, spread, sub, symmetric, to_power, with_zero,
 };
 use super::functions::{functions, imports::*};
-use super::hermite::scales;
+use super::hermite::{gauss, scales};
+use super::solving;
 use rustynumpy_core as engine;
 
 /// The basis of [`HermiteE`](super::HermiteE): the Hermite polynomials of the theory of
@@ -89,6 +90,7 @@ functions! {
     hermeint = [1, 1, 1, 1];
     hermefromroots = [0, 0, 1];
     hermecompanion = [[0.0, 0.667], [1.0, -0.667]];
+    hermeroots hermefit hermefit_full;
     hermetrim;
 }
 
@@ -132,4 +134,24 @@ pub fn herme2poly(c: impl ArrayLike) -> Result<Array> {
 #[track_caller]
 pub fn hermeweight(x: impl ArrayLike) -> Result<Array> {
     crate::exp(crate::multiply(-0.5, crate::power(x, 2)?)?)
+}
+
+/// `np.polynomial.hermite_e.hermegauss(deg)`: points and weights for the integral of a function
+/// times `exp(-x**2 / 2)` on the whole line (Gauss-HermiteE quadrature). It is exact for
+/// polynomials up to the degree `2 * deg - 1`.
+///
+/// ```
+/// # use rustynumpy as np;
+/// use np::polynomial::hermite_e::hermegauss;
+/// let (x, w) = hermegauss(5)?;
+/// let integral = (&w * &x * &x).sum(())?;
+/// assert!(np::allclose(integral, (2.0 * np::pi).sqrt(), ())?);
+/// # Ok::<(), np::Error>(())
+/// ```
+///
+/// # Errors
+/// If the number is not positive.
+#[track_caller]
+pub fn hermegauss(deg: impl Integer) -> Result<(Array, Array)> {
+    Ok(gauss::<HermiteEBasis>(deg.to_isize(), 1.0)?)
 }

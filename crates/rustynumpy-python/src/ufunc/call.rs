@@ -2,7 +2,7 @@
 
 use super::{PyUfunc, UfuncMethods, overrides};
 use crate::array::ctors::{Requirements, Wanted, from_any};
-use crate::array::object::might_be_written;
+use crate::array::object::writing_to;
 use crate::array::wrap::{self, Context, Wrap};
 use crate::casting::weak_class;
 use crate::descr::construct::from_object;
@@ -11,20 +11,25 @@ use crate::index::mapping;
 use crate::prelude::*;
 use crate::scalar::{api::from_memory, builtin_typenum, value_ptr};
 use crate::support::convert::{
-    bool_arg, c_int_arg, casting_arg, not_no_value, order_arg, python_int_arg,
+    bool_arg, c_int_arg, casting_arg, not_no_value, order_arg, python_int_arg, vec_for,
 };
-use crate::support::{deprecated, detach_unless, foreign, py_type_name, to_pyerr, warn_with};
+use crate::support::{
+    Recursion, deprecated, detach_unless, foreign, py_type_name, to_pyerr, warn_with,
+};
 use pyo3::exceptions::*;
 use pyo3::types::{PyComplex, PyFloat, PyInt};
 use rustynumpy_core::dims::normalize_axis;
 use rustynumpy_core::dtype::DTypeClass;
+use rustynumpy_core::index::IndexBuilder;
 use rustynumpy_core::math::c128;
 use rustynumpy_core::object::ObjPtr;
+use rustynumpy_core::raw::View;
 use rustynumpy_core::ufunc::accumulate::{AccumulateArgs, prepare_accumulate, prepare_reduceat};
 use rustynumpy_core::ufunc::at::{self, prepare_at};
 use rustynumpy_core::ufunc::exec::{
     AxesList, CallArgs, CoreAxes, Input, call_number as call_unary, prepare,
 };
+use rustynumpy_core::ufunc::plain::{PlainCall, PlainInput, call_plain};
 use rustynumpy_core::ufunc::reduce::{Initial, ReduceArgs, prepare_reduce};
 use rustynumpy_core::ufunc::reduction::{ReduceAxes, Reduction};
 use rustynumpy_core::ufunc::resolve::{OperandSpec, Resolved, resolve_dtypes as resolve};
@@ -431,6 +436,122 @@ fn call_number<'py>(slf: &Bound<'py, PyUfunc>, obj: &Obj<'py>) -> PyResult<Optio
     }
 }
 
+/// Calls a ufunc for one or two small arrays that need no conversion, or for one and a Python
+/// number that fits its dtype, with or without an output of this kind: the usual case, for which
+/// the general way takes much longer than the calculation. `None` if that has to be taken
+/// nevertheless.
+fn call_small<'py>(
+    slf: &Bound<'py, PyUfunc>,
+    inputs: &[Obj<'py>],
+    output: Option<&Obj<'py>>,
+) -> PyResult<Option<Obj<'py>>> {
+    /// From this size on it is worth giving up the lock.
+    const MAX_SIZE: usize = 500;
+    // Neither subclasses nor other classes with `__array_ufunc__`.
+    let mut arrays = inputs.iter().map(|obj| obj.cast_exact::<PyArray>().ok());
+    let Some(num) = arrays.find_map(|array| Some(array?.dtype().num())) else {
+        return Ok(None);
+    };
+    let mut numbers = [0u64; 2];
+    let mut operands: SmallVec<[PlainInput<'_>; 2]> = SmallVec::new();
+    for (obj, number) in inputs.iter().zip(&mut numbers) {
+        if let Ok(array) = obj.cast_exact::<PyArray>() {
+            if array.size() > MAX_SIZE {
+                return Ok(None);
+            }
+            operands.push(PlainInput {
+                view: array.layout(),
+                class: DTypeClass::Num(array.dtype().num()),
+            });
+            continue;
+        }
+        let Some((class, bits)) = number_like(obj, num) else {
+            return Ok(None);
+        };
+        *number = bits;
+        let view = View {
+            data: (&raw mut *number).cast(),
+            shape: &[],
+            strides: &[],
+            dtype: DType::builtin_ref(num),
+            flags: ArrayFlags::ALIGNED,
+        };
+        operands.push(PlainInput { view, class });
+    }
+    let target = match output {
+        None => None,
+        Some(output) => match output.cast_exact::<PyArray>() {
+            Ok(array) if is_plainly_writeable(array) => Some(array.layout()),
+            _ => return Ok(None),
+        },
+    };
+    // SAFETY: the arrays are alive, their shapes only change if Python code runs, and that
+    // happens after the calculation at most. The numbers have the size of their dtype.
+    let called = unsafe { call_plain(slf.ufunc(), &operands, target) };
+    match called.or_raise_for(slf)? {
+        PlainCall::Refused => Ok(None),
+        PlainCall::Stored => Ok(output.cloned()),
+        PlainCall::New(result) => {
+            PyArray::from_allocated(slf.py(), result).map(|array| Some(array.into_any()))
+        }
+    }
+}
+
+/// Whether nothing has to be said about writing to an array.
+fn is_plainly_writeable(array: &Arr<'_>) -> bool {
+    let flags = array.flags();
+    flags.contains(ArrayFlags::WRITEABLE) && !flags.contains(ArrayFlags::WARN_ON_WRITE)
+}
+
+/// The memory of an element of type `num` with the value of a Python number, if this does not
+/// change it or only rounds a `float`.
+fn number_like(obj: &Obj<'_>, num: TypeNum) -> Option<(DTypeClass, u64)> {
+    let single = |value: f32| {
+        let mut bytes = [0; 8];
+        bytes[..4].copy_from_slice(&value.to_ne_bytes());
+        u64::from_ne_bytes(bytes)
+    };
+    if let Ok(value) = obj.cast_exact::<PyFloat>() {
+        let value = value.value();
+        let bits = match num {
+            TypeNum::Double => value.to_bits(),
+            TypeNum::Float => {
+                let rounded = value as f32;
+                if rounded.is_infinite() && value.is_finite() {
+                    return None;
+                }
+                single(rounded)
+            }
+            _ => return None,
+        };
+        return Some((DTypeClass::PyFloat, bits));
+    }
+    let value: i64 = obj.cast_exact::<PyInt>().ok()?.extract().ok()?;
+    let is_exact = |digits| value.unsigned_abs() <= 1u64 << digits;
+    let bits = match num {
+        TypeNum::INTP => value as u64,
+        TypeNum::Double if is_exact(f64::MANTISSA_DIGITS) => (value as f64).to_bits(),
+        TypeNum::Float if is_exact(f32::MANTISSA_DIGITS) => single(value as f32),
+        _ => return None,
+    };
+    Some((DTypeClass::PyInt, bits))
+}
+
+/// Runs the loops of a ufunc. If they need the interpreter, they can lead back to here, and never
+/// end for an array that contains itself.
+fn run_loops<T>(
+    slf: &Bound<'_, PyUfunc>,
+    needs_host: bool,
+    size: usize,
+    run: impl FnOnce() -> rustynumpy_core::Result<T>,
+) -> PyResult<T> {
+    let py = slf.py();
+    let _guard = needs_host
+        .then(|| Recursion::enter(py, c" while calling a ufunc"))
+        .transpose()?;
+    detach_unless(py, needs_host, size, run).or_raise_for(slf)
+}
+
 /// `ufunc(*inputs, out=None, ...)`
 pub fn call<'py>(slf: &Bound<'py, PyUfunc>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     generic_call(slf, args, false)
@@ -444,13 +565,26 @@ fn generic_call<'py>(
 ) -> PyResult<Obj<'py>> {
     let py = slf.py();
     let ufunc = slf.ufunc();
-    if let ([obj], false) = (args.positional, args.has_keywords())
-        && let Some(result) = call_number(slf, obj)?
+    let (nin, nout, nargs) = (ufunc.nin, ufunc.nout, ufunc.nargs());
+    let given = args.positional.len();
+    if given == nin && !args.has_keywords() && !outer {
+        if let [obj] = args.positional
+            && let Some(result) = call_number(slf, obj)?
+        {
+            return Ok(result);
+        }
+        if let Some(result) = call_small(slf, args.positional, None)? {
+            return Ok(result);
+        }
+    }
+    if given == nin
+        && !outer
+        && args.values.len() == 1
+        && let Some(out) = args.keyword("out")
+        && let Some(result) = call_small(slf, args.positional, Some(out))?
     {
         return Ok(result);
     }
-    let (nin, nout, nargs) = (ufunc.nin, ufunc.nout, ufunc.nargs());
-    let given = args.positional.len();
     if !(nin..=nargs).contains(&given) {
         return Err(PyTypeError::new_err(format!(
             "{}() takes from {nin} to {nargs} positional arguments but {given} {} given",
@@ -466,9 +600,8 @@ fn generic_call<'py>(
                 "out=... is only allowed as a keyword argument.",
             ));
         }
-        if ["maximum", "minimum"]
-            .iter()
-            .any(|name| registry::get(name).is_some_and(|own| std::ptr::eq(&**own, ufunc)))
+        if ["maximum", "minimum"].contains(&&*ufunc.name)
+            && registry::get(&ufunc.name).is_some_and(|own| std::ptr::eq(&**own, ufunc))
         {
             deprecated(
                 py,
@@ -476,6 +609,13 @@ fn generic_call<'py>(
                  use the third argument as an output, use the `out` keyword argument instead. If you hoped to work \
                  with more than 2 inputs, combine them into a single array and get the extrema for the relevant axis.",
             )?;
+        }
+        if let [out] = extra
+            && !args.has_keywords()
+            && !outer
+            && let Some(result) = call_small(slf, inputs, Some(out))?
+        {
+            return Ok(result);
         }
         if extra.iter().any(|out| !out.is_none()) {
             let none = py.None().into_bound(py);
@@ -649,7 +789,7 @@ fn generic_call<'py>(
         let size = prepared.size_hint();
         // SAFETY: `arrays` keeps all operands alive, outputs are writeable, and the
         // lock is only given up if the loop does without the interpreter.
-        detach_unless(py, needs_host, size, || unsafe { prepared.run() }).or_raise_for(slf)?
+        run_loops(slf, needs_host, size, || unsafe { prepared.run() })?
     };
     for (result, computed) in results.iter_mut().zip(computed) {
         if let Some(computed) = computed {
@@ -889,7 +1029,16 @@ fn reduction<'py>(
     let indices = indices
         .map(|indices| {
             let wanted = Wanted::from(DType::builtin_ref(TypeNum::INTP));
-            from_any(indices, &wanted, 1, 1, ArrayFlags::CARRAY.into())
+            let (array, _) = from_any(indices, &wanted, 1, 1, ArrayFlags::CARRAY.into())?;
+            // The loops rely on the indices, but methods of objects or another thread may change
+            // the array.
+            let mut copy = vec_for(array.size())?;
+            // SAFETY: a contiguous, aligned array of this type; nothing else runs meanwhile.
+            unsafe {
+                std::ptr::copy_nonoverlapping(array.data().cast(), copy.as_mut_ptr(), array.size());
+                copy.set_len(array.size());
+            }
+            PyResult::Ok(copy)
         })
         .transpose()?;
     let demand = dtype
@@ -942,7 +1091,7 @@ fn reduction<'py>(
         };
         let prepared = prepare_reduce(ufunc, &reduce).or_raise_for(slf)?;
         let (needs_host, size) = (prepared.needs_host(), prepared.size_hint());
-        detach_unless(py, needs_host, size, || unsafe { prepared.run() })
+        run_loops(slf, needs_host, size, || unsafe { prepared.run() })?
     } else {
         let accumulate = AccumulateArgs {
             axes: axis.as_axes(),
@@ -952,23 +1101,13 @@ fn reduction<'py>(
         };
         let prepared = match &indices {
             None => prepare_accumulate(ufunc, &accumulate),
-            Some((indices, _)) => {
-                // SAFETY: an aligned, contiguous array of this type, which nothing
-                // else can change meanwhile.
-                let indices = unsafe {
-                    match indices.size() {
-                        0 => &[],
-                        len => std::slice::from_raw_parts(indices.data().cast::<isize>(), len),
-                    }
-                };
-                prepare_reduceat(ufunc, &accumulate, indices)
-            }
+            Some(indices) => prepare_reduceat(ufunc, &accumulate, indices),
         }
         .or_raise_for(slf)?;
         let (needs_host, size) = (prepared.needs_host(), prepared.size_hint());
-        detach_unless(py, needs_host, size, || unsafe { prepared.run() })
+        run_loops(slf, needs_host, size, || unsafe { prepared.run() })?
     };
-    let result = match computed.or_raise_for(slf)? {
+    let result = match computed {
         Some(computed) => PyArray::from_allocated(py, computed)?,
         None => out.expect("the result went to the output array"),
     };
@@ -986,7 +1125,6 @@ fn reduction<'py>(
 
 pub fn at<'py>(slf: &Bound<'py, PyUfunc>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let ufunc = slf.ufunc();
-    args.no_keywords("ufunc.at")?;
     at::check(ufunc).or_raise()?;
     args.between("at", 2, 3)?;
     let other = args.positional.get(2);
@@ -1005,20 +1143,24 @@ pub fn at<'py>(slf: &Bound<'py, PyUfunc>, args: &Args<'_, 'py>) -> PyResult<Obj<
         return Err(PyTypeError::new_err("first operand must be array"));
     };
     let other = other.map(operand).transpose()?;
-    might_be_written(array)?;
     let raw = array.raw();
     let other = other.as_ref().map(|other| other.raw());
     let prepared = prepare_at(ufunc, &raw, other.as_deref()).or_raise_for(slf)?;
     let mut keep = mapping::Keep::new();
-    let mut index = mapping::prepare(|| &raw.shape, &args.positional[1], &mut keep)?;
+    let entries = mapping::entries(&args.positional[1])?;
+    let mut index = IndexBuilder::new(entries.len()).or_raise()?;
+    mapping::push_items(&mut index, &entries, || &raw.shape, &mut keep)?;
+    let mut index = index.finish(&raw.shape).or_raise()?;
     index.convert_slices(|| &raw.shape).or_raise()?;
     let size: usize = keep.iter().map(|array| array.size()).sum();
     let needs_host = prepared.needs_host();
+    // Without a copy, NumPy looks at the flags of a view of the array. So it is the view that
+    // there is only one warning for.
+    let output = prepared.needs_copy(&index).then_some(array);
     // SAFETY: the arrays are alive; the iterator checks whether it may write.
-    detach_unless(slf.py(), needs_host, size, || unsafe {
-        prepared.run(index)
-    })
-    .or_raise_for(slf)?;
+    writing_to(output.as_slice(), || {
+        run_loops(slf, needs_host, size, || unsafe { prepared.run(index) })
+    })?;
     Ok(slf.py().None().into_bound(slf.py()))
 }
 
@@ -1164,7 +1306,10 @@ unsafe extern "C" fn free_call_info(capsule: *mut ffi::PyObject) {
     unsafe {
         let info = ffi::PyCapsule_GetPointer(capsule, CALL_INFO.as_ptr()).cast::<CallInfo>();
         if !info.is_null() {
-            drop(Box::from_raw(info));
+            // The other fields borrow from the ufunc, and are dropped here.
+            let CallInfo { caller, .. } = *Box::from_raw(info);
+            // With the token, because PyO3 does not know that this thread is attached.
+            drop(caller.into_bound(Python::assume_attached()));
         }
     }
 }

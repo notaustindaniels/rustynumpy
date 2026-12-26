@@ -1,6 +1,6 @@
 //! Reflections of order 2 and 3, the building blocks of all QR sweeps.
 
-use crate::blas::level1::{factors, nrm2_few};
+use crate::blas::level1::{factors, mul, mul_add, nrm2_few};
 use crate::blas::simd::{Kernel, Simd, SimdReal};
 use crate::lapack::householder::{ladiv, lapy3, larfg};
 use crate::scalar::{Real, Scalar, sign};
@@ -104,11 +104,9 @@ pub(super) unsafe fn add_product<S: Simd, T: Scalar<Real = S::E>, const FUSED: b
     // SAFETY: the caller runs on a CPU that supports `S`.
     unsafe {
         if FUSED {
-            crate::blas::level1::mul_add::<S, T>(k, x, acc)
-        } else if T::COMPLEX {
-            S::add(acc, S::add(S::mul(k.0, x), S::mul(k.1, S::swap_pairs(x))))
+            mul_add::<S, T>(k, x, acc)
         } else {
-            S::add(acc, S::mul(k.0, x))
+            S::add(acc, mul::<S, T>(k, x))
         }
     }
 }

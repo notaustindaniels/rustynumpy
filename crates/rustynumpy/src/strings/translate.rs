@@ -24,8 +24,8 @@ impl Table {
     }
 }
 
-/// `str.maketrans(x, y)`: a table for [`translate`], which replaces the first character of `x` by the
-/// first one of `y`, and so on.
+/// `str.maketrans(x, y)`: a table for [`translate`], which replaces the first character of `x` by
+/// the first one of `y`, and so on.
 ///
 /// # Errors
 /// If the strings do not have the same length.

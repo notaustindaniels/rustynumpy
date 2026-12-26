@@ -5,11 +5,12 @@ use super::convert::bytes_of;
 use super::creation::is_fortran;
 use super::ctors::{Layout, Options, allocate};
 use super::methods::forward;
-use super::shape::{is_shared, transposed};
+use super::shape::transposed;
+use super::storage::{is_variable_of_caller, retire};
 use super::{NewArray, element, new_array, set_layout, swap_contents};
 use crate::descr::HostData;
 use crate::prelude::*;
-use crate::support::convert::{int_sequence, is_sequence, parsed_int, shape_arg};
+use crate::support::convert::{int_sequence, is_sequence, parsed_int, shape_arg, wrong_argument};
 use crate::support::type_name_of;
 use pyo3::exceptions::{PyMemoryError, PyTypeError, PyValueError};
 use rustynumpy_core::alloc::sorted_stride_perm;
@@ -18,15 +19,15 @@ use rustynumpy_core::dtype::{ByteOrder, ItemFlags};
 use rustynumpy_core::raw::strides_for;
 use rustynumpy_core::transfer;
 
-/// Whether the elements are pickled one by one, as a list of objects.
-fn pickles_as_list(dtype: &DType) -> bool {
-    dtype.flags().contains(ItemFlags::LIST_PICKLE)
+/// Whether the elements are pickled one by one, as a list of objects. NumPy only looks at the
+/// flag, which a pickle of the dtype can lack although there are references.
+pub fn pickles_as_list(dtype: &DType) -> bool {
+    dtype.has_refs() || dtype.flags().contains(ItemFlags::LIST_PICKLE)
 }
 
 /// `ndarray.__reduce__()`
-pub fn reduce<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
+pub fn reduce<'py>(slf: &Arr<'py>, _args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let py = slf.py();
-    args.no_keywords("ndarray.__reduce__")?;
     let reconstruct = imported!(py, "._core._multiarray_umath", "_reconstruct")?;
     let initial = (slf.get_type(), (0,), PyBytes::new(py, b"b"));
     let data = if pickles_as_list(slf.dtype()) {
@@ -43,7 +44,6 @@ pub fn reduce<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
 /// `ndarray.__reduce_ex__(protocol)`. From protocol 5 on the memory of the array is
 /// not copied if possible.
 pub fn reduce_ex<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    args.no_keywords("ndarray.__reduce_ex__")?;
     let [protocol] = args.exactly("")?;
     let protocol = parsed_int(protocol)?;
     let dtype = slf.dtype();
@@ -106,11 +106,13 @@ struct State<'py> {
     descr: Descr<'py>,
     fortran: bool,
     data: Obj<'py>,
+    /// The sequence that these come from.
+    whole: Obj<'py>,
 }
 
 impl<'py> State<'py> {
     fn new(args: &Args<'_, 'py>) -> PyResult<State<'py>> {
-        let [state] = args.exactly("ndarray.__setstate__")?;
+        let [state] = args.exactly("__setstate__")?;
         if !is_sequence(state) || state.is_instance_of::<PyBytes>() {
             let found = if state.is_none() {
                 "None".to_string()
@@ -155,6 +157,7 @@ impl<'py> State<'py> {
                 .map_err(|err| wrong(1, full_name!(".dtype"), &err.into_inner()))?,
             fortran: parsed_int(&item(2)?)? != 0,
             data: item(3)?,
+            whole: state.clone(),
         })
     }
 }
@@ -172,6 +175,7 @@ pub fn setstate<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>>
         descr,
         fortran,
         data,
+        whole,
     } = State::new(args)?;
     if version != 0 && version != 1 {
         return Err(PyValueError::new_err(format!(
@@ -243,8 +247,8 @@ pub fn setstate<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>>
         let aligned = nbytes == 0 || address.is_multiple_of(dtype.alignment().max(1));
         // Structs do not have a byte order of their own.
         let swapped = dtype.byteorder() == ByteOrder::Swapped;
-        if aligned && !swapped && content.len() > 1000 {
-            // The array uses the memory of the pickled bytes, which nobody else has.
+        if aligned && !swapped && nobody_else_has(bytes, &whole) {
+            // The array uses the memory of the pickled bytes.
             let memory = RawArray::scalar(content.as_ptr().cast_mut(), dtype);
             let how = NewArray {
                 base: Some(data.clone()),
@@ -281,13 +285,25 @@ pub fn setstate<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>>
         // SAFETY: the array has the same shape, and no elements that take up memory.
         unsafe { set_layout(&restored, &layout)? };
     }
-    let is_in_use = slf.size() > 0 && is_shared(slf);
     swap_contents(slf, &restored);
-    if is_in_use {
-        // Views, or a function that is interrupted by this call, still have the old memory.
-        std::mem::forget(restored);
-    }
+    retire(slf, restored);
     Ok(py.None().into_bound(py))
+}
+
+/// Whether an array can use the memory of the bytes in its state, so that the elements of large
+/// arrays are not in memory twice while they are unpickled.
+///
+/// NumPy always does so for more than 1000 bytes, and then changes `bytes` objects that the program
+/// has as well. Here only the state and the memo of an unpickler may have them. A function can find
+/// them in no other place than its variables, if it calls `__setstate__` itself.
+fn nobody_else_has(bytes: &Bound<'_, PyBytes>, state: &Obj<'_>) -> bool {
+    const SMALL: usize = 1000;
+    // The third reference is ours.
+    bytes.as_bytes().len() > SMALL
+        && unsafe { ffi::Py_REFCNT(bytes.as_ptr()) } <= 3
+        && [bytes.as_any(), state]
+            .iter()
+            .all(|obj| is_variable_of_caller(obj).is_ok_and(|found| !found))
 }
 
 /// The dtype of an unpickled array whose elements have been put into native order.
@@ -317,10 +333,7 @@ pub fn dumps<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
 pub fn reconstruct<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let [subtype, shape, dtype] = args.exactly("_reconstruct")?;
     let Ok(subtype) = subtype.cast::<PyType>() else {
-        let found = type_name_of(subtype);
-        return Err(PyTypeError::new_err(format!(
-            "_reconstruct() argument 1 must be type, not {found}"
-        )));
+        return Err(wrong_argument("_reconstruct", 1, "type", subtype));
     };
     let shape = shape_arg(shape)?;
     let descr = crate::descr::construct::from_object(dtype, false)?;

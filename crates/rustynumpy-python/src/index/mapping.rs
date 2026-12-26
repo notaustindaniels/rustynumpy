@@ -1,7 +1,7 @@
 //! Indexing with `arr[...]` (`mapping.c`).
 
 use crate::array::ctors::{Memory, Requirements, Wanted, from_any, new_copy, view_as, view_memory};
-use crate::array::{assign, coercion};
+use crate::array::{NewArray, assign, coercion, new_array};
 use crate::descr::methods::field_subset;
 use crate::prelude::*;
 use crate::scalar::api::from_memory;
@@ -9,10 +9,12 @@ use crate::support::convert::{int_arg, is_sequence, sequence_item};
 use crate::support::{check_exact, detach_unless, foreign, to_pyerr};
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::types::{PyInt, PySlice};
+use rustynumpy_core::dims::MAXDIMS;
 use rustynumpy_core::dtype::find_field;
 use rustynumpy_core::index::{
-    self, Index, IndexBuilder, IndexItem, IndexKind, LateSlice, Selection,
+    self, Cut, Index, IndexBuilder, IndexItem, IndexKind, LateSlice, Selection, slice_indices,
 };
+use std::borrow::Cow;
 
 /// The arrays an index was made of, which must live as long as the index.
 pub type Keep<'py> = SmallVec<[Arr<'py>; 2]>;
@@ -77,24 +79,34 @@ fn index_item<'py>(obj: &Obj<'py>, ndim: usize, keep: &mut Keep<'py>) -> PyResul
 }
 
 fn slice_item(slice: &Bound<'_, PySlice>) -> IndexItem {
+    match plain_bounds(slice) {
+        Some([start, stop, step]) => IndexItem::Slice {
+            start: Some(start),
+            stop: Some(stop),
+            step: Some(step),
+        },
+        None => IndexItem::LateSlice(Box::new(PythonSlice(slice.clone().unbind()))),
+    }
+}
+
+/// Start, stop and step of a slice if they are Python integers or not given, see
+/// [`unpack_slice`]. Converting anything else can fail, or run code that uses the array.
+#[inline]
+fn plain_bounds(slice: &Bound<'_, PySlice>) -> Option<[isize; 3]> {
     // SAFETY: a live slice, whose bounds do not change.
     let bounds = unsafe {
         let slice = &*slice.as_ptr().cast::<ffi::PySliceObject>();
         [slice.start, slice.stop, slice.step]
     };
-    // Converting anything else can fail, or run code that uses the array.
     let is_plain = bounds.iter().all(|&bound| {
         // SAFETY: live objects.
         unsafe { bound == ffi::Py_None() || ffi::PyLong_CheckExact(bound) != 0 }
     });
-    if is_plain && let Ok([start, stop, step]) = unpack_slice(slice) {
-        return IndexItem::Slice {
-            start: Some(start),
-            stop: Some(stop),
-            step: Some(step),
-        };
+    if is_plain {
+        unpack_slice(slice).ok()
+    } else {
+        None
     }
-    IndexItem::LateSlice(Box::new(PythonSlice(slice.clone().unbind())))
 }
 
 /// Start, stop and step of a slice. Bounds that are not given become the largest or smallest
@@ -117,39 +129,36 @@ impl LateSlice for PythonSlice {
     }
 }
 
-/// Classifies `key` (`prepare_index`). The index belongs to the shape that `shape` returns
-/// afterwards.
-pub fn prepare<'a, 'py>(
+/// Classifies `key` (`prepare_index`), and calls a function with the index and the arrays it
+/// was made of. The index belongs to the shape that `shape` returns then.
+fn with_index<'a, 'py, R>(
     shape: impl Fn() -> &'a [isize],
     key: &Obj<'py>,
-    keep: &mut Keep<'py>,
-) -> PyResult<Index> {
-    let items: SmallVec<[Obj<'py>; 4]>;
-    let items = match unpack_tuple(key)? {
-        Some(tuple) => {
-            items = tuple.iter().collect();
-            &items[..]
-        }
-        None => std::slice::from_ref(key),
-    };
+    function: impl FnOnce(&mut Index, &Keep<'py>) -> PyResult<R>,
+) -> PyResult<R> {
+    let items = entries(key)?;
+    let mut keep = Keep::new();
     let mut builder = IndexBuilder::new(items.len()).or_raise()?;
-    push_items(&mut builder, items, &shape, keep)?;
-    builder.finish(shape()).or_raise()
+    push_items(&mut builder, &items, &shape, &mut keep)?;
+    function(builder.complete(shape()).or_raise()?, &keep)
 }
 
-/// The items of a tuple. Instances of subclasses are iterated over.
-pub fn unpack_tuple<'py>(key: &Obj<'py>) -> PyResult<Option<Bound<'py, PyTuple>>> {
-    if let Ok(tuple) = key.cast_exact::<PyTuple>() {
-        return Ok(Some(tuple.clone()));
+/// The items of a tuple, or whatever else it is.
+#[inline]
+fn items_of<'a, 'py>(key: &'a Obj<'py>) -> &'a [Obj<'py>] {
+    match key.cast_exact::<PyTuple>() {
+        Ok(key) => key.as_slice(),
+        Err(_) => std::slice::from_ref(key),
     }
-    if !key.is_instance_of::<PyTuple>() {
-        return Ok(None);
+}
+
+/// The entries of an index: the items of a tuple, or whatever else it is. Instances of
+/// subclasses of `tuple` are iterated over.
+pub fn entries<'a, 'py>(key: &'a Obj<'py>) -> PyResult<Cow<'a, [Obj<'py>]>> {
+    if key.is_instance_of::<PyTuple>() && !key.is_exact_instance_of::<PyTuple>() {
+        return key.try_iter()?.collect();
     }
-    // SAFETY: returns a new reference to a tuple or fails.
-    unsafe {
-        let tuple = Bound::from_owned_ptr_or_err(key.py(), ffi::PySequence_Tuple(key.as_ptr()))?;
-        Ok(Some(tuple.cast_into_unchecked()))
-    }
+    Ok(Cow::Borrowed(items_of(key)))
 }
 
 /// An array for a part of the memory of `slf`; of the same class unless it is an
@@ -175,6 +184,18 @@ fn view_of<'py>(slf: &Arr<'py>, view: &RawArray, keep_class: bool) -> PyResult<A
     unsafe { view_memory(descr, &view.shape, memory) }
 }
 
+/// An array of the same class for a part of `slf`.
+fn cut_out<'py>(slf: &Arr<'py>, part: &Cut<'_>) -> PyResult<Arr<'py>> {
+    let class = slf.get_type();
+    let how = NewArray {
+        subtype: Some(&class),
+        base: Some(slf.clone().into_any()),
+        finalize: Some(slf.as_any()),
+    };
+    // SAFETY: the part is within the memory that `slf` keeps alive.
+    unsafe { new_array(slf.descr(), part.view(), how) }
+}
+
 /// Gives a new array the class of `slf`. If that is a subclass, the result is a view.
 fn with_class_of<'py>(slf: &Arr<'py>, array: Arr<'py>) -> PyResult<Obj<'py>> {
     if check_exact(slf, &crate::array::ARRAY_TYPE) {
@@ -197,8 +218,8 @@ fn with_class_of<'py>(slf: &Arr<'py>, array: Arr<'py>) -> PyResult<Obj<'py>> {
 /// indices.
 fn field_view<'py>(slf: &Arr<'py>, key: &Obj<'py>) -> PyResult<Option<Arr<'py>>> {
     let py = slf.py();
-    let raw = slf.raw();
     if let Ok(name) = key.cast::<PyString>() {
+        let raw = slf.raw();
         let fields = raw.dtype.any_fields().unwrap_or_default();
         let found = name.to_str().ok().and_then(|name| find_field(fields, name));
         let Some(field) = found else {
@@ -226,16 +247,13 @@ fn field_view<'py>(slf: &Arr<'py>, key: &Obj<'py>) -> PyResult<Option<Arr<'py>>>
     let Some(names) = names_of(key) else {
         return Ok(None);
     };
+    // Only now, since reading the names can run Python code that changes the array.
     let dtype = field_subset(slf.descr(), &names)?;
-    view_of(
-        slf,
-        &RawArray {
-            dtype,
-            ..raw.detached()
-        },
-        true,
-    )
-    .map(Some)
+    let layout = RawArray {
+        dtype,
+        ..slf.raw().detached()
+    };
+    view_of(slf, &layout, true).map(Some)
 }
 
 /// The items of a sequence that is not empty and has only strings in it.
@@ -246,16 +264,111 @@ fn names_of<'py>(key: &Obj<'py>) -> Option<Vec<Bound<'py, PyString>>> {
         .collect()
 }
 
+/// The address of an element for the simplest indices: a Python integer for each dimension.
+/// `None` for all others, and for integers that are out of bounds.
+#[inline]
+fn element_at(slf: &Arr<'_>, key: &Obj<'_>) -> Option<*mut u8> {
+    let (shape, strides) = (slf.dims(), slf.strides());
+    let offset = |axis: usize, index: &Obj<'_>| {
+        let index = int_arg(index.cast_exact::<PyInt>().ok()?).ok()?;
+        let len = shape[axis];
+        let index = if index < 0 { index + len } else { index };
+        (0..len)
+            .contains(&index)
+            .then(|| index.wrapping_mul(strides[axis]))
+    };
+    let offset = match key.cast_exact::<PyTuple>() {
+        Err(_) if shape.len() == 1 => offset(0, key)?,
+        Ok(key) if key.len() == shape.len() && !key.is_empty() => {
+            let mut offsets = key.iter_borrowed().enumerate();
+            offsets.try_fold(0isize, |sum, (axis, index)| {
+                Some(sum.wrapping_add(offset(axis, &index)?))
+            })?
+        }
+        _ => return None,
+    };
+    Some(slf.data().wrapping_offset(offset))
+}
+
+/// The part of an array that the usual indices for more than one element select: Python's
+/// integers, slices with such bounds, `None` and `...`. `None` for all others, and if anything
+/// is wrong with them.
+#[inline]
+fn part_at<'a>(slf: &'a Arr<'_>, key: &Obj<'_>) -> Option<Cut<'a>> {
+    let items = items_of(key);
+    // Nothing here runs other code, which could change the array.
+    let mut cut = Cut::new(slf.layout());
+    let mut is_element = true;
+    let mut has_ellipsis = false;
+    for (i, item) in items.iter().enumerate() {
+        if item.is_none() {
+            cut.new_axis();
+            is_element = false;
+        } else if item.is(item.py().Ellipsis()) {
+            if has_ellipsis {
+                return None;
+            }
+            let later = items[i + 1..].iter().filter(|item| !item.is_none());
+            cut.keep(cut.remaining().checked_sub(later.count())?);
+            (is_element, has_ellipsis) = (false, true);
+        } else if cut.remaining() == 0 {
+            return None;
+        } else if let Ok(slice) = item.cast::<PySlice>() {
+            let [start, stop, step] = plain_bounds(slice)?;
+            cut.slice(slice_indices(Some(start), Some(stop), Some(step), cut.len()).ok()?);
+            is_element = false;
+        } else {
+            let index = int_arg(item.cast_exact::<PyInt>().ok()?).ok()?;
+            cut.integer(index).ok()?;
+        }
+    }
+    if is_element && cut.remaining() == 0 {
+        return None;
+    }
+    cut.keep(cut.remaining());
+    (cut.ndim() <= MAXDIMS).then_some(cut)
+}
+
+/// `arr[key]` for the simplest array of several elements, and another small array as the only
+/// index. `None` for all others.
+fn chosen_by_array<'py>(slf: &Arr<'py>, key: &Obj<'py>) -> PyResult<Option<Arr<'py>>> {
+    /// From this size on it is worth giving up the lock.
+    const MAX_SIZE: usize = 500;
+    match key.cast_exact::<PyArray>() {
+        Ok(key) if key.size() <= MAX_SIZE && slf.is_base_class() => {
+            // SAFETY: both arrays are alive and nothing changes them, as the lock is held.
+            let array = unsafe { index::get_plain(&slf.layout(), &key.layout()) }.or_raise()?;
+            array
+                .map(|array| PyArray::from_allocated(slf.py(), array))
+                .transpose()
+        }
+        _ => Ok(None),
+    }
+}
+
 /// `arr[key]` (`array_subscript`)
 pub fn subscript<'py>(slf: &Arr<'py>, key: &Obj<'py>) -> PyResult<Obj<'py>> {
-    let py = slf.py();
+    if let Some(item) = element_at(slf, key) {
+        // SAFETY: an element of the array.
+        return unsafe { from_memory(item, slf.descr(), Some(slf.as_any())) };
+    }
+    if let Some(part) = part_at(slf, key) {
+        return cut_out(slf, &part).map(Bound::into_any);
+    }
+    if let Some(array) = chosen_by_array(slf, key)? {
+        return Ok(array.into_any());
+    }
     if slf.dtype().any_fields().is_some()
         && let Some(view) = field_view(slf, key)?
     {
         return Ok(view.into_any());
     }
-    let mut keep = Keep::new();
-    let mut index = prepare(|| slf.dims(), key, &mut keep)?;
+    with_index(|| slf.dims(), key, |index, keep| part_for(slf, index, keep))
+}
+
+/// The part of an array that an index selects.
+fn part_for<'py>(slf: &Arr<'py>, index: &mut Index, keep: &Keep<'py>) -> PyResult<Obj<'py>> {
+    let py = slf.py();
     let kind = index.kind();
     if kind == IndexKind::ELLIPSIS {
         return view_as(slf, None).map(Bound::into_any);
@@ -316,13 +429,38 @@ pub fn assign_subscript<'py>(
         return Err(PyValueError::new_err("cannot delete array elements"));
     };
     slf.require_writeable("assignment destination")?;
+    if let Some(item) = element_at(slf, key) {
+        // SAFETY: a writeable element of the array.
+        return unsafe { coercion::pack(&slf.dtype().clone(), value, item) };
+    }
+    let selects_all = items_of(key).iter().all(|item| item.is(py.Ellipsis()));
+    if !selects_all
+        && slf.is_base_class()
+        && let Some(part) = part_at(slf, key)
+    {
+        // SAFETY: a part of a writeable array, which `slf` keeps alive.
+        return unsafe { assign::copy_object_to(&RawArray::from(part), value) };
+    }
     if slf.dtype().any_fields().is_some()
         && let Some(view) = field_view(slf, key)?
     {
         return assign::copy_object(&view, value);
     }
-    let mut keep = Keep::new();
-    let mut index = prepare(|| slf.dims(), key, &mut keep)?;
+    with_index(
+        || slf.dims(),
+        key,
+        |index, keep| assign_to_part(slf, (key, index), keep, value),
+    )
+}
+
+/// Assigns a value to the elements that an index selects, which has been made from `key`.
+fn assign_to_part<'py>(
+    slf: &Arr<'py>,
+    (key, index): (&Obj<'py>, &mut Index),
+    keep: &Keep<'py>,
+    value: &Obj<'py>,
+) -> PyResult<()> {
+    let py = slf.py();
     let kind = index.kind();
     if kind == IndexKind::ELLIPSIS {
         return if value.is(slf) {
@@ -390,16 +528,16 @@ pub fn assign_subscript<'py>(
 /// `arr[i]` through the sequence protocol, as iteration uses it (`array_item`).
 pub fn item<'py>(slf: &Arr<'py>, i: isize) -> PyResult<Obj<'py>> {
     if slf.ndim() == 1 {
-        let view = index::item(&slf.raw(), i).or_raise()?;
+        let element = index::item(slf.layout(), i).or_raise()?.view().data;
         // SAFETY: an element of the array.
-        return unsafe { from_memory(view.data, slf.descr(), Some(slf.as_any())) };
+        return unsafe { from_memory(element, slf.descr(), Some(slf.as_any())) };
     }
     row(slf, i).map(Bound::into_any)
 }
 
 /// `arr[i, ...]`, which is an array of the same class (`array_item_asarray`).
 pub fn row<'py>(slf: &Arr<'py>, i: isize) -> PyResult<Arr<'py>> {
-    view_of(slf, &index::item(&slf.raw(), i).or_raise()?, true)
+    cut_out(slf, &index::item(slf.layout(), i).or_raise()?)
 }
 
 /// `arr[i] = value` through the sequence protocol, which only C code uses
@@ -410,9 +548,9 @@ pub fn assign_item<'py>(slf: &Arr<'py>, i: isize, value: Option<&Obj<'py>>) -> P
     };
     slf.require_writeable("assignment destination")?;
     if slf.ndim() == 1 {
-        let view = index::item(&slf.raw(), i).or_raise()?;
+        let element = index::item(slf.layout(), i).or_raise()?.view().data;
         // SAFETY: a writeable element of the array.
-        return unsafe { coercion::pack(&view.dtype, value, view.data) };
+        return unsafe { coercion::pack(&slf.dtype().clone(), value, element) };
     }
     assign::copy_object(&row(slf, i)?, value)
 }

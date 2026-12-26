@@ -8,7 +8,7 @@ use crate::prelude::*;
 use crate::support::runtime_warning;
 use pyo3::exceptions::PyValueError;
 use pyo3::sync::PyOnceLock;
-use std::ffi::{CStr, c_char, c_void};
+use std::ffi::{CStr, c_char, c_int, c_uint, c_void};
 use std::ptr::null_mut;
 use std::sync::atomic::AtomicBool;
 
@@ -108,6 +108,40 @@ pub fn handler_for(py: Python<'_>, flags: ArrayFlags) -> *mut ffi::PyObject {
     }
 }
 
+/// The name of the memory of arrays for the module `tracemalloc` (`NPY_TRACE_DOMAIN`).
+pub const TRACE_DOMAIN: c_uint = 389047;
+
+unsafe extern "C" {
+    fn PyTraceMalloc_Track(domain: c_uint, ptr: usize, size: usize) -> c_int;
+    fn PyTraceMalloc_Untrack(domain: c_uint, ptr: usize) -> c_int;
+}
+
+/// Tells `tracemalloc` which memory an array has got. Also one without elements has some.
+pub fn track(_py: Python<'_>, data: *mut u8, size: usize) {
+    // SAFETY: an address serves as a name here. A lack of memory only costs the note.
+    unsafe { PyTraceMalloc_Track(TRACE_DOMAIN, data.addr(), size.max(1)) };
+}
+
+/// Tells `tracemalloc` that an array does not have this memory any more.
+fn untrack(_py: Python<'_>, data: *mut u8) {
+    // SAFETY: as for `track`. Nothing happens if the address is not known.
+    unsafe { PyTraceMalloc_Untrack(TRACE_DOMAIN, data.addr()) };
+}
+
+/// Changes the size of the memory of an array. The result is null if that is not possible.
+///
+/// # Safety
+/// `data` must come from the C allocator. Nobody may use it afterwards, unless this fails.
+pub unsafe fn resize_data(py: Python<'_>, data: *mut u8, size: usize) -> *mut u8 {
+    // SAFETY: guaranteed by the caller.
+    let resized = unsafe { libc::realloc(data.cast(), size) }.cast::<u8>();
+    if !resized.is_null() {
+        untrack(py, data);
+        track(py, resized, size);
+    }
+    resized
+}
+
 static WARN_IF_NO_MEM_POLICY: AtomicBool = AtomicBool::new(false);
 
 /// Frees the memory of an array that owns it.
@@ -130,6 +164,7 @@ pub unsafe fn free_data(py: Python<'_>, array: *mut ArrayObject) {
                 err.write_unraisable(py, None);
             }
         }
+        untrack(py, (*array).data);
         libc::free((*array).data.cast());
         (*array).data = null_mut();
     }

@@ -38,23 +38,34 @@ pub(super) fn is_single_number(array: &RawArray) -> bool {
     Shape::of(array) == Shape::Scalar
 }
 
-/// The array, or a copy if the distances between its elements are not multiples of their
-/// size. The functions of BLAS take all other strides, also those for which NumPy makes a
-/// copy (`_bad_strides`).
+/// Whether NumPy passes an array to BLAS as it is (`_bad_strides`). The functions of BLAS
+/// could take negative strides, too, but they round differently if the elements are not next
+/// to each other, as they are in a copy.
+fn suits_blas(array: &RawArray) -> bool {
+    let size = array.itemsize() as isize;
+    let is_usable = |(&stride, &len): (&isize, &isize)| {
+        stride % size == 0 && (stride > 0 || stride == 0 && len <= 1)
+    };
+    array.data.addr().is_multiple_of(array.itemsize())
+        && array.strides.iter().zip(&array.shape).all(is_usable)
+}
+
+/// The array itself if `is_usable` is set, and otherwise a copy.
 ///
 /// # Safety
 /// The array must be readable.
-unsafe fn with_whole_strides<'a>(
+unsafe fn or_copy<'a>(
     array: &'a RawArray,
+    is_usable: bool,
+    order: Order,
     copy: &'a mut Option<Allocated>,
 ) -> Result<&'a RawArray> {
-    let size = array.itemsize() as isize;
-    if array.strides.iter().all(|stride| stride % size == 0) {
+    if is_usable {
         return Ok(array);
     }
     // SAFETY: forwarded from the caller.
     Ok(copy
-        .insert(unsafe { to_new(array, &array.dtype, Order::Any)? })
+        .insert(unsafe { to_new(array, &array.dtype, order)? })
         .raw())
 }
 
@@ -64,14 +75,15 @@ unsafe fn with_whole_strides<'a>(
 /// See [`dot_into`](super::dot_into). The arrays have elements of type `T`, and at most
 /// two axes.
 pub(super) unsafe fn product<T: Scalar>(a: &RawArray, b: &RawArray, out: &RawArray) -> Result<()> {
-    let (mut copy_a, mut copy_b) = (None, None);
+    let (mut copy_a, mut copy_b, mut copy_of_matrix) = (None, None, None);
     // SAFETY: forwarded from the caller.
     let (a, b) = unsafe {
         (
-            with_whole_strides(a, &mut copy_a)?,
-            with_whole_strides(b, &mut copy_b)?,
+            or_copy(a, suits_blas(a), Order::Any, &mut copy_a)?,
+            or_copy(b, suits_blas(b), Order::Any, &mut copy_b)?,
         )
     };
+    let is_one_segment = |matrix: &RawArray| matrix.is_c_contiguous() || matrix.is_f_contiguous();
     let size = size_of::<T>() as isize;
     let count = out.size();
     let to = out.data;
@@ -95,11 +107,13 @@ pub(super) unsafe fn product<T: Scalar>(a: &RawArray, b: &RawArray, out: &RawArr
                 to.cast::<T>().write(sum);
             }
             (Shape::Matrix, Shape::Column) => {
+                let a = or_copy(a, is_one_segment(a), Order::C, &mut copy_of_matrix)?;
                 let &[m, n] = a.shape.first_chunk().expect("a matrix");
                 let &[rs, cs] = a.strides.first_chunk().expect("a matrix");
                 gemv::<T>(a.data, rs, cs, b.data, b.strides[0], to, size, m, n);
             }
             (Shape::Column | Shape::Row, Shape::Matrix) => {
+                let b = or_copy(b, is_one_segment(b), Order::C, &mut copy_of_matrix)?;
                 let &[n, p] = b.shape.first_chunk().expect("a matrix");
                 let &[rs, cs] = b.strides.first_chunk().expect("a matrix");
                 let step = *a.strides.last().expect("at least one axis");

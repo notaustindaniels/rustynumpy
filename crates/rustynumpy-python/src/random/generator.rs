@@ -8,8 +8,8 @@ use super::sampling::{
 };
 use super::state::{self, Cached, Plain, State, session, state};
 use super::{
-    OrRaiseRandom, any_of, bitgens, c_integer, class_attributes, class_doc, docs, document,
-    document_attributes, dtype_of, elements, finish_functions, legacy, np,
+    Checked, OrRaiseRandom, any_of, bitgens, c_integer, class_attributes, class_doc, docs,
+    document, document_attributes, dtype_of, elements, finish_functions, legacy, np,
 };
 use crate::array::assign::assign_array;
 use crate::array::ctors::{as_array_of, ensure_array, new_copy};
@@ -297,20 +297,7 @@ fn permutation<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> 
 }
 
 fn binomial<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    let ([n, p], [size]) = args.parse_cython("binomial", ["n", "p"], ["size"])?;
-    let params = [
-        Param::new(p, "p", Constraint::Bounded01),
-        Param::int64(n, "n", Constraint::NonNegative),
-    ];
-    let source = Cached(state(slf));
-    draw(
-        args.py(),
-        &source,
-        size,
-        None,
-        params,
-        |(rng, cache), [p, n]| random_binomial(rng, p.f(), n.i(), cache),
-    )
+    sampling::binomial(slf, args, false)
 }
 
 fn negative_binomial<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
@@ -327,14 +314,15 @@ fn negative_binomial<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<
     let n_param = Param::new(n, "n", Constraint::PositiveNotNan);
     // Single numbers are read from arrays, too, so that they can be strings.
     let (p, n) = (p_param.to_array(py)?, n_param.to_array(py)?);
-    if p.ndim() == 0 && n.ndim() == 0 {
+    if p.layout.ndim() == 0 && n.layout.ndim() == 0 {
         // SAFETY: aligned arrays of `double` with one element.
-        let (p, n) = unsafe { (elements::<f64>(&p)[0], elements::<f64>(&n)[0]) };
+        let (p, n) = unsafe { (p.elements::<f64>()[0], n.elements::<f64>()[0]) };
         check_negative_binomial(n, p).or_raise()?;
         return sample([Param::known(n, "n", any), Param::known(p, "p", any)]);
     }
     n_param.check_array(&n)?;
     p_param.check_array(&p)?;
+    let (p, n) = (p.array, n.array);
     let number = |value: f64| PyFloat::new(py, value).into_any();
     let root = np(py)?.call_method1("sqrt", (&n,))?;
     let lam = number(1.0)
@@ -428,10 +416,10 @@ fn multinomial<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> 
     let py = slf.py();
     let ([n, pvals], [size]) = args.parse_cython("multinomial", ["n", "pvals"], ["size"])?;
     let flags = ArrayFlags::ALIGNED | ArrayFlags::C_CONTIGUOUS;
-    let trials = as_array_of(n, &dtype_of::<i64>(), flags)?;
-    let parr = as_array_of(pvals, &dtype_of::<f64>(), flags)?;
-    let ndim = parr.ndim();
-    let d = parr.dims().last().map_or(0, |&d| d as usize);
+    let trials = Checked::new(as_array_of(n, &dtype_of::<i64>(), flags)?);
+    let parr = Checked::new(as_array_of(pvals, &dtype_of::<f64>(), flags)?);
+    let ndim = parr.layout.ndim();
+    let d = parr.layout.shape.last().map_or(0, |&d| d as usize);
     if d == 0 {
         return Err(PyValueError::new_err(
             "pvals must have at least 1 dimension and the last dimension of pvals must be \
@@ -439,7 +427,7 @@ fn multinomial<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> 
         ));
     }
     // SAFETY: a contiguous and aligned array of `double`.
-    let values = unsafe { elements::<f64>(&parr) };
+    let values = unsafe { parr.elements::<f64>() };
     check_pvals(pvals, values, d, ndim == 1)?;
     let n = Param::int64(n, "n", Constraint::NonNegative);
     let source = Cached(state(slf));
@@ -449,7 +437,7 @@ fn multinomial<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> 
         Ok((result, data))
     };
 
-    if trials.ndim() == 0 && ndim == 1 {
+    if trials.layout.ndim() == 0 && ndim == 1 {
         let (result, data) = zeros(&shape_with(size, d as isize)?)?;
         let n = n.integer()?;
         Constraint::NonNegative.check("n", n as f64).or_raise()?;
@@ -464,9 +452,9 @@ fn multinomial<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> 
     }
 
     n.check_array(&trials)?;
-    let trials = trials.raw().detached();
+    let trials = &trials.layout;
     // The first element of each row.
-    let rows = parr.raw().detached();
+    let rows = &parr.layout;
     let rows = RawArray::new(
         rows.data,
         &rows.shape[..ndim - 1],
@@ -475,12 +463,12 @@ fn multinomial<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> 
         true,
     );
     let shape = match given(size) {
-        None => rustynumpy_core::index::broadcast(&[&trials, &rows]).or_raise()?,
+        None => rustynumpy_core::index::broadcast(&[trials, &rows]).or_raise()?,
         Some(size) => {
             let size = shape_arg(size)?;
             let result = PyArray::empty(py, &size, &dtype_of::<i8>(), Order::C)?;
             let result = result.raw();
-            let shape = rustynumpy_core::index::broadcast(&[&trials, &rows, &result]).or_raise()?;
+            let shape = rustynumpy_core::index::broadcast(&[trials, &rows, &result]).or_raise()?;
             if shape != size {
                 return Err(super::draw::incompatible_size(py, &size, &shape)?);
             }
@@ -696,10 +684,10 @@ fn default_rng<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>>
         if is_bit_generator(seed)? {
             return class.call1((seed,));
         }
-        if seed.is_instance(&class)? {
+        if GENERATOR.is_type_of(seed) {
             return Ok(seed.clone());
         }
-        if seed.is_instance(&legacy::RANDOM_STATE.bind(py))? {
+        if legacy::RANDOM_STATE.is_type_of(seed) {
             return class.call1((state(seed).bit_generator(py),));
         }
     }

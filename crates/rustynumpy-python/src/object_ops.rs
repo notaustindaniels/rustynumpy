@@ -5,7 +5,7 @@ use crate::array::{coercion, element};
 use crate::prelude::*;
 use crate::scalar::api::from_memory;
 use crate::support::attr::call_method;
-use crate::support::{foreign, py_type_name, warn_hook};
+use crate::support::{foreign, py_type_name, release, warn_hook};
 use pyo3::exceptions::PyTypeError;
 use pyo3::types::PyInt;
 use rustynumpy_core::errstate;
@@ -22,7 +22,7 @@ pub fn install_hooks() {
         },
         decref: |p| {
             // SAFETY: as above; the reference is given up.
-            unsafe { ffi::Py_DECREF(p.cast()) }
+            unsafe { release(p.cast()) }
         },
         release: |p| {
             Python::attach(|_| {
@@ -60,17 +60,19 @@ unsafe fn token<'py>() -> Python<'py> {
 }
 
 /// An element of an object array. Null means `None`.
-unsafe fn borrow<'a, 'py>(py: Python<'py>, ptr: ObjPtr) -> Borrowed<'a, 'py, PyAny> {
+///
+/// This is a reference of its own, because the methods of the object can run any code, which may
+/// also take the object out of the array.
+#[inline]
+unsafe fn hold<'py>(py: Python<'py>, ptr: ObjPtr) -> Obj<'py> {
     // SAFETY: elements are live objects or null.
     unsafe {
-        Borrowed::from_ptr(
-            py,
-            if ptr.is_null() {
-                ffi::Py_None()
-            } else {
-                ptr.cast()
-            },
-        )
+        let ptr = if ptr.is_null() {
+            ffi::Py_None()
+        } else {
+            ptr.cast()
+        };
+        Bound::from_borrowed_ptr(py, ptr)
     }
 }
 
@@ -95,13 +97,13 @@ unsafe fn setitem(dtype: &DType, value: ObjPtr, data: *mut u8) -> rustynumpy_cor
     // SAFETY: guaranteed by the engine.
     unsafe {
         let py = token();
-        coercion::pack(dtype, &borrow(py, value), data).map_err(foreign)
+        coercion::pack(dtype, &hold(py, value), data).map_err(foreign)
     }
 }
 
 unsafe fn is_true(obj: ObjPtr) -> rustynumpy_core::Result<bool> {
     // SAFETY: guaranteed by the engine.
-    unsafe { borrow(token(), obj) }.is_truthy().map_err(foreign)
+    unsafe { hold(token(), obj) }.is_truthy().map_err(foreign)
 }
 
 /// Calls a C API function that returns a new reference.
@@ -125,7 +127,7 @@ unsafe fn unary(op: ObjUnary, a: ObjPtr) -> rustynumpy_core::Result<ObjPtr> {
     // SAFETY: guaranteed by the engine.
     let py = unsafe { token() };
     // SAFETY: as above.
-    let a = unsafe { borrow(py, a) };
+    let a = unsafe { hold(py, a) };
     give(match op {
         ObjUnary::Positive => call_ffi!(py, PyNumber_Positive(a)),
         ObjUnary::Negative => call_ffi!(py, PyNumber_Negative(a)),
@@ -145,7 +147,7 @@ unsafe fn unary(op: ObjUnary, a: ObjPtr) -> rustynumpy_core::Result<ObjPtr> {
         ObjUnary::Conjugate => call_method(&a, intern!(py, "conjugate"), ()),
         ObjUnary::Real => a
             .getattr_opt("real")
-            .map(|real| real.unwrap_or_else(|| a.to_owned())),
+            .map(|real| real.unwrap_or_else(|| a.clone())),
         ObjUnary::Imag => a
             .getattr_opt("imag")
             .map(|imag| imag.unwrap_or_else(|| PyInt::new(py, 0).into_any())),
@@ -156,7 +158,7 @@ unsafe fn binary(op: ObjBinary, a: ObjPtr, b: ObjPtr) -> rustynumpy_core::Result
     // SAFETY: guaranteed by the engine.
     let py = unsafe { token() };
     // SAFETY: as above.
-    let (a, b) = unsafe { (borrow(py, a), borrow(py, b)) };
+    let (a, b) = unsafe { (hold(py, a), hold(py, b)) };
     give(match op {
         ObjBinary::Add => call_ffi!(py, PyNumber_Add(a, b)),
         ObjBinary::Subtract => call_ffi!(py, PyNumber_Subtract(a, b)),
@@ -171,15 +173,11 @@ unsafe fn binary(op: ObjBinary, a: ObjPtr, b: ObjPtr) -> rustynumpy_core::Result
         ObjBinary::Or => call_ffi!(py, PyNumber_Or(a, b)),
         ObjBinary::Xor => call_ffi!(py, PyNumber_Xor(a, b)),
         // `a and b`, `a or b`: one of the operands, not a bool.
-        ObjBinary::LogicalAnd => a
-            .is_truthy()
-            .map(|t| if t { b.to_owned() } else { a.to_owned() }),
-        ObjBinary::LogicalOr => a
-            .is_truthy()
-            .map(|t| if t { a.to_owned() } else { b.to_owned() }),
+        ObjBinary::LogicalAnd => a.is_truthy().map(|t| if t { b } else { a }),
+        ObjBinary::LogicalOr => a.is_truthy().map(|t| if t { a } else { b }),
         ObjBinary::LogicalXor => a.call_method1("logical_xor", (b,)),
-        ObjBinary::Maximum => a.ge(b).map(|t| if t { a.to_owned() } else { b.to_owned() }),
-        ObjBinary::Minimum => a.le(b).map(|t| if t { a.to_owned() } else { b.to_owned() }),
+        ObjBinary::Maximum => a.ge(&b).map(|t| if t { a } else { b }),
+        ObjBinary::Minimum => a.le(&b).map(|t| if t { a } else { b }),
         ObjBinary::Gcd => gcd(&a, &b),
         ObjBinary::Lcm => lcm(&a, &b),
         ObjBinary::Method(name) => a.call_method1(name, (b,)),
@@ -190,7 +188,7 @@ unsafe fn compare(op: Compare, a: ObjPtr, b: ObjPtr) -> rustynumpy_core::Result<
     // SAFETY: guaranteed by the engine.
     unsafe {
         let py = token();
-        let (a, b) = (borrow(py, a), borrow(py, b));
+        let (a, b) = (hold(py, a), hold(py, b));
         give(Bound::from_owned_ptr_or_err(
             py,
             ffi::PyObject_RichCompare(a.as_ptr(), b.as_ptr(), op as i32),
@@ -202,7 +200,7 @@ unsafe fn compare_bool(op: Compare, a: ObjPtr, b: ObjPtr) -> rustynumpy_core::Re
     // SAFETY: guaranteed by the engine.
     unsafe {
         let py = token();
-        let (a, b) = (borrow(py, a), borrow(py, b));
+        let (a, b) = (hold(py, a), hold(py, b));
         match ffi::PyObject_RichCompareBool(a.as_ptr(), b.as_ptr(), op as i32) {
             -1 => Err(foreign(PyErr::fetch(py))),
             truth => Ok(truth != 0),

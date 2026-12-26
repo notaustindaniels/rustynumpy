@@ -32,6 +32,7 @@ macro_rules! functions {
         $int:ident = $int_result:tt;
         $fromroots:ident = $fromroots_result:tt;
         $companion:ident = $companion_result:tt;
+        $roots:ident $fit:ident $fit_full:ident;
         $trim:ident;
     ) => {
         #[doc = concat!("The interval that a [`", stringify!($class), "`](super::",
@@ -461,6 +462,80 @@ macro_rules! functions {
             Ok(algorithms::companion::<$Basis>(&c.asarray())?)
         }
 
+        #[doc = concat!("`np.polynomial.", $module, ".", stringify!($roots),
+            "(c)`: the roots of a series, in ascending order.")]
+        ///
+        /// ```
+        /// # use rustynumpy as np;
+        #[doc = concat!("use np::polynomial::", $module, "::{", stringify!($fromroots), ", ",
+            stringify!($roots), "};")]
+        #[doc = concat!("let c = ", stringify!($fromroots), "([-1, 0, 1])?;")]
+        #[doc = concat!("assert!(np::allclose(", stringify!($roots), "(c)?, [-1, 0, 1], ())?);")]
+        /// # Ok::<(), np::Error>(())
+        /// ```
+        ///
+        /// Roots that are far away from 0, or that are several times the same, are not precise.
+        ///
+        /// # Errors
+        /// If it is empty, has more than one dimension, or does not consist of numbers.
+        #[track_caller]
+        pub fn $roots(c: impl ArrayLike) -> Result<Array> {
+            Ok(solving::roots::<$Basis>(&c.asarray())?)
+        }
+
+        #[doc = concat!("`np.polynomial.", $module, ".", stringify!($fit),
+            "(x, y, deg, rcond, w)`: ", $a_series, " of the degree `deg` that is as close as ",
+            "possible to the values `y` at the points `x`.")]
+        ///
+        /// ```
+        /// # use rustynumpy as np;
+        #[doc = concat!("use np::polynomial::", $module, "::{", stringify!($fit), ", ",
+            stringify!($val), "};")]
+        /// let x = np::linspace(-1, 1, 20)?;
+        #[doc = concat!("let y = ", stringify!($val), "(&x, [1, 2, 3], ())?;")]
+        #[doc = concat!("assert!(np::allclose(", stringify!($fit),
+            "(&x, &y, 2, ())?, [1, 2, 3], ())?);")]
+        /// # Ok::<(), np::Error>(())
+        /// ```
+        ///
+        /// The sum of the squares of the distances is as small as possible. If `y` has two
+        /// dimensions, each column is for another series, which are the columns of the result.
+        /// `deg` can also be a list of degrees: all other coefficients are 0, then.
+        ///
+        #[doc = concat!("This is a `RankWarning` if the points do not determine the series. For ",
+            "`full=True` in Python, there is [`", stringify!($fit_full), "`].")]
+        ///
+        /// # Errors
+        /// If the points do not have one dimension or there are none, the shapes do not fit
+        /// together, or a degree is negative.
+        #[track_caller]
+        pub fn $fit(
+            x: impl ArrayLike,
+            y: impl ArrayLike,
+            deg: impl ArrayLike,
+            options: impl Into<Polyfit>,
+        ) -> Result<Array> {
+            let (x, y, deg) = (x.asarray(), y.asarray(), deg.asarray());
+            Ok(solving::fit::<$Basis>(&x, &y, &deg, &options.into())?.coef())
+        }
+
+        #[doc = concat!("`np.polynomial.", $module, ".", stringify!($fit),
+            "(x, y, deg, rcond, full=True, w=w)`: the result of [`", stringify!($fit),
+            "`] and details about the calculation.")]
+        ///
+        /// # Errors
+        #[doc = concat!("The same as those of [`", stringify!($fit), "`].")]
+        #[track_caller]
+        pub fn $fit_full(
+            x: impl ArrayLike,
+            y: impl ArrayLike,
+            deg: impl ArrayLike,
+            options: impl Into<Polyfit>,
+        ) -> Result<(Array, FitStatus)> {
+            let (x, y, deg) = (x.asarray(), y.asarray(), deg.asarray());
+            Ok(solving::fit::<$Basis>(&x, &y, &deg, &options.into())?.full())
+        }
+
         #[doc = concat!("Another name of [`trimcoef`](super::polyutils::trimcoef), which ",
             "removes small coefficients at the end.")]
         pub use super::polyutils::trimcoef as $trim;
@@ -471,7 +546,7 @@ pub(super) use functions;
 /// What the macro needs.
 pub mod imports {
     pub use super::super::rules::{Point, Rules};
-    pub use super::super::{Der, Int, Val};
+    pub use super::super::{Der, FitStatus, Int, Polyfit, Val};
     pub use crate::error::Result;
     pub use crate::{Array, ArrayLike, ArrayList, ArrayView, Integer, IntoInteger, IntoShape};
 }

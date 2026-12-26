@@ -96,6 +96,7 @@ fn without_cause(err: Error, ufunc: Option<&Bound<'_, PyUfunc>>) -> PyErr {
         ErrorKind::DTypePromotion => named(".exceptions", "DTypePromotionError", message()),
         ErrorKind::TooHard => named(".exceptions", "TooHardError", message()),
         ErrorKind::LinAlg => named(".linalg", "LinAlgError", message()),
+        ErrorKind::Mask => named(".ma", "MaskError", message()),
         ErrorKind::UFunc => ufunc_error(&err, ufunc),
         _ => PyRuntimeError::new_err(message()),
     }

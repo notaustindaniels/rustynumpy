@@ -6,7 +6,8 @@ is made of the results of many other functions: comparisons, reductions, `argwhe
 small difference, and takes the text with `attempt`.
 
 `case` chooses between assertions about arrays, scalars and containers, distances in units in
-the last place, texts, expected exceptions and warnings, and the other helpers.
+the last place, texts, masked arrays (`numpy.ma.testutils`), expected exceptions and warnings,
+and the other helpers.
 """
 
 import values as v
@@ -347,6 +348,49 @@ def caught_warnings(rng):
     )
 
 
+# Masked arrays ---------------------------------------------------------------
+
+
+def masked(rng):
+    """The assertions of `numpy.ma.testutils`, which is not imported together with `numpy.ma`."""
+    lines = ["import importlib", "utils = importlib.import_module(np.__name__ + '.ma.testutils')"]
+    if rng.random() < 0.15:
+        name = rng.choice(["assert_equal", "fail_if_equal", "assert_not_equal"])
+        return "\n".join([*lines, f"x = {container(rng, 2)}", f"attempt(utils.{name}, x, {rng.choice(['x', container(rng, 2)])})"])
+    lines.append(pair(rng))
+    masks = ["x == y", "x != y", "x > y", "x != x", "True", "False", "np.ma.nomask", "[1, 0]"]
+    for name in "xy":
+        if rng.random() < 0.7:
+            # A mask of another shape is an error.
+            lines.append(f"m = attempt(np.ma.array, {name}, mask={rng.choice(masks)})")
+            lines.append(f"{name} = m if isinstance(m, np.ndarray) else {name}")
+    if rng.random() < 0.1:
+        lines.append(rng.choice(["x = np.ma.masked", "y = np.ma.masked", "x, y = x[()], y[()]"]))
+    fill = v.mostly(rng, ["True", "False"], ["2.5", "None"], 0.2)
+    decimal = v.mostly(rng, ["0", "2", "6", "12"], ["-1", "2.5", "None"], 0.2)
+    if rng.random() < 0.2:
+        limits = v.keywords(rng, fill_value=(0.4, fill), rtol=(0.4, tolerance(rng)), atol=(0.4, tolerance(rng)))
+        if rng.random() < 0.4:
+            limits = v.keywords(rng, decimal=(0.6, decimal), fill_value=(0.4, fill))
+            return "\n".join([*lines, f"utils.almost(x, y{limits})"])
+        return "\n".join([*lines, f"utils.approx(x, y{limits})"])
+    text = v.keywords(rng, err_msg=(0.2, message(rng)))
+    verbose = v.keywords(rng, verbose=(0.2, "False"))
+    name = rng.choice(["array_almost_equal", "array_approx_equal", "almost_equal", "close"])
+    call = rng.choice([
+        f"utils.assert_equal, x, y{text}",
+        f"utils.assert_array_equal, x, y{text}{verbose}",
+        f"utils.assert_array_less, x, y{text}{verbose}",
+        f"utils.assert_{name}, x, y{v.keywords(rng, decimal=(0.6, decimal))}{text}{verbose}",
+        f"utils.assert_array_compare, {rng.choice(OPERATORS)}, x, y{v.keywords(rng, fill_value=(0.4, fill), header=(0.3, repr('Header')))}{text}{verbose}",
+        f"utils.fail_if_equal, x, y{text}",
+        f"utils.fail_if_array_equal, x, y{text}{verbose}",
+        f"utils.assert_mask_equal, np.ma.getmask(x), np.ma.getmask(y){text}",
+        "utils.assert_equal_records, x, y",
+    ])  # fmt: skip
+    return "\n".join([*lines, f"attempt({call})"])
+
+
 # Other helpers ---------------------------------------------------------------
 
 
@@ -395,5 +439,5 @@ def cycles(rng):
 
 
 def case(rng):
-    kinds = [arrays, units, scalars, containers, texts, exceptions, caught_warnings, helpers, cycles]
-    return rng.choices(kinds, [50, 14, 14, 10, 6, 6, 10, 5, 0.2])[0](rng)
+    kinds = [arrays, units, scalars, containers, texts, masked, exceptions, caught_warnings, helpers, cycles]
+    return rng.choices(kinds, [50, 14, 14, 10, 6, 14, 6, 10, 5, 0.2])[0](rng)

@@ -50,20 +50,22 @@ mod generic {
                 4 => (3, 3 * m + 1),
                 _ => (2 * n, 2),
             };
-            let mut start = 0;
             if rng.below(4) == 0 {
-                start += rs * (m - 1);
                 rs = -rs;
             }
             if rng.below(4) == 0 {
-                start += cs * (n - 1);
                 cs = -cs;
             }
-            let len = (rs.abs() * (m - 1) + cs.abs() * (n - 1) + 1) as usize;
+            Strided::with_steps(a, rs, cs)
+        }
+
+        fn with_steps(a: &Matrix<T>, rs: isize, cs: isize) -> Strided<T> {
+            let height = rs * (a.rows.max(1) as isize - 1);
+            let width = cs * (a.cols.max(1) as isize - 1);
             let filler = scalar(f64::NAN, f64::NAN);
             let mut out = Strided {
-                data: vec![filler; len],
-                start: start as usize,
+                data: vec![filler; height.unsigned_abs() + width.unsigned_abs() + 1],
+                start: (height.min(0) + width.min(0)).unsigned_abs(),
                 rs,
                 cs,
             };
@@ -375,36 +377,28 @@ mod generic {
             set_simd_level(LEVELS[round % 3]);
             let limit = if round < 100 { 12 } else { 150 };
             let (m, n) = (rng.below(limit), rng.below(limit));
-            let (a, x, y) = (
-                rng.matrix::<T>(m, n),
-                rng.matrix::<T>(n, 1),
-                rng.matrix(m, 1),
-            );
+            let op = [Op::N, Op::T, Op::C][rng.below(3)];
+            let (from, to) = if op == Op::N { (n, m) } else { (m, n) };
+            let a = rng.matrix::<T>(m, n);
+            let (x, y) = (rng.matrix::<T>(from, 1), rng.matrix(to, 1));
             let (alpha, beta) = factors::<T>(&mut rng);
-            let conj = rng.below(2) == 1;
-            let (sa, sx) = (Strided::new(&mut rng, &a), Strided::new(&mut rng, &x));
+            let lda = (m.max(1) + rng.below(3)) as isize;
+            let (sa, sx) = (Strided::with_steps(&a, 1, lda), Strided::new(&mut rng, &x));
             let mut sy = Strided::new(&mut rng, &y);
-            let (incx, incy) = (sx.rs, sy.rs);
-            let px = sx.operand(false).ptr;
+            let (pa, px) = (sa.operand(false).ptr, sx.operand(false).ptr);
+            let (incx, py, incy) = (sx.rs, sy.ptr(), sy.rs);
             // SAFETY: the operands have the given steps.
-            unsafe {
-                gemv(
-                    m,
-                    n,
-                    alpha,
-                    sa.operand(conj),
-                    px,
-                    incx,
-                    beta,
-                    sy.ptr(),
-                    incy,
-                )
-            };
-            let exact = expected(alpha, &conj_if(&a, conj), &x, beta, &y);
-            let error = sy.matrix(m, 1).distance(&exact);
+            unsafe { gemv(op, m, n, alpha, pa, lda, px, incx, beta, py, incy) };
+            let matrix = Matrix::new(to, from, |i, j| match op {
+                Op::N => a.at(i, j),
+                _ => a.at(j, i).conj_if(op == Op::C),
+            });
+            let error = sy
+                .matrix(to, 1)
+                .distance(&expected(alpha, &matrix, &x, beta, &y));
             assert!(
-                error <= 4.0 * eps::<T>() * (n + 2) as f64,
-                "{m} {n}: {error}"
+                error <= 4.0 * eps::<T>() * (from + 2) as f64,
+                "{op:?} {m} {n}: {error}"
             );
         }
     }

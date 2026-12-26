@@ -13,6 +13,12 @@ use crate::transfer;
 use crate::warn::{WarningKind, warn};
 use smallvec::SmallVec;
 
+/// The warning about writing to a result of `np.broadcast_arrays`. See
+/// [`RawArray::fail_unless_writeable`].
+pub const WRITE_WARNING: &str = "Numpy has detected that you (may be) writing to an array with\n\
+     overlapping memory from np.broadcast_arrays. If this is intentional\n\
+     set the WRITEABLE flag True or make a copy immediately before writing.";
+
 /// An unowned n-dimensional view of memory.
 ///
 /// Creating one is safe; dereferencing its pointer is not. Every `unsafe` engine
@@ -54,6 +60,42 @@ impl Clone for RawArray {
             dtype: self.dtype.clone(),
             flags: self.flags,
         }
+    }
+}
+
+/// The same as a [`RawArray`], but borrowed.
+#[derive(Clone, Copy, Debug)]
+pub struct View<'a> {
+    pub data: *mut u8,
+    pub shape: &'a [isize],
+    pub strides: &'a [isize],
+    pub dtype: &'a DType,
+    pub flags: ArrayFlags,
+}
+
+impl<'a> From<&'a RawArray> for View<'a> {
+    #[inline]
+    fn from(array: &'a RawArray) -> View<'a> {
+        View {
+            data: array.data,
+            shape: &array.shape,
+            strides: &array.strides,
+            dtype: &array.dtype,
+            flags: array.flags,
+        }
+    }
+}
+
+impl View<'_> {
+    /// Recomputes the contiguity and alignment flags.
+    #[inline]
+    pub fn update_flags(&mut self) {
+        let (c, f) = contiguity(self.shape, self.strides, self.dtype.itemsize() as isize);
+        let alignment = self.dtype.alignment();
+        let aligned = is_aligned_for(self.data, self.shape, self.strides, alignment);
+        self.flags.set(ArrayFlags::C_CONTIGUOUS, c);
+        self.flags.set(ArrayFlags::F_CONTIGUOUS, f);
+        self.flags.set(ArrayFlags::ALIGNED, aligned);
     }
 }
 
@@ -148,22 +190,16 @@ impl RawArray {
         self.flags.contains(ArrayFlags::WRITEABLE)
     }
 
-    /// Fails if the array is read-only; `name` starts the message. Warns about an
-    /// array that came out of `np.broadcast_arrays`
-    /// (`PyArray_FailUnlessWriteable`): the host has to clear
-    /// [`WARN_ON_WRITE`](ArrayFlags::WARN_ON_WRITE) in the array object and its
-    /// bases, so that there is only one warning.
+    /// Fails if the array is read-only; `name` starts the message. Gives the [`WRITE_WARNING`]
+    /// for an array that came out of `np.broadcast_arrays` (`PyArray_FailUnlessWriteable`): the
+    /// host has to clear [`WARN_ON_WRITE`](ArrayFlags::WARN_ON_WRITE) in the array object and
+    /// its bases, so that there is only one warning.
     pub fn fail_unless_writeable(&self, name: &str) -> Result<()> {
         if !self.is_writeable() {
             return Err(Error::value(format!("{name} is read-only")));
         }
         if self.flags.contains(ArrayFlags::WARN_ON_WRITE) {
-            warn(
-                WarningKind::Deprecation,
-                "Numpy has detected that you (may be) writing to an array with\n\
-                 overlapping memory from np.broadcast_arrays. If this is intentional\n\
-                 set the WRITEABLE flag True or make a copy immediately before writing.",
-            )?;
+            warn(WarningKind::Deprecation, WRITE_WARNING)?;
         }
         Ok(())
     }
@@ -183,14 +219,9 @@ impl RawArray {
 
     /// Recomputes the contiguity and alignment flags.
     pub fn update_flags(&mut self) {
-        self.update_contiguity();
-        let aligned = is_aligned_for(
-            self.data,
-            &self.shape,
-            &self.strides,
-            self.dtype.alignment(),
-        );
-        self.flags.set(ArrayFlags::ALIGNED, aligned);
+        let mut view = View::from(&*self);
+        view.update_flags();
+        self.flags = view.flags;
     }
 
     /// The same memory with other axes. It is up to the caller that they do not lead
@@ -312,6 +343,10 @@ impl RawArray {
 /// `(c_contiguous, f_contiguous)`, ignoring axes of length 1. Arrays without
 /// elements are both.
 pub fn contiguity(shape: &[isize], strides: &[isize], itemsize: isize) -> (bool, bool) {
+    if let ([dim], [stride]) = (shape, strides) {
+        let is_contiguous = *dim <= 1 || *stride == itemsize;
+        return (is_contiguous, is_contiguous);
+    }
     let mut c = true;
     let mut expected = itemsize;
     for (&dim, &stride) in shape.iter().zip(strides).rev() {

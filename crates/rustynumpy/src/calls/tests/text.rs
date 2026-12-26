@@ -24,6 +24,17 @@ pub const TESTS: &[(&str, Test)] = &[
             separator,
         )?)
     }),
+    ("from_text_stream", |rng| {
+        let text = rng.pick(&["1 2 3", "1.5,2,nan", "True False", "1,,2", "1 2 x", ""]);
+        let count = rng.below(5);
+        let separator = rng.pick(&[" ", ",", ", "]);
+        look(&from_text_stream(
+            text.as_bytes(),
+            &rng.dtype(),
+            rng.option(count),
+            separator,
+        )?)
+    }),
     ("strings", |rng| {
         let array = rng.array();
         if array.dtype().kind() == crate::Kind::String {

@@ -1,4 +1,4 @@
-//! Conversions from the errors of the kernel crates for text and numbers.
+//! Conversions from the errors of the kernel crates for text, numbers and random numbers.
 
 use super::{Error, ErrorKind, UnicodeDecodeError};
 
@@ -36,6 +36,20 @@ impl From<rnp_format::error::Error> for Error {
             Kind::OverflowError => ErrorKind::Overflow,
             Kind::RuntimeError => ErrorKind::Runtime,
             Kind::UnicodeDecodeError => ErrorKind::UnicodeDecode,
+        };
+        Error::new(kind, error.message().to_owned())
+    }
+}
+
+impl From<rnp_random::RandomError> for Error {
+    #[cold]
+    fn from(error: rnp_random::RandomError) -> Error {
+        use rnp_random::ErrorKind as Kind;
+        let kind = match error.kind() {
+            Kind::Value => ErrorKind::Value,
+            Kind::Type => ErrorKind::Type,
+            Kind::Overflow => ErrorKind::Overflow,
+            Kind::Memory => ErrorKind::Memory,
         };
         Error::new(kind, error.message().to_owned())
     }

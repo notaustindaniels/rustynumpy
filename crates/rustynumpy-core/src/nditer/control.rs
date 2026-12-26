@@ -346,6 +346,10 @@ impl NdIter {
                  also enabled",
             ));
         }
+        // First of all, because writing the buffers back can fail. An external loop cannot start in
+        // the middle of them.
+        self.reset()?;
+        let iter = &mut *self.state;
         if !flags.contains(ItFlags::EXLOOP) {
             iter.itflags |= ItFlags::EXLOOP;
             if !flags.contains(ItFlags::BUFFER) && iter.itersize == iter.axes.shape(0) {
@@ -385,7 +389,6 @@ impl NdIter {
         }
         if copy.itflags.contains(ItFlags::BUFFER) && !copy.itflags.contains(ItFlags::DELAYBUF) {
             copy.allocate_buffers()?;
-            copy.rewind_buffers();
         }
         if is_filled {
             copy.restart(iter.iterindex)?;
@@ -442,7 +445,9 @@ impl State {
 
 impl Drop for State {
     fn drop(&mut self) {
-        self.clear_buffers();
+        if let Some(buffers) = &mut self.buffers {
+            buffers.release(&self.dtypes);
+        }
         self.discard_write_backs();
     }
 }

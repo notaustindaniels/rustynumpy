@@ -69,13 +69,12 @@ pub fn linspace_step(
             "Number of samples, {num}, must be non-negative."
         )))?;
     }
-    // Numbers have no influence on the dtype of the other one.
+    // Numbers have no influence on the dtype of the other one, here and below.
     let float = calls::result_type(&[
         start.operand(),
         stop.operand(),
         Operand::Number(Number::Float(0.0)),
     ])?;
-    let (start, stop) = (start.asarray(), stop.asarray());
     let dtype = options.dtype.get()?.cloned().unwrap_or(float.clone());
     let delta = crate::ufunc::SUBTRACT.call((&stop, &start), crate::Call::new().dtype(&float))?;
     let mut shape = vec![1; delta.ndim() + 1];
@@ -99,7 +98,7 @@ pub fn linspace_step(
     };
     y = crate::add(y, &start)?;
     if endpoint && num > 1 {
-        y.set(-1, &stop)?;
+        y.set(-1, stop.asarray())?;
     }
     if let Some(axis) = options.axis.one(None)?.filter(|&axis| axis != 0) {
         y = crate::moveaxis(y, 0, axis)?.into_owned();

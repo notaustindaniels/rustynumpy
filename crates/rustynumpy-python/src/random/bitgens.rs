@@ -13,10 +13,11 @@ use pyo3::exceptions::{
 };
 use pyo3::types::PyInt;
 use rustynumpy_core::random_kernels::{BitGen, CBitGen, Mt19937, Pcg64, Pcg64Dxsm, Philox, Sfc64};
-use std::cell::UnsafeCell;
+use std::cell::{Cell, UnsafeCell};
 use std::ffi::{CStr, c_void};
 use std::hint::black_box;
 use std::mem::MaybeUninit;
+use std::ptr::null_mut;
 
 pub static BIT_GENERATOR: StaticType = StaticType::new();
 pub static MT19937: StaticType = StaticType::new();
@@ -44,6 +45,11 @@ pub fn is_capsule(obj: &Obj<'_>) -> bool {
     unsafe { ffi::PyCapsule_IsValid(obj.as_ptr(), CAPSULE_NAME.as_ptr()) != 0 }
 }
 
+/// Whether this is the capsule of `obj` itself, and not one that `obj` has from somewhere else.
+pub fn is_capsule_of(capsule: &Obj<'_>, obj: &Obj<'_>) -> bool {
+    BIT_GENERATOR.is_type_of(obj) && base(obj).capsule.get() == capsule.as_ptr()
+}
+
 /// The interface in a capsule. Subclasses of `BitGenerator` that are written in
 /// Python have a capsule without functions.
 pub fn from_capsule(capsule: &Obj<'_>) -> Option<CBitGen> {
@@ -63,8 +69,11 @@ struct Base {
     /// The interface to the generator. All zero until `__init__` of one of our
     /// subclasses has run.
     bitgen: UnsafeCell<MaybeUninit<CBitGen>>,
+    /// `None` until `__init__` has run.
     lock: Field,
-    capsule: Field,
+    /// The capsule while there is one, or null. It has a reference to the object, not the other
+    /// way round.
+    capsule: Cell<*mut ffi::PyObject>,
     seed_seq: Field,
     ctypes: Field,
     cffi: Field,
@@ -75,12 +84,12 @@ impl Collect for Base {
         let Base {
             bitgen: _,
             lock,
-            capsule,
+            capsule: _,
             seed_seq,
             ctypes,
             cffi,
         } = self;
-        SmallVec::from_slice(&[lock, capsule, seed_seq, ctypes, cffi])
+        SmallVec::from_slice(&[lock, seed_seq, ctypes, cffi])
     }
 }
 
@@ -155,7 +164,7 @@ fn new_base(py: Python<'_>) -> Base {
     Base {
         bitgen: UnsafeCell::new(MaybeUninit::zeroed()),
         lock: Field::none(py),
-        capsule: Field::none(py),
+        capsule: Cell::new(null_mut()),
         seed_seq: Field::none(py),
         ctypes: Field::none(py),
         cffi: Field::none(py),
@@ -243,15 +252,6 @@ fn init_base<'py>(slf: &Obj<'py>, seed: Option<&Obj<'py>>) -> PyResult<()> {
     }
     this.ctypes.set(py.None().into_bound(py));
     this.cffi.set(py.None().into_bound(py));
-    // SAFETY: the pointer is valid as long as the object, like in NumPy. The
-    // name lives forever.
-    let capsule = unsafe {
-        Bound::from_owned_ptr_or_err(
-            py,
-            ffi::PyCapsule_New(this.bitgen.get().cast(), CAPSULE_NAME.as_ptr(), None),
-        )?
-    };
-    this.capsule.set(capsule);
     let seed_seq = match seed {
         Some(seed) if seed::is_seed_sequence(seed)? => seed.clone(),
         seed => seed::new_seed_sequence(py, seed)?,
@@ -521,8 +521,47 @@ fn lock<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
     Ok(base(slf).lock.get(slf.py()))
 }
 
+/// The capsule with the interface, which is the same one as long as somebody has it.
+///
+/// It keeps the bit generator alive. In NumPy it does not, and its pointer is invalid afterwards.
 fn capsule<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
-    Ok(base(slf).capsule.get(slf.py()))
+    unsafe extern "C" fn release(capsule: *mut ffi::PyObject) {
+        // SAFETY: called when the capsule goes, which has a reference to its bit generator. Only
+        // a capsule that is not complete has none.
+        unsafe {
+            let owner = ffi::PyCapsule_GetContext(capsule).cast::<ffi::PyObject>();
+            if !owner.is_null() {
+                let owned = Bound::ref_from_ptr(Python::assume_attached(), &owner);
+                base(owned).capsule.set(null_mut());
+                ffi::Py_DECREF(owner);
+            }
+        }
+    }
+
+    let py = slf.py();
+    let this = base(slf);
+    if this.lock.get(py).is_none() {
+        return Ok(py.None().into_bound(py));
+    }
+    if !this.capsule.get().is_null() {
+        // SAFETY: a living capsule, because `release` clears the pointer.
+        return Ok(unsafe { Bound::from_borrowed_ptr(py, this.capsule.get()) });
+    }
+    // SAFETY: the pointer is valid as long as the object, to which the capsule gets a reference.
+    // The name lives forever.
+    unsafe {
+        let pointer = this.bitgen.get().cast();
+        let capsule = Bound::from_owned_ptr_or_err(
+            py,
+            ffi::PyCapsule_New(pointer, CAPSULE_NAME.as_ptr(), Some(release)),
+        )?;
+        if ffi::PyCapsule_SetContext(capsule.as_ptr(), slf.as_ptr().cast()) != 0 {
+            return Err(PyErr::fetch(py));
+        }
+        ffi::Py_INCREF(slf.as_ptr());
+        this.capsule.set(capsule.as_ptr());
+        Ok(capsule)
+    }
 }
 
 fn seed_seq<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
@@ -578,7 +617,7 @@ fn uinteger_of(value: &Obj<'_>) -> PyResult<u32> {
 fn duplicate<'py>(slf: &Obj<'py>, class: &StaticType) -> PyResult<Obj<'py>> {
     let py = slf.py();
     let copy = slf.getattr(intern!(py, "__class__"))?.call0()?;
-    if !copy.is_instance(&class.bind(py))? {
+    if !class.is_type_of(&copy) {
         return Err(PyTypeError::new_err(format!(
             "Cannot convert {} to {}",
             crate::support::type_name_of(&copy),
@@ -648,15 +687,18 @@ fn legacy_seeding<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py
 pub fn reseed<'py>(slf: &Obj<'py>, seed: Option<&Obj<'py>>) -> PyResult<()> {
     let py = slf.py();
     match seed {
-        Some(seed) if !seed.is_none() => match integer_seed(seed) {
-            Ok(seed) => with_generator(slf, |this: &mut Mt19937| this.legacy_seed(seed))?,
-            Err(err) if err.is_instance_of::<PyTypeError>(py) => {
-                let key = array_seed(seed)?;
-                with_generator(slf, |this: &mut Mt19937| this.legacy_seed_by_array(&key))?
-                    .or_raise()?;
+        Some(seed) if !seed.is_none() => {
+            let mut seed = seed.clone();
+            match integer_seed(&mut seed) {
+                Ok(seed) => with_generator(slf, |this: &mut Mt19937| this.legacy_seed(seed))?,
+                Err(err) if err.is_instance_of::<PyTypeError>(py) => {
+                    let key = array_seed(&seed)?;
+                    with_generator(slf, |this: &mut Mt19937| this.legacy_seed_by_array(&key))?
+                        .or_raise()?;
+                }
+                Err(err) => return Err(err),
             }
-            Err(err) => return Err(err),
-        },
+        }
         _ => {
             let words = state_items(&seed::new_seed_sequence(py, None)?)?;
             with_generator(slf, |this: &mut Mt19937| this.replace_key(&words))?;
@@ -670,25 +712,22 @@ fn seed_out_of_range() -> PyErr {
     PyValueError::new_err("Seed must be between 0 and 2**32 - 1")
 }
 
-fn integer_seed(seed: &Obj<'_>) -> PyResult<u32> {
+/// A seed that is an integer. An array is squeezed, also for the caller, who takes it for a
+/// sequence of integers after a `TypeError`.
+fn integer_seed(seed: &mut Obj<'_>) -> PyResult<u32> {
     let py = seed.py();
-    let squeezed = match seed.getattr_opt(intern!(py, "squeeze"))? {
-        Some(squeeze) => squeeze.call0()?,
-        None => seed.clone(),
-    };
+    if let Some(squeeze) = seed.getattr_opt(intern!(py, "squeeze"))? {
+        *seed = squeeze.call0()?;
+    }
     // SAFETY: a plain C API call on a live object.
-    let index =
-        unsafe { Bound::from_owned_ptr_or_err(py, ffi::PyNumber_Index(squeezed.as_ptr()))? };
-    index.extract().map_err(|_| seed_out_of_range())
+    let index = unsafe { Bound::from_owned_ptr_or_err(py, ffi::PyNumber_Index(seed.as_ptr()))? };
+    index.extract::<u32>().map_err(|_| seed_out_of_range())?;
+    // The number is only checked. Cython converts the object itself, which needs `__int__`.
+    c_integer(seed, "uint32_t")
 }
 
 fn array_seed(seed: &Obj<'_>) -> PyResult<Vec<u32>> {
     let py = seed.py();
-    // An object with `squeeze` was already squeezed.
-    let seed = match seed.getattr_opt(intern!(py, "squeeze"))? {
-        Some(squeeze) => squeeze.call0()?,
-        None => seed.clone(),
-    };
     let array = np(py)?.call_method1("asarray", (seed,))?;
     let array = array.cast::<PyArray>()?;
     if array.size() == 0 {

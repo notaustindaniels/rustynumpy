@@ -66,7 +66,7 @@ def order(rng):
 
 
 def device(rng):
-    return rng.choice(["'cpu'", "None", "'gpu'"])
+    return rng.choice(["'cpu'", "None", "'gpu'", "'\\ud800'"])
 
 
 # Dtypes ----------------------------------------------------------------------
@@ -120,6 +120,7 @@ def used(rng):
         "len(d), bool(d), hash(d) == hash(np.dtype(d.str))",
         f"d[{index}]",
         f"d[{several}]",
+        f"d[[np.str_({rng.choice(['a', 'f0', 'x'])!r}), {rng.choice(['a', 'f0', 'b'])!r}]]",
         f"d * {rng.choice(['0', '1', '2', '-1', '1.5', 'np.int8(2)', '2**40'])}",
         "2 * d",
         "import pickle\n[pickle.loads(pickle.dumps(d, protocol)) for protocol in range(6)]",

@@ -40,6 +40,12 @@ pub trait ArrayList {
     fn arguments(&self) -> Vec<ArrayView<'_>> {
         self.views()
     }
+
+    /// The array itself if this is one, whose parts make up the list.
+    #[doc(hidden)]
+    fn whole(&self) -> Option<ArrayView<'_>> {
+        None
+    }
 }
 
 impl<L: ArrayList + ?Sized> ArrayList for &L {
@@ -49,6 +55,10 @@ impl<L: ArrayList + ?Sized> ArrayList for &L {
 
     fn arguments(&self) -> Vec<ArrayView<'_>> {
         (**self).arguments()
+    }
+
+    fn whole(&self) -> Option<ArrayView<'_>> {
+        (**self).whole()
     }
 }
 
@@ -83,6 +93,10 @@ impl ArrayList for ArrayView<'_> {
     fn arguments(&self) -> Vec<ArrayView<'_>> {
         vec![self.view()]
     }
+
+    fn whole(&self) -> Option<ArrayView<'_>> {
+        Some(self.view())
+    }
 }
 
 /// The parts along the first axis.
@@ -97,6 +111,10 @@ impl ArrayList for Array {
 
     fn arguments(&self) -> Vec<ArrayView<'_>> {
         (**self).arguments()
+    }
+
+    fn whole(&self) -> Option<ArrayView<'_>> {
+        Some(self.view())
     }
 }
 

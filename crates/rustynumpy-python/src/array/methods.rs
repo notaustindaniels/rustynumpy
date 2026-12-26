@@ -3,6 +3,7 @@
 
 use super::convert;
 use super::ctors::{Memory, no_copy_error, view_as, view_memory};
+use super::storage::Storage;
 use crate::casting::can_cast_array_to;
 use crate::descr::construct::optional_descr;
 use crate::prelude::*;
@@ -19,21 +20,10 @@ use pyo3::types::PyComplex;
 pub fn table() -> *mut ffi::PyMethodDef {
     methods!(PyArray {
         "__array__" => super::methods::get_array,
-        "__array_finalize__" => super::methods::array_finalize,
         "__array_function__" => super::methods::array_function,
         "__array_namespace__" => super::methods::array_namespace,
         "__array_ufunc__" => super::methods::array_ufunc,
-        "__array_wrap__" => super::methods::array_wrap,
-        "__complex__" => super::methods::complex,
-        "__copy__" => super::convert::copy_keeporder,
-        "__deepcopy__" => super::convert::deepcopy,
         "__dlpack__" => super::dlpack::dlpack,
-        "__format__" => super::methods::format,
-        "__reduce__" => super::pickle::reduce,
-        "__reduce_ex__" => super::pickle::reduce_ex,
-        "__setstate__" => super::pickle::setstate,
-        "_set_dtype" => super::convert::set_dtype,
-        "_set_shape" => super::shape::set_shape,
         "all" => super::methods::all,
         "any" => super::methods::any,
         "argmax" => crate::index::select::argmax,
@@ -45,8 +35,6 @@ pub fn table() -> *mut ffi::PyMethodDef {
         "choose" => crate::index::select::choose,
         "clip" => super::methods::clip,
         "compress" => crate::index::select::compress,
-        "conj" => crate::index::select::conj,
-        "conjugate" => crate::index::select::conjugate,
         "copy" => super::convert::copy,
         "cumprod" => crate::index::select::cumprod,
         "cumsum" => crate::index::select::cumsum,
@@ -54,14 +42,11 @@ pub fn table() -> *mut ffi::PyMethodDef {
         "dot" => crate::index::select::dot,
         "dump" => super::pickle::dump,
         "dumps" => super::pickle::dumps,
-        "fill" => super::convert::fill,
         "flatten" => super::shape::flatten,
         "getfield" => super::convert::getfield,
-        "item" => super::convert::item,
         "max" => super::methods::max,
         "mean" => super::methods::mean,
         "min" => super::methods::min,
-        "nonzero" => crate::index::select::nonzero,
         "partition" => crate::index::select::partition,
         "prod" => super::methods::prod,
         "put" => crate::index::select::put,
@@ -77,16 +62,34 @@ pub fn table() -> *mut ffi::PyMethodDef {
         "squeeze" => super::shape::squeeze,
         "std" => super::methods::std,
         "sum" => super::methods::sum,
-        "swapaxes" => super::shape::swapaxes,
         "take" => crate::index::select::take,
         "to_device" => super::methods::to_device,
         "tobytes" => super::convert::tobytes,
         "tofile" => super::file::tofile,
-        "tolist" => super::convert::tolist,
         "trace" => crate::index::select::trace,
-        "transpose" => super::shape::transpose,
         "var" => super::methods::var,
         "view" => super::convert::view,
+    } positional {
+        "__array_wrap__" => super::methods::array_wrap,
+        "__complex__" => super::methods::complex,
+        "__copy__" => super::convert::copy_keeporder,
+        "__deepcopy__" => super::convert::deepcopy,
+        "__format__" => super::methods::format,
+        "__reduce__" => super::pickle::reduce,
+        "__reduce_ex__" => super::pickle::reduce_ex,
+        "__setstate__" => super::pickle::setstate,
+        "conj" => crate::index::select::conjugate,
+        "conjugate" => crate::index::select::conjugate,
+        "fill" => super::convert::fill,
+        "item" => super::convert::item,
+        "nonzero" => crate::index::select::nonzero,
+        "swapaxes" => super::shape::swapaxes,
+        "tolist" => super::convert::tolist,
+        "transpose" => super::shape::transpose,
+    } one {
+        "__array_finalize__" => super::methods::array_finalize,
+        "_set_dtype" => super::convert::set_dtype,
+        "_set_shape" => super::shape::set_shape,
     } none {
         "__dlpack_device__" => super::dlpack::dlpack_device,
         "__sizeof__" => super::methods::sizeof,
@@ -118,18 +121,15 @@ pub fn get_array<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>
 }
 
 /// `arr.__array_finalize__(obj)` does nothing for `ndarray` itself.
-pub fn array_finalize<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    args.one("ndarray.__array_finalize__")?;
+pub fn array_finalize<'py>(slf: &Arr<'py>, _obj: &Obj<'py>) -> PyResult<Obj<'py>> {
     Ok(slf.py().None().into_bound(slf.py()))
 }
 
 /// The array and `return_scalar` from `__array_wrap__(array, context, return_scalar)`.
 pub fn array_wrap_args<'a, 'py>(
     args: &Args<'a, 'py>,
-    func: &str,
     return_scalar: bool,
 ) -> PyResult<(&'a Arr<'py>, bool)> {
-    args.no_keywords(func)?;
     args.between("__array_wrap__", 1, 3)?;
     let array = &args.positional[0];
     let Ok(array) = array.cast::<PyArray>() else {
@@ -147,7 +147,7 @@ pub fn array_wrap_args<'a, 'py>(
 /// `arr.__array_wrap__(array, context=None, return_scalar=False)`: `array` with
 /// the class of `arr`.
 pub fn array_wrap<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    let (array, return_scalar) = array_wrap_args(args, "ndarray.__array_wrap__", false)?;
+    let (array, return_scalar) = array_wrap_args(args, false)?;
     if return_scalar && slf.is_base_class() && array.ndim() == 0 {
         return unwrap_0d(array.clone());
     }
@@ -239,11 +239,12 @@ pub fn array_function<'py>(_slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Ob
     )
 }
 
-/// Bytes used by the array object and the memory it owns.
+/// Bytes used by the array object and the memory it owns, without what only this implementation
+/// needs.
 pub fn sizeof<'py>(slf: &Arr<'py>) -> PyResult<Obj<'py>> {
     // SAFETY: a live type object.
     let basic = unsafe { (*slf.get_type_ptr()).tp_basicsize } as usize;
-    let mut size = basic + 2 * slf.ndim() * size_of::<isize>();
+    let mut size = basic - size_of::<Storage>() + 2 * slf.ndim() * size_of::<isize>();
     if slf.flags().contains(ArrayFlags::OWNDATA) {
         size += slf.size() * slf.itemsize();
     }
@@ -251,8 +252,7 @@ pub fn sizeof<'py>(slf: &Arr<'py>) -> PyResult<Obj<'py>> {
 }
 
 /// `complex(arr)`
-pub fn complex<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    args.no_keywords("ndarray.__complex__")?;
+pub fn complex<'py>(slf: &Arr<'py>, _args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let py = slf.py();
     super::number::check_convertible_to_scalar(slf)?;
     let target = DType::builtin(TypeNum::CDouble);
@@ -276,7 +276,6 @@ pub fn complex<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> 
 /// `format(arr, spec)`
 pub fn format<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let py = slf.py();
-    args.no_keywords("ndarray.__format__")?;
     let [spec] = args.exactly("__format__")?;
     if slf.ndim() == 0 {
         let value = unwrap_0d(slf.clone())?;
@@ -381,8 +380,7 @@ pub fn to_device<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>
 }
 
 /// `ndarray[shape, dtype]` in type annotations.
-pub fn class_getitem<'py>(cls: &Bound<'py, PyType>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    let item = args.one("ndarray.__class_getitem__")?;
+pub fn class_getitem<'py>(cls: &Bound<'py, PyType>, item: &Obj<'py>) -> PyResult<Obj<'py>> {
     let count = item.cast::<PyTuple>().map_or(1, |items| items.len());
     if count == 0 || count > 2 {
         return Err(PyTypeError::new_err(format!(

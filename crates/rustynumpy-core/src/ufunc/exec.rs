@@ -9,7 +9,7 @@
 use super::bind::is_stored_by_python;
 use super::dispatch::{self, Classes};
 use super::literal::{Cell, Literal};
-use super::operands::{self, LoopDtypes, Operand, Operands, Selection, View};
+use super::operands::{self, LoopDtypes, Operand, Operands, Selection};
 use super::reduction::check_out;
 use super::{ArrayMethod, Loop, LoopFn, MAXARGS, Ufunc, gufunc};
 use crate::alloc::Allocated;
@@ -22,7 +22,7 @@ use crate::nditer::{
     DEFAULT_BUFFER_SIZE, IterFlags, IterOperand, IterOptions, NdIter, OpFlags, OperandKind,
 };
 use crate::overlap::equivalently_iterable_overlap_ok;
-use crate::raw::RawArray;
+use crate::raw::{RawArray, View};
 use crate::transfer::{self, LoopFlags};
 use smallvec::{SmallVec, smallvec};
 
@@ -542,7 +542,13 @@ impl<'a> Prepared<'a> {
                     ArrayFlags::F_CONTIGUOUS => Order::F,
                     _ => Order::C,
                 };
-                let output = Allocated::uninit(shape, dtypes[nin].clone(), order)?;
+                let dtype = dtypes[nin].of_new_array();
+                let output = if dtype.itemsize() == dtypes[nin].itemsize() {
+                    Allocated::uninit(shape, dtype, order)?
+                } else {
+                    // The loop does not write the characters that there is room for.
+                    Allocated::zeros(shape, dtype, order)?
+                };
                 if dtypes[nin].num() == TypeNum::VString {
                     // The output's dtype owns the memory for its strings.
                     let mut with_output: SmallVec<[DType; 4]> = dtypes.into();

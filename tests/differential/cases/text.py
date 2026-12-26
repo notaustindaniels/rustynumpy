@@ -70,8 +70,12 @@ class Zone(datetime.tzinfo):
 a = np.array(['2020-01-01T05', '0001-01-01T05'], 'M8[h]')
 attempt(np.datetime_as_string, a[:1], timezone=Zone()), attempt(np.datetime_as_string, a, timezone=Zone())
 """,
+    "np.datetime_as_string(np.array([['2020-01-01']], 'M8[D]').view(np.matrix))",
+    "np.busday_offset(np.ma.array(np.array([1, 2], 'M8[D]'), mask=[0, 1]), 1, roll='forward')",
+    "np.is_busday(np.array([1, 2], 'M8[D]').view(Subclass)).origin, np.busday_count([[1, 2]], np.matrix([[3, 4]], 'M8[D]'))",
     "np.array([1, 2]).astype('m8').searchsorted(np.array([1]).astype('M8'))",
     "hash(np.timedelta64(-1000000000000000000, 'fs')), hash(np.timedelta64(-1000, 's'))",
     # The layout of results.
+    "a = np.ndarray((2, 3), 'U0', order='F')\nnp.strings.strip(a).strides, np.add(a, a).strides",
     "np.array([['a', 'b', 'c'], ['d', 'e', 'f']]).T == np.ones(2)",
 ]

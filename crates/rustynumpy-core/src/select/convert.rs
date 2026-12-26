@@ -45,7 +45,7 @@ pub(crate) unsafe fn convert<'a>(
 }
 
 /// Fails unless elements can be converted safely (`npy_set_invalid_cast_error`).
-pub(crate) fn check_safe_cast(array: &RawArray, dtype: &DType) -> Result<()> {
+pub fn check_safe_cast(array: &RawArray, dtype: &DType) -> Result<()> {
     if can_cast_types(&array.dtype, dtype, Casting::Safe) {
         return Ok(());
     }

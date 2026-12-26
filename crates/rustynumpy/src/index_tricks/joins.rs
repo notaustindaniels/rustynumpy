@@ -11,7 +11,7 @@ use rustynumpy_core::flags::Casting;
 use std::ops::Range;
 
 /// What [`np::r_`](r_) and [`np::c_`](c_) join: an array, a number, a `bool`, a range as for
-/// [`np::arange`](crate::arange), or [`np::points`](points).
+/// [`np::arange`](crate::arange), or [`np::points`](crate::points).
 ///
 /// This trait cannot be implemented by other crates.
 #[diagnostic::on_unimplemented(
@@ -141,7 +141,7 @@ tuples! {
 /// ```
 ///
 /// Ranges are what [`np::arange`](crate::arange) accepts, and `5j` in Python is
-/// [`np::points`](points). The strings that `np.r_` accepts do not exist here:
+/// [`np::points`](crate::points). The strings that `np.r_` accepts do not exist here:
 /// [`np::concatenate`](crate::concatenate) and [`np::stack`](crate::stack) have an axis.
 ///
 /// # Errors

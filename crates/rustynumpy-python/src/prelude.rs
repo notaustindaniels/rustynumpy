@@ -11,7 +11,7 @@ pub use rustynumpy_core::flags::{ArrayFlags, Casting, Order};
 pub use rustynumpy_core::raw::RawArray;
 pub use smallvec::SmallVec;
 
-pub use crate::array::{ArrayMethods, PyArray, Raw};
+pub use crate::array::{ArrayMethods, Pinned, PyArray, Raw};
 pub use crate::descr::{DescrMethods, PyDescr};
 pub use crate::support::{Args, OrRaise};
 // Macros are only visible within the crate.

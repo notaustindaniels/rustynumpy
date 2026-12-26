@@ -6,8 +6,9 @@
 //! the adjoint matrix, reflection for reflection.
 
 use super::householder::{NB, copy_transposed, larf, larfg, ormqr};
+use crate::blas::gemv::gemv_v;
 use crate::blas::level1::scal_v;
-use crate::blas::level2::{Op, gemv_v};
+use crate::blas::level2::Op;
 use crate::blas::level3::{Side, gemm_v};
 use crate::scalar::Scalar;
 use crate::view::{Mat, Vct};

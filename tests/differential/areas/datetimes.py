@@ -415,13 +415,18 @@ def arange(rng):
     return f"np.arange({start}, {stop}{steps}{options})"
 
 
+def subclassed(rng, code):
+    """Sometimes the same array as an instance of a subclass, which the result can inherit."""
+    return rng.choice([f"np.ma.array({code})", f"np.asarray({code}).view(Subclass)"]) if rng.random() < 0.1 else code
+
+
 def printing(rng):
     shape = v.shape(rng, rng.choice([0, 1, 1, 2]), 4)
     a = array(rng, "Mm", shape)
     s = scalar(rng)
     chosen = rng.random()
     if chosen < 0.45:
-        a = v.mostly(rng, [array(rng, "M", shape), scalar(rng, "M")], [a, rng.choice(OBJECTS)], 0.05)
+        a = v.mostly(rng, [subclassed(rng, array(rng, "M", shape)), scalar(rng, "M")], [a, rng.choice(OBJECTS)], 0.05)
         zones = [
             "'naive'", "'UTC'", "'local'", "datetime.timezone.utc", "datetime.timezone(datetime.timedelta(hours=5, minutes=30))",
             "datetime.timezone(datetime.timedelta(hours=-11, seconds=-7))", "zoneinfo.ZoneInfo('Europe/London')",
@@ -522,7 +527,7 @@ def business_days(rng):
             return days if rng.random() < 0.5 else f"np.array({days}, 'M8[D]')"
         days = v.nested(rng, shaped, day)
         code = v.mostly(rng, ["M8[D]", "M8[D]", ">M8[D]", "M8[M]", "M8[W]"], ["M8[s]", "M8[Y]", "M8", "m8[D]", "i8", "O"], 0.05)
-        return v.laid_out(rng, f"np.array({days}, 'i8').astype({code!r})", shaped, 0.2)
+        return subclassed(rng, v.laid_out(rng, f"np.array({days}, 'i8').astype({code!r})", shaped, 0.2))
 
     mask, holidays = v.mostly(rng, WEEKMASKS, WRONG_WEEKMASKS), v.mostly(rng, HOLIDAYS, WRONG_HOLIDAYS)
     calendar = f"np.busdaycalendar({rng.choice(['', mask, f'{mask}, {holidays}', f'holidays={holidays}'])})"

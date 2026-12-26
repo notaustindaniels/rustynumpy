@@ -4,6 +4,7 @@
 //! one per thread, because mapping fresh pages costs more than a medium sized
 //! matrix product.
 
+use crate::scalar::Scalar;
 use std::alloc::{Layout, alloc, dealloc, handle_alloc_error};
 use std::cell::Cell;
 use std::mem::MaybeUninit;
@@ -74,6 +75,16 @@ impl<T: Copy, const N: usize> Stack<T, N> {
     /// A pointer to all `N` elements, which are not initialised.
     pub fn as_mut_ptr(&mut self) -> *mut T {
         self.0.as_mut_ptr() as *mut T
+    }
+}
+
+/// Calls `f` with `n` zeros, which are on the stack unless there are many.
+#[inline]
+pub fn with_zeros<T: Scalar, R>(n: usize, f: impl FnOnce(&mut [T]) -> R) -> R {
+    if n <= 64 {
+        f(Stack::<T, 64>::new().filled(n, T::zero()))
+    } else {
+        f(&mut vec![T::zero(); n])
     }
 }
 

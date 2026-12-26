@@ -8,7 +8,7 @@ use std::ffi::CStr;
 
 /// Whether objects of this type cannot have any of NumPy's special attributes
 /// (`_is_basic_python_type`).
-fn is_basic(ty: *mut ffi::PyTypeObject) -> bool {
+pub fn is_basic(ty: *mut ffi::PyTypeObject) -> bool {
     // SAFETY: only takes addresses of the interpreter's types.
     unsafe {
         [

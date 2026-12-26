@@ -85,6 +85,10 @@ thread_local! {
 ///
 /// This applies to the whole process. It is up to the program and not to the libraries it uses,
 /// like [`std::panic::set_hook`]. The handler may cause warnings and may install another one.
+///
+/// Python has nothing to do with it: a module for Python that is written with this crate has a
+/// handler and settings of its own, and the filters of Python's module `warnings` only apply if
+/// the handler calls that.
 pub fn set_handler(handler: impl Fn(&Warning) + Send + Sync + 'static) {
     static INSTALL: Once = Once::new();
     INSTALL.call_once(|| {

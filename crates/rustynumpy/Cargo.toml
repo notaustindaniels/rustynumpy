@@ -20,15 +20,19 @@ default = []
 ndarray017 = ["dep:ndarray"]
 num-complex04 = ["dep:num-complex"]
 half2 = ["dep:half"]
+# The function `np::fromregex`.
+regex = ["dep:regex"]
 # Access to the crate `rustynumpy-core`, whose interface changes without notice.
 unstable-engine = []
 
 [dependencies]
 rustynumpy-core.workspace = true
 smallvec = "1.15"
+flate2 = { version = "1.1", default-features = false, features = ["runtime_detection", "rust_backend"] }
 half = { version = "2", optional = true, default-features = false }
 ndarray = { version = "0.17.1", optional = true, default-features = false, features = ["std"] }
 num-complex = { version = "0.4", optional = true, default-features = false }
+regex = { version = "1", optional = true }
 
 [dev-dependencies]
 serde_json = { version = "1", features = ["float_roundtrip"] }

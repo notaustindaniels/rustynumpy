@@ -72,8 +72,8 @@ pub fn lexsort(keys: impl ArrayList, axis: impl IntoAxes) -> Result<Array> {
     Ok(calls::lexsort(&keys.views(), axis)?)
 }
 
-/// `np.sort_complex(a)`: a sorted copy with complex elements. They are sorted by the real part, and by
-/// the imaginary part where that is equal.
+/// `np.sort_complex(a)`: a sorted copy with complex elements. They are sorted by the real part, and
+/// by the imaginary part where that is equal.
 ///
 /// ```
 /// # use rustynumpy as np;
@@ -102,8 +102,8 @@ pub fn sort_complex(a: impl ArrayLike) -> Result<Array> {
     }
 }
 
-/// `np.partition(a, kth, axis)`: a copy in which the element at the index `kth` is where it is in the
-/// sorted array. Smaller ones are before it, and larger ones behind it, in no particular order.
+/// `np.partition(a, kth, axis)`: a copy in which the element at the index `kth` is where it is in
+/// the sorted array. Smaller ones are before it, and larger ones behind it, in no particular order.
 /// The default is the last axis, and with `None` the array is flattened.
 ///
 /// ```

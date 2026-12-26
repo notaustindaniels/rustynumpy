@@ -1,6 +1,7 @@
 //! The buffer protocol (`buffer.c`).
 
 use super::ctors::{Memory, view_memory};
+use super::storage::note_export;
 use crate::descr::class_storage;
 use crate::prelude::*;
 use crate::scalar;
@@ -9,7 +10,7 @@ use pyo3::exceptions::*;
 use rustynumpy_core::dims::MAXDIMS;
 use rustynumpy_core::dtype::{ByteOrder, ByteOrderChange, DTypeClass};
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
-use std::ptr::null_mut;
+use std::ptr::{from_mut, null_mut};
 
 /// The description of an array's memory that `Py_buffer`s point into.
 ///
@@ -92,7 +93,9 @@ fn untag(tagged: *mut c_void, owner: &Obj<'_>) -> PyResult<*mut Info> {
     Ok(tagged.wrapping_byte_sub(TAG).cast())
 }
 
-/// Finds or adds a description in the list at `slot` (`_buffer_get_info`).
+/// Finds or adds a description in the list at `slot` (`_buffer_get_info`). Nobody tells when it is
+/// not needed any more. NumPy only looks at the first two, so that the list can grow with every
+/// buffer if an array changes its shape in between.
 ///
 /// # Safety
 /// `slot` must be the buffer information of the living object `owner`.
@@ -105,18 +108,15 @@ unsafe fn remember<'a>(
     // nodes stay where they are until the object dies.
     unsafe {
         let first = untag(*slot, owner)?;
-        let mut old = first.as_mut();
-        if old.as_ref().is_some_and(|old| !info.matches(old)) {
-            // Arrays that are contiguous in both orders alternate between two.
-            old = old
-                .and_then(|old| old.next.as_deref_mut())
-                .filter(|next| info.ndim > 1 && info.matches(next));
-        }
-        if let Some(old) = old {
-            if old.format.is_none() {
-                old.format = info.format;
+        let mut next = first;
+        while let Some(old) = next.as_mut() {
+            if info.matches(old) {
+                if old.format.is_none() {
+                    old.format = info.format;
+                }
+                return Ok(old);
             }
-            return Ok(old);
+            next = old.next.as_deref_mut().map_or(null_mut(), from_mut);
         }
         let next = (!first.is_null()).then(|| Box::from_raw(first));
         let node = Box::into_raw(Box::new(Info { next, ..info }));
@@ -161,7 +161,10 @@ impl Format<'_, '_> {
             array,
         };
         format.add(dtype, true)?;
-        CString::new(format.text).map_err(|_| PyValueError::new_err("invalid field name"))
+        // Whoever reads the text stops at the first zero, which may be in the name of a field.
+        format.text.push(0);
+        let text = CStr::from_bytes_until_nul(&format.text).expect("there is a zero at the end");
+        Ok(text.to_owned())
     }
 
     fn switch_order(&mut self, order: u8) {
@@ -348,6 +351,7 @@ pub unsafe fn array_getbuffer(
         let slot = &raw mut (*slf.as_array_ptr()).buffer_info;
         // Reports corrupted information before anything else can fail.
         untag(*slot, slf)?;
+        note_export(slf);
         let info = remember(slot, slf, Info::of_array(slf, flags)?)?;
         let has_shape = asks_for(flags, ffi::PyBUF_ND);
         let axes = |wanted: bool, start: usize| match wanted && info.ndim > 0 {

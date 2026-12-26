@@ -2,9 +2,11 @@
 
 use super::format::{self, between_parentheses};
 use super::operands::{Argument, Evaluate, Operative};
-use super::polyutils::{mapparms, one_dimensional, trimcoef};
+use super::polyutils::{getdomain, mapdomain, mapparms, one_dimensional, trimcoef};
 use super::rules::Point;
-use super::{Basis, Domain, Integ, Linspace, PrintStyle, algorithms};
+use super::{
+    Basis, Domain, Fit, FitStatus, Integ, Linspace, Polyfit, PrintStyle, algorithms, solving,
+};
 use crate::args::options::unexpected;
 use crate::args::{Number, Operand, Single};
 use crate::error::{Result, unwrap};
@@ -36,6 +38,7 @@ use std::ops::*;
 ///
 /// let p = Polynomial::new([-2, 1, 1], ())?; // the lowest power comes first
 /// assert_eq!(p.eval([0, 2])?, [-2, 4]);
+/// assert_eq!(p.roots()?, [-2, 1]);
 /// assert_eq!((&p * &p + 1).coef(), [5, -4, -3, 2, 1]);
 /// assert_eq!(p.deriv(())?, Polynomial::new([1, 2], ())?);
 /// # Ok::<(), np::Error>(())
@@ -46,8 +49,19 @@ use std::ops::*;
 /// # Domain and window
 ///
 /// Before a polynomial is evaluated, `x` is mapped linearly from the domain to the window. Both are
-/// `[-1, 1]`, or `[0, 1]` for `Laguerre`, if there is nothing else given. The coefficients are those of
-/// the mapped `x`. [`convert`](Self::convert) shows the other ones.
+/// `[-1, 1]`, or `[0, 1]` for `Laguerre`, if there is nothing else given. [`fit`](Self::fit) takes
+/// the interval of the data as domain, since the calculations are more precise if the numbers are
+/// about 1. The coefficients are those of the mapped `x`, then. This shows the other ones:
+///
+/// ```
+/// # use rustynumpy as np;
+/// # use np::polynomial::Polynomial;
+/// let x = np::linspace(0, 10, 50)?;
+/// let line = Polynomial::fit(&x, 3 + 2 * &x, 1, ())?;
+/// assert!(np::allclose(line.coef(), [13, 10], ())?);
+/// assert!(np::allclose(line.convert(())?.coef(), [3, 2], ())?);
+/// # Ok::<(), np::Error>(())
+/// ```
 ///
 /// # Operators
 ///
@@ -125,6 +139,15 @@ impl Variable {
             Ok(())
         }
     }
+}
+
+/// The interval with all points, which must not be empty.
+fn around(x: &ArrayView<'_>) -> engine::Result<Array> {
+    let mut domain = getdomain(x)?;
+    if domain.get(0)? == domain.get(1)? {
+        domain += [-1, 1];
+    }
+    Ok(domain)
 }
 
 /// `str.isidentifier`, except for a few rare characters.
@@ -240,6 +263,86 @@ impl<B: Basis> Series<B> {
         let degree = roots.size();
         let coef = algorithms::fromroots::<B>(&(off + &scl * roots))? / scl.pow(degree);
         Ok(Self::from_parts(one_dimensional(&coef)?, variable))
+    }
+
+    /// `Polynomial.fit(x, y, deg, domain, rcond, w, window, symbol)`: the polynomial of the degree
+    /// `deg` that is as close as possible to the values `y` at the points `x`.
+    ///
+    /// ```
+    /// # use rustynumpy as np;
+    /// use np::polynomial::{Fit, Polynomial};
+    /// let x = np::arange(10)?;
+    /// let y = 3 + 2 * &x * &x;
+    /// let p = Polynomial::fit(&x, &y, 2, ())?;
+    /// assert!(np::allclose(p.eval(&x)?, &y, ())?);
+    /// assert!(np::allclose(p.convert(())?.coef(), [3, 0, 2], ())?);
+    /// // With the domain and the weights of the points
+    /// let options = Fit::new().domain([0, 10]).w(1.0 / (1.0 + &x));
+    /// assert_eq!(Polynomial::fit(&x, &y, 2, options)?.domain(), [0, 10]);
+    /// # Ok::<(), np::Error>(())
+    /// ```
+    ///
+    /// The sum of the squares of the distances is as small as possible. `deg` can also be a list of
+    /// degrees: all other coefficients are 0, then. If there is no domain given, it is the interval
+    /// with all points; for `domain=[]` in Python, use [`DOMAIN`](Self::DOMAIN).
+    ///
+    /// This is a `RankWarning` if the points do not determine the polynomial. For `full=True` in
+    /// Python, there is [`fit_full`](Self::fit_full).
+    ///
+    /// # Errors
+    /// If the points or values do not have one dimension or there are none, their numbers differ,
+    /// or a degree is negative. Or if the domain or the window do not have two elements.
+    #[track_caller]
+    pub fn fit(
+        x: impl ArrayLike,
+        y: impl ArrayLike,
+        deg: impl ArrayLike,
+        options: impl Into<Fit>,
+    ) -> Result<Self> {
+        let (x, y, deg) = (x.asarray(), y.asarray(), deg.asarray());
+        let (fit, variable) = Self::fitted(&x, &y, &deg, options.into())?;
+        Ok(Self::from_parts(one_dimensional(&fit.coef())?, variable))
+    }
+
+    /// `Polynomial.fit(x, y, deg, full=True, ...)`: the result of [`fit`](Self::fit) and details
+    /// about the calculation.
+    ///
+    /// # Errors
+    /// The same as those of [`fit`](Self::fit).
+    #[track_caller]
+    pub fn fit_full(
+        x: impl ArrayLike,
+        y: impl ArrayLike,
+        deg: impl ArrayLike,
+        options: impl Into<Fit>,
+    ) -> Result<(Self, FitStatus)> {
+        let (x, y, deg) = (x.asarray(), y.asarray(), deg.asarray());
+        let (fit, variable) = Self::fitted(&x, &y, &deg, options.into())?;
+        let (coef, status) = fit.full();
+        Ok((Self::from_parts(one_dimensional(&coef)?, variable), status))
+    }
+
+    fn fitted(
+        x: &ArrayView<'_>,
+        y: &ArrayView<'_>,
+        deg: &ArrayView<'_>,
+        options: Fit,
+    ) -> engine::Result<(solving::Fit, Variable)> {
+        let domain = match options.domain {
+            Some(domain) => domain,
+            None => around(x)?,
+        };
+        let variable = Variable::new::<B>(Domain {
+            domain: Some(domain),
+            window: options.window,
+            symbol: options.symbol,
+        })?;
+        let x = mapdomain(x, &variable.domain, &variable.window)?;
+        let options = Polyfit {
+            rcond: options.rcond,
+            w: options.w,
+        };
+        Ok((solving::fit::<B>(&x, y, deg, &options)?, variable))
     }
 
     /// `Polynomial.cast(series, domain, window)`: the same polynomial in this basis.
@@ -413,6 +516,27 @@ impl<B: Basis> Series<B> {
             axis: 0,
         };
         Ok(self.with(algorithms::int::<B>(&self.coef, &options)?))
+    }
+
+    /// `p.roots()`: the points where the polynomial is 0. Those that are far away from the domain
+    /// are not precise.
+    ///
+    /// ```
+    /// # use rustynumpy as np;
+    /// use np::polynomial::Polynomial;
+    /// let p = Polynomial::new([-1, 0, 4], ())?; // 4 x**2 - 1
+    /// assert!(np::allclose(p.roots()?, [-0.5, 0.5], ())?);
+    /// # Ok::<(), np::Error>(())
+    /// ```
+    ///
+    /// They are complex numbers if one of them is, and for some of the bases always, as in NumPy.
+    ///
+    /// # Errors
+    /// If a coefficient is infinite or not a number.
+    #[track_caller]
+    pub fn roots(&self) -> Result<Array> {
+        let roots = solving::roots::<B>(&self.coef)?;
+        mapdomain(roots, self.window(), self.domain())
     }
 
     /// `len(p)`: the number of coefficients.

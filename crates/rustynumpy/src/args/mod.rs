@@ -1,6 +1,7 @@
 //! What functions accept as arguments.
 
 mod arrays;
+mod files;
 mod index;
 mod input;
 mod integers;
@@ -9,8 +10,11 @@ pub(crate) mod options;
 mod out;
 mod per_axis;
 mod sequences;
+mod strings;
 
 pub use arrays::ArrayList;
+pub(crate) use files::{Archive, Input, io_error};
+pub use files::{Source, Target};
 pub use index::{
     Bound, Ellipsis, Index, IndexItem, IndexListItem, IntoIndex, Item, NewAxis, Slice, slice,
     slice_inclusive,
@@ -27,3 +31,5 @@ pub use out::{Output, Outputs, Writable};
 pub(crate) use per_axis::ForAxes;
 pub use per_axis::{AxisValues, PerAxis};
 pub use sequences::Sequence;
+pub use strings::Strings;
+pub(crate) use strings::StringsKind;
