@@ -1,0 +1,51 @@
+[build-system]
+requires = ["maturin>=1.9.4,<2"]
+build-backend = "maturin"
+
+[project]
+name = "rustynumpy"
+description = "NumPy with its compiled core written in Rust"
+readme = "README.md"
+requires-python = ">=3.12"
+# With those of the software whose algorithms the Rust code follows, see LICENSES.
+license = "BSD-3-Clause AND BSD-2-Clause AND MIT AND Zlib AND CC0-1.0 AND PSF-2.0"
+license-files = ["LICENSE", "LICENSES/*"]
+keywords = ["array", "numpy", "numerical"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: Implementation :: CPython",
+    "Programming Language :: Rust",
+    "Topic :: Scientific/Engineering",
+    "Typing :: Typed",
+]
+# From Cargo.toml. rustynumpy.__version__ is the version of NumPy instead.
+dynamic = ["version"]
+
+[project.urls]
+Repository = "https://github.com/notaustindaniels/rustynumpy"
+
+# https://data-apis.org/array-api/latest/purpose_and_scope.html#how-to-adopt-this-api
+[project.entry-points.array_api]
+rustynumpy = "rustynumpy"
+
+[tool.maturin]
+manifest-path = "crates/rustynumpy-python/Cargo.toml"
+module-name = "rustynumpy._rust"
+python-source = "python"
+python-packages = ["rustynumpy"]
+# What tools/numpy_tests.py and tools/dev.py create in the package.
+exclude = [
+    "python/rustynumpy/**/tests/**",
+    "python/rustynumpy/conftest.py",
+    "python/rustynumpy/_rust.*",
+]
+
+# The tests of the tools. NumPy's test suite is run by tools/numpy_tests.py.
+[tool.pytest.ini_options]
+testpaths = ["tools/tests"]
+pythonpath = ["tools"]
