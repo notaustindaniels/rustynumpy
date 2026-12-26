@@ -32,6 +32,8 @@ pub use join::{
     ConcatenateOpts, concat, concat_with, concatenate, concatenate_operands, concatenate_with,
     fromiter, resize,
 };
+#[doc(hidden)]
+pub use literal::check_regular;
 pub use nested::{IntoArray, Nested};
 pub(crate) use pack::{
     assign_element, assign_value, fill, parse_number, set_item, set_item_array, weak_from_scalar,

@@ -299,6 +299,11 @@ impl Error {
                 | UFuncOutputCasting
         )
     }
+    /// Is this a `ValueError` or one of its subclasses (`except ValueError`)?
+    pub fn is_value_error(&self) -> bool {
+        use ErrorKind::*;
+        matches!(self.kind(), Value | Axis | Unicode | UnicodeEncode | UnicodeDecode | LinAlg)
+    }
     /// Split into kind, message, detail and cause, giving ownership of a foreign
     /// payload. The message of a foreign error is empty.
     pub fn into_parts(self) -> (ErrorKind, String, Detail, Option<Error>) {

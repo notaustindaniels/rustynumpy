@@ -209,12 +209,16 @@ fn set_fancy(a: &NdArray, map: &MapIter, value: &NdArray) -> Result<()> {
             && let Err(e) = get_cast(value.dtype(), a.dtype(), CastOpts::default())
         {
             if e.kind() == ErrorKind::Type {
-                check_convertible(1, value, a.dtype(), false)?;
+                // The value follows the index arrays.
+                check_convertible(map.arrays.len(), value, a.dtype(), false)?;
             }
             return Err(e);
         }
         if value.ndim() == 0 && !equiv_types(value.dtype(), a.dtype()) {
-            return set_fancy(a, map, &value.astype(a.dtype())?);
+            // `astype` would choose a length for a dtype without one, such as `V0`.
+            let converted = NdArray::zeros((), a.dtype())?;
+            converted.assign(value)?;
+            return set_fancy(a, map, &converted);
         }
     }
     if let Err(error) = map.check() {

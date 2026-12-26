@@ -142,8 +142,13 @@ impl Discovery<'_> {
         };
         self.dtype = Some(match self.dtype.take() {
             None => found,
-            // Equal is not enough: `int64` and `longlong` are.
-            Some(old) if old.is_same(&found) => old,
+            // Equal is not enough: `int64` and `longlong` are. Two dtypes with another byte order,
+            // or with fields, have a common one that is different from both.
+            Some(old)
+                if old.is_same(&found) && !old.is_swapped() && old.num() != TypeNum::Void =>
+            {
+                old
+            }
             Some(old) => match (promote_types(&found, &old), &self.wanted) {
                 (Ok(common), _) => common,
                 (Err(e), Wanted::Class(_)) => return Err(e),
@@ -228,12 +233,23 @@ fn discover(
     can_copy: bool,
 ) -> Result<(DType, Dims)> {
     let arg = dtype.map(as_type_arg);
+    let wanted = match &arg {
+        None => Wanted::Any,
+        Some(TypeArg::Class(c)) => Wanted::Class(*c),
+        Some(TypeArg::Instance(d)) => Wanted::Exact(d),
+    };
+    discover_as(value, dtype, wanted, max_ndim, can_copy)
+}
+
+fn discover_as(
+    value: &Nested,
+    dtype: Option<&DType>,
+    wanted: Wanted,
+    max_ndim: usize,
+    can_copy: bool,
+) -> Result<(DType, Dims)> {
     let mut found = Discovery {
-        wanted: match &arg {
-            None => Wanted::Any,
-            Some(TypeArg::Class(c)) => Wanted::Class(*c),
-            Some(TypeArg::Instance(d)) => Wanted::Exact(d),
-        },
+        wanted,
         tuples_are_elements: dtype.is_some_and(|d| d.is_structured()),
         shape: Dims::new(),
         max_ndim,
@@ -278,7 +294,9 @@ pub(super) fn build(
 
 /// `out[...] = value` for everything but a single array.
 pub(super) fn build_into(out: &NdArray, value: &Nested) -> Result<()> {
-    let (dtype, shape) = discover(value, Some(out.dtype()), out.ndim(), true)?;
+    let dtype = out.dtype();
+    let (dtype, shape) =
+        discover_as(value, Some(dtype), Wanted::Exact(dtype), out.ndim(), true)?;
     if out.shape() == &shape[..] {
         // Like NumPy, keep what was stored before an error.
         return store(out, out.dtype(), shape.len(), value);
@@ -287,6 +305,14 @@ pub(super) fn build_into(out: &NdArray, value: &Nested) -> Result<()> {
     let part = NdArray::zeros_order(&shape[..], &dtype, order)?;
     store(&part, &dtype, shape.len(), value)?;
     out.assign(&part)
+}
+
+/// The error of `np.array(value, dtype)` for lists that do not make a rectangle, without a look at
+/// the values. `ndim` is the largest number of axes, for example that of the target of an
+/// assignment.
+#[doc(hidden)]
+pub fn check_regular(value: &Nested, dtype: &DType, ndim: usize) -> Result<()> {
+    discover_as(value, Some(dtype), Wanted::Exact(dtype), ndim, true).map(|_| ())
 }
 
 #[cold]

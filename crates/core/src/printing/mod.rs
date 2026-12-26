@@ -23,6 +23,7 @@ pub use options::{
     FloatMode, FormatFn, FormatterKey, Formatters, Legacy, OverrideRepr, PrintOptions, PrintOpts,
     Provider, Sign, get_printoptions, printoptions, set_printoptions, set_provider,
 };
+pub use python::{item_repr, item_str};
 pub(crate) use scalar::write_or_error;
 pub use scalar::{scalar_format, scalar_repr, scalar_str, scalar_text_at};
 

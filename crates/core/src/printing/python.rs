@@ -140,7 +140,27 @@ fn tuple_text(a: &NdArray) -> Result<String> {
     })
 }
 
-/// `repr(a.item())` or `str(a.item())` of an array with one element.
+/// `str(a.item())`: the text of the Python object for the only element. See [`item_repr`].
+pub fn item_str(a: &NdArray) -> Result<String> {
+    item_text(a, TextKind::Str)
+}
+
+/// `repr(a.item())`: how Python shows the object for the only element, which is how it looks in
+/// an array with the dtype `object`. Unlike [`scalar_repr`](super::scalar_repr), it does not
+/// depend on the active print options, except for `longdouble`, which Python does not have:
+/// it gives the digits alone.
+///
+/// ```
+/// use rustynumpy_core::NdArray;
+/// use rustynumpy_core::printing::item_repr;
+/// assert_eq!(item_repr(&NdArray::from_elem(0.1f32))?, "0.10000000149011612");
+/// # Ok::<(), rustynumpy_core::Error>(())
+/// ```
+pub fn item_repr(a: &NdArray) -> Result<String> {
+    item_text(a, TextKind::Repr)
+}
+
+/// [`item_repr`] or [`item_str`].
 pub(super) fn item_text(a: &NdArray, kind: TextKind) -> Result<String> {
     let item = a.to_scalar()?;
     let float = |v: f64| Ok(pytext::repr_f64(v));

@@ -345,4 +345,18 @@ impl NdArray {
         };
         advanced::set(self, index, &value)
     }
+
+    /// The array that takes the elements of a list one by one in `a[index] = list`. `None` if the
+    /// list becomes an array first, whatever the index selects. Fails if the index is not valid,
+    /// but does not look at the positions in index arrays.
+    #[doc(hidden)]
+    pub fn assignment_target(&self, index: &[Index]) -> Result<Option<NdArray>> {
+        if is_basic(index) {
+            return self.index(index).map(Some);
+        }
+        Ok(match advanced::target(self, index)? {
+            Target::View(a) | Target::Element(a) | Target::Space(a) => Some(a),
+            Target::Any => None,
+        })
+    }
 }
