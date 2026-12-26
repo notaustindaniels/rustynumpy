@@ -19,7 +19,7 @@
 //! the sizes. For more columns OpenBLAS has further variants, which are not copied: there
 //! the results differ by rounding errors.
 
-use rustynumpy_math::blas::cpu::{self, Level};
+use rustynumpy_math::blas::cpu;
 use rustynumpy_math::blas::{BlasScalar, Mat, RealScalar, Vector};
 
 use crate::lapack::util::safmin;
@@ -356,9 +356,9 @@ instruction_set!(v4, "avx512f,avx512bw,avx512cd,avx512dq,avx512vl,avx2,fma", tru
 pub unsafe fn lu<T: BlasScalar>(a: Mat<T>, ipiv: &mut [usize]) -> usize {
     match cpu::current() {
         #[cfg(target_arch = "x86_64")]
-        Level::V4 => v4::lu(a, ipiv),
+        cpu::Level::V4 => v4::lu(a, ipiv),
         #[cfg(target_arch = "x86_64")]
-        Level::V3 => v3::lu(a, ipiv),
+        cpu::Level::V3 => v3::lu(a, ipiv),
         _ => base::lu(a, ipiv),
     }
 }
@@ -368,9 +368,9 @@ pub unsafe fn lu<T: BlasScalar>(a: Mat<T>, ipiv: &mut [usize]) -> usize {
 pub unsafe fn cholesky<T: BlasScalar>(a: Mat<T>, row: &mut [T]) -> usize {
     match cpu::current() {
         #[cfg(target_arch = "x86_64")]
-        Level::V4 => v4::cholesky(a, row),
+        cpu::Level::V4 => v4::cholesky(a, row),
         #[cfg(target_arch = "x86_64")]
-        Level::V3 => v3::cholesky(a, row),
+        cpu::Level::V3 => v3::cholesky(a, row),
         _ => base::cholesky(a, row),
     }
 }
