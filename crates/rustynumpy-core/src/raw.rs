@@ -1,7 +1,7 @@
 //! Raw strided arrays: a pointer, a shape, strides and a dtype.
 //!
-//! [`RawArray`] is what the engine's kernels operate on. It owns nothing. The safe
-//! [`Array`](crate::Array) type and the Python extension's `ndarray` both lend
+//! [`RawArray`] is what the engine's kernels operate on. It owns nothing. The safe type
+//! `Array` in the crate `rustynumpy` and the Python extension's `ndarray` both lend
 //! their memory to the engine in this form.
 
 use crate::dims::{Dims, c_strides, copy_dims, f_strides, product, shape_string};

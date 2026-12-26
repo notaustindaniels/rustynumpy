@@ -131,7 +131,7 @@ impl Drop for Buffer {
 ///
 /// Dropping one releases any object references its elements hold. The Python
 /// extension takes it apart with [`Allocated::into_parts`] to build an `ndarray`;
-/// [`Array`](crate::Array) wraps it for Rust callers.
+/// `Array` in the crate `rustynumpy` wraps it for Rust callers.
 #[derive(Debug)]
 pub struct Allocated {
     raw: RawArray,
