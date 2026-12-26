@@ -508,7 +508,8 @@ pub fn item_str(dtype: &DType, element: Element<'_>, legacy: LegacyMode) -> Stri
 /// `repr(array.item())` for an element of a dtype without fields.
 ///
 /// ```
-/// use rnp_format::arrayprint::{DType, Element, LegacyMode, Number, item_repr};
+/// use rnp_format::scalar::LegacyMode;
+/// use rnp_format::arrayprint::{DType, Element, Number, item_repr};
 /// let dtype = DType::Number { number: Number::Float32, swapped: false };
 /// let text = item_repr(&dtype, Element::Float32(0.1), LegacyMode::Off);
 /// assert_eq!(text, "0.10000000149011612");

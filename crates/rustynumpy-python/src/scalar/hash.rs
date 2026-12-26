@@ -2,7 +2,7 @@
 
 use super::api::{Number, number_of};
 use super::text::time_parts;
-use super::{ObjectScalarObject, VoidScalarObject, typenum_of};
+use super::{ObjectScalarObject, VoidScalarObject, typenum_for_method};
 use crate::datetime::convert::to_pyerr;
 use crate::prelude::*;
 use pyo3::exceptions::PyTypeError;
@@ -16,7 +16,7 @@ unsafe extern "C" {
 
 pub fn hash(slf: &Obj<'_>) -> PyResult<isize> {
     let py = slf.py();
-    let num = typenum_of(slf).expect("a method of scalars");
+    let num = typenum_for_method(slf)?;
     // SAFETY: a live object.
     let float = |value: f64| unsafe { _Py_HashDouble(slf.as_ptr(), value) };
     Ok(match number_of(slf, num) {

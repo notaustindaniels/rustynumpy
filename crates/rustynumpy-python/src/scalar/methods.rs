@@ -1,7 +1,7 @@
 //! Methods and attributes of array scalars (`scalartypes.c.src`).
 
 use super::api::{Number, data_of, descr_of, from_memory, number_of, unwrap_0d, value_descr};
-use super::{COMPLEX_FLOATING, VoidScalarObject, typenum_of};
+use super::{COMPLEX_FLOATING, VoidScalarObject, typenum_for_method, typenum_of};
 use crate::array::ctors::{from_scalar, new_copy};
 use crate::array::pickle::pickles_as_list;
 use crate::array::{self, ARRAY_TYPE, element};
@@ -296,7 +296,7 @@ forwarded! {
 pub fn item<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let py = slf.py();
     if args.is_empty() {
-        let num = typenum_of(slf).expect("a method of scalars");
+        let num = typenum_for_method(slf)?;
         // Extended precision has no Python type and stays as it is.
         let exact = !matches!(num, TypeNum::LongDouble | TypeNum::CLongDouble);
         match number_of(slf, num) {

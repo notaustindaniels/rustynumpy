@@ -1,7 +1,7 @@
 //! `str`, `repr` and `format` of scalars (`scalartypes.c.src`).
 
 use super::api::{Number, number_of};
-use super::{DatetimeScalarObject, VoidScalarObject, typenum_of, value};
+use super::{DatetimeScalarObject, VoidScalarObject, typenum_for_method, value};
 use crate::datetime::convert::{to_kernel, to_pyerr};
 use crate::prelude::*;
 use crate::support::convert::{parsed_index, wrong_argument};
@@ -104,7 +104,7 @@ fn code_points(slf: &Obj<'_>) -> PyResult<Vec<u32>> {
 
 pub fn str<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
     let py = slf.py();
-    let num = typenum_of(slf).expect("a method of scalars");
+    let num = typenum_for_method(slf)?;
     if let Some(Number::Int(_) | Number::UInt(_)) = number_of(slf, num) {
         return Ok(text(py, &integer_text(slf, num)));
     }
@@ -164,7 +164,7 @@ fn integer_text(slf: &Obj<'_>, num: TypeNum) -> String {
 
 pub fn repr<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
     let py = slf.py();
-    let num = typenum_of(slf).expect("a method of scalars");
+    let num = typenum_for_method(slf)?;
     if num == TypeNum::Void && has_fields(slf)? {
         // This looks at the legacy mode itself.
         return imported!(py, "._core.arrayprint", "_void_scalar_to_string")?.call1((slf, true));
@@ -212,7 +212,7 @@ pub fn format<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     if !spec.is_instance_of::<PyString>() {
         return Err(wrong_argument("__format__", 1, "str", spec));
     }
-    let num = typenum_of(slf).expect("a method of scalars");
+    let num = typenum_for_method(slf)?;
     let value = match number_of(slf, num) {
         Some(Number::UInt(value)) if num == TypeNum::Bool => {
             PyBool::new(py, value != 0).to_owned().into_any()

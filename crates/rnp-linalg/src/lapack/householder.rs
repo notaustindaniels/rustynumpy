@@ -420,6 +420,10 @@ fn subtract<T: Scalar>(a: Mat<'_, T>, b: Mat<'_, T>) {
 /// block of reflections would spread it.
 fn geqr2<T: Scalar>(a: Mat<'_, T>, tau: &mut [T]) {
     let (m, n) = (a.rows(), a.cols());
+    if tau.is_empty() {
+        // Without rows, there can be more columns than fit into the memory.
+        return;
+    }
     let mut work = vec![T::zero(); n];
     for (i, tau) in tau.iter_mut().enumerate() {
         let v = a.col_at(i, i, m - i);

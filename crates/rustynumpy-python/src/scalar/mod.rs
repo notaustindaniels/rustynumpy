@@ -15,6 +15,7 @@ pub mod types;
 use crate::descr::user::{Hooks, from_scalar_type};
 use crate::prelude::*;
 use crate::support::StaticType;
+use pyo3::exceptions::PyTypeError;
 use rustynumpy_core::dtype::DatetimeMeta;
 use std::ffi::{c_char, c_int, c_void};
 
@@ -103,6 +104,15 @@ pub fn builtin_typenum(ty: *mut ffi::PyTypeObject) -> Option<TypeNum> {
 /// The type number whose scalar type is exactly `ty`, including user-defined types.
 pub fn exact_typenum(ty: *mut ffi::PyTypeObject) -> Option<TypeNum> {
     builtin_typenum(ty).or_else(|| from_scalar_type(ty))
+}
+
+/// [`typenum_of`] for the methods of scalars. A class that derives from an abstract scalar type and
+/// another class has them as well, but no dtype.
+pub fn typenum_for_method(slf: &Obj<'_>) -> PyResult<TypeNum> {
+    typenum_of(slf).ok_or_else(|| {
+        let class = slf.get_type();
+        PyTypeError::new_err(format!("there is no dtype for scalars of {class:?}"))
+    })
 }
 
 /// The type number of an array scalar, looking through user-defined subclasses
