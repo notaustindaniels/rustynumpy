@@ -534,10 +534,7 @@ impl Ufunc {
     /// Adds a loop for fixed types and lists it in `types`
     /// (`PyUFunc_FromFuncAndData` for one entry). If there already is a loop for
     /// these types, it stays the one that is used.
-    ///
-    /// # Safety
-    /// The loop must be sound for any aligned elements of these types.
-    pub unsafe fn add_loop(&mut self, types: &[TypeNum], func: LoopFn, data: Option<LoopData>) {
+    pub fn add_loop(&mut self, types: &[TypeNum], func: LoopFn, data: Option<LoopData>) {
         debug_assert_eq!(types.len(), self.nargs(), "{}", self.name);
         self.types.push(types.into());
         let classes: SmallVec<[DTypeClass; 4]> =
@@ -545,8 +542,7 @@ impl Ufunc {
         if self.methods().any(|method| method.classes == classes) {
             return;
         }
-        // SAFETY: forwarded from the caller.
-        unsafe { self.add_method(self.wrap_loop(types, func, data)) };
+        self.add_method(self.wrap_loop(types, func, data));
     }
 
     /// The method for a loop that has nothing but its types
@@ -595,10 +591,7 @@ impl Ufunc {
     }
 
     /// Sets [`ArrayMethod::indexed`] of the method for these types.
-    ///
-    /// # Safety
-    /// The loop must be sound for any aligned elements of these types.
-    pub unsafe fn set_indexed_loop(&mut self, types: &[TypeNum], func: Kernel) {
+    pub fn set_indexed_loop(&mut self, types: &[TypeNum], func: Kernel) {
         let is_wanted = |method: &ArrayMethod| {
             let classes = types.iter().map(|&t| DTypeClass::Num(t));
             classes.eq(method.classes.iter().copied())
@@ -614,11 +607,7 @@ impl Ufunc {
 
     /// Adds an implementation (`PyUFunc_AddLoop`). Calls that found another one until now may
     /// go on to use that one.
-    ///
-    /// # Safety
-    /// The loops of the method must be sound for any elements of the dtypes that its function
-    /// `resolve` returns. They are aligned, unless there is the flag `UNALIGNED_OK`.
-    pub unsafe fn add_method(&self, method: ArrayMethod) {
+    pub fn add_method(&self, method: ArrayMethod) {
         debug_assert_eq!(
             (method.nin, method.nout),
             (self.nin, self.nout),

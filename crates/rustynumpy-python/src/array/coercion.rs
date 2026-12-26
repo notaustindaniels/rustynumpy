@@ -12,7 +12,7 @@ use crate::descr::user::{Hooks, is_python_scalar};
 use crate::index::mapping;
 use crate::prelude::*;
 use crate::scalar;
-use crate::support::convert::{CopyMode, FastSequence, is_sequence};
+use crate::support::convert::{CopyMode, FastSequence, text_len};
 use crate::support::{foreign, type_name_of};
 use pyo3::exceptions::*;
 use pyo3::types::{PyComplex, PyFloat, PyInt};
@@ -54,6 +54,11 @@ fn class_of_type(ty: *mut ffi::PyTypeObject) -> Option<Option<DTypeClass>> {
         }
     }
     scalar::exact_typenum(ty).map(|num| Some(DTypeClass::Num(num)))
+}
+
+/// `PyArray_DiscoverDTypeFromScalarType`
+pub fn class_from_scalar_type(ty: &Bound<'_, PyType>) -> Option<DTypeClass> {
+    class_of_type(ty.as_type_ptr()).flatten()
 }
 
 /// Whether objects of exactly this type can be stored by the class without the
@@ -168,10 +173,9 @@ pub fn discover_descr(class: DTypeClass, obj: &Obj<'_>) -> PyResult<DType> {
     match num {
         TypeNum::String | TypeNum::Unicode => {
             let unit = if num == TypeNum::Unicode { 4 } else { 1 };
-            let length = if obj.is_instance_of::<PyBytes>() || obj.is_instance_of::<PyString>() {
-                obj.len()?
-            } else {
-                obj.str()?.len()?
+            let length = match text_len(obj) {
+                Some(length) => length,
+                None => text_len(obj.str()?.as_any()).expect("a str"),
             };
             if length > i32::MAX as usize / unit {
                 return Err(PyTypeError::new_err(
@@ -519,9 +523,7 @@ impl<'py> Discoverer<'py> {
         requested: Option<&DType>,
     ) -> PyResult<usize> {
         let py = obj.py();
-        let is_text = self.strings_as_sequences
-            && (obj.is_instance_of::<PyBytes>() || obj.is_instance_of::<PyString>())
-            && obj.len()? != 1;
+        let is_text = self.strings_as_sequences && text_len(obj).is_some_and(|len| len != 1);
         if !is_text {
             if let Some(class) = discover_class(obj, true, self.fixed)? {
                 return self.scalar(obj, ndim, max_dims, Some(class));
@@ -542,7 +544,8 @@ impl<'py> Discoverer<'py> {
             if let Some(array) = array {
                 return self.array(obj, array, ndim, max_dims);
             }
-            let mut is_sequence = is_sequence(obj);
+            // SAFETY: a protocol check on a live object.
+            let mut is_sequence = unsafe { ffi::PySequence_Check(obj.as_ptr()) } != 0;
             if is_sequence && let Err(err) = obj.len() {
                 if err.is_instance_of::<PyRecursionError>(py)
                     || err.is_instance_of::<PyMemoryError>(py)

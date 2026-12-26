@@ -4,7 +4,7 @@ use super::api::{Number, number_of};
 use super::{DatetimeScalarObject, VoidScalarObject, typenum_of, value};
 use crate::datetime::convert::{to_kernel, to_pyerr};
 use crate::prelude::*;
-use crate::support::convert::{parsed_index, wrong_argument};
+use crate::support::convert::wrong_argument;
 use pyo3::exceptions::*;
 use pyo3::types::PyComplex;
 use rustynumpy_core::datetime::{iso8601, pyfields};
@@ -30,7 +30,7 @@ pub fn legacy_mode(py: Python<'_>) -> PyResult<LegacyMode> {
     let level = options.get_item(intern!(py, "legacy")).map_err(|_| {
         PySystemError::new_err("NumPy internal error: unable to get legacy print mode")
     })?;
-    Ok(match parsed_index(&level)? {
+    Ok(match level.extract::<i64>()? {
         ..=113 => LegacyMode::V1_13,
         ..=121 => LegacyMode::V1_21,
         ..=125 => LegacyMode::V1_25,

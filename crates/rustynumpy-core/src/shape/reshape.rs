@@ -37,8 +37,6 @@ pub struct Reshape {
     /// to contiguous memory first: [`C`](Order::C) or [`F`](Order::F). The strides are for
     /// the copy then.
     pub copy: Option<Order>,
-    /// The order that the strides were made for, if they were.
-    order: Option<Order>,
 }
 
 impl Reshape {
@@ -56,7 +54,6 @@ impl Reshape {
                 shape: copy_dims(&array.shape),
                 strides: copy_dims(&array.strides),
                 copy: None,
-                order: None,
             });
         }
         let shape = resolve_shape(shape, array.size())?;
@@ -75,7 +72,6 @@ impl Reshape {
                     shape,
                     strides,
                     copy: None,
-                    order: None,
                 });
             }
             if copy == CopyMode::Never {
@@ -89,17 +85,7 @@ impl Reshape {
             strides: strides_for(&shape, array.itemsize(), order),
             shape,
             copy: must_copy.then_some(order),
-            order: Some(order),
         })
-    }
-
-    /// The array in the new shape, or the copy of it, if it has to be copied.
-    pub fn view(&self, array: &RawArray) -> RawArray {
-        let mut view = array.with_layout(&self.shape, &self.strides);
-        if let Some(order) = self.order {
-            view.set_order(order);
-        }
-        view
     }
 
     /// Does it.
@@ -108,7 +94,9 @@ impl Reshape {
     /// `array` must be the array that this was made for, and readable.
     pub unsafe fn run(&self, array: &RawArray) -> Result<Reshaped> {
         let Some(order) = self.copy else {
-            return Ok(Reshaped::View(self.view(array)));
+            return Ok(Reshaped::View(
+                array.with_layout(&self.shape, &self.strides),
+            ));
         };
         // SAFETY: guaranteed by the caller.
         let mut copy = unsafe { transfer::to_new(array, &array.dtype, order)? };

@@ -267,7 +267,8 @@ fn powers_of_two<T: Float>(powers: &mut [T], exponent: impl Fn(usize) -> i32) ->
     normal
 }
 
-/// [`real::frexp`] without branches, so that the compiler can vectorise it.
+/// [`real::frexp`] with nothing but integer operations and without branches, so that the
+/// compiler can vectorise it.
 #[inline(always)]
 fn frexp<T: Float>(x: T) -> (T, i32) {
     let bits = x.raw_bits();
@@ -287,13 +288,14 @@ fn frexp<T: Float>(x: T) -> (T, i32) {
         field as i32
     };
     let mantissa = rest | (half_field as u64) << T::SIGNIFICAND_BITS | fraction;
-    // Zeros, infinities and NaN stay as they are. But signalling NaNs become quiet, and the
-    // comparison with zero reports them.
-    let special = field == field_mask || x == T::ZERO;
-    let is_nan = field == field_mask && significand != 0;
-    let quiet = if is_nan { implicit >> 1 } else { 0 };
+    // Zeros, infinities and NaN stay as they are.
+    let special = field == field_mask || field | significand == 0;
     (
-        T::from_raw_bits(if special { bits | quiet } else { mantissa }),
+        if special {
+            x
+        } else {
+            T::from_raw_bits(mantissa)
+        },
         if special { 0 } else { exponent - half_field },
     )
 }

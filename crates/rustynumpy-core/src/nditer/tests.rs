@@ -681,7 +681,7 @@ fn common_dtypes() {
         offset,
         dtype: dt(">i2"),
     };
-    let with_gap = || DType::structured_at(vec![field(2)], 8, 1, false);
+    let with_gap = || DType::structured_unchecked(vec![field(2)], 8, 1, false);
     let [a, b] = [with_gap(), with_gap()]
         .map(|dtype| Allocated::zeros(&[2, 3], dtype, Order::C).unwrap())
         .map(|array| (op(&array, copy), array));

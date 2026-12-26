@@ -2,14 +2,14 @@
 
 use crate::prelude::*;
 use crate::scalar::{typenum_of, value};
-use crate::support::convert::python_int_arg;
+use crate::support::convert::{python_int_arg, text_len};
 use pyo3::exceptions::{PyRuntimeError, PyTypeError};
 use rustynumpy_core::format::dragon4::{self, CutoffMode, DigitMode, Dragon4Options, TrimMode};
 use rustynumpy_core::format::error::{Error as FormatError, ErrorKind as FormatErrorKind};
 use rustynumpy_core::math::f16;
 
 /// The floating point types, whose own precision decides which digits are unique.
-/// Other real numbers are converted to `float64`, without the help of `float`.
+/// Other numbers are converted to `float64`.
 enum Float {
     Half(f16),
     Single(f32),
@@ -66,7 +66,7 @@ fn trim_arg(obj: Option<&Obj<'_>>) -> PyResult<TrimMode> {
         return Ok(TrimMode::None);
     };
     if let Ok(text) = obj.cast::<PyString>()
-        && text.len()? == 1
+        && text_len(text) == Some(1)
         && let Some(mode) = text.to_str()?.chars().next().and_then(TrimMode::from_char)
     {
         return Ok(mode);

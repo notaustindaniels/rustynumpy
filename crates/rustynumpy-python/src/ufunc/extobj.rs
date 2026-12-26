@@ -225,8 +225,8 @@ pub fn make_extobj<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'
 }
 
 /// `_get_extobj_dict()`
-pub fn get_extobj_dict<'py>(m: &Bound<'py, PyModule>) -> PyResult<Obj<'py>> {
-    let py = m.py();
+pub fn get_extobj_dict<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
+    args.none("_get_extobj_dict")?;
     let dict = PyDict::new(py);
     with_current(py, |current| {
         for ((_, name, _), mode) in KINDS.iter().zip(current.modes) {

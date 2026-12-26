@@ -74,39 +74,14 @@ macro_rules! method_def {
 }
 pub(crate) use method_def;
 
-/// `fn(&Bound<T>) -> PyResult<Obj>` as the definition of a method without arguments. If there
-/// are any, CPython complains.
-macro_rules! noargs_def {
-    ($ty:ty, $name:literal, $func:path) => {
-        pyo3::ffi::PyMethodDef {
-            ml_name: concat!($name, "\0").as_ptr().cast(),
-            ml_meth: pyo3::ffi::PyMethodDefPointer {
-                PyCFunction: $crate::support::slots::trampoline!(
-                    noargs,
-                    |py, slf: *mut pyo3::ffi::PyObject| -> *mut pyo3::ffi::PyObject {
-                        let slf = unsafe { $crate::support::slots::borrow_as::<$ty>(py, &slf) };
-                        $func(slf).map(pyo3::Bound::into_ptr)
-                    }
-                ),
-            },
-            ml_flags: pyo3::ffi::METH_NOARGS,
-            ml_doc: std::ptr::null(),
-        }
-    };
-}
-pub(crate) use noargs_def;
-
 /// A `tp_methods` table:
 /// `methods!(PyArray { "reshape" => methods::reshape, })`.
-/// Every function is `fn(&Bound<T>, &Args) -> PyResult<Bound<PyAny>>`. Those after `none` have
-/// no arguments, and the ones after `class` receive the type instead of an instance.
+/// Every function is `fn(&Bound<T>, &Args) -> PyResult<Bound<PyAny>>`. The
+/// functions after `class` receive the type instead of an instance.
 macro_rules! methods {
-    ($ty:ty { $($name:literal => $func:path),* $(,)? }
-     $(none { $($nname:literal => $nfunc:path),* $(,)? })?
-     $(class { $($cname:literal => $cfunc:path),* $(,)? })?) => {
+    ($ty:ty { $($name:literal => $func:path),* $(,)? } $(class { $($cname:literal => $cfunc:path),* $(,)? })?) => {
         $crate::support::leak_table([
             $($crate::support::slots::method_def!($ty, $name, $func, 0),)*
-            $($($crate::support::slots::noargs_def!($ty, $nname, $nfunc),)*)?
             $($($crate::support::slots::method_def!(pyo3::types::PyType, $cname, $cfunc, pyo3::ffi::METH_CLASS),)*)?
             pyo3::ffi::PyMethodDef::zeroed(),
         ])
@@ -114,104 +89,28 @@ macro_rules! methods {
 }
 pub(crate) use methods;
 
-/// `fn(Python, &Args) -> PyResult<Obj>` as the definition of a module function.
-macro_rules! function_def {
-    ($name:literal, $func:path) => {
-        pyo3::ffi::PyMethodDef {
-            ml_name: concat!($name, "\0").as_ptr().cast(),
-            ml_meth: pyo3::ffi::PyMethodDefPointer {
-                PyCFunctionFastWithKeywords: $crate::support::slots::trampoline!(
-                    fastcall_cfunction_with_keywords,
-                    |py,
-                     _module: *mut pyo3::ffi::PyObject,
-                     args: *const *mut pyo3::ffi::PyObject,
-                     nargs: isize,
-                     names: *mut pyo3::ffi::PyObject|
-                     -> *mut pyo3::ffi::PyObject {
-                        // SAFETY: called with the fastcall convention.
-                        let args =
-                            unsafe { $crate::support::Args::from_fastcall(py, args, nargs, names) };
-                        $func(py, &args).map(pyo3::Bound::into_ptr)
-                    }
-                ),
-            },
-            ml_flags: pyo3::ffi::METH_FASTCALL | pyo3::ffi::METH_KEYWORDS,
-            ml_doc: std::ptr::null(),
-        }
-    };
-}
-pub(crate) use function_def;
-
-/// The same for a function without keyword arguments. If there are any, CPython complains.
-macro_rules! positional_def {
-    ($name:literal, $func:path) => {{
-        // PyO3 has nothing for this signature, but it differs only in the missing names.
-        unsafe extern "C" fn call(
-            module: *mut pyo3::ffi::PyObject,
-            args: *mut *mut pyo3::ffi::PyObject,
-            nargs: isize,
-        ) -> *mut pyo3::ffi::PyObject {
-            // SAFETY: called with the fastcall convention, which has null if there are no names.
-            unsafe {
-                ($crate::support::slots::function_def!($name, $func)
-                    .ml_meth
-                    .PyCFunctionFastWithKeywords)(
-                    module, args, nargs, std::ptr::null_mut()
-                )
-            }
-        }
-        pyo3::ffi::PyMethodDef {
-            ml_name: concat!($name, "\0").as_ptr().cast(),
-            ml_meth: pyo3::ffi::PyMethodDefPointer {
-                PyCFunctionFast: call,
-            },
-            ml_flags: pyo3::ffi::METH_FASTCALL,
-            ml_doc: std::ptr::null(),
-        }
-    }};
-}
-pub(crate) use positional_def;
-
-/// `fn(&Obj) -> PyResult<Obj>` as the definition of a module function with one argument.
-macro_rules! one_def {
-    ($name:literal, $func:path) => {
-        pyo3::ffi::PyMethodDef {
-            ml_name: concat!($name, "\0").as_ptr().cast(),
-            ml_meth: pyo3::ffi::PyMethodDefPointer {
-                PyCFunction: $crate::support::slots::trampoline!(
-                    binaryfunc,
-                    |py,
-                     _module: *mut pyo3::ffi::PyObject,
-                     arg: *mut pyo3::ffi::PyObject|
-                     -> *mut pyo3::ffi::PyObject {
-                        let arg =
-                            unsafe { $crate::support::slots::borrow_as::<pyo3::PyAny>(py, &arg) };
-                        $func(arg).map(pyo3::Bound::into_ptr)
-                    }
-                ),
-            },
-            ml_flags: pyo3::ffi::METH_O,
-            ml_doc: std::ptr::null(),
-        }
-    };
-}
-pub(crate) use one_def;
-
 /// Module functions: `functions!(module { "zeros" => creation::zeros, })`.
-/// Every function is `fn(Python, &Args) -> PyResult<Bound<PyAny>>`. Those after `positional`
-/// have no keyword arguments, those after `one` are called with a single object, and the ones
-/// after `none` with the module.
+/// Every function is `fn(Python, &Args) -> PyResult<Bound<PyAny>>`.
 macro_rules! functions {
-    ($module:expr => { $($name:literal => $func:path),* $(,)? }
-     $(positional { $($pname:literal => $pfunc:path),* $(,)? })?
-     $(one { $($oname:literal => $ofunc:path),* $(,)? })?
-     $(none { $($nname:literal => $nfunc:path),* $(,)? })?) => {{
+    ($module:expr => { $($name:literal => $func:path),* $(,)? }) => {{
         let module: &pyo3::Bound<'_, pyo3::types::PyModule> = $module;
         let table = $crate::support::leak_table([
-            $($crate::support::slots::function_def!($name, $func),)*
-            $($($crate::support::slots::positional_def!($pname, $pfunc),)*)?
-            $($($crate::support::slots::one_def!($oname, $ofunc),)*)?
-            $($($crate::support::slots::noargs_def!(pyo3::types::PyModule, $nname, $nfunc),)*)?
+            $(pyo3::ffi::PyMethodDef {
+                ml_name: concat!($name, "\0").as_ptr().cast(),
+                ml_meth: pyo3::ffi::PyMethodDefPointer {
+                    PyCFunctionFastWithKeywords: $crate::support::slots::trampoline!(
+                        fastcall_cfunction_with_keywords,
+                        |py, _slf: *mut pyo3::ffi::PyObject, args: *const *mut pyo3::ffi::PyObject,
+                         nargs: isize, names: *mut pyo3::ffi::PyObject| -> *mut pyo3::ffi::PyObject {
+                            // SAFETY: called with the fastcall convention.
+                            let args = unsafe { $crate::support::Args::from_fastcall(py, args, nargs, names) };
+                            $func(py, &args).map(pyo3::Bound::into_ptr)
+                        }
+                    ),
+                },
+                ml_flags: pyo3::ffi::METH_FASTCALL | pyo3::ffi::METH_KEYWORDS,
+                ml_doc: std::ptr::null(),
+            },)*
             pyo3::ffi::PyMethodDef::zeroed(),
         ]);
         // SAFETY: the table is null-terminated and lives forever.

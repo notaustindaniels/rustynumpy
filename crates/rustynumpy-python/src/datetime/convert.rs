@@ -3,7 +3,6 @@
 
 use crate::prelude::*;
 use crate::scalar::{self, DatetimeScalarObject};
-use crate::support::convert::text_or_bytes;
 use crate::support::{attr, warn_with};
 use pyo3::exceptions::*;
 use pyo3::types::{PyDate, PyDateTime, PyDelta, PyInt};
@@ -120,11 +119,13 @@ pub fn to_pyerr(err: DatetimeError) -> PyErr {
     }
 }
 
-fn int_attr<T: for<'a> FromPyObject<'a, 'a, Error = PyErr>>(
-    obj: &Obj<'_>,
-    name: &str,
-) -> PyResult<T> {
-    obj.getattr(name)?.extract::<T>()
+fn i64_attr(obj: &Obj<'_>, name: &str) -> PyResult<i64> {
+    obj.getattr(name)?.extract()
+}
+
+/// An attribute that NumPy reads as a `long` and stores in an `int`, which keeps the low bits.
+fn i32_attr(obj: &Obj<'_>, name: &str) -> PyResult<i32> {
+    Ok(i64_attr(obj, name)? as i32)
 }
 
 fn has_attrs(obj: &Obj<'_>, names: &[&CStr]) -> bool {
@@ -142,9 +143,9 @@ pub fn read_date<'py>(
         return Ok(None);
     }
     let mut dts = pyfields::pydate_to_datetimestruct(
-        int_attr(obj, "year")?,
-        int_attr(obj, "month")?,
-        int_attr(obj, "day")?,
+        i64_attr(obj, "year")?,
+        i32_attr(obj, "month")?,
+        i32_attr(obj, "day")?,
     )
     .map_err(to_pyerr)?;
     if !has_attrs(obj, &[c"hour", c"minute", c"second", c"microsecond"]) {
@@ -152,10 +153,10 @@ pub fn read_date<'py>(
     }
     pyfields::set_pydatetime_time(
         &mut dts,
-        int_attr(obj, "hour")?,
-        int_attr(obj, "minute")?,
-        int_attr(obj, "second")?,
-        int_attr(obj, "microsecond")?,
+        i32_attr(obj, "hour")?,
+        i32_attr(obj, "minute")?,
+        i32_attr(obj, "second")?,
+        i32_attr(obj, "microsecond")?,
     )
     .map_err(to_pyerr)?;
     if apply_tzinfo && attr::has(obj, c"tzinfo") {
@@ -168,8 +169,8 @@ pub fn read_date<'py>(
                 1,
             )?;
             let offset = tzinfo.call_method1("utcoffset", (obj,))?;
-            let seconds = offset.call_method0("total_seconds")?.extract::<f64>()?;
-            pyfields::apply_utcoffset(&mut dts, seconds as i32);
+            let seconds = offset.call_method0("total_seconds")?.extract()?;
+            pyfields::apply_utcoffset(&mut dts, seconds);
         }
     }
     Ok(Some((dts, true)))
@@ -255,9 +256,9 @@ pub fn with_time_object<R>(
         TimeKind::Timedelta => {
             if has_attrs(obj, &[c"days", c"seconds", c"microseconds"]) {
                 return f(&TimeObject::PyTimedelta {
-                    days: int_attr(obj, "days")?,
-                    seconds: int_attr(obj, "seconds")?,
-                    microseconds: int_attr(obj, "microseconds")?,
+                    days: i64_attr(obj, "days")?,
+                    seconds: i32_attr(obj, "seconds")?,
+                    microseconds: i32_attr(obj, "microseconds")?,
                 });
             }
         }
@@ -416,9 +417,12 @@ pub fn meta_from_tuple(obj: &Obj<'_>, from_pickle: bool) -> PyResult<DatetimeMet
     if !(2..=4).contains(&size) {
         return Err(to_pyerr(DatetimeError::MetadataTupleSize));
     }
-    let unit = text_or_bytes(&tuple.get_item(0)?)?;
-    let unit = unit.to_str()?.as_bytes();
-    let unit = kernel_meta::parse_datetime_unit_from_string(unit).map_err(to_pyerr)?;
+    let unit = tuple.get_item(0)?;
+    let unit = match unit.cast::<PyBytes>() {
+        Ok(bytes) => String::from_utf8(bytes.as_bytes().to_vec())?,
+        Err(_) => unit.cast::<PyString>()?.to_str()?.to_owned(),
+    };
+    let unit = kernel_meta::parse_datetime_unit_from_string(unit.as_bytes()).map_err(to_pyerr)?;
     let num = tuple.get_item(1)?.extract::<i64>()?;
     let mut den = None;
     if size == 3 {
@@ -448,11 +452,14 @@ pub fn meta_from_object(obj: &Obj<'_>) -> PyResult<DatetimeMeta> {
     if obj.is_instance_of::<PyTuple>() {
         return meta_from_tuple(obj, false);
     }
-    if !obj.is_instance_of::<PyBytes>() && !obj.is_instance_of::<PyString>() {
+    let text = if let Ok(bytes) = obj.cast::<PyBytes>() {
+        String::from_utf8(bytes.as_bytes().to_vec())?
+    } else if let Ok(text) = obj.cast::<PyString>() {
+        text.to_str()?.to_owned()
+    } else {
         return Err(to_pyerr(DatetimeError::InvalidMetadataObject));
-    }
-    let text = text_or_bytes(obj)?;
-    kernel_meta::convert_string_to_datetime_metadata(text.to_str()?.as_bytes())
+    };
+    kernel_meta::convert_string_to_datetime_metadata(text.as_bytes())
         .map(from_kernel)
         .map_err(to_pyerr)
 }

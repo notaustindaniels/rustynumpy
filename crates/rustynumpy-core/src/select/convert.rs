@@ -8,7 +8,7 @@ use crate::dtype::{DType, can_cast_types};
 use crate::error::{Error, Result};
 use crate::flags::{Casting, Order};
 use crate::raw::RawArray;
-use crate::transfer::{self, invalid_cast_error};
+use crate::transfer;
 
 /// An array that was converted if it had to be.
 pub(crate) enum Converted<'a> {
@@ -49,13 +49,15 @@ pub(crate) fn check_safe_cast(array: &RawArray, dtype: &DType) -> Result<()> {
     if can_cast_types(&array.dtype, dtype, Casting::Safe) {
         return Ok(());
     }
-    let is_scalar = array.ndim() == 0;
-    Err(invalid_cast_error(
-        &array.dtype,
-        dtype,
-        Casting::Safe,
-        is_scalar,
-    ))
+    let what = if array.ndim() == 0 {
+        "scalar"
+    } else {
+        "array data"
+    };
+    Err(Error::type_(format!(
+        "Cannot cast {what} from {:?} to {dtype:?} according to the rule 'safe'",
+        array.dtype
+    )))
 }
 
 /// Fails unless an array has one dimension.

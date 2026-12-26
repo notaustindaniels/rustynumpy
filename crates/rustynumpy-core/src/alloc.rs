@@ -131,7 +131,7 @@ impl Drop for Buffer {
 ///
 /// Dropping one releases any object references its elements hold. The Python
 /// extension takes it apart with [`Allocated::into_parts`] to build an `ndarray`;
-/// `Array` in the crate `rustynumpy` wraps it for Rust callers.
+/// [`Array`](crate::Array) wraps it for Rust callers.
 #[derive(Debug)]
 pub struct Allocated {
     raw: RawArray,
@@ -148,22 +148,17 @@ impl Allocated {
     /// Allocates without initialising. Elements that hold references start out
     /// zeroed, which every operation understands as "nothing here yet".
     pub fn uninit(shape: &[isize], dtype: DType, order: Order) -> Result<Allocated> {
-        Allocated::in_order(shape, dtype, order, false)
+        let strides = strides_for(shape, dtype.itemsize(), order);
+        Allocated::with_strides(shape, &strides, dtype, false)
     }
 
     /// Allocates an array of zeros: `0`, `0.0`, `False`, `""`, and the integer 0
     /// for objects.
     pub fn zeros(shape: &[isize], dtype: DType, order: Order) -> Result<Allocated> {
-        let out = Allocated::in_order(shape, dtype, order, true)?;
+        let strides = strides_for(shape, dtype.itemsize(), order);
+        let out = Allocated::with_strides(shape, &strides, dtype, true)?;
         // SAFETY: the array is freshly allocated and exclusively ours.
         unsafe { refs::zero_fill(&out.raw)? };
-        Ok(out)
-    }
-
-    fn in_order(shape: &[isize], dtype: DType, order: Order, zeroed: bool) -> Result<Allocated> {
-        let strides = strides_for(shape, dtype.itemsize(), order);
-        let mut out = Allocated::with_strides(shape, &strides, dtype, zeroed)?;
-        out.raw.set_order(order);
         Ok(out)
     }
 
@@ -178,13 +173,8 @@ impl Allocated {
     ) -> Result<Allocated> {
         let dtype = dtype.unwrap_or_else(|| prototype.dtype.clone());
         let shape = shape.unwrap_or(&prototype.shape);
-        match order_like(prototype, order, shape.len()) {
-            Order::Keep => {
-                let strides = strides_like(prototype, order, dtype.itemsize(), shape);
-                Allocated::with_strides(shape, &strides, dtype, false)
-            }
-            order => Allocated::uninit(shape, dtype, order),
-        }
+        let strides = strides_like(prototype, order, dtype.itemsize(), shape);
+        Allocated::with_strides(shape, &strides, dtype, false)
     }
 
     /// Allocates exactly the bytes a contiguous array of this shape needs. The

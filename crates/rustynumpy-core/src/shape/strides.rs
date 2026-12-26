@@ -4,7 +4,6 @@
 use super::axes::AxisList;
 use crate::dims::Dims;
 use crate::error::{Error, Result};
-use crate::flags::ArrayFlags;
 use crate::overlap::offset_bounds;
 use crate::raw::RawArray;
 use std::borrow::Borrow;
@@ -66,7 +65,7 @@ pub fn strides_fit(
     if !shape.contains(&0) {
         high = itemsize as isize;
         for (&len, &stride) in shape.iter().zip(strides) {
-            let reach = len.checked_sub(1).and_then(|n| stride.checked_mul(n));
+            let reach = stride.checked_mul(len - 1);
             let bound = match reach {
                 Some(..0) => &mut low,
                 _ => &mut high,
@@ -80,54 +79,28 @@ pub fn strides_fit(
     memory.start <= low && high <= memory.end
 }
 
-/// The bytes that `owner` extends over, counted from the first element of `array`.
-fn memory_of(owner: &RawArray, array: &RawArray) -> Range<isize> {
+/// The bytes that `owner` extends over, counted from the first element of `array`, for
+/// [`with_strides`].
+pub fn memory_of(owner: &RawArray, array: &RawArray) -> Range<isize> {
     let (low, high) = offset_bounds(&owner.shape, &owner.strides, owner.itemsize());
     let distance = owner.data.addr().wrapping_sub(array.data.addr()) as isize;
     distance.wrapping_add(low)..distance.wrapping_add(high)
 }
 
-/// Whether the elements of an array still are where `owner`, the array with the memory, has
-/// references. Another element of the owner has them at the same distance from its start.
-fn stays_on_references(array: &RawArray, strides: &[isize], owner: &RawArray) -> bool {
-    let is_whole_elements = |stride: isize| {
-        owner.flags.contains(ArrayFlags::OWNDATA) && stride % owner.itemsize() as isize == 0
-    };
-    let mut axes = array.shape.iter().zip(&array.strides).zip(strides);
-    array.size() == 0
-        || axes.all(|((&len, &old), &new)| len == 1 || new == old || is_whole_elements(new))
-}
-
-/// What `arr.strides = strides` makes of an array (`array_strides_set`). Its elements may not
-/// leave the memory of `owner`, the array at the end of the chain of bases, or if that has a
-/// buffer as its base the bytes of the `buffer`, which are counted from the first element.
-///
-/// NumPy takes any bytes that elements get to for references, which this refuses.
-pub fn with_strides(
-    array: &RawArray,
-    strides: &[isize],
-    owner: &RawArray,
-    buffer: Option<Range<isize>>,
-) -> Result<RawArray> {
+/// The view that `arr.strides = strides` makes out of an array (`array_strides_set`). It may
+/// not leave `memory`, which is that of the object at the end of the chain of bases: an array,
+/// see [`memory_of`], or a buffer.
+pub fn with_strides(array: &RawArray, strides: &[isize], memory: Range<isize>) -> Result<RawArray> {
     if strides.len() != array.ndim() {
         return Err(Error::value(format!(
             "strides must be  same length as shape ({})",
             array.ndim()
         )));
     }
-    let memory = buffer.unwrap_or_else(|| memory_of(owner, array));
     if !strides_fit(&array.shape, strides, array.itemsize(), memory) {
         return Err(Error::value(
             "strides is not compatible with available memory",
         ));
     }
-    if array.dtype.has_refs() && !stays_on_references(array, strides, owner) {
-        return Err(Error::value(
-            "strides is not compatible with the references in memory",
-        ));
-    }
-    let mut layout = array.clone();
-    layout.strides = Dims::from_slice(strides);
-    layout.update_flags();
-    Ok(layout)
+    Ok(array.with_layout(&array.shape, strides))
 }

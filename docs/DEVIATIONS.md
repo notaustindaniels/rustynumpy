@@ -33,6 +33,8 @@ purpose.
   OpenBLAS's search for the largest number of a column goes wrong and NumPy may call the
   matrix singular or return ordinary numbers. Only products with at least 192³ multiplications use threads;
   `RNP_NUM_THREADS`, `OPENBLAS_NUM_THREADS` or `OMP_NUM_THREADS` limit their number.
+* **`fmax` and `fmin` of zeros with different signs** always return the second one. In NumPy
+  it depends on the length of the array.
 * **Stray floating-point warnings** of NumPy are missing, for example an "overflow" in
   `np.fft.fft` of infinite numbers that comes from the vectorisation of the C++ code, or an
   "invalid value" in products of matrices with infinities that comes from the padding in
@@ -64,16 +66,6 @@ The port raises an exception or returns something sensible instead.
 * `np.einsum('ii->i', np.ones((0, 3)))` raises a `ValueError` and does not return three
   numbers from somewhere in memory, nor does it if a letter stands for axes of length 0 and
   1. A letter may occur more than 127 times in the subscripts.
-* Arrays do not leave the memory that they are made for. `np.ndarray(...)` with a negative
-  offset, with strides for an empty buffer or with strides and lengths that overflow,
-  `a.strides = ...` beyond the ends of the memory, a negative length behind a zero in
-  `a.resize`, and `-1` as the number of elements without a size raise exceptions. So do
-  references to objects in foreign memory (also in `np.memmap` and `np.rec.fromstring`),
-  strides that do not end at references, and an `__array_finalize__` that exchanges the memory
-  of a new array.
-* `np.stack` and `np.dstack` of matrices, from which `np.matrix` removes the new axis again,
-  either fail as in NumPy or have the right values. NumPy can write to other memory.
-* `flags.writebackifcopy = False` keeps the memory of a view alive.
 * `np.fft.irfft`, `hfft`, `irfft2` and `irfftn` along an axis without elements give zeros
   and do not read what is behind the array.
 * `np.vecmat` of complex numbers respects the strides of its output, for example with
@@ -118,9 +110,6 @@ The port raises an exception or returns something sensible instead.
   array has no elements. With buffers, `index` is that of the first element in them, as
   `multi_index` is in NumPy. An iterator with `delay_bufalloc` cannot be used before its
   `reset()`, and if an element cannot be converted, those that follow it keep their values.
-  New outputs with a dtype like `('i4', 5)` are written completely. If the loop has a single
-  step, NumPy can fail, or write only the first of the five numbers and leave the others as they
-  are in memory.
 * `arr.flat[True]`, the current element, raises an `IndexError` behind the last one. Numbers
   other than 0, 1 and 2 are no `mode` for `np.take`, `np.put` and the like.
 * Lengths that do not fit into an integer raise an exception. In NumPy, `np.arange(2**63)` is an
@@ -139,8 +128,6 @@ NumPy's other mistakes are repeated if somebody could rely on them, for example 
   and `.npz` without objects are the same in both.
 * `np.show_config()` describes the Rust build. `rustynumpy.__version__` is the version of
   NumPy, and `rustynumpy.__rustynumpy_version__` that of the port.
-* While an array is being transposed, `__array_finalize__` sees the strides that the result
-  is going to have. In NumPy, they are those of an array without gaps.
 * If several comparisons or additions of an object array fail, only the first exception is
   raised, and the loop stops there. NumPy may go on.
 * Names and titles of fields are always plain `str` objects. NumPy keeps those of subclasses,

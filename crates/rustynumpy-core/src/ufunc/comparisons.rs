@@ -44,15 +44,13 @@ pub(super) fn register(ufunc: &mut Ufunc) {
             .method_for(&[class, class, BOOL])
             .and_then(|method| method.func);
         for classes in [[class, PY_INT, BOOL], [PY_INT, class, BOOL]] {
-            let method = ArrayMethod {
+            ufunc.add_method(ArrayMethod {
                 flags: LoopFlags::NO_FP_ERRORS,
                 resolve,
                 func,
                 inspect: Some(inspect),
                 ..ArrayMethod::new("templated_pyint_to_integers_comparisons", 2, &classes)
-            };
-            // SAFETY: the loop compares elements of the dtype that `resolve` gives to both.
-            unsafe { ufunc.add_method(method) };
+            });
         }
     }
     // Two Python integers are compared by Python.

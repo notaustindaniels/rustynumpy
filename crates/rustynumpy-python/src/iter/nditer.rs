@@ -6,10 +6,9 @@ use crate::array::{assign, object};
 use crate::descr::construct::optional_descr;
 use crate::docs;
 use crate::prelude::*;
-use crate::support::binop::class_among;
+use crate::support::binop::priority;
 use crate::support::convert::{
-    c_int_arg, casting_arg, int_arg, is_sequence, optional_shape_arg, order_arg, parsed_int,
-    parsed_ssize,
+    c_int_arg, casting_arg, int_arg, optional_shape_arg, order_arg, parsed_int, parsed_ssize,
 };
 use crate::support::docs::document;
 use crate::support::{Instance, StaticType, leak_table, runtime_warning};
@@ -222,6 +221,26 @@ impl Iterator {
     }
 }
 
+/// The class of new arrays, which is that of the most important input
+/// (`npyiter_get_priority_subtype`). `None` stands for the base class.
+pub fn priority_class<'a, 'py: 'a>(
+    inputs: impl IntoIterator<Item = &'a Arr<'py>>,
+) -> Option<Bound<'py, PyType>> {
+    let mut found = None;
+    let mut highest = 0.0;
+    for array in inputs {
+        if array.is_base_class() {
+            continue;
+        }
+        let priority = priority(array.as_any(), 0.0);
+        if priority > highest {
+            highest = priority;
+            found = Some(array.get_type());
+        }
+    }
+    found
+}
+
 /// Makes an array of what an iterator has allocated for an output.
 pub fn output<'py>(
     py: Python<'py>,
@@ -245,10 +264,9 @@ fn finish_operands<'py>(
     arrays: &[Option<Arr<'py>>],
     flags: &[OpFlags],
 ) -> PyResult<Vec<Py<PyArray>>> {
-    // New arrays get the class of the most important input.
     let inputs = arrays.iter().enumerate();
     let class =
-        class_among(inputs.filter_map(|(i, array)| array.as_ref().filter(|_| iter.is_read(i))));
+        priority_class(inputs.filter_map(|(i, array)| array.as_ref().filter(|_| iter.is_read(i))));
     let mut operands = Vec::with_capacity(arrays.len());
     for (i, array) in arrays.iter().enumerate() {
         let kind = iter.operand_kind(i);
@@ -712,7 +730,8 @@ unsafe fn dealloc(py: Python<'_>, slf: *mut ffi::PyObject) {
     unsafe { Instance::<State>::dealloc(py, slf) }
 }
 
-fn reset<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
+fn reset<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
+    args.none("nditer.reset")?;
     with_open(slf, |this| {
         this.iter.reset().or_raise()?;
         this.rewind();
@@ -722,7 +741,8 @@ fn reset<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
     Ok(slf.py().None().into_bound(slf.py()))
 }
 
-fn copy<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
+fn copy<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
+    args.none("nditer.copy")?;
     let py = slf.py();
     let copied = with_open(slf, |this| {
         Ok(Iterator {
@@ -749,7 +769,8 @@ fn copy<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
     Ok(object)
 }
 
-fn iternext<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
+fn iternext<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
+    args.none("nditer.iternext")?;
     let py = slf.py();
     let more = match &mut *borrow(slf)? {
         Some(this) if !this.closed && !this.finished => {
@@ -785,7 +806,8 @@ fn remove_axis<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> 
     })
 }
 
-fn remove_multi_index<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
+fn remove_multi_index<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
+    args.none("nditer.remove_multi_index")?;
     change(slf, |iter| {
         // Whether this is possible does not matter.
         let _ = iter.remove_multi_index();
@@ -793,11 +815,13 @@ fn remove_multi_index<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
     })
 }
 
-fn enable_external_loop<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
+fn enable_external_loop<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
+    args.none("nditer.enable_external_loop")?;
     change(slf, NdIter::enable_external_loop)
 }
 
-fn debug_print<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
+fn debug_print<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
+    args.none("nditer.debug_print")?;
     let text = match &*borrow(slf)? {
         Some(this) if !this.closed => this.iter.debug_string(),
         _ => String::from("Iterator: (nil)\n"),
@@ -808,7 +832,8 @@ fn debug_print<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
     Ok(slf.py().None().into_bound(slf.py()))
 }
 
-fn enter<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
+fn enter<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
+    args.none("nditer.__enter__")?;
     match &*borrow(slf)? {
         Some(this) if !this.closed => Ok(slf.clone()),
         _ => Err(PyRuntimeError::new_err(
@@ -817,16 +842,17 @@ fn enter<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
     }
 }
 
-fn close<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
+fn exit<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
+    args.no_keywords("nditer.__exit__")?;
     if let Some(this) = &mut *borrow(slf)? {
         this.close(slf.py())?;
     }
     Ok(slf.py().None().into_bound(slf.py()))
 }
 
-fn exit<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    args.no_keywords("nditer.__exit__")?;
-    close(slf)
+fn close<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
+    args.none("nditer.close")?;
+    exit(slf, args)
 }
 
 fn next<'py>(slf: &Obj<'py>) -> PyResult<Option<Obj<'py>>> {
@@ -910,7 +936,8 @@ fn set_multi_index(slf: &Obj<'_>, value: Option<&Obj<'_>>) -> PyResult<()> {
         if !iter.has_multi_index() {
             return Err(no_multi_index());
         }
-        if !is_sequence(value) {
+        // SAFETY: a plain check.
+        if unsafe { ffi::PySequence_Check(value.as_ptr()) } == 0 {
             return Err(PyValueError::new_err(
                 "multi_index must be set with a sequence",
             ));
@@ -1039,9 +1066,14 @@ enum Key {
 }
 
 fn key(key: &Obj<'_>, nop: usize, bad_step: &'static str) -> PyResult<Key> {
-    // SAFETY: a check of a live object.
-    let is_index = unsafe { ffi::PyIndex_Check(key.as_ptr()) != 0 };
-    if key.is_instance_of::<PyInt>() || (is_index && !is_sequence(key)) {
+    // SAFETY: plain checks.
+    let (is_index, is_sequence) = unsafe {
+        (
+            ffi::PyIndex_Check(key.as_ptr()) != 0,
+            ffi::PySequence_Check(key.as_ptr()) != 0,
+        )
+    };
+    if key.is_instance_of::<PyInt>() || (is_index && !is_sequence) {
         return int_arg(key).map(Key::Item);
     }
     let Ok(slice) = key.cast::<PySlice>() else {
@@ -1083,7 +1115,9 @@ fn assign_subscript(slf: &Obj<'_>, index: &Obj<'_>, value: Option<&Obj<'_>>) -> 
         )? {
             Key::Item(i) => this.assign(slf, this.operand_index(i)?, i, value),
             Key::Slice(range) => {
-                if !is_sequence(value) || value.len()? != range.len() {
+                // SAFETY: a plain check.
+                let is_sequence = unsafe { ffi::PySequence_Check(value.as_ptr()) } != 0;
+                if !is_sequence || value.len()? != range.len() {
                     return Err(PyValueError::new_err(
                         "Wrong size to assign to iterator slice",
                     ));
@@ -1121,17 +1155,16 @@ pub fn init(py: Python<'_>) -> PyResult<()> {
                     mp_ass_subscript: Some(slot!(assign PyAny, assign_subscript)),
                 }]);
                 let methods = methods!(PyAny {
-                    "remove_axis" => remove_axis,
-                    "__exit__" => exit,
-                } none {
                     "reset" => reset,
                     "copy" => copy,
                     "__copy__" => copy,
                     "iternext" => iternext,
+                    "remove_axis" => remove_axis,
                     "remove_multi_index" => remove_multi_index,
                     "enable_external_loop" => enable_external_loop,
                     "debug_print" => debug_print,
                     "__enter__" => enter,
+                    "__exit__" => exit,
                     "close" => close,
                 });
                 t.tp_methods = document(methods, docs::NDITER);

@@ -1,9 +1,6 @@
 # rustynumpy
 
-[NumPy](https://numpy.org) 2.5.3 with its C, C++, Cython and Fortran code rewritten in Rust: as a
-Python package, and as a library for Rust programs.
-
-## For Python
+[NumPy](https://numpy.org) 2.5.3 with its C, C++, Cython and Fortran code rewritten in Rust.
 
 ```python
 import rustynumpy as np
@@ -28,26 +25,6 @@ What is missing:
 It is tested with CPython 3.13 on 64-bit Linux with x86 processors. Nothing else has been
 tried yet.
 
-## For Rust
-
-```rust
-use rustynumpy as np;
-use rustynumpy::prelude::*;
-
-let a = np::arange(12)?.reshape((3, 4))?;
-let b = &a * 0.5 + 1;
-println!("{}", b.mean(np::axis(0).keepdims(true))?); // [[3.  3.5 4.  4.5]]
-```
-
-The crate has the functions of NumPy in safe Rust, with the same dtypes, results and error
-messages, and does not need Python. Its [README](crates/rustynumpy/README.md) shows how to
-say in Rust what one writes in Python. It is not on crates.io yet:
-
-```toml
-[dependencies]
-rustynumpy = { git = "https://github.com/notaustindaniels/rustynumpy" }
-```
-
 ## Building
 
 You need Rust 1.89 or newer and Python 3.12 or newer.
@@ -70,7 +47,7 @@ python tools/dev.py python -c "import rustynumpy as np; print(np.arange(3))"
 | `crates/rnp-*` | numeric kernels without arrays: mathematics, sorting, FFTs, BLAS and LAPACK, random numbers, printing and parsing numbers, dates, text |
 | `crates/rustynumpy-core` | the array engine: dtypes, casts, iteration, ufuncs, indexing, `einsum`, ... It knows nothing of Python |
 | `crates/rustynumpy-python` | the extension module with `ndarray`, `dtype`, scalars and ufuncs for CPython |
-| `crates/rustynumpy` | the library for Rust programs |
+| `crates/rustynumpy` | NumPy for Rust programs, in safe Rust and without Python ([README](crates/rustynumpy/README.md)); some areas are still empty |
 | `python/rustynumpy` | NumPy's Python files, with few changes ([VENDORED.md](python/rustynumpy/VENDORED.md)) |
 
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains the design,
@@ -88,8 +65,7 @@ python tools/numpy_tests.py compare                     # why tests fail that pa
 
 With NumPy 2.5.3 installed, `tests/differential/compare.py` runs the same code with both
 packages and reports every difference, for code that you type, that was wrong once, or that
-it makes up. `tests/differential/objects.py` compares the names, signatures and documentation
-of all public objects, and `tools/benchmark.py` the speed.
+it makes up. `tools/benchmark.py` compares their speed.
 
 ## Licence
 

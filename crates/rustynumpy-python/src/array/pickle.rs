@@ -5,14 +5,15 @@ use super::convert::bytes_of;
 use super::creation::is_fortran;
 use super::ctors::{Layout, Options, allocate};
 use super::methods::forward;
-use super::shape::transposed;
+use super::shape::permuted;
 use super::{NewArray, element, new_array, swap_contents};
 use crate::prelude::*;
-use crate::support::convert::{int_sequence, is_sequence, parsed_int, shape_arg};
+use crate::support::convert::{int_sequence, shape_arg};
 use crate::support::type_name_of;
 use pyo3::exceptions::{PyMemoryError, PyTypeError, PyValueError};
 use rustynumpy_core::alloc::sorted_stride_perm;
 use rustynumpy_core::dtype::{ByteOrder, ByteOrderChange, ItemFlags};
+use rustynumpy_core::raw::strides_for;
 use rustynumpy_core::transfer;
 
 /// Whether the elements are pickled one by one, as a list of objects.
@@ -40,7 +41,7 @@ pub fn reduce<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
 /// not copied if possible.
 pub fn reduce_ex<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let [protocol] = args.exactly("ndarray.__reduce_ex__")?;
-    let protocol = parsed_int(protocol)?;
+    let protocol: i32 = protocol.extract()?;
     let dtype = slf.dtype();
     if protocol >= 5
         && !dtype.has_refs()
@@ -61,11 +62,10 @@ fn reduce_to_buffer<'py>(slf: &Arr<'py>) -> PyResult<Option<Obj<'py>>> {
     let (order, contiguous, positions) = if flags.contains(ArrayFlags::C_CONTIGUOUS) {
         ("C", slf.clone(), None)
     } else if flags.contains(ArrayFlags::F_CONTIGUOUS) {
-        ("F", transposed(slf, None)?, None)
+        ("F", permuted(slf, None)?, None)
     } else {
         let perm = sorted_stride_perm(slf.strides());
-        let axes: Dims = perm.iter().map(|&axis| axis as isize).collect();
-        let array = transposed(slf, Some(&axes))?;
+        let array = permuted(slf, Some(&perm))?;
         if !array.flags().contains(ArrayFlags::C_CONTIGUOUS) {
             return Ok(None);
         }
@@ -106,56 +106,55 @@ struct State<'py> {
 impl<'py> State<'py> {
     fn new(args: &Args<'_, 'py>) -> PyResult<State<'py>> {
         let [state] = args.exactly("ndarray.__setstate__")?;
-        if !is_sequence(state) || state.is_instance_of::<PyBytes>() {
+        let expected =
+            |what: String| PyTypeError::new_err(format!("__setstate__() argument 1{what}"));
+        // SAFETY: a plain check.
+        let is_sequence = unsafe { ffi::PySequence_Check(state.as_ptr()) != 0 }
+            && !state.is_instance_of::<PyBytes>();
+        if !is_sequence {
             let found = if state.is_none() {
                 "None".to_string()
             } else {
                 type_name_of(state)
             };
-            return Err(unexpected(format!(" must be 4-item sequence, not {found}")));
+            return Err(expected(format!(" must be 4-item sequence, not {found}")));
         }
         let len = state.len()?;
-        // Pickles without a version number are older. NumPy tries that format as well if
-        // something else is wrong, and complains about it.
-        if len == 5
-            && let Ok(version) = parsed_int(&state.get_item(0)?)
-            && let Ok(state) = State::items(state, 1, version)
-        {
-            return Ok(state);
-        }
-        if len != 4 {
-            return Err(unexpected(format!(
-                " must be sequence of length 4, not {len}"
-            )));
-        }
-        State::items(state, 0, 0)
-    }
-
-    /// Takes the items of a sequence apart after the first ones.
-    fn items(state: &Obj<'py>, first: usize, version: i32) -> PyResult<State<'py>> {
+        // Pickles without a version number are older.
+        let first = match len {
+            5 => 1,
+            4 => 0,
+            _ => {
+                return Err(expected(format!(
+                    " must be sequence of length 4, not {len}"
+                )));
+            }
+        };
         let item = |i: usize| state.get_item(first + i);
         let wrong = |i: usize, class: &str, found: &Obj<'py>| {
-            unexpected(format!(
-                ", item {i} must be {class}, not {}",
+            expected(format!(
+                ", item {} must be {class}, not {}",
+                first + i,
                 type_name_of(found)
             ))
         };
+        let (shape, descr) = (item(0)?, item(1)?);
         Ok(State {
-            version,
-            shape: item(0)?
+            version: if first == 1 {
+                state.get_item(0)?.extract()?
+            } else {
+                0
+            },
+            shape: shape
                 .cast_into()
                 .map_err(|err| wrong(0, "tuple", &err.into_inner()))?,
-            descr: item(1)?
+            descr: descr
                 .cast_into()
                 .map_err(|err| wrong(1, full_name!(".dtype"), &err.into_inner()))?,
-            fortran: parsed_int(&item(2)?)? != 0,
+            fortran: item(2)?.extract::<i32>()? != 0,
             data: item(3)?,
         })
     }
-}
-
-fn unexpected(what: String) -> PyErr {
-    PyTypeError::new_err(format!("__setstate__() argument 1{what}"))
 }
 
 /// `ndarray.__setstate__((version, shape, dtype, is_fortran, data))`
@@ -239,13 +238,13 @@ pub fn setstate<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>>
         if aligned && !swapped && content.len() > 1000 {
             // The array uses the memory of the pickled bytes, which nobody else has.
             let order = if fortran { Order::F } else { Order::C };
-            let memory = RawArray::scalar(content.as_ptr().cast_mut(), dtype);
+            let strides = strides_for(&shape, dtype.itemsize(), order);
             let how = NewArray {
                 base: Some(data.clone()),
                 ..NewArray::default()
             };
             // SAFETY: the bytes object stays alive as the base of the array.
-            unsafe { new_array(&descr, &memory.with_order(&shape, order), how)? }
+            unsafe { new_array(&descr, &shape, &strides, content.as_ptr().cast_mut(), how)? }
         } else {
             let native = if swapped {
                 dtype.new_byteorder(ByteOrderChange::Native)

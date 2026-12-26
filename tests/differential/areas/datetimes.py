@@ -21,6 +21,42 @@ OBJECTS = [
     "np.datetime64('2020-03-04T05:06')", "np.datetime64(5, '25us')", "np.timedelta64(5, 'D')",
     "np.timedelta64(7, 'M')", "np.timedelta64(100, 'ms')", "np.timedelta64(3)",
 ]  # fmt: skip
+# Whatever has the attributes of a date or a duration is one. These have them.
+CIVIL = {
+    "year": ["2020", "2019", "-5", "1", "2**31"], "month": ["1", "2", "12", "2**32 + 1"], "day": ["1", "28", "29", "31"],
+    "hour": ["0", "23"], "minute": ["0", "59"], "second": ["0", "59"], "microsecond": ["0", "999999", "5"],
+}  # fmt: skip
+SPAN = {"days": ["0", "3", "-7", "2**31", "2**62"], "seconds": ["0", "5", "-60", "2**31", "2**32 + 5"], "microseconds": ["0", "7", "10**6", "-2**31 - 1"]}
+WRONG_NUMBERS = ["2**70", "'5'", "None", "1.5", "-1", "0", "60", "True", "np.int8(3)", "10**7"]
+ZONES = [
+    "None", "datetime.timezone.utc", "datetime.timezone(datetime.timedelta(seconds=30, microseconds=5))", "5",
+    *(f"types.SimpleNamespace(utcoffset=lambda _: {offset})"
+      for offset in ["None", "5", "datetime.timedelta(1, 5)", "datetime.timedelta(-400)",
+                     *(f"types.SimpleNamespace(total_seconds=lambda: {seconds})" for seconds in ["5.7e4", "'a'", "2**40", "-10**6", "np.nan"])]),
+]  # fmt: skip
+
+
+def imitation(rng):
+    """An object with the attributes of a date, a time or a duration."""
+    fields = rng.choice([CIVIL, CIVIL, SPAN])
+    attributes = {name: rng.choice(values) for name, values in fields.items()}
+    if fields is CIVIL and rng.random() < 0.5:
+        attributes["tzinfo"] = rng.choice(ZONES)
+    if rng.random() < 0.3:
+        attributes[rng.choice(list(fields))] = rng.choice(WRONG_NUMBERS)
+    if rng.random() < 0.2:
+        del attributes[rng.choice(list(fields))]
+    return f"types.SimpleNamespace({', '.join(f'{name}={value}' for name, value in attributes.items())})"
+
+
+def convertible(rng):
+    """An object that may become a date, a time or a duration."""
+    return rng.choice(OBJECTS) if rng.random() < 0.9 else imitation(rng)
+
+
+def value(rng):
+    """Such an object, or an array."""
+    return convertible(rng) if rng.random() < 0.8 else rng.choice(ARRAYS)
 ARRAYS = [
     "np.array('2020', 'M8[D]')", "np.array(5, 'm8[h]')", "np.array(5)", "np.array('2020-01')", "np.array([1, 2])", "[]", "()",
     "np.array('2020', '>M8[ms]')", "np.array(['2020'], 'M8')",
@@ -139,7 +175,7 @@ def operand(rng, kinds, shape):
     if rng.random() < 0.25:
         return scalar(rng, kind)
     if rng.random() < 0.05:
-        return rng.choice([rng.choice(OBJECTS + ARRAYS), repr(date(rng))])
+        return rng.choice([value(rng), repr(date(rng))])
     return array(rng, kind, v.broadcastable(rng, shape))
 
 
@@ -150,13 +186,13 @@ def construction(rng):
     chosen = rng.random()
     if chosen < 0.35:
         name = rng.choice(["datetime64", "datetime64", "timedelta64"])
-        value = repr(date(rng)) if name == "datetime64" and rng.random() < 0.7 else rng.choice(OBJECTS + ARRAYS)
-        return f"np.{name}({value}{rng.choice(['', '', f', {meta(rng)}', f', {meta(rng)}'])})"
+        argument = repr(date(rng)) if name == "datetime64" and rng.random() < 0.7 else value(rng)
+        return f"np.{name}({argument}{rng.choice(['', '', f', {meta(rng)}', f', {meta(rng)}'])})"
     if chosen < 0.5:
         return f"np.{rng.choice(['datetime64', 'timedelta64'])}({integer(rng)}, {meta(rng)})"
     if chosen < 0.8:
         # The unit is found from the elements.
-        elements = [rng.choice([repr(date(rng)), rng.choice(OBJECTS), scalar(rng)]) for _ in range(rng.randint(1, 3))]
+        elements = [rng.choice([repr(date(rng)), convertible(rng), scalar(rng)]) for _ in range(rng.randint(1, 3))]
         if rng.random() < 0.5:
             elements = [repr(date(rng)) for _ in elements]
         wanted = v.mostly(rng, ["'M8'", f"'M8[{rng.choice(UNITS)}]'", "'datetime64'"], ["'m8'", repr(dtype(rng)), "None"], 0.3)
@@ -167,7 +203,7 @@ def construction(rng):
         return f"np.dtype({name + '[' + unit(rng, 0.4) + ']'!r})"
     if chosen < 0.95:
         return f"np.dtype(({rng.choice(['np.datetime64', chr(39) + 'm8' + chr(39)])}, {meta(rng)}))"
-    return f"a = {array(rng, 'Mm', v.shape(rng, 1, 3))}\na[...] = {rng.choice(OBJECTS + ARRAYS)}"
+    return f"a = {array(rng, 'Mm', v.shape(rng, 1, 3))}\na[...] = {value(rng)}"
 
 
 def units(rng):
@@ -366,12 +402,14 @@ def printing(rng):
         a = v.mostly(rng, [array(rng, "M", shape), scalar(rng, "M")], [a, rng.choice(OBJECTS)], 0.05)
         zones = [
             "'naive'", "'UTC'", "'local'", "datetime.timezone.utc", "datetime.timezone(datetime.timedelta(hours=5, minutes=30))",
-            "datetime.timezone(datetime.timedelta(hours=-11, seconds=-7))",
+            "datetime.timezone(datetime.timedelta(hours=-11, seconds=-7))", "zoneinfo.ZoneInfo('Europe/London')",
         ]  # fmt: skip
+        result = v.mostly(rng, ["date.replace(minute=17)", "date + datetime.timedelta(days=date.day)"], ["None", "5", "1 / 0", "date.date()"], 0.3)
+        unusual_zone = f"type('Zone', (datetime.tzinfo,), {{'fromutc': lambda self, date: {result}}})()"
         options = v.keywords(
             rng,
             unit=(0.6, v.mostly(rng, ["'auto'", "'auto'", "None", repr(rng.choice(UNITS))], [repr(unit(rng)), "b's'", "3"])),
-            timezone=(0.4, v.mostly(rng, zones, ["'utc'", "None", "b'UTC'", "1"])),
+            timezone=(0.4, v.mostly(rng, zones, ["'utc'", "None", "b'UTC'", "1", unusual_zone, unusual_zone], 0.2)),
             casting=(0.4, v.mostly(rng, CASTING, ["'x'", "None"], 0.05)),
         )
         return f"np.datetime_as_string({a}{options})"
@@ -483,5 +521,5 @@ def business_days(rng):
 def case(rng):
     makers = [construction, units, arithmetic, functions, casts, arange, printing, local_time, business_days]
     text = rng.choices(makers, [5, 2, 5, 3, 5, 2, 4, 1, 5])[0](rng)
-    imports = [name for name in ("copy", "datetime", "os", "pickle", "time") if f"{name}." in text.replace("np.datetime", "")]
+    imports = [name for name in ("copy", "datetime", "os", "pickle", "time", "types", "zoneinfo") if f"{name}." in text.replace("np.datetime", "")]
     return "".join(f"import {name}\n" for name in imports) + text

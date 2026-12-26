@@ -44,21 +44,6 @@ pub fn invalid_cast_error(from: &DType, to: &DType, casting: Casting, scalar: bo
     }
 }
 
-/// The error for values of a dtype that no dtype of a class is made for
-/// (`PyArray_CastDescrToDType`).
-#[cold]
-pub fn no_instance_error(from: &DType, class: &Bound<'_, PyType>) -> PyErr {
-    let texts = PyDescr::from_dtype(class.py(), from).str();
-    match texts.and_then(|from| Ok((from, class.str()?))) {
-        Ok((from, class)) => PyTypeError::new_err(format!(
-            "cannot cast dtype {} to {}.",
-            from.to_string_lossy(),
-            class.to_string_lossy()
-        )),
-        Err(err) => err,
-    }
-}
-
 /// The class of Python numbers that adapt to the arrays they are combined with
 /// (NEP 50), `None` for everything else, including instances of subclasses.
 #[inline]
@@ -181,19 +166,18 @@ pub fn min_scalar_type<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<O
 
 /// `result_type(*arrays_and_dtypes)`
 pub fn result_type<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
+    args.no_keywords("result_type")?;
     if args.positional.is_empty() {
         return Err(PyValueError::new_err(
             "at least one array or dtype is required",
         ));
     }
     let (mut arrays, mut dtypes) = (Vec::new(), Vec::new());
-    let is_alone = args.positional.len() == 1;
     for obj in args.positional {
         if let Ok(array) = obj.cast::<PyArray>() {
             arrays.push(OpType::Concrete(array.dtype().clone()));
         } else if scalar::is_scalar(obj) || is_python_number(obj) {
-            // A number on its own has the dtype of an array with it, which depends on its value.
-            arrays.push(match weak_class(obj).filter(|_| !is_alone) {
+            arrays.push(match weak_class(obj) {
                 Some(DTypeClass::PyInt) => OpType::PyInt,
                 Some(DTypeClass::PyFloat) => OpType::PyFloat,
                 Some(DTypeClass::PyComplex) => OpType::PyComplex,

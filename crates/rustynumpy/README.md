@@ -84,8 +84,8 @@ And a few things are easy to miss:
 * `1 / 2` is 0 in Rust before any array sees it.
 * A single `bool` is not accepted as an array or index: in Python, `a[True]` or `a + (x == y)`
   are mostly mistakes. It can be stored: `mask.set(0, true)?`.
-* Warnings like "divide by zero encountered" go nowhere until the program says where to, with
-  [`warnings::set_handler`]. [`errstate`] makes errors out of them.
+* Warnings like "divide by zero encountered" are off. [`warnings::set_handler`] turns them on, and
+  [`errstate`] makes errors out of them.
 * `np::array([])` does not say what is missing in it; write `np::zeros(0, ())?`.
 * Arrays of Python objects do not exist.
 

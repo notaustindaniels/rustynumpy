@@ -2,12 +2,10 @@
 //! (`conversion_utils.c`).
 
 use crate::prelude::*;
-use crate::support::{View, type_name_of, warn_with};
+use crate::support::{type_name_of, warn_with};
 use pyo3::exceptions::{PyOverflowError, PyTypeError, PyValueError};
-use pyo3::types::PyInt;
 use rustynumpy_core::dims::MAXDIMS;
 use rustynumpy_core::dtype::ByteOrderChange;
-pub use rustynumpy_core::flags::CopyMode;
 use rustynumpy_core::flags::{ClipMode, CorrelateMode, SearchSide, SortFlags};
 use std::ffi::{c_long, c_longlong};
 
@@ -142,6 +140,17 @@ pub fn dimension(obj: &Obj<'_>) -> PyResult<isize> {
     })
 }
 
+/// The number of characters of a `str` or bytes of a `bytes`. A subclass can define another length
+/// with `__len__`.
+pub fn text_len(obj: &Obj<'_>) -> Option<usize> {
+    if let Ok(bytes) = obj.cast::<PyBytes>() {
+        return Some(bytes.as_bytes().len());
+    }
+    let text = obj.cast::<PyString>().ok()?;
+    // SAFETY: a live `str`, for which this does not fail.
+    Some(unsafe { ffi::PyUnicode_GetLength(text.as_ptr()) } as usize)
+}
+
 /// A string from code points, which can include surrogates.
 pub fn string_from_ucs4<'py>(py: Python<'py>, text: &[u32]) -> PyResult<Obj<'py>> {
     // SAFETY: returns a new string or fails.
@@ -162,30 +171,13 @@ pub fn short_repr(obj: &Obj<'_>) -> PyResult<String> {
     })
 }
 
-/// Whether the type of an object has the C function for items with a number
-/// (`PySequence_Check`), which says little about the object.
-pub fn is_sequence(obj: &Obj<'_>) -> bool {
-    // SAFETY: a check of a live object.
-    unsafe { ffi::PySequence_Check(obj.as_ptr()) != 0 }
-}
-
-/// The number of items (`PySequence_Size`). Mappings do not have one.
-pub fn sequence_len(obj: &Obj<'_>) -> PyResult<usize> {
-    // SAFETY: called with a live object. The result is negative if there is an exception.
-    let len = unsafe { ffi::PySequence_Size(obj.as_ptr()) };
-    usize::try_from(len).map_err(|_| PyErr::fetch(obj.py()))
-}
-
-/// An item (`PySequence_GetItem`).
-pub fn sequence_item<'py>(obj: &Obj<'py>, i: isize) -> PyResult<Obj<'py>> {
-    // SAFETY: returns a new reference or fails.
-    unsafe { Bound::from_owned_ptr_or_err(obj.py(), ffi::PySequence_GetItem(obj.as_ptr(), i)) }
-}
-
 /// The items of a sequence argument, or `None` for a single integer.
 pub fn sequence_items<'py>(obj: &Obj<'py>) -> Option<FastSequence<'py>> {
-    if obj.is_exact_instance_of::<PyInt>() || !is_sequence(obj) {
-        return None;
+    // SAFETY: plain C API calls on live objects.
+    unsafe {
+        if ffi::PyLong_CheckExact(obj.as_ptr()) != 0 || ffi::PySequence_Check(obj.as_ptr()) == 0 {
+            return None;
+        }
     }
     // Objects that merely look like sequences are treated as integers.
     FastSequence::new(obj, c"expected a sequence of integers or a single integer.").ok()
@@ -352,6 +344,14 @@ pub fn bool_arg(obj: Option<&Obj<'_>>, default: bool) -> PyResult<bool> {
 #[inline]
 pub fn optional_bool_arg(obj: Option<&Obj<'_>>, default: bool) -> PyResult<bool> {
     bool_arg(obj.filter(|obj| !obj.is_none()), default)
+}
+
+/// `NPY_COPYMODE`, the `copy=` argument.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum CopyMode {
+    Never,
+    Always,
+    IfNeeded,
 }
 
 /// `PyArray_CopyConverter`
@@ -690,13 +690,26 @@ pub struct Chunk<'py> {
 /// released right away; NumPy relies on the exporter not moving its memory while
 /// `base` is alive.
 fn borrow<'py>(obj: &Obj<'py>, flags: std::ffi::c_int, base: Obj<'py>) -> PyResult<Chunk<'py>> {
-    let (view, writeable) = View::writeable_or_not(obj, flags)?;
-    Ok(Chunk {
-        data: view.buf.cast(),
-        len: view.len as usize,
-        writeable,
-        base,
-    })
+    // SAFETY: a `Py_buffer` is plain data that `PyObject_GetBuffer` fills.
+    unsafe {
+        let mut view: ffi::Py_buffer = std::mem::zeroed();
+        let mut writeable = true;
+        if ffi::PyObject_GetBuffer(obj.as_ptr(), &mut view, flags | ffi::PyBUF_WRITABLE) != 0 {
+            ffi::PyErr_Clear();
+            writeable = false;
+            if ffi::PyObject_GetBuffer(obj.as_ptr(), &mut view, flags) != 0 {
+                return Err(PyErr::fetch(obj.py()));
+            }
+        }
+        let (data, len) = (view.buf.cast::<u8>(), view.len as usize);
+        ffi::PyBuffer_Release(&mut view);
+        Ok(Chunk {
+            data,
+            len,
+            writeable,
+            base,
+        })
+    }
 }
 
 /// `PyArray_BufferConverter`
@@ -720,19 +733,15 @@ pub fn buffer_arg<'py>(obj: Option<&Obj<'py>>) -> PyResult<Option<Chunk<'py>>> {
     Ok(Some(chunk))
 }
 
-/// Whether an object wants to know when a buffer of it is no longer used.
-fn wants_release(obj: &Obj<'_>) -> bool {
-    // SAFETY: a live object with a valid type.
-    unsafe {
-        let procs = (*obj.get_type_ptr()).tp_as_buffer;
-        !procs.is_null() && (*procs).bf_releasebuffer.is_some()
-    }
-}
-
 /// The memory of an object for `np.frombuffer`. Exporters that want to know when
 /// it is no longer used are held through a memoryview.
 pub fn memory_of<'py>(obj: &Obj<'py>) -> PyResult<Chunk<'py>> {
-    let obj = if wants_release(obj) {
+    // SAFETY: a live object with a valid type.
+    let wants_release = unsafe {
+        let procs = (*obj.get_type_ptr()).tp_as_buffer;
+        !procs.is_null() && (*procs).bf_releasebuffer.is_some()
+    };
+    let obj = if wants_release {
         // SAFETY: returns a new reference or fails.
         unsafe {
             Bound::from_owned_ptr_or_err(obj.py(), ffi::PyMemoryView_FromObject(obj.as_ptr()))?
@@ -781,35 +790,42 @@ pub fn text_arg<'a>(obj: &'a Obj<'_>, func: &str, position: usize) -> PyResult<&
     }
 }
 
-/// An argument with the format `s#` of `PyArg_ParseTuple`.
-pub enum TextOrBuffer<'a> {
-    Text(&'a str),
-    Buffer(View),
-}
-
-impl TextOrBuffer<'_> {
-    pub fn bytes(&self) -> &[u8] {
-        match self {
-            TextOrBuffer::Text(text) => text.as_bytes(),
-            TextOrBuffer::Buffer(view) => view.bytes(),
-        }
-    }
-}
-
-/// The text or the memory of an argument with the format `s#` of `PyArg_ParseTuple`.
-pub fn text_or_buffer<'a>(
-    obj: &'a Obj<'_>,
+/// Calls `action` with the bytes of an argument with the format `s#` of
+/// `PyArg_ParseTuple`.
+pub fn with_bytes<T>(
+    obj: &Obj<'_>,
     func: &str,
     position: usize,
-) -> PyResult<TextOrBuffer<'a>> {
+    action: impl FnOnce(&[u8]) -> PyResult<T>,
+) -> PyResult<T> {
     if let Ok(text) = obj.cast::<PyString>() {
-        return Ok(TextOrBuffer::Text(text.to_str()?));
+        return action(text.to_str()?.as_bytes());
     }
-    if wants_release(obj) {
-        let class = "read-only bytes-like object";
-        return Err(wrong_argument(func, position, class, obj));
+    // SAFETY: the memory stays valid until the buffer is released, which needs no
+    // cooperation of the object.
+    unsafe {
+        let procs = (*ffi::Py_TYPE(obj.as_ptr())).tp_as_buffer;
+        if !procs.is_null() && (*procs).bf_releasebuffer.is_some() {
+            return Err(wrong_argument(
+                func,
+                position,
+                "read-only bytes-like object",
+                obj,
+            ));
+        }
+        let mut view = std::mem::MaybeUninit::<ffi::Py_buffer>::uninit();
+        if ffi::PyObject_GetBuffer(obj.as_ptr(), view.as_mut_ptr(), ffi::PyBUF_SIMPLE) != 0 {
+            return Err(PyErr::fetch(obj.py()));
+        }
+        let mut view = view.assume_init();
+        let bytes = match view.len {
+            0 => &[],
+            len => std::slice::from_raw_parts(view.buf.cast::<u8>(), len as usize),
+        };
+        let result = action(bytes);
+        ffi::PyBuffer_Release(&mut view);
+        result
     }
-    View::of(obj, ffi::PyBUF_SIMPLE).map(TextOrBuffer::Buffer)
 }
 
 /// A string that may also be given as UTF-8 encoded bytes.
