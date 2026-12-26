@@ -471,3 +471,5 @@ edges exist; add files below a directory you own instead of touching `lib.rs` an
   In a one-dimensional array they start at the position of the iterator they are made for; NumPy does not move its
   coordinates there.
 * Windows: `datetime64` strings in local time are not supported.
+* `nanquantile` and `nanpercentile` of objects in one dimension with `keepdims=True` give the quantile. NumPy fails
+  with "'int' object is not subscriptable".

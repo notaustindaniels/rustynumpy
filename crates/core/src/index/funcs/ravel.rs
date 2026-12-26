@@ -56,7 +56,12 @@ pub fn ravel_multi_index_with(
 ) -> Result<NdArray> {
     let dims = dims.into_shape();
     let ndim = dims.len();
-    if ndim + 1 > MAXDIMS {
+    if ndim > MAXDIMS {
+        bail!(
+            Value,
+            "maximum supported dimension for an ndarray is currently {MAXDIMS}, found {ndim}"
+        );
+    } else if ndim == MAXDIMS {
         bail!(Value, "too many dimensions passed to ravel_multi_index");
     }
     let modes = opts.mode.resolve(ndim)?;
