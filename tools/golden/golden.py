@@ -631,9 +631,10 @@ _EXCEPTIONS = set(
     """ValueError TypeError IndexError KeyError AttributeError NameError AxisError
     ZeroDivisionError OverflowError FloatingPointError _ArrayMemoryError MemoryError
     NotImplementedError RuntimeError RecursionError BufferError OSError FileNotFoundError EOFError
-    LookupError SyntaxError SystemError StopIteration UnicodeEncodeError UnicodeDecodeError
-    AssertionError BadZipFile LinAlgError MaskError MAError PolyDomainError TooHardError
-    DTypePromotionError _UFuncNoLoopError _UFuncBinaryResolutionError _UFuncInputCastingError
+    LookupError SyntaxError SystemError StopIteration UnicodeError UnicodeEncodeError
+    UnicodeDecodeError AssertionError BadZipFile UnpicklingError TokenError LinAlgError MaskError
+    MAError PolyDomainError TooHardError DTypePromotionError _UFuncNoLoopError
+    _UFuncBinaryResolutionError _UFuncInputCastingError
     _UFuncOutputCastingError""".split()
 )
 
@@ -746,6 +747,8 @@ class Golden:
         result = None
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
+            # About files that the garbage collector has to close.
+            warnings.simplefilter("ignore", ResourceWarning)
             try:
                 result = fn(*args, **kwargs)
             except Exception as e:

@@ -195,6 +195,7 @@ const KINDS: &[ErrorKind] = {
         UnicodeDecode,
         Assertion,
         BadZipFile,
+        Zlib,
         LinAlg,
         Mask,
         MaskedArray,

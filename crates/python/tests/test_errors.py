@@ -29,6 +29,7 @@ def test_builtin_classes(name):
     ("TooHardError", "numpy.exceptions"),
     ("DTypePromotionError", "numpy.exceptions"),
     ("BadZipFile", "zipfile"),
+    ("error", "zlib"),
 ])
 def test_imported_classes(name, module):
     with pytest.raises(Exception) as e:

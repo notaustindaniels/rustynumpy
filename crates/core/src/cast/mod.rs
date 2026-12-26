@@ -19,7 +19,7 @@ mod datetime;
 mod numeric;
 mod object;
 mod steps;
-mod strings;
+pub(crate) mod strings;
 mod structured;
 mod vstring;
 

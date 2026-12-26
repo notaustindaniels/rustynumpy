@@ -19,6 +19,7 @@ use crate::err;
 use crate::error::Result;
 use crate::printing::{TextKind, legacy_mode, write_number};
 use codec::Layout;
+pub(crate) use codec::decode_utf8;
 
 /// Characters needed for the text of any element (`REQUIRED_STR_LEN` and the switch in
 /// `cast_to_string_resolve_descriptors`).

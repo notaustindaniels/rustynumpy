@@ -132,7 +132,7 @@ fn check_chars(
 }
 
 /// `bytes.decode("utf-8")`, with Python's `UnicodeDecodeError`.
-pub(super) fn decode_utf8(s: &[u8]) -> Result<&str> {
+pub(crate) fn decode_utf8(s: &[u8]) -> Result<&str> {
     std::str::from_utf8(s).map_err(|e| {
         // Python and Rust agree on what the longest valid beginning of a character is.
         let start = e.valid_up_to();

@@ -419,4 +419,7 @@ edges exist; add files below a directory you own instead of touching `lib.rs` an
   it looks for that one.
 * The singular value decomposition of a matrix with an infinity and no NaN gives NaN for all values and vectors. NumPy
   mostly gives NaN values with arbitrary vectors, and infinite values for some sizes.
+* Memory maps of dtypes with objects are a `ValueError`. NumPy takes the bytes of the file for addresses.
+* `np.load(path, mmap_mode='w+')` and `open_memmap(path, 'w+', shape=None)` fail and leave the file as it was. NumPy
+  empties it before it fails.
 * Windows: `datetime64` strings in local time are not supported.

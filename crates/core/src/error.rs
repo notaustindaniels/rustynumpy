@@ -62,10 +62,18 @@ kinds! {
     Syntax => "SyntaxError",
     System => "SystemError",
     StopIteration => "StopIteration",
+    /// (the base class of the next two)
+    Unicode => "UnicodeError",
     UnicodeEncode => "UnicodeEncodeError",
     UnicodeDecode => "UnicodeDecodeError",
     Assertion => "AssertionError",
     BadZipFile => "BadZipFile",
+    /// from `zlib`
+    Zlib => "error",
+    /// from `pickle`
+    Unpickling => "UnpicklingError",
+    /// from `tokenize`
+    Token => "TokenError",
     /// from `numpy.linalg`: a `ValueError`
     LinAlg => "LinAlgError",
     /// from `numpy.ma`

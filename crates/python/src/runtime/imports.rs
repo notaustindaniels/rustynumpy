@@ -56,7 +56,9 @@ imports! {
     }
     "os" { FSPATH = "fspath", PATH_LIKE = "PathLike" }
     "zipfile" { BAD_ZIP_FILE = "BadZipFile" }
-    "pickle" { PICKLE_BUFFER = "PickleBuffer" }
+    "zlib" { ZLIB_ERROR = "error" }
+    "pickle" { PICKLE_BUFFER = "PickleBuffer", UNPICKLING_ERROR = "UnpicklingError" }
+    "tokenize" { TOKEN_ERROR = "TokenError" }
     "numpy" { MATRIX = "matrix" }
     "numpy.exceptions" {
         AXIS_ERROR = "AxisError",

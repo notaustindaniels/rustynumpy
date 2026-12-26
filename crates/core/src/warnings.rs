@@ -19,6 +19,8 @@ pub enum Category {
     PendingDeprecation,
     Future,
     User,
+    /// `SyntaxWarning`, about literals in file headers
+    Syntax,
     /// `ImportWarning`
     Import,
     /// `numpy.exceptions.ComplexWarning`
@@ -39,6 +41,7 @@ impl Category {
             Category::PendingDeprecation => "PendingDeprecationWarning",
             Category::Future => "FutureWarning",
             Category::User => "UserWarning",
+            Category::Syntax => "SyntaxWarning",
             Category::Import => "ImportWarning",
             Category::Complex => "ComplexWarning",
             Category::VisibleDeprecation => "VisibleDeprecationWarning",

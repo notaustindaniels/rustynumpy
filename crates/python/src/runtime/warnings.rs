@@ -21,6 +21,7 @@ pub fn category_class(py: Python<'_>, category: Category) -> PyResult<Bound<'_, 
         }
         Category::Future => return Ok(py.get_type::<exc::PyFutureWarning>()),
         Category::User => return Ok(py.get_type::<exc::PyUserWarning>()),
+        Category::Syntax => return Ok(py.get_type::<exc::PySyntaxWarning>()),
         Category::Import => return Ok(py.get_type::<exc::PyImportWarning>()),
         Category::Complex => &imports::COMPLEX_WARNING,
         Category::VisibleDeprecation => &imports::VISIBLE_DEPRECATION_WARNING,
