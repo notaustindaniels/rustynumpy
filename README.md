@@ -44,7 +44,7 @@ python -m pytest crates/python/tests         # compares the extension with the i
 ```
 
 `tools/acceptance/run.py` runs NumPy's test suite, 48,596 tests, and compares the outcome of each with that of the
-real NumPy. `tools/bench/run.py` compares speed.
+real NumPy. `tools/fuzz/run.py` does the same with random calls, and `tools/bench/run.py` compares speed.
 
 ## License
 

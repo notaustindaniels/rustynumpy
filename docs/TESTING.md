@@ -109,3 +109,22 @@ Use `golden.write_records` with `golden.raw(values)` in the generator, and `gold
 `raw::vec::<f64>(&record["x"])`, `raw::one`, `raw::bytes`, `Ulp` and `Checker` in the test.
 
 The harness is tested by `crates/testkit/tests/selftest*.rs` and `tools/golden/test_golden.py`.
+
+## Random calls from Python
+
+Golden tests compare the Rust crates with recorded results. `tools/fuzz/run.py` compares the finished Python
+package with the installed NumPy, call by call:
+
+```sh
+python tools/fuzz/run.py --count 20000              # any function, ufunc, method, operator, index, dtype, ...
+python tools/fuzz/run.py --only searchsorted        # names that contain a text
+python tools/fuzz/run.py --seed 7 --all-cpu-features
+```
+
+`cases.py` makes lines of Python from the signatures of NumPy's functions, with arguments chosen by the names of
+the parameters; many of the calls are wrong on purpose. Two processes execute them, and results (type, dtype, shape,
+flags, strides, elements), errors, warnings and changed arguments have to be the same. The report groups the differences
+by function and kind and shows the shortest case of each group. To try a case by hand, start Python in `tools/fuzz` and
+paste it after `from prelude import *`. A seed always gives the same cases. If a function needs arguments that fit
+together, add a method `call_<name>` to `Cases`; if a difference is intended, add it to `KNOWN` in `run.py` with the
+reason. `--self` compares NumPy with itself and has to find nothing.
