@@ -10,7 +10,7 @@ use crate::support::{Collect, Field, Instance, StaticType, check_exact};
 use pyo3::IntoPyObjectExt;
 use pyo3::exceptions::{PyNotImplementedError, PyTypeError, PyValueError};
 use pyo3::sync::PyOnceLock;
-use rustynumpy::random_kernels::seed_sequence::{
+use rustynumpy_core::random_kernels::seed_sequence::{
     DEFAULT_POOL_SIZE, assemble_entropy, generate_state_u32, generate_state_u64, mix_entropy,
     words_from_le_bytes,
 };
@@ -21,7 +21,8 @@ static SEEDLESS_SEED_SEQUENCE: StaticType = StaticType::new();
 static SEEDLESS_SEQUENCE: StaticType = StaticType::new();
 
 /// The classes of the module `bit_generator`, except for `BitGenerator`.
-pub static CLASSES: [&StaticType; 3] = [&SEED_SEQUENCE, &SEEDLESS_SEED_SEQUENCE, &SEEDLESS_SEQUENCE];
+pub static CLASSES: [&StaticType; 3] =
+    [&SEED_SEQUENCE, &SEEDLESS_SEED_SEQUENCE, &SEEDLESS_SEQUENCE];
 
 static I_SEED_SEQUENCE: PyOnceLock<Py<PyAny>> = PyOnceLock::new();
 static I_SPAWNABLE_SEED_SEQUENCE: PyOnceLock<Py<PyAny>> = PyOnceLock::new();
@@ -230,7 +231,8 @@ fn init_seed_sequence<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<()>
 /// Something with `__index__`.
 fn index_arg(obj: &Obj<'_>) -> PyResult<isize> {
     // SAFETY: a plain C API call on a live object.
-    let index = unsafe { Bound::from_owned_ptr_or_err(obj.py(), ffi::PyNumber_Index(obj.as_ptr()))? };
+    let index =
+        unsafe { Bound::from_owned_ptr_or_err(obj.py(), ffi::PyNumber_Index(obj.as_ptr()))? };
     index.extract()
 }
 
@@ -344,9 +346,7 @@ fn spawn<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let first = this.n_children_spawned.get() as isize;
     let children = PyList::empty(py);
     for i in first..first.saturating_add(n_children) {
-        let i: u32 = i
-            .try_into()
-            .map_err(|_| too_many_children())?;
+        let i: u32 = i.try_into().map_err(|_| too_many_children())?;
         let kwargs = PyDict::new(py);
         let key = this.spawn_key.get(py).add(PyTuple::new(py, [i])?)?;
         kwargs.set_item(intern!(py, "spawn_key"), key)?;
@@ -451,7 +451,9 @@ fn unpickled<'py>(
         let error = imported_from!(py, "pickle", "PickleError")?;
         return Err(PyErr::from_value(error.call1((message,))?));
     }
-    let result = base.bind(py).call_method1(intern!(py, "__new__"), (class,))?;
+    let result = base
+        .bind(py)
+        .call_method1(intern!(py, "__new__"), (class,))?;
     Ok((result, state.clone()))
 }
 
@@ -521,11 +523,17 @@ fn seedless_reduce<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'p
     let unpickle = super::native(py, "bit_generator")?.getattr(name)?;
     let class = slf.get_type();
     match slf.getattr_opt("__dict__")? {
-        Some(dict) => (unpickle, (class, NO_FIELDS_CHECKSUMS[0], py.None()), (dict,))
+        Some(dict) => (
+            unpickle,
+            (class, NO_FIELDS_CHECKSUMS[0], py.None()),
+            (dict,),
+        )
             .into_bound_py_any(py),
-        None => {
-            (unpickle, (class, NO_FIELDS_CHECKSUMS[0], PyTuple::empty(py))).into_bound_py_any(py)
-        }
+        None => (
+            unpickle,
+            (class, NO_FIELDS_CHECKSUMS[0], PyTuple::empty(py)),
+        )
+            .into_bound_py_any(py),
     }
 }
 
@@ -640,7 +648,10 @@ pub fn module(py: Python<'_>) -> PyResult<Bound<'_, PyModule>> {
     m.setattr("randbits", imported_from!(py, "secrets", "randbits")?)?;
     m.setattr("RLock", imported_from!(py, "threading", "RLock")?)?;
     m.setattr("np", np(py)?)?;
-    m.setattr("DECIMAL_RE", py.import("re")?.call_method1("compile", ("[0-9]+",))?)?;
+    m.setattr(
+        "DECIMAL_RE",
+        py.import("re")?.call_method1("compile", ("[0-9]+",))?,
+    )?;
     m.setattr("__all__", ["SeedSequence", "BitGenerator"])?;
     functions!(&m => {
         "_int_to_uint32_array" => int_to_uint32_array,
@@ -686,7 +697,9 @@ pub fn module(py: Python<'_>) -> PyResult<Bound<'_, PyModule>> {
 
 /// `isinstance(obj, ISeedSequence)`
 pub fn is_seed_sequence(obj: &Obj<'_>) -> PyResult<bool> {
-    let class = I_SEED_SEQUENCE.get(obj.py()).expect("the module was created");
+    let class = I_SEED_SEQUENCE
+        .get(obj.py())
+        .expect("the module was created");
     Ok(check_exact(obj, &SEED_SEQUENCE) || obj.is_instance(class.bind(obj.py()))?)
 }
 
@@ -699,10 +712,7 @@ pub fn can_spawn(obj: &Obj<'_>) -> PyResult<bool> {
 }
 
 /// `SeedSequence(entropy)`
-pub fn new_seed_sequence<'py>(
-    py: Python<'py>,
-    entropy: Option<&Obj<'py>>,
-) -> PyResult<Obj<'py>> {
+pub fn new_seed_sequence<'py>(py: Python<'py>, entropy: Option<&Obj<'py>>) -> PyResult<Obj<'py>> {
     match entropy {
         Some(entropy) => SEED_SEQUENCE.bind(py).call1((entropy,)),
         None => SEED_SEQUENCE.bind(py).call0(),
@@ -710,7 +720,10 @@ pub fn new_seed_sequence<'py>(
 }
 
 /// `seed_seq.generate_state(n_words, np.uint32)` or `np.uint64`.
-pub fn state_words<T: rustynumpy::Element>(seed_seq: &Obj<'_>, n_words: usize) -> PyResult<Vec<T>> {
+pub fn state_words<T: rustynumpy_core::Element>(
+    seed_seq: &Obj<'_>,
+    n_words: usize,
+) -> PyResult<Vec<T>> {
     let py = seed_seq.py();
     let is_64_bit = size_of::<T>() == 8;
     let state = if check_exact(seed_seq, &SEED_SEQUENCE) {

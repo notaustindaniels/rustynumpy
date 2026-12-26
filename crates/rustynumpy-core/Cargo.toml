@@ -1,0 +1,23 @@
+[package]
+name = "rustynumpy-core"
+description = "The array engine of rustynumpy: NumPy's dtypes, casts, iterators, ufuncs and indexing for raw memory"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+libc = "0.2"
+rnp-datetime.workspace = true
+rnp-fft.workspace = true
+rnp-format.workspace = true
+rnp-linalg.workspace = true
+rnp-math.workspace = true
+rnp-random.workspace = true
+rnp-sort.workspace = true
+rnp-text.workspace = true
+smallvec = { version = "1.15", features = ["union"] }

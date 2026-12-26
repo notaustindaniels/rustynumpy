@@ -8,7 +8,9 @@ use crate::scalar::api::from_memory;
 use crate::support::{Instance, StaticType, leak_table};
 use pyo3::basic::CompareOp;
 use pyo3::exceptions::PyTypeError;
-use rustynumpy::index::{FlatIter, FlatSelection, Index, IndexItem, Subscript, flat_item_error};
+use rustynumpy_core::index::{
+    FlatIter, FlatSelection, Index, IndexItem, Subscript, flat_item_error,
+};
 use std::cell::RefCell;
 
 pub static TYPE: StaticType = StaticType::new();

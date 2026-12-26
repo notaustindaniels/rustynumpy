@@ -7,7 +7,7 @@ use crate::datetime::convert::to_pyerr;
 use crate::prelude::*;
 use pyo3::exceptions::PyTypeError;
 use pyo3::types::{PyDateTime, PyDelta};
-use rustynumpy::datetime::pyfields::{self, HashKey, PyDatetimeValue, PyTimedeltaValue};
+use rustynumpy_core::datetime::pyfields::{self, HashKey, PyDatetimeValue, PyTimedeltaValue};
 
 unsafe extern "C" {
     /// The hash of a `float`; NaN hashes like the address of `obj`.

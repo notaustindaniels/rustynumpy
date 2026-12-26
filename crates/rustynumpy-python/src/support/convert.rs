@@ -4,9 +4,9 @@
 use crate::prelude::*;
 use crate::support::{type_name_of, warn_with};
 use pyo3::exceptions::{PyOverflowError, PyTypeError, PyValueError};
-use rustynumpy::dims::MAXDIMS;
-use rustynumpy::dtype::ByteOrderChange;
-use rustynumpy::flags::{ClipMode, CorrelateMode, SearchSide, SortFlags};
+use rustynumpy_core::dims::MAXDIMS;
+use rustynumpy_core::dtype::ByteOrderChange;
+use rustynumpy_core::flags::{ClipMode, CorrelateMode, SearchSide, SortFlags};
 
 /// `PyArray_PyIntAsIntp`: anything with `__index__`, except bools.
 #[inline]
@@ -241,7 +241,7 @@ pub fn axis_arg(obj: Option<&Obj<'_>>) -> PyResult<Option<isize>> {
 /// Checks an axis against the number of dimensions and makes it non-negative
 /// (`check_and_adjust_axis`).
 pub fn normalize_axis(axis: isize, ndim: usize) -> PyResult<usize> {
-    rustynumpy::dims::normalize_axis(axis, ndim).or_raise()
+    rustynumpy_core::dims::normalize_axis(axis, ndim).or_raise()
 }
 
 /// `PyArray_ConvertMultiAxis`: which axes a reduction runs over.

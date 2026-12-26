@@ -7,12 +7,12 @@ use crate::scalar::api::unwrap_0d;
 use crate::support::convert::{text_or_bytes, wrong_argument};
 use crate::support::{Instance, StaticType};
 use pyo3::exceptions::PyValueError;
-use rustynumpy::datetime::busday::{
+use rustynumpy_core::datetime::busday::{
     BusdayCalendar, DEFAULT_WEEKMASK, Roll, Weekmask, weekmask_from_bytes,
 };
-use rustynumpy::datetime::error::DatetimeError;
-use rustynumpy::datetimes::busday;
-use rustynumpy::dtype::{DatetimeMeta, DatetimeUnit};
+use rustynumpy_core::datetime::error::DatetimeError;
+use rustynumpy_core::datetimes::busday;
+use rustynumpy_core::dtype::{DatetimeMeta, DatetimeUnit};
 use std::cell::RefCell;
 
 pub static TYPE: StaticType = StaticType::new();
@@ -200,7 +200,7 @@ fn out_arg<'a, 'py>(obj: Option<&'a Obj<'py>>) -> PyResult<Option<&'a Arr<'py>>>
 /// The result, or the array it was written to.
 fn finish<'py>(
     py: Python<'py>,
-    result: rustynumpy::Result<Option<Allocated>>,
+    result: rustynumpy_core::Result<Option<Allocated>>,
     out: Option<&Arr<'py>>,
 ) -> PyResult<Obj<'py>> {
     match (result.or_raise()?, out) {

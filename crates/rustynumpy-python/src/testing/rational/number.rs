@@ -3,8 +3,8 @@
 //! Like in C, calculations go on after an error. The caller looks at the [`Faults`] when
 //! everything is done.
 
-use rustynumpy::error::ErrorKind;
-use rustynumpy::{Error, Result};
+use rustynumpy_core::error::ErrorKind;
+use rustynumpy_core::{Error, Result};
 
 /// What went wrong in a series of calculations. Only the first problem is reported.
 #[derive(Default)]
@@ -29,9 +29,10 @@ impl Faults {
         let (kind, message) = match self.0 {
             None => return Ok(()),
             Some(Fault::Overflow) => (ErrorKind::Overflow, "overflow in rational arithmetic"),
-            Some(Fault::ZeroDivision) => {
-                (ErrorKind::ZeroDivision, "zero divide in rational arithmetic")
-            }
+            Some(Fault::ZeroDivision) => (
+                ErrorKind::ZeroDivision,
+                "zero divide in rational arithmetic",
+            ),
         };
         Err(Error::new(kind, message))
     }
@@ -82,7 +83,10 @@ impl Rational {
         if i32::try_from(n).is_err() {
             faults.overflow();
         }
-        Rational { n: n as i32, less: 0 }
+        Rational {
+            n: n as i32,
+            less: 0,
+        }
     }
 
     /// `n / d` for any numbers (`make_rational_slow` and `make_rational_fast`).
@@ -122,7 +126,11 @@ impl Rational {
     }
 
     pub fn absolute(self, faults: &mut Faults) -> Rational {
-        if self.n < 0 { self.negative(faults) } else { self }
+        if self.n < 0 {
+            self.negative(faults)
+        } else {
+            self
+        }
     }
 
     // The products are below 2**62, and sums of two of them below 2**63.
@@ -174,7 +182,9 @@ impl Rational {
 
     /// The nearest integer, and that further away from zero if there are two.
     pub fn rint(self, faults: &mut Faults) -> Rational {
-        self.rounded(faults, |n, d| (2 * n + if n < 0 { -d } else { d }) / (2 * d))
+        self.rounded(faults, |n, d| {
+            (2 * n + if n < 0 { -d } else { d }) / (2 * d)
+        })
     }
 
     pub fn floor_divide(self, other: Rational, faults: &mut Faults) -> Rational {
@@ -246,7 +256,11 @@ fn read_integer(text: &[u8]) -> Option<(i64, &[u8])> {
     let value = digits[..len].iter().fold(0_i64, |value, digit| {
         let digit = i64::from(digit - b'0');
         let value = value.saturating_mul(10);
-        if is_negative { value.saturating_sub(digit) } else { value.saturating_add(digit) }
+        if is_negative {
+            value.saturating_sub(digit)
+        } else {
+            value.saturating_add(digit)
+        }
     });
     Some((value, &digits[len..]))
 }
@@ -267,7 +281,11 @@ pub fn parse<'a>(text: &'a [u8], faults: &mut Faults) -> std::result::Result<Rat
         },
         _ => (Rational::integer(n, faults), rest),
     };
-    if skip_space(rest).is_empty() { Ok(number) } else { Err(rest) }
+    if skip_space(rest).is_empty() {
+        Ok(number)
+    } else {
+        Err(rest)
+    }
 }
 
 #[cfg(test)]
@@ -287,7 +305,10 @@ mod tests {
     fn run<T>(f: impl FnOnce(&mut Faults) -> T) -> std::result::Result<T, ErrorKind> {
         let mut faults = Faults::default();
         let result = f(&mut faults);
-        faults.check().map(|()| result).map_err(|error| error.kind())
+        faults
+            .check()
+            .map(|()| result)
+            .map_err(|error| error.kind())
     }
 
     #[test]
@@ -303,10 +324,22 @@ mod tests {
             let Rational { n, less } = number(n, d);
             assert_eq!((n, less), expected);
         }
-        assert_eq!(run(|f| Rational::new(1, 0, f)), Err(ErrorKind::ZeroDivision));
-        assert_eq!(run(|f| Rational::new(1 << 31, 1, f)), Err(ErrorKind::Overflow));
-        assert_eq!(run(|f| Rational::new(1, 1 << 31, f)), Err(ErrorKind::Overflow));
-        assert_eq!(run(|f| Rational::new(i64::MIN, 3, f)), Err(ErrorKind::Overflow));
+        assert_eq!(
+            run(|f| Rational::new(1, 0, f)),
+            Err(ErrorKind::ZeroDivision)
+        );
+        assert_eq!(
+            run(|f| Rational::new(1 << 31, 1, f)),
+            Err(ErrorKind::Overflow)
+        );
+        assert_eq!(
+            run(|f| Rational::new(1, 1 << 31, f)),
+            Err(ErrorKind::Overflow)
+        );
+        assert_eq!(
+            run(|f| Rational::new(i64::MIN, 3, f)),
+            Err(ErrorKind::Overflow)
+        );
     }
 
     #[test]
@@ -335,8 +368,12 @@ mod tests {
     #[test]
     fn rounding() {
         type Round = fn(Rational, &mut Faults) -> Rational;
-        let functions: [Round; 4] =
-            [Rational::floor, Rational::ceil, Rational::trunc, Rational::rint];
+        let functions: [Round; 4] = [
+            Rational::floor,
+            Rational::ceil,
+            Rational::trunc,
+            Rational::rint,
+        ];
         for ((n, d), expected) in [
             ((7, 2), [3, 4, 3, 4]),
             ((-7, 2), [-4, -3, -3, -4]),
@@ -356,14 +393,28 @@ mod tests {
             Rational { n: 1, less: -1 },
             Rational { n: 0, less: -1 },
             Rational { n: -5, less: -4 },
-            Rational { n: i32::MIN, less: i32::MIN },
-            Rational { n: i32::MIN, less: LARGE },
-            Rational { n: LARGE, less: LARGE },
+            Rational {
+                n: i32::MIN,
+                less: i32::MIN,
+            },
+            Rational {
+                n: i32::MIN,
+                less: LARGE,
+            },
+            Rational {
+                n: LARGE,
+                less: LARGE,
+            },
             Rational::default(),
         ];
         let faults = &mut Faults::default();
         for a in odd {
-            for f in [Rational::floor, Rational::ceil, Rational::trunc, Rational::rint] {
+            for f in [
+                Rational::floor,
+                Rational::ceil,
+                Rational::trunc,
+                Rational::rint,
+            ] {
                 f(a, faults);
             }
             a.reciprocal(faults);
@@ -389,7 +440,10 @@ mod tests {
         assert_eq!(run(|f| gcd(-12, 18, f)), Ok(6));
         assert_eq!(run(|f| gcd(0, -5, f)), Ok(5));
         assert_eq!(run(|f| gcd(i64::MIN, -1, f)), Err(ErrorKind::Overflow));
-        assert_eq!(run(|f| gcd(i64::MIN, i64::MIN, f)), Err(ErrorKind::Overflow));
+        assert_eq!(
+            run(|f| gcd(i64::MIN, i64::MIN, f)),
+            Err(ErrorKind::Overflow)
+        );
         assert_eq!(run(|f| lcm(-4, 6, f)), Ok(12));
         assert_eq!(run(|f| lcm(0, 6, f)), Ok(0));
         assert_eq!(run(|f| lcm(i64::MAX, 2, f)), Err(ErrorKind::Overflow));
@@ -412,8 +466,17 @@ mod tests {
         for text in ["", "x", "-", "- 3", "3/", "3/0", "3/-1", "3/x"] {
             assert_eq!(blamed(text), text);
         }
-        assert_eq!(read("99999999999999999999").unwrap_err(), ErrorKind::Overflow);
-        assert_eq!(read("-99999999999999999999").unwrap_err(), ErrorKind::Overflow);
-        assert_eq!(read("1/99999999999999999999").unwrap_err(), ErrorKind::Overflow);
+        assert_eq!(
+            read("99999999999999999999").unwrap_err(),
+            ErrorKind::Overflow
+        );
+        assert_eq!(
+            read("-99999999999999999999").unwrap_err(),
+            ErrorKind::Overflow
+        );
+        assert_eq!(
+            read("1/99999999999999999999").unwrap_err(),
+            ErrorKind::Overflow
+        );
     }
 }

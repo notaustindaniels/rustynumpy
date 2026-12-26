@@ -5,9 +5,9 @@ use crate::descr::{class_object, class_of_object, is_dtype_class};
 use crate::prelude::*;
 use crate::support::{Instance, StaticType, check_exact, type_name_of};
 use pyo3::exceptions::{PyTypeError, PyValueError};
-use rustynumpy::dtype::{CastInfo, DTypeClass, cast_info, resolve_cast_to_class};
-use rustynumpy::math::fpstatus;
-use rustynumpy::transfer::{self, Request};
+use rustynumpy_core::dtype::{CastInfo, DTypeClass, cast_info, resolve_cast_to_class};
+use rustynumpy_core::math::fpstatus;
+use rustynumpy_core::transfer::{self, Request};
 
 pub static TYPE: StaticType = StaticType::new();
 

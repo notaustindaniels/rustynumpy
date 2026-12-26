@@ -15,7 +15,7 @@ pub mod types;
 use crate::descr::user::{Hooks, from_scalar_type};
 use crate::prelude::*;
 use crate::support::StaticType;
-use rustynumpy::dtype::DatetimeMeta;
+use rustynumpy_core::dtype::DatetimeMeta;
 use std::ffi::{c_char, c_int, c_void};
 
 /// Numeric scalars.
@@ -166,7 +166,7 @@ pub unsafe fn value<T: Copy>(obj: &Obj<'_>) -> T {
 }
 
 /// Creates a scalar of a numeric type.
-pub fn new_scalar<T: rustynumpy::Element>(py: Python<'_>, value: T) -> Obj<'_> {
+pub fn new_scalar<T: rustynumpy_core::Element>(py: Python<'_>, value: T) -> Obj<'_> {
     if T::TYPE == TypeNum::Bool {
         // SAFETY: a bool is one byte.
         let truth = unsafe { *(&raw const value).cast::<u8>() != 0 };

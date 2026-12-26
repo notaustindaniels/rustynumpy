@@ -12,10 +12,10 @@ use crate::prelude::*;
 use crate::support::convert::*;
 use crate::support::deprecated;
 use pyo3::exceptions::*;
-use rustynumpy::dims::{MAXDIMS, normalize_index};
-use rustynumpy::dtype::{ByteOrderChange, is_view_safe_cast};
-use rustynumpy::raw::StridedLoop;
-use rustynumpy::{refs, transfer};
+use rustynumpy_core::dims::{MAXDIMS, normalize_index};
+use rustynumpy_core::dtype::{ByteOrderChange, is_view_safe_cast};
+use rustynumpy_core::raw::StridedLoop;
+use rustynumpy_core::{refs, transfer};
 use std::ptr::null_mut;
 
 pub fn copy_keeporder<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
@@ -349,7 +349,7 @@ pub fn bytes_of<'py>(slf: &Arr<'py>, mut order: Order) -> PyResult<Bound<'py, Py
         let bytes = PyBytes::new_with(py, nbytes, |bytes| {
             let mut dst =
                 RawArray::contiguous(bytes.as_mut_ptr(), slf.dims(), slf.dtype().clone(), true);
-            dst.strides = rustynumpy::raw::strides_for(slf.dims(), slf.itemsize(), order);
+            dst.strides = rustynumpy_core::raw::strides_for(slf.dims(), slf.itemsize(), order);
             dst.update_flags();
             // SAFETY: the buffer has room for all elements.
             unsafe { transfer::assign_array(&dst, &slf.raw(), None, Casting::Unsafe).or_raise() }
@@ -578,7 +578,7 @@ fn compatible_layout<'py>(
             )));
         }
         shape.extend_from_slice(&inner);
-        strides.extend(rustynumpy::dims::c_strides(
+        strides.extend(rustynumpy_core::dims::c_strides(
             &inner,
             base.itemsize() as isize,
         ));

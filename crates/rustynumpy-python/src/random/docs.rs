@@ -4,7 +4,9 @@
 use crate::support::docs::Docs;
 
 pub static SEED_SEQUENCE: &Docs = &[
-    ("", cr#"SeedSequence(entropy=None, *, spawn_key=(), pool_size=4, n_children_spawned=0)
+    (
+        "",
+        cr#"SeedSequence(entropy=None, *, spawn_key=(), pool_size=4, n_children_spawned=0)
 --
 
     SeedSequence mixes sources of entropy in a reproducible way to set the
@@ -48,8 +50,11 @@ pub static SEED_SEQUENCE: &Docs = &[
     >>> sq2 = np.random.SeedSequence(sq1.entropy)
     >>> np.all(sq1.generate_state(10) == sq2.generate_state(10))
     True
-    "#),
-    ("generate_state", cr#"
+    "#,
+    ),
+    (
+        "generate_state",
+        cr#"
         generate_state(n_words, dtype=np.uint32)
 
         Return the requested number of words for PRNG seeding.
@@ -70,8 +75,11 @@ pub static SEED_SEQUENCE: &Docs = &[
         Returns
         -------
         state : uint32 or uint64 array, shape=(n_words,)
-        "#),
-    ("spawn", cr#"spawn($self, n_children)
+        "#,
+    ),
+    (
+        "spawn",
+        cr#"spawn($self, n_children)
 --
 
 
@@ -96,11 +104,13 @@ pub static SEED_SEQUENCE: &Docs = &[
         random.Generator.spawn, random.BitGenerator.spawn :
             Equivalent method on the generator and bit generator.
 
-        "#),
+        "#,
+    ),
 ];
 
-pub static SEEDLESS_SEED_SEQUENCE: &Docs = &[
-    ("", cr#"SeedlessSeedSequence()
+pub static SEEDLESS_SEED_SEQUENCE: &Docs = &[(
+    "",
+    cr#"SeedlessSeedSequence()
 --
 
     A seed sequence for BitGenerators with no need for seed state.
@@ -108,11 +118,13 @@ pub static SEEDLESS_SEED_SEQUENCE: &Docs = &[
     See Also
     --------
     SeedSequence, ISeedSequence
-    "#),
-];
+    "#,
+)];
 
 pub static I_SEED_SEQUENCE: &Docs = &[
-    ("", cr#"
+    (
+        "",
+        cr#"
     Abstract base class for seed sequences.
 
     ``BitGenerator`` implementations should treat any object that adheres to
@@ -121,8 +133,11 @@ pub static I_SEED_SEQUENCE: &Docs = &[
     See Also
     --------
     SeedSequence, SeedlessSeedSequence
-    "#),
-    ("generate_state", cr#"
+    "#,
+    ),
+    (
+        "generate_state",
+        cr#"
         generate_state(n_words, dtype=np.uint32)
 
         Return the requested number of words for PRNG seeding.
@@ -143,14 +158,20 @@ pub static I_SEED_SEQUENCE: &Docs = &[
         Returns
         -------
         state : uint32 or uint64 array, shape=(n_words,)
-        "#),
+        "#,
+    ),
 ];
 
 pub static I_SPAWNABLE_SEED_SEQUENCE: &Docs = &[
-    ("", cr#"
+    (
+        "",
+        cr#"
     Abstract base class for seed sequences that can spawn.
-    "#),
-    ("spawn", cr#"spawn($self, n_children)
+    "#,
+    ),
+    (
+        "spawn",
+        cr#"spawn($self, n_children)
 --
 
 
@@ -169,11 +190,14 @@ pub static I_SPAWNABLE_SEED_SEQUENCE: &Docs = &[
         Returns
         -------
         seqs : list of `SeedSequence` s
-        "#),
+        "#,
+    ),
 ];
 
 pub static BIT_GENERATOR: &Docs = &[
-    ("", cr#"BitGenerator(seed=None)
+    (
+        "",
+        cr#"BitGenerator(seed=None)
 --
 
     Base Class for generic BitGenerators, which provide a stream
@@ -200,8 +224,11 @@ pub static BIT_GENERATOR: &Docs = &[
     See Also
     --------
     SeedSequence
-    "#),
-    ("state", cr#"state($self)
+    "#,
+    ),
+    (
+        "state",
+        cr#"state($self)
 --
 
 
@@ -214,8 +241,11 @@ pub static BIT_GENERATOR: &Docs = &[
         state : dict
             Dictionary containing the information required to describe the
             state of the PRNG
-        "#),
-    ("seed_seq", cr#"seed_seq($self)
+        "#,
+    ),
+    (
+        "seed_seq",
+        cr#"seed_seq($self)
 --
 
 
@@ -229,8 +259,11 @@ pub static BIT_GENERATOR: &Docs = &[
             The SeedSequence object used to initialize the BitGenerator.
             This is normally a `np.random.SeedSequence` instance.
 
-        "#),
-    ("spawn", cr#"spawn($self, n_children)
+        "#,
+    ),
+    (
+        "spawn",
+        cr#"spawn($self, n_children)
 --
 
 
@@ -262,8 +295,11 @@ pub static BIT_GENERATOR: &Docs = &[
         random.Generator.spawn, random.SeedSequence.spawn :
             Equivalent method on the generator and seed sequence.
 
-        "#),
-    ("random_raw", cr#"random_raw($self, size=None, output=True)
+        "#,
+    ),
+    (
+        "random_raw",
+        cr#"random_raw($self, size=None, output=True)
 --
 
 
@@ -293,12 +329,18 @@ pub static BIT_GENERATOR: &Docs = &[
         values irrespective of the number of bits produced by the PRNG.
 
         See the class docstring for the number of bits returned.
-        "#),
-    ("_benchmark", cr#"_benchmark($self, cnt, method='uint64')
+        "#,
+    ),
+    (
+        "_benchmark",
+        cr#"_benchmark($self, cnt, method='uint64')
 --
 
-Used in tests"#),
-    ("ctypes", cr#"ctypes($self)
+Used in tests"#,
+    ),
+    (
+        "ctypes",
+        cr#"ctypes($self)
 --
 
 
@@ -315,8 +357,11 @@ Used in tests"#),
             * next_uint32 - function pointer to produce 32 bit integers
             * next_double - function pointer to produce doubles
             * bitgen - pointer to the bit generator struct
-        "#),
-    ("cffi", cr#"cffi($self)
+        "#,
+    ),
+    (
+        "cffi",
+        cr#"cffi($self)
 --
 
 
@@ -333,11 +378,14 @@ Used in tests"#),
             * next_uint32 - function pointer to produce 32 bit integers
             * next_double - function pointer to produce doubles
             * bitgen - pointer to the bit generator struct
-        "#),
+        "#,
+    ),
 ];
 
 pub static BIT_GENERATOR_MODULE: &Docs = &[
-    ("", cr#"
+    (
+        "",
+        cr#"
 BitGenerator base class and SeedSequence used to seed the BitGenerators.
 
 SeedSequence is derived from Melissa E. O'Neill's C++11 `std::seed_seq`
@@ -368,8 +416,11 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-"#),
-    ("_coerce_to_uint32_array", cr#"_coerce_to_uint32_array(x)
+"#,
+    ),
+    (
+        "_coerce_to_uint32_array",
+        cr#"_coerce_to_uint32_array(x)
 --
 
  Coerce an input to a uint32 array.
@@ -419,11 +470,14 @@ SOFTWARE.
     >>> _coerce_to_uint32_array(1234567890123456789012345678901234567890)
     array([3460238034, 2898026390, 3235640248, 2697535605,          3],
           dtype=uint32)
-    "#),
+    "#,
+    ),
 ];
 
 pub static MT19937: &Docs = &[
-    ("", cr#"MT19937(seed=None)
+    (
+        "",
+        cr#"MT19937(seed=None)
 --
 
     Container for the Mersenne Twister pseudo-random number generator.
@@ -504,8 +558,11 @@ pub static MT19937: &Docs = &[
         Random Number Generators", INFORMS JOURNAL ON COMPUTING, Vol. 20,
         No. 3, Summer 2008, pp. 385-390.
 
-    "#),
-    ("_legacy_seeding", cr#"_legacy_seeding($self, seed)
+    "#,
+    ),
+    (
+        "_legacy_seeding",
+        cr#"_legacy_seeding($self, seed)
 --
 
 
@@ -528,8 +585,11 @@ pub static MT19937: &Docs = &[
         ------
         ValueError
             If seed values are out of range for the PRNG.
-        "#),
-    ("jumped", cr#"jumped($self, jumps=1)
+        "#,
+    ),
+    (
+        "jumped",
+        cr#"jumped($self, jumps=1)
 --
 
 
@@ -566,8 +626,11 @@ pub static MT19937: &Docs = &[
            Panneton, Pierre L'Ecuyer, "Efficient Jump Ahead for F2-Linear
            Random Number Generators", INFORMS JOURNAL ON COMPUTING, Vol. 20,
            No. 3, Summer 2008, pp. 385-390.
-        "#),
-    ("state", cr#"state($self)
+        "#,
+    ),
+    (
+        "state",
+        cr#"state($self)
 --
 
 
@@ -578,11 +641,14 @@ pub static MT19937: &Docs = &[
         state : dict
             Dictionary containing the information required to describe the
             state of the PRNG
-        "#),
+        "#,
+    ),
 ];
 
 pub static PCG64: &Docs = &[
-    ("", cr#"PCG64(seed=None)
+    (
+        "",
+        cr#"PCG64(seed=None)
 --
 
     BitGenerator for the PCG-64 pseudo-random number generator.
@@ -645,8 +711,11 @@ pub static PCG64: &Docs = &[
     .. [2] O'Neill, Melissa E. `"PCG: A Family of Simple Fast Space-Efficient
            Statistically Good Algorithms for Random Number Generation"
            <https://www.cs.hmc.edu/tr/hmc-cs-2014-0905.pdf>`_
-    "#),
-    ("jumped", cr#"jumped($self, jumps=1)
+    "#,
+    ),
+    (
+        "jumped",
+        cr#"jumped($self, jumps=1)
 --
 
 
@@ -671,8 +740,11 @@ pub static PCG64: &Docs = &[
         -----
         The step size is phi-1 when multiplied by 2**128 where phi is the
         golden ratio.
-        "#),
-    ("state", cr#"state($self)
+        "#,
+    ),
+    (
+        "state",
+        cr#"state($self)
 --
 
 
@@ -683,8 +755,11 @@ pub static PCG64: &Docs = &[
         state : dict
             Dictionary containing the information required to describe the
             state of the PRNG
-        "#),
-    ("advance", cr#"advance($self, delta)
+        "#,
+    ),
+    (
+        "advance",
+        cr#"advance($self, delta)
 --
 
 
@@ -721,11 +796,14 @@ pub static PCG64: &Docs = &[
 
         Advancing the RNG state resets any pre-computed random numbers.
         This is required to ensure exact reproducibility.
-        "#),
+        "#,
+    ),
 ];
 
 pub static PCG64DXSM: &Docs = &[
-    ("", cr#"PCG64DXSM(seed=None)
+    (
+        "",
+        cr#"PCG64DXSM(seed=None)
 --
 
     BitGenerator for the PCG-64 DXSM pseudo-random number generator.
@@ -790,8 +868,11 @@ pub static PCG64DXSM: &Docs = &[
     .. [2] O'Neill, Melissa E. `"PCG: A Family of Simple Fast Space-Efficient
            Statistically Good Algorithms for Random Number Generation"
            <https://www.cs.hmc.edu/tr/hmc-cs-2014-0905.pdf>`_
-    "#),
-    ("jumped", cr#"jumped($self, jumps=1)
+    "#,
+    ),
+    (
+        "jumped",
+        cr#"jumped($self, jumps=1)
 --
 
 
@@ -816,8 +897,11 @@ pub static PCG64DXSM: &Docs = &[
         -----
         The step size is phi-1 when multiplied by 2**128 where phi is the
         golden ratio.
-        "#),
-    ("state", cr#"state($self)
+        "#,
+    ),
+    (
+        "state",
+        cr#"state($self)
 --
 
 
@@ -828,8 +912,11 @@ pub static PCG64DXSM: &Docs = &[
         state : dict
             Dictionary containing the information required to describe the
             state of the PRNG
-        "#),
-    ("advance", cr#"advance($self, delta)
+        "#,
+    ),
+    (
+        "advance",
+        cr#"advance($self, delta)
 --
 
 
@@ -866,11 +953,14 @@ pub static PCG64DXSM: &Docs = &[
 
         Advancing the RNG state resets any pre-computed random numbers.
         This is required to ensure exact reproducibility.
-        "#),
+        "#,
+    ),
 ];
 
 pub static PHILOX: &Docs = &[
-    ("", cr#"Philox(seed=None, counter=None, key=None)
+    (
+        "",
+        cr#"Philox(seed=None, counter=None, key=None)
 --
 
     Container for the Philox (4x64) pseudo-random number generator.
@@ -976,8 +1066,11 @@ pub static PHILOX: &Docs = &[
            "Parallel Random Numbers: As Easy as 1, 2, 3," Proceedings of
            the International Conference for High Performance Computing,
            Networking, Storage and Analysis (SC11), New York, NY: ACM, 2011.
-    "#),
-    ("state", cr#"state($self)
+    "#,
+    ),
+    (
+        "state",
+        cr#"state($self)
 --
 
 
@@ -988,8 +1081,11 @@ pub static PHILOX: &Docs = &[
         state : dict
             Dictionary containing the information required to describe the
             state of the PRNG
-        "#),
-    ("jumped", cr#"jumped($self, jumps=1)
+        "#,
+    ),
+    (
+        "jumped",
+        cr#"jumped($self, jumps=1)
 --
 
 
@@ -1009,8 +1105,11 @@ pub static PHILOX: &Docs = &[
         -------
         bit_generator : Philox
             New instance of generator jumped iter times
-        "#),
-    ("advance", cr#"advance($self, delta)
+        "#,
+    ),
+    (
+        "advance",
+        cr#"advance($self, delta)
 --
 
 
@@ -1047,11 +1146,14 @@ pub static PHILOX: &Docs = &[
 
         Advancing the RNG state resets any pre-computed random numbers.
         This is required to ensure exact reproducibility.
-        "#),
+        "#,
+    ),
 ];
 
 pub static SFC64: &Docs = &[
-    ("", cr#"SFC64(seed=None)
+    (
+        "",
+        cr#"SFC64(seed=None)
 --
 
     BitGenerator for Chris Doty-Humphrey's Small Fast Chaotic PRNG.
@@ -1099,8 +1201,11 @@ pub static SFC64: &Docs = &[
             <https://pracrand.sourceforge.net/RNG_engines.txt>`_
     .. [2] `"Random Invertible Mapping Statistics"
             <https://www.pcg-random.org/posts/random-invertible-mapping-statistics.html>`_
-    "#),
-    ("state", cr#"state($self)
+    "#,
+    ),
+    (
+        "state",
+        cr#"state($self)
 --
 
 
@@ -1111,7 +1216,8 @@ pub static SFC64: &Docs = &[
         state : dict
             Dictionary containing the information required to describe the
             state of the PRNG
-        "#),
+        "#,
+    ),
 ];
 
 pub static GENERATOR: &Docs = &[
@@ -4805,8 +4911,9 @@ pub static GENERATOR: &Docs = &[
         "#),
 ];
 
-pub static GENERATOR_MODULE: &Docs = &[
-    ("default_rng", cr#"default_rng(seed=None)
+pub static GENERATOR_MODULE: &Docs = &[(
+    "default_rng",
+    cr#"default_rng(seed=None)
 --
 
 default_rng(seed=None)
@@ -4887,8 +4994,8 @@ generate the same random numbers again:
 >>> arr2
 array([[0.77395605, 0.43887844, 0.85859792],
        [0.69736803, 0.09417735, 0.97562235],
-       [0.7611397 , 0.78606431, 0.12811363]])"#),
-];
+       [0.7611397 , 0.78606431, 0.12811363]])"#,
+)];
 
 pub static RANDOM_STATE: &Docs = &[
     ("", cr#"RandomState(seed=None)
@@ -8705,7 +8812,9 @@ pub static RANDOM_STATE: &Docs = &[
 ];
 
 pub static MTRAND_MODULE: &Docs = &[
-    ("seed", cr#"seed(seed=None)
+    (
+        "seed",
+        cr#"seed(seed=None)
 --
 
 
@@ -8724,8 +8833,11 @@ pub static MTRAND_MODULE: &Docs = &[
     See Also
     --------
     numpy.random.Generator
-    "#),
-    ("get_bit_generator", cr#"get_bit_generator()
+    "#,
+    ),
+    (
+        "get_bit_generator",
+        cr#"get_bit_generator()
 --
 
 
@@ -8750,8 +8862,11 @@ pub static MTRAND_MODULE: &Docs = &[
     --------
     set_bit_generator
     numpy.random.Generator
-    "#),
-    ("set_bit_generator", cr#"set_bit_generator(bitgen)
+    "#,
+    ),
+    (
+        "set_bit_generator",
+        cr#"set_bit_generator(bitgen)
 --
 
 
@@ -8776,19 +8891,26 @@ pub static MTRAND_MODULE: &Docs = &[
     --------
     get_bit_generator
     numpy.random.Generator
-    "#),
-    ("sample", cr#"sample(*args, **kwargs)
+    "#,
+    ),
+    (
+        "sample",
+        cr#"sample(*args, **kwargs)
 --
 
 
     This is an alias of `random_sample`. See `random_sample`  for the complete
     documentation.
-    "#),
-    ("ranf", cr#"ranf(*args, **kwargs)
+    "#,
+    ),
+    (
+        "ranf",
+        cr#"ranf(*args, **kwargs)
 --
 
 
     This is an alias of `random_sample`. See `random_sample`  for the complete
     documentation.
-    "#),
+    "#,
+    ),
 ];

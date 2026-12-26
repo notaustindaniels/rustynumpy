@@ -6,8 +6,10 @@ use crate::prelude::*;
 use crate::support::type_name_of;
 use crate::ufunc::{self, PyUfunc, UfuncMethods};
 use pyo3::exceptions::{PyOverflowError, PyRuntimeError, PyTypeError, PyValueError};
-use rustynumpy::loops;
-use rustynumpy::ufunc::{ArrayMethod, CoreSignature, Identity, LoopCtx, LoopFlags, LoopFn, Ufunc};
+use rustynumpy_core::loops;
+use rustynumpy_core::ufunc::{
+    ArrayMethod, CoreSignature, Identity, LoopCtx, LoopFlags, LoopFn, Ufunc,
+};
 use std::ffi::CStr;
 use std::num::Wrapping;
 use std::ops::{Add, Mul, Sub};
@@ -279,7 +281,7 @@ unsafe fn always_error(
     _: &[*mut u8],
     _: &[isize],
     _: &[isize],
-) -> rustynumpy::Result<()> {
+) -> rustynumpy_core::Result<()> {
     Err(Error::runtime("How unexpected :)!"))
 }
 
@@ -391,7 +393,7 @@ unsafe fn euclidean_pdist<T: Real>(args: &[*mut u8], dims: &[isize], steps: &[is
 
 /// Makes sure that the output of `euclidean_pdist` has an element for every pair of rows.
 /// NumPy only asserts this, and writes beyond the end otherwise.
-fn check_pairs(_: &Ufunc, dims: &mut [isize]) -> rustynumpy::Result<()> {
+fn check_pairs(_: &Ufunc, dims: &mut [isize]) -> rustynumpy_core::Result<()> {
     let (rows, pairs) = (dims[0], dims[2]);
     let required = rows.checked_mul(rows - 1).map(|twice| twice / 2);
     // That there is no output at all is reported by the ufunc.
@@ -464,7 +466,7 @@ unsafe fn conv1d_full(args: &[*mut u8], dims: &[isize], steps: &[isize]) {
 
 /// Checks the size of the output of `conv1d_full`, or finds it out if there is no output yet
 /// (`conv1d_full_process_core_dims`).
-fn size_of_convolution(_: &Ufunc, dims: &mut [isize]) -> rustynumpy::Result<()> {
+fn size_of_convolution(_: &Ufunc, dims: &mut [isize]) -> rustynumpy_core::Result<()> {
     let (m, n, p) = (dims[0], dims[1], dims[2]);
     if m == 0 && n == 0 {
         return Err(Error::value(

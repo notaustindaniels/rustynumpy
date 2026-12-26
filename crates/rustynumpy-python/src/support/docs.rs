@@ -38,7 +38,10 @@ pub fn document(table: *mut ffi::PyMethodDef, docs: &'static Docs) -> *mut ffi::
 
 /// Adds documentation to a table made by `getset!`. The signatures at the
 /// beginning are only for methods.
-pub fn document_attributes(table: *mut ffi::PyGetSetDef, docs: &'static Docs) -> *mut ffi::PyGetSetDef {
+pub fn document_attributes(
+    table: *mut ffi::PyGetSetDef,
+    docs: &'static Docs,
+) -> *mut ffi::PyGetSetDef {
     // SAFETY: as in `document`.
     unsafe {
         let mut entry = table;

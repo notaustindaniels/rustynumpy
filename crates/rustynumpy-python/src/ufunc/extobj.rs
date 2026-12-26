@@ -8,7 +8,7 @@ use crate::support::convert::int_arg;
 use crate::support::runtime_warning;
 use pyo3::exceptions::*;
 use pyo3::sync::PyOnceLock;
-use rustynumpy::math::fpstatus::FpFlags;
+use rustynumpy_core::math::fpstatus::FpFlags;
 use std::ffi::{CStr, c_void};
 use std::ptr::null_mut;
 

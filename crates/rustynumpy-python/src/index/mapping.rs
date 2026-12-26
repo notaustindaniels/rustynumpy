@@ -11,8 +11,8 @@ use crate::support::convert::int_arg;
 use crate::support::{check_exact, detach_unless, foreign};
 use pyo3::exceptions::{PyIndexError, PyRuntimeError, PyValueError};
 use pyo3::types::{PyInt, PySlice};
-use rustynumpy::dtype::{Field, Title};
-use rustynumpy::index::{self, Index, IndexBuilder, IndexItem, IndexKind, Selection};
+use rustynumpy_core::dtype::{Field, Title};
+use rustynumpy_core::index::{self, Index, IndexBuilder, IndexItem, IndexKind, Selection};
 
 /// The arrays an index was made of, which must live as long as the index.
 pub type Keep<'py> = SmallVec<[Arr<'py>; 2]>;

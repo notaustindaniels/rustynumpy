@@ -2,25 +2,25 @@
 //!
 //! Elements are `f64`. What they stand for is that number times the scaling of the dtype.
 
-use crate::descr::user::{Hooks, create_class};
 use crate::descr::DTypeMetaObject;
 use crate::descr::methods::typestr;
+use crate::descr::user::{Hooks, create_class};
 use crate::prelude::*;
 use crate::support::StaticType;
 use crate::support::docs::{Docs, document};
 use pyo3::exceptions::{PyNotImplementedError, PyTypeError};
 use pyo3::sync::PyOnceLock;
 use pyo3::types::PyFloat;
-use rustynumpy::dtype::user::{
+use rustynumpy_core::dtype::user::{
     Cast, Layout, Params, Resolved, SortMethod, UserClass, add_cast, register,
 };
-use rustynumpy::dtype::{DTypeClass, ItemFlags};
-use rustynumpy::flags::SortFlags;
-use rustynumpy::format::scalar::python_float_repr;
-use rustynumpy::sort_kernels::{SortError, SortKind, generic};
-use rustynumpy::transfer::{LoopFlags, Transfer};
-use rustynumpy::ufunc::{ArrayMethod, ClassPattern, LoopCtx, LoopFn, Resolution, registry};
-use rustynumpy::{Result, loops};
+use rustynumpy_core::dtype::{DTypeClass, ItemFlags};
+use rustynumpy_core::flags::SortFlags;
+use rustynumpy_core::format::scalar::python_float_repr;
+use rustynumpy_core::sort_kernels::{SortError, SortKind, generic};
+use rustynumpy_core::transfer::{LoopFlags, Transfer};
+use rustynumpy_core::ufunc::{ArrayMethod, ClassPattern, LoopCtx, LoopFn, Resolution, registry};
+use rustynumpy_core::{Result, loops};
 use smallvec::smallvec;
 use std::any::Any;
 use std::cmp::Ordering;
@@ -158,11 +158,13 @@ fn new<'py>(cls: &Bound<'py, PyType>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>
     let py = cls.py();
     let ([], [scaling]) = args.parse_c("_ScaledFloatTestDType", [], ["scaling"])?;
     let default = PyDescr::builtin(py, own_type());
-    Ok(match scaling.map(|scaling| scaling.extract()).transpose()? {
-        None | Some(1.0) => default,
-        Some(scaling) => PyDescr::from_dtype(py, &with_scaling(default.dtype(), scaling)),
-    }
-    .into_any())
+    Ok(
+        match scaling.map(|scaling| scaling.extract()).transpose()? {
+            None | Some(1.0) => default,
+            Some(scaling) => PyDescr::from_dtype(py, &with_scaling(default.dtype(), scaling)),
+        }
+        .into_any(),
+    )
 }
 
 /// The type number, which is there as soon as any instance is.
@@ -371,7 +373,8 @@ fn kind_of(flags: SortFlags) -> Result<SortKind> {
 unsafe fn compare(a: *const u8, b: *const u8) -> Result<Ordering> {
     // SAFETY: guaranteed by the caller.
     let (a, b) = unsafe { (a.cast::<f64>().read(), b.cast::<f64>().read()) };
-    Ok(a.partial_cmp(&b).unwrap_or_else(|| a.is_nan().cmp(&b.is_nan())))
+    Ok(a.partial_cmp(&b)
+        .unwrap_or_else(|| a.is_nan().cmp(&b.is_nan())))
 }
 
 fn sort_error(error: SortError<Error>) -> Error {
@@ -430,10 +433,16 @@ fn add_loops(own: TypeNum) {
     });
     let double = DTypeClass::Num(TypeNum::Double);
     for (a, b) in [(own, double), (double, own)] {
-        let inputs = [ClassPattern::Class(a), ClassPattern::Class(b), ClassPattern::Any];
+        let inputs = [
+            ClassPattern::Class(a),
+            ClassPattern::Class(b),
+            ClassPattern::Any,
+        ];
         multiply.add_promoter(&inputs, |_, _, signature| {
             let own = DTypeClass::Num(own_type());
-            Ok(Some(signature.iter().map(|given| given.unwrap_or(own)).collect()))
+            Ok(Some(
+                signature.iter().map(|given| given.unwrap_or(own)).collect(),
+            ))
         });
     }
 
@@ -486,7 +495,7 @@ fn inputs(given: &[Option<DType>]) -> [&DType; 2] {
 /// `multiply_sfloats`
 ///
 /// # Safety
-/// See [`StridedLoop`](rustynumpy::ufunc::StridedLoop).
+/// See [`StridedLoop`](rustynumpy_core::ufunc::StridedLoop).
 unsafe fn multiply_loop(
     _: &LoopCtx<'_>,
     args: &[*mut u8],
@@ -501,7 +510,7 @@ unsafe fn multiply_loop(
 /// `add_sfloats`
 ///
 /// # Safety
-/// See [`StridedLoop`](rustynumpy::ufunc::StridedLoop).
+/// See [`StridedLoop`](rustynumpy_core::ufunc::StridedLoop).
 unsafe fn add_loop(
     ctx: &LoopCtx<'_>,
     args: &[*mut u8],
@@ -518,13 +527,8 @@ unsafe fn add_loop(
 }
 
 /// # Safety
-/// See [`StridedLoop`](rustynumpy::ufunc::StridedLoop).
-unsafe fn zip(
-    args: &[*mut u8],
-    dims: &[isize],
-    steps: &[isize],
-    f: impl Fn(f64, f64) -> f64,
-) {
+/// See [`StridedLoop`](rustynumpy_core::ufunc::StridedLoop).
+unsafe fn zip(args: &[*mut u8], dims: &[isize], steps: &[isize], f: impl Fn(f64, f64) -> f64) {
     for i in 0..dims[0] {
         let [a, b, out] = [0, 1, 2].map(|k| args[k].wrapping_offset(i * steps[k]).cast::<f64>());
         // SAFETY: guaranteed by the caller.

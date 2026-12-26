@@ -6,9 +6,9 @@ use crate::prelude::*;
 use crate::scalar;
 use crate::support::{type_name_of, warn_with};
 use pyo3::exceptions::*;
-use rustynumpy::dims::MAXDIMS;
-use rustynumpy::dtype::{ByteOrder, DTypeClass};
-use rustynumpy::raw::strides_for;
+use rustynumpy_core::dims::MAXDIMS;
+use rustynumpy_core::dtype::{ByteOrder, DTypeClass};
+use rustynumpy_core::raw::strides_for;
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::ptr::null_mut;
 

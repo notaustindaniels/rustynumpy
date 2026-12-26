@@ -5,8 +5,8 @@ use crate::array::element;
 use crate::prelude::*;
 use crate::scalar;
 use pyo3::exceptions::{PyTypeError, PyValueError};
-use rustynumpy::dtype::DTypeClass;
-use rustynumpy::math::f16;
+use rustynumpy_core::dtype::DTypeClass;
+use rustynumpy_core::math::f16;
 
 /// The dtype of the real part for complex dtypes, otherwise the dtype itself.
 pub fn finfo_get_realdtype<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
@@ -19,7 +19,7 @@ pub fn finfo_get_realdtype<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResu
     };
     let mut dtype = DTypeClass::Num(real).default_dtype();
     if descr.dtype().is_swapped() {
-        dtype = dtype.new_byteorder(rustynumpy::dtype::ByteOrderChange::Swap);
+        dtype = dtype.new_byteorder(rustynumpy_core::dtype::ByteOrderChange::Swap);
     }
     Ok(PyDescr::from_dtype(py, &dtype).into_any())
 }

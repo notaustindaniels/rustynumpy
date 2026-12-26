@@ -10,10 +10,10 @@ use crate::support::convert::*;
 use crate::support::{detach_unless, foreign};
 use pyo3::exceptions::{PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::types::PyInt;
-use rustynumpy::compiled::{self, Bincount, BitOrder, Interpolation, Ordinate};
-use rustynumpy::dims::MAXDIMS;
-use rustynumpy::index;
-use rustynumpy::math::c128;
+use rustynumpy_core::compiled::{self, Bincount, BitOrder, Interpolation, Ordinate};
+use rustynumpy_core::dims::MAXDIMS;
+use rustynumpy_core::index;
+use rustynumpy_core::math::c128;
 use std::borrow::Borrow;
 use std::ffi::{CStr, c_char};
 

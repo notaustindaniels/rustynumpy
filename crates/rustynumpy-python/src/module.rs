@@ -10,13 +10,13 @@ use crate::{
 };
 use pyo3::exceptions::{PyException, PyTypeError, PyUserWarning};
 use pyo3::types::PyDict;
-use rustynumpy::dtype::DTypeClass;
+use rustynumpy_core::dtype::DTypeClass;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Creates and fills the module.
 pub fn create(py: Python<'_>) -> PyResult<Bound<'_, PyModule>> {
     let m = PyModule::new(py, concat!(package!(), "._core._multiarray_umath"))?;
-    rustynumpy::package::set_name(package!());
+    rustynumpy_core::package::set_name(package!());
     object_ops::install_hooks();
     ufunc::init(py)?;
     scalar::init(py)?;
@@ -63,7 +63,7 @@ fn add_constants(m: &Bound<'_, PyModule>) -> PyResult<()> {
         ("USE_SETITEM", 64),
         ("RAISE", 2),
         ("WRAP", 1),
-        ("MAXDIMS", rustynumpy::dims::MAXDIMS as i64),
+        ("MAXDIMS", rustynumpy_core::dims::MAXDIMS as i64),
         ("MAY_SHARE_BOUNDS", 0),
         ("MAY_SHARE_EXACT", -1),
         ("FPE_DIVIDEBYZERO", 1),

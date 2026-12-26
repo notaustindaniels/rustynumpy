@@ -9,7 +9,7 @@ use crate::support::convert::{Chunk, buffer_arg, optional_shape_arg, order_arg, 
 use crate::support::{deprecated, runtime_warning};
 use pyo3::basic::CompareOp;
 use pyo3::exceptions::{PyTypeError, PyValueError};
-use rustynumpy::{dims, transfer};
+use rustynumpy_core::{dims, transfer};
 use std::ffi::c_int;
 use std::ptr::null_mut;
 

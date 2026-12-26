@@ -9,7 +9,7 @@ use crate::support::convert::{bool_arg, int_arg, short_repr, string_from_ucs4};
 use crate::support::to_pyerr;
 use pyo3::exceptions::{PyIndexError, PyOverflowError, PyTypeError};
 use pyo3::types::{PyIterator, PyStringData};
-use rustynumpy::text::textread::{
+use rustynumpy_core::text::textread::{
     self, BufferState, Chunk, Converters, ElementKind, FieldType, ParserConfig, READ_CHUNK_SIZE,
     ReadError, RowOptions, RowStorage, Stream, control_character, control_character_error,
     converter_column, field_types, invalid_converter, invalid_converter_key, invalid_converters,
@@ -17,7 +17,7 @@ use rustynumpy::text::textread::{
 };
 use std::ffi::CString;
 
-fn raise(error: rustynumpy::text::Error) -> PyErr {
+fn raise(error: rustynumpy_core::text::Error) -> PyErr {
     to_pyerr(error.into())
 }
 

@@ -3,8 +3,8 @@
 use super::coercion;
 use crate::prelude::*;
 use crate::support::convert::CopyMode;
-use rustynumpy::dtype::DTypeClass;
-use rustynumpy::transfer;
+use rustynumpy_core::dtype::DTypeClass;
+use rustynumpy_core::transfer;
 
 /// `dst[...] = src` for any object (`PyArray_CopyObject`).
 pub fn copy_object<'py>(dst: &Arr<'py>, src: &Obj<'py>) -> PyResult<()> {

@@ -9,7 +9,7 @@ use crate::prelude::*;
 use crate::support::convert::bool_arg;
 use crate::support::{Instance, StaticType, leak_table};
 use pyo3::exceptions::{PyIndexError, PyRuntimeError, PyTypeError, PyValueError};
-use rustynumpy::dtype::{DTypeClass, promote_classes, promote_to_class};
+use rustynumpy_core::dtype::{DTypeClass, promote_classes, promote_to_class};
 
 /// The largest number of arguments (`NPY_MAXARGS`).
 const MAXARGS: usize = 64;

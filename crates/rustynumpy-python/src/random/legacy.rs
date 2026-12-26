@@ -18,14 +18,14 @@ use crate::prelude::*;
 use crate::support::{Instance, StaticType, deprecated, runtime_warning};
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::types::{PyInt, PySlice};
-use rustynumpy::dtype::ByteOrderChange;
-use rustynumpy::random_kernels::CBitGen;
-use rustynumpy::random_kernels::constraints::{Constraint, check_legacy_hypergeometric_total};
-use rustynumpy::random_kernels::distributions::{
+use rustynumpy_core::dtype::ByteOrderChange;
+use rustynumpy_core::random_kernels::CBitGen;
+use rustynumpy_core::random_kernels::constraints::{Constraint, check_legacy_hypergeometric_total};
+use rustynumpy_core::random_kernels::distributions::{
     random_gumbel, random_laplace, random_logistic, random_positive_int,
     random_standard_uniform_fill,
 };
-use rustynumpy::random_kernels::legacy::*;
+use rustynumpy_core::random_kernels::legacy::*;
 
 pub static RANDOM_STATE: StaticType = StaticType::new();
 
@@ -73,7 +73,9 @@ fn seed<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let ([], [seed]) = args.parse_cython("seed", [], ["seed"])?;
     let bit_generator = state(slf).bit_generator(py);
     if !is_mt19937(&bit_generator)? {
-        return Err(PyTypeError::new_err("can only re-seed a MT19937 BitGenerator"));
+        return Err(PyTypeError::new_err(
+            "can only re-seed a MT19937 BitGenerator",
+        ));
     }
     with_lock(&state(slf).lock(py), || {
         bitgens::reseed(&bit_generator, seed)?;
@@ -294,7 +296,14 @@ fn random_integers<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'p
 
 fn choice<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let ([a], [size, replace, p]) = args.parse_cython("choice", ["a"], ["size", "replace", "p"])?;
-    let args = Choice { a, size, replace, p, axis: None, shuffle: None };
+    let args = Choice {
+        a,
+        size,
+        replace,
+        p,
+        axis: None,
+        shuffle: None,
+    };
     sampling::choice(slf, args, true)
 }
 
@@ -356,9 +365,14 @@ fn binomial<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
         Param::int64(n, "n", Constraint::LegacyNonNegativeInboundsLong),
     ];
     let source = Cached(state(slf));
-    draw(args.py(), &source, size, None, params, |(rng, cache), [p, n]| {
-        legacy_random_binomial(rng, p.f(), n.i(), cache)
-    })
+    draw(
+        args.py(),
+        &source,
+        size,
+        None,
+        params,
+        |(rng, cache), [p, n]| legacy_random_binomial(rng, p.f(), n.i(), cache),
+    )
 }
 
 fn hypergeometric<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
@@ -381,9 +395,14 @@ fn hypergeometric<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py
         check_legacy_hypergeometric_total([params]).or_raise()?;
     }
     let source = Plain(state(slf));
-    draw(py, &source, size, None, params, |rng, [good, bad, sample]| {
-        legacy_random_hypergeometric(rng, good.i(), bad.i(), sample.i())
-    })
+    draw(
+        py,
+        &source,
+        size,
+        None,
+        params,
+        |rng, [good, bad, sample]| legacy_random_hypergeometric(rng, good.i(), bad.i(), sample.i()),
+    )
 }
 
 fn multivariate_normal<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
@@ -396,7 +415,12 @@ fn multivariate_normal<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Ob
     let np = np(py)?;
     let mean = np.call_method1("array", (mean,))?;
     let cov = np.call_method1("array", (cov,))?;
-    let Multivariate { mean, cov, shape, x } = prepare_multivariate_normal(slf, mean, cov, size)?;
+    let Multivariate {
+        mean,
+        cov,
+        shape,
+        x,
+    } = prepare_multivariate_normal(slf, mean, cov, size)?;
     let (_, s, vh): (Obj<'py>, Obj<'py>, Obj<'py>) =
         imported!(py, ".linalg", "svd")?.call1((&cov,))?.extract()?;
     check_covariance(py, check_valid, || is_decomposition_of(&cov, &s, &vh, tol))?;
@@ -429,9 +453,8 @@ fn multinomial<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> 
     Constraint::NonNegative.check("n", n as f64).or_raise()?;
     if result.size() != 0 {
         // SAFETY: a new contiguous array of this type that nobody else has.
-        let counts = unsafe {
-            std::slice::from_raw_parts_mut(result.data().cast::<i64>(), result.size())
-        };
+        let counts =
+            unsafe { std::slice::from_raw_parts_mut(result.data().cast::<i64>(), result.size()) };
         session(py, &Cached(state(slf)), true, |(rng, cache)| {
             for counts in counts.chunks_exact_mut(d) {
                 legacy_random_multinomial(rng, n, counts, values, cache);
@@ -627,7 +650,10 @@ pub fn module(py: Python<'_>) -> PyResult<Bound<'_, PyModule>> {
     for name in ["operator", "warnings"] {
         m.setattr(name, py.import(name)?)?;
     }
-    m.setattr("Sequence", imported_from!(py, "collections.abc", "Sequence")?)?;
+    m.setattr(
+        "Sequence",
+        imported_from!(py, "collections.abc", "Sequence")?,
+    )?;
     m.setattr("np", np(py)?)?;
     m.setattr("_MT19937", bitgens::MT19937.bind(py))?;
     m.setattr("RandomState", RANDOM_STATE.bind(py))?;
@@ -640,7 +666,13 @@ pub fn module(py: Python<'_>) -> PyResult<Bound<'_, PyModule>> {
         "sample" => sample,
         "ranf" => sample,
     })?;
-    let public = ["seed", "get_bit_generator", "set_bit_generator", "sample", "ranf"];
+    let public = [
+        "seed",
+        "get_bit_generator",
+        "set_bit_generator",
+        "sample",
+        "ranf",
+    ];
     finish_functions(&m, docs::MTRAND_MODULE, &public)?;
     let exports = PyList::new(py, ["RandomState"])?;
     for name in FUNCTIONS {

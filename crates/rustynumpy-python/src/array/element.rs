@@ -9,13 +9,13 @@ use crate::scalar;
 use crate::support::runtime_warning;
 use pyo3::exceptions::{PyOverflowError, PyValueError};
 use pyo3::types::{PyComplex, PyFloat, PyInt};
-use rustynumpy::dtype::Detail;
-use rustynumpy::format::parse::numpyos::ascii_strtold;
-use rustynumpy::math::fpstatus::FpFlags;
-use rustynumpy::math::{c64, c128, f16};
-use rustynumpy::raw::StridedLoop;
-use rustynumpy::vstring::{self, Missing, VString, VStringInfo};
-use rustynumpy::{dims, errstate, match_numeric, transfer};
+use rustynumpy_core::dtype::Detail;
+use rustynumpy_core::format::parse::numpyos::ascii_strtold;
+use rustynumpy_core::math::fpstatus::FpFlags;
+use rustynumpy_core::math::{c64, c128, f16};
+use rustynumpy_core::raw::StridedLoop;
+use rustynumpy_core::vstring::{self, Missing, VString, VStringInfo};
+use rustynumpy_core::{dims, errstate, match_numeric, transfer};
 use std::ffi::{c_long, c_ulong};
 use std::mem::MaybeUninit;
 
@@ -151,7 +151,7 @@ pub unsafe fn getitem_of<'py>(
                 let kind = time_kind(dtype);
                 let meta = dtype
                     .datetime_meta()
-                    .unwrap_or(rustynumpy::dtype::DatetimeMeta::GENERIC);
+                    .unwrap_or(rustynumpy_core::dtype::DatetimeMeta::GENERIC);
                 time::to_object(py, kind, meta, load(dtype, data))
             }
             TypeNum::User(class) => (Hooks::of(class).getitem)(py, dtype, data),

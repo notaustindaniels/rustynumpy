@@ -14,9 +14,9 @@ use crate::support::docs::document;
 use crate::support::{Instance, StaticType, foreign, leak_table, runtime_warning};
 use pyo3::exceptions::{PyAttributeError, PyIndexError, PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::types::{PyInt, PySlice};
-use rustynumpy::dims::MAXDIMS;
-use rustynumpy::dtype::DTypeClass;
-use rustynumpy::nditer::{
+use rustynumpy_core::dims::MAXDIMS;
+use rustynumpy_core::dtype::DTypeClass;
+use rustynumpy_core::nditer::{
     IterFlags, IterOperand, IterOptions, NdIter, NestedAxes, OpFlags, OperandKind,
     nested_iters as nested_iterators,
 };
@@ -502,7 +502,7 @@ fn op_axes_arg(obj: Option<&Obj<'_>>, nop: usize) -> PyResult<Option<OpAxes>> {
 /// For [`IterOptions::discover_dtype`].
 fn discover_dtype(
     py: Python<'_>,
-) -> impl Fn(rustynumpy::object::ObjPtr, TypeNum) -> rustynumpy::Result<DType> {
+) -> impl Fn(rustynumpy_core::object::ObjPtr, TypeNum) -> rustynumpy_core::Result<DType> {
     move |obj, num| {
         // SAFETY: a pointer from an array of objects. Null stands for `None`.
         let obj = unsafe { Bound::from_borrowed_ptr_or_opt(py, obj.cast()) };
@@ -748,7 +748,7 @@ fn iternext<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
 /// Changes the iterator, which starts from the beginning then.
 fn change<'py>(
     slf: &Obj<'py>,
-    f: impl FnOnce(&mut NdIter) -> rustynumpy::Result<()>,
+    f: impl FnOnce(&mut NdIter) -> rustynumpy_core::Result<()>,
 ) -> PyResult<Obj<'py>> {
     with_open(slf, |this| {
         f(&mut this.iter).or_raise()?;

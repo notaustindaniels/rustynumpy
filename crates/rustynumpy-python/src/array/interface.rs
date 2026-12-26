@@ -1,8 +1,8 @@
 //! The `__array_interface__` and `__array_struct__` protocols (`getset.c`,
 //! `common.c`, `ctors.c`).
 
-use super::coercion;
 use super::ArrayObject;
+use super::coercion;
 use super::ctors::{Layout, Memory, Options, allocate, from_scalar, is_unbound, view_memory};
 use crate::descr::construct::from_object;
 use crate::prelude::*;
@@ -11,7 +11,7 @@ use crate::support::attr;
 use crate::support::convert::int_arg;
 use pyo3::exceptions::*;
 use pyo3::types::PyInt;
-use rustynumpy::dims::MAXDIMS;
+use rustynumpy_core::dims::MAXDIMS;
 use std::ffi::{c_char, c_int};
 use std::ptr::{null, null_mut};
 
@@ -399,7 +399,8 @@ pub fn from_interface<'py>(obj: &Obj<'py>) -> PyResult<Option<Arr<'py>>> {
             ptr = ptr.wrapping_offset(offset as isize);
         }
     }
-    let nbytes = rustynumpy::alloc::allocation_size(&shape, descr.dtype().itemsize()).or_raise()?;
+    let nbytes =
+        rustynumpy_core::alloc::allocation_size(&shape, descr.dtype().itemsize()).or_raise()?;
     if ptr.is_null() {
         if nbytes != 0 {
             return Err(PyValueError::new_err(
@@ -419,7 +420,9 @@ pub fn from_interface<'py>(obj: &Obj<'py>) -> PyResult<Option<Arr<'py>>> {
             (*object).base = base.into_ptr();
             if let Some(strides) = &strides {
                 let count = strides.len().min(array.ndim());
-                (*object).strides.copy_from_nonoverlapping(strides.as_ptr(), count);
+                (*object)
+                    .strides
+                    .copy_from_nonoverlapping(strides.as_ptr(), count);
             }
         }
         array.update_flags();

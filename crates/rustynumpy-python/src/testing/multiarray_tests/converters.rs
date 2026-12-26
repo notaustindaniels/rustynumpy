@@ -8,8 +8,8 @@ use crate::support::convert::{
     byteorder_arg, casting_arg, check_selectkind, clipmode_arg, dimension, int_sequence, order_arg,
     python_int_arg, searchside_arg, sequence_items, shape_arg, sortkind_arg,
 };
-use rustynumpy::dtype::ByteOrderChange;
-use rustynumpy::flags::{ClipMode, SearchSide, SortFlags};
+use rustynumpy_core::dtype::ByteOrderChange;
+use rustynumpy_core::flags::{ClipMode, SearchSide, SortFlags};
 
 pub fn argparse_example<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let spec = ["", "arg2", "|arg3", "$arg3"];

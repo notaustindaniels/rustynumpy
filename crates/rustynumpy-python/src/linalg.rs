@@ -6,10 +6,10 @@ use crate::ufunc;
 use pyo3::exceptions::PyValueError;
 use pyo3::sync::PyOnceLock;
 use pyo3::types::PyType;
-use rustynumpy::gufuncs::linalg::{ILP64, VERSION, all};
-use rustynumpy::linalg_kernels::{Mat, Scalar, lapack};
-use rustynumpy::math::c128;
-use rustynumpy::{DType, Element};
+use rustynumpy_core::gufuncs::linalg::{ILP64, VERSION, all};
+use rustynumpy_core::linalg_kernels::{Mat, Scalar, lapack};
+use rustynumpy_core::math::c128;
+use rustynumpy_core::{DType, Element};
 
 /// `_umath_linalg`: ufuncs that work on stacks of matrices.
 pub fn umath_linalg(py: Python<'_>) -> PyResult<Bound<'_, PyModule>> {
@@ -207,7 +207,7 @@ fn geqrf<'py, T: Number>(func: Function, args: &Args<'_, 'py>) -> PyResult<Obj<'
 }
 
 /// The size of the work space LAPACK would like to have.
-fn best_size<R: rustynumpy::linalg_kernels::Real>(n: i64) -> R {
+fn best_size<R: rustynumpy_core::linalg_kernels::Real>(n: i64) -> R {
     R::from_f64(n.max(1).saturating_mul(BLOCK) as f64)
 }
 

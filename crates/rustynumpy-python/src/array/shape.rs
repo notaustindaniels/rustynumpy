@@ -6,9 +6,9 @@ use super::{NewArray, new_array, set_dims, wrap};
 use crate::prelude::*;
 use crate::support::convert::*;
 use pyo3::exceptions::*;
-use rustynumpy::alloc::sorted_stride_perm;
-use rustynumpy::dims::{MAXDIMS, shape_string};
-use rustynumpy::{refs, transfer};
+use rustynumpy_core::alloc::sorted_stride_perm;
+use rustynumpy_core::dims::{MAXDIMS, shape_string};
+use rustynumpy_core::{refs, transfer};
 
 /// A view of the same memory with other axes.
 ///
@@ -180,8 +180,8 @@ pub fn reshape_with<'py>(
             "number of dimensions must be within [0, {MAXDIMS}]"
         )));
     }
-    let strides =
-        strides.unwrap_or_else(|| rustynumpy::raw::strides_for(&shape, array.itemsize(), order));
+    let strides = strides
+        .unwrap_or_else(|| rustynumpy_core::raw::strides_for(&shape, array.itemsize(), order));
     // SAFETY: the same elements.
     unsafe { relayout(&array, &shape, &strides) }
 }
@@ -366,7 +366,7 @@ pub fn resize_memory(array: &Arr<'_>, shape: &[isize], refcheck: bool) -> PyResu
     } else {
         Order::C
     };
-    let strides = rustynumpy::raw::strides_for(shape, itemsize as usize, order);
+    let strides = rustynumpy_core::raw::strides_for(shape, itemsize as usize, order);
     // SAFETY: the memory has just been resized to fit.
     unsafe { set_dims(array, shape, &strides)? };
     array.update_flags();

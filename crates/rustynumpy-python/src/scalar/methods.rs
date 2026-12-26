@@ -15,7 +15,7 @@ use crate::support::{py_type_name, type_name_of};
 use pyo3::basic::CompareOp;
 use pyo3::exceptions::*;
 use pyo3::types::{PyComplex, PyInt};
-use rustynumpy::dtype::ItemFlags;
+use rustynumpy_core::dtype::ItemFlags;
 
 pub fn generic_methods() -> *mut ffi::PyMethodDef {
     let methods = methods!(PyAny {
@@ -151,7 +151,8 @@ pub fn methods_for(num: TypeNum) -> *mut ffi::PyMethodDef {
 }
 
 pub fn void_getset() -> *mut ffi::PyGetSetDef {
-    let attributes = getset!(PyAny { "flags" => void_flags; "dtype" => dtype; "base" => void_base; });
+    let attributes =
+        getset!(PyAny { "flags" => void_flags; "dtype" => dtype; "base" => void_base; });
     document_attributes(attributes, docs::VOID)
 }
 
@@ -617,7 +618,7 @@ pub fn as_integer_ratio<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<O
         ));
     }
     // The mantissa as an odd integer and the exponent that belongs to it.
-    let (mut mantissa, mut exponent) = rustynumpy::math::real::frexp(value);
+    let (mut mantissa, mut exponent) = rustynumpy_core::math::real::frexp(value);
     while mantissa != mantissa.floor() {
         mantissa *= 2.0;
         exponent -= 1;

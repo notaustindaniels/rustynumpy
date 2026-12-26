@@ -68,7 +68,11 @@ unsafe extern "C" fn descr_get(
 unsafe fn dealloc(py: Python<'_>, slf: *mut ffi::PyObject) {
     // SAFETY: called on an instance without any references.
     unsafe {
-        if !Instance::<Function>::value_of(slf).weak_references.get().is_null() {
+        if !Instance::<Function>::value_of(slf)
+            .weak_references
+            .get()
+            .is_null()
+        {
             ffi::PyObject_ClearWeakRefs(slf);
         }
         Instance::<Function>::dealloc(py, slf);
@@ -234,7 +238,9 @@ pub fn wrap_functions(module: &Bound<'_, PyModule>) -> PyResult<()> {
     let dict = module.dict();
     for (key, value) in dict.copy()? {
         if value.is_instance_of::<PyCFunction>()
-            && value.getattr(intern!(module.py(), "__module__"))?.eq(&name)?
+            && value
+                .getattr(intern!(module.py(), "__module__"))?
+                .eq(&name)?
         {
             dict.set_item(key, wrap(&value, &name)?)?;
         }

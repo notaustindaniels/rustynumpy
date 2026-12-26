@@ -8,7 +8,7 @@ use crate::prelude::*;
 use crate::scalar;
 use crate::scalar::api::{Number, number_of};
 use pyo3::exceptions::{PyTypeError, PyValueError};
-use rustynumpy::math::{c64, c128, cmath, real};
+use rustynumpy_core::math::{c64, c128, cmath, real};
 use std::ffi::CStr;
 
 /// Applies `f` to the first element of an array and returns a 0-d array.

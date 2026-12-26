@@ -11,13 +11,13 @@ use crate::support::convert::{text_arg, with_bytes};
 use crate::support::detach_if;
 use libc::{FILE, SEEK_CUR, SEEK_END, SEEK_SET, off_t};
 use pyo3::exceptions::{PyOSError, PyTypeError, PyValueError};
-use rustynumpy::dtype::ItemFlags;
-use rustynumpy::format::error::Error as TextError;
-use rustynumpy::format::parse::fromstring::{
+use rustynumpy_core::dtype::ItemFlags;
+use rustynumpy_core::format::error::Error as TextError;
+use rustynumpy_core::format::parse::fromstring::{
     LongDouble, LongLong, TextNumber, ULongLong, from_file, from_string,
 };
-use rustynumpy::format::parse::numpyos::ByteStream;
-use rustynumpy::math::{c64, c128, f16};
+use rustynumpy_core::format::parse::numpyos::ByteStream;
+use rustynumpy_core::math::{c64, c128, f16};
 use std::cell::Cell;
 use std::ffi::{CStr, c_int, c_long, c_ulong};
 use std::ptr::null_mut;

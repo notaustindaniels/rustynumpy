@@ -6,8 +6,10 @@ use crate::prelude::*;
 use crate::support::convert::wrong_argument;
 use crate::support::detach_if;
 use pyo3::exceptions::{PyOverflowError, PyRuntimeError, PyValueError};
-use rustynumpy::dims::MAXDIMS;
-use rustynumpy::overlap::{self, MAY_SHARE_EXACT, Overlap, Term, solve_may_have_internal_overlap};
+use rustynumpy_core::dims::MAXDIMS;
+use rustynumpy_core::overlap::{
+    self, MAY_SHARE_EXACT, Overlap, Term, solve_may_have_internal_overlap,
+};
 
 /// The most terms that comparing two arrays can lead to.
 const MAX_TERMS: usize = 2 * MAXDIMS + 2;

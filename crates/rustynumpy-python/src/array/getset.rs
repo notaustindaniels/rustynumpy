@@ -7,8 +7,8 @@ use crate::prelude::*;
 use crate::support::convert::optional_shape_arg;
 use crate::support::deprecated;
 use pyo3::exceptions::*;
-use rustynumpy::dtype::ByteOrderChange;
-use rustynumpy::overlap;
+use rustynumpy_core::dtype::ByteOrderChange;
+use rustynumpy_core::overlap;
 
 /// The `tp_getset` table of `ndarray`.
 pub fn table() -> *mut ffi::PyGetSetDef {
@@ -107,7 +107,7 @@ pub fn set_flat<'py>(slf: &Arr<'py>, value: Option<&Obj<'py>>) -> PyResult<()> {
     let value = value.ok_or_else(|| cannot_delete("flat iterator"))?;
     check_copyswap(slf.dtype())?;
     // SAFETY: the array is alive, and the lock is held.
-    unsafe { rustynumpy::index::set_flat(&slf.raw(), ObjectArg(value)).or_raise() }
+    unsafe { rustynumpy_core::index::set_flat(&slf.raw(), ObjectArg(value)).or_raise() }
 }
 
 pub fn transposed<'py>(slf: &Arr<'py>) -> PyResult<Obj<'py>> {

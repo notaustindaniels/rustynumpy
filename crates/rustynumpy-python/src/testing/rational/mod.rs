@@ -15,12 +15,12 @@ use crate::ufunc;
 use number::{Faults, Rational, gcd, lcm};
 use pyo3::exceptions::PyTypeError;
 use pyo3::sync::PyOnceLock;
-use rustynumpy::Result;
-use rustynumpy::dtype::user::{
+use rustynumpy_core::Result;
+use rustynumpy_core::dtype::user::{
     CastFn, ElementFns, Layout, LegacyCast, LegacyClass, UserClass, add_cast, register,
 };
-use rustynumpy::dtype::{ByteOrder, DTypeClass, ItemFlags};
-use rustynumpy::ufunc::{Identity, LoopCtx, LoopData, LoopFn, Ufunc, registry};
+use rustynumpy_core::dtype::{ByteOrder, DTypeClass, ItemFlags};
+use rustynumpy_core::ufunc::{Identity, LoopCtx, LoopData, LoopFn, Ufunc, registry};
 use std::any::Any;
 use std::cmp::Ordering;
 use std::sync::Arc;
@@ -63,11 +63,16 @@ fn define_types(py: Python<'_>) -> PyResult<[TypeNum; 2]> {
         let old = register(old, layout()).or_raise()?;
         create_class(py, old, qualified!(".dtype[rational]"), |_| {})?;
         let new = register(new, layout()).or_raise()?;
-        create_class(py, new, qualified!("._core._rational_tests.Rational2DType"), |t| {
-            // Inherited for now, so that the class gets no `__new__` of its own.
-            t.tp_new = None;
-            t.tp_repr = Some(slot!(unary PyDescr, descr::methods::repr));
-        })?;
+        create_class(
+            py,
+            new,
+            qualified!("._core._rational_tests.Rational2DType"),
+            |t| {
+                // Inherited for now, so that the class gets no `__new__` of its own.
+                t.tp_new = None;
+                t.tp_repr = Some(slot!(unary PyDescr, descr::methods::repr));
+            },
+        )?;
         (*RATIONAL2_CLASS.as_ptr()).tp_new = (*RATIONAL_CLASS.as_ptr()).tp_new;
         for (num, ty) in [(old, &scalar::RATIONAL), (new, &scalar::RATIONAL2)] {
             // `np.dtype` looks for this attribute of a type.
@@ -182,7 +187,13 @@ unsafe fn compare(a: *const u8, b: *const u8) -> Ordering {
 
 /// The first element that comes before all others.
 fn first(items: &[Rational], comes_before: fn(Rational, Rational) -> bool) -> usize {
-    (1..items.len()).fold(0, |best, i| if comes_before(items[i], items[best]) { i } else { best })
+    (1..items.len()).fold(0, |best, i| {
+        if comes_before(items[i], items[best]) {
+            i
+        } else {
+            best
+        }
+    })
 }
 
 /// # Safety
@@ -215,7 +226,7 @@ unsafe fn swap(item: *mut u8) {
 }
 
 /// # Safety
-/// See [`FillFn`](rustynumpy::dtype::user::FillFn).
+/// See [`FillFn`](rustynumpy_core::dtype::user::FillFn).
 unsafe fn fill(data: *mut u8, n: usize) -> Result<()> {
     // SAFETY: guaranteed by the caller.
     let items = unsafe { std::slice::from_raw_parts_mut(data.cast::<Rational>(), n) };
@@ -230,7 +241,7 @@ unsafe fn fill(data: *mut u8, n: usize) -> Result<()> {
 }
 
 /// # Safety
-/// See [`DotFn`](rustynumpy::loops::DotFn).
+/// See [`DotFn`](rustynumpy_core::loops::DotFn).
 unsafe fn dot(
     a: *const u8,
     sa: isize,
@@ -371,7 +382,7 @@ fn function<F: Copy + 'static>(ctx: &LoopCtx<'_>) -> F {
 /// The loop for an [`Unary`] function.
 ///
 /// # Safety
-/// See [`StridedLoop`](rustynumpy::ufunc::StridedLoop).
+/// See [`StridedLoop`](rustynumpy_core::ufunc::StridedLoop).
 unsafe fn unary_loop<T: 'static>(
     ctx: &LoopCtx<'_>,
     args: &[*mut u8],
@@ -383,7 +394,10 @@ unsafe fn unary_loop<T: 'static>(
     for i in 0..dims[0] {
         let [x, out] = [0, 1].map(|k| args[k].wrapping_offset(i * steps[k]));
         // SAFETY: guaranteed by the caller.
-        unsafe { out.cast::<T>().write(f(x.cast::<Rational>().read(), faults)) };
+        unsafe {
+            out.cast::<T>()
+                .write(f(x.cast::<Rational>().read(), faults))
+        };
     }
     faults.check()
 }
@@ -391,7 +405,7 @@ unsafe fn unary_loop<T: 'static>(
 /// The loop for a [`Binary`] function.
 ///
 /// # Safety
-/// See [`StridedLoop`](rustynumpy::ufunc::StridedLoop).
+/// See [`StridedLoop`](rustynumpy_core::ufunc::StridedLoop).
 unsafe fn binary_loop<A: 'static, T: 'static>(
     ctx: &LoopCtx<'_>,
     args: &[*mut u8],
@@ -477,7 +491,11 @@ fn add_ufuncs(m: &Bound<'_, PyModule>, rational: TypeNum) -> PyResult<()> {
     let define = |name, types: &[TypeNum], (func, data), doc| {
         let ufunc = Ufunc::new(name, types.len() - 1, 1).or_raise()?;
         // SAFETY: all functions below are for elements of these types.
-        unsafe { ufunc.register_loop(rational, types, func, data).or_raise()? };
+        unsafe {
+            ufunc
+                .register_loop(rational, types, func, data)
+                .or_raise()?
+        };
         add(ufunc, doc)
     };
 
@@ -485,8 +503,15 @@ fn add_ufuncs(m: &Bound<'_, PyModule>, rational: TypeNum) -> PyResult<()> {
     let product = product.with_signature("(m,n),(n,p)->(m,p)").or_raise()?;
     let func = LoopFn::Strided(matrix_multiply);
     // SAFETY: the loop is for elements of this type.
-    unsafe { product.register_loop(rational, &[rational; 3], func, None).or_raise()? };
-    add(product, "return result of multiplying two matrices of rationals")?;
+    unsafe {
+        product
+            .register_loop(rational, &[rational; 3], func, None)
+            .or_raise()?
+    };
+    add(
+        product,
+        "return result of multiplying two matrices of rationals",
+    )?;
 
     define(
         "test_add",
@@ -506,12 +531,25 @@ fn add_ufuncs(m: &Bound<'_, PyModule>, rational: TypeNum) -> PyResult<()> {
         let dtypes = [dtype.clone(), dtype.clone(), dtype];
         sum.add_structured_loop(&dtypes, func, data).or_raise()?;
     }
-    add(sum, "add two matrices of rationals and return rational matrix")?;
+    add(
+        sum,
+        "add two matrices of rationals and return rational matrix",
+    )?;
 
     let numerator = unary::<i64>(|x, _| x.n.into());
     let denominator = unary::<i64>(|x, _| x.d());
-    define("numerator", &[rational, INT], numerator, "rational number numerator")?;
-    define("denominator", &[rational, INT], denominator, "rational number denominator")?;
+    define(
+        "numerator",
+        &[rational, INT],
+        numerator,
+        "rational number numerator",
+    )?;
+    define(
+        "denominator",
+        &[rational, INT],
+        denominator,
+        "rational number denominator",
+    )?;
 
     let divisors: [(_, Binary<i64, i64>, _); 2] = [
         ("gcd", gcd, "greatest common denominator of two integers"),
@@ -530,7 +568,7 @@ fn add_ufuncs(m: &Bound<'_, PyModule>, rational: TypeNum) -> PyResult<()> {
 /// The loop of `matrix_multiply`.
 ///
 /// # Safety
-/// See [`StridedLoop`](rustynumpy::ufunc::StridedLoop).
+/// See [`StridedLoop`](rustynumpy_core::ufunc::StridedLoop).
 unsafe fn matrix_multiply(
     _: &LoopCtx<'_>,
     args: &[*mut u8],

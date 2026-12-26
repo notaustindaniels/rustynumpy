@@ -3,12 +3,12 @@
 pub use pyo3::prelude::*;
 pub use pyo3::types::{PyBool, PyBytes, PyDict, PyList, PyString, PyTuple, PyType};
 pub use pyo3::{Borrowed, PyTypeInfo, ffi, intern};
-pub use rustynumpy::alloc::Allocated;
-pub use rustynumpy::dims::Dims;
-pub use rustynumpy::dtype::{DType, TypeNum};
-pub use rustynumpy::error::{Error, ErrorKind};
-pub use rustynumpy::flags::{ArrayFlags, Casting, Order};
-pub use rustynumpy::raw::RawArray;
+pub use rustynumpy_core::alloc::Allocated;
+pub use rustynumpy_core::dims::Dims;
+pub use rustynumpy_core::dtype::{DType, TypeNum};
+pub use rustynumpy_core::error::{Error, ErrorKind};
+pub use rustynumpy_core::flags::{ArrayFlags, Casting, Order};
+pub use rustynumpy_core::raw::RawArray;
 pub use smallvec::SmallVec;
 
 pub use crate::array::{ArrayMethods, PyArray, Raw};

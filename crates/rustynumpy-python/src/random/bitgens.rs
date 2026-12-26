@@ -3,8 +3,8 @@
 
 use super::seed::{self, state_words};
 use super::{
-    OrRaiseRandom, array_of, c_integer, class_doc, class_name, docs, document,
-    document_attributes, elements_of, np, with_lock,
+    OrRaiseRandom, array_of, c_integer, class_doc, class_name, docs, document, document_attributes,
+    elements_of, np, with_lock,
 };
 use crate::prelude::*;
 use crate::support::convert::int_arg;
@@ -13,7 +13,7 @@ use pyo3::exceptions::{
     PyAttributeError, PyImportError, PyNotImplementedError, PyTypeError, PyValueError,
 };
 use pyo3::types::PyInt;
-use rustynumpy::random_kernels::{BitGen, CBitGen, Mt19937, Pcg64, Pcg64Dxsm, Philox, Sfc64};
+use rustynumpy_core::random_kernels::{BitGen, CBitGen, Mt19937, Pcg64, Pcg64Dxsm, Philox, Sfc64};
 use std::cell::UnsafeCell;
 use std::ffi::{CStr, c_void};
 use std::hint::black_box;
@@ -27,8 +27,14 @@ static PHILOX: StaticType = StaticType::new();
 static SFC64: StaticType = StaticType::new();
 
 /// `BitGenerator` and its subclasses.
-pub static CLASSES: [&StaticType; 6] =
-    [&BIT_GENERATOR, &MT19937, &PCG64, &PCG64DXSM, &PHILOX, &SFC64];
+pub static CLASSES: [&StaticType; 6] = [
+    &BIT_GENERATOR,
+    &MT19937,
+    &PCG64,
+    &PCG64DXSM,
+    &PHILOX,
+    &SFC64,
+];
 
 /// Name of the capsules that hold a `bitgen_t *`.
 pub const CAPSULE_NAME: &CStr = c"BitGenerator";
@@ -178,9 +184,7 @@ fn new_engine<'py, G: Blank>(
 fn interface_of(slf: &Obj<'_>) -> PyResult<CBitGen> {
     // SAFETY: zeroed or written by `init_engine`.
     unsafe { CBitGen::from_ptr(base(slf).bitgen.get().cast::<c_void>()) }.ok_or_else(|| {
-        PyValueError::new_err(
-            "Invalid bit generator. The bit generator must be instantiated.",
-        )
+        PyValueError::new_err("Invalid bit generator. The bit generator must be instantiated.")
     })
 }
 
@@ -268,7 +272,9 @@ fn getstate<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     args.none("__getstate__")?;
     let py = slf.py();
     let state = slf.getattr(intern!(py, "state"))?;
-    Ok((state, base(slf).seed_seq.get(py)).into_pyobject(py)?.into_any())
+    Ok((state, base(slf).seed_seq.get(py))
+        .into_pyobject(py)?
+        .into_any())
 }
 
 fn setstate<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
@@ -598,9 +604,8 @@ fn int_to_array<const N: usize>(value: &Obj<'_>, name: &str) -> PyResult<[u64; N
         }
         let bytes = value.call_method1(intern!(py, "to_bytes"), (N * 8, "little"))?;
         let bytes = bytes.cast::<PyBytes>()?.as_bytes();
-        let word = |i: usize| {
-            u64::from_le_bytes(bytes[i * 8..][..8].try_into().expect("eight bytes"))
-        };
+        let word =
+            |i: usize| u64::from_le_bytes(bytes[i * 8..][..8].try_into().expect("eight bytes"));
         return Ok(std::array::from_fn(word));
     }
     if array.dims() != [N as isize] {
@@ -751,7 +756,9 @@ fn set_mt19937_state<'py>(slf: &Obj<'py>, value: Option<&Obj<'py>>) -> PyResult<
         }
     }
     let pos = c_integer(&pos, "int")?;
-    with_generator(slf, |this: &mut Mt19937| *this = Mt19937 { key: words, pos })
+    with_generator(slf, |this: &mut Mt19937| {
+        *this = Mt19937 { key: words, pos }
+    })
 }
 
 // PCG64 and PCG64DXSM

@@ -29,7 +29,7 @@ unsafe fn void_dealloc(py: Python<'_>, ptr: *mut ffi::PyObject) {
         crate::array::buffer::release_info((*void).buffer_info);
         if (*void).flags & ArrayFlags::OWNDATA.0 != 0 && !(*void).obval.is_null() {
             let descr = Borrowed::from_ptr(py, (*void).descr).cast_unchecked::<PyDescr>();
-            rustynumpy::refs::clear_strided(descr.dtype(), (*void).obval, 0, 1);
+            rustynumpy_core::refs::clear_strided(descr.dtype(), (*void).obval, 0, 1);
             libc::free((*void).obval.cast());
         }
         ffi::Py_XDECREF((*void).descr);

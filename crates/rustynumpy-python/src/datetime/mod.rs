@@ -11,9 +11,9 @@ use crate::support::convert::{casting_arg, text_or_bytes};
 use crate::support::foreign;
 use pyo3::exceptions::{PyRuntimeError, PyTypeError};
 use pyo3::types::{PyDateTime, PyTzInfo};
-use rustynumpy::datetime::calendar::DatetimeStruct;
-use rustynumpy::datetime::pyfields::tzoffset_from_fields;
-use rustynumpy::datetimes::{self, TimeZone};
+use rustynumpy_core::datetime::calendar::DatetimeStruct;
+use rustynumpy_core::datetime::pyfields::tzoffset_from_fields;
+use rustynumpy_core::datetimes::{self, TimeZone};
 
 /// `np.datetime_data(dtype)`
 pub fn datetime_data<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {

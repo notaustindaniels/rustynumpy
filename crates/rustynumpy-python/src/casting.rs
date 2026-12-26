@@ -9,7 +9,7 @@ use crate::support::convert::casting_arg_same_value;
 use crate::support::type_name_of;
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::types::{PyComplex, PyFloat, PyInt};
-use rustynumpy::dtype::{self, DTypeClass, OpType, can_cast_types};
+use rustynumpy_core::dtype::{self, DTypeClass, OpType, can_cast_types};
 
 /// The dtype of a class that holds any value of `dtype`, as `astype(class)`
 /// needs it (`PyArray_CastDescrToDType`).

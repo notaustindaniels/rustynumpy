@@ -12,9 +12,9 @@ use crate::support::convert::correlate_mode_arg;
 use crate::support::detach_unless;
 use crate::ufunc::lookup;
 use pyo3::exceptions::{PyTypeError, PyValueError};
-use rustynumpy::flags::CorrelateMode;
-use rustynumpy::overlap::{Overlap, solve_may_share_memory};
-use rustynumpy::products::{self, Correlation};
+use rustynumpy_core::flags::CorrelateMode;
+use rustynumpy_core::overlap::{Overlap, solve_may_share_memory};
+use rustynumpy_core::products::{self, Correlation};
 
 /// The operands of a product as arrays of a common dtype, which is also returned. With a
 /// `depth`, they must have that many dimensions.

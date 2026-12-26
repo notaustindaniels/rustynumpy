@@ -5,9 +5,9 @@ use crate::prelude::*;
 use crate::support::detach_if;
 use pyo3::exceptions::PyValueError;
 use pyo3::types::PyInt;
-use rustynumpy::overlap::{self, MAY_SHARE_BOUNDS, MAY_SHARE_EXACT};
+use rustynumpy_core::overlap::{self, MAY_SHARE_BOUNDS, MAY_SHARE_EXACT};
 
-type Test = fn(&RawArray, &RawArray, isize) -> rustynumpy::Result<bool>;
+type Test = fn(&RawArray, &RawArray, isize) -> rustynumpy_core::Result<bool>;
 
 fn run<'py>(
     py: Python<'py>,

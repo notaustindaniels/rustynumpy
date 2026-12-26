@@ -10,9 +10,9 @@ use crate::support::binop::should_defer;
 use crate::support::deprecated;
 use pyo3::basic::CompareOp;
 use pyo3::exceptions::PyTypeError;
-use rustynumpy::dims::broadcast_shapes;
-use rustynumpy::dtype::{Field, promote_types};
-use rustynumpy::raw::StridedLoop;
+use rustynumpy_core::dims::broadcast_shapes;
+use rustynumpy_core::dtype::{Field, promote_types};
+use rustynumpy_core::raw::StridedLoop;
 
 /// `a == b` and the other comparisons
 pub fn richcompare<'py>(slf: &Arr<'py>, other: &Obj<'py>, op: CompareOp) -> PyResult<Obj<'py>> {

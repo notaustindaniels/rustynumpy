@@ -9,7 +9,7 @@ use crate::iter::flatiter;
 use crate::prelude::*;
 use crate::support::convert::{bool_arg, with_bytes};
 use pyo3::exceptions::{PyTypeError, PyValueError};
-use rustynumpy::strings;
+use rustynumpy_core::strings;
 
 /// `np.char.compare_chararrays(a1, a2, cmp, rstrip)`
 pub fn compare_chararrays<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
@@ -90,8 +90,9 @@ pub fn vec_string<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'p
         }
     }
     let raws: Vec<_> = arrays.iter().map(|array| array.raw()).collect();
-    let shape = rustynumpy::index::broadcast(&raws.iter().map(|raw| &**raw).collect::<Vec<_>>())
-        .or_raise()?;
+    let shape =
+        rustynumpy_core::index::broadcast(&raws.iter().map(|raw| &**raw).collect::<Vec<_>>())
+            .or_raise()?;
     let iters = arrays
         .iter()
         .map(|array| flatiter::broadcast(array, &shape));

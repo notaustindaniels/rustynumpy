@@ -4,9 +4,9 @@ use super::{bitgens, class_name, with_lock};
 use crate::prelude::*;
 use crate::support::{Collect, Field, Instance, detach_if};
 use pyo3::exceptions::PyValueError;
-use rustynumpy::random_kernels::CBitGen;
-use rustynumpy::random_kernels::distributions::BinomialCache;
-use rustynumpy::random_kernels::legacy::AugBitGen;
+use rustynumpy_core::random_kernels::CBitGen;
+use rustynumpy_core::random_kernels::distributions::BinomialCache;
+use rustynumpy_core::random_kernels::legacy::AugBitGen;
 use std::cell::Cell;
 
 /// The fields of an instance.
@@ -203,7 +203,11 @@ pub fn locked<T>(
 pub fn str<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
     let py = slf.py();
     let bit_generator = state(slf).bit_generator(py);
-    let text = format!("{}({})", class_name(slf)?.str()?, class_name(&bit_generator)?.str()?);
+    let text = format!(
+        "{}({})",
+        class_name(slf)?.str()?,
+        class_name(&bit_generator)?.str()?
+    );
     Ok(PyString::new(py, &text).into_any())
 }
 

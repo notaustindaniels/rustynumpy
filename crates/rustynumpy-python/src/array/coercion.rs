@@ -15,9 +15,9 @@ use crate::support::convert::{CopyMode, FastSequence};
 use crate::support::type_name_of;
 use pyo3::exceptions::*;
 use pyo3::types::{PyComplex, PyFloat, PyInt};
-use rustynumpy::dims::MAXDIMS;
-use rustynumpy::dtype::{self, DTypeClass, promote_types};
-use rustynumpy::{refs, transfer};
+use rustynumpy_core::dims::MAXDIMS;
+use rustynumpy_core::dtype::{self, DTypeClass, promote_types};
+use rustynumpy_core::{refs, transfer};
 
 /// The class for exact Python types, and for the exact types of array scalars.
 /// `Some(None)` stands for types that are known not to be scalars.
@@ -339,7 +339,10 @@ pub fn common_dtype(objects: &[&Obj<'_>]) -> PyResult<DType> {
     for obj in objects {
         dtype = discover_after(dtype, obj, MAXDIMS, None, None, CopyMode::Always)?.dtype;
     }
-    Ok(dtype.map_or_else(|| DType::builtin(TypeNum::Double), |dtype| dtype.to_native()))
+    Ok(dtype.map_or_else(
+        || DType::builtin(TypeNum::Double),
+        |dtype| dtype.to_native(),
+    ))
 }
 
 /// [`discover`], where the elements must share an array with some of dtype `before`.
@@ -677,7 +680,7 @@ fn object_elements<'py>(array: &Arr<'py>) -> Vec<Obj<'py>> {
     let raw = array.raw();
     let mut items = Vec::with_capacity(raw.size());
     let ops = [(raw.data, &raw.strides[..])];
-    rustynumpy::raw::StridedLoop::new_c_order(&raw.shape, ops)
+    rustynumpy_core::raw::StridedLoop::new_c_order(&raw.shape, ops)
         .for_each(|[data], [stride], n| {
             for i in 0..n {
                 // SAFETY: elements are owned references or null.
@@ -775,9 +778,8 @@ unsafe fn assign_level(
                 pack(&array.dtype, &value, item)?;
                 // Array-likes that count as elements were remembered, too. The depth tells
                 // them from the next row, which can be the same object.
-                let is_element = |next: &Found<'_>| {
-                    next.depth == array.ndim() && next.converted.is(&value)
-                };
+                let is_element =
+                    |next: &Found<'_>| next.depth == array.ndim() && next.converted.is(&value);
                 if cache.front().is_some_and(is_element) {
                     cache.pop_front();
                 }

@@ -2,8 +2,8 @@
 
 use super::*;
 use crate::support::to_pyerr;
-use rustynumpy::dtype::Detail;
-use rustynumpy::{refs, transfer};
+use rustynumpy_core::dtype::Detail;
+use rustynumpy_core::{refs, transfer};
 
 /// Creates the array scalar for an element in memory (`PyArray_Scalar`).
 ///
@@ -258,15 +258,15 @@ pub fn number_of(obj: &Obj<'_>, num: TypeNum) -> Option<Number> {
             TypeNum::UInt => Number::UInt(value::<u32>(obj).into()),
             TypeNum::Long | TypeNum::LongLong => Number::Int(value(obj)),
             TypeNum::ULong | TypeNum::ULongLong => Number::UInt(value(obj)),
-            TypeNum::Half => Number::Float(value::<rustynumpy::math::f16>(obj).to_f64()),
+            TypeNum::Half => Number::Float(value::<rustynumpy_core::math::f16>(obj).to_f64()),
             TypeNum::Float => Number::Float(value::<f32>(obj).into()),
             TypeNum::Double | TypeNum::LongDouble => Number::Float(value(obj)),
             TypeNum::CFloat => {
-                let z = value::<rustynumpy::math::c64>(obj);
+                let z = value::<rustynumpy_core::math::c64>(obj);
                 Number::Complex(z.re.into(), z.im.into())
             }
             TypeNum::CDouble | TypeNum::CLongDouble => {
-                let z = value::<rustynumpy::math::c128>(obj);
+                let z = value::<rustynumpy_core::math::c128>(obj);
                 Number::Complex(z.re, z.im)
             }
             _ => return None,

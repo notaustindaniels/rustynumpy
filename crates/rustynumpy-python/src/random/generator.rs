@@ -8,8 +8,8 @@ use super::sampling::{
 };
 use super::state::{self, Cached, Plain, State, session, state};
 use super::{
-    OrRaiseRandom, any_of, bitgens, c_integer, class_doc, docs, document,
-    class_attributes, document_attributes, dtype_of, elements, finish_functions, legacy, np,
+    OrRaiseRandom, any_of, bitgens, c_integer, class_attributes, class_doc, docs, document,
+    document_attributes, dtype_of, elements, finish_functions, legacy, np,
 };
 use crate::array::assign::copy_array;
 use crate::array::ctors::{as_array_of, ensure_array, new_copy};
@@ -20,17 +20,17 @@ use crate::support::{Instance, StaticType};
 use pyo3::basic::CompareOp;
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::types::{PyFloat, PyInt};
-use rustynumpy::random_kernels::constraints::{
+use rustynumpy_core::random_kernels::constraints::{
     Constraint, POISSON_LAM_MAX, check_hypergeometric, check_multinomial_pvals,
     check_negative_binomial, check_negative_binomial_lam,
 };
-use rustynumpy::random_kernels::distributions::*;
-use rustynumpy::random_kernels::sampling::shuffle_raw;
-use rustynumpy::random_kernels::{
+use rustynumpy_core::random_kernels::distributions::*;
+use rustynumpy_core::random_kernels::sampling::shuffle_raw;
+use rustynumpy_core::random_kernels::{
     CBitGen, MvhgMethod, check_multivariate_hypergeometric, random_hypergeometric,
     random_multivariate_hypergeometric_count, random_multivariate_hypergeometric_marginals,
 };
-use rustynumpy::raw::StridedLoop;
+use rustynumpy_core::raw::StridedLoop;
 
 pub static GENERATOR: StaticType = StaticType::new();
 
@@ -61,7 +61,11 @@ fn reduce<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let py = slf.py();
     let ctor = imported!(py, ".random._pickle", "__generator_ctor")?;
     let args = PyTuple::new(py, [state(slf).bit_generator(py)])?;
-    Ok(PyTuple::new(py, [ctor.clone(), args.into_any(), py.None().into_bound(py)])?.into_any())
+    Ok(PyTuple::new(
+        py,
+        [ctor.clone(), args.into_any(), py.None().into_bound(py)],
+    )?
+    .into_any())
 }
 
 fn spawn<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
@@ -73,7 +77,11 @@ fn spawn<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let py = slf.py();
     let class = slf.get_type();
     let children = PyList::empty(py);
-    for child in state(slf).bit_generator(py).call_method1("spawn", (n_children,))?.try_iter()? {
+    for child in state(slf)
+        .bit_generator(py)
+        .call_method1("spawn", (n_children,))?
+        .try_iter()?
+    {
         children.append(class.call1((child?,))?)?;
     }
     Ok(children.into_any())
@@ -126,8 +134,16 @@ fn fill_as<'py>(
     }
 }
 
-filling!(random, random_standard_uniform_fill, random_standard_uniform_fill_f);
-filling!(standard_normal, random_standard_normal_fill, random_standard_normal_fill_f);
+filling!(
+    random,
+    random_standard_uniform_fill,
+    random_standard_uniform_fill_f
+);
+filling!(
+    standard_normal,
+    random_standard_normal_fill,
+    random_standard_normal_fill_f
+);
 
 fn standard_exponential<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let name = "standard_exponential";
@@ -136,9 +152,15 @@ fn standard_exponential<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<O
     let is_ziggurat = method.map_or(Ok(true), |method| method.eq("zig"))?;
     let (double, float): (fn(&mut CBitGen, &mut [f64]), fn(&mut CBitGen, &mut [f32])) =
         if is_ziggurat {
-            (random_standard_exponential_fill, random_standard_exponential_fill_f)
+            (
+                random_standard_exponential_fill,
+                random_standard_exponential_fill_f,
+            )
         } else {
-            (random_standard_exponential_inv_fill, random_standard_exponential_inv_fill_f)
+            (
+                random_standard_exponential_inv_fill,
+                random_standard_exponential_inv_fill_f,
+            )
         };
     fill_as(slf, name, size, dtype, out, double, float)
 }
@@ -179,7 +201,9 @@ fn standard_gamma<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py
     let source = Plain(state(slf));
     if dtype == dtype_of::<f64>() {
         let shape = Param::new(shape, "shape", Constraint::NonNegative);
-        draw(py, &source, size, out, [shape], |rng, [shape]| random_standard_gamma(rng, shape.f()))
+        draw(py, &source, size, out, [shape], |rng, [shape]| {
+            random_standard_gamma(rng, shape.f())
+        })
     } else if dtype == dtype_of::<f32>() {
         let shape = Param::float(shape, "shape", Constraint::NonNegative);
         draw(py, &source, size, out, [shape], |rng, [shape]| {
@@ -241,7 +265,14 @@ pub fn as_python_type<'py>(
 fn choice<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let ([a], [size, replace, p, axis, shuffle]) =
         args.parse_cython("choice", ["a"], ["size", "replace", "p", "axis", "shuffle"])?;
-    let args = Choice { a, size, replace, p, axis, shuffle };
+    let args = Choice {
+        a,
+        size,
+        replace,
+        p,
+        axis,
+        shuffle,
+    };
     sampling::choice(slf, args, false)
 }
 
@@ -271,9 +302,14 @@ fn binomial<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
         Param::int64(n, "n", Constraint::NonNegative),
     ];
     let source = Cached(state(slf));
-    draw(args.py(), &source, size, None, params, |(rng, cache), [p, n]| {
-        random_binomial(rng, p.f(), n.i(), cache)
-    })
+    draw(
+        args.py(),
+        &source,
+        size,
+        None,
+        params,
+        |(rng, cache), [p, n]| random_binomial(rng, p.f(), n.i(), cache),
+    )
 }
 
 fn negative_binomial<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
@@ -334,9 +370,14 @@ fn hypergeometric<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py
         check_hypergeometric([params]).or_raise()?;
     }
     let source = Plain(state(slf));
-    draw(py, &source, size, None, params, |rng, [good, bad, sample]| {
-        random_hypergeometric(rng, good.i(), bad.i(), sample.i())
-    })
+    draw(
+        py,
+        &source,
+        size,
+        None,
+        params,
+        |rng, [good, bad, sample]| random_hypergeometric(rng, good.i(), bad.i(), sample.i()),
+    )
 }
 
 fn multivariate_normal<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
@@ -361,7 +402,12 @@ fn multivariate_normal<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Ob
             return Err(PyTypeError::new_err("mean and cov must not be complex"));
         }
     }
-    let Multivariate { mean, cov, shape, x } = prepare_multivariate_normal(slf, mean, cov, size)?;
+    let Multivariate {
+        mean,
+        cov,
+        shape,
+        x,
+    } = prepare_multivariate_normal(slf, mean, cov, size)?;
     let sqrt = |s: &Obj<'py>| np.call_method1("sqrt", (s,));
     let factor = if svd {
         let (u, s, vh): (Obj<'py>, Obj<'py>, Obj<'py>) =
@@ -369,8 +415,9 @@ fn multivariate_normal<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Ob
         check_covariance(py, check_valid, || is_decomposition_of(&cov, &s, &vh, tol))?;
         u.mul(sqrt(&s)?)?
     } else if eigh {
-        let (s, u): (Obj<'py>, Obj<'py>) =
-            imported!(py, ".linalg", "eigh")?.call1((&cov,))?.extract()?;
+        let (s, u): (Obj<'py>, Obj<'py>) = imported!(py, ".linalg", "eigh")?
+            .call1((&cov,))?
+            .extract()?;
         check_covariance(py, check_valid, || {
             let limit = match tol {
                 Some(tol) => tol.neg()?,
@@ -457,12 +504,12 @@ fn multinomial<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> 
         true,
     );
     let shape = match given(size) {
-        None => rustynumpy::index::broadcast(&[&trials, &rows]).or_raise()?,
+        None => rustynumpy_core::index::broadcast(&[&trials, &rows]).or_raise()?,
         Some(size) => {
             let size = shape_arg(size)?;
             let result = PyArray::empty(py, &size, &dtype_of::<i8>(), Order::C)?;
             let result = result.raw();
-            let shape = rustynumpy::index::broadcast(&[&trials, &rows, &result]).or_raise()?;
+            let shape = rustynumpy_core::index::broadcast(&[&trials, &rows, &result]).or_raise()?;
             if shape != size {
                 return Err(super::draw::incompatible_size(py, &size, &shape)?);
             }
@@ -474,7 +521,10 @@ fn multinomial<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> 
     let (result, mut counts) = zeros(&full_shape)?;
     let trial_strides = trials.broadcast_strides(&shape).or_raise()?;
     let row_strides = rows.broadcast_strides(&shape).or_raise()?;
-    let ops = [(trials.data, &trial_strides[..]), (rows.data, &row_strides[..])];
+    let ops = [
+        (trials.data, &trial_strides[..]),
+        (rows.data, &row_strides[..]),
+    ];
     let plan = StridedLoop::new_c_order(&shape, ops);
     session(py, &source, true, |(rng, cache)| {
         let done = plan.for_each(|[mut n, mut row], strides, len| {
@@ -510,7 +560,9 @@ fn multivariate_hypergeometric<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyR
     } else if is("marginals")? {
         MvhgMethod::Marginals
     } else {
-        return Err(PyValueError::new_err(r#"method must be "count" or "marginals"."#));
+        return Err(PyValueError::new_err(
+            r#"method must be "count" or "marginals"."#,
+        ));
     };
     // SAFETY: a plain C API call on a live object.
     let index = unsafe { Bound::from_owned_ptr_or_err(py, ffi::PyNumber_Index(nsample.as_ptr())) };
@@ -525,13 +577,18 @@ fn multivariate_hypergeometric<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyR
         return Err(PyValueError::new_err("nsample must be nonnegative."));
     }
     if nsample.gt(i64::MAX)? {
-        return Err(PyValueError::new_err(format!("nsample must not exceed {}", i64::MAX)));
+        return Err(PyValueError::new_err(format!(
+            "nsample must not exceed {}",
+            i64::MAX
+        )));
     }
     let nsample: i64 = c_integer(nsample, "int64_t")?;
 
     let np = np(py)?;
     let valid_colors = || -> PyResult<Option<Obj<'py>>> {
-        let colors = np.call_method1("asarray", (colors,))?.cast_into::<PyArray>()?;
+        let colors = np
+            .call_method1("asarray", (colors,))?
+            .cast_into::<PyArray>()?;
         if colors.ndim() != 1 {
             return Ok(None);
         }
@@ -542,7 +599,9 @@ fn multivariate_hypergeometric<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyR
                 return Ok(None);
             }
         }
-        let is_invalid = colors.rich_compare(0, CompareOp::Lt)?.bitor(colors.rich_compare(i64::MAX, CompareOp::Gt)?)?;
+        let is_invalid = colors
+            .rich_compare(0, CompareOp::Lt)?
+            .bitor(colors.rich_compare(i64::MAX, CompareOp::Gt)?)?;
         let is_invalid = np.call_method1("any", (is_invalid,))?.is_truthy()?;
         Ok((!is_invalid).then(|| colors.into_any()))
     };
@@ -576,9 +635,8 @@ fn multivariate_hypergeometric<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyR
         return Ok(result.into_any());
     }
     // SAFETY: a new contiguous array that nobody else has.
-    let variates = unsafe {
-        std::slice::from_raw_parts_mut(result.data().cast::<i64>(), result.size())
-    };
+    let variates =
+        unsafe { std::slice::from_raw_parts_mut(result.data().cast::<i64>(), result.size()) };
     session(py, &Plain(state(slf)), true, |rng| match method {
         MvhgMethod::Count => {
             random_multivariate_hypergeometric_count(rng, colors, nsample, variates)
@@ -759,9 +817,15 @@ pub fn module(py: Python<'_>) -> PyResult<Bound<'_, PyModule>> {
     for name in ["operator", "warnings"] {
         m.setattr(name, py.import(name)?)?;
     }
-    m.setattr("Sequence", imported_from!(py, "collections.abc", "Sequence")?)?;
+    m.setattr(
+        "Sequence",
+        imported_from!(py, "collections.abc", "Sequence")?,
+    )?;
     m.setattr("np", np(py)?)?;
-    m.setattr("normalize_axis_index", imported!(py, ".lib.array_utils", "normalize_axis_index")?)?;
+    m.setattr(
+        "normalize_axis_index",
+        imported!(py, ".lib.array_utils", "normalize_axis_index")?,
+    )?;
     m.setattr("PCG64", bitgens::PCG64.bind(py))?;
     m.setattr("Generator", GENERATOR.bind(py))?;
     functions!(&m => { "default_rng" => default_rng })?;

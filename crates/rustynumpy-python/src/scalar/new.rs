@@ -10,9 +10,9 @@ use crate::prelude::*;
 use crate::support::deprecated;
 use pyo3::exceptions::*;
 use pyo3::types::{PyComplex, PyInt};
-use rustynumpy::Casting;
-use rustynumpy::datetime::error::TimeKind;
-use rustynumpy::dtype::{DatetimeMeta, DatetimeUnit, ItemFlags};
+use rustynumpy_core::Casting;
+use rustynumpy_core::datetime::error::TimeKind;
+use rustynumpy_core::dtype::{DatetimeMeta, DatetimeUnit, ItemFlags};
 use std::ptr::null_mut;
 
 /// `tp_new` for a concrete scalar type.
@@ -311,7 +311,9 @@ pub fn scalar<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> 
     let flags = dtype.flags();
     if flags.contains(ItemFlags::LIST_PICKLE) {
         if dtype.num() == TypeNum::Object {
-            return Err(PyTypeError::new_err("Cannot unpickle a scalar with object dtype."));
+            return Err(PyTypeError::new_err(
+                "Cannot unpickle a scalar with object dtype.",
+            ));
         }
         if dtype.num() == TypeNum::VString {
             return Err(PyTypeError::new_err("Cannot unpickle a StringDType scalar"));

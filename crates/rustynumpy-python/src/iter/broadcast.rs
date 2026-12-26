@@ -56,7 +56,7 @@ fn new<'py>(cls: &Bound<'py, PyType>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>
         }
     }
     let raws: Vec<RawArray> = arrays.iter().map(|array| array.raw().detached()).collect();
-    let shape = rustynumpy::index::broadcast(&raws.iter().collect::<Vec<_>>()).or_raise()?;
+    let shape = rustynumpy_core::index::broadcast(&raws.iter().collect::<Vec<_>>()).or_raise()?;
     let iters = arrays
         .iter()
         .map(|array| flatiter::broadcast(array, &shape).map(Bound::unbind));

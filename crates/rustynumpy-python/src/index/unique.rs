@@ -4,7 +4,7 @@ use crate::array::ctors::as_any_array;
 use crate::prelude::*;
 use crate::support::convert::bool_arg;
 use crate::support::detach_unless;
-use rustynumpy::select;
+use rustynumpy_core::select;
 
 pub fn unique_hash<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let ([array], [equal_nan]) = args.parse_required("_unique_hash", ["arr"], ["|equal_nan"])?;

@@ -6,15 +6,17 @@ use crate::scalar::{self, DatetimeScalarObject};
 use crate::support::warn_with;
 use pyo3::exceptions::*;
 use pyo3::types::{PyDate, PyDateTime, PyDelta, PyInt};
-use rustynumpy::datetime::calendar::DatetimeStruct;
-use rustynumpy::datetime::env::{Environment, LocalTime};
-use rustynumpy::datetime::error::{DatetimeError, DatetimeWarning, ExceptionClass, WarningClass};
-use rustynumpy::datetime::meta::{self as kernel_meta, DatetimeMetaData};
-use rustynumpy::datetime::pyfields::{self, PyDatetimeValue, PyTimedeltaValue, TimeObject};
-use rustynumpy::datetime::unit;
-use rustynumpy::dtype::{DatetimeMeta, DatetimeUnit};
+use rustynumpy_core::datetime::calendar::DatetimeStruct;
+use rustynumpy_core::datetime::env::{Environment, LocalTime};
+use rustynumpy_core::datetime::error::{
+    DatetimeError, DatetimeWarning, ExceptionClass, WarningClass,
+};
+use rustynumpy_core::datetime::meta::{self as kernel_meta, DatetimeMetaData};
+use rustynumpy_core::datetime::pyfields::{self, PyDatetimeValue, PyTimedeltaValue, TimeObject};
+use rustynumpy_core::datetime::unit;
+use rustynumpy_core::dtype::{DatetimeMeta, DatetimeUnit};
 
-pub use rustynumpy::datetime::error::TimeKind;
+pub use rustynumpy_core::datetime::error::TimeKind;
 
 /// The kernel's form of a dtype's metadata.
 pub fn to_kernel(meta: DatetimeMeta) -> DatetimeMetaData {

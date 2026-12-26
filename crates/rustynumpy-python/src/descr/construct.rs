@@ -10,12 +10,13 @@ use pyo3::exceptions::{
     PyRuntimeError, PySystemError, PyTypeError, PyUnicodeDecodeError, PyValueError,
 };
 use pyo3::types::{PyFloat, PyInt};
-use rustynumpy::datetime::meta::parse_dtype_from_datetime_typestr;
-use rustynumpy::dtype::{
-    ByteOrder, ByteOrderChange, DTypeClass, Detail, ItemFlags, StructBuilder, Title, requested_class,
+use rustynumpy_core::datetime::meta::parse_dtype_from_datetime_typestr;
+use rustynumpy_core::dtype::{
+    ByteOrder, ByteOrderChange, DTypeClass, Detail, ItemFlags, StructBuilder, Title,
+    requested_class,
 };
-use rustynumpy::object::HostObject;
-use rustynumpy::vstring::{Missing, Nan, VStringInfo};
+use rustynumpy_core::object::HostObject;
+use rustynumpy_core::vstring::{Missing, Nan, VStringInfo};
 use std::sync::{Arc, Mutex};
 
 /// `np.dtype(obj)` (`_convert_from_any`). With `align`, structured dtypes are
@@ -1012,4 +1013,3 @@ pub fn string_dtype(na_object: Option<&Obj<'_>>, coerce: bool) -> PyResult<DType
         VStringInfo::new(missing, coerce, &repr).with_missing_name(&na.str()?.to_string_lossy());
     Ok(DType::vstring(info))
 }
-

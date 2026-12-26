@@ -7,7 +7,7 @@
 //! point operations.
 
 use crate::prelude::*;
-use rustynumpy::math::fpstatus;
+use rustynumpy_core::math::fpstatus;
 
 pub fn simd(py: Python<'_>) -> PyResult<Bound<'_, PyModule>> {
     let m = PyModule::new(py, full_name!("._core._simd"))?;

@@ -6,8 +6,8 @@ use crate::array::coercion::common_dtype;
 use crate::array::ctors::{Wanted, from_any};
 use crate::prelude::*;
 use pyo3::exceptions::{PySystemError, PyTypeError, PyValueError};
-use rustynumpy::index::{Center, FlatIter, Neighborhood, Padding};
-use rustynumpy::nditer::{IterFlags, IterOperand, IterOptions, NdIter, OpFlags};
+use rustynumpy_core::index::{Center, FlatIter, Neighborhood, Padding};
+use rustynumpy_core::nditer::{IterFlags, IterOperand, IterOptions, NdIter, OpFlags};
 
 /// The dtype with which an array can hold all of these objects
 /// (`PyArray_ObjectType`).

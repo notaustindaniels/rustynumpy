@@ -20,10 +20,10 @@ use pyo3::impl_::trampoline::{
     MethodDef, binaryfunc, inquiry, richcmpfunc, ternaryfunc, unaryfunc,
 };
 use pyo3::types::{PyComplex, PyFloat, PyInt};
-use rustynumpy::dtype::can_cast_safely;
-use rustynumpy::math::fpstatus::{FpFlags, capture};
-use rustynumpy::math::{c64, c128, cmath, f16, half_ops, int, real};
-use rustynumpy::warn::{self, WarningKind};
+use rustynumpy_core::dtype::can_cast_safely;
+use rustynumpy_core::math::fpstatus::{FpFlags, capture};
+use rustynumpy_core::math::{c64, c128, cmath, f16, half_ops, int, real};
+use rustynumpy_core::warn::{self, WarningKind};
 use std::ffi::c_int;
 use std::marker::PhantomData;
 
@@ -37,7 +37,7 @@ enum Outcome<T> {
 }
 
 /// The representation of a numeric scalar.
-trait Value: rustynumpy::Element + Copy {
+trait Value: rustynumpy_core::Element + Copy {
     /// The type of the absolute value.
     type Magnitude: Copy;
 
@@ -218,7 +218,7 @@ macro_rules! float_value {
 }
 
 #[inline(always)]
-fn float_binary<T: rustynumpy::math::Float>(op: Op, a: T, b: T) -> Outcome<T> {
+fn float_binary<T: rustynumpy_core::math::Float>(op: Op, a: T, b: T) -> Outcome<T> {
     Outcome::One(match op {
         Op::add => a + b,
         Op::subtract => a - b,
@@ -493,10 +493,7 @@ fn convert<K: Kind>(obj: &Obj<'_>) -> PyResult<(Conversion<K::Value>, bool)> {
     } else {
         Generic
     };
-    Ok((
-        conversion,
-        obj.get_type_ptr() != builtin_type(num).as_ptr(),
-    ))
+    Ok((conversion, obj.get_type_ptr() != builtin_type(num).as_ptr()))
 }
 
 /// Converts a Python number to a builtin type like assigning to an array does,
@@ -517,7 +514,7 @@ fn check(name: &'static str, flags: FpFlags) -> PyResult<()> {
     if flags.is_empty() {
         Ok(())
     } else {
-        rustynumpy::errstate::report(name, flags).or_raise()
+        rustynumpy_core::errstate::report(name, flags).or_raise()
     }
 }
 

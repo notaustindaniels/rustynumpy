@@ -6,7 +6,7 @@ use super::arguments::{c_int, unpack};
 use crate::prelude::*;
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::types::PyCapsule;
-use rustynumpy::ufunc::once_map::{Key, OnceMap};
+use rustynumpy_core::ufunc::once_map::{Key, OnceMap};
 use std::ffi::CStr;
 
 /// The name of the capsules. It differs from that in NumPy, whose capsules have

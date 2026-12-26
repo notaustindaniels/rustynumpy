@@ -9,8 +9,8 @@ use super::{
 };
 use crate::prelude::*;
 use crate::support::StaticType;
-use rustynumpy::dtype::DTypeClass;
-use rustynumpy::dtype::user::{self, UserType};
+use rustynumpy_core::dtype::DTypeClass;
+use rustynumpy_core::dtype::user::{self, UserType};
 use std::ffi::c_char;
 
 /// What Python has to know about a class. The class returns this as its
@@ -108,7 +108,15 @@ pub unsafe fn create_class<'py>(
     let named = Some(DTypeClass::Num(num));
     // SAFETY: guaranteed by the caller.
     unsafe {
-        ready_class(py, hooks.class, named, name, DESCR_TYPE.as_ptr(), flags, fill)?;
+        ready_class(
+            py,
+            hooks.class,
+            named,
+            name,
+            DESCR_TYPE.as_ptr(),
+            flags,
+            fill,
+        )?;
         let descr = PyDescr::builtin(py, num);
         let meta = hooks.class.as_struct_ptr();
         (*meta).type_num = num.number();

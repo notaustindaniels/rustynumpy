@@ -9,15 +9,15 @@ use crate::prelude::*;
 use crate::scalar;
 use crate::support::convert::shape_arg;
 use pyo3::exceptions::PyValueError;
-use rustynumpy::Element;
-use rustynumpy::dtype::can_cast_types;
-use rustynumpy::index::broadcast;
-use rustynumpy::random_kernels::bounded::{
+use rustynumpy_core::Element;
+use rustynumpy_core::dtype::can_cast_types;
+use rustynumpy_core::index::broadcast;
+use rustynumpy_core::random_kernels::CBitGen;
+use rustynumpy_core::random_kernels::bounded::{
     BitBuffer, BoundedInt, check_integer_bounds, empty_interval_error, random_bounded,
     random_bounded_fill, to_i128,
 };
-use rustynumpy::random_kernels::CBitGen;
-use rustynumpy::raw::StridedLoop;
+use rustynumpy_core::raw::StridedLoop;
 
 /// How `Generator.integers` differs from `RandomState.randint`.
 #[derive(Clone, Copy)]
@@ -251,7 +251,10 @@ fn rand_broadcast<'py, T: RandomInt, S: Source<Rng = CBitGen>>(
     let shape = broadcast(&[&low_raw, &high_raw, &result.raw().detached()]).or_raise()?;
     let low_strides = low_raw.broadcast_strides(&shape).or_raise()?;
     let high_strides = high_raw.broadcast_strides(&shape).or_raise()?;
-    let ops = [(low_raw.data, &low_strides[..]), (high_raw.data, &high_strides[..])];
+    let ops = [
+        (low_raw.data, &low_strides[..]),
+        (high_raw.data, &high_strides[..]),
+    ];
     let plan = StridedLoop::new_c_order(&shape, ops);
     // SAFETY: as in `rand`.
     let mut values = unsafe { elements_mut::<T>(&result) }.iter_mut();

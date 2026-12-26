@@ -9,7 +9,7 @@ use crate::prelude::*;
 use crate::support::StaticType;
 use pyo3::exceptions::{PyKeyError, PyRuntimeError};
 use pyo3::types::PyInt;
-use rustynumpy::ufunc::{Identity, Ufunc, registry};
+use rustynumpy_core::ufunc::{Identity, Ufunc, registry};
 use std::collections::HashMap;
 use std::ptr::null_mut;
 use std::sync::{Arc, LazyLock};

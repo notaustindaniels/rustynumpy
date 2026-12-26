@@ -15,9 +15,9 @@ use crate::prelude::*;
 use crate::support::docs::{Docs, class_doc, document, document_attributes, document_functions};
 use pyo3::exceptions::{PyOverflowError, PyTypeError};
 use pyo3::sync::PyOnceLock;
-use rustynumpy::Element;
-use rustynumpy::dtype::DTypeClass;
-use rustynumpy::random_kernels::{ErrorKind as RandomErrorKind, RandomError, constraints};
+use rustynumpy_core::Element;
+use rustynumpy_core::dtype::DTypeClass;
+use rustynumpy_core::random_kernels::{ErrorKind as RandomErrorKind, RandomError, constraints};
 
 /// Creates one of the modules, or returns `None` if there is none of that name.
 pub fn create<'py>(py: Python<'py>, name: &str) -> PyResult<Option<Bound<'py, PyModule>>> {
@@ -68,7 +68,10 @@ fn np(py: Python<'_>) -> PyResult<Bound<'_, PyModule>> {
 
 fn common(py: Python<'_>) -> PyResult<Bound<'_, PyModule>> {
     let m = PyModule::new(py, full_name!(".random._common"))?;
-    m.setattr("namedtuple", imported_from!(py, "collections", "namedtuple")?)?;
+    m.setattr(
+        "namedtuple",
+        imported_from!(py, "collections", "namedtuple")?,
+    )?;
     m.setattr("np", np(py)?)?;
     m.setattr("sys", py.import("sys")?)?;
     m.setattr("interface", bitgens::interface(py)?)?;
@@ -129,7 +132,8 @@ fn c_integer<T: TryFrom<i128>>(obj: &Obj<'_>, c_name: &str) -> PyResult<T> {
         return Err(PyTypeError::new_err("an integer is required"));
     }
     // SAFETY: calls that slot on a live object.
-    let number = unsafe { Bound::from_owned_ptr_or_err(obj.py(), ffi::PyNumber_Long(obj.as_ptr()))? };
+    let number =
+        unsafe { Bound::from_owned_ptr_or_err(obj.py(), ffi::PyNumber_Long(obj.as_ptr()))? };
     let value: i128 = number.extract().unwrap_or(i128::MAX);
     T::try_from(value).map_err(|_| {
         let is_unsigned = T::try_from(-1).is_err();

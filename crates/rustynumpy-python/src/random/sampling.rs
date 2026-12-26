@@ -13,14 +13,14 @@ use pyo3::exceptions::{
     PyIndexError, PyNotImplementedError, PyOverflowError, PyTypeError, PyUserWarning, PyValueError,
 };
 use pyo3::types::{PyInt, PySlice};
-use rustynumpy::random_kernels::bounded::{random_bytes, random_interval};
-use rustynumpy::random_kernels::constraints::{Constraint, check_triangular, kahan_sum};
-use rustynumpy::random_kernels::distributions::{random_triangular, random_uniform};
-use rustynumpy::random_kernels::sampling::{
+use rustynumpy_core::random_kernels::bounded::{random_bytes, random_interval};
+use rustynumpy_core::random_kernels::constraints::{Constraint, check_triangular, kahan_sum};
+use rustynumpy_core::random_kernels::distributions::{random_triangular, random_uniform};
+use rustynumpy_core::random_kernels::sampling::{
     self, P_TOLERANCE_F16, P_TOLERANCE_F32, P_TOLERANCE_F64, shuffle_raw, shuffle_with,
 };
-use rustynumpy::random_kernels::{ChoiceOptions, legacy_dirichlet, random_dirichlet};
-use rustynumpy::raw::{StridedLoop, contiguity};
+use rustynumpy_core::random_kernels::{ChoiceOptions, legacy_dirichlet, random_dirichlet};
+use rustynumpy_core::raw::{StridedLoop, contiguity};
 
 /// `isinstance(x, (int, np.integer))`
 pub fn is_integer(x: &Obj<'_>) -> PyResult<bool> {
@@ -41,7 +41,8 @@ pub fn shape_with(size: Option<&Obj<'_>>, last: isize) -> PyResult<Dims> {
         Some(size) => {
             let py = size.py();
             // SAFETY: a plain C API call on a live object.
-            let index = unsafe { Bound::from_owned_ptr_or_err(py, ffi::PyNumber_Index(size.as_ptr())) };
+            let index =
+                unsafe { Bound::from_owned_ptr_or_err(py, ffi::PyNumber_Index(size.as_ptr())) };
             match index {
                 Ok(index) => shape_arg(&index)?,
                 Err(_) => shape_arg(&py.get_type::<PyTuple>().call1((size,))?)?,
@@ -57,9 +58,7 @@ pub fn bytes<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let py = slf.py();
     let ([length], []) = args.parse_cython("bytes", ["length"], [])?;
     let length: isize = c_integer(length, "Py_ssize_t")?;
-    let fill = |out: &mut [u8]| {
-        session(py, &Plain(state(slf)), true, |rng| random_bytes(rng, out))
-    };
+    let fill = |out: &mut [u8]| session(py, &Plain(state(slf)), true, |rng| random_bytes(rng, out));
     if length >= 0 {
         let bytes = PyBytes::new_with(py, length as usize, |out| fill(out))?;
         return Ok(bytes.into_any());
@@ -163,24 +162,37 @@ pub fn dirichlet<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>, legacy: bool) -> PyR
     let (alpha, _) = from_any(alpha, &wanted, 1, 1, flags.into())?;
     // SAFETY: a contiguous and aligned array of `double`.
     let alpha = unsafe { elements::<f64>(&alpha) };
-    if alpha.iter().any(|&alpha| alpha < 0.0 || (legacy && alpha == 0.0)) {
+    if alpha
+        .iter()
+        .any(|&alpha| alpha < 0.0 || (legacy && alpha == 0.0))
+    {
         let problem = if legacy { "alpha <= 0" } else { "alpha < 0" };
         return Err(PyValueError::new_err(problem));
     }
-    let result = PyArray::zeros(py, &shape_with(size, k as isize)?, &dtype_of::<f64>(), Order::C)?;
+    let result = PyArray::zeros(
+        py,
+        &shape_with(size, k as isize)?,
+        &dtype_of::<f64>(),
+        Order::C,
+    )?;
     if result.size() == 0 {
         return Ok(result.into_any());
     }
     // SAFETY: as above, and nobody else has the new array.
-    let values = unsafe {
-        std::slice::from_raw_parts_mut(result.data().cast::<f64>(), result.size())
-    };
+    let values =
+        unsafe { std::slice::from_raw_parts_mut(result.data().cast::<f64>(), result.size()) };
     if legacy {
         let source = Paired(state(slf));
-        session(py, &source, true, |rng| legacy_dirichlet(rng, alpha, values))?.or_raise()?;
+        session(py, &source, true, |rng| {
+            legacy_dirichlet(rng, alpha, values)
+        })?
+        .or_raise()?;
     } else {
         let source = Plain(state(slf));
-        session(py, &source, true, |rng| random_dirichlet(rng, alpha, values))?.or_raise()?;
+        session(py, &source, true, |rng| {
+            random_dirichlet(rng, alpha, values)
+        })?
+        .or_raise()?;
     }
     Ok(result.into_any())
 }
@@ -383,7 +395,9 @@ pub fn permutation<'py>(
             .and_then(|axis| normalize_axis(axis as isize, ndim))?
     };
     if ndim == 1 {
-        let is_shared = np.call_method1("may_share_memory", (&array, x))?.is_truthy()?;
+        let is_shared = np
+            .call_method1("may_share_memory", (&array, x))?
+            .is_truthy()?;
         return shuffle(if is_shared {
             np.call_method1("array", (array,))?
         } else {
@@ -426,7 +440,9 @@ pub fn choice<'py>(slf: &Obj<'py>, args: Choice<'_, 'py>, legacy: bool) -> PyRes
         }
     };
 
-    let a = np.call_method1("asarray", (args.a,))?.cast_into::<PyArray>()?;
+    let a = np
+        .call_method1("asarray", (args.a,))?
+        .cast_into::<PyArray>()?;
     let population = if a.ndim() == 0 {
         let item = a.call_method0("item")?;
         // SAFETY: a plain C API call on a live object.
@@ -469,7 +485,10 @@ pub fn choice<'py>(slf: &Obj<'py>, args: Choice<'_, 'py>, legacy: bool) -> PyRes
             return Err(PyValueError::new_err("a must be 1-dimensional"));
         }
         let len = match args.axis {
-            Some(axis) => PyTuple::new(py, a.dims())?.as_any().get_item(axis)?.extract()?,
+            Some(axis) => PyTuple::new(py, a.dims())?
+                .as_any()
+                .get_item(axis)?
+                .extract()?,
             None => a.dims()[0] as i64,
         };
         if len == 0 && wants_samples()? {
@@ -490,7 +509,9 @@ pub fn choice<'py>(slf: &Obj<'py>, args: Choice<'_, 'py>, legacy: bool) -> PyRes
         // SAFETY: a contiguous and aligned array of `double`.
         p: p.as_ref().map(|(p, _)| unsafe { elements::<f64>(p) }),
         shuffle,
-        p_tolerance: p.as_ref().map_or(P_TOLERANCE_F64, |&(_, tolerance)| tolerance),
+        p_tolerance: p
+            .as_ref()
+            .map_or(P_TOLERANCE_F64, |&(_, tolerance)| tolerance),
     };
     let shape = match size {
         None => Dims::new(),
@@ -506,7 +527,9 @@ pub fn choice<'py>(slf: &Obj<'py>, args: Choice<'_, 'py>, legacy: bool) -> PyRes
         })?,
     };
     if !options.replace {
-        let total = shape.iter().fold(1, |total: isize, &dim| total.wrapping_mul(dim)) as i64;
+        let total = shape
+            .iter()
+            .fold(1, |total: isize, &dim| total.wrapping_mul(dim)) as i64;
         if total > population {
             return Err(error(
                 "Cannot take a larger sample than population when 'replace=False'",
@@ -524,9 +547,8 @@ pub fn choice<'py>(slf: &Obj<'py>, args: Choice<'_, 'py>, legacy: bool) -> PyRes
     let indices = PyArray::empty(py, &shape, &dtype_of::<i64>(), Order::C)?;
     if indices.size() != 0 {
         // SAFETY: a new contiguous array of this type, which nobody else has.
-        let values = unsafe {
-            std::slice::from_raw_parts_mut(indices.data().cast::<i64>(), indices.size())
-        };
+        let values =
+            unsafe { std::slice::from_raw_parts_mut(indices.data().cast::<i64>(), indices.size()) };
         let choose = if legacy {
             sampling::legacy_choice
         } else {
@@ -580,17 +602,26 @@ fn probabilities<'py>(
     let flags = ArrayFlags::ALIGNED | ArrayFlags::C_CONTIGUOUS;
     let p = as_array_of(p, &dtype_of::<f64>(), flags)?;
     if p.ndim() != 1 {
-        return Err(error("'p' must be 1-dimensional", "p must be 1-dimensional"));
+        return Err(error(
+            "'p' must be 1-dimensional",
+            "p must be 1-dimensional",
+        ));
     }
     debug_assert_eq!(len, p.size());
     if p.size() as i64 != population {
-        return Err(error("'a' and 'p' must have same size", "a and p must have same size"));
+        return Err(error(
+            "'a' and 'p' must have same size",
+            "a and p must have same size",
+        ));
     }
     // SAFETY: a contiguous and aligned array of `double`.
     let values = unsafe { elements::<f64>(&p) };
     let sum = kahan_sum(values);
     if sum.is_nan() {
-        return Err(error("probabilities contain NaN", "Probabilities contain NaN"));
+        return Err(error(
+            "probabilities contain NaN",
+            "Probabilities contain NaN",
+        ));
     }
     if values.iter().any(|&p| p < 0.0) {
         return Err(error(
@@ -704,5 +735,6 @@ pub fn is_decomposition_of<'py>(
             None => kwargs.set_item(name, 1e-8)?,
         }
     }
-    np.call_method("allclose", (product, cov), Some(&kwargs))?.is_truthy()
+    np.call_method("allclose", (product, cov), Some(&kwargs))?
+        .is_truthy()
 }

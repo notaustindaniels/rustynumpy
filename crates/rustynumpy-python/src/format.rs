@@ -5,9 +5,9 @@ use crate::prelude::*;
 use crate::scalar::{typenum_of, value};
 use crate::support::convert::python_int_arg;
 use pyo3::exceptions::{PyRuntimeError, PyTypeError};
-use rustynumpy::format::dragon4::{self, CutoffMode, DigitMode, Dragon4Options, TrimMode};
-use rustynumpy::format::error::{Error as FormatError, ErrorKind as FormatErrorKind};
-use rustynumpy::math::f16;
+use rustynumpy_core::format::dragon4::{self, CutoffMode, DigitMode, Dragon4Options, TrimMode};
+use rustynumpy_core::format::error::{Error as FormatError, ErrorKind as FormatErrorKind};
+use rustynumpy_core::math::f16;
 
 /// The floating point types, whose own precision decides which digits are unique.
 /// Other numbers are converted to `float64`.
@@ -195,6 +195,6 @@ pub fn format_longfloat<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<
     // SAFETY: the type was just checked.
     text(
         py,
-        rustynumpy::format::scalar::format_longfloat(unsafe { value::<f64>(x) }, precision),
+        rustynumpy_core::format::scalar::format_longfloat(unsafe { value::<f64>(x) }, precision),
     )
 }

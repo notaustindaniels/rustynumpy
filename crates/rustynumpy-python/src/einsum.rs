@@ -9,7 +9,7 @@ use crate::support::convert::{FastSequence, casting_arg, int_arg, order_arg};
 use crate::support::detach_unless;
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::types::PyEllipsis;
-use rustynumpy::einsum::{MAX_OPERANDS, Options, Sum, einsum};
+use rustynumpy_core::einsum::{MAX_OPERANDS, Options, Sum, einsum};
 
 /// The size of NumPy's buffer for subscripts that are given as lists.
 const MAX_SUBSCRIPTS: usize = 256;

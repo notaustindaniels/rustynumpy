@@ -5,7 +5,7 @@ use super::arguments::{c_int, long_long, unpack};
 use crate::prelude::*;
 use pyo3::exceptions::{PyOverflowError, PyValueError};
 use pyo3::types::PyInt;
-use rustynumpy::math::extint128::ExtInt128;
+use rustynumpy_core::math::extint128::ExtInt128;
 
 #[cold]
 fn overflow() -> PyErr {

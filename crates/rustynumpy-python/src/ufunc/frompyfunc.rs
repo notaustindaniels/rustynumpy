@@ -5,8 +5,8 @@ use crate::prelude::*;
 use crate::support::convert::python_int_arg;
 use crate::support::foreign;
 use pyo3::exceptions::{PyTypeError, PyValueError};
-use rustynumpy::object::{HostObject, ObjPtr};
-use rustynumpy::ufunc::{Identity, LoopCtx, LoopFn, TypeResolver, Ufunc};
+use rustynumpy_core::object::{HostObject, ObjPtr};
+use rustynumpy_core::ufunc::{Identity, LoopCtx, LoopFn, TypeResolver, Ufunc};
 use std::ffi::c_int;
 use std::sync::Arc;
 
@@ -36,9 +36,9 @@ pub fn frompyfunc<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'p
         None => Identity::None,
         Some(identity) if identity.is_none() => Identity::ReorderableNone,
         // SAFETY: a new reference that is handed over.
-        Some(identity) => Identity::Object(unsafe {
-            HostObject::from_owned(identity.clone().into_ptr().cast())
-        }),
+        Some(identity) => {
+            Identity::Object(unsafe { HostObject::from_owned(identity.clone().into_ptr().cast()) })
+        }
     };
     let data = Arc::new(Callable(function.clone().unbind()));
     let types: SmallVec<[TypeNum; 8]> = SmallVec::from_elem(TypeNum::Object, nin + nout);
@@ -84,7 +84,7 @@ unsafe fn call_each(
     args: &[*mut u8],
     dims: &[isize],
     steps: &[isize],
-) -> rustynumpy::Result<()> {
+) -> rustynumpy_core::Result<()> {
     let function = ctx
         .data
         .and_then(|data| data.downcast_ref::<Callable>())

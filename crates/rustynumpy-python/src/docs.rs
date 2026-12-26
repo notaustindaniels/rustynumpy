@@ -3,12 +3,17 @@
 
 use crate::support::docs::Docs;
 
-const CLASS_GETITEM: (&str, &std::ffi::CStr) =
-    ("__class_getitem__", c"__class_getitem__($type, object, /)\n--\n\n");
+const CLASS_GETITEM: (&str, &std::ffi::CStr) = (
+    "__class_getitem__",
+    c"__class_getitem__($type, object, /)\n--\n\n",
+);
 
 pub static NDARRAY: &Docs = &[
     ("__complex__", c"__complex__($self, /)\n--\n\ncomplex(self)"),
-    ("__format__", c"__format__($self, spec, /)\n--\n\nformat(self[, spec])"),
+    (
+        "__format__",
+        c"__format__($self, spec, /)\n--\n\nformat(self[, spec])",
+    ),
     ("__sizeof__", c"__sizeof__($self, /)\n--\n\nSize in memory."),
     ("_set_dtype", c"_set_dtype($self, object, /)\n--\n\n"),
     ("_set_shape", c"_set_shape($self, object, /)\n--\n\n"),
@@ -16,7 +21,8 @@ pub static NDARRAY: &Docs = &[
 
 pub static DTYPE: &Docs = &[CLASS_GETITEM];
 
-pub static DTYPE_META: &std::ffi::CStr = c"Preliminary NumPy API: The Type of NumPy DTypes (metaclass)";
+pub static DTYPE_META: &std::ffi::CStr =
+    c"Preliminary NumPy API: The Type of NumPy DTypes (metaclass)";
 
 pub static NDITER: &Docs = &[
     ("__copy__", c"__copy__($self, /)\n--\n\n"),
@@ -34,7 +40,10 @@ pub static GENERIC: &Docs = &[
     ("__array_interface__", c"Array protocol: Python side"),
     ("__array_priority__", c"Array priority."),
     ("__array_struct__", c"Array protocol: struct"),
-    ("__array_wrap__", c"__array_wrap__ implementation for scalar types"),
+    (
+        "__array_wrap__",
+        c"__array_wrap__ implementation for scalar types",
+    ),
     ("__format__", c"NumPy array scalar formatter"),
     ("__sizeof__", c"__sizeof__($self, /)\n--\n\n"),
 ];

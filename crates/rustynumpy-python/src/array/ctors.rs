@@ -9,10 +9,10 @@ use crate::scalar;
 use crate::support::convert::CopyMode;
 use crate::support::{attr, foreign};
 use pyo3::exceptions::*;
-use rustynumpy::alloc::Buffer;
-use rustynumpy::dims::MAXDIMS;
-use rustynumpy::dtype::{DTypeClass, is_view_safe_cast, requested_class};
-use rustynumpy::{refs, transfer};
+use rustynumpy_core::alloc::Buffer;
+use rustynumpy_core::dims::MAXDIMS;
+use rustynumpy_core::dtype::{DTypeClass, is_view_safe_cast, requested_class};
+use rustynumpy_core::{refs, transfer};
 
 /// Raised for `copy=False` when there is no way around a copy.
 const NO_COPY_MESSAGE: &str = "Unable to avoid copy while creating an array as requested.\n\
@@ -89,7 +89,7 @@ pub fn allocate<'py>(
         let layout = match layout {
             Layout::Strides(outer) => {
                 strides.extend_from_slice(outer);
-                strides.extend(rustynumpy::dims::c_strides(
+                strides.extend(rustynumpy_core::dims::c_strides(
                     &inner,
                     base.itemsize() as isize,
                 ));
@@ -169,19 +169,19 @@ pub unsafe fn view_memory<'py>(
         (&base_descr, full)
     };
     let itemsize = base.itemsize();
-    rustynumpy::alloc::allocation_size(&shape, itemsize).or_raise()?;
+    rustynumpy_core::alloc::allocation_size(&shape, itemsize).or_raise()?;
     let strides = match memory.strides {
         Some(outer) => {
             let mut strides = Dims::from_slice(outer);
-            strides.extend(rustynumpy::dims::c_strides(&inner, itemsize as isize));
+            strides.extend(rustynumpy_core::dims::c_strides(&inner, itemsize as isize));
             strides
         }
         None if memory.flags.contains(ArrayFlags::F_CONTIGUOUS)
             && !memory.flags.contains(ArrayFlags::C_CONTIGUOUS) =>
         {
-            rustynumpy::dims::f_strides(&shape, itemsize as isize)
+            rustynumpy_core::dims::f_strides(&shape, itemsize as isize)
         }
-        None => rustynumpy::dims::c_strides(&shape, itemsize as isize),
+        None => rustynumpy_core::dims::c_strides(&shape, itemsize as isize),
     };
     let flags = memory
         .flags
@@ -213,7 +213,7 @@ pub fn new_like<'py>(
         (0, TypeNum::Unicode) => 4,
         (size, _) => size,
     };
-    let strides = rustynumpy::alloc::strides_like(&raw, order, itemsize, shape);
+    let strides = rustynumpy_core::alloc::strides_like(&raw, order, itemsize, shape);
     let class = prototype.get_type();
     let options = Options {
         subtype: subok.then_some(&class),
@@ -871,10 +871,14 @@ impl std::borrow::Borrow<RawArray> for ConvertedArg<'_> {
     }
 }
 
-impl<'py> rustynumpy::index::Argument for ObjectArg<'_, 'py> {
+impl<'py> rustynumpy_core::index::Argument for ObjectArg<'_, 'py> {
     type Array = ConvertedArg<'py>;
 
-    fn into_array(self, dtype: &DType, casting: Casting) -> rustynumpy::Result<ConvertedArg<'py>> {
+    fn into_array(
+        self,
+        dtype: &DType,
+        casting: Casting,
+    ) -> rustynumpy_core::Result<ConvertedArg<'py>> {
         let array = match self.0.cast::<PyArray>() {
             Ok(array) => array.clone(),
             Err(_) => {

@@ -6,9 +6,9 @@ use crate::datetime::convert::{to_kernel, to_pyerr};
 use crate::prelude::*;
 use pyo3::exceptions::*;
 use pyo3::types::PyComplex;
-use rustynumpy::datetime::{iso8601, pyfields};
-use rustynumpy::format::scalar::*;
-use rustynumpy::math::{c64, c128, f16};
+use rustynumpy_core::datetime::{iso8601, pyfields};
+use rustynumpy_core::format::scalar::*;
+use rustynumpy_core::math::{c64, c128, f16};
 
 /// The `legacy` print option (`get_legacy_print_mode`).
 pub fn legacy_mode(py: Python<'_>) -> PyResult<LegacyMode> {
@@ -146,7 +146,7 @@ pub fn str<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
 }
 
 /// The unit and value of a `datetime64` or `timedelta64`.
-pub fn time_parts(slf: &Obj<'_>) -> (rustynumpy::datetime::meta::DatetimeMetaData, i64) {
+pub fn time_parts(slf: &Obj<'_>) -> (rustynumpy_core::datetime::meta::DatetimeMetaData, i64) {
     // SAFETY: only called for these types.
     let scalar = unsafe { &*slf.as_ptr().cast::<DatetimeScalarObject>() };
     (to_kernel(scalar.obmeta), scalar.obval)

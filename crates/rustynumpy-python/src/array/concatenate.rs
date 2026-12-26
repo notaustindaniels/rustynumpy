@@ -8,8 +8,8 @@ use crate::support::binop::priority;
 use crate::support::convert::{axis_arg, casting_arg, normalize_axis};
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::types::PySequence;
-use rustynumpy::dtype::{OpType, can_cast_pyscalar, concatenation_dtype};
-use rustynumpy::transfer;
+use rustynumpy_core::dtype::{OpType, can_cast_pyscalar, concatenation_dtype};
+use rustynumpy_core::transfer;
 
 /// The arrays to join, and what they were made from as far as it matters for the
 /// dtype of the result.

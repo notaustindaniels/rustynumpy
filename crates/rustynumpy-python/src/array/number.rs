@@ -6,7 +6,7 @@ use crate::support::Recursion;
 use crate::ufunc::{PyUfunc, lookup};
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::types::{PyFloat, PyInt};
-use rustynumpy::select::NonzeroTest;
+use rustynumpy_core::select::NonzeroTest;
 use std::ffi::CStr;
 
 /// The ufuncs behind the operators (`n_ops`).

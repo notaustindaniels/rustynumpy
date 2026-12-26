@@ -3,8 +3,8 @@
 
 use crate::prelude::*;
 use crate::ufunc;
-use rustynumpy::nditer::{IterFlags, OpFlags};
-use rustynumpy::ufunc::{LoopFn, Ufunc};
+use rustynumpy_core::nditer::{IterFlags, OpFlags};
+use rustynumpy_core::ufunc::{LoopFn, Ufunc};
 use smallvec::smallvec;
 use std::sync::Arc;
 

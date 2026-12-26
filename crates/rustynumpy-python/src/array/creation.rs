@@ -15,16 +15,16 @@ use crate::support::{detach_unless, type_name_of};
 use pyo3::basic::CompareOp;
 use pyo3::exceptions::*;
 use pyo3::types::{PyComplex, PyFloat};
-use rustynumpy::datetime::arange::datetime_arange;
-use rustynumpy::datetime::error::TimeKind;
-use rustynumpy::datetime::meta::TimeType;
-use rustynumpy::dims::MAXDIMS;
-use rustynumpy::dtype::{
+use rustynumpy_core::datetime::arange::datetime_arange;
+use rustynumpy_core::datetime::error::TimeKind;
+use rustynumpy_core::datetime::meta::TimeType;
+use rustynumpy_core::dims::MAXDIMS;
+use rustynumpy_core::dtype::{
     DTypeClass, DatetimeUnit, dtype_for_scalar, is_view_safe_cast, promote_types,
 };
-use rustynumpy::match_numeric;
-use rustynumpy::math::{c64, c128, f16};
-use rustynumpy::transfer;
+use rustynumpy_core::match_numeric;
+use rustynumpy_core::math::{c64, c128, f16};
+use rustynumpy_core::transfer;
 
 /// Whether an array has the memory layout that was asked for (`STRIDING_OK`).
 fn has_order(array: &Arr<'_>, order: Order) -> bool {
@@ -479,7 +479,7 @@ fn range<'py>(
     let native = if dtype.is_native() {
         dtype.clone()
     } else {
-        dtype.new_byteorder(rustynumpy::dtype::ByteOrderChange::Native)
+        dtype.new_byteorder(rustynumpy_core::dtype::ByteOrderChange::Native)
     };
     let array = allocate(
         py,

@@ -17,11 +17,11 @@ use crate::support::detach_unless;
 use crate::ufunc::lookup;
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::types::PyFloat;
-use rustynumpy::conditional;
-use rustynumpy::dtype::result_type;
-use rustynumpy::flags::{SearchSide, SortFlags};
-use rustynumpy::index::{self, Argument};
-use rustynumpy::select;
+use rustynumpy_core::conditional;
+use rustynumpy_core::dtype::result_type;
+use rustynumpy_core::flags::{SearchSide, SortFlags};
+use rustynumpy_core::index::{self, Argument};
+use rustynumpy_core::select;
 use std::borrow::Borrow;
 
 /// The array and axis that a function works on; `None` stands for the elements in
@@ -384,7 +384,7 @@ fn choices_of<'py>(choices: &Obj<'py>) -> PyResult<(Vec<Arr<'py>>, Vec<RawArray>
         let raw = array.raw();
         let rows = (0..count)
             .map(|i| index::item(&raw, i as isize))
-            .collect::<rustynumpy::Result<_>>()
+            .collect::<rustynumpy_core::Result<_>>()
             .or_raise()?;
         return Ok((vec![array.clone()], rows, raw.dtype.clone()));
     }

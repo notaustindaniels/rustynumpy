@@ -14,7 +14,7 @@ use crate::support::docs::document;
 use crate::support::{StaticType, leak_table};
 use crate::{docs, scalar};
 use pyo3::exceptions::PyTypeError;
-use rustynumpy::dtype::{DTypeClass, Detail, Field, ItemFlags};
+use rustynumpy_core::dtype::{DTypeClass, Detail, Field, ItemFlags};
 use std::ffi::{c_char, c_int, c_void};
 use std::mem::ManuallyDrop;
 use user::Hooks;
@@ -452,7 +452,15 @@ pub fn init(py: Python<'_>) -> PyResult<()> {
             qualified!(".dtypes._ComplexAbstractDType"),
         ];
         for (class, name) in ABSTRACT_CLASSES.iter().zip(names) {
-            ready_class(py, class, None, name, DESCR_TYPE.as_ptr(), DT_ABSTRACT, |_| {})?;
+            ready_class(
+                py,
+                class,
+                None,
+                name,
+                DESCR_TYPE.as_ptr(),
+                DT_ABSTRACT,
+                |_| {},
+            )?;
         }
         let names = [
             (
@@ -500,14 +508,22 @@ pub fn init(py: Python<'_>) -> PyResult<()> {
                 flags |= DT_NUMERIC;
             }
             let name = name.as_ptr().cast::<c_char>();
-            ready_class(py, class, Some(DTypeClass::Num(num)), name, base, flags, |t| {
-                if num == TypeNum::VString {
-                    t.tp_getset = getset!(PyDescr {
-                        "na_object" => methods::na_object;
-                        "coerce" => methods::coerce;
-                    });
-                }
-            })?;
+            ready_class(
+                py,
+                class,
+                Some(DTypeClass::Num(num)),
+                name,
+                base,
+                flags,
+                |t| {
+                    if num == TypeNum::VString {
+                        t.tp_getset = getset!(PyDescr {
+                            "na_object" => methods::na_object;
+                            "coerce" => methods::coerce;
+                        });
+                    }
+                },
+            )?;
             let meta = class.as_struct_ptr();
             (*meta).type_num = num.number();
             (*meta).scalar_type = scalar::type_for(num);

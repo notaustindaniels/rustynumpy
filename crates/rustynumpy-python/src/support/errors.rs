@@ -4,8 +4,8 @@ use crate::prelude::*;
 use crate::support::convert::string_from_ucs4;
 use crate::ufunc::{PyUfunc, UfuncMethods};
 use pyo3::exceptions::*;
-use rustynumpy::error::{LoopOperand, UFuncError};
-use rustynumpy::warn::WarningKind;
+use rustynumpy_core::error::{LoopOperand, UFuncError};
+use rustynumpy_core::warn::WarningKind;
 
 /// Turns engine results into `PyResult`, so that `?` works in extension code:
 /// `reshape(&raw, &shape).or_raise()?`.
@@ -17,7 +17,7 @@ pub trait OrRaise<T> {
     fn or_raise_for(self, ufunc: &Bound<'_, PyUfunc>) -> PyResult<T>;
 }
 
-impl<T> OrRaise<T> for rustynumpy::Result<T> {
+impl<T> OrRaise<T> for rustynumpy_core::Result<T> {
     #[inline]
     fn or_raise(self) -> PyResult<T> {
         self.map_err(to_pyerr)
@@ -244,7 +244,7 @@ pub fn runtime_warning(py: Python<'_>, message: &str) -> PyResult<()> {
 
 /// Delivers warnings raised inside the engine, which may be running without the
 /// interpreter lock.
-pub fn warn_hook(kind: WarningKind, message: &str) -> rustynumpy::Result<()> {
+pub fn warn_hook(kind: WarningKind, message: &str) -> rustynumpy_core::Result<()> {
     Python::attach(|py| {
         let category = match kind {
             WarningKind::Runtime => py.get_type::<PyRuntimeWarning>().into_any(),

@@ -6,10 +6,10 @@ use crate::prelude::*;
 use crate::support::{foreign, py_type_name, warn_hook};
 use pyo3::exceptions::PyTypeError;
 use pyo3::types::PyInt;
-use rustynumpy::errstate;
-use rustynumpy::math::fpstatus::FpFlags;
-use rustynumpy::object::{self, Compare, ObjBinary, ObjPtr, ObjUnary, ObjectVTable};
-use rustynumpy::warn;
+use rustynumpy_core::errstate;
+use rustynumpy_core::math::fpstatus::FpFlags;
+use rustynumpy_core::object::{self, Compare, ObjBinary, ObjPtr, ObjUnary, ObjectVTable};
+use rustynumpy_core::warn;
 
 /// Connects the engine to this interpreter.
 pub fn install_hooks() {
@@ -69,16 +69,16 @@ unsafe fn borrow<'a, 'py>(py: Python<'py>, ptr: ObjPtr) -> Borrowed<'a, 'py, PyA
     }
 }
 
-fn give(result: PyResult<Obj<'_>>) -> rustynumpy::Result<ObjPtr> {
+fn give(result: PyResult<Obj<'_>>) -> rustynumpy_core::Result<ObjPtr> {
     result.map(|obj| obj.into_ptr().cast()).map_err(foreign)
 }
 
-unsafe fn getitem(dtype: &DType, data: *const u8) -> rustynumpy::Result<ObjPtr> {
+unsafe fn getitem(dtype: &DType, data: *const u8) -> rustynumpy_core::Result<ObjPtr> {
     // SAFETY: guaranteed by the engine.
     give(unsafe { element::getitem(token(), dtype, data) })
 }
 
-unsafe fn setitem(dtype: &DType, value: ObjPtr, data: *mut u8) -> rustynumpy::Result<()> {
+unsafe fn setitem(dtype: &DType, value: ObjPtr, data: *mut u8) -> rustynumpy_core::Result<()> {
     // SAFETY: guaranteed by the engine.
     unsafe {
         let py = token();
@@ -86,7 +86,7 @@ unsafe fn setitem(dtype: &DType, value: ObjPtr, data: *mut u8) -> rustynumpy::Re
     }
 }
 
-unsafe fn is_true(obj: ObjPtr) -> rustynumpy::Result<bool> {
+unsafe fn is_true(obj: ObjPtr) -> rustynumpy_core::Result<bool> {
     // SAFETY: guaranteed by the engine.
     unsafe { borrow(token(), obj) }.is_truthy().map_err(foreign)
 }
@@ -99,7 +99,7 @@ macro_rules! call_ffi {
     };
 }
 
-unsafe fn unary(op: ObjUnary, a: ObjPtr) -> rustynumpy::Result<ObjPtr> {
+unsafe fn unary(op: ObjUnary, a: ObjPtr) -> rustynumpy_core::Result<ObjPtr> {
     // SAFETY: guaranteed by the engine.
     let py = unsafe { token() };
     // SAFETY: as above.
@@ -130,7 +130,7 @@ unsafe fn unary(op: ObjUnary, a: ObjPtr) -> rustynumpy::Result<ObjPtr> {
     })
 }
 
-unsafe fn binary(op: ObjBinary, a: ObjPtr, b: ObjPtr) -> rustynumpy::Result<ObjPtr> {
+unsafe fn binary(op: ObjBinary, a: ObjPtr, b: ObjPtr) -> rustynumpy_core::Result<ObjPtr> {
     // SAFETY: guaranteed by the engine.
     let py = unsafe { token() };
     // SAFETY: as above.
@@ -164,7 +164,7 @@ unsafe fn binary(op: ObjBinary, a: ObjPtr, b: ObjPtr) -> rustynumpy::Result<ObjP
     })
 }
 
-unsafe fn compare(op: Compare, a: ObjPtr, b: ObjPtr) -> rustynumpy::Result<ObjPtr> {
+unsafe fn compare(op: Compare, a: ObjPtr, b: ObjPtr) -> rustynumpy_core::Result<ObjPtr> {
     // SAFETY: guaranteed by the engine.
     unsafe {
         let py = token();
@@ -176,7 +176,7 @@ unsafe fn compare(op: Compare, a: ObjPtr, b: ObjPtr) -> rustynumpy::Result<ObjPt
     }
 }
 
-unsafe fn compare_bool(op: Compare, a: ObjPtr, b: ObjPtr) -> rustynumpy::Result<bool> {
+unsafe fn compare_bool(op: Compare, a: ObjPtr, b: ObjPtr) -> rustynumpy_core::Result<bool> {
     // SAFETY: guaranteed by the engine.
     unsafe {
         let py = token();
@@ -240,6 +240,6 @@ fn unary_method<'py>(obj: &Obj<'py>, name: &str, index: usize) -> PyResult<Obj<'
 }
 
 /// Warns, raises or calls back as configured with `np.errstate`.
-fn floating_point_errors(operation: &str, flags: FpFlags) -> rustynumpy::Result<()> {
+fn floating_point_errors(operation: &str, flags: FpFlags) -> rustynumpy_core::Result<()> {
     Python::attach(|py| crate::ufunc::extobj::handle_errors(py, operation, flags)).map_err(foreign)
 }

@@ -3,7 +3,7 @@
 
 use crate::prelude::*;
 use crate::ufunc;
-use rustynumpy::ufunc::{LoopFn, Ufunc};
+use rustynumpy_core::ufunc::{LoopFn, Ufunc};
 use std::sync::Arc;
 
 pub fn struct_ufunc_tests(py: Python<'_>) -> PyResult<Bound<'_, PyModule>> {

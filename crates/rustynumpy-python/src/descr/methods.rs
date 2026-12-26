@@ -9,7 +9,7 @@ use crate::support::{py_type_name, type_name_of};
 use pyo3::basic::CompareOp;
 use pyo3::exceptions::*;
 use pyo3::types::{PyInt, PyMappingProxy};
-use rustynumpy::dtype::{
+use rustynumpy_core::dtype::{
     ByteOrder, ByteOrderChange, Detail, Field, ItemFlags, Title, can_cast_types,
 };
 use std::hash::{BuildHasher, Hash, Hasher};
@@ -356,7 +356,9 @@ pub fn hash(slf: &Descr<'_>) -> PyResult<isize> {
     // SAFETY: a live object; the field caches the result until the dtype is
     // changed.
     unsafe {
-        if (*obj).hash == -1 && let Some(info) = slf.dtype().vstring_info() {
+        if (*obj).hash == -1
+            && let Some(info) = slf.dtype().vstring_info()
+        {
             let py = slf.py();
             let coerce = i32::from(info.coerce());
             (*obj).hash = match na_object_of(py, info) {
@@ -742,9 +744,7 @@ pub fn setstate<'py>(slf: &Descr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py
     let extended = matches!(num, TypeNum::String | TypeNum::Unicode | TypeNum::Void);
     // User-defined types only have functions for one size.
     let own_layout = (old.itemsize() as isize, old.alignment() as isize);
-    if extended && (size < 0 || alignment < 0)
-        || num.is_user() && (size, alignment) != own_layout
-    {
+    if extended && (size < 0 || alignment < 0) || num.is_user() && (size, alignment) != own_layout {
         return Err(bad_state(
             "invalid size or alignment in Numpy dtype unpickling",
         ));

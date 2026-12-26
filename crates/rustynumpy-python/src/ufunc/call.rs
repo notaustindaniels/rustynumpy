@@ -13,16 +13,16 @@ use crate::support::convert::{c_int_arg, casting_arg, not_no_value, order_arg, p
 use crate::support::{deprecated, detach_unless, foreign, py_type_name, to_pyerr, warn_with};
 use pyo3::exceptions::*;
 use pyo3::types::{PyComplex, PyFloat, PyInt};
-use rustynumpy::dtype::DTypeClass;
-use rustynumpy::math::c128;
-use rustynumpy::object::ObjPtr;
-use rustynumpy::ufunc::accumulate::{AccumulateArgs, prepare_accumulate, prepare_reduceat};
-use rustynumpy::ufunc::at::{self, prepare_at};
-use rustynumpy::ufunc::exec::{AxesList, CallArgs, CoreAxes, Input, prepare};
-use rustynumpy::ufunc::reduce::{Initial, ReduceArgs, prepare_reduce};
-use rustynumpy::ufunc::reduction::{ReduceAxes, Reduction};
-use rustynumpy::ufunc::resolve::{OperandSpec, Resolved, resolve_dtypes as resolve};
-use rustynumpy::ufunc::{Literal, Loop, LoopFlags, Ufunc, registry};
+use rustynumpy_core::dtype::DTypeClass;
+use rustynumpy_core::math::c128;
+use rustynumpy_core::object::ObjPtr;
+use rustynumpy_core::ufunc::accumulate::{AccumulateArgs, prepare_accumulate, prepare_reduceat};
+use rustynumpy_core::ufunc::at::{self, prepare_at};
+use rustynumpy_core::ufunc::exec::{AxesList, CallArgs, CoreAxes, Input, prepare};
+use rustynumpy_core::ufunc::reduce::{Initial, ReduceArgs, prepare_reduce};
+use rustynumpy_core::ufunc::reduction::{ReduceAxes, Reduction};
+use rustynumpy_core::ufunc::resolve::{OperandSpec, Resolved, resolve_dtypes as resolve};
+use rustynumpy_core::ufunc::{Literal, Loop, LoopFlags, Ufunc, registry};
 use std::ffi::{c_char, c_int, c_void};
 use std::ptr::null_mut;
 
@@ -160,11 +160,7 @@ impl Signature {
 
     /// Fails if an output has to be of an abstract class. For the message, `input` has to tell
     /// the class of an input.
-    fn check(
-        &self,
-        slf: &Bound<'_, PyUfunc>,
-        input: impl Fn(usize) -> DTypeClass,
-    ) -> PyResult<()> {
+    fn check(&self, slf: &Bound<'_, PyUfunc>, input: impl Fn(usize) -> DTypeClass) -> PyResult<()> {
         if self.abstract_classes.is_empty() {
             return Ok(());
         }
@@ -338,10 +334,10 @@ impl AxesArg<'_, '_> {
 }
 
 impl AxesList for AxesArg<'_, '_> {
-    fn len(&self) -> rustynumpy::Result<usize> {
+    fn len(&self) -> rustynumpy_core::Result<usize> {
         match self.0.cast::<PyList>() {
             Ok(list) => Ok(list.len()),
-            Err(_) => Err(rustynumpy::Error::type_("axes should be a list.")),
+            Err(_) => Err(rustynumpy_core::Error::type_("axes should be a list.")),
         }
     }
 
@@ -349,7 +345,7 @@ impl AxesList for AxesArg<'_, '_> {
         Some(self.entry(operand)?.cast::<PyTuple>().ok()?.len())
     }
 
-    fn axis(&self, operand: usize, index: usize) -> rustynumpy::Result<i32> {
+    fn axis(&self, operand: usize, index: usize) -> rustynumpy_core::Result<i32> {
         let run = || {
             let entry = self.0.cast::<PyList>()?.get_item(operand)?;
             match entry.cast::<PyTuple>() {
@@ -660,10 +656,10 @@ fn inputs_for_outer<'py>(ufunc: &Ufunc, inputs: &[Obj<'py>]) -> PyResult<SmallVe
     let first = convert(&inputs[0], "first")?;
     let second = convert(&inputs[1], "second")?;
     let ndim = first.ndim() + second.ndim();
-    if ndim > rustynumpy::MAXDIMS {
+    if ndim > rustynumpy_core::MAXDIMS {
         return Err(PyValueError::new_err(format!(
             "maximum supported dimension for an ndarray is {}, but `{}.outer()` result would have {ndim}.",
-            rustynumpy::MAXDIMS,
+            rustynumpy_core::MAXDIMS,
             ufunc.name
         )));
     }
@@ -721,7 +717,7 @@ impl AxisArg {
             return Ok(AxisArg::All);
         }
         if let Ok(tuple) = obj.cast::<PyTuple>() {
-            if tuple.len() > rustynumpy::MAXDIMS {
+            if tuple.len() > rustynumpy_core::MAXDIMS {
                 return Err(PyValueError::new_err("too many values for 'axis'"));
             }
             return tuple

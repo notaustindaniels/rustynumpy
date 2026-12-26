@@ -12,9 +12,7 @@ pub mod slots;
 mod types;
 
 pub use args::{Args, OwnedArgs};
-pub use errors::{
-    OrRaise, deprecated, foreign, runtime_warning, to_pyerr, warn_hook, warn_with,
-};
+pub use errors::{OrRaise, deprecated, foreign, runtime_warning, to_pyerr, warn_hook, warn_with};
 pub use gil::{detach_if, detach_unless};
 pub use recursion::Recursion;
 pub use slots::leak_table;

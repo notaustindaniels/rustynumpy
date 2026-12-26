@@ -8,9 +8,9 @@ use crate::support::convert::shape_arg;
 use crate::support::type_name_of;
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::types::{PyFloat, PyInt};
-use rustynumpy::Element;
-use rustynumpy::random_kernels::constraints::Constraint;
-use rustynumpy::raw::StridedLoop;
+use rustynumpy_core::Element;
+use rustynumpy_core::random_kernels::constraints::Constraint;
+use rustynumpy_core::raw::StridedLoop;
 
 /// Types of results. Single numbers become Python numbers.
 pub trait Output: Element + Default {
@@ -105,7 +105,11 @@ impl<'a, 'py> Param<'a, 'py> {
     }
 
     /// A `float`.
-    pub fn float(object: &'a Obj<'py>, name: &'static str, constraint: Constraint) -> Param<'a, 'py> {
+    pub fn float(
+        object: &'a Obj<'py>,
+        name: &'static str,
+        constraint: Constraint,
+    ) -> Param<'a, 'py> {
         Param {
             kind: Kind::Float,
             ..Param::new(object, name, constraint)
@@ -113,7 +117,11 @@ impl<'a, 'py> Param<'a, 'py> {
     }
 
     /// An `int64_t`.
-    pub fn int64(object: &'a Obj<'py>, name: &'static str, constraint: Constraint) -> Param<'a, 'py> {
+    pub fn int64(
+        object: &'a Obj<'py>,
+        name: &'static str,
+        constraint: Constraint,
+    ) -> Param<'a, 'py> {
         Param {
             kind: Kind::Int64,
             ..Param::new(object, name, constraint)
@@ -131,7 +139,9 @@ impl<'a, 'py> Param<'a, 'py> {
             };
             match self.kind {
                 Kind::Int64 => is_exact(ffi::PyLong_CheckExact),
-                Kind::Double => is_exact(ffi::PyLong_CheckExact) || is_exact(ffi::PyFloat_CheckExact),
+                Kind::Double => {
+                    is_exact(ffi::PyLong_CheckExact) || is_exact(ffi::PyFloat_CheckExact)
+                }
                 Kind::Float => false,
             }
         })
@@ -206,7 +216,9 @@ impl<'a, 'py> Param<'a, 'py> {
             return Ok(());
         }
         let is_valid = all(array, |value| {
-            self.constraint.check(self.name, self.as_double(value)).is_ok()
+            self.constraint
+                .check(self.name, self.as_double(value))
+                .is_ok()
         });
         if is_valid {
             return Ok(());
@@ -258,7 +270,9 @@ pub fn to_arrays<'py, const N: usize>(
             *slot = Some(param.to_array(py)?);
         }
     }
-    Ok(Some(arrays.map(|array| array.expect("all parameters were converted"))))
+    Ok(Some(arrays.map(|array| {
+        array.expect("all parameters were converted")
+    })))
 }
 
 /// `np.empty(size, dtype)`
@@ -303,11 +317,15 @@ fn check_output<'py>(
     }
     if let Some(size) = size {
         let size = match py.get_type::<PyTuple>().call1((size,)) {
-            Err(err) if err.is_instance_of::<PyTypeError>(py) => PyTuple::new(py, [size])?.into_any(),
+            Err(err) if err.is_instance_of::<PyTypeError>(py) => {
+                PyTuple::new(py, [size])?.into_any()
+            }
             size => size?,
         };
         if size.ne(PyTuple::new(py, array.dims())?)? {
-            return Err(PyValueError::new_err("size must match out.shape when used together"));
+            return Err(PyValueError::new_err(
+                "size must match out.shape when used together",
+            ));
         }
     }
     Ok(array.clone())
@@ -366,7 +384,7 @@ fn plan<'py, const N: usize>(
     let mut inputs: SmallVec<[&RawArray; 4]> = raws.iter().collect();
     let result = match (out, size) {
         (None, None) => {
-            let shape = rustynumpy::index::broadcast(&inputs).or_raise()?;
+            let shape = rustynumpy_core::index::broadcast(&inputs).or_raise()?;
             PyArray::empty(py, &shape, dtype, Order::C)?
         }
         (out, size) => {
@@ -376,7 +394,7 @@ fn plan<'py, const N: usize>(
             };
             output = result.raw().detached();
             inputs.insert(0, &output);
-            let shape = rustynumpy::index::broadcast(&inputs).or_raise()?;
+            let shape = rustynumpy_core::index::broadcast(&inputs).or_raise()?;
             if shape[..] != *result.dims() {
                 return Err(incompatible_size(py, result.dims(), &shape)?);
             }
@@ -498,7 +516,7 @@ macro_rules! distribution {
             let mut next = || given.next().flatten();
             let params = [$({
                 let default = 0.0 $(+ $default)?;
-                let constraint = rustynumpy::random_kernels::constraints::Constraint::$constraint;
+                let constraint = rustynumpy_core::random_kernels::constraints::Constraint::$constraint;
                 $crate::random::draw::Param::with_default(next(), default, stringify!($param), constraint)
             }),*];
             let size = next();

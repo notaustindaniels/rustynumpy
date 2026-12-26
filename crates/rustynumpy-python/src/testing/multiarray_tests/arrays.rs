@@ -11,7 +11,7 @@ use crate::scalar::{self, VoidScalarObject};
 use crate::support::convert::wrong_argument;
 use pyo3::exceptions::{PyIndexError, PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::types::PyFloat;
-use rustynumpy::dims::MAXDIMS;
+use rustynumpy_core::dims::MAXDIMS;
 use std::ffi::{CStr, c_int as int, c_void};
 use std::ptr::null_mut;
 use std::sync::atomic::AtomicIsize;

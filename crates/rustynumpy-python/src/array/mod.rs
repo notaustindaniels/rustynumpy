@@ -30,7 +30,7 @@ use crate::docs;
 use crate::prelude::*;
 use crate::support::docs::document;
 use crate::support::{StaticType, leak_table};
-use rustynumpy::refs;
+use rustynumpy_core::refs;
 use std::ffi::{c_int, c_void};
 use std::marker::PhantomData;
 use std::ptr::null_mut;

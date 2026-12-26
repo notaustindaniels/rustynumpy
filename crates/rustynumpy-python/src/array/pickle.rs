@@ -11,9 +11,9 @@ use crate::prelude::*;
 use crate::support::convert::{int_sequence, shape_arg};
 use crate::support::type_name_of;
 use pyo3::exceptions::{PyMemoryError, PyTypeError, PyValueError};
-use rustynumpy::alloc::sorted_stride_perm;
-use rustynumpy::dtype::{ByteOrder, ByteOrderChange, ItemFlags};
-use rustynumpy::raw::strides_for;
+use rustynumpy_core::alloc::sorted_stride_perm;
+use rustynumpy_core::dtype::{ByteOrder, ByteOrderChange, ItemFlags};
+use rustynumpy_core::raw::strides_for;
 
 /// Whether the elements are pickled one by one, as a list of objects.
 fn pickles_as_list(dtype: &DType) -> bool {

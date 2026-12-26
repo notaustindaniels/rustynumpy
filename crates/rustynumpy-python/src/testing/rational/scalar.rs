@@ -20,22 +20,32 @@ pub fn ready(py: Python<'_>) -> PyResult<()> {
     // SAFETY: called once. All slots are for this layout, which begins like that of the base
     // class.
     unsafe {
-        RATIONAL.ready(py, qualified!("._core._rational_tests.rational"), size, |t| {
-            t.tp_flags |= ffi::Py_TPFLAGS_BASETYPE;
-            t.tp_base = GENERIC.as_ptr();
-            t.tp_doc = c"Fixed precision rational numbers".as_ptr();
-            t.tp_new = Some(slot!(new new));
-            t.tp_repr = Some(slot!(unary PyAny, repr));
-            t.tp_str = Some(slot!(unary PyAny, str));
-            t.tp_hash = Some(slot!(hash PyAny, |slf: &Obj<'py>| Ok(own_value(slf).hash())));
-            t.tp_richcompare = Some(slot!(richcompare PyAny, richcompare));
-            t.tp_as_number = leak_table([number_table()]);
-            let getset = getset!(PyAny { "n" => numerator; "d" => denominator; });
-            t.tp_getset = document_attributes(getset, DOCS);
-        })?;
-        RATIONAL2.ready(py, qualified!("._core._rational_tests.rational2"), size, |t| {
-            t.tp_base = RATIONAL.as_ptr();
-        })
+        RATIONAL.ready(
+            py,
+            qualified!("._core._rational_tests.rational"),
+            size,
+            |t| {
+                t.tp_flags |= ffi::Py_TPFLAGS_BASETYPE;
+                t.tp_base = GENERIC.as_ptr();
+                t.tp_doc = c"Fixed precision rational numbers".as_ptr();
+                t.tp_new = Some(slot!(new new));
+                t.tp_repr = Some(slot!(unary PyAny, repr));
+                t.tp_str = Some(slot!(unary PyAny, str));
+                t.tp_hash = Some(slot!(hash PyAny, |slf: &Obj<'py>| Ok(own_value(slf).hash())));
+                t.tp_richcompare = Some(slot!(richcompare PyAny, richcompare));
+                t.tp_as_number = leak_table([number_table()]);
+                let getset = getset!(PyAny { "n" => numerator; "d" => denominator; });
+                t.tp_getset = document_attributes(getset, DOCS);
+            },
+        )?;
+        RATIONAL2.ready(
+            py,
+            qualified!("._core._rational_tests.rational2"),
+            size,
+            |t| {
+                t.tp_base = RATIONAL.as_ptr();
+            },
+        )
     }
 }
 
@@ -74,7 +84,9 @@ pub fn as_long(obj: &Obj<'_>) -> PyResult<i64> {
 /// `rational(n=0, d=1)`, `rational(other)` or `rational(b"3/4")`
 fn new<'py>(cls: &Bound<'py, PyType>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     if args.has_keywords() {
-        return Err(PyTypeError::new_err("constructor takes no keyword arguments"));
+        return Err(PyTypeError::new_err(
+            "constructor takes no keyword arguments",
+        ));
     }
     if args.positional.len() > 2 {
         return Err(PyTypeError::new_err(
@@ -84,7 +96,11 @@ fn new<'py>(cls: &Bound<'py, PyType>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>
     let mut faults = Faults::default();
     if let [obj] = args.positional {
         if let Some(value) = value(obj) {
-            return if obj.get_type().is(cls) { Ok(obj.clone()) } else { create_as(cls, value) };
+            return if obj.get_type().is(cls) {
+                Ok(obj.clone())
+            } else {
+                create_as(cls, value)
+            };
         }
         if let Ok(bytes) = obj.cast::<PyBytes>() {
             // A zero ends the text, as it does in C.
@@ -101,7 +117,10 @@ fn new<'py>(cls: &Bound<'py, PyType>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>
     let names = ["numerator", "denominator"];
     for ((part, name), obj) in parts.iter_mut().zip(names).zip(args.positional) {
         let wrong = || {
-            PyTypeError::new_err(format!("expected integer {name}, got {}", type_name_of(obj)))
+            PyTypeError::new_err(format!(
+                "expected integer {name}, got {}",
+                type_name_of(obj)
+            ))
         };
         *part = as_long(obj).map_err(|err| match err.is_instance_of::<PyTypeError>(obj.py()) {
             true => wrong(),
