@@ -126,9 +126,16 @@ macro_rules! real_impl {
             fn nextafter(x: $t, y: $t) -> $t {
                 Float::c_nextafter(x, y)
             }
+            #[inline]
             fn spacing(x: $t) -> $t {
                 if x.is_nan() {
-                    return x;
+                    // C subtracts it from itself, which makes a signalling NaN quiet. The
+                    // compiler would drop arithmetic with a NaN.
+                    let quiet = x.to_bits() | 1 << ($t::MANTISSA_DIGITS - 2);
+                    if quiet != x.to_bits() {
+                        fpe::raise(FpFlags::INVALID);
+                    }
+                    return $t::from_bits(quiet);
                 }
                 if x.is_infinite() {
                     return $t::NAN;

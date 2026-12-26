@@ -224,8 +224,10 @@ fn loops(case: &Case) -> Loops {
     // Two plain integers are compared as objects.
     let others = case.names.iter().any(|t| t.trim_start_matches('>').starts_with(['O', 'm', 'M']));
     let plain_integer = comparison && found && case.names.contains(&"int") && !others;
+    // An object as it is still has to be cast to its own dtype.
+    let object = case.names.contains(&"O") && found;
     match case.kinds() {
-        _ if matches!(name, "real" | "imag") => Loops::RealImag,
+        _ if matches!(name, "real" | "imag") && !object => Loops::RealImag,
         _ if strings => Loops::Strings,
         _ if plain_integer => Loops::PlainIntegers,
         Casts::Numbers => Loops::Rows,
@@ -273,7 +275,6 @@ fn resolve_dtypes_with_plain_integers() {
 }
 
 #[test]
-#[ignore = "late: needs W-math"]
 fn resolve_dtypes_of_real_and_imag() {
     resolve_dtypes(Loops::RealImag);
 }
