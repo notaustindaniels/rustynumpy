@@ -147,11 +147,27 @@ impl NdArray {
     ///
     /// # Safety
     /// `p` must be the address of an element of this array.
-    pub(crate) unsafe fn scalar_at(&self, p: *mut u8) -> Result<Scalar> {
-        if !self.dtype.is_native() {
-            return self.element_at(p).astype(self.dtype.to_native())?.to_scalar();
-        }
+    pub(crate) unsafe fn scalar_at(&self, mut p: *mut u8) -> Result<Scalar> {
         let size = self.dtype.itemsize();
+        let mut native: SmallVec<[u8; 16]>;
+        match self.dtype.num() {
+            // A structured element is a view, whatever the byte order of its fields.
+            TypeNum::Void => {}
+            TypeNum::User if !self.dtype.is_native() => {
+                return self.element_at(p).astype(self.dtype.to_native())?.to_scalar();
+            }
+            num if self.dtype.is_swapped() => {
+                let part = match num {
+                    TypeNum::Unicode => 4,
+                    _ if num.is_complex() => size / 2,
+                    _ => size.max(1),
+                };
+                native = SmallVec::from_slice(unsafe { std::slice::from_raw_parts(p, size) });
+                native.chunks_exact_mut(part).for_each(<[u8]>::reverse);
+                p = native.as_mut_ptr();
+            }
+            _ => {}
+        }
         unsafe {
             if let Some(v) = Scalar::read_number(self.dtype.num(), p) {
                 return Ok(v);

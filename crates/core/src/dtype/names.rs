@@ -12,6 +12,7 @@ use crate::args::{Dims, fmt_tuple};
 use crate::bail;
 use crate::error::Result;
 use crate::object;
+use crate::printing::{Legacy, legacy_or_default};
 use crate::pyint::PyInt;
 use crate::pytext;
 
@@ -25,6 +26,13 @@ struct Style {
 const SPACED: Style = Style { colon: ": ", comma: ", " };
 /// Print options with `legacy='1.21'` or older.
 const LEGACY: Style = Style { colon: ":", comma: "," };
+
+impl Style {
+    /// The style that the active print options ask for.
+    fn active() -> Style {
+        if legacy_or_default() <= Legacy::V1_21 { LEGACY } else { SPACED }
+    }
+}
 
 /// `repr(s)` of a Python `str`.
 pub(super) fn repr_str(s: &str) -> String {
@@ -384,14 +392,14 @@ fn struct_list(fields: &[Field], style: Style) -> String {
 /// `repr(dtype)`
 impl fmt::Debug for DType {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.repr_with(SPACED))
+        f.write_str(&self.repr_with(Style::active()))
     }
 }
 
 /// `str(dtype)`
 impl fmt::Display for DType {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.pad(&self.str_with(SPACED))
+        f.pad(&self.str_with(Style::active()))
     }
 }
 

@@ -3,10 +3,11 @@
 use std::sync::Arc;
 
 use super::{BinOp, CmpOp, MathFn, MethodCall, ObjectRef, ObjectRuntime, RawObject, UnOp};
-use crate::dtype::{DType, Metadata};
+use crate::dtype::{DType, Metadata, TypeNum};
 use crate::element::c128;
 use crate::error::Result;
 use crate::pyint::PyInt;
+use crate::pytext;
 use crate::scalar::Scalar;
 
 /// The objects of the default runtime. They follow the semantics of the Python
@@ -32,6 +33,23 @@ impl Value {
     /// `o` must have been created by [`ValueRuntime`].
     pub unsafe fn from_ref(o: &ObjectRef) -> &Value {
         if o.as_raw().is_null() { &Value::None } else { unsafe { &*(o.as_raw() as *const Value) } }
+    }
+
+    /// Python's `repr`.
+    fn repr(&self) -> String {
+        let join = |v: &[Value]| v.iter().map(Value::repr).collect::<Vec<_>>().join(", ");
+        match self {
+            Value::None => "None".to_owned(),
+            Value::Bool(v) => if *v { "True" } else { "False" }.to_owned(),
+            Value::Int(v) => v.to_string(),
+            Value::Float(v) => pytext::repr_f64(*v),
+            Value::Complex(v) => pytext::repr_complex(v.re, v.im),
+            Value::Str(v) => pytext::repr_str(&v.chars().map(u32::from).collect::<Vec<_>>()),
+            Value::Bytes(v) => pytext::repr_bytes(v),
+            Value::Tuple(v) if v.len() == 1 => format!("({},)", v[0].repr()),
+            Value::Tuple(v) => format!("({})", join(v)),
+            Value::List(v) => format!("[{}]", join(v)),
+        }
     }
 }
 
@@ -98,10 +116,15 @@ unsafe impl ObjectRuntime for ValueRuntime {
         crate::bail!(NotImplemented, "hash of objects is not implemented yet")
     }
     fn repr(&self, a: &ObjectRef) -> Result<String> {
-        Ok(format!("{:?}", unsafe { Value::from_ref(a) }))
+        // SAFETY: all objects come from this runtime.
+        Ok(unsafe { Value::from_ref(a) }.repr())
     }
     fn str(&self, a: &ObjectRef) -> Result<String> {
-        self.repr(a)
+        // SAFETY: as above.
+        Ok(match unsafe { Value::from_ref(a) } {
+            Value::Str(s) => s.clone(),
+            v => v.repr(),
+        })
     }
     fn from_scalar(&self, value: &Scalar) -> Result<ObjectRef> {
         crate::bail!(NotImplemented, "objects from {value:?} are not implemented yet")
@@ -111,7 +134,20 @@ unsafe impl ObjectRuntime for ValueRuntime {
         let items = items.iter().map(|v| unsafe { Value::from_ref(v) }.clone()).collect();
         Ok(if is_tuple { Value::Tuple(items) } else { Value::List(items) }.into())
     }
-    unsafe fn load(&self, dtype: &DType, _: *const u8) -> Result<ObjectRef> {
+    unsafe fn load(&self, dtype: &DType, src: *const u8) -> Result<ObjectRef> {
+        if dtype.num() == TypeNum::VString {
+            // SAFETY: guaranteed by the caller.
+            let text = unsafe { crate::strings::vstring::get(src) };
+            let missing = || {
+                let na = dtype.vstring_params().na.as_ref()?;
+                na.object.downcast_ref::<Value>().cloned()
+            };
+            return Ok(match text {
+                Some(text) => Value::Str(text.to_owned()),
+                None => missing().unwrap_or(Value::None),
+            }
+            .into());
+        }
         crate::bail!(NotImplemented, "objects from {dtype:?} are not implemented yet")
     }
     unsafe fn store(&self, _: &ObjectRef, dtype: &DType, _: *mut u8) -> Result<()> {

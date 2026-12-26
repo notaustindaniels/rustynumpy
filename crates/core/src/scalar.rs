@@ -6,7 +6,7 @@ use crate::element::{Element, c64, c128, f16};
 use crate::object::ObjectRef;
 
 /// One array element, detached from its array: NumPy's scalar types.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 #[non_exhaustive]
 pub enum Scalar {
     Bool(bool),

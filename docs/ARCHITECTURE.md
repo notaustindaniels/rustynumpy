@@ -374,6 +374,8 @@ edges exist; add files below a directory you own instead of touching `lib.rs` an
 
 * `longdouble` is `float64` with its own type number, as in NumPy with MSVC and on macOS/arm64; `clongdouble`
   likewise. There is no `float128`.
+* `format_float_positional` and `format_float_scientific` take 0-d arrays for NumPy scalars: they use the precision of
+  their dtype. NumPy converts 0-d arrays, but not its scalars, to `float64` first.
 * `long` is 64 bits on every platform. 32-bit targets are not supported.
 * Warnings are dropped unless a handler is installed; the Python extension installs one.
 * `np::array([1, 2, 3])` is `int32`, because an integer literal without a suffix is an `i32` in Rust; NumPy gives
@@ -397,4 +399,6 @@ edges exist; add files below a directory you own instead of touching `lib.rs` an
   them differently on CPUs with AVX2 or AVX-512.
 * `isnan`, `isinf`, `isfinite` and `signbit` of floats are right for every `out=`. NumPy 2.5.3 gives wrong answers when
   `out` has gaps between its elements and there are 16 or more of them, e.g. `np.isnan(x, out=y[::2])`.
+* Byte-swapped `timedelta64` without a unit is padded to the width of its longest element. NumPy forgets to swap it when
+  it looks for that one.
 * Windows: `datetime64` strings in local time are not supported.

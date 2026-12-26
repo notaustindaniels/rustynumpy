@@ -13,6 +13,7 @@ use super::{ByteOrder, DType, DTypeClass, DTypeExt, ExtKind, TypeNum};
 use crate::cast::{CastInfo, CastLoop, CastOpts};
 use crate::dtype_ops::DTypeOps;
 use crate::error::{Error, Result};
+use crate::object;
 
 /// Parameters of one instance of a user dtype.
 pub type UserParams = Arc<dyn Any + Send + Sync>;
@@ -68,6 +69,25 @@ pub trait UserDType: Send + Sync + 'static {
     fn promote(&self, own: &DType, other: &DType) -> Result<Option<DType>>;
     /// Sorting, `nonzero` and `argmax` support.
     fn ops(&self) -> &DTypeOps;
+
+    /// `str` of an element. By default that of the object the runtime makes of it.
+    ///
+    /// # Safety
+    /// `ptr` must point to an initialised element of `dtype`.
+    unsafe fn element_str(&self, dtype: &DType, ptr: *const u8) -> Result<String> {
+        let runtime = object::runtime();
+        // SAFETY: guaranteed by the caller.
+        runtime.str(&unsafe { runtime.load(dtype, ptr)? })
+    }
+    /// `repr` of an element, by default like [`UserDType::element_str`].
+    ///
+    /// # Safety
+    /// `ptr` must point to an initialised element of `dtype`.
+    unsafe fn element_repr(&self, dtype: &DType, ptr: *const u8) -> Result<String> {
+        let runtime = object::runtime();
+        // SAFETY: guaranteed by the caller.
+        runtime.repr(&unsafe { runtime.load(dtype, ptr)? })
+    }
 }
 
 /// Handle to a registered dtype class.

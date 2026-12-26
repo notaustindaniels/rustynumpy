@@ -62,10 +62,6 @@ pub fn end_warnings() -> Vec<(String, String)> {
 
 // --- dtypes -------------------------------------------------------------------
 
-/// The missing-value object of a decoded `StringDType`, in its recorded form.
-#[derive(Debug)]
-pub struct RecordedNa(pub Json);
-
 /// `StringDType` compares missing-value objects by identity, so equal ones have to be
 /// the same object.
 fn na_object(json: &Json, value: &Value) -> Result<Arc<NaObject>, String> {
@@ -74,16 +70,16 @@ fn na_object(json: &Json, value: &Value) -> Result<Arc<NaObject>, String> {
     if let Some((_, na)) = known.iter().find(|(j, _)| j == json) {
         return Ok(na.clone());
     }
-    let (kind, name) = match value {
-        Value::Float(v) if v.is_nan() => (NaKind::Nan, "nan".to_owned()),
-        Value::None => (NaKind::Other, "None".to_owned()),
+    let (kind, name, object) = match value {
+        Value::Float(v) if v.is_nan() => (NaKind::Nan, "nan".to_owned(), Object::Float(*v)),
+        Value::None => (NaKind::Other, "None".to_owned(), Object::None),
         Value::Str(text) => {
             let text = string(text)?;
-            (NaKind::Str(text.clone()), text)
+            (NaKind::Str(text.clone()), text.clone(), Object::Str(text))
         }
         other => return Err(format!("na_object of type {} is not supported", other.type_name())),
     };
-    let object: Metadata = Arc::new(RecordedNa(json.clone()));
+    let object: Metadata = Arc::new(object);
     let na = Arc::new(NaObject { object, kind, name });
     known.push((json.clone(), na.clone()));
     Ok(na)
@@ -397,8 +393,12 @@ pub unsafe fn object_repr(slot: *const u8) -> Result<String, String> {
 /// The missing value of `dtype` as recorded, if it is a decoded `StringDType` with one.
 pub fn missing_value(dtype: &DType) -> Option<Value> {
     let ExtKind::VString(p) = dtype.ext_kind() else { return None };
-    let na = p.na.as_ref()?.object.downcast_ref::<RecordedNa>()?;
-    Memory::new(&[]).value(&na.0).ok()
+    match p.na.as_ref()?.object.downcast_ref::<Object>()? {
+        Object::None => Some(Value::None),
+        Object::Float(v) => Some(Value::Float(*v)),
+        Object::Str(s) => Some(Value::str(s)),
+        _ => None,
+    }
 }
 
 /// `repr` written independently of the one in core, which is under test, and

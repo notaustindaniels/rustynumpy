@@ -8,16 +8,15 @@
 mod codec;
 mod flags;
 mod parse;
-mod text;
 
 pub(super) use parse::void_to_number;
-pub(crate) use text::write_scalar_str;
 
 use super::steps::{BLOCK, Room, is_aligned, swap_loop, swap_unit};
 use super::{CastInfo, CastLevel, CastLoop, Place, copy_loop, no_cast_error};
 use crate::dtype::{DType, DTypeClass, TypeNum};
 use crate::err;
 use crate::error::Result;
+use crate::printing::{TextKind, legacy_mode, write_number};
 use codec::Layout;
 
 /// Characters needed for the text of any element (`REQUIRED_STR_LEN` and the switch in
@@ -164,16 +163,17 @@ pub(super) fn cast_loop(from: &DType, to: &DType, place: Place) -> Result<CastLo
         (Some(f), Some(t)) if f.is_bytes == t.is_bytes => Ok(resize_loop(f, t)),
         (Some(f), Some(t)) => Ok(transcode_loop(from, f, to, t, place)),
         (Some(f), None) if to.num().is_number() => Ok(parse::parse_loop(from, f, to, place)),
-        (None, Some(t)) if from.num().is_number() => Ok(number_to_text(from, t)),
+        (None, Some(t)) if from.num().is_number() => number_to_text(from, t),
         _ => Err(no_cast_error(from, to)),
     }
 }
 
 /// The text of numbers, cut or filled up with NULs.
-fn number_to_text(from: &DType, to: Layout) -> CastLoop {
+fn number_to_text(from: &DType, to: Layout) -> Result<CastLoop> {
     let num = from.num();
+    let legacy = legacy_mode()?;
     let swap = from.is_swapped().then(|| swap_loop(from.itemsize(), swap_unit(from)));
-    CastLoop::from_closure(move |src, ss, dst, ds, n| {
+    let kernel = CastLoop::from_closure(move |src, ss, dst, ds, n| {
         let mut out = String::new();
         let mut native = [0u128; 1];
         let native = native.as_mut_ptr() as *mut u8;
@@ -184,16 +184,16 @@ fn number_to_text(from: &DType, to: Layout) -> CastLoop {
                 out.clear();
                 if let Some(swap) = &swap {
                     swap.call(s, 0, native, 0, 1)?;
-                    write_scalar_str(&mut out, num, native);
+                    write_number(&mut out, num, native, legacy, TextKind::Str);
                 } else {
-                    write_scalar_str(&mut out, num, s);
+                    write_number(&mut out, num, s, legacy, TextKind::Str);
                 }
                 to.store(d, out.bytes().map(u32::from));
                 Ok(())
             })
         }
-    })
-    .no_fpe()
+    });
+    Ok(kernel.no_fpe())
 }
 
 /// Between `S` and `U`.

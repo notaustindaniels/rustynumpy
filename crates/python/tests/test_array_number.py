@@ -157,7 +157,9 @@ np.array([1,None])==None
 np.array([1j,None]).conj()
 class P:\n  __array_priority__=-100\n  def __radd__(s,o): return 'radd';; a=np.arange(3);; a+P()
 
+# late: needs Y5
 np.arange(6).cumsum()
+
 np.arange(1,4.)**-1
 np.arange(6.).round(2)
 (np.arange(3)*1j).conj()
