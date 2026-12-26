@@ -173,5 +173,5 @@ rustynumpy leaves out what they are about:
 This file is generated:
 
     python tools/numpy_tests.py prepare
-    python tools/numpy_tests.py run --fresh
+    python tools/numpy_tests.py run --fresh --memory 10
     python tools/numpy_tests.py report --write

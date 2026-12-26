@@ -2,6 +2,7 @@
 what `numpy_tests.py` makes of it."""
 
 import json
+import platform
 import subprocess
 import sys
 from pathlib import Path
@@ -135,6 +136,7 @@ class Suite:
         self.directory = directory
         self.outcomes_file = directory / "outcomes.json"
         self.baseline = {}
+        self.platform = "another one"
         files = {
             "__init__.py": "from . import _core, inner\n__version__ = '2.5.3'\n",
             "inner.py": "",
@@ -157,7 +159,7 @@ class Suite:
     def tool(self, command, *arguments):
         """Returns the exit status and the output."""
         baseline = self.directory / "baseline.json"
-        about = {"numpy version": "2.5.3", "python version": "3", "platform": "x"}
+        about = {"numpy version": "2.5.3", "python version": "3", "platform": self.platform}
         baseline.write_text(json.dumps({"about": about, "files": self.baseline}))
         arguments += "--outcomes", self.outcomes_file, "--baseline", baseline
         if command == "run":
@@ -271,3 +273,19 @@ def test_unknown_tests(suite):
     status, output = suite.tool("compare", "--all")
     assert "failed  tests/test_a.py::test_new\n" in output and "test_skip" not in output
     assert "failed  tests/test_b.py::test\n" in output
+
+
+@pytest.mark.parametrize(
+    "outcome, status",
+    [
+        ('skip("9.0 GB memory required, but environment variable NPY_AVAILABLE_MEM=4 GB set")', 0),
+        ('xfail("MemoryError raised")', 0),
+        ('skip("something else")', 1),
+        ('xfail("something else")', 1),
+        ('fail("MemoryError raised")', 1),
+    ],
+)
+def test_lack_of_memory(suite, outcome, status):
+    suite.platform = f"{platform.system()} {platform.machine()}"
+    suite.write("tests/test_a.py", f"import pytest\ndef test(): pytest.{outcome}\n", ["test"])
+    assert suite.tool("run")[0] == status

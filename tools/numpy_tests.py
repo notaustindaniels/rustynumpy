@@ -235,11 +235,20 @@ def add_run_options(parser):
     parser.add_argument(
         "--memory",
         type=int,
-        default=10,
+        default=default_memory(),
         metavar="GB",
         help="skip tests that say that they need more memory than this, and stop those "
-        "that use much more without saying it (default: %(default)s)",
+        "that use much more without saying it. docs/COMPATIBILITY.md is about a run with "
+        "10, which takes a machine with 16 GB: some tests use twice what they say, and there "
+        "are several at the same time (default: %(default)s, which depends on the machine)",
     )
+
+
+def default_memory():
+    """Half of the machine's memory, but at most 6 GB. Few tests need more."""
+    if not hasattr(os, "sysconf"):  # on Windows
+        return 4
+    return min(6, os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") // (2 * 10**9))
 
 
 def add_outcome_options(parser):
@@ -316,6 +325,12 @@ class Outcome(NamedTuple):
     def fails(self):
         """Not if the test suite skips it or expects that."""
         return not self.passes and self.kind not in ("skipped", "xfailed")
+
+    @property
+    def lacks_memory(self):
+        """Whether the test needs more than it may use, which NumPy's tests find out."""
+        reason = self.message or ""
+        return not self.fails and ("NPY_AVAILABLE_MEM=" in reason or reason == "MemoryError raised")
 
 
 class Results:
@@ -585,15 +600,16 @@ def run(options):
 
 def is_worse(file, tests, expected, is_other_system):
     """Whether one of the tests of a file does not pass, but does with NumPy, or fails and
-    is skipped with NumPy. Those of what is left out do not count. On another system than
-    that of the baseline, nor do those that NumPy's tests skip or expect to fail there."""
+    is skipped with NumPy. Those of what is left out do not count, nor do those that need
+    more memory than there is. On another system than that of the baseline, neither do those
+    that NumPy's tests skip or expect to fail there."""
 
     def counts(test, outcome):
         if left_out(file, test):
             return False
         known = expected[test].kind if test in expected else "skipped"
         if known == "passed" and not is_other_system:
-            return not outcome.passes
+            return not outcome.passes and not outcome.lacks_memory
         return outcome.fails and known in ("passed", "skipped")
 
     if "" in tests:
@@ -813,7 +829,7 @@ rustynumpy leaves out what they are about:
 {rest}This file is generated:
 
     python tools/numpy_tests.py prepare
-    python tools/numpy_tests.py run --fresh
+    python tools/numpy_tests.py run --fresh --memory 10
     python tools/numpy_tests.py report --write
 """
 

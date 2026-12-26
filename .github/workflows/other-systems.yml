@@ -54,9 +54,7 @@ jobs:
           export SSL_CERT_FILE=$(python -m certifi | tr -d '\r')
           package=$(python -P -c "import os, rustynumpy; print(os.path.dirname(rustynumpy.__file__))" | tr -d '\r')
           python tools/numpy_tests.py prepare --directory "$package"
-          # The Macs have 7 GB of memory, and the others 16.
-          python tools/numpy_tests.py run --directory "$package" --memory ${{ runner.os == 'macOS' && 4 || 10 }} \
-            || { python tools/numpy_tests.py compare; exit 1; }
+          python tools/numpy_tests.py run --directory "$package" || { python tools/numpy_tests.py compare; exit 1; }
 
   other-pythons:
     name: Python ${{ matrix.python }}
