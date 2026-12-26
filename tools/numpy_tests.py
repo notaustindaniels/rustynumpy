@@ -375,11 +375,11 @@ class Results:
                         yield file, test, actual
 
     def new_failures(self, other):
-        """Yields the same for the tests that fail there and do not exist here: with
-        another system or Python, some tests have other names."""
+        """Yields the same for the tests that fail there and are skipped here, or do not
+        exist: with another system or Python, some tests have other names."""
         for file, tests in self.files.items():
             for test, outcome in other.files.get(file, {}).items():
-                if test and test not in tests and outcome.fails:
+                if test and outcome.fails and (test not in tests or tests[test].kind == "skipped"):
                     yield file, test, outcome
 
     def seconds(self, file):
@@ -584,17 +584,17 @@ def run(options):
 
 
 def is_worse(file, tests, expected, is_other_system):
-    """Whether one of the tests of a file does not pass, but does with NumPy. Those of
-    what is left out do not count. On another system than that of the baseline, nor do
-    those that NumPy's tests skip or expect to fail there."""
+    """Whether one of the tests of a file does not pass, but does with NumPy, or fails and
+    is skipped with NumPy. Those of what is left out do not count. On another system than
+    that of the baseline, nor do those that NumPy's tests skip or expect to fail there."""
 
     def counts(test, outcome):
         if left_out(file, test):
             return False
-        if test in expected:
-            is_bad = outcome.fails if is_other_system else not outcome.passes
-            return is_bad and expected[test].kind == "passed"
-        return outcome.fails
+        known = expected[test].kind if test in expected else "skipped"
+        if known == "passed" and not is_other_system:
+            return not outcome.passes
+        return outcome.fails and known in ("passed", "skipped")
 
     if "" in tests:
         return any(outcome.kind == "passed" and not left_out(file, test) for test, outcome in expected.items())

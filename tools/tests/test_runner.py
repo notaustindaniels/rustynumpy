@@ -254,13 +254,20 @@ def test_running_again(suite):
 
 
 def test_unknown_tests(suite):
-    """Tests that the baseline does not know, since they have other names on this system."""
+    """With another system, some tests have other names, and some are not skipped any more."""
+    file, other = "tests/test_a.py", "tests/test_b.py"
     content = "import pytest\ndef test(): pass\ndef test_skip(): pytest.skip()\n"
-    suite.write("tests/test_a.py", content, ["test", "test_other"])
+    suite.write(file, content, ["test", "test_other"])
     status, output = suite.tool("run")
     assert status == 0 and "50.00 % pass here: 1 passed, 1 missing" in output
-    suite.write("tests/test_a.py", f"{content}def test_new(): assert 0\n", ["test", "test_other"])
+
+    suite.write(file, content + "def test_new(): assert 0\n")
     status, output = suite.tool("run")
     assert status == 1 and "50.00 % pass here: 1 passed, 1 missing" in output
+    suite.write(other, "def test(): assert 0\n")
+    suite.baseline[other] = {"test": ["skipped"]}
+    status, output = suite.tool("run", other)
+    assert status == 1
     status, output = suite.tool("compare", "--all")
     assert "failed  tests/test_a.py::test_new\n" in output and "test_skip" not in output
+    assert "failed  tests/test_b.py::test\n" in output
