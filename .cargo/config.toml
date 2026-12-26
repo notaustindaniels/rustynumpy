@@ -1,0 +1,4 @@
+# The Python extension resolves the interpreter's symbols from the process that loads it, so PyO3 must
+# not link libpython. Set here instead of in a build script because PyO3 reads it while it builds itself.
+[env]
+PYO3_BUILD_EXTENSION_MODULE = "1"

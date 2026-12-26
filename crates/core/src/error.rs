@@ -120,6 +120,14 @@ pub enum Detail {
         shape: Vec<usize>,
         dtype: DType,
     },
+    /// The arguments of a `UnicodeEncodeError`.
+    Encode {
+        encoding: &'static str,
+        text: Vec<u32>,
+        start: usize,
+        end: usize,
+        reason: &'static str,
+    },
     Foreign(Box<dyn std::error::Error + Send + Sync + 'static>),
 }
 
@@ -174,6 +182,38 @@ impl Error {
             ErrorKind::Axis,
             message,
             Detail::Axis { axis, ndim, prefix: prefix.map(str::to_owned) },
+        )
+    }
+
+    /// `UnicodeEncodeError(encoding, text, start, end, reason)`: the characters `start..end` cannot
+    /// be encoded. Like Python's class it accepts any positions.
+    pub fn unicode_encode(
+        encoding: &'static str,
+        text: &[u32],
+        start: usize,
+        end: usize,
+        reason: &'static str,
+    ) -> Self {
+        let single = text.get(start).filter(|_| end == start + 1);
+        let message = if let Some(&c) = single {
+            let escaped = match c {
+                c @ 0..=0xff => format!("\\x{c:02x}"),
+                c @ 0..=0xffff => format!("\\u{c:04x}"),
+                c => format!("\\U{c:08x}"),
+            };
+            format!(
+                "'{encoding}' codec can't encode character '{escaped}' in position {start}: {reason}"
+            )
+        } else {
+            format!(
+                "'{encoding}' codec can't encode characters in position {start}-{}: {reason}",
+                end as i128 - 1
+            )
+        };
+        Self::with_detail(
+            ErrorKind::UnicodeEncode,
+            message,
+            Detail::Encode { encoding, text: text.to_vec(), start, end, reason },
         )
     }
 
@@ -293,6 +333,29 @@ mod tests {
         let e = Error::foreign(std::io::Error::other("boom"));
         assert_eq!((e.kind(), &*e.message()), (ErrorKind::Foreign, "boom"));
         assert!(e.into_parts().1.is_empty());
+    }
+
+    /// Expected texts are those of `"a\ud800b".encode()` and so on in Python 3.13.
+    #[test]
+    fn encoding_errors_read_like_pythons() {
+        let e = Error::unicode_encode("utf-8", &[97, 0xd800, 98], 1, 2, "surrogates not allowed");
+        assert_eq!(
+            e.message(),
+            "'utf-8' codec can't encode character '\\ud800' in position 1: surrogates not allowed"
+        );
+        let e = Error::unicode_encode("ascii", &[0xe9, 0x1f600], 0, 2, "ordinal not in range(128)");
+        assert_eq!(
+            e.message(),
+            "'ascii' codec can't encode characters in position 0-1: ordinal not in range(128)"
+        );
+        assert!(matches!(e.detail(), Detail::Encode { start: 0, end: 2, .. }));
+        // `UnicodeEncodeError` takes positions outside of the text as well.
+        for (start, end, positions) in [(1, 2, "1-1"), (0, 0, "0--1"), (3, 1, "3-0")] {
+            let e = Error::unicode_encode("ascii", &[97], start, end, "why");
+            let text =
+                format!("'ascii' codec can't encode characters in position {positions}: why");
+            assert_eq!(e.message(), text);
+        }
     }
 
     #[test]

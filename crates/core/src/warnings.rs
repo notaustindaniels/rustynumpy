@@ -5,6 +5,7 @@
 //! may turn the warning into an error. Without a handler warnings are dropped,
 //! so library users never get surprise output.
 
+use std::io::Write;
 use std::sync::RwLock;
 
 use crate::error::Result;
@@ -18,6 +19,8 @@ pub enum Category {
     PendingDeprecation,
     Future,
     User,
+    /// `ImportWarning`
+    Import,
     /// `numpy.exceptions.ComplexWarning`
     Complex,
     /// `numpy.exceptions.VisibleDeprecationWarning`
@@ -36,6 +39,7 @@ impl Category {
             Category::PendingDeprecation => "PendingDeprecationWarning",
             Category::Future => "FutureWarning",
             Category::User => "UserWarning",
+            Category::Import => "ImportWarning",
             Category::Complex => "ComplexWarning",
             Category::VisibleDeprecation => "VisibleDeprecationWarning",
             Category::Rank => "RankWarning",
@@ -58,7 +62,8 @@ pub fn set_handler(handler: Option<Handler>) -> Option<Handler> {
 
 /// A handler that prints `RuntimeWarning: ...` to standard error.
 pub fn print_to_stderr(category: Category, message: &str) -> Result<()> {
-    eprintln!("{}: {}", category.python_name(), message);
+    // A closed or full standard error is no reason to fail.
+    let _ = writeln!(std::io::stderr(), "{}: {}", category.python_name(), message);
     Ok(())
 }
 

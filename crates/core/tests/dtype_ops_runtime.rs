@@ -12,7 +12,7 @@ use std::sync::Arc;
 use rustynumpy_core::dtype_ops::{ArgFn, dtype_ops, elements_equal};
 use rustynumpy_core::object::value::{Value, ValueRuntime};
 use rustynumpy_core::object::{
-    BinOp, CmpOp, MathFn, ObjectRef, ObjectRuntime, RawObject, UnOp, set_runtime,
+    BinOp, CmpOp, MathFn, MethodCall, ObjectRef, ObjectRuntime, RawObject, UnOp, set_runtime,
 };
 use rustynumpy_core::{DType, NdArray, Result, Scalar, err};
 use rustynumpy_testkit::golden;
@@ -143,12 +143,7 @@ unsafe impl ObjectRuntime for Watched {
     fn unary(&self, op: UnOp, a: &ObjectRef) -> Result<ObjectRef> {
         ValueRuntime.unary(op, a)
     }
-    fn call_method(
-        &self,
-        a: &ObjectRef,
-        name: &str,
-        args: &[&ObjectRef],
-    ) -> Result<Option<ObjectRef>> {
+    fn call_method(&self, a: &ObjectRef, name: &str, args: &[&ObjectRef]) -> Result<MethodCall> {
         ValueRuntime.call_method(a, name, args)
     }
     fn math(&self, f: MathFn, args: &[&ObjectRef]) -> Result<ObjectRef> {

@@ -338,6 +338,7 @@ dependencies = [
  "num-bigint",
  "num-complex",
  "pyo3",
+ "pyo3-build-config",
  "rustynumpy-core",
  "rustynumpy-fft",
  "rustynumpy-linalg",

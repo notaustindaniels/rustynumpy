@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use super::{BinOp, CmpOp, MathFn, ObjectRef, ObjectRuntime, RawObject, UnOp};
+use super::{BinOp, CmpOp, MathFn, MethodCall, ObjectRef, ObjectRuntime, RawObject, UnOp};
 use crate::dtype::{DType, Metadata};
 use crate::element::c128;
 use crate::error::Result;
@@ -64,8 +64,12 @@ unsafe impl ObjectRuntime for ValueRuntime {
     fn compare(&self, op: CmpOp, _: &ObjectRef, _: &ObjectRef) -> Result<ObjectRef> {
         crate::bail!(NotImplemented, "{op:?} of objects is not implemented yet")
     }
-    fn call_method(&self, _: &ObjectRef, _: &str, _: &[&ObjectRef]) -> Result<Option<ObjectRef>> {
-        Ok(None)
+    fn call_method(&self, a: &ObjectRef, name: &str, _: &[&ObjectRef]) -> Result<MethodCall> {
+        let ty = self.type_name(a);
+        Ok(MethodCall::NoAttribute(crate::err!(
+            Attribute,
+            "'{ty}' object has no attribute '{name}'"
+        )))
     }
     fn math(&self, f: MathFn, _: &[&ObjectRef]) -> Result<ObjectRef> {
         crate::bail!(NotImplemented, "{f:?} of objects is not implemented yet")

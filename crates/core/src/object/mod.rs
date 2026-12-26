@@ -24,7 +24,7 @@ use std::sync::{Arc, OnceLock};
 pub use reference::ObjectRef;
 
 use crate::dtype::{DType, ExtKind, Metadata, TypeNum};
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::scalar::Scalar;
 
 /// Raw object element. Null means `None`.
@@ -78,6 +78,16 @@ pub enum MathFn {
     Gcd,
 }
 
+/// What became of [`ObjectRuntime::call_method`].
+#[derive(Debug)]
+pub enum MethodCall {
+    Returned(ObjectRef),
+    /// The exception that `a.name` raised, whatever its class.
+    NoAttribute(Error),
+    /// The type of `a.name`, which is no function.
+    NotCallable(String),
+}
+
 /// Operations on object elements.
 ///
 /// Operands are `&ObjectRef`: the caller owns a reference to every operand for
@@ -100,13 +110,9 @@ pub unsafe trait ObjectRuntime: Send + Sync {
     fn unary(&self, op: UnOp, a: &ObjectRef) -> Result<ObjectRef>;
     /// Rich comparison returning an arbitrary object.
     fn compare(&self, op: CmpOp, a: &ObjectRef, b: &ObjectRef) -> Result<ObjectRef>;
-    /// `a.name(*args)`, or `None` if there is no such method.
-    fn call_method(
-        &self,
-        a: &ObjectRef,
-        name: &str,
-        args: &[&ObjectRef],
-    ) -> Result<Option<ObjectRef>>;
+    /// `a.name(*args)`. Exceptions raised by the call are errors; what is wrong with the method
+    /// itself is part of the result, because NumPy's loops differ in what they make of it.
+    fn call_method(&self, a: &ObjectRef, name: &str, args: &[&ObjectRef]) -> Result<MethodCall>;
     /// `math.floor(a)`, ...
     fn math(&self, f: MathFn, args: &[&ObjectRef]) -> Result<ObjectRef>;
     /// `a.name`, or `None` if there is no such attribute.

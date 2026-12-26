@@ -20,7 +20,7 @@ use smallvec::SmallVec;
 
 use crate::element::c128;
 use crate::err;
-use crate::error::Result;
+use crate::error::{Error, Result};
 
 pub use number::{FloatFlags, FloatStyle, write_float};
 pub use parse::{
@@ -157,13 +157,10 @@ impl Text {
     fn into_string(self) -> Result<String> {
         String::from_utf8(self.0).map_err(|e| {
             let all = decode(e.as_bytes());
-            let at = all.iter().position(|c| (0xd800..0xe000).contains(c)).unwrap_or(0);
-            err!(
-                UnicodeEncode,
-                "'utf-8' codec can't encode character '\\u{:x}' in position {at}: \
-                 surrogates not allowed",
-                all[at]
-            )
+            let surrogate = |c: &u32| (0xd800..0xe000).contains(c);
+            let start = all.iter().position(surrogate).unwrap_or(0);
+            let run = all[start..].iter().take_while(|c| surrogate(c)).count().max(1);
+            Error::unicode_encode("utf-8", &all, start, start + run, "surrogates not allowed")
         })
     }
 

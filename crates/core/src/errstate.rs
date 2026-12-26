@@ -7,6 +7,7 @@
 
 use std::cell::RefCell;
 use std::fmt;
+use std::io::{self, Write};
 use std::str::FromStr;
 use std::sync::{Arc, RwLock};
 
@@ -217,10 +218,14 @@ fn report_flags(name: &str, flags: FpFlags) -> Result<()> {
         match mode {
             ErrMode::Ignore => {}
             ErrMode::Warn => {
-                warnings::warn(Category::Runtime, &format!("{error} encountered in {name}"))?;
+                let message = format!("{error} encountered in {name}");
+                warnings::warn(Category::Runtime, in_buffer(&message))?;
             }
             ErrMode::Raise => crate::bail!(FloatingPoint, "{error} encountered in {name}"),
-            ErrMode::Print => eprintln!("Warning: {error} encountered in {name}"),
+            ErrMode::Print => {
+                // A closed or full standard error is no reason to fail.
+                let _ = writeln!(io::stderr(), "Warning: {error} encountered in {name}");
+            }
             ErrMode::Call => match &state.call {
                 Some(c) => c.call(error, flags)?,
                 None => crate::bail!(
@@ -229,7 +234,10 @@ fn report_flags(name: &str, flags: FpFlags) -> Result<()> {
                 ),
             },
             ErrMode::Log => match &state.call {
-                Some(c) => c.write(&format!("Warning: {error} encountered in {name}\n"))?,
+                Some(c) => {
+                    let message = format!("Warning: {error} encountered in {name}\n");
+                    c.write(in_buffer(&message))?;
+                }
                 None => crate::bail!(
                     Name,
                     "log specified for {error} (in {name}) but no object with write method found."
@@ -238,6 +246,15 @@ fn report_flags(name: &str, flags: FpFlags) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// What is left of a message in NumPy's `char msg[100]`, which holds those of warnings and logs.
+fn in_buffer(message: &str) -> &str {
+    let mut end = message.len().min(99);
+    while !message.is_char_boundary(end) {
+        end -= 1;
+    }
+    &message[..end]
 }
 
 /// Clear the status flags, run `f` and report what it raised under `name`.
@@ -294,6 +311,27 @@ mod tests {
         assert_eq!(
             *log.0.lock().unwrap(),
             ["divide by zero 1", "Warning: divide by zero encountered in divide\n"]
+        );
+    }
+
+    #[test]
+    fn long_names_are_cut() {
+        let log = Arc::new(Log::default());
+        let state = ErrState { call: Some(log.clone()), ..ErrState::default() };
+        let name = "n".repeat(200);
+        let report_as = |mode, name: &str| {
+            with(state.clone().with_mode(ALL, mode), || report(name, FpFlags::OVERFLOW))
+        };
+        report_as(ErrMode::Log, &name).unwrap();
+        // Only whole characters are kept.
+        report_as(ErrMode::Log, &"\u{20ac}".repeat(50)).unwrap();
+        // The text of an error has no limit.
+        let e = report_as(ErrMode::Raise, &name).unwrap_err();
+        assert_eq!(e.message(), format!("overflow encountered in {name}"));
+        let start = "Warning: overflow encountered in ";
+        assert_eq!(
+            *log.0.lock().unwrap(),
+            [format!("{start}{}", "n".repeat(66)), format!("{start}{}", "\u{20ac}".repeat(22))]
         );
     }
 

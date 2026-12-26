@@ -28,5 +28,8 @@ rustynumpy-random.workspace = true
 bitflags.workspace = true
 num-bigint.workspace = true
 num-complex.workspace = true
-pyo3 = { workspace = true, features = ["extension-module", "num-bigint"] }
+pyo3 = { workspace = true, features = ["num-bigint"] }
 smallvec.workspace = true
+
+[build-dependencies]
+pyo3-build-config = "0.30"

@@ -57,7 +57,9 @@ def run(jobs, only, timeout):
         command += [str(p) for p in paths if p.is_dir()]
     with tempfile.TemporaryDirectory() as tmp:
         out = pathlib.Path(tmp) / "outcomes.txt"
-        path = os.pathsep.join(filter(None, [str(HERE), os.environ.get("PYTHONPATH")]))
+        # Absolute, because the tests run in another directory.
+        entries = filter(None, os.environ.get("PYTHONPATH", "").split(os.pathsep))
+        path = os.pathsep.join([str(HERE), *map(os.path.abspath, entries)])
         env = dict(os.environ, ACCEPTANCE_OUT=str(out), ACCEPTANCE_TIMEOUT=str(timeout), PYTHONPATH=path)
         subprocess.run(command, env=env, cwd=tmp, check=False, preexec_fn=limit_memory)
         if not out.exists():

@@ -13,7 +13,7 @@ use super::calendar::{
 };
 use crate::args::Casting;
 use crate::dtype::{DateTimeMeta, DateTimeUnit};
-use crate::error::{Error, ErrorKind, Result};
+use crate::error::{Error, Result};
 use crate::warnings::{self, Category};
 use crate::{bail, err};
 
@@ -111,26 +111,7 @@ fn ascii_text(text: &[u32]) -> Result<SmallVec<[u8; 64]>> {
     if let Some(i) = text.iter().position(|&c| c >= 128) {
         // Python names a whole run of characters it cannot encode.
         let run = text[i..].iter().take_while(|&&c| c >= 128).count();
-        let escaped = match text[i] {
-            c @ 0..=0xff => format!("\\x{c:02x}"),
-            c @ 0..=0xffff => format!("\\u{c:04x}"),
-            c => format!("\\U{c:08x}"),
-        };
-        return Err(Error::new(
-            ErrorKind::UnicodeEncode,
-            if run == 1 {
-                format!(
-                    "'ascii' codec can't encode character '{escaped}' in position {i}: \
-                     ordinal not in range(128)"
-                )
-            } else {
-                format!(
-                    "'ascii' codec can't encode characters in position {i}-{}: \
-                     ordinal not in range(128)",
-                    i + run - 1
-                )
-            },
-        ));
+        return Err(Error::unicode_encode("ascii", text, i, i + run, "ordinal not in range(128)"));
     }
     Ok(text.iter().take_while(|&&c| c != 0).map(|&c| c as u8).collect())
 }
