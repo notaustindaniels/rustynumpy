@@ -24,6 +24,15 @@ use crate::{Array, ArrayLike, ArrayView, Arrays};
 pub trait ArrayList {
     #[doc(hidden)]
     fn operands(&self) -> Vec<Operand<'_>>;
+
+    /// `np.asarray` of each of them.
+    #[doc(hidden)]
+    fn views(&self) -> Vec<ArrayView<'_>> {
+        self.operands()
+            .into_iter()
+            .map(Operand::into_view)
+            .collect()
+    }
 }
 
 impl<L: ArrayList + ?Sized> ArrayList for &L {
@@ -72,7 +81,7 @@ impl ArrayList for Array {
     }
 }
 
-impl ArrayList for Arrays {
+impl<A: ArrayLike> ArrayList for Arrays<A> {
     fn operands(&self) -> Vec<Operand<'_>> {
         self[..].operands()
     }

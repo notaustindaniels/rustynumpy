@@ -26,10 +26,10 @@ pub enum ErrMode {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
 #[must_use = "this has no effect until it is given to `errstate`"]
 pub struct ErrState {
-    divide: ErrMode,
-    over: ErrMode,
-    under: ErrMode,
-    invalid: ErrMode,
+    pub(crate) divide: ErrMode,
+    pub(crate) over: ErrMode,
+    pub(crate) under: ErrMode,
+    pub(crate) invalid: ErrMode,
 }
 
 impl ErrState {

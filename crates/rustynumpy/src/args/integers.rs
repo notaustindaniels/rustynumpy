@@ -45,6 +45,18 @@ pub trait IntoAxes {
     fn into_axes(self) -> Axes;
 }
 
+/// An integer that can be left out: `()` stands for the default of the function.
+///
+/// This trait cannot be implemented by other crates.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` is not an integer",
+    label = "expected an integer, or `()` for the default"
+)]
+pub trait IntoInteger {
+    #[doc(hidden)]
+    fn into_integer(self) -> Option<isize>;
+}
+
 /// The dimensions of a shape as the caller gave them, which may be negative.
 #[doc(hidden)]
 #[derive(Clone, Debug, Default)]
@@ -109,6 +121,13 @@ macro_rules! integers {
             }
         }
 
+        impl IntoInteger for $t {
+            #[inline]
+            fn into_integer(self) -> Option<isize> {
+                Some(self.to_isize())
+            }
+        }
+
         impl IntoShape for $t {
             #[inline]
             fn into_shape(self) -> Shape {
@@ -126,6 +145,12 @@ macro_rules! integers {
 }
 
 integers!(i8 i16 i32 i64 isize u8 u16 u32 u64 usize);
+
+impl IntoInteger for () {
+    fn into_integer(self) -> Option<isize> {
+        None
+    }
+}
 
 impl IntoShape for () {
     fn into_shape(self) -> Shape {
@@ -200,3 +225,27 @@ macro_rules! tuples {
 }
 
 tuples!((A) (A B) (A B C) (A B C D) (A B C D E) (A B C D E F) (A B C D E F G) (A B C D E F G H));
+
+/// The numbers of different axes, counted from the first one (`normalize_axis_tuple`). The
+/// errors name the argument, if the function has several for axes.
+pub(crate) fn distinct_axes(
+    axes: &[isize],
+    ndim: usize,
+    argument: Option<&'static str>,
+) -> engine::Result<Vec<usize>> {
+    let mut found = Vec::with_capacity(axes.len());
+    for &axis in axes {
+        let axis = engine::dims::normalize_axis(axis, ndim).map_err(|error| match argument {
+            Some(name) => engine::Error::axis_with_prefix(axis, ndim, Some(name.into())),
+            None => error,
+        })?;
+        if found.contains(&axis) {
+            return Err(engine::Error::value(match argument {
+                Some(name) => format!("repeated axis in `{name}` argument"),
+                None => "repeated axis".to_owned(),
+            }));
+        }
+        found.push(axis);
+    }
+    Ok(found)
+}

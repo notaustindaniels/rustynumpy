@@ -50,7 +50,7 @@ pub struct UFunc<const NIN: usize, const NOUT: usize> {
 }
 
 impl<const NIN: usize, const NOUT: usize> UFunc<NIN, NOUT> {
-    const fn new(name: &'static str) -> UFunc<NIN, NOUT> {
+    pub(crate) const fn new(name: &'static str) -> UFunc<NIN, NOUT> {
         UFunc::with_registry(name, registry::get)
     }
 
