@@ -16,7 +16,7 @@ use crate::support::convert::{CopyMode, FastSequence, is_sequence, text_len};
 use crate::support::{foreign, type_name_of};
 use pyo3::exceptions::*;
 use pyo3::types::{PyComplex, PyFloat, PyInt};
-use rustynumpy_core::dims::MAXDIMS;
+use rustynumpy_core::dims::{MAXDIMS, check_flat_ndim};
 use rustynumpy_core::dtype::{self, DTypeClass, promote_types};
 use rustynumpy_core::object::ObjPtr;
 use rustynumpy_core::{refs, transfer};
@@ -26,32 +26,29 @@ use std::collections::VecDeque;
 /// `Some(None)` stands for types that are known not to be scalars.
 #[inline]
 fn class_of_type(ty: *mut ffi::PyTypeObject) -> Option<Option<DTypeClass>> {
-    // SAFETY: only takes addresses of the interpreter's types.
-    unsafe {
-        if ty == &raw mut ffi::PyFloat_Type {
-            return Some(Some(DTypeClass::PyFloat));
-        }
-        if ty == &raw mut ffi::PyLong_Type {
-            return Some(Some(DTypeClass::PyInt));
-        }
-        if ty == &raw mut ffi::PyList_Type
-            || ty == &raw mut ffi::PyTuple_Type
-            || ty == super::ARRAY_TYPE.as_ptr()
-        {
-            return Some(None);
-        }
-        if ty == &raw mut ffi::PyBool_Type {
-            return Some(Some(DTypeClass::Num(TypeNum::Bool)));
-        }
-        if ty == &raw mut ffi::PyUnicode_Type {
-            return Some(Some(DTypeClass::Num(TypeNum::Unicode)));
-        }
-        if ty == &raw mut ffi::PyBytes_Type {
-            return Some(Some(DTypeClass::Num(TypeNum::String)));
-        }
-        if ty == &raw mut ffi::PyComplex_Type {
-            return Some(Some(DTypeClass::PyComplex));
-        }
+    if ty == &raw mut ffi::PyFloat_Type {
+        return Some(Some(DTypeClass::PyFloat));
+    }
+    if ty == &raw mut ffi::PyLong_Type {
+        return Some(Some(DTypeClass::PyInt));
+    }
+    if ty == &raw mut ffi::PyList_Type
+        || ty == &raw mut ffi::PyTuple_Type
+        || ty == super::ARRAY_TYPE.as_ptr()
+    {
+        return Some(None);
+    }
+    if ty == &raw mut ffi::PyBool_Type {
+        return Some(Some(DTypeClass::Num(TypeNum::Bool)));
+    }
+    if ty == &raw mut ffi::PyUnicode_Type {
+        return Some(Some(DTypeClass::Num(TypeNum::Unicode)));
+    }
+    if ty == &raw mut ffi::PyBytes_Type {
+        return Some(Some(DTypeClass::Num(TypeNum::String)));
+    }
+    if ty == &raw mut ffi::PyComplex_Type {
+        return Some(Some(DTypeClass::PyComplex));
     }
     scalar::exact_typenum(ty).map(|num| Some(DTypeClass::Num(num)))
 }
@@ -639,6 +636,7 @@ fn descr_from_array(array: &Arr<'_>, class: Option<DTypeClass>) -> PyResult<Opti
         _ => false,
     };
     if is_parametric && num == TypeNum::Object {
+        check_flat_ndim(array.ndim()).or_raise()?;
         // The objects know how long the strings must be, for example.
         let mut elements = Discoverer {
             fixed: Some(class),

@@ -6,7 +6,7 @@ use crate::array::ctors::*;
 use crate::prelude::*;
 use crate::scalar::api::unwrap_0d;
 use crate::support::convert::*;
-use crate::support::{detach_unless, foreign};
+use crate::support::{detach_unless, foreign, imported_from};
 use pyo3::exceptions::{PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::types::PyInt;
 use rustynumpy_core::compiled::{self, Bincount, BitOrder, Interpolation, Ordinate, PackedBits};
@@ -14,7 +14,7 @@ use rustynumpy_core::dims::MAXDIMS;
 use rustynumpy_core::index;
 use rustynumpy_core::math::c128;
 use std::borrow::Borrow;
-use std::ffi::{CStr, CString, c_char};
+use std::ffi::{CStr, CString, c_char, c_int};
 
 /// `_place(input, mask, vals)`
 pub fn place<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
@@ -252,8 +252,8 @@ pub fn unravel_index<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj
 pub fn add_docstring<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let ([obj, text], []) = args.parse_required("add_docstring", ["", ""], [])?;
     let none = py.None().into_bound(py);
-    // SAFETY: reads the interpreter's own settings.
-    if unsafe { ffi::Py_OptimizeFlag } > 1 {
+    let flags = imported_from!(py, "sys", "flags")?;
+    if flags.getattr(intern!(py, "optimize"))?.extract::<c_int>()? > 1 {
         return Ok(none);
     }
     let Ok(text) = text.cast::<PyString>() else {

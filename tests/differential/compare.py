@@ -138,11 +138,17 @@ class Code:
 
 @dataclasses.dataclass(frozen=True)
 class Index:
-    """An object that can take the place of an integer, but is none."""
+    """An object that can take the place of an integer, but is none.
+
+    It can do something when it is converted, like changing the array that it is an index for.
+    """
 
     value: int
+    action: object = dataclasses.field(default=None, repr=False, compare=False)
 
     def __index__(self):
+        if self.action:
+            self.action()
         return self.value
 
 
@@ -478,7 +484,11 @@ def owner(array):
     """What keeps the memory of an array alive."""
     base = array.base
     name = clean(f"{type(base).__module__}.{type(base).__qualname__}")
-    return f"{name} of shape {base.shape}" if hasattr(base, "shape") else name
+    try:
+        return f"{name} of shape {base.shape}"
+    except (AttributeError, ValueError):
+        # Iterators only have a shape until they are at the end.
+        return name
 
 
 def representation(value):

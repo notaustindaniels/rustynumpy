@@ -363,6 +363,11 @@ unsafe fn dealloc(_py: Python<'_>, ptr: *mut ffi::PyObject) {
     }
 }
 
+/// The kind of a member that is `None` if there is no object, for abstract classes and
+/// user-defined dtypes without a type. With its successor, that would be an `AttributeError`.
+#[allow(deprecated)]
+const OBJECT_OR_NONE: c_int = ffi::_Py_T_OBJECT;
+
 /// Creates the metaclass, `np.dtype` and the concrete classes with their
 /// singletons. The scalar types must exist already.
 pub fn init(py: Python<'_>) -> PyResult<()> {
@@ -385,7 +390,7 @@ pub fn init(py: Python<'_>) -> PyResult<()> {
                 t.tp_members = leak_table([
                     ffi::PyMemberDef {
                         name: c"type".as_ptr(),
-                        type_code: ffi::_Py_T_OBJECT,
+                        type_code: OBJECT_OR_NONE,
                         offset: offset_of!(DTypeMetaObject, scalar_type) as isize,
                         flags: ffi::Py_READONLY,
                         doc: c"scalar type corresponding to the DType.".as_ptr(),
@@ -417,8 +422,7 @@ pub fn init(py: Python<'_>) -> PyResult<()> {
                 doc: std::ptr::null(),
             };
             t.tp_members = leak_table([
-                // Unlike `Py_T_OBJECT_EX` this gives `None` for a user-defined dtype without a type.
-                member(c"type", ffi::_Py_T_OBJECT, offset_of!(DescrObject, typeobj)),
+                member(c"type", OBJECT_OR_NONE, offset_of!(DescrObject, typeobj)),
                 member(c"kind", ffi::Py_T_CHAR, offset_of!(DescrObject, kind)),
                 member(c"char", ffi::Py_T_CHAR, offset_of!(DescrObject, type_char)),
                 member(c"num", ffi::Py_T_INT, offset_of!(DescrObject, type_num)),

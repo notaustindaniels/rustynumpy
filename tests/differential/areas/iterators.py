@@ -196,8 +196,9 @@ class Iterator:
         if rng.random() < 0.3:
             return None
         code = str(op.dtype).lstrip("<>")
-        if op.is_read and op.is_written and "buffered" in self.flags and code[0] in "SUTO":
-            # If reading an element fails, NumPy writes back whatever is in the buffer.
+        writes_buffers = "buffered" in self.flags and any(o.is_written for o in self.operands)
+        if op.is_read and writes_buffers and code[0] in "SUTO":
+            # If reading an element fails, NumPy writes back whatever is in the buffers.
             return rng.choice([op.dtype, op.dtype, "O"])
         if code in v.NUMBERS and rng.random() < 0.9:
             return v.swapped(rng, rng.choice(v.NUMBERS))
@@ -256,7 +257,8 @@ def writing(rng):
         text = text.replace("with it:", "if True:")
         return f"{text}[x.copy() for x in it.operands]\n"
     if any(op.text is None for op in iterator.operands):
-        return text.replace(f"    for _ in it:\n", "    outputs = it.operands\n    for _ in it:\n")
+        # After an error there may be anything in them.
+        return text.replace(f"    for _ in it:\n", "    _outputs = it.operands\n    for _ in it:\n") + "outputs = _outputs\n"
     return text
 
 

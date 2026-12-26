@@ -57,7 +57,8 @@ fn new<'py>(cls: &Bound<'py, PyType>, _: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
 fn borrow<'a>(slf: &'a Obj<'_>) -> PyResult<RefMut<'a, Option<Iterator>>> {
     // SAFETY: only called for instances of the type.
     let state = unsafe { Instance::<State>::value(slf) };
-    // Casts of objects can run any Python code while the iterator moves.
+    // Casts of objects can run any Python code while the iterator moves. Arguments are
+    // converted before the iterator is borrowed, as this can run any code, too.
     state
         .try_borrow_mut()
         .map_err(|_| PyRuntimeError::new_err("the iterator is in use"))
@@ -181,13 +182,15 @@ impl Iterator {
         Ok(PyTuple::new(slf.py(), views)?.into_any())
     }
 
-    fn assign(&self, slf: &Obj<'_>, i: usize, given: isize, value: &Obj<'_>) -> PyResult<()> {
+    /// The current element or inner loop of an operand, to assign to it. `given` is the index
+    /// that the caller has used.
+    fn output<'py>(&self, slf: &Obj<'py>, i: usize, given: isize) -> PyResult<Arr<'py>> {
         if !self.iter.is_written(i) {
             return Err(PyRuntimeError::new_err(format!(
                 "Iterator operand {given} is not writeable"
             )));
         }
-        assign::copy_object(&self.view(slf, i)?, value)
+        self.view(slf, i)
     }
 
     /// False after `enable_external_loop` has failed because NumPy has no function that advances
@@ -206,17 +209,30 @@ impl Iterator {
         Ok(true)
     }
 
-    /// Writes everything back.
+    fn has_write_back(&self) -> bool {
+        (0..self.iter.nop()).any(|i| self.iter.has_write_back(i))
+    }
+
+    /// Writes everything back (`NpyIter_Deallocate`). After an error the remaining copies are
+    /// given up.
     fn close(&mut self, py: Python<'_>) -> PyResult<()> {
         if self.closed {
             return Ok(());
         }
         self.closed = true;
         self.child = None;
-        let result = self.iter.finish().or_raise();
-        for operand in &self.operands {
-            // The iterator has done this already.
-            object::discard_writeback(operand.bind(py));
+        let mut result = self.iter.finish().or_raise();
+        for (i, operand) in self.operands.iter().enumerate() {
+            let operand = operand.bind(py);
+            if !self.iter.has_write_back(i) {
+                // It may be the copy that another iterator is going to write back.
+                continue;
+            }
+            if result.is_ok() {
+                result = object::resolve_writeback(operand).map(drop);
+            } else {
+                object::discard_writeback(operand);
+            }
         }
         result
     }
@@ -692,7 +708,7 @@ unsafe fn dealloc(py: Python<'_>, slf: *mut ffi::PyObject) {
         && !this.closed
     {
         let pending = PyErr::take(py);
-        if this.iter.has_write_back()
+        if this.has_write_back()
             && let Err(err) = runtime_warning(
                 py,
                 "Temporary data has not been written back to one of the operands. Typically nditer is used as a \
@@ -896,9 +912,12 @@ fn to_set<'a, 'py>(value: Option<&'a Obj<'py>>, name: &str) -> PyResult<&'a Obj<
 }
 
 /// Goes to another element, from where iterating starts again.
-fn go_to(slf: &Obj<'_>, f: impl FnOnce(&mut NdIter) -> PyResult<()>) -> PyResult<()> {
+fn go_to(
+    slf: &Obj<'_>,
+    f: impl FnOnce(&mut NdIter) -> rustynumpy_core::Result<()>,
+) -> PyResult<()> {
     with_open(slf, |this| {
-        f(&mut this.iter)?;
+        f(&mut this.iter).or_raise()?;
         (this.started, this.finished) = (false, false);
         this.move_children(slf.py())
     })
@@ -906,23 +925,22 @@ fn go_to(slf: &Obj<'_>, f: impl FnOnce(&mut NdIter) -> PyResult<()>) -> PyResult
 
 fn set_multi_index(slf: &Obj<'_>, value: Option<&Obj<'_>>) -> PyResult<()> {
     let value = to_set(value, "multi_index")?;
-    go_to(slf, |iter| {
-        if !iter.has_multi_index() {
-            return Err(no_multi_index());
-        }
-        if !is_sequence(value) {
-            return Err(PyValueError::new_err(
-                "multi_index must be set with a sequence",
-            ));
-        }
-        // This also replaces the error if it has no length.
-        if value.len().ok() != Some(iter.ndim()) {
-            return Err(PyValueError::new_err("Wrong number of indices"));
-        }
-        let index = (0..iter.ndim()).map(|i| value.get_item(i)?.extract::<isize>());
-        iter.goto_multi_index(&index.collect::<PyResult<Dims>>()?)
-            .or_raise()
-    })
+    let ndim = with_open(slf, |this| match this.iter.has_multi_index() {
+        true => Ok(this.iter.ndim()),
+        false => Err(no_multi_index()),
+    })?;
+    if !is_sequence(value) {
+        return Err(PyValueError::new_err(
+            "multi_index must be set with a sequence",
+        ));
+    }
+    // This also replaces the error if it has no length.
+    if value.len().ok() != Some(ndim) {
+        return Err(PyValueError::new_err("Wrong number of indices"));
+    }
+    let index = (0..ndim).map(|i| value.get_item(i)?.extract::<isize>());
+    let index = index.collect::<PyResult<Dims>>()?;
+    go_to(slf, |iter| iter.goto_multi_index(&index))
 }
 
 fn no_index() -> PyErr {
@@ -938,12 +956,11 @@ fn index<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
 
 fn set_index(slf: &Obj<'_>, value: Option<&Obj<'_>>) -> PyResult<()> {
     let value = to_set(value, "index")?;
-    go_to(slf, |iter| {
-        if !iter.has_index() {
-            return Err(no_index());
-        }
-        iter.goto_index(value.extract()?).or_raise()
-    })
+    if !with_open(slf, |this| Ok(this.iter.has_index()))? {
+        return Err(no_index());
+    }
+    let index = value.extract()?;
+    go_to(slf, |iter| iter.goto_index(index))
 }
 
 fn iterindex<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
@@ -954,9 +971,9 @@ fn iterindex<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
 
 fn set_iterindex(slf: &Obj<'_>, value: Option<&Obj<'_>>) -> PyResult<()> {
     let value = to_set(value, "iterindex")?;
-    go_to(slf, |iter| {
-        iter.goto_iter_index(value.extract()?).or_raise()
-    })
+    with_open(slf, |_| Ok(()))?;
+    let index = value.extract()?;
+    go_to(slf, |iter| iter.goto_iter_index(index))
 }
 
 fn iterrange<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
@@ -971,13 +988,14 @@ fn iterrange<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
 
 fn set_iterrange(slf: &Obj<'_>, value: Option<&Obj<'_>>) -> PyResult<()> {
     let value = to_set(value, "iterrange")?;
+    with_open(slf, |_| Ok(()))?;
+    let Ok(range) = value.cast::<PyTuple>() else {
+        return Err(PyTypeError::new_err("iterrange must be set with a tuple"));
+    };
+    let range: Vec<_> = range.iter().collect();
+    let [start, end] = Args::from_slice(slf.py(), &range).exactly("")?;
+    let (start, end) = (parsed_ssize(start)?, parsed_ssize(end)?);
     with_open(slf, |this| {
-        let Ok(range) = value.cast::<PyTuple>() else {
-            return Err(PyTypeError::new_err("iterrange must be set with a tuple"));
-        };
-        let range: Vec<_> = range.iter().collect();
-        let [start, end] = Args::from_slice(slf.py(), &range).exactly("")?;
-        let (start, end) = (parsed_ssize(start)?, parsed_ssize(end)?);
         this.iter.reset_to_iter_index_range(start, end).or_raise()?;
         let is_empty = start >= end;
         (this.started, this.finished) = (is_empty, is_empty);
@@ -1058,43 +1076,46 @@ fn key(key: &Obj<'_>, nop: usize, bad_step: &'static str) -> PyResult<Key> {
     Ok(Key::Slice(start..(indices.stop as usize).max(start)))
 }
 
-fn subscript<'py>(slf: &Obj<'py>, index: &Obj<'py>) -> PyResult<Obj<'py>> {
+/// Calls `f` if there is a current element that can be used.
+fn with_values<R>(slf: &Obj<'_>, f: impl FnOnce(&mut Iterator) -> PyResult<R>) -> PyResult<R> {
     with_current(slf, |this| {
         this.check_buffers()?;
-        match key(
-            index,
-            this.iter.nop(),
-            "Iterator slicing only supports a step of 1",
-        )? {
-            Key::Item(i) => Ok(this.view(slf, this.operand_index(i)?)?.into_any()),
-            Key::Slice(range) => this.views(slf, range),
-        }
+        f(this)
+    })
+}
+
+fn subscript<'py>(slf: &Obj<'py>, index: &Obj<'py>) -> PyResult<Obj<'py>> {
+    let nop = with_values(slf, |this| Ok(this.iter.nop()))?;
+    let key = key(index, nop, "Iterator slicing only supports a step of 1")?;
+    with_values(slf, |this| match key {
+        Key::Item(i) => Ok(this.view(slf, this.operand_index(i)?)?.into_any()),
+        Key::Slice(range) => this.views(slf, range),
     })
 }
 
 fn assign_subscript(slf: &Obj<'_>, index: &Obj<'_>, value: Option<&Obj<'_>>) -> PyResult<()> {
     let value = value.ok_or_else(|| PyTypeError::new_err("Cannot delete iterator elements"))?;
-    with_current(slf, |this| {
-        this.check_buffers()?;
-        match key(
-            index,
-            this.iter.nop(),
-            "Iterator slice assignment only supports a step of 1",
-        )? {
-            Key::Item(i) => this.assign(slf, this.operand_index(i)?, i, value),
-            Key::Slice(range) => {
-                if !is_sequence(value) || value.len()? != range.len() {
-                    return Err(PyValueError::new_err(
-                        "Wrong size to assign to iterator slice",
-                    ));
-                }
-                for (i, operand) in range.enumerate() {
-                    this.assign(slf, operand, operand as isize, &value.get_item(i)?)?;
-                }
-                Ok(())
-            }
+    let nop = with_values(slf, |this| Ok(this.iter.nop()))?;
+    let bad_step = "Iterator slice assignment only supports a step of 1";
+    match key(index, nop, bad_step)? {
+        Key::Item(i) => {
+            let output = with_values(slf, |this| this.output(slf, this.operand_index(i)?, i))?;
+            assign::copy_object(&output, value)
         }
-    })
+        Key::Slice(range) => {
+            if !is_sequence(value) || value.len()? != range.len() {
+                return Err(PyValueError::new_err(
+                    "Wrong size to assign to iterator slice",
+                ));
+            }
+            for (i, operand) in range.enumerate() {
+                let value = value.get_item(i)?;
+                let output = with_values(slf, |this| this.output(slf, operand, operand as isize))?;
+                assign::copy_object(&output, &value)?;
+            }
+            Ok(())
+        }
+    }
 }
 
 pub fn init(py: Python<'_>) -> PyResult<()> {

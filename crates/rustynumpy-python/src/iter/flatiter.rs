@@ -5,13 +5,14 @@ use crate::array::{coercion, compare, shape as shapes};
 use crate::index::mapping::{Keep, push_items, unpack_tuple};
 use crate::prelude::*;
 use crate::scalar::api::from_memory;
-use crate::support::{Instance, StaticType, leak_table, slots};
+use crate::support::{Instance, StaticType, leak_table};
 use pyo3::basic::CompareOp;
 use pyo3::exceptions::PyTypeError;
 use rustynumpy_core::index::{
-    FlatIter, FlatSelection, Index, IndexItem, Subscript, flat_item_error,
+    FlatIter, FlatSelection, Index, IndexBuilder, IndexItem, Indexed, Subscript, flat_item_error,
 };
 use std::cell::RefCell;
+use std::mem::offset_of;
 
 pub static TYPE: StaticType = StaticType::new();
 
@@ -73,36 +74,38 @@ fn len(slf: &Obj<'_>) -> PyResult<usize> {
     Ok(state(slf).iter.borrow().size() as usize)
 }
 
-fn index_of<'py>(iter: &FlatIter, key: &Obj<'py>, keep: &mut Keep<'py>) -> PyResult<(Index, bool)> {
+/// The index, and whether it is a tuple.
+fn index_of<'py>(slf: &Obj<'py>, key: &Obj<'py>, keep: &mut Keep<'py>) -> PyResult<(Index, bool)> {
     let tuple = unpack_tuple(key)?;
     let is_tuple = tuple.is_some();
     let items: SmallVec<[Obj<'py>; 2]> = match tuple {
         Some(tuple) => tuple.iter().collect(),
         None => std::iter::once(key.clone()).collect(),
     };
-    let mut builder = iter.index_builder(items.len()).or_raise()?;
+    let shape = [state(slf).iter.borrow().size()];
+    let mut builder = IndexBuilder::with_target(items.len(), Indexed::FlatIter).or_raise()?;
     if key.is_instance_of::<PyBool>() {
         // Other booleans that are not in arrays are not allowed.
         let array = as_any_array(key)?;
         // SAFETY: the array stays alive in `keep`.
         unsafe {
             builder
-                .push(IndexItem::Array(array.raw().detached()))
+                .push(IndexItem::Array(array.raw().detached()), &shape)
                 .or_raise()?
         };
         keep.push(array);
     } else {
-        push_items(&mut builder, &items, 1, keep)?;
+        push_items(&mut builder, &items, || &shape, keep)?;
     }
-    Ok((builder.finish().or_raise()?, is_tuple))
+    Ok((builder.finish(&shape).or_raise()?, is_tuple))
 }
 
 /// `iter[key]` (`iter_subscript`)
 fn subscript<'py>(slf: &Obj<'py>, key: &Obj<'py>) -> PyResult<Obj<'py>> {
-    // Python code may use the iterator while this runs, so work on a copy.
-    let mut iter = state(slf).iter.borrow().clone();
     let mut keep = Keep::new();
-    let (index, _) = index_of(&iter, key, &mut keep)?;
+    let (index, _) = index_of(slf, key, &mut keep)?;
+    // Python code may use the iterator while a slice is evaluated, so work on a copy.
+    let mut iter = state(slf).iter.borrow().clone();
     // SAFETY: the arrays are alive, and the lock is held.
     let result = unsafe { iter.get(index) }.or_raise();
     *state(slf).iter.borrow_mut() = iter;
@@ -126,14 +129,18 @@ fn assign_subscript<'py>(slf: &Obj<'py>, key: &Obj<'py>, value: Option<&Obj<'py>
     };
     let array = array_of(slf);
     array.require_writeable("underlying array")?;
-    let mut iter = state(slf).iter.borrow().clone();
     let mut keep = Keep::new();
-    let (index, is_tuple) = index_of(&iter, key, &mut keep)?;
+    let (index, is_tuple) = index_of(slf, key, &mut keep)?;
+    // As above. This also holds while the value is converted.
+    let mut iter = state(slf).iter.borrow().clone();
     let result = match iter.select(index, is_tuple).or_raise() {
         Err(err) => Err(err),
         Ok(FlatSelection::Nothing) => Ok(()),
+        // The iterator stays where it is, unless the value moves it.
         // SAFETY (for all): the array is writeable, and the lock is held.
-        Ok(FlatSelection::Current(item)) => unsafe { coercion::pack(array.dtype(), value, item) },
+        Ok(FlatSelection::Current(item)) => {
+            return unsafe { coercion::pack(array.dtype(), value, item) };
+        }
         Ok(FlatSelection::Element(item)) => unsafe {
             coercion::pack(array.dtype(), value, item)
                 .map_err(|_| crate::support::to_pyerr(flat_item_error()))
@@ -187,10 +194,6 @@ fn richcompare<'py>(slf: &Obj<'py>, other: &Obj<'py>, op: CompareOp) -> PyResult
     compare::richcompare(&to_array(slf)?, other, op)
 }
 
-fn base<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
-    Ok(array_of(slf).clone().into_any())
-}
-
 fn index<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
     Ok(state(slf)
         .iter
@@ -225,8 +228,17 @@ pub fn init(py: Python<'_>) -> PyResult<()> {
                 t.tp_iter = Some(ffi::PyObject_SelfIter);
                 t.tp_iternext = Some(slot!(next PyAny, next));
                 t.tp_methods = methods!(PyAny { "__array__" => array, "copy" => copy });
-                t.tp_getset =
-                    getset!(PyAny { "base" => base, set slots::readonly; "index" => index; "coords" => coords; });
+                t.tp_getset = getset!(PyAny { "index" => index; "coords" => coords; });
+                t.tp_members = leak_table([
+                    ffi::PyMemberDef {
+                        name: c"base".as_ptr(),
+                        type_code: ffi::Py_T_OBJECT_EX,
+                        offset: (Instance::<State>::OFFSET + offset_of!(State, array)) as isize,
+                        flags: ffi::Py_READONLY,
+                        doc: std::ptr::null(),
+                    },
+                    std::mem::zeroed(),
+                ]);
             },
         )
     }

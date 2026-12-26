@@ -49,6 +49,23 @@ CASES = [
     "b = np.array([0.1])\nx = attempt(np.nditer, [np.broadcast_to(1, (2**40, 1)), np.broadcast_to(1, 2**40), b],"
     " ['multi_index', 'reduce_ok'], [['readonly'], ['readonly'], ['readwrite', 'updateifcopy']],"
     " [None, None, 'f4'], casting='same_kind')",
+    # Iterators that share a copy: the outer one writes it back.
+    "a = np.arange(6.).reshape(2, 3)\ni, j = np.nested_iters([a], [[0], [1]], [], [['readwrite', 'updateifcopy']], ['i8'],"
+    " casting='unsafe')\nfor _ in i:\n    for _x in j:\n        _x[...] += 1\n"
+    "j.close()\nx = i.operands[0].flags.writebackifcopy\ni.close()\nx",
+    "a = np.arange(3.)\nit = np.nditer(a, [], ['readwrite', 'updateifcopy'], 'i8', casting='unsafe')\nit[0] = 7\n"
+    "it.operands[0].flags.writebackifcopy = False\nit.close()",
+    # Converting an index or a value can change the array or the iterator.
+    "a = np.arange(6).reshape(2, 3)\na[Index(2, lambda: setattr(a, 'shape', (3, 2)))]",
+    "a = np.arange(6).reshape(2, 3)\na[1, Index(2, lambda: setattr(a, 'shape', (3, 2)))] = 7",
+    "a = np.arange(6).reshape(2, 3)\na.item(Index(2, lambda: setattr(a, 'shape', (3, 2))), 1)",
+    "a = np.zeros(3)\na[[], [], Index(1, lambda: a.fill(1)):]",
+    "a = np.zeros(3)\na.view(Subclass)[Index(1, lambda: a.__iadd__(1)):] = 7",
+    "a = np.arange(4)\nnp.put(a, Index(2, lambda: setattr(a, 'dtype', 'V8')), 'x')",
+    "it = np.nditer(np.arange(4), ['c_index', 'ranged'])\nit.index = Index(2, lambda: next(it))\n"
+    "x = it.iterindex\nit.iterrange = Index(1, it.reset), Index(3, lambda: next(it))\nx, it.value.copy()",
+    "it = np.nditer(np.zeros((2, 3)), ['multi_index'])\nit.multi_index = 1, Index(1, lambda: next(it))",
+    "a = np.zeros(3)\nit = np.nditer(a, [], ['writeonly'])\nit[Index(0, lambda: next(it))] = Index(7, lambda: next(it))",
     # Swapping bytes in place, if fields or elements share them.
     "np.array([(5, 7)], {'names': ['a', 'b'], 'formats': ['i4', 'i2'], 'offsets': [0, 3]}).byteswap()",
     "a = np.array([1, 2], 'i2')\nnp.lib.stride_tricks.as_strided(a, (2, 3), (2, 0)).byteswap(True)",
@@ -59,6 +76,44 @@ CASES = [
     "a = np.zeros((1, 4), 'S4')\na[[0]] = np.array(['1', '2', 'é', '4'])",
     "a = np.array([b'1', b'xyzzy'])\nb = np.zeros(2, 'm8[Y]')\nwith np.nditer([a, b], ['buffered', 'external_loop'],"
     " ['readwrite'], a.dtype, casting='unsafe') as it:\n    for _x, _y in it:\n        _y[...] = _x",
+    # The order of errors.
+    "np.arange(0).astype('m8').flat[:'a'] = np.array(7, 'm8[us]')",
+    "np.zeros(3).sum(axis=(5, 'a'))",
+    # Functions that go through arrays with the iterator of `arr.flat` have its limit.
+    """
+a = np.arange(6).reshape((2,) + (1,) * 32 + (3,))
+b, words = a.astype('u1'), a.astype('O')
+[
+    attempt(lambda: np.sort(a)),
+    attempt(lambda: np.sort(a, axis=1)),
+    attempt(lambda: np.argsort(a)),
+    attempt(lambda: np.partition(a, 1)),
+    attempt(lambda: np.argpartition(a, 1)),
+    attempt(lambda: np.lexsort((a, a))),
+    attempt(lambda: np.packbits(b, axis=0)),
+    attempt(lambda: np.unpackbits(b, axis=0)),
+    attempt(lambda: np.dot(a, np.ones(3))),
+    attempt(lambda: np.inner(np.ones(3), a)),
+    attempt(lambda: words.astype('S')),
+    attempt(lambda: words.__reduce__()),
+    attempt(lambda: np.array(1).__setstate__((1, a.shape, np.dtype('O'), False, [1] * 6))),
+    attempt(lambda: np.random.default_rng(1).permuted(a, axis=0)),
+    attempt(lambda: np.zeros(a.shape, []) == np.zeros((), [])),
+]
+""",
+    "np.zeros(3, []) == np.zeros(4, [])",
+    "np.ravel_multi_index(([0, 1, -1],), -2 ** 63, mode='clip')",
+    "f = np.arange(3).flat\nf[True] = Index(5, lambda: next(f))\nf.index, f[:]",
+    # The axes of the index arrays are moved in the end, so that the result is a view.
+    "a = np.arange(24).reshape(2, 3, 4)\nb = a[:, [2, 1]]\nb.base, a[:, [2, 1], [[1], [0], [3]]]",
+    "np.delete(np.zeros((0, 1)), [], axis=1)",
+    "np.arange(3).flat[[float('nan'), None]]",
+    "np.choose(0, [np.array('2000', 'M8[ns]'), np.array(0, 'M8[D]'), np.array(7, 'm8[s]')])",
+    "np.choose(0, [np.array('2000', 'M8[ns]'), np.array('0', 'M8[D]'), np.array(7, 'm8[s]')])",
+    "np.arange(3).flat[Index(1, lambda: np.sort(3))]",
+    "np.zeros((1 << 40, 1), []) != np.zeros((1, 1 << 40), [])",
+    "np.zeros((2, 3)).item('a', 5, 1)",
+    "np.zeros((2, 3)).item(5, 'a')",
     # Others.
     "np.array([(1, 2)], 'i4,i4')[0][2**40 + 5]",
     "np.zeros(2, 'i4,i4')[np.array(['f1', 'f0'])].tolist()",

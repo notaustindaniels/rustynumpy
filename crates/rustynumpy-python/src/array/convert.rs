@@ -283,9 +283,15 @@ pub fn item<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
         }
         indices => indices,
     };
+    let wrong_number = || PyValueError::new_err("incorrect number of indices for array");
+    if indices.len() > 1 && indices.len() != slf.ndim() {
+        return Err(wrong_number());
+    }
+    let indices = indices.iter().map(int_arg).collect::<PyResult<Dims>>()?;
+    // This can have changed the shape.
     let (nd, shape, strides) = (slf.ndim(), slf.dims(), slf.strides());
     let mut offset = 0;
-    match indices {
+    match indices[..] {
         [] if slf.size() == 1 => {}
         [] => {
             return Err(PyValueError::new_err(
@@ -293,25 +299,19 @@ pub fn item<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
             ));
         }
         [index] if nd != 1 => {
-            let mut index =
-                normalize_index(int_arg(index)?, slf.size() as isize, None).or_raise()?;
+            let mut index = normalize_index(index, slf.size() as isize, None).or_raise()?;
             for (n, stride) in shape.iter().zip(strides).rev() {
                 offset += index % n * stride;
                 index /= n;
             }
         }
-        indices if indices.len() == nd => {
-            let indices = indices.iter().map(int_arg).collect::<PyResult<Dims>>()?;
-            for (axis, index) in indices.into_iter().enumerate() {
+        _ if indices.len() == nd => {
+            for (axis, &index) in indices.iter().enumerate() {
                 offset +=
                     normalize_index(index, shape[axis], Some(axis)).or_raise()? * strides[axis];
             }
         }
-        _ => {
-            return Err(PyValueError::new_err(
-                "incorrect number of indices for array",
-            ));
-        }
+        _ => return Err(wrong_number()),
     }
     // SAFETY: the indices have been checked.
     unsafe { element::getitem_of(slf.py(), slf.dtype(), slf.data().offset(offset), Some(slf)) }

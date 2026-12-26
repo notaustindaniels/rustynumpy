@@ -13,6 +13,7 @@ use crate::support::convert::{int_sequence, is_sequence, parsed_int, shape_arg};
 use crate::support::type_name_of;
 use pyo3::exceptions::{PyMemoryError, PyTypeError, PyValueError};
 use rustynumpy_core::alloc::sorted_stride_perm;
+use rustynumpy_core::dims::check_flat_ndim;
 use rustynumpy_core::dtype::{ByteOrder, ItemFlags};
 use rustynumpy_core::raw::strides_for;
 use rustynumpy_core::transfer;
@@ -29,6 +30,7 @@ pub fn reduce<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let reconstruct = imported!(py, "._core._multiarray_umath", "_reconstruct")?;
     let initial = (slf.get_type(), (0,), PyBytes::new(py, b"b"));
     let data = if pickles_as_list(slf.dtype()) {
+        check_flat_ndim(slf.ndim()).or_raise()?;
         PyList::new(py, elements(slf)?)?.into_any()
     } else {
         bytes_of(slf, Order::Any)?.into_any()
@@ -201,6 +203,7 @@ pub fn setstate<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>>
             return Err(PyTypeError::new_err("object pickle not returning list"));
         };
         let array = allocate(py, &dtype, &shape, Layout::fortran(fortran), options())?;
+        check_flat_ndim(array.ndim()).or_raise()?;
         if items.len() < array.size() {
             return Err(PyValueError::new_err(
                 "too few objects in the pickle of an array",

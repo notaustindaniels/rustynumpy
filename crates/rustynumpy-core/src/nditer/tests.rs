@@ -883,8 +883,20 @@ fn overlapping_operands() {
         // SAFETY: the operands are int64.
         unsafe { *ptrs[1].cast::<i64>() = *ptrs[0].cast::<i64>() + 1 };
     });
-    assert!(it.has_write_back());
+    assert!(it.has_write_back(1) && !it.has_write_back(0));
     it.close().unwrap();
+    assert_eq!(read(&x), [0., 1., 2., 3., 4., 5., 6., 7., 8., 9.]);
+
+    // Whoever takes the copy has to write it back.
+    let mut it = iter(&[op(&from, R), op(&to, W)], flags);
+    let copy = it.take_allocated(1).unwrap();
+    walk(&mut it, |it| {
+        // SAFETY: the operand is int64.
+        unsafe { *it.data_ptrs()[1].cast::<i64>() = 7 };
+    });
+    assert!(it.has_write_back(1));
+    it.close().unwrap();
+    assert_eq!(read(copy.raw()), [7.; 9]);
     assert_eq!(read(&x), [0., 1., 2., 3., 4., 5., 6., 7., 8., 9.]);
 
     // The same elements are fine if the caller promises to go through them in order.

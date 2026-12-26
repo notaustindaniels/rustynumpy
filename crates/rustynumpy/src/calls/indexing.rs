@@ -4,7 +4,7 @@ use super::*;
 
 /// Converts an index for an array of this shape. The arrays in it have to live until it is used.
 pub(super) fn engine_index(index: &Index<'_>, shape: &[isize]) -> Result<engine::index::Index> {
-    let mut builder = IndexBuilder::new(shape, index.0.len())?;
+    let mut builder = IndexBuilder::new(index.0.len())?;
     for item in &index.0 {
         let item = match item {
             Item::Integer(i) => IndexItem::Integer(*i),
@@ -18,9 +18,9 @@ pub(super) fn engine_index(index: &Index<'_>, shape: &[isize]) -> Result<engine:
             Item::Array(array) => IndexItem::Array(array.raw().clone()),
         };
         // SAFETY: arrays can be read.
-        unsafe { builder.push(item)? };
+        unsafe { builder.push(item, shape)? };
     }
-    builder.finish()
+    builder.finish(shape)
 }
 
 /// `array[index]`

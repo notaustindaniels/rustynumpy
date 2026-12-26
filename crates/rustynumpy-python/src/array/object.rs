@@ -308,7 +308,7 @@ unsafe fn resolve_writeback_raw(py: Python<'_>, obj: *mut ArrayObject) -> PyResu
         };
         let descr = Borrowed::from_ptr(py, (*obj).descr).cast_unchecked::<PyDescr>();
         let src = RawArray::new((*obj).data, shape, strides, descr.dtype().clone(), false);
-        transfer::assign_array(&base.raw(), &src, None, Casting::Unsafe).or_raise()?;
+        transfer::copy_as_flat(&base.raw(), &src, Order::C).or_raise()?;
     }
     Ok(true)
 }

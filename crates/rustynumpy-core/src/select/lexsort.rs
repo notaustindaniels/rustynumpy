@@ -6,7 +6,7 @@ use super::compare::{Comparator, chars};
 use super::lanes::{Scratch, indices, no_memory};
 use super::sorter::finish;
 use crate::alloc::Allocated;
-use crate::dims::{Dims, normalize_axis};
+use crate::dims::{Dims, check_flat_ndim, normalize_axis};
 use crate::dtype::user::UserType;
 use crate::dtype::{DType, TypeNum};
 use crate::error::{Error, Result};
@@ -132,6 +132,7 @@ pub unsafe fn lexsort(keys: &[&RawArray], axis: isize) -> Result<Allocated> {
     if first.size() <= 1 {
         return Ok(out);
     }
+    check_flat_ndim(shape.len())?;
 
     let len = shape[axis] as usize;
     let mut keys = keys

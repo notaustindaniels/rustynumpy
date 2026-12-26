@@ -45,8 +45,7 @@ pub fn get_sfloat_dtype<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<
             scalar_type: None,
             getitem,
             setitem,
-            // SAFETY: only takes an address.
-            knows: |ty| ty == unsafe { &raw mut ffi::PyFloat_Type },
+            knows: |ty| ty == &raw mut ffi::PyFloat_Type,
         };
         let layout = Layout {
             flags: ItemFlags::USE_GETITEM | ItemFlags::USE_SETITEM,

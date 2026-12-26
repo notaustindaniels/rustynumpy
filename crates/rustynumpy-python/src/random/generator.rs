@@ -20,6 +20,7 @@ use crate::support::{Instance, StaticType};
 use pyo3::basic::CompareOp;
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::types::{PyFloat, PyInt};
+use rustynumpy_core::dims::check_flat_ndim;
 use rustynumpy_core::random_kernels::constraints::{
     Constraint, POISSON_LAM_MAX, check_multinomial_pvals, check_negative_binomial,
     check_negative_binomial_lam,
@@ -660,6 +661,7 @@ fn permuted<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     };
 
     let axis = normalize_axis(python_int_arg(axis)? as isize, out.ndim())?;
+    check_flat_ndim(out.ndim()).or_raise()?;
     let raw = out.raw().detached();
     let (mut shape, mut strides) = (raw.shape.clone(), raw.strides.clone());
     let (len, step) = (shape.remove(axis) as usize, strides.remove(axis));

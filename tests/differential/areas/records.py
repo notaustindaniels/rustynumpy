@@ -1,7 +1,7 @@
 """Structured arrays: their fields and elements, `np.rec` and `numpy.lib.recfunctions`.
 
 * `fields`: reading and writing one or several fields of arrays
-* `elements`: scalars of structured and other void dtypes, ``np.void``
+* `elements`: scalars of structured and other void dtypes, ``np.void`` and ``np.record``
 * `whole_arrays`: assignments, comparisons and conversions between structured dtypes
 * `making_records`, `using_records`: ``np.rec``, ``np.recarray`` and ``np.record``
 * `functions`: ``numpy.lib.recfunctions``
@@ -145,6 +145,8 @@ def elements(rng):
             f"np.void({v.odd(rng)})", f"np.void({v.number(rng)}, 'V{size}')", f"np.void({v.odd(rng)}, dtype={v.odd(rng)})",
             f"np.void(b'abc', {v.dtype(rng, v.OTHERS)})", "np.void(b'ab', 'V4')", f"np.void({v.odd(rng)}, 'V3')",
         ])  # fmt: skip
+        if rng.random() < 0.3:
+            made = made.replace("np.void", "np.record", 1)
         return f"s = {made}\ns, s.item(), s.dtype, repr(s), str(s), s == s, attempt(hash, s), attempt(len, s), attempt(lambda: s[0])"
     shape = (3,) if rng.random() < 0.8 else ()
     a = structure.array(rng, shape)
@@ -242,6 +244,8 @@ def making_records(rng):
     names = rng.choice([repr(structure.names), repr(",".join(structure.names)), "None"])
     given = v.keywords(rng, shape=(0.2, rng.choice([str(shape), "2", "0", "None", "-1"])))
     data = f"np.zeros(3, {structure.text}).tobytes()"
+    strides = tuple(rng.choice([0, 100, 100, -8]) for _ in shape)
+    placed = v.keywords(rng, offset=(0.3, "8"), strides=(0.3, str(strides)), order=(0.2, "'F'"))
     return rng.choice([
         f"np.rec.fromarrays({columns}, {arguments}{given})",
         f"np.rec.fromarrays({columns}, names={names}{given})",
@@ -257,7 +261,9 @@ def making_records(rng):
         f"np.rec.array({data}, {arguments}{given})",
         f"np.rec.array({structure.array(rng, shape)}{v.keywords(rng, copy=(0.3, 'False'), names=(0.1, names))})",
         f"np.rec.array({v.odd(rng)}, {arguments}{given})",
-        f"np.recarray({shape}, {arguments}, buf=bytearray(1000){v.keywords(rng, offset=(0.3, '8'), order=(0.2, repr('F')))})",
+        f"np.recarray({shape}, {arguments}, buf=bytearray(1000){placed})",
+        f"np.rec.array(None, {arguments}, shape=0{placed})",
+        f"np.rec.array({data}, {arguments}{given}{v.keywords(rng, offset=(0.5, '2'), strides=(0.2, '(1,)'))})",
         f"np.rec.format_parser({v.maybe_odd(rng, repr(kinds))}, {names}, {rng.choice(['None', '[]', repr(['t1', 't2'])])}{v.keywords(rng, aligned=(0.4, 'True'), byteorder=(0.3, repr('>')))}).dtype",
         f"np.rec.find_duplicate({[rng.choice('abc') for _ in range(5)]})",
     ])  # fmt: skip
@@ -312,11 +318,17 @@ def functions(rng):
     text = f"rfn = np.lib.recfunctions\na = {a}\nb = {b}\n"
     keyed = f"[('k', 'i4'), ('v', {rng.choice(SIMPLE)!r})]"
     rows = f"a = np.array({[(rng.randint(0, 3), i) for i in range(3)]}, {keyed})\nb = np.array({[(rng.randint(0, 3), i) for i in range(3)]}, {keyed})\n"
-    join = v.keywords(rng, jointype=(0.8, repr(rng.choice(["inner", "outer", "leftouter", "x"]))), r1postfix=(0.2, repr("_1")), defaults=(0.1, repr({"v": 5})))
+    join = v.keywords(
+        rng,
+        jointype=(0.8, repr(rng.choice(["inner", "outer", "leftouter", "x"]))),
+        r1postfix=(0.2, "'_1'"),
+        r2postfix=(0.2, "'_2'"),
+        defaults=(0.1, repr({"v": 5})),
+    )
     return text + rng.choice([
         masked(f"rfn.append_fields(a, {new}, {rng.choice([data, f'[{data}, {data}]'])}{v.keywords(rng, dtypes=(0.3, v.dtype(rng)), fill_value=(0.2, '7'))}{output})"),
         masked(f"rfn.append_fields(a, {new}, {data}{output})"),
-        f"rfn.rec_append_fields(a, {new}, {data})",
+        f"rfn.rec_append_fields(a, {new}, {data}{v.keywords(rng, dtypes=(0.3, v.dtype(rng)))})",
         masked(f"rfn.drop_fields(a, {names}{output})"),
         masked(f"rfn.drop_fields(a, {name!r}{output})"),
         f"rfn.rec_drop_fields(a, {names})",
@@ -335,5 +347,5 @@ def functions(rng):
         f"rfn.find_duplicates(np.ma.array(np.repeat(a.ravel(), 2)){v.keywords(rng, key=(0.3, repr(name)), ignoremask=(0.3, 'False'), return_index=(0.4, 'True'))})",
         "rfn.get_names(a.dtype), rfn.get_names_flat(a.dtype), rfn.flatten_descr(a.dtype), rfn.get_fieldstructure(a.dtype)",
         rows + masked(f"rfn.join_by('k', a, b{join}{output})"),
-        rows + "rfn.rec_join('k', a, a[:2])",
+        rows + f"rfn.rec_join('k', a, a[:2]{join})",
     ])  # fmt: skip
