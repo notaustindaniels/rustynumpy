@@ -272,9 +272,10 @@ pub fn legacy_f<B: BitGen + ?Sized>(aug: &mut AugBitGen<B>, dfnum: f64, dfden: f
 
 /// The von Mises distribution on `[-pi, pi]`, `kappa >= 0`.
 ///
-/// For `kappa` above roughly `2e16` the C function never returns. This one
-/// returns `mu`, reduced to `[-pi, pi]`, to which the distribution has collapsed
-/// by then.
+/// If `kappa` is so large that every proposal of the rejection method fails, for
+/// some values from `6e15` and for all from `1.9e16`, the C function never
+/// returns. This one returns `mu`, reduced to `[-pi, pi]`, to which the
+/// distribution has collapsed by then.
 pub fn legacy_vonmises<B: BitGen + ?Sized>(bitgen: &mut B, mu: f64, kappa: f64) -> f64 {
     if kappa.is_nan() {
         return f64::NAN;

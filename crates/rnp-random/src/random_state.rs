@@ -274,7 +274,8 @@ impl<B: BitGen> RandomState<B> {
         Ok(size.generate(|| legacy_random_hypergeometric(bitgen, ngood, nbad, nsample)))
     }
 
-    /// Integers, uniform on a range such as `0..10`.
+    /// Integers, uniform on a range such as `0..10`. An empty range is an error
+    /// unless `size` is zero.
     ///
     /// `randint` has no argument `endpoint` in NumPy. A closed range stands for
     /// the half-open one that ends one later, even if that exceeds the type.
@@ -283,6 +284,10 @@ impl<B: BitGen> RandomState<B> {
         range: impl IntegerRange<T>,
         size: S,
     ) -> Result<S::Output> {
+        if size.count() == 0 {
+            // NumPy does not look at the range then.
+            return Ok(size.generate(|| T::MIN));
+        }
         let (low, high) = range.bounds()?;
         let mut buffer = BitBuffer::default();
         let bitgen = &mut self.aug.bit_generator;

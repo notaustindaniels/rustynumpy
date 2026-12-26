@@ -1928,8 +1928,11 @@ fn test_isnat() {
         OperandType::Integer,
         OperandType::Uint64,
         OperandType::Float,
+        OperandType::Complex,
         OperandType::Object,
-        OperandType::Other,
+        OperandType::String,
+        OperandType::Void,
+        OperandType::UserDefined,
     ] {
         let error = resolve(Isnat, &[operand]).unwrap_err();
         assert_eq!(error.exception(), ExceptionClass::TypeError);
@@ -2891,7 +2894,7 @@ fn call<const N: usize, T: Into<Value>>(ufunc: TimeUfunc, operands: [T; N]) -> R
     let types = match resolve(ufunc, &types).map_err(Failure::Time)? {
         Resolution::Loop(types) => types,
         Resolution::BinaryError => return Err(Failure::BinaryError),
-        Resolution::NoLoop => return Err(Failure::NoLoop),
+        Resolution::NoLoop { .. } => return Err(Failure::NoLoop),
         Resolution::Default => panic!("no operand is a time"),
     };
     let entry = find_loop(ufunc, &types).unwrap();

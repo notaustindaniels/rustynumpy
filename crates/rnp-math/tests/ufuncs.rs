@@ -165,14 +165,22 @@ where
     let code = <Complex<T> as Element>::CODE.to_string();
     let (c1, c2, c3) = (code.clone(), code.repeat(2), code.repeat(3));
     let a = Arguments::<Complex<T>>::new(&r);
+    // The reference data comes from glibc.
+    let library = |ulps| {
+        if cfg!(target_env = "gnu") {
+            Library(ulps)
+        } else {
+            OtherLibrary(ulps)
+        }
+    };
 
-    check!(r, c1, &a.one, Library(8), cmath: exp log sqrt sin cos tan sinh cosh tanh arcsin arccos
+    check!(r, c1, &a.one, library(8), cmath: exp log sqrt sin cos tan sinh cosh tanh arcsin arccos
         arctan arcsinh arccosh arctanh exp2 expm1 log2 log10 log1p; (z));
     check!(r, c1, &a.one, QuietLibrary(8), cmath: absolute; (z));
     check!(r, c1, &a.one, Exact, cmath: square reciprocal negative conjugate sign rint; (z));
     check!(r, c1, &a.one, Quiet, cmath: isnan isinf isfinite; (z));
-    // glibc computes exp(w * log(z)), whose error grows with the exponent.
-    check!(r, c2, &a.two, Library(1024), cmath: power; (z, w));
+    // Libraries compute exp(w * log(z)), whose error grows with the exponent.
+    check!(r, c2, &a.two, library(1024), cmath: power; (z, w));
     check!(r, c2, &a.two, Exact, cmath: multiply divide less less_equal greater greater_equal;
         (z, w));
     check!(r, c2, &a.two, Quiet, cmath: equal not_equal maximum minimum fmax fmin; (z, w));

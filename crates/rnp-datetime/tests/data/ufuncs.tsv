@@ -1,7 +1,7 @@
 resolve	fmax	m4:Y m249361076:m	TypeError: Cannot get a common metadata divisor for Numpy datetime metadata [4Y] and [249361076m] because they have incompatible nonlinear base time units.
 resolve	floor_divide	m1:generic m24:Y	m24:Y m24:Y q
 resolve	greater_equal	M400:ms m3:ps	BinaryError
-resolve	positive	M7:m	NoLoop
+resolve	positive	M7:m	NoLoop classes
 resolve	add	m1:generic I	m1:generic m1:generic m1:generic
 resolve	equal	m608:s m311:D	m32:s m32:s ?
 resolve	equal	M76:M M898:as	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [76M] and [898as].
@@ -9,7 +9,7 @@ resolve	divmod	m100:M m819:h	TypeError: Cannot get a common metadata divisor for
 resolve	equal	M7:ps M1:fs	M1:fs M1:fs ?
 resolve	less_equal	m1:h m4:Y	TypeError: Cannot get a common metadata divisor for Numpy datetime metadata [h] and [4Y] because they have incompatible nonlinear base time units.
 resolve	minimum	O m956:m	Default
-resolve	minimum	l M2:s	NoLoop
+resolve	minimum	l M2:s	NoLoop classes
 resolve	greater	m1:generic m1:Y	m1:Y m1:Y ?
 resolve	less_equal	m406:h M7:fs	BinaryError
 resolve	subtract	H m778:D	m778:D m778:D m778:D
@@ -24,7 +24,7 @@ resolve	subtract	M2147483647:ns d	BinaryError
 resolve	less_equal	M-1:h O	Default
 resolve	add	M64:m e	BinaryError
 resolve	remainder	m1:as m1:W	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [as] and [W].
-resolve	clip	M2:ps l M24:ps	NoLoop
+resolve	clip	M2:ps l M24:ps	NoLoop classes
 resolve	remainder	m1:W m1:Y	TypeError: Cannot get a common metadata divisor for Numpy datetime metadata [W] and [Y] because they have incompatible nonlinear base time units.
 resolve	minimum	O m-40:us	Default
 resolve	maximum	m24:Y m2:W	TypeError: Cannot get a common metadata divisor for Numpy datetime metadata [24Y] and [2W] because they have incompatible nonlinear base time units.
@@ -33,10 +33,10 @@ resolve	clip	m678:W m4:Y m5:Y	TypeError: Cannot get a common metadata divisor fo
 resolve	floor_divide	O m1000000:s	Default
 resolve	divide	m86400:ps m1:W	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [86400ps] and [W].
 resolve	negative	m1:ps	m1:ps m1:ps
-resolve	sign	M1:as	NoLoop
-resolve	maximum	M-1:W g	NoLoop
+resolve	sign	M1:as	NoLoop classes
+resolve	maximum	M-1:W g	NoLoop classes
 resolve	greater_equal	M1000:Y M60:fs	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [1000Y] and [60fs].
-resolve	less_equal	S M-86400:as	NoLoop
+resolve	less_equal	S M-86400:as	NoLoop classes
 resolve	greater	m1:generic M1:Y	BinaryError
 resolve	fmax	m25:ps m365:D	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [25ps] and [365D].
 resolve	greater	M984:s O	Default
@@ -44,8 +44,8 @@ resolve	fmin	m1000:M M146097:as	OverflowError: Integer overflow getting a common
 resolve	minimum	m888:ps m1:D	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [888ps] and [D].
 resolve	remainder	M5:ns m3600:h	BinaryError
 resolve	isfinite	m749139873:ps	m749139873:ps ?
-resolve	fmax	b M307:M	NoLoop
-resolve	minimum	m547:D d	NoLoop
+resolve	fmax	b M307:M	NoLoop classes
+resolve	minimum	m547:D d	NoLoop classes
 resolve	subtract	M5:ps g	BinaryError
 resolve	sign	m1:as	m1:as d
 resolve	less_equal	m505:as m449:D	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [505as] and [449D].
@@ -54,9 +54,9 @@ resolve	divide	m1000:W m4:M	TypeError: Cannot get a common metadata divisor for 
 resolve	less_equal	m506:ms m-10:M	TypeError: Cannot get a common metadata divisor for Numpy datetime metadata [506ms] and [-10M] because they have incompatible nonlinear base time units.
 resolve	add	m86400:s m12:M	TypeError: Cannot get a common metadata divisor for Numpy datetime metadata [86400s] and [12M] because they have incompatible nonlinear base time units.
 resolve	fmin	m400:W m1:D	m1:D m1:D m1:D
-resolve	clip	V m-146097:D m60:s	NoLoop
-resolve	less	e m25:as	NoLoop
-resolve	not_equal	q M1:D	NoLoop
+resolve	clip	V m-146097:D m60:s	NoLoop dtypes
+resolve	less	e m25:as	NoLoop classes
+resolve	not_equal	q M1:D	NoLoop classes
 resolve	not_equal	? m175:ms	m175:ms m175:ms ?
 resolve	remainder	m3600:m m1:m	m1:m m1:m m1:m
 resolve	less	M1:generic O	Default
@@ -65,14 +65,14 @@ resolve	less	M1:h m3:Y	BinaryError
 resolve	add	M365:m m24:us	M24:us m24:us M24:us
 resolve	minimum	M1:m m1:as	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [m] and [as].
 resolve	subtract	m354:Y B	m354:Y m354:Y m354:Y
-resolve	sign	M1:W	NoLoop
+resolve	sign	M1:W	NoLoop classes
 resolve	less	m1:h m86400:as	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [h] and [86400as].
-resolve	less_equal	F m750:us	NoLoop
+resolve	less_equal	F m750:us	NoLoop classes
 resolve	_ones_like	m3:ns	m3:ns m3:ns
-resolve	greater_equal	f M1:generic	NoLoop
-resolve	equal	M5:W L	NoLoop
+resolve	greater_equal	f M1:generic	NoLoop classes
+resolve	equal	M5:W L	NoLoop classes
 resolve	maximum	m963:M m1:as	TypeError: Cannot get a common metadata divisor for Numpy datetime metadata [963M] and [as] because they have incompatible nonlinear base time units.
-resolve	maximum	? M1:generic	NoLoop
+resolve	maximum	? M1:generic	NoLoop classes
 resolve	greater	M709375981:as M1:s	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [709375981as] and [s].
 resolve	clip	m496:W M1:h M1:generic	M1:h M1:h M1:h M1:h
 resolve	floor_divide	m-1:M m7:as	TypeError: Cannot get a common metadata divisor for Numpy datetime metadata [-1M] and [7as] because they have incompatible nonlinear base time units.
@@ -81,7 +81,7 @@ resolve	positive	m1:W	m1:W m1:W
 resolve	not_equal	m4:D M365:h	BinaryError
 resolve	subtract	M1:fs M-1:W	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [fs] and [-1W].
 resolve	minimum	m1:Y m1971443954:us	TypeError: Cannot get a common metadata divisor for Numpy datetime metadata [Y] and [1971443954us] because they have incompatible nonlinear base time units.
-resolve	negative	M687:ms	NoLoop
+resolve	negative	M687:ms	NoLoop classes
 resolve	minimum	m1:m M1000000:as	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [m] and [1000000as].
 resolve	maximum	m2147483647:m m1:s	m1:s m1:s m1:s
 resolve	greater	m3600:us M1040630060:us	BinaryError
@@ -89,7 +89,7 @@ resolve	add	m146097:h M1:fs	OverflowError: Integer overflow getting a common met
 resolve	less_equal	m709843155:as m1:h	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [709843155as] and [h].
 resolve	not_equal	M1:generic m100:h	BinaryError
 resolve	remainder	m-521:as m12:m	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [-521as] and [12m].
-resolve	equal	q M1:h	NoLoop
+resolve	equal	q M1:h	NoLoop classes
 resolve	clip	q m365:Y m872:W	TypeError: Cannot get a common metadata divisor for Numpy datetime metadata [365Y] and [872W] because they have incompatible nonlinear base time units.
 resolve	greater_equal	m1051572943:M m739:as	TypeError: Cannot get a common metadata divisor for Numpy datetime metadata [1051572943M] and [739as] because they have incompatible nonlinear base time units.
 resolve	minimum	m1000:h m1:Y	TypeError: Cannot get a common metadata divisor for Numpy datetime metadata [1000h] and [Y] because they have incompatible nonlinear base time units.
@@ -98,7 +98,7 @@ resolve	remainder	m3600:M m1:ns	TypeError: Cannot get a common metadata divisor 
 resolve	minimum	O M2147483647:M	Default
 resolve	divide	m1:fs O	Default
 resolve	less_equal	M100:Y M1:generic	M100:Y M100:Y ?
-resolve	positive	M-3600:ns	NoLoop
+resolve	positive	M-3600:ns	NoLoop classes
 resolve	maximum	m435391538:ps m365:M	TypeError: Cannot get a common metadata divisor for Numpy datetime metadata [435391538ps] and [365M] because they have incompatible nonlinear base time units.
 resolve	divmod	m60:s m1:generic	m60:s m60:s q m60:s
 resolve	floor_divide	m1:as m1:D	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [as] and [D].
@@ -115,15 +115,15 @@ resolve	subtract	M1930519717:D M1693207699:fs	OverflowError: Integer overflow ge
 resolve	divmod	m3600:m m-1:s	m15:s m15:s q m15:s
 resolve	isnat	M1:ns	M1:ns ?
 resolve	not_equal	M1941560912:ps M2147483647:D	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [1941560912ps] and [2147483647D].
-resolve	clip	F S m1:Y	NoLoop
+resolve	clip	F S m1:Y	NoLoop dtypes
 resolve	fmax	m2147483647:D O	Default
 resolve	fmin	O M157:ps	Default
 resolve	clip	O m-847:M M6:us	Default
-resolve	not_equal	M2147483647:s Q	NoLoop
+resolve	not_equal	M2147483647:s Q	NoLoop classes
 resolve	divmod	m1842095849:ps m5:D	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [1842095849ps] and [5D].
-resolve	fmin	? M1:D	NoLoop
+resolve	fmin	? M1:D	NoLoop classes
 resolve	add	m2147483647:ms ?	m2147483647:ms m2147483647:ms m2147483647:ms
-resolve	fmax	f m146097:h	NoLoop
+resolve	fmax	f m146097:h	NoLoop classes
 resolve	less	M626:ps M1:Y	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [626ps] and [Y].
 resolve	subtract	M3600:us m1117651273:as	M1:as m1:as M1:as
 resolve	isnan	m1000000:s	m1000000:s ?
@@ -135,40 +135,148 @@ resolve	remainder	m7:W M7:W	BinaryError
 resolve	fmin	M1:m M2:M	M1:m M1:m M1:m
 resolve	fmin	M86400:as m365:D	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [86400as] and [365D].
 resolve	maximum	M146097:D M1:as	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [146097D] and [as].
-resolve	equal	M100:fs g	NoLoop
+resolve	equal	M100:fs g	NoLoop classes
 resolve	absolute	m1:M	m1:M m1:M
 resolve	floor_divide	M4:W m2147483647:Y	BinaryError
 resolve	clip	M1000:fs m1:Y m543:s	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [1000fs] and [Y].
 resolve	floor_divide	m1896414946:ns m400:m	m2:ns m2:ns q
-resolve	negative	M1:generic	NoLoop
+resolve	negative	M1:generic	NoLoop classes
 resolve	greater_equal	M1:fs M1:h	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [fs] and [h].
 resolve	floor_divide	m400:as m24:D	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [400as] and [24D].
 resolve	equal	M404:as m1:fs	BinaryError
 resolve	divide	m1:W U	BinaryError
-resolve	absolute	M1:generic	NoLoop
+resolve	absolute	M1:generic	NoLoop classes
 resolve	not_equal	m1:h l	m1:h m1:h ?
 resolve	not_equal	m100:ms m1:h	m100:ms m100:ms ?
 resolve	divmod	m331:h m2:ms	m2:ms m2:ms q m2:ms
 resolve	less_equal	m429:fs O	Default
-resolve	greater	e m-2:M	NoLoop
+resolve	greater	e m-2:M	NoLoop classes
 resolve	greater_equal	O M7:ps	Default
 resolve	remainder	m1:ns m1:M	TypeError: Cannot get a common metadata divisor for Numpy datetime metadata [ns] and [M] because they have incompatible nonlinear base time units.
 resolve	equal	m1000000:h M1:generic	BinaryError
-resolve	absolute	M60:s	NoLoop
+resolve	absolute	M60:s	NoLoop classes
 resolve	add	m506:Y m93:ns	TypeError: Cannot get a common metadata divisor for Numpy datetime metadata [506Y] and [93ns] because they have incompatible nonlinear base time units.
 resolve	subtract	F m1000000:m	BinaryError
 resolve	multiply	M146097:as m448:W	BinaryError
 resolve	fmin	m4:ms m1:M	TypeError: Cannot get a common metadata divisor for Numpy datetime metadata [4ms] and [M] because they have incompatible nonlinear base time units.
-resolve	negative	M1000000:W	NoLoop
+resolve	negative	M1000000:W	NoLoop classes
 resolve	_ones_like	M851:as	M851:as M851:as
 resolve	absolute	m72:h	m72:h m72:h
 resolve	isnan	M1:h	M1:h ?
 resolve	not_equal	m622:M m52345943:as	TypeError: Cannot get a common metadata divisor for Numpy datetime metadata [622M] and [52345943as] because they have incompatible nonlinear base time units.
 resolve	divide	m1:ps m112:s	m1:ps m1:ps d
-resolve	positive	M1:W	NoLoop
+resolve	positive	M1:W	NoLoop classes
 resolve	clip	m837:as O L	Default
 resolve	remainder	m479:m m1:as	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [479m] and [as].
 resolve	floor_divide	m1:ps m365:W	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [ps] and [365W].
+resolve	add	S m3:h	BinaryError
+resolve	add	V M1:D	BinaryError
+resolve	add	m1:generic F	BinaryError
+resolve	add	M25:s R	BinaryError
+resolve	subtract	U M1:D	BinaryError
+resolve	subtract	m1:generic V	BinaryError
+resolve	subtract	M25:s F	BinaryError
+resolve	subtract	R m3:h	BinaryError
+resolve	multiply	m1:generic S	Default
+resolve	multiply	M25:s V	BinaryError
+resolve	multiply	F m3:h	BinaryError
+resolve	multiply	R M1:D	BinaryError
+resolve	divide	M25:s U	BinaryError
+resolve	divide	V m3:h	BinaryError
+resolve	divide	F M1:D	BinaryError
+resolve	divide	m1:generic R	BinaryError
+resolve	floor_divide	S m3:h	BinaryError
+resolve	floor_divide	V M1:D	BinaryError
+resolve	floor_divide	m1:generic F	BinaryError
+resolve	floor_divide	M25:s R	BinaryError
+resolve	remainder	U M1:D	BinaryError
+resolve	remainder	m1:generic V	BinaryError
+resolve	remainder	M25:s F	BinaryError
+resolve	remainder	R m3:h	BinaryError
+resolve	divmod	m1:generic S	BinaryError
+resolve	divmod	M25:s V	BinaryError
+resolve	divmod	F m3:h	BinaryError
+resolve	divmod	R M1:D	BinaryError
+resolve	greater	M25:s U	NoLoop classes
+resolve	greater	V m3:h	NoLoop classes
+resolve	greater	F M1:D	NoLoop classes
+resolve	greater	m1:generic R	Default
+resolve	greater_equal	S m3:h	NoLoop classes
+resolve	greater_equal	V M1:D	NoLoop classes
+resolve	greater_equal	m1:generic F	NoLoop classes
+resolve	greater_equal	M25:s R	Default
+resolve	less	U M1:D	NoLoop classes
+resolve	less	m1:generic V	NoLoop classes
+resolve	less	M25:s F	NoLoop classes
+resolve	less	R m3:h	Default
+resolve	less_equal	m1:generic S	NoLoop classes
+resolve	less_equal	M25:s V	NoLoop classes
+resolve	less_equal	F m3:h	NoLoop classes
+resolve	less_equal	R M1:D	Default
+resolve	equal	M25:s U	NoLoop classes
+resolve	equal	V m3:h	NoLoop classes
+resolve	equal	F M1:D	NoLoop classes
+resolve	equal	m1:generic R	Default
+resolve	not_equal	S m3:h	NoLoop classes
+resolve	not_equal	V M1:D	NoLoop classes
+resolve	not_equal	m1:generic F	NoLoop classes
+resolve	not_equal	M25:s R	Default
+resolve	maximum	U M1:D	NoLoop dtypes
+resolve	maximum	m1:generic V	NoLoop dtypes
+resolve	maximum	M25:s F	NoLoop classes
+resolve	maximum	R m3:h	Default
+resolve	minimum	m1:generic S	NoLoop dtypes
+resolve	minimum	M25:s V	NoLoop dtypes
+resolve	minimum	F m3:h	NoLoop classes
+resolve	minimum	R M1:D	Default
+resolve	fmax	M25:s U	NoLoop dtypes
+resolve	fmax	V m3:h	NoLoop dtypes
+resolve	fmax	F M1:D	NoLoop classes
+resolve	fmax	m1:generic R	Default
+resolve	fmin	S m3:h	NoLoop dtypes
+resolve	fmin	V M1:D	NoLoop dtypes
+resolve	fmin	m1:generic F	NoLoop classes
+resolve	fmin	M25:s R	Default
+resolve	clip	S m1:s m1:s	NoLoop dtypes
+resolve	clip	m1:s M1:D V	NoLoop dtypes
+resolve	clip	M1:D R M1:D	Default
+resolve	clip	F m1:s i	NoLoop classes
+resolve	add	m0:D m0:D	m0:D m0:D m0:D
+resolve	add	m-24:as m-24:as	m-24:as m-24:as m-24:as
+resolve	subtract	M0:m M0:m	M0:m M0:m m0:m
+resolve	subtract	m-24:W m-24:W	m-24:W m-24:W m-24:W
+resolve	multiply	m0:as m0:as	BinaryError
+resolve	multiply	M-24:s M-24:s	BinaryError
+resolve	divide	m0:W m0:W	m0:W m0:W d
+resolve	divide	m-24:D m-24:D	m-24:D m-24:D d
+resolve	floor_divide	m0:s m0:s	m0:s m0:s q
+resolve	floor_divide	m-24:m m-24:m	m-24:m m-24:m q
+resolve	remainder	m0:D m0:D	m0:D m0:D m0:D
+resolve	remainder	m-24:as m-24:as	m-24:as m-24:as m-24:as
+resolve	divmod	m0:m m0:m	m0:m m0:m q m0:m
+resolve	divmod	m-24:W m-24:W	m-24:W m-24:W q m-24:W
+resolve	greater	M0:as M0:as	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [0as] and [0as].
+resolve	greater	m-24:s m-24:s	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [-24s] and [-24s].
+resolve	greater_equal	m0:W m0:W	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [0W] and [0W].
+resolve	greater_equal	M-24:D M-24:D	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [-24D] and [-24D].
+resolve	less	M0:s M0:s	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [0s] and [0s].
+resolve	less	m-24:m m-24:m	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [-24m] and [-24m].
+resolve	less_equal	m0:D m0:D	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [0D] and [0D].
+resolve	less_equal	M-24:as M-24:as	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [-24as] and [-24as].
+resolve	equal	M0:m M0:m	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [0m] and [0m].
+resolve	equal	m-24:W m-24:W	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [-24W] and [-24W].
+resolve	not_equal	m0:as m0:as	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [0as] and [0as].
+resolve	not_equal	M-24:s M-24:s	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [-24s] and [-24s].
+resolve	maximum	M0:W M0:W	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [0W] and [0W].
+resolve	maximum	m-24:D m-24:D	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [-24D] and [-24D].
+resolve	minimum	m0:s m0:s	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [0s] and [0s].
+resolve	minimum	M-24:m M-24:m	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [-24m] and [-24m].
+resolve	fmax	M0:D M0:D	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [0D] and [0D].
+resolve	fmax	m-24:as m-24:as	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [-24as] and [-24as].
+resolve	fmin	m0:m m0:m	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [0m] and [0m].
+resolve	fmin	M-24:W M-24:W	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [-24W] and [-24W].
+resolve	clip	M0:as M0:as M0:as	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [0as] and [0as].
+resolve	clip	m-24:s m-24:s m-24:s	OverflowError: Integer overflow getting a common metadata divisor for NumPy datetime metadata [-24s] and [-24s].
 loop	divide	mm->d	1	-697	-3	232.33333333333334 flags 0
 loop	subtract	mm->m	3	-9223372036854775807,530992468	123588723804361939	-1234567890123,-1234567890123 OverflowError: Overflow in timedelta64 - timedelta64 subtraction
 loop	less	mm->?	1	482626073997578	4236879982271970542	1 flags 0

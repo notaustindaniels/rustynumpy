@@ -417,6 +417,10 @@ pub enum NumericClass {
 ///
 /// The level in the other direction, between `datetime64` and `timedelta64`, and between
 /// either and strings is always [`Casting::Unsafe`].
+///
+/// A cast between `datetime64` and `timedelta64` copies the integers even if the units
+/// differ. If none is asked for, the unit stays the same, too
+/// (`datetime_to_timedelta_resolve_descriptors`).
 pub const fn numeric_to_time_casting(class: NumericClass, kind: TimeKind) -> Casting {
     match (kind, class) {
         (TimeKind::Timedelta, NumericClass::Bool | NumericClass::Integer) => Casting::Safe,

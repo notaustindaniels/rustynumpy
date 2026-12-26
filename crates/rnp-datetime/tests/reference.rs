@@ -386,6 +386,8 @@ fn evaluate(operation: &str, args: &[&str]) -> String {
                         .collect();
                     types.join(" ")
                 }
+                Resolution::NoLoop { lists_dtypes: true } => "NoLoop dtypes".to_string(),
+                Resolution::NoLoop { .. } => "NoLoop classes".to_string(),
                 other => format!("{other:?}"),
             })
         }
@@ -619,8 +621,12 @@ fn operand(text: &str) -> OperandType {
         "b" | "B" | "h" | "H" | "i" | "I" | "l" | "q" => OperandType::Integer,
         "L" | "Q" => OperandType::Uint64,
         "e" | "f" | "d" | "g" => OperandType::Float,
+        "F" | "D" | "G" => OperandType::Complex,
         "O" => OperandType::Object,
-        "F" | "S" | "U" | "V" => OperandType::Other,
+        "S" | "U" => OperandType::String,
+        "V" => OperandType::Void,
+        // `numpy._core._rational_tests.rational`
+        "R" => OperandType::UserDefined,
         _ => OperandType::Time(time_type(text)),
     }
 }

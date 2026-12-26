@@ -4,8 +4,8 @@
 use crate::fixtures::{Drawn, bit_generator, check, list, same_math_library};
 use rnp_random::bounded::{BoundedInt, random_bounded_broadcast, to_i128};
 use rnp_random::{
-    BitGen, ChoiceOptions, CovarianceFactors, Generator, MvhgMethod, RandomState, Result,
-    default_rng,
+    BitGen, ChoiceOptions, CovarianceFactors, ErrorKind, Generator, MvhgMethod, Pcg64, RandomState,
+    Result, default_rng,
 };
 
 /// The methods that the test cases use, for either class.
@@ -229,6 +229,7 @@ fn choice_of_nothing() {
         "a cannot be empty unless no samples are taken"
     );
     let mut rng = RandomState::seeded(1).unwrap();
+    assert_eq!(rng.choice(&nothing, 0, options).unwrap(), []);
     let error = rng.choice(&nothing, 1, options).unwrap_err();
     assert_eq!(
         error.message(),
@@ -252,6 +253,69 @@ fn empty_ranges() {
     assert_eq!(error.message(), "low >= high");
     let error = old.randint(0..0i64, ()).unwrap_err();
     assert_eq!(error.message(), "high <= 0");
+    // These two do not look at the range if there is nothing to draw. The other
+    // distributions check their parameters all the same.
+    assert_eq!(rng.integers(low..high, 0).unwrap(), []);
+    assert_eq!(old.randint(low..high, 0).unwrap(), []);
+    assert_eq!(*rng.bit_generator(), Pcg64::new(1));
+    let error = rng.normal(0.0, -1.0, 0).unwrap_err();
+    assert_eq!(error.message(), "scale < 0");
+    let error = old.binomial(3, 2.0, 0).unwrap_err();
+    assert_eq!(error.message(), "p < 0, p > 1 or p is NaN");
+    let error = rng.multinomial(-1, &[0.5, 0.5], 0).unwrap_err();
+    assert_eq!(error.message(), "n < 0");
+}
+
+#[test]
+fn empty_parameters() -> Result<()> {
+    let mut rng = default_rng(1);
+    let mut old = RandomState::seeded(1)?;
+    for method in [MvhgMethod::Marginals, MvhgMethod::Count] {
+        assert_eq!(rng.multivariate_hypergeometric(&[], 0, method, 2)?, []);
+        let zeros = rng.multivariate_hypergeometric(&[0, 0], 0, method, 2)?;
+        assert_eq!(zeros, [0; 4]);
+    }
+    assert_eq!(rng.dirichlet(&[], 2)?, []);
+    assert_eq!(old.dirichlet(&[], 2)?, []);
+    assert_eq!(old.multinomial(3, &[], 2)?, []);
+    assert_eq!(rng.permutation(0), []);
+    let error = rng.multinomial(3, &[], 2).unwrap_err();
+    assert_eq!(
+        error.message(),
+        "pvals must have at least 1 dimension and the last dimension of pvals must be greater than 0."
+    );
+    let options = ChoiceOptions {
+        p: Some(&[]),
+        ..Default::default()
+    };
+    let error = rng.choice_indices(0, 0, options).unwrap_err();
+    assert_eq!(
+        error.message(),
+        "Probabilities do not sum to 1. See Notes section of docstring for more information."
+    );
+    let error = old.choice_indices(0, 0, options).unwrap_err();
+    assert_eq!(error.message(), "probabilities do not sum to 1");
+    assert_eq!(*rng.bit_generator(), Pcg64::new(1));
+    // NumPy draws a word even for no bytes at all.
+    assert_eq!(rng.bytes(0), []);
+    assert_ne!(*rng.bit_generator(), Pcg64::new(1));
+    Ok(())
+}
+
+#[test]
+fn too_many_items_to_count() {
+    let mut rng = default_rng(1);
+    // The method needs eight bytes for each of the 2**59 items.
+    let error = rng
+        .multivariate_hypergeometric(&[1 << 59], 1, MvhgMethod::Count, 1)
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Memory);
+    assert_eq!(
+        error.message(),
+        "Insufficient memory for multivariate_hypergeometric with method='count' and \
+         sum(colors)=576460752303423488"
+    );
+    assert_eq!(*rng.bit_generator(), Pcg64::new(1));
 }
 
 #[test]

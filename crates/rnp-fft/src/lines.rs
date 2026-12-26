@@ -7,12 +7,14 @@
 //! are grouped does not influence the results, so it is decided purely by speed
 //! here:
 //!
-//! * As long as the work space fits into the second level cache, transforms run on
-//!   a batch of lines, one per lane of a register. The plan works on one block of
-//!   the data after the other, so most of the work happens in the first level
-//!   cache.
-//! * Longer ones run line by line. Lines that are not contiguous are still copied
-//!   several at a time, since their points tend to share cache lines.
+//! * Transforms run on batches of lines, one per lane of a register, until the work
+//!   space becomes too large for the second level cache. The plan works on one
+//!   block of the data after the other, so most of the work happens in the first
+//!   level cache. Longer transforms run line by line.
+//! * If the points of a line are spread out in memory, copying them takes as long as
+//!   the transform, or longer: every one is in another cache line, if not in another
+//!   page. As other lines tend to have points next to them, several batches are
+//!   copied together.
 
 use core::marker::PhantomData;
 
@@ -46,22 +48,22 @@ pub(crate) struct Points {
     pub(crate) step_out: isize,
 }
 
-/// Batches of transforms with up to this many numbers are faster than single
-/// transforms. This is where the work space of a batch stops fitting into the
-/// second level cache.
+/// Batches of transforms of contiguous lines are faster than single transforms if
+/// these have up to this many numbers. That is where the work space of a batch
+/// stops fitting into the second level cache.
 const BATCH_LIMIT: usize = 16384;
+
+/// Most numbers per lane of the batches that are copied together. Lines that are
+/// not contiguous are transformed in batches as long as there is room for two.
+const GROUP_LIMIT: usize = 131072;
 
 /// Size of the blocks of data that the passes of a batch of transforms finish one
 /// after the other. There are two buffers, so this is half of what the first level
 /// cache should be able to hold.
 const BLOCK_BYTES: usize = 16384;
 
-/// Size of the work space for the lines that are copied together, in numbers per
-/// lane. It should not take up all of the second level cache either.
-const GROUP_LIMIT: usize = 8192;
-
 /// Most lines handled at a time.
-const MAX_LINES: usize = 16;
+const MAX_LINES: usize = 64;
 
 /// A few lines, with inputs, outputs and factors in separate arrays.
 struct Group<F> {
@@ -72,22 +74,26 @@ struct Group<F> {
 }
 
 impl<F: FftFloat> Group<F> {
-    /// Takes the next `len` lines.
-    #[inline]
-    fn take(lines: &mut impl Iterator<Item = Line<F>>, len: usize) -> Group<F> {
-        let mut group = Group {
+    fn new() -> Group<F> {
+        Group {
             len: 0,
             inputs: [core::ptr::null_mut(); MAX_LINES],
             outputs: [core::ptr::null_mut(); MAX_LINES],
             fcts: [F::ONE; MAX_LINES],
-        };
-        for line in lines.take(len.min(MAX_LINES)) {
-            group.inputs[group.len] = line.input.cast_mut();
-            group.outputs[group.len] = line.output;
-            group.fcts[group.len] = line.fct;
-            group.len += 1;
         }
-        group
+    }
+
+    /// Takes the next `len` lines instead of the present ones.
+    #[inline]
+    fn refill(&mut self, lines: &mut impl Iterator<Item = Line<F>>, len: usize) {
+        let mut n = 0;
+        for line in lines.take(len.min(MAX_LINES)) {
+            self.inputs[n] = line.input.cast_mut();
+            self.outputs[n] = line.output;
+            self.fcts[n] = line.fct;
+            n += 1;
+        }
+        self.len = n;
     }
 
     fn input(&self, step: isize) -> Strided<'_> {
@@ -127,13 +133,25 @@ impl Strided<'_> {
             .cast()
     }
 
-    /// Whether corresponding points of the lines, of `size` bytes each, follow
-    /// one another in memory.
+    /// The lines from `lanes * b` on, as many as there are lanes.
     #[inline(always)]
-    fn are_adjacent(&self, size: usize) -> bool {
-        self.starts
-            .windows(2)
-            .all(|w| w[0].wrapping_add(size) == w[1])
+    fn batch(&self, b: usize, lanes: usize) -> Strided<'_> {
+        Strided {
+            starts: &self.starts[lanes * b..][..lanes],
+            step: self.step,
+        }
+    }
+
+    /// Finds the batches of so many lines whose corresponding points, of `size` bytes
+    /// each, follow one another in memory. There is a bit for every batch.
+    #[inline(always)]
+    fn adjacent_batches(&self, lanes: usize, size: usize) -> u64 {
+        let mut adjacent = 0;
+        for (b, starts) in self.starts.chunks_exact(lanes).enumerate() {
+            let follows = |w: &[*mut u8]| w[0].wrapping_add(size) == w[1];
+            adjacent |= u64::from(starts.windows(2).all(follows)) << b;
+        }
+        adjacent
     }
 }
 
@@ -181,6 +199,7 @@ impl Order {
 }
 
 /// See [`Order::places`].
+#[derive(Clone, Copy)]
 struct Places {
     order: Order,
     /// The next place, and the block it is in.
@@ -337,16 +356,18 @@ impl<E: Copy> Buffers<'_, E> {
     {
         // SAFETY: guaranteed by the caller.
         unsafe {
-            // Let the compiler know when there is just one batch.
-            if let &[start] = self.starts {
-                load_batches::<F, E, N>(&[start.add(at)], places, from, first, count);
-            } else {
-                let mut starts = [self.starts[0]; MAX_LINES];
-                for (to, from) in starts.iter_mut().zip(self.starts) {
-                    *to = from.add(at);
+            if from.step == (N * size_of::<F>()) as isize {
+                // Contiguous lines gain nothing from being copied together. They
+                // would just get into each other's way in the cache.
+                for (b, &start) in self.starts.iter().enumerate() {
+                    let from = from.batch(b, E::LANES);
+                    load_contiguous::<F, E, N>(start, at, places, from, first, count);
                 }
-                let starts = &starts[..self.starts.len()];
-                load_batches::<F, E, N>(starts, places, from, first, count);
+            } else if let &[start] = self.starts {
+                // Lets the compiler know that there is just one batch.
+                load_strided::<F, E, N>(&[start], at, places, from, first, count);
+            } else {
+                load_strided::<F, E, N>(self.starts, at, places, from, first, count);
             }
         }
     }
@@ -369,94 +390,87 @@ impl<E: Copy> Buffers<'_, E> {
     {
         // SAFETY: guaranteed by the caller.
         unsafe {
-            if let &[start] = self.starts {
-                store_batches::<F, E, N>(&[start.add(at)], places, to, first, count, fcts, conj);
-            } else {
-                let mut starts = [self.starts[0]; MAX_LINES];
-                for (to, from) in starts.iter_mut().zip(self.starts) {
-                    *to = from.add(at);
+            if to.step == (N * size_of::<F>()) as isize {
+                for (b, &start) in self.starts.iter().enumerate() {
+                    let (to, fcts) = (to.batch(b, E::LANES), &fcts[E::LANES * b..]);
+                    store_contiguous::<F, E, N>(start, at, places, to, first, count, fcts, conj);
                 }
-                let starts = &starts[..self.starts.len()];
-                store_batches::<F, E, N>(starts, places, to, first, count, fcts, conj);
+            } else if let &[start] = self.starts {
+                store_strided::<F, E, N>(&[start], at, places, to, first, count, fcts, conj);
+            } else {
+                store_strided::<F, E, N>(self.starts, at, places, to, first, count, fcts, conj);
             }
         }
     }
 }
 
-/// See [`Buffers::load`]. The places are relative to the given addresses.
+/// See [`Buffers::load`]. This is for one batch of contiguous lines.
 #[inline(always)]
-unsafe fn load_batches<F: FftFloat, E: Elem<F>, const N: usize>(
-    to: &[*mut E],
+unsafe fn load_contiguous<F: FftFloat, E: Elem<F>, const N: usize>(
+    to: *mut E,
+    at: usize,
     mut places: Places,
     from: Strided<'_>,
     first: usize,
     count: usize,
 ) {
-    let size = N * size_of::<F>();
+    let mut i = 0;
     // SAFETY: guaranteed by the caller.
     unsafe {
-        if from.are_adjacent(size) {
-            for i in 0..count {
-                let p = from.at::<F>(0, first + i);
-                let place = N * places.next();
-                for (b, to) in to.iter().enumerate() {
-                    let p = p.add(N * E::LANES * b);
-                    if N == 2 {
-                        to.add(place).cast::<[E; 2]>().write(E::read_pairs(p));
-                    } else {
-                        to.add(place).write(E::read(p));
-                    }
-                }
+        // More than a point can be read at once.
+        while i + 4 / N <= count {
+            let [x0, x1, x2, x3] = E::gather4(|j| from.at::<F>(j, first + i).cast_const());
+            let mut next = [to; 4];
+            for next in &mut next[..4 / N] {
+                *next = to.add(at + N * places.next());
             }
-        } else if from.step == size as isize {
-            // The lines are contiguous, so more than a point can be read at once.
-            let mut i = 0;
-            while i + 4 / N <= count {
-                let mut place = [0; 4];
-                place[..4 / N].fill_with(|| N * places.next());
-                for (b, to) in to.iter().enumerate() {
-                    let line = |j: usize| from.at::<F>(E::LANES * b + j, first + i).cast_const();
-                    let [x0, x1, x2, x3] = E::gather4(line);
-                    if N == 2 {
-                        to.add(place[0]).cast::<[E; 2]>().write([x0, x1]);
-                        to.add(place[1]).cast::<[E; 2]>().write([x2, x3]);
-                    } else {
-                        to.add(place[0]).write(x0);
-                        to.add(place[1]).write(x1);
-                        to.add(place[2]).write(x2);
-                        to.add(place[3]).write(x3);
-                    }
-                }
-                i += 4 / N;
+            if N == 2 {
+                next[0].cast::<[E; 2]>().write([x0, x1]);
+                next[1].cast::<[E; 2]>().write([x2, x3]);
+            } else {
+                next[0].write(x0);
+                next[1].write(x1);
+                next[2].write(x2);
+                next[3].write(x3);
             }
-            while i < count {
-                load_point::<F, E, N>(to, N * places.next(), from, first + i);
-                i += 1;
-            }
-        } else {
-            for i in 0..count {
-                load_point::<F, E, N>(to, N * places.next(), from, first + i);
-            }
+            i += 4 / N;
         }
+        load_strided::<F, E, N>(&[to], at, places, from, first + i, count - i);
     }
 }
 
-/// Copies point `i` of every line to the given place.
+/// See [`Buffers::load`]. This is for any batches.
 #[inline(always)]
-unsafe fn load_point<F: FftFloat, E: Elem<F>, const N: usize>(
+unsafe fn load_strided<F: FftFloat, E: Elem<F>, const N: usize>(
     to: &[*mut E],
-    place: usize,
+    at: usize,
+    mut places: Places,
     from: Strided<'_>,
-    i: usize,
+    first: usize,
+    count: usize,
 ) {
-    for (b, to) in to.iter().enumerate() {
-        let line = |j: usize| from.at::<F>(E::LANES * b + j, i).cast_const();
-        // SAFETY: guaranteed by the caller.
-        unsafe {
-            if N == 2 {
-                to.add(place).cast::<[E; 2]>().write(E::gather2(line));
-            } else {
-                to.add(place).write(E::gather1(line));
+    let adjacent = from.adjacent_batches(E::LANES, N * size_of::<F>());
+    for i in first..first + count {
+        let place = at + N * places.next();
+        for (b, to) in to.iter().enumerate() {
+            let line = |j: usize| from.at::<F>(E::LANES * b + j, i).cast_const();
+            let is_adjacent = adjacent >> b & 1 == 1;
+            // SAFETY: guaranteed by the caller.
+            unsafe {
+                let to = to.add(place);
+                if N == 2 {
+                    to.cast::<[E; 2]>().write(if is_adjacent {
+                        E::read_pairs(line(0))
+                    } else {
+                        E::gather2(line)
+                    });
+                } else {
+                    to.write(if is_adjacent {
+                        E::read(line(0))
+                    } else {
+                        E::gather1(line)
+                    });
+                }
             }
         }
     }
@@ -475,10 +489,12 @@ unsafe fn scaled_pair<F: FftFloat, E: Elem<F>>(p: *const E, k: E, conj: bool) ->
     }
 }
 
-/// See [`Buffers::store`]. The places are relative to the given addresses.
+/// See [`Buffers::store`]. This is for one batch of contiguous lines.
 #[inline(always)]
-unsafe fn store_batches<F: FftFloat, E: Elem<F>, const N: usize>(
-    from: &[*mut E],
+#[allow(clippy::too_many_arguments)]
+unsafe fn store_contiguous<F: FftFloat, E: Elem<F>, const N: usize>(
+    from: *mut E,
+    at: usize,
     mut places: Places,
     to: Strided<'_>,
     first: usize,
@@ -486,78 +502,72 @@ unsafe fn store_batches<F: FftFloat, E: Elem<F>, const N: usize>(
     fcts: &[F],
     conj: bool,
 ) {
-    let size = N * size_of::<F>();
-    let fcts = &fcts[..E::LANES * from.len()];
+    let mut i = 0;
     // SAFETY: guaranteed by the caller.
     unsafe {
-        let factors = |b: usize| E::read(fcts.as_ptr().add(E::LANES * b));
-        if to.are_adjacent(size) {
-            for i in 0..count {
-                let p = to.at::<F>(0, first + i);
-                let place = N * places.next();
-                for (b, from) in from.iter().enumerate() {
-                    let (from, p) = (from.add(place), p.add(N * E::LANES * b));
-                    if N == 2 {
-                        E::write_pairs(scaled_pair(from, factors(b), conj), p);
-                    } else {
-                        (*from).mul(factors(b)).write(p);
-                    }
-                }
+        let k = E::read(fcts[..E::LANES].as_ptr());
+        // More than a point can be written at once.
+        while i + 4 / N <= count {
+            let mut next = [from; 4];
+            for next in &mut next[..4 / N] {
+                *next = from.add(at + N * places.next());
             }
-        } else if to.step == size as isize {
-            // The lines are contiguous, so more than a point can be written.
-            let mut i = 0;
-            while i + 4 / N <= count {
-                let mut place = [0; 4];
-                place[..4 / N].fill_with(|| N * places.next());
-                for (b, from) in from.iter().enumerate() {
-                    let k = factors(b);
-                    let x = if N == 2 {
-                        let [a, b] = scaled_pair(from.add(place[0]), k, conj);
-                        let [c, d] = scaled_pair(from.add(place[1]), k, conj);
-                        [a, b, c, d]
-                    } else {
-                        let a = (*from.add(place[0])).mul(k);
-                        let b = (*from.add(place[1])).mul(k);
-                        let c = (*from.add(place[2])).mul(k);
-                        let d = (*from.add(place[3])).mul(k);
-                        [a, b, c, d]
-                    };
-                    E::scatter4(x, |j| to.at::<F>(E::LANES * b + j, first + i));
-                }
-                i += 4 / N;
-            }
-            while i < count {
-                store_point::<F, E, N>(from, N * places.next(), to, first + i, fcts, conj);
-                i += 1;
-            }
-        } else {
-            for i in 0..count {
-                store_point::<F, E, N>(from, N * places.next(), to, first + i, fcts, conj);
-            }
+            let x = if N == 2 {
+                let [x0, x1] = scaled_pair(next[0], k, conj);
+                let [x2, x3] = scaled_pair(next[1], k, conj);
+                [x0, x1, x2, x3]
+            } else {
+                let (x0, x1) = ((*next[0]).mul(k), (*next[1]).mul(k));
+                let (x2, x3) = ((*next[2]).mul(k), (*next[3]).mul(k));
+                [x0, x1, x2, x3]
+            };
+            E::scatter4(x, |j| to.at::<F>(j, first + i));
+            i += 4 / N;
         }
+        let (first, count) = (first + i, count - i);
+        store_strided::<F, E, N>(&[from], at, places, to, first, count, fcts, conj);
     }
 }
 
-/// Copies what is at the given place to point `i` of every line.
+/// See [`Buffers::store`]. This is for any batches.
 #[inline(always)]
-unsafe fn store_point<F: FftFloat, E: Elem<F>, const N: usize>(
+#[allow(clippy::too_many_arguments)]
+unsafe fn store_strided<F: FftFloat, E: Elem<F>, const N: usize>(
     from: &[*mut E],
-    place: usize,
+    at: usize,
+    mut places: Places,
     to: Strided<'_>,
-    i: usize,
+    first: usize,
+    count: usize,
     fcts: &[F],
     conj: bool,
 ) {
-    for (b, from) in from.iter().enumerate() {
-        let line = |j: usize| to.at::<F>(E::LANES * b + j, i);
-        // SAFETY: guaranteed by the caller.
-        unsafe {
-            let (from, k) = (from.add(place), E::read(fcts.as_ptr().add(E::LANES * b)));
-            if N == 2 {
-                E::scatter2(scaled_pair(from, k, conj), line);
-            } else {
-                (*from).mul(k).scatter1(line);
+    let adjacent = to.adjacent_batches(E::LANES, N * size_of::<F>());
+    let fcts = &fcts[..E::LANES * from.len()];
+    for i in first..first + count {
+        let place = at + N * places.next();
+        for (b, from) in from.iter().enumerate() {
+            let line = |j: usize| to.at::<F>(E::LANES * b + j, i);
+            let is_adjacent = adjacent >> b & 1 == 1;
+            // SAFETY: guaranteed by the caller.
+            unsafe {
+                let from = from.add(place);
+                let k = E::read(fcts.as_ptr().add(E::LANES * b));
+                if N == 2 {
+                    let x = scaled_pair(from, k, conj);
+                    if is_adjacent {
+                        E::write_pairs(x, line(0));
+                    } else {
+                        E::scatter2(x, line);
+                    }
+                } else {
+                    let x = (*from).mul(k);
+                    if is_adjacent {
+                        x.write(line(0));
+                    } else {
+                        x.scatter1(line);
+                    }
+                }
             }
         }
     }
@@ -573,6 +583,11 @@ unsafe fn store_point<F: FftFloat, E: Elem<F>, const N: usize>(
 /// the points, work space of the size they document that does not overlap them,
 /// and a CPU that supports `M::Isa`.
 pub(crate) trait Job<F: FftFloat> {
+    /// Numbers per point of the output.
+    const OUTPUT: usize;
+    /// Whether the input and not the output is in blocks if the plan makes any.
+    const BLOCKS_OF_INPUT: bool;
+
     /// Length of the transform.
     fn len(&self) -> usize;
     /// Numbers per transform.
@@ -584,9 +599,6 @@ pub(crate) trait Job<F: FftFloat> {
     /// Whether batches are faster than vectorised transforms of one line at a time
     /// even if the lines are contiguous. They have to fit into the cache anyway.
     fn prefers_batches(&self) -> bool;
-
-    /// Whether the input and not the output is in blocks if the plan makes any.
-    const BLOCKS_OF_INPUT: bool;
     /// How many blocks the plan should make for all but a few passes to work on at
     /// most `limit` numbers.
     fn blocks(&self, limit: usize) -> usize;
@@ -668,22 +680,32 @@ unsafe fn run_lines_with<F: FftFloat, J: Job<F>, One: Mode<F, E = F>, Many: Mode
     let data_len = job.data_len();
     let lanes = <Many::E as Elem<F>>::LANES;
     // Which way is faster is a matter of measurement.
-    let single = job.is_contiguous() && One::W::SLOTS > 1 && !job.prefers_batches();
-    if data_len <= BATCH_LIMIT && !single {
-        let batches = if job.is_contiguous() {
-            1
+    let contiguous = job.is_contiguous();
+    let single = contiguous && One::W::SLOTS > 1 && !job.prefers_batches();
+    let limit = if contiguous {
+        BATCH_LIMIT
+    } else {
+        GROUP_LIMIT / 2
+    };
+    if data_len <= limit && !single {
+        // It is best for the first level cache to load a batch just before it is
+        // transformed. But calling a kernel costs more than that if lines are short,
+        // and so do the page tables if every point is in another page.
+        let together = data_len <= 16 || job.len() >= 1024 && points.step_in.unsigned_abs() >= 4096;
+        let batches = if together || points.step_out != (J::OUTPUT * size_of::<F>()) as isize {
+            (GROUP_LIMIT / data_len).min(MAX_LINES / lanes)
         } else {
-            (GROUP_LIMIT / data_len).clamp(1, MAX_LINES / lanes)
+            1
         };
         let blocks = job.blocks(BLOCK_BYTES / size_of::<Many::E>());
         // SAFETY: guaranteed by the caller.
-        unsafe { run_batches::<F, J, Many>(job, points, &mut lines, batches, blocks)? };
+        unsafe { run_batches::<F, J, Many>(job, points, &mut lines, batches, together, blocks)? };
     }
     if lines.len() == 0 {
         return Ok(());
     }
 
-    if job.is_contiguous() {
+    if contiguous {
         let len = data_len.checked_add(job.other_len());
         let mut work = Scratch::<F>::new(len.ok_or(FftError::OutOfMemory)?)?;
         for line in lines {
@@ -693,13 +715,14 @@ unsafe fn run_lines_with<F: FftFloat, J: Job<F>, One: Mode<F, E = F>, Many: Mode
         return Ok(());
     }
     // One or two cache lines of neighbouring points.
-    let batches = MAX_LINES.min(64 / size_of::<F>());
+    let batches = 64 / size_of::<F>();
     // SAFETY: guaranteed by the caller.
-    unsafe { run_batches::<F, J, One>(job, points, &mut lines, batches, 1) }
+    unsafe { run_batches::<F, J, One>(job, points, &mut lines, batches, true, 1) }
 }
 
 /// Transforms batches of lines, one line per lane, while there are enough lines
-/// left for one. The points of up to `batches` batches are copied together.
+/// left for one. The results of up to `batches` batches are stored together. Their
+/// input is loaded together too, or else just before the transform of each batch.
 ///
 /// # Safety
 /// As for [`run_lines`]; and the CPU must support the mode.
@@ -708,6 +731,7 @@ unsafe fn run_batches<F: FftFloat, J: Job<F>, M: Mode<F>>(
     points: Points,
     lines: &mut impl ExactSizeIterator<Item = Line<F>>,
     batches: usize,
+    load_together: bool,
     blocks: usize,
 ) -> Result<(), FftError> {
     let lanes = <M::E as Elem<F>>::LANES;
@@ -727,39 +751,45 @@ unsafe fn run_batches<F: FftFloat, J: Job<F>, M: Mode<F>>(
     let len = distance
         .checked_mul(batches)
         .and_then(|len| len.checked_add(job.other_len()));
-    let mut work = Scratch::<M::E>::new(len.ok_or(FftError::OutOfMemory)?)?;
+    let mut scratch = Scratch::<M::E>::new(len.ok_or(FftError::OutOfMemory)?)?;
+    let work = scratch.as_mut_ptr();
+    let mut starts = [work; MAX_LINES];
+    let mut group = Group::new();
     while lines.len() >= lanes {
         let batches = batches.min(lines.len() / lanes);
-        let group = Group::take(lines, batches * lanes);
+        group.refill(lines, batches * lanes);
         // SAFETY: guaranteed by the caller.
         unsafe {
-            let mut free = work.as_mut_ptr();
-            let mut starts = [free; MAX_LINES];
-            for (b, start) in starts.iter_mut().enumerate().take(batches) {
-                *start = free.add(job.other_len() + b * distance);
-            }
+            let mut free = work;
             let starts = &mut starts[..batches];
-            M::Isa::call(Load {
-                job,
-                from: group.input(points.step_in),
-                to: Buffers {
-                    starts,
-                    order: order_in,
-                },
-                _float: PhantomData,
-            });
-            for start in starts.iter_mut() {
-                let result = job.run::<M>(blocks, *start, free);
-                if result == free {
-                    // The buffer of the data can serve the next batch, for it is big
-                    // enough if a plan leaves its result here.
-                    debug_assert!(job.other_len() <= job.data_len());
-                    free = core::mem::replace(start, result);
-                } else if batches == 1 {
-                    *start = result;
-                } else if result != *start {
-                    // It would not survive the next batch.
-                    core::ptr::copy_nonoverlapping(result, *start, job.data_len());
+            for (b, start) in starts.iter_mut().enumerate() {
+                *start = work.add(job.other_len() + b * distance);
+            }
+            let (input, output) = (group.input(points.step_in), group.output(points.step_out));
+            let loads = if load_together { batches } else { 1 };
+            for (i, starts) in starts.chunks_mut(loads).enumerate() {
+                M::Isa::call(Load {
+                    job,
+                    from: input.batch(i, lanes * loads),
+                    to: Buffers {
+                        starts,
+                        order: order_in,
+                    },
+                    _float: PhantomData,
+                });
+                for start in starts {
+                    let result = job.run::<M>(blocks, *start, free);
+                    if result == free {
+                        // The buffer of the data can serve the next batch, for it is
+                        // big enough if a plan leaves its result here.
+                        debug_assert!(job.other_len() <= job.data_len());
+                        free = core::mem::replace(start, result);
+                    } else if batches == 1 {
+                        *start = result;
+                    } else if result != *start {
+                        // It would not survive the next batch.
+                        core::ptr::copy_nonoverlapping(result, *start, job.data_len());
+                    }
                 }
             }
             M::Isa::call(Store {
@@ -768,7 +798,7 @@ unsafe fn run_batches<F: FftFloat, J: Job<F>, M: Mode<F>>(
                     starts,
                     order: order_out,
                 },
-                to: group.output(points.step_out),
+                to: output,
                 fcts: group.fcts(),
             });
         }
@@ -785,6 +815,9 @@ pub(crate) struct C2c<'a, F: FftFloat> {
 }
 
 impl<F: FftFloat> Job<F> for C2c<'_, F> {
+    const OUTPUT: usize = 2;
+    const BLOCKS_OF_INPUT: bool = false;
+
     fn len(&self) -> usize {
         self.plan.len()
     }
@@ -805,7 +838,6 @@ impl<F: FftFloat> Job<F> for C2c<'_, F> {
         size_of::<F>() < 8 || !(200..800).contains(&self.plan.len())
     }
 
-    const BLOCKS_OF_INPUT: bool = false;
     fn blocks(&self, limit: usize) -> usize {
         // A complex number is two numbers here.
         self.plan.blocks(limit / 2)
@@ -873,6 +905,9 @@ pub(crate) struct R2c<'a, F: FftFloat> {
 }
 
 impl<F: FftFloat> Job<F> for R2c<'_, F> {
+    const OUTPUT: usize = 2;
+    const BLOCKS_OF_INPUT: bool = true;
+
     fn len(&self) -> usize {
         self.plan.len()
     }
@@ -891,7 +926,6 @@ impl<F: FftFloat> Job<F> for R2c<'_, F> {
         true
     }
 
-    const BLOCKS_OF_INPUT: bool = true;
     fn blocks(&self, limit: usize) -> usize {
         self.plan.blocks(limit)
     }
@@ -981,6 +1015,9 @@ impl<F: FftFloat> C2r<'_, F> {
 }
 
 impl<F: FftFloat> Job<F> for C2r<'_, F> {
+    const OUTPUT: usize = 1;
+    const BLOCKS_OF_INPUT: bool = false;
+
     fn len(&self) -> usize {
         self.plan.len()
     }
@@ -999,7 +1036,6 @@ impl<F: FftFloat> Job<F> for C2r<'_, F> {
         true
     }
 
-    const BLOCKS_OF_INPUT: bool = false;
     fn blocks(&self, limit: usize) -> usize {
         self.plan.blocks(limit)
     }
@@ -1285,25 +1321,29 @@ mod tests {
     }
 
     impl Layout {
-        const COUNT: usize = 5;
+        const COUNT: usize = 6;
+        /// Puts every point of a line in another page. That takes too much memory for
+        /// it to be among the ways that are combined with each other.
+        const PAGES: usize = 6;
 
         /// Different ways to arrange `lines` lines of `points` points of `size`
         /// floats.
         fn new(way: usize, lines: usize, points: usize, size: usize) -> Layout {
             // At least one point, for otherwise nothing has a place.
             let points = points.max(1);
-            let steps = [size, lines * size, 3 * size, 2 * size, (lines + 1) * size];
+            let steps = [1, lines, 3, 2, lines + 1, 10, 1024].map(|s| s * size);
             let step = steps[way];
             let extent = step * (points - 1) + size;
             // A gap keeps the lines from being aligned in the same way.
-            let distance = [extent + 1, size, size, extent, size][way];
+            let distance = [extent + 1, size, size, extent, size, size, size][way];
             let mut starts: Vec<usize> = (0..lines).map(|j| distance * j).collect();
             let mut sign = 1;
             match way {
                 // Fill the gaps between the points before going on.
-                2 => {
+                2 | 5 => {
+                    let run = step / size;
                     starts = (0..lines)
-                        .map(|j| (j / 3) * (extent + 2 * size) + j % 3 * size)
+                        .map(|j| (j / run) * (extent + run * size) + j % run * size)
                         .collect()
                 }
                 // Backwards.
@@ -1315,9 +1355,9 @@ mod tests {
                 _ => {}
             }
             Layout {
+                total: starts.iter().max().unwrap() + extent + 2 * size,
                 starts,
                 step: sign * step as isize,
-                total: (lines + 2) * (extent + 2 * size),
             }
         }
 
@@ -1397,9 +1437,11 @@ mod tests {
     #[test]
     fn short_lines_in_any_layout() {
         // The last two use Bluestein's algorithm, one of them only for complex data.
-        for n in (1..=16).chain([20, 22, 25, 26, 27, 32, 35, 49, 60, 64, 77, 121, 128, 107, 211]) {
-            // Several batches, one batch, and what is left over.
-            let lines = |case: usize| [19, 8, 3, 1, 24, 5, 16][case % 7];
+        for n in (1..=16).chain([
+            20, 22, 25, 26, 27, 32, 35, 49, 60, 64, 77, 121, 128, 107, 211,
+        ]) {
+            // Several groups of batches, single ones, and what is left over.
+            let lines = |case: usize| [19, 8, 3, 1, 75, 5, 16][case % 7];
             check_all_layouts::<f32>(n, lines);
             check_all_layouts::<f64>(n, lines);
         }
@@ -1413,7 +1455,13 @@ mod tests {
             check_all_layouts::<f32>(n, |case| [9, 17, 2][case % 3]);
             check_all_layouts::<f64>(n, |case| [5, 13, 2][case % 3]);
         }
-        // Too long for batches.
+        for ways in [(Layout::PAGES, 0), (Layout::PAGES, Layout::PAGES)] {
+            for t in Transform::all(1100) {
+                check::<f32>(t, t.points().0, 21, ways);
+                check::<f64>(t, t.points().0, 21, ways);
+            }
+        }
+        // Too long for batches of contiguous lines.
         for ways in [(0, 0), (1, 1), (2, 3)] {
             for t in Transform::all(BATCH_LIMIT + 2) {
                 check::<f32>(t, t.points().0, 9, ways);

@@ -94,7 +94,9 @@ macro_rules! c_math {
         }
 
         mod ffi {
-            #[cfg_attr(unix, link(name = "m"))]
+            // musl has these functions in its libc. Asking for a libm would bring in that of
+            // the machine that compiles this.
+            #[cfg_attr(all(unix, not(target_env = "musl")), link(name = "m"))]
             unsafe extern "C" {
                 $(pub safe fn $u64(x: f64) -> f64;)*
                 $(pub safe fn $u32(x: f32) -> f32;)*

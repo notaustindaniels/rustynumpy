@@ -367,12 +367,17 @@ impl<B: BitGen> Generator<B> {
         Ok(size.generate(|| random_hypergeometric(&mut self.bit_generator, ngood, nbad, nsample)))
     }
 
-    /// Integers, uniform on a range such as `0..10` or `1..=6`.
+    /// Integers, uniform on a range such as `0..10` or `1..=6`. An empty range
+    /// is an error unless `size` is zero.
     pub fn integers<T: BoundedInt, S: Size<T>>(
         &mut self,
         range: impl IntegerRange<T>,
         size: S,
     ) -> Result<S::Output> {
+        if size.count() == 0 {
+            // NumPy does not look at the range then.
+            return Ok(size.generate(|| T::MIN));
+        }
         let (low, high) = range.bounds()?;
         let mut buffer = BitBuffer::default();
         Ok(
