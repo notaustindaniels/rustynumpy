@@ -1,13 +1,17 @@
-//! Inverse trigonometric and hyperbolic functions of complex numbers
-//! (`npymath/npy_math_complex.c.src`, which has them from the msun library of FreeBSD).
+//! Inverse trigonometric and hyperbolic functions of complex numbers: the second half of
+//! [`fallback`](super::fallback) (`npymath/npy_math_complex.c.src`, which has them from the
+//! msun library of FreeBSD).
 //!
 //! The algorithm of `casinh` and `cacos` is that of T. E. Hull, T. F. Fairgrieve and
 //! P. T. P. Tang, "Implementing the complex arcsine and arccosine functions using exception
 //! handling" (1997). Its names `A`, `B`, `R` and `S` are used here in lower case.
 
+// The digits of the constants are those of the original.
+#![allow(clippy::excessive_precision)]
+
 use num_complex::Complex;
 
-use super::{check_underflow, log_abs};
+use super::fallback::{constant, greater};
 use crate::fpe::guarded;
 use crate::real::Float;
 
@@ -39,7 +43,7 @@ enum Angle<F> {
     Sides(F, F),
 }
 
-/// Both arguments must be non-negative and less than `1 / EPSILON`.
+/// Both arguments must be non-negative and at most `1 / EPSILON`.
 fn kernel<F: Float>(x: F, y: F) -> Kernel<F> {
     let (one, two, eps) = (F::from(1.0), F::from(2.0), F::EPSILON);
     let r = F::c_hypot(x, y + one);
@@ -63,13 +67,14 @@ fn kernel<F: Float>(x: F, y: F) -> Kernel<F> {
         F::c_log1p((y - one) + ((y - one) * (y + one)).c_sqrt())
     };
 
-    if y < F::from(4.0) * F::MIN_POSITIVE.c_sqrt() {
+    // Four times the square root of the smallest normal number.
+    if y < constant(4.3368086899420177e-19, 5.9666725849601654e-154) {
         // `y / a` might underflow.
         return Kernel { re, angle: Angle::Sides(guarded(y) * (two / eps), a * (two / eps)) };
     }
     let b = y / a;
     // The arcsine is inaccurate near 1.
-    let angle = if F::from_f64(0.6417) >= b {
+    let angle = if b <= constant(0.6417, 0.6417) {
         Angle::Sine(b)
     } else if y == one && x < eps / F::from(128.0) {
         Angle::Sides(y, x.c_sqrt() * ((a + y) / two).c_sqrt())
@@ -86,15 +91,28 @@ fn kernel<F: Float>(x: F, y: F) -> Kernel<F> {
     Kernel { re, angle }
 }
 
-/// Logarithm of a number larger than about `1 / EPSILON`.
+/// Logarithm of a number whose magnitude is larger than about `1 / EPSILON`.
 fn log_large<F: Float>(x: F, y: F) -> (F, F) {
-    let angle = if F::isinf(x) && F::isfinite(y) {
-        // Without the underflow that `atan2` reports for tiny `y`.
-        F::copysign(if x < F::from(0.0) { F::PI } else { F::from(0.0) }, y)
+    let (one, two) = (F::from(1.0), F::from(2.0));
+    let (ax, ay) = (x.fabs(), y.fabs());
+    let (larger, smaller) = if ax < ay { (ay, ax) } else { (ax, ay) };
+    let quarter_sqrt_max = constant(4.611685743549481e+18, 3.3519519824856489e+153);
+    let sqrt_min = constant(1.0842021724855044e-19, 1.4916681462400413e-154);
+    let re = if larger > F::MAX / two {
+        // The magnitude might overflow.
+        F::c_log(F::c_hypot(x / F::E, y / F::E)) + one
+    } else if larger > quarter_sqrt_max || smaller < sqrt_min {
+        F::c_log(F::c_hypot(x, y))
     } else {
-        F::c_atan2(y, x)
+        F::c_log(larger * larger + smaller * smaller) / two
     };
-    (log_abs(Complex::new(x, y)), angle)
+    (re, F::c_atan2(y, x))
+}
+
+/// Up to a quarter of this, `sqrt(6 * EPSILON)`, `casinh(z)` is `z`.
+#[inline(always)]
+fn sqrt_6_epsilon<F: Float>() -> F {
+    constant(8.4572793338e-4, 3.65002414998885671e-08)
 }
 
 /// Inverse cosine, with the real part in `[0, pi]`.
@@ -122,36 +140,28 @@ pub fn cacos<F: Float>(z: Complex<F>) -> Complex<F> {
     if x == one && y == zero {
         return Complex::new(zero, -y);
     }
-    let tiny = (F::from(6.0) * F::EPSILON).c_sqrt() / four;
+    let tiny = sqrt_6_epsilon::<F>() / four;
     if ax < tiny && ay < tiny {
-        return check_underflow(Complex::new(F::FRAC_PI_2 - (x - pi_2_low()), -y));
+        // What the rounded pi/2 lacks.
+        let low = constant(7.5497899549e-9, 6.1232339957367659e-17);
+        return Complex::new(F::FRAC_PI_2 - (x - low), -y);
     }
     let k = kernel(ay, ax);
     let re = match k.angle {
         Angle::Sine(b) => F::c_acos(F::copysign(b, x)),
         Angle::Sides(sin, cos) => F::c_atan2(cos, F::copysign(sin, x)),
     };
-    check_underflow(Complex::new(re, negate(k.re)))
-}
-
-/// What `FRAC_PI_2` lacks to pi/2, rounded to double precision.
-#[inline]
-fn pi_2_low<F: Float>() -> F {
-    F::from_f64(if F::MANT_DIG == f64::MANT_DIG { 6.123233995736766e-17 } else { 7.5497899549e-9 })
+    Complex::new(re, negate(k.re))
 }
 
 /// Inverse hyperbolic cosine, with a real part of at least 0.
 pub fn cacosh<F: Float>(z: Complex<F>) -> Complex<F> {
     let w = cacos(z);
-    if z.re == F::from(0.0) && F::isnan(z.im) {
-        // glibc keeps the angle.
-        Complex::new(w.im, w.re)
-    } else if F::isnan(w.re) && F::isnan(w.im) {
-        w
+    if F::isnan(w.im) {
+        // Also for a real part of 0, where the angle would be known.
+        Complex::new(F::NAN, F::NAN)
     } else if F::isnan(w.re) {
         Complex::new(w.im.fabs(), w.re)
-    } else if F::isnan(w.im) {
-        Complex::new(w.im, w.im)
     } else {
         Complex::new(w.im.fabs(), F::copysign(w.re, z.im))
     }
@@ -166,7 +176,8 @@ pub fn casinh<F: Float>(z: Complex<F>) -> Complex<F> {
         return if F::isinf(x) {
             Complex::new(x, F::NAN)
         } else if F::isinf(y) {
-            Complex::new(ay, F::NAN)
+            // An infinity with the sign of `y`.
+            Complex::new(y, F::NAN)
         } else if y == zero {
             Complex::new(F::NAN, y)
         } else {
@@ -176,23 +187,22 @@ pub fn casinh<F: Float>(z: Complex<F>) -> Complex<F> {
     let signed = |re: F, im: F| Complex::new(F::copysign(re, x), F::copysign(im, y));
     let limit = one / F::EPSILON;
     if ax > limit || ay > limit {
-        let (re, im) = log_large(ax, ay);
+        let (re, im) = if F::signbit(x) { log_large(-x, -y) } else { log_large(x, y) };
         return signed(re + F::LN_2, im);
     }
-    let tiny = (F::from(6.0) * F::EPSILON).c_sqrt() / four;
+    let tiny = sqrt_6_epsilon::<F>() / four;
     if ax < tiny && ay < tiny {
-        return check_underflow(z);
+        return z;
     }
     let k = kernel(ax, ay);
     let im = match k.angle {
         Angle::Sine(b) => F::c_asin(b),
         Angle::Sides(sin, cos) => F::c_atan2(sin, cos),
     };
-    check_underflow(signed(k.re, im))
+    signed(k.re, im)
 }
 
 /// Inverse sine, with the real part in `[-pi/2, pi/2]`.
-#[inline]
 pub fn casin<F: Float>(z: Complex<F>) -> Complex<F> {
     let w = casinh(Complex::new(z.im, z.re));
     Complex::new(w.im, w.re)
@@ -201,28 +211,35 @@ pub fn casin<F: Float>(z: Complex<F>) -> Complex<F> {
 /// `x / (x*x + y*y)` without overflow or needless underflow, if one of the numbers is
 /// larger than `1 / EPSILON` and `x` is not 0.
 fn real_part_of_reciprocal<F: Float>(x: F, y: F) -> F {
+    // Exponent of two of a normal number, less than that of all others for 0, more for infinity.
+    let exponent = |v: F| (v.to_f64().to_bits() >> 52 & 0x7ff) as i32 - 1023;
     let one = F::from(1.0);
-    if F::isinf(x) || y == F::from(0.0) {
-        return one / x;
-    }
-    if F::isinf(y) {
-        return x / y / y;
-    }
-    let (x_exp, y_exp) = (x.c_frexp().1, y.c_frexp().1);
+    let (x_exp, y_exp) = (exponent(x), exponent(y));
     let cutoff = F::MANT_DIG / 2 + 1;
-    if x_exp - y_exp >= cutoff {
+    if x_exp - y_exp >= cutoff || F::isinf(x) {
         return one / x;
     }
     if y_exp - x_exp >= cutoff {
         return x / y / y;
     }
-    if x_exp - 1 <= F::MAX_EXP / 2 - cutoff {
+    if x_exp <= F::MAX_EXP / 2 - cutoff {
         let (x, y) = (guarded(x), guarded(y));
         return x / (x * x + y * y);
     }
-    let scale = one.c_ldexp(2 - x_exp);
+    let scale = one.c_ldexp(1 - x_exp);
     let (x, y) = (x * scale, y * scale);
     x / (x * x + y * y) * scale
+}
+
+/// `x*x + y*y` for a finite `x` and a finite, non-negative `y`.
+#[inline]
+fn sum_of_squares<F: Float>(x: F, y: F) -> F {
+    // The square of a small `y` would underflow.
+    if y < constant(1.0842022e-19, 1.4916681462400413e-154) {
+        x * x
+    } else {
+        x * x + guarded(y) * y
+    }
 }
 
 /// Inverse hyperbolic tangent, with the imaginary part in `[-pi/2, pi/2]`.
@@ -230,7 +247,7 @@ pub fn catanh<F: Float>(z: Complex<F>) -> Complex<F> {
     let (zero, one, two, four) = (F::from(0.0), F::from(1.0), F::from(2.0), F::from(4.0));
     let (x, y) = (z.re, z.im);
     let (ax, ay) = (x.fabs(), y.fabs());
-    if y == zero && ax <= one {
+    if y == zero && !greater(ax, one) && !F::isnan(x) {
         return Complex::new(F::c_atanh(x), y);
     }
     if x == zero {
@@ -248,19 +265,17 @@ pub fn catanh<F: Float>(z: Complex<F>) -> Complex<F> {
     let limit = one / F::EPSILON;
     if ax > limit || ay > limit {
         let re = real_part_of_reciprocal(x, y);
-        return check_underflow(Complex::new(re, F::copysign(F::FRAC_PI_2, y)));
+        return Complex::new(re, F::copysign(F::FRAC_PI_2, y));
     }
-    let tiny = (F::from(3.0) * F::EPSILON).c_sqrt() / two;
+    // The square root of `3 * EPSILON`.
+    let tiny = constant::<F>(5.9801995673e-4, 2.5809568279517849e-8) / two;
     if ax < tiny && ay < tiny {
-        return check_underflow(z);
+        return z;
     }
     let re = if ax == one && ay < F::EPSILON {
         (F::LN_2 - F::c_log(ay)) / two
     } else {
-        let d = ax - one;
-        // The square of a small `y` would underflow.
-        let y_square = if ay < F::MIN_POSITIVE.c_sqrt() { zero } else { guarded(ay) * ay };
-        F::c_log1p(four * ax / (d * d + y_square)) / four
+        F::c_log1p(four * ax / sum_of_squares(ax - one, ay)) / four
     };
     let im = if ax == one {
         F::c_atan2(two, -ay) / two
@@ -269,11 +284,10 @@ pub fn catanh<F: Float>(z: Complex<F>) -> Complex<F> {
     } else {
         F::c_atan2(two * ay, (one - ax) * (one + ax) - guarded(ay) * ay) / two
     };
-    check_underflow(Complex::new(F::copysign(re, x), F::copysign(im, y)))
+    Complex::new(F::copysign(re, x), F::copysign(im, y))
 }
 
 /// Inverse tangent, with the real part in `[-pi/2, pi/2]`.
-#[inline]
 pub fn catan<F: Float>(z: Complex<F>) -> Complex<F> {
     let w = catanh(Complex::new(z.im, z.re));
     Complex::new(w.im, w.re)

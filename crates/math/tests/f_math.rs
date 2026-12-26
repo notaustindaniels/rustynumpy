@@ -5,6 +5,8 @@
 mod common;
 #[path = "f_math/complex.rs"]
 mod complex;
+#[path = "f_math/fallback.rs"]
+mod fallback;
 #[path = "f_math/flags.rs"]
 mod flags;
 #[path = "f_math/half.rs"]

@@ -19,6 +19,7 @@ macro_rules! float_trait {
         pub trait Float:
             Real<Wide = Self>
             + crate::fpe::Pin
+            + crate::cmath::Library
             + From<f32>
             + std::ops::Neg<Output = Self>
             + std::ops::Add<Output = Self>
@@ -146,6 +147,17 @@ macro_rules! float_trait {
             pub mod f64 {
                 pub use libm::*;
 
+                #[cfg(miri)]
+                without_assembly! { f64:
+                    hypot(x, y) = hypot;
+                    pow(x, y) = powf;
+                    cbrt(x) = cbrt;
+                    asin(x) = asin;
+                    acos(x) = acos;
+                    asinh(x) = asinh;
+                    acosh(x) = acosh;
+                }
+
                 pub unsafe fn frexp(x: f64, exp: *mut i32) -> f64 {
                     let (mantissa, e) = libm::frexp(x);
                     // The crate leaves the exponent of special values unspecified.
@@ -162,7 +174,19 @@ macro_rules! float_trait {
             pub mod f32 {
                 pub use libm::*;
 
+                #[cfg(miri)]
+                without_assembly! { f32:
+                    hypotf(x, y) = hypot;
+                    powf(x, y) = powf;
+                    cbrtf(x) = cbrt;
+                    asinf(x) = asin;
+                    acosf(x) = acos;
+                    asinhf(x) = asinh;
+                    acoshf(x) = acosh;
+                }
+
                 /// The function of the crate returns numbers for some arguments below 1.
+                #[cfg(not(miri))]
                 pub fn acoshf(x: f32) -> f32 {
                     if x < 1.0 { f32::NAN } else { libm::acoshf(x) }
                 }
@@ -183,6 +207,17 @@ macro_rules! float_trait {
         float_impl!(f64, frexp, ldexp, modf, hypot, cbrt, fmod, $($name = $f64($($arg),*);)*);
         float_impl!(f32, frexpf, ldexpf, modff, hypotf, cbrtf, fmodf, $($name = $f32($($arg),*);)*);
     };
+}
+
+/// Methods of std in place of functions of the `libm` crate that take square roots or fuse
+/// multiplications with inline assembly, which Miri does not run.
+#[cfg(miri)]
+macro_rules! without_assembly {
+    ($t:ident: $($name:ident($x:ident $(, $y:ident)?) = $method:ident;)*) => {$(
+        pub fn $name($x: $t $(, $y: $t)?) -> $t {
+            $x.$method($($y)?)
+        }
+    )*};
 }
 
 /// Calls a function of the C library whose name `compiler_builtins`, the support crate that

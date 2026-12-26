@@ -8,6 +8,7 @@ use rustynumpy_testkit::golden_records;
 use rustynumpy_testkit::raw::{self, Checker, Value};
 
 use super::common::*;
+use super::fallback::check_other_library;
 
 type Unary<F> = fn(Complex<F>) -> Complex<F>;
 
@@ -43,15 +44,6 @@ fn unary<F: Float>(op: &str) -> Option<Unary<F>> {
     })
 }
 
-/// The functions are the same formulas as in glibc, but for the inverse ones: those are
-/// from msun, NumPy's own fallback, and differ from glibc in the last bits.
-fn ulps(op: &str) -> u64 {
-    match op {
-        "asin" | "acos" | "atan" | "asinh" | "acosh" | "atanh" => 4 + libm_ulps(),
-        _ => libm_ulps(),
-    }
-}
-
 fn check_all<F: Generated + Float>(topic: &str)
 where
     Complex<F>: Number,
@@ -85,7 +77,14 @@ where
                 (z.iter().map(|&z| vec![z]).collect(), r)
             };
             let args: Vec<_> = args.iter().map(|a| (a[0], a.get(1).copied())).collect();
-            check_close(&mut c, record, "r", &args, &r, ulps(op), FpFlags::ALL);
+            if libm_ulps() > 0 && check_other_library(&mut c, record, &args, &r) {
+                continue;
+            }
+            // NumPy calls the same functions of the C library.
+            check_close(&mut c, record, "r", &args, &r, libm_ulps(), FpFlags::ALL);
+            if libm_ulps() == 0 {
+                check_function_loops(&mut c, record, &args);
+            }
         }
     }
     c.finish();
@@ -118,6 +117,55 @@ fn check_loop<F: Float>(c: &mut Checker, record: &Value, x: &[Complex<F>], y: &[
             };
             let e = FpFlags::from_bits_truncate(e.iter().fold(0, |a, b| a | b));
             c.check(flags == e, || format!("{name}({x:?}, {y:?}) raised {flags:?}, NumPy {e:?}"));
+        }
+    }
+}
+
+/// Loops over a function give the same results and errors as single calls: nothing is lost
+/// or added when the compiler inlines the functions and reorders what surrounds the calls.
+fn check_function_loops<F: Generated + Float>(
+    c: &mut Checker,
+    record: &Value,
+    args: &[(Complex<F>, Option<Complex<F>>)],
+) where
+    Complex<F>: Number,
+{
+    let op = record["op"].as_str().unwrap();
+    let results = raw::vec::<Complex<F>>(&record["r"]);
+    let flags = raw::vec::<u8>(&record["flags"]);
+    let zero = Complex::new(F::from(0.0), F::from(0.0));
+    let args: Vec<_> = args.iter().map(|&(a, b)| (a, b.unwrap_or(zero))).collect();
+    for len in [1, 2, 3, 5, 8, 11] {
+        let mut out = vec![zero; len];
+        let expected = results.chunks(len).zip(flags.chunks(len));
+        for (args, (results, flags)) in args.chunks(len).zip(expected) {
+            let (x, out) = (black_box(args), black_box(&mut out[..args.len()]));
+            // The functions are named here so that they are inlined into the loops.
+            macro_rules! raised {
+                ($($name:literal => $f:ident)*) => {
+                    match op {
+                        $($name => fpe::with(|| {
+                            x.iter().zip(&mut *out).for_each(|((a, _), o)| *o = cmath::$f(*a))
+                        }).1,)*
+                        "pow" => fpe::with(|| {
+                            x.iter().zip(&mut *out).for_each(|((a, b), o)| *o = cmath::cpow(*a, *b))
+                        }).1,
+                        _ => panic!("unknown operation {op}"),
+                    }
+                };
+            }
+            let raised = raised! {
+                "exp" => cexp "exp2" => cexp2 "expm1" => cexpm1 "log" => clog "log2" => clog2
+                "log10" => clog10 "log1p" => clog1p "sqrt" => csqrt "sin" => csin "cos" => ccos
+                "tan" => ctan "sinh" => csinh "cosh" => ccosh "tanh" => ctanh "asin" => casin
+                "acos" => cacos "atan" => catan "asinh" => casinh "acosh" => cacosh
+                "atanh" => catanh "sign" => sign "rint" => rint
+            };
+            let expected = FpFlags::from_bits_truncate(flags.iter().fold(0, |a, b| a | b));
+            let same = out.iter().zip(results).all(|(o, r)| o.distance(*r) == 0);
+            c.check(same && (raised == expected || !HARDWARE_FLAGS), || {
+                format!("loop of {op} over {x:?} raised {raised:?}, NumPy {expected:?}; {out:?}")
+            });
         }
     }
 }
@@ -198,6 +246,46 @@ fn complex_functions_c64() {
 #[test]
 fn complex_functions_c128() {
     check_all::<f64>("math_complex_c16");
+}
+
+/// One call of every function with different numbers in all parts of arguments and result: if
+/// complex numbers were passed in other registers than the C library expects, nothing would fit.
+#[test]
+fn calling_convention() {
+    let (z, w) = (Complex::new(0.75, 1.25), Complex::new(2.5, -0.5));
+    // From NumPy and, but for the last one, Python's `cmath`.
+    let expected = [
+        ("exp", 0.6675374464291316, 2.009000454940949),
+        ("log", 0.3768859011881901, 1.0303768265243125),
+        ("sqrt", 1.050651696260784, 0.594868882070379),
+        ("cos", 1.381738730634259, -1.0919301355539746),
+        ("sin", 1.2872229100264918, 1.1721063598927026),
+        ("tan", 0.16080778591620642, 0.9753632850312357),
+        ("cosh", 0.40824259187796885, 0.7803659308458533),
+        ("sinh", 0.2592948545511628, 1.2286345240950955),
+        ("tanh", 1.3726075705337835, 0.3857959526097507),
+        ("acos", 1.1175201491561026, -1.1323936316053083),
+        ("asin", 0.45327617763879385, 1.1323936316053083),
+        ("atan", 1.1071487177940904, 0.5493061443340549),
+        ("acosh", 1.1323936316053083, 1.1175201491561026),
+        ("asinh", 1.0317185344477802, 0.9117382909684876),
+        ("atanh", 0.2614921387956719, 0.9968251264639186),
+        ("pow", -3.1304415127230563, 2.9403359923839925),
+    ];
+    for (op, re, im) in expected {
+        let expected = Complex::new(re, im);
+        let (double, single) = if op == "pow" {
+            (cmath::cpow(z, w), cmath::cpow(narrow(z), narrow(w)))
+        } else {
+            (unary(op).unwrap()(z), unary(op).unwrap()(narrow(z)))
+        };
+        assert!((double - expected).norm() < 1e-14, "{op}: {double} instead of {expected}");
+        assert!((single - narrow(expected)).norm() < 1e-5, "{op}: {single} instead of {expected}");
+    }
+}
+
+fn narrow(z: Complex<f64>) -> Complex<f32> {
+    Complex::new(z.re as f32, z.im as f32)
 }
 
 #[test]
