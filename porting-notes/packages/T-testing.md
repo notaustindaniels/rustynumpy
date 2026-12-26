@@ -1,0 +1,7 @@
+# T-testing: numpy.testing  (crates/lib/src/testing.rs, a directory if needed)
+
+Names: `names.py T-testing`. Source: `testing/_private/utils.py`. Only what makes sense in Rust: `build_err_msg, print_assert_equal, assert_equal, assert_almost_equal, assert_approx_equal, assert_array_compare, assert_array_equal, assert_array_almost_equal, assert_array_less, assert_allclose, assert_array_almost_equal_nulp, assert_array_max_ulp, nulp_diff, assert_string_equal`, `assert_raises`-like helper for `Result` with a message pattern,
+`assert_warns`/`assert_no_warnings` over core's warning capture, `tempdir/temppath` (with cleanup on drop), `IS_*` constants. What exists only for Python (`rundocs, runstring, suppress_warnings, measure, break_cycles, check_support_sve, run_threaded ...`) goes into docs/ownership.toml under its "not applicable" list with the reason.
+* Each check exists as a function returning `Result<(), AssertionError>` whose `Display` is NumPy's text to the letter ("\nArrays are not equal\n\nMismatched elements: 1 / 3 (33.3%)\nMismatch at index:\n [2]: 3 (ACTUAL), 4 (DESIRED)\nMax absolute difference among violations: 1\n..."), and as a macro/`#[track_caller]` function that panics.
+* `verbose`, `err_msg`, `strict`, `equal_nan`, `precision`, names of the sides, NaN/inf position messages, structured, object, string and datetime arrays.
+Golden: pairs of arrays with messages. Tests to mine: testing/tests/test_utils.py.

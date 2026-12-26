@@ -1,0 +1,1 @@
+Once F-object is in `full`: the default runtime does %, split, rsplit and join itself, so the Runtime of the test `strings_runtime::formatted_objects` can go (its own format helper escapes %r like %a, 1 of 20 cases fails with it). Remove `late: needs W-strings` in crates/core/tests/objects (values::multiplied_texts).

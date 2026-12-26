@@ -1,0 +1,5 @@
+F-object and the masked arrays (M-core-a2, M-core-b) together: crates/ma stops compiling until arms for Nested::Object are added. The second of them to be merged adds them (tested in a trial merge by the author):
+  crates/ma/src fill.rs `entries`: `Nested::Object(_, content) => entries(content),`; fill.rs `python_str::text`: `Nested::Object(_, content) => text(content, repr)?,`; masks.rs `repeat_for_fields`: `Nested::Object(_, content) => return repeat_for_fields(*content, dtype),`;
+  arg.rs `is_none`: also true for `MaArg::Nested(Nested::Object(o, _))` if `o.as_raw().is_null()`.
+  Then enable the late tests of crates/ma for objects: constructors_objects, convert_objects, numpy_tests_objects, print_objects, random_objects (they passed in the trial merge).
+Late tests of crates/ma for dates (constructors_times, convert_times, print_times, random_times) and StringDType (print_vstrings, random_vstrings): the second of W-datetime or W-vstring and the masked arrays (M-core-a2) to be merged enables them.

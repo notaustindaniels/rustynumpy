@@ -1,0 +1,114 @@
+--- a/crates/core/src/array/view.rs
++++ b/crates/core/src/array/view.rs
+@@ -342,6 +342,32 @@
+     }
+ }
+ 
++impl DType {
++    /// The error of functions that copy element by element with `copyswap` (`np.place`,
++    /// `a.flat = v`), if this is a structure with a field whose class does not have it. Classes
++    /// without it are fine on their own, and so are structures with references, because
++    /// casts are used for them.
++    pub fn check_fields_copyswap(&self) -> Result<()> {
++        fn check(dtype: &DType) -> Result<()> {
++            if let Some(fields) = dtype.fields() {
++                return fields.iter().try_for_each(|field| check(&field.dtype));
++            }
++            if let Some((base, _)) = dtype.subarray_parts() {
++                // New classes have no type number, so NumPy takes them for plain memory here.
++                let plain = base.itemsize() == 0 || !base.is_structured();
++                return if plain { Ok(()) } else { check(base) };
++            }
++            match dtype.class() {
++                DTypeClass::User(class) if !class.get().is_legacy() => {
++                    bail!(Type, "dtype {dtype} does not implement copyswap")
++                }
++                _ => Ok(()),
++            }
++        }
++        if self.is_refcounted() || !self.is_structured() { Ok(()) } else { check(self) }
++    }
++}
++
+ /// `count` consecutive numbers of `size` bytes, from byte `at` of an element on.
+ struct Unit {
+     at: usize,
+--- a/crates/core/src/index/at.rs
++++ b/crates/core/src/index/at.rs
+@@ -18,7 +18,7 @@
+ use crate::error::{Error, Result};
+ use crate::strided::NestOrder;
+ use crate::ufunc::buffer::Access;
+-use crate::ufunc::{Bound, LoopFlags, LoopFn, UFunc, table};
++use crate::ufunc::{Bound, IndexedFn, LoopFlags, LoopFn, UFunc, table};
+ use crate::{bail, errstate};
+ 
+ impl UFunc {
+@@ -116,9 +116,13 @@
+         && b.is_none_or(|b| b.ndim() <= 1)
+         && !map.uses_subspace()
+         && map.arrays.len() == 1
+-        && has_indexed_loop(bound.ufunc, a.dtype().num());
++        && (bound.def.indexed.is_some() || has_indexed_loop(bound.ufunc, a.dtype().num()));
+     let name = if special { bound.ufunc.name() } else { "at" };
+-    let single = if kernel.converts() { None } else { indexed(bound.ufunc, a.dtype().num()) };
++    let single = match bound.def.indexed {
++        Some(own) if special => Some(own),
++        _ if kernel.converts() => None,
++        _ => indexed(bound.ufunc, a.dtype().num()),
++    };
+ 
+     fpe::clear();
+     let unused = DType::BOOL;
+@@ -138,15 +142,12 @@
+     if kernel.quiet { Ok(()) } else { errstate::report(name, fpe::take()) }
+ }
+ 
+-/// Elements of `a` at offsets from a pointer, and elements of `b` with a step.
+-type Indexed = unsafe fn(*mut u8, &[isize], *const u8, isize);
+-
+ unsafe fn walk(
+     map: &MapIter,
+     with: Companion,
+     inner: &[isize],
+     kernel: &Kernel,
+-    single: Option<Indexed>,
++    single: Option<IndexedFn>,
+ ) -> Result<()> {
+     let base = map.base;
+     // Loops for objects can run code that changes the positions.
+@@ -438,16 +439,16 @@
+ }
+ 
+ /// A loop for the most frequent operations. It does the same as that of the ufunc.
+-fn indexed(ufunc: &UFunc, num: TypeNum) -> Option<Indexed> {
+-    fn of_number<T: Number>(ufunc: &UFunc) -> Option<Indexed> {
++fn indexed(ufunc: &UFunc, num: TypeNum) -> Option<IndexedFn> {
++    fn of_number<T: Number>(ufunc: &UFunc) -> Option<IndexedFn> {
+         loops!(ufunc, T: ADD add, SUBTRACT subtract, MULTIPLY multiply);
+         None
+     }
+-    fn of_ordered<T: Ordered>(ufunc: &UFunc) -> Option<Indexed> {
++    fn of_ordered<T: Ordered>(ufunc: &UFunc) -> Option<IndexedFn> {
+         loops!(ufunc, T: MAXIMUM maximum, MINIMUM minimum, FMAX fmax, FMIN fmin);
+         of_number::<T>(ufunc)
+     }
+-    fn of_float<T: Ordered + std::ops::Div<Output = T>>(ufunc: &UFunc) -> Option<Indexed> {
++    fn of_float<T: Ordered + std::ops::Div<Output = T>>(ufunc: &UFunc) -> Option<IndexedFn> {
+         loops!(ufunc, T: DIVIDE div);
+         of_ordered::<T>(ufunc)
+     }
+--- a/crates/core/src/index/funcs/put.rs
++++ b/crates/core/src/index/funcs/put.rs
+@@ -107,6 +107,11 @@
+         }
+         return Ok(());
+     }
++    let plain = arr.dtype().check_fields_copyswap();
++    // SAFETY: the elements of the mask.
++    if plain.is_err() && unsafe { any_nonzero(&DType::BOOL, mask.data_ptr(), 1, mask.size())? } {
++        return plain;
++    }
+     // Values and flags that are part of the array are read one by one, also those that were
+     // written before, as in NumPy.
+     let mut next = 0;

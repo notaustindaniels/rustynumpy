@@ -1,0 +1,104 @@
+--- a/crates/python/src/scalars/layout.rs
++++ b/crates/python/src/scalars/layout.rs
+@@ -329,8 +329,8 @@
+     flags: c_int,
+     /// The array that the element is part of, or null.
+     base: *mut ffi::PyObject,
+-    /// Room for NumPy's private data, always null.
+-    private: *mut c_void,
++    /// Room for NumPy's private data: null, or the scalar itself after [`Void::toggle_overwritten`].
++    private: Cell<*mut c_void>,
+     /// The element as an array without dimensions. This is what keeps `data` alive.
+     element: NdArray,
+     /// The format of the buffer, once somebody has asked for it.
+@@ -365,7 +365,7 @@
+         (&raw mut (*new).dtype).write(dtype.into_ptr());
+         (&raw mut (*new).flags).write(flags.bits() as c_int);
+         (&raw mut (*new).base).write(base.map_or(ptr::null_mut(), Bound::into_ptr));
+-        (&raw mut (*new).private).write(ptr::null_mut());
++        (&raw mut (*new).private).write(Cell::new(ptr::null_mut()));
+         (&raw mut (*new).format).write(OnceCell::new());
+         (&raw mut (*new).element).write(element);
+     }
+@@ -393,6 +393,22 @@
+     pub fn flags(&self) -> ArrayFlags {
+         ArrayFlags::from_bits_truncate(self.flags as u32)
+     }
++    /// Mark a scalar as one whose class in C made it too small, so that something else is where
++    /// NumPy keeps the format of the buffer, or remove the mark. Only a test does this. Returns
++    /// false if the format was asked for before.
++    pub fn toggle_overwritten(&self) -> bool {
++        if self.format.get().is_some() {
++            return false;
++        }
++        self.private.set(match self.is_overwritten() {
++            true => ptr::null_mut(),
++            false => ptr::from_ref(self).cast_mut().cast(),
++        });
++        true
++    }
++    pub fn is_overwritten(&self) -> bool {
++        !self.private.get().is_null()
++    }
+     /// The format of the buffer, which `make` provides at first.
+     pub fn format(&self, make: impl FnOnce() -> PyResult<CString>) -> PyResult<*const c_char> {
+         if let Some(known) = self.format.get() {
+--- a/crates/python/src/scalars/buffer.rs
++++ b/crates/python/src/scalars/buffer.rs
+@@ -136,6 +136,9 @@
+         return Err(PyBufferError::new_err("scalar buffer is readonly"));
+     }
+     let element = void.element();
++    if wants(flags, ffi::PyBUF_FORMAT) && void.is_overwritten() {
++        return Err(crate::array::buffer::overwritten(slf));
++    }
+     let format = match wants(flags, ffi::PyBUF_FORMAT) {
+         true => void.format(|| {
+             let format = format_of(element.dtype(), Placement::Scalar).or_raise()?;
+--- a/crates/python/src/array/buffer.rs
++++ b/crates/python/src/array/buffer.rs
+@@ -70,9 +70,9 @@
+     true
+ }
+ 
+-/// The error for marked arrays (`buffer_info_untag`).
++/// The error for marked arrays and scalars (`buffer_info_untag`).
+ #[cold]
+-fn overwritten(slf: &Object<'_>) -> PyErr {
++pub fn overwritten(slf: &Object<'_>) -> PyErr {
+     PyRuntimeError::new_err(format!(
+         "Object of type {} appears to be C subclassed NumPy array, void scalar, or allocated in a \
+          non-standard way. NumPy reserves the right to change the size of these structures. \
+--- a/crates/python/src/testmods/arrays.rs
++++ b/crates/python/src/testmods/arrays.rs
+@@ -18,6 +18,7 @@
+ use crate::parse_tuple;
+ use crate::runtime::args::{number, optional, required, typed};
+ use crate::runtime::{Method, Object, OrRaise};
++use crate::scalars::layout::Void;
+ use crate::{coerce, dtype};
+ 
+ fn none<'py>(py: Python<'py>) -> PyResult<Object<'py>> {
+@@ -145,14 +146,18 @@
+     Ok((tuple(shape)?, tuple(strides)?).into_pyobject(py)?.into_any())
+ });
+ 
+-/// `corrupt_or_fix_bufferinfo(array)`: treat the array as if a subclass in C had written over the
++/// `corrupt_or_fix_bufferinfo(a)`: treat the array or scalar as if a subclass in C had written over the
+ /// place for the layouts of its buffers, or end that.
+ pub const CORRUPT_BUFFER_INFO: Method =
+     Method::one_arg(c"corrupt_or_fix_bufferinfo", |slf, object| {
+-        if !array::is_array(object) {
++        let done = if array::is_array(object) {
++            array::buffer::toggle_overwritten(object)
++        } else if let Some(void) = Void::of(object) {
++            void.toggle_overwritten()
++        } else {
+             return Err(PyTypeError::new_err("argument must be an array or void scalar"));
+-        }
+-        if !array::buffer::toggle_overwritten(object) {
++        };
++        if !done {
+             return Err(PyTypeError::new_err(
+                 "buffer was already exported, this test doesn't support that",
+             ));

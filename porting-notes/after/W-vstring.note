@@ -1,0 +1,3 @@
+Once F-object is in `full`: ValueRuntime::equals_metadata must downcast to Constant, not Value; strings/vstring/value.rs::store is then unused; create/text.rs: the placeholder for Nested::Object must be runtime().repr(object) in repr and runtime().str(object) in store_list. Enable crates/core/tests/objects casts::casts_of_variable_strings.
+B-base is in `full`: enable `late_vstrings` in crates/lib/tests/lib_base/late.rs (about 190 records) and, if F-object and W-datetime are merged too, replace the filter there by Replay::run.
+Late tests of crates/ma for dates (constructors_times, convert_times, print_times, random_times) and StringDType (print_vstrings, random_vstrings): the second of W-datetime or W-vstring and the masked arrays (M-core-a2) to be merged enables them.

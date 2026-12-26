@@ -1,0 +1,6 @@
+# S-kernels: memory safety of the numeric kernels
+
+Read SOUND.md. Area: `crates/linalg`, `crates/fft`, `crates/random` and `crates/math/src/{blas,sorting,cmath,real,half,dragon4,parallel}`.
+Questions, among others: which safe functions accept lengths, leading dimensions, strides, work sizes or permutations that are inconsistent, and what do they do (asserts have to come before the first access and must not overflow: `ld * n`)? n = 0, m = 0, k = 0, ld = 0; NaN and infinity in places where a loop searches for an index (pivot search, deflation, quickselect, `searchsorted`, rejection loops that never end,
+table look-ups with an index computed from a float); reads past the end of a slice by vector loads (`loadu` of a whole vector for a remainder); `Send`/`Sync` of the pointers given to worker threads, two threads writing one cache line is fine, one element is not; plan caches of the FFT under contention and after a panic; scratch buffers that hold uninitialised numbers which are read
+(LAPACK's work arrays); bit generators: state set from Python with invalid values (`has_uint32`, position beyond the buffer, `key` with a wrong length), `advance` and `jumped` overflows, binomial/hypergeometric/zipf set-up tables with extreme parameters, `shuffle` of items of size 0 and of overlapping buffers.

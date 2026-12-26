@@ -1,0 +1,771 @@
+907 differences, 154 groups
+
+lstsq: NumPy crashes (9x)
+  a = mk('D', (3, 3), 284); b = mk('d', (4, 3), 616); c = mk('d', (4,), 810); np.linalg.lstsq(b, c)
+  NumPy: Crash: takes too long
+  port:  NotImplementedError: numpy.linalg._umath_linalg.lstsq is not ported yet
+
+pinv: NumPy crashes (3x)
+  a = mk('F', (3, 3), 47); np.linalg.pinv(a.tolist(), hermitian=None)
+  NumPy: Crash: takes too long
+  port:  NotImplementedError: numpy.linalg._umath_linalg.svd_s is not ported yet
+
+svd: NumPy crashes (3x)
+  a = mk('D', (2, 3, 3), 61, 'r'); np.linalg.svd(a)
+  NumPy: Crash: takes too long
+  port:  NotImplementedError: numpy.linalg._umath_linalg.svd_f is not ported yet
+
+choose: NumPy crashes (2x)
+  a = mk('q', (2, 3), 14); b = mk('q', (3,), 55); a.choose(b % 3, mode='wrap')
+  NumPy: Crash: takes too long
+  port:  {"type": "numpy.ndarray", "dtype": "dtype('int64')", "shape": "(2, 3)", "flags": {"order": "10", "writeable": true, "aligned": true, "owndata": true}, "strides": "(24, 8)", "values": "[[1, 1, 1], [0, 0, 0]]"}
+
+bitwise_left_shift.at: argument: changed (1x)
+  a = mk('d', (3,), 56, 'r'); b = mk('q', (3,), 630, 'w'); c = mk('q', (2, 2, 2), 888); d = mk('q', (2,), 260, 'M'); np.bitwise_left_shift.at(b, c % 3, d)
+  NumPy: {"type": "builtins.NoneType", "values": "None"} | changed {"b": {"type": "numpy.ndarray", "dtype": "dtype('int64')", "shape": "(3,)", "flags": {"order": "11", "writeable": false, "aligned": true, "owndata": false}, "strides": "(8,)", "values": "[-3303008933682809836, 0, -4]"}}
+  port:  ValueError: assignment destination is read-only
+
+mod.at: argument: changed (1x)
+  a = mk('?', (17,), 526, 'u'); b = mk('d', (17,), 560, 'w'); c = mk('q', (3,), 179); np.mod.at(b, c % 3, -129)
+  NumPy: {"type": "builtins.NoneType", "values": "None"} | changed {"b": {"type": "numpy.ndarray", "dtype": "dtype('float64')", "shape": "(17,)", "flags": {"order": "11", "writeable": false, "aligned": true, "owndata": false}, "strides": "(8,)", "values": "[-9.114, -9.924, -121.528, -5.19, -8.454, -2.5, 0.5, 8.201,...
+  port:  ValueError: assignment destination is read-only
+
+take: argument: changed (1x)
+  a = mk('I', (1, 3), 768, 'm'); b = mk('q', (1, 1), 521); c = mk('i', (1, 1), 133, 'Fr'); d = mk('D', (1, 1), 454); a.take(b % 3, out=b)
+  NumPy: ValueError: output array does not match result of ndarray.take
+  port:  {"type": "numpy.ndarray", "dtype": "dtype('int64')", "shape": "(1, 1)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": false}, "values": "[[4294967295]]"} | changed {"b": {"type": "numpy.ndarray", "dtype": "dtype('int64')", "shape": "(1, 1)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": false}, "values": "[[4294967295]]"}}
+
+dot: argument: mask (1x)
+  a = mk('d', (2, 3, 4), 888, 'm'); b = mk('d', (2, 3, 4), 673, 'M'); c = mk('Q', (2, 3, 4), 167); a.dot(2.5, out=b)
+  NumPy: {"type": "numpy.ma.MaskedArray", "dtype": "dtype('float64')", "shape": "(2, 3, 4)", "flags": {"order": "10", "writeable": true, "aligned": true, "owndata": false}, "strides": "(96, 32, 8)", "mask": "[[[False, False, False, False], [False, False, False, False],... | changed {"b": {"type": "numpy.ma.MaskedArray", "dtype": "dtype('float64')", "shape": "(2, 3, 4)", "flags": {"order": "10", "writeable": true, "aligned": true, "owndata": false}, "strides": "(96, 32, 8)", "mask": "[[[False, False, False, False], [False, Fals...
+  port:  {"type": "numpy.ma.MaskedArray", "dtype": "dtype('float64')", "shape": "(2, 3, 4)", "flags": {"order": "10", "writeable": true, "aligned": true, "owndata": false}, "strides": "(96, 32, 8)", "mask": "[[[False, False, False, False], [False, False, True, False], ... | changed {"b": {"type": "numpy.ma.MaskedArray", "dtype": "dtype('float64')", "shape": "(2, 3, 4)", "flags": {"order": "10", "writeable": true, "aligned": true, "owndata": false}, "strides": "(96, 32, 8)", "mask": "[[[False, False, False, False], [False, Fals...
+
+dtype: dtype (2x)
+  np.array(1, np.dtype('G'))
+  NumPy: {"type": "numpy.ndarray", "dtype": "dtype('complex256')", "shape": "()", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": true}, "values": "np.clongdouble('1+0j')"}
+  port:  {"type": "numpy.ndarray", "dtype": "dtype('complex128')", "shape": "()", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": true}, "values": "np.clongdouble('1+0j')"}
+
+array: error instead of a result (4x)
+  np.array([], dtype='f2', ndmin=True)
+  NumPy: {"type": "numpy.ndarray", "dtype": "dtype('float16')", "shape": "(0,)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": true}, "values": "[]"}
+  port:  TypeError: an integer is required
+
+setitem: error instead of a result (3x)
+  a = mk('D', (40,), 243, 'i'); b = mk('U3', (40,), 827, 'M'); a[False] = b
+  NumPy: null
+  port:  ValueError: complex() arg is a malformed string
+
+negative.at: error instead of a result (1x)
+  a = mk('V4', (3, 3), 429, 'bu'); b = mk('q', (4,), 662, 'c'); np.negative.at(b, np.array([0, -1])[::-1])
+  NumPy: {"type": "builtins.NoneType", "values": "None"}
+  port:  ValueError: assignment destination is read-only
+
+bitwise_left_shift.at: error instead of a result (1x)
+  a = mk('d', (3,), 56, 'r'); b = mk('q', (3,), 630, 'w'); c = mk('q', (2, 2, 2), 888); d = mk('q', (2,), 260, 'M'); np.bitwise_left_shift.at(b, c % 3, d)
+  NumPy: {"type": "builtins.NoneType", "values": "None"} | changed {"b": {"type": "numpy.ndarray", "dtype": "dtype('int64')", "shape": "(3,)", "flags": {"order": "11", "writeable": false, "aligned": true, "owndata": false}, "strides": "(8,)", "values": "[-3303008933682809836, 0, -4]"}}
+  port:  ValueError: assignment destination is read-only
+
+ma.round_: error instead of a result (1x)
+  a = mk('h', (3,), 567, 'c'); b = mk('d', (1,), 816, 'c'); c = mk('M8[D]', (1,), 13); np.ma.round_(a, out=a)
+  NumPy: {"type": "numpy.ndarray", "dtype": "dtype('int16')", "shape": "(3,)", "flags": {"order": "00", "writeable": false, "aligned": true, "owndata": false}, "strides": "(0,)", "values": "[5, 5, 5]"} | warnings ["DeprecationWarning: numpy.ma.round_ is deprecated. Use numpy.ma.round instead."]
+  port:  ValueError: assignment destination is read-only | warnings ["DeprecationWarning: numpy.ma.round_ is deprecated. Use numpy.ma.round instead."]
+
+maximum.at: error instead of a result (1x)
+  a = mk('d', (3,), 852); b = mk('?', (3,), 563, 'w'); c = mk('q', (3,), 46); d = mk('d', (3,), 683); np.maximum.at(b, c % 3, d.tolist())
+  NumPy: {"type": "builtins.NoneType", "values": "None"}
+  port:  ValueError: assignment destination is read-only
+
+mod.at: error instead of a result (1x)
+  a = mk('?', (17,), 526, 'u'); b = mk('d', (17,), 560, 'w'); c = mk('q', (3,), 179); np.mod.at(b, c % 3, -129)
+  NumPy: {"type": "builtins.NoneType", "values": "None"} | changed {"b": {"type": "numpy.ndarray", "dtype": "dtype('float64')", "shape": "(17,)", "flags": {"order": "11", "writeable": false, "aligned": true, "owndata": false}, "strides": "(8,)", "values": "[-9.114, -9.924, -121.528, -5.19, -8.454, -2.5, 0.5, 8.201,...
+  port:  ValueError: assignment destination is read-only
+
+repeat: error text (24x)
+  a = mk('D', (1,), 342); a.repeat(((1, 0), (0, 1)))
+  NumPy: ValueError: setting an array element with a sequence. The requested array would exceed the maximum number of dimension of 1.
+  port:  ValueError: object too deep for desired array
+
+setitem: error text (20x)
+  a = mk('d', (4,), 682, 'b'); b = mk('S3', (4,), 161, 'r'); a[a > 0] = b
+  NumPy: ValueError: NumPy boolean array indexing assignment cannot assign 4 input values to the 3 output values where the mask is true
+  port:  ValueError: could not convert string to float: np.bytes_(b' a ')
+
+choose: error text (15x)
+  a = mk('q', (1,), 708, 'c'); a.choose(0)
+  NumPy: TypeError: object of type 'int' has no len()
+  port:  TypeError: iteration over a 0-d array
+
+array: error text (12x)
+  np.array([], ndmax=2.0)
+  NumPy: TypeError: integer argument expected, got float
+  port:  TypeError: 'float' object cannot be interpreted as an integer
+
+unpackbits: error text (6x)
+  np.unpackbits(range(3), count='a')
+  NumPy: TypeError: Expected an input array of unsigned byte data type
+  port:  TypeError: 'str' object cannot be interpreted as an integer
+
+frombuffer: error text (4x)
+  np.frombuffer(bytearray(16), count=2**62)
+  NumPy: ValueError: array is too big; `arr.size * arr.dtype.itemsize` is larger than the maximum possible size.
+  port:  ValueError: buffer is smaller than requested size
+
+hypot.at: error text (3x)
+  a = mk('q', (2, 3), 185, 'w'); np.hypot.at(a, [5], np.uint8(200))
+  NumPy: ValueError: operand array with iterator write flag set is read-only
+  port:  ValueError: assignment destination is read-only
+
+equal.at: error text (3x)
+  a = mk('d', (3,), 948, 'w'); b = mk('q', (3,), 52); c = mk('b', (5,), 85, 'i'); np.equal.at(a, b % 3, c)
+  NumPy: ValueError: array is not broadcastable to correct shape
+  port:  ValueError: assignment destination is read-only
+
+bincount: error text (3x)
+  a = mk('d', (4,), 80); np.bincount(a, minlength=None)
+  NumPy: TypeError: Cannot cast array data from dtype('float64') to dtype('int64') according to the rule 'safe'
+  port:  TypeError: use 0 instead of None for minlength
+
+unravel_index: error text (3x)
+  np.unravel_index(-1, -1, order='C')
+  NumPy: ValueError: dimensions are too large; arrays and shapes with a total size greater than 'intp' are not supported.
+  port:  ValueError: index -1 is out of bounds for array with size -1
+
+ravel_multi_index: error text (3x)
+  np.ravel_multi_index(multi_index=[0, 0, 1], dims=-1)
+  NumPy: ValueError: parameter multi_index must be a sequence of length 1
+  port:  ValueError: invalid entry in coordinates array
+
+greater_equal.at: error text (2x)
+  a = mk('Q', (3, 3), 189, 'w'); b = mk('q', (3, 3), 580); np.greater_equal.at(a, -1, b)
+  NumPy: ValueError: operand array with iterator write flag set is read-only
+  port:  ValueError: assignment destination is read-only
+
+asanyarray: error text (2x)
+  np.asanyarray([[2.5]], dtype=np.str_('ab'), copy=np._NoValue)
+  NumPy: TypeError: data type np.str_('ab') not understood
+  port:  TypeError: data type 'ab' not understood
+
+logical_and.at: error text (2x)
+  a = mk('q', (3,), 490, 'c'); b = mk('q', (5,), 621, 'b'); np.logical_and.at(a, slice(1), b)
+  NumPy: ValueError: array is not broadcastable to correct shape
+  port:  ValueError: assignment destination is read-only
+
+fmin.at: error text (2x)
+  a = mk('i', (2,), 627); b = mk('q', (2,), 383, 'w'); c = mk('Q', (2,), 705, 'bu'); np.fmin.at(b, -1, c)
+  NumPy: ValueError: array is not broadcastable to correct shape
+  port:  ValueError: assignment destination is read-only
+
+logical_xor: error text (2x)
+  a = mk('i4,f8', (2, 3, 4), 197, 'r'); b = mk('H', (4,), 542); np.logical_xor(a, b)
+  NumPy: TypeError: Iterator operand 0 dtype could not be cast from dtype([('f0', '<i4'), ('f1', '<f8')]) to dtype('bool') according to the rule 'unsafe'
+  port:  TypeError: Cannot cast array data from dtype([('f0', '<i4'), ('f1', '<f8')]) to dtype('bool').
+
+resize: error text (2x)
+  a = mk('q', (1,), 762, 'w'); a.resize(0, -1)
+  NumPy: ValueError: cannot resize this array: it does not own its data
+  port:  ValueError: negative dimensions not allowed
+
+dtype: error text (2x)
+  np.dtype('G')[0]
+  NumPy: KeyError: 'There are no fields in dtype complex256.'
+  port:  KeyError: 'There are no fields in dtype complex128.'
+
+interp: error text (2x)
+  a = mk('F', (1,), 267, 'sr'); b = mk('D', (3,), 469); np.interp(a, np.arange(3.0), b, left=a)
+  NumPy: TypeError: Cannot cast array data from dtype('complex64') to dtype('float64') according to the rule 'safe'
+  port:  TypeError: only 0-dimensional arrays can be converted to Python scalars
+
+scalar np.dtype: error text (1x)
+  a = mk('U3', (), 924); np.dtype(a[()])
+  NumPy: TypeError: data type np.str_('zz') not understood
+  port:  TypeError: data type 'zz' not understood
+
+bitwise_and.at: error text (1x)
+  a = mk('d', (2, 2), 259, 'r'); b = mk('q', (2, 2), 744, 'w'); c = mk('q', (3, 3), 717); np.bitwise_and.at(b, c % 3, b[::-1])
+  NumPy: ValueError: WRITEBACKIFCOPY base is read-only
+  port:  ValueError: assignment destination is read-only
+
+take: error text (1x)
+  a = mk('D', (1, 1), 310, 'm'); np.take(a, [[0, 1], [1, 0]])
+  NumPy: IndexError: index 1 is out of bounds for axis 1 with size 1
+  port:  IndexError: index 1 is out of bounds for axis 0 with size 1
+
+multiply.at: error text (1x)
+  a = mk('q', (2, 3), 481, 'c'); b = mk('Q', (17,), 564, 'm'); np.multiply.at(a, slice(1), b)
+  NumPy: ValueError: operand array with iterator write flag set is read-only
+  port:  ValueError: assignment destination is read-only
+
+logical_and: error text (1x)
+  a = mk('i4,f8', (2,), 305, 'm'); b = mk('d', (3, 4), 586, 's'); np.logical_and(a, b)
+  NumPy: TypeError: Cannot cast array data from dtype([('f0', '<i4'), ('f1', '<f8')]) to dtype('bool') according to the rule 'unsafe'
+  port:  TypeError: Cannot cast array data from dtype([('f0', '<i4'), ('f1', '<f8')]) to dtype('bool').
+
+conjugate: error text (1x)
+  a = mk('?', (5,), 279, 'u'); np.conjugate(a.tolist(), dtype=np.str_('ab'))
+  NumPy: TypeError: data type np.str_('ab') not understood
+  port:  TypeError: data type 'ab' not understood
+
+less.at: error text (1x)
+  a = mk('d', (2, 2), 403, 'w'); b = mk('?', (2, 2), 594, 'w'); c = mk('D', (2, 2), 543, 'c'); np.less.at(b, [2, -1], c)
+  NumPy: ValueError: operand array with iterator write flag set is read-only
+  port:  ValueError: assignment destination is read-only
+
+exp: error text (1x)
+  a = mk('i4,f8', (1, 1), 857); np.exp(a, dtype=np.str_('ab'))
+  NumPy: TypeError: data type np.str_('ab') not understood
+  port:  TypeError: data type 'ab' not understood
+
+power.at: error text (1x)
+  a = mk('D', (2, 3), 654, 'c'); b = mk('q', (3,), 19); c = mk('F', (3,), 260, 'F'); np.power.at(a, b % 3, c)
+  NumPy: ValueError: operand array with iterator write flag set is read-only
+  port:  ValueError: assignment destination is read-only
+
+acos.at: error text (1x)
+  a = mk('q', (5,), 879, 's'); b = mk('e', (3, 3), 766, 'w'); c = mk('q', (3, 3), 231); np.acos.at(b, c % 3)
+  NumPy: ValueError: operand array with iterator write flag set is read-only
+  port:  ValueError: assignment destination is read-only
+
+copysign.at: error text (1x)
+  a = mk('B', (5,), 372, 'w'); b = mk('q', (5,), 429); c = mk('i', (2, 2, 2), 868, 'F'); np.copysign.at(a, b % 3, c)
+  NumPy: ValueError: array is not broadcastable to correct shape
+  port:  ValueError: assignment destination is read-only
+
+less_equal.at: error text (1x)
+  a = mk('f', (1, 3), 749, 'c'); b = mk('q', (4, 1), 960); c = mk('D', (4, 1), 980); np.less_equal.at(a, b % 3, c)
+  NumPy: ValueError: operand array with iterator write flag set is read-only
+  port:  ValueError: assignment destination is read-only
+
+cumsum: error text (1x)
+  a = mk('i4,f8', (4,), 178, 'sr'); b = mk('V4', (4,), 134, 'M'); c = mk('V4', (2, 3), 92); a.cumsum(dtype='O', out=a)
+  NumPy: ValueError: could not assign tuple of length 8 to structure with 2 fields.
+  port:  ValueError: could not assign tuple of length 4 to structure with 2 fields.
+
+cosh.at: error text (1x)
+  a = mk('D', (1, 3, 4), 382, 'b'); b = mk('d', (1, 3, 4), 772, 'c'); c = mk('q', (3, 3), 701); np.cosh.at(b, c % 3)
+  NumPy: ValueError: operand array with iterator write flag set is read-only
+  port:  ValueError: assignment destination is read-only
+
+logical_or: error text (1x)
+  a = mk('i4,f8', (1,), 657, 's'); b = mk('d', (1,), 375, 'b'); np.logical_or(a, b, casting='safe')
+  NumPy: TypeError: Cannot cast array data from dtype([('f0', '<i4'), ('f1', '<f8')]) to dtype('bool') according to the rule 'unsafe'
+  port:  TypeError: Cannot cast array data from dtype([('f0', '<i4'), ('f1', '<f8')]) to dtype('bool').
+
+logaddexp2.at: error text (1x)
+  a = mk('?', (1,), 189, 'bu'); b = mk('f', (3, 3), 437, 'c'); c = mk('d', (1, 1), 534, 'Fr'); np.logaddexp2.at(b, [0, 0, 1], c)
+  NumPy: ValueError: operand array with iterator write flag set is read-only
+  port:  ValueError: assignment destination is read-only
+
+concat: error text (1x)
+  a = mk('d', (1, 1, 1), 913, 'F'); b = mk('M8[D]', (1, 1, 1), 121, 'x'); c = mk('d', (1, 1, 1), 272, 'Fr'); d = mk('B', (1, 1, 1), 383, 'w'); e = mk('b', (1, 1, 1), 463); np.concat([a, b, c], out=d)
+  NumPy: ValueError: Output array is the wrong shape
+  port:  ValueError: assignment destination is read-only
+
+logical_xor.at: error text (1x)
+  a = mk('m8[h]', (2, 2, 2), 302, 'sr'); b = mk('D', (1, 2), 643, 'w'); c = mk('d', (2,), 331); np.logical_xor.at(b, [2, -1], Duck(c))
+  NumPy: ValueError: operand array with iterator write flag set is read-only
+  port:  ValueError: assignment destination is read-only
+
+arctan2.at: error text (1x)
+  a = mk('d', (40,), 644, 'r'); b = mk('d', (40,), 363, 'c'); c = mk('d', (40,), 530, 'r'); np.arctan2.at(b, [[0, 1], [1, 0]], c)
+  NumPy: ValueError: array is not broadcastable to correct shape
+  port:  ValueError: assignment destination is read-only
+
+random.binomial: error text (1x)
+  np.random.RandomState(83).binomial(float('nan'), -1, size=0)
+  NumPy: ValueError: cannot convert float NaN to integer
+  port:  ValueError: p < 0, p > 1 or p is NaN
+
+add.at: error text (1x)
+  a = mk('V4', (1, 1), 546); b = mk('q', (3,), 331, 'c'); c = mk('M8[s]', (3,), 776); np.add.at(b, np.array([1, 0], 'u1'), c)
+  NumPy: ValueError: array is not broadcastable to correct shape
+  port:  ValueError: assignment destination is read-only
+
+greater.at: error text (1x)
+  a = mk('q', (3, 1, 2), 103, 's'); b = mk('I', (3, 1, 2), 761, 'w'); c = mk('q', (3, 1, 2), 217); d = mk('d', (3, 1, 2), 662); np.greater.at(b, c % 3, d)
+  NumPy: ValueError: operand array with iterator write flag set is read-only
+  port:  ValueError: assignment destination is read-only
+
+dot: error text (1x)
+  a = mk('M8[s]', (2, 2, 2), 852, 'M'); b = mk('d', (2, 2, 2), 217, 'bu'); a.dot(b)
+  NumPy: TypeError: unsupported operand type(s) for *: 'NoneType' and 'float'
+  port:  TypeError: unsupported operand type(s) for *: 'datetime.datetime' and 'float'
+
+floor_divide.at: error text (1x)
+  a = mk('f', (4,), 522); b = mk('q', (4,), 658, 'c'); c = mk('q', (4,), 520); d = mk('i', (1, 3), 971, 'u'); np.floor_divide.at(b, c % 3, d)
+  NumPy: ValueError: array is not broadcastable to correct shape
+  port:  ValueError: assignment destination is read-only
+
+pow.at: error text (1x)
+  a = mk('I', (1, 3), 820, 'sr'); b = mk('q', (1, 3), 338, 'c'); c = mk('q', (1, 3), 686); d = mk('f', (1, 3), 364, 's'); np.pow.at(b, c % 3, d)
+  NumPy: ValueError: operand array with iterator write flag set is read-only
+  port:  ValueError: assignment destination is read-only
+
+assign_fields_by_name: error text (1x)
+  a = mk('d', (17,), 575, 'sr'); b = mk('S3', (17,), 719); rfn.assign_fields_by_name(a, b)
+  NumPy: ValueError: could not convert string to float: np.bytes_(b'a\tb')
+  port:  ValueError: could not convert string to float: np.bytes_(b'abc')
+
+packbits: fill (1x)
+  a = mk('q', (1,), 514, 'M'); np.packbits(a)
+  NumPy: {"type": "numpy.ma.MaskedArray", "dtype": "dtype('uint8')", "shape": "(1,)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": true}, "mask": "[False]", "fill": "np.uint64(999999)", "values": "[128]"}
+  port:  {"type": "numpy.ma.MaskedArray", "dtype": "dtype('uint8')", "shape": "(1,)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": true}, "mask": "[False]", "fill": "np.uint8(63)", "values": "[128]"}
+
+getitem: flag owndata (208x)
+  a = mk('i', (1,), 703); a[True]
+  NumPy: {"type": "numpy.ndarray", "dtype": "dtype('int32')", "shape": "(1, 1)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": true}, "values": "[[2]]"}
+  port:  {"type": "numpy.ndarray", "dtype": "dtype('int32')", "shape": "(1, 1)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": false}, "values": "[[2]]"}
+
+nonzero: flag owndata (116x)
+  np.nonzero([1.5, 2])
+  NumPy: {"type": "builtins.tuple", "items": [{"type": "numpy.ndarray", "dtype": "dtype('int64')", "shape": "(2,)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": false}, "strides": "(8,)", "values": "[0, 1]"}]}
+  port:  {"type": "builtins.tuple", "items": [{"type": "numpy.ndarray", "dtype": "dtype('int64')", "shape": "(2,)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": true}, "strides": "(8,)", "values": "[0, 1]"}]}
+
+flatnonzero: flag owndata (60x)
+  np.flatnonzero(2)
+  NumPy: {"type": "numpy.ndarray", "dtype": "dtype('int64')", "shape": "(1,)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": false}, "values": "[0]"}
+  port:  {"type": "numpy.ndarray", "dtype": "dtype('int64')", "shape": "(1,)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": true}, "values": "[0]"}
+
+random.permutation: flag owndata (21x)
+  a = mk('q', (2, 1), 854); np.random.RandomState(72).permutation(a)
+  NumPy: {"type": "numpy.ndarray", "dtype": "dtype('int64')", "shape": "(2, 1)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": true}, "strides": "(8,)", "values": "[[-9223372036854775808], [5]]"}
+  port:  {"type": "numpy.ndarray", "dtype": "dtype('int64')", "shape": "(2, 1)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": false}, "strides": "(8,)", "values": "[[-9223372036854775808], [5]]"}
+
+ma.nonzero: flag owndata (13x)
+  np.ma.nonzero([1.5, 2])
+  NumPy: {"type": "builtins.tuple", "items": [{"type": "numpy.ndarray", "dtype": "dtype('int64')", "shape": "(2,)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": false}, "strides": "(8,)", "values": "[0, 1]"}]}
+  port:  {"type": "builtins.tuple", "items": [{"type": "numpy.ndarray", "dtype": "dtype('int64')", "shape": "(2,)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": true}, "strides": "(8,)", "values": "[0, 1]"}]}
+
+unravel_index: flag owndata (10x)
+  np.unravel_index([0, 1], (3,))
+  NumPy: {"type": "builtins.tuple", "items": [{"type": "numpy.ndarray", "dtype": "dtype('int64')", "shape": "(2,)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": false}, "strides": "(8,)", "values": "[0, 1]"}]}
+  port:  {"type": "builtins.tuple", "items": [{"type": "numpy.ndarray", "dtype": "dtype('int64')", "shape": "(2,)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": true}, "strides": "(8,)", "values": "[0, 1]"}]}
+
+where: flag owndata (5x)
+  np.where([])
+  NumPy: {"type": "builtins.tuple", "items": [{"type": "numpy.ndarray", "dtype": "dtype('int64')", "shape": "(0,)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": false}, "values": "[]"}]}
+  port:  {"type": "builtins.tuple", "items": [{"type": "numpy.ndarray", "dtype": "dtype('int64')", "shape": "(0,)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": true}, "values": "[]"}]}
+
+ma.where: flag owndata (5x)
+  a = mk('i', (1,), 82, 'M'); b = mk('?', (1,), 640); np.ma.where(b)
+  NumPy: {"type": "builtins.tuple", "items": [{"type": "numpy.ndarray", "dtype": "dtype('int64')", "shape": "(1,)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": false}, "values": "[0]"}]}
+  port:  {"type": "builtins.tuple", "items": [{"type": "numpy.ndarray", "dtype": "dtype('int64')", "shape": "(1,)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": true}, "values": "[0]"}]}
+
+dot: flag owndata (3x)
+  a = mk('q', (4, 1), 451, 'm'); a.dot(1)
+  NumPy: {"type": "numpy.matrix", "dtype": "dtype('int64')", "shape": "(4, 1)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": false}, "strides": "(8,)", "values": "[[10], [1], [9223372036854775806], [3]]"}
+  port:  {"type": "numpy.matrix", "dtype": "dtype('int64')", "shape": "(4, 1)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": true}, "strides": "(8,)", "values": "[[10], [1], [9223372036854775806], [3]]"}
+
+==: flag owndata (2x)
+  a = mk('d', (1, 1), 418, 'm'); b = mk('S3', (1,), 480); a == b
+  NumPy: {"type": "numpy.matrix", "dtype": "dtype('bool')", "shape": "(1, 1)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": true}, "values": "[[False]]"}
+  port:  {"type": "numpy.matrix", "dtype": "dtype('bool')", "shape": "(1, 1)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": false}, "values": "[[False]]"}
+
+ma.compress_rowcols: flag owndata (1x)
+  a = mk('q', (3, 4), 875, 'M'); np.ma.compress_rowcols(a, axis=0)
+  NumPy: {"type": "numpy.ndarray", "dtype": "dtype('int64')", "shape": "(1, 4)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": true}, "strides": "(8,)", "values": "[[7, -9223372036854775808, 100, 9223372036854775806]]"}
+  port:  {"type": "numpy.ndarray", "dtype": "dtype('int64')", "shape": "(1, 4)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": false}, "strides": "(8,)", "values": "[[7, -9223372036854775808, 100, 9223372036854775806]]"}
+
+ma.compress_nd: flag owndata (1x)
+  a = mk('q', (3, 3), 834, 'M'); np.ma.compress_nd(a, axis=(-1, 0))
+  NumPy: {"type": "numpy.ndarray", "dtype": "dtype('int64')", "shape": "(2, 2)", "flags": {"order": "10", "writeable": true, "aligned": true, "owndata": true}, "strides": "(16, 8)", "values": "[[7, 10], [1, -9223372036854775808]]"}
+  port:  {"type": "numpy.ndarray", "dtype": "dtype('int64')", "shape": "(2, 2)", "flags": {"order": "10", "writeable": true, "aligned": true, "owndata": false}, "strides": "(16, 8)", "values": "[[7, 10], [1, -9223372036854775808]]"}
+
+polymul: last digits (4x)
+  a = mk('D', (5,), 967); np.polymul(a, a)
+  NumPy: {"type": "numpy.ndarray", "dtype": "dtype('complex128')", "shape": "(9,)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": true}, "strides": "(16,)", "values": "[(6.811056000000008-106.70515j), (14.15+15.082j), (212.314626+2.39719400000...
+  port:  {"type": "numpy.ndarray", "dtype": "dtype('complex128')", "shape": "(9,)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": true}, "strides": "(16,)", "values": "[(6.811056000000008-106.70515j), (14.15+15.082j), (212.314626+2.39719400000...
+
+polypow: last digits (3x)
+  a = mk('d', (17,), 174, 'M'); np.polynomial.polynomial.polypow(a, 2)
+  NumPy: {"type": "numpy.ndarray", "dtype": "dtype('float64')", "shape": "(33,)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": true}, "strides": "(8,)", "values": "[1.3363359999999997, -23120000000.0, 1e+20, -50000000016.184, 139999999983.536...
+  port:  {"type": "numpy.ndarray", "dtype": "dtype('float64')", "shape": "(33,)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": true}, "strides": "(8,)", "values": "[1.3363359999999997, -23120000000.0, 1e+20, -50000000016.184, 139999999983.536...
+
+ma.frombuffer: last digits (1x)
+  a = mk('O', (3, 3), 780, 'b'); np.ma.frombuffer(a)
+  NumPy: {"type": "numpy.ma.MaskedArray", "dtype": "dtype('float64')", "shape": "(9,)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": false}, "strides": "(8,)", "mask": "[False, False, False, False, False, False, False, False, False]", "fill":...
+  port:  {"type": "numpy.ma.MaskedArray", "dtype": "dtype('float64')", "shape": "(9,)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": false}, "strides": "(8,)", "mask": "[False, False, False, False, False, False, False, False, False]", "fill":...
+
+cumsum: last digits (1x)
+  a = mk('d', (1, 3), 474, 'm'); a.cumsum(axis=None)
+  NumPy: {"type": "numpy.matrix", "dtype": "dtype('float64')", "shape": "(1, 3)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": false}, "strides": "(8,)", "values": "[[-0.0, 5.748, 10000000005.748]]"}
+  port:  {"type": "numpy.matrix", "dtype": "dtype('float64')", "shape": "(1, 3)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": false}, "strides": "(8,)", "values": "[[-0.0, 5.748, 10000000000.0]]"}
+
+polyfromroots: last digits (1x)
+  a = mk('D', (3,), 923, 'sr'); np.polynomial.polynomial.polyfromroots(a)
+  NumPy: {"type": "numpy.ndarray", "dtype": "dtype('complex128')", "shape": "(4,)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": true}, "strides": "(16,)", "values": "[(-404.66375465000004+353.91316823j), (-53.56630300000001+18.720483j), (7.6...
+  port:  {"type": "numpy.ndarray", "dtype": "dtype('complex128')", "shape": "(4,)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": true}, "strides": "(16,)", "values": "[(-404.66375465000004+353.91316823j), (-53.566303+18.72048300000001j), (7.6...
+
+frexp: last digits (1x)
+  a = mk('q', (17,), 558, 'c'); b = mk('d', (17,), 321); c = mk('m8[h]', (17,), 285, 'M'); d = mk('?', (17,), 742, 'F'); np.frexp(a, out=(None, None), where=d)
+  NumPy: {"type": "builtins.tuple", "items": [{"type": "numpy.ndarray", "dtype": "dtype('float64')", "shape": "(17,)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": true}, "strides": "(8,)", "values": "[0.78125, 0.78125, 1.803e-321, 0.78125, -...
+  port:  {"type": "builtins.tuple", "items": [{"type": "numpy.ndarray", "dtype": "dtype('float64')", "shape": "(17,)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": true}, "strides": "(8,)", "values": "[0.78125, 0.78125, 0.0, 0.78125, 0.0, 0.0...
+
+dot: mask (1x)
+  a = mk('d', (2, 3, 4), 888, 'm'); b = mk('d', (2, 3, 4), 673, 'M'); c = mk('Q', (2, 3, 4), 167); a.dot(2.5, out=b)
+  NumPy: {"type": "numpy.ma.MaskedArray", "dtype": "dtype('float64')", "shape": "(2, 3, 4)", "flags": {"order": "10", "writeable": true, "aligned": true, "owndata": false}, "strides": "(96, 32, 8)", "mask": "[[[False, False, False, False], [False, False, False, False],... | changed {"b": {"type": "numpy.ma.MaskedArray", "dtype": "dtype('float64')", "shape": "(2, 3, 4)", "flags": {"order": "10", "writeable": true, "aligned": true, "owndata": false}, "strides": "(96, 32, 8)", "mask": "[[[False, False, False, False], [False, Fals...
+  port:  {"type": "numpy.ma.MaskedArray", "dtype": "dtype('float64')", "shape": "(2, 3, 4)", "flags": {"order": "10", "writeable": true, "aligned": true, "owndata": false}, "strides": "(96, 32, 8)", "mask": "[[[False, False, False, False], [False, False, True, False], ... | changed {"b": {"type": "numpy.ma.MaskedArray", "dtype": "dtype('float64')", "shape": "(2, 3, 4)", "flags": {"order": "10", "writeable": true, "aligned": true, "owndata": false}, "strides": "(96, 32, 8)", "mask": "[[[False, False, False, False], [False, Fals...
+
+astype: order of warnings (2x)
+  a = mk('D', (2, 2), 875, 'M'); a.astype('u1', copy=True)
+  NumPy: {"type": "numpy.ma.MaskedArray", "dtype": "dtype('uint8')", "shape": "(2, 2)", "flags": {"order": "10", "writeable": true, "aligned": true, "owndata": true}, "strides": "(2, 1)", "mask": "[[False, False], [True, True]]", "fill": "np.uint8(0)", "values": "[[4, ... | warnings ["ComplexWarning: Casting complex values to real discards the imaginary part", "RuntimeWarning: invalid value encountered in cast", "ComplexWarning: Casting complex values to real discards the imaginary part"]
+  port:  {"type": "numpy.ma.MaskedArray", "dtype": "dtype('uint8')", "shape": "(2, 2)", "flags": {"order": "10", "writeable": true, "aligned": true, "owndata": true}, "strides": "(2, 1)", "mask": "[[False, False], [True, True]]", "fill": "np.uint8(0)", "values": "[[4, ... | warnings ["ComplexWarning: Casting complex values to real discards the imaginary part", "ComplexWarning: Casting complex values to real discards the imaginary part", "RuntimeWarning: invalid value encountered in cast"]
+
+array: other error (26x)
+  np.array([], ndmax=2**62)
+  NumPy: OverflowError: Python int too large to convert to C int
+  port:  ValueError: integer won't fit into a C int
+
+setitem: other error (25x)
+  a = mk('d', (3, 4), 73, 'M'); b = mk('V4', (3, 4), 97); a[a > 0] = b
+  NumPy: TypeError: NumPy boolean array indexing assignment requires a 0 or 1-dimensional input, input has 2 dimensions
+  port:  ValueError: setting an array element with a sequence.
+
+bitwise_and.at: other error (4x)
+  a = mk('d', (4,), 338, 'M'); b = mk('U3', (3, 3), 815); np.bitwise_and.at(b, [0.0], a.T)
+  NumPy: TypeError: ufunc 'bitwise_and' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''
+  port:  IndexError: only integers, slices (`:`), ellipsis (`...`), numpy.newaxis (`None`) and integer or boolean arrays are valid indices
+
+bincount: other error (4x)
+  a = mk('d', (1, 1, 1), 490, 'bu'); np.bincount(a, minlength=2.0)
+  NumPy: ValueError: object too deep for desired array
+  port:  TypeError: 'float' object cannot be interpreted as an integer
+
+less_equal.reduce: other error (3x)
+  a = mk('q', (5,), 806); np.less_equal.reduce(a)
+  NumPy: UFuncTypeError: ufunc 'less_equal' did not contain a loop with signature matching types (<class 'numpy.dtypes.BoolDType'>, <class 'numpy.dtypes.LongLongDType'>) -> None
+  port:  TypeError: No loop matching the specified signature and casting was found for ufunc less_equal
+
+logaddexp.at: other error (3x)
+  a = mk('d', (1,), 736, 'c'); b = mk('q', (1,), 224); c = mk('i', (3, 4), 871, 'c'); np.logaddexp.at(a, b % 3, c)
+  NumPy: IndexError: index 1 is out of bounds for axis 0 with size 1
+  port:  ValueError: assignment destination is read-only
+
+gcd.at: other error (3x)
+  a = mk('q', (3,), 123, 's'); b = mk('f', (3,), 246, 'w'); c = mk('D', (3,), 689, 'w'); np.gcd.at(b, 1.0, c)
+  NumPy: UFuncTypeError: ufunc 'gcd' did not contain a loop with signature matching types (<class 'numpy.dtypes.Float32DType'>, <class 'numpy.dtypes.Complex128DType'>) -> None
+  port:  IndexError: only integers, slices (`:`), ellipsis (`...`), numpy.newaxis (`None`) and integer or boolean arrays are valid indices
+
+equal.reduce: other error (3x)
+  a = mk('d', (4,), 511); np.equal.reduce(a, axis=-1)
+  NumPy: UFuncTypeError: ufunc 'equal' did not contain a loop with signature matching types (<class 'numpy.dtypes.BoolDType'>, <class 'numpy.dtypes.Float64DType'>) -> None
+  port:  TypeError: No loop matching the specified signature and casting was found for ufunc equal
+
+less_equal.accumulate: other error (3x)
+  a = mk('D', (3,), 410); np.less_equal.accumulate(a)
+  NumPy: UFuncTypeError: ufunc 'less_equal' did not contain a loop with signature matching types (<class 'numpy.dtypes.BoolDType'>, <class 'numpy.dtypes.Complex128DType'>) -> None
+  port:  TypeError: No loop matching the specified signature and casting was found for ufunc less_equal
+
+not_equal.reduce: other error (2x)
+  a = mk('q', (4,), 236, 'c'); np.not_equal.reduce(a)
+  NumPy: UFuncTypeError: ufunc 'not_equal' did not contain a loop with signature matching types (<class 'numpy.dtypes.BoolDType'>, <class 'numpy.dtypes.LongLongDType'>) -> None
+  port:  TypeError: No loop matching the specified signature and casting was found for ufunc not_equal
+
+hypot.at: other error (2x)
+  a = mk('D', (4, 1), 985, 's'); b = mk('M8[s]', (4, 1), 649, 's'); c = mk('i', (1, 1), 14); np.hypot.at(b, [True, False, True], c)
+  NumPy: TypeError: ufunc 'hypot' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''
+  port:  IndexError: boolean index did not match indexed array along axis 0; size of axis is 4 but size of corresponding boolean axis is 3
+
+copysign.at: other error (2x)
+  a = mk('d', (1, 3), 237, 's'); b = mk('q', (1, 3), 61); np.copysign.at(b, [0.0], '12')
+  NumPy: TypeError: ufunc 'copysign' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''
+  port:  IndexError: only integers, slices (`:`), ellipsis (`...`), numpy.newaxis (`None`) and integer or boolean arrays are valid indices
+
+less.accumulate: other error (2x)
+  a = mk('d', (4, 1), 137, 'x'); np.less.accumulate(a)
+  NumPy: UFuncTypeError: ufunc 'less' did not contain a loop with signature matching types (<class 'numpy.dtypes.BoolDType'>, <class 'numpy.dtypes.Float64DType'>) -> None
+  port:  TypeError: No loop matching the specified signature and casting was found for ufunc less
+
+bitwise_or.at: other error (2x)
+  a = mk('Q', (4, 1), 538, 'bu'); b = mk('i', (3,), 863); np.bitwise_or.at(b, [0.0], a)
+  NumPy: TypeError: ufunc 'bitwise_or' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''
+  port:  IndexError: only integers, slices (`:`), ellipsis (`...`), numpy.newaxis (`None`) and integer or boolean arrays are valid indices
+
+greater_equal.accumulate: other error (2x)
+  a = mk('d', (1, 3), 699); np.greater_equal.accumulate(a)
+  NumPy: UFuncTypeError: ufunc 'greater_equal' did not contain a loop with signature matching types (<class 'numpy.dtypes.BoolDType'>, <class 'numpy.dtypes.Float64DType'>) -> None
+  port:  TypeError: No loop matching the specified signature and casting was found for ufunc greater_equal
+
+equal.accumulate: other error (2x)
+  a = mk('q', (1, 2), 632, 'M'); np.equal.accumulate(a)
+  NumPy: UFuncTypeError: ufunc 'equal' did not contain a loop with signature matching types (<class 'numpy.dtypes.BoolDType'>, <class 'numpy.dtypes.LongLongDType'>) -> None
+  port:  TypeError: No loop matching the specified signature and casting was found for ufunc equal
+
+less.reduce: other error (2x)
+  a = mk('d', (0,), 831, 'b'); np.less.reduce(a)
+  NumPy: UFuncTypeError: ufunc 'less' did not contain a loop with signature matching types (<class 'numpy.dtypes.BoolDType'>, <class 'numpy.dtypes.Float64DType'>) -> None
+  port:  TypeError: No loop matching the specified signature and casting was found for ufunc less
+
+heaviside.at: other error (2x)
+  a = mk('?', (4,), 320, 'w'); b = mk('D', (4,), 981, 'u'); c = mk('q', (4,), 63); np.heaviside.at(b, 1.0, c)
+  NumPy: TypeError: ufunc 'heaviside' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''
+  port:  IndexError: only integers, slices (`:`), ellipsis (`...`), numpy.newaxis (`None`) and integer or boolean arrays are valid indices
+
+divide.at: other error (2x)
+  a = mk('M8[D]', (1, 1, 1), 197, 'r'); b = mk('d', (0,), 808); c = mk('V4', (0,), 315, 'Fr'); np.divide.at(b, [0.0], c)
+  NumPy: TypeError: ufunc 'divide' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''
+  port:  IndexError: only integers, slices (`:`), ellipsis (`...`), numpy.newaxis (`None`) and integer or boolean arrays are valid indices
+
+greater.accumulate: other error (2x)
+  a = mk('d', (1, 1), 462, 'u'); np.greater.accumulate(a)
+  NumPy: UFuncTypeError: ufunc 'greater' did not contain a loop with signature matching types (<class 'numpy.dtypes.BoolDType'>, <class 'numpy.dtypes.Float64DType'>) -> None
+  port:  TypeError: No loop matching the specified signature and casting was found for ufunc greater
+
+bitwise_xor.at: other error (1x)
+  a = mk('q', (3,), 420); b = mk('D', (), 107, 'i'); c = mk('q', (1,), 103); d = mk('U3', (1,), 930, 'M'); np.bitwise_xor.at(b, c % 3, d)
+  NumPy: TypeError: ufunc 'bitwise_xor' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''
+  port:  IndexError: too many indices for array: array is 0-dimensional, but 1 were indexed
+
+floor_divide.at: other error (1x)
+  a = mk('?', (0,), 639, 'b'); b = mk('I', (2, 3), 773, 'm'); c = mk('m8[s]', (5,), 236, 'u'); np.floor_divide.at(b, [0.0], c)
+  NumPy: UFuncTypeError: ufunc 'floor_divide' cannot use operands with types dtype('uint32') and dtype('<m8[s]')
+  port:  IndexError: only integers, slices (`:`), ellipsis (`...`), numpy.newaxis (`None`) and integer or boolean arrays are valid indices
+
+argmax: other error (1x)
+  a = mk('?', (4, 1), 468, 'm'); b = mk('f', (2, 3), 239, 'r'); c = mk('V4', (1,), 710); a.argmax(out=c)
+  NumPy: TypeError: Cannot cast array data from dtype('V4') to dtype('int64') according to the rule 'safe'
+  port:  ValueError: output array does not match result of np.argmax.
+
+maximum.at: other error (1x)
+  a = mk('q', (1,), 810); b = mk('T', (1,), 178, 'r'); np.maximum.at(b, [0.0], a.T)
+  NumPy: UFuncTypeError: ufunc 'maximum' did not contain a loop with signature matching types (<class 'numpy.dtypes.StringDType'>, <class 'numpy.dtypes.LongLongDType'>) -> None
+  port:  IndexError: only integers, slices (`:`), ellipsis (`...`), numpy.newaxis (`None`) and integer or boolean arrays are valid indices
+
+broadcast_shapes: other error (1x)
+  a = mk('B', (40,), 121, 'bu'); b = mk('D', (40,), 179); c = mk('q', (40,), 912, 'r'); np.broadcast_shapes(a.tolist(), b, c)
+  NumPy: TypeError: 'numpy.complex128' object cannot be interpreted as an integer
+  port:  ValueError: array is too big; `arr.size * arr.dtype.itemsize` is larger than the maximum possible size.
+
+logical_or.at: other error (1x)
+  a = mk('d', (1, 1, 1), 663, 'r'); b = mk('f', (1, 1, 1), 546, 'w'); c = mk('q', (4,), 200); d = mk('T', (0, 3), 184); np.logical_or.at(b, c % 3, d)
+  NumPy: IndexError: index 1 is out of bounds for axis 0 with size 1
+  port:  ValueError: assignment destination is read-only
+
+less_equal.reduceat: other error (1x)
+  a = mk('m8[s]', (5,), 152); b = mk('q', (5,), 883); c = mk('U3', (1, 1, 1), 697, 'w'); d = mk('d', (1, 1, 1), 415); np.less_equal.reduceat(a, b % 3, out=None)
+  NumPy: UFuncTypeError: ufunc 'less_equal' did not contain a loop with signature matching types (<class 'numpy.dtypes.BoolDType'>, <class 'numpy.dtypes.TimeDelta64DType'>) -> None
+  port:  TypeError: No loop matching the specified signature and casting was found for ufunc less_equal
+
+float_power.at: other error (1x)
+  a = mk('i', (2,), 542, 'c'); b = mk('q', (2,), 631); c = mk('Q', (2,), 559, 'c'); np.float_power.at(a, b % 3, c)
+  NumPy: IndexError: index 2 is out of bounds for axis 0 with size 2
+  port:  ValueError: assignment destination is read-only
+
+isnat.at: other error (1x)
+  a = mk('q', (1,), 255, 'c'); b = mk('B', (1,), 444, 'sr'); np.isnat.at(b, [True, False, True])
+  NumPy: TypeError: ufunc 'isnat' is only defined for np.datetime64 and np.timedelta64.
+  port:  IndexError: boolean index did not match indexed array along axis 0; size of axis is 1 but size of corresponding boolean axis is 3
+
+true_divide.at: other error (1x)
+  a = mk('d', (1,), 113, 'bu'); b = mk('d', (1,), 864, 'c'); c = mk('q', (3, 3), 31); d = mk('f', (3, 3), 210, 'Fr'); np.true_divide.at(b, c % 3, d)
+  NumPy: IndexError: index 2 is out of bounds for axis 0 with size 1
+  port:  ValueError: assignment destination is read-only
+
+vdot: other error (1x)
+  a = mk('q', (1,), 275, 'c'); np.vdot(np.datetime64('2020-02-29'), a)
+  NumPy: TypeError: cannot conjugate non-numeric dtype
+  port:  AttributeError: 'datetime.date' object has no attribute 'conjugate'
+
+take: other error (1x)
+  a = mk('S3', (5,), 191); a.take(slice(1), axis=1)
+  NumPy: AxisError: axis 1 is out of bounds for array of dimension 1
+  port:  TypeError: int() argument must be a string, a bytes-like object or a real number, not 'slice'
+
+ma.arange: other error (1x)
+  np.ma.arange(2, step=2, dtype='M8[s]', fill_value='a')
+  NumPy: ValueError: arange requires both a start and a stop for NumPy datetime64 ranges
+  port:  TypeError: Cannot set fill value of string with array of dtype datetime64[s]
+
+bitwise_right_shift.at: other error (1x)
+  a = mk('d', (17,), 478, 'F'); b = mk('d', (17,), 429, 'F'); np.bitwise_right_shift.at(b, [0.0], a)
+  NumPy: TypeError: ufunc 'right_shift' not supported for the input types, and the inputs could not be safely coerced to any supported types according to the casting rule ''safe''
+  port:  IndexError: only integers, slices (`:`), ellipsis (`...`), numpy.newaxis (`None`) and integer or boolean arrays are valid indices
+
+searchsorted: other error (1x)
+  a = mk('f', (40,), 649, 'r'); a.searchsorted(np.datetime64('2020-02-29'))
+  NumPy: UFuncTypeError: ufunc 'greater' did not contain a loop with signature matching types (<class 'numpy.dtypes.DateTime64DType'>, <class 'numpy.dtypes._PyFloatDType'>) -> None
+  port:  TypeError: '<' not supported between instances of 'float' and 'datetime.date'
+
+logical_xor.at: other error (1x)
+  a = mk('D', (1,), 751, 'w'); b = mk('q', (1,), 768); c = mk('F', (1,), 338, 'Fr'); np.logical_xor.at(a, b % 3, c)
+  NumPy: IndexError: index 1 is out of bounds for axis 0 with size 1
+  port:  ValueError: assignment destination is read-only
+
+equal.reduceat: other error (1x)
+  a = mk('q', (3, 4), 80, 's'); np.equal.reduceat(a.tolist(), np.array([0, 1]), axis=-1)
+  NumPy: UFuncTypeError: ufunc 'equal' did not contain a loop with signature matching types (<class 'numpy.dtypes.BoolDType'>, <class 'numpy.dtypes.Int64DType'>) -> None
+  port:  TypeError: No loop matching the specified signature and casting was found for ufunc equal
+
+greater.reduce: other error (1x)
+  a = mk('f', (4,), 742, 'i'); np.greater.reduce(a)
+  NumPy: UFuncTypeError: ufunc 'greater' did not contain a loop with signature matching types (<class 'numpy.dtypes.BoolDType'>, <class 'numpy.dtypes.Float32DType'>) -> None
+  port:  TypeError: No loop matching the specified signature and casting was found for ufunc greater
+
+fmin.at: other error (1x)
+  a = mk('S3', (2,), 878, 'r'); b = mk('d', (1,), 101, 'w'); c = mk('i', (1,), 115, 'Fr'); np.fmin.at(b, [[0, 1], [1, 0]], c)
+  NumPy: IndexError: index 1 is out of bounds for axis 0 with size 1
+  port:  ValueError: assignment destination is read-only
+
+dot: other error (1x)
+  a = mk('T', (40,), 684); a.dot('abc')
+  NumPy: UFuncTypeError: ufunc 'multiply' did not contain a loop with signature matching types (<class 'numpy.dtypes.StringDType'>, <class 'numpy.dtypes.StringDType'>) -> None
+  port:  TypeError: Cannot cast scalar from dtype('<U3') to StringDType() according to the rule 'safe'
+
+ravel_multi_index: other error (1x)
+  a = mk('q', (3, 1), 559); np.ravel_multi_index(([], a % 3), (3, 4), order='A')
+  NumPy: ValueError: only 'C' or 'F' order is permitted
+  port:  TypeError: indices must be integral: the provided empty sequence was inferred as float. Wrap it with 'np.array(indices, dtype=np.intp)'
+
+greater_equal.reduce: other error (1x)
+  a = mk('d', (1, 1, 1, 2), 633, 'bu'); np.greater_equal.reduce(a, where=False)
+  NumPy: UFuncTypeError: ufunc 'greater_equal' did not contain a loop with signature matching types (<class 'numpy.dtypes.BoolDType'>, <class 'numpy.dtypes.Float64DType'>) -> None
+  port:  TypeError: No loop matching the specified signature and casting was found for ufunc greater_equal
+
+union1d: result instead of an error (2x)
+  a = mk('F', (4, 1), 856, 'm'); b = mk('q', (1, 1), 181, 'x'); np.union1d(a, b)
+  NumPy: ValueError: cannot copy from array of size 4 into an array of size 20
+  port:  {"type": "numpy.ndarray", "dtype": "dtype('complex128')", "shape": "(5,)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": true}, "strides": "(16,)", "values": "[(-7.03000020980835-1.6160000562667847j), (-2.5-9.154999732971191j), 0j, (1...
+
+take: result instead of an error (1x)
+  a = mk('I', (1, 3), 768, 'm'); b = mk('q', (1, 1), 521); c = mk('i', (1, 1), 133, 'Fr'); d = mk('D', (1, 1), 454); a.take(b % 3, out=b)
+  NumPy: ValueError: output array does not match result of ndarray.take
+  port:  {"type": "numpy.ndarray", "dtype": "dtype('int64')", "shape": "(1, 1)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": false}, "values": "[[4294967295]]"} | changed {"b": {"type": "numpy.ndarray", "dtype": "dtype('int64')", "shape": "(1, 1)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": false}, "values": "[[4294967295]]"}}
+
+fromstring: shape (1x)
+  np.fromstring('', bool, sep=', ', count=5)
+  NumPy: {"type": "numpy.ndarray", "dtype": "dtype('bool')", "shape": "(5,)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": true}, "strides": "(1,)", "values": "[True, True, True, True, True]"}
+  port:  {"type": "numpy.ndarray", "dtype": "dtype('bool')", "shape": "(0,)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": true}, "values": "[]"}
+
+fromstring: strides (1x)
+  np.fromstring('', bool, sep=', ', count=5)
+  NumPy: {"type": "numpy.ndarray", "dtype": "dtype('bool')", "shape": "(5,)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": true}, "strides": "(1,)", "values": "[True, True, True, True, True]"}
+  port:  {"type": "numpy.ndarray", "dtype": "dtype('bool')", "shape": "(0,)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": true}, "values": "[]"}
+
+dtype: strides (1x)
+  np.zeros(2, np.dtype('G'))
+  NumPy: {"type": "numpy.ndarray", "dtype": "dtype('complex256')", "shape": "(2,)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": true}, "strides": "(32,)", "values": "[np.clongdouble('0j'), np.clongdouble('0j')]"}
+  port:  {"type": "numpy.ndarray", "dtype": "dtype('complex128')", "shape": "(2,)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": true}, "strides": "(16,)", "values": "[np.clongdouble('0j'), np.clongdouble('0j')]"}
+
+correlate: type (2x)
+  a = mk('q', (1,), 471, 'i'); np.correlate(a, (1, 2))
+  NumPy: {"type": "numpy.ndarray", "dtype": "dtype('int64')", "shape": "(2,)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": true}, "strides": "(8,)", "values": "[-2, -1]"}
+  port:  {"type": "prelude.Info", "dtype": "dtype('int64')", "shape": "(2,)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": true}, "strides": "(8,)", "values": "[-2, -1]"}
+
+dot: type (1x)
+  a = mk('d', (1, 1), 423, 'x'); a.dot(True)
+  NumPy: {"type": "numpy.ndarray", "dtype": "dtype('float64')", "shape": "(1, 1)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": true}, "values": "[[nan]]"}
+  port:  {"type": "prelude.Sub", "dtype": "dtype('float64')", "shape": "(1, 1)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": true}, "values": "[[nan]]"}
+
+vdot: type (1x)
+  np.vdot(np.float32(1.5), np.timedelta64(3, 'h'))
+  NumPy: {"type": "numpy.timedelta64", "dtype": "dtype('<m8[h]')", "values": "np.timedelta64(4,'h')"}
+  port:  {"type": "datetime.timedelta", "values": "datetime.timedelta(seconds=16200)"}
+
+dtype: values (26x)
+  np.dtype('G')
+  NumPy: {"type": "numpy.dtypes.CLongDoubleDType", "values": "dtype('complex256')"}
+  port:  {"type": "numpy.dtypes.CLongDoubleDType", "values": "dtype('complex128')"}
+
+tobytes: values (3x)
+  a = mk('O', (2, 2), 354, 'bu'); a.tobytes()
+  NumPy: {"type": "builtins.bytes", "values": "b'\\xd0&3\\x01\\x00\\x00\\x00\\x00P\\x10m\\x81)\\x7f\\x00\\x00\\xd0&3\\x01\\x00\\x00\\x00\\x00P&3\\x01\\x00\\x00\\x00\\x00'"}
+  port:  {"type": "builtins.bytes", "values": "b'\\xd0&3\\x01\\x00\\x00\\x00\\x00pP\\xa8\\xd97\\x7f\\x00\\x00\\xd0&3\\x01\\x00\\x00\\x00\\x00P&3\\x01\\x00\\x00\\x00\\x00'"}
+
+scalar hash: values (3x)
+  a = mk('d', (), 73); hash(a[()])
+  NumPy: {"type": "builtins.int", "values": "8745093247983"}
+  port:  {"type": "builtins.int", "values": "8788080328611"}
+
+cumprod: values (2x)
+  a = mk('B', (1, 3), 225, 'm'); np.cumprod(a)
+  NumPy: {"type": "numpy.matrix", "dtype": "dtype('uint64')", "shape": "(1, 3)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": false}, "strides": "(8,)", "values": "[[2, 6, 1128]]"}
+  port:  {"type": "numpy.matrix", "dtype": "dtype('uint64')", "shape": "(1, 3)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": false}, "strides": "(8,)", "values": "[[2, 3, 188]]"}
+
+bytes: values (2x)
+  a = mk('O', (1,), 19, 'bu'); bytes(a)
+  NumPy: {"type": "builtins.bytes", "values": "b' \\x1d\\x15y)\\x7f\\x00\\x00'"}
+  port:  {"type": "builtins.bytes", "values": "b'`\\ru\\xd77\\x7f\\x00\\x00'"}
+
+fromstring: values (1x)
+  np.fromstring('', bool, sep=', ', count=5)
+  NumPy: {"type": "numpy.ndarray", "dtype": "dtype('bool')", "shape": "(5,)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": true}, "strides": "(1,)", "values": "[True, True, True, True, True]"}
+  port:  {"type": "numpy.ndarray", "dtype": "dtype('bool')", "shape": "(0,)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": true}, "values": "[]"}
+
+cumsum: values (1x)
+  a = mk('d', (2, 1), 886, 'm'); np.cumsum(a)
+  NumPy: {"type": "numpy.matrix", "dtype": "dtype('float64')", "shape": "(1, 2)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": false}, "strides": "(8,)", "values": "[[1e+300, 1e+300]]"}
+  port:  {"type": "numpy.matrix", "dtype": "dtype('float64')", "shape": "(1, 2)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": false}, "strides": "(8,)", "values": "[[1e+300, 1000.0]]"}
+
+matrix_power: values (1x)
+  a = mk('F', (2, 2, 2), 607, 'r'); np.linalg.matrix_power(a.tolist(), 5)
+  NumPy: {"type": "numpy.ndarray", "dtype": "dtype('complex128')", "shape": "(2, 2, 2)", "flags": {"order": "10", "writeable": true, "aligned": true, "owndata": true}, "strides": "(64, 32, 16)", "values": "[[[(nan+nanj), (nan+nanj)], [(nan+nanj), (nan+nanj)]], [[(-21.2... | warnings ["RuntimeWarning: invalid value encountered in matmul"]
+  port:  {"type": "numpy.ndarray", "dtype": "dtype('complex128')", "shape": "(2, 2, 2)", "flags": {"order": "10", "writeable": true, "aligned": true, "owndata": true}, "strides": "(64, 32, 16)", "values": "[[[(nan+nanj), (nan+nanj)], [(nan+nanj), (nan+nanj)]], [[(-21.2... | warnings ["RuntimeWarning: invalid value encountered in matmul"]
+
+cov: values (1x)
+  a = mk('D', (2, 3), 506, 's'); np.cov(a, ddof=5)
+  NumPy: {"type": "numpy.ndarray", "dtype": "dtype('complex128')", "shape": "(2, 2)", "flags": {"order": "10", "writeable": true, "aligned": true, "owndata": true}, "strides": "(32, 16)", "values": "[[(nan+nanj), (nan+nanj)], [(nan+nanj), (inf+infj)]]"} | warnings ["RuntimeWarning: invalid value encountered in divide", "RuntimeWarning: Degrees of freedom <= 0 for slice", "RuntimeWarning: invalid value encountered in subtract", "RuntimeWarning: divide by zero encountered in divide"]
+  port:  {"type": "numpy.ndarray", "dtype": "dtype('complex128')", "shape": "(2, 2)", "flags": {"order": "10", "writeable": true, "aligned": true, "owndata": true}, "strides": "(32, 16)", "values": "[[(nan+nanj), (nan+nanj)], [(nan+nanj), (inf+nanj)]]"} | warnings ["RuntimeWarning: invalid value encountered in divide", "RuntimeWarning: Degrees of freedom <= 0 for slice", "RuntimeWarning: invalid value encountered in subtract", "RuntimeWarning: divide by zero encountered in divide", "RuntimeWarning: invalid v...
+
+dumps: values (1x)
+  a = mk('i4,f8', (3, 1, 2), 408, 'Fr'); a.dumps()
+  NumPy: {"type": "builtins.bytes", "values": "b'\\x80\\x02cnumpy._core.multiarray\\n_reconstruct\\nq\\x00cnumpy\\nndarray\\nq\\x01K\\x00\\x85q\\x02c_codecs\\nencode\\nq\\x03X\\x01\\x00\\x00\\x00bq\\x04X\\x06\\x00\\x00\\x00latin1q\\x05\\x86q\\x06Rq\\x07\\x87q\\x08Rq\\t...
+  port:  {"type": "builtins.bytes", "values": "b'\\x80\\x02cnumpy._core.multiarray\\n_reconstruct\\nq\\x00cnumpy\\nndarray\\nq\\x01K\\x00\\x85q\\x02c_codecs\\nencode\\nq\\x03X\\x01\\x00\\x00\\x00bq\\x04X\\x06\\x00\\x00\\x00latin1q\\x05\\x86q\\x06Rq\\x07\\x87q\\x08Rq\\t...
+
+convolve: values (1x)
+  a = mk('D', (4,), 386, 'r'); b = mk('D', (4,), 191, 'Fr'); np.convolve(a, b)
+  NumPy: {"type": "numpy.ndarray", "dtype": "dtype('complex128')", "shape": "(7,)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": true}, "strides": "(16,)", "values": "[(22.020383-8.49572j), (-46.587976999999995-16.476516999999998j), (-231.174...
+  port:  {"type": "numpy.ndarray", "dtype": "dtype('complex128')", "shape": "(7,)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": true}, "strides": "(16,)", "values": "[(22.020383-8.49572j), (-46.587976999999995-16.476516999999994j), (-231.174...
+
+frexp: values (1x)
+  a = mk('q', (17,), 558, 'c'); b = mk('d', (17,), 321); c = mk('m8[h]', (17,), 285, 'M'); d = mk('?', (17,), 742, 'F'); np.frexp(a, out=(None, None), where=d)
+  NumPy: {"type": "builtins.tuple", "items": [{"type": "numpy.ndarray", "dtype": "dtype('float64')", "shape": "(17,)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": true}, "strides": "(8,)", "values": "[0.78125, 0.78125, 1.803e-321, 0.78125, -...
+  port:  {"type": "builtins.tuple", "items": [{"type": "numpy.ndarray", "dtype": "dtype('float64')", "shape": "(17,)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": true}, "strides": "(8,)", "values": "[0.78125, 0.78125, 0.0, 0.78125, 0.0, 0.0...
+
+setitem: warnings (87x)
+  a = mk('d', (2,), 246); b = mk('D', (3, 1, 2), 9); a[a > 0] = b
+  NumPy: TypeError: NumPy boolean array indexing assignment requires a 0 or 1-dimensional input, input has 3 dimensions
+  port:  TypeError: NumPy boolean array indexing assignment requires a 0 or 1-dimensional input, input has 3 dimensions | warnings ["ComplexWarning: Casting complex values to real discards the imaginary part"]
+
+put: warnings (5x)
+  a = mk('q', (3,), 87); b = mk('f', (3,), 38, 'M'); a.put(np.array([0, 1]), b)
+  NumPy: {"type": "builtins.NoneType", "values": "None"} | changed {"a": {"type": "numpy.ndarray", "dtype": "dtype('int64')", "shape": "(3,)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": false}, "strides": "(8,)", "values": "[-1, -8, 7]"}} | warnings ["RuntimeWarning: invalid value encou...
+  port:  {"type": "builtins.NoneType", "values": "None"} | changed {"a": {"type": "numpy.ndarray", "dtype": "dtype('int64')", "shape": "(3,)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": false}, "strides": "(8,)", "values": "[-1, -8, 7]"}}
+
+setfield: warnings (2x)
+  a = mk('d', (1,), 920, 'M'); b = mk('D', (3, 3), 534, 'F'); a.setfield(b, 'u1', 0)
+  NumPy: ValueError: could not broadcast input array from shape (3,3) into shape (1,) | warnings ["RuntimeWarning: invalid value encountered in cast"]
+  port:  ValueError: could not broadcast input array from shape (3,3) into shape (1,)
+
+indices: warnings (2x)
+  np.indices((3,), dtype='m8', sparse=1)
+  NumPy: {"type": "builtins.tuple", "items": [{"type": "numpy.ndarray", "dtype": "dtype('<m8')", "shape": "(3,)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": false}, "strides": "(8,)", "values": "[0, 1, 2]"}]} | warnings ["DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead."]
+  port:  {"type": "builtins.tuple", "items": [{"type": "numpy.ndarray", "dtype": "dtype('<m8')", "shape": "(3,)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": false}, "strides": "(8,)", "values": "[0, 1, 2]"}]} | warnings ["DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.", "DeprecationWarning: The 'gene...
+
+fabs: warnings (2x)
+  a = mk('b', (40,), 377, 'M'); np.fabs(a)
+  NumPy: {"type": "numpy.ma.MaskedArray", "dtype": "dtype('float16')", "shape": "(40,)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": false}, "strides": "(2,)", "mask": "[False, True, False, True, True, True, True, False, True, True, False, F... | warnings ["RuntimeWarning: overflow encountered in cast", "RuntimeWarning: overflow encountered in cast"]
+  port:  {"type": "numpy.ma.MaskedArray", "dtype": "dtype('float16')", "shape": "(40,)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": false}, "strides": "(2,)", "mask": "[False, True, False, True, True, True, True, False, True, True, False, F... | warnings ["RuntimeWarning: overflow encountered in cast"]
+
+ma.put: warnings (1x)
+  a = mk('D', (4,), 409, 'M'); b = mk('b', (4,), 86, 's'); c = mk('q', (1,), 273); np.ma.put(b, c % 3, a)
+  NumPy: {"type": "builtins.NoneType", "values": "None"} | changed {"b": {"type": "numpy.ndarray", "dtype": "dtype('int8')", "shape": "(4,)", "flags": {"order": "00", "writeable": true, "aligned": true, "owndata": false}, "strides": "(2,)", "values": "[0, 126, -1, 126]"}} | warnings ["ComplexWarning: Casting comple...
+  port:  {"type": "builtins.NoneType", "values": "None"} | changed {"b": {"type": "numpy.ndarray", "dtype": "dtype('int8')", "shape": "(4,)", "flags": {"order": "00", "writeable": true, "aligned": true, "owndata": false}, "strides": "(2,)", "values": "[0, 126, -1, 126]"}} | warnings ["ComplexWarning: Casting comple...
+
+logaddexp2: warnings (1x)
+  a = mk('?', (3,), 736, 'i'); b = mk('b', (3,), 745, 'M'); np.logaddexp2(a, b)
+  NumPy: {"type": "numpy.ma.MaskedArray", "dtype": "dtype('float16')", "shape": "(3,)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": false}, "strides": "(2,)", "mask": "[False, False, False]", "fill": "np.float16(inf)", "values": "[126.0, 59.... | warnings ["RuntimeWarning: overflow encountered in cast", "RuntimeWarning: overflow encountered in cast"]
+  port:  {"type": "numpy.ma.MaskedArray", "dtype": "dtype('float16')", "shape": "(3,)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": false}, "strides": "(2,)", "mask": "[False, False, False]", "fill": "np.float16(inf)", "values": "[126.0, 59.... | warnings ["RuntimeWarning: overflow encountered in cast"]
+
+ma.arange: warnings (1x)
+  a = mk('D', (1,), 871, 'M'); np.ma.arange(1, step=3, dtype='m8')
+  NumPy: {"type": "numpy.ma.MaskedArray", "dtype": "dtype('<m8')", "shape": "(1,)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": false}, "mask": "[False]", "fill": "np.str_('?')", "values": "[0]"} | warnings ["DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.", "DeprecationWarning: The 'gene...
+  port:  {"type": "numpy.ma.MaskedArray", "dtype": "dtype('<m8')", "shape": "(1,)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": false}, "mask": "[False]", "fill": "np.str_('?')", "values": "[0]"} | warnings ["DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.", "DeprecationWarning: The 'gene...
+
+angle: warnings (1x)
+  a = mk('b', (3,), 768, 'M'); np.angle(a)
+  NumPy: {"type": "numpy.ma.MaskedArray", "dtype": "dtype('float16')", "shape": "(3,)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": false}, "strides": "(2,)", "mask": "[False, False, False]", "fill": "np.float16(inf)", "values": "[0.0, 0.0, ... | warnings ["RuntimeWarning: overflow encountered in cast", "RuntimeWarning: overflow encountered in cast"]
+  port:  {"type": "numpy.ma.MaskedArray", "dtype": "dtype('float16')", "shape": "(3,)", "flags": {"order": "11", "writeable": true, "aligned": true, "owndata": false}, "strides": "(2,)", "mask": "[False, False, False]", "fill": "np.float16(inf)", "values": "[0.0, 0.0, ... | warnings ["RuntimeWarning: overflow encountered in cast"]
+
+fromfunction: warnings (1x)
+  np.fromfunction(lambda i, j: 1, (2,), dtype='m8')
+  NumPy: TypeError: <lambda>() missing 1 required positional argument: 'j' | warnings ["DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead."]
+  port:  TypeError: <lambda>() missing 1 required positional argument: 'j' | warnings ["DeprecationWarning: The 'generic' unit for NumPy timedelta is deprecated, and will raise an error in the future. This includes implicit conversion of bare integers (e.g. `+ 1`). Please use a specific unit instead.", "DeprecationWarning: The 'gene...

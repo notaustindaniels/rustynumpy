@@ -1,0 +1,7 @@
+# X-api: numpy.fft  (crates/fft/src/{lib,transforms,helper}.rs, gufuncs)
+
+Names: `names.py X-api`. Sources: `fft/_pocketfft.py`, `fft/_pocketfft_umath.cpp`, `fft/_helper.py`. Kernels: `rustynumpy_math::fft` (K-fft, a port of pocketfft C++; read its notes).
+* gufuncs `fft ifft rfft_n_even rfft_n_odd irfft` with signatures `(n),()->(m)` and types for float/double/longdouble (g = d here), the plan cache, `copy_input` padding/truncation, loops over several transforms (NumPy uses pocketfft's own multi-lane code? check `fft_loop`: results must be bit-exact per lane).
+* `_raw_fft` rules: `n` errors "Invalid number of FFT data points (%d) specified.", `norm` ("backward", "ortho", "forward", errors `Invalid norm value %s; should be "backward", "ortho" or "forward".`), factor computed in the real dtype, `out` checks, dtype handling (float16 -> complex64? see `_pocketfft.py`; ints -> complex128), `axis` errors, `hfft/ihfft` with conjugation, `rfftn/irfftn` axis order, `_cook_nd_args` with the deprecations of `s` with `axes=None` and None entries, repeated axes, `fftshift/ifftshift/fftfreq/rfftfreq` (integer n check).
+* Speed: 1-d 2^20 complex and 1000x1000 2-d within 1.2x of NumPy; many short transforms at NumPy's speed.
+Golden: all functions x n (1..40, primes, 1000, 4096) x dtypes x norm x axes x padding, bit-exact; `out`; errors. Tests to mine: fft/tests/test_pocketfft.py, test_helper.py.

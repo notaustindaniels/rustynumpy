@@ -1,0 +1,31 @@
+#!/bin/bash
+# Judge the Python extension of the current worktree with NumPy's own tests.
+#
+#   accept [--debug] [--no-build] [--all] PATH...
+#
+# Builds the extension (profile fastrel; --debug: with overflow checks and debug assertions, slow),
+# assembles build/python/numpy and runs the given tests with two processes. PATH is a path below
+# numpy/, optionally with a class or function: _core/tests/test_dtype.py, _core/tests/test_dtype.py::TestBuiltin.
+# Prints what differs from real NumPy, the most frequent errors, and where all outcomes are. Waits for a slot of the build queue.
+S=/tmp/claude-0/s/451962231063/scratchpad
+top=$(git rev-parse --show-toplevel) || exit 2; cd "$top" || exit 2
+profile=fastrel; build=1; only=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --debug) profile=debug;; --no-build) build=;; --all) all=1;;
+    -*) echo "unknown option $1"; exit 2;;
+    *) only+=(--only "$1");;
+  esac; shift
+done
+[ ${#only[@]} = 0 ] && [ -z "$all" ] && { sed -n 2,11p "$0"; exit 2; }
+target=${CARGO_TARGET_DIR:-$top/target}
+if [ -n "$build" ]; then
+  if [ $profile = debug ]; then flags=(); else flags=(--profile $profile); fi
+  $S/bin/cargo build "${flags[@]}" -p rustynumpy-python 2>&1 | grep -E "^(warning|error)|^ +-->|Finished" | tail -40
+  [ "${PIPESTATUS[0]}" = 0 ] || { echo "the build failed"; exit 1; }
+fi
+$S/pyenv/bin/python tools/python/assemble.py --lib "$target/$profile/lib_rustynumpy.so" > /dev/null || exit 1
+mkdir -p $S/accept; out=$S/accept/$(basename "$top")
+export PYTHONPATH=$top/build/python OMP_NUM_THREADS=2
+CARGO_REAL=$S/bin/in-slot $S/bin/cargo run timeout 3000 $S/pyenv/bin/python tools/acceptance/run.py -n ${ACCEPT_JOBS:-2} --timeout 300 --save "$out" "${only[@]}"
+e=$?; echo "all outcomes: $out, errors: $out.reasons"; [ -r $S/news/accept.md ] && sed "s|\$S|$S|g" $S/news/accept.md; exit $e

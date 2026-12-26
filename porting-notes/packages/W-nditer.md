@@ -1,0 +1,18 @@
+# W-nditer: iterators  (crates/core/src/iter/)
+
+Names: `names.py W-nditer`: `nditer`, `nested_iters`, `broadcast`, `flatiter`, `lib.Arrayterator`; `ndindex`/`ndenumerate` exist in `core::array`.
+Sources: `multiarray/nditer_constr.c`, `nditer_api.c`, `nditer_templ.c.src`, `nditer_pywrap.c`, `nditer_impl.h`, `multiarray/iterators.c` (flatiter, broadcast/multi-iterator, neighbourhood iterator is only used by tests in `_multiarray_tests`: port it too, small), `lib/_arrayterator_impl.py`.
+* `NdIter` is a faithful port, because its visible behaviour is tested in detail: flags (`c_index f_index multi_index external_loop common_dtype refs_ok reduce_ok ranged buffered growinner delay_bufalloc copy_if_overlap zerosize_ok`), op_flags (`readonly writeonly readwrite no_broadcast contig aligned nbo copy updateifcopy allocate no_subtype arraymask writemasked virtual overlap_assume_elementwise`),
+  `op_dtypes`, `order`, `casting`, `op_axes` (with -1, newaxis, reduction markers), `itershape`, `buffersize`. Axis sorting, coalescing, flipping of negative strides, `K` order for allocated outputs, reduction double loop in buffered mode with the 2.x buffer setup (core size, outer size), casting and copy/write-back of operands, masked writes, `copy_if_overlap` analysis.
+* State API: `iternext, finished, value(s) as NdArray views, operands, index, multi_index, iterindex, iterrange, itersize, shape, ndim, nop, dtypes, itviews, has_*; reset, copy, close, enable_external_loop, remove_axis, remove_multi_index, debug_print` (exact text of `NpyIter_DebugPrint`). Errors with NumPy's messages, in its order.
+  `NdIter` owns clones of its operands, is `'static`, holds buffers in `Storage` (values returned by `value()` may outlive the iterator), write-back happens on `close`/drop, no lock is held while casts run foreign code. Values are views of the current element(s); without `external_loop` they are 0-d.
+* `nested_iters`, `Broadcast` (shape, index, numiter, iters, size, nd, reset, up to 64 arrays, error "shape mismatch: objects cannot be broadcast to a single shape.  Mismatch is between arg %d with shape %S and arg %d with shape %S."), `FlatIter` (`coords`, `index`, `base`, item/slice/fancy get and set, iteration, comparison is Python's part, `__array__` semantic: copy or view), `Arrayterator`.
+* The ufunc engine does not use `NdIter`; do not slow it down with changes to shared types.
+* Performance: a loop over 1e6 elements with `external_loop, buffered` near NumPy; construction of a simple two-operand iterator <= 1.5x NumPy.
+Golden: random operand sets (0..4 dimensions, broadcasting, orders, negative strides, dtypes, buffered or not, reductions through op_axes) recording the sequence of values, indices, chunk sizes, allocated outputs and errors; all flag conflicts. Tests to mine: test_nditer.py (all 3,500 lines), test_indexing.py/test_multiarray.py (TestFlat, flatiter), test_numeric.py (TestBroadcast), test_mem_overlap.py (nditer), lib test_arrayterator.py.
+
+## State on 26 December and open points that others left for you
+* The buffered iterator inside the ufunc engine (crates/core/src/ufunc/buffer.rs, crates/core/src/strided.rs) already ports NumPy's order of axes, buffer sizes and the double loop of reductions: read it before you write yours, and share what is the same.
+* Package Y6 (Python objects `nditer`, `nested_iters`, `broadcast`, `flatiter`) waits for your public types: settle and commit their signatures early, with documentation, and finish the inside afterwards. Neighbourhood iterators are needed by
+  `_multiarray_tests` (package Y-helpers).
+* `a.flat[...]` with every kind of index, get and set (`crates/core/src/index/advanced/` has the machinery for index arrays and masks).

@@ -1,0 +1,79 @@
+--- a/crates/python/src/array/attributes.rs
++++ b/crates/python/src/array/attributes.rs
+@@ -282,6 +282,7 @@
+     if source.size() == 0 || dest.size() == 0 {
+         return Ok(());
+     }
++    dest.dtype().check_fields_copyswap().or_raise()?;
+     // NumPy asks for a source in Fortran order here, which is a copy if it is in another one.
+     let copied = dest.is_f_contiguous() && !source.is_f_contiguous();
+     if !copied && arrays_overlap(&source, &dest) {
+--- a/crates/python/src/coerce/arange.rs
++++ b/crates/python/src/coerce/arange.rs
+@@ -7,7 +7,7 @@
+ use rustynumpy_core::args::{MAXDIMS, Order};
+ use rustynumpy_core::array::NdArray;
+ use rustynumpy_core::create::{self, ArangeOpts};
+-use rustynumpy_core::dtype::{DType, TypeNum, promote_types};
++use rustynumpy_core::dtype::{DType, DTypeClass, TypeNum, promote_types};
+ 
+ use super::{Request, discover::discover, operand};
+ use crate::array;
+@@ -29,7 +29,9 @@
+         None => (number(0)?, start),
+     };
+     let given = [Some(start), stop, step].into_iter().flatten();
+-    if given.clone().all(is_simple) {
++    // User dtypes convert the objects themselves.
++    let to_user = dtype.as_ref().is_some_and(|dtype| dtype.num() == TypeNum::User);
++    if given.clone().all(is_simple) && !to_user {
+         let arrays = [&first, last, &step_or_one].map(array::is_array);
+         let opts = ArangeOpts { dtype, arrays, ..Default::default() };
+         return create::arange_with(
+@@ -51,7 +53,7 @@
+     };
+     let native = dtype.to_native();
+     let num = native.num();
+-    if !(num.is_bool() || num.is_number() || num == TypeNum::Object) {
++    if !(num.is_bool() || num.is_number() || num == TypeNum::Object || has_fill(&native)) {
+         return Err(PyTypeError::new_err(format!(
+             "arange() not supported for inputs with DType {}.",
+             dtype.class()
+@@ -87,6 +89,11 @@
+     }
+ }
+ 
++/// Does a user dtype have its own way to continue a sequence?
++fn has_fill(dtype: &DType) -> bool {
++    matches!(dtype.class(), DTypeClass::User(class) if class.get().fill().is_some())
++}
++
+ /// Is it a number or an array of numbers, with which the core calculates like Python?
+ fn is_simple(value: &Object<'_>) -> bool {
+     if let Some(array) = array::extract(value) {
+--- a/crates/core/src/create/arange.rs
++++ b/crates/core/src/create/arange.rs
+@@ -125,12 +125,21 @@
+     if out.ndim() != 1 || !out.is_c_contiguous() || !out.dtype().is_native() {
+         crate::bail!(Runtime, "only arrays that `arange` makes can be continued");
+     }
+-    if !(num.is_bool() || num.is_number() || num == TypeNum::Object) {
++    let user_fill = match out.dtype().class() {
++        DTypeClass::User(class) => class.get().fill(),
++        _ => None,
++    };
++    if !(num.is_bool() || num.is_number() || num == TypeNum::Object || user_fill.is_some()) {
+         crate::bail!(Type, "arange() not supported for inputs with DType {}.", out.dtype().class());
+     }
+     if out.size() > 2 {
+         // SAFETY: the elements lie next to each other, and the first two are written.
+-        unsafe { fill(num, out.data_ptr(), out.size())? };
++        unsafe {
++            match user_fill {
++                Some(fill) => fill(out.dtype(), out.data_ptr(), out.size())?,
++                None => fill(num, out.data_ptr(), out.size())?,
++            }
++        }
+     }
+     Ok(())
+ }

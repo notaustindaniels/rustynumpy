@@ -1,0 +1,12 @@
+# F-ops: element operations for sorting, searching and truth  (crates/core/src/dtype_ops.rs, a directory if needed)
+
+Sources: `arraytypes.c.src` (compare, nonzero, argmax, argmin, copyswap, fillwithscalar, dot is not yours), `argfunc.dispatch.cpp`/`.c.src` (vectorised argmax/argmin), `dtypemeta.c`, `stringdtype/dtype.c` (compare, nonzero, argmax), `multiarray/number.c`/`convert.c` where they define truth, `common/npy_sort.h.src` + `crate::sorting` keys only for reference.
+Fill in `dtype_ops(&DType) -> DTypeOps` for every dtype and byte order:
+* compare (NaN last, complex order with NaN parts as NumPy, NaT last, S/U comparison incl. NULs and byte-swapped U, void: field by field, plain void by memcmp, subarrays, objects via `ObjectRuntime::compare` with NumPy's `<` then `>` protocol and None rules, StringDType with NA rules), exactly what `np.sort` relies on.
+* nonzero for each (strings: what 2.5.3 calls true: read `STRING_nonzero`/`UNICODE_nonzero`; void: any field true / any byte; datetime NaT; -0.0; half NaN; objects `is_true`; StringDType).
+* argmax/argmin: first extremum, NaN/NaT handling, complex, strings, objects, bool with early exit; vectorised paths for contiguous numbers (`loops::kernel::select` style multi-level code) at no less than half of NumPy's speed at 1e4 elements.
+* Unaligned and swapped elements everywhere. User dtypes forward to `UserDType::ops`. Missing operations are `None` and callers raise NumPy's error; provide the error constructors here with NumPy's texts ("data type not ordered", "type does not have compare function", "no sort function for this type"? read the source for the exact ones).
+* Convenience layer others will use: `sort_order(&DType) -> Option<...>`, `is_true(a: &NdArray element ptr)`, `any_nonzero(ptr, stride, n)`, `count_nonzero_run(ptr, stride, n)` with the fast bool paths of `count_boolean_trues`/`count_nonzero_int` (W-index uses them), `elements_equal`.
+* Memory rules: comparisons of objects may run arbitrary code: operands must be kept alive by the callee (`ObjectRef::load`).
+Tests: golden records at the kernel level plus array-level ones once available: `np.sort`, `np.argmax`, `np.nonzero`, `np.lexsort` results on tricky values reveal compare/nonzero/argmax of NumPy; test_multiarray.py (TestArgmaxArgminCommon, TestArgmax, TestArgmin, TestNonzeroAndTrue...), test_item_selection. Miri for the pointer code.
+This package is small: finish it carefully and quickly, others wait for it.

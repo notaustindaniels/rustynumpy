@@ -1,0 +1,8 @@
+#!/bin/bash
+# Compare random calls of the extension that `accept` (or tools/python/assemble.py) has put into build/python of the current worktree
+# with real NumPy. Options as for tools/fuzz/run.py: --only TEXT (part of a function name, `.at`, `getitem`, `setitem`, `random.`, `ma.`,
+# `scalar`, `dtype`, ...), --count N (default 5000), --seed N, --show N, --save FILE. Uses the published version of the program.
+S=/tmp/claude-0/s/451962231063/scratchpad; top=$(git rev-parse --show-toplevel) || exit 2
+[ -d "$top/build/python/numpy" ] || { echo "no $top/build/python: run $S/bin/accept first"; exit 2; }
+args=("$@"); [[ " $* " == *" --count "* ]] || args+=(--count 5000)
+cd "$top" && CARGO_REAL=$S/bin/in-slot exec $S/bin/cargo run timeout 900 $S/pyenv/bin/python /home/user/rustynumpy/tools/fuzz/run.py --port "$top/build/python" "${args[@]}"

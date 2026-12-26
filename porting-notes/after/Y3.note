@@ -1,0 +1,2 @@
+If F-object is in `full` already: module/multiarray_umath.rs has to register `hooks::DISCOVER_DTYPE.set(crate::coerce::scalar::dtype_of)`.
+If Y-helpers is in `full` already (file /tmp/claude-0/s/451962231063/scratchpad/merged/Y-helpers): apply /tmp/claude-0/s/451962231063/scratchpad/packages/patches/Y3.patch with it (corrupt_or_fix_bufferinfo for numpy.void scalars). It is a diff against refs/porting/joined, so place hunks by hand where `git apply --3way` fails; then remove the matching `# late: needs Y3` in crates/python/tests/test_testmods_*.py.

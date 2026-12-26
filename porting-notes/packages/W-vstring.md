@@ -1,0 +1,18 @@
+# W-vstring: StringDType  (crates/core/src/strings/vstring/, cast/vstring.rs)
+
+Sources: `multiarray/stringdtype/{dtype.c,casts.cpp,static_string.c,utf8_utils.c}`, `umath/stringdtype_ufuncs.cpp`, `_core/strings.py` (StringDType branches), `multiarray/item_selection.c`/`argfunc` uses (sort, argmax through `dtype_ops`), `multiarray/array_coercion.c` parts for StringDType.
+Elements are 16 bytes and own their text (strings/vstring/element.rs, already there; no arena: nothing NumPy exposes depends on it). `VStringParams { na, no_coerce }`; NA semantics: NaN-like (`NaKind::Nan`), string-like (`Str`: used as that string), other (`Other`: errors in most functions).
+* dtype functions: common dtype/instance (na_object merging: "Cannot find a compatible null string value for null strings '%s' and '%s'"), comparison and hashing of instances, `repr`, setitem/getitem with `coerce` ("StringDType only allows string data when string coercion is disabled."), nonzero (empty false; NaN-like NA true), compare for sort (NA sorts last; error for other NA kinds: "Cannot compare null this is not a nan-like value"), argmax/argmin, fill, clear, `dtype_ops` hooks.
+* casts (`cast/vstring.rs`): to and from every dtype: strings S/U (invalid UTF-8, non-ASCII to S error), bool, all ints (parsing rules and error text), floats/complex (shortest repr, parsing incl. "nan", "inf"), datetimes/timedeltas ("NaT"), void, StringDType with other parameters; casting levels; `Element::store` when source and target may be the same.
+* ufunc loops: all of stringdtype_ufuncs.cpp: comparisons, maximum/minimum, add (with str and S/U operands via promoters), multiply by ints, isnan, str_len, the is* family, find/rfind/index/rindex/count (code point indices), startswith/endswith, strip family, replace, expandtabs, center/ljust/rjust, zfill, partition/rpartition, slice, encode/decode paths, reductions (`add.reduce`, `np.max`), each with NA rules and exact error texts ("Cannot add null that is not a nan-like value", ...).
+  In-place operations where output and input elements are the same memory must work (buffered element first, then store).
+* Memory safety of element ownership is yours: buffers of the ufunc engine, partial failure, structured dtypes that contain StringDType fields, `realloc`-like growth: Miri tests with small arrays, no leaks.
+Golden: like W-strings.md with StringDType arrays, mixed with S/U/str scalars, all NA kinds, long strings (> 15 bytes, > 255 bytes), casts in both directions for all dtypes. Tests to mine: test_stringdtype.py (all), test_strings.py (dt = "T"), test_casting_unittests.py (StringDType), test_multiarray/test_sort parts with StringDType.
+
+## State on 26 December and open points that others left for you
+* `/tmp/claude-0/s/451962231063/scratchpad/bin/debts.py | grep W-vstring` lists every remark about your package. The tests that wait for you: `grep -rn "late: needs W-vstring" crates/*/tests`; enable all, also those in crates/python/tests
+  (`$S/bin/cargo build -p rustynumpy-python`, `python tools/python/assemble.py`, `python -m pytest -q -n 2 crates/python/tests` with $S/pyenv/bin/python).
+* Lists as elements of StringDType arrays are NotImplementedError today; conversions of numbers, dates and objects to StringDType during array creation, assignment and `searchsorted` wait for your casts; float to StringDType follows the legacy print modes
+  (`printing::casts_to_variable_width_strings`).
+* W-strings is being written at the same time (S and U dtypes, crates/core/src/strings/): agree with its registration of ufuncs. It owns the rows for S/U, you own those for T and the mixed ones.
+* `Scalar::VString(None)` does not know the missing-value object of its dtype; printing needs it from the array.

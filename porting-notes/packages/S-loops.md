@@ -1,0 +1,6 @@
+# S-loops: memory safety of the core crate, part 2: ufuncs, casts, reductions, strings, dates, objects, sorting
+
+Read SOUND.md. Area: `crates/core/src/{ufunc,loops,cast,linear,sorting,strings,datetime,object,printing,pytext,einsum*}` and the kernels they call in `crates/math/src` (sorting, vector code with `std::arch`, dragon4, parallel).
+Questions, among others: overlap of inputs, outputs and `where=` masks (partial overlap, same start with another stride, reversed), buffered loops with items of size 0, outputs that broadcast, reductions with `initial=`, `out=` and `where=`, `reduceat` with indices at the ends, `ufunc.at` with changing indices, gufuncs with core dimensions of 0 or
+with core strides of 0; casts of a user dtype that fails in the middle; object loops: a Python callback that releases the operands, resizes the array, raises, or calls the same ufunc again; ownership of references when a loop fails half way (leaks are defects, double drops are worse); StringDType: packed strings of another array's allocator, elements read after the arena
+was freed or grown, threads, `NA` values; panics in the middle of a loop while memory is half initialised; comparison functions that lie (sorts must stay in bounds); `parallel.rs`: lifetimes of borrowed data in worker threads, panics in a worker, `fork`.

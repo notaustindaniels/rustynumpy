@@ -1,0 +1,1 @@
+the test `reductions` in crates/core/tests/arith_ext/main.rs waits for this package and is only a placeholder: replace its body with the code in /tmp/claude-0/s/451962231063/scratchpad/tmp/W-arith-b/reductions.rs (written by the author of these loops), remove the `ignore`, and run it.

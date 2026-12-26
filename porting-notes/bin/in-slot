@@ -1,0 +1,3 @@
+#!/bin/bash
+# For CARGO_REAL: the queue script runs any other command in a slot: CARGO_REAL=.../in-slot cargo run COMMAND...
+shift; exec "$@"

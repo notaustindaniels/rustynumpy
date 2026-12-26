@@ -1,0 +1,64 @@
+--- a/crates/core/src/linear/ufuncs/mod.rs
++++ b/crates/core/src/linear/ufuncs/mod.rs
+@@ -5,7 +5,7 @@
+ mod object;
+ mod sums;
+ 
+-use crate::dtype::TypeNum;
++use crate::dtype::{DType, DTypeClass, DotKernels, TypeNum};
+ use crate::element::{c64, c128, f16};
+ use crate::error::Result;
+ use crate::loops::kernel::select;
+@@ -87,7 +87,7 @@
+ }
+ 
+ /// The loops of a dtype, or `None` if it has no `dot`, like strings and `datetime64`.
+-pub(super) fn dot_loops(num: TypeNum) -> Option<DotLoops> {
++pub(super) fn dot_loops(dtype: &DType) -> Option<DotLoops> {
+     macro_rules! plain {
+         ($t:ty) => {
+             DotLoops {
+@@ -114,7 +114,11 @@
+             }
+         };
+     }
+-    Some(match num {
++    if let DTypeClass::User(class) = dtype.class() {
++        let DotKernels { dot, matrix } = class.get().dot()?;
++        return Some(DotLoops { dot, vdot: dot, matrix, correlate: dot, blas: None });
++    }
++    Some(match dtype.num() {
+         TypeNum::Bool => plain!(bool),
+         TypeNum::Byte => plain!(i8),
+         TypeNum::UByte => plain!(u8),
+--- a/crates/core/src/linear/products/mod.rs
++++ b/crates/core/src/linear/products/mod.rs
+@@ -87,7 +87,7 @@
+     let b = b.reshape(a.size())?;
+     // SAFETY: the loop writes the only element.
+     let out = unsafe { NdArray::uninit((), &dtype, Order::C)? };
+-    let Some(loops) = dot_loops(dtype.num()) else {
++    let Some(loops) = dot_loops(&dtype) else {
+         bail!(Value, "function not available for this data type");
+     };
+     let steps = [0, 0, 0, a.strides()[0], b.strides()[0]];
+@@ -128,7 +128,7 @@
+ 
+ /// The dot product of two aligned arrays of the same dtype (`PyArray_MatrixProduct2`).
+ fn product(a: &NdArray, b: &NdArray, dtype: &DType, out: Option<&NdArray>) -> Result<NdArray> {
+-    let loops = dot_loops(dtype.num());
++    let loops = dot_loops(dtype);
+     if let Some(loops) = loops
+         && loops.blas.is_some()
+         && a.ndim() <= 2
+--- a/crates/core/src/linear/products/correlate.rs
++++ b/crates/core/src/linear/products/correlate.rs
+@@ -172,7 +172,7 @@
+     let middle = a.size() - n + 1;
+     // SAFETY: the loops below write every element.
+     let out = unsafe { NdArray::uninit(left + middle + right, &dtype, Order::C)? };
+-    let Some(loops) = dot_loops(dtype.num()) else {
++    let Some(loops) = dot_loops(&dtype) else {
+         bail!(Value, "function not available for this data type");
+     };
+ 

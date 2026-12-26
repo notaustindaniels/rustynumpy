@@ -1,0 +1,1 @@
+If F-object is in `full` already: in create/mod.rs keep `pub use arange::divide as python_divide` and the pub on `divide` (X-api) as well as F-object's `scalar_arithmetic`; F-object's manip/grids.rs needs `python_subtract`.

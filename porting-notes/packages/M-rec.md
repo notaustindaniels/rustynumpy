@@ -1,0 +1,7 @@
+# M-rec: record arrays and structured helpers  (crates/lib/src/rec.rs, crates/ma/src/{mrecords,recfunctions}.rs)
+
+Names: `names.py M-rec`. Sources: `_core/records.py`, `ma/mrecords.py`, `lib/recfunctions.py`.
+* `rec.rs`: `RecArray` (struct over `NdArray` of a structured dtype: field access by name, `field(..)`, record elements, text form `rec.array([...], dtype=...)`), `format_parser`, `fromarrays fromrecords fromstring fromfile array find_duplicate` with their option sets and errors (the shape/dtype rules, "Duplicate field names", mismatch texts). `dtype((np.record, ..))` is the Python layer's concern: keep a flag if text needs it.
+* `mrecords.rs`: `MaskedRecords` on top of `ma::MaskedArray` (field access gives masked arrays, `_fieldmask`), `fromarrays fromrecords fromtextfile (type guessing) addfield openfile`.
+* `recfunctions.rs`: all functions listed; `join_by` (inner, outer, leftouter; postfixes), `stack_arrays`, `merge_arrays` (flatten, zip with fill values), `structured_to_unstructured`/`unstructured_to_structured` (views when possible, offsets, copy and casting), `repack_fields(align, recurse)`, `drop/append/rename/require/assign_fields_by_name`, `get_names_flat`, `flatten_descr`, `find_duplicates`.
+Golden: structured arrays with nested and subarray fields, titles, all options, errors. Tests to mine: _core/tests/test_records.py, ma/tests/test_mrecords.py, lib/tests/test_recfunctions.py.

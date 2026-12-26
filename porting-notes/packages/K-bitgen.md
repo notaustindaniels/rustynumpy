@@ -1,0 +1,9 @@
+# K-bitgen: seeding and bit generators  (crates/random/src/bitgen/)
+
+Port random/bit_generator.pyx (SeedSequence with entropy, spawn_key, pool_size, n_children_spawned, generate_state for u32/u64, spawn, `coerce_to_uint32_array` of ints/sequences of arbitrary size: take BigUint/&[u32]; ISeedSequence-like trait, SeedlessSeedSequence), _mt19937.pyx + src/mt19937 (init_genrand, init_by_array, legacy
+seeding, jump polynomials/jumped), _pcg64.pyx + src/pcg64 (PCG64, PCG64DXSM, advance, jumped, 128-bit arithmetic with u128, buffered uint32), _philox.pyx + src/philox (Philox4x64-10: counter/key, advance, jumped, buffer), _sfc64.pyx + src/sfc64.
+Every generator: construction from a SeedSequence exactly as NumPy does, `state()`/`set_state()` with all fields of NumPy's state dicts, `random_raw(n)`, `jumped(jumps)`, `advance(delta)` where available, `spawn(n)`, Clone, and next_u64/next_u32/next_double/next_raw with NumPy's exact semantics (e.g. MT19937's double = 53 bits from two draws, its next_u64
+order of halves; PCG64's has_uint32 buffer). All generators implement the existing trait `crate::BitSource` (src/source.rs), and an object-safe trait `BitGenerator: BitSource` that you define for the operations above.
+MT19937 must generate blocks of 624 words fast (its tempering loop should vectorise).
+Entropy from the OS for unseeded construction: std::hash::RandomState is not good enough; read /dev/urandom or getrandom(2)/getentropy through extern "C" (and BCryptGenRandom on Windows) without a new crate.
+Tests: golden records from real NumPy (states and raw outputs for many seeds: 0, 1, 2**32, 2**200, lists, spawn keys; after jumped/advance/spawn; u32 buffering interleaved with u64 draws) and the CSV files in random/tests/data (copy the needed ones compactly into the golden file, do not copy whole CSVs). Exact equality.

@@ -1,0 +1,15 @@
+# V-calls: speed of short calls from Python  (crates/python)
+
+For arrays of up to 100 elements the time goes into the call, not into the loop. First comparison (26 Dec, `$S/bench0.txt`): float64 + float64 2.0x, `tolist` 2.0x, `result_type` 2.7x, nditer iteration 3.4x, `reshape` 3.8x, `frombuffer` 3.7x, structured field 3.6x, `a[:, 3]` 3.1x, sum of 10 numbers 2.4x, zeros(10) 1.7x.
+Measure with a release build and `tools/bench`, profile with `perf record -g` or callgrind, and remove what is not needed. Ideas, to be confirmed by the profile: free lists for array objects and their dimension blocks, scalars allocated without going through `tp_new`; parsing of arguments without tuples, dictionaries and string comparisons (interned
+pointers first); type checks by pointer (`ob_type == &ndarray`) before anything more general; look-ups of `__array_ufunc__`/`__array_function__` skipped for exact arrays, NumPy scalars and Python numbers; dtype objects of the built-in types kept in a table; dispatch cache of the ufuncs hit without computing a hash of a `Vec`; `Arc` counts and clones of `DType`; `RefCell`/`OnceCell` checks
+in hot paths; conversion of errors only when there is one; the float error state read once from a thread-local; `PyO3` conversions (`extract`, `Bound` clones) in hot paths replaced by raw calls.
+
+## `np.empty`
+`np.empty(1_000_000)` takes 340 us, NumPy 0.4 us, because `create::empty_order` allocates zeros: safe Rust must not read uninitialised memory. Design to implement:
+* core: `Storage::arbitrary(nbytes)`: allocate without zeroing and pass the pointer to an empty `asm!("/* {0} */", in(reg) p, options(nostack, preserves_flags))`, which the compiler has to assume to have written the memory, so that its bytes are initialised with unknown values (the known way to *freeze* memory). `unsafe`, with the condition that the global allocator does not
+  hand out pages whose contents may still change by themselves (`MADV_FREE`, as jemalloc and mimalloc do); the extension uses the C library's malloc, which never does that. Architectures without stable `asm!`, and Miri: zeros. With debug assertions: fill with a pattern (0xA5), so that tests find code that relies on zeros.
+* `#[doc(hidden)] pub unsafe fn create::arbitrary_order(shape, dtype, order)` and the `_like` form use it for integers, floats, complex numbers, dates and time differences only. Booleans, strings, structured types, objects and user types stay zeroed (not every bit pattern is a value, padding, references).
+* The extension uses it for `np.empty`, `np.empty_like`, `np.ndarray(shape)`, and wherever NumPy calls `PyArray_NewFromDescr` without `ZEROED` and the caller fills it. `create::empty` for Rust users stays as it is; `unsafe NdArray::uninit` exists for them.
+* Correct section 5 of docs/ARCHITECTURE.md ("Safe functions never hand out uninitialised memory").
+Target: every statement on arrays of 1 to 100 elements at most 1.3x NumPy's time, the most common ones (`a + b`, `a + 1`, `a[i]`, `a[i, j]`, `a[1:]`, `np.array([1, 2, 3])`, `a.sum()`, `np.sqrt(x)`, scalar arithmetic, `float(x)`, `np.zeros(n)`) at most 1.0 to 1.1x.

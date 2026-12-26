@@ -1,0 +1,89 @@
+#!/bin/bash
+# Machine-wide queue for cargo, so that many agents can share 4 cores and 15 GB
+# of memory: at most 2 long builds or test runs at a time with 2 jobs each (3 while 8 GB are free), one lane for
+# those that took less than 30 seconds the last times, one for check, clippy and doc, and
+# two Miri runs beside them, but only one while three or more long commands are waiting.
+# A Miri process is stopped after 5 minutes of CPU time.
+# First come, first served; directories named in $S/prio (one part of the path per
+# line) go before the others, but nobody is overtaken after four minutes.
+# Merges can only happen one after the other, so commands in $S/integ get the whole computer:
+# four jobs, slots of their own, and everybody else runs with a lower priority. (The kernel shares the processors
+# out between sessions, so the priority of the session counts, not that of the process.)
+# Directories named in $S/fast (work that many others wait for) have two slots of their own.
+# Appends "waited<TAB>ran<TAB>exit<TAB>directory<TAB>arguments" (seconds) to cargo.log.
+S=${CARGO_QUEUE:-/tmp/claude-0/s/451962231063/scratchpad}
+real=${CARGO_REAL:-/root/.cargo/bin/cargo}
+export RUSTUP_TOOLCHAIN=1.101.0  # the minimum version of the project; `+nightly` still wins
+sub=$1; case "$sub" in +*) sub=$2;; esac
+case "$sub" in build|check|clippy|test|t|b|c|run|r|bench|rustc|doc|miri|fix) ;; *) exec "$real" "$@";; esac
+[ -n "$CARGO_SLOT" ] && exec "$real" "$@"
+case "$PWD/" in
+  "$S/integ/"*) export CARGO_BUILD_JOBS=4;;
+  *) { echo 10 > /proc/self/autogroup; } 2>/dev/null;;
+esac
+export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-2} CARGO_TERM_COLOR=never
+case "$sub" in
+  miri) lane=miri; slots="miri miri2";;
+  check|c|clippy|doc) lane=quick; slots="quick";;
+  *) lane=main; slots="1 2"
+    # The longest of the last three runs of the same command, or else of the same kind, in this directory.
+    took=$(tail -n 4000 "$S/cargo.log" 2>/dev/null | awk -F'\t' -v dir="$PWD" -v args="$*" '
+      function plain(a) { sub(/ -- .*/, "", a); return a }
+      function kind(a, w) { split(a, w, " "); return w[1] (match(a, /-p [^ ]+/) ? substr(a, RSTART, RLENGTH) : "") (a ~ /fastrel|--release/) }
+      function longest(t, n, i, m) { for (i = n; i > 0 && i > n - 3; i--) if (t[i] > m) m = t[i]; return m + 0 }
+      BEGIN { same = plain(args); like = kind(args) }
+      $4 == dir { if (plain($5) == same) a[++n] = $2 + 0; if (kind($5) == like) b[++m] = $2 + 0 }
+      END { print n ? longest(a, n) : m ? longest(b, m) : 60 }')
+    [ "${took:-60}" -lt 30 ] && { lane=short; slots="3"; };;
+esac
+case "$PWD/" in "$S/integ/"*) [ $lane = miri ] || { lane=integ; slots="integ1 integ2 integ3"; };; esac
+if [ -r "$S/fast" ] && [ $lane != miri ] && [ $lane != integ ]; then
+  while read -r part; do
+    [ -n "$part" ] && case "$PWD/" in *"/$part/"*) lane=fast; slots="fast1 fast2"; { echo 5 > /proc/self/autogroup; } 2>/dev/null;; esac
+  done < "$S/fast"
+fi
+class=1
+if [ -r "$S/prio" ]; then
+  while read -r part; do [ -n "$part" ] && case "$PWD/" in *"/$part"*) class=0;; esac; done < "$S/prio"
+fi
+t0=$SECONDS; now=$EPOCHREALTIME; queue=$S/slots/$lane.queue; mkdir -p "$queue"
+ticket=$queue/$class.$now.$$; : > "$ticket"; trap 'rm -f "$ticket"' EXIT
+# true if nobody who still waits comes before this command
+first_in_line() {
+  local f
+  for f in "$queue"/*; do
+    [ "$f" = "$ticket" ] && return 0
+    kill -0 "${f##*.}" 2>/dev/null && return 1
+    rm -f "$f"
+  done
+  : > "$ticket"  # somebody removed it
+}
+while :; do
+  if [ $lane = miri ]; then
+    waiting=("$S/slots/main.queue"/*)
+    if [ ${#waiting[@]} -ge 3 ]; then slots=miri; else slots="miri miri2"; fi
+  elif [ $lane = main ]; then
+    free=$(awk '/^MemAvailable/ {print int($2 / 1048576)}' /proc/meminfo)
+    if [ "${free:-0}" -ge 8 ]; then slots="1 2 4"; else slots="1 2"; fi
+  fi
+  if [ $class = 1 ] && [ $((SECONDS-t0)) -ge 240 ]; then
+    class=0; mv -f "$ticket" "$queue/0.$now.$$"; ticket=$queue/0.$now.$$
+  fi
+  first_in_line && for i in $slots; do
+    exec 9>"$S/slots/$i"
+    if flock -n 9; then
+      rm -f "$ticket"
+      t1=$SECONDS
+      if [ "$lane" = miri ]; then
+        (ulimit -S -t 300; CARGO_SLOT=$i exec "$real" "$@" 9>&-)
+        e=$?
+      else
+        CARGO_SLOT=$i "$real" "$@" 9>&-
+        e=$?
+      fi
+      printf '%s\t%s\t%s\t%s\t%s\n' $((t1-t0)) $((SECONDS-t1)) $e "$PWD" "$*" >> $S/cargo.log
+      exit $e
+    fi
+  done
+  sleep 0.3
+done
