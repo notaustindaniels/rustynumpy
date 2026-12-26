@@ -34,6 +34,26 @@ ERRORS = "strict ignore replace backslashreplace xmlcharrefreplace surrogateesca
 FORMATS = ["%s", "%d", "%5.2f", "%%", "%r", "%-4s|", "%x", "%(a)s", "%", "%s%s", "a", "%c", "%b"]
 
 
+# Classes whose objects are text or have one, but not what their methods say.
+CLASSES = {
+    "Text": """class Text(str):
+    __len__ = lambda self: 1
+    __str__ = lambda self: Text(self[::-1] + 'text')
+""",
+    "Data": """class Data(bytes):
+    __len__ = lambda self: 2
+    __bytes__ = lambda self: b'bytes'
+    __str__ = lambda self: 'the data'
+""",
+    "Str": """class Str:
+    def __init__(self, text):
+        self.text = text
+    __str__ = lambda self: self.text
+    __repr__ = lambda self: 'Str'
+""",
+}
+
+
 class Words:
     """Strings that belong together, so that functions find parts of one in another."""
 
@@ -365,6 +385,66 @@ def internal(rng):
     return f"np._core.umath.{name}({a}{second}{out})"
 
 
+def element(rng, words):
+    """An object that is stored in an array of strings, as source code."""
+    word = words.word()
+    text = rng.choice([word, repr(word)]) if isinstance(word, str) else word.decode("latin-1")
+    return v.mostly(
+        rng,
+        [repr(word)] * 6
+        + [f"np.str_({text!r})", f"Text({text!r})", f"Str({text!r})", f"np.bytes_({text.encode()!r})", f"Data({text.encode()!r})",
+           "5", "-1.5", "None", "True", "2**70", "1e300", "np.float32(0.1)", "np.int8(-3)", "float('nan')", "1j", "np.longdouble(1.5)",
+           "np.datetime64('2020-01-02T03')", "np.timedelta64(5, 's')", "decimal.Decimal('1.50')", "datetime.date(2020, 1, 2)",
+           f"np.array({word!r})", "np.True_", "np.complex64(1 - 2j)", "np.half(3)"],
+        ["b'\\xff'", "'\\ud800'", "'a\\0'", "Str(5)", "Str(Text('xyz'))", "Str(b'a')", "bytearray(b'abc')", "memoryview(b'abcd')",
+         "np.void(b'ab')", "np.array([1, 2])", "['a']", "()", "range(2)", "np.array([(1, 2)], 'i4,i4')[0]", "{'a': 1}", "np.array(['ab'])",
+         "np.array(None)", "...", "int"],
+        0.3,
+    )  # fmt: skip
+
+
+def objects(rng):
+    """Arrays of strings made of all kinds of objects, and what else takes such an object for a string."""
+    kind = rng.choice("SSUUUT")
+    words = Words(rng, kind)
+    target = v.mostly(rng, [dtype(rng, kind)], ["None", "'c'", "object", "'V3'", "str", "bytes", "'i4'", "'S0'"], 0.15)
+    items = [element(rng, words) for _ in range(rng.choice([1, 1, 2, 3]))]
+    item, listed = items[0], f"[{', '.join(items)}]"
+    chosen = rng.random()
+    if chosen < 0.25:
+        function = v.mostly(rng, ["array"], ["asarray", "asanyarray", "char.array", "char.asarray", "char.array"])
+        name = "itemsize" if "char" in function else "dtype"
+        size = rng.choice(["None", "1", "3"]) if name == "itemsize" else target
+        text = f"np.{function}({rng.choice([item, listed, listed, f'[{listed}, {listed}]'])}, {name}={size})"
+    elif chosen < 0.35:
+        text = rng.choice(
+            [f"np.full(2, {item}, {target})", f"np.fromiter({listed}, {target})", f"np.array({listed}, object).astype({target})",
+             f"np.array([({item}, {item})], 'S3,U3')", f"np.array([({item}, 1)], [('a', {target}), ('b', 'i1')])",
+             f"np.array({item}, object).astype({target})"]
+        )  # fmt: skip
+    elif chosen < 0.45:
+        scalar = rng.choice(["str_", "str_", "bytes_", "bytes_", "void", "dtype('U3').type", "dtype('T').type"])
+        more = v.mostly(rng, [""], [", 'utf-8'", ", 'ascii', 'ignore'", ", encoding='latin-1'", ", 3", ", errors='x'", ", dtype='S2'"], 0.3)
+        text = f"np.{scalar}({item}{more})"
+    elif chosen < 0.5:
+        text = f"np.{rng.choice(['min_scalar_type', 'result_type'])}({item})"
+    else:
+        a = array(rng, kind, (3,), words.word)
+        change = [
+            f"a[{rng.choice(['0', '...', ':', '1:', '[0, 2]', '[True, False, True]', '()'])}] = {rng.choice([item, item, listed])}",
+            f"a.fill({item})", f"a.flat[{rng.choice(['0', ':', '[0]'])}] = {item}", f"np.put(a, 1, {item})", f"np.copyto(a, {item})",
+            f"np.place(a, [True, False, True], {listed})", f"a[0:1] += {item}", f"a.setfield({item}, a.dtype)",
+        ]  # fmt: skip
+        use = [
+            f"np.where([True, False, True], a, {item})", f"np.append(a, {item})", f"np.insert(a, 1, {item})", f"np.searchsorted(np.sort(a), {item})",
+            f"np.isin(a, {item})", f"{item} in a", f"a == {item}", f"a < {item}", f"a + {item}", f"np.strings.find(a, {item})", f"np.concatenate([a, {listed}])",
+            f"np.full_like(a, {item})", f"np.char.join({item}, a)", f"np.strings.replace(a, {item}, {item})", f"np.choose([0, 1, 0], [a, {item}])",
+        ]  # fmt: skip
+        text = f"a = {a}\n{rng.choice(rng.choice([change, use]))}"
+    modules = "".join(f"import {name}\n" for name in ("datetime", "decimal") if f"{name}." in text)
+    return modules + "".join(code for name, code in CLASSES.items() if f"{name}(" in text) + text
+
+
 def long_strings(rng):
     """Searches in long strings, which have algorithms of their own, best tested with repetitions."""
 
@@ -396,5 +476,5 @@ def long_strings(rng):
 
 
 def case(rng):
-    make = rng.choices([function, ufunc, chararray, long_strings, internal], [20, 10, 10, 1, 4])[0]
+    make = rng.choices([function, ufunc, chararray, objects, long_strings, internal], [20, 10, 10, 8, 1, 4])[0]
     return make(rng)

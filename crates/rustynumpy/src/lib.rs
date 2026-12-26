@@ -60,8 +60,9 @@ pub use rustynumpy_core as engine;
 
 pub use args::{
     Accumulate, ArrayLike, ArrayList, Bound, Call, Casting, ClipMode, Ellipsis, Index, IndexItem,
-    IndexListItem, Integer, IntoAxes, IntoIndex, IntoInteger, IntoShape, IntoValue, IntoView, Item,
-    ListItem, NewAxis, Order, Output, Outputs, Reduce, Slice, Sort, Value, Var, Writable, axis,
+    IndexListItem, Integer, IntoAxes, IntoFloat, IntoIndex, IntoInteger, IntoShape, IntoValue,
+    IntoView, Item, ListItem, NewAxis, Order, Output, Outputs, Reduce, Slice, Sort, Value, Var,
+    Writable, axis,
 };
 pub(crate) use array::dims_of;
 pub use array::{

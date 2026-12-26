@@ -142,6 +142,17 @@ pub fn dimension(obj: &Obj<'_>) -> PyResult<isize> {
     })
 }
 
+/// The number of characters of a `str` or bytes of a `bytes`. A subclass can define another length
+/// with `__len__`.
+pub fn text_len(obj: &Obj<'_>) -> Option<usize> {
+    if let Ok(bytes) = obj.cast::<PyBytes>() {
+        return Some(bytes.as_bytes().len());
+    }
+    let text = obj.cast::<PyString>().ok()?;
+    // SAFETY: a live `str`, for which this does not fail.
+    Some(unsafe { ffi::PyUnicode_GetLength(text.as_ptr()) } as usize)
+}
+
 /// A string from code points, which can include surrogates.
 pub fn string_from_ucs4<'py>(py: Python<'py>, text: &[u32]) -> PyResult<Obj<'py>> {
     // SAFETY: returns a new string or fails.
