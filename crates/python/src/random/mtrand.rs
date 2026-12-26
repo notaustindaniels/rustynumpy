@@ -9,22 +9,25 @@ use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::sync::PyOnceLock;
 use pyo3::types::{PyDict, PyInt, PyList, PySlice, PyString, PyTuple};
+use rustynumpy_core::Result as CoreResult;
 use rustynumpy_core::dtype::DType;
 use rustynumpy_core::warnings::Category;
+use rustynumpy_random::common::{
+    self as shared, ChoiceMessages, Constraint as C, Drawn, Number, POISSON_LAM_MAX, Param, Range,
+    distributions, draws, fills, unsupported,
+};
 use rustynumpy_random::dist::legacy::{self, SavedGauss};
 use rustynumpy_random::dist::{self, Binomial};
 
 use super::arrays::{product, product_is_zero};
-use super::common::{Constraint as C, Number, POISSON_LAM_MAX, Param, draws, fill};
+use super::common::{Arguments, Draws, finish, given, optional, saturate, size_arg, value_error};
 use super::convert::{double, formatted, int};
 use super::cyfunction::{Call, Function, Parameters, Scope};
 use super::docs;
 use super::engines::MT19937;
-use super::generator::{as_python, bytes, limits, loc_scale, unsupported};
-use super::integers::Range;
+use super::generator::{as_python, bytes, limits};
 use super::multivariate::{self, Normal};
-use super::parameters;
-use super::shuffling::{self, Kind, Messages};
+use super::shuffling::{self, Kind};
 use super::source::{Bits, Source, with_lock};
 use crate::runtime::imports::Import;
 use crate::runtime::types::{Visit, data, new_instance};
@@ -259,17 +262,18 @@ type Made<'py> = PyResult<Object<'py>>;
 /// One or more `float64` variates with `N` parameters.
 fn floats<'py, const N: usize>(
     slf: &Object<'py>,
-    params: [Param<'_, 'py>; N],
+    params: [Param<'_>; N],
     size: Option<&Object<'py>>,
     draw: impl FnMut(&mut Bits, [Number; N]) -> f64,
 ) -> Made<'py> {
-    draws(&this(slf).source, slf.py(), params, size, None, draw)
+    let stream = Draws { source: &this(slf).source, py: slf.py() };
+    finish(slf.py(), draws(&stream, params, size_arg(size), None, draw), None)
 }
 
 /// The same for distributions that use normal variates.
 fn gauss_floats<'py, const N: usize>(
     slf: &Object<'py>,
-    params: [Param<'_, 'py>; N],
+    params: [Param<'_>; N],
     size: Option<&Object<'py>>,
     mut draw: impl FnMut(&mut Bits, &mut SavedGauss, [Number; N]) -> f64,
 ) -> Made<'py> {
@@ -280,11 +284,22 @@ fn gauss_floats<'py, const N: usize>(
 /// One or more `int64` variates. In C they are cast to `long`, the same type here.
 fn ints<'py, const N: usize>(
     slf: &Object<'py>,
-    params: [Param<'_, 'py>; N],
+    params: [Param<'_>; N],
     size: Option<&Object<'py>>,
     draw: impl FnMut(&mut Bits, [Number; N]) -> i64,
 ) -> Made<'py> {
-    draws(&this(slf).source, slf.py(), params, size, None, draw)
+    let stream = Draws { source: &this(slf).source, py: slf.py() };
+    finish(slf.py(), draws(&stream, params, size_arg(size), None, draw), None)
+}
+
+/// Variates from a function of the random crate.
+fn variates<'py>(
+    slf: &Object<'py>,
+    call: &Call<'_, 'py>,
+    draw: impl FnOnce(&Draws<'_, 'py>, Arguments<'_, '_, 'py>) -> CoreResult<Drawn>,
+) -> Made<'py> {
+    let draws = Draws { source: &this(slf).source, py: call.py() };
+    finish(call.py(), draw(&draws, Arguments(call)), None)
 }
 
 fn none(py: Python<'_>) -> Object<'_> {
@@ -354,7 +369,7 @@ static METHODS: [Function; 48] = [
         Ok(none(call.py()))
     }),
     Function::new("random_sample", "size=None", |slf, call| {
-        fill(&this(slf).source, call.py(), call.given(0), None, dist::standard_uniform_fill)
+        variates(slf, call, |draws, args| shared::fill(draws, args.size(0), None, fills::Uniform))
     }),
     Function::new("random", "size=None", |slf, call| {
         let kwargs = PyDict::new(call.py());
@@ -368,8 +383,9 @@ static METHODS: [Function; 48] = [
     Function::new("bytes", "length", |slf, call| bytes(slf, call, "randint")),
     Function::new("choice", "a, size=None, replace=True, p=None", choice),
     Function::new("uniform", "low=0.0, high=1.0, size=None", |slf, call| {
-        let arguments = [call.get(0), call.get(1), call.given(2)];
-        parameters::uniform(&this(slf).source, call.py(), arguments, false)
+        variates(slf, call, |draws, args| {
+            shared::uniform(draws, [args.optional(0), args.optional(1)], args.size(2), false)
+        })
     }),
     Function::new("rand", "*args", |slf, call| with_size(slf, call, "random_sample")),
     Function::new("randn", "*args", |slf, call| with_size(slf, call, "standard_normal")),
@@ -378,19 +394,20 @@ static METHODS: [Function; 48] = [
         gauss_floats(slf, [], call.given(0), |bits, saved, []| legacy::gauss(bits, saved))
     }),
     Function::new("standard_gamma", "shape, size=None", |slf, call| {
-        let params = [Param::new(call.required(0), "shape", C::NonNegative)];
+        let params = [Param::new(given(call.required(0)), "shape", C::NonNegative)];
         gauss_floats(slf, params, call.given(1), |bits, saved, [shape]| {
             legacy::standard_gamma(bits, saved, shape.f())
         })
     }),
     Function::new("triangular", "left, mode, right, size=None", |slf, call| {
-        let arguments = [call.required(0), call.required(1), call.required(2)];
-        parameters::triangular(&this(slf).source, call.py(), arguments, call.given(3))
+        variates(slf, call, |draws, args| {
+            shared::triangular(draws, [0, 1, 2].map(|i| args.required(i)), args.size(3))
+        })
     }),
     Function::new("binomial", "n, p, size=None", |slf, call| {
         let params = [
-            Param::new(call.required(1), "p", C::Bounded01),
-            Param::new(call.required(0), "n", C::NonNegativeLong).integer(),
+            Param::new(given(call.required(1)), "p", C::Bounded01),
+            Param::new(given(call.required(0)), "n", C::NonNegativeLong).integer(),
         ];
         this(slf).with_binomial(|cache| {
             ints(slf, params, call.given(2), |bits, [p, n]| {
@@ -400,8 +417,8 @@ static METHODS: [Function; 48] = [
     }),
     Function::new("negative_binomial", "n, p, size=None", |slf, call| {
         let params = [
-            Param::new(call.required(0), "n", C::Positive),
-            Param::new(call.required(1), "p", C::Bounded01),
+            Param::new(given(call.required(0)), "n", C::Positive),
+            Param::new(given(call.required(1)), "p", C::Bounded01),
         ];
         let this = this(slf);
         ints(slf, params, call.given(2), |bits, [n, p]| {
@@ -409,15 +426,16 @@ static METHODS: [Function; 48] = [
         })
     }),
     Function::new("hypergeometric", "ngood, nbad, nsample, size=None", |slf, call| {
-        parameters::hypergeometric(
-            &this(slf).source,
-            call.py(),
-            [call.required(0), call.required(1), call.required(2)],
-            call.given(3),
-            None,
-            [C::NonNegativeLong, C::NonNegative, C::Gte1],
-            legacy::hypergeometric,
-        )
+        variates(slf, call, |draws, args| {
+            shared::hypergeometric(
+                draws,
+                [0, 1, 2].map(|i| args.required(i)),
+                args.size(3),
+                None,
+                [C::NonNegativeLong, C::NonNegative, C::Gte1],
+                legacy::hypergeometric,
+            )
+        })
     }),
     Function::new(
         "multivariate_normal",
@@ -457,19 +475,19 @@ static METHODS: [Function; 48] = [
     }),
     Function::new("beta", "a, b, size=None", |slf, call| {
         let params = [
-            Param::new(call.required(0), "a", C::Positive),
-            Param::new(call.required(1), "b", C::Positive),
+            Param::new(given(call.required(0)), "a", C::Positive),
+            Param::new(given(call.required(1)), "b", C::Positive),
         ];
         gauss_floats(slf, params, call.given(2), |bits, saved, [a, b]| legacy::beta(bits, saved, a.f(), b.f()))
     }),
     Function::new("exponential", "scale=1.0, size=None", |slf, call| {
-        let params = [Param::or(call.get(0), 1.0, "scale", C::NonNegative)];
+        let params = [Param::or(optional(call.get(0)), 1.0, "scale", C::NonNegative)];
         floats(slf, params, call.given(1), |bits, [scale]| legacy::exponential(bits, scale.f()))
     }),
     Function::new("normal", "loc=0.0, scale=1.0, size=None", |slf, call| {
         let params = [
-            Param::or(call.get(0), 0.0, "", C::None),
-            Param::or(call.get(1), 1.0, "scale", C::NonNegative),
+            Param::or(optional(call.get(0)), 0.0, "", C::None),
+            Param::or(optional(call.get(1)), 1.0, "scale", C::NonNegative),
         ];
         gauss_floats(slf, params, call.given(2), |bits, saved, [loc, scale]| {
             legacy::normal(bits, saved, loc.f(), scale.f())
@@ -477,8 +495,8 @@ static METHODS: [Function; 48] = [
     }),
     Function::new("gamma", "shape, scale=1.0, size=None", |slf, call| {
         let params = [
-            Param::new(call.required(0), "shape", C::NonNegative),
-            Param::or(call.get(1), 1.0, "scale", C::NonNegative),
+            Param::new(given(call.required(0)), "shape", C::NonNegative),
+            Param::or(optional(call.get(1)), 1.0, "scale", C::NonNegative),
         ];
         gauss_floats(slf, params, call.given(2), |bits, saved, [shape, scale]| {
             legacy::gamma(bits, saved, shape.f(), scale.f())
@@ -486,29 +504,29 @@ static METHODS: [Function; 48] = [
     }),
     Function::new("f", "dfnum, dfden, size=None", |slf, call| {
         let params = [
-            Param::new(call.required(0), "dfnum", C::Positive),
-            Param::new(call.required(1), "dfden", C::Positive),
+            Param::new(given(call.required(0)), "dfnum", C::Positive),
+            Param::new(given(call.required(1)), "dfden", C::Positive),
         ];
         gauss_floats(slf, params, call.given(2), |bits, saved, [num, den]| legacy::f(bits, saved, num.f(), den.f()))
     }),
     Function::new("noncentral_f", "dfnum, dfden, nonc, size=None", |slf, call| {
         let params = [
-            Param::new(call.required(0), "dfnum", C::Positive),
-            Param::new(call.required(1), "dfden", C::Positive),
-            Param::new(call.required(2), "nonc", C::NonNegative),
+            Param::new(given(call.required(0)), "dfnum", C::Positive),
+            Param::new(given(call.required(1)), "dfden", C::Positive),
+            Param::new(given(call.required(2)), "nonc", C::NonNegative),
         ];
         gauss_floats(slf, params, call.given(3), |bits, saved, [num, den, nonc]| {
             legacy::noncentral_f(bits, saved, num.f(), den.f(), nonc.f())
         })
     }),
     Function::new("chisquare", "df, size=None", |slf, call| {
-        let params = [Param::new(call.required(0), "df", C::Positive)];
+        let params = [Param::new(given(call.required(0)), "df", C::Positive)];
         gauss_floats(slf, params, call.given(1), |bits, saved, [df]| legacy::chisquare(bits, saved, df.f()))
     }),
     Function::new("noncentral_chisquare", "df, nonc, size=None", |slf, call| {
         let params = [
-            Param::new(call.required(0), "df", C::Positive),
-            Param::new(call.required(1), "nonc", C::NonNegative),
+            Param::new(given(call.required(0)), "df", C::Positive),
+            Param::new(given(call.required(1)), "nonc", C::NonNegative),
         ];
         gauss_floats(slf, params, call.given(2), |bits, saved, [df, nonc]| {
             legacy::noncentral_chisquare(bits, saved, df.f(), nonc.f())
@@ -518,81 +536,82 @@ static METHODS: [Function; 48] = [
         gauss_floats(slf, [], call.given(0), |bits, saved, []| legacy::standard_cauchy(bits, saved))
     }),
     Function::new("standard_t", "df, size=None", |slf, call| {
-        let params = [Param::new(call.required(0), "df", C::Positive)];
+        let params = [Param::new(given(call.required(0)), "df", C::Positive)];
         gauss_floats(slf, params, call.given(1), |bits, saved, [df]| legacy::standard_t(bits, saved, df.f()))
     }),
     Function::new("vonmises", "mu, kappa, size=None", |slf, call| {
         let params = [
-            Param::new(call.required(0), "mu", C::None),
-            Param::new(call.required(1), "kappa", C::NonNegative),
+            Param::new(given(call.required(0)), "mu", C::None),
+            Param::new(given(call.required(1)), "kappa", C::NonNegative),
         ];
         floats(slf, params, call.given(2), |bits, [mu, kappa]| {
             legacy::vonmises(bits, mu.f(), kappa.f())
         })
     }),
     Function::new("pareto", "a, size=None", |slf, call| {
-        let params = [Param::new(call.required(0), "a", C::Positive)];
+        let params = [Param::new(given(call.required(0)), "a", C::Positive)];
         floats(slf, params, call.given(1), |bits, [a]| legacy::pareto(bits, a.f()))
     }),
     Function::new("weibull", "a, size=None", |slf, call| {
-        let params = [Param::new(call.required(0), "a", C::NonNegative)];
+        let params = [Param::new(given(call.required(0)), "a", C::NonNegative)];
         floats(slf, params, call.given(1), |bits, [a]| legacy::weibull(bits, a.f()))
     }),
     Function::new("power", "a, size=None", |slf, call| {
-        let params = [Param::new(call.required(0), "a", C::Positive)];
+        let params = [Param::new(given(call.required(0)), "a", C::Positive)];
         floats(slf, params, call.given(1), |bits, [a]| legacy::power(bits, a.f()))
     }),
     Function::new("laplace", "loc=0.0, scale=1.0, size=None", |slf, call| {
-        floats(slf, loc_scale(call), call.given(2), |bits, [loc, scale]| {
-            dist::laplace(bits, loc.f(), scale.f())
+        variates(slf, call, |draws, args| {
+            distributions::laplace(draws, args.optional(0), args.optional(1), args.size(2))
         })
     }),
     Function::new("gumbel", "loc=0.0, scale=1.0, size=None", |slf, call| {
-        floats(slf, loc_scale(call), call.given(2), |bits, [loc, scale]| {
-            dist::gumbel(bits, loc.f(), scale.f())
+        variates(slf, call, |draws, args| {
+            distributions::gumbel(draws, args.optional(0), args.optional(1), args.size(2))
         })
     }),
     Function::new("logistic", "loc=0.0, scale=1.0, size=None", |slf, call| {
-        floats(slf, loc_scale(call), call.given(2), |bits, [loc, scale]| {
-            dist::logistic(bits, loc.f(), scale.f())
+        variates(slf, call, |draws, args| {
+            distributions::logistic(draws, args.optional(0), args.optional(1), args.size(2))
         })
     }),
     Function::new("lognormal", "mean=0.0, sigma=1.0, size=None", |slf, call| {
         let params = [
-            Param::or(call.get(0), 0.0, "mean", C::None),
-            Param::or(call.get(1), 1.0, "sigma", C::NonNegative),
+            Param::or(optional(call.get(0)), 0.0, "mean", C::None),
+            Param::or(optional(call.get(1)), 1.0, "sigma", C::NonNegative),
         ];
         gauss_floats(slf, params, call.given(2), |bits, saved, [mean, sigma]| {
             legacy::lognormal(bits, saved, mean.f(), sigma.f())
         })
     }),
     Function::new("rayleigh", "scale=1.0, size=None", |slf, call| {
-        let params = [Param::or(call.get(0), 1.0, "scale", C::NonNegative)];
+        let params = [Param::or(optional(call.get(0)), 1.0, "scale", C::NonNegative)];
         floats(slf, params, call.given(1), |bits, [scale]| legacy::rayleigh(bits, scale.f()))
     }),
     Function::new("wald", "mean, scale, size=None", |slf, call| {
         let params = [
-            Param::new(call.required(0), "mean", C::Positive),
-            Param::new(call.required(1), "scale", C::Positive),
+            Param::new(given(call.required(0)), "mean", C::Positive),
+            Param::new(given(call.required(1)), "scale", C::Positive),
         ];
         gauss_floats(slf, params, call.given(2), |bits, saved, [mean, scale]| {
             legacy::wald(bits, saved, mean.f(), scale.f())
         })
     }),
     Function::new("poisson", "lam=1.0, size=None", |slf, call| {
-        let params = [Param::or(call.get(0), 1.0, "lam", C::Poisson)];
-        ints(slf, params, call.given(1), |bits, [lam]| dist::poisson(bits, lam.f()))
+        variates(slf, call, |draws, args| {
+            distributions::poisson(draws, args.optional(0), args.size(1))
+        })
     }),
     Function::new("zipf", "a, size=None", |slf, call| {
-        let params = [Param::new(call.required(0), "a", C::Gt1)];
+        let params = [Param::new(given(call.required(0)), "a", C::Gt1)];
         ints(slf, params, call.given(1), |bits, [a]| legacy::zipf(bits, a.f()))
     }),
     Function::new("geometric", "p, size=None", |slf, call| {
-        let params = [Param::new(call.required(0), "p", C::BoundedGt01)];
+        let params = [Param::new(given(call.required(0)), "p", C::BoundedGt01)];
         ints(slf, params, call.given(1), |bits, [p]| legacy::geometric(bits, p.f()))
     }),
     Function::new("logseries", "p, size=None", |slf, call| {
-        let params = [Param::new(call.required(0), "p", C::BoundedLt01)];
+        let params = [Param::new(given(call.required(0)), "p", C::BoundedLt01)];
         ints(slf, params, call.given(1), |bits, [p]| legacy::logseries(bits, p.f()))
     }),
 ];
@@ -616,13 +635,14 @@ fn randint<'a, 'py>(slf: &'a Object<'py>, call: &Call<'a, 'py>) -> Made<'py> {
         )?;
         dtype = dtype.newbyteorder("S").or_raise()?;
     }
-    let range = Range { low, high, size: call.given(2), masked: true, closed: false };
-    match range.draw(&this(slf).source, &dtype)? {
-        Some(result) => {
-            let given = call.get(3).unwrap_or(int.as_any());
-            as_python(result, call.given(2), Some(given))
+    let (low, high, size) = (given(low), given(high), size_arg(call.given(2)));
+    let range = Range { low, high, size, masked: true, closed: false };
+    match range.draw(&Draws { source: &this(slf).source, py }, &dtype).or_raise()? {
+        Some(drawn) => {
+            let dtype = call.get(3).unwrap_or(int.as_any());
+            as_python(finish(py, Ok(drawn), None)?, call.given(2), Some(dtype))
         }
-        None => Err(unsupported(py, &dtype, "randint")?),
+        None => Err(unsupported(&dtype, "randint")).or_raise(),
     }
 }
 
@@ -643,7 +663,7 @@ fn random_integers<'a, 'py>(slf: &'a Object<'py>, call: &Call<'a, 'py>) -> Made<
     slf.call_method(intern!(py, "randint"), (low, high), Some(&kwargs))
 }
 
-const MESSAGES: Messages = Messages {
+const MESSAGES: ChoiceMessages = ChoiceMessages {
     dimensions: "'p' must be 1-dimensional",
     size: "'a' and 'p' must have same size",
     nan: "probabilities contain NaN",
@@ -654,7 +674,7 @@ const MESSAGES: Messages = Messages {
 fn choice<'a, 'py>(slf: &'a Object<'py>, call: &Call<'a, 'py>) -> Made<'py> {
     let py = call.py();
     let size = call.given(1);
-    let error = |message: &'static str| Err(PyValueError::new_err(message));
+    let error = value_error;
     // `np.prod(size) != 0`
     let wanted = || size.map_or(Ok(true), |size| product_is_zero(size).map(|zero| !zero));
 
@@ -681,7 +701,7 @@ fn choice<'a, 'py>(slf: &'a Object<'py>, call: &Call<'a, 'py>) -> Made<'py> {
             a.size().into_pyobject(py)?.into_any()
         }
     };
-    let n = shuffling::count(&population)?;
+    let n = saturate(&population)?;
     let p = call.given(3).map(|p| shuffling::probabilities(p, n, &MESSAGES)).transpose()?;
 
     let shape = size.map_or_else(|| PyTuple::empty(py).into_any(), Clone::clone);
@@ -706,9 +726,11 @@ fn choice<'a, 'py>(slf: &'a Object<'py>, call: &Call<'a, 'py>) -> Made<'py> {
             return error("Negative dimensions are not allowed");
         }
         match p {
-            Some(p) => shuffling::different_indices(p, count as usize, &shape, |n| {
-                slf.call_method1(intern!(py, "rand"), (n,))
-            })?,
+            Some(p) => {
+                let uniform = |n: usize| slf.call_method1(intern!(py, "rand"), (n,));
+                let found = shuffling::different_indices(p, count as usize, size, uniform)?;
+                array::new(py, found)?
+            }
             None => slf
                 .call_method1(intern!(py, "permutation"), (&population,))?
                 .get_item(PySlice::new(py, 0, count as isize, 1))?
