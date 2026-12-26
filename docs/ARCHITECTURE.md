@@ -482,3 +482,8 @@ edges exist; add files below a directory you own instead of touching `lib.rs` an
 * Windows: `datetime64` strings in local time are not supported.
 * `nanquantile` and `nanpercentile` of objects in one dimension with `keepdims=True` give the quantile. NumPy fails
   with "'int' object is not subscriptable".
+* `unique` and the set operations compare the values of byte-swapped complex numbers. NumPy takes their bytes for native
+  numbers when it looks for equal ones, and so can lose numbers or find them twice.
+* `gradient` of byte-swapped `datetime64` gives the right differences; NumPy takes the bytes for native ones.
+* `vectorize` of a function that returns the wrong number of outputs is a `ValueError`. NumPy silently fills the outputs
+  with NaN or `None`.

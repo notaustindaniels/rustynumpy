@@ -6,7 +6,7 @@ use crate::array::NdArray;
 use crate::array::{broadcast, broadcast_operands};
 use crate::bail;
 use crate::create::{IntoArray, asarray};
-use crate::dtype::{DType, TypeArg, TypeNum, promote_types};
+use crate::dtype::{DType, Field, TypeArg, TypeNum, promote_types};
 use crate::error::{ErrorKind, Result};
 use crate::object::CmpOp;
 use crate::operand::{Operand, WeakScalar};
@@ -100,7 +100,7 @@ fn fill_bytes(a: &NdArray, value: bool) {
 
 /// `==` or `!=` of two arrays of type void (`_void_compare`).
 fn void_compare(a: &NdArray, b: &NdArray, op: CmpOp) -> Result<NdArray> {
-    match (a.dtype().names(), b.dtype().names()) {
+    match (a.dtype().fields(), b.dtype().fields()) {
         (Some(x), Some(y)) => {
             if promote_types(a.dtype(), b.dtype()).is_err() {
                 bail!(
@@ -109,7 +109,7 @@ fn void_compare(a: &NdArray, b: &NdArray, op: CmpOp) -> Result<NdArray> {
                      `np.result_type(arr1, arr2)` must be defined."
                 );
             }
-            compare_fields(a, b, x.zip(y), op)
+            compare_fields(a, b, x.iter().zip(y), op)
         }
         (None, None) => compare_bytes(a, b, op),
         _ => bail!(
@@ -120,20 +120,31 @@ fn void_compare(a: &NdArray, b: &NdArray, op: CmpOp) -> Result<NdArray> {
     }
 }
 
+/// The array without its fields if they have no references: a view of one field of a structure
+/// looks at the dtypes of all.
+fn as_bytes(a: &NdArray) -> Result<NdArray> {
+    match a.itemsize() {
+        n if n > 0 && !a.dtype().has_object() => a.view_dtype(DType::void(n)),
+        _ => Ok(a.clone()),
+    }
+}
+
 /// Structured arrays are equal where all fields are.
 fn compare_fields<'a>(
     a: &NdArray,
     b: &NdArray,
     // By position. Dtypes with a common dtype have the same number of fields.
-    names: impl Iterator<Item = (&'a str, &'a str)>,
+    fields: impl Iterator<Item = (&'a Field, &'a Field)>,
     op: CmpOp,
 ) -> Result<NdArray> {
     let is_eq = op == CmpOp::Eq;
     let combine = if is_eq { &ufuncs::LOGICAL_AND } else { &ufuncs::LOGICAL_OR };
     let ndim = a.ndim().max(b.ndim());
     let mut result: Option<NdArray> = None;
-    for (name_a, name_b) in names {
-        let (x, y) = (a.field_view(name_a)?, b.field_view(name_b)?);
+    let (bytes_a, bytes_b) = (as_bytes(a)?, as_bytes(b)?);
+    for (field_a, field_b) in fields {
+        let x = bytes_a.getfield(&field_a.dtype, field_a.offset as isize)?;
+        let y = bytes_b.getfield(&field_b.dtype, field_b.offset as isize)?;
         // Fields that are subarrays append their dimensions.
         if x.shape()[a.ndim()..] != y.shape()[b.ndim()..] {
             bail!(
