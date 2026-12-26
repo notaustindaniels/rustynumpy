@@ -390,4 +390,6 @@ edges exist; add files below a directory you own instead of touching `lib.rs` an
   `busday_offset` that walks past the largest date.
 * `argsort`, `partition` and `argpartition` arrange equal elements like NumPy's portable code. NumPy itself arranges
   them differently on CPUs with AVX2 or AVX-512.
+* `isnan`, `isinf`, `isfinite` and `signbit` of floats are right for every `out=`. NumPy 2.5.3 gives wrong answers when
+  `out` has gaps between its elements and there are 16 or more of them, e.g. `np.isnan(x, out=y[::2])`.
 * Windows: `datetime64` strings in local time are not supported.
