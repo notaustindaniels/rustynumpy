@@ -931,7 +931,7 @@ pub fn class_new<'py>(cls: &Bound<'py, PyType>, args: &Args<'_, 'py>) -> PyResul
     match class_of_object(cls.as_any()) {
         Some(DTypeClass::Num(TypeNum::VString)) => string_dtype_new(py, args),
         Some(DTypeClass::Num(num @ (TypeNum::String | TypeNum::Unicode))) => {
-            let ([size], []) = args.parse_c("", ["size"], [])?;
+            let ([size], []) = args.parse_c("", [""], [])?;
             let size = int_arg(size)?;
             if size < 0 {
                 return Err(PyValueError::new_err(format!(
