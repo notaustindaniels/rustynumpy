@@ -29,6 +29,21 @@ What is missing:
 NumPy's tests have been run with CPython 3.12, 3.13 and 3.14 on 64-bit Linux with x86
 processors. It compiles for macOS and Windows, but nobody has tried it there yet.
 
+### Speed
+
+This is how long the port takes in relation to NumPy for the 545 statements of
+`tools/benchmark.py`, on a server with an Intel Xeon processor. Below 1, the port is faster.
+The second row is for processors without AVX-512, which those of most computers are.
+
+| | all | small arrays | ufuncs | reductions | indexing | manipulation | sorting | linear algebra | FFT | random numbers | others |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| with AVX-512 | 0.96 | 1.12 | 1.35 | 0.98 | 0.74 | 0.94 | 0.57 | 1.02 | 0.83 | 0.64 | 0.87 |
+| without | 0.91 | 1.12 | 0.99 | 0.98 | 0.75 | 0.97 | 0.56 | 1.13 | 0.82 | 0.63 | 0.87 |
+
+These are averages, and single functions differ a lot. With AVX-512, NumPy has a library of
+Intel for `tan`, `arcsin`, `arctan2`, `cbrt`, `expm1`, `log1p` and `power`. The port takes 5 to
+30 times as long for these.
+
 ## For Rust
 
 ```rust
