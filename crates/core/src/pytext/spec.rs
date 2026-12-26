@@ -245,7 +245,7 @@ impl Spec {
         FloatFlags {
             alternate: self.alternate,
             no_negative_zero: self.no_negative_zero,
-            upper: matches!(self.ascii_type(), b'E' | b'F' | b'G'),
+            upper: matches!(self.ascii_type(), b'E'..=b'G'),
             ..FloatFlags::default()
         }
     }

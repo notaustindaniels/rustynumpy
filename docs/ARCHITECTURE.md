@@ -47,6 +47,9 @@ third-party crates need a reason, and pure numerics never are one.
 Only the facade follows semantic versioning. The other crates are its implementation:
 they are released together and pin each other's exact version.
 
+Rust 1.101.0 is the oldest supported version; `rust-toolchain.toml` selects it, and newer ones work too. Miri and
+other checks with nightly name it: `cargo +nightly miri ...`.
+
 ## 3. Core types (read their source first)
 
 * `error::{Error, ErrorKind, Result}`: a one-word error. Each `ErrorKind` *is* a Python

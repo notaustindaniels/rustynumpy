@@ -1,0 +1,6 @@
+# The oldest supported version (see `rust-version` in Cargo.toml), so that nothing newer is needed by accident.
+# Newer ones work too: `cargo +stable build`.
+[toolchain]
+channel = "1.101.0"
+profile = "minimal"
+components = ["clippy", "rustfmt"]

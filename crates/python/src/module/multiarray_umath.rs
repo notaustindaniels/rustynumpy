@@ -31,7 +31,7 @@ fn after(module: &Bound<'_, PyModule>) -> PyResult<()> {
 }
 
 /// Euler's constant, `np.euler_gamma`.
-const EULER_GAMMA: f64 = 0.577_215_664_901_532_9;
+const EULER_GAMMA: f64 = std::f64::consts::EULER_GAMMA;
 
 #[rustfmt::skip]
 static ENTRIES: &[Entry] = &[
