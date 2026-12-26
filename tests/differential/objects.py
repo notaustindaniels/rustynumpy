@@ -50,7 +50,7 @@ KNOWN = [
     (r"\.object_\.__\w+__$", r"missing", "there are no objects of this type"),
     (r"\.(ufunc|dtypes\.StringDType)\.__\w+__$", r"missing", "inherited and the same"),
     (
-        r"\.(broadcast\.(nd|ndim|numiter)|flatiter\.base|StringDType\.(coerce|na_object))$",
+        r"\.(broadcast\.(nd|ndim|numiter)|StringDType\.(coerce|na_object))$",
         r"type: builtins.getset_descriptor instead of builtins.member_descriptor",
         "functions get these from Rust objects",
     ),

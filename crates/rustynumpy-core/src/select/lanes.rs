@@ -7,7 +7,7 @@
 //! `PyArray_CheckAxis` in `multiarray/ctors.c`.
 
 use crate::alloc::{Allocated, Buffer};
-use crate::dims::{Dims, normalize_axis};
+use crate::dims::{Dims, check_flat_ndim, normalize_axis};
 use crate::dtype::{ByteOrderChange, DType, TypeNum};
 use crate::error::{Error, Result};
 use crate::flags::Order;
@@ -251,6 +251,7 @@ pub(super) unsafe fn permute_lanes(
     if len <= 1 || array.size() == 0 {
         return Ok(());
     }
+    check_flat_ndim(array.ndim())?;
     let mut scratch = Scratch::if_needed(array, axis, len)?;
     let ends_early = array.dtype.num() != TypeNum::VString;
     let keep_partial = !ends_early || is_in_place(array, axis);
@@ -297,6 +298,7 @@ pub(super) unsafe fn index_lanes(
     if len <= 1 || array.size() == 0 {
         return Ok(out);
     }
+    check_flat_ndim(array.ndim())?;
     let mut scratch = Scratch::if_needed(array, axis, len)?;
     let out_stride = out.strides[axis];
     let in_place = out_stride == size_of::<isize>() as isize;

@@ -83,6 +83,9 @@ The port raises an exception or returns something sensible instead.
 * Read-only arrays are never written to. In NumPy, `ufunc.at` does not notice them if there is
   an integer index for every axis, nor does an assignment of a number to `.real` of an array
   without dimensions.
+* If an object in an index changes the shape of the array when it is converted, the index is
+  checked against the new one. With another number of dimensions, NumPy uses memory that it has
+  freed. Closing an iterator while one of its attributes is set is an error in the port.
 * `ufunc.at` always broadcasts the second operand like an assignment does. If a
   one-dimensional array has an index with more axes, NumPy adds numbers from beside the operand
   instead. It also crashes if dates or timedeltas do not fit into the unit of the loop, where
@@ -125,8 +128,9 @@ The port raises an exception or returns something sensible instead.
   New outputs with a dtype like `('i4', 5)` are written completely. If the loop has a single
   step, NumPy can fail, or write only the first of the five numbers and leave the others as they
   are in memory.
-* `arr.flat[True]`, the current element, raises an `IndexError` behind the last one. Numbers
-  other than 0, 1 and 2 are no `mode` for `np.take`, `np.put` and the like.
+* `arr.flat[True]`, the current element, raises an `IndexError` behind the last one, and an
+  `np.broadcast` object ends if one of its `iters` has been used up. Numbers other than 0, 1 and
+  2 are no `mode` for `np.take`, `np.put` and the like.
 * Lengths that do not fit into an integer raise an exception. In NumPy, `np.arange(2**63)` is an
   empty array.
 * Short strings of `StringDType` do not become empty when they are copied onto themselves, for

@@ -111,7 +111,7 @@ impl FancyAxes {
                     }
                     *dim *= count;
                 }
-                Entry::Integer(_) | Entry::Slice { .. } | Entry::InvalidSlice(_) => axis += 1,
+                Entry::Integer(_) | Entry::Slice(_) => axis += 1,
                 Entry::Ellipsis(n) => axis += n,
                 Entry::NewAxis => {}
             }
@@ -168,17 +168,14 @@ impl FancyAxes {
         &self.shape[self.nd_fancy..]
     }
 
-    /// The permutation of axes between the iteration, where the dimensions of
-    /// the index arrays come first, and the result (`_get_transpose`).
-    /// `to_result` gives the one that turns the former into the latter, else its
-    /// inverse.
-    pub fn transpose(&self, to_result: bool) -> AxisPerm {
-        let (n1, n2, n3) = (self.nd_fancy, self.consec, self.shape.len());
-        let boundary = if to_result { n1 } else { n2 };
-        (boundary..n1 + n2)
-            .chain(0..boundary)
-            .chain(n1 + n2..n3)
-            .collect()
+    /// The permutation of axes between the iteration and the result. `to_result` gives the one
+    /// that turns the former into the latter, else its inverse.
+    fn transpose(&self, to_result: bool) -> AxisPerm {
+        let (n1, n2) = match to_result {
+            true => (self.nd_fancy, self.consec),
+            false => (self.consec, self.nd_fancy),
+        };
+        swap_first_axes(n1, n2, self.shape.len())
     }
 
     /// The shape of the result.
@@ -187,16 +184,6 @@ impl FancyAxes {
             .iter()
             .map(|&axis| self.shape[axis])
             .collect()
-    }
-
-    /// The shape and strides of an array whose axes are in the order of
-    /// iteration, in the order of the result.
-    pub fn in_result_order(&self, array: &RawArray) -> (Dims, Dims) {
-        let perm = self.transpose(true);
-        (
-            perm.iter().map(|&axis| array.shape[axis]).collect(),
-            perm.iter().map(|&axis| array.strides[axis]).collect(),
-        )
     }
 
     /// Strides that read an array with the axes of the result in the order of
@@ -305,7 +292,7 @@ impl FancyAxes {
 pub(super) fn place_of_new_axes(entries: &[Entry]) -> usize {
     let dims = |entry: &Entry| match *entry {
         Entry::Fancy { .. } | Entry::Bool { .. } | Entry::Integer(_) => None,
-        Entry::Slice { .. } | Entry::InvalidSlice(_) | Entry::NewAxis => Some(1),
+        Entry::Slice(_) | Entry::NewAxis => Some(1),
         Entry::Ellipsis(n) => Some(n),
     };
     let Some(first) = entries.iter().position(|entry| dims(entry).is_none()) else {
@@ -317,6 +304,12 @@ pub(super) fn place_of_new_axes(entries: &[Entry]) -> usize {
         return 0;
     }
     before.iter().filter_map(dims).sum()
+}
+
+/// The permutation of `ndim` axes that puts the first `n1` behind the `n2` that follow them
+/// (`_get_transpose`).
+pub(super) fn swap_first_axes(n1: usize, n2: usize, ndim: usize) -> AxisPerm {
+    (n1..n1 + n2).chain(0..n1).chain(n1 + n2..ndim).collect()
 }
 
 /// Whether an array holds indices that can be used as they are.
@@ -356,6 +349,7 @@ fn broadcast_error(index: &Index, arrays: &[Input]) -> Error {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::index::prepare::Slice;
 
     #[test]
     fn places_of_new_axes() {
@@ -363,10 +357,12 @@ mod tests {
             array: 0,
             mask_len: None,
         };
-        let all = || Entry::Slice {
-            start: None,
-            stop: None,
-            step: None,
+        let all = || {
+            Entry::Slice(Slice::Known {
+                start: None,
+                stop: None,
+                step: None,
+            })
         };
         let n = Entry::Integer;
         let rest = Entry::Ellipsis;

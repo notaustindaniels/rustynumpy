@@ -402,8 +402,11 @@ pub fn put<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
         |[indices, values], [mode]| Ok((indices?, values?, clipmode_arg(mode)?)),
     )?;
     slf.require_writeable("put: output array")?;
+    // This may change the array.
+    let indices = convert(indices, &DType::intp(), Casting::Safe)?;
+    let indices: &RawArray = indices.borrow();
     // SAFETY: the array is valid.
-    unsafe { index::put(&slf.raw(), ObjectArg(indices), ObjectArg(values), mode) }.or_raise()?;
+    unsafe { index::put(&slf.raw(), indices, ObjectArg(values), mode) }.or_raise()?;
     Ok(none(slf.py()))
 }
 
@@ -416,12 +419,15 @@ pub fn putmask<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>>
         ));
     };
     array.require_writeable("putmask: output array")?;
+    // This may change the array.
+    let mask = convert(mask, &DType::boolean(), Casting::Unsafe)?;
+    let mask: &RawArray = mask.borrow();
     // SAFETY: the array is valid.
-    unsafe { index::putmask(&array.raw(), ObjectArg(mask), ObjectArg(values)) }.or_raise()?;
+    unsafe { index::putmask(&array.raw(), mask, ObjectArg(values)) }.or_raise()?;
     Ok(none(py))
 }
 
-/// The choices as arrays, and the dtype of the result
+/// The choices as arrays with a common dtype, and the dtype of the result
 /// (`PyArray_ConvertToCommonType`).
 fn choices_of<'py>(choices: &Obj<'py>) -> PyResult<(Vec<Arr<'py>>, Vec<RawArray>, DType)> {
     let count = sequence_len(choices)?;
@@ -450,7 +456,7 @@ fn choices_of<'py>(choices: &Obj<'py>) -> PyResult<(Vec<Arr<'py>>, Vec<RawArray>
         [only] => only.dtype().to_native(),
         _ => result_type(&types).or_raise()?,
     };
-    for (array, from) in arrays.iter().zip(&types) {
+    for (array, from) in arrays.iter_mut().zip(&types) {
         // Dates and times have a common dtype, too.
         if !can_cast_pyscalar(from, &dtype, Casting::Safe) {
             let is_scalar = array.ndim() == 0;
@@ -461,15 +467,11 @@ fn choices_of<'py>(choices: &Obj<'py>) -> PyResult<(Vec<Arr<'py>>, Vec<RawArray>
                 is_scalar,
             ));
         }
+        *array = from_array(array, Some(&dtype), ArrayFlags::FORCECAST.into())?;
     }
     let raws = arrays.iter().map(|array| array.raw().detached()).collect();
-    // The result has the dtype of the first choice, which is not converted to an equivalent one.
-    let first = arrays[0].dtype();
-    let dtype = if first.equiv(&dtype) {
-        first.clone()
-    } else {
-        dtype
-    };
+    // This can be another one than above, as arrays are not converted to an equivalent dtype.
+    let dtype = arrays[0].dtype().clone();
     Ok((arrays, raws, dtype))
 }
 

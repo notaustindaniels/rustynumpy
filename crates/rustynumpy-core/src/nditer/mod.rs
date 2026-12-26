@@ -323,14 +323,21 @@ impl NdIter {
     /// if it was handed over already, or if a copy of the iterator shares it.
     ///
     /// The iterator goes on using the memory, see the contract of
-    /// [`new`](Self::new).
+    /// [`new`](Self::new). It does not write a copy back any more, which is up to the
+    /// caller then.
     pub fn take_allocated(&mut self, i: usize) -> Option<Allocated> {
-        let memory = match &mut self.state.operands[i].as_mut()?.backing {
+        let backing = &mut self.state.operands[i].as_mut()?.backing;
+        let memory = match backing {
             Backing::Original => return None,
             Backing::Allocated(memory) | Backing::Copied { memory, .. } => memory,
         };
         match Arc::try_unwrap(memory.take()?) {
-            Ok(allocated) => Some(allocated),
+            Ok(allocated) => {
+                if let Backing::Copied { write_back, .. } = backing {
+                    *write_back = None;
+                }
+                Some(allocated)
+            }
             Err(shared) => {
                 *memory = Some(shared);
                 None

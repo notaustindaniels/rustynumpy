@@ -14,6 +14,7 @@ use crate::support::convert::{c_int_arg, casting_arg, not_no_value, order_arg, p
 use crate::support::{deprecated, detach_unless, foreign, py_type_name, to_pyerr, warn_with};
 use pyo3::exceptions::*;
 use pyo3::types::{PyComplex, PyFloat, PyInt};
+use rustynumpy_core::dims::normalize_axis;
 use rustynumpy_core::dtype::DTypeClass;
 use rustynumpy_core::math::c128;
 use rustynumpy_core::object::ObjPtr;
@@ -764,8 +765,7 @@ pub fn outer<'py>(slf: &Bound<'py, PyUfunc>, args: &Args<'_, 'py>) -> PyResult<O
     generic_call(slf, args, true)
 }
 
-/// The `axis` argument of reductions (`_parse_axis`). The numbers are checked
-/// later, but converted here.
+/// The `axis` argument of reductions (`_parse_axis`).
 enum AxisArg {
     First,
     All,
@@ -774,7 +774,9 @@ enum AxisArg {
 }
 
 impl AxisArg {
-    fn new(obj: Option<&Obj<'_>>) -> PyResult<AxisArg> {
+    /// `ndim` is the number of dimensions of the array. A single axis is checked later, but the
+    /// items of a tuple have to be converted and checked one after the other.
+    fn new(obj: Option<&Obj<'_>>, ndim: usize) -> PyResult<AxisArg> {
         let Some(obj) = obj else {
             return Ok(AxisArg::First);
         };
@@ -785,11 +787,13 @@ impl AxisArg {
             if tuple.len() > rustynumpy_core::MAXDIMS {
                 return Err(PyValueError::new_err("too many values for 'axis'"));
             }
-            return tuple
-                .iter()
-                .map(|axis| c_int_arg(&axis).map(|axis| axis as isize))
-                .collect::<PyResult<_>>()
-                .map(AxisArg::Several);
+            let normalized = tuple.iter().map(|axis| {
+                let axis = c_int_arg(&axis)? as isize;
+                normalize_axis(axis, ndim)
+                    .or_raise()
+                    .map(|axis| axis as isize)
+            });
+            return normalized.collect::<PyResult<_>>().map(AxisArg::Several);
         }
         Ok(AxisArg::One(c_int_arg(obj)? as isize))
     }
@@ -903,7 +907,7 @@ fn reduction<'py>(
     let mask = mask_arg(where_)?;
     let array_obj = array;
     let array = operand(array)?;
-    let axis = AxisArg::new(axis)?;
+    let axis = AxisArg::new(axis, array.ndim())?;
 
     let raw = array.raw();
     let mut fixed = Signature::default();
@@ -1004,7 +1008,8 @@ pub fn at<'py>(slf: &Bound<'py, PyUfunc>, args: &Args<'_, 'py>) -> PyResult<Obj<
     let other = other.as_ref().map(|other| other.raw());
     let prepared = prepare_at(ufunc, &raw, other.as_deref()).or_raise_for(slf)?;
     let mut keep = mapping::Keep::new();
-    let index = mapping::prepare(&raw.shape, &args.positional[1], &mut keep)?;
+    let mut index = mapping::prepare(|| &raw.shape, &args.positional[1], &mut keep)?;
+    index.convert_slices(|| &raw.shape).or_raise()?;
     let size: usize = keep.iter().map(|array| array.size()).sum();
     let needs_host = prepared.needs_host();
     // SAFETY: the arrays are alive; the iterator checks whether it may write.

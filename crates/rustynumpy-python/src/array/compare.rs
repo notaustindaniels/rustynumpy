@@ -13,6 +13,7 @@ use pyo3::basic::CompareOp;
 use pyo3::exceptions::PyTypeError;
 use rustynumpy_core::dims::broadcast_shapes;
 use rustynumpy_core::dtype::{Field, promote_types};
+use rustynumpy_core::index::broadcast;
 use rustynumpy_core::nditer::{IterFlags, IterOperand, IterOptions, NdIter, OpFlags};
 use rustynumpy_core::raw::StridedLoop;
 
@@ -182,9 +183,9 @@ fn compare_void<'py>(a: &Arr<'py>, b: &Arr<'py>, is_eq: bool) -> PyResult<Obj<'p
     }
     match result {
         Some(result) => Ok(result),
-        // Without fields everything is equal.
+        // Without fields everything is equal. NumPy finds the shape like `np.broadcast`.
         None => {
-            let shape = broadcast_shapes(&[a.dims(), b.dims()]).or_raise()?;
+            let shape = broadcast(&[&a.raw(), &b.raw()]).or_raise()?;
             let result = PyArray::empty(py, &shape, &DType::boolean(), Order::C)?;
             fill(&result, is_eq);
             Ok(result.into_any())

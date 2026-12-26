@@ -3,6 +3,7 @@
 //! Ported from `pack_bits` and `unpack_bits` in `multiarray/compiled_base.c`.
 
 use crate::alloc::Allocated;
+use crate::dims::check_flat_ndim;
 use crate::dtype::{DType, TypeNum};
 use crate::error::{Error, Result};
 use crate::flags::Order;
@@ -174,6 +175,7 @@ fn for_lanes(
     axis: usize,
     mut f: impl FnMut(Lane, Lane),
 ) -> Result<()> {
+    check_flat_ndim(src.ndim())?;
     let ops = [src, dst].map(|array| (array.data, &array.strides[..]));
     lanes(&src.shape, axis, ops).for_each(|mut first, steps, count| {
         for _ in 0..count {

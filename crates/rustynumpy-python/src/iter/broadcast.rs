@@ -79,8 +79,12 @@ fn next<'py>(slf: &Obj<'py>) -> PyResult<Option<Obj<'py>>> {
     let py = slf.py();
     let mut items: SmallVec<[Obj<'py>; 4]> = SmallVec::with_capacity(state.iters.len());
     for iter in &state.iters {
-        // The iterators are visible to users, who may have used one up.
-        items.push(flatiter::next(iter.bind(py))?.unwrap_or_else(|| py.None().into_bound(py)));
+        // The iterators are visible to users, who may have used one up. NumPy reads what is
+        // behind the array then.
+        let Some(item) = flatiter::next(iter.bind(py))? else {
+            return Ok(None);
+        };
+        items.push(item);
     }
     state.index.set(state.index.get() + 1);
     Ok(Some(PyTuple::new(py, items)?.into_any()))

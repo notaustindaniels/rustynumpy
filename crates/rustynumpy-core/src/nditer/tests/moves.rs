@@ -501,7 +501,8 @@ impl Walk {
     fn copy(&mut self) -> String {
         // The end is no place to go on from, and temporary copies of operands would
         // be shared.
-        if self.place != Place::End && !self.it.has_write_back() {
+        let has_write_back = (0..self.it.nop()).any(|i| self.it.has_write_back(i));
+        if self.place != Place::End && !has_write_back {
             match self.it.try_clone() {
                 Ok(copy) if !self.has_written && self.place != Place::Unknown => self.it = copy,
                 Ok(copy) if !copy.has_delayed_buffers() => {

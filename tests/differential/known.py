@@ -82,9 +82,40 @@ KNOWN = [
         "the current element of an iterator that is at the end is memory behind the array",
     ),
     (
+        r"(?s)'[cf]_index'.*(itviews|'ndim'|'shape')",
+        r"(is \(1,\) instead of \(1(, 1)+\)|^value: .* is 1 instead of [2-9]\b)",
+        "NumPy does not set the strides of the index if there is one element, but compares them",
+    ),
+    (
         r"diagonal\([^)]*-2147483648\)",
         r"^shape: .* is \(.*0,?\) instead of ",
         "the length of this diagonal overflows, and NumPy takes elements from outside of the array",
+    ),
+    # Objects that change the array or the iterator when they are converted
+    (
+        r"Index\(-?\d+, lambda: setattr\(a, 'shape'",
+        r"^(value|shape|error|message|strides): ",
+        "NumPy uses the old shape for one part of the index, and the new one for the rest",
+    ),
+    (
+        r"lambda: a\.setflags\(write=False\)",
+        r"\bread-only\b|^warnings: \[\] instead of |^value: a\[",
+        "NumPy does not notice, or uses another message, if an array becomes read-only so late",
+    ),
+    (
+        r"\b(take|place|putmask|put)\(.*Index\(-?\d+, lambda: a\.",
+        r"^value: |^error: none instead of ValueError: [\w ]+ is read-only|^flags: those of a ",
+        "NumPy copies arrays with gaps before it converts the other arguments",
+    ),
+    (
+        r"'multi_index', \(.*lambda: it\.remove_axis",
+        r"Wrong number of indices",
+        "NumPy ignores the last indices if an axis has been removed",
+    ),
+    (
+        r"(f\[[^\]]*:|f\.__setitem__, .*)Index\(-?\d+, lambda: next\(f\)\)",
+        r"StopIteration|'ValueError: Error setting single item of array\.' instead of ",
+        "NumPy goes back to the first element before it converts a value, or the bounds of a slice",
     ),
     # Making arrays
     (

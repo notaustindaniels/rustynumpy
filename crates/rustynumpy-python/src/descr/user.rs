@@ -59,18 +59,15 @@ impl Hooks {
 /// The exact types of Python's own scalars, which legacy classes convert themselves
 /// (`python_builtins_are_known_scalar_types`).
 pub fn is_python_scalar(ty: *mut ffi::PyTypeObject) -> bool {
-    // SAFETY: only takes addresses of the interpreter's types.
-    unsafe {
-        [
-            &raw mut ffi::PyFloat_Type,
-            &raw mut ffi::PyLong_Type,
-            &raw mut ffi::PyBool_Type,
-            &raw mut ffi::PyComplex_Type,
-            &raw mut ffi::PyUnicode_Type,
-            &raw mut ffi::PyBytes_Type,
-        ]
-        .contains(&ty)
-    }
+    [
+        &raw mut ffi::PyFloat_Type,
+        &raw mut ffi::PyLong_Type,
+        &raw mut ffi::PyBool_Type,
+        &raw mut ffi::PyComplex_Type,
+        &raw mut ffi::PyUnicode_Type,
+        &raw mut ffi::PyBytes_Type,
+    ]
+    .contains(&ty)
 }
 
 /// The type with exactly this scalar type.

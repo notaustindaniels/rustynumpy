@@ -596,64 +596,6 @@ def integer(rng, n):
 
 # What a function hardly expects.
 ODD = [
-    "None", "()", "[]", "''", "'abc'", "b'x'", "1.5", "-1", "0", "2**31", "-2**63", "2**63", "10**30",
-    "True", "np.True_", "np.int8(1)", "np.float64(2)", "np.array(1)", "np.array([1])", "np.array([1, 2])",
-    "np.array(1.5)", "np.array(None)", "np.zeros(0)", "np.nan", "1j", "{}", "{1}", "slice(None)", "...",
-    "np.ndarray", "int", "'i4'", "(0,)", "(0, 1)", "[1.5]", "object()", "range(2)", "np.dtype('i4')",
-]  # fmt: skip
-
-
-def odd(rng):
-    """A value of the wrong type or outside of the bounds, for almost any argument."""
-    return rng.choice(ODD)
-
-
-def maybe_odd(rng, text, probability=0.03):
-    """The text of an argument, or rarely something odd in its place."""
-    return odd(rng) if rng.random() < probability else text
-
-
-def swapped(rng, dtype, probability=0.2):
-    """The same dtype, maybe with the other byte order. Dtypes are like those of `array`."""
-    if isinstance(dtype, str) and rng.random() < probability and "," not in dtype:
-        if dtype[0] in "iufcmMU" and dtype not in ("i1", "u1"):
-            return ">" + dtype
-    return dtype
-
-
-def order(rng, wrong=0.1):
-    """The value of an argument for the order of elements in memory."""
-    if rng.random() < wrong:
-        return rng.choice(["'X'", "''", "'CF'", "b'C'", "0", "1.5", "True", "'k'", "'f'", "None"])
-    return repr(rng.choice("CFAK"))
-
-
-def factors(rng, size):
-    """A shape with a number of elements."""
-    lengths = []
-    while size > 1 and rng.random() < 0.7:
-        lengths.append(rng.choice([n for n in range(1, size + 1) if size % n == 0]))
-        size //= lengths[-1]
-    if size != 1 or rng.random() < 0.3:
-        lengths.append(size)
-    rng.shuffle(lengths)
-    return tuple(lengths)
-
-
-def integer(rng, n):
-    """An integer as a number, or as something else that has an ``__index__``."""
-    if rng.random() < 0.75:
-        return str(n)
-    chosen = [f"np.int64({n})", f"np.array({n})", f"np.intp({n})", f"np.array({n}, 'i2')"]
-    if n >= 0:
-        chosen += [f"np.uint8({n})", f"np.array({n}, 'u8')"]
-    if n in (0, 1):
-        chosen += [str(bool(n)), f"np.bool({n})"]
-    return rng.choice(chosen)
-
-
-# What a function hardly expects.
-ODD = [
     "None", "()", "[]", "''", "'abc'", "b'x'", "1.5", "-1", "0", "2**40", "-2**63", "2**63", "10**30",
     "True", "np.True_", "np.int8(1)", "np.float64(2)", "np.array(1)", "np.array([1])", "np.array([1, 2])",
     "np.array(1.5)", "np.array(None)", "np.zeros(0)", "np.nan", "1j", "{}", "{1}", "slice(None)", "...",

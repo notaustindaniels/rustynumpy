@@ -64,30 +64,25 @@ pub fn slice_indices(
 
 /// The view selected by the entries that are not index arrays. Axes with index
 /// arrays are left out, as if they were at position 0.
-pub(super) fn subspace(index: &mut Index, array: &RawArray) -> Result<RawArray> {
+pub(super) fn subspace(index: &Index, array: &RawArray) -> Result<RawArray> {
     let mut data = array.data;
     let mut shape = Dims::with_capacity(index.ndim);
     let mut strides = Dims::with_capacity(index.ndim);
     let mut axis = 0;
-    for entry in &mut index.entries {
+    for entry in &index.entries {
         match entry {
             Entry::Integer(i) => {
                 let i = normalize_index(*i, array.shape[axis], Some(axis))?;
                 data = data.wrapping_offset(array.strides[axis].wrapping_mul(i));
                 axis += 1;
             }
-            Entry::Slice { start, stop, step } => {
-                let (start, count, step) = slice_indices(*start, *stop, *step, array.shape[axis])?;
+            Entry::Slice(slice) => {
+                let (start, count, step) = slice.evaluate(array.shape[axis])?;
                 data = data.wrapping_offset(array.strides[axis].wrapping_mul(start));
                 shape.push(count);
                 // The stride is meaningless if there is only one element.
                 strides.push(array.strides[axis].wrapping_mul(step));
                 axis += 1;
-            }
-            Entry::InvalidSlice(error) => {
-                return Err(error
-                    .take()
-                    .unwrap_or_else(|| Error::type_("invalid slice")));
             }
             Entry::Ellipsis(n) => {
                 shape.extend_from_slice(&array.shape[axis..axis + *n]);

@@ -231,8 +231,7 @@ macro_rules! getset {
     ($ty:ty { $($name:literal => $get:path $(, set $set:path)?;)* }) => {
         $crate::support::leak_table([
             $($crate::support::slots::getset_def!($ty, $name, $get $(, $set)?),)*
-            // SAFETY: a zeroed entry terminates the table.
-            unsafe { std::mem::zeroed() },
+            pyo3::ffi::PyGetSetDef::default(),
         ])
     };
 }
@@ -240,7 +239,8 @@ pub(crate) use getset;
 
 macro_rules! getset_def {
     ($ty:ty, $name:literal, $get:path $(, $set:path)?) => {
-        #[allow(unused_mut, unused_assignments)]
+        // Most tables are made inside of `unsafe` blocks.
+        #[allow(unused_mut, unused_assignments, unused_unsafe)]
         {
             let mut set: Option<pyo3::ffi::setter> = None;
             $(
@@ -460,7 +460,9 @@ macro_rules! slot {
             }
         );
         // SAFETY: the types differ only in the signedness of the count.
-        unsafe { std::mem::transmute::<pyo3::ffi::PyCFunctionFastWithKeywords, pyo3::ffi::vectorcallfunc>(raw) }
+        #[allow(unused_unsafe, reason = "slots are also set inside of `unsafe` blocks")]
+        let call = unsafe { std::mem::transmute::<pyo3::ffi::PyCFunctionFastWithKeywords, pyo3::ffi::vectorcallfunc>(raw) };
+        call
     }};
     (getbuffer $ty:ty, $f:expr) => {
         $crate::support::slots::trampoline!(getbufferproc, |py, slf: *mut pyo3::ffi::PyObject, view: *mut pyo3::ffi::Py_buffer, flags: std::ffi::c_int| -> std::ffi::c_int {

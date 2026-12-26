@@ -7,11 +7,14 @@
 * `along_axes`: diagonals, ``take_along_axis``, ``delete``, ``insert``, ``append``, ...
 * `making_indices`: ``ix_``, ``unravel_index``, ``r_``, ``mgrid``, ``tril_indices``, ...
 * `references`: all of these with object arrays, and how many references are left
+* `interrupted`: indices and values whose conversion changes the array that they are for
 * iterators.py: ``nditer``, ``broadcast`` and arrays with unusual strides
 * records.py: structured arrays, records and ``numpy.lib.recfunctions``
 """
 
+import io
 import math
+import tokenize
 import warnings
 
 import numpy
@@ -26,8 +29,8 @@ NAMESPACE = {"np": numpy, **helpers_for(numpy)}
 
 def case(rng):
     [make] = rng.choices(
-        [reading, writing, long, huge, flat, selecting, along_axes, making_indices, references, iterators.case, records.case],
-        [16, 20, 8, 3, 8, 18, 12, 10, 8, 24, 16],
+        [reading, writing, long, huge, flat, selecting, along_axes, making_indices, references, interrupted, iterators.case, records.case],
+        [16, 20, 8, 3, 8, 18, 12, 10, 8, 6, 24, 16],
     )
     return make(rng)
 
@@ -441,6 +444,9 @@ def mode(rng):
 def indices_and_mode(rng, n, shape):
     """Arguments of `take` and `put` for a dimension of length n."""
     how = mode(rng) if rng.random() < 0.5 else ""
+    if n == 0 and how in WRAPPING:
+        # NumPy tries to do that forever if the result is empty.
+        how = "'clip'"
     if rng.random() < 0.9:
         indices = positions(rng, n, shape, 0.4 if how else 0.1, SAFE)
     elif how in WRAPPING:
@@ -908,3 +914,42 @@ def references(rng):
         f"import sys\none, two = Index(3), Index(1)\ntry:\n    {body}\nexcept Exception:\n    pass\n"
         "sys.getrefcount(one), sys.getrefcount(two)"
     )
+
+
+# Side effects ------------------------------------------------------------------
+
+# What an object can do to an array or an iterator. The dtype and the number of dimensions must
+# stay: NumPy goes on with the old ones, and then uses memory that it has freed.
+ACTIONS = {
+    "a": """
+        a.fill(1); a.setflags(write=False); a.byteswap(True); a.sort(); a.__setitem__(..., a[::-1])
+        setattr(a, 'shape', a.shape[::-1])
+    """,
+    "f": "next(f); a.fill(1)",
+    "it": """
+        next(it); it.reset(); it.close(); it.remove_multi_index(); it.enable_external_loop(); it.remove_axis(0)
+        it.copy(); setattr(it, 'iterindex', 1)
+    """,
+}
+ACTIONS = {name: actions.strip().replace("\n", ";").split(";") for name, actions in ACTIONS.items()}
+
+
+def integers_in(line):
+    """Where there are integers in a line of code."""
+    for token in tokenize.generate_tokens(io.StringIO(line).readline):
+        if token.type == tokenize.NUMBER and token.string.isdigit():
+            start, end = token.start[1], token.end[1]
+            yield start - (line[start - 1 : start] == "-"), end
+
+
+def interrupted(rng):
+    """Code with an integer that does something to an array or an iterator when it is converted."""
+    makers = [reading, writing, flat, selecting, along_axes, iterators.stepping]
+    while True:
+        statements, _, line = rng.choice(makers)(rng).rpartition("\n")
+        names = [name for name in ACTIONS if f"\n{name} = " in f"\n{statements}"]
+        integers = [*integers_in(line)]
+        if names and integers:
+            start, end = rng.choice(integers)
+            action = rng.choice(ACTIONS[rng.choice(names)]).strip()
+            return f"{statements}\n{line[:start]}Index({line[start:end]}, lambda: {action}){line[end:]}"
