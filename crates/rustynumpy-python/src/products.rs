@@ -4,7 +4,7 @@ use crate::array::coercion::common_dtype;
 use crate::array::ctors::*;
 use crate::array::number::{Op, apply};
 use crate::array::object::{resolve_writeback, set_writeback_base};
-use crate::array::shape::{permuted, reshape_to_dims};
+use crate::array::shape::{matrix_transposed, reshape_to_dims};
 use crate::prelude::*;
 use crate::scalar::api::unwrap_0d;
 use crate::support::binop::priority;
@@ -147,22 +147,16 @@ pub fn dot<'py>(_py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
 
 /// `inner(a, b, /)` (`PyArray_InnerProduct`)
 pub fn inner<'py>(_py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    args.no_keywords("inner")?;
     let ([a, b], []) = args.parse_required("innerproduct", ["", ""], [])?;
     let (a, b, dtype) = operands(a, b, 0, ArrayFlags::ALIGNED)?;
-    let mut axes: SmallVec<[usize; 4]> = (0..b.ndim()).collect();
-    match &mut axes[..] {
-        [.., last_but_one, last] if a.ndim() > 0 => {
-            std::mem::swap(last_but_one, last);
-            product_of(&a, &permuted(&b, Some(&axes))?, &dtype, None)
-        }
+    match b.ndim() {
+        2.. if a.ndim() > 0 => product_of(&a, &matrix_transposed(&b)?, &dtype, None),
         _ => product_of(&a, &b, &dtype, None),
     }
 }
 
 /// `vdot(a, b, /)`
 pub fn vdot<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    args.no_keywords("vdot")?;
     let ([a, b], []) = args.parse_required("vdot", ["", ""], [])?;
     let dtype = common_dtype(&[a, b])?;
     let array = |obj: &Obj<'py>| {

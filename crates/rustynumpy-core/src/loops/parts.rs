@@ -23,21 +23,25 @@ pub(super) fn register(ufunc: &mut Ufunc) {
     ] {
         let (name, flags) = ("generic_real_imag_loop", LoopFlags::NO_FP_ERRORS);
         let method = ArrayMethod::simple(name, 1, &[complex, real], func, flags);
-        ufunc.add_method(ArrayMethod {
+        let method = ArrayMethod {
             casting: Casting::No,
             resolve,
             ..method
-        });
+        };
+        // SAFETY: the loops copy one half of a complex number, whatever its byte order is.
+        unsafe { ufunc.add_method(method) };
     }
     let (types, flags) = (
         [TypeNum::Object; 2],
         LoopFlags::NO_FP_ERRORS | LoopFlags::NEEDS_HOST,
     );
     let method = ArrayMethod::simple("object_real_imag_loop", 1, &types, object, flags);
-    ufunc.add_method(ArrayMethod {
+    let method = ArrayMethod {
         casting: Casting::No,
         ..method
-    });
+    };
+    // SAFETY: the loops are for objects.
+    unsafe { ufunc.add_method(method) };
 }
 
 /// `complex_to_real_resolve_descriptors`. The loops only copy bits, so the byte order can

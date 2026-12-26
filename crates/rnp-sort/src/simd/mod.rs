@@ -8,7 +8,7 @@
 //! > Copyright (C) 2021 Serge Sans Paille\
 //! > SPDX-License-Identifier: BSD-3-Clause
 //!
-//! and its full license is in `LICENSE-x86-simd-sort.md` in this crate.
+//! and its full license is in `LICENSES/x86-simd-sort.md` in this crate.
 //!
 //! Quicksorts are not stable. How they arrange equal keys shows in the results of
 //! argsort, of partitions, and in the order and even the number of negative zeros

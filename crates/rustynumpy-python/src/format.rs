@@ -9,7 +9,7 @@ use rustynumpy_core::format::error::{Error as FormatError, ErrorKind as FormatEr
 use rustynumpy_core::math::f16;
 
 /// The floating point types, whose own precision decides which digits are unique.
-/// Other numbers are converted to `float64`.
+/// Other real numbers are converted to `float64`, without the help of `float`.
 enum Float {
     Half(f16),
     Single(f32),

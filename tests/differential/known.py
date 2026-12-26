@@ -104,6 +104,57 @@ KNOWN = [
         r"^dtype: .*\.itemsize is \d+ instead of \d+ \(dtype\('[<>]U\d+'\), dtype\('[<>]U\d+'\)\)",
         "NumPy takes the bytes of text for characters, and reads what comes after the array",
     ),
+    # Arrays
+    (
+        r"(?s)def __array_finalize__\(self, obj\):\s+__log__\.append",
+        r"^value: .*\[\d+\]\[2\]\[\d+\] is -?\d+ instead of -?\d+",
+        "while NumPy transposes an array, the new one has the strides of an array without gaps",
+    ),
+    (
+        r"(?s)(?=.*\('[^']+', ?[\d(])(?=.*(order=|, '[FAK]'|asfortran|moveaxis|transpose|\.T\b|\[::))",
+        r"^value: ",
+        "in Fortran order, NumPy writes elements of subarrays over each other, and not everywhere",
+    ),
+    (
+        r"\.resize\(.*-",
+        r"ValueError: '?negative dimensions not allowed'?(, but NumPy has a result$| instead of)",
+        "if there is a zero before it, NumPy accepts a negative length",
+    ),
+    (
+        r"repeat\(.*-(2 ?\*\* ?63|9223372036854775808)",
+        r"^error: ValueError: negative dimensions are not allowed, but NumPy has a result",
+        "NumPy multiplies with a negative number of repetitions, which can give zero",
+    ),
+    (
+        r"\(.*(offset=.*-\d|strides=)",
+        r"^error: TypeError: buffer is too small for requested array, but NumPy has a result",
+        "np.ndarray() accepts a negative offset, and any strides if the buffer is empty",
+    ),
+    (
+        r"ndarray\(.*2 ?\*\* ?63|\w+\(.*strides=.*2 ?\*\* ?63",
+        r"ValueError: '?strides is incompatible with shape of requested array and size of buffer",
+        "the product of the strides and the shape overflows in np.ndarray()",
+    ),
+    (
+        r"'O'|object|buf",
+        r"^error: ValueError: cannot create an OBJECT array from memory buffer, but NumPy has a result",
+        "np.ndarray() takes any bytes for references",
+    ),
+    (
+        r"np\.ndarray\b",
+        r"itemsize is \d+ instead of \d+ \(dtype\('<?[US]\d+'\), dtype\('<?[US]\d+'\)\)$",
+        "the name of the package in the text of a class is longer",
+    ),
+    (
+        r"np\.format_float_\w+\(.*trim=np\.",
+        r"^message: TypeError: .if supplied, trim must be .* found ` +<class '",
+        "the name of the package in the text of a class is longer",
+    ),
+    (
+        r"recarray|np\.rec",
+        r"^value: .* is .*dtype=\(numpy\.record, .* instead of .*dtype=\(numpy\.record, ",
+        "the name of the package is longer, so that lines are broken earlier",
+    ),
     # Strings
     (
         r"char\.chararray\((\([^()]*\)|[^(),]*)(, [^(),]*){0,2}\)",

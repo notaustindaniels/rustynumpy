@@ -4,9 +4,8 @@ description = "NumPy's number formatting, number parsing and array printing in R
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license.workspace = true
+license = "BSD-3-Clause AND MIT AND PSF-2.0"
 repository.workspace = true
-publish = false
 
 [lints]
 workspace = true

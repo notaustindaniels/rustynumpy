@@ -3,7 +3,7 @@
 use crate::dims::{Dims, MAXDIMS};
 use crate::error::{Error, Result};
 use crate::flags::{ArrayFlags, Order};
-use crate::raw::{RawArray, contiguity, strides_for};
+use crate::raw::{RawArray, strides_for};
 use crate::refs;
 
 /// How to change the shape and size of an array in place, which may move its memory
@@ -12,6 +12,8 @@ use crate::refs;
 pub struct Resize {
     pub shape: Dims,
     pub strides: Dims,
+    /// The order of the strides.
+    order: Order,
     old_nbytes: usize,
     nbytes: usize,
 }
@@ -41,17 +43,15 @@ impl Resize {
                 "number of dimensions must be within [0, {MAXDIMS}]"
             )));
         }
+        let order = if array.is_fortran() {
+            Order::F
+        } else {
+            Order::C
+        };
         let resize = Resize {
             shape: Dims::from_slice(shape),
-            strides: strides_for(
-                shape,
-                array.itemsize(),
-                if array.is_fortran() {
-                    Order::F
-                } else {
-                    Order::C
-                },
-            ),
+            strides: strides_for(shape, array.itemsize(), order),
+            order,
             old_nbytes: array.nbytes(),
             nbytes,
         };
@@ -91,10 +91,7 @@ impl Resize {
         array.strides = self.strides.clone();
         if !self.shape.is_empty() {
             // NumPy forgets about this if there are no axes left.
-            let itemsize = array.itemsize() as isize;
-            let (is_c, is_f) = contiguity(&array.shape, &array.strides, itemsize);
-            array.flags.set(ArrayFlags::C_CONTIGUOUS, is_c);
-            array.flags.set(ArrayFlags::F_CONTIGUOUS, is_f);
+            array.set_order(self.order);
         }
         Ok(())
     }

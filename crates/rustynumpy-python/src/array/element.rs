@@ -6,8 +6,8 @@ use crate::datetime::convert::{self as time, TimeKind};
 use crate::descr::user::Hooks;
 use crate::prelude::*;
 use crate::scalar;
-use crate::support::convert::{string_from_ucs4, text_len};
-use crate::support::runtime_warning;
+use crate::support::convert::{is_sequence, string_from_ucs4, text_len};
+use crate::support::{View, runtime_warning};
 use pyo3::exceptions::{PyMemoryError, PyOverflowError, PyValueError};
 use pyo3::types::{PyComplex, PyFloat, PyInt};
 use rustynumpy_core::dtype::Detail;
@@ -16,7 +16,7 @@ use rustynumpy_core::math::fpstatus::FpFlags;
 use rustynumpy_core::math::{c64, c128, f16};
 use rustynumpy_core::raw::StridedLoop;
 use rustynumpy_core::vstring::{self, Missing, VString, VStringInfo};
-use rustynumpy_core::{dims, errstate, match_numeric, transfer};
+use rustynumpy_core::{errstate, match_numeric, transfer};
 use std::ffi::{c_long, c_ulong};
 use std::mem::MaybeUninit;
 
@@ -263,14 +263,13 @@ unsafe fn void_object<'py>(
             }
             Detail::Subarray { base, shape } => {
                 let descr = PyDescr::from_dtype(py, base);
-                let strides = dims::c_strides(shape, base.itemsize() as isize);
                 let writeable = owner.is_some_and(|a| a.flags().contains(ArrayFlags::WRITEABLE));
-                let mut how = NewArray {
+                let memory = RawArray::contiguous(data.cast_mut(), shape, base.clone(), writeable);
+                let how = NewArray {
                     base: owner.map(|a| a.as_any().clone()),
                     ..NewArray::default()
                 };
-                how.flags.set(ArrayFlags::WRITEABLE, writeable);
-                let view = new_array(&descr, shape, &strides, data.cast_mut(), how)?;
+                let view = new_array(&descr, &memory, how)?;
                 if owner.is_some() {
                     return Ok(view.into_any());
                 }
@@ -491,10 +490,8 @@ pub fn is_0d_array(obj: &Obj<'_>) -> bool {
 
 /// Sequences other than the types NumPy considers scalars
 /// (`PySequence_NoString_Check`).
-fn is_sequence(obj: &Obj<'_>) -> bool {
-    // SAFETY: a live object.
-    let sequence = unsafe { ffi::PySequence_Check(obj.as_ptr()) != 0 };
-    sequence
+fn has_items(obj: &Obj<'_>) -> bool {
+    is_sequence(obj)
         && !obj.is_instance_of::<PyBytes>()
         && !obj.is_instance_of::<PyString>()
         && !is_0d_array(obj)
@@ -568,7 +565,7 @@ pub unsafe fn setitem(dtype: &DType, obj: &Obj<'_>, data: *mut u8) -> PyResult<(
 /// cause.
 #[cold]
 fn explain(obj: &Obj<'_>, err: PyErr) -> PyErr {
-    if !is_sequence(obj) {
+    if !has_items(obj) {
         return err;
     }
     let better = PyValueError::new_err("setting an array element with a sequence.");
@@ -624,7 +621,7 @@ unsafe fn set_bytes(dtype: &DType, obj: &Obj<'_>, data: *mut u8) -> PyResult<()>
         // SAFETY: as for the caller.
         return unsafe { retry_with_scalar(dtype, obj, data) };
     }
-    if is_sequence(obj) {
+    if has_items(obj) {
         return Err(PyValueError::new_err(
             "setting an array element with a sequence",
         ));
@@ -655,7 +652,7 @@ unsafe fn set_unicode(dtype: &DType, obj: &Obj<'_>, data: *mut u8) -> PyResult<(
         // SAFETY: as for the caller.
         return unsafe { retry_with_scalar(dtype, obj, data) };
     }
-    if is_sequence(obj) {
+    if has_items(obj) {
         return Err(PyValueError::new_err(
             "setting an array element with a sequence",
         ));
@@ -784,21 +781,16 @@ unsafe fn set_void(dtype: &DType, obj: &Obj<'_>, data: *mut u8) -> PyResult<()> 
             }
             Detail::Subarray { base, shape } => {
                 let descr = PyDescr::from_dtype(py, base);
-                let strides = dims::c_strides(shape, base.itemsize() as isize);
-                let view = new_array(&descr, shape, &strides, data, NewArray::default())?;
+                let memory = RawArray::contiguous(data, shape, base.clone(), true);
+                let view = new_array(&descr, &memory, NewArray::default())?;
                 assign::copy_object(&view, obj)
             }
             _ => {
-                let mut view = MaybeUninit::<ffi::Py_buffer>::uninit();
-                if ffi::PyObject_GetBuffer(obj.as_ptr(), view.as_mut_ptr(), ffi::PyBUF_SIMPLE) < 0 {
-                    return Err(PyErr::fetch(py));
-                }
-                let mut view = view.assume_init();
+                let view = View::of(obj, ffi::PyBUF_SIMPLE)?;
                 let n = (view.len as usize).min(dtype.itemsize());
                 // The object can be an array with this element.
                 std::ptr::copy(view.buf.cast::<u8>(), data, n);
                 std::ptr::write_bytes(data.add(n), 0, dtype.itemsize() - n);
-                ffi::PyBuffer_Release(&mut view);
                 Ok(())
             }
         }

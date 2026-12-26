@@ -1,25 +1,29 @@
 //! String functions of the module (`multiarraymodule.c`, `string_ufuncs.cpp`).
 
 use crate::array::ctors::{
-    Layout, Options, Requirements, Wanted, allocate, as_any_array, from_any,
+    Layout, Options, Requirements, Wanted, allocate, array_arg, as_any_array, from_any,
 };
 use crate::array::element;
 use crate::descr::construct::from_object;
 use crate::iter::flatiter;
 use crate::prelude::*;
-use crate::support::convert::{bool_arg, with_bytes};
+use crate::support::convert::{bool_arg, is_sequence, text_or_buffer};
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use rustynumpy_core::strings;
 
 /// `np.char.compare_chararrays(a1, a2, cmp, rstrip)`
 pub fn compare_chararrays<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    let ([a, b, cmp, rstrip], []) =
-        args.parse_c("compare_chararrays", ["a1", "a2", "cmp", "rstrip"], [])?;
-    let cmp = with_bytes(cmp, "compare_chararrays", 3, |cmp| {
-        Ok(String::from_utf8_lossy(cmp).into_owned())
-    })?;
-    let rstrip = bool_arg(Some(rstrip), false)?;
-    let op = strings::comparison_from_str(&cmp).or_raise()?;
+    let (a, b, cmp, rstrip) = args.parse_c_with(
+        "compare_chararrays",
+        ["a1", "a2", "cmp", "rstrip"],
+        [],
+        |[a, b, cmp, rstrip], []| {
+            let (a, b) = (a?, b?);
+            let cmp = text_or_buffer(cmp?, "compare_chararrays", 3)?;
+            Ok((a, b, cmp, bool_arg(Some(rstrip?), false)?))
+        },
+    )?;
+    let op = strings::comparison_from_str(&String::from_utf8_lossy(cmp.bytes())).or_raise()?;
     let (a, b) = (as_any_array(a)?, as_any_array(b)?);
     // SAFETY: the arrays are alive.
     let equal = unsafe { strings::compare_chararrays(&a.raw(), &b.raw(), op, rstrip).or_raise()? };
@@ -34,22 +38,11 @@ pub fn compare_chararrays<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResul
 const MAXARGS: usize = 64;
 
 /// `_vec_string(array, type, method, args=())`: calls a method of `str` or `bytes` for
-/// each element.
+/// each element. Keyword arguments are ignored.
 pub fn vec_string<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
+    let args = Args::from_slice(py, args.positional);
     args.between("", 3, 4)?;
-    let array = match args.positional[0].cast::<PyArray>() {
-        Ok(array) => array.clone(),
-        Err(_) => {
-            from_any(
-                &args.positional[0],
-                &Wanted::ANYTHING,
-                0,
-                0,
-                ArrayFlags::CARRAY_RO.into(),
-            )?
-            .0
-        }
-    };
+    let array = array_arg(&args.positional[0])?;
     let descr = from_object(&args.positional[1], false)?;
     let class = match array.dtype().num() {
         TypeNum::String => py.get_type::<PyBytes>(),
@@ -63,8 +56,7 @@ pub fn vec_string<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'p
 
     let mut arrays = vec![array];
     if let Some(more) = args.positional.get(3) {
-        // SAFETY: a plain check.
-        if unsafe { ffi::PySequence_Check(more.as_ptr()) } == 0 {
+        if !is_sequence(more) {
             return Err(PyTypeError::new_err(
                 "'args' must be a sequence of arguments",
             ));

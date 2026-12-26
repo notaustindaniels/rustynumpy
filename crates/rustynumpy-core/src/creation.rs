@@ -5,9 +5,8 @@
 //! * `np.fromiter`: [`Growing`]
 //! * `np.fromstring` and `np.fromfile` with a separator: [`from_text`], [`from_text_stream`]
 //!
-//! New arrays without particular contents are made by
-//! [`Allocated`](crate::alloc::Allocated), which also knows the layout of `np.empty_like`,
-//! and filled by [`assign_scalar`](crate::transfer::assign_scalar).
+//! New arrays without particular contents are made by [`Allocated`], which also knows the
+//! layout of `np.empty_like`, and filled by [`assign_scalar`](crate::transfer::assign_scalar).
 
 mod range;
 #[cfg(test)]

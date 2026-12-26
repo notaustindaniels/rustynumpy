@@ -41,7 +41,8 @@ fn build(
     let ufunc = Ufunc::new(name, 2, 1).and_then(|ufunc| ufunc.with_signature(signature));
     let mut ufunc = ufunc.expect("a valid signature");
     for (types, func) in loops {
-        ufunc.add_loop(&types_of(types), func, None);
+        // SAFETY: the types belong to the kernels, see `loops!`.
+        unsafe { ufunc.add_loop(&types_of(types), func, None) };
     }
     Documented {
         ufunc: Arc::new(ufunc),

@@ -7,7 +7,7 @@ use crate::dtype::{DType, can_cast_types, requested_class};
 use crate::error::{Error, Result};
 use crate::flags::{Casting, Order};
 use crate::raw::{RawArray, contiguity};
-use crate::transfer::{assign_array, to_new};
+use crate::transfer::{assign_array, invalid_cast_error, to_new};
 use std::borrow::Borrow;
 use std::ops::Deref;
 
@@ -107,16 +107,8 @@ pub(super) unsafe fn convert<A: Borrow<RawArray>>(
         return Ok(Input::Given(given));
     }
     if !can_cast_types(&array.dtype, dtype, casting) {
-        // `npy_set_invalid_cast_error`
-        let what = if array.ndim() == 0 {
-            "scalar"
-        } else {
-            "array data"
-        };
-        return Err(Error::type_(format!(
-            "Cannot cast {what} from {:?} to {dtype:?} according to the rule '{casting}'",
-            array.dtype
-        )));
+        let is_scalar = array.ndim() == 0;
+        return Err(invalid_cast_error(&array.dtype, dtype, casting, is_scalar));
     }
     // SAFETY: forwarded.
     Ok(Input::Made(unsafe {

@@ -3,7 +3,7 @@
 
 use crate::alloc::Allocated;
 use crate::dtype::DType;
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::flags::{Casting, Order};
 use crate::nditer::{IterFlags, IterOperand, IterOptions, NdIter, OpFlags};
 use crate::raw::RawArray;
@@ -11,7 +11,7 @@ use crate::transfer::{self, Request, Transfer};
 
 /// A new array with the elements of `x` where the condition is true, and those of `y`
 /// elsewhere. The arrays are broadcast against each other, and the elements are cast to
-/// `dtype`, which should be able to hold both.
+/// `dtype`, which should be able to hold both. As the dtype of arrays it cannot be a subarray.
 ///
 /// # Safety
 /// The arrays must be readable.
@@ -21,6 +21,10 @@ pub unsafe fn choose(
     y: &RawArray,
     dtype: &DType,
 ) -> Result<Allocated> {
+    if dtype.has_subarray() {
+        let message = format!("the elements of an array cannot be of type {dtype}");
+        return Err(Error::type_(message));
+    }
     let copy_bits = match dtype.itemsize() {
         _ if dtype.has_refs() => None,
         1 => Some(choose_bits::<u8> as BitLoop),
@@ -200,6 +204,16 @@ mod tests {
         assert!(raw.is_c_contiguous() && raw.dtype == DType::of::<T>());
         // SAFETY: a contiguous array of this type.
         unsafe { std::slice::from_raw_parts(raw.data.cast::<T>(), raw.size()) }.to_vec()
+    }
+
+    #[test]
+    fn no_subarrays() {
+        let numbers = array::<i64>(&[1], &[1]);
+        let dtype = DType::subarray(DType::of::<i32>(), &[0]).unwrap();
+        // SAFETY: the arrays are readable.
+        let error = unsafe { choose(&numbers, &numbers, &numbers, &dtype).unwrap_err() };
+        let message = "the elements of an array cannot be of type ('<i4', (0,))";
+        assert_eq!(error.message(), message);
     }
 
     #[test]

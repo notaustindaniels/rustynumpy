@@ -14,7 +14,8 @@ pub fn operand_flag_tests(py: Python<'_>) -> PyResult<Bound<'_, PyModule>> {
     inplace_add.op_flags = smallvec![OpFlags::READWRITE, OpFlags::NONE];
     // The first operand may have fewer elements than the second.
     inplace_add.iter_flags = IterFlags::REDUCE_OK;
-    inplace_add.add_loop(&[TypeNum::INTP; 2], LoopFn::Kernel(add_in_place), None);
+    // SAFETY: the loop is for `isize`.
+    unsafe { inplace_add.add_loop(&[TypeNum::INTP; 2], LoopFn::Kernel(add_in_place), None) };
     let doc = Some("inplace_add_docstring");
     m.setattr(
         "inplace_add",

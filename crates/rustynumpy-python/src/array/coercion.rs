@@ -12,7 +12,7 @@ use crate::descr::user::{Hooks, is_python_scalar};
 use crate::index::mapping;
 use crate::prelude::*;
 use crate::scalar;
-use crate::support::convert::{CopyMode, FastSequence, text_len};
+use crate::support::convert::{CopyMode, FastSequence, is_sequence, text_len};
 use crate::support::{foreign, type_name_of};
 use pyo3::exceptions::*;
 use pyo3::types::{PyComplex, PyFloat, PyInt};
@@ -54,11 +54,6 @@ fn class_of_type(ty: *mut ffi::PyTypeObject) -> Option<Option<DTypeClass>> {
         }
     }
     scalar::exact_typenum(ty).map(|num| Some(DTypeClass::Num(num)))
-}
-
-/// `PyArray_DiscoverDTypeFromScalarType`
-pub fn class_from_scalar_type(ty: &Bound<'_, PyType>) -> Option<DTypeClass> {
-    class_of_type(ty.as_type_ptr()).flatten()
 }
 
 /// Whether objects of exactly this type can be stored by the class without the
@@ -544,8 +539,7 @@ impl<'py> Discoverer<'py> {
             if let Some(array) = array {
                 return self.array(obj, array, ndim, max_dims);
             }
-            // SAFETY: a protocol check on a live object.
-            let mut is_sequence = unsafe { ffi::PySequence_Check(obj.as_ptr()) } != 0;
+            let mut is_sequence = is_sequence(obj);
             if is_sequence && let Err(err) = obj.len() {
                 if err.is_instance_of::<PyRecursionError>(py)
                     || err.is_instance_of::<PyMemoryError>(py)

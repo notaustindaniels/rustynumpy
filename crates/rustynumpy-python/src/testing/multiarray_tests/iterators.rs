@@ -5,7 +5,7 @@ use super::arguments::{unpack, unpack_optional};
 use crate::array::coercion::common_dtype;
 use crate::array::ctors::{Wanted, from_any};
 use crate::prelude::*;
-use crate::support::convert::{parsed_index, parsed_int, parsed_ssize};
+use crate::support::convert::{is_sequence, parsed_index, parsed_int, parsed_ssize};
 use pyo3::exceptions::{PySystemError, PyTypeError, PyValueError};
 use rustynumpy_core::index::{Center, FlatIter, Neighborhood, Padding};
 use rustynumpy_core::nditer::{IterFlags, IterOperand, IterOptions, NdIter, OpFlags};
@@ -38,8 +38,7 @@ fn from_object<'py>(
 /// Fails in the way of a C function that does not set an exception if an argument
 /// is no sequence.
 fn check_sequence(obj: &Obj<'_>, func: &str) -> PyResult<()> {
-    // SAFETY: a live object.
-    if unsafe { ffi::PySequence_Check(obj.as_ptr()) } != 0 {
+    if is_sequence(obj) {
         return Ok(());
     }
     Err(PySystemError::new_err(format!(

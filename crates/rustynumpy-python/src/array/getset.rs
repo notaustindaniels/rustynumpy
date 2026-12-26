@@ -1,14 +1,15 @@
 //! `ndarray` attributes (`getset.c`).
 
 use super::convert::check_copyswap;
-use super::ctors::{Layout, Memory, ObjectArg, Options, allocate, view_memory};
-use super::{assign, object, set_dims, shape as shapes};
+use super::ctors::{Layout, Memory, ObjectArg, Options, allocate, check_size, view_memory};
+use super::{assign, set_layout, shape as shapes};
 use crate::prelude::*;
 use crate::support::convert::optional_shape_arg;
-use crate::support::deprecated;
+use crate::support::{View, deprecated};
 use pyo3::exceptions::*;
 use rustynumpy_core::dtype::ByteOrderChange;
-use rustynumpy_core::overlap;
+use rustynumpy_core::shape;
+use std::ops::Range;
 
 /// The `tp_getset` table of `ndarray`.
 pub fn table() -> *mut ffi::PyGetSetDef {
@@ -111,19 +112,11 @@ pub fn set_flat<'py>(slf: &Arr<'py>, value: Option<&Obj<'py>>) -> PyResult<()> {
 }
 
 pub fn transposed<'py>(slf: &Arr<'py>) -> PyResult<Obj<'py>> {
-    shapes::permuted(slf, None).map(Bound::into_any)
+    shapes::transposed(slf, None).map(Bound::into_any)
 }
 
 pub fn matrix_transposed<'py>(slf: &Arr<'py>) -> PyResult<Obj<'py>> {
-    let nd = slf.ndim();
-    if nd < 2 {
-        return Err(PyValueError::new_err(
-            "matrix transpose with ndim < 2 is undefined",
-        ));
-    }
-    let mut axes: SmallVec<[usize; 8]> = (0..nd).collect();
-    axes.swap(nd - 1, nd - 2);
-    shapes::permuted(slf, Some(&axes)).map(Bound::into_any)
+    shapes::matrix_transposed(slf).map(Bound::into_any)
 }
 
 /// Changes the shape of an array itself (`array_shape_set_internal`).
@@ -134,10 +127,13 @@ pub fn set_shape_in_place<'py>(slf: &Arr<'py>, value: &Obj<'py>) -> PyResult<()>
             "Incompatible shape for in-place modification. Use `.reshape()` to make a copy with the desired shape.",
         ));
     }
+    check_size(&reshaped, &slf.raw())?;
+    let mut layout = slf.raw().detached();
+    layout.shape = Dims::from_slice(reshaped.dims());
+    layout.strides = Dims::from_slice(reshaped.strides());
+    layout.update_contiguity();
     // SAFETY: the layout is valid for the same memory.
-    unsafe { set_dims(slf, reshaped.dims(), reshaped.strides())? };
-    slf.update_flags();
-    Ok(())
+    unsafe { set_layout(slf, &layout) }
 }
 
 pub fn set_shape<'py>(slf: &Arr<'py>, value: Option<&Obj<'py>>) -> PyResult<()> {
@@ -162,12 +158,6 @@ pub fn set_strides<'py>(slf: &Arr<'py>, value: Option<&Obj<'py>>) -> PyResult<()
         Ok(Some(strides)) => strides,
         _ => return Err(PyTypeError::new_err("invalid strides")),
     };
-    if strides.len() != slf.ndim() {
-        return Err(PyValueError::new_err(format!(
-            "strides must be  same length as shape ({})",
-            slf.ndim()
-        )));
-    }
     // The array may only use the memory of the array or buffer it is a view of.
     let mut owner = slf.clone();
     while let Some(base) = owner
@@ -177,43 +167,18 @@ pub fn set_strides<'py>(slf: &Arr<'py>, value: Option<&Obj<'py>>) -> PyResult<()
     {
         owner = base;
     }
-    let mut available = None;
-    if let Some(base) = owner.base() {
-        let mut view = ffi::Py_buffer::new();
-        // SAFETY: the view is only used if the call succeeds.
-        unsafe {
-            if ffi::PyObject_GetBuffer(base.as_ptr(), &mut view, ffi::PyBUF_SIMPLE) >= 0 {
-                let offset = slf.data() as isize - view.buf as isize;
-                available = Some((view.len + offset, offset));
-                ffi::PyBuffer_Release(&mut view);
-            } else {
-                let _ = PyErr::take(py);
-            }
-        }
-    }
-    let (nbytes, offset) = available.unwrap_or_else(|| {
-        let (low, high) = overlap::offset_bounds(owner.dims(), owner.strides(), owner.itemsize());
-        (
-            high - low,
-            slf.data() as isize - (owner.data() as isize + low),
-        )
-    });
-    if !object::strides_fit(
-        slf.itemsize() as isize,
-        nbytes,
-        offset,
-        slf.dims(),
-        &strides,
-    ) {
-        return Err(PyValueError::new_err(
-            "strides is not compatible with available memory",
-        ));
-    }
-    let shape = Dims::from_slice(slf.dims());
+    let buffer = owner.base().and_then(|base| buffer_of(base, &slf.raw()));
+    let layout = shape::with_strides(&slf.raw(), &strides, &owner.raw(), buffer).or_raise()?;
     // SAFETY: the layout stays inside the available memory.
-    unsafe { set_dims(slf, &shape, &strides)? };
-    slf.update_flags();
-    Ok(())
+    unsafe { set_layout(slf, &layout) }
+}
+
+/// The bytes of an object with the buffer protocol, counted from the first element of an array
+/// in it. `None` if it does not support this.
+fn buffer_of(obj: &Obj<'_>, array: &RawArray) -> Option<Range<isize>> {
+    let view = View::of(obj, ffi::PyBUF_SIMPLE).ok()?;
+    let start = view.buf.addr().wrapping_sub(array.data.addr()) as isize;
+    Some(start..start.wrapping_add(view.len))
 }
 
 pub fn set_dtype<'py>(slf: &Arr<'py>, value: Option<&Obj<'py>>) -> PyResult<()> {
@@ -315,18 +280,18 @@ pub fn imag<'py>(slf: &Arr<'py>) -> PyResult<Obj<'py>> {
 pub fn set_real<'py>(slf: &Arr<'py>, value: Option<&Obj<'py>>) -> PyResult<()> {
     let value = value.ok_or_else(|| cannot_delete("real part"))?;
     match part(slf, false)? {
-        Part::View(view) => assign::copy_into(&view, value),
+        Part::View(view) => assign::copy_object(&view, value),
         Part::Computed => Err(PyTypeError::new_err(
             "Cannot set real part when `.real` isn't a view.",
         )),
-        Part::Absent => assign::copy_into(slf, value),
+        Part::Absent => assign::copy_object(slf, value),
     }
 }
 
 pub fn set_imag<'py>(slf: &Arr<'py>, value: Option<&Obj<'py>>) -> PyResult<()> {
     let value = value.ok_or_else(|| cannot_delete("imaginary part"))?;
     match part(slf, true)? {
-        Part::View(view) => assign::copy_into(&view, value),
+        Part::View(view) => assign::copy_object(&view, value),
         Part::Computed => Err(PyTypeError::new_err(
             "Cannot set imaginary part when `.imag` isn't a view.",
         )),
