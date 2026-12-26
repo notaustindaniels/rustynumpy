@@ -86,7 +86,6 @@ fn multiplied_texts() {
 
 /// `np.datetime64` and `np.timedelta64` among the operands.
 #[test]
-#[ignore = "late: needs W-datetime"]
 fn operators_with_times() {
     golden!("object_values_times").run(answer);
 }

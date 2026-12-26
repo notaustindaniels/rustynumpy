@@ -38,11 +38,8 @@ def test_promote_all(a):
 
 @pytest.mark.parametrize("a", TYPES + DATETIMES, ids=str)
 def test_datetimes(a):
-    try:
-        same(can_cast_from, a, DATETIMES + ["i8", "f8", "S30", "U3", "?"], RULES)
-        same(promote_all, a, DATETIMES)
-    except AssertionError:
-        pytest.xfail("late: needs W-datetime")
+    same(can_cast_from, a, DATETIMES + ["i8", "f8", "S30", "U3", "?"], RULES)
+    same(promote_all, a, DATETIMES)
 
 
 @pytest.mark.parametrize("a", TYPES + DATETIMES, ids=str)

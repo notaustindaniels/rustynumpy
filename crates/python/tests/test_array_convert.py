@@ -158,7 +158,6 @@ np.array([None]).astype('f4')
 np.array([None]).astype('i4')
 np.array(['a',None]).astype('S')
 
-# late: needs W-datetime
 np.arange(3).astype('M8[s]')
 np.arange(3).astype('m8[s]')
 

@@ -51,6 +51,8 @@ pub use twodim::{
 use crate::args::Axis;
 use crate::array::NdArray;
 use crate::create::{ArangeOpts, arange_with};
+use crate::datetime::convert::TimeSource;
+use crate::datetime::funcs::arange as times;
 use crate::dtype::DType;
 use crate::error::Result;
 use crate::index::{Index, Slice};
@@ -73,6 +75,10 @@ fn range_of(a: &NdArray, axis: usize, start: usize, stop: usize) -> Result<NdArr
 
 /// `np.arange(n, dtype=dtype)`
 fn count_to(n: isize, dtype: &DType) -> Result<NdArray> {
+    if dtype.num().is_datetime() {
+        // Dates cannot do without a start.
+        return times(None, Some(&TimeSource::Int(n.into())), None, Some(dtype));
+    }
     arange_with(0, n, 1, &ArangeOpts { dtype: Some(dtype.clone()), ..Default::default() })
 }
 

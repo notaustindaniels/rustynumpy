@@ -3,17 +3,19 @@
 
 use super::literal::{build, build_into};
 use super::nested::{IntoArray, Nested};
-use super::setitem::{self, store_weak};
-use crate::args::{Order, Strides, c_strides, checked_nbytes, with_subarray};
+use super::setitem::{self, store_ascii, store_weak};
+use crate::args::{Casting, Order, Strides, c_strides, checked_nbytes, with_subarray};
 use crate::array::NdArray;
 use crate::cast;
 use crate::datetime::calendar::{DateTimeItem, TimeDeltaItem, datetime_item, timedelta_item};
+use crate::datetime::convert::{TimeSource, to_time};
 use crate::dtype::{DType, Field, TypeNum};
 use crate::element::{Element, c128};
 use crate::error::{Error, Result};
 use crate::errstate;
 use crate::object::{ObjectRef, runtime};
 use crate::operand::{Operand, WeakScalar};
+use crate::printing::scalar_str;
 use crate::pytext;
 use crate::scalar::Scalar;
 use crate::warnings::{self, Category};
@@ -146,12 +148,67 @@ fn store_block(out: &NdArray, value: &Nested) -> Result<()> {
             require_record_cast(a.dtype(), out.dtype())?;
             out.assign(&a.with_inner_ones(out.ndim() - a.ndim())?)
         }
+        Nested::Scalars(a) if becomes_time(a.dtype().num(), to) => store_each_time(out, a),
+        Nested::Scalars(a)
+            if a.dtype().num() == TypeNum::DateTime
+                && matches!(to, TypeNum::String | TypeNum::Unicode) =>
+        {
+            store_dates_as_text(out, a)
+        }
         Nested::Scalars(a) => out.assign(&a.with_inner_ones(out.ndim() - a.ndim())?),
         Nested::Values(a) => store_python(out, a),
         Nested::Int(v) => out.assign_operand(&Operand::Weak(WeakScalar::Int(v.clone()))),
         Nested::Object(_, content) => store_block(out, content),
         Nested::List(_) | Nested::Tuple(_) => unreachable!("not a block"),
     }
+}
+
+/// Do times of type `to` convert objects of the type `from` themselves
+/// (`datetime_known_scalar_types`)? Other scalars go the way of arrays.
+fn becomes_time(from: TypeNum, to: TypeNum) -> bool {
+    let is_text = matches!(from, TypeNum::String | TypeNum::Unicode);
+    to.is_datetime() && from == to || to == TypeNum::DateTime && is_text
+}
+
+/// Convert text or times one by one to times (`DATETIME_setitem`, `TIMEDELTA_setitem`). In
+/// contrast to arrays, scalars have to follow the casting rule `same_kind`.
+fn store_each_time(out: &NdArray, values: &NdArray) -> Result<()> {
+    out.require_writeable("assignment destination")?;
+    let dtype = out.dtype();
+    let is_timedelta = dtype.num() == TypeNum::TimeDelta;
+    let n = values.size();
+    let repeat = out.size() / n.max(1);
+    let with_nulls = text_with_nulls(values);
+    for i in 0..n {
+        let source = match &with_nulls {
+            Some(text) => TimeSource::from_scalar(text),
+            // SAFETY: an element of `values`.
+            None => TimeSource::from_scalar(&unsafe { values.scalar_at(values.ptr_flat(i))? }),
+        };
+        let meta = Some(dtype.datetime_meta());
+        let (value, _) = to_time(&source, is_timedelta, meta, Casting::SameKind)?;
+        let value = if dtype.is_swapped() { value.swap_bytes() } else { value };
+        for k in 0..repeat {
+            // SAFETY: an element of `out`, which has 8 bytes.
+            unsafe { i64::write(out.ptr_flat(i * repeat + k), value) };
+        }
+    }
+    Ok(())
+}
+
+/// Store `str(date)` for each date, cut to the length of the elements. An array of dates is
+/// not converted if they do not fit (`string_known_scalar_types`).
+fn store_dates_as_text(out: &NdArray, dates: &NdArray) -> Result<()> {
+    out.require_writeable("assignment destination")?;
+    let repeat = out.size() / dates.size().max(1);
+    for i in 0..dates.size() {
+        let text = scalar_str(&dates.view_element(i).to_scalar()?)?;
+        for k in 0..repeat {
+            // SAFETY: an element of `out`, which has a string dtype.
+            unsafe { store_ascii(&text, out.dtype(), out.ptr_flat(i * repeat + k)) };
+        }
+    }
+    Ok(())
 }
 
 /// Write a block of [`Nested::Values`]: as an array where that makes no difference.
@@ -163,6 +220,9 @@ fn store_python(out: &NdArray, a: &NdArray) -> Result<()> {
     let is_text = from == TypeNum::Unicode || from == TypeNum::String;
     if let Some(fields) = out.dtype().fields() {
         return fields.iter().try_for_each(|field| store_python(&view_field(out, field)?, a));
+    }
+    if is_text && to.is_datetime() {
+        return store_each_time(out, a);
     }
     if to == TypeNum::Void && from != TypeNum::String && a.size() > 0 {
         let name = if is_text { "str" } else { "bool" };

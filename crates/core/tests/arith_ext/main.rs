@@ -157,7 +157,6 @@ fn objects() {
 }
 
 #[test]
-#[ignore = "late: needs W-datetime"]
 fn times() {
     golden!("arith_ext_times").layout().run(call);
 }

@@ -188,6 +188,16 @@ case("strings.upper 10k", STRINGS, "np.strings.upper(a)")
 case("StringDType add 10k", STRINGS + "; a = a.astype('T'); b = b.astype('T')", "a + b")
 case("datetime64 - datetime64 100k", "a = np.arange('2000', '2200', dtype='M8[h]')[:100_000]", "a - a[0]")
 case("datetime64 astype 100k", "a = np.arange('2000', '2200', dtype='M8[h]')[:100_000]", "a.astype('M8[D]')")
+for name, n in [("1k", 1000), ("1M", 1_000_000)]:
+    times = f"i = rng.integers(0, 10**9, {n}); d = i.astype('M8[s]'); t = i.astype('m8[s]'); q = i % 97 + 1; t2 = q.astype('m8[s]')"
+    for statement in ["d + t", "d - d", "t * q", "t * 1.5", "t // 7", "t // q", "t / t2", "t // t2", "t % t2", "np.divmod(t, t2)", "d < d[::-1]",
+                      "np.maximum(d, d[::-1])", "np.isnat(d)", "abs(t)", "t.sum()", "d.max()", "np.sort(d)", "d.astype('M8[ms]')",
+                      "d.astype('M8[D]')", "d.astype('M8[M]')", "d.astype('i8')", "i.astype('m8[s]')", "t + t2.astype('m8[ms]')",
+                      "np.arange(d[0], d[0] + i.size)"]:
+        case(f"times {name}: {statement}", times, statement)
+times = "d = rng.integers(0, 10**9, 10_000).astype('M8[s]'); s = d.astype('U'); b = d.astype('S'); t = d.astype('i8').astype('m8[s]'); ts = t.astype('U'); "
+for statement in ["d.astype('U')", "d.astype('S')", "s.astype('M8[s]')", "b.astype('M8[s]')", "s.astype('M8')", "t.astype('U')", "ts.astype('m8[s]')"]:
+    case(f"times 10k: {statement}", times + "ts = t.astype('i8').astype('U')", statement)
 case("datetime64(str)", "", "np.datetime64('2020-01-02T03:04:05')")
 case("str(10x10)", "a = rng.random((10, 10))", "str(a)")
 case("repr(float64)", "x = np.float64(0.1)", "repr(x)")

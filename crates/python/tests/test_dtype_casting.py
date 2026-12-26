@@ -56,7 +56,13 @@ def test_resolve_objects(a):
 
 
 @pytest.mark.parametrize("a", INSTANCES + DATETIMES, ids=str)
-@pytest.mark.parametrize("others, package", [(DATETIMES, "W-datetime"), ("T", "W-vstring")], ids=str)
+def test_resolve_datetimes(a):
+    same(resolve, a, DATETIMES)
+    same(resolve, DATETIMES[0], [a])
+
+
+@pytest.mark.parametrize("a", INSTANCES + DATETIMES, ids=str)
+@pytest.mark.parametrize("others, package", [("T", "W-vstring")], ids=str)
 def test_resolve_late(a, others, package):
     try:
         same(resolve, a, list(others))

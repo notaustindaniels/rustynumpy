@@ -5,11 +5,13 @@
 //! The chunks are exactly those of NumPy's iterator: rounded sums and the contents of
 //! an output after an error depend on them.
 
+use std::borrow::Cow;
+
 use smallvec::SmallVec;
 
 use super::super::loops::kernel::{Mask, run_masked};
 use crate::cast::{CastFlags, CastLoop, CastOpts, equiv_types, get_cast};
-use crate::dtype::{DType, TypeNum};
+use crate::dtype::{DType, DateTimeUnit, TypeNum};
 use crate::err;
 use crate::error::Result;
 use crate::storage::Storage;
@@ -39,6 +41,19 @@ pub(crate) struct BufferedOp<'a> {
     pub masked: bool,
     /// The operand is written and repeated along some axis: a reduction.
     pub reduces: bool,
+}
+
+/// Dtype in the buffer for an operand of a ufunc whose loop asks for `wanted`: loops that work on
+/// times without a unit take every unit (`npyiter_prepare_one_operand`, where such a dtype adapts
+/// to the array).
+pub(crate) fn buffer_dtype<'a>(own: &DType, wanted: &'a DType) -> Cow<'a, DType> {
+    if wanted.num().is_datetime()
+        && own.num() == wanted.num()
+        && wanted.datetime_meta().base == DateTimeUnit::Generic
+    {
+        return Cow::Owned(own.to_native());
+    }
+    Cow::Borrowed(wanted)
 }
 
 /// Choices that are not about a single operand.
@@ -276,25 +291,26 @@ impl BufferedNest {
             if !state.needs_cast {
                 continue;
             }
+            let dtype = op.loop_dtype;
             if op.access != Access::Write {
-                let cast = get_cast(op.dtype, op.loop_dtype, CastOpts::default())?;
+                let cast = get_cast(op.dtype, dtype, CastOpts::default())?;
                 self.flags &= flags_of(&cast, op);
                 state.read = Some(cast);
             }
             if op.access != Access::Read {
-                let cast = get_cast(op.loop_dtype, op.dtype, CastOpts::default())?;
+                let cast = get_cast(dtype, op.dtype, CastOpts::default())?;
                 self.flags &= flags_of(&cast, op);
                 state.write = Some(cast);
             }
-            let bytes = self.chunk.checked_mul(op.loop_dtype.itemsize());
+            let bytes = self.chunk.checked_mul(dtype.itemsize());
             // Zeroed if there are parts that no cast may write: references, padding.
-            let zero = state.refcounted || op.loop_dtype.is_structured();
+            let zero = state.refcounted || dtype.is_structured();
             let storage = bytes.and_then(|n| {
                 // SAFETY: a buffer is only read where a cast or the loop wrote to it.
                 if zero { Storage::zeroed(n) } else { unsafe { Storage::uninit(n) } }
             });
             let mut storage = storage.ok_or_else(|| err!(Memory, "no memory for a buffer"))?;
-            storage.set_items(op.loop_dtype, self.chunk);
+            storage.set_items(dtype, self.chunk);
             state.buffer = storage.as_ptr();
             state.storage = Some(storage);
         }

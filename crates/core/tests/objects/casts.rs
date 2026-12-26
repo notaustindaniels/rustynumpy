@@ -84,7 +84,6 @@ fn casts() {
 
 /// Times as elements, or as the other dtype.
 #[test]
-#[ignore = "late: needs W-datetime"]
 fn casts_of_times() {
     golden!("object_casts_times").run(answer);
 }

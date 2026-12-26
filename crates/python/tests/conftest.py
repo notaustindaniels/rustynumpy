@@ -283,9 +283,9 @@ def same_each(function, *args, late=None):
     exec(source, scope)
     got = []
     is_missing = re.compile(
-        r"is not implemented yet|has no kernel for|the rule 'unsafe'|cannot cast dtype .* to <class"
-        r"|Cannot cast ufunc .* from dtype\('<[mM]8|Can't cast from structure|invalid literal for int"
-        r"|\['dtype', '\|O', .*\['dtype', '<m8|^\[\('value', \['tuple', \['dtype', '\|O'"
+        r"is not (?:implemented|ported) yet|has no kernel for|the rule 'unsafe'|cannot cast dtype .* to <class"
+        r"|ufunc 'subtract' not supported for the input types|Can't cast from structure|invalid literal for int"
+        r"|^\[\('value', \['tuple', \['dtype', '\|O'"
         r"|^\[\('value', \['list', \['tuple', 'None', 'True'\]"  # calls of `__array__`
     )
     try:

@@ -474,6 +474,11 @@ impl TimeCast {
 
 #[inline]
 fn through_fields(value: i64, src: DateTimeMeta, dst: DateTimeMeta) -> Result<i64> {
+    if src.base == Unit::D && src.num == 1 && value != NAT {
+        // The usual case: only year and month matter, or everything is zero but the date.
+        let (year, month, day) = civil_from_days(value);
+        return DateTimeFields::date(year, month, day).to_value(dst);
+    }
     match DateTimeFields::from_value(value, src) {
         // Borrowed, because copying a struct that has just been written is slow.
         Ok(ref fields) => fields.to_value(dst),

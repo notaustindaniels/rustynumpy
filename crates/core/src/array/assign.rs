@@ -270,12 +270,12 @@ fn run(
     mask: Option<Mask>,
     kernel: &CastLoop,
 ) -> Result<()> {
-    // Objects can observe the order in which they are used: that of the target.
-    let objects = dst.dtype.is_refcounted() || src_dtype.is_refcounted();
-    if mask.is_none() && !objects && overlaps_itself(dst) {
-        return run_in_target_order(dst, src, src_st, kernel);
-    }
-    let order = if objects { NestOrder::Like(0) } else { NestOrder::Any };
+    // Nobody can tell in which order numbers are converted, unless they share memory: then the
+    // last one remains. Text and times can fail or warn, and objects run code.
+    let is_number = |d: &DType| d.num().is_number() || d.num().is_bool();
+    let plain = is_number(&dst.dtype) && is_number(src_dtype) || dst.dtype.is_same(src_dtype);
+    let any = plain && !dst.dtype.is_refcounted() && !overlaps_itself(dst);
+    let order = if any { NestOrder::Any } else { NestOrder::Like(0) };
     let Some((mask, mask_st)) = mask else {
         let nest = LoopNest::new(&dst.shape, &[(dst.data, &dst.strides), (src, src_st)], order);
         // SAFETY: the strides stay inside of both arrays, and `CastFn` allows
@@ -324,36 +324,6 @@ fn overlaps_itself(a: &NdArray) -> bool {
         extent = extent.saturating_add(step.saturating_mul(n - 1));
         overlap
     })
-}
-
-/// NumPy's order of an assignment (`PyArray_PrepareTwoRawArrayIter`): along the target, whatever the
-/// steps of the source are. Of elements that share memory the last one remains.
-fn run_in_target_order(
-    dst: &NdArray,
-    src: *mut u8,
-    src_st: &[isize],
-    kernel: &CastLoop,
-) -> Result<()> {
-    let mut axes: SmallVec<[usize; 4]> = (0..dst.ndim()).collect();
-    axes.sort_by_key(|&i| std::cmp::Reverse(dst.strides[i].unsigned_abs()));
-    let mut ptrs = [dst.data, src];
-    let mut shape: SmallVec<[usize; 4]> = SmallVec::new();
-    let (mut to, mut from) = (Strides::new(), Strides::new());
-    for i in axes {
-        let (n, mut steps) = (dst.shape[i], [dst.strides[i], src_st[i]]);
-        if n > 0 && steps[0] < 0 {
-            for (p, step) in ptrs.iter_mut().zip(&mut steps) {
-                *p = p.wrapping_offset(*step * (n as isize - 1));
-                *step = -*step;
-            }
-        }
-        shape.push(n);
-        to.push(steps[0]);
-        from.push(steps[1]);
-    }
-    let nest = LoopNest::new(&shape, &[(ptrs[0], &to), (ptrs[1], &from)], NestOrder::C);
-    // SAFETY: the elements of both arrays in another order.
-    unsafe { nest.run(|p, s, n| kernel.call(p[1], s[1], p[0], s[0], n)) }
 }
 
 /// Number of zeros at the start of `n` bytes, rounded down to whole words.

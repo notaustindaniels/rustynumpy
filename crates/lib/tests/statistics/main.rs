@@ -103,7 +103,6 @@ fn numpy_tests_objects() {
 }
 
 #[test]
-#[ignore = "late: needs W-datetime"]
 fn numpy_tests_times() {
     golden!("statistics_numpy_tests_times").layout().run(replay);
 }
@@ -119,7 +118,6 @@ fn objects() {
 }
 
 #[test]
-#[ignore = "late: needs W-datetime"]
 fn times() {
     golden!("statistics_late_times").layout().run(replay);
 }

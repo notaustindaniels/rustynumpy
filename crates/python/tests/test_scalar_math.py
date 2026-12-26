@@ -251,7 +251,6 @@ np.bool(1)//np.bool(1), np.bool(1)%np.bool(1), np.bool(1)**np.bool(1), divmod(np
 np.longdouble(1)+2**70, np.longdouble(1)+0.5, np.longdouble(1)+np.float64(1), np.longdouble(1)*np.int64(3), np.longdouble(3)//2, np.clongdouble(1)+1j
 np.float64(1)+np.longdouble(1), np.float32(1)+np.longdouble(1), np.int8(1)+np.longdouble(1), 1+np.longdouble(1), np.complex64(1)+np.float32(1)
 
-# late: needs W-datetime
 np.timedelta64(5,'D')+np.timedelta64(1,'h'), np.datetime64('2020')+np.timedelta64(1,'Y'), np.timedelta64(5,'D')*3, 3*np.timedelta64(5,'D'), np.timedelta64(5,'D')/np.timedelta64(1,'h')
 np.timedelta64(5,'D')//np.timedelta64(2,'D'), divmod(np.timedelta64(5,'D'),np.timedelta64(2,'D')), np.timedelta64(5,'D')%np.timedelta64(2,'D'), -np.timedelta64(5), abs(np.timedelta64(-5))
 np.datetime64('2020-01-02')-np.datetime64('2020-01-01'), np.datetime64('2020')<np.datetime64('2021'), np.datetime64('NaT')==np.datetime64('NaT')

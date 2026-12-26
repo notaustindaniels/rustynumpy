@@ -85,7 +85,6 @@ c=np.add._resolve_dtypes_and_context((d('i4'),d('f4'),None))[1];; np.add._get_st
 
 np.add.resolve_dtypes((d('S4'),d('S5'),None))
 
-# late: needs W-datetime
 np.add.resolve_dtypes((d('m8[s]'),d('M8[ms]'),None))
 np.add.resolve_dtypes((d('m8[s]'),d('M8[ms]'),None),casting='no')
 np.add.resolve_dtypes((d('m8[s]'),int,None))

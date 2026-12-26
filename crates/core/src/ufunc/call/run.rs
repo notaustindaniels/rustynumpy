@@ -2,6 +2,8 @@
 //! `try_trivial_single_output_loop`, `execute_ufunc_loop` in `umath/ufunc_object.c`, and
 //! the parts of `multiarray/nditer_constr.c` that they use).
 
+use std::borrow::Cow;
+
 use rustynumpy_math::fpe::{self, FpFlags};
 use smallvec::SmallVec;
 
@@ -19,7 +21,7 @@ use crate::error::{Error, Result};
 use crate::loops::kernel::{Mask, run_masked};
 use crate::operand::Operand;
 use crate::strided::{LoopNest, NestOrder, best_axis_order};
-use crate::ufunc::buffer::{Access, BufferedNest, BufferedOp, BufferedOpts};
+use crate::ufunc::buffer::{Access, BufferedNest, BufferedOp, BufferedOpts, buffer_dtype};
 use crate::ufunc::dispatch::LoopRef;
 use crate::ufunc::{LoopCtx, LoopFlags, LoopFn};
 use crate::{bail, errstate};
@@ -275,9 +277,13 @@ impl<'a> Settled<'a> {
         }
         for (out, want) in self.out.iter().zip(&self.bound.dtypes[self.held.len()..]) {
             let Some(out) = out else { continue };
+            // NumPy asks for the conversion from the output, as if it were read. It matters for
+            // times without a unit, which are written to as they are.
+            let time = want.num().is_datetime();
+            let (from, to) = if time { (out.dtype(), want) } else { (want, out.dtype()) };
             // A longer string can be seen as a shorter one, but not be written as one.
             let same = want.itemsize() == out.itemsize()
-                && matches!(conversion(want, out.dtype(), self.opts.casting)?, Conversion::None);
+                && matches!(conversion(from, to, self.opts.casting)?, Conversion::None);
             if !same || !out.is_aligned() {
                 return Ok(false);
             }
@@ -583,12 +589,16 @@ impl<'a> Settled<'a> {
             });
         }
 
+        let own = |i: usize| match self.held.get(i) {
+            Some(op) => (op.dtype(), op.is_aligned()),
+            None => (targets[i - nin].dtype(), targets[i - nin].is_aligned()),
+        };
+        let loop_dtypes: SmallVec<[Cow<DType>; 4]> = (self.bound.dtypes.iter().enumerate())
+            .map(|(i, wanted)| buffer_dtype(own(i).0, wanted))
+            .collect();
         let mut ops: SmallVec<[BufferedOp; 4]> = SmallVec::new();
-        for (i, loop_dtype) in self.bound.dtypes.iter().enumerate() {
-            let (dtype, aligned) = match self.held.get(i) {
-                Some(op) => (op.dtype(), op.is_aligned()),
-                None => (targets[i - nin].dtype(), targets[i - nin].is_aligned()),
-            };
+        for (i, loop_dtype) in loop_dtypes.iter().enumerate() {
+            let (dtype, aligned) = own(i);
             let access = match i < nin {
                 true => Access::Read,
                 false if self.mask.is_some() && self.given(i - nin).is_some() => Access::ReadWrite,

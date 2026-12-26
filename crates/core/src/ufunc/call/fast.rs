@@ -1,4 +1,4 @@
-//! Short cut for the most frequent calls: numbers in native byte order that need no
+//! Short cut for the most frequent calls: numbers and times in native byte order that need no
 //! conversion, a loop that was used before, and operands that one run of it can cover.
 //!
 //! It gives the results of the long way, or leaves the call to it. A call on small arrays
@@ -6,13 +6,15 @@
 //! except for the result.
 
 use rustynumpy_math::fpe::FpFlags;
+use smallvec::SmallVec;
 
 use super::UFuncOpts;
 use super::operand::{Slot, simple_number};
 use super::run::{Flat, run_flat};
 use crate::args::{Casting, Order};
 use crate::array::NdArray;
-use crate::dtype::{DType, DTypeClass};
+use crate::cast::equiv_types;
+use crate::dtype::{DType, DTypeClass, TypeNum};
 use crate::error::Result;
 use crate::operand::Operand;
 use crate::ufunc::dispatch::KeyBuilder;
@@ -24,6 +26,13 @@ pub(super) fn plain_class(dtype: &DType) -> Option<DTypeClass> {
     let num = dtype.num();
     let plain = (num.is_number() || num.is_bool()) && !dtype.is_swapped() && dtype.ext().is_none();
     plain.then_some(DTypeClass::Concrete(num))
+}
+
+/// Class of a date or time span in native byte order without metadata.
+#[inline]
+pub(super) fn time_class(dtype: &DType) -> Option<DTypeClass> {
+    let plain = dtype.num().is_datetime() && !dtype.is_swapped() && dtype.ext().is_none();
+    plain.then_some(DTypeClass::Concrete(dtype.num()))
 }
 
 /// Can a plain number of class `number` become an element of `class` without questions?
@@ -77,7 +86,9 @@ impl UFunc {
                 Operand::Weak(w) => Some(w.class()),
                 _ => None,
             };
-            let Some(class) = class else { return Ok(None) };
+            let Some(class) = class else {
+                return self.call_on_times(inputs, out, order, consume, result);
+            };
             key.input(class);
         }
         if arrays == 0 {
@@ -109,6 +120,75 @@ impl UFunc {
             Operand::Weak(_) => Flat::element(&slots[i]),
         });
         let ctx = LoopCtx { ufunc: self, dtypes, static_data: &def.data, data: None };
+        run_flat(&ctx, def.func, def.flags, flat, out, order, consume.then_some(inputs), result)
+    }
+
+    /// [`UFunc::call_simple`] for dates and time spans that all have the same unit, perhaps
+    /// together with numbers. Then the type resolver has nothing to decide: the loop is the one
+    /// for the types of the operands, and its results have their unit.
+    #[inline(never)]
+    fn call_on_times<const N: usize>(
+        &self,
+        inputs: &[Operand; N],
+        out: Option<&NdArray>,
+        order: Order,
+        consume: bool,
+        result: &mut Option<NdArray>,
+    ) -> Result<Option<FpFlags>> {
+        let mut key = KeyBuilder::default();
+        let mut unit = None;
+        for op in inputs {
+            key.input(match op {
+                Operand::Array(a) if a.is_aligned() => {
+                    if let Some(class) = time_class(a.dtype()) {
+                        let own = a.dtype().datetime_meta();
+                        if *unit.get_or_insert(own) != own {
+                            return Ok(None);
+                        }
+                        class
+                    } else if let Some(class) = plain_class(a.dtype()) {
+                        class
+                    } else {
+                        return Ok(None);
+                    }
+                }
+                Operand::Weak(w) => w.class(),
+                _ => return Ok(None),
+            });
+        }
+        let (Some(unit), Some(def)) = (unit, self.known_time_loop(key.finish(1))) else {
+            return Ok(None);
+        };
+        let dtypes: SmallVec<[DType; 4]> = (def.types.iter())
+            .map(|class| match class {
+                DTypeClass::Concrete(TypeNum::DateTime) => DType::datetime(unit),
+                DTypeClass::Concrete(TypeNum::TimeDelta) => DType::timedelta(unit),
+                number => number.default_dtype(),
+            })
+            .collect();
+
+        let mut slots = [const { Slot::ZERO }; N];
+        for i in 0..N {
+            match &inputs[i] {
+                // `int64` has two names, and the loops use the other one.
+                Operand::Array(a) if equiv_types(a.dtype(), &dtypes[i]) => {}
+                Operand::Weak(w) if adapts(w.class(), dtypes[i].class()) => {
+                    let Some(value) = simple_number(w, &dtypes[i]) else { return Ok(None) };
+                    slots[i] = value;
+                }
+                _ => return Ok(None),
+            }
+        }
+        if out.is_some_and(|out| {
+            !(out.is_writeable() && out.is_aligned() && equiv_types(out.dtype(), &dtypes[N]))
+        }) {
+            return Ok(None);
+        }
+        let flat: [Flat; N] = std::array::from_fn(|i| match &inputs[i] {
+            Operand::Array(a) => Flat::array(a),
+            Operand::Weak(_) => Flat::element(&slots[i]),
+        });
+        let ctx = LoopCtx { ufunc: self, dtypes: &dtypes, static_data: &def.data, data: None };
         run_flat(&ctx, def.func, def.flags, flat, out, order, consume.then_some(inputs), result)
     }
 

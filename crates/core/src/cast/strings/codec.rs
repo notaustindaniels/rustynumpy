@@ -10,11 +10,11 @@ use crate::error::{Error, Result};
 const MAX_CHAR: u32 = 0x10ffff;
 
 /// Characters of one element.
-pub(super) type Chars = SmallVec<[u32; 64]>;
+pub(in crate::cast) type Chars = SmallVec<[u32; 64]>;
 
 /// Memory layout of the elements of an `S` or `U` dtype.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Layout {
+pub(in crate::cast) struct Layout {
     /// `S`, not `U`.
     pub is_bytes: bool,
     /// Room for this many characters.
@@ -117,6 +117,13 @@ pub(crate) fn check_ascii_chars(s: &[u32]) -> Result<()> {
 /// `str.encode("utf-8")` would succeed.
 pub(crate) fn check_utf8_chars(s: &[u32]) -> Result<()> {
     check_chars(s, "utf-8", |c| !(0xd800..0xe000).contains(&c), "surrogates not allowed")
+}
+
+/// `str.encode("utf-8")`
+pub(crate) fn text_to_utf8(s: &[u32]) -> Result<Vec<u8>> {
+    check_utf8_chars(s)?;
+    let chars = s.iter().map(|&c| char::from_u32(c).unwrap_or(char::REPLACEMENT_CHARACTER));
+    Ok(chars.collect::<String>().into_bytes())
 }
 
 /// The error for the first run of characters that a codec cannot encode.

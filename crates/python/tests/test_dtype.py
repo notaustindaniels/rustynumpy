@@ -461,10 +461,7 @@ np.dtype('i4') == np.dtype('T'), np.dtype('T') == np.dtype('i4')
 np.dtype('O') == object, np.dtype('O') == dict, np.dtype('O') == list
 np.dtype([('a','i4'),('b','i4')]) == np.dtype([('b','i4'),('a','i4')])
 a = {np.dtype('i4'): 1, np.dtype('f8'): 2};; a[np.dtype('int32')], a[np.dtype(float)]
-
-# late: needs W-datetime
 np.dtype('M8[s]') < np.dtype('M8[ms]'), np.dtype('M8[s]') > 'M8[D]', np.dtype('m8[s]') <= 'm8[Y]', np.dtype('M8') < 'M8[s]'
-
 np.dtype([('a','i4'),('b','f8')])['b']
 np.dtype([('a','i4'),('b','f8')])[0], np.dtype([('a','i4'),('b','f8')])[-1]
 np.dtype([('a','i4'),('b','f8')])[2]

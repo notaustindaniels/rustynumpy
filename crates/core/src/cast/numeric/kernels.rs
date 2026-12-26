@@ -1,6 +1,7 @@
 //! Loops over numbers of native byte order, contiguous ones in blocks of vectors
 //! (`_aligned_contig_cast_*`, `_aligned_cast_*` in `lowlevel_strided_loops.c.src`).
 
+use std::hint::black_box;
 use std::mem::MaybeUninit;
 
 use rustynumpy_math::fpe::{self, FpFlags};
@@ -9,6 +10,7 @@ use rustynumpy_math::half;
 use super::super::CastFn;
 use super::super::steps::is_aligned;
 use super::{CastTo, Truncate};
+use crate::datetime::calendar::NAT;
 use crate::dtype::TypeNum;
 use crate::element::{Element, c64, c128, f16};
 use crate::error::Result;
@@ -397,6 +399,32 @@ unsafe fn sixteen_f64(src: *const f64, out: &mut [i32; 16]) {
             _mm_storeu_si128(out.as_mut_ptr().add(4 * i) as *mut __m128i, v);
         }
     }
+}
+
+/// Real parts to integers, with not-a-time for NaN; see [`super::super::CastFn`].
+pub(super) unsafe fn real_to_time<S, R>(
+    src: *const u8,
+    ss: isize,
+    dst: *mut u8,
+    ds: isize,
+    n: usize,
+) -> Result<()>
+where
+    S: Element + CastTo<R>,
+    R: Element + Default + CastTo<i64>,
+{
+    for i in 0..n as isize {
+        // SAFETY: the caller guarantees `n` valid elements at these strides.
+        unsafe {
+            let x: R = S::read(src.wrapping_offset(i * ss)).cast_to();
+            // The conversion of a NaN would raise INVALID. The black box keeps the compiler from
+            // making vectors, only to take them apart again for the conversion.
+            #[allow(clippy::eq_op)]
+            let v = if x != x { black_box(NAT) } else { x.cast_to() };
+            i64::write(dst.wrapping_offset(i * ds), v);
+        }
+    }
+    Ok(())
 }
 
 /// Kernels for `longdouble` where C on x86-64 converts it in another way than `double`:

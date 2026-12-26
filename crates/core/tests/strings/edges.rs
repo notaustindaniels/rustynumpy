@@ -24,7 +24,6 @@ fn edges() {
 }
 
 #[test]
-#[ignore = "late: needs W-datetime"]
 fn times() {
     golden!("strings_edges_times").layout().run(ufunc);
 }

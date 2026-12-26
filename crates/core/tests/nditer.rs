@@ -52,7 +52,6 @@ fn numpy_tests_with_objects() {
 
 /// Conversions of dates and times.
 #[test]
-#[ignore = "late: needs W-datetime"]
 fn numpy_tests_with_times() {
     replay("nditer_numpy_tests_times");
 }

@@ -31,7 +31,6 @@ fn is_gap(failure: &Failure) -> bool {
             || got.starts_with("TypeError: Cannot cast ")
             || got.starts_with("TypeError: cannot cast dtype ")
             || got.starts_with("TypeError: ufunc '") && failure.call.contains("object[")
-            || got.starts_with("_UFuncInputCastingError") && failure.call.contains("timedelta64[")
     };
     failure.problems.iter().any(missing) && package_of(failure).is_some()
 }
@@ -40,9 +39,7 @@ fn package_of(failure: &Failure) -> Option<&'static str> {
     let text = format!("{} {}", failure.call, failure.problems.join(" "));
     let has = |part: &str| text.contains(part);
     Some(match () {
-        _ if has("Cannot cast ufunc") && failure.call.contains("timedelta64[") => "W-datetime",
         _ if has("StringDType") => "W-vstring",
-        _ if has("datetime64") || has("timedelta64") => "W-datetime",
         _ => return None,
     })
 }
@@ -60,7 +57,7 @@ pub fn dump(report: &Report) {
 macro_rules! late_tests {
     ($all:path) => {
         $crate::gaps::late_tests!($all;
-            late_times "late: needs W-datetime", late_vstrings "late: needs W-vstring");
+            late_vstrings "late: needs W-vstring");
     };
     ($all:path; $($name:ident $reason:literal),*) => {$(
         #[test]

@@ -60,7 +60,6 @@ macro_rules! late {
     )*};
 }
 late! {
-    at_datetime "W-datetime" "late: needs W-datetime";
     at_vstring "W-vstring" "late: needs W-vstring";
 }
 
@@ -73,6 +72,11 @@ fn at_arithmetic() {
 #[test]
 fn at_comparisons() {
     late("W-compare");
+}
+
+#[test]
+fn at_datetime() {
+    late("W-datetime");
 }
 
 #[test]

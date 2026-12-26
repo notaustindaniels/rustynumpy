@@ -37,7 +37,6 @@ fn objects() {
 
 /// Norms of dates and time spans.
 #[test]
-#[ignore = "late: needs W-datetime"]
 fn dates() {
     golden!("linalg_norms_datetime").layout().tolerance(tolerance).run(calls::call);
 }

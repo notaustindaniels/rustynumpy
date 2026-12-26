@@ -88,7 +88,6 @@ fn layouts() {
 }
 
 #[test]
-#[ignore = "late: needs W-datetime"]
 fn times() {
     golden!("ufunc_reduce_times").layout().run(|case| {
         let (name, method) = case.op().split_once('.').expect("ufunc.method");

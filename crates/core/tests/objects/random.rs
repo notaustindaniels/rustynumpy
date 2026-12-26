@@ -17,7 +17,6 @@ fn random_calls() {
 }
 
 #[test]
-#[ignore = "late: needs W-datetime"]
 fn random_calls_with_times() {
     golden!("object_random_times").run(answer);
 }

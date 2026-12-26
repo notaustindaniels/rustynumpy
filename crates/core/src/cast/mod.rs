@@ -31,6 +31,7 @@ use smallvec::SmallVec;
 pub use numeric::CastTo;
 pub(crate) use object::to_subarrays as objects_to_subarrays;
 pub use steps::copy_loop;
+pub(crate) use strings::codec::{decode_utf8, text_to_utf8};
 pub use strings::long_double_from_str;
 
 use crate::args::Casting;
@@ -354,7 +355,7 @@ fn kernel(from: &DType, to: &DType, opts: CastOpts, place: Place) -> Result<Cast
         Route::Object => object::cast_loop(from, to, opts),
         Route::VString => vstring::cast_loop(from, to, opts),
         Route::Structured => structured::cast_loop(from, to, opts, place),
-        Route::DateTime => datetime::cast_loop(from, to, opts),
+        Route::DateTime => datetime::cast_loop(from, to, place),
         Route::Strings => strings::cast_loop(from, to, place),
         Route::Numeric => numeric::cast_loop(from, to, opts, place),
     }

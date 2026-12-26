@@ -392,7 +392,7 @@ CLASSES = {
     "np.dtypes.Int64DType": None,
     "np.dtypes.BoolDType": None,
     "np.dtypes.ObjectDType": None,
-    "np.dtypes.DateTime64DType": "W-datetime",
+    "np.dtypes.DateTime64DType": None,
     "np.dtype('f4')": None,
 }
 

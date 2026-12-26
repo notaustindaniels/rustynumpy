@@ -5,7 +5,7 @@
 use std::hint::black_box;
 
 /// Unsigned integer of `BITS` bits.
-pub(super) trait Word: Copy {
+pub(crate) trait Word: Copy {
     const BITS: u32;
     /// Upper half of the full product.
     fn high_product(self, other: Self) -> Self;
@@ -117,7 +117,7 @@ impl<U: Word> Full<U> {
 
 /// Divides numbers up to `2**(BITS - 1)`, which takes less work.
 #[derive(Clone, Copy)]
-pub(super) struct Upto<U> {
+pub(crate) struct Upto<U> {
     factor: Factor<U>,
     shift: u32,
 }

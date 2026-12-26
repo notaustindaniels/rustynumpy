@@ -1,7 +1,7 @@
 //! Golden cases that need parts of `rustynumpy_core` which are not there yet.
 //!
-//! [`now`] accepts failures of functions with `StringDType` and datetimes, for which these parts
-//! are to blame. The late tests accept nothing; each reports the failures that belong to one
+//! [`now`] accepts failures of functions with `StringDType`, for which these parts are to
+//! blame. The late tests accept nothing; each reports the failures that belong to one
 //! package. Once they all pass, `Replay::run` can take the place of this module.
 
 use rustynumpy_testkit::{Failure, Report};
@@ -36,12 +36,7 @@ fn package_of(failure: &Failure) -> Option<&'static str> {
     let no_loop = missing
         || is_error(&["TypeError: ufunc '", "_UFuncNoLoopError", "_UFuncInputCastingError"])
         || is_error(&["_UFuncBinaryResolutionError"]);
-    // `np.can_cast` answers without an error.
-    let answers = no_loop || is_error(&["TypeError: dtype of `to_"]);
     let has = |parts: &[&str]| parts.iter().any(|p| call.contains(p));
-    if answers && has(&["datetime64", "timedelta64"]) {
-        return Some("W-datetime");
-    }
     // Without loops, `==` finds no equal strings. The hash table does not need them.
     let finds =
         ["isin", "intersect1d", "setdiff1d", "setxor1d"].iter().any(|f| call.starts_with(f))
@@ -61,15 +56,9 @@ fn dump(report: &Report) {
     std::fs::write(format!("{directory}/{}.txt", report.topic), text).expect("a writable path");
 }
 
-#[test]
-#[ignore = "late: needs W-datetime"]
-fn late_times() {
-    crate::all(&|report| needs(report, "late: needs W-datetime"));
-}
 /// NumPy takes the bytes of swapped times for native ones here.
 #[test]
-#[ignore = "late: needs W-datetime"]
-fn late_gradient_of_swapped_times() -> rustynumpy_core::Result<()> {
+fn gradient_of_swapped_times() -> rustynumpy_core::Result<()> {
     use rustynumpy_core::{DType, NdArray};
     use rustynumpy_lib::functions::gradient;
     let days = NdArray::from([1i64, 9, 19, 31, 45]);
@@ -79,6 +68,7 @@ fn late_gradient_of_swapped_times() -> rustynumpy_core::Result<()> {
     assert_eq!(slopes.astype(DType::I64)?.to_vec::<i64>()?, [8, 9, 11, 13, 14]);
     Ok(())
 }
+
 #[test]
 #[ignore = "late: needs W-vstring"]
 fn late_vstrings() {

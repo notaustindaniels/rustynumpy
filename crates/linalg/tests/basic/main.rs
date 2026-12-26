@@ -43,7 +43,6 @@ fn objects() {
 
 /// `qr` converts dates and time spans to `float64`.
 #[test]
-#[ignore = "late: needs W-datetime"]
 fn dates() {
     golden!("linalg_datetime").layout().run(calls::call);
 }

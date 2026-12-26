@@ -106,7 +106,6 @@ fn strings() {
 }
 
 #[test]
-#[ignore = "late: needs W-datetime"]
 fn datetimes() {
     late("datetime ");
 }

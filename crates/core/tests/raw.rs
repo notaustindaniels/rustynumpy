@@ -62,7 +62,7 @@ fn interpolation_of_objects() {
 }
 
 #[test]
-#[ignore = "late: needs W-datetime"]
+#[cfg_attr(miri, ignore)]
 fn interpolation_of_dates() {
     golden!("raw_interp_dates").run(answer);
 }

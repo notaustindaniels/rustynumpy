@@ -8,6 +8,7 @@ use rustynumpy_core::args::{Axis, MAXDIMS, normalize_axis_index};
 use rustynumpy_core::array::NdArray;
 use rustynumpy_core::dtype::{DType, TypeArg};
 use rustynumpy_core::error::Result as CoreResult;
+use rustynumpy_core::operand::Operand;
 use rustynumpy_core::ufunc::{self, AccumulateOpts, Initial, ReduceOpts, UFunc};
 
 use super::call::{ELLIPSIS_BY_POSITION, is_ellipsis, mask, output, outputs};
@@ -17,6 +18,7 @@ use crate::coerce::{self, converters};
 use crate::parse_args;
 use crate::runtime::args::{any, int, not_no_value};
 use crate::runtime::{Args, Object, OrRaise};
+use crate::scalars;
 
 /// The arguments that all three methods have, as they were given.
 struct Given<'a, 'py> {
@@ -302,6 +304,11 @@ fn start(object: &Object<'_>) -> PyResult<Initial> {
         || object.is_exact_instance_of::<PyComplex>();
     if number || array::extract(object).is_some_and(|array| array.ndim() == 0) {
         return coerce::operand(object).map(Initial::Value);
+    }
+    if scalars::is_scalar(object)
+        && let Operand::Array(value) = coerce::operand(object)?
+    {
+        return Ok(Initial::Scalar(value));
     }
     // The value is one element, whatever it looks like.
     coerce::element(&DType::OBJECT, object).map(|value| Initial::Value(value.into()))

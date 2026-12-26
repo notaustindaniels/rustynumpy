@@ -7,9 +7,12 @@ use super::setitem::number_text;
 use crate::args::{Dims, Order, fmt_tuple};
 use crate::array::{NdArray, as_type_arg, sized};
 use crate::cast;
-use crate::dtype::{DType, DTypeClass, TypeArg, TypeNum, promote_types};
-use crate::error::{Error, ErrorKind, Result};
+use crate::datetime::calendar::metadata_gcd;
+use crate::datetime::convert::{TimeSource, unit_of};
+use crate::dtype::{DType, DTypeClass, DateTimeMeta, TypeArg, TypeNum, promote_types};
+use crate::error::{Error, Result};
 use crate::operand::WeakScalar;
+use crate::printing::scalar_str;
 use crate::scalar::Scalar;
 
 /// How the dtype of the result is found.
@@ -147,7 +150,7 @@ impl Discovery<'_> {
             Some(old) => match (promote_types(&found, &old), &self.wanted) {
                 (Ok(common), _) => common,
                 (Err(e), Wanted::Class(_)) => return Err(e),
-                (Err(e), _) if e.kind() != ErrorKind::DTypePromotion => return Err(e),
+                // Whatever it is: units may be too far apart, for example.
                 (Err(_), _) => DType::OBJECT,
             },
         });
@@ -191,6 +194,18 @@ fn dtype_of_class(value: &Nested, class: DTypeClass) -> Result<DType> {
     match value {
         // Only text and times tell a unit.
         _ if is_time && !is_text => Ok(class.default_dtype()),
+        // Text that is no date is reported when it is stored.
+        Nested::Scalars(a) | Nested::Values(a)
+            if class == TypeNum::DateTime
+                && matches!(a.dtype().num(), TypeNum::String | TypeNum::Unicode) =>
+        {
+            let mut meta = DateTimeMeta::GENERIC;
+            for i in 0..a.size() {
+                let source = TimeSource::from_scalar(&a.view_element(i).to_scalar()?);
+                meta = metadata_gcd(unit_of(&source, false)?, meta, false, false)?;
+            }
+            Ok(DType::datetime(meta))
+        }
         // The length of the text of each Python object.
         Nested::Int(v) if class == TypeNum::String || class == TypeNum::Unicode => {
             Ok(text_dtype(class, v.to_string().len()))
@@ -206,6 +221,17 @@ fn dtype_of_class(value: &Nested, class: DTypeClass) -> Result<DType> {
                     Scalar::Bool(false) => "False".len(),
                     number => number_text(&weak_from_scalar(&number)?).len(),
                 });
+            }
+            Ok(text_dtype(class, longest))
+        }
+        // The length of `str(date)`.
+        Nested::Scalars(a)
+            if a.dtype().num() == TypeNum::DateTime
+                && (class == TypeNum::String || class == TypeNum::Unicode) =>
+        {
+            let mut longest = 0;
+            for i in 0..a.size() {
+                longest = longest.max(scalar_str(&a.view_element(i).to_scalar()?)?.len());
             }
             Ok(text_dtype(class, longest))
         }

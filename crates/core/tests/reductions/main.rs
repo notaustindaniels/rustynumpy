@@ -57,7 +57,6 @@ fn objects() {
 }
 
 #[test]
-#[ignore = "late: needs W-datetime"]
 fn times() {
     golden!("reductions_times").layout().run(replay);
 }

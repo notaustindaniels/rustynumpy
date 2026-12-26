@@ -53,7 +53,6 @@ fn objects() {
 }
 
 #[test]
-#[ignore = "late: needs W-datetime"]
 fn times() {
     golden!("fft_times").layout().run(call);
 }
