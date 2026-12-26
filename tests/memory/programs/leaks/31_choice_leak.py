@@ -1,0 +1,21 @@
+# Leak: `RandomState.choice(n, size, replace=False)` leaves an int behind each time
+# (random/sampling.rs). `PySlice::new` of PyO3 0.30.1 makes three ints for
+# `slice(start, stop, step)` and does not give them back.
+import tracemalloc
+import rustynumpy as np
+
+state = np.random.RandomState(1)
+
+
+def calls():
+    for _ in range(1000):
+        state.choice(1000, 300, False)
+    return tracemalloc.get_traced_memory()[0]
+
+
+tracemalloc.start()
+calls()
+before = calls()
+grown = calls() - before
+assert grown < 10_000, f"{grown} bytes are left after 1000 calls"
+print("ok")

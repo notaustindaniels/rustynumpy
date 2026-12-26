@@ -2,16 +2,18 @@
 """Runs programs that could make an extension use memory that is not there any more.
 
     python tools/dev.py python tests/memory/run.py                 # all of them
-    python tools/dev.py python tests/memory/run.py resize fields   # those with such a name
+    python tools/dev.py python tests/memory/run.py resize ufuncs/  # those with such a name
 
 Each file in ``programs`` runs in a process of its own, and has passed if it prints "ok" at
 the end. They change arrays, dtypes and iterators while an operation uses them, or give the
 functions something that only pretends to be what they need. The results may be surprising
-then, but they must come from memory that belongs to somebody.
+then, but they must come from memory that belongs to somebody. The programs in the folders
+are smaller. The comment at the top of each says what an earlier version did wrong; NumPy
+still fails in many of them.
 
 Memory gets another content here as soon as it is released, so that most mistakes lead to a
 crash or to a wrong result. An extension that was built with an address sanitizer finds all
-of them; set PYTHONMALLOC=malloc for it.
+of them; set PYTHONMALLOC=malloc for it, and use --memory 0.
 """
 
 import argparse
@@ -37,28 +39,31 @@ def main():
     parser.add_argument("names", nargs="*", metavar="NAME", help="a part of the names of the programs to run")
     parser.add_argument("-j", type=int, default=os.cpu_count(), dest="jobs", help="how many run at the same time")
     parser.add_argument("--seconds", type=float, default=120, help="how long each of them can take")
+    parser.add_argument("--memory", type=float, default=6, help="how many GiB each can use at most; 0 is no limit")
     options = parser.parse_args()
 
-    programs = sorted(PROGRAMS.glob("*.py"))
+    programs = {path.relative_to(PROGRAMS).as_posix(): path for path in sorted(PROGRAMS.rglob("*.py"))}
     if options.names:
-        programs = [p for p in programs if any(name in p.stem for name in options.names)]
+        programs = {name: path for name, path in programs.items() if any(part in name for part in options.names)}
     if not programs:
         sys.exit("There is no such program.")
     with ThreadPoolExecutor(options.jobs) as pool:
-        problems = list(pool.map(lambda path: run(path, options.seconds), programs))
-    for path, problem in zip(programs, problems):
+        problems = list(pool.map(lambda path: run(path, options), programs.values()))
+    for name, problem in zip(programs, problems):
         if problem:
-            print(f"=== {path.stem}: {problem}\n")
+            print(f"=== {name}: {problem}\n")
     failed = sum(problem is not None for problem in problems)
     print(f"{len(programs) - failed} programs have passed, {failed} have not.")
     sys.exit(failed > 0)
 
 
-def run(path, seconds):
+def run(path, options):
     """What went wrong in a program, or None."""
     # What is set already is meant for this.
     environment = ENVIRONMENT | os.environ
     command = [sys.executable, "-P", "-X", "faulthandler", str(path)]
+    if options.memory and sys.platform == "linux":
+        command = ["sh", "-c", 'ulimit -v "$0" && exec "$@"', str(int(options.memory * 2**20)), *command]
     try:
         result = subprocess.run(
             command,
@@ -68,10 +73,10 @@ def run(path, seconds):
             stderr=subprocess.STDOUT,
             encoding="utf-8",
             errors="replace",
-            timeout=seconds,
+            timeout=options.seconds,
         )
     except subprocess.TimeoutExpired:
-        return f"not done after {seconds:g} seconds"
+        return f"not done after {options.seconds:g} seconds"
     output = result.stdout.rstrip()
     if result.returncode == 0 and output.splitlines()[-1:] == ["ok"]:
         return None
