@@ -209,7 +209,9 @@ class Worker:
             signal.signal(signal.SIGTERM, signal.SIG_DFL)
             faulthandler.register(signal.SIGXCPU, self.log, chain=True)
             resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-            resource.setrlimit(resource.RLIMIT_DATA, (self.memory, self.memory))
+            if sys.platform == "linux":
+                # Others do not keep to it.
+                resource.setrlimit(resource.RLIMIT_DATA, (self.memory, self.memory))
             self.results = os.fdopen(writer, "w", encoding="utf-8")
             for item, following in zip(items, [*items[1:], None]):
                 os.ftruncate(self.log, 0)

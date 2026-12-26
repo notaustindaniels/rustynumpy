@@ -342,8 +342,8 @@ pub fn init(py: Python<'_>) -> PyResult<()> {
                 t.tp_new = Some(slot!(new flagsobj_new));
                 t.tp_repr = Some(slot!(unary PyAny, repr));
                 t.tp_str = Some(slot!(unary PyAny, repr));
+                // Without a hash, this makes the type unhashable.
                 t.tp_richcompare = Some(slot!(richcompare PyAny, richcompare));
-                t.tp_hash = Some(ffi::PyObject_HashNotImplemented);
                 t.tp_as_mapping = leak_table([ffi::PyMappingMethods {
                     mp_length: None,
                     mp_subscript: Some(slot!(subscript PyAny, subscript)),

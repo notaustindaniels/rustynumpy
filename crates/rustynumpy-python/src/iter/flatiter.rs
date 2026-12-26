@@ -232,8 +232,8 @@ pub fn init(py: Python<'_>) -> PyResult<()> {
                     mp_subscript: Some(slot!(subscript PyAny, subscript)),
                     mp_ass_subscript: Some(slot!(assign PyAny, assign_subscript)),
                 }]);
+                // Without a hash, this makes the type unhashable.
                 t.tp_richcompare = Some(slot!(richcompare PyAny, richcompare));
-                t.tp_hash = Some(ffi::PyObject_HashNotImplemented);
                 t.tp_iter = Some(ffi::PyObject_SelfIter);
                 t.tp_iternext = Some(slot!(next PyAny, next));
                 t.tp_methods =

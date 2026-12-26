@@ -22,6 +22,7 @@ use rustynumpy_core::ufunc::reduce::{ReduceArgs, prepare_reduce};
 use rustynumpy_core::ufunc::{LoopFn, Ufunc, registry};
 use rustynumpy_core::{Casting, DType, Element, Error, Order, RawArray, Result, TypeNum, products};
 use std::cmp::Ordering;
+use std::ffi::{c_int, c_long, c_longlong};
 use std::fmt::{Display, Write};
 use std::sync::{Arc, LazyLock};
 
@@ -277,8 +278,9 @@ static FRACTION: LazyLock<TypeNum> = LazyLock::new(|| {
         };
         from(TypeNum::Byte, from_integers::<i8>);
         from(TypeNum::Short, from_integers::<i16>);
-        from(TypeNum::INT32, from_integers::<i32>);
-        from(TypeNum::INT64, from_integers::<i64>);
+        from(TypeNum::Int, from_integers::<c_int>);
+        from(TypeNum::Long, from_integers::<c_long>);
+        from(TypeNum::LongLong, from_integers::<c_longlong>);
         let to = |other: TypeNum, func, is_safe| {
             add_cast(num, other, LegacyCast::new(num, other, func, is_safe)).unwrap();
         };

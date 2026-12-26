@@ -569,15 +569,17 @@ def run(options):
 
 def is_worse(file, tests, expected, is_other_system):
     """Whether one of the tests of a file does not pass, but does with NumPy. Those of
-    what is left out do not count, nor those that are skipped on another system than that
-    of the baseline, as NumPy's tests do for some."""
+    what is left out do not count. On another system than that of the baseline, nor do
+    those that NumPy's tests skip or expect to fail there."""
     passing = {
         test for test, outcome in expected.items() if outcome.kind == "passed" and not left_out(file, test)
     }
     if "" in tests:
         return bool(passing)
     return any(
-        test in passing and not outcome.passes and not (is_other_system and outcome.kind == "skipped")
+        test in passing
+        and not outcome.passes
+        and not (is_other_system and outcome.kind in ("skipped", "xfailed"))
         for test, outcome in tests.items()
     )
 

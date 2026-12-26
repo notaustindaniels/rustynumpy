@@ -536,9 +536,8 @@ pub fn init(py: Python<'_>) -> PyResult<()> {
             t.tp_repr = Some(slot!(unary PyArray, object::repr));
             t.tp_str = Some(slot!(unary PyArray, object::str));
             t.tp_iter = Some(slot!(unary PyArray, object::iter));
+            // Without a hash, this makes the type unhashable.
             t.tp_richcompare = Some(slot!(richcompare PyArray, compare::richcompare));
-            // Defining comparison without a hash makes the type unhashable.
-            t.tp_hash = Some(ffi::PyObject_HashNotImplemented);
             t.tp_weaklistoffset = std::mem::offset_of!(ArrayObject, weakreflist) as isize;
             t.tp_as_number = leak_table([number::table()]);
             t.tp_as_buffer = leak_table([ffi::PyBufferProcs {

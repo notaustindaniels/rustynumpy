@@ -269,16 +269,36 @@ c_math! {
 mod tests {
     use super::*;
 
+    /// Rust has some of these functions too, and glibc has several versions of others. They
+    /// differ in the last digit of some results, and in the sign of a NaN.
     #[test]
-    #[cfg(all(target_os = "linux", target_env = "gnu", target_arch = "x86_64"))]
+    #[cfg(all(
+        target_os = "linux",
+        target_env = "gnu",
+        target_arch = "x86_64",
+        not(target_feature = "crt-static")
+    ))]
     fn versions_of_functions() {
-        // The correctly rounded result, which `compiler_builtins` gives, ends in 4.
-        assert_eq!(3.7f64.c_cbrt(), 1.5466803737720356);
-        // The new versions return a negative NaN.
-        if cfg!(not(target_feature = "crt-static")) {
-            assert!((-1.0f64).c_log().is_sign_positive());
-            assert!((-1.0f64).c_log2().is_sign_positive());
+        use std::ffi::{CStr, c_char, c_void};
+        unsafe extern "C" {
+            fn dlvsym(
+                library: *mut c_void,
+                name: *const c_char,
+                version: *const c_char,
+            ) -> *mut c_void;
         }
+        let same = |name: &CStr, f: fn(f64) -> f64, x: f64| {
+            let version = c"GLIBC_2.2.5";
+            // SAFETY: plain texts, and null stands for all libraries of the program.
+            let function = unsafe { dlvsym(std::ptr::null_mut(), name.as_ptr(), version.as_ptr()) };
+            assert!(!function.is_null(), "{name:?}");
+            // SAFETY: the functions that are asked for have this type.
+            let function: extern "C" fn(f64) -> f64 = unsafe { std::mem::transmute(function) };
+            assert_eq!(f(x).to_bits(), function(x).to_bits(), "{name:?}");
+        };
+        same(c"cbrt", CMath::c_cbrt, 3.7);
+        same(c"log", CMath::c_log, -1.0);
+        same(c"log2", CMath::c_log2, -1.0);
     }
 
     #[test]
