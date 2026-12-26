@@ -130,22 +130,41 @@ def execute(source, count, path, tmp, name, baseline):
     return target
 
 
-# (function, error of the port, reason): differences that are meant to be.
+# (function, text of the case, error of the port or None if only elements differ, reason): differences that are meant to be.
 KNOWN = [
-    (r"\w+\.at", "assignment destination is read-only", "NumPy writes into read-only memory"),
+    (r"\w+\.at", r"", "assignment destination is read-only", "NumPy writes into read-only memory"),
+    (r"(irfft|hfft)\w*", r"\[\]|\b0\b", None, "NumPy reads the first element of an empty input"),
 ]
-NUMBER = re.compile(r"-?(?:\d+\.?\d*(?:e[-+]?\d+)?|\binf\b|\bnan\b)")
 ADDRESS = re.compile(r"0x[0-9a-f]{6,}")
 
 
-def close(a, b):
-    """Whether two texts differ only in the last digits of numbers."""
-    if NUMBER.sub("#", a) != NUMBER.sub("#", b):
+def numbers(text):
+    """The numbers in the `repr` of nested lists, with their number of elements, or None if there is anything else."""
+    names = {"nan": float("nan"), "inf": float("inf"), "np": type("np", (), {f"{kind}{bits}": staticmethod(lambda x: x) for kind in ("float", "complex") for bits in (16, 32, 64, 128)})}
+    try:
+        todo, out = [eval(text, {"__builtins__": {}}, names)], []
+    except Exception:
+        return None
+    while todo:
+        x = todo.pop()
+        if isinstance(x, (list, tuple)):
+            todo += x
+        elif isinstance(x, (int, float, complex)) and not isinstance(x, bool):
+            out += [complex(x).real, complex(x).imag]
+        else:
+            return None
+    return out
+
+
+def close(a, b, exact_nan=True):
+    """Whether two texts differ only in the last digits of numbers, or in the signs of zeros."""
+    x, y = numbers(a), numbers(b)
+    if x is None or y is None or len(x) != len(y):
         return False
-    x, y = [float(n) for n in NUMBER.findall(a)], [float(n) for n in NUMBER.findall(b)]
+    if not exact_nan and any(abs(v) == float("inf") or v != v for v in x):
+        return True  # what comes of infinities depends on the order of the operations
     scale = max([abs(v) for v in x if abs(v) < float("inf")] + [0.0])
-    limit = 2e-3 if "float16" in a else 1e-5
-    return all(v == w or v != v and w != w or abs(v - w) <= limit * max(abs(v), scale * 1e-2, 1e-300) for v, w in zip(x, y))
+    return all(v == w or v != v and w != w or abs(v - w) <= 1e-5 * max(abs(v), scale * 1e-2, 1e-300) for v, w in zip(x, y))
 
 
 def differences(case, want, got, rounded):
@@ -163,7 +182,8 @@ def differences(case, want, got, rounded):
         return ["crash" if b and b[0] == "Crash" else "NumPy crashes"] if not (a and b and a[0] == b[0]) else []
     if b and ("not ported" in b[1] or b[0] == "PanicException"):
         return ["not ported" if "not ported" in b[1] else "panic"]
-    if b and not a and any(re.fullmatch(name, case["name"]) and text in b[1] for name, text, _ in KNOWN):
+    known = [error for name, text, error, _ in KNOWN if re.fullmatch(name, case["name"]) and re.search(text, lines(case))]
+    if b and not a and any(error and error in b[1] for error in known):
         return []
     out = []
     if bool(a) != bool(b):
@@ -176,7 +196,7 @@ def differences(case, want, got, rounded):
     elif want.get("result") != got.get("result"):
         out += of_results(want.get("result"), got.get("result"), rounded)
         # Elements that `where` leaves out of a new array have no value.
-        if "where=" in case["code"] and ("out=" not in case["code"] or "out=None" in case["code"]):
+        if None in known or "where=" in case["code"] and ("out=" not in case["code"] or "out=None" in case["code"]):
             out = [kind for kind in out if kind not in ("values", "last digits")]
     x, y = want["warnings"], got["warnings"]
     if rounded:  # the kernels of a BLAS library compute more than they need, with any numbers
@@ -204,7 +224,7 @@ def of_results(want, got, rounded):
     out = [key for key in ("dtype", "shape", "mask", "fill", "strides") if want.get(key) != got.get(key)]
     out += [f"flag {k}" for k in want.get("flags", {}) if got.get("flags", {}).get(k) != want["flags"][k]]
     if want.get("values") != got.get("values"):
-        near = close(want["values"], got["values"])
+        near = close(want["values"], got["values"], not rounded)
         if not (near and rounded):
             out.append("last digits" if near else "values")
     return out

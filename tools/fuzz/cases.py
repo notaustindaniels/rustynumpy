@@ -178,6 +178,10 @@ class Cases:
             return item()
         return ", ".join(item() for _ in range(self.r.choice([2, 2, 2, 3, 3, 4]))) + ("," if self.chance(0.02) else "")
 
+    def references(self, name):
+        """Whether the memory of an array holds addresses."""
+        return any(f"mk('{kind}'" in self.vars.get(name, "") for kind in "OT")
+
     # Arguments by the name of the parameter
 
     def argument(self, name, function=""):
@@ -299,9 +303,9 @@ class Cases:
         if self.chance(0.1):
             name = self.one([n for n in ATTRIBUTES if n != "base"])
             return name, f"{a}.{name}"
-        _, name, parameters = self.one([m for m in METHODS if m[0] not in ("tobytes", "dumps", "view")] if "'T'" in self.vars[a] else METHODS)
+        _, name, parameters = self.one([m for m in METHODS if m[0] != "tobytes"] if self.references(a) else METHODS)
         special = getattr(self, f"method_{name}", None)
-        if special and self.chance(0.8):
+        if special and (name == "dumps" or self.chance(0.8)):
             return name, special(a)
         return name, self.call(f"{a}.{name}", name, parameters)
 
@@ -343,6 +347,8 @@ class Cases:
         x = self.r.random()
         if x < 0.08:
             unary = self.one(["-", "+", "~", "abs", "bool", "int", "float", "complex", "len", "hash", "list", "str", "repr", "round", "iter", "operator.index", "bytes"])
+            if unary == "bytes" and self.references(a) or unary == "hash":
+                unary = "len"
             return unary, f"{unary}({a})"
         b = self.array()
         if x < 0.25 and op not in COMPARISONS:
@@ -368,7 +374,8 @@ class Cases:
             return f"scalar {op}", f"{pair[0]} {op} {pair[1]}"
         if x < 0.8:
             f = self.one(["int", "float", "complex", "bool", "str", "repr", "hash", "-", "abs", "~", "round", "np.array", "np.dtype", "list", "len", "bytes", "format"])
-            return f"scalar {f}", f"{f}({a})"
+            # The hash of a NaN is that of the object.
+            return f"scalar {f}", f"hash({a}) if {a} == {a} else None" if f == "hash" else f"{f}({a})"
         if x < 0.9:
             spec = self.one([".3f", "10", "d", "e", "g", "x", "", ">8", "s", "05d", "%", ".2e"])
             return "scalar format", f"format({a}, {spec!r})"
@@ -592,7 +599,7 @@ class Cases:
         return f"{a}.setfield({self.array()}, {self.dtype_text()}{self.one(['', ', 0', ', 2'])})"
 
     def method_dumps(self, a):
-        return f"np.loads({a}.dumps()) if hasattr(np, 'loads') else __import__('pickle').loads({a}.dumps())"
+        return f"pickle.loads({a}.dumps())"  # the bytes show which strings are the same object
 
     def method_partition(self, a):
         return f"({a}.partition({self.one(['0', '1', '-1', '[0, 2]', '1.0', '9'])}{self.keywords(['axis', 'kind'], 0.3)}), {a})"

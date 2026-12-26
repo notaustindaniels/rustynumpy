@@ -6,6 +6,7 @@ To try a case by hand, start the interpreter in this directory, `from prelude im
 import datetime  # noqa: F401
 import math
 import operator  # noqa: F401
+import pickle  # noqa: F401
 import random
 from decimal import Decimal  # noqa: F401
 from fractions import Fraction
