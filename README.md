@@ -1,1 +1,72 @@
 # rustynumpy
+
+[NumPy](https://numpy.org) 2.5.3 with its C, C++, Cython and Fortran code rewritten in Rust.
+
+```python
+import rustynumpy as np
+
+a = np.arange(12).reshape(3, 4)
+np.linalg.svd(a @ a.T)
+```
+
+The Python package behaves like NumPy: the same functions, dtypes, memory layouts, warnings
+and error messages. NumPy's own Python files run on top of the Rust code, and NumPy's own
+test suite judges the result.
+[docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) shows how many of its tests pass in each file,
+[docs/DEVIATIONS.md](docs/DEVIATIONS.md) what is different on purpose.
+
+What is missing:
+
+* **NumPy's C API.** Packages that are compiled against NumPy, such as SciPy, pandas and
+  matplotlib, cannot use these arrays directly. They can share memory through the buffer
+  protocol, `__array_interface__` or DLPack.
+* **f2py**, NumPy's compiler for Fortran modules.
+
+It is tested with CPython 3.13 on 64-bit Linux with x86 processors. Nothing else has been
+tried yet.
+
+## Building
+
+You need Rust 1.89 or newer and Python 3.12 or newer.
+
+```sh
+pip install .                         # needs no other tools
+```
+
+To work on the code:
+
+```sh
+python tools/dev.py build             # compiles the extension module into python/rustynumpy
+python tools/dev.py python -c "import rustynumpy as np; print(np.arange(3))"
+```
+
+## Layout
+
+| | |
+| --- | --- |
+| `crates/rnp-*` | numeric kernels without arrays: mathematics, sorting, FFTs, BLAS and LAPACK, random numbers, printing and parsing numbers, dates, text |
+| `crates/rustynumpy-core` | the array engine: dtypes, casts, iteration, ufuncs, indexing, `einsum`, ... It knows nothing of Python |
+| `crates/rustynumpy-python` | the extension module with `ndarray`, `dtype`, scalars and ufuncs for CPython |
+| `python/rustynumpy` | NumPy's Python files, with few changes ([VENDORED.md](python/rustynumpy/VENDORED.md)) |
+
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains the design, and
+[docs/EXTENSION.md](docs/EXTENSION.md) how the extension is written.
+
+## Tests
+
+```sh
+cargo test --workspace --exclude rustynumpy-python      # the Rust code by itself
+python tools/numpy_tests.py prepare                     # creates NumPy's tests from its source
+python tools/numpy_tests.py run                         # runs them, in about two minutes
+python tools/numpy_tests.py compare                     # why tests fail that pass with NumPy
+```
+
+With NumPy 2.5.3 installed, `tests/differential/compare.py` runs the same code with both
+packages and reports every difference, for code that you type, that was wrong once, or that
+it makes up. `tools/benchmark.py` compares their speed.
+
+## Licence
+
+BSD 3-Clause, like NumPy. This is a derived work of NumPy and of the libraries that it
+contains, whose licences are in [LICENSES](LICENSES). It is not affiliated with or endorsed
+by the NumPy project.

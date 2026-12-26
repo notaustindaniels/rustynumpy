@@ -1,0 +1,72 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rust:
+    name: Rust
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
+      - run: cargo +stable fmt --all --check
+      - run: cargo +stable clippy --workspace --all-targets -- --deny warnings
+      - run: cargo +stable test --workspace --exclude rustynumpy-python
+
+  oldest-rust:
+    name: Oldest supported Rust
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup toolchain install 1.89 --profile minimal
+      - run: cargo +1.89 check --workspace
+
+  numpy:
+    name: NumPy's tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: pip install pytest hypothesis numpy==2.5.3
+      - run: python -m pytest
+      - run: python tools/dev.py build
+      - run: python tools/numpy_tests.py prepare
+      # Fails if a test does not pass that does with NumPy, unless rustynumpy leaves out
+      # what it is about.
+      - run: python tools/numpy_tests.py run
+      - run: python tools/numpy_tests.py compare
+        if: failure()
+      - run: python tools/dev.py python tests/differential/compare.py cases
+
+  package:
+    name: Python package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: pip wheel . --wheel-dir dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheel
+          path: dist
+      - run: |
+          pip install dist/*.whl
+          cd /tmp && python -c "import rustynumpy as np; print(np.linalg.inv(np.eye(3) + 1))"
