@@ -20,7 +20,7 @@ pub mod raw;
 mod replay;
 mod value;
 
-pub use case::{Arg, Case, IndexItem, Operand};
+pub use case::{Arg, Case};
 pub use compare::show;
 pub use elements::Tol;
 pub use replay::{Failure, Replay, Report, unknown};

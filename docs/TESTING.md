@@ -59,6 +59,8 @@ date. Commit the generator and the file (limit 1 MiB, aim for 500 KiB).
 * An identical case is an error; for random sweeps use `Golden(..., duplicates="skip")`.
 * Inputs: `ALL_NUMERIC`, `ALL_DTYPES` and shorter lists, `special(dtype)` (edge values),
   `sample(dtype, shape, rng)`, `layouts(a, only=, skip=)`. `g.rng` is seeded with the topic.
+* Padding between fields is uninitialised in NumPy; `case` fills that of the arguments with a
+  fixed pattern, so that files are reproducible.
 * Subclasses (matrix, masked, record arrays) are refused: return their parts. `longdouble` is
   accepted while all values fit in a `float64`, which is what it is in the port.
 
@@ -68,13 +70,14 @@ date. Commit the generator and the file (limit 1 MiB, aim for 500 KiB).
   Arg::axis)` lead to an `Arg` with getters: `array opt_array arrays array_like operand index bool
   isize usize i64 f64 c128 bigint str bytes shape isizes axis dtype casting order items entries
   slice value`; `arg.opt(Arg::f64)` turns `None` into `None`. A getter that does not fit fails
-  the case with a message.
+  the case with a message. `operand`, `index` and `slice` give the types of the core crate.
 * Return `Value::from(..)` of an array, number, string, dtype, `Vec`, tuple, `()`; also
   `Value::named` (namedtuple), `Value::dict`, `Value::bytes`.
 * **Compared by default:** dtype (including the type number, so `long` is not `longlong`), shape,
   all bits (NaNs are equal, -0.0 is not 0.0, padding is ignored), error type and message,
   warnings in order, the memory of *all* arguments after the call, gaps included. Every
-  argument has to be read by the test (or `case.ignore_arg(name, reason)`).
+  argument has to be read with a getter (or `case.ignore_arg(name, reason)`); `has_kwarg`,
+  `is_array` and the like do not count.
 * **On request:** `.layout()` or `.layout_if(|case| ..)` adds strides, the writeable flag, and
   whether the result is a view of an argument, and of which part.
 * NumPy scalars match 0-d arrays; Rust `bool`, `i64`, `f64` and `c128` match both the Python type and

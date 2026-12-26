@@ -4,8 +4,10 @@ use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::str::FromStr;
 
-use num_bigint::BigInt;
-use rustynumpy_core::{Axis, Casting, DType, NdArray, Order, c128};
+use num_bigint::{BigInt, Sign};
+use rustynumpy_core::operand::WeakScalar;
+use rustynumpy_core::pyint::PyInt;
+use rustynumpy_core::{Axis, Casting, DType, Index, NdArray, Operand, Order, Scalar, Slice, c128};
 use serde_json::Value as Json;
 
 use crate::adapt;
@@ -16,8 +18,8 @@ use crate::value::Value;
 /// A recorded call: name, arguments and (not visible here) the outcome.
 ///
 /// Arguments that share memory in NumPy share it here too, however often they are
-/// decoded. Every argument has to be looked at by the test; one that is not is
-/// reported, because the port may be ignoring it.
+/// decoded. The test has to read every argument with one of the getters of [`Arg`]; one
+/// that it does not read is reported, because the port may be ignoring it.
 pub struct Case {
     pub(crate) topic: String,
     pub(crate) index: usize,
@@ -33,37 +35,6 @@ pub struct Arg<'a> {
     case: &'a Case,
     path: String,
     json: &'a Json,
-}
-
-/// An operand as ufuncs see it: Python numbers are "weak" and do not force their dtype
-/// on arrays.
-#[derive(Clone, Debug)]
-pub enum Operand {
-    Array(NdArray),
-    Bool(bool),
-    Int(BigInt),
-    Float(f64),
-    Complex(c128),
-}
-
-/// One entry of an index expression `a[...]`.
-#[derive(Clone, Debug)]
-pub enum IndexItem {
-    Int(isize),
-    Slice {
-        start: Option<isize>,
-        stop: Option<isize>,
-        step: Option<isize>,
-    },
-    Ellipsis,
-    NewAxis,
-    Bool(bool),
-    /// Integer or boolean array; index lists are converted to arrays.
-    Array(NdArray),
-    /// Field name.
-    Field(String),
-    /// Several field names.
-    Fields(Vec<String>),
 }
 
 impl Case {
@@ -111,7 +82,6 @@ impl Case {
     /// Positional argument `i`, if there are that many.
     pub fn opt_arg(&self, i: usize) -> Option<Arg<'_>> {
         let json = self.args_json().get(i)?;
-        self.used.borrow_mut().insert(i.to_string());
         Some(Arg { case: self, path: i.to_string(), json })
     }
 
@@ -123,7 +93,6 @@ impl Case {
     /// Keyword argument `name`, if it was given.
     pub fn opt_kwarg(&self, name: &str) -> Option<Arg<'_>> {
         let json = self.record.get("kw")?.get(name)?;
-        self.used.borrow_mut().insert(name.to_owned());
         Some(Arg { case: self, path: name.to_owned(), json })
     }
 
@@ -144,12 +113,12 @@ impl Case {
         self.opt_arg(i).map_or(default, get)
     }
 
-    /// Was keyword argument `name` given?
+    /// Was keyword argument `name` given? This does not count as reading it.
     pub fn has_kwarg(&self, name: &str) -> bool {
         self.opt_kwarg(name).is_some()
     }
 
-    /// Names of the keyword arguments. This does not count as looking at them.
+    /// Names of the keyword arguments. This does not count as reading them.
     pub fn kwarg_names(&self) -> Vec<&str> {
         self.kwargs_json().map(|(k, _)| k.as_str()).collect()
     }
@@ -161,7 +130,7 @@ impl Case {
         self.used.borrow_mut().insert(name.to_owned());
     }
 
-    /// Arguments the test never looked at.
+    /// Arguments the test never read.
     pub(crate) fn unused(&self) -> Vec<String> {
         let used = self.used.borrow();
         let positions = (0..self.num_args()).map(|i| i.to_string());
@@ -171,9 +140,16 @@ impl Case {
 }
 
 impl<'a> Arg<'a> {
+    /// The record, for getters: marks the argument as read.
+    fn json(&self) -> &'a Json {
+        let name = self.path.split('[').next().unwrap_or_default();
+        self.case.used.borrow_mut().insert(name.to_owned());
+        self.json
+    }
+
     #[track_caller]
     fn fail(&self, expected: &str) -> ! {
-        let found = match self.case.fresh().memory.value(self.json) {
+        let found = match self.case.fresh().memory.value(self.json()) {
             Ok(v) => show(&v, 6),
             Err(e) => e,
         };
@@ -188,7 +164,10 @@ impl<'a> Arg<'a> {
     /// The argument as it is.
     #[track_caller]
     pub fn value(&self) -> Value {
-        self.case.memory.value(self.json).unwrap_or_else(|e| panic!("argument {}: {e}", self.path))
+        self.case
+            .memory
+            .value(self.json())
+            .unwrap_or_else(|e| panic!("argument {}: {e}", self.path))
     }
 
     /// Python name of the argument's type, `"array"` for arrays.
@@ -197,16 +176,17 @@ impl<'a> Arg<'a> {
     }
 
     pub fn is_none(&self) -> bool {
-        self.json.is_null()
+        self.json().is_null()
     }
     /// Is it NumPy's "not given" marker?
     pub fn is_no_value(&self) -> bool {
-        self.json.get("k").is_some_and(|k| k == "novalue")
+        self.json().get("k").is_some_and(|k| k == "novalue")
     }
+    /// Is it an array? Asking this does not count as reading the argument.
     pub fn is_array(&self) -> bool {
         self.json.get("a").is_some_and(|a| a.get("scalar").is_none())
     }
-    /// Is it a NumPy scalar such as `np.float32(1)`?
+    /// Is it a NumPy scalar such as `np.float32(1)`? This does not count as reading it.
     pub fn is_numpy_scalar(&self) -> bool {
         self.json.get("a").is_some_and(|a| a.get("scalar").is_some())
     }
@@ -249,26 +229,31 @@ impl<'a> Arg<'a> {
             v @ (Value::List(_) | Value::Tuple(_)) => {
                 self.need(nested_to_array(&v), "nested lists of numbers of equal length")
             }
+            // Not even empty strings have an itemsize of 0 here.
+            Value::Str(s) if s.is_empty() => NdArray::from_scalar(&Scalar::Str(vec![0])),
+            Value::Bytes(s) if s.is_empty() => NdArray::from_scalar(&Scalar::Bytes(vec![0])),
             v => self.need(adapt::value_to_array(&v), "an array, a number or a string"),
         }
     }
 
-    /// Array or weak scalar.
+    /// Array, or number as ufuncs see it: Python's `int`, `float` and `complex` are weak
+    /// and do not force their dtype on arrays.
     #[track_caller]
     pub fn operand(self) -> Operand {
         match self.value() {
             Value::Array(a) | Value::NpScalar(a) => Operand::Array(a),
-            Value::Bool(v) => Operand::Bool(v),
-            Value::Int(v) => Operand::Int(v),
-            Value::Float(v) => Operand::Float(v),
-            Value::Complex(v) => Operand::Complex(v),
+            Value::Bool(v) => v.into(),
+            Value::Int(v) => PyInt::from(v).into(),
+            Value::Float(v) => WeakScalar::Float(v).into(),
+            Value::Complex(v) => WeakScalar::Complex(v).into(),
             _ => self.fail("an array or a number"),
         }
     }
 
-    /// An index expression, as the list of its entries.
+    /// An index expression, as the list of its entries. Lists become arrays, as NumPy
+    /// converts them.
     #[track_caller]
-    pub fn index(self) -> Vec<IndexItem> {
+    pub fn index(self) -> Vec<Index> {
         match self.value() {
             Value::Tuple(items) => {
                 items.iter().map(|v| self.need(index_item(v), "a valid index")).collect()
@@ -337,8 +322,7 @@ impl<'a> Arg<'a> {
         let value = match self.value() {
             Value::Float(v) => Some(v),
             Value::NpScalar(a) if a.dtype().num().is_float() => a.get(&[]).ok(),
-            // Rust's conversion from decimal text rounds correctly, like `float(int)`.
-            v => to_int(&v).and_then(|v| v.to_string().parse().ok()),
+            v => to_int(&v).and_then(|v| PyInt::from(v).to_f64().ok()),
         };
         self.need(value, "a real number")
     }
@@ -395,7 +379,7 @@ impl<'a> Arg<'a> {
     /// Entries of a tuple, list or namedtuple.
     #[track_caller]
     pub fn items(self) -> Vec<Arg<'a>> {
-        let items = self.json.as_array().or_else(|| self.json.get("t")?.as_array());
+        let items = self.json().as_array().or_else(|| self.json().get("t")?.as_array());
         let items = self.need(items, "a tuple or a list");
         let arg = |(i, json)| Arg { case: self.case, path: format!("{}[{i}]", self.path), json };
         items.iter().enumerate().map(arg).collect()
@@ -404,7 +388,7 @@ impl<'a> Arg<'a> {
     /// Entries of a dict with string keys, in order.
     #[track_caller]
     pub fn entries(self) -> Vec<(String, Arg<'a>)> {
-        let items = self.json.get("m").and_then(Json::as_array);
+        let items = self.json().get("m").and_then(Json::as_array);
         let items = self.need(items, "a dict");
         let entry = |kv: &'a Json| {
             let key = self.need(kv[0].as_str(), "a dict with string keys").to_owned();
@@ -414,12 +398,11 @@ impl<'a> Arg<'a> {
         items.iter().map(entry).collect()
     }
 
-    /// `(start, stop, step)` of a slice.
+    /// A slice.
     #[track_caller]
-    pub fn slice(self) -> (Option<isize>, Option<isize>, Option<isize>) {
-        let value = self.value();
-        match index_item(&value) {
-            Some(IndexItem::Slice { start, stop, step }) => (start, stop, step),
+    pub fn slice(self) -> Slice {
+        match index_item(&self.value()) {
+            Some(Index::Slice(s)) => s,
             _ => self.fail("a slice"),
         }
     }
@@ -517,30 +500,39 @@ fn to_int(value: &Value) -> Option<BigInt> {
     }
 }
 
-fn index_item(value: &Value) -> Option<IndexItem> {
+/// One entry of an index; `None` if NumPy does not accept it.
+fn index_item(value: &Value) -> Option<Index> {
+    // Python clips the bounds of slices to the range of the index type.
+    let clip = |v: BigInt| {
+        let limit = if v.sign() == Sign::Minus { isize::MIN } else { isize::MAX };
+        isize::try_from(v).unwrap_or(limit)
+    };
     let bound = |v: &Value| match v {
         Value::None => Some(None),
-        v => to_int(v).and_then(|v| isize::try_from(v).ok()).map(Some),
+        v => to_int(v).map(clip).map(Some),
     };
     Some(match value {
-        Value::None => IndexItem::NewAxis,
-        Value::Ellipsis => IndexItem::Ellipsis,
-        Value::Bool(b) => IndexItem::Bool(*b),
-        Value::Int(v) => IndexItem::Int(isize::try_from(v).ok()?),
+        Value::None => Index::NewAxis,
+        Value::Ellipsis => Index::Ellipsis,
+        Value::Bool(b) => Index::from(*b),
+        Value::Int(v) => Index::Int(isize::try_from(v).ok()?),
         Value::Slice(s) => {
-            IndexItem::Slice { start: bound(&s[0])?, stop: bound(&s[1])?, step: bound(&s[2])? }
+            Index::Slice(Slice { start: bound(&s[0])?, stop: bound(&s[1])?, step: bound(&s[2])? })
         }
-        Value::Array(a) | Value::NpScalar(a) => IndexItem::Array(a.clone()),
-        Value::Str(_) => IndexItem::Field(to_text(value)?),
+        Value::Array(a) | Value::NpScalar(a) => Index::Array(a.clone()),
+        Value::Str(_) => Index::Field(to_text(value)?),
         Value::List(items) if !items.is_empty() && items.iter().all(|v| to_text(v).is_some()) => {
-            IndexItem::Fields(items.iter().filter_map(to_text).collect())
+            Index::Fields(items.iter().filter_map(to_text).collect())
         }
-        Value::List(items) => IndexItem::Array(if items.is_empty() {
-            // NumPy treats an empty index list as integers, not as floats.
-            NdArray::zeros(0, DType::INTP).ok()?
-        } else {
-            nested_to_array(value)?
-        }),
+        Value::List(_) | Value::Tuple(_) => {
+            let a = nested_to_array(value)?;
+            // An empty list means integers, although `np.asarray` makes it floats.
+            Index::Array(if a.size() == 0 {
+                NdArray::zeros(a.shape(), DType::INTP).ok()?
+            } else {
+                a
+            })
+        }
         _ => return None,
     })
 }
@@ -552,7 +544,8 @@ fn to_text(value: &Value) -> Option<String> {
     }
 }
 
-/// `np.asarray` for nested sequences of Python numbers.
+/// `np.asarray` for nested sequences of Python numbers; `None` if it would fail or give
+/// something else than an array of numbers.
 fn nested_to_array(value: &Value) -> Option<NdArray> {
     fn walk<'v>(
         value: &'v Value,
@@ -578,32 +571,47 @@ fn nested_to_array(value: &Value) -> Option<NdArray> {
     }
     let (mut shape, mut flat) = (Vec::new(), Vec::new());
     walk(value, 0, &mut shape, &mut flat)?;
-    let all = |test: fn(&Value) -> bool| flat.iter().all(|v| test(v));
-    let array = if flat.is_empty() {
-        NdArray::zeros(shape, DType::F64)
-    } else if all(|v| matches!(v, Value::Bool(_))) {
+    if flat.is_empty() {
+        return NdArray::zeros(shape, DType::F64).ok();
+    }
+    // The dtype results from promoting those of the elements.
+    let (mut bools, mut signed, mut unsigned, mut float, mut complex) = (0, 0, 0, 0, 0);
+    for v in &flat {
+        match v {
+            Value::Bool(_) => bools += 1,
+            Value::Int(v) if i64::try_from(v).is_ok() => signed += 1,
+            Value::Int(v) if u64::try_from(v).is_ok() => unsigned += 1,
+            Value::Float(_) => float += 1,
+            Value::Complex(_) => complex += 1,
+            _ => return None, // larger integers make an object array
+        }
+    }
+    let as_f64 = |v: &Value| match v {
+        Value::Float(v) => Some(*v),
+        v => PyInt::from(to_int(v)?).to_f64().ok(),
+    };
+    let array = if bools == flat.len() {
         let v = flat.iter().map(|v| matches!(v, Value::Bool(true))).collect();
         NdArray::from_shape_vec(shape, v)
-    } else if all(|v| matches!(v, Value::Bool(_) | Value::Int(_))) {
-        let v: Vec<BigInt> = flat.iter().map(|v| to_int(v)).collect::<Option<_>>()?;
-        match v.iter().map(i64::try_from).collect::<Result<Vec<_>, _>>() {
-            Ok(v) => NdArray::from_shape_vec(shape, v),
-            Err(_) => {
-                let v = v.iter().map(u64::try_from).collect::<Result<Vec<_>, _>>().ok()?;
-                NdArray::from_shape_vec(shape, v)
-            }
-        }
-    } else {
+    } else if complex > 0 {
         let number = |v: &&Value| match v {
-            Value::Float(v) => Some(c128::new(*v, 0.0)),
             Value::Complex(v) => Some(*v),
-            v => to_int(v)?.to_string().parse().ok().map(|re| c128::new(re, 0.0)),
+            v => as_f64(v).map(|re| c128::new(re, 0.0)),
         };
-        let v: Vec<c128> = flat.iter().map(number).collect::<Option<_>>()?;
-        if all(|v| !matches!(v, Value::Complex(_))) {
-            NdArray::from_shape_vec(shape, v.iter().map(|v| v.re).collect::<Vec<f64>>())
+        NdArray::from_shape_vec(shape, flat.iter().map(number).collect::<Option<Vec<_>>>()?)
+    } else if float > 0 || signed > 0 && unsigned > 0 {
+        let v = flat.iter().map(|v| as_f64(v)).collect::<Option<Vec<_>>>()?;
+        NdArray::from_shape_vec(shape, v)
+    } else {
+        let v: Vec<BigInt> = flat.iter().map(|v| to_int(v)).collect::<Option<_>>()?;
+        if unsigned > 0 {
+            let v = v.iter().filter_map(|v| u64::try_from(v).ok()).collect();
+            let a = NdArray::from_shape_vec(shape, v).ok()?;
+            let (shape, strides) = (a.shape().into(), a.strides().into());
+            // SAFETY: `ulong` and `ulonglong` are the same in memory.
+            Ok(unsafe { a.view_raw(a.data_ptr(), DType::ULONGLONG, shape, strides) })
         } else {
-            NdArray::from_shape_vec(shape, v)
+            NdArray::from_shape_vec(shape, v.iter().filter_map(|v| i64::try_from(v).ok()).collect())
         }
     };
     array.ok()

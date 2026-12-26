@@ -265,7 +265,7 @@ impl<'a> Replay<'a> {
             (Some(e), _, Err(actual)) => {
                 let name = e[0].as_str().unwrap_or("?");
                 let message = decode_text(&e[1]).unwrap_or_else(|e| e);
-                let kind_ok = adapt::canonical_error_name(name) == adapt::error_name(actual);
+                let kind_ok = name == adapt::error_name(actual);
                 let message_ok = message == actual.message();
                 if kind_ok && !message_ok && self.ignored.contains_key(case.op()) {
                     *ignored.entry(case.op().to_owned()).or_default() += 1;
@@ -310,7 +310,7 @@ impl<'a> Replay<'a> {
         let unused = case.unused();
         if !unused.is_empty() {
             problems.push(format!(
-                "the test never looked at argument {} (use it, or call case.ignore_arg)",
+                "the test never read argument {} (use it, or call case.ignore_arg)",
                 unused.join(", ")
             ));
         }

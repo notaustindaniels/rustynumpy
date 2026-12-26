@@ -4,8 +4,6 @@ use num_bigint::BigInt;
 use rustynumpy_core::args::Dims;
 use rustynumpy_core::{DType, NdArray, Scalar, c64, c128, f16};
 
-use crate::adapt;
-
 /// Any value a golden file can hold.
 ///
 /// Results are built with `Value::from`: arrays, tuples and vectors of them, dtypes,
@@ -189,7 +187,7 @@ impl From<&DType> for Value {
 }
 impl From<Scalar> for Value {
     fn from(v: Scalar) -> Value {
-        Value::NpScalar(adapt::scalar_to_array(&v))
+        Value::NpScalar(NdArray::from_scalar(&v))
     }
 }
 impl<T: Into<Value>> From<Option<T>> for Value {

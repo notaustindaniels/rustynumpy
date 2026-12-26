@@ -104,10 +104,24 @@ pub fn offsets(shape: &[usize], strides: &[isize]) -> Vec<isize> {
 impl Elements {
     /// Read all elements of `a`.
     pub fn of(a: &NdArray) -> Result<Elements, String> {
+        Elements::head(a, usize::MAX)
+    }
+
+    /// Read at most `limit` elements of `a`, enough for [`Elements::text`].
+    pub fn head(a: &NdArray, limit: usize) -> Result<Elements, String> {
         let dtype = a.dtype().clone();
         let mut out = Elements::empty(&dtype, a.shape());
         let slots = object_slots(&dtype);
-        for offset in offsets(a.shape(), a.strides()) {
+        let offsets = if a.size() <= limit {
+            offsets(a.shape(), a.strides())
+        } else {
+            let offset = |i| {
+                let index = unravel(i, a.shape());
+                index.iter().zip(a.strides()).map(|(&i, &s)| i as isize * s).sum()
+            };
+            (0..limit).map(offset).collect()
+        };
+        for offset in offsets {
             let p = a.data_ptr().wrapping_offset(offset);
             // SAFETY: `p` points at an element of `a`, whose memory is alive.
             unsafe {
@@ -116,7 +130,8 @@ impl Elements {
                     continue;
                 }
                 let start = out.bytes.len();
-                out.bytes.extend((0..dtype.itemsize()).map(|i| p.add(i).read()));
+                out.bytes.resize(start + dtype.itemsize(), 0);
+                p.copy_to_nonoverlapping(out.bytes[start..].as_mut_ptr(), dtype.itemsize());
                 for &s in &slots {
                     out.objects.push(adapt::object_repr(p.add(s))?);
                     out.bytes[start + s..start + s + 8].fill(0);

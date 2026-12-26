@@ -94,6 +94,17 @@ fn string_arrays() {
     assert!(report.is_ok(), "{report}");
     assert!(report.count() >= 4);
 
+    // An element is a Python string, or the object for missing ones.
+    let plain = |ok: &str, a: &NdArray| {
+        let record = format!(r#"{{"op":"x","args":[],"ok":{ok}}}"#).parse().unwrap();
+        Replay::from_records("x", vec![record]).report(|_| Ok(a.into())).is_ok()
+    };
+    let text = NdArray::zeros((), DType::VSTRING).unwrap();
+    // SAFETY: the array has one element.
+    unsafe { vstring::set(text.data_ptr(), Some("other")) };
+    assert!(plain(r#""other""#, &text) && !plain(r#""another""#, &text));
+    assert!(!plain("null", &text) && !plain("1", &text));
+
     let r = golden!("selftest_object").filter("string").report(|case| {
         let a = case.arg(0).array();
         // SAFETY: the array has at least one element.

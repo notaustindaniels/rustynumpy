@@ -3,14 +3,14 @@
 use std::cell::{OnceCell, RefCell};
 
 use num_bigint::BigInt;
-use rustynumpy_core::args::Strides;
+use rustynumpy_core::args::{MAXDIMS, Strides, checked_nbytes};
 use rustynumpy_core::dtype::TypeNum;
 use rustynumpy_core::storage::Storage;
 use rustynumpy_core::{DType, NdArray, Order, c128};
 use serde_json::Value as Json;
 
 use crate::adapt;
-use crate::elements::{Elements, object_slots};
+use crate::elements::{Elements, object_slots, offsets};
 use crate::raw::base64;
 use crate::value::Value;
 
@@ -105,11 +105,15 @@ fn decode_strings(json: &Json) -> Result<Vec<Option<Vec<u32>>>, String> {
 
 fn decode_reprs(json: Option<&Json>) -> Result<Vec<String>, String> {
     let Some(json) = json else { return Ok(Vec::new()) };
-    json.as_array().ok_or_else(|| bad(json))?.iter().map(decode_text).collect()
+    let items = json.as_array().ok_or_else(|| bad(json))?;
+    items.iter().map(|r| Ok(adapt::unescaped(&decode_text(r)?))).collect()
 }
 
 /// A new array with exactly these strides, if some memory order leads to them.
 fn own_array(dtype: &DType, shape: &[usize], strides: &[isize]) -> Result<Option<NdArray>, String> {
+    if shape.len() != strides.len() {
+        return Err("an array needs one stride per axis".to_owned());
+    }
     let made = [
         NdArray::zeros_order(shape, dtype, Order::C),
         NdArray::zeros_order(shape, dtype, Order::F),
@@ -130,20 +134,35 @@ impl Block {
         if cfg!(target_endian = "big") {
             return Err("golden arrays need a little-endian machine".to_owned());
         }
-        let owner = match json.get("own") {
-            None => None,
-            Some(own) => {
-                let (dtype, shape) = (adapt::decode_dtype(&own[0])?, usizes(&own[1])?);
-                own_array(&dtype, &shape, &isizes(&own[2])?)?
-            }
-        };
         let items = match json.get("d") {
             Some(d) => {
                 Some((adapt::decode_dtype(d)?, json["n"].as_u64().ok_or_else(|| bad(json))?))
             }
             None => None,
         };
+        let owner = match json.get("own") {
+            None => None,
+            Some(own) => {
+                let (dtype, shape) = (adapt::decode_dtype(&own[0])?, usizes(&own[1])?);
+                // Both descriptions have to agree on where the references are.
+                let fits = match &items {
+                    Some((d, n)) => {
+                        adapt::same_dtype(d, &dtype)
+                            && shape.iter().try_fold(1, |p: u64, &n| p.checked_mul(n as u64))
+                                == Some(*n)
+                    }
+                    None => !dtype.is_refcounted(),
+                };
+                if !fits {
+                    return Err(bad(json));
+                }
+                own_array(&dtype, &shape, &isizes(&own[2])?)?
+            }
+        };
         let lead = json.get("mis").and_then(Json::as_u64).unwrap_or(0) as usize;
+        if lead >= 16 || lead != 0 && items.is_some() {
+            return Err(bad(json));
+        }
         let (storage, bytes) = if let Some((dtype, n)) = &items {
             let owned = match &owner {
                 Some(a) => a.clone(),
@@ -179,6 +198,9 @@ impl Block {
         if let Some(dtype) = &block.items {
             if is_vstring {
                 let strings = decode_strings(&json["strs"])?;
+                if strings.len() * dtype.itemsize() != block.len {
+                    return Err(bad(json));
+                }
                 for (i, s) in strings.iter().enumerate() {
                     // SAFETY: one zeroed element per string, inside of the block.
                     unsafe {
@@ -227,8 +249,9 @@ impl Block {
             }
             return Ok(out);
         }
+        out.bytes.resize(self.len, 0);
         // SAFETY: the bytes belong to the storage, which `self` keeps alive.
-        out.bytes = (0..self.len).map(|i| unsafe { self.base().add(i).read() }).collect();
+        unsafe { self.base().copy_to_nonoverlapping(out.bytes.as_mut_ptr(), self.len) };
         for slot in self.slots() {
             // SAFETY: `slot` is the offset of an object pointer in the block.
             out.objects.push(unsafe { adapt::object_repr(self.base().add(slot))? });
@@ -247,6 +270,53 @@ impl Block {
             objects: decode_reprs(json.get("objs"))?,
             strings: json.get("strs").map_or(Ok(Vec::new()), decode_strings)?,
         })
+    }
+
+    /// Does the block contain all elements of `a`, with references exactly where the
+    /// dtype of `a` has them?
+    fn can_hold(&self, a: &ArrayRecord) -> bool {
+        let itemsize = a.dtype.itemsize();
+        if a.shape.len() != a.strides.len()
+            || a.shape.len() > MAXDIMS
+            || checked_nbytes(&a.shape, itemsize).is_err()
+        {
+            return false;
+        }
+        if a.shape.contains(&0) || itemsize == 0 {
+            return true; // NumPy lets views without elements start anywhere
+        }
+        let (mut first, mut end) = (a.offset as i128, a.offset as i128 + itemsize as i128);
+        for (&n, &s) in a.shape.iter().zip(&a.strides) {
+            let reach = (n as i128 - 1) * s as i128;
+            first += reach.min(0);
+            end += reach.max(0);
+        }
+        if first < 0 || end > self.len as i128 {
+            return false;
+        }
+        let Some(items) = &self.items else { return !a.dtype.is_refcounted() };
+        // Two starts of elements in the same place of an item see the same references.
+        let unit = items.itemsize();
+        let mut starts: Vec<usize> =
+            offsets(&a.shape, &a.strides).iter().map(|&o| (o + a.offset) as usize % unit).collect();
+        starts.sort_unstable();
+        starts.dedup();
+        if items.num() == TypeNum::VString {
+            return a.dtype.num() == TypeNum::VString && starts == [0];
+        }
+        let sorted = |mut slots: Vec<usize>| {
+            slots.sort_unstable();
+            slots
+        };
+        let (have, want) = (object_slots(items), sorted(object_slots(&a.dtype)));
+        a.dtype.num() != TypeNum::VString
+            && itemsize <= unit
+            && starts.iter().all(|start| {
+                // An element may reach into the next item.
+                let seen = have.iter().flat_map(|&s| [s, s + unit]);
+                let seen = seen.filter(|&s| s + 8 > *start && s < start + itemsize);
+                sorted(seen.map(|s| s.wrapping_sub(*start)).collect()) == want
+            })
     }
 
     /// Offset of `a` in this block if it lives there.
@@ -321,16 +391,15 @@ impl ArrayRecord {
 pub fn decode_elements(json: &Json) -> Result<Elements, String> {
     let dtype = adapt::decode_dtype(&json["d"])?;
     let shape = usizes(&json["sh"])?;
+    let nbytes = checked_nbytes(&shape, dtype.itemsize()).map_err(|e| e.to_string())?;
     let mut out = Elements::empty(&dtype, &shape);
     if dtype.num() == TypeNum::VString {
         out.strings = decode_strings(&json["strs"])?;
-        return Ok(out);
+        return if out.strings.len() == out.count() { Ok(out) } else { Err(bad(json)) };
     }
-    out.bytes = bytes_of(json.get("x"), out.count() * dtype.itemsize())?;
+    out.bytes = bytes_of(json.get("x"), nbytes)?;
     out.objects = decode_reprs(json.get("objs"))?;
-    if out.bytes.len() != out.count() * dtype.itemsize()
-        || out.objects.len() != out.count() * object_slots(&dtype).len()
-    {
+    if out.bytes.len() != nbytes || out.objects.len() != out.count() * object_slots(&dtype).len() {
         return Err(bad(json));
     }
     Ok(out)
@@ -373,7 +442,7 @@ impl Memory {
 
     /// Where `a` lives: block number and offset.
     pub fn find(&self, a: &NdArray) -> Option<(usize, isize)> {
-        if a.size() == 0 {
+        if a.nbytes() == 0 {
             return None;
         }
         (0..self.len()).find_map(|i| Some((i, self.used(i)?.offset_of(a)?)))
@@ -388,28 +457,11 @@ impl Memory {
             out.set_writeable(a.writeable).map_err(|e| e.to_string())?;
             return Ok(out);
         }
-        if !a.shape.contains(&0) {
-            let last: isize = a
-                .shape
-                .iter()
-                .zip(&a.strides)
-                .map(|(&n, &s)| (n as isize - 1) * s)
-                .filter(|&d| d > 0)
-                .sum();
-            let first: isize = a
-                .shape
-                .iter()
-                .zip(&a.strides)
-                .map(|(&n, &s)| (n as isize - 1) * s)
-                .filter(|&d| d < 0)
-                .sum();
-            let end = a.offset + last + a.dtype.itemsize() as isize;
-            if a.offset + first < 0 || end > block.len as isize {
-                return Err(format!("array outside of its memory block: {}", bad(json)));
-            }
+        if !block.can_hold(&a) {
+            return Err(format!("array outside of its memory block: {}", bad(json)));
         }
-        // SAFETY: just checked that all elements are inside of the block. Refcounted
-        // elements are initialised, and numbers accept all bytes.
+        // SAFETY: just checked that all elements are inside of the block, and that
+        // references are seen as what they are. Numbers accept all bytes.
         Ok(unsafe {
             NdArray::from_raw_parts(
                 block.storage.clone(),

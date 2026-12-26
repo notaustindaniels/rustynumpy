@@ -115,6 +115,9 @@ def test_what_cannot_be_recorded_is_refused():
         (np.dtype("i4", metadata={"a": 1}), "metadata"),
         (np.array(1) / np.longdouble(3), "longdouble"),
         (np.zeros(2, [("a", "g")]), "longdouble"),
+        (np.dtype((np.int32, {"low": ("i2", 0), "high": ("i2", 2)})), "not np.void"),
+        (np.dtype((type("Sub", (np.void,), {}), 4)), "not np.void"),
+        (np.nditer(np.arange(3)), "nditer"),
     ]:
         raises(golden.Unencodable, text, g.case, "f", lambda x: None, value)
         raises(golden.Unencodable, text, g.case, "f", lambda value=value: value)
@@ -143,6 +146,57 @@ def test_outcomes():
     a = np.full(8, 255, "u1").view(dt)
     g.case("f", np.copy, a)
     assert golden.base64.b64decode(last(g)["ok"]["a"]["x"]) == b"\xff\0\0\0" + b"\xff" * 4
+
+
+def test_padding_of_arguments_is_reproducible():
+    dt = np.dtype([("a", "i1"), ("b", "i4")], align=True)
+    records = []
+    for garbage in (0, 1, 255):
+        g = recorder()
+        a = np.full(24, garbage, "u1").view(dt)
+        x = np.empty(3, dt)
+        x.view("u1")[...] = a.view("u1")
+        x["a"], x["b"] = 1, 2
+
+        def write(x, garbage=garbage):
+            x.view("u1").reshape(3, 8)[:, 1:4] = garbage  # as an assignment may do
+            x["b"] = 3
+
+        g.case("f", np.copy, x[::-1])
+        g.case("f", np.copy, x["b"])
+        g.case("g", write, x, mutates=0)
+        records.append(g.lines)
+    assert records[0] == records[1] == records[2]
+    padding = np.frombuffer(golden.base64.b64decode(last(g)["bufs"][0]["x"]), "u1")
+    assert len(set(padding.reshape(3, 8)[:, 1:4].flat)) == 9
+    # Not when the call can see the bytes.
+    a = np.full(8, 7, "u1")
+    g.case("f", lambda *a: None, a, a.view(dt))
+    assert golden.base64.b64decode(last(g)["bufs"][0]["x"]) == b"\7" * 8
+
+
+def test_names_of_exceptions():
+    g = recorder()
+    text = np.array(["a"])
+    for name, fn, *args in [
+        ("_UFuncNoLoopError", np.add, text, 1),
+        ("_UFuncBinaryResolutionError", np.add, np.array(1, "M8[s]"), np.array(1, "M8[s]")),
+        ("_UFuncInputCastingError", lambda a: np.add(a, a, dtype="i4", casting="no"), np.ones(1)),
+        ("_UFuncOutputCastingError", lambda a: np.add(a, 0.5, out=a), np.arange(2)),
+        ("_ArrayMemoryError", np.zeros, 2**50),
+        ("FileNotFoundError", np.fromfile, "/no such file"),
+        ("NameError", np.bmat, "A,B"),
+    ]:
+        g.case("f", fn, *args)
+        assert last(g)["err"][0] == name, last(g)["err"]
+
+
+def test_broadcast_arrays_are_no_source_of_warnings():
+    g = recorder()
+    with golden.warnings.catch_warnings():
+        golden.warnings.simplefilter("error")
+        x, y = np.broadcast_arrays(np.arange(3), np.ones((2, 1)))
+        g.case("f", lambda x: (x, y), x)
 
 
 def test_layouts():

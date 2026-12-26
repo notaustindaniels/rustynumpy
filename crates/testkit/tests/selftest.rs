@@ -1,14 +1,16 @@
 //! Tests of the golden harness: everything NumPy encodes is decoded exactly, and every
 //! kind of difference is noticed.
 
+use rustynumpy_core::operand::WeakScalar;
 use rustynumpy_core::warnings::{Category, warn};
 use rustynumpy_core::{
-    ArrayFlags, Axis, Casting, DType, NdArray, Order, Result, bail, c128, dtype::ByteOrder, err,
+    ArrayFlags, Axis, Casting, DType, Index, NdArray, Operand, Order, Result, bail, c128,
+    dtype::ByteOrder, err,
 };
 use rustynumpy_testkit::elements::{Elements, close};
 use rustynumpy_testkit::raw::{Ulp, Value as Json, records};
 use rustynumpy_testkit::{
-    Arg, Case, IndexItem, Operand, Outcome, Replay, Report, Tol, Value, golden, run_golden, unknown,
+    Arg, Case, Outcome, Replay, Report, Tol, Value, golden, run_golden, unknown,
 };
 
 /// Records of the self-test whose op `keep` accepts.
@@ -132,8 +134,8 @@ fn answer(case: &Case) -> Result<Outcome> {
         "broadcast_to" => array(0).broadcast_to(case.arg(1).shape())?.into(),
         "empty" => NdArray::zeros([2, 0, 3], DType::F64)?.into(),
         "getters" => {
-            case.args();
-            case.kwarg_names().iter().for_each(|name| drop(case.kwarg(name)));
+            case.args().into_iter().for_each(|arg| drop(arg.value()));
+            case.kwarg_names().iter().for_each(|name| drop(case.kwarg(name).value()));
             Value::None
         }
         "empty_view" => view(&array(0), 8, &[3, 0], &[32, 8]).into(),
@@ -247,6 +249,13 @@ fn complex_parts_are_compared_separately() {
     assert!(run(c128::new(1.0 + f64::EPSILON, -0.0)).is_ok());
     assert!(!run(c128::new(1.0, 0.0)).is_ok());
     assert!(!run(c128::new(1.0 + 2.0 * f64::EPSILON, -0.0)).is_ok());
+    // Relative to the larger part, whether it is a number or an array.
+    let line = r#"{"op":"c","args":[],"ok":{"o":{"c":["3ff0000000000000","0000000000000000"]},"r":"(1+0j)"}}"#;
+    let run = |v: c128| {
+        let r = Replay::from_records("c", vec![serde_json_from(line)]);
+        r.tolerance(|_| Tol::Norm(1e-10)).report(|_| Ok(v.into())).is_ok()
+    };
+    assert!(run(c128::new(1.0, 1e-11)) && !run(c128::new(1.0, 1e-9)));
     // The same for arrays.
     let line =
         r#"{"op":"c","args":[],"ok":{"a":{"d":"D","sh":[1],"x":"AAAAAAAA8D8AAAAAAADwPw=="}}}"#;
@@ -351,7 +360,8 @@ fn padding_is_not_compared() {
 fn error_differences_fail() {
     let raise = |e: fn() -> rustynumpy_core::Error| {
         move |case: &Case| {
-            case.args();
+            case.arg(0).array();
+            case.arg(1).shape();
             Err::<Outcome, _>(e())
         }
     };
@@ -573,13 +583,41 @@ fn arguments_must_be_used() {
         let a = case.arg(0).array();
         Err(rustynumpy_core::Error::axis(2, a.ndim(), None))
     });
-    assert!(m.contains("never looked at argument axis"), "{m}");
+    assert!(m.contains("never read argument axis"), "{m}");
+    // Asking whether it is there is not enough, nor is getting it without its value.
+    let m = complaint("axis", |case| {
+        assert!(case.has_kwarg("axis") && !case.kwarg("axis").is_array());
+        Err(rustynumpy_core::Error::axis(2, case.arg(0).array().ndim(), None))
+    });
+    assert!(m.contains("never read argument axis"), "{m}");
+    let m = complaint("reshape", |case| {
+        assert_eq!(case.args().len(), 2);
+        case.arg(0).array();
+        bail!(Value, "cannot reshape array of size 6 into shape (4,2)")
+    });
+    assert!(m.contains("never read argument 1"), "{m}");
     let r = replay("axis").report(|case| {
         case.ignore_arg("axis", "it is always 2");
         let a = case.arg(0).array();
         Err(rustynumpy_core::Error::axis(2, a.ndim(), None))
     });
     assert!(r.is_ok());
+}
+
+#[test]
+fn errors_are_told_apart() {
+    let replayed = |name: &str, e: fn() -> rustynumpy_core::Error| {
+        let line = format!(r#"{{"op":"x","args":[],"err":["{name}","text"]}}"#);
+        Replay::from_records("x", vec![serde_json_from(&line)])
+            .report(|_| Err::<Value, _>(e()))
+            .is_ok()
+    };
+    assert!(replayed("FileNotFoundError", || err!(FileNotFound, "text")));
+    assert!(!replayed("OSError", || err!(FileNotFound, "text")));
+    assert!(replayed("_UFuncNoLoopError", || err!(UFuncNoLoop, "text")));
+    assert!(!replayed("TypeError", || err!(UFuncNoLoop, "text")));
+    assert!(replayed("MemoryError", || err!(Memory, "text")));
+    assert!(!replayed("_ArrayMemoryError", || err!(Memory, "text")));
 }
 
 #[test]
@@ -661,10 +699,12 @@ fn getters_convert_arguments() {
         let int = case.arg(3);
         assert_eq!((int.clone().isize(), int.clone().i64(), int.clone().i32()), (-7, -7, -7));
         assert_eq!((int.clone().f64(), int.clone().opt_isize()), (-7.0, Some(-7)));
-        assert!(matches!(int.clone().operand(), Operand::Int(v) if v == (-7).into()));
+        assert!(
+            matches!(int.clone().operand(), Operand::Weak(WeakScalar::Int(v)) if v == (-7).into())
+        );
         assert_eq!(int.array_like().get::<i64>(&[])?, -7);
         assert_eq!((case.arg(4).f64(), case.arg(4).opt_f64()), (2.5, Some(2.5)));
-        assert!(matches!(case.arg(4).operand(), Operand::Float(2.5)));
+        assert!(matches!(case.arg(4).operand(), Operand::Weak(WeakScalar::Float(2.5))));
         assert_eq!(case.arg(4).c128(), c128::new(2.5, 0.0));
         assert_eq!(case.arg(5).c128(), c128::new(1.0, -1.0));
         assert_eq!(case.arg(6).str(), "text");
@@ -701,15 +741,16 @@ fn getters_convert_arguments() {
         assert_eq!(mapping[1].1.clone().shape(), [2, 3]);
 
         let index = case.kwarg("index").index();
-        use IndexItem::*;
-        assert!(matches!(index[0], Slice { start: Some(1), stop: None, step: Some(-1) }));
+        let slice = rustynumpy_core::Slice { start: Some(1), stop: None, step: Some(-1) };
+        use Index::*;
+        assert!(matches!(index[0], Slice(s) if s == slice));
         assert!(matches!((&index[1], &index[2], &index[3]), (NewAxis, Ellipsis, Int(3))));
         assert!(matches!(&index[4], Array(a) if a.to_vec::<i64>().unwrap() == [1, 2]));
         assert!(matches!(&index[5], Array(a) if a.dtype() == &DType::BOOL));
         assert!(matches!(&index[6], Field(name) if name == "f"));
         assert!(matches!(&index[7], Fields(names) if names == &["a", "b"]));
-        assert!(matches!(index[8], Bool(true)));
-        assert_eq!(case.kwarg("index").items()[0].clone().slice(), (Some(1), None, Some(-1)));
+        assert!(matches!(&index[8], Array(a) if a.ndim() == 0 && a.dtype() == &DType::BOOL));
+        assert_eq!(case.kwarg("index").items()[0].clone().slice(), slice);
         Ok(Value::None)
     });
 }

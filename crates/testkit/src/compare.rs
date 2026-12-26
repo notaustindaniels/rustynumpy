@@ -47,7 +47,7 @@ fn decode(json: &Json) -> Result<Expected, String> {
     };
     if let Some(repr) = json.get("r") {
         let body = json.get("o").map(decode).transpose()?.and_then(|e| e.body);
-        return Ok(Expected { repr: Some(decode_text(repr)?), body });
+        return Ok(Expected { repr: Some(adapt::unescaped(&decode_text(repr)?)), body });
     }
     let body = if let Some(a) = json.get("a") {
         let elements = decode_elements(a)?;
@@ -151,6 +151,18 @@ fn check(case: &Case, expected: &Expected, actual: &Value, rules: Rules) -> Chec
         let wanted = wanted.ok_or("expected no object, but got an element of an object array")?;
         let got = Elements::of(a)?.objects.remove(0);
         return if wanted == got { Ok(()) } else { Err(format!("expected {wanted}, got {got}")) };
+    }
+    // Elements of a `StringDType` array are Python strings.
+    if let Value::Array(a) | Value::NpScalar(a) = actual
+        && a.ndim() == 0
+        && a.dtype().num() == TypeNum::VString
+        && let Some(Body::Plain(e)) = &expected.body
+    {
+        let got = match Elements::of(a)?.strings.remove(0) {
+            Some(text) => Value::Str(text),
+            None => adapt::missing_value(a.dtype()).unwrap_or(Value::None),
+        };
+        return plain_check(e, &got, Tol::Exact);
     }
     let Some(body) = &expected.body else {
         let repr = expected.repr.as_deref().unwrap_or("?");
@@ -317,15 +329,20 @@ fn check_layout(case: &Case, e: &ArrayResult, a: &NdArray) -> Check {
 }
 
 fn plain_check(e: &Value, a: &Value, tol: Tol) -> Check {
-    let float = |x: f64, y: f64| close(tol, x, y, x.ulps(y), x.abs());
+    let float = |x: f64, y: f64, scale: f64| close(tol, x, y, x.ulps(y), scale);
     let same = match (e, a) {
         (Value::None, Value::None)
         | (Value::Ellipsis, Value::Ellipsis)
         | (Value::NoValue, Value::NoValue) => true,
         (Value::Bool(x), Value::Bool(y)) => x == y,
         (Value::Int(x), Value::Int(y)) => x == y,
-        (Value::Float(x), Value::Float(y)) => float(*x, *y),
-        (Value::Complex(x), Value::Complex(y)) => float(x.re, y.re) && float(x.im, y.im),
+        (Value::Float(x), Value::Float(y)) => float(*x, *y, x.abs()),
+        (Value::Complex(x), Value::Complex(y)) => {
+            // As for arrays, the largest finite part counts.
+            let size = |v: f64| if v.is_finite() { v.abs() } else { 0.0 };
+            let scale = size(x.re).max(size(x.im));
+            float(x.re, y.re, scale) && float(x.im, y.im, scale)
+        }
         (Value::Str(x), Value::Str(y)) => x == y,
         (Value::Bytes(x), Value::Bytes(y)) => x == y,
         (Value::DType(x), Value::DType(y)) => same_dtype(x, y),
@@ -358,7 +375,7 @@ pub fn show(v: &Value, limit: usize) -> String {
         |items: &[Value]| items.iter().map(|v| show(v, limit)).collect::<Vec<_>>().join(", ");
     match v {
         Value::Array(a) | Value::NpScalar(a) => {
-            let mut out = match Elements::of(a) {
+            let mut out = match Elements::head(a, limit) {
                 Ok(e) => show_elements(&e, limit),
                 Err(e) => format!("{}{:?}<{e}>", dtype_text(a.dtype()), a.shape()),
             };

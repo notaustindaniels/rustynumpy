@@ -168,6 +168,8 @@ def encode_dtype(dt):
         raise Unencodable(f"cannot record dtype {dt!r}")
     if dt.type is np.record:
         raise Unencodable("np.record dtypes are not supported; use a plain structured dtype")
+    if dt.kind == "V" and dt.type is not np.void or dt.kind != "V" and dt.names is not None:
+        raise Unencodable(f"cannot record dtype {dt!r}: its scalar type is not np.void")
     if dt.subdtype is not None:
         base, shape = dt.subdtype
         return {"base": encode_dtype(base), "shape": list(shape)}
@@ -178,7 +180,7 @@ def encode_dtype(dt):
             title = title[0] if title else None
             if not isinstance(title, (str, type(None))):
                 raise Unencodable("field titles must be strings")
-            fields.append([encode_value(name), title, encode_dtype(field), offset])
+            fields.append([encode_value(name), encode_value(title), encode_dtype(field), offset])
         return {
             "fields": fields,
             "size": dt.itemsize,
@@ -362,6 +364,11 @@ def _object_at(address):
         return None
 
 
+def _writeable(a):
+    """`a.flags.writeable`, which warns for results of `np.broadcast_arrays`."""
+    return bool(a.flags.num & 0x400)
+
+
 def _is_longdouble(dt):
     return dt.char in "gG"
 
@@ -425,6 +432,36 @@ class _Memory:
             )
             for lo, hi, root, _ in self.blocks
         ]
+        self.padded = []  # (root, which of its bytes are padding)
+        for i, (lo, hi, root, _) in enumerate(self.blocks):
+            if (
+                root.size
+                and root.dtype.names is not None
+                and root.flags.owndata
+                and (root.flags.c_contiguous or root.flags.f_contiguous)
+                and _extent(root) == (lo, hi)
+                and (element := _padding(root.dtype)).any()
+            ):
+                padding = np.tile(element, root.size)
+                for a in arrays:
+                    if a.nbytes and (place := self.find(a))[0] == i:
+                        # The call can see these bytes through a view with another dtype.
+                        shape, strides = (*a.shape, a.itemsize), (*a.strides, 1)
+                        seen = np.ndarray(shape, bool, padding.data, place[1], strides)
+                        seen[..., ~_padding(a.dtype)] = False
+                self.padded.append((root, padding))
+
+    def fill_padding(self):
+        """Give the padding of structured arrays known contents.
+
+        NumPy leaves it uninitialised, so it would differ from run to run. The bytes
+        vary from element to element to expose a port that compares them.
+        """
+        for root, padding in self.padded:
+            lo, hi = _extent(root)
+            data = np.frombuffer((ctypes.c_char * (hi - lo)).from_address(lo), np.uint8)
+            pattern = (np.arange(hi - lo) * 37 + GAP).astype(np.uint8)
+            data[padding] = pattern[padding]
 
     @staticmethod
     def owns(block, a):
@@ -513,7 +550,7 @@ def _layout(a, out):
     strides = _strides(a)
     if strides != _c_strides(a.shape, itemsize):
         out["st"] = strides
-    if not a.flags.writeable:
+    if not _writeable(a):
         out["ro"] = True
 
 
@@ -545,7 +582,7 @@ def _encode_generic(x, final=False):
 
 
 def _clean(data, dt):
-    """Zero the padding between fields: it is not initialised."""
+    """Zero the padding between fields of a result: it is not initialised."""
     if dt.names is None or not data:
         return data
     data = np.frombuffer(bytearray(data), np.uint8).reshape(-1, dt.itemsize)
@@ -591,13 +628,28 @@ def _encode_elements(a, out, final):
 # Exceptions the port can raise (`ErrorKind`). Anything else is a mistake in the
 # generator.
 _EXCEPTIONS = set(
-    """ValueError TypeError IndexError KeyError AttributeError AxisError ZeroDivisionError
-    OverflowError FloatingPointError _ArrayMemoryError MemoryError NotImplementedError
-    RuntimeError RecursionError BufferError OSError FileNotFoundError EOFError UnicodeEncodeError
-    UnicodeDecodeError AssertionError LinAlgError TooHardError DTypePromotionError
-    _UFuncNoLoopError _UFuncBinaryResolutionError _UFuncInputCastingError
+    """ValueError TypeError IndexError KeyError AttributeError NameError AxisError
+    ZeroDivisionError OverflowError FloatingPointError _ArrayMemoryError MemoryError
+    NotImplementedError RuntimeError RecursionError BufferError OSError FileNotFoundError EOFError
+    LookupError SyntaxError SystemError StopIteration UnicodeEncodeError UnicodeDecodeError
+    AssertionError BadZipFile LinAlgError MaskError MAError PolyDomainError TooHardError
+    DTypePromotionError _UFuncNoLoopError _UFuncBinaryResolutionError _UFuncInputCastingError
     _UFuncOutputCastingError""".split()
 )
+
+
+def _exception_name(e):
+    """Name of the class of a recordable exception, else None."""
+    # `__name__` of NumPy's private exceptions is the one of their public base class.
+    name = type(e).__qualname__
+    if isinstance(e, NameError):
+        # From np.bmat, or from a typing mistake in the generator?
+        tb = e.__traceback__
+        while tb.tb_next is not None:
+            tb = tb.tb_next
+        if not tb.tb_frame.f_globals.get("__name__", "").startswith("numpy"):
+            return None
+    return name if name in _EXCEPTIONS else None
 
 
 class Golden:
@@ -649,6 +701,7 @@ class Golden:
         for a in arrays:
             memory.add(a)
         memory.freeze(arrays)
+        memory.fill_padding()
 
         def encode_arg(a):
             if isinstance(a, np.generic):
@@ -689,15 +742,15 @@ class Golden:
             return None
 
         before = memory.encode(final=True)
-        layouts = [(a.shape, a.strides, a.dtype, a.flags.writeable) for a in arrays]
+        layouts = [(a.shape, a.strides, a.dtype, _writeable(a)) for a in arrays]
         result = None
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
             try:
                 result = fn(*args, **kwargs)
             except Exception as e:
-                name = type(e).__name__
-                if name not in _EXCEPTIONS:
+                name = _exception_name(e)
+                if name is None:
                     raise
                 record["err"] = [name, encode_value(str(e))]
         if "err" not in record:
@@ -705,11 +758,12 @@ class Golden:
         if caught:
             record["warn"] = [[w.category.__name__, encode_value(str(w.message))] for w in caught]
 
-        if layouts != [(a.shape, a.strides, a.dtype, a.flags.writeable) for a in arrays]:
+        if layouts != [(a.shape, a.strides, a.dtype, _writeable(a)) for a in arrays]:
             raise Unencodable(
                 f"{op} changed the shape, strides, dtype or flags of an argument; wrap it in a "
                 "function that works on a copy and returns it"
             )
+        memory.fill_padding()
         after = memory.encode(final=True)
         allowed = set()
         for m in mutates:
@@ -752,7 +806,7 @@ class Golden:
             _plain_array(a)
             out = {"d": encode_dtype(a.dtype), "sh": list(a.shape)}
             _layout(a, out)
-            if a.size and (place := memory.find(a)):
+            if a.nbytes and (place := memory.find(a)):
                 block, offset = place
                 out["in"] = [block, offset // 2 if _is_longdouble(a.dtype) else offset]
             return _encode_elements(a, out, final=True)
@@ -762,7 +816,14 @@ class Golden:
             # which the port returns a 0-d object array: compared by repr.
             if type(v) in (tuple, list) and v is result:
                 items = [plain(x) for x in v]
-                return items if type(v) is list else {"t": items}
+                items = items if type(v) is list else {"t": items}
+                if memory.refs:
+                    try:
+                        encode_value(v)  # refuses arrays, which an object repr should not hold
+                        return {"o": items, "r": _repr(v)}
+                    except Unencodable:
+                        pass
+                return items
             if isinstance(v, (np.ndarray, np.generic)):
                 return encode_value(v, encode_array)
             if not memory.refs:

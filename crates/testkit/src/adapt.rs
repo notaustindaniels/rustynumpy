@@ -10,6 +10,7 @@ use rustynumpy_core::dtype::{
     TypeNum, VStringParams,
 };
 use rustynumpy_core::element::Element;
+use rustynumpy_core::error::Detail;
 use rustynumpy_core::object::ObjectRef;
 use rustynumpy_core::object::value::Value as Object;
 use rustynumpy_core::strings::vstring;
@@ -24,15 +25,9 @@ use crate::value::Value;
 
 /// Name of the Python exception for `error`.
 pub fn error_name(error: &Error) -> &'static str {
-    error.kind().python_name()
-}
-
-/// The name under which `ErrorKind` knows a recorded exception class.
-pub fn canonical_error_name(python: &str) -> &str {
-    match python {
-        "_ArrayMemoryError" => ErrorKind::Memory.python_name(),
-        "FileNotFoundError" => ErrorKind::Os.python_name(),
-        other => other,
+    match (error.kind(), error.detail()) {
+        (ErrorKind::Memory, Detail::Memory { .. }) => "_ArrayMemoryError",
+        (kind, _) => kind.python_name(),
     }
 }
 
@@ -124,16 +119,31 @@ pub fn decode_dtype(json: &Json) -> Result<DType, String> {
     for f in json["fields"].as_array().ok_or_else(bad)? {
         fields.push(Field {
             name: f[0].as_str().ok_or("field names with surrogates are not supported")?.to_owned(),
-            title: f[1].as_str().map(|t| Title::Str(t.to_owned())),
+            title: match &f[1] {
+                Json::Null => None,
+                t => Some(Title::Str(
+                    t.as_str().ok_or("field titles with surrogates are not supported")?.to_owned(),
+                )),
+            },
             dtype: decode_dtype(&f[2])?,
             offset: size(&f[3])?,
         });
     }
     let aligned = json["aligned"].as_bool().ok_or_else(bad)?;
-    // SAFETY: NumPy checked the layout when the dtype was made there.
-    Ok(unsafe {
-        DType::struct_unchecked(fields, size(&json["size"])?, size(&json["align"])?, aligned)
-    })
+    let (itemsize, alignment) = (size(&json["size"])?, size(&json["align"])?);
+    let end = |f: &Field| f.offset.saturating_add(f.dtype.itemsize());
+    let apart = |a: &Field, b: &Field| end(a) <= b.offset || end(b) <= a.offset;
+    let clash =
+        |a: &Field, b: &Field| (a.dtype.is_refcounted() || b.dtype.is_refcounted()) && !apart(a, b);
+    if itemsize > i32::MAX as usize
+        || !(alignment.is_power_of_two() && alignment <= 16)
+        || fields.iter().any(|f| end(f) > itemsize)
+        || fields.iter().enumerate().any(|(i, a)| fields[..i].iter().any(|b| clash(a, b)))
+    {
+        return Err(bad());
+    }
+    // SAFETY: the fields are inside of the element, and references are not shared.
+    Ok(unsafe { DType::struct_unchecked(fields, itemsize, alignment, aligned) })
 }
 
 /// `d`, `>d`, `S5`, `U3`, `V8`, `M[25s]`: `dtype.char` with the parameters it needs.
@@ -184,49 +194,70 @@ fn datetime_meta(text: &str) -> Option<DateTimeMeta> {
 }
 
 /// The dtype meant by a `dtype=` argument given as text: names (`float64`, `int`),
-/// character codes and `<f8`-style strings. Not a port of NumPy's parser.
+/// character codes and `<f8`-style strings. Independent of the parser in core, which is
+/// under test; `None` for what it does not know.
 pub fn dtype_from_text(text: &str) -> Option<DType> {
-    let (order, rest) = match text.chars().next()? {
-        c @ ('<' | '>' | '=' | '|') => (Some(c), &text[1..]),
-        _ => (None, text),
+    if let Some(num) = named_type(text) {
+        return Some(DType::builtin(num));
+    }
+    let (swapped, text) = match text.strip_prefix(['<', '>', '=', '|']) {
+        Some(rest) => (text.starts_with('>'), rest),
+        None => (false, text),
     };
-    let dtype = named_dtype(rest)?;
-    Some(if order == Some('>') { dtype.with_byteorder(ByteOrder::Swapped) } else { dtype })
-}
-
-fn named_dtype(text: &str) -> Option<DType> {
-    let num = match text {
-        "int" | "intp" => TypeNum::Long,
-        "uint" | "uintp" => TypeNum::ULong,
-        "float" | "double" => TypeNum::Double,
-        "complex" => TypeNum::CDouble,
-        "single" => TypeNum::Float,
-        "half" => TypeNum::Half,
-        _ => {
-            let mut chars = text.chars();
-            let first = chars.next()?;
-            let named = (0..=23).chain([2056]).filter_map(TypeNum::from_num);
-            if let Some(num) = named.into_iter().find(|n| n.name() == text) {
-                num
-            } else if chars.as_str().is_empty() {
-                TypeNum::from_char(first)?
-            } else if let ('M' | 'm', Some(rest)) = (first, chars.as_str().strip_prefix('8')) {
-                let unit = if rest.is_empty() { "[generic]" } else { rest };
-                return dtype_from_code(&format!("{first}{unit}"));
-            } else {
-                let size: usize = chars.as_str().parse().ok()?;
-                match first {
-                    'S' | 'a' => return Some(DType::bytes(size)),
-                    'U' => return Some(DType::str_(size)),
-                    'V' => return Some(DType::void(size)),
-                    _ => (0..=23)
-                        .filter_map(TypeNum::from_num)
-                        .find(|n| n.kind() == first && n.itemsize() == size)?,
-                }
-            }
+    let first = text.chars().next()?;
+    let rest = &text[first.len_utf8()..];
+    let times = [("datetime64", 'M'), ("timedelta64", 'm'), ("M8", 'M'), ("m8", 'm')];
+    let time = times.iter().find_map(|(name, char)| Some((*char, text.strip_prefix(name)?)));
+    let dtype = if let Some((char, unit)) = time {
+        let unit = if unit.is_empty() { "[generic]" } else { unit };
+        dtype_from_code(&format!("{char}{unit}"))?
+    } else if text == "c" {
+        DType::bytes(1)
+    } else if rest.is_empty() {
+        DType::builtin(TypeNum::from_char(first)?)
+    } else {
+        let size: usize = rest.parse().ok()?;
+        match first {
+            'S' => DType::bytes(size),
+            'U' => DType::str_(size),
+            'V' => DType::void(size),
+            'O' if size == 4 || size == 8 => DType::OBJECT,
+            // The first match: `long` comes before `longlong`, `double` before `longdouble`.
+            _ => DType::builtin(
+                (0..=23)
+                    .filter_map(TypeNum::from_num)
+                    .find(|n| n.kind() == first && n.itemsize() == size)?,
+            ),
         }
     };
-    Some(DType::builtin(num))
+    Some(if swapped { dtype.with_byteorder(ByteOrder::Swapped) } else { dtype })
+}
+
+/// Types by name: the canonical names and NumPy's aliases for them.
+fn named_type(text: &str) -> Option<TypeNum> {
+    use TypeNum::*;
+    Some(match text {
+        "bool_" => Bool,
+        "byte" => Byte,
+        "ubyte" => UByte,
+        "short" => Short,
+        "ushort" => UShort,
+        "intc" => Int,
+        "uintc" => UInt,
+        "int" | "intp" | "int_" | "long" => Long,
+        "uint" | "uintp" | "ulong" => ULong,
+        "half" => Half,
+        "single" => Float,
+        "float" | "double" => Double,
+        "csingle" => CFloat,
+        "complex" | "cdouble" => CDouble,
+        "object_" => Object,
+        "bytes_" => String,
+        "str_" | "unicode" => Unicode,
+        _ => {
+            return (0..=23).filter_map(TypeNum::from_num).find(|n| n.name() == text);
+        }
+    })
 }
 
 /// Readable text for messages: `float64`, `>float64`, `S5`, `datetime64[25s]`,
@@ -302,51 +333,19 @@ pub fn same_dtype(expected: &DType, actual: &DType) -> bool {
 
 // --- elements -----------------------------------------------------------------
 
-/// Bytes of a zero-dimensional array holding `scalar`.
-pub fn scalar_to_array(scalar: &Scalar) -> NdArray {
-    let array = |dtype: DType, bytes: &[u8]| {
-        let a = NdArray::zeros((), dtype).expect("a scalar fits in memory");
-        assert_eq!(a.nbytes(), bytes.len(), "size of a scalar and of its dtype differ");
-        // SAFETY: `a` was just allocated with exactly this many bytes.
-        unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), a.data_ptr(), bytes.len()) };
-        a
-    };
-    let number = scalar.dtype();
-    macro_rules! elem {
-        ($($v:ident),*) => {
-            match scalar {
-                $(Scalar::$v(x) => NdArray::from_elem(*x),)*
-                Scalar::Bytes(b) => array(number, b),
-                Scalar::Str(s) => {
-                    array(number, &s.iter().flat_map(|c| c.to_ne_bytes()).collect::<Vec<u8>>())
-                }
-                Scalar::DateTime(t, _) | Scalar::TimeDelta(t, _) => array(number, &t.to_ne_bytes()),
-                Scalar::Void(a) => (**a).clone(),
-                Scalar::Object(o) => {
-                    let a = NdArray::zeros((), DType::OBJECT).expect("one element");
-                    // SAFETY: the array has one initialised object element.
-                    unsafe { o.clone().store(a.data_ptr()) };
-                    a
-                }
-                other => panic!("cannot convert the scalar {other:?} to an array"),
-            }
-        };
-    }
-    elem!(Bool, I8, U8, I16, U16, I32, U32, I64, U64, F16, F32, F64, C64, C128)
-}
-
-/// Python numbers and strings as zero-dimensional arrays of their default dtype.
+/// `np.asarray` of a Python number or string, but strings have only the size they need.
 pub fn value_to_array(value: &Value) -> Option<NdArray> {
     Some(match value {
         Value::Bool(v) => NdArray::from_elem(*v),
         Value::Int(v) => match i64::try_from(v) {
             Ok(v) => NdArray::from_elem(v),
-            Err(_) => NdArray::from_elem(u64::try_from(v).ok()?),
+            // `np.asarray(2**63)` is a `ulonglong`, not a `ulong`.
+            Err(_) => NdArray::from_scalar(&Scalar::ULongLong(u64::try_from(v).ok()?)),
         },
         Value::Float(v) => NdArray::from_elem(*v),
         Value::Complex(v) => NdArray::from_elem(*v),
-        Value::Str(s) => scalar_to_array(&Scalar::Str(s.clone())),
-        Value::Bytes(b) => scalar_to_array(&Scalar::Bytes(b.clone())),
+        Value::Str(s) => NdArray::from_scalar(&Scalar::Str(s.clone())),
+        Value::Bytes(b) => NdArray::from_scalar(&Scalar::Bytes(b.clone())),
         _ => return None,
     })
 }
@@ -395,7 +394,15 @@ pub unsafe fn object_repr(slot: *const u8) -> Result<String, String> {
     python_repr(unsafe { Object::from_ref(&element) })
 }
 
-/// `repr` written independently of the one in core, which is under test.
+/// The missing value of `dtype` as recorded, if it is a decoded `StringDType` with one.
+pub fn missing_value(dtype: &DType) -> Option<Value> {
+    let ExtKind::VString(p) = dtype.ext_kind() else { return None };
+    let na = p.na.as_ref()?.object.downcast_ref::<RecordedNa>()?;
+    Memory::new(&[]).value(&na.0).ok()
+}
+
+/// `repr` written independently of the one in core, which is under test, and
+/// [`unescaped`].
 fn python_repr(value: &Object) -> Result<String, String> {
     let join = |items: &[Object]| -> Result<String, String> {
         Ok(items.iter().map(python_repr).collect::<Result<Vec<_>, _>>()?.join(", "))
@@ -415,10 +422,9 @@ fn python_repr(value: &Object) -> Result<String, String> {
                 format!("({re}{sign}{im}j)")
             }
         }
-        Object::Str(v) => quoted(v.chars(), v.contains('\''), v.contains('"')),
+        Object::Str(v) => quoted(v.chars(), |c| matches!(c, '\u{80}'..='\u{a0}' | '\u{ad}')),
         Object::Bytes(v) => {
-            let has = |c: u8| v.contains(&c);
-            format!("b{}", quoted(v.iter().map(|&b| b as char), has(b'\''), has(b'"')))
+            format!("b{}", quoted(v.iter().map(|&b| char::from(b)), |c| !c.is_ascii()))
         }
         Object::Tuple(v) if v.len() == 1 => format!("({},)", join(v)?),
         Object::Tuple(v) => format!("({})", join(v)?),
@@ -427,10 +433,11 @@ fn python_repr(value: &Object) -> Result<String, String> {
     })
 }
 
-/// Printable non-ASCII text is left as it is; other characters above `~` of bytes
-/// and Latin-1 are escaped.
-fn quoted(text: impl Iterator<Item = char>, single: bool, double: bool) -> String {
-    let quote = if single && !double { '"' } else { '\'' };
+/// Characters in quotes, those that `escaped` accepts as `\xNN`. Other characters that
+/// Python takes for unprintable are left as they are: see [`unescaped`].
+fn quoted(text: impl Iterator<Item = char> + Clone, escaped: fn(char) -> bool) -> String {
+    let has = |c: char| text.clone().any(|x| x == c);
+    let quote = if has('\'') && !has('"') { '"' } else { '\'' };
     let mut out = quote.to_string();
     for c in text {
         match c {
@@ -439,7 +446,7 @@ fn quoted(text: impl Iterator<Item = char>, single: bool, double: bool) -> Strin
             '\t' => out.push_str("\\t"),
             '\\' => out.push_str("\\\\"),
             c if c == quote => out.extend(['\\', c]),
-            c if c < ' ' || ('\x7f'..'\u{a1}').contains(&c) => {
+            c if c < ' ' || c == '\x7f' || escaped(c) => {
                 out.push_str(&format!("\\x{:02x}", c as u32));
             }
             c => out.push(c),
@@ -447,6 +454,37 @@ fn quoted(text: impl Iterator<Item = char>, single: bool, double: bool) -> Strin
     }
     out.push(quote);
     out
+}
+
+/// A `repr` made by Python with the escapes `\uNNNN` and `\UNNNNNNNN` undone. Which
+/// characters Python escapes this way depends on its Unicode tables, which the test kit
+/// does not have.
+pub fn unescaped(repr: &str) -> String {
+    let mut out = String::new();
+    let mut rest = repr;
+    while let Some(at) = rest.find('\\') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let digits = match rest.as_bytes().get(1) {
+            Some(b'u') => 4,
+            Some(b'U') => 8,
+            _ => 0,
+        };
+        let code = rest.get(2..2 + digits).and_then(|hex| u32::from_str_radix(hex, 16).ok());
+        match code.filter(|_| digits > 0).and_then(char::from_u32) {
+            Some(c) => {
+                out.push(c);
+                rest = &rest[2 + digits..];
+            }
+            None => {
+                // The character after the backslash is no escape of its own.
+                let end = 1 + rest[1..].chars().next().map_or(0, char::len_utf8);
+                out.push_str(&rest[..end]);
+                rest = &rest[end..];
+            }
+        }
+    }
+    out + rest
 }
 
 /// Shortest digits that round-trip, with an exponent below 1e-4 and from 1e16 on.
@@ -461,11 +499,21 @@ fn float_repr(v: f64) -> String {
         }
         .to_owned();
     }
-    let scientific = format!("{v:e}");
+    let mut scientific = format!("{v:e}");
+    // Of two shortest numbers equally close to `v`, Python takes the one with the even last
+    // digit, as formatting with a fixed number of digits does.
+    let digits = scientific.split('e').next().unwrap_or_default();
+    let decimals = digits.split_once('.').map_or(0, |(_, decimals)| decimals.len());
+    let even = format!("{v:.decimals$e}");
+    if even.parse() == Ok(v) {
+        scientific = even;
+    }
     let (digits, exponent) = scientific.split_once('e').expect("LowerExp writes an exponent");
     let exponent: i32 = exponent.parse().expect("LowerExp writes an exponent");
     if (-4..16).contains(&exponent) || v == 0.0 {
-        format!("{v:?}")
+        // The same digits, with as many decimals as the exponent leaves over. (Only powers of
+        // two may fail to read back above, and those of this size are written exactly.)
+        format!("{v:.*}", (decimals as i32 - exponent).max(1) as usize)
     } else {
         let sign = if exponent < 0 { '-' } else { '+' };
         format!("{digits}e{sign}{:02}", exponent.abs())
