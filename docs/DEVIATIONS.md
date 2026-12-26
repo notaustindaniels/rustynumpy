@@ -28,6 +28,13 @@ purpose.
   There, NumPy leaves out most of the numbers: `np.arctan2.reduce([3., 1., 4., 1., 5.])` is
   `arctan2(3, 5)`. The port gives the same result on all processors, which is that of NumPy
   without AVX-512.
+* **Functions of complex numbers on Windows.** NumPy takes `exp`, `sin`, `sqrt` and others from
+  Microsoft's C library, the port has its own ones. The last digits differ, and for numbers with
+  infinities or NaN also the warnings and a few signs.
+* **Floating-point numbers that do not fit into an integer type, on Arm processors.** C leaves
+  open what becomes of them. With NumPy it depends on the length of the array: `-5.5` as a
+  `uint8` can be 0 or 251, and `1e10` as an `int32` 2147483647 or 1410065408. With the port it
+  is always 251, like on other processors, and 2147483647.
 * **Which NaN** the result is if two operands are NaN: their signs and spare bits, which
   `np.signbit` shows, may be those of the other operand.
 * **Linear algebra agrees up to rounding.** The order of the additions is not always that of

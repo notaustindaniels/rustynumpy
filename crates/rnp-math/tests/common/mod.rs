@@ -141,6 +141,9 @@ impl Element for f16 {
     fn same(self, expected: f16) -> bool {
         self.to_f32().same(expected.to_f32())
     }
+    fn has_nan(self) -> bool {
+        self.is_nan()
+    }
     fn close(self, expected: f16, _ulps: u32) -> bool {
         // Errors of an f32 rarely survive the conversion, and then change the last bit.
         self.same(expected)
