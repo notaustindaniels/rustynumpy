@@ -870,7 +870,7 @@ mod tests {
                 title: None,
                 title_key: TitleKey::None,
             };
-            DType::structured_unchecked(vec![field], offset + 4, 1, false)
+            DType::structured_at(vec![field], offset + 4, 1, false)
         };
         assert_eq!(info(&one(8), &dt("i4")), (Casting::Unsafe, Some(8)));
         assert_eq!(info(&one(8), &one(0)), (Casting::Equiv, Some(8)));
