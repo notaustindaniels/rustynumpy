@@ -130,7 +130,6 @@ d.metadata
 bool(d)
 len(d)
 
-# late: needs Y4
 np.array([rational(1,2),3],rational)
 np.array([rational(1,2)])
 np.array([1,2]).astype(rational)
@@ -216,7 +215,6 @@ a = np.zeros(2).view(SF(2.0));; a.item(0)
 np.zeros(2, SF(2.0)).dtype
 np.zeros(2, SF).dtype
 
-# late: needs Y4
 a = np.zeros(2).view(SF(2.0));; a.fill(5)
 """)
 def test_class(line, late):

@@ -1,7 +1,7 @@
 //! The methods of `numpy.ndarray` (the table in `_core/src/multiarray/methods.c`) and those that
 //! belong to no other subject.
 
-use pyo3::exceptions::{PyNotImplementedError, PyTypeError, PyValueError};
+use pyo3::exceptions::{PyTypeError, PyValueError};
 use pyo3::ffi;
 use pyo3::prelude::*;
 use pyo3::types::PyTuple;
@@ -12,6 +12,7 @@ use super::{
     attributes, calculation, convert, may_become_writeable, number, pickle, select, shape, text,
     this, wrap,
 };
+use crate::coerce::dlpack;
 use crate::runtime::args::optional;
 use crate::runtime::{Method, Object, imports};
 use crate::{parse_tuple, ufunc};
@@ -103,12 +104,8 @@ pub(super) static METHODS: &[Method] = &[
     Method::varargs(c"transpose", shape::transpose),
     Method::fastcall_keywords(c"view", convert::view),
     // other libraries
-    Method::fastcall_keywords(c"__dlpack__", |_, _| {
-        Err(PyNotImplementedError::new_err("ndarray.__dlpack__ is not ported yet"))
-    }),
-    Method::no_args(c"__dlpack_device__", |_| {
-        Err(PyNotImplementedError::new_err("ndarray.__dlpack_device__ is not ported yet"))
-    }),
+    Method::fastcall_keywords(c"__dlpack__", dlpack::dlpack),
+    Method::no_args(c"__dlpack_device__", dlpack::dlpack_device),
     Method::one_arg(c"_set_shape", |slf, value| {
         attributes::set_shape(slf, value)?;
         none(slf.py())

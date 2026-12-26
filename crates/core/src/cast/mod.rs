@@ -333,6 +333,12 @@ fn kernel(from: &DType, to: &DType, opts: CastOpts, place: Place) -> Result<Cast
     match route(from.class(), to.class()) {
         Route::User => {
             let class = if let DTypeClass::User(u) = from.class() { u } else { user(to.class()) };
+            // Casts within a class always exist.
+            if from.class() != to.class()
+                && class.get().cast_info(from, to.class(), Some(to))?.is_none()
+            {
+                return Err(err!(Type, "Cannot cast data from {from} to {to}."));
+            }
             class.get().cast_loop(from, to, opts)
         }
         Route::Object => object::cast_loop(from, to, opts),

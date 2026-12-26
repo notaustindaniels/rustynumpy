@@ -24,6 +24,7 @@ use rustynumpy_math::fpe::FpFlags;
 use super::call::Object;
 use super::errors::{OrCore, OrRaise, caused_by};
 use super::{hooks, imports, text};
+use crate::coerce::pack;
 
 /// Elements are `PyObject*`.
 struct PythonRuntime;
@@ -218,7 +219,7 @@ unsafe impl ObjectRuntime for PythonRuntime {
     }
 
     unsafe fn store(&self, a: &ObjectRef, dtype: &DType, dst: *mut u8) -> Result<()> {
-        Python::attach(|py| unsafe { store(&borrow_element(py, a), dtype, dst) }).or_core()
+        Python::attach(|py| unsafe { pack::pack(&borrow_element(py, a), dtype, dst) }).or_core()
     }
 
     fn same_metadata(&self, a: &Metadata, b: &Metadata) -> bool {

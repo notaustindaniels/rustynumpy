@@ -107,6 +107,23 @@ pub fn arange_with(
     if dtype.is_equivalent(&native) { Ok(out) } else { out.astype(dtype) }
 }
 
+/// Continue the arithmetic progression that the first two elements of a new one-dimensional array
+/// begin, as `arange` does for its results.
+pub fn continue_arange(out: &NdArray) -> Result<()> {
+    let num = out.dtype().num();
+    if out.ndim() != 1 || !out.is_c_contiguous() || !out.dtype().is_native() {
+        crate::bail!(Runtime, "only arrays that `arange` makes can be continued");
+    }
+    if !(num.is_bool() || num.is_number() || num == TypeNum::Object) {
+        crate::bail!(Type, "arange() not supported for inputs with DType {}.", out.dtype().class());
+    }
+    if out.size() > 2 {
+        // SAFETY: the elements lie next to each other, and the first two are written.
+        unsafe { fill(num, out.data_ptr(), out.size())? };
+    }
+    Ok(())
+}
+
 /// `datetime_arange`: at least one argument or the dtype is a time.
 fn datetime_arange(
     _start: &Operand,

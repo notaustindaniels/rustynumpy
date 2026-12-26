@@ -46,6 +46,9 @@ fn before(py: Python<'_>) -> PyResult<()> {
 }
 
 fn after(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    // NumPy looks for its errors while it loads, so that everybody finds the module. It is not
+    // there if this library was loaded alone.
+    let _ = module.py().import("numpy._core._exceptions");
     capi::add_capsules(module)
 }
 
@@ -60,10 +63,10 @@ static ENTRIES: &[Entry] = &[
     function(Method::varargs_keywords(c"set_datetimeparse_function", functions::set_datetimeparse_function)),
     function(Method::varargs(c"set_typeDict", make::set_type_dict)),
     function(Method::fastcall_keywords(c"array", coerce::array)),
-    missing_function(c"asarray"),
-    missing_function(c"asanyarray"),
-    missing_function(c"ascontiguousarray"),
-    missing_function(c"asfortranarray"),
+    function(coerce::functions::keeps_arrays(c"asarray", coerce::functions::asarray)),
+    function(coerce::functions::keeps_arrays(c"asanyarray", coerce::functions::asanyarray)),
+    function(Method::fastcall_keywords(c"ascontiguousarray", coerce::functions::ascontiguousarray)),
+    function(Method::fastcall_keywords(c"asfortranarray", coerce::functions::asfortranarray)),
     function(Method::fastcall_keywords(c"copyto", coerce::copyto)),
     missing_function(c"nested_iters"),
     function(Method::fastcall_keywords(c"arange", coerce::arange)),
@@ -75,8 +78,8 @@ static ENTRIES: &[Entry] = &[
     missing_function(c"where"),
     missing_function(c"lexsort"),
     missing_function(c"putmask"),
-    missing_function(c"fromstring"),
-    missing_function(c"fromiter"),
+    function(Method::varargs_keywords(c"fromstring", coerce::text::fromstring)),
+    function(Method::varargs_keywords(c"fromiter", coerce::text::fromiter)),
     missing_function(c"concatenate"),
     missing_function(c"inner"),
     missing_function(c"dot"),
@@ -84,8 +87,8 @@ static ENTRIES: &[Entry] = &[
     missing_function(c"c_einsum"),
     missing_function(c"correlate"),
     missing_function(c"correlate2"),
-    missing_function(c"frombuffer"),
-    missing_function(c"fromfile"),
+    function(Method::varargs_keywords(c"frombuffer", coerce::text::frombuffer)),
+    function(Method::varargs_keywords(c"fromfile", coerce::text::fromfile)),
     function(Method::fastcall_keywords(c"can_cast", dtype::functions::can_cast)),
     function(Method::fastcall(c"promote_types", dtype::functions::promote_types)),
     function(Method::varargs(c"min_scalar_type", dtype::functions::min_scalar_type)),
@@ -113,7 +116,10 @@ static ENTRIES: &[Entry] = &[
     missing_function(c"packbits"),
     missing_function(c"unpackbits"),
     missing_function(c"normalize_axis_index"),
-    missing_function(c"_discover_array_parameters"),
+    function(Method::fastcall_keywords(
+        c"_discover_array_parameters",
+        coerce::functions::discover_array_parameters,
+    )),
     function(Method::varargs_keywords(c"_get_castingimpl", dtype::casting::get_castingimpl)),
     function(Method::fastcall(c"_is_view_safe_cast", dtype::casting::is_view_safe_cast)),
     missing_function(c"_load_from_filelike"),
@@ -130,9 +136,12 @@ static ENTRIES: &[Entry] = &[
     function(Method::one_arg(c"_set_madvise_hugepage", functions::set_madvise_hugepage)),
     function(Method::one_arg(c"_blas_supports_fpe", functions::blas_supports_fpe).doc(c"BLAS FPE support pass None, True, or False and returns new value")),
     function(Method::no_args(c"_reload_guard", functions::reload_guard).doc(c"Give a warning on reload and big warning in sub-interpreters.")),
-    missing_function(c"from_dlpack"),
-    missing_function(c"_register_dlpack_dtype"),
-    missing_function(c"_dlpack_registry_replace"),
+    function(Method::fastcall_keywords(c"from_dlpack", coerce::dlpack::from_dlpack)),
+    function(Method::varargs(c"_register_dlpack_dtype", coerce::dlpack::register_dtype)),
+    function(
+        Method::varargs(c"_dlpack_registry_replace", coerce::dlpack::replace_registry)
+            .doc(c"unsafe testing helper to swap out dlpack registry"),
+    ),
     missing_function(c"_unique_hash"),
     object(c"__cpu_targets_info__", cpu::targets_info),
     object(c"error", |py| Ok(py.get_type::<PyException>().into_any())),
@@ -177,7 +186,7 @@ static ENTRIES: &[Entry] = &[
     class(c"character", &types::CHARACTER),
     object(c"typeinfo", dtype::functions::typeinfo),
     class(c"_ArrayFunctionDispatcher", &array_function::DISPATCHER),
-    missing_class(c"_array_converter", c"numpy._core._multiarray_umath._array_converter").attributes(&[c"scalar_input", c"as_arrays", c"result_type", c"wrap"]),
+    class(c"_array_converter", &coerce::array_converter::ARRAY_CONVERTER),
     ufunc(c"_arg", &table::ARG),
     ufunc(c"_center", &table::CENTER),
     ufunc(c"_expandtabs", &table::EXPANDTABS),

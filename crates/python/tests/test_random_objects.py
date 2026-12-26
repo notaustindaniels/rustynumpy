@@ -775,16 +775,15 @@ s = Seeds() ;; Generator(PCG64(s)).spawn(2)
 s = Seeds() ;; PCG64(s).spawn(2)
 s = Seeds() ;; PCG64(s).random_raw(3).tolist()
 s = Seeds() ;; MT19937(s).random_raw(3).tolist()
-
 r.choice([], size=(0,)).shape
 r.choice(["a", "b"], size=(3, 0, 4)).shape
-
-# late: needs Y4
 g.shuffle(np.array(range(5), "i4"))
 g.normal(range(3)).tolist()
 r.gamma(range(1, 4)).tolist()
-g.choice(range(3), p=[0, 1, 0])
 g.integers(range(1, 4)).tolist()
+
+# late: needs W-index (W-index is there, but the method take is not)
+g.choice(range(3), p=[0, 1, 0])
 """)
 def test_unusual_objects(line, late):
     """Objects whose conversion fails, classes derived from arrays, and what only looks like a list."""

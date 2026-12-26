@@ -351,6 +351,18 @@ fn subarrays() {
     assert!(DType::subarray(DType::I8, &[1; 65]).is_err());
 }
 
+/// `np.dtype(('i4', [('a', '<i2'), ('b', '<i2')]))`: `np.promote_types(d, d)` is `d`.
+#[test]
+fn numbers_with_fields_stay_numbers() {
+    let fields: DType = "i2,i2".parse().unwrap();
+    let d = DType::from_tuple(DType::I32, TupleArg::DType(&fields)).unwrap();
+    assert!(d.has_fields() && d.num() == TypeNum::Int);
+    let same = promote_types(&d, &d).unwrap();
+    assert!(same.has_fields() && same.num() == TypeNum::Int);
+    let same = d.canonical().unwrap();
+    assert!(same.has_fields() && same.num() == TypeNum::Int);
+}
+
 #[test]
 fn deeply_nested_subarrays_can_be_dropped() {
     // `test_deep_subarray_dtype_dealloc`, with the same small stack.

@@ -189,7 +189,13 @@ pub fn register_fraction<'py>(_: &Object<'py>, ty: &Object<'py>) -> PyResult<Obj
     let py = ty.py();
     let ty = ty.cast::<PyType>()?;
     let known = FRACTION_TYPE.get_or_init(py, || ty.clone().unbind());
-    let conversion = Conversion { load: load_fraction, store: store_fraction, cast_name: None };
+    let conversion = Conversion {
+        load: load_fraction,
+        store: store_fraction,
+        cast_name: None,
+        is_known: None,
+        discover: None,
+    };
     let class = register(py, &FRACTION, conversion, known.bind(py))?;
     crate::dtype::object(py, &class.dtype(None))
 }
@@ -338,6 +344,10 @@ fn scaled_cast_name(from: DTypeClass, to: DTypeClass) -> Option<(&'static str, b
     })
 }
 
+fn is_float(ty: &Bound<'_, PyType>) -> bool {
+    ty.is(ty.py().get_type::<PyFloat>())
+}
+
 static SCALED_CLASS: OnceLock<UserClass> = OnceLock::new();
 
 static SCALED_TYPE: StaticType = StaticType::new(|py| {
@@ -387,7 +397,15 @@ pub fn scaled_dtype<'py>(module: &Object<'py>) -> PyResult<Object<'py>> {
     let class = SCALED_TYPE.get(py)?;
     if SCALED_CLASS.get().is_none() {
         let cast_name = Some(scaled_cast_name as fn(_, _) -> _);
-        let conversion = Conversion { load: load_scaled, store: store_scaled, cast_name };
+        // Other numbers become `float64` or `int64` first.
+        let is_known = Some(is_float as fn(&Bound<'_, PyType>) -> bool);
+        let conversion = Conversion {
+            load: load_scaled,
+            store: store_scaled,
+            cast_name,
+            is_known,
+            discover: None,
+        };
         let registered = register_class(py, &SCALED, conversion, &class, None)?;
         SCALED_CLASS.set(registered).map_err(|_| Error::runtime("registered twice")).or_raise()?;
     }

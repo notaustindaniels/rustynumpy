@@ -47,7 +47,8 @@ use crate::runtime::{Object, Payload, StaticType, TypeBuilder, slot, types};
 pub use attributes::description;
 pub use classes::{DTYPE_META, class_object, class_of};
 pub use convert::{
-    for_new_array, from_object, optional_for_new_array, optional_from_object, type_arg_from_object,
+    for_new_array, from_object, optional_for_new_array, optional_from_object, optional_type_arg,
+    type_arg_from_object,
 };
 
 /// `numpy.dtype`

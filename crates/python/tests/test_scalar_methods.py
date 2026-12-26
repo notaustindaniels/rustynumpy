@@ -144,7 +144,6 @@ np.float64(1.5).item.__self__, np.float64.item(np.float64(2)), np.generic.item(5
 np.generic.sum(np.int8(3)), np.generic.__add__(np.int8(3), 4), np.generic.dtype.__get__(np.int8(1))
 np.generic.__format__(np.int8(3),'05d')
 
-# late: needs Y4
 x=np.zeros(1,[('b','i4')])[0];; x['b']=x
 
 # late: needs F-object

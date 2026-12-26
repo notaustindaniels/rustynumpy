@@ -1,9 +1,10 @@
 //! Reading and writing below Python's file objects (`npy_PyFile_Dup2` and its companions in
 //! `_core/include/numpy/npy_3kcompat.h`).
 
+use std::ffi::c_int;
 use std::fs::File;
-use std::io::{Seek, SeekFrom};
-use std::os::fd::BorrowedFd;
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::os::fd::{FromRawFd, IntoRawFd};
 
 use pyo3::exceptions::PyOSError;
 use pyo3::ffi;
@@ -26,21 +27,53 @@ fn is_unbuffered(object: &Object<'_>) -> PyResult<bool> {
     object.is_instance(&object.py().import("io")?.getattr("RawIOBase")?)
 }
 
-fn duplicate(object: &Object<'_>) -> PyResult<File> {
-    // SAFETY: a valid object; the descriptor is open as long as the borrow lasts.
-    unsafe {
-        let fd = ffi::PyObject_AsFileDescriptor(object.as_ptr());
-        if fd == -1 {
-            return Err(PyErr::fetch(object.py()));
-        }
-        Ok(BorrowedFd::borrow_raw(fd).try_clone_to_owned()?.into())
+/// The raw file is another one than the object has, but they share one position. `writes` is what
+/// it is for.
+fn duplicate(object: &Object<'_>, writes: bool) -> PyResult<File> {
+    let py = object.py();
+    // SAFETY: a valid object.
+    let fd = unsafe { ffi::PyObject_AsFileDescriptor(object.as_ptr()) };
+    if fd == -1 {
+        return Err(PyErr::fetch(py));
     }
+    // Python's function, which other code can have replaced, is the one that NumPy calls.
+    let os = py.import("os")?;
+    let copy = os.call_method1("dup", (fd,))?;
+    // SAFETY: valid objects.
+    let copy = unsafe { ffi::PyNumber_AsSsize_t(copy.as_ptr(), ffi::PyExc_OSError) };
+    if copy == -1
+        && let Some(error) = PyErr::take(py)
+    {
+        return Err(error);
+    }
+    let Ok(copy) = c_int::try_from(copy) else {
+        return Err(PyOSError::new_err("Getting an 'int' from os.dup() failed"));
+    };
+    if copy >= 0 {
+        // SAFETY: a new descriptor that nobody else closes. If it is none, all calls fail.
+        let mut file = unsafe { File::from_raw_fd(copy) };
+        // Even without any data these fail for a file of the wrong mode.
+        let works = if writes { file.write(&[]) } else { file.read(&mut []) };
+        if works.is_ok() {
+            return Ok(file);
+        }
+        // Python closes it.
+        let _ = file.into_raw_fd();
+    }
+    if let Err(error) = os.call_method1("close", (copy,)) {
+        error.write_unraisable(py, None);
+    }
+    Err(PyOSError::new_err(
+        "Getting a FILE* from a Python file object via _fdopen failed. If you built NumPy, you \
+         probably linked with the wrong debug/release runtime",
+    ))
 }
 
 impl<'a, 'py> Raw<'a, 'py> {
-    pub fn open(object: &'a Object<'py>) -> PyResult<Self> {
+    /// `writes`: the file is for writing, else for reading.
+    pub fn open(object: &'a Object<'py>, writes: bool) -> PyResult<Self> {
         object.call_method0("flush")?;
-        let mut file = duplicate(object)?;
+        let mut file = duplicate(object, writes)?;
         let Ok(original) = file.stream_position() else {
             if is_unbuffered(object)? {
                 return Ok(Raw { file, object, original: None });

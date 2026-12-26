@@ -5,7 +5,7 @@ use pyo3::exceptions::{PyOverflowError, PyTypeError};
 use pyo3::ffi;
 use pyo3::prelude::*;
 use pyo3::types::{
-    PyBool, PyBytes, PyBytesMethods, PyComplex, PyDict, PyFloat, PyInt, PyString, PyTuple, PyType,
+    PyBool, PyBytes, PyBytesMethods, PyComplex, PyDict, PyFloat, PyInt, PyTuple, PyType,
 };
 use rustynumpy_core::args::Casting;
 use rustynumpy_core::array::NdArray;
@@ -66,23 +66,13 @@ fn is_simple(object: &Object<'_>) -> bool {
         || object.is_exact_instance_of::<PyBool>()
 }
 
-/// Does an array see items in the object? It is none, and does not know how to become one.
-fn is_sequence(object: &Object<'_>) -> bool {
-    // SAFETY: a valid object.
-    let has_items = unsafe { ffi::PySequence_Check(object.as_ptr()) != 0 };
-    has_items && !object.is_instance_of::<PyString>() && !object.is_instance_of::<PyBytes>()
-}
-
 /// `np.array(object, dtype)` for a type of numbers: a scalar, or an array if there are dimensions.
 fn convert<'py, K: Kind>(
     class: &Bound<'py, PyType>,
     object: &Object<'py>,
 ) -> PyResult<Object<'py>> {
     let dtype = DType::builtin(K::NUM);
-    let is_single = || -> PyResult<bool> {
-        Ok(is_simple(object) || (!is_sequence(object) && coerce::array_of(object)?.is_none()))
-    };
-    if is_single()? {
+    if is_simple(object) {
         let mut element = [0u64; 2];
         let at = element.as_mut_ptr().cast::<u8>();
         // SAFETY: numbers have at most 16 bytes.

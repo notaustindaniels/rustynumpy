@@ -248,8 +248,9 @@ np.arange(6).min()
 np.arange(6).all()
 np.arange(6).clip(1,3)
 
-# late: needs Y4
 np.array([5]).__format__('')
+
+# late: needs normalize_axis_index (Y4 is there, but the extension does not have this function)
 np.arange(6).mean()
 """)
 def test_number(line, late):

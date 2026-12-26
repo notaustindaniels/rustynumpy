@@ -402,6 +402,14 @@ edges exist; add files below a directory you own instead of touching `lib.rs` an
 * Where NumPy hands out memory it has never written, the port gives zeros or an error: `fromstring` with a separator that
   finds fewer than `count` numbers, and `unpackbits` of an empty array with a positive `count`, fill up with zeros;
   `frombuffer` over an array of objects or of `StringDType` is a `TypeError`, where NumPy returns addresses.
+* An `__array_interface__` whose buffer is too small for its shape is a `ValueError`. NumPy reads past the end of the
+  buffer.
+* `np.array(a, dtype=(base, shape))` repeats every element of `a` as documented for all layouts. NumPy steps through
+  its memory wrongly if `a` is not C-contiguous or the result is in Fortran order, and gives arbitrary values.
+* `np.arange(2**63)` and other ranges of 2**63 or more elements are a `ValueError`. NumPy relies on a conversion that C
+  leaves undefined and returns an empty array for some of them.
+* Arrays without bytes in their elements (`V0`) with 2**63 or more elements are too big, like all other arrays, and those
+  with more than one dimension are contiguous in both orders.
 * `ufunc.at` refuses arrays that are not writeable. NumPy writes to them, even if the memory belongs to a `bytes` object.
   It also reads behind the end of a second operand with one dimension if the index of a one-dimensional array has more.
 * `fromstring` and `fromfile` in text mode give the right numbers for byte-swapped dtypes; NumPy forgets to swap them.

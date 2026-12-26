@@ -126,7 +126,7 @@ pub fn missing_value(object: &Object<'_>) -> PyResult<NaObject> {
 }
 
 /// The text to store for an object (`as_pystring`).
-pub(super) fn text_of<'py>(object: &Object<'py>, coerce: bool) -> PyResult<Bound<'py, PyString>> {
+pub fn text_of<'py>(object: &Object<'py>, coerce: bool) -> PyResult<Bound<'py, PyString>> {
     let py = object.py();
     if let Ok(text) = object.cast_exact::<PyString>() {
         return Ok(text.clone());

@@ -16,7 +16,7 @@ use rustynumpy_core::dtype::{DType, TypeNum};
 use rustynumpy_core::storage::Storage;
 
 use super::{Array, NDARRAY, buffer, set_base, this};
-use crate::coerce::converters;
+use crate::coerce::{self, converters};
 use crate::runtime::args::{long_long, optional, typed, with};
 use crate::runtime::{Object, OrRaise, types};
 use crate::{dtype, parse_tuple, scalars};
@@ -157,6 +157,7 @@ pub fn new_like<'py>(
     let handle = this(prototype).handle();
     let opts = create::LikeOpts { order, dtype: dtype.cloned(), ..Default::default() };
     let made = create::empty_like_with(&handle, &opts).or_raise()?;
+    coerce::memory::fill_with_none(&made);
     match subok {
         true => create(py, &prototype.get_type(), made, Some(prototype), None),
         false => new(py, made),
@@ -228,6 +229,7 @@ pub(super) fn tp_new<'py>(
             let order = if fortran { Order::F } else { Order::C };
             let handle = NdArray::zeros_order(&shape, &dtype, order);
             let mut handle = handle.or_raise()?;
+            coerce::memory::fill_with_none(&handle);
             if let Some(strides) = strides {
                 let strides = all_strides(&dtype, strides.iter().copied().collect());
                 let layout = handle.view_layout(0, handle.shape().into(), strides).or_raise()?;
@@ -290,7 +292,7 @@ fn all_strides(dtype: &DType, mut strides: Strides) -> Strides {
 }
 
 /// The memory of another object as an array. The caller has checked that the elements lie inside.
-fn foreign(
+pub(crate) fn foreign(
     buffer: buffer::Chunk,
     offset: isize,
     dtype: &DType,

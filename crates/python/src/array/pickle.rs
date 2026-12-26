@@ -245,6 +245,10 @@ fn from_bytes<'py>(
     if source.len() != nbytes {
         return Err(PyValueError::new_err("buffer size does not match array size"));
     }
+    if dtype.itemsize() == 0 {
+        // Copies would have room for a character in every string.
+        return NdArray::zeros_order(&shape[..], dtype.to_native(), order).or_raise();
+    }
     // The layout, for which no element is touched.
     let strides: Strides = {
         let mut step = dtype.itemsize() as isize;

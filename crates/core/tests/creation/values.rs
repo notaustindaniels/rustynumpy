@@ -207,3 +207,28 @@ fn iterators_longer_than_a_chunk() {
     assert_eq!(a.shape(), [n as usize]);
     assert!(a.iter::<f32>().unwrap().eq((0..n).map(|v| v as f32)));
 }
+
+/// `np.arange` of fractions stores the first two numbers: here 1/2 and 2, and 7 and 5.
+#[test]
+fn continued_ranges() {
+    let begin = |a: NdArray, first: f64, second: f64| {
+        a.view_layout(0, [1usize][..].into(), [0isize][..].into()).unwrap().fill(first).unwrap();
+        let itemsize = a.itemsize() as isize;
+        let next = a.view_layout(itemsize, [1usize][..].into(), [0isize][..].into()).unwrap();
+        next.fill(second).unwrap();
+        continue_arange(&a).map(|()| a)
+    };
+    let a = begin(zeros(3, DType::F32).unwrap(), 0.5, 2.0).unwrap();
+    assert_eq!(a.to_vec::<f32>().unwrap(), [0.5, 2.0, 3.5]);
+    let a = begin(zeros(4, DType::U8).unwrap(), 7.0, 5.0).unwrap();
+    assert_eq!(a.to_vec::<u8>().unwrap(), [7, 5, 3, 1]);
+    let a = begin(zeros(2, DType::BOOL).unwrap(), 0.0, 1.0).unwrap();
+    assert_eq!(a.to_vec::<bool>().unwrap(), [false, true]);
+    assert_eq!(
+        message(begin(zeros(3, DType::BOOL).unwrap(), 0.0, 1.0)),
+        "arange() is only supported for booleans when the result has at most length 2."
+    );
+    assert!(continue_arange(&zeros([2, 2], DType::F64).unwrap()).is_err());
+    assert!(continue_arange(&zeros(3, DType::I32.newbyteorder("S").unwrap()).unwrap()).is_err());
+    assert!(continue_arange(&zeros(3, DType::bytes(2)).unwrap()).is_err());
+}

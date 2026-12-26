@@ -10,7 +10,6 @@ use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyList, PyString, PyTuple, PyType};
 use rustynumpy_core::args::{Casting, Order};
 use rustynumpy_core::array::{ArrayFlags, AstypeOpts, NdArray, ndindex};
-use rustynumpy_core::cast::adapt_dtype;
 use rustynumpy_core::dtype::{DType, TypeArg, TypeNum};
 use rustynumpy_core::warnings::Category;
 
@@ -225,7 +224,7 @@ pub(super) fn astype<'py>(slf: &Object<'py>, args: Args<'_, 'py>) -> PyResult<Ob
     let handle = this(slf).handle();
     let dtype = match dtype {
         TypeArg::Instance(dtype) => dtype,
-        TypeArg::Class(class) => adapt_dtype(&handle, class).or_raise()?,
+        TypeArg::Class(class) => coerce::discover::adapt(slf.py(), &handle, class)?,
     };
     let opts = AstypeOpts {
         order: order.unwrap_or(Order::K),
@@ -524,7 +523,7 @@ pub(super) fn tofile<'py>(
     };
     let handle = this(slf).handle();
     let write = |file: &Object<'py>| -> PyResult<()> {
-        let mut raw = Raw::open(file)?;
+        let mut raw = Raw::open(file, true)?;
         let written = write_elements(slf, &handle, &mut raw.file, sep.unwrap_or(c""), format);
         files::chain(py, written, raw.finish())
     };

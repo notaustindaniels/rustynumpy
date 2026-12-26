@@ -14,6 +14,7 @@
 
 use std::ffi::CString;
 use std::sync::RwLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use pyo3::exceptions::{PyRuntimeError, PyTypeError, PyValueError};
 use pyo3::prelude::*;
@@ -38,6 +39,13 @@ pub struct Conversion {
     /// Names of the casts from and to other classes and whether they take unaligned elements, as
     /// `_get_castingimpl` shows them; `None` for `legacy_cast`, which does not.
     pub cast_name: Option<fn(DTypeClass, DTypeClass) -> Option<(&'static str, bool)>>,
+    /// Does `store` take objects of this type, besides those of the scalar type? `None` stands for
+    /// the types of Python's numbers and strings. Others are converted to their own dtype first,
+    /// and then cast (`is_known_scalar_type`).
+    pub is_known: Option<fn(&Bound<'_, PyType>) -> bool>,
+    /// The dtype for an object; `None` stands for the default dtype of the class
+    /// (`discover_descr_from_pyobject`).
+    pub discover: Option<fn(&Object<'_>) -> PyResult<DType>>,
 }
 
 struct Entry {
@@ -49,6 +57,8 @@ struct Entry {
     singleton: PyOnceLock<Py<PyAny>>,
 }
 
+/// Was a class with a scalar type registered? Every object that is converted is looked up.
+static HAS_SCALARS: AtomicBool = AtomicBool::new(false);
 static ENTRIES: RwLock<Vec<&'static Entry>> = RwLock::new(Vec::new());
 
 fn find(matches: impl Fn(&Entry) -> bool) -> Option<&'static Entry> {
@@ -126,6 +136,7 @@ fn add(
         scalar_type: scalar_type.map(|ty| ty.clone().unbind()),
         singleton: PyOnceLock::new(),
     };
+    HAS_SCALARS.fetch_or(scalar_type.is_some(), Ordering::Relaxed);
     let mut entries = ENTRIES.write().unwrap_or_else(|e| e.into_inner());
     entries.push(Box::leak(Box::new(entry)));
     Ok(class)
@@ -138,8 +149,25 @@ pub(super) fn class_of(ty: &Bound<'_, PyType>) -> Option<UserClass> {
 
 /// The class whose elements are of a Python type.
 pub fn class_of_scalar_type(ty: &Bound<'_, PyType>) -> Option<UserClass> {
+    if !HAS_SCALARS.load(Ordering::Relaxed) {
+        return None;
+    }
     find(|e| e.scalar_type.as_ref().is_some_and(|own| own.is(ty)) && e.class.get().is_legacy())
         .map(|e| e.class)
+}
+
+/// Does the class convert objects of this type itself? `None` if it has no rule of its own.
+pub fn is_known_scalar_type(class: UserClass, ty: &Bound<'_, PyType>) -> Option<bool> {
+    let entry = entry(class).ok()?;
+    if entry.scalar_type.as_ref().is_some_and(|own| own.is(ty)) {
+        return Some(true);
+    }
+    entry.conversion.is_known.map(|is_known| is_known(ty))
+}
+
+/// The dtype of the class for an object. `None` if it has no rule of its own.
+pub fn discover(class: UserClass, object: &Object<'_>) -> Option<PyResult<DType>> {
+    entry(class).ok()?.conversion.discover.map(|discover| discover(object))
 }
 
 pub(super) fn class_object(py: Python<'_>, class: UserClass) -> PyResult<Bound<'_, PyType>> {

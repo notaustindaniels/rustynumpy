@@ -191,7 +191,6 @@ class A(float): pass;; np.add(np.arange(3,dtype='f4'),A(4.0))
 class A(int): pass;; np.add(np.arange(3,dtype='u1'),A(4))
 class A(int): pass;; np.add(A(4),A(4))
 
-# late: needs Y4
 class A:\n  def __array__(self,dtype=None,copy=None): return 5;; np.sqrt(A())
 
 np.negative(3.0)
@@ -327,6 +326,7 @@ np.vecdot(np.arange(6.0).reshape(2,3),np.arange(6.0).reshape(2,3),axes=[0,(0,),(
 np.vecdot(np.arange(6.0).reshape(2,3),np.arange(6.0).reshape(2,3),axes=[0,0,-1],keepdims=True)
 np.vecdot([1.0],[2.0])
 np.vecdot([1.0],[2.0],out=np.zeros(()))
+np.matvec([[1.0,0],[0,1]],[1.0,2])
 np.vecmat([1.0,2],[[1.0,0],[0,1]])
 a=np.arange(4.0).reshape(2,2);; a@=a;; a
 a=np.arange(6.0).reshape(3,2);; a@=np.ones((2,2)) if hasattr(np,'ones') else np.zeros((2,2))+1;; a

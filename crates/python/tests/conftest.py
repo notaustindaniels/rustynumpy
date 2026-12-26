@@ -268,6 +268,48 @@ def same(function, *args):
     return got[0]
 
 
+def same_each(function, *args, late=None):
+    """Like `same` for a function that gets a function `t` in front of its arguments and calls it
+    with every small function whose result, errors and warnings must be the same.
+
+    `late` names packages with conversions between dtypes. Differences that come from missing
+    conversions do not count."""
+    from shown import observe
+
+    name = function.__name__
+    source = textwrap.dedent(inspect.getsource(function))
+    source = source[source.index("def "):]  # without decorators
+    scope = {"np": np(), "sys": sys, "warnings": warnings}
+    exec(source, scope)
+    got = []
+    is_missing = re.compile(
+        r"is not implemented yet|has no kernel for|the rule 'unsafe'|cannot cast dtype .* to <class"
+        r"|Cannot cast ufunc .* from dtype\('<[mM]8|Can't cast from structure|invalid literal for int"
+        r"|\['dtype', '\|O', .*\['dtype', '<m8|^\[\('value', \['tuple', \['dtype', '\|O'"
+        r"|^\[\('value', \['list', \['tuple', 'None', 'True'\]"  # calls of `__array__`
+    )
+    try:
+        scope[name](lambda f: got.append(observe(f)), *args)
+    except TypeError as error:
+        if late and is_missing.search(str(error)):
+            pytest.xfail(f"late: needs {late}")
+        raise
+    source += (
+        "\ndef observed(*args):\n    from shown import observe\n    seen = []\n"
+        f"    {name}(lambda f: seen.append(observe(f)), *args)\n    return seen\n"
+    )
+    kind, *want = _ask(source, "observed", args)
+    assert kind == "value", want
+    assert len(got) == len(want[0]) > 0
+    different = [i for i, (g, w) in enumerate(zip(got, want[0])) if g != w]
+    if late and different:
+        different = [i for i in different if not is_missing.search(str(got[i]))]
+        if not different:
+            pytest.xfail(f"late: needs {late}")
+    differences = [f"{i}: {got[i]}\n    NumPy: {want[0][i]}" for i in different]
+    assert not differences, "\n".join(differences[:20])
+
+
 def is_late(got):
     """Is this what core says if it does not have the code for a conversion or an operation yet?"""
     return re.search(

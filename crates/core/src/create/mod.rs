@@ -14,7 +14,7 @@ mod setitem;
 #[doc(hidden)]
 pub use arange::divide as python_divide;
 pub(crate) use arange::subtract as python_subtract;
-pub use arange::{ArangeOpts, arange, arange_with};
+pub use arange::{ArangeOpts, arange, arange_with, continue_arange};
 pub use convert::{
     ArrayOpts, AsContiguousOpts, AsarrayOpts, Requirement, array, array_with, asanyarray,
     asanyarray_with, asarray, asarray_with, ascontiguousarray, ascontiguousarray_with,

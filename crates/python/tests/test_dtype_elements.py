@@ -253,7 +253,6 @@ np.array(b'\1\2\3', 'V3').tolist()
 np.array([(1, 2.5), (3, 4.5)], 'i4,f8')
 np.array([1, 2], 'm8[s]').tolist()
 
-# late: needs Y4
 np.array(['2020-01-01', 'NaT'], 'M8[D]')
 import datetime;; np.array([datetime.date(2020, 1, 1)], 'M8[D]').tolist()
 

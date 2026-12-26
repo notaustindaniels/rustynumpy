@@ -330,11 +330,6 @@ def test_saved_normal_variate_in_a_conversion(method):
                 results.append(str(error))
         return results, seen, rng.standard_normal(), rng.get_state()
 
-    if method == "__float__":
-        try:
-            compiled("numpy.random").RandomState().normal(type("One", (), {method: lambda self: 1.0})())
-        except TypeError:
-            pytest.skip("late: needs Y4")
     for name in ["normal", "standard_gamma", "chisquare", "beta", "negative_binomial", "dirichlet"]:
         for seed in range(4):
             for reseed in (False, True):

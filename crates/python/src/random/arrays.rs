@@ -15,7 +15,8 @@ use rustynumpy_math::fpe::FpFlags;
 
 use super::convert::{self, Walk, elements};
 use crate::runtime::{Object, OrRaise};
-use crate::{array, coerce, ufunc};
+use crate::ufunc::ops;
+use crate::{array, coerce};
 
 /// `numpy.name`
 pub fn numpy<'py>(py: Python<'py>, name: &str) -> PyResult<Object<'py>> {
@@ -76,17 +77,17 @@ impl Numbers {
 
 /// `np.any(np.name(a, b))` for a comparison.
 pub fn any(py: Python<'_>, name: &'static str, a: &NdArray, b: &NdArray) -> PyResult<bool> {
-    let test: fn(Ordering) -> bool = match name {
-        "less" => Ordering::is_lt,
-        "less_equal" => Ordering::is_le,
-        "greater" => Ordering::is_gt,
-        "greater_equal" => Ordering::is_ge,
-        "equal" => Ordering::is_eq,
+    let (test, ufunc): (fn(Ordering) -> bool, _) = match name {
+        "less" => (Ordering::is_lt, &ops::LESS),
+        "less_equal" => (Ordering::is_le, &ops::LESS_EQUAL),
+        "greater" => (Ordering::is_gt, &ops::GREATER),
+        "greater_equal" => (Ordering::is_ge, &ops::GREATER_EQUAL),
+        "equal" => (Ordering::is_eq, &ops::EQUAL),
         _ => unreachable!("a comparison"),
     };
     let (Some(x), Some(y)) = (Numbers::new(a)?, Numbers::new(b)?) else {
         let (a, b) = (array::new(py, a.clone())?, array::new(py, b.clone())?);
-        let result = ufunc::by_name(py, name)?.call1((&a, &b))?;
+        let result = ufunc.call(py, &[&a, &b])?;
         return any_true(&coerce::to_array(&result, None)?);
     };
     let shape = broadcast_operands(&[a.shape(), b.shape()]).or_raise()?;

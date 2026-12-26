@@ -66,7 +66,6 @@ class W(np.ndarray):\n  def __array_wrap__(self, arr, context=None, return_scala
 
 class Sub(np.ndarray): pass;; np.arange(4).view(Sub)==1
 
-# late: needs Y4
 class Sub(np.ndarray):\n  def __new__(cls, x): return np.asarray(x).view(cls) if hasattr(np,'asarray') else np.array(x).view(cls);; Sub([1,2]).dtype
 """)
 def test_subclass(line, late):

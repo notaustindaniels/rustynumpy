@@ -9,7 +9,7 @@ use pyo3::types::{PyBytes, PyString};
 use rustynumpy_core::array::NdArray;
 use rustynumpy_core::dtype::{DType, TypeNum};
 
-use super::{buffer, dtype_object_of, dtype_of, to_array_object};
+use super::{buffer, dtype_object_of, dtype_of, layout, to_array_object, void_class};
 use crate::array::{self, convert::has_references};
 use crate::dtype;
 use crate::parse_tuple;
@@ -125,6 +125,10 @@ pub(crate) fn scalar<'py>(
         unsafe {
             element.data_ptr().copy_from_nonoverlapping(bytes.as_ptr(), dtype.itemsize());
         }
+    }
+    if dtype.num() == TypeNum::Void && dtype.has_fields() {
+        // Nobody else has this memory.
+        return layout::make_void(&void_class(py, &dtype)?, element, descr, None);
     }
     let array = array::new(py, element)?;
     if !is_empty_void {

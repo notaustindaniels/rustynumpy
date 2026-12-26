@@ -7,7 +7,6 @@ use pyo3::pyclass::CompareOp;
 use pyo3::types::{PyDict, PyList, PyTuple};
 use rustynumpy_core::args::{Casting, Dims, fmt_tuple};
 use rustynumpy_core::array::NdArray;
-use rustynumpy_core::create::ArrayOpts;
 use rustynumpy_core::dtype::DType;
 use rustynumpy_core::warnings::Category;
 use rustynumpy_random::dist::{self, Binomial, kahan_sum};
@@ -17,6 +16,7 @@ use super::common::{Constraint, broadcast_shapes, new_output};
 use super::convert::{self, Walk, elements, int64};
 use super::shuffling::Kind;
 use super::source::{Bits, Source};
+use crate::coerce::{Need, Request};
 use crate::runtime::imports::Import;
 use crate::runtime::{Object, OrRaise, warnings};
 use crate::{array, coerce};
@@ -27,14 +27,10 @@ fn vector(object: &Object<'_>, min: usize) -> PyResult<NdArray> {
     let array = match convert::existing(object, &DType::F64)? {
         Some(array) => convert::cast(&array, &DType::F64, Casting::Safe)?,
         None => {
-            let options = ArrayOpts { dtype: Some(DType::F64), ndmax: 1, ..Default::default() };
-            coerce::to_array_with(object, &options).or_else(|error| {
-                // The dimensions are counted before the elements are converted.
-                match coerce::to_array(object, None) {
-                    Ok(array) if array.ndim() < min => too_small(),
-                    _ => Err(error),
-                }
-            })?
+            let request = Request::of(Some(&DType::F64));
+            let need = Need { c_contiguous: true, ..Need::default() };
+            let made = coerce::check_from_any(object, &request, min, 1, need)?;
+            array::this(&made).handle()
         }
     };
     if array.ndim() < min {

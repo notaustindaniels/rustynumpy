@@ -39,6 +39,10 @@ impl DType {
     /// can make operations write out of bounds, the itemsize here is the right one.
     pub fn canonical(&self) -> Result<DType> {
         self.check_depth()?;
+        // Numbers can have fields too, but stay numbers.
+        if self.num != TypeNum::Void {
+            return Ok(self.to_native());
+        }
         match self.ext_kind() {
             ExtKind::SubArray { base, .. } => {
                 let new = base.canonical()?;

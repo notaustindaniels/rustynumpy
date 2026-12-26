@@ -214,7 +214,7 @@ pub(super) fn conjugate<'py>(slf: &Object<'py>, args: &Object<'py>) -> PyResult<
     parse_tuple!(args, c"|O&:conjugate", out: with(converters::output));
     let out = out.flatten();
     let num = this(slf).borrow().dtype().num();
-    if num.is_complex() || num == TypeNum::Object {
+    if num.is_complex() || matches!(num, TypeNum::Object | TypeNum::User) {
         let mut arguments = vec![slf];
         arguments.extend(&out);
         return ops::CONJUGATE.call(slf.py(), &arguments);

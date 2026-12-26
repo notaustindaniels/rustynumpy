@@ -34,12 +34,7 @@ def test_arguments(name):
         arguments.remove("memoryview(b'abc')")  # has an address in its text
     if name == "bytes_":
         arguments = [a for a in arguments if a not in ("2**31", "2**32")]  # as many zeros
-    # Y4: the text of arrays, and arrays from any sequence or buffer.
-    waiting = {
-        "str_": [a for a in arguments if a.startswith("np.array([")],
-        "object_": ["range(3)", "memoryview(b'abc')", "bytearray(b'12')"],
-    }
-    same_items(make, name, arguments, waiting=waiting.get(name, ()))
+    same_items(make, name, arguments)
 
 
 @pytest.mark.parametrize("name", NUMBERS)
@@ -75,7 +70,7 @@ def test_protocols(name):
                    Real(1.5), fractions.Fraction(3, 2), decimal.Decimal("2.5"), object()]
         return [(i, observe(t, x)) for i, x in enumerate(objects)]
 
-    same_items(make, name, waiting=[7])  # Y4: `__array_interface__`
+    same_items(make, name)
 
 
 @pytest.mark.parametrize("name", NUMBERS + OTHERS)
@@ -226,7 +221,6 @@ np.float64(['a'])
 np.bool([0,1]), np.bool([]), np.bool('a'), np.bool(''), np.bool(None), np.bool(0.0), np.bool('False')
 np.float32('1.5'), np.float32(1e300), np.float16(1e10), np.float16(70000), np.float32(np.float64(1e300))
 
-# late: needs Y4
 a=np.zeros(2,'i4,f8');; x=np.void(a[1],a.dtype);; x['f0']=9;; a, x
 np.void(np.bytes_(b''))
 np.int8(np.matrix([[1,2]])), np.float64(np.matrix([[1.]]))

@@ -180,6 +180,17 @@ impl Chunk {
         Ok(Some(Chunk { pointer: view.0, len: view.1, writeable, base: base.unbind(), owner }))
     }
 
+    /// The memory of an object that exports it as plain bytes, writeable if the object permits it.
+    pub fn plain(object: &Object<'_>) -> PyResult<Chunk> {
+        let (view, writeable) = match request(object, ffi::PyBUF_WRITABLE) {
+            Ok(view) => (view, true),
+            Err(_) => (request(object, ffi::PyBUF_SIMPLE)?, false),
+        };
+        let base = object.clone().unbind();
+        let owner = owner(object, object)?;
+        Ok(Chunk { pointer: view.0, len: view.1, writeable, base, owner })
+    }
+
     /// The memory of an object that exports it as plain bytes.
     pub fn simple(object: &Object<'_>) -> Option<Chunk> {
         let (pointer, len) = request(object, ffi::PyBUF_SIMPLE).ok()?;

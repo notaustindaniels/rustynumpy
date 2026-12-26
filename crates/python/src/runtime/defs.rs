@@ -75,6 +75,23 @@ impl Method {
         no_args(no_args as PyCFunction, ffi::METH_NOARGS): Fn(&'a Object<'py>) -> Object<'py>;
     }
 
+    /// `METH_FASTCALL | METH_KEYWORDS` for a C function, which can answer frequent calls itself and
+    /// leave the others to [`call::fastcall_keywords`].
+    ///
+    /// # Safety
+    /// The function must follow Python's rules for functions of this kind.
+    pub const unsafe fn raw_fastcall_keywords(
+        name: &'static CStr,
+        function: ffi::PyCFunctionFastWithKeywords,
+    ) -> Method {
+        Method(ffi::PyMethodDef {
+            ml_name: name.as_ptr(),
+            ml_meth: ffi::PyMethodDefPointer { PyCFunctionFastWithKeywords: function },
+            ml_flags: ffi::METH_FASTCALL | ffi::METH_KEYWORDS,
+            ml_doc: ptr::null(),
+        })
+    }
+
     /// Set the docstring, with NumPy's text signature if it has one.
     pub const fn doc(mut self, doc: &'static CStr) -> Method {
         self.0.ml_doc = doc.as_ptr();
