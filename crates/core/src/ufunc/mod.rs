@@ -41,6 +41,7 @@ pub use call::{
 };
 pub use dispatch::{default_promoter, logical_promoter, object_only_promoter};
 pub use pyfunc::{FromPyFuncOpts, ObjectFn, ObjectIdentity, Objects, frompyfunc, frompyfunc_with};
+pub(crate) use reduce::remap;
 pub use reduce::{Initial, ReduceOpts};
 pub use signature::{CoreDim, CoreSignature};
 

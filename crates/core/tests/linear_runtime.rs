@@ -3,6 +3,7 @@
 
 use std::cell::RefCell;
 
+use rustynumpy_core::linear::einsum::einsum;
 use rustynumpy_core::linear::products::*;
 use rustynumpy_core::object::value::{Value, ValueRuntime};
 use rustynumpy_core::object::{
@@ -149,6 +150,29 @@ fn operations_on_objects() {
     c.finish();
 }
 
+#[test]
+#[cfg_attr(miri, ignore)]
+fn einsum_of_objects() {
+    set_runtime(&Formulas);
+    let mut c = Checker::new("einsum_calls");
+    for r in records(env!("CARGO_MANIFEST_DIR"), "einsum_calls") {
+        let shapes = r["shapes"].as_array().unwrap();
+        let operands: Vec<_> =
+            shapes.iter().zip(b"amsw").map(|(shape, first)| letters(*first, shape)).collect();
+        SUMS.take();
+        let result = einsum(r["subscripts"].as_str().unwrap(), &operands).unwrap();
+        // SAFETY: these are elements of the result.
+        let got = elements(&result).into_iter().map(|p| text(&unsafe { ObjectRef::load(p) }));
+        let got: Json = got.collect::<Vec<String>>().into();
+        c.check(got == r["result"], || format!("{r}: result {got}"));
+        let shape: Json = result.shape().to_vec().into();
+        c.check(shape == r["shape"], || format!("{r}: shape {shape}"));
+        let sums: Json = SUMS.take().into();
+        c.check(sums == r["sums"], || format!("{r}: sums {sums}"));
+    }
+    c.finish();
+}
+
 /// A few products without a file, for Miri: no reference is lost or released twice.
 #[test]
 fn references_to_objects() {
@@ -163,6 +187,7 @@ fn references_to_objects() {
     assert_eq!(texts(&a.dot(&b).unwrap()), ["(am+bn)", "(cm+dn)"]);
     assert_eq!(texts(&vdot(&b, &b).unwrap()), ["(m'm+n'n)"]);
     assert_eq!(texts(&convolve(&b, &b).unwrap()), ["mm", "(mn+nm)", "nn"]);
+    assert_eq!(texts(&einsum("ij,j->i", [&a, &b]).unwrap()), ["((0+am)+bn)", "((0+cm)+dn)"]);
     // The result replaces an operand.
     let out = DotOpts { out: Some(a.clone()), ..Default::default() };
     dot_with(&a, &a, &out).unwrap();

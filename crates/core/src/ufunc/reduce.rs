@@ -2,7 +2,7 @@
 //! `umath/ufunc_object.c`, `PyUFunc_ReduceWrapper` in `umath/reduction.c`, and the initial
 //! values of `umath/legacy_array_method.c`).
 
-pub(super) mod remap;
+pub(crate) mod remap;
 
 use rustynumpy_math::fpe::{self, FpFlags};
 use smallvec::SmallVec;

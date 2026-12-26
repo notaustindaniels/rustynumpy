@@ -13,7 +13,7 @@ use crate::strided::best_axis_order;
 
 /// What an axis of the iteration is for an operand.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(in crate::ufunc) enum OpAxis {
+pub(crate) enum OpAxis {
     /// This axis of the operand.
     Own(usize),
     /// The operand does not have it and is repeated.
@@ -43,7 +43,7 @@ impl OpAxis {
 }
 
 /// An operand of the iteration.
-pub(in crate::ufunc) struct IterOp<'a> {
+pub(crate) struct IterOp<'a> {
     /// Shape and strides; `None` for an output that will be allocated.
     pub layout: Option<(&'a [usize], &'a [isize])>,
     /// One entry per axis of the iteration; `None` if the axes line up from the right.
@@ -66,7 +66,7 @@ impl<'a> IterOp<'a> {
 }
 
 /// The common shape and how the operands run along it.
-pub(in crate::ufunc) struct AxisData {
+pub(crate) struct AxisData {
     pub shape: Dims,
     /// Strides of every operand per axis of the iteration; 0 where it is repeated, has a
     /// single element or is not allocated yet.
@@ -178,7 +178,7 @@ fn different_error(op: &IterOp, shape: &[usize]) -> crate::error::Error {
 
 /// Broadcast the operands over `ndim` axes. `given` holds the lengths that are known
 /// already. `reduce_ok`: outputs may be repeated.
-pub(in crate::ufunc) fn fill_axis_data(
+pub(crate) fn fill_axis_data(
     ops: &[IterOp],
     ndim: usize,
     given: Option<&[Option<usize>]>,
@@ -321,7 +321,7 @@ fn is_new(op: &IterOp, d: usize) -> bool {
 ///
 /// # Safety
 /// See [`NdArray::uninit`].
-pub(in crate::ufunc) unsafe fn new_temp_array(
+pub(crate) unsafe fn new_temp_array(
     data: &AxisData,
     order: &[usize],
     axes: Option<&[OpAxis]>,
