@@ -9,8 +9,7 @@ use rustynumpy_core::dtype::DTypeClass;
 use rustynumpy_core::math::f16;
 
 /// The dtype of the real part for complex dtypes, otherwise the dtype itself.
-pub fn finfo_get_realdtype<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    let arg = args.one("_finfo_get_realdtype")?;
+pub fn finfo_get_realdtype<'py>(arg: &Obj<'py>) -> PyResult<Obj<'py>> {
     let Ok(descr) = arg.cast::<PyDescr>() else {
         return Err(PyTypeError::new_err("Argument must be a dtype"));
     };
@@ -21,7 +20,7 @@ pub fn finfo_get_realdtype<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResu
     if descr.dtype().is_swapped() {
         dtype = dtype.new_byteorder(rustynumpy_core::dtype::ByteOrderChange::Swap);
     }
-    Ok(PyDescr::from_dtype(py, &dtype).into_any())
+    Ok(PyDescr::from_dtype(arg.py(), &dtype).into_any())
 }
 
 /// The values of one type.

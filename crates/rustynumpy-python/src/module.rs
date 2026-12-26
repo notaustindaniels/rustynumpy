@@ -218,7 +218,6 @@ fn add_dtype_aliases(m: &Bound<'_, PyModule>) -> PyResult<()> {
 fn add_functions(m: &Bound<'_, PyModule>) -> PyResult<()> {
     functions!(m => {
         "_get_implementing_args" => function_override::get_implementing_args,
-        "_get_ndarray_c_version" => ndarray_c_version,
         "_reconstruct" => array::pickle::reconstruct,
         "set_datetimeparse_function" => datetime::set_datetimeparse_function,
         "set_typeDict" => descr::construct::set_type_dict,
@@ -231,19 +230,15 @@ fn add_functions(m: &Bound<'_, PyModule>) -> PyResult<()> {
         "nested_iters" => iter::nditer::nested_iters,
         "arange" => array::creation::arange,
         "zeros" => array::creation::zeros,
-        "count_nonzero" => index::select::count_nonzero,
         "empty" => array::creation::empty,
         "empty_like" => array::creation::empty_like,
         "scalar" => scalar::new::scalar,
-        "where" => index::select::where_,
         "lexsort" => index::select::lexsort,
         "putmask" => index::select::putmask,
         "fromstring" => array::file::fromstring,
         "fromiter" => array::creation::fromiter,
         "concatenate" => array::concatenate::concatenate,
-        "inner" => products::inner,
         "dot" => products::dot,
-        "vdot" => products::vdot,
         "c_einsum" => einsum::c_einsum,
         "correlate" => products::correlate,
         "correlate2" => products::correlate2,
@@ -252,7 +247,6 @@ fn add_functions(m: &Bound<'_, PyModule>) -> PyResult<()> {
         "can_cast" => casting::can_cast,
         "promote_types" => casting::promote_types,
         "min_scalar_type" => casting::min_scalar_type,
-        "result_type" => casting::result_type,
         "shares_memory" => overlap::shares_memory,
         "may_share_memory" => overlap::may_share_memory,
         "datetime_data" => datetime::datetime_data,
@@ -272,38 +266,46 @@ fn add_functions(m: &Bound<'_, PyModule>) -> PyResult<()> {
         "interp_complex" => index::compiled::interp_complex,
         "ravel_multi_index" => index::compiled::ravel_multi_index,
         "unravel_index" => index::compiled::unravel_index,
-        "add_docstring" => index::compiled::add_docstring,
         "packbits" => index::compiled::packbits,
         "unpackbits" => index::compiled::unpackbits,
         "normalize_axis_index" => normalize_axis_index,
         "_discover_array_parameters" => array::coercion::discover_array_parameters,
         "_get_castingimpl" => castingimpl::get_castingimpl,
-        "_is_view_safe_cast" => casting::is_view_safe_cast,
         "_load_from_filelike" => textreading::load_from_filelike,
         "_populate_finfo_constants" => finfo::populate_finfo_constants,
-        "_finfo_get_realdtype" => finfo::finfo_get_realdtype,
         "frompyfunc" => ufunc::frompyfunc::frompyfunc,
         "_make_extobj" => ufunc::extobj::make_extobj,
-        "_get_extobj_dict" => ufunc::extobj::get_extobj_dict,
         "get_handler_name" => array::memory::get_handler_name,
         "get_handler_version" => array::memory::get_handler_version,
-        "_set_numpy_warn_if_no_mem_policy" => array::memory::set_warn_if_no_mem_policy,
         "_get_sfloat_dtype" => testing::get_sfloat_dtype,
-        "_get_madvise_hugepage" => get_madvise_hugepage,
-        "_set_madvise_hugepage" => set_madvise_hugepage,
-        "_blas_supports_fpe" => blas_supports_fpe,
-        "_reload_guard" => reload_guard,
         "from_dlpack" => array::dlpack::from_dlpack,
         "_register_dlpack_dtype" => array::dlpack::register_dtype,
         "_dlpack_registry_replace" => array::dlpack::registry_replace,
         "_unique_hash" => index::unique::unique_hash,
+    } positional {
+        "count_nonzero" => index::select::count_nonzero,
+        "where" => index::select::where_,
+        "inner" => products::inner,
+        "vdot" => products::vdot,
+        "result_type" => casting::result_type,
+        "add_docstring" => index::compiled::add_docstring,
+        "_is_view_safe_cast" => casting::is_view_safe_cast,
+    } one {
+        "_finfo_get_realdtype" => finfo::finfo_get_realdtype,
+        "_set_numpy_warn_if_no_mem_policy" => array::memory::set_warn_if_no_mem_policy,
+        "_set_madvise_hugepage" => set_madvise_hugepage,
+        "_blas_supports_fpe" => blas_supports_fpe,
+    } none {
+        "_get_ndarray_c_version" => ndarray_c_version,
+        "_get_extobj_dict" => ufunc::extobj::get_extobj_dict,
+        "_get_madvise_hugepage" => get_madvise_hugepage,
+        "_reload_guard" => reload_guard,
     })
 }
 
 /// NumPy's ABI version.
-fn ndarray_c_version<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    args.none("_get_ndarray_c_version")?;
-    Ok(0x0200_0000i64.into_pyobject(py)?.into_any())
+fn ndarray_c_version<'py>(m: &Bound<'py, PyModule>) -> PyResult<Obj<'py>> {
+    Ok(0x0200_0000i64.into_pyobject(m.py())?.into_any())
 }
 
 /// `normalize_axis_index(axis, ndim, msg_prefix=None)`
@@ -337,14 +339,13 @@ pub fn swap_flag<'py>(py: Python<'py>, flag: &AtomicBool, value: &Obj<'py>) -> P
 /// remembered.
 static MADVISE_HUGEPAGE: AtomicBool = AtomicBool::new(true);
 
-fn get_madvise_hugepage<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    args.none("_get_madvise_hugepage")?;
+fn get_madvise_hugepage<'py>(m: &Bound<'py, PyModule>) -> PyResult<Obj<'py>> {
     let enabled = cfg!(target_os = "linux") && MADVISE_HUGEPAGE.load(Ordering::Relaxed);
-    Ok(PyBool::new(py, enabled).to_owned().into_any())
+    Ok(PyBool::new(m.py(), enabled).to_owned().into_any())
 }
 
-fn set_madvise_hugepage<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    swap_flag(py, &MADVISE_HUGEPAGE, args.one("_set_madvise_hugepage")?)
+fn set_madvise_hugepage<'py>(enabled: &Obj<'py>) -> PyResult<Obj<'py>> {
+    swap_flag(enabled.py(), &MADVISE_HUGEPAGE, enabled)
 }
 
 /// Whether floating point errors in matrix products are reported. The Rust
@@ -352,12 +353,13 @@ fn set_madvise_hugepage<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<
 /// default.
 static BLAS_SUPPORTS_FPE: AtomicBool = AtomicBool::new(true);
 
-fn blas_supports_fpe<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    let arg = args.one("_blas_supports_fpe")?;
+fn blas_supports_fpe<'py>(arg: &Obj<'py>) -> PyResult<Obj<'py>> {
     if arg.is_none() {
-        return Ok(PyBool::new(py, BLAS_SUPPORTS_FPE.load(Ordering::Relaxed))
-            .to_owned()
-            .into_any());
+        return Ok(
+            PyBool::new(arg.py(), BLAS_SUPPORTS_FPE.load(Ordering::Relaxed))
+                .to_owned()
+                .into_any(),
+        );
     }
     let Ok(value) = arg.cast::<PyBool>() else {
         return Err(PyTypeError::new_err(
@@ -369,9 +371,9 @@ fn blas_supports_fpe<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj
 }
 
 /// Warns if the package is imported twice.
-fn reload_guard<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
+fn reload_guard<'py>(m: &Bound<'py, PyModule>) -> PyResult<Obj<'py>> {
     static LOADED: AtomicBool = AtomicBool::new(false);
-    args.none("_reload_guard")?;
+    let py = m.py();
     if LOADED.swap(true, Ordering::Relaxed) {
         warn_with(
             py.get_type::<PyUserWarning>().as_any(),

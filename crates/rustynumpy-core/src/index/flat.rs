@@ -590,23 +590,27 @@ impl FlatElements<'_> {
             if value.size() == 0 {
                 return Ok(());
             }
+            let mover = self.iter.mover(&value.dtype, &value)?;
             match self.entry {
-                FlatEntry::Indices => self.scatter(&value),
-                FlatEntry::Mask => self.write_masked(&value),
+                FlatEntry::Indices => self.scatter(&mover, &value),
+                FlatEntry::Mask => self.write_masked(&mover, &value),
                 FlatEntry::Slice => {
                     let slice = self.iter.evaluate_slice(&mut self.index)?;
-                    self.iter.write_slice(slice, &value)
+                    self.iter.write_slice(slice, &mover, &value)
                 }
-                FlatEntry::All => self.iter.write_slice((0, self.iter.size(), 1), &value),
+                FlatEntry::All => {
+                    let all = (0, self.iter.size(), 1);
+                    self.iter.write_slice(all, &mover, &value)
+                }
                 _ => Err(FlatEntry::unsupported()),
             }
         }
     }
 
     /// # Safety
-    /// As for [`set`](Self::set); the value has the dtype of the array and is not
-    /// empty.
-    unsafe fn scatter(&mut self, value: &RawArray) -> Result<()> {
+    /// As for [`set`](Self::set); the mover is one from the value to the array, and the
+    /// value not empty.
+    unsafe fn scatter(&mut self, mover: &Mover, value: &RawArray) -> Result<()> {
         // SAFETY: forwarded.
         let indices = unsafe {
             convert(
@@ -617,11 +621,10 @@ impl FlatElements<'_> {
             )?
         };
         let iter = &mut *self.iter;
-        let mover = iter.mover_for(value)?;
         let mut values = Values::new(value)?;
         let mut last = None;
         let mut write = || {
-            with_mover!(&mover, item => for index in FlatIter::new(&indices)? {
+            with_mover!(mover, item => for index in FlatIter::new(&indices)? {
                 // SAFETY: forwarded. The index may be an element that has just
                 // been written.
                 unsafe {
@@ -644,13 +647,12 @@ impl FlatElements<'_> {
 
     /// # Safety
     /// As for [`scatter`](Self::scatter).
-    unsafe fn write_masked(&self, value: &RawArray) -> Result<()> {
+    unsafe fn write_masked(&self, mover: &Mover, value: &RawArray) -> Result<()> {
         let mask = &self.index.arrays[0];
-        let mover = self.iter.mover_for(value)?;
         let mut values = Values::new(value)?;
         let mut from = mask.data as *const u8;
         let step = mask.strides[0];
-        with_mover!(&mover, item => self.iter.for_each_run((0, self.iter.size(), 1), |to, stride, count| {
+        with_mover!(mover, item => self.iter.for_each_run((0, self.iter.size(), 1), |to, stride, count| {
             for i in 0..count as isize {
                 // SAFETY: within the mask, which has as many elements as the array.
                 unsafe {
@@ -667,21 +669,25 @@ impl FlatElements<'_> {
 }
 
 impl FlatIter {
-    /// How elements of `value`, which has the same dtype, get into the array.
-    fn mover_for(&self, value: &RawArray) -> Result<Mover> {
+    /// How elements of `value` get into the array if they are read as `dtype`.
+    fn mover(&self, dtype: &DType, value: &RawArray) -> Result<Mover> {
         let aligned = self.array.is_aligned() && value.is_aligned();
-        Mover::new(&value.dtype, &self.array.dtype, aligned, false)
+        Mover::new(dtype, &self.array.dtype, aligned, false)
     }
 
     /// # Safety
-    /// The slice must be writable, and the value readable. It has the dtype of the
-    /// array and is not empty.
-    unsafe fn write_slice(&self, slice: (isize, isize, isize), value: &RawArray) -> Result<()> {
-        let mover = self.mover_for(value)?;
+    /// The slice must be writable, and the value readable and not empty. The mover is
+    /// one from the value to the array.
+    unsafe fn write_slice(
+        &self,
+        slice: (isize, isize, isize),
+        mover: &Mover,
+        value: &RawArray,
+    ) -> Result<()> {
         let mut values = Values::new(value)?;
         // One by one, values can be overwritten before they are used.
         let in_runs = !arrays_overlap(&self.array, value);
-        with_mover!(&mover, item => self.for_each_run(slice, |mut to, stride, mut count| {
+        with_mover!(mover, item => self.for_each_run(slice, |mut to, stride, mut count| {
             // SAFETY: forwarded.
             unsafe {
                 while in_runs && count > 0 && let Some((from, from_stride, left)) = values.run() {
@@ -771,7 +777,14 @@ pub unsafe fn set_flat(array: &RawArray, value: impl Argument) -> Result<()> {
         if value.size() == 0 {
             return Ok(());
         }
-        iter.write_slice((0, iter.size(), 1), &value)
+        // Values for datetimes without a unit may have one. Unlike `iter[...] = value`, which
+        // refuses them, NumPy ignores the unit here.
+        let read_as = match array.dtype.datetime_meta() {
+            Some(meta) => value.dtype.with_datetime_meta(meta),
+            None => value.dtype.clone(),
+        };
+        let mover = iter.mover(&read_as, &value)?;
+        iter.write_slice((0, iter.size(), 1), &mover, &value)
     }
 }
 

@@ -211,6 +211,36 @@ impl<'a> ArrayViewMut<'a> {
         })
     }
 
+    /// The same as [`real_mut`](Elements::real_mut), but borrowed for as long as this was.
+    #[track_caller]
+    pub fn into_real(self) -> Result<ArrayViewMut<'a>> {
+        match self
+            .view()
+            .part_of_complex(0)?
+            .map(|part| part.raw().clone())
+        {
+            // SAFETY: a part of each element.
+            Some(raw) => Ok(unsafe { self.part(raw) }),
+            None => Ok(self),
+        }
+    }
+
+    /// The same as [`imag_mut`](Elements::imag_mut), but borrowed for as long as this was.
+    #[track_caller]
+    pub fn into_imag(self) -> Result<ArrayViewMut<'a>> {
+        match self
+            .view()
+            .part_of_complex(1)?
+            .map(|part| part.raw().clone())
+        {
+            // SAFETY: a part of each element.
+            Some(raw) => Ok(unsafe { self.part(raw) }),
+            None => Err(engine::Error::type_(
+                "array does not have imaginary part to set",
+            ))?,
+        }
+    }
+
     /// Several fields of a structured array at once.
     ///
     /// # Errors
@@ -220,10 +250,10 @@ impl<'a> ArrayViewMut<'a> {
         let mut ranges = Vec::with_capacity(N);
         let mut parts = Vec::with_capacity(N);
         for name in names {
-            let part = index::field(&self.raw, name)?;
-            let offset = part.data.addr() - self.raw.data.addr();
-            ranges.push(offset..offset + part.itemsize());
-            parts.push(part);
+            parts.push(index::field(&self.raw, name)?);
+            // An element of `part` is only a part of the field if that is an array.
+            let field = self.raw.dtype.field(name).expect("it was just found");
+            ranges.push(field.offset..field.offset + field.dtype.itemsize());
         }
         ranges.sort_unstable_by_key(|range| (range.start, range.end));
         if ranges.windows(2).any(|pair| pair[0].end > pair[1].start) {
@@ -424,6 +454,21 @@ impl Elements<'_> {
         self.view_mut().into_transposed(axes)
     }
 
+    /// Borrows the real parts of complex numbers, or the elements themselves of other arrays.
+    #[track_caller]
+    pub fn real_mut(&mut self) -> Result<ArrayViewMut<'_>> {
+        self.view_mut().into_real()
+    }
+
+    /// Borrows the imaginary parts of complex numbers.
+    ///
+    /// # Errors
+    /// If these are no complex numbers.
+    #[track_caller]
+    pub fn imag_mut(&mut self) -> Result<ArrayViewMut<'_>> {
+        self.view_mut().into_imag()
+    }
+
     /// `a[index] = value`, with any index.
     ///
     /// # Errors
@@ -494,5 +539,33 @@ impl Elements<'_> {
         }
         // SAFETY: values of this type, which do not overlap, and are only used by `self`.
         Ok(unsafe { TypedViewMut::from_raw(&self.raw) })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rustynumpy_core::dtype::{DType, StructBuilder};
+
+    /// Two fields on the same bytes, one of which is an array.
+    #[test]
+    fn fields_that_overlap() {
+        let mut builder = StructBuilder::new(false);
+        let number = DType::of::<f64>();
+        let triple = DType::subarray(number.clone(), &[3]).unwrap();
+        for (name, dtype, offset) in [
+            ("all", triple, 0),
+            ("middle", number.clone(), 8),
+            ("last", number, 24),
+        ] {
+            let name = || Ok(name.into());
+            builder.place(None, dtype, Some(offset), name).unwrap();
+        }
+        let dtype = crate::DType::new(builder.finish().unwrap()).unwrap();
+        let mut a = crate::zeros(2, dtype).unwrap();
+        let fields = |names| a.view_mut().unwrap().into_fields(names).is_ok();
+        assert_eq!(
+            [["all", "last"], ["all", "middle"], ["middle", "all"]].map(fields),
+            [true, false, false]
+        );
     }
 }

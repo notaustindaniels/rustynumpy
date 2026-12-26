@@ -427,6 +427,35 @@ impl Array {
         self.view_mut()?.into_transposed(axes)
     }
 
+    /// Borrows the real parts of complex numbers for changes. `a.real = 5` in Python is:
+    ///
+    /// ```
+    /// # use rustynumpy as np;
+    /// let mut a = np::array([np::complex128::new(1.0, 2.0)]);
+    /// a.real_mut()?.fill(5)?;
+    /// assert_eq!(a, [np::complex128::new(5.0, 2.0)]);
+    /// # Ok::<(), np::Error>(())
+    /// ```
+    ///
+    /// For other arrays, these are the elements themselves.
+    ///
+    /// # Errors
+    /// If there is not enough memory for a copy that nobody else uses.
+    #[track_caller]
+    pub fn real_mut(&mut self) -> Result<ArrayViewMut<'_>> {
+        self.view_mut()?.into_real()
+    }
+
+    /// Borrows the imaginary parts of complex numbers for changes, like
+    /// [`real_mut`](Self::real_mut).
+    ///
+    /// # Errors
+    /// If these are no complex numbers.
+    #[track_caller]
+    pub fn imag_mut(&mut self) -> Result<ArrayViewMut<'_>> {
+        self.view_mut()?.into_imag()
+    }
+
     /// Borrows the elements as a Rust type, to change them in fast loops:
     ///
     /// ```

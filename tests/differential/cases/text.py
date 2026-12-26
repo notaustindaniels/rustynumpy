@@ -29,7 +29,10 @@ np.logical_and(a[0], a[:1])
     "np.format_float_positional('1')",
     "np.format_float_scientific(None)",
     "np.float64(1).__format__(None)",
+    "np.format_float_positional(0.0, trim='kk')",
     "np.zeros(2).to_device(None, stream=1)",
+    # All elements of the results are in the same place.
+    "a = np.zeros((2, 3), [('a', 'S0'), ('b', 'i4')])['a']\na[[0, 1]], a[[0, 1], [1, 1]], a[0][[0, 1]]",
     # After an error.
     "a = np.array(['ab', 'c'], dtype='T')\na.byteswap()",
     "a = np.array([['b', 'a'], ['c', None], ['z', 'd']], np.dtypes.StringDType(na_object=None))\na.sort(1)",

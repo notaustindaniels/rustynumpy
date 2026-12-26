@@ -9,7 +9,7 @@ use rustynumpy_core::format::error::{Error as FormatError, ErrorKind as FormatEr
 use rustynumpy_core::math::f16;
 
 /// The floating point types, whose own precision decides which digits are unique.
-/// Other numbers are converted to `float64`.
+/// Other real numbers are converted to `float64`, without the help of `float`.
 enum Float {
     Half(f16),
     Single(f32),
@@ -71,9 +71,10 @@ fn trim_arg(obj: Option<&Obj<'_>>) -> PyResult<TrimMode> {
     {
         return Ok(mode);
     }
-    let found: String = obj.str()?.to_string_lossy().chars().take(100).collect();
+    // NumPy probably wanted to limit the length.
     Err(PyTypeError::new_err(format!(
-        "if supplied, trim must be 'k', '.', '0' or '-' found `{found}`"
+        "if supplied, trim must be 'k', '.', '0' or '-' found `{:>100}`",
+        obj.str()?.to_string_lossy()
     )))
 }
 

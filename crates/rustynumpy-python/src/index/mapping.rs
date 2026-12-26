@@ -1,15 +1,13 @@
 //! Indexing with `arr[...]` (`mapping.c`).
 
-use crate::array::ctors::{
-    Memory, Requirements, Wanted, as_any_array, from_any, new_copy, view_as, view_memory,
-};
+use crate::array::ctors::{Memory, Requirements, Wanted, from_any, new_copy, view_as, view_memory};
 use crate::array::{assign, coercion};
 use crate::descr::methods::field_subset;
 use crate::prelude::*;
 use crate::scalar::api::from_memory;
-use crate::support::convert::int_arg;
+use crate::support::convert::{int_arg, is_sequence, sequence_item};
 use crate::support::{check_exact, detach_unless, foreign};
-use pyo3::exceptions::{PyIndexError, PyRuntimeError, PyValueError};
+use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::types::{PyInt, PySlice};
 use rustynumpy_core::dtype::find_field;
 use rustynumpy_core::index::{self, Index, IndexBuilder, IndexItem, IndexKind, Selection};
@@ -182,7 +180,7 @@ fn field_view<'py>(slf: &Arr<'py>, key: &Obj<'py>) -> PyResult<Option<Arr<'py>>>
         return unsafe { view_memory(&PyDescr::from_dtype(py, &field.dtype), &raw.shape, memory) }
             .map(Some);
     }
-    if key.is_instance_of::<PyTuple>() || key.is_instance_of::<PyArray>() || !is_sequence(key) {
+    if key.is_instance_of::<PyTuple>() || !is_sequence(key) {
         return Ok(None);
     }
     let Some(names) = names_of(key) else {
@@ -200,22 +198,12 @@ fn field_view<'py>(slf: &Arr<'py>, key: &Obj<'py>) -> PyResult<Option<Arr<'py>>>
     .map(Some)
 }
 
-fn is_sequence(obj: &Obj<'_>) -> bool {
-    // SAFETY: a plain check.
-    unsafe { ffi::PySequence_Check(obj.as_ptr()) != 0 }
-}
-
 /// The items of a sequence that is not empty and has only strings in it.
 fn names_of<'py>(key: &Obj<'py>) -> Option<Vec<Bound<'py, PyString>>> {
     let len = key.len().ok().filter(|&len| len != 0)?;
     (0..len)
         .map(|i| sequence_item(key, i as isize).ok()?.cast_into().ok())
         .collect()
-}
-
-fn sequence_item<'py>(obj: &Obj<'py>, i: isize) -> PyResult<Obj<'py>> {
-    // SAFETY: returns a new reference or fails.
-    unsafe { Bound::from_owned_ptr_or_err(obj.py(), ffi::PySequence_GetItem(obj.as_ptr(), i)) }
 }
 
 /// `arr[key]` (`array_subscript`)
@@ -379,15 +367,4 @@ pub fn assign_item<'py>(slf: &Arr<'py>, i: isize, value: Option<&Obj<'py>>) -> P
         return unsafe { coercion::pack(&view.dtype, value, view.data) };
     }
     assign::copy_object(&row(slf, i)?, value)
-}
-
-/// `arr[key]` as an array, whatever the class of `arr` makes of it
-/// (`array_subscript_asarray`).
-pub fn subscript_as_array<'py>(slf: &Arr<'py>, key: &Obj<'py>) -> PyResult<Arr<'py>> {
-    as_any_array(&subscript(slf, key)?)
-}
-
-/// The error for an index that must not be used.
-pub fn unsupported_index() -> PyErr {
-    PyIndexError::new_err("unsupported iterator index")
 }

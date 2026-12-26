@@ -12,6 +12,15 @@ CASES = [
     "a = np.zeros(3, 'm8')\na[[0, 1, 2]] = np.array(['NaT', '2000', '2001'], 'M8[M]')",
     "a = np.array([], 'm')\na[[]] = np.array('H', 'T')",
     "a = np.zeros(3, 'm8')\na[[0, 1]] = np.array([np.timedelta64(1, 's'), None], 'O')",
+    # Values for datetimes without a unit are converted to one with a unit.
+    "np.put(np.zeros(3, 'm8'), 2, np.array(2, [('x', 'i'), ('y', 'f')]))",
+    "np.put(np.zeros(0, 'm8'), (), np.array('NaT', 'm8[s]'))",
+    "a = np.array(0, 'm8')\nnp.put(a, 1, np.array(7, 'm8[Y]'), mode='clip')",
+    "a = np.zeros(2, '>m8')\nnp.put(a, 1, np.array([7], 'm8[Y]'))",
+    "a = np.zeros(2, 'm8')\nnp.place(a, [True, False], np.array([7], '>m8[Y]'))",
+    "a = np.zeros(2, 'M8')\nnp.putmask(a, [True, False], ['2000-01-01', '2001'])",
+    "a = np.zeros(2, 'm8')\na.flat = np.array([7], '>m8[Y]')",
+    "a = np.zeros((2, 3), 'm8')\na.flat[2:1:2] = np.zeros(0, [('x', 'i'), ('y', 'f')])",
     # Arguments that are C integers, and other arguments that PyArg_Parse takes apart.
     "np.nditer([], buffersize=np.nan)",
     "np.nditer([1], buffersize=-2**63)",
@@ -22,7 +31,37 @@ CASES = [
     # Choices.
     "np.choose(1, [np.array('4-06-15', 'M'), np.array([], 'm')])",
     "np.choose([1, 0], [np.int8(1), 300])",
+    "np.choose(0, [2**64])",
+    "np.choose(0, [2**63, np.uint64(1)])",
+    "np.choose(0, [np.array(1, 'l'), np.array(1, 'q')])",
+    "np.choose([0, 0], [2**63])",
+    "np.concatenate([2**63], axis=None)",
     # The state of iterators.
     "np.nditer([[[b'a'], [b'a']]], ['multi_index', 'buffered']).iterationneedsapi",
     "i, j = np.nested_iters([np.arange(3)], [[], []], ['buffered', 'delay_bufalloc', 'multi_index'])\nj.multi_index",
+    "i, j = np.nested_iters([np.zeros((3, 0))], [[0], [1]], ['buffered', 'delay_bufalloc', 'zerosize_ok'])\nj.finished",
+    "i, j = np.nested_iters([np.zeros(0)], [[], []], ['zerosize_ok'])\n[x.copy() for x in i.itviews]",
+    "it = np.nditer([[1]], ['multi_index'])\nit.multi_index = np.array(1.5)",
+    "it = np.nditer([[1, 2], [[1], [2]]], ['ranged'])\n[attempt(it.enable_external_loop), attempt(next, it), it.iternext()]",
+    # Iterators that cannot be made write back the copies that there are already.
+    "b = np.array([0.1, 0.2])\nx = attempt(np.nested_iters, [[1.0, 2], b], [[0], []], ['buffered'],"
+    " [['readonly'], ['readwrite', 'updateifcopy']], ['i4', 'f4'], casting='same_kind')",
+    "b = np.array([0.1])\nx = attempt(np.nditer, [np.broadcast_to(1, (2**40, 1)), np.broadcast_to(1, 2**40), b],"
+    " ['multi_index', 'reduce_ok'], [['readonly'], ['readonly'], ['readwrite', 'updateifcopy']],"
+    " [None, None, 'f4'], casting='same_kind')",
+    # Swapping bytes in place, if fields or elements share them.
+    "np.array([(5, 7)], {'names': ['a', 'b'], 'formats': ['i4', 'i2'], 'offsets': [0, 3]}).byteswap()",
+    "a = np.array([1, 2], 'i2')\nnp.lib.stride_tricks.as_strided(a, (2, 3), (2, 0)).byteswap(True)",
+    # How much has been written before an error depends on the alignment of both arrays.
+    "a = np.zeros(4, 'S5')\na[np.array([True] * 4)] = np.array(['1', '2', 'é', '4'])",
+    "a = np.zeros(4)\na[np.array([True] * 4)] = np.array(['1', '2', 'é', '4'], 'U3')",
+    "a = np.zeros((1, 4))\na[[0]] = np.array(['1', '2', 'é', '4'], 'U3')",
+    "a = np.zeros((1, 4), 'S4')\na[[0]] = np.array(['1', '2', 'é', '4'])",
+    "a = np.array([b'1', b'xyzzy'])\nb = np.zeros(2, 'm8[Y]')\nwith np.nditer([a, b], ['buffered', 'external_loop'],"
+    " ['readwrite'], a.dtype, casting='unsafe') as it:\n    for _x, _y in it:\n        _y[...] = _x",
+    # Others.
+    "np.array([(1, 2)], 'i4,i4')[0][2**40 + 5]",
+    "np.zeros(2, 'i4,i4')[np.array(['f1', 'f0'])].tolist()",
+    "np.putmask([1, 2], [True, False], 1)",
+    "np.broadcast_to(np.int16(1), (2**62,))",
 ]

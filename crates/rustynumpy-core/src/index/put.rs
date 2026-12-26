@@ -20,6 +20,9 @@ use crate::raw::RawArray;
 /// If one of them is an error, values for the indices before it have been written
 /// if `array` is contiguous in C order and shares no memory with the others.
 ///
+/// Values for an array of datetimes without a unit may have one. Like NumPy, these
+/// functions then copy their bytes, whatever the byte orders are.
+///
 /// # Safety
 /// The arrays must be readable, and `array` writable unless it says that it is
 /// not. Arrays holding objects require the host's interpreter lock.
@@ -46,12 +49,7 @@ pub unsafe fn put(
         }
         let overlaps = arrays_overlap(array, &values) || arrays_overlap(array, &indices);
         let write = |target: &RawArray| {
-            let mover = Mover::new(
-                &values.dtype,
-                &target.dtype,
-                target.is_aligned() && values.is_aligned(),
-                true,
-            )?;
+            let mover = mover_into(target, &values, true)?;
             with_rule!(mode, rule => with_mover!(&mover, item => {
                 scatter(item, rule, target, &indices, &values)
             }))
@@ -62,6 +60,13 @@ pub unsafe fn put(
             write(array)
         }
     }
+}
+
+/// How `values`, which were converted to the dtype of `target`, get there. For `whole`
+/// see [`Mover::new`].
+fn mover_into(target: &RawArray, values: &RawArray, whole: bool) -> Result<Mover> {
+    let aligned = target.is_aligned() && values.is_aligned();
+    Mover::new(&target.dtype, &target.dtype, aligned, whole)
 }
 
 /// # Safety
@@ -149,12 +154,7 @@ pub unsafe fn putmask(array: &RawArray, mask: impl Argument, values: impl Argume
         }
         let overlaps = arrays_overlap(array, &values) || arrays_overlap(array, &mask);
         let write = |target: &RawArray| {
-            let mover = Mover::new(
-                &values.dtype,
-                &target.dtype,
-                target.is_aligned() && values.is_aligned(),
-                true,
-            )?;
+            let mover = mover_into(target, &values, true)?;
             with_mover!(&mover, item => write_masked::<_, false>(item, target, &mask, &values))
         };
         if overlaps || !array.is_c_contiguous() {
@@ -187,12 +187,7 @@ pub unsafe fn place(array: &RawArray, mask: impl Argument, values: impl Argument
                 }
                 return Ok(());
             }
-            let mover = Mover::new(
-                &values.dtype,
-                &target.dtype,
-                target.is_aligned() && values.is_aligned(),
-                false,
-            )?;
+            let mover = mover_into(target, &values, false)?;
             with_mover!(&mover, item => write_masked::<_, true>(item, target, &mask, &values))
         }
     };

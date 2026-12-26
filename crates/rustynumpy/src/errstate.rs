@@ -4,16 +4,15 @@ use crate::warnings::{WarningKind, warn};
 use rustynumpy_core as engine;
 use rustynumpy_core::math::fpstatus::FpFlags;
 use std::cell::Cell;
-use std::sync::Once;
 
 /// What to do about a floating point error.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 #[non_exhaustive]
 pub enum ErrMode {
     /// Nothing: the result is infinite or not a number.
-    #[default]
     Ignore,
-    /// A `RuntimeWarning`, see [`warnings`](crate::warnings).
+    /// A `RuntimeWarning`. Nobody sees it before the program asks for them, see
+    /// [`warnings`](crate::warnings).
     Warn,
     /// The function fails with a `FloatingPointError`.
     Raise,
@@ -21,15 +20,22 @@ pub enum ErrMode {
 
 /// What to do about each of the four kinds of floating point errors.
 ///
-/// NumPy warns about three of them by default. Here all are ignored, until [`errstate`] says
-/// something else.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+/// The default is that of NumPy: warnings, but not about numbers that are too close to zero.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 #[must_use = "this has no effect until it is given to `errstate`"]
 pub struct ErrState {
-    divide: ErrMode,
-    over: ErrMode,
-    under: ErrMode,
-    invalid: ErrMode,
+    pub(crate) divide: ErrMode,
+    pub(crate) over: ErrMode,
+    pub(crate) under: ErrMode,
+    pub(crate) invalid: ErrMode,
+}
+
+const DEFAULT: ErrState = ErrState::all(ErrMode::Warn).under(ErrMode::Ignore);
+
+impl Default for ErrState {
+    fn default() -> ErrState {
+        DEFAULT
+    }
 }
 
 impl ErrState {
@@ -74,21 +80,20 @@ impl ErrState {
 }
 
 thread_local! {
-    static STATE: Cell<ErrState> = const { Cell::new(ErrState::all(ErrMode::Ignore)) };
+    static STATE: Cell<ErrState> = const { Cell::new(DEFAULT) };
 }
 
 /// `with np.errstate(...):` runs a function with other settings for floating point errors.
 ///
-/// They apply to this thread, and until the function returns or panics.
+/// They apply to this thread, and until the function returns or panics. Begin with [`geterr`] to
+/// change only some of them, like in Python.
 ///
 /// ```
 /// # use rustynumpy as np;
-/// use np::{ErrMode, ErrState};
-///
 /// let a = np::array([1.0, 0.0]);
 /// assert_eq!((1.0 / &a).to_vec::<f64>()?, [1.0, f64::INFINITY]);
 ///
-/// let strict = ErrState::default().divide(ErrMode::Raise);
+/// let strict = np::geterr().divide(np::ErrMode::Raise);
 /// let error = np::errstate(strict, || np::divide(1.0, &a)).unwrap_err();
 /// assert_eq!(error.to_string(), "divide by zero encountered in divide");
 /// # Ok::<(), np::Error>(())
@@ -101,12 +106,19 @@ pub fn errstate<R>(state: ErrState, f: impl FnOnce() -> R) -> R {
         }
     }
 
-    static INSTALL: Once = Once::new();
-    INSTALL.call_once(|| {
-        engine::errstate::set_hook(report);
-    });
     let _restore = Restore(STATE.replace(state));
-    f()
+    reported(f)
+}
+
+/// Runs a function whose floating point errors this thread hears of. Otherwise nobody looks at
+/// the settings, unless [`report_always`] was called.
+pub(crate) fn reported<R>(f: impl FnOnce() -> R) -> R {
+    engine::errstate::with_hook(report, f)
+}
+
+/// The same for all functions on all threads.
+pub(crate) fn report_always() {
+    engine::errstate::set_hook(report);
 }
 
 /// `np.geterr()`: the settings of this thread.

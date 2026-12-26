@@ -419,7 +419,7 @@ fn add_loops(own: TypeNum) {
 
     // The scalings are multiplied as well. Conversions to other scalings are left to casts.
     let multiply = find("multiply");
-    multiply.add_method(ArrayMethod {
+    let scaled_product = ArrayMethod {
         resolve: |_, given| {
             let [a, b] = inputs(given);
             let product = with_scaling(a, scaling(a) * scaling(b));
@@ -430,7 +430,9 @@ fn add_loops(own: TypeNum) {
         },
         func: Some(LoopFn::Strided(multiply_loop)),
         ..method("sfloat_multiply")
-    });
+    };
+    // SAFETY: the elements are of type `f64`, for which the loop is.
+    unsafe { multiply.add_method(scaled_product) };
     let double = DTypeClass::Num(TypeNum::Double);
     for (a, b) in [(own, double), (double, own)] {
         let inputs = [
@@ -447,7 +449,7 @@ fn add_loops(own: TypeNum) {
     }
 
     // This loop converts all operands itself.
-    find("add").add_method(ArrayMethod {
+    let scaled_sum = ArrayMethod {
         casting: Casting::SameKind,
         resolve: |_, given| {
             let [a, b] = inputs(given);
@@ -468,11 +470,13 @@ fn add_loops(own: TypeNum) {
         },
         func: Some(LoopFn::Strided(add_loop)),
         ..method("sfloat_add")
-    });
+    };
+    // SAFETY: as before.
+    unsafe { find("add").add_method(scaled_sum) };
 
     // The loop for `f64`, for operands that have the same scaling. Like in NumPy, this is not
     // right for negative ones (`PyUFunc_AddWrappingLoop`).
-    find("hypot").add_method(ArrayMethod {
+    let hypotenuse = ArrayMethod {
         resolve: |_, given| {
             let [a, b] = inputs(given);
             Ok(Resolution {
@@ -484,7 +488,9 @@ fn add_loops(own: TypeNum) {
         initial: |_, _, _, _, _| Ok(true),
         func: loops::get("hypot", "dd->d"),
         ..method("wrapped-method")
-    });
+    };
+    // SAFETY: as before.
+    unsafe { find("hypot").add_method(hypotenuse) };
 }
 
 /// The dtypes of the inputs, which are always known.

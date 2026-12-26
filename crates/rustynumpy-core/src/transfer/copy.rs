@@ -4,11 +4,14 @@
 //! `multiarray/lowlevel_strided_loops.c.src`.
 
 use super::{LoopFlags, Transfer};
+use crate::dims::product;
 use crate::dtype::{DType, TypeNum};
 use crate::error::Result;
+use crate::raw::{RawArray, StridedLoop};
 #[cfg(target_arch = "x86_64")]
 use rnp_math::simd;
 use std::marker::PhantomData;
+use std::slice;
 
 const FLAGS: LoopFlags = LoopFlags::NO_FP_ERRORS.with(LoopFlags::UNALIGNED_OK);
 
@@ -73,6 +76,57 @@ pub fn swap_bytes(data: &mut [u8], unit: usize) {
         4 => swap_all::<4>(data),
         8 => swap_all::<8>(data),
         _ => data.chunks_exact_mut(unit).for_each(<[u8]>::reverse),
+    }
+}
+
+/// Reverses the bytes of all numbers in an array, but not its dtype (`PyArray_Byteswap`). This is
+/// done for one field after the other and one element after the other, which makes a difference if
+/// they have bytes in common.
+///
+/// # Safety
+/// The array must be writable.
+pub unsafe fn swap_in_place(array: &RawArray) -> Result<()> {
+    array.dtype.check_swappable()?;
+    let run = StridedLoop::new(&array.shape, [(array.data, &array.strides)]);
+    run.for_each(|[data], [stride], n| {
+        // SAFETY: the loop stays within the array.
+        unsafe { swap_run(&array.dtype, data, stride, n) };
+        Ok(())
+    })
+}
+
+/// Reverses the bytes of all numbers in `n` elements (`copyswapn` without a source).
+///
+/// # Safety
+/// The elements must be writable.
+unsafe fn swap_run(dtype: &DType, data: *mut u8, stride: isize, n: usize) {
+    let size = dtype.itemsize();
+    let elements = (0..n as isize).map(|i| data.wrapping_offset(i * stride));
+    // SAFETY: fields and the parts of subarrays are within the elements.
+    unsafe {
+        if let (TypeNum::Void, Some(fields)) = (dtype.num(), dtype.fields()) {
+            for field in fields {
+                swap_run(&field.dtype, data.add(field.offset), stride, n);
+            }
+        } else if let Some((base, shape)) = dtype.subarray_info() {
+            for part in elements {
+                swap_run(
+                    base,
+                    part,
+                    base.itemsize() as isize,
+                    product(shape) as usize,
+                );
+            }
+        } else if let Some(user) = dtype.user() {
+            let swap = user.class().functions().swap.unwrap_or(|_| ());
+            elements.for_each(|element| swap(element));
+        } else if stride == size as isize {
+            swap_bytes(slice::from_raw_parts_mut(data, n * size), order_unit(dtype));
+        } else {
+            for element in elements {
+                swap_bytes(slice::from_raw_parts_mut(element, size), order_unit(dtype));
+            }
+        }
     }
 }
 
@@ -459,7 +513,7 @@ impl<T: SwapBytes, const K: usize> Transfer for CopySwapped<T, K> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dtype::TypeNum;
+    use crate::dtype::StructBuilder;
 
     /// Copies seven elements in all combinations of strides and compares with a
     /// simple loop.
@@ -614,6 +668,33 @@ mod tests {
         };
         let (one, two) = (1u32.swap_bytes(), 2u32.swap_bytes());
         assert_eq!(memory, [one, two, one, two, 1, 2]);
+    }
+
+    /// Shared bytes are reversed as often as there are fields or elements that have them.
+    #[test]
+    fn swapping_in_place() {
+        let swap = |bytes: &mut [u8], shape: &[isize], strides: &[isize], dtype: DType| {
+            let array = RawArray::new(bytes.as_mut_ptr(), shape, strides, dtype, true);
+            // SAFETY: the elements are within the slice.
+            unsafe { swap_in_place(&array).unwrap() };
+        };
+        let mut fields = StructBuilder::new(false);
+        for (name, dtype, offset) in [("a", "i4", 0), ("b", "i2", 3), ("c", "i2", 5)] {
+            let dtype = DType::parse(dtype).unwrap();
+            fields
+                .place(None, dtype, Some(offset), || Ok(name.into()))
+                .unwrap();
+        }
+        let dtype = fields.finish().unwrap();
+        let mut bytes = [0, 1, 2, 3, 4, 5, 6];
+        swap(&mut bytes, &[1], &[7], dtype);
+        assert_eq!(bytes, [3, 2, 1, 4, 0, 6, 5]);
+
+        for n in 0..4 {
+            let mut bytes = [0, 1];
+            swap(&mut bytes, &[n], &[0], DType::of::<i16>());
+            assert_eq!(bytes, if n % 2 == 1 { [1, 0] } else { [0, 1] });
+        }
     }
 
     #[test]

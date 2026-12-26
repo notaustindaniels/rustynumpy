@@ -1,10 +1,12 @@
 //! Translation between engine errors and Python exceptions.
 
+use crate::casting::{invalid_cast_error, no_instance_error};
+use crate::descr::class_object;
 use crate::prelude::*;
 use crate::support::convert::string_from_ucs4;
 use crate::ufunc::{PyUfunc, UfuncMethods};
 use pyo3::exceptions::*;
-use rustynumpy_core::error::{LoopOperand, UFuncError};
+use rustynumpy_core::error::{CastError, LoopOperand, UFuncError};
 use rustynumpy_core::warn::WarningKind;
 
 /// Turns engine results into `PyResult`, so that `?` works in extension code:
@@ -62,7 +64,20 @@ fn without_cause(err: Error, ufunc: Option<&Bound<'_, PyUfunc>>) -> PyErr {
     let message = || err.message().to_string();
     match err.kind() {
         ErrorKind::Value => PyValueError::new_err(message()),
-        ErrorKind::Type => PyTypeError::new_err(message()),
+        ErrorKind::Type => match err.cast_details() {
+            Some(CastError::Forbidden {
+                from,
+                to,
+                casting,
+                scalar,
+            }) => invalid_cast_error(from, to, *casting, *scalar),
+            Some(CastError::NoInstance { from, class }) => {
+                // SAFETY: as in `named`.
+                let py = unsafe { Python::assume_attached() };
+                no_instance_error(from, &class_object(py, *class))
+            }
+            None => PyTypeError::new_err(message()),
+        },
         ErrorKind::Index => PyIndexError::new_err(message()),
         ErrorKind::Attribute => PyAttributeError::new_err(message()),
         ErrorKind::Key => PyKeyError::new_err(message()),

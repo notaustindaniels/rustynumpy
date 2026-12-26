@@ -89,7 +89,7 @@ pub(super) fn register_variable(ufunc: &mut Ufunc) {
     const INT: ClassPattern = ClassPattern::AnyInteger;
 
     let name = ufunc.name.clone();
-    let mut add = |patterns: &[&[ClassPattern]], promoter: PromoterFn| {
+    let add = |patterns: &[&[ClassPattern]], promoter: PromoterFn| {
         for pattern in patterns {
             ufunc.add_promoter(pattern, promoter);
         }

@@ -87,9 +87,12 @@ fn build(def: &Definition) -> Ufunc {
             .unwrap_or_else(|| panic!("the loop of {} for {types}", def.name));
         let indexed = loops::indexed(def.name, types);
         let types = parse_types(types);
-        ufunc.add_loop(&types, func, None);
-        if let Some(func) = indexed {
-            ufunc.set_indexed_loop(&types, func);
+        // SAFETY: `loops` has them for these types.
+        unsafe {
+            ufunc.add_loop(&types, func, None);
+            if let Some(func) = indexed {
+                ufunc.set_indexed_loop(&types, func);
+            }
         }
     }
     promoters::register(&mut ufunc);

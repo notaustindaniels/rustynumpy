@@ -36,12 +36,12 @@ impl NdIter {
         iter.restart(iter.iterstart)
     }
 
-    /// Goes back to the start and replaces the data pointers of all operands
-    /// (`NpyIter_ResetBasePointers`).
+    /// Goes back to the start and replaces the data pointers of all operands that
+    /// have elements (`NpyIter_ResetBasePointers`).
     ///
     /// # Safety
-    /// The pointers must be valid for the same accesses as the data pointers of
-    /// the operands, and equally aligned.
+    /// The pointers to operands with elements must be valid for the same accesses
+    /// as the data pointers of these operands, and equally aligned.
     pub unsafe fn reset_base_pointers(&mut self, pointers: &[*mut u8]) -> Result<()> {
         let iter = &mut *self.state;
         assert_eq!(pointers.len(), iter.nop, "one pointer per operand");
@@ -51,13 +51,10 @@ impl NdIter {
             // SAFETY: the previous operands are valid as well.
             unsafe { iter.flush_buffers()? };
         }
-        for ((reset, base), &offset) in iter
-            .reset_ptrs
-            .iter_mut()
-            .zip(pointers)
-            .zip(&iter.base_offsets)
-        {
-            *reset = base.wrapping_offset(offset);
+        for (iop, base) in pointers.iter().enumerate() {
+            if !iter.is_replaced(iop) {
+                iter.reset_ptrs[iop] = base.wrapping_offset(iter.base_offsets[iop]);
+            }
         }
         iter.restart(iter.iterstart)
     }

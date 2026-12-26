@@ -1,7 +1,7 @@
 //! Arrays that a function writes its result to: `out=` in Python.
 
 use super::Operand;
-use crate::array::Elements;
+use crate::array::{Elements, has_separate_elements};
 use crate::{Array, ArrayViewMut};
 use rustynumpy_core as engine;
 
@@ -57,7 +57,9 @@ impl Writable for Array {
     }
 
     fn before(&self) -> Option<Array> {
-        self.is_shared().then(|| self.clone())
+        // As in `target`, which makes a new array of one that repeats its elements.
+        let moves = self.is_shared() || !has_separate_elements(self.raw());
+        moves.then(|| self.clone())
     }
 
     fn restore(&mut self, array: Array) {

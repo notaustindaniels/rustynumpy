@@ -8,8 +8,9 @@
 Code is what one would type into a cell of a notebook. Both packages run it in a
 namespace of their own, in which ``np`` is the package. They must agree about
 
-* the value of the last line, if that is an expression, and the variables: the type,
-  dtype, shape, strides, flags and elements of arrays, and all this inside of containers;
+* the value of the last line, if that is an expression, and the variables whose names do
+  not begin with ``_``: the type, dtype, shape, strides, flags and elements of arrays, and
+  all this inside of containers;
 * the exception and its message, the warnings, and what the code prints.
 
 ``code`` shows both results. ``cases`` runs the code in ``cases/*.py``, which is there
@@ -90,10 +91,12 @@ class Code:
         self.text = text
         tree = ast.parse(text)
         self.expression = None
-        if tree.body and isinstance(tree.body[-1], ast.Expr):
-            last = ast.Expression(tree.body.pop().value)
-            self.expression = compile(last, "<code>", "eval")
-        self.statements = compile(tree, "<code>", "exec") if tree.body else None
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", SyntaxWarning)
+            if tree.body and isinstance(tree.body[-1], ast.Expr):
+                last = ast.Expression(tree.body.pop().value)
+                self.expression = compile(last, "<code>", "eval")
+            self.statements = compile(tree, "<code>", "exec") if tree.body else None
         found = TOLERANCE.search(text)
         self.tolerance = {found[1]: float(found[2])} if found else {}
 
@@ -125,7 +128,7 @@ class Code:
         variables = {
             k: v
             for k, v in namespace.items()
-            if not (k.startswith("__") or k in helpers or isinstance(v, types.ModuleType))
+            if not (k.startswith("_") or k in helpers or isinstance(v, types.ModuleType))
         }
         # Those about open files depend on the garbage collector, and may be about other code.
         caught = [w for w in caught if w.category is not ResourceWarning]
@@ -179,7 +182,10 @@ def helpers_for(np):
         except Exception as e:
             return clean(f"{type(e).__name__}: {e}")
 
-    helpers = [unaligned, readonly, path, Index, Subclass, attempt]
+    # The type of the numbers for which NumPy's tests define a dtype.
+    rational = importlib.import_module(f"{np.__name__}._core._rational_tests").rational
+
+    helpers = [unaligned, readonly, path, Index, Subclass, attempt, rational]
     _HELPERS[np.__name__] = {helper.__name__: helper for helper in helpers}
     return _HELPERS[np.__name__]
 
@@ -207,8 +213,12 @@ def path(content=None, suffix=""):
 
 
 def clean(text):
-    """Removes what must differ from a message: the name of the package and addresses."""
+    """Removes what must differ from a message: the package's name and folder, and addresses."""
+    if isinstance(text, bytes | bytearray):
+        text = text.replace(b"rustynumpy", b"numpy")
+        return re.sub(rb"\b0x[0-9a-fA-F]{6,}", b"0x...", text)
     text = text.replace("rustynumpy", "numpy")
+    text = re.sub(r"""(?<=["'])/[\w./-]*/(?=numpy/)""", "", text)
     return re.sub(r"\b0x[0-9a-fA-F]{6,}", "0x...", text)
 
 
@@ -256,7 +266,9 @@ class Comparison:
         modules = [getattr(type(v), "__module__", None) for v in (x, y)]
         names = [clean(f"{m}.{type(v).__qualname__}") for m, v in zip(modules, (x, y))]
         if names[0] != names[1]:
-            return f"type: {path} is a {names[1]} instead of a {names[0]}"
+            # `attempt` returns the text of an exception.
+            texts = [f" {show(v)}" if isinstance(v, str) else "" for v in (x, y)]
+            return f"type: {path} is a {names[1]}{texts[1]} instead of a {names[0]}{texts[0]}"
         if path.count("[") > NESTING:
             return None
         if isinstance(x, self.numpy.ndarray):
@@ -279,11 +291,9 @@ class Comparison:
             if len(x) != len(y):
                 return f"length: {path} has {len(y)} items instead of {len(x)}"
             return self.first((f"{path}[{i}]", v, w) for i, (v, w) in enumerate(zip(x, y)))
-        if isinstance(x, str):
-            x, y = clean(x), clean(y)
-        if isinstance(x, (bytes, bytearray)):
+        if isinstance(x, (str, bytes, bytearray)):
             # Pickles have the names of modules in them.
-            y = y.replace(b"rustynumpy", b"numpy")
+            x, y = clean(x), clean(y)
         if isinstance(x, (int, str, bytes, bytearray, range, type(None))):
             if x != y:
                 return f"value: {path} is {show(y)} instead of {show(x)}"
@@ -362,7 +372,12 @@ class Comparison:
                 return f"strides: those of {path} are {y.strides} instead of {x.strides}"
         if x.flags.num != y.flags.num:
             return f"flags: those of {path} are {flags(y)} instead of {flags(x)} ({y.flags.num:#x}, {x.flags.num:#x})"
-        difference = self.elements(x.view(self.numpy.ndarray), y.view(self.port.ndarray), path)
+        if owner(x) != owner(y):
+            return f"base: the memory of {path} belongs to {owner(y)} instead of {owner(x)}"
+        # Once is enough for elements that are repeated by broadcasting.
+        once = tuple(slice(0, 1) if step == 0 else slice(None) for step in x.strides)
+        plain = x.view(self.numpy.ndarray), y.view(self.port.ndarray)
+        difference = self.elements(*(v[*once, ...] for v in plain), path)
         if difference is None and getattr(x, "__dict__", None):
             difference = self.values(dict(vars(x)), dict(vars(y)), f"vars({path})")
         return difference
@@ -459,6 +474,13 @@ def flags(array):
     return " ".join(name for name in names if array.flags[name]) or "none"
 
 
+def owner(array):
+    """What keeps the memory of an array alive."""
+    base = array.base
+    name = clean(f"{type(base).__module__}.{type(base).__qualname__}")
+    return f"{name} of shape {base.shape}" if hasattr(base, "shape") else name
+
+
 def representation(value):
     """What ``repr`` returns or raises. Some dates have no text, for example."""
     try:
@@ -475,7 +497,8 @@ def show(value, limit=300):
 def load(name):
     """Imports a package and those of its modules that it does not import itself."""
     package = importlib.import_module(name)
-    importlib.import_module(f"{name}.lib.recfunctions")
+    for module in ("lib.introspect", "lib.recfunctions", "testing.overrides"):
+        importlib.import_module(f"{name}.{module}")
     return package
 
 

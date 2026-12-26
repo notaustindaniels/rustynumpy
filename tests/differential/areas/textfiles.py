@@ -22,6 +22,8 @@ DTYPES = {
 }
 DELIMITERS = [None, None, ",", ",", ",", ";", "\t", " ", "|"]
 UNUSUAL_DELIMITERS = ["ab", "", "\n", "\u00e9"]
+# What decides which package does the work: arrays, or something wrong.
+LIKE = ["np.arange(2)", "np.zeros(2).view(Subclass)", "None", "5", "[1]"]
 
 
 class Table:
@@ -166,6 +168,7 @@ def loadtxt(rng):
         "encoding": (0.15, table.option(["None", "'latin1'", "'bytes'", "'utf-8'"], ["'utf-16'", "'nonsense'"])),
         "max_rows": (0.15, table.count(0, 1, 2, 3)),
         "quotechar": (0.02 if table.quote is None else 0.95, table.option([repr(table.quote)], ["''", "'ab'", "b'\"'"])),
+        "like": (0.02, rng.choice(LIKE)),
     }
     return f"np.loadtxt({table.source()}{v.keywords(rng, **options)})"
 
@@ -209,6 +212,7 @@ def genfromtxt(rng):
         "max_rows": (0.1, table.count(1, 2, 3)),
         "encoding": (0.15, table.option(["None", "'latin1'", "'bytes'", "'utf-8'"], ["'utf-16'", "'nonsense'"])),
         "ndmin": (0.12, table.option(["0", "1", "2", "2"], ["3"])),
+        "like": (0.02, rng.choice(LIKE)),
     }
     return f"np.genfromtxt({table.source()}{v.keywords(rng, **options)})"
 
@@ -292,13 +296,13 @@ UNUSUAL_BINARY = ["object", "'T'", "'S0'", "'S'", "'V'", "'(0,)i4'"]
 def fromstring(rng):
     if rng.random() < 0.7:
         text, arguments = numbers(rng)
-        count = v.mostly(rng, ["", "", "", ", count=2", ", count=-1"], [", count=0", ", count=100", ", count=-3"])
+        count = v.mostly(rng, ["", "", "", ", count=2", ", count=-1"], [", count=0", ", count=100", ", count=-3", f", like={rng.choice(LIKE)}"])
         return f"np.fromstring({text!r}{arguments}{count})" if rng.random() < 0.8 else f"np.fromstring({text.encode()!r}{arguments}{count})"
     data = rng.randbytes(rng.choice([0, 4, 8, 8, 16, 16, 24, 1, 17]))
     dtype = v.mostly(rng, BINARY, UNUSUAL_BINARY)
     if rng.random() < 0.1:
         return f"np.fromstring({data!r}, {dtype})"
-    count = v.mostly(rng, ["", "", "", ", count=1", ", count=-1"], [", count=0", ", count=100", ", count=-2"])
+    count = v.mostly(rng, ["", "", "", ", count=1", ", count=-1"], [", count=0", ", count=100", ", count=-2", f", like={rng.choice(LIKE)}"])
     offset = v.mostly(rng, ["", "", "", ", offset=8"], [", offset=1", ", offset=-1", ", offset=100"])
     buffer = v.mostly(rng, [repr(data), f"bytearray({data!r})", f"memoryview({data!r})"], ["np.arange(6)", "np.arange(6)[::2]", "'text'", "5", "None"])
     return f"np.frombuffer({buffer}, {dtype}{count}{offset})"
@@ -315,6 +319,7 @@ def fromfile(rng):
         rng,
         count=(0.3, v.mostly(rng, ["1", "2", "-1", "100"], ["0", "-5"])),
         offset=(0.02 if "sep=" in arguments else 0.2, v.mostly(rng, ["0", "1", "8"], ["-1", "100"])),
+        like=(0.02, rng.choice(LIKE)),
     )
     chosen = rng.random()
     if chosen < 0.5:

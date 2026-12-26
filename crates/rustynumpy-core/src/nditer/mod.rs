@@ -28,7 +28,7 @@ mod tests;
 
 pub use nested::{NestedAxes, nested_iters};
 
-use crate::alloc::Allocated;
+use crate::alloc::{Allocated, allocation_size};
 use crate::dims::Dims;
 use crate::dtype::{DType, ItemFlags, TypeNum};
 use crate::error::{Error, Result};
@@ -338,8 +338,16 @@ impl NdIter {
         }
     }
 
+    /// Whether an operand has no elements although there is something to iterate
+    /// over. It looks as if all of its elements were zero then, and what is written
+    /// to it is lost.
+    pub fn is_stand_in(&self, i: usize) -> bool {
+        self.state.is_replaced(i)
+    }
+
     /// An array with the elements of an operand and the axes of the iterator,
-    /// slowest first (`NpyIter_GetIterView`).
+    /// slowest first (`NpyIter_GetIterView`). The memory is that of the operand, or
+    /// that of the iterator if it is [a stand-in](Self::is_stand_in).
     pub fn iter_view(&self, i: usize) -> Result<RawArray> {
         let iter = &*self.state;
         let Some(Some(operand)) = iter.operands.get(i) else {
@@ -352,15 +360,12 @@ impl NdIter {
                 "cannot provide an iterator view when buffering is enabled",
             ));
         }
-        if operand.placeholder.is_some() {
-            return Err(Error::value(
-                "cannot provide an iterator view of an operand without elements",
-            ));
-        }
         let axes = (0..iter.ndim).rev();
         let shape: Dims = axes.clone().map(|axis| iter.axes.shape(axis)).collect();
         let strides: Dims = axes.map(|axis| iter.axes.strides(axis)[i]).collect();
         let dtype = operand.array.dtype.clone();
+        // The elements of an operand can come again and again.
+        allocation_size(&shape, dtype.itemsize())?;
         Ok(RawArray::new(
             iter.reset_ptrs[i],
             &shape,

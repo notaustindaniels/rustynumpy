@@ -2745,7 +2745,9 @@ fn strings_to_datetimes(
                 &generic, source, encoding, itemsize, count, &mut env,
             )?,
         };
-        cast_strings_to_datetime(&meta, source, encoding, itemsize, target, count, &mut env)?;
+        cast_strings_to_datetime(
+            &meta, source, encoding, itemsize, target, true, count, &mut env,
+        )?;
         Ok((meta, values))
     }
 }

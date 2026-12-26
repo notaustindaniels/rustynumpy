@@ -7,7 +7,7 @@ use super::wrap;
 use crate::iter::nditer;
 use crate::prelude::*;
 use crate::scalar::types::bool_singleton;
-use crate::support::binop::should_defer;
+use crate::support::binop::{class_among, should_defer};
 use crate::support::deprecated;
 use pyo3::basic::CompareOp;
 use pyo3::exceptions::PyTypeError;
@@ -93,7 +93,7 @@ fn new_result<'py>(a: &Arr<'py>, b: &Arr<'py>) -> PyResult<Arr<'py>> {
     let mut iter =
         unsafe { NdIter::new(&ops, flags, Order::Keep, Casting::No, options).or_raise()? };
     let result = iter.take_allocated(2).expect("an allocated operand");
-    nditer::output(a.py(), result, nditer::priority_class([a, b]).as_ref())
+    nditer::output(a.py(), result, class_among([a, b]).as_ref())
 }
 
 /// Fills a new bool array, which has no gaps.
@@ -149,17 +149,26 @@ fn compare_void<'py>(a: &Arr<'py>, b: &Arr<'py>, is_eq: bool) -> PyResult<Obj<'p
     let op = if is_eq { CompareOp::Eq } else { CompareOp::Ne };
     let mut result: Option<Obj<'py>> = None;
     for (field_a, field_b) in fields {
-        let equal = richcompare(
-            &field_view(a, field_a)?,
-            field_view(b, field_b)?.as_any(),
-            op,
-        )?;
+        let (x, y) = (field_view(a, field_a)?, field_view(b, field_b)?);
+        // The dtypes agree about the shapes of subarrays, but `np.matrix` gives views of more
+        // than two dimensions another shape.
+        let subarray_x = x.dims().iter().skip(a.ndim());
+        let subarray_y = y.dims().iter().skip(b.ndim());
+        if x.ndim() + b.ndim() != y.ndim() + a.ndim() || subarray_x.ne(subarray_y) {
+            return Err(PyTypeError::new_err(
+                "Cannot compare subarrays with different shapes. (unreachable error, please report to NumPy devs.)",
+            ));
+        }
+        let equal = richcompare(&x, y.as_any(), op)?;
         let equal = match equal.cast::<PyArray>() {
             // Every element of a subarray has to agree.
             Ok(array) if array.ndim() > ndim => {
                 let mut shape = Dims::from_slice(&array.dims()[..ndim]);
                 shape.push(array.dims()[ndim..].iter().product());
-                let flat = reshape_to_dims(array, &shape)?;
+                let flat = match array.ndim() == shape.len() {
+                    true => array.clone(),
+                    false => reshape_to_dims(array, &shape)?,
+                };
                 let kwargs = PyDict::new(py);
                 kwargs.set_item("dtype", PyDescr::builtin(py, TypeNum::Bool))?;
                 ufunc_of(py, combine).call_method("reduce", (flat, ndim), Some(&kwargs))?

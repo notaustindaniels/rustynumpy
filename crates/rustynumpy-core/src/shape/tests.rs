@@ -396,9 +396,7 @@ fn removed_and_added_axes() {
 fn strides_within_memory() {
     let owner = layout(&[2, 3, 4], &[96, 32, 8]);
     let part = owner.index_axis(0, 1);
-    let memory = memory_of(&owner, &part);
-    assert_eq!(memory, -96..96);
-    let change = |strides: &[isize]| message(with_strides(&part, strides, memory.clone()));
+    let change = |strides: &[isize]| message(with_strides(&part, strides, &owner, None));
     assert_eq!(change(&[32, 8]), "no error");
     assert_eq!(change(&[-48, 24]), "no error");
     let too_far = "Value: strides is not compatible with available memory";
@@ -409,11 +407,37 @@ fn strides_within_memory() {
         change(&[8]),
         "Value: strides must be  same length as shape (2)"
     );
+    // The owner may be a view of more memory.
+    assert!(with_strides(&part, &[-48, 32], &owner, Some(-96..104)).is_ok());
     // Without elements anything goes.
     let empty = layout(&[0, 3], &[24, 8]);
-    assert!(with_strides(&empty, &[1000, 1000], 0..0).is_ok());
+    assert!(with_strides(&empty, &[1000, 1000], &empty, None).is_ok());
     assert!(!strides_fit(&[0], &[8], 8, -10..-7));
     assert!(strides_fit(&[], &[], 8, 0..8) && !strides_fit(&[], &[], 8, 0..7));
+}
+
+#[test]
+fn strides_that_keep_references() {
+    let mut owner = layout(&[6], &[24]);
+    let fields = ["a", "b", "c"].map(|name| (name, DType::object()));
+    owner.dtype = DType::structured(fields, false).unwrap();
+    owner.flags = owner.flags | ArrayFlags::OWNDATA;
+    let mut field = layout(&[2, 2], &[72, 24]);
+    field.dtype = DType::object();
+    let change = |strides: &[isize]| message(with_strides(&field, strides, &owner, None));
+    assert_eq!(change(&[72, 24]), "no error");
+    assert_eq!(change(&[0, 48]), "no error");
+    let elsewhere = "Value: strides is not compatible with the references in memory";
+    assert_eq!(change(&[72, 8]), elsewhere);
+    // Of other memory nothing is known.
+    owner.flags = owner.flags.without(ArrayFlags::OWNDATA);
+    let change = |strides: &[isize]| message(with_strides(&field, strides, &owner, None));
+    assert_eq!(change(&[72, 24]), "no error");
+    assert_eq!(change(&[24, 24]), elsewhere);
+    // The flags that are not about the layout stay.
+    owner.flags = owner.flags | ArrayFlags::OWNDATA;
+    let changed = with_strides(&owner, &[0], &owner, None).unwrap();
+    assert!(changed.flags.contains(ArrayFlags::OWNDATA) && !changed.is_c_contiguous());
 }
 
 #[test]

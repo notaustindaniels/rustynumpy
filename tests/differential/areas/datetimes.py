@@ -138,8 +138,8 @@ def operand(rng, kinds, shape):
         return v.array(rng, rng.choice(v.INTEGERS + v.FLOATS + v.NUMBERS), v.broadcastable(rng, shape), 0.2)
     if rng.random() < 0.25:
         return scalar(rng, kind)
-    if rng.random() < 0.03:
-        return rng.choice(OBJECTS + ARRAYS)
+    if rng.random() < 0.05:
+        return rng.choice([rng.choice(OBJECTS + ARRAYS), repr(date(rng))])
     return array(rng, kind, v.broadcastable(rng, shape))
 
 
@@ -386,6 +386,23 @@ def printing(rng):
     return f"np.array2string({a}, formatter={formatter}, separator={rng.choice([', ', ' '])!r})"
 
 
+def local_time(rng):
+    """What depends on the time zone of the computer."""
+    zone = rng.choice(["EST5EDT,M3.2.0,M11.1.0", "CET-1CEST,M3.5.0,M10.5.0/3", "NPT-5:45", "X+12:34:56", "Europe/London", "UTC0", "X-24", ""])
+    a = v.mostly(rng, [array(rng, "M", v.shape(rng, rng.choice([0, 1]), 4)), scalar(rng, "M")], ["['2020', 'NaT']", "np.timedelta64(1)"])
+    options = v.keywords(
+        rng, unit=(0.5, v.mostly(rng, ["'auto'", repr(rng.choice(UNITS))], ["None"])), casting=(0.3, rng.choice(CASTING))
+    )
+    result = f"attempt(np.datetime_as_string, {a}, timezone='local'{options})"
+    if rng.random() < 0.15:
+        # Not the time, which passes.
+        result = f"attempt(np.datetime64, {rng.choice(['today', 'now', 'Today'])!r}, {rng.choice(['D', 'h', 'M', 'W', '5D', 'Y'])!r})"
+    return (
+        f"os.environ['TZ'] = {zone!r}\ntime.tzset()\nresult = {result}\n"
+        "del os.environ['TZ']\ntime.tzset()\nresult"
+    )
+
+
 ROLLS = """
     'raise' 'nat' 'forward' 'following' 'backward' 'preceding' 'modifiedfollowing' 'modifiedpreceding'
 """.split()
@@ -464,7 +481,7 @@ def business_days(rng):
 
 
 def case(rng):
-    makers = [construction, units, arithmetic, functions, casts, arange, printing, business_days]
-    text = rng.choices(makers, [5, 2, 5, 3, 5, 2, 4, 5])[0](rng)
-    imports = [name for name in ("datetime", "pickle", "copy") if f"{name}." in text.replace("np.datetime", "")]
+    makers = [construction, units, arithmetic, functions, casts, arange, printing, local_time, business_days]
+    text = rng.choices(makers, [5, 2, 5, 3, 5, 2, 4, 1, 5])[0](rng)
+    imports = [name for name in ("copy", "datetime", "os", "pickle", "time") if f"{name}." in text.replace("np.datetime", "")]
     return "".join(f"import {name}\n" for name in imports) + text

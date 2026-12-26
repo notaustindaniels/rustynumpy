@@ -118,7 +118,12 @@ impl<'a, A: Borrow<RawArray>> Concatenation<'a, A> {
 
     /// The dtype of a new result, for the `dtype` argument if there was one.
     pub fn dtype(&self, requested: Option<&DType>) -> Result<DType> {
-        concatenation_dtype(self.ops, requested)
+        match (self.arrays, requested) {
+            // Nothing is promoted for a single array, so that a Python number has the dtype of
+            // an array of it, which may be `uint64` or `object`.
+            ([array], None) => Ok(array.borrow().dtype.to_native()),
+            _ => concatenation_dtype(self.ops, requested),
+        }
     }
 
     /// The strides of a new result with elements of this size, which has the memory layout of
@@ -131,14 +136,36 @@ impl<'a, A: Borrow<RawArray>> Concatenation<'a, A> {
         strides_in_order(&self.shape, itemsize, &order)
     }
 
-    /// Copies the elements of all arrays to `out`, which has the right shape. It is up to the
-    /// host to warn about arrays that will not be writeable in future versions.
+    /// Whether [`Concatenation::run`] stays inside of a new result to which the host has given
+    /// another shape with the same size. If it does not, it is an error if one of the arrays
+    /// cannot be broadcast to its part.
+    pub fn fits(&self, out: &RawArray) -> Result<bool> {
+        let Some(axis) = self.axis else {
+            // The arrays can only be copied if the other axes have the length 1.
+            return Ok(out.ndim() > 0);
+        };
+        if out.shape.get(axis).is_some_and(|&n| self.shape[axis] <= n) {
+            return Ok(true);
+        }
+        for array in self.arrays {
+            let array = array.borrow();
+            let mut part = out.shape.clone();
+            if let Some(len) = part.get_mut(axis) {
+                *len = array.shape[axis];
+            }
+            array.broadcast_strides(&part)?;
+        }
+        Ok(false)
+    }
+
+    /// Copies the elements of all arrays to `out`, one after the other along the axis. It is up
+    /// to the host to warn about arrays that will not be writeable in future versions.
     ///
     /// # Safety
     /// The arrays must be readable. `out` must be writable if it says so, and its elements valid
-    /// or zeroed.
+    /// or zeroed. It has the right shape, or [`Concatenation::fits`].
     pub unsafe fn run(&self, out: &RawArray, casting: Casting) -> Result<()> {
-        debug_assert!(self.check_output(out).is_ok());
+        debug_assert!(self.check_output(out).is_ok() || self.fits(out).is_ok_and(|fits| fits));
         // This slides through the result.
         let mut window = out.clone();
         let axis = self.axis.unwrap_or(0);

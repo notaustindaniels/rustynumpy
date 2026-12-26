@@ -448,14 +448,14 @@ mod tests {
             title: None,
             title_key: TitleKey::None,
         };
-        let reversed = DType::structured_unchecked(vec![field("b", 2), field("a", 0)], 4, 1, false);
+        let reversed = DType::structured_at(vec![field("b", 2), field("a", 0)], 4, 1, false);
         let items = [(1i16, -2i16), (0, -2), (-300, 1)];
         let items: Vec<u8> = items
             .iter()
             .flat_map(|(a, b)| pair(a.swap_bytes(), b.swap_bytes()))
             .collect();
         assert_eq!(matrix(&reversed, &items), "=></<=</>>=");
-        let empty = DType::structured_unchecked(vec![], 4, 1, false);
+        let empty = DType::structured_at(vec![], 4, 1, false);
         assert_eq!(matrix(&empty, &items), "===/===/===");
     }
 

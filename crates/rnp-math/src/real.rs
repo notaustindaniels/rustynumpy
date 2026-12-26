@@ -288,7 +288,8 @@ pub fn ldexp_i64<T: Float>(x: T, e: i64) -> T {
 
 /// `np.frexp`: splits `x` into a mantissa in `[0.5, 1)` and a power of two.
 ///
-/// Zeros, infinities and NaN are returned unchanged with exponent 0, like glibc.
+/// Zeros, infinities and NaN are returned unchanged with exponent 0, like glibc. It adds
+/// them to themselves, which reports signalling NaNs.
 #[inline]
 pub fn frexp<T: Float>(x: T) -> (T, i32) {
     let exp_mask = 2 * T::EXPONENT_BIAS + 1;
@@ -296,7 +297,7 @@ pub fn frexp<T: Float>(x: T) -> (T, i32) {
     let (mut x, mut e) = (x, exponent(x));
     let mut adjust = 0;
     if e == exp_mask || x == T::ZERO {
-        return (x, 0);
+        return (x.opaque() + x, 0);
     }
     if e == 0 {
         // Subnormal: normalise by an exact multiplication. It would overflow for
@@ -415,16 +416,35 @@ pub fn minimum<T: Float>(a: T, b: T) -> T {
     if a.is_nan() || a < b { a } else { b }
 }
 
-/// `np.fmax`: the larger value, ignoring a NaN. Equal values give `b`.
+/// `np.fmax`: the larger value, ignoring a NaN if it is not a signalling one, as in glibc.
+/// Equal values give `b`.
 #[inline]
 pub fn fmax<T: Float>(a: T, b: T) -> T {
-    if b.is_nan() || a > b { a } else { b }
+    if is_signaling(a) || is_signaling(b) {
+        T::NAN
+    } else if b.is_nan() || a > b {
+        a
+    } else {
+        b
+    }
 }
 
-/// `np.fmin`: the smaller value, ignoring a NaN. Equal values give `b`.
+/// `np.fmin`: the smaller value, ignoring a NaN if it is not a signalling one, as in glibc.
+/// Equal values give `b`.
 #[inline]
 pub fn fmin<T: Float>(a: T, b: T) -> T {
-    if b.is_nan() || a < b { a } else { b }
+    if is_signaling(a) || is_signaling(b) {
+        T::NAN
+    } else if b.is_nan() || a < b {
+        a
+    } else {
+        b
+    }
+}
+
+#[inline]
+fn is_signaling<T: Float>(x: T) -> bool {
+    x.is_nan() && x.raw_bits() >> (T::SIGNIFICAND_BITS - 1) & 1 == 0
 }
 
 /// `np.clip` when at least one bound varies along the loop: `min` first, then
@@ -689,6 +709,18 @@ mod tests {
             assert_eq!(raised, flags, "exponent {exponent}");
         }
         assert_eq!(PowerKernel::for_exponent(NAN), PowerKernel::Pow);
+    }
+
+    #[test]
+    fn signalling_nan() {
+        const NAN: f64 = f64::NAN;
+        let signalling = f64::from_bits(0x7ff4 << 48);
+        assert_same(&[fmax(NAN, 1.0), fmin(1.0, NAN)], &[1.0; 2]);
+        assert_same(&[fmax(signalling, 1.0), fmin(1.0, signalling)], &[NAN; 2]);
+        for (x, flags) in [(NAN, FpFlags::NONE), (signalling, FpFlags::INVALID)] {
+            let ((mantissa, exponent), raised) = fpstatus::capture(|| frexp(x));
+            assert_eq!((mantissa.is_nan(), exponent, raised), (true, 0, flags));
+        }
     }
 
     /// `np.clip(x, min, max)` treats zeros differently if the bounds are scalars.

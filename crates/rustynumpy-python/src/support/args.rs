@@ -292,22 +292,14 @@ impl<'a, 'py> Args<'a, 'py> {
             .iter()
             .position(|name| name.starts_with('$'))
             .unwrap_or(N);
-        if given > npositional {
-            if npositional == 0 {
-                return Err(PyTypeError::new_err(format!(
-                    "{name} takes no positional arguments"
-                )));
-            }
-            return Err(PyTypeError::new_err(format!(
-                "{name} takes {} {npositional} positional argument{} ({given} given)",
-                if N > 0 { "at most" } else { "exactly" },
-                plural(npositional)
-            )));
-        }
+        // Python notices that there are too many positional arguments when it comes to the first
+        // parameter that must have a name.
+        let too_many = given > npositional;
+        let seen = if too_many { npositional } else { total };
         let names = || required.iter().chain(&optional).map(|name| bare(name));
         let mut out: SmallVec<[Option<&'a Obj<'py>>; 12]> = SmallVec::from_elem(None, total);
         let mut found = 0;
-        for (i, (slot, name)) in out.iter_mut().zip(names()).enumerate() {
+        for (i, (slot, name)) in out.iter_mut().zip(names()).enumerate().take(seen) {
             *slot = self.positional.get(i).or_else(|| {
                 let value = self.keyword(name);
                 found += value.is_some() as usize;
@@ -338,6 +330,16 @@ impl<'a, 'py> Args<'a, 'py> {
             std::array::from_fn(|i| out[i].ok_or_else(|| missing(i))),
             std::array::from_fn(|i| out[R + i]),
         )?;
+        if too_many {
+            return Err(PyTypeError::new_err(match npositional {
+                0 => format!("{name} takes no positional arguments"),
+                n => format!(
+                    "{name} takes {} {n} positional argument{} ({given} given)",
+                    if N > 0 { "at most" } else { "exactly" },
+                    plural(n)
+                ),
+            }));
+        }
         if found < self.values.len() {
             for (i, name) in names().take(given).enumerate() {
                 if self.keyword(name).is_some() {

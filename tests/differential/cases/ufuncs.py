@@ -22,12 +22,22 @@ CASES = [
     "f = np.frompyfunc(divmod, 2, 1)\na = np.array([1, 2, 3])\nf.at(a, [0, 1, 2], [1, 0, 1])",
     "f = np.frompyfunc(lambda x, y: 'a', 2, 1)\na = np.array([1, 2, 3])\nf.at(a, [0, 1], 1)",
     "a = np.array(['', '', ''], 'S')\nnp.add.at(a, [0, 1, 2], ['a', '\\xe4', '\\xfc'])",
+    # Signalling NaNs.
+    r"np.not_equal(np.frombuffer(b'\0\0\xa0\x7f' * 40, 'c8'), 0)",
+    r"np.logical_not(np.frombuffer(b'\0\0\xa0\x7f' * 20, 'f4'))",
+    r"np.logical_and(np.zeros(1, 'c8'), np.frombuffer(b'\0\0\xa0\x7f' * 2, 'c8'))",
+    r"np.less(1, np.frombuffer(b'\0\0\0\0\0\0\xa0\x7f', 'c8'))",
+    r"np.ceil(np.frombuffer(b'\0\x7d' * 20, 'f2'))",
+    r"np.frexp(np.frombuffer(b'\0\0\xa0\x7f' * 20, 'f4'))",
+    r"np.fmin(np.frombuffer(b'\0\0\xa0\x7f' * 20, 'f4'), 2)",
+    r"np.fmax(np.frombuffer(b'\0\0\xa0\x7f' * 20, 'f4')[::-1], 2)",
     # Errors of single elements, after which the others are calculated, or not.
     "a = np.array([1, 2, 3, 4], 'i4')\nnp.multiply.at(a, [0, 1, 2, 3], np.array(['3', 'b', 'a', '2'], 'T'))",
     "a = np.array([1, 2, 3, 4], 'i4')\nnp.multiply.at(a, [0, 1, 2, 3], ['3', 'b', 'a', '2'])",
     "a = np.array(['1', None, '3', None], np.dtypes.StringDType(na_object=None))\nnp.maximum.at(a, [0, 1, 2, 3], '2')",
     "a = np.arange(4)\nnp.power.at(a, [0, 1, 2, 3], [1, -1, 2, 3])",
-    "out = np.array([[b'a'], [b'b']])\nnp.power(True, [[2], [-1]], out=out)",
+    # NumPy copies a buffer to the output, of which it has only written the first element.
+    "attempt(np.power, True, [[2], [-1]], out=np.array([[b'a'], [b'b']]))",
     "out = np.array(4, 'u1')\nnp.multiply.reduce([4, 3], out=out, dtype=np.dtypes.StringDType)",
     # Comparisons of arrays that have no common dtype.
     "0.0 != np.asfortranarray([['N', 0], ['N', 0]])",
@@ -48,6 +58,9 @@ CASES = [
     "np.format_float_positional(np.bytes_())",
     "np.format_float_scientific(np.str_('1'))",
     "np.bytes_().__sizeof__()",
+    # A signalling NaN raises a flag where NumPy does not clear it.
+    "a = np.array([0x7FF0000000000001, 0], 'u8').view('c16')\na == a, a != a, np.logical_not(a), np.logical_and(a, a)",
+    "a = np.array([0x7FF0000000000001], 'u8').view('f8')\na == a, np.logical_not(a), np.logical_and(a, a), np.logical_xor(a, a)",
     # Arguments with integers.
     "np.nditer([1], buffersize=1.5)",
     "np.nditer([1], flags=['multi_index']).remove_axis(2**31)",

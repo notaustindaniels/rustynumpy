@@ -15,7 +15,7 @@ KNOWN = [
     ),
     (
         r"genfromtxt\(",
-        r"^dtype: .* instead of .*(float128|<f16)"
+        r"^dtype: .* instead of .*(float128|<f16)|^strides: "
         r"|^warnings: \[\('RuntimeWarning', 'overflow encountered in conversion from string'\)",
         "genfromtxt tries long double for numbers that Python does not understand",
     ),
@@ -25,7 +25,16 @@ KNOWN = [
         r"^error: ValueError: assignment destination is read-only",
         "NumPy writes to read-only arrays without dimensions",
     ),
-    (r"", r"instead of SystemError", "NumPy returns a result and an exception"),
+    (
+        r"",
+        r"instead of ['\"]?(SystemError|.* returned a result with an exception set)",
+        "NumPy returns a result and an exception",
+    ),
+    (
+        r"",
+        r"^value: .* is (np\.\w+\()?b?'<?r[a-z.]*'\)? instead of (np\.\w+\()?b?'<?n[a-z.]*'",
+        "the name of the package is not the same where a text is cut off",
+    ),
     (
         r"partition\(.*order=",
         r"^dtype: a\.dtype is .* instead of dtype\(\{'names'",
@@ -35,6 +44,11 @@ KNOWN = [
         r"np\.power.*-|-.*np\.power|\*\*=",
         r"^value: .* is (np\.(u?int\d+\(0\)|float\d+\(0\.0\)|False_)|'0') instead of",
         "after an error, NumPy leaves uninitialised memory in the output",
+    ),
+    (
+        r"fromstring\(.*count=",
+        r"^value: .* is np\.(\w+\((0|0\.0|0j)\)|False_) instead of",
+        "if there are not enough numbers, the rest is uninitialised memory in NumPy",
     ),
     (
         r"np\.(isfinite|isinf|isnan|signbit)\((.*out=|a\[)",
@@ -56,6 +70,22 @@ KNOWN = [
         r"^warnings: .*'invalid value encountered in (repr|str|<lambda>|_?func) \(vectorized\)'",
         "Python's repr of floats also looks at the unused half of a vector register",
     ),
+    # Indexing
+    (
+        r"(arange|tri|_indices)\(",
+        r"^error: ValueError: array is too big; .* maximum possible size\., but NumPy has a result",
+        "a length that does not fit into an integer is undefined in C and gives an empty array",
+    ),
+    (
+        r"\.flat\b",
+        r"(is (a builtins\.str )?['\"]|^error: )IndexError: index (\d+) is out of bounds for size \3\b",
+        "the current element of an iterator that is at the end is memory behind the array",
+    ),
+    (
+        r"diagonal\([^)]*-2147483648\)",
+        r"^shape: .* is \(.*0,?\) instead of ",
+        "the length of this diagonal overflows, and NumPy takes elements from outside of the array",
+    ),
     # Making arrays
     (
         r"(?s)(?=.*('[FAK]'|asfortranarray|require|\.T\b|transpose|swapaxes|moveaxis))"
@@ -73,6 +103,57 @@ KNOWN = [
         r"__array_struct__",
         r"^dtype: .*\.itemsize is \d+ instead of \d+ \(dtype\('[<>]U\d+'\), dtype\('[<>]U\d+'\)\)",
         "NumPy takes the bytes of text for characters, and reads what comes after the array",
+    ),
+    # Arrays
+    (
+        r"(?s)def __array_finalize__\(self, obj\):\s+__log__\.append",
+        r"^value: .*\[\d+\]\[2\]\[\d+\] is -?\d+ instead of -?\d+",
+        "while NumPy transposes an array, the new one has the strides of an array without gaps",
+    ),
+    (
+        r"(?s)(?=.*\('[^']+', ?[\d(])(?=.*(order=|, '[FAK]'|asfortran|moveaxis|transpose|\.T\b|\[::))",
+        r"^value: ",
+        "in Fortran order, NumPy writes elements of subarrays over each other, and not everywhere",
+    ),
+    (
+        r"\.resize\(.*-",
+        r"ValueError: '?negative dimensions not allowed'?(, but NumPy has a result$| instead of)",
+        "if there is a zero before it, NumPy accepts a negative length",
+    ),
+    (
+        r"repeat\(.*-(2 ?\*\* ?63|9223372036854775808)",
+        r"^error: ValueError: negative dimensions are not allowed, but NumPy has a result",
+        "NumPy multiplies with a negative number of repetitions, which can give zero",
+    ),
+    (
+        r"\(.*(offset=.*-\d|strides=)",
+        r"^error: TypeError: buffer is too small for requested array, but NumPy has a result",
+        "np.ndarray() accepts a negative offset, and any strides if the buffer is empty",
+    ),
+    (
+        r"ndarray\(.*2 ?\*\* ?63|\w+\(.*strides=.*2 ?\*\* ?63",
+        r"ValueError: '?strides is incompatible with shape of requested array and size of buffer",
+        "the product of the strides and the shape overflows in np.ndarray()",
+    ),
+    (
+        r"'O'|object|buf",
+        r"^error: ValueError: cannot create an OBJECT array from memory buffer, but NumPy has a result",
+        "np.ndarray() takes any bytes for references",
+    ),
+    (
+        r"np\.ndarray\b",
+        r"itemsize is \d+ instead of \d+ \(dtype\('<?[US]\d+'\), dtype\('<?[US]\d+'\)\)$",
+        "the name of the package in the text of a class is longer",
+    ),
+    (
+        r"np\.format_float_\w+\(.*trim=np\.",
+        r"^message: TypeError: .if supplied, trim must be .* found ` +<class '",
+        "the name of the package in the text of a class is longer",
+    ),
+    (
+        r"recarray|np\.rec",
+        r"^value: .* is .*dtype=\(numpy\.record, .* instead of .*dtype=\(numpy\.record, ",
+        "the name of the package is longer, so that lines are broken earlier",
     ),
     # Strings
     (
@@ -97,9 +178,10 @@ KNOWN = [
         "NumPy also shows the memory behind the string",
     ),
     (
-        r"(\w+)\.flat(\[\S+\])? = \1\b",
-        r"^(value|type): ",
-        "NumPy loses strings of StringDType that are copied onto themselves",
+        r"(?s)(?=.*('T'|StringDType))"
+        r"(?=.*(\b(\w+)(\.flat|\[[^\n]*\])+ (= \3\b|[-+*]= )|np\.(place|putmask)\((\w+), [^\n]*\b\7\b))",
+        r"^(value|type): .* instead of ''( |$)|int\(\) with base 10: ''$",
+        "NumPy loses short strings of StringDType that are copied onto themselves",
     ),
     (
         r"(?s)(?=.*(StringDType|'T'))(?=.*\.accumulate\((\w[^,()]*)(, [^()]*)?, out=\2\))",
@@ -107,9 +189,19 @@ KNOWN = [
         "NumPy loses strings of StringDType that are copied onto themselves",
     ),
     (
-        r"(?s)multiply\(.*2 \*\* 6[23]",
+        r"(?s)(StringDType|'T').*\bcum\w+\(.*\bout=a\b(?!\[)",
+        r"^value: ",
+        "the same happens to the first one if a running total is written to its input",
+    ),
+    (
+        r"(?s)multiply\(.*2 ?\*\* ?6[23]",
         r"^value: out\[.*\] is .* instead of ''( |$)",
         "NumPy removes the old string of an output before it allocates memory for the new one",
+    ),
+    (
+        r"(?s)(?=.*argsort\(.*axis=None)(?=.*(StringDType|'T'))",
+        r"^value: the result",
+        "NumPy looks for the strings of a flattened copy in the memory of the original",
     ),
     (
         r"(?s)(?=.*na_object)(?=.*(unique_values|sorted=False))",

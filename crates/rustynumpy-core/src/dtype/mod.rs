@@ -667,11 +667,16 @@ impl DType {
         DType::from_descr(self.to_descr())
     }
 
-    /// Same dtype with another element size, for the flexible types.
+    /// Same dtype with another element size, for strings and raw bytes.
+    ///
+    /// # Panics
+    /// If the elements can only have the size that they have.
     pub fn with_itemsize(&self, itemsize: usize) -> DType {
         if self.itemsize() == itemsize {
             return self.clone();
         }
+        let is_flexible = self.num().is_flexible() && matches!(self.0.detail, Detail::Plain);
+        assert!(is_flexible, "the size of {self:?} is fixed");
         let mut descr = self.to_descr();
         descr.itemsize = itemsize;
         DType::from_descr(descr)
@@ -702,9 +707,15 @@ impl DType {
         DType::from_descr(descr)
     }
 
+    /// Same dtype with another alignment. It only gets lower for subarrays, which are never the
+    /// dtype of an array, since loops rely on that of the type.
     pub fn with_alignment(&self, alignment: usize) -> DType {
+        let least = match self.has_subarray() {
+            true => 1,
+            false => self.alignment(),
+        };
         let mut descr = self.to_descr();
-        descr.alignment = alignment;
+        descr.alignment = alignment.max(least);
         DType::from_descr(descr)
     }
 

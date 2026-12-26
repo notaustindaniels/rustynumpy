@@ -365,6 +365,36 @@ def internal(rng):
     return f"np._core.umath.{name}({a}{second}{out})"
 
 
+def long_strings(rng):
+    """Searches in long strings, which have algorithms of their own, best tested with repetitions."""
+
+    def repeated(length):
+        words = rng.sample(["a", "b", "ab", "aab", "abc", "\xe9a", "a" * rng.randint(3, 60) + "b"], rng.choice([1, 2, 2, 3]))
+        return " + ".join(f"{word!r} * {rng.randint(1, max(length // len(word), 1))}" for word in words)
+
+    kind = rng.choice("SUT")
+    # NumPy makes mistakes in strings of dtype U that have more than 2500 characters.
+    length = rng.choice([100, 800] if kind == "U" else [100, 3000, 3000, 10000, 40000])
+    lines = [f"text = {repeated(length)}"]
+    if rng.random() < 0.7:
+        # A part of the text, or almost one.
+        start, size = rng.randint(0, length // 2), rng.choice([1, 5, 6, 60, 100, 101, 300, 1500, length // 2])
+        part = f"text[{start}:{start + size}]"
+        part = rng.choice([part, part, f"{part} + 'a'", f"{part} + 'c'", f"'b' + {part}", f"{part}[:-1] + 'a' + {part}"])
+    else:
+        part = repeated(rng.choice([10, 100, 1000]))
+    lines.append(f"part = {part}")
+    convert = ".encode('latin-1')" if kind == "S" else ""
+    a = f"np.array([text{convert}, ('x' + text[::-1]){convert}], {kind!r})"
+    b = f"np.array(part{convert}, {kind!r})"
+    name = rng.choice([*SEARCHES, "find", "rfind", "count", "replace", *PARTITIONS, "split"])
+    more = f", {rng.randint(-length, length)}" if name in SEARCHES and rng.random() < 0.3 else ""
+    if name == "replace":
+        more = f", {rng.choice(['x', 'xyz', ''])!r}{convert}"
+    module = "char" if name == "split" else "strings"
+    return "\n".join([*lines, f"np.{module}.{name}({a}, {b}{more})"])
+
+
 def case(rng):
-    make = rng.choices([function, ufunc, chararray, internal], [10, 5, 5, 2])[0]
+    make = rng.choices([function, ufunc, chararray, long_strings, internal], [20, 10, 10, 1, 4])[0]
     return make(rng)

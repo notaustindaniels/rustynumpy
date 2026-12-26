@@ -11,7 +11,7 @@ use super::{
     OrRaiseRandom, any_of, bitgens, c_integer, class_attributes, class_doc, docs, document,
     document_attributes, dtype_of, elements, finish_functions, legacy, np,
 };
-use crate::array::assign::copy_array;
+use crate::array::assign::assign_array;
 use crate::array::ctors::{as_array_of, ensure_array, new_copy};
 use crate::descr::construct;
 use crate::prelude::*;
@@ -654,7 +654,7 @@ fn permuted<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
         } else {
             let copy = new_copy(&out, Order::C)?;
             shuffle(copy.call_method1("ravel", ("K",))?)?;
-            copy_array(&out, &copy)?;
+            assign_array(&out, &copy.raw(), None, Casting::Unsafe)?;
         }
         return Ok(out.into_any());
     };
