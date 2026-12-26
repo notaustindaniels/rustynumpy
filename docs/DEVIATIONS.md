@@ -24,6 +24,10 @@ purpose.
   `exp`, `sin`, `power` and others with a library of Intel (SVML), whose results differ in
   the last one to four bits from those that NumPy itself has on other processors. The port
   always gives the latter.
+* **`reduce` and `reduceat` of `arctan2`, `power` and `ldexp` on processors with AVX-512.**
+  There, NumPy leaves out most of the numbers: `np.arctan2.reduce([3., 1., 4., 1., 5.])` is
+  `arctan2(3, 5)`. The port gives the same result on all processors, which is that of NumPy
+  without AVX-512.
 * **Which NaN** the result is if two operands are NaN: their signs and spare bits, which
   `np.signbit` shows, may be those of the other operand.
 * **Linear algebra agrees up to rounding.** The order of the additions is not always that of
@@ -175,6 +179,9 @@ The port raises an exception or returns something sensible instead.
   `class Length(Named, np.float64)`. Like in NumPy, their `dtype` is `object`, but there
   `item`, `astype`, `sum`, `copy` and many others crash, because they take the number for a
   reference to an object.
+* If an operation fails that has to convert its operands, such as `c **= b` with different types
+  of integers and a negative number in `b`, there can be zeros in its output. In NumPy, there
+  can be anything that was in the memory before.
 
 NumPy's other mistakes are repeated if somebody could rely on them, for example that
 `np.lexsort` reverses the characters of byte-swapped strings.
@@ -190,6 +197,8 @@ NumPy's other mistakes are repeated if somebody could rely on them, for example 
   is going to have. In NumPy, they are those of an array without gaps.
 * If several comparisons or additions of an object array fail, only the first exception is
   raised, and the loop stops there. NumPy may go on.
+* `np.nditer` holds no references to the Python objects of its dtypes, which only
+  `sys.getrefcount` shows.
 * Names and titles of fields are always plain `str` objects. NumPy keeps those of subclasses,
   such as `np.str_('x')` from an array of names, and shows them like that, also if a field
   that is asked for does not exist. They cannot have a surrogate without its partner in them,

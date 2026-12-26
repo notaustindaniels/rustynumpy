@@ -48,11 +48,13 @@ Intel for `tan`, `arcsin`, `arctan2`, `cbrt`, `expm1`, `log1p` and `power`. The 
 
 ```rust
 use rustynumpy as np;
-use rustynumpy::prelude::*;
 
-let a = np::arange(12)?.reshape((3, 4))?;
-let b = &a * 0.5 + 1;
-println!("{}", b.mean(np::axis(0).keepdims(true))?); // [[3.  3.5 4.  4.5]]
+fn main() -> np::Result<()> {
+    let a = np::arange(12)?.reshape((3, 4))?;
+    let b = &a * 0.5 + 1;
+    println!("{}", b.mean(np::axis(0).keepdims(true))?); // [[3.  3.5 4.  4.5]]
+    Ok(())
+}
 ```
 
 The crate has the functions of NumPy in safe Rust, with the same dtypes, results and error
