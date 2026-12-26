@@ -181,8 +181,8 @@ where
     #[inline(always)]
     fn is_kept(&self, x: S::Part) -> bool {
         // The longdouble types do not get this exemption, neither as source nor as target.
-        if has_nonfinite(self.from) && !x.float().is_finite() {
-            return has_nonfinite(self.to);
+        if !x.float().is_finite() {
+            return has_nonfinite(self.from) && has_nonfinite(self.to);
         }
         if D::TYPE == TypeNum::Half {
             // The largest number is 65504, but NumPy looks for 65500.
@@ -295,9 +295,17 @@ mod tests {
     use crate::transfer::{Request, find};
     use fpstatus::FpFlags;
 
-    /// What `np.array([value]).astype(dst, casting="same_value")` gives.
+    /// What `np.array([value]).astype(to, casting="same_value")` gives.
     fn cast<S: Element, D: Element + Default>(value: S, to: TypeNum) -> Result<D> {
-        let (src, dst) = (DType::of::<S>(), DType::builtin(to));
+        cast_from(S::TYPE, value, to)
+    }
+
+    fn cast_from<S: Element, D: Element + Default>(
+        from: TypeNum,
+        value: S,
+        to: TypeNum,
+    ) -> Result<D> {
+        let (src, dst) = (DType::builtin(from), DType::builtin(to));
         let transfer = find(&Request {
             same_value: true,
             ..Request::new(&src, &dst)
@@ -329,6 +337,25 @@ mod tests {
         check(Bool(1), TypeNum::Byte, 1i8);
         // Whatever its bytes are.
         check(Bool(7), TypeNum::Half, f16::from_f32(1.0));
+    }
+
+    #[test]
+    fn long_doubles_have_to_be_finite() {
+        use TypeNum::*;
+        for (from, to) in [
+            (LongDouble, Float),
+            (LongDouble, Double),
+            (CLongDouble, LongDouble),
+        ] {
+            let value = |re| c128 { re, im: 0.0 };
+            for number in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
+                assert!(
+                    cast_from::<_, f64>(from, value(number), to).is_err(),
+                    "{from:?}"
+                );
+            }
+            assert!(cast_from::<_, f64>(from, value(1.5), to).is_ok());
+        }
     }
 
     #[test]

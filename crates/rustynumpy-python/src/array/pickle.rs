@@ -43,7 +43,8 @@ pub fn reduce<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
 /// `ndarray.__reduce_ex__(protocol)`. From protocol 5 on the memory of the array is
 /// not copied if possible.
 pub fn reduce_ex<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    let [protocol] = args.exactly("ndarray.__reduce_ex__")?;
+    args.no_keywords("ndarray.__reduce_ex__")?;
+    let [protocol] = args.exactly("")?;
     let protocol = parsed_int(protocol)?;
     let dtype = slf.dtype();
     if protocol >= 5

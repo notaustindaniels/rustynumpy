@@ -1,6 +1,6 @@
 //! Methods and attributes of array scalars (`scalartypes.c.src`).
 
-use super::api::{Number, data_of, descr_of, from_memory, number_of, unwrap_0d};
+use super::api::{Number, data_of, descr_of, from_memory, number_of, unwrap_0d, value_descr};
 use super::{COMPLEX_FLOATING, VoidScalarObject, typenum_of};
 use crate::array::ctors::{from_scalar, new_copy};
 use crate::array::{self, ARRAY_TYPE, element};
@@ -401,7 +401,7 @@ pub fn reduce<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let py = slf.py();
     args.no_keywords("generic.__reduce__")?;
     let scalar = imported!(py, "._core._multiarray_umath", "scalar")?;
-    let descr = descr_of(slf)?;
+    let descr = value_descr(slf)?;
     let dtype = descr.dtype();
     let value = if dtype.flags().contains(ItemFlags::LIST_PICKLE) {
         from_scalar(slf, None)?.into_any()

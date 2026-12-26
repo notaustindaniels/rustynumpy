@@ -28,8 +28,17 @@ CASES = [
     "d = np.dtype('V8', copy=True)\nd.__setstate__((3, '|', (np.dtype('i4'), 2.5), None, None, 8, 1, 0))",
     "d = np.dtype('O', copy=True)\nd.__setstate__(('|', None, None, -1, -1))\n(d, d.flags)",
     "import pickle\nd = np.dtype((('M8[s]', 0), 1))\nd = pickle.loads(pickle.dumps(d))\n(d.shape, d.itemsize)",
+    "d = np.dtype('V8', copy=True)\nd.__setstate__((3, '|', (np.dtype('i4'), [2]), None, None, 8, 1, 0))",
+    # Classes that extend the type of a scalar and have another base before it.
+    "class M(float):\n    pass\nclass A(M, np.float64):\n    pass\nnp.dtype(A), np.array(A(1.5))",
+    "class M(str):\n    pass\nclass A(M, np.str_):\n    pass\nnp.dtype(A), np.array(A('ab'))",
+    "class M:\n    pass\nclass A(M, np.float32):\n    pass\na = A(1.5)\na.dtype, a.itemsize, np.array([a]), a + np.int64(1)",
+    "np.clongdouble(1, 2)",
+    "np.longdouble(b'1\\x002') == 1  # exact",
+    "np.array(np.inf, 'g').astype('f4', casting='same_value')",
     # Relations between dtypes.
     "np.can_cast('i4', 'i8', casting='same_value')",
+    "np._core._multiarray_umath._is_view_safe_cast('i4', 'i4')",
     "np.result_type(3)",
     "np.result_type(np.dtype('i4'), np.dtype('i4'), np.dtype('i4')) is np.dtype('i4')",
     "list(np._core.numerictypes.sctypeDict)[:20]",
@@ -61,6 +70,7 @@ CASES = [
     "import pickle\npickle.loads(pickle.dumps(np.zeros((2, 3), 'V0')))",
     "import pickle\npickle.loads(pickle.dumps(np.zeros(2, '>M8[s]'))).dtype.byteorder",
     "import pickle\npickle.loads(pickle.dumps(np.zeros(2, ('>f4', [('a', 'i2'), ('b', 'i2')]))))",
+    "np.arange(3).__reduce_ex__()",
     # Array protocols.
     "memoryview(np.zeros((2, 0, 3), 'i4')).strides",
     "np.array(['ab', 'c']).__array_struct__",

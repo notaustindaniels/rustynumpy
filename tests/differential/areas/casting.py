@@ -79,7 +79,9 @@ BYTE_ORDERS = "S < > = | big little native N I swap L".split()
 
 
 def dtypes(rng):
-    kinds = {made: 25, attributes: 20, reordered: 10, used: 15, compared: 22, unpickled: 3, other_dtypes: 5}
+    kinds = {
+        made: 25, attributes: 20, reordered: 10, used: 15, compared: 22, unpickled: 3, other_dtypes: 5, with_mixin: 3,
+    }  # fmt: skip
     [make] = rng.choices(list(kinds), kinds.values())
     return make(rng)
 
@@ -166,6 +168,51 @@ def other_dtypes(rng):
         f"np.dtype[{rng.choice(['np.float64', 'int, float', '()', '(int,)'])}]",
         f"np.dtype({arguments})",
     ])
+
+
+# Classes that extend the type of a scalar and have another base before or after it. If it is
+# before, the scalars count as objects. Without integers and bytes, for which NumPy crashes.
+WITH_MIXIN = [
+    f"class M:\n    pass\nclass A({bases}):\n    pass\n"
+    for name in ("float64", "float32", "complex128", "str_", "datetime64", "void")
+    for bases in (f"M, np.{name}", f"np.{name}, M")
+] + [
+    f"class M({base}):\n    pass\nclass A(M, np.{name}):\n    pass\n"
+    for base, name in [("float", "float64"), ("complex", "complex128"), ("str", "str_"), ("bytes", "bytes_")]
+]
+
+
+def with_mixin(rng):
+    """Questions about a class that extends the type of a scalar, and about its instances."""
+    definition = rng.choice(WITH_MIXIN)
+    if "bytes_" in definition or "void" in definition:
+        value = "b'12'"
+    else:
+        value = "'2000'" if "datetime64" in definition else "2"
+    use = rng.choice([
+        "np.dtype(A)",
+        "np.zeros(2, A)",
+        "np.arange(3).astype(A)",
+        "np.can_cast(A, 'f8'), np.can_cast('S2', A)",
+        "np.result_type(A, 'f4')",
+        "np.issubdtype(A, np.inexact)",
+        "np.dtype([('a', A), ('b', 'i4')])",
+        "np.dtype((A, 2))",
+        "a.dtype, a.itemsize, a.nbytes",
+        "np.array(a)",
+        "np.array([a, a])",
+        "np.array([[a], [1]])",
+        "np.array([a], 'f8')",
+        "np.array([a, 'b'], 'S')",
+        "np.result_type(a, 'f4')",
+        "np.min_scalar_type(a)",
+        "np.full(2, a)",
+        "np.isscalar(a)",
+        "np.zeros(1, 'f4') + a",
+        "np.float32(1) + a, a + np.float32(1)",
+        "np.array([a]) == a",
+    ])
+    return f"{definition}a = A({value})\n{use}"
 
 
 # What `__setstate__` does not expect, for all parts of a state.
@@ -364,7 +411,7 @@ def anything(rng):
     if chosen < 0.35:
         return v.number(rng)
     if chosen < 0.55:
-        text = rng.choice(NUMBERS_AS_TEXT)
+        text = v.text_of_number(rng) if rng.random() < 0.2 else rng.choice(NUMBERS_AS_TEXT)
         return repr(text if chosen < 0.5 else text.encode())
     return rng.choice(ANYTHING)
 
@@ -391,10 +438,11 @@ def source(rng, shape):
         items = ", ".join(elements() for _ in range(math.prod(shape)))
         return v.laid_out(rng, f"np.fromiter([{items}], 'O').reshape({shape})", shape)
     # More often than not all of them can become numbers.
-    texts = rng.choice([v.WORDS, NUMBERS_AS_TEXT, INTEGERS_AS_TEXT, INTEGERS_AS_TEXT])
+    limits = [v.text_of_number(rng) for _ in range(4)]
+    texts = rng.choice([v.WORDS, NUMBERS_AS_TEXT, INTEGERS_AS_TEXT, INTEGERS_AS_TEXT, limits])
     convert = str.encode if dtype[0] == "S" else str
     if dtype[0] in "SU":
-        dtype = rng.choice([v.swapped(rng, dtype), dtype[0] + "20", dtype[0]])
+        dtype = dtype[0] if texts is limits else rng.choice([v.swapped(rng, dtype), dtype[0] + "20", dtype[0]])
     items = v.nested(rng, shape, lambda: repr(convert(rng.choice(texts))))
     return v.laid_out(rng, f"np.array({items}, {dtype!r})", shape, bytewise=dtype != "T")
 
@@ -424,7 +472,9 @@ def target_dtype(rng):
 
 
 def casts(rng):
-    kinds = {astype: 70, copyto: 20, other_casts: 6, long_casts: 2, overlapping: 2, windows: 2}
+    kinds = {
+        astype: 70, copyto: 20, other_casts: 6, long_casts: 2, overlapping: 2, windows: 2, long_doubles: 3,
+    }  # fmt: skip
     [make] = rng.choices(list(kinds), kinds.values())
     return make(rng)
 
@@ -511,6 +561,61 @@ def long_casts(rng):
     kind = rng.choice(["i4", "f4", "f8", "c8", "S3", "S4", "U2", "T", "O", "M8[s]", "m8[ns]", "?", "u1"])
     b, part = rng.choice([(n, ""), (n, ""), (2 * n, "[::2]"), (n, "[::-1]")])
     return f"b = np.zeros({b}, {v.swapped(rng, kind)!r})\nb{part}[...] = {a}\nb"
+
+
+# Numbers with few digits, also as text, which every type for floating-point numbers can hold or
+# rounds to the same number.
+SHORT_NUMBERS = ["0", "-0.0", "1", "1.5", "-2.25", "3", "100", "-129", "255", "np.nan", "np.inf", "-np.inf"]
+LONG_NUMBERS = ["65504", "65520", "2.0**-24", "2.0**-149", "2.0**31", "-(2.0**63)", "2.0**64", "1e300", "-1e-300"]
+
+
+def long_doubles(rng):
+    """Uses of long double that must not show that it is as large and as precise as `double`.
+
+    `known.py` tolerates less in code with the comment `# exact`.
+    """
+    g = v.swapped(rng, rng.choice(["f8", "c16"])).replace("f8", "g").replace("c16", "G")
+    number = lambda: rng.choice([*SHORT_NUMBERS, *LONG_NUMBERS])
+    numbers = f"[{', '.join(number() for _ in range(rng.randint(0, 3)))}]"
+    if g[-1] == "G" and rng.random() < 0.5:
+        numbers += " + [1j, complex(-1.5, np.inf)]"
+    short = f"[{', '.join(rng.choices(SHORT_NUMBERS, k=2))}]"
+    shape = v.shape(rng, 1)
+    other = rng.choice(["?", *v.FLOATS, *v.COMPLEX, "O", "i4,f8", "M8[s]", "m8[D]"])
+    # Neither `f8` nor a complex type, which makes `np.promote_types` look for the next size.
+    different = rng.choice([*v.INTEGERS, "?", "f2", "f4", *v.OTHERS])
+    text = rng.choice(["S", "U", "S3", "U9", "T"])
+    in_range = [text for text in ANYTHING if text != "10**400"]
+    value = rng.choice([*in_range, *SHORT_NUMBERS, *map(repr, INTEGERS_AS_TEXT)])
+    options = v.keywords(rng, casting=(0.3, casting(rng)), order=(0.1, order(rng)))
+    a = f"np.array({numbers}, {g!r})"
+    return rng.choice([
+        f"{a}.astype({other!r}{options})",
+        f"np.array({rng.choice(['[0, 1, 100, -3]', '[1.5, 2.25]', '7'])}, {g!r}).astype({rng.choice(v.INTEGERS)!r}{options})",
+        f"np.array({short}, {g!r}).astype({text!r}{options})",
+        f"np.array({short}, {text!r}).astype({g!r}{options}).astype('c16')",
+        f"np.array({numbers}, 'c16').astype({other!r}).astype({g!r}{options}).astype('c16')",
+        f"{v.array(rng, rng.choice([*v.NUMBERS, 'O', 'S3']), shape)}.astype({g!r}{options}).astype('c16')",
+        f"a = np.zeros(2, {g!r})\na[...] = {value}\na.astype('c16')",
+        f"a = np.zeros(3, {rng.choice([*v.FLOATS, *v.COMPLEX, 'O'])!r})\nnp.copyto(a, np.array({number()}, {g!r}))\na",
+        f"np.dtype({g!r}).type({value}) == 1",
+        f"np.can_cast({g!r}, {different!r}, {casting(rng)})",
+        f"np.can_cast({different!r}, {g!r}, {casting(rng)})",
+        f"np.promote_types({g!r}, {different!r}).char",
+        f"np.result_type({g!r}, {rng.choice(v.INTEGERS)!r}, {rng.choice(SHORT_NUMBERS)}).char",
+        f"np.min_scalar_type(np.array({number()}, {g!r})).char",
+        f"np.array([np.longdouble({number()}), {number()}]).astype('c16')",
+        f"np.array([({number()}, 2)], [('a', {g!r}), ('b', 'i2')]).astype([('a', 'c8'), ('b', {g!r})])['b'].astype('c16')",
+        f"np.full({shape}, {number()}, {g!r}).astype('c16')",
+        f"np.fromiter({numbers}, {g!r}).astype('c16')",
+        f"np.arange({rng.choice(['3', '1, 7, 2', '0, 2, 0.5', '-1.5, 4'])}, dtype={g!r}).astype('c16')",
+        f"np.linspace(0, {rng.choice(['1, 5', '-3, 4', '8, 9'])}, dtype={g!r}).astype('c16')",
+        f"np.frombuffer({a}.tobytes(), {g!r}).astype('c16')",
+        f"import pickle\npickle.loads(pickle.dumps({a}, {rng.randint(0, 5)})).astype('c16')",
+        f"np.array(memoryview({a})).astype('c16')",
+        f"{a}.byteswap().view({g!r}).byteswap(True).astype('c16')",
+        f"[complex(x) for x in {a}.tolist()]",
+    ]) + "\n# exact"
 
 
 SAME_SIZE = [

@@ -709,7 +709,7 @@ pub fn from_scalar<'py>(obj: &Obj<'py>, dtype: Option<&DType>) -> PyResult<Arr<'
     if dtype.is_none() && scalar::api::is_void_view(obj) {
         return scalar::api::view_void(obj);
     }
-    let own = scalar::api::descr_of(obj)?;
+    let own = scalar::api::value_descr(obj)?;
     // Empty strings leave their only byte alone.
     let zeroed = own.dtype().itemsize() == 0;
     let array = allocate(

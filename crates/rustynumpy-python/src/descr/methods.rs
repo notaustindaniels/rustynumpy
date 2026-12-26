@@ -1,6 +1,6 @@
 //! Methods and attributes of `dtype` objects (`descriptor.c`, `hashdescr.c`).
 
-use super::construct::{from_object, title_from_object};
+use super::construct::{from_object, is_tuple_of_integers, title_from_object};
 use super::{HostData, PyDescr};
 use crate::array::element::na_object as na_object_of;
 use crate::prelude::*;
@@ -803,8 +803,8 @@ fn unpickle_subarray(subarray: &Obj<'_>) -> PyResult<DType> {
     let shape: Dims = if unsafe { ffi::PyNumber_Check(shape.as_ptr()) } != 0 {
         let n = shape.py().get_type::<PyInt>().call1((shape,))?;
         Dims::from_slice(&[n.extract()?])
-    } else if let Ok(shape) = shape.extract::<Vec<isize>>() {
-        Dims::from_vec(shape)
+    } else if is_tuple_of_integers(&shape) {
+        Dims::from_vec(shape.extract()?)
     } else {
         return Err(bad_state("incorrect subarray shape in __setstate__"));
     };

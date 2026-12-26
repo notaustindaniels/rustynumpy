@@ -430,11 +430,15 @@ pub fn longdouble_from_bytes(text: &[u8]) -> LongDoubleResult {
 
 /// How NumPy converts a `str` to `np.longdouble`.  See [`longdouble_from_bytes`].
 ///
-/// Surrogates, which Python cannot encode, are not numbers and rejected as such.
+/// Surrogates, which Python cannot encode, are not numbers and rejected as such. Characters
+/// beyond the last one are encoded to four bytes, none of which can be decoded for the message.
 pub fn longdouble_from_ucs4(text: &[u32]) -> LongDoubleResult {
     let text: String = text
         .iter()
-        .map(|&ch| char::from_u32(ch).unwrap_or(char::REPLACEMENT_CHARACTER))
+        .flat_map(|&ch| match char::from_u32(ch) {
+            Some(ch) => std::iter::repeat_n(ch, 1),
+            None => std::iter::repeat_n(char::REPLACEMENT_CHARACTER, 4),
+        })
         .collect();
     longdouble_from_bytes(text.as_bytes())
 }
@@ -734,6 +738,12 @@ mod tests {
             );
         }
         assert!(longdouble_from_ucs4(&[0xd800]).is_err());
+        assert_eq!(
+            longdouble_from_ucs4(&[0x11_0000, 0x31])
+                .unwrap_err()
+                .message(),
+            "invalid literal for long double: \u{fffd}\u{fffd}\u{fffd}\u{fffd}1"
+        );
         assert!(longdouble_from_ucs4(&ucs4("\u{661}")).is_err());
     }
 

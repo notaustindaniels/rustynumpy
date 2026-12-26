@@ -12,6 +12,7 @@ use pyo3::exceptions::{PyMemoryError, PyOverflowError, PyValueError};
 use pyo3::types::{PyComplex, PyFloat, PyInt};
 use rustynumpy_core::dtype::Detail;
 use rustynumpy_core::format::parse::numpyos::ascii_strtold;
+use rustynumpy_core::format::parse::python::longdouble_from_bytes;
 use rustynumpy_core::math::fpstatus::FpFlags;
 use rustynumpy_core::math::{c64, c128, f16};
 use rustynumpy_core::raw::StridedLoop;
@@ -586,34 +587,31 @@ unsafe fn retry_with_scalar(dtype: &DType, obj: &Obj<'_>, data: *mut u8) -> PyRe
 /// `string_to_long_double`
 fn as_long_double(obj: &Obj<'_>) -> PyResult<f64> {
     let py = obj.py();
-    let parse = |text: &str, overflow: &str| -> PyResult<Option<f64>> {
-        let parsed = ascii_strtold(text.as_bytes());
-        if parsed.range_error {
-            runtime_warning(py, overflow)?;
-        }
-        Ok((parsed.len > 0 && parsed.len == text.len()).then_some(parsed.value))
-    };
     if obj.is_instance_of::<PyInt>() && !obj.is_instance_of::<PyBool>() {
         let digits = py
             .get_type::<PyInt>()
             .call_method1("__repr__", (obj,))?
             .str()?;
-        let value = parse(
-            digits.to_str()?,
-            "overflow encountered in conversion from python long",
-        )?;
-        return Ok(value.expect("digits are a number"));
+        let parsed = ascii_strtold(digits.to_str()?.as_bytes());
+        if parsed.range_error {
+            runtime_warning(py, "overflow encountered in conversion from python long")?;
+        }
+        return Ok(parsed.value);
     }
-    let text = if obj.is_instance_of::<PyBytes>() {
-        decode(obj, c"latin-1")?
-    } else if obj.is_instance_of::<PyString>() {
-        obj.clone()
+    let text = if let Ok(bytes) = obj.cast::<PyBytes>() {
+        bytes.as_bytes()
+    } else if let Ok(text) = obj.cast::<PyString>() {
+        text.to_str()?.as_bytes()
     } else {
         return as_f64(obj);
     };
-    let text = text.cast::<PyString>()?.to_str()?;
-    parse(text, "overflow encountered in conversion from string")?
-        .ok_or_else(|| PyValueError::new_err(format!("invalid literal for long double: {text}")))
+    let (value, range_error) = longdouble_from_bytes(text)
+        .map_err(Error::from)
+        .or_raise()?;
+    if range_error {
+        runtime_warning(py, "overflow encountered in conversion from string")?;
+    }
+    Ok(value)
 }
 
 unsafe fn set_bytes(dtype: &DType, obj: &Obj<'_>, data: *mut u8) -> PyResult<()> {

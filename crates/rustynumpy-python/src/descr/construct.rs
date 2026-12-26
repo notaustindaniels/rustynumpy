@@ -1,6 +1,7 @@
 //! Creating dtypes from Python objects (`descriptor.c`).
 
 use super::{AbstractClass, DT_LEGACY, HostData, class_of_object, class_storage};
+use crate::array::coercion::class_of_type;
 use crate::prelude::*;
 use crate::scalar;
 use crate::support::attr::is_unbound;
@@ -225,17 +226,15 @@ pub fn from_scalar_type<'py>(ty: &Bound<'py, PyType>) -> PyResult<Descr<'py>> {
             &host.attach(DType::builtin_ref(TypeNum::Void)),
         ));
     }
-    // Other subclasses are treated like the class they derive from.
-    let mro = ty.mro();
-    if mro.len() < 2 {
-        return Ok(PyDescr::builtin(py, TypeNum::Object));
+    // Other subclasses are treated like the class they derive from. If they have several bases,
+    // this can be one of Python's types.
+    if let Some(Some(class)) = class_of_type(ptr) {
+        return Ok(PyDescr::builtin(py, class.default_num()));
     }
-    let parent = mro.get_item(1)?.cast_into::<PyType>()?;
-    // SAFETY: valid types.
-    if unsafe { ffi::PyType_IsSubtype(parent.as_type_ptr(), scalar::GENERIC.as_ptr()) } == 0 {
-        return Ok(PyDescr::builtin(py, TypeNum::Object));
+    match ty.mro().iter().nth(1) {
+        Some(parent) => from_scalar_type(parent.cast::<PyType>()?),
+        None => Ok(PyDescr::builtin(py, TypeNum::Object)),
     }
-    from_scalar_type(&parent)
 }
 
 /// Names of types that `np.dtype` accepts, set by `_core.numerictypes`.
@@ -320,6 +319,17 @@ fn is_integer_scalar(obj: &Obj<'_>) -> bool {
     unsafe { ffi::PyObject_TypeCheck(obj.as_ptr(), scalar::INTEGER.as_ptr()) != 0 }
 }
 
+/// `PyArray_IsIntegerScalar`
+fn is_integer(obj: &Obj<'_>) -> bool {
+    obj.is_instance_of::<PyInt>() || is_integer_scalar(obj)
+}
+
+/// `_is_tuple_of_integers`
+pub fn is_tuple_of_integers(obj: &Obj<'_>) -> bool {
+    obj.cast::<PyTuple>()
+        .is_ok_and(|tuple| tuple.iter().all(|item| is_integer(&item)))
+}
+
 /// `_convert_from_tuple`
 fn from_tuple<'py>(tuple: &Bound<'py, PyTuple>, align: bool) -> PyResult<Descr<'py>> {
     let py = tuple.py();
@@ -401,12 +411,7 @@ fn merge_metadata(metadata: &Obj<'_>, new: &Obj<'_>) -> PyResult<()> {
 /// (`_try_convert_from_inherit_tuple`). `None` if the second item is a shape.
 fn from_inherit_tuple<'py>(base: &Descr<'py>, value: &Obj<'py>) -> PyResult<Option<Descr<'py>>> {
     let py = base.py();
-    let is_integer = |obj: &Obj<'_>| obj.is_instance_of::<PyInt>() || is_integer_scalar(obj);
-    if is_integer(value)
-        || value
-            .cast::<PyTuple>()
-            .is_ok_and(|t| t.iter().all(|item| is_integer(&item)))
-    {
+    if is_integer(value) || is_tuple_of_integers(value) {
         return Ok(None);
     }
     let Ok(other) = from_object(value, false) else {

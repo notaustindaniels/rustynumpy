@@ -146,6 +146,10 @@ The port raises an exception or returns something sensible instead.
 * Short strings of `StringDType` do not become empty when they are copied onto themselves, for
   example by `a[[0]] = a[0]`.
 * Dates and times with a unit cannot be assigned to `arr.flat` if those in `arr` have none.
+* Scalars have working methods if their class has another base before that of NumPy, as in
+  `class Length(Named, np.float64)`. Like in NumPy, their `dtype` is `object`, but there
+  `item`, `astype`, `sum`, `copy` and many others crash, because they take the number for a
+  reference to an object.
 
 NumPy's other mistakes are repeated if somebody could rely on them, for example that
 `np.lexsort` reverses the characters of byte-swapped strings.

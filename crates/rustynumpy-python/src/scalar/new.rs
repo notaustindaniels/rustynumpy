@@ -97,7 +97,8 @@ fn scalar_of<'py>(
         return Ok(scalar);
     }
     let complex;
-    let value = if num.is_complex() {
+    // Only these two were given a constructor for the parts.
+    let value = if matches!(num, TypeNum::CFloat | TypeNum::CDouble) {
         let ([], [real, imag]) = args.parse_c("", [], ["", ""])?;
         match (real, imag) {
             (Some(real), Some(imag)) => {

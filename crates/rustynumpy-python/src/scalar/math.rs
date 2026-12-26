@@ -4,7 +4,7 @@
 //! Two numbers of the same type, or of types that convert safely, are computed
 //! with directly. Everything else goes through the ufuncs.
 
-use super::api::{Number, number_of};
+use super::api::{Number, dtype_num, number_of};
 use super::methods::{Path, operation_path, part_type};
 use super::types::bool_singleton;
 use super::{GENERIC, ScalarObject, builtin_type, is_scalar, typenum_of, value};
@@ -497,7 +497,9 @@ fn convert<K: Kind>(obj: &Obj<'_>) -> PyResult<(Conversion<K::Value>, bool)> {
     let Some(num) = typenum_of(obj) else {
         return Ok((Generic, true));
     };
-    let Some(number) = number_of(obj, num) else {
+    // A scalar can count as an object in spite of its value.
+    let number = (dtype_num(obj)? == num).then(|| number_of(obj, num));
+    let Some(number) = number.flatten() else {
         return Ok((Generic, true));
     };
     let conversion = if can_cast_safely(num, K::NUM) {

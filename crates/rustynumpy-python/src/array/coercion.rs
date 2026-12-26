@@ -25,7 +25,7 @@ use std::collections::VecDeque;
 /// The class for exact Python types, and for the exact types of array scalars.
 /// `Some(None)` stands for types that are known not to be scalars.
 #[inline]
-fn class_of_type(ty: *mut ffi::PyTypeObject) -> Option<Option<DTypeClass>> {
+pub fn class_of_type(ty: *mut ffi::PyTypeObject) -> Option<Option<DTypeClass>> {
     if ty == &raw mut ffi::PyFloat_Type {
         return Some(Some(DTypeClass::PyFloat));
     }
@@ -104,9 +104,7 @@ fn discover_class(
         return Ok(class);
     }
     if scalar::is_scalar(obj) {
-        return Ok(Some(DTypeClass::Num(
-            scalar::api::descr_of(obj)?.dtype().num(),
-        )));
+        return Ok(Some(DTypeClass::Num(scalar::api::dtype_num(obj)?)));
     }
     if !discovering {
         return Ok(None);

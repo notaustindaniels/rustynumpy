@@ -290,6 +290,25 @@ def element(rng, dtype):
     raise ValueError(f"no elements for {dtype}")
 
 
+def text_of_number(rng):
+    """The text of a floating-point or complex number, often with many digits or out of range."""
+    digits = lambda *lengths: "".join(rng.choices("0123456789", k=rng.choice(lengths)))
+    whole = digits(0, 1, 1, 1, 2, 5, 17, 20, 30, 310)
+    fraction = "." + "0" * rng.choice([0, 0, 1, 5, 300]) + digits(1, 3, 16, 25) if rng.random() < 0.5 else ""
+    # Next to the limits of half, single and double precision, and to those of the conversion.
+    size = abs(rng.choice([0, 0, 5, 38, 45, 308, 323, 340, 400, 512]) + rng.randint(-12, 12))
+    exponent = f"{rng.choice('eE')}{rng.choice(['', '+', '-', '-'])}{size}" if rng.random() < 0.7 else ""
+    text = f"{rng.choice(['', '', '-', '+'])}{whole or '0'}{fraction}{exponent}"
+    chosen = rng.random()
+    if chosen < 0.1:
+        return f" {text}\t"
+    if chosen < 0.15:
+        return text.translate({ord("0") + i: 0x660 + i for i in range(10)})
+    if chosen < 0.25:
+        return rng.choice(["{0}+{1}j", "({0}-{1}j)", "{0}j"]).format(text, digits(1, 3) + exponent)
+    return text
+
+
 def nested(rng, shape, element):
     """Nested lists with results of a function."""
     if not shape:

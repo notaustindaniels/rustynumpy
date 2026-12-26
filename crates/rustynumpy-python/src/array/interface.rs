@@ -160,7 +160,7 @@ pub fn scalar_struct<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
 pub fn scalar_interface<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
     let data = scalar::api::data_of(slf)?;
     describe(
-        &scalar::api::descr_of(slf)?,
+        &scalar::api::value_descr(slf)?,
         (data as usize, true),
         PyTuple::empty(slf.py()).into_any(),
         &[],

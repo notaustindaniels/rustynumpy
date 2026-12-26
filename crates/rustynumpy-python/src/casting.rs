@@ -216,10 +216,15 @@ pub fn result_type<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'
 
 /// `_is_view_safe_cast(from, to)`
 pub fn is_view_safe_cast<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    let ([from, to], []) = args.parse_required("_is_view_safe_cast", ["", ""], [])?;
+    args.no_keywords(full_name!("._core._multiarray_umath._is_view_safe_cast"))?;
+    let [from, to] = args.positional else {
+        return Err(PyTypeError::new_err(
+            "_is_view_safe_cast() takes exactly two arguments",
+        ));
+    };
     let (Ok(from), Ok(to)) = (from.cast::<PyDescr>(), to.cast::<PyDescr>()) else {
         return Err(PyTypeError::new_err(
-            "both arguments must be dtype instances",
+            "_is_view_safe_cast() arguments must be dtype instances",
         ));
     };
     Ok(

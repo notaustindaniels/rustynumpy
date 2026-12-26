@@ -7,12 +7,12 @@ hide whatever they match.
 
 import re
 
+LONG_DOUBLES = r"(longdouble|longcomplex|clongdouble|float128|complex256|'[<>=|]?[gG]'|c32|f16\b)"
+
 KNOWN = [
-    (
-        r"longdouble|longcomplex|clongdouble|float128|complex256|'[<>=|]?[gG]'|c32|f16\b",
-        r"",
-        "long double is the same as double",
-    ),
+    # The comment `# exact` is for code in which the size and the precision make no difference.
+    (r"(?s)^(?!.*# exact).*" + LONG_DOUBLES, r"^(?!error|message)", "long double is the same as double"),
+    (LONG_DOUBLES, r"float128|complex256|f16|c32", "long double has the name of double"),
     (
         r"genfromtxt\(",
         r"^dtype: .* instead of .*(float128|<f16)|^strides: "
@@ -128,6 +128,11 @@ KNOWN = [
         "NumPy goes back to the first element before it converts a value, or the bounds of a slice",
     ),
     # Making arrays
+    (
+        r"(?s)rational.*\.byteswap\(",
+        r"^value: .* is rational\(.*\) instead of rational\(",
+        "NumPy's test type for rational numbers does not swap bytes in place",
+    ),
     (
         r"(?s)(?=.*('[FAK]'|asfortranarray|require|\.T\b|transpose|swapaxes|moveaxis))"
         r"(?=.*(astype\(|dtype=|, )(np\.dtype\()?"

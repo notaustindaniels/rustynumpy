@@ -130,12 +130,43 @@ unsafe fn new_void<'py>(
     }
 }
 
-/// The dtype of an array scalar (`PyArray_DescrFromScalar`).
+/// The type number of the dtype of an array scalar. Unlike for [`typenum_of`], it is the first
+/// base that counts for a subclass: with a mixin class before the scalar type it is an object
+/// like any other.
+pub fn dtype_num(obj: &Obj<'_>) -> PyResult<TypeNum> {
+    let ty = obj.get_type();
+    match exact_typenum(ty.as_type_ptr()) {
+        Some(num) => Ok(num),
+        None => Ok(crate::descr::construct::from_scalar_type(&ty)?
+            .dtype()
+            .num()),
+    }
+}
+
+/// The dtype of an array scalar (`PyArray_DescrFromScalar`), see [`dtype_num`].
 pub fn descr_of<'py>(obj: &Obj<'py>) -> PyResult<Descr<'py>> {
-    let py = obj.py();
+    // SAFETY: only types that derive from those with a layout of their own have their numbers.
+    unsafe { descr_with_num(obj, dtype_num(obj)?) }
+}
+
+/// The dtype of the value that an array scalar holds, whatever [`descr_of`] says.
+///
+/// NumPy always asks for the latter. It crashes when a mixin class makes it copy the value of a
+/// scalar as if it was a reference to an object.
+pub fn value_descr<'py>(obj: &Obj<'py>) -> PyResult<Descr<'py>> {
     let num = typenum_of(obj)
         .ok_or_else(|| pyo3::exceptions::PyTypeError::new_err("expected an array scalar"))?;
-    // SAFETY: the type number determines the layout.
+    // SAFETY: an instance of the scalar type with this number.
+    unsafe { descr_with_num(obj, num) }
+}
+
+/// The dtype of an array scalar if its type number is known.
+///
+/// # Safety
+/// The object must have the layout of the scalar type if that is flexible or has a unit.
+unsafe fn descr_with_num<'py>(obj: &Obj<'py>, num: TypeNum) -> PyResult<Descr<'py>> {
+    let py = obj.py();
+    // SAFETY: guaranteed by the caller.
     unsafe {
         let dtype = match num {
             TypeNum::Void => {
@@ -160,9 +191,9 @@ pub fn descr_of<'py>(obj: &Obj<'py>) -> PyResult<Descr<'py>> {
 /// (`PyArray_ScalarAsCtype`, but for every type).
 ///
 /// # Safety
-/// `dst` must be a writable, valid or zeroed element of `descr_of(obj)`'s dtype.
+/// `dst` must be a writable, valid or zeroed element of `value_descr(obj)`'s dtype.
 pub unsafe fn write_value(obj: &Obj<'_>, dst: *mut u8) -> PyResult<()> {
-    let descr = descr_of(obj)?;
+    let descr = value_descr(obj)?;
     let dtype = descr.dtype();
     match dtype.num() {
         // SAFETY: guaranteed by the caller.
