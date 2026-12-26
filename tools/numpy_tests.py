@@ -309,6 +309,11 @@ class Outcome(NamedTuple):
         """Also if that is not what the test suite expects."""
         return self.kind in ("passed", "xpassed")
 
+    @property
+    def fails(self):
+        """Not if the test suite skips it or expects that."""
+        return not self.passes and self.kind not in ("skipped", "xfailed")
+
 
 class Results:
     """The outcomes of a suite: a dictionary by test for each file. An outcome for
@@ -365,6 +370,14 @@ class Results:
                     actual = other.outcome(file, test)
                     if not actual.passes:
                         yield file, test, actual
+
+    def new_failures(self, other):
+        """Yields the same for the tests that fail there and do not exist here: with
+        another system or Python, some tests have other names."""
+        for file, tests in self.files.items():
+            for test, outcome in other.files.get(file, {}).items():
+                if test and test not in tests and outcome.fails:
+                    yield file, test, outcome
 
     def seconds(self, file):
         return sum(outcome.seconds for outcome in self.files.get(file, {}).values())
@@ -571,17 +584,18 @@ def is_worse(file, tests, expected, is_other_system):
     """Whether one of the tests of a file does not pass, but does with NumPy. Those of
     what is left out do not count. On another system than that of the baseline, nor do
     those that NumPy's tests skip or expect to fail there."""
-    passing = {
-        test for test, outcome in expected.items() if outcome.kind == "passed" and not left_out(file, test)
-    }
+
+    def counts(test, outcome):
+        if left_out(file, test):
+            return False
+        if test in expected:
+            is_bad = outcome.fails if is_other_system else not outcome.passes
+            return is_bad and expected[test].kind == "passed"
+        return outcome.fails
+
     if "" in tests:
-        return bool(passing)
-    return any(
-        test in passing
-        and not outcome.passes
-        and not (is_other_system and outcome.kind in ("skipped", "xfailed"))
-        for test, outcome in tests.items()
-    )
+        return any(outcome.kind == "passed" and not left_out(file, test) for test, outcome in expected.items())
+    return any(counts(test, outcome) for test, outcome in tests.items())
 
 
 def select(files, patterns):
@@ -649,7 +663,7 @@ def show_progress(finished_files, total):
 def compare(options):
     baseline, results = Results.load(options.baseline), Results.load(options.outcomes)
     baseline.files = {file: baseline.files[file] for file in select(baseline.files, options.tests)}
-    failures = list(baseline.failures(results))
+    failures = [*baseline.failures(results), *baseline.new_failures(results)]
     if options.all:
         show_tests(failures)
         return

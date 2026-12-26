@@ -144,7 +144,7 @@ mod tests {
                 smallest_for(70000u32),
                 smallest_for(1u8)
             ],
-            *b"LIB"
+            [TypeNum::UINT64, TypeNum::UINT32, TypeNum::UByte].map(TypeNum::char)
         );
         assert_eq!(
             [1.0f64, 65000.0, -1e30, 1e300, f64::NAN, f64::INFINITY].map(smallest_for),

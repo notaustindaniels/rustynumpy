@@ -251,3 +251,16 @@ def test_running_again(suite):
     assert suite.kinds(other) == {"test": "passed"}
     status, output = suite.tool("run", "--fresh", other)
     assert status == 0 and suite.kinds(file) == {}
+
+
+def test_unknown_tests(suite):
+    """Tests that the baseline does not know, since they have other names on this system."""
+    content = "import pytest\ndef test(): pass\ndef test_skip(): pytest.skip()\n"
+    suite.write("tests/test_a.py", content, ["test", "test_other"])
+    status, output = suite.tool("run")
+    assert status == 0 and "50.00 % pass here: 1 passed, 1 missing" in output
+    suite.write("tests/test_a.py", f"{content}def test_new(): assert 0\n", ["test", "test_other"])
+    status, output = suite.tool("run")
+    assert status == 1 and "50.00 % pass here: 1 passed, 1 missing" in output
+    status, output = suite.tool("compare", "--all")
+    assert "failed  tests/test_a.py::test_new\n" in output and "test_skip" not in output

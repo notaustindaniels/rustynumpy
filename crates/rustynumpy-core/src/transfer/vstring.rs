@@ -549,7 +549,7 @@ impl Convert for FromBool {
 #[cfg(test)]
 mod tests {
     use crate::alloc::Allocated;
-    use crate::dtype::ByteOrderChange;
+    use crate::dtype::{ByteOrderChange, LONG_IS_64};
     use crate::error::ErrorKind;
     use crate::flags::{Casting, Order};
     use crate::raw::RawArray;
@@ -805,7 +805,11 @@ mod tests {
                 "5000000000",
                 DType::of::<u32>(),
                 Overflow,
-                "Integer 5000000000 is out of bounds for unsigned int",
+                if LONG_IS_64 {
+                    "Integer 5000000000 is out of bounds for unsigned int"
+                } else {
+                    "Integer 5000000000 is out of bounds for unsigned long"
+                },
             ),
             (
                 "1.5",

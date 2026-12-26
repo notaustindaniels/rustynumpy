@@ -291,7 +291,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dtype::DType;
+    use crate::dtype::{DType, LONG_IS_64};
     use crate::transfer::{Request, find};
     use fpstatus::FpFlags;
 
@@ -420,9 +420,10 @@ mod tests {
                 format!("could not cast 'same_value' {names}")
             );
         }
-        check(300i32, TypeNum::Byte, "int to byte");
-        check(-1i32, TypeNum::UInt, "int to uint");
-        check((1i32 << 24) + 1, TypeNum::Float, "int to float");
+        let int = if LONG_IS_64 { "int" } else { "long" };
+        check(300i32, TypeNum::Byte, &format!("{int} to byte"));
+        check(-1i32, TypeNum::UInt, &format!("{int} to uint"));
+        check((1i32 << 24) + 1, TypeNum::Float, &format!("{int} to float"));
         check(1.5f64, TypeNum::Int, "double to int");
         check(1e10f64, TypeNum::Int, "double to int");
         check(0.1f64, TypeNum::Float, "double to float");
@@ -431,7 +432,11 @@ mod tests {
         check(65500.0f64, TypeNum::Half, "double to half");
         check(f16::from_f32(-0.0), TypeNum::Int, "half to int");
         check(f64::NAN, TypeNum::LongDouble, "double to longdouble");
-        check((1i32 << 24) + 1, TypeNum::CFloat, "int to cfloat");
+        check(
+            (1i32 << 24) + 1,
+            TypeNum::CFloat,
+            &format!("{int} to cfloat"),
+        );
         check(Bool(7), TypeNum::Byte, "bool to byte");
         let z = c128 { re: 1.0, im: -0.0 };
         check(z, TypeNum::Half, "cdouble to half: imag is not 0");

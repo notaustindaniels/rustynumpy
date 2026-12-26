@@ -6,7 +6,7 @@
 use super::copy::{MIN_FILL, are_disjoint, copy_bytes, copy_swapped, fill, order_unit, swap_unit};
 use super::numcast::{self, CastTo, Unaligned};
 use super::{BLOCK, LoopFlags, Request, Transfer, same_value};
-use crate::dtype::{TypeNum, same_representation};
+use crate::dtype::{LONG_IS_64, TypeNum, same_representation};
 use crate::element::Element;
 use crate::error::Result;
 use crate::warn::{WarningKind, warn};
@@ -57,6 +57,12 @@ pub(super) fn find(request: &Request<'_>) -> Result<Box<dyn Transfer>> {
 /// alignment; `aligned` says which of NumPy's loops it stands for.
 pub(super) fn numeric(src: TypeNum, dst: TypeNum, aligned: bool) -> Box<dyn Transfer> {
     use TypeNum::*;
+    // The two have the same elements on Windows.
+    let dst = if dst == ULong && !LONG_IS_64 {
+        UInt
+    } else {
+        dst
+    };
     match (src, dst) {
         // NumPy rounds these to single precision first.
         (LongDouble, Half) => Numeric::<numcast::LongDouble, f16>::boxed(),

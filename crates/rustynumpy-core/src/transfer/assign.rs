@@ -620,6 +620,7 @@ fn sort_by_stride(axes: &mut [(isize, isize)]) {
 mod tests {
     use super::*;
     use crate::Element;
+    use crate::dtype::LONG_IS_64;
 
     fn view<T: Element>(data: &mut [T], shape: &[isize]) -> RawArray {
         RawArray::contiguous(data.as_mut_ptr().cast(), shape, DType::of::<T>(), true)
@@ -743,9 +744,10 @@ mod tests {
         let (dst, src) = (view(&mut a, &[3]), view(&mut b, &[3]));
         // SAFETY: valid arrays.
         let error = unsafe { assign_array(&dst, &src, None, Casting::SameValue) }.unwrap_err();
+        let int = if LONG_IS_64 { "int" } else { "long" };
         assert_eq!(
             error.to_string(),
-            "could not cast 'same_value' double to int"
+            format!("could not cast 'same_value' double to {int}")
         );
         assert_eq!(a, [1, 2, 0]);
     }

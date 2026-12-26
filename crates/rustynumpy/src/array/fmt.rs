@@ -84,8 +84,9 @@ pub(crate) fn describe(dtype: &engine::DType) -> ap::DType {
         T::CFloat => N::Complex64,
         T::CDouble => N::Complex128,
         T::CLongDouble => N::CLongDouble,
-        num if num == T::INT32 => N::Int32,
-        num if num == T::UINT32 => N::UInt32,
+        // On Windows, there are two types with 32 bits, and `long` is `np.int32`.
+        num if num == T::Int || num == T::INT32 => N::Int32,
+        num if num == T::UInt || num == T::UINT32 => N::UInt32,
         num if num == T::INT64 => N::Int64,
         num if num == T::UINT64 => N::UInt64,
         num if num.is_unsigned() => N::ULongLong,

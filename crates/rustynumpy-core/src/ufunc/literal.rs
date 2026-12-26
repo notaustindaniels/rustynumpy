@@ -553,11 +553,11 @@ mod tests {
                 .to_owned()
         };
         assert_eq!(
-            message(Literal::float(f64::NAN), Long),
+            message(Literal::float(f64::NAN), TypeNum::INT64),
             "cannot convert float NaN to integer"
         );
         assert_eq!(
-            message(Literal::float(f64::INFINITY), Long),
+            message(Literal::float(f64::INFINITY), TypeNum::INT64),
             "cannot convert float infinity to integer"
         );
         assert_eq!(

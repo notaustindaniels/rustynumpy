@@ -16,6 +16,9 @@ fn operand(text: &str) -> OperandSpec {
 fn class(text: &str) -> Option<DTypeClass> {
     match text {
         "-" => None,
+        // In the table, a `long` has 64 bits.
+        "l" => Some(DTypeClass::Num(TypeNum::INT64)),
+        "L" => Some(DTypeClass::Num(TypeNum::UINT64)),
         text => Some(DTypeClass::Num(dt(text).num())),
     }
 }
