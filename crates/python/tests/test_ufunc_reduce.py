@@ -125,7 +125,6 @@ np.logical_or.reduce([[1,0],[0,0]])
 np.logical_or.reduce([[1,0],[0,0]],axis=None)
 np.logical_and.reduce([1.5,1])
 
-# late: needs W-strings
 np.add.reduce('ab')
 np.add.reduce([1,'a'])
 

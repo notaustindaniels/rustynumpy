@@ -19,7 +19,7 @@ pub fn percent_format(fmt: &str, args: &[FormatArg]) -> Result<String> {
 
 /// [`percent_format`] on code points, for text with lone surrogates.
 pub fn percent_format_u32(fmt: &[u32], args: &[FormatArg]) -> Result<Vec<u32>> {
-    Ok(format(fmt, args)?.into_code_points())
+    format(fmt, args)?.into_code_points()
 }
 
 /// One conversion: `%[flags][width][.precision][length]type`
@@ -177,7 +177,7 @@ fn convert(out: &mut Text, spec: &Conversion, arg: &FormatArg, end: usize) -> Re
                 _ => {
                     let mut repr = Text::default();
                     arg.write_repr(&mut repr)?;
-                    for c in repr.into_code_points() {
+                    for c in repr.into_code_points()? {
                         if c < 0x80 { text.0.push(c as u8) } else { push_escape(&mut text.0, c) }
                     }
                 }
@@ -252,6 +252,7 @@ fn write_padded(out: &mut Text, spec: &Conversion, text: &Text, numeric: bool) -
     let padding = spec.width.saturating_sub(len + sign.is_some() as usize + prefix.len());
     // Zeros go between sign and digits, spaces in front of the sign.
     let zeros = numeric && spec.zero && !spec.left;
+    reserve(&mut out.0, padding.saturating_add(text.0.len() + 1))?;
     if !zeros && !spec.left {
         out.fill(' ' as u32, padding)?;
     }
@@ -282,6 +283,9 @@ fn write_integer(out: &mut Text, spec: &Conversion, kind: u8, arg: &FormatArg) -
             bail!(Type, "%{} format: {wanted} is required, not {}", kind as char, arg.type_name())
         }
     };
+    if spec.precision.is_some_and(|precision| precision > i32::MAX as usize - 3) {
+        bail!(Overflow, "precision too large");
+    }
     let (base, prefix): (u32, &[u8]) = match kind {
         b'o' => (8, b"0o"),
         b'x' => (16, b"0x"),

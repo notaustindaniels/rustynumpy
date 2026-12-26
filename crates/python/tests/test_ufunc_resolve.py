@@ -83,7 +83,6 @@ c=np.add._resolve_dtypes_and_context((d('i4'),d('f4'),None))[1];; np.add._get_st
 c=np.add._resolve_dtypes_and_context((d('i4'),d('f4'),None))[1];; np.add._get_strided_loop(c,fixed_strides=(1,2,True))
 c=np.add._resolve_dtypes_and_context((d('i4'),d('f4'),None))[1];; np.add._get_strided_loop(c,(1,2,3))
 
-# late: needs W-strings
 np.add.resolve_dtypes((d('S4'),d('S5'),None))
 
 # late: needs W-datetime

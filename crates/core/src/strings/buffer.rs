@@ -199,6 +199,19 @@ pub fn is_ascii_space(code: u32) -> bool {
     matches!(code, 0x20 | 0x09..=0x0d)
 }
 
+/// Number of bytes up to the last one that is not 0.
+#[inline]
+fn size_without_nuls(mut bytes: &[u8]) -> usize {
+    while let Some((rest, last)) = bytes.split_last_chunk::<8>() {
+        let last = u64::from_le_bytes(*last);
+        if last != 0 {
+            return bytes.len() - last.leading_zeros() as usize / 8;
+        }
+        bytes = rest;
+    }
+    bytes.iter().rposition(|&b| b != 0).map_or(0, |i| i + 1)
+}
+
 /// A string to read: a cursor with an end.
 ///
 /// It holds a raw pointer because array operands may share memory with the
@@ -268,8 +281,10 @@ impl<'a, E: Encoding> Buffer<'a, E> {
         if !E::FIXED {
             return *self;
         }
-        let len = self.units().iter().rposition(|&c| c != E::Unit::NUL).map_or(0, |i| i + 1);
-        Buffer { len, ..*self }
+        let size = size_of::<E::Unit>();
+        // SAFETY: the memory of the units, which have no padding.
+        let bytes = unsafe { std::slice::from_raw_parts(self.ptr.cast::<u8>(), self.len * size) };
+        Buffer { len: size_without_nuls(bytes).div_ceil(size), ..*self }
     }
 
     /// Length of the text in characters, as `np.strings.str_len` counts them.

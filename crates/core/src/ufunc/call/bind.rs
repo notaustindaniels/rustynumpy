@@ -156,6 +156,8 @@ impl UFunc {
         };
         if std::ptr::fn_addr_eq(def.resolve, simple)
             && args.iter().all(|a| !matches!(a, ArgSpec::Dtype(d) if !is_plain(d)))
+            // A signature can ask for strings of numbers, whose length is not known yet.
+            && !def.types.iter().any(|class| class.is_parametric())
         {
             for ((arg, class), fixed) in args[..self.nin].iter().zip(&def.types).zip(&signature) {
                 numbers.push(match arg {

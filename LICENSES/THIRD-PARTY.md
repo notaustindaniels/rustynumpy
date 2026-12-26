@@ -8,6 +8,7 @@ to the corresponding Rust code:
 | --- | --- | --- |
 | `crates/core` (`pytext`: Python's text forms and parsing of numbers) | CPython's algorithms, Python Software Foundation | [PSF 2.0](python.txt) |
 | `crates/core` (`strings::search`) | CPython's `fastsearch.h` as adapted by NumPy | [PSF 2.0](python.txt) |
+| `crates/core` (`strings::fixed`: text encodings, `%` formatting) | CPython's codecs and formatting, Python Software Foundation | [PSF 2.0](python.txt) |
 | `crates/core` (`strings::unicode_tables`) | generated from the Unicode Character Database | [Unicode 3.0](unicode.txt) |
 | `crates/fft` | pocketfft, Max-Planck-Society | [BSD 3-Clause](pocketfft.md) |
 | `crates/linalg` | reference LAPACK and BLAS | [modified BSD](lapack.txt) |

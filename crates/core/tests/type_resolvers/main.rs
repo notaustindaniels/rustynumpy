@@ -216,7 +216,6 @@ enum Loops {
     RealImag,
     /// None for structures, but the search for one asks about casts.
     Structures,
-    /// Strings, also together with objects and times.
     Strings,
     Objects,
     DateTimes,
@@ -237,9 +236,14 @@ fn loops(case: &Case) -> Loops {
     let plain_integer = comparison && found && case.names.contains(&"int") && !others;
     // An object as it is still has to be cast to its own dtype, also where the output fails later.
     let object = case.names.contains(&"O") && (found || case.expected.contains("OutputCasting"));
-    let times = case.names.iter().any(|t| t.trim_start_matches('>').starts_with(['m', 'M']));
+    let is_time = |t: &&str| t.trim_start_matches('>').starts_with(['m', 'M']);
+    let times = case.names.iter().any(is_time);
     match case.kinds() {
         _ if matches!(name, "real" | "imag") && !object => Loops::RealImag,
+        _ if strings && (case.names.contains(&"O") || case.expected.contains('O')) => {
+            Loops::Objects
+        }
+        _ if strings && (times || case.signature.iter().flatten().any(is_time)) => Loops::DateTimes,
         _ if strings => Loops::Strings,
         // The result may still have to be cast to the dtype of the output.
         _ if plain_integer && (object || case.expected.contains('O')) => Loops::Objects,
@@ -301,7 +305,6 @@ fn resolve_dtypes_with_structures() {
 }
 
 #[test]
-#[ignore = "late: needs W-strings"]
 fn resolve_dtypes_with_strings() {
     resolve_dtypes(Loops::Strings);
 }

@@ -154,7 +154,6 @@ import pickle;; pickle.loads(pickle.dumps(np.bool(1))) is np.True_, pickle.loads
 x=np.array((1,2.5),'i4,f8')[()];; x['f0'], x['f1'], x[0], x[1], x[-1], x[['f0']], x[()], x[...]
 np.float64(1.5).flat[0], list(np.float64(1.5).flat)
 
-# late: needs W-strings
 np.str_('a')==1, np.str_('1')==1, np.str_('a')==None, np.str_('a')!=np.array(['a','b'])
 
 a=np.array([3,4]);; np.int64(1).searchsorted(a)

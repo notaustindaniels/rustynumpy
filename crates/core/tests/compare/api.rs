@@ -102,7 +102,6 @@ fn objects() {
 }
 
 #[test]
-#[ignore = "late: needs W-strings"]
 fn strings() {
     late("string ");
 }

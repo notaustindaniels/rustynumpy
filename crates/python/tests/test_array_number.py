@@ -232,16 +232,14 @@ a=np.arange(2.);; a@=np.arange(4.).reshape(2,2);; a
 a=np.arange(2.);; a@=np.arange(2.);; a
 
 np.arange(4.)**0.5
+np.array(['a','b'])=='a'
+'a'*np.array(3)
+np.array(3)*'a'
 a=np.arange(4.);; a**=0.5;; a
 
 # late: needs W-reduce
 np.arange(6).argmax()
 np.arange(6).argmax(1)
-
-# late: needs W-strings
-np.array(['a','b'])=='a'
-'a'*np.array(3)
-np.array(3)*'a'
 
 np.arange(6).sum()
 np.arange(6).reshape(2,3).sum(axis=0)

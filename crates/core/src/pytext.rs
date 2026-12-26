@@ -170,7 +170,8 @@ impl Text {
 
     fn into_string(self) -> Result<String> {
         String::from_utf8(self.0).map_err(|e| {
-            let all = decode(e.as_bytes());
+            let mut all = Vec::with_capacity(e.as_bytes().len());
+            decode(e.as_bytes(), &mut all);
             let surrogate = |c: &u32| (0xd800..0xe000).contains(c);
             let start = all.iter().position(surrogate).unwrap_or(0);
             let run = all[start..].iter().take_while(|c| surrogate(c)).count().max(1);
@@ -178,14 +179,18 @@ impl Text {
         })
     }
 
-    fn into_code_points(self) -> Vec<u32> {
-        decode(&self.0)
+    /// The code points, or a `MemoryError`.
+    fn into_code_points(self) -> Result<Vec<u32>> {
+        let count = self.0.iter().filter(|&&b| b & 0xc0 != 0x80).count();
+        let mut out = Vec::new();
+        out.try_reserve_exact(count).map_err(|_| err!(Memory, ""))?;
+        decode(&self.0, &mut out);
+        Ok(out)
     }
 }
 
 /// Undo what [`Text::push`] does.
-fn decode(bytes: &[u8]) -> Vec<u32> {
-    let mut out = Vec::with_capacity(bytes.len());
+fn decode(bytes: &[u8], out: &mut Vec<u32>) {
     for &b in bytes {
         match b {
             0x80..0xc0 => *out.last_mut().unwrap() = out.last().unwrap() << 6 | (b as u32 & 0x3f),
@@ -195,7 +200,6 @@ fn decode(bytes: &[u8]) -> Vec<u32> {
             _ => out.push(b as u32 & 0x07),
         }
     }
-    out
 }
 
 /// Make room for text whose size the caller of a public function controls.

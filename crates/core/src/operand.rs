@@ -131,10 +131,14 @@ impl From<&Operand> for Operand {
         v.clone()
     }
 }
-/// NumPy scalars keep their dtype.
+/// NumPy scalars keep their dtype, except that arrays of strings have room for a character.
 impl From<&Scalar> for Operand {
     fn from(v: &Scalar) -> Operand {
-        Operand::Array(NdArray::from_scalar(v))
+        Operand::Array(match v {
+            Scalar::Str(s) if s.is_empty() => NdArray::from_scalar(&Scalar::Str(vec![0])),
+            Scalar::Bytes(s) if s.is_empty() => NdArray::from_scalar(&Scalar::Bytes(vec![0])),
+            v => NdArray::from_scalar(v),
+        })
     }
 }
 impl From<Scalar> for Operand {
@@ -142,9 +146,8 @@ impl From<Scalar> for Operand {
         (&v).into()
     }
 }
-/// Like `np.asarray(v)`, whose strings have at least one character.
 impl From<&str> for Operand {
     fn from(v: &str) -> Operand {
-        Scalar::from(if v.is_empty() { "\0" } else { v }).into()
+        Scalar::from(v).into()
     }
 }

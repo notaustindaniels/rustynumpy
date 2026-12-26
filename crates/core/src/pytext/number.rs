@@ -33,8 +33,11 @@ pub struct FloatFlags {
     pub upper: bool,
 }
 
-/// Append `v` as `PyOS_double_to_string` writes it. Fails only if `precision` asks for more
-/// memory than there is.
+/// The largest precision that `PyOS_double_to_string` accepts.
+const MAX_PRECISION: u32 = i32::MAX as u32 - 1024;
+
+/// Append `v` as `PyOS_double_to_string` writes it. Fails only if `precision` is close to
+/// `i32::MAX` or asks for more memory than there is.
 pub fn write_float(
     out: &mut Vec<u8>,
     v: f64,
@@ -42,8 +45,11 @@ pub fn write_float(
     precision: u32,
     flags: FloatFlags,
 ) -> Result<()> {
+    if precision > MAX_PRECISION {
+        bail!(Value, "precision too big");
+    }
     let start = out.len();
-    let limit = precision.min(i32::MAX as u32 - 1) as i32;
+    let limit = precision as i32;
     let (cutoff, count) = match style {
         FloatStyle::Exponent => (CutoffMode::TotalLength, limit + 1),
         FloatStyle::Fixed => (CutoffMode::FractionLength, limit),

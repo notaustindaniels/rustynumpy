@@ -18,7 +18,7 @@ pub fn format_spec(v: &FormatArg, spec: &str) -> Result<String> {
 
 /// [`format_spec`] on code points, for text with lone surrogates.
 pub fn format_spec_u32(v: &FormatArg, spec: &[u32]) -> Result<Vec<u32>> {
-    Ok(format(v, spec)?.into_code_points())
+    format(v, spec)?.into_code_points()
 }
 
 fn format(v: &FormatArg, spec: &[u32]) -> Result<Text> {
@@ -327,9 +327,11 @@ impl<'a> Body<'a> {
         let (left, right) = spec.padding(len);
         let after_sign = if spec.align == Align::AfterSign { right } else { 0 };
         out.fill(spec.fill, left)?;
+        reserve(&mut out.0, digits.len() + self.prefix.len() + self.rest.len() + 1)?;
         out.0.extend(self.sign);
         out.0.extend_from_slice(self.prefix);
         out.fill(spec.fill, after_sign)?;
+        reserve(&mut out.0, digits.len() + self.rest.len())?;
         out.0.extend_from_slice(digits);
         out.0.extend_from_slice(self.rest);
         out.fill(spec.fill, right - after_sign)

@@ -33,7 +33,7 @@ pub(in crate::ufunc) struct Settled<'a> {
 }
 
 /// Up to this many operands are covered by a single run.
-pub(super) const MAX_FLAT: usize = 4;
+pub(super) const MAX_FLAT: usize = 5;
 
 /// An input that is ready for the loop: aligned and of its dtype.
 #[derive(Clone, Copy)]
@@ -120,7 +120,7 @@ pub(super) fn run_flat<const N: usize>(
             if !c && !f {
                 return Ok(None);
             }
-            steps[i] = dtypes[i].itemsize() as isize;
+            steps[i] = array.itemsize() as isize;
         }
     }
     let n = if let [n] = *shape { n } else { shape.iter().product() };
@@ -215,7 +215,8 @@ impl<'a> Settled<'a> {
             let done = match nin {
                 1 => self.run_once::<1>(reuse, &mut result)?,
                 2 => self.run_once::<2>(reuse, &mut result)?,
-                _ => self.run_once::<3>(reuse, &mut result)?,
+                3 => self.run_once::<3>(reuse, &mut result)?,
+                _ => self.run_once::<4>(reuse, &mut result)?,
             };
             if let Some(flags) = done {
                 let out = out.cloned().or(result);
@@ -256,8 +257,9 @@ impl<'a> Settled<'a> {
         }
         for (out, want) in self.out.iter().zip(&self.bound.dtypes[self.held.len()..]) {
             let Some(out) = out else { continue };
-            let same =
-                matches!(conversion(want, out.dtype(), self.opts.casting)?, Conversion::None);
+            // A longer string can be seen as a shorter one, but not be written as one.
+            let same = want.itemsize() == out.itemsize()
+                && matches!(conversion(want, out.dtype(), self.opts.casting)?, Conversion::None);
             if !same || !out.is_aligned() {
                 return Ok(false);
             }

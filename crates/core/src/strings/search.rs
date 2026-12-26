@@ -36,6 +36,13 @@ impl Unit for u8 {
     }
     #[inline]
     fn compare(a: &[u8], b: &[u8]) -> Ordering {
+        // Most strings differ early, which is not worth a call of `memcmp`.
+        if let (Some(a), Some(b)) = (a.first_chunk::<8>(), b.first_chunk::<8>()) {
+            let (a, b) = (u64::from_be_bytes(*a), u64::from_be_bytes(*b));
+            if a != b {
+                return a.cmp(&b);
+            }
+        }
         a.cmp(b)
     }
 }
