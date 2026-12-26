@@ -93,11 +93,15 @@ pub fn heevd<T: Scalar>(
         let mut v = vec![T::zero(); (n - 1) * (n - 1)];
         let v = Mat::packed(&mut v, n - 1, n - 1);
         for j in 0..n - 1 {
-            v.col_at(j, j, n - 1 - j).copy_from(a.col_at(j + 1, j, n - 1 - j));
+            v.col_at(j, j, n - 1 - j)
+                .copy_from(a.col_at(j + 1, j, n - 1 - j));
         }
         for j in 0..n {
             for i in 0..n {
-                a.set(i, j, T::from_real(z[row(i) + j * n]));
+                // LAPACK rotates complex vectors, so that both parts become NaN.
+                let x = z[row(i) + j * n];
+                let im = if x.is_nan() { x } else { T::Real::ZERO };
+                a.set(i, j, T::new(x, im));
             }
         }
         ormqr(Side::Left, Op::N, v, &tau, a.sub(1, 0, n - 1, n));
@@ -123,7 +127,11 @@ fn lower_max_abs<T: Scalar>(a: Mat<'_, T>) -> T::Real {
     let mut norm = T::Real::ZERO;
     for j in 0..a.cols() {
         for i in j..a.rows() {
-            let x = if i == j { Float::abs(a.at(i, i).re()) } else { a.at(i, j).modulus() };
+            let x = if i == j {
+                Float::abs(a.at(i, i).re())
+            } else {
+                a.at(i, j).modulus()
+            };
             if norm < x || x.is_nan() {
                 norm = x;
             }

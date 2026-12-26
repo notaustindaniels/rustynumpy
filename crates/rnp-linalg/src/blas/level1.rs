@@ -36,7 +36,11 @@ pub(crate) unsafe fn mul_add<S: Simd, T: Scalar<Real = S::E>>(
     // SAFETY: the caller runs on a CPU that supports `S`.
     unsafe {
         let acc = S::mul_add(k.0, x, acc);
-        if T::COMPLEX { S::mul_add(k.1, S::swap_pairs(x), acc) } else { acc }
+        if T::COMPLEX {
+            S::mul_add(k.1, S::swap_pairs(x), acc)
+        } else {
+            acc
+        }
     }
 }
 
@@ -118,7 +122,11 @@ pub(super) unsafe fn finish_dot<S: Simd, T: Scalar<Real = S::E>>(
         if T::COMPLEX {
             let (rr, ii) = S::sum_pairs(par);
             let (ri, ir) = S::sum_pairs(cross);
-            if conj { T::new(rr + ii, ri - ir) } else { T::new(rr - ii, ri + ir) }
+            if conj {
+                T::new(rr + ii, ri - ir)
+            } else {
+                T::new(rr - ii, ri + ir)
+            }
         } else {
             T::from_real(S::sum(par))
         }
@@ -193,7 +201,10 @@ pub(super) unsafe fn axpy_reals<S: Simd, T: Scalar<Real = S::E>>(
         while len - i >= 2 * S::N {
             for l in 0..2 {
                 let p = y.add(i + l * S::N);
-                S::store(p, mul_add::<S, T>(k, S::load(x.add(i + l * S::N)), S::load(p)));
+                S::store(
+                    p,
+                    mul_add::<S, T>(k, S::load(x.add(i + l * S::N)), S::load(p)),
+                );
             }
             i += 2 * S::N;
         }
@@ -347,7 +358,13 @@ pub unsafe fn rot<T: Scalar>(
     unsafe {
         if n >= 8 && incx == 1 && incy == 1 {
             let (x, y) = (x as *mut T::Real, y as *mut T::Real);
-            return T::Real::dispatch(Rot { n: n * T::PARTS, x, y, c, s });
+            return T::Real::dispatch(Rot {
+                n: n * T::PARTS,
+                x,
+                y,
+                c,
+                s,
+            });
         }
         for i in 0..n as isize {
             let (p, q) = (x.offset(i * incx), y.offset(i * incy));
@@ -409,7 +426,13 @@ impl<T: Scalar> Kernel<T::Real> for RotComplex<T> {
 pub(crate) fn rot_complex<T: Scalar>(x: Vct<'_, T>, y: Vct<'_, T>, c: T::Real, s: T) {
     assert_eq!(x.len(), y.len());
     if x.inc() == 1 && y.inc() == 1 {
-        let k = RotComplex { n: x.len(), x: x.as_ptr(), y: y.as_ptr(), c, s };
+        let k = RotComplex {
+            n: x.len(),
+            x: x.as_ptr(),
+            y: y.as_ptr(),
+            c,
+            s,
+        };
         // SAFETY: views are valid for reads and writes.
         return unsafe { T::Real::dispatch(k) };
     }
@@ -438,7 +461,11 @@ impl<T: Scalar> Kernel<T::Real> for MaxAbs<T> {
             let mut i = 0;
             let size = |i: usize| {
                 let v = S::abs(S::load(x.add(i)));
-                if T::COMPLEX { S::add(v, S::swap_pairs(v)) } else { v }
+                if T::COMPLEX {
+                    S::add(v, S::swap_pairs(v))
+                } else {
+                    v
+                }
             };
             while n - i >= 2 * S::N {
                 m[0] = S::max_of(m[0], size(i));
@@ -532,7 +559,13 @@ pub unsafe fn nrm2<T: Scalar>(n: usize, x: *const T, incx: isize) -> T::Real {
     // SAFETY: forwarded.
     unsafe {
         if n <= 2 {
-            let at = |i: usize| if i < n { *x.offset(i as isize * incx) } else { T::zero() };
+            let at = |i: usize| {
+                if i < n {
+                    *x.offset(i as isize * incx)
+                } else {
+                    T::zero()
+                }
+            };
             let (a, b) = (at(0), at(1));
             return if T::COMPLEX {
                 nrm2_few(&[a.re(), a.im(), b.re(), b.im()])
@@ -581,7 +614,11 @@ unsafe fn nrm2_scaled<T: Scalar>(n: usize, x: *const T, incx: isize) -> T::Real 
         if medium > T::Real::ZERO || medium.is_nan() {
             let medium = medium.sqrt();
             let small = small.sqrt() / b.small_scale;
-            let (lo, hi) = if small > medium { (medium, small) } else { (small, medium) };
+            let (lo, hi) = if small > medium {
+                (medium, small)
+            } else {
+                (small, medium)
+            };
             hi * (one + (lo / hi) * (lo / hi)).sqrt()
         } else {
             small.sqrt() / b.small_scale
@@ -603,7 +640,11 @@ impl<R: Real> Blue<R> {
     pub fn new() -> Blue<R> {
         // For f64: minexponent -1021, maxexponent 1024, digits 53.
         let digits = R::MANTISSA_DIGITS as i32;
-        let (min, max) = if digits == 24 { (-125, 128) } else { (-1021, 1024) };
+        let (min, max) = if digits == 24 {
+            (-125, 128)
+        } else {
+            (-1021, 1024)
+        };
         let pow = |e: i32| R::TWO.powi(e);
         Blue {
             // Exponents are divided rounding up, down, down and up.
@@ -620,7 +661,16 @@ impl<R: Real> Blue<R> {
 pub(crate) fn dotu<T: Scalar>(x: Vct<'_, T>, y: Vct<'_, T>) -> T {
     assert_eq!(x.len(), y.len());
     // SAFETY: views are valid for reads.
-    unsafe { dot(x.len(), x.as_ptr(), x.inc() as isize, y.as_ptr(), y.inc() as isize, false) }
+    unsafe {
+        dot(
+            x.len(),
+            x.as_ptr(),
+            x.inc() as isize,
+            y.as_ptr(),
+            y.inc() as isize,
+            false,
+        )
+    }
 }
 
 /// `sum(conj(x[i]) * y[i])` over two views of equal length.
@@ -628,7 +678,16 @@ pub(crate) fn dotu<T: Scalar>(x: Vct<'_, T>, y: Vct<'_, T>) -> T {
 pub(crate) fn dotc<T: Scalar>(x: Vct<'_, T>, y: Vct<'_, T>) -> T {
     assert_eq!(x.len(), y.len());
     // SAFETY: views are valid for reads.
-    unsafe { dot(x.len(), x.as_ptr(), x.inc() as isize, y.as_ptr(), y.inc() as isize, true) }
+    unsafe {
+        dot(
+            x.len(),
+            x.as_ptr(),
+            x.inc() as isize,
+            y.as_ptr(),
+            y.inc() as isize,
+            true,
+        )
+    }
 }
 
 /// `y += a * x` for two views of equal length.
@@ -637,7 +696,17 @@ pub(crate) fn axpy_v<T: Scalar>(a: T, x: Vct<'_, T>, y: Vct<'_, T>) {
     assert_eq!(x.len(), y.len());
     // SAFETY: views are valid for reads and writes; accesses go through raw
     // pointers, so overlap would change results but not soundness.
-    unsafe { axpy(x.len(), a, x.as_ptr(), x.inc() as isize, y.as_ptr(), y.inc() as isize, false) }
+    unsafe {
+        axpy(
+            x.len(),
+            a,
+            x.as_ptr(),
+            x.inc() as isize,
+            y.as_ptr(),
+            y.inc() as isize,
+            false,
+        )
+    }
 }
 
 /// `x *= a`.
@@ -666,7 +735,17 @@ pub(crate) fn scal_real<T: Scalar>(a: T::Real, x: Vct<'_, T>) {
 pub(crate) fn rot_v<T: Scalar>(x: Vct<'_, T>, y: Vct<'_, T>, c: T::Real, s: T::Real) {
     assert_eq!(x.len(), y.len());
     // SAFETY: views are valid for reads and writes.
-    unsafe { rot(x.len(), x.as_ptr(), x.inc() as isize, y.as_ptr(), y.inc() as isize, c, s) }
+    unsafe {
+        rot(
+            x.len(),
+            x.as_ptr(),
+            x.inc() as isize,
+            y.as_ptr(),
+            y.inc() as isize,
+            c,
+            s,
+        )
+    }
 }
 
 /// Exchanges the contents of two views of equal length (`xSWAP`).

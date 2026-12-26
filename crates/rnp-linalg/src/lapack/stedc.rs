@@ -43,8 +43,7 @@ pub(crate) fn stedc<R: Real>(d: &mut [R], e: &mut [R], z: Mat<'_, R>) -> Result<
         // Find the end of the next block that does not decouple.
         let mut finish = start;
         while finish < n - 1 {
-            let tiny =
-                R::EPS * Float::abs(d[finish]).sqrt() * Float::abs(d[finish + 1]).sqrt();
+            let tiny = R::EPS * Float::abs(d[finish]).sqrt() * Float::abs(d[finish + 1]).sqrt();
             if Float::abs(e[finish]) > tiny {
                 finish += 1;
             } else {
@@ -107,7 +106,10 @@ fn laed0<R: Real>(d: &mut [R], e: &mut [R], q: Mat<'_, R>) -> Result<(), Error> 
     // Halve until all parts are small. `ends` lists where they end.
     let mut ends = vec![n];
     while ends[ends.len() - 1] > SMLSIZ {
-        ends = ends.iter().flat_map(|&size| [size / 2, size.div_ceil(2)]).collect();
+        ends = ends
+            .iter()
+            .flat_map(|&size| [size / 2, size.div_ceil(2)])
+            .collect();
     }
     for i in 1..ends.len() {
         ends[i] += ends[i - 1];
@@ -118,9 +120,8 @@ fn laed0<R: Real>(d: &mut [R], e: &mut [R], q: Mat<'_, R>) -> Result<(), Error> 
         d[cut - 1] -= rho;
         d[cut] -= rho;
     }
-    let failed = |start: usize, size: usize| {
-        Error::NoConvergence((start + 1) * (n + 1) + start + size)
-    };
+    let failed =
+        |start: usize, size: usize| Error::NoConvergence((start + 1) * (n + 1) + start + size);
     // For each part, the permutation that sorts its eigenvalues.
     let mut indxq = vec![0; n];
     let mut start = 0;
@@ -145,17 +146,29 @@ fn laed0<R: Real>(d: &mut [R], e: &mut [R], q: Mat<'_, R>) -> Result<(), Error> 
     };
     while ends.len() > 1 {
         let mut start = 0;
-        for pair in ends.chunks_exact(2) {
-            let size = pair[1] - start;
-            let cut = pair[0] - start;
+        for &[middle, end] in ends.as_chunks::<2>().0 {
+            let size = end - start;
+            let cut = middle - start;
             let part = q.sub(start, start, size, size);
-            let range = start..pair[1];
+            let range = start..end;
             let rho = e[start + cut - 1];
-            laed1(&mut d[range.clone()], part, &mut indxq[range], rho, cut, &mut ws)
-                .map_err(|_| failed(start, size))?;
-            start = pair[1];
+            laed1(
+                &mut d[range.clone()],
+                part,
+                &mut indxq[range],
+                rho,
+                cut,
+                &mut ws,
+            )
+            .map_err(|_| failed(start, size))?;
+            start = end;
         }
-        ends = ends.chunks_exact(2).map(|pair| pair[1]).collect();
+        ends = ends
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&[_, end]| end)
+            .collect();
     }
     // Bring everything into ascending order.
     let sorted = Mat::packed(&mut ws.q2[..n * n], n, n);
@@ -197,7 +210,11 @@ fn laed1<R: Real>(
     let (indxp, coltyp) = (&mut ws.indxp[..n], &mut ws.coltyp[..n]);
     let zscale = R::ONE / R::TWO.sqrt();
     for j in 0..n {
-        let x = if j >= n1 && rho < R::ZERO { -z.at(j) } else { z.at(j) };
+        let x = if j >= n1 && rho < R::ZERO {
+            -z.at(j)
+        } else {
+            z.at(j)
+        };
         z.set(j, x * zscale);
     }
     let rho = Float::abs(R::TWO * rho);
@@ -244,7 +261,9 @@ fn laed1<R: Real>(
             indxp[k2] = nj;
             continue;
         }
-        let Some(pj) = pending.replace(nj) else { continue };
+        let Some(pj) = pending.replace(nj) else {
+            continue;
+        };
         // Two close eigenvalues: a rotation can make one component of z vanish.
         let (s, c) = (z.at(pj), z.at(nj));
         let tau = super::householder::lapy2(c, s);
@@ -275,7 +294,9 @@ fn laed1<R: Real>(
             k += 1;
         }
     }
-    let Some(pj) = pending else { return Err(Error::NoConvergence(1)) };
+    let Some(pj) = pending else {
+        return Err(Error::NoConvergence(1));
+    };
     dlambda[k] = d[pj];
     w[k] = z.at(pj);
     indxp[k] = pj;
@@ -285,7 +306,12 @@ fn laed1<R: Real>(
     for &t in coltyp.iter() {
         count[t as usize] += 1;
     }
-    let mut at = [0, count[0], count[0] + count[1], count[0] + count[1] + count[2]];
+    let mut at = [
+        0,
+        count[0],
+        count[0] + count[1],
+        count[0] + count[1] + count[2],
+    ];
     let k = n - count[3];
     for (j, &js) in indxp.iter().enumerate() {
         let slot = &mut at[coltyp[js] as usize];
@@ -355,10 +381,26 @@ fn laed1<R: Real>(
     let (zero, one) = (R::ZERO, R::ONE);
     let factor = Mat::packed(&mut rest[..n23 * k], n23, k);
     factor.copy_from(delta.sub(count[0], 0, n23, k));
-    gemm_v(Op::N, Op::N, one, lower_part, factor, zero, q.sub(n1, 0, n2, k));
+    gemm_v(
+        Op::N,
+        Op::N,
+        one,
+        lower_part,
+        factor,
+        zero,
+        q.sub(n1, 0, n2, k),
+    );
     let factor = Mat::packed(&mut rest[..n12 * k], n12, k);
     factor.copy_from(delta.sub(0, 0, n12, k));
-    gemm_v(Op::N, Op::N, one, upper_part, factor, zero, q.sub(0, 0, n1, k));
+    gemm_v(
+        Op::N,
+        Op::N,
+        one,
+        upper_part,
+        factor,
+        zero,
+        q.sub(0, 0, n1, k),
+    );
     lamrg(k, d, true, indxq);
     Ok(())
 }
@@ -428,7 +470,14 @@ fn multiply_ratios<R: Real>(w: &mut [R], q: &[R], d: &[R], j: usize) {
     let pole = d[j];
     for r in [0..j, j + 1..n] {
         // SAFETY: the lengths match.
-        unsafe { R::dispatch(Ratios { w: &mut w[r.clone()], q: &q[r.clone()], d: &d[r], pole }) };
+        unsafe {
+            R::dispatch(Ratios {
+                w: &mut w[r.clone()],
+                q: &q[r.clone()],
+                d: &d[r],
+                pole,
+            })
+        };
     }
 }
 

@@ -149,7 +149,10 @@ fn solve_blocks<R: Real>(
             n - 1
         };
         let size = end - start;
-        let (u, v) = (u.sub(start, start, size, size), v.sub(start, start, size, size));
+        let (u, v) = (
+            u.sub(start, start, size, size),
+            v.sub(start, start, size, size),
+        );
         lasd0(&mut d[start..end], &mut e[start..end - 1], u, v)?;
         start = i + 1;
     }
@@ -172,16 +175,38 @@ pub(super) fn lasdt<R: Real>(n: usize) -> Vec<Node> {
     let levels = (ratio.ln() / R::TWO.ln()).to_f64() as usize + 1;
     let mut nodes = Vec::with_capacity((1 << levels) - 1);
     let half = n / 2;
-    nodes.push(Node { center: half, left: half, right: n - half - 1 });
+    nodes.push(Node {
+        center: half,
+        left: half,
+        right: n - half - 1,
+    });
     let mut first = 0;
     for _ in 1..levels {
         let end = nodes.len();
         for i in first..end {
-            let Node { center, left, right } = nodes[i];
-            let l = Node { center: 0, left: left / 2, right: left - left / 2 - 1 };
-            let r = Node { center: 0, left: right / 2, right: right - right / 2 - 1 };
-            nodes.push(Node { center: center - l.right - 1, ..l });
-            nodes.push(Node { center: center + r.left + 1, ..r });
+            let Node {
+                center,
+                left,
+                right,
+            } = nodes[i];
+            let l = Node {
+                center: 0,
+                left: left / 2,
+                right: left - left / 2 - 1,
+            };
+            let r = Node {
+                center: 0,
+                left: right / 2,
+                right: right - right / 2 - 1,
+            };
+            nodes.push(Node {
+                center: center - l.right - 1,
+                ..l
+            });
+            nodes.push(Node {
+                center: center + r.left + 1,
+                ..r
+            });
         }
         first = end;
     }
@@ -354,7 +379,9 @@ fn lasd1<R: Real>(
             coltyp[j] = 3;
             continue;
         }
-        let Some(jprev) = pending.replace(j) else { continue };
+        let Some(jprev) = pending.replace(j) else {
+            continue;
+        };
         if d[j] - d[jprev] <= tol {
             // Two close singular values: a rotation makes one component of z
             // vanish.
@@ -483,8 +510,12 @@ fn lasd1<R: Real>(
     let (middle, right) = (u.row_at(nl, 0, k), v.sub(0, 0, m, k));
     if k == 1 {
         d[0] = abs(zk[0]);
-        right.sub(0, 0, rows_u, 1).copy_from(upper_v.sub(0, 0, rows_u, 1));
-        right.sub(rows_u, 0, rows_v, 1).copy_from(lower_v.sub(0, 0, rows_v, 1));
+        right
+            .sub(0, 0, rows_u, 1)
+            .copy_from(upper_v.sub(0, 0, rows_u, 1));
+        right
+            .sub(rows_u, 0, rows_v, 1)
+            .copy_from(lower_v.sub(0, 0, rows_v, 1));
         u.col(0).fill(zero);
         middle.set(0, if zk[0] > zero { one } else { -one });
     } else {
@@ -553,8 +584,16 @@ fn lasd1<R: Real>(
                 *x = vector[i] / norm;
             }
         }
-        product(upper_v, factor.sub(0, 0, c13 + 1, k), right.sub(0, 0, rows_u, k));
-        product(lower_v, factor.sub(c1, 0, c32 + 1, k), right.sub(rows_u, 0, rows_v, k));
+        product(
+            upper_v,
+            factor.sub(0, 0, c13 + 1, k),
+            right.sub(0, 0, rows_u, k),
+        );
+        product(
+            lower_v,
+            factor.sub(c1, 0, c32 + 1, k),
+            right.sub(rows_u, 0, rows_v, k),
+        );
     }
     lascl_slice(one, norm, d);
     lamrg(k, d, true, idxq);
@@ -562,13 +601,7 @@ fn lasd1<R: Real>(
 }
 
 /// `z[i] *= minus[i] * plus[i] / (d[i] - pole) / (d[i] + pole)`.
-pub(super) fn multiply_ratios<R: Real>(
-    z: &mut [R],
-    minus: &[R],
-    plus: &[R],
-    d: &[R],
-    pole: R,
-) {
+pub(super) fn multiply_ratios<R: Real>(z: &mut [R], minus: &[R], plus: &[R], d: &[R], pole: R) {
     struct Ratios<'a, R> {
         z: &'a mut [R],
         minus: &'a [R],
@@ -598,8 +631,7 @@ pub(super) fn multiply_ratios<R: Real>(
             }
             while i < n {
                 let d = self.d[i];
-                self.z[i] *=
-                    self.minus[i] * self.plus[i] / (d - self.pole) / (d + self.pole);
+                self.z[i] *= self.minus[i] * self.plus[i] / (d - self.pole) / (d + self.pole);
                 i += 1;
             }
         }
@@ -607,7 +639,15 @@ pub(super) fn multiply_ratios<R: Real>(
     let n = z.len();
     assert!(minus.len() == n && plus.len() == n && d.len() == n);
     // SAFETY: the lengths match.
-    unsafe { R::dispatch(Ratios { z, minus, plus, d, pole }) }
+    unsafe {
+        R::dispatch(Ratios {
+            z,
+            minus,
+            plus,
+            d,
+            pole,
+        })
+    }
 }
 
 /// `v[i] = z[i] / u[i] / v[i]`, then `u[i] = d[i] * v[i]`.

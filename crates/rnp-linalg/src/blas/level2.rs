@@ -5,8 +5,9 @@
 //! spend half of their time here, so several columns are combined per pass over
 //! memory, as in OpenBLAS's `dgemv_n_4.c` and `dsymv_L.c`.
 
-use super::gemm::{Operand, scale};
-use super::level1::{axpy, dot, factors, finish_dot, mul_add};
+use super::gemm::{Operand, is_unit, scale};
+use super::level1::{axpy, axpy_v, factors, finish_dot, mul_add};
+use super::scratch::Stack;
 use super::simd::{Kernel, Simd, SimdReal};
 use crate::scalar::Scalar;
 use crate::view::{Mat, Vct};
@@ -59,14 +60,29 @@ impl<T: Scalar> Kernel<T::Real> for GemvN<T> {
 
     #[inline(always)]
     unsafe fn run<S: Simd<E = T::Real>>(self) {
-        let GemvN { m, n, a, lda, conj, x, y } = self;
+        let GemvN {
+            m,
+            n,
+            a,
+            lda,
+            conj,
+            x,
+            y,
+        } = self;
         let len = m * T::PARTS;
         let y = y as *mut S::E;
         let mut j = 0;
         // SAFETY: `a` covers `m` x `n` elements, `x` `n` and `y` `m`.
         unsafe {
             while n - j >= 2 * FUSE {
-                columns_n::<S, T, { 2 * FUSE }>(len, a.offset(j as isize * lda), lda, conj, x.add(j), y);
+                columns_n::<S, T, { 2 * FUSE }>(
+                    len,
+                    a.offset(j as isize * lda),
+                    lda,
+                    conj,
+                    x.add(j),
+                    y,
+                );
                 j += 2 * FUSE;
             }
             if n - j >= FUSE {
@@ -134,7 +150,15 @@ impl<T: Scalar> Kernel<T::Real> for GemvT<T> {
 
     #[inline(always)]
     unsafe fn run<S: Simd<E = T::Real>>(self) {
-        let GemvT { m, n, a, lda, conj, x, out } = self;
+        let GemvT {
+            m,
+            n,
+            a,
+            lda,
+            conj,
+            x,
+            out,
+        } = self;
         let len = m * T::PARTS;
         let x = x as *const S::E;
         let mut j = 0;
@@ -230,8 +254,9 @@ unsafe fn with_contiguous<T: Scalar, R>(
         }
     };
     if n <= 64 {
-        let mut buf = [T::zero(); 64];
-        copy(&mut buf[..n]);
+        let mut buf = Stack::<T, 64>::new();
+        let buf = buf.filled(n, T::zero());
+        copy(buf);
         f(buf.as_ptr())
     } else {
         let mut buf = vec![T::zero(); n];
@@ -281,18 +306,26 @@ pub unsafe fn gemv<T: Scalar>(
         if a.cs == 1 || n == 1 {
             // Contiguous rows: every element of y is a dot product.
             with_contiguous(n, x, incx, |x| {
-                let mut out = [T::zero(); 64];
+                let mut out = Stack::<T, 64>::new();
                 let mut i = 0;
                 while i < m {
-                    let h = (m - i).min(out.len());
-                    let out = out.as_mut_ptr();
+                    let h = (m - i).min(64);
+                    let out = out.filled(h, T::zero()).as_mut_ptr();
                     let block = a.ptr.wrapping_offset(i as isize * a.rs);
-                    let k = GemvT { m: n, n: h, a: block, lda: a.rs, conj: a.conj, x, out };
+                    let k = GemvT {
+                        m: n,
+                        n: h,
+                        a: block,
+                        lda: a.rs,
+                        conj: a.conj,
+                        x,
+                        out,
+                    };
                     T::Real::dispatch(k);
                     for l in 0..h {
                         let p = y.offset((i + l) as isize * incy);
                         let v = *out.add(l);
-                        *p += if alpha == T::one() { v } else { alpha * v };
+                        *p += if is_unit(alpha) { v } else { alpha * v };
                     }
                     i += h;
                 }
@@ -305,7 +338,7 @@ pub unsafe fn gemv<T: Scalar>(
             for j in 0..n as isize {
                 sum += (*row.wrapping_offset(j * a.cs)).conj_if(a.conj) * *x.offset(j * incx);
             }
-            *y.offset(i as isize * incy) += if alpha == T::one() { sum } else { alpha * sum };
+            *y.offset(i as isize * incy) += if is_unit(alpha) { sum } else { alpha * sum };
         }
     }
 }
@@ -323,14 +356,16 @@ unsafe fn gemv_columns<T: Scalar>(
 ) {
     /// Rows per pass, so that `y` stays in the L1 cache.
     const ROWS: usize = 2048;
-    let mut sum = [T::zero(); 128];
+    let mut sum = Stack::<T, 128>::new();
     let mut long = Vec::new();
-    let mut coef = [T::zero(); 64];
-    let direct = incy == 1;
+    let mut coef = Stack::<T, 64>::new();
+    // The complex kernels of OpenBLAS scale the sums, not x, which makes a
+    // difference for infinities.
+    let direct = incy == 1 && !T::COMPLEX;
     let rows = if direct { ROWS } else { m.min(ROWS) };
     let sum: *mut T = if direct {
         core::ptr::null_mut()
-    } else if rows <= sum.len() {
+    } else if rows <= 128 {
         sum.as_mut_ptr()
     } else {
         long.resize(rows, T::zero());
@@ -351,10 +386,15 @@ unsafe fn gemv_columns<T: Scalar>(
             };
             let mut j = 0;
             while j < n {
-                let w = (n - j).min(coef.len());
-                for (l, c) in coef[..w].iter_mut().enumerate() {
+                let w = (n - j).min(64);
+                let coef = coef.filled(w, T::zero());
+                for (l, c) in coef.iter_mut().enumerate() {
                     let v = *x.offset((j + l) as isize * incx);
-                    *c = if alpha == T::one() { v } else { alpha * v };
+                    *c = if T::COMPLEX || is_unit(alpha) {
+                        v
+                    } else {
+                        alpha * v
+                    };
                 }
                 T::Real::dispatch(GemvN {
                     m: h,
@@ -369,7 +409,8 @@ unsafe fn gemv_columns<T: Scalar>(
             }
             if !direct {
                 for l in 0..h {
-                    *y.offset((i + l) as isize * incy) += *sum.add(l);
+                    let v = *sum.add(l);
+                    *y.offset((i + l) as isize * incy) += if T::COMPLEX { alpha * v } else { v };
                 }
             }
             i += h;
@@ -389,18 +430,45 @@ pub(crate) fn gemv_v<T: Scalar>(
 ) {
     let ld = a.ld() as isize;
     let (m, n, a) = match op {
-        Op::N => (a.rows(), a.cols(), Operand::new(a.as_ptr() as *const T, 1, ld)),
-        Op::T => (a.cols(), a.rows(), Operand::new(a.as_ptr() as *const T, ld, 1)),
+        Op::N => (
+            a.rows(),
+            a.cols(),
+            Operand::new(a.as_ptr() as *const T, 1, ld),
+        ),
+        Op::T => (
+            a.cols(),
+            a.rows(),
+            Operand::new(a.as_ptr() as *const T, ld, 1),
+        ),
         Op::C => {
             let conj = T::COMPLEX;
-            (a.cols(), a.rows(), Operand { ptr: a.as_ptr(), rs: ld, cs: 1, conj })
+            (
+                a.cols(),
+                a.rows(),
+                Operand {
+                    ptr: a.as_ptr(),
+                    rs: ld,
+                    cs: 1,
+                    conj,
+                },
+            )
         }
     };
     assert!(x.len() == n && y.len() == m, "shape mismatch");
     // SAFETY: the views vouch for all elements. Accesses go through raw pointers,
     // so overlap would change results but not soundness.
     unsafe {
-        gemv(m, n, alpha, a, x.as_ptr(), x.inc() as isize, beta, y.as_ptr(), y.inc() as isize)
+        gemv(
+            m,
+            n,
+            alpha,
+            a,
+            x.as_ptr(),
+            x.inc() as isize,
+            beta,
+            y.as_ptr(),
+            y.inc() as isize,
+        )
     }
 }
 
@@ -425,7 +493,7 @@ pub(crate) fn ger<T: Scalar>(alpha: T, x: Vct<'_, T>, y: Vct<'_, T>, conj: bool,
     }
 }
 
-/// Four columns `A[.., j..j + 4]` below or above the diagonal block:
+/// Four columns `A[.., j..j + 4]` below the diagonal block:
 /// `y += A * tx` and `out = A^H * x` in a single pass.
 struct HemvColumns<T> {
     m: usize,
@@ -491,38 +559,35 @@ impl<T: Scalar> Kernel<T::Real> for HemvColumns<T> {
         let mut out = [T::zero(); FUSE];
         let (x, y) = (self.x as *const S::E, self.y as *mut S::E);
         // SAFETY: forwarded.
-        unsafe { go::<S, T>(self.m * T::PARTS, self.a, self.lda, &self.tx, x, y, &mut out) };
+        unsafe {
+            go::<S, T>(
+                self.m * T::PARTS,
+                self.a,
+                self.lda,
+                &self.tx,
+                x,
+                y,
+                &mut out,
+            )
+        };
         out
     }
 }
 
-/// `y = alpha * A * x + beta * y` for a Hermitian (or real symmetric) matrix of
-/// which only the `uplo` triangle is referenced; imaginary parts on the diagonal
-/// are taken to be zero.
+/// `y = A * x` for a Hermitian (or real symmetric) matrix of which only the lower
+/// triangle is referenced; imaginary parts on the diagonal are taken to be zero.
 #[track_caller]
-pub(crate) fn hemv<T: Scalar>(
-    uplo: Uplo,
-    alpha: T,
-    a: Mat<'_, T>,
-    x: Vct<'_, T>,
-    beta: T,
-    y: Vct<'_, T>,
-) {
+pub(crate) fn hemv<T: Scalar>(a: Mat<'_, T>, x: Vct<'_, T>, y: Vct<'_, T>) {
     let n = a.rows();
-    assert!(a.cols() == n && x.len() == n && y.len() == n, "shape mismatch");
-    if n == 0 {
-        return;
-    }
-    // SAFETY: the view vouches for `y`.
-    unsafe { scale(n, 1, beta, y.as_ptr(), y.inc() as isize, 1) };
-    if alpha == T::zero() {
-        return;
-    }
+    assert!(
+        a.cols() == n && x.len() == n && y.len() == n,
+        "shape mismatch"
+    );
     let mut long = Vec::new();
-    let mut short = [T::zero(); 64];
-    // A contiguous accumulator, added to `y` at the end.
-    let acc: &mut [T] = if n <= short.len() {
-        &mut short[..n]
+    let mut short = Stack::<T, 64>::new();
+    // A contiguous accumulator, copied to `y` at the end.
+    let acc: &mut [T] = if n <= 64 {
+        short.filled(n, T::zero())
     } else {
         long.resize(n, T::zero());
         &mut long
@@ -540,37 +605,28 @@ pub(crate) fn hemv<T: Scalar>(
                 for c in j..j + w {
                     let xc = *x.add(c);
                     *y.add(c) += xc.mul_real(at(c, c).re());
-                    let below = match uplo {
-                        Uplo::Lower => c + 1..j + w,
-                        Uplo::Upper => j..c,
-                    };
-                    for r in below {
+                    for r in c + 1..j + w {
                         let v = at(r, c);
                         *y.add(r) += v * xc;
                         *y.add(c) += v.conj() * *x.add(r);
                     }
                 }
-                // The rectangle next to it.
-                let (r0, m) = match uplo {
-                    Uplo::Lower => (j + w, n - j - w),
-                    Uplo::Upper => (0, j),
-                };
+                // The rectangle below.
+                let (below, m) = (j + w, n - j - w);
                 if m > 0 {
-                    let block = a.as_ptr().offset(r0 as isize + j as isize * lda) as *const T;
-                    if w == FUSE {
-                        let tx = [*x.add(j), *x.add(j + 1), *x.add(j + 2), *x.add(j + 3)];
-                        let (x, y0) = (x.add(r0), y.add(r0));
-                        let k = HemvColumns { m, a: block, lda, tx, x, y: y0 };
-                        let dots = T::Real::dispatch(k);
-                        for c in 0..FUSE {
-                            *y.add(j + c) += dots[c];
-                        }
-                    } else {
-                        for c in 0..w {
-                            let col = block.offset(c as isize * lda);
-                            axpy(m, *x.add(j + c), col, 1, y.add(r0), 1, false);
-                            *y.add(j + c) += dot(m, col, 1, x.add(r0), 1, true);
-                        }
+                    let block = a.as_ptr().offset(below as isize + j as isize * lda) as *const T;
+                    let (xb, yb) = (x.add(below), y.add(below));
+                    let tx = [*x.add(j), *x.add(j + 1), *x.add(j + 2), *x.add(j + 3)];
+                    let dots = T::Real::dispatch(HemvColumns {
+                        m,
+                        a: block,
+                        lda,
+                        tx,
+                        x: xb,
+                        y: yb,
+                    });
+                    for c in 0..FUSE {
+                        *y.add(j + c) += dots[c];
                     }
                 }
                 j += w;
@@ -578,32 +634,24 @@ pub(crate) fn hemv<T: Scalar>(
         });
     }
     for (i, &v) in acc.iter().enumerate() {
-        let v = if alpha == T::one() { v } else { alpha * v };
-        y.set(i, y.at(i) + v);
+        y.set(i, v);
     }
 }
 
-/// `A += alpha * x * y^H + conj(alpha) * y * x^H` for a Hermitian (or real
-/// symmetric) matrix of which only the `uplo` triangle is referenced.
+/// `A -= x * y^H + y * x^H` for a Hermitian (or real symmetric) matrix of which
+/// only the lower triangle is referenced.
 #[track_caller]
-pub(crate) fn her2<T: Scalar>(
-    uplo: Uplo,
-    alpha: T,
-    x: Vct<'_, T>,
-    y: Vct<'_, T>,
-    a: Mat<'_, T>,
-) {
+pub(crate) fn her2_sub<T: Scalar>(x: Vct<'_, T>, y: Vct<'_, T>, a: Mat<'_, T>) {
     let n = a.rows();
-    assert!(a.cols() == n && x.len() == n && y.len() == n, "shape mismatch");
+    assert!(
+        a.cols() == n && x.len() == n && y.len() == n,
+        "shape mismatch"
+    );
     for j in 0..n {
-        let (r0, m) = match uplo {
-            Uplo::Lower => (j, n - j),
-            Uplo::Upper => (0, j + 1),
-        };
-        let (fx, fy) = (alpha * y.at(j).conj(), (alpha * x.at(j)).conj());
-        let col = a.col_at(r0, j, m);
-        super::level1::axpy_v(fx, x.sub(r0, m), col);
-        super::level1::axpy_v(fy, y.sub(r0, m), col);
+        let m = n - j;
+        let col = a.col_at(j, j, m);
+        axpy_v(-y.at(j).conj(), x.sub(j, m), col);
+        axpy_v(-x.at(j).conj(), y.sub(j, m), col);
         if T::COMPLEX {
             a.set(j, j, T::from_real(a.at(j, j).re()));
         }
@@ -616,18 +664,24 @@ pub(crate) fn trmv<T: Scalar>(uplo: Uplo, op: Op, diag: Diag, a: Mat<'_, T>, x: 
     let n = a.rows();
     assert!(a.cols() == n && x.len() == n, "shape mismatch");
     let conj = op == Op::C;
-    let own = |j: usize| if diag == Diag::Unit { T::one() } else { a.at(j, j).conj_if(conj) };
+    let own = |j: usize| {
+        if diag == Diag::Unit {
+            T::one()
+        } else {
+            a.at(j, j).conj_if(conj)
+        }
+    };
     match (uplo, op) {
         (Uplo::Upper, Op::N) => {
             for j in 0..n {
-                super::level1::axpy_v(x.at(j), a.col_at(0, j, j), x.sub(0, j));
+                axpy_v(x.at(j), a.col_at(0, j, j), x.sub(0, j));
                 x.set(j, x.at(j) * own(j));
             }
         }
         (Uplo::Lower, Op::N) => {
             for j in (0..n).rev() {
                 let m = n - j - 1;
-                super::level1::axpy_v(x.at(j), a.col_at(j + 1, j, m), x.sub(j + 1, m));
+                axpy_v(x.at(j), a.col_at(j + 1, j, m), x.sub(j + 1, m));
                 x.set(j, x.at(j) * own(j));
             }
         }
@@ -648,5 +702,9 @@ pub(crate) fn trmv<T: Scalar>(uplo: Uplo, op: Op, diag: Diag, a: Mat<'_, T>, x: 
 }
 
 fn dot_col<T: Scalar>(a: Vct<'_, T>, x: Vct<'_, T>, conj: bool) -> T {
-    if conj { super::level1::dotc(a, x) } else { super::level1::dotu(a, x) }
+    if conj {
+        super::level1::dotc(a, x)
+    } else {
+        super::level1::dotu(a, x)
+    }
 }

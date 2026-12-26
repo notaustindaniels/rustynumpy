@@ -7,7 +7,7 @@
 
 use super::householder::{NB, larfg};
 use crate::blas::level1::{axpy_v, dotc, scal_v};
-use crate::blas::level2::{Op, Uplo, gemv_v, hemv, her2};
+use crate::blas::level2::{Op, gemv_v, hemv, her2_sub};
 use crate::blas::level3::her2k_sub;
 use crate::scalar::Scalar;
 use crate::view::{Mat, Vct};
@@ -19,12 +19,7 @@ use rnp_math::Float;
 /// `d` receives the diagonal of `T` and `e` the one below it. `Q` is the product
 /// of `n - 1` reflections, which are stored below the subdiagonal of `A` and in
 /// `tau`. The strict upper triangle is not referenced.
-pub(crate) fn hetrd<T: Scalar>(
-    a: Mat<'_, T>,
-    d: &mut [T::Real],
-    e: &mut [T::Real],
-    tau: &mut [T],
-) {
+pub(crate) fn hetrd<T: Scalar>(a: Mat<'_, T>, d: &mut [T::Real], e: &mut [T::Real], tau: &mut [T]) {
     let n = a.rows();
     assert!(a.cols() == n && d.len() == n && e.len() + 1 >= n && tau.len() + 1 >= n);
     let mut i = 0;
@@ -37,7 +32,7 @@ pub(crate) fn hetrd<T: Scalar>(
             latrd(part, &mut e[i..], &mut tau[i..], w);
             let rest = m - NB;
             let v = part.sub(NB, 0, rest, NB);
-            her2k_sub(Uplo::Lower, v, w.sub(NB, 0, rest, NB), part.sub(NB, NB, rest, rest));
+            her2k_sub(v, w.sub(NB, 0, rest, NB), part.sub(NB, NB, rest, rest));
             for j in i..i + NB {
                 a.set(j + 1, j, T::from_real(e[j]));
                 d[j] = a.at(j, j).re();
@@ -78,7 +73,7 @@ fn latrd<T: Scalar>(a: Mat<'_, T>, e: &mut [T::Real], tau: &mut [T], w: Mat<'_, 
         a.set(i + 1, i, one);
         let v = a.col_at(i + 1, i, m);
         let wi = w.col_at(i + 1, i, m);
-        hemv(Uplo::Lower, one, a.sub(i + 1, i + 1, m, m), v, zero, wi);
+        hemv(a.sub(i + 1, i + 1, m, m), v, wi);
         let coef = w.col_at(0, i, i);
         let (below_a, below_w) = (a.sub(i + 1, 0, m, i), w.sub(i + 1, 0, m, i));
         gemv_v(Op::C, one, below_w, v, zero, coef);
@@ -122,9 +117,9 @@ fn hetd2<T: Scalar>(a: Mat<'_, T>, d: &mut [T::Real], e: &mut [T::Real], tau: &m
             let v = a.col_at(i + 1, i, m);
             let rest = a.sub(i + 1, i + 1, m, m);
             let w = Vct::new(&mut buf[..m]);
-            hemv(Uplo::Lower, one, rest, v, zero, w);
+            hemv(rest, v, w);
             finish_update(t, v, w);
-            her2(Uplo::Lower, -one, v, w, rest);
+            her2_sub(v, w, rest);
         }
         a.set(i + 1, i, T::from_real(beta));
         d[i] = a.at(i, i).re();

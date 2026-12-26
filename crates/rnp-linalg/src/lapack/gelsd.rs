@@ -19,7 +19,7 @@ use crate::blas::level1::iamax_v;
 use crate::blas::level2::Op;
 use crate::blas::level3::{Side, gemm_v};
 use crate::scalar::{Real, Scalar, sign};
-use crate::view::{Mat, Vct};
+use crate::view::{Mat, Vct, disjoint};
 use rnp_math::Float;
 
 /// Finds the vectors `x` of smallest norm that minimise `|b - A * x|`, one for each
@@ -40,7 +40,7 @@ use rnp_math::Float;
 /// the singular value decomposition fails.
 ///
 /// # Panics
-/// If a shape does not fit.
+/// If a shape does not fit or the matrices overlap.
 #[track_caller]
 pub fn gelsd<T: Scalar>(
     a: Mat<'_, T>,
@@ -50,8 +50,17 @@ pub fn gelsd<T: Scalar>(
 ) -> Result<usize, Error> {
     let (m, n, nrhs) = (a.rows(), a.cols(), b.cols());
     let (long, short) = (m.max(n), m.min(n));
-    assert_eq!(b.rows(), long, "B must have as many rows as the longer side of A");
-    assert_eq!(s.len(), short, "one singular value per row or column is needed");
+    assert_eq!(
+        b.rows(),
+        long,
+        "B must have as many rows as the longer side of A"
+    );
+    assert_eq!(
+        s.len(),
+        short,
+        "one singular value per row or column is needed"
+    );
+    assert!(disjoint(a, b), "the matrices overlap");
     let zero = T::zero();
     if short == 0 {
         // With no unknowns, all of B is residual.
@@ -150,7 +159,11 @@ fn lalsd<T: Scalar>(
     let n = d.len();
     let (zero, one) = (T::Real::ZERO, T::Real::ONE);
     let eps = T::Real::EPS;
-    let rcond = if rcond <= zero || rcond >= one { eps } else { rcond };
+    let rcond = if rcond <= zero || rcond >= one {
+        eps
+    } else {
+        rcond
+    };
     if n == 1 {
         if d[0] == zero {
             b.fill(T::zero(), T::zero());
@@ -215,11 +228,10 @@ fn lalsd<T: Scalar>(
         blocks.clear();
         let mut start = 0;
         for i in 0..n - 1 {
-            if !(Float::abs(e[i]) < eps) {
-                continue;
+            if Float::abs(e[i]) < eps {
+                blocks.push((start, i + 1 - start));
+                start = i + 1;
             }
-            blocks.push((start, i + 1 - start));
-            start = i + 1;
         }
         blocks.push((start, n - start));
     }
@@ -230,7 +242,10 @@ fn lalsd<T: Scalar>(
         }
         let end = start + size;
         let (d, e) = (&mut d[start..end], &mut e[start..end - 1]);
-        let (u, v) = (u.sub(start, start, size, size), v.sub(start, start, size, size));
+        let (u, v) = (
+            u.sub(start, start, size, size),
+            v.sub(start, start, size, size),
+        );
         if size <= SMLSIZ && !T::COMPLEX {
             lasdq(false, d, e, v, bt.sub(0, start, rows, size))?;
         } else {
@@ -272,7 +287,11 @@ fn lalsd<T: Scalar>(
     });
     for i in 0..n {
         for j in 0..b.cols() {
-            let im = if T::COMPLEX { bt.at(j * T::PARTS + 1, i) } else { zero };
+            let im = if T::COMPLEX {
+                bt.at(j * T::PARTS + 1, i)
+            } else {
+                zero
+            };
             b.set(i, j, T::new(bt.at(j * T::PARTS, i), im));
         }
     }

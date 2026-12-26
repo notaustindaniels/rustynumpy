@@ -3,7 +3,7 @@
 //! The reference is `f2c_blas.c` for what is computed and OpenBLAS's
 //! `interface/gemm.c` and `driver/level3` for how: operands are cut into blocks
 //! that fit the caches (Goto's algorithm), `A` is copied into panels as wide as
-//! the micro-kernel, and the kernels in [`super::simd`] do the arithmetic.
+//! the micro-kernel, and the kernels in `simd.rs` do the arithmetic.
 //!
 //! Floating point flags matter because `matmul` reports them. Padding lanes
 //! therefore repeat a real row instead of holding zeros: `0 * inf` in a lane
@@ -20,11 +20,13 @@ use rnp_math::fpstatus;
 /// `ptr + i * rs + j * cs`, conjugated if `conj` is set.
 #[derive(Clone, Copy)]
 pub struct Operand<T> {
+    /// Element `(0, 0)`.
     pub ptr: *const T,
     /// Distance between rows, in elements.
     pub rs: isize,
     /// Distance between columns, in elements.
     pub cs: isize,
+    /// Whether to use the complex conjugate; ignored for real types.
     pub conj: bool,
 }
 
@@ -32,24 +34,36 @@ impl<T> Operand<T> {
     /// A strided operand that is used as it is.
     #[inline(always)]
     pub fn new(ptr: *const T, rs: isize, cs: isize) -> Operand<T> {
-        Operand { ptr, rs, cs, conj: false }
+        Operand {
+            ptr,
+            rs,
+            cs,
+            conj: false,
+        }
     }
 
     #[inline(always)]
     fn t(self) -> Operand<T> {
-        Operand { rs: self.cs, cs: self.rs, ..self }
+        Operand {
+            rs: self.cs,
+            cs: self.rs,
+            ..self
+        }
     }
 
     #[inline(always)]
     pub(super) fn offset(self, i: usize, j: usize) -> Operand<T> {
         // The offsets stay inside the operand, which spans less than isize::MAX.
-        let ptr = self.ptr.wrapping_offset(i as isize * self.rs + j as isize * self.cs);
+        let ptr = self
+            .ptr
+            .wrapping_offset(i as isize * self.rs + j as isize * self.cs);
         Operand { ptr, ..self }
     }
 }
 
-/// Products with fewer scalar multiplications than this use plain loops.
-const TINY: usize = 100;
+/// Products with up to this many scalar multiplications use plain loops if they
+/// would need packing.
+const TINY: usize = 64;
 /// Matrices of up to this many bytes are used in place, without packing.
 const DIRECT: usize = 32 << 10;
 /// Products with fewer scalar multiplications than this never use threads.
@@ -96,6 +110,25 @@ pub unsafe fn gemm<T: Scalar>(
             gemm_scattered(m, n, k, alpha, a, b, beta, c, rsc, csc);
         }
     }
+}
+
+/// Whether scaling by `alpha` changes nothing. A complex one still turns infinities
+/// into NaN, as it does with OpenBLAS.
+#[inline(always)]
+pub(super) fn is_unit<T: Scalar>(alpha: T) -> bool {
+    !T::COMPLEX && alpha == T::one()
+}
+
+/// Prepares `C` for adding a product to it. Returns whether it may hold anything,
+/// so that the first product has to replace it.
+#[inline]
+unsafe fn start<T: Scalar>(m: usize, n: usize, beta: T, c: *mut T, ldc: isize) -> bool {
+    if beta == T::zero() {
+        return true;
+    }
+    // SAFETY: forwarded.
+    unsafe { scale(m, n, beta, c, 1, ldc) };
+    false
 }
 
 /// `C *= beta`, without reading `C` if `beta` is zero.
@@ -161,12 +194,21 @@ unsafe fn gemm_scattered<T: Scalar>(
         // SAFETY: the buffer holds `m * w` elements; the rest is forwarded.
         unsafe {
             let (one, zero) = (T::one(), T::zero());
-            gemm_columns(m, w, k, one, a, b.offset(0, j0), zero, buf.as_mut_ptr(), m as isize);
+            gemm_columns(
+                m,
+                w,
+                k,
+                alpha,
+                a,
+                b.offset(0, j0),
+                zero,
+                buf.as_mut_ptr(),
+                m as isize,
+            );
             for j in 0..w {
                 for i in 0..m {
                     let p = c.offset(i as isize * rsc + (j0 + j) as isize * csc);
                     let x = buf[j * m + i];
-                    let x = if alpha == one { x } else { alpha * x };
                     // As in the kernels, a sum that starts from zero.
                     let old = if beta == zero {
                         zero
@@ -196,35 +238,46 @@ unsafe fn gemm_columns<T: Scalar>(
     ldc: isize,
 ) {
     let work = m.saturating_mul(n).saturating_mul(k);
-    if work <= TINY {
-        // SAFETY: forwarded.
-        unsafe {
-            scale(m, n, beta, c, 1, ldc);
-            return gemm_tiny(m, n, k, alpha, a, b, c, ldc);
-        }
-    }
-    let threads = if work < PARALLEL { 1 } else { num_threads().min(work / (PARALLEL / 2)) };
+    let threads = if work < PARALLEL {
+        1
+    } else {
+        num_threads().min(work / (PARALLEL / 2))
+    };
     if threads <= 1 {
         // SAFETY: forwarded.
         unsafe {
-            scale(m, n, beta, c, 1, ldc);
+            let fresh = start(m, n, beta, c, ldc);
             // Copying A is not worth it if it fits the L1 cache anyway, or if it
             // is used for a few columns of C only.
-            let small = m * k * size_of::<T>() <= DIRECT || n <= 8;
-            if !T::COMPLEX && a.rs == 1 && b.rs.min(b.cs) == 1 && small {
-                return gemm_direct(m, n, k, alpha, a, b, c, ldc);
-            }
-            return gemm_serial(m, n, k, alpha, a, b, c, ldc);
+            let small = m.saturating_mul(k).saturating_mul(size_of::<T>()) <= DIRECT || n <= 8;
+            return if !T::COMPLEX && a.rs == 1 && small && work > 8 {
+                gemm_direct(m, n, k, alpha, a, b, c, ldc, fresh);
+            } else if work <= TINY {
+                gemm_tiny(m, n, k, alpha, a, b, c, ldc, fresh);
+            } else {
+                gemm_serial(m, n, k, alpha, a, b, c, ldc, fresh);
+            };
         }
     }
 
     // Each thread computes some of the columns, or some of the rows, of C on its
     // own. The cuts respect the size of the micro-kernel.
-    let tiles = tile_set::<T>();
-    let (total, unit) = if n >= m { (n, tiles.nr) } else { (m, tiles.mv * tiles.lanes) };
+    let tiles = tile_set::<T>(simd_level());
+    let (total, unit) = if n >= m {
+        (n, tiles.nr)
+    } else {
+        (m, tiles.mv * tiles.lanes)
+    };
     let units = total.div_ceil(unit);
     let threads = threads.min(units);
-    let job = Job { alpha, a, b, beta, c, ldc };
+    let job = Job {
+        alpha,
+        a,
+        b,
+        beta,
+        c,
+        ldc,
+    };
     let part = |t: usize| {
         let lo = (units * t / threads * unit).min(total);
         let hi = (units * (t + 1) / threads * unit).min(total);
@@ -239,20 +292,24 @@ unsafe fn gemm_columns<T: Scalar>(
     };
     std::thread::scope(|scope| {
         let part = &part;
-        let workers: Vec<_> = (1..threads)
-            .map(|t| {
-                scope.spawn(move || {
-                    fpstatus::clear();
-                    part(t);
-                    fpstatus::take()
-                })
-            })
-            .collect();
+        let spawn = |t: usize| {
+            let work = move || {
+                fpstatus::clear();
+                part(t);
+                fpstatus::take()
+            };
+            // Without the resources for another thread this one does the work.
+            std::thread::Builder::new()
+                .spawn_scoped(scope, work)
+                .map_err(|_| part(t))
+                .ok()
+        };
+        let workers: Vec<_> = (1..threads).map(spawn).collect();
         part(0);
         // Exceptions in a worker must be visible to whoever called us.
         let mut flags = fpstatus::FpFlags::NONE;
-        for w in workers {
-            match w.join() {
+        for worker in workers.into_iter().flatten() {
+            match worker.join() {
                 Ok(f) => flags |= f,
                 Err(panic) => std::panic::resume_unwind(panic),
             }
@@ -286,14 +343,24 @@ impl<T: Scalar> Job<T> {
         // SAFETY: the block is inside C.
         unsafe {
             let c = self.c.offset(i as isize + j as isize * self.ldc);
-            scale(m, n, self.beta, c, 1, self.ldc);
-            gemm_serial(m, n, k, self.alpha, self.a.offset(i, 0), self.b.offset(0, j), c, self.ldc);
+            let fresh = start(m, n, self.beta, c, self.ldc);
+            gemm_serial(
+                m,
+                n,
+                k,
+                self.alpha,
+                self.a.offset(i, 0),
+                self.b.offset(0, j),
+                c,
+                self.ldc,
+                fresh,
+            );
         }
     }
 }
 
 /// `C += alpha * A * B` with plain loops, for products too small to be worth
-/// packing anything.
+/// packing anything. As in the functions below, `fresh` means `C = 0 + alpha * A * B`.
 unsafe fn gemm_tiny<T: Scalar>(
     m: usize,
     n: usize,
@@ -303,22 +370,26 @@ unsafe fn gemm_tiny<T: Scalar>(
     b: Operand<T>,
     c: *mut T,
     ldc: isize,
+    fresh: bool,
 ) {
-    let unit = alpha == T::one();
+    let unit = is_unit(alpha);
     for j in 0..n {
         for i in 0..m {
             let mut sum = T::zero();
             // SAFETY: the caller vouches for all elements.
             unsafe {
-                let (mut pa, mut pb) =
-                    (a.ptr.wrapping_offset(i as isize * a.rs), b.ptr.wrapping_offset(j as isize * b.cs));
+                let (mut pa, mut pb) = (
+                    a.ptr.wrapping_offset(i as isize * a.rs),
+                    b.ptr.wrapping_offset(j as isize * b.cs),
+                );
                 for _ in 0..k {
                     sum += (*pa).conj_if(a.conj) * (*pb).conj_if(b.conj);
                     pa = pa.wrapping_offset(a.cs);
                     pb = pb.wrapping_offset(b.rs);
                 }
                 let p = c.offset(i as isize + j as isize * ldc);
-                *p += if unit { sum } else { alpha * sum };
+                let old = if fresh { T::zero() } else { *p };
+                *p = old + if unit { sum } else { alpha * sum };
             }
         }
     }
@@ -335,10 +406,11 @@ unsafe fn gemm_direct<T: Scalar>(
     b: Operand<T>,
     c: *mut T,
     ldc: isize,
+    fresh: bool,
 ) {
     /// Steps of the inner dimension per pass.
     const KC: usize = 256;
-    let tiles = tile_set::<T>();
+    let tiles = tile_set::<T>(simd_level());
     let (lanes, nr) = (tiles.lanes, tiles.nr);
     let mr = tiles.mv * lanes;
     let mut p = 0;
@@ -359,11 +431,12 @@ unsafe fn gemm_direct<T: Scalar>(
                 c: c.wrapping_offset(j as isize * ldc),
                 ldc,
                 last: lanes,
+                fresh: fresh && p == 0,
             };
             let mut i = 0;
             while i < m {
                 let h = mr.min(m - i);
-                let vectors = h.div_ceil(lanes);
+                let vectors = tiles.vectors(h);
                 tile.last = h - (vectors - 1) * lanes;
                 // SAFETY: the tile lies inside C, and rows `i..i + h` inside A.
                 unsafe { tiles.table[(vectors - 1) * nr + w - 1](&tile) };
@@ -377,9 +450,9 @@ unsafe fn gemm_direct<T: Scalar>(
     }
 }
 
-/// The micro-kernels for the selected instruction set.
+/// The micro-kernels for an instruction set, which must come from [`simd_level`].
 #[inline]
-fn tile_set<T: Scalar>() -> TileSet<T> {
+fn tile_set<T: Scalar>(level: SimdLevel) -> TileSet<T> {
     struct Query<T>(core::marker::PhantomData<T>);
     impl<T: Scalar> Kernel<T::Real> for Query<T> {
         type Out = TileSet<T>;
@@ -388,17 +461,17 @@ fn tile_set<T: Scalar>() -> TileSet<T> {
             S::tiles::<T>()
         }
     }
-    // SAFETY: the kernel has no operands.
-    unsafe { T::Real::dispatch(Query(core::marker::PhantomData)) }
+    // SAFETY: the CPU supports the level, and the kernel has no operands.
+    unsafe { T::Real::dispatch_at(level, Query(core::marker::PhantomData)) }
 }
 
 /// Block sizes: `kc` steps of the inner dimension, `mc` rows, `nc` columns.
 ///
 /// A micro-panel of `B` (`kc * nr`) should take at most half of the L1 cache, a
 /// block of `A` (`kc * mc`) at most half of L2.
-fn blocking<T: Scalar>(tiles: &TileSet<T>) -> (usize, usize, usize) {
+fn blocking<T: Scalar>(level: SimdLevel, tiles: &TileSet<T>) -> (usize, usize, usize) {
     let size = size_of::<T>();
-    let (l1, l2) = match simd_level() {
+    let (l1, l2) = match level {
         SimdLevel::Avx512 => (48 << 10, 1 << 20),
         _ => (32 << 10, 512 << 10),
     };
@@ -419,15 +492,24 @@ unsafe fn gemm_serial<T: Scalar>(
     b: Operand<T>,
     c: *mut T,
     ldc: isize,
+    fresh: bool,
 ) {
-    let tiles = tile_set::<T>();
-    let (kc, mc, nc) = blocking(&tiles);
+    // The layout of the panels depends on the level, which must not change meanwhile.
+    let level = simd_level();
+    let tiles = tile_set::<T>(level);
     let (mr, nr) = (tiles.mv * tiles.lanes, tiles.nr);
+    let rows = tiles.vectors(m) * tiles.lanes;
+    let (kc, mc, nc) = if m.max(n).max(k) <= 64 {
+        // The sizes of the blocks take several divisions to compute.
+        (k, rows, n)
+    } else {
+        blocking(level, &tiles)
+    };
 
     // Copying B only pays off if every element is used many times. Until then
     // the kernels read it in place, unless it needs conjugating.
-    let pack_b = b.conj || (m > 4 * mr && n * k > 4096);
-    let a_len = mc.min(m.next_multiple_of(mr)) * kc.min(k);
+    let pack_b = b.conj || (m > 4 * mr && n.saturating_mul(k) > 4096);
+    let a_len = mc.min(rows) * kc.min(k);
     let b_len = if pack_b { nc.min(n) * kc.min(k) } else { 0 };
     let reals = (a_len.next_multiple_of(16) + b_len) * T::PARTS;
 
@@ -444,15 +526,34 @@ unsafe fn gemm_serial<T: Scalar>(
                     let kb = kc.min(k - pc);
                     let bb = b.offset(pc, jc);
                     if pack_b {
-                        T::Real::dispatch(PackB { k: kb, n: nb, nr, b: bb, out: pb });
+                        T::Real::dispatch_at(
+                            level,
+                            PackB {
+                                k: kb,
+                                n: nb,
+                                nr,
+                                b: bb,
+                                out: pb,
+                            },
+                        );
                     }
                     let mut ic = 0;
                     while ic < m {
                         let mb = mc.min(m - ic);
-                        T::Real::dispatch(PackA { m: mb, k: kb, mr, a: a.offset(ic, pc), out: pa });
+                        T::Real::dispatch_at(
+                            level,
+                            PackA {
+                                m: mb,
+                                k: kb,
+                                mr,
+                                a: a.offset(ic, pc),
+                                out: pa,
+                            },
+                        );
                         let c = c.offset(ic as isize + jc as isize * ldc);
                         let packed = pack_b.then_some(pb as *const T::Real);
-                        macro_kernel(&tiles, mb, nb, kb, alpha, pa, bb, packed, c, ldc);
+                        let fresh = fresh && pc == 0;
+                        macro_kernel(&tiles, mb, nb, kb, alpha, pa, bb, packed, c, ldc, fresh);
                         ic += mb;
                     }
                     pc += kb;
@@ -475,6 +576,7 @@ unsafe fn macro_kernel<T: Scalar>(
     packed: Option<*const T::Real>,
     c: *mut T,
     ldc: isize,
+    fresh: bool,
 ) {
     let (lanes, nr) = (tiles.lanes, tiles.nr);
     let mr = tiles.mv * lanes;
@@ -499,11 +601,12 @@ unsafe fn macro_kernel<T: Scalar>(
             c,
             ldc,
             last: lanes,
+            fresh,
         };
         let mut i = 0;
         while i < m {
             let h = mr.min(m - i);
-            let vectors = h.div_ceil(lanes);
+            let vectors = tiles.vectors(h);
             tile.last = h - (vectors - 1) * lanes;
             tile.a_col = (vectors * lanes) as isize * parts;
             // SAFETY: the tile lies inside C, and panels are `mr` rows wide.
@@ -536,7 +639,13 @@ impl<T: Scalar> Kernel<T::Real> for PackA<T> {
 
     #[inline(always)]
     unsafe fn run<S: Simd<E = T::Real>>(self) {
-        let PackA { m, k, mr, a, mut out } = self;
+        let PackA {
+            m,
+            k,
+            mr,
+            a,
+            mut out,
+        } = self;
         let mut i = 0;
         while i < m {
             let h = mr.min(m - i);
@@ -642,7 +751,11 @@ unsafe fn pack_vector<S: Simd, T: Scalar<Real = S::E>>(p: *const T, conj: bool, 
         if T::COMPLEX {
             let (re, im) = S::deinterleave(S::load(p), S::load(p.add(S::N)));
             S::store(out, re);
-            let im = if conj { S::mul(im, S::splat(-S::E::ONE)) } else { im };
+            let im = if conj {
+                S::mul(im, S::splat(-S::E::ONE))
+            } else {
+                im
+            };
             S::store(out.add(S::N), im);
         } else {
             S::store(out, S::load(p));

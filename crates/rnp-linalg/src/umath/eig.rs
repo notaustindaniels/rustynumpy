@@ -111,7 +111,10 @@ where
         let a_in = Layout::matrix(n, n, core);
         let w_out = Layout::vector(n, core[2]);
         let v_out = (N == 3).then(|| Layout::matrix(n, n, &core[3..]));
-        let zero = Complex { re: R::ZERO, im: R::ZERO };
+        let zero = Complex {
+            re: R::ZERO,
+            im: R::ZERO,
+        };
         let mut a = vec![T::zero(); n * n];
         let a = Mat::packed(&mut a, n, n);
         let mut w = vec![zero; n];

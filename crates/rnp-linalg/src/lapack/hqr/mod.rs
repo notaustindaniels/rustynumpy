@@ -150,7 +150,12 @@ fn laqr0<T: Scalar>(
     let shifts = (shifts.min((n - 3) / 6).min(order.saturating_sub(1)) & !1).max(2);
     let window_max = (n - 1) / 3;
     let shifts_max = ((n - 3) / 6) & !1;
-    let mut work = Work { t: Vec::new(), v: Vec::new(), u: Vec::new(), w: Vec::new() };
+    let mut work = Work {
+        t: Vec::new(),
+        v: Vec::new(),
+        u: Vec::new(),
+        w: Vec::new(),
+    };
     // Iterations since the last deflation, and the size of the deflation window with
     // the number of rows it was reduced by.
     let mut stalled = 1;
@@ -169,7 +174,11 @@ fn laqr0<T: Scalar>(
         // Select the size of the window, which grows when nothing deflates.
         let size = end - top;
         let limit = size.min(window_max);
-        nw = if stalled < 5 { limit.min(window) } else { limit.min(2 * nw) };
+        nw = if stalled < 5 {
+            limit.min(window)
+        } else {
+            limit.min(2 * nw)
+        };
         if nw < window_max {
             if nw + 1 >= size {
                 nw = size;
@@ -197,10 +206,11 @@ fn laqr0<T: Scalar>(
 
         // Skip an expensive sweep if there is reason to expect that many eigenvalues
         // will deflate without it.
-        if deflated == 0
-            || (100 * deflated <= nw * NIBBLE && end - top > NMIN.min(window_max))
-        {
-            let mut ns = shifts_max.min(shifts).min((end - top).saturating_sub(1).max(2)) & !1;
+        if deflated == 0 || (100 * deflated <= nw * NIBBLE && end - top > NMIN.min(window_max)) {
+            let mut ns = shifts_max
+                .min(shifts)
+                .min((end - top).saturating_sub(1).max(2))
+                & !1;
             if stalled % 6 == 0 {
                 // Exceptional shifts.
                 ks = end - ns;
@@ -267,7 +277,16 @@ fn laqr0<T: Scalar>(
                 }
             }
             ns = ns.min(end - ks) & !1;
-            laqr5(want_t, accumulate, h, top, end, &mut w[end - ns..end], z, &mut work);
+            laqr5(
+                want_t,
+                accumulate,
+                h,
+                top,
+                end,
+                &mut w[end - ns..end],
+                z,
+                &mut work,
+            );
         }
         stalled = if deflated > 0 { 1 } else { stalled + 1 };
     }
@@ -297,10 +316,17 @@ fn laqr3<T: Scalar>(
     let small = T::Real::SAFE_MIN * (T::Real::from_usize(n) / T::Real::PREC);
     let jw = nw.min(end - top);
     let start = end - jw;
-    let mut s = if start == top { zero } else { h.at(start, start - 1) };
+    let mut s = if start == top {
+        zero
+    } else {
+        h.at(start, start - 1)
+    };
     if jw == 1 {
         let x = h.at(start, start);
-        w[start] = Complex { re: x.re(), im: x.im() };
+        w[start] = Complex {
+            re: x.re(),
+            im: x.im(),
+        };
         if s.abs1() <= fmax(small, T::Real::PREC * x.abs1()) {
             if start > top {
                 h.set(start, start - 1, zero);
@@ -358,13 +384,29 @@ fn laqr3<T: Scalar>(
         // Accumulate the unitary matrix.
         if spike {
             let reflections = t.sub(1, 0, ns - 1, ns - 1);
-            ormqr(Side::Right, Op::N, reflections, &tau[..ns - 1], v.sub(0, 1, jw, ns - 1));
+            ormqr(
+                Side::Right,
+                Op::N,
+                reflections,
+                &tau[..ns - 1],
+                v.sub(0, 1, jw, ns - 1),
+            );
         }
         // Update the rest of H, and Z.
         let from_row = if want_t { 0 } else { top.min(start) };
         let last = if want_t { n } else { end };
-        update(Side::Right, h.sub(from_row, start, start - from_row, jw), v, &mut work.w);
-        update(Side::Left, h.sub(start, end, jw, last - end), v, &mut work.w);
+        update(
+            Side::Right,
+            h.sub(from_row, start, start - from_row, jw),
+            v,
+            &mut work.w,
+        );
+        update(
+            Side::Left,
+            h.sub(start, end, jw, last - end),
+            v,
+            &mut work.w,
+        );
         update(Side::Right, z.sub(0, start, z.rows(), jw), v, &mut work.w);
     }
     (ns - failed, jw - ns)
@@ -404,7 +446,10 @@ pub(crate) fn hseqr<T: Scalar>(
 ) -> usize {
     const NL: usize = 49;
     let n = h.cols();
-    let value = |i: usize| Complex { re: h.at(i, i).re(), im: h.at(i, i).im() };
+    let value = |i: usize| Complex {
+        re: h.at(i, i).re(),
+        im: h.at(i, i).im(),
+    };
     for i in (0..lo).chain(hi..n) {
         w[i] = value(i);
     }

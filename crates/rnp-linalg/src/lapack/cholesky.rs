@@ -10,7 +10,7 @@ use crate::blas::level2::{Diag, Op, Uplo};
 use crate::blas::level3::{Side, herk_v, trsm_v, trsv_v};
 use crate::blas::simd::{Kernel, Simd, SimdReal};
 use crate::scalar::Scalar;
-use crate::view::Mat;
+use crate::view::{Mat, disjoint};
 use rnp_math::Float;
 
 /// Matrices up to this order are factored without recursion.
@@ -62,7 +62,11 @@ fn lower<T: Scalar>(a: Mat<'_, T>) -> Option<usize> {
     }
     let n1 = (n / 2).next_multiple_of(16);
     let n2 = n - n1;
-    let (a11, a21, a22) = (a.sub(0, 0, n1, n1), a.sub(n1, 0, n2, n1), a.sub(n1, n1, n2, n2));
+    let (a11, a21, a22) = (
+        a.sub(0, 0, n1, n1),
+        a.sub(n1, 0, n2, n1),
+        a.sub(n1, n1, n2, n2),
+    );
     if let Some(order) = lower(a11) {
         return Some(order);
     }
@@ -123,7 +127,12 @@ impl<T: Scalar> Kernel<T::Real> for Potf2<'_, T> {
 pub fn potrs<T: Scalar>(uplo: Uplo, a: Mat<'_, T>, b: Mat<'_, T>) {
     let n = a.rows();
     assert!(a.cols() == n && b.rows() == n, "shape mismatch");
-    let ops = if uplo == Uplo::Lower { [Op::N, Op::C] } else { [Op::C, Op::N] };
+    assert!(disjoint(a, b), "the matrices overlap");
+    let ops = if uplo == Uplo::Lower {
+        [Op::N, Op::C]
+    } else {
+        [Op::C, Op::N]
+    };
     for op in ops {
         if b.cols() == 1 {
             trsv_v(uplo, op, Diag::NonUnit, a, b.col(0));

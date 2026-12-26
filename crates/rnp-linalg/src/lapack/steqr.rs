@@ -15,7 +15,10 @@ const MAXIT: usize = 30;
 /// Thresholds for rescaling a diagonal block, `(SSFMAX, SSFMIN)`.
 fn scale_limits<R: Real>() -> (R, R) {
     let safmax = R::ONE / R::SAFE_MIN;
-    (safmax.sqrt() / lit(3.0), R::SAFE_MIN.sqrt() / (R::EPS * R::EPS))
+    (
+        safmax.sqrt() / lit(3.0),
+        R::SAFE_MIN.sqrt() / (R::EPS * R::EPS),
+    )
 }
 
 /// Computes all eigenvalues of the symmetric tridiagonal matrix with diagonal `d`
@@ -327,7 +330,11 @@ pub(crate) fn sterf<R: Real>(d: &mut [R], e: &mut [R]) -> Result<(), Error> {
                     let alpha = d[i];
                     gamma = c * (alpha - sigma) - s * oldgam;
                     d[i + 1] = oldgam + (alpha - gamma);
-                    p = if c != zero { (gamma * gamma) / c } else { oldc * bb };
+                    p = if c != zero {
+                        (gamma * gamma) / c
+                    } else {
+                        oldc * bb
+                    };
                 }
                 e[l] = s * p;
                 d[l] = sigma + gamma;
@@ -382,7 +389,11 @@ pub(crate) fn sterf<R: Real>(d: &mut [R], e: &mut [R]) -> Result<(), Error> {
                     let alpha = d[i + 1];
                     gamma = c * (alpha - sigma) - s * oldgam;
                     d[i] = oldgam + (alpha - gamma);
-                    p = if c != zero { (gamma * gamma) / c } else { oldc * bb };
+                    p = if c != zero {
+                        (gamma * gamma) / c
+                    } else {
+                        oldc * bb
+                    };
                 }
                 e[lu - 1] = s * p;
                 d[lu] = sigma + gamma;

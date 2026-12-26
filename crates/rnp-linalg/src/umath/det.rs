@@ -28,7 +28,7 @@ fn factor<T: Scalar>(a: Mat<'_, T>, pivots: &mut [usize]) -> (T, T::Real) {
         let size;
         if T::COMPLEX {
             size = x.modulus();
-            sign = sign * T::new(x.re() / size, x.im() / size);
+            sign *= T::new(x.re() / size, x.im() / size);
         } else if x.re() < T::Real::ZERO {
             size = -x.re();
             sign = -sign;

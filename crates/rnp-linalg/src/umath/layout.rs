@@ -19,12 +19,22 @@ pub(super) struct Layout {
 impl Layout {
     /// A matrix with the core steps at the beginning of `steps`.
     pub fn matrix(rows: usize, cols: usize, steps: &[isize]) -> Layout {
-        Layout { rows, cols, row_step: steps[0], col_step: steps[1] }
+        Layout {
+            rows,
+            cols,
+            row_step: steps[0],
+            col_step: steps[1],
+        }
     }
 
     /// A vector as a matrix with one column.
     pub fn vector(len: usize, step: isize) -> Layout {
-        Layout { rows: len, cols: 1, row_step: step, col_step: 0 }
+        Layout {
+            rows: len,
+            cols: 1,
+            row_step: step,
+            col_step: 0,
+        }
     }
 
     /// The first `cols` columns.
@@ -41,7 +51,13 @@ impl Layout {
         let size = size_of::<T>() as isize;
         // SAFETY: the view is as large as the layout; the caller vouches for `src`.
         unsafe {
-            copy::<T>(self, src, dst.as_ptr() as *mut u8, size, dst.ld() as isize * size);
+            copy::<T>(
+                self,
+                src,
+                dst.as_ptr() as *mut u8,
+                size,
+                dst.ld() as isize * size,
+            );
         }
     }
 
@@ -52,10 +68,20 @@ impl Layout {
     pub unsafe fn write<T: Scalar>(self, dst: *mut u8, src: Mat<'_, T>) {
         let src = src.sub(0, 0, self.rows, self.cols);
         let size = size_of::<T>() as isize;
-        let packed = Layout { row_step: size, col_step: src.ld() as isize * size, ..self };
+        let packed = Layout {
+            row_step: size,
+            col_step: src.ld() as isize * size,
+            ..self
+        };
         // SAFETY: the view is as large as the layout; the caller vouches for `dst`.
         unsafe {
-            copy::<T>(packed, src.as_ptr() as *const u8, dst, self.row_step, self.col_step);
+            copy::<T>(
+                packed,
+                src.as_ptr() as *const u8,
+                dst,
+                self.row_step,
+                self.col_step,
+            );
         }
     }
 
@@ -145,7 +171,7 @@ pub(super) fn identity<T: Scalar>(a: Mat<'_, T>) {
     a.fill(T::zero(), T::one());
 }
 
-/// Views a vector as a slice of its elements' type, for reading single values.
+/// Reads a scalar operand.
 ///
 /// # Safety
 /// `p` must point to a readable and aligned value.
@@ -170,7 +196,12 @@ mod tests {
             // Row-major, both directions reversed.
             let step = 8 * cols as isize;
             let first = (rows * cols) as isize - 1;
-            let layout = Layout { rows, cols, row_step: -step, col_step: -8 };
+            let layout = Layout {
+                rows,
+                cols,
+                row_step: -step,
+                col_step: -8,
+            };
             let mut buf = vec![0.0; rows * cols];
             let a = Mat::packed(&mut buf, rows, cols);
             let end = src.as_ptr().wrapping_offset(first) as *const u8;
@@ -181,7 +212,12 @@ mod tests {
                 }
             }
             let mut dst = vec![-1.0f64; rows * cols];
-            let layout = Layout { rows, cols, row_step: step, col_step: 8 };
+            let layout = Layout {
+                rows,
+                cols,
+                row_step: step,
+                col_step: 8,
+            };
             unsafe { layout.write(dst.as_mut_ptr() as *mut u8, a) };
             assert!(dst.iter().zip(src.iter().rev()).all(|(x, y)| x == y));
         }
@@ -190,7 +226,12 @@ mod tests {
     #[test]
     fn repeated_elements() {
         let mut x = [3.0f32];
-        let layout = Layout { rows: 20, cols: 20, row_step: 0, col_step: 0 };
+        let layout = Layout {
+            rows: 20,
+            cols: 20,
+            row_step: 0,
+            col_step: 0,
+        };
         let mut buf = vec![0.0f32; 400];
         let a = Mat::packed(&mut buf, 20, 20);
         unsafe { layout.read(x.as_ptr() as *const u8, a) };

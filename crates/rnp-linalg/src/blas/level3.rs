@@ -12,6 +12,7 @@
 use super::gemm::{Operand, gemm};
 use super::level1::{axpy_reals, dot_reals, factors, mul_add};
 use super::level2::{Diag, Op, Uplo, gemv};
+use super::scratch::Stack;
 use super::simd::{Kernel, Simd, SimdReal, transpose};
 use crate::scalar::Scalar;
 use crate::view::{Mat, Vct};
@@ -35,7 +36,12 @@ pub(crate) fn operand<T: Scalar>(op: Op, a: Mat<'_, T>) -> Operand<T> {
     match op {
         Op::N => Operand::new(ptr, 1, ld),
         Op::T => Operand::new(ptr, ld, 1),
-        Op::C => Operand { ptr, rs: ld, cs: 1, conj: T::COMPLEX },
+        Op::C => Operand {
+            ptr,
+            rs: ld,
+            cs: 1,
+            conj: T::COMPLEX,
+        },
     }
 }
 
@@ -50,8 +56,16 @@ pub(crate) fn gemm_v<T: Scalar>(
     beta: T,
     c: Mat<'_, T>,
 ) {
-    let (m, k) = if opa == Op::N { (a.rows(), a.cols()) } else { (a.cols(), a.rows()) };
-    let (kb, n) = if opb == Op::N { (b.rows(), b.cols()) } else { (b.cols(), b.rows()) };
+    let (m, k) = if opa == Op::N {
+        (a.rows(), a.cols())
+    } else {
+        (a.cols(), a.rows())
+    };
+    let (kb, n) = if opb == Op::N {
+        (b.rows(), b.cols())
+    } else {
+        (b.cols(), b.rows())
+    };
     assert!(k == kb && c.rows() == m && c.cols() == n, "shape mismatch");
     let (oa, ob) = (operand(opa, a), operand(opb, b));
     // SAFETY: the views vouch for all elements. Views stay on one thread, and
@@ -82,9 +96,7 @@ unsafe fn gemm_triangle<T: Scalar>(
         if n > BLOCK {
             let n1 = (n / 2).next_multiple_of(BLOCK).min(n - 1);
             let n2 = n - n1;
-            let low = |c: *mut T, i: usize, j: usize| {
-                c.offset(i as isize * rsc + j as isize * csc)
-            };
+            let low = |c: *mut T, i: usize, j: usize| c.offset(i as isize * rsc + j as isize * csc);
             gemm_triangle(uplo, n1, k, alpha, a, b, beta, c, rsc, csc);
             match uplo {
                 Uplo::Lower => {
@@ -100,8 +112,20 @@ unsafe fn gemm_triangle<T: Scalar>(
             gemm_triangle(uplo, n2, k, alpha, a, b, beta, low(c, n1, n1), rsc, csc);
             return;
         }
-        let mut buf = [T::zero(); BLOCK * BLOCK];
-        gemm(n, n, k, alpha, a, b, T::zero(), buf.as_mut_ptr(), 1, n as isize);
+        let mut buf = Stack::<T, { BLOCK * BLOCK }>::new();
+        let buf = buf.filled(n * n, T::zero());
+        gemm(
+            n,
+            n,
+            k,
+            alpha,
+            a,
+            b,
+            T::zero(),
+            buf.as_mut_ptr(),
+            1,
+            n as isize,
+        );
         for j in 0..n {
             let rows = match uplo {
                 Uplo::Lower => j..n,
@@ -148,7 +172,12 @@ pub unsafe fn syrk<T: Scalar>(
         return;
     }
     let conj = a.conj != (hermitian && T::COMPLEX);
-    let b = Operand { ptr: a.ptr, rs: a.cs, cs: a.rs, conj };
+    let b = Operand {
+        ptr: a.ptr,
+        rs: a.cs,
+        cs: a.rs,
+        conj,
+    };
     // SAFETY: forwarded.
     unsafe {
         gemm_triangle(uplo, n, k, alpha, a, b, beta, c, rsc, csc);
@@ -178,7 +207,18 @@ pub unsafe fn gram<T: Scalar>(
 ) {
     // SAFETY: forwarded.
     unsafe {
-        syrk(Uplo::Upper, n, k, T::one(), a, false, T::zero(), c, rsc, csc);
+        syrk(
+            Uplo::Upper,
+            n,
+            k,
+            T::one(),
+            a,
+            false,
+            T::zero(),
+            c,
+            rsc,
+            csc,
+        );
         for j in 0..n as isize {
             for i in 0..j {
                 *c.offset(j * rsc + i * csc) = *c.offset(i * rsc + j * csc);
@@ -197,20 +237,38 @@ pub(crate) fn herk_v<T: Scalar>(
     beta: T::Real,
     c: Mat<'_, T>,
 ) {
-    let (n, k) = if op == Op::N { (a.rows(), a.cols()) } else { (a.cols(), a.rows()) };
+    let (n, k) = if op == Op::N {
+        (a.rows(), a.cols())
+    } else {
+        (a.cols(), a.rows())
+    };
     assert!(c.rows() == n && c.cols() == n, "shape mismatch");
     let (alpha, beta) = (T::from_real(alpha), T::from_real(beta));
     // SAFETY: the views vouch for all elements.
     unsafe {
-        syrk(uplo, n, k, alpha, operand(op, a), true, beta, c.as_ptr(), 1, c.ld() as isize)
+        syrk(
+            uplo,
+            n,
+            k,
+            alpha,
+            operand(op, a),
+            true,
+            beta,
+            c.as_ptr(),
+            1,
+            c.ld() as isize,
+        )
     }
 }
 
-/// One triangle of `C -= A * B^H + B * A^H` (`xHER2K` with `alpha = -1`).
+/// The lower triangle of `C -= A * B^H + B * A^H` (`xHER2K` with `alpha = -1`).
 #[track_caller]
-pub(crate) fn her2k_sub<T: Scalar>(uplo: Uplo, a: Mat<'_, T>, b: Mat<'_, T>, c: Mat<'_, T>) {
+pub(crate) fn her2k_sub<T: Scalar>(a: Mat<'_, T>, b: Mat<'_, T>, c: Mat<'_, T>) {
     let (n, k) = (a.rows(), a.cols());
-    assert!(b.rows() == n && b.cols() == k && c.rows() == n && c.cols() == n, "shape mismatch");
+    assert!(
+        b.rows() == n && b.cols() == k && c.rows() == n && c.cols() == n,
+        "shape mismatch"
+    );
     if n == 0 || k == 0 {
         return;
     }
@@ -224,10 +282,9 @@ pub(crate) fn her2k_sub<T: Scalar>(uplo: Uplo, a: Mat<'_, T>, b: Mat<'_, T>, c: 
     let left = operand(Op::N, abc.sub(0, 0, n, 2 * k));
     let right = operand(Op::C, abc.sub(0, k, n, 2 * k));
     let (alpha, beta) = (-T::one(), T::one());
+    let (lower, ld) = (Uplo::Lower, c.ld() as isize);
     // SAFETY: the views vouch for all elements.
-    unsafe {
-        gemm_triangle(uplo, n, 2 * k, alpha, left, right, beta, c.as_ptr(), 1, c.ld() as isize)
-    };
+    unsafe { gemm_triangle(lower, n, 2 * k, alpha, left, right, beta, c.as_ptr(), 1, ld) };
     if T::COMPLEX {
         for i in 0..n {
             c.set(i, i, T::from_real(c.at(i, i).re()));
@@ -246,10 +303,10 @@ struct Triangle<'a, T> {
     /// Unknown `i` of right-hand side `l` is at `x + l + i * step`.
     x: *mut T,
     step: isize,
-    /// Row `i`, holding the coefficients of unknowns `0..i`, starts at `i * SMALL`.
-    coef: &'a [T; SMALL * SMALL],
+    /// Row `i`, holding the coefficients of unknowns `0..i`, starts at `i * n`.
+    coef: &'a [T],
     /// Reciprocals of the diagonal to solve, or the diagonal to multiply.
-    diag: Option<&'a [T; SMALL]>,
+    diag: Option<&'a [T]>,
     /// Contributions of unknowns before `block[i]` are summed up first and then
     /// subtracted from equation `i` at once.
     block: &'a [usize; SMALL],
@@ -303,13 +360,18 @@ unsafe fn triangle_vectors<S: Simd, T: Scalar<Real = S::E>, const U: usize>(
     x: *mut S::E,
 ) {
     let step = t.step * T::PARTS as isize;
-    // SAFETY: the caller vouches for `U` vectors per unknown; the coefficients
-    // are indexed below `SMALL`.
+    debug_assert!(t.coef.len() == t.n * t.n && t.diag.is_none_or(|d| d.len() == t.n));
+    // SAFETY: the caller vouches for `U` vectors per unknown, and there are `n * n`
+    // coefficients and `n` diagonal elements.
     unsafe {
         let unknown = |i: usize| x.offset(i as isize * step);
         let scaled = |k: (S::V, S::V), v: S::V| {
             let r = S::mul(k.0, v);
-            if T::COMPLEX { S::mul_add(k.1, S::swap_pairs(v), r) } else { r }
+            if T::COMPLEX {
+                S::mul_add(k.1, S::swap_pairs(v), r)
+            } else {
+                r
+            }
         };
         if t.multiply {
             for i in (0..t.n).rev() {
@@ -318,12 +380,12 @@ unsafe fn triangle_vectors<S: Simd, T: Scalar<Real = S::E>, const U: usize>(
                 for u in 0..U {
                     let v = S::load(own.add(u * S::N));
                     acc[u] = match t.diag {
-                        Some(d) => scaled(factors::<S, T>(d[i], false), v),
+                        Some(d) => scaled(factors::<S, T>(*d.get_unchecked(i), false), v),
                         None => v,
                     };
                 }
                 for k in 0..i {
-                    let f = factors::<S, T>(t.coef[i * SMALL + k], false);
+                    let f = factors::<S, T>(*t.coef.get_unchecked(i * t.n + k), false);
                     let other = unknown(k);
                     for u in 0..U {
                         acc[u] = mul_add::<S, T>(f, S::load(other.add(u * S::N)), acc[u]);
@@ -341,7 +403,7 @@ unsafe fn triangle_vectors<S: Simd, T: Scalar<Real = S::E>, const U: usize>(
             let mut acc = [S::zero(); U];
             for k in 0..start {
                 let k = if t.forward { k } else { start - 1 - k };
-                let f = factors::<S, T>(t.coef[i * SMALL + k], false);
+                let f = factors::<S, T>(*t.coef.get_unchecked(i * t.n + k), false);
                 let other = unknown(k);
                 for u in 0..U {
                     acc[u] = mul_add::<S, T>(f, S::load(other.add(u * S::N)), acc[u]);
@@ -352,7 +414,7 @@ unsafe fn triangle_vectors<S: Simd, T: Scalar<Real = S::E>, const U: usize>(
                 acc[u] = if start > 0 { S::sub(v, acc[u]) } else { v };
             }
             for k in start..i {
-                let f = factors::<S, T>(-t.coef[i * SMALL + k], false);
+                let f = factors::<S, T>(-*t.coef.get_unchecked(i * t.n + k), false);
                 let other = unknown(k);
                 for u in 0..U {
                     acc[u] = mul_add::<S, T>(f, S::load(other.add(u * S::N)), acc[u]);
@@ -360,7 +422,7 @@ unsafe fn triangle_vectors<S: Simd, T: Scalar<Real = S::E>, const U: usize>(
             }
             for u in 0..U {
                 let v = match t.diag {
-                    Some(d) => scaled(factors::<S, T>(d[i], false), acc[u]),
+                    Some(d) => scaled(factors::<S, T>(*d.get_unchecked(i), false), acc[u]),
                     None => acc[u],
                 };
                 S::store(own.add(u * S::N), v);
@@ -384,7 +446,14 @@ impl<T: Scalar> Kernel<T::Real> for CopyTransposed<T> {
 
     #[inline(always)]
     unsafe fn run<S: Simd<E = T::Real>>(self) {
-        let CopyTransposed { m, n, src, lds, dst, ldd } = self;
+        let CopyTransposed {
+            m,
+            n,
+            src,
+            lds,
+            dst,
+            ldd,
+        } = self;
         let from = |i: usize, j: usize| src.wrapping_offset(i as isize + j as isize * lds);
         let to = |i: usize, j: usize| dst.wrapping_offset(j as isize + i as isize * ldd);
         let mut j = 0;
@@ -439,12 +508,18 @@ fn triangle_small<T: Scalar>(
     let forward = by_row == (uplo == Uplo::Lower);
     let place = |i: usize| if forward { i } else { n - 1 - i };
 
-    let mut coef = [T::zero(); SMALL * SMALL];
-    let mut own = [T::one(); SMALL];
+    let mut coef = Stack::<T, { SMALL * SMALL }>::new();
+    let coef = coef.filled(n * n, T::zero());
+    let mut own = Stack::<T, SMALL>::new();
+    let own = own.filled(n, T::one());
     for i in 0..n {
         for k in 0..i {
-            let (r, c) = if by_row { (place(i), place(k)) } else { (place(k), place(i)) };
-            coef[i * SMALL + k] = a.at(r, c).conj_if(op == Op::C);
+            let (r, c) = if by_row {
+                (place(i), place(k))
+            } else {
+                (place(k), place(i))
+            };
+            coef[i * n + k] = a.at(r, c).conj_if(op == Op::C);
         }
         if diag == Diag::NonUnit {
             let d = a.at(place(i), place(i)).conj_if(op == Op::C);
@@ -467,9 +542,19 @@ fn triangle_small<T: Scalar>(
         // Unknown i is stored at place i.
         let first = x.wrapping_offset(place(0) as isize * step);
         let step = if forward { step } else { -step };
-        let diag = (diag == Diag::NonUnit).then_some(&own);
-        let (coef, block) = (&coef, &block);
-        let t = Triangle { n, lanes, x: first, step, coef, diag, block, forward, multiply };
+        let diag = (diag == Diag::NonUnit).then_some(&*own);
+        let (coef, block) = (&*coef, &block);
+        let t = Triangle {
+            n,
+            lanes,
+            x: first,
+            step,
+            coef,
+            diag,
+            block,
+            forward,
+            multiply,
+        };
         // SAFETY: the matrix or buffer behind `x` has `n` columns of `lanes` rows.
         unsafe { T::Real::dispatch(t) }
     };
@@ -479,17 +564,37 @@ fn triangle_small<T: Scalar>(
     }
     // One right-hand side per lane requires the transposed layout.
     const WIDTH: usize = 48;
-    let mut buf = [T::zero(); SMALL * WIDTH];
+    let mut buf = Stack::<T, { SMALL * WIDTH }>::new();
     let mut j = 0;
     while j < b.cols() {
         let w = WIDTH.min(b.cols() - j);
         let part = b.sub(0, j, n, w);
-        let (p, ldp, q, ldq) = (part.as_ptr(), part.ld() as isize, buf.as_mut_ptr(), w as isize);
-        // SAFETY: the buffer has room for `w` x `n` elements.
+        let (p, ldp, q, ldq) = (
+            part.as_ptr(),
+            part.ld() as isize,
+            buf.as_mut_ptr(),
+            w as isize,
+        );
+        // SAFETY: the buffer has room for `w` x `n` elements, and the first copy
+        // initialises them.
         unsafe {
-            T::Real::dispatch(CopyTransposed { m: n, n: w, src: p, lds: ldp, dst: q, ldd: ldq });
+            T::Real::dispatch(CopyTransposed {
+                m: n,
+                n: w,
+                src: p,
+                lds: ldp,
+                dst: q,
+                ldd: ldq,
+            });
             solve(w, q, ldq);
-            T::Real::dispatch(CopyTransposed { m: w, n, src: q, lds: ldq, dst: p, ldd: ldp });
+            T::Real::dispatch(CopyTransposed {
+                m: w,
+                n,
+                src: q,
+                lds: ldq,
+                dst: p,
+                ldd: ldp,
+            });
         }
         j += w;
     }
@@ -532,7 +637,11 @@ pub(crate) fn trsm_v<T: Scalar>(
     b: Mat<'_, T>,
 ) {
     let n = a.rows();
-    let order = if side == Side::Left { b.rows() } else { b.cols() };
+    let order = if side == Side::Left {
+        b.rows()
+    } else {
+        b.cols()
+    };
     assert!(a.cols() == n && order == n, "shape mismatch");
     if b.rows() == 0 || b.cols() == 0 {
         return;
@@ -553,8 +662,11 @@ pub(crate) fn trsm_v<T: Scalar>(
     };
     let lower = (uplo == Uplo::Lower) == (op == Op::N);
     let first_half_first = lower == (side == Side::Left);
-    let (af, bf, al, bl) =
-        if first_half_first { (a11, b1, a22, b2) } else { (a22, b2, a11, b1) };
+    let (af, bf, al, bl) = if first_half_first {
+        (a11, b1, a22, b2)
+    } else {
+        (a22, b2, a11, b1)
+    };
     trsm_v(side, uplo, op, diag, af, bf);
     match side {
         Side::Left => gemm_v(op, Op::N, -T::one(), off, bf, T::one(), bl),
@@ -575,7 +687,11 @@ pub(crate) fn trmm_v<T: Scalar>(
     b: Mat<'_, T>,
 ) {
     let n = a.rows();
-    let order = if side == Side::Left { b.rows() } else { b.cols() };
+    let order = if side == Side::Left {
+        b.rows()
+    } else {
+        b.cols()
+    };
     assert!(a.cols() == n && order == n, "shape mismatch");
     if b.rows() == 0 || b.cols() == 0 {
         return;
@@ -596,8 +712,11 @@ pub(crate) fn trmm_v<T: Scalar>(
     // The half that depends on both goes first, while the other is unchanged.
     let lower = (uplo == Uplo::Lower) == (op == Op::N);
     let second_half_first = lower == (side == Side::Left);
-    let (af, bf, al, bl) =
-        if second_half_first { (a22, b2, a11, b1) } else { (a11, b1, a22, b2) };
+    let (af, bf, al, bl) = if second_half_first {
+        (a22, b2, a11, b1)
+    } else {
+        (a11, b1, a22, b2)
+    };
     trmm_v(side, uplo, op, diag, af, bf);
     match side {
         Side::Left => gemm_v(op, Op::N, T::one(), off, bl, T::one(), bf),
@@ -623,7 +742,15 @@ impl<T: Scalar> Kernel<T::Real> for Substitute<T> {
 
     #[inline(always)]
     unsafe fn run<S: Simd<E = T::Real>>(self) {
-        let Substitute { n, a, ld, x, forward, op, diag } = self;
+        let Substitute {
+            n,
+            a,
+            ld,
+            x,
+            forward,
+            op,
+            diag,
+        } = self;
         let conj = op == Op::C;
         // SAFETY: the caller vouches for `n` x `n` elements of A and `n` of x.
         unsafe {
@@ -631,7 +758,11 @@ impl<T: Scalar> Kernel<T::Real> for Substitute<T> {
                 let i = if forward { l } else { n - 1 - l };
                 let col = a.offset(i as isize * ld);
                 // The unknowns before (transposed) or after this one.
-                let (from, len) = if forward == (op == Op::N) { (i + 1, n - 1 - i) } else { (0, i) };
+                let (from, len) = if forward == (op == Op::N) {
+                    (i + 1, n - 1 - i)
+                } else {
+                    (0, i)
+                };
                 let (c, y) = (col.add(from) as *const S::E, x.add(from) as *mut S::E);
                 let own = x.add(i);
                 if op != Op::N {
@@ -640,7 +771,11 @@ impl<T: Scalar> Kernel<T::Real> for Substitute<T> {
                 if diag == Diag::NonUnit {
                     let d = (*col.add(i)).conj_if(conj);
                     // Complex division is a product with the reciprocal.
-                    *own = if T::COMPLEX { reciprocal(d) * *own } else { *own / d };
+                    *own = if T::COMPLEX {
+                        reciprocal(d) * *own
+                    } else {
+                        *own / d
+                    };
                 }
                 if op == Op::N {
                     axpy_reals::<S, T>(len * T::PARTS, -*own, c, y, false);
@@ -656,7 +791,10 @@ impl<T: Scalar> Kernel<T::Real> for Substitute<T> {
 pub(crate) fn trsv_v<T: Scalar>(uplo: Uplo, op: Op, diag: Diag, a: Mat<'_, T>, x: Vct<'_, T>) {
     const BLOCK: usize = 64;
     let n = a.rows();
-    assert!(a.cols() == n && x.len() == n && (x.inc() == 1 || n <= 1), "shape mismatch");
+    assert!(
+        a.cols() == n && x.len() == n && (x.inc() == 1 || n <= 1),
+        "shape mismatch"
+    );
     let conj = op == Op::C && T::COMPLEX;
     let (ap, ld, xp) = (a.as_ptr() as *const T, a.ld() as isize, x.as_ptr());
     let at = |i: usize, j: usize| ap.wrapping_offset(i as isize + j as isize * ld);
@@ -666,20 +804,57 @@ pub(crate) fn trsv_v<T: Scalar>(uplo: Uplo, op: Op, diag: Diag, a: Mat<'_, T>, x
     while done < n {
         let w = BLOCK.min(n - done);
         // The block of unknowns `lo..hi`.
-        let (lo, hi) = if forward { (done, done + w) } else { (n - done - w, n - done) };
+        let (lo, hi) = if forward {
+            (done, done + w)
+        } else {
+            (n - done - w, n - done)
+        };
         // SAFETY: all indices stay below `n`, which the views vouch for.
         unsafe {
             if op != Op::N {
                 let (from, len) = if forward { (0, lo) } else { (hi, n - hi) };
-                let known = Operand { ptr: at(from, lo), rs: ld, cs: 1, conj };
-                gemv(w, len, minus, known, xp.add(from), 1, T::one(), xp.add(lo), 1);
+                let known = Operand {
+                    ptr: at(from, lo),
+                    rs: ld,
+                    cs: 1,
+                    conj,
+                };
+                gemv(
+                    w,
+                    len,
+                    minus,
+                    known,
+                    xp.add(from),
+                    1,
+                    T::one(),
+                    xp.add(lo),
+                    1,
+                );
             }
             let (a, x) = (at(lo, lo), xp.add(lo));
-            T::Real::dispatch(Substitute { n: w, a, ld, x, forward, op, diag });
+            T::Real::dispatch(Substitute {
+                n: w,
+                a,
+                ld,
+                x,
+                forward,
+                op,
+                diag,
+            });
             if op == Op::N {
                 let (from, len) = if forward { (hi, n - hi) } else { (0, lo) };
                 let block = Operand::new(at(from, lo), 1, ld);
-                gemv(len, w, minus, block, xp.add(lo), 1, T::one(), xp.add(from), 1);
+                gemv(
+                    len,
+                    w,
+                    minus,
+                    block,
+                    xp.add(lo),
+                    1,
+                    T::one(),
+                    xp.add(from),
+                    1,
+                );
             }
         }
         done += w;

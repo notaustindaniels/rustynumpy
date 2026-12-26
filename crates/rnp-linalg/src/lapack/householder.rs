@@ -15,8 +15,9 @@
 use crate::blas::level1::{nrm2_v, scal_v};
 use crate::blas::level2::{Diag, Op, Uplo, gemv_v, ger, trmv};
 use crate::blas::level3::{Side, gemm_v, trmm_v};
+use crate::blas::scratch::Stack;
 use crate::scalar::{Real, Scalar, sign};
-use crate::view::{Mat, Vct};
+use crate::view::{Mat, Vct, disjoint};
 use rnp_math::Float;
 
 /// Reflections that are combined into one block.
@@ -145,7 +146,11 @@ fn ladiv1<R: Real>(a: R, b: R, c: R, d: R) -> (R, R) {
     let part = |a: R, b: R| {
         if r != R::ZERO {
             let br = b * r;
-            if br != R::ZERO { (a + br) * t } else { a * t + (b * t) * r }
+            if br != R::ZERO {
+                (a + br) * t
+            } else {
+                a * t + (b * t) * r
+            }
         } else {
             (a + d * (b / c)) * t
         }
@@ -160,13 +165,7 @@ fn ladiv1<R: Real>(a: R, b: R, c: R, d: R) -> (R, R) {
 /// Zeros at the end of `v` and zero rows or columns at the end of `C` are skipped.
 /// Besides saving time, this keeps zero parts of a matrix clean when there is NaN
 /// in `v`.
-pub(crate) fn larf<T: Scalar>(
-    side: Side,
-    v: Vct<'_, T>,
-    tau: T,
-    c: Mat<'_, T>,
-    work: &mut [T],
-) {
+pub(crate) fn larf<T: Scalar>(side: Side, v: Vct<'_, T>, tau: T, c: Mat<'_, T>, work: &mut [T]) {
     let (zero, one) = (T::zero(), T::one());
     if tau == zero {
         return;
@@ -250,7 +249,14 @@ fn panel<T: Scalar>(a: Mat<'_, T>, t: Mat<'_, T>) {
             for l in 0..i {
                 column.set(l, a.at(i, l).conj());
             }
-            gemv_v(Op::C, T::one(), a.sub(i + 1, 0, below, i), v, T::one(), column);
+            gemv_v(
+                Op::C,
+                T::one(),
+                a.sub(i + 1, 0, below, i),
+                v,
+                T::one(),
+                column,
+            );
             scal_v(-tau, column);
             trmv(Uplo::Upper, Op::N, Diag::NonUnit, t.sub(0, 0, i, i), column);
         }
@@ -294,7 +300,14 @@ pub(crate) fn larft<T: Scalar>(v: Mat<'_, T>, tau: &[T], t: Mat<'_, T>) {
             }
             let below = m - i - 1;
             let tail = v.col_at(i + 1, i, below);
-            gemv_v(Op::C, T::one(), v.sub(i + 1, 0, below, i), tail, T::one(), column);
+            gemv_v(
+                Op::C,
+                T::one(),
+                v.sub(i + 1, 0, below, i),
+                tail,
+                T::one(),
+                column,
+            );
             scal_v(-tau[i], column);
             trmv(Uplo::Upper, Op::N, Diag::NonUnit, t.sub(0, 0, i, i), column);
             t.set(i, i, tau[i]);
@@ -304,7 +317,11 @@ pub(crate) fn larft<T: Scalar>(v: Mat<'_, T>, tau: &[T], t: Mat<'_, T>) {
     let k1 = (k / 2).next_multiple_of(8).min(k - 1);
     let k2 = k - k1;
     let (v1, v2) = (v.sub(0, 0, m, k1), v.sub(k1, k1, m - k1, k2));
-    let (t11, t12, t22) = (t.sub(0, 0, k1, k1), t.sub(0, k1, k1, k2), t.sub(k1, k1, k2, k2));
+    let (t11, t12, t22) = (
+        t.sub(0, 0, k1, k1),
+        t.sub(0, k1, k1, k2),
+        t.sub(k1, k1, k2, k2),
+    );
     larft(v1, &tau[..k1], t11);
     larft(v2, &tau[k1..], t22);
     couple(v1.sub(k1, 0, m - k1, k1), v2, t12);
@@ -381,17 +398,23 @@ pub fn geqrf<T: Scalar>(a: Mat<'_, T>, tau: &mut [T]) {
     let (m, n) = (a.rows(), a.cols());
     let k = m.min(n);
     assert_eq!(tau.len(), k, "one factor per reflection is needed");
-    let mut buf = [T::zero(); NB * NB];
+    let mut buf = Stack::<T, { NB * NB }>::new();
     let mut i = 0;
     while i < k {
         let ib = NB.min(k - i);
-        let t = Mat::packed(&mut buf[..ib * ib], ib, ib);
+        let t = Mat::packed(buf.filled(ib * ib, T::zero()), ib, ib);
         let block = a.sub(i, i, m - i, ib);
         panel(block, t);
         for l in 0..ib {
             tau[i + l] = t.at(l, l);
         }
-        apply_block(Side::Left, Op::C, block, t, a.sub(i, i + ib, m - i, n - i - ib));
+        apply_block(
+            Side::Left,
+            Op::C,
+            block,
+            t,
+            a.sub(i, i + ib, m - i, n - i - ib),
+        );
         i += ib;
     }
 }
@@ -411,19 +434,18 @@ pub fn orgqr<T: Scalar>(a: Mat<'_, T>, tau: &[T]) {
     for j in k..n {
         a.set(j, j, one);
     }
-    let mut tbuf = [T::zero(); NB * NB];
-    let mut wbuf = [T::zero(); NB * NB];
+    let mut tbuf = Stack::<T, { NB * NB }>::new();
+    let mut wbuf = Stack::<T, { NB * NB }>::new();
     let mut end = k;
     while end > 0 {
         let i = (end - 1) / NB * NB;
         let ib = end - i;
-        let t = Mat::packed(&mut tbuf[..ib * ib], ib, ib);
-        t.fill(zero, zero);
+        let t = Mat::packed(tbuf.filled(ib * ib, zero), ib, ib);
         let v = a.sub(i, i, m - i, ib);
         larft(v, &tau[i..end], t);
         apply_block(Side::Left, Op::N, v, t, a.sub(i, end, m - i, n - end));
         // The block itself becomes the first columns of I - V * T * V^H.
-        let w = Mat::packed(&mut wbuf[..ib * ib], ib, ib);
+        let w = Mat::packed(wbuf.filled(ib * ib, zero), ib, ib);
         w.copy_from(t);
         let (v1, v2) = (v.sub(0, 0, ib, ib), v.sub(ib, 0, m - end, ib));
         trmm_v(Side::Right, Uplo::Lower, Op::C, Diag::Unit, v1, w);
@@ -449,16 +471,24 @@ pub fn orgqr<T: Scalar>(a: Mat<'_, T>, tau: &[T]) {
 #[track_caller]
 pub fn ormqr<T: Scalar>(side: Side, op: Op, v: Mat<'_, T>, tau: &[T], c: Mat<'_, T>) {
     let (order, k) = (v.rows(), tau.len());
-    let size = if side == Side::Left { c.rows() } else { c.cols() };
-    assert!(v.cols() == k && k <= order && size == order, "shape mismatch");
+    let size = if side == Side::Left {
+        c.rows()
+    } else {
+        c.cols()
+    };
+    assert!(
+        v.cols() == k && k <= order && size == order,
+        "shape mismatch"
+    );
+    assert!(disjoint(v, c), "the matrices overlap");
     let op = if op == Op::N { Op::N } else { Op::C };
     let forward = (side == Side::Left) == (op == Op::C);
-    let mut buf = [T::zero(); NB * NB];
+    let mut buf = Stack::<T, { NB * NB }>::new();
     let blocks = k.div_ceil(NB);
     for b in 0..blocks {
         let i = if forward { b } else { blocks - 1 - b } * NB;
         let ib = NB.min(k - i);
-        let t = Mat::packed(&mut buf[..ib * ib], ib, ib);
+        let t = Mat::packed(buf.filled(ib * ib, T::zero()), ib, ib);
         let block = v.sub(i, i, order - i, ib);
         larft(block, &tau[i..i + ib], t);
         let part = match side {
@@ -472,7 +502,10 @@ pub fn ormqr<T: Scalar>(side: Side, op: Op, v: Mat<'_, T>, tau: &[T], c: Mat<'_,
 /// `dst = src^H`.
 #[track_caller]
 pub(crate) fn copy_adjoint<T: Scalar>(src: Mat<'_, T>, dst: Mat<'_, T>) {
-    assert!(src.rows() == dst.cols() && src.cols() == dst.rows(), "shape mismatch");
+    assert!(
+        src.rows() == dst.cols() && src.cols() == dst.rows(),
+        "shape mismatch"
+    );
     // Small tiles keep both matrices in cache.
     const TILE: usize = 16;
     let (m, n) = (src.rows(), src.cols());

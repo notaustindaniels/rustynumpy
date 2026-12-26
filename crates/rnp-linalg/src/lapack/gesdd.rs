@@ -10,7 +10,7 @@ use crate::blas::level1::scal_v;
 use crate::blas::level2::Op;
 use crate::blas::level3::Side;
 use crate::scalar::{Real, Scalar};
-use crate::view::Mat;
+use crate::view::{Mat, disjoint};
 use rnp_math::Float;
 
 /// Which singular vectors [`gesdd`] computes; `k` is the smaller dimension of the
@@ -38,7 +38,7 @@ pub enum SvdVectors {
 /// iteration fails. The outputs hold no useful values then.
 ///
 /// # Panics
-/// If a shape does not fit.
+/// If a shape does not fit or the matrices overlap.
 #[track_caller]
 pub fn gesdd<T: Scalar>(
     vectors: SvdVectors,
@@ -50,17 +50,28 @@ pub fn gesdd<T: Scalar>(
     let (m, n) = (a.rows(), a.cols());
     // `long` and `short` refer to the dimensions of A.
     let (long, short) = (m.max(n), m.min(n));
-    assert_eq!(s.len(), short, "one singular value per row or column is needed");
+    assert_eq!(
+        s.len(),
+        short,
+        "one singular value per row or column is needed"
+    );
     match vectors {
         SvdVectors::None => {}
         SvdVectors::Thin => {
             assert!(u.rows() == m && u.cols() == short, "U has the wrong shape");
-            assert!(vt.rows() == short && vt.cols() == n, "VT has the wrong shape");
+            assert!(
+                vt.rows() == short && vt.cols() == n,
+                "VT has the wrong shape"
+            );
         }
         SvdVectors::Full => {
             assert!(u.rows() == m && u.cols() == m, "U has the wrong shape");
             assert!(vt.rows() == n && vt.cols() == n, "VT has the wrong shape");
         }
+    }
+    if vectors != SvdVectors::None {
+        let apart = disjoint(a, u) && disjoint(a, vt) && disjoint(u, vt);
+        assert!(apart, "the matrices overlap");
     }
     if short == 0 {
         return Ok(());
@@ -138,7 +149,11 @@ pub fn gesdd<T: Scalar>(
         };
         copy_real(short_real, short_out);
         // The longer side, extended by zeros and, if square, by ones.
-        let count = if vectors == SvdVectors::Full { long } else { short };
+        let count = if vectors == SvdVectors::Full {
+            long
+        } else {
+            short
+        };
         let mut long_buf = Vec::new();
         let long_out = if wide {
             long_buf.resize(long * count, T::zero());

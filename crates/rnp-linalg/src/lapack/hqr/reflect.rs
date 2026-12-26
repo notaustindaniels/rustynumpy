@@ -18,7 +18,11 @@ pub(crate) struct Reflection<T> {
 
 impl<T: Scalar> Reflection<T> {
     pub fn zero() -> Reflection<T> {
-        Reflection { v2: T::zero(), v3: T::zero(), tau: T::zero() }
+        Reflection {
+            v2: T::zero(),
+            v3: T::zero(),
+            tau: T::zero(),
+        }
     }
 
     /// The reflection with `H^H * x = (beta, 0, 0)`, together with `beta`. The last
@@ -33,23 +37,50 @@ impl<T: Scalar> Reflection<T> {
             nrm2_few(&[x2.re(), x3.re()])
         };
         if xnorm == zero && alpha.im() == zero {
-            return (alpha.re(), Reflection { v2: x2, v3: x3, tau: T::zero() });
+            return (
+                alpha.re(),
+                Reflection {
+                    v2: x2,
+                    v3: x3,
+                    tau: T::zero(),
+                },
+            );
         }
         let beta = -sign(lapy3(alpha.re(), alpha.im(), xnorm), alpha.re());
-        if !(Float::abs(beta) >= T::Real::SAFE_MIN / T::Real::EPS) {
+        // Also false for NaN.
+        let sound = Float::abs(beta) >= T::Real::SAFE_MIN / T::Real::EPS;
+        if !sound {
             let mut tail = [x2, x3];
             let (beta, tau) = larfg(alpha, Vct::new(&mut tail));
-            return (beta, Reflection { v2: tail[0], v3: tail[1], tau });
+            return (
+                beta,
+                Reflection {
+                    v2: tail[0],
+                    v3: tail[1],
+                    tau,
+                },
+            );
         }
         let tau = T::new((beta - alpha.re()) / beta, -alpha.im() / beta);
         let scale = ladiv(T::one(), alpha - T::from_real(beta));
-        (beta, Reflection { v2: x2 * scale, v3: x3 * scale, tau })
+        (
+            beta,
+            Reflection {
+                v2: x2 * scale,
+                v3: x3 * scale,
+                tau,
+            },
+        )
     }
 
     /// `tau * conj(v)`.
     #[inline(always)]
     pub fn factors(&self) -> [T; 3] {
-        [self.tau, self.tau * self.v2.conj(), self.tau * self.v3.conj()]
+        [
+            self.tau,
+            self.tau * self.v2.conj(),
+            self.tau * self.v3.conj(),
+        ]
     }
 }
 
@@ -129,12 +160,7 @@ impl<S: Simd> Lanes<S> {
 /// # Safety
 /// The CPU must support `S`.
 #[inline(always)]
-pub(super) unsafe fn right<
-    S: Simd,
-    T: Scalar<Real = S::E>,
-    const N: usize,
-    const FUSED: bool,
->(
+pub(super) unsafe fn right<S: Simd, T: Scalar<Real = S::E>, const N: usize, const FUSED: bool>(
     r: &Reflection<T>,
     a: Mat<'_, T>,
 ) {
@@ -224,7 +250,12 @@ impl<T: Scalar> Kernel<T::Real> for Reflect<'_, T> {
 
     #[inline(always)]
     unsafe fn run<S: Simd<E = T::Real>>(self) {
-        let Reflect { reflection: r, left, reversed, a } = self;
+        let Reflect {
+            reflection: r,
+            left,
+            reversed,
+            a,
+        } = self;
         let (rows, cols) = (a.rows(), a.cols());
         assert!(if left { rows == 3 } else { cols == 3 });
         let ld = a.ld() * T::PARTS;
@@ -250,7 +281,14 @@ impl<T: Scalar> Reflection<T> {
     /// `left`. With `reversed`, `v` belongs to the rows or columns in reverse order.
     pub fn apply(&self, left: bool, reversed: bool, a: Mat<'_, T>) {
         // SAFETY: the kernel checks the dimensions.
-        unsafe { T::Real::dispatch(Reflect { reflection: self, left, reversed, a }) }
+        unsafe {
+            T::Real::dispatch(Reflect {
+                reflection: self,
+                left,
+                reversed,
+                a,
+            })
+        }
     }
 }
 

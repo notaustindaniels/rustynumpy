@@ -76,7 +76,11 @@ impl<R: Real> Kernel<R> for SumPoles<'_, R> {
                 unsafe { go::<S::Half>(k, j, sums) }
             }
         }
-        let mut sums = Poles { f: R::ZERO, df: R::ZERO, err: R::ZERO };
+        let mut sums = Poles {
+            f: R::ZERO,
+            df: R::ZERO,
+            err: R::ZERO,
+        };
         // SAFETY: forwarded.
         unsafe { go::<S>(&self, 0, &mut sums) };
         sums
@@ -87,19 +91,34 @@ impl<R: Real> Kernel<R> for SumPoles<'_, R> {
 fn poles<R: Real>(z: &[R], delta: &[R], work: &[R], above: bool) -> Poles<R> {
     assert!(delta.len() == z.len() && (work.is_empty() || work.len() == z.len()));
     // SAFETY: the lengths match.
-    unsafe { R::dispatch(SumPoles { z, delta, work, above }) }
+    unsafe {
+        R::dispatch(SumPoles {
+            z,
+            delta,
+            work,
+            above,
+        })
+    }
 }
 
 /// Root of `c * x^2 - a * x + b` that the interpolation is after.
 fn near_root<R: Real>(a: R, b: R, c: R) -> R {
     let disc = Float::abs(a * a - lit::<R>(4.0) * b * c).sqrt();
-    if a <= R::ZERO { (a - disc) / (R::TWO * c) } else { R::TWO * b / (a + disc) }
+    if a <= R::ZERO {
+        (a - disc) / (R::TWO * c)
+    } else {
+        R::TWO * b / (a + disc)
+    }
 }
 
 /// The other root, used beyond the last pole.
 fn far_root<R: Real>(a: R, b: R, c: R) -> R {
     let disc = Float::abs(a * a - lit::<R>(4.0) * b * c).sqrt();
-    if a >= R::ZERO { (a + disc) / (R::TWO * c) } else { R::TWO * b / (a - disc) }
+    if a >= R::ZERO {
+        (a + disc) / (R::TWO * c)
+    } else {
+        R::TWO * b / (a - disc)
+    }
 }
 
 /// First guess for the last root; `del` is the distance between the last poles.
@@ -107,7 +126,11 @@ fn last_guess<R: Real>(c: R, del: R, z1: R, z2: R) -> R {
     let a = -c * del + z1 * z1 + z2 * z2;
     let b = z2 * z2 * del;
     let disc = (a * a + lit::<R>(4.0) * b * c).sqrt();
-    if a < R::ZERO { R::TWO * b / (disc - a) } else { (a + disc) / (R::TWO * c) }
+    if a < R::ZERO {
+        R::TWO * b / (disc - a)
+    } else {
+        (a + disc) / (R::TWO * c)
+    }
 }
 
 /// Computes root `i` of `1 + rho * sum(z[j]^2 / (d[j] - x))`, that is, an
@@ -148,7 +171,11 @@ fn laed4_last<R: Real>(d: &[R], z: &[R], delta: &mut [R], rho: R) -> Option<R> {
     let (mut tau, mut lower, mut upper);
     if w <= zero {
         let temp = z[l - 1] * z[l - 1] / (d[l] - d[l - 1] + rho) + z[l] * z[l] / rho;
-        tau = if c <= temp { rho } else { last_guess(c, del, z[l - 1], z[l]) };
+        tau = if c <= temp {
+            rho
+        } else {
+            last_guess(c, del, z[l - 1], z[l])
+        };
         (lower, upper) = (midpt, rho);
     } else {
         tau = last_guess(c, del, z[l - 1], z[l]);
@@ -186,13 +213,21 @@ fn laed4_last<R: Real>(d: &[R], z: &[R], delta: &mut [R], rho: R) -> Option<R> {
         if first && c < zero {
             c = Float::abs(c);
         }
-        let mut eta = if first && c == zero { newton } else { far_root(a, b, c) };
+        let mut eta = if first && c == zero {
+            newton
+        } else {
+            far_root(a, b, c)
+        };
         // The step must go towards the root.
         if w * eta > zero {
             eta = newton;
         }
         if tau + eta > upper || tau + eta < lower {
-            let half = if w < zero { (upper - tau) / two } else { (lower - tau) / two };
+            let half = if w < zero {
+                (upper - tau) / two
+            } else {
+                (lower - tau) / two
+            };
             eta = if first && lower <= tau + newton && tau + newton <= upper {
                 sign(one, newton) * Float::abs(newton).sqrt() * Float::abs(half).sqrt()
             } else {
@@ -231,13 +266,21 @@ fn laed4_interior<R: Real>(i: usize, d: &[R], z: &[R], delta: &mut [R], rho: R) 
         let a = c * del + z[i] * z[i] + z[i1] * z[i1];
         let b = z[i] * z[i] * del;
         let disc = Float::abs(a * a - four * b * c).sqrt();
-        tau = if a > zero { two * b / (a + disc) } else { (a - disc) / (two * c) };
+        tau = if a > zero {
+            two * b / (a + disc)
+        } else {
+            (a - disc) / (two * c)
+        };
         (lower, upper) = (zero, midpt);
     } else {
         let a = c * del - z[i] * z[i] - z[i1] * z[i1];
         let b = z[i1] * z[i1] * del;
         let disc = Float::abs(a * a + four * b * c).sqrt();
-        tau = if a < zero { two * b / (a - disc) } else { -(a + disc) / (two * c) };
+        tau = if a < zero {
+            two * b / (a - disc)
+        } else {
+            -(a + disc) / (two * c)
+        };
         (lower, upper) = (-midpt, zero);
     }
     let ii = if orgati { i } else { i1 };
@@ -269,7 +312,16 @@ fn laed4_interior<R: Real>(i: usize, d: &[R], z: &[R], delta: &mut [R], rho: R) 
             + three * Float::abs(temp)
             + Float::abs(tau) * dw;
         let (dpsi, dphi) = (psi.df, phi.df);
-        Value { rest, psi: psi.f, phi: phi.f, dpsi, dphi, w: rest + temp, dw, err }
+        Value {
+            rest,
+            psi: psi.f,
+            phi: phi.f,
+            dpsi,
+            dphi,
+            w: rest + temp,
+            dw,
+            err,
+        }
     };
     let mut v = evaluate(delta, tau);
     // Use three poles if the root of the function without pole `ii` is on the
@@ -346,7 +398,11 @@ fn laed4_interior<R: Real>(i: usize, d: &[R], z: &[R], delta: &mut [R], rho: R) 
             eta = -w / v.dw;
         }
         if tau + eta > upper || tau + eta < lower {
-            let half = if w < zero { (upper - tau) / two } else { (lower - tau) / two };
+            let half = if w < zero {
+                (upper - tau) / two
+            } else {
+                (lower - tau) / two
+            };
             let newton = -w / v.dw;
             eta = if niter > 2 && lower <= tau + newton && tau + newton <= upper {
                 sign(one, newton) * Float::abs(newton).sqrt() * Float::abs(half).sqrt()
@@ -420,7 +476,8 @@ pub(crate) fn laed6<R: Real>(
     let (zero, one, two) = (R::ZERO, R::ONE, R::TWO);
     let (four, eight) = (lit::<R>(4.0), lit::<R>(8.0));
     let eps = R::EPS;
-    let size = |a: R, b: R, c: R| Float::max(Float::max(Float::abs(a), Float::abs(b)), Float::abs(c));
+    let size =
+        |a: R, b: R, c: R| Float::max(Float::max(Float::abs(a), Float::abs(b)), Float::abs(c));
     let (mut lower, mut upper) = if orgati { (d[1], d[2]) } else { (d[0], d[1]) };
     if finit < zero {
         lower = zero;
@@ -506,7 +563,11 @@ pub(crate) fn laed6<R: Real>(
         upper = tau;
     }
     for _ in 2..=MAXIT {
-        let (t1, t2) = if orgati { (d[1] - tau, d[2] - tau) } else { (d[0] - tau, d[1] - tau) };
+        let (t1, t2) = if orgati {
+            (d[1] - tau, d[2] - tau)
+        } else {
+            (d[0] - tau, d[1] - tau)
+        };
         let a = (t1 + t2) * f - t1 * t2 * df;
         let b = t1 * t2 * f;
         let c = f - (t1 + t2) * df + t1 * t2 * ddf;
@@ -597,13 +658,7 @@ fn shift_distances<R: Real>(eta: R, delta: &mut [R], work: &mut [R]) {
     }
 }
 
-fn lasd4_last<R: Real>(
-    d: &[R],
-    z: &[R],
-    delta: &mut [R],
-    rho: R,
-    work: &mut [R],
-) -> Option<R> {
+fn lasd4_last<R: Real>(d: &[R], z: &[R], delta: &mut [R], rho: R, work: &mut [R]) -> Option<R> {
     let (zero, one, two, eight) = (R::ZERO, R::ONE, R::TWO, lit::<R>(8.0));
     let eps = R::EPS;
     let rhoinv = one / rho;
@@ -612,9 +667,8 @@ fn lasd4_last<R: Real>(
     let temp = rho / two;
     set_distances(d, dl, temp / (dl + (dl * dl + temp).sqrt()), delta, work);
     let c = rhoinv + poles(&z[..l - 1], &delta[..l - 1], &work[..l - 1], false).f;
-    let w = c
-        + z[l - 1] * z[l - 1] / (delta[l - 1] * work[l - 1])
-        + z[l] * z[l] / (delta[l] * work[l]);
+    let w =
+        c + z[l - 1] * z[l - 1] / (delta[l - 1] * work[l - 1]) + z[l] * z[l] / (delta[l] * work[l]);
     let guess = || {
         let delsq = (dl - d[l - 1]) * (dl + d[l - 1]);
         let tau2 = last_guess(c, delsq, z[l - 1], z[l]);
@@ -652,7 +706,11 @@ fn lasd4_last<R: Real>(
         if first && c < zero {
             c = Float::abs(c);
         }
-        let mut eta = if first && c == zero { rho - sigma * sigma } else { far_root(a, b, c) };
+        let mut eta = if first && c == zero {
+            rho - sigma * sigma
+        } else {
+            far_root(a, b, c)
+        };
         if w * eta > zero {
             eta = -w / (dpsi + dphi);
         }
@@ -704,7 +762,11 @@ fn lasd4_interior<R: Real>(
         let a = c * delsq + z[i] * z[i] + z[i1] * z[i1];
         let b = z[i] * z[i] * delsq;
         let disc = Float::abs(a * a - four * b * c).sqrt();
-        let tau2 = if a > zero { two * b / (a + disc) } else { (a - disc) / (two * c) };
+        let tau2 = if a > zero {
+            two * b / (a + disc)
+        } else {
+            (a - disc) / (two * c)
+        };
         tau = tau2 / (d[i] + (d[i] * d[i] + tau2).sqrt());
         let temp = eps.sqrt();
         if d[i] <= temp * d[i1] && Float::abs(z[i]) <= temp && d[i] > zero {
@@ -717,7 +779,11 @@ fn lasd4_interior<R: Real>(
         let a = c * delsq - z[i] * z[i] - z[i1] * z[i1];
         let b = z[i1] * z[i1] * delsq;
         let disc = Float::abs(a * a + four * b * c).sqrt();
-        let tau2 = if a < zero { two * b / (a - disc) } else { -(a + disc) / (two * c) };
+        let tau2 = if a < zero {
+            two * b / (a - disc)
+        } else {
+            -(a + disc) / (two * c)
+        };
         tau = tau2 / (d[i1] + Float::abs(d[i1] * d[i1] + tau2).sqrt());
     }
     let mut sigma = d[ii] + tau;
@@ -746,7 +812,16 @@ fn lasd4_interior<R: Real>(
             + two * rhoinv
             + three * Float::abs(temp);
         let (dpsi, dphi) = (psi.df, phi.df);
-        Value { rest, psi: psi.f, phi: phi.f, dpsi, dphi, w: rest + temp, dw, err }
+        Value {
+            rest,
+            psi: psi.f,
+            phi: phi.f,
+            dpsi,
+            dphi,
+            w: rest + temp,
+            dw,
+            err,
+        }
     };
     let mut v = evaluate(delta, work);
     let mut three_poles =
@@ -842,7 +917,11 @@ fn lasd4_interior<R: Real>(
         }
         eta /= sigma + (sigma * sigma + eta).sqrt();
         if tau + eta > upper || tau + eta < lower {
-            eta = if w < zero { (upper - tau) / two } else { (lower - tau) / two };
+            eta = if w < zero {
+                (upper - tau) / two
+            } else {
+                (lower - tau) / two
+            };
             if geomavg {
                 if w < zero {
                     if tau > zero {
@@ -894,10 +973,18 @@ fn lasd5<R: Real>(i: usize, d: &[R], z: &[R], delta: &mut [R], rho: R, work: &mu
     let c = rho * z[1] * z[1] * delsq;
     let disc = (b * b + four * c).sqrt();
     let tau = if i == 0 {
-        let tau = if b > zero { -two * c / (b + disc) } else { (b - disc) / two };
+        let tau = if b > zero {
+            -two * c / (b + disc)
+        } else {
+            (b - disc) / two
+        };
         tau / (d[1] + Float::abs(d[1] * d[1] + tau).sqrt())
     } else {
-        let tau = if b > zero { (b + disc) / two } else { two * c / (-b + disc) };
+        let tau = if b > zero {
+            (b + disc) / two
+        } else {
+            two * c / (-b + disc)
+        };
         tau / (d[1] + (d[1] * d[1] + tau).sqrt())
     };
     delta[0] = -(del + tau);

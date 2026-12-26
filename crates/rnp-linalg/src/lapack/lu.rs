@@ -12,7 +12,7 @@ use crate::blas::level2::{Diag, Op, Uplo};
 use crate::blas::level3::{Side, gemm_v, reciprocal, trsm_v, trsv_v};
 use crate::blas::simd::{Kernel, Simd, SimdReal};
 use crate::scalar::{Real, Scalar};
-use crate::view::Mat;
+use crate::view::{Mat, disjoint};
 
 /// Matrices with at most this many columns are factored without recursion.
 const LEAF: usize = 9;
@@ -30,7 +30,11 @@ const LEAF: usize = 9;
 pub fn getrf<T: Scalar>(a: Mat<'_, T>, pivots: &mut [usize]) -> Option<usize> {
     let (m, n) = (a.rows(), a.cols());
     let min = m.min(n);
-    assert_eq!(pivots.len(), min, "one pivot per diagonal element is needed");
+    assert_eq!(
+        pivots.len(),
+        min,
+        "one pivot per diagonal element is needed"
+    );
     if min == 0 {
         return None;
     }
@@ -60,7 +64,10 @@ pub fn getrf<T: Scalar>(a: Mat<'_, T>, pivots: &mut [usize]) -> Option<usize> {
         if right > 0 {
             swap_rows(a.sub(0, j + jb, m, right), j, &pivots[j..j + jb]);
             let rest = a.sub(j, j + jb, m - j, right);
-            let (top, bottom) = (rest.sub(0, 0, jb, right), rest.sub(jb, 0, m - j - jb, right));
+            let (top, bottom) = (
+                rest.sub(0, 0, jb, right),
+                rest.sub(jb, 0, m - j - jb, right),
+            );
             let l11 = panel.sub(0, 0, jb, jb);
             trsm_v(Side::Left, Uplo::Lower, Op::N, Diag::Unit, l11, top);
             let l21 = panel.sub(jb, 0, m - j - jb, jb);
@@ -217,58 +224,60 @@ pub(crate) unsafe fn subtract_columns<S: Simd, T: Scalar<Real = S::E>>(
     unsafe {
         let mut k = 0;
         while n - k >= 4 {
-            let col = [0, 1, 2, 3].map(|c| a.add((k + c) * ld) as *const S::E);
-            let x = [0, 1, 2, 3].map(|c| x(k + c));
-            subtract_group::<S, T, 4>(len, col, x, y as *mut S::E);
+            let x = [x(k), x(k + 1), x(k + 2), x(k + 3)];
+            subtract_group::<S, T, 4>(len, a.add(k * ld), ld, x, y as *mut S::E);
             k += 4;
         }
         if pairs && n - k >= 2 {
-            let col = [0, 1].map(|c| a.add((k + c) * ld) as *const S::E);
-            let x = [0, 1].map(|c| x(k + c));
-            subtract_group::<S, T, 2>(len, col, x, y as *mut S::E);
+            let x = [x(k), x(k + 1)];
+            subtract_group::<S, T, 2>(len, a.add(k * ld), ld, x, y as *mut S::E);
             k += 2;
         }
         while k < n {
-            let col = [a.add(k * ld) as *const S::E];
-            subtract_group::<S, T, 1>(len, col, [x(k)], y as *mut S::E);
+            subtract_group::<S, T, 1>(len, a.add(k * ld), ld, [x(k)], y as *mut S::E);
             k += 1;
         }
     }
 }
 
+/// `y -= A * x` for `C` columns of `len` reals.
 #[inline(always)]
 unsafe fn subtract_group<S: Simd, T: Scalar<Real = S::E>, const C: usize>(
     len: usize,
-    col: [*const S::E; C],
+    a: *const T,
+    ld: usize,
     x: [T; C],
     y: *mut S::E,
 ) {
     // SAFETY: the caller vouches for `len` reals per column.
     unsafe {
-        let k = x.map(|x| factors::<S, T>(x, false));
-        let product = |c: usize, i: usize| {
-            let v = S::load(col[c].add(i));
-            let r = S::mul(v, k[c].0);
-            if T::COMPLEX { S::mul_add(k[c].1, S::swap_pairs(v), r) } else { r }
-        };
+        // Closures that are passed on to library functions would not be inlined here,
+        // hence loops instead of `map`.
+        let mut k = [(S::zero(), S::zero()); C];
+        for c in 0..C {
+            k[c] = factors::<S, T>(x[c], false);
+        }
+        let col = |c: usize, i: usize| S::load((a.add(c * ld) as *const S::E).add(i));
         let mut i = 0;
         while len - i >= S::N {
-            let sum = if C == 1 {
-                product(0, i)
-            } else {
-                // The order in which GCC contracts a0 * x0 + a1 * x1 + ...
-                let mut sum = product(1, i);
-                sum = mul_add::<S, T>(k[0], S::load(col[0].add(i)), sum);
-                for c in 2..C {
-                    sum = mul_add::<S, T>(k[c], S::load(col[c].add(i)), sum);
-                }
-                sum
-            };
+            // GCC contracts a0 * x0 + a1 * x1 + ... in this order.
+            let first = if C == 1 { 0 } else { 1 };
+            let v = col(first, i);
+            let mut sum = S::mul(v, k[first].0);
+            if T::COMPLEX {
+                sum = S::mul_add(k[first].1, S::swap_pairs(v), sum);
+            }
+            if C > 1 {
+                sum = mul_add::<S, T>(k[0], col(0, i), sum);
+            }
+            for c in 2..C {
+                sum = mul_add::<S, T>(k[c], col(c, i), sum);
+            }
             S::store(y.add(i), S::sub(S::load(y.add(i)), sum));
             i += S::N;
         }
         if S::N > T::PARTS && i < len {
-            subtract_group::<S::Half, T, C>(len - i, col.map(|p| p.add(i)), x, y.add(i));
+            subtract_group::<S::Half, T, C>(len - i, a.add(i / T::PARTS), ld, x, y.add(i));
         }
     }
 }
@@ -284,7 +293,11 @@ pub(crate) unsafe fn scale_column<S: Simd, T: Scalar<Real = S::E>>(len: usize, f
         while len - i >= S::N {
             let v = S::load(p.add(i));
             let r = S::mul(k.0, v);
-            let r = if T::COMPLEX { S::mul_add(k.1, S::swap_pairs(v), r) } else { r };
+            let r = if T::COMPLEX {
+                S::mul_add(k.1, S::swap_pairs(v), r)
+            } else {
+                r
+            };
             S::store(p.add(i), r);
             i += S::N;
         }
@@ -299,7 +312,11 @@ pub(crate) unsafe fn scale_column<S: Simd, T: Scalar<Real = S::E>>(len: usize, f
 #[track_caller]
 pub fn getrs<T: Scalar>(op: Op, lu: Mat<'_, T>, pivots: &[usize], b: Mat<'_, T>) {
     let n = lu.rows();
-    assert!(lu.cols() == n && b.rows() == n && pivots.len() == n, "shape mismatch");
+    assert!(
+        lu.cols() == n && b.rows() == n && pivots.len() == n,
+        "shape mismatch"
+    );
+    assert!(disjoint(lu, b), "the matrices overlap");
     let solve = |uplo, diag| {
         if b.cols() == 1 {
             trsv_v(uplo, op, diag, lu, b.col(0));
@@ -328,7 +345,11 @@ pub fn getrs<T: Scalar>(op: Op, lu: Mat<'_, T>, pivots: &[usize], b: Mat<'_, T>)
 /// If a pivot is exactly zero, [`Error::Singular`] names it and `B` is unchanged.
 #[track_caller]
 pub fn gesv<T: Scalar>(a: Mat<'_, T>, pivots: &mut [usize], b: Mat<'_, T>) -> Result<(), Error> {
-    assert!(a.rows() == a.cols() && b.rows() == a.rows(), "shape mismatch");
+    assert!(
+        a.rows() == a.cols() && b.rows() == a.rows(),
+        "shape mismatch"
+    );
+    assert!(disjoint(a, b), "the matrices overlap");
     if let Some(i) = getrf(a, pivots) {
         return Err(Error::Singular(i));
     }
@@ -359,7 +380,10 @@ pub fn getri<T: Scalar>(a: Mat<'_, T>, pivots: &[usize]) -> Result<(), Error> {
         l.fill(T::zero(), T::zero());
         for c in 0..jb {
             let below = n - j - c - 1;
-            let (src, dst) = (a.col_at(j + c + 1, j + c, below), l.col_at(j + c + 1, c, below));
+            let (src, dst) = (
+                a.col_at(j + c + 1, j + c, below),
+                l.col_at(j + c + 1, c, below),
+            );
             dst.copy_from(src);
             src.fill(T::zero());
         }
@@ -399,7 +423,11 @@ fn invert_upper<T: Scalar>(a: Mat<'_, T>) {
     }
     let n1 = (n / 2).next_multiple_of(16).min(n - 1);
     let n2 = n - n1;
-    let (a11, a12, a22) = (a.sub(0, 0, n1, n1), a.sub(0, n1, n1, n2), a.sub(n1, n1, n2, n2));
+    let (a11, a12, a22) = (
+        a.sub(0, 0, n1, n1),
+        a.sub(0, n1, n1, n2),
+        a.sub(n1, n1, n2, n2),
+    );
     trsm_v(Side::Left, Uplo::Upper, Op::N, Diag::NonUnit, a11, a12);
     trsm_v(Side::Right, Uplo::Upper, Op::N, Diag::NonUnit, a22, a12);
     for j in 0..n2 {

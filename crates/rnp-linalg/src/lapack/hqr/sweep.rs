@@ -33,7 +33,11 @@ fn laqr1<T: Scalar, const N: usize>(
     let product = T::new(re1 * re2 - im1 * im2, re1 * im2 + im1 * re2);
     let less_shifts = |x: T| T::new(x.re() - s1.re - s2.re, x.im() - s1.im - s2.im);
     if N == 2 {
-        return [h21s * at(0, 1) + product, h21s * less_shifts(h11 + at(1, 1)), T::zero()];
+        return [
+            h21s * at(0, 1) + product,
+            h21s * less_shifts(h11 + at(1, 1)),
+            T::zero(),
+        ];
     }
     [
         product + at(0, 1) * h21s + at(0, 2) * h31s,
@@ -194,8 +198,19 @@ impl<T: Scalar> Kernel<T::Real> for Chase<'_, T> {
 
     #[inline(always)]
     unsafe fn run<S: Simd<E = T::Real>>(self) {
-        let Chase { h, shifts, chain, top, bottom, start, steps, from_row, cols, vectors, .. } =
-            self;
+        let Chase {
+            h,
+            shifts,
+            chain,
+            top,
+            bottom,
+            start,
+            steps,
+            from_row,
+            cols,
+            vectors,
+            ..
+        } = self;
         let (accumulate, small, bulges) = (self.accumulate, self.small, chain.len());
         let kdu = 4 * bulges;
         let at = |i: isize, j: isize| h.at(i as usize, j as usize);
@@ -268,19 +283,16 @@ impl<T: Scalar> Kernel<T::Real> for Chase<'_, T> {
                     if h3 == zero && at(k + 3, k + 1) == zero && at(k + 3, k + 2) != zero {
                         // The bulge has collapsed. Reintroduce it unless this creates
                         // fill that is not negligible.
-                        let x = laqr1::<T, 3>(
-                            h,
-                            (k + 1) as usize,
-                            shifts[2 * m],
-                            shifts[2 * m + 1],
-                        );
+                        let x =
+                            laqr1::<T, 3>(h, (k + 1) as usize, shifts[2 * m], shifts[2 * m + 1]);
                         let (_, new) = Reflection::generate(x);
                         let [t1, t2, t3] = new.factors().map(|t| t.conj());
                         let sum = h1 + new.v2.conj() * h2;
                         let fill = (h2 - sum * t2).abs1() + (sum * t3).abs1();
                         let size =
                             at(k, k).abs1() + at(k + 1, k + 1).abs1() + at(k + 2, k + 2).abs1();
-                        if !(fill > T::Real::PREC * size) {
+                        let excessive = fill > T::Real::PREC * size;
+                        if !excessive {
                             (r, beta) = (new, h1 - sum * t1);
                         }
                     }
@@ -441,7 +453,12 @@ pub(super) fn laqr5<T: Scalar>(
             let above = h.sub(first_col.min(at), at, from_row - first_col, size);
             update(Side::Right, above, u, &mut work.w);
             update(Side::Right, z.sub(0, at, z.rows(), size), u, &mut work.w);
-            update(Side::Left, h.sub(at, cols, size, last - cols), u, &mut work.w);
+            update(
+                Side::Left,
+                h.sub(at, cols, size, last - cols),
+                u,
+                &mut work.w,
+            );
         }
         start += steps as isize;
     }

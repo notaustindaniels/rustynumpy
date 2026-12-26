@@ -81,7 +81,10 @@ pub unsafe fn solve1<T: Scalar>(args: &[*mut u8], dims: &[isize], steps: &[isize
 /// steps, and aligned.
 pub unsafe fn inv<T: Scalar>(args: &[*mut u8], dims: &[isize], steps: &[isize]) {
     let n = dims[1] as usize;
-    let (a, x) = (Layout::matrix(n, n, &steps[2..]), Layout::matrix(n, n, &steps[4..]));
+    let (a, x) = (
+        Layout::matrix(n, n, &steps[2..]),
+        Layout::matrix(n, n, &steps[4..]),
+    );
     // SAFETY: forwarded.
     unsafe { solve_systems::<T, 2>(args, dims[0], steps, a, None, x, (n, n)) }
 }

@@ -126,7 +126,12 @@ fn laexc<R: Real>(t: Mat<'_, R>, q: Mat<'_, R>, j1: usize, n1: usize, n2: usize)
     // Applies a rotation in the plane of row and column i and i + 1.
     let rotate = |i: usize, cs: R, sn: R| {
         let rest = n - i - 2;
-        rot_v(t.row_at(i, i + 2, rest), t.row_at(i + 1, i + 2, rest), cs, sn);
+        rot_v(
+            t.row_at(i, i + 2, rest),
+            t.row_at(i + 1, i + 2, rest),
+            cs,
+            sn,
+        );
         rot_v(t.col_at(0, i, i), t.col_at(0, i + 1, i), cs, sn);
         rot_v(q.col(i), q.col(i + 1), cs, sn);
     };
@@ -154,7 +159,11 @@ fn laexc<R: Real>(t: Mat<'_, R>, q: Mat<'_, R>, j1: usize, n1: usize, n2: usize)
     let threshold = Float::max(lit::<R>(10.0) * R::PREC * norm, R::SAFE_MIN / R::PREC);
     let too_large = |parts: &[R]| parts.iter().any(|&x| Float::abs(x) > threshold);
     // Solve T11 * X - X * T22 = scale * T12.
-    let (scale, x) = lasy2(d.sub(0, 0, n1, n1), d.sub(n1, n1, n2, n2), d.sub(0, n1, n1, n2));
+    let (scale, x) = lasy2(
+        d.sub(0, 0, n1, n1),
+        d.sub(n1, n1, n2, n2),
+        d.sub(0, n1, n1, n2),
+    );
     if n1 == 1 {
         // The reflection maps (scale, X11, X12) to a multiple of e3.
         let (_, u) = Reflection::generate([x[0][1], x[0][0], scale]);
@@ -210,7 +219,12 @@ fn laexc<R: Real>(t: Mat<'_, R>, q: Mat<'_, R>, j1: usize, n1: usize, n2: usize)
     // Bring new 2 x 2 blocks into standard form.
     for (i, size) in [(j1, n2), (j1 + n2, n1)] {
         if size == 2 {
-            let s = lanv2(t.at(i, i), t.at(i, i + 1), t.at(i + 1, i), t.at(i + 1, i + 1));
+            let s = lanv2(
+                t.at(i, i),
+                t.at(i, i + 1),
+                t.at(i + 1, i),
+                t.at(i + 1, i + 1),
+            );
             t.set(i, i, s.a);
             t.set(i, i + 1, s.b);
             t.set(i + 1, i, s.c);
@@ -332,7 +346,7 @@ fn lasy2<R: Real>(tl: Mat<'_, R>, tr: Mat<'_, R>, b: Mat<'_, R>) -> (R, [[R; 2];
             m[j][i] /= m[i][i];
             rhs[j] -= m[j][i] * rhs[i];
             for k in i + 1..4 {
-                m[j][k] = m[j][k] - m[j][i] * m[i][k];
+                m[j][k] -= m[j][i] * m[i][k];
             }
         }
     }

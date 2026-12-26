@@ -178,11 +178,17 @@ macro_rules! impl_real {
             }
             #[inline(always)]
             fn conj(self) -> Self {
-                Complex { re: self.re, im: -self.im }
+                Complex {
+                    re: self.re,
+                    im: -self.im,
+                }
             }
             #[inline(always)]
             fn mul_real(self, k: $t) -> Self {
-                Complex { re: self.re * k, im: self.im * k }
+                Complex {
+                    re: self.re * k,
+                    im: self.im * k,
+                }
             }
             #[inline]
             fn modulus(self) -> $t {

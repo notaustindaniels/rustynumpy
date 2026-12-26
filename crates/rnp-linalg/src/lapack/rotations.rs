@@ -102,7 +102,11 @@ pub(crate) fn lartg_complex<T: Scalar>(f: T, g: T) -> (T::Real, T, T) {
         // The quotient f2 / h2 may be subnormal.
         let d = (f2 * h2).sqrt();
         c = f2 / d;
-        r = if c >= safmin { fs.div_real(c) } else { fs.mul_real(h2 / d) };
+        r = if c >= safmin {
+            fs.div_real(c)
+        } else {
+            fs.mul_real(h2 / d)
+        };
         s = unit(fs, f2) * unit(gs.conj(), h2);
     }
     (c * w, s, r.mul_real(u))
@@ -120,7 +124,11 @@ fn lae2_parts<R: Real>(a: R, b: R, c: R) -> (R, R, R, bool) {
     let sm = a + c;
     let adf = Float::abs(a - c);
     let ab = Float::abs(b + b);
-    let (acmx, acmn) = if Float::abs(a) > Float::abs(c) { (a, c) } else { (c, a) };
+    let (acmx, acmn) = if Float::abs(a) > Float::abs(c) {
+        (a, c)
+    } else {
+        (c, a)
+    };
     let square = |x: R| x * x;
     let rt = if adf > ab {
         adf * (R::ONE + square(ab / adf)).sqrt()
@@ -148,7 +156,11 @@ pub(crate) fn laev2<R: Real>(a: R, b: R, c: R) -> (R, R, R, R) {
     let df = a - c;
     let tb = b + b;
     let ab = Float::abs(tb);
-    let (cs, positive2) = if df >= R::ZERO { (df + rt, true) } else { (df - rt, false) };
+    let (cs, positive2) = if df >= R::ZERO {
+        (df + rt, true)
+    } else {
+        (df - rt, false)
+    };
     let (cs1, sn1) = if Float::abs(cs) > ab {
         let ct = -tb / cs;
         let sn1 = R::ONE / (R::ONE + ct * ct).sqrt();
@@ -160,7 +172,11 @@ pub(crate) fn laev2<R: Real>(a: R, b: R, c: R) -> (R, R, R, R) {
         let cs1 = R::ONE / (R::ONE + tn * tn).sqrt();
         (cs1, tn * cs1)
     };
-    if positive1 == positive2 { (rt1, rt2, -sn1, cs1) } else { (rt1, rt2, cs1, sn1) }
+    if positive1 == positive2 {
+        (rt1, rt2, -sn1, cs1)
+    } else {
+        (rt1, rt2, cs1, sn1)
+    }
 }
 
 /// Singular values `(ssmin, ssmax)` of the triangular matrix `[f g; 0 h]`
@@ -229,7 +245,11 @@ pub(crate) fn lasv2<R: Real>(f: R, g: R, h: R) -> Svd2<R> {
     } else if ga > fa && fa / ga < R::EPS {
         pmax = 2;
         ssmax = ga;
-        ssmin = if ha > one { fa / (ga / ha) } else { (fa / ga) * ha };
+        ssmin = if ha > one {
+            fa / (ga / ha)
+        } else {
+            (fa / ga) * ha
+        };
         (clt, slt, srt, crt) = (one, ht / gt, one, ft / gt);
     } else {
         if ga > fa {
@@ -241,7 +261,11 @@ pub(crate) fn lasv2<R: Real>(f: R, g: R, h: R) -> Svd2<R> {
         let t = two - l;
         let (mm, tt) = (m * m, t * t);
         let s = (tt + mm).sqrt();
-        let r = if l == zero { Float::abs(m) } else { (l * l + mm).sqrt() };
+        let r = if l == zero {
+            Float::abs(m)
+        } else {
+            (l * l + mm).sqrt()
+        };
         let a = R::HALF * (s + r);
         ssmin = ha / a;
         ssmax = fa * a;
@@ -260,8 +284,11 @@ pub(crate) fn lasv2<R: Real>(f: R, g: R, h: R) -> Svd2<R> {
         clt = (crt + srt * m) / a;
         slt = (ht / ft) * srt / a;
     }
-    let (csl, snl, csr, snr) =
-        if swap { (srt, crt, slt, clt) } else { (clt, slt, crt, srt) };
+    let (csl, snl, csr, snr) = if swap {
+        (srt, crt, slt, clt)
+    } else {
+        (clt, slt, crt, srt)
+    };
     // Correct the signs of the singular values.
     let tsign = match pmax {
         1 => sign(one, csr) * sign(one, csl) * sign(one, f),
@@ -270,7 +297,14 @@ pub(crate) fn lasv2<R: Real>(f: R, g: R, h: R) -> Svd2<R> {
     };
     ssmax = sign(ssmax, tsign);
     ssmin = sign(ssmin, tsign * sign(one, f) * sign(one, h));
-    Svd2 { ssmin, ssmax, snr, csr, snl, csl }
+    Svd2 {
+        ssmin,
+        ssmax,
+        snr,
+        csr,
+        snl,
+        csl,
+    }
 }
 
 /// Calls `f` with the factors whose product is `cto / cfrom`, one after the
@@ -343,7 +377,10 @@ pub(crate) fn rotate_columns<R: Real>(forward: bool, c: &[R], s: &[R], a: Mat<'_
     if a.rows() == 0 || n <= 1 {
         return;
     }
-    assert!(c.len() == n - 1 && s.len() == n - 1, "one rotation per pair of columns");
+    assert!(
+        c.len() == n - 1 && s.len() == n - 1,
+        "one rotation per pair of columns"
+    );
     // SAFETY: the view vouches for all elements, and the lengths were checked.
     unsafe { R::dispatch(RotateColumns { forward, c, s, a }) }
 }
@@ -400,7 +437,10 @@ unsafe fn rotate_vectors<S: Simd, const U: usize>(k: &RotateColumns<'_, S::E>, a
         }
         for l in 0..n {
             let j = if k.forward { l } else { n - 1 - l };
-            let (c, s) = (S::splat(*k.c.get_unchecked(j)), S::splat(*k.s.get_unchecked(j)));
+            let (c, s) = (
+                S::splat(*k.c.get_unchecked(j)),
+                S::splat(*k.s.get_unchecked(j)),
+            );
             let (lo, hi) = (a.add(j * ld), a.add((j + 1) * ld));
             for u in 0..U {
                 let at = u * S::N;

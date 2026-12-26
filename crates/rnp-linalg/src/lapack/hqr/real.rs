@@ -2,9 +2,9 @@
 //! eigenvalues come in pairs that belong to 2 x 2 diagonal blocks: `xLAHQR`, `xLANV2`,
 //! the shifts of `xLAQR0` and the deflation of `xLAQR3`.
 
+use super::negligible;
 use super::reflect::{Reflection, left, right};
 use super::trexc::trexc;
-use super::negligible;
 use crate::blas::level1::rot_v;
 use crate::blas::simd::{Kernel, Simd};
 use crate::lapack::householder::lapy2;
@@ -115,7 +115,15 @@ pub(crate) fn lanv2<R: Real>(a: R, b: R, c: R, d: R) -> Standard<R> {
         (im, -im)
     };
     let eigenvalues = [Complex { re: a, im: im1 }, Complex { re: d, im: im2 }];
-    Standard { a, b, c, d, eigenvalues, cs, sn }
+    Standard {
+        a,
+        b,
+        c,
+        d,
+        eigenvalues,
+        cs,
+        sn,
+    }
 }
 
 /// One double-shift QR sweep of [`lahqr`]. Without `FUSED`, all operations are rounded
@@ -139,7 +147,16 @@ impl<R: Real, const FUSED: bool> Kernel<R> for Sweep<'_, R, FUSED> {
 
     #[inline(always)]
     unsafe fn run<S: Simd<E = R>>(self) {
-        let Sweep { h, z, l, i, m, start, first, end_col } = self;
+        let Sweep {
+            h,
+            z,
+            l,
+            i,
+            m,
+            start,
+            first,
+            end_col,
+        } = self;
         for k in m..i {
             let three = i - k >= 2;
             let x = if k == m {
@@ -202,7 +219,10 @@ pub(crate) fn lahqr<R: Real>(
         return 0;
     }
     if hi - lo == 1 {
-        w[lo] = Complex { re: h.at(lo, lo), im: zero };
+        w[lo] = Complex {
+            re: h.at(lo, lo),
+            im: zero,
+        };
         return 0;
     }
     // Clear out the trash.
@@ -335,9 +355,27 @@ pub(crate) fn lahqr<R: Real>(
             // SAFETY: the kernel checks its operands.
             unsafe {
                 if order > FUSED_ORDER {
-                    R::dispatch(Sweep::<_, true> { h, z, l, i, m, start: v, first, end_col })
+                    R::dispatch(Sweep::<_, true> {
+                        h,
+                        z,
+                        l,
+                        i,
+                        m,
+                        start: v,
+                        first,
+                        end_col,
+                    })
                 } else {
-                    R::dispatch(Sweep::<_, false> { h, z, l, i, m, start: v, first, end_col })
+                    R::dispatch(Sweep::<_, false> {
+                        h,
+                        z,
+                        l,
+                        i,
+                        m,
+                        start: v,
+                        first,
+                        end_col,
+                    })
                 }
             }
         }
@@ -345,10 +383,18 @@ pub(crate) fn lahqr<R: Real>(
             return end;
         }
         if l == i {
-            w[i] = Complex { re: h.at(i, i), im: zero };
+            w[i] = Complex {
+                re: h.at(i, i),
+                im: zero,
+            };
         } else {
             // A pair has converged: transform the block to standard form.
-            let s = lanv2(h.at(i - 1, i - 1), h.at(i - 1, i), h.at(i, i - 1), h.at(i, i));
+            let s = lanv2(
+                h.at(i - 1, i - 1),
+                h.at(i - 1, i),
+                h.at(i, i - 1),
+                h.at(i, i),
+            );
             h.set(i - 1, i - 1, s.a);
             h.set(i - 1, i, s.b);
             h.set(i, i - 1, s.c);
@@ -356,9 +402,19 @@ pub(crate) fn lahqr<R: Real>(
             w[i - 1..=i].copy_from_slice(&s.eigenvalues);
             if want_t {
                 let rest = end_col - end;
-                rot_v(h.row_at(i - 1, end, rest), h.row_at(i, end, rest), s.cs, s.sn);
+                rot_v(
+                    h.row_at(i - 1, end, rest),
+                    h.row_at(i, end, rest),
+                    s.cs,
+                    s.sn,
+                );
                 let above = i - 1 - first;
-                rot_v(h.col_at(first, i - 1, above), h.col_at(first, i, above), s.cs, s.sn);
+                rot_v(
+                    h.col_at(first, i - 1, above),
+                    h.col_at(first, i, above),
+                    s.cs,
+                    s.sn,
+                );
             }
             rot_v(z.col(i - 1), z.col(i), s.cs, s.sn);
         }
@@ -387,14 +443,23 @@ pub(super) fn exceptional_shifts<R: Real>(
         i -= 2;
     }
     if ks == top {
-        let x = Complex { re: h.at(ks + 1, ks + 1), im: R::ZERO };
+        let x = Complex {
+            re: h.at(ks + 1, ks + 1),
+            im: R::ZERO,
+        };
         (w[ks], w[ks + 1]) = (x, x);
     }
 }
 
 /// The eigenvalues of the 2 x 2 diagonal block that ends at row `i`.
 pub(super) fn last_two<R: Real>(h: Mat<'_, R>, i: usize) -> [Complex<R>; 2] {
-    lanv2(h.at(i - 1, i - 1), h.at(i - 1, i), h.at(i, i - 1), h.at(i, i)).eigenvalues
+    lanv2(
+        h.at(i - 1, i - 1),
+        h.at(i - 1, i),
+        h.at(i, i - 1),
+        h.at(i, i),
+    )
+    .eigenvalues
 }
 
 /// Shuffles shifts into pairs of real and pairs of conjugate ones, from the end. This
@@ -433,17 +498,21 @@ pub(super) fn deflate<R: Real>(
     let mut ns = jw;
     let mut front = failed;
     while front < ns {
-        let size = if ns > 1 && t.at(ns - 1, ns - 2) != zero { 2 } else { 1 };
-        let mut foo = abs(t.at(ns - 1, ns - 1));
+        let size = if ns > 1 && t.at(ns - 1, ns - 2) != zero {
+            2
+        } else {
+            1
+        };
+        let mut scale = abs(t.at(ns - 1, ns - 1));
         let mut spike = abs(s * v.at(0, ns - 1));
         if size == 2 {
-            foo += abs(t.at(ns - 1, ns - 2)).sqrt() * abs(t.at(ns - 2, ns - 1)).sqrt();
+            scale += abs(t.at(ns - 1, ns - 2)).sqrt() * abs(t.at(ns - 2, ns - 1)).sqrt();
             spike = Float::max(spike, abs(s * v.at(0, ns - 2)));
         }
-        if foo == zero {
-            foo = abs(s);
+        if scale == zero {
+            scale = abs(s);
         }
-        if spike <= Float::max(small, R::PREC * foo) {
+        if spike <= Float::max(small, R::PREC * scale) {
             ns -= size;
         } else {
             // Not deflatable: move it out of the way.
@@ -455,7 +524,11 @@ pub(super) fn deflate<R: Real>(
     if ns < jw {
         // Sorting the diagonal blocks improves accuracy for graded matrices.
         let size_at = |i: usize, bound: usize| {
-            if i + 1 == bound || t.at(i + 1, i) == zero { 1 } else { 2 }
+            if i + 1 == bound || t.at(i + 1, i) == zero {
+                1
+            } else {
+                2
+            }
         };
         // Magnitude of the eigenvalue of the block of `size` rows at `i`.
         let magnitude = |i: usize, size: usize| {
@@ -490,7 +563,10 @@ pub(super) fn deflate<R: Real>(
     let mut i = jw;
     while i > failed {
         if i == failed + 1 || t.at(i - 1, i - 2) == zero {
-            w[i - 1] = Complex { re: t.at(i - 1, i - 1), im: zero };
+            w[i - 1] = Complex {
+                re: t.at(i - 1, i - 1),
+                im: zero,
+            };
             i -= 1;
         } else {
             w[i - 2..i].copy_from_slice(&last_two(t, i - 1));

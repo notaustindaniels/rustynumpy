@@ -1,4 +1,16 @@
-//! LAPACK drivers and their building blocks.
+//! The LAPACK drivers behind `numpy.linalg`, and their building blocks.
+//!
+//! NumPy ships them as `numpy/linalg/lapack_lite/f2c_lapack.c` and
+//! `f2c_{s,d,c,z}_lapack.c`, which are LAPACK 3.2.2 translated to C; its binary releases
+//! use OpenBLAS with LAPACK 3.12 instead. Where the two differ, the port follows the
+//! newer one.
+//!
+//! All functions are safe and generic over the element type. Matrices are column-major
+//! views ([`Mat`](crate::Mat)), which are overwritten as in LAPACK and must not overlap;
+//! work space is allocated as needed. Indices count from zero.
+//!
+//! Every iteration is bounded, so input with NaN or infinity terminates. As in LAPACK
+//! the outcome is an [`Error`], NaN or, now and then, meaningless numbers.
 
 pub(crate) mod bdsdc;
 pub(crate) mod bdsqr;

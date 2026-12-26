@@ -9,7 +9,7 @@ use super::trevc::{trevc_complex, trevc_real};
 use crate::blas::level1::{nrm2_v, rot_v, scal_real, scal_v};
 use crate::lapack::householder::lapy2;
 use crate::scalar::{Real, Scalar};
-use crate::view::Mat;
+use crate::view::{Mat, disjoint};
 use rnp_math::{Complex, Float};
 
 /// Computes the eigenvalues `w` of a square matrix and, if `v` is given, its right
@@ -23,7 +23,7 @@ use rnp_math::{Complex, Float};
 /// If `A` contains NaN or infinity, or the QR algorithm does not converge.
 ///
 /// # Panics
-/// If the dimensions do not match.
+/// If the dimensions do not match or the matrices overlap.
 pub fn geev<T: Scalar>(
     a: Mat<'_, T>,
     w: &mut [Complex<T::Real>],
@@ -33,6 +33,7 @@ pub fn geev<T: Scalar>(
     assert!(a.cols() == n && w.len() == n);
     if let Some(v) = v {
         assert!(v.rows() == n && v.cols() == n);
+        assert!(disjoint(a, v), "the matrices overlap");
     }
     if n == 0 {
         return Ok(());
@@ -84,7 +85,10 @@ pub fn geev<T: Scalar>(
     if let Some(target) = scaled {
         lascl(target, norm, |mul| {
             for x in w.iter_mut() {
-                *x = Complex { re: x.re * mul, im: x.im * mul };
+                *x = Complex {
+                    re: x.re * mul,
+                    im: x.im * mul,
+                };
             }
         });
     }
@@ -125,7 +129,14 @@ fn expand<R: Real>(w: &[Complex<R>], z: Mat<'_, R>, v: Mat<'_, Complex<R>>) {
         if w[i].im == R::ZERO {
             scal_real(R::ONE / nrm2_v(re), re);
             for k in 0..n {
-                v.set(k, i, Complex { re: re.at(k), im: R::ZERO });
+                v.set(
+                    k,
+                    i,
+                    Complex {
+                        re: re.at(k),
+                        im: R::ZERO,
+                    },
+                );
             }
             i += 1;
             continue;
@@ -139,8 +150,22 @@ fn expand<R: Real>(w: &[Complex<R>], z: Mat<'_, R>, v: Mat<'_, Complex<R>>) {
         rot_v(re, im, cs, sn);
         im.set(k, R::ZERO);
         for k in 0..n {
-            v.set(k, i, Complex { re: re.at(k), im: im.at(k) });
-            v.set(k, i + 1, Complex { re: re.at(k), im: -im.at(k) });
+            v.set(
+                k,
+                i,
+                Complex {
+                    re: re.at(k),
+                    im: im.at(k),
+                },
+            );
+            v.set(
+                k,
+                i + 1,
+                Complex {
+                    re: re.at(k),
+                    im: -im.at(k),
+                },
+            );
         }
         i += 2;
     }
@@ -156,11 +181,22 @@ mod tests {
         let mut a = [1.0f64, 1.0, -1.0, 1.0];
         let mut w = [Complex { re: 0.0, im: 0.0 }; 2];
         let mut v = [w[0]; 4];
-        geev(Mat::packed(&mut a, 2, 2), &mut w, Some(Mat::packed(&mut v, 2, 2))).unwrap();
-        assert_eq!(w, [Complex { re: 1.0, im: 1.0 }, Complex { re: 1.0, im: -1.0 }]);
+        geev(
+            Mat::packed(&mut a, 2, 2),
+            &mut w,
+            Some(Mat::packed(&mut v, 2, 2)),
+        )
+        .unwrap();
+        assert_eq!(
+            w,
+            [Complex { re: 1.0, im: 1.0 }, Complex { re: 1.0, im: -1.0 }]
+        );
         let r = 0.5f64.sqrt();
         for (x, y) in v.iter().zip([(r, 0.0), (0.0, -r), (r, 0.0), (0.0, r)]) {
-            assert!((x.re - y.0).abs() < 1e-15 && (x.im - y.1).abs() < 1e-15, "{v:?}");
+            assert!(
+                (x.re - y.0).abs() < 1e-15 && (x.im - y.1).abs() < 1e-15,
+                "{v:?}"
+            );
         }
     }
 
@@ -168,7 +204,10 @@ mod tests {
     fn rejects_values_that_are_not_finite() {
         for x in [f32::NAN, f32::INFINITY] {
             let mut w = [Complex { re: 0.0, im: 0.0 }; 1];
-            assert_eq!(geev(Mat::packed(&mut [x], 1, 1), &mut w, None), Err(Error::BadInput));
+            assert_eq!(
+                geev(Mat::packed(&mut [x], 1, 1), &mut w, None),
+                Err(Error::BadInput)
+            );
         }
     }
 }

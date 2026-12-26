@@ -50,7 +50,12 @@ pub(crate) fn gebal<T: Scalar>(a: Mat<'_, T>) -> Balance<T::Real> {
                 exchange(i, hi - 1, lo, hi);
                 again = true;
                 if hi == 1 {
-                    return Balance { lo: 0, hi: 1, scale, swaps };
+                    return Balance {
+                        lo: 0,
+                        hi: 1,
+                        scale,
+                        swaps,
+                    };
                 }
                 hi -= 1;
             }
@@ -60,7 +65,9 @@ pub(crate) fn gebal<T: Scalar>(a: Mat<'_, T>) -> Balance<T::Real> {
     again = n > 0;
     while again {
         again = false;
-        for j in lo..hi {
+        // The range does not follow `lo`.
+        let first = lo;
+        for j in first..hi {
             if zeros(a.col_at(lo, j, hi - lo), j.wrapping_sub(lo)) {
                 swaps[lo] = j;
                 exchange(j, lo, lo, hi);
@@ -91,7 +98,12 @@ pub(crate) fn gebal<T: Scalar>(a: Mat<'_, T>) -> Balance<T::Real> {
                 continue;
             }
             if (c + ca + r + ra).is_nan() {
-                return Balance { lo, hi, scale, swaps };
+                return Balance {
+                    lo,
+                    hi,
+                    scale,
+                    swaps,
+                };
             }
             let mut g = r / two;
             let mut f = one;
@@ -128,7 +140,12 @@ pub(crate) fn gebal<T: Scalar>(a: Mat<'_, T>) -> Balance<T::Real> {
             scal_real(f, column);
         }
     }
-    Balance { lo, hi, scale, swaps }
+    Balance {
+        lo,
+        hi,
+        scale,
+        swaps,
+    }
 }
 
 impl<R: Real> Balance<R> {
@@ -204,8 +221,20 @@ pub(crate) fn gehrd<T: Scalar>(a: Mat<'_, T>, lo: usize, hi: usize, tau: &mut [T
         let beta;
         (beta, tau[i]) = larfg(v.at(0), v.sub(1, below - 1));
         v.set(0, one);
-        larf(Side::Right, v, tau[i], a.sub(0, i + 1, hi, below), &mut work);
-        larf(Side::Left, v, tau[i].conj(), a.sub(i + 1, i + 1, below, n - i - 1), &mut work);
+        larf(
+            Side::Right,
+            v,
+            tau[i],
+            a.sub(0, i + 1, hi, below),
+            &mut work,
+        );
+        larf(
+            Side::Left,
+            v,
+            tau[i].conj(),
+            a.sub(i + 1, i + 1, below, n - i - 1),
+            &mut work,
+        );
         v.set(0, T::from_real(beta));
     }
 }
@@ -261,7 +290,14 @@ fn lahr2<T: Scalar>(a: Mat<'_, T>, k: usize, tau: &mut [T], t: Mat<'_, T>, y: Ma
     // The upper part of Y.
     let top = y.sub(0, 0, k, nb);
     top.copy_from(a.sub(0, 1, k, nb));
-    trmm_v(Side::Right, Uplo::Lower, Op::N, Diag::Unit, a.sub(k, 0, nb, nb), top);
+    trmm_v(
+        Side::Right,
+        Uplo::Lower,
+        Op::N,
+        Diag::Unit,
+        a.sub(k, 0, nb, nb),
+        top,
+    );
     if n > k + nb {
         let rest = n - k - nb;
         gemm_v(
@@ -274,7 +310,14 @@ fn lahr2<T: Scalar>(a: Mat<'_, T>, k: usize, tau: &mut [T], t: Mat<'_, T>, y: Ma
             top,
         );
     }
-    trmm_v(Side::Right, Uplo::Upper, Op::N, Diag::NonUnit, t.sub(0, 0, nb, nb), top);
+    trmm_v(
+        Side::Right,
+        Uplo::Upper,
+        Op::N,
+        Diag::NonUnit,
+        t.sub(0, 0, nb, nb),
+        top,
+    );
 }
 
 /// Stores in `q` the unitary matrix described by the result of [`gehrd`]

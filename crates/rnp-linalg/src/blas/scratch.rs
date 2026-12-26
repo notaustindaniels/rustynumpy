@@ -6,6 +6,7 @@
 
 use std::alloc::{Layout, alloc, dealloc, handle_alloc_error};
 use std::cell::Cell;
+use std::mem::MaybeUninit;
 use std::ptr::NonNull;
 
 /// Cache line size, and the widest vector.
@@ -28,8 +29,13 @@ impl Buffer {
         let layout = Buffer::layout(size.max(ALIGN));
         // SAFETY: the size is not zero.
         let ptr = unsafe { alloc(layout) };
-        let Some(ptr) = NonNull::new(ptr) else { handle_alloc_error(layout) };
-        Buffer { ptr, size: layout.size() }
+        let Some(ptr) = NonNull::new(ptr) else {
+            handle_alloc_error(layout)
+        };
+        Buffer {
+            ptr,
+            size: layout.size(),
+        }
     }
 }
 
@@ -42,6 +48,33 @@ impl Drop for Buffer {
 
 thread_local! {
     static SPARE: Cell<Option<Buffer>> = const { Cell::new(None) };
+}
+
+/// Room for up to `N` elements on the stack, of which only those asked for are
+/// initialised: clearing whole buffers would dominate the time small matrices
+/// take.
+pub struct Stack<T, const N: usize>([MaybeUninit<T>; N]);
+
+impl<T: Copy, const N: usize> Stack<T, N> {
+    pub const fn new() -> Self {
+        Stack([MaybeUninit::uninit(); N])
+    }
+
+    /// The first `len` elements, all set to `value`.
+    #[inline]
+    #[track_caller]
+    pub fn filled(&mut self, len: usize, value: T) -> &mut [T] {
+        let part = &mut self.0[..len];
+        part.fill(MaybeUninit::new(value));
+        // SAFETY: these elements have just been initialised, and `MaybeUninit<T>`
+        // has the layout of `T`.
+        unsafe { &mut *(part as *mut [MaybeUninit<T>] as *mut [T]) }
+    }
+
+    /// A pointer to all `N` elements, which are not initialised.
+    pub fn as_mut_ptr(&mut self) -> *mut T {
+        self.0.as_mut_ptr() as *mut T
+    }
 }
 
 /// Calls `f` with a pointer to at least `size` uninitialised bytes, aligned to a
@@ -65,6 +98,20 @@ pub fn with_scratch<R>(size: usize, f: impl FnOnce(*mut u8) -> R) -> R {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stack_buffers_initialise_what_is_used() {
+        let mut buf = Stack::<f64, 8>::new();
+        assert_eq!(buf.filled(3, 2.5), [2.5; 3]);
+        assert_eq!(buf.filled(0, 1.0), []);
+        assert_eq!(buf.filled(8, 0.0), [0.0; 8]);
+    }
+
+    #[test]
+    #[should_panic]
+    fn stack_buffers_are_bounded() {
+        Stack::<f64, 8>::new().filled(9, 0.0);
+    }
 
     #[test]
     fn nested_use_gets_distinct_buffers() {

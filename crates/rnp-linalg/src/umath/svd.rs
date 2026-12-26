@@ -43,16 +43,15 @@ pub unsafe fn svd<T: Scalar>(args: &[*mut u8], dims: &[isize], steps: &[isize]) 
 }
 
 /// `svd_wrapper` with singular vectors.
-unsafe fn vectors<T: Scalar>(
-    kind: SvdVectors,
-    args: &[*mut u8],
-    dims: &[isize],
-    steps: &[isize],
-) {
+unsafe fn vectors<T: Scalar>(kind: SvdVectors, args: &[*mut u8], dims: &[isize], steps: &[isize]) {
     signal_failure(|| {
         let (m, n) = (dims[1] as usize, dims[2] as usize);
         let k = m.min(n);
-        let (cols, rows) = if kind == SvdVectors::Full { (m, n) } else { (k, k) };
+        let (cols, rows) = if kind == SvdVectors::Full {
+            (m, n)
+        } else {
+            (k, k)
+        };
         let mut ok = true;
         // The factors, and as much work space.
         let size = |a: usize, b: usize| elements(a, b, 2);

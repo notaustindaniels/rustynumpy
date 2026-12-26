@@ -37,7 +37,15 @@ impl<T: Scalar> Pending<'_, T> {
         let inner = start + count;
         let y = self.y.sub(0, 0, n, count);
         let x = self.x.sub(0, self.first, inner, count);
-        gemm_v(Op::N, Op::N, T::one(), vr.sub(0, 0, n, inner), x, T::zero(), y);
+        gemm_v(
+            Op::N,
+            Op::N,
+            T::one(),
+            vr.sub(0, 0, n, inner),
+            x,
+            T::zero(),
+            y,
+        );
         for j in 0..count {
             vr.col(start + j).copy_from(y.col(j));
         }
@@ -63,7 +71,11 @@ pub(super) fn trevc_complex<T: Scalar>(t: Mat<'_, T>, vr: Mat<'_, T>) {
     let nb = NB.min(n);
     let mut buf = vec![T::zero(); 2 * n * nb];
     let (x, y) = buf.split_at_mut(n * nb);
-    let mut pending = Pending { x: Mat::packed(x, n, nb), y: Mat::packed(y, n, nb), first: nb };
+    let mut pending = Pending {
+        x: Mat::packed(x, n, nb),
+        y: Mat::packed(y, n, nb),
+        first: nb,
+    };
     for k in (0..n).rev() {
         let value = diag[k];
         let smin = fmax(ulp * value.abs1(), small);
@@ -73,7 +85,15 @@ pub(super) fn trevc_complex<T: Scalar>(t: Mat<'_, T>, vr: Mat<'_, T>) {
         for i in 0..k {
             x.set(i, -t.at(i, k));
             let d = diag[i] - value;
-            t.set(i, i, if d.abs1() < smin { T::from_real(smin) } else { d });
+            t.set(
+                i,
+                i,
+                if d.abs1() < smin {
+                    T::from_real(smin)
+                } else {
+                    d
+                },
+            );
         }
         let scale = latrs(t.sub(0, 0, k, k), x.sub(0, k), &norms);
         x.set(k, T::from_real(scale));
@@ -116,8 +136,16 @@ fn latrs<T: Scalar>(a: Mat<'_, T>, x: Vct<'_, T>, norms: &[T::Real]) -> T::Real 
     while j > 0 && grow > small {
         j -= 1;
         let tjj = a.at(j, j).abs1();
-        bound = if tjj >= small { fmin(bound, fmin(one, tjj) * grow) } else { zero };
-        grow = if tjj + norms[j] >= small { grow * (tjj / (tjj + norms[j])) } else { zero };
+        bound = if tjj >= small {
+            fmin(bound, fmin(one, tjj) * grow)
+        } else {
+            zero
+        };
+        grow = if tjj + norms[j] >= small {
+            grow * (tjj / (tjj + norms[j]))
+        } else {
+            zero
+        };
     }
     if j == 0 {
         grow = bound;
@@ -197,7 +225,11 @@ pub(super) fn trevc_real<R: Real>(t: Mat<'_, R>, vr: Mat<'_, R>) {
     let nb = NB.min(n).max(2);
     let mut buf = vec![zero; 2 * n * nb];
     let (x, y) = buf.split_at_mut(n * nb);
-    let mut pending = Pending { x: Mat::packed(x, n, nb), y: Mat::packed(y, n, nb), first: nb };
+    let mut pending = Pending {
+        x: Mat::packed(x, n, nb),
+        y: Mat::packed(y, n, nb),
+        first: nb,
+    };
     // Which of the pending vectors is part of a pair: 1 for the first, 2 for the second.
     let mut parts = vec![0u8; nb];
     let mut end = n;
@@ -221,7 +253,11 @@ pub(super) fn trevc_real<R: Real>(t: Mat<'_, R>, vr: Mat<'_, R>) {
             parts[first] = 1;
             parts[first + 1] = 2;
             let (b, c) = (t.at(k, last), t.at(last, k));
-            let (p, q) = if abs(b) >= abs(c) { (one, im / b) } else { (-im / c, one) };
+            let (p, q) = if abs(b) >= abs(c) {
+                (one, im / b)
+            } else {
+                (-im / c, one)
+            };
             x.set(k, 0, p);
             x.set(last, 1, q);
             x.set(last, 0, zero);
@@ -282,7 +318,10 @@ pub(super) fn trevc_real<R: Real>(t: Mat<'_, R>, vr: Mat<'_, R>) {
                     let y = y.col(j);
                     return abs(y.at(iamax_v(y)));
                 }
-                let (re, im) = (y.col(j + 1 - parts[j] as usize), y.col(j + 2 - parts[j] as usize));
+                let (re, im) = (
+                    y.col(j + 1 - parts[j] as usize),
+                    y.col(j + 2 - parts[j] as usize),
+                );
                 (0..n).fold(zero, |m, i| Float::max(m, abs(re.at(i)) + abs(im.at(i))))
             });
         }
@@ -311,7 +350,13 @@ fn laln2<R: Real>(
     let big = one / small;
     let smini = max(smin, small);
     let mut scale = one;
-    let size = |row: [R; 2]| if complex { abs(row[0]) + abs(row[1]) } else { abs(row[0]) };
+    let size = |row: [R; 2]| {
+        if complex {
+            abs(row[0]) + abs(row[1])
+        } else {
+            abs(row[0])
+        }
+    };
 
     if a.rows() == 1 {
         // A 1 x 1 system c * x = b.
@@ -336,7 +381,11 @@ fn laln2<R: Real>(
     // A 2 x 2 system, solved by elimination with complete pivoting. Coefficients are
     // numbered by columns: bit 0 of the index is the row.
     let cr = [a.at(0, 0) - re, a.at(1, 0), a.at(0, 1), a.at(1, 1) - re];
-    let ci = if complex { [-im, zero, zero, -im] } else { [zero; 4] };
+    let ci = if complex {
+        [-im, zero, zero, -im]
+    } else {
+        [zero; 4]
+    };
     let (mut cmax, mut pivot) = (zero, 0);
     for j in 0..4 {
         let c = abs(cr[j]) + abs(ci[j]);
@@ -348,7 +397,11 @@ fn laln2<R: Real>(
         // Further scaling if A * X would overflow.
         if xnorm > one && cmax > one && xnorm > big / cmax {
             let temp = cmax / big;
-            return (x.map(|row| row.map(|v| temp * v)), temp * scale, temp * xnorm);
+            return (
+                x.map(|row| row.map(|v| temp * v)),
+                temp * scale,
+                temp * xnorm,
+            );
         }
         (x, scale, xnorm)
     };
@@ -380,7 +433,11 @@ fn laln2<R: Real>(
         }
         let xr2 = (br2 * scale) / ur22;
         let xr1 = (scale * br1) * ur11r - xr2 * (ur11r * ur12);
-        let x = if column_swapped { [[xr2, zero], [xr1, zero]] } else { [[xr1, zero], [xr2, zero]] };
+        let x = if column_swapped {
+            [[xr2, zero], [xr1, zero]]
+        } else {
+            [[xr1, zero], [xr2, zero]]
+        };
         return finish(x, scale, max(abs(xr1), abs(xr2)));
     }
 

@@ -45,9 +45,21 @@ pub(crate) fn gebrd<T: Scalar>(
         let (x, y) = buf.split_at_mut(m * NB);
         while n - i > NX {
             let (m, n) = (m - i, n - i);
-            let (x, y) = (Mat::packed(&mut x[..m * NB], m, NB), Mat::packed(&mut y[..n * NB], n, NB));
+            let (x, y) = (
+                Mat::packed(&mut x[..m * NB], m, NB),
+                Mat::packed(&mut y[..n * NB], n, NB),
+            );
             let part = a.sub(i, i, m, n);
-            labrd(part, &mut d[i..], &mut e[i..], &mut tauq[i..], &mut taup[i..], x, y, &mut row);
+            labrd(
+                part,
+                &mut d[i..],
+                &mut e[i..],
+                &mut tauq[i..],
+                &mut taup[i..],
+                x,
+                y,
+                &mut row,
+            );
             let (below, right) = (m - NB, n - NB);
             let rest = part.sub(NB, NB, below, right);
             let (one, minus) = (T::one(), -T::one());
@@ -63,7 +75,14 @@ pub(crate) fn gebrd<T: Scalar>(
         }
     }
     let part = a.sub(i, i, m - i, n - i);
-    gebd2(part, &mut d[i..], &mut e[i..], &mut tauq[i..], &mut taup[i..], &mut row);
+    gebd2(
+        part,
+        &mut d[i..],
+        &mut e[i..],
+        &mut tauq[i..],
+        &mut taup[i..],
+        &mut row,
+    );
     Reflections { tauq, taup }
 }
 
@@ -97,7 +116,14 @@ fn labrd<T: Scalar>(
         let c = coef.sub(0, i);
         copy_conj(y.row(i), c);
         gemv_v(Op::N, minus, a.sub(i, 0, m - i, i), c, one, column);
-        gemv_v(Op::N, minus, x.sub(i, 0, m - i, i), a.col_at(0, i, i), one, column);
+        gemv_v(
+            Op::N,
+            minus,
+            x.sub(i, 0, m - i, i),
+            a.col_at(0, i, i),
+            one,
+            column,
+        );
         // The reflection from the left.
         (d[i], tauq[i]) = larfg(a.at(i, i), a.col_at(i + 1, i, m - i - 1));
         if i + 1 == n {
@@ -163,7 +189,13 @@ fn gebd2<T: Scalar>(
         (d[i], tauq[i]) = larfg(a.at(i, i), a.col_at(i + 1, i, m - i - 1));
         let right = n - i - 1;
         a.set(i, i, one);
-        larf(Side::Left, column, tauq[i].conj(), a.sub(i, i + 1, m - i, right), work);
+        larf(
+            Side::Left,
+            column,
+            tauq[i].conj(),
+            a.sub(i, i + 1, m - i, right),
+            work,
+        );
         a.set(i, i, T::from_real(d[i]));
         if right == 0 {
             continue;
@@ -174,7 +206,13 @@ fn gebd2<T: Scalar>(
         (e[i], taup[i]) = larfg(p.at(0), p.sub(1, right - 1));
         let below = m - i - 1;
         p.set(0, one);
-        larf(Side::Right, p, taup[i], a.sub(i + 1, i + 1, below, right), work);
+        larf(
+            Side::Right,
+            p,
+            taup[i],
+            a.sub(i + 1, i + 1, below, right),
+            work,
+        );
         p.set(0, T::from_real(e[i]));
         copy_conj(p, row);
     }
@@ -196,6 +234,12 @@ impl<T: Scalar> Reflections<T> {
         let mut buf = vec![T::zero(); (n - 1) * (n - 1)];
         let v = Mat::packed(&mut buf, n - 1, n - 1);
         copy_adjoint(a.sub(0, 1, n - 1, n - 1), v);
-        ormqr(Side::Left, op, v, &self.taup[..n - 1], c.sub(1, 0, n - 1, c.cols()));
+        ormqr(
+            Side::Left,
+            op,
+            v,
+            &self.taup[..n - 1],
+            c.sub(1, 0, n - 1, c.cols()),
+        );
     }
 }

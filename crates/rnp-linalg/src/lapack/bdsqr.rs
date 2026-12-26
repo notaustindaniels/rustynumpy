@@ -132,17 +132,15 @@ impl<R: Real> Sweep<R> {
 }
 
 /// Runs QR sweeps until all off-diagonal elements are negligible.
-fn iterate<R: Real>(
-    d: &mut [R],
-    e: &mut [R],
-    v: Mat<'_, R>,
-    u: Mat<'_, R>,
-) -> Result<(), Error> {
+fn iterate<R: Real>(d: &mut [R], e: &mut [R], v: Mat<'_, R>, u: Mat<'_, R>) -> Result<(), Error> {
     let n = d.len();
     let zero = R::ZERO;
     let eps = R::EPS;
     let abs = |x: R| Float::abs(x);
-    let tolmul = Float::max(lit::<R>(10.0), Float::min(lit(100.0), eps.powf(lit(-0.125))));
+    let tolmul = Float::max(
+        lit::<R>(10.0),
+        Float::min(lit(100.0), eps.powf(lit(-0.125))),
+    );
     let tol = tolmul * eps;
     let size = R::from_usize(n);
 
@@ -260,11 +258,18 @@ fn iterate<R: Real>(
         let shift = if size * tol * (smin / smax) <= fmax(eps, lit::<R>(0.01) * tol) {
             zero
         } else {
-            let (sll, corner) =
-                if downwards { (abs(d[ll]), m - 2) } else { (abs(d[m - 1]), ll) };
+            let (sll, corner) = if downwards {
+                (abs(d[ll]), m - 2)
+            } else {
+                (abs(d[m - 1]), ll)
+            };
             let shift = las2(d[corner], e[corner], d[corner + 1]).0;
             let ratio = shift / sll;
-            if sll > zero && ratio * ratio < eps { zero } else { shift }
+            if sll > zero && ratio * ratio < eps {
+                zero
+            } else {
+                shift
+            }
         };
         iter += (m - 1 - ll) as isize;
 

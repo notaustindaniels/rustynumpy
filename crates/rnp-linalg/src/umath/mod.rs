@@ -75,7 +75,9 @@ impl Gufunc {
     /// # Errors
     /// The message of the `ValueError` to raise if the dimension has another size.
     pub fn process_core_dims(&self, core_dims: &mut [isize]) -> Result<(), String> {
-        let Some(index) = self.min_dim else { return Ok(()) };
+        let Some(index) = self.min_dim else {
+            return Ok(());
+        };
         let (m, n, p) = (core_dims[0], core_dims[1], core_dims[index]);
         let required = m.min(n);
         if p == -1 {
@@ -355,10 +357,7 @@ fn signal_failure(run: impl FnOnce() -> bool) {
     }
 }
 
-/// Calls `f` with the operands of each of `count` iterations.
-///
-/// # Safety
-/// None by itself, but `f` is going to rely on the pointers.
+/// Calls `f` with pointers to the operands of each of `count` iterations.
 fn for_each<const N: usize>(
     args: &[*mut u8],
     count: isize,

@@ -37,12 +37,7 @@ pub unsafe fn qr_r_raw<T: Scalar>(args: &[*mut u8], dims: &[isize], steps: &[isi
 }
 
 /// Computes the first `cols` columns of `Q` from the output of [`qr_r_raw`].
-unsafe fn generate<T: Scalar>(
-    cols: usize,
-    args: &[*mut u8],
-    dims: &[isize],
-    steps: &[isize],
-) {
+unsafe fn generate<T: Scalar>(cols: usize, args: &[*mut u8], dims: &[isize], steps: &[isize]) {
     signal_failure(|| {
         let (m, n) = (dims[1] as usize, dims[2] as usize);
         let k = m.min(n);
@@ -84,7 +79,9 @@ pub unsafe fn qr_reduced<T: Scalar>(args: &[*mut u8], dims: &[isize], steps: &[i
         let q_out = Layout::matrix(m, k, &steps[6..]);
         return signal_failure(|| {
             // SAFETY: the caller vouches for the operands.
-            for_each::<3>(args, dims[0], steps, |p| unsafe { q_out.write_nan::<T>(p[2]) });
+            for_each::<3>(args, dims[0], steps, |p| unsafe {
+                q_out.write_nan::<T>(p[2])
+            });
             false
         });
     }

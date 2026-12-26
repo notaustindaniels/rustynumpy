@@ -17,7 +17,10 @@ use rnp_math::{Complex, Float};
 
 /// Converts to the type of eigenvalues, which is the same.
 fn complex<T: Scalar>(x: T) -> Complex<T::Real> {
-    Complex { re: x.re(), im: x.im() }
+    Complex {
+        re: x.re(),
+        im: x.im(),
+    }
 }
 
 /// Principal square root.
@@ -45,7 +48,11 @@ pub(super) fn sqrt<T: Scalar>(x: T) -> T {
         (r, half * (im / r))
     } else {
         let s = (half * (d - re)).sqrt();
-        let r = if re == zero { s } else { Float::abs(half * (im / s)) };
+        let r = if re == zero {
+            s
+        } else {
+            Float::abs(half * (im / s))
+        };
         (r, Float::copysign(s, im))
     };
     T::new(p * back, q * back)
@@ -164,7 +171,15 @@ impl<T: Scalar, const FUSED: bool> Kernel<T::Real> for Sweep<'_, T, FUSED> {
 
     #[inline(always)]
     unsafe fn run<S: Simd<E = T::Real>>(self) -> T {
-        let Sweep { h, z, steps, start, i, first, end_col } = self;
+        let Sweep {
+            h,
+            z,
+            steps,
+            start,
+            i,
+            first,
+            end_col,
+        } = self;
         let mut start = start;
         let mut last = T::zero();
         for k in steps {
@@ -176,7 +191,11 @@ impl<T: Scalar, const FUSED: bool> Kernel<T::Real> for Sweep<'_, T, FUSED> {
                 h.set(k + 1, k - 1, T::zero());
             }
             last = r.tau;
-            let step = Step { tau: r.tau, v2: r.v2, t2: (r.tau * r.v2).re() };
+            let step = Step {
+                tau: r.tau,
+                v2: r.v2,
+                t2: (r.tau * r.v2).re(),
+            };
             let rows = h.sub(k, k, 2, end_col - k);
             let columns = h.sub(first, k, (k + 3).min(i + 1) - first, 2);
             let vectors = z.sub(0, k, z.rows(), 2);
@@ -321,10 +340,26 @@ pub(super) fn lahqr<T: Scalar>(
                 // SAFETY: the kernel checks its operands.
                 unsafe {
                     if order > FUSED_ORDER {
-                        let k = Sweep::<_, true> { h, z, steps, start, i, first, end_col };
+                        let k = Sweep::<_, true> {
+                            h,
+                            z,
+                            steps,
+                            start,
+                            i,
+                            first,
+                            end_col,
+                        };
                         T::Real::dispatch(k)
                     } else {
-                        let k = Sweep::<_, false> { h, z, steps, start, i, first, end_col };
+                        let k = Sweep::<_, false> {
+                            h,
+                            z,
+                            steps,
+                            start,
+                            i,
+                            first,
+                            end_col,
+                        };
                         T::Real::dispatch(k)
                     }
                 }
@@ -428,7 +463,10 @@ pub(super) fn last_two<T: Scalar>(h: Mat<'_, T>, i: usize) -> [Complex<T::Real>;
     let tr2 = (a + d).div_real(T::Real::TWO);
     let det = (a - tr2) * (d - tr2) - b * c;
     let root = sqrt(-det);
-    [complex((tr2 + root).mul_real(s)), complex((tr2 - root).mul_real(s))]
+    [
+        complex((tr2 + root).mul_real(s)),
+        complex((tr2 - root).mul_real(s)),
+    ]
 }
 
 /// Moves the diagonal element of the triangular matrix `T` in row `first` to row `last`
@@ -440,7 +478,12 @@ pub(crate) fn trexc<T: Scalar>(t: Mat<'_, T>, q: Mat<'_, T>, first: usize, last:
         let (t11, t22) = (t.at(k, k), t.at(k + 1, k + 1));
         let (cs, sn, _) = lartg_complex(t.at(k, k + 1), t22 - t11);
         let rest = n - k - 2;
-        rot_complex(t.row_at(k, k + 2, rest), t.row_at(k + 1, k + 2, rest), cs, sn);
+        rot_complex(
+            t.row_at(k, k + 2, rest),
+            t.row_at(k + 1, k + 2, rest),
+            cs,
+            sn,
+        );
         rot_complex(t.col_at(0, k, k), t.col_at(0, k + 1, k), cs, sn.conj());
         t.set(k, k, t22);
         t.set(k + 1, k + 1, t11);
@@ -469,11 +512,11 @@ pub(super) fn deflate<T: Scalar>(
     let mut ns = jw;
     let mut front = failed;
     for _ in failed..jw {
-        let mut foo = t.at(ns - 1, ns - 1).abs1();
-        if foo == T::Real::ZERO {
-            foo = s.abs1();
+        let mut size = t.at(ns - 1, ns - 1).abs1();
+        if size == T::Real::ZERO {
+            size = s.abs1();
         }
-        if s.abs1() * v.at(0, ns - 1).abs1() <= fmax(small, T::Real::PREC * foo) {
+        if s.abs1() * v.at(0, ns - 1).abs1() <= fmax(small, T::Real::PREC * size) {
             ns -= 1;
         } else {
             // Not deflatable: move it out of the way.

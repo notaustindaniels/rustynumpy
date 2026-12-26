@@ -249,7 +249,7 @@ fn lasq2<R: Real>(n: usize, z: &mut [R]) -> bool {
                 dee = z[i4] * (dee / (dee + z[i4 - 2]));
                 if dee <= deemin {
                     deemin = dee;
-                    kmin = (i4 + 3) / 4;
+                    kmin = i4.div_ceil(4);
                 }
             }
             if (kmin - i0) * 2 < s.n0 - kmin && deemin <= half * z[4 * s.n0 - 3] {
@@ -366,17 +366,17 @@ fn lasq3<R: Real>(z: &mut [R], s: &mut Dqds<R>) {
     }
     let (n0, pp) = (s.n0, s.pp);
     // Reverse the array if it grows downwards.
-    if (s.dmin <= zero || n0 < n0in)
-        && lit::<R>(1.5) * z[4 * i0 + pp - 3] < z[4 * n0 + pp - 3]
-    {
+    if (s.dmin <= zero || n0 < n0in) && lit::<R>(1.5) * z[4 * i0 + pp - 3] < z[4 * n0 + pp - 3] {
         flip(z, i0, n0, true);
         if n0 - i0 <= 4 {
             z[4 * n0 + pp - 1] = z[4 * i0 + pp - 1];
             z[4 * n0 - pp] = z[4 * i0 - pp];
         }
         s.dmin2 = fmin(s.dmin2, z[4 * n0 + pp - 1]);
-        z[4 * n0 + pp - 1] =
-            fmin(fmin(z[4 * n0 + pp - 1], z[4 * i0 + pp - 1]), z[4 * i0 + pp + 3]);
+        z[4 * n0 + pp - 1] = fmin(
+            fmin(z[4 * n0 + pp - 1], z[4 * i0 + pp - 1]),
+            z[4 * i0 + pp + 3],
+        );
         z[4 * n0 - pp] = fmin(fmin(z[4 * n0 - pp], z[4 * i0 - pp]), z[4 * i0 - pp + 4]);
         s.qmax = fmax(fmax(s.qmax, z[4 * i0 + pp - 3]), z[4 * i0 + pp + 1]);
         s.dmin = -zero;
@@ -482,7 +482,11 @@ fn lasq4<R: Real>(z: &[R], n0in: usize, s: &mut Dqds<R>) -> Option<R> {
         Some(a2)
     };
     let shift = |gam: R, a2: R, otherwise: R| {
-        if a2 < cnst1 { gam * (one - a2.sqrt()) / (one + a2) } else { otherwise }
+        if a2 < cnst1 {
+            gam * (one - a2.sqrt()) / (one + a2)
+        } else {
+            otherwise
+        }
     };
     if n0in == n0 {
         // No eigenvalues deflated.
@@ -605,7 +609,11 @@ fn lasq4<R: Real>(z: &[R], n0in: usize, s: &mut Dqds<R>) -> Option<R> {
         }
         // Case 9.
         s.ttype = -9;
-        return Some(if s.dmin1 == s.dn1 { half * s.dmin1 } else { quarter * s.dmin1 });
+        return Some(if s.dmin1 == s.dn1 {
+            half * s.dmin1
+        } else {
+            quarter * s.dmin1
+        });
     }
     if n0in == n0 + 2 {
         // Two eigenvalues deflated.
@@ -615,8 +623,7 @@ fn lasq4<R: Real>(z: &[R], n0in: usize, s: &mut Dqds<R>) -> Option<R> {
             let t = third * s.dmin2;
             let b2 = bound(false)?;
             let a2 = s.dmin2 / (one + b2 * b2);
-            let gap2 =
-                z[nn - 7] + z[nn - 9] - z[nn - 11].sqrt() * z[nn - 9].sqrt() - a2;
+            let gap2 = z[nn - 7] + z[nn - 9] - z[nn - 11].sqrt() * z[nn - 9].sqrt() - a2;
             if gap2 > zero && gap2 > b2 * a2 {
                 return Some(fmax(t, a2 * (one - cnst2 * a2 * (b2 / gap2) * b2)));
             }
@@ -653,7 +660,9 @@ fn lasq5<R: Real>(z: &mut [R], s: &mut Dqds<R>, eps: R) {
     let flush = tau == R::ZERO;
     for k in i0..n0 - 2 {
         // Reads the current copy and the next q, writes the other copy.
-        let cell: &mut [R; 6] = (&mut z[4 * k - 3..4 * k + 3]).try_into().expect("six elements");
+        let cell: &mut [R; 6] = (&mut z[4 * k - 3..4 * k + 3])
+            .try_into()
+            .expect("six elements");
         let (q, e_in, q_next, e_out) = (1 - pp, 2 + pp, 4 + pp, 3 - pp);
         cell[q] = d + cell[e_in];
         if ieee {
