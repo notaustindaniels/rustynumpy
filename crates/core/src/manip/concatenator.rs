@@ -90,14 +90,19 @@ impl AxisConcatenator {
     pub const COLUMNS: AxisConcatenator =
         AxisConcatenator { axis: -1, matrix: false, ndmin: 2, trans1d: 0 };
 
-    /// Join the entries of an index: see [`r_`].
-    pub fn get(&self, key: &[Item]) -> Result<NdArray> {
-        let mut settings = Settings {
+    #[doc(hidden)]
+    pub fn settings(&self) -> Settings {
+        Settings {
             axis: self.axis as i128,
             matrix: self.matrix,
             ndmin: self.ndmin as i128,
             trans1d: self.trans1d as i128,
-        };
+        }
+    }
+
+    /// Join the entries of an index: see [`r_`].
+    pub fn get(&self, key: &[Item]) -> Result<NdArray> {
+        let mut settings = self.settings();
         let mut is_column = false;
         let mut parts: Vec<Operand> = Vec::with_capacity(key.len());
         let mut types: Vec<ResultArg> = Vec::with_capacity(key.len());
@@ -145,9 +150,12 @@ impl AxisConcatenator {
 
 /// An [`AxisConcatenator`] at work. Python's integers have any size, and only fail where
 /// NumPy hands them to C, so these are what a directive says, or the closest `i128`.
-struct Settings {
+///
+/// Masked arrays are joined with these, too.
+#[doc(hidden)]
+pub struct Settings {
     axis: i128,
-    matrix: bool,
+    pub matrix: bool,
     ndmin: i128,
     trans1d: i128,
 }
@@ -155,13 +163,13 @@ struct Settings {
 impl Settings {
     /// The axis for `concatenate`. The smallest C `int` means there that everything is
     /// flattened.
-    fn axis(&self) -> Result<Axis> {
+    pub fn axis(&self) -> Result<Axis> {
         let axis = c_int(self.axis, |_| err!(Value, "integer won't fit into a C int"))?;
         Ok(if axis == i32::MIN as isize { Axis::None } else { axis.into() })
     }
 
     /// The number of dimensions for `array`.
-    fn ndmin(&self) -> Result<isize> {
+    pub fn ndmin(&self) -> Result<isize> {
         c_int(self.ndmin, |_| err!(Overflow, "Python int too large to convert to C int"))
     }
 
@@ -174,7 +182,7 @@ impl Settings {
     }
 
     /// Follow a directive. Is it the one for a column?
-    fn apply(&mut self, text: &str) -> Result<bool> {
+    pub fn apply(&mut self, text: &str) -> Result<bool> {
         if text == "r" || text == "c" {
             self.matrix = true;
             return Ok(text == "c");
@@ -208,7 +216,7 @@ impl Settings {
         Ok(false)
     }
 
-    fn numbers(&self, s: &GridSlice) -> Result<NdArray> {
+    pub fn numbers(&self, s: &GridSlice) -> Result<NdArray> {
         let a = match s.count()? {
             Some((_, n)) => {
                 let Some(stop) = s.stop.clone() else { return Err(s.no_end()) };
@@ -228,7 +236,7 @@ impl Settings {
     }
 
     /// `a` with `ndmin` dimensions, the new ones at the place that `trans1d` gives.
-    fn expanded(&self, a: &NdArray) -> Result<NdArray> {
+    pub fn expanded(&self, a: &NdArray) -> Result<NdArray> {
         let new = self.with_ndmin(a)?;
         // The array exists, so this is a small number.
         let ndmin = self.ndmin()?;
@@ -263,7 +271,8 @@ fn c_int(v: i128, error: impl FnOnce(i128) -> Error) -> Result<isize> {
 }
 
 /// The array that `np.matrix(a)` holds: a copy with two dimensions.
-fn as_matrix(a: &NdArray) -> Result<NdArray> {
+#[doc(hidden)]
+pub fn as_matrix(a: &NdArray) -> Result<NdArray> {
     let long = |n: &&usize| **n > 1;
     let shape: Vec<usize> = match a.ndim() {
         0..=2 => a.shape().to_vec(),

@@ -31,6 +31,8 @@ pub enum Category {
     Rank,
     /// `ConversionWarning` from `genfromtxt`
     Conversion,
+    /// `numpy.ma.core.MaskedArrayFutureWarning`, a kind of `FutureWarning`
+    MaskedArrayFuture,
 }
 
 impl Category {
@@ -47,6 +49,7 @@ impl Category {
             Category::VisibleDeprecation => "VisibleDeprecationWarning",
             Category::Rank => "RankWarning",
             Category::Conversion => "ConversionWarning",
+            Category::MaskedArrayFuture => "MaskedArrayFutureWarning",
         }
     }
 }

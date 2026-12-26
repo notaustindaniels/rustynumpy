@@ -20,7 +20,7 @@ use crate::raw;
 use crate::value::{Outcome, Value};
 
 /// Mismatches printed in full in a report.
-const SHOWN: usize = 20;
+const SHOWN: usize = 2000;
 
 /// The error [`unknown`] returns.
 #[derive(Debug)]

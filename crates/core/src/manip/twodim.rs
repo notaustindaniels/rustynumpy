@@ -199,8 +199,9 @@ pub fn vander_with(x: &NdArray, opts: &VanderOpts) -> Result<NdArray> {
     if x.ndim() != 1 {
         bail!(Value, "x must be a one-dimensional array or sequence.");
     }
+    let dtype = promote_types(x.dtype(), &DType::I64)?;
     let n = opts.n.map_or(Ok(x.size()), length)?;
-    let v = empty((x.size(), n), promote_types(x.dtype(), &DType::I64)?)?;
+    let v = empty((x.size(), n), dtype)?;
     let powers = if opts.increasing { v.clone() } else { v.i(s![.., ..;-1])? };
     if n > 0 {
         powers.set_i(s![.., 0], 1)?;

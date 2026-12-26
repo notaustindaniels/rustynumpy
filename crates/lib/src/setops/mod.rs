@@ -4,6 +4,8 @@ mod hash;
 mod isin;
 mod unique;
 
+#[doc(hidden)]
+pub use hash::unique_hash;
 pub use isin::{IsinKind, IsinOpts, isin, isin_with, setdiff1d, setdiff1d_with};
 pub use unique::{
     UniqueAllResult, UniqueCountsResult, UniqueInverseResult, UniqueOpts, UniqueResult, unique,

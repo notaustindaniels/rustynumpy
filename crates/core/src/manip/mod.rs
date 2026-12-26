@@ -21,6 +21,8 @@ pub use block::{Block, block};
 #[doc(hidden)]
 pub use block::{block_concatenate, block_slicing};
 pub use concatenator::{AxisConcatenator, Item, c_, r_};
+#[doc(hidden)]
+pub use concatenator::{Settings, as_matrix};
 pub use diagonals::{
     FillDiagonalOpts, diag, diag_indices, diag_indices_from, diagflat, fill_diagonal,
     fill_diagonal_with,

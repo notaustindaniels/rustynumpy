@@ -27,6 +27,7 @@ pub fn category_class(py: Python<'_>, category: Category) -> PyResult<Bound<'_, 
         Category::VisibleDeprecation => &imports::VISIBLE_DEPRECATION_WARNING,
         Category::Rank => &imports::RANK_WARNING,
         Category::Conversion => &imports::CONVERSION_WARNING,
+        Category::MaskedArrayFuture => &imports::MASKED_ARRAY_FUTURE_WARNING,
         other => {
             let name = other.python_name();
             return Err(exc::PySystemError::new_err(format!("no Python class for {name}")));

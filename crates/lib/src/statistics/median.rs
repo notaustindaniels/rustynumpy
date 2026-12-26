@@ -38,13 +38,29 @@ pub fn median(a: &NdArray, axis: impl Into<Axis>) -> Result<NdArray> {
 
 /// `np.median(a, axis, out, overwrite_input, keepdims)`
 pub fn median_with(a: &NdArray, axis: impl Into<Axis>, opts: &MedianOpts) -> Result<NdArray> {
+    median_watched(a, &axis.into(), opts, |_| Ok(()))
+}
+
+/// [`median_with`] that calls `after_mean` with the number of elements in each mean once those are
+/// in `out`, before it looks for NaN. Masked arrays get their mask at this point.
+#[doc(hidden)]
+pub fn median_watched(
+    a: &NdArray,
+    axis: &Axis,
+    opts: &MedianOpts,
+    after_mean: impl Fn(usize) -> Result<()>,
+) -> Result<NdArray> {
     let MedianOpts { out, overwrite_input, keepdims, __more: () } = opts;
-    lanes::reduce(a, None, &axis.into(), out.as_ref(), *keepdims, |lanes| {
-        median_of(&lanes, *overwrite_input)
+    lanes::reduce(a, None, axis, out.as_ref(), *keepdims, |lanes| {
+        median_of(&lanes, *overwrite_input, &after_mean)
     })
 }
 
-fn median_of(lanes: &Lanes, overwrite_input: bool) -> Result<NdArray> {
+fn median_of(
+    lanes: &Lanes,
+    overwrite_input: bool,
+    after_mean: &dyn Fn(usize) -> Result<()>,
+) -> Result<NdArray> {
     let Lanes { a, axis, out, .. } = lanes;
     let n = axis.map_or(a.size(), |axis| a.shape()[axis]);
     let half = (n / 2) as i64;
@@ -67,6 +83,7 @@ fn median_of(lanes: &Lanes, overwrite_input: bool) -> Result<NdArray> {
     let middle = part.index(&at_axis(axis, slice(first as isize, half as isize + 1)))?;
     let mean = MeanOpts { out: out.clone(), ..Default::default() };
     let result = unboxed(middle.mean_with(axis, &mean)?)?;
+    after_mean(middle.shape()[axis])?;
     if supports_nans && n > 0 { nan_check(&part, result, axis, out.is_some()) } else { Ok(result) }
 }
 

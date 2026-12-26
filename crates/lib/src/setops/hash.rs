@@ -304,7 +304,7 @@ unsafe fn distinct_vstrings(base: *const u8, step: isize, n: usize, equal_nan: b
 ///
 /// As in NumPy, NaT is one value whatever `equal_nan` says, and `timedelta64` is not
 /// supported.
-pub(super) fn unique_hash(a: &NdArray, equal_nan: bool) -> Result<Option<NdArray>> {
+pub fn unique_hash(a: &NdArray, equal_nan: bool) -> Result<Option<NdArray>> {
     let dtype = a.dtype();
     let (base, step, n) = (a.data_ptr() as *const u8, a.strides()[0], a.size());
     let swapped = dtype.is_swapped();

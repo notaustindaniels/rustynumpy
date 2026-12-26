@@ -142,8 +142,8 @@ impl Discovery<'_> {
         };
         self.dtype = Some(match self.dtype.take() {
             None => found,
-            // Equal is not enough: `int64` and `longlong` are.
-            Some(old) if old.is_same(&found) => old,
+            // Equal is not enough: `int64` and `longlong` are. Promotion also changes the byte order.
+            Some(old) if old.is_same(&found) && old.is_native() => old,
             Some(old) => match (promote_types(&found, &old), &self.wanted) {
                 (Ok(common), _) => common,
                 (Err(e), Wanted::Class(_)) => return Err(e),

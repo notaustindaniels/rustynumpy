@@ -209,7 +209,8 @@ fn set_fancy(a: &NdArray, map: &MapIter, value: &NdArray) -> Result<()> {
             && let Err(e) = get_cast(value.dtype(), a.dtype(), CastOpts::default())
         {
             if e.kind() == ErrorKind::Type {
-                check_convertible(1, value, a.dtype(), false)?;
+                // The value follows the index arrays.
+                check_convertible(map.arrays.len(), value, a.dtype(), false)?;
             }
             return Err(e);
         }

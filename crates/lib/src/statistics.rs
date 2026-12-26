@@ -11,6 +11,8 @@ pub(crate) mod scalars;
 
 pub use average::{AverageOpts, AverageResult, average, average_with};
 pub use cov::{CorrcoefOpts, CovOpts, corrcoef, corrcoef_with, cov, cov_with};
+#[doc(hidden)]
+pub use median::median_watched;
 pub use median::{MedianOpts, median, median_with};
 pub use method::QuantileMethod;
 pub use quantile::{QuantileOpts, percentile, percentile_with, quantile, quantile_with};
