@@ -60,7 +60,8 @@ pub fn best_axis_order(shape: &[usize], strides: &[&[isize]]) -> SmallVec<[usize
             let mut should_swap = false;
             for st in strides {
                 let (a, b) = (st[ax_i].unsigned_abs(), st[ax_j].unsigned_abs());
-                if a != 0 && b != 0 {
+                // To the iterator an axis of length one has no stride.
+                if a != 0 && b != 0 && shape[ax_i] != 1 && shape[ax_j] != 1 {
                     if b <= a {
                         should_swap = false;
                     } else if ambiguous {

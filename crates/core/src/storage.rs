@@ -6,7 +6,7 @@
 
 use std::alloc::{Layout, alloc, alloc_zeroed, dealloc};
 use std::any::Any;
-use std::cell::UnsafeCell;
+use std::cell::{Cell, UnsafeCell};
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -33,6 +33,8 @@ struct Block {
     kind: Kind,
     /// May this memory be written at all?
     writeable: bool,
+    /// Has the array that allocated the memory been made read-only?
+    owner_read_only: Cell<bool>,
     /// Contiguous elements to release on drop.
     items: Option<Box<(DType, usize)>>,
 }
@@ -118,7 +120,15 @@ impl Storage {
                     ptr.write_bytes(0, nbytes);
                 }
                 let (refs, kind) = (AtomicUsize::new(1), Kind::Small(class as u8));
-                block.write(Block { refs, ptr, nbytes, kind, writeable: true, items: None });
+                block.write(Block {
+                    refs,
+                    ptr,
+                    nbytes,
+                    kind,
+                    writeable: true,
+                    owner_read_only: Cell::new(false),
+                    items: None,
+                });
             }
             return Some(Storage(block));
         }
@@ -132,13 +142,29 @@ impl Storage {
             let data = raw.add(HDR);
             let ptr = data.add(data.align_offset(ALLOC_ALIGN));
             let (refs, kind) = (AtomicUsize::new(1), Kind::Large(total));
-            block.write(Block { refs, ptr, nbytes, kind, writeable: true, items: None });
+            block.write(Block {
+                refs,
+                ptr,
+                nbytes,
+                kind,
+                writeable: true,
+                owner_read_only: Cell::new(false),
+                items: None,
+            });
         }
         Some(Storage(block))
     }
 
     fn header(ptr: *mut u8, nbytes: usize, kind: Kind, writeable: bool) -> Storage {
-        let b = Block { refs: AtomicUsize::new(1), ptr, nbytes, kind, writeable, items: None };
+        let b = Block {
+            refs: AtomicUsize::new(1),
+            ptr,
+            nbytes,
+            kind,
+            writeable,
+            owner_read_only: Cell::new(false),
+            items: None,
+        };
         Storage(NonNull::from(Box::leak(Box::new(b))))
     }
 
@@ -165,7 +191,9 @@ impl Storage {
     /// `ptr..ptr+nbytes` must stay valid, initialised and free of outstanding
     /// Rust references for as long as `owner` lives. `owner` must not be a
     /// `Box<T>` whose contents are this memory: moving a `Box` invalidates
-    /// pointers into it (a `Vec` is fine).
+    /// pointers into it (a `Vec` is fine). Memory with references (objects,
+    /// `StringDType`) needs [`Storage::with_references`], or safe views could see
+    /// them as plain bytes.
     pub unsafe fn foreign(
         ptr: *mut u8,
         nbytes: usize,
@@ -174,6 +202,14 @@ impl Storage {
     ) -> Storage {
         let ptr = if ptr.is_null() { NonNull::<u128>::dangling().as_ptr().cast() } else { ptr };
         Self::header(ptr, nbytes, Kind::Foreign(owner), writeable)
+    }
+
+    /// Say that this foreign memory is a sequence of elements of `dtype`, which
+    /// contains references. They stay the business of the owner.
+    pub fn with_references(mut self, dtype: &DType) -> Storage {
+        assert!(matches!(self.block().kind, Kind::Foreign(_)) && self.is_unique());
+        self.set_items(dtype, 0);
+        self
     }
 
     /// Take ownership of a `Vec` without copying.
@@ -224,9 +260,17 @@ impl Storage {
     pub fn is_writeable(&self) -> bool {
         self.block().writeable
     }
-    /// Size of one element of refcounted memory, `None` for plain data.
-    pub(crate) fn item_unit(&self) -> Option<usize> {
-        self.block().items.as_ref().map(|i| i.0.itemsize()).filter(|&n| n > 0)
+    /// Did the array that owns the memory become read-only? Then views cannot be
+    /// made writeable, although writeable ones stay so.
+    pub(crate) fn is_owner_read_only(&self) -> bool {
+        self.block().owner_read_only.get()
+    }
+    pub(crate) fn set_owner_read_only(&self, value: bool) {
+        self.block().owner_read_only.set(value);
+    }
+    /// Dtype of the elements of refcounted memory, `None` for plain data.
+    pub(crate) fn items_dtype(&self) -> Option<&DType> {
+        self.block().items.as_ref().map(|i| &i.0).filter(|d| d.itemsize() > 0)
     }
 
     #[cold]

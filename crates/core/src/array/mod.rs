@@ -3,22 +3,44 @@
 mod access;
 mod assign;
 mod broadcast;
+mod flags;
 mod fmt;
+#[cfg(test)]
+mod layout_tests;
+mod ndindex;
 mod ops;
 pub mod overlap;
 mod shape;
 pub mod stride_tricks;
+mod view;
+
+use std::cell::Cell;
 
 use bitflags::bitflags;
 use smallvec::SmallVec;
 
 pub use access::Iter;
+pub use broadcast::{
+    broadcast, broadcast_arrays, broadcast_operands, broadcast_shapes, broadcast_to,
+};
+pub use flags::isfortran;
+pub use ndindex::{
+    NdEnumerate, NdIndex, isscalar, iterable, ndenumerate, ndim, ndindex, shape, size,
+};
+pub use overlap::{byte_bounds, may_share_memory, shares_memory};
+pub use shape::{
+    ReshapeOpts, atleast_1d, atleast_2d, atleast_3d, expand_dims, matrix_transpose, moveaxis,
+    permute_dims, ravel, reshape, rollaxis, squeeze, swapaxes, transpose,
+};
+pub use view::{imag, real};
+
+pub use crate::args::{normalize_axis_index, normalize_axis_tuple};
 
 use crate::args::{
     Dims, IntoShape, MAXDIMS, Order, Strides, c_strides, checked_nbytes, checked_size, f_strides,
     fmt_shape, fmt_tuple,
 };
-use crate::dtype::{DType, IntoDType};
+use crate::dtype::{DType, IntoDType, TypeNum};
 use crate::element::Element;
 use crate::error::{Detail, Error, ErrorKind, Result};
 use crate::object::ObjectRef;
@@ -61,7 +83,11 @@ pub struct NdArray {
     dtype: DType,
     shape: Dims,
     strides: Strides,
+    /// Without `WARN_ON_WRITE`, which `warn_on_write` holds.
     flags: ArrayFlags,
+    /// The next write issues a warning, which takes the mark away again even
+    /// though writing needs `&self` only.
+    warn_on_write: Cell<bool>,
     storage: Storage,
 }
 
@@ -94,7 +120,9 @@ impl NdArray {
             "array layout leaves its storage"
         );
         debug_assert!(!writeable || storage.is_writeable());
-        let mut a = NdArray { data, dtype, shape, strides, flags: ArrayFlags::empty(), storage };
+        let flags = ArrayFlags::empty();
+        let warn_on_write = Cell::new(false);
+        let mut a = NdArray { data, dtype, shape, strides, flags, warn_on_write, storage };
         a.flags.set(ArrayFlags::WRITEABLE, writeable);
         a.update_flags();
         a
@@ -313,7 +341,7 @@ impl NdArray {
     }
     #[inline]
     pub fn flags(&self) -> ArrayFlags {
-        self.flags
+        if self.warn_on_write.get() { self.flags | ArrayFlags::WARN_ON_WRITE } else { self.flags }
     }
     /// Address of the first element.
     #[inline]
@@ -351,8 +379,7 @@ impl NdArray {
     /// message: "assignment destination", "output array", ...
     #[inline]
     pub fn require_writeable(&self, what: &str) -> Result<()> {
-        let special = ArrayFlags::WRITEABLE | ArrayFlags::WARN_ON_WRITE;
-        if self.flags & special == ArrayFlags::WRITEABLE {
+        if self.is_writeable() && !self.warn_on_write.get() {
             return Ok(());
         }
         self.unusual_write(what)
@@ -363,16 +390,26 @@ impl NdArray {
         if !self.is_writeable() {
             return Err(Error::value(format!("{what} is read-only")));
         }
-        broadcast::warn_on_write()
+        broadcast::warn_on_write()?;
+        self.warn_on_write.set(false);
+        Ok(())
     }
 
-    /// Set the writeable flag of *this handle* (views keep theirs).
+    /// Set the writeable flag of *this handle* (views keep theirs). As long as
+    /// the array that owns the memory is read-only, its views cannot be made
+    /// writeable.
     pub fn set_writeable(&mut self, writeable: bool) -> Result<()> {
-        if writeable && !self.storage.is_writeable() {
+        let owner = self.flags.contains(ArrayFlags::OWNDATA);
+        if writeable
+            && !(self.storage.is_writeable() && (owner || !self.storage.is_owner_read_only()))
+        {
             return Err(Error::value("cannot set WRITEABLE flag to True of this array"));
         }
+        if owner {
+            self.storage.set_owner_read_only(!writeable);
+        }
         self.flags.set(ArrayFlags::WRITEABLE, writeable);
-        self.flags.remove(ArrayFlags::WARN_ON_WRITE);
+        self.warn_on_write.set(false);
         Ok(())
     }
 
@@ -384,7 +421,10 @@ impl NdArray {
             | ArrayFlags::ALIGNED
             | ArrayFlags::WRITEABLE;
         debug_assert!(!flag.intersects(computed));
-        self.flags.set(flag - computed, value);
+        if flag.contains(ArrayFlags::WARN_ON_WRITE) {
+            self.warn_on_write.set(value);
+        }
+        self.flags.set(flag - computed - ArrayFlags::WARN_ON_WRITE, value);
     }
 
     /// Recompute the contiguity and alignment flags from the layout.
@@ -409,9 +449,14 @@ impl NdArray {
         }
         self.flags.set(ArrayFlags::C_CONTIGUOUS, c);
         self.flags.set(ArrayFlags::F_CONTIGUOUS, f);
+        let aligned = self.has_aligned_layout();
+        self.flags.set(ArrayFlags::ALIGNED, aligned);
+    }
 
+    /// Is every element at a multiple of the alignment of the dtype?
+    fn has_aligned_layout(&self) -> bool {
         let align = self.dtype.alignment().max(1);
-        let aligned = self.shape.contains(&0) || {
+        self.shape.contains(&0) || {
             let mut bits = self.data as usize;
             for (&n, &s) in self.shape.iter().zip(&self.strides) {
                 if n > 1 {
@@ -419,8 +464,7 @@ impl NdArray {
                 }
             }
             bits.is_multiple_of(align)
-        };
-        self.flags.set(ArrayFlags::ALIGNED, aligned);
+        }
     }
 
     // ----------------------------------------------------------------- //
@@ -450,7 +494,7 @@ impl NdArray {
                 self.is_writeable(),
             )
         };
-        v.flags |= self.flags & ArrayFlags::WARN_ON_WRITE;
+        v.warn_on_write = self.warn_on_write.clone();
         v
     }
 
@@ -464,13 +508,8 @@ impl NdArray {
         {
             return Err(Error::value("Given shape and strides would access memory out of bounds."));
         }
-        if let Some(unit) = self.storage.item_unit() {
-            let whole = |s: isize| s % unit as isize == 0;
-            if !whole(offset) || shape.iter().zip(&strides).any(|(&n, &s)| n > 1 && !whole(s)) {
-                return Err(Error::value(
-                    "strides of an array of references must be whole elements",
-                ));
-            }
+        if !references_fit(self, data, &self.dtype, &shape, &strides) {
+            return Err(Error::value("strides of an array of references must be whole elements"));
         }
         Ok(unsafe { self.view_raw(data, self.dtype.clone(), shape, strides) })
     }
@@ -479,6 +518,10 @@ impl NdArray {
     pub fn view(&self) -> NdArray {
         let mut v = self.clone();
         v.flags.remove(ArrayFlags::OWNDATA | ArrayFlags::WRITEBACKIFCOPY);
+        if !v.is_aligned() || v.shape.is_empty() {
+            // `set_flags` and `resize_in_place` leave flags behind that are not right.
+            v.update_flags();
+        }
         v
     }
 
@@ -548,6 +591,91 @@ fn layout_fits(
         }
     }
     lo >= 0 && hi <= storage.nbytes() as i128
+}
+
+/// Is the view of `a` with this layout sound with regard to references: does it
+/// see references where the memory has some of the same kind, and nothing else
+/// there? Always true for plain memory. The layout must lie inside the storage.
+fn references_fit(
+    a: &NdArray,
+    data: *const u8,
+    dtype: &DType,
+    shape: &[usize],
+    strides: &[isize],
+) -> bool {
+    // Foreign memory does not say what it holds, but `a` is known to be right.
+    let (item, origin) = match a.storage.items_dtype() {
+        Some(item) => (item, a.storage.as_ptr()),
+        None if a.dtype.is_refcounted() => (&a.dtype, a.data),
+        None => return !dtype.is_refcounted(),
+    };
+    if shape.contains(&0) || dtype.itemsize() == 0 {
+        return true;
+    }
+    let unit = item.itemsize();
+    let start = (data as isize).wrapping_sub(origin as isize).rem_euclid(unit as isize) as usize;
+    if start == 0
+        && item.is_same(dtype)
+        && shape.iter().zip(strides).all(|(&n, &s)| n <= 1 || s % unit as isize == 0)
+    {
+        return true;
+    }
+    // Where elements begin relative to the item of the storage they are in.
+    let mut places: SmallVec<[usize; 8]> = SmallVec::from_elem(start, 1);
+    let mut seen: SmallVec<[bool; 64]> = SmallVec::from_elem(false, unit);
+    seen[start] = true;
+    for (&n, &s) in shape.iter().zip(strides) {
+        let step = s.rem_euclid(unit as isize) as usize;
+        for i in 0..if step == 0 { 0 } else { places.len() } {
+            let mut p = places[i];
+            for _ in 1..n.min(unit) {
+                p = (p + step) % unit;
+                if !std::mem::replace(&mut seen[p], true) {
+                    places.push(p);
+                }
+            }
+        }
+    }
+    let (mut have, mut want) = (References::new(), References::new());
+    push_references(item, 0, &mut have);
+    push_references(dtype, 0, &mut want);
+    let size = dtype.itemsize();
+    places.iter().all(|&p| {
+        // An element may continue in the next items.
+        let below = (0..=(p + size) / unit)
+            .flat_map(|k| have.iter().map(move |r| Reference { at: r.at + k * unit, ..*r }))
+            .filter(|r| r.at + r.size > p && r.at < p + size);
+        below.eq(want.iter().map(|r| Reference { at: r.at + p, ..*r }))
+    })
+}
+
+/// Reference inside of an element.
+#[derive(Clone, Copy, PartialEq)]
+struct Reference {
+    at: usize,
+    size: usize,
+    kind: TypeNum,
+}
+type References = SmallVec<[Reference; 4]>;
+
+/// Add the references of `dtype`, which starts at `at`, in the order of memory.
+fn push_references(dtype: &DType, at: usize, out: &mut References) {
+    if !dtype.is_refcounted() {
+        return;
+    }
+    if let Some(fields) = dtype.fields() {
+        let first = out.len();
+        for f in fields {
+            push_references(&f.dtype, at + f.offset, out);
+        }
+        out[first..].sort_unstable_by_key(|r| r.at);
+    } else if let Some((base, shape)) = dtype.subarray_parts() {
+        for i in 0..shape.iter().product() {
+            push_references(base, at + i * base.itemsize(), out);
+        }
+    } else {
+        out.push(Reference { at, size: dtype.itemsize(), kind: dtype.num() });
+    }
 }
 
 fn strides_for(shape: &[usize], itemsize: usize, order: Order) -> Strides {
@@ -659,14 +787,15 @@ mod tests {
 
     #[test]
     fn oversized_shapes_are_errors() {
-        // Real NumPy raises the same ValueError for each of these.
+        // The messages of real NumPy.
         const TOO_BIG: &str = "array is too big; `arr.size * arr.dtype.itemsize` is larger than the maximum possible size.";
         let message = |r: Result<NdArray>| r.unwrap_err().message().into_owned();
         assert_eq!(message(NdArray::zeros([1 << 40, 1 << 40], DType::F64)), TOO_BIG);
         assert_eq!(message(NdArray::zeros([0, 1 << 62, 8], DType::F64)), TOO_BIG);
         let a = NdArray::from_vec(vec![1u8, 2, 3]);
         // 3 * 6148914691236517206 = 2**64 + 2
-        assert_eq!(message(a.broadcast_to([6148914691236517206usize, 3])), TOO_BIG);
+        let e = message(a.broadcast_to([6148914691236517206usize, 3]));
+        assert_eq!(e, "iterator is too large");
     }
 
     #[test]

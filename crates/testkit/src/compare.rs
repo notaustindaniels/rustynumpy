@@ -312,7 +312,8 @@ fn check_layout(case: &Case, e: &ArrayResult, a: &NdArray) -> Check {
         Some((block, offset)) => format!("a view at byte {offset} of argument memory {block}"),
         None => "an array with memory of its own".to_owned(),
     };
-    if e.inside != inside {
+    // Without bytes there is no telling where an array lives.
+    if a.nbytes() > 0 && e.inside != inside {
         return Err(format!("layout: expected {}, got {}", place(e.inside), place(inside)));
     }
     if e.strides != a.strides() {

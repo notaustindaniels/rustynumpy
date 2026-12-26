@@ -94,6 +94,9 @@ pub fn unravel(mut i: usize, shape: &[usize]) -> Vec<usize> {
 
 /// Byte offsets of all elements, in C order.
 pub fn offsets(shape: &[usize], strides: &[isize]) -> Vec<isize> {
+    if shape.contains(&0) {
+        return Vec::new(); // an enormous axis may stand before the empty one
+    }
     let mut out = vec![0];
     for (&n, &s) in shape.iter().zip(strides) {
         out = out.iter().flat_map(|&o| (0..n as isize).map(move |i| o + i * s)).collect();
