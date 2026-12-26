@@ -31,7 +31,10 @@ fn is_basic(ty: *mut ffi::PyTypeObject) -> bool {
 /// Looks an attribute up on the instance (`PyArray_LookupSpecial_OnInstance`),
 /// which NumPy does for the array protocols.
 #[inline]
-pub fn special_on_instance<'py>(obj: &Obj<'py>, name: &Bound<'py, PyString>) -> PyResult<Option<Obj<'py>>> {
+pub fn special_on_instance<'py>(
+    obj: &Obj<'py>,
+    name: &Bound<'py, PyString>,
+) -> PyResult<Option<Obj<'py>>> {
     // SAFETY: a live object.
     if is_basic(unsafe { ffi::Py_TYPE(obj.as_ptr()) }) {
         return Ok(None);

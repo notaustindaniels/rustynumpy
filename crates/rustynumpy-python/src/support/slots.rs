@@ -4,8 +4,8 @@
 //! Every adapter goes through PyO3's trampolines, which catch panics and turn
 //! `Err` into a raised exception.
 
-use pyo3::prelude::*;
 use pyo3::ffi;
+use pyo3::prelude::*;
 
 /// Moves a table to the heap for the life of the process. The tables must be
 /// writable: `PyType_Ready` fills inherited slots in and `add_docstring` sets
@@ -35,7 +35,10 @@ pub(crate) use trampoline;
 /// # Safety
 /// `ptr` must be a live object of type `T`.
 #[inline(always)]
-pub unsafe fn borrow_as<'a, 'py, T>(py: Python<'py>, ptr: &'a *mut ffi::PyObject) -> &'a Bound<'py, T> {
+pub unsafe fn borrow_as<'a, 'py, T>(
+    py: Python<'py>,
+    ptr: &'a *mut ffi::PyObject,
+) -> &'a Bound<'py, T> {
     // SAFETY: guaranteed by the caller.
     unsafe { Bound::ref_from_ptr(py, ptr).cast_unchecked() }
 }
@@ -48,11 +51,16 @@ macro_rules! method_def {
             ml_meth: pyo3::ffi::PyMethodDefPointer {
                 PyCFunctionFastWithKeywords: $crate::support::slots::trampoline!(
                     fastcall_cfunction_with_keywords,
-                    |py, slf: *mut pyo3::ffi::PyObject, args: *const *mut pyo3::ffi::PyObject,
-                     nargs: isize, names: *mut pyo3::ffi::PyObject| -> *mut pyo3::ffi::PyObject {
+                    |py,
+                     slf: *mut pyo3::ffi::PyObject,
+                     args: *const *mut pyo3::ffi::PyObject,
+                     nargs: isize,
+                     names: *mut pyo3::ffi::PyObject|
+                     -> *mut pyo3::ffi::PyObject {
                         let slf = unsafe { $crate::support::slots::borrow_as::<$ty>(py, &slf) };
                         // SAFETY: called with the fastcall convention.
-                        let args = unsafe { $crate::support::Args::from_fastcall(py, args, nargs, names) };
+                        let args =
+                            unsafe { $crate::support::Args::from_fastcall(py, args, nargs, names) };
                         $func(slf, &args).map(pyo3::Bound::into_ptr)
                     }
                 ),

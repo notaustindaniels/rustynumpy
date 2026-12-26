@@ -31,6 +31,11 @@ pub fn detach_if<'py, T>(py: Python<'py>, release: bool, f: impl FnOnce() -> T) 
 /// `NPY_BEGIN_THREADS_THRESHOLDED`: releases the lock for loops over more than
 /// 500 elements unless they need the interpreter.
 #[inline]
-pub fn detach_unless<'py, T>(py: Python<'py>, needs_api: bool, size: usize, f: impl FnOnce() -> T) -> T {
+pub fn detach_unless<'py, T>(
+    py: Python<'py>,
+    needs_api: bool,
+    size: usize,
+    f: impl FnOnce() -> T,
+) -> T {
     detach_if(py, !needs_api && size > 500, f)
 }

@@ -1,0 +1,782 @@
+//! Converting arguments to the values NumPy's functions work with
+//! (`conversion_utils.c`).
+
+use crate::prelude::*;
+use crate::support::{type_name_of, warn_with};
+use pyo3::exceptions::{PyOverflowError, PyTypeError, PyValueError};
+use rustynumpy::dims::MAXDIMS;
+use rustynumpy::dtype::ByteOrderChange;
+use rustynumpy::flags::{ClipMode, CorrelateMode, SearchSide, SortFlags};
+
+/// `PyArray_PyIntAsIntp`: anything with `__index__`, except bools.
+#[inline]
+pub fn int_arg(obj: &Obj<'_>) -> PyResult<isize> {
+    int_arg_or(obj, "an integer is required")
+}
+
+/// Like [`int_arg`] with another message for objects that are no integers.
+pub fn int_arg_or(obj: &Obj<'_>, message: &'static str) -> PyResult<isize> {
+    // SAFETY: plain C API calls on live objects.
+    unsafe {
+        if ffi::PyLong_CheckExact(obj.as_ptr()) != 0 {
+            let value = ffi::PyLong_AsSsize_t(obj.as_ptr());
+            if value == -1
+                && let Some(err) = PyErr::take(obj.py())
+            {
+                return Err(if err.is_instance_of::<PyOverflowError>(obj.py()) {
+                    PyOverflowError::new_err("Python int too large to convert to C long")
+                } else {
+                    err
+                });
+            }
+            return Ok(value);
+        }
+        if obj.is_instance_of::<PyBool>() || crate::scalar::typenum_of(obj) == Some(TypeNum::Bool) {
+            return Err(PyTypeError::new_err(message));
+        }
+        let index = Bound::from_owned_ptr_or_err(obj.py(), ffi::PyNumber_Index(obj.as_ptr()))?;
+        let value = ffi::PyLong_AsSsize_t(index.as_ptr());
+        if value == -1
+            && let Some(err) = PyErr::take(obj.py())
+        {
+            return Err(if err.is_instance_of::<PyOverflowError>(obj.py()) {
+                PyOverflowError::new_err("Python int too large to convert to C long")
+            } else {
+                err
+            });
+        }
+        Ok(value)
+    }
+}
+
+/// `PyArray_PyIntAsInt`: an integer that fits a C `int`.
+pub fn c_int_arg(obj: &Obj<'_>) -> PyResult<i32> {
+    c_int_arg_or(obj, "an integer is required")
+}
+
+pub fn c_int_arg_or(obj: &Obj<'_>, message: &'static str) -> PyResult<i32> {
+    i32::try_from(int_arg_or(obj, message)?)
+        .map_err(|_| PyValueError::new_err("integer won't fit into a C int"))
+}
+
+/// `PyArray_PythonPyIntFromInt`: what `PyArg_Parse` does for `i`. Bools count as
+/// integers here.
+pub fn python_int_arg(obj: &Obj<'_>) -> PyResult<i32> {
+    // SAFETY: plain C API calls on live objects.
+    unsafe {
+        if ffi::PyFloat_Check(obj.as_ptr()) != 0 {
+            return Err(PyTypeError::new_err("integer argument expected, got float"));
+        }
+        let mut overflow = 0;
+        let value = ffi::PyLong_AsLongAndOverflow(obj.as_ptr(), &mut overflow);
+        if value == -1
+            && let Some(err) = PyErr::take(obj.py())
+        {
+            return Err(err);
+        }
+        match i32::try_from(value) {
+            Ok(value) if overflow == 0 => Ok(value),
+            _ => Err(PyOverflowError::new_err(
+                "Python int too large to convert to C int",
+            )),
+        }
+    }
+}
+
+fn dimension(obj: &Obj<'_>) -> PyResult<isize> {
+    int_arg(obj).map_err(|err| {
+        if err.is_instance_of::<PyOverflowError>(obj.py()) {
+            PyValueError::new_err("Maximum allowed dimension exceeded")
+        } else {
+            err
+        }
+    })
+}
+
+/// A string from code points, which can include surrogates.
+pub fn string_from_ucs4<'py>(py: Python<'py>, text: &[u32]) -> PyResult<Obj<'py>> {
+    // SAFETY: returns a new string or fails.
+    unsafe {
+        let kind = ffi::PyUnicode_4BYTE_KIND as i32;
+        let text = ffi::PyUnicode_FromKindAndData(kind, text.as_ptr().cast(), text.len() as isize);
+        Bound::from_owned_ptr_or_err(py, text)
+    }
+}
+
+/// The first 100 characters of an object's `repr`, like `%.100R`.
+pub fn short_repr(obj: &Obj<'_>) -> PyResult<String> {
+    let repr = obj.repr()?;
+    let text = repr.to_string_lossy();
+    Ok(match text.char_indices().nth(100) {
+        Some((end, _)) => text[..end].to_owned(),
+        None => text.into_owned(),
+    })
+}
+
+/// The items of a sequence argument, or `None` for a single integer.
+fn sequence_items<'py>(obj: &Obj<'py>) -> Option<FastSequence<'py>> {
+    // SAFETY: plain C API calls on live objects.
+    unsafe {
+        if ffi::PyLong_CheckExact(obj.as_ptr()) != 0 || ffi::PySequence_Check(obj.as_ptr()) == 0 {
+            return None;
+        }
+    }
+    // Objects that merely look like sequences are treated as integers.
+    FastSequence::new(obj, c"expected a sequence of integers or a single integer.").ok()
+}
+
+/// A list or tuple with the items of any iterable (`PySequence_Fast`).
+#[derive(Clone)]
+pub struct FastSequence<'py>(Obj<'py>);
+
+impl<'py> FastSequence<'py> {
+    pub fn new(obj: &Obj<'py>, message: &std::ffi::CStr) -> PyResult<FastSequence<'py>> {
+        // SAFETY: returns a new reference or fails.
+        unsafe {
+            Bound::from_owned_ptr_or_err(
+                obj.py(),
+                ffi::PySequence_Fast(obj.as_ptr(), message.as_ptr()),
+            )
+            .map(FastSequence)
+        }
+    }
+
+    /// The current length; the list may change while Python code runs.
+    #[inline]
+    pub fn len(&self) -> usize {
+        // SAFETY: `ob_size` of a list or tuple.
+        unsafe { ffi::Py_SIZE(self.0.as_ptr()) as usize }
+    }
+
+    /// The item at `i`, or `None` past the end.
+    #[inline]
+    pub fn get(&self, i: usize) -> Option<Obj<'py>> {
+        if i >= self.len() {
+            return None;
+        }
+        let ptr = self.0.as_ptr();
+        // SAFETY: the index is in range; the item is borrowed from the
+        // container, which we take a reference from right away.
+        unsafe {
+            let item = if ffi::PyList_Check(ptr) != 0 {
+                ffi::PyList_GET_ITEM(ptr, i as isize)
+            } else {
+                ffi::PyTuple_GET_ITEM(ptr, i as isize)
+            };
+            Some(Bound::from_borrowed_ptr(self.0.py(), item))
+        }
+    }
+
+    /// The item at `i`, borrowed from the sequence.
+    ///
+    /// # Safety
+    /// `i` must be less than [`len`](Self::len).
+    #[inline]
+    pub unsafe fn item_ptr(&self, i: usize) -> *mut ffi::PyObject {
+        debug_assert!(i < self.len());
+        let ptr = self.0.as_ptr();
+        // SAFETY: the index is in range.
+        unsafe {
+            if ffi::PyList_Check(ptr) != 0 {
+                ffi::PyList_GET_ITEM(ptr, i as isize)
+            } else {
+                ffi::PyTuple_GET_ITEM(ptr, i as isize)
+            }
+        }
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = Obj<'py>> + '_ {
+        (0..).map_while(|i| self.get(i))
+    }
+
+    pub fn as_any(&self) -> &Obj<'py> {
+        &self.0
+    }
+}
+
+/// `PyArray_IntpConverter`: a shape, given as one integer or a sequence.
+pub fn shape_arg(obj: &Obj<'_>) -> PyResult<Dims> {
+    if obj.is_none() {
+        return Err(PyTypeError::new_err("Use () not None as shape arguments"));
+    }
+    int_sequence(obj)
+}
+
+/// `PyArray_OptionalIntpConverter`
+pub fn optional_shape_arg(obj: Option<&Obj<'_>>) -> PyResult<Option<Dims>> {
+    obj.filter(|obj| !obj.is_none()).map(shape_arg).transpose()
+}
+
+/// One integer or a sequence of up to [`MAXDIMS`] integers.
+pub fn int_sequence(obj: &Obj<'_>) -> PyResult<Dims> {
+    if let Some(items) = sequence_items(obj) {
+        let len = items.len();
+        if len > MAXDIMS {
+            return Err(PyValueError::new_err(format!(
+                "maximum supported dimension for an ndarray is currently {MAXDIMS}, found {len}"
+            )));
+        }
+        return items.iter().map(|item| dimension(&item)).collect();
+    }
+    match dimension(obj) {
+        Ok(value) => Ok(Dims::from_slice(&[value])),
+        Err(err) if err.is_instance_of::<PyTypeError>(obj.py()) => {
+            Err(PyTypeError::new_err(format!(
+                "expected a sequence of integers or a single integer, got '{}'",
+                short_repr(obj)?
+            )))
+        }
+        Err(err) => Err(err),
+    }
+}
+
+/// `PyArray_AxisConverter`: `None` stands for the flattened array.
+#[inline]
+pub fn axis_arg(obj: Option<&Obj<'_>>) -> PyResult<Option<isize>> {
+    match obj {
+        Some(obj) if !obj.is_none() => Ok(Some(c_int_arg_or(
+            obj,
+            "an integer is required for the axis",
+        )? as isize)),
+        _ => Ok(None),
+    }
+}
+
+/// Checks an axis against the number of dimensions and makes it non-negative
+/// (`check_and_adjust_axis`).
+pub fn normalize_axis(axis: isize, ndim: usize) -> PyResult<usize> {
+    rustynumpy::dims::normalize_axis(axis, ndim).or_raise()
+}
+
+/// `PyArray_ConvertMultiAxis`: which axes a reduction runs over.
+pub fn multi_axis_arg(obj: Option<&Obj<'_>>, ndim: usize) -> PyResult<SmallVec<[bool; 8]>> {
+    let Some(obj) = obj.filter(|obj| !obj.is_none()) else {
+        return Ok(SmallVec::from_elem(true, ndim));
+    };
+    let mut flags = SmallVec::from_elem(false, ndim);
+    if let Ok(axes) = obj.cast::<PyTuple>() {
+        for item in axes.iter() {
+            let axis = c_int_arg_or(&item, "integers are required for the axis tuple elements")?;
+            let axis = normalize_axis(axis as isize, ndim)?;
+            if std::mem::replace(&mut flags[axis], true) {
+                return Err(PyValueError::new_err("duplicate value in 'axis'"));
+            }
+        }
+        return Ok(flags);
+    }
+    let axis = c_int_arg_or(obj, "an integer is required for the axis")?;
+    // 0-d arrays accept the axes of a 1-d array, for backwards compatibility.
+    if ndim == 0 && (axis == 0 || axis == -1) {
+        return Ok(flags);
+    }
+    flags[normalize_axis(axis as isize, ndim)?] = true;
+    Ok(flags)
+}
+
+/// `PyArray_BoolConverter`, with a default for arguments that were not given.
+#[inline]
+pub fn bool_arg(obj: Option<&Obj<'_>>, default: bool) -> PyResult<bool> {
+    match obj {
+        Some(obj) => obj.is_truthy(),
+        None => Ok(default),
+    }
+}
+
+/// `PyArray_OptionalBoolConverter`: `None` also means the default.
+#[inline]
+pub fn optional_bool_arg(obj: Option<&Obj<'_>>, default: bool) -> PyResult<bool> {
+    bool_arg(obj.filter(|obj| !obj.is_none()), default)
+}
+
+/// `NPY_COPYMODE`, the `copy=` argument.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum CopyMode {
+    Never,
+    Always,
+    IfNeeded,
+}
+
+/// `PyArray_CopyConverter`
+pub fn copy_arg(obj: Option<&Obj<'_>>, default: CopyMode) -> PyResult<CopyMode> {
+    let Some(obj) = obj else { return Ok(default) };
+    let py = obj.py();
+    if obj.is_none() {
+        return Ok(CopyMode::IfNeeded);
+    }
+    if let Ok(flag) = obj.cast_exact::<PyBool>() {
+        return Ok(if flag.is_true() {
+            CopyMode::Always
+        } else {
+            CopyMode::Never
+        });
+    }
+    if obj.get_type().is(imported!(py, "", "_CopyMode")?) {
+        return Ok(match obj.getattr("value")?.extract::<i32>()? {
+            0 => CopyMode::Never,
+            1 => CopyMode::Always,
+            _ => CopyMode::IfNeeded,
+        });
+    }
+    if obj.is_instance_of::<PyString>() {
+        return Err(PyValueError::new_err(
+            "strings are not allowed for 'copy' keyword. Use True/False/None instead.",
+        ));
+    }
+    Ok(if obj.is_truthy()? {
+        CopyMode::Always
+    } else {
+        CopyMode::Never
+    })
+}
+
+/// `PyArray_AsTypeCopyConverter`
+pub fn astype_copy_arg(obj: Option<&Obj<'_>>) -> PyResult<bool> {
+    let Some(obj) = obj else { return Ok(true) };
+    if obj.get_type().is(imported!(obj.py(), "", "_CopyMode")?) {
+        return Err(PyValueError::new_err(
+            "_CopyMode enum is not allowed for astype function. Use true/false instead.",
+        ));
+    }
+    obj.is_truthy()
+}
+
+/// Parses an option given as `str` or `bytes` (`string_converter_helper`). The
+/// parser returns `Err(None)` for unknown values.
+fn option<T>(
+    obj: &Obj<'_>,
+    name: &str,
+    allowed: &str,
+    parse: impl FnOnce(&str) -> Result<T, Option<PyErr>>,
+) -> PyResult<T> {
+    let not_understood = || -> PyResult<PyErr> {
+        Ok(PyValueError::new_err(format!(
+            "{name} {allowed} (got {})",
+            obj.repr()?.to_string_lossy()
+        )))
+    };
+    let decoded;
+    let text = if let Ok(text) = obj.cast::<PyString>() {
+        text.to_str()?
+    } else if let Ok(bytes) = obj.cast::<PyBytes>() {
+        decoded = bytes.as_bytes();
+        match std::str::from_utf8(decoded) {
+            Ok(text) => text,
+            Err(_) => return Err(not_understood()?),
+        }
+    } else {
+        return Err(PyTypeError::new_err(format!(
+            "{name} must be str, not {}",
+            type_name_of(obj)
+        )));
+    };
+    match parse(text) {
+        Ok(value) => Ok(value),
+        Err(Some(err)) => Err(err),
+        Err(None) => Err(not_understood()?),
+    }
+}
+
+/// `PyArray_OrderConverter`. `None` is the same as leaving the argument out.
+pub fn order_arg(obj: Option<&Obj<'_>>, default: Order) -> PyResult<Order> {
+    let Some(obj) = obj.filter(|obj| !obj.is_none()) else {
+        return Ok(default);
+    };
+    option(
+        obj,
+        "order",
+        "must be one of 'C', 'F', 'A', or 'K'",
+        |text| {
+            Ok(match text {
+                "C" | "c" => Order::C,
+                "F" | "f" => Order::F,
+                "A" | "a" => Order::Any,
+                "K" | "k" => Order::Keep,
+                _ => return Err(None),
+            })
+        },
+    )
+}
+
+fn parse_casting(text: &str) -> Option<Casting> {
+    Some(match text {
+        "no" => Casting::No,
+        "equiv" => Casting::Equiv,
+        "safe" => Casting::Safe,
+        "same_kind" => Casting::SameKind,
+        "unsafe" => Casting::Unsafe,
+        _ => return None,
+    })
+}
+
+/// `PyArray_CastingConverter`
+pub fn casting_arg(obj: Option<&Obj<'_>>, default: Casting) -> PyResult<Casting> {
+    let Some(obj) = obj else { return Ok(default) };
+    option(
+        obj,
+        "casting",
+        "must be one of 'no', 'equiv', 'safe', 'same_kind', 'unsafe'",
+        |text| parse_casting(text).ok_or(None),
+    )
+}
+
+/// `PyArray_CastingConverterSameValue`
+pub fn casting_arg_same_value(obj: Option<&Obj<'_>>, default: Casting) -> PyResult<Casting> {
+    let Some(obj) = obj else { return Ok(default) };
+    let allowed = "must be one of 'no', 'equiv', 'safe', 'same_kind', 'unsafe', 'same_value'";
+    option(obj, "casting", allowed, |text| match text {
+        "same_value" => Ok(Casting::SameValue),
+        _ => parse_casting(text).ok_or(None),
+    })
+}
+
+/// `PyArray_SortkindConverter`; `None` leaves the choice to the caller.
+pub fn sortkind_arg(obj: Option<&Obj<'_>>) -> PyResult<Option<SortFlags>> {
+    let Some(obj) = obj.filter(|obj| !obj.is_none()) else {
+        return Ok(None);
+    };
+    option(
+        obj,
+        "sort kind",
+        "must be one of 'quick', 'heap', or 'stable'",
+        |text| {
+            Ok(Some(match text.as_bytes().first() {
+                Some(b'q' | b'Q') => SortFlags::NONE,
+                Some(b'h' | b'H') => SortFlags::HEAP,
+                Some(b'm' | b'M' | b's' | b'S') => SortFlags::STABLE,
+                _ => return Err(None),
+            }))
+        },
+    )
+}
+
+/// `PyArray_SelectkindConverter`: there is only one algorithm.
+pub fn check_selectkind(obj: Option<&Obj<'_>>) -> PyResult<()> {
+    let Some(obj) = obj else { return Ok(()) };
+    option(obj, "select kind", "must be 'introselect'", |text| {
+        if text == "introselect" {
+            Ok(())
+        } else {
+            Err(None)
+        }
+    })
+}
+
+/// Options that may be abbreviated in the lookup but must then be spelled out.
+fn exact<T>(value: T, spelled_out: bool, message: &'static str) -> Result<T, Option<PyErr>> {
+    if spelled_out {
+        Ok(value)
+    } else {
+        Err(Some(PyValueError::new_err(message)))
+    }
+}
+
+/// `PyArray_SearchsideConverter`
+pub fn searchside_arg(obj: Option<&Obj<'_>>, default: SearchSide) -> PyResult<SearchSide> {
+    let Some(obj) = obj else { return Ok(default) };
+    let message = "search side must be one of 'left' or 'right'";
+    option(
+        obj,
+        "search side",
+        "must be 'left' or 'right'",
+        |text| match text.as_bytes().first() {
+            Some(b'l' | b'L') => exact(SearchSide::Left, text == "left", message),
+            Some(b'r' | b'R') => exact(SearchSide::Right, text == "right", message),
+            _ => Err(None),
+        },
+    )
+}
+
+/// `PyArray_ClipmodeConverter`
+pub fn clipmode_arg(obj: Option<&Obj<'_>>) -> PyResult<ClipMode> {
+    let Some(obj) = obj.filter(|obj| !obj.is_none()) else {
+        return Ok(ClipMode::Raise);
+    };
+    if obj.is_instance_of::<PyString>() || obj.is_instance_of::<PyBytes>() {
+        let message = "Use one of 'clip', 'raise', or 'wrap' for clip mode";
+        return option(
+            obj,
+            "clipmode",
+            "must be one of 'clip', 'raise', or 'wrap'",
+            |text| match text.as_bytes().first() {
+                Some(b'c' | b'C') => exact(ClipMode::Clip, text == "clip", message),
+                Some(b'w' | b'W') => exact(ClipMode::Wrap, text == "wrap", message),
+                Some(b'r' | b'R') => exact(ClipMode::Raise, text == "raise", message),
+                _ => Err(None),
+            },
+        );
+    }
+    match c_int_arg(obj) {
+        Ok(0) => Ok(ClipMode::Clip),
+        Ok(1) => Ok(ClipMode::Wrap),
+        Ok(2) => Ok(ClipMode::Raise),
+        Ok(_) => Err(PyValueError::new_err(
+            "integer clipmode must be RAISE, WRAP, or CLIP from 'numpy._core.multiarray'",
+        )),
+        Err(_) => Err(PyTypeError::new_err("clipmode not understood")),
+    }
+}
+
+/// `PyArray_ConvertClipmodeSequence`: one mode for each of `n` axes.
+pub fn clipmode_sequence_arg(obj: Option<&Obj<'_>>, n: usize) -> PyResult<Vec<ClipMode>> {
+    if let Some(obj) = obj
+        && (obj.is_instance_of::<PyTuple>() || obj.is_instance_of::<PyList>())
+    {
+        let len = obj.len()?;
+        if len != n {
+            return Err(PyValueError::new_err(format!(
+                "list of clipmodes has wrong length ({len} instead of {n})"
+            )));
+        }
+        return obj
+            .try_iter()?
+            .map(|item| clipmode_arg(Some(&item?)))
+            .collect();
+    }
+    Ok(vec![clipmode_arg(obj)?; n])
+}
+
+/// `PyArray_CorrelatemodeConverter`
+pub fn correlate_mode_arg(
+    obj: Option<&Obj<'_>>,
+    default: CorrelateMode,
+) -> PyResult<CorrelateMode> {
+    let Some(obj) = obj else { return Ok(default) };
+    if obj.is_instance_of::<PyString>() {
+        let message = "Use one of 'valid', 'same', or 'full' for convolve/correlate mode";
+        return option(
+            obj,
+            "mode",
+            "must be one of 'valid', 'same', or 'full'",
+            |text| match text.as_bytes().first() {
+                Some(b'v' | b'V') => exact(CorrelateMode::Valid, text == "valid", message),
+                Some(b's' | b'S') => exact(CorrelateMode::Same, text == "same", message),
+                Some(b'f' | b'F') => exact(CorrelateMode::Full, text == "full", message),
+                _ => Err(None),
+            },
+        );
+    }
+    match c_int_arg(obj) {
+        Ok(0) => Ok(CorrelateMode::Valid),
+        Ok(1) => Ok(CorrelateMode::Same),
+        Ok(2) => Ok(CorrelateMode::Full),
+        Ok(_) => Err(PyValueError::new_err(
+            "integer convolve/correlate mode must be 0, 1, or 2",
+        )),
+        Err(_) => Err(PyTypeError::new_err(
+            "convolve/correlate mode not understood",
+        )),
+    }
+}
+
+/// `PyArray_ByteorderConverter`
+pub fn byteorder_arg(obj: &Obj<'_>) -> PyResult<ByteOrderChange> {
+    option(obj, "byteorder", "not recognized", |text| {
+        Ok(match text.as_bytes().first() {
+            Some(b'>' | b'b' | b'B') => ByteOrderChange::Big,
+            Some(b'<' | b'l' | b'L') => ByteOrderChange::Little,
+            Some(b'=' | b'n' | b'N') => ByteOrderChange::Native,
+            Some(b'|' | b'i' | b'I') => ByteOrderChange::Ignore,
+            Some(b's' | b'S') => ByteOrderChange::Swap,
+            _ => return Err(None),
+        })
+    })
+}
+
+/// `PyArray_DeviceConverterOptional`: arrays only live in main memory.
+pub fn check_device(obj: Option<&Obj<'_>>) -> PyResult<()> {
+    let Some(obj) = obj.filter(|obj| !obj.is_none()) else {
+        return Ok(());
+    };
+    if let Ok(text) = obj.cast::<PyString>()
+        && text.to_str().is_ok_and(|text| text == "cpu")
+    {
+        return Ok(());
+    }
+    Err(PyValueError::new_err(format!(
+        "Device not understood. Only \"cpu\" is allowed, but received: {}",
+        obj.str()?.to_string_lossy()
+    )))
+}
+
+/// `PyArray_OutputConverter`: an optional `out=` array.
+pub fn out_arg<'a, 'py>(obj: Option<&'a Obj<'py>>) -> PyResult<Option<&'a Arr<'py>>> {
+    match obj {
+        Some(obj) if !obj.is_none() => obj
+            .cast::<PyArray>()
+            .map(Some)
+            .map_err(|_| PyTypeError::new_err("output must be an array")),
+        _ => Ok(None),
+    }
+}
+
+/// Drops arguments that were given as `np._NoValue` (`_not_NoValue`).
+pub fn not_no_value<'a, 'py>(obj: Option<&'a Obj<'py>>) -> PyResult<Option<&'a Obj<'py>>> {
+    match obj {
+        Some(obj) if obj.is(imported!(obj.py(), "._globals", "_NoValue")?) => Ok(None),
+        obj => Ok(obj),
+    }
+}
+
+/// Memory borrowed from an object with the buffer interface.
+pub struct Chunk<'py> {
+    pub data: *mut u8,
+    pub len: usize,
+    pub writeable: bool,
+    /// Keeps the memory alive.
+    pub base: Obj<'py>,
+}
+
+/// Borrows the memory of an object, writeable if it allows that. The buffer is
+/// released right away; NumPy relies on the exporter not moving its memory while
+/// `base` is alive.
+fn borrow<'py>(obj: &Obj<'py>, flags: std::ffi::c_int, base: Obj<'py>) -> PyResult<Chunk<'py>> {
+    // SAFETY: a `Py_buffer` is plain data that `PyObject_GetBuffer` fills.
+    unsafe {
+        let mut view: ffi::Py_buffer = std::mem::zeroed();
+        let mut writeable = true;
+        if ffi::PyObject_GetBuffer(obj.as_ptr(), &mut view, flags | ffi::PyBUF_WRITABLE) != 0 {
+            ffi::PyErr_Clear();
+            writeable = false;
+            if ffi::PyObject_GetBuffer(obj.as_ptr(), &mut view, flags) != 0 {
+                return Err(PyErr::fetch(obj.py()));
+            }
+        }
+        let (data, len) = (view.buf.cast::<u8>(), view.len as usize);
+        ffi::PyBuffer_Release(&mut view);
+        Ok(Chunk {
+            data,
+            len,
+            writeable,
+            base,
+        })
+    }
+}
+
+/// `PyArray_BufferConverter`
+pub fn buffer_arg<'py>(obj: Option<&Obj<'py>>) -> PyResult<Option<Chunk<'py>>> {
+    let Some(obj) = obj.filter(|obj| !obj.is_none()) else {
+        return Ok(None);
+    };
+    let mut chunk = borrow(
+        obj,
+        ffi::PyBUF_ANY_CONTIGUOUS | ffi::PyBUF_SIMPLE,
+        obj.clone(),
+    )?;
+    // Refer to the exporter itself rather than to a memoryview of it.
+    // SAFETY: a live object.
+    if unsafe { ffi::PyMemoryView_Check(obj.as_ptr()) } != 0 {
+        let exporter = obj.getattr("obj")?;
+        if !exporter.is_none() {
+            chunk.base = exporter;
+        }
+    }
+    Ok(Some(chunk))
+}
+
+/// The memory of an object for `np.frombuffer`. Exporters that want to know when
+/// it is no longer used are held through a memoryview.
+pub fn memory_of<'py>(obj: &Obj<'py>) -> PyResult<Chunk<'py>> {
+    // SAFETY: a live object with a valid type.
+    let wants_release = unsafe {
+        let procs = (*obj.get_type_ptr()).tp_as_buffer;
+        !procs.is_null() && (*procs).bf_releasebuffer.is_some()
+    };
+    let obj = if wants_release {
+        // SAFETY: returns a new reference or fails.
+        unsafe {
+            Bound::from_owned_ptr_or_err(obj.py(), ffi::PyMemoryView_FromObject(obj.as_ptr()))?
+        }
+    } else {
+        obj.clone()
+    };
+    borrow(&obj, ffi::PyBUF_SIMPLE, obj.clone())
+}
+
+/// `VisibleDeprecationWarning`
+pub fn visible_deprecation(py: Python<'_>, message: &str) -> PyResult<()> {
+    warn_with(
+        imported!(py, ".exceptions", "VisibleDeprecationWarning")?,
+        message,
+        1,
+    )
+}
+
+/// The error of `PyArg_ParseTuple` for an argument that has to be of some class.
+pub fn wrong_argument(func: &str, position: usize, class: &str, found: &Obj<'_>) -> PyErr {
+    let found = if found.is_none() {
+        "None".to_string()
+    } else {
+        type_name_of(found)
+    };
+    PyTypeError::new_err(format!(
+        "{func}() argument {position} must be {class}, not {found}"
+    ))
+}
+
+/// The text of an argument with the format `s` of `PyArg_ParseTuple`.
+pub fn text_arg<'a>(obj: &'a Obj<'_>, func: &str, position: usize) -> PyResult<&'a str> {
+    match obj.cast::<PyString>() {
+        Ok(text) => match text.to_str()? {
+            text if text.contains('\0') => Err(PyValueError::new_err("embedded null character")),
+            text => Ok(text),
+        },
+        Err(_) => Err(wrong_argument(func, position, "str", obj)),
+    }
+}
+
+/// Calls `action` with the bytes of an argument with the format `s#` of
+/// `PyArg_ParseTuple`.
+pub fn with_bytes<T>(
+    obj: &Obj<'_>,
+    func: &str,
+    position: usize,
+    action: impl FnOnce(&[u8]) -> PyResult<T>,
+) -> PyResult<T> {
+    if let Ok(text) = obj.cast::<PyString>() {
+        return action(text.to_str()?.as_bytes());
+    }
+    // SAFETY: the memory stays valid until the buffer is released, which needs no
+    // cooperation of the object.
+    unsafe {
+        let procs = (*ffi::Py_TYPE(obj.as_ptr())).tp_as_buffer;
+        if !procs.is_null() && (*procs).bf_releasebuffer.is_some() {
+            return Err(wrong_argument(
+                func,
+                position,
+                "read-only bytes-like object",
+                obj,
+            ));
+        }
+        let mut view = std::mem::MaybeUninit::<ffi::Py_buffer>::uninit();
+        if ffi::PyObject_GetBuffer(obj.as_ptr(), view.as_mut_ptr(), ffi::PyBUF_SIMPLE) != 0 {
+            return Err(PyErr::fetch(obj.py()));
+        }
+        let mut view = view.assume_init();
+        let bytes = match view.len {
+            0 => &[],
+            len => std::slice::from_raw_parts(view.buf.cast::<u8>(), len as usize),
+        };
+        let result = action(bytes);
+        ffi::PyBuffer_Release(&mut view);
+        result
+    }
+}
+
+/// A string that may also be given as UTF-8 encoded bytes.
+pub fn text_or_bytes<'py>(obj: &Obj<'py>) -> PyResult<Bound<'py, PyString>> {
+    if let Ok(text) = obj.cast::<PyString>() {
+        return Ok(text.clone());
+    }
+    if !obj.is_instance_of::<PyBytes>() {
+        // From `PyUnicode_AsUTF8AndSize`.
+        return Err(PyTypeError::new_err(
+            "bad argument type for built-in operation",
+        ));
+    }
+    // SAFETY: returns a new string or fails.
+    unsafe {
+        let text =
+            ffi::PyUnicode_FromEncodedObject(obj.as_ptr(), std::ptr::null(), std::ptr::null());
+        Ok(Bound::from_owned_ptr_or_err(obj.py(), text)?.cast_into_unchecked())
+    }
+}

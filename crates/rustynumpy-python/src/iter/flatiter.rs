@@ -1,10 +1,234 @@
 //! `arr.flat` (`iterators.c`).
 
+use crate::array::ctors::{Memory, ObjectArg, as_any_array, view_memory};
+use crate::array::{coercion, compare, shape as shapes};
+use crate::index::mapping::{Keep, push_items, unpack_tuple};
 use crate::prelude::*;
-use crate::support::todo;
+use crate::scalar::api::from_memory;
+use crate::support::{Instance, StaticType, leak_table};
+use pyo3::basic::CompareOp;
+use pyo3::exceptions::PyTypeError;
+use rustynumpy::index::{FlatIter, FlatSelection, Index, IndexItem, Subscript, flat_item_error};
+use std::cell::RefCell;
+
+pub static TYPE: StaticType = StaticType::new();
+
+struct State {
+    array: Py<PyArray>,
+    iter: RefCell<FlatIter>,
+}
+
+fn state<'a>(slf: &'a Obj<'_>) -> &'a State {
+    // SAFETY: the functions here are only called for instances of the type.
+    unsafe { Instance::<State>::value(slf) }
+}
+
+fn array_of<'a, 'py>(slf: &'a Obj<'py>) -> &'a Arr<'py> {
+    state(slf).array.bind(slf.py())
+}
+
+pub fn type_object(py: Python<'_>) -> PyResult<Bound<'_, PyType>> {
+    Ok(TYPE.bind(py))
+}
 
 /// Creates `arr.flat` (`PyArray_IterNew`).
 pub fn new<'py>(array: &Arr<'py>) -> PyResult<Obj<'py>> {
-    let _ = array;
-    Err(todo("ndarray.flat"))
+    with_iter(array, FlatIter::new(&array.raw()).or_raise()?)
+}
+
+/// Iterates over an array as if it had another shape
+/// (`PyArray_BroadcastToShape`).
+pub fn broadcast<'py>(array: &Arr<'py>, shape: &[isize]) -> PyResult<Obj<'py>> {
+    with_iter(array, FlatIter::broadcast(&array.raw(), shape).or_raise()?)
+}
+
+fn with_iter<'py>(array: &Arr<'py>, iter: FlatIter) -> PyResult<Obj<'py>> {
+    let state = State {
+        array: array.clone().unbind(),
+        iter: RefCell::new(iter),
+    };
+    // SAFETY: the type is made for this value.
+    unsafe { Instance::create(&TYPE.bind(array.py()), state) }
+}
+
+/// Goes back to the first element (`PyArray_ITER_RESET`).
+pub fn reset(slf: &Obj<'_>) {
+    state(slf).iter.borrow_mut().reset();
+}
+
+/// The current element, after which the iterator moves on. `slf` must be an
+/// instance of the type.
+pub fn next<'py>(slf: &Obj<'py>) -> PyResult<Option<Obj<'py>>> {
+    let Some(item) = state(slf).iter.borrow_mut().next() else {
+        return Ok(None);
+    };
+    scalar_at(slf, item).map(Some)
+}
+
+fn scalar_at<'py>(slf: &Obj<'py>, item: *mut u8) -> PyResult<Obj<'py>> {
+    let array = array_of(slf);
+    // SAFETY: an element of the array.
+    unsafe { from_memory(item, array.descr(), Some(array.as_any())) }
+}
+
+fn len(slf: &Obj<'_>) -> PyResult<usize> {
+    Ok(state(slf).iter.borrow().size() as usize)
+}
+
+fn index_of<'py>(iter: &FlatIter, key: &Obj<'py>, keep: &mut Keep<'py>) -> PyResult<(Index, bool)> {
+    let tuple = unpack_tuple(key)?;
+    let is_tuple = tuple.is_some();
+    let items: SmallVec<[Obj<'py>; 2]> = match tuple {
+        Some(tuple) => tuple.iter().collect(),
+        None => std::iter::once(key.clone()).collect(),
+    };
+    let mut builder = iter.index_builder(items.len()).or_raise()?;
+    if key.is_instance_of::<PyBool>() {
+        // Other booleans that are not in arrays are not allowed.
+        let array = as_any_array(key)?;
+        // SAFETY: the array stays alive in `keep`.
+        unsafe {
+            builder
+                .push(IndexItem::Array(array.raw().detached()))
+                .or_raise()?
+        };
+        keep.push(array);
+    } else {
+        push_items(&mut builder, &items, 1, keep)?;
+    }
+    Ok((builder.finish().or_raise()?, is_tuple))
+}
+
+/// `iter[key]` (`iter_subscript`)
+fn subscript<'py>(slf: &Obj<'py>, key: &Obj<'py>) -> PyResult<Obj<'py>> {
+    // Python code may use the iterator while this runs, so work on a copy.
+    let mut iter = state(slf).iter.borrow().clone();
+    let mut keep = Keep::new();
+    let (index, _) = index_of(&iter, key, &mut keep)?;
+    // SAFETY: the arrays are alive, and the lock is held.
+    let result = unsafe { iter.get(index) }.or_raise();
+    *state(slf).iter.borrow_mut() = iter;
+    let array = array_of(slf);
+    match result? {
+        Subscript::Element(item) => scalar_at(slf, item),
+        Subscript::View(_) => unreachable!("flat iterators return copies"),
+        Subscript::New(result) => {
+            let class = array.get_type();
+            let result =
+                PyArray::from_allocated_as(slf.py(), result, Some(&class), Some(array.as_any()))?;
+            Ok(result.into_any())
+        }
+    }
+}
+
+/// `iter[key] = value` (`iter_ass_subscript`)
+fn assign_subscript<'py>(slf: &Obj<'py>, key: &Obj<'py>, value: Option<&Obj<'py>>) -> PyResult<()> {
+    let Some(value) = value else {
+        return Err(PyTypeError::new_err("Cannot delete iterator elements"));
+    };
+    let array = array_of(slf);
+    array.require_writeable("underlying array")?;
+    let mut iter = state(slf).iter.borrow().clone();
+    let mut keep = Keep::new();
+    let (index, is_tuple) = index_of(&iter, key, &mut keep)?;
+    let result = match iter.select(index, is_tuple).or_raise() {
+        Err(err) => Err(err),
+        Ok(FlatSelection::Nothing) => Ok(()),
+        // SAFETY (for all): the array is writeable, and the lock is held.
+        Ok(FlatSelection::Current(item)) => unsafe { coercion::pack(array.dtype(), value, item) },
+        Ok(FlatSelection::Element(item)) => unsafe {
+            coercion::pack(array.dtype(), value, item)
+                .map_err(|_| crate::support::to_pyerr(flat_item_error()))
+        },
+        Ok(FlatSelection::Several(elements)) => unsafe {
+            elements.set(ObjectArg(value)).or_raise()
+        },
+    };
+    *state(slf).iter.borrow_mut() = iter;
+    result
+}
+
+/// The elements as a 1-d array: a view if possible, else a read-only copy
+/// (`iter_array`).
+fn to_array<'py>(slf: &Obj<'py>) -> PyResult<Arr<'py>> {
+    let array = array_of(slf);
+    // SAFETY: the array is alive, and the lock is held.
+    match unsafe { state(slf).iter.borrow().to_array() }.or_raise()? {
+        Subscript::New(copy) => {
+            let copy = PyArray::from_allocated(slf.py(), copy)?;
+            copy.set_flag(ArrayFlags::WRITEABLE, false);
+            Ok(copy)
+        }
+        Subscript::Element(_) => unreachable!("arrays are not elements"),
+        Subscript::View(view) => {
+            let memory = Memory {
+                data: view.data,
+                strides: Some(&view.strides),
+                flags: array.flags(),
+                base: Some(array.clone().into_any()),
+                subtype: None,
+                finalize: None,
+            };
+            // SAFETY: the memory of the base.
+            unsafe { view_memory(array.descr(), &view.shape, memory) }
+        }
+    }
+}
+
+fn array<'py>(slf: &Obj<'py>, _: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
+    to_array(slf).map(Bound::into_any)
+}
+
+fn copy<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
+    args.exactly::<0>("copy")?;
+    shapes::flattened(array_of(slf), Order::C).map(Bound::into_any)
+}
+
+fn richcompare<'py>(slf: &Obj<'py>, other: &Obj<'py>, op: CompareOp) -> PyResult<Obj<'py>> {
+    compare::richcompare(&to_array(slf)?, other, op)
+}
+
+fn base<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
+    Ok(array_of(slf).clone().into_any())
+}
+
+fn index<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
+    Ok(state(slf)
+        .iter
+        .borrow()
+        .index()
+        .into_pyobject(slf.py())?
+        .into_any())
+}
+
+fn coords<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
+    let coordinates = state(slf).iter.borrow().coordinates();
+    Ok(PyTuple::new(slf.py(), &coordinates[..])?.into_any())
+}
+
+pub fn init(py: Python<'_>) -> PyResult<()> {
+    // SAFETY: runs once; the slots match the layout.
+    unsafe {
+        TYPE.ready(
+            py,
+            qualified!(".flatiter"),
+            size_of::<Instance<State>>(),
+            |t| {
+                t.tp_flags = ffi::Py_TPFLAGS_DEFAULT | ffi::Py_TPFLAGS_DISALLOW_INSTANTIATION;
+                t.tp_dealloc = Some(slot!(dealloc Instance::<State>::dealloc));
+                t.tp_as_mapping = leak_table([ffi::PyMappingMethods {
+                    mp_length: Some(slot!(len PyAny, len)),
+                    mp_subscript: Some(slot!(subscript PyAny, subscript)),
+                    mp_ass_subscript: Some(slot!(assign PyAny, assign_subscript)),
+                }]);
+                t.tp_richcompare = Some(slot!(richcompare PyAny, richcompare));
+                t.tp_hash = Some(ffi::PyObject_HashNotImplemented);
+                t.tp_iter = Some(ffi::PyObject_SelfIter);
+                t.tp_iternext = Some(slot!(next PyAny, next));
+                t.tp_methods = methods!(PyAny { "__array__" => array, "copy" => copy });
+                t.tp_getset =
+                    getset!(PyAny { "base" => base; "index" => index; "coords" => coords; });
+            },
+        )
+    }
 }

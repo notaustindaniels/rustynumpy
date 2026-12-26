@@ -6,12 +6,15 @@
 pub mod assign;
 pub mod buffer;
 pub mod coercion;
+pub mod compare;
+pub mod concatenate;
 pub mod convert;
 pub mod converter;
 pub mod creation;
 pub mod ctors;
 pub mod dlpack;
 pub mod element;
+pub mod file;
 pub mod flags;
 pub mod getset;
 pub mod interface;
@@ -23,11 +26,13 @@ pub mod pickle;
 pub mod shape;
 pub mod wrap;
 
+use crate::docs;
 use crate::prelude::*;
+use crate::support::docs::document;
 use crate::support::{StaticType, leak_table};
-use rustynumpy::alloc::Buffer;
 use rustynumpy::refs;
 use std::ffi::{c_int, c_void};
+use std::marker::PhantomData;
 use std::ptr::null_mut;
 
 /// An `ndarray` instance.
@@ -51,6 +56,36 @@ pub struct ArrayObject {
 }
 
 pub static ARRAY_TYPE: StaticType = StaticType::new();
+
+/// What an array object looks like to the engine: a [`RawArray`] that cannot be used
+/// for longer than the reference to the object that keeps the memory alive.
+pub struct Raw<'a> {
+    raw: RawArray,
+    _array: PhantomData<&'a ArrayObject>,
+}
+
+impl Raw<'_> {
+    /// Gives up the connection to the array. Something else has to keep it alive.
+    pub fn detached(self) -> RawArray {
+        self.raw
+    }
+}
+
+impl std::ops::Deref for Raw<'_> {
+    type Target = RawArray;
+
+    #[inline]
+    fn deref(&self) -> &RawArray {
+        &self.raw
+    }
+}
+
+impl std::ops::DerefMut for Raw<'_> {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut RawArray {
+        &mut self.raw
+    }
+}
 
 /// Rust's view of an `ndarray` or an instance of a subclass.
 #[repr(transparent)]
@@ -88,7 +123,7 @@ pub trait ArrayMethods<'py>: Sized {
     fn itemsize(&self) -> usize;
     fn base(&self) -> Option<&Obj<'py>>;
     /// The array in the form engine functions take.
-    fn raw(&self) -> RawArray;
+    fn raw(&self) -> Raw<'_>;
 
     fn set_flag(&self, flag: ArrayFlags, on: bool);
     /// Recomputes the contiguity and alignment flags (`PyArray_UpdateFlags`).
@@ -173,18 +208,26 @@ impl<'py> ArrayMethods<'py> for Arr<'py> {
         // SAFETY: null or a reference the array owns.
         unsafe {
             let base = &(*self.as_array_ptr()).base;
-            if base.is_null() { None } else { Some(Bound::ref_from_ptr(self.py(), base)) }
+            if base.is_null() {
+                None
+            } else {
+                Some(Bound::ref_from_ptr(self.py(), base))
+            }
         }
     }
 
     #[inline]
-    fn raw(&self) -> RawArray {
-        RawArray {
+    fn raw(&self) -> Raw<'_> {
+        let raw = RawArray {
             data: self.data(),
             shape: Dims::from_slice(self.dims()),
             strides: Dims::from_slice(self.strides()),
             dtype: self.dtype().clone(),
             flags: self.flags(),
+        };
+        Raw {
+            raw,
+            _array: PhantomData,
         }
     }
 
@@ -227,7 +270,12 @@ pub struct NewArray<'a, 'py> {
 
 impl Default for NewArray<'_, '_> {
     fn default() -> Self {
-        NewArray { subtype: None, flags: ArrayFlags::WRITEABLE, base: None, finalize: None }
+        NewArray {
+            subtype: None,
+            flags: ArrayFlags::WRITEABLE,
+            base: None,
+            finalize: None,
+        }
     }
 }
 
@@ -249,7 +297,6 @@ pub unsafe fn new_array<'py>(
     how: NewArray<'_, 'py>,
 ) -> PyResult<Arr<'py>> {
     let py = descr.py();
-    let nd = shape.len();
     let subtype = how.subtype.map_or(ARRAY_TYPE.as_ptr(), |t| t.as_type_ptr());
     // SAFETY: the fields are set before anything can fail or run Python code,
     // so that dropping the object is always valid.
@@ -269,7 +316,7 @@ pub unsafe fn new_array<'py>(
         (*obj).flags = how.flags.0 as c_int;
         (*obj).weakreflist = null_mut();
         (*obj).buffer_info = null_mut();
-        (*obj).mem_handler = null_mut();
+        (*obj).mem_handler = memory::handler_for(py, how.flags);
         let array = Bound::from_owned_ptr(py, ptr).cast_into_unchecked::<PyArray>();
         set_dims(&array, shape, strides)?;
         array
@@ -317,10 +364,15 @@ pub unsafe fn set_dims(array: &Arr<'_>, shape: &[isize], strides: &[isize]) -> P
 /// Calls `__array_finalize__` unless it is the inherited no-op or `None`-like.
 pub fn call_array_finalize<'py>(array: &Arr<'py>, obj: Option<&Obj<'py>>) -> PyResult<()> {
     let py = array.py();
-    let func = array.get_type().getattr(intern!(py, "__array_finalize__"))?;
+    let func = array
+        .get_type()
+        .getattr(intern!(py, "__array_finalize__"))?;
     static INHERITED: pyo3::sync::PyOnceLock<Py<PyAny>> = pyo3::sync::PyOnceLock::new();
     let inherited = INHERITED.get_or_try_init(py, || {
-        ARRAY_TYPE.bind(py).getattr(intern!(py, "__array_finalize__")).map(Bound::unbind)
+        ARRAY_TYPE
+            .bind(py)
+            .getattr(intern!(py, "__array_finalize__"))
+            .map(Bound::unbind)
     })?;
     if func.is(inherited) {
         return Ok(());
@@ -337,7 +389,9 @@ pub fn call_array_finalize<'py>(array: &Arr<'py>, obj: Option<&Obj<'py>>) -> PyR
 pub fn set_base_object<'py>(array: &Arr<'py>, base: Obj<'py>) -> PyResult<()> {
     use pyo3::exceptions::PyValueError;
     if array.base().is_some() {
-        return Err(PyValueError::new_err("Cannot set the NumPy array 'base' dependency more than once"));
+        return Err(PyValueError::new_err(
+            "Cannot set the NumPy array 'base' dependency more than once",
+        ));
     }
     let mut base = base;
     while !base.is(array)
@@ -358,74 +412,37 @@ pub fn set_base_object<'py>(array: &Arr<'py>, base: Obj<'py>) -> PyResult<()> {
         }
     }
     if base.is(array) {
-        return Err(PyValueError::new_err("Cannot create a circular NumPy array 'base' dependency"));
+        return Err(PyValueError::new_err(
+            "Cannot create a circular NumPy array 'base' dependency",
+        ));
     }
     // SAFETY: the array takes over the reference.
     unsafe { (*array.as_array_ptr()).base = base.into_ptr() };
     Ok(())
 }
 
-impl PyArray {
-    /// Wraps an engine allocation, which the array takes over.
-    pub fn from_allocated<'py>(py: Python<'py>, array: Allocated) -> PyResult<Arr<'py>> {
-        PyArray::from_allocated_as(py, array, None, None)
+/// Exchanges the memory of two arrays along with its description. Their classes and
+/// attributes stay.
+pub fn swap_contents(a: &Arr<'_>, b: &Arr<'_>) {
+    let (a, b) = (a.as_array_ptr(), b.as_array_ptr());
+    macro_rules! swap {
+        ($($field:ident)*) => {{ $(std::ptr::swap(&raw mut (*a).$field, &raw mut (*b).$field);)* }};
     }
+    // SAFETY: both are valid before and after.
+    unsafe { swap!(data nd dimensions strides base descr flags mem_handler) }
+}
 
-    /// Like [`PyArray::from_allocated`] for a subclass; `finalize` is passed to
-    /// `__array_finalize__`.
-    pub fn from_allocated_as<'py>(
-        py: Python<'py>,
-        array: Allocated,
-        subtype: Option<&Bound<'py, PyType>>,
-        finalize: Option<&Obj<'py>>,
-    ) -> PyResult<Arr<'py>> {
-        let descr = PyDescr::from_dtype(py, &array.raw().dtype);
-        let (raw, buffer) = array.into_parts();
-        let flags = ArrayFlags::WRITEABLE | ArrayFlags::OWNDATA;
-        // SAFETY: the block comes from the C allocator and is handed over.
-        unsafe {
-            new_array(
-                &descr,
-                &raw.shape,
-                &raw.strides,
-                Buffer::into_raw(buffer),
-                NewArray { subtype, flags, base: None, finalize },
-            )
-        }
-    }
-
-    /// A view of other memory with `base` keeping it alive.
-    ///
-    /// # Safety
-    /// `raw` must describe memory that stays valid as long as `base` lives.
-    pub unsafe fn from_raw<'py>(
-        raw: &RawArray,
-        base: &Obj<'py>,
-        subtype: Option<&Bound<'py, PyType>>,
-        finalize: Option<&Obj<'py>>,
-    ) -> PyResult<Arr<'py>> {
-        let descr = PyDescr::from_dtype(base.py(), &raw.dtype);
-        let flags = raw.flags & ArrayFlags::WRITEABLE;
-        // SAFETY: guaranteed by the caller.
-        unsafe {
-            new_array(
-                &descr,
-                &raw.shape,
-                &raw.strides,
-                raw.data,
-                NewArray { subtype, flags, base: Some(base.clone()), finalize },
-            )
-        }
-    }
-
-    /// `np.empty(shape, dtype)`. Object elements are null, which reads as `None`.
-    pub fn empty<'py>(py: Python<'py>, shape: &[isize], dtype: &DType, order: Order) -> PyResult<Arr<'py>> {
-        PyArray::from_allocated(py, Allocated::uninit(shape, dtype.clone(), order).or_raise()?)
-    }
-
-    /// `np.zeros(shape, dtype)`.
-    pub fn zeros<'py>(py: Python<'py>, shape: &[isize], dtype: &DType, order: Order) -> PyResult<Arr<'py>> {
-        PyArray::from_allocated(py, Allocated::zeros(shape, dtype.clone(), order).or_raise()?)
+/// Replaces the dtype object of an array.
+///
+/// # Safety
+/// The new dtype must describe the array's memory. No borrow of the old one may
+/// be in use.
+pub unsafe fn set_descr(array: &Arr<'_>, descr: &Descr<'_>) {
+    // SAFETY: the array owns the reference that is replaced.
+    unsafe {
+        let field = &raw mut (*array.as_array_ptr()).descr;
+        let old = std::mem::replace(&mut *field, descr.clone().into_ptr());
+        ffi::Py_DECREF(old);
     }
 }
 
@@ -440,7 +457,7 @@ unsafe fn dealloc(py: Python<'_>, ptr: *mut ffi::PyObject) {
         object::release_buffer_info(obj);
         if !(*obj).base.is_null() {
             // Keep the array alive while a pending write-back runs.
-            object::discard_or_resolve_writeback(py, obj);
+            object::finish_writeback(py, obj);
             ffi::Py_XDECREF(std::mem::replace(&mut (*obj).base, null_mut()));
         }
         if (*obj).flags & ArrayFlags::OWNDATA.0 as c_int != 0 && !(*obj).data.is_null() {
@@ -454,7 +471,13 @@ unsafe fn dealloc(py: Python<'_>, ptr: *mut ffi::PyObject) {
                         std::slice::from_raw_parts((*obj).strides, nd),
                     ),
                 };
-                refs::clear(&RawArray::new((*obj).data, shape, strides, descr.dtype().clone(), true));
+                refs::clear(&RawArray::new(
+                    (*obj).data,
+                    shape,
+                    strides,
+                    descr.dtype().clone(),
+                    true,
+                ));
             }
             memory::free_data(py, obj);
         }
@@ -471,13 +494,14 @@ pub fn init(py: Python<'_>) -> PyResult<()> {
     // SAFETY: runs once per process; slots match the struct layout.
     unsafe {
         ARRAY_TYPE.ready(py, qualified!(".ndarray"), size_of::<ArrayObject>(), |t| {
-            t.tp_flags = ffi::Py_TPFLAGS_DEFAULT | ffi::Py_TPFLAGS_BASETYPE | ffi::Py_TPFLAGS_SEQUENCE;
+            t.tp_flags =
+                ffi::Py_TPFLAGS_DEFAULT | ffi::Py_TPFLAGS_BASETYPE | ffi::Py_TPFLAGS_SEQUENCE;
             t.tp_dealloc = Some(slot!(dealloc dealloc));
             t.tp_new = Some(slot!(new object::new));
             t.tp_repr = Some(slot!(unary PyArray, object::repr));
             t.tp_str = Some(slot!(unary PyArray, object::str));
             t.tp_iter = Some(slot!(unary PyArray, object::iter));
-            t.tp_richcompare = Some(slot!(richcompare PyArray, object::richcompare));
+            t.tp_richcompare = Some(slot!(richcompare PyArray, compare::richcompare));
             // Defining comparison without a hash makes the type unhashable.
             t.tp_hash = Some(ffi::PyObject_HashNotImplemented);
             t.tp_weaklistoffset = std::mem::offset_of!(ArrayObject, weakreflist) as isize;
@@ -488,6 +512,7 @@ pub fn init(py: Python<'_>) -> PyResult<()> {
             }]);
             t.tp_as_sequence = leak_table([ffi::PySequenceMethods {
                 sq_length: Some(slot!(len PyArray, object::len)),
+                sq_concat: Some(slot!(binary concatenate::concat)),
                 sq_item: Some(slot!(item PyArray, crate::index::mapping::item)),
                 sq_contains: Some(slot!(contains PyArray, object::contains)),
                 ..std::mem::zeroed()
@@ -495,9 +520,11 @@ pub fn init(py: Python<'_>) -> PyResult<()> {
             t.tp_as_mapping = leak_table([ffi::PyMappingMethods {
                 mp_length: Some(slot!(len PyArray, object::len)),
                 mp_subscript: Some(slot!(subscript PyArray, crate::index::mapping::subscript)),
-                mp_ass_subscript: Some(slot!(assign PyArray, crate::index::mapping::assign_subscript)),
+                mp_ass_subscript: Some(
+                    slot!(assign PyArray, crate::index::mapping::assign_subscript),
+                ),
             }]);
-            t.tp_methods = methods::table();
+            t.tp_methods = document(methods::table(), docs::NDARRAY);
             t.tp_getset = getset::table();
         })
     }

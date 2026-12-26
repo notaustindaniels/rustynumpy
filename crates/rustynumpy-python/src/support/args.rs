@@ -7,7 +7,7 @@ use pyo3::types::PyDict;
 /// The arguments of a call as the vectorcall protocol delivers them.
 #[derive(Clone, Copy)]
 pub struct Args<'a, 'py> {
-    py: Python<'py>,
+    pub(crate) py: Python<'py>,
     /// Positional arguments.
     pub positional: &'a [Obj<'py>],
     /// Values of the keyword arguments.
@@ -53,12 +53,22 @@ impl<'a, 'py> Args<'a, 'py> {
                 (as_bounds(items, nkw), nkw)
             };
             let all = as_bounds(args, n + nkw);
-            Args { py, positional: &all[..n], values: &all[n..], names }
+            Args {
+                py,
+                positional: &all[..n],
+                values: &all[n..],
+                names,
+            }
         }
     }
 
     pub fn from_slice(py: Python<'py>, positional: &'a [Obj<'py>]) -> Args<'a, 'py> {
-        Args { py, positional, values: &[], names: &[] }
+        Args {
+            py,
+            positional,
+            values: &[],
+            names: &[],
+        }
     }
 
     #[inline]
@@ -70,6 +80,10 @@ impl<'a, 'py> Args<'a, 'py> {
         self.positional.is_empty() && self.values.is_empty()
     }
 
+    pub fn has_keywords(&self) -> bool {
+        !self.values.is_empty()
+    }
+
     /// Keyword arguments as `(name, value)` pairs.
     pub fn keywords(&self) -> impl Iterator<Item = (&'a Obj<'py>, &'a Obj<'py>)> + use<'a, 'py> {
         self.names.iter().zip(self.values)
@@ -77,7 +91,9 @@ impl<'a, 'py> Args<'a, 'py> {
 
     /// The value of one keyword argument.
     pub fn keyword(&self, name: &str) -> Option<&'a Obj<'py>> {
-        self.keywords().find(|(key, _)| is_named(key, name)).map(|(_, value)| value)
+        self.keywords()
+            .find(|(key, _)| is_named(key, name))
+            .map(|(_, value)| value)
     }
 
     pub fn positional_tuple(&self) -> PyResult<Bound<'py, PyTuple>> {
@@ -108,7 +124,11 @@ impl<'a, 'py> Args<'a, 'py> {
     /// Required parameters are always `Some`; see [`Args::parse_required`] to
     /// get them without unwrapping.
     #[inline]
-    pub fn parse<const N: usize>(&self, func: &str, spec: [&str; N]) -> PyResult<[Option<&'a Obj<'py>>; N]> {
+    pub fn parse<const N: usize>(
+        &self,
+        func: &str,
+        spec: [&str; N],
+    ) -> PyResult<[Option<&'a Obj<'py>>; N]> {
         let mut out = [None; N];
         self.parse_into(func, &spec, &mut out)?;
         Ok(out)
@@ -134,7 +154,252 @@ impl<'a, 'py> Args<'a, 'py> {
         ))
     }
 
-    fn parse_into(&self, func: &str, spec: &[&str], out: &mut [Option<&'a Obj<'py>>]) -> PyResult<()> {
+    /// The optional keyword arguments of functions that treat positional ones in
+    /// their own way (`NpyArg_ParseKeywords`).
+    pub fn parse_keywords<const N: usize>(
+        &self,
+        names: [&str; N],
+    ) -> PyResult<[Option<&'a Obj<'py>>; N]> {
+        if self.values.len() > N {
+            return Err(PyTypeError::new_err(format!(
+                "function takes at most {N} keyword argument{} ({} given)",
+                if N == 1 { "" } else { "s" },
+                self.values.len()
+            )));
+        }
+        let mut out = [None; N];
+        for (key, value) in self.keywords() {
+            let Some(i) = names.iter().position(|name| is_named(key, name)) else {
+                return Err(PyTypeError::new_err(format!(
+                    "this function got an unexpected keyword argument '{}'",
+                    key.str()?
+                )));
+            };
+            out[i] = Some(value);
+        }
+        Ok(out)
+    }
+
+    /// The optional keyword arguments of functions that have checked the positional
+    /// ones themselves (`npy_parse_arguments` with nothing but `$name` entries).
+    pub fn only_keywords<const N: usize>(
+        &self,
+        func: &str,
+        names: [&str; N],
+    ) -> PyResult<[Option<&'a Obj<'py>>; N]> {
+        let mut out = [None; N];
+        for (key, value) in self.keywords() {
+            let Some(i) = names.iter().position(|name| is_named(key, name)) else {
+                return Err(PyTypeError::new_err(format!(
+                    "{func}() got an unexpected keyword argument '{}'",
+                    key.str()?
+                )));
+            };
+            out[i] = Some(value);
+        }
+        Ok(out)
+    }
+
+    /// A fixed number of positional arguments, like `PyArg_ParseTuple` without
+    /// optional ones. The name of the class in `func` is only used in the message
+    /// about keywords. An empty name is one the function did not tell.
+    pub fn exactly<const N: usize>(&self, func: &str) -> PyResult<&'a [Obj<'py>; N]> {
+        self.no_keywords(func)?;
+        self.positional
+            .try_into()
+            .map_err(|_| self.wrong_count(func, N, N))
+    }
+
+    /// Checks the number of positional arguments like `PyArg_ParseTuple`.
+    pub fn between(&self, func: &str, min: usize, max: usize) -> PyResult<()> {
+        self.no_keywords(func)?;
+        if (min..=max).contains(&self.positional.len()) {
+            Ok(())
+        } else {
+            Err(self.wrong_count(func, min, max))
+        }
+    }
+
+    #[cold]
+    fn wrong_count(&self, func: &str, min: usize, max: usize) -> PyErr {
+        let given = self.positional.len();
+        let (what, n) = if min == max {
+            ("exactly", min)
+        } else if given < min {
+            ("at least", min)
+        } else {
+            ("at most", max)
+        };
+        let s = if n == 1 { "" } else { "s" };
+        PyTypeError::new_err(format!(
+            "{} takes {what} {n} argument{s} ({given} given)",
+            CalledFunction(func)
+        ))
+    }
+
+    /// Like [`Args::parse_required`] with the messages of
+    /// `PyArg_ParseTupleAndKeywords`, which NumPy's older functions use.
+    pub fn parse_c<const R: usize, const N: usize>(
+        &self,
+        func: &str,
+        required: [&str; R],
+        optional: [&str; N],
+    ) -> PyResult<([&'a Obj<'py>; R], [Option<&'a Obj<'py>>; N])> {
+        let name = CalledFunction(func);
+        let total = R + N;
+        let given = self.positional.len();
+        let plural = |n: usize| if n == 1 { "" } else { "s" };
+        if given + self.values.len() > total {
+            return Err(PyTypeError::new_err(format!(
+                "{name} takes at most {total} {}argument{} ({} given)",
+                if given == 0 { "keyword " } else { "" },
+                plural(total),
+                given + self.values.len()
+            )));
+        }
+        let npositional = R + optional
+            .iter()
+            .position(|name| name.starts_with('$'))
+            .unwrap_or(N);
+        if given > npositional {
+            return Err(PyTypeError::new_err(format!(
+                "{name} takes {} {npositional} positional argument{} ({given} given)",
+                if N > 0 { "at most" } else { "exactly" },
+                plural(npositional)
+            )));
+        }
+        let names = || required.iter().chain(&optional).map(|name| bare(name));
+        let mut out: SmallVec<[Option<&'a Obj<'py>>; 12]> = SmallVec::from_elem(None, total);
+        let mut found = 0;
+        for (i, (slot, name)) in out.iter_mut().zip(names()).enumerate() {
+            *slot = self.positional.get(i).or_else(|| {
+                let value = self.keyword(name);
+                found += value.is_some() as usize;
+                value
+            });
+        }
+        if let Some(i) = out[..R].iter().position(Option::is_none) {
+            let unnamed = names().take_while(|name| name.is_empty()).count().min(R);
+            if i < unnamed {
+                return Err(PyTypeError::new_err(format!(
+                    "{name} takes {} {unnamed} positional argument{} ({given} given)",
+                    if unnamed < total {
+                        "at least"
+                    } else {
+                        "exactly"
+                    },
+                    plural(unnamed)
+                )));
+            }
+            return Err(PyTypeError::new_err(format!(
+                "{name} missing required argument '{}' (pos {})",
+                bare(required[i]),
+                i + 1
+            )));
+        }
+        if found < self.values.len() {
+            for (i, name) in names().take(given).enumerate() {
+                if self.keyword(name).is_some() {
+                    return Err(PyTypeError::new_err(format!(
+                        "argument for {} given by name ('{name}') and position ({})",
+                        CalledFunction(func),
+                        i + 1
+                    )));
+                }
+            }
+            for (key, _) in self.keywords() {
+                if !names().any(|name| is_named(key, name)) {
+                    let func = if func.is_empty() {
+                        "this function".to_owned()
+                    } else {
+                        name.to_string()
+                    };
+                    return Err(PyTypeError::new_err(format!(
+                        "{func} got an unexpected keyword argument '{}'",
+                        key.str()?
+                    )));
+                }
+            }
+        }
+        Ok((
+            std::array::from_fn(|i| out[i].expect("required parameters were checked")),
+            std::array::from_fn(|i| out[R + i]),
+        ))
+    }
+
+    /// Like [`Args::parse_required`] with the messages of Cython, in which the
+    /// modules of `numpy.random` are written.
+    pub fn parse_cython<const R: usize, const N: usize>(
+        &self,
+        func: &str,
+        required: [&str; R],
+        optional: [&str; N],
+    ) -> PyResult<([&'a Obj<'py>; R], [Option<&'a Obj<'py>>; N])> {
+        let npositional = R + optional
+            .iter()
+            .position(|name| name.starts_with('$'))
+            .unwrap_or(N);
+        let wrong_count = |given: usize| {
+            let (what, n) = if R == npositional {
+                ("exactly", R)
+            } else if given < R {
+                ("at least", R)
+            } else {
+                ("at most", npositional)
+            };
+            let s = if n == 1 { "" } else { "s" };
+            PyTypeError::new_err(format!(
+                "{func}() takes {what} {n} positional argument{s} ({given} given)"
+            ))
+        };
+        let given = self.positional.len();
+        if given > npositional {
+            return Err(wrong_count(given));
+        }
+        let mut required_args = [None; R];
+        let mut optional_args = [None; N];
+        let slots = || required.iter().chain(&optional).map(|name| bare(name));
+        for (slot, arg) in required_args
+            .iter_mut()
+            .chain(&mut optional_args)
+            .zip(self.positional)
+        {
+            *slot = Some(arg);
+        }
+        for (key, value) in self.keywords() {
+            let Some(i) = slots().position(|name| is_named(key, name)) else {
+                return Err(PyTypeError::new_err(format!(
+                    "{func}() got an unexpected keyword argument '{}'",
+                    key.str()?
+                )));
+            };
+            let slot = if i < R {
+                &mut required_args[i]
+            } else {
+                &mut optional_args[i - R]
+            };
+            if slot.replace(value).is_some() {
+                return Err(PyTypeError::new_err(format!(
+                    "{func}() got multiple values for keyword argument '{}'",
+                    key.str()?
+                )));
+            }
+        }
+        if let Some(i) = required_args.iter().position(Option::is_none) {
+            return Err(wrong_count(i));
+        }
+        Ok((
+            required_args.map(|arg| arg.expect("required parameters were checked")),
+            optional_args,
+        ))
+    }
+
+    fn parse_into(
+        &self,
+        func: &str,
+        spec: &[&str],
+        out: &mut [Option<&'a Obj<'py>>],
+    ) -> PyResult<()> {
         let mut nrequired = 0;
         let mut npositional = 0;
         for name in spec {
@@ -185,18 +450,24 @@ impl<'a, 'py> Args<'a, 'py> {
     /// Fails unless the call has no arguments.
     pub fn none(&self, func: &str) -> PyResult<()> {
         if !self.values.is_empty() {
-            return Err(PyTypeError::new_err(format!("{func}() takes no keyword arguments")));
+            return Err(PyTypeError::new_err(format!(
+                "{func}() takes no keyword arguments"
+            )));
         }
         match self.positional.len() {
             0 => Ok(()),
-            n => Err(PyTypeError::new_err(format!("{func}() takes no arguments ({n} given)"))),
+            n => Err(PyTypeError::new_err(format!(
+                "{func}() takes no arguments ({n} given)"
+            ))),
         }
     }
 
     /// Exactly one positional argument, like a `METH_O` function.
     pub fn one(&self, func: &str) -> PyResult<&'a Obj<'py>> {
         if !self.values.is_empty() {
-            return Err(PyTypeError::new_err(format!("{func}() takes no keyword arguments")));
+            return Err(PyTypeError::new_err(format!(
+                "{func}() takes no keyword arguments"
+            )));
         }
         match self.positional {
             [arg] => Ok(arg),
@@ -212,7 +483,21 @@ impl<'a, 'py> Args<'a, 'py> {
         if self.values.is_empty() {
             return Ok(());
         }
-        Err(PyTypeError::new_err(format!("{func}() takes no keyword arguments")))
+        Err(PyTypeError::new_err(format!(
+            "{func}() takes no keyword arguments"
+        )))
+    }
+}
+
+/// How CPython refers to a function in messages.
+struct CalledFunction<'a>(&'a str);
+
+impl std::fmt::Display for CalledFunction<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.0.rsplit('.').next() {
+            None | Some("") => f.write_str("function"),
+            Some(name) => write!(f, "{name}()"),
+        }
     }
 }
 
@@ -243,7 +528,9 @@ fn wrong_positional_count(func: &str, required: usize, max: usize, given: usize)
     PyTypeError::new_err(if required == max {
         format!("{func}() takes {max} positional arguments but {given} {verb} given")
     } else {
-        format!("{func}() takes from {required} to {max} positional arguments but {given} {verb} given")
+        format!(
+            "{func}() takes from {required} to {max} positional arguments but {given} {verb} given"
+        )
     })
 }
 
@@ -258,7 +545,12 @@ pub struct OwnedArgs<'py> {
 impl<'py> OwnedArgs<'py> {
     pub fn new(args: &Bound<'py, PyTuple>, kwargs: Option<&Bound<'py, PyDict>>) -> OwnedArgs<'py> {
         let (names, values) = kwargs.map(|d| d.iter().unzip()).unwrap_or_default();
-        OwnedArgs { py: args.py(), positional: args.iter().collect(), values, names }
+        OwnedArgs {
+            py: args.py(),
+            positional: args.iter().collect(),
+            values,
+            names,
+        }
     }
 
     /// # Safety
@@ -271,12 +563,18 @@ impl<'py> OwnedArgs<'py> {
         // SAFETY: guaranteed by the caller.
         unsafe {
             let args = Borrowed::from_ptr(py, args).cast_unchecked::<PyTuple>();
-            let kwargs = Borrowed::from_ptr_or_opt(py, kwargs).map(|k| k.cast_unchecked::<PyDict>());
+            let kwargs =
+                Borrowed::from_ptr_or_opt(py, kwargs).map(|k| k.cast_unchecked::<PyDict>());
             OwnedArgs::new(&args, kwargs.as_deref())
         }
     }
 
     pub fn as_args(&self) -> Args<'_, 'py> {
-        Args { py: self.py, positional: &self.positional, values: &self.values, names: &self.names }
+        Args {
+            py: self.py,
+            positional: &self.positional,
+            values: &self.values,
+            names: &self.names,
+        }
     }
 }

@@ -104,6 +104,14 @@ loops are `Kernel` functions, looked up by ufunc name and type string through
 `loops::get`; loops that can fail or are parametric are `StridedLoop`s that receive
 a `LoopCtx`.
 
+Calls have two steps, so that the host can give up its lock in between if
+`needs_host` allows that. `exec::prepare` finds the method (`dispatch`, `resolvers`),
+converts Python scalars to the loop's dtypes and matches core dimensions.
+`Prepared::run` chooses the inner loop (`Loop`, NumPy's `get_strided_loop`) and calls
+it on the operands directly, or through an `NdIter` that broadcasts and casts.
+`reduce`, `accumulate` and `at` work the same way. `resolve` only tells which dtypes a
+call would have.
+
 ## Extension (`crates/rustynumpy-python`)
 
 One shared library, `rustynumpy/_rust`, with one submodule object per native module

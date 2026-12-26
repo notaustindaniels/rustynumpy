@@ -5,11 +5,11 @@ use crate::prelude::*;
 use crate::scalar::{self, DatetimeScalarObject};
 use crate::support::warn_with;
 use pyo3::exceptions::*;
-use pyo3::types::{PyDate, PyDateTime, PyDelta, PyFloat, PyInt};
+use pyo3::types::{PyDate, PyDateTime, PyDelta, PyInt};
 use rustynumpy::datetime::calendar::DatetimeStruct;
 use rustynumpy::datetime::env::{Environment, LocalTime};
 use rustynumpy::datetime::error::{DatetimeError, DatetimeWarning, ExceptionClass, WarningClass};
-use rustynumpy::datetime::meta::DatetimeMetaData;
+use rustynumpy::datetime::meta::{self as kernel_meta, DatetimeMetaData};
 use rustynumpy::datetime::pyfields::{self, PyDatetimeValue, PyTimedeltaValue, TimeObject};
 use rustynumpy::datetime::unit;
 use rustynumpy::dtype::{DatetimeMeta, DatetimeUnit};
@@ -18,7 +18,8 @@ pub use rustynumpy::datetime::error::TimeKind;
 
 /// The kernel's form of a dtype's metadata.
 pub fn to_kernel(meta: DatetimeMeta) -> DatetimeMetaData {
-    let unit = unit::DatetimeUnit::from_raw(meta.unit as i32).expect("both enums number the units alike");
+    let unit =
+        unit::DatetimeUnit::from_raw(meta.unit as i32).expect("both enums number the units alike");
     DatetimeMetaData::new(unit, meta.num)
 }
 
@@ -75,7 +76,9 @@ impl Environment for PythonEnvironment<'_> {
         unsafe {
             let mut tm: libc::tm = std::mem::zeroed();
             if libc::localtime_r(&seconds, &mut tm).is_null() {
-                return Err(DatetimeError::LocalTime { function: "localtime_r" });
+                return Err(DatetimeError::LocalTime {
+                    function: "localtime_r",
+                });
             }
             Ok(LocalTime {
                 year: i64::from(tm.tm_year) + 1900,
@@ -104,16 +107,19 @@ pub fn to_pyerr(err: DatetimeError) -> PyErr {
     let message = err.to_string();
     match err.exception() {
         ExceptionClass::TypeError => PyTypeError::new_err(message),
-        ExceptionClass::ValueError | ExceptionClass::UnicodeEncodeError | ExceptionClass::UnicodeDecodeError => {
-            PyValueError::new_err(message)
-        }
+        ExceptionClass::ValueError
+        | ExceptionClass::UnicodeEncodeError
+        | ExceptionClass::UnicodeDecodeError => PyValueError::new_err(message),
         ExceptionClass::OverflowError => PyOverflowError::new_err(message),
         ExceptionClass::OSError => PyOSError::new_err(message),
         _ => PyRuntimeError::new_err(message),
     }
 }
 
-fn int_attr<T: for<'a> FromPyObject<'a, 'a, Error = PyErr>>(obj: &Obj<'_>, name: &str) -> PyResult<T> {
+fn int_attr<T: for<'a> FromPyObject<'a, 'a, Error = PyErr>>(
+    obj: &Obj<'_>,
+    name: &str,
+) -> PyResult<T> {
     obj.getattr(name)?.extract::<T>()
 }
 
@@ -129,13 +135,19 @@ fn has_attrs(obj: &Obj<'_>, names: &[&str]) -> PyResult<bool> {
 /// Reads the attributes of a `date` or `datetime`, or of anything that has them
 /// (`NpyDatetime_ConvertPyDateTimeToDatetimeStruct`). `None` for other objects;
 /// the bool tells whether there is a time.
-pub fn read_date<'py>(obj: &Obj<'py>, apply_tzinfo: bool) -> PyResult<Option<(DatetimeStruct, bool)>> {
+pub fn read_date<'py>(
+    obj: &Obj<'py>,
+    apply_tzinfo: bool,
+) -> PyResult<Option<(DatetimeStruct, bool)>> {
     if !has_attrs(obj, &["year", "month", "day"])? {
         return Ok(None);
     }
-    let mut dts =
-        pyfields::pydate_to_datetimestruct(int_attr(obj, "year")?, int_attr(obj, "month")?, int_attr(obj, "day")?)
-            .map_err(to_pyerr)?;
+    let mut dts = pyfields::pydate_to_datetimestruct(
+        int_attr(obj, "year")?,
+        int_attr(obj, "month")?,
+        int_attr(obj, "day")?,
+    )
+    .map_err(to_pyerr)?;
     if !has_attrs(obj, &["hour", "minute", "second", "microsecond"])? {
         return Ok(Some((dts, false)));
     }
@@ -151,7 +163,11 @@ pub fn read_date<'py>(obj: &Obj<'py>, apply_tzinfo: bool) -> PyResult<Option<(Da
         let tzinfo = obj.getattr("tzinfo")?;
         if !tzinfo.is_none() {
             let warning = DatetimeWarning::Timezone;
-            warn_with(obj.py().get_type::<PyUserWarning>().as_any(), warning.message(), 1)?;
+            warn_with(
+                obj.py().get_type::<PyUserWarning>().as_any(),
+                warning.message(),
+                1,
+            )?;
             let offset = tzinfo.call_method1("utcoffset", (obj,))?;
             let seconds = offset.call_method0("total_seconds")?.extract::<f64>()?;
             pyfields::apply_utcoffset(&mut dts, seconds as i32);
@@ -202,7 +218,9 @@ pub fn with_time_object<R>(
                 ffi::PyUnicode_FromEncodedObject(obj.as_ptr(), std::ptr::null(), std::ptr::null()),
             )?
         };
-        return f(&TimeObject::Text(text.cast::<PyString>()?.to_str()?.as_bytes()));
+        return f(&TimeObject::Text(
+            text.cast::<PyString>()?.to_str()?.as_bytes(),
+        ));
     }
     if obj.is_instance_of::<PyInt>() {
         return f(&TimeObject::Integer(obj.extract::<i64>().ok()));
@@ -228,7 +246,11 @@ pub fn with_time_object<R>(
     match kind {
         TimeKind::Datetime => {
             if let Some((dts, has_time)) = read_date(obj, true)? {
-                return f(&if has_time { TimeObject::PyDatetime(dts) } else { TimeObject::PyDate(dts) });
+                return f(&if has_time {
+                    TimeObject::PyDatetime(dts)
+                } else {
+                    TimeObject::PyDate(dts)
+                });
             }
         }
         TimeKind::Timedelta => {
@@ -264,8 +286,12 @@ pub fn from_object(
         let meta = meta.map(to_kernel);
         let casting = kernel_casting(casting);
         let result = match kind {
-            TimeKind::Datetime => pyfields::convert_pyobject_to_datetime(meta, input, casting, &mut env),
-            TimeKind::Timedelta => pyfields::convert_pyobject_to_timedelta(meta, input, casting, &mut env),
+            TimeKind::Datetime => {
+                pyfields::convert_pyobject_to_datetime(meta, input, casting, &mut env)
+            }
+            TimeKind::Timedelta => {
+                pyfields::convert_pyobject_to_timedelta(meta, input, casting, &mut env)
+            }
         };
         let (meta, value) = env.finish(result)?;
         Ok((from_kernel(meta), value))
@@ -283,13 +309,21 @@ pub fn discover_meta(obj: &Obj<'_>, kind: TimeKind) -> PyResult<DatetimeMeta> {
             TimeKind::Datetime => {
                 pyfields::find_object_datetime64_meta(&DatetimeMetaData::GENERIC, input, &mut env)
             }
-            TimeKind::Timedelta => pyfields::find_object_timedelta64_meta(&DatetimeMetaData::GENERIC, input),
+            TimeKind::Timedelta => {
+                pyfields::find_object_timedelta64_meta(&DatetimeMetaData::GENERIC, input)
+            }
         };
-        std::mem::replace(&mut env, PythonEnvironment::new(py)).finish(result).map(from_kernel)
+        std::mem::replace(&mut env, PythonEnvironment::new(py))
+            .finish(result)
+            .map(from_kernel)
     };
     if scalar_kind(obj).is_some() {
         let (meta, value) = scalar_parts(obj);
-        return find(&time_object(scalar_kind(obj).expect("just checked"), meta, value));
+        return find(&time_object(
+            scalar_kind(obj).expect("just checked"),
+            meta,
+            value,
+        ));
     }
     match kind {
         TimeKind::Datetime => {
@@ -303,43 +337,136 @@ pub fn discover_meta(obj: &Obj<'_>, kind: TimeKind) -> PyResult<DatetimeMeta> {
                 Ok(DatetimeMeta::GENERIC)
             }
         }
-        TimeKind::Timedelta if obj.is_instance_of::<PyDelta>() => {
-            find(&TimeObject::PyTimedelta { days: 0, seconds: 0, microseconds: 0 })
-        }
+        TimeKind::Timedelta if obj.is_instance_of::<PyDelta>() => find(&TimeObject::PyTimedelta {
+            days: 0,
+            seconds: 0,
+            microseconds: 0,
+        }),
         TimeKind::Timedelta => Ok(DatetimeMeta::GENERIC),
     }
 }
 
+/// The coarsest unit in which both units are whole numbers, as it is chosen for
+/// arrays of datetime strings.
+pub fn finer(a: DatetimeMeta, b: DatetimeMeta) -> PyResult<DatetimeMeta> {
+    kernel_meta::compute_datetime_metadata_greatest_common_divisor(
+        &to_kernel(a),
+        &to_kernel(b),
+        false,
+        false,
+    )
+    .map(from_kernel)
+    .map_err(to_pyerr)
+}
+
 /// The Python object for a value: `None`, an `int` or something from the
 /// `datetime` module.
-pub fn to_object(py: Python<'_>, kind: TimeKind, meta: DatetimeMeta, value: i64) -> PyResult<Obj<'_>> {
+pub fn to_object(
+    py: Python<'_>,
+    kind: TimeKind,
+    meta: DatetimeMeta,
+    value: i64,
+) -> PyResult<Obj<'_>> {
     let meta = to_kernel(meta);
     match kind {
-        TimeKind::Datetime => match pyfields::convert_datetime_to_pyobject(&meta, value).map_err(to_pyerr)? {
-            PyDatetimeValue::None => Ok(py.None().into_bound(py)),
-            PyDatetimeValue::Int(v) => Ok(v.into_pyobject(py)?.into_any()),
-            PyDatetimeValue::Date { year, month, day } => {
-                Ok(PyDate::new(py, year, month as u8, day as u8)?.into_any())
+        TimeKind::Datetime => {
+            match pyfields::convert_datetime_to_pyobject(&meta, value).map_err(to_pyerr)? {
+                PyDatetimeValue::None => Ok(py.None().into_bound(py)),
+                PyDatetimeValue::Int(v) => Ok(v.into_pyobject(py)?.into_any()),
+                PyDatetimeValue::Date { year, month, day } => {
+                    Ok(PyDate::new(py, year, month as u8, day as u8)?.into_any())
+                }
+                PyDatetimeValue::Datetime {
+                    year,
+                    month,
+                    day,
+                    hour,
+                    minute,
+                    second,
+                    microsecond,
+                } => Ok(PyDateTime::new(
+                    py,
+                    year,
+                    month as u8,
+                    day as u8,
+                    hour as u8,
+                    minute as u8,
+                    second as u8,
+                    microsecond as u32,
+                    None,
+                )?
+                .into_any()),
             }
-            PyDatetimeValue::Datetime { year, month, day, hour, minute, second, microsecond } => Ok(PyDateTime::new(
-                py,
-                year,
-                month as u8,
-                day as u8,
-                hour as u8,
-                minute as u8,
-                second as u8,
-                microsecond as u32,
-                None,
-            )?
-            .into_any()),
-        },
-        TimeKind::Timedelta => match pyfields::convert_timedelta_to_pyobject(&meta, value).map_err(to_pyerr)? {
-            PyTimedeltaValue::None => Ok(py.None().into_bound(py)),
-            PyTimedeltaValue::Int(v) => Ok(v.into_pyobject(py)?.into_any()),
-            PyTimedeltaValue::Timedelta { days, seconds, microseconds } => {
-                Ok(PyDelta::new(py, days, seconds, microseconds, true)?.into_any())
+        }
+        TimeKind::Timedelta => {
+            match pyfields::convert_timedelta_to_pyobject(&meta, value).map_err(to_pyerr)? {
+                PyTimedeltaValue::None => Ok(py.None().into_bound(py)),
+                PyTimedeltaValue::Int(v) => Ok(v.into_pyobject(py)?.into_any()),
+                PyTimedeltaValue::Timedelta {
+                    days,
+                    seconds,
+                    microseconds,
+                } => Ok(PyDelta::new(py, days, seconds, microseconds, true)?.into_any()),
             }
-        },
+        }
     }
+}
+
+/// The unit in a `(unit, num, den, event)` tuple
+/// (`convert_datetime_metadata_tuple_to_datetime_metadata`).
+pub fn meta_from_tuple(obj: &Obj<'_>, from_pickle: bool) -> PyResult<DatetimeMeta> {
+    let Ok(tuple) = obj.cast::<PyTuple>() else {
+        return Err(to_pyerr(DatetimeError::MetadataNotTuple {
+            repr: obj.repr()?.to_string_lossy().into_owned(),
+        }));
+    };
+    let size = tuple.len();
+    if !(2..=4).contains(&size) {
+        return Err(to_pyerr(DatetimeError::MetadataTupleSize));
+    }
+    let unit = tuple.get_item(0)?;
+    let unit = match unit.cast::<PyBytes>() {
+        Ok(bytes) => String::from_utf8(bytes.as_bytes().to_vec())?,
+        Err(_) => unit.cast::<PyString>()?.to_str()?.to_owned(),
+    };
+    let unit = kernel_meta::parse_datetime_unit_from_string(unit.as_bytes()).map_err(to_pyerr)?;
+    let num = tuple.get_item(1)?.extract::<i64>()?;
+    let mut den = None;
+    if size == 3 {
+        return Err(to_pyerr(DatetimeError::MetadataTupleEvent));
+    }
+    if size == 4 {
+        let event = tuple.get_item(3)?;
+        if from_pickle {
+            if !event.eq(1)? {
+                let mut env = PythonEnvironment::new(obj.py());
+                let warned = env.warn(DatetimeWarning::PickledEvent);
+                env.finish(warned)?;
+            }
+        } else if !event.is_none() {
+            return Err(to_pyerr(DatetimeError::MetadataTupleEventNotNone));
+        }
+        den = Some(tuple.get_item(2)?.extract::<i64>()?);
+    }
+    kernel_meta::convert_datetime_metadata_tuple(unit, num, den)
+        .map(from_kernel)
+        .map_err(to_pyerr)
+}
+
+/// A unit given as `"ns"`, `"[25s]"` or a tuple
+/// (`convert_pyobject_to_datetime_metadata`).
+pub fn meta_from_object(obj: &Obj<'_>) -> PyResult<DatetimeMeta> {
+    if obj.is_instance_of::<PyTuple>() {
+        return meta_from_tuple(obj, false);
+    }
+    let text = if let Ok(bytes) = obj.cast::<PyBytes>() {
+        String::from_utf8(bytes.as_bytes().to_vec())?
+    } else if let Ok(text) = obj.cast::<PyString>() {
+        text.to_str()?.to_owned()
+    } else {
+        return Err(to_pyerr(DatetimeError::InvalidMetadataObject));
+    };
+    kernel_meta::convert_string_to_datetime_metadata(text.as_bytes())
+        .map(from_kernel)
+        .map_err(to_pyerr)
 }

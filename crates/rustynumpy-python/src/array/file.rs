@@ -1,0 +1,567 @@
+//! Arrays in files and in text: `tofile`, `fromfile` and `fromstring` (`convert.c`,
+//! `ctors.c`, `npy_3kcompat.h`).
+
+use super::ctors::{Layout, Options, allocate};
+use super::element;
+use super::shape::resize_memory;
+use crate::descr::construct::optional_descr;
+use crate::function_override::honour_like;
+use crate::prelude::*;
+use crate::support::convert::{text_arg, with_bytes};
+use crate::support::detach_if;
+use libc::{FILE, SEEK_CUR, SEEK_END, SEEK_SET, off_t};
+use pyo3::exceptions::{PyOSError, PyTypeError, PyValueError};
+use rustynumpy::dtype::ItemFlags;
+use rustynumpy::format::error::Error as TextError;
+use rustynumpy::format::parse::fromstring::{
+    LongDouble, LongLong, TextNumber, ULongLong, from_file, from_string,
+};
+use rustynumpy::format::parse::numpyos::ByteStream;
+use rustynumpy::math::{c64, c128, f16};
+use std::cell::Cell;
+use std::ffi::{CStr, c_int, c_long, c_ulong};
+use std::ptr::null_mut;
+
+/// A C stream of its own for the file behind a Python file object. The Python object
+/// does not notice what happens to it before [`close`](Self::close).
+struct Stream<'py> {
+    file: Obj<'py>,
+    handle: Cell<*mut FILE>,
+    /// The position of the file descriptor before anything happened.
+    start: off_t,
+}
+
+/// The file descriptor of a Python file object.
+fn descriptor(file: &Obj<'_>) -> PyResult<c_int> {
+    // SAFETY: a plain call.
+    match unsafe { ffi::PyObject_AsFileDescriptor(file.as_ptr()) } {
+        -1 => Err(PyErr::fetch(file.py())),
+        fd => Ok(fd),
+    }
+}
+
+/// File objects without a buffer need not have a position.
+fn is_unbuffered(file: &Obj<'_>) -> PyResult<bool> {
+    file.is_instance(imported_from!(file.py(), "io", "RawIOBase")?)
+}
+
+impl<'py> Stream<'py> {
+    /// `npy_PyFile_Dup2`
+    fn open(file: &Obj<'py>, mode: &CStr) -> PyResult<Stream<'py>> {
+        let py = file.py();
+        // What Python has not written yet comes first.
+        file.call_method0(intern!(py, "flush"))?;
+        let fd = descriptor(file)?;
+        let os = py.import("os")?;
+        let copy = os.call_method1("dup", (fd,))?;
+        // SAFETY: a plain call.
+        let copy = unsafe { ffi::PyNumber_AsSsize_t(copy.as_ptr(), ffi::PyExc_OSError) };
+        if copy == -1
+            && let Some(err) = PyErr::take(py)
+        {
+            return Err(err);
+        }
+        let Ok(copy) = c_int::try_from(copy) else {
+            return Err(PyOSError::new_err("Getting an 'int' from os.dup() failed"));
+        };
+        // SAFETY: the stream takes over the new descriptor.
+        let handle = unsafe { libc::fdopen(copy, mode.as_ptr()) };
+        if handle.is_null() {
+            if let Err(err) = os.call_method1("close", (copy,)) {
+                err.write_unraisable(py, None);
+            }
+            return Err(PyOSError::new_err(
+                "Getting a FILE* from a Python file object via _fdopen failed. If you built NumPy, you \
+                 probably linked with the wrong debug/release runtime",
+            ));
+        }
+        // SAFETY: an open stream.
+        let start = unsafe { libc::ftello(handle) };
+        let stream = Stream {
+            file: file.clone(),
+            handle: Cell::new(handle),
+            start,
+        };
+        if start == -1 {
+            return match is_unbuffered(file)? {
+                true => Ok(stream),
+                false => Err(PyOSError::new_err("obtaining file position failed")),
+            };
+        }
+        let position: off_t = file.call_method0(intern!(py, "tell"))?.extract()?;
+        if !stream.seek(position, SEEK_SET) {
+            return Err(PyOSError::new_err("seeking file failed"));
+        }
+        Ok(stream)
+    }
+
+    fn seek(&self, offset: off_t, origin: c_int) -> bool {
+        // SAFETY: an open stream.
+        unsafe { libc::fseeko(self.handle.get(), offset, origin) == 0 }
+    }
+
+    /// The position in the file, if it has one.
+    fn position(&self) -> Option<off_t> {
+        // SAFETY: an open stream.
+        let position = unsafe { libc::ftello(self.handle.get()) };
+        (position != -1).then_some(position)
+    }
+
+    /// Moves the Python file object to where the stream is
+    /// (`npy_PyFile_DupClose2`).
+    fn close(self) -> PyResult<()> {
+        let position = self.position();
+        // SAFETY: an open stream that is not used again.
+        unsafe { libc::fclose(self.handle.replace(null_mut())) };
+        // Python expects its descriptor to be where it was before.
+        let fd = descriptor(&self.file)?;
+        // SAFETY: a plain call.
+        if unsafe { libc::lseek(fd, self.start, SEEK_SET) } == -1 {
+            return match is_unbuffered(&self.file)? {
+                true => Ok(()),
+                false => Err(PyOSError::new_err("seeking file failed")),
+            };
+        }
+        let position =
+            position.ok_or_else(|| PyOSError::new_err("obtaining file position failed"))?;
+        self.file
+            .call_method1(intern!(self.file.py(), "seek"), (position, 0))?;
+        Ok(())
+    }
+
+    /// `size` items of `itemsize` bytes. Returns how many were read.
+    ///
+    /// # Safety
+    /// There must be room for them.
+    unsafe fn read(&self, data: *mut u8, itemsize: usize, size: usize) -> usize {
+        // SAFETY: guaranteed by the caller.
+        unsafe { libc::fread(data.cast(), itemsize, size, self.handle.get()) }
+    }
+
+    /// Returns how many items were written.
+    fn write(&self, bytes: &[u8], itemsize: usize) -> usize {
+        // SAFETY: a valid slice.
+        unsafe {
+            libc::fwrite(
+                bytes.as_ptr().cast(),
+                itemsize,
+                bytes.len() / itemsize,
+                self.handle.get(),
+            )
+        }
+    }
+}
+
+impl Drop for Stream<'_> {
+    fn drop(&mut self) {
+        let handle = self.handle.get();
+        if !handle.is_null() {
+            // SAFETY: an open stream that is not used again.
+            unsafe { libc::fclose(handle) };
+        }
+    }
+}
+
+/// Reads single bytes from a stream.
+struct Bytes(*mut FILE);
+
+impl ByteStream for Bytes {
+    fn getc(&mut self) -> Option<u8> {
+        // SAFETY: an open stream. `EOF` is negative.
+        u8::try_from(unsafe { libc::fgetc(self.0) }).ok()
+    }
+
+    fn ungetc(&mut self, byte: u8) {
+        // SAFETY: an open stream.
+        unsafe { libc::ungetc(byte.into(), self.0) };
+    }
+}
+
+/// The result of an operation and of the clean-up after it
+/// (`npy_PyErr_ChainExceptions`).
+fn chain<T>(py: Python<'_>, result: PyResult<T>, cleanup: PyResult<()>) -> PyResult<T> {
+    match (result, cleanup) {
+        (result, Ok(())) => result,
+        (Ok(_), Err(err)) => Err(err),
+        (Err(first), Err(second)) => {
+            // SAFETY: takes over the reference to the first exception.
+            unsafe {
+                ffi::PyException_SetContext(
+                    second.value(py).as_ptr(),
+                    first.into_value(py).into_ptr(),
+                )
+            };
+            Err(second)
+        }
+    }
+}
+
+/// Calls `action` with a stream for a file, which may be given by its name.
+fn with_stream<'py, T>(
+    file: &Obj<'py>,
+    mode: &CStr,
+    action: impl FnOnce(&Stream<'py>) -> PyResult<T>,
+) -> PyResult<T> {
+    let py = file.py();
+    let use_file = |file: &Obj<'py>| {
+        let stream = Stream::open(file, mode)?;
+        let result = action(&stream);
+        chain(py, result, stream.close())
+    };
+    if !file.is_instance_of::<PyBytes>() && !file.is_instance_of::<PyString>() {
+        return use_file(file);
+    }
+    let file =
+        imported_from!(py, "builtins", "open")?.call1((file, mode.to_str().expect("ASCII")))?;
+    let result = use_file(&file);
+    chain(
+        py,
+        result,
+        file.call_method0(intern!(py, "close")).map(drop),
+    )
+}
+
+/// The name of a file that is given as path object (`NpyPath_PathlikeToFspath`).
+fn fspath<'py>(file: &Obj<'py>) -> PyResult<Obj<'py>> {
+    let py = file.py();
+    if file.is_instance(imported_from!(py, "os", "PathLike")?)? {
+        imported_from!(py, "os", "fspath")?.call1((file,))
+    } else {
+        Ok(file.clone())
+    }
+}
+
+/// `ndarray.tofile(file, sep="", format="%s")`
+pub fn tofile<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
+    let ([file], [sep, format]) = args.parse_c("tofile", ["file"], ["sep", "format"])?;
+    let sep = sep.map_or(Ok(""), |sep| text_arg(sep, "tofile", 2))?;
+    let format = format.map_or(Ok(""), |format| text_arg(format, "tofile", 3))?;
+    with_stream(&fspath(file)?, c"wb", |stream| match sep {
+        "" => write_binary(slf, stream),
+        _ => write_text(slf, stream, sep, format),
+    })?;
+    Ok(slf.py().None().into_bound(slf.py()))
+}
+
+/// Finds out early if there is no room for a large file (`npy_fallocate`).
+#[cfg(target_os = "linux")]
+fn allocate_file(stream: &Stream<'_>, nbytes: usize) -> PyResult<()> {
+    if nbytes < 16 * 1024 * 1024 {
+        return Ok(());
+    }
+    let handle = stream.handle.get();
+    // SAFETY: an open stream.
+    let (failed, offset) = unsafe {
+        libc::fflush(handle);
+        let offset = libc::ftello(handle);
+        (
+            libc::fallocate(
+                libc::fileno(handle),
+                libc::FALLOC_FL_KEEP_SIZE,
+                offset,
+                nbytes as off_t,
+            ) == -1,
+            offset,
+        )
+    };
+    // Not all file systems can do that.
+    if failed && std::io::Error::last_os_error().raw_os_error() == Some(libc::ENOSPC) {
+        return Err(PyOSError::new_err(format!(
+            "Not enough free space to write {nbytes} bytes after offset {offset}"
+        )));
+    }
+    Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn allocate_file(_: &Stream<'_>, _: usize) -> PyResult<()> {
+    Ok(())
+}
+
+fn write_binary(array: &Arr<'_>, stream: &Stream<'_>) -> PyResult<()> {
+    let py = array.py();
+    if array.dtype().flags().contains(ItemFlags::LIST_PICKLE) {
+        return Err(PyOSError::new_err(
+            "cannot write object arrays to a file in binary mode",
+        ));
+    }
+    let (size, itemsize) = (array.size(), array.itemsize());
+    if itemsize == 0 || size == 0 {
+        return Ok(());
+    }
+    allocate_file(stream, size * itemsize)?;
+    if array.flags().contains(ArrayFlags::C_CONTIGUOUS) {
+        // SAFETY: the array is contiguous.
+        let bytes = unsafe { std::slice::from_raw_parts(array.data(), size * itemsize) };
+        let written = detach_if(py, true, || stream.write(bytes, itemsize));
+        if written < size {
+            return Err(PyOSError::new_err(format!(
+                "{size} requested and {written} written"
+            )));
+        }
+        return Ok(());
+    }
+    let mut index = 0;
+    element::for_each(&array.raw(), |item| {
+        // SAFETY: the address of an element.
+        let bytes = unsafe { std::slice::from_raw_parts(item, itemsize) };
+        if stream.write(bytes, itemsize) < 1 {
+            return Err(PyOSError::new_err(format!(
+                "problem writing element {index} to file"
+            )));
+        }
+        index += 1;
+        Ok(())
+    })
+}
+
+fn write_text(array: &Arr<'_>, stream: &Stream<'_>, sep: &str, format: &str) -> PyResult<()> {
+    let py = array.py();
+    let format = (!format.is_empty()).then(|| PyString::new(py, format));
+    let mut index = 0;
+    element::for_each(&array.raw(), |item| {
+        if index > 0 && stream.write(sep.as_bytes(), 1) < sep.len() {
+            return Err(PyOSError::new_err("problem writing separator to file"));
+        }
+        // SAFETY: the address of an element.
+        let item = unsafe { element::getitem_of(py, array.dtype(), item, Some(array))? };
+        let text = match &format {
+            None => item.str()?,
+            Some(format) => format.rem((item,))?.cast_into()?,
+        };
+        // SAFETY: returns a new reference or fails.
+        let text = unsafe {
+            let bytes = ffi::PyUnicode_AsASCIIString(text.as_ptr());
+            Bound::from_owned_ptr_or_err(py, bytes)?.cast_into_unchecked::<PyBytes>()
+        };
+        let bytes = text.as_bytes();
+        if !bytes.is_empty() && stream.write(bytes, 1) < bytes.len() {
+            return Err(PyOSError::new_err(format!(
+                "problem writing element {index} to file"
+            )));
+        }
+        index += 1;
+        Ok(())
+    })
+}
+
+/// Reads numbers from text.
+trait Source {
+    fn read<T: TextNumber>(
+        &mut self,
+        separator: &[u8],
+        count: Option<usize>,
+    ) -> Result<Vec<T>, TextError>;
+}
+
+impl Source for &[u8] {
+    fn read<T: TextNumber>(
+        &mut self,
+        separator: &[u8],
+        count: Option<usize>,
+    ) -> Result<Vec<T>, TextError> {
+        from_string(self, separator, count)
+    }
+}
+
+impl Source for Bytes {
+    fn read<T: TextNumber>(
+        &mut self,
+        separator: &[u8],
+        count: Option<usize>,
+    ) -> Result<Vec<T>, TextError> {
+        from_file(self, separator, count)
+    }
+}
+
+/// `array_from_text`. If there are fewer numbers than requested, the rest of the
+/// array is zero.
+///
+/// Like in NumPy, the numbers are in native byte order, whatever the dtype says.
+fn read_text<'py>(
+    py: Python<'py>,
+    mut source: impl Source,
+    dtype: &DType,
+    count: Option<usize>,
+    separator: &str,
+) -> PyResult<(Arr<'py>, usize)> {
+    macro_rules! read {
+        ($type:ty) => {{
+            let separator = separator.as_bytes();
+            let items = detach_if(py, true, || source.read::<$type>(separator, count));
+            let items = items.map_err(|err| PyValueError::new_err(err.message().to_string()))?;
+            let size = count.unwrap_or(items.len()) as isize;
+            let array = allocate(
+                py,
+                dtype,
+                &[size],
+                Layout::C,
+                Options {
+                    zeroed: true,
+                    ..Options::default()
+                },
+            )?;
+            debug_assert_eq!(size_of::<$type>(), dtype.itemsize());
+            // SAFETY: the types have the same representation, and the array is
+            // contiguous, although it need not be aligned.
+            unsafe {
+                let bytes = items.len() * size_of::<$type>();
+                std::ptr::copy_nonoverlapping(items.as_ptr().cast::<u8>(), array.data(), bytes);
+            }
+            Ok((array, items.len()))
+        }};
+    }
+    match dtype.num() {
+        TypeNum::Bool => read!(bool),
+        TypeNum::Byte => read!(i8),
+        TypeNum::UByte => read!(u8),
+        TypeNum::Short => read!(i16),
+        TypeNum::UShort => read!(u16),
+        TypeNum::Int => read!(i32),
+        TypeNum::UInt => read!(u32),
+        TypeNum::Long => read!(c_long),
+        TypeNum::ULong => read!(c_ulong),
+        TypeNum::LongLong | TypeNum::Datetime | TypeNum::Timedelta => read!(LongLong),
+        TypeNum::ULongLong => read!(ULongLong),
+        TypeNum::Half => read!(f16),
+        TypeNum::Float => read!(f32),
+        TypeNum::Double => read!(f64),
+        TypeNum::LongDouble => read!(LongDouble),
+        TypeNum::CFloat => read!(c64),
+        TypeNum::CDouble | TypeNum::CLongDouble => read!(c128),
+        _ => unreachable!("the caller has checked the dtype"),
+    }
+}
+
+/// Whether there is a syntax for the elements. Times are only read from strings.
+fn has_text(dtype: &DType, times: bool) -> bool {
+    dtype.num().is_number() || dtype.num() == TypeNum::Bool || (times && dtype.num().is_datetime())
+}
+
+/// `np.fromstring(string, dtype=float, count=-1, *, sep, like=None)`
+pub fn fromstring<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
+    let ([string], [dtype, count, sep, like]) =
+        args.parse_c("fromstring", ["string"], ["dtype", "count", "sep", "$like"])?;
+    with_bytes(string, "fromstring", 1, |text| {
+        let descr = optional_descr(dtype)?;
+        let count = count.map_or(Ok(-1), |count| count.extract::<isize>())?;
+        let sep = sep.map_or(Ok(""), |sep| text_arg(sep, "fromstring", 4))?;
+        honour_like!("fromstring", like, args);
+        if sep.is_empty() {
+            return Err(PyValueError::new_err(
+                "The binary mode of fromstring is removed, use frombuffer instead",
+            ));
+        }
+        let descr = descr.unwrap_or_else(|| PyDescr::builtin(py, TypeNum::Double));
+        let dtype = descr.dtype();
+        if dtype.has_refs() {
+            return Err(PyValueError::new_err(
+                "Cannot create an object array from a string",
+            ));
+        }
+        if dtype.itemsize() == 0 {
+            return Err(PyValueError::new_err("zero-valued itemsize"));
+        }
+        if !has_text(dtype, true) {
+            return Err(PyValueError::new_err(
+                "don't know how to read character strings with that array type",
+            ));
+        }
+        let (array, _) = read_text(py, text, dtype, usize::try_from(count).ok(), sep)?;
+        Ok(array.into_any())
+    })
+}
+
+/// `np.fromfile(file, dtype=float, count=-1, sep="", offset=0, *, like=None)`
+pub fn fromfile<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
+    let ([file], [dtype, count, sep, offset, like]) = args.parse_c(
+        "fromfile",
+        ["file"],
+        ["dtype", "count", "sep", "offset", "$like"],
+    )?;
+    let descr = optional_descr(dtype)?;
+    let count = count.map_or(Ok(-1), |count| count.extract::<isize>())?;
+    let sep = sep.map_or(Ok(""), |sep| text_arg(sep, "fromfile", 4))?;
+    let offset = offset.map_or(Ok(0), |offset| offset.extract::<off_t>())?;
+    honour_like!("fromfile", like, args);
+    let file = fspath(file)?;
+    if offset != 0 && !sep.is_empty() {
+        return Err(PyTypeError::new_err(
+            "'offset' argument only permitted for binary files",
+        ));
+    }
+    let descr = descr.unwrap_or_else(|| PyDescr::builtin(py, TypeNum::Double));
+    let array = with_stream(&file, c"rb", |stream| {
+        if !stream.seek(offset, SEEK_CUR) {
+            // SAFETY: sets an exception for the error of the call before.
+            unsafe { ffi::PyErr_SetFromErrno(ffi::PyExc_OSError) };
+            return Err(PyErr::fetch(py));
+        }
+        read_file(py, stream, descr.dtype(), count, sep)
+    })?;
+    Ok(array.into_any())
+}
+
+/// `PyArray_FromFile`
+fn read_file<'py>(
+    py: Python<'py>,
+    stream: &Stream<'py>,
+    dtype: &DType,
+    count: isize,
+    sep: &str,
+) -> PyResult<Arr<'py>> {
+    if dtype.has_refs() {
+        return Err(PyValueError::new_err("Cannot read into object array"));
+    }
+    if dtype.itemsize() == 0 {
+        let options = Options {
+            allow_empty_string: true,
+            ..Options::default()
+        };
+        return allocate(py, dtype, &[count], Layout::C, options);
+    }
+    let requested = usize::try_from(count).ok();
+    let (array, found) = if sep.is_empty() {
+        read_binary(py, stream, dtype, requested)?
+    } else if has_text(dtype, false) {
+        read_text(py, Bytes(stream.handle.get()), dtype, requested, sep)?
+    } else {
+        return Err(PyValueError::new_err(
+            "Unable to read character files of that array type",
+        ));
+    };
+    if requested.is_some_and(|requested| found < requested) {
+        let mut shape = Dims::from_slice(array.dims());
+        shape[0] = found as isize;
+        resize_memory(&array, &shape, false)?;
+    }
+    Ok(array)
+}
+
+/// `array_fromfile_binary`
+fn read_binary<'py>(
+    py: Python<'py>,
+    stream: &Stream<'py>,
+    dtype: &DType,
+    count: Option<usize>,
+) -> PyResult<(Arr<'py>, usize)> {
+    let itemsize = dtype.itemsize();
+    let count = match count {
+        Some(count) => count,
+        None => {
+            let remaining = || {
+                let start = stream.position()?;
+                let end = stream.seek(0, SEEK_END).then(|| stream.position())??;
+                stream.seek(start, SEEK_SET).then_some(end - start)
+            };
+            let remaining =
+                remaining().ok_or_else(|| PyOSError::new_err("could not seek in file"))?;
+            usize::try_from(remaining).unwrap_or(0) / itemsize
+        }
+    };
+    let array = allocate(py, dtype, &[count as isize], Layout::C, Options::default())?;
+    let data = array.data();
+    // SAFETY: a new array of this size.
+    let found = detach_if(py, true, || unsafe { stream.read(data, itemsize, count) });
+    Ok((array, found))
+}

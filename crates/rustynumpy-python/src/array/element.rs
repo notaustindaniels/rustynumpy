@@ -3,6 +3,7 @@
 
 use super::{NewArray, assign, new_array};
 use crate::datetime::convert::{self as time, TimeKind};
+use crate::descr::user::Hooks;
 use crate::prelude::*;
 use crate::scalar;
 use crate::support::runtime_warning;
@@ -12,6 +13,7 @@ use rustynumpy::dtype::Detail;
 use rustynumpy::format::parse::numpyos::ascii_strtold;
 use rustynumpy::math::fpstatus::FpFlags;
 use rustynumpy::math::{c64, c128, f16};
+use rustynumpy::raw::StridedLoop;
 use rustynumpy::vstring::{self, Missing, VString, VStringInfo};
 use rustynumpy::{dims, errstate, match_numeric, transfer};
 use std::ffi::{c_long, c_ulong};
@@ -24,6 +26,22 @@ fn swap_unit(num: TypeNum) -> usize {
         num if num.is_complex() => num.itemsize() / 2,
         num => num.itemsize().max(1),
     }
+}
+
+/// Calls `visit` with the address of each element in C order until it fails.
+pub fn for_each(array: &RawArray, mut visit: impl FnMut(*mut u8) -> PyResult<()>) -> PyResult<()> {
+    let mut failure = None;
+    let ops = [(array.data, &array.strides[..])];
+    let _ = StridedLoop::new_c_order(&array.shape, ops).for_each(|[data], [stride], n| {
+        for i in 0..n as isize {
+            if let Err(err) = visit(data.wrapping_offset(i * stride)) {
+                failure = Some(err);
+                return Err(Error::value(""));
+            }
+        }
+        Ok(())
+    });
+    failure.map_or(Ok(()), Err)
 }
 
 /// Reads a numeric element of any alignment and byte order.
@@ -99,7 +117,8 @@ pub unsafe fn getitem_of<'py>(
             }
             TypeNum::Object => {
                 let ptr = data.cast::<*mut ffi::PyObject>().read_unaligned();
-                Ok(Bound::from_borrowed_ptr_or_opt(py, ptr).unwrap_or_else(|| py.None().into_bound(py)))
+                Ok(Bound::from_borrowed_ptr_or_opt(py, ptr)
+                    .unwrap_or_else(|| py.None().into_bound(py)))
             }
             TypeNum::String => {
                 let bytes = std::slice::from_raw_parts(data, dtype.itemsize());
@@ -107,7 +126,10 @@ pub unsafe fn getitem_of<'py>(
             }
             TypeNum::Unicode => {
                 let mut chars: SmallVec<[u32; 32]> = SmallVec::from_elem(0, dtype.itemsize() / 4);
-                let bytes = std::slice::from_raw_parts_mut(chars.as_mut_ptr().cast::<u8>(), dtype.itemsize());
+                let bytes = std::slice::from_raw_parts_mut(
+                    chars.as_mut_ptr().cast::<u8>(),
+                    dtype.itemsize(),
+                );
                 std::ptr::copy_nonoverlapping(data, bytes.as_mut_ptr(), bytes.len());
                 if dtype.is_swapped() {
                     transfer::swap_bytes(bytes, 4);
@@ -116,28 +138,44 @@ pub unsafe fn getitem_of<'py>(
                 let kind = ffi::PyUnicode_4BYTE_KIND as _;
                 Bound::from_owned_ptr_or_err(
                     py,
-                    ffi::PyUnicode_FromKindAndData(kind, chars.as_ptr().cast(), chars.len() as isize),
+                    ffi::PyUnicode_FromKindAndData(
+                        kind,
+                        chars.as_ptr().cast(),
+                        chars.len() as isize,
+                    ),
                 )
             }
             TypeNum::VString => vstring_object(py, dtype, &vstring::load(data)),
             TypeNum::Void => void_object(py, dtype, data, owner),
             TypeNum::Datetime | TypeNum::Timedelta => {
                 let kind = time_kind(dtype);
-                let meta = dtype.datetime_meta().unwrap_or(rustynumpy::dtype::DatetimeMeta::GENERIC);
+                let meta = dtype
+                    .datetime_meta()
+                    .unwrap_or(rustynumpy::dtype::DatetimeMeta::GENERIC);
                 time::to_object(py, kind, meta, load(dtype, data))
             }
-            num => match_numeric!(num, T => load::<T>(dtype, data).to_python(py), _ => unreachable!()),
+            TypeNum::User(class) => (Hooks::of(class).getitem)(py, dtype, data),
+            num => {
+                match_numeric!(num, T => load::<T>(dtype, data).to_python(py), _ => unreachable!())
+            }
         }
     }
 }
 
 fn time_kind(dtype: &DType) -> TimeKind {
-    if dtype.num() == TypeNum::Datetime { TimeKind::Datetime } else { TimeKind::Timedelta }
+    if dtype.num() == TypeNum::Datetime {
+        TimeKind::Datetime
+    } else {
+        TimeKind::Timedelta
+    }
 }
 
 /// Strips the trailing zeros that fill up fixed-width strings.
 pub fn trim_zeros<T: Copy + Default + PartialEq>(text: &[T]) -> &[T] {
-    let n = text.iter().rposition(|c| *c != T::default()).map_or(0, |i| i + 1);
+    let n = text
+        .iter()
+        .rposition(|c| *c != T::default())
+        .map_or(0, |i| i + 1);
     &text[..n]
 }
 
@@ -145,7 +183,11 @@ pub fn trim_zeros<T: Copy + Default + PartialEq>(text: &[T]) -> &[T] {
 ///
 /// # Safety
 /// `item` must be a valid element of `dtype`.
-unsafe fn vstring_object<'py>(py: Python<'py>, dtype: &DType, item: &VString) -> PyResult<Obj<'py>> {
+unsafe fn vstring_object<'py>(
+    py: Python<'py>,
+    dtype: &DType,
+    item: &VString,
+) -> PyResult<Obj<'py>> {
     // SAFETY: guaranteed by the caller.
     if let Some(text) = unsafe { item.as_bytes() } {
         // SAFETY: a valid buffer; the interpreter checks the encoding.
@@ -156,22 +198,26 @@ unsafe fn vstring_object<'py>(py: Python<'py>, dtype: &DType, item: &VString) ->
             )
         };
     }
-    Ok(match dtype.vstring_info().and_then(|info| na_object(py, info)) {
-        Some(na) => na,
-        None => PyString::new(py, "").into_any(),
-    })
+    Ok(
+        match dtype.vstring_info().and_then(|info| na_object(py, info)) {
+            Some(na) => na,
+            None => PyString::new(py, "").into_any(),
+        },
+    )
 }
 
 /// The `na_object` a `StringDType` was created with.
 pub fn na_object<'py>(py: Python<'py>, info: &VStringInfo) -> Option<Obj<'py>> {
-    let object = match info.missing() {
-        Missing::None => return None,
-        Missing::NanLike(object) | Missing::Other(object) => object,
-        Missing::Str { object: Some(object), .. } => object,
-        Missing::Str { value, object: None } => return Some(PyString::new(py, value).into_any()),
-    };
-    // SAFETY: host objects of this process are Python objects.
-    Some(unsafe { Bound::from_borrowed_ptr(py, object.as_ptr().cast()) })
+    if let Some(object) = info.missing().object() {
+        // SAFETY: host objects of this process are Python objects.
+        return Some(unsafe { Bound::from_borrowed_ptr(py, object.as_ptr().cast()) });
+    }
+    match info.missing() {
+        Missing::None => None,
+        Missing::Str { value, .. } => Some(PyString::new(py, value).into_any()),
+        // Made by Rust code, which has no NaN object to give.
+        _ => Some(PyFloat::new(py, f64::NAN).into_any()),
+    }
 }
 
 unsafe fn void_object<'py>(
@@ -194,7 +240,10 @@ unsafe fn void_object<'py>(
                 let descr = PyDescr::from_dtype(py, base);
                 let strides = dims::c_strides(shape, base.itemsize() as isize);
                 let writeable = owner.is_some_and(|a| a.flags().contains(ArrayFlags::WRITEABLE));
-                let mut how = NewArray { base: owner.map(|a| a.as_any().clone()), ..NewArray::default() };
+                let mut how = NewArray {
+                    base: owner.map(|a| a.as_any().clone()),
+                    ..NewArray::default()
+                };
                 how.flags.set(ArrayFlags::WRITEABLE, writeable);
                 let view = new_array(&descr, shape, &strides, data.cast_mut(), how)?;
                 if owner.is_some() {
@@ -203,7 +252,9 @@ unsafe fn void_object<'py>(
                 let copy = transfer::to_new(&view.raw(), base, Order::Keep).or_raise()?;
                 Ok(PyArray::from_allocated(py, copy)?.into_any())
             }
-            _ => Ok(PyBytes::new(py, std::slice::from_raw_parts(data, dtype.itemsize())).into_any()),
+            _ => {
+                Ok(PyBytes::new(py, std::slice::from_raw_parts(data, dtype.itemsize())).into_any())
+            }
         }
     }
 }
@@ -238,7 +289,10 @@ int_item!(i8 u8 i16 u16 i32 u32 i64 u64);
 #[cold]
 pub fn out_of_bounds(value: &Obj<'_>, num: TypeNum) -> PyResult<PyErr> {
     let text = value.repr()?;
-    Ok(PyOverflowError::new_err(format!("Python integer {text} out of bounds for {}", DType::builtin_ref(num))))
+    Ok(PyOverflowError::new_err(format!(
+        "Python integer {text} out of bounds for {}",
+        DType::builtin_ref(num)
+    )))
 }
 
 /// `int(obj)`
@@ -263,7 +317,9 @@ fn c_integer(obj: &Obj<'_>, num: TypeNum) -> PyResult<(i128, bool)> {
         let unsigned = match num {
             TypeNum::ULongLong => i128::from(ffi::PyLong_AsUnsignedLongLong(ptr)),
             TypeNum::UInt | TypeNum::ULong => ffi::PyLong_AsUnsignedLong(ptr) as c_ulong as i128,
-            TypeNum::LongLong => return Ok((checked(i128::from(ffi::PyLong_AsLongLong(ptr)))?, false)),
+            TypeNum::LongLong => {
+                return Ok((checked(i128::from(ffi::PyLong_AsLongLong(ptr)))?, false));
+            }
             _ => return Ok((checked(ffi::PyLong_AsLong(ptr) as c_long as i128)?, false)),
         };
         if ffi::PyErr_Occurred().is_null() {
@@ -344,7 +400,11 @@ fn as_c128(obj: &Obj<'_>) -> PyResult<c128> {
     let parsed;
     let obj = if is_bytes || obj.is_instance_of::<PyString>() {
         // `PyComplex_AsCComplex` does not take strings, the constructor does.
-        let text = if is_bytes { decode(obj, c"utf-8")? } else { obj.clone() };
+        let text = if is_bytes {
+            decode(obj, c"utf-8")?
+        } else {
+            obj.clone()
+        };
         parsed = py.get_type::<PyComplex>().call1((text,))?;
         &parsed
     } else {
@@ -368,7 +428,9 @@ impl Item for c64 {
     fn from_python(obj: &Obj<'_>, _num: TypeNum) -> PyResult<c64> {
         let wide = as_c128(obj)?;
         let value = c64::new(wide.re as f32, wide.im as f32);
-        if (value.re.is_infinite() && !wide.re.is_infinite()) || (value.im.is_infinite() && !wide.im.is_infinite()) {
+        if (value.re.is_infinite() && !wide.re.is_infinite())
+            || (value.im.is_infinite() && !wide.im.is_infinite())
+        {
             errstate::report("cast", FpFlags::OVERFLOW).or_raise()?;
         }
         Ok(value)
@@ -406,7 +468,10 @@ pub fn is_0d_array(obj: &Obj<'_>) -> bool {
 fn is_sequence(obj: &Obj<'_>) -> bool {
     // SAFETY: a live object.
     let sequence = unsafe { ffi::PySequence_Check(obj.as_ptr()) != 0 };
-    sequence && !obj.is_instance_of::<PyBytes>() && !obj.is_instance_of::<PyString>() && !is_0d_array(obj)
+    sequence
+        && !obj.is_instance_of::<PyBytes>()
+        && !obj.is_instance_of::<PyString>()
+        && !is_0d_array(obj)
 }
 
 /// Stores an object into an element, converting it like the dtype's scalar type
@@ -454,6 +519,7 @@ pub unsafe fn setitem(dtype: &DType, obj: &Obj<'_>, data: *mut u8) -> PyResult<(
                 store(dtype, value, data);
                 Ok(())
             }
+            TypeNum::User(class) => (Hooks::of(class).setitem)(dtype, obj, data),
             num => match_numeric!(num, T => {
                 // Scalars of the same type skip the detour through Python.
                 let value = if num.is_inexact() && scalar::typenum_of(obj) == Some(num) {
@@ -505,8 +571,14 @@ fn as_long_double(obj: &Obj<'_>) -> PyResult<f64> {
         Ok((parsed.len > 0 && parsed.len == text.len()).then_some(parsed.value))
     };
     if obj.is_instance_of::<PyInt>() && !obj.is_instance_of::<PyBool>() {
-        let digits = py.get_type::<PyInt>().call_method1("__repr__", (obj,))?.str()?;
-        let value = parse(digits.to_str()?, "overflow encountered in conversion from python long")?;
+        let digits = py
+            .get_type::<PyInt>()
+            .call_method1("__repr__", (obj,))?
+            .str()?;
+        let value = parse(
+            digits.to_str()?,
+            "overflow encountered in conversion from python long",
+        )?;
         return Ok(value.expect("digits are a number"));
     }
     let text = if obj.is_instance_of::<PyBytes>() {
@@ -527,7 +599,9 @@ unsafe fn set_bytes(dtype: &DType, obj: &Obj<'_>, data: *mut u8) -> PyResult<()>
         return unsafe { retry_with_scalar(dtype, obj, data) };
     }
     if is_sequence(obj) && !is_memoryview(obj) {
-        return Err(PyValueError::new_err("setting an array element with a sequence"));
+        return Err(PyValueError::new_err(
+            "setting an array element with a sequence",
+        ));
     }
     // SAFETY: all calls get live objects; the copy stays within the element.
     unsafe {
@@ -535,7 +609,11 @@ unsafe fn set_bytes(dtype: &DType, obj: &Obj<'_>, data: *mut u8) -> PyResult<()>
         let text = if obj.is_instance_of::<PyBytes>() || is_memoryview(obj) {
             Bound::from_owned_ptr_or_err(py, ffi::PyObject_Bytes(obj.as_ptr()))?
         } else {
-            let text = if obj.is_instance_of::<PyString>() { obj.clone() } else { obj.str()?.into_any() };
+            let text = if obj.is_instance_of::<PyString>() {
+                obj.clone()
+            } else {
+                obj.str()?.into_any()
+            };
             Bound::from_owned_ptr_or_err(py, ffi::PyUnicode_AsASCIIString(text.as_ptr()))?
         };
         let bytes = text.cast::<PyBytes>()?.as_bytes();
@@ -557,9 +635,15 @@ unsafe fn set_unicode(dtype: &DType, obj: &Obj<'_>, data: *mut u8) -> PyResult<(
         return unsafe { retry_with_scalar(dtype, obj, data) };
     }
     if is_sequence(obj) {
-        return Err(PyValueError::new_err("setting an array element with a sequence"));
+        return Err(PyValueError::new_err(
+            "setting an array element with a sequence",
+        ));
     }
-    let text = if obj.is_instance_of::<PyBytes>() { decode(obj, c"ASCII")? } else { obj.str()?.into_any() };
+    let text = if obj.is_instance_of::<PyBytes>() {
+        decode(obj, c"ASCII")?
+    } else {
+        obj.str()?.into_any()
+    };
     // SAFETY: `chars` has room for the string or its beginning, and the copy
     // stays within the element.
     unsafe {
@@ -569,7 +653,9 @@ unsafe fn set_unicode(dtype: &DType, obj: &Obj<'_>, data: *mut u8) -> PyResult<(
         }
         let room = dtype.itemsize() / 4;
         let mut chars: SmallVec<[u32; 32]> = SmallVec::from_elem(0, (len as usize).max(room));
-        if ffi::PyUnicode_AsUCS4(text.as_ptr(), chars.as_mut_ptr(), chars.len() as isize, 0).is_null() {
+        if ffi::PyUnicode_AsUCS4(text.as_ptr(), chars.as_mut_ptr(), chars.len() as isize, 0)
+            .is_null()
+        {
             return Err(PyErr::fetch(obj.py()));
         }
         if dtype.is_swapped() {
@@ -600,7 +686,9 @@ pub fn is_missing_value(obj: &Obj<'_>, na: &Obj<'_>) -> PyResult<bool> {
 pub fn string_data<'py>(obj: &Obj<'py>, coerce: bool) -> PyResult<Bound<'py, PyString>> {
     if let Ok(text) = obj.cast::<PyString>() {
         // SAFETY: a str; subclasses are converted to plain strings.
-        let exact = unsafe { Bound::from_owned_ptr_or_err(obj.py(), ffi::PyUnicode_FromObject(text.as_ptr()))? };
+        let exact = unsafe {
+            Bound::from_owned_ptr_or_err(obj.py(), ffi::PyUnicode_FromObject(text.as_ptr()))?
+        };
         return Ok(exact.cast_into::<PyString>()?);
     }
     if !coerce {
@@ -633,9 +721,12 @@ unsafe fn set_void(dtype: &DType, obj: &Obj<'_>, data: *mut u8) -> PyResult<()> 
             Detail::Struct { fields, .. } => {
                 if let Ok(array) = obj.cast::<PyArray>() {
                     if array.size() != 1 {
-                        return Err(PyValueError::new_err("setting an array element with a sequence."));
+                        return Err(PyValueError::new_err(
+                            "setting an array element with a sequence.",
+                        ));
                     }
-                    return transfer::cast_element(array.dtype(), array.data(), dtype, data).or_raise();
+                    return transfer::cast_element(array.dtype(), array.data(), dtype, data)
+                        .or_raise();
                 }
                 if scalar::typenum_of(obj) == Some(TypeNum::Void) {
                     let from = scalar::api::descr_of(obj)?;

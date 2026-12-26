@@ -11,12 +11,12 @@ pub use rustynumpy::flags::{ArrayFlags, Casting, Order};
 pub use rustynumpy::raw::RawArray;
 pub use smallvec::SmallVec;
 
-pub use crate::array::{ArrayMethods, PyArray};
+pub use crate::array::{ArrayMethods, PyArray, Raw};
 pub use crate::descr::{DescrMethods, PyDescr};
 pub use crate::support::{Args, OrRaise};
 // Macros are only visible within the crate.
 pub(crate) use crate::support::slots::{functions, getset, methods, slot};
-pub(crate) use crate::support::{imported, imported_from, package, qualified};
+pub(crate) use crate::support::{full_name, imported, imported_from, package, qualified};
 
 /// Any Python object.
 pub type Obj<'py> = Bound<'py, PyAny>;

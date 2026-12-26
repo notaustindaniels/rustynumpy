@@ -9,7 +9,9 @@ static BOOLS: PyOnceLock<[Py<PyAny>; 2]> = PyOnceLock::new();
 
 /// `np.True_` or `np.False_`, the only two instances of `np.bool`.
 pub fn bool_singleton(py: Python<'_>, value: bool) -> Obj<'_> {
-    BOOLS.get(py).expect("created at import")[value as usize].bind(py).clone()
+    BOOLS.get(py).expect("created at import")[value as usize]
+        .bind(py)
+        .clone()
 }
 
 unsafe fn generic_dealloc(_py: Python<'_>, ptr: *mut ffi::PyObject) {
@@ -43,7 +45,9 @@ unsafe fn unicode_dealloc(_py: Python<'_>, ptr: *mut ffi::PyObject) {
         let obj = ptr.cast::<UnicodeScalarObject>();
         ffi::PyMem_Free((*obj).obval.cast());
         ffi::PyMem_Free((*obj).buffer_fmt.cast());
-        ((*(&raw mut ffi::PyUnicode_Type)).tp_dealloc.expect("str has tp_dealloc"))(ptr);
+        ((*(&raw mut ffi::PyUnicode_Type))
+            .tp_dealloc
+            .expect("str has tp_dealloc"))(ptr);
     }
 }
 
@@ -55,7 +59,8 @@ fn basicsize(num: TypeNum) -> usize {
         TypeNum::Void => size_of::<VoidScalarObject>(),
         TypeNum::Object => size_of::<ObjectScalarObject>(),
         TypeNum::String => 0, // inherited from bytes
-        _ => (size_of::<ffi::PyObject>() + num.itemsize()).next_multiple_of(align_of::<ffi::PyObject>()),
+        _ => (size_of::<ffi::PyObject>() + num.itemsize())
+            .next_multiple_of(align_of::<ffi::PyObject>()),
     }
 }
 
@@ -97,7 +102,11 @@ pub(super) fn init(py: Python<'_>) -> PyResult<()> {
                 t.tp_base = base.as_ptr();
                 // `flexible` is the one abstract type that cannot be subclassed.
                 t.tp_flags = Py_TPFLAGS_DEFAULT
-                    | if std::ptr::eq(ty, &FLEXIBLE) { 0 } else { Py_TPFLAGS_BASETYPE };
+                    | if std::ptr::eq(ty, &FLEXIBLE) {
+                        0
+                    } else {
+                        Py_TPFLAGS_BASETYPE
+                    };
                 if std::ptr::eq(ty, &NUMBER) {
                     t.tp_methods = methods::number_methods();
                 } else if std::ptr::eq(ty, &INTEGER) {
@@ -137,13 +146,22 @@ pub(super) fn init(py: Python<'_>) -> PyResult<()> {
             };
             ty.ready(py, name.as_ptr().cast(), basicsize(num), |t| {
                 t.tp_flags = Py_TPFLAGS_DEFAULT | Py_TPFLAGS_BASETYPE;
-                t.tp_base = if num.is_string() { python_base } else { base.as_ptr() };
+                t.tp_base = if num.is_string() {
+                    python_base
+                } else {
+                    base.as_ptr()
+                };
                 t.tp_bases = bases;
                 t.tp_new = Some(new::slot_for(num));
                 t.tp_hash = methods::hash_slot(num);
                 t.tp_repr = methods::repr_slot(num);
                 t.tp_str = methods::str_slot(num);
-                t.tp_richcompare = Some(slot!(richcompare PyAny, methods::richcompare));
+                t.tp_richcompare = Some(math::richcompare_for(num));
+                if num.is_string() {
+                    // Strings behave like those of Python.
+                    t.tp_hash = (*python_base).tp_hash;
+                    t.tp_richcompare = (*python_base).tp_richcompare;
+                }
                 t.tp_methods = methods::methods_for(num);
                 match num {
                     TypeNum::Void => {
@@ -158,7 +176,9 @@ pub(super) fn init(py: Python<'_>) -> PyResult<()> {
                 t.tp_as_number = math::table_for(num);
                 if num != TypeNum::String {
                     t.tp_as_buffer = leak_table([ffi::PyBufferProcs {
-                        bf_getbuffer: Some(slot!(getbuffer PyAny, crate::array::buffer::scalar_getbuffer)),
+                        bf_getbuffer: Some(
+                            slot!(getbuffer PyAny, crate::array::buffer::scalar_getbuffer),
+                        ),
                         bf_releasebuffer: None,
                     }]);
                 }
@@ -167,7 +187,7 @@ pub(super) fn init(py: Python<'_>) -> PyResult<()> {
         // The two bools are created once, bypassing `np.bool.__new__`.
         BOOLS.get_or_try_init(py, || -> PyResult<_> {
             let make = |value: u8| -> PyResult<Py<PyAny>> {
-                let ty = TYPES[TypeNum::Bool as usize].as_ptr();
+                let ty = builtin_type(TypeNum::Bool).as_ptr();
                 let ptr = ffi::PyType_GenericAlloc(ty, 0);
                 let obj = Bound::from_owned_ptr_or_err(py, ptr)?;
                 (*ptr.cast::<ScalarObject<u8>>()).obval = value;

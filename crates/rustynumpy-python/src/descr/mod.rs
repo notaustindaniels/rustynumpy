@@ -7,13 +7,17 @@
 pub mod construct;
 pub mod meta;
 pub mod methods;
+pub mod user;
 
 use crate::prelude::*;
-use crate::scalar;
+use crate::support::docs::document;
 use crate::support::{StaticType, leak_table};
-use rustynumpy::dtype::{DTypeClass, Detail};
+use crate::{docs, scalar};
+use pyo3::exceptions::PyTypeError;
+use rustynumpy::dtype::{DTypeClass, Detail, Field, ItemFlags};
 use std::ffi::{c_char, c_int, c_void};
 use std::mem::ManuallyDrop;
+use user::Hooks;
 
 /// A `dtype` instance. Everything up to `c_metadata` mirrors NumPy's
 /// `_PyArray_LegacyDescr`, which C code reads directly.
@@ -51,7 +55,9 @@ pub struct DTypeMetaObject {
     pub type_num: c_int,
     pub scalar_type: *mut ffi::PyTypeObject,
     pub flags: u64,
-    dt_slots: *mut c_void,
+    /// The engine's name for the class, or null for abstract classes. NumPy has a table of
+    /// functions here (`dt_slots`).
+    class: *const DTypeClass,
     reserved: [*mut c_void; 3],
 }
 
@@ -93,6 +99,11 @@ pub struct HostData {
     pub typeobj: Option<Py<PyType>>,
     /// The `metadata` dict.
     pub metadata: Option<Py<PyAny>>,
+    /// `np.dtype('c')`, which is `S1` with another type character.
+    pub is_char: bool,
+    /// Lends its fields to a dtype that is not `void`, as in
+    /// `np.dtype(('i8', [('lo', 'i4'), ('hi', 'i4')]))`.
+    pub union_fields: Option<DType>,
 }
 
 impl HostData {
@@ -100,25 +111,34 @@ impl HostData {
         dtype.ext()?.downcast_ref()
     }
 
+    pub fn duplicate(&self, py: Python<'_>) -> HostData {
+        HostData {
+            typeobj: self.typeobj.as_ref().map(|t| t.clone_ref(py)),
+            metadata: self.metadata.as_ref().map(|m| m.clone_ref(py)),
+            is_char: self.is_char,
+            union_fields: self.union_fields.clone(),
+        }
+    }
+
     /// Attaches this data to a dtype, or removes any if there is none.
     pub fn attach(self, dtype: &DType) -> DType {
-        let empty = self.typeobj.is_none() && self.metadata.is_none();
-        dtype.with_ext(if empty { None } else { Some(std::sync::Arc::new(self)) })
-    }
-}
-
-/// The index of a type number in [`CLASSES`] and `TypeNum::ALL`.
-fn position(num: TypeNum) -> usize {
-    match num {
-        TypeNum::VString => TypeNum::ALL.len() - 1,
-        num => num as usize,
+        let empty = self.typeobj.is_none()
+            && self.metadata.is_none()
+            && !self.is_char
+            && self.union_fields.is_none();
+        dtype.with_ext(if empty {
+            None
+        } else {
+            Some(std::sync::Arc::new(self))
+        })
     }
 }
 
 /// The storage of a dtype class.
 pub fn class_storage(class: DTypeClass) -> &'static StaticType<DTypeMetaObject> {
     match class {
-        DTypeClass::Num(num) => &CLASSES[position(num)],
+        DTypeClass::Num(TypeNum::User(class)) => Hooks::of(class).class,
+        DTypeClass::Num(num) => &CLASSES[num.index().expect("a builtin type")],
         DTypeClass::PyInt => &PYTHON_CLASSES[0],
         DTypeClass::PyFloat => &PYTHON_CLASSES[1],
         DTypeClass::PyComplex => &PYTHON_CLASSES[2],
@@ -133,12 +153,52 @@ pub fn class_object<'py>(py: Python<'py>, class: DTypeClass) -> Bound<'py, PyTyp
 /// The engine's name for a Python dtype class. `None` for `np.dtype` itself, the
 /// abstract classes, and anything that is not a dtype class.
 pub fn class_of_object(ty: &Obj<'_>) -> Option<DTypeClass> {
-    let ptr = ty.as_ptr().cast::<ffi::PyTypeObject>();
-    let find = |list: &'static [StaticType<DTypeMetaObject>]| list.iter().position(|c| c.as_ptr() == ptr);
-    if let Some(i) = find(&CLASSES) {
-        return Some(DTypeClass::Num(TypeNum::ALL[i]));
+    if !is_dtype_class(ty) {
+        return None;
     }
-    find(&PYTHON_CLASSES).map(|i| [DTypeClass::PyInt, DTypeClass::PyFloat, DTypeClass::PyComplex][i])
+    let ty = ty.as_ptr().cast::<DTypeMetaObject>();
+    // SAFETY: all instances of the metaclass are made here, as Python code can neither create
+    // nor subclass them. The pointer is null or lives forever.
+    unsafe { (*ty).class.as_ref().copied() }
+}
+
+/// A class that only stands for the classes derived from it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum AbstractClass {
+    Integer,
+    Float,
+    Complex,
+}
+
+impl AbstractClass {
+    /// `None` if `ty` is no abstract class, or `np.dtype` itself.
+    pub fn from_object(ty: &Obj<'_>) -> Option<AbstractClass> {
+        [Self::Integer, Self::Float, Self::Complex]
+            .into_iter()
+            .find(|class| class.storage().as_ptr().cast() == ty.as_ptr())
+    }
+
+    fn storage(self) -> &'static StaticType<DTypeMetaObject> {
+        &ABSTRACT_CLASSES[self as usize]
+    }
+
+    pub fn object<'py>(self, py: Python<'py>) -> Bound<'py, PyType> {
+        self.storage().bind(py)
+    }
+
+    /// The dtype for values of `dtype` that are cast to this class, which is the same if it is an
+    /// instance (`PyArray_CastDescrToDType`).
+    pub fn adapt(self, py: Python<'_>, dtype: &DType) -> PyResult<DType> {
+        let own = class_storage(DTypeClass::Num(dtype.num())).as_ptr();
+        // SAFETY: both classes are complete.
+        if unsafe { ffi::PyType_IsSubtype(own, self.storage().as_ptr()) } != 0 {
+            return Ok(dtype.clone());
+        }
+        Err(PyTypeError::new_err(format!(
+            "cannot cast dtype {dtype} to {}.",
+            self.object(py).str()?.to_string_lossy()
+        )))
+    }
 }
 
 /// Whether an object is a dtype class (an instance of `_DTypeMeta`).
@@ -189,17 +249,36 @@ unsafe fn sync_fields(py: Python<'_>, obj: *mut DescrObject) {
             Some(ty) => ty.as_ptr().cast(),
             None => scalar::type_for(dtype.num()),
         };
-        ffi::Py_INCREF(typeobj.cast());
+        ffi::Py_XINCREF(typeobj.cast());
         ffi::Py_XDECREF(std::mem::replace(&mut (*obj).typeobj, typeobj).cast());
-        let metadata = host.and_then(|h| h.metadata.as_ref()).map_or(std::ptr::null_mut(), |m| m.clone_ref(py).into_ptr());
+        let metadata = host
+            .and_then(|h| h.metadata.as_ref())
+            .map_or(std::ptr::null_mut(), |m| m.clone_ref(py).into_ptr());
         ffi::Py_XDECREF(std::mem::replace(&mut (*obj).metadata, metadata));
         ffi::Py_XDECREF(std::mem::replace(&mut (*obj).fields, std::ptr::null_mut()));
         ffi::Py_XDECREF(std::mem::replace(&mut (*obj).names, std::ptr::null_mut()));
         (*obj).kind = dtype.kind();
-        (*obj).type_char = dtype.num().char();
+        (*obj).type_char = if host.is_some_and(|h| h.is_char) {
+            b'c'
+        } else {
+            dtype.char()
+        };
         (*obj).byteorder = dtype.byteorder().char();
-        (*obj).type_num = dtype.num() as c_int;
-        (*obj).flags = dtype.flags().0;
+        (*obj).type_num = dtype.num().number();
+        // NumPy goes through Python objects to look at the fields; the engine
+        // does not, but the flag is visible.
+        (*obj).flags = match dtype.detail() {
+            Detail::Struct { .. } => dtype.flags().with(ItemFlags::NEEDS_PYAPI).0,
+            Detail::VString(_) => {
+                let accessors = ItemFlags::USE_GETITEM | ItemFlags::USE_SETITEM;
+                dtype
+                    .flags()
+                    .without(ItemFlags::NEEDS_PYAPI)
+                    .with(accessors)
+                    .0
+            }
+            _ => dtype.flags().0,
+        };
         (*obj).elsize = dtype.itemsize() as isize;
         (*obj).alignment = dtype.alignment() as isize;
         (*obj).hash = -1;
@@ -217,7 +296,8 @@ pub trait DescrMethods<'py> {
     /// assigned (`dtype.names = ...`). Arrays sharing the object follow along.
     fn replace_dtype(&self, dtype: DType);
 
-    /// The scalar type, `dtype.type`.
+    /// The scalar type, `dtype.type`. Must not be called for user-defined dtypes, which can be
+    /// without one.
     fn typeobj(&self) -> Bound<'py, PyType>;
 }
 
@@ -240,14 +320,20 @@ impl<'py> DescrMethods<'py> for Descr<'py> {
         unsafe {
             (*obj).inner.host_slot().set(std::ptr::null_mut());
             dtype.host_slot().set(obj.cast());
-            drop(ManuallyDrop::into_inner(std::mem::replace(&mut (*obj).inner, ManuallyDrop::new(dtype))));
+            drop(ManuallyDrop::into_inner(std::mem::replace(
+                &mut (*obj).inner,
+                ManuallyDrop::new(dtype),
+            )));
             sync_fields(self.py(), obj);
         }
     }
 
     fn typeobj(&self) -> Bound<'py, PyType> {
-        // SAFETY: set for the object's whole life.
-        unsafe { Bound::from_borrowed_ptr(self.py(), (*self.as_descr_ptr()).typeobj.cast()).cast_into_unchecked() }
+        // SAFETY: a type that the object owns.
+        unsafe {
+            Bound::from_borrowed_ptr(self.py(), (*self.as_descr_ptr()).typeobj.cast())
+                .cast_into_unchecked()
+        }
     }
 }
 
@@ -277,26 +363,32 @@ unsafe fn dealloc(_py: Python<'_>, ptr: *mut ffi::PyObject) {
 pub fn init(py: Python<'_>) -> PyResult<()> {
     // SAFETY: runs once per process; slots match the struct layouts.
     unsafe {
-        DTYPE_META.ready(py, qualified!("._DTypeMeta"), size_of::<DTypeMetaObject>(), |t| {
-            t.tp_base = &raw mut ffi::PyType_Type;
-            t.tp_new = Some(slot!(new meta::new));
-            t.tp_getset = getset!(PyType {
-                "_abstract" => meta::is_abstract;
-                "_legacy" => meta::is_legacy;
-                "_parametric" => meta::is_parametric;
-                "_is_numeric" => meta::is_numeric;
-            });
-            t.tp_members = leak_table([
-                ffi::PyMemberDef {
-                    name: c"type".as_ptr(),
-                    type_code: ffi::Py_T_OBJECT_EX,
-                    offset: std::mem::offset_of!(DTypeMetaObject, scalar_type) as isize,
-                    flags: ffi::Py_READONLY,
-                    doc: c"scalar type corresponding to the DType.".as_ptr(),
-                },
-                std::mem::zeroed(),
-            ]);
-        })?;
+        DTYPE_META.ready(
+            py,
+            qualified!("._DTypeMeta"),
+            size_of::<DTypeMetaObject>(),
+            |t| {
+                t.tp_base = &raw mut ffi::PyType_Type;
+                t.tp_doc = docs::DTYPE_META.as_ptr();
+                t.tp_new = Some(slot!(new meta::new));
+                t.tp_getset = getset!(PyType {
+                    "_abstract" => meta::is_abstract;
+                    "_legacy" => meta::is_legacy;
+                    "_parametric" => meta::is_parametric;
+                    "_is_numeric" => meta::is_numeric;
+                });
+                t.tp_members = leak_table([
+                    ffi::PyMemberDef {
+                        name: c"type".as_ptr(),
+                        type_code: ffi::_Py_T_OBJECT,
+                        offset: std::mem::offset_of!(DTypeMetaObject, scalar_type) as isize,
+                        flags: ffi::Py_READONLY,
+                        doc: c"scalar type corresponding to the DType.".as_ptr(),
+                    },
+                    std::mem::zeroed(),
+                ]);
+            },
+        )?;
         DESCR_TYPE.ready(py, qualified!(".dtype"), size_of::<DescrObject>(), |t| {
             t.ob_base.ob_base.ob_type = DTYPE_META.as_ptr();
             t.tp_flags |= ffi::Py_TPFLAGS_BASETYPE;
@@ -306,11 +398,12 @@ pub fn init(py: Python<'_>) -> PyResult<()> {
             t.tp_str = Some(slot!(unary PyDescr, methods::str));
             t.tp_hash = Some(slot!(hash PyDescr, methods::hash));
             t.tp_richcompare = Some(slot!(richcompare PyDescr, methods::richcompare));
-            t.tp_methods = methods!(PyDescr {
+            let methods = methods!(PyDescr {
                 "__reduce__" => methods::reduce,
                 "__setstate__" => methods::setstate,
                 "newbyteorder" => methods::newbyteorder,
             } class { "__class_getitem__" => methods::class_getitem });
+            t.tp_methods = document(methods, docs::DTYPE);
             t.tp_getset = getset!(PyDescr {
                 "type" => methods::type_;
                 "kind" => methods::kind;
@@ -352,7 +445,6 @@ pub fn init(py: Python<'_>) -> PyResult<()> {
         })?;
         (*DESCR_TYPE.as_struct_ptr()).type_num = -1;
         (*DESCR_TYPE.as_struct_ptr()).flags = DT_ABSTRACT;
-        (*DESCR_TYPE.as_struct_ptr()).scalar_type = scalar::GENERIC.as_ptr();
 
         let names = [
             qualified!(".dtypes._IntegerAbstractDType"),
@@ -360,15 +452,30 @@ pub fn init(py: Python<'_>) -> PyResult<()> {
             qualified!(".dtypes._ComplexAbstractDType"),
         ];
         for (class, name) in ABSTRACT_CLASSES.iter().zip(names) {
-            ready_class(py, class, name, DESCR_TYPE.as_ptr(), DT_ABSTRACT)?;
+            ready_class(py, class, None, name, DESCR_TYPE.as_ptr(), DT_ABSTRACT, |_| {})?;
         }
         let names = [
-            (qualified!(".dtypes._PyLongDType"), &raw mut ffi::PyLong_Type),
-            (qualified!(".dtypes._PyFloatDType"), &raw mut ffi::PyFloat_Type),
-            (qualified!(".dtypes._PyComplexDType"), &raw mut ffi::PyComplex_Type),
+            (
+                qualified!(".dtypes._PyLongDType"),
+                &raw mut ffi::PyLong_Type,
+            ),
+            (
+                qualified!(".dtypes._PyFloatDType"),
+                &raw mut ffi::PyFloat_Type,
+            ),
+            (
+                qualified!(".dtypes._PyComplexDType"),
+                &raw mut ffi::PyComplex_Type,
+            ),
+        ];
+        let own = [
+            DTypeClass::PyInt,
+            DTypeClass::PyFloat,
+            DTypeClass::PyComplex,
         ];
         for (i, (class, (name, scalar_type))) in PYTHON_CLASSES.iter().zip(names).enumerate() {
-            ready_class(py, class, name, ABSTRACT_CLASSES[i].as_ptr(), 0)?;
+            let base = ABSTRACT_CLASSES[i].as_ptr();
+            ready_class(py, class, Some(own[i]), name, base, 0, |_| {})?;
             (*class.as_struct_ptr()).scalar_type = scalar_type;
         }
         for (i, &num) in TypeNum::ALL.iter().enumerate() {
@@ -381,16 +488,28 @@ pub fn init(py: Python<'_>) -> PyResult<()> {
                 _ if num.is_complex() => ABSTRACT_CLASSES[2].as_ptr(),
                 _ => DESCR_TYPE.as_ptr(),
             };
-            let mut flags = if num == TypeNum::VString { 0 } else { DT_LEGACY };
+            let mut flags = if num == TypeNum::VString {
+                0
+            } else {
+                DT_LEGACY
+            };
             if num.is_flexible() || num.is_datetime() || num == TypeNum::VString {
                 flags |= DT_PARAMETRIC;
             }
             if num.is_number() || num.is_bool() {
                 flags |= DT_NUMERIC;
             }
-            ready_class(py, class, name.as_ptr().cast::<c_char>(), base, flags)?;
+            let name = name.as_ptr().cast::<c_char>();
+            ready_class(py, class, Some(DTypeClass::Num(num)), name, base, flags, |t| {
+                if num == TypeNum::VString {
+                    t.tp_getset = getset!(PyDescr {
+                        "na_object" => methods::na_object;
+                        "coerce" => methods::coerce;
+                    });
+                }
+            })?;
             let meta = class.as_struct_ptr();
-            (*meta).type_num = num as c_int;
+            (*meta).type_num = num.number();
             (*meta).scalar_type = scalar::type_for(num);
             if num != TypeNum::VString {
                 (*meta).singleton = PyDescr::builtin(py, num).into_ptr().cast();
@@ -400,27 +519,54 @@ pub fn init(py: Python<'_>) -> PyResult<()> {
     Ok(())
 }
 
+/// Creates a class of dtypes. `own` is its name in the engine, unless it is abstract, and `fill`
+/// sets additional slots.
+///
+/// # Safety
+/// Has to be called once for every class, with a ready base and a name that lives forever.
 unsafe fn ready_class(
     py: Python<'_>,
     class: &'static StaticType<DTypeMetaObject>,
+    own: Option<DTypeClass>,
     name: *const c_char,
     base: *mut ffi::PyTypeObject,
     flags: u64,
+    fill: impl FnOnce(&mut ffi::PyTypeObject),
 ) -> PyResult<()> {
-    // SAFETY: called once per class with a ready base.
+    // SAFETY: guaranteed by the caller.
     unsafe {
         class.ready(py, name, size_of::<DescrObject>(), |t| {
             t.ob_base.ob_base.ob_type = DTYPE_META.as_ptr();
             t.tp_base = base;
             t.tp_new = Some(slot!(new construct::class_new));
+            fill(t);
         })?;
-        (*class.as_struct_ptr()).type_num = -1;
-        (*class.as_struct_ptr()).flags = flags;
+        let meta = class.as_struct_ptr();
+        (*meta).type_num = -1;
+        (*meta).flags = flags;
+        if let Some(own) = own {
+            (*meta).class = Box::leak(Box::new(own));
+        }
     }
     Ok(())
 }
 
-/// Whether a dtype is structured, i.e. `dtype.names is not None`.
-pub fn has_fields(dtype: &DType) -> bool {
-    matches!(dtype.detail(), Detail::Struct { .. })
+/// The fields of a dtype, or `None` if `dtype.names is None`.
+pub fn fields(dtype: &DType) -> Option<&[Field]> {
+    match dtype.detail() {
+        Detail::Struct { fields } => Some(fields),
+        _ => fields(HostData::of(dtype)?.union_fields.as_ref()?),
+    }
+}
+
+/// `np.dtype('c')`: single bytes for which strings are sequences.
+pub fn is_char(dtype: &DType) -> bool {
+    HostData::of(dtype).is_some_and(|host| host.is_char)
+}
+
+/// Whether a class is one of `ctypes`' types.
+pub fn is_ctypes_type(ty: &Bound<'_, PyType>) -> PyResult<bool> {
+    imported!(ty.py(), "._core._internal", "npy_ctypes_check")?
+        .call1((ty,))?
+        .is_truthy()
 }

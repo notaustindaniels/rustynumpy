@@ -13,7 +13,11 @@ use rustynumpy::{refs, transfer};
 /// # Safety
 /// `data` must point to a valid element. If `base` is given it must keep `data`
 /// alive.
-pub unsafe fn from_memory<'py>(data: *const u8, descr: &Descr<'py>, base: Option<&Obj<'py>>) -> PyResult<Obj<'py>> {
+pub unsafe fn from_memory<'py>(
+    data: *const u8,
+    descr: &Descr<'py>,
+    base: Option<&Obj<'py>>,
+) -> PyResult<Obj<'py>> {
     let py = descr.py();
     let dtype = descr.dtype();
     let num = dtype.num();
@@ -21,7 +25,9 @@ pub unsafe fn from_memory<'py>(data: *const u8, descr: &Descr<'py>, base: Option
         // SAFETY: a bool element is one byte.
         TypeNum::Bool => return Ok(types::bool_singleton(py, unsafe { *data } != 0)),
         // SAFETY: guaranteed by the caller.
-        TypeNum::Object | TypeNum::VString => return unsafe { crate::array::element::getitem(py, dtype, data) },
+        TypeNum::Object | TypeNum::VString | TypeNum::User(_) => {
+            return unsafe { crate::array::element::getitem(py, dtype, data) };
+        }
         // SAFETY: guaranteed by the caller.
         TypeNum::Unicode => return unsafe { new_str(descr, data) },
         // SAFETY: guaranteed by the caller.
@@ -70,7 +76,11 @@ unsafe fn new_bytes<'py>(descr: &Descr<'py>, data: *const u8) -> PyResult<Obj<'p
     }
 }
 
-unsafe fn new_void<'py>(descr: &Descr<'py>, data: *const u8, base: Option<&Obj<'py>>) -> PyResult<Obj<'py>> {
+unsafe fn new_void<'py>(
+    descr: &Descr<'py>,
+    data: *const u8,
+    base: Option<&Obj<'py>>,
+) -> PyResult<Obj<'py>> {
     let py = descr.py();
     let dtype = descr.dtype();
     if let Detail::Subarray { .. } = dtype.detail() {
@@ -123,8 +133,12 @@ pub fn descr_of<'py>(obj: &Obj<'py>) -> PyResult<Descr<'py>> {
                 let descr = (*obj.as_ptr().cast::<VoidScalarObject>()).descr;
                 return Ok(Bound::from_borrowed_ptr(py, descr).cast_into_unchecked());
             }
-            TypeNum::Datetime => DType::datetime64((*obj.as_ptr().cast::<DatetimeScalarObject>()).obmeta),
-            TypeNum::Timedelta => DType::timedelta64((*obj.as_ptr().cast::<DatetimeScalarObject>()).obmeta),
+            TypeNum::Datetime => {
+                DType::datetime64((*obj.as_ptr().cast::<DatetimeScalarObject>()).obmeta)
+            }
+            TypeNum::Timedelta => {
+                DType::timedelta64((*obj.as_ptr().cast::<DatetimeScalarObject>()).obmeta)
+            }
             TypeNum::String => DType::bytes(ffi::PyBytes_Size(obj.as_ptr()) as usize),
             TypeNum::Unicode => DType::unicode(ffi::PyUnicode_GetLength(obj.as_ptr()) as usize),
             _ => DType::builtin(num),
@@ -143,7 +157,9 @@ pub unsafe fn write_value(obj: &Obj<'_>, dst: *mut u8) -> PyResult<()> {
     let dtype = descr.dtype();
     match dtype.num() {
         // SAFETY: guaranteed by the caller.
-        TypeNum::Unicode | TypeNum::Object => unsafe { crate::array::element::setitem(dtype, obj, dst) },
+        TypeNum::Unicode | TypeNum::Object | TypeNum::User(_) => unsafe {
+            crate::array::element::setitem(dtype, obj, dst)
+        },
         num => {
             // SAFETY: the scalar's value is a valid native element.
             unsafe { transfer::copy_element(dtype, value_ptr(obj.as_ptr(), num), dst) };
@@ -160,4 +176,91 @@ pub fn unwrap_0d<'py>(array: Arr<'py>) -> PyResult<Obj<'py>> {
     }
     // SAFETY: a 0-d array has exactly one element, which `array` keeps alive.
     unsafe { from_memory(array.data(), array.descr(), Some(array.as_any())) }
+}
+
+/// Whether an object is a `void` scalar that shares its memory with an array.
+pub fn is_void_view(obj: &Obj<'_>) -> bool {
+    typenum_of(obj) == Some(TypeNum::Void)
+        // SAFETY: the type number determines the layout.
+        && !ArrayFlags(unsafe { (*obj.as_ptr().cast::<VoidScalarObject>()).flags } as _).contains(ArrayFlags::OWNDATA)
+}
+
+/// A 0-d array that shares the memory of a `void` scalar.
+pub fn view_void<'py>(obj: &Obj<'py>) -> PyResult<Arr<'py>> {
+    debug_assert_eq!(typenum_of(obj), Some(TypeNum::Void));
+    let descr = descr_of(obj)?;
+    let scalar = obj.as_ptr().cast::<VoidScalarObject>();
+    // SAFETY: the type number determines the layout; the scalar keeps its
+    // memory alive.
+    unsafe {
+        let memory = crate::array::ctors::Memory {
+            data: (*scalar).obval.cast(),
+            strides: None,
+            flags: ArrayFlags((*scalar).flags as _),
+            base: Some(obj.clone()),
+            subtype: None,
+            finalize: None,
+        };
+        crate::array::ctors::view_memory(&descr, &[], memory)
+    }
+}
+
+/// Address of the value of any scalar. For `str_` this is a UCS4 copy of the
+/// text that the scalar keeps from then on (`scalar_value`).
+pub fn data_of(obj: &Obj<'_>) -> PyResult<*mut u8> {
+    let num = typenum_of(obj)
+        .ok_or_else(|| pyo3::exceptions::PyTypeError::new_err("expected an array scalar"))?;
+    if num != TypeNum::Unicode {
+        // SAFETY: the type number belongs to the scalar.
+        return Ok(unsafe { value_ptr(obj.as_ptr(), num) });
+    }
+    let scalar = obj.as_ptr().cast::<UnicodeScalarObject>();
+    // SAFETY: the type number determines the layout.
+    unsafe {
+        if (*scalar).obval.is_null() {
+            (*scalar).obval = ffi::PyUnicode_AsUCS4Copy(obj.as_ptr());
+            if (*scalar).obval.is_null() {
+                return Err(PyErr::fetch(obj.py()));
+            }
+        }
+        Ok((*scalar).obval.cast())
+    }
+}
+
+/// The value of a numeric scalar in the widest type of its kind.
+#[derive(Clone, Copy, Debug)]
+pub enum Number {
+    Int(i64),
+    UInt(u64),
+    Float(f64),
+    Complex(f64, f64),
+}
+
+/// Reads a scalar of one of the number types, `bool` included.
+pub fn number_of(obj: &Obj<'_>, num: TypeNum) -> Option<Number> {
+    // SAFETY: the type number determines the layout.
+    unsafe {
+        Some(match num {
+            TypeNum::Bool | TypeNum::UByte => Number::UInt(value::<u8>(obj).into()),
+            TypeNum::Byte => Number::Int(value::<i8>(obj).into()),
+            TypeNum::Short => Number::Int(value::<i16>(obj).into()),
+            TypeNum::UShort => Number::UInt(value::<u16>(obj).into()),
+            TypeNum::Int => Number::Int(value::<i32>(obj).into()),
+            TypeNum::UInt => Number::UInt(value::<u32>(obj).into()),
+            TypeNum::Long | TypeNum::LongLong => Number::Int(value(obj)),
+            TypeNum::ULong | TypeNum::ULongLong => Number::UInt(value(obj)),
+            TypeNum::Half => Number::Float(value::<rustynumpy::math::f16>(obj).to_f64()),
+            TypeNum::Float => Number::Float(value::<f32>(obj).into()),
+            TypeNum::Double | TypeNum::LongDouble => Number::Float(value(obj)),
+            TypeNum::CFloat => {
+                let z = value::<rustynumpy::math::c64>(obj);
+                Number::Complex(z.re.into(), z.im.into())
+            }
+            TypeNum::CDouble | TypeNum::CLongDouble => {
+                let z = value::<rustynumpy::math::c128>(obj);
+                Number::Complex(z.re, z.im)
+            }
+            _ => return None,
+        })
+    }
 }

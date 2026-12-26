@@ -5,11 +5,14 @@
 //! `str_`/`bytes_` extend `str`/`bytes`.
 
 pub mod api;
+pub mod hash;
 pub mod math;
 pub mod methods;
 pub mod new;
+pub mod text;
 pub mod types;
 
+use crate::descr::user::{Hooks, from_scalar_type};
 use crate::prelude::*;
 use crate::support::StaticType;
 use rustynumpy::dtype::DatetimeMeta;
@@ -73,18 +76,33 @@ pub static CHARACTER: StaticType = StaticType::new();
 pub static TYPES: [StaticType; TypeNum::NTYPES_LEGACY] =
     [const { StaticType::new() }; TypeNum::NTYPES_LEGACY];
 
-/// The scalar type of a type number; `StringDType` elements are plain `str`.
+/// The array scalar type of a builtin type other than `StringDType`.
+#[inline]
+pub fn builtin_type(num: TypeNum) -> &'static StaticType {
+    &TYPES[num.index().expect("a builtin type")]
+}
+
+/// The scalar type of a type number; `StringDType` elements are plain `str`. Null for
+/// user-defined types without one.
 #[inline]
 pub fn type_for(num: TypeNum) -> *mut ffi::PyTypeObject {
     match num {
         TypeNum::VString => &raw mut ffi::PyUnicode_Type,
-        num => TYPES[num as usize].as_ptr(),
+        TypeNum::User(class) => Hooks::of(class).scalar_type_ptr(),
+        num => builtin_type(num).as_ptr(),
     }
 }
 
-/// The type number whose scalar type is exactly `ty`.
+/// The builtin type whose scalar type is exactly `ty` (`get_typeobj_idx`).
+#[inline]
+pub fn builtin_typenum(ty: *mut ffi::PyTypeObject) -> Option<TypeNum> {
+    let position = TYPES.iter().position(|t| t.as_ptr() == ty)?;
+    Some(TypeNum::ALL[position])
+}
+
+/// The type number whose scalar type is exactly `ty`, including user-defined types.
 pub fn exact_typenum(ty: *mut ffi::PyTypeObject) -> Option<TypeNum> {
-    TYPES.iter().position(|t| t.as_ptr() == ty).map(|i| TypeNum::ALL[i])
+    builtin_typenum(ty).or_else(|| from_scalar_type(ty))
 }
 
 /// The type number of an array scalar, looking through user-defined subclasses
@@ -99,10 +117,16 @@ pub fn typenum_of(obj: &Obj<'_>) -> Option<TypeNum> {
         if ffi::PyType_IsSubtype(ty, GENERIC.as_ptr()) == 0 {
             return None;
         }
-        TYPES
+        let builtin = TYPES
             .iter()
-            .position(|t| ffi::PyType_IsSubtype(ty, t.as_ptr()) != 0)
-            .map(|i| TypeNum::ALL[i])
+            .position(|t| ffi::PyType_IsSubtype(ty, t.as_ptr()) != 0);
+        match builtin {
+            Some(i) => Some(TypeNum::ALL[i]),
+            // User-defined scalar types can extend each other: the closest one counts.
+            None => (0..ffi::PyTuple_Size((*ty).tp_mro))
+                .map(|i| ffi::PyTuple_GetItem((*ty).tp_mro, i).cast())
+                .find_map(from_scalar_type),
+        }
     }
 }
 
@@ -150,7 +174,7 @@ pub fn new_scalar<T: rustynumpy::Element>(py: Python<'_>, value: T) -> Obj<'_> {
     }
     // SAFETY: allocates an instance and fills in its only field.
     unsafe {
-        let ty = TYPES[T::TYPE as usize].as_ptr();
+        let ty = builtin_type(T::TYPE).as_ptr();
         let ptr = ((*ty).tp_alloc.expect("types have tp_alloc"))(ty, 0);
         assert!(!ptr.is_null(), "out of memory allocating a scalar");
         (&raw mut (*ptr.cast::<ScalarObject<T>>()).obval).write(value);

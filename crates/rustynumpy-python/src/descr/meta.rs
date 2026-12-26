@@ -8,7 +8,9 @@ fn meta_flags(cls: &Bound<'_, PyType>) -> u64 {
 }
 
 fn flag<'py>(cls: &Bound<'py, PyType>, bit: u64) -> PyResult<Obj<'py>> {
-    Ok(PyBool::new(cls.py(), meta_flags(cls) & bit != 0).to_owned().into_any())
+    Ok(PyBool::new(cls.py(), meta_flags(cls) & bit != 0)
+        .to_owned()
+        .into_any())
 }
 
 pub fn is_abstract<'py>(cls: &Bound<'py, PyType>) -> PyResult<Obj<'py>> {
