@@ -417,4 +417,6 @@ edges exist; add files below a directory you own instead of touching `lib.rs` an
   `out` has gaps between its elements and there are 16 or more of them, e.g. `np.isnan(x, out=y[::2])`.
 * Byte-swapped `timedelta64` without a unit is padded to the width of its longest element. NumPy forgets to swap it when
   it looks for that one.
+* The singular value decomposition of a matrix with an infinity and no NaN gives NaN for all values and vectors. NumPy
+  mostly gives NaN values with arbitrary vectors, and infinite values for some sizes.
 * Windows: `datetime64` strings in local time are not supported.
