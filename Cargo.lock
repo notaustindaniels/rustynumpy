@@ -327,6 +327,7 @@ dependencies = [
  "rustynumpy-core",
  "rustynumpy-lib",
  "rustynumpy-linalg",
+ "rustynumpy-math",
  "rustynumpy-testkit",
 ]
 
