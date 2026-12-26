@@ -41,11 +41,18 @@ pub enum FormatArg<'a> {
     /// `str`, as code points.
     Str(&'a [u32]),
     Bytes(&'a [u8]),
+    /// Anything else, such as a tuple or a date: `str(x)`, `repr(x)` and the name of the type.
+    /// It is not a number.
+    Object {
+        str: &'a [u32],
+        repr: &'a [u32],
+        type_name: &'a str,
+    },
 }
 
-impl FormatArg<'_> {
+impl<'a> FormatArg<'a> {
     /// Name of the Python type, as it appears in error messages.
-    pub fn type_name(&self) -> &'static str {
+    pub fn type_name(&self) -> &'a str {
         match self {
             FormatArg::Int(_) => "int",
             FormatArg::Float(_) => "float",
@@ -53,6 +60,7 @@ impl FormatArg<'_> {
             FormatArg::Bool(_) => "bool",
             FormatArg::Str(_) => "str",
             FormatArg::Bytes(_) => "bytes",
+            FormatArg::Object { type_name, .. } => type_name,
         }
     }
 
@@ -74,6 +82,7 @@ impl FormatArg<'_> {
             FormatArg::Bool(b) => out.0.extend_from_slice(if *b { b"True" } else { b"False" }),
             FormatArg::Str(s) => out.extend(s),
             FormatArg::Bytes(b) => write_repr_bytes(&mut out.0, b),
+            FormatArg::Object { str, .. } => out.extend(str),
         }
         Ok(())
     }
@@ -83,6 +92,10 @@ impl FormatArg<'_> {
         match self {
             FormatArg::Str(s) => {
                 write_repr_str(out, s);
+                Ok(())
+            }
+            FormatArg::Object { repr, .. } => {
+                out.extend(repr);
                 Ok(())
             }
             _ => self.write_str(out),

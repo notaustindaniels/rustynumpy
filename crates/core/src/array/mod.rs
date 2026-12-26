@@ -46,6 +46,7 @@ use crate::dtype::{DType, IntoDType, TypeNum};
 use crate::element::Element;
 use crate::error::{Detail, Error, ErrorKind, Result};
 use crate::object::ObjectRef;
+use crate::pytext;
 use crate::scalar::Scalar;
 use crate::storage::Storage;
 use crate::strided::best_axis_order;
@@ -793,24 +794,29 @@ fn strides_for(shape: &[usize], itemsize: usize, order: Order) -> Strides {
     }
 }
 
+/// `_ArrayMemoryError._size_to_string` of `_core/_exceptions.py`
+fn size_text(nbytes: usize) -> String {
+    const UNITS: [&str; 7] = ["bytes", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"];
+    let mut unit = (nbytes.max(1).ilog2() / 10) as usize;
+    if unit == 0 {
+        return format!("{nbytes} bytes");
+    }
+    let mut value = nbytes as f64 / 1024f64.powi(unit as i32);
+    // Choose the unit that is right after rounding.
+    if value.round_ties_even() == 1024.0 && unit < 6 {
+        unit += 1;
+        value /= 1024.0;
+    }
+    // Three digits, or all that are in front of the point.
+    let format = if value.round_ties_even() < 1000.0 { "%#.3g" } else { "%#.0f" };
+    let value = pytext::percent_format(format, &[value.into()]);
+    format!("{} {}", value.unwrap_or_default(), UNITS[unit])
+}
+
 /// `numpy._core._exceptions._ArrayMemoryError`
 #[cold]
 fn memory_error(shape: &[usize], dtype: &DType, nbytes: usize) -> Error {
-    const UNITS: [&str; 7] = ["bytes", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"];
-    let unit = (nbytes.max(1).ilog2() / 10).min(6) as usize;
-    let value = nbytes as f64 / 1024f64.powi(unit as i32);
-    let amount = if unit == 0 {
-        format!("{nbytes} bytes")
-    } else {
-        let digits = if value < 10.0 {
-            2
-        } else if value < 100.0 {
-            1
-        } else {
-            0
-        };
-        format!("{value:.digits$} {}", UNITS[unit])
-    };
+    let amount = size_text(nbytes);
     let shape_text = fmt_tuple(shape);
     Error::with_detail(
         ErrorKind::Memory,
@@ -891,6 +897,23 @@ mod tests {
             e.message(),
             "Unable to allocate 8.00 PiB for an array with shape (1099511627776, 1024) and data type float64"
         );
+    }
+
+    /// The results of NumPy's `_size_to_string`.
+    #[test]
+    fn sizes_in_messages() {
+        for (nbytes, text) in [
+            (0, "0 bytes"),
+            (1023, "1023 bytes"),
+            (1024, "1.00 KiB"),
+            (10 * 1024 - 1, "10.0 KiB"),
+            (256 << 40, "256. TiB"),
+            (1000 << 20, "1000. MiB"),
+            (1024 * 1024 - 1, "1.00 MiB"),
+            (1 << 62, "4.00 EiB"),
+        ] {
+            assert_eq!(size_text(nbytes), text);
+        }
     }
 
     #[test]

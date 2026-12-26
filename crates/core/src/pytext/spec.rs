@@ -65,7 +65,7 @@ fn format(v: &FormatArg, spec: &[u32]) -> Result<Text> {
                 _ => return unknown_type(&spec, name),
             }
         }
-        FormatArg::Bytes(_) => {
+        FormatArg::Bytes(_) | FormatArg::Object { .. } => {
             bail!(Type, "unsupported format string passed to {name}.__format__")
         }
     }
