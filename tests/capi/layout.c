@@ -504,3 +504,43 @@ int string_values(PyArrayObject *a, PyArrayObject *b) {
     Py_DECREF(plain);
     return result;
 }
+
+int neighborhood(PyArrayObject *a, PyArrayObject *fill) {
+    PyArrayIterObject *p = (PyArrayIterObject *)PyArray_IterNew((PyObject *)a);
+    if (!p) return 1;
+    npy_intp bounds[] = {-2, 2};
+    const double expected[][5] = {
+        {0, 0, 3, 2, 1}, {1, 1, 3, 2, 1}, {9, 9, 3, 2, 1},
+        {2, 1, 3, 2, 1}, {2, 3, 3, 2, 1}
+    };
+    for (int mode = 0; mode < 5; mode++) {
+        PyArrayNeighborhoodIterObject *n = (void *)PyArray_NeighborhoodIterNew(p, bounds, mode, fill);
+        if (!n) return 2;
+        if (sizeof *n != (size_t)Py_TYPE(n)->tp_basicsize || n->nd != 1 ||
+            n->size != 5 || n->_internal_iter != p || n->dimensions[0] != 3) return 3;
+        for (int i = 0; i < 5; i++) {
+            if (*(double *)n->dataptr != expected[mode][i]) return 10 + mode;
+            PyArrayNeighborhoodIter_Next(n);
+        }
+        PyArray_ITER_NEXT(p);
+        PyArrayNeighborhoodIter_Reset(n);
+        if (*(double *)n->dataptr != expected[mode][1]) return 20 + mode;
+        PyArray_ITER_RESET(p);
+        if (mode == NPY_NEIGHBORHOOD_ITER_CONSTANT_PADDING) {
+            PyArrayNeighborhoodIter_Reset(n);
+            npy_intp more[] = {-1, 2};
+            PyArrayNeighborhoodIterObject *outer = (void *)
+                PyArray_NeighborhoodIterNew((PyArrayIterObject *)n, more, 1, NULL);
+            if (!outer) return 30;
+            const double nested[] = {1, 9, 9, 3};
+            for (int i = 0; i < 4; i++) {
+                if (*(double *)outer->dataptr != nested[i]) return 31;
+                PyArrayNeighborhoodIter_Next(outer);
+            }
+            Py_DECREF(outer);
+        }
+        Py_DECREF(n);
+    }
+    Py_DECREF(p);
+    return 0;
+}

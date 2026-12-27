@@ -40,6 +40,7 @@ def check(binary, expected):
     run("multi_new", a)
     run("storage", a)
     run("iterator", a)
+    run("neighborhood", np.arange(1.0, 4.0)[::-1], np.array(9.0))
     run("resize_shape", np.zeros((10, 3), dtype=np.intc))
     name = np._core.multiarray.get_handler_name
     ctx = contextvars.copy_context()

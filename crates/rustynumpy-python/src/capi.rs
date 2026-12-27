@@ -35,6 +35,7 @@ mod io;
 mod iterator;
 mod loops;
 mod metadata;
+mod neighborhood;
 mod operations;
 pub(crate) mod strings;
 mod ufuncs;
@@ -53,6 +54,7 @@ pub fn add_to_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
     arrays::install(&mut a);
     datetime::install(&mut a);
     metadata::install(&mut a);
+    neighborhood::install(py, &mut a)?;
     elements::install(&mut a);
     operations::install(&mut a);
     strings::install(&mut a);

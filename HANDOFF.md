@@ -106,7 +106,7 @@ Run it by hand. `python tools/check_packages.py` checks versions and dependency 
   C/Python iteration, a directly called add loop and the matmul signature. The four
   files selected by `test_multiarray test_nditer test_ufunc` had 16,062 passes with
   the port.
-* The first set of C entry points is in place. The tables expose 341 of 346 non-null
+* The first set of C entry points is in place. The tables expose 342 of 346 non-null
   array slots and 40 of 44 non-null ufunc slots. This is **unsafe for arbitrary
   extensions** until the remaining slots have implementations. The layout check also
   imports both APIs, creates an array from a strided view, uses get/set and calls an
@@ -167,6 +167,9 @@ Run it by hand. `python tools/check_packages.py` checks versions and dependency 
   reported a difference in test_runtime_feature_selection, skipped by the
   test itself on a runner with only one dispatchable CPU feature. The large
   string MemoryError was also present on the previous green run.
+* Neighborhood iterators expose their complete C layout. The C consumer
+  exercises all five padding modes on a negative stride and nests a second
+  neighborhood over a constant-padded first one.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

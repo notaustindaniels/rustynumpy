@@ -54,11 +54,14 @@ struct State {
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(size_of::<Instance<Fields>>() == 2632);
 
-unsafe extern "C" fn alloc(ty: *mut ffi::PyTypeObject, _: isize) -> *mut ffi::PyObject {
+pub(crate) unsafe extern "C" fn alloc<T>(
+    ty: *mut ffi::PyTypeObject,
+    _: isize,
+) -> *mut ffi::PyObject {
     // SAFETY: this final, non-GC type is only constructed with Instance::create.
     // Its public size is fixed, and the inherited tp_free is PyObject_Free.
     unsafe {
-        let ptr: *mut ffi::PyObject = ffi::PyObject_Malloc(size_of::<Instance<State>>()).cast();
+        let ptr: *mut ffi::PyObject = ffi::PyObject_Malloc(size_of::<Instance<T>>()).cast();
         if ptr.is_null() {
             ffi::PyErr_NoMemory();
             return ptr;
@@ -176,7 +179,7 @@ fn with_iter<'py>(array: &Arr<'py>, iter: FlatIter) -> PyResult<Obj<'py>> {
     unsafe { Instance::create(&TYPE.bind(array.py()), state) }
 }
 
-fn fields_for(array: &Arr<'_>, iter: &FlatIter) -> PyResult<Fields> {
+pub(crate) fn fields_for(array: &Arr<'_>, iter: &FlatIter) -> PyResult<Fields> {
     let (shape, strides, contiguous) = iter.layout();
     rustynumpy_core::dims::check_flat_ndim(shape.len()).or_raise()?;
     let mut fields = Fields {
@@ -435,7 +438,7 @@ pub fn init(py: Python<'_>) -> PyResult<()> {
             qualified!(".flatiter"),
             size_of::<Instance<Fields>>(),
             |t| {
-                t.tp_alloc = Some(alloc);
+                t.tp_alloc = Some(alloc::<State>);
                 t.tp_flags = ffi::Py_TPFLAGS_DEFAULT | ffi::Py_TPFLAGS_DISALLOW_INSTANTIATION;
                 t.tp_dealloc = Some(slot!(dealloc Instance::<State>::dealloc));
                 t.tp_as_mapping = leak_table([ffi::PyMappingMethods {
