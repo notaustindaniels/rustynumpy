@@ -29,9 +29,11 @@ macro_rules! slots {
 }
 
 mod arrays;
+mod datetime;
 mod elements;
 mod io;
 mod loops;
+mod metadata;
 mod operations;
 mod ufuncs;
 
@@ -47,6 +49,8 @@ pub fn add_to_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
         375 => time_meta, 376 => time_meta, 377 => time_value, 378 => time_value,
     );
     arrays::install(&mut a);
+    datetime::install(&mut a);
+    metadata::install(&mut a);
     elements::install(&mut a);
     operations::install(&mut a);
     io::install(&mut a);

@@ -5,6 +5,7 @@ DIR contains numpy/ built with the as-numpy feature. Run on a Unix host.
 """
 
 import ctypes
+import datetime
 import os
 import shlex
 import subprocess
@@ -37,6 +38,7 @@ def check(binary, expected):
     run("multi", m)
     run("multi_new", a)
     run("storage", a)
+    run("metadata", a, np.dtype("M8[15m]"), datetime.date(2024, 2, 29))
     assert m.index == 1 and next(m) == (1.0, 5.0)
     assert m.iters[1].index == 2
     probe.selection.argtypes = [ctypes.py_object]

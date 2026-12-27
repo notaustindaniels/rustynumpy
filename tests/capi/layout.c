@@ -281,3 +281,46 @@ int storage(PyObject *input) {
     Py_DECREF(obj);
     return error ? 6 : 0;
 }
+
+int metadata(PyObject *input, PyObject *stamp, PyObject *pydate) {
+    if (_import_array() < 0) return -1;
+    PyArrayObject *a = (PyArrayObject *)input;
+    npy_stride_sort_item order[2];
+    PyArray_CreateSortedStridePerm(2, PyArray_STRIDES(a), order);
+    if (order[0].perm != 1 || order[1].perm != 0) return 1;
+    if (!PyArray_CheckStrides(8, 2, 48, 16, PyArray_DIMS(a), PyArray_STRIDES(a))) return 2;
+    if (PyArray_CheckStrides(8, 2, 48, 0, PyArray_DIMS(a), PyArray_STRIDES(a))) return 3;
+    double *zero = (double *)PyArray_Zero(a), *one = (double *)PyArray_One(a);
+    if (!zero || !one || *zero != 0 || *one != 1) return 4;
+    PyDataMem_FREE(zero);
+    PyDataMem_FREE(one);
+    PyArray_DTypeMeta *classes[] = {&PyArray_IntDType, &PyArray_DoubleDType};
+    PyArray_DTypeMeta *result = PyArray_PromoteDTypeSequence(2, classes);
+    if (!result) return -1;
+    PyArray_Descr *dtype = PyArray_GetDefaultDescr(result);
+    Py_DECREF(result);
+    if (!dtype || dtype != PyArray_DESCR(a)) return 5;
+    Py_DECREF(dtype);
+    PyArray_DatetimeDTypeMetaData *info = (PyArray_DatetimeDTypeMetaData *)
+        PyDataType_C_METADATA((PyArray_Descr *)stamp);
+    if (!info || info->meta.base != NPY_FR_m || info->meta.num != 15) return 6;
+    npy_datetimestruct dt;
+    if (NpyDatetime_ConvertDatetime64ToDatetimeStruct(&info->meta, 7, &dt) < 0) return -1;
+    if (dt.year != 1970 || dt.hour != 1 || dt.min != 45) return 7;
+    npy_datetime ticks;
+    if (NpyDatetime_ConvertDatetimeStructToDatetime64(&info->meta, &dt, &ticks) < 0) return -1;
+    if (ticks != 7) return 8;
+    NPY_DATETIMEUNIT best;
+    if (NpyDatetime_ConvertPyDateTimeToDatetimeStruct(pydate, &dt, &best, 0)) return 9;
+    if (dt.year != 2024 || dt.day != 29 || best != NPY_FR_D) return 10;
+    npy_bool special = 1;
+    if (NpyDatetime_ParseISO8601Datetime("2020-02-29T10:15", 16, NPY_FR_m,
+            NPY_SAFE_CASTING, &dt, &best, &special) < 0) return -1;
+    if (special || dt.day != 29 || dt.hour != 10 || best != NPY_FR_m) return 11;
+    char buf[128] = {0};
+    int length = NpyDatetime_GetDatetimeISO8601StrLen(0, best);
+    if (length > 128 || length < 16) return 12;
+    if (NpyDatetime_MakeISO8601Datetime(&dt, buf, sizeof buf, 0, 0, best, -1,
+                                       NPY_SAFE_CASTING) < 0) return -1;
+    return strcmp(buf, "2020-02-29T10:15") ? 13 : 0;
+}
