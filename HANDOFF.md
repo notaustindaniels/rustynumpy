@@ -106,7 +106,7 @@ Run it by hand. `python tools/check_packages.py` checks versions and dependency 
   C/Python iteration, a directly called add loop and the matmul signature. The four
   files selected by `test_multiarray test_nditer test_ufunc` had 16,062 passes with
   the port.
-* The first set of C entry points is in place. The tables expose 286 of 346 non-null
+* The first set of C entry points is in place. The tables expose 333 of 346 non-null
   array slots and 40 of 44 non-null ufunc slots. This is **unsafe for arbitrary
   extensions** until the remaining slots have implementations. The layout check also
   imports both APIs, creates an array from a strided view, uses get/set and calls an
@@ -142,6 +142,12 @@ Run it by hand. `python tools/check_packages.py` checks versions and dependency 
   [CI at fa91e38](https://github.com/notaustindaniels/rustynumpy/actions/runs/52164818717)
   passed, including the NumPy suite and the Linux long double callback.
   Passing these examples is only a first step toward matching the packages' test suites.
+* The opaque NpyIter C interface now shares the Rust engine with the Python
+  iterator. The same binary compiled with the reference headers verifies cached
+  pointers, multi-index positioning, copying, reset, allocated output and buffered
+  external loops on both implementations. A broader SciPy run stopped inside
+  test_more_barycentric_transforms. Qhull caches PyArray_DIMS across same-rank
+  resizes, so check the lifetime of that pointer next.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

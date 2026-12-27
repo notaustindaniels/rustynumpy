@@ -32,6 +32,7 @@ mod arrays;
 mod datetime;
 mod elements;
 mod io;
+mod iterator;
 mod loops;
 mod metadata;
 mod operations;
@@ -54,6 +55,7 @@ pub fn add_to_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
     elements::install(&mut a);
     operations::install(&mut a);
     io::install(&mut a);
+    iterator::install(&mut a);
     u[0] = ufunc::UFUNC_TYPE.as_ptr().cast();
     slots!(u, 48 => item_data);
     loops::install(&mut u);

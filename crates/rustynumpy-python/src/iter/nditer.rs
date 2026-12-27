@@ -269,7 +269,7 @@ fn output<'py>(
 }
 
 /// Makes Python arrays of what the iterator has allocated.
-fn finish_operands<'py>(
+pub(crate) fn finish_operands<'py>(
     py: Python<'py>,
     iter: &mut NdIter,
     arrays: &[Option<Arr<'py>>],

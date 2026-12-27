@@ -324,3 +324,67 @@ int metadata(PyObject *input, PyObject *stamp, PyObject *pydate) {
                                        NPY_SAFE_CASTING) < 0) return -1;
     return strcmp(buf, "2020-02-29T10:15") ? 13 : 0;
 }
+
+int iterator(PyObject *input) {
+    if (_import_array() < 0) return -1;
+    PyArrayObject *a = (PyArrayObject *)input;
+    NpyIter *iter = NpyIter_New(a, NPY_ITER_READONLY | NPY_ITER_MULTI_INDEX |
+                               NPY_ITER_C_INDEX, NPY_CORDER, NPY_NO_CASTING, NULL);
+    if (!iter) return -1;
+    int error = 0;
+    npy_intp shape[2], index[2] = {1, 0};
+    if (NpyIter_GetNDim(iter) != 2 || NpyIter_GetNOp(iter) != 1 ||
+        NpyIter_GetIterSize(iter) != 6 || !NpyIter_HasMultiIndex(iter) ||
+        !NpyIter_HasIndex(iter) || NpyIter_IsBuffered(iter)) error = 1;
+    if (!NpyIter_GetShape(iter, shape) || shape[0] != 3 || shape[1] != 2) error = 2;
+    NpyIter_IterNextFunc *next = NpyIter_GetIterNext(iter, NULL);
+    NpyIter_GetMultiIndexFunc *multi = NpyIter_GetGetMultiIndex(iter, NULL);
+    char **ptrs = NpyIter_GetDataPtrArray(iter);
+    npy_intp *flat = NpyIter_GetIndexPtr(iter);
+    if (!next || !multi || !ptrs || !flat) error = 3;
+    if (!error) {
+        if (!NpyIter_GotoMultiIndex(iter, index) || *flat != 2 ||
+            *(double *)ptrs[0] != 1) error = 4;
+        if (!next(iter) || *flat != 3 || *(double *)ptrs[0] != 4) error = 5;
+        multi(iter, index);
+        if (index[0] != 1 || index[1] != 1) error = 6;
+        NpyIter *other = NpyIter_Copy(iter);
+        if (!other || NpyIter_GetIterIndex(other) != 3 ||
+            !NpyIter_GotoIndex(other, 5) ||
+            *(double *)NpyIter_GetDataPtrArray(other)[0] != 3 ||
+            *flat != 3) error = 7;
+        NpyIter_Deallocate(other);
+        if (!NpyIter_Reset(iter, NULL) || *flat != 0 || *(double *)ptrs[0] != 2)
+            error = 8;
+        PyArrayObject *view = NpyIter_GetIterView(iter, 0);
+        if (!view || PyArray_SIZE(view) != 6) error = 9;
+        Py_XDECREF(view);
+    }
+    if (!NpyIter_Deallocate(iter) || error) return error ? error : 10;
+    PyArrayObject *op[] = {a, NULL};
+    npy_uint32 flags[] = {NPY_ITER_READONLY | NPY_ITER_CONTIG,
+                          NPY_ITER_WRITEONLY | NPY_ITER_ALLOCATE};
+    iter = NpyIter_AdvancedNew(2, op, NPY_ITER_EXTERNAL_LOOP | NPY_ITER_BUFFERED,
+                               NPY_CORDER, NPY_SAFE_CASTING, flags, NULL,
+                               -1, NULL, NULL, 2);
+    if (!iter) return -1;
+    PyArrayObject *output = NpyIter_GetOperandArray(iter)[1];
+    Py_INCREF(output);
+    npy_intp *steps = NpyIter_GetInnerStrideArray(iter);
+    npy_intp *len = NpyIter_GetInnerLoopSizePtr(iter);
+    next = NpyIter_GetIterNext(iter, NULL);
+    ptrs = NpyIter_GetDataPtrArray(iter);
+    int visited = 0;
+    do {
+        for (npy_intp j = 0; j < *len; ++j) {
+            *(double *)(ptrs[1] + steps[1]*j) =
+                3 * *(double *)(ptrs[0] + steps[0]*j);
+            ++visited;
+        }
+    } while (next(iter));
+    if (!NpyIter_Deallocate(iter) || visited != 6) error = 11;
+    if (*(double *)PyArray_GETPTR2(output, 0, 1) != 15 ||
+        *(double *)PyArray_GETPTR2(output, 2, 0) != 0) error = 12;
+    Py_DECREF(output);
+    return error;
+}
