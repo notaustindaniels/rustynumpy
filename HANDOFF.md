@@ -377,6 +377,10 @@ See [the replay guide](docs/REPLAY.md).
   The fresh same-machine comparison and the old baseline both report only
   known omissions. Regenerate the detailed report from the two CI artifacts
   following the commands at the end of docs/COMPATIBILITY.md.
+* Mac, Linux Arm and both extra Python versions passed in 52180765397.
+  Windows passed the original comparison but newly exercised Cython code
+  failed to link in random/tests/test_extending.py. Preserve the MSVC
+  diagnostic before truncating the command output so this can be fixed.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching
