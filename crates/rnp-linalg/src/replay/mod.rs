@@ -12,6 +12,8 @@ use std::cell::{RefCell, RefMut};
 use std::ops::{Deref, DerefMut};
 
 mod blas;
+mod factor;
+mod util;
 
 trait Native: Copy {
     fn read(bytes: &[u8]) -> Self;
@@ -93,6 +95,18 @@ impl<T: Native> Buffer<'_, T> {
 struct Args(Vec<RefCell<Vec<u8>>>);
 
 impl Args {
+    fn info(&self, index: usize, value: Result<(), crate::lapack::Error>) {
+        use crate::lapack::Error;
+        self.set(
+            index,
+            match value {
+                Ok(()) => 0_i64,
+                Err(Error::Singular(i)) => (i + 1) as i64,
+                Err(Error::NotPositiveDefinite(i) | Error::NoConvergence(i)) => i as i64,
+                Err(Error::BadInput) => -1,
+            },
+        );
+    }
     fn get<T: Native>(&self, i: usize) -> T {
         T::read(&self.0[i].borrow())
     }
@@ -144,6 +158,8 @@ impl Args {
 
 fn dispatch<T: Native + Scalar<Real: Native>>(name: &str, a: &Args) -> Option<f64> {
     blas::apply::<T>(name, a)
+        .or_else(|| util::apply::<T>(name, a))
+        .or_else(|| factor::apply::<T>(name, a))
 }
 
 /// Invoke one routine on the supplied native-endian arrays. Flag arguments

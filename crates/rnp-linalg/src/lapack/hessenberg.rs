@@ -170,7 +170,7 @@ impl<R: Real> Balance<R> {
 }
 
 /// Order of the active part below which the unblocked algorithm is used.
-const NX: usize = 96;
+pub(crate) const NX: usize = 96;
 
 /// Reduces `A`, which is upper triangular outside of rows and columns `lo..hi`, to
 /// upper Hessenberg form `H = Q^H * A * Q` (`xGEHRD`).

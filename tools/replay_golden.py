@@ -91,7 +91,10 @@ def inventory(source):
 def drivers(source):
     for path in sorted(source.glob("tools/golden/gen_*.py")):
         name = path.stem.removeprefix("gen_")
-        if name in SPECIAL or name.startswith("lapack_"):
+        if name in SPECIAL or (
+            name.startswith("lapack_")
+            and name not in {"lapack_util", "lapack_factor", "lapack_rounding"}
+        ):
             continue
         if name in ("arith_levels", "arith_random"):
             for level in ("base", "v3", "v4"):
@@ -186,6 +189,12 @@ def worker(source, destination, port, adapter):
         from replay_support import linalg
 
         return linalg.run_blas(folder / "gen_blas.py", golden)
+    if port and adapter.startswith("lapack_"):
+        from replay_support import linalg
+
+        sys.modules["wheel_lapack"] = linalg
+        if adapter == "lapack_rounding":
+            return linalg.run_rounding(folder / "gen_lapack_rounding.py", golden)
     if port and adapter == "pytext":
         from replay_support.text_math import bind_text
 

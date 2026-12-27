@@ -6,6 +6,7 @@ import ctypes
 import itertools
 import math
 import random
+import runpy
 import struct
 
 import numpy as np
@@ -61,6 +62,28 @@ def call(name, *args, result=None):
 def function(name, *args):
     kind = ctypes.c_float if name[0] in "sc" else ctypes.c_double
     return call(name, *args, result=kind)
+
+
+def ilaenv(spec, name, n):
+    value, _ = rust.linear_algebra(
+        ord(name[0].lower()), "ilaenv", [encode(v) for v in (spec, name, n)]
+    )
+    return int(value)
+
+
+def run_rounding(path, golden):
+    # The original worker reloads the module and initialises the same
+    # random seed per OpenBLAS core. Here each level selects a Rust kernel.
+    module = runpy.run_path(str(path))
+    records = [*module["not_finite"](), *module["squares"]()]
+    for number, level in enumerate(module["CORES"], 1):
+        actual = rust.simd_level(number)
+        worker = runpy.run_path(str(path))
+        for record in worker["factors"](level):
+            if actual != number:
+                record["available_simd"] = actual
+            records.append(record)
+    golden.write_records("linalg", "lapack_rounding", records)
 
 
 def integers(n):

@@ -14,7 +14,7 @@ use crate::scalar::Scalar;
 use crate::view::{Mat, Vct};
 
 /// Order below which the unblocked algorithm is used.
-const NX: usize = 48;
+pub(crate) const NX: usize = 48;
 
 /// The factors of the reflections that reduced a matrix to bidiagonal form.
 pub(crate) struct Reflections<T> {
