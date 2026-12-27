@@ -3,11 +3,11 @@
 NumPy for Rust: n-dimensional arrays with the functions, dtypes, results and error messages of
 [NumPy](https://numpy.org) 2.5, in safe Rust and without Python.
 
-For the 0.1 release, add the following to `Cargo.toml` and use Rust 1.101 or newer.
+To use the current development version, add the following to `Cargo.toml` and use Rust 1.101 or newer.
 
 ```toml
 [dependencies]
-rustynumpy = "0.1"
+rustynumpy = { git = "https://github.com/notaustindaniels/rustynumpy" }
 ```
 
 ```rust

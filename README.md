@@ -1,13 +1,14 @@
 # rustynumpy
 
-[NumPy](https://numpy.org) 2.5.3 with its C, C++, Cython and Fortran code rewritten in Rust: as a
-Python package, and as a library for Rust programs.
+**This port is unfinished. SciPy, pandas and matplotlib do not yet work on it in
+place of NumPy.** Implementing NumPy 2.5.3's C interface in Rust is the current priority.
+
+rustynumpy runs [NumPy](https://numpy.org)'s Python files on a Rust implementation
+of its compiled core. The same engine is available as a library for Rust programs.
 
 ## For Python
 
-Install a wheel from the [0.1 release](docs/RELEASING.md) with
-`python -m pip install rustynumpy` once it is published. To try the current checkout,
-follow [Building](#building). You can keep NumPy installed alongside it.
+To try the current checkout, follow [Building](#building). You can keep NumPy installed alongside it.
 
 ```python
 import rustynumpy as np
@@ -16,14 +17,14 @@ a = np.arange(12).reshape(3, 4)
 np.linalg.svd(a @ a.T)
 ```
 
-The Python package behaves like NumPy: the same functions, dtypes, memory layouts, warnings
-and error messages. NumPy's own Python files run on top of the Rust code, and NumPy's own
-test suite judges the result: 48220 of 50396 tests pass. The others are about what is left out
-on purpose, nearly all of them about a private module with NumPy's vector instructions.
+The Python package aims to match NumPy's functions, dtypes, memory layouts, warnings
+and error messages. Before work on the C API, 48,220 of 50,396 tests that passed on
+NumPy also passed on Linux x86-64 with the port. Most of the gap concerns a private
+module with NumPy's vector instructions.
 [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) has the numbers for each file, and
 [docs/DEVIATIONS.md](docs/DEVIATIONS.md) says what is different on purpose.
 
-What is missing:
+Work in progress includes the following.
 
 * **NumPy's C API.** Packages that are compiled against NumPy, such as SciPy, pandas and
   matplotlib, cannot use these arrays directly. They can share memory through the buffer
@@ -64,7 +65,7 @@ fn main() -> np::Result<()> {
 
 The crate has the functions of NumPy in safe Rust, with the same dtypes, results and error
 messages, and does not need Python. Its [README](crates/rustynumpy/README.md) shows how to
-use the 0.1 release. To follow the development branch, use this dependency instead.
+use the library. To follow the development branch, add this dependency.
 
 ```toml
 [dependencies]
@@ -100,7 +101,7 @@ python tools/dev.py python -c "import rustynumpy as np; print(np.arange(3))"
 [docs/EXTENSION.md](docs/EXTENSION.md) how the extension is written, and
 [docs/RUST_API.md](docs/RUST_API.md) how the Rust library is.
 [HANDOFF.md](HANDOFF.md) says what is done, what comes next, and why things are as they are.
-[RELEASING.md](docs/RELEASING.md) describes the release builds, checks and registry setup.
+The [package checks](.github/workflows/release.yml) build and test the source archive, wheels and Rust crates.
 
 ## Tests
 

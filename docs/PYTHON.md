@@ -2,10 +2,10 @@
 
 rustynumpy runs NumPy 2.5.3's Python code on a numerical engine written in Rust.
 It provides multidimensional arrays, broadcasting, linear algebra, FFTs, random
-numbers and the familiar NumPy interface. You can install it alongside NumPy.
+numbers and the familiar NumPy interface. To build the unfinished port alongside NumPy, run this in a source checkout.
 
 ```sh
-python -m pip install rustynumpy
+python -m pip install .
 ```
 
 ```python
@@ -20,7 +20,7 @@ print(centered.T @ centered)
 
 ## Compatibility
 
-This is an **alpha release**. NumPy itself is optional. Extensions compiled
+The C interface is under development. NumPy itself is optional. Extensions compiled
 against NumPy's C API, including those in SciPy, pandas and Matplotlib, cannot
 use rustynumpy as a drop-in replacement. For supported data types you can
 exchange data through the buffer protocol, the array interface or DLPack.

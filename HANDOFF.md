@@ -4,7 +4,11 @@ State of 27 December 2026. Start here to go on with the project; everything else
 
 ## The goal
 
-"Port NumPy to Rust." This is what it was taken to mean:
+**The port is unfinished.** Unmodified SciPy, pandas and matplotlib wheels from PyPI must
+run with rustynumpy installed as `numpy` and pass the same tests of their own that they pass
+with NumPy 2.5.3. Only rounding differences already documented in
+[DEVIATIONS.md](docs/DEVIATIONS.md) may be excepted. Preserve NumPy's own test results.
+Do not modify or skip tests to improve the comparison.
 
 * The compiled part of NumPy 2.5.3 (C, C++, Cython, Fortran) is written anew in Rust. NumPy's own Python files run on
   top of it, so that `import rustynumpy as np` behaves like `import numpy as np`.
@@ -56,8 +60,9 @@ The complex reciprocal fix in `crates/rnp-linalg/src/blas/level3.rs` has now bee
 In a release build the regression test `no_flags_without_a_reason` caught a spurious divide by zero with the old
 code and passed with the fix. To repeat it, run `cargo test --release -p rnp-linalg --test umath`.
 
-**Branches.** Work continues on `main`. At the handoff, `main` and `claude/gallant-cannon-xvb8m1` both pointed to
-`86dfeb0`.
+**Branches.** C interface work starts from `main` at `d63aedc` on `capi/compatibility`.
+The package workflow now only builds and checks packages. Do not create releases or tags,
+upload packages, force-push or delete branches. Keep one heavy job running at a time on the Mac.
 
 ## How to work on it
 
@@ -87,30 +92,29 @@ in all. `Other systems` has to be started by hand, under "Actions" on the page o
 on a Mac, on Windows and on Linux with an Arm processor, and runs the tests of the Rust code and those of NumPy there.
 While a repository is private, GitHub charges for the minutes, and several times as much for those of a Mac.
 
-The third workflow, [Release](.github/workflows/release.yml), builds the Python source archive, wheels for
-four platforms and three Python versions, and the ten Rust crates. See [RELEASING.md](docs/RELEASING.md)
-for the registry setup and the manual publication steps.
+The third workflow, [Package checks](.github/workflows/release.yml), builds the Python
+source archive, tests twelve wheels on their target systems and verifies the ten Rust libraries.
+Run it by hand. `python tools/check_packages.py` checks versions and dependency pins locally.
 
 ## What is next
 
-In the order in which I would do it:
+1. **Implement NumPy 2.5.3's C interface in Rust.** Start with the public layouts of
+   `flatiter`, `broadcast` and `ufunc`. Then fill the two capsule tables in
+   `crates/rustynumpy-python/src/capi.rs`. Prioritize the entries reached by downstream
+   code, then implement the other entries. Retain the original slot numbers.
+2. **Run SciPy, pandas and matplotlib unmodified.** Establish imports, computations
+   and plotting on Apple Silicon first, then Linux, including its 16-byte `long double` ABI.
+3. Compare each package's tests by test ID on NumPy and the port, and fix the differences.
+4. Provide the headers, `np.get_include()`, the C side of `numpy.random` and f2py.
+5. Replay the recorded calls of the other branch (below).
 
-1. **Review the 0.1.0 artifacts and arrange publication.** Configure the two release environments and registry
-   accounts. Publishing requires a separate decision, an approved tag and a manual dispatch for each registry.
-2. **Replay the recorded calls of the other branch** (see below), and delete that branch then.
-3. **Functions that are slow in comparison on processors with AVX-512:** `tan`, `arcsin`, `arctan2`, `cbrt`, `expm1`,
-   `log1p` and `power` take 5 to 30 times as long as NumPy, which has a library of Intel for them.
-4. **Weaknesses that NumPy has as well.** The bytes of an array that contains references can be changed through a
-   `memoryview` or DLPack. An object array that contains itself is never released, since arrays do not take part in
-   Python's search for cycles. `nditer` with buffers keeps references that it was given after an error. Python code that
-   a ufunc made by `np.frompyfunc` calls can replace the element that it was given. In linear algebra, only the buffers
-   for the matrices are checked: if there is no memory for the smaller work arrays, the process ends.
-5. **Only if somebody needs it,** since each of these is a project of its own: the C API, without which SciPy, pandas
-   and matplotlib cannot use these arrays; f2py; a `longdouble` that is longer than a `double`.
+For the binary compatibility build use the same Python for both commands and prepend DIR
+to `PYTHONPATH` only for runs of the port.
 
-The [first release build](https://github.com/notaustindaniels/rustynumpy/actions/runs/52157042489) installed and
-checked all 12 wheels on their target systems. Outside Linux x86-64 the full NumPy suite has only run on Python
-3.13. Macs with Intel processors, 32-bit systems, Linux with musl and Python without the GIL remain untested.
+```sh
+python tools/vendor_numpy.py --package numpy --output DIR/numpy
+python tools/dev.py build --features as-numpy --package-dir DIR/numpy
+```
 
 ### The other branch
 
@@ -128,14 +132,16 @@ of NumPy's mistakes (section 11 of its `docs/ARCHITECTURE.md`) have been tried h
   feature `as-numpy` it is `numpy`.
 * **The engine does not know Python.** So the Rust library is not a wrapper around Python, and the extension stays a
   thin layer that translates arguments, errors and objects.
-* **No C API.** It has several hundred functions, and would fix the layout of all objects in memory to that of NumPy.
+* **The C ABI is part of the contract.** Match NumPy's public struct fields and reference ownership
+  rules, including when compiled code accesses a field directly. Use upstream NumPy only as a
+  reference, never as the implementation behind the port.
 * **The same digits as NumPy where that is possible.** The mathematical functions are those of the system's C library,
   in the versions that NumPy uses. On processors with AVX-512, NumPy has other ones, whose last digits differ; the port
   gives the same result on all processors instead.
 * **BLAS, LAPACK and FFT are written in Rust,** so that no other compiler or library is needed. Linear algebra agrees
   with NumPy up to rounding.
-* **`longdouble` is a `double`,** as with NumPy on Windows and on Macs with Apple's processors, because Rust has no
-  longer type.
+* **Platform ABI matters.** The current 8-byte `longdouble` on all targets is a limitation to fix
+  on platforms where NumPy stores a wider value.
 * **Behave like NumPy, odd results and messages included, unless that is unsafe or undefined.** Where NumPy crashes, the
   port raises an error or returns something sensible.
 * **What an array has stays valid until the running call from Python returns,** whatever Python code does in between.

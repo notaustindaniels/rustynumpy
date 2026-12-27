@@ -3,13 +3,16 @@
 The reference is NumPy 2.5.3 on Linux x86-64. This page covers intentional
 differences and cases where results depend on the platform.
 
-## Left out
+## In progress
 
 * **The C API.** There are no header files, `np.get_include()` raises
   `NotImplementedError`, and extension modules that were compiled for NumPy do not accept
   these arrays. Memory can be shared through the buffer protocol, `__array_interface__`,
   `__array_struct__`, DLPack and `ctypes`.
 * **`numpy.f2py`** and the command `numpy-config`.
+
+## Left out
+
 * **`numpy._core._simd` has no targets.** NumPy tests its layer of portable vector
   instructions through this module. The port has no such layer: its vector code is part of
   the functions that need it, and is tested with them.

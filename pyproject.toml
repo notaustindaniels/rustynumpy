@@ -5,7 +5,7 @@ build-backend = "maturin"
 [project]
 name = "rustynumpy"
 description = "NumPy with its compiled core written in Rust"
-readme = "docs/PYPI.md"
+readme = "docs/PYTHON.md"
 requires-python = ">=3.12"
 # With those of the software whose algorithms the Rust code follows, see LICENSES.
 license = "BSD-3-Clause AND BSD-2-Clause AND MIT AND Zlib AND CC0-1.0 AND PSF-2.0"

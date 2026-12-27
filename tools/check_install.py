@@ -13,7 +13,7 @@ assert np.__version__ == "2.5.3"
 assert _rust.__file__.endswith((".so", ".pyd"))
 assert "numpy" not in sys.modules
 
-# The example in docs/PYPI.md.
+# The example in docs/PYTHON.md.
 a = np.array([[2.0, 4.0], [4.0, 8.0], [6.0, 12.0]])
 centered = a - a.mean(axis=0)
 assert (centered.T @ centered).tolist() == [[8.0, 16.0], [16.0, 32.0]]
