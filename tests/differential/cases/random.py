@@ -81,6 +81,10 @@ np.random.Philox(Own())""",
     "np.random.RandomState(3).hypergeometric(1, [2, 3], np.complex128(1))",
     "np.random.RandomState(3).multinomial(0, [], size=(1,) * 65)",
     "np.random.default_rng(3).multivariate_hypergeometric([], 0, size=(1,) * 65)",
+    # Shuffling arrays whose elements share memory
+    "x = np.lib.stride_tricks.as_strided(np.arange(9), (4, 3), (16, 8))\nnp.random.default_rng(1).shuffle(x)",
+    "x = np.broadcast_arrays(np.arange(3), np.zeros((2, 3)))[0]\nnp.random.RandomState(1).shuffle(x)",
+    "x = np.broadcast_arrays(np.arange(3), np.zeros((2, 3)))[0]\nnp.random.default_rng(1).shuffle(x, axis=1)",
     # The result is not defined, but memory outside of the arrays must not be read.
     "np.random.default_rng(3).integers(0, [], 1)",
 ]

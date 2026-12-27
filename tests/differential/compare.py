@@ -526,9 +526,15 @@ def index(i, shape):
     return ", ".join(map(str, reversed(result)))
 
 
+FLAGS = {
+    "C_CONTIGUOUS": 0x1, "F_CONTIGUOUS": 0x2, "OWNDATA": 0x4, "ALIGNED": 0x100, "WRITEABLE": 0x400, "WRITEBACKIFCOPY": 0x2000,
+    "WARN_ON_WRITE": 0x80000000,
+}  # fmt: skip
+
+
 def flags(array):
-    names = ["C_CONTIGUOUS", "F_CONTIGUOUS", "OWNDATA", "WRITEABLE", "ALIGNED", "WRITEBACKIFCOPY"]
-    return " ".join(name for name in names if array.flags[name]) or "none"
+    # `array.flags["WRITEABLE"]` can give a warning.
+    return " ".join(name for name, bit in FLAGS.items() if array.flags.num & bit) or "none"
 
 
 def owner(array):

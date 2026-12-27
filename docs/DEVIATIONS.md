@@ -210,6 +210,10 @@ NumPy's other mistakes are repeated if somebody could rely on them, for example 
   NumPy, and `rustynumpy.__rustynumpy_version__` that of the port.
 * While an array is being transposed, `__array_finalize__` sees the strides that the result
   is going to have. In NumPy, they are those of an array without gaps.
+* Functions such as `take`, `put`, `putmask` and `argmax` make a copy for themselves if indices have
+  another dtype than they need, or if an output shares memory with an input or cannot be written to
+  directly. In NumPy, this copy is an instance of the class of the array, and `__array_finalize__` is
+  called for it. In the port, no class sees it.
 * If several comparisons or additions of an object array fail, only the first exception is
   raised, and the loop stops there. NumPy may go on.
 * `np.nditer` holds no references to the Python objects of its dtypes, which only

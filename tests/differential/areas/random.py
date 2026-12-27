@@ -580,6 +580,8 @@ def shuffling(rng, target, legacy):
     """`shuffle`, `permutation` and `permuted`"""
     shape = v.shape(rng, rng.choice([1, 1, 2, 2, 3]), 5)
     items = v.mostly(rng, [population(rng, shape)], ODD_POPULATIONS, 0.07)
+    if rng.random() < 0.05:
+        items = v.overlapping(rng, shape)
     name = rng.choice(["shuffle", "permutation"] + ["permuted"] * (not legacy))
     given = {}
     if name == "permutation" and rng.random() < 0.2:

@@ -26,6 +26,11 @@ KNOWN = [
     ),
     (r"\.at\(", r"iterator write flag set is read-only", "NumPy writes to read-only arrays"),
     (
+        r"__array_finalize__",
+        r"^length: seen has \d+ items instead of \d+",
+        "classes of arrays do not see the copies that functions make for themselves",
+    ),
+    (
         r"\.(real|imag) = |\.?(round|around)\(",
         r"^error: ValueError: assignment destination is read-only",
         "NumPy writes to read-only arrays without dimensions",

@@ -510,6 +510,17 @@ def laid_out(rng, text, shape, probability=0.6, bytewise=True, writeable=False, 
     return f"np.moveaxis(np.moveaxis({text}, 0, -1).copy(), -1, 0)"
 
 
+def overlapping(rng, shape):
+    """A writeable array of integers that share memory with each other. There must be an axis."""
+    if rng.random() < 0.4:
+        # Writing to it gives a warning.
+        return f"np.broadcast_arrays(np.arange({shape[-1]}), np.zeros({shape}))[0]"
+    steps = [rng.choice([0, 1, 1, 2, 3, -1]) for _ in shape]
+    before = sum(-step * n for step, n in zip(steps, shape) if step < 0)
+    size = before + 1 + sum(step * n for step, n in zip(steps, shape) if step > 0)
+    return f"np.lib.stride_tricks.as_strided(np.arange({size})[{before}:], {shape}, {tuple(8 * step for step in steps)})"
+
+
 def number_like(rng, dtype):
     """A Python number or a scalar that suits an array of the dtype."""
     code = dtype.lstrip("<>=|")

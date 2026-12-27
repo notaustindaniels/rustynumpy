@@ -230,6 +230,18 @@ f[Index(-1, see) :] = Index(7, see)
     "np.zeros((1 << 40, 1), []) != np.zeros((1, 1 << 40), [])",
     "np.zeros((2, 3)).item('a', 5, 1)",
     "np.zeros((2, 3)).item(5, 'a')",
+    # Writing to results of `np.broadcast_arrays` gives one warning.
+    *(
+        f"a = np.broadcast_arrays(np.arange(3), np.zeros((1, 3)))[0]\n{code}"
+        for code in [
+            "np.place(a, [1, 0, 1], 5)",
+            "a.flat = 5",
+            "np.take([1, 2, 3, 4], [[0, 1, 2]], out=a, mode='clip')",
+            "np.argmax(np.ones((2, 1, 3)), axis=0, out=a)",
+            "np.add.at(a, 0, 1)\nnp.add.at(a, 0, 1)",
+            "np.add.at(a, ([0], [0]), 1)",
+        ]
+    ),
     # Others.
     "np.array([(1, 2)], 'i4,i4')[0][2**40 + 5]",
     "np.zeros(2, 'i4,i4')[np.array(['f1', 'f0'])].tolist()",

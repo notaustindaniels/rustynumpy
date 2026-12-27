@@ -477,6 +477,29 @@ def unaware(rng):
     return f"{lines}r = np.{rng.choice(UNAWARE)}"
 
 
+# Masked arrays of small integers in other places than the first: indices, conditions, values. `D` is a plain array.
+ARGUMENTS = [
+    "take(D, m)", "take(D, m, mode='wrap')", "take(D, m, out=np.zeros(m.shape, int), mode='clip')", "compress(m, D)", "compress(m, D, 0, n)",
+    "choose(m, [D[:2], 5], mode='clip')", "choose(m, (n, m), mode='wrap')", "choose(0, m)", "choose(0, [m, n])", "choose([[0], [1]], [m, n], out=n)",
+    "bincount(m)", "bincount(D[:len(m)], m)", "digitize([1, 2], m)", "interp([0, 1], m, m)", "repeat(D[:len(m)], m)", "repeat(D, m)",
+    "put(D, m, 5, mode='wrap')", "put(D, 0, m)", "put(D, m, m)", "putmask(D[:m.size], m, 7)", "putmask(D, D > 5, m)", "place(D, D > 5, m)",
+    "place(D[:m.size], m, [7, 8])", "copyto(D[:m.size], m, casting='unsafe')", "copyto(D[:len(m)], 5, where=m)", "insert(D, m, 5)",
+    "insert(D, 0, m)", "delete(D, m)", "unravel_index(m, (9, 9))", "ravel_multi_index((m, m), (9, 9), mode='wrap')", "packbits(m)", "unpackbits(m)",
+    "take_along_axis(m, np.argsort(m, 0), 0)", "ndarray.__getitem__(D, m)", "ndarray.__getitem__(D, (m, n))", "ndarray.__setitem__(D, m, m)",
+    "ndarray.__setitem__(D, slice(m.size), m)", "ndarray.__setitem__(D, m, 3)", "ndarray.__getitem__(m, m)", "searchsorted(m, [1, 2])",
+    "searchsorted([1, 2, 3], [2], sorter=m)", "where(m, m, 0)", "where(m, D[0], m)", "histogram(D, bins=m)", "isin(D, m)", "setxor1d(D, m)",
+    "fromiter(m, float)", "linspace(m, 5, 3)", "full((2, m.size), m)", "add.at(D, m, 1)", "add.at(D, 0, m)", "add.reduceat(D, m)",
+    "sum(D[:len(m)], where=m)", "add(D[:len(m)], 1, where=m, out=D[:len(m)])", "split(D, m)", "tile(m, 2)", "tile([1, 2], m)", "arange(m[0])",
+    "zeros(m)", "full(3, m[0])", "roll(D, m)", "partition(D, m)", "ndarray.view(D, np.ma.MaskedArray).put(m, m)", "nditer([m, D[0]]).operands",
+]  # fmt: skip
+
+
+def arguments(rng):
+    lines = "".join(f"{name} = {masked_exact(rng, rng.choice(['i8', 'i8', 'i4', 'u1', '?', '>i2', 'u8']), small_shape(rng, 1, 1, 1, 2, 0))}\n" for name in "mn")
+    use = rng.choice(["D.flat[m]", "D.flat.__setitem__(m, 5)", "D.flat.__setitem__(m, m)", f"np.{rng.choice(ARGUMENTS)}", f"np.{rng.choice(ARGUMENTS)}"])
+    return f"D = np.arange(12)\n{lines}r = {use}"
+
+
 OWN = """class Own(np.ma.MaskedArray):
     def __array_finalize__(self, origin):
         super().__array_finalize__(origin)
@@ -495,6 +518,9 @@ METHODS = [
 
 def own(rng):
     """Instances of a class that takes note of every new one."""
+    if rng.random() < 0.3:
+        text = arguments(rng)
+        return f"seen = []\n{OWN}{text}".replace("\nr = ", "\nm = m.view(Own)\nr = ") + "\ndel Own"
     m = masked_exact(rng, rng.choice(NUMBERS), small_shape(rng, 1, 1, 2, 2, 3, 0))
     use = rng.choice([rng.choice(METHODS), f"np.{rng.choice(UNAWARE + CHANGES)}", f"np.ma.{rng.choice(UNARY)}(m)", f"np.ma.{rng.choice(BINARY)}(m, n)"])
     return f"seen = []\n{OWN}m = {m}.view(Own)\nn = {rng.choice(['m[::-1]', '2', 'm.data', 'np.ma.array(m)'])}\nr = {use}\ndel Own"
@@ -815,5 +841,5 @@ def records(rng):
 
 
 def case(rng):
-    kinds = [creation, arithmetic, functions, reductions, unaware, indexing, shapes, parts, sorting, printing, copies, records]
-    return rng.choices(kinds, [12, 20, 7, 15, 15, 20, 10, 5, 8, 6, 6, 5])[0](rng)
+    kinds = [creation, arithmetic, functions, reductions, unaware, arguments, own, indexing, shapes, parts, sorting, printing, copies, records]
+    return rng.choices(kinds, [12, 20, 7, 15, 15, 8, 5, 20, 10, 5, 8, 6, 6, 5])[0](rng)
