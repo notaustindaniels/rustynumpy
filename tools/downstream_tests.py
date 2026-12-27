@@ -183,6 +183,7 @@ def worker(job_path):
                 # An unexpected pass with NumPy is also a pass to preserve.
                 # Log the traceback when it becomes an expected failure.
                 "-rfxXE",
+                "--xfail-tb",
                 "--disable-warnings",
                 "--color=no",
                 "--continue-on-collection-errors",

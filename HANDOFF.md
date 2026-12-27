@@ -381,6 +381,12 @@ See [the replay guide](docs/REPLAY.md).
   Windows passed the original comparison but newly exercised Cython code
   failed to link in random/tests/test_extending.py. Preserve the MSVC
   diagnostic before truncating the command output so this can be fixed.
+* On Linux at b5b1ff5 all 87,957 ordinary SciPy passes were reproduced,
+  including both variants of a slerp parameter whose last bit changed with
+  logspace. The unequal IDs remain visible. Two tests marked xfail were
+  unexpected passes only with NumPy. pytest needs --xfail-tb in addition
+  to -rx to include the trace. Use the optional workflow group for a quick
+  scipy.optimize diagnosis. The default is still every installed test.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

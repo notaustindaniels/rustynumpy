@@ -81,7 +81,10 @@ python tools/downstream_tests.py run pandas --which port --port build/port
 python tools/downstream_tests.py compare pandas
 ```
 
-A diagnostic run can use a different output directory to preserve a complete
+The workflow also accepts `group` for manual diagnosis, e.g. select
+`scipy` and enter `scipy.optimize`. Leave the field empty for the full suite.
+Use the pinned pytest to include tracebacks for unexpected changes to tests
+marked xfail. A diagnostic run can use a different output directory to preserve a complete
 report. For a full result, use one build on each side. The comparison checks the
 Python environment, collected targets and SHA-256 of the implementation files
 so that mixing results from different builds cannot give a clean check.
