@@ -95,6 +95,7 @@ python tools/dev.py python -c "import rustynumpy as np; print(np.arange(3))"
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains the design,
 [docs/EXTENSION.md](docs/EXTENSION.md) how the extension is written, and
 [docs/RUST_API.md](docs/RUST_API.md) how the Rust library is.
+[HANDOFF.md](HANDOFF.md) says what is done, what comes next, and why things are as they are.
 
 ## Tests
 

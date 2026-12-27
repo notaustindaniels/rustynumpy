@@ -138,6 +138,17 @@ the arrays in use, for example `resize` them. These rules keep the memory valid:
 
 `tests/memory` has programs that try to break this. They crash NumPy.
 
+The address sanitizer also notices reads of released memory that do not crash. Rust does not link its
+runtime into the extension, but that of GCC fits. `PYTHONMALLOC` makes it watch Python's objects, too:
+
+```sh
+RUSTFLAGS=-Zsanitizer=address cargo +nightly build -p rustynumpy-python --target x86_64-unknown-linux-gnu
+# Copy target/x86_64-unknown-linux-gnu/debug/lib_rust.so over the file in python/rustynumpy that
+# `tools/dev.py build` has made, and then:
+LD_PRELOAD=/usr/lib/x86_64-linux-gnu/libasan.so.8 PYTHONMALLOC=malloc ASAN_OPTIONS=detect_leaks=0 \
+    python tools/dev.py python tests/memory/run.py
+```
+
 ## Names
 
 NumPy's own Python files import the native modules by their usual names. The package is
