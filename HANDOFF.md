@@ -292,6 +292,11 @@ and logs for both runs. Download these before they expire to inspect failures.
   seconds value. Verify on the next run. Both runs also lacked 432 fixture
   setups and had one email import failure. Supply pytest-localserver and
   pytest-qt with an offscreen Qt backend before comparing again.
+* Downstream comparisons now accept a standard Linux or macOS runner and a
+  package selection. The pandas job installs the HTTP server and Qt plugins.
+  The runner puts Qt in offscreen mode to keep the clipboard private. Use
+  tests/capi/pandas-requirements.txt for these tests locally. Actionlint
+  and Ruff checked the workflow and runner.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

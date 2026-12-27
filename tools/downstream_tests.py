@@ -224,6 +224,8 @@ def run_process(job, work, log, timeout):
         directory.mkdir(exist_ok=True)
         environment[variable] = str(directory)
     environment.update(
+        # pandas' qapp fixtures write to the clipboard. Keep it virtual.
+        QT_QPA_PLATFORM="offscreen",
         PYTHONHASHSEED="0",
         PYTHONNOUSERSITE="1",
         PYTHONFAULTHANDLER="1",

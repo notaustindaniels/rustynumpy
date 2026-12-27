@@ -1,0 +1,5 @@
+# Fixtures for pandas' HTTP and clipboard tests.
+pytest-localserver==0.10.0.post0
+pytest-qt==4.5.0
+PyQt5==5.15.13
+qtpy==2.4.3

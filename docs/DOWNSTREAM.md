@@ -7,6 +7,8 @@ and Git. Run these commands at the repository root.
 python -m venv build/consumer-env
 . build/consumer-env/bin/activate
 python -m pip install --only-binary=:all: -r tests/capi/requirements.txt
+# Also install the pandas fixtures when testing pandas.
+python -m pip install --only-binary=:all: -r tests/capi/pandas-requirements.txt
 python tools/downstream_data.py
 python tools/vendor_numpy.py --package numpy --output build/port/numpy
 python tools/dev.py build --profile release --features as-numpy --package-dir build/port/numpy
@@ -22,7 +24,8 @@ fresh Python process puts the directory containing the generated `numpy`
 package first on the module path. The worker verifies which implementation
 loaded and checks for NumPy modules that came from the reference install.
 
-The pandas wheel omits fixture files and the matplotlib wheel omits the test fonts and images
+The pandas wheel omits fixture files. Its tests use a local HTTP server and
+an offscreen Qt clipboard. The matplotlib wheel omits the test fonts and images
 against which plots are compared. The data tool fills in those files from
 the corresponding pandas release commit and matplotlib source archive, checks
 versions and existing files and refuses to replace code or conflicting data.

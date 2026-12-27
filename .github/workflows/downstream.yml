@@ -2,6 +2,17 @@ name: Downstream comparisons
 
 on:
   workflow_dispatch:
+    inputs:
+      system:
+        description: Standard public runner
+        type: choice
+        options: [ubuntu-24.04, macos-latest]
+        default: ubuntu-24.04
+      package:
+        description: Installed package to compare
+        type: choice
+        options: [all, scipy, pandas, matplotlib]
+        default: all
   push:
     paths:
       - .github/workflows/downstream.yml
@@ -11,13 +22,15 @@ permissions:
 
 jobs:
   compare:
-    name: ${{ matrix.package }} on Linux x86-64
-    runs-on: ubuntu-24.04
+    name: ${{ matrix.package }} on ${{ matrix.system }}
+    runs-on: ${{ matrix.system }}
     timeout-minutes: 300
     strategy:
       fail-fast: false
       matrix:
-        package: [scipy, pandas, matplotlib]
+        system:
+          - ${{ inputs.system || 'ubuntu-24.04' }}
+        package: ${{ fromJSON((!inputs.package || inputs.package == 'all') && '["scipy","pandas","matplotlib"]' || format('["{0}"]', inputs.package)) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -31,6 +44,10 @@ jobs:
           python -m venv .venv
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
           .venv/bin/python -m pip install --only-binary=:all: -r tests/capi/requirements.txt
+      - name: Install the pandas test fixtures
+        if: matrix.package == 'pandas'
+        run: |
+          python -m pip install --only-binary=:all: -r tests/capi/pandas-requirements.txt
       - run: python tools/downstream_data.py
       - name: Build rustynumpy as numpy
         run: |
