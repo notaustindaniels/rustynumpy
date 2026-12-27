@@ -232,6 +232,13 @@ Run it by hand. `python tools/check_packages.py` checks versions and dependency 
   Linux Arm64 and 28 on Linux x86-64. The first full array probe on Arm64
   also exposed a double-width store for a Python number in an extended
   array operation. Fixing that and validating array storage come next.
+* [The downstream runner](docs/DOWNSTREAM.md) now compares tests shipped
+  with the unmodified wheels, reports missing or skipped passes and recovers
+  after crashes. The data tool verified 2,366 matplotlib baselines and 488
+  pandas fixtures. A Mac pilot with scipy.constants, pandas.tests.config
+  and mpl_toolkits.axes_grid1.tests had 132 passes on both sides and zero
+  differences. Three tests of the comparison and crash journal passed.
+  This was a runner check with the previous Mac build, not the full suites.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

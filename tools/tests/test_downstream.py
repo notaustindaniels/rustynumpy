@@ -1,0 +1,91 @@
+"""A crash or collection failure must never turn a missing test into a match."""
+
+import importlib.util
+import json
+from pathlib import Path
+
+import pytest
+
+TOOL = Path(__file__).resolve().parents[1] / "downstream_tests.py"
+spec = importlib.util.spec_from_file_location("downstream_tests", TOOL)
+runner = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(runner)
+
+
+def test_compare_passes(tmp_path):
+    ref = {
+        "a": ["passed", None],
+        "b": ["passed", None],
+        "c": ["xpassed", None],
+        "d": ["skipped", "optional"],
+    }
+    port = {
+        "a": ["skipped", "missing dependency"],
+        "c": ["failed", "wrong result"],
+        "d": ["passed", None],
+    }
+    for side, tests in zip(runner.IMPLEMENTATIONS, [ref, port]):
+        (tmp_path / side).mkdir()
+        (tmp_path / side / "pkg.json").write_text(
+            json.dumps(
+                {
+                    "group": "pkg",
+                    "tests": tests,
+                    "environment": {},
+                    "targets": [],
+                    "numpy_sha256": side,
+                    "implementation": side,
+                }
+            )
+        )
+    assert runner.compare(tmp_path, ["pkg"])
+    rows = json.loads((tmp_path / "differences.json").read_text())
+    assert [row["id"] for row in rows if row["lost_pass"]] == ["a", "b", "c"]
+    assert rows[1]["port"] == "missing"
+    assert rows[-1]["reference"] == "skipped"
+
+
+def test_resume_after_crash(tmp_path, monkeypatch):
+    def fake(job, work, log, timeout):
+        records = [["result", "mod::<collection>", "skipped", "missing package"]]
+        if not job["completed"]:
+            records += [
+                ["count", 3],
+                ["start", "one"],
+                ["result", "one", "passed", None],
+                ["start", "two"],
+            ]
+            code = -11
+        else:
+            assert set(job["completed"]) == {"mod::<collection>", "one", "two"}
+            records += [
+                ["count", 1],
+                ["start", "three"],
+                ["result", "three", "failed", "broken"],
+                ["exit", 1],
+            ]
+            code = 0
+        Path(job["journal"]).write_text(
+            "".join(json.dumps(row) + "\n" for row in records)
+        )
+        return code
+
+    monkeypatch.setattr(runner, "run_process", fake)
+    assert runner.run_group(tmp_path, "pkg", tmp_path, [], None, 0, "hash")
+    summary = json.loads((tmp_path / "pkg.json").read_text())
+    assert summary["attempts"] == 2
+    assert runner.outcomes(summary["tests"]) == {
+        "passed": 1,
+        "crashed": 1,
+        "failed": 1,
+        "skipped": 1,
+    }
+
+
+def test_incomplete_journal(tmp_path):
+    journal = tmp_path / "events"
+    journal.write_text('["count", 1]\n["start", "test"]\n["result", "test", "pass')
+    assert runner.read_journal(journal, {}) == ("test", 1, 0, None)
+    journal.write_text('["result", "other", "passed", null]\n')
+    with pytest.raises(RuntimeError, match="unpaired"):
+        runner.read_journal(journal, {})

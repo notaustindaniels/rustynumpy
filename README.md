@@ -118,6 +118,9 @@ it makes up. `tests/differential/objects.py` compares the names, signatures and 
 of all public objects, and `tools/benchmark.py` the speed. `tests/memory/run.py` runs programs
 that change arrays while an operation uses them, which must not harm the memory of anybody.
 
+[Running the downstream suites](docs/DOWNSTREAM.md) explains how to compare SciPy,
+pandas and matplotlib with both implementations, down to individual test IDs.
+
 ## Licence
 
 BSD 3-Clause, like NumPy. This is a derived work of NumPy and of the libraries that it

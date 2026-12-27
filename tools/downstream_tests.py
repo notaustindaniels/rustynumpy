@@ -1,0 +1,466 @@
+#!/usr/bin/env python3
+"""Compare the actual tests installed by the SciPy, pandas and matplotlib wheels.
+
+Use a private environment with NumPy 2.5.3, pytest and the packages' test
+dependencies. DIR contains numpy/ from vendor_numpy.py and the as-numpy build.
+
+    python tools/downstream_tests.py run scipy --port DIR
+    python tools/downstream_tests.py run pandas matplotlib --port DIR
+    python tools/downstream_tests.py compare
+
+--which reference or --which port runs only one side. --group limits a
+diagnostic run to one group, e.g. scipy.linalg or pandas.tests.frame.
+Each group runs in its own process and temporary directory. An interrupted
+run leaves a journal. Only tests with recorded results are omitted on
+recovery after a fatal signal. The crash itself is always a result.
+"""
+
+import argparse
+import collections
+import hashlib
+import importlib.metadata
+import importlib.util
+import json
+import os
+import platform
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+PACKAGES = ("scipy", "pandas", "matplotlib")
+OUTPUT = Path(__file__).resolve().parents[1] / "build" / "downstream"
+IMPLEMENTATIONS = ("reference", "port")
+PASSED = {"passed", "xpassed"}
+
+
+def test_groups(package):
+    """Keep each component's conftest.py and package tree intact."""
+    spec = importlib.util.find_spec(package)
+    if spec is None or spec.origin is None:
+        raise SystemExit(f"Install {package} with {sys.executable} first")
+    site = Path(spec.origin).resolve().parents[1]
+    if package == "matplotlib":
+        directories = [
+            site / package / "tests",
+            *sorted((site / "mpl_toolkits").glob("*/tests")),
+        ]
+        groups = {path: [path] for path in directories}
+    else:
+        base = site / package
+        if package == "pandas":
+            base /= "tests"
+        groups = {}
+        for path in sorted(base.rglob("*.py")):
+            if not (path.name.startswith("test_") or path.name.endswith("_test.py")):
+                continue
+            first = path.relative_to(base).parts[0]
+            if path.parent == base:
+                groups.setdefault(base, []).append(path)
+            else:
+                groups[base / first] = [base / first]
+    if not groups:
+        raise SystemExit(f"Could not locate {package}'s installed tests")
+    for path, targets in groups.items():
+        name = ".".join(path.relative_to(site).parts)
+        yield name, (site, [str(target.relative_to(site)) for target in targets])
+
+
+def differences(reference, port):
+    for name in sorted(reference.keys() | port.keys()):
+        old, why = reference.get(name, ("missing", ""))
+        new, detail = port.get(name, ("missing", ""))
+        if old != new:
+            yield {
+                "id": name,
+                "reference": old,
+                "port": new,
+                "lost_pass": old in PASSED and new not in PASSED,
+                "reference_reason": why,
+                "port_reason": detail,
+            }
+
+
+def outcomes(rows):
+    return dict(sorted(collections.Counter(row[0] for row in rows.values()).items()))
+
+
+def fingerprint():
+    """Record the exact interpreter and distribution versions for both workers."""
+    versions = sorted(
+        (d.name, d.version) for d in importlib.metadata.distributions() if d.name
+    )
+    return {
+        "python": sys.version,
+        "platform": platform.platform(),
+        "packages": dict(versions),
+    }
+
+
+def implementation_hash(directory):
+    """Identify the runtime, independent of its location or file timestamps."""
+    checksum = hashlib.sha256()
+    for path in sorted(directory.rglob("*")):
+        relative = path.relative_to(directory)
+        if "tests" in relative.parts or path.suffix not in {".py", ".so", ".pyd"}:
+            continue
+        with path.open("rb") as source:
+            digest = hashlib.file_digest(source, "sha256").digest()
+        checksum.update(relative.as_posix().encode() + b"\0" + digest)
+    return checksum.hexdigest()
+
+
+def worker(job_path):
+    import pytest
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from test_worker import reason, summarise
+
+    sys.path.pop(0)
+    job = json.loads(Path(job_path).read_text())
+    site = Path(job["site"])
+    import numpy as np
+
+    port = job["port"]
+    if np.__version__ != "2.5.3" or hasattr(np, "__rustynumpy_version__") != bool(port):
+        raise RuntimeError(f"Wrong implementation: {np.__version__} in {np.__file__}")
+    if port and Path(np.__file__).resolve().parent != Path(port) / "numpy":
+        raise RuntimeError(f"Unexpected numpy in {np.__file__}")
+
+    completed = set(job["completed"])
+
+    class Recorder:
+        """Persist the active ID before any fixtures or extension code can run."""
+
+        def record(self, *fields):
+            print(json.dumps(fields), file=journal, flush=True)
+
+        def pytest_collectreport(self, report):
+            if not report.passed:
+                status = "error" if report.failed else "skipped"
+                self.record(
+                    "result", report.nodeid + "::<collection>", status, reason(report)
+                )
+
+        @pytest.hookimpl(trylast=True)
+        def pytest_collection_modifyitems(self, items):
+            if completed:
+                items[:] = [item for item in items if item.nodeid not in completed]
+
+        def pytest_collection_finish(self, session):
+            self.record("count", len(session.items))
+
+        def pytest_runtest_logstart(self, nodeid):
+            self.reports = []
+            self.record("start", nodeid)
+
+        def pytest_runtest_logreport(self, report):
+            self.reports.append(report)
+
+        def pytest_runtest_logfinish(self, nodeid):
+            if not self.reports:
+                self.record(
+                    "result", nodeid, "error", "pytest emitted no phase reports"
+                )
+            else:
+                self.record("result", nodeid, *summarise(self.reports))
+
+    with open(job["journal"], "w", encoding="utf-8") as journal:
+        recorder = Recorder()
+        recorder.record("import", np.__file__)
+        status = pytest.main(
+            [
+                "-q",
+                "--tb=short",
+                "--disable-warnings",
+                "--color=no",
+                "--continue-on-collection-errors",
+                "--rootdir",
+                str(site),
+                "--confcutdir",
+                str(site),
+                "--import-mode=importlib",
+                "-o",
+                "cache_dir=" + str(Path.cwd() / ".pytest_cache"),
+                *(str(site / target) for target in job["targets"]),
+            ],
+            plugins=[recorder],
+        )
+        if port:
+            # A reference extension loaded into the port invalidates the check.
+            for name, module in tuple(sys.modules.items()):
+                if (
+                    name.startswith("numpy.")
+                    and (path := getattr(module, "__file__", None))
+                    and Path(path).resolve().is_relative_to(site / "numpy")
+                ):
+                    raise RuntimeError(f"Reference NumPy module loaded on port: {path}")
+        recorder.record("exit", int(status))
+
+
+def run_process(job, work, log, timeout):
+    environment = os.environ.copy()
+    for variable in ("PYTHONPATH", "PYTEST_ADDOPTS", "PYTEST_PLUGINS"):
+        environment.pop(variable, None)
+    # Also support an isolated --target installation outside site-packages.
+    roots = [job["port"]] if job["port"] else []
+    if job["site"] in os.environ.get("PYTHONPATH", "").split(os.pathsep):
+        roots.append(job["site"])
+    if roots:
+        environment["PYTHONPATH"] = os.pathsep.join(roots)
+    for variable in (
+        "HOME",
+        "TMPDIR",
+        "TEMP",
+        "TMP",
+        "XDG_CACHE_HOME",
+        "MPLCONFIGDIR",
+        "HYPOTHESIS_STORAGE_DIRECTORY",
+        "XDG_CONFIG_HOME",
+    ):
+        directory = work / variable
+        directory.mkdir(exist_ok=True)
+        environment[variable] = str(directory)
+    environment.update(
+        PYTHONHASHSEED="0",
+        PYTHONNOUSERSITE="1",
+        PYTHONFAULTHANDLER="1",
+        PYTHONDONTWRITEBYTECODE="1",
+        MPLBACKEND="Agg",
+        OPENBLAS_NUM_THREADS="1",
+        OMP_NUM_THREADS="1",
+        MKL_NUM_THREADS="1",
+        VECLIB_MAXIMUM_THREADS="1",
+        NUMEXPR_NUM_THREADS="1",
+        PATH=str(Path(sys.executable).parent) + os.pathsep + environment["PATH"],
+    )
+    config = work / "job.json"
+    config.write_text(json.dumps(job))
+    started = time.time()
+    with (
+        log.open("ab") as output,
+        subprocess.Popen(
+            [sys.executable, "-P", Path(__file__).resolve(), "_worker", config],
+            env=environment,
+            cwd=work,
+            stdout=output,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        ) as proc,
+    ):
+        try:
+            while True:
+                try:
+                    return proc.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    path = Path(job["journal"])
+                    last = path.stat().st_mtime if path.exists() else started
+                    if timeout and time.time() - last > timeout:
+                        return "timeout"
+        finally:
+            if proc.poll() is None:
+                if os.name == "posix":
+                    os.killpg(proc.pid, signal.SIGKILL)
+                else:
+                    proc.kill()
+                proc.wait()
+
+
+def read_journal(path, rows):
+    active = expected = status = None
+    count = 0
+    if path.exists():
+        with path.open(encoding="utf-8") as stream:
+            for line in stream:
+                if not line.endswith("\n"):
+                    break  # interrupted during write
+                event, *args = json.loads(line)
+                if event == "count":
+                    expected = args[0]
+                elif event == "start":
+                    active = args[0]
+                elif event == "result":
+                    name, outcome, message = args
+                    if not name.endswith("::<collection>"):
+                        if name in rows or active != name:
+                            raise RuntimeError(f"Repeated or unpaired ID: {name}")
+                        active = None
+                        count += 1
+                    rows[name] = (outcome, message)
+                elif event == "exit":
+                    status = args[0]
+    return active, expected, count, status
+
+
+def run_group(folder, name, site, targets, port, timeout, digest):
+    folder.mkdir(exist_ok=True, parents=True)
+    path = folder / (name + ".json")
+    path.unlink(missing_ok=True)
+    log = path.with_suffix(".log")
+    log.unlink(missing_ok=True)
+    rows = {}
+    started = time.monotonic()
+    journal = path.with_suffix(".jsonl")
+    attempts = 0
+    while True:
+        attempts += 1
+        journal.unlink(missing_ok=True)
+        job = {
+            "port": str(port) if port else None,
+            "site": str(site),
+            "targets": targets,
+            "completed": list(rows),
+            "journal": str(journal),
+        }
+        with tempfile.TemporaryDirectory(dir=folder) as tmp:
+            code = run_process(job, Path(tmp), log, timeout)
+        active, expected, count, status = read_journal(journal, rows)
+        if code == 0 and status in (0, 1, 5) and expected == count:
+            if status == 5 and not rows:
+                rows[name + "::<collection>"] = ("error", "No tests collected")
+            break
+        reason = f"process {code}, pytest {status}, {count} of {expected} recorded"
+        if active is None or active in rows:
+            rows[name + "::<process>"] = ("error", reason)
+            break
+        rows[active] = ("timeout" if code == "timeout" else "crashed", reason)
+        print(f"{active} {reason}", flush=True)
+        # Preserve the native trace in the log. Start a fresh interpreter
+        # for the tests that never ran.
+        if count + 1 == expected:
+            break
+    summary = {
+        "group": name,
+        "tests": rows,
+        "duration": round(time.monotonic() - started, 2),
+        "environment": fingerprint(),
+        "numpy_sha256": digest,
+        "targets": targets,
+        "attempts": attempts,
+        "implementation": folder.name,
+    }
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(summary, ensure_ascii=True))
+    tmp.replace(path)
+    journal.unlink(missing_ok=True)
+    print(folder.name, name, outcomes(rows), summary["duration"], "seconds", flush=True)
+    return any(row[0] in {"error", "crashed", "timeout"} for row in rows.values())
+
+
+def compare(root, names):
+    failed = False
+    all_differences = []
+    total = {side: collections.Counter() for side in IMPLEMENTATIONS}
+    digests = {side: set() for side in IMPLEMENTATIONS}
+    for name in names:
+        paths = [root / side / (name + ".json") for side in IMPLEMENTATIONS]
+        if not all(path.exists() for path in paths):
+            print(name, "missing results", *(str(p) for p in paths if not p.exists()))
+            failed = True
+            continue
+        left, right = (json.loads(path.read_text()) for path in paths)
+        for key in ("environment", "targets", "group"):
+            if left[key] != right[key]:
+                raise SystemExit(f"Cannot compare {name}: different {key}")
+        for side, report in zip(IMPLEMENTATIONS, (left, right)):
+            if report["implementation"] != side or report["group"] != name:
+                raise ValueError(f"Wrong report for {side} {name}")
+            digests[side].add(report["numpy_sha256"])
+        a, b = left["tests"], right["tests"]
+        for side, rows in zip(IMPLEMENTATIONS, (a, b)):
+            total[side].update(outcomes(rows))
+            if any(
+                row[0] in {"crashed", "timeout"}
+                or (
+                    row[0] == "error"
+                    and ident.endswith(("::<collection>", "::<process>"))
+                )
+                for ident, row in rows.items()
+            ):
+                failed = True
+        for change in differences(a, b):
+            all_differences.append(change)
+            if change["lost_pass"]:
+                failed = True
+            print(
+                change["reference"],
+                "->",
+                change["port"],
+                change["id"],
+                change["port_reason"] or "",
+            )
+    for side, values in digests.items():
+        if len(values) > 1:
+            print(f"Results from different {side} builds, rerun with a single build")
+            failed = True
+    print("Reference", dict(total["reference"]))
+    print("Port", dict(total["port"]))
+    print(
+        f"{len(all_differences)} differences, {sum(row['lost_pass'] for row in all_differences)} lost passes"
+    )
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "differences.json").write_text(json.dumps(all_differences, indent=2) + "\n")
+    return failed
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument("action", choices=("run", "compare"))
+    parser.add_argument("packages", nargs="*", metavar="PACKAGE")
+    parser.add_argument("--port", type=Path, help="parent of the as-numpy package")
+    parser.add_argument("--output", type=Path, default=OUTPUT)
+    parser.add_argument("--which", choices=(*IMPLEMENTATIONS, "both"), default="both")
+    parser.add_argument(
+        "--group", action="append", help="exact component name for a diagnostic run"
+    )
+    parser.add_argument(
+        "--timeout",
+        type=int,
+        default=1200,
+        help="seconds without a test result, 0 for unlimited",
+    )
+    parser.add_argument(
+        "--list", action="store_true", help="list the available groups and exit"
+    )
+    args = parser.parse_args()
+    packages = args.packages or PACKAGES
+    if not set(packages) <= set(PACKAGES):
+        parser.error(f"supported packages: {', '.join(PACKAGES)}")
+    groups = dict(pair for pkg in packages for pair in test_groups(pkg))
+    if args.group:
+        if missing := set(args.group) - groups.keys():
+            parser.error(f"unknown groups: {sorted(missing)}")
+        groups = {key: groups[key] for key in args.group}
+    if args.list:
+        print(*groups, sep="\n")
+        return False
+    root = args.output.resolve()
+    if args.action == "compare":
+        return compare(root, groups)
+    if args.which != "reference" and (
+        not args.port or not (args.port / "numpy/__init__.py").is_file()
+    ):
+        parser.error("--port must be the parent of the as-numpy package")
+    failure = False
+    for side in IMPLEMENTATIONS if args.which == "both" else [args.which]:
+        port = args.port.resolve() if side == "port" else None
+        source = (port or next(iter(groups.values()))[0]) / "numpy"
+        digest = implementation_hash(source)
+        for name, (site, targets) in groups.items():
+            failure |= run_group(
+                root / side, name, site, targets, port, args.timeout, digest
+            )
+        if digest != implementation_hash(source):
+            raise RuntimeError(f"{source} changed during the run")
+    return compare(root, groups) if args.which == "both" else failure
+
+
+if __name__ == "__main__":
+    if sys.argv[1:2] == ["_worker"]:
+        worker(sys.argv[2])
+    else:
+        sys.exit(main())
