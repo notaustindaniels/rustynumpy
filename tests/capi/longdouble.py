@@ -61,6 +61,22 @@ def check():
         assert np.array_equal(np.einsum("ij,j->i", m, arr), arr)
         assert np.vdot(arr, arr) == np.vecdot(arr, arr)
         assert np.dot(arr, m[1]) == arr[1]
+    assert np.fft.fft(z)[1] == z[0] - z[1]
+    assert np.fft.rfft(x)[1] == -info.eps
+    for n in (3, 5, 7, 11, 16, 19, 257):
+        # Keep both components and a negative-stride input. Include the
+        # special radix passes, generic-prime pass and Bluestein's algorithm.
+        signal = ((np.arange(3 * n, dtype=real) % 13) / real(13)).reshape(3, n)[:, ::-1]
+        spectrum = np.fft.rfft(signal)
+        assert spectrum.dtype == pair
+        restored = np.fft.irfft(spectrum, n)
+        assert restored.dtype == real
+        assert np.max(np.abs(restored - signal)) < 64 * info.eps
+        complex_signal = signal.astype(pair)
+        complex_signal.imag = signal[::-1]
+        transformed = np.fft.fft(complex_signal)
+        assert transformed.dtype == pair
+        assert np.max(np.abs(np.fft.ifft(transformed) - complex_signal)) < 64 * info.eps
     if size > 8:
         assert info.nmant in (63, 112)
         assert info.minexp == -16382 and info.maxexp == 16384

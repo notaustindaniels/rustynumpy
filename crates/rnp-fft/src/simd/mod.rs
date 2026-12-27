@@ -426,6 +426,10 @@ macro_rules! impl_elem_scalar {
     )*};
 }
 impl_elem_scalar!(f32 f64);
+rnp_math::extended_only! {
+    use rnp_math::LongDouble;
+    impl_elem_scalar!(LongDouble);
+}
 
 /// Portable vector for architectures without hand-written registers. The
 /// compiler turns the fixed-size loops into vector instructions.
@@ -554,6 +558,12 @@ mode!(One<Baseline>, f64, Baseline, f64);
 mode!(Many<Baseline>, f32, Baseline, Lanes<f32, 4>);
 #[cfg(not(target_arch = "x86_64"))]
 mode!(Many<Baseline>, f64, Baseline, Lanes<f64, 2>);
+
+rnp_math::extended_only! {
+    // Neither SSE nor NEON has a vector long double instruction.
+    mode!(One<Baseline>, LongDouble, Baseline, LongDouble);
+    mode!(Many<Baseline>, LongDouble, Baseline, LongDouble);
+}
 
 /// The body of a loop over consecutive complex numbers.
 pub trait Span<F> {

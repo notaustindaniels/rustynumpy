@@ -89,7 +89,7 @@ impl<F: FftFloat> Rfftp<F> {
             l1 *= ip;
         }
 
-        let twid = SinCos2PiByN::new(length)?;
+        let twid = SinCos2PiByN::<F>::new(length)?;
         let mut mem = vec_with_capacity(twsize)?;
         let mut fact = Vec::with_capacity(radices.len());
         let mut l1 = 1;
@@ -98,7 +98,7 @@ impl<F: FftFloat> Rfftp<F> {
             let ido = length / (l1 * ip);
             let tw = mem.len();
             for j in 1..ip {
-                mem.extend((1..=(ido - 1) / 2).map(|i| twid.get::<F>(j * l1 * i)));
+                mem.extend((1..=(ido - 1) / 2).map(|i| twid.get(j * l1 * i)));
             }
             let tws = mem.len();
             if ip > 5 {

@@ -269,6 +269,14 @@ and logs for both runs. Download these before they expire to inspect failures.
   Linux Arm64 retest of the scalar changes on 71f111d had 8,894 NumPy
   passes, 83 skips and 6 expected failures. The only failure in this
   selection was the existing rejection of unstructured object storage.
+* The first native-width CI exposed two FFT failures and a change to the
+  safe Rust nan_to_num result. All five pocketfft loops now use their actual
+  element type, including extended twiddle products and constants. The Rust
+  default infinity replacements use its public f64 finfo bounds. Python
+  nan_to_num retains native long double extrema. The new strided real and
+  complex checks passed on Mac and on NumPy for both Linux architectures.
+  Linux x86-64 Clippy passed for FFT, core and extension. Verify execution on
+  Linux with the following CI and tests/capi/longdouble.py.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching
