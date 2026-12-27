@@ -444,6 +444,13 @@ See [the replay guide](docs/REPLAY.md).
   factorizations and rounding). On Apple Silicon, 2,999 matched the x86
   recordings exactly. Unavailable SIMD levels are identified in the output.
   Tuning queries report this implementation's block thresholds.
+* Supply recorded dtype inputs to the pinned drivers. Generating subsequent
+  arguments from the earlier dtype's validity had displaced thousands of
+  inputs. On this Mac the reference reproduced all 23,854 records exactly.
+  The port matched 23,501. The remaining differences include zero-sized
+  subarrays, structured dtype errors and PEP 3118. The replay also keeps
+  saved padding bytes and identifies the original mutation contracts of
+  overlapping inputs and bound ufunc methods. Check those on Linux x86-64.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

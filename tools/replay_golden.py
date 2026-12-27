@@ -223,6 +223,10 @@ def worker(source, destination, port, adapter):
         legacy_resolver.forget = clear_cache
     path, *args = dict(drivers(source))[adapter]
     sys.argv = [str(path), *args]
+    if adapter in ("dtype", "dtype_fuzz"):
+        from replay_support import dtypes
+
+        return dtypes.run(path, golden)
     runpy.run_path(str(path), run_name="__main__")
 
 

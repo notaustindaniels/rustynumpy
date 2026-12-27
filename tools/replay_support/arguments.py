@@ -192,10 +192,25 @@ def decode(record):
 
 def identity(f):
     """Group repeated definitions of a callback with the same bound values."""
+    # Bound methods such as np.fmax.at create a fresh wrapper on lookup.
+    if isinstance(getattr(f, "__self__", None), np.ufunc):
+        return id(f.__self__), f.__name__
     if not hasattr(f, "__code__"):
         return id(f)
+    code = f.__code__
+    # Equivalent lambdas on different lines (e.g. stable argsort) share
+    # all of these, even though the code objects have distinct locations.
     return (
-        f.__code__,
+        id(f.__globals__),
+        code.co_code,
+        code.co_names,
+        code.co_consts,
+        code.co_varnames,
+        code.co_freevars,
+        code.co_flags,
+        code.co_argcount,
+        code.co_kwonlyargcount,
+        code.co_exceptiontable,
         repr(f.__defaults__),
         repr(f.__kwdefaults__),
         tuple(repr(cell.cell_contents) for cell in f.__closure__ or ()),
@@ -214,16 +229,50 @@ DIRECT = {
     "index_fuzz",
     "reductions_numpy_tests",
     "ufunc_at_late",
+    "ufunc_fused",
     "ufunc_settled",
     "lib_numpy_tests",
     "statistics_numpy_tests",
 }
 
 
+def binding(topic, bound, args, kw):
+    """Select the original mutation contract for the restored arguments."""
+    if len(bound) == 1:
+        return next(iter(bound.values()))
+    if len({key[0] for key in bound}) != 1:
+        return None
+    fn = next(iter(bound.values()))[0]
+    if topic.startswith("arith_random_"):
+        keys = [i for i, arg in enumerate(args) if isinstance(arg, np.ndarray)]
+        if "out" in kw:
+            keys.append("out")
+        mutates = tuple(keys)
+    elif topic == "statistics_numpy_tests":
+        mutates = tuple(fn.__globals__["mutated"](args, kw))
+    elif topic == "linalg_mixed" and "out" in kw:
+        mutates = (1, 2, "out") if args[0] in ("solve", "solve1") else (1, "out")
+    elif topic == "linalg_spectral_gufuncs" and "out" in kw:
+        out = kw["out"]
+        outputs = out if isinstance(out, tuple) else (out,)
+        alias = any(v is not None and np.shares_memory(args[1], v) for v in outputs)
+        mutates = (1, "out") if alias else "out"
+    else:
+        return None
+    return bound.get((identity(fn), repr(mutates)))
+
+
 def bind(golden):
     """Use a driver's own callback for additional calls with saved arguments."""
     case = golden.Golden.case
     save = golden.Golden.save
+    memory = golden._Memory
+
+    class RecordedMemory(memory):
+        def fill_padding(self):
+            # Directly restored blocks already contain the recorded padding.
+            # Filling again can overwrite bytes from the original input.
+            pass
 
     def collect(self, op, fn, /, *args, mutates=(), **kw):
         if self.topic in DIRECT or self.crate == "linalg":
@@ -248,10 +297,6 @@ def bind(golden):
                     op = row["op"]
                     key = op, len(row["args"]), tuple(sorted(row.get("kw", {})))
                     bound = self.bindings.get(key, {})
-                    if len(bound) != 1:
-                        missing[op, f"{len(bound)} bindings"] += 1
-                        continue
-                    fn, mutates = next(iter(bound.values()))
                     try:
                         args, kw = decode(inputs)
                     except (
@@ -263,11 +308,19 @@ def bind(golden):
                     ) as exc:
                         missing[op, str(exc)[:90]] += 1
                         continue
+                    chosen = binding(self.topic, bound, args, kw)
+                    if chosen is None:
+                        missing[op, f"{len(bound)} bindings"] += 1
+                        continue
+                    fn, mutates = chosen
                     try:
+                        golden._Memory = RecordedMemory
                         case(self, op, fn, *args, mutates=mutates, **kw)
                     except golden.Unencodable as exc:
                         missing[op, str(exc)[:90]] += 1
                         continue
+                    finally:
+                        golden._Memory = memory
                     calls += 1
             print(self.topic, calls, "additional calls", missing)
         return save(self)
