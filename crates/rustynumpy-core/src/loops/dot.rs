@@ -6,7 +6,7 @@
 #[cfg(all(target_arch = "aarch64", target_os = "macos"))]
 pub(super) mod apple;
 #[cfg(any(test, all(target_arch = "x86_64", target_os = "linux")))]
-mod skylakex;
+pub(super) mod skylakex;
 
 use super::drive::Column;
 use super::isa::{self, Body};
@@ -203,14 +203,12 @@ pub(crate) unsafe fn vector_product<T: Scalar>(
         #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
         if !T::COMPLEX
             && size_of::<T>() == 8
-            && sa == 1
-            && sb == 1
             && crate::math::simd::level() == crate::math::simd::Level::X86V4
         {
             // SAFETY: X86V4 includes AVX-512F and FMA. The sealed
             // Scalar types include just one real with this size, f64.
-            // Both pointers advance by one such entry at a time.
-            let sum = unsafe { skylakex::dot(n, a.cast(), b.cast()) };
+            // The caller supplies n elements at the specified strides.
+            let sum = unsafe { skylakex::dot(n, a.cast(), sa, b.cast(), sb) };
             return T::from_real(T::Real::from_f64(sum));
         }
         // SAFETY: guaranteed by the caller.

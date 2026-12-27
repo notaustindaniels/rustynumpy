@@ -174,6 +174,13 @@ has the sequence of fixes and intermediate measurements. Use the latest run for 
   products on contiguous rows. This Mac matched 1,554 strided dots,
   1,200 padded/offset matrix-vector products, all small-products
   diagnostics, and both sparse traces. COBYLA passed on both implementations.
+* [Linux on a6aa0c1](https://github.com/notaustindaniels/rustynumpy/actions/runs/52190152625)
+  first diverged in COBYLA at a strided vector times a two-column matrix.
+  The Skylake-X path now uses fused sums for non-unit strides and narrow
+  column-major products as well. The Rust loops reproduced all 1,896
+  applicable scalar results from the Linux probe and that first matrix
+  product in isolation. Recheck through SciPy. The native Mac suite is
+  running from 90adb1a, before these Linux-only changes.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

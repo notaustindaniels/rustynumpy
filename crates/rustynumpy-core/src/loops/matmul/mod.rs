@@ -300,6 +300,23 @@ pub(crate) unsafe fn gemv<T: Scalar>(
         (Op::N, m as usize, n as usize, cs / size)
     };
     let (one, zero, incx, incy) = (T::one(), T::zero(), sx / size, sy / size);
+    #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+    if !T::COMPLEX
+        && size == 8
+        && op == Op::N
+        && incx > 0
+        && incy > 0
+        && m >= 2
+        && (m < 4 || (n == 2 && incx == 1))
+        && crate::math::simd::level() == crate::math::simd::Level::X86V4
+    {
+        // SAFETY: X86V4 includes AVX-512F and FMA. The only matching
+        // Scalar is f64. Op::N has contiguous columns with spacing lda.
+        unsafe {
+            super::dot::skylakex::gemv(a.cast(), lda, x.cast(), incx, y.cast(), incy, m, n);
+        }
+        return;
+    }
     // SAFETY: forwarded from the caller.
     unsafe {
         without_stray_flags::<T, _>(

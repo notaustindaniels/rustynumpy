@@ -62,9 +62,9 @@ differences and cases where results depend on the platform.
   the BLAS library used by the NumPy wheel, where it also depends on the processor.
   On Apple Silicon, double-precision dot products and small matrix-vector products
   use Accelerate's order, including the alignment of contiguous dot inputs.
-  On Linux x86-64 with AVX-512
-  contiguous double-precision dot products use the Skylake-X order. Other vector products generally follow the AVX2
-  order of OpenBLAS. Factors of small matrices are those of processors with
+  On Linux x86-64 with AVX-512, double-precision dots and narrow matrix-vector
+  products follow OpenBLAS on Skylake-X. Other vector products generally follow
+  the AVX2 order of OpenBLAS. Factors of small matrices are those of processors with
   AVX-512, and with them whether a matrix that is singular except for rounding raises
   `LinAlgError`. The rank at the threshold or the order of the eigenvalues of a large
   nonsymmetric matrix can differ. Products of matrices with whole numbers are exact. `lstsq`
