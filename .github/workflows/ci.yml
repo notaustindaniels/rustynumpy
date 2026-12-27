@@ -88,7 +88,9 @@ jobs:
       - run: python tools/numpy_tests.py prepare
       # Fails if a test does not pass that does with NumPy, unless rustynumpy leaves out
       # what it is about.
-      - run: python tools/numpy_tests.py run || { python tools/numpy_tests.py compare; exit 1; }
+      # Use the documented full-suite budget on the public Linux runner.
+      # Bound parallelism when multi-gigabyte array tests overlap.
+      - run: python tools/numpy_tests.py run --memory 10 -j 2 || { python tools/numpy_tests.py compare; exit 1; }
       - run: python tools/dev.py python tests/differential/compare.py cases
       - run: python tools/dev.py python tests/differential/objects.py
       - run: python tools/dev.py python tests/memory/run.py
