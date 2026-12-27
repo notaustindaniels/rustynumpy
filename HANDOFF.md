@@ -352,6 +352,14 @@ and logs for both runs. Download these before they expire to inspect failures.
   cannot satisfy the encoder's alignment checks. The initial runner reports
   missing kernel adapters explicitly. Complete and check these before marking
   the replay done.
+* Mac pandas on 995a398 in 52177498123 matched every outcome, with 202,660
+  passes, 705 xfails, 24,176 skips and the same four fixture failures as Linux.
+* The new invalid-UTF-8 upstream test passed in 52179615673. The newly enabled
+  Fortran string case exposed an environment issue. pytest.approx queries
+  sys.modules directly, so load the existing numpy alias before collection.
+  For installed wheel tests, put command aliases on a private PATH and install
+  the NumPy headers for the unmodified Meson projects. The optional fresh
+  reference runs on the same machine to avoid CPU-dependent feature skips.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

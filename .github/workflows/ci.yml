@@ -75,23 +75,6 @@ jobs:
       - run: rustup toolchain install stable --profile minimal
       - run: cargo +stable package --workspace --exclude rustynumpy-python
 
-  reference:
-    name: Reference NumPy tests
-    if: inputs.reference
-    runs-on: ubuntu-24.04
-    timeout-minutes: 100
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
-        with:
-          python-version: "3.13"
-      - run: pip install pytest hypothesis numpy==2.5.3 meson ninja cython
-      - run: python tools/numpy_tests.py baseline --memory 10 -j 2 --output build/reference.json.xz
-      - uses: actions/upload-artifact@v4
-        with:
-          name: numpy-reference
-          path: build/reference.json.xz
-
   numpy:
     name: NumPy's tests
     # Not a newer version: the C library of 26.04 for x86-64-v3 has a `cbrt` that is less exact than one of the tests
@@ -106,6 +89,16 @@ jobs:
       - run: rustup toolchain install stable --profile minimal
       - run: pip install pytest hypothesis numpy==2.5.3 meson ninja cython
       - run: python -m pytest
+      # Run both on this exact CPU. Separate instances of the same runner
+      # label can differ in AVX-512 support, affecting feature tests.
+      - name: Record NumPy on the same hardware
+        if: inputs.reference
+        run: python tools/numpy_tests.py baseline --memory 10 -j 2 --output build/reference.json.xz
+      - uses: actions/upload-artifact@v4
+        if: inputs.reference
+        with:
+          name: numpy-reference
+          path: build/reference.json.xz
       # What users get. Mistakes in unsafe code may not show in builds that are optimised less.
       - run: python tools/dev.py build --profile release
       - run: python tools/numpy_tests.py prepare
@@ -119,6 +112,9 @@ jobs:
         with:
           name: numpy-outcomes
           path: build/numpy-tests.json
+      - name: Compare against the current compiler-enabled reference
+        if: ${{ !cancelled() && inputs.reference }}
+        run: python tools/numpy_tests.py compare --baseline build/reference.json.xz
       - run: python tools/dev.py python tests/differential/compare.py cases
       - run: python tools/dev.py python tests/differential/objects.py
       - run: python tools/dev.py python tests/memory/run.py

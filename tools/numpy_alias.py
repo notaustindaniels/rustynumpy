@@ -40,6 +40,9 @@ def install(package):
     if "numpy" in sys.modules:
         raise RuntimeError("numpy has already been imported")
     sys.meta_path.insert(0, Alias(package))
+    # pytest.approx discovers ndarray support through sys.modules.get("numpy").
+    # Make the alias visible to that check before any tests are collected.
+    importlib.import_module("numpy")
 
 
 if "NUMPY_ALIAS" in os.environ:

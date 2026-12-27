@@ -49,7 +49,9 @@ jobs:
       - name: NumPy's tests
         if: ${{ !cancelled() }}
         run: |
-          pip install pytest hypothesis certifi meson ninja cython
+          # The unmodified Meson projects compile against the reference
+          # headers. The test process loads rustynumpy via numpy_alias.
+          pip install pytest hypothesis certifi meson ninja cython numpy==2.5.3
           # Windows ends lines with another character in addition.
           export SSL_CERT_FILE=$(python -m certifi | tr -d '\r')
           package=$(python -P -c "import os, rustynumpy; print(os.path.dirname(rustynumpy.__file__))" | tr -d '\r')

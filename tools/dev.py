@@ -131,8 +131,12 @@ def install_tools(directory, python):
         + "".join(f"{name} = {module}:main\n" for name, module in commands.items()),
         encoding="utf-8",
     )
-    bin_dir = directory.parent / ".dev-bin"
-    bin_dir.mkdir(exist_ok=True)
+    install_commands(directory.parent / ".dev-bin", commands, python)
+
+
+def install_commands(bin_dir, commands, python):
+    """Make console entry points available on a private PATH."""
+    bin_dir.mkdir(parents=True, exist_ok=True)
     if os.name == "nt":
         from pip._vendor.distlib.scripts import ScriptMaker
 

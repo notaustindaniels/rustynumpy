@@ -269,6 +269,14 @@ def prepare(options):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(content)
             changed += 1
+    if options.package == "rustynumpy" and not (package.parent / ".dev-bin").is_dir():
+        # Wheel commands are namespaced. Activate their ordinary names only
+        # for children of this runner, leaving installed entry points intact.
+        dev.install_commands(
+            ROOT / "build" / "test-commands",
+            {"numpy-config": "rustynumpy._configtool", "f2py": "rustynumpy.f2py.f2py2e"},
+            dev.interpreter(),
+        )
     print(f"{shown(package)}: {len(files)} files for the tests, {changed} changed")
 
 
@@ -403,7 +411,10 @@ class Suite(NamedTuple):
         scripts = [str(python.parent), os.environ["PATH"]]
         if not self.is_installed:
             environment["PYTHONPATH"] = str(self.directory.parent)
-            scripts.insert(0, str(self.directory.parent / ".dev-bin"))
+            commands = self.directory.parent / ".dev-bin"
+            if self.package == "rustynumpy" and not commands.is_dir():
+                commands = ROOT / "build" / "test-commands"
+            scripts.insert(0, str(commands))
         return environment | {
             # Some tests run programs that NumPy installs next to Python.
             "PATH": os.pathsep.join(scripts),
