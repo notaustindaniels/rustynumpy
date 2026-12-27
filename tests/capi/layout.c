@@ -339,7 +339,11 @@ int metadata(PyObject *input, PyObject *stamp, PyObject *pydate) {
     if (length > 128 || length < 16) return 12;
     if (NpyDatetime_MakeISO8601Datetime(&dt, buf, sizeof buf, 0, 0, best, -1,
                                        NPY_SAFE_CASTING) < 0) return -1;
-    return strcmp(buf, "2020-02-29T10:15") ? 13 : 0;
+    if (strcmp(buf, "2020-02-29T10:15")) return 13;
+    dt.year = 1960;
+    if (NpyDatetime_MakeISO8601Datetime(&dt, buf, sizeof buf, 1, 1, best, -1,
+                                       NPY_SAFE_CASTING) < 0) return -1;
+    return strcmp(buf, "1960-02-29T10:15Z") ? 14 : 0;
 }
 
 int iterator(PyObject *input) {

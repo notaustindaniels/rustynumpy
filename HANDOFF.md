@@ -418,6 +418,12 @@ See [the replay guide](docs/REPLAY.md).
   and passed. Never do this for failures, skipped or uncollected cases.
   Both implementations passed all 90 scipy.spatial test_slerp cases on
   Apple Silicon. The runner tests exercise the differing AVX-512 IDs.
+* The ISO replay found that ARRAY_API[311] drops the UTC flag together
+  with the local flag outside the system calendar range. Retain UTC as
+  NumPy does. The new 1960 C check passed with both header sets. On a Mac,
+  4,022 parse records and 4,514 format records matched the Linux recording.
+  The nine remaining format cases use daylight saving past year 3000.
+  All nine matched a direct C API call to NumPy 2.5.3 on the same Mac.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching
