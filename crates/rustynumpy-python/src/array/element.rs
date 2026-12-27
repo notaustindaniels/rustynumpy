@@ -11,10 +11,10 @@ use crate::support::{Recursion, View, runtime_warning};
 use pyo3::exceptions::{PyMemoryError, PyOverflowError, PyValueError};
 use pyo3::types::{PyComplex, PyFloat, PyInt};
 use rustynumpy_core::dtype::Detail;
-use rustynumpy_core::format::parse::numpyos::ascii_strtold;
-use rustynumpy_core::format::parse::python::longdouble_from_bytes;
+use rustynumpy_core::format::parse::numpyos::native_strtold;
+use rustynumpy_core::format::parse::python::native_longdouble_from_bytes;
 use rustynumpy_core::math::fpstatus::FpFlags;
-use rustynumpy_core::math::{c64, c128, f16};
+use rustynumpy_core::math::{Float, LongDouble as L, c64, c128, f16};
 use rustynumpy_core::raw::StridedLoop;
 use rustynumpy_core::vstring::{self, Missing, VString, VStringInfo};
 use rustynumpy_core::{errstate, match_numeric, transfer};
@@ -473,6 +473,29 @@ impl Item for c128 {
     }
 }
 
+rustynumpy_core::math::extended_only! {
+    impl Item for L {
+        fn to_python(self, py: Python<'_>) -> PyResult<Obj<'_>> {
+            Ok(scalar::new_scalar(py, self))
+        }
+
+        fn from_python(obj: &Obj<'_>, _: TypeNum) -> PyResult<Self> {
+            as_long_double(obj)
+        }
+    }
+
+    impl Item for rustynumpy_core::math::CLongDouble {
+        fn to_python(self, py: Python<'_>) -> PyResult<Obj<'_>> {
+            Ok(scalar::new_scalar(py, self))
+        }
+
+        fn from_python(obj: &Obj<'_>, _: TypeNum) -> PyResult<Self> {
+            let x = as_c128(obj)?;
+            Ok(Self::new(L::from_f64(x.re), L::from_f64(x.im)))
+        }
+    }
+}
+
 /// Decodes a bytes-like object strictly.
 fn decode<'py>(obj: &Obj<'py>, encoding: &std::ffi::CStr) -> PyResult<Obj<'py>> {
     // SAFETY: valid C strings.
@@ -519,7 +542,7 @@ pub unsafe fn setitem(dtype: &DType, obj: &Obj<'_>, data: *mut u8) -> PyResult<(
             }
             TypeNum::LongDouble => {
                 let value = match scalar::typenum_of(obj) {
-                    Some(TypeNum::LongDouble) => scalar::value::<f64>(obj),
+                    Some(TypeNum::LongDouble) => scalar::value::<L>(obj),
                     _ if is_0d_array(obj) => return retry_with_scalar(dtype, obj, data),
                     _ => as_long_double(obj)?,
                 };
@@ -585,14 +608,14 @@ unsafe fn retry_with_scalar(dtype: &DType, obj: &Obj<'_>, data: *mut u8) -> PyRe
 }
 
 /// `string_to_long_double`
-fn as_long_double(obj: &Obj<'_>) -> PyResult<f64> {
+fn as_long_double(obj: &Obj<'_>) -> PyResult<L> {
     let py = obj.py();
     if obj.is_instance_of::<PyInt>() && !obj.is_instance_of::<PyBool>() {
         let digits = py
             .get_type::<PyInt>()
             .call_method1("__repr__", (obj,))?
             .str()?;
-        let parsed = ascii_strtold(digits.to_str()?.as_bytes());
+        let parsed = native_strtold(digits.to_str()?.as_bytes());
         if parsed.range_error {
             runtime_warning(py, "overflow encountered in conversion from python long")?;
         }
@@ -603,9 +626,9 @@ fn as_long_double(obj: &Obj<'_>) -> PyResult<f64> {
     } else if let Ok(text) = obj.cast::<PyString>() {
         text.to_str()?.as_bytes()
     } else {
-        return as_f64(obj);
+        return as_f64(obj).map(L::from_f64);
     };
-    let (value, range_error) = longdouble_from_bytes(text)
+    let (value, range_error) = native_longdouble_from_bytes(text)
         .map_err(Error::from)
         .or_raise()?;
     if range_error {

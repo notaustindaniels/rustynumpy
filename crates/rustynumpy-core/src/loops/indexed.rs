@@ -29,9 +29,11 @@ pub fn get(ufunc: &str, types: &str) -> Option<Kernel> {
         b'Q' => integers::<u64>(ufunc),
         b'e' => halves(ufunc),
         b'f' => floats::<f32>(ufunc),
-        b'd' | b'g' => floats::<f64>(ufunc),
+        b'g' => floats::<rnp_math::LongDouble>(ufunc),
+        b'd' => floats::<f64>(ufunc),
         b'F' => complex_numbers::<f32>(ufunc),
-        b'D' | b'G' => complex_numbers::<f64>(ufunc),
+        b'G' => complex_numbers::<rnp_math::LongDouble>(ufunc),
+        b'D' => complex_numbers::<f64>(ufunc),
         _ => None,
     }
 }

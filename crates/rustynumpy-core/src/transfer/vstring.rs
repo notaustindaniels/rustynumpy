@@ -872,8 +872,8 @@ mod tests {
 
         let long = DType::builtin(crate::TypeNum::LongDouble);
         assert_eq!(
-            cast::<f64>(&plain(&["0x1p3"]), long.clone()).unwrap(),
-            [8.0]
+            cast::<rnp_math::LongDouble>(&plain(&["0x1p3"]), long.clone()).unwrap(),
+            [<rnp_math::LongDouble as rnp_math::Float>::from_f64(8.0)]
         );
         assert_eq!(
             failure(bytes(&plain(&["1 "]), &long)),

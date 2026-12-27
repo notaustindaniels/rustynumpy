@@ -130,7 +130,8 @@ fn nan_goes_last_in_both_directions() {
 /// them in another order.
 #[test]
 fn long_doubles_are_sorted_one_at_a_time() {
-    let x: Vec<f64> = (0..24).map(|i| f64::from(i * 7 % 3)).collect();
+    use rnp_math::{Float, LongDouble as L};
+    let x: Vec<L> = (0..24).map(|i| L::from_i64(i * 7 % 3)).collect();
     let x = with_type(&view(&x, &[24]), "g");
     both_ways(&x, |x| {
         // SAFETY: valid arrays.
@@ -152,7 +153,7 @@ fn long_doubles_are_sorted_one_at_a_time() {
         }
     });
 
-    let mut zeros = [0.0f64, -0.0, 1.0, -1.0].repeat(5);
+    let mut zeros = [0.0f64, -0.0, 1.0, -1.0].map(L::from_f64).repeat(5);
     let array = with_type(&view_mut(&mut zeros, &[20]), "g");
     // SAFETY: the array is writable.
     unsafe { sort(&array, 0, QUICK) }.unwrap();

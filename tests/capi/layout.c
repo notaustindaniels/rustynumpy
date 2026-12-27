@@ -938,3 +938,34 @@ PyObject *register_shift(void) {
     }
     return PyTuple_Pack(2, &Shift, &Legacy);
 }
+
+// Read the very same extended scalars that the array loops just produced.
+// This reaches beyond the first eight bytes on both supported Linux ABIs.
+#include <float.h>
+int long_storage(PyObject *real, PyObject *complex_value,
+                 PyArrayObject *x, PyArrayObject *z) {
+    if (_import_array() < 0) return -1;
+    if (Py_TYPE(real) != &PyLongDoubleArrType_Type ||
+        Py_TYPE(complex_value) != &PyCLongDoubleArrType_Type) return 1;
+    if (Py_TYPE(real)->tp_basicsize != sizeof(PyLongDoubleScalarObject) ||
+        Py_TYPE(complex_value)->tp_basicsize != sizeof(PyCLongDoubleScalarObject)) return 2;
+    if (PyArray_ITEMSIZE(x) != sizeof(npy_longdouble) ||
+        PyArray_ITEMSIZE(z) != sizeof(npy_clongdouble)) return 3;
+    if (PyDataType_ALIGNMENT(PyArray_DESCR(x)) != _Alignof(npy_longdouble) ||
+        PyDataType_ALIGNMENT(PyArray_DESCR(z)) != _Alignof(npy_clongdouble)) return 4;
+    const long double expected = 1.0L + LDBL_EPSILON;
+    if (PyArrayScalar_VAL(real, LongDouble) != expected) return 5;
+    long double parts[2];
+    memcpy(parts, &PyArrayScalar_VAL(complex_value, CLongDouble), sizeof parts);
+    if (parts[0] != expected || parts[1] != -expected) return 6;
+    if (*(long double *)PyArray_GETPTR1(x, 1) != expected) return 7;
+    memcpy(parts, PyArray_GETPTR1(z, 1), sizeof parts);
+    if (parts[0] != expected || parts[1] != -expected) return 8;
+    PyObject *scalar = PyArray_GETITEM(x, PyArray_GETPTR1(x, 1));
+    if (!scalar) return -1;
+    long double from_api = 0;
+    PyArray_ScalarAsCtype(scalar, &from_api);
+    Py_DECREF(scalar);
+    if (from_api != expected) return 9;
+    return 0;
+}

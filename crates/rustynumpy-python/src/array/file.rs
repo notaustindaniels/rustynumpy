@@ -14,7 +14,7 @@ use libc::{FILE, SEEK_CUR, SEEK_END, SEEK_SET};
 use pyo3::exceptions::{PyOSError, PyTypeError, PyValueError};
 use rustynumpy_core::format::error::Error as TextError;
 use rustynumpy_core::format::parse::fromstring::{
-    LongDouble, LongLong, TextNumber, ULongLong, from_file, from_string,
+    LongLong, NativeLongDouble, TextNumber, ULongLong, from_file, from_string,
 };
 use rustynumpy_core::format::parse::numpyos::ByteStream;
 use rustynumpy_core::math::{c64, c128, f16};
@@ -466,16 +466,18 @@ fn read_text<'py>(
         TypeNum::Half => read!(f16),
         TypeNum::Float => read!(f32),
         TypeNum::Double => read!(f64),
-        TypeNum::LongDouble => read!(LongDouble),
+        TypeNum::LongDouble => read!(NativeLongDouble),
         TypeNum::CFloat => read!(c64),
-        TypeNum::CDouble | TypeNum::CLongDouble => read!(c128),
+        TypeNum::CDouble => read!(c128),
         _ => unreachable!("the caller has checked the dtype"),
     }
 }
 
 /// Whether there is a syntax for the elements. Times are only read from strings.
 fn has_text(dtype: &DType, times: bool) -> bool {
-    dtype.num().is_number() || dtype.num() == TypeNum::Bool || (times && dtype.num().is_datetime())
+    (dtype.num().is_number() && dtype.num() != TypeNum::CLongDouble)
+        || dtype.num() == TypeNum::Bool
+        || (times && dtype.num().is_datetime())
 }
 
 /// `np.fromstring(string, dtype=float, count=-1, *, sep, like=None)`

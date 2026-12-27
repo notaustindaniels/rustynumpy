@@ -7,18 +7,7 @@ hide whatever they match.
 
 import re
 
-LONG_DOUBLES = r"(longdouble|longcomplex|clongdouble|float128|complex256|'[<>=|]?[gG]'|c32|f16\b)"
-
 KNOWN = [
-    # The comment `# exact` is for code in which the size and the precision make no difference.
-    (r"(?s)^(?!.*# exact).*" + LONG_DOUBLES, r"^(?!error|message)", "long double is the same as double"),
-    (LONG_DOUBLES, r"float128|complex256|f16|c32", "long double has the name of double"),
-    (
-        r"genfromtxt\(",
-        r"^dtype: .* instead of .*(float128|<f16)|^strides: "
-        r"|^warnings: \[\('RuntimeWarning', 'overflow encountered in conversion from string'\)",
-        "genfromtxt tries long double for numbers that Python does not understand",
-    ),
     (
         r"arange\(",
         r"^error: ValueError: Maximum allowed size exceeded, but NumPy has a result",

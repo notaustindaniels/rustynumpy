@@ -164,6 +164,8 @@ rnp_math::extended_only! {
             let rounded=rnp_math::fpstatus::suppress(||self.to_f64());
             if rounded==0.0 && self!=Self::ZERO {
                 f64::MIN_POSITIVE.copysign(rounded)
+            } else if rounded.is_infinite() && self.is_finite() {
+                f64::MAX.copysign(rounded)
             } else {rounded}
         }
         fn positional(self,max:f64)->bool{
@@ -382,7 +384,7 @@ pub fn python_complex_repr(z: Complex<f64>) -> String {
 
 /// `np.format_longfloat`: scientific notation with at most `precision` digits after
 /// the decimal point.  A negative precision means no limit.
-pub fn format_longfloat(x: f64, precision: i32) -> Result<String, Error> {
+pub fn format_longfloat<T: Dragon4Float>(x: T, precision: i32) -> Result<String, Error> {
     let opts = Dragon4Options {
         precision,
         ..Dragon4Options::unique(TrimMode::LeaveOneZero, false)

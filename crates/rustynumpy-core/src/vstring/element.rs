@@ -102,11 +102,14 @@ impl VString {
             write(bytes.as_mut_ptr());
             return Ok(VString::inline(u128::from_le_bytes(bytes), len));
         }
+        // Reject a length that would occupy the tag byte before asking
+        // the system allocator for an unrepresentable amount of memory.
+        if len as u64 > MAX_LEN {
+            return Err(out_of_memory());
+        }
         // SAFETY: malloc has no preconditions.
         let ptr = unsafe { libc::malloc(len) } as *mut u8;
-        if ptr.is_null() || len as u64 > MAX_LEN {
-            // SAFETY: a fresh allocation or null.
-            unsafe { libc::free(ptr.cast()) };
+        if ptr.is_null() {
             return Err(out_of_memory());
         }
         write(ptr);

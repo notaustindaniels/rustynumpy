@@ -6,7 +6,7 @@ use crate::error::{Error, Result};
 use crate::flags::Order;
 use crate::format::error::Error as TextError;
 use crate::format::parse::fromstring::{
-    LongDouble, LongLong, TextNumber, ULongLong, from_file, from_string,
+    LongLong, NativeLongDouble, TextNumber, ULongLong, from_file, from_string,
 };
 use crate::format::parse::numpyos::ByteStream;
 use crate::math::{c64, c128, f16};
@@ -72,7 +72,7 @@ pub fn from_text_stream(
 
 /// Whether there is a function `@TYPE@_fromstr`.
 fn has_syntax(num: TypeNum) -> bool {
-    num.is_number() || num == TypeNum::Bool || num.is_datetime()
+    (num.is_number() && num != TypeNum::CLongDouble) || num == TypeNum::Bool || num.is_datetime()
 }
 
 /// Where numbers are read from.
@@ -127,9 +127,9 @@ fn read(
         ULongLong => read_as::<self::ULongLong, _>,
         Half => read_as::<f16, _>,
         Float => read_as::<f32, _>,
-        LongDouble => read_as::<self::LongDouble, _>,
+        LongDouble => read_as::<NativeLongDouble, _>,
         CFloat => read_as::<c64, _>,
-        CDouble | CLongDouble => read_as::<c128, _>,
+        CDouble => read_as::<c128, _>,
         _ => read_as::<f64, _>,
     };
     reader(source, dtype, count, separator)

@@ -403,6 +403,9 @@ pub unsafe fn vdot_into(a: &RawArray, b: &RawArray, out: &RawArray) -> Result<()
             TypeNum::CFloat if !has_blas_strides => {
                 conjugate_products::<f32>(a.data, sa, b.data, sb, out.data, n)
             }
+            TypeNum::CLongDouble if rnp_math::NATIVE_EXTENDED => {
+                conjugate_products::<rnp_math::LongDouble>(a.data, sa, b.data, sb, out.data, n)
+            }
             TypeNum::CDouble | TypeNum::CLongDouble if !has_blas_strides => {
                 conjugate_products::<f64>(a.data, sa, b.data, sb, out.data, n)
             }
@@ -423,7 +426,7 @@ pub unsafe fn vdot_into(a: &RawArray, b: &RawArray, out: &RawArray) -> Result<()
 ///
 /// # Safety
 /// See [`DotFn`](loops::DotFn).
-unsafe fn conjugate_products<T: Float>(
+pub(crate) unsafe fn conjugate_products<T: Float>(
     a: *const u8,
     sa: isize,
     b: *const u8,

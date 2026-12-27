@@ -46,25 +46,25 @@ macro_rules! math_functions {
 math_functions! {
     cabsf => "npy_cabsf", CFloat as c64 => Float, cmath::absolute;
     cabs => "npy_cabs", CDouble as c128 => Double, cmath::absolute;
-    cabsl => "npy_cabsl", CLongDouble as c128 => LongDouble, cmath::absolute;
+    cabsl => "npy_cabsl", CLongDouble as rustynumpy_core::math::CLongDouble => LongDouble, cmath::absolute;
     cargf => "npy_cargf", CFloat as c64 => Float, cmath::arg;
     carg => "npy_carg", CDouble as c128 => Double, cmath::arg;
-    cargl => "npy_cargl", CLongDouble as c128 => LongDouble, cmath::arg;
+    cargl => "npy_cargl", CLongDouble as rustynumpy_core::math::CLongDouble => LongDouble, cmath::arg;
     log10f => "npy_log10f", Float as f32 => Float, real::log10;
     log10 => "npy_log10", Double as f64 => Double, real::log10;
-    log10l => "npy_log10l", LongDouble as f64 => LongDouble, real::log10;
+    log10l => "npy_log10l", LongDouble as rustynumpy_core::math::LongDouble => LongDouble, real::log10;
     coshf => "npy_coshf", Float as f32 => Float, real::cosh;
     cosh => "npy_cosh", Double as f64 => Double, real::cosh;
-    coshl => "npy_coshl", LongDouble as f64 => LongDouble, real::cosh;
+    coshl => "npy_coshl", LongDouble as rustynumpy_core::math::LongDouble => LongDouble, real::cosh;
     sinhf => "npy_sinhf", Float as f32 => Float, real::sinh;
     sinh => "npy_sinh", Double as f64 => Double, real::sinh;
-    sinhl => "npy_sinhl", LongDouble as f64 => LongDouble, real::sinh;
+    sinhl => "npy_sinhl", LongDouble as rustynumpy_core::math::LongDouble => LongDouble, real::sinh;
     tanf => "npy_tanf", Float as f32 => Float, real::tan;
     tan => "npy_tan", Double as f64 => Double, real::tan;
-    tanl => "npy_tanl", LongDouble as f64 => LongDouble, real::tan;
+    tanl => "npy_tanl", LongDouble as rustynumpy_core::math::LongDouble => LongDouble, real::tan;
     tanhf => "npy_tanhf", Float as f32 => Float, real::tanh;
     tanh => "npy_tanh", Double as f64 => Double, real::tanh;
-    tanhl => "npy_tanhl", LongDouble as f64 => LongDouble, real::tanh;
+    tanhl => "npy_tanhl", LongDouble as rustynumpy_core::math::LongDouble => LongDouble, real::tanh;
 }
 
 /// `format_float_OSprintf_g(val, precision)`: the C library's own opinion on how

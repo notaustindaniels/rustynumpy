@@ -33,6 +33,8 @@ pub(super) fn copy_swapped(size: usize, unit: usize) -> Box<dyn Transfer> {
         (8, 8) => Box::new(CopySwapped::<u64, 1>(PhantomData)),
         (4, 8) => Box::new(CopySwapped::<u32, 2>(PhantomData)),
         (8, 16) => Box::new(CopySwapped::<u64, 2>(PhantomData)),
+        (16, 16) => Box::new(CopySwapped::<u128, 1>(PhantomData)),
+        (16, 32) => Box::new(CopySwapped::<u128, 2>(PhantomData)),
         _ => {
             debug_assert_eq!(unit, 1, "numbers have one or two parts");
             copy_bytes(size)
@@ -271,7 +273,7 @@ impl Transfer for ReadAhead {
         // This is rare enough to not keep the memory. The elements remain unaligned if they
         // were, because what is written before an error can depend on it.
         let offset = usize::from(!is_aligned(src, ss, size, n));
-        let mut memory = vec![0u64; (offset + self.block.min(n) * size).div_ceil(8)];
+        let mut memory = vec![0u128; (offset + self.block.min(n) * size).div_ceil(16)];
         for start in (0..n).step_by(self.block) {
             let count = self.block.min(n - start);
             // SAFETY: the caller vouches for both runs, and there is room for `count` elements
@@ -329,7 +331,7 @@ macro_rules! swap_bytes {
         }
     )*};
 }
-swap_bytes!(u16 u32 u64);
+swap_bytes!(u16 u32 u64 u128);
 
 /// Copies elements that consist of `K` parts of type `T`, reversing the bytes of each.
 struct CopySwapped<T, const K: usize>(PhantomData<fn(T)>);

@@ -216,6 +216,8 @@ fn sized_type(kind: char, size: usize) -> Option<TypeNum> {
         ('f', 8) => Some(TypeNum::Double),
         ('c', 8) => Some(TypeNum::CFloat),
         ('c', 16) => Some(TypeNum::CDouble),
+        ('f', 16) if rnp_math::NATIVE_EXTENDED => Some(TypeNum::LongDouble),
+        ('c', 32) if rnp_math::NATIVE_EXTENDED => Some(TypeNum::CLongDouble),
         ('O', 4 | 8) => Some(TypeNum::Object),
         // `M8` itself, which can have a unit, is read elsewhere. This is for `M 8` or `M08`.
         ('M', 8) => Some(TypeNum::Datetime),
@@ -247,6 +249,8 @@ fn type_name(name: &str) -> Option<TypeNum> {
         "float16" | "half" => TypeNum::Half,
         "float32" | "single" => TypeNum::Float,
         "float64" | "float" | "double" => TypeNum::Double,
+        "float128" if rnp_math::NATIVE_EXTENDED => TypeNum::LongDouble,
+        "complex256" if rnp_math::NATIVE_EXTENDED => TypeNum::CLongDouble,
         "longdouble" => TypeNum::LongDouble,
         "complex64" | "csingle" => TypeNum::CFloat,
         "complex128" | "complex" | "cdouble" => TypeNum::CDouble,

@@ -18,10 +18,6 @@ differences and cases where results depend on the platform.
 
 ## Numbers
 
-* **`longdouble` and `clongdouble` have the precision of `float64` and `complex128`**, as
-  with NumPy on Windows and on Macs with Arm processors. They remain types of their own.
-  Because the ranges are the same, `np.float64(1) + np.longdouble(1)` is a `float64`, and
-  DLPack can export such arrays.
 * **The last bits of some functions on processors with AVX-512.** There, NumPy calculates
   `exp`, `sin`, `power` and others with a library of Intel (SVML), whose results differ in
   the last one to four bits from those that NumPy itself has on other processors. The port

@@ -27,12 +27,11 @@ pub enum Number {
     Float16,
     Float32,
     Float64,
-    /// `np.longdouble` on platforms where it is a double.  Prints as `float64`.
+    /// Native C long double.
     LongDouble,
     Complex64,
     Complex128,
-    /// `np.clongdouble` on platforms where it consists of doubles.  Prints as
-    /// `complex128`.
+    /// Two native C long doubles.
     CLongDouble,
 }
 
@@ -56,8 +55,10 @@ impl Number {
             Bool | Int8 | UInt8 => 1,
             Int16 | UInt16 | Float16 => 2,
             Int32 | UInt32 | Float32 => 4,
-            Int64 | UInt64 | LongLong | ULongLong | Float64 | LongDouble | Complex64 => 8,
-            Complex128 | CLongDouble => 16,
+            Int64 | UInt64 | LongLong | ULongLong | Float64 | Complex64 => 8,
+            Complex128 => 16,
+            LongDouble => size_of::<rnp_math::LongDouble>(),
+            CLongDouble => size_of::<rnp_math::CLongDouble>(),
         }
     }
 
@@ -66,6 +67,7 @@ impl Number {
             (_, 1) => 1,
             (_, 2) => 2,
             ('f', 4) | ('c', 8) => align_of::<f32>(),
+            ('f', 16) | ('c', 32) => align_of::<rnp_math::LongDouble>(),
             ('f' | 'c', _) => align_of::<f64>(),
             (_, 4) => align_of::<i32>(),
             _ => align_of::<i64>(),

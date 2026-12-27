@@ -2,6 +2,7 @@
 
 use super::{DType, TypeNum};
 use crate::raw::RawArray;
+use rnp_math::{Float, LongDouble as L};
 
 /// The smallest dtype that holds the value of a zero-dimensional array of numbers.
 /// Integers may become unsigned, floating point numbers may lose precision but not
@@ -15,8 +16,8 @@ pub unsafe fn min_scalar_type(array: &RawArray) -> DType {
         return array.dtype.clone();
     }
     let size = num.itemsize();
-    let mut value = [0u8; 16];
-    // SAFETY: the element is readable, and no number is larger than 16 bytes.
+    let mut value = [0u8; 32];
+    // SAFETY: the element is readable, and no number is larger than 32 bytes.
     unsafe { std::ptr::copy_nonoverlapping(array.data, value.as_mut_ptr(), size) };
     if array.dtype.is_swapped() {
         let part = if num.is_complex() { size / 2 } else { size };
@@ -27,18 +28,19 @@ pub unsafe fn min_scalar_type(array: &RawArray) -> DType {
     DType::builtin(smallest(&value, num))
 }
 
-fn smallest(bytes: &[u8; 16], num: TypeNum) -> TypeNum {
+fn smallest(bytes: &[u8; 32], num: TypeNum) -> TypeNum {
     let size = num.itemsize();
     let mut word = [0; 8];
     word[..size.min(8)].copy_from_slice(&bytes[..size.min(8)]);
     let float = |index: usize, size: usize| {
         let part = &bytes[index * size..(index + 1) * size];
         match size {
-            4 => f32::from_ne_bytes(part.try_into().expect("4 bytes")) as f64,
-            _ => f64::from_ne_bytes(part.try_into().expect("8 bytes")),
+            4 => L::from_f32(f32::from_ne_bytes(part.try_into().expect("4 bytes"))),
+            8 => L::from_f64(f64::from_ne_bytes(part.try_into().expect("8 bytes"))),
+            _ => L::from_ne_bytes(part.try_into().expect("native long double")),
         }
     };
-    let within = |x: f64, limit: f64| -limit < x && x < limit;
+    let within = |x: L, limit: f64| -L::from_f64(limit) < x && x < L::from_f64(limit);
     match num.kind() {
         b'u' => {
             let value = match size {
@@ -84,7 +86,7 @@ fn smallest(bytes: &[u8; 16], num: TypeNum) -> TypeNum {
             }
         }
         b'c' if num != TypeNum::CFloat => {
-            let (re, im) = (float(0, 8), float(1, 8));
+            let (re, im) = (float(0, size / 2), float(1, size / 2));
             match num {
                 _ if within(re, 3.4e38) && within(im, 3.4e38) => TypeNum::CFloat,
                 TypeNum::CLongDouble if within(re, 1.7e308) && within(im, 1.7e308) => {

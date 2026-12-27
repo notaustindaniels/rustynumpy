@@ -142,6 +142,10 @@ def check(binary, expected):
     assert prod.tolist() == [5, 50]
     assert diagonal.tolist() == [2, 4] and count == 5
     run("generic_loops")
+    from longdouble import check as check_longdouble
+
+    real, pair = check_longdouble()
+    run("long_storage", real[1], pair[1], real, pair)
     probe.exchange_loop.argtypes = [ctypes.py_object]
     probe.exchange_loop.restype = ctypes.py_object
     np.testing.assert_array_equal(probe.exchange_loop(a), -(a + 2.5))

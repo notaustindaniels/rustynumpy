@@ -42,8 +42,14 @@ pub fn dot(num: TypeNum) -> Option<DotFn> {
         Long | ULong | LongLong | ULongLong | Timedelta => isa::avx512_dot(Dot::<u64>::NEW),
         Half => isa::avx512_dot(Dot::<f16>::NEW),
         Float => blas_dot::<f32, false>,
+        LongDouble if rnp_math::NATIVE_EXTENDED => {
+            isa::avx512_dot(Dot::<rnp_math::LongDouble>::NEW)
+        }
         Double | LongDouble => blas_dot::<f64, false>,
         CFloat => blas_dot::<c64, false>,
+        CLongDouble if rnp_math::NATIVE_EXTENDED => {
+            isa::avx512_dot(Dot::<rnp_math::CLongDouble>::NEW)
+        }
         CDouble | CLongDouble => blas_dot::<c128, false>,
         Object => object::dot,
         String | Unicode | Void | Datetime | VString => return None,
@@ -56,10 +62,26 @@ pub fn dot(num: TypeNum) -> Option<DotFn> {
 pub fn dotc(num: TypeNum) -> Option<DotFn> {
     match num {
         TypeNum::CFloat => Some(blas_dot::<c64, true>),
+        TypeNum::CLongDouble if rnp_math::NATIVE_EXTENDED => Some(extended_dotc),
         TypeNum::CDouble | TypeNum::CLongDouble => Some(blas_dot::<c128, true>),
         TypeNum::Object => Some(object::dotc),
         _ => dot(num),
     }
+}
+
+/// # Safety
+/// As for a [DotFn] of native complex long doubles.
+unsafe fn extended_dotc(
+    a: *const u8,
+    sa: isize,
+    b: *const u8,
+    sb: isize,
+    out: *mut u8,
+    n: usize,
+) -> Result<()> {
+    // SAFETY: as required by the caller.
+    unsafe { crate::products::conjugate_products::<rnp_math::LongDouble>(a, sa, b, sb, out, n) };
+    Ok(())
 }
 
 /// The loop behind the functions for the types that BLAS does not know. Its operands are

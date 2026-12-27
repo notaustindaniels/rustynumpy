@@ -14,6 +14,7 @@ enum Float {
     Half(f16),
     Single(f32),
     Double(f64),
+    Extended(rustynumpy_core::math::LongDouble),
 }
 
 impl Float {
@@ -23,7 +24,8 @@ impl Float {
             Ok(match typenum_of(obj) {
                 Some(TypeNum::Half) => Float::Half(value(obj)),
                 Some(TypeNum::Float) => Float::Single(value(obj)),
-                Some(TypeNum::Double | TypeNum::LongDouble) => Float::Double(value(obj)),
+                Some(TypeNum::LongDouble) => Float::Extended(value(obj)),
+                Some(TypeNum::Double) => Float::Double(value(obj)),
                 _ => Float::Double(obj.extract()?),
             })
         }
@@ -45,6 +47,7 @@ fn positional(obj: &Obj<'_>, options: &Dragon4Options) -> PyResult<Result<String
         Float::Half(x) => dragon4::dragon4_positional(x, options),
         Float::Single(x) => dragon4::dragon4_positional(x, options),
         Float::Double(x) => dragon4::dragon4_positional(x, options),
+        Float::Extended(x) => dragon4::dragon4_positional(x, options),
     })
 }
 
@@ -53,6 +56,7 @@ fn scientific(obj: &Obj<'_>, options: &Dragon4Options) -> PyResult<Result<String
         Float::Half(x) => dragon4::dragon4_scientific(x, options),
         Float::Single(x) => dragon4::dragon4_scientific(x, options),
         Float::Double(x) => dragon4::dragon4_scientific(x, options),
+        Float::Extended(x) => dragon4::dragon4_scientific(x, options),
     })
 }
 
@@ -200,6 +204,9 @@ pub fn format_longfloat<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<
     // SAFETY: the type was just checked.
     text(
         py,
-        rustynumpy_core::format::scalar::format_longfloat(unsafe { value::<f64>(x) }, precision),
+        rustynumpy_core::format::scalar::format_longfloat(
+            unsafe { value::<rustynumpy_core::math::LongDouble>(x) },
+            precision,
+        ),
     )
 }

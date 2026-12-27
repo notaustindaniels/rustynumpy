@@ -67,6 +67,43 @@ impl<T: Float, F: Fn() -> ArrayFn<T> + Copy + 'static> Body for ArrayFunction<F>
 /// The loop of a ufunc whose inputs are all of type `T`.
 pub(super) fn get<T: Vectorised>(ufunc: &str) -> Option<LoopFn> {
     Some(match ufunc {
+        // NumPy clears the flags after its own code, but not if that calls the C library.
+        "tanh" if simd::level() > Level::Baseline || cfg!(target_arch = "aarch64") => {
+            plain(quiet(ArrayFunction(|| T::TANH)))
+        }
+        "tanh" => plain(ArrayFunction(|| T::TANH)),
+        "cos" => plain(ArrayFunction(|| T::COS)),
+        "sin" => plain(ArrayFunction(|| T::SIN)),
+        "exp" => plain(ArrayFunction(|| T::EXP)),
+        "log" => plain(ArrayFunction(|| T::LOG)),
+        _ => return common::<T>(ufunc),
+    })
+}
+
+/// These functions have no long double SIMD variant.
+pub(super) fn extended(ufunc: &str) -> Option<LoopFn> {
+    use rnp_math::LongDouble as L;
+    Some(match ufunc {
+        "sin" => plain(map_in_order(real::sin::<L>)),
+        "cos" => plain(map_in_order(real::cos::<L>)),
+        "tanh" => plain(map_in_order(real::tanh::<L>)),
+        "log" => plain(map_in_order(real::log::<L>)),
+        "exp" => plain(map_in_order(real::exp::<L>)),
+        "power" => plain(zip_in_order(real::power::<L>)),
+        "sqrt" => plain(map_in_order(<L as Float>::sqrt)),
+        "reciprocal" => plain(map_in_order(|x: L| <L as Float>::ONE / x)),
+        "divide" => plain(zip_in_order(|x: L, y: L| x / y)),
+        "frexp" => plain(map2_in_order::<true, _, _, _, _>(real::frexp::<L>)),
+        "maximum" => plain(quiet(zip_in_order(real::maximum::<L>))),
+        "minimum" => plain(quiet(zip_in_order(real::minimum::<L>))),
+        "fmax" => plain(quiet(zip_in_order(real::fmax::<L>))),
+        "fmin" => plain(quiet(zip_in_order(real::fmin::<L>))),
+        _ => return common::<L>(ufunc),
+    })
+}
+
+fn common<T: Float>(ufunc: &str) -> Option<LoopFn> {
+    Some(match ufunc {
         "add" => avx2(custom!(add::<T: Float>)),
         "subtract" => avx2(reducing(zip(|a: T, b: T| a - b), |acc, b: Column<T>| {
             b.fold(acc, |acc, x| acc - x)
@@ -138,26 +175,17 @@ pub(super) fn get<T: Vectorised>(ufunc: &str) -> Option<LoopFn> {
             )))
         }
         "frexp" => avx512(map2::<true, _, _, _, _>(frexp::<T, true>)),
-        "sin" => plain(ArrayFunction(|| T::SIN)),
-        "cos" => plain(ArrayFunction(|| T::COS)),
         "tan" => plain(map_in_order(real::tan::<T>)),
         "arcsin" => plain(map_in_order(real::arcsin::<T>)),
         "arccos" => plain(map_in_order(real::arccos::<T>)),
         "arctan" => plain(map_in_order(real::arctan::<T>)),
         "sinh" => plain(map_in_order(real::sinh::<T>)),
         "cosh" => plain(map_in_order(real::cosh::<T>)),
-        // NumPy clears the flags after its own code, but not if that calls the C library.
-        "tanh" if simd::level() > Level::Baseline || cfg!(target_arch = "aarch64") => {
-            plain(quiet(ArrayFunction(|| T::TANH)))
-        }
-        "tanh" => plain(ArrayFunction(|| T::TANH)),
         "arcsinh" => plain(map_in_order(real::arcsinh::<T>)),
         "arccosh" => plain(map_in_order(real::arccosh::<T>)),
         "arctanh" => plain(map_in_order(real::arctanh::<T>)),
-        "exp" => plain(ArrayFunction(|| T::EXP)),
         "exp2" => plain(map_in_order(real::exp2::<T>)),
         "expm1" => plain(map_in_order(real::expm1::<T>)),
-        "log" => plain(ArrayFunction(|| T::LOG)),
         "log2" => plain(map_in_order(real::log2::<T>)),
         "log10" => plain(map_in_order(real::log10::<T>)),
         "log1p" => plain(map_in_order(real::log1p::<T>)),
@@ -294,10 +322,13 @@ fn frexp<T: Float, const QUIETING: bool>(x: T) -> (T, i32) {
         field as i32
     };
     let mantissa = rest | (half_field as u128) << T::SIGNIFICAND_BITS | fraction;
-    // Zeros, infinities and NaN stay as they are. But signalling NaNs become quiet if they
-    // are to be reported, which the comparison with zero does.
-    let special = field == field_mask || x == T::ZERO;
+    // Only the paths which quiet signalling NaNs raise invalid. Do
+    // not rely on the compiler emitting a comparison against zero.
+    let special = field == field_mask || (field == 0 && significand == 0);
     let is_nan = field == field_mask && significand != 0;
+    if QUIETING && is_nan && significand & (implicit >> 1) == 0 {
+        crate::math::fpstatus::raise_invalid();
+    }
     let quiet = if QUIETING && is_nan { implicit >> 1 } else { 0 };
     (
         T::from_raw_bits(if special { bits | quiet } else { mantissa }),

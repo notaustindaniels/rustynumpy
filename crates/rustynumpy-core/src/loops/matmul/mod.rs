@@ -26,11 +26,46 @@ pub(super) fn get(ufunc: &str, code: u8) -> Option<LoopFn> {
         b'l' | b'L' | b'q' | b'Q' => for_any::<u64>(ufunc),
         b'e' => for_any::<f16>(ufunc),
         b'f' => for_blas::<f32>(ufunc),
+        b'g' if rnp_math::NATIVE_EXTENDED => for_any::<rnp_math::LongDouble>(ufunc),
         b'd' | b'g' => for_blas::<f64>(ufunc),
         b'F' => for_blas::<c64>(ufunc),
+        b'G' if rnp_math::NATIVE_EXTENDED => match ufunc {
+            "vecdot" => Some(LoopFn::Kernel(extended_vector::<false>)),
+            "vecmat" => Some(LoopFn::Kernel(extended_vector::<true>)),
+            _ => for_any::<rnp_math::CLongDouble>(ufunc),
+        },
         b'D' | b'G' => for_blas::<c128>(ufunc),
         b'O' => object::product(ufunc),
         _ => None,
+    }
+}
+
+/// Conjugate the vector on the left for both vecmat and vecdot. There
+/// is no long double BLAS call, even when both strides are contiguous.
+///
+/// # Safety
+/// The operands and dimensions must match the corresponding gufunc.
+unsafe fn extended_vector<const MATRIX: bool>(args: &[*mut u8], dims: &[isize], steps: &[isize]) {
+    let (cols, col_stride, dst_stride) = if MATRIX {
+        (dims[2], steps[5], steps[6])
+    } else {
+        (1, 0, 0)
+    };
+    for i in 0..dims[0] {
+        for j in 0..cols {
+            // SAFETY: the two vectors and one result are inside this
+            // iteration of the outer loop, using the given core strides.
+            unsafe {
+                crate::products::conjugate_products::<rnp_math::LongDouble>(
+                    args[0].offset(i * steps[0]),
+                    steps[3],
+                    args[1].offset(i * steps[1] + j * col_stride),
+                    steps[4],
+                    args[2].offset(i * steps[2] + j * dst_stride),
+                    dims[1] as usize,
+                );
+            }
+        }
     }
 }
 

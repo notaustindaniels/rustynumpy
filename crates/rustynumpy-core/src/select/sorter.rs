@@ -132,10 +132,14 @@ impl Method {
             TypeNum::Datetime | TypeNum::Timedelta => typed::<Datetime64>(),
             // NumPy does not sort long doubles with vector instructions, which leave
             // equal elements in another order.
-            TypeNum::LongDouble if kind == SortKind::Quick && !descending => Method::Typed {
-                sort: sort_long_doubles,
-                argsort: argsort_long_doubles,
-            },
+            TypeNum::LongDouble
+                if !rnp_math::NATIVE_EXTENDED && kind == SortKind::Quick && !descending =>
+            {
+                Method::Typed {
+                    sort: sort_long_doubles,
+                    argsort: argsort_long_doubles,
+                }
+            }
             num => match_numeric!(num, T => typed::<T>(), _ => match chars(dtype) {
                 Some(chars) => Method::Text(chars),
                 None => Method::Generic(Comparator::for_private_copies(dtype)?),

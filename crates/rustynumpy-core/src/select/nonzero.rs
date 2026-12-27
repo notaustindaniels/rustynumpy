@@ -77,6 +77,10 @@ zero! {
     f64 => u64, |x| x != 0.0;
 }
 
+rnp_math::extended_only! {
+    zero! { rnp_math::LongDouble => u64, |x| x != <rnp_math::LongDouble as rnp_math::Float>::ZERO; }
+}
+
 impl<T: Zero> Zero for Complex<T> {
     type Counter = T::Counter;
     const LIMIT: usize = T::LIMIT;

@@ -631,8 +631,10 @@ impl<'a, A: PrintableArray + ?Sized> ElementFormat<'a, A> {
             (Kind::Float(format), Element::Float16(x)) => format.write(out, x)?,
             (Kind::Float(format), Element::Float32(x)) => format.write(out, x)?,
             (Kind::Float(format), Element::Float64(x)) => format.write(out, x)?,
+            (Kind::Float(format), Element::LongDouble(x)) => format.write(out, x)?,
             (Kind::Complex(format), Element::Complex64(x)) => format.write(out, x)?,
             (Kind::Complex(format), Element::Complex128(x)) => format.write(out, x)?,
+            (Kind::Complex(format), Element::CLongDouble(x)) => format.write(out, x)?,
             (Kind::Datetime(format), Element::Datetime { value, iso }) => {
                 format.write_datetime(out, value, &iso);
             }
@@ -645,6 +647,7 @@ impl<'a, A: PrintableArray + ?Sized> ElementFormat<'a, A> {
                     Element::Float16(x) => write_float_str(&mut buffer, x, *legacy),
                     Element::Float32(x) => write_float_str(&mut buffer, x, *legacy),
                     Element::Float64(x) => write_float_str(&mut buffer, x, *legacy),
+                    Element::LongDouble(x) => write_float_str(&mut buffer, x, *legacy),
                     _ => expect(None),
                 }
                 out.push_str(std::str::from_utf8(&buffer).expect("numbers are ASCII"));
@@ -723,9 +726,11 @@ impl Kind {
                 }
                 Number::Float16 => float!(Float16),
                 Number::Float32 => float!(Float32),
-                Number::Float64 | Number::LongDouble => float!(Float64),
+                Number::Float64 => float!(Float64),
+                Number::LongDouble => float!(LongDouble),
                 Number::Complex64 => complex!(Complex64),
-                Number::Complex128 | Number::CLongDouble => complex!(Complex128),
+                Number::Complex128 => complex!(Complex128),
+                Number::CLongDouble => complex!(CLongDouble),
                 _ => {
                     let data = selection.collect(|element| match element {
                         Element::Int(x) => Some(i128::from(x)),

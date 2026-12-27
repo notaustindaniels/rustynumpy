@@ -25,7 +25,8 @@ use crate::{errstate, match_numeric};
 use rnp_format::parse::python::{
     CInteger, FromPythonInt, Literal, complex_from_bytes, complex_from_ucs4, float_from_bytes,
     float_from_double, float_from_ucs4, half_from_double, int_from_bytes, int_from_ucs4,
-    longdouble_from_bytes, longdouble_from_ucs4,
+    native_longdouble_from_bytes as longdouble_from_bytes,
+    native_longdouble_from_ucs4 as longdouble_from_ucs4,
 };
 use rnp_format::scalar::{complex_str, write_float_str};
 use smallvec::SmallVec;
@@ -696,7 +697,7 @@ impl Parse for c64 {
 }
 
 /// The part of `string_to_long_double` that comes after `strtold`.
-fn long_double((value, range_error): (f64, bool)) -> Result<LongDouble> {
+fn long_double((value, range_error): (rnp_math::LongDouble, bool)) -> Result<LongDouble> {
     if range_error {
         // NumPy says the same about numbers that are too small.
         warn(
@@ -736,11 +737,11 @@ impl Parse for LongDouble {
 
 impl Parse for CLongDouble {
     fn from_bytes(text: &[u8], how: &How) -> Result<CLongDouble> {
-        c128::from_bytes(text, how).map(CLongDouble)
+        c128::from_bytes(text, how).map(|z| CLongDouble(super::numcast::CastTo::cast_to(z)))
     }
 
     fn from_ucs4(text: &[u32], how: &How) -> Result<CLongDouble> {
-        c128::from_ucs4(text, how).map(CLongDouble)
+        c128::from_ucs4(text, how).map(|z| CLongDouble(super::numcast::CastTo::cast_to(z)))
     }
 }
 
@@ -904,6 +905,22 @@ macro_rules! format_complexes {
     )*};
 }
 format_complexes!(c64 c128);
+
+rnp_math::extended_only! {
+    use rnp_math::{LongDouble as L, CLongDouble as C, Float};
+    format_floats! { L: |x| x.is_nan() && x.to_bits() & (1 << (L::FRACTION_BITS-1)) == 0; }
+    format_complexes!(C);
+
+    impl Parse for L {
+        const WARNS: bool = LongDouble::WARNS;
+        fn from_bytes(text:&[u8],how:&How)->Result<Self>{ Ok(LongDouble::from_bytes(text, how)?.0) }
+        fn from_ucs4(text:&[u32],how:&How)->Result<Self>{ Ok(LongDouble::from_ucs4(text, how)?.0) }
+    }
+    impl Parse for C {
+        fn from_bytes(text:&[u8],how:&How)->Result<Self>{ Ok(CLongDouble::from_bytes(text, how)?.0) }
+        fn from_ucs4(text:&[u32],how:&How)->Result<Self>{ Ok(CLongDouble::from_ucs4(text, how)?.0) }
+    }
+}
 
 #[cfg(test)]
 mod tests {

@@ -23,7 +23,9 @@ use pyo3::impl_::trampoline::{
 use pyo3::types::{PyComplex, PyFloat, PyInt};
 use rustynumpy_core::dtype::can_cast_safely;
 use rustynumpy_core::math::fpstatus::{FpFlags, capture, raise_invalid};
-use rustynumpy_core::math::{c64, c128, cmath, f16, half_ops, int, real};
+use rustynumpy_core::math::{
+    CLongDouble as C, LongDouble as L, c64, c128, cmath, f16, half_ops, int, real,
+};
 use rustynumpy_core::warn::{self, WarningKind};
 use std::ffi::{c_int, c_long, c_ulong};
 use std::marker::PhantomData;
@@ -221,7 +223,7 @@ macro_rules! float_value {
 
             #[inline]
             fn is_nonzero(self) -> bool {
-                $wide(self) != 0.0
+                self != $narrow(0.0)
             }
         }
     };
@@ -306,22 +308,29 @@ macro_rules! complex_value {
                     Number::Float(value) => (value, 0.0),
                     Number::Complex(re, im) => (re, im),
                 };
-                <$t>::new(re as $part, im as $part)
+                <$t>::new(
+                    <$part as rustynumpy_core::math::Float>::from_f64(re),
+                    <$part as rustynumpy_core::math::Float>::from_f64(im),
+                )
             }
 
             #[inline]
             fn from_int(value: i64) -> Option<$t> {
+                if size_of::<$part>() > size_of::<f64>() {
+                    let re = <$part as rustynumpy_core::math::Float>::from_i64(value);
+                    return Some(<$t>::new(re, Default::default()));
+                }
                 Self::from_float(value as f64)
             }
 
             #[inline]
             fn from_float(value: f64) -> Option<$t> {
-                <$part as Value>::from_float(value).map(|re| <$t>::new(re, 0.0))
+                <$part as Value>::from_float(value).map(|re| <$t>::new(re, Default::default()))
             }
 
             #[inline]
             fn to_f64(self) -> f64 {
-                self.re.into()
+                <$part as Value>::to_f64(self.re)
             }
 
             #[inline(always)]
@@ -366,13 +375,19 @@ macro_rules! complex_value {
 
             #[inline]
             fn is_nonzero(self) -> bool {
-                self.re != 0.0 || self.im != 0.0
+                self.re != <$part>::default() || self.im != <$part>::default()
             }
         }
     };
 }
 complex_value!(c64, f32);
 complex_value!(c128, f64);
+
+rustynumpy_core::math::extended_only! {
+    use rustynumpy_core::math::Float as Real;
+    float_value!(L, L::from_f64, <L as Real>::to_f64, float_binary, real::negative, real::absolute, ordered_floats);
+    complex_value!(C,L);
+}
 
 /// A numeric scalar type.
 trait Kind: 'static {
@@ -406,7 +421,7 @@ macro_rules! kinds {
 kinds! {
     Byte = i8, UByte = u8, Short = i16, UShort = u16, Int = i32, UInt = u32, Long = c_long,
     ULong = c_ulong, LongLong = i64, ULongLong = u64, Half = f16, Float = f32, Double = f64,
-    LongDouble = f64, CFloat = c64, CDouble = c128, CLongDouble = c128,
+    LongDouble = L, CFloat = c64, CDouble = c128, CLongDouble = C,
 }
 
 fn type_of<K: Kind>() -> *mut ffi::PyTypeObject {
@@ -472,6 +487,9 @@ fn convert<K: Kind>(obj: &Obj<'_>) -> PyResult<(Conversion<K::Value>, bool)> {
         ));
     }
     if obj.is_exact_instance_of::<PyInt>() {
+        if rustynumpy_core::math::NATIVE_EXTENDED && K::NUM == TypeNum::LongDouble {
+            return Ok((PythonNumber, false));
+        }
         let mut overflow = 0;
         // SAFETY: a live integer.
         let value = unsafe { ffi::PyLong_AsLongLongAndOverflow(obj.as_ptr(), &mut overflow) };
@@ -498,6 +516,32 @@ fn convert<K: Kind>(obj: &Obj<'_>) -> PyResult<(Conversion<K::Value>, bool)> {
     let Some(num) = typenum_of(obj) else {
         return Ok((Generic, true));
     };
+    if rustynumpy_core::math::NATIVE_EXTENDED
+        && num.is_numeric()
+        && matches!(K::NUM, TypeNum::LongDouble | TypeNum::CLongDouble)
+        && can_cast_safely(num, K::NUM)
+        && dtype_num(obj)? == num
+    {
+        // Do not pass an int64 or the real part of a complex scalar
+        // through a Python double. Both fit exactly in a long double.
+        let mut result = std::mem::MaybeUninit::<K::Value>::uninit();
+        // SAFETY: both types are built-in numeric scalars. The source
+        // object is live and the destination has the target layout.
+        let converted = unsafe {
+            rustynumpy_core::transfer::cast_element(
+                DType::builtin_ref(num),
+                super::value_ptr(obj.as_ptr(), num),
+                DType::builtin_ref(K::NUM),
+                result.as_mut_ptr().cast(),
+            )
+            .or_raise()?;
+            result.assume_init()
+        };
+        return Ok((
+            Done(converted),
+            obj.get_type_ptr() != builtin_type(num).as_ptr(),
+        ));
+    }
     // A scalar can count as an object in spite of its value.
     let number = (dtype_num(obj)? == num).then(|| number_of(obj, num));
     let Some(number) = number.flatten() else {
@@ -641,6 +685,12 @@ fn warn_if_complex<K: Kind>() -> PyResult<()> {
 
 fn to_int<'py, K: Kind>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
     let py = slf.py();
+    if matches!(K::NUM, TypeNum::LongDouble | TypeNum::CLongDouble) {
+        warn_if_complex::<K>()?;
+        // SAFETY: the first part of a complex scalar is a real scalar.
+        let x = unsafe { value::<L>(slf) };
+        return super::methods::long_integer(py, x);
+    }
     match number_of(slf, K::NUM) {
         Some(Number::Int(value)) => Ok(value.into_pyobject(py)?.into_any()),
         Some(Number::UInt(value)) => Ok(value.into_pyobject(py)?.into_any()),

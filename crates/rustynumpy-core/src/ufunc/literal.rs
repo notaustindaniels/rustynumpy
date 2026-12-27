@@ -16,7 +16,7 @@ use crate::transfer::{cast_element, swap_bytes};
 use crate::warn::{self, WarningKind};
 use rnp_datetime::error::DatetimeWarning;
 use rnp_math::fpstatus::FpFlags;
-use rnp_math::{c64, c128, f16};
+use rnp_math::{CLongDouble, Float as _, LongDouble, c64, c128, f16};
 use std::cell::UnsafeCell;
 use std::mem::MaybeUninit;
 
@@ -166,6 +166,19 @@ impl Literal {
                 Int(value) if num.is_integer() => store_int(value, dtype, out),
                 Float(value) if num.is_integer() => store_int(truncate(value)?, dtype, out),
                 Int(value) if num.is_datetime() => store_ticks(value, dtype, out),
+                Int(value) if num == TypeNum::LongDouble && rnp_math::NATIVE_EXTENDED => {
+                    // PyArray_SETITEM converts a Python integer directly to long
+                    // double. Going through double would drop low bits above 2**53.
+                    let x = if let Ok(v) = i64::try_from(value) {
+                        LongDouble::from_i64(v)
+                    } else {
+                        crate::format::parse::numpyos::native_strtold(value.to_string().as_bytes())
+                            .value
+                    };
+                    out.cast::<LongDouble>().write_unaligned(x);
+                    to_byte_order(dtype, out);
+                    Ok(())
+                }
                 Int(value) if num.is_float() || num.is_complex() => {
                     store_real(value as f64, dtype, out)
                 }
@@ -313,6 +326,11 @@ unsafe fn store_real(value: f64, dtype: &DType, out: *mut u8) -> Result<()> {
                 out.cast::<f32>().write_unaligned(narrow);
                 narrow.is_infinite()
             }
+            TypeNum::LongDouble => {
+                out.cast::<LongDouble>()
+                    .write_unaligned(LongDouble::from_f64(value));
+                false
+            }
             num if num.is_complex() => {
                 return store_complex(c128::new(value, 0.0), dtype, out);
             }
@@ -337,6 +355,13 @@ unsafe fn store_complex(value: c128, dtype: &DType, out: *mut u8) -> Result<()> 
             || narrow.im.is_infinite() && value.im.is_finite();
         // SAFETY: guaranteed by the caller.
         unsafe { out.cast::<c64>().write_unaligned(narrow) };
+    } else if dtype.num() == TypeNum::CLongDouble {
+        let wide = CLongDouble::new(
+            LongDouble::from_f64(value.re),
+            LongDouble::from_f64(value.im),
+        );
+        // SAFETY: the destination holds one complex long double.
+        unsafe { out.cast::<CLongDouble>().write_unaligned(wide) };
     } else {
         // SAFETY: as above.
         unsafe { out.cast::<c128>().write_unaligned(value) };
@@ -395,14 +420,15 @@ pub(super) fn check_conversion(literal: DTypeClass, dtype: &DType, casting: Cast
 /// An element of its own, for a converted Python scalar or a cast 0-d array.
 pub(super) struct Cell {
     /// Some ufuncs write to their inputs, which may be such an element.
-    bytes: UnsafeCell<MaybeUninit<[u64; 2]>>,
+    bytes: UnsafeCell<MaybeUninit<CLongDouble>>,
     dtype: DType,
 }
 
 impl Cell {
     /// Whether an element of the dtype fits.
     pub(super) fn can_hold(dtype: &DType) -> bool {
-        dtype.itemsize() <= size_of::<[u64; 2]>() && dtype.alignment() <= align_of::<[u64; 2]>()
+        dtype.itemsize() <= size_of::<CLongDouble>()
+            && dtype.alignment() <= align_of::<CLongDouble>()
     }
 
     /// An element of zeros, for a dtype that fits.
@@ -491,7 +517,7 @@ mod tests {
 
         let error = |value, num| {
             let dtype = DType::builtin(num);
-            let mut out = [0_u8; 16];
+            let mut out = [0_u8; size_of::<rnp_math::CLongDouble>()];
             // SAFETY: there is room for any number.
             let result = unsafe { Literal::int(value).store(&dtype, out.as_mut_ptr()) };
             result.unwrap_err().message().to_owned()

@@ -69,10 +69,12 @@ pub(super) fn numeric(src: TypeNum, dst: TypeNum, aligned: bool) -> Box<dyn Tran
         (CLongDouble, Half) => Numeric::<numcast::CLongDouble, f16>::boxed(),
         (CFloat, Bool) if !aligned => Numeric::<Unaligned<c64>, numcast::Bool>::boxed(),
         (CFloat, UInt) if !aligned => Numeric::<Unaligned<c64>, u32>::boxed(),
-        (CDouble | CLongDouble, Bool) if !aligned => {
+        (CDouble | CLongDouble, Bool) if !aligned && src.itemsize() == size_of::<c128>() => {
             Numeric::<Unaligned<c128>, numcast::Bool>::boxed()
         }
-        (CDouble | CLongDouble, UInt) if !aligned => Numeric::<Unaligned<c128>, u32>::boxed(),
+        (CDouble | CLongDouble, UInt) if !aligned && src.itemsize() == size_of::<c128>() => {
+            Numeric::<Unaligned<c128>, u32>::boxed()
+        }
         _ => with_types!(src, dst, S, D => Numeric::<S, D>::boxed()),
     }
 }
@@ -148,7 +150,7 @@ impl<S: Element + CastTo<D>, D: Element> Transfer for Numeric<S, D> {
 }
 
 /// Runs a loop for aligned data in native byte order on other data, a block at a time
-/// (`_strided_to_strided_multistep_cast`). Elements have at most 16 bytes.
+/// (`_strided_to_strided_multistep_cast`). Elements have at most 32 bytes.
 pub(super) struct ThroughNative {
     pub(super) inner: Box<dyn Transfer>,
     pub(super) src_size: usize,
@@ -159,7 +161,7 @@ pub(super) struct ThroughNative {
 }
 
 /// Room for a block of elements.
-type Buffer = [u128; BLOCK];
+type Buffer = [u128; BLOCK * 2];
 
 impl Transfer for ThroughNative {
     unsafe fn run(
@@ -178,7 +180,7 @@ impl Transfer for ThroughNative {
         let after = step(self.dst_size, self.dst_swap);
         for start in (0..n).step_by(BLOCK) {
             let count = BLOCK.min(n - start);
-            // SAFETY: the buffers have room for `BLOCK` elements of at most 16 bytes; the
+            // SAFETY: the buffers have room for `BLOCK` elements of at most 32 bytes; the
             // caller vouches for the runs.
             unsafe {
                 let mut src = (src.offset(start as isize * ss), ss);

@@ -129,18 +129,6 @@ LEFT_OUT = {
     "raw bytes that claim to contain objects": [
         "_core/tests/test_dtype.py::TestRecord::test_nonstructured_with_object",
     ],
-    "a long double that is longer than a double": [
-        "_core/tests/test_casting_floatingpoint_errors.py::test_floatingpoint_errors_casting[longdouble-to-f8]",
-        "_core/tests/test_scalar_methods.py::TestAsIntegerRatio::test_roundtrip[longdouble-frac_vals3-exp_vals3]",
-        "_core/tests/test_scalarmath.py::TestConversion::test_int_from_huge_longdouble",
-        "_core/tests/test_scalarprint.py::TestRealScalars::test_dragon4_positional_interface[longdouble]",
-        "_core/tests/test_scalarprint.py::TestRealScalars::test_dragon4_positional_interface_trim[longdouble]",
-        "_core/tests/test_scalarprint.py::TestRealScalars::test_dragon4_positional_interface_overflow[100000-longdouble]",
-        "_core/tests/test_scalarprint.py::TestRealScalars::test_dragon4_positional_interface_overflow[2147483647-longdouble]",
-        "_core/tests/test_scalarprint.py::TestRealScalars::test_dragon4_scientific_interface[longdouble]",
-        "_core/tests/test_umath.py::test_nextafterl",
-        "_core/tests/test_umath.py::test_spacingl",
-    ],
 }
 
 

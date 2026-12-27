@@ -115,9 +115,11 @@ pub(super) fn find(request: &Request<'_>) -> Result<Option<Box<dyn Transfer>>> {
         (None, Some(_)) if from.is_numeric() => number(match from {
             TypeNum::Half => Box::new(FromFloat::<f16>(PhantomData)),
             TypeNum::Float => Box::new(FromFloat::<f32>(PhantomData)),
-            TypeNum::Double | TypeNum::LongDouble => Box::new(FromFloat::<f64>(PhantomData)),
+            TypeNum::LongDouble => Box::new(FromFloat::<rnp_math::LongDouble>(PhantomData)),
+            TypeNum::Double => Box::new(FromFloat::<f64>(PhantomData)),
             TypeNum::CFloat => Box::new(FromFloat::<c64>(PhantomData)),
-            TypeNum::CDouble | TypeNum::CLongDouble => Box::new(FromFloat::<c128>(PhantomData)),
+            TypeNum::CLongDouble => Box::new(FromFloat::<rnp_math::CLongDouble>(PhantomData)),
+            TypeNum::CDouble => Box::new(FromFloat::<c128>(PhantomData)),
             other => numeric(other, TypeNum::LongLong, aligned),
         }),
         _ => return Ok(None),
@@ -286,6 +288,17 @@ impl ToTicks for f64 {
         }
         let ticks: i64 = number.cast_to();
         if is_nan { NAT } else { ticks }
+    }
+}
+
+rnp_math::extended_only! {
+    impl ToTicks for rnp_math::LongDouble {
+        fn to_ticks(self)->i64 {
+            if rnp_math::Float::is_nan(self) { NAT } else { self.cast_to() }
+        }
+    }
+    impl ToTicks for rnp_math::CLongDouble {
+        fn to_ticks(self)->i64 {self.re.to_ticks()}
     }
 }
 

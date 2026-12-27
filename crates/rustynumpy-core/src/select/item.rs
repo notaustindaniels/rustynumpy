@@ -32,6 +32,11 @@ macro_rules! swap_floats {
     )*};
 }
 swap_floats!(f16, f32, f64);
+rnp_math::extended_only! {
+    impl Swap for rnp_math::LongDouble {
+        fn swapped(self)->Self {self.swap_storage()}
+    }
+}
 
 impl Swap for Datetime64 {
     #[inline(always)]

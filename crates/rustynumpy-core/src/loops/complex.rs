@@ -169,18 +169,34 @@ unsafe fn absolute<T: Part>(args: &[*mut u8], dims: &[isize], steps: &[isize]) {
 /// The loop of a ufunc whose inputs are all of type `Complex<T>`.
 pub(super) fn get<T: Part>(ufunc: &str) -> Option<LoopFn> {
     Some(match ufunc {
+        "multiply" => plain(custom!(multiply::<T: Part>)),
+        "square" => plain(custom!(square::<T: Part>)),
+        "absolute" => plain(custom!(absolute::<T: Part>)),
+        _ => return common::<T>(ufunc),
+    })
+}
+
+pub(super) fn extended(ufunc: &str) -> Option<LoopFn> {
+    use rnp_math::LongDouble as L;
+    Some(match ufunc {
+        "multiply" => plain(zip_in_order(cmath::multiply::<L>)),
+        "square" => plain(map_in_order(cmath::square::<L>)),
+        "absolute" => plain(map_in_order(cmath::absolute::<L>)),
+        _ => return common::<L>(ufunc),
+    })
+}
+
+fn common<T: Float>(ufunc: &str) -> Option<LoopFn> {
+    Some(match ufunc {
         "add" => avx2(custom!(add::<T: Float>)),
         "subtract" => avx2(repeating::<Complex<T>, _>(zip(cmath::subtract::<T>))),
-        "multiply" => plain(custom!(multiply::<T: Part>)),
         "divide" => plain(zip_in_order(cmath::divide::<T>)),
-        "square" => plain(custom!(square::<T: Part>)),
         "reciprocal" => plain(map_in_order(cmath::reciprocal::<T>)),
         "power" | "float_power" => plain(zip_in_order(cmath::power::<T>)),
         "_ones_like" => plain(fill(|| Complex::new(T::ONE, T::ZERO))),
         "positive" => copy::<Complex<T>>(),
         "conjugate" => avx2(map(cmath::conjugate::<T>)),
         "negative" => avx2(map(cmath::negative::<T>)),
-        "absolute" => plain(custom!(absolute::<T: Part>)),
         "_arg" => plain(map_in_order(cmath::arg::<T>)),
         "sign" => plain(map_in_order(cmath::sign::<T>)),
         "maximum" => plain(quiet(zip_in_order(cmath::maximum::<T>))),

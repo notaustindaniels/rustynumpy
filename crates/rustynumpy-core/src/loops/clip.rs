@@ -77,6 +77,7 @@ macro_rules! impl_clip_float {
 }
 
 impl_clip_float!(f32 f64);
+rnp_math::extended_only! { impl_clip_float!(rnp_math::LongDouble); }
 
 /// The loop for operands of the type with this character code.
 pub(super) fn get(code: u8) -> Option<LoopFn> {
@@ -94,9 +95,11 @@ pub(super) fn get(code: u8) -> Option<LoopFn> {
         b'Q' => kernel::<u64>(),
         b'e' => kernel::<f16>(),
         b'f' => kernel::<f32>(),
-        b'd' | b'g' => kernel::<f64>(),
+        b'g' => kernel::<rnp_math::LongDouble>(),
+        b'd' => kernel::<f64>(),
         b'F' => kernel::<Complex<f32>>(),
-        b'D' | b'G' => kernel::<Complex<f64>>(),
+        b'G' => kernel::<rnp_math::CLongDouble>(),
+        b'D' => kernel::<Complex<f64>>(),
         _ => return None,
     })
 }

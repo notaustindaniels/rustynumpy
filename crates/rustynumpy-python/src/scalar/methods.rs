@@ -16,6 +16,7 @@ use crate::support::py_type_name;
 use pyo3::basic::CompareOp;
 use pyo3::exceptions::*;
 use pyo3::types::{PyComplex, PyInt};
+use rustynumpy_core::math::{Float, LongDouble as L};
 use rustynumpy_core::transfer;
 
 pub fn generic_methods() -> *mut ffi::PyMethodDef {
@@ -565,9 +566,13 @@ pub fn bit_count<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
     Ok(count.into_pyobject(slf.py())?.into_any())
 }
 
-fn float_value(slf: &Obj<'_>) -> f64 {
+fn float_value(slf: &Obj<'_>) -> L {
+    if typenum_of(slf) == Some(TypeNum::LongDouble) {
+        // SAFETY: the value has native long double representation.
+        return unsafe { super::value(slf) };
+    }
     match typenum_of(slf).and_then(|num| number_of(slf, num)) {
-        Some(Number::Float(value)) => value,
+        Some(Number::Float(value)) => L::from_f64(value),
         _ => unreachable!("a method of floating point numbers"),
     }
 }
@@ -592,23 +597,47 @@ pub fn as_integer_ratio<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
             "cannot convert Infinity to integer ratio",
         ));
     }
-    // The mantissa as an odd integer and the exponent that belongs to it.
-    let (mut mantissa, mut exponent) = rustynumpy_core::math::real::frexp(value);
-    while mantissa != mantissa.floor() {
-        mantissa *= 2.0;
-        exponent -= 1;
-    }
-    let shifted = |n: i64| {
+    let (mantissa, exponent) = decompose(value);
+    let shifted = |n: i128| {
         n.into_pyobject(py)?
             .call_method1("__lshift__", (exponent.unsigned_abs(),))
     };
-    let mantissa = mantissa as i64;
     let ratio = if exponent > 0 {
         (shifted(mantissa)?, 1i64.into_pyobject(py)?.into_any())
     } else {
         (mantissa.into_pyobject(py)?.into_any(), shifted(1)?)
     };
     Ok(ratio.into_pyobject(py)?.into_any())
+}
+
+/// A finite float is an odd integer times a power of two. The integer
+/// fits in 113 bits, including for a subnormal binary128 value.
+fn decompose<T: Float>(x: T) -> (i128, i32) {
+    if x == T::ZERO {
+        return (0, 0);
+    }
+    let (mantissa, exponent) = rustynumpy_core::math::real::frexp(x);
+    let one = 1u128 << T::SIGNIFICAND_BITS;
+    let bits = one | (mantissa.raw_bits() & (one - 1));
+    let zeros = bits.trailing_zeros();
+    let n = (bits >> zeros) as i128;
+    (
+        if x.is_sign_negative() { -n } else { n },
+        exponent - (T::MANTISSA_DIGITS - zeros) as i32,
+    )
+}
+
+pub(super) fn long_integer(py: Python<'_>, x: L) -> PyResult<Obj<'_>> {
+    if !x.is_finite() {
+        // SAFETY: CPython sets its usual NaN or infinity exception.
+        return unsafe { Bound::from_owned_ptr_or_err(py, ffi::PyLong_FromDouble(x.to_f64())) };
+    }
+    let (n, exponent) = decompose(x);
+    if exponent <= 0 {
+        let magnitude = n.abs().checked_shr(exponent.unsigned_abs()).unwrap_or(0);
+        return Ok((n.signum() * magnitude).into_pyobject(py)?.into_any());
+    }
+    n.into_pyobject(py)?.call_method1("__lshift__", (exponent,))
 }
 
 pub fn complex<'py>(slf: &Obj<'py>, _args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {

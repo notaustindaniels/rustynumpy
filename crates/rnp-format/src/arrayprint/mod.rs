@@ -386,8 +386,10 @@ pub fn array_str<A: PrintableArray + ?Sized>(
         Element::Float16(x) => float_str(x, options.legacy),
         Element::Float32(x) => float_str(x, options.legacy),
         Element::Float64(x) => float_str(x, options.legacy),
+        Element::LongDouble(x) => float_str(x, options.legacy),
         Element::Complex64(z) => complex_str(z, options.legacy),
         Element::Complex128(z) => complex_str(z, options.legacy),
+        Element::CLongDouble(z) => complex_str(z, options.legacy),
         // `str` of bytes would be a warning in some modes of Python.
         Element::Bytes(bytes) => bytes_repr(&bytes, options.legacy),
         Element::Str(text) => ucs4_to_string(strip_nuls(&text)),
@@ -499,7 +501,9 @@ pub fn item_str(dtype: &DType, element: Element<'_>, legacy: LegacyMode) -> Stri
         Element::Object { str, .. } => str.into_owned(),
         Element::Datetime { value, iso } => datetime_item(dtype, value, &iso).0,
         Element::Timedelta(value) => timedelta_item(dtype, value).0,
+        Element::LongDouble(x) => float_str(x, legacy),
         Element::Float64(x) if is_longdouble(dtype) => float_str(x, legacy),
+        Element::CLongDouble(z) => complex_str(z, legacy),
         Element::Complex128(z) if is_longdouble(dtype) => complex_str(z, legacy),
         element => item_repr(dtype, element, legacy),
     }
@@ -522,7 +526,9 @@ pub fn item_repr(dtype: &DType, element: Element<'_>, legacy: LegacyMode) -> Str
         Element::Float16(x) => python_float_repr(x.to_f64()),
         Element::Float32(x) => python_float_repr(x.into()),
         // There is no Python type for long doubles, so they stay NumPy scalars.
+        Element::LongDouble(x) => longdouble_repr(x, legacy),
         Element::Float64(x) if is_longdouble(dtype) => longdouble_repr(x, legacy),
+        Element::CLongDouble(z) => crate::scalar::clongdouble_repr(z, legacy),
         Element::Complex128(z) if is_longdouble(dtype) => {
             crate::scalar::clongdouble_repr(z, legacy)
         }

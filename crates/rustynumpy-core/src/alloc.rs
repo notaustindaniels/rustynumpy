@@ -91,15 +91,22 @@ pub fn human_size(bytes: usize) -> String {
 
 /// The size that is asked for. Every block starts at an address for elements of any dtype, also
 /// one without elements. For smaller sizes, an allocator could return other addresses.
-fn rounded(size: usize) -> usize {
-    size.max(16)
+fn rounded(size: usize) -> Result<usize> {
+    // Even with five-level paging a single mapping cannot span the
+    // x86-64 canonical-address gap. Some emulators abort in malloc
+    // when given these sizes instead of returning a null pointer.
+    #[cfg(target_arch = "x86_64")]
+    if size >= 1usize << 56 {
+        return Err(out_of_memory(size));
+    }
+    Ok(size.max(16))
 }
 
 impl Buffer {
     /// Allocates uninitialised memory.
     pub fn uninit(size: usize) -> Result<Buffer> {
         // SAFETY: malloc has no preconditions.
-        let ptr = unsafe { libc::malloc(rounded(size)) } as *mut u8;
+        let ptr = unsafe { libc::malloc(rounded(size)?) } as *mut u8;
         Ok(Buffer {
             ptr: NonNull::new(ptr).ok_or_else(|| out_of_memory(size))?,
             size,
@@ -110,7 +117,7 @@ impl Buffer {
     /// Allocates zeroed memory, lazily for large sizes.
     pub fn zeroed(size: usize) -> Result<Buffer> {
         // SAFETY: calloc has no preconditions.
-        let ptr = unsafe { libc::calloc(rounded(size), 1) } as *mut u8;
+        let ptr = unsafe { libc::calloc(rounded(size)?, 1) } as *mut u8;
         Ok(Buffer {
             ptr: NonNull::new(ptr).ok_or_else(|| out_of_memory(size))?,
             size,
@@ -141,7 +148,7 @@ impl Buffer {
         let ptr = unsafe {
             match &self.policy {
                 Some(policy) => policy.resize(self.ptr.as_ptr(), size.max(1)),
-                None => libc::realloc(self.ptr.as_ptr().cast(), rounded(size)).cast(),
+                None => libc::realloc(self.ptr.as_ptr().cast(), rounded(size)?).cast(),
             }
         };
         self.ptr = NonNull::new(ptr).ok_or_else(|| out_of_memory(size))?;

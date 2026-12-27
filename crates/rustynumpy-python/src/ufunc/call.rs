@@ -429,7 +429,7 @@ fn call_number<'py>(slf: &Bound<'py, PyUfunc>, obj: &Obj<'py>) -> PyResult<Optio
         }
     };
     // Large and aligned enough for a number of any type.
-    let mut output = c128::new(0.0, 0.0);
+    let mut output = std::mem::MaybeUninit::<rustynumpy_core::math::CLongDouble>::zeroed();
     let output = (&raw mut output).cast::<u8>();
     // SAFETY: the input is of this type, and the output has one if the call was possible.
     unsafe {

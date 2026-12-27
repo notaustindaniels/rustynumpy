@@ -25,10 +25,10 @@ unsafe impl Element for Bool {
     const TYPE: TypeNum = TypeNum::Bool;
 }
 
-/// A longdouble, for the one conversion that is not that of a double.
+/// Long double narrows to half through a C float, even when it aliases double.
 #[derive(Clone, Copy)]
 #[repr(transparent)]
-pub(super) struct LongDouble(pub(super) f64);
+pub(super) struct LongDouble(pub(super) rnp_math::LongDouble);
 
 // SAFETY: this is how the engine stores longdoubles.
 unsafe impl Element for LongDouble {
@@ -38,14 +38,14 @@ unsafe impl Element for LongDouble {
 impl CastTo<f16> for LongDouble {
     #[inline(always)]
     fn cast_to(self) -> f16 {
-        f16::from_f32(self.0 as f32)
+        f16::from_f32(rnp_math::Float::to_f32(self.0))
     }
 }
 
 /// A clongdouble, like [`LongDouble`].
 #[derive(Clone, Copy)]
 #[repr(transparent)]
-pub(super) struct CLongDouble(pub(super) c128);
+pub(super) struct CLongDouble(pub(super) rnp_math::CLongDouble);
 
 // SAFETY: this is how the engine stores clongdoubles.
 unsafe impl Element for CLongDouble {
@@ -698,6 +698,10 @@ macro_rules! real_part {
 real_part! {
     c64 => i64 u64 f16 f32 f64;
     c128 => i64 u64 f16 f32 f64;
+}
+
+rnp_math::extended_only! {
+    mod extended;
 }
 
 #[cfg(test)]

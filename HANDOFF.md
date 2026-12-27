@@ -239,6 +239,20 @@ Run it by hand. `python tools/check_packages.py` checks versions and dependency 
   and mpl_toolkits.axes_grid1.tests had 132 passes on both sides and zero
   differences. Three tests of the comparison and crash journal passed.
   This was a runner check with the previous Mac build, not the full suites.
+* The engine, Python scalars, finfo, text conversion, sorting and array
+  operations now use the native long double layout. Existing Rust fixtures
+  that backed an extended dtype with double-sized memory now supply the
+  platform element type. No NumPy or downstream test was changed.
+  Removed the long-double exceptions from the NumPy and differential runners.
+  The safe Rust FInfo interface still returns f64 limits.
+* SciPy, pandas and matplotlib passed the Arm64 Linux smoke tests after
+  widening the arrays. The first extended test selection had 104 failures.
+  It exposed the boxed Python scalar store, flags and a too-small temporary
+  in unary scalar operations. Recheck the fixes with tests/capi/longdouble.py,
+  NumPy's tests and the C probe. The x86-64 core test under Rosetta passed
+  370 cases before the emulator aborted on an allocation of 8 EiB. Reject
+  unrepresentable StringDType lengths before malloc, as for oversized arrays.
+  The native x86-64 runner is the primary check for those allocations.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching
@@ -287,8 +301,8 @@ of NumPy's mistakes (section 11 of its `docs/ARCHITECTURE.md`) have been tried h
   gives the same result on all processors instead.
 * **BLAS, LAPACK and FFT are written in Rust,** so that no other compiler or library is needed. Linear algebra agrees
   with NumPy up to rounding.
-* **Platform ABI matters.** The current 8-byte `longdouble` on all targets is a limitation to fix
-  on platforms where NumPy stores a wider value.
+* **Platform ABI matters.** Store C long double at its native width and alignment, including
+  the full precision of the x87 or binary128 significand on Linux.
 * **Behave like NumPy, odd results and messages included, unless that is unsafe or undefined.** Where NumPy crashes, the
   port raises an error or returns something sensible.
 * **What an array has stays valid until the running call from Python returns,** whatever Python code does in between.
