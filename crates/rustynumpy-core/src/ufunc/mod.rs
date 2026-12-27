@@ -219,7 +219,7 @@ pub struct ArrayMethod {
     /// (`NPY_METH_contiguous_indexed_loop`). Its operands are the array, `intp`
     /// indices, and for binary ufuncs the values. `dims[1]` is the array's
     /// length; indices are checked, but may be negative.
-    pub indexed: Option<Kernel>,
+    pub indexed: Option<LoopFn>,
 }
 
 impl ArrayMethod {
@@ -614,7 +614,7 @@ impl Ufunc {
             if let Implementation::Method(method) = implementation
                 && is_wanted(method)
             {
-                Arc::make_mut(method).indexed = Some(func);
+                Arc::make_mut(method).indexed = Some(LoopFn::Kernel(func));
             }
         }
     }

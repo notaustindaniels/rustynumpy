@@ -394,6 +394,38 @@ unsafe fn run(
     Ok(())
 }
 
+// The C ABI carries the axis length in steps[3] for negative indices,
+// while the Rust kernels take that value in dims[1].
+unsafe fn run_indexed(
+    ctx: &LoopCtx<'_>,
+    args: &[*mut u8],
+    dims: &[isize],
+    steps: &[isize],
+) -> Result<(), Error> {
+    let method = native(ctx.method);
+    let call = method.slots.indexed.expect("registered indexed loop");
+    let strides = [steps[0], steps[1], steps[2], dims[1]];
+    Python::attach(|py| {
+        let descriptors = Descriptors::new(py, ctx.dtypes.iter().map(Some));
+        let mut context = method.context(&descriptors);
+        // SAFETY: checked intp index buffer, the original strided target,
+        // optional broadcast operand and their descriptors all stay live.
+        let rc = unsafe {
+            call(
+                &mut context,
+                args.as_ptr(),
+                dims.as_ptr(),
+                strides.as_ptr(),
+                null_mut(),
+            )
+        };
+        if rc < 0 {
+            return Err(foreign(failed(py, "indexed loop failed")));
+        }
+        Ok(())
+    })
+}
+
 unsafe fn initial(
     method: &ArrayMethod,
     _: &Ufunc,
@@ -502,6 +534,9 @@ pub(super) unsafe fn parse(
     method.bind = bind;
     if slots.initial.is_some() {
         method.initial = initial;
+    }
+    if slots.indexed.is_some() {
+        method.indexed = Some(LoopFn::Strided(run_indexed));
     }
     method.data = Some(Arc::new(Native {
         caller: caller.cloned().map(Bound::unbind),

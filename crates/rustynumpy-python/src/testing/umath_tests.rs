@@ -188,7 +188,7 @@ fn add_ufuncs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     let mut indexed = Ufunc::new("indexed_negative", 1, 1).or_raise()?;
     indexed.identity = Identity::Zero;
     let method = ArrayMethod {
-        indexed: Some(negative_at),
+        indexed: Some(kernel(negative_at)),
         ..ArrayMethod::simple(
             "negative_indexed_loop",
             1,

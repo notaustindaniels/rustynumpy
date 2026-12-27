@@ -151,6 +151,12 @@ def check(binary, expected):
     assert np.add.reduce(v) == 13
     assert np.add.reduce(v[:0]) == 42
     assert np.subtract(v, v[::-1]).tolist() == [-6, 3, -3, 6]
+    target = v[::-1].copy()[::-1]
+    np.add.at(target, [1, -1, 1], np.array([4, 8, -1], dtype=boxed))
+    assert target.tolist() == [5, 3, -3, 19]
+    np.add.at(target, [2, 0], np.array(3, dtype=boxed))
+    assert target.tolist() == [8, 3, 0, 19]
+    assert probe.box_indexed_calls() >= 2
     run("method_counts")
     probe.register_shift.argtypes = []
     probe.register_shift.restype = ctypes.py_object

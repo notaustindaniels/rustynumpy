@@ -490,6 +490,21 @@ See [the replay guide](docs/REPLAY.md).
   this Mac in quick and optimized builds. The first arithmetic divergence
   here is d_tau in the first iteration. On a9d68a2 the optimized build
   also passed the C, Cython, f2py and downstream smoke probes.
+* [Linux a9d68a2](https://github.com/notaustindaniels/rustynumpy/actions/runs/52186751446)
+  completed 147 drivers in an isolated venv with no reference NumPy.
+  All 310 files had output, all 713,945 regular inputs matched and all
+  142,033 kernel rows were generated. 707,165 regular and 133,112 kernel
+  rows matched exactly. The strict check reported 6,780 regular and
+  8,921 kernel differences, including the cache and dtype cases above.
+  [CI](https://github.com/notaustindaniels/rustynumpy/actions/runs/52186778692)
+  passed. [Linux 7b8ef1a](https://github.com/notaustindaniels/rustynumpy/actions/runs/52185096491)
+  matched 202,015 pandas and 8,836 matplotlib passes with identical outcomes.
+* The NumPy 2 ArrayMethod slot for indexed ufunc loops now receives its
+  own method context, checked indices, the axis length in steps[3] and
+  no strided auxiliary data. Both C header sets passed the native .at
+  probe with negative strides and indices, repeated indices and a scalar
+  second operand. The compiled _umath_tests fixture uses the kernel branch
+  of the same loop representation.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

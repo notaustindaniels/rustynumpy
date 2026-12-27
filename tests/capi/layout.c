@@ -729,6 +729,23 @@ static int box_get_loop(PyArrayMethod_Context *ctx, int aligned, int move,
     bound_loops++;
     return 0;
 }
+static int indexed_calls;
+int box_indexed_calls(void) { return indexed_calls; }
+
+static int box_add_at(PyArrayMethod_Context *ctx, char *const p[],
+        const npy_intp *n, const npy_intp *steps, NpyAuxData *aux) {
+    if (aux || !ctx->caller || !ctx->method || !p[2]) return -1;
+    if (NPY_DTYPE(ctx->descriptors[1]) != box_class || steps[3] != 4) return -1;
+    indexed_calls++;
+    for (npy_intp i = 0; i < *n; i++) {
+        npy_intp at = *(npy_intp *)(p[1] + i*steps[1]);
+        if (at < 0) at += steps[3];
+        if (at < 0 || at >= steps[3]) return -1;
+        *(int *)(p[0] + at*steps[0]) += *(int *)(p[2] + i*steps[2]);
+    }
+    return 0;
+}
+
 static int box_initial(PyArrayMethod_Context *ctx, npy_bool empty, void *out) {
     if (!empty) return 0;
     *(int *)out = 42;
@@ -766,6 +783,7 @@ int box_methods(PyArray_Descr *descr, PyObject *positive, PyObject *add, PyObjec
     PyArrayMethod_Spec unary = {"box_positive", 1, 1, NPY_NO_CASTING, 0, boxes, slots};
     if (PyUFunc_AddLoopFromSpec(positive, &unary) < 0) return 1;
     PyType_Slot add_slots[] = {
+        {NPY_METH_contiguous_indexed_loop, box_add_at},
         {NPY_METH_get_loop, box_get_loop}, {NPY_METH_get_reduction_initial, box_initial},
         {0, NULL}
     };
