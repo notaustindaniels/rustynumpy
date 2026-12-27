@@ -87,7 +87,7 @@ anything there: these rules are easy to break, and no compiler notices.
 `cargo check` does not find everything that a build of the extension does (constants in generic functions), and some
 errors only show with `--profile release`. So build both before a change counts as done.
 
-GitHub runs three workflows. `CI` starts with every push to `main` or by hand, and takes about 40 minutes of machine time
+GitHub runs four workflows. `CI` starts with every push to `main` or by hand, and takes about 40 minutes of machine time
 in all. `Other systems` has to be started by hand, under "Actions" on the page of the repository: it builds the package
 on a Mac, on Windows and on Linux with an Arm processor, and runs the tests of the Rust code and those of NumPy there.
 While a repository is private, GitHub charges for the minutes, and several times as much for those of a Mac.
@@ -95,6 +95,11 @@ While a repository is private, GitHub charges for the minutes, and several times
 The third workflow, [Package checks](.github/workflows/release.yml), builds the Python
 source archive, tests twelve wheels on their target systems and verifies the ten Rust libraries.
 Run it by hand. `python tools/check_packages.py` checks versions and dependency pins locally.
+
+[Downstream comparisons](.github/workflows/downstream.yml) runs each package
+on a separate standard Linux x86-64 runner. It starts when its workflow file
+changes or on manual dispatch. Its one-day artifacts contain test IDs, reasons
+and logs for both runs. Download these before they expire to inspect failures.
 
 ### C interface checkpoints
 
@@ -253,6 +258,9 @@ Run it by hand. `python tools/check_packages.py` checks versions and dependency 
   370 cases before the emulator aborted on an allocation of 8 EiB. Reject
   unrepresentable StringDType lengths before malloc, as for oversized arrays.
   The native x86-64 runner is the primary check for those allocations.
+* [CI on 71f111d](https://github.com/notaustindaniels/rustynumpy/actions/runs/52174915328)
+  is the first full run with the native-width changes. Follow the corresponding
+  downstream comparison as well. Check every lost pass and any worker crash.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

@@ -1,0 +1,51 @@
+name: Downstream comparisons
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - .github/workflows/downstream.yml
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    name: ${{ matrix.package }} on Linux x86-64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [scipy, pandas, matplotlib]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: rustup toolchain install stable --profile minimal
+      - name: Install the same PyPI wheels for both runs
+        run: |
+          python -m venv .venv
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+          .venv/bin/python -m pip install --only-binary=:all: -r tests/capi/requirements.txt
+      - run: python tools/downstream_data.py
+      - name: Build rustynumpy as numpy
+        run: |
+          python tools/vendor_numpy.py --package numpy --output build/port/numpy
+          python tools/dev.py build --profile release --features as-numpy --package-dir build/port/numpy
+      - name: Run every installed test with both implementations
+        run: python tools/downstream_tests.py run ${{ matrix.package }} --port build/port
+      - name: Keep individual outcomes, differences and failure traces
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: comparison-${{ matrix.package }}
+          path: |
+            build/downstream/**/*.json
+            build/downstream/**/*.log
+            build/downstream/**/*.jsonl
+          retention-days: 1
+          if-no-files-found: error
