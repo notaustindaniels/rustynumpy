@@ -505,6 +505,11 @@ See [the replay guide](docs/REPLAY.md).
   probe with negative strides and indices, repeated indices and a scalar
   second operand. The compiled _umath_tests fixture uses the kernel branch
   of the same loop representation.
+* A manual scipy.optimize comparison now records the sparse optimizer's
+  return frames, BLAS providers and rounding order after pytest, as does a
+  failed SciPy comparison. See [DOWNSTREAM.md](docs/DOWNSTREAM.md). Both
+  local runs completed the two methods with 65 events each. Dot products
+  differ between Accelerate and the port's AVX2 order.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

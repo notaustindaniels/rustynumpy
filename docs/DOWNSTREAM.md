@@ -88,3 +88,23 @@ marked xfail. A diagnostic run can use a different output directory to preserve 
 report. For a full result, use one build on each side. The comparison checks the
 Python environment, collected targets and SHA-256 of the implementation files
 so that mixing results from different builds cannot give a clean check.
+
+## Sparse optimizer diagnostics
+
+The SciPy optimizer suite includes two versions of the same linear program
+in `test_bug_6690`. Both are marked as expected failures by SciPy. If a
+reference XPASS turns into an expected failure it still counts as a lost
+pass here. In a diagnostic `scipy.optimize` job or after a failed SciPy
+comparison, the workflow runs the two upstream test methods again in
+separate processes and saves intermediate quantities and dot product
+rounding information in `trace/`. This leaves the pytest run untouched.
+
+```sh
+python tests/capi/linprog_trace.py build/trace/reference.json
+PYTHONPATH="$PWD/build/port" python tests/capi/linprog_trace.py build/trace/port.json --port
+```
+
+For each method, compare the frames in execution order. Array values give
+the dtype, shape and exact bytes in C order. Look first for a divergence
+in the input to a solve, a solver return or a scalar residual. The
+`products` and `order` fields identify the host's vector reduction order.

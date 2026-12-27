@@ -67,6 +67,18 @@ jobs:
             args+=(--group "$COMPONENT")
           fi
           python tools/downstream_tests.py "${args[@]}"
+      - name: Trace sparse solver arithmetic in fresh processes
+        if: ${{ !cancelled() && matrix.package == 'scipy' && (failure() || inputs.group == 'scipy.optimize') }}
+        env:
+          PYTHONHASHSEED: "0"
+          OPENBLAS_NUM_THREADS: "1"
+          OMP_NUM_THREADS: "1"
+          MKL_NUM_THREADS: "1"
+          VECLIB_MAXIMUM_THREADS: "1"
+          NUMEXPR_NUM_THREADS: "1"
+        run: |
+          python tests/capi/linprog_trace.py build/downstream/trace/reference.json
+          PYTHONPATH="$PWD/build/port" python tests/capi/linprog_trace.py build/downstream/trace/port.json --port
       - name: Keep individual outcomes, differences and failure traces
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
