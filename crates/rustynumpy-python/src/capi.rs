@@ -36,6 +36,7 @@ mod iterator;
 pub(crate) mod legacy;
 mod loops;
 mod metadata;
+mod methods;
 mod neighborhood;
 mod operations;
 pub(crate) mod strings;
@@ -65,6 +66,7 @@ pub fn add_to_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
     u[0] = ufunc::UFUNC_TYPE.as_ptr().cast();
     slots!(u, 48 => item_data);
     loops::install(&mut u);
+    methods::install(py, &mut u)?;
     ufuncs::install(&mut u);
     m.setattr("_ARRAY_API", capsule(py, a)?)?;
     m.setattr("_UFUNC_API", capsule(py, u)?)

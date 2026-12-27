@@ -246,8 +246,7 @@ fn promote(
                 .collect(),
         ));
     };
-    let promoted: Option<Classes> = (promoter.promote)(ufunc, classes, signature)?
-        .map(|classes| classes.into_iter().map(Some).collect());
+    let promoted = (promoter.promote)(ufunc, classes, signature)?;
     // Looking for the same classes again would not end.
     Ok(promoted.filter(|promoted| promoted[..] != *classes))
 }

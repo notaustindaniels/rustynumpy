@@ -420,11 +420,17 @@ pub type PromoterFn = fn(
     signature: &[Option<DTypeClass>],
 ) -> Result<Option<SmallVec<[DTypeClass; 4]>>>;
 
-/// A [`PromoterFn`] and the operands it is for.
+/// Like a promoter function, with storage for foreign callbacks and the
+/// ability to leave an output unconstrained.
+pub type ContextPromoter = dyn Fn(&Ufunc, &[Option<DTypeClass>], &[Option<DTypeClass>]) -> Result<Option<dispatch::Classes>>
+    + Send
+    + Sync;
+
+/// A promoter and the operands it is for.
 #[derive(Clone)]
 pub struct Promoter {
     pub pattern: SmallVec<[ClassPattern; 4]>,
-    pub promote: PromoterFn,
+    pub promote: Arc<ContextPromoter>,
 }
 
 /// What a lookup can find (the values of `ufunc._loops`).
@@ -633,6 +639,19 @@ impl Ufunc {
 
     /// Adds a promoter (`PyUFunc_AddPromoter`).
     pub fn add_promoter(&self, pattern: &[ClassPattern], promote: PromoterFn) {
+        self.add_context_promoter(
+            pattern,
+            Arc::new(move |f, classes, signature| {
+                Ok(
+                    promote(f, classes, signature)?
+                        .map(|next| next.into_iter().map(Some).collect()),
+                )
+            }),
+        );
+    }
+
+    /// Adds a promoter with a per-registration context.
+    pub fn add_context_promoter(&self, pattern: &[ClassPattern], promote: Arc<ContextPromoter>) {
         debug_assert_eq!(pattern.len(), self.nargs(), "{}", self.name);
         self.implementations
             .push(Implementation::Promoter(Promoter {

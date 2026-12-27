@@ -107,7 +107,7 @@ Run it by hand. `python tools/check_packages.py` checks versions and dependency 
   files selected by `test_multiarray test_nditer test_ufunc` had 16,062 passes with
   the port.
 * The first set of C entry points is in place. The tables expose 345 of 346 non-null
-  array slots and 40 of 44 non-null ufunc slots. This is **unsafe for arbitrary
+  array slots and 44 of 44 non-null ufunc slots. This is **unsafe for arbitrary
   extensions** until the remaining slots have implementations. The layout check also
   imports both APIs, creates an array from a strided view, uses get/set and calls an
   extension-defined ufunc. On Apple Silicon the same unmodified wheels with NumPy
@@ -125,8 +125,7 @@ Run it by hand. `python tools/check_packages.py` checks versions and dependency 
   22,716 passed and 27 rank-filter tests failed. They used NPY_NOTYPE, which must
   return NULL without raising. After the fix all 2,479 tests in test_filters passed.
   The C consumer tests half, single, complex, object and long double callbacks
-  and replacing a loop. The four outstanding ufunc slots are for the newer
-  ArrayMethod, promoter and wrapping APIs.
+  and replacing a loop.
 * Added selection, reductions, products, einsum and converter entry points.
   The C consumer also checks a negative-stride input, an in-place Fortran-order
   sort, index selection, sum, mean, diagonal, einsum and nonzero count.
@@ -181,7 +180,12 @@ Run it by hand. `python tools/check_packages.py` checks versions and dependency 
   argmax, truth testing, range, dot, conversions both ways and a negative
   ufunc loop. The same binary and assertions passed against both packages.
   The core's 509 library tests and 13 user dtype tests passed locally.
-  Remaining registration work includes the modern DType and ArrayMethod APIs.
+* Ufunc ArrayMethod registration now handles individual and bulk signatures,
+  promoters and wrapping loops. The C consumer checks a custom positive
+  loop, addition with a temporary auxiliary buffer, promotion of mixed
+  inputs, the identity on an empty reduction and wrapping subtraction.
+  NumPy and the Rust port both passed, as did the Mac downstream smoke tests.
+  Array slot 362 (initializing a DType from a specification) remains.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

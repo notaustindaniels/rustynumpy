@@ -232,7 +232,7 @@ unsafe extern "C" fn debug(obj: Object) {
     })
 }
 
-fn class(py: Python<'_>, ptr: Object) -> PyResult<DTypeClass> {
+pub(super) fn class(py: Python<'_>, ptr: Object) -> PyResult<DTypeClass> {
     descr::class_of_object(&object(py, ptr)?)
         .ok_or_else(|| PyTypeError::new_err("expected a concrete DType class"))
 }

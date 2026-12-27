@@ -80,6 +80,14 @@ def check(binary, expected):
     assert np.arange(4, dtype="i").astype(boxed).tolist() == [7, 8, 9, 10]
     assert np.arange(1, 8, 2, dtype=boxed).tolist() == [1, 3, 5, 7]
     assert np.dot(v, v) == 155
+    run("box_methods", boxed, np.positive, np.add, np.subtract)
+    assert np.positive(v[::-1]).tolist() == [12, -2, 1, 6]
+    assert np.add(v, v).tolist() == [10, 0, -6, 22]
+    assert np.add(v, np.arange(4, dtype="i")).tolist() == [12, 8, 6, 21]
+    assert np.add.reduce(v) == 13
+    assert np.add.reduce(v[:0]) == 42
+    assert np.subtract(v, v[::-1]).tolist() == [-6, 3, -3, 6]
+    run("method_counts")
     run("metadata", a, np.dtype("M8[15m]"), datetime.date(2024, 2, 29))
     assert m.index == 1 and next(m) == (1.0, 5.0)
     assert m.iters[1].index == 2

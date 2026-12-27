@@ -664,3 +664,108 @@ PyObject *register_boxes(PyObject *negative) {
     Py_DECREF(base);
     return (PyObject *)dt;
 }
+
+static PyArray_DTypeMeta *box_class;
+static PyArray_Descr *box_descr;
+static int bound_loops, freed_loops, promotions, resolutions, translated;
+
+static NPY_CASTING resolve_box(struct PyArrayMethodObject_tag *method,
+        PyArray_DTypeMeta *const types[], PyArray_Descr *const given[],
+        PyArray_Descr **out, npy_intp *view_offset) {
+    resolutions++;
+    for (int i = 0; i < 2; i++) out[i] = (PyArray_Descr *)Py_NewRef(box_descr);
+    return NPY_NO_CASTING;
+}
+
+static int box_positive(PyArrayMethod_Context *ctx, char *const p[],
+        const npy_intp *n, const npy_intp *steps, NpyAuxData *aux) {
+    if (ctx->method == NULL || NPY_DTYPE(ctx->descriptors[1]) != box_class) return -1;
+    for (npy_intp i = 0; i < *n; i++) {
+        *(int *)(p[1]+steps[1]*i) = *(int *)(p[0]+steps[0]*i) + 1;
+    }
+    return 0;
+}
+
+static int box_add(PyArrayMethod_Context *ctx, char *const p[],
+        const npy_intp *n, const npy_intp *steps, NpyAuxData *aux) {
+    if (aux == NULL) return -1;
+    for (npy_intp i = 0; i < *n; i++) {
+        *(int *)(p[2]+steps[2]*i) = *(int *)(p[0]+steps[0]*i) + *(int *)(p[1]+steps[1]*i);
+    }
+    return 0;
+}
+static void free_loop(NpyAuxData *aux) {
+    freed_loops++;
+    free(aux);
+}
+static int box_get_loop(PyArrayMethod_Context *ctx, int aligned, int move,
+        const npy_intp *strides, PyArrayMethod_StridedLoop **out,
+        NpyAuxData **aux, NPY_ARRAYMETHOD_FLAGS *flags) {
+    *out = box_add;
+    *aux = calloc(1, sizeof(NpyAuxData));
+    if (!*aux) return -1;
+    (*aux)->free = free_loop;
+    bound_loops++;
+    return 0;
+}
+static int box_initial(PyArrayMethod_Context *ctx, npy_bool empty, void *out) {
+    if (!empty) return 0;
+    *(int *)out = 42;
+    return 1;
+}
+static int box_promote(PyObject *ufunc, PyArray_DTypeMeta *const ops[],
+                       PyArray_DTypeMeta *const sig[], PyArray_DTypeMeta *out[]) {
+    promotions++;
+    for (int i = 0; i < 3; i++) out[i] = (PyArray_DTypeMeta *)Py_NewRef(box_class);
+    return 0;
+}
+static int given_boxes(int nin, int nout, PyArray_DTypeMeta *const wrapped[],
+        PyArray_Descr *const given[], PyArray_Descr *out[]) {
+    translated++;
+    for (int i = 0; i < nin+nout; i++)
+        out[i] = given[i] ? PyArray_DescrFromType(NPY_INT) : NULL;
+    return 0;
+}
+static int loop_boxes(int nin, int nout, PyArray_DTypeMeta *const wrapped[],
+        PyArray_Descr *const given[], PyArray_Descr *original[], PyArray_Descr *out[]) {
+    for (int i = 0; i < nin+nout; i++)
+        out[i] = (PyArray_Descr *)Py_NewRef(box_descr);
+    return 0;
+}
+
+int box_methods(PyArray_Descr *descr, PyObject *positive, PyObject *add, PyObject *subtract) {
+    if (_import_array() < 0 || _import_umath() < 0) return -1;
+    box_descr = (PyArray_Descr *)Py_NewRef(descr);
+    box_class = NPY_DTYPE(descr);
+    PyArray_DTypeMeta *boxes[] = {box_class, box_class, box_class};
+    PyType_Slot slots[] = {
+        {NPY_METH_resolve_descriptors, resolve_box},
+        {NPY_METH_strided_loop, box_positive}, {0, NULL}
+    };
+    PyArrayMethod_Spec unary = {"box_positive", 1, 1, NPY_NO_CASTING, 0, boxes, slots};
+    if (PyUFunc_AddLoopFromSpec(positive, &unary) < 0) return 1;
+    PyType_Slot add_slots[] = {
+        {NPY_METH_get_loop, box_get_loop}, {NPY_METH_get_reduction_initial, box_initial},
+        {0, NULL}
+    };
+    PyArrayMethod_Spec binary = {"box_add", 2, 1, NPY_NO_CASTING, 0, boxes, add_slots};
+    PyUFunc_LoopSlot bulk[] = {{"numpy:add", &binary}, {NULL, NULL}};
+    if (PyUFunc_AddLoopsFromSpecs(bulk) < 0) return 2;
+    PyArray_Descr *integer = PyArray_DescrFromType(NPY_INT);
+    PyArray_DTypeMeta *base = NPY_DTYPE(integer);
+    PyObject *capsule = PyCapsule_New(box_promote, "numpy._ufunc_promoter", NULL);
+    PyObject *signature = PyTuple_Pack(3, box_class, base, Py_None);
+    int rc = PyUFunc_AddPromoter(add, signature, capsule);
+    Py_DECREF(signature);
+    Py_DECREF(capsule);
+    if (rc < 0) return 3;
+    PyArray_DTypeMeta *ints[] = {base, base, base};
+    rc = PyUFunc_AddWrappingLoop(subtract, boxes, ints, given_boxes, loop_boxes);
+    Py_DECREF(integer);
+    return rc;
+}
+int method_counts(void) {
+    if (!resolutions || !promotions || !translated || !bound_loops) return 1;
+    if (bound_loops != freed_loops) return 2;
+    return 0;
+}
