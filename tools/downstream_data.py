@@ -62,7 +62,11 @@ def matplotlib_data(site, cache):
     count = 0
     with tarfile.open(archive) as source:
         for member in source:
-            if not member.isfile() or "/tests/baseline_images/" not in member.name:
+            if not member.isfile():
+                continue
+            if "/tests/baseline_images/" not in member.name and not (
+                "/tests/data/" in member.name and member.name.endswith((".pfb", ".ttf"))
+            ):
                 continue
             path = PurePosixPath(member.name).relative_to("matplotlib-3.11.2/lib")
             put(site, str(path), source.extractfile(member).read())

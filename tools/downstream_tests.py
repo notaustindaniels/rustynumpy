@@ -202,7 +202,7 @@ def worker(job_path):
 
 def run_process(job, work, log, timeout):
     environment = os.environ.copy()
-    for variable in ("PYTHONPATH", "PYTEST_ADDOPTS", "PYTEST_PLUGINS"):
+    for variable in ("PYTHONPATH", "PYTEST_ADDOPTS", "PYTEST_PLUGINS", "MPLBACKEND"):
         environment.pop(variable, None)
     # Also support an isolated --target installation outside site-packages.
     roots = [job["port"]] if job["port"] else []
@@ -228,7 +228,6 @@ def run_process(job, work, log, timeout):
         PYTHONNOUSERSITE="1",
         PYTHONFAULTHANDLER="1",
         PYTHONDONTWRITEBYTECODE="1",
-        MPLBACKEND="Agg",
         OPENBLAS_NUM_THREADS="1",
         OMP_NUM_THREADS="1",
         MKL_NUM_THREADS="1",

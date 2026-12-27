@@ -277,6 +277,13 @@ and logs for both runs. Download these before they expire to inspect failures.
   complex checks passed on Mac and on NumPy for both Linux architectures.
   Linux x86-64 Clippy passed for FFT, core and extension. Verify execution on
   Linux with the following CI and tests/capi/longdouble.py.
+* [Linux matplotlib comparison on 943a7d3](https://github.com/notaustindaniels/rustynumpy/actions/runs/52174946198/job/161338611427)
+  matched every ID, including the toolkit tests. Both had 8,828 passes,
+  1,613 skips, 28 expected failures and eight failures. Seven failures
+  lacked three font fixtures and the other expected automatic backend
+  selection. The runner now installs the three fonts from the same checked
+  archive (2,369 files in total) and clears the backend override on both
+  sides. Recheck both implementations with this setup.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching
