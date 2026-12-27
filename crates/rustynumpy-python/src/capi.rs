@@ -33,6 +33,7 @@ mod datetime;
 mod elements;
 mod io;
 mod iterator;
+pub(crate) mod legacy;
 mod loops;
 mod metadata;
 mod neighborhood;
@@ -56,6 +57,7 @@ pub fn add_to_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
     metadata::install(&mut a);
     neighborhood::install(py, &mut a)?;
     elements::install(&mut a);
+    legacy::install(&mut a);
     operations::install(&mut a);
     strings::install(&mut a);
     io::install(&mut a);
@@ -81,7 +83,6 @@ fn types(py: Python<'_>, a: &mut [Ptr]) -> PyResult<()> {
     a[3] = descr::DESCR_TYPE.as_ptr().cast();
     a[5] = iter::flatiter::TYPE.as_ptr().cast();
     a[6] = iter::broadcast::TYPE.as_ptr().cast();
-    a[7] = Box::into_raw(Box::new(0i32)).cast();
     a[8] = s::type_for(Bool).cast();
     a[9] = s::types::bool_singleton(py, false).as_ptr().cast();
     for (i, ty) in [

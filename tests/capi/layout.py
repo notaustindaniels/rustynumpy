@@ -63,6 +63,23 @@ def check(binary, expected):
     strings = np.array(["one", letters, "three"], dtype=string_type)
     run("string_values", strings, strings.copy())
     assert strings.tolist() == [letters, "NA", "a\0b"]
+    probe.register_boxes.argtypes = [ctypes.py_object]
+    probe.register_boxes.restype = ctypes.py_object
+    boxed = probe.register_boxes(np.negative)
+    assert boxed.type.__name__ == "BoxedInt" and boxed.itemsize == 4
+    assert np.can_cast(np.dtype("i"), boxed)
+    assert not np.can_cast(boxed, np.dtype("i"))
+    v = np.array([5, 0, -3, 11], dtype=boxed)
+    assert v.tolist() == [5, 0, -3, 11]
+    assert v.argmax() == 3
+    assert np.count_nonzero(v) == 2
+    assert np.sort(v).tolist() == [-3, 0, 5, 11]
+    assert v.byteswap().byteswap().tolist() == v.tolist()
+    assert np.negative(v).tolist() == [-5, 0, 3, -11]
+    assert v[::-2].astype("i").tolist() == [4, -7]
+    assert np.arange(4, dtype="i").astype(boxed).tolist() == [7, 8, 9, 10]
+    assert np.arange(1, 8, 2, dtype=boxed).tolist() == [1, 3, 5, 7]
+    assert np.dot(v, v) == 155
     run("metadata", a, np.dtype("M8[15m]"), datetime.date(2024, 2, 29))
     assert m.index == 1 and next(m) == (1.0, 5.0)
     assert m.iters[1].index == 2

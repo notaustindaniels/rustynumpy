@@ -84,7 +84,7 @@ impl UserType {
 
     /// Whether elements cannot be compared (`PyArray_ArrFuncs.compare` is missing).
     pub(crate) fn is_unordered(self) -> bool {
-        self.class().functions().compare.is_none()
+        self.compare().is_none()
     }
 
     /// `dtype.num`: legacy classes are numbered from 256 on, and all others have -1.
@@ -177,7 +177,10 @@ pub unsafe fn register(class: impl UserClass, layout: Layout) -> Result<TypeNum>
             "user-defined data-types with references are not supported",
         ));
     }
-    if byteorder == ByteOrder::Native && class.functions().swap.is_none() {
+    if byteorder == ByteOrder::Native
+        && class.functions().swap.is_none()
+        && class.host_functions().swap.is_none()
+    {
         return Err(Error::value("a required array function is missing."));
     }
     if CLASSES.len() > u16::MAX as usize {
@@ -259,6 +262,12 @@ pub trait UserClass: Send + Sync + 'static {
 
     fn functions(&self) -> &ElementFns {
         const { &ElementFns::NONE }
+    }
+
+    /// Additional callbacks that need to know their class. They obey the
+    /// same contracts as the corresponding entries in ElementFns.
+    fn host_functions(&self) -> &HostFunctions {
+        const { &HostFunctions::NONE }
     }
 
     /// Sorts elements in a way of its own instead of with [`ElementFns::compare`].
@@ -344,6 +353,7 @@ pub trait SortMethod: Sync {
 /// It can be promoted with every type that one of the two can be cast to safely, according to
 /// the casts added so far.
 pub struct LegacyClass {
+    host_functions: HostFunctions,
     name: String,
     scalar_name: String,
     kind: u8,
@@ -359,10 +369,18 @@ impl LegacyClass {
         LegacyClass {
             name: format!("{}.dtype[{scalar_name}]", package::name()),
             scalar_name: scalar_name.into(),
+            host_functions: HostFunctions::NONE,
             kind,
             char,
             functions,
             host: None,
+        }
+    }
+
+    pub fn with_host_functions(self, host_functions: HostFunctions) -> LegacyClass {
+        LegacyClass {
+            host_functions,
+            ..self
         }
     }
 
@@ -415,6 +433,10 @@ impl UserClass for LegacyClass {
 
     fn functions(&self) -> &ElementFns {
         &self.functions
+    }
+
+    fn host_functions(&self) -> &HostFunctions {
+        &self.host_functions
     }
 
     fn host(&self) -> Option<&(dyn Any + Send + Sync)> {
@@ -511,6 +533,16 @@ impl LegacyCast {
     /// `is_safe` is what `PyArray_RegisterCanCast` declares. Casts that are not safe may still
     /// be allowed by `same_kind`, depending on the kinds of the two types.
     pub fn new(from: TypeNum, to: TypeNum, func: CastFn, is_safe: bool) -> LegacyCast {
+        LegacyCast {
+            to,
+            func,
+            casting: Self::rule(from, to, is_safe),
+        }
+    }
+
+    /// Safety of a traditional registered conversion. A host can mark a
+    /// conversion safe separately from providing its implementation.
+    pub fn rule(from: TypeNum, to: TypeNum, is_safe: bool) -> Casting {
         let kind = |num: TypeNum| match num {
             TypeNum::User(user) => user.class().kind(),
             num => num.kind(),
@@ -519,14 +551,13 @@ impl LegacyCast {
         let order = |kind: u8| b"buifcSUVO".iter().position(|&other| other == kind);
         // Timedeltas are what integers can be cast to, but nothing else is said about them.
         let to_kind = if kind(to) == b'm' { b'i' } else { kind(to) };
-        let casting = if is_safe {
+        if is_safe {
             Casting::Safe
         } else if order(kind(from)).is_some_and(|from| Some(from) <= order(to_kind)) {
             Casting::SameKind
         } else {
             Casting::Unsafe
-        };
-        LegacyCast { to, func, casting }
+        }
     }
 }
 
@@ -610,10 +641,9 @@ impl Cast for SameClass {
         let swap = if from.is_swapped() == to.is_swapped() {
             None
         } else {
-            let functions = from.user().map(|user| user.class().functions());
             Some(
-                functions
-                    .and_then(|f| f.swap)
+                from.user()
+                    .and_then(UserType::swap)
                     .ok_or_else(|| no_swap(from))?,
             )
         };
@@ -632,7 +662,7 @@ fn no_swap(dtype: &DType) -> Error {
 
 struct Copy {
     size: usize,
-    swap: Option<unsafe fn(*mut u8)>,
+    swap: Option<Swap>,
 }
 
 impl Transfer for Copy {
@@ -650,7 +680,7 @@ impl Transfer for Copy {
                 let item = dst.offset(i * ds);
                 src.offset(i * ss).copy_to(item, self.size);
                 if let Some(swap) = self.swap {
-                    swap(item);
+                    swap.call(item);
                 }
             }
         }
@@ -677,7 +707,7 @@ impl DType {
     /// and strings of variable width. Structs implement it, whatever their fields are.
     pub fn has_copyswap(&self) -> Result<()> {
         let is_missing = match self.user() {
-            Some(user) => user.class().functions().swap.is_none(),
+            Some(user) => user.swap().is_none(),
             None => self.num() == TypeNum::VString,
         };
         if is_missing {
@@ -699,6 +729,75 @@ impl DType {
         match self.subarray_info() {
             Some((base, _)) => base.check_swappable(),
             None => self.has_copyswap(),
+        }
+    }
+}
+
+/// A host may register the same adapter for several types. In that case an
+/// ordinary function pointer by itself cannot tell it which class owns the
+/// element. Bind the class once when choosing a loop, outside the inner loop.
+macro_rules! element_callbacks {
+    ($($method:ident : $bound:ident($($arg:ident: $ty:ty),*) -> $out:ty),* $(,)?) => {
+        #[derive(Clone, Copy, Default)]
+        pub struct HostFunctions {
+            $(pub $method: Option<unsafe fn(UserType, $($ty),*) -> $out>,)*
+        }
+
+        impl HostFunctions {
+            const NONE: Self = Self { $($method: None,)* };
+        }
+
+        $(
+            #[derive(Clone, Copy)]
+            pub enum $bound {
+                Local(unsafe fn($($ty),*) -> $out),
+                Host(UserType, unsafe fn(UserType, $($ty),*) -> $out),
+            }
+
+            impl $bound {
+                /// # Safety
+                /// Same preconditions as the corresponding ElementFns operation.
+                #[inline]
+                pub unsafe fn call(self, $($arg: $ty),*) -> $out {
+                    // SAFETY: the caller supplies the elements of this class.
+                    unsafe {
+                        match self {
+                            Self::Local(f) => f($($arg),*),
+                            Self::Host(class, f) => f(class, $($arg),*),
+                        }
+                    }
+                }
+            }
+
+            impl UserType {
+                pub fn $method(self) -> Option<$bound> {
+                    let class = self.class();
+                    if let Some(f) = class.host_functions().$method {
+                        return Some($bound::Host(self, f));
+                    }
+                    class.functions().$method.map($bound::Local)
+                }
+            }
+        )*
+    }
+}
+
+element_callbacks! {
+    compare: Comparison(a: *const u8, b: *const u8) -> Ordering,
+    nonzero: Nonzero(item: *const u8) -> bool,
+    argmax: Maximum(data: *const u8, n: usize) -> usize,
+    argmin: Minimum(data: *const u8, n: usize) -> usize,
+    dot: Product(a: *const u8, sa: isize, b: *const u8, sb: isize, out: *mut u8, n: usize) -> Result<()>,
+    fill: Fill(data: *mut u8, n: usize) -> Result<()>,
+    swap: Swap(item: *mut u8) -> (),
+}
+
+impl Product {
+    pub(crate) fn for_type(num: TypeNum, conjugate: bool) -> Option<Self> {
+        match num {
+            TypeNum::User(user) => user.dot(),
+            _ if conjugate => crate::loops::dotc(num).map(Self::Local),
+            _ => crate::loops::dot(num).map(Self::Local),
         }
     }
 }

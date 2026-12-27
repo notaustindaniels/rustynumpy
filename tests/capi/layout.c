@@ -544,3 +544,123 @@ int neighborhood(PyArrayObject *a, PyArrayObject *fill) {
     Py_DECREF(p);
     return 0;
 }
+
+// A legacy user dtype with real callbacks. Numeric conversions through
+// RegisterCastFunc exercise both the fixed table and the cast dictionary.
+static PyTypeObject BoxedInt = {
+    PyVarObject_HEAD_INIT(NULL, 0)
+    .tp_name = "consumer.BoxedInt",
+    .tp_basicsize = sizeof(PyObject) + sizeof(int),
+    .tp_flags = Py_TPFLAGS_DEFAULT,
+};
+static PyObject *boxed_get(void *src, void *arr) {
+    int value;
+    memcpy(&value, src, sizeof value);
+    return PyLong_FromLong(value);
+}
+static int boxed_set(PyObject *obj, void *dst, void *arr) {
+    int value = (int)PyLong_AsLong(obj);
+    if (PyErr_Occurred()) return -1;
+    memcpy(dst, &value, sizeof value);
+    return 0;
+}
+static void boxed_swap(void *dst, void *src, int swap, void *arr) {
+    unsigned char *s = dst;
+    if (src) memmove(dst, src, sizeof(int));
+    if (swap) {
+        for (size_t i = 0; i < sizeof(int) / 2; i++) {
+            unsigned char t = s[i];
+            s[i] = s[sizeof(int)-1-i];
+            s[sizeof(int)-1-i] = t;
+        }
+    }
+}
+static void boxed_swapn(void *dst, npy_intp ds, void *src, npy_intp ss,
+                        npy_intp n, int swap, void *arr) {
+    for (npy_intp i = 0; i < n; i++) {
+        boxed_swap((char *)dst + i*ds, src ? (char *)src + i*ss : NULL, swap, arr);
+    }
+}
+static int boxed_compare(const void *a, const void *b, void *arr) {
+    int x = *(const int *)a, y = *(const int *)b;
+    return (x > y) - (x < y);
+}
+static int boxed_max(void *ptr, npy_intp n, npy_intp *out, void *arr) {
+    int *x = ptr;
+    *out = 0;
+    for (npy_intp i = 1; i < n; i++) if (x[i] > x[*out]) *out = i;
+    return 0;
+}
+static npy_bool boxed_truth(void *p, void *arr) {
+    int value;
+    memcpy(&value, p, sizeof value);
+    return value > 0;
+}
+static int boxed_fill(void *data, npy_intp n, void *arr) {
+    int *x = data;
+    for (npy_intp i = 2; i < n; i++) x[i] = x[i-1] + (x[1] - x[0]);
+    return 0;
+}
+static void boxed_dot(void *x, npy_intp sx, void *y, npy_intp sy,
+                      void *out, npy_intp n, void *arr) {
+    int sum = 0;
+    for (npy_intp i = 0; i < n; i++)
+        sum += *(int *)((char *)x + i*sx) * *(int *)((char *)y + i*sy);
+    *(int *)out = sum;
+}
+static void ints_to_boxes(void *x, void *y, npy_intp n, void *a, void *b) {
+    for (npy_intp i = 0; i < n; i++) ((int *)y)[i] = ((int *)x)[i] + 7;
+}
+static void boxes_to_ints(void *x, void *y, npy_intp n, void *a, void *b) {
+    for (npy_intp i = 0; i < n; i++) ((int *)y)[i] = ((int *)x)[i] - 7;
+}
+static void neg_boxes(char **ptr, const npy_intp *n, const npy_intp *steps, void *data) {
+    for (npy_intp i = 0; i < *n; i++) {
+        *(int *)(ptr[1] + i*steps[1]) = -*(int *)(ptr[0] + i*steps[0]);
+    }
+}
+
+PyObject *register_boxes(PyObject *negative) {
+    if (_import_array() < 0 || _import_umath() < 0) return NULL;
+    static PyArray_ArrFuncs ops;
+    static PyArray_DescrProto proto;
+    BoxedInt.tp_base = &PyGenericArrType_Type;
+    if (PyType_Ready(&BoxedInt) < 0) return NULL;
+    PyArray_InitArrFuncs(&ops);
+    ops.getitem = boxed_get;
+    ops.setitem = boxed_set;
+    ops.copyswap = boxed_swap;
+    ops.copyswapn = boxed_swapn;
+    ops.compare = boxed_compare;
+    ops.argmax = boxed_max;
+    ops.nonzero = boxed_truth;
+    ops.dotfunc = boxed_dot;
+    ops.fill = boxed_fill;
+    Py_SET_TYPE(&proto, &PyArrayDescr_Type);
+    proto.typeobj = &BoxedInt;
+    proto.kind = 'V';
+    proto.type = 'r';
+    proto.byteorder = '=';
+    proto.flags = NPY_USE_GETITEM | NPY_USE_SETITEM | NPY_NEEDS_PYAPI;
+    proto.elsize = sizeof(int);
+    proto.alignment = sizeof(int);
+    proto.f = &ops;
+    int before = NPY_NUMUSERTYPES;
+    int id = PyArray_RegisterDataType(&proto);
+    if (id < 0) return NULL;
+    if (id != NPY_USERDEF + before || !PyTypeNum_ISUSERDEF(id) || id != proto.type_num ||
+        PyArray_RegisterDataType(&proto) != id || NPY_NUMUSERTYPES != before + 1) {
+        PyErr_SetString(PyExc_AssertionError, "bad user type number");
+        return NULL;
+    }
+    PyArray_Descr *dt = PyArray_DescrFromType(id);
+    PyArray_Descr *base = PyArray_DescrFromType(NPY_INT);
+    if (dt == NULL || base == NULL) return NULL;
+    if (PyArray_RegisterCastFunc(base, id, ints_to_boxes) < 0 ||
+        PyArray_RegisterCastFunc(dt, NPY_INT, boxes_to_ints) < 0 ||
+        PyArray_RegisterCanCast(base, id, NPY_NOSCALAR) < 0 ||
+        PyUFunc_RegisterLoopForType((PyUFuncObject *)negative, id, neg_boxes, NULL, NULL) < 0)
+        return NULL;
+    Py_DECREF(base);
+    return (PyObject *)dt;
+}

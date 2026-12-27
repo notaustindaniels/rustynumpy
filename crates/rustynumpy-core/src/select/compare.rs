@@ -4,7 +4,7 @@
 //! and from `_compare` in `multiarray/stringdtype/dtype.c`.
 
 use super::item::{Swap, load};
-use crate::dtype::user::{CompareFn, UserType};
+use crate::dtype::user::{self, UserType};
 use crate::dtype::{DType, Field, TypeNum};
 use crate::error::{Error, Result};
 use crate::match_numeric;
@@ -46,18 +46,17 @@ pub(super) enum Rule {
 /// Calls the function of a user-defined class, which only takes aligned elements in native
 /// byte order.
 pub(super) struct UserRule {
-    compare: CompareFn,
-    swap: Option<unsafe fn(*mut u8)>,
+    compare: user::Comparison,
+    swap: Option<user::Swap>,
     itemsize: usize,
     alignment: usize,
 }
 
 impl UserRule {
     fn new(dtype: &DType, user: UserType) -> Option<UserRule> {
-        let functions = user.class().functions();
         Some(UserRule {
-            compare: functions.compare?,
-            swap: functions.swap.filter(|_| dtype.is_swapped()),
+            compare: user.compare()?,
+            swap: user.swap().filter(|_| dtype.is_swapped()),
             itemsize: dtype.itemsize(),
             alignment: dtype.alignment(),
         })
@@ -76,7 +75,7 @@ impl UserRule {
             unsafe {
                 start.copy_from_nonoverlapping(item, self.itemsize);
                 if let Some(swap) = self.swap {
-                    swap(start);
+                    swap.call(start);
                 }
             }
             copy
@@ -84,9 +83,10 @@ impl UserRule {
         // SAFETY: the class vouches for its function, which gets valid elements.
         unsafe {
             if is_usable(a) && is_usable(b) {
-                return (self.compare)(a, b);
+                return self.compare.call(a, b);
             }
-            (self.compare)(copy(a).as_ptr().cast(), copy(b).as_ptr().cast())
+            self.compare
+                .call(copy(a).as_ptr().cast(), copy(b).as_ptr().cast())
         }
     }
 }

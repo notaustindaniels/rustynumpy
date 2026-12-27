@@ -443,7 +443,7 @@ fn range<'py>(
     let dtype = descr.dtype();
     let num = dtype.num();
     // Bool, the other numbers and objects can always be filled in.
-    let fill = dtype.user().and_then(|user| user.class().functions().fill);
+    let fill = dtype.user().and_then(|user| user.fill());
     if num.is_flexible() || num == TypeNum::VString || num.is_user() && fill.is_none() {
         return Err(PyTypeError::new_err(format!(
             "arange() not supported for inputs with DType {}.",
@@ -490,7 +490,7 @@ fn range<'py>(
         }
         if length > 2 {
             if let Some(fill) = fill {
-                fill(data, length).or_raise()?;
+                fill.call(data, length).or_raise()?;
             } else {
                 let numbers = array.raw();
                 detach_unless(py, num.is_object(), length, || {

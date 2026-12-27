@@ -12,28 +12,28 @@ pub(super) fn install(a: &mut [Ptr]) {
 // The first 21 cast pointers are ABI-frozen, including for types added later.
 // Keep the NULL optional hooks in the same positions as PyArray_ArrFuncs.
 #[repr(C)]
-struct ArrFuncs {
-    cast: [Ptr; 21],
-    getitem: Ptr,
-    setitem: Ptr,
-    copyswapn: Ptr,
-    copyswap: Ptr,
-    compare: Ptr,
-    argmax: Ptr,
-    dotfunc: Ptr,
-    scanfunc: Ptr,
-    fromstr: Ptr,
-    nonzero: Ptr,
-    fill: Ptr,
-    fillwithscalar: Ptr,
-    sort: [Ptr; 3],
-    argsort: [Ptr; 3],
-    castdict: Object,
-    scalarkind: Ptr,
-    cancastscalarkindto: Ptr,
-    cancastto: Ptr,
-    unused: [Ptr; 3],
-    argmin: Ptr,
+pub(super) struct ArrFuncs {
+    pub(super) cast: [Ptr; 21],
+    pub(super) getitem: Ptr,
+    pub(super) setitem: Ptr,
+    pub(super) copyswapn: Ptr,
+    pub(super) copyswap: Ptr,
+    pub(super) compare: Ptr,
+    pub(super) argmax: Ptr,
+    pub(super) dotfunc: Ptr,
+    pub(super) scanfunc: Ptr,
+    pub(super) fromstr: Ptr,
+    pub(super) nonzero: Ptr,
+    pub(super) fill: Ptr,
+    pub(super) fillwithscalar: Ptr,
+    pub(super) sort: [Ptr; 3],
+    pub(super) argsort: [Ptr; 3],
+    pub(super) castdict: Object,
+    pub(super) scalarkind: Ptr,
+    pub(super) cancastscalarkindto: Ptr,
+    pub(super) cancastto: Ptr,
+    pub(super) unused: [Ptr; 3],
+    pub(super) argmin: Ptr,
 }
 
 unsafe extern "C" fn init_funcs(out: *mut ArrFuncs) {
@@ -55,13 +55,14 @@ fn functions<const N: usize>() -> ArrFuncs {
     f
 }
 
-unsafe extern "C" fn get_funcs(dt: *const descr::DescrObject) -> *mut ArrFuncs {
-    struct Tables([ArrFuncs; 25]);
-    // SAFETY: the built-in function tables are initialized once and read-only.
+pub(super) unsafe extern "C" fn get_funcs(dt: *const descr::DescrObject) -> *mut ArrFuncs {
+    struct Tables(std::cell::UnsafeCell<[ArrFuncs; 25]>);
+    // SAFETY: registration writes are serialized by the GIL. Callbacks that
+    // can be used without the GIL are immutable after initialization.
     unsafe impl Sync for Tables {}
     unsafe impl Send for Tables {}
     static TABLES: std::sync::LazyLock<Tables> = std::sync::LazyLock::new(|| {
-        Tables([
+        Tables(std::cell::UnsafeCell::new([
             functions::<0>(),
             functions::<1>(),
             functions::<2>(),
@@ -87,11 +88,14 @@ unsafe extern "C" fn get_funcs(dt: *const descr::DescrObject) -> *mut ArrFuncs {
             functions::<22>(),
             functions::<23>(),
             functions::<24>(),
-        ])
+        ]))
     });
     // SAFETY: a live descriptor, readable even without the interpreter lock.
     let i = unsafe { (*dt).type_num } as usize;
-    TABLES.0.as_ptr().wrapping_add(i.min(24)).cast_mut()
+    if let Some(funcs) = super::legacy::registered(i) {
+        return funcs;
+    }
+    TABLES.0.get().cast::<ArrFuncs>().wrapping_add(i.min(24))
 }
 
 fn maybe_array(py: Python<'_>, a: Object) -> PyResult<Option<Arr<'_>>> {

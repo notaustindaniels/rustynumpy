@@ -258,7 +258,7 @@ unsafe fn row_by_column(a: &RawArray, b: &RawArray, out: &RawArray) -> Result<()
         // looks for a loop.
         check_scalar_cast(&DType::boolean(), &out.dtype, Casting::Safe)?;
     }
-    let Some(dot) = loops::dot(num) else {
+    let Some(dot) = crate::dtype::user::Product::for_type(num, false) else {
         return Err(Error::value("dot not available for this type"));
     };
     check_flat_ndim(a.ndim())?;
@@ -315,7 +315,7 @@ unsafe fn row_by_column(a: &RawArray, b: &RawArray, out: &RawArray) -> Result<()
                                     multiply(&[a, b, to], &[1, m, terms, p], &steps);
                                 } else {
                                     for (i, j) in (0..m).flat_map(|i| (0..p).map(move |j| (i, j))) {
-                                        let result = dot(
+                                        let result = dot.call(
                                             a.wrapping_offset(i * row_step),
                                             sa,
                                             b.wrapping_offset(j * column_step),
@@ -409,10 +409,10 @@ pub unsafe fn vdot_into(a: &RawArray, b: &RawArray, out: &RawArray) -> Result<()
             // Unlike the loops of ufuncs, this one does not start with zero.
             TypeNum::Object if n == 0 => refs::clear(out),
             num => {
-                let Some(dot) = loops::dotc(num) else {
+                let Some(dot) = crate::dtype::user::Product::for_type(num, true) else {
                     return Err(Error::value("function not available for this data type"));
                 };
-                return dot(a.data, sa, b.data, sb, out.data, n);
+                return dot.call(a.data, sa, b.data, sb, out.data, n);
             }
         }
     }

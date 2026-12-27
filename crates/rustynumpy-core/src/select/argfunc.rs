@@ -20,6 +20,8 @@ use crate::transfer;
 enum Method {
     /// Contiguous numbers, or elements of a user-defined type.
     Numbers(FindFn),
+    Maximum(crate::dtype::user::Maximum),
+    Minimum(crate::dtype::user::Minimum),
     Objects(&'static ObjectVTable),
     Strings(Comparator),
 }
@@ -33,15 +35,12 @@ impl Method {
         match dtype.num() {
             TypeNum::Object => Ok(Method::Objects(object::vtable()?)),
             TypeNum::Void => Err(not_ordered()),
-            TypeNum::User(user) => {
-                let functions = user.class().functions();
-                let find = if MAX {
-                    functions.argmax
-                } else {
-                    functions.argmin
-                };
-                find.map(Method::Numbers).ok_or_else(not_ordered)
+            TypeNum::User(user) => if MAX {
+                user.argmax().map(Method::Maximum)
+            } else {
+                user.argmin().map(Method::Minimum)
             }
+            .ok_or_else(not_ordered),
             _ => Ok(Method::Strings(Comparator::new(dtype)?)),
         }
     }
@@ -170,7 +169,9 @@ unsafe fn fill<const MAX: bool>(
     }
     let (len, stride) = (array.shape[axis] as usize, array.strides[axis]);
     let mut scratch = match method {
-        Method::Numbers(_) => Scratch::if_needed(array, axis, len)?,
+        Method::Numbers(_) | Method::Maximum(_) | Method::Minimum(_) => {
+            Scratch::if_needed(array, axis, len)?
+        }
         _ => None,
     };
     // Like NumPy, goes on with the next lane if two objects cannot be compared, and
@@ -187,6 +188,24 @@ unsafe fn fill<const MAX: bool>(
                     (Method::Numbers(find), Some(scratch)) => {
                         scratch.load(lane, stride, len)?;
                         find(scratch.as_ptr(), len)
+                    }
+                    (Method::Maximum(find), scratch) => {
+                        let data = if let Some(s) = scratch {
+                            s.load(lane, stride, len)?;
+                            s.as_ptr()
+                        } else {
+                            lane
+                        };
+                        find.call(data, len)
+                    }
+                    (Method::Minimum(find), scratch) => {
+                        let data = if let Some(s) = scratch {
+                            s.load(lane, stride, len)?;
+                            s.as_ptr()
+                        } else {
+                            lane
+                        };
+                        find.call(data, len)
                     }
                     (Method::Objects(vtable), _) => find_object::<MAX>(vtable, lane, stride, len)
                         .unwrap_or_else(|failure| {

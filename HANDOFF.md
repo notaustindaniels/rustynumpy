@@ -106,7 +106,7 @@ Run it by hand. `python tools/check_packages.py` checks versions and dependency 
   C/Python iteration, a directly called add loop and the matmul signature. The four
   files selected by `test_multiarray test_nditer test_ufunc` had 16,062 passes with
   the port.
-* The first set of C entry points is in place. The tables expose 342 of 346 non-null
+* The first set of C entry points is in place. The tables expose 345 of 346 non-null
   array slots and 40 of 44 non-null ufunc slots. This is **unsafe for arbitrary
   extensions** until the remaining slots have implementations. The layout check also
   imports both APIs, creates an array from a strided view, uses get/set and calls an
@@ -173,6 +173,15 @@ Run it by hand. `python tools/check_packages.py` checks versions and dependency 
 * Linux x86-64 CI now uses the 10 GB budget of the documented full comparison
   with at most two files in parallel. The previous 6 GB limit left large
   stride cases untested and a large string allocation could hit the limit.
+  [CI at 9a2e814](https://github.com/notaustindaniels/rustynumpy/actions/runs/52167343351)
+  passed all jobs, with 48,220 NumPy passes, 241 memory checks and no new
+  differences in the object comparison.
+* C extensions can register fixed-size legacy dtypes, casts and cast safety.
+  The C probe registers an integer wrapper with get/set, byte swap, sorting,
+  argmax, truth testing, range, dot, conversions both ways and a negative
+  ufunc loop. The same binary and assertions passed against both packages.
+  The core's 509 library tests and 13 user dtype tests passed locally.
+  Remaining registration work includes the modern DType and ArrayMethod APIs.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

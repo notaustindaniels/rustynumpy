@@ -13,6 +13,7 @@ use std::mem::MaybeUninit;
 /// class combinations, so they are built directly rather than with `#[pyclass]`.
 /// `T` is the C struct of the type object itself; instances of a metaclass
 /// append fields to `PyTypeObject`.
+#[repr(transparent)]
 pub struct StaticType<T = ffi::PyTypeObject>(UnsafeCell<MaybeUninit<T>>);
 
 // SAFETY: written once during module initialisation, afterwards managed by the
@@ -34,6 +35,16 @@ impl<T> StaticType<T> {
     #[inline]
     pub const fn as_struct_ptr(&self) -> *mut T {
         self.0.get().cast()
+    }
+
+    /// Borrows the type object of a native extension without copying it.
+    ///
+    /// # Safety
+    /// The object at ptr must have layout T, be ready and stay alive for
+    /// the rest of the process. The caller must never call ready on it.
+    pub unsafe fn from_ptr(ptr: *mut T) -> &'static Self {
+        // SAFETY: StaticType is transparent over the mutable type storage.
+        unsafe { &*ptr.cast::<Self>() }
     }
 
     pub fn bind<'py>(&self, py: Python<'py>) -> Bound<'py, PyType> {

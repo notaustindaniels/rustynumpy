@@ -117,6 +117,9 @@ pub unsafe fn create_class<'py>(
         let descr = PyDescr::builtin(py, num);
         let meta = hooks.class.as_struct_ptr();
         (*meta).type_num = num.number();
+        if class.is_legacy() {
+            crate::capi::legacy::count(own);
+        }
         (*meta).scalar_type = hooks.scalar_type_ptr();
         // The object lives as long as the class.
         (*meta).singleton = descr.clone().into_ptr().cast();

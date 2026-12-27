@@ -64,9 +64,9 @@ pub(crate) unsafe fn swap_run(dtype: &DType, data: *mut u8, step: isize, n: usiz
     let at = |i: usize| data.wrapping_offset(i as isize * step);
     let size = dtype.itemsize();
     if let Some(user) = dtype.user() {
-        if let Some(swap) = user.class().functions().swap {
+        if let Some(swap) = user.swap() {
             // SAFETY: guaranteed by the caller.
-            (0..n).for_each(|i| unsafe { swap(at(i)) });
+            (0..n).for_each(|i| unsafe { swap.call(at(i)) });
         }
         return Ok(());
     }

@@ -32,7 +32,7 @@ enum Rule {
     /// Byte offsets and types of the fields.
     Struct(Box<[(usize, Rule)]>),
     /// A function of a user-defined class.
-    User(unsafe fn(*const u8) -> bool),
+    User(crate::dtype::user::Nonzero),
 }
 
 /// Numbers that can be zero.
@@ -142,7 +142,7 @@ impl Rule {
                 }
                 None => Rule::Bytes(dtype.itemsize()),
             },
-            TypeNum::User(user) => match user.class().functions().nonzero {
+            TypeNum::User(user) => match user.nonzero() {
                 Some(test) => Rule::User(test),
                 None => Rule::Bytes(dtype.itemsize()),
             },
@@ -174,7 +174,7 @@ impl Rule {
                     return result;
                 }
                 Rule::VString(info) => vstring::is_nonzero(info, item),
-                Rule::User(test) => test(item),
+                Rule::User(test) => test.call(item),
                 Rule::Struct(fields) => {
                     for (offset, rule) in fields {
                         if rule.test(item.add(*offset))? {

@@ -3,9 +3,9 @@
 
 use crate::alloc::Allocated;
 use crate::dtype::TypeNum;
+use crate::dtype::user::Product;
 use crate::error::{Error, Result};
 use crate::flags::{CorrelateMode, Order};
-use crate::loops::{self, DotFn};
 use crate::math::Float;
 use crate::raw::RawArray;
 use crate::select::convert::check_one_dimensional;
@@ -60,7 +60,7 @@ impl Correlation {
         debug_assert!(super::are_operands(long, short) && long.dtype.equiv(&out.dtype));
         debug_assert_eq!((long.size(), short.size()), self.lengths);
         let num = out.dtype.num();
-        let Some(dot) = loops::dot(num) else {
+        let Some(dot) = Product::for_type(num, false) else {
             return Err(Error::value("function not available for this data type"));
         };
         let whole = self.lengths.0 - self.lengths.1 + 1;
@@ -91,7 +91,7 @@ impl Correlation {
 }
 
 struct Run<'a> {
-    dot: DotFn,
+    dot: Product,
     long: &'a RawArray,
     short: &'a RawArray,
     out: &'a RawArray,
@@ -106,7 +106,7 @@ impl Run<'_> {
         let (step_long, step_short) = (self.long.strides[0], self.short.strides[0]);
         // SAFETY: forwarded from the caller.
         unsafe {
-            (self.dot)(
+            self.dot.call(
                 self.long.data.offset(long as isize * step_long),
                 step_long,
                 self.short.data.offset(short as isize * step_short),
