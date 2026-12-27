@@ -268,7 +268,7 @@ fn powers_of_two<T: Float>(powers: &mut [T], exponent: impl Fn(usize) -> i32) ->
     for (i, power) in powers.iter_mut().enumerate() {
         let e = exponent(i);
         normal &= (e > -bias) & (e <= bias);
-        *power = T::from_raw_bits((e.wrapping_add(bias) as u64) << T::SIGNIFICAND_BITS);
+        *power = T::from_raw_bits((e.wrapping_add(bias) as u128) << T::SIGNIFICAND_BITS);
     }
     normal
 }
@@ -279,12 +279,12 @@ fn powers_of_two<T: Float>(powers: &mut [T], exponent: impl Fn(usize) -> i32) ->
 fn frexp<T: Float, const QUIETING: bool>(x: T) -> (T, i32) {
     let bits = x.raw_bits();
     let implicit = 1 << T::SIGNIFICAND_BITS;
-    let (field_mask, half_field) = (2 * T::EXPONENT_BIAS as u64 + 1, T::EXPONENT_BIAS - 1);
+    let (field_mask, half_field) = (2 * T::EXPONENT_BIAS as u128 + 1, T::EXPONENT_BIAS - 1);
     let field = (bits >> T::SIGNIFICAND_BITS) & field_mask;
     let significand = bits & (implicit - 1);
     let rest = bits & !(field_mask << T::SIGNIFICAND_BITS | (implicit - 1));
     // Subnormal numbers get their first bit where the others have the implicit one.
-    let shift = significand.leading_zeros() + T::SIGNIFICAND_BITS - 63;
+    let shift = significand.leading_zeros() + T::SIGNIFICAND_BITS - 127;
     let shifted = significand.wrapping_shl(shift) & (implicit - 1);
     let subnormal = field == 0;
     let fraction = if subnormal { shifted } else { significand };
@@ -293,7 +293,7 @@ fn frexp<T: Float, const QUIETING: bool>(x: T) -> (T, i32) {
     } else {
         field as i32
     };
-    let mantissa = rest | (half_field as u64) << T::SIGNIFICAND_BITS | fraction;
+    let mantissa = rest | (half_field as u128) << T::SIGNIFICAND_BITS | fraction;
     // Zeros, infinities and NaN stay as they are. But signalling NaNs become quiet if they
     // are to be reported, which the comparison with zero does.
     let special = field == field_mask || x == T::ZERO;

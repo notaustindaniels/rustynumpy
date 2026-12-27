@@ -204,6 +204,18 @@ Run it by hand. `python tools/check_packages.py` checks versions and dependency 
   that a new array is finalized once, a view keeps the same descriptor,
   and element and integer constants arrive in Python. Both versions and
   the three downstream smoke tests passed on the Mac.
+* [Linux x86-64 CI](https://github.com/notaustindaniels/rustynumpy/actions/runs/52169687263)
+  passed on 1273f1a, now on main, including all three downstream smoke
+  checks, 48,220 NumPy passes and 241 memory programs. The same unmodified
+  wheels also passed the checks on Debian 12 Arm64 in Docker. These examples
+  used double precision and did not check extended arrays.
+* rnp-math now has the platform long double primitives, including x87 flags
+  and C99 math calls using the native conventions. Cross-built with Rust
+  1.101.0, its library tests passed in Debian 12 containers on both Linux
+  targets (27 x86-64 emulated, 24 Arm64) and on Apple Silicon (23). Tests
+  cover the next value after one, a number above 1e4000, the smallest
+  subnormal, integer conversion and complex square root. Array storage,
+  loops, scalar types and printing still need to adopt the new representation.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

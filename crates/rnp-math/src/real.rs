@@ -249,7 +249,7 @@ pub fn spacing<T: Float>(x: T) -> T {
 /// `np.ldexp`: `x * 2**e`, rounded once.
 #[inline]
 pub fn ldexp<T: Float>(x: T, e: i32) -> T {
-    let pow2 = |e: i32| T::from_raw_bits(((e + T::EXPONENT_BIAS) as u64) << T::SIGNIFICAND_BITS);
+    let pow2 = |e: i32| T::from_raw_bits(((e + T::EXPONENT_BIAS) as u128) << T::SIGNIFICAND_BITS);
     let bias = T::EXPONENT_BIAS;
     let mut x = x;
     let mut e = e;
@@ -304,12 +304,12 @@ pub fn frexp<T: Float>(x: T) -> (T, i32) {
         // large values, so `opaque` pins it to this branch.
         adjust = T::SIGNIFICAND_BITS as i32 + 1;
         x = x.opaque()
-            * T::from_raw_bits(((adjust + T::EXPONENT_BIAS) as u64) << T::SIGNIFICAND_BITS);
+            * T::from_raw_bits(((adjust + T::EXPONENT_BIAS) as u128) << T::SIGNIFICAND_BITS);
         e = exponent(x);
     }
     let half_exponent = T::EXPONENT_BIAS - 1;
-    let cleared = x.raw_bits() & !((exp_mask as u64) << T::SIGNIFICAND_BITS);
-    let mantissa = cleared | (half_exponent as u64) << T::SIGNIFICAND_BITS;
+    let cleared = x.raw_bits() & !((exp_mask as u128) << T::SIGNIFICAND_BITS);
+    let mantissa = cleared | (half_exponent as u128) << T::SIGNIFICAND_BITS;
     (T::from_raw_bits(mantissa), e - half_exponent - adjust)
 }
 
