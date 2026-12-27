@@ -58,7 +58,7 @@ struct Context {
 }
 
 #[repr(C)]
-struct Aux {
+pub(super) struct Aux {
     free: Option<unsafe extern "C" fn(*mut Aux)>,
     clone: Option<unsafe extern "C" fn(*const Aux) -> *mut Aux>,
     reserved: [Ptr; 2],
@@ -151,7 +151,7 @@ fn classes(py: Python<'_>, types: &[Object]) -> PyResult<Vec<DTypeClass>> {
     types.iter().map(|&d| metadata::class(py, d)).collect()
 }
 
-fn failed(py: Python<'_>, what: &'static str) -> PyErr {
+pub(super) fn failed(py: Python<'_>, what: &'static str) -> PyErr {
     PyErr::take(py).unwrap_or_else(|| PyTypeError::new_err(what))
 }
 
@@ -278,7 +278,7 @@ fn resolve(method: &ArrayMethod, given: &[Option<DType>]) -> Result<Resolution, 
 struct Prepared {
     descriptors: Descriptors,
     func: Loop,
-    aux: *mut Aux,
+    aux: OwnedAux,
 }
 
 // SAFETY: the engine follows the registered loop flags and owns this data
@@ -286,13 +286,18 @@ struct Prepared {
 unsafe impl Send for Prepared {}
 unsafe impl Sync for Prepared {}
 
-impl Drop for Prepared {
+/// A loop getter transfers one NpyAuxData allocation on success. Drop
+/// it even if the loop is missing, or reports a Python exception.
+pub(super) struct OwnedAux(pub(super) *mut Aux);
+
+impl Drop for OwnedAux {
     fn drop(&mut self) {
-        // SAFETY: get_loop transfers one NpyAuxData allocation to us.
-        if !self.aux.is_null() {
+        if !self.0.is_null() {
+            // SAFETY: we own the getter's auxiliary data and call its
+            // destructor at most once, with the GIL held.
             Python::attach(|_| unsafe {
-                if let Some(free) = (*self.aux).free {
-                    free(self.aux);
+                if let Some(free) = (*self.0).free {
+                    free(self.0);
                 }
             });
         }
@@ -350,8 +355,9 @@ fn bind(method: &ArrayMethod, request: &LoopRequest<'_>) -> Result<BoundLoop, Er
                 (false, true) => slots.unaligned_contiguous.or(slots.unaligned),
                 (false, false) => slots.unaligned,
             }
-        }
-        .ok_or_else(|| PyTypeError::new_err("missing strided loop"))?;
+        };
+        let aux = OwnedAux(aux);
+        let func = func.ok_or_else(|| PyTypeError::new_err("missing strided loop"))?;
         Ok(BoundLoop {
             func: LoopFn::Strided(run),
             data: Some(Arc::new(Prepared {
@@ -383,7 +389,7 @@ unsafe fn run(
             args.as_ptr(),
             dims.as_ptr(),
             steps.as_ptr(),
-            data.aux,
+            data.aux.0,
         )
     };
     if status < 0 {

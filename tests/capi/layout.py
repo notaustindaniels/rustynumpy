@@ -169,6 +169,29 @@ def check(binary, expected):
     assert shifted._parametric and shifted._is_numeric and not shifted._legacy
     d = shifted(7)
     assert str(d) == "Shifted(7)" and d.itemsize == 4 and d.num == -1
+    for order in ("C", "F"):
+        empty = np.zeros((2, 3), dtype=d, order=order)
+        assert empty.tolist() == [[0] * 3] * 2
+        assert empty.view("i").tolist() == [[7] * 3] * 2
+    assert np.zeros(3, dtype=shifted(0)).tolist() == [0, 0, 0]
+    assert np.zeros((), dtype=shifted(-19)).item() == 0
+    assert np.zeros(0, dtype=d).size == 0
+    grow = np.zeros(2, dtype=d)
+    grow[1] = 10
+    grow.resize(5)
+    assert grow.tolist() == [0, 10, 0, 0, 0]
+    assert probe.live_zero_loops() == 0
+    for value, msg in (
+        (10001, "failed while filling zeros"),
+        (10002, "failed to get zero loop"),
+    ):
+        try:
+            np.zeros(4, dtype=shifted(value))
+        except ValueError as exc:
+            assert str(exc) == msg
+        else:
+            raise AssertionError(value)
+        assert probe.live_zero_loops() == 0
     before = probe.shift_finalized()
     x = np.array([5, -3, 11, 6], dtype=d)
     assert probe.shift_finalized() == before + 1

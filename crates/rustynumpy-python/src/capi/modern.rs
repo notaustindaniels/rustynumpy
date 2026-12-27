@@ -32,6 +32,17 @@ type IsKnown = unsafe extern "C" fn(Object, *mut ffi::PyTypeObject) -> c_int;
 type Get = unsafe extern "C" fn(Object, *const u8) -> Object;
 type Set = unsafe extern "C" fn(Object, Object, *mut u8) -> c_int;
 type Constant = unsafe extern "C" fn(Object, c_int, Ptr) -> c_int;
+type Traverse =
+    unsafe extern "C" fn(Ptr, Object, *mut u8, isize, isize, *mut methods::Aux) -> c_int;
+type GetTraverse = unsafe extern "C" fn(
+    Ptr,
+    Object,
+    c_int,
+    isize,
+    *mut Option<Traverse>,
+    *mut *mut methods::Aux,
+    *mut u32,
+) -> c_int;
 
 #[derive(Default)]
 struct Slots {
@@ -43,6 +54,8 @@ struct Slots {
     canonical: Option<Unary>,
     set: Option<Set>,
     get: Option<Get>,
+    clear: Option<GetTraverse>,
+    fill_zero: Option<GetTraverse>,
     finalize: Option<Unary>,
     constant: Option<Constant>,
 }
@@ -319,6 +332,55 @@ impl UserClass for Native {
     fn host_functions(&self) -> &HostFunctions {
         &self.callbacks
     }
+    unsafe fn fill_zero(
+        &self,
+        dtype: &DType,
+        data: *mut u8,
+        stride: isize,
+        n: usize,
+        aligned: bool,
+    ) -> Result<(), Error> {
+        let Some(get) = self.r.slots.fill_zero else {
+            return Ok(());
+        };
+        Python::attach(|py| -> PyResult<()> {
+            let d = PyDescr::from_dtype(py, dtype);
+            let mut func = None;
+            let mut aux = null_mut();
+            // NPY_METH_NO_FLOATINGPOINT_ERRORS. Do not release the GIL
+            // during construction even if the traversal permits it.
+            let mut flags = 1 << 1;
+            // SAFETY: d owns the exact descriptor. All outputs are live
+            // for the call. NumPy reserves the null context for future use.
+            let status = unsafe {
+                get(
+                    null_mut(),
+                    d.as_ptr(),
+                    aligned.into(),
+                    stride,
+                    &mut func,
+                    &mut aux,
+                    &mut flags,
+                )
+            };
+            if status < 0 {
+                return Err(methods::failed(py, "cannot get DType zero-fill loop"));
+            }
+            let aux = methods::OwnedAux(aux);
+            // A null loop requests the already zeroed allocation.
+            if let Some(fill) = func {
+                // SAFETY: these are the exact new elements, descriptor,
+                // stride and auxiliary data for which we obtained the loop.
+                let result =
+                    unsafe { fill(null_mut(), d.as_ptr(), data, n as isize, stride, aux.0) };
+                if result < 0 {
+                    return Err(methods::failed(py, "DType zero-fill loop failed"));
+                }
+            }
+            Ok(())
+        })
+        .map_err(foreign)
+    }
     fn common_dtype(&self, own: TypeNum, other: DTypeClass) -> Option<DTypeClass> {
         if other == DTypeClass::Num(own) {
             return Some(other);
@@ -445,11 +507,8 @@ unsafe fn parse(
                 6 => slots.canonical = Some(std::mem::transmute::<Ptr, Unary>(f)),
                 7 => slots.set = Some(std::mem::transmute::<Ptr, Set>(f)),
                 8 => slots.get = Some(std::mem::transmute::<Ptr, Get>(f)),
-                9 | 10 => {
-                    return Err(pyo3::exceptions::PyNotImplementedError::new_err(
-                        "native DType traversal requires reference-aware storage",
-                    ));
-                }
+                9 => slots.clear = Some(std::mem::transmute::<Ptr, GetTraverse>(f)),
+                10 => slots.fill_zero = Some(std::mem::transmute::<Ptr, GetTraverse>(f)),
                 11 => slots.finalize = Some(std::mem::transmute::<Ptr, Unary>(f)),
                 12 => slots.constant = Some(std::mem::transmute::<Ptr, Constant>(f)),
                 2049 => funcs.getitem = f,
@@ -607,6 +666,11 @@ pub(super) unsafe extern "C" fn initialize(meta: *mut DTypeMetaObject, spec: *co
                 };
                 (layout, (*obj).kind, (*obj).type_char)
             };
+            if layout.flags.contains(ItemFlags::REFCOUNT) && r.slots.clear.is_none() {
+                return Err(PyTypeError::new_err(
+                    "a reference-owning DType must provide a clear loop",
+                ));
+            }
             let hooks = Hooks {
                 class: ty_ref,
                 scalar_type: Some(scalar),

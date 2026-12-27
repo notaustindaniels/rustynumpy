@@ -856,6 +856,72 @@ static int shift_of(PyArray_Descr *d) {
     return NPY_DTYPE(d) == &Shift ? ((Shifted *)d)->shift : 0;
 }
 
+typedef struct {
+    NpyAuxData base;
+    npy_intp stride;
+    const PyArray_Descr *descr;
+    int aligned;
+} ShiftAux;
+static int zero_allocations;
+
+int live_zero_loops(void) { return zero_allocations; }
+
+static void free_zero_loop(NpyAuxData *aux) {
+    zero_allocations--;
+    free(aux);
+}
+
+static int shift_fill_zero(void *ctx, const PyArray_Descr *d, char *data,
+        npy_intp size, npy_intp stride, NpyAuxData *aux) {
+    ShiftAux *info = (ShiftAux *)aux;
+    if (ctx || !info || info->descr != d || info->stride != stride) {
+        PyErr_SetString(PyExc_RuntimeError, "bad traversal context");
+        return -1;
+    }
+    int zero = ((const Shifted *)d)->shift;
+    if (zero == 10001) {
+        PyErr_SetString(PyExc_ValueError, "failed while filling zeros");
+        return -1;
+    }
+    for (npy_intp i = 0; i < size; i++) {
+        if (info->aligned && (uintptr_t)(data + i*stride) % sizeof(int)) {
+            PyErr_SetString(PyExc_RuntimeError, "bad traversal alignment");
+            return -1;
+        }
+        memcpy(data + i*stride, &zero, sizeof(int));
+    }
+    return 0;
+}
+
+static int shift_zero_loop(void *ctx, const PyArray_Descr *d, int aligned,
+        npy_intp stride, PyArrayMethod_TraverseLoop **loop, NpyAuxData **aux,
+        NPY_ARRAYMETHOD_FLAGS *flags) {
+    if (ctx || *loop || *aux) {
+        PyErr_SetString(PyExc_RuntimeError, "expected null traversal arguments");
+        return -1;
+    }
+    int shift = ((const Shifted *)d)->shift;
+    if (shift == 0) return 0;
+    if (shift == 10002) {
+        PyErr_SetString(PyExc_ValueError, "failed to get zero loop");
+        return -1;
+    }
+    ShiftAux *info = calloc(1, sizeof(ShiftAux));
+    if (info == NULL) {
+        PyErr_NoMemory();
+        return -1;
+    }
+    zero_allocations++;
+    info->base.free = free_zero_loop;
+    info->stride = stride;
+    info->aligned = aligned;
+    info->descr = d;
+    *loop = shift_fill_zero;
+    *aux = &info->base;
+    *flags = NPY_METH_REQUIRES_PYAPI;
+    return 0;
+}
+
 static PyObject *shift_get(PyArray_Descr *d, char *p) {
     int x;
     memcpy(&x, p, sizeof x);
@@ -935,6 +1001,7 @@ PyObject *register_shift(void) {
         {NPY_DT_discover_descr_from_pyobject, shift_discover},
         {NPY_DT_common_instance, shift_common},
         {NPY_DT_ensure_canonical, shift_canonical},
+        {NPY_DT_get_fill_zero_loop, shift_zero_loop},
         {NPY_DT_finalize_descr, shift_finish}, {NPY_DT_get_constant, shift_const},
         {NPY_DT_getitem, shift_get}, {NPY_DT_setitem, shift_set}, {0, NULL}
     };

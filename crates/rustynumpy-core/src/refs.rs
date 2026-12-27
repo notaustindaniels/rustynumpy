@@ -106,12 +106,67 @@ pub unsafe fn clear(array: &RawArray) {
         });
 }
 
-/// Puts the integer 0 into the object parts of zeroed elements, which is what
+/// Run native zero initializers on user-defined elements, including the
+/// fields of a record. Only a user class can require a nonzero bit pattern
+/// here. Object fields are handled separately below.
+///
+/// # Safety
+/// `data` supplies `n` writable, zeroed elements spaced by `stride` bytes.
+unsafe fn fill_user(dtype: &DType, data: *mut u8, stride: isize, n: usize) -> Result<()> {
+    if let Some(own) = dtype.user() {
+        let align = dtype.alignment().max(1);
+        let aligned = data.addr().is_multiple_of(align)
+            && (n <= 1 || stride.unsigned_abs().is_multiple_of(align));
+        // SAFETY: the caller supplied fresh elements of this exact class.
+        return unsafe { own.class().fill_zero(dtype, data, stride, n, aligned) };
+    }
+    match dtype.detail() {
+        Detail::Struct { fields } => {
+            for field in fields {
+                let p = data.wrapping_add(field.offset);
+                // SAFETY: the field is contained in each record.
+                unsafe { fill_user(&field.dtype, p, stride, n)? };
+            }
+        }
+        Detail::Subarray { base, shape } if base.itemsize() != 0 && !shape.contains(&0) => {
+            let count = dtype.itemsize() / base.itemsize();
+            let step = base.itemsize() as isize;
+            if stride == dtype.itemsize() as isize {
+                // SAFETY: the contiguous blocks form one contiguous run.
+                unsafe { fill_user(base, data, step, count * n)? };
+            } else {
+                for i in 0..n {
+                    let p = data.wrapping_offset(stride.wrapping_mul(i as isize));
+                    // SAFETY: each block holds count consecutive elements.
+                    unsafe { fill_user(base, p, step, count)? };
+                }
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+/// Initializes user-defined data, then puts the integer 0 into the object parts of zeroed elements, which is what
 /// `np.zeros(n, dtype=object)` contains.
 ///
 /// # Safety
 /// The array must be writable and hold nothing yet.
 pub unsafe fn zero_fill(array: &RawArray) -> Result<()> {
+    let dtype = &array.dtype;
+    if dtype.num().is_user() || dtype.num() == TypeNum::Void {
+        if array.is_c_contiguous() || array.is_f_contiguous() {
+            // SAFETY: each element is fresh. The array occupies one run.
+            unsafe { fill_user(dtype, array.data, array.itemsize() as isize, array.size())? };
+        } else {
+            StridedLoop::new(&array.shape, [(array.data, &array.strides)]).for_each(
+                |[p], [stride], n| {
+                    // SAFETY: the loop stays within the caller's fresh array.
+                    unsafe { fill_user(dtype, p, stride, n) }
+                },
+            )?;
+        }
+    }
     if !array.dtype.has_refs() || array.size() == 0 {
         return Ok(());
     }

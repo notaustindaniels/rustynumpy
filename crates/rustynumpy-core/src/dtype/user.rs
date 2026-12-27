@@ -270,6 +270,25 @@ pub trait UserClass: Send + Sync + 'static {
         const { &HostFunctions::NONE }
     }
 
+    /// Fill a new, zeroed run with this descriptor's representation of zero.
+    /// Most classes need no further work.
+    ///
+    /// # Safety
+    /// The descriptor belongs to this class. The caller provides `n`
+    /// writable, zeroed elements spaced by `stride` bytes. If `aligned`
+    /// is true, every element meets the descriptor's alignment.
+    unsafe fn fill_zero(
+        &self,
+        dtype: &DType,
+        data: *mut u8,
+        stride: isize,
+        n: usize,
+        aligned: bool,
+    ) -> Result<()> {
+        let _ = (dtype, data, stride, n, aligned);
+        Ok(())
+    }
+
     /// Sorts elements in a way of its own instead of with [`ElementFns::compare`].
     fn sort(&self) -> Option<&dyn SortMethod> {
         None
