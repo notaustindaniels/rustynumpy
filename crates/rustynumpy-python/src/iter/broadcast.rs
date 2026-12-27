@@ -13,14 +13,28 @@ const MAXARGS: usize = 64;
 
 pub static TYPE: StaticType = StaticType::new();
 
+/// PyArrayMultiIterObject. Each pointer owns a flat iterator which in turn
+/// pins its array. C clients can advance or reset the whole group in place.
+#[repr(C)]
 struct State {
-    arrays: Vec<Py<PyArray>>,
-    /// A `flatiter` for each of them, all at the same position.
-    iters: Vec<Py<PyAny>>,
-    shape: Dims,
+    numiter: i32,
     size: isize,
     index: Cell<isize>,
+    nd: i32,
+    dimensions: [isize; flatiter::MAX_DIMS],
+    iters: [Option<Py<PyAny>>; MAXARGS],
 }
+
+impl State {
+    fn iterators(&self) -> impl ExactSizeIterator<Item = &Py<PyAny>> {
+        self.iters[..self.numiter as usize]
+            .iter()
+            .map(|it| it.as_ref().expect("initialized iterator"))
+    }
+}
+
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(size_of::<Instance<State>>() == 816);
 
 fn state<'a>(slf: &'a Obj<'_>) -> &'a State {
     // SAFETY: the functions here are only called for instances of the type.
@@ -42,11 +56,11 @@ fn too_many() -> PyErr {
 pub fn add_operand<'py>(arrays: &mut Vec<Arr<'py>>, obj: &Obj<'py>) -> PyResult<()> {
     let py = obj.py();
     if TYPE.is_type_of(obj) {
-        let more = &state(obj).arrays;
+        let more = state(obj).iterators();
         if arrays.len() + more.len() > MAXARGS {
             return Err(too_many());
         }
-        arrays.extend(more.iter().map(|array| array.bind(py).clone()));
+        arrays.extend(more.map(|it| flatiter::array_of(it.bind(py)).clone()));
         return Ok(());
     }
     if arrays.len() == MAXARGS {
@@ -73,16 +87,18 @@ fn new<'py>(cls: &Bound<'py, PyType>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>
     }
     let raws: Vec<RawArray> = arrays.iter().map(|array| array.raw().detached()).collect();
     let shape = rustynumpy_core::index::broadcast(&raws.iter().collect::<Vec<_>>()).or_raise()?;
-    let iters = arrays
-        .iter()
-        .map(|array| flatiter::broadcast(array, &shape).map(Bound::unbind));
-    let state = State {
-        iters: iters.collect::<PyResult<_>>()?,
-        arrays: arrays.into_iter().map(Bound::unbind).collect(),
+    let mut state = State {
+        numiter: arrays.len() as i32,
         size: shape.iter().product(),
-        shape,
         index: Cell::new(0),
+        nd: shape.len() as i32,
+        dimensions: [0; flatiter::MAX_DIMS],
+        iters: [const { None }; MAXARGS],
     };
+    state.dimensions[..shape.len()].copy_from_slice(&shape);
+    for (slot, array) in state.iters.iter_mut().zip(arrays) {
+        *slot = Some(flatiter::broadcast(&array, &shape)?.unbind());
+    }
     // SAFETY: the type is made for this value.
     unsafe { Instance::create(&TYPE.bind(py), state) }
 }
@@ -93,8 +109,8 @@ fn next<'py>(slf: &Obj<'py>) -> PyResult<Option<Obj<'py>>> {
         return Ok(None);
     }
     let py = slf.py();
-    let mut items: SmallVec<[Obj<'py>; 4]> = SmallVec::with_capacity(state.iters.len());
-    for iter in &state.iters {
+    let mut items: SmallVec<[Obj<'py>; 4]> = SmallVec::with_capacity(state.numiter as usize);
+    for iter in state.iterators() {
         // The iterators are visible to users, who may have used one up. NumPy reads what is
         // behind the array then.
         let Some(item) = flatiter::next(iter.bind(py))? else {
@@ -110,7 +126,7 @@ fn reset<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     args.exactly::<0>("")?;
     let state = state(slf);
     state.index.set(0);
-    for iter in &state.iters {
+    for iter in state.iterators() {
         flatiter::reset(iter.bind(slf.py()));
     }
     Ok(slf.py().None().into_bound(slf.py()))
@@ -121,11 +137,11 @@ fn int<'py>(slf: &Obj<'py>, value: isize) -> PyResult<Obj<'py>> {
 }
 
 fn numiter<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
-    int(slf, state(slf).iters.len() as isize)
+    int(slf, state(slf).numiter as isize)
 }
 
 fn ndim<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
-    int(slf, state(slf).shape.len() as isize)
+    int(slf, state(slf).nd as isize)
 }
 
 fn size<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
@@ -137,11 +153,11 @@ fn index<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
 }
 
 fn shape<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
-    Ok(PyTuple::new(slf.py(), &state(slf).shape[..])?.into_any())
+    Ok(PyTuple::new(slf.py(), &state(slf).dimensions[..state(slf).nd as usize])?.into_any())
 }
 
 fn iters<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
-    Ok(PyTuple::new(slf.py(), &state(slf).iters)?.into_any())
+    Ok(PyTuple::new(slf.py(), state(slf).iterators())?.into_any())
 }
 
 pub fn init(py: Python<'_>) -> PyResult<()> {

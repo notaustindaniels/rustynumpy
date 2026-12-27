@@ -120,6 +120,39 @@ impl FlatIter {
         self.index
     }
 
+    /// The effective shape, strides and C-contiguity after broadcasting.
+    pub fn layout(&self) -> (&[isize], &[isize], bool) {
+        (&self.shape, &self.strides, self.is_contiguous)
+    }
+
+    /// Raw iteration state for the legacy C iterator macros. Unlike the Python
+    /// coordinates, these cover broadcast dimensions and can be stale when
+    /// a contiguous iterator advances by item size alone.
+    pub fn cursor(&self) -> (*mut u8, &[isize]) {
+        (self.data, &self.coordinates)
+    }
+
+    /// Reflect an advance, reset or seek by a C client. Reconstruct the address
+    /// from the saved layout, so a resize in between cannot substitute a new
+    /// allocation for the one pinned by the iterator.
+    pub fn sync_index(&mut self, index: isize) {
+        if self.index == index {
+            return;
+        }
+        self.reset();
+        if index <= 0 || self.size == 0 {
+            return;
+        }
+        let i = index.min(self.size - 1);
+        self.move_to(i);
+        if self.shape.len() == 1 {
+            self.coordinates[0] = i;
+        }
+        if index >= self.size {
+            self.advance();
+        }
+    }
+
     /// The indices of the current element along the axes of the array. NumPy does
     /// not always keep track of them after the end, or after seeking in a 1-d
     /// array with gaps. If the array is broadcast, these are those along the first

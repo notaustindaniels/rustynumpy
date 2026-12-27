@@ -12,17 +12,93 @@ use rustynumpy_core::index::{
     FlatIter, FlatSelection, Index, IndexBuilder, IndexItem, IndexKind, Indexed, Subscript,
     flat_item_error,
 };
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell, RefMut};
+use std::ffi::c_int;
 use std::mem::offset_of;
 
 pub static TYPE: StaticType = StaticType::new();
 
+pub const MAX_DIMS: usize = 32;
+
+/// The part of PyArrayIterObject following PyObject_HEAD (ndarraytypes.h).
+/// C callers write the cursor directly through PyArray_ITER_* macros.
+#[repr(C)]
+pub(crate) struct Fields {
+    pub nd_m1: c_int,
+    pub index: Cell<isize>,
+    pub size: isize,
+    pub coordinates: [Cell<isize>; MAX_DIMS],
+    pub dims_m1: [isize; MAX_DIMS],
+    pub strides: [isize; MAX_DIMS],
+    pub backstrides: [isize; MAX_DIMS],
+    pub factors: [isize; MAX_DIMS],
+    pub ao: *mut crate::array::ArrayObject,
+    pub dataptr: Cell<*mut u8>,
+    pub contiguous: u8,
+    pub bounds: [[isize; 2]; MAX_DIMS],
+    pub limits: [[isize; 2]; MAX_DIMS],
+    pub limits_sizes: [isize; MAX_DIMS],
+    pub translate: unsafe extern "C" fn(*mut ffi::PyObject, *const isize) -> *mut u8,
+}
+
+#[repr(C)]
 struct State {
+    fields: Fields,
+    // Private tail, allocated by alloc. Never reuse the published bounds,
+    // translation callback or spare dimensions for internal bookkeeping.
     array: Pinned,
-    /// The dtype of the elements. The array may get another one, which NumPy then uses with the old
-    /// strides.
     descr: Py<PyDescr>,
     iter: RefCell<FlatIter>,
+}
+
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(size_of::<Instance<Fields>>() == 2632);
+
+unsafe extern "C" fn alloc(ty: *mut ffi::PyTypeObject, _: isize) -> *mut ffi::PyObject {
+    // SAFETY: this final, non-GC type is only constructed with Instance::create.
+    // Its public size is fixed, and the inherited tp_free is PyObject_Free.
+    unsafe {
+        let ptr: *mut ffi::PyObject = ffi::PyObject_Malloc(size_of::<Instance<State>>()).cast();
+        if ptr.is_null() {
+            ffi::PyErr_NoMemory();
+            return ptr;
+        }
+        ffi::PyObject_Init(ptr, ty)
+    }
+}
+
+unsafe extern "C" fn translate(obj: *mut ffi::PyObject, coords: *const isize) -> *mut u8 {
+    // SAFETY: the caller supplies an iterator and one coordinate per axis.
+    unsafe {
+        let fields = Instance::<Fields>::value_of(obj);
+        let mut ptr = (*fields.ao).data;
+        for i in 0..((*fields.ao).nd as usize).min(MAX_DIMS) {
+            ptr = ptr.wrapping_offset((*coords.add(i)).wrapping_mul(fields.strides[i]));
+        }
+        ptr
+    }
+}
+
+impl State {
+    fn current(&self) -> RefMut<'_, FlatIter> {
+        let mut iter = self.iter.borrow_mut();
+        iter.sync_index(self.fields.index.get());
+        iter
+    }
+
+    fn store(&self, iter: &FlatIter) {
+        let (data, coords) = iter.cursor();
+        self.fields.index.set(iter.index());
+        self.fields.dataptr.set(data);
+        for (field, &coordinate) in self.fields.coordinates.iter().zip(coords) {
+            field.set(coordinate);
+        }
+    }
+
+    fn replace(&self, iter: FlatIter) {
+        self.store(&iter);
+        *self.iter.borrow_mut() = iter;
+    }
 }
 
 fn state<'a>(slf: &'a Obj<'_>) -> &'a State {
@@ -30,7 +106,7 @@ fn state<'a>(slf: &'a Obj<'_>) -> &'a State {
     unsafe { Instance::<State>::value(slf) }
 }
 
-fn array_of<'a, 'py>(slf: &'a Obj<'py>) -> &'a Arr<'py> {
+pub(super) fn array_of<'a, 'py>(slf: &'a Obj<'py>) -> &'a Arr<'py> {
     state(slf).array.bind(slf.py())
 }
 
@@ -50,7 +126,40 @@ pub fn broadcast<'py>(array: &Arr<'py>, shape: &[isize]) -> PyResult<Obj<'py>> {
 }
 
 fn with_iter<'py>(array: &Arr<'py>, iter: FlatIter) -> PyResult<Obj<'py>> {
+    let (shape, strides, contiguous) = iter.layout();
+    rustynumpy_core::dims::check_flat_ndim(shape.len()).or_raise()?;
+    let mut fields = Fields {
+        nd_m1: shape.len() as c_int - 1,
+        index: Cell::new(0),
+        size: iter.size(),
+        coordinates: [const { Cell::new(0) }; MAX_DIMS],
+        dims_m1: [0; MAX_DIMS],
+        strides: [0; MAX_DIMS],
+        backstrides: [0; MAX_DIMS],
+        factors: [0; MAX_DIMS],
+        ao: array.as_array_ptr(),
+        dataptr: Cell::new(array.data()),
+        contiguous: contiguous.into(),
+        bounds: [[0; 2]; MAX_DIMS],
+        limits: [[0; 2]; MAX_DIMS],
+        limits_sizes: [0; MAX_DIMS],
+        translate,
+    };
+    for (i, &dim) in array.dims().iter().enumerate() {
+        fields.bounds[i][1] = dim - 1;
+        fields.limits[i][1] = dim - 1;
+        fields.limits_sizes[i] = dim;
+    }
+    let mut factor = 1isize;
+    for i in (0..shape.len()).rev() {
+        fields.dims_m1[i] = shape[i] - 1;
+        fields.strides[i] = strides[i];
+        fields.backstrides[i] = strides[i].wrapping_mul(shape[i] - 1);
+        fields.factors[i] = factor;
+        factor = factor.wrapping_mul(shape[i]);
+    }
     let state = State {
+        fields,
         array: Pinned::new(array),
         descr: array.descr().clone().unbind(),
         iter: RefCell::new(iter),
@@ -61,14 +170,23 @@ fn with_iter<'py>(array: &Arr<'py>, iter: FlatIter) -> PyResult<Obj<'py>> {
 
 /// Goes back to the first element (`PyArray_ITER_RESET`).
 pub fn reset(slf: &Obj<'_>) {
-    state(slf).iter.borrow_mut().reset();
+    let state = state(slf);
+    let mut iter = state.iter.borrow_mut();
+    iter.reset();
+    state.store(&iter);
 }
 
 /// The current element, after which the iterator moves on. `slf` must be an
 /// instance of the type.
 pub fn next<'py>(slf: &Obj<'py>) -> PyResult<Option<Obj<'py>>> {
-    let Some(item) = state(slf).iter.borrow_mut().next() else {
-        return Ok(None);
+    let state = state(slf);
+    let item = {
+        let mut iter = state.current();
+        let Some(item) = iter.next() else {
+            return Ok(None);
+        };
+        state.store(&iter);
+        item
     };
     scalar_at(slf, item).map(Some)
 }
@@ -79,13 +197,13 @@ fn scalar_at<'py>(slf: &Obj<'py>, item: *mut u8) -> PyResult<Obj<'py>> {
 }
 
 fn len(slf: &Obj<'_>) -> PyResult<usize> {
-    Ok(state(slf).iter.borrow().size() as usize)
+    Ok(state(slf).fields.size as usize)
 }
 
 /// The index, and whether it is a tuple.
 fn index_of<'py>(slf: &Obj<'py>, key: &Obj<'py>, keep: &mut Keep<'py>) -> PyResult<(Index, bool)> {
     let items = entries(key)?;
-    let shape = [state(slf).iter.borrow().size()];
+    let shape = [state(slf).fields.size];
     let mut builder = IndexBuilder::with_target(items.len(), Indexed::FlatIter).or_raise()?;
     if key.is_instance_of::<PyBool>() {
         // Other booleans that are not in arrays are not allowed.
@@ -110,13 +228,13 @@ fn subscript<'py>(slf: &Obj<'py>, key: &Obj<'py>) -> PyResult<Obj<'py>> {
     let (index, _) = index_of(slf, key, &mut keep)?;
     // Python code may use the iterator while a slice is evaluated, so work on a copy. By then,
     // the iterator is back at the start.
-    let mut iter = state(slf).iter.borrow().clone();
+    let mut iter = state(slf).current().clone();
     if index.kind() == IndexKind::SLICE {
         reset(slf);
     }
     // SAFETY: the arrays are alive, and the lock is held.
     let result = unsafe { iter.get(index) }.or_raise();
-    *state(slf).iter.borrow_mut() = iter;
+    state(slf).replace(iter);
     let array = array_of(slf);
     match result? {
         Subscript::Element(item) => scalar_at(slf, item),
@@ -140,7 +258,7 @@ fn assign_subscript<'py>(slf: &Obj<'py>, key: &Obj<'py>, value: Option<&Obj<'py>
     let mut keep = Keep::new();
     let (index, is_tuple) = index_of(slf, key, &mut keep)?;
     // As above. This also holds while the value is converted.
-    let mut iter = state(slf).iter.borrow().clone();
+    let mut iter = state(slf).current().clone();
     let result = match iter.select(index, is_tuple).or_raise() {
         Err(err) => Err(err),
         Ok(FlatSelection::Nothing) => Ok(()),
@@ -150,7 +268,12 @@ fn assign_subscript<'py>(slf: &Obj<'py>, key: &Obj<'py>, value: Option<&Obj<'py>
             return unsafe { coercion::pack(dtype, value, item) };
         }
         Ok(FlatSelection::Element { index, item }) => {
-            state(slf).iter.borrow_mut().seek(index).or_raise()?;
+            {
+                let state = state(slf);
+                let mut position = state.current();
+                position.seek(index).or_raise()?;
+                state.store(&position);
+            }
             unsafe { coercion::pack(dtype, value, item) }
                 .map_err(|_| crate::support::to_pyerr(flat_item_error()))
         }
@@ -159,7 +282,7 @@ fn assign_subscript<'py>(slf: &Obj<'py>, key: &Obj<'py>, value: Option<&Obj<'py>
             unsafe { elements.set(ObjectArg(value)) }.or_raise()
         }
     };
-    *state(slf).iter.borrow_mut() = iter;
+    state(slf).replace(iter);
     result
 }
 
@@ -167,8 +290,9 @@ fn assign_subscript<'py>(slf: &Obj<'py>, key: &Obj<'py>, value: Option<&Obj<'py>
 /// (`iter_array`).
 fn to_array<'py>(slf: &Obj<'py>) -> PyResult<Arr<'py>> {
     let array = array_of(slf);
+    let iter = state(slf).current().clone();
     // SAFETY: the array is alive, and the lock is held.
-    match unsafe { state(slf).iter.borrow().to_array() }.or_raise()? {
+    match unsafe { iter.to_array() }.or_raise()? {
         Subscript::New(copy) => {
             let copy = PyArray::from_allocated(slf.py(), copy)?;
             copy.set_flag(ArrayFlags::WRITEABLE, false);
@@ -205,15 +329,15 @@ fn richcompare<'py>(slf: &Obj<'py>, other: &Obj<'py>, op: CompareOp) -> PyResult
 
 fn index<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
     Ok(state(slf)
-        .iter
-        .borrow()
-        .index()
+        .fields
+        .index
+        .get()
         .into_pyobject(slf.py())?
         .into_any())
 }
 
 fn coords<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
-    let coordinates = state(slf).iter.borrow().coordinates();
+    let coordinates = state(slf).current().coordinates();
     Ok(PyTuple::new(slf.py(), &coordinates[..])?.into_any())
 }
 
@@ -223,8 +347,9 @@ pub fn init(py: Python<'_>) -> PyResult<()> {
         TYPE.ready(
             py,
             qualified!(".flatiter"),
-            size_of::<Instance<State>>(),
+            size_of::<Instance<Fields>>(),
             |t| {
+                t.tp_alloc = Some(alloc);
                 t.tp_flags = ffi::Py_TPFLAGS_DEFAULT | ffi::Py_TPFLAGS_DISALLOW_INSTANTIATION;
                 t.tp_dealloc = Some(slot!(dealloc Instance::<State>::dealloc));
                 t.tp_as_mapping = leak_table([ffi::PyMappingMethods {
@@ -243,7 +368,7 @@ pub fn init(py: Python<'_>) -> PyResult<()> {
                     ffi::PyMemberDef {
                         name: c"base".as_ptr(),
                         type_code: ffi::Py_T_OBJECT_EX,
-                        offset: (Instance::<State>::OFFSET + offset_of!(State, array)) as isize,
+                        offset: (Instance::<Fields>::OFFSET + offset_of!(Fields, ao)) as isize,
                         flags: ffi::Py_READONLY,
                         doc: std::ptr::null(),
                     },

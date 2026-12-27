@@ -96,10 +96,24 @@ The third workflow, [Package checks](.github/workflows/release.yml), builds the 
 source archive, tests twelve wheels on their target systems and verifies the ten Rust libraries.
 Run it by hand. `python tools/check_packages.py` checks versions and dependency pins locally.
 
+### C interface checkpoints
+
+* The build-only [package checks](https://github.com/notaustindaniels/rustynumpy/actions/runs/52161845928)
+  passed on `d42818e` for the source archive, 12 wheels and 10 Rust libraries.
+* The three public layouts are in place. On Apple Silicon and Python 3.13.18,
+  `python tests/capi/layout.py DIR` compiled one C consumer with NumPy 2.5.3's headers
+  and ran it against both packages. It checks the 2632/816/240-byte layouts, mixed
+  C/Python iteration, a directly called add loop and the matmul signature. The four
+  files selected by `test_multiarray test_nditer test_ufunc` had 16,062 passes with
+  the port. The capsules are still closed at this checkpoint.
+* Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
+  with the same interpreter and dependencies for both runs. These were the current
+  compatible versions when work started. Supply missing test assets from the matching
+  source archives. The package code and tests must stay unchanged.
+
 ## What is next
 
-1. **Implement NumPy 2.5.3's C interface in Rust.** Start with the public layouts of
-   `flatiter`, `broadcast` and `ufunc`. Then fill the two capsule tables in
+1. **Implement NumPy 2.5.3's C interface in Rust.** Fill the two capsule tables in
    `crates/rustynumpy-python/src/capi.rs`. Prioritize the entries reached by downstream
    code, then implement the other entries. Retain the original slot numbers.
 2. **Run SciPy, pandas and matplotlib unmodified.** Establish imports, computations

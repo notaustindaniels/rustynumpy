@@ -1,0 +1,75 @@
+"""Compile with NumPy's headers, then run the same binary against both implementations.
+
+Usage: python tests/capi/layout.py DIR
+DIR contains numpy/ built with the as-numpy feature. Run on a Unix host.
+"""
+
+import ctypes
+import os
+import shlex
+import subprocess
+import sys
+import sysconfig
+import tempfile
+from pathlib import Path
+
+import numpy as np
+
+
+def check(binary, expected):
+    assert hasattr(np, "__rustynumpy_version__") == (expected == "port"), np.__file__
+    probe = ctypes.PyDLL(binary)
+
+    def run(name, *args):
+        fn = getattr(probe, name)
+        fn.argtypes = [ctypes.py_object] * len(args)
+        result = fn(*args)
+        assert result == 0, (name, result)
+
+    a = np.arange(6.0).reshape(2, 3).T[::-1]
+    it = a.flat
+    run("flat", it, a)
+    assert it.index == 4 and it.coords == (2, 0)
+    assert list(it) == [0.0, 3.0]
+    m = np.broadcast([[1.0], [2.0]], [4.0, 5.0, 6.0])
+    next(m)
+    next(m)
+    run("multi", m)
+    assert m.index == 1 and next(m) == (1.0, 5.0)
+    assert m.iters[1].index == 2
+    run("add", np.add)
+    run("gufunc", np.matmul)
+    print(
+        expected, "iterator macros, broadcasting, ufunc loop and core signature passed"
+    )
+
+
+def main(directory):
+    assert np.__version__ == "2.5.3" and not hasattr(np, "__rustynumpy_version__")
+    with tempfile.TemporaryDirectory() as work:
+        binary = str(Path(work) / "layout.so")
+        cmd = shlex.split(sysconfig.get_config_var("LDSHARED"))
+        includes = [np.get_include(), sysconfig.get_path("include")]
+        subprocess.run(
+            [
+                *cmd,
+                "-fPIC",
+                *("-I" + d for d in includes),
+                Path(__file__).with_suffix(".c"),
+                "-o",
+                binary,
+            ],
+            check=True,
+        )
+        check(binary, "reference")
+        env = {**os.environ, "PYTHONPATH": str(Path(directory).resolve())}
+        subprocess.run(
+            [sys.executable, __file__, "--check", binary], env=env, check=True
+        )
+
+
+if __name__ == "__main__":
+    if sys.argv[1] == "--check":
+        check(sys.argv[2], "port")
+    else:
+        main(sys.argv[1])

@@ -14,17 +14,8 @@ use std::collections::HashMap;
 use std::ptr::null_mut;
 use std::sync::{Arc, LazyLock};
 
-/// An instance of `ufunc`.
-#[repr(C)]
-pub struct UfuncObject {
-    ob_base: ffi::PyObject,
-    vectorcall: Option<ffi::vectorcallfunc>,
-    dict: *mut ffi::PyObject,
-    /// Owned; set for the whole life of the object.
-    ufunc: *const Ufunc,
-    /// What `__doc__` says after the signature.
-    doc: Option<&'static str>,
-}
+pub(crate) mod abi;
+use abi::UfuncObject;
 
 pub static UFUNC_TYPE: StaticType = StaticType::new();
 
@@ -50,7 +41,7 @@ impl UfuncMethods for Bound<'_, PyUfunc> {
     #[inline]
     fn ufunc(&self) -> &Ufunc {
         // SAFETY: valid as long as the object.
-        unsafe { &*(*self.as_ptr().cast::<UfuncObject>()).ufunc }
+        unsafe { &(*(*self.as_ptr().cast::<UfuncObject>()).storage).ufunc }
     }
 }
 
@@ -63,7 +54,7 @@ pub fn new(py: Python<'_>, ufunc: Arc<Ufunc>) -> PyResult<Bound<'_, PyUfunc>> {
 pub fn with_doc<'py>(
     py: Python<'py>,
     ufunc: Arc<Ufunc>,
-    doc: Option<&'static str>,
+    doc: Option<&str>,
 ) -> PyResult<Bound<'py, PyUfunc>> {
     // SAFETY: the fields are set before anything can fail.
     unsafe {
@@ -72,8 +63,7 @@ pub fn with_doc<'py>(
         let obj = Bound::from_owned_ptr_or_err(py, alloc(ty, 0))?;
         let this = obj.as_ptr().cast::<UfuncObject>();
         (*this).vectorcall = Some(slot!(vectorcall PyUfunc, call::call));
-        (*this).ufunc = Arc::into_raw(ufunc);
-        (*this).doc = doc;
+        (*this).init(py, ufunc, doc)?;
         // The dict must exist from the start.
         (*this).dict = PyDict::new(py).into_ptr();
         Ok(obj.cast_into_unchecked())
@@ -86,8 +76,8 @@ unsafe fn dealloc(_py: Python<'_>, slf: *mut ffi::PyObject) {
         ffi::PyObject_GC_UnTrack(slf.cast());
         let this = &mut *slf.cast::<UfuncObject>();
         ffi::Py_XDECREF(std::mem::replace(&mut this.dict, null_mut()));
-        if !this.ufunc.is_null() {
-            drop(Arc::from_raw(this.ufunc));
+        if !this.storage.is_null() {
+            drop(Box::from_raw(this.storage));
         }
         ffi::PyObject_GC_Del(slf.cast());
     }
@@ -107,10 +97,10 @@ unsafe extern "C" fn traverse(
                 return result;
             }
         }
-        if this.ufunc.is_null() {
+        if this.storage.is_null() {
             0
         } else {
-            frompyfunc::traverse(&*this.ufunc, visit, arg)
+            frompyfunc::traverse(&(*this.storage).ufunc, visit, arg)
         }
     }
 }
@@ -146,11 +136,13 @@ fn doc<'py>(slf: &Bound<'py, PyUfunc>) -> PyResult<Obj<'py>> {
     }
     let signature =
         imported!(py, "._core._internal", "_ufunc_doc_signature_formatter")?.call1((slf,))?;
-    // SAFETY: `slf` is a ufunc.
-    match unsafe { (*slf.as_ptr().cast::<UfuncObject>()).doc } {
-        None => Ok(signature),
-        Some(doc) => Ok(PyString::new(py, &format!("{}\n\n{doc}", signature.str()?)).into_any()),
+    // SAFETY: the C string lives as long as the ufunc.
+    let ptr = unsafe { (*slf.as_ptr().cast::<UfuncObject>()).doc };
+    if ptr.is_null() {
+        return Ok(signature);
     }
+    let text = unsafe { std::ffi::CStr::from_ptr(ptr) }.to_string_lossy();
+    Ok(PyString::new(py, &format!("{}\n\n{text}", signature.str()?)).into_any())
 }
 
 fn set_doc<'py>(slf: &Bound<'py, PyUfunc>, value: Option<&Obj<'py>>) -> PyResult<()> {
