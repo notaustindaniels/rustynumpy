@@ -162,6 +162,88 @@ pub(super) fn default_descr(py: Python<'_>, obj: Object) -> Option<PyResult<Desc
     Some(r.default(py))
 }
 
+/// A finalizer can put per-array state in a fresh instance, but cannot
+/// change the layout of a buffer that is already allocated.
+pub(crate) fn finalize<'py>(d: &Descr<'py>) -> PyResult<Option<Descr<'py>>> {
+    let Some(r) = find(d.get_type_ptr()) else {
+        return Ok(None);
+    };
+    let Some(f) = r.slots.finalize else {
+        return Ok(None);
+    };
+    // SAFETY: called once for owned storage with a live source descriptor.
+    let value = checked(d.py(), r, unsafe { f(d.as_ptr()) })?;
+    if d.dtype().itemsize() != value.dtype().itemsize()
+        || d.dtype().alignment() != value.dtype().alignment()
+    {
+        return Err(PyValueError::new_err(
+            "DType finalization changed the element layout",
+        ));
+    }
+    Ok(Some(value))
+}
+
+pub(super) fn canonical(dtype: &DType) -> Result<DType, Error> {
+    let Some(r) = dtype.user().and_then(registration) else {
+        return Ok(dtype.to_native());
+    };
+    let Some(f) = r.slots.canonical else {
+        return Ok(dtype.to_native());
+    };
+    Python::attach(|py| {
+        let d = PyDescr::from_dtype(py, dtype);
+        // SAFETY: the canonicalizer receives an instance of its own class.
+        let result = checked(py, r, unsafe { f(d.as_ptr()) }).map_err(foreign)?;
+        Ok(if result.is(&d) {
+            dtype.clone()
+        } else {
+            result.dtype().clone()
+        })
+    })
+}
+
+pub(crate) fn finfo(descr: &Descr<'_>, info: &Obj<'_>) -> PyResult<bool> {
+    let Some(f) = find(descr.get_type_ptr()).and_then(|r| r.slots.constant) else {
+        return Ok(false);
+    };
+    let mut buf = vec![0u8; descr.dtype().itemsize().max(size_of::<isize>())];
+    for (id, name) in [
+        (4, "max"),
+        (5, "min"),
+        (9, "_radix"),
+        (10, "eps"),
+        (11, "smallest_normal"),
+        (12, "smallest_subnormal"),
+        (65536, "nmant"),
+        (65537, "minexp"),
+        (65538, "maxexp"),
+        (65539, "precision"),
+    ] {
+        // SAFETY: writable storage for either an unaligned element or npy_intp.
+        let ret = unsafe { f(descr.as_ptr(), id, buf.as_mut_ptr().cast()) };
+        if ret < 0 {
+            return Err(PyErr::fetch(descr.py()));
+        }
+        if ret == 0 {
+            return Err(PyValueError::new_err(format!(
+                "data type {} not compatible with finfo",
+                descr.repr()?
+            )));
+        }
+        if id >= 65536 {
+            info.setattr(
+                name,
+                isize::from_ne_bytes(buf[..size_of::<isize>()].try_into().unwrap()),
+            )?;
+        } else {
+            // SAFETY: the registered callback initialized an element of descr.
+            let value = unsafe { scalar::api::from_memory(buf.as_ptr(), descr, None)? };
+            info.setattr(name, value)?;
+        }
+    }
+    Ok(true)
+}
+
 pub(crate) fn known(own: UserType, ty: *mut ffi::PyTypeObject) -> Option<bool> {
     let r = registration(own)?;
     let f = r.slots.known?;

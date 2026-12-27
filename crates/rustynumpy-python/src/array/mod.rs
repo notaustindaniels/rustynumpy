@@ -320,6 +320,12 @@ unsafe fn new_array_object<'py>(
     buffer: Option<Buffer>,
 ) -> PyResult<Arr<'py>> {
     let py = descr.py();
+    let finalized = if buffer.is_some() && memory.dtype.num().is_user() {
+        crate::capi::modern::finalize(descr)?
+    } else {
+        None
+    };
+    let descr = finalized.as_ref().unwrap_or(descr);
     let size = allocation_size(memory.shape, memory.dtype.itemsize()).or_raise()?;
     let subtype = how.subtype.map_or(ARRAY_TYPE.as_ptr(), |t| t.as_type_ptr());
     // SAFETY: the fields are set before anything can fail or run Python code,

@@ -835,6 +835,22 @@ static PyArray_Descr *shift_discover(PyArray_DTypeMeta *cls, PyObject *obj) {
 static PyArray_Descr *shift_common(PyArray_Descr *a, PyArray_Descr *b) {
     return (PyArray_Descr *)Py_NewRef(shift_of(a) > shift_of(b) ? a : b);
 }
+static int finalized;
+static PyArray_Descr *shift_finish(PyArray_Descr *d) {
+    finalized++;
+    return (PyArray_Descr *)Py_NewRef(d);
+}
+int shift_finalized(void) { return finalized; }
+static int shift_const(PyArray_Descr *d, int id, void *ptr) {
+    if (id >= (1<<16)) {
+        npy_intp value = id - (1<<16) + 20;
+        memcpy(ptr, &value, sizeof value);
+    } else {
+        int value = id + shift_of(d);
+        memcpy(ptr, &value, sizeof value);
+    }
+    return 1;
+}
 static PyArray_Descr *shift_canonical(PyArray_Descr *a) {
     return (PyArray_Descr *)Py_NewRef(a);
 }
@@ -880,6 +896,7 @@ PyObject *register_shift(void) {
         {NPY_DT_discover_descr_from_pyobject, shift_discover},
         {NPY_DT_common_instance, shift_common},
         {NPY_DT_ensure_canonical, shift_canonical},
+        {NPY_DT_finalize_descr, shift_finish}, {NPY_DT_get_constant, shift_const},
         {NPY_DT_getitem, shift_get}, {NPY_DT_setitem, shift_set}, {0, NULL}
     };
     PyArrayDTypeMeta_Spec spec = {

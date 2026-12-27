@@ -63,6 +63,9 @@ pub fn populate_finfo_constants<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> P
         return Err(PyTypeError::new_err("Second argument must be a dtype"));
     };
     let dtype = descr.dtype();
+    if dtype.num().is_user() && crate::capi::modern::finfo(descr, finfo)? {
+        return Ok(py.None().into_bound(py));
+    }
     let constants = match dtype.num() {
         TypeNum::Half => constants!(f16, f16::to_f64, f16::from_bits(1).to_f64(), 10, -14, 16, 3),
         TypeNum::Float => constants!(

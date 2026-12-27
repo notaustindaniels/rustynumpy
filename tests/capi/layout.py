@@ -14,6 +14,7 @@ import sys
 import sysconfig
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -109,7 +110,14 @@ def check(binary, expected):
     assert shifted._parametric and shifted._is_numeric and not shifted._legacy
     d = shifted(7)
     assert str(d) == "Shifted(7)" and d.itemsize == 4 and d.num == -1
+    before = probe.shift_finalized()
     x = np.array([5, -3, 11, 6], dtype=d)
+    assert probe.shift_finalized() == before + 1
+    assert x[::2].dtype is x.dtype and probe.shift_finalized() == before + 1
+    info = SimpleNamespace()
+    np._core._multiarray_umath._populate_finfo_constants(info, d)
+    assert info.max == 4 and info.smallest_normal == 11
+    assert info.nmant == 20 and info.precision == 23
     assert repr(x.dtype) == "Shifted(7)" and x.tolist() == [5, -3, 11, 6]
     assert x.view("i").tolist() == [12, 4, 18, 13]
     assert x[::-2].astype("i").tolist() == [6, -3]

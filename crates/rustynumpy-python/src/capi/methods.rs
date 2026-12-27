@@ -218,7 +218,18 @@ pub(super) fn resolve_with_offset(
 ) -> Result<(Resolution, Option<isize>), Error> {
     let native = native(method);
     let Some(resolve) = native.slots.resolve else {
-        return Ok((engine::default_resolve(method, given)?, None));
+        let mut result = engine::default_resolve(method, given)?;
+        for d in &mut result.dtypes {
+            if d.num().is_user() {
+                *d = modern::canonical(d)?;
+            }
+        }
+        let offset = (method.nin == 1
+            && method.nout == 1
+            && method.casting == Casting::No
+            && method.classes[0] == method.classes[1])
+            .then_some(0);
+        return Ok((result, offset));
     };
     Python::attach(|py| -> PyResult<_> {
         let inputs = given;
