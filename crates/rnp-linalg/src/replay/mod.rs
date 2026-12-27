@@ -12,7 +12,11 @@ use std::cell::{RefCell, RefMut};
 use std::ops::{Deref, DerefMut};
 
 mod blas;
+mod eigen;
 mod factor;
+mod steps;
+mod svd;
+mod symmetric;
 mod util;
 
 trait Native: Copy {
@@ -160,6 +164,10 @@ fn dispatch<T: Native + Scalar<Real: Native>>(name: &str, a: &Args) -> Option<f6
     blas::apply::<T>(name, a)
         .or_else(|| util::apply::<T>(name, a))
         .or_else(|| factor::apply::<T>(name, a))
+        .or_else(|| eigen::apply::<T>(name, a))
+        .or_else(|| steps::apply::<T>(name, a))
+        .or_else(|| symmetric::apply::<T>(name, a))
+        .or_else(|| svd::apply::<T>(name, a))
 }
 
 /// Invoke one routine on the supplied native-endian arrays. Flag arguments

@@ -10,7 +10,7 @@
 pub(crate) mod complex;
 pub(crate) mod real;
 mod reflect;
-mod sweep;
+pub(crate) mod sweep;
 pub(crate) mod trexc;
 
 use super::hessenberg::gehrd;
@@ -20,19 +20,19 @@ use crate::blas::level3::{Side, gemm_v};
 use crate::scalar::{Real, Scalar, fmax};
 use crate::view::{Mat, Vct};
 use rnp_math::{Complex, Float};
-use sweep::laqr5;
+pub(crate) use sweep::laqr5;
 
 /// Matrices up to this order are left to [`lahqr`].
-const NMIN: usize = 75;
+pub(crate) const NMIN: usize = 75;
 /// Below this order the multishift algorithm makes no sense at all.
 const NTINY: usize = 15;
 /// If early deflation takes away more than this percentage of the window, the next
 /// sweep is skipped.
-const NIBBLE: usize = 14;
+pub(crate) const NIBBLE: usize = 14;
 
 /// Number of shifts and size of the deflation window LAPACK recommends for an active
 /// block of order `n` (`IPARMQ` with `ISPEC` 15 and 13).
-fn recommended(n: usize) -> (usize, usize) {
+pub(crate) fn recommended(n: usize) -> (usize, usize) {
     let shifts = match n {
         0..30 => 2,
         30..60 => 4,
@@ -50,7 +50,8 @@ fn recommended(n: usize) -> (usize, usize) {
 }
 
 /// Work space that is kept between iterations.
-struct Work<T> {
+#[derive(Default)]
+pub(crate) struct Work<T> {
     t: Vec<T>,
     v: Vec<T>,
     u: Vec<T>,
@@ -130,7 +131,7 @@ pub(crate) fn lahqr<T: Scalar>(
 ///
 /// It calls itself for the deflation window and to compute shifts, but only once,
 /// so `nested` tells whether this is allowed (`xLAQR4` otherwise).
-fn laqr0<T: Scalar>(
+pub(crate) fn laqr0<T: Scalar>(
     nested: bool,
     want_t: bool,
     h: Mat<'_, T>,
@@ -300,7 +301,7 @@ fn laqr0<T: Scalar>(
 /// the Hessenberg form. Returns the number of eigenvalues that may serve as shifts and
 /// the number of those that have converged. The latter are stored in the last elements
 /// of `w` before `end`, preceded by the former.
-fn laqr3<T: Scalar>(
+pub(crate) fn laqr3<T: Scalar>(
     nested: bool,
     want_t: bool,
     h: Mat<'_, T>,

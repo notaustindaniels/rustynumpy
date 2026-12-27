@@ -31,6 +31,7 @@ jobs:
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
           . .venv/bin/activate
           python -m pip install pytest hypothesis
+          python -m pytest -q tools/tests/test_replay.py
           rustup toolchain install stable --profile minimal --component clippy
           cargo +stable clippy --no-deps --features replay -p rnp-linalg -- -D warnings
           cargo +stable clippy --no-deps --features as-numpy,replay -p rustynumpy-python -- -D warnings

@@ -458,6 +458,17 @@ See [the replay guide](docs/REPLAY.md).
   the actual COFF objects for both npyrandom and npymath. The Linux x86
   quick build also passed tests/capi/longdouble.py and both optimizer
   regression tests under Docker with the unmodified SciPy wheel.
+* [Linux 0068cd1](https://github.com/notaustindaniels/rustynumpy/actions/runs/52185308858)
+  reproduced the inputs of all 713,945 regular calls. Of these 707,162
+  matched exactly. The last 8,640 private LAPACK records now have Rust
+  adapters for the eigenvalue steps, symmetric and general solvers, SVD
+  and multishift drivers. All ran to completion on this Mac. The replay
+  reports discrepancies, including differences in the scaling and order
+  of eigenvectors. A Hermitian reduction now writes its real diagonal back.
+  See [REPLAY.md](docs/REPLAY.md) for how to read the counts.
+* [macOS 3566bf8](https://github.com/notaustindaniels/rustynumpy/actions/runs/52184134149)
+  matched all 8,860 matplotlib passes, one XPASS, 29 expected failures and
+  1,587 upstream skips.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

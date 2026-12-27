@@ -164,6 +164,26 @@ fn triangular<T: Scalar>(
     0
 }
 
+fn reflector<T: Scalar>(side: Side, v: Vct<'_, T>, tau: T, c: Mat<'_, T>, work: &mut [T]) {
+    use crate::blas::{gemv::gemv_v, level2::ger};
+    if tau == T::zero() {
+        return;
+    }
+    let (one, zero) = (T::one(), T::zero());
+    match side {
+        Side::Left => {
+            let w = Vct::new(&mut work[..c.cols()]);
+            gemv_v(Op::C, one, c, v, zero, w);
+            ger(-tau, v, w, true, c);
+        }
+        Side::Right => {
+            let w = Vct::new(&mut work[..c.rows()]);
+            gemv_v(Op::N, one, c, v, zero, w);
+            ger(-tau, w, v, true, c);
+        }
+    }
+}
+
 pub(super) fn apply<T: Native + Scalar<Real: Native>>(name: &str, a: &Args) -> Option<f64> {
     let n = |i| a.n(i);
     let buf = |i| a.buf::<T>(i);
@@ -220,7 +240,9 @@ pub(super) fn apply<T: Native + Scalar<Real: Native>>(name: &str, a: &Args) -> O
             let (side, m, p) = (a.side(0), n(1), n(2));
             let len = if side == Side::Left { m } else { p };
             let (inc, pos) = if name == "larf" { (n(4), 5) } else { (1, 4) };
-            hh::larf(
+            // The port's QR-specific LARF assumes v[0] = 1. The general
+            // routine also accepts unnormalized v. Use the full product.
+            reflector(
                 side,
                 buf(3).vector(len, inc),
                 a.get(pos),

@@ -60,3 +60,22 @@ def test_dtype_equivalence_classes(tmp_path):
     assert compare(tmp_path, left, right)[0] == {"kernel_match": 2}
     result, _ = compare(tmp_path, left, [left[0], {"spec": "i", "class": 1}])
     assert result["kernel_difference"] == 1
+
+
+def test_counts_missing_kernel_rows_separately_from_changed_values(tmp_path):
+    old = tmp_path / "a.gz"
+    new = tmp_path / "b.gz"
+    with gzip.open(old, "wt") as f:
+        f.write('{"x":1}\n{"x":2}\n{"x":3}\n')
+    with gzip.open(new, "wt") as f:
+        f.write('{"x":2}\n{"x":4}\n')
+    coverage = {}
+    log = []
+    counts = compare_topic(old, new, lambda *entry: log.append(entry), coverage)
+    assert counts == {"kernel_match": 1, "kernel_difference": 2, "unpaired_outputs": 1}
+    assert coverage["kernel_records"] == 3
+    assert coverage["kernel_outputs"] == 2
+    assert log == [
+        (0, "kernel_difference", None, {"same_position": {"x": ["1", "2"]}}),
+        (2, "kernel_difference", None, {}),
+    ]

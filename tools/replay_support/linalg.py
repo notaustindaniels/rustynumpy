@@ -29,6 +29,8 @@ def encode(value):
 
 
 def routine(name):
+    if name == "iparmq":
+        return "d", name
     if name.startswith("i") and name.endswith("amax"):
         return name[1], "iamax"
     if name in ("scasum", "dzasum"):
@@ -146,3 +148,148 @@ def run_blas(path, golden):
             yield row
 
     golden.write_records("math", "blas", records())
+
+
+def decode(encoded):
+    dtype, raw = encoded.split(":", 1)
+    if dtype not in ("f4", "f8", "c8", "c16"):
+        raise ValueError(dtype)
+    return np.frombuffer(base64.b64decode(raw, validate=True), "<" + dtype).copy()
+
+
+def multishift(path, golden):
+    """Use the recorded shifts, seeds, scales and sparse test inputs.
+
+    The generator searches for matrices by perturbing hundreds of provisional
+    examples. That search selects different matrices after a rounding change.
+    We already have the particular seeds chosen in the original recording.
+    """
+    import gzip
+    import json
+
+    module = runpy.run_path(str(path))
+    seeded, hessenberg, col = module["seeded"], module["hessenberg"], module["col"]
+    raw = golden.raw
+
+    def cases():
+        with gzip.open(golden.path("linalg", "lapack_multishift")) as stream:
+            yield from map(json.loads, stream)
+
+    def replay(r):
+        op, p, n = r["op"], r["type"], r["n"]
+        dt = TYPES[p]
+        result = {"op": op, "type": p, "n": n}
+        if op == "order":
+            routine, seed, kind = r["routine"], r["seed"], r["kind"]
+            a = seeded(p, seed, n, kind)
+            if routine != "geev":
+                a = hessenberg(a)
+            values = module["eigenvalues"](p, routine, a)
+            result.update(routine=routine, seed=seed, kind=kind, w=raw(values))
+        elif op == "laqr5":
+            lo, hi = r["ktop"], r["kbot"]
+            h = hessenberg(seeded(p, n, n, "plain"))
+            for i in (lo, hi):
+                if 0 < i < n:
+                    h[i, i - 1] = 0
+            s = decode(r["s"])
+            ns = len(s)
+            shifts = [s.copy()] if p in "cz" else [s.real.copy(), s.imag.copy()]
+            z = np.eye(n, dtype=dt, order="F")
+            v, u, wv, wh = [
+                np.zeros(k, dt) for k in (3 * ns, 4 * ns * ns, 2 * n * ns, 2 * n * ns)
+            ]
+            call(
+                p + "laqr5",
+                int(r["wantt"]),
+                1,
+                2,
+                n,
+                lo + 1,
+                hi,
+                ns,
+                *shifts,
+                h,
+                n,
+                1,
+                n,
+                z,
+                n,
+                v,
+                3,
+                u,
+                2 * ns,
+                n,
+                wv,
+                n,
+                n,
+                wh,
+                2 * ns,
+            )
+            result.update(
+                wantt=r["wantt"], ktop=lo, kbot=hi, s=raw(s), h=col(h), z=col(z)
+            )
+        elif op == "laqr3":
+            kind, nw = r["kind"], r["nw"]
+            h = hessenberg(seeded(p, n, n, kind))
+            z = np.eye(n, dtype=dt, order="F")
+            ns, nd = integers(1), integers(1)
+            parts = module["eigenvalue_arrays"](p, n)
+            work = np.zeros(80 * n, dt)
+            call(
+                p + "laqr3",
+                1,
+                1,
+                n,
+                1,
+                n,
+                nw,
+                h,
+                n,
+                1,
+                n,
+                z,
+                n,
+                ns,
+                nd,
+                *parts,
+                np.zeros(nw * nw, dt),
+                nw,
+                n,
+                np.zeros(nw * n, dt),
+                nw,
+                n,
+                np.zeros(nw * n, dt),
+                n,
+                work,
+                len(work),
+            )
+            result.update(kind=kind, nw=nw, shifts=int(ns[0]), deflated=int(nd[0]))
+        elif op == "sparse":
+            inputs = decode(r["h"]).reshape(-1, n, n)
+            forms, vectors = [], []
+            for original in inputs:
+                h = original.T.copy("F")
+                z, w, info = (
+                    np.eye(n, dtype=dt, order="F"),
+                    np.zeros(n, dt),
+                    integers(1),
+                )
+                call(p + "lahqr", 1, 1, n, 1, n, h, n, w, 1, n, z, n, info)
+                if info[0]:
+                    raise ValueError(f"LAHQR failed with info={info[0]}")
+                forms.append(np.triu(h).T)
+                vectors.append(z.T.copy())
+            result.update(
+                h=raw(inputs), t=raw(np.array(forms)), z=raw(np.array(vectors))
+            )
+        elif op == "scal":
+            x, alpha = decode(r["x"]), decode(r["alpha"])
+            y = x.copy()
+            call(p + "scal", n, alpha, y, r["inc"])
+            result.update(inc=r["inc"], alpha=raw(alpha), x=raw(x), y=raw(y))
+        else:
+            raise ValueError(op)
+        return result
+
+    golden.write_records("linalg", "lapack_multishift", (replay(r) for r in cases()))

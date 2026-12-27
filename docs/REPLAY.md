@@ -13,13 +13,18 @@ generated tree. Use a separate output directory for each implementation.
 ```sh
 git fetch --no-tags --depth=1 origin fb1ebaea404eac9e1474e0f8cf68f85e3011c38b
 python tools/replay_golden.py prepare
-python tools/dev.py build --features as-numpy,replay --package-dir build/port/numpy
+python tools/vendor_numpy.py --package numpy --output build/port/numpy
+python tools/dev.py build --profile release --features as-numpy,replay --package-dir build/port/numpy
 python tools/numpy_tests.py prepare --package numpy --directory build/port/numpy
 python tools/replay_golden.py run --port build/port
 ```
 
 Only this test build includes the `replay` feature. It makes private calendar
-and dtype metadata routines available to the drivers. The datetime conversions
+and dtype metadata routines and checked BLAS and LAPACK adapters available to
+the drivers. The private kernel calls take ILP64 arguments in column-major
+order. The adapter copies plain data into typed Rust storage, checks bounds
+and copies the results back. It does not use another NumPy or link OpenBLAS.
+The datetime conversions
 and ISO operations go through the public C slots used by other packages.
 
 Use `--driver testkit_selftest` for one driver, or `--reference` in place of
@@ -32,7 +37,10 @@ includes exception details, warnings, writes to arguments and result views.
 
 `summary.json` records the counts by topic. The compressed differences file
 lists topic, zero-based record number, classification, operation and changed
-fields. The complete new records and process logs are in separate directories.
+fields. For a kernel discrepancy, `same_position` compares the fields on
+that line for diagnosis only. A record can move to a different line.
+`coverage` reports both the recorded and generated row counts for regular
+and kernel calls separately. The complete new records and process logs are in separate directories.
 
 * `match` and `different` have exactly the recorded inputs.
 * `unmatched_input` indicates the driver did not recreate the recorded input.
@@ -41,6 +49,8 @@ fields. The complete new records and process logs are in separate directories.
   `kernel_difference` does not distinguish changed inputs from changed results.
 * `missing` counts every record without an adapter output. Crashes, timeouts
   and unexpected extra calls are visible even if other drivers completed.
+* `unpaired_outputs` counts surplus regular outputs and all kernel outputs
+  without an exact match. Do not add these to the total number of inputs.
 
 This is a stricter, byte-level comparison than the original branch's numerical
 tolerances. A nonzero exit means there are discrepancies or incomplete calls
@@ -68,3 +78,12 @@ the extension. Its NumPyOS_ascii_strtod vectors go through the Rust parser.
 The private complex fallback tests exercise rnp-math's msun kernels,
 including the floating-point flags. These can differ from the fallback
 built from the NumPy C source, even when the default Linux libm paths agree.
+
+The BLAS and LAPACK drivers include private building blocks that are not
+part of the Python or C interfaces. Some routines store only selected rows
+of a result or the result of a sequence of factorizations. In particular,
+compare spectra, vector signs, ordering and scaling before ascribing a
+matrix discrepancy to a kernel. For the multishift tests, use the saved
+matrices and shifts. A search for a seed that produces a given deflation
+pattern need not terminate on another machine. The rounding driver also
+records which instruction sets are available.

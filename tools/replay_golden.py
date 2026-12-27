@@ -91,10 +91,7 @@ def inventory(source):
 def drivers(source):
     for path in sorted(source.glob("tools/golden/gen_*.py")):
         name = path.stem.removeprefix("gen_")
-        if name in SPECIAL or (
-            name.startswith("lapack_")
-            and name not in {"lapack_util", "lapack_factor", "lapack_rounding"}
-        ):
+        if name in SPECIAL:
             continue
         if name in ("arith_levels", "arith_random"):
             for level in ("base", "v3", "v4"):
@@ -193,6 +190,8 @@ def worker(source, destination, port, adapter):
         from replay_support import linalg
 
         sys.modules["wheel_lapack"] = linalg
+        if adapter == "lapack_multishift":
+            return linalg.multishift(folder / "gen_lapack_multishift.py", golden)
         if adapter == "lapack_rounding":
             return linalg.run_rounding(folder / "gen_lapack_rounding.py", golden)
     if port and adapter == "pytext":
@@ -346,17 +345,29 @@ def rows(path, names):
             yield row
 
 
-def compare_topic(expected, observed, record):
+def fields(old, new):
+    return {
+        key: [short(old.get(key)), short(new.get(key))]
+        for key in sorted(old.keys() | new.keys())
+        if key not in old or key not in new or dump(old[key]) != dump(new[key])
+    }
+
+
+def compare_topic(expected, observed, record, coverage=None):
     """Return one classification per recorded call, irrespective of execution order."""
     exact = collections.Counter()
     inputs = collections.defaultdict(collections.deque)
-    extra = 0
+    # Keep schemas without an input key separate from ordinary calls.
+    # A compact checksum can cover a whole matrix or a sequence of steps.
+    kernels = {}
     names = {}
-    for row in rows(observed, names):
+    for index, row in enumerate(rows(observed, names)):
         if "op" in row and "args" in row:
             inputs[input_key(row)].append(row)
         else:
-            exact[dump(row)] += 1
+            key = dump(row)
+            exact[key] += 1
+            kernels[index] = key
     counts = collections.Counter()
     for index, old in enumerate(rows(expected, names)):
         change = {}
@@ -366,13 +377,7 @@ def compare_topic(expected, observed, record):
                 new = matches.popleft()
                 kind = "match" if dump(old) == dump(new) else "different"
                 if kind == "different":
-                    for key in sorted(old.keys() | new.keys()):
-                        if (
-                            key not in old
-                            or key not in new
-                            or dump(old[key]) != dump(new[key])
-                        ):
-                            change[key] = [short(old.get(key)), short(new.get(key))]
+                    change = fields(old, new)
             else:
                 kind = "unmatched_input"
         else:
@@ -384,10 +389,23 @@ def compare_topic(expected, observed, record):
                 kind = "kernel_match"
             else:
                 kind = "kernel_difference"
+                if index in kernels:
+                    # A diagnostic hint, not an assertion of equal inputs.
+                    change["same_position"] = fields(old, json.loads(kernels[index]))
         counts[kind] += 1
         if kind not in ("match", "kernel_match"):
             record(index, kind, old.get("op", old.get("f")), change)
-    extra += sum(map(len, inputs.values())) + sum(exact.values())
+    surplus = sum(map(len, inputs.values()))
+    if coverage is not None:
+        coverage.update(
+            regular_records=counts["match"]
+            + counts["different"]
+            + counts["unmatched_input"],
+            regular_outputs=counts["match"] + counts["different"] + surplus,
+            kernel_records=counts["kernel_match"] + counts["kernel_difference"],
+            kernel_outputs=len(kernels),
+        )
+    extra = surplus + sum(exact.values())
     if extra:
         counts["unpaired_outputs"] = extra
     return dict(counts)
@@ -396,6 +414,7 @@ def compare_topic(expected, observed, record):
 def compare(source, out, counts, runs):
     totals = collections.Counter()
     topics = {}
+    coverage = {}
     with gzip.open(
         out / "differences.jsonl.gz", "wt", compresslevel=3, encoding="utf-8"
     ) as log:
@@ -407,9 +426,11 @@ def compare(source, out, counts, runs):
             def record(index, kind, op, change, topic=topic):
                 log.write(dump([topic, index, kind, op, change]) + "\n")
 
-            result = (
-                compare_topic(old, new, record) if new.is_file() else {"missing": n}
-            )
+            if new.is_file():
+                coverage[topic] = {}
+                result = compare_topic(old, new, record, coverage[topic])
+            else:
+                result = {"missing": n}
             if sum(result.values()) - result.get("unpaired_outputs", 0) != n:
                 raise RuntimeError(f"lost records for {topic}")
             totals.update(result)
@@ -419,6 +440,7 @@ def compare(source, out, counts, runs):
         "count": sum(counts.values()),
         "totals": dict(totals),
         "topics": topics,
+        "coverage": coverage,
         "runs": runs,
         "python": sys.version,
         "platform": platform.platform(),

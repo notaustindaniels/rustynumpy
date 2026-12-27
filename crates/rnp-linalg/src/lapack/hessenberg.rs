@@ -17,15 +17,20 @@ pub(crate) struct Balance<R> {
     pub lo: usize,
     pub hi: usize,
     /// Scale factors of rows and columns `lo..hi`.
-    scale: Vec<R>,
+    pub(crate) scale: Vec<R>,
     /// For the others, the index each of them was exchanged with.
-    swaps: Vec<usize>,
+    pub(crate) swaps: Vec<usize>,
 }
 
 /// Balances a matrix: permutes it so that isolated eigenvalues come first or last,
 /// then scales rows and columns by powers of two to make their norms similar
 /// (`xGEBAL` with `JOB = 'B'`, in the version of LAPACK 3.12).
 pub(crate) fn gebal<T: Scalar>(a: Mat<'_, T>) -> Balance<T::Real> {
+    balance(a, true, true)
+}
+
+/// The permutation and scaling stages are separately selectable by xGEBAL.
+pub(crate) fn balance<T: Scalar>(a: Mat<'_, T>, permute: bool, rescale: bool) -> Balance<T::Real> {
     let n = a.rows();
     let (zero, one, two) = (T::Real::ZERO, T::Real::ONE, T::Real::TWO);
     let mut swaps: Vec<usize> = (0..n).collect();
@@ -42,7 +47,7 @@ pub(crate) fn gebal<T: Scalar>(a: Mat<'_, T>) -> Balance<T::Real> {
         }
     };
     // Move rows that isolate an eigenvalue to the bottom.
-    let mut again = n > 0;
+    let mut again = permute && n > 0;
     while again {
         again = false;
         for i in (0..hi).rev() {
@@ -63,7 +68,7 @@ pub(crate) fn gebal<T: Scalar>(a: Mat<'_, T>) -> Balance<T::Real> {
         }
     }
     // Move columns that isolate an eigenvalue to the left.
-    again = n > 0;
+    again = permute && n > 0;
     while again {
         again = false;
         // The range does not follow `lo`.
@@ -85,7 +90,7 @@ pub(crate) fn gebal<T: Scalar>(a: Mat<'_, T>) -> Balance<T::Real> {
     let big2 = one / small2;
     let max3 = |a, b, c| fmax(fmax(a, b), c);
     let min3 = |a, b, c| fmin(fmin(a, b), c);
-    let mut again = true;
+    let mut again = rescale;
     while again {
         again = false;
         for i in lo..hi {
@@ -240,7 +245,13 @@ pub(crate) fn gehrd<T: Scalar>(a: Mat<'_, T>, lo: usize, hi: usize, tau: &mut [T
 /// Reduces the first `y.cols()` columns of `A` so that elements below row `k` of the
 /// first one, and so on, vanish, and returns the block reflector `T` and `Y = A * V *
 /// T` (`xLAHR2`).
-fn lahr2<T: Scalar>(a: Mat<'_, T>, k: usize, tau: &mut [T], t: Mat<'_, T>, y: Mat<'_, T>) {
+pub(crate) fn lahr2<T: Scalar>(
+    a: Mat<'_, T>,
+    k: usize,
+    tau: &mut [T],
+    t: Mat<'_, T>,
+    y: Mat<'_, T>,
+) {
     let (n, nb) = (a.rows(), y.cols());
     let (zero, one, minus) = (T::zero(), T::one(), -T::one());
     let mut w = [zero; NB];

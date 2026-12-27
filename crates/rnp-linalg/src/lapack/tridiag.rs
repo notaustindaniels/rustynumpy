@@ -47,7 +47,7 @@ pub(crate) fn hetrd<T: Scalar>(a: Mat<'_, T>, d: &mut [T::Real], e: &mut [T::Rea
 
 /// Reduces the first `w.cols()` columns of `A` and returns in `W` what is needed
 /// to update the rest, `A -= V * W^H + W * V^H` (`xLATRD`).
-fn latrd<T: Scalar>(a: Mat<'_, T>, e: &mut [T::Real], tau: &mut [T], w: Mat<'_, T>) {
+pub(crate) fn latrd<T: Scalar>(a: Mat<'_, T>, e: &mut [T::Real], tau: &mut [T], w: Mat<'_, T>) {
     let n = a.rows();
     let (zero, one) = (T::zero(), T::one());
     let mut row = [T::zero(); NB];
@@ -94,7 +94,7 @@ fn finish_update<T: Scalar>(tau: T, v: Vct<'_, T>, w: Vct<'_, T>) {
 }
 
 /// The unblocked reduction (`xHETD2`).
-fn hetd2<T: Scalar>(a: Mat<'_, T>, d: &mut [T::Real], e: &mut [T::Real], tau: &mut [T]) {
+pub(crate) fn hetd2<T: Scalar>(a: Mat<'_, T>, d: &mut [T::Real], e: &mut [T::Real], tau: &mut [T]) {
     let n = a.rows();
     if n == 0 {
         return;
@@ -124,6 +124,14 @@ fn hetd2<T: Scalar>(a: Mat<'_, T>, d: &mut [T::Real], e: &mut [T::Real], tau: &m
         }
         a.set(i + 1, i, T::from_real(beta));
         d[i] = a.at(i, i).re();
+        // xHETD2 also writes the real diagonal back to A. A reflector
+        // with zero tau leaves the next diagonal untouched by HER2.
+        if T::COMPLEX {
+            a.set(i, i, T::from_real(d[i]));
+        }
     }
     d[n - 1] = a.at(n - 1, n - 1).re();
+    if T::COMPLEX {
+        a.set(n - 1, n - 1, T::from_real(d[n - 1]));
+    }
 }
