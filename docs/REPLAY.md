@@ -35,6 +35,7 @@ For regular calls the input key includes the operation, positional and
 keyword arguments, buffers, aliasing, alignment and strides. The output
 includes exception details, warnings, writes to arguments and result views.
 
+`summary.md` gives an overview in the job summary.
 `summary.json` records the counts by topic. The compressed differences file
 lists topic, zero-based record number, classification, operation and changed
 fields. For a kernel discrepancy, `same_position` compares the fields on

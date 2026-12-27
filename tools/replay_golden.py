@@ -404,6 +404,44 @@ def compare_topic(expected, observed, record, coverage=None):
     return dict(counts)
 
 
+def markdown(summary):
+    """Report original records separately from excess outputs of the drivers."""
+    totals = collections.Counter(summary["totals"])
+    runs = summary["runs"]
+    failures = sum(bool(v["returncode"]) for v in runs.values())
+    lines = [
+        "## NumPy 2.5.3 replay",
+        "",
+        (
+            f"{summary['count']:,} records in {len(summary['topics']):,} files. "
+            f"{failures} of {len(runs)} drivers failed."
+        ),
+        "",
+        "| Recorded rows | Matched | Different | Unmatched input |",
+        "| --- | ---: | ---: | ---: |",
+        (
+            f"| Calls | {totals['match']:,} | {totals['different']:,} "
+            f"| {totals['unmatched_input']:,} |"
+        ),
+        (
+            f"| Kernel results | {totals['kernel_match']:,} "
+            f"| {totals['kernel_difference']:,} | — |"
+        ),
+        "",
+        (
+            f"{totals['missing']:,} records lacked an output file. "
+            f"{totals['unpaired_outputs']:,} unpaired generated rows are counted separately."
+        ),
+        "",
+        (
+            "See `summary.json` for counts by topic and `differences.jsonl.gz` "
+            "for the full comparison."
+        ),
+        "",
+    ]
+    return "\n".join(lines)
+
+
 def compare(source, out, counts, runs):
     totals = collections.Counter()
     topics = {}
@@ -441,6 +479,7 @@ def compare(source, out, counts, runs):
     (out / "summary.json").write_text(
         json.dumps(summary, indent=2) + "\n", encoding="utf-8"
     )
+    (out / "summary.md").write_text(markdown(summary), encoding="utf-8")
     print(dump(totals), flush=True)
     return bool(
         set(totals) - {"match", "kernel_match"}

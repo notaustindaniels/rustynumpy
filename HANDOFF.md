@@ -526,6 +526,10 @@ See [the replay guide](docs/REPLAY.md).
   now also retain the outer alignment of a record when its size is
   unchanged. Both C header checks and 4,006/4,006 dtype_fuzz records
   passed on this Mac.
+* Replay runs write a Markdown summary for Actions as well as the
+  complete JSON comparison. Six replay unit tests passed. The command
+  still fails on any discrepancy. Surplus generated rows are separate
+  from the original corpus.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

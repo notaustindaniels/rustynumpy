@@ -3,7 +3,7 @@
 import gzip
 import json
 
-from replay_golden import compare_topic
+from replay_golden import compare_topic, markdown
 
 
 def compare(tmp_path, expected, actual):
@@ -79,3 +79,25 @@ def test_counts_missing_kernel_rows_separately_from_changed_values(tmp_path):
         (0, "kernel_difference", None, {"same_position": {"x": ["1", "2"]}}),
         (2, "kernel_difference", None, {}),
     ]
+
+
+def test_summary_separates_excess_output_from_recorded_calls():
+    text = markdown(
+        {
+            "count": 12,
+            "topics": {"a": {}, "b": {}},
+            "totals": {
+                "match": 3,
+                "different": 1,
+                "kernel_match": 4,
+                "kernel_difference": 2,
+                "missing": 2,
+                "unpaired_outputs": 5,
+            },
+            "runs": {"driver": {"returncode": 1}},
+        }
+    )
+    assert "12 records in 2 files" in text and "1 of 1 drivers failed" in text
+    assert "| Calls | 3 | 1 | 0 |" in text
+    assert "| Kernel results | 4 | 2 |" in text
+    assert "2 records lacked" in text and "5 unpaired" in text

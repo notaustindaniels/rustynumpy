@@ -40,6 +40,12 @@ jobs:
           python tools/numpy_tests.py prepare --package numpy --directory build/port/numpy
       - name: Replay and compare recorded inputs and outputs
         run: python -u tools/replay_golden.py run --port build/port
+      - name: Show recorded and generated row counts
+        if: ${{ !cancelled() }}
+        run: |
+          if test -f build/replay/summary.md; then
+            cat build/replay/summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Keep counts, differences and driver diagnostics
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
