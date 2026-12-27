@@ -1,8 +1,8 @@
 //! `np.random`: random numbers.
 
 use np::random::{
-    Choice, Draw, ExponentialMethod, Generator, MultivariateHypergeometric, SampleMethod,
-    default_rng,
+    CheckValid, Choice, CovarianceMethod, Draw, ExponentialMethod, Generator,
+    MultivariateHypergeometric, MultivariateNormal, SampleMethod, default_rng,
 };
 use rustynumpy as np;
 
@@ -1000,5 +1000,85 @@ fn vectors() {
     t.fails(
         "rng.multivariate_hypergeometric([10**9], 1)",
         rng.multivariate_hypergeometric([1_000_000_000], 1, ()),
+    );
+}
+
+#[test]
+fn multivariate_normal() {
+    let t = test!(multivariate_normal);
+    let mut rng = generator();
+    let mean = t.given("mean = np.array([1.0, -2.0, 30.0])");
+    let cov = t.given("cov = np.array([[2, 0.5, 0], [0.5, 1, 0.25], [0, 0.25, 4]])");
+    let with = |method| MultivariateNormal::new().size(4).method(method);
+    t.check_close(
+        "rng.multivariate_normal(mean, cov)",
+        rng.multivariate_normal(&mean, &cov, ()),
+    );
+    t.check_close(
+        "rng.multivariate_normal(mean, cov, 5)",
+        rng.multivariate_normal(&mean, &cov, 5),
+    );
+    t.check_close(
+        "rng.multivariate_normal(mean, cov, (2, 3))",
+        rng.multivariate_normal(&mean, &cov, (2, 3)),
+    );
+    t.check_close(
+        "rng.multivariate_normal(mean, cov, (2, 0))",
+        rng.multivariate_normal(&mean, &cov, (2, 0)),
+    );
+    t.check_close(
+        "rng.multivariate_normal(mean, cov, 4, method='eigh')",
+        rng.multivariate_normal(&mean, &cov, with(CovarianceMethod::Eigh)),
+    );
+    t.check_close(
+        "rng.multivariate_normal(mean, cov, 4, method='cholesky')",
+        rng.multivariate_normal(&mean, &cov, with(CovarianceMethod::Cholesky)),
+    );
+    t.check_close(
+        "rng.multivariate_normal([1, 2], [[4, 1], [1, 9]], 4, method='svd')",
+        rng.multivariate_normal([1, 2], [[4, 1], [1, 9]], with(CovarianceMethod::Svd)),
+    );
+    t.check("rng.random()", rng.random(()));
+
+    let raise = || MultivariateNormal::new().check_valid(CheckValid::Raise);
+    let wrong = [[1.0, 2.0], [2.0, 1.0]];
+    t.fails(
+        "rng.multivariate_normal([0, 0], [[1.0, 2.0], [2.0, 1.0]], check_valid='raise')",
+        rng.multivariate_normal([0, 0], wrong, raise()),
+    );
+    t.fails(
+        "rng.multivariate_normal([0, 0], [[1.0, 2.0], [2.0, 1.0]], check_valid='raise', method='eigh')",
+        rng.multivariate_normal([0, 0], wrong, raise().method(CovarianceMethod::Eigh)),
+    );
+    t.fails(
+        "rng.multivariate_normal([0, 0], [[1.0, 2.0], [2.0, 1.0]], method='cholesky')",
+        rng.multivariate_normal(
+            [0, 0],
+            wrong,
+            MultivariateNormal::new().method(CovarianceMethod::Cholesky),
+        ),
+    );
+    let ignore = MultivariateNormal::new()
+        .size(3)
+        .check_valid(CheckValid::Ignore);
+    t.check_close(
+        "rng.multivariate_normal([0, 0], [[1.0, 2.0], [2.0, 1.0]], 3, 'ignore', method='eigh')",
+        rng.multivariate_normal([0, 0], wrong, ignore.method(CovarianceMethod::Eigh)),
+    );
+    t.fails(
+        "rng.multivariate_normal([[0]], [[1]])",
+        rng.multivariate_normal([[0]], [[1]], ()),
+    );
+    t.fails(
+        "rng.multivariate_normal([0], [1])",
+        rng.multivariate_normal([0], [1], ()),
+    );
+    t.fails(
+        "rng.multivariate_normal([0], [[1, 0], [0, 1]])",
+        rng.multivariate_normal([0], [[1, 0], [0, 1]], ()),
+    );
+    t.fails(
+        "rng.multivariate_normal([0], [[1j]])",
+        rng.multivariate_normal([0], [[np::complex128::new(0.0, 1.0)]], ()),
     );
 }

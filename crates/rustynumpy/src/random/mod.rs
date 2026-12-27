@@ -27,6 +27,7 @@ mod draw;
 mod generator;
 mod integers;
 mod multivariate;
+mod multivariate_normal;
 mod random_state;
 mod sampling;
 mod seeds;
@@ -40,14 +41,15 @@ pub use draw::{Draw, Drawn, ExponentialMethod, IntoDraw, Outcome, Parameter, Rea
 pub use generator::{Generator, default_rng};
 pub use integers::IntegerRange;
 pub use multivariate::{MultivariateHypergeometric, SampleMethod};
+pub use multivariate_normal::{CheckValid, CovarianceMethod, MultivariateNormal};
 pub use random_state::{
     LegacyState, RandomState, beta, binomial, bytes, chisquare, choice, dirichlet, exponential, f,
     gamma, geometric, get_bit_generator, get_state, gumbel, hypergeometric, laplace, logistic,
-    lognormal, logseries, multinomial, negative_binomial, noncentral_chisquare, noncentral_f,
-    normal, pareto, permutation, poisson, power, rand, randint, randn, random, random_integers,
-    random_sample, ranf, rayleigh, sample, seed, set_bit_generator, set_state, shuffle,
-    standard_cauchy, standard_exponential, standard_gamma, standard_normal, standard_t, triangular,
-    uniform, vonmises, wald, weibull, zipf,
+    lognormal, logseries, multinomial, multivariate_normal, negative_binomial,
+    noncentral_chisquare, noncentral_f, normal, pareto, permutation, poisson, power, rand, randint,
+    randn, random, random_integers, random_sample, ranf, rayleigh, sample, seed, set_bit_generator,
+    set_state, shuffle, standard_cauchy, standard_exponential, standard_gamma, standard_normal,
+    standard_t, triangular, uniform, vonmises, wald, weibull, zipf,
 };
 pub use sampling::{Choice, Shuffle};
 pub use seeds::{LegacySeed, Seed, SeedSequence};

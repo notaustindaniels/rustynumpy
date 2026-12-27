@@ -13,10 +13,12 @@ use super::kernel::legacy::{
     self, AugBitGen, legacy_random_binomial, legacy_random_hypergeometric,
 };
 use super::kernel::legacy_dirichlet;
+use super::multivariate_normal::{self, MultivariateNormal};
 use super::sampling::{Choice, Shuffle};
 use super::seeds::LegacySeedKind;
 use super::{BitGenerator, BitGeneratorState, LegacySeed, MT19937, Parameter, SeedSequence};
 use super::{distributions, generator, multivariate, sampling};
+use crate::args::options::unexpected;
 use crate::args::{Integer, IntoInteger};
 use crate::error::Result;
 use crate::warnings::{WarningKind, warn};
@@ -498,6 +500,25 @@ methods! {
     fn multinomial<N: Integer, P: ArrayLike, S: Size>(self, n: N, pvals: P, size: S) -> Array {
         let RandomState { bits, binomial } = self;
         Ok(multivariate::legacy_multinomial(&mut bits.bit_generator, binomial, n, &pvals.asarray(), size)?)
+    }
+
+    /// `state.multivariate_normal(mean, cov, size, check_valid, tol)`: like
+    /// [`Generator::multivariate_normal`](super::Generator::multivariate_normal), with other numbers
+    /// and without the option `method`.
+    ///
+    /// # Errors
+    /// If the shapes do not fit together, or the matrix cannot be factorized.
+    fn multivariate_normal<A: ArrayLike, B: ArrayLike, O: Into<MultivariateNormal>>(
+        self, mean: A, cov: B, options: O
+    ) -> Array {
+        let options = options.into();
+        if options.method.is_some() {
+            return Err(unexpected("multivariate_normal", "method"))?;
+        }
+        let (mean, cov) = (mean.asarray(), cov.asarray());
+        multivariate_normal::multivariate_normal(&mean, &cov, &options, true, |shape| {
+            self.standard_normal(shape)
+        })
     }
 
     /// `state.dirichlet(alpha, size)`: like [`Generator::dirichlet`](super::Generator::dirichlet),

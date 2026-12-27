@@ -138,6 +138,17 @@ fn old_functions_for_random_numbers() {
     );
 }
 
+#[test]
+fn covariance_that_is_not_valid() {
+    let text = "RuntimeWarning: covariance is not symmetric positive-semidefinite.";
+    let cov = [[1.0, 2.0], [2.0, 1.0]];
+    let mut rng = np::random::default_rng(1).unwrap();
+    assert_eq!(
+        warnings(|| rng.multivariate_normal([0, 0], cov, ())),
+        [text]
+    );
+}
+
 /// The settings are those of a thread.
 #[test]
 fn settings_of_other_threads() {

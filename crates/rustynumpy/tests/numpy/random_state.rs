@@ -1,6 +1,8 @@
 //! `np.random.RandomState`, and the functions of `np.random`.
 
-use np::random::{Choice, Draw, PCG64, RandomState};
+use np::random::{
+    CheckValid, Choice, CovarianceMethod, Draw, MultivariateNormal, PCG64, RandomState,
+};
 use rustynumpy as np;
 
 #[test]
@@ -532,6 +534,36 @@ fn legacy_seeds() {
         state.randn(3),
     );
     t.fails("s.seed(3)", state.seed(3));
+}
+
+#[test]
+fn legacy_multivariate_normal() {
+    let t = test!(legacy_multivariate_normal);
+    let mut state = RandomState::new(7).unwrap();
+    let cov = t.given("cov = np.array([[2, 0.5, 0], [0.5, 1, 0.25], [0, 0.25, 4]])");
+    t.check_close(
+        "(s := np.random.RandomState(7)).multivariate_normal([1, -2, 30], cov)",
+        state.multivariate_normal([1, -2, 30], &cov, ()),
+    );
+    t.check_close(
+        "s.multivariate_normal([1, -2, 30], cov, (2, 3))",
+        state.multivariate_normal([1, -2, 30], &cov, (2, 3)),
+    );
+    t.check("s.standard_normal()", state.standard_normal(()));
+    let raise = MultivariateNormal::new().check_valid(CheckValid::Raise);
+    t.fails(
+        "s.multivariate_normal([0, 0], [[1, 2], [2, 1]], check_valid='raise')",
+        state.multivariate_normal([0, 0], [[1, 2], [2, 1]], raise),
+    );
+    t.fails(
+        "s.multivariate_normal([0, 0], [[1, 2]])",
+        state.multivariate_normal([0, 0], [[1, 2]], ()),
+    );
+    let svd = MultivariateNormal::new().method(CovarianceMethod::Svd);
+    t.fails(
+        "s.multivariate_normal([0], [[1]], method='svd')",
+        state.multivariate_normal([0], [[1]], svd),
+    );
 }
 
 /// The only test that uses the functions of the module, since all threads have the same state.

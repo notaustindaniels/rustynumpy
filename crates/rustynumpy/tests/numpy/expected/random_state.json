@@ -214,6 +214,15 @@
     "(s := np.random.RandomState(np.random.PCG64(5))).randn(3)": {"dtype":"<f8","shape":[3],"data":[0.537153394137919,0.5320287573855115,-1.833954079467269]},
     "s.seed(3)": {"error":"TypeError","message":"can only re-seed a MT19937 BitGenerator"}
   },
+  "legacy_multivariate_normal": {
+    "cov = np.array([[2, 0.5, 0], [0.5, 1, 0.25], [0, 0.25, 4]])": {"dtype":"<f8","shape":[3,3],"data":[2.0,0.5,0.0,0.5,1.0,0.25,0.0,0.25,4.0]},
+    "(s := np.random.RandomState(7)).multivariate_normal([1, -2, 30], cov)": {"dtype":"<f8","shape":[3],"data":[1.7231282230748528,-1.4766003045582656,33.34293212289209]},
+    "s.multivariate_normal([1, -2, 30], cov, (2, 3))": {"dtype":"<f8","shape":[2,3,3],"data":[2.1019815070669057,-1.4932875478444396,30.75322062814014,3.7491122846417104,-1.8534770289496243,29.926908484488397,1.8278661138563357,-1.4095962069077146,31.14037830202537,1.2999300737019448,-1.5702831032015898,30.97384206827376,0.2172848700478679,-2.6592236130222497,27.14777834180646,3.657746718032517,-2.447769695482207,30.534486670654275]},
+    "s.standard_normal()": {"float":0.15433553545635803},
+    "s.multivariate_normal([0, 0], [[1, 2], [2, 1]], check_valid='raise')": {"error":"ValueError","message":"covariance is not symmetric positive-semidefinite."},
+    "s.multivariate_normal([0, 0], [[1, 2]])": {"error":"ValueError","message":"cov must be 2 dimensional and square"},
+    "s.multivariate_normal([0], [[1]], method='svd')": {"error":"TypeError","message":"multivariate_normal() got an unexpected keyword argument 'method'"}
+  },
   "module": {
     "np.random.seed(1234)": null,
     "np.random.rand(3)": {"dtype":"<f8","shape":[3],"data":[0.1915194503788923,0.6221087710398319,0.4377277390071145]},

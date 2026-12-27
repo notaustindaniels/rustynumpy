@@ -41,7 +41,7 @@ pub enum SampleMethod {
 }
 
 /// The shape of an array of vectors of the length `n`.
-fn with_axis(size: Option<Dims>, n: usize) -> Dims {
+pub(super) fn with_axis(size: Option<Dims>, n: usize) -> Dims {
     let mut shape = size.unwrap_or_default();
     shape.push(n as isize);
     shape

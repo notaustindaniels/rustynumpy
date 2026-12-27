@@ -405,5 +405,25 @@
     "rng.multivariate_hypergeometric([1, -2], 1)": {"error":"ValueError","message":"colors must be a one-dimensional sequence of nonnegative integers not exceeding 9223372036854775807."},
     "rng.multivariate_hypergeometric([1.5], 1)": {"error":"ValueError","message":"colors must be a one-dimensional sequence of nonnegative integers not exceeding 9223372036854775807."},
     "rng.multivariate_hypergeometric([10**9], 1)": {"error":"ValueError","message":"When method is \"marginals\", sum(colors) must be less than 1000000000."}
+  },
+  "multivariate_normal": {
+    "mean = np.array([1.0, -2.0, 30.0])": {"dtype":"<f8","shape":[3],"data":[1.0,-2.0,30.0]},
+    "cov = np.array([[2, 0.5, 0], [0.5, 1, 0.25], [0, 0.25, 4]])": {"dtype":"<f8","shape":[3,3],"data":[2.0,0.5,0.0,0.5,1.0,0.25,0.0,0.25,4.0]},
+    "rng.multivariate_normal(mean, cov)": {"dtype":"<f8","shape":[3],"data":[-1.0863780946984,-2.2389227677745596,27.1985594719308]},
+    "rng.multivariate_normal(mean, cov, 5)": {"dtype":"<f8","shape":[5,3],"data":[0.8461926995499671,-1.400082392817109,29.429736976101033,0.17018802411041978,-2.88983127367184,27.340710489047716,-1.986475064010242,-4.428180728474498,26.341525013606642,-0.42714443837696137,-2.2520602202538402,28.523331333561252,-0.504133642805092,-1.4262422608342362,29.86041088407948]},
+    "rng.multivariate_normal(mean, cov, (2, 3))": {"dtype":"<f8","shape":[2,3,3],"data":[-0.4580119068563755,-3.75349147312101,31.34174949995228,-0.7923530165651687,-1.2339166685506036,29.36877495542998,-0.07092873642198083,-1.1838402076540873,29.633960565519324,-0.5028531951520998,-5.101955274380794,30.13520973440588,-0.4241301251344525,-1.5460968591057989,31.55628131095183,3.0688618609545206,-1.8645853684473779,27.509327197638914]},
+    "rng.multivariate_normal(mean, cov, (2, 0))": {"dtype":"<f8","shape":[2,0,3],"data":[]},
+    "rng.multivariate_normal(mean, cov, 4, method='eigh')": {"dtype":"<f8","shape":[4,3],"data":[0.29249298793656253,-3.1893329713835605,27.64402267410374,1.5099464969327858,-2.0582872633080154,29.730785952457282,1.291611671424007,-3.0962032343890007,29.95516575346061,0.8758280890140768,-0.7907871959595281,32.610386927417935]},
+    "rng.multivariate_normal(mean, cov, 4, method='cholesky')": {"dtype":"<f8","shape":[4,3],"data":[1.086470703722296,-1.912047789573075,30.87848308439924,1.3924211551263512,-1.4058890213867818,31.205530373185724,1.8744789772249364,-2.52505099004512,30.38220271017893,-1.2665623280749023,-2.31707312899572,27.570687903261046]},
+    "rng.multivariate_normal([1, 2], [[4, 1], [1, 9]], 4, method='svd')": {"dtype":"<f8","shape":[4,2],"data":[1.867440431238959,1.6128876913260524,0.949369317124176,0.728831782758603,-1.5831034579130394,-2.567558386050994,-0.8175061474638123,4.47518563310147]},
+    "rng.random()": {"float":0.8384826524669448},
+    "rng.multivariate_normal([0, 0], [[1.0, 2.0], [2.0, 1.0]], check_valid='raise')": {"error":"ValueError","message":"covariance is not symmetric positive-semidefinite."},
+    "rng.multivariate_normal([0, 0], [[1.0, 2.0], [2.0, 1.0]], check_valid='raise', method='eigh')": {"error":"ValueError","message":"covariance is not symmetric positive-semidefinite."},
+    "rng.multivariate_normal([0, 0], [[1.0, 2.0], [2.0, 1.0]], method='cholesky')": {"error":"LinAlgError","message":"Matrix is not positive definite"},
+    "rng.multivariate_normal([0, 0], [[1.0, 2.0], [2.0, 1.0]], 3, 'ignore', method='eigh')": {"dtype":"<f8","shape":[3,2],"data":[2.114797752076698,1.8581565416644177,-0.7747351996295455,-1.2235951937714282,-0.5472532722299673,-0.0005479829681248557]},
+    "rng.multivariate_normal([[0]], [[1]])": {"error":"ValueError","message":"mean must be 1 dimensional"},
+    "rng.multivariate_normal([0], [1])": {"error":"ValueError","message":"cov must be 2 dimensional and square"},
+    "rng.multivariate_normal([0], [[1, 0], [0, 1]])": {"error":"ValueError","message":"mean and cov must have same length"},
+    "rng.multivariate_normal([0], [[1j]])": {"error":"TypeError","message":"mean and cov must not be complex"}
   }
 }
