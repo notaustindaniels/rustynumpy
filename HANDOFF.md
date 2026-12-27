@@ -424,6 +424,13 @@ See [the replay guide](docs/REPLAY.md).
   4,022 parse records and 4,514 format records matched the Linux recording.
   The nine remaining format cases use daylight saving past year 3000.
   All nine matched a direct C API call to NumPy 2.5.3 on the same Mac.
+* The [second x86 replay](https://github.com/notaustindaniels/rustynumpy/actions/runs/52183647324)
+  at b8bd2b8 compared 707,121 matching regular calls and 116,769 matching
+  kernel records, with 72 unmatched regular inputs and 15,463 BLAS/LAPACK
+  records still to run. The new feature-gated ILP64 adapter uses checked
+  copies and the Rust matrix kernels. All 948 BLAS records ran on the Mac
+  (385 byte-identical to Linux). A differing record can include an entire
+  matrix or a changed input, so check numerical differences separately.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

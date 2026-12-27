@@ -22,7 +22,7 @@ static-libs = []
 # Build a package that calls itself `numpy`, for running unmodified programs.
 as-numpy = []
 # Test-only access to kernels with no public C entry point.
-replay = []
+replay = ["rustynumpy-core/replay"]
 
 [dependencies]
 rustynumpy-core.workspace = true

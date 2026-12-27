@@ -31,6 +31,9 @@
 
 pub mod blas;
 pub mod lapack;
+#[cfg(feature = "replay")]
+#[doc(hidden)]
+pub mod replay;
 pub mod scalar;
 pub mod umath;
 pub mod view;

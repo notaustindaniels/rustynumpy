@@ -37,7 +37,6 @@ SPECIAL = {
     "unicode_printable",
     "unicode_tables",
     "ufunc_table",
-    "blas",
 }
 KEYS = ("op", "args", "kw", "bufs")
 
@@ -183,6 +182,10 @@ def worker(source, destination, port, adapter):
 
     golden._write = capture
     arguments.bind(golden)
+    if port and adapter == "blas":
+        from replay_support import linalg
+
+        return linalg.run_blas(folder / "gen_blas.py", golden)
     if port and adapter == "pytext":
         from replay_support.text_math import bind_text
 

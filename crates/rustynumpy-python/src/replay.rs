@@ -196,6 +196,36 @@ fn complex_fallback<'py>(
     Ok((PyBytes::new(py, &result), PyBytes::new(py, &flags)))
 }
 
+#[pyo3::pyfunction]
+fn linear_algebra<'py>(
+    py: Python<'py>,
+    kind: u8,
+    name: &str,
+    arguments: Vec<Bound<'py, PyBytes>>,
+) -> PyResult<(f64, Vec<Bound<'py, PyBytes>>)> {
+    use rustynumpy_core::linalg_kernels::replay;
+    let buffers = arguments.iter().map(|v| v.as_bytes().to_vec()).collect();
+    let (value, arrays) = replay::run(kind, name, buffers).ok_or_else(|| {
+        pyo3::exceptions::PyNotImplementedError::new_err(format!(
+            "no adapter for {}{name}",
+            char::from(kind)
+        ))
+    })?;
+    Ok((value, arrays.iter().map(|b| PyBytes::new(py, b)).collect()))
+}
+
+#[pyo3::pyfunction]
+fn simd_level(level: u8) -> PyResult<u8> {
+    use rustynumpy_core::linalg_kernels::blas::{SimdLevel, set_simd_level};
+    let level = match level {
+        1 => SimdLevel::Portable,
+        2 => SimdLevel::Avx2,
+        3 => SimdLevel::Avx512,
+        _ => return Err(PyValueError::new_err("unknown SIMD level")),
+    };
+    Ok(set_simd_level(level) as u8)
+}
+
 pub fn create(py: Python<'_>) -> PyResult<Bound<'_, PyModule>> {
     let m = PyModule::new(py, full_name!("._rust._replay"))?;
     macro_rules! add {
@@ -212,7 +242,9 @@ pub fn create(py: Python<'_>) -> PyResult<Bound<'_, PyModule>> {
         calendar_count,
         leapyear,
         ascii_strtod,
-        complex_fallback
+        complex_fallback,
+        linear_algebra,
+        simd_level
     );
     Ok(m)
 }

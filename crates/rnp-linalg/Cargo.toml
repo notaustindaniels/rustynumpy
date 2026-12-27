@@ -10,5 +10,8 @@ repository.workspace = true
 [lints]
 workspace = true
 
+[features]
+replay = []
+
 [dependencies]
 rnp-math.workspace = true
