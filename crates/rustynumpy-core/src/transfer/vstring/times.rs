@@ -100,7 +100,7 @@ impl Convert for ToDatetime {
         dst: *mut u8,
     ) -> Result<()> {
         // SAFETY: guaranteed by the caller.
-        let text = unsafe { self.texts.get(src) };
+        let text = unsafe { self.texts.get(src)? };
         let value = match text {
             Some(text) if !is_nat(text) => {
                 let parsed = parse_iso_8601_datetime(text, None, Casting::Unsafe, env);
@@ -170,7 +170,7 @@ impl Convert for ToTimedelta {
     #[inline]
     unsafe fn convert(&self, buffer: &mut Vec<u32>, src: *const u8, dst: *mut u8) -> Result<()> {
         // SAFETY: guaranteed by the caller.
-        let text = unsafe { self.texts.get(src) };
+        let text = unsafe { self.texts.get(src)? };
         let value = match text {
             Some(text) if !is_nat(text) => i64::try_from(parse_int(text, buffer)?)
                 .map_err(|_| Error::overflow("int too big to convert"))?,

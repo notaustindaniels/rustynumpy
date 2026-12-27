@@ -240,9 +240,9 @@ impl Texts {
     /// # Safety
     /// See [`vstring::text`].
     #[inline]
-    unsafe fn get(&self, item: *const u8) -> Option<&[u8]> {
+    unsafe fn get(&self, item: *const u8) -> Result<Option<&[u8]>> {
         // SAFETY: guaranteed by the caller.
-        unsafe { vstring::text(item) }.or_else(|| Some(self.missing.as_ref()?.as_bytes()))
+        Ok(unsafe { vstring::decoded(item)? }.or_else(|| Some(self.missing.as_ref()?.as_bytes())))
     }
 }
 
@@ -406,7 +406,7 @@ impl Convert for ToUnicode {
     unsafe fn convert(&self, _: &mut (), src: *const u8, dst: *mut u8) -> Result<()> {
         // SAFETY: guaranteed by the caller; elements are valid UTF-8.
         unsafe {
-            let text = self.texts.get(src).unwrap_or_default();
+            let text = self.texts.get(src)?.unwrap_or_default();
             if self.swap {
                 self.decode::<true>(text, dst)
             } else {
@@ -457,7 +457,7 @@ impl Convert for ToBytes {
     unsafe fn convert(&self, _: &mut (), src: *const u8, dst: *mut u8) -> Result<()> {
         // SAFETY: guaranteed by the caller.
         unsafe {
-            let text = self.texts.get(src).unwrap_or_default();
+            let text = self.texts.get(src)?.unwrap_or_default();
             // This includes what does not fit.
             if self.ascii && !text.is_ascii() {
                 return Err(not_ascii(text));

@@ -215,7 +215,7 @@ unsafe fn vstring_object<'py>(
     item: &VString,
 ) -> PyResult<Obj<'py>> {
     // SAFETY: guaranteed by the caller.
-    if let Some(text) = unsafe { item.as_bytes() } {
+    if let Some(text) = unsafe { item.packed_bytes() } {
         // SAFETY: a valid buffer; the interpreter checks the encoding.
         return unsafe {
             Bound::from_owned_ptr_or_err(

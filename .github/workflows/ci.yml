@@ -5,6 +5,11 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      reference:
+        type: boolean
+        default: false
+        description: Also record the installed NumPy 2.5.3 wheel with the same compilers
 
 permissions:
   contents: read
@@ -70,6 +75,23 @@ jobs:
       - run: rustup toolchain install stable --profile minimal
       - run: cargo +stable package --workspace --exclude rustynumpy-python
 
+  reference:
+    name: Reference NumPy tests
+    if: inputs.reference
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: pip install pytest hypothesis numpy==2.5.3 meson ninja cython
+      - run: python tools/numpy_tests.py baseline --memory 10 -j 2 --output build/reference.json.xz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: numpy-reference
+          path: build/reference.json.xz
+
   numpy:
     name: NumPy's tests
     # Not a newer version: the C library of 26.04 for x86-64-v3 has a `cbrt` that is less exact than one of the tests
@@ -92,6 +114,11 @@ jobs:
       # Use the documented full-suite budget on the public Linux runner.
       # Bound parallelism when multi-gigabyte array tests overlap.
       - run: python tools/numpy_tests.py run --memory 10 -j 2 || { python tools/numpy_tests.py compare; exit 1; }
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: numpy-outcomes
+          path: build/numpy-tests.json
       - run: python tools/dev.py python tests/differential/compare.py cases
       - run: python tools/dev.py python tests/differential/objects.py
       - run: python tools/dev.py python tests/memory/run.py

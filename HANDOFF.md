@@ -328,6 +328,13 @@ and logs for both runs. Download these before they expire to inspect failures.
   signatures and seeded calls with `tests/capi/development.py`; the extra
   probe compiled and ran against reference NumPy on the Mac. The replay data
   is from fb1ebaea404eac9e1474e0f8cf68f85e3011c38b on the other branch.
+* Installing Cython, Meson, Ninja and the headers enabled upstream compilation
+  tests. In 52178490950 the new f2py tests ran and the original pass count
+  reached 48,240. The newly enabled invalid-UTF-8 Cython test failed.
+  NpyString_pack now accepts arbitrary bytes, preserving them verbatim for
+  C loads, copies and decoding errors. Kernels that require a valid Rust str
+  use a valid view of malformed input. Check this in the next CI run.
+  Request the optional reference job to compare the newly enabled tests as well.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

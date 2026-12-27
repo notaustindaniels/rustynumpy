@@ -104,7 +104,7 @@ unsafe extern "C" fn load(_: *const Allocator, item: *const u8, out: *mut Static
     }
     // SAFETY: the caller owns the allocator lock and keeps the element alive.
     unsafe {
-        match vstring::text(item) {
+        match vstring::packed(item) {
             Some(s) => {
                 out.write(StaticString::from_bytes(s));
                 0
@@ -129,10 +129,7 @@ unsafe extern "C" fn pack(
     // SAFETY: the caller supplies len readable bytes. Copy before replacing
     // the value, so that the bytes can even refer to this element itself.
     let data = unsafe { slice(bytes, len) };
-    let Ok(s) = std::str::from_utf8(data) else {
-        return -1;
-    };
-    let Ok(value) = VString::new(s) else {
+    let Ok(value) = VString::pack(data) else {
         return -1;
     };
     // SAFETY: the caller has exclusive access, and transfers the new value.

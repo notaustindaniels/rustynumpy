@@ -116,7 +116,7 @@ unsafe fn text_of_number(texts: &Texts, item: *const u8) -> Result<&[u8]> {
         Error::value("Arrays with missing data cannot be converted to a non-nullable type")
     }
     // SAFETY: guaranteed by the caller.
-    unsafe { texts.get(item) }.ok_or_else(missing)
+    unsafe { texts.get(item)? }.ok_or_else(missing)
 }
 
 /// # Safety

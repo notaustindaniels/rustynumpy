@@ -10,7 +10,7 @@ mod info;
 
 pub use element::{
     ITEMSIZE, MAX_INLINE, VString, adopt_copy, argmax, argmin, clear, compare, duplicate, fill,
-    get, hash, is_nonzero, load, set, store, text,
+    get, hash, is_nonzero, load, packed, set, store, text,
 };
-pub(crate) use element::{compare_present, equal_present};
+pub(crate) use element::{compare_present, decoded, equal_present};
 pub use info::{Missing, Nan, VStringInfo, cast_safety, claim, common_instance};
