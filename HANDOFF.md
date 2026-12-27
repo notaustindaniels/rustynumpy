@@ -43,12 +43,14 @@ from NumPy on purpose.
 **Checks.** 2,751 tests of the Rust code, 643 recorded comparisons with NumPy, random programs in 29 areas, 241 programs
 that try to damage the memory, and Miri and the address sanitizer for the unsafe code. All of them pass.
 
-**Branches.** The Python package is the same on `main` and on `claude/gallant-cannon-xvb8m1`. The latter is ahead by
-this file, `multivariate_normal` in the Rust library, more recorded comparisons, and `tools/rust_names.py`.
+**Branches.** Everything is on `main`. It was written on `claude/gallant-cannon-xvb8m1`, which has the same content.
 
 ## How to work on it
 
+You need Rust 1.101 or newer, Python 3.12 or newer, and three packages for the tests:
+
 ```sh
+python3 -m pip install numpy==2.5.3 pytest hypothesis
 python3 tools/dev.py build                      # the extension; --profile release for speed
 python3 tools/numpy_tests.py prepare && python3 tools/numpy_tests.py run && python3 tools/numpy_tests.py compare
 python3 tools/dev.py python tests/differential/compare.py cases          # recorded comparisons
@@ -57,7 +59,7 @@ python3 tools/dev.py python tests/memory/run.py                          # Pytho
 cargo test --workspace --exclude rustynumpy-python
 ```
 
-The comparisons need NumPy 2.5.3. `RUSTYNUMPY_PYTHON` chooses the interpreter if it is not the one that runs the tool.
+`RUSTYNUMPY_PYTHON` chooses the interpreter to build for and to run, if it is not the one that runs the tool.
 
 [ARCHITECTURE.md](docs/ARCHITECTURE.md) explains the engine, [RUST_API.md](docs/RUST_API.md) the rules of the library,
 and [EXTENSION.md](docs/EXTENSION.md) the extension. Read its section "Python code in between" before you change
