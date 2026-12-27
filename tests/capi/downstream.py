@@ -25,6 +25,13 @@ def main(port):
     np.testing.assert_allclose(special.expit(matrix), 1 / (1 + np.exp(-matrix)))
     np.testing.assert_allclose(fft.rfft(matrix), [[1, 3], [1, -3]])
     np.testing.assert_array_equal(ndimage.median_filter([1, 4, 2], 3), [1, 2, 2])
+    indices = ndimage.distance_transform_bf(
+        [0, 1, 1], return_distances=False, return_indices=True
+    )
+    np.testing.assert_array_equal(indices, [[0, 0, 0]])
+    from scipy.stats import sampling
+
+    assert sampling.TransformedDensityRejection
     compressed = sparse.csr_array(matrix)
     np.testing.assert_array_equal(compressed @ [1.0, 2.0], [0.0, 3.0])
     print(

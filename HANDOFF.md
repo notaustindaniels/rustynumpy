@@ -311,6 +311,12 @@ and logs for both runs. Download these before they expire to inspect failures.
   Mac standalone libnpyrandom matched the reference C draws. Recheck both
   archives, the BitGenerator and SeedSequence Cython layouts and f2py in CI.
   The other random module Cython capsules and recorded calls remain to do.
+* The first full SciPy run on 943a7d3 counted 512 lost passes. Of those, 497
+  traced to the SeedSequence ABI, ten to an absent distance output in ndimage,
+  two to extended FFTs, two to an optimizer marked xfail by SciPy, and one to
+  a logspace parameter ID differing in the last digit. The first three causes
+  have fixes on the branch. Run again before claiming parity. In particular,
+  sampling tests were uncollectable on that first run.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

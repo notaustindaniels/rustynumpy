@@ -734,6 +734,11 @@ unsafe extern "C" fn writeable(a: Object, name: *const c_char) -> c_int {
     })
 }
 unsafe extern "C" fn resolve_writeback(a: Object) -> c_int {
+    // An optional output can be absent. In that case there is no copy to
+    // resolve. This also preserves any error already set by the caller.
+    if a.is_null() {
+        return 0;
+    }
     boundary(-1, |py| {
         Ok(array_object::resolve_writeback(&array(py, a)?)?.into())
     })
