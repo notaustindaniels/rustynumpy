@@ -416,9 +416,21 @@ pub type LongDoubleResult = Result<(f64, bool), Error>;
 /// digits, accepts hexadecimal numbers, and stops at an embedded NUL.  A string of
 /// whitespace is 0.
 pub fn longdouble_from_bytes(text: &[u8]) -> LongDoubleResult {
+    parse_long_bytes(text, ascii_strtold)
+}
+
+/// Parse a scalar using the target platform's native long double precision.
+pub fn native_longdouble_from_bytes(text: &[u8]) -> Result<(rnp_math::LongDouble, bool), Error> {
+    parse_long_bytes(text, super::numpyos::native_strtold)
+}
+
+fn parse_long_bytes<T>(
+    text: &[u8],
+    parse: impl FnOnce(&[u8]) -> super::numpyos::Strtold<T>,
+) -> Result<(T, bool), Error> {
     // The C code works on a NUL terminated string.
     let text = &text[..text.iter().position(|&ch| ch == 0).unwrap_or(text.len())];
-    let result = ascii_strtold(text);
+    let result = parse(text);
     if result.len == 0 || result.len != text.len() {
         return Err(Error::value(format!(
             "invalid literal for long double: {}",
@@ -433,14 +445,21 @@ pub fn longdouble_from_bytes(text: &[u8]) -> LongDoubleResult {
 /// Surrogates, which Python cannot encode, are not numbers and rejected as such. Characters
 /// beyond the last one are encoded to four bytes, none of which can be decoded for the message.
 pub fn longdouble_from_ucs4(text: &[u32]) -> LongDoubleResult {
-    let text: String = text
-        .iter()
+    longdouble_from_bytes(long_text(text).as_bytes())
+}
+
+/// Unicode version of [native_longdouble_from_bytes].
+pub fn native_longdouble_from_ucs4(text: &[u32]) -> Result<(rnp_math::LongDouble, bool), Error> {
+    native_longdouble_from_bytes(long_text(text).as_bytes())
+}
+
+fn long_text(text: &[u32]) -> String {
+    text.iter()
         .flat_map(|&ch| match char::from_u32(ch) {
             Some(ch) => std::iter::repeat_n(ch, 1),
             None => std::iter::repeat_n(char::REPLACEMENT_CHARACTER, 4),
         })
-        .collect();
-    longdouble_from_bytes(text.as_bytes())
+        .collect()
 }
 
 /// Converts a double to half precision the way NumPy stores Python floats.

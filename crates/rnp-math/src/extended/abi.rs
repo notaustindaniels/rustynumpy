@@ -88,9 +88,11 @@ unsafe extern "C" fn parse_call(
     _end: *mut *mut c_char,
     _out: *mut Real,
     _f: *const (),
+    _locale: *mut core::ffi::c_void,
 ) {
     naked_asm!(
         "push rdx",
+        "mov rdx,r8",
         "call rcx",
         "pop rdx",
         "fstp tbyte ptr [rdx]",
@@ -105,9 +107,11 @@ unsafe extern "C" fn parse_call(
     _end: *mut *mut c_char,
     _out: *mut Real,
     _f: *const (),
+    _locale: *mut core::ffi::c_void,
 ) {
     naked_asm!(
         "stp x30,x2,[sp,#-16]!",
+        "mov x2,x4",
         "blr x3",
         "ldp x30,x2,[sp],#16",
         "str q0,[x2]",
@@ -130,15 +134,37 @@ pub(super) unsafe fn complex(f: *const (), x: Complex, y: Complex) -> Complex {
 }
 
 pub(super) fn parse(s: &core::ffi::CStr) -> (Real, usize) {
+    use core::ffi::c_void;
+    use std::sync::OnceLock;
+
     unsafe extern "C" {
+        fn newlocale(mask: i32, name: *const c_char, base: *mut c_void) -> *mut c_void;
+        fn strtold_l();
         fn strtold();
     }
+    struct Locale(*mut c_void);
+    // SAFETY: newlocale creates a separate, immutable locale object. We
+    // never mutate, install or free this process-lifetime C locale.
+    unsafe impl Sync for Locale {}
+    // SAFETY: the locale is not associated with a particular thread.
+    unsafe impl Send for Locale {}
+    static C_LOCALE: OnceLock<Locale> = OnceLock::new();
+    let locale = C_LOCALE.get_or_init(|| {
+        // A zero mask initializes every category to the POSIX default.
+        // SAFETY: valid constant name and no previous locale to modify.
+        Locale(unsafe { newlocale(0, c"C".as_ptr(), core::ptr::null_mut()) })
+    });
+    let function = if locale.0.is_null() {
+        strtold as *const ()
+    } else {
+        strtold_l as *const ()
+    };
     let mut end = core::ptr::null_mut();
     let mut out = Real::default();
     // SAFETY: strtold accepts a terminated C string, stores an end pointer
     // in that string and returns one long double.
     unsafe {
-        parse_call(s.as_ptr(), &mut end, &mut out, strtold as *const ());
+        parse_call(s.as_ptr(), &mut end, &mut out, function, locale.0);
         (out, end.offset_from(s.as_ptr()) as usize)
     }
 }

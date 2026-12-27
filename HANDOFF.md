@@ -222,6 +222,9 @@ Run it by hand. `python tools/check_packages.py` checks versions and dependency 
 * Dragon4 formats native long doubles without losing low digits or range.
   All 80 rnp-format unit tests pass on Linux x86-64 and Arm64, including
   round trips of the smallest subnormal and largest finite values.
+* Text-to-long-double readers now use a separate C locale and the target
+  strtold ABI, preserving range warnings, hex input and extended precision.
+  81 rnp-format tests passed on each Linux target.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

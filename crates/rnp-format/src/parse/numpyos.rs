@@ -330,8 +330,8 @@ pub fn ascii_strtod(text: &[u8]) -> (f64, usize) {
 
 /// The result of [`ascii_strtold`].
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Strtold {
-    pub value: f64,
+pub struct Strtold<T = f64> {
+    pub value: T,
     /// Number of bytes consumed.
     pub len: usize,
     /// Whether the number is too large or too small to be represented, for which C
@@ -390,6 +390,60 @@ pub fn ascii_strtold(text: &[u8]) -> Strtold {
         false
     };
     done(value, number.len, range_error)
+}
+
+/// NumPyOS_ascii_strtold for the target's C long double.
+pub fn native_strtold(text: &[u8]) -> Strtold<rnp_math::LongDouble> {
+    rnp_math::LongDouble::parse_long(text)
+}
+
+trait ParseLong: Sized {
+    fn parse_long(text: &[u8]) -> Strtold<Self>;
+}
+
+impl ParseLong for f64 {
+    fn parse_long(text: &[u8]) -> Strtold<Self> {
+        ascii_strtold(text)
+    }
+}
+
+rnp_math::extended_only! {
+    impl ParseLong for rnp_math::LongDouble {
+        fn parse_long(text: &[u8]) -> Strtold<Self> {
+            use rnp_math::Float;
+            use fpstatus::FpFlags;
+            let start = count_spaces(text, 0);
+            let text = &text[start..];
+            if let Some((value, len)) = parse_inf_or_nan(text) {
+                return Strtold { value: Self::from_f64(value), len: start + len, range_error: false };
+            }
+            // Copy at most the numeric token. In a fromstring loop the
+            // slice includes the entire unread suffix of the input.
+            let len = text.iter().take_while(|&&b| b.is_ascii_hexdigit()
+                || matches!(b,b'+'|b'-'|b'.'|b'p'|b'P'|b'x'|b'X')).count();
+            let c = std::ffi::CString::new(&text[..len]).expect("only numeric characters");
+            let saved = fpstatus::get();
+            let ((value, len), flags) = fpstatus::capture(|| Self::parse_prefix(&c));
+            fpstatus::raise(saved);
+            Strtold { value, len: start + len,
+                range_error: flags.contains(FpFlags::OVERFLOW) || flags.contains(FpFlags::UNDERFLOW) }
+        }
+    }
+
+    #[test]
+    fn native_precision_and_range() {
+        use rnp_math::{LongDouble as L, Float};
+        let one = native_strtold(b"  0x1.0000000000000002p0!");
+        assert_eq!(one.len,24);
+        assert!(one.value > L::ONE && !one.range_error);
+        assert_eq!(native_strtold(b"junk").len,0);
+        assert_eq!(native_strtold(b"  ").len,2);
+        assert!(native_strtold(b"1e4000").value.is_finite());
+        assert!(native_strtold(b"1e5000").range_error);
+        assert!(native_strtold(b"-1e-5000").range_error);
+        assert!(!native_strtold(b"0x1p-16383").range_error);
+        assert!(native_strtold(b"-nan").value.is_nan());
+    }
 }
 
 /// Whether the number stays below the smallest normal number when it is rounded to the
@@ -764,7 +818,7 @@ impl<S: ByteStream> Matcher<'_, S> {
 
 /// `read_numberlike_string`: consumes leading whitespace and everything that could be
 /// the start of a number, then calls `parse` with the latter.
-fn scan_number<S: ByteStream, T>(
+pub(super) fn scan_number<S: ByteStream, T>(
     stream: &mut S,
     parse: impl Fn(&[u8]) -> (T, usize),
 ) -> Result<T, ScanError> {

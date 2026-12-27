@@ -94,6 +94,22 @@ impl TextNumber for LongDouble {
     }
 }
 
+/// An element of the target's native long double dtype.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[repr(transparent)]
+pub struct NativeLongDouble(pub rnp_math::LongDouble);
+
+impl TextNumber for NativeLongDouble {
+    fn from_text(text: &[u8]) -> (Self, usize) {
+        let result = super::numpyos::native_strtold(text);
+        (Self(result.value), result.len)
+    }
+
+    fn scan<S: ByteStream>(stream: &mut S) -> Result<Self, ScanError> {
+        super::numpyos::scan_number(stream, Self::from_text)
+    }
+}
+
 macro_rules! text_float {
     ($($type:ident => $convert:expr),*) => {
         $(impl TextNumber for $type {
