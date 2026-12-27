@@ -1,0 +1,252 @@
+//! Legacy dtype element access via PyDataType_GetArrFuncs.
+
+use super::*;
+use crate::array::element;
+use rustynumpy_core::{refs, transfer};
+
+pub(super) fn install(a: &mut [Ptr]) {
+    slots!(a, 42 => incref, 43 => decref, 120 => item_incref, 121 => item_decref,
+        195 => init_funcs, 365 => get_funcs);
+}
+
+// The first 21 cast pointers are ABI-frozen, including for types added later.
+// Keep the NULL optional hooks in the same positions as PyArray_ArrFuncs.
+#[repr(C)]
+struct ArrFuncs {
+    cast: [Ptr; 21],
+    getitem: Ptr,
+    setitem: Ptr,
+    copyswapn: Ptr,
+    copyswap: Ptr,
+    compare: Ptr,
+    argmax: Ptr,
+    dotfunc: Ptr,
+    scanfunc: Ptr,
+    fromstr: Ptr,
+    nonzero: Ptr,
+    fill: Ptr,
+    fillwithscalar: Ptr,
+    sort: [Ptr; 3],
+    argsort: [Ptr; 3],
+    castdict: Object,
+    scalarkind: Ptr,
+    cancastscalarkindto: Ptr,
+    cancastto: Ptr,
+    unused: [Ptr; 3],
+    argmin: Ptr,
+}
+
+unsafe extern "C" fn init_funcs(out: *mut ArrFuncs) {
+    // SAFETY: a writable PyArray_ArrFuncs supplied by a C caller.
+    unsafe {
+        out.write_bytes(0, 1);
+    }
+}
+
+fn functions<const N: usize>() -> ArrFuncs {
+    // SAFETY: optional callbacks all default to null.
+    let mut f: ArrFuncs = unsafe { std::mem::zeroed() };
+    f.getitem = getitem::<N> as *const () as Ptr;
+    f.setitem = setitem::<N> as *const () as Ptr;
+    f.copyswap = copyswap::<N> as *const () as Ptr;
+    f.copyswapn = copyswapn::<N> as *const () as Ptr;
+    f.nonzero = nonzero::<N> as *const () as Ptr;
+    f.fillwithscalar = fillwithscalar::<N> as *const () as Ptr;
+    f
+}
+
+unsafe extern "C" fn get_funcs(dt: *const descr::DescrObject) -> *mut ArrFuncs {
+    struct Tables([ArrFuncs; 25]);
+    // SAFETY: the built-in function tables are initialized once and read-only.
+    unsafe impl Sync for Tables {}
+    unsafe impl Send for Tables {}
+    static TABLES: std::sync::LazyLock<Tables> = std::sync::LazyLock::new(|| {
+        Tables([
+            functions::<0>(),
+            functions::<1>(),
+            functions::<2>(),
+            functions::<3>(),
+            functions::<4>(),
+            functions::<5>(),
+            functions::<6>(),
+            functions::<7>(),
+            functions::<8>(),
+            functions::<9>(),
+            functions::<10>(),
+            functions::<11>(),
+            functions::<12>(),
+            functions::<13>(),
+            functions::<14>(),
+            functions::<15>(),
+            functions::<16>(),
+            functions::<17>(),
+            functions::<18>(),
+            functions::<19>(),
+            functions::<20>(),
+            functions::<21>(),
+            functions::<22>(),
+            functions::<23>(),
+            functions::<24>(),
+        ])
+    });
+    // SAFETY: a live descriptor, readable even without the interpreter lock.
+    let i = unsafe { (*dt).type_num } as usize;
+    TABLES.0.as_ptr().wrapping_add(i.min(24)).cast_mut()
+}
+
+fn maybe_array(py: Python<'_>, a: Object) -> PyResult<Option<Arr<'_>>> {
+    if a.is_null() {
+        Ok(None)
+    } else {
+        array(py, a).map(Some)
+    }
+}
+
+fn dt<'a, const N: usize>(a: Option<&'a Arr<'_>>) -> &'a DType {
+    match a {
+        Some(arr) => arr.dtype(),
+        None => DType::builtin_ref(TypeNum::ALL[N]),
+    }
+}
+
+unsafe extern "C" fn getitem<const N: usize>(ptr: *const u8, obj: Object) -> Object {
+    boundary(null_mut(), |py| {
+        let a = maybe_array(py, obj)?;
+        // SAFETY: one readable element, possibly unaligned or byte-swapped.
+        Ok(unsafe { element::getitem_of(py, dt::<N>(a.as_ref()), ptr, a.as_ref())? }.into_ptr())
+    })
+}
+unsafe extern "C" fn setitem<const N: usize>(value: Object, ptr: *mut u8, obj: Object) -> c_int {
+    boundary(-1, |py| {
+        let a = maybe_array(py, obj)?;
+        // SAFETY: one writable element of the selected dtype.
+        unsafe {
+            element::setitem(dt::<N>(a.as_ref()), &object(py, value)?, ptr)?;
+        }
+        Ok(0)
+    })
+}
+
+unsafe extern "C" fn nonzero<const N: usize>(ptr: *const u8, obj: Object) -> u8 {
+    boundary(0, |py| {
+        let a = maybe_array(py, obj)?;
+        let item = unsafe { element::getitem(py, dt::<N>(a.as_ref()), ptr)? };
+        Ok(item.is_truthy()?.into())
+    })
+}
+
+unsafe extern "C" fn copyswap<const N: usize>(
+    dst: *mut u8,
+    src: *const u8,
+    swap: c_int,
+    a: Object,
+) {
+    unsafe {
+        copyswapn::<N>(dst, 0, src, 0, 1, swap, a);
+    }
+}
+
+unsafe extern "C" fn copyswapn<const N: usize>(
+    dst: *mut u8,
+    ds: isize,
+    src: *const u8,
+    ss: isize,
+    n: isize,
+    swap: c_int,
+    obj: Object,
+) {
+    boundary((), |py| {
+        let a = maybe_array(py, obj)?;
+        let dtype = dt::<N>(a.as_ref());
+        if !src.is_null() {
+            for i in 0..n {
+                // SAFETY: the caller provided n arguments of the dtype.
+                unsafe {
+                    std::ptr::copy(
+                        src.wrapping_offset(i * ss),
+                        dst.wrapping_offset(i * ds),
+                        dtype.itemsize(),
+                    );
+                }
+            }
+        }
+        if swap != 0 {
+            let dst = RawArray::new(dst, &[n], &[ds], dtype.clone(), true);
+            unsafe {
+                transfer::swap_in_place(&dst).or_raise()?;
+            }
+        }
+        Ok(())
+    });
+}
+
+unsafe extern "C" fn fillwithscalar<const N: usize>(
+    dst: *mut u8,
+    n: isize,
+    item: *const u8,
+    obj: Object,
+) -> c_int {
+    boundary(-1, |py| {
+        let a = maybe_array(py, obj)?;
+        let dtype = dt::<N>(a.as_ref());
+        for i in 0..n.max(0) as usize {
+            unsafe {
+                transfer::copy_element(dtype, item, dst.add(i * dtype.itemsize()));
+            }
+        }
+        Ok(0)
+    })
+}
+
+unsafe fn adjust(dt: &DType, item: *mut u8, add: bool) {
+    for (offset, num) in refs::owners(dt) {
+        if num == TypeNum::Object {
+            // SAFETY: PyArray_Item_[X]INCREF operates on existing object
+            // references without changing the bits stored in the element.
+            unsafe {
+                let ptr = item.add(offset).cast::<Object>().read_unaligned();
+                if add {
+                    ffi::Py_XINCREF(ptr);
+                } else {
+                    ffi::Py_XDECREF(ptr);
+                }
+            }
+        }
+    }
+}
+
+fn adjust_array(arr: &Arr<'_>, add: bool) -> PyResult<c_int> {
+    let raw = arr.raw();
+    if raw.dtype.has_refs() {
+        element::for_each(&raw, |ptr| {
+            unsafe {
+                adjust(&raw.dtype, ptr, add);
+            }
+            Ok(())
+        })?;
+    }
+    Ok(0)
+}
+
+unsafe extern "C" fn incref(obj: Object) -> c_int {
+    boundary(-1, |py| adjust_array(&array(py, obj)?, true))
+}
+unsafe extern "C" fn decref(obj: Object) -> c_int {
+    boundary(-1, |py| adjust_array(&array(py, obj)?, false))
+}
+unsafe extern "C" fn item_incref(item: *mut u8, d: Object) {
+    boundary((), |py| {
+        unsafe {
+            adjust(descr(py, d)?.dtype(), item, true);
+        }
+        Ok(())
+    })
+}
+unsafe extern "C" fn item_decref(item: *mut u8, d: Object) {
+    boundary((), |py| {
+        unsafe {
+            adjust(descr(py, d)?.dtype(), item, false);
+        }
+        Ok(())
+    })
+}

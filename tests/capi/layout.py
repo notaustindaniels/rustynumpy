@@ -39,6 +39,11 @@ def check(binary, expected):
     assert m.iters[1].index == 2
     run("add", np.add)
     run("gufunc", np.matmul)
+    probe.consumer.argtypes = [ctypes.py_object]
+    probe.consumer.restype = ctypes.py_object
+    result, no, yes = probe.consumer(a)
+    assert no is np.False_ and yes is np.True_
+    assert result.tolist() == [[4.5, 7.5], [3.5, 7.5], [2.5, 5.5]]
     print(
         expected, "iterator macros, broadcasting, ufunc loop and core signature passed"
     )

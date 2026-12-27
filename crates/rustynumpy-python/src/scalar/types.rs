@@ -185,14 +185,21 @@ pub(super) fn init(py: Python<'_>) -> PyResult<()> {
         }
         // The two bools are created once, bypassing `np.bool.__new__`.
         BOOLS.get_or_try_init(py, || -> PyResult<_> {
-            let make = |value: u8| -> PyResult<Py<PyAny>> {
+            // _PyArrayScalar_BoolValues is a C array of two objects, not
+            // pointers. Keep both permanent references in BOOLS as before.
+            let block =
+                ffi::PyObject_Malloc(size_of::<[ScalarObject<u8>; 2]>()).cast::<ScalarObject<u8>>();
+            if block.is_null() {
+                return Err(pyo3::exceptions::PyMemoryError::new_err(()));
+            }
+            let make = |value: u8| {
                 let ty = builtin_type(TypeNum::Bool).as_ptr();
-                let ptr = ffi::PyType_GenericAlloc(ty, 0);
-                let obj = Bound::from_owned_ptr_or_err(py, ptr)?;
-                (*ptr.cast::<ScalarObject<u8>>()).obval = value;
-                Ok(obj.unbind())
+                let ptr = block.add(value as usize);
+                ffi::PyObject_Init(ptr.cast(), ty);
+                (*ptr).obval = value;
+                Bound::from_owned_ptr(py, ptr.cast()).unbind()
             };
-            Ok([make(0)?, make(1)?])
+            Ok([make(0), make(1)])
         })?;
     }
     Ok(())

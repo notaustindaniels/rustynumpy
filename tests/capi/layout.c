@@ -4,6 +4,7 @@
 #define NPY_NO_DEPRECATED_API NPY_2_0_API_VERSION
 #include <Python.h>
 #include <numpy/arrayobject.h>
+#include <numpy/arrayscalars.h>
 #include <numpy/ufuncobject.h>
 #include <stddef.h>
 #include <string.h>
@@ -56,4 +57,55 @@ int gufunc(PyUFuncObject *f) {
     if (f->core_dim_ixs[5] != 2 || f->core_dim_sizes[1] != -1) return 4;
     if (!(f->core_dim_flags[0] & UFUNC_CORE_DIM_CAN_IGNORE)) return 5;
     return 0;
+}
+
+static void offset_loop(char **args, npy_intp const *dims,
+                        npy_intp const *strides, void *data) {
+    for (npy_intp i = 0; i < dims[0]; ++i) {
+        *(double *)(args[1] + i * strides[1]) =
+            *(double *)(args[0] + i * strides[0]) + *(double *)data;
+    }
+}
+
+PyObject *consumer(PyObject *input) {
+    if (_import_array() < 0 || _import_umath() < 0) return NULL;
+    if (PyArray_GetNDArrayCVersion() != NPY_VERSION ||
+            PyArray_GetNDArrayCFeatureVersion() != NPY_API_VERSION) {
+        PyErr_SetString(PyExc_ValueError, "ABI or feature version mismatch");
+        return NULL;
+    }
+    PyArrayObject *a = (PyArrayObject *)PyArray_FROM_OTF(
+        input, NPY_DOUBLE, NPY_ARRAY_IN_ARRAY);
+    if (!a) return NULL;
+    PyArrayObject *b = (PyArrayObject *)PyArray_NewLikeArray(
+        a, NPY_CORDER, NULL, 0);
+    if (!b) { Py_DECREF(a); return NULL; }
+    int error = PyArray_CopyInto(b, a);
+    Py_DECREF(a);
+    if (error < 0) { Py_DECREF(b); return NULL; }
+    if (PyArray_SIZE(b) != 6 || PyArray_TYPE(b) != NPY_DOUBLE ||
+            Py_TYPE(b) != &PyArray_Type || Py_TYPE(PyArray_DESCR(b)) !=
+            (PyTypeObject *)&PyArray_DoubleDType) {
+        Py_DECREF(b);
+        PyErr_SetString(PyExc_ValueError, "wrong shape or dtype");
+        return NULL;
+    }
+    char *p = PyArray_GETPTR2(b, 0, 1);
+    PyObject *x = PyArray_GETITEM(b, p);
+    if (!x) { Py_DECREF(b); return NULL; }
+    error = PyArray_SETITEM(b, PyArray_GETPTR2(b, 1, 1), x);
+    Py_DECREF(x);
+    if (error < 0) { Py_DECREF(b); return NULL; }
+    static PyUFuncGenericFunction loops[] = {offset_loop};
+    static double offset = 2.5;
+    static void *data[] = {&offset};
+    static const char types[] = {NPY_DOUBLE, NPY_DOUBLE};
+    PyObject *f = PyUFunc_FromFuncAndData(loops, data, types, 1, 1, 1,
+        PyUFunc_None, "offset", "Add 2.5.", 0);
+    if (!f) { Py_DECREF(b); return NULL; }
+    PyObject *answer = PyObject_CallOneArg(f, (PyObject *)b);
+    Py_DECREF(f);
+    Py_DECREF(b);
+    if (!answer) return NULL;
+    return Py_BuildValue("(NOO)", answer, PyArrayScalar_False, PyArrayScalar_True);
 }

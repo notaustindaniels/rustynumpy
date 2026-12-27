@@ -15,7 +15,7 @@ use crate::prelude::*;
 use crate::support::docs::{document, document_attributes};
 use crate::support::{StaticType, leak_table, slots};
 use crate::{docs, scalar};
-use rustynumpy_core::dtype::{DTypeClass, Detail, Extension, ItemFlags};
+use rustynumpy_core::dtype::{DTypeClass, DatetimeMeta, Detail, Extension, ItemFlags};
 use std::any::Any;
 use std::ffi::{CStr, c_char, c_int, c_void};
 use std::mem::{ManuallyDrop, offset_of};
@@ -40,17 +40,47 @@ pub struct DescrObject {
     pub metadata: *mut ffi::PyObject,
     pub hash: ffi::Py_hash_t,
     reserved_null: [*mut c_void; 2],
-    subarray: *mut c_void,
+    subarray: Option<Box<Subarray>>,
     /// Cached `dtype.fields` dict and `dtype.names` tuple, owned, or null until
     /// first needed.
     pub fields: *mut ffi::PyObject,
     pub names: *mut ffi::PyObject,
-    c_metadata: *mut c_void,
+    c_metadata: Option<Box<DatetimeAux>>,
     /// What the engine works with; the fields above are derived from it.
     inner: ManuallyDrop<DType>,
     /// Whether an array has had this object as its dtype. The size and the type of its elements
     /// must not change any more.
     is_used: bool,
+}
+
+/// PyArray_ArrayDescr. Nullable boxes occupy exactly one pointer, just as
+/// the two optional allocations in the legacy descriptor do in C.
+#[repr(C)]
+struct Subarray {
+    base: Py<PyDescr>,
+    shape: Py<PyTuple>,
+}
+
+/// PyArray_DatetimeDTypeMetaData starts with a cloneable NpyAuxData.
+#[repr(C)]
+#[derive(Clone)]
+struct DatetimeAux {
+    free: unsafe extern "C" fn(*mut Self),
+    clone_aux: unsafe extern "C" fn(*const Self) -> *mut Self,
+    reserved: [usize; 2],
+    meta: DatetimeMeta,
+}
+
+impl DatetimeAux {
+    unsafe extern "C" fn free(ptr: *mut Self) {
+        // SAFETY: NPY_AUXDATA_FREE receives the owned copy made by clone_aux.
+        unsafe { drop(Box::from_raw(ptr)) }
+    }
+
+    unsafe extern "C" fn clone_aux(ptr: *const Self) -> *mut Self {
+        // SAFETY: the source belongs to a live descriptor or its caller.
+        Box::into_raw(Box::new(unsafe { (*ptr).clone() }))
+    }
 }
 
 /// A class of dtypes such as `Float64DType` (`PyArray_DTypeMeta`).
@@ -237,13 +267,26 @@ impl PyDescr {
             (&raw mut (*obj).inner).write(ManuallyDrop::new(dtype.clone()));
             sync_fields(py, obj);
             dtype.host_slot().set(ptr.cast());
-            Bound::from_owned_ptr(py, ptr).cast_into_unchecked()
+            let descr = Bound::from_owned_ptr(py, ptr).cast_into_unchecked();
+            cache_fields(&descr);
+            descr
         }
     }
 
     /// The singleton for a type number (`PyArray_DescrFromType`).
     pub fn builtin(py: Python<'_>, num: TypeNum) -> Descr<'_> {
         PyDescr::from_dtype(py, DType::builtin_ref(num))
+    }
+}
+
+/// The public field accessors in NumPy headers read the pointers directly.
+/// Populate the caches once the object is fully linked to its engine dtype.
+/// Arbitrary Python field titles may raise while hashing. Leave such a cache
+/// empty for the usual fallible Python accessor to retry.
+fn cache_fields(descr: &Descr<'_>) {
+    if descr.dtype().any_fields().is_some() {
+        let _ = methods::names_tuple(descr);
+        let _ = methods::fields_dict(descr);
     }
 }
 
@@ -283,6 +326,28 @@ unsafe fn sync_fields(py: Python<'_>, obj: *mut DescrObject) -> [Option<Py<PyAny
         (*obj).elsize = dtype.itemsize() as isize;
         (*obj).alignment = dtype.alignment() as isize;
         (*obj).hash = -1;
+        let aux = dtype.datetime_meta().map(|meta| {
+            Box::new(DatetimeAux {
+                free: DatetimeAux::free,
+                clone_aux: DatetimeAux::clone_aux,
+                reserved: [0; 2],
+                meta,
+            })
+        });
+        let subarray = dtype.subarray_info().map(|(base, shape)| {
+            Box::new(Subarray {
+                base: PyDescr::from_dtype(py, base).unbind(),
+                shape: PyTuple::new(py, shape.iter())
+                    .expect("subarray shape")
+                    .unbind(),
+            })
+        });
+        if let Some(old) = std::mem::replace(&mut (*obj).c_metadata, aux) {
+            release_part(old);
+        }
+        if let Some(old) = std::mem::replace(&mut (*obj).subarray, subarray) {
+            release_part(old);
+        }
         former.map(|part| Bound::from_owned_ptr_or_opt(py, part).map(Bound::unbind))
     }
 }
@@ -342,6 +407,7 @@ impl<'py> DescrMethods<'py> for Descr<'py> {
             dtype.host_slot().set(obj.cast());
             let former = std::mem::replace(&mut (*obj).inner, ManuallyDrop::new(dtype));
             let parts = sync_fields(self.py(), obj);
+            cache_fields(self);
             release_part((ManuallyDrop::into_inner(former), parts));
         }
     }
@@ -382,6 +448,8 @@ unsafe fn dealloc(_py: Python<'_>, ptr: *mut ffi::PyObject) {
         ffi::Py_XDECREF((*obj).metadata);
         ffi::Py_XDECREF((*obj).fields);
         ffi::Py_XDECREF((*obj).names);
+        drop((*obj).subarray.take());
+        drop((*obj).c_metadata.take());
         ManuallyDrop::drop(&mut (*obj).inner);
         let free = (*ffi::Py_TYPE(ptr)).tp_free.expect("types have tp_free");
         free(ptr.cast());

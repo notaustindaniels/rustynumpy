@@ -5,10 +5,9 @@ differences and cases where results depend on the platform.
 
 ## In progress
 
-* **The C API.** There are no header files, `np.get_include()` raises
-  `NotImplementedError`, and extension modules that were compiled for NumPy do not accept
-  these arrays. Memory can be shared through the buffer protocol, `__array_interface__`,
-  `__array_struct__`, DLPack and `ctypes`.
+* **The C API is in progress.** Some prebuilt extensions can use these arrays.
+  Calling an unimplemented table entry can still crash the interpreter.
+  There are no header files yet and `np.get_include()` raises `NotImplementedError`.
 * **`numpy.f2py`** and the command `numpy-config`.
 
 ## Left out

@@ -105,7 +105,17 @@ Run it by hand. `python tools/check_packages.py` checks versions and dependency 
   and ran it against both packages. It checks the 2632/816/240-byte layouts, mixed
   C/Python iteration, a directly called add loop and the matmul signature. The four
   files selected by `test_multiarray test_nditer test_ufunc` had 16,062 passes with
-  the port. The capsules are still closed at this checkpoint.
+  the port.
+* The first set of C entry points is in place. The tables expose 196 of 346 non-null
+  array slots and 11 of 44 non-null ufunc slots. This is **unsafe for arbitrary
+  extensions** until the remaining slots have implementations. The layout check also
+  imports both APIs, creates an array from a strided view, uses get/set and calls an
+  extension-defined ufunc. On Apple Silicon the same unmodified wheels with NumPy
+  and with this port passed `tests/capi/downstream.py` (second run with
+  `PYTHONPATH=DIR` and `--port`). This covers SciPy linalg, special, FFT, pandas
+  groupby and date ranges, and four matplotlib plots saved as PNG. It checks that
+  the only NumPy native code loaded on the second run is the Rust extension.
+  Passing these examples is only a first step toward matching the packages' test suites.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

@@ -180,7 +180,7 @@ impl UfuncObject {
             for dim in &sig.dims {
                 aux.sizes.push(dim.fixed.unwrap_or(-1));
                 aux.flags
-                    .push(2 * u32::from(dim.fixed.is_none()) | 4 * u32::from(dim.optional));
+                    .push((2 * u32::from(dim.fixed.is_none())) | (4 * u32::from(dim.optional)));
             }
             self.core_num_dims = aux.counts.as_mut_ptr();
             self.core_offsets = aux.offsets.as_mut_ptr();

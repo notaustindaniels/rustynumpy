@@ -119,6 +119,45 @@ pub fn new<'py>(array: &Arr<'py>) -> PyResult<Obj<'py>> {
     with_iter(array, FlatIter::new(&array.raw()).or_raise()?)
 }
 
+/// PyArray_IterAllButAxis. Each address is the start of a line along
+/// the chosen axis, including for negative strides and non-contiguous data.
+pub(crate) fn all_but_axis<'py>(array: &Arr<'py>, axis: &mut i32) -> PyResult<Obj<'py>> {
+    if array.ndim() == 0 {
+        return new(array);
+    }
+    let mut raw = array.raw().detached();
+    if *axis < 0 {
+        let first = raw.strides.iter().copied().find(|&n| n != 0).unwrap_or(0);
+        let mut minimum = first;
+        *axis = 0;
+        for (i, &stride) in raw.strides.iter().enumerate().skip(1) {
+            if stride > 0 && stride < minimum {
+                minimum = stride;
+                *axis = i as i32;
+            }
+        }
+    }
+    if *axis as usize >= raw.ndim() {
+        return Err(pyo3::exceptions::PyValueError::new_err("invalid axis"));
+    }
+    if raw.size() != 0 {
+        raw.shape[*axis as usize] = 1;
+    }
+    raw.flags = raw.flags.without(ArrayFlags::C_CONTIGUOUS);
+    let result = with_iter(array, FlatIter::new(&raw).or_raise()?)?;
+    // SAFETY: private object, before it is returned to the caller.
+    unsafe {
+        let f = result
+            .as_ptr()
+            .cast::<u8>()
+            .add(Instance::<Fields>::OFFSET)
+            .cast::<Fields>();
+        (*f).dims_m1[*axis as usize] = 0;
+        (*f).backstrides[*axis as usize] = 0;
+    }
+    Ok(result)
+}
+
 /// Iterates over an array as if it had another shape
 /// (`PyArray_BroadcastToShape`).
 pub fn broadcast<'py>(array: &Arr<'py>, shape: &[isize]) -> PyResult<Obj<'py>> {
