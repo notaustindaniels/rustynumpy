@@ -192,7 +192,7 @@ impl Drop for Stream<'_> {
 }
 
 /// Reads single bytes from a stream.
-struct Bytes(*mut FILE);
+pub(crate) struct Bytes(pub(crate) *mut FILE);
 
 impl ByteStream for Bytes {
     fn getc(&mut self) -> Option<u8> {

@@ -59,7 +59,7 @@ pub fn add_to_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
     datetime::install(&mut a);
     metadata::install(&mut a);
     neighborhood::install(py, &mut a)?;
-    elements::install(&mut a);
+    elements::install(py, &mut a)?;
     legacy::install(&mut a);
     operations::install(&mut a);
     strings::install(&mut a);

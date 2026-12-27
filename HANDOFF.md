@@ -261,6 +261,14 @@ and logs for both runs. Download these before they expire to inspect failures.
 * [CI on 71f111d](https://github.com/notaustindaniels/rustynumpy/actions/runs/52174915328)
   is the first full run with the native-width changes. Follow the corresponding
   downstream comparison as well. Check every lost pass and any worker crash.
+* PyDataType_GetArrFuncs now supplies the legacy hooks on built-in dtypes.
+  The Mac C probe compared the presence of each of 47 pointers on 25
+  dtypes before and after user registration, plus the built-in cast keys.
+  It tested conversion, text, object ownership, sorting, search and fill.
+  Both packages passed and all three unmodified wheels passed the smoke test.
+  Linux Arm64 retest of the scalar changes on 71f111d had 8,894 NumPy
+  passes, 83 skips and 6 expected failures. The only failure in this
+  selection was the existing rejection of unstructured object storage.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

@@ -30,6 +30,18 @@ def tables():
         ptr = get_pointer(capsule, None)
         table = (ctypes.c_void_p * size).from_address(ptr)
         result.append("".join("1" if p else "0" for p in table))
+    # PyArray_ArrFuncs contains 47 pointer fields, counting the three
+    # sort kinds individually. Compare all optional function masks.
+    slots = (ctypes.c_void_p * 379).from_address(get_pointer(m._ARRAY_API, None))
+    functions = ctypes.PYFUNCTYPE(ctypes.POINTER(ctypes.c_void_p), ctypes.py_object)(
+        slots[365]
+    )
+    for code in "?bBhHiIlLqQfdgFDGOSUVMmeT":
+        hooks = functions(np.dtype(code))
+        result.append("".join("1" if p else "0" for p in hooks[:47]))
+        if hooks[39]:
+            casts = ctypes.cast(hooks[39], ctypes.py_object).value
+            result.append(",".join(str(key) for key in sorted(casts) if key < 24))
     return "/".join(result)
 
 
@@ -55,6 +67,11 @@ def check(binary, expected):
     run("multi", m)
     run("multi_new", a)
     run("storage", a)
+    text = np.empty(5, dtype="S12")
+    objects = np.array([object(), object()], dtype=object)
+    run("element_hooks", np.empty(5, dtype=np.intc), text, objects)
+    assert text.tolist() == [b"4", b"2", b"-12", b"7", b"0"]
+    assert objects[0] is objects[1]
     run("iterator", a)
     run("neighborhood", np.arange(1.0, 4.0)[::-1], np.array(9.0))
     run("resize_shape", np.zeros((10, 3), dtype=np.intc))
@@ -176,10 +193,13 @@ def main(directory):
             ],
             check=True,
         )
+        before = tables()
         check(binary, "reference")
         env = {**os.environ, "PYTHONPATH": str(Path(directory).resolve())}
         subprocess.run(
-            [sys.executable, __file__, "--check", binary, tables()], env=env, check=True
+            [sys.executable, __file__, "--check", binary, before, tables()],
+            env=env,
+            check=True,
         )
 
 
@@ -187,5 +207,6 @@ if __name__ == "__main__":
     if sys.argv[1] == "--check":
         assert tables() == sys.argv[3], "C API slot positions differ from NumPy"
         check(sys.argv[2], "port")
+        assert tables() == sys.argv[4], "C API slots differ after dtype registration"
     else:
         main(sys.argv[1])

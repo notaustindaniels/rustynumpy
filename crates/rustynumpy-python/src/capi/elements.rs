@@ -4,9 +4,12 @@ use super::*;
 use crate::array::element;
 use rustynumpy_core::{refs, transfer};
 
-pub(super) fn install(a: &mut [Ptr]) {
+mod hooks;
+
+pub(super) fn install(py: Python<'_>, a: &mut [Ptr]) -> PyResult<()> {
     slots!(a, 42 => incref, 43 => decref, 120 => item_incref, 121 => item_decref,
         195 => init_funcs, 365 => get_funcs);
+    hooks::cast_dicts(py)
 }
 
 // The first 21 cast pointers are ABI-frozen, including for types added later.
@@ -55,6 +58,12 @@ pub(super) fn functions<const N: usize>() -> ArrFuncs {
     f
 }
 
+fn builtin<const N: usize>() -> ArrFuncs {
+    let mut f = functions::<N>();
+    hooks::configure::<N>(&mut f);
+    f
+}
+
 pub(super) unsafe extern "C" fn get_funcs(dt: *const descr::DescrObject) -> *mut ArrFuncs {
     struct Tables(std::cell::UnsafeCell<[ArrFuncs; 25]>);
     // SAFETY: registration writes are serialized by the GIL. Callbacks that
@@ -63,31 +72,31 @@ pub(super) unsafe extern "C" fn get_funcs(dt: *const descr::DescrObject) -> *mut
     unsafe impl Send for Tables {}
     static TABLES: std::sync::LazyLock<Tables> = std::sync::LazyLock::new(|| {
         Tables(std::cell::UnsafeCell::new([
-            functions::<0>(),
-            functions::<1>(),
-            functions::<2>(),
-            functions::<3>(),
-            functions::<4>(),
-            functions::<5>(),
-            functions::<6>(),
-            functions::<7>(),
-            functions::<8>(),
-            functions::<9>(),
-            functions::<10>(),
-            functions::<11>(),
-            functions::<12>(),
-            functions::<13>(),
-            functions::<14>(),
-            functions::<15>(),
-            functions::<16>(),
-            functions::<17>(),
-            functions::<18>(),
-            functions::<19>(),
-            functions::<20>(),
-            functions::<21>(),
-            functions::<22>(),
-            functions::<23>(),
-            functions::<24>(),
+            builtin::<0>(),
+            builtin::<1>(),
+            builtin::<2>(),
+            builtin::<3>(),
+            builtin::<4>(),
+            builtin::<5>(),
+            builtin::<6>(),
+            builtin::<7>(),
+            builtin::<8>(),
+            builtin::<9>(),
+            builtin::<10>(),
+            builtin::<11>(),
+            builtin::<12>(),
+            builtin::<13>(),
+            builtin::<14>(),
+            builtin::<15>(),
+            builtin::<16>(),
+            builtin::<17>(),
+            builtin::<18>(),
+            builtin::<19>(),
+            builtin::<20>(),
+            builtin::<21>(),
+            builtin::<22>(),
+            builtin::<23>(),
+            builtin::<24>(),
         ]))
     });
     // SAFETY: a live descriptor, readable even without the interpreter lock.
@@ -140,8 +149,9 @@ unsafe extern "C" fn setitem<const N: usize>(value: Object, ptr: *mut u8, obj: O
 unsafe extern "C" fn nonzero<const N: usize>(ptr: *const u8, obj: Object) -> u8 {
     boundary(0, |py| {
         let a = maybe_array(py, obj)?;
-        let item = unsafe { element::getitem(py, dt::<N>(a.as_ref()), ptr)? };
-        Ok(item.is_truthy()?.into())
+        let test = rustynumpy_core::select::NonzeroTest::new(dt::<N>(a.as_ref())).or_raise()?;
+        // SAFETY: one initialized value of the element dtype.
+        Ok(unsafe { test.test(ptr) }.or_raise()?.into())
     })
 }
 
@@ -172,10 +182,10 @@ unsafe extern "C" fn copyswapn<const N: usize>(
             for i in 0..n {
                 // SAFETY: the caller provided n arguments of the dtype.
                 unsafe {
-                    std::ptr::copy(
+                    transfer::copy_element(
+                        dtype,
                         src.wrapping_offset(i * ss),
                         dst.wrapping_offset(i * ds),
-                        dtype.itemsize(),
                     );
                 }
             }

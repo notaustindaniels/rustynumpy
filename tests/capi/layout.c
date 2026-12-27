@@ -969,3 +969,59 @@ int long_storage(PyObject *real, PyObject *complex_value,
     if (from_api != expected) return 9;
     return 0;
 }
+
+// Legacy consumers can obtain a table through a descriptor rather than a
+// capsule slot. Use the pointers directly, including raw stack buffers.
+int element_hooks(PyArrayObject *ints, PyArrayObject *text, PyArrayObject *objects) {
+    if (_import_array() < 0) return -1;
+    PyArray_Descr *d = PyArray_DESCR(ints);
+    PyArray_ArrFuncs *f = PyDataType_GetArrFuncs(d);
+    if (!f || !f->compare || !f->argmax || !f->argmin || !f->dotfunc ||
+        !f->fill || !f->fillwithscalar || !f->fromstr || !f->scanfunc ||
+        !f->cast[NPY_STRING]) return 1;
+    int v[] = {4, 2, -12, 7, 0};
+    npy_intp index;
+    if (f->compare(v, v + 1, ints) <= 0 || f->compare(v, v, NULL)) return 2;
+    if (f->argmax(v, 5, &index, NULL) || index != 3) return 3;
+    if (f->argmin(v, 5, &index, ints) || index != 2) return 4;
+    int result = 0;
+    f->dotfunc(v, sizeof(int), v + 4, -(npy_intp)sizeof(int), &result, 5, ints);
+    if (result != 172) return 5;
+    int values[] = {7, 5, 0, 0, 0};
+    if (f->fill(values, 5, ints) || values[2] != 3 || values[4] != -1) return 6;
+    f->fillwithscalar(values, 5, v, ints);
+    if (values[0] != 4 || values[4] != 4) return 7;
+    for (int k = 0; k < NPY_NSORTS; k++) {
+        int b[] = {3, 1, 3, 2};
+        npy_intp order[] = {3, 2, 1, 0};
+        if (!f->sort[k] || !f->argsort[k]) return 8;
+        if (f->argsort[k](b, order, 4, ints) ||
+            order[0] != 1 || order[1] != 3) return 9;
+        if (k == NPY_STABLESORT && order[2] != 2) return 10;
+        if (f->sort[k](b, 4, ints) || b[0] != 1 || b[1] != 2 || b[3] != 3) return 11;
+    }
+    char token[] = " -413%";
+    char *end = NULL;
+    if (f->fromstr(token, &result, &end, d) || result != -413 || end != token + 5) return 12;
+    FILE *fp = tmpfile();
+    if (!fp) return 13;
+    fputs(" 37;", fp);
+    rewind(fp);
+    int read = f->scanfunc(fp, &result, NULL, d);
+    int next = fgetc(fp);
+    fclose(fp);
+    if (read != 1 || result != 37 || next != ';') return 14;
+    PyArray_ArrFuncs *s = PyDataType_GetArrFuncs(PyArray_DESCR(text));
+    if (!s || !s->cast[NPY_INT]) return 15;
+    f->cast[NPY_STRING](v, PyArray_DATA(text), 5, ints, text);
+    if (PyErr_Occurred()) return -1;
+    s->cast[NPY_INT](PyArray_DATA(text), values, 5, text, ints);
+    if (PyErr_Occurred()) return -1;
+    if (memcmp(values, v, sizeof(v))) return 16;
+    PyArray_ArrFuncs *o = PyDataType_GetArrFuncs(PyArray_DESCR(objects));
+    PyObject **p = PyArray_DATA(objects);
+    Py_ssize_t count = Py_REFCNT(p[0]);
+    o->copyswap(&p[1], &p[0], 0, objects);
+    if (p[1] != p[0] || Py_REFCNT(p[0]) != count + 1) return 17;
+    return 0;
+}
