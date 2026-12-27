@@ -147,6 +147,7 @@ def check(binary, expected):
     z = np.array([8, -1, 3], dtype=legacy())
     assert np.sort(z).tolist() == [-1, 3, 8]
     assert z[::-1].astype("i").tolist() == [3, -1, 8]
+    run("scalar_ticks", np.datetime64("2020-01-01T00:00:00", "s"))
     run("metadata", a, np.dtype("M8[15m]"), datetime.date(2024, 2, 29))
     assert m.index == 1 and next(m) == (1.0, 5.0)
     assert m.iters[1].index == 2

@@ -284,6 +284,14 @@ and logs for both runs. Download these before they expire to inspect failures.
   selection. The runner now installs the three fonts from the same checked
   archive (2,369 files in total) and clears the backend override on both
   sides. Recheck both implementations with this setup.
+* [First full pandas comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52174946198/job/161338611760)
+  on Linux x86-64 had 201,171 of 201,175 passes. All four differences were
+  ISO JSON of datetime64 scalars. Reproduced on the Mac. The two C scalar
+  cast APIs now cast the source field directly, including its time unit,
+  instead of passing a Python datetime to int. The probe checks the raw
+  seconds value. Verify on the next run. Both runs also lacked 432 fixture
+  setups and had one email import failure. Supply pytest-localserver and
+  pytest-qt with an offscreen Qt backend before comparing again.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

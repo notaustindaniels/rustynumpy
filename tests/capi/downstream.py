@@ -44,7 +44,11 @@ def main(port):
     assert cats.codes.tolist() == [0, 1]
     dates = pd.date_range("2024-02-28", periods=3)
     assert dates.day.tolist() == [28, 29, 1]
-    print("pandas", pd.__version__, "grouping and dates passed", flush=True)
+    from pandas._libs._ujson import ujson_dumps
+
+    stamp = np.datetime64("2020-01-01T00:00:00", "s")
+    assert ujson_dumps([stamp], iso_dates=True) == '["2020-01-01T00:00:00.000"]'
+    print("pandas", pd.__version__, "grouping, dates and JSON passed", flush=True)
 
     import matplotlib
 

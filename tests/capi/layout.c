@@ -282,6 +282,23 @@ int storage(PyObject *input) {
     return error ? 6 : 0;
 }
 
+// Both scalar casts must read a datetime's raw tick count. In particular
+// a seconds-resolution scalar need not be convertible with Python int().
+int scalar_ticks(PyObject *value) {
+    if (PyArray_ImportNumPyAPI() < 0) return -1;
+    PyArray_Descr *src = PyArray_DescrFromScalar(value);
+    if (!src) return -1;
+    PyArray_Descr *dst = PyArray_DescrFromType(NPY_INT64);
+    if (!dst) { Py_DECREF(src); return -1; }
+    npy_int64 a = 0, b = 0;
+    int status = PyArray_CastScalarToCtype(value, &a, dst);
+    if (!status) status = PyArray_CastScalarDirect(value, src, &b, NPY_INT64);
+    Py_DECREF(src);
+    Py_DECREF(dst);
+    if (status < 0) return -1;
+    return a == 1577836800 && b == a ? 0 : 1;
+}
+
 int metadata(PyObject *input, PyObject *stamp, PyObject *pydate) {
     if (_import_array() < 0) return -1;
     PyArrayObject *a = (PyArrayObject *)input;

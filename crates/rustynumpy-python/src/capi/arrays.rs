@@ -333,20 +333,43 @@ unsafe extern "C" fn scalar_as_ctype(obj: Object, out: *mut u8) {
         Ok(())
     })
 }
+/// Scalar casts read the value in the descriptor's storage, bypassing
+/// Python conversion. For instance a datetime can become a Python datetime
+/// in setitem, while its raw value casts to an integer count in its unit.
+unsafe fn cast_scalar_value(
+    obj: &Obj<'_>,
+    source: Option<&DType>,
+    out: *mut u8,
+    dest: &DType,
+) -> PyResult<c_int> {
+    let actual = scalar::api::value_descr(obj)?;
+    let source = source.unwrap_or_else(|| actual.dtype());
+    if source.num() != actual.dtype().num() || source.itemsize() > actual.dtype().itemsize() {
+        return Err(PyTypeError::new_err("incompatible scalar descriptor"));
+    }
+    if out.is_null() {
+        return Err(null_error());
+    }
+    let data = scalar::api::data_of(obj)?;
+    // SAFETY: obj keeps the checked source storage alive. Both public C
+    // functions require writable storage for one destination element.
+    unsafe { transfer::cast_element(source, data, dest, out) }.or_raise()?;
+    Ok(0)
+}
+
 unsafe extern "C" fn cast_scalar(obj: Object, out: *mut u8, dt: Object) -> c_int {
     boundary(-1, |py| {
-        unsafe {
-            coercion::pack(descr(py, dt)?.dtype(), &object(py, obj)?, out)?;
-        }
-        Ok(0)
+        let dest = descr(py, dt)?;
+        // SAFETY: the caller supplies storage for one element of dt.
+        unsafe { cast_scalar_value(&object(py, obj)?, None, out, dest.dtype()) }
     })
 }
-unsafe extern "C" fn cast_direct(obj: Object, _src: Object, out: *mut u8, id: c_int) -> c_int {
+unsafe extern "C" fn cast_direct(obj: Object, src: Object, out: *mut u8, id: c_int) -> c_int {
     boundary(-1, |py| {
-        unsafe {
-            coercion::pack(DType::builtin_ref(num(id)?), &object(py, obj)?, out)?;
-        }
-        Ok(0)
+        let source = descr(py, src)?;
+        let dest = DType::builtin_ref(num(id)?);
+        // SAFETY: the caller supplies storage for one element of type id.
+        unsafe { cast_scalar_value(&object(py, obj)?, Some(source.dtype()), out, dest) }
     })
 }
 unsafe extern "C" fn pack(dt: Object, out: *mut u8, obj: Object) -> c_int {
