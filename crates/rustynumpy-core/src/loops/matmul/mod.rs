@@ -277,6 +277,21 @@ pub(crate) unsafe fn gemv<T: Scalar>(
 ) {
     let size = size_of::<T>() as isize;
     debug_assert!(suits_blas(rs, cs, m, n, size));
+    // Small products use the scalar reduction order of the Accelerate
+    // kernel. Leave larger, blocked products to the vectorized engine.
+    #[cfg(all(target_arch = "aarch64", target_os = "macos"))]
+    if !T::COMPLEX && size == 8 && m <= 64 && n <= 64 && sx > 0 && sy > 0 {
+        // SAFETY: f64 is the only such Scalar. The strides are multiples
+        // of the element size and the inputs contain m complete rows.
+        unsafe {
+            for i in 0..m {
+                let row = a.offset(i * rs).cast();
+                let value = super::dot::apple::row(n, row, cs / size, x.cast(), sx / size);
+                y.offset(i * sy).cast::<f64>().write(value);
+            }
+        }
+        return;
+    }
     // For BLAS the columns of a matrix are contiguous. If it is the rows, they are the columns
     // of the transposed matrix.
     let (op, rows, columns, lda) = if has_blas_rows(rs, cs, n, size) {

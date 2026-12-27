@@ -60,9 +60,10 @@ differences and cases where results depend on the platform.
   `np.signbit` shows, may be those of the other operand.
 * **Linear algebra agrees up to rounding.** The order of the additions is not always that of
   the BLAS library used by the NumPy wheel, where it also depends on the processor.
-  On Apple Silicon, contiguous double-precision dot products use Accelerate's order,
-  including the alignment of the second vector. On Linux x86-64 with AVX-512
-  they use the Skylake-X order. Other vector products generally follow the AVX2
+  On Apple Silicon, double-precision dot products and small matrix-vector products
+  use Accelerate's order, including the alignment of contiguous dot inputs.
+  On Linux x86-64 with AVX-512
+  contiguous double-precision dot products use the Skylake-X order. Other vector products generally follow the AVX2
   order of OpenBLAS. Factors of small matrices are those of processors with
   AVX-512, and with them whether a matrix that is singular except for rounding raises
   `LinAlgError`. The rank at the threshold or the order of the eigenvalues of a large

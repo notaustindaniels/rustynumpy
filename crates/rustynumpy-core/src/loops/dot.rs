@@ -4,7 +4,7 @@
 //! `np.dot`, `np.inner`, `np.correlate` and `np.vecdot` are built on these.
 
 #[cfg(all(target_arch = "aarch64", target_os = "macos"))]
-mod apple;
+pub(super) mod apple;
 #[cfg(any(test, all(target_arch = "x86_64", target_os = "linux")))]
 mod skylakex;
 
@@ -188,11 +188,17 @@ pub(crate) unsafe fn vector_product<T: Scalar>(
 ) -> T {
     let compute = || {
         #[cfg(all(target_arch = "aarch64", target_os = "macos"))]
-        if !T::COMPLEX && size_of::<T>() == 8 && sa == 1 && sb == 1 && n >= 4 {
-            // SAFETY: f64 is the only real 8-byte Scalar. Both strides
-            // are one element and the caller supplies n readable entries.
-            let sum = unsafe { apple::dot(n, a.cast(), b.cast()) };
-            return T::from_real(T::Real::from_f64(sum));
+        if !T::COMPLEX && size_of::<T>() == 8 {
+            // SAFETY: f64 is the only real 8-byte Scalar. Each vector
+            // contains n readable entries at the given stride.
+            if sa != 1 || sb != 1 {
+                let sum = unsafe { apple::strided(n, a.cast(), sa, b.cast(), sb) };
+                return T::from_real(T::Real::from_f64(sum));
+            }
+            if n >= 4 {
+                let sum = unsafe { apple::dot(n, a.cast(), b.cast()) };
+                return T::from_real(T::Real::from_f64(sum));
+            }
         }
         #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
         if !T::COMPLEX

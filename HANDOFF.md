@@ -169,6 +169,11 @@ has the sequence of fixes and intermediate measurements. Use the latest run for 
   tests, consumer smoke checks and 512 core tests (the last before
   these reader changes). The Mac cannot encode the pinned 16-byte
   long-double fixtures for these replay drivers. Use x86 Linux.
+* Apple Silicon now uses four lanes for strided double dots and two
+  for small matrix-vector products, with the wheel's separate trailing
+  products on contiguous rows. This Mac matched 1,554 strided dots,
+  1,200 padded/offset matrix-vector products, all small-products
+  diagnostics, and both sparse traces. COBYLA passed on both implementations.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching
