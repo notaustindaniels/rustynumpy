@@ -106,7 +106,7 @@ Run it by hand. `python tools/check_packages.py` checks versions and dependency 
   C/Python iteration, a directly called add loop and the matmul signature. The four
   files selected by `test_multiarray test_nditer test_ufunc` had 16,062 passes with
   the port.
-* The first set of C entry points is in place. The tables expose 248 of 346 non-null
+* The first set of C entry points is in place. The tables expose 264 of 346 non-null
   array slots and 40 of 44 non-null ufunc slots. This is **unsafe for arbitrary
   extensions** until the remaining slots have implementations. The layout check also
   imports both APIs, creates an array from a strided view, uses get/set and calls an
@@ -130,6 +130,11 @@ Run it by hand. `python tools/check_packages.py` checks versions and dependency 
 * Added selection, reductions, products, einsum and converter entry points.
   The C consumer also checks a negative-stride input, an in-place Fortran-order
   sort, index selection, sum, mean, diagonal, einsum and nonzero count.
+* C streams, dtype field and element-size changes, Python buffer and array
+  protocols, AsCArray, pickling and resize are connected. A matplotlib run
+  stopped inside contourpy's mpl2005 backend before PyArray_Resize was available.
+  After implementing it all four contour algorithms ran and matplotlib's
+  test_contour passed 89 tests with two upstream skips.
   Passing these examples is only a first step toward matching the packages' test suites.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current

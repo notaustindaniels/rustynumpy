@@ -30,6 +30,7 @@ macro_rules! slots {
 
 mod arrays;
 mod elements;
+mod io;
 mod loops;
 mod operations;
 mod ufuncs;
@@ -48,6 +49,7 @@ pub fn add_to_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
     arrays::install(&mut a);
     elements::install(&mut a);
     operations::install(&mut a);
+    io::install(&mut a);
     u[0] = ufunc::UFUNC_TYPE.as_ptr().cast();
     slots!(u, 48 => item_data);
     loops::install(&mut u);
@@ -231,11 +233,38 @@ fn array(py: Python<'_>, ptr: Object) -> PyResult<Arr<'_>> {
 }
 
 fn descr(py: Python<'_>, ptr: Object) -> PyResult<Descr<'_>> {
-    Ok(object(py, ptr)?.cast_into::<PyDescr>()?)
+    let descr = object(py, ptr)?.cast_into::<PyDescr>()?;
+    sync_size(&descr)?;
+    Ok(descr)
 }
 
 fn take_descr(py: Python<'_>, ptr: Object) -> PyResult<Descr<'_>> {
-    Ok(owned(py, ptr)?.cast_into::<PyDescr>()?)
+    let descr = owned(py, ptr)?.cast_into::<PyDescr>()?;
+    sync_size(&descr)?;
+    Ok(descr)
+}
+
+/// PyDataType_SET_ELSIZE writes directly into a fresh, flexible descriptor.
+/// Import that change before the first array adopts it. Never resize the
+/// elements of an existing array, or a builtin singleton, under its users.
+fn sync_size(descr: &Descr<'_>) -> PyResult<()> {
+    let dt = descr.dtype();
+    // SAFETY: a live descriptor. C callers must own any mutable instance.
+    let size = unsafe { (*descr.as_descr_ptr()).elsize };
+    if dt.itemsize() as isize == size {
+        return Ok(());
+    }
+    if size < 0
+        || !dt.num().is_flexible()
+        || !matches!(dt.detail(), rustynumpy_core::dtype::Detail::Plain)
+        || descr.is_used()
+        || dt.ptr_eq(DType::builtin_ref(dt.num()))
+        || (dt.num() == TypeNum::Unicode && size % 4 != 0)
+    {
+        return Err(PyValueError::new_err("invalid itemsize for dtype"));
+    }
+    descr.replace_dtype(dt.with_itemsize(size as usize));
+    Ok(())
 }
 
 fn num(id: c_int) -> PyResult<TypeNum> {

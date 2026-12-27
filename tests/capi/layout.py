@@ -36,6 +36,7 @@ def check(binary, expected):
     next(m)
     run("multi", m)
     run("multi_new", a)
+    run("storage", a)
     assert m.index == 1 and next(m) == (1.0, 5.0)
     assert m.iters[1].index == 2
     probe.selection.argtypes = [ctypes.py_object]

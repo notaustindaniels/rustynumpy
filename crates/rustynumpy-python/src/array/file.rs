@@ -54,6 +54,7 @@ mod large_files {
 struct Stream<'py> {
     file: Obj<'py>,
     handle: Cell<*mut FILE>,
+    owned: bool,
     /// The position of the file descriptor before anything happened.
     start: off_t,
 }
@@ -107,6 +108,7 @@ impl<'py> Stream<'py> {
         let stream = Stream {
             file: file.clone(),
             handle: Cell::new(handle),
+            owned: true,
             start,
         };
         if start == -1 {
@@ -182,7 +184,7 @@ impl<'py> Stream<'py> {
 impl Drop for Stream<'_> {
     fn drop(&mut self) {
         let handle = self.handle.get();
-        if !handle.is_null() {
+        if self.owned && !handle.is_null() {
             // SAFETY: an open stream that is not used again.
             unsafe { libc::fclose(handle) };
         }
@@ -627,4 +629,45 @@ fn read_binary<'py>(
     // SAFETY: a new array of this size.
     let found = detach_if(py, true, || unsafe { stream.read(data, itemsize, count) });
     Ok((array, found))
+}
+
+/// The C API borrows the FILE at its current offset. Unlike a stream from a
+/// Python file, it needs neither descriptor duplication nor a closing seek.
+unsafe fn borrowed(py: Python<'_>, handle: *mut FILE) -> Stream<'_> {
+    Stream {
+        file: py.None().into_bound(py),
+        handle: Cell::new(handle),
+        owned: false,
+        start: 0,
+    }
+}
+
+/// # Safety
+/// The caller supplies a readable FILE for the duration of the call.
+pub(crate) unsafe fn read_stream<'py>(
+    py: Python<'py>,
+    handle: *mut FILE,
+    dtype: &DType,
+    count: isize,
+    sep: &str,
+) -> PyResult<Arr<'py>> {
+    // SAFETY: the C caller keeps the stream open.
+    read_file(py, &unsafe { borrowed(py, handle) }, dtype, count, sep)
+}
+
+/// # Safety
+/// The caller supplies a writable FILE for the duration of the call.
+pub(crate) unsafe fn write_stream(
+    a: &Arr<'_>,
+    handle: *mut FILE,
+    sep: &str,
+    format: &str,
+) -> PyResult<()> {
+    // SAFETY: the C caller keeps the stream open.
+    let stream = unsafe { borrowed(a.py(), handle) };
+    if sep.is_empty() {
+        write_binary(a, &stream)
+    } else {
+        write_text(a, &stream, sep, format)
+    }
 }

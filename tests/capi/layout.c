@@ -239,3 +239,45 @@ fail:
     Py_XDECREF(diagonal);
     return out;
 }
+
+int storage(PyObject *input) {
+    if (_import_array() < 0) return -1;
+    PyObject *obj = input;
+    double **rows = NULL;
+    npy_intp dims[2] = {0};
+    if (PyArray_AsCArray(&obj, &rows, dims, 2,
+                         PyArray_DescrFromType(NPY_DOUBLE)) < 0) return -1;
+    int error = dims[0] != 3 || dims[1] != 2 || rows[1][1] != 4;
+    if (PyArray_Free(obj, rows) < 0) return 2;
+    if (error) return 1;
+    FILE *file = tmpfile();
+    if (!file) return 3;
+    if (PyArray_ToFile((PyArrayObject *)input, file, NULL, NULL) < 0) {
+        fclose(file);
+        return -1;
+    }
+    rewind(file);
+    obj = PyArray_FromFile(file, PyArray_DescrFromType(NPY_DOUBLE), -1, NULL);
+    fclose(file);
+    if (!obj) return -1;
+    PyArrayObject *a = (PyArrayObject *)obj;
+    error = PyArray_SIZE(a) != 6 || ((double *)PyArray_DATA(a))[5] != 3;
+    Py_DECREF(obj);
+    if (error) return 4;
+    char text[] = "3, 5, 7";
+    obj = PyArray_FromString(text, strlen(text), PyArray_DescrFromType(NPY_INT), -1, ",");
+    if (!obj) return -1;
+    a = (PyArrayObject *)obj;
+    error = PyArray_SIZE(a) != 3 || ((int *)PyArray_DATA(a))[2] != 7;
+    Py_DECREF(obj);
+    if (error) return 5;
+    PyArray_Descr *dt = PyArray_DescrNewFromType(NPY_STRING);
+    if (!dt) return -1;
+    PyDataType_SET_ELSIZE(dt, 3);
+    obj = PyArray_FromString("abcdef", 6, dt, 2, NULL);
+    if (!obj) return -1;
+    a = (PyArrayObject *)obj;
+    error = PyArray_ITEMSIZE(a) != 3 || memcmp(PyArray_DATA(a), "abcdef", 6);
+    Py_DECREF(obj);
+    return error ? 6 : 0;
+}
