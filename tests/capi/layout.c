@@ -1042,3 +1042,36 @@ int element_hooks(PyArrayObject *ints, PyArrayObject *text, PyArrayObject *objec
     if (p[1] != p[0] || Py_REFCNT(p[0]) != count + 1) return 17;
     return 0;
 }
+
+/* A specialized resolver and the default C entry point must not be
+ * interchanged. The generic linear search promotes bool to signed byte. */
+int legacy_resolvers(PyUFuncObject *negative, PyArrayObject *truth,
+                     PyUFuncObject *add, PyArrayObject *single,
+                     PyArrayObject *weak) {
+    if (_import_array() < 0 || _import_umath() < 0) return -1;
+    PyArrayObject *ops[3] = {truth, NULL, NULL};
+    PyArray_Descr *out[3] = {NULL, NULL, NULL};
+    if (!negative->type_resolver || !add->type_resolver) return 1;
+    if (negative->type_resolver(negative, NPY_SAME_KIND_CASTING, ops,
+                                NULL, out) >= 0) return 2;
+    if (!PyErr_ExceptionMatches(PyExc_TypeError)) return 3;
+    PyErr_Clear();
+    if (PyUFunc_DefaultTypeResolver(negative, NPY_SAME_KIND_CASTING, ops,
+                                    NULL, out) < 0) return 4;
+    int ok = out[0]->type_num == NPY_BYTE && out[1]->type_num == NPY_BYTE;
+    Py_CLEAR(out[0]);
+    Py_CLEAR(out[1]);
+    if (!ok) return 5;
+    ops[0] = single;
+    ops[1] = weak;
+    /* NPY_ARRAY_WAS_PYTHON_FLOAT in arrayobject.h */
+    PyArray_ENABLEFLAGS(weak, 1 << 29);
+    int status = add->type_resolver(add, NPY_SAME_KIND_CASTING, ops, NULL, out);
+    PyArray_CLEARFLAGS(weak, 1 << 29);
+    if (status < 0) return 6;
+    for (int i = 0; i < 3; i++) {
+        ok &= out[i]->type_num == NPY_FLOAT;
+        Py_CLEAR(out[i]);
+    }
+    return ok ? 0 : 7;
+}

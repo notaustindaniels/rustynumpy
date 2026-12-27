@@ -387,6 +387,13 @@ See [the replay guide](docs/REPLAY.md).
   unexpected passes only with NumPy. pytest needs --xfail-tb in addition
   to -rx to include the trace. Use the optional workflow group for a quick
   scipy.optimize diagnosis. The default is still every installed test.
+* The first replay at 25d75a5 exposed a real difference between the old
+  ufunc resolver callback and public resolve_dtypes. Call the legacy resolver
+  directly, distinguish UFUNC_API[39] from the operator's own resolver and
+  honor the weak Python number bits. The native test now exercises both paths.
+  Also retain dynamically bound object and void cast pairs. On the Mac, the
+  C consumers passed against both header sets. All 192 cast descriptions
+  after binding matched NumPy, compared by source and destination class.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

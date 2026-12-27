@@ -6,7 +6,6 @@
 use super::{PyUfunc, UfuncMethods, identity_object};
 use crate::prelude::*;
 use rustynumpy_core::dtype::DTypeClass;
-use rustynumpy_core::ufunc::resolve::{OperandSpec, resolve_dtypes};
 use rustynumpy_core::ufunc::{Identity, LoopFlags, LoopRequest, Ufunc};
 use std::ffi::{CString, c_char, c_int, c_void};
 use std::sync::Arc;
@@ -168,7 +167,11 @@ impl UfuncObject {
         }
         self.op_flags = aux.op_flags.as_mut_ptr();
         self.iter_flags = ufunc.iter_flags.0;
-        self.type_resolver = Some(resolve);
+        self.type_resolver = if ufunc.resolver == rustynumpy_core::ufunc::TypeResolver::Default {
+            Some(resolve::<true>)
+        } else {
+            Some(resolve::<false>)
+        };
         if let Some(sig) = &ufunc.signature {
             self.core_enabled = 1;
             self.core_num_dim_ix = sig.dims.len() as c_int;
@@ -248,33 +251,85 @@ unsafe extern "C" fn inner_loop(
     }
 }
 
-pub(crate) unsafe extern "C" fn resolve(
+/// Resolve a legacy loop directly. A call through ufunc->type_resolver does
+/// not run the newer ArrayMethod promotion and dispatch machinery. Slot 39
+/// always runs the default linear search, even for e.g. np.add.
+pub(crate) unsafe extern "C" fn resolve<const DEFAULT: bool>(
     obj: *mut UfuncObject,
     casting: c_int,
     operands: *const *mut ffi::PyObject,
     signature: *mut ffi::PyObject,
     output: *mut *mut ffi::PyObject,
 ) -> c_int {
+    use pyo3::exceptions::{PyTypeError, PyValueError};
+    use rustynumpy_core::ufunc::{TypeResolver, dispatch::OperandType, resolvers};
+
     crate::capi::boundary(-1, |py| {
-        // SAFETY: a type resolver receives a ufunc, nargs operand slots,
-        // an optional signature and nargs writable descriptor slots.
-        let slf =
-            unsafe { Bound::from_borrowed_ptr(py, obj.cast()).cast_into_unchecked::<PyUfunc>() };
+        let slf = crate::capi::object(py, obj.cast())?.cast_into::<PyUfunc>()?;
         let f = slf.ufunc();
-        let operands = unsafe { std::slice::from_raw_parts(operands, f.nargs()) };
-        let mut given = Vec::with_capacity(f.nargs());
-        for &operand in operands {
-            let arg = unsafe { Bound::from_borrowed_ptr_or_opt(py, operand) };
-            given.push(match arg {
-                Some(array) => OperandSpec::DType(array.cast::<PyArray>()?.dtype().clone()),
-                None => OperandSpec::Open,
-            });
+        if operands.is_null() || output.is_null() {
+            return Err(PyValueError::new_err("missing type resolution arguments"));
         }
-        let signature = unsafe { Bound::from_borrowed_ptr_or_opt(py, signature) };
-        let classes = super::call::signature_classes(f, signature.as_ref())?;
-        let casting = crate::capi::casting(casting)?;
-        let result = resolve_dtypes(f, &given, &classes, casting, false).or_raise_for(&slf)?;
-        for (i, dt) in result.dtypes().iter().enumerate() {
+        // SAFETY: the caller supplies nargs operand and output slots. The
+        // array references stay alive even if signature processing calls Python.
+        let operands = unsafe { std::slice::from_raw_parts(operands, f.nargs()) };
+        let arrays = operands
+            .iter()
+            .map(|&ptr| {
+                crate::capi::optional(py, ptr)
+                    .map(|a| a.cast_into::<PyArray>())
+                    .transpose()
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut given = Vec::with_capacity(f.nargs());
+        for (i, arg) in arrays.iter().enumerate() {
+            if i < f.nin && arg.is_none() && !(i == 0 && f.nin == 2) {
+                return Err(PyTypeError::new_err("missing input array"));
+            }
+            given.push(arg.as_ref().map(|a| {
+                let mut operand = OperandType::new(a.dtype());
+                // NPY_ARRAY_WAS_PYTHON_* in arrayobject.h.
+                operand.class = match (a.flags().0 >> 28) & 7 {
+                    4 => DTypeClass::PyInt,
+                    2 => DTypeClass::PyFloat,
+                    1 => DTypeClass::PyComplex,
+                    _ => operand.class,
+                };
+                operand
+            }));
+        }
+        let fixed = if let Some(signature) = crate::capi::optional(py, signature) {
+            let tuple = signature.cast_exact::<PyTuple>()?;
+            if tuple.len() != f.nargs() {
+                return Err(PyValueError::new_err("invalid type tuple length"));
+            }
+            let mut types = Vec::with_capacity(f.nargs());
+            for item in tuple.iter() {
+                types.push(if item.is_none() {
+                    None
+                } else {
+                    Some(item.cast::<PyDescr>()?.dtype().num())
+                });
+            }
+            Some(types)
+        } else {
+            None
+        };
+        let resolver = if DEFAULT {
+            TypeResolver::Default
+        } else {
+            f.resolver
+        };
+        let result = resolvers::resolve_with(
+            f,
+            resolver,
+            crate::capi::casting(casting)?,
+            &given,
+            fixed.as_deref(),
+        )
+        .or_raise_for(&slf)?;
+        for (i, dt) in result.iter().enumerate() {
+            // SAFETY: one owned reference for each output slot.
             unsafe {
                 output.add(i).write(PyDescr::from_dtype(py, dt).into_ptr());
             }

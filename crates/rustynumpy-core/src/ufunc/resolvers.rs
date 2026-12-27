@@ -31,6 +31,18 @@ pub fn resolve(
     operands: &[Option<OperandType<'_>>],
     types: Option<&[Option<TypeNum>]>,
 ) -> Result<Dtypes> {
+    resolve_with(ufunc, ufunc.resolver, casting, operands, types)
+}
+
+/// Invoke a specified legacy resolver. The C interface exposes both the
+/// resolver attached to the ufunc and the generic linear search.
+pub fn resolve_with(
+    ufunc: &Ufunc,
+    resolver: TypeResolver,
+    casting: Casting,
+    operands: &[Option<OperandType<'_>>],
+    types: Option<&[Option<TypeNum>]>,
+) -> Result<Dtypes> {
     let (inputs, outputs) = operands.split_at(ufunc.nin);
     let inputs: SmallVec<[OperandType<'_>; 4]> = inputs
         .iter()
@@ -48,7 +60,7 @@ pub fn resolve(
         outputs,
         types,
     };
-    match ufunc.resolver {
+    match resolver {
         TypeResolver::Default => call.default(),
         TypeResolver::SimpleUniformOperation => call.uniform(),
         TypeResolver::SimpleBinaryComparison => call.comparison(),

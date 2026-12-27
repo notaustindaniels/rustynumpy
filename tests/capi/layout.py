@@ -169,6 +169,14 @@ def check(binary, expected):
     np.testing.assert_array_equal(probe.exchange_loop(a), -(a + 2.5))
     run("add", np.add)
     run("gufunc", np.matmul)
+    run(
+        "legacy_resolvers",
+        np.negative,
+        np.array(True),
+        np.add,
+        np.ones(2, dtype="f4"),
+        np.array(1.0),
+    )
     probe.consumer.argtypes = [ctypes.py_object]
     probe.consumer.restype = ctypes.py_object
     result, no, yes = probe.consumer(a)

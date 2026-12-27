@@ -189,10 +189,6 @@ impl Signature {
     }
 }
 
-pub(super) fn signature_classes(f: &Ufunc, signature: Option<&Obj<'_>>) -> PyResult<Classes> {
-    Ok(fixed_signature(f, None, signature)?.classes)
-}
-
 /// The class that a dtype given to a ufunc stands for (`_get_dtype`).
 fn class_arg(obj: &Obj<'_>) -> PyResult<Demand> {
     if let Some(class) = AbstractClass::from_object(obj) {
