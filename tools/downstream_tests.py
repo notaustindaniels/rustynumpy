@@ -129,6 +129,12 @@ def worker(job_path):
     if port and Path(np.__file__).resolve().parent != Path(port) / "numpy":
         raise RuntimeError(f"Unexpected numpy in {np.__file__}")
 
+    dist = importlib.metadata.distribution("numpy")
+    if dist.version != np.__version__ or (
+        Path(dist.locate_file("numpy")).resolve() != Path(np.__file__).resolve().parent
+    ):
+        raise RuntimeError(f"NumPy metadata does not match the runtime at {np.__file__}")
+
     completed = set(job["completed"])
 
     class Recorder:
@@ -174,6 +180,9 @@ def worker(job_path):
             [
                 "-q",
                 "--tb=short",
+                # An unexpected pass with NumPy is also a pass to preserve.
+                # Log the traceback when it becomes an expected failure.
+                "-rfxXE",
                 "--disable-warnings",
                 "--color=no",
                 "--continue-on-collection-errors",
@@ -223,6 +232,11 @@ def run_process(job, work, log, timeout):
         directory = work / variable
         directory.mkdir(exist_ok=True)
         environment[variable] = str(directory)
+    bins = [str(Path(sys.executable).parent), environment["PATH"]]
+    if job["port"]:
+        commands = Path(job["port"]) / ".dev-bin"
+        if commands.is_dir():
+            bins.insert(0, str(commands))
     environment.update(
         # pandas' qapp fixtures write to the clipboard. Keep it virtual.
         QT_QPA_PLATFORM="offscreen",
@@ -235,7 +249,7 @@ def run_process(job, work, log, timeout):
         MKL_NUM_THREADS="1",
         VECLIB_MAXIMUM_THREADS="1",
         NUMEXPR_NUM_THREADS="1",
-        PATH=str(Path(sys.executable).parent) + os.pathsep + environment["PATH"],
+        PATH=os.pathsep.join(bins),
     )
     config = work / "job.json"
     config.write_text(json.dumps(job))

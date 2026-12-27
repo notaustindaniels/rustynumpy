@@ -360,6 +360,12 @@ and logs for both runs. Download these before they expire to inspect failures.
   For installed wheel tests, put command aliases on a private PATH and install
   the NumPy headers for the unmodified Meson projects. The optional fresh
   reference runs on the same machine to avoid CPU-dependent feature skips.
+* The downstream runner also checks distribution metadata, puts the commands
+  belonging to the tested build on PATH and logs tracebacks for expected
+  failures. The pandas job installs its HTML and XML extras. The Linux run
+  on 995a398 matched every pandas and matplotlib outcome. The remaining
+  SciPy differences include two unexpected passes on the reference in the
+  sparse interior point solver. Compare those traces on both systems.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching
