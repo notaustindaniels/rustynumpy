@@ -196,6 +196,9 @@ Run it by hand. `python tools/check_packages.py` checks versions and dependency 
   traversal still require work.
   [Linux CI on 0bc7f35](https://github.com/notaustindaniels/rustynumpy/actions/runs/52168356245)
   passed before the last two registration changes.
+* The Mac smoke tests passed with all the slots installed. Linux x86-64
+  CI now runs the same checks with ordinary wheels on the same interpreter
+  against both implementations after NumPy's own tests.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching
