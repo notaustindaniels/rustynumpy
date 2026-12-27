@@ -31,7 +31,7 @@ pub(super) fn install(a: &mut [Ptr]) {
         207 => overflow_multiply, 271 => promote_types, 274 => can_cast_array, 275 => can_cast_type,
         277 => new_like, 282 => set_base, 286 => writeable,
         288 => alloc, 289 => free, 290 => realloc, 299 => calloc,
-        302 => resolve_writeback, 303 => writeback_base, 305 => handler,
+        302 => resolve_writeback, 303 => writeback_base, 304 => set_handler, 305 => handler,
     );
 }
 
@@ -722,9 +722,16 @@ unsafe extern "C" fn writeback_base(a: Object, base: Object) -> c_int {
         Ok(0)
     })
 }
+unsafe extern "C" fn set_handler(value: Object) -> Object {
+    boundary(null_mut(), |py| {
+        let next = (!value.is_null()).then(|| object(py, value)).transpose()?;
+        Ok(array::memory::set_handler(py, next.as_ref())?.into_ptr())
+    })
+}
+
 unsafe extern "C" fn handler() -> Object {
     boundary(null_mut(), |py| {
-        Ok(array::memory::default_handler(py)?.clone().into_ptr())
+        Ok(array::memory::current_handler(py)?.into_ptr())
     })
 }
 

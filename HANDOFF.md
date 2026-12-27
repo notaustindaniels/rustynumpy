@@ -106,7 +106,7 @@ Run it by hand. `python tools/check_packages.py` checks versions and dependency 
   C/Python iteration, a directly called add loop and the matmul signature. The four
   files selected by `test_multiarray test_nditer test_ufunc` had 16,062 passes with
   the port.
-* The first set of C entry points is in place. The tables expose 333 of 346 non-null
+* The first set of C entry points is in place. The tables expose 334 of 346 non-null
   array slots and 40 of 44 non-null ufunc slots. This is **unsafe for arbitrary
   extensions** until the remaining slots have implementations. The layout check also
   imports both APIs, creates an array from a strided view, uses get/set and calls an
@@ -150,6 +150,14 @@ Run it by hand. `python tools/check_packages.py` checks versions and dependency 
   resizes. The port now updates that memory in place for a sole call. A C
   regression test verifies repeated same-rank resizes. The previously crashing
   test and all 189 others in scipy.spatial.tests.test_qhull passed.
+  Repeating the full selection (special, integrate, interpolate, spatial) gave
+  11,977 passes, 716 skips, 54 expected failures and one unexpected pass.
+* The handler for new array data is local to the Python context. The Rust
+  buffer retains the policy through transfer to ndarray, resize and release.
+  The C consumer checks a displaced pointer, allocation sizes, context
+  switching and the original allocator after reset. NumPy's test_mem_policy
+  passed all 9 active tests (one upstream skip) with its fixture compiled
+  against the 2.5.3 headers and imported unchanged.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

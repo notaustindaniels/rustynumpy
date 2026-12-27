@@ -4,6 +4,7 @@ Usage: python tests/capi/layout.py DIR
 DIR contains numpy/ built with the as-numpy feature. Run on a Unix host.
 """
 
+import contextvars
 import ctypes
 import datetime
 import os
@@ -40,6 +41,22 @@ def check(binary, expected):
     run("storage", a)
     run("iterator", a)
     run("resize_shape", np.zeros((10, 3), dtype=np.intc))
+    name = np._core.multiarray.get_handler_name
+    ctx = contextvars.copy_context()
+    ctx.run(run, "set_policy")
+    assert name() == "default_allocator"
+    assert ctx.run(name) == "probe_allocator"
+    x = ctx.run(np.arange, 10)
+    y = ctx.run(np.zeros, 10)
+    z = ctx.run(np.add, x, y)
+    ctx.run(run, "reset_policy")
+    assert ctx.run(name) == "default_allocator"
+    assert all(name(arr) == "probe_allocator" for arr in (x, y, z))
+    assert name(x[:]) is None
+    x.resize(20, refcheck=False)
+    assert x.tolist() == list(range(10)) + [0] * 10
+    del x, y, z
+    run("check_policy")
     run("metadata", a, np.dtype("M8[15m]"), datetime.date(2024, 2, 29))
     assert m.index == 1 and next(m) == (1.0, 5.0)
     assert m.iters[1].index == 2

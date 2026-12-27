@@ -238,7 +238,15 @@ fn capacity(array: &Arr<'_>, nbytes: usize) -> usize {
         .map_or(nbytes, |extra| extra.capacity.max(nbytes))
 }
 
-fn set_capacity(array: &Arr<'_>, nbytes: usize, capacity: usize) {
+/// # Safety
+/// During deallocation only. Custom blocks always record their allocation
+/// size, including any extra capacity beyond the logical array length.
+pub(super) unsafe fn allocated_bytes(array: *mut ArrayObject) -> usize {
+    // SAFETY: the storage has not yet been released.
+    unsafe { (*array).storage.extra.as_ref().map_or(0, |e| e.capacity) }
+}
+
+pub(super) fn set_capacity(array: &Arr<'_>, nbytes: usize, capacity: usize) {
     // SAFETY: a live array. Nobody else looks at this part of it.
     let extra = unsafe { &mut (*array.as_array_ptr()).storage.extra };
     if capacity > nbytes || extra.is_some() {
@@ -379,11 +387,10 @@ pub fn resize(array: &Arr<'_>, shape: &[isize], refcheck: bool) -> PyResult<()> 
         if is_known || raw.dtype.has_refs() {
             return replace_memory(array, raw, &resize, axes, is_known);
         }
-        // SAFETY: nobody else uses the memory, which comes from the C allocator like that of all
-        // arrays that own theirs. The array gets to know its new place, also after an error.
+        // SAFETY: nobody else uses the memory, and its original allocator is still alive. The array gets to know its new place, also after an error.
         unsafe {
             let resized = resize.run(&mut raw, |data, size| {
-                memory::resize_data(array.py(), data, size)
+                memory::resize_data(array.py(), obj, data, size)
             });
             (*obj).data = raw.data;
             resized.or_raise()?;
@@ -453,6 +460,7 @@ fn replace_memory(
             std::ptr::swap(&raw mut (*holder).mem_handler, &raw mut (*obj).mem_handler);
             former_axes.exchange(holder);
         }
+        swap_capacity(array, &other);
         former = Some(other);
     } else if new < old && has_refs {
         let surplus = new_block(old - new)?;

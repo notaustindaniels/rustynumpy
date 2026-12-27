@@ -1,13 +1,11 @@
 //! Array memory and its allocation policies (`alloc.c`).
-//!
-//! The engine allocates with `malloc`, which is also NumPy's default. Policies
-//! set by C extensions through `PyDataMem_SetHandler` are not supported.
 
 use super::ArrayObject;
 use crate::prelude::*;
 use crate::support::{python_functions, runtime_warning};
 use pyo3::exceptions::PyValueError;
 use pyo3::sync::PyOnceLock;
+use rustynumpy_core::alloc;
 use std::ffi::{CStr, c_char, c_int, c_uint, c_void};
 use std::ptr::null_mut;
 use std::sync::atomic::AtomicBool;
@@ -96,6 +94,136 @@ pub fn default_handler(py: Python<'_>) -> PyResult<&Obj<'_>> {
         .map(|capsule| capsule.bind(py))
 }
 
+static CURRENT: PyOnceLock<Py<PyAny>> = PyOnceLock::new();
+
+fn context(py: Python<'_>) -> PyResult<&Obj<'_>> {
+    let var = CURRENT.get_or_try_init(py, || {
+        let default = default_handler(py)?.as_ptr();
+        // SAFETY: the context variable holds its own reference to the capsule.
+        unsafe {
+            Bound::from_owned_ptr_or_err(
+                py,
+                ffi::PyContextVar_New(c"current_handler".as_ptr(), default),
+            )
+        }
+        .map(Bound::unbind)
+    })?;
+    Ok(var.bind(py))
+}
+
+pub fn current_handler(py: Python<'_>) -> PyResult<Obj<'_>> {
+    let mut value = null_mut();
+    // SAFETY: the variable has a default. Get supplies a new reference.
+    unsafe {
+        if ffi::PyContextVar_Get(context(py)?.as_ptr(), null_mut(), &mut value) < 0 {
+            return Err(PyErr::fetch(py));
+        }
+        Bound::from_owned_ptr_or_err(py, value)
+    }
+}
+
+pub fn set_handler<'py>(py: Python<'py>, value: Option<&Obj<'py>>) -> PyResult<Obj<'py>> {
+    let new = value.unwrap_or(default_handler(py)?);
+    let old = current_handler(py)?;
+    // SAFETY: the argument is a live Python object. The token returned by
+    // Set is owned and can be released immediately.
+    unsafe {
+        if ffi::PyCapsule_IsValid(new.as_ptr(), c"mem_handler".as_ptr()) == 0 {
+            return Err(PyValueError::new_err("Capsule must be named 'mem_handler'"));
+        }
+        let token = ffi::PyContextVar_Set(context(py)?.as_ptr(), new.as_ptr());
+        drop(Bound::from_owned_ptr_or_err(py, token)?);
+    }
+    alloc::install_allocator(policy);
+    Ok(old)
+}
+
+// The allocator and context are kept alive by the owning capsule. An
+// Allocated can outlive, or be transferred out of, its original context.
+#[derive(Debug)]
+struct Custom {
+    capsule: Py<PyAny>,
+    ptr: *const Handler,
+}
+
+// SAFETY: as for PyDataMem_Handler, callers may allocate on one thread
+// and resize or release on another. The capsule owns the callbacks.
+unsafe impl Send for Custom {}
+unsafe impl Sync for Custom {}
+
+// SAFETY: handlers installed through the C API have the allocator contract.
+unsafe impl alloc::DataAllocator for Custom {
+    fn allocate(&self, size: usize, zeroed: bool) -> *mut u8 {
+        // SAFETY: the context and callbacks belong to the same handler.
+        unsafe {
+            let a = &(*self.ptr).allocator;
+            if zeroed {
+                (a.calloc)(a.ctx, size, 1)
+            } else {
+                (a.malloc)(a.ctx, size)
+            }
+            .cast()
+        }
+    }
+
+    unsafe fn resize(&self, data: *mut u8, size: usize) -> *mut u8 {
+        // SAFETY: this block came from the same allocator.
+        unsafe {
+            let a = &(*self.ptr).allocator;
+            (a.realloc)(a.ctx, data.cast(), size).cast()
+        }
+    }
+
+    unsafe fn free(&self, data: *mut u8, size: usize) {
+        // SAFETY: as above.
+        unsafe {
+            let a = &(*self.ptr).allocator;
+            (a.free)(a.ctx, data.cast(), size);
+        }
+    }
+}
+
+fn policy() -> Option<alloc::Policy> {
+    Python::try_attach(|py| {
+        let capsule = current_handler(py).ok()?;
+        if capsule.is(default_handler(py).ok()?) {
+            return None;
+        }
+        // SAFETY: only validated handler capsules enter the context.
+        let ptr = unsafe {
+            ffi::PyCapsule_GetPointer(capsule.as_ptr(), c"mem_handler".as_ptr()).cast::<Handler>()
+        };
+        Some(Box::new(Custom {
+            capsule: capsule.unbind(),
+            ptr,
+        }) as alloc::Policy)
+    })
+    .flatten()
+}
+
+/// Transfers the reference to the array that has taken over this allocation.
+pub(super) fn take_policy(policy: alloc::Policy) -> *mut ffi::PyObject {
+    let any: Box<dyn std::any::Any> = policy;
+    any.downcast::<Custom>()
+        .expect("extension allocation policy")
+        .capsule
+        .into_ptr()
+}
+
+/// # Safety
+/// A live array holding the reference to the policy of its data.
+unsafe fn allocator<'a>(py: Python<'a>, array: *mut ArrayObject) -> &'a Allocator {
+    // SAFETY: new owners without a policy use the C allocator, as do arrays
+    // created before any custom policy was installed.
+    unsafe {
+        if CURRENT.get(py).is_none() || (*array).mem_handler.is_null() {
+            return &DEFAULT_HANDLER.allocator;
+        }
+        let ptr = ffi::PyCapsule_GetPointer((*array).mem_handler, c"mem_handler".as_ptr());
+        &(*ptr.cast::<Handler>()).allocator
+    }
+}
+
 /// A new reference to the handler for an array with these flags, or null if the
 /// array does not own its memory.
 pub fn handler_for(py: Python<'_>, flags: ArrayFlags) -> *mut ffi::PyObject {
@@ -131,10 +259,18 @@ fn untrack(_py: Python<'_>, data: *mut u8) {
 /// Changes the size of the memory of an array. The result is null if that is not possible.
 ///
 /// # Safety
-/// `data` must come from the C allocator. Nobody may use it afterwards, unless this fails.
-pub unsafe fn resize_data(py: Python<'_>, data: *mut u8, size: usize) -> *mut u8 {
+/// `data` must belong to the array. Nobody may use it afterwards, unless this fails.
+pub unsafe fn resize_data(
+    py: Python<'_>,
+    array: *mut ArrayObject,
+    data: *mut u8,
+    size: usize,
+) -> *mut u8 {
     // SAFETY: guaranteed by the caller.
-    let resized = unsafe { libc::realloc(data.cast(), size) }.cast::<u8>();
+    let resized = unsafe {
+        let a = allocator(py, array);
+        (a.realloc)(a.ctx, data.cast(), size.max(1)).cast::<u8>()
+    };
     if !resized.is_null() {
         untrack(py, data);
         track(py, resized, size);
@@ -150,7 +286,7 @@ static WARN_IF_NO_MEM_POLICY: AtomicBool = AtomicBool::new(false);
 /// The elements must have been released, and nobody may use the memory
 /// afterwards.
 pub unsafe fn free_data(py: Python<'_>, array: *mut ArrayObject) {
-    // SAFETY: guaranteed by the caller; owned memory always comes from `malloc`.
+    // SAFETY: the handler remains live through the last release.
     unsafe {
         if (*array).mem_handler.is_null()
             && WARN_IF_NO_MEM_POLICY.load(std::sync::atomic::Ordering::Relaxed)
@@ -165,7 +301,9 @@ pub unsafe fn free_data(py: Python<'_>, array: *mut ArrayObject) {
             }
         }
         untrack(py, (*array).data);
-        libc::free((*array).data.cast());
+        let a = allocator(py, array);
+        let size = super::storage::allocated_bytes(array);
+        (a.free)(a.ctx, (*array).data.cast(), size.max(1));
         (*array).data = null_mut();
     }
 }
@@ -175,7 +313,7 @@ pub unsafe fn free_data(py: Python<'_>, array: *mut ArrayObject) {
 fn handler<'a>(py: Python<'a>, name: &str, args: &Args<'_, '_>) -> PyResult<Option<&'a Handler>> {
     args.between(name, 0, 1)?;
     let capsule = match args.positional.first() {
-        None => default_handler(py)?.as_ptr(),
+        None => current_handler(py)?.as_ptr(),
         Some(obj) => match obj.cast::<PyArray>() {
             // SAFETY: a live array.
             Ok(array) => unsafe { (*array.as_array_ptr()).mem_handler },

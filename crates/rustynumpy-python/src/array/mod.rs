@@ -34,7 +34,7 @@ use crate::docs;
 use crate::prelude::*;
 use crate::support::docs::document;
 use crate::support::{StaticType, leak_table, release};
-use rustynumpy_core::alloc::allocation_size;
+use rustynumpy_core::alloc::{Buffer, allocation_size};
 use rustynumpy_core::raw::View;
 use rustynumpy_core::refs;
 use std::ffi::{c_int, c_void};
@@ -308,7 +308,7 @@ pub unsafe fn new_array<'a, 'py>(
     how: NewArray<'_, 'py>,
 ) -> PyResult<Arr<'py>> {
     // SAFETY: forwarded.
-    unsafe { new_array_object(descr, memory.into(), how) }
+    unsafe { new_array_object(descr, memory.into(), how, None) }
 }
 
 /// # Safety
@@ -317,6 +317,7 @@ unsafe fn new_array_object<'py>(
     descr: &Descr<'py>,
     memory: View<'_>,
     how: NewArray<'_, 'py>,
+    buffer: Option<Buffer>,
 ) -> PyResult<Arr<'py>> {
     let py = descr.py();
     let size = allocation_size(memory.shape, memory.dtype.itemsize()).or_raise()?;
@@ -327,7 +328,17 @@ unsafe fn new_array_object<'py>(
         let alloc = (*subtype).tp_alloc.expect("types have tp_alloc");
         let ptr = alloc(subtype, 0);
         if ptr.is_null() {
-            return Err(PyErr::fetch(py));
+            let err = PyErr::fetch(py);
+            if buffer.is_some() && memory.dtype.has_refs() {
+                refs::clear(&RawArray::new(
+                    memory.data,
+                    memory.shape,
+                    memory.strides,
+                    memory.dtype.clone(),
+                    true,
+                ));
+            }
+            return Err(err);
         }
         let obj = ptr.cast::<ArrayObject>();
         // The memory of new objects is zero, which is right for the other fields.
@@ -335,8 +346,21 @@ unsafe fn new_array_object<'py>(
         descr.note_use();
         (*obj).descr = descr.clone().into_ptr();
         (*obj).flags = memory.flags.0 as c_int;
-        (*obj).mem_handler = memory::handler_for(py, memory.flags);
         let array = Bound::from_owned_ptr(py, ptr).cast_into_unchecked::<PyArray>();
+        (*obj).mem_handler = match buffer {
+            Some(block) => {
+                let bytes = block.size();
+                let (data, policy) = block.into_raw_parts();
+                debug_assert_eq!(data, memory.data);
+                if let Some(policy) = policy {
+                    storage::set_capacity(&array, 0, bytes.max(1));
+                    memory::take_policy(policy)
+                } else {
+                    memory::handler_for(py, memory.flags)
+                }
+            }
+            None => memory::handler_for(py, memory.flags),
+        };
         Axes::new(memory.shape, memory.strides)?.exchange(obj);
         array
     };

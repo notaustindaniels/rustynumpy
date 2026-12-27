@@ -1,7 +1,7 @@
 //! Memory for array data.
 //!
-//! Plain `malloc`/`calloc`, because the Python extension hands ownership of these
-//! blocks to `ndarray` objects, which may resize or free them later.
+//! By default the data comes from the C allocator. Hosts can provide their own
+//! policy for arrays. Temporary buffers continue to use the C allocator.
 
 use crate::dims::Dims;
 use crate::dtype::DType;
@@ -13,6 +13,36 @@ use crate::shape::Resize;
 use smallvec::SmallVec;
 use std::mem::ManuallyDrop;
 use std::ptr::NonNull;
+use std::sync::OnceLock;
+
+/// Host policy for allocating the element storage of an array. The buffer
+/// retains it, even when the host changes the policy for new arrays.
+///
+/// # Safety
+/// Implementations must follow the malloc/calloc/realloc/free contracts,
+/// with alignment sufficient for any element. A failed reallocation must
+/// leave the original block alive. They may be used on different threads.
+pub unsafe trait DataAllocator: std::any::Any + std::fmt::Debug + Send + Sync {
+    fn allocate(&self, size: usize, zeroed: bool) -> *mut u8;
+
+    /// # Safety
+    /// The block is exclusively owned and was allocated by this policy.
+    unsafe fn resize(&self, ptr: *mut u8, size: usize) -> *mut u8;
+
+    /// # Safety
+    /// The block of this size is owned, unused and was allocated by this policy.
+    unsafe fn free(&self, ptr: *mut u8, size: usize);
+}
+
+pub type Policy = Box<dyn DataAllocator>;
+type CurrentPolicy = fn() -> Option<Policy>;
+static POLICY: OnceLock<CurrentPolicy> = OnceLock::new();
+
+/// Installs the host's context-local policy lookup. This is optional and
+/// separate from the default policy, so ordinary Rust callers pay no callback.
+pub fn install_allocator(lookup: CurrentPolicy) {
+    POLICY.get_or_init(|| lookup);
+}
 
 /// An owned block of memory for array elements. It frees the bytes but knows
 /// nothing of references inside them; whoever owns `object` data must release
@@ -21,6 +51,7 @@ use std::ptr::NonNull;
 pub struct Buffer {
     ptr: NonNull<u8>,
     size: usize,
+    policy: Option<Policy>,
 }
 
 // SAFETY: a Buffer is a uniquely owned allocation, like Box<[u8]>.
@@ -72,6 +103,7 @@ impl Buffer {
         Ok(Buffer {
             ptr: NonNull::new(ptr).ok_or_else(|| out_of_memory(size))?,
             size,
+            policy: None,
         })
     }
 
@@ -82,13 +114,36 @@ impl Buffer {
         Ok(Buffer {
             ptr: NonNull::new(ptr).ok_or_else(|| out_of_memory(size))?,
             size,
+            policy: None,
+        })
+    }
+
+    fn for_array(size: usize, zeroed: bool) -> Result<Buffer> {
+        let Some(policy) = POLICY.get().and_then(|current| current()) else {
+            return if zeroed {
+                Self::zeroed(size)
+            } else {
+                Self::uninit(size)
+            };
+        };
+        let ptr = NonNull::new(policy.allocate(size.max(1), zeroed))
+            .ok_or_else(|| out_of_memory(size))?;
+        Ok(Buffer {
+            ptr,
+            size,
+            policy: Some(policy),
         })
     }
 
     /// Grows or shrinks the block, keeping its contents.
     pub fn resize(&mut self, size: usize) -> Result<()> {
-        // SAFETY: ptr came from malloc/calloc/realloc and is still owned.
-        let ptr = unsafe { libc::realloc(self.ptr.as_ptr().cast(), rounded(size)) } as *mut u8;
+        // SAFETY: the matching policy is kept with the block.
+        let ptr = unsafe {
+            match &self.policy {
+                Some(policy) => policy.resize(self.ptr.as_ptr(), size.max(1)),
+                None => libc::realloc(self.ptr.as_ptr().cast(), rounded(size)).cast(),
+            }
+        };
         self.ptr = NonNull::new(ptr).ok_or_else(|| out_of_memory(size))?;
         self.size = size;
         Ok(())
@@ -104,11 +159,22 @@ impl Buffer {
         self.size
     }
 
-    /// Gives up ownership; the caller must `free` the pointer.
+    /// Transfers ownership of a plain C allocation.
+    ///
+    /// # Panics
+    /// When a custom host policy owns the allocation. Use `into_raw_parts`
+    /// in a host which supports custom allocation.
     pub fn into_raw(self) -> *mut u8 {
+        assert!(self.policy.is_none());
+        self.into_raw_parts().0
+    }
+
+    /// Transfers ownership together with the matching deallocator.
+    pub fn into_raw_parts(mut self) -> (*mut u8, Option<Policy>) {
         let ptr = self.ptr.as_ptr();
+        let policy = self.policy.take();
         std::mem::forget(self);
-        ptr
+        (ptr, policy)
     }
 
     /// Takes ownership of a block.
@@ -117,14 +183,23 @@ impl Buffer {
     /// `ptr` must come from the C allocator (`malloc`, `calloc`, `realloc`), be
     /// at least `size` bytes, and not be owned by anyone else.
     pub unsafe fn from_raw(ptr: NonNull<u8>, size: usize) -> Buffer {
-        Buffer { ptr, size }
+        Buffer {
+            ptr,
+            size,
+            policy: None,
+        }
     }
 }
 
 impl Drop for Buffer {
     fn drop(&mut self) {
-        // SAFETY: ptr came from the C allocator and is uniquely owned.
-        unsafe { libc::free(self.ptr.as_ptr().cast()) }
+        // SAFETY: the matching policy is kept with the block.
+        unsafe {
+            match &self.policy {
+                Some(policy) => policy.free(self.ptr.as_ptr(), self.size.max(1)),
+                None => libc::free(self.ptr.as_ptr().cast()),
+            }
+        }
     }
 }
 
@@ -316,12 +391,8 @@ impl Drop for Allocated {
 fn memory_for(shape: &[isize], dtype: DType, zeroed: bool) -> Result<(Buffer, DType)> {
     let nbytes = allocation_size(shape, dtype.itemsize())?;
     let dtype = crate::vstring::claim(dtype)?;
-    let buffer = if zeroed || dtype.needs_init() {
-        Buffer::zeroed(nbytes)
-    } else {
-        Buffer::uninit(nbytes)
-    }
-    .map_err(|_| array_memory_error(shape, &dtype, nbytes))?;
+    let buffer = Buffer::for_array(nbytes, zeroed || dtype.needs_init())
+        .map_err(|_| array_memory_error(shape, &dtype, nbytes))?;
     Ok((buffer, dtype))
 }
 

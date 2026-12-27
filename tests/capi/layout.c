@@ -404,3 +404,67 @@ int resize_shape(PyArrayObject *a) {
     }
     return 0;
 }
+
+typedef struct {
+    int allocs, zeros, resizes, releases, bad_size;
+} Activity;
+static Activity activity;
+
+static void *test_alloc(void *ctx, size_t n) {
+    ((Activity *)ctx)->allocs++;
+    size_t *m = malloc(n + 64);
+    if (!m) return NULL;
+    *m = n;
+    return (char *)m + 64;
+}
+static void *test_zero(void *ctx, size_t n, size_t width) {
+    ((Activity *)ctx)->zeros++;
+    void *r = test_alloc(ctx, n * width);
+    if (r) memset(r, 0, n * width);
+    return r;
+}
+static void *test_resize(void *ctx, void *p, size_t n) {
+    ((Activity *)ctx)->resizes++;
+    size_t *m = realloc((char *)p - 64, n + 64);
+    if (!m) return NULL;
+    *m = n;
+    return (char *)m + 64;
+}
+static void test_free(void *ctx, void *p, size_t n) {
+    ((Activity *)ctx)->releases++;
+    size_t *m = (size_t *)((char *)p - 64);
+    if (*m != n) ((Activity *)ctx)->bad_size++;
+    free(m);
+}
+static PyDataMem_Handler test_handler = {
+    "probe_allocator", 1,
+    {&activity, test_alloc, test_zero, test_resize, test_free}
+};
+
+int set_policy(void) {
+    PyObject *value = PyCapsule_New(&test_handler, "mem_handler", NULL);
+    if (!value) return 1;
+    PyObject *old = PyDataMem_SetHandler(value);
+    Py_DECREF(value);
+    if (!old) return 2;
+    if (old != PyDataMem_DefaultHandler) return 3;
+    Py_DECREF(old);
+    PyObject *current = PyDataMem_GetHandler();
+    if (current != value) return 4;
+    Py_DECREF(current);
+    return 0;
+}
+
+int reset_policy(void) {
+    PyObject *old = PyDataMem_SetHandler(NULL);
+    if (!old) return 1;
+    if (old == PyDataMem_DefaultHandler) return 2;
+    Py_DECREF(old);
+    return 0;
+}
+
+int check_policy(void) {
+    if (activity.allocs < 3 || activity.zeros < 1 || activity.resizes < 1) return 1;
+    if (activity.releases != activity.allocs || activity.bad_size) return 2;
+    return 0;
+}

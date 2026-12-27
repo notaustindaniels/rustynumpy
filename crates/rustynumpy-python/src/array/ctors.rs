@@ -10,7 +10,7 @@ use crate::scalar;
 use crate::support::convert::CopyMode;
 use crate::support::{attr, foreign, type_name_of};
 use pyo3::exceptions::*;
-use rustynumpy_core::alloc::{Buffer, order_like, strides_like};
+use rustynumpy_core::alloc::{order_like, strides_like};
 use rustynumpy_core::dims::{MAXDIMS, c_strides};
 use rustynumpy_core::dtype::{DTypeClass, is_view_safe_cast, requested_class};
 use rustynumpy_core::raw::strides_for;
@@ -878,15 +878,14 @@ impl PyArray {
     ) -> PyResult<Arr<'py>> {
         let descr = PyDescr::from_dtype(py, &array.raw().dtype);
         let (mut raw, buffer) = array.into_parts();
-        raw.data = Buffer::into_raw(buffer);
         raw.flags |= ArrayFlags::OWNDATA;
         let how = NewArray {
             subtype,
             base: None,
             finalize,
         };
-        // SAFETY: the block comes from the C allocator and is handed over.
-        unsafe { new_array(&descr, &raw, how) }
+        // SAFETY: the block and its allocator belong to this array.
+        unsafe { super::new_array_object(&descr, (&raw).into(), how, Some(buffer)) }
     }
 
     /// A view of other memory with `base` keeping it alive.
