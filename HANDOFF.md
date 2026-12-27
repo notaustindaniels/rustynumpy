@@ -451,6 +451,13 @@ See [the replay guide](docs/REPLAY.md).
   subarrays, structured dtype errors and PEP 3118. The replay also keeps
   saved padding bytes and identifies the original mutation contracts of
   overlapping inputs and bound ufunc methods. Check those on Linux x86-64.
+* Windows on 70f5b1e reported unresolved WakeByAddressSingle, closesocket
+  and NtReadFile from the Rust standard library in test_extending. Embed
+  rustc's six required Windows import libraries in the object defining
+  each static C API. A local MSVC cross-build verified the directives in
+  the actual COFF objects for both npyrandom and npymath. The Linux x86
+  quick build also passed tests/capi/longdouble.py and both optimizer
+  regression tests under Docker with the unmodified SciPy wheel.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

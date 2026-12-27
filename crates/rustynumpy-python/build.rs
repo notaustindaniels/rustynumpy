@@ -33,7 +33,12 @@ fn static_library(package: &str, name: &str) {
     let directory = std::path::Path::new("..").join(package).join("src");
     println!("cargo::rerun-if-changed={}", directory.display());
     let out = env::var_os("OUT_DIR").expect("Cargo output directory");
-    let result = Command::new(env::var_os("RUSTC").expect("Cargo compiler"))
+    let mut compiler = Command::new(env::var_os("RUSTC").expect("Cargo compiler"));
+    if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        // Pull in the .drectve section with any requested exported symbol.
+        compiler.arg("-Ccodegen-units=1");
+    }
+    let result = compiler
         .arg("--crate-name")
         .arg(name)
         .arg("--target")

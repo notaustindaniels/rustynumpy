@@ -4,6 +4,18 @@
 use crate::{Float, c64, c128, cmath, f16, fpstatus, half, half_ops, int, real};
 use std::ffi::{c_char, c_long, c_ulong};
 
+// C extension linkers do not read Cargo's dependency metadata. Include
+// rustc's native-static-libs in the COFF object that exports the C functions.
+// The build script selects one codegen unit for Windows archives.
+#[cfg(target_env = "msvc")]
+mod windows {
+    const LIBS: &[u8] = b" /DEFAULTLIB:kernel32.lib /DEFAULTLIB:ntdll.lib /DEFAULTLIB:userenv.lib /DEFAULTLIB:ws2_32.lib /DEFAULTLIB:dbghelp.lib /DEFAULTLIB:synchronization.lib ";
+    // SAFETY: this section contains only space-delimited linker options.
+    #[used]
+    #[unsafe(link_section = ".drectve")]
+    static LINK: [u8; LIBS.len()] = *LIBS.first_chunk().unwrap();
+}
+
 #[unsafe(no_mangle)]
 extern "C" fn npy_get_floatstatus() -> i32 {
     fpstatus::get().0 as i32

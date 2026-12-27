@@ -8,6 +8,18 @@ use crate::distributions::{self as dist, BinomialCache};
 use crate::{BitGen, NextDoubleFn, NextUint32Fn, NextUint64Fn};
 use std::ffi::c_void;
 
+// C extension linkers do not read Cargo's dependency metadata. Include
+// rustc's native-static-libs in the COFF object that exports the C functions.
+// The build script selects one codegen unit for Windows archives.
+#[cfg(target_env = "msvc")]
+mod windows {
+    const LIBS: &[u8] = b" /DEFAULTLIB:kernel32.lib /DEFAULTLIB:ntdll.lib /DEFAULTLIB:userenv.lib /DEFAULTLIB:ws2_32.lib /DEFAULTLIB:dbghelp.lib /DEFAULTLIB:synchronization.lib ";
+    // SAFETY: this section contains only space-delimited linker options.
+    #[used]
+    #[unsafe(link_section = ".drectve")]
+    static LINK: [u8; LIBS.len()] = *LIBS.first_chunk().unwrap();
+}
+
 #[repr(C)]
 struct BitGenerator {
     state: *mut c_void,
