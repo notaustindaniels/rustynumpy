@@ -219,6 +219,9 @@ Run it by hand. `python tools/check_packages.py` checks versions and dependency 
 * Sorting and selection now accept the 16-byte extended real and 32-byte
   complex elements. The Rust probes on both Linux architectures distinguish
   neighbors that narrow to the same double and check complex NaN ordering.
+* Dragon4 formats native long doubles without losing low digits or range.
+  All 80 rnp-format unit tests pass on Linux x86-64 and Arm64, including
+  round trips of the smallest subnormal and largest finite values.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

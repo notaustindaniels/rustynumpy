@@ -75,6 +75,12 @@ pub trait FloatScalar: Dragon4Float {
     const ARRAY_LIMITS: ArrayLimits;
     #[doc(hidden)]
     fn widen(self) -> f64;
+
+    #[doc(hidden)]
+    fn positional(self, max: f64) -> bool {
+        let magnitude = self.widen().abs();
+        magnitude.is_nan() || magnitude == 0.0 || (magnitude < max && magnitude >= 1e-4)
+    }
 }
 
 /// Arrays are printed in scientific notation if a number reaches `max`, if one is less
@@ -145,6 +151,31 @@ impl ComplexPart for f32 {
     const COMPLEX_NAME: &'static str = "complex64";
 }
 
+rnp_math::extended_only! {
+    impl FloatScalar for rnp_math::LongDouble {
+        const NAME:&'static str="longdouble";
+        const MAX_POSITIONAL:f64=1e16;
+        const LEGACY_PRECISION:(usize,usize)=(12,Self::DECIMAL_DIGITS+3);
+        const ARRAY_LIMITS:ArrayLimits=<f64 as FloatScalar>::ARRAY_LIMITS;
+        fn widen(self)->f64 {
+            use rnp_math::Float;
+            // Formatting uses this projection for signs and magnitudes.
+            // Preserve the distinction between zero and a tiny finite value.
+            let rounded=rnp_math::fpstatus::suppress(||self.to_f64());
+            if rounded==0.0 && self!=Self::ZERO {
+                f64::MIN_POSITIVE.copysign(rounded)
+            } else {rounded}
+        }
+        fn positional(self,max:f64)->bool{
+            use rnp_math::Float;
+            let x=self.abs();
+            x.is_nan() || x==Self::ZERO || (x<Self::from_f64(max) && x>=Self::ONE/Self::from_i64(10000))
+        }
+    }
+    impl ComplexPart for rnp_math::LongDouble {
+        const COMPLEX_NAME:&'static str="clongdouble";
+    }
+}
 impl ComplexPart for f64 {
     const COMPLEX_NAME: &'static str = "complex128";
 }
@@ -171,11 +202,7 @@ fn write_either<T: FloatScalar>(
     } else {
         T::MAX_POSITIONAL
     };
-    let magnitude = x.widen().abs();
-    let result = if magnitude.is_nan()
-        || magnitude == 0.0
-        || (magnitude < max_positional && magnitude >= 1e-4)
-    {
+    let result = if x.positional(max_positional) {
         write_positional(out, x, &Dragon4Options::unique(trim_positional, sign))
     } else {
         write_scientific(out, x, &Dragon4Options::unique(trim_scientific, sign))
@@ -238,11 +265,11 @@ pub fn float_repr<T: FloatScalar>(x: T, legacy: LegacyMode) -> String {
     wrap_repr(T::NAME, into_string(out), legacy)
 }
 
-/// `repr` of `np.longdouble(x)` on platforms where it is the same as `float64`.
+/// `repr` of `np.longdouble(x)`.
 ///
 /// The value is quoted, because a Python float could not hold it elsewhere.  `str`
-/// is that of `float64`.
-pub fn longdouble_repr(x: f64, legacy: LegacyMode) -> String {
+/// uses the precision of the native type.
+pub fn longdouble_repr<T: FloatScalar>(x: T, legacy: LegacyMode) -> String {
     let mut out = Vec::with_capacity(24);
     write_float(&mut out, x, legacy, Kind::Repr);
     quoted_repr("longdouble", into_string(out), legacy)
@@ -333,9 +360,8 @@ pub fn complex_repr<T: ComplexPart>(z: Complex<T>, legacy: LegacyMode) -> String
     }
 }
 
-/// `repr` of `np.clongdouble(z)` on platforms where it is the same as
-/// `complex128`.
-pub fn clongdouble_repr(z: Complex<f64>, legacy: LegacyMode) -> String {
+/// `repr` of `np.clongdouble(z)`.
+pub fn clongdouble_repr<T: FloatScalar>(z: Complex<T>, legacy: LegacyMode) -> String {
     let text = complex_text(z, legacy, Kind::Repr);
     if legacy > LegacyMode::V1_25 {
         quoted_repr("clongdouble", text.0, legacy)
@@ -819,5 +845,21 @@ mod tests {
         assert_eq!(strip_nuls(&[0u8; 4]), []);
         // They are part of a void.
         assert_eq!(void_repr(b"\0\0", LegacyMode::Off), r"np.void(b'\x00\x00')");
+    }
+}
+
+rnp_math::extended_only! {
+    #[test]
+    fn extended_shortest() {
+        use rnp_math::{Float,LongDouble as L};
+        for x in [L::ONE+L::EPSILON,L::PI,L::MAX,-L::MIN_POSITIVE,L::from_bits(1),L::from_u64(u64::MAX)] {
+            let text=float_str(x,LegacyMode::Off);
+            let c=std::ffi::CString::new(text.as_str()).unwrap();
+            let (back,n)=L::parse_prefix(&c);
+            assert_eq!(n,text.len());
+            assert_eq!(back,x,"{text}");
+        }
+        let expected=if L::FRACTION_BITS==63{"1.0000000000000000001"}else{"1.0000000000000000000000000000000002"};
+        assert_eq!(float_str(L::ONE+L::EPSILON,LegacyMode::Off),expected);
     }
 }

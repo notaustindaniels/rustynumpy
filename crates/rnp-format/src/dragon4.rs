@@ -374,24 +374,33 @@ impl Dragon4Float for f16 {}
 impl Dragon4Float for f32 {}
 impl Dragon4Float for f64 {}
 
+rnp_math::extended_only! {
+    impl Dragon4Float for rnp_math::LongDouble {}
+    impl sealed::Sealed for rnp_math::LongDouble {
+        fn decompose(self)->Decomposed {
+            decompose(self.to_bits(),Self::FRACTION_BITS,15)
+        }
+    }
+}
+
 impl sealed::Sealed for f16 {
     #[inline]
     fn decompose(self) -> Decomposed {
-        decompose(self.to_bits() as u64, 10, 5)
+        decompose(self.to_bits() as u128, 10, 5)
     }
 }
 
 impl sealed::Sealed for f32 {
     #[inline]
     fn decompose(self) -> Decomposed {
-        decompose(self.to_bits() as u64, 23, 8)
+        decompose(self.to_bits() as u128, 23, 8)
     }
 }
 
 impl sealed::Sealed for f64 {
     #[inline]
     fn decompose(self) -> Decomposed {
-        decompose(self.to_bits(), 52, 11)
+        decompose(u128::from(self.to_bits()), 52, 11)
     }
 }
 
@@ -412,7 +421,7 @@ enum Class {
 /// The value `mantissa * 2^exponent`.
 #[derive(Clone, Copy)]
 struct Finite {
-    mantissa: u64,
+    mantissa: u128,
     exponent: i32,
     /// Index of the highest set bit of the mantissa.
     mantissa_bit: u32,
@@ -423,8 +432,8 @@ struct Finite {
 /// Takes the bits of an IEEE interchange format apart, like the
 /// `Dragon4_PrintFloat_IEEE_binary*` functions.
 #[inline]
-fn decompose(bits: u64, mantissa_bits: u32, exponent_bits: u32) -> Decomposed {
-    let max_exponent = (1u64 << exponent_bits) - 1;
+fn decompose(bits: u128, mantissa_bits: u32, exponent_bits: u32) -> Decomposed {
+    let max_exponent = (1u128 << exponent_bits) - 1;
     let bias = (max_exponent >> 1) as i32;
     let mantissa = bits & ((1 << mantissa_bits) - 1);
     let exponent = (bits >> mantissa_bits) & max_exponent;
@@ -446,7 +455,7 @@ fn decompose(bits: u64, mantissa_bits: u32, exponent_bits: u32) -> Decomposed {
         Class::Finite(Finite {
             mantissa,
             exponent: 1 - bias - mantissa_bits as i32,
-            mantissa_bit: 63 - (mantissa | 1).leading_zeros(),
+            mantissa_bit: 127 - (mantissa | 1).leading_zeros(),
             unequal_margins: false,
         })
     };
@@ -791,6 +800,10 @@ fn generate_digits(
     };
     if fits_u128(value, digit_exponent) {
         dragon4::<u128>(out, value, digit_exponent, &limits)
+    } else if value.exponent < -1074 || log2 > 1023 {
+        // Smallest binary128 subnormal needs 16496 bits of scale plus
+        // up to 63 for normalization and five for digit generation.
+        dragon4::<Fixed<260>>(out, value, digit_exponent, &limits)
     } else {
         dragon4::<BigInt>(out, value, digit_exponent, &limits)
     }
@@ -817,7 +830,7 @@ struct Limits {
 
 /// The arithmetic that Dragon4 needs.
 trait Magnitude: Sized + Clone {
-    fn new(value: u64) -> Self;
+    fn new(value: u128) -> Self;
     /// Multiplies by `2^bits`.
     fn shift_left(&mut self, bits: u32);
     fn multiply(&mut self, factor: u64);
@@ -1024,8 +1037,8 @@ fn dragon4<M: Magnitude>(
 
 impl Magnitude for u128 {
     #[inline]
-    fn new(value: u64) -> u128 {
-        value as u128
+    fn new(value: u128) -> u128 {
+        value
     }
 
     #[inline]
@@ -1078,18 +1091,20 @@ impl Magnitude for u128 {
 /// large: 1144 bits, or 18 limbs.
 const LIMBS: usize = 18;
 
+type BigInt = Fixed<LIMBS>;
+
 /// A fixed capacity unsigned integer.
 #[derive(Clone)]
-struct BigInt {
+struct Fixed<const N: usize> {
     /// Number of limbs in use.  The highest one is not zero, and all unused limbs
     /// are.
     len: usize,
-    limbs: [u64; LIMBS],
+    limbs: [u64; N],
 }
 
-impl BigInt {
+impl<const N: usize> Fixed<N> {
     /// Subtracts `factor * other`, which must not be larger than `self`.
-    fn subtract_multiple(&mut self, other: &BigInt, factor: u64) {
+    fn subtract_multiple(&mut self, other: &Self, factor: u64) {
         let mut borrow = 0;
         for (limb, &subtrahend) in self.limbs[..self.len].iter_mut().zip(&other.limbs) {
             let product = subtrahend as u128 * factor as u128 + borrow as u128;
@@ -1104,12 +1119,13 @@ impl BigInt {
     }
 }
 
-impl Magnitude for BigInt {
-    fn new(value: u64) -> BigInt {
-        let mut limbs = [0; LIMBS];
-        limbs[0] = value;
-        BigInt {
-            len: (value != 0) as usize,
+impl<const N: usize> Magnitude for Fixed<N> {
+    fn new(value: u128) -> Self {
+        let mut limbs = [0; N];
+        limbs[0] = value as u64;
+        limbs[1] = (value >> 64) as u64;
+        Self {
+            len: (value != 0) as usize + (limbs[1] != 0) as usize,
             limbs,
         }
     }
@@ -1154,7 +1170,7 @@ impl Magnitude for BigInt {
     }
 
     #[inline]
-    fn compare(&self, other: &BigInt) -> Ordering {
+    fn compare(&self, other: &Self) -> Ordering {
         self.len.cmp(&other.len).then_with(|| {
             let pairs = self.limbs[..self.len].iter().zip(&other.limbs[..self.len]);
             pairs
@@ -1166,7 +1182,7 @@ impl Magnitude for BigInt {
     }
 
     #[inline]
-    fn compare_sum(&self, addend: &BigInt, other: &BigInt) -> Ordering {
+    fn compare_sum(&self, addend: &Self, other: &Self) -> Ordering {
         // Looks at the difference `other - (self + addend)` from the top.  All limbs
         // that were not looked at yet amount to less than one unit of the last one
         // in either number, hence the difference is known to be negative as soon as
@@ -1190,7 +1206,7 @@ impl Magnitude for BigInt {
         }
     }
 
-    fn normalize(scale: &mut BigInt, value: &mut BigInt, margin: &mut BigInt) {
+    fn normalize(scale: &mut Self, value: &mut Self, margin: &mut Self) {
         // Move the highest bit of the scale to bit 59 of its limb.  This leaves room
         // for a multiplication by 10, so that the value never gets longer than the
         // scale, and it makes the estimate of the quotient accurate.
@@ -1203,7 +1219,7 @@ impl Magnitude for BigInt {
         }
     }
 
-    fn divide(&mut self, scale: &BigInt) -> u8 {
+    fn divide(&mut self, scale: &Self) -> u8 {
         debug_assert!(self.len <= scale.len);
         if self.len < scale.len {
             return 0;
