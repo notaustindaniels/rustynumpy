@@ -27,8 +27,8 @@ module with NumPy's vector instructions.
 Work in progress includes the following.
 
 * **NumPy's C API is incomplete.** Some SciPy, pandas and matplotlib examples run with
-  the port installed as `numpy` on Apple Silicon. Unimplemented entry points can still
-  crash Python. See [the handoff](HANDOFF.md#c-interface-checkpoints) for current coverage.
+  the port installed as `numpy` on Apple Silicon. The tables have all their entries,
+  but untested calling patterns may crash Python. See [the handoff](HANDOFF.md#c-interface-checkpoints) for current coverage.
 * **f2py**, NumPy's compiler for Fortran modules.
 
 NumPy's tests have been run with CPython 3.12, 3.13 and 3.14 on 64-bit Linux with x86

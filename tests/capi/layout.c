@@ -769,3 +769,155 @@ int method_counts(void) {
     if (bound_loops != freed_loops) return 2;
     return 0;
 }
+
+// The bytes immediately after the public descriptor belong to the DType.
+// No extension-private state can be stored there by the array library.
+typedef struct {
+    PyArray_Descr base;
+    int shift;
+} Shifted;
+
+static PyObject *shift_new(PyTypeObject *type, PyObject *args, PyObject *kw) {
+    int shift = 0;
+    if (args != NULL && !PyArg_ParseTuple(args, "|i", &shift)) return NULL;
+    Shifted *d = (Shifted *)PyArrayDescr_Type.tp_new(type, NULL, NULL);
+    if (d == NULL) return NULL;
+    d->base.elsize = sizeof(int);
+    d->base.alignment = sizeof(int);
+    d->base.kind = 'V';
+    d->base.type = 'Q';
+    d->shift = shift;
+    return (PyObject *)d;
+}
+
+static PyObject *shift_repr(PyObject *d) {
+    return PyUnicode_FromFormat("Shifted(%d)", ((Shifted *)d)->shift);
+}
+
+static PyArray_DTypeMeta Shift = {{{
+    PyVarObject_HEAD_INIT(NULL, 0)
+    .tp_name = "consumer.Shifted",
+    .tp_basicsize = sizeof(Shifted),
+    .tp_new = shift_new, .tp_repr = shift_repr, .tp_str = shift_repr,
+}}};
+static PyArray_DTypeMeta Legacy = {{{
+    PyVarObject_HEAD_INIT(NULL, 0)
+    .tp_name = "consumer.Legacy",
+}}};
+static PyTypeObject ShiftScalar = {
+    PyVarObject_HEAD_INIT(NULL, 0)
+    .tp_name = "consumer.ShiftScalar", .tp_basicsize = sizeof(PyObject) + sizeof(int),
+};
+static PyTypeObject LegacyScalar = {
+    PyVarObject_HEAD_INIT(NULL, 0)
+    .tp_name = "consumer.LegacyScalar", .tp_basicsize = sizeof(PyObject) + sizeof(int),
+};
+
+static int shift_of(PyArray_Descr *d) {
+    return NPY_DTYPE(d) == &Shift ? ((Shifted *)d)->shift : 0;
+}
+
+static PyObject *shift_get(PyArray_Descr *d, char *p) {
+    int x;
+    memcpy(&x, p, sizeof x);
+    return PyLong_FromLong(x - shift_of(d));
+}
+static int shift_set(PyArray_Descr *d, PyObject *o, char *p) {
+    int x = (int)PyLong_AsLong(o);
+    if (PyErr_Occurred()) return -1;
+    x += shift_of(d);
+    memcpy(p, &x, sizeof x);
+    return 0;
+}
+static PyArray_Descr *shift_discover(PyArray_DTypeMeta *cls, PyObject *obj) {
+    return (PyArray_Descr *)PyObject_CallFunction((PyObject *)cls, "i", 3);
+}
+static PyArray_Descr *shift_common(PyArray_Descr *a, PyArray_Descr *b) {
+    return (PyArray_Descr *)Py_NewRef(shift_of(a) > shift_of(b) ? a : b);
+}
+static PyArray_Descr *shift_canonical(PyArray_Descr *a) {
+    return (PyArray_Descr *)Py_NewRef(a);
+}
+static NPY_CASTING shift_resolve(struct PyArrayMethodObject_tag *method,
+        PyArray_DTypeMeta *const types[], PyArray_Descr *const given[],
+        PyArray_Descr **out, npy_intp *offset) {
+    out[0] = (PyArray_Descr *)Py_NewRef(given[0]);
+    if (given[1]) out[1] = (PyArray_Descr *)Py_NewRef(given[1]);
+    else if (types[0] == types[1]) out[1] = (PyArray_Descr *)Py_NewRef(given[0]);
+    else out[1] = PyArray_GetDefaultDescr(types[1]);
+    if (!out[1]) { Py_DECREF(out[0]); return -1; }
+    if (types[0] != types[1]) return NPY_SAFE_CASTING;
+    if (shift_of(out[0]) != shift_of(out[1])) return NPY_EQUIV_CASTING;
+    *offset = 0;
+    return NPY_NO_CASTING;
+}
+static int shift_cast(PyArrayMethod_Context *ctx, char *const p[],
+        const npy_intp *n, const npy_intp *steps, NpyAuxData *aux) {
+    int change = shift_of(ctx->descriptors[1]) - shift_of(ctx->descriptors[0]);
+    for (npy_intp i = 0; i < *n; i++) {
+        int x;
+        memcpy(&x, p[0] + i*steps[0], sizeof x);
+        x += change;
+        memcpy(p[1] + i*steps[1], &x, sizeof x);
+    }
+    return 0;
+}
+
+PyObject *register_shift(void) {
+    if (_import_array() < 0) return NULL;
+    PyType_Slot loops[] = {
+        {NPY_METH_resolve_descriptors, shift_resolve},
+        {NPY_METH_strided_loop, shift_cast},
+        {NPY_METH_unaligned_strided_loop, shift_cast}, {0, NULL}
+    };
+    PyArray_DTypeMeta *within[] = {NULL, NULL}, *to[] = {NULL, &PyArray_IntDType};
+    PyArray_DTypeMeta *from[] = {&PyArray_IntDType, NULL};
+    PyArrayMethod_Spec copy = {"copy", 1, 1, NPY_EQUIV_CASTING, NPY_METH_SUPPORTS_UNALIGNED, within, loops};
+    PyArrayMethod_Spec to_int = {"to_int", 1, 1, NPY_SAFE_CASTING, NPY_METH_SUPPORTS_UNALIGNED, to, loops};
+    PyArrayMethod_Spec from_int = {"from_int", 1, 1, NPY_SAFE_CASTING, NPY_METH_SUPPORTS_UNALIGNED, from, loops};
+    PyArrayMethod_Spec *casts[] = {&copy, &to_int, &from_int, NULL};
+    PyType_Slot slots[] = {
+        {NPY_DT_discover_descr_from_pyobject, shift_discover},
+        {NPY_DT_common_instance, shift_common},
+        {NPY_DT_ensure_canonical, shift_canonical},
+        {NPY_DT_getitem, shift_get}, {NPY_DT_setitem, shift_set}, {0, NULL}
+    };
+    PyArrayDTypeMeta_Spec spec = {
+        &ShiftScalar, NPY_DT_PARAMETRIC | NPY_DT_NUMERIC, casts, slots, NULL
+    };
+    ShiftScalar.tp_base = LegacyScalar.tp_base = &PyGenericArrType_Type;
+    if (PyType_Ready(&ShiftScalar) < 0 || PyType_Ready(&LegacyScalar) < 0) return NULL;
+    Py_SET_TYPE(&Shift, &PyArrayDTypeMeta_Type);
+    ((PyTypeObject *)&Shift)->tp_base = &PyArrayDescr_Type;
+    if (PyType_Ready((PyTypeObject *)&Shift) < 0 ||
+        PyArrayInitDTypeMeta_FromSpec(&Shift, &spec) < 0) return NULL;
+    static PyArray_DescrProto proto;
+    static PyArray_ArrFuncs ops;
+    PyArray_InitArrFuncs(&ops);
+    ops.getitem = boxed_get; ops.setitem = boxed_set; ops.copyswap = boxed_swap;
+    ops.compare = boxed_compare;
+    Py_SET_TYPE(&proto, &PyArrayDescr_Type);
+    proto.typeobj = &LegacyScalar;
+    proto.kind = 'V'; proto.type = 'v'; proto.byteorder = '=';
+    proto.flags = NPY_USE_GETITEM | NPY_USE_SETITEM | NPY_NEEDS_PYAPI;
+    proto.elsize = proto.alignment = sizeof(int);
+    proto.f = &ops;
+    PyType_Slot legacy_slots[] = {
+        {NPY_DT_legacy_descriptor_proto, &proto},
+        {NPY_DT_getitem, shift_get}, {NPY_DT_setitem, shift_set}, {0, NULL}
+    };
+    spec.slots = legacy_slots;
+    spec.flags = 0;
+    spec.typeobj = &LegacyScalar;
+    copy.casting = NPY_NO_CASTING;
+    Py_SET_TYPE(&Legacy, &PyArrayDTypeMeta_Type);
+    ((PyTypeObject *)&Legacy)->tp_base = &PyArrayDescr_Type;
+    if (PyType_Ready((PyTypeObject *)&Legacy) < 0 ||
+        PyArrayInitDTypeMeta_FromSpec(&Legacy, &spec) < 0) return NULL;
+    if (Legacy.type_num < NPY_USERDEF || Legacy.type_num != proto.type_num ||
+        Shift.type_num != -1 || Shift.scalar_type != &ShiftScalar) {
+        PyErr_SetString(PyExc_AssertionError, "DType metadata");
+        return NULL;
+    }
+    return PyTuple_Pack(2, &Shift, &Legacy);
+}

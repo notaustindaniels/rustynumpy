@@ -240,6 +240,9 @@ pub(super) fn class(py: Python<'_>, ptr: Object) -> PyResult<DTypeClass> {
 unsafe extern "C" fn default_descr(obj: Object) -> Object {
     boundary(null_mut(), |py| {
         let c = class(py, obj)?;
+        if let Some(result) = modern::default_descr(py, obj) {
+            return Ok(result?.into_ptr());
+        }
         // SAFETY: a validated dtype class. An existing singleton takes
         // precedence over the default size used for new array creation.
         let ptr = unsafe { (*obj.cast::<descr::DTypeMetaObject>()).singleton };

@@ -18,8 +18,23 @@ from pathlib import Path
 import numpy as np
 
 
+def tables():
+    """Slots are part of the ABI. Preserve holes as well as active entries."""
+    m = np._core._multiarray_umath
+    get_pointer = ctypes.pythonapi.PyCapsule_GetPointer
+    get_pointer.argtypes = ctypes.py_object, ctypes.c_char_p
+    get_pointer.restype = ctypes.c_void_p
+    result = []
+    for capsule, size in [(m._ARRAY_API, 379), (m._UFUNC_API, 49)]:
+        ptr = get_pointer(capsule, None)
+        table = (ctypes.c_void_p * size).from_address(ptr)
+        result.append("".join("1" if p else "0" for p in table))
+    return "/".join(result)
+
+
 def check(binary, expected):
     assert hasattr(np, "__rustynumpy_version__") == (expected == "port"), np.__file__
+    assert np.dtype.__basicsize__ == 88
     probe = ctypes.PyDLL(binary)
 
     def run(name, *args):
@@ -88,6 +103,25 @@ def check(binary, expected):
     assert np.add.reduce(v[:0]) == 42
     assert np.subtract(v, v[::-1]).tolist() == [-6, 3, -3, 6]
     run("method_counts")
+    probe.register_shift.argtypes = []
+    probe.register_shift.restype = ctypes.py_object
+    shifted, legacy = probe.register_shift()
+    assert shifted._parametric and shifted._is_numeric and not shifted._legacy
+    d = shifted(7)
+    assert str(d) == "Shifted(7)" and d.itemsize == 4 and d.num == -1
+    x = np.array([5, -3, 11, 6], dtype=d)
+    assert repr(x.dtype) == "Shifted(7)" and x.tolist() == [5, -3, 11, 6]
+    assert x.view("i").tolist() == [12, 4, 18, 13]
+    assert x[::-2].astype("i").tolist() == [6, -3]
+    y = x.astype(shifted(-3))
+    assert y.tolist() == x.tolist()
+    assert y.view("i").tolist() == [2, -6, 8, 3]
+    assert repr(np.promote_types(d, y.dtype)) == "Shifted(7)"
+    assert np.arange(4, dtype="i").astype(d).view("i").tolist() == [7, 8, 9, 10]
+    assert legacy._legacy
+    z = np.array([8, -1, 3], dtype=legacy())
+    assert np.sort(z).tolist() == [-1, 3, 8]
+    assert z[::-1].astype("i").tolist() == [3, -1, 8]
     run("metadata", a, np.dtype("M8[15m]"), datetime.date(2024, 2, 29))
     assert m.index == 1 and next(m) == (1.0, 5.0)
     assert m.iters[1].index == 2
@@ -110,9 +144,7 @@ def check(binary, expected):
     result, no, yes = probe.consumer(a)
     assert no is np.False_ and yes is np.True_
     assert result.tolist() == [[4.5, 7.5], [3.5, 7.5], [2.5, 5.5]]
-    print(
-        expected, "iterator macros, broadcasting, ufunc loop and core signature passed"
-    )
+    print(expected, "C layouts, iterators, memory, ufunc and DType checks passed")
 
 
 def main(directory):
@@ -135,12 +167,13 @@ def main(directory):
         check(binary, "reference")
         env = {**os.environ, "PYTHONPATH": str(Path(directory).resolve())}
         subprocess.run(
-            [sys.executable, __file__, "--check", binary], env=env, check=True
+            [sys.executable, __file__, "--check", binary, tables()], env=env, check=True
         )
 
 
 if __name__ == "__main__":
     if sys.argv[1] == "--check":
+        assert tables() == sys.argv[3], "C API slot positions differ from NumPy"
         check(sys.argv[2], "port")
     else:
         main(sys.argv[1])

@@ -37,6 +37,7 @@ pub(crate) mod legacy;
 mod loops;
 mod metadata;
 mod methods;
+pub(crate) mod modern;
 mod neighborhood;
 mod operations;
 pub(crate) mod strings;
@@ -48,6 +49,7 @@ pub fn add_to_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
     let mut u = [null_mut::<c_void>(); 49];
     types(py, &mut a)?;
     slots!(a,
+        362 => modern::initialize,
         0 => version, 210 => endianness, 211 => feature_version,
         369 => item_data, 370 => item_data, 371 => item_data,
         372 => item_data, 373 => item_data, 374 => item_data,

@@ -221,7 +221,8 @@ pub(super) fn resolve_with_offset(
         return Ok((engine::default_resolve(method, given)?, None));
     };
     Python::attach(|py| -> PyResult<_> {
-        let given = Descriptors::new(py, given.iter().map(Option::as_ref));
+        let inputs = given;
+        let given = Descriptors::new(py, inputs.iter().map(Option::as_ref));
         let classes = class_ptrs(&method.classes);
         let mut out = vec![null_mut(); method.nargs()];
         let mut offset = isize::MIN;
@@ -239,7 +240,15 @@ pub(super) fn resolve_with_offset(
         if rc < 0 {
             return Err(failed(py, "cannot resolve descriptors for this loop"));
         }
-        let result = outputs(py, &out, &method.classes, false)?;
+        let mut result = outputs(py, &out, &method.classes, false)?;
+        // A cast resolver returning a new reference to the same native
+        // descriptor is requesting no intermediate cast. Preserve the
+        // corresponding engine handle even for external descriptor types.
+        for (i, d) in result.iter_mut().enumerate() {
+            if out[i] == given.ptrs[i] {
+                *d = inputs[i].clone();
+            }
+        }
         Ok((
             Resolution {
                 dtypes: result.into_iter().flatten().collect(),

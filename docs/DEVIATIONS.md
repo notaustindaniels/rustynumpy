@@ -6,7 +6,7 @@ differences and cases where results depend on the platform.
 ## In progress
 
 * **The C API is in progress.** Some prebuilt extensions can use these arrays.
-  Calling an unimplemented table entry can still crash the interpreter.
+  The capsule tables are populated. Untested uses may still crash the interpreter.
   There are no header files yet and `np.get_include()` raises `NotImplementedError`.
 * **`numpy.f2py`** and the command `numpy-config`.
 

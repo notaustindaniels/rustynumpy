@@ -106,9 +106,9 @@ Run it by hand. `python tools/check_packages.py` checks versions and dependency 
   C/Python iteration, a directly called add loop and the matmul signature. The four
   files selected by `test_multiarray test_nditer test_ufunc` had 16,062 passes with
   the port.
-* The first set of C entry points is in place. The tables expose 345 of 346 non-null
-  array slots and 44 of 44 non-null ufunc slots. This is **unsafe for arbitrary
-  extensions** until the remaining slots have implementations. The layout check also
+* The first set of C entry points is in place. The two tables now have all
+  346 array entries and 44 ufunc entries. Individual functions still need wider
+  testing before arbitrary extensions can be considered safe. The layout check also
   imports both APIs, creates an array from a strided view, uses get/set and calls an
   extension-defined ufunc. On Apple Silicon the same unmodified wheels with NumPy
   and with this port passed `tests/capi/downstream.py` (second run with
@@ -185,7 +185,17 @@ Run it by hand. `python tools/check_packages.py` checks versions and dependency 
   loop, addition with a temporary auxiliary buffer, promotion of mixed
   inputs, the identity on an empty reduction and wrapping subtraction.
   NumPy and the Rust port both passed, as did the Mac downstream smoke tests.
-  Array slot 362 (initializing a DType from a specification) remains.
+* PyArrayInitDTypeMeta_FromSpec (slot 362) accepts native DType subclasses,
+  including custom data immediately after the 88-byte public header, and
+  descriptor prototypes with the 2.5 legacy slot. The C test covers both,
+  including a parametric integer type, common-instance promotion, negative
+  strides, converting between parameters and casting both ways to C int.
+  The port and reference had the same active entries in all 379 array and
+  49 ufunc positions. Matching the table does not verify every signature
+  and calling pattern. Native dtypes with managed references or custom
+  traversal still require work.
+  [Linux CI on 0bc7f35](https://github.com/notaustindaniels/rustynumpy/actions/runs/52168356245)
+  passed before the last two registration changes.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching
@@ -193,9 +203,9 @@ Run it by hand. `python tools/check_packages.py` checks versions and dependency 
 
 ## What is next
 
-1. **Implement NumPy 2.5.3's C interface in Rust.** Fill the two capsule tables in
-   `crates/rustynumpy-python/src/capi.rs`. Prioritize the entries reached by downstream
-   code, then implement the other entries. Retain the original slot numbers.
+1. **Finish NumPy 2.5.3's C interface in Rust.** Test the populated capsule tables
+   against native callers. Check descriptor, callback and lifetime semantics and fix
+   any mismatches. Keep the original slot numbers.
 2. **Run SciPy, pandas and matplotlib unmodified.** Establish imports, computations
    and plotting on Apple Silicon first, then Linux, including its 16-byte `long double` ABI.
 3. Compare each package's tests by test ID on NumPy and the port, and fix the differences.

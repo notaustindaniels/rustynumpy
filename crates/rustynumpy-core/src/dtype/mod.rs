@@ -578,6 +578,31 @@ impl DType {
         DType::from_descr(descr)
     }
 
+    /// An instance whose element layout is chosen by a registered class.
+    ///
+    /// # Safety
+    /// Every operation registered by the class must support this layout and
+    /// these parameters. The class must not require reference management.
+    pub unsafe fn with_user_layout(
+        &self,
+        params: user::Params,
+        itemsize: usize,
+        alignment: usize,
+    ) -> DType {
+        assert!(self.num().is_user() && !self.has_refs());
+        assert!(
+            alignment.is_power_of_two()
+                && alignment <= 16
+                && itemsize > 0
+                && itemsize.is_multiple_of(alignment)
+        );
+        let mut descr = self.to_descr();
+        descr.detail = Detail::User(params);
+        descr.itemsize = itemsize;
+        descr.alignment = alignment;
+        DType::from_descr(descr)
+    }
+
     /// The singleton for a type number in native byte order
     /// (`PyArray_DescrFromType`). Flexible types have item size 0 and
     /// datetimes the generic unit. `VString` has no singleton: this gives a new

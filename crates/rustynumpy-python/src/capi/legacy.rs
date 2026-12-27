@@ -36,23 +36,23 @@ pub(super) fn registered(id: usize) -> Option<*mut ArrFuncs> {
 }
 
 #[repr(C)]
-struct Prototype {
-    base: ffi::PyObject,
-    scalar: *mut ffi::PyTypeObject,
-    kind: u8,
-    code: u8,
-    order: u8,
-    flags: u8,
-    id: c_int,
-    itemsize: c_int,
-    alignment: c_int,
-    subarray: Ptr,
-    fields: Object,
-    names: Object,
-    funcs: *mut ArrFuncs,
-    metadata: Object,
-    aux: Ptr,
-    hash: isize,
+pub(super) struct Prototype {
+    pub(super) base: ffi::PyObject,
+    pub(super) scalar: *mut ffi::PyTypeObject,
+    pub(super) kind: u8,
+    pub(super) code: u8,
+    pub(super) order: u8,
+    pub(super) flags: u8,
+    pub(super) id: c_int,
+    pub(super) itemsize: c_int,
+    pub(super) alignment: c_int,
+    pub(super) subarray: Ptr,
+    pub(super) fields: Object,
+    pub(super) names: Object,
+    pub(super) funcs: *mut ArrFuncs,
+    pub(super) metadata: Object,
+    pub(super) aux: Ptr,
+    pub(super) hash: isize,
 }
 
 type GetItem = unsafe extern "C" fn(*const u8, Object) -> Object;
@@ -69,7 +69,9 @@ type Convert = unsafe extern "C" fn(*const u8, *mut u8, isize, Object, Object);
 // The extension supplies the signatures in ndarraytypes.h.
 macro_rules! callback {
     ($class:expr, $field:ident, $ty:ty) => {{
-        let ptr = registered($class.number() as usize).expect("registered dtype");
+        let ptr = registered($class.number() as usize)
+            .or_else(|| modern::table(Hooks::of($class).class.as_ptr()))
+            .expect("registered dtype");
         std::mem::transmute::<Ptr, $ty>((*ptr).$field)
     }};
 }
@@ -214,6 +216,35 @@ unsafe extern "C" fn default_copyswapn(
     }
 }
 
+pub(super) fn callbacks(f: &mut ArrFuncs) -> HostFunctions {
+    let callbacks = HostFunctions {
+        compare: (!f.compare.is_null()).then_some(compare),
+        nonzero: (!f.nonzero.is_null()).then_some(nonzero),
+        swap: (!f.copyswap.is_null()).then_some(swap),
+        argmin: (!f.argmin.is_null()).then_some(extreme::<false>),
+        argmax: (!f.argmax.is_null()).then_some(extreme::<true>),
+        fill: (!f.fill.is_null()).then_some(fill),
+        dot: (!f.dotfunc.is_null()).then_some(dot),
+    };
+    if f.nonzero.is_null() {
+        f.nonzero = default_nonzero as *const () as Ptr;
+    }
+    if f.copyswapn.is_null() {
+        f.copyswapn = default_copyswapn as *const () as Ptr;
+    }
+    callbacks
+}
+
+pub(super) fn publish(own: UserType, funcs: *mut ArrFuncs) -> PyResult<()> {
+    let i = own.number() as usize;
+    let slot = TABLES
+        .get(i - FIRST)
+        .ok_or_else(|| PyValueError::new_err("Too many user defined dtypes registered"))?;
+    slot.store(funcs, Ordering::Release);
+    count(own);
+    Ok(())
+}
+
 unsafe extern "C" fn register(proto: *mut Prototype) -> c_int {
     boundary(-1, |py| {
         // SAFETY: the caller supplies a valid writable PyArray_DescrProto.
@@ -241,21 +272,7 @@ unsafe extern "C" fn register(proto: *mut Prototype) -> c_int {
         if f.copyswap.is_null() || f.getitem.is_null() || f.setitem.is_null() {
             return Err(required());
         }
-        let callbacks = HostFunctions {
-            compare: (!f.compare.is_null()).then_some(compare),
-            nonzero: (!f.nonzero.is_null()).then_some(nonzero),
-            swap: Some(swap),
-            argmin: (!f.argmin.is_null()).then_some(extreme::<false>),
-            argmax: (!f.argmax.is_null()).then_some(extreme::<true>),
-            fill: (!f.fill.is_null()).then_some(fill),
-            dot: (!f.dotfunc.is_null()).then_some(dot),
-        };
-        if f.nonzero.is_null() {
-            f.nonzero = default_nonzero as *const () as Ptr;
-        }
-        if f.copyswapn.is_null() {
-            f.copyswapn = default_copyswapn as *const () as Ptr;
-        }
+        let callbacks = callbacks(f);
         let layout = Layout {
             itemsize: p.itemsize as usize,
             alignment: p.alignment.max(1) as usize,

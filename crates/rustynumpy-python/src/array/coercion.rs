@@ -59,7 +59,7 @@ pub fn class_of_type(ty: *mut ffi::PyTypeObject) -> Option<Option<DTypeClass>> {
 fn is_known_scalar_type(class: DTypeClass, obj: &Obj<'_>) -> bool {
     let ty = obj.get_type_ptr();
     if let DTypeClass::Num(TypeNum::User(own)) = class {
-        return (Hooks::of(own).knows)(ty);
+        return crate::capi::modern::known(own, ty).unwrap_or_else(|| (Hooks::of(own).knows)(ty));
     }
     if is_python_scalar(ty) {
         return true;
@@ -161,6 +161,11 @@ pub fn discover_descr(class: DTypeClass, obj: &Obj<'_>) -> PyResult<DType> {
         DTypeClass::PyComplex => return Ok(DType::builtin(TypeNum::CDouble)),
         DTypeClass::Num(num) => num,
     };
+    if let TypeNum::User(own) = num
+        && let Some(result) = crate::capi::modern::discover(own, obj)
+    {
+        return result;
+    }
     match num {
         TypeNum::String | TypeNum::Unicode => {
             let unit = if num == TypeNum::Unicode { 4 } else { 1 };

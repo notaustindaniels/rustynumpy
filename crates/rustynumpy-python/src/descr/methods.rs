@@ -178,7 +178,7 @@ pub fn title_object<'py>(py: Python<'py>, title: &Title) -> Obj<'py> {
 /// without fields.
 pub fn fields_dict<'py>(slf: &Descr<'py>) -> PyResult<Option<Bound<'py, PyDict>>> {
     let py = slf.py();
-    if slf.dtype().num() == TypeNum::VString {
+    if crate::capi::modern::external(slf.get_type_ptr()) || slf.dtype().num() == TypeNum::VString {
         return Ok(None);
     }
     // SAFETY: all other built-in descriptors have the legacy cache.
@@ -220,7 +220,7 @@ pub fn fields_dict<'py>(slf: &Descr<'py>) -> PyResult<Option<Bound<'py, PyDict>>
 /// `dtype.names`, or `None` without fields.
 pub fn names_tuple<'py>(slf: &Descr<'py>) -> PyResult<Option<Bound<'py, PyTuple>>> {
     let py = slf.py();
-    if slf.dtype().num() == TypeNum::VString {
+    if crate::capi::modern::external(slf.get_type_ptr()) || slf.dtype().num() == TypeNum::VString {
         return Ok(None);
     }
     // SAFETY: all other built-in descriptors have the legacy cache.
@@ -291,14 +291,14 @@ pub fn set_names<'py>(slf: &Descr<'py>, value: Option<&Obj<'py>>) -> PyResult<()
 }
 
 pub fn repr<'py>(slf: &Descr<'py>) -> PyResult<Obj<'py>> {
-    if slf.dtype().num() == TypeNum::VString {
+    if crate::capi::modern::external(slf.get_type_ptr()) || slf.dtype().num() == TypeNum::VString {
         return typestr(slf);
     }
     imported!(slf.py(), "._core._dtype", "__repr__")?.call1((slf,))
 }
 
 pub fn str<'py>(slf: &Descr<'py>) -> PyResult<Obj<'py>> {
-    if slf.dtype().num() == TypeNum::VString {
+    if crate::capi::modern::external(slf.get_type_ptr()) || slf.dtype().num() == TypeNum::VString {
         return typestr(slf);
     }
     imported!(slf.py(), "._core._dtype", "__str__")?.call1((slf,))

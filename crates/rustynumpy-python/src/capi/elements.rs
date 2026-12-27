@@ -43,7 +43,7 @@ unsafe extern "C" fn init_funcs(out: *mut ArrFuncs) {
     }
 }
 
-fn functions<const N: usize>() -> ArrFuncs {
+pub(super) fn functions<const N: usize>() -> ArrFuncs {
     // SAFETY: optional callbacks all default to null.
     let mut f: ArrFuncs = unsafe { std::mem::zeroed() };
     f.getitem = getitem::<N> as *const () as Ptr;
@@ -94,6 +94,12 @@ pub(super) unsafe extern "C" fn get_funcs(dt: *const descr::DescrObject) -> *mut
     let i = unsafe { (*dt).type_num } as usize;
     if let Some(funcs) = super::legacy::registered(i) {
         return funcs;
+    }
+    if i == usize::MAX {
+        // SAFETY: a live descriptor.
+        if let Some(ptr) = modern::table(unsafe { ffi::Py_TYPE(dt.cast_mut().cast()) }) {
+            return ptr;
+        }
     }
     TABLES.0.get().cast::<ArrFuncs>().wrapping_add(i.min(24))
 }

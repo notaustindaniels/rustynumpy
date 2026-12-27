@@ -10,7 +10,7 @@ pub mod methods;
 pub mod user;
 
 use crate::array::storage::release_part;
-use crate::capi::strings::StringFields;
+use crate::capi::{modern, strings::StringFields};
 use crate::casting::no_instance_error;
 use crate::prelude::*;
 use crate::support::docs::{document, document_attributes};
@@ -137,7 +137,7 @@ pub struct DTypeMetaObject {
     pub flags: u64,
     /// The engine's name for the class, or null for abstract classes. NumPy has a table of
     /// functions here (`dt_slots`).
-    class: *const DTypeClass,
+    pub(crate) class: *const DTypeClass,
     reserved: [*mut c_void; 3],
 }
 
@@ -300,6 +300,11 @@ impl PyDescr {
             // SAFETY: the slot is reset when the object dies.
             return unsafe { Bound::from_borrowed_ptr(py, existing).cast_into_unchecked() };
         }
+        if let Some(own) = dtype.user()
+            && let Some(d) = modern::original(py, own, dtype)
+        {
+            return d;
+        }
         let class = class_storage(DTypeClass::Num(dtype.num())).as_ptr();
         // SAFETY: allocates an instance of a ready type and initialises every
         // field before anyone can see it.
@@ -447,11 +452,18 @@ impl<'py> DescrMethods<'py> for Descr<'py> {
 
     #[inline]
     fn dtype(&self) -> &DType {
-        // SAFETY: `inner` is initialised for the object's whole life.
+        if let Some(value) = modern::engine_dtype(self) {
+            return value;
+        }
+        // SAFETY: the extension initializes its own instances in from_dtype.
         unsafe { &(*self.as_descr_ptr()).inner }
     }
 
     fn replace_dtype(&self, dtype: DType) {
+        assert!(
+            !modern::external(self.get_type_ptr()),
+            "immutable native DType"
+        );
         let obj = self.as_descr_ptr();
         // SAFETY: we hold the interpreter lock. The former dtype stays there for those who have a
         // reference from `dtype()`, and nothing is released before the object is complete.
@@ -467,12 +479,18 @@ impl<'py> DescrMethods<'py> for Descr<'py> {
 
     #[inline]
     fn is_used(&self) -> bool {
+        if modern::external(self.get_type_ptr()) {
+            return true;
+        }
         // SAFETY: a live object.
         unsafe { (*self.as_descr_ptr()).is_used }
     }
 
     #[inline]
     fn note_use(&self) {
+        if modern::external(self.get_type_ptr()) {
+            return;
+        }
         // SAFETY: a live object.
         unsafe {
             let obj = self.as_descr_ptr();
@@ -497,11 +515,46 @@ pub fn to_tuple<'py>(py: Python<'py>, dtypes: &[DType]) -> PyResult<Bound<'py, P
     PyTuple::new(py, dtypes.iter().map(|d| PyDescr::from_dtype(py, d)))
 }
 
+// A native DType calls the base tp_new directly, often with NULL args.
+// The regular Python argument tuple trampoline cannot handle that convention.
+unsafe extern "C" fn dtype_new(
+    cls: *mut ffi::PyTypeObject,
+    args: *mut ffi::PyObject,
+    kwargs: *mut ffi::PyObject,
+) -> *mut ffi::PyObject {
+    // SAFETY: CPython supplied a ready subtype, or a registered native
+    // constructor is asking for the common descriptor prefix.
+    unsafe {
+        if cls != DESCR_TYPE.as_ptr() && modern::external(cls) {
+            let meta = cls.cast::<DTypeMetaObject>();
+            let obj = (*cls).tp_alloc.expect("ready DType")(cls, 0).cast::<DescrObject>();
+            if !obj.is_null() {
+                (*obj).typeobj = (*meta).scalar_type;
+                ffi::Py_XINCREF((*obj).typeobj.cast());
+                (*obj).type_num = -1;
+                (*obj).flags = 0x60;
+                (*obj).byteorder = b'|';
+                (*obj).elsize = -1;
+                (*obj).hash = -1;
+            }
+            return obj.cast();
+        }
+        let new = slot!(new construct::dtype_new);
+        new(cls, args, kwargs)
+    }
+}
+
 unsafe fn dealloc(_py: Python<'_>, ptr: *mut ffi::PyObject) {
     // SAFETY: the last reference is gone; everything the object owns is
     // released exactly once.
     unsafe {
         let obj = ptr.cast::<DescrObject>();
+        if modern::external(ffi::Py_TYPE(ptr)) {
+            ffi::Py_XDECREF((*obj).typeobj.cast());
+            ffi::Py_XDECREF((*obj).metadata);
+            (*ffi::Py_TYPE(ptr)).tp_free.expect("types have tp_free")(ptr.cast());
+            return;
+        }
         (*obj).inner.host_slot().set(null_mut());
         ffi::Py_XDECREF((*obj).typeobj.cast());
         ffi::Py_XDECREF((*obj).metadata);
@@ -550,86 +603,91 @@ pub fn init(py: Python<'_>) -> PyResult<()> {
                 ]);
             },
         )?;
-        DESCR_TYPE.ready(py, qualified!(".dtype"), size_of::<DescrObject>(), |t| {
-            t.ob_base.ob_base.ob_type = DTYPE_META.as_ptr();
-            t.tp_flags |= ffi::Py_TPFLAGS_BASETYPE;
-            t.tp_dealloc = Some(slot!(dealloc dealloc));
-            t.tp_new = Some(slot!(new construct::dtype_new));
-            t.tp_repr = Some(slot!(unary PyDescr, methods::repr));
-            t.tp_str = Some(slot!(unary PyDescr, methods::str));
-            t.tp_hash = Some(slot!(hash PyDescr, methods::hash));
-            t.tp_richcompare = Some(slot!(richcompare PyDescr, methods::richcompare));
-            let methods = methods!(PyDescr {} positional {
+        DESCR_TYPE.ready(
+            py,
+            qualified!(".dtype"),
+            offset_of!(DescrObject, details),
+            |t| {
+                t.ob_base.ob_base.ob_type = DTYPE_META.as_ptr();
+                t.tp_flags |= ffi::Py_TPFLAGS_BASETYPE;
+                t.tp_dealloc = Some(slot!(dealloc dealloc));
+                t.tp_new = Some(dtype_new);
+                t.tp_repr = Some(slot!(unary PyDescr, methods::repr));
+                t.tp_str = Some(slot!(unary PyDescr, methods::str));
+                t.tp_hash = Some(slot!(hash PyDescr, methods::hash));
+                t.tp_richcompare = Some(slot!(richcompare PyDescr, methods::richcompare));
+                let methods = methods!(PyDescr {} positional {
                 "__reduce__" => methods::reduce,
                 "__setstate__" => methods::setstate,
                 "newbyteorder" => methods::newbyteorder,
             } class { "__class_getitem__" => methods::class_getitem });
-            t.tp_methods = document(methods, docs::DTYPE);
-            let member = |name: &'static CStr, type_code, offset: usize| ffi::PyMemberDef {
-                name: name.as_ptr(),
-                type_code,
-                offset: offset as isize,
-                flags: ffi::Py_READONLY,
-                doc: std::ptr::null(),
-            };
-            t.tp_members = leak_table([
-                member(c"type", OBJECT_OR_NONE, offset_of!(DescrObject, typeobj)),
-                member(c"kind", ffi::Py_T_CHAR, offset_of!(DescrObject, kind)),
-                member(c"char", ffi::Py_T_CHAR, offset_of!(DescrObject, type_char)),
-                member(c"num", ffi::Py_T_INT, offset_of!(DescrObject, type_num)),
-                member(
-                    c"byteorder",
-                    ffi::Py_T_CHAR,
-                    offset_of!(DescrObject, byteorder),
-                ),
-                member(
-                    c"itemsize",
-                    ffi::Py_T_PYSSIZET,
-                    offset_of!(DescrObject, elsize),
-                ),
-                member(
-                    c"alignment",
-                    ffi::Py_T_PYSSIZET,
-                    offset_of!(DescrObject, alignment),
-                ),
-                member(
-                    c"flags",
-                    ffi::Py_T_ULONGLONG,
-                    offset_of!(DescrObject, flags),
-                ),
-                std::mem::zeroed(),
-            ]);
-            t.tp_getset = getset!(PyDescr {
-                "subdtype" => methods::subdtype;
-                "descr" => methods::descr;
-                "str" => methods::typestr;
-                "name" => methods::name;
-                "base" => methods::base;
-                "shape" => methods::shape;
-                "ndim" => methods::ndim;
-                "isbuiltin" => methods::isbuiltin;
-                "isnative" => methods::isnative;
-                "isalignedstruct" => methods::isalignedstruct;
-                "fields" => methods::fields;
-                "metadata" => methods::metadata;
-                "names" => methods::names, set methods::set_names;
-                "hasobject" => methods::hasobject;
-            });
-            t.tp_as_number = leak_table([ffi::PyNumberMethods {
-                nb_bool: Some(slot!(truth PyDescr, methods::truth)),
-                ..std::mem::zeroed()
-            }]);
-            t.tp_as_sequence = leak_table([ffi::PySequenceMethods {
-                sq_length: Some(slot!(len PyDescr, methods::len)),
-                sq_repeat: Some(slot!(item PyDescr, methods::repeat)),
-                ..std::mem::zeroed()
-            }]);
-            t.tp_as_mapping = leak_table([ffi::PyMappingMethods {
-                mp_length: Some(slot!(len PyDescr, methods::len)),
-                mp_subscript: Some(slot!(subscript PyDescr, methods::subscript)),
-                ..std::mem::zeroed()
-            }]);
-        })?;
+                t.tp_methods = document(methods, docs::DTYPE);
+                let member = |name: &'static CStr, type_code, offset: usize| ffi::PyMemberDef {
+                    name: name.as_ptr(),
+                    type_code,
+                    offset: offset as isize,
+                    flags: ffi::Py_READONLY,
+                    doc: std::ptr::null(),
+                };
+                t.tp_members = leak_table([
+                    member(c"type", OBJECT_OR_NONE, offset_of!(DescrObject, typeobj)),
+                    member(c"kind", ffi::Py_T_CHAR, offset_of!(DescrObject, kind)),
+                    member(c"char", ffi::Py_T_CHAR, offset_of!(DescrObject, type_char)),
+                    member(c"num", ffi::Py_T_INT, offset_of!(DescrObject, type_num)),
+                    member(
+                        c"byteorder",
+                        ffi::Py_T_CHAR,
+                        offset_of!(DescrObject, byteorder),
+                    ),
+                    member(
+                        c"itemsize",
+                        ffi::Py_T_PYSSIZET,
+                        offset_of!(DescrObject, elsize),
+                    ),
+                    member(
+                        c"alignment",
+                        ffi::Py_T_PYSSIZET,
+                        offset_of!(DescrObject, alignment),
+                    ),
+                    member(
+                        c"flags",
+                        ffi::Py_T_ULONGLONG,
+                        offset_of!(DescrObject, flags),
+                    ),
+                    std::mem::zeroed(),
+                ]);
+                t.tp_getset = getset!(PyDescr {
+                    "subdtype" => methods::subdtype;
+                    "descr" => methods::descr;
+                    "str" => methods::typestr;
+                    "name" => methods::name;
+                    "base" => methods::base;
+                    "shape" => methods::shape;
+                    "ndim" => methods::ndim;
+                    "isbuiltin" => methods::isbuiltin;
+                    "isnative" => methods::isnative;
+                    "isalignedstruct" => methods::isalignedstruct;
+                    "fields" => methods::fields;
+                    "metadata" => methods::metadata;
+                    "names" => methods::names, set methods::set_names;
+                    "hasobject" => methods::hasobject;
+                });
+                t.tp_as_number = leak_table([ffi::PyNumberMethods {
+                    nb_bool: Some(slot!(truth PyDescr, methods::truth)),
+                    ..std::mem::zeroed()
+                }]);
+                t.tp_as_sequence = leak_table([ffi::PySequenceMethods {
+                    sq_length: Some(slot!(len PyDescr, methods::len)),
+                    sq_repeat: Some(slot!(item PyDescr, methods::repeat)),
+                    ..std::mem::zeroed()
+                }]);
+                t.tp_as_mapping = leak_table([ffi::PyMappingMethods {
+                    mp_length: Some(slot!(len PyDescr, methods::len)),
+                    mp_subscript: Some(slot!(subscript PyDescr, methods::subscript)),
+                    ..std::mem::zeroed()
+                }]);
+            },
+        )?;
         (*DESCR_TYPE.as_struct_ptr()).type_num = -1;
         (*DESCR_TYPE.as_struct_ptr()).flags = DT_ABSTRACT;
 
