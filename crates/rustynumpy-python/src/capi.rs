@@ -224,12 +224,12 @@ unsafe extern "C" fn time_value(obj: Object) -> i64 {
 
 // Private helpers for the C entry points below. Non-null pointers supplied
 // by their callers must refer to live objects for the duration of the call.
-fn optional(py: Python<'_>, ptr: Object) -> Option<Obj<'_>> {
+pub(crate) fn optional(py: Python<'_>, ptr: Object) -> Option<Obj<'_>> {
     // SAFETY: the C client supplies either NULL or a live borrowed pointer.
     unsafe { Bound::from_borrowed_ptr_or_opt(py, ptr) }
 }
 
-fn object(py: Python<'_>, ptr: Object) -> PyResult<Obj<'_>> {
+pub(crate) fn object(py: Python<'_>, ptr: Object) -> PyResult<Obj<'_>> {
     // SAFETY: the C client owns a live reference.
     unsafe { Bound::from_borrowed_ptr_or_opt(py, ptr) }.ok_or_else(null_error)
 }

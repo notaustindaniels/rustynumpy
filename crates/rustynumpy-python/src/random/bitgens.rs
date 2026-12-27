@@ -420,12 +420,24 @@ fn spawn<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
 
 fn random_raw<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let ([], [size, output]) = args.parse_cython("random_raw", [], ["|size", "|output"])?;
-    let py = slf.py();
-    let mut bitgen = interface_of(slf)?;
-    let lock = base(slf).lock.get(py);
+    raw(
+        interface_of(slf)?,
+        &base(slf).lock.get(slf.py()),
+        size,
+        output,
+    )
+}
+
+pub(super) fn raw<'py>(
+    mut bitgen: CBitGen,
+    lock: &Obj<'py>,
+    size: Option<&Obj<'py>>,
+    output: Option<&Obj<'py>>,
+) -> PyResult<Obj<'py>> {
+    let py = lock.py();
     let output = output.map_or(Ok(true), |output| output.is_truthy())?;
     let Some(size) = size.filter(|size| !size.is_none()) else {
-        let value = with_lock(&lock, || Ok(bitgen.next_raw()))?;
+        let value = with_lock(lock, || Ok(bitgen.next_raw()))?;
         return Ok(if output {
             value.into_pyobject(py)?.into_any()
         } else {
@@ -438,7 +450,7 @@ fn random_raw<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
             .call_method1("asarray", (size,))?
             .call_method0("sum")?;
         let n = c_ssize(&n)?;
-        with_lock(&lock, || {
+        with_lock(lock, || {
             detach_if(py, true, || {
                 for _ in 0..n {
                     black_box(bitgen.next_raw());
@@ -451,7 +463,7 @@ fn random_raw<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let shape = crate::support::convert::shape_arg(size)?;
     let array = PyArray::empty(py, &shape, &super::dtype_of::<u64>(), Order::C)?;
     let (data, n) = (array.data().cast::<u64>(), array.size());
-    with_lock(&lock, || {
+    with_lock(lock, || {
         detach_if(py, true, || {
             for i in 0..n {
                 // SAFETY: the array has `n` elements and nobody else knows it.
@@ -466,16 +478,28 @@ fn random_raw<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
 /// Draws numbers without returning them, to measure the speed.
 fn benchmark<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let ([cnt], [method]) = args.parse_cython("_benchmark", ["cnt"], ["|method"])?;
-    let py = slf.py();
-    let cnt = c_ssize(cnt)?;
-    let mut bitgen = interface_of(slf)?;
+    bench(
+        interface_of(slf)?,
+        &base(slf).lock.get(slf.py()),
+        c_ssize(cnt)?,
+        method,
+    )
+}
+
+pub(super) fn bench<'py>(
+    mut bitgen: CBitGen,
+    lock: &Obj<'py>,
+    cnt: isize,
+    method: Option<&Obj<'py>>,
+) -> PyResult<Obj<'py>> {
+    let py = lock.py();
     let is_double = match method {
         None => false,
         Some(method) if method.eq("uint64")? => false,
         Some(method) if method.eq("double")? => true,
         Some(_) => return Err(PyValueError::new_err("Unknown method")),
     };
-    with_lock(&base(slf).lock.get(py), || {
+    with_lock(lock, || {
         detach_if(py, true, || {
             for _ in 0..cnt {
                 if is_double {
@@ -522,13 +546,17 @@ fn addresses(slf: &Obj<'_>) -> PyResult<[usize; 5]> {
     if pointer.is_null() {
         return Err(PyErr::fetch(slf.py()));
     }
-    Ok([
+    Ok(raw_addresses(bitgen, pointer))
+}
+
+pub(super) fn raw_addresses(bitgen: CBitGen, pointer: *mut c_void) -> [usize; 5] {
+    [
         bitgen.state_ptr() as usize,
         bitgen.next_uint64_fn() as usize,
         bitgen.next_uint32_fn() as usize,
         bitgen.next_double_fn() as usize,
         pointer as usize,
-    ])
+    ]
 }
 
 fn ctypes<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
@@ -537,23 +565,27 @@ fn ctypes<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
     if !known.is_none() {
         return Ok(known);
     }
-    let [state, next_uint64, next_uint32, next_double, bitgen] = addresses(slf)?;
+    let value = prepare_ctypes(py, addresses(slf)?)?;
+    base(slf).ctypes.set(value.clone());
+    Ok(value)
+}
+
+pub(super) fn prepare_ctypes(py: Python<'_>, addresses: [usize; 5]) -> PyResult<Obj<'_>> {
+    let [state, next_uint64, next_uint32, next_double, bitgen] = addresses;
     let ctypes = py.import("ctypes")?;
     let pointer = ctypes.getattr("c_void_p")?;
     let function = |address: usize, result: &str| {
         let kind = ctypes.call_method1("CFUNCTYPE", (ctypes.getattr(result)?, &pointer))?;
         ctypes.call_method1("cast", (address, kind))
     };
-    let value = interface(py)?.call1((
+    interface(py)?.call1((
         state,
         pointer.call1((state,))?,
         function(next_uint64, "c_uint64")?,
         function(next_uint32, "c_uint32")?,
         function(next_double, "c_double")?,
         pointer.call1((bitgen,))?,
-    ))?;
-    base(slf).ctypes.set(value.clone());
-    Ok(value)
+    ))
 }
 
 fn cffi<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
@@ -562,6 +594,12 @@ fn cffi<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
     if !known.is_none() {
         return Ok(known);
     }
+    let value = prepare_cffi(py, addresses(slf)?)?;
+    base(slf).cffi.set(value.clone());
+    Ok(value)
+}
+
+pub(super) fn prepare_cffi(py: Python<'_>, addresses: [usize; 5]) -> PyResult<Obj<'_>> {
     let cffi = py.import("cffi").map_err(|cause| {
         if !cause.is_instance_of::<PyImportError>(py) {
             return cause;
@@ -570,19 +608,17 @@ fn cffi<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
         err.set_cause(py, Some(cause));
         err
     })?;
-    let [state, next_uint64, next_uint32, next_double, bitgen] = addresses(slf)?;
+    let [state, next_uint64, next_uint32, next_double, bitgen] = addresses;
     let ffi = cffi.call_method0("FFI")?;
     let cast = |kind: &str, address: usize| ffi.call_method1("cast", (kind, address));
-    let value = interface(py)?.call1((
+    interface(py)?.call1((
         state,
         cast("void *", state)?,
         cast("uint64_t (*)(void *)", next_uint64)?,
         cast("uint32_t (*)(void *)", next_uint32)?,
         cast("double (*)(void *)", next_double)?,
         cast("void *", bitgen)?,
-    ))?;
-    base(slf).cffi.set(value.clone());
-    Ok(value)
+    ))
 }
 
 fn lock<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
@@ -658,7 +694,7 @@ fn duplicate<'py>(slf: &Obj<'py>, class: &StaticType) -> PyResult<Obj<'py>> {
 }
 
 /// `value & (2**bits - 1)`, the low bits in two's complement.
-fn wrap_int<'py>(value: &Obj<'py>, bits: u32) -> PyResult<Obj<'py>> {
+pub(super) fn wrap_int<'py>(value: &Obj<'py>, bits: u32) -> PyResult<Obj<'py>> {
     let mask = PyInt::new(value.py(), 1).lshift(bits)?.sub(1)?;
     value.bitand(mask)
 }

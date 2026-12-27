@@ -317,6 +317,17 @@ and logs for both runs. Download these before they expire to inspect failures.
   a logspace parameter ID differing in the last digit. The first three causes
   have fixes on the branch. Run again before claiming parity. In particular,
   sampling tests were uncollectable on that first run.
+* Linux x86-64 [job 161350080960](https://github.com/notaustindaniels/rustynumpy/actions/runs/52178490950/job/161350080960)
+  built the probes against both sets of headers. The two archives matched
+  all 70 and 194 public symbols and seeded samples. Both Cython builds worked
+  on both runtimes, and a compiled Fortran routine took a strided input and
+  returned the correct array. Linux matplotlib on 995a398 matched all 8,836
+  passes with 1,613 skips and 28 expected failures on both sides (52177481913).
+* Added the remaining Cython signatures and implementations from
+  `_common.pxd` and `_bounded_integers.pxd`. Compare the exported names,
+  signatures and seeded calls with `tests/capi/development.py`; the extra
+  probe compiled and ran against reference NumPy on the Mac. The replay data
+  is from fb1ebaea404eac9e1474e0f8cf68f85e3011c38b on the other branch.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

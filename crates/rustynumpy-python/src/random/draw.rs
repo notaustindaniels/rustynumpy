@@ -75,14 +75,14 @@ pub struct Param<'a, 'py> {
     /// What the caller passed, unless it was left out.
     object: Option<&'a Obj<'py>>,
     default: f64,
-    name: &'static str,
+    name: &'a str,
     constraint: Constraint,
     kind: Kind,
 }
 
 impl<'a, 'py> Param<'a, 'py> {
     /// A `double`.
-    pub fn new(object: &'a Obj<'py>, name: &'static str, constraint: Constraint) -> Param<'a, 'py> {
+    pub fn new(object: &'a Obj<'py>, name: &'a str, constraint: Constraint) -> Param<'a, 'py> {
         Param::with_default(Some(object), 0.0, name, constraint)
     }
 
@@ -90,7 +90,7 @@ impl<'a, 'py> Param<'a, 'py> {
     pub fn with_default(
         object: Option<&'a Obj<'py>>,
         default: f64,
-        name: &'static str,
+        name: &'a str,
         constraint: Constraint,
     ) -> Param<'a, 'py> {
         Param {
@@ -103,16 +103,12 @@ impl<'a, 'py> Param<'a, 'py> {
     }
 
     /// A `double` whose value is known.
-    pub fn known(value: f64, name: &'static str, constraint: Constraint) -> Param<'a, 'py> {
+    pub fn known(value: f64, name: &'a str, constraint: Constraint) -> Param<'a, 'py> {
         Param::with_default(None, value, name, constraint)
     }
 
     /// A `float`.
-    pub fn float(
-        object: &'a Obj<'py>,
-        name: &'static str,
-        constraint: Constraint,
-    ) -> Param<'a, 'py> {
+    pub fn float(object: &'a Obj<'py>, name: &'a str, constraint: Constraint) -> Param<'a, 'py> {
         Param {
             kind: Kind::Float,
             ..Param::new(object, name, constraint)
@@ -120,11 +116,7 @@ impl<'a, 'py> Param<'a, 'py> {
     }
 
     /// An `int64_t`.
-    pub fn int64(
-        object: &'a Obj<'py>,
-        name: &'static str,
-        constraint: Constraint,
-    ) -> Param<'a, 'py> {
+    pub fn int64(object: &'a Obj<'py>, name: &'a str, constraint: Constraint) -> Param<'a, 'py> {
         Param {
             kind: Kind::Int64,
             ..Param::new(object, name, constraint)
@@ -442,6 +434,9 @@ fn plan<'py, const N: usize>(
     for (param, array) in params.iter().zip(&arrays) {
         param.check_array(array)?;
     }
+    // In _common.pyx only cont_broadcast_1 accepts out. The other
+    // broadcasting functions validate that argument, then allocate.
+    let out = if N > 1 { None } else { out };
     // The shape that all arrays have together.
     let broadcast = |result: Option<&Checked<'py>>| {
         let arrays = result.into_iter().chain(&arrays);

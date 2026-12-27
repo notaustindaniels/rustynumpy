@@ -502,6 +502,10 @@ def development_files(source, package):
     root = "_core/include/numpy/"
     files = {root + path.name: path.read_bytes() for path in sorted(include.glob("*.h"))}
     files[root + "_numpyconfig.h"] = config_header(read(include / "_numpyconfig.h.in")).encode()
+    # random/_common.pxd declares C functions from this relative path.
+    files["_core/include/include/aligned_malloc.h"] = (
+        core.parent / "random/include/aligned_malloc.h"
+    ).read_bytes()
     for subdirectory in ("random", "libdivide"):
         for path in sorted((include / subdirectory).iterdir()):
             if path.suffix in {".h", ".txt"}:

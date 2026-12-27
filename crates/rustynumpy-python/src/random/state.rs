@@ -39,20 +39,30 @@ pub fn state<'a>(slf: &'a Obj<'_>) -> &'a State {
 }
 
 pub fn new<'py>(cls: &Bound<'py, PyType>, _args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
-    let py = cls.py();
-    let state = State {
-        bit_generator: Field::none(py),
-        lock: Field::none(py),
-        owner: Field::none(py),
-        bitgen: Cell::new(None),
-        binomial: Cell::new(BinomialCache::default()),
-        gauss: Cell::new((0, 0.0)),
-    };
     // SAFETY: the type has this layout.
-    unsafe { Instance::create(cls, state) }
+    unsafe { Instance::create(cls, State::empty(cls.py())) }
 }
 
 impl State {
+    fn empty(py: Python<'_>) -> Self {
+        State {
+            bit_generator: Field::none(py),
+            lock: Field::none(py),
+            owner: Field::none(py),
+            bitgen: Cell::new(None),
+            binomial: Cell::new(BinomialCache::default()),
+            gauss: Cell::new((0, 0.0)),
+        }
+    }
+
+    /// Cython's distribution wrappers pass the lock separately. Their
+    /// caller owns the raw state throughout the call, even without the GIL.
+    pub(super) fn borrowed(lock: Obj<'_>) -> Self {
+        let state = Self::empty(lock.py());
+        state.lock.set(lock);
+        state
+    }
+
     /// Starts to use a bit generator. `problem` is the message for objects that
     /// are none.
     pub fn attach(&self, bit_generator: &Obj<'_>, problem: &'static str) -> PyResult<()> {

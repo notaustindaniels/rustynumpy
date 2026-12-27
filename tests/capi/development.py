@@ -63,8 +63,8 @@ def libraries(root, folder):
     return [symbols(path) for path in archives], samples
 
 
-def cython(directory, folder, env):
-    source = folder / "random_consumer.c"
+def cython(directory, folder, env, name="random_consumer"):
+    source = folder / f"{name}.c"
     run(
         sys.executable,
         "-m",
@@ -74,12 +74,10 @@ def cython(directory, folder, env):
         directory,
         "-o",
         source,
-        HERE / "random_consumer.pyx",
+        HERE / f"{name}.pyx",
         env=env,
     )
-    compile_module(
-        source, directory / "numpy/_core/include", folder / "random_consumer.so"
-    )
+    compile_module(source, directory / "numpy/_core/include", folder / f"{name}.so")
 
 
 def fortran(folder, env):
@@ -159,6 +157,21 @@ def main(port):
             assert left == right, (left - right, right - left)
         assert port_samples == reference_samples
         print("Matched library symbols and seeded draws", list(map(len, new)))
+        # _common.pxd needs include/aligned_malloc.h. It is provided in
+        # our include directory, but absent from upstream binary wheels.
+        # Use our build of this consumer on both runtime implementations.
+        cython(port, work, env, "random_calls")
+        samples = []
+        for package in (reference, port):
+            module_path = os.pathsep.join(map(str, (work, package)))
+            samples.append(
+                subprocess.check_output(
+                    [sys.executable, HERE / "capsules.py"],
+                    env={**env, "PYTHONPATH": module_path},
+                )
+            )
+        assert samples[0] == samples[1], "Cython exports or seeded draws differ"
+        print("Cython random signatures and distribution calls matched")
         fortran(work, env)
         print("Fortran array input and output passed")
 
