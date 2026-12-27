@@ -510,6 +510,16 @@ See [the replay guide](docs/REPLAY.md).
   failed SciPy comparison. See [DOWNSTREAM.md](docs/DOWNSTREAM.md). Both
   local runs completed the two methods with 65 events each. Dot products
   differ between Accelerate and the port's AVX2 order.
+* [Linux optimizer traces](https://github.com/notaustindaniels/rustynumpy/actions/runs/52188272746)
+  showed divergence at the first dual residual. The plain Rust reductions
+  for contiguous double-precision dots now follow Accelerate on Apple
+  Silicon and OpenBLAS Skylake-X on Linux x86-64 at the AVX-512 level.
+  On this Mac all 2,688 dot probes matched the wheel, including offset
+  inputs. All 65 frames for each sparse solver case matched. The new
+  x86 reduction exactly reproduced all 65 Linux reference products in
+  isolation. Verify both through the complete installed suites.
+* [Windows CI](https://github.com/notaustindaniels/rustynumpy/actions/runs/52185971900)
+  passed after the static library fix, including 47,532 NumPy passes.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

@@ -3,6 +3,11 @@
 //!
 //! `np.dot`, `np.inner`, `np.correlate` and `np.vecdot` are built on these.
 
+#[cfg(all(target_arch = "aarch64", target_os = "macos"))]
+mod apple;
+#[cfg(any(test, all(target_arch = "x86_64", target_os = "linux")))]
+mod skylakex;
+
 use super::drive::Column;
 use super::isa::{self, Body};
 use super::matmul::generic::{self, Term};
@@ -166,7 +171,7 @@ pub(crate) fn without_stray_flags<T: Scalar, R>(
 }
 
 /// The inner product of vectors, or that with the conjugate of the first one, as
-/// OpenBLAS computes it. The distances are counted in elements.
+/// the platform BLAS computes it. The distances are counted in elements.
 ///
 /// It puts a complex number together with `re + im * I`. That is a product of complex
 /// numbers, so an infinite imaginary part makes the real part NaN.
@@ -182,6 +187,26 @@ pub(crate) unsafe fn vector_product<T: Scalar>(
     conjugate: bool,
 ) -> T {
     let compute = || {
+        #[cfg(all(target_arch = "aarch64", target_os = "macos"))]
+        if !T::COMPLEX && size_of::<T>() == 8 && sa == 1 && sb == 1 && n >= 4 {
+            // SAFETY: f64 is the only real 8-byte Scalar. Both strides
+            // are one element and the caller supplies n readable entries.
+            let sum = unsafe { apple::dot(n, a.cast(), b.cast()) };
+            return T::from_real(T::Real::from_f64(sum));
+        }
+        #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+        if !T::COMPLEX
+            && size_of::<T>() == 8
+            && sa == 1
+            && sb == 1
+            && crate::math::simd::level() == crate::math::simd::Level::X86V4
+        {
+            // SAFETY: X86V4 includes AVX-512F and FMA. The sealed
+            // Scalar types include just one real with this size, f64.
+            // Both pointers advance by one such entry at a time.
+            let sum = unsafe { skylakex::dot(n, a.cast(), b.cast()) };
+            return T::from_real(T::Real::from_f64(sum));
+        }
         // SAFETY: guaranteed by the caller.
         let sums = unsafe { blas::dot(n, a, sa, b, sb, conjugate) };
         if !T::COMPLEX {
