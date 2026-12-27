@@ -406,6 +406,18 @@ See [the replay guide](docs/REPLAY.md).
   private date operations via the replay feature. On the Mac all 1,218 file
   source calls matched after handling dir_fd relative paths. Remaining work
   includes the private BLAS and LAPACK drivers.
+* On b8bd2b8 both versions of SciPy's test_bug_6690 passed on the Mac.
+  All 3,470 regular passes and four XPASSes in scipy.optimize matched.
+  The separate [Linux optimizer run](https://github.com/notaustindaniels/rustynumpy/actions/runs/52183048465)
+  also reproduced both XPASSes. This is sensitive to the runner. Continue
+  to count any lost XPASS as a regression.
+* For automatically named, single binary64 parameters, record the name,
+  index, type and hexadecimal value during pytest collection. If only the
+  last bit changes between two passing cases, show both test IDs and both
+  values as a change. Do not count a lost test when both actually ran
+  and passed. Never do this for failures, skipped or uncollected cases.
+  Both implementations passed all 90 scipy.spatial test_slerp cases on
+  Apple Silicon. The runner tests exercise the differing AVX-512 IDs.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

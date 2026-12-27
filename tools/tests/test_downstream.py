@@ -89,3 +89,26 @@ def test_incomplete_journal(tmp_path):
     journal.write_text('["result", "other", "passed", null]\n')
     with pytest.raises(RuntimeError, match="unpaired"):
         runner.read_journal(journal, {})
+
+
+def test_compare_adjacent_float_parameters():
+    a, b = "test_f[9.999999999999999e-06]", "test_f[1e-05]"
+    ref = {a: ["passed", None]}
+    port = {b: ["passed", None]}
+    identity = ["pkg.py", "test_f", "k", 5, "float64"]
+    left = {a: [*identity, (9.999999999999999e-06).hex()]}
+    right = {b: [*identity, (1e-05).hex()]}
+    (diff,) = runner.differences(ref, port, left, right)
+    assert (diff["id"], diff["port_id"]) == (a, b)
+    assert diff["parameter_hex"] == [left[a][-1], right[b][-1]]
+    assert not diff["lost_pass"]
+    for outcome in ("failed", "xfailed", "skipped", "crashed", "timeout"):
+        changes = runner.differences(ref, {b: [outcome, "reason"]}, left, right)
+        assert [row["id"] for row in changes if row["lost_pass"]] == [a]
+    for other in (
+        ["other.py", *identity[1:], right[b][-1]],
+        [*identity[:3], 4, *right[b][4:]],
+        [*identity, (1e-04).hex()],
+    ):
+        changes = runner.differences(ref, port, left, {b: other})
+        assert [row["id"] for row in changes if row["lost_pass"]] == [a]

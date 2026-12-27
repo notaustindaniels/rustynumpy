@@ -21,6 +21,7 @@ import hashlib
 import importlib.metadata
 import importlib.util
 import json
+import math
 import os
 import platform
 import signal
@@ -68,12 +69,70 @@ def test_groups(package):
         yield name, (site, [str(target.relative_to(site)) for target in targets])
 
 
-def differences(reference, port):
-    for name in sorted(reference.keys() | port.keys()):
+def float_parameter(item, np):
+    """Identify an automatically formatted, single binary64 test parameter."""
+    spec = getattr(item, "callspec", None)
+    if spec is None or len(spec.params) != 1:
+        return None
+    ((key, value),) = spec.params.items()
+    if type(value) is not float and type(value) is not np.float64:
+        return None
+    if not math.isfinite(value) or spec.id != str(value):
+        return None
+    parent, _, name = item.nodeid.rpartition("::")
+    original = getattr(item, "originalname", None)
+    if not original or name != f"{original}[{spec.id}]":
+        return None
+    return [
+        parent,
+        original,
+        key,
+        spec.indices[key],
+        type(value).__name__,
+        float(value).hex(),
+    ]
+
+
+def changed_ids(reference, port, left, right):
+    """Pair two passing cases only if their sole parameter moved by one ULP.
+
+    NumPy's logspace on AVX-512 can change the last digit of a pytest ID.
+    Require the same function, argument name, parameter index and type. Report
+    both IDs and both exact values. Never pair missing, skipped or failed tests.
+    """
+
+    def identities(rows, parameters):
+        ids = collections.defaultdict(list)
+        for name, (*identity, _value) in parameters.items():
+            if name in rows:
+                ids[tuple(identity)].append(name)
+        return ids
+
+    first = identities(reference, left)
+    second = identities(port, right)
+    pairs = {}
+    for key in first.keys() & second.keys():
+        if len(first[key]) != 1 or len(second[key]) != 1:
+            continue
+        old, new = first[key][0], second[key][0]
+        if old in port or new in reference:
+            continue
+        if reference[old][0] != "passed" or port[new][0] != "passed":
+            continue
+        x, y = float.fromhex(left[old][-1]), float.fromhex(right[new][-1])
+        if x != y and math.nextafter(x, y) == y:
+            pairs[old] = new
+    return pairs
+
+
+def differences(reference, port, left=None, right=None):
+    pairs = changed_ids(reference, port, left or {}, right or {})
+    for name in sorted((reference.keys() | port.keys()) - set(pairs.values())):
         old, why = reference.get(name, ("missing", ""))
-        new, detail = port.get(name, ("missing", ""))
-        if old != new:
-            yield {
+        port_id = pairs.get(name, name)
+        new, detail = port.get(port_id, ("missing", ""))
+        if old != new or port_id != name:
+            change = {
                 "id": name,
                 "reference": old,
                 "port": new,
@@ -81,6 +140,11 @@ def differences(reference, port):
                 "reference_reason": why,
                 "port_reason": detail,
             }
+            if port_id != name:
+                change.update(
+                    port_id=port_id, parameter_hex=[left[name][-1], right[port_id][-1]]
+                )
+            yield change
 
 
 def outcomes(rows):
@@ -133,7 +197,9 @@ def worker(job_path):
     if dist.version != np.__version__ or (
         Path(dist.locate_file("numpy")).resolve() != Path(np.__file__).resolve().parent
     ):
-        raise RuntimeError(f"NumPy metadata does not match the runtime at {np.__file__}")
+        raise RuntimeError(
+            f"NumPy metadata does not match the runtime at {np.__file__}"
+        )
 
     completed = set(job["completed"])
 
@@ -157,6 +223,9 @@ def worker(job_path):
 
         def pytest_collection_finish(self, session):
             self.record("count", len(session.items))
+            for item in session.items:
+                if parameter := float_parameter(item, np):
+                    self.record("parameter", item.nodeid, parameter)
 
         def pytest_runtest_logstart(self, nodeid):
             self.reports = []
@@ -284,7 +353,7 @@ def run_process(job, work, log, timeout):
                 proc.wait()
 
 
-def read_journal(path, rows):
+def read_journal(path, rows, parameters=None):
     active = expected = status = None
     count = 0
     if path.exists():
@@ -295,6 +364,8 @@ def read_journal(path, rows):
                 event, *args = json.loads(line)
                 if event == "count":
                     expected = args[0]
+                elif event == "parameter" and parameters is not None:
+                    parameters[args[0]] = args[1]
                 elif event == "start":
                     active = args[0]
                 elif event == "result":
@@ -317,6 +388,7 @@ def run_group(folder, name, site, targets, port, timeout, digest):
     log = path.with_suffix(".log")
     log.unlink(missing_ok=True)
     rows = {}
+    parameters = {}
     started = time.monotonic()
     journal = path.with_suffix(".jsonl")
     attempts = 0
@@ -332,7 +404,7 @@ def run_group(folder, name, site, targets, port, timeout, digest):
         }
         with tempfile.TemporaryDirectory(dir=folder) as tmp:
             code = run_process(job, Path(tmp), log, timeout)
-        active, expected, count, status = read_journal(journal, rows)
+        active, expected, count, status = read_journal(journal, rows, parameters)
         if code == 0 and status in (0, 1, 5) and expected == count:
             if status == 5 and not rows:
                 rows[name + "::<collection>"] = ("error", "No tests collected")
@@ -350,6 +422,7 @@ def run_group(folder, name, site, targets, port, timeout, digest):
     summary = {
         "group": name,
         "tests": rows,
+        "float_parameters": parameters,
         "duration": round(time.monotonic() - started, 2),
         "environment": fingerprint(),
         "numpy_sha256": digest,
@@ -396,7 +469,9 @@ def compare(root, names):
                 for ident, row in rows.items()
             ):
                 failed = True
-        for change in differences(a, b):
+        for change in differences(
+            a, b, left.get("float_parameters"), right.get("float_parameters")
+        ):
             all_differences.append(change)
             if change["lost_pass"]:
                 failed = True
@@ -405,6 +480,7 @@ def compare(root, names):
                 "->",
                 change["port"],
                 change["id"],
+                "-> " + change["port_id"] if "port_id" in change else "",
                 change["port_reason"] or "",
             )
     for side, values in digests.items():
