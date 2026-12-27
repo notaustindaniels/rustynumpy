@@ -343,6 +343,15 @@ and logs for both runs. Download these before they expire to inspect failures.
   matched every matplotlib outcome (8,860 passes, 2 xpasses, 1,587 skips,
   28 xfails on both). The expanded Cython, Fortran and headers tests and
   the SciPy distance and sampling checks passed on d548684 in job 161353688424.
+* Package checks [52179618490](https://github.com/notaustindaniels/rustynumpy/actions/runs/52179618490)
+  passed on d548684, including the source archive, 12 native wheels and Rust
+  packages. These are checks only.
+* [Recorded calls](docs/REPLAY.md) now has a runner and a comparison by
+  serialized input. Verified the 310 compressed files and 855,978 records
+  locally. Use Linux x86-64 for this format. Apple's 8-byte long double
+  cannot satisfy the encoder's alignment checks. The initial runner reports
+  missing kernel adapters explicitly. Complete and check these before marking
+  the replay done.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching
