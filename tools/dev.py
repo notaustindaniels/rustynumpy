@@ -7,9 +7,9 @@
     python tools/dev.py pytest python/rustynumpy/_core/tests/test_dtype.py -x
 
 The environment variable RUSTYNUMPY_PYTHON has the interpreter to build for and to
-run. The default is /opt/rnp/ref/bin/python if that exists, or else the one that
-runs this script. For ``pytest`` it needs the packages pytest and hypothesis. That
-command is for looking at single tests; `numpy_tests.py` runs the whole suite.
+run. The default is the one that runs this script. For ``pytest`` it needs the
+packages pytest and hypothesis. That command is for looking at single tests;
+`numpy_tests.py` runs the whole suite.
 """
 
 import argparse
@@ -22,7 +22,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 PACKAGE_DIRECTORY = ROOT / "python" / "rustynumpy"
-REFERENCE_PYTHON = Path("/opt/rnp/ref/bin/python")
 
 
 def main():
@@ -57,7 +56,7 @@ def interpreter():
     chosen = os.environ.get("RUSTYNUMPY_PYTHON")
     if chosen:
         return shutil.which(chosen) or sys.exit(f"RUSTYNUMPY_PYTHON: there is no {chosen}")
-    return str(REFERENCE_PYTHON) if REFERENCE_PYTHON.exists() else sys.executable
+    return sys.executable
 
 
 def build(profile, target_directory, features, package_directory):

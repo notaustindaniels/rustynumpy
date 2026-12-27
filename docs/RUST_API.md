@@ -221,3 +221,5 @@ Each function has:
 * What is about Python: `nditer`, `frompyfunc`, `vectorize`, `ctypeslib`, `get_include`, `from_dlpack`,
   object arrays.
 * What Rust has already: `a.iter()` is there instead of `flatiter`.
+
+`tools/rust_names.py` lists all names that NumPy has and the library does not.
