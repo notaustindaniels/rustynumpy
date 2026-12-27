@@ -29,14 +29,65 @@ static I_SEED_SEQUENCE: PyOnceLock<Py<PyAny>> = PyOnceLock::new();
 static I_SPAWNABLE_SEED_SEQUENCE: PyOnceLock<Py<PyAny>> = PyOnceLock::new();
 
 /// `cdef class SeedSequence`
+#[repr(C)]
 struct SeedSequence {
+    vtable: &'static SeedMethods,
     entropy: Field,
     /// A tuple.
     spawn_key: Field,
+    pool_size: Cell<isize>,
     /// An array of `uint32`.
     pool: Field,
-    pool_size: Cell<isize>,
     n_children_spawned: Cell<u32>,
+}
+
+const _: () = assert!(size_of::<Instance<SeedSequence>>() == 64);
+
+type Object = *mut ffi::PyObject;
+
+/// The vtable published in random/bit_generator.pxd. Cython cdef methods
+/// take the instance directly, without a Python argument tuple.
+#[repr(C)]
+struct SeedMethods {
+    mix_entropy: unsafe extern "C" fn(Object, Object, Object) -> Object,
+    get_assembled_entropy: unsafe extern "C" fn(Object) -> Object,
+}
+static SEED_METHODS: SeedMethods = SeedMethods {
+    mix_entropy: mix,
+    get_assembled_entropy: assemble,
+};
+
+unsafe extern "C" fn mix(_slf: Object, mixer: Object, entropy: Object) -> Object {
+    crate::capi::boundary(std::ptr::null_mut(), |py| {
+        // SAFETY: both arguments are borrowed for the duration of the call.
+        let (mixer, entropy) = unsafe {
+            (
+                Bound::from_borrowed_ptr(py, mixer),
+                Bound::from_borrowed_ptr(py, entropy),
+            )
+        };
+        let words = elements_of::<u32>(&entropy)?;
+        let mut result = elements_of::<u32>(&mixer)?;
+        mix_entropy(&mut result, &words);
+        // Assign after mixing, so even overlapping and strided views work.
+        let values = array_of(py, &result)?;
+        np(py)?.call_method1("copyto", (mixer, values))?;
+        Ok(py.None().into_ptr())
+    })
+}
+
+unsafe extern "C" fn assemble(slf: Object) -> Object {
+    crate::capi::boundary(std::ptr::null_mut(), |py| {
+        // SAFETY: Cython supplies the instance of SeedSequence.
+        let obj = unsafe { Bound::from_borrowed_ptr(py, slf) };
+        let seed = value(&obj);
+        let words = assembled_entropy(
+            &seed.entropy.get(py),
+            &seed.spawn_key.get(py),
+            seed.pool_size.get() as usize,
+        )?;
+        Ok(array_of(py, &words)?.into_ptr())
+    })
 }
 
 impl Collect for SeedSequence {
@@ -177,6 +228,7 @@ fn int_to_uint32_array<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<O
 fn new<'py>(cls: &Bound<'py, PyType>, _args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let py = cls.py();
     let empty = SeedSequence {
+        vtable: &SEED_METHODS,
         entropy: Field::none(py),
         spawn_key: Field::none(py),
         pool: Field::none(py),
@@ -590,12 +642,23 @@ pub fn init(py: Python<'_>) -> PyResult<()> {
     let base_type = ffi::Py_TPFLAGS_BASETYPE;
     // SAFETY: runs once; the slots match the layouts.
     unsafe {
+        let attributes = PyDict::new(py);
+        let methods = Bound::from_owned_ptr_or_err(
+            py,
+            ffi::PyCapsule_New(
+                std::ptr::from_ref(&SEED_METHODS).cast_mut().cast(),
+                std::ptr::null(),
+                None,
+            ),
+        )?;
+        attributes.set_item("__pyx_vtable__", methods)?;
         SEED_SEQUENCE.ready(
             py,
             qualified!(".random.bit_generator.SeedSequence"),
             size_of::<Instance<SeedSequence>>(),
             |t| {
                 Instance::<SeedSequence>::collect(t);
+                t.tp_dict = attributes.into_ptr();
                 t.tp_flags |= base_type;
                 t.tp_doc = class_doc(docs::SEED_SEQUENCE);
                 t.tp_new = Some(slot!(new new));

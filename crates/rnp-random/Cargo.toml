@@ -9,3 +9,7 @@ repository.workspace = true
 
 [lints]
 workspace = true
+
+[features]
+# Export the symbols of NumPy's libnpyrandom in a standalone static library.
+c-api = []

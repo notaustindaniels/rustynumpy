@@ -1,0 +1,7 @@
+prefix=${pcfiledir}/../..
+includedir=${prefix}/include
+
+Name: rustynumpy
+Description: NumPy C headers supplied by rustynumpy
+Version: 2.5.3
+Cflags: -I${includedir}

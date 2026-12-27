@@ -1,4 +1,4 @@
-"""Compile with NumPy's headers, then run the same binary against both implementations.
+"""Compile against both header sets and check binary compatibility in fresh processes.
 
 Usage: python tests/capi/layout.py DIR
 DIR contains numpy/ built with the as-numpy feature. Run on a Unix host.
@@ -180,28 +180,42 @@ def check(binary, expected):
 def main(directory):
     assert np.__version__ == "2.5.3" and not hasattr(np, "__rustynumpy_version__")
     with tempfile.TemporaryDirectory() as work:
-        binary = str(Path(work) / "layout.so")
-        cmd = shlex.split(sysconfig.get_config_var("LDSHARED"))
-        includes = [np.get_include(), sysconfig.get_path("include")]
-        subprocess.run(
-            [
-                *cmd,
-                "-fPIC",
-                *("-I" + d for d in includes),
-                Path(__file__).with_suffix(".c"),
-                "-o",
-                binary,
-            ],
-            check=True,
+        env = {**os.environ, "PYTHONPATH": str(Path(directory).resolve())}
+        port_include = subprocess.check_output(
+            [sys.executable, "-c", "import numpy as np; print(np.get_include())"],
+            env=env,
+            text=True,
+        ).strip()
+        assert (
+            Path(port_include).resolve()
+            == Path(directory).resolve() / "numpy/_core/include"
         )
         before = tables()
-        check(binary, "reference")
-        env = {**os.environ, "PYTHONPATH": str(Path(directory).resolve())}
-        subprocess.run(
-            [sys.executable, __file__, "--check", binary, before, tables()],
-            env=env,
-            check=True,
-        )
+        for implementation, include in [
+            ("reference", np.get_include()),
+            ("port", port_include),
+        ]:
+            binary = str(Path(work) / f"{implementation}.so")
+            cmd = shlex.split(sysconfig.get_config_var("LDSHARED"))
+            subprocess.run(
+                [
+                    *cmd,
+                    "-fPIC",
+                    "-I" + include,
+                    "-I" + sysconfig.get_path("include"),
+                    Path(__file__).with_suffix(".c"),
+                    "-o",
+                    binary,
+                ],
+                check=True,
+            )
+            if implementation == "reference":
+                check(binary, "reference")
+            subprocess.run(
+                [sys.executable, __file__, "--check", binary, before, tables()],
+                env=env,
+                check=True,
+            )
 
 
 if __name__ == "__main__":

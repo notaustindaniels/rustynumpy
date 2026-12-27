@@ -26,6 +26,7 @@ jobs:
       - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
       - run: cargo +stable fmt --all --check
       - run: cargo +stable clippy --workspace --all-targets -- --deny warnings
+      - run: cargo +stable clippy -p rnp-math -p rnp-random --features c-api -- --deny warnings
       - run: cargo +stable test --workspace --exclude rustynumpy-python --no-fail-fast
 
   oldest-rust:
@@ -74,14 +75,14 @@ jobs:
     # Not a newer version: the C library of 26.04 for x86-64-v3 has a `cbrt` that is less exact than one of the tests
     # demands. NumPy uses it as well, unless the processor has AVX-512.
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
       - run: rustup toolchain install stable --profile minimal
-      - run: pip install pytest hypothesis numpy==2.5.3
+      - run: pip install pytest hypothesis numpy==2.5.3 meson ninja cython
       - run: python -m pytest
       # What users get. Mistakes in unsafe code may not show in builds that are optimised less.
       - run: python tools/dev.py build --profile release
@@ -96,11 +97,26 @@ jobs:
       - run: python tools/dev.py python tests/memory/run.py
       # What NumPy returns for the examples in the tests of the Rust library.
       - run: python tools/expected_values.py --check
+
+  consumers:
+    name: C, Cython and Fortran consumers
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: rustup toolchain install stable --profile minimal
+      - run: |
+          gfortran --version
+          python -m pip install --only-binary=:all: numpy==2.5.3 meson ninja cython
       - name: Check binary layouts against NumPy 2.5.3 headers
         run: |
           python tools/vendor_numpy.py --package numpy --output build/port/numpy
           python tools/dev.py build --profile release --features as-numpy --package-dir build/port/numpy
           python tests/capi/layout.py build/port
+          python tests/capi/development.py build/port
       - name: Exercise unmodified downstream wheels on both NumPy and the port
         env:
           OPENBLAS_NUM_THREADS: "1"

@@ -17,6 +17,8 @@ test = false
 doctest = false
 
 [features]
+# The two additional archives are only needed for building Python packages.
+static-libs = []
 # Build a package that calls itself `numpy`, for running unmodified programs.
 as-numpy = []
 

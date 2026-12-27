@@ -103,16 +103,6 @@ KEEP = {
 # The tests of what rustynumpy leaves out on purpose, see `vendor_numpy.EXCLUDED` and
 # docs/DEVIATIONS.md. They count like all the others, but need not be looked into.
 LEFT_OUT = {
-    "f2py": [
-        "tests/test_public_api.py::test_all_modules_are_expected_2",
-        "tests/test_public_api.py::test_api_importable",
-        "tests/test_scripts.py::test_pep338",
-        "typing/tests/test_isfile.py::TestIsFile::test_isfile",
-    ],
-    "the header files of the C API": [
-        "lib/tests/test_regression.py::TestRegression::test_include_dirs",
-        "tests/test_configtool.py",
-    ],
     "`_simd`, which makes NumPy's internal vector instructions callable": [
         "_core/tests/test_simd.py",
         "_core/tests/test_simd_module.py",
@@ -410,11 +400,13 @@ class Suite(NamedTuple):
         """The environment for processes that import the package."""
         python = Path(dev.interpreter())
         environment = {name: value for name, value in os.environ.items() if name != "PYTHONPATH"}
+        scripts = [str(python.parent), os.environ["PATH"]]
         if not self.is_installed:
             environment["PYTHONPATH"] = str(self.directory.parent)
+            scripts.insert(0, str(self.directory.parent / ".dev-bin"))
         return environment | {
             # Some tests run programs that NumPy installs next to Python.
-            "PATH": os.pathsep.join([str(python.parent), os.environ["PATH"]]),
+            "PATH": os.pathsep.join(scripts),
             # Some tests have parameters from a set.
             "PYTHONHASHSEED": "0",
             "OPENBLAS_NUM_THREADS": "1",
@@ -804,8 +796,9 @@ with NumPy {numpy["numpy version"]} also pass with rustynumpy {about["rustynumpy
 NumPy ran them with Python {numpy["python version"]} on {numpy["platform"]}, and rustynumpy with
 Python {about["python version"]} on {about["platform"]}. Another {others} tests do not pass with NumPy
 there, most of them because they are skipped where something that they need is not
-available, such as a compiler or a lot of memory. They are not counted. Neither are
-the tests of f2py, which is not a part of rustynumpy.
+available, such as a compiler or a lot of memory. They are not counted.
+The original baseline predates the addition of f2py. Its tests run as well
+and require a Fortran compiler, Meson and Ninja for the compiled cases.
 
 {chr(10).join(f"| {' | '.join(map(str, row))} |" for row in table)}
 

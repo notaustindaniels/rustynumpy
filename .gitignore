@@ -15,3 +15,8 @@ __pycache__/
 # Upstream NumPy tests are generated on demand by tools/numpy_tests.py
 /python/rustynumpy/**/tests/
 /python/rustynumpy/conftest.py
+# Development install metadata and command wrappers. Never packaged.
+/python/*.dist-info/
+/python/.dev-bin/
+/python/rustynumpy/*/lib/libnpy*.a
+/python/rustynumpy/*/lib/npy*.lib

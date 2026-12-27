@@ -36,6 +36,8 @@
 //! - For `float16` see [`half_ops::floor_divide`] and [`half_ops::remainder`].
 //! - NumPy ignores the flags of comparisons and of the unary operators.
 
+#[cfg(feature = "c-api")]
+mod capi;
 pub mod cmath;
 pub mod complex;
 pub mod extint128;

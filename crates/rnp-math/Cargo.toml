@@ -9,3 +9,7 @@ repository.workspace = true
 
 [lints]
 workspace = true
+
+[features]
+# Export the symbols of libnpymath for C, C++ and Cython clients.
+c-api = []

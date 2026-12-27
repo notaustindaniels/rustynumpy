@@ -43,8 +43,6 @@ KNOWN = [
     (r"\._common\.interface$", r"__module__", "made by Cython"),
     (r"_(rust|native|pickle_compat)$|__rustynumpy_version__$|\.umath\.rustynumpy$", r"new", "ours"),
     (r"\.umath\.numpy$|_pyinstaller_hooks_dir$", r"missing", "the other name of the package"),
-    (r"\.get_include$", r"__doc__", "there are no header files"),
-    (r"^np\.f2py$", r"missing", "left out"),
     (r"\.object_\.__\w+__$", r"missing", "there are no objects of this type"),
     (r"\.(ufunc|dtypes\.StringDType)\.__\w+__$", r"missing", "inherited and the same"),
     (

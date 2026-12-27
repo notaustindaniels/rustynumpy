@@ -13,11 +13,11 @@ use pyo3::exceptions::{
 };
 use pyo3::types::PyInt;
 use rustynumpy_core::random_kernels::{BitGen, CBitGen, Mt19937, Pcg64, Pcg64Dxsm, Philox, Sfc64};
-use std::cell::{Cell, UnsafeCell};
+use std::cell::UnsafeCell;
 use std::ffi::{CStr, c_void};
 use std::hint::black_box;
 use std::mem::MaybeUninit;
-use std::ptr::null_mut;
+use std::rc::Rc;
 
 pub static BIT_GENERATOR: StaticType = StaticType::new();
 pub static MT19937: StaticType = StaticType::new();
@@ -47,7 +47,7 @@ pub fn is_capsule(obj: &Obj<'_>) -> bool {
 
 /// Whether this is the capsule of `obj` itself, and not one that `obj` has from somewhere else.
 pub fn is_capsule_of(capsule: &Obj<'_>, obj: &Obj<'_>) -> bool {
-    BIT_GENERATOR.is_type_of(obj) && base(obj).capsule.get() == capsule.as_ptr()
+    BIT_GENERATOR.is_type_of(obj) && base(obj).capsule.get(obj.py()).is(capsule)
 }
 
 /// The interface in a capsule. Subclasses of `BitGenerator` that are written in
@@ -66,39 +66,55 @@ pub fn from_capsule(capsule: &Obj<'_>) -> Option<CBitGen> {
 /// `cdef class BitGenerator`
 #[repr(C)]
 struct Base {
-    /// The interface to the generator. All zero until `__init__` of one of our
-    /// subclasses has run.
-    bitgen: UnsafeCell<MaybeUninit<CBitGen>>,
-    /// `None` until `__init__` has run.
-    lock: Field,
-    /// The capsule while there is one, or null. It has a reference to the object, not the other
-    /// way round.
-    capsule: Cell<*mut ffi::PyObject>,
+    // Public Cython layout, in random/bit_generator.pxd. The object header
+    // precedes these fields. Cython reads them without calling a getter.
     seed_seq: Field,
+    lock: Field,
+    bitgen: UnsafeCell<MaybeUninit<CBitGen>>,
     ctypes: Field,
     cffi: Field,
+    capsule: Field,
 }
+
+const _: () = assert!(size_of::<Instance<Base>>() == 96);
 
 impl Collect for Base {
     fn fields(&self) -> SmallVec<[&Field; 8]> {
-        let Base {
-            bitgen: _,
-            lock,
-            capsule: _,
-            seed_seq,
-            ctypes,
-            cffi,
-        } = self;
-        SmallVec::from_slice(&[lock, seed_seq, ctypes, cffi])
+        // The capsule contains no PyObject references. Keep it until Drop,
+        // including when cyclic garbage collection first clears the fields.
+        SmallVec::from_slice(&[&self.lock, &self.seed_seq, &self.ctypes, &self.cffi])
     }
 }
 
-/// A subclass with the generator inside the object. `Base` comes first, so its
-/// methods also work here.
+impl Drop for Base {
+    fn drop(&mut self) {
+        // SAFETY: our Cython subclasses fill the in-object interface. Mark
+        // such a capsule invalid before freeing it. Built-in engines put
+        // independent storage behind the capsule and remain callable.
+        unsafe {
+            let capsule = self.capsule.get(Python::assume_attached());
+            if is_capsule(&capsule)
+                && ffi::PyCapsule_GetPointer(capsule.as_ptr(), CAPSULE_NAME.as_ptr())
+                    == self.bitgen.get().cast()
+            {
+                ffi::PyCapsule_SetName(capsule.as_ptr(), c"expired BitGenerator".as_ptr());
+            }
+        }
+    }
+}
+
+/// A generator and its capsule own the same state. A consumer can retain a
+/// capsule after Python releases the generator, without a reference cycle.
+/// Only refcounts use the GIL. Callbacks use the bit generator's lock.
+struct Storage<G> {
+    interface: UnsafeCell<MaybeUninit<CBitGen>>,
+    generator: UnsafeCell<G>,
+}
+
 #[repr(C)]
 struct Engine<G> {
     base: Base,
-    generator: UnsafeCell<G>,
+    storage: Rc<Storage<G>>,
 }
 
 impl<G> Collect for Engine<G> {
@@ -164,7 +180,7 @@ fn new_base(py: Python<'_>) -> Base {
     Base {
         bitgen: UnsafeCell::new(MaybeUninit::zeroed()),
         lock: Field::none(py),
-        capsule: Cell::new(null_mut()),
+        capsule: Field::none(py),
         seed_seq: Field::none(py),
         ctypes: Field::none(py),
         cffi: Field::none(py),
@@ -182,7 +198,10 @@ fn new_engine<'py, G: Blank>(
 ) -> PyResult<Obj<'py>> {
     let engine = Engine {
         base: new_base(cls.py()),
-        generator: UnsafeCell::new(G::blank()),
+        storage: Rc::new(Storage {
+            generator: UnsafeCell::new(G::blank()),
+            interface: UnsafeCell::new(MaybeUninit::zeroed()),
+        }),
     };
     // SAFETY: the types with this function have this layout.
     unsafe { Instance::create(cls, engine) }
@@ -209,7 +228,7 @@ fn with_generator<G: Blank, T>(slf: &Obj<'_>, f: impl FnOnce(&mut G) -> T) -> Py
         // SAFETY: only called for instances of the class for `G`. The lock
         // keeps other threads out, and `f` does not call back into Python.
         Ok(f(unsafe {
-            &mut *Instance::<Engine<G>>::value(slf).generator.get()
+            &mut *Instance::<Engine<G>>::value(slf).storage.generator.get()
         }))
     })
 }
@@ -227,12 +246,40 @@ fn change_state<G: Blank + Clone>(
 }
 
 /// Sets the interface up.
-fn connect<G: Blank>(slf: &Obj<'_>) {
-    // SAFETY: only called for instances of the class for `G`, whose generator
-    // lives as long as the object and never moves.
+fn connect<G: Blank>(slf: &Obj<'_>) -> PyResult<()> {
+    unsafe extern "C" fn release<G>(capsule: *mut ffi::PyObject) {
+        // SAFETY: the context owns one strong reference if setup succeeded.
+        unsafe {
+            let raw = ffi::PyCapsule_GetContext(capsule).cast::<Storage<G>>();
+            if !raw.is_null() {
+                drop(Rc::from_raw(raw));
+            }
+        }
+    }
+    // SAFETY: the class for G owns this allocation, which cannot move. The
+    // capsule has the same callbacks and state as the inline Cython interface.
     unsafe {
-        let generator = Instance::<Engine<G>>::value(slf).generator.get();
-        (*base(slf).bitgen.get()).write(CBitGen::from_generator(generator));
+        let engine = Instance::<Engine<G>>::value(slf);
+        let storage = &engine.storage;
+        let functions = CBitGen::from_generator(storage.generator.get());
+        (*engine.base.bitgen.get()).write(functions);
+        (*storage.interface.get()).write(functions);
+        let py = slf.py();
+        let capsule = Bound::from_owned_ptr_or_err(
+            py,
+            ffi::PyCapsule_New(
+                storage.interface.get().cast(),
+                CAPSULE_NAME.as_ptr(),
+                Some(release::<G>),
+            ),
+        )?;
+        let raw = Rc::into_raw(Rc::clone(storage));
+        if ffi::PyCapsule_SetContext(capsule.as_ptr(), raw.cast_mut().cast()) != 0 {
+            drop(Rc::from_raw(raw));
+            return Err(PyErr::fetch(py));
+        }
+        engine.base.capsule.set(capsule);
+        Ok(())
     }
 }
 
@@ -262,7 +309,23 @@ fn init_base<'py>(slf: &Obj<'py>, seed: Option<&Obj<'py>>) -> PyResult<()> {
 
 fn init_abstract<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<()> {
     let ([], [seed]) = args.parse_cython("__init__", [], ["|seed"])?;
-    init_base(slf, seed)
+    init_base(slf, seed)?;
+    let this = base(slf);
+    // Reinitialization must leave every outstanding capsule pointing
+    // at storage we can invalidate when the subclass goes away.
+    if !this.capsule.get(slf.py()).is_none() {
+        return Ok(());
+    }
+    // SAFETY: a Cython subclass assigns the callback fields after this
+    // constructor returns. Its capsule must point at that exact struct.
+    unsafe {
+        let capsule = Bound::from_owned_ptr_or_err(
+            slf.py(),
+            ffi::PyCapsule_New(this.bitgen.get().cast(), CAPSULE_NAME.as_ptr(), None),
+        )?;
+        this.capsule.set(capsule);
+    }
+    Ok(())
 }
 
 /// `__init__(self, seed=None)` of a subclass.
@@ -275,8 +338,7 @@ fn init_engine<'py, G: Blank>(
     init_base(slf, seed)?;
     let generator = seeded(&base(slf).seed_seq.get(slf.py()))?;
     with_generator(slf, |this: &mut G| *this = generator)?;
-    connect::<G>(slf);
-    Ok(())
+    connect::<G>(slf)
 }
 
 fn getstate<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
@@ -454,12 +516,18 @@ pub fn interface(py: Python<'_>) -> PyResult<Obj<'_>> {
 /// and `next_double`, and of the whole struct.
 fn addresses(slf: &Obj<'_>) -> PyResult<[usize; 5]> {
     let bitgen = interface_of(slf)?;
+    let capsule = base(slf).capsule.get(slf.py());
+    // SAFETY: this capsule belongs to this initialized generator.
+    let pointer = unsafe { ffi::PyCapsule_GetPointer(capsule.as_ptr(), CAPSULE_NAME.as_ptr()) };
+    if pointer.is_null() {
+        return Err(PyErr::fetch(slf.py()));
+    }
     Ok([
         bitgen.state_ptr() as usize,
         bitgen.next_uint64_fn() as usize,
         bitgen.next_uint32_fn() as usize,
         bitgen.next_double_fn() as usize,
-        base(slf).bitgen.get() as usize,
+        pointer as usize,
     ])
 }
 
@@ -521,47 +589,8 @@ fn lock<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
     Ok(base(slf).lock.get(slf.py()))
 }
 
-/// The capsule with the interface, which is the same one as long as somebody has it.
-///
-/// It keeps the bit generator alive. In NumPy it does not, and its pointer is invalid afterwards.
 fn capsule<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
-    unsafe extern "C" fn release(capsule: *mut ffi::PyObject) {
-        // SAFETY: called when the capsule goes, which has a reference to its bit generator. Only
-        // a capsule that is not complete has none.
-        unsafe {
-            let owner = ffi::PyCapsule_GetContext(capsule).cast::<ffi::PyObject>();
-            if !owner.is_null() {
-                let owned = Bound::ref_from_ptr(Python::assume_attached(), &owner);
-                base(owned).capsule.set(null_mut());
-                ffi::Py_DECREF(owner);
-            }
-        }
-    }
-
-    let py = slf.py();
-    let this = base(slf);
-    if this.lock.get(py).is_none() {
-        return Ok(py.None().into_bound(py));
-    }
-    if !this.capsule.get().is_null() {
-        // SAFETY: a living capsule, because `release` clears the pointer.
-        return Ok(unsafe { Bound::from_borrowed_ptr(py, this.capsule.get()) });
-    }
-    // SAFETY: the pointer is valid as long as the object, to which the capsule gets a reference.
-    // The name lives forever.
-    unsafe {
-        let pointer = this.bitgen.get().cast();
-        let capsule = Bound::from_owned_ptr_or_err(
-            py,
-            ffi::PyCapsule_New(pointer, CAPSULE_NAME.as_ptr(), Some(release)),
-        )?;
-        if ffi::PyCapsule_SetContext(capsule.as_ptr(), slf.as_ptr().cast()) != 0 {
-            return Err(PyErr::fetch(py));
-        }
-        ffi::Py_INCREF(slf.as_ptr());
-        this.capsule.set(capsule.as_ptr());
-        Ok(capsule)
-    }
+    Ok(base(slf).capsule.get(slf.py()))
 }
 
 fn seed_seq<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
@@ -932,8 +961,7 @@ fn init_philox<'py>(slf: &Obj<'py>, args: &Args<'_, 'py>) -> PyResult<()> {
     };
     let generator = Philox::from_key(key, counter);
     with_generator(slf, |this: &mut Philox| *this = generator)?;
-    connect::<Philox>(slf);
-    Ok(())
+    connect::<Philox>(slf)
 }
 
 fn philox_state<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {

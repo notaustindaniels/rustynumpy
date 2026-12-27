@@ -297,6 +297,20 @@ and logs for both runs. Download these before they expire to inspect failures.
   The runner puts Qt in offscreen mode to keep the clipboard private. Use
   tests/capi/pandas-requirements.txt for these tests locally. Actionlint
   and Ruff checked the workflow and runner.
+* On 45e2ce4, [CI 52176858543](https://github.com/notaustindaniels/rustynumpy/actions/runs/52176858543)
+  passed on Linux x86-64, with 48,230 of the original 50,396 NumPy passes, the
+  241 memory programs and 643 differential cases. On Arm Linux
+  [52176935931](https://github.com/notaustindaniels/rustynumpy/actions/runs/52176935931)
+  passed on c25765e with 48,218 matching passes.
+* Building consumers now uses the generated NumPy headers, Cython declarations,
+  `get_include()`, config tool, pkg-config, f2py and the two static libraries.
+  The as-numpy development build sets them up under the requested directory.
+  Put its parent of `numpy/` on PYTHONPATH and its `.dev-bin` first on PATH.
+  With the wheel of NumPy 2.5.3 installed and the port out of PYTHONPATH,
+  run `python tests/capi/development.py DIR` and `python tests/capi/layout.py DIR`.
+  Mac standalone libnpyrandom matched the reference C draws. Recheck both
+  archives, the BitGenerator and SeedSequence Cython layouts and f2py in CI.
+  The other random module Cython capsules and recorded calls remain to do.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

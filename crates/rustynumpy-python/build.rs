@@ -20,4 +20,40 @@ fn main() {
         println!("cargo::rustc-env=BUILD_{name}={value}");
     }
     println!("cargo::rerun-if-changed=build.rs");
+    if env::var_os("CARGO_FEATURE_STATIC_LIBS").is_some() {
+        static_library("rnp-math", "npymath");
+        static_library("rnp-random", "npyrandom");
+    }
+}
+
+// Maturin copies the archives from OUT_DIR into the wheel. Neither crate has
+// dependencies, so rustc can build it directly for Cargo's target. Recursively
+// invoking Cargo here would try to acquire the parent's build directory lock.
+fn static_library(package: &str, name: &str) {
+    let directory = std::path::Path::new("..").join(package).join("src");
+    println!("cargo::rerun-if-changed={}", directory.display());
+    let out = env::var_os("OUT_DIR").expect("Cargo output directory");
+    let result = Command::new(env::var_os("RUSTC").expect("Cargo compiler"))
+        .arg("--crate-name")
+        .arg(name)
+        .arg("--target")
+        .arg(env::var_os("TARGET").expect("Cargo target"))
+        .arg("--out-dir")
+        .arg(out)
+        .args([
+            "--edition=2024",
+            "--crate-type=staticlib",
+            "--cfg",
+            r#"feature="c-api""#,
+        ])
+        .args([
+            "-Copt-level=2",
+            "-Cpanic=abort",
+            "-Cstrip=debuginfo",
+            "-Crelocation-model=pic",
+        ])
+        .arg(directory.join("lib.rs"))
+        .status()
+        .expect("run rustc for the standalone library");
+    assert!(result.success(), "could not build {name}");
 }

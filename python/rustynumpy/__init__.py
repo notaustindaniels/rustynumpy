@@ -629,7 +629,7 @@ else:
     __numpy_submodules__ = {
         "linalg", "fft", "dtypes", "random", "polynomial", "ma",
         "exceptions", "lib", "ctypeslib", "testing", "typing",
-        "test", "rec", "char", "core", "strings",
+        "f2py", "test", "rec", "char", "core", "strings",
     }
 
     # We build warning messages for former attributes
@@ -735,9 +735,8 @@ else:
             import rustynumpy.matlib as matlib
             return matlib
         elif attr == "f2py":
-            raise AttributeError(
-                "rustynumpy does not include f2py, which generates code for "
-                "NumPy's C API", name=None)
+            import rustynumpy.f2py as f2py
+            return f2py
         elif attr == "typing":
             import rustynumpy.typing as typing
             return typing

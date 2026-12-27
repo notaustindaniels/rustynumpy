@@ -146,6 +146,10 @@ def check_python(directory, version):
             "pyproject.toml",
             "docs/PYTHON.md",
             "python/rustynumpy/py.typed",
+            "python/rustynumpy/_core/include/numpy/__multiarray_api.h",
+            "python/rustynumpy/f2py/src/fortranobject.c",
+            "crates/rnp-random/src/capi.rs",
+            "crates/rnp-math/src/capi/mod.rs",
         ):
             read(name)
         for name in (*CRATES[:-1], EXTENSION):
@@ -153,7 +157,7 @@ def check_python(directory, version):
             read(f"crates/{name}/src/lib.rs")
         require(
             not any(
-                n.endswith((".so", ".pyd", ".dylib", ".pyc"))
+                n.endswith((".so", ".pyd", ".dylib", ".pyc", ".a", ".lib"))
                 for n in archive.getnames()
             ),
             "Binary in sdist",
@@ -172,6 +176,22 @@ def check_python(directory, version):
                 b"rustynumpy=rustynumpy" in wheel.read(info + "entry_points.txt"),
                 "Missing array API entry point",
             )
+            for filename in (
+                "_core/include/numpy/__multiarray_api.h",
+                "_core/include/numpy/__ufunc_api.h",
+                "_core/include/numpy/random/distributions.h",
+                "_core/lib/pkgconfig/numpy.pc",
+                "__init__.cython-30.pxd",
+                "random/bit_generator.pxd",
+                "f2py/_backends/meson.build.template",
+                "f2py/src/fortranobject.c",
+                "f2py/src/fortranobject.h",
+            ):
+                wheel.getinfo("rustynumpy/" + filename)
+            for subpackage, lib in [("_core", "npymath"), ("random", "npyrandom")]:
+                archive = f"{lib}.lib" if "win_amd64" in name else f"lib{lib}.a"
+                with wheel.open(f"rustynumpy/{subpackage}/lib/{archive}") as stream:
+                    require(stream.read(8) == b"!<arch>\n", f"Invalid {archive}")
             wheel.read("rustynumpy/py.typed")
             wheel.read("rustynumpy/__init__.py")
             modules = [

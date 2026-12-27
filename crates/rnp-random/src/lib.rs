@@ -54,6 +54,8 @@
 
 mod bitgen;
 pub mod bounded;
+#[cfg(feature = "c-api")]
+mod capi;
 mod cmath;
 pub mod constraints;
 pub mod distributions;

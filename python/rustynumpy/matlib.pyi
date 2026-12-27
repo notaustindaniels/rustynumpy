@@ -161,6 +161,7 @@ from rustynumpy import (  # noqa: F401
     expand_dims,
     expm1,
     extract,
+    f2py,
     fabs,
     fft,
     fill_diagonal,
