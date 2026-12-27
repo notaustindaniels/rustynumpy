@@ -103,6 +103,11 @@ def check(binary, expected):
     assert block.alignment == record.alignment == 1
     assert block.base.alignment == np.dtype("f8").alignment
     assert block.base["x"].isnative
+    left = np.zeros((2, 1), dtype="V1")
+    right = np.asfortranarray(np.array([[0, 1, 0], [1, 1, 1]], dtype="u1")).view("V1")
+    for result in (left == right, left != right):
+        assert result.strides == (1, 2)
+    assert (left == right).tolist() == [[True, False, True], [False, False, False]]
     plain = np.dtype(("i4", 2))
     named = np.dtype((plain, "i8,"))
     assert named != plain and named == np.dtype("i8,")

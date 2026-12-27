@@ -431,16 +431,23 @@ fn read_text<'py>(
             let items = detach_if(py, true, || source.read::<$type>(separator, count));
             let items = items.map_err(|err| PyValueError::new_err(err.message().to_string()))?;
             let size = count.unwrap_or(items.len()) as isize;
+            // With no count, NumPy shrinks a nonempty allocation to
+            // fit. Empty text keeps the stride of that original buffer,
+            // unlike an explicit count of zero.
+            let shrink = count.is_none() && size == 0;
             let array = allocate(
                 py,
                 dtype,
-                &[size],
+                &[if shrink { 1 } else { size }],
                 Layout::C,
                 Options {
                     zeroed: true,
                     ..Options::default()
                 },
             )?;
+            if shrink {
+                resize(&array, &[0], false)?;
+            }
             debug_assert_eq!(size_of::<$type>(), dtype.itemsize());
             // SAFETY: the types have the same representation, and the array is
             // contiguous, although it need not be aligned.

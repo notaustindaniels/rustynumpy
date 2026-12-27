@@ -323,7 +323,11 @@ impl<T: TextNumber, S: ByteStream> Source<T> for File<'_, S> {
                     }
                 }
                 Some((&expected, rest)) => {
-                    if expected != ch {
+                    // fgetc returns an unsigned byte as int, whereas
+                    // NumPy reads the separator through a C char pointer.
+                    // On signed-char platforms these differ for non-ASCII
+                    // bytes. In-memory parsing compares like types.
+                    if i32::from(expected as std::ffi::c_char) != i32::from(ch) {
                         self.0.ungetc(ch);
                         return Err(Stop::Mismatch);
                     }

@@ -162,6 +162,13 @@ has the sequence of fixes and intermediate measurements. Use the latest run for 
   then found a COBYLA callback discrepancy. The diagnostic now records
   PRIMA operations with their strides. This Mac passed both versions of
   the COBYLA case, with different matrix-vector reduction orders.
+* The C and Python text readers keep the one-element stride on an
+  implicit empty result. File separators use platform C char comparison.
+  Void comparisons obtain their output layout from the shared iterator.
+  Tested with both header sets, 30 file/string cases, 79 formatting
+  tests, consumer smoke checks and 512 core tests (the last before
+  these reader changes). The Mac cannot encode the pinned 16-byte
+  long-double fixtures for these replay drivers. Use x86 Linux.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching
