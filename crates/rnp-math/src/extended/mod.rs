@@ -22,15 +22,16 @@ const SIGN: u128 = 1 << (F + 15);
 const INF: u128 = 0x7fff << F;
 const FRACTION: u128 = (1 << F) - 1;
 
-/// The last six bytes are padding on x86. In particular, loading a value
-/// written by an x87 store must not require those bytes to be initialized.
+/// Only the first ten bytes participate in x87 arithmetic. Keep the other
+/// six as explicit storage so byte swapping can preserve all 16 bytes.
+/// An x87 result is always stored into an initialized destination.
 #[cfg(target_arch = "x86_64")]
 #[derive(Clone, Copy)]
 #[repr(C, align(16))]
 pub struct LongDouble {
     mantissa: u64,
     sign_exp: u16,
-    padding: [core::mem::MaybeUninit<u8>; 6],
+    padding: [u8; 6],
 }
 
 /// IEEE binary128, in native byte order.
@@ -46,6 +47,24 @@ impl LongDouble {
     pub const DECIMAL_DIGITS: usize = if F == 63 { 18 } else { 33 };
     pub const MIN_EXP: i32 = 1 - BIAS;
     pub const MAX_EXP: i32 = BIAS + 1;
+
+    /// Physical storage including the x87 integer bit and unused bytes.
+    pub const fn to_ne_bytes(self) -> [u8; 16] {
+        // SAFETY: both representations have 16 initialized bytes and no
+        // implicit padding. All bit patterns can be stored in u8.
+        unsafe { core::mem::transmute(self) }
+    }
+
+    pub const fn from_ne_bytes(bytes: [u8; 16]) -> Self {
+        // SAFETY: the fields are integers and byte arrays.
+        unsafe { core::mem::transmute(bytes) }
+    }
+
+    pub fn swap_storage(self) -> Self {
+        let mut bytes = self.to_ne_bytes();
+        bytes.reverse();
+        Self::from_ne_bytes(bytes)
+    }
 
     /// An IEEE-style encoding without the explicit integer bit of x87.
     pub const fn to_bits(self) -> u128 {
@@ -68,7 +87,7 @@ impl LongDouble {
             Self {
                 mantissa: (bits & FRACTION) as u64 | integer,
                 sign_exp,
-                padding: [core::mem::MaybeUninit::new(0); 6],
+                padding: [0; 6],
             }
         }
         #[cfg(target_arch = "aarch64")]
@@ -150,7 +169,7 @@ impl PartialOrd for LongDouble {
 impl fmt::Display for LongDouble {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let digits = f.precision().unwrap_or(Self::DECIMAL_DIGITS + 3).min(16384);
-        f.pad(&abi::print(*self, digits as i32, false))
+        f.write_str(&abi::print(*self, digits as i32, false))
     }
 }
 impl fmt::Debug for LongDouble {

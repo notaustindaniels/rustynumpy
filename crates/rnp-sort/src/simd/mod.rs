@@ -392,7 +392,14 @@ macro_rules! run_half {
 const fn is_supported(kind: Kind) -> bool {
     !matches!(
         kind,
-        Kind::Bool | Kind::I8 | Kind::U8 | Kind::C64 | Kind::C128 | Kind::Datetime
+        Kind::Bool
+            | Kind::I8
+            | Kind::U8
+            | Kind::C64
+            | Kind::C128
+            | Kind::Extended
+            | Kind::ComplexExtended
+            | Kind::Datetime
     )
 }
 

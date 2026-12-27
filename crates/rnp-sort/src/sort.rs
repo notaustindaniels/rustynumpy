@@ -170,6 +170,7 @@ fn fast_sort<T: SortKey, const DESC: bool>(v: &mut [T], kind: SortKind) -> bool 
                 true
             }
             Kind::C64 => sort_complex::<c64, f32>(from_raw_parts_mut(p.cast(), n)),
+            Kind::Extended | Kind::ComplexExtended => false,
             Kind::C128 => sort_complex::<c128, f64>(from_raw_parts_mut(p.cast(), n)),
             // These take care of the direction themselves because of NaN.
             Kind::F16 => {

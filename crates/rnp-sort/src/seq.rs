@@ -115,7 +115,7 @@ impl<T: Copy> Buffer<T> {
 /// Whether keys compare without branches. The order of complex numbers has too many
 /// cases for that.
 const fn cheap(kind: Kind) -> bool {
-    !matches!(kind, Kind::C64 | Kind::C128)
+    !matches!(kind, Kind::C64 | Kind::C128 | Kind::ComplexExtended)
 }
 
 /// Typed values sorted in place.

@@ -216,6 +216,9 @@ Run it by hand. `python tools/check_packages.py` checks versions and dependency 
   cover the next value after one, a number above 1e4000, the smallest
   subnormal, integer conversion and complex square root. Array storage,
   loops, scalar types and printing still need to adopt the new representation.
+* Sorting and selection now accept the 16-byte extended real and 32-byte
+  complex elements. The Rust probes on both Linux architectures distinguish
+  neighbors that narrow to the same double and check complex NaN ordering.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching
