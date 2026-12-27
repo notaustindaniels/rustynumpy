@@ -15,7 +15,7 @@ def main(port):
     assert np.__version__ == "2.5.3"
     assert hasattr(np, "__rustynumpy_version__") == port, np.__file__
     import scipy
-    from scipy import fft, linalg, special
+    from scipy import fft, linalg, sparse, special
 
     matrix = np.array([[2.0, -1.0], [-1.0, 2.0]])
     np.testing.assert_allclose(linalg.inv(matrix) @ matrix, np.eye(2), atol=1e-14)
@@ -24,7 +24,9 @@ def main(port):
     np.testing.assert_allclose(special.gamma(2.5), 1.329340388179137)
     np.testing.assert_allclose(special.expit(matrix), 1 / (1 + np.exp(-matrix)))
     np.testing.assert_allclose(fft.rfft(matrix), [[1, 3], [1, -3]])
-    print("SciPy", scipy.__version__, "linalg, special and fft passed", flush=True)
+    compressed = sparse.csr_array(matrix)
+    np.testing.assert_array_equal(compressed @ [1.0, 2.0], [0.0, 3.0])
+    print("SciPy", scipy.__version__, "linalg, special, fft and sparse passed", flush=True)
 
     import pandas as pd
 
@@ -32,6 +34,8 @@ def main(port):
         {"group": ["a", "b", "a", None], "value": [1.0, 2.0, 3.0, np.nan]}
     )
     assert frame.groupby("group").sum().value.tolist() == [4.0, 2.0]
+    cats = pd.CategoricalIndex(["a", "b"], categories=["a", "b"])
+    assert cats.codes.tolist() == [0, 1]
     dates = pd.date_range("2024-02-28", periods=3)
     assert dates.day.tolist() == [28, 29, 1]
     print("pandas", pd.__version__, "grouping and dates passed", flush=True)

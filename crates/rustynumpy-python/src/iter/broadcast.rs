@@ -78,11 +78,22 @@ fn new<'py>(cls: &Bound<'py, PyType>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>
     if args.has_keywords() {
         return Err(PyValueError::new_err("keyword arguments not accepted."));
     }
-    if args.positional.len() > MAXARGS {
+    from_objects(py, args.positional)
+}
+
+pub(crate) fn count(n: i32, extra: i32) -> PyResult<usize> {
+    if n < 0 || extra < 0 || n.saturating_add(extra) > MAXARGS as i32 {
         return Err(too_many());
     }
-    let mut arrays: Vec<Arr<'py>> = Vec::with_capacity(args.positional.len());
-    for obj in args.positional {
+    Ok((n + extra) as usize)
+}
+
+pub(crate) fn from_objects<'py>(py: Python<'py>, args: &[Obj<'py>]) -> PyResult<Obj<'py>> {
+    if args.len() > MAXARGS {
+        return Err(too_many());
+    }
+    let mut arrays: Vec<Arr<'py>> = Vec::with_capacity(args.len());
+    for obj in args {
         add_operand(&mut arrays, obj)?;
     }
     let raws: Vec<RawArray> = arrays.iter().map(|array| array.raw().detached()).collect();
@@ -101,6 +112,64 @@ fn new<'py>(cls: &Bound<'py, PyType>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>
     }
     // SAFETY: the type is made for this value.
     unsafe { Instance::create(&TYPE.bind(py), state) }
+}
+
+/// Recompute the common shape in place. C clients may have cached the
+/// individual iterator pointers, so retain all of the original objects.
+pub(crate) fn rebroadcast(slf: &Obj<'_>) -> PyResult<()> {
+    let py = slf.py();
+    let iters = state(slf)
+        .iterators()
+        .map(|it| it.bind(py).clone())
+        .collect::<Vec<_>>();
+    let raws = iters
+        .iter()
+        .map(|it| flatiter::array_of(it).raw().detached())
+        .collect::<Vec<_>>();
+    let dims = rustynumpy_core::index::broadcast(&raws.iter().collect::<Vec<_>>()).or_raise()?;
+    check_flat_ndim(dims.len()).or_raise()?;
+    for it in iters {
+        flatiter::rebroadcast(&it, &dims)?;
+    }
+    // SAFETY: an exclusively modified broadcast, with no borrowed state alive.
+    unsafe {
+        let ptr = slf
+            .as_ptr()
+            .cast::<u8>()
+            .add(Instance::<State>::OFFSET)
+            .cast::<State>();
+        (*ptr).nd = dims.len() as i32;
+        (*ptr).size = dims.iter().product();
+        (*ptr).index.set(0);
+        (&mut (*ptr).dimensions)[..dims.len()].copy_from_slice(&dims);
+    }
+    Ok(())
+}
+
+pub(crate) fn remove_smallest(slf: &Obj<'_>) -> i32 {
+    let py = slf.py();
+    let s = state(slf);
+    let Some(axis) = (0..s.nd as usize).min_by_key(|&i| {
+        s.iterators().fold(0isize, |sum, it| {
+            sum.wrapping_add(flatiter::stride(it.bind(py), i))
+        })
+    }) else {
+        return -1;
+    };
+    let mut size = 0;
+    for it in s.iterators() {
+        size = flatiter::remove_axis(it.bind(py), axis);
+    }
+    // SAFETY: the caller exclusively updates this iterator under the GIL.
+    unsafe {
+        let ptr = slf
+            .as_ptr()
+            .cast::<u8>()
+            .add(Instance::<State>::OFFSET)
+            .cast::<State>();
+        (*ptr).size = size;
+    }
+    axis as i32
 }
 
 fn next<'py>(slf: &Obj<'py>) -> PyResult<Option<Obj<'py>>> {

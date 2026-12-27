@@ -110,6 +110,16 @@ impl FlatIter {
         })
     }
 
+    /// Collapse one axis to the start of each line, as in PyArray_RemoveSmallest.
+    /// Keep its stride so the caller can run the inner loop itself.
+    pub fn remove_axis(&mut self, axis: usize) {
+        self.is_contiguous = false;
+        if self.size != 0 {
+            self.size /= self.shape[axis];
+        }
+        self.shape[axis] = 1;
+    }
+
     /// Number of elements in all (`len(iter)`).
     pub fn size(&self) -> isize {
         self.size

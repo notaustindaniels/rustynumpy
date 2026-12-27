@@ -8,6 +8,7 @@ use rustynumpy_core::transfer;
 
 pub(super) fn install(a: &mut [Ptr]) {
     slots!(a,
+        99 => multi_iter, 102 => broadcast, 118 => remove_smallest, 209 => multi_from,
         107 => all_but_axis, 127 => repeat, 168 => concatenate,
         176 => dimensions, 178 => axis, 179 => boolean, 181 => order_converter,
         186 => arange, 187 => arange_obj, 269 => casting_converter, 273 => result_type,
@@ -161,6 +162,9 @@ fn convert_any(
         ));
     }
     let obj = object(py, obj)?;
+    // The public functions interpret zero as unlimited, even though
+    // the internal CheckFromAny implementation accepts a scalar limit.
+    let max = if max == 0 || max > 64 { 64 } else { max };
     let limits = (min.max(0) as usize, max.max(0) as usize);
     let result = if check {
         ctors::check_from_any(&obj, &wanted, limits.0, limits.1, requirements(flags))?
@@ -895,5 +899,50 @@ unsafe extern "C" fn result_type(
             args.push(object(py, ptr)?);
         }
         Ok(crate::casting::result_type(py, &Args::from_slice(py, &args))?.into_ptr())
+    })
+}
+
+unsafe extern "C" fn multi_iter(n: c_int, mut args: ...) -> Object {
+    boundary(null_mut(), |py| {
+        let n = iter::broadcast::count(n, 0)?;
+        let mut objects = Vec::with_capacity(n);
+        for _ in 0..n {
+            // SAFETY: the caller supplies n PyObject * arguments.
+            objects.push(object(py, unsafe { args.next_arg::<Object>() })?);
+        }
+        Ok(iter::broadcast::from_objects(py, &objects)?.into_ptr())
+    })
+}
+
+unsafe extern "C" fn multi_from(
+    items: *const Object,
+    n: c_int,
+    nadd: c_int,
+    mut args: ...
+) -> Object {
+    boundary(null_mut(), |py| {
+        let total = iter::broadcast::count(n, nadd)?;
+        let mut objects = Vec::with_capacity(total);
+        // SAFETY: n array entries, followed by nadd variadic PyObject * arguments.
+        for &item in unsafe { slice(items, n as usize) } {
+            objects.push(object(py, item)?);
+        }
+        for _ in 0..nadd {
+            objects.push(object(py, unsafe { args.next_arg::<Object>() })?);
+        }
+        Ok(iter::broadcast::from_objects(py, &objects)?.into_ptr())
+    })
+}
+
+unsafe extern "C" fn broadcast(obj: Object) -> c_int {
+    boundary(-1, |py| {
+        iter::broadcast::rebroadcast(&object(py, obj)?)?;
+        Ok(0)
+    })
+}
+
+unsafe extern "C" fn remove_smallest(obj: Object) -> c_int {
+    boundary(-1, |py| {
+        Ok(iter::broadcast::remove_smallest(&object(py, obj)?))
     })
 }

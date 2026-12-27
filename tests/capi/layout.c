@@ -109,3 +109,23 @@ PyObject *consumer(PyObject *input) {
     if (!answer) return NULL;
     return Py_BuildValue("(NOO)", answer, PyArrayScalar_False, PyArrayScalar_True);
 }
+
+int multi_new(PyObject *input) {
+    if (_import_array() < 0) return -1;
+    PyObject *a = PyArray_MultiIterNew(2, input, input);
+    if (!a) return -1;
+    PyObject *items[] = {input};
+    PyObject *b = PyArray_MultiIterFromObjects(items, 1, 1, input);
+    if (!b) { Py_DECREF(a); return -1; }
+    PyArrayMultiIterObject *m = (PyArrayMultiIterObject *)a;
+    PyArrayMultiIterObject *n = (PyArrayMultiIterObject *)b;
+    PyArrayIterObject *it = m->iters[0];
+    int error = 0;
+    if (m->size != 6 || n->size != 6 || n->numiter != 2) error = 1;
+    if (PyArray_RemoveSmallest(m) != 0 || m->size != 2) error = 2;
+    if (PyArray_Broadcast(m) || m->size != 6 || m->iters[0] != it) error = 3;
+    if (it->size != 6 || it->strides[0] != -(npy_intp)sizeof(double)) error = 4;
+    Py_DECREF(a);
+    Py_DECREF(b);
+    return error;
+}

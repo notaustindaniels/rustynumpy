@@ -35,6 +35,7 @@ def check(binary, expected):
     next(m)
     next(m)
     run("multi", m)
+    run("multi_new", a)
     assert m.index == 1 and next(m) == (1.0, 5.0)
     assert m.iters[1].index == 2
     run("add", np.add)

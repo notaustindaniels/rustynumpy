@@ -165,6 +165,18 @@ pub fn broadcast<'py>(array: &Arr<'py>, shape: &[isize]) -> PyResult<Obj<'py>> {
 }
 
 fn with_iter<'py>(array: &Arr<'py>, iter: FlatIter) -> PyResult<Obj<'py>> {
+    let fields = fields_for(array, &iter)?;
+    let state = State {
+        fields,
+        array: Pinned::new(array),
+        descr: array.descr().clone().unbind(),
+        iter: RefCell::new(iter),
+    };
+    // SAFETY: the type is made for this value.
+    unsafe { Instance::create(&TYPE.bind(array.py()), state) }
+}
+
+fn fields_for(array: &Arr<'_>, iter: &FlatIter) -> PyResult<Fields> {
     let (shape, strides, contiguous) = iter.layout();
     rustynumpy_core::dims::check_flat_ndim(shape.len()).or_raise()?;
     let mut fields = Fields {
@@ -197,14 +209,49 @@ fn with_iter<'py>(array: &Arr<'py>, iter: FlatIter) -> PyResult<Obj<'py>> {
         fields.factors[i] = factor;
         factor = factor.wrapping_mul(shape[i]);
     }
-    let state = State {
-        fields,
-        array: Pinned::new(array),
-        descr: array.descr().clone().unbind(),
-        iter: RefCell::new(iter),
+    Ok(fields)
+}
+
+pub(super) fn rebroadcast(slf: &Obj<'_>, dims: &[isize]) -> PyResult<()> {
+    let array = array_of(slf);
+    let iter = FlatIter::broadcast(&array.raw(), dims).or_raise()?;
+    let fields = fields_for(array, &iter)?;
+    state(slf).replace(iter);
+    // SAFETY: changes only the C prefix of a flat iterator. No call into
+    // Python can occur between the two updates.
+    unsafe {
+        slf.as_ptr()
+            .cast::<u8>()
+            .add(Instance::<Fields>::OFFSET)
+            .cast::<Fields>()
+            .write(fields);
+    }
+    Ok(())
+}
+
+pub(super) fn stride(slf: &Obj<'_>, i: usize) -> isize {
+    state(slf).fields.strides[i]
+}
+
+pub(super) fn remove_axis(slf: &Obj<'_>, axis: usize) -> isize {
+    let size = {
+        let mut iter = state(slf).current();
+        iter.remove_axis(axis);
+        iter.size()
     };
-    // SAFETY: the type is made for this value.
-    unsafe { Instance::create(&TYPE.bind(array.py()), state) }
+    // SAFETY: as for rebroadcast, caller supplies a valid axis.
+    unsafe {
+        let ptr = slf
+            .as_ptr()
+            .cast::<u8>()
+            .add(Instance::<Fields>::OFFSET)
+            .cast::<Fields>();
+        (*ptr).size = size;
+        (*ptr).contiguous = 0;
+        (*ptr).dims_m1[axis] = 0;
+        (*ptr).backstrides[axis] = 0;
+    }
+    size
 }
 
 /// Goes back to the first element (`PyArray_ITER_RESET`).
