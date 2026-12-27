@@ -468,3 +468,39 @@ int check_policy(void) {
     if (activity.releases != activity.allocs || activity.bad_size) return 2;
     return 0;
 }
+
+// Public StringDType fields and the no-GIL allocator API, including a
+// duplicate and a non-string operand.
+int string_values(PyArrayObject *a, PyArrayObject *b) {
+    PyArray_StringDTypeObject *dtype = (PyArray_StringDTypeObject *)PyArray_DESCR(a);
+    if (dtype->coerce || !dtype->array_owned || dtype->has_nan_na || !dtype->has_string_na) return 1;
+    if (!dtype->na_object || PyUnicode_CompareWithASCIIString(dtype->na_object, "NA")) return 2;
+    if (dtype->default_string.size != 2 || memcmp(dtype->default_string.buf, "NA", 2)) return 3;
+    if (dtype->na_name.size != 2 || memcmp(dtype->na_name.buf, "NA", 2)) return 4;
+    PyArray_Descr *plain = PyArray_DescrFromType(NPY_INT);
+    PyArray_Descr *descs[] = {PyArray_DESCR(a), plain, PyArray_DESCR(b), PyArray_DESCR(a)};
+    npy_string_allocator *locks[4];
+    npy_packed_static_string *first = (void *)PyArray_GETPTR1(a, 0);
+    npy_packed_static_string *second = (void *)PyArray_GETPTR1(a, 1);
+    npy_packed_static_string *third = (void *)PyArray_GETPTR1(a, 2);
+    npy_static_string value = {0, NULL};
+    int result = 0;
+    Py_BEGIN_ALLOW_THREADS
+    NpyString_acquire_allocators(4, descs, locks);
+    if (!locks[0] || locks[0] != dtype->allocator || locks[1] || !locks[2] ||
+        locks[0] == locks[2] || locks[0] != locks[3]) result = 5;
+    else if (NpyString_load(locks[0], first, &value) || value.size != 3 ||
+             memcmp(value.buf, "one", 3)) result = 6;
+    else if (NpyString_load(locks[0], second, &value) || value.size != 26 ||
+             memcmp(value.buf, "abcdefghijklmnopqrstuvwxyz", 26)) result = 7;
+    else if (NpyString_pack(locks[0], first, value.buf, value.size)) result = 8;
+    else if (NpyString_pack_null(locks[0], second) ||
+             NpyString_load(locks[0], second, &value) != 1 || value.size || value.buf) result = 9;
+    NpyString_release_allocators(4, locks);
+    npy_string_allocator *allocator = NpyString_acquire_allocator(dtype);
+    if (NpyString_pack(allocator, third, "a\0b", 3)) result = 10;
+    NpyString_release_allocator(allocator);
+    Py_END_ALLOW_THREADS
+    Py_DECREF(plain);
+    return result;
+}

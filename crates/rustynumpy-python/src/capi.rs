@@ -36,6 +36,7 @@ mod iterator;
 mod loops;
 mod metadata;
 mod operations;
+pub(crate) mod strings;
 mod ufuncs;
 
 pub fn add_to_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
@@ -54,6 +55,7 @@ pub fn add_to_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
     metadata::install(&mut a);
     elements::install(&mut a);
     operations::install(&mut a);
+    strings::install(&mut a);
     io::install(&mut a);
     iterator::install(&mut a);
     u[0] = ufunc::UFUNC_TYPE.as_ptr().cast();

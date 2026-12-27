@@ -106,7 +106,7 @@ Run it by hand. `python tools/check_packages.py` checks versions and dependency 
   C/Python iteration, a directly called add loop and the matmul signature. The four
   files selected by `test_multiarray test_nditer test_ufunc` had 16,062 passes with
   the port.
-* The first set of C entry points is in place. The tables expose 334 of 346 non-null
+* The first set of C entry points is in place. The tables expose 341 of 346 non-null
   array slots and 40 of 44 non-null ufunc slots. This is **unsafe for arbitrary
   extensions** until the remaining slots have implementations. The layout check also
   imports both APIs, creates an array from a strided view, uses get/set and calls an
@@ -158,6 +158,15 @@ Run it by hand. `python tools/check_packages.py` checks versions and dependency 
   switching and the original allocator after reset. NumPy's test_mem_policy
   passed all 9 active tests (one upstream skip) with its fixture compiled
   against the 2.5.3 headers and imported unchanged.
+* StringDType has its C descriptor layout, per-descriptor locks and all seven
+  NpyString entry points. The C consumer verifies inline, long, missing and
+  embedded-null values without the GIL, as well as repeated descriptors.
+  test_multiarray, test_dtype and test_stringdtype had 18,451 total passes
+  on the Mac and the same seven known failures (two dtype, five arena).
+  [CI on f82d5a9](https://github.com/notaustindaniels/rustynumpy/actions/runs/52166315406)
+  reported a difference in test_runtime_feature_selection, skipped by the
+  test itself on a runner with only one dispatchable CPU feature. The large
+  string MemoryError was also present on the previous green run.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

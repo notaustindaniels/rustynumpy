@@ -10,6 +10,7 @@ pub mod methods;
 pub mod user;
 
 use crate::array::storage::release_part;
+use crate::capi::strings::StringFields;
 use crate::casting::no_instance_error;
 use crate::prelude::*;
 use crate::support::docs::{document, document_attributes};
@@ -22,8 +23,8 @@ use std::mem::{ManuallyDrop, offset_of};
 use std::ptr::null_mut;
 use user::Hooks;
 
-/// A `dtype` instance. Everything up to `c_metadata` mirrors NumPy's
-/// `_PyArray_LegacyDescr`, which C code reads directly.
+/// A dtype instance. The common PyArray_Descr prefix is followed by
+/// the layout specific to this dtype, then the private Rust state.
 #[repr(C)]
 pub struct DescrObject {
     pub ob_base: ffi::PyObject,
@@ -40,17 +41,60 @@ pub struct DescrObject {
     pub metadata: *mut ffi::PyObject,
     pub hash: ffi::Py_hash_t,
     reserved_null: [*mut c_void; 2],
+    details: Details,
+    /// What the engine works with; the fields above are derived from it.
+    inner: ManuallyDrop<DType>,
+    /// Whether an array has had this object as its dtype. The size and the type of its elements
+    /// must not change any more.
+    is_used: bool,
+}
+
+#[repr(C)]
+union Details {
+    legacy: ManuallyDrop<LegacyFields>,
+    string: ManuallyDrop<StringFields>,
+}
+
+#[repr(C)]
+struct LegacyFields {
     subarray: Option<Box<Subarray>>,
     /// Cached `dtype.fields` dict and `dtype.names` tuple, owned, or null until
     /// first needed.
     pub fields: *mut ffi::PyObject,
     pub names: *mut ffi::PyObject,
     c_metadata: Option<Box<DatetimeAux>>,
-    /// What the engine works with; the fields above are derived from it.
-    inner: ManuallyDrop<DType>,
-    /// Whether an array has had this object as its dtype. The size and the type of its elements
-    /// must not change any more.
-    is_used: bool,
+}
+
+impl DescrObject {
+    /// # Safety
+    /// This must be a live StringDType descriptor.
+    pub(crate) unsafe fn string_fields(&self) -> &StringFields {
+        // SAFETY: the caller checked type_num.
+        unsafe { &self.details.string }
+    }
+
+    /// # Safety
+    /// Called once when replacing or destroying the layout. A fresh object
+    /// starts with a zero-filled legacy tail, with all caches empty.
+    unsafe fn take_details(obj: *mut Self) -> [*mut ffi::PyObject; 2] {
+        // SAFETY: type_num selects the currently initialized union member.
+        unsafe {
+            if (*obj).type_num == TypeNum::VString.number() {
+                let previous = ManuallyDrop::take(&mut (*obj).details.string);
+                release_part(previous.allocator);
+                [null_mut(), null_mut()]
+            } else {
+                let previous = ManuallyDrop::take(&mut (*obj).details.legacy);
+                if let Some(old) = previous.c_metadata {
+                    release_part(old);
+                }
+                if let Some(old) = previous.subarray {
+                    release_part(old);
+                }
+                [previous.fields, previous.names]
+            }
+        }
+    }
 }
 
 /// PyArray_ArrayDescr. Nullable boxes occupy exactly one pointer, just as
@@ -308,11 +352,12 @@ unsafe fn sync_fields(py: Python<'_>, obj: *mut DescrObject) -> [Option<Py<PyAny
         let metadata = host
             .and_then(|h| h.metadata.as_ref())
             .map_or(null_mut(), |m| m.clone_ref(py).into_ptr());
+        let [fields, names] = DescrObject::take_details(obj);
         let former: [*mut ffi::PyObject; 4] = [
             std::mem::replace(&mut (*obj).typeobj, typeobj).cast(),
             std::mem::replace(&mut (*obj).metadata, metadata),
-            std::mem::replace(&mut (*obj).fields, null_mut()),
-            std::mem::replace(&mut (*obj).names, null_mut()),
+            fields,
+            names,
         ];
         (*obj).kind = dtype.kind();
         (*obj).type_char = if host.is_some_and(|h| h.is_char) {
@@ -342,12 +387,20 @@ unsafe fn sync_fields(py: Python<'_>, obj: *mut DescrObject) -> [Option<Py<PyAny
                     .unbind(),
             })
         });
-        if let Some(old) = std::mem::replace(&mut (*obj).c_metadata, aux) {
-            release_part(old);
-        }
-        if let Some(old) = std::mem::replace(&mut (*obj).subarray, subarray) {
-            release_part(old);
-        }
+        (*obj).details = if let Some(info) = dtype.vstring_info() {
+            Details {
+                string: ManuallyDrop::new(StringFields::new(info)),
+            }
+        } else {
+            Details {
+                legacy: ManuallyDrop::new(LegacyFields {
+                    subarray,
+                    fields: null_mut(),
+                    names: null_mut(),
+                    c_metadata: aux,
+                }),
+            }
+        };
         former.map(|part| Bound::from_owned_ptr_or_opt(py, part).map(Bound::unbind))
     }
 }
@@ -421,7 +474,13 @@ impl<'py> DescrMethods<'py> for Descr<'py> {
     #[inline]
     fn note_use(&self) {
         // SAFETY: a live object.
-        unsafe { (*self.as_descr_ptr()).is_used = true };
+        unsafe {
+            let obj = self.as_descr_ptr();
+            (*obj).is_used = true;
+            if (*obj).type_num == TypeNum::VString.number() {
+                (&mut (*obj).details.string).array_owned = 1;
+            }
+        }
     }
 
     fn typeobj(&self) -> Bound<'py, PyType> {
@@ -446,10 +505,9 @@ unsafe fn dealloc(_py: Python<'_>, ptr: *mut ffi::PyObject) {
         (*obj).inner.host_slot().set(null_mut());
         ffi::Py_XDECREF((*obj).typeobj.cast());
         ffi::Py_XDECREF((*obj).metadata);
-        ffi::Py_XDECREF((*obj).fields);
-        ffi::Py_XDECREF((*obj).names);
-        drop((*obj).subarray.take());
-        drop((*obj).c_metadata.take());
+        for part in DescrObject::take_details(obj) {
+            ffi::Py_XDECREF(part);
+        }
         ManuallyDrop::drop(&mut (*obj).inner);
         let free = (*ffi::Py_TYPE(ptr)).tp_free.expect("types have tp_free");
         free(ptr.cast());

@@ -57,6 +57,11 @@ def check(binary, expected):
     assert x.tolist() == list(range(10)) + [0] * 10
     del x, y, z
     run("check_policy")
+    string_type = np.dtypes.StringDType(na_object="NA", coerce=False)
+    letters = "abcdefghijklmnopqrstuvwxyz"
+    strings = np.array(["one", letters, "three"], dtype=string_type)
+    run("string_values", strings, strings.copy())
+    assert strings.tolist() == [letters, "NA", "a\0b"]
     run("metadata", a, np.dtype("M8[15m]"), datetime.date(2024, 2, 29))
     assert m.index == 1 and next(m) == (1.0, 5.0)
     assert m.iters[1].index == 2

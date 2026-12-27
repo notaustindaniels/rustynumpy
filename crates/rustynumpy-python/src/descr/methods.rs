@@ -178,7 +178,11 @@ pub fn title_object<'py>(py: Python<'py>, title: &Title) -> Obj<'py> {
 /// without fields.
 pub fn fields_dict<'py>(slf: &Descr<'py>) -> PyResult<Option<Bound<'py, PyDict>>> {
     let py = slf.py();
-    let cache = &raw mut slf_cache(slf).fields;
+    if slf.dtype().num() == TypeNum::VString {
+        return Ok(None);
+    }
+    // SAFETY: all other built-in descriptors have the legacy cache.
+    let cache = unsafe { &raw mut (&mut (*slf.as_descr_ptr()).details.legacy).fields };
     // SAFETY: the cache is null or owns a dict.
     unsafe {
         if !(*cache).is_null() {
@@ -216,7 +220,11 @@ pub fn fields_dict<'py>(slf: &Descr<'py>) -> PyResult<Option<Bound<'py, PyDict>>
 /// `dtype.names`, or `None` without fields.
 pub fn names_tuple<'py>(slf: &Descr<'py>) -> PyResult<Option<Bound<'py, PyTuple>>> {
     let py = slf.py();
-    let cache = &raw mut slf_cache(slf).names;
+    if slf.dtype().num() == TypeNum::VString {
+        return Ok(None);
+    }
+    // SAFETY: all other built-in descriptors have the legacy cache.
+    let cache = unsafe { &raw mut (&mut (*slf.as_descr_ptr()).details.legacy).names };
     // SAFETY: the cache is null or owns a tuple.
     unsafe {
         if !(*cache).is_null() {
@@ -236,12 +244,6 @@ pub fn names_tuple<'py>(slf: &Descr<'py>) -> PyResult<Option<Bound<'py, PyTuple>
 }
 
 #[allow(clippy::mut_from_ref)]
-fn slf_cache<'a>(slf: &'a Descr<'_>) -> &'a mut super::DescrObject {
-    // SAFETY: we hold the interpreter lock; callers only touch the two cache
-    // fields and do not keep the reference across calls into Python.
-    unsafe { &mut *slf.as_descr_ptr() }
-}
-
 pub fn fields<'py>(slf: &Descr<'py>) -> PyResult<Obj<'py>> {
     match fields_dict(slf)? {
         None => none(slf.py()),
