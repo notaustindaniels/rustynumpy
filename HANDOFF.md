@@ -156,6 +156,12 @@ has the sequence of fixes and intermediate measurements. Use the latest run for 
   both memory orders, resize, scalar and empty cases, a null loop, errors
   and release of auxiliary data. It passed with both header sets on this
   Mac. Native DTypes that own references are still rejected at registration.
+* [macOS optimizer](https://github.com/notaustindaniels/rustynumpy/actions/runs/52189362636)
+  matched every outcome on c9d876f. Both Linux and macOS matched both
+  sparse solver traces exactly. The [Linux optimizer](https://github.com/notaustindaniels/rustynumpy/actions/runs/52189358797)
+  then found a COBYLA callback discrepancy. The diagnostic now records
+  PRIMA operations with their strides. This Mac passed both versions of
+  the COBYLA case, with different matrix-vector reduction orders.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

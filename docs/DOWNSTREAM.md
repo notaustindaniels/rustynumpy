@@ -108,3 +108,8 @@ For each method, compare the frames in execution order. Array values give
 the dtype, shape and exact bytes in C order. Look first for a divergence
 in the input to a solve, a solver return or a scalar residual. The
 `products` and `order` fields identify the host's vector reduction order.
+
+The same diagnostic records calls to SciPy's PRIMA linear algebra helpers
+from `TestCobyla.test_minimize_simple`. Compare `TestCobyla.frames` to
+locate the first divergent reduction. The `small_products` probes cover
+strided dots and both orders of vector and matrix products.

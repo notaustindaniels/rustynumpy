@@ -1,13 +1,14 @@
 """Diagnose an optimizer disagreement in a fresh process after the test run.
 
 Leave the installed SciPy code, tests and pytest results alone. Record the
-solver inputs and the intermediate values on return from the sparse Newton
-steps. Keep bit patterns, not rounded decimal strings. See docs/DOWNSTREAM.md.
+inputs and return values from the sparse Newton steps and the linear
+algebra helpers in COBYLA. Keep bit patterns, not rounded decimal strings. See docs/DOWNSTREAM.md.
 """
 
 import argparse
 import hashlib
 import json
+import math
 import platform
 import random
 import sys
@@ -15,6 +16,7 @@ from pathlib import Path
 
 import numpy as np
 import scipy
+from scipy.optimize.tests.test_cobyla import TestCobyla
 from scipy.optimize.tests.test_linprog import (
     TestLinprogIPSparse,
     TestLinprogIPSparsePresolve,
@@ -69,6 +71,69 @@ def trace(test):
     return {"outcome": outcome, "frames": frames}
 
 
+def cobyla_trace():
+    """Record reductions and their strides without replacing any SciPy function."""
+    test = TestCobyla()
+    test.setup_method()
+    frames = []
+
+    def profile(frame, event, result):
+        if event != "return":
+            return
+        code = frame.f_code
+        if not (
+            code.co_filename.endswith("pyprima/common/linalg.py")
+            or code.co_filename.endswith("test_cobyla.py")
+            and code.co_name in {"fun", "con1", "con2", "__call__"}
+        ):
+            return
+        data = {}
+        for key in code.co_varnames[: code.co_argcount]:
+            value = frame.f_locals.get(key)
+            data[key] = serial(value)
+            if isinstance(value, np.ndarray):
+                data[key + "_strides"] = value.strides
+        frames.append([code.co_name, data, serial(result)])
+
+    previous = sys.getprofile()
+    try:
+        sys.setprofile(profile)
+        test.test_minimize_simple()
+    except AssertionError as exc:
+        outcome = str(exc)
+    else:
+        outcome = "passed"
+    finally:
+        sys.setprofile(previous)
+    print("TestCobyla", outcome, len(frames), "events")
+    return {"outcome": outcome, "frames": frames}
+
+
+def small_products():
+    """Distinguish strided/vector, row/column major and matrix reductions."""
+    rng = random.Random(128)
+
+    def values(shape):
+        return np.array([rng.uniform(-1, 1) for _ in range(math.prod(shape))]).reshape(
+            shape
+        )
+
+    results = []
+    for n in (2, 3, 4, 5, 8, 10, 16, 32, 33, 64):
+        for _ in range(8):
+            a, b = values((n, 2)), values((n, 2))
+            x, y = values((n,)), values((n,))
+            m = values((2,))
+            for u in (a[:, 0], x):
+                for v in (b[:, 0], y):
+                    results.append([n, "dot", u.strides, v.strides, serial(u.dot(v))])
+            for t in (a, np.asfortranarray(a)):
+                results.append([n, "mv", t.strides, serial(t @ m)])
+                results.append([n, "vm", t.strides, serial(x @ t)])
+                results.append([n, "mm", t.strides, serial(t.T @ b)])
+    return results
+
+
 def dot_order(n):
     """Identify the addition order and fused pairs of a contiguous dot."""
     a = np.zeros(n)
@@ -119,6 +184,8 @@ def main():
         a, b = (np.array([rng.uniform(-1, 1) for _ in range(length)]) for _ in range(2))
         products.append(float(a.dot(b)).hex())
     report.update(
+        TestCobyla=cobyla_trace(),
+        small_products=small_products(),
         platform=platform.platform(),
         scipy=scipy.__version__,
         numpy=np.__version__,
