@@ -419,15 +419,13 @@ fn vstring_cast_info(from: &DType, to: &DType) -> Option<CastInfo> {
 
 /// `void_to_void_resolve_descriptors`
 fn void_to_void(from: &DType, to: &DType) -> Option<CastInfo> {
-    match (from.detail(), to.detail()) {
-        (Detail::Struct { fields: a }, Detail::Struct { fields: b }) => {
-            fields_cast_info(from, a, to, b)
-        }
-        (Detail::Struct { .. }, _) => {
-            structured_to_nonstructured(from, &|base| cast_info(base, to))
-        }
-        (_, Detail::Struct { .. }) => nonstructured_to_structured(from, to),
-        (Detail::Subarray { .. }, _) | (_, Detail::Subarray { .. }) => subarray_cast_info(from, to),
+    // A void descriptor made from an inheritance tuple can have both
+    // fields and a subarray. NumPy resolves field names and offsets first.
+    match (from.any_fields(), to.any_fields()) {
+        (Some(a), Some(b)) => fields_cast_info(from, a, to, b),
+        (Some(_), _) => structured_to_nonstructured(from, &|base| cast_info(base, to)),
+        (_, Some(_)) => nonstructured_to_structured(from, to),
+        _ if from.has_subarray() || to.has_subarray() => subarray_cast_info(from, to),
         _ => Some(match from.itemsize().cmp(&to.itemsize()) {
             std::cmp::Ordering::Equal => CastInfo::new(Casting::No, Some(0)),
             std::cmp::Ordering::Less => CastInfo::plain(Casting::Safe),
@@ -509,15 +507,8 @@ fn same_titles(a: &Field, b: &Field) -> bool {
 /// `nonstructured_to_structured_resolve_descriptors`: anything to void, including
 /// void itself to a struct.
 fn nonstructured_to_structured(from: &DType, to: &DType) -> Option<CastInfo> {
-    match to.detail() {
-        Detail::Subarray { base, .. } => {
-            let base_info = cast_info(from, base)?;
-            let view = base_info
-                .view_offset
-                .filter(|_| to.itemsize() == base.itemsize());
-            Some(CastInfo::new(Casting::Safe, view).and(base_info))
-        }
-        Detail::Struct { fields } => {
+    match (to.any_fields(), to.detail()) {
+        (Some(fields), _) => {
             let mut view = None;
             for field in fields.iter() {
                 let info = cast_info(from, &field.dtype)?;
@@ -530,6 +521,13 @@ fn nonstructured_to_structured(from: &DType, to: &DType) -> Option<CastInfo> {
                 Casting::Unsafe,
                 view.filter(|&view| fields.len() == 1 && view >= 0),
             ))
+        }
+        (_, Detail::Subarray { base, .. }) => {
+            let base_info = cast_info(from, base)?;
+            let view = base_info
+                .view_offset
+                .filter(|_| to.itemsize() == base.itemsize());
+            Some(CastInfo::new(Casting::Safe, view).and(base_info))
         }
         _ => {
             let view = (!from.has_refs()).then_some(0);
@@ -552,12 +550,12 @@ fn structured_to_nonstructured(
     from: &DType,
     cast_base: &dyn Fn(&DType) -> Option<CastInfo>,
 ) -> Option<CastInfo> {
-    let (base, base_offset) = match from.detail() {
-        Detail::Subarray { base, .. } => (base, (from.itemsize() == base.itemsize()).then_some(0)),
-        Detail::Struct { fields } => match &**fields {
-            [field] => (&field.dtype, Some(field.offset as isize)),
-            _ => return None,
-        },
+    let (base, base_offset) = match (from.any_fields(), from.detail()) {
+        (Some([field]), _) => (&field.dtype, Some(field.offset as isize)),
+        (Some(_), _) => return None,
+        (_, Detail::Subarray { base, .. }) => {
+            (base, (from.itemsize() == base.itemsize()).then_some(0))
+        }
         _ => return Some(CastInfo::plain(Casting::Unsafe)),
     };
     let view = cast_base(base)?.view_offset;

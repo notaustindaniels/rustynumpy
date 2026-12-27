@@ -764,6 +764,8 @@ impl DType {
     }
 
     /// Same dtype with another element size, for strings and raw bytes.
+    /// A zero-byte subarray without fields also allows an explicit size.
+    /// Its shape is unchanged. The extra bytes are padding, not elements.
     ///
     /// # Panics
     /// If elements cannot have this size.
@@ -772,7 +774,8 @@ impl DType {
             return self.clone();
         }
         assert!(
-            self.has_any_size() && itemsize.is_multiple_of(self.unit()),
+            (self.has_any_size() && itemsize.is_multiple_of(self.unit()))
+                || (self.has_subarray() && self.looks_unsized() && itemsize <= i32::MAX as usize),
             "{self:?} cannot have {itemsize} bytes"
         );
         let mut descr = self.to_descr();
@@ -1025,10 +1028,11 @@ impl DType {
         self.itemsize() == 0 && self.has_any_size() && self.any_fields().is_none()
     }
 
-    /// `PyDataType_ISUNSIZED`. This is true for empty sub-arrays as well, but they do not get
-    /// another size here.
+    /// `PyDataType_ISUNSIZED` includes zero-byte subarrays without fields.
     pub fn looks_unsized(&self) -> bool {
-        self.is_unsized() || self.itemsize() == 0 && self.has_subarray()
+        self.itemsize() == 0
+            && self.any_fields().is_none()
+            && (self.has_any_size() || self.has_subarray())
     }
 
     /// The fields if this is a structured dtype (even with zero fields).
@@ -1132,14 +1136,10 @@ impl Hash for DType {
         self.kind().hash(state);
         self.is_swapped().hash(state);
         self.itemsize().hash(state);
-        match &self.0.detail {
-            _ if self.num().is_user() => self.num().hash(state),
-            _ if self.num() != TypeNum::Void && self.num() != TypeNum::VString => {}
-            Detail::Subarray { base, shape } => {
-                shape.hash(state);
-                base.hash(state);
-            }
-            Detail::Struct { fields } => {
+        if self.num().is_user() {
+            self.num().hash(state);
+        } else if self.num() == TypeNum::Void {
+            if let Some(fields) = self.any_fields() {
                 for field in fields.iter() {
                     field.name.hash(state);
                     field.offset.hash(state);
@@ -1148,9 +1148,12 @@ impl Hash for DType {
                     }
                     field.dtype.hash(state);
                 }
+            } else if let Some((base, shape)) = self.subarray_info() {
+                shape.hash(state);
+                base.hash(state);
             }
-            Detail::VString(info) => info.coerce().hash(state),
-            Detail::Plain | Detail::Datetime(_) | Detail::User(_) => {}
+        } else if let Some(info) = self.vstring_info() {
+            info.coerce().hash(state);
         }
     }
 }

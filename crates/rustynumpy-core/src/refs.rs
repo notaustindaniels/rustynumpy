@@ -22,8 +22,13 @@ fn for_each_owner(dtype: &DType, offset: usize, f: &mut dyn FnMut(usize, TypeNum
                 for_each_owner(&field.dtype, offset + field.offset, f);
             }
         }
-        Detail::Subarray { base, .. } => {
-            for i in 0..dtype.itemsize() / base.itemsize().max(1) {
+        Detail::Subarray { base, shape } => {
+            // An explicit byte count on a zero-size subarray adds only
+            // padding. It cannot introduce new owning elements.
+            if base.itemsize() == 0 || shape.contains(&0) {
+                return;
+            }
+            for i in 0..dtype.itemsize() / base.itemsize() {
                 for_each_owner(base, offset + i * base.itemsize(), f);
             }
         }

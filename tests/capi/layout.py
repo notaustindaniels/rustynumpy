@@ -72,6 +72,37 @@ def check(binary, expected):
     run("element_hooks", np.empty(5, dtype=np.intc), text, objects)
     assert text.tolist() == [b"4", b"2", b"-12", b"7", b"0"]
     assert objects[0] is objects[1]
+    # The first four bytes of each record are padding. The integer order
+    # reverses if the field's byte order is ignored.
+    for values in (np.dtype("i4"), np.dtype("i4").newbyteorder()):
+        dtype = np.dtype(
+            {"names": ["x"], "formats": [values], "offsets": [4], "itemsize": 12}
+        )
+        records = np.zeros(2, dtype=dtype)
+        records["x"] = [1, 256]
+        run("compare_records", records)
+    cast = np._core._multiarray_umath._get_castingimpl
+    pair = np.dtype("i4,i4")
+    for dst in (np.dtype("i4"), np.dtype("S"), np.dtype("U")):
+        method = cast(type(pair), type(dst))
+        assert method._resolve_descriptors((pair, None)) == (-1, None, None)
+    for base in ("0i4", "0O"):
+        empty = np.dtype(base)
+        for size in (0, 1, 16):
+            padded = np.dtype((empty, size))
+            assert padded.itemsize == size and padded.subdtype == empty.subdtype
+        for invalid in ((), (2,), -1, 1 << 31):
+            try:
+                np.dtype((empty, invalid))
+            except ValueError as exc:
+                assert str(exc) == "invalid itemsize in generic type tuple"
+            else:
+                raise AssertionError((base, invalid))
+    plain = np.dtype(("i4", 2))
+    named = np.dtype((plain, "i8,"))
+    assert named != plain and named == np.dtype("i8,")
+    assert np.can_cast(named, np.dtype("i8,"), casting="no")
+    assert not np.can_cast(plain, named, casting="no")
     run("iterator", a)
     run("neighborhood", np.arange(1.0, 4.0)[::-1], np.array(9.0))
     run("resize_shape", np.zeros((10, 3), dtype=np.intc))

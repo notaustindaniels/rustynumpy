@@ -351,7 +351,7 @@ fn from_tuple<'py>(tuple: &Bound<'py, PyTuple>, align: bool) -> PyResult<Descr<'
         return Ok(descr);
     }
     let dtype = descr.dtype();
-    if dtype.is_unsized() {
+    if dtype.looks_unsized() {
         let size = c_int_arg(&value).map_or(-1, i64::from)
             * if dtype.num() == TypeNum::Unicode {
                 4

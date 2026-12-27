@@ -474,6 +474,22 @@ See [the replay guide](docs/REPLAY.md).
   during reset. This changes no ordinary build. It removes the false warm
   hits seen in over two thousand records. On the Mac 27 of 27,735
   resolve_dtypes and random_resolve_dtypes rows still differ from Linux.
+* A PyArray_ArrFuncs comparison must keep field offsets, padding and
+  individual field byte orders. All 2,410 random element operations now
+  match on this Mac. The cast resolver reports impossible record casts
+  with a negative level. Inherited fields take precedence over subarrays
+  for equality. An explicit size on a zero-byte subarray adds padding
+  without acquiring references. The Mac matches 23,853 of 23,854 dtype
+  records (one alignment difference). Run the full corpus on Linux
+  because the recorder assumes x86 long double storage.
+* [macOS 3566bf8](https://github.com/notaustindaniels/rustynumpy/actions/runs/52184134149)
+  matched 203,075 pandas passes, 705 xfails and 23,765 upstream skips.
+  SciPy matched 87,914 passes, 8,198 skips and three shared failures,
+  but the two sparse test_bug_6690 cases lost their XPASS. The trace
+  reports an unbounded result, status 3. Both tests passed locally on
+  this Mac in quick and optimized builds. The first arithmetic divergence
+  here is d_tau in the first iteration. On a9d68a2 the optimized build
+  also passed the C, Cython, f2py and downstream smoke probes.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

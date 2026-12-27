@@ -1079,3 +1079,17 @@ int legacy_resolvers(PyUFuncObject *negative, PyArrayObject *truth,
     }
     return ok ? 0 : 7;
 }
+
+/* VOID_compare receives the array whose fields describe the original
+   bytes. Its callers do not repack records or swap individual fields. */
+int compare_records(PyArrayObject *records) {
+    if (_import_array() < 0) return -1;
+    PyArray_ArrFuncs *ops = PyDataType_GetArrFuncs(PyArray_DESCR(records));
+    if (!ops || !ops->compare) return 1;
+    char *a = PyArray_GETPTR1(records, 0);
+    char *b = PyArray_GETPTR1(records, 1);
+    if (ops->compare(a, b, records) >= 0) return 2;
+    if (ops->compare(b, a, records) <= 0) return 3;
+    if (ops->compare(b, b, records) != 0) return 4;
+    return 0;
+}

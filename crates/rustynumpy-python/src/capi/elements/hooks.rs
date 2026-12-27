@@ -127,6 +127,19 @@ pub(super) fn cast_dicts(py: Python<'_>) -> PyResult<()> {
     Ok(())
 }
 
+// Callers pass native scalar elements. Structured elements are different:
+// fields retain their own byte order and can be separated by padding. In
+// particular, canonicalizing a record can move an object pointer to what
+// is actually an integer or padding in the caller's storage.
+fn context_dtype<const N: usize>(context: Option<&Arr<'_>>) -> DType {
+    let dtype = dt::<N>(context);
+    if dtype.is_swapped() {
+        dtype.to_native()
+    } else {
+        dtype.clone()
+    }
+}
+
 // A vector cast has two optional ndarray contexts. Item sizes and
 // datetime metadata come from them. The runs themselves are native.
 unsafe extern "C" fn cast<const A: usize, const B: usize>(
@@ -138,8 +151,8 @@ unsafe extern "C" fn cast<const A: usize, const B: usize>(
 ) {
     boundary((), |py| {
         let (a, b) = (maybe_array(py, source)?, maybe_array(py, target)?);
-        let from = dt::<A>(a.as_ref()).to_native();
-        let to = dt::<B>(b.as_ref()).to_native();
+        let from = context_dtype::<A>(a.as_ref());
+        let to = context_dtype::<B>(b.as_ref());
         // SAFETY: the caller supplies consecutive elements of the given types.
         unsafe {
             transfer::cast_raw_arrays(
@@ -159,7 +172,7 @@ unsafe extern "C" fn cast<const A: usize, const B: usize>(
 unsafe extern "C" fn compare<const N: usize>(x: *const u8, y: *const u8, obj: Object) -> c_int {
     boundary(0, |py| {
         let a = maybe_array(py, obj)?;
-        let rule = select::Comparator::new(&dt::<N>(a.as_ref()).to_native()).or_raise()?;
+        let rule = select::Comparator::new(&context_dtype::<N>(a.as_ref())).or_raise()?;
         // SAFETY: both values are readable native elements.
         Ok(unsafe { rule.compare(x, y) }.or_raise()? as c_int)
     })
@@ -176,7 +189,7 @@ unsafe extern "C" fn extreme<const N: usize, const MAX: bool>(
         let values = RawArray::contiguous(
             data,
             &[n.max(0)],
-            dt::<N>(context.as_ref()).to_native(),
+            context_dtype::<N>(context.as_ref()),
             false,
         );
         let result = RawArray::scalar(out.cast(), TypeNum::INTP.into());
@@ -193,7 +206,7 @@ unsafe extern "C" fn fill<const N: usize>(data: *mut u8, n: isize, obj: Object) 
         let values = RawArray::contiguous(
             data,
             &[n.max(0)],
-            dt::<N>(context.as_ref()).to_native(),
+            context_dtype::<N>(context.as_ref()),
             true,
         );
         // SAFETY: the caller supplied the first two terms, with space for n.

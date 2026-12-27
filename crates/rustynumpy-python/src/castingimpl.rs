@@ -163,7 +163,18 @@ impl CastMethod {
         };
         let (to, info) = match to {
             None => {
-                let (dtype, info) = resolve_cast_to_class(from.dtype(), self.to).or_raise()?;
+                let resolved = resolve_cast_to_class(from.dtype(), self.to);
+                // A void-to-scalar resolver reports an impossible cast with
+                // a negative casting level and no exception, including when
+                // the output is just a class. Object-to-text, for example,
+                // still requires the caller to supply a concrete descriptor.
+                if resolved.is_err()
+                    && self.from == Void
+                    && !matches!(self.to, Void | VString | TypeNum::User(_))
+                {
+                    return Ok(None);
+                }
+                let (dtype, info) = resolved.or_raise()?;
                 (PyDescr::from_dtype(py, &dtype), info)
             }
             Some(to) => {
