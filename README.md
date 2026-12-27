@@ -19,8 +19,8 @@ np.linalg.svd(a @ a.T)
 ```
 
 The Python package aims to match NumPy's functions, dtypes, memory layouts, warnings
-and error messages. Before work on the C API, 48,220 of 50,396 tests that passed on
-NumPy also passed on Linux x86-64 with the port. Most of the gap concerns a private
+and error messages. In the Linux x86-64 comparison, 49,319 of 51,475 tests that
+passed on NumPy also passed here, including all 971 passing f2py cases. Most of the gap concerns a private
 module with NumPy's vector instructions.
 [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) has the numbers for each file, and
 [docs/DEVIATIONS.md](docs/DEVIATIONS.md) says what is different on purpose.
@@ -28,8 +28,7 @@ module with NumPy's vector instructions.
 ### Compiled extensions
 
 The `as-numpy` build can load unmodified binary wheels. The first full
-comparisons matched all matplotlib outcomes on macOS and Linux, and all
-pandas outcomes on Linux. SciPy still has differences.
+comparisons matched all matplotlib and pandas outcomes on macOS and Linux. SciPy still has differences.
 [Testing compiled consumers](docs/DOWNSTREAM.md) gives the commands, coverage
 and limits. Untested native callers can crash the interpreter.
 

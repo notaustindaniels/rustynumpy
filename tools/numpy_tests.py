@@ -795,6 +795,18 @@ def as_markdown(baseline, results):
     else:
         how_many, rest = f"The {len(failures)} tests that do not pass cannot", ""
     numpy, about = baseline.about, results.about
+    includes_fortran = any(name.startswith("f2py/") for name in baseline.files)
+    fortran = (
+        "This run includes f2py. The compiled cases need a Fortran compiler, Meson and Ninja."
+        if includes_fortran
+        else "The original baseline predates f2py. Use a fresh reference to include it."
+    )
+    record = (
+        "    python tools/numpy_tests.py baseline --memory 10 -j 2 --output build/reference.json.xz\n"
+        if includes_fortran
+        else ""
+    )
+    compare_to = " --baseline build/reference.json.xz" if includes_fortran else ""
     return f"""\
 # Compatibility with NumPy
 
@@ -808,8 +820,7 @@ NumPy ran them with Python {numpy["python version"]} on {numpy["platform"]}, and
 Python {about["python version"]} on {about["platform"]}. Another {others} tests do not pass with NumPy
 there, most of them because they are skipped where something that they need is not
 available, such as a compiler or a lot of memory. They are not counted.
-The original baseline predates the addition of f2py. Its tests run as well
-and require a Fortran compiler, Meson and Ninja for the compiled cases.
+{fortran}
 
 {chr(10).join(f"| {' | '.join(map(str, row))} |" for row in table)}
 
@@ -822,9 +833,9 @@ rustynumpy leaves out what they are about:
 
 {rest}This file is generated:
 
-    python tools/numpy_tests.py prepare
-    python tools/numpy_tests.py run --fresh --memory 10
-    python tools/numpy_tests.py report --write
+{record}    python tools/numpy_tests.py prepare
+    python tools/numpy_tests.py run --fresh --memory 10 -j 2
+    python tools/numpy_tests.py report{compare_to} --write
 """
 
 

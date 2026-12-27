@@ -26,14 +26,16 @@ Do not modify or skip tests to improve the comparison.
 | `crates/rustynumpy` | the safe library for Rust |
 | `tools`, `tests` | NumPy's test suite, comparisons with the real NumPy, speed, programs that try to crash the extension |
 
-**Python package.** 48,220 of the 50,396 tests that pass with NumPy pass here, too (95.68 %). The others are about what
+**Python package.** In [the compiler-enabled comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52180807022)
+on Linux x86-64, 49,319 of 51,475 tests that pass with NumPy also pass here (95.81 %).
+This includes all 971 f2py tests that pass with NumPy. The others are about what
 is left out on purpose, nearly all of them (2,148) about a private module with NumPy's vector instructions.
 [COMPATIBILITY.md](docs/COMPATIBILITY.md) lists them by file, and [DEVIATIONS.md](docs/DEVIATIONS.md) says what differs
 from NumPy on purpose.
 
 | System | NumPy's tests that pass |
 | --- | --- |
-| Linux, x86-64 (the same share with CPython 3.12, 3.13 and 3.14) | 95.68 % |
+| Linux, x86-64 (CPython 3.13, including f2py) | 95.81 % |
 | Linux, Arm | 95.66 % |
 | macOS, Apple's processors | 95.62 % |
 | Windows, x86-64 | 94.30 % |
@@ -53,8 +55,8 @@ The others involved an oversized range, complex infinity and signaling NaNs. See
 and [Other systems](https://github.com/notaustindaniels/rustynumpy/actions/runs/52152632759) passed on `86dfeb0`.
 The second workflow ran the Rust and NumPy tests on Apple Silicon, Windows and Linux Arm with Python 3.13.
 On Linux x86-64 it built and installed wheels for Python 3.12 and 3.14 and checked a matrix inverse with each.
-The Linux x86-64 figure above comes from the larger memory budget described below. The other three figures
-come from this run and can vary slightly with the number of tests skipped.
+The three architecture figures other than Linux x86-64 are from this earlier run.
+They can vary slightly with the number of tests skipped.
 
 The complex reciprocal fix in `crates/rnp-linalg/src/blas/level3.rs` has now been tested on an Apple M1.
 In a release build the regression test `no_flags_without_a_reason` caught a spurious divide by zero with the old
@@ -87,7 +89,7 @@ anything there: these rules are easy to break, and no compiler notices.
 `cargo check` does not find everything that a build of the extension does (constants in generic functions), and some
 errors only show with `--profile release`. So build both before a change counts as done.
 
-GitHub runs four workflows. `CI` starts with every push to `main` or by hand, and takes about 40 minutes of machine time
+GitHub has five workflows. `CI` starts with every push to `main` or by hand, and takes about 40 minutes of machine time
 in all. `Other systems` has to be started by hand, under "Actions" on the page of the repository: it builds the package
 on a Mac, on Windows and on Linux with an Arm processor, and runs the tests of the Rust code and those of NumPy there.
 While a repository is private, GitHub charges for the minutes, and several times as much for those of a Mac.
@@ -97,9 +99,13 @@ source archive, tests twelve wheels on their target systems and verifies the ten
 Run it by hand. `python tools/check_packages.py` checks versions and dependency pins locally.
 
 [Downstream comparisons](.github/workflows/downstream.yml) runs each package
-on a separate standard Linux x86-64 runner. It starts when its workflow file
+on a separate standard Linux x86-64 or Apple Silicon runner. It starts when its workflow file
 changes or on manual dispatch. Its one-day artifacts contain test IDs, reasons
 and logs for both runs. Download these before they expire to inspect failures.
+
+[Recorded calls](.github/workflows/replay.yml) compares the pinned corpus on
+Linux x86-64. Its one-day artifact includes each driver log and the new outputs.
+See [the replay guide](docs/REPLAY.md).
 
 ### C interface checkpoints
 
@@ -366,6 +372,11 @@ and logs for both runs. Download these before they expire to inspect failures.
   on 995a398 matched every pandas and matplotlib outcome. The remaining
   SciPy differences include two unexpected passes on the reference in the
   sparse interior point solver. Compare those traces on both systems.
+* At feb12fe the compiler-enabled NumPy run passed all 971 f2py cases that
+  passed on the reference. The original checked-in baseline is unchanged.
+  The fresh same-machine comparison and the old baseline both report only
+  known omissions. Regenerate the detailed report from the two CI artifacts
+  following the commands at the end of docs/COMPATIBILITY.md.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching
@@ -395,7 +406,7 @@ python tools/dev.py build --features as-numpy --package-dir DIR/numpy
 NumPy was ported twice at the same time, here and on `claude/affectionate-cannon-uylwrt`, by two sessions that did not
 know of each other. Only this one goes on. That branch has its own notes in its `docs/HANDOVER.md`, and one thing that
 is still worth taking: `crates/*/tests/golden/*.jsonl.gz` has 855,978 calls with the results of NumPy 2.5.3, which do
-not depend on its code. A program that replays them with this port has not been written. Its `tools/fuzz` and its list
+not depend on its code. Use [the replay runner](docs/REPLAY.md). Its `tools/fuzz` and its list
 of NumPy's mistakes (section 11 of its `docs/ARCHITECTURE.md`) have been tried here already.
 
 ## Key decisions
