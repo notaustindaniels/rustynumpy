@@ -335,6 +335,14 @@ and logs for both runs. Download these before they expire to inspect failures.
   C loads, copies and decoding errors. Kernels that require a valid Rust str
   use a valid view of malformed input. Check this in the next CI run.
   Request the optional reference job to compare the newly enabled tests as well.
+* [Linux 52177481913](https://github.com/notaustindaniels/rustynumpy/actions/runs/52177481913)
+  on 995a398 matched all pandas test IDs and outcomes (201,600 passes on both,
+  705 xfails, 24,172 skips, 4 shared failures). Three shared failures need
+  lxml and one assumes email.message is already imported. In the same run
+  matplotlib had no differences. [Mac 52177498123](https://github.com/notaustindaniels/rustynumpy/actions/runs/52177498123)
+  matched every matplotlib outcome (8,860 passes, 2 xpasses, 1,587 skips,
+  28 xfails on both). The expanded Cython, Fortran and headers tests and
+  the SciPy distance and sampling checks passed on d548684 in job 161353688424.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching
@@ -348,7 +356,7 @@ and logs for both runs. Download these before they expire to inspect failures.
 2. **Run SciPy, pandas and matplotlib unmodified.** Establish imports, computations
    and plotting on Apple Silicon first, then Linux, including its 16-byte `long double` ABI.
 3. Compare each package's tests by test ID on NumPy and the port, and fix the differences.
-4. Provide the headers, `np.get_include()`, the C side of `numpy.random` and f2py.
+4. Keep testing the installed headers, random distribution API and f2py on all platforms.
 5. Replay the recorded calls of the other branch (below).
 
 For the binary compatibility build use the same Python for both commands and prepend DIR

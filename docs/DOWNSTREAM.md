@@ -33,6 +33,34 @@ Use a disposable virtual environment. Some upstream tests need internet access,
 optional dependencies or system tools. The runner leaves the packages' own
 test selection and markers in effect.
 
+## Building consumers
+
+With the same environment, install a Fortran compiler and run
+`python tests/capi/development.py build/port`. It builds consumers in temporary
+directories and uses separate interpreters for each implementation. It checks
+the two static libraries, the Cython bit generators and seed sequences,
+random distribution callbacks and an f2py routine built with Meson. The
+layout test above builds the same C probe against both sets of headers.
+
+For other projects using the compatibility build, activate it in a subshell.
+
+```sh
+(
+  export PYTHONPATH="$PWD/build/port"
+  export PATH="$PYTHONPATH/.dev-bin:$PATH"
+  python -c 'import numpy as np; print(np.__file__, np.get_include())'
+  numpy-config --cflags
+  f2py -v
+)
+```
+
+The C include paths always start with `numpy/`. The header import functions
+and Cython package names follow the build name. Link random distribution
+code with `random/lib/libnpyrandom.a` and math routines with
+`_core/lib/libnpymath.a` relative to the package directory on Unix. Link
+the math library after the random library. MSVC builds use `npyrandom.lib`
+and `npymath.lib`. Do not mix two runtimes' arrays, dtypes or capsules.
+
 ## Reading the results
 
 Each component runs in a separate process in a temporary working directory.

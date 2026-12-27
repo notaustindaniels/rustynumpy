@@ -5,10 +5,14 @@ differences and cases where results depend on the platform.
 
 ## In progress
 
-* **The C API is in progress.** Some prebuilt extensions can use these arrays.
-  The capsule tables are populated. Untested uses may still crash the interpreter.
-  There are no header files yet and `np.get_include()` raises `NotImplementedError`.
-* **`numpy.f2py`** and the command `numpy-config`.
+* **The C API is in progress.** The slots match NumPy 2.5.3. The headers,
+  `np.get_include()`, Cython declarations, math and random archives and f2py are
+  available. The [consumer tests](DOWNSTREAM.md) cover only a subset of possible
+  callers. In particular, do not rely on the private allocator or dispatch cache
+  layouts. Untested uses may crash the interpreter.
+* The side-by-side installation uses `rustynumpy-config` and `rustynumpy-f2py` to
+  avoid replacing NumPy's commands. The compatibility build uses `numpy-config`
+  and `f2py`.
 
 ## Left out
 
