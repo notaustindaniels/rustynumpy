@@ -764,8 +764,6 @@ impl DType {
     }
 
     /// Same dtype with another element size, for strings and raw bytes.
-    /// A zero-byte subarray without fields also allows an explicit size.
-    /// Its shape is unchanged. The extra bytes are padding, not elements.
     ///
     /// # Panics
     /// If elements cannot have this size.
@@ -774,13 +772,28 @@ impl DType {
             return self.clone();
         }
         assert!(
-            (self.has_any_size() && itemsize.is_multiple_of(self.unit()))
-                || (self.has_subarray() && self.looks_unsized() && itemsize <= i32::MAX as usize),
+            self.has_any_size() && itemsize.is_multiple_of(self.unit()),
             "{self:?} cannot have {itemsize} bytes"
         );
         let mut descr = self.to_descr();
         descr.itemsize = itemsize;
         DType::from_descr(descr)
+    }
+
+    /// Construct a fresh descriptor for a Python `(unsized, length)` tuple.
+    /// In this constructor alone NumPy treats a zero-byte subarray without
+    /// fields as unsized. Its original shape is preserved, so all the new
+    /// bytes are padding. Ordinary `with_itemsize` must reject such changes.
+    pub fn sized_from_tuple(&self, itemsize: usize) -> Result<DType> {
+        if !self.looks_unsized()
+            || itemsize > i32::MAX as usize
+            || !itemsize.is_multiple_of(self.unit())
+        {
+            return Err(Error::value("invalid itemsize in generic type tuple"));
+        }
+        let mut descr = self.to_descr();
+        descr.itemsize = itemsize;
+        Ok(DType::from_descr(descr))
     }
 
     /// The dtype of a new array for elements of this one: text without a size gets room for one
@@ -910,7 +923,21 @@ impl DType {
                 let canonical = base.to_native();
                 if canonical.ptr_eq(base) {
                     self.clone()
+                } else if canonical.itemsize() == base.itemsize()
+                    && canonical.flags() == base.flags()
+                {
+                    // void_ensure_canonical replaces only the base pointer.
+                    // In particular a record can acquire stricter alignment
+                    // while the outer block retains its original alignment.
+                    let mut descr = self.to_descr();
+                    descr.detail = Detail::Subarray {
+                        base: canonical,
+                        shape: shape.clone(),
+                    };
+                    DType::from_descr(descr)
                 } else {
+                    // Recompute the storage when repacking changed the
+                    // element size or ownership requirements.
                     self.with_subarray_base(canonical, shape)
                 }
             }

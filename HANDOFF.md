@@ -520,6 +520,12 @@ See [the replay guide](docs/REPLAY.md).
   isolation. Verify both through the complete installed suites.
 * [Windows CI](https://github.com/notaustindaniels/rustynumpy/actions/runs/52185971900)
   passed after the static library fix, including 47,532 NumPy passes.
+* Keep the core's ordinary with_itemsize invariant. Only Python's
+  unsized tuple constructor can add padding to a zero-byte subarray.
+  The 510 core tests passed with this separation. Canonical subarrays
+  now also retain the outer alignment of a record when its size is
+  unchanged. Both C header checks and 4,006/4,006 dtype_fuzz records
+  passed on this Mac.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

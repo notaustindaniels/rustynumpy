@@ -98,6 +98,11 @@ def check(binary, expected):
                 assert str(exc) == "invalid itemsize in generic type tuple"
             else:
                 raise AssertionError((base, invalid))
+    record = np.dtype((np.record, np.dtype([("x", ">f8")], align=True)))
+    block = np.result_type(record * 5)
+    assert block.alignment == record.alignment == 1
+    assert block.base.alignment == np.dtype("f8").alignment
+    assert block.base["x"].isnative
     plain = np.dtype(("i4", 2))
     named = np.dtype((plain, "i8,"))
     assert named != plain and named == np.dtype("i8,")

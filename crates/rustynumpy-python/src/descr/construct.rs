@@ -364,7 +364,7 @@ fn from_tuple<'py>(tuple: &Bound<'py, PyTuple>, align: bool) -> PyResult<Descr<'
             ));
         }
         // Always a new instance.
-        let sized = dtype.duplicate().with_itemsize(size as usize);
+        let sized = dtype.sized_from_tuple(size as usize).or_raise()?;
         return Ok(PyDescr::from_dtype(py, &sized));
     }
     if is_dict(&value)
