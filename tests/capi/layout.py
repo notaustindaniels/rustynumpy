@@ -38,6 +38,10 @@ def check(binary, expected):
     run("multi_new", a)
     assert m.index == 1 and next(m) == (1.0, 5.0)
     assert m.iters[1].index == 2
+    run("generic_loops")
+    probe.exchange_loop.argtypes = [ctypes.py_object]
+    probe.exchange_loop.restype = ctypes.py_object
+    np.testing.assert_array_equal(probe.exchange_loop(a), -(a + 2.5))
     run("add", np.add)
     run("gufunc", np.matmul)
     probe.consumer.argtypes = [ctypes.py_object]

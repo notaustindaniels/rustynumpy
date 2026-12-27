@@ -10,8 +10,8 @@ use std::sync::Arc;
 
 pub(super) fn install(u: &mut [Ptr]) {
     slots!(u, 1 => from_func, 2 => register_type,
-        27 => clear_fp, 28 => get_fp, 31 => with_signature, 39 => ufunc::abi::resolve,
-        41 => register_descr, 42 => with_identity, 46 => give_fp);
+        27 => clear_fp, 28 => get_fp, 30 => replace_loop, 31 => with_signature, 39 => ufunc::abi::resolve,
+        40 => validate, 41 => register_descr, 42 => with_identity, 46 => give_fp);
 }
 
 struct ForeignLoop {
@@ -288,4 +288,82 @@ extern "C" fn clear_fp() {
 }
 extern "C" fn get_fp() -> c_int {
     fpstatus::take().0 as i32
+}
+
+unsafe extern "C" fn replace_loop(
+    obj: Object,
+    function: GenericFunction,
+    signature: *const c_int,
+    old: *mut GenericFunction,
+) -> c_int {
+    boundary(-1, |py| {
+        let owner = object(py, obj)?.cast_into::<ufunc::PyUfunc>()?;
+        let f = owner.ufunc();
+        let ptr = obj.cast::<UfuncObject>();
+        // SAFETY: the caller supplies nargs type numbers and either a
+        // writable output slot or NULL. The ufunc owns its callback table.
+        unsafe {
+            let sig = slice(signature, f.nargs());
+            for i in 0..(*ptr).ntypes as usize {
+                let row = slice((*ptr).types.add(i * f.nargs()), f.nargs());
+                if !row.iter().map(|&x| x as u8 as i32).eq(sig.iter().copied()) {
+                    continue;
+                }
+                let types = sig.iter().copied().map(num).collect::<PyResult<Vec<_>>>()?;
+                let data = if (*ptr).data.is_null() {
+                    null_mut()
+                } else {
+                    *(*ptr).data.add(i)
+                };
+                if !f.replace_loop_with_data(&types, LoopFn::Strided(run), info(function, data)) {
+                    return Ok(-1);
+                }
+                let prev = (*ptr).functions.add(i).replace(function);
+                if !old.is_null() {
+                    old.write(prev);
+                }
+                return Ok(0);
+            }
+        }
+        Ok(-1)
+    })
+}
+
+unsafe extern "C" fn validate(
+    obj: Object,
+    rule: c_int,
+    operands: *const Object,
+    dtypes: *const Object,
+) -> c_int {
+    use rustynumpy_core::ufunc::{dispatch::OperandType, resolvers::validate_casting};
+    boundary(-1, |py| {
+        let owner = object(py, obj)?.cast_into::<ufunc::PyUfunc>()?;
+        let f = owner.ufunc();
+        // SAFETY: both vectors contain nargs entries. Output operands may be NULL.
+        let operands = unsafe { slice(operands, f.nargs()) };
+        let dtypes = unsafe { slice(dtypes, f.nargs()) }
+            .iter()
+            .map(|&d| Ok(descr(py, d)?.dtype().clone()))
+            .collect::<PyResult<Vec<_>>>()?;
+        let actual = operands
+            .iter()
+            .map(|&a| {
+                if a.is_null() {
+                    Ok(None)
+                } else {
+                    Ok(Some(array(py, a)?.dtype().clone()))
+                }
+            })
+            .collect::<PyResult<Vec<_>>>()?;
+        let inputs = actual[..f.nin]
+            .iter()
+            .map(|o| o.as_ref().map(OperandType::new).ok_or_else(null_error))
+            .collect::<PyResult<Vec<_>>>()?;
+        let outputs = actual[f.nin..]
+            .iter()
+            .map(|o| o.as_ref().map(OperandType::new))
+            .collect::<Vec<_>>();
+        validate_casting(f, casting(rule)?, &inputs, &outputs, &dtypes).or_raise_for(&owner)?;
+        Ok(0)
+    })
 }

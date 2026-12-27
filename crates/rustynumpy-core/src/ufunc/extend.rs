@@ -287,6 +287,30 @@ impl Ufunc {
         )
     }
 
+    /// Install a replacement together with its own dispatch context. In
+    /// particular, C callbacks retain the original opaque data pointer but
+    /// require a Rust adapter to track the selected function as well.
+    ///
+    /// # Safety
+    /// The callback and its data must implement the selected signature and
+    /// remain valid throughout calls, including calls on other threads.
+    pub unsafe fn replace_loop_with_data(
+        &self,
+        types: &[TypeNum],
+        func: LoopFn,
+        data: Option<LoopData>,
+    ) -> bool {
+        if !self.types.iter().any(|own| own[..] == *types) {
+            return false;
+        }
+        let classes: SmallVec<[DTypeClass; 4]> = classes_of(types).collect();
+        let Some(method) = self.method_for(&classes) else {
+            return false;
+        };
+        self.replaced.set(types, method, func, Some(data));
+        true
+    }
+
     /// The flags with which an iterator gets operand `i`, for a kind of call that usually
     /// has the flags `usual` for it (`_ufunc_setup_flags`).
     pub(super) fn operand_flags(&self, i: usize, usual: OpFlags) -> OpFlags {

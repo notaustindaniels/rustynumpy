@@ -15,7 +15,7 @@ def main(port):
     assert np.__version__ == "2.5.3"
     assert hasattr(np, "__rustynumpy_version__") == port, np.__file__
     import scipy
-    from scipy import fft, linalg, sparse, special
+    from scipy import fft, linalg, ndimage, sparse, special
 
     matrix = np.array([[2.0, -1.0], [-1.0, 2.0]])
     np.testing.assert_allclose(linalg.inv(matrix) @ matrix, np.eye(2), atol=1e-14)
@@ -24,9 +24,15 @@ def main(port):
     np.testing.assert_allclose(special.gamma(2.5), 1.329340388179137)
     np.testing.assert_allclose(special.expit(matrix), 1 / (1 + np.exp(-matrix)))
     np.testing.assert_allclose(fft.rfft(matrix), [[1, 3], [1, -3]])
+    np.testing.assert_array_equal(ndimage.median_filter([1, 4, 2], 3), [1, 2, 2])
     compressed = sparse.csr_array(matrix)
     np.testing.assert_array_equal(compressed @ [1.0, 2.0], [0.0, 3.0])
-    print("SciPy", scipy.__version__, "linalg, special, fft and sparse passed", flush=True)
+    print(
+        "SciPy",
+        scipy.__version__,
+        "linalg, special, fft, ndimage and sparse passed",
+        flush=True,
+    )
 
     import pandas as pd
 

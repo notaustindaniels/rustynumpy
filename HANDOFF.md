@@ -107,7 +107,7 @@ Run it by hand. `python tools/check_packages.py` checks versions and dependency 
   files selected by `test_multiarray test_nditer test_ufunc` had 16,062 passes with
   the port.
 * The first set of C entry points is in place. The tables expose 200 of 346 non-null
-  array slots and 11 of 44 non-null ufunc slots. This is **unsafe for arbitrary
+  array slots and 40 of 44 non-null ufunc slots. This is **unsafe for arbitrary
   extensions** until the remaining slots have implementations. The layout check also
   imports both APIs, creates an array from a strided view, uses get/set and calls an
   extension-defined ufunc. On Apple Silicon the same unmodified wheels with NumPy
@@ -119,6 +119,14 @@ Run it by hand. `python tools/check_packages.py` checks versions and dependency 
   depth limits of CheckFromAny. Categorical index construction needed the variadic
   MultiIterNew. Both examples now pass. Rust 1.101's VaList also supports
   MultiIterFromObjects, tested from C alongside RemoveSmallest and Broadcast.
+* On the Mac the port passed 39,722 tests from pandas (libs, tslibs, test_algos,
+  groupby, indexes.datetimes and window), matching the reference pass count.
+  For SciPy (linalg, fft, special.test_basic, sparse.test_base, ndimage.test_filters)
+  22,716 passed and 27 rank-filter tests failed. They used NPY_NOTYPE, which must
+  return NULL without raising. After the fix all 2,479 tests in test_filters passed.
+  The C consumer tests half, single, complex, object and long double callbacks
+  and replacing a loop. The four outstanding ufunc slots are for the newer
+  ArrayMethod, promoter and wrapping APIs.
   Passing these examples is only a first step toward matching the packages' test suites.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current

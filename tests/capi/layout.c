@@ -129,3 +129,76 @@ int multi_new(PyObject *input) {
     Py_DECREF(b);
     return error;
 }
+
+static double square(double x) { return x * x; }
+static double sum(double x, double y) { return x + y; }
+static long double suml(long double x, long double y) { return x + y; }
+static void cmul(double *a, double *b, double *out) {
+    out[0] = a[0] * b[0] - a[1] * b[1];
+    out[1] = a[1] * b[0] + a[0] * b[1];
+}
+static void negate_loop(char **args, npy_intp const *dims,
+                        npy_intp const *strides, void *data) {
+    offset_loop(args, dims, strides, data);
+    for (npy_intp i = 0; i < dims[0]; ++i) {
+        double *p = (double *)(args[1] + i * strides[1]);
+        *p = -*p;
+    }
+}
+
+int generic_loops(void) {
+    if (_import_array() < 0 || _import_umath() < 0) return -1;
+    npy_intp count = 2;
+    float x[] = {1, 2}, y = 3, z[] = {0, 0};
+    char *args[] = {(char *)(x+1), (char *)&y, (char *)z};
+    npy_intp strides[] = {-(npy_intp)sizeof(float), 0, sizeof(float)};
+    PyUFunc_ff_f_As_dd_d(args, &count, strides, (void *)sum);
+    if (z[0] != 5 || z[1] != 4) return 1;
+    npy_half h[] = {0x4000, 0x4200}, out[] = {0, 0};
+    char *halves[] = {(char *)h, (char *)out};
+    npy_intp hs[] = {sizeof(npy_half), sizeof(npy_half)};
+    PyUFunc_e_e_As_d_d(halves, &count, hs, (void *)square);
+    if (out[0] != 0x4400 || out[1] != 0x4880) return 2;
+    count = 1;
+    float q[] = {1, 2}, b[] = {3, 4}, c[] = {0, 0};
+    char *complex_args[] = {(char *)q, (char *)b, (char *)c};
+    PyUFunc_FF_F_As_DD_D(complex_args, &count, strides, (void *)cmul);
+    if (c[0] != -5 || c[1] != 10) return 3;
+    long double l = 2.25L, r = 1.125L, d = 0;
+    char *long_args[] = {(char *)&l, (char *)&r, (char *)&d};
+    PyUFunc_gg_g(long_args, &count, strides, (void *)suml);
+    if (d != 3.375L) return 4;
+    PyObject *v = PyLong_FromLong(7), *w = NULL;
+    if (!v) return -1;
+    char *objects[] = {(char *)&v, (char *)&v, (char *)&w};
+    PyUFunc_OO_O(objects, &count, strides, (void *)PyNumber_Add);
+    Py_DECREF(v);
+    if (!w) return -1;
+    long value = PyLong_AsLong(w);
+    Py_DECREF(w);
+    return value == 14 ? 0 : 5;
+}
+
+PyObject *exchange_loop(PyObject *input) {
+    if (_import_array() < 0 || _import_umath() < 0) return NULL;
+    static PyUFuncGenericFunction loops[] = {offset_loop};
+    static double offset = 2.5;
+    static void *data[] = {&offset};
+    static const char types[] = {NPY_DOUBLE, NPY_DOUBLE};
+    PyObject *f = PyUFunc_FromFuncAndData(loops, data, types, 1, 1, 1,
+        PyUFunc_None, "offset", "Add 2.5.", 0);
+    if (!f) return NULL;
+    const int signature[] = {NPY_DOUBLE, NPY_DOUBLE};
+    PyUFuncGenericFunction previous = NULL;
+    int status = PyUFunc_ReplaceLoopBySignature((PyUFuncObject *)f, negate_loop,
+                                              signature, &previous);
+    if (status < 0 || previous != offset_loop) {
+        Py_DECREF(f);
+        PyErr_SetString(PyExc_ValueError, "cannot replace the loop");
+        return NULL;
+    }
+    PyObject *result = PyObject_CallOneArg(f, input);
+    loops[0] = previous;
+    Py_DECREF(f);
+    return result;
+}

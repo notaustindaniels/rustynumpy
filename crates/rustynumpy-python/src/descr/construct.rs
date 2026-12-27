@@ -309,7 +309,7 @@ fn from_str<'py>(obj: &Bound<'py, PyString>, align: bool) -> PyResult<Descr<'py>
 
 /// `np.dtype('c')`: single characters, which arrays take from strings as if they
 /// were sequences.
-fn char_dtype() -> DType {
+pub(crate) fn char_dtype() -> DType {
     static CHAR: std::sync::LazyLock<DType> = std::sync::LazyLock::new(|| {
         HostData {
             is_char: true,

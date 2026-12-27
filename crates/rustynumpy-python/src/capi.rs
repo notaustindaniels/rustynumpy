@@ -30,6 +30,7 @@ macro_rules! slots {
 
 mod arrays;
 mod elements;
+mod loops;
 mod ufuncs;
 
 pub fn add_to_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
@@ -47,6 +48,7 @@ pub fn add_to_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
     elements::install(&mut a);
     u[0] = ufunc::UFUNC_TYPE.as_ptr().cast();
     slots!(u, 48 => item_data);
+    loops::install(&mut u);
     ufuncs::install(&mut u);
     m.setattr("_ARRAY_API", capsule(py, a)?)?;
     m.setattr("_UFUNC_API", capsule(py, u)?)

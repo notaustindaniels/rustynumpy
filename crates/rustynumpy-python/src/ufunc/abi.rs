@@ -7,7 +7,7 @@ use super::{PyUfunc, UfuncMethods, identity_object};
 use crate::prelude::*;
 use rustynumpy_core::dtype::DTypeClass;
 use rustynumpy_core::ufunc::resolve::{OperandSpec, resolve_dtypes};
-use rustynumpy_core::ufunc::{Identity, Loop, LoopFlags, Ufunc};
+use rustynumpy_core::ufunc::{Identity, LoopFlags, LoopRequest, Ufunc};
 use std::ffi::{CString, c_char, c_int, c_void};
 use std::sync::Arc;
 
@@ -220,10 +220,18 @@ unsafe extern "C" fn inner_loop(
         let method = f
             .method_for(&context.classes)
             .ok_or_else(|| Error::value("missing ufunc loop"))?;
-        let bound = Loop::new(f, method, &context.dtypes, &vec![None; f.nargs()])?;
+        // Always bind the original kernel. An extension may call this
+        // function from inside its PyUFunc_ReplaceLoopBySignature callback.
+        let request = LoopRequest {
+            dtypes: &context.dtypes,
+            aligned: true,
+            steps: &vec![None; f.nargs()],
+        };
+        let bound = (method.bind)(method, &request)?;
         // SAFETY: the arrays are valid for the selected signature.
         unsafe {
             bound.call(
+                method,
                 &context.dtypes,
                 std::slice::from_raw_parts(args, f.nargs()),
                 std::slice::from_raw_parts(dims, 1 + nd),

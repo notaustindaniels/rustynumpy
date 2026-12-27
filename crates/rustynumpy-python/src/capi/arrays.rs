@@ -201,8 +201,25 @@ fn convert_descr(
 }
 
 unsafe extern "C" fn descr_from_type(id: c_int) -> Object {
+    // PyArray_FROM_OTF(op, NPY_NOTYPE, flags) relies on this returning
+    // NULL without setting a Python exception, to request dtype discovery.
+    if id == 25 {
+        return null_mut();
+    }
     boundary(null_mut(), |py| {
-        Ok(PyDescr::builtin(py, num(id)?).into_ptr())
+        let kind = TypeNum::from_number(id)
+            .or_else(|| u8::try_from(id).ok().and_then(TypeNum::from_char))
+            .ok_or_else(|| PyValueError::new_err("Invalid data-type for array"))?;
+        let dtype = match kind {
+            TypeNum::VString => {
+                PyDescr::from_dtype(py, &descr::construct::string_dtype(None, true)?)
+            }
+            TypeNum::String if id == b'c' as i32 => {
+                PyDescr::from_dtype(py, &descr::construct::char_dtype().duplicate())
+            }
+            _ => PyDescr::builtin(py, kind),
+        };
+        Ok(dtype.into_ptr())
     })
 }
 unsafe extern "C" fn type_object(id: c_int) -> Object {
