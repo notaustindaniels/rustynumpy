@@ -13,9 +13,14 @@ generated tree. Use a separate output directory for each implementation.
 ```sh
 git fetch --no-tags --depth=1 origin fb1ebaea404eac9e1474e0f8cf68f85e3011c38b
 python tools/replay_golden.py prepare
+python tools/dev.py build --features as-numpy,replay --package-dir build/port/numpy
 python tools/numpy_tests.py prepare --package numpy --directory build/port/numpy
 python tools/replay_golden.py run --port build/port
 ```
+
+Only this test build includes the `replay` feature. It makes private calendar
+and dtype metadata routines available to the drivers. The datetime conversions
+and ISO operations go through the public C slots used by other packages.
 
 Use `--driver testkit_selftest` for one driver, or `--reference` in place of
 `--port build/port` to check the environment with the NumPy wheel. The replay
@@ -40,3 +45,26 @@ fields. The complete new records and process logs are in separate directories.
 This is a stricter, byte-level comparison than the original branch's numerical
 tolerances. A nonzero exit means there are discrepancies or incomplete calls
 to examine. It does not change the comparison of the downstream suites.
+
+## Interpreting results
+
+Several generators build matrices with previous floating-point results or
+pass uninitialized output arrays to reductions. Re-running them with the
+same seed can give different *inputs*. For stateless operations the runner
+retains the original callback, reconstructs the recorded memory blocks and
+views and issues additional calls when the original input is absent. It
+uses a callback only when the binding is unambiguous. The original encoder
+must still reproduce all the input fields. New cases from the generators
+are retained, even when they were absent from the recording.
+
+The type resolver tables store integer indices into a per-file dictionary.
+Compare the outcomes they refer to, since one extra error can renumber all
+later rows. Identify the equivalence classes in the dtype generator by their
+first member for the same reason. Neither transformation applies any
+tolerance to the data or changes the saved results.
+
+The Python text driver also checks the CPython 3.13 primitives used by
+the extension. Its NumPyOS_ascii_strtod vectors go through the Rust parser.
+The private complex fallback tests exercise rnp-math's msun kernels,
+including the floating-point flags. These can differ from the fallback
+built from the NumPy C source, even when the default Linux libm paths agree.

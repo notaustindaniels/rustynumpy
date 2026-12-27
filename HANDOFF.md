@@ -394,6 +394,18 @@ See [the replay guide](docs/REPLAY.md).
   Also retain dynamically bound object and void cast pairs. On the Mac, the
   C consumers passed against both header sets. All 192 cast descriptions
   after binding matched NumPy, compared by source and destination class.
+* With the replay feature enabled the Mac build passed the C layout tests,
+  SciPy/pandas/matplotlib smoke tests, static library probes (70 random
+  and 194 math symbols), Cython and a compiled Fortran routine. The existing
+  gfortran on this machine targets a retired SDK. Supply -isysroot with
+  the path from xcrun --show-sdk-path to the compiler, including the Meson
+  compiler check. No system configuration change was needed.
+* The first full x86 replay on 25d75a5 generated exact matches for 700,643
+  regular calls. Later versions decode lost input layouts, resolve table
+  indices, run the recorded Python text and complex fallback checks and call
+  private date operations via the replay feature. On the Mac all 1,218 file
+  source calls matched after handling dir_fd relative paths. Remaining work
+  includes the private BLAS and LAPACK drivers.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

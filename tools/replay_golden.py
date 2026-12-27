@@ -38,12 +38,6 @@ SPECIAL = {
     "unicode_tables",
     "ufunc_table",
     "blas",
-    "cmath_fallback",
-    "datetime_busday",
-    "datetime_calendar",
-    "datetime_iso",
-    "datetime_limits",
-    "pytext",
 }
 KEYS = ("op", "args", "kw", "bufs")
 
@@ -113,10 +107,22 @@ def drivers(source):
 def guard(work):
     """Keep the historical tests' temporary output inside their workspace."""
 
-    def local(path):
-        return isinstance(path, int) or Path(
-            os.fsdecode(path)
-        ).resolve().is_relative_to(work)
+    def local(path, directory=-1):
+        if isinstance(path, int):
+            return True
+        path = Path(os.fsdecode(path))
+        if not path.is_absolute() and directory is not None and directory >= 0:
+            # shutil.rmtree uses unlinkat with a file descriptor for the
+            # containing directory. The driver may have changed cwd since.
+            if sys.platform == "darwin":
+                import fcntl
+
+                location = fcntl.fcntl(directory, fcntl.F_GETPATH, bytes(1024))
+                base = Path(os.fsdecode(location.split(b"\0", 1)[0]))
+            else:
+                base = Path(f"/proc/self/fd/{directory}").resolve(strict=True)
+            path = base / path
+        return path.resolve().is_relative_to(work)
 
     def audit(event, args):
         if event == "open":
@@ -128,7 +134,10 @@ def guard(work):
         elif event in {"os.rename", "os.symlink", "os.link"}:
             if all(local(p) for p in args[:2]):
                 return
-        elif event in {"os.remove", "os.mkdir", "os.rmdir", "os.chmod", "os.truncate"}:
+        elif event in {"os.remove", "os.rmdir", "os.mkdir", "os.chmod"}:
+            if local(args[0], args[-1]):
+                return
+        elif event == "os.truncate":
             if local(args[0]):
                 return
         elif event in {"socket.connect", "socket.getaddrinfo"}:
@@ -168,11 +177,27 @@ def worker(source, destination, port, adapter):
                 stream.write(line + "\n")
         temporary.replace(target)
 
-    # Only redirect the sink. Preserve the driver's independent callables,
+    # Redirect the sink. Preserve the driver's independent callables,
     # parameter generation, assertions, mutations and result encoding.
+    from replay_support import arguments
+
     golden._write = capture
+    arguments.bind(golden)
+    if port and adapter == "pytext":
+        from replay_support.text_math import bind_text
+
+        bind_text(golden)
+    if port and adapter == "cmath_fallback":
+        from replay_support.text_math import run_fallback
+
+        return run_fallback(golden)
+    if port and adapter.startswith("datetime_"):
+        from replay_support import datetime_calls
+
+        sys.modules["datetime_internals"] = datetime_calls
     if port and adapter in ("type_resolvers", "ufunc_calls"):
         import ctypes
+
         import legacy_resolver
 
         def clear_cache(ufunc):
@@ -225,6 +250,9 @@ def replay(source, port, out, name, timeout):
             TZ="UTC",
             NUMPY_SOURCE=str(ROOT / "third_party/numpy-2.5.3/numpy"),
         )
+        if name == "ufunc_fused":
+            # golden is imported here before the driver sets its feature mask.
+            env["NPY_DISABLE_CPU_FEATURES"] = "X86_V4 AVX512_ICL AVX512_SPR"
         if name.startswith(("arith_levels-", "arith_random-")):
             env["NPY_DISABLE_CPU_FEATURES"] = {
                 "base": "X86_V3 X86_V4 AVX512_ICL AVX512_SPR",
@@ -279,50 +307,70 @@ def short(value, limit=200):
     return text if len(text) <= limit else text[:limit] + "..."
 
 
+def rows(path, names):
+    """Resolve file-local indices before comparing the values they designate.
+
+    Resolver sweeps intern their results in the first record. Equal integers
+    can refer to different errors and one new error can renumber the entire
+    table. Dtype equality groups use the first spec in that group as its key.
+    """
+    outcomes = None
+    classes = {}
+    with gzip.open(path) as stream:
+        for line in stream:
+            row = json.loads(line)
+            if "outcomes" in row:
+                outcomes = [names.setdefault(v, len(names)) for v in row["outcomes"]]
+                row["outcomes"] = sorted(outcomes)
+            elif outcomes is not None:
+                row["r"] = [outcomes[i] for i in row["r"]]
+            if "class" in row and "spec" in row:
+                spec = (row["spec"], row.get("align", False))
+                row["class"] = classes.setdefault(row["class"], spec)
+            yield row
+
+
 def compare_topic(expected, observed, record):
     """Return one classification per recorded call, irrespective of execution order."""
     exact = collections.Counter()
     inputs = collections.defaultdict(collections.deque)
     extra = 0
-    with gzip.open(observed) as stream:
-        for line in stream:
-            row = json.loads(line)
-            if "op" in row and "args" in row:
-                inputs[input_key(row)].append(row)
-            else:
-                exact[dump(row)] += 1
+    names = {}
+    for row in rows(observed, names):
+        if "op" in row and "args" in row:
+            inputs[input_key(row)].append(row)
+        else:
+            exact[dump(row)] += 1
     counts = collections.Counter()
-    with gzip.open(expected) as stream:
-        for index, line in enumerate(stream):
-            old = json.loads(line)
-            change = {}
-            if "op" in old and "args" in old:
-                matches = inputs.get(input_key(old))
-                if matches:
-                    new = matches.popleft()
-                    kind = "match" if dump(old) == dump(new) else "different"
-                    if kind == "different":
-                        for key in sorted(old.keys() | new.keys()):
-                            if (
-                                key not in old
-                                or key not in new
-                                or dump(old[key]) != dump(new[key])
-                            ):
-                                change[key] = [short(old.get(key)), short(new.get(key))]
-                else:
-                    kind = "unmatched_input"
+    for index, old in enumerate(rows(expected, names)):
+        change = {}
+        if "op" in old and "args" in old:
+            matches = inputs.get(input_key(old))
+            if matches:
+                new = matches.popleft()
+                kind = "match" if dump(old) == dump(new) else "different"
+                if kind == "different":
+                    for key in sorted(old.keys() | new.keys()):
+                        if (
+                            key not in old
+                            or key not in new
+                            or dump(old[key]) != dump(new[key])
+                        ):
+                            change[key] = [short(old.get(key)), short(new.get(key))]
             else:
-                # Kernel records have independent schemas, sometimes compacted
-                # to checksums of whole vectors. Never count a match by index.
-                key = dump(old)
-                if exact[key]:
-                    exact[key] -= 1
-                    kind = "kernel_match"
-                else:
-                    kind = "kernel_difference"
-            counts[kind] += 1
-            if kind not in ("match", "kernel_match"):
-                record(index, kind, old.get("op", old.get("f")), change)
+                kind = "unmatched_input"
+        else:
+            # Kernel records have independent schemas, sometimes compacted
+            # to checksums of whole vectors. Never count a match by index.
+            key = dump(old)
+            if exact[key]:
+                exact[key] -= 1
+                kind = "kernel_match"
+            else:
+                kind = "kernel_difference"
+        counts[kind] += 1
+        if kind not in ("match", "kernel_match"):
+            record(index, kind, old.get("op", old.get("f")), change)
     extra += sum(map(len, inputs.values())) + sum(exact.values())
     if extra:
         counts["unpaired_outputs"] = extra

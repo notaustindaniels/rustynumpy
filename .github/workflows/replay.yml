@@ -31,9 +31,10 @@ jobs:
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
           . .venv/bin/activate
           python -m pip install pytest hypothesis
-          rustup toolchain install stable --profile minimal
+          rustup toolchain install stable --profile minimal --component clippy
+          cargo +stable clippy --no-deps --features as-numpy,replay -p rustynumpy-python -- -D warnings
           python tools/vendor_numpy.py --package numpy --output build/port/numpy
-          python tools/dev.py build --profile release --features as-numpy --package-dir build/port/numpy
+          python tools/dev.py build --profile release --features as-numpy,replay --package-dir build/port/numpy
           python tools/numpy_tests.py prepare --package numpy --directory build/port/numpy
       - name: Replay and compare recorded inputs and outputs
         run: python -u tools/replay_golden.py run --port build/port

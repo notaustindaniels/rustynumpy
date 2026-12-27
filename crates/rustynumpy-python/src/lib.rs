@@ -33,6 +33,8 @@ mod object_ops;
 mod overlap;
 mod products;
 mod random;
+#[cfg(feature = "replay")]
+mod replay;
 mod scalar;
 mod strings;
 mod testing;
@@ -75,6 +77,8 @@ fn native_module<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py
         "_rational_tests" => Some(testing::rational_tests(py)?),
         "_struct_ufunc_tests" => Some(testing::struct_ufunc_tests(py)?),
         "_operand_flag_tests" => Some(testing::operand_flag_tests(py)?),
+        #[cfg(feature = "replay")]
+        "_replay" => Some(replay::create(py)?),
         "_simd" => Some(testing::simd(py)?),
         _ => random::create(py, text)?,
     };

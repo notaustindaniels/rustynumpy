@@ -42,3 +42,21 @@ def test_kernel_rows_and_missing_outputs(tmp_path):
     result, log = compare(tmp_path, [a, a, b], [a])
     assert result == {"kernel_match": 1, "kernel_difference": 1, "unmatched_input": 1}
     assert [entry[0] for entry in log] == [1, 2]
+
+
+def test_independent_outcome_indices(tmp_path):
+    left = [{"outcomes": ["d d", "f f"]}, {"u": "abs", "r": [1, 0]}]
+    reordered = [{"outcomes": ["f f", "d d"]}, {"u": "abs", "r": [0, 1]}]
+    assert compare(tmp_path, left, reordered)[0] == {"kernel_match": 2}
+    # Identical indices by themselves do not imply identical outcomes.
+    changed = [reordered[0], left[1]]
+    result, _ = compare(tmp_path, left, changed)
+    assert result["kernel_difference"] == 1
+
+
+def test_dtype_equivalence_classes(tmp_path):
+    left = [{"spec": "i4", "class": 0}, {"spec": "i", "class": 0}]
+    right = [{"spec": "i4", "class": 1}, {"spec": "i", "class": 1}]
+    assert compare(tmp_path, left, right)[0] == {"kernel_match": 2}
+    result, _ = compare(tmp_path, left, [left[0], {"spec": "i", "class": 1}])
+    assert result["kernel_difference"] == 1
