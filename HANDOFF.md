@@ -40,8 +40,10 @@ from NumPy on purpose.
 **Speed.** On average 0.91 times the time that NumPy takes, and 0.96 on processors with AVX-512; the
 [README](README.md#speed) has the details.
 
-**Checks.** 2,751 tests of the Rust code, 643 recorded comparisons with NumPy, random programs in 29 areas, 241 programs
-that try to damage the memory, and Miri and the address sanitizer for the unsafe code. All of them pass.
+**Checks.** The Linux x86-64 checks passed, including 2,751 Rust tests, 643 recorded comparisons with NumPy,
+random programs in 29 areas, 241 memory tests, Miri and the address sanitizer. On Linux Arm64 with CPython 3.13
+the recorded comparisons found ten differences in the 0.1.0 wheel. Five concerned rounding in products and QR.
+The others involved an oversized range, complex infinity and signaling NaNs. See [Numbers](docs/DEVIATIONS.md#numbers).
 
 **Platform checks.** On 27 December 2026 both [CI](https://github.com/notaustindaniels/rustynumpy/actions/runs/52151662188)
 and [Other systems](https://github.com/notaustindaniels/rustynumpy/actions/runs/52152632759) passed on `86dfeb0`.
@@ -106,8 +108,9 @@ In the order in which I would do it:
 5. **Only if somebody needs it,** since each of these is a project of its own: the C API, without which SciPy, pandas
    and matplotlib cannot use these arrays; f2py; a `longdouble` that is longer than a `double`.
 
-Not tested so far: Macs with Intel processors, 32-bit systems, Linux with musl, Python without the GIL, and other
-versions of Python than 3.13 anywhere but on Linux with x86 processors.
+The [first release build](https://github.com/notaustindaniels/rustynumpy/actions/runs/52157042489) installed and
+checked all 12 wheels on their target systems. Outside Linux x86-64 the full NumPy suite has only run on Python
+3.13. Macs with Intel processors, 32-bit systems, Linux with musl and Python without the GIL remain untested.
 
 ### The other branch
 

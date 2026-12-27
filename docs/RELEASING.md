@@ -17,6 +17,10 @@ The workflow builds the Python source distribution once. All 12 wheels come
 from that archive. Each runner installs its wheel and runs
 [the installation checks](../tools/check_install.py) with Python's isolated
 mode. The tests exercise arrays, FFTs, random sampling and linear algebra.
+On Linux x86-64 with CPython 3.13 the workflow then installs NumPy 2.5.3 and
+runs the [recorded comparisons](../tests/differential/cases) against the
+installed wheel. This is the reference platform for these cases. See
+[platform differences](DEVIATIONS.md#numbers) when testing on Arm64.
 
 | Standard CPython | Platform | Wheel platform tag |
 | --- | --- | --- |

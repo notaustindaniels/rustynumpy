@@ -118,6 +118,13 @@ jobs:
         run: |
           python -m pip install --no-index --no-deps source/dist/*.whl
           python -I tools/check_install.py "$VERSION"
+      - name: Compare the installed wheel with NumPy on the reference platform
+        if: matrix.runner == 'ubuntu-24.04' && matrix.python.abi == 'cp313'
+        run: |
+          python -m pip install --only-binary=:all: numpy==2.5.3
+          # Keep intentionally oversized array requests within the test process.
+          ulimit -v 4194304
+          python tests/differential/compare.py cases
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: python-${{ matrix.runner }}-${{ matrix.python.abi }}

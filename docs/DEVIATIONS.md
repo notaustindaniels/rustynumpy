@@ -1,7 +1,7 @@
 # Differences from NumPy
 
-Behaviour is meant to be that of NumPy 2.5.3 on 64-bit Linux. What follows is different on
-purpose.
+The reference is NumPy 2.5.3 on Linux x86-64. This page covers intentional
+differences and cases where results depend on the platform.
 
 ## Left out
 
@@ -32,6 +32,17 @@ purpose.
   a single operation there, which rounds once instead of twice. So the results of NumPy's Fourier
   transforms, products and `einsum` can end in other digits than on x86 processors. The port
   calculates as on the latter.
+* **Signaling NaNs on Arm64.** For an array of 20 signaling `float32` NaNs
+  (bits `0x7fa00000`), `fmin` and `fmax` with 2 return 2 here. NumPy 2.5.3
+  returned NaNs on Linux Arm64 and Apple Silicon. Both packages returned 2
+  for quiet NaNs. On Linux Arm64, NumPy also warned about an invalid value
+  in `frexp` with the signaling NaNs. The port gave the same values silently.
+* **Complex infinity on Arm64.** For `a = np.array([complex(np.inf, 1)])`,
+  the real part of `np.correlate(a, [1])` is NaN here. NumPy can return
+  positive infinity for that part.
+* **Oversized ranges on Arm64.** Both packages reject `np.arange(2**63)`
+  with `ValueError`. The port reports "Maximum allowed size exceeded" and
+  NumPy on Arm64 can report "array is too big".
 * **Functions of complex numbers on Windows.** NumPy takes `exp`, `sin`, `sqrt` and others from
   Microsoft's C library, the port has its own ones. The last digits differ, and for numbers with
   infinities or NaN also the warnings and a few signs.

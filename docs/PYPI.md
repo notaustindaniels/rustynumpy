@@ -25,6 +25,8 @@ against NumPy's C API, including those in SciPy, pandas and Matplotlib, cannot
 use rustynumpy as a drop-in replacement. For supported data types you can
 exchange data through the buffer protocol, the array interface or DLPack.
 The package omits f2py and uses double precision for `longdouble`.
+On Arm64, some products round differently from NumPy. Operations on
+signaling NaNs or complex infinities can also give different results.
 
 See the [comparison with NumPy's test suite](https://github.com/notaustindaniels/rustynumpy/blob/main/docs/COMPATIBILITY.md)
 and the [documented differences](https://github.com/notaustindaniels/rustynumpy/blob/main/docs/DEVIATIONS.md).
