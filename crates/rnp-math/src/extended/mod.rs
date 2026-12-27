@@ -174,7 +174,12 @@ impl fmt::Display for LongDouble {
 }
 impl fmt::Debug for LongDouble {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt::Display::fmt(self, f)
+        let text = abi::print(*self, (Self::DECIMAL_DIGITS + 3) as i32, false);
+        f.write_str(&text)?;
+        if self.is_finite() && !text.contains(['.', 'e']) {
+            f.write_str(".0")?
+        }
+        Ok(())
     }
 }
 impl fmt::LowerExp for LongDouble {
@@ -451,6 +456,25 @@ impl Float for LongDouble {
 mod tests {
     use super::*;
     use crate::{cmath, real};
+
+    #[test]
+    fn extended_exceptions() {
+        use crate::fpstatus::{self, FpFlags};
+        type L = LongDouble;
+        fpstatus::clear();
+        assert!((L::ONE / L::ZERO).is_infinite());
+        assert_eq!(fpstatus::take(), FpFlags::DIVIDE_BY_ZERO);
+        assert!((L::ZERO / L::ZERO).is_nan());
+        assert_eq!(fpstatus::take(), FpFlags::INVALID);
+        assert!((L::MAX * L::TWO).is_infinite());
+        assert_eq!(fpstatus::take(), FpFlags::OVERFLOW);
+        assert!(L::MAX.to_f64().is_infinite());
+        assert_eq!(fpstatus::take(), FpFlags::OVERFLOW);
+        assert!(L::MAX.to_f32().is_infinite());
+        assert_eq!(fpstatus::take(), FpFlags::OVERFLOW);
+        assert_eq!(L::from_bits(1) / L::TWO, L::ZERO);
+        assert_eq!(fpstatus::take(), FpFlags::UNDERFLOW);
+    }
 
     #[test]
     fn native_precision() {

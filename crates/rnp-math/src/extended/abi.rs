@@ -187,14 +187,28 @@ macro_rules! arithmetic {
     }
 }
 
+// compiler_builtins also defines these symbols. Its software operations
+// return the correct values but do not update FPSR. Request the system
+// runtime's symbols on glibc so np.errstate sees the same flags as C.
+#[cfg(target_arch = "aarch64")]
+macro_rules! quad {
+    ($builtin:ident) => {
+        unsafe extern "C" {
+            #[cfg(all(target_env = "gnu", not(target_feature = "crt-static")))]
+            #[link_name = concat!(stringify!($builtin), "@GCC_3.0")]
+            fn $builtin();
+            #[cfg(any(not(target_env = "gnu"), target_feature = "crt-static"))]
+            fn $builtin();
+        }
+    };
+}
+
 #[cfg(target_arch = "aarch64")]
 macro_rules! arithmetic {
     ($name:ident,$op:literal,$builtin:ident) => {
         #[inline]
         pub(super) fn $name(x: Real, y: Real) -> Real {
-            unsafe extern "C" {
-                fn $builtin();
-            }
+            quad!($builtin);
             // SAFETY: libgcc implements these binary128 operations with
             // the same two-argument ABI as the long double libm functions.
             unsafe { real($builtin as *const (), x, y, Real::default()) }
@@ -228,7 +242,7 @@ macro_rules! narrow {
     ($name:ident,$t:ty,$op:literal,$builtin:ident,$reg:literal) => {
         #[inline]
         pub(super) fn $name(x:Real)->$t {
-            unsafe extern "C" {fn $builtin();}
+            quad!($builtin);
             let result:$t;
             // SAFETY: binary128 in Q0, scalar result in S0 or D0.
             unsafe{asm!("ldr q0,[{x}]", "blr {f}",x=in(reg) &x,f=in(reg) $builtin as *const (),

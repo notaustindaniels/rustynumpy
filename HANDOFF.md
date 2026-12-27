@@ -225,6 +225,13 @@ Run it by hand. `python tools/check_packages.py` checks versions and dependency 
 * Text-to-long-double readers now use a separate C locale and the target
   strtold ABI, preserving range warnings, hex input and extended precision.
   81 rnp-format tests passed on each Linux target.
+* Rust's bundled software operations for binary128 did not set the Arm
+  floating point status register. On glibc Arm64 use the versioned system
+  arithmetic and narrowing functions. New exception checks cover invalid,
+  divide by zero, underflow and overflow. All 25 rnp-math tests passed on
+  Linux Arm64 and 28 on Linux x86-64. The first full array probe on Arm64
+  also exposed a double-width store for a Python number in an extended
+  array operation. Fixing that and validating array storage come next.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching
