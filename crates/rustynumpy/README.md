@@ -3,6 +3,13 @@
 NumPy for Rust: n-dimensional arrays with the functions, dtypes, results and error messages of
 [NumPy](https://numpy.org) 2.5, in safe Rust and without Python.
 
+For the 0.1 release, add the following to `Cargo.toml` and use Rust 1.101 or newer.
+
+```toml
+[dependencies]
+rustynumpy = "0.1"
+```
+
 ```rust
 use rustynumpy as np;
 use rustynumpy::prelude::*;
@@ -119,8 +126,8 @@ The Rust types of elements have the same names as the dtypes: `np::float32` is `
 
 * `ndarray017`: conversions from and to the arrays of the crate `ndarray` without copying.
 * `num-complex04`, `half2`: the types of these crates as elements.
-
-It needs Rust 1.101 or newer.
+* `regex` enables `np::fromregex`.
+* `unstable-engine` exposes the underlying `rustynumpy-core` API, which can change in any release.
 
 ## Stability
 

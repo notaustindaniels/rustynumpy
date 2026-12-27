@@ -30,9 +30,9 @@ from NumPy on purpose.
 | System | NumPy's tests that pass |
 | --- | --- |
 | Linux, x86-64 (the same share with CPython 3.12, 3.13 and 3.14) | 95.68 % |
-| Linux, Arm | 95.65 % |
+| Linux, Arm | 95.66 % |
 | macOS, Apple's processors | 95.62 % |
-| Windows, x86-64 | 94.31 % |
+| Windows, x86-64 | 94.30 % |
 
 **Rust library.** It has 444 of the 498 public names of NumPy's main module, and all of `fft`, `random`, `strings` and
 `emath`. `tools/rust_names.py` lists what is missing. Most of that only makes sense in Python.
@@ -43,7 +43,19 @@ from NumPy on purpose.
 **Checks.** 2,751 tests of the Rust code, 643 recorded comparisons with NumPy, random programs in 29 areas, 241 programs
 that try to damage the memory, and Miri and the address sanitizer for the unsafe code. All of them pass.
 
-**Branches.** Everything is on `main`. It was written on `claude/gallant-cannon-xvb8m1`, which has the same content.
+**Platform checks.** On 27 December 2026 both [CI](https://github.com/notaustindaniels/rustynumpy/actions/runs/52151662188)
+and [Other systems](https://github.com/notaustindaniels/rustynumpy/actions/runs/52152632759) passed on `86dfeb0`.
+The second workflow ran the Rust and NumPy tests on Apple Silicon, Windows and Linux Arm with Python 3.13.
+On Linux x86-64 it built and installed wheels for Python 3.12 and 3.14 and checked a matrix inverse with each.
+The Linux x86-64 figure above comes from the larger memory budget described below. The other three figures
+come from this run and can vary slightly with the number of tests skipped.
+
+The complex reciprocal fix in `crates/rnp-linalg/src/blas/level3.rs` has now been tested on an Apple M1.
+In a release build the regression test `no_flags_without_a_reason` caught a spurious divide by zero with the old
+code and passed with the fix. To repeat it, run `cargo test --release -p rnp-linalg --test umath`.
+
+**Branches.** Work continues on `main`. At the handoff, `main` and `claude/gallant-cannon-xvb8m1` both pointed to
+`86dfeb0`.
 
 ## How to work on it
 
@@ -68,28 +80,30 @@ anything there: these rules are easy to break, and no compiler notices.
 `cargo check` does not find everything that a build of the extension does (constants in generic functions), and some
 errors only show with `--profile release`. So build both before a change counts as done.
 
-GitHub runs two workflows. `CI` starts with every push to `main` or by hand, and takes about 40 minutes of machine time
+GitHub runs three workflows. `CI` starts with every push to `main` or by hand, and takes about 40 minutes of machine time
 in all. `Other systems` has to be started by hand, under "Actions" on the page of the repository: it builds the package
 on a Mac, on Windows and on Linux with an Arm processor, and runs the tests of the Rust code and those of NumPy there.
 While a repository is private, GitHub charges for the minutes, and several times as much for those of a Mac.
+
+The third workflow, [Release](.github/workflows/release.yml), builds the Python source archive, wheels for
+four platforms and three Python versions, and the ten Rust crates. See [RELEASING.md](docs/RELEASING.md)
+for the registry setup and the manual publication steps.
 
 ## What is next
 
 In the order in which I would do it:
 
-1. **Run `Other systems` again.** The last correction for Macs, in `crates/rnp-linalg/src/blas/level3.rs`, has been
-   tested in an emulator only.
-2. **Publish it.** `cargo package` works for all crates, and maturin builds the wheels. Accounts at PyPI and crates.io
-   are needed, and a workflow that builds wheels for each system.
-3. **Replay the recorded calls of the other branch** (see below), and delete that branch then.
-4. **Functions that are slow in comparison on processors with AVX-512:** `tan`, `arcsin`, `arctan2`, `cbrt`, `expm1`,
+1. **Review the 0.1.0 artifacts and arrange publication.** Configure the two release environments and registry
+   accounts. Publishing requires a separate decision, an approved tag and a manual dispatch for each registry.
+2. **Replay the recorded calls of the other branch** (see below), and delete that branch then.
+3. **Functions that are slow in comparison on processors with AVX-512:** `tan`, `arcsin`, `arctan2`, `cbrt`, `expm1`,
    `log1p` and `power` take 5 to 30 times as long as NumPy, which has a library of Intel for them.
-5. **Weaknesses that NumPy has as well.** The bytes of an array that contains references can be changed through a
+4. **Weaknesses that NumPy has as well.** The bytes of an array that contains references can be changed through a
    `memoryview` or DLPack. An object array that contains itself is never released, since arrays do not take part in
    Python's search for cycles. `nditer` with buffers keeps references that it was given after an error. Python code that
    a ufunc made by `np.frompyfunc` calls can replace the element that it was given. In linear algebra, only the buffers
    for the matrices are checked: if there is no memory for the smaller work arrays, the process ends.
-6. **Only if somebody needs it,** since each of these is a project of its own: the C API, without which SciPy, pandas
+5. **Only if somebody needs it,** since each of these is a project of its own: the C API, without which SciPy, pandas
    and matplotlib cannot use these arrays; f2py; a `longdouble` that is longer than a `double`.
 
 Not tested so far: Macs with Intel processors, 32-bit systems, Linux with musl, Python without the GIL, and other

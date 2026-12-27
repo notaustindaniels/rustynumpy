@@ -5,7 +5,7 @@ build-backend = "maturin"
 [project]
 name = "rustynumpy"
 description = "NumPy with its compiled core written in Rust"
-readme = "README.md"
+readme = "docs/PYPI.md"
 requires-python = ">=3.12"
 # With those of the software whose algorithms the Rust code follows, see LICENSES.
 license = "BSD-3-Clause AND BSD-2-Clause AND MIT AND Zlib AND CC0-1.0 AND PSF-2.0"
@@ -32,6 +32,9 @@ dynamic = ["version"]
 
 [project.urls]
 Repository = "https://github.com/notaustindaniels/rustynumpy"
+Documentation = "https://github.com/notaustindaniels/rustynumpy#for-python"
+Compatibility = "https://github.com/notaustindaniels/rustynumpy/blob/main/docs/COMPATIBILITY.md"
+Issues = "https://github.com/notaustindaniels/rustynumpy/issues"
 
 # https://data-apis.org/array-api/latest/purpose_and_scope.html#how-to-adopt-this-api
 [project.entry-points.array_api]

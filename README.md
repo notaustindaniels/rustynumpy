@@ -5,6 +5,10 @@ Python package, and as a library for Rust programs.
 
 ## For Python
 
+Install a wheel from the [0.1 release](docs/RELEASING.md) with
+`python -m pip install rustynumpy` once it is published. To try the current checkout,
+follow [Building](#building). You can keep NumPy installed alongside it.
+
 ```python
 import rustynumpy as np
 
@@ -60,7 +64,7 @@ fn main() -> np::Result<()> {
 
 The crate has the functions of NumPy in safe Rust, with the same dtypes, results and error
 messages, and does not need Python. Its [README](crates/rustynumpy/README.md) shows how to
-say in Rust what one writes in Python. It is not on crates.io yet:
+use the 0.1 release. To follow the development branch, use this dependency instead.
 
 ```toml
 [dependencies]
@@ -96,6 +100,7 @@ python tools/dev.py python -c "import rustynumpy as np; print(np.arange(3))"
 [docs/EXTENSION.md](docs/EXTENSION.md) how the extension is written, and
 [docs/RUST_API.md](docs/RUST_API.md) how the Rust library is.
 [HANDOFF.md](HANDOFF.md) says what is done, what comes next, and why things are as they are.
+[RELEASING.md](docs/RELEASING.md) describes the release builds, checks and registry setup.
 
 ## Tests
 
