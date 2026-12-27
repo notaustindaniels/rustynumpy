@@ -147,7 +147,9 @@ Run it by hand. `python tools/check_packages.py` checks versions and dependency 
   pointers, multi-index positioning, copying, reset, allocated output and buffered
   external loops on both implementations. A broader SciPy run stopped inside
   test_more_barycentric_transforms. Qhull caches PyArray_DIMS across same-rank
-  resizes, so check the lifetime of that pointer next.
+  resizes. The port now updates that memory in place for a sole call. A C
+  regression test verifies repeated same-rank resizes. The previously crashing
+  test and all 189 others in scipy.spatial.tests.test_qhull passed.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

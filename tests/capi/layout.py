@@ -39,6 +39,7 @@ def check(binary, expected):
     run("multi_new", a)
     run("storage", a)
     run("iterator", a)
+    run("resize_shape", np.zeros((10, 3), dtype=np.intc))
     run("metadata", a, np.dtype("M8[15m]"), datetime.date(2024, 2, 29))
     assert m.index == 1 and next(m) == (1.0, 5.0)
     assert m.iters[1].index == 2

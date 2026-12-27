@@ -388,3 +388,19 @@ int iterator(PyObject *input) {
     Py_DECREF(output);
     return error;
 }
+
+// Same-rank ndarray.resize must update a cached PyArray_DIMS pointer.
+int resize_shape(PyArrayObject *a) {
+    npy_intp *shape = PyArray_DIMS(a), *strides = PyArray_STRIDES(a);
+    for (int i = 0; i < 8; i++) {
+        npy_intp dims[] = {2 * shape[0] + 1, shape[1] + 1};
+        PyArray_Dims requested = {dims, 2};
+        PyObject *r = PyArray_Resize(a, &requested, 0, NPY_CORDER);
+        if (!r) return 1;
+        Py_DECREF(r);
+        if (PyArray_DIMS(a) != shape || PyArray_STRIDES(a) != strides) return 2;
+        if (shape[0] != dims[0] || shape[1] != dims[1]) return 3;
+        if (strides[0] != dims[1] * (npy_intp)sizeof(int)) return 4;
+    }
+    return 0;
+}

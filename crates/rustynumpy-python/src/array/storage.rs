@@ -77,6 +77,26 @@ impl Axes {
         }
     }
 
+    /// NumPy keeps the dimensions and strides at the same address on a
+    /// same-rank resize. In particular scipy.spatial._qhull caches a shape
+    /// pointer while it grows the coplanar array. An outstanding Rust call
+    /// may instead still be using a snapshot of the old layout.
+    unsafe fn resized(self, array: *mut ArrayObject) {
+        // SAFETY: resize has exclusive access if there are no other
+        // active calls. Both blocks hold the same number of axes.
+        unsafe {
+            if self.ndim == (*array).nd as usize && !CALLS.others_are_running() {
+                if self.ndim != 0 {
+                    (*array)
+                        .dimensions
+                        .copy_from_nonoverlapping(self.block, 2 * self.ndim);
+                }
+            } else {
+                release_part(self.exchange(array));
+            }
+        }
+    }
+
     /// Gives them to an array object, and returns those it had before.
     ///
     /// # Safety
@@ -375,7 +395,7 @@ pub fn resize(array: &Arr<'_>, shape: &[isize], refcheck: bool) -> PyResult<()> 
     // SAFETY: the array has this layout now.
     unsafe {
         (*obj).flags = raw.flags.0 as _;
-        release_part(axes.exchange(obj));
+        axes.resized(obj);
     }
     Ok(())
 }
@@ -445,7 +465,7 @@ fn replace_memory(
         resize.describe(&mut raw);
         (*obj).data = raw.data;
         (*obj).flags = raw.flags.0 as _;
-        release_part(axes.exchange(obj));
+        axes.resized(obj);
         filled
     };
     set_capacity(array, new, size);
