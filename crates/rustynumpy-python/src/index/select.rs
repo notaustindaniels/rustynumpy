@@ -467,7 +467,9 @@ pub fn putmask<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>>
 
 /// The choices with a common dtype, that dtype, and the arrays that own the memory of the choices
 /// (`PyArray_ConvertToCommonType`).
-fn choices_of<'py>(choices: &Obj<'py>) -> PyResult<(Vec<RawArray>, DType, Vec<Arr<'py>>)> {
+pub(crate) fn choices_of<'py>(
+    choices: &Obj<'py>,
+) -> PyResult<(Vec<RawArray>, DType, Vec<Arr<'py>>)> {
     let count = sequence_len(choices)?;
     if count == 0 {
         return Err(PyValueError::new_err("0-length sequence."));

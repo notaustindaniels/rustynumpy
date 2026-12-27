@@ -202,3 +202,40 @@ PyObject *exchange_loop(PyObject *input) {
     Py_DECREF(f);
     return result;
 }
+
+PyObject *selection(PyObject *input) {
+    if (_import_array() < 0) return NULL;
+    PyArrayObject *a = (PyArrayObject *)input;
+    PyArrayObject *work = (PyArrayObject *)PyArray_NewCopy(a, NPY_FORTRANORDER);
+    PyObject *arg = NULL, *keys = NULL, *taken = NULL, *sum = NULL, *out = NULL;
+    PyObject *prod = NULL, *diagonal = NULL, *mean = NULL;
+    if (!work || PyArray_Sort(work, 0, NPY_STABLESORT) < 0) goto fail;
+    arg = PyArray_ArgMax(a, NPY_RAVEL_AXIS, NULL);
+    if (!arg || !PyArray_Check(arg)) goto fail;
+    keys = Py_BuildValue("[ii]", 2, 0);
+    if (!keys) goto fail;
+    taken = PyArray_TakeFrom(work, keys, 0, NULL, NPY_RAISE);
+    if (!taken) goto fail;
+    sum = PyArray_Sum(a, 1, NPY_DOUBLE, NULL);
+    if (!sum) goto fail;
+    mean = PyArray_Mean(a, NPY_RAVEL_AXIS, NPY_DOUBLE, NULL);
+    if (!mean) goto fail;
+    PyArrayObject *operands[] = {a, a};
+    prod = (PyObject *)PyArray_EinsteinSum("ij,ij->j", 2, operands, NULL,
+                                          NPY_KEEPORDER, NPY_SAFE_CASTING, NULL);
+    if (!prod) goto fail;
+    diagonal = PyArray_Diagonal(a, 0, 0, 1);
+    if (!diagonal) goto fail;
+    out = Py_BuildValue("(OOOOOOn)", arg, taken, sum, mean, prod, diagonal,
+                        PyArray_CountNonzero(a));
+fail:
+    Py_XDECREF(work);
+    Py_XDECREF(arg);
+    Py_XDECREF(keys);
+    Py_XDECREF(taken);
+    Py_XDECREF(sum);
+    Py_XDECREF(mean);
+    Py_XDECREF(prod);
+    Py_XDECREF(diagonal);
+    return out;
+}

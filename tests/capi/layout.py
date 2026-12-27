@@ -38,6 +38,14 @@ def check(binary, expected):
     run("multi_new", a)
     assert m.index == 1 and next(m) == (1.0, 5.0)
     assert m.iters[1].index == 2
+    probe.selection.argtypes = [ctypes.py_object]
+    probe.selection.restype = ctypes.py_object
+    arg, taken, total, mean, prod, diagonal, count = probe.selection(a)
+    assert arg.ndim == 0 and arg == 1
+    assert taken.tolist() == [[2, 5], [0, 3]]
+    assert total.tolist() == [7, 5, 3] and mean == 2.5
+    assert prod.tolist() == [5, 50]
+    assert diagonal.tolist() == [2, 4] and count == 5
     run("generic_loops")
     probe.exchange_loop.argtypes = [ctypes.py_object]
     probe.exchange_loop.restype = ctypes.py_object

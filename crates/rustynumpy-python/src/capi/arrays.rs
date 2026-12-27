@@ -51,7 +51,7 @@ impl Dimensions {
     }
 }
 
-fn requirements(flags: c_int) -> ctors::Requirements {
+pub(super) fn requirements(flags: c_int) -> ctors::Requirements {
     const SAME_KIND: c_int = 1 << 26;
     ctors::Requirements {
         flags: ArrayFlags(flags & !SAME_KIND),
