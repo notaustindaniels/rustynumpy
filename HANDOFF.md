@@ -469,6 +469,11 @@ See [the replay guide](docs/REPLAY.md).
 * [macOS 3566bf8](https://github.com/notaustindaniels/rustynumpy/actions/runs/52184134149)
   matched all 8,860 matplotlib passes, one XPASS, 29 expected failures and
   1,587 upstream skips.
+* The resolver driver resets a private dispatch table between probes. The
+  replay build now also clears its own cache, with readers protected
+  during reset. This changes no ordinary build. It removes the false warm
+  hits seen in over two thousand records. On the Mac 27 of 27,735
+  resolve_dtypes and random_resolve_dtypes rows still differ from Linux.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

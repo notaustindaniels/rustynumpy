@@ -207,19 +207,12 @@ def worker(source, destination, port, adapter):
 
         sys.modules["datetime_internals"] = datetime_calls
     if port and adapter in ("type_resolvers", "ufunc_calls"):
-        import ctypes
-
         import legacy_resolver
+        from numpy._rust import _replay
 
-        def clear_cache(ufunc):
-            # The port does not have NumPy's private identity-hash cache.
-            # Do not dereference this optional pointer if it is absent.
-            if ctypes.c_void_p.from_address(
-                id(ufunc) + legacy_resolver.DISPATCH_CACHE
-            ).value:
-                raise RuntimeError("unknown private ufunc cache layout")
-
-        legacy_resolver.forget = clear_cache
+        # The driver explicitly asks for a cold cache before each of these
+        # probes. The identity-hash table is private to the reference wheel.
+        legacy_resolver.forget = _replay.reset_dispatch_cache
     path, *args = dict(drivers(source))[adapter]
     sys.argv = [str(path), *args]
     if adapter in ("dtype", "dtype_fuzz"):

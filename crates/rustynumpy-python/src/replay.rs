@@ -226,6 +226,12 @@ fn simd_level(level: u8) -> PyResult<u8> {
     Ok(set_simd_level(level) as u8)
 }
 
+#[pyo3::pyfunction]
+fn reset_dispatch_cache(ufunc: &Bound<'_, crate::ufunc::PyUfunc>) {
+    use crate::ufunc::UfuncMethods;
+    ufunc.ufunc().reset_dispatch_cache();
+}
+
 pub fn create(py: Python<'_>) -> PyResult<Bound<'_, PyModule>> {
     let m = PyModule::new(py, full_name!("._rust._replay"))?;
     macro_rules! add {
@@ -244,6 +250,7 @@ pub fn create(py: Python<'_>) -> PyResult<Bound<'_, PyModule>> {
         ascii_strtod,
         complex_fallback,
         linear_algebra,
+        reset_dispatch_cache,
         simd_level
     );
     Ok(m)

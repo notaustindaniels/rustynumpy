@@ -398,7 +398,12 @@ impl fmt::Display for Tuple {
 
 /// Remembers which method earlier calls ended up with.
 #[derive(Default)]
-pub struct Cache(OnceMap<u128, usize>);
+pub struct Cache(
+    #[cfg(not(feature = "replay"))] OnceMap<u128, usize>,
+    // The recorded cold-cache probes explicitly reset a ufunc before a
+    // lookup. Use the same map, but guard its lifetime in the test build.
+    #[cfg(feature = "replay")] std::sync::RwLock<OnceMap<u128, usize>>,
+);
 
 /// Bits a class takes in a key.
 const CLASS_BITS: u32 = 8;
@@ -431,11 +436,36 @@ impl Cache {
 
     #[inline]
     fn get(&self, key: u128) -> Option<usize> {
-        self.0.get(&key).copied()
+        self.entries().get(&key).copied()
     }
 
     fn insert(&self, key: u128, position: usize) {
-        self.0.get_or_insert(key, position);
+        self.entries().get_or_insert(key, position);
+    }
+
+    #[cfg(not(feature = "replay"))]
+    #[inline]
+    fn entries(&self) -> &OnceMap<u128, usize> {
+        &self.0
+    }
+
+    #[cfg(feature = "replay")]
+    fn entries(&self) -> std::sync::RwLockReadGuard<'_, OnceMap<u128, usize>> {
+        self.0.read().unwrap_or_else(|error| error.into_inner())
+    }
+}
+
+#[cfg(feature = "replay")]
+impl Ufunc {
+    /// Start a new cold-cache experiment without invalidating any bound
+    /// method. Only immutable method positions are kept in the cache.
+    pub fn reset_dispatch_cache(&self) {
+        let mut map = self
+            .cache
+            .0
+            .write()
+            .unwrap_or_else(|error| error.into_inner());
+        *map = OnceMap::default();
     }
 }
 
