@@ -204,6 +204,12 @@ has the sequence of fixes and intermediate measurements. Use the latest run for 
   RSP and SP. Both NumPy and the port rejected recursive descriptors and
   recovered in main and worker threads on the Mac. Keep use-after-return
   detection enabled when rerunning the full sanitizer check.
+* The layout probe now checks which Python type each exposed type slot
+  denotes, including private scalar DTypes, and checks singleton addresses,
+  user-type count and the default casting rule. Slot contents and dtype
+  hooks matched the NumPy wheel locally. A separate declaration audit covered
+  259 array and 43 ufunc functions for parameter count and ABI widths.
+  This cannot establish pointer ownership or the behavior of untested callers.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

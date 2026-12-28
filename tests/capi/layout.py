@@ -20,6 +20,39 @@ from types import SimpleNamespace
 import numpy as np
 
 
+def type_slots(slots):
+    """Resolve data slots by identity without dereferencing unknown pointers."""
+    classes = {id(t): t.__name__ for t in vars(np).values() if isinstance(t, type)}
+    classes[id(type(np.dtype))] = type(np.dtype).__name__
+
+    # Include the Python scalar and abstract DTypes without public bindings.
+    def visit(base):
+        for child in base.__subclasses__():
+            classes[id(child)] = child.__name__
+            visit(child)
+
+    visit(np.dtype)
+    assert slots[9] == id(np.False_)
+    assert slots[9] + np.bool_.__basicsize__ == id(np.True_)
+    # 214 is a reserved, unready type. The C probe checks the default
+    # memory handler at 306 by installing and restoring a custom handler.
+    indices = [
+        2,
+        3,
+        5,
+        6,
+        8,
+        *range(10, 40),
+        *range(215, 219),
+        *range(320, 360),
+        *range(366, 369),
+    ]
+    names = [classes[slots[i]] for i in indices]
+    for index in (7, 292):  # NPY_NUMUSERTYPES and NPY_DEFAULT_ASSIGN_CASTING
+        names.append(str(ctypes.c_int.from_address(slots[index]).value))
+    return ",".join(names)
+
+
 def tables():
     """Slots are part of the ABI. Preserve holes as well as active entries."""
     m = np._core._multiarray_umath
@@ -34,6 +67,9 @@ def tables():
     # PyArray_ArrFuncs contains 47 pointer fields, counting the three
     # sort kinds individually. Compare all optional function masks.
     slots = (ctypes.c_void_p * 379).from_address(get_pointer(m._ARRAY_API, None))
+    result.append(type_slots(slots))
+    ufuncs = (ctypes.c_void_p * 49).from_address(get_pointer(m._UFUNC_API, None))
+    assert ufuncs[0] == id(np.ufunc)
     functions = ctypes.PYFUNCTYPE(ctypes.POINTER(ctypes.c_void_p), ctypes.py_object)(
         slots[365]
     )
