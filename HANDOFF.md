@@ -94,6 +94,15 @@ in all. `Other systems` has to be started by hand, under "Actions" on the page o
 on a Mac, on Windows and on Linux with an Arm processor, and runs the tests of the Rust code and those of NumPy there.
 While a repository is private, GitHub charges for the minutes, and several times as much for those of a Mac.
 
+When starting [CI](.github/workflows/ci.yml) by hand, set `reference` to compare
+against a fresh NumPy 2.5.3 wheel and `previous_port` to rebuild the state before
+the C interface (`d63aedc`). The latter runs both versions on the same host and
+checks every previous PASS and XPASS, without any exception list. Recheck the
+artifacts with
+`python tools/numpy_tests.py compare --preserve-passes --baseline OLD --outcomes NEW`.
+The previous and current files are both named `numpy-tests.json`, in
+`previous-outcomes` and `numpy-outcomes`, respectively.
+
 The third workflow, [Package checks](.github/workflows/release.yml), builds the Python
 source archive, tests twelve wheels on their target systems and verifies the ten Rust libraries.
 Run it by hand. `python tools/check_packages.py` checks versions and dependency pins locally.
@@ -239,6 +248,9 @@ has the sequence of fixes and intermediate measurements. Use the latest run for 
   to test the binary128 ABI as well. Both sides of the Arm Linux
   comparison use PyQt6 to supply the clipboard fixture. All other
   hosts still use PyQt5. The platform markers and workflow lint passed.
+* The comparison with the earlier port uses exact IDs. Its six unit
+  cases passed and a self-comparison of the fresh Linux results found
+  all 49,325 passes (including extra successes beyond the reference).
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

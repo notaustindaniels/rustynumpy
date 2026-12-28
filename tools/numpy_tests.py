@@ -167,6 +167,11 @@ def main():
         help="a file, a directory or the name of a file (default: everything)",
     )
     command.add_argument("--all", action="store_true", help="list the tests instead of the reasons")
+    command.add_argument(
+        "--preserve-passes",
+        action="store_true",
+        help="fail for any previous PASS or XPASS no longer passing, without exclusions",
+    )
     add_outcome_options(command)
 
     command = commands.add_parser("report", help="show how many tests pass in each file")
@@ -675,6 +680,8 @@ def show_progress(finished_files, total):
 def compare(options):
     baseline, results = Results.load(options.baseline), Results.load(options.outcomes)
     baseline.files = {file: baseline.files[file] for file in select(baseline.files, options.tests)}
+    if options.preserve_passes:
+        return preserve_passes(baseline, results)
     failures = [*baseline.failures(results), *baseline.new_failures(results)]
     if options.all:
         show_tests(failures)
@@ -692,6 +699,26 @@ def compare(options):
         print(f"... and {len(reasons) - 50} other reasons")
     print()
     show_totals(baseline, results)
+
+
+def preserve_passes(before, after):
+    """Compare two ports by exact ID, including cases marked as expected failures."""
+    passed = {
+        (file, test)
+        for file, tests in before.files.items()
+        for test, outcome in tests.items()
+        if test and outcome.passes
+    }
+    if not passed:
+        raise ValueError("no passing tests in previous results")
+    lost = []
+    for file, test in sorted(passed):
+        actual = after.outcome(file, test)
+        if not actual.passes:
+            lost.append((file, test, actual))
+    show_tests(lost)
+    print(f"{len(passed)} previous passes, {len(lost)} lost")
+    return bool(lost)
 
 
 def left_out(file, test):
