@@ -282,6 +282,12 @@ has the sequence of fixes and intermediate measurements. Use the latest run for 
   operands of indexed fminl and fmaxl. On x86-64 check the first stage
   of the eight-way extrema reduction. The x86 dataset job also saw HTTP
   503 responses in SciPy's upstream fixture on both sides.
+* Applied the Arm narrow unsigned and indexed binary128 fixes. The x87
+  reduction now reverses arguments within the eight accumulators only,
+  preserving the merge and tail order. Reconstructing this tree matched
+  all 4,403 zero-valued extended reductions in the recorded cases. Check
+  the wider set of casts on both Linux hosts, including signed fractions,
+  NaNs and values around the limits of both 32-bit integer types.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

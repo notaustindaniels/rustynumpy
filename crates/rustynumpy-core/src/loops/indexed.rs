@@ -117,7 +117,13 @@ fn indexed_extremum<T: Float, const MAX: bool, const IGNORE_NAN: bool, const NEO
             return if a.is_nan() == IGNORE_NAN { b } else { a };
         }
     }
-    single_extremum::<T, MAX, IGNORE_NAN>(a, b)
+    // The Arm wheel passes the new value first to fmaxl/fminl in
+    // indexed loops. The order is observable for signed zero ties.
+    if cfg!(target_arch = "aarch64") && IGNORE_NAN && size_of::<T>() > 8 {
+        single_extremum::<T, MAX, IGNORE_NAN>(b, a)
+    } else {
+        single_extremum::<T, MAX, IGNORE_NAN>(a, b)
+    }
 }
 
 fn complex_numbers<T: Float>(ufunc: &str) -> Option<Kernel> {

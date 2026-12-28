@@ -12,7 +12,21 @@ def edge_cases():
     # Include each side of the signed short boundary. On x87 even the
     # casts to one-byte types can signal invalid at this boundary.
     for code in "bBhH":
-        for value in (-65504, -32769, -32768.5, -1, 32767.5, 32768, 65504, np.inf):
+        for value in (
+            -(2**32),
+            -65504,
+            -32769,
+            -32768.5,
+            -1,
+            -0.75,
+            32767.5,
+            32768,
+            65504,
+            2**31 + 1,
+            2**32 + 1,
+            np.inf,
+            np.nan,
+        ):
             source = np.array([value], dtype=np.longdouble)
             with np.errstate(invalid="ignore"):
                 narrowed = int(source.astype(code)[0])

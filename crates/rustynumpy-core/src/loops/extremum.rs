@@ -426,8 +426,10 @@ fn reduce_strided<T: Float, const MAX: bool, const IGNORE_NAN: bool>(
     for i in (8..whole).step_by(8) {
         for k in 0..8 {
             let x = items.get(i + k);
-            // See `exchanged`.
-            m[k] = if IGNORE_NAN && size_of::<T>() <= 8 && cfg!(target_arch = "x86_64") {
+            // The x86 compiler also reverses the operands in the
+            // eight independent fmaxl/fminl accumulators. The merge
+            // and the scalar tail below keep their original order.
+            m[k] = if IGNORE_NAN && cfg!(target_arch = "x86_64") {
                 op(x, m[k])
             } else {
                 op(m[k], x)

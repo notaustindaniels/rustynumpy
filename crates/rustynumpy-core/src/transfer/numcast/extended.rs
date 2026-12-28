@@ -31,10 +31,10 @@ real_sources! {
 
 cast! {
     L => Bool: |x| Bool((x != L::ZERO) as u8);
-    L => i8: |x| signed(x,NARROW_BITS) as i8;
-    L => u8: |x| signed(x,NARROW_BITS) as u8;
-    L => i16: |x| signed(x,NARROW_BITS) as i16;
-    L => u16: |x| signed(x,32) as u16;
+    L => i8: |x| signed(x, NARROW_BITS) as i8;
+    L => u8: |x| narrow_unsigned(x, 16) as u8;
+    L => i16: |x| signed(x, NARROW_BITS) as i16;
+    L => u16: |x| narrow_unsigned(x, 32) as u16;
     L => i32: |x| signed(x,32) as i32;
     L => u32: |x| unsigned(x,32) as u32;
     L => i64: |x| signed(x,64) as i64;
@@ -61,6 +61,17 @@ real_part! {
 // intermediate. The invalid flag and integer-indefinite result depend on
 // that width. Unsigned shorts still go through a signed 32-bit conversion.
 const NARROW_BITS: u32 = if cfg!(target_arch = "x86_64") { 16 } else { 32 };
+
+// GCC on Arm uses the unsigned binary128-to-u32 helper for both
+// unsigned widths. Negative integers signal invalid and saturate to zero.
+// x87 has no direct unsigned conversion and narrows a signed result.
+fn narrow_unsigned(x: L, x87_bits: u32) -> i128 {
+    if cfg!(target_arch = "x86_64") {
+        signed(x, x87_bits)
+    } else {
+        unsigned(x, 32)
+    }
+}
 
 fn signed(x: L, bits: u32) -> i128 {
     let limit = 1i128 << (bits - 1);
