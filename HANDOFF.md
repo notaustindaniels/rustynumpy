@@ -57,8 +57,8 @@ from NumPy on purpose.
 passed on `fb274c2`. The Linux run included 2,769 Rust tests, 670 differential
 cases, 248 memory tests, Miri and AddressSanitizer. The native build in a
 separate environment without the NumPy wheel passed 49,323 of 51,478
-same-host checks including 971 f2py tests. [Other systems](https://github.com/notaustindaniels/rustynumpy/actions/runs/52216956633)
-passed on `bc5deee`. Compared with the pre-C-API port, macOS gained 207
+same-host checks including 971 f2py tests. [Other systems](https://github.com/notaustindaniels/rustynumpy/actions/runs/52227974814)
+passed on `fb274c2`. Compared with the pre-C-API port, macOS gained 207
 passes and Windows gained 121 with none lost. Arm Linux gained 1,098, with
 the nine collection changes described below.
 The [package checks](https://github.com/notaustindaniels/rustynumpy/actions/runs/52218854993)
@@ -446,6 +446,16 @@ has the sequence of fixes and intermediate measurements. Use the latest run for 
   `test_other_signal_before_sigint` with `show` timed out in a child
   process here after passing with NumPy. Both implementations have
   produced XPASS and XFAIL on this test. Keep all observed outcomes.
+* [Other systems](https://github.com/notaustindaniels/rustynumpy/actions/runs/52227974814)
+  passed at `fb274c2`. The [extended hosted Mac](https://github.com/notaustindaniels/rustynumpy/actions/runs/52227946996)
+  still lost the XPASS on SciPy's seven-tap filter over five columns
+  and the matplotlib macOS signal case. Both upstream xfail markers
+  remain intact. The [ordinary hosted Mac](https://github.com/notaustindaniels/rustynumpy/actions/runs/52227950826)
+  also lost the signal XPASS. Use `--repeat-pairs 4` with `--group`
+  for diagnosis on one machine. Alternate which implementation runs
+  first and retain all four comparisons and the within-build variation.
+  No vote or later success can override a discrepancy. The 28 checks
+  of the comparison tool, Ruff and actionlint passed locally.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

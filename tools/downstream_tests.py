@@ -17,8 +17,11 @@ environment containing the consumer wheels must then have no NumPy.
 diagnostic run to one group, e.g. scipy.linalg or pandas.tests.frame.
 By default each group runs in its own process and temporary directory.
 --single-session runs the same targets together in one pytest invocation
-per package and implementation. An interrupted run leaves a journal. Only tests with recorded results are omitted on
-recovery after a fatal signal. The crash itself is always a result.
+per package and implementation. --repeat-pairs N runs N independent pairs,
+alternating which side goes first. All comparisons must agree, including
+across repetitions of the same build. An interrupted run leaves a journal.
+Only tests with recorded results are omitted on recovery after a fatal
+signal. The crash itself is always a result.
 """
 
 import argparse
@@ -621,6 +624,60 @@ def compare(root, names):
     return failed
 
 
+def trials(root, count):
+    for index in range(count):
+        folder = root if count == 1 else root / f"trial-{index + 1}"
+        order = IMPLEMENTATIONS[::-1] if index % 2 else IMPLEMENTATIONS
+        yield folder, order
+
+
+def compare_trials(root, names, count):
+    """Report all pairs, including losses on the first or last trial.
+
+    A single pair can also conceal a change on both sides. Report these
+    separately so we can distinguish an unstable reference from a stable
+    discrepancy. Never replace a result with a later one.
+    """
+    if count == 1:
+        return compare(root, names)
+    results = list(trials(root, count))
+    failed = False
+    for folder, order in results:
+        print(folder.name, *order)
+        failed |= compare(folder, names)
+
+    unstable = []
+    for name in names:
+        for side in IMPLEMENTATIONS:
+            reports = [folder / side / (name + ".json") for folder, _ in results]
+            if not all(p.exists() for p in reports):
+                # Already reported by compare(). Other groups can still be checked.
+                failed = True
+                continue
+            rows = []
+            for path in reports:
+                report = json.loads(path.read_text())
+                identity = (
+                    report["environment"],
+                    report["targets"],
+                    report["numpy_sha256"],
+                )
+                if not rows:
+                    first = identity
+                elif identity != first:
+                    raise SystemExit(f"Changed environment, targets or build: {path}")
+                rows.append(report["tests"])
+            for key in sorted(set().union(*rows)):
+                statuses = [r.get(key, ("missing",))[0] for r in rows]
+                if len(set(statuses)) > 1:
+                    print("Variable outcome:", side, key, *statuses)
+                    unstable.append(
+                        {"group": name, "side": side, "id": key, "outcomes": statuses}
+                    )
+    (root / "variation.json").write_text(json.dumps(unstable, indent=2) + "\n")
+    return failed or bool(unstable)
+
+
 def main():
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -635,6 +692,13 @@ def main():
     )
     parser.add_argument("--output", type=Path)
     parser.add_argument("--which", choices=(*IMPLEMENTATIONS, "both"), default="both")
+    parser.add_argument(
+        "--repeat-pairs",
+        type=int,
+        default=1,
+        metavar="N",
+        help="repeat both builds in alternating order, retaining and checking every pair",
+    )
     scope = parser.add_mutually_exclusive_group()
     scope.add_argument(
         "--group", action="append", help="exact component name for a diagnostic run"
@@ -654,6 +718,10 @@ def main():
         "--list", action="store_true", help="list the available groups and exit"
     )
     args = parser.parse_args()
+    if args.repeat_pairs < 1:
+        parser.error("--repeat-pairs requires a positive integer")
+    if args.repeat_pairs > 1 and args.which != "both":
+        parser.error("repeating pairs requires --which both")
     packages = args.packages or PACKAGES
     if not set(packages) <= set(PACKAGES):
         parser.error(f"supported packages: {', '.join(PACKAGES)}")
@@ -670,9 +738,11 @@ def main():
         print(*groups, sep="\n")
         return False
     default = OUTPUT.with_name("downstream-session") if args.single_session else OUTPUT
+    if args.repeat_pairs > 1:
+        default = default.with_name(default.name + "-repeated")
     root = (args.output or default).resolve()
     if args.action == "compare":
-        return compare(root, groups)
+        return compare_trials(root, groups, args.repeat_pairs)
     if args.which != "reference" and (
         not args.port or not (args.port / "numpy/__init__.py").is_file()
     ):
@@ -685,9 +755,10 @@ def main():
             parser.error("--reference must be the parent of the NumPy wheel package")
         # Only the coordinator reads the reference RECORD for both workers.
         sys.path.insert(0, str(reference))
-    failure = False
     wheels = {pkg: wheel_code(pkg) for pkg in ("numpy", *packages)}
-    for side in IMPLEMENTATIONS if args.which == "both" else [args.which]:
+
+    def run_side(folder, side):
+        failure = False
         port = args.port.resolve() if side == "port" else None
         source = (port or reference or next(iter(groups.values()))[0]) / "numpy"
         digest = implementation_hash(source)
@@ -696,7 +767,7 @@ def main():
             if pkg == "mpl_toolkits":
                 pkg = "matplotlib"
             failure |= run_group(
-                root / side,
+                folder / side,
                 name,
                 site,
                 targets,
@@ -711,7 +782,16 @@ def main():
         for pkg, original in wheels.items():
             if wheel_code(pkg) != original:
                 raise RuntimeError(f"{pkg} wheel changed during the run")
-    return compare(root, groups) if args.which == "both" else failure
+        return failure
+
+    if args.which != "both":
+        return run_side(root, args.which)
+    failed = False
+    for folder, order in trials(root, args.repeat_pairs):
+        for side in order:
+            failed |= run_side(folder, side)
+    failed |= compare_trials(root, groups, args.repeat_pairs)
+    return failed
 
 
 if __name__ == "__main__":

@@ -270,6 +270,25 @@ report. For a full result, use one build on each side. The comparison checks the
 Python environment, collected targets and SHA-256 of the implementation files
 so that mixing results from different builds cannot give a clean check.
 
+## Checking whether a result repeats
+
+To diagnose a result that varies between runs, use a fixed number of pairs
+in fresh processes on one host. For example, run these commands in the
+isolated environment described above.
+
+```sh
+python tools/downstream_tests.py run scipy --group scipy.signal --reference build/reference --port build/port --repeat-pairs 4
+python tools/downstream_tests.py compare scipy --group scipy.signal --repeat-pairs 4
+```
+
+The first and third pairs run the wheel first. The other two run the port
+first. Each pair has a separate directory under `build/downstream-repeated`
+with the normal logs and `differences.json`. The top-level `variation.json`
+also lists changes from one run of the same implementation to another.
+A difference between builds or a change within either build fails the check,
+even if a later pair matches. In the workflow, select one package and
+`group`, then set `repeat_component` to run the four pairs on a single host.
+
 ## Sparse optimizer diagnostics
 
 The SciPy optimizer suite includes two versions of the same linear program

@@ -259,3 +259,67 @@ def test_single_session_keeps_component_targets(
     assert list(runner.test_groups(package, single_session=True)) == [
         (f"{package}.all", (site, normal))
     ]
+
+
+def test_trials_order(tmp_path):
+    assert list(runner.trials(tmp_path, 1)) == [(tmp_path, ("reference", "port"))]
+    assert list(runner.trials(tmp_path, 4)) == [
+        (tmp_path / "trial-1", ("reference", "port")),
+        (tmp_path / "trial-2", ("port", "reference")),
+        (tmp_path / "trial-3", ("reference", "port")),
+        (tmp_path / "trial-4", ("port", "reference")),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("initial", "later", "variation", "must_fail"),
+    [
+        (("xpassed", "xpassed"), ("xpassed", "xpassed"), [], False),
+        (("xpassed", "xfailed"), ("xpassed", "xpassed"), ["port"], True),
+        (("xpassed", "xfailed"), ("xpassed", "xfailed"), [], True),
+        (("xfailed", "xpassed"), ("xpassed", "xpassed"), ["reference"], True),
+        (
+            ("xfailed", "xfailed"),
+            ("xpassed", "xpassed"),
+            list(runner.IMPLEMENTATIONS),
+            True,
+        ),
+        (("passed", "passed"), (None, None), list(runner.IMPLEMENTATIONS), True),
+    ],
+)
+def test_repeat_pairs_preserves_each_comparison(
+    tmp_path, initial, later, variation, must_fail
+):
+    for index, outcomes in enumerate((initial, later), 1):
+        for side, status in zip(runner.IMPLEMENTATIONS, outcomes):
+            folder = tmp_path / f"trial-{index}" / side
+            folder.mkdir(parents=True)
+            tests = {"ordinary": ["passed", None]}
+            if status:
+                tests["suspect"] = [status, None]
+            report = {
+                "group": "pkg",
+                "tests": tests,
+                "environment": {},
+                "targets": ["pkg"],
+                "numpy_sha256": side,
+                "implementation": side,
+            }
+            (folder / "pkg.json").write_text(json.dumps(report))
+    assert runner.compare_trials(tmp_path, ["pkg"], 2) is must_fail
+    for index, outcomes in enumerate((initial, later), 1):
+        directory = tmp_path / f"trial-{index}"
+        diff = json.loads((directory / "differences.json").read_text())
+        assert len(diff) == int(outcomes[0] != outcomes[1])
+    changes = json.loads((tmp_path / "variation.json").read_text())
+    assert [entry["side"] for entry in changes] == variation
+    for entry in changes:
+        side = runner.IMPLEMENTATIONS.index(entry["side"])
+        assert entry["id"] == "suspect"
+        assert entry["outcomes"] == [initial[side], later[side] or "missing"]
+    latest = tmp_path / "trial-2" / "reference" / "pkg.json"
+    report = json.loads(latest.read_text())
+    report["numpy_sha256"] = "different"
+    latest.write_text(json.dumps(report))
+    with pytest.raises(SystemExit, match="Changed environment, targets or build"):
+        runner.compare_trials(tmp_path, ["pkg"], 2)
