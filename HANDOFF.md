@@ -277,6 +277,12 @@ has the sequence of fixes and intermediate measurements. Use the latest run for 
   to determine the output width or reject the cast. Keep weak scalar types
   for normal promotion and casting rules. Four small differential cases
   now cover these inputs and repeated index arrays.
+* In the random resolver replay, 23 rows and the dictionary of outcomes
+  differed because a record with several fields gained an extra exception.
+  NumPy's structured cast resolver rejects it without setting one. Preserve
+  this distinction for nested records while passing through a real single
+  field exception. The wheel on this Mac showed the same behavior for
+  string and datetime casts. Added checks for all four parametric targets.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching
