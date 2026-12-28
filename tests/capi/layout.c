@@ -1371,3 +1371,4 @@ int compare_records(PyArrayObject *records) {
 
 #include "loop_checks.h"
 #include "memory_checks.h"
+#include "conversion_checks.h"

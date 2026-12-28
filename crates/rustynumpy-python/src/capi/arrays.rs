@@ -617,23 +617,57 @@ unsafe extern "C" fn ravel(obj: Object, layout: c_int) -> Object {
 }
 unsafe extern "C" fn converter(obj: Object, out: *mut Object) -> c_int {
     boundary(0, |py| {
-        let arr = ctors::ensure_array(&object(py, obj)?)?;
+        // SAFETY: the converter receives a writable output slot, which is
+        // set to NULL when the conversion fails.
+        unsafe { out.write(null_mut()) };
+        let obj = object(py, obj)?;
+        // PyArray_Converter preserves existing arrays, including subclasses
+        // and non-contiguous views. For other inputs PyArray_FROM_OF asks
+        // for writable, aligned storage in C order.
+        let result = match obj.cast::<PyArray>() {
+            Ok(a) => a.clone(),
+            Err(_) => ctors::check_from_any(
+                &obj,
+                &ctors::Wanted::ANYTHING,
+                0,
+                rustynumpy_core::dims::MAXDIMS,
+                ArrayFlags::CARRAY.into(),
+            )?,
+        };
+        // SAFETY: on success the converter returns a new reference.
         unsafe {
-            out.write(arr.into_ptr());
+            out.write(result.into_ptr());
         }
         Ok(1)
     })
 }
 unsafe extern "C" fn intp_sequence(obj: Object, out: *mut isize, max: c_int) -> c_int {
+    use crate::support::convert::{dimension, sequence_items, single_dimension};
     boundary(-1, |py| {
-        let sequence = object(py, obj)?;
-        let n = sequence.len()?;
-        for i in 0..n.min(max.max(0) as usize) {
-            unsafe {
-                out.add(i).write(int_arg(&sequence.get_item(i)?)?);
+        let obj = object(py, obj)?;
+        let capacity = max.max(0) as usize;
+        if let Some(items) = sequence_items(&obj) {
+            // The return value counts the whole sequence. Only convert the
+            // prefix that fits, even when the sequence exceeds MAXDIMS.
+            let n = items.len();
+            for i in 0..n.min(capacity) {
+                // A preceding __index__ may have changed the original list.
+                let item = items.get(i).ok_or_else(|| {
+                    pyo3::exceptions::PyIndexError::new_err("list index out of range")
+                })?;
+                let value = dimension(&item)?;
+                // SAFETY: the caller provides space for max values.
+                unsafe { out.add(i).write(value) };
             }
+            Ok(n as c_int)
+        } else {
+            let value = single_dimension(&obj)?;
+            if capacity > 0 {
+                // SAFETY: the first element fits.
+                unsafe { out.write(value) };
+            }
+            Ok(1)
         }
-        Ok(n as c_int)
     })
 }
 unsafe extern "C" fn descr_converter(obj: Object, out: *mut Object) -> c_int {
@@ -857,7 +891,12 @@ unsafe extern "C" fn axis(obj: Object, out: *mut c_int) -> c_int {
         let value = if obj.is_null() || object(py, obj)?.is_none() {
             c_int::MIN
         } else {
-            c_int_arg(&object(py, obj)?)?
+            // The NumPy converter stores -1 even if conversion fails.
+            unsafe { out.write(-1) };
+            crate::support::convert::c_int_arg_or(
+                &object(py, obj)?,
+                "an integer is required for the axis",
+            )?
         };
         unsafe {
             out.write(value);
@@ -912,10 +951,8 @@ unsafe extern "C" fn arange_obj(start: Object, stop: Object, step: Object, dt: O
 }
 unsafe extern "C" fn casting_converter(obj: Object, out: *mut c_int) -> c_int {
     boundary(0, |py| {
-        let value = crate::support::convert::casting_arg_same_value(
-            Some(&object(py, obj)?),
-            Casting::SameKind,
-        )?;
+        let value =
+            crate::support::convert::casting_arg(Some(&object(py, obj)?), Casting::SameKind)?;
         unsafe {
             out.write(value as c_int);
         }

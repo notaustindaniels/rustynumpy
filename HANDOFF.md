@@ -33,8 +33,8 @@ supports an isolated run in which each worker sees only its own NumPy.
 Keep checking these results on the latest changes. The C interface has
 limits for other callers listed in [DEVIATIONS.md](docs/DEVIATIONS.md).
 
-**Python package.** In [the compiler-enabled comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52193509053)
-on Linux x86-64, 49,319 of 51,475 tests that pass with NumPy also pass here (95.81 %).
+**Python package.** In [the compiler-enabled comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52203191080)
+on Linux x86-64, 49,323 of 51,478 tests that pass with NumPy also pass here (95.81 %).
 This includes all 971 f2py tests that pass with NumPy. The others are about what
 is left out on purpose, nearly all of them (2,148) about a private module with NumPy's vector instructions.
 [COMPATIBILITY.md](docs/COMPATIBILITY.md) lists them by file, and [DEVIATIONS.md](docs/DEVIATIONS.md) says what differs
@@ -53,13 +53,17 @@ from NumPy on purpose.
 **Speed.** On average 0.91 times the time that NumPy takes, and 0.96 on processors with AVX-512; the
 [README](README.md#speed) has the details.
 
-**Platform checks.** [CI](https://github.com/notaustindaniels/rustynumpy/actions/runs/52193509053)
-and [Other systems](https://github.com/notaustindaniels/rustynumpy/actions/runs/52193522188)
-passed on `31c6fa2`. The Linux run included 2,762 Rust tests, 643 differential
-checks, 243 memory tests, Miri and AddressSanitizer. The other systems use
-the saved Linux baseline. The [package checks](https://github.com/notaustindaniels/rustynumpy/actions/runs/52197031818)
+**Platform checks.** [CI](https://github.com/notaustindaniels/rustynumpy/actions/runs/52203191080)
+passed on `5484069`. The Linux run included 2,767 Rust tests, 670 differential
+cases, 246 memory tests, Miri and AddressSanitizer. The native build in a
+separate environment without the NumPy wheel passed 49,320 of 51,475
+same-host checks including 971 f2py tests. [Other systems](https://github.com/notaustindaniels/rustynumpy/actions/runs/52200134646)
+passed on `20551a4`. Compared with the pre-C-API port, macOS gained 207
+passes and Windows gained 120 with none lost. Arm Linux gained 1,098, with
+the nine collection changes described below.
+The [package checks](https://github.com/notaustindaniels/rustynumpy/actions/runs/52199955154)
 passed for the source distribution, all twelve native wheels and ten crates
-on `52361c7`.
+on `26c4ac2`.
 
 **Branches.** C interface work started from `main` at `d63aedc` on `capi/compatibility`.
 The package workflow now only builds and checks packages. Do not create releases or tags,
@@ -96,8 +100,8 @@ against a fresh NumPy 2.5.3 wheel and `previous_port` to rebuild the state befor
 the C interface (`d63aedc`). The latter runs both ports and the wheel on the same host.
 Keep both comparisons. The two-way command
 `python tools/numpy_tests.py compare --preserve-passes --baseline OLD --outcomes NEW`
-strictly reports lost passes. The [Linux comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52196596534)
-found 1,098 new passes and nine old ones that no longer pass. The earlier
+strictly reports lost passes. The [Linux comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52203191080)
+found 1,099 new passes and nine old ones that no longer pass. The earlier
 8-byte long double made upstream collect three extra safe casts in matmul,
 run four tests that NumPy skips and pass two tests that NumPy marks as
 strict expected failures. Both the port and NumPy now use 16 bytes there.
@@ -136,7 +140,7 @@ See [the replay guide](docs/REPLAY.md).
 
 ### C interface checkpoints
 
-The [earlier log](https://github.com/notaustindaniels/rustynumpy/blob/9944a5f/HANDOFF.md#c-interface-checkpoints)
+The [earlier log](https://github.com/notaustindaniels/rustynumpy/blob/4f83877/HANDOFF.md#c-interface-checkpoints)
 has the sequence of fixes and intermediate measurements. Use the latest run for comparisons.
 
 * The implementation lives in `crates/rustynumpy-python/src/capi.rs` and
@@ -169,118 +173,36 @@ has the sequence of fixes and intermediate measurements. Use the latest run for 
   Keep the safety checks against invalid field layouts. The byte comparisons
   include private kernel results and still differ. The original NumPy wheel
   itself differs on some warnings. Always retain both reports.
-* The latest runtime is `b46c4fd`. Check the comparison reports for this
-  revision as well as the earlier matched runs. The `extended` input runs
-  additional dependencies including Arrow, NumExpr and vector graphics
-  converters. Keep its results separate from the ordinary wheels run.
-* The Apple M1 itself matched all 87,917 SciPy passes and 21 XPASS
-  outcomes on `31c6fa2`, with no shared failures. On Linux the
-  [binary probe](https://github.com/notaustindaniels/rustynumpy/actions/runs/52199121387)
-  passed both header builds and an isolated scipy.odr comparison on
-  `b46c4fd`, including the oversized dictionary header.
-* `python tools/vendor_numpy.py --check` passed on the checkout. CI now runs
-  it before testing the Python package. Regenerate from the tool if this
-  fails. The isolated Linux runs also matched 8,836 matplotlib passes on
-  [x86-64](https://github.com/notaustindaniels/rustynumpy/actions/runs/52198200975)
-  and [Arm64](https://github.com/notaustindaniels/rustynumpy/actions/runs/52198017970).
-* The [first native NumPy comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52198857333/job/161415733000)
-  recorded all 179 wheel test files. After pip uninstalled the wheel,
-  `find_spec("numpy")` still saw a package. Retain the strict check and
-  use a fresh virtual environment with the same pinned test tools. Rebuild
-  the development entry points with that interpreter before the port run.
-* Isolated pandas ran all 202,015 Arm64 Linux passes with both
-  implementations, then the path check failed in pandas.tests.io.
-  During collection, pandas' legacy storage helper pops the script
-  directory from sys.path. Keep that directory in position zero as in
-  a normal Python invocation. The real helper now preserves the chosen
-  NumPy on both sides locally. Do not relax either isolation check.
-  The `as-numpy` build without a wheel also passed 68 local tests of the
-  NumPy API and configuration commands.
-* [The extension ASan run](https://github.com/notaustindaniels/rustynumpy/actions/runs/52198857333/job/161415732918)
-  raised RecursionError on dtype("bool"). AddressSanitizer can keep a
-  local variable off the native stack. Read the real stack pointer on
-  x86-64 and AArch64. A small standalone build read the correct bounds
-  on four Apple thread stacks and the cross-compiled Linux code reads
-  RSP and SP. Both NumPy and the port rejected recursive descriptors and
-  recovered in main and worker threads on the Mac. Keep use-after-return
-  detection enabled when rerunning the full sanitizer check.
-* The layout probe now checks which Python type each exposed type slot
-  denotes, including private scalar DTypes, and checks singleton addresses,
-  user-type count and the default casting rule. Slot contents and dtype
-  hooks matched the NumPy wheel locally. A separate declaration audit covered
-  259 array and 43 ufunc functions for parameter count and ABI widths.
-  This cannot establish pointer ownership or the behavior of untested callers.
-* The [instrumented Rust extension and C probes](https://github.com/notaustindaniels/rustynumpy/actions/runs/52200816750/job/161421950168)
-  passed under AddressSanitizer with use-after-return detection. All
-  [15 package checks](https://github.com/notaustindaniels/rustynumpy/actions/runs/52199955154)
-  passed again. The local M1 matched all 9,460 matplotlib passes, two XPASS,
-  1,019 skips and 28 expected failures on `31c6fa2`.
-* Report the compiler's SSE and SSE2 baseline on generic x86-64 targets.
-  These instructions can occur outside any dispatched loop. The existing
-  feature mask code rejects attempts to disable them. The Arm64 baseline
-  includes NEON. Checked the constants in rustc output for x86-64,
-  x86-64-v2 and both Arm64 targets. Removed the old exception for NumPy's
-  test of disabling a baseline feature. Verify that test on Linux x86-64.
-* The [as-numpy check](https://github.com/notaustindaniels/rustynumpy/actions/runs/52200816750/job/161421949453)
-  completed with no wheel installed. It matched 49,322 of 51,478 passes
-  including all 971 f2py passes. On Linux Arm64 all 48,212 tests passed
-  by both the previous port and wheel were preserved.
-* Direct calls through the capsule found a problem the three wheels'
-  tests did not expose. The Python `choose` method treats extra positional
-  arguments as more choices. Call the underlying operation with the actual
-  destination and clip mode. Keep zero-dimensional results intact for
-  PyArray_TakeFrom, PyArray_Choose, PyArray_LexSort and PyArray_Round.
-  The new C consumer checks output identity, object references, and byte
-  order. It passed on the reference wheel locally. Verify both header
-  sets on the next native builds.
-* Vector inner and matrix products at the C boundary now preserve the
-  zero-dimensional array for integer, object and half inputs. NumPy's
-  BLAS path returns a scalar instead. The Python wrappers keep converting
-  both to scalars. Checked types and output identity in a new native
-  consumer against NumPy 2.5.3 for seven dtypes on Apple Silicon.
-* An isolated Arm64 run returned HTTP 503 for SciPy's ascent data on both
-  sides. The comparison now fails on any fixture error, even a shared one.
-  Each SciPy dataset worker fills its own cache via SciPy's download_all
-  with network retries before running the untouched tests. All five passed
-  locally under isolation with each implementation. The old report with
-  four fixture errors now correctly fails comparison. Nine runner tests
-  passed. Repeat the entire Arm64 suite for the final numbers.
-* The [selection probe](https://github.com/notaustindaniels/rustynumpy/actions/runs/52202504499)
-  passed with both header sets on Linux x86-64. The latest three-way
-  comparison preserved all 48,223 passes shared by the old build and
-  NumPy. The job still failed its saved AVX-512 baseline because both
-  current runtimes on the host with only AVX2 skipped the runtime feature
-  selection test. Keep the saved check and test on a v4 host as well.
-* A direct survey of 3,160 native calls on the Mac found that the Python
-  reduction methods and the legacy C reductions differ for scalar axes,
-  object outputs, and variance. Use ufunc reductions and the C order of
-  operations. The native checks cover twelve reductions and output
-  identity, and pass on the wheel locally. A separate memory test covers
-  PyArray_Std writing to a scalar output. On the reference wheel that call
-  caused a bus error. Use the memory program on the port alone.
-* Compare type-number casts with the safety registered for a pair of
-  classes. A destination such as S, U or V can be too narrow, even if
-  a particular descriptor permits a safe cast. Keep promotion and
-  instance casting separate. Exercise the scalar-kind callbacks and
-  per-kind casts of a third-party dtype. The reference probe on Apple
-  Silicon now records 9,032 cast decisions before and after registration.
-  Linux CI on `5484069` has passed the earlier native products and
-  reductions checks. Verify this expanded matrix on the next port build.
-* The C iterator probe now covers ranges, resetting an operand base,
-  compatible strides, access flags, removing an axis and the multi-index,
-  delayed buffer allocation, fixed strides and first visits in a reduction.
-  Compiled the consumer once on the M1 with NumPy's headers. The same
-  binary handled all four sequences with both the wheel and the port.
-* The C consumer now exercises the remaining ufunc entry points directly.
-  It passes strided real, complex, half and object callbacks, handles the
-  floating-point status under `errstate`, validates casts and creates a
-  generalized loop, a reduction with identity 7 and a structured loop.
-  The new callbacks passed with the wheel and the Apple Silicon build.
-* A second native fixture now checks the six array field-access slots
-  and four time-scalar slots against the 2.5.3 headers. It exercises raw
-  allocation, the lifetime of a reversed view, writeback and reference
-  counts inside strided, unaligned structured records. The additional
-  fixture passed on the Mac with the wheel and the port.
+* The Mac itself completed the full comparison on `31c6fa2`. SciPy had
+  87,917 passes and 21 XPASS, pandas 203,075 passes, and matplotlib 9,460
+  passes and 2 XPASS. No shared failures and no differences. Repeat with
+  `--reference` and no NumPy wheel in site-packages for the latest build.
+  The `extended` workflow input runs extra dependencies such as Arrow,
+  NumExpr and vector graphics converters. Keep those results separate.
+* Keep both the before and after checks of sys.path in isolated mode.
+  One pandas fixture can remove the first non-package path. Warm SciPy's
+  dataset cache in each environment and fail on any fixture error. A
+  failed download in both runs does not count as a pass.
+* Keep the actual stack pointer check under AddressSanitizer. Its fake
+  stack otherwise gives spurious RecursionErrors. Check recursive dtypes
+  on both the main thread and a Python worker with use-after-return enabled.
+* Keep the independent C calls. In particular, NumPy's C functions can
+  return a zero-dimensional array where Python would convert to a scalar.
+  They also distinguish type-number cast safety from sized descriptors.
+  Exercise the strided callbacks, custom identities, unaligned object
+  fields, legacy registrations and writeback against both header sets.
+* Check the pre- and post-registration capsule masks, scalar identities
+  and dtype hooks. A separate audit of all 259 array and 43 ufunc functions
+  found matching ABI widths and parameter counts. This cannot establish
+  ownership or the behavior of untested callers.
+* Direct consumers now check the argument converters with real PyArg_ParseTuple
+  calls. Preserve subclasses in PyArray_Converter, ensure writable C storage
+  for other objects, accept scalar dimensions and return the full length of
+  a truncated sequence. NPY_SWAP is lowercase, and the public casting
+  converter rejects same_value. The M1 quick build matched the wheel in
+  216 option cases, 23 shape and conversion cases and 15,872 operation and
+  dtype comparisons. Clippy, both native header builds and the three
+  downstream smoke tests passed.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

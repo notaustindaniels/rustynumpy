@@ -427,7 +427,7 @@ unsafe extern "C" fn output(obj: Object, out: *mut Object) -> c_int {
 unsafe extern "C" fn byteorder(obj: Object, out: *mut c_char) -> c_int {
     boundary(0, |py| {
         let code = match convert::byteorder_arg(&object(py, obj)?)? {
-            ByteOrderChange::Swap => b'S',
+            ByteOrderChange::Swap => b's',
             ByteOrderChange::Little => b'<',
             ByteOrderChange::Big => b'>',
             ByteOrderChange::Native => b'=',

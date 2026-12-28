@@ -310,8 +310,13 @@ pub fn int_sequence(obj: &Obj<'_>) -> PyResult<Dims> {
         let sizes = (0..len).map(|i| dimension(&items.get(i).ok_or_else(missing)?));
         return sizes.collect();
     }
+    Ok(Dims::from_slice(&[single_dimension(obj)?]))
+}
+
+/// The scalar alternative to a sequence of dimensions in the C converters.
+pub fn single_dimension(obj: &Obj<'_>) -> PyResult<isize> {
     match dimension(obj) {
-        Ok(value) => Ok(Dims::from_slice(&[value])),
+        Ok(value) => Ok(value),
         Err(err) if err.is_instance_of::<PyTypeError>(obj.py()) => {
             Err(PyTypeError::new_err(format!(
                 "expected a sequence of integers or a single integer, got '{}'",

@@ -191,6 +191,41 @@ def check(binary, expected):
         np.timedelta64(23, "5ms"),
     )
     run("data_blocks")
+    run("convert_shape", (3, 2, 4), b"abcdef")
+    run(
+        "convert_rules",
+        (1, "swap", "K", "stable", "wrap", "right", "equiv", "introselect"),
+    )
+    singles = np.arange(6, dtype="f4")[::-1]
+    number = np.int16(23)
+    run("parsed_dtypes", [("a", "u1"), ("b", "i4")], singles, number)
+    run("common_arrays", (singles, singles.astype("i2")))
+    probe.scalar_roundtrip.argtypes = [ctypes.py_object]
+    probe.scalar_roundtrip.restype = ctypes.py_object
+    minimum, scalar = probe.scalar_roundtrip(number)
+    assert minimum == np.dtype("f2") and type(scalar) is np.float64 and scalar == 23
+    probe.converted_input.argtypes = [ctypes.py_object]
+    probe.converted_input.restype = ctypes.py_object
+
+    class SubArray(np.ndarray):
+        pass
+
+    subclass = a.view(SubArray)
+    assert probe.converted_input(subclass) is subclass
+    contiguous = probe.converted_input(memoryview(a))
+    assert contiguous.flags.carray
+    np.testing.assert_array_equal(contiguous, a)
+    prefix = probe.dimensions_prefix
+    prefix.argtypes = [ctypes.py_object]
+    prefix.restype = ctypes.py_object
+    for value in (5, np.int8(5), np.array(5)):
+        assert prefix(value) == (1, (5, 19, 23, 29))
+    assert prefix([1, 2, 3, None]) == (4, (1, 2, 3, 29))
+    assert prefix(tuple(range(80))) == (80, (0, 1, 2, 29))
+    with np.testing.assert_raises_regex(ValueError, "Maximum allowed dimension"):
+        prefix([2**80])
+    with np.testing.assert_raises_regex(TypeError, "expected a sequence of integers"):
+        prefix(True)
     # Unaligned object pointers in noncontiguous structured records.
     obj = object()
     records = np.empty(6, dtype=[("tag", "u1"), ("item", object)])
