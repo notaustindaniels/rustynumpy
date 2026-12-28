@@ -218,6 +218,28 @@ def check_isolation(root, paths):
         )
 
 
+def cache_scipy_datasets():
+    """Warm this worker's private cache with SciPy's own verified downloads."""
+    if importlib.util.find_spec("pooch") is None:
+        return
+    from requests.exceptions import RequestException
+    from scipy.datasets import download_all
+
+    # Raw GitHub URLs can return 503 even when the matching dataset exists.
+    # Retry the network transfer, never the tests. The upstream module fixture
+    # still calls download_all and the tests verify the saved files' hashes.
+    for delay in (2, 5, 10):
+        try:
+            download_all()
+            return
+        except RequestException as error:
+            print(
+                f"Fetching SciPy data failed ({error}), retry in {delay}s", flush=True
+            )
+            time.sleep(delay)
+    # Let the normal fixture try the download and report any remaining error.
+
+
 def worker(job_path):
     import pytest
 
@@ -246,6 +268,9 @@ def worker(job_path):
         raise RuntimeError(
             f"NumPy metadata does not match the runtime at {np.__file__}"
         )
+
+    if job["targets"] == [str(Path("scipy") / "datasets")]:
+        cache_scipy_datasets()
 
     completed = set(job["completed"])
 
@@ -518,15 +543,10 @@ def compare(root, names):
         a, b = left["tests"], right["tests"]
         for side, rows in zip(IMPLEMENTATIONS, (a, b)):
             total[side].update(outcomes(rows))
-            if any(
-                row[0] in {"crashed", "timeout"}
-                or (
-                    row[0] == "error"
-                    and ident.endswith(("::<collection>", "::<process>"))
-                )
-                for ident, row in rows.items()
-            ):
-                failed = True
+            for ident, row in rows.items():
+                if row[0] in {"crashed", "timeout", "error"}:
+                    print(side, row[0], ident, row[1] or "")
+                    failed = True
         for change in differences(
             a, b, left.get("float_parameters"), right.get("float_parameters")
         ):

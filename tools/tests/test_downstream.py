@@ -148,3 +148,23 @@ def test_hidden_reference_install(tmp_path):
         runner.check_isolation(roots[0], paths)
     with pytest.raises(RuntimeError, match="Expected only"):
         runner.check_isolation(roots[0], paths[1:])
+
+
+def test_shared_fixture_error_is_incomplete(tmp_path):
+    for side in runner.IMPLEMENTATIONS:
+        folder = tmp_path / side
+        folder.mkdir()
+        (folder / "pkg.json").write_text(
+            json.dumps(
+                {
+                    "group": "pkg",
+                    "tests": {"test_data": ["error", "HTTP 503"]},
+                    "environment": {},
+                    "targets": [],
+                    "numpy_sha256": side,
+                    "implementation": side,
+                }
+            )
+        )
+    assert runner.compare(tmp_path, ["pkg"])
+    assert json.loads((tmp_path / "differences.json").read_text()) == []

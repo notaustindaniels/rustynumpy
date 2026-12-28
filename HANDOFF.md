@@ -238,6 +238,13 @@ has the sequence of fixes and intermediate measurements. Use the latest run for 
   BLAS path returns a scalar instead. The Python wrappers keep converting
   both to scalars. Checked types and output identity in a new native
   consumer against NumPy 2.5.3 for seven dtypes on Apple Silicon.
+* An isolated Arm64 run returned HTTP 503 for SciPy's ascent data on both
+  sides. The comparison now fails on any fixture error, even a shared one.
+  Each SciPy dataset worker fills its own cache via SciPy's download_all
+  with network retries before running the untouched tests. All five passed
+  locally under isolation with each implementation. The old report with
+  four fixture errors now correctly fails comparison. Nine runner tests
+  passed. Repeat the entire Arm64 suite for the final numbers.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching
