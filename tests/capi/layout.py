@@ -301,6 +301,21 @@ def check(binary, expected):
         if src is obj:
             assert taken.item() is src[2]
 
+    probe.vector_products.argtypes = [ctypes.py_object] * 3
+    probe.vector_products.restype = ctypes.py_object
+    for dtype in ("i4", object, "f2", "f4", "f8", "c8", "c16"):
+        left = np.array([1, 2, 3], dtype=dtype)
+        out = np.empty((), dtype=dtype)
+        products = probe.vector_products(left, left[::-1], out)
+        assert all(x == 10 for x in products) and out.item() == 10
+        if dtype in ("f4", "f8", "c8", "c16"):
+            assert all(type(x) is left.dtype.type for x in products)
+        else:
+            assert all(type(x) is np.ndarray and x.shape == () for x in products)
+            assert products[-1] is out
+        assert not isinstance(np.dot(left, left), np.ndarray)
+        assert not isinstance(np.inner(left, left), np.ndarray)
+
     probe.selection.argtypes = [ctypes.py_object]
     probe.selection.restype = ctypes.py_object
     arg, taken, total, mean, prod, diagonal, count = probe.selection(a)

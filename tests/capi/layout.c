@@ -259,6 +259,19 @@ done:
     return results;
 }
 
+PyObject *vector_products(PyObject *left, PyObject *right, PyArrayObject *out) {
+    if (_import_array() < 0) return NULL;
+    PyObject *inner = PyArray_InnerProduct(left, right);
+    if (!inner) return NULL;
+    PyObject *dot = PyArray_MatrixProduct(left, right);
+    PyObject *into = dot ? PyArray_MatrixProduct2(left, right, out) : NULL;
+    PyObject *results = into ? PyTuple_Pack(3, inner, dot, into) : NULL;
+    Py_DECREF(inner);
+    Py_XDECREF(dot);
+    Py_XDECREF(into);
+    return results;
+}
+
 PyObject *selection(PyObject *input) {
     if (_import_array() < 0) return NULL;
     PyArrayObject *a = (PyArrayObject *)input;

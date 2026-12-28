@@ -233,6 +233,11 @@ has the sequence of fixes and intermediate measurements. Use the latest run for 
   The new C consumer checks output identity, object references, and byte
   order. It passed on the reference wheel locally. Verify both header
   sets on the next native builds.
+* Vector inner and matrix products at the C boundary now preserve the
+  zero-dimensional array for integer, object and half inputs. NumPy's
+  BLAS path returns a scalar instead. The Python wrappers keep converting
+  both to scalars. Checked types and output identity in a new native
+  consumer against NumPy 2.5.3 for seven dtypes on Apple Silicon.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

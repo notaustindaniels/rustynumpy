@@ -114,8 +114,25 @@ fn output<'py>(
     Ok((result, memory))
 }
 
-/// The matrix product of two objects (`PyArray_MatrixProduct2`).
+/// The Python wrappers do PyArray_Return even when the C operation
+/// returns an array. A multiply ufunc can already have returned a scalar.
+fn product_result<'py>(result: Obj<'py>) -> PyResult<Obj<'py>> {
+    match result.cast_into::<PyArray>() {
+        Ok(array) => unwrap_0d(array),
+        Err(other) => Ok(other.into_inner()),
+    }
+}
+
 pub fn matrix_product<'py>(
+    a: &Obj<'py>,
+    b: &Obj<'py>,
+    out: Option<&Obj<'py>>,
+) -> PyResult<Obj<'py>> {
+    product_result(matrix_product_c(a, b, out)?)
+}
+
+/// The matrix product of two objects (`PyArray_MatrixProduct2`).
+pub(crate) fn matrix_product_c<'py>(
     a: &Obj<'py>,
     b: &Obj<'py>,
     out: Option<&Obj<'py>>,
@@ -139,35 +156,37 @@ fn product_of<'py>(
 ) -> PyResult<Obj<'py>> {
     let py = a.array.py();
     let (raw_a, raw_b) = (&a.layout, &b.layout);
-    let result = if products::is_multiplication(raw_a, raw_b) {
+    if products::is_multiplication(raw_a, raw_b) {
         let args: SmallVec<[&Obj<'py>; 3]> = [Some(&a.array), Some(&b.array), out]
             .into_iter()
             .flatten()
             .map(|array| array.as_any())
             .collect();
-        apply(Op::multiply, &args)?
+        return apply(Op::multiply, &args);
+    }
+    let shape = products::dot_shape(&raw_a.shape, &raw_b.shape).or_raise()?;
+    let (first, second) = if products::swaps_operands(raw_a, raw_b) {
+        (b, a)
     } else {
-        let shape = products::dot_shape(&raw_a.shape, &raw_b.shape).or_raise()?;
-        let (first, second) = if products::swaps_operands(raw_a, raw_b) {
-            (b, a)
-        } else {
-            (a, b)
-        };
-        let (result, memory) = output(first, second, out, &shape, dtype)?;
-        let terms = raw_a.shape.last().map_or(1, |&n| n as usize);
-        let work = memory.size().saturating_mul(terms);
-        // SAFETY: arrays of the same dtype, which are aligned and in native byte order.
-        // The memory has the right shape, is contiguous and overlaps none of them.
-        detach_unless(py, dtype.needs_api(), work, || unsafe {
-            products::dot_into(raw_a, raw_b, &memory)
-        })
-        .or_raise()?;
-        resolve_writeback(&result)?;
-        out.unwrap_or(&result).clone().into_any()
+        (a, b)
     };
-    match result.cast_into::<PyArray>() {
-        Ok(array) => unwrap_0d(array),
-        Err(other) => Ok(other.into_inner()),
+    let (result, memory) = output(first, second, out, &shape, dtype)?;
+    let terms = raw_a.shape.last().map_or(1, |&n| n as usize);
+    let work = memory.size().saturating_mul(terms);
+    // SAFETY: arrays of the same dtype, which are aligned and in native byte order.
+    // The memory has the right shape, is contiguous and overlaps none of them.
+    detach_unless(py, dtype.needs_api(), work, || unsafe {
+        products::dot_into(raw_a, raw_b, &memory)
+    })
+    .or_raise()?;
+    resolve_writeback(&result)?;
+    let result = out.unwrap_or(&result).clone();
+    // cblas_matrixproduct already applies PyArray_Return. The generic
+    // loop preserves the array, including the caller's output object.
+    if products::uses_blas(raw_a, raw_b) {
+        unwrap_0d(result)
+    } else {
+        Ok(result.into_any())
     }
 }
 
@@ -180,6 +199,10 @@ pub fn dot<'py>(_py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
 /// `inner(a, b, /)` (`PyArray_InnerProduct`)
 pub fn inner<'py>(_py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let ([a, b], []) = args.parse_required("innerproduct", ["", ""], [])?;
+    product_result(inner_product_c(a, b)?)
+}
+
+pub(crate) fn inner_product_c<'py>(a: &Obj<'py>, b: &Obj<'py>) -> PyResult<Obj<'py>> {
     let (a, b, dtype) = operands(a, b, 0, ArrayFlags::ALIGNED)?;
     match b.layout.ndim() {
         2.. if a.layout.ndim() > 0 => {

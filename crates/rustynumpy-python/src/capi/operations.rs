@@ -277,8 +277,7 @@ unsafe extern "C" fn compress(a: Object, cond: Object, ax: c_int, out: Object) -
 }
 unsafe extern "C" fn inner(a: Object, b: Object) -> Object {
     boundary(null_mut(), |py| {
-        let args = [object(py, a)?, object(py, b)?];
-        Ok(products::inner(py, &Args::from_slice(py, &args))?.into_ptr())
+        Ok(products::inner_product_c(&object(py, a)?, &object(py, b)?)?.into_ptr())
     })
 }
 unsafe extern "C" fn dot(a: Object, b: Object) -> Object {
@@ -287,10 +286,12 @@ unsafe extern "C" fn dot(a: Object, b: Object) -> Object {
 }
 unsafe extern "C" fn dot_out(a: Object, b: Object, out: Object) -> Object {
     boundary(null_mut(), |py| {
-        Ok(
-            products::matrix_product(&object(py, a)?, &object(py, b)?, optional(py, out).as_ref())?
-                .into_ptr(),
-        )
+        Ok(products::matrix_product_c(
+            &object(py, a)?,
+            &object(py, b)?,
+            optional(py, out).as_ref(),
+        )?
+        .into_ptr())
     })
 }
 unsafe extern "C" fn correlate<const NEW: bool>(a: Object, b: Object, mode: c_int) -> Object {

@@ -82,7 +82,9 @@ fn is_blas_type(num: TypeNum) -> bool {
     matches!(num, Float | Double | CFloat | CDouble)
 }
 
-fn uses_blas(a: &RawArray, b: &RawArray) -> bool {
+/// Whether NumPy's matrix product selects the BLAS path. Besides the
+/// kernel, this affects when its C API converts a 0-d array to a scalar.
+pub fn uses_blas(a: &RawArray, b: &RawArray) -> bool {
     a.ndim() <= 2 && b.ndim() <= 2 && is_blas_type(a.dtype.num())
 }
 
