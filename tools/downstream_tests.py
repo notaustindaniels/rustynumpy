@@ -16,6 +16,7 @@ recovery after a fatal signal. The crash itself is always a result.
 """
 
 import argparse
+import base64
 import collections
 import hashlib
 import importlib.metadata
@@ -174,6 +175,28 @@ def implementation_hash(directory):
             digest = hashlib.file_digest(source, "sha256").digest()
         checksum.update(relative.as_posix().encode() + b"\0" + digest)
     return checksum.hexdigest()
+
+
+def wheel_code(package):
+    """Check the installed Python code, tests and native libraries against RECORD."""
+    dist = importlib.metadata.distribution(package)
+    checksum = hashlib.sha256()
+    count = 0
+    extensions = {".py", ".pyd", ".so", ".dll", ".dylib"}
+    for entry in sorted(dist.files or ()):
+        if entry.suffix not in extensions and ".so." not in entry.name:
+            continue
+        if not entry.hash or entry.hash.mode != "sha256":
+            raise RuntimeError(f"No wheel SHA-256 for {package} file {entry}")
+        with entry.locate().open("rb") as source:
+            digest = hashlib.file_digest(source, "sha256").digest()
+        if base64.urlsafe_b64encode(digest).rstrip(b"=") != entry.hash.value.encode():
+            raise RuntimeError(f"Modified {package} wheel file: {entry}")
+        checksum.update(entry.as_posix().encode() + b"\0" + digest)
+        count += 1
+    if not count:
+        raise RuntimeError(f"Install the {package} wheel with its RECORD file")
+    return {"files": count, "sha256": checksum.hexdigest()}
 
 
 def worker(job_path):
@@ -381,7 +404,7 @@ def read_journal(path, rows, parameters=None):
     return active, expected, count, status
 
 
-def run_group(folder, name, site, targets, port, timeout, digest):
+def run_group(folder, name, site, targets, port, timeout, digest, wheels=None):
     folder.mkdir(exist_ok=True, parents=True)
     path = folder / (name + ".json")
     path.unlink(missing_ok=True)
@@ -424,7 +447,7 @@ def run_group(folder, name, site, targets, port, timeout, digest):
         "tests": rows,
         "float_parameters": parameters,
         "duration": round(time.monotonic() - started, 2),
-        "environment": fingerprint(),
+        "environment": {**fingerprint(), "wheel_code": wheels},
         "numpy_sha256": digest,
         "targets": targets,
         "attempts": attempts,
@@ -538,16 +561,30 @@ def main():
     ):
         parser.error("--port must be the parent of the as-numpy package")
     failure = False
+    wheels = {pkg: wheel_code(pkg) for pkg in ("numpy", *packages)}
     for side in IMPLEMENTATIONS if args.which == "both" else [args.which]:
         port = args.port.resolve() if side == "port" else None
         source = (port or next(iter(groups.values()))[0]) / "numpy"
         digest = implementation_hash(source)
         for name, (site, targets) in groups.items():
+            pkg = name.partition(".")[0]
+            if pkg == "mpl_toolkits":
+                pkg = "matplotlib"
             failure |= run_group(
-                root / side, name, site, targets, port, args.timeout, digest
+                root / side,
+                name,
+                site,
+                targets,
+                port,
+                args.timeout,
+                digest,
+                {"numpy": wheels["numpy"], pkg: wheels[pkg]},
             )
         if digest != implementation_hash(source):
             raise RuntimeError(f"{source} changed during the run")
+        for pkg, original in wheels.items():
+            if wheel_code(pkg) != original:
+                raise RuntimeError(f"{pkg} wheel changed during the run")
     return compare(root, groups) if args.which == "both" else failure
 
 

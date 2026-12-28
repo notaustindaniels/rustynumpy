@@ -23,6 +23,10 @@ NumPy 2.5.3 stays installed in the virtual environment. For the port only, a
 fresh Python process puts the directory containing the generated `numpy`
 package first on the module path. The worker verifies which implementation
 loaded and checks for NumPy modules that came from the reference install.
+Before testing and after each implementation finishes, the runner checks
+the installed Python files, tests and native libraries against the SHA-256
+digests in the wheels' `RECORD` files. Each report includes the code file
+counts and combined hashes under `environment.wheel_code`.
 
 The pandas wheel omits fixture files. Its tests use a local HTTP server and
 an offscreen Qt clipboard. The matplotlib wheel omits the test fonts and images

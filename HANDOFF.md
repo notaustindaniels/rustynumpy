@@ -192,6 +192,11 @@ has the sequence of fixes and intermediate measurements. Use the latest run for 
   smoke tests and padded blocks on seven base dtypes passed locally.
   Restart full comparisons on the fixed build. The old native Mac run
   was stopped before testing.
+* The downstream runner now validates the installed test code, modules and
+  native libraries against each distribution's RECORD before the first
+  test and after each side. This Mac verified 426 NumPy, 1,097 SciPy,
+  1,485 pandas and 298 matplotlib files. The comparison and replay unit
+  tests passed, as did the 515 core tests including the padding fix.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

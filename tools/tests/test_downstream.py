@@ -1,5 +1,8 @@
 """A crash or collection failure must never turn a missing test into a match."""
 
+import base64
+import hashlib
+import importlib.metadata
 import importlib.util
 import json
 from pathlib import Path
@@ -10,6 +13,26 @@ TOOL = Path(__file__).resolve().parents[1] / "downstream_tests.py"
 spec = importlib.util.spec_from_file_location("downstream_tests", TOOL)
 runner = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(runner)
+
+
+@pytest.mark.parametrize("filename", ["tests/test_example.py", "core.so", "lib.so.1"])
+def test_wheel_code_matches_record(tmp_path, filename, monkeypatch):
+    info = tmp_path / "example-1.dist-info"
+    info.mkdir()
+    original = b"original"
+    digest = (
+        base64.urlsafe_b64encode(hashlib.sha256(original).digest()).decode().rstrip("=")
+    )
+    (info / "RECORD").write_text(f"{filename},sha256={digest},8\n")
+    dist = importlib.metadata.PathDistribution(info)
+    monkeypatch.setattr(importlib.metadata, "distribution", lambda name: dist)
+    code = tmp_path / filename
+    code.parent.mkdir(exist_ok=True)
+    code.write_bytes(original)
+    assert runner.wheel_code("example")["files"] == 1
+    code.write_bytes(b"altered!")
+    with pytest.raises(RuntimeError, match="Modified example wheel file"):
+        runner.wheel_code("example")
 
 
 def test_compare_passes(tmp_path):
