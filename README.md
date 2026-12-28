@@ -21,7 +21,7 @@ np.linalg.svd(a @ a.T)
 ```
 
 The Python package aims to match NumPy's functions, dtypes, memory layouts, warnings
-and error messages. In the Linux x86-64 comparison, 49,320 of 51,475 tests that
+and error messages. In the Linux x86-64 comparison, 49,323 of 51,478 tests that
 passed on NumPy also passed here, including all 971 passing f2py cases. Most of the gap concerns a private
 module with NumPy's vector instructions.
 [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) has the numbers for each file, and

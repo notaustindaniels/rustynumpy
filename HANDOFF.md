@@ -33,8 +33,8 @@ supports an isolated run in which each worker sees only its own NumPy.
 Keep checking these results on the latest changes. The C interface has
 limits for other callers listed in [DEVIATIONS.md](docs/DEVIATIONS.md).
 
-**Python package.** In [the compiler-enabled comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52219048904)
-on Linux x86-64, 49,320 of 51,475 tests that pass with NumPy also pass here (95.81 %).
+**Python package.** In [the compiler-enabled comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52227940657)
+on Linux x86-64, 49,323 of 51,478 tests that pass with NumPy also pass here (95.81 %).
 This includes all 971 f2py tests that pass with NumPy. The others are about what
 is left out on purpose, nearly all of them (2,148) about a private module with NumPy's vector instructions.
 [COMPATIBILITY.md](docs/COMPATIBILITY.md) lists them by file, and [DEVIATIONS.md](docs/DEVIATIONS.md) says what differs
@@ -53,17 +53,17 @@ from NumPy on purpose.
 **Speed.** On average 0.91 times the time that NumPy takes, and 0.96 on processors with AVX-512; the
 [README](README.md#speed) has the details.
 
-**Platform checks.** [CI](https://github.com/notaustindaniels/rustynumpy/actions/runs/52219048904)
-passed on `91e71c5`. The Linux run included 2,769 Rust tests, 670 differential
+**Platform checks.** [CI](https://github.com/notaustindaniels/rustynumpy/actions/runs/52227940657)
+passed on `fb274c2`. The Linux run included 2,769 Rust tests, 670 differential
 cases, 248 memory tests, Miri and AddressSanitizer. The native build in a
-separate environment without the NumPy wheel passed 49,320 of 51,475
+separate environment without the NumPy wheel passed 49,323 of 51,478
 same-host checks including 971 f2py tests. [Other systems](https://github.com/notaustindaniels/rustynumpy/actions/runs/52216956633)
 passed on `bc5deee`. Compared with the pre-C-API port, macOS gained 207
 passes and Windows gained 121 with none lost. Arm Linux gained 1,098, with
 the nine collection changes described below.
 The [package checks](https://github.com/notaustindaniels/rustynumpy/actions/runs/52218854993)
 passed for the source distribution, all twelve native wheels and ten crates
-on `91e71c5`.
+on `fb274c2`.
 
 **Branches.** C interface work started from `main` at `d63aedc` on `capi/compatibility`.
 The package workflow now only builds and checks packages. Do not create releases or tags,
@@ -433,6 +433,19 @@ has the sequence of fixes and intermediate measurements. Use the latest run for 
   the compiled code. Isolated Python imported the consumers first and
   passed the numerical and drawing checks without PYTHONPATH. Both
   numpy-config and f2py resolved to this environment.
+* [CI on the allocation change](https://github.com/notaustindaniels/rustynumpy/actions/runs/52227940657)
+  passed all seven jobs. The same Linux host gained 1,099 passes since
+  `d63aedc` and retained all 48,226 shared with the old port and the
+  wheel, including XPASS. The three additional ordinary NumPy passes
+  since the previous report were all CPU feature tests on this runner.
+  [Both strict replays](https://github.com/notaustindaniels/rustynumpy/actions/runs/52227943504)
+  ran all 147 drivers. The port differed in 12,398 of 855,978 records
+  and the NumPy control differed in 259. Keep both nonzero statuses.
+* The extended Mac runner also saw the other direction of the earlier
+  matplotlib GUI difference. The native macOS backend's
+  `test_other_signal_before_sigint` with `show` timed out in a child
+  process here after passing with NumPy. Both implementations have
+  produced XPASS and XFAIL on this test. Keep all observed outcomes.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching
