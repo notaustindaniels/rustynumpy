@@ -188,6 +188,14 @@ has the sequence of fixes and intermediate measurements. Use the latest run for 
   `find_spec("numpy")` still saw a package. Retain the strict check and
   use a fresh virtual environment with the same pinned test tools. Rebuild
   the development entry points with that interpreter before the port run.
+* Isolated pandas ran all 202,015 Arm64 Linux passes with both
+  implementations, then the path check failed in pandas.tests.io.
+  During collection, pandas' legacy storage helper pops the script
+  directory from sys.path. Keep that directory in position zero as in
+  a normal Python invocation. The real helper now preserves the chosen
+  NumPy on both sides locally. Do not relax either isolation check.
+  The `as-numpy` build without a wheel also passed 68 local tests of the
+  NumPy API and configuration commands.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

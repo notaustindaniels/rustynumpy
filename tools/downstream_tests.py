@@ -221,10 +221,12 @@ def check_isolation(root, paths):
 def worker(job_path):
     import pytest
 
+    # Keep the normal script directory in position zero. The pandas
+    # generate_legacy_storage_files helper removes that entry at import.
+    # Without it pandas would remove the selected NumPy from the path.
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from test_worker import reason, summarise
 
-    sys.path.pop(0)
     job = json.loads(Path(job_path).read_text())
     site = Path(job["site"])
     port = job["port"]
