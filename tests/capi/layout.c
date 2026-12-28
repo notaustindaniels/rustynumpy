@@ -388,6 +388,36 @@ int storage(PyObject *input) {
     return error ? 6 : 0;
 }
 
+// Fresh time descriptors may be initialized by a C owner before array
+// construction (borrowed Arrow storage) or just afterwards (copied blocks).
+PyObject *new_ticks(int duration, int early, int multiplier) {
+    if (_import_array() < 0) return NULL;
+    int type = duration ? NPY_TIMEDELTA : NPY_DATETIME;
+    PyArray_Descr *descr = PyArray_DescrNewFromType(type);
+    if (!descr) return NULL;
+    if (early) {
+        PyArray_Descr *copy = PyArray_DescrNew(descr);
+        Py_DECREF(descr);
+        if (!copy) return NULL;
+        descr = copy;
+        PyArray_DatetimeDTypeMetaData *info = (void *)PyDataType_C_METADATA(descr);
+        info->meta.base = NPY_FR_ms;
+        info->meta.num = multiplier;
+    }
+    npy_intp n = 2;
+    PyArrayObject *a = (PyArrayObject *)PyArray_SimpleNewFromDescr(1, &n, descr);
+    if (!a) return NULL;
+    if (!early) {
+        PyArray_DatetimeDTypeMetaData *info = (void *)PyDataType_C_METADATA(PyArray_DESCR(a));
+        info->meta.base = NPY_FR_ms;
+        info->meta.num = multiplier;
+    }
+    npy_int64 *data = (npy_int64 *)PyArray_DATA(a);
+    data[0] = 13;
+    data[1] = -4;
+    return (PyObject *)a;
+}
+
 // Both scalar casts must read a datetime's raw tick count. In particular
 // a seconds-resolution scalar need not be convertible with Python int().
 int scalar_ticks(PyObject *value) {

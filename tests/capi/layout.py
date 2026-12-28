@@ -403,6 +403,23 @@ def check(binary, expected):
     z = np.array([8, -1, 3], dtype=legacy())
     assert np.sort(z).tolist() == [-1, 3, 8]
     assert z[::-1].astype("i").tolist() == [3, -1, 8]
+    probe.new_ticks.argtypes = [ctypes.c_int] * 3
+    probe.new_ticks.restype = ctypes.py_object
+    for duration, code in enumerate(("M8", "m8")):
+        for early in (0, 1):
+            for multiplier in (1, 3):
+                ticks = probe.new_ticks(duration, early, multiplier)
+                expected_dtype = np.dtype(f"{code}[{multiplier}ms]")
+                assert np.datetime_data(ticks.dtype) == ("ms", multiplier)
+                assert ticks.dtype == expected_dtype
+                assert hash(ticks.dtype) == hash(expected_dtype)
+                assert ticks.copy().dtype == ticks[0].dtype == expected_dtype
+                assert ticks.view().dtype is ticks.dtype
+                assert ticks.astype(f"{code}[ms]").view("i8").tolist() == [
+                    13 * multiplier,
+                    -4 * multiplier,
+                ]
+        assert np.datetime_data(np.dtype(code)) == ("generic", 1)
     run("scalar_ticks", np.datetime64("2020-01-01T00:00:00", "s"))
     run("metadata", a, np.dtype("M8[15m]"), datetime.date(2024, 2, 29))
     assert m.index == 1 and next(m) == (1.0, 5.0)

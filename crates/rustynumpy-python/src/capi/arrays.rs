@@ -493,12 +493,12 @@ unsafe extern "C" fn new_from_descr(
 }
 unsafe extern "C" fn descr_new(obj: Object) -> Object {
     boundary(null_mut(), |py| {
-        Ok(PyDescr::from_dtype(py, &descr(py, obj)?.dtype().duplicate()).into_ptr())
+        Ok(PyDescr::copy_for_c(py, descr(py, obj)?.dtype()).into_ptr())
     })
 }
 unsafe extern "C" fn new_descr_type(id: c_int) -> Object {
     boundary(null_mut(), |py| {
-        Ok(PyDescr::from_dtype(py, &DType::builtin_ref(num(id)?).duplicate()).into_ptr())
+        Ok(PyDescr::copy_for_c(py, DType::builtin_ref(num(id)?)).into_ptr())
     })
 }
 unsafe extern "C" fn priority(obj: Object, default: f64) -> f64 {

@@ -222,6 +222,14 @@ has the sequence of fixes and intermediate measurements. Use the latest run for 
   counters inserted in its preprocessed C source. The counts matched
   between the wheel and the port across all 302 functions on Apple
   Silicon. Retain the normal uninstrumented check as well.
+* Arrow 27 writes a fresh time descriptor's C metadata before or just
+  after allocating an ndarray. Both paths now initialize a private,
+  immutable engine dtype while preserving earlier borrows and keeping
+  the global defaults generic. The Mac check covered both scalar kinds,
+  two multipliers, and 96 PyArrow conversions across four resolutions,
+  including nulls, empty arrays, views and copies. Native checks passed
+  and six affected pandas modules gave 155 passes and 47 upstream skips.
+  The separate NumExpr issue reproduces at a 1,024-element buffer boundary.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching
