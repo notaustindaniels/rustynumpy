@@ -251,6 +251,10 @@ has the sequence of fixes and intermediate measurements. Use the latest run for 
 * The comparison with the earlier port uses exact IDs. Its six unit
   cases passed and a self-comparison of the fresh Linux results found
   all 49,325 passes (including extra successes beyond the reference).
+* The first Arm64 Linux pandas run failed during pytest startup on both
+  sides. PyQt6 could not load libEGL.so.1. Install the offscreen Qt runtime
+  on that runner and check the clipboard before building. A collection
+  error on both implementations still fails the comparison.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

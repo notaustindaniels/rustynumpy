@@ -30,7 +30,10 @@ counts and combined hashes under `environment.wheel_code`.
 
 The pandas wheel omits fixture files. Its tests use a local HTTP server and
 an offscreen Qt clipboard. The Linux Arm64 job uses PyQt6 for that clipboard
-because PyQt5 has no compatible wheel. The matplotlib wheel omits the test fonts and images
+because PyQt5 has no compatible wheel. On minimal Ubuntu installations
+the [Qt runtime](https://pytest-qt.readthedocs.io/en/latest/troubleshooting.html)
+also needs `libgl1`, `libegl1`, `libdbus-1-3` and `libxkbcommon0`. The
+workflow checks the clipboard before the build. The matplotlib wheel omits the test fonts and images
 against which plots are compared. The data tool fills in those files from
 the corresponding pandas release commit and matplotlib source archive, checks
 versions and existing files and refuses to replace code or conflicting data.
