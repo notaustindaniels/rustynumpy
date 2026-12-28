@@ -297,6 +297,12 @@ has the sequence of fixes and intermediate measurements. Use the latest run for 
   during transfer setup and validate its ContextVar before use. Added
   comparisons inside and outside the scope for five numeric types and
   three string types. Test both implicit and attached calls.
+* The view replay exposed a permissions difference. Calling setflags
+  with write=True and uic=False together must fail for a read-only view,
+  even when its owner is writable. Check the same flags as NumPy and
+  retain the owner so the view stays valid. Preserve the requested
+  alignment on this error path. Added a lifetime regression for both
+  kinds of owners and broadcast views.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching
