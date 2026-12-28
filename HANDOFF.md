@@ -227,6 +227,11 @@ has the sequence of fixes and intermediate measurements. Use the latest run for 
   still rejects ranges that would overflow in C. All 210 combinations
   of input lengths, counts, offsets and extreme subarray ranks matched
   NumPy locally.
+* Validate this snapshot with the full Mac and Linux wheel comparisons,
+  CI with a same-host reference, Other systems, Package checks and recorded
+  calls. Replay now reports the host CPU levels and runs the original wheel
+  separately after the port. An x86-64-v4 CPU is needed for all 147 drivers.
+  Keep strict differences visible even when the wheel differs too.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

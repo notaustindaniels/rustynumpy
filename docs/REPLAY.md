@@ -5,8 +5,10 @@ smaller differential suite in this branch. The replay reads only the pinned
 test data and Python drivers. It checks their combined SHA-256 before use.
 The other implementation is never built or imported.
 
-Use Linux x86-64 and CPython 3.13. The recording format for extended precision
-assumes 16-byte aligned elements. Build as `numpy` as described in
+Use Linux x86-64 with AVX-512 (x86-64-v4) and CPython 3.13. Two drivers
+assert that the v4 instructions are available. On a v3 host these drivers
+will fail and 2,644 rows will be missing. The recording format for extended
+precision assumes 16-byte aligned elements. Build as `numpy` as described in
 [the consumer guide](DOWNSTREAM.md). Include NumPy's own test data in the
 generated tree. Use a separate output directory for each implementation.
 
@@ -16,7 +18,7 @@ python tools/replay_golden.py prepare
 python tools/vendor_numpy.py --package numpy --output build/port/numpy
 python tools/dev.py build --profile release --features as-numpy,replay --package-dir build/port/numpy
 python tools/numpy_tests.py prepare --package numpy --directory build/port/numpy
-python tools/replay_golden.py run --port build/port
+(ulimit -v "$((10 * 1024 * 1024))" && python tools/replay_golden.py run --port build/port)
 ```
 
 Only this test build includes the `replay` feature. It makes private calendar
@@ -28,7 +30,9 @@ The datetime conversions
 and ISO operations go through the public C slots used by other packages.
 
 Use `--driver testkit_selftest` for one driver, or `--reference` in place of
-`--port build/port` to check the environment with the NumPy wheel. The replay
+`--port build/port` to check the environment with the NumPy wheel. The
+10 GiB Linux limit lets either implementation raise a memory error for
+the FFT probes that request 16 GiB without exhausting the runner. The replay
 runs one process at a time and leaves the originals unchanged. For each
 driver the comparison checks the original callbacks with the same seeds.
 For regular calls the input key includes the operation, positional and
@@ -56,6 +60,13 @@ and kernel calls separately. The complete new records and process logs are in se
 This is a stricter, byte-level comparison than the original branch's numerical
 tolerances. A nonzero exit means there are discrepancies or incomplete calls
 to examine. It does not change the comparison of the downstream suites.
+
+The [workflow](../.github/workflows/replay.yml) also runs the unmodified
+NumPy 2.5.3 wheel in a second environment on the same CPU after the port
+finishes. Both runs compare independently with the pinned data. Download
+`replay` for the port and `reference-replay` for NumPy. Look at the inputs
+and actual values before attributing a discrepancy to the port. Shared
+differences are never subtracted from the counts.
 
 ## Interpreting results
 
