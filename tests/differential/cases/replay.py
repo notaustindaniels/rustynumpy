@@ -15,3 +15,13 @@ CASES += [
     "np.linspace(np.array([1, 2], dtype='>f4'), 9, 0, retstep=True)",
     "np.linspace(np.array([1, 2], dtype='>f4'), np.array(9, dtype='>f4'), 7)",
 ]
+
+CASES += [
+    # The format is local to the active Python context, including casts.
+    f"""a = np.array([0.1, 2/3], dtype='{source}')
+with np.printoptions(legacy='1.13'):
+    b = a.astype('{target}')
+b, a.astype('{target}')"""
+    for source in ("f2", "f4", "f8", "c8", "c16")
+    for target in ("S32", "U32", "T")
+]

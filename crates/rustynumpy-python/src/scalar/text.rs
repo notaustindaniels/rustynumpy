@@ -15,8 +15,14 @@ use rustynumpy_core::math::{c64, c128, f16};
 pub fn legacy_mode(py: Python<'_>) -> PyResult<LegacyMode> {
     let variable = imported!(py, "._core.printoptions", "format_options")?;
     let mut options = std::ptr::null_mut();
-    // SAFETY: the variable is a `ContextVar`; the result is a new reference.
+    // SAFETY: check the imported object before passing it to the context
+    // API. The returned value is a new reference if present.
     let options = unsafe {
+        if ffi::PyContextVar_CheckExact(variable.as_ptr()) == 0 {
+            return Err(PySystemError::new_err(
+                "format_options must be a ContextVar",
+            ));
+        }
         if ffi::PyContextVar_Get(variable.as_ptr(), std::ptr::null_mut(), &mut options) < 0 {
             return Err(PyErr::fetch(py));
         }

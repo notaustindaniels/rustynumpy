@@ -291,6 +291,12 @@ has the sequence of fixes and intermediate measurements. Use the latest run for 
   single descriptor's byte order and metadata. With two numeric
   descriptors it still returns a native dtype. Checked the original
   behavior on this Mac and added both forms to the comparison.
+* Legacy scalar formatting was connected to the Python print context,
+  but array casts had no host hook. A float16 value written as 0.0999756
+  in legacy mode was becoming 0.1 in the port. Read the same context
+  during transfer setup and validate its ContextVar before use. Added
+  comparisons inside and outside the scope for five numeric types and
+  three string types. Test both implicit and attached calls.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching
