@@ -236,6 +236,12 @@ has the sequence of fixes and intermediate measurements. Use the latest run for 
   After the fix NumExpr matched across block boundaries and all 255 tests
   in pandas.tests.test_expressions passed locally. The C fixture checks
   the final length after each reset and several different range sizes.
+* Added Jinja2 and odfpy for the extended pandas fixtures. Missing
+  spreadsheet writers had failed on both sides. PyPI has no wheel for
+  the pure-Python odfpy 1.4.1 package. Only that fixture may be built
+  from its source archive. Verified pip installation and imports in a
+  fresh environment. The Mac comparisons for the affected Arrow,
+  expression and parser modules matched at 2,087 passes on each side.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

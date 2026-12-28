@@ -10,3 +10,8 @@ python-calamine==0.11.0
 pyxlsb==1.0.10
 xlrd==2.0.2
 xlsxwriter==3.3.7
+# Spreadsheet formatting and the ODS writer used in calamine round trips.
+Jinja2==3.1.6
+# PyPI provides odfpy 1.4.1 as a pure-Python source archive.
+--no-binary=odfpy
+odfpy==1.4.1
