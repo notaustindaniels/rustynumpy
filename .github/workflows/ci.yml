@@ -170,9 +170,18 @@ jobs:
           OMP_NUM_THREADS: "1"
           MPLBACKEND: Agg
         run: |
+          python -m venv build/downstream-env
+          . build/downstream-env/bin/activate
           python -m pip install --only-binary=:all: numpy==2.5.3 scipy==1.18.1 pandas==3.1.2 matplotlib==3.11.2
           python tests/capi/downstream.py
           PYTHONPATH="$PWD/build/port" python tests/capi/downstream.py --port
+          # Remove only this disposable environment's reference wheel. Its
+          # binary consumers must still work with the Rust build alone.
+          python -m pip uninstall -y numpy
+          python -I -c 'from importlib.util import find_spec; assert find_spec("numpy") is None'
+          export PYTHONPATH="$PWD/build/port"
+          python -m pip check
+          python -P tests/capi/downstream.py --port
 
   package:
     name: Python package

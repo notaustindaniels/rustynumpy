@@ -303,6 +303,11 @@ has the sequence of fixes and intermediate measurements. Use the latest run for 
   retain the owner so the view stays valid. Preserve the requested
   alignment on this error path. Added a lifetime regression for both
   kinds of owners and broadcast views.
+* Extend the consumer check to a fresh virtual environment without a
+  reference NumPy installation. The full test runner still keeps the
+  wheel available for comparison. All three matplotlib comparisons on
+  the 31c6fa2 runtime were exact, including the two unexpected passes on
+  Apple Silicon and 8,836 ordinary passes on each Linux system.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

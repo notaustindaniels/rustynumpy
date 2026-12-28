@@ -28,6 +28,13 @@ the installed Python files, tests and native libraries against the SHA-256
 digests in the wheels' `RECORD` files. Each report includes the code file
 counts and combined hashes under `environment.wheel_code`.
 
+The [CI consumer check](../.github/workflows/ci.yml) also runs a separate
+experiment. After testing both implementations it removes the NumPy wheel
+from its disposable environment, verifies that NumPy cannot be found and
+adds only the Rust build. It runs `pip check`, SciPy numerical operations,
+pandas operations and a matplotlib render with the same binary wheels.
+The only native module loaded under `numpy` must be `numpy._rust`.
+
 The pandas wheel omits fixture files. Its tests use a local HTTP server and
 an offscreen Qt clipboard. The Linux Arm64 job uses PyQt6 for that clipboard
 because PyQt5 has no compatible wheel. On minimal Ubuntu installations
