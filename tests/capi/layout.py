@@ -13,6 +13,7 @@ import subprocess
 import sys
 import sysconfig
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -45,9 +46,26 @@ def tables():
     return "/".join(result)
 
 
+def recursive_dtype():
+    # Exercise both rejection and recovery on each native thread under ASan.
+    assert np.dtype("bool") == np.bool_
+    fields = []
+    fields.append(("x", fields))
+    try:
+        np.dtype(fields)
+    except RecursionError:
+        pass
+    else:
+        raise AssertionError("accepted a recursive dtype")
+    assert np.dtype("i8") == np.int64
+
+
 def check(binary, expected):
     assert hasattr(np, "__rustynumpy_version__") == (expected == "port"), np.__file__
     assert np.dtype.__basicsize__ == 88
+    recursive_dtype()
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pool.submit(recursive_dtype).result()
     probe = ctypes.PyDLL(binary)
 
     def run(name, *args):

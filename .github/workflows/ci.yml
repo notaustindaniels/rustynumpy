@@ -83,7 +83,7 @@ jobs:
             python tools/dev.py build --features as-numpy --package-dir build/asan/numpy
           runtime=$(clang --print-file-name=libclang_rt.asan-x86_64.so)
           test -f "$runtime"
-          export LD_PRELOAD="$runtime" PYTHONMALLOC=malloc ASAN_OPTIONS=detect_leaks=0
+          export LD_PRELOAD="$runtime" PYTHONMALLOC=malloc ASAN_OPTIONS=detect_leaks=0:detect_stack_use_after_return=1
           CAPI_ASAN=1 python tests/capi/layout.py build/asan
           PYTHONPATH="$PWD/build/asan" MPLBACKEND=Agg OPENBLAS_NUM_THREADS=1 \
             python tests/capi/downstream.py --port

@@ -151,6 +151,16 @@ LD_PRELOAD=/usr/lib/x86_64-linux-gnu/libasan.so.8 PYTHONMALLOC=malloc ASAN_OPTIO
     python tools/dev.py python tests/memory/run.py
 ```
 
+CI also instruments the extension and the C layout probes together with the
+Clang runtime, with [use-after-return detection](https://clang.llvm.org/docs/AddressSanitizer.html#stack-use-after-return-uar)
+enabled. AddressSanitizer can allocate a local whose address escapes on
+a [fake stack](https://github.com/google/sanitizers/wiki/AddressSanitizerUseAfterReturn).
+Its address cannot measure space left on a native thread. On x86-64 and
+AArch64 `support/recursion.rs` therefore compares the actual stack pointer
+against the OS limit. Keep both the reserved space and the Python recursion
+check. The probe constructs a self-referential dtype on two threads and
+checks that both can make another dtype after the exception.
+
 ## Compiled callers
 
 The two capsules in `_core._multiarray_umath` expose process-lifetime tables
