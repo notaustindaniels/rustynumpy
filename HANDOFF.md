@@ -326,6 +326,12 @@ has the sequence of fixes and intermediate measurements. Use the latest run for 
   failed before the fix and passed afterwards (625–645 iterations each).
   The original stress test, the new integer and datetime cases and the
   foreign loop capsule test all passed, as did the 116 rnp-sort tests.
+* Legacy half sort and argsort now put NaNs last, while the separate
+  compare callback still orders them first. Both header sets passed the
+  direct probes. In 1,728 extra calls per operation on this Mac, all
+  index orders agreed. The 90 byte differences left in quicksort are
+  floating-point NaN bits or the sign of equal zeros. Stable and heap
+  sort matched byte for byte.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

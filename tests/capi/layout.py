@@ -287,6 +287,7 @@ def check(binary, expected):
     text = np.empty(5, dtype="S12")
     objects = np.array([object(), object()], dtype=object)
     run("element_hooks", np.empty(5, dtype=np.intc), text, objects)
+    run("half_sort_hooks", np.empty(5, dtype=np.float16))
     assert text.tolist() == [b"4", b"2", b"-12", b"7", b"0"]
     assert objects[0] is objects[1]
     # The first four bytes of each record are padding. The integer order

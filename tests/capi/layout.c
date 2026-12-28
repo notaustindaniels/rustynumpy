@@ -1424,6 +1424,28 @@ int long_storage(PyObject *real, PyObject *complex_value,
     return 0;
 }
 
+// The legacy float16 comparator puts NaNs first. All six typed sorting
+// functions put them last, including the two heapsort entry points.
+int half_sort_hooks(PyArrayObject *a) {
+    if (_import_array() < 0) return -1;
+    PyArray_ArrFuncs *f = PyDataType_GetArrFuncs(PyArray_DESCR(a));
+    npy_half sample[] = {0x7e41, 0x3c00, 0xc000, 0x0000, 0xfe01};
+    if (!f || !f->compare || f->compare(sample, sample + 1, a) >= 0) return 1;
+    for (int k = 0; k < NPY_NSORTS; k++) {
+        npy_half values[5];
+        memcpy(values, sample, sizeof(values));
+        npy_intp order[] = {4, 3, 2, 1, 0};
+        if (!f->argsort[k] || f->argsort[k](values, order, 5, a)) return 2;
+        if (order[0] != 2 || order[1] != 3 || order[2] != 1) return 3;
+        if (k == NPY_STABLESORT && (order[3] != 4 || order[4] != 0)) return 4;
+        if (!f->sort[k] || f->sort[k](values, 5, a)) return 5;
+        if (values[0] != 0xc000 || values[1] || values[2] != 0x3c00) return 6;
+        if ((values[3] & 0x7fff) <= 0x7c00 || (values[4] & 0x7fff) <= 0x7c00) return 7;
+        if (k == NPY_STABLESORT && (values[3] != sample[0] || values[4] != sample[4])) return 8;
+    }
+    return 0;
+}
+
 // Legacy consumers can obtain a table through a descriptor rather than a
 // capsule slot. Use the pointers directly, including raw stack buffers.
 int element_hooks(PyArrayObject *ints, PyArrayObject *text, PyArrayObject *objects) {

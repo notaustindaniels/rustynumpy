@@ -7,7 +7,7 @@ use rustynumpy_core::format::parse::{
     numpyos::ScanError,
 };
 use rustynumpy_core::math::{c64, c128, f16};
-use rustynumpy_core::sort_kernels::{SortError, SortKind, generic};
+use rustynumpy_core::sort_kernels::{SortError, SortKey, SortKind, generic};
 use rustynumpy_core::{creation, loops, select};
 use std::ffi::{c_long, c_ulong};
 
@@ -263,7 +263,17 @@ unsafe fn sort_run(num: TypeNum, k: usize, values: *mut u8, perm: *mut isize, n:
         // SAFETY: a valid contiguous native run. For argsort, keep the
         // caller's input permutation (lexsort relies on this).
         let sorted = unsafe {
-            let cmp = |a, b| rule.compare(a, b);
+            // For half precision the standalone ArrFuncs.compare puts
+            // NaNs first. The typed sort and argsort callbacks use
+            // half_tag::less instead, which puts all NaNs last.
+            let cmp = |a: *const u8, b: *const u8| {
+                if num == TypeNum::Half {
+                    let rank = |p: *const u8| p.cast::<f16>().read_unaligned().rank::<false>();
+                    Ok(rank(a).cmp(&rank(b)))
+                } else {
+                    rule.compare(a, b)
+                }
+            };
             if perm.is_null() {
                 generic::sort(values, n, size, kind, cmp)
             } else {
