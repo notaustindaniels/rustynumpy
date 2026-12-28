@@ -308,6 +308,10 @@ has the sequence of fixes and intermediate measurements. Use the latest run for 
   wheel available for comparison. All three matplotlib comparisons on
   the 31c6fa2 runtime were exact, including the two unexpected passes on
   Apple Silicon and 8,836 ordinary passes on each Linux system.
+* For stacked dot products of object arrays, the results matched but
+  Python methods ran in a different order. Check all 16 multiplications
+  of a 2 by 2 matrix with two right matrices. Finish a row before
+  starting the next for both object and registered dtype callbacks.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

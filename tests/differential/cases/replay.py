@@ -25,3 +25,19 @@ b, a.astype('{target}')"""
     for source in ("f2", "f4", "f8", "c8", "c16")
     for target in ("S32", "U32", "T")
 ]
+
+CASES += [
+    # Multiplication order is observable even when the results agree.
+    """
+def products():
+    calls = []
+    class V(int):
+        def __mul__(self, other):
+            calls.append((int(self), other))
+            return int(self) * other
+    a = np.array([V(i) for i in range(4)], dtype=object).reshape(2, 2)
+    b = np.arange(8, dtype=object).reshape(2, 2, 2)
+    return np.dot(a, b), calls
+products()
+"""
+]

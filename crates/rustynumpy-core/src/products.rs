@@ -235,8 +235,8 @@ pub unsafe fn dot_into(a: &RawArray, b: &RawArray, out: &RawArray) -> Result<()>
 /// for each element of the result. It is faster, because it goes through both matrices in
 /// the order in which their elements are stored.
 fn matrix_loop(num: TypeNum) -> Option<Kernel> {
-    if num.is_object() || is_blas_type(num) {
-        // It treats missing objects differently, and BLAS adds the terms in another order.
+    if num.is_object() || num.is_user() || is_blas_type(num) {
+        // Preserve object and user callbacks. BLAS adds terms in another order.
         return None;
     }
     let code = num.char() as char;
@@ -270,8 +270,10 @@ unsafe fn row_by_column(a: &RawArray, b: &RawArray, out: &RawArray) -> Result<()
     // Rows of `a`, and columns of `b`. A vector is a matrix with just one of them.
     let last = a.ndim() - 1;
     let (outer_a, m, row_step) = match last.checked_sub(1) {
-        Some(axis) => (axis, a.shape[axis], a.strides[axis]),
-        None => (0, 1, 0),
+        // User code can observe each product. For these dtypes finish
+        // every column of every right matrix before the next left row.
+        Some(axis) if !num.is_object() && !num.is_user() => (axis, a.shape[axis], a.strides[axis]),
+        _ => (last, 1, 0),
     };
     let axis = b.ndim().saturating_sub(2);
     let (p, column_step) = match b.ndim() {
