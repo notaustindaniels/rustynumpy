@@ -100,7 +100,12 @@ the C interface (`d63aedc`). The latter runs both versions on the same host and
 checks every previous PASS and XPASS, without any exception list. Recheck the
 artifacts with
 `python tools/numpy_tests.py compare --preserve-passes --baseline OLD --outcomes NEW`.
-The previous and current files are both named `numpy-tests.json`, in
+The `reference` option also tests the `as-numpy` build in the native
+consumer job. It records a second baseline, removes NumPy from that
+job's environment, then runs the suite without an alias. Compare the
+two files from `native-suite` with the same tools.
+
+For the side-by-side build the previous and current files are both named `numpy-tests.json`, in
 `previous-outcomes` and `numpy-outcomes`, respectively.
 [Other systems](.github/workflows/other-systems.yml) also accepts `previous_port`
 for a same-runner comparison on Apple Silicon, Windows and Linux Arm. Both

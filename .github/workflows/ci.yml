@@ -175,7 +175,9 @@ jobs:
       - run: rustup toolchain install stable --profile minimal
       - run: |
           gfortran --version
-          python -m pip install --only-binary=:all: numpy==2.5.3 meson ninja cython
+          python -m venv build/native-env
+          echo "$PWD/build/native-env/bin" >> "$GITHUB_PATH"
+          build/native-env/bin/python -m pip install --only-binary=:all: numpy==2.5.3 meson ninja cython
       - name: Check binary layouts against NumPy 2.5.3 headers
         run: |
           python tools/vendor_numpy.py --package numpy --output build/port/numpy
@@ -200,6 +202,30 @@ jobs:
           export PYTHONPATH="$PWD/build/port"
           python -m pip check
           python -P tests/capi/downstream.py --port
+
+      - name: Record the NumPy wheel and test the as-numpy build without it
+        if: inputs.reference
+        run: |
+          python -m pip install pytest hypothesis
+          python tools/numpy_tests.py baseline --memory 10 -j 2 --output build/native-reference.json.xz
+          python -m pip uninstall -y numpy
+          python -P -c 'from importlib.util import find_spec; assert find_spec("numpy") is None'
+          package="$PWD/build/port/numpy"
+          python tools/numpy_tests.py prepare --package numpy --directory "$package"
+          python tools/numpy_tests.py run --package numpy --directory "$package" --memory 10 -j 2 \
+            --baseline build/native-reference.json.xz --outcomes build/native-outcomes.json
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && inputs.reference }}
+        with:
+          name: native-suite
+          path: |
+            build/native-reference.json.xz
+            build/native-outcomes.json
+          if-no-files-found: error
+      - name: Compare the build named numpy with the reference
+        if: ${{ !cancelled() && inputs.reference }}
+        run: |
+          python tools/numpy_tests.py compare --baseline build/native-reference.json.xz --outcomes build/native-outcomes.json
 
   package:
     name: Python package
