@@ -208,6 +208,11 @@ has the sequence of fixes and intermediate measurements. Use the latest run for 
   Mac matched 24 scalar and string formatting probes. The compiler,
   layout and downstream smoke checks passed. A small end-to-end comparison
   with code verification matched all 16 SciPy constants tests.
+* The replay found that the mask used to find nonzero indices treated x87
+  padding and the sign of negative zero as values. Extended precision now
+  uses the same typed check as count_nonzero. Tests include swapped and
+  reversed data and dirty x87 padding. The 516 core tests and both native
+  probes passed locally. Verify on extended-precision Linux as well.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

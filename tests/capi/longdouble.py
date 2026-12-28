@@ -38,6 +38,14 @@ def check():
             else:
                 raise AssertionError(f"accepted non-finite long double {text}")
     assert real(str(up)) == up
+    truth = np.array([2.5, -np.inf, np.nan, -0.0, 0, -np.nan, 1e300], dtype=real)
+    if info.nmant == 63 and size == 16 and np.little_endian:
+        # x87 storage has six padding bytes, even on a negative zero.
+        truth.view("u1").reshape(-1, size)[:, 10:] = 0xA5
+    for values in (truth, truth.astype(truth.dtype.newbyteorder())):
+        assert np.count_nonzero(values) == 5
+        assert values.nonzero()[0].tolist() == [0, 1, 2, 5, 6]
+        assert np.where(values[::-1])[0].tolist() == [0, 1, 4, 5, 6]
     assert real(np.format_float_positional(up)) == up
     assert real(np.format_float_scientific(up)) == up
     x = np.array([one, up], dtype=real)

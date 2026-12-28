@@ -86,6 +86,12 @@ fn deciding_bits(dtype: &DType) -> Option<u128> {
     if !(num.is_numeric() || num.is_datetime()) || !matches!(size, 1 | 2 | 4 | 8 | 16) {
         return None;
     }
+    if num == TypeNum::LongDouble && size > 8 {
+        // The two halves need different masks. In particular the x87
+        // sign is bit 79 and only the first ten bytes carry a value.
+        // Use the same typed test as count_nonzero, also for swapped data.
+        return None;
+    }
     let mut mask = [0xffu8; 16];
     if num.is_inexact() {
         // Clear the sign bit of each part, wherever its byte is.
@@ -412,6 +418,30 @@ mod tests {
         check(f16::from_bits(0x8000), f16::from_bits(1));
         check(c64::new(-0.0, 0.0), c64::new(0.0, f32::NAN));
         check(c128::new(0.0, -0.0), c128::new(5e-324, 0.0));
+    }
+
+    #[test]
+    fn long_double_indices_ignore_the_sign_of_zero() {
+        use crate::math::{Float, LongDouble};
+        let data = [
+            -0.0,
+            0.0,
+            f64::NAN,
+            1.0,
+            f64::INFINITY,
+            -0.0,
+            0.0,
+            -1.0,
+            0.0,
+        ]
+        .map(LongDouble::from_f64);
+        let a = RawArray::contiguous(
+            data.as_ptr() as *mut u8,
+            &[9],
+            DType::builtin(TypeNum::LongDouble),
+            false,
+        );
+        assert_eq!(columns(&a), [[2, 3, 4, 7]]);
     }
 
     #[test]
