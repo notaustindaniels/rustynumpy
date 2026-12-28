@@ -653,8 +653,8 @@ fn plain_dtype<'py>(obj: Option<&Obj<'py>>) -> PyResult<Option<Descr<'py>>> {
 
 /// Calls a method of a ufunc for one axis (`PyArray_GenericReduceFunction`,
 /// `PyArray_GenericAccumulateFunction`).
-fn call_method<'py>(
-    op: Op,
+pub(crate) fn ufunc_method<'py>(
+    ufunc: &Obj<'py>,
     method: &Bound<'py, PyString>,
     array: &Arr<'py>,
     axis: isize,
@@ -670,9 +670,7 @@ fn call_method<'py>(
         keywords.set_item(intern!(py, "out"), out)?;
     }
     let keywords = (!keywords.is_empty()).then_some(&keywords);
-    ufunc_of(py, op)
-        .as_any()
-        .call_method(method, (array, axis), keywords)
+    ufunc.call_method(method, (array, axis), keywords)
 }
 
 /// `value in array`: whether any element of `array == value` is true. Subclasses can have their
@@ -683,8 +681,8 @@ pub fn contains(array: &Arr<'_>, value: &Obj<'_>) -> PyResult<bool> {
     let (equal, axis) = along_axis(&equal, None)?;
     let dtype = PyDescr::builtin(py, TypeNum::Bool);
     let reduce = intern!(py, "reduce");
-    call_method(
-        Op::logical_or,
+    ufunc_method(
+        ufunc_of(py, Op::logical_or).as_any(),
         reduce,
         &equal,
         axis as isize,
@@ -702,8 +700,8 @@ pub fn trace<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let (dtype, out) = (plain_dtype(dtype)?, out_arg(out)?);
     let diagonal = diagonal_of(slf, offset, axis1, axis2)?;
     unwrap_result(
-        call_method(
-            Op::add,
+        ufunc_method(
+            ufunc_of(slf.py(), Op::add).as_any(),
             intern!(slf.py(), "reduce"),
             &diagonal,
             -1,
@@ -736,8 +734,8 @@ fn accumulated<'py>(
         |[], [axis, dtype, out]| Ok((axis_arg(axis)?, plain_dtype(dtype)?, out_arg(out)?)),
     )?;
     let (array, axis) = along_axis(slf, axis)?;
-    call_method(
-        op,
+    ufunc_method(
+        ufunc_of(slf.py(), op).as_any(),
         intern!(slf.py(), "accumulate"),
         &array,
         axis as isize,

@@ -13,10 +13,7 @@ pub(super) fn install(a: &mut [Ptr]) {
     slots!(a,
         56=>common, 124=>take, 125=>put, 126=>put_mask, 128=>choose, 129=>sort, 130=>argsort,
         131=>search, 132=>extreme::<true>, 133=>extreme::<false>,
-        139=>reduce::<139>,140=>reduce::<140>,141=>reduce::<141>,142=>typed::<142>,
-        143=>trace,144=>diagonal,145=>clip,146=>conjugate,147=>nonzero,148=>stddev,
-        149=>typed::<149>,150=>typed::<150>,151=>typed::<151>,152=>typed::<152>,
-        153=>reduce::<153>,154=>reduce::<154>,155=>compress,
+        143=>trace,144=>diagonal,145=>clip,146=>conjugate,147=>nonzero,155=>compress,
         169=>inner,170=>dot,172=>correlate::<false>,
         180=>byteorder,185=>where_,188=>sort_kind,189=>lexsort,190=>round,
         198=>clipmode,199=>output,205=>searchside,206=>check_axis,212=>correlate::<true>,
@@ -43,7 +40,7 @@ fn sort_name(code: c_int) -> PyResult<&'static str> {
     }
 }
 
-fn output_dtype(py: Python<'_>, id: c_int) -> PyResult<Option<Descr<'_>>> {
+pub(super) fn output_dtype(py: Python<'_>, id: c_int) -> PyResult<Option<Descr<'_>>> {
     if id == 25 {
         return Ok(None);
     }
@@ -164,57 +161,6 @@ unsafe extern "C" fn extreme<const MAX: bool>(a: Object, ax: c_int, out: Object)
             (axis(ax), optional(py, out)),
         )?;
         Ok(ctors::as_any_array(&result)?.into_ptr())
-    })
-}
-
-unsafe extern "C" fn reduce<const SLOT: usize>(a: Object, ax: c_int, out: Object) -> Object {
-    boundary(null_mut(), |py| {
-        let a = array(py, a)?;
-        let out = optional(py, out);
-        let result = match SLOT {
-            139 => a.call_method1("max", (axis(ax), out))?,
-            140 => a.call_method1("min", (axis(ax), out))?,
-            141 => imported!(py, "", "ptp")?.call1((a, axis(ax), out))?,
-            153 => a.call_method1("all", (axis(ax), out))?,
-            154 => a.call_method1("any", (axis(ax), out))?,
-            _ => unreachable!(),
-        };
-        Ok(result.into_ptr())
-    })
-}
-unsafe extern "C" fn typed<const SLOT: usize>(
-    a: Object,
-    ax: c_int,
-    id: c_int,
-    out: Object,
-) -> Object {
-    boundary(null_mut(), |py| {
-        let name = match SLOT {
-            142 => "mean",
-            149 => "sum",
-            150 => "cumsum",
-            151 => "prod",
-            152 => "cumprod",
-            _ => unreachable!(),
-        };
-        Ok(array(py, a)?
-            .call_method1(name, (axis(ax), output_dtype(py, id)?, optional(py, out)))?
-            .into_ptr())
-    })
-}
-
-unsafe extern "C" fn stddev(
-    a: Object,
-    ax: c_int,
-    id: c_int,
-    out: Object,
-    variance: c_int,
-) -> Object {
-    boundary(null_mut(), |py| {
-        let name = if variance == 0 { "std" } else { "var" };
-        Ok(array(py, a)?
-            .call_method1(name, (axis(ax), output_dtype(py, id)?, optional(py, out)))?
-            .into_ptr())
     })
 }
 

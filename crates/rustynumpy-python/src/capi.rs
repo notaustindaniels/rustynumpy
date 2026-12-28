@@ -40,6 +40,7 @@ mod methods;
 pub(crate) mod modern;
 mod neighborhood;
 mod operations;
+mod reductions;
 pub(crate) mod strings;
 mod ufuncs;
 
@@ -62,6 +63,7 @@ pub fn add_to_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
     elements::install(py, &mut a)?;
     legacy::install(&mut a);
     operations::install(&mut a);
+    reductions::install(&mut a);
     strings::install(&mut a);
     io::install(&mut a);
     iterator::install(&mut a);

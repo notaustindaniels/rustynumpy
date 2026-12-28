@@ -272,6 +272,28 @@ PyObject *vector_products(PyObject *left, PyObject *right, PyArrayObject *out) {
     return results;
 }
 
+PyObject *axis_operation(int slot, PyArrayObject *a, int axis, PyObject *output) {
+    if (_import_array() < 0) return NULL;
+    PyArrayObject *out = output == Py_None ? NULL : (PyArrayObject *)output;
+    switch (slot) {
+        case 139: return PyArray_Max(a, axis, out);
+        case 140: return PyArray_Min(a, axis, out);
+        case 141: return PyArray_Ptp(a, axis, out);
+        case 142: return PyArray_Mean(a, axis, NPY_NOTYPE, out);
+        case 148: return PyArray_Std(a, axis, NPY_NOTYPE, out, 0);
+        case -148: return PyArray_Std(a, axis, NPY_NOTYPE, out, 1);
+        case 149: return PyArray_Sum(a, axis, NPY_DOUBLE, out);
+        case 150: return PyArray_CumSum(a, axis, NPY_NOTYPE, out);
+        case 151: return PyArray_Prod(a, axis, NPY_NOTYPE, out);
+        case 152: return PyArray_CumProd(a, axis, NPY_NOTYPE, out);
+        case 153: return PyArray_All(a, axis, out);
+        case 154: return PyArray_Any(a, axis, out);
+        default:
+            PyErr_SetString(PyExc_ValueError, "unknown reduction");
+            return NULL;
+    }
+}
+
 PyObject *selection(PyObject *input) {
     if (_import_array() < 0) return NULL;
     PyArrayObject *a = (PyArrayObject *)input;

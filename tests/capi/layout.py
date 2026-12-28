@@ -96,6 +96,41 @@ def recursive_dtype():
     assert np.dtype("i8") == np.int64
 
 
+def check_reductions(probe):
+    reduce = probe.axis_operation
+    reduce.argtypes = (
+        ctypes.c_int,
+        ctypes.py_object,
+        ctypes.c_int,
+        ctypes.py_object,
+    )
+    reduce.restype = ctypes.py_object
+    flat = -(2**31)
+    values = np.array([[1, 2, 0], [4, 5, 6]], dtype="i2")
+    assert reduce(139, values, -1, None).tolist() == [2, 6]
+    assert reduce(140, values, 0, None).tolist() == [1, 2, 0]
+    spread = reduce(141, values.astype(object), flat, None)
+    assert type(spread) is int and spread == 6
+    assert reduce(142, np.array(4), 0, None) == 4
+    average = reduce(142, values.astype(object), flat, None)
+    assert type(average) is float and average == 3
+    # The C variance multiplies by the reciprocal after the sum of squares.
+    variance = 28 * (1 / 6)
+    assert reduce(-148, values, flat, None) == variance
+    assert reduce(148, values, flat, None) == np.sqrt(variance)
+    z = np.array([1 + 2j, 3 + 4j], dtype="c8")
+    assert type(reduce(-148, z, 0, None)) is np.float32
+    assert reduce(-148, z, 0, None) == 2
+    assert reduce(149, values, flat, None).dtype == np.float64
+    assert reduce(150, values, flat, None).tolist() == [1, 3, 3, 7, 12, 18]
+    assert reduce(151, values, 0, None).tolist() == [4, 10, 0]
+    assert reduce(152, values, 1, None).tolist() == [[1, 2, 0], [4, 20, 120]]
+    dst = np.empty(2)
+    for slot, result in [(153, [0, 1]), (154, [1, 1]), (142, [1, 5])]:
+        assert reduce(slot, values, -1, dst) is dst
+        assert dst.tolist() == result
+
+
 def check(binary, expected):
     assert hasattr(np, "__rustynumpy_version__") == (expected == "port"), np.__file__
     assert np.dtype.__basicsize__ == 88
@@ -103,6 +138,7 @@ def check(binary, expected):
     with ThreadPoolExecutor(max_workers=1) as pool:
         pool.submit(recursive_dtype).result()
     probe = ctypes.PyDLL(binary)
+    check_reductions(probe)
 
     def run(name, *args):
         fn = getattr(probe, name)

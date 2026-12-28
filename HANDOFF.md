@@ -245,6 +245,19 @@ has the sequence of fixes and intermediate measurements. Use the latest run for 
   locally under isolation with each implementation. The old report with
   four fixture errors now correctly fails comparison. Nine runner tests
   passed. Repeat the entire Arm64 suite for the final numbers.
+* The [selection probe](https://github.com/notaustindaniels/rustynumpy/actions/runs/52202504499)
+  passed with both header sets on Linux x86-64. The latest three-way
+  comparison preserved all 48,223 passes shared by the old build and
+  NumPy. The job still failed its saved AVX-512 baseline because both
+  current runtimes on the host with only AVX2 skipped the runtime feature
+  selection test. Keep the saved check and test on a v4 host as well.
+* A direct survey of 3,160 native calls on the Mac found that the Python
+  reduction methods and the legacy C reductions differ for scalar axes,
+  object outputs, and variance. Use ufunc reductions and the C order of
+  operations. The native checks cover twelve reductions and output
+  identity, and pass on the wheel locally. A separate memory test covers
+  PyArray_Std writing to a scalar output. On the reference wheel that call
+  caused a bus error. Use the memory program on the port alone.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching
