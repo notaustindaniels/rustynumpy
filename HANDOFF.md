@@ -266,6 +266,11 @@ has the sequence of fixes and intermediate measurements. Use the latest run for 
   Silicon now records 9,032 cast decisions before and after registration.
   Linux CI on `5484069` has passed the earlier native products and
   reductions checks. Verify this expanded matrix on the next port build.
+* The C iterator probe now covers ranges, resetting an operand base,
+  compatible strides, access flags, removing an axis and the multi-index,
+  delayed buffer allocation, fixed strides and first visits in a reduction.
+  Compiled the consumer once on the M1 with NumPy's headers. The same
+  binary handled all four sequences with both the wheel and the port.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

@@ -516,6 +516,77 @@ int iterator(PyObject *input) {
     return error;
 }
 
+/* a and b are two C-contiguous (2, 3) arrays of int16. */
+int iterator_state(PyArrayObject *a, PyArrayObject *b, PyArrayObject *row) {
+    if (_import_array() < 0) return -1;
+    int error = 0;
+    PyArrayObject *arrays[] = {a, b};
+    npy_uint32 flags[] = {NPY_ITER_READONLY, NPY_ITER_WRITEONLY};
+    NpyIter *it = NpyIter_MultiNew(2, arrays, NPY_ITER_RANGED | NPY_ITER_MULTI_INDEX,
+            NPY_CORDER, NPY_NO_CASTING, flags, NULL);
+    if (!it) return -1;
+    char read[2], write[2];
+    NpyIter_GetReadFlags(it, read);
+    NpyIter_GetWriteFlags(it, write);
+    if (!read[0] || read[1] || write[0] || !write[1]) error = 1;
+    PyArray_Descr **descs = NpyIter_GetDescrArray(it);
+    if (descs[0] != PyArray_DESCR(a) || descs[1] != PyArray_DESCR(b)) error = 2;
+    if (NpyIter_IterationNeedsAPI(it) ||
+        (NpyIter_GetTransferFlags(it) & NPY_METH_REQUIRES_PYAPI) ||
+        NpyIter_RequiresBuffering(it) || NpyIter_HasExternalLoop(it)) error = 3;
+    npy_intp *axis = NpyIter_GetAxisStrideArray(it, 0), strides[2];
+    if (!axis || axis[0] != 6 || axis[1] != 6) error = 4;
+    if (!NpyIter_CreateCompatibleStrides(it, 4, strides) ||
+        strides[0] != 12 || strides[1] != 4) error = 5;
+    char **data = NpyIter_GetDataPtrArray(it);
+    char **initial = NpyIter_GetInitialDataPtrArray(it);
+    if (!NpyIter_ResetToIterIndexRange(it, 1, 5, NULL)) error = 6;
+    npy_intp start = -1, end = -1;
+    NpyIter_GetIterIndexRange(it, &start, &end);
+    if (start != 1 || end != 5 || data[0] != initial[0] + 2) error = 7;
+    if (!NpyIter_GotoIterIndex(it, 3) || data[1] != initial[1] + 6) error = 8;
+    char *bases[] = {PyArray_BYTES(b), PyArray_BYTES(a)};
+    if (!NpyIter_ResetBasePointers(it, bases, NULL) || initial[0] != bases[0] ||
+        data[1] != bases[1] + 2) error = 9;
+    if (!NpyIter_Deallocate(it) || error) return error ? error : 10;
+
+    it = NpyIter_New(a, NPY_ITER_READONLY | NPY_ITER_MULTI_INDEX,
+                     NPY_CORDER, NPY_NO_CASTING, NULL);
+    if (!it) return -1;
+    if (!NpyIter_RemoveAxis(it, 0) || NpyIter_GetIterSize(it) != 3 ||
+        !NpyIter_RemoveMultiIndex(it) || NpyIter_HasMultiIndex(it) ||
+        !NpyIter_EnableExternalLoop(it) || !NpyIter_HasExternalLoop(it) ||
+        *NpyIter_GetInnerLoopSizePtr(it) != 3) error = 11;
+    if (!NpyIter_Deallocate(it) || error) return error ? error : 12;
+
+    PyArray_Descr *dt = PyArray_DescrFromType(NPY_DOUBLE);
+    if (!dt) return -1;
+    it = NpyIter_New(a, NPY_ITER_READONLY | NPY_ITER_BUFFERED |
+                     NPY_ITER_EXTERNAL_LOOP | NPY_ITER_GROWINNER |
+                     NPY_ITER_DELAY_BUFALLOC, NPY_CORDER, NPY_SAFE_CASTING, dt);
+    Py_DECREF(dt);
+    if (!it) return -1;
+    if (!NpyIter_HasDelayedBufAlloc(it) || !NpyIter_IsGrowInner(it) ||
+        !NpyIter_RequiresBuffering(it) || NpyIter_GetBufferSize(it) <= 0) error = 13;
+    if (!NpyIter_Reset(it, NULL) || NpyIter_HasDelayedBufAlloc(it)) error = 14;
+    NpyIter_GetInnerFixedStrideArray(it, strides);
+    if (strides[0] != sizeof(double) || *NpyIter_GetInnerLoopSizePtr(it) != 6)
+        error = 15;
+    if (!NpyIter_Deallocate(it) || error) return error ? error : 16;
+
+    /* Reduction into a row which we see twice, once per input row. */
+    arrays[1] = row;
+    flags[1] = NPY_ITER_READWRITE;
+    it = NpyIter_MultiNew(2, arrays, NPY_ITER_REDUCE_OK | NPY_ITER_EXTERNAL_LOOP,
+                         NPY_CORDER, NPY_NO_CASTING, flags, NULL);
+    if (!it) return -1;
+    NpyIter_IterNextFunc *next = NpyIter_GetIterNext(it, NULL);
+    if (!next || !NpyIter_IsFirstVisit(it, 1) || !next(it) ||
+        NpyIter_IsFirstVisit(it, 1) || next(it)) error = 17;
+    if (!NpyIter_Deallocate(it)) return 18;
+    return error;
+}
+
 // Same-rank ndarray.resize must update a cached PyArray_DIMS pointer.
 int resize_shape(PyArrayObject *a) {
     npy_intp *shape = PyArray_DIMS(a), *strides = PyArray_STRIDES(a);

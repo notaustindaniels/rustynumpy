@@ -237,6 +237,8 @@ def check(binary, expected):
     assert np.can_cast(named, np.dtype("i8,"), casting="no")
     assert not np.can_cast(plain, named, casting="no")
     run("iterator", a)
+    grid = np.arange(6, dtype="i2").reshape(2, 3)
+    run("iterator_state", grid, grid.copy(), np.zeros(3, dtype="i2"))
     run("neighborhood", np.arange(1.0, 4.0)[::-1], np.array(9.0))
     run("resize_shape", np.zeros((10, 3), dtype=np.intc))
     name = np._core.multiarray.get_handler_name
