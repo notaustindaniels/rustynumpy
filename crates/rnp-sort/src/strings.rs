@@ -18,7 +18,7 @@ use crate::key::{Rank, Wide};
 use crate::search::SearchError;
 use crate::seq::{Buffer, ItemIndices, Items, MergeSeq, infallible};
 use crate::sort::{
-    SMALL, has_few_runs, sort_integers, stable_argsort_ranks, unstable_argsort_ranks,
+    SMALL, has_few_runs, sort_private_integers, stable_argsort_ranks, unstable_argsort_ranks,
 };
 use crate::timsort::{MergePolicy, timsort};
 use core::cmp::Ordering;
@@ -240,7 +240,7 @@ pub unsafe fn sort(
                     1..=8 => {
                         let codec = codec!(chars, size, load, store);
                         sort_numbers(base, num, size, codec, descending, |x| {
-                            sort_integers(x);
+                            sort_private_integers(x);
                         })
                     }
                     9..=16 => {

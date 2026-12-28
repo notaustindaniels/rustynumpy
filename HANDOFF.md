@@ -320,9 +320,12 @@ has the sequence of fixes and intermediate measurements. Use the latest run for 
   passed at `1002540`. A full local run of the Linux memory programs
   found two missing Linux device or sysfs paths and three enormous
   allocation tests killed by macOS without Linux's virtual memory limit.
-  Use the bounded Linux job for the full set. Another program saw the
-  Rust standard sort reject keys modified concurrently on Arm. Investigate
-  that separately under the original thread stress test.
+  Use the bounded Linux job for the full set. The concurrent sort
+  program also found a panic on Arm. The scalar integer path now sorts
+  a private copy of the ranks. All seven reproductions on this Mac
+  failed before the fix and passed afterwards (625–645 iterations each).
+  The original stress test, the new integer and datetime cases and the
+  foreign loop capsule test all passed, as did the 116 rnp-sort tests.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching
