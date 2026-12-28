@@ -33,8 +33,8 @@ supports an isolated run in which each worker sees only its own NumPy.
 Keep checking these results on the latest changes. The C interface has
 limits for other callers listed in [DEVIATIONS.md](docs/DEVIATIONS.md).
 
-**Python package.** In [the compiler-enabled comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52203191080)
-on Linux x86-64, 49,323 of 51,478 tests that pass with NumPy also pass here (95.81 %).
+**Python package.** In [the compiler-enabled comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52219048904)
+on Linux x86-64, 49,320 of 51,475 tests that pass with NumPy also pass here (95.81 %).
 This includes all 971 f2py tests that pass with NumPy. The others are about what
 is left out on purpose, nearly all of them (2,148) about a private module with NumPy's vector instructions.
 [COMPATIBILITY.md](docs/COMPATIBILITY.md) lists them by file, and [DEVIATIONS.md](docs/DEVIATIONS.md) says what differs
@@ -43,9 +43,9 @@ from NumPy on purpose.
 | System | NumPy's tests that pass |
 | --- | --- |
 | Linux, x86-64 (CPython 3.13, including f2py) | 95.81 % |
-| Linux, Arm | 95.70 % |
-| macOS, Apple's processors | 95.64 % |
-| Windows, x86-64 | 94.32 % |
+| Linux, Arm | 98.45 % |
+| macOS, Apple's processors | 98.46 % |
+| Windows, x86-64 | 97.08 % |
 
 **Rust library.** It has 444 of the 498 public names of NumPy's main module, and all of `fft`, `random`, `strings` and
 `emath`. `tools/rust_names.py` lists what is missing. Most of that only makes sense in Python.
@@ -53,17 +53,17 @@ from NumPy on purpose.
 **Speed.** On average 0.91 times the time that NumPy takes, and 0.96 on processors with AVX-512; the
 [README](README.md#speed) has the details.
 
-**Platform checks.** [CI](https://github.com/notaustindaniels/rustynumpy/actions/runs/52203191080)
-passed on `5484069`. The Linux run included 2,767 Rust tests, 670 differential
-cases, 246 memory tests, Miri and AddressSanitizer. The native build in a
+**Platform checks.** [CI](https://github.com/notaustindaniels/rustynumpy/actions/runs/52219048904)
+passed on `91e71c5`. The Linux run included 2,769 Rust tests, 670 differential
+cases, 248 memory tests, Miri and AddressSanitizer. The native build in a
 separate environment without the NumPy wheel passed 49,320 of 51,475
-same-host checks including 971 f2py tests. [Other systems](https://github.com/notaustindaniels/rustynumpy/actions/runs/52200134646)
-passed on `20551a4`. Compared with the pre-C-API port, macOS gained 207
-passes and Windows gained 120 with none lost. Arm Linux gained 1,098, with
+same-host checks including 971 f2py tests. [Other systems](https://github.com/notaustindaniels/rustynumpy/actions/runs/52216956633)
+passed on `bc5deee`. Compared with the pre-C-API port, macOS gained 207
+passes and Windows gained 121 with none lost. Arm Linux gained 1,098, with
 the nine collection changes described below.
-The [package checks](https://github.com/notaustindaniels/rustynumpy/actions/runs/52199955154)
+The [package checks](https://github.com/notaustindaniels/rustynumpy/actions/runs/52218854993)
 passed for the source distribution, all twelve native wheels and ten crates
-on `26c4ac2`.
+on `91e71c5`.
 
 **Branches.** C interface work started from `main` at `d63aedc` on `capi/compatibility`.
 The package workflow now only builds and checks packages. Do not create releases or tags,
@@ -100,7 +100,7 @@ against a fresh NumPy 2.5.3 wheel and `previous_port` to rebuild the state befor
 the C interface (`d63aedc`). The latter runs both ports and the wheel on the same host.
 Keep both comparisons. The two-way command
 `python tools/numpy_tests.py compare --preserve-passes --baseline OLD --outcomes NEW`
-strictly reports lost passes. The [Linux comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52203191080)
+strictly reports lost passes. The [Linux comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52219048904)
 found 1,099 new passes and nine old ones that no longer pass. The earlier
 8-byte long double made upstream collect three extra safe casts in matmul,
 run four tests that NumPy skips and pass two tests that NumPy marks as
@@ -378,6 +378,14 @@ has the sequence of fixes and intermediate measurements. Use the latest run for 
   The new CI job has AVX-512. In the extra Linux Arm environment, install
   the ASV test helper from its pinned source archive. PyPI has no wheel for
   this platform. Run solver diagnostics only after the suites actually run.
+* [Linux CI](https://github.com/notaustindaniels/rustynumpy/actions/runs/52219048904)
+  passed on `91e71c5`. The same-host checks with and without the wheel
+  both matched 49,320 of the 51,475 NumPy passes. Of the earlier port's
+  passes, all 48,223 that also passed on the wheel still pass. See
+  [the strict replay counts](docs/REPLAY.md#measured-replay). The extra
+  Linux Arm run on `648752a` built ASV successfully. The isolated local
+  M1 SciPy run on `bc5deee` matched 87,917 passes and 21 XPASS, all
+  skips and all expected failures. Recheck all suites on `91e71c5`.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

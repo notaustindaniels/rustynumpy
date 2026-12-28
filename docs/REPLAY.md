@@ -68,6 +68,39 @@ finishes. Both runs compare independently with the pinned data. Download
 and actual values before attributing a discrepancy to the port. Shared
 differences are never subtracted from the counts.
 
+## Measured replay
+
+The [strict run on Linux x86-64](https://github.com/notaustindaniels/rustynumpy/actions/runs/52218273622)
+compared [`91e71c5`](https://github.com/notaustindaniels/rustynumpy/tree/91e71c5) and a separate NumPy 2.5.3
+wheel with the [original records](https://github.com/notaustindaniels/rustynumpy/tree/fb1ebaea404eac9e1474e0f8cf68f85e3011c38b).
+Both comparisons returned nonzero. All 147 drivers completed on each
+side. All 713,945 ordinary calls had matching inputs. All 142,033
+kernel records had output files. The final column counts extra regular
+outputs from the generators, separate from the 855,978 records.
+
+| Implementation | Equal calls | Different calls | Equal kernels | Different kernels | Extra regular outputs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| rustynumpy | 707,850 | 6,095 | 135,728 | 6,305 | 3,535 |
+| NumPy 2.5.3 | 713,702 | 243 | 142,033 | 0 | 662 |
+
+* The two reports have 243 identical regular difference entries, all
+  of the wheel's regular differences. The report includes them in both
+  totals. The wheel control identifies warnings that also changed
+  when replaying with upstream NumPy.
+* The port has 3,347 different regular results in linear algebra. The
+  comparison includes raw bytes, singular vector signs and the contents
+  of output buffers. See [numerical differences](DEVIATIONS.md#numbers).
+* In 1,059 iterator sessions, only `Iterator SizeOf` or `BufferData SizeOf`
+  in the debug output differed between the two implementations. The
+  dump describes the private allocation used by each implementation.
+* Nineteen regular calls differed in exception behavior. Fifteen involve
+  out-of-range sizes in histograms or FFT frequencies. The remaining
+  four involve NaNs in inverse or solve inputs. Keep the checks for
+  oversized allocations and the [documented behavior](DEVIATIONS.md).
+* Kernel differences include private BLAS and LAPACK routines. Matching
+  the tests of dependent packages does not establish byte equality for
+  these routines. Retain the strict comparison and the control run.
+
 ## Interpreting results
 
 Several generators build matrices with previous floating-point results or
