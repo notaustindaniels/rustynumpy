@@ -210,6 +210,17 @@ has the sequence of fixes and intermediate measurements. Use the latest run for 
   hooks matched the NumPy wheel locally. A separate declaration audit covered
   259 array and 43 ufunc functions for parameter count and ABI widths.
   This cannot establish pointer ownership or the behavior of untested callers.
+* The [instrumented Rust extension and C probes](https://github.com/notaustindaniels/rustynumpy/actions/runs/52200816750/job/161421950168)
+  passed under AddressSanitizer with use-after-return detection. All
+  [15 package checks](https://github.com/notaustindaniels/rustynumpy/actions/runs/52199955154)
+  passed again. The local M1 matched all 9,460 matplotlib passes, two XPASS,
+  1,019 skips and 28 expected failures on `31c6fa2`.
+* Report the compiler's SSE and SSE2 baseline on generic x86-64 targets.
+  These instructions can occur outside any dispatched loop. The existing
+  feature mask code rejects attempts to disable them. The Arm64 baseline
+  includes NEON. Checked the constants in rustc output for x86-64,
+  x86-64-v2 and both Arm64 targets. Removed the old exception for NumPy's
+  test of disabling a baseline feature. Verify that test on Linux x86-64.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

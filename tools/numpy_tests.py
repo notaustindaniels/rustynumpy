@@ -113,9 +113,6 @@ LEFT_OUT = {
     "dtypes that are nested in more than 100 levels": [
         "_core/tests/test_dtype.py::TestMonsterType::test_deep_subarray_dtype_dealloc",
     ],
-    "instructions that all processors must have, since rustynumpy runs on every one with 64 bits": [
-        "_core/tests/test_cpu_features.py::TestEnvPrivation::test_impossible_feature_disable",
-    ],
     "raw bytes that claim to contain objects": [
         "_core/tests/test_dtype.py::TestRecord::test_nonstructured_with_object",
     ],
