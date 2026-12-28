@@ -182,6 +182,29 @@ def check(binary, expected):
     run("multi", m)
     run("multi_new", a)
     run("storage", a)
+    run(
+        "item_offsets",
+        a,
+        a.flat,
+        m,
+        np.datetime64(-7, "2h"),
+        np.timedelta64(23, "5ms"),
+    )
+    run("data_blocks")
+    # Unaligned object pointers in noncontiguous structured records.
+    obj = object()
+    records = np.empty(6, dtype=[("tag", "u1"), ("item", object)])
+    records["item"][::-2] = obj
+    run("object_refs", records[::-2], obj)
+    target = np.arange(10)
+    run("copy_back", target[::-2], 17)
+    assert target.tolist() == [0, 17, 2, 17, 4, 17, 6, 17, 8, 17]
+    probe.owned_view.argtypes = [ctypes.py_object]
+    probe.owned_view.restype = ctypes.py_object
+    view = probe.owned_view(a)
+    assert view.base is a.base and view.strides == a.strides
+    assert view.flags.aligned and not view.flags.c_contiguous
+    np.testing.assert_array_equal(view, a)
     text = np.empty(5, dtype="S12")
     objects = np.array([object(), object()], dtype=object)
     run("element_hooks", np.empty(5, dtype=np.intc), text, objects)

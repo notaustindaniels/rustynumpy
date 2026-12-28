@@ -276,6 +276,11 @@ has the sequence of fixes and intermediate measurements. Use the latest run for 
   floating-point status under `errstate`, validates casts and creates a
   generalized loop, a reduction with identity 7 and a structured loop.
   The new callbacks passed with the wheel and the Apple Silicon build.
+* A second native fixture now checks the six array field-access slots
+  and four time-scalar slots against the 2.5.3 headers. It exercises raw
+  allocation, the lifetime of a reversed view, writeback and reference
+  counts inside strided, unaligned structured records. The additional
+  fixture passed on the Mac with the wheel and the port.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching
