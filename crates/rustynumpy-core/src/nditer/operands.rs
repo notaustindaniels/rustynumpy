@@ -82,6 +82,7 @@ impl WriteBack {
 /// dimensions of a subarray dtype are added to those of the array, and empty
 /// strings get room for one character.
 fn new_array(shape: &[isize], strides: &[isize], dtype: &DType) -> Result<Allocated> {
+    dtype.check_storage()?;
     if let Some((base, inner)) = dtype.subarray_info() {
         let shape: Dims = shape.iter().chain(inner).copied().collect();
         if shape.len() > MAXDIMS {

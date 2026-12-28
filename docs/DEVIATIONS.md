@@ -9,7 +9,9 @@ differences and cases where results depend on the platform.
   `np.get_include()`, Cython declarations, math and random archives and f2py are
   available. The [consumer tests](DOWNSTREAM.md) cover only a subset of possible
   callers. In particular, do not rely on the private allocator or dispatch cache
-  layouts. Untested uses may crash the interpreter.
+  layouts. User-defined dtypes may supply initialization callbacks, but
+  registration rejects element types that own references. Untested uses
+  may crash the interpreter.
 * The side-by-side installation uses `rustynumpy-config` and `rustynumpy-f2py` to
   avoid replacing NumPy's commands. The compatibility build uses `numpy-config`
   and `f2py`.
@@ -186,8 +188,11 @@ The port raises an exception or returns something sensible instead.
   it shows, compares or hashes dtypes that are nested very deeply.
 * `np.dtype((np.void, object))`, which `np.recarray(shape, dtype=object)` needs as well, raises a
   `ValueError`. NumPy makes raw bytes of it that claim to contain objects.
-* `np.dtype((np.dtype(('M8[s]', 0)), 1))` has the shape `(1,)`. NumPy takes the 1 for the size of an
-  element, although there is a shape without elements already.
+* A dtype such as `np.dtype((np.dtype(('i4', 0)), 64))` describes 64 bytes
+  of padding on an empty subarray. Expanding its shape leaves no room for
+  them. Binary `fromfile` consumes the padding separately and returns an
+  empty inner axis. Constructing arrays or larger dtypes with inconsistent
+  sizes raises an exception before anything can write past the buffer.
 * Neighborhood iterators work wherever they are moved to. In a one-dimensional array, NumPy's
   still show the surroundings of the first elements after `PyArray_ITER_GOTO1D`.
 * `np.nditer` and `np.nested_iters` show zeros if there is something to iterate over although an

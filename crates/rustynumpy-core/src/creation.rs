@@ -82,6 +82,7 @@ impl Growing {
     /// An array of this dtype with room for some items. If the dtype is a subarray, its axes
     /// are added to those of the array.
     pub fn new(dtype: &DType, room: usize) -> Result<Growing> {
+        dtype.check_storage()?;
         if dtype.is_unsized() {
             return Err(Error::value(
                 "Must specify length when using variable-size data-type.",

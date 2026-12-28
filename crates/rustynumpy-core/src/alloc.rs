@@ -396,6 +396,7 @@ impl Drop for Allocated {
 
 /// The memory for an array, and the dtype that belongs to it from now on.
 fn memory_for(shape: &[isize], dtype: DType, zeroed: bool) -> Result<(Buffer, DType)> {
+    dtype.check_storage()?;
     let nbytes = allocation_size(shape, dtype.itemsize())?;
     let dtype = crate::vstring::claim(dtype)?;
     let buffer = Buffer::for_array(nbytes, zeroed || dtype.needs_init())

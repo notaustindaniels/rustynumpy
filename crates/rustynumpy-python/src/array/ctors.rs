@@ -101,6 +101,7 @@ pub fn allocate<'py>(
             "number of dimensions must be within [0, {MAXDIMS}]"
         )));
     }
+    dtype.check_storage().or_raise()?;
     if dtype.has_subarray() && !options.keep_dtype {
         let (base, inner) = undecorate(dtype);
         let mut full = Dims::from_slice(shape);
@@ -207,6 +208,7 @@ pub unsafe fn view_memory<'py>(
     if memory.data.is_null() {
         return without_memory(descr, shape, memory, false);
     }
+    descr.dtype().check_storage().or_raise()?;
     let (base, inner) = undecorate(descr.dtype());
     let base_descr;
     let (descr, shape) = if descr.dtype().has_subarray() {
@@ -295,6 +297,7 @@ pub fn fill_elements(
     write: impl FnOnce(&RawArray) -> PyResult<()>,
 ) -> PyResult<()> {
     let raw = array.raw();
+    dtype.check_storage().or_raise()?;
     // `__array_finalize__` may have removed the axes again, like that of `np.matrix`.
     if !dtype.has_subarray() || raw.ndim() == ndim {
         return write(&raw);

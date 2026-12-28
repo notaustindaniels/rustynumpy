@@ -576,6 +576,7 @@ fn compatible_layout<'py>(
                 "Changing the dtype to a subarray type is only supported if the total itemsize is unchanged",
             ));
         }
+        dtype.check_storage().or_raise()?;
         let (base, inner) = undecorate(dtype);
         if shape.len() + inner.len() > MAXDIMS {
             return Err(PyValueError::new_err(format!(

@@ -1,6 +1,6 @@
 # Handoff
 
-State of 27 December 2026. Start here to go on with the project; everything else is linked from this file.
+State of 28 December 2026. Start here to go on with the project; everything else is linked from this file.
 
 ## The goal
 
@@ -179,8 +179,19 @@ has the sequence of fixes and intermediate measurements. Use the latest run for 
   The Skylake-X path now uses fused sums for non-unit strides and narrow
   column-major products as well. The Rust loops reproduced all 1,896
   applicable scalar results from the Linux probe and that first matrix
-  product in isolation. Recheck through SciPy. The native Mac suite is
-  running from 90adb1a, before these Linux-only changes.
+  product in isolation. In the
+  [optimizer comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52191033929)
+  on Skylake-X, the 3,480 ordinary passes and four unexpected passes
+  matched, as did all 65 frames of each sparse solve.
+* [Memory testing](https://github.com/notaustindaniels/rustynumpy/actions/runs/52190155885)
+  caught an unsafe interaction between tuple dtype sizing and subarray
+  expansion on this branch. The element count can be zero even though
+  the descriptor has a nonzero size. The core and Python constructors
+  now reject inconsistent storage. Binary file reads consume the padding
+  separately and honor short reads. Both header builds, all three consumer
+  smoke tests and padded blocks on seven base dtypes passed locally.
+  Restart full comparisons on the fixed build. The old native Mac run
+  was stopped before testing.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

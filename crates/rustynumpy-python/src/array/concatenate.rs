@@ -30,6 +30,7 @@ fn new_result<'py>(
     let dtype = joined.dtype(dtype).or_raise()?;
     let mut shape = Dims::from_slice(joined.shape());
     let mut strides = joined.strides(dtype.itemsize());
+    dtype.check_storage().or_raise()?;
     let (dtype, inner) = undecorate(&dtype);
     shape.extend_from_slice(&inner);
     strides.extend(dims::c_strides(&inner, dtype.itemsize() as isize));

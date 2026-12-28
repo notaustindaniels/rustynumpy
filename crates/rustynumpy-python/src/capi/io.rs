@@ -128,6 +128,9 @@ unsafe extern "C" fn from_string(
             ctors::Layout::C,
             ctors::Options::default(),
         )?;
+        if a.raw().nbytes() < n * item {
+            return Err(PyValueError::new_err("array is smaller than the input"));
+        }
         if n != 0 {
             // SAFETY: a fresh flat allocation and a checked source length.
             unsafe {

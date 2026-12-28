@@ -633,8 +633,42 @@ fn read_binary<'py>(
             (remaining / itemsize as off_t) as isize
         }
     };
+    if dtype.check_storage().is_err() {
+        // A padded zero-byte subarray expands to an empty result. The
+        // declared bytes are file padding, never writable array memory.
+        let total = rustynumpy_core::alloc::allocation_size(&[count], itemsize).or_raise()?;
+        let (base, inner) = super::ctors::undecorate(dtype);
+        let mut shape = Dims::from_slice(&[count]);
+        shape.extend_from_slice(&inner);
+        let opts = Options {
+            allow_empty_string: true,
+            ..Options::default()
+        };
+        let array = allocate(py, &base, &shape, Layout::C, opts)?;
+        if array.raw().nbytes() != 0 {
+            return Err(PyValueError::new_err("invalid padded subarray"));
+        }
+        let found = detach_if(py, true, || {
+            let mut buf = [0u8; 8192];
+            let mut consumed = 0;
+            while consumed < total {
+                let want = buf.len().min(total - consumed);
+                // SAFETY: read at most the size of the scratch buffer.
+                let got = unsafe { stream.read(buf.as_mut_ptr(), 1, want) };
+                consumed += got;
+                if got < want {
+                    break;
+                }
+            }
+            consumed / itemsize
+        });
+        return Ok((array, found));
+    }
     let array = allocate(py, dtype, &[count], Layout::C, Options::default())?;
     let (data, count) = (array.data(), count as usize);
+    if count > array.raw().nbytes() / itemsize {
+        return Err(PyValueError::new_err("array is smaller than the input"));
+    }
     // SAFETY: a new array of this size.
     let found = detach_if(py, true, || unsafe { stream.read(data, itemsize, count) });
     Ok((array, found))
