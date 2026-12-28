@@ -114,10 +114,10 @@ jobs:
       # Run both on this exact CPU. Separate instances of the same runner
       # label can differ in AVX-512 support, affecting feature tests.
       - name: Record NumPy on the same hardware
-        if: inputs.reference
+        if: inputs.reference || inputs.previous_port
         run: python tools/numpy_tests.py baseline --memory 10 -j 2 --output build/reference.json.xz
       - uses: actions/upload-artifact@v4
-        if: inputs.reference
+        if: inputs.reference || inputs.previous_port
         with:
           name: numpy-reference
           path: build/reference.json.xz
@@ -135,7 +135,7 @@ jobs:
           name: numpy-outcomes
           path: build/numpy-tests.json
       - name: Compare against the current compiler-enabled reference
-        if: ${{ !cancelled() && inputs.reference }}
+        if: ${{ !cancelled() && (inputs.reference || inputs.previous_port) }}
         run: python tools/numpy_tests.py compare --baseline build/reference.json.xz
       - run: python tools/dev.py python tests/differential/compare.py cases
       - run: python tools/dev.py python tests/differential/objects.py
@@ -152,16 +152,17 @@ jobs:
           cd build/previous
           python tools/dev.py build --profile release
           python tools/numpy_tests.py prepare
-          python tools/numpy_tests.py run --memory 10 -j 2
+          python ../../tools/compare_ports.py measure python/rustynumpy --memory 10 -j 2
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() && inputs.previous_port }}
         with:
           name: previous-outcomes
           path: build/previous/build/numpy-tests.json
           if-no-files-found: error
-      - name: Verify every previous passing test ID, including XPASS
+      - name: Report every changed PASS and XPASS against both previous port and host wheel
         if: ${{ !cancelled() && inputs.previous_port }}
-        run: python tools/numpy_tests.py compare --preserve-passes --baseline build/previous/build/numpy-tests.json
+        run: |
+          python tools/compare_ports.py compare build/previous/build/numpy-tests.json build/numpy-tests.json build/reference.json.xz
 
   consumers:
     name: C, Cython and Fortran consumers

@@ -96,10 +96,22 @@ While a repository is private, GitHub charges for the minutes, and several times
 
 When starting [CI](.github/workflows/ci.yml) by hand, set `reference` to compare
 against a fresh NumPy 2.5.3 wheel and `previous_port` to rebuild the state before
-the C interface (`d63aedc`). The latter runs both versions on the same host and
-checks every previous PASS and XPASS, without any exception list. Recheck the
-artifacts with
-`python tools/numpy_tests.py compare --preserve-passes --baseline OLD --outcomes NEW`.
+the C interface (`d63aedc`). The latter runs both ports and the wheel on the same host.
+Keep both comparisons. The two-way command
+`python tools/numpy_tests.py compare --preserve-passes --baseline OLD --outcomes NEW`
+strictly reports lost passes. The [Linux comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52196596534)
+found 1,098 new passes and nine old ones that no longer pass. The earlier
+8-byte long double made upstream collect three extra safe casts in matmul,
+run four tests that NumPy skips and pass two tests that NumPy marks as
+strict expected failures. Both the port and NumPy now use 16 bytes there.
+Do not fake the earlier ABI or edit those tests.
+
+The three-way check `python tools/compare_ports.py compare OLD NEW WHEEL`
+prints all changes. It requires every previous PASS or XPASS to pass again
+or to match the same host's NumPy collection and skip or xfail reason exactly.
+Failures, crashes and timeouts always count against the new build. The old
+code fails C extension tests with compilers installed. Its own test command's
+exit status and outcome counts are recorded and incomplete reports fail the job.
 The `reference` option also tests the `as-numpy` build in the native
 consumer job. It records a second baseline, removes NumPy from that
 job's environment, then runs the suite without an alias. Compare the
@@ -110,7 +122,7 @@ For the side-by-side build the previous and current files are both named `numpy-
 [Other systems](.github/workflows/other-systems.yml) also accepts `previous_port`
 for a same-runner comparison on Apple Silicon, Windows and Linux Arm. Both
 versions of the wheel run with the same Python and test dependencies. Look in
-`outcomes-SYSTEM` for `previous/build/numpy-tests.json` and `numpy-tests.json`.
+`outcomes-SYSTEM` for `previous/build/numpy-tests.json`, `numpy-tests.json` and `reference.json.xz`.
 
 The third workflow, [Package checks](.github/workflows/release.yml), builds the Python
 source archive, tests twelve wheels on their target systems and verifies the ten Rust libraries.
