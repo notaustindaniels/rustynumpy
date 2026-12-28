@@ -557,14 +557,21 @@ pub fn promote_to_class<'a>(
     dtypes: impl IntoIterator<Item = &'a DType>,
     class: TypeNum,
 ) -> Result<DType> {
-    if !is_parametric(class) {
-        return Ok(DType::builtin(class));
-    }
     let mut dtypes = dtypes.into_iter();
     let first = dtypes
         .next()
         .ok_or_else(|| Error::type_("at least one type needed to promote"))?;
-    dtypes.try_fold(cast_to_class(first, class)?, |result, dtype| {
+    let result = cast_to_class(first, class)?;
+    if !is_parametric(class) {
+        // The array converter keeps the first descriptor, including byte
+        // order and metadata, until a second descriptor needs promotion.
+        return Ok(if dtypes.next().is_none() {
+            result
+        } else {
+            DType::builtin(class)
+        });
+    }
+    dtypes.try_fold(result, |result, dtype| {
         common_instance(&result, &cast_to_class(dtype, class)?)
     })
 }
@@ -803,6 +810,21 @@ mod tests {
         assert_eq!(
             r(&[]),
             "no arrays or types available to calculate result type"
+        );
+    }
+
+    #[test]
+    fn a_single_descriptor_keeps_its_byte_order() {
+        let float = dt(">f4");
+        let class = float.num();
+        assert_eq!(promote_to_class([&float], class).unwrap(), float);
+        assert_eq!(
+            promote_to_class([&float, &float], class).unwrap(),
+            float.to_native()
+        );
+        assert_eq!(
+            promote_to_class([&dt("i4")], class).unwrap(),
+            DType::builtin(class)
         );
     }
 

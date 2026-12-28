@@ -286,6 +286,11 @@ has the sequence of fixes and intermediate measurements. Use the latest run for 
 * The new overflow test also constructs a raw index. Its safety block
   must cover Index::new as well as the assignment. Both use the same
   live scalar storage. This only changes how the new test is built.
+* In linspace with a swapped float array and a Python scalar, the latter
+  contributes a class but no descriptor. The converter preserves the
+  single descriptor's byte order and metadata. With two numeric
+  descriptors it still returns a native dtype. Checked the original
+  behavior on this Mac and added both forms to the comparison.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching
