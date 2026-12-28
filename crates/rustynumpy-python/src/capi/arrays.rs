@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::array::{assign, coercion, convert, ctors, object as array_object, shape as shapes};
-use crate::support::convert::{CopyMode, c_int_arg, int_arg};
+use crate::support::convert::{CopyMode, c_int_arg, int_arg, ravel_axis};
 use rustynumpy_core::dtype::{self, can_cast_types};
 use rustynumpy_core::transfer;
 
@@ -815,10 +815,6 @@ unsafe extern "C" fn free(p: Ptr) {
     unsafe { libc::free(p) }
 }
 
-fn axis_arg(n: c_int) -> Option<c_int> {
-    (n != c_int::MIN && n != 64).then_some(n)
-}
-
 unsafe extern "C" fn all_but_axis(obj: Object, axis: *mut c_int) -> Object {
     boundary(null_mut(), |py| {
         Ok(iter::flatiter::all_but_axis(&array(py, obj)?, unsafe { &mut *axis })?.into_ptr())
@@ -827,7 +823,7 @@ unsafe extern "C" fn all_but_axis(obj: Object, axis: *mut c_int) -> Object {
 unsafe extern "C" fn repeat(obj: Object, times: Object, axis: c_int) -> Object {
     boundary(null_mut(), |py| {
         Ok(array(py, obj)?
-            .call_method1("repeat", (object(py, times)?, axis_arg(axis)))?
+            .call_method1("repeat", (object(py, times)?, ravel_axis(axis)))?
             .into_ptr())
     })
 }
@@ -835,7 +831,7 @@ unsafe extern "C" fn concatenate(seq: Object, axis: c_int) -> Object {
     boundary(null_mut(), |py| {
         let args = [
             object(py, seq)?,
-            axis_arg(axis).into_pyobject(py)?.into_any(),
+            ravel_axis(axis).into_pyobject(py)?.into_any(),
         ];
         Ok(array::concatenate::concatenate(py, &Args::from_slice(py, &args))?.into_ptr())
     })

@@ -213,6 +213,15 @@ has the sequence of fixes and intermediate measurements. Use the latest run for 
   uses the same typed check as count_nonzero. Tests include swapped and
   reversed data and dirty x87 padding. The 516 core tests and both native
   probes passed locally. Verify on extended-precision Linux as well.
+* The [full SciPy suite on macOS](https://github.com/notaustindaniels/rustynumpy/actions/runs/52190159230)
+  matched every outcome on a6aa0c1, including 87,914 ordinary and
+  21 unexpected passes. Both failed the same three singular-matrix cases.
+  [CI on c15eda2](https://github.com/notaustindaniels/rustynumpy/actions/runs/52192071830)
+  passed all seven jobs, including 242 memory programs, 2,760 Rust tests,
+  48,240 passes against the older baseline and 49,322 on a fresh one.
+* Axis conversion now treats only NPY_MIN_INT as NPY_RAVEL_AXIS. C
+  repetition and concatenation reject axis 64. Both native header
+  probes and the Mac comparison of 22 operations across six axes passed.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

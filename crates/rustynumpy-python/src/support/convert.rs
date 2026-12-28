@@ -322,14 +322,21 @@ pub fn int_sequence(obj: &Obj<'_>) -> PyResult<Dims> {
     }
 }
 
+/// NumPy 2 uses NPY_MIN_INT for NPY_RAVEL_AXIS. NPY_MAXDIMS is an
+/// ordinary (out-of-range) axis, including for binary clients.
+#[inline]
+pub fn ravel_axis(axis: i32) -> Option<i32> {
+    (axis != i32::MIN).then_some(axis)
+}
+
 /// `PyArray_AxisConverter`: `None` stands for the flattened array.
 #[inline]
 pub fn axis_arg(obj: Option<&Obj<'_>>) -> PyResult<Option<isize>> {
     match obj {
-        Some(obj) if !obj.is_none() => Ok(Some(c_int_arg_or(
-            obj,
-            "an integer is required for the axis",
-        )? as isize)),
+        Some(obj) if !obj.is_none() => {
+            let axis = c_int_arg_or(obj, "an integer is required for the axis")?;
+            Ok(ravel_axis(axis).map(|n| n as isize))
+        }
         _ => Ok(None),
     }
 }

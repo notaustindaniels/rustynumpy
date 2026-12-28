@@ -57,6 +57,8 @@ def check(binary, expected):
         assert result == 0, (name, result)
 
     a = np.arange(6.0).reshape(2, 3).T[::-1]
+    run("ravel_axis", a, (a, a), 2)
+    assert np.concatenate((a, a), axis=-(2**31)).shape == (12,)
     it = a.flat
     run("flat", it, a)
     assert it.index == 4 and it.coords == (2, 0)

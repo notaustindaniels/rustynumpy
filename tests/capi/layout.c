@@ -9,6 +9,35 @@
 #include <stddef.h>
 #include <string.h>
 
+int ravel_axis(PyArrayObject *a, PyObject *arrays, PyObject *copies) {
+    if (_import_array() < 0) return 1;
+    int axis = 0;
+    if (!PyArray_AxisConverter(Py_None, &axis) || axis != NPY_RAVEL_AXIS) return 2;
+    PyArrayObject *r = (PyArrayObject *)PyArray_Repeat(a, copies, axis);
+    if (!r) return 3;
+    int ok = PyArray_NDIM(r) == 1 && PyArray_SIZE(r) == 12;
+    Py_DECREF(r);
+    if (!ok) return 4;
+    r = (PyArrayObject *)PyArray_Concatenate(arrays, axis);
+    if (!r) return 5;
+    ok = PyArray_NDIM(r) == 1 && PyArray_SIZE(r) == 12;
+    Py_DECREF(r);
+    if (!ok) return 6;
+    PyObject *bad = PyArray_Repeat(a, copies, NPY_MAXDIMS);
+    if (bad || !PyErr_ExceptionMatches(PyExc_IndexError)) {
+        Py_XDECREF(bad);
+        return 7;
+    }
+    PyErr_Clear();
+    bad = PyArray_Concatenate(arrays, NPY_MAXDIMS);
+    if (bad || !PyErr_ExceptionMatches(PyExc_IndexError)) {
+        Py_XDECREF(bad);
+        return 8;
+    }
+    PyErr_Clear();
+    return 0;
+}
+
 int flat(PyArrayIterObject *it, PyArrayObject *base) {
     if (sizeof *it != (size_t)Py_TYPE(it)->tp_basicsize) return 1;
     if (it->ao != base || it->size != 6 || it->nd_m1 != 1) return 2;

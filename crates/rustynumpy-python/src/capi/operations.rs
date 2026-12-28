@@ -4,6 +4,7 @@
 use super::*;
 use crate::array::ctors;
 use crate::support::convert;
+use crate::support::convert::ravel_axis as axis;
 use crate::{index::select, products};
 use rustynumpy_core::dtype::ByteOrderChange;
 use rustynumpy_core::flags::{SearchSide, SortFlags};
@@ -40,10 +41,6 @@ fn sort_name(code: c_int) -> PyResult<&'static str> {
         2 => Ok("stable"),
         _ => Err(PyValueError::new_err("invalid sort kind")),
     }
-}
-
-fn axis(n: c_int) -> Option<c_int> {
-    (n != c_int::MIN).then_some(n)
 }
 
 fn output_dtype(py: Python<'_>, id: c_int) -> PyResult<Option<Descr<'_>>> {
