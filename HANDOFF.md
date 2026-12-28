@@ -183,6 +183,11 @@ has the sequence of fixes and intermediate measurements. Use the latest run for 
   fails. The isolated Linux runs also matched 8,836 matplotlib passes on
   [x86-64](https://github.com/notaustindaniels/rustynumpy/actions/runs/52198200975)
   and [Arm64](https://github.com/notaustindaniels/rustynumpy/actions/runs/52198017970).
+* The [first native NumPy comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52198857333/job/161415733000)
+  recorded all 179 wheel test files. After pip uninstalled the wheel,
+  `find_spec("numpy")` still saw a package. Retain the strict check and
+  use a fresh virtual environment with the same pinned test tools. Rebuild
+  the development entry points with that interpreter before the port run.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

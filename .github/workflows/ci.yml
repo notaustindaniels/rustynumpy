@@ -212,8 +212,17 @@ jobs:
           python -m pip install pytest hypothesis
           python tools/numpy_tests.py baseline --memory 10 -j 2 --output build/native-reference.json.xz
           python -m pip uninstall -y numpy
+          # After exercising the installed test suite pip can leave a numpy/
+          # namespace in site-packages. Use a fresh venv with the same tools
+          # and generate the two CLI launchers against that interpreter.
+          python -m pip freeze > build/native-tools.txt
+          python -m venv build/port-env
+          . build/port-env/bin/activate
+          python -m pip install --only-binary=:all: -r build/native-tools.txt
           python -P -c 'from importlib.util import find_spec; assert find_spec("numpy") is None'
           package="$PWD/build/port/numpy"
+          python tools/dev.py build --profile release --features as-numpy --package-dir "$package"
+          PYTHONPATH="$PWD/build/port" python -P -c 'import numpy as np; assert np.__rustynumpy_version__'
           python tools/numpy_tests.py prepare --package numpy --directory "$package"
           python tools/numpy_tests.py run --package numpy --directory "$package" --memory 10 -j 2 \
             --baseline build/native-reference.json.xz --outcomes build/native-outcomes.json
