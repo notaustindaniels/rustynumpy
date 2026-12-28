@@ -539,10 +539,48 @@ int iterator(PyObject *input) {
             ++visited;
         }
     } while (next(iter));
+    if (*len != 0) error = 13;
     if (!NpyIter_Deallocate(iter) || visited != 6) error = 11;
     if (*(double *)PyArray_GETPTR2(output, 0, 1) != 15 ||
         *(double *)PyArray_GETPTR2(output, 2, 0) != 0) error = 12;
     Py_DECREF(output);
+    return error;
+}
+
+// NumExpr's full-block loop advances with the GIL released and inspects
+// *len, even when iternext returned false. Never spin on a stale size.
+int buffer_end(PyArrayObject *a) {
+    if (_import_array() < 0) return -1;
+    PyArrayObject *ops[] = {a, NULL};
+    npy_uint32 flags[] = {NPY_ITER_READONLY, NPY_ITER_WRITEONLY | NPY_ITER_ALLOCATE};
+    NpyIter *it = NpyIter_AdvancedNew(2, ops,
+        NPY_ITER_BUFFERED | NPY_ITER_EXTERNAL_LOOP | NPY_ITER_RANGED |
+        NPY_ITER_DELAY_BUFALLOC | NPY_ITER_REDUCE_OK, NPY_KEEPORDER,
+        NPY_SAFE_CASTING, flags, NULL, -1, NULL, NULL, 1024);
+    if (!it) return -1;
+    int error = 0;
+    npy_intp lengths[] = {2048, 1025, 1024, 1023, 1};
+    for (int i = 0; i < 5; ++i) {
+        if (!NpyIter_ResetToIterIndexRange(it, 1, lengths[i] + 1, NULL)) {
+            error = -1;
+            break;
+        }
+        npy_intp *len = NpyIter_GetInnerLoopSizePtr(it);
+        NpyIter_IterNextFunc *next = NpyIter_GetIterNext(it, NULL);
+        if (!next) { error = -1; break; }
+        npy_intp total = 0;
+        Py_BEGIN_ALLOW_THREADS
+        do {
+            if (*len <= 0 || *len > 1024 || total + *len > lengths[i]) {
+                error = 1;
+                break;
+            }
+            total += *len;
+        } while (next(it));
+        Py_END_ALLOW_THREADS
+        if (error || total != lengths[i] || *len != 0) { error = 2 + i; break; }
+    }
+    if (!NpyIter_Deallocate(it)) return -1;
     return error;
 }
 

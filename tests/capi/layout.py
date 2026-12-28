@@ -297,6 +297,7 @@ def check(binary, expected):
     assert named != plain and named == np.dtype("i8,")
     assert np.can_cast(named, np.dtype("i8,"), casting="no")
     assert not np.can_cast(plain, named, casting="no")
+    run("buffer_end", np.arange(2049.0))
     run("iterator", a)
     grid = np.arange(6, dtype="i2").reshape(2, 3)
     run("iterator_state", grid, grid.copy(), np.zeros(3, dtype="i2"))

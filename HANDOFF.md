@@ -230,6 +230,12 @@ has the sequence of fixes and intermediate measurements. Use the latest run for 
   including nulls, empty arrays, views and copies. Native checks passed
   and six affected pandas modules gave 155 passes and 47 upstream skips.
   The separate NumExpr issue reproduces at a 1,024-element buffer boundary.
+* A buffered NpyIter must publish a final inner length of zero when
+  iternext returns false. NumExpr reads this after each full block while
+  the GIL is released. Before the fix a 1,024-element evaluation hung.
+  After the fix NumExpr matched across block boundaries and all 255 tests
+  in pandas.tests.test_expressions passed locally. The C fixture checks
+  the final length after each reset and several different range sizes.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching
