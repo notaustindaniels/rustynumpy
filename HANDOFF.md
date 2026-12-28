@@ -218,6 +218,10 @@ has the sequence of fixes and intermediate measurements. Use the latest run for 
   datetime descriptor by setting its unit before or just after allocation.
   The port saw a generic unit in both cases. Reproduced with a small C
   caller on the Mac. Also investigate the expression timeout.
+* `python tests/capi/slot_reads.py` repeats the native consumer with
+  counters inserted in its preprocessed C source. The counts matched
+  between the wheel and the port across all 302 functions on Apple
+  Silicon. Retain the normal uninstrumented check as well.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

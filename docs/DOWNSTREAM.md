@@ -119,6 +119,26 @@ reports separate from the normal runs. Optional libraries can change data
 types, which tests upstream collects and which backend actually runs.
 Both sides still run every collected test with the same dependencies.
 
+## Checking the function tables
+
+The normal probe compiles a C consumer against both sets of headers. For
+a separate coverage check on a Unix host, count the table reads made from
+the consumer and its inline functions. Run these commands while the
+reference wheel is still installed.
+
+```sh
+python tests/capi/slot_reads.py --output build/reference-reads.csv
+PYTHONPATH="$PWD/build/port" python tests/capi/slot_reads.py --output build/port-reads.csv
+```
+
+The diagnostic preprocesses a temporary copy of the native consumer, then
+counts accesses to constant table indices as it runs. It leaves the headers,
+capsules and upstream tests untouched. All 259 array and 43 ufunc function
+slots must be reached. The counts are reads, which can include obtaining
+a function pointer. Only the separate assertions check the call results.
+The ordinary probe also compares the data slots, reserved holes and DType
+hooks before and after registration.
+
 ## Building consumers
 
 With the same environment, install a Fortran compiler and run
