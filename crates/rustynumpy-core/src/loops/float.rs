@@ -94,10 +94,10 @@ pub(super) fn extended(ufunc: &str) -> Option<LoopFn> {
         "reciprocal" => plain(map_in_order(|x: L| <L as Float>::ONE / x)),
         "divide" => plain(zip_in_order(|x: L, y: L| x / y)),
         "frexp" => plain(map2_in_order::<true, _, _, _, _>(real::frexp::<L>)),
-        "maximum" => plain(quiet(zip_in_order(real::maximum::<L>))),
-        "minimum" => plain(quiet(zip_in_order(real::minimum::<L>))),
-        "fmax" => plain(quiet(zip_in_order(real::fmax::<L>))),
-        "fmin" => plain(quiet(zip_in_order(real::fmin::<L>))),
+        "maximum" => super::extremum::extended::<true, false>(),
+        "minimum" => super::extremum::extended::<false, false>(),
+        "fmax" => super::extremum::extended::<true, true>(),
+        "fmin" => super::extremum::extended::<false, true>(),
         _ => return common::<L>(ufunc),
     })
 }

@@ -17,7 +17,7 @@ pub struct Definition {
     /// Core dimensions of generalised ufuncs.
     pub signature: Option<&'static str>,
     pub resolver: TypeResolver,
-    /// Applies to every loop of the ufunc.
+    /// Floating-point guarantees of the original built-in loops.
     ///
     /// `NO_FP_ERRORS` is only for ufuncs whose loops never leave floating point errors
     /// behind. `generate_umath.py` has the attribute `no_float_errors` for more of them,
@@ -28,6 +28,20 @@ pub struct Definition {
     /// `ufunc.types`, space separated, in registration order. A type may occur
     /// twice where NumPy has a vectorised and a generic loop; the first wins.
     pub types: &'static str,
+}
+
+impl Definition {
+    /// `generate_umath.py` sets this flag on the ufunc *after* creating
+    /// the built-in methods. It applies to later legacy registrations,
+    /// even on ufuncs whose original loops can raise floating-point errors.
+    pub(super) fn ufunc_flags(&self) -> LoopFlags {
+        match self.name {
+            "absolute" | "sign" | "greater" | "greater_equal" | "less" | "less_equal" | "equal"
+            | "not_equal" | "logical_and" | "logical_not" | "logical_or" | "logical_xor"
+            | "maximum" | "minimum" | "fmax" | "fmin" => NO_FP_ERRORS,
+            _ => self.flags,
+        }
+    }
 }
 
 const NONE: LoopFlags = LoopFlags::NONE;
@@ -124,9 +138,9 @@ pub static DEFINITIONS: &[Definition] = &[
         "??->? bb->b BB->B hh->h HH->H ii->i II->I ll->l LL->L qq->q QQ->Q ee->e ff->f dd->d gg->g FF->F DD->D GG->G mm->m MM->M OO->O"),
     def("clip", 3, 1, Identity::ReorderableNone, None, SimpleUniformOperation, NONE,
         "???->? bbb->b BBB->B hhh->h HHH->H iii->i III->I lll->l LLL->L qqq->q QQQ->Q eee->e fff->f ddd->d ggg->g FFF->F DDD->D GGG->G mmm->m MMM->M OOO->O"),
-    def("fmax", 2, 1, Identity::ReorderableNone, None, SimpleUniformOperation, NO_FP_ERRORS,
+    def("fmax", 2, 1, Identity::ReorderableNone, None, SimpleUniformOperation, NONE,
         "??->? bb->b BB->B hh->h HH->H ii->i II->I ll->l LL->L qq->q QQ->Q ee->e ff->f dd->d gg->g FF->F DD->D GG->G mm->m MM->M OO->O"),
-    def("fmin", 2, 1, Identity::ReorderableNone, None, SimpleUniformOperation, NO_FP_ERRORS,
+    def("fmin", 2, 1, Identity::ReorderableNone, None, SimpleUniformOperation, NONE,
         "??->? bb->b BB->B hh->h HH->H ii->i II->I ll->l LL->L qq->q QQ->Q ee->e ff->f dd->d gg->g FF->F DD->D GG->G mm->m MM->M OO->O"),
     def("logaddexp", 2, 1, Identity::MinusInfinity, None, Default, NONE,
         "ee->e ff->f dd->d gg->g"),

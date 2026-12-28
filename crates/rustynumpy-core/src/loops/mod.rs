@@ -24,6 +24,8 @@ mod vector;
 pub use dot::{DotFn, dot, dotc};
 pub(crate) use dot::{vector_product, without_stray_flags};
 pub use indexed::get as indexed;
+#[cfg(target_arch = "aarch64")]
+pub(crate) use indexed::native_extremum;
 pub use isa::{Copies, probe};
 pub(crate) use matmul::{gemm, gemv, gram, operand as matrix_operand};
 

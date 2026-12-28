@@ -34,6 +34,27 @@ static REGISTRY: LazyLock<Registry> = LazyLock::new(|| {
     }
 });
 
+/// Select the host's indexed floating-point instructions when embedding
+/// the engine in the NumPy extension. The standalone Rust API targets the
+/// reference x86-64 exception semantics on every host. Install these loops
+/// before first use. Do not replace a method that a caller may have cached.
+pub fn init_native_loops() {
+    #[cfg(target_arch = "aarch64")]
+    for name in ["maximum", "minimum"] {
+        let i = REGISTRY.index[name];
+        REGISTRY.ufuncs[i].get_or_init(|| {
+            let mut op = build(&DEFINITIONS[i]);
+            for types in ["ff->f", "dd->d", "gg->g"] {
+                if let Some(kernel) = loops::native_extremum(name, types) {
+                    // SAFETY: the kernel is for this exact aligned signature.
+                    unsafe { op.set_indexed_loop(&parse_types(types), kernel) };
+                }
+            }
+            Arc::new(op)
+        });
+    }
+}
+
 /// Finds a built-in ufunc, by any of its names.
 pub fn get(name: &str) -> Option<&'static Arc<Ufunc>> {
     let registry = &*REGISTRY;
@@ -74,7 +95,6 @@ fn build(def: &Definition) -> Ufunc {
     }
     ufunc.identity = def.identity.clone();
     ufunc.resolver = def.resolver;
-    ufunc.flags = def.flags;
     if matches!(def.name, "matmul" | "matvec" | "vecmat") {
         // These read inputs again after they have written outputs, so that an output that
         // is exactly one of the inputs needs a copy, too (`set_matmul_flags`).
@@ -95,6 +115,10 @@ fn build(def: &Definition) -> Ufunc {
             }
         }
     }
+    // As in __umath_generated.c, these flags are set after installing
+    // the legacy loops. Their runtime flags are visible in the C capsule
+    // returned by _resolve_dtypes_and_context and _get_strided_loop.
+    ufunc.flags = def.ufunc_flags();
     promoters::register(&mut ufunc);
     strings::register(&mut ufunc);
     loops::register(&mut ufunc);

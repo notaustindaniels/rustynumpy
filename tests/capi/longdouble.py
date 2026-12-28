@@ -1,8 +1,66 @@
 """Exercise the native long double from scalar creation through array kernels."""
 
 import ctypes
+import warnings
 
 import numpy as np
+
+
+def edge_cases():
+    """Return results for comparison with the same host's NumPy wheel."""
+    out = {}
+    # Include each side of the signed short boundary. On x87 even the
+    # casts to one-byte types can signal invalid at this boundary.
+    for code in "bBhH":
+        for value in (-65504, -32769, -32768.5, -1, 32767.5, 32768, 65504, np.inf):
+            source = np.array([value], dtype=np.longdouble)
+            with np.errstate(invalid="ignore"):
+                narrowed = int(source.astype(code)[0])
+            with np.errstate(invalid="raise"):
+                try:
+                    source.astype(code)
+                except FloatingPointError:
+                    invalid = True
+                else:
+                    invalid = False
+            out[f"cast {code} {value}"] = [narrowed, invalid]
+
+    # Test the operand order for ties, including the eight-lane reduction,
+    # without comparing padding in native long double storage.
+    a = np.array([0.0, -0.0, np.nan], dtype=np.longdouble)
+    x = np.resize(a, 47)
+    for op in (np.maximum, np.minimum, np.fmax, np.fmin):
+        indexed = a.copy()
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            op.at(indexed, [0, 1, 2], a[[1, 0, 0]])
+        out[f"{op.__name__} at"] = [str(w.message) for w in caught]
+        cases = [
+            op.outer(a, a).ravel(),
+            indexed,
+            op.accumulate(x),
+            [op.reduce(x[:n]) for n in range(1, 48)],
+            [op.reduce(x[n::-2]) for n in range(47)],
+        ]
+        for index, values in enumerate(cases):
+            out[f"{op.__name__} {index}"] = "".join(
+                "n" if np.isnan(value) else "-" if np.signbit(value) else "+"
+                for value in values
+            )
+    # Indexed FMAX for an sNaN must quiet it and keep its payload on
+    # the platforms whose C library does so. Compare the warning as well.
+    for code, raw, bits in [("f", "I", 0x7F800001), ("d", "Q", 0x7FF0000000000001)]:
+        for op in (np.fmax, np.fmin):
+            dest = np.array([bits, 0], raw).view(code)
+            operand = np.array([0, bits], raw).view(code)
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                op.at(dest, [0, 1], operand)
+            out[f"{op.__name__} at {code}"] = [
+                dest.view(raw).tolist(),
+                [str(w.message) for w in caught],
+            ]
+    return out
 
 
 def check():

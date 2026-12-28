@@ -31,9 +31,9 @@ real_sources! {
 
 cast! {
     L => Bool: |x| Bool((x != L::ZERO) as u8);
-    L => i8: |x| signed(x,32) as i8;
-    L => u8: |x| signed(x,32) as u8;
-    L => i16: |x| signed(x,32) as i16;
+    L => i8: |x| signed(x,NARROW_BITS) as i8;
+    L => u8: |x| signed(x,NARROW_BITS) as u8;
+    L => i16: |x| signed(x,NARROW_BITS) as i16;
     L => u16: |x| signed(x,32) as u16;
     L => i32: |x| signed(x,32) as i32;
     L => u32: |x| unsigned(x,32) as u32;
@@ -56,6 +56,11 @@ real_part! {
     c64 => L;
     c128 => L;
 }
+
+// The x87 casts to a byte and a signed short use a signed 16-bit
+// intermediate. The invalid flag and integer-indefinite result depend on
+// that width. Unsigned shorts still go through a signed 32-bit conversion.
+const NARROW_BITS: u32 = if cfg!(target_arch = "x86_64") { 16 } else { 32 };
 
 fn signed(x: L, bits: u32) -> i128 {
     let limit = 1i128 << (bits - 1);

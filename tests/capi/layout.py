@@ -7,6 +7,7 @@ DIR contains numpy/ built with the as-numpy feature. Run on a Unix host.
 import contextvars
 import ctypes
 import datetime
+import json
 import os
 import shlex
 import subprocess
@@ -526,6 +527,9 @@ def main(directory):
             Path(port_include).resolve()
             == Path(directory).resolve() / "numpy/_core/include"
         )
+        from longdouble import edge_cases
+
+        expected = json.dumps(edge_cases())
         before = tables()
         for implementation, include in [
             ("reference", np.get_include()),
@@ -559,7 +563,15 @@ def main(directory):
             if implementation == "reference":
                 check(binary, "reference")
             subprocess.run(
-                [sys.executable, __file__, "--check", binary, before, tables()],
+                [
+                    sys.executable,
+                    __file__,
+                    "--check",
+                    binary,
+                    before,
+                    tables(),
+                    expected,
+                ],
                 env=env,
                 check=True,
             )
@@ -568,6 +580,15 @@ def main(directory):
 if __name__ == "__main__":
     if sys.argv[1] == "--check":
         assert tables() == sys.argv[3], "C API slot positions differ from NumPy"
+        from longdouble import edge_cases
+
+        wanted = json.loads(sys.argv[5])
+        actual = edge_cases()
+        assert actual == wanted, {
+            key: (wanted[key], actual[key])
+            for key in wanted
+            if actual[key] != wanted[key]
+        }
         check(sys.argv[2], "port")
         assert tables() == sys.argv[4], "C API slots differ after dtype registration"
     else:

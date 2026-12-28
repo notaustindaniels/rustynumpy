@@ -242,6 +242,32 @@ has the sequence of fixes and intermediate measurements. Use the latest run for 
   from its source archive. Verified pip installation and imports in a
   fresh environment. The Mac comparisons for the affected Arrow,
   expression and parser modules matched at 2,087 passes on each side.
+* At `835b216` the M1 release build passed both header probes with 926
+  recorded slot reads per implementation, the Cython and Fortran checks,
+  15,872 direct comparisons and the three wheel smoke tests with NumPy
+  absent. All 15 [package checks](https://github.com/notaustindaniels/rustynumpy/actions/runs/52207492779)
+  passed. A focused Linux run of pandas.tests had 2,683 passes with both
+  builds, including all the expression cases.
+* The [strict replay](https://github.com/notaustindaniels/rustynumpy/actions/runs/52207399344)
+  covered all 855,978 records at `835b216`. All 147 drivers finished.
+  6,148 calls and 6,333 kernels differed at byte level. Even the control
+  wheel differed on 243 calls and 16 kernels. Keep the differences visible.
+  Some cases exposed x87 casts to narrow integers, signed zero selection
+  in extended extrema and signalling NaNs in indexed operations. Use the
+  x87 conversion width and the host's scalar reduction order.
+* The ufunc's C header flags and those of an already registered method
+  have different lifetimes. Set the header flags after binding the initial
+  methods. The wheel and port agree on the headers of all 130 built-in
+  ufuncs and on runtime flags across 1,184 signatures. The Apple Silicon
+  probe also matched 720 sets of reductions, indexed operations and
+  elementwise extrema. At extension startup select the host's Arm FMAX
+  and FMIN indexed exception behavior. Standalone Rust retains its
+  documented x86 comparison behavior. Use the Linux jobs to check x87
+  and binary128, which the local Mac does not have.
+  All 523 rustynumpy-core unit tests passed locally with the original
+  expectations. The stricter saved CPU comparison on 835b216 flagged
+  test_runtime_feature_selection on an AVX2-only host. The previous port,
+  new port and NumPy all skip it there. Keep the saved AVX-512 check.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

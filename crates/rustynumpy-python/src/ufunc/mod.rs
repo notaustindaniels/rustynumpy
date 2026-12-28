@@ -222,6 +222,7 @@ fn signature<'py>(slf: &Bound<'py, PyUfunc>) -> PyResult<Obj<'py>> {
 
 /// Creates the type and the objects of all built-in ufuncs.
 pub fn init(py: Python<'_>) -> PyResult<()> {
+    registry::init_native_loops();
     extobj::init(py)?;
     // SAFETY: runs once; the slots match the struct layout.
     unsafe {
