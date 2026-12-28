@@ -161,6 +161,9 @@ def check(binary, expected):
     with ThreadPoolExecutor(max_workers=1) as pool:
         pool.submit(recursive_dtype).result()
     probe = ctypes.PyDLL(binary)
+    from array_calls import check as check_arrays
+
+    check_arrays(probe)
     check_reductions(probe)
 
     def run(name, *args):

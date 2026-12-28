@@ -203,6 +203,12 @@ has the sequence of fixes and intermediate measurements. Use the latest run for 
   216 option cases, 23 shape and conversion cases and 15,872 operation and
   dtype comparisons. Clippy, both native header builds and the three
   downstream smoke tests passed.
+* `tests/capi/array_calls.h` and `array_calls.py` cover the remaining
+  constructors, protocol conversions, views, sorting, selection, dumps and
+  debug entry points. Both normal header builds passed on the Mac. A
+  separate build counting table accesses in the compiled consumer reached
+  all 259 array and 43 ufunc functions on both sides. A read proves coverage
+  of a slot, not coverage of every argument or error path.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching
