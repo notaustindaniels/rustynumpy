@@ -1029,10 +1029,12 @@ mod tests {
         let count = 1isize << (isize::BITS - 3);
         let index = view(&[0i8], &[]).broadcast_to(&[count]).unwrap();
         let target = zeros(&[1, 8, 0]);
-        let key = Index::new(&target.shape, vec![IndexItem::Array(index)]).unwrap();
         let value = view(&[1i64], &[]);
         // SAFETY: the broadcast view refers to a live scalar, the target is empty.
-        let result = unsafe { set(&target, key, &value) };
+        let result = unsafe {
+            let key = Index::new(&target.shape, [IndexItem::Array(index)]).unwrap();
+            set(&target, key, &value)
+        };
         assert_eq!(
             message(result).1,
             "advanced indexing operation result is too large"

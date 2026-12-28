@@ -283,6 +283,9 @@ has the sequence of fixes and intermediate measurements. Use the latest run for 
   this distinction for nested records while passing through a real single
   field exception. The wheel on this Mac showed the same behavior for
   string and datetime casts. Added checks for all four parametric targets.
+* The new overflow test also constructs a raw index. Its safety block
+  must cover Index::new as well as the assignment. Both use the same
+  live scalar storage. This only changes how the new test is built.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching
