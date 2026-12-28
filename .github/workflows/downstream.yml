@@ -13,6 +13,10 @@ on:
         type: choice
         options: [all, scipy, pandas, matplotlib]
         default: all
+      extended:
+        description: Also install optional native engines and file converters
+        type: boolean
+        default: false
       group:
         description: Optional component for diagnosis (choose a single package)
         type: string
@@ -59,6 +63,17 @@ jobs:
         run: |
           python -m pip install --only-binary=:all: -r tests/capi/pandas-requirements.txt
           QT_QPA_PLATFORM=offscreen python -c 'from qtpy.QtWidgets import QApplication; app = QApplication([]); assert app.clipboard() is not None'
+      - name: Install additional vector graphics converters
+        if: inputs.extended && matrix.package == 'matplotlib' && runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends ghostscript inkscape libcairo2
+          inkscape --version
+          gs --version
+      - name: Install additional optional dependencies for both runs
+        if: inputs.extended
+        run: |
+          python -m pip install --only-binary=:all: -r tests/capi/extra/${{ matrix.package }}.txt
       - run: python tools/downstream_data.py
       - name: Build rustynumpy as numpy
         id: port

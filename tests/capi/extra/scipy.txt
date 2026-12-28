@@ -1,0 +1,7 @@
+# Exercise SciPy's optional sparse interoperability with native JIT code.
+-c ../requirements.txt
+sparse==0.19.3
+numba==0.68.1
+pytest-cov==7.1.0
+asv==0.6.6
+scipy-doctest==2.2.0

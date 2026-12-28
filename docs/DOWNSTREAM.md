@@ -63,6 +63,24 @@ Use a disposable virtual environment. Some upstream tests need internet access,
 optional dependencies or system tools. The runner leaves the packages' own
 test selection and markers in effect.
 
+## More optional dependencies
+
+A second comparison can exercise additional features. Use `extended` in
+the workflow or install the [extra dependencies](../tests/capi/extra)
+for one suite into a fresh copy of its environment before separating NumPy.
+
+```sh
+python -m pip install --only-binary=:all: -r tests/capi/extra/pandas.txt
+```
+
+The pandas set adds Arrow storage, NumExpr, Bottleneck, PyTables, SQLAlchemy
+and spreadsheet readers and writers. SciPy gets PyData Sparse and Numba.
+Matplotlib gets Tornado and, on Linux, a Cairo binding. Linux runners also
+install Ghostscript and Inkscape to compare vector figures. Keep these
+reports separate from the normal runs. Optional libraries can change data
+types, which tests upstream collects and which backend actually runs.
+Both sides still run every collected test with the same dependencies.
+
 ## Building consumers
 
 With the same environment, install a Fortran compiler and run
