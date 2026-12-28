@@ -407,6 +407,24 @@ has the sequence of fixes and intermediate measurements. Use the latest run for 
   Mac. Both header sets passed and the instrumented probes read the
   same 302 function slots. Repeat the full comparisons, including the
   extended Mac environment, before merging.
+* With `fb274c2`, the regular Mac signal comparison and the extended
+  one on the local M1 both had 15,893 ordinary passes and four XPASS
+  on both implementations. The [focused hosted comparison with extra dependencies](https://github.com/notaustindaniels/rustynumpy/actions/runs/52227934452)
+  still lost the same XPASS. The allocation change fixes a real tracing
+  difference but did not correct this SciPy result. Leave the tests,
+  the marker and the strict comparison intact.
+* Use `--single-session` as an additional check for state shared between
+  components of a package. It sends exactly the existing targets to one
+  pytest session. The original component runs remain the default. All
+  21 runner tests passed and the two modes listed identical paths on
+  this Mac. Retain both results even when they disagree.
+* The local release build at `fb274c2` passed both header sets with and
+  without Python's debug allocator. The 302 instrumented functions had
+  the same 942 reads on each side. The 15,872 other native comparisons
+  matched. Cython, both static libraries (70 and 194 symbols) and a
+  compiled Fortran call worked. A three-thread check of raw C blocks
+  and resizes at ranks 1–64 left no NumPy traces after 3,360 cycles per
+  build for each of pymalloc, debug and malloc.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

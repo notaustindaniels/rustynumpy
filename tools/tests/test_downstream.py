@@ -211,3 +211,51 @@ def test_shared_fixture_error_is_incomplete(tmp_path):
         )
     assert runner.compare(tmp_path, ["pkg"])
     assert json.loads((tmp_path / "differences.json").read_text()) == []
+
+
+@pytest.mark.parametrize(
+    ("package", "targets", "expected"),
+    [
+        (
+            "scipy",
+            [
+                "scipy/datasets/tests/test_img.py",
+                "scipy/test_root.py",
+                "scipy/linalg/tests/test_mat.py",
+            ],
+            ["scipy/datasets", "scipy/linalg", "scipy/test_root.py"],
+        ),
+        (
+            "pandas",
+            ["pandas/tests/frame/test_frame.py", "pandas/tests/test_top.py"],
+            ["pandas/tests/frame", "pandas/tests/test_top.py"],
+        ),
+        (
+            "matplotlib",
+            [
+                "matplotlib/tests/test_axis.py",
+                "mpl_toolkits/mplot3d/tests/test_axes.py",
+            ],
+            ["matplotlib/tests", "mpl_toolkits/mplot3d/tests"],
+        ),
+    ],
+)
+def test_single_session_keeps_component_targets(
+    monkeypatch, tmp_path, package, targets, expected
+):
+    site = tmp_path.resolve()
+    for target in targets:
+        path = site / target
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+    origin = site / package / "__init__.py"
+    origin.touch()
+    spec = importlib.util.spec_from_file_location(package, origin)
+    monkeypatch.setattr(runner.importlib.util, "find_spec", lambda name: spec)
+    grouped = list(runner.test_groups(package))
+    assert len(grouped) == len(expected)
+    normal = [target for _, (_, items) in grouped for target in items]
+    assert normal == [str(Path(path)) for path in expected]
+    assert list(runner.test_groups(package, single_session=True)) == [
+        (f"{package}.all", (site, normal))
+    ]

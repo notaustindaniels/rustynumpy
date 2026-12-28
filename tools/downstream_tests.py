@@ -6,6 +6,7 @@ dependencies. DIR contains numpy/ from vendor_numpy.py and the as-numpy build.
 
     python tools/downstream_tests.py run scipy --port DIR
     python tools/downstream_tests.py run pandas matplotlib --port DIR
+    python tools/downstream_tests.py run scipy --port DIR --single-session
     python tools/downstream_tests.py compare
 
 To run with only one implementation visible at a time, install the NumPy
@@ -14,8 +15,9 @@ environment containing the consumer wheels must then have no NumPy.
 
 --which reference or --which port runs only one side. --group limits a
 diagnostic run to one group, e.g. scipy.linalg or pandas.tests.frame.
-Each group runs in its own process and temporary directory. An interrupted
-run leaves a journal. Only tests with recorded results are omitted on
+By default each group runs in its own process and temporary directory.
+--single-session runs the same targets together in one pytest invocation
+per package and implementation. An interrupted run leaves a journal. Only tests with recorded results are omitted on
 recovery after a fatal signal. The crash itself is always a result.
 """
 
@@ -43,7 +45,7 @@ IMPLEMENTATIONS = ("reference", "port")
 PASSED = {"passed", "xpassed"}
 
 
-def test_groups(package):
+def test_groups(package, *, single_session=False):
     """Keep each component's conftest.py and package tree intact."""
     spec = importlib.util.find_spec(package)
     if spec is None or spec.origin is None:
@@ -70,6 +72,12 @@ def test_groups(package):
                 groups[base / first] = [base / first]
     if not groups:
         raise SystemExit(f"Could not locate {package}'s installed tests")
+    if single_session:
+        # Use exactly the component targets, including top-level files and
+        # external toolkits. Pointing pytest at a parent can change collection.
+        targets = [str(t.relative_to(site)) for paths in groups.values() for t in paths]
+        yield f"{package}.all", (site, targets)
+        return
     for path, targets in groups.items():
         name = ".".join(path.relative_to(site).parts)
         yield name, (site, [str(target.relative_to(site)) for target in targets])
@@ -298,7 +306,7 @@ def worker(job_path):
             f"NumPy metadata does not match the runtime at {np.__file__}"
         )
 
-    if job["targets"] == [str(Path("scipy") / "datasets")]:
+    if str(Path("scipy") / "datasets") in job["targets"]:
         cache_scipy_datasets()
 
     completed = set(job["completed"])
@@ -625,10 +633,16 @@ def main():
         type=Path,
         help="separate NumPy wheel directory for isolated comparisons",
     )
-    parser.add_argument("--output", type=Path, default=OUTPUT)
+    parser.add_argument("--output", type=Path)
     parser.add_argument("--which", choices=(*IMPLEMENTATIONS, "both"), default="both")
-    parser.add_argument(
+    scope = parser.add_mutually_exclusive_group()
+    scope.add_argument(
         "--group", action="append", help="exact component name for a diagnostic run"
+    )
+    scope.add_argument(
+        "--single-session",
+        action="store_true",
+        help="run all components of each package in the same pytest process",
     )
     parser.add_argument(
         "--timeout",
@@ -643,7 +657,11 @@ def main():
     packages = args.packages or PACKAGES
     if not set(packages) <= set(PACKAGES):
         parser.error(f"supported packages: {', '.join(PACKAGES)}")
-    groups = dict(pair for pkg in packages for pair in test_groups(pkg))
+    groups = dict(
+        pair
+        for pkg in packages
+        for pair in test_groups(pkg, single_session=args.single_session)
+    )
     if args.group:
         if missing := set(args.group) - groups.keys():
             parser.error(f"unknown groups: {sorted(missing)}")
@@ -651,7 +669,8 @@ def main():
     if args.list:
         print(*groups, sep="\n")
         return False
-    root = args.output.resolve()
+    default = OUTPUT.with_name("downstream-session") if args.single_session else OUTPUT
+    root = (args.output or default).resolve()
     if args.action == "compare":
         return compare(root, groups)
     if args.which != "reference" and (

@@ -17,6 +17,10 @@ on:
         description: Also install optional native engines and file converters
         type: boolean
         default: false
+      single_session:
+        description: Run the full package in one pytest process on each side
+        type: boolean
+        default: false
       group:
         description: Optional component for diagnosis (choose a single package)
         type: string
@@ -98,10 +102,14 @@ jobs:
         id: suites
         env:
           COMPONENT: ${{ inputs.group }}
+          SINGLE_SESSION: ${{ inputs.single_session }}
         run: |
           args=(run "${{ matrix.package }}" --reference build/reference --port build/port)
           if [[ -n "$COMPONENT" ]]; then
             args+=(--group "$COMPONENT")
+          fi
+          if [[ "$SINGLE_SESSION" == "true" ]]; then
+            args+=(--single-session --output build/downstream)
           fi
           python tools/downstream_tests.py "${args[@]}"
       - name: Trace sparse solver arithmetic in fresh processes

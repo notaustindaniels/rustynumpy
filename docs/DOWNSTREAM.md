@@ -186,7 +186,7 @@ and `npymath.lib`. Do not mix two runtimes' arrays, dtypes or capsules.
 
 ## Reading the results
 
-Each component runs in a separate process in a temporary working directory.
+By default each component runs in a separate process in a temporary working directory.
 The runner records pytest node IDs, outcomes and a short reason for failures
 and skips under `build/downstream/{reference,port}`. The logs contain tracebacks.
 On a fatal signal it records a crash at the active test and starts a fresh
@@ -208,6 +208,21 @@ python tools/downstream_tests.py compare pandas
 
 The [comparison workflow](../.github/workflows/downstream.yml) runs on Linux
 x86-64, Linux Arm64 or Apple Silicon. Choose the platform under `system`.
+To check whether process lifetime or test order matters, collect the
+same targets in one pytest session per package on each side. This uses
+more memory. It preserves the normal grouped results in `build/downstream`
+and writes to `build/downstream-session` by default.
+
+```sh
+python tools/downstream_tests.py run scipy --single-session --reference build/reference --port build/port
+python tools/downstream_tests.py compare scipy --single-session
+```
+
+This mode keeps the same assertions, pytest options, markers and comparison
+rules. It includes the top-level files and all the separate toolkit directories.
+Use the workflow's `single_session` option for the same check on a runner.
+Keep both reports if a test changes outcome.
+
 The SciPy job also compiles the layout probe against both sets of headers.
 The workflow accepts `group` for manual diagnosis, e.g. select
 `scipy` and enter `scipy.optimize`. Leave the field empty for the full suite.
