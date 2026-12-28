@@ -14,6 +14,7 @@ import subprocess
 import sys
 import sysconfig
 import tempfile
+import tracemalloc
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
@@ -74,6 +75,35 @@ def casting_rules(slots):
                 bits.extend(coerce(src.num, dst.num, k) for k in range(-1, 6))
     assert set(bits) == {0, 1}
     return "".join(map(str, bits))
+
+
+def converted_inputs(binary):
+    """Compare promotion, layout, aliasing and all in-bounds values."""
+    convert = ctypes.PyDLL(binary).converted_view_info
+    convert.argtypes = [ctypes.py_object, ctypes.c_int, ctypes.c_int]
+    convert.restype = ctypes.py_object
+    results = {}
+    for dtype in (np.uint8, int, np.float32, float, np.complex64, complex):
+        image = np.arange(25, dtype=dtype).reshape(5, 5).copy()
+        taps = np.array([1, 2, 4, 2, 1, 3, 2], dtype=dtype)
+        for index, a in enumerate((image, image.T, taps, taps[::3], taps[::-3])):
+            for code in ("f", "d", "F", "D"):
+                for mode in range(7):
+                    *meta, shape, strides, value = convert(a, np.dtype(code).num, mode)
+                    assert (shape, strides) == (value.shape, value.strides)
+                    assert meta[1] == value.dtype.num
+                    assert meta[5:] == [value.itemsize, value.nbytes]
+                    assert np.array_equal(a, value)
+                    key = f"convert {dtype.__name__} {index} {code} {mode}"
+                    results[key] = [
+                        *meta,
+                        list(shape),
+                        list(strides),
+                        value is a,
+                        value.dtype.str,
+                        value.tobytes().hex(),
+                    ]
+    return results
 
 
 def sort_results(binary):
@@ -223,6 +253,67 @@ def check_reductions(probe):
         assert dst.tolist() == result
 
 
+def check_memory(probe):
+    domain = np._core._multiarray_umath.tracemalloc_domain
+    assert domain == 389047
+    probe.new_block.argtypes = [ctypes.c_size_t, ctypes.c_int]
+    probe.new_block.restype = ctypes.c_void_p
+    probe.resize_block.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
+    probe.resize_block.restype = ctypes.c_void_p
+    probe.release_block.argtypes = [ctypes.c_void_p]
+    probe.release_block.restype = None
+
+    def sizes():
+        snap = tracemalloc.take_snapshot()
+        return sorted(t.size for t in snap.traces if t.domain == domain)
+
+    started = not tracemalloc.is_tracing()
+    if started:
+        tracemalloc.start()
+    try:
+        before = sizes()
+        for zeroed in (False, True):
+            ptr = probe.new_block(359, zeroed)
+            assert ptr
+            try:
+                assert sizes() == sorted([*before, 359])
+                if zeroed:
+                    assert ctypes.string_at(ptr, 359) == bytes(359)
+                ctypes.memset(ptr, 37, 359)
+                new = probe.resize_block(ptr, 1031)
+                assert new
+                ptr = new
+                assert ctypes.string_at(ptr, 359) == bytes([37]) * 359
+                assert sizes() == sorted([*before, 1031])
+            finally:
+                probe.release_block(ptr)
+            assert sizes() == before
+        for size in (1, 359, 1023, 1024, 65534, 65535, 65536):
+            a = np.empty(size, np.uint8)
+            assert sizes() == sorted([*before, size])
+            a.fill(77)
+            del a
+            assert sizes() == before
+            a = np.zeros(size, np.uint8)
+            assert a.tobytes() == bytes(size)
+            assert sizes() == sorted([*before, size])
+            del a
+            assert sizes() == before
+        a = np.ones(1, np.uint8)
+        for rank in (0, 1, 7, 8, 64, 2, 0):
+            a.resize((1,) * rank)
+            assert a.shape == (1,) * rank and a.item() == 1
+        for size in (1031, 65535, 65536, 359, 1):
+            a.resize(size)
+            assert a.tobytes() == b"\x01" + bytes(size - 1)
+            assert sizes() == sorted([*before, size])
+        del a
+        assert sizes() == before
+    finally:
+        if started:
+            tracemalloc.stop()
+
+
 def check(binary, expected):
     assert hasattr(np, "__rustynumpy_version__") == (expected == "port"), np.__file__
     assert np.dtype.__basicsize__ == 88
@@ -263,6 +354,7 @@ def check(binary, expected):
         np.timedelta64(23, "5ms"),
     )
     run("data_blocks")
+    check_memory(probe)
     run("convert_shape", (3, 2, 4), b"abcdef")
     run(
         "convert_rules",
@@ -638,7 +730,12 @@ def main(directory):
             if implementation == "reference":
                 expected.write_text(
                     json.dumps(
-                        {**method_flags(binary), **edge_cases(), **sort_results(binary)}
+                        {
+                            **method_flags(binary),
+                            **edge_cases(),
+                            **sort_results(binary),
+                            **converted_inputs(binary),
+                        }
                     )
                 )
                 check(binary, "reference")
@@ -667,6 +764,7 @@ if __name__ == "__main__":
             **method_flags(sys.argv[2]),
             **edge_cases(),
             **sort_results(sys.argv[2]),
+            **converted_inputs(sys.argv[2]),
         }
         assert actual.keys() == wanted.keys()
         assert actual == wanted, {

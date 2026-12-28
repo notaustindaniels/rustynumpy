@@ -385,7 +385,28 @@ has the sequence of fixes and intermediate measurements. Use the latest run for 
   [the strict replay counts](docs/REPLAY.md#measured-replay). The extra
   Linux Arm run on `648752a` built ASV successfully. The isolated local
   M1 SciPy run on `bc5deee` matched 87,917 passes and 21 XPASS, all
-  skips and all expected failures. Recheck all suites on `91e71c5`.
+  skips and all expected failures. The same Mac matched 9,460 passes
+  and one XPASS for matplotlib. It also matched all 203,075 pandas
+  passes. No test changed outcome in those three local runs.
+* All three standard hosted comparisons on `91e71c5` and the two
+  extended Linux runs matched. The [extended Mac comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52219575385)
+  lost an XPASS in SciPy's `test_sepfir2d_strided_3[numpy-float]`.
+  Two focused runs of scipy.signal
+  ([first](https://github.com/notaustindaniels/rustynumpy/actions/runs/52224242197),
+  [second](https://github.com/notaustindaniels/rustynumpy/actions/runs/52224246106))
+  reproduced it. SciPy marks the case as flaky. Keep its marker, both
+  outcomes and the failed comparison. All 840 direct checks of the
+  input conversions agreed on the Mac, including strides and aliasing.
+* A separate direct check found that the old PyDataMem slots were
+  invisible to tracemalloc. Match NumPy's raw CPython allocation,
+  tracing and separate caches for data and dimensions. Remember the
+  size of each block even when the public layout changes. Keep external
+  malloc blocks and custom policies separate. With regular CPython and
+  `PYTHONMALLOC=debug`, the new checks of tracing, resizing, zeroing,
+  strided conversions and the three compiled packages passed on this
+  Mac. Both header sets passed and the instrumented probes read the
+  same 302 function slots. Repeat the full comparisons, including the
+  extended Mac environment, before merging.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

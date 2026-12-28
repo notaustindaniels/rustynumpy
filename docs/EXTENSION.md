@@ -140,6 +140,14 @@ the arrays in use, for example `resize` them. These rules keep the memory valid:
 
 `tests/memory` has programs that try to break this. They crash NumPy.
 
+The extension installs its data allocator before creating any arrays. The default
+handler and the public `PyDataMem_*` functions use CPython's raw memory domain.
+The public functions release blocks directly. Only the handler can keep small
+blocks for reuse because it receives the allocation size on release. The size
+comes from storage owned by the array, independent of shape and dtype changes.
+An external block with `OWNDATA` and no handler still needs C `free`. The
+standalone Rust library continues to use the C allocator.
+
 The address sanitizer also notices reads of released memory that do not crash. Rust does not link its
 runtime into the extension, but that of GCC fits. `PYTHONMALLOC` makes it watch Python's objects, too:
 

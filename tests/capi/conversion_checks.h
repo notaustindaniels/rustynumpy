@@ -168,3 +168,39 @@ int common_arrays(PyObject *arrays) {
     PyDataMem_FREE(values);
     return ok ? 0 : 1;
 }
+
+// Record what compiled numerical kernels see for contiguous arrays and
+// strided views. Inspect only the public metadata and the logical elements.
+PyObject *converted_view_info(PyArrayObject *input, int minimum, int mode) {
+    if (_import_array() < 0) return NULL;
+    int ndim = PyArray_NDIM(input);
+    PyObject *obj = (PyObject *)input;
+    int type = PyArray_ObjectType(obj, minimum);
+    if (type < 0) return NULL;
+    PyObject *result;
+    switch (mode) {
+        case 0: result = Py_NewRef(obj); break;
+        case 1: result = PyArray_FromObject(obj, type, ndim, ndim); break;
+        case 2: result = PyArray_ContiguousFromObject(obj, type, ndim, ndim); break;
+        case 3: result = PyArray_FROMANY(obj, type, ndim, ndim, NPY_ARRAY_ALIGNED); break;
+        case 4: result = PyArray_FROM_OTF(obj, type, NPY_ARRAY_IN_ARRAY); break;
+        case 5: result = PyArray_FROM_OTF(obj, type, NPY_ARRAY_ENSURECOPY); break;
+        case 6: result = PyArray_ContiguousFromAny(obj, type, ndim, ndim); break;
+        default: PyErr_SetString(PyExc_ValueError, "unknown conversion"); return NULL;
+    }
+    if (!result) return NULL;
+    PyArrayObject *a = (PyArrayObject *)result;
+    if (!PyArray_Check(result) || PyArray_NDIM(a) != ndim) {
+        Py_DECREF(result);
+        PyErr_SetString(PyExc_ValueError, "wrong result rank");
+        return NULL;
+    }
+    PyObject *shape = PyArray_IntTupleFromIntp(ndim, PyArray_DIMS(a));
+    if (!shape) { Py_DECREF(result); return NULL; }
+    PyObject *strides = PyArray_IntTupleFromIntp(ndim, PyArray_STRIDES(a));
+    if (!strides) { Py_DECREF(shape); Py_DECREF(result); return NULL; }
+    return Py_BuildValue("iiiiinnNNN", type, PyArray_TYPE(a), PyArray_FLAGS(a),
+                         PyArray_ISNOTSWAPPED(a), PyArray_DATA(a) == PyArray_DATA(input),
+                         (Py_ssize_t)PyArray_ITEMSIZE(a), (Py_ssize_t)PyArray_NBYTES(a),
+                         shape, strides, result);
+}

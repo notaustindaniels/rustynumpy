@@ -19,6 +19,7 @@ pub fn create(py: Python<'_>) -> PyResult<Bound<'_, PyModule>> {
     let m = PyModule::new(py, concat!(package!(), "._core._multiarray_umath"))?;
     rustynumpy_core::package::set_name(package!());
     crate::cpu_features::add_to_module(&m)?;
+    array::memory::install(py)?;
     object_ops::install_hooks();
     ufunc::init(py)?;
     scalar::init(py)?;
@@ -344,9 +345,8 @@ pub fn swap_flag<'py>(py: Python<'py>, flag: &AtomicBool, value: &Obj<'py>) -> P
     Ok(PyBool::new(py, old).to_owned().into_any())
 }
 
-/// The allocator leaves huge pages to the operating system; the setting is only
-/// remembered.
-static MADVISE_HUGEPAGE: AtomicBool = AtomicBool::new(true);
+/// Request transparent huge pages for large Linux array allocations.
+pub(crate) static MADVISE_HUGEPAGE: AtomicBool = AtomicBool::new(true);
 
 fn get_madvise_hugepage<'py>(m: &Bound<'py, PyModule>) -> PyResult<Obj<'py>> {
     let enabled = cfg!(target_os = "linux") && MADVISE_HUGEPAGE.load(Ordering::Relaxed);

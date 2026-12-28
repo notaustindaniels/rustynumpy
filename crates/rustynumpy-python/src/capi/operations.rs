@@ -59,7 +59,8 @@ unsafe extern "C" fn common(obj: Object, n: *mut c_int) -> *mut Object {
         }
         // SAFETY: the returned pointer is released with PyDataMem_FREE.
         unsafe {
-            let ptr = libc::malloc(contiguous.len() * size_of::<Object>()).cast::<Object>();
+            let ptr = crate::array::memory::raw::alloc(contiguous.len() * size_of::<Object>())
+                .cast::<Object>();
             if ptr.is_null() {
                 return Err(pyo3::exceptions::PyMemoryError::new_err(()));
             }

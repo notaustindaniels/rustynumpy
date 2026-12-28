@@ -22,14 +22,14 @@ unsafe extern "C" fn constant<const VALUE: i32>(obj: Object) -> Ptr {
         // SAFETY: a zero-initialized item with enough room for the dtype.
         // The two small integers are immortal in supported Python versions.
         unsafe {
-            let ptr = libc::calloc(1, dt.itemsize().max(1));
+            let ptr = crate::array::memory::raw::calloc(1, dt.itemsize().max(1));
             if ptr.is_null() {
                 return Err(pyo3::exceptions::PyMemoryError::new_err(()));
             }
             if dt.num() == TypeNum::Object {
                 ptr.cast::<Object>().write(value.as_ptr());
             } else if let Err(err) = element::setitem(&dt, &value, ptr.cast()) {
-                libc::free(ptr);
+                crate::array::memory::raw::free(ptr);
                 return Err(err);
             }
             Ok(ptr)

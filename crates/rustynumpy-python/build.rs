@@ -4,6 +4,12 @@ use std::process::Command;
 fn main() {
     pyo3_build_config::add_extension_module_link_args();
     pyo3_build_config::use_pyo3_cfgs();
+    println!("cargo::rustc-check-cfg=cfg(rnp_memory_sanitizer)");
+    if env::var_os("CARGO_CFG_SANITIZE").is_some()
+        || env::var("CARGO_ENCODED_RUSTFLAGS").is_ok_and(|flags| flags.contains("sanitizer="))
+    {
+        println!("cargo::rustc-cfg=rnp_memory_sanitizer");
+    }
 
     // For `np.show_config()`.
     let rustc = env::var("RUSTC").expect("set by cargo");

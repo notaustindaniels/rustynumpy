@@ -89,9 +89,8 @@ pub fn human_size(bytes: usize) -> String {
     format!("{text} {}", UNITS[unit])
 }
 
-/// The size that is asked for. Every block starts at an address for elements of any dtype, also
-/// one without elements. For smaller sizes, an allocator could return other addresses.
-fn rounded(size: usize) -> Result<usize> {
+/// Even arrays without elements have a block of at least one byte.
+fn request_size(size: usize) -> Result<usize> {
     // Even with five-level paging a single mapping cannot span the
     // x86-64 canonical-address gap. Some emulators abort in malloc
     // when given these sizes instead of returning a null pointer.
@@ -99,7 +98,13 @@ fn rounded(size: usize) -> Result<usize> {
     if size >= 1usize << 56 {
         return Err(out_of_memory(size));
     }
-    Ok(size.max(16))
+    Ok(size.max(1))
+}
+
+/// Request at least 16 bytes from the C allocator for alignment. Host
+/// allocators must align even smaller blocks and receive their exact size.
+fn rounded(size: usize) -> Result<usize> {
+    Ok(request_size(size)?.max(16))
 }
 
 impl Buffer {
@@ -133,7 +138,7 @@ impl Buffer {
                 Self::uninit(size)
             };
         };
-        let ptr = NonNull::new(policy.allocate(size.max(1), zeroed))
+        let ptr = NonNull::new(policy.allocate(request_size(size)?, zeroed))
             .ok_or_else(|| out_of_memory(size))?;
         Ok(Buffer {
             ptr,
@@ -147,7 +152,7 @@ impl Buffer {
         // SAFETY: the matching policy is kept with the block.
         let ptr = unsafe {
             match &self.policy {
-                Some(policy) => policy.resize(self.ptr.as_ptr(), size.max(1)),
+                Some(policy) => policy.resize(self.ptr.as_ptr(), request_size(size)?),
                 None => libc::realloc(self.ptr.as_ptr().cast(), rounded(size)?).cast(),
             }
         };

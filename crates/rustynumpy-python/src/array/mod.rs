@@ -48,7 +48,7 @@ pub struct ArrayObject {
     pub ob_base: ffi::PyObject,
     pub data: *mut u8,
     pub nd: c_int,
-    /// `nd` lengths followed by `nd` strides in one `PyMem` block, or null for
+    /// `nd` lengths followed by `nd` strides in one `PyMem_RawMalloc` block, or null for
     /// 0-d arrays.
     pub dimensions: *mut isize,
     pub strides: *mut isize,
@@ -58,7 +58,7 @@ pub struct ArrayObject {
     pub flags: c_int,
     pub weakreflist: *mut ffi::PyObject,
     pub buffer_info: *mut c_void,
-    /// The memory policy the data was allocated with; null for the default.
+    /// The memory policy that owns the data. Null for views and external blocks.
     pub mem_handler: *mut ffi::PyObject,
     /// NumPy's struct ends before this.
     storage: Storage,
@@ -359,13 +359,13 @@ unsafe fn new_array_object<'py>(
                 let (data, policy) = block.into_raw_parts();
                 debug_assert_eq!(data, memory.data);
                 if let Some(policy) = policy {
-                    storage::set_capacity(&array, 0, bytes.max(1));
-                    memory::take_policy(policy)
+                    storage::set_capacity(&array, bytes.max(1));
+                    memory::take_policy(py, policy)
                 } else {
-                    memory::handler_for(py, memory.flags)
+                    null_mut()
                 }
             }
-            None => memory::handler_for(py, memory.flags),
+            None => null_mut(),
         };
         Axes::new(memory.shape, memory.strides)?.exchange(obj);
         array
@@ -491,7 +491,13 @@ pub fn swap_contents(a: &Arr<'_>, b: &Arr<'_>) {
         ($($field:ident)*) => {{ $(std::ptr::swap(&raw mut (*a).$field, &raw mut (*b).$field);)* }};
     }
     // SAFETY: both are valid before and after.
-    unsafe { swap!(data nd dimensions strides base descr flags mem_handler) }
+    unsafe {
+        swap!(data nd dimensions strides base descr flags mem_handler);
+        std::ptr::swap(
+            &raw mut (*a).storage.axes_rank,
+            &raw mut (*b).storage.axes_rank,
+        );
+    }
 }
 
 /// Replaces the dtype object of an array.
@@ -546,7 +552,7 @@ unsafe fn dealloc(py: Python<'_>, ptr: *mut ffi::PyObject) {
             memory::free_data(py, obj);
         }
         storage::release_kept(obj);
-        ffi::PyMem_Free((*obj).dimensions.cast());
+        memory::raw::free_axes((*obj).dimensions, usize::from((*obj).storage.axes_rank));
         ffi::Py_XDECREF((*obj).mem_handler);
         ffi::Py_XDECREF((*obj).descr);
         let free = (*ffi::Py_TYPE(ptr)).tp_free.expect("types have tp_free");

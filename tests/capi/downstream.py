@@ -11,11 +11,32 @@ from importlib.machinery import EXTENSION_SUFFIXES
 import numpy as np
 
 
+def check_filter(signal):
+    # The filter fits on each axis. Check a transposed input and a
+    # non-contiguous kernel against an independent symmetric extension.
+    image = np.arange(198.0).reshape(11, 18)[:, ::2].T
+    taps = np.array([0.25, 7.0, 0.5, 7.0, 0.25])[::2]
+    result = signal.sepfir2d(image, taps, taps)
+    n, m = image.shape
+    expected = [
+        [
+            sum(
+                image[min(n - 1, max(0, i + di)), min(m - 1, max(0, j + dj))] * u * v
+                for di, u in enumerate(taps, start=-1)
+                for dj, v in enumerate(taps, start=-1)
+            )
+            for j in range(m)
+        ]
+        for i in range(n)
+    ]
+    np.testing.assert_array_equal(result, expected)
+
+
 def main(port):
     assert np.__version__ == "2.5.3"
     assert hasattr(np, "__rustynumpy_version__") == port, np.__file__
     import scipy
-    from scipy import fft, linalg, ndimage, sparse, special
+    from scipy import fft, linalg, ndimage, signal, sparse, special
 
     matrix = np.array([[2.0, -1.0], [-1.0, 2.0]])
     np.testing.assert_allclose(linalg.inv(matrix) @ matrix, np.eye(2), atol=1e-14)
@@ -29,6 +50,7 @@ def main(port):
         [0, 1, 1], return_distances=False, return_indices=True
     )
     np.testing.assert_array_equal(indices, [[0, 0, 0]])
+    check_filter(signal)
     from scipy.stats import sampling
 
     assert sampling.TransformedDensityRejection
@@ -37,7 +59,7 @@ def main(port):
     print(
         "SciPy",
         scipy.__version__,
-        "linalg, special, fft, ndimage and sparse passed",
+        "linalg, special, fft, ndimage, signal and sparse passed",
         flush=True,
     )
 

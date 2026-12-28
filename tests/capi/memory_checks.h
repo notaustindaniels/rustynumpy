@@ -50,6 +50,31 @@ int object_refs(PyArrayObject *a, PyObject *item) {
     return ok && Py_REFCNT(item) == before ? 0 : 2;
 }
 
+// Hand out a live block so Python can check the public tracemalloc
+// domain between operations. These slots also work without the GIL.
+void *new_block(size_t size, int zeroed) {
+    if (_import_array() < 0) return NULL;
+    void *p;
+    Py_BEGIN_ALLOW_THREADS
+    p = zeroed ? PyDataMem_NEW_ZEROED(size, 1) : PyDataMem_NEW(size);
+    Py_END_ALLOW_THREADS
+    return p;
+}
+
+void *resize_block(void *p, size_t size) {
+    void *q;
+    Py_BEGIN_ALLOW_THREADS
+    q = PyDataMem_RENEW(p, size);
+    Py_END_ALLOW_THREADS
+    return q;
+}
+
+void release_block(void *p) {
+    Py_BEGIN_ALLOW_THREADS
+    PyDataMem_FREE(p);
+    Py_END_ALLOW_THREADS
+}
+
 int data_blocks(void) {
     if (_import_array() < 0) return -1;
     unsigned char *p = PyDataMem_NEW(13);

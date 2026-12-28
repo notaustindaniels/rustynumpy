@@ -1,6 +1,7 @@
 //! Creation, conversion, shape and storage entry points from __multiarray_api.h.
 
 use super::*;
+use crate::array::memory::raw;
 use crate::array::{assign, coercion, convert, ctors, object as array_object, shape as shapes};
 use crate::support::convert::{CopyMode, c_int_arg, int_arg, ravel_axis};
 use rustynumpy_core::dtype::{self, can_cast_types};
@@ -30,7 +31,7 @@ pub(super) fn install(a: &mut [Ptr]) {
         196 => int_tuple, 200 => broadcast_to, 203 => align_converter, 204 => align_converter2,
         207 => overflow_multiply, 271 => promote_types, 274 => can_cast_array, 275 => can_cast_type,
         277 => new_like, 282 => set_base, 286 => writeable,
-        288 => alloc, 289 => free, 290 => realloc, 299 => calloc,
+        288 => raw::alloc, 289 => raw::free, 290 => raw::realloc, 299 => raw::calloc,
         302 => resolve_writeback, 303 => writeback_base, 304 => set_handler, 305 => handler,
     );
 }
@@ -826,19 +827,6 @@ unsafe extern "C" fn ptr_at(obj: *const array::ArrayObject, indices: *const isiz
         p
     }
 }
-unsafe extern "C" fn alloc(n: usize) -> Ptr {
-    unsafe { libc::malloc(n) }
-}
-unsafe extern "C" fn calloc(n: usize, size: usize) -> Ptr {
-    unsafe { libc::calloc(n, size) }
-}
-unsafe extern "C" fn realloc(p: Ptr, n: usize) -> Ptr {
-    unsafe { libc::realloc(p, n) }
-}
-unsafe extern "C" fn free(p: Ptr) {
-    unsafe { libc::free(p) }
-}
-
 unsafe extern "C" fn all_but_axis(obj: Object, axis: *mut c_int) -> Object {
     boundary(null_mut(), |py| {
         Ok(iter::flatiter::all_but_axis(&array(py, obj)?, unsafe { &mut *axis })?.into_ptr())
