@@ -84,8 +84,11 @@ The only native module loaded under `numpy` must be `numpy._rust`.
 
 For the SciPy datasets group each worker first downloads the three files
 into its own empty cache with `scipy.datasets.download_all()`. This retries
-transient HTTP failures before pytest starts. SciPy still runs its download
-fixture and checks file hashes. A fixture error on either side fails the
+transient HTTP failures before pytest starts. If the raw file host is
+unavailable, Pooch requests the same files from the same repositories
+through GitHub's contents API. It checks the SHA-256 hashes from the
+installed SciPy registry before caching any file. SciPy still runs its
+download fixture and checks file hashes. A fixture error on either side fails the
 comparison even if the same test could not run on the other side.
 
 The pandas wheel omits fixture files. Its tests use a local HTTP server and

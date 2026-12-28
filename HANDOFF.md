@@ -288,6 +288,14 @@ has the sequence of fixes and intermediate measurements. Use the latest run for 
   all 4,403 zero-valued extended reductions in the recorded cases. Check
   the wider set of casts on both Linux hosts, including signed fractions,
   NaNs and values around the limits of both 32-bit integer types.
+* [Arm Linux](https://github.com/notaustindaniels/rustynumpy/actions/runs/52211318206)
+  passed the expanded native probes on `bc23de2`. To prevent transient 503
+  responses from dropping SciPy's four network-backed tests, try the
+  contents API for the same three files after retrying the raw URLs.
+  Pooch uses the installed SciPy SHA-256 registry in either case. Verified
+  all three hashes after simulating HTTP failure with an empty local
+  cache. The unchanged five tests in scipy.datasets passed on both sides
+  and all ten comparison runner tests passed. Fixture failures remain fatal.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

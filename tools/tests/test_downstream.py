@@ -15,6 +15,18 @@ runner = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(runner)
 
 
+def test_scipy_dataset_fallback_preserves_origin():
+    url = "https://raw.githubusercontent.com/scipy/dataset-ascent/main/ascent.dat"
+    assert runner.github_contents_url(url, "ascent.dat") == (
+        "https://api.github.com/repos/scipy/dataset-ascent/contents/ascent.dat?ref=main"
+    )
+    assert runner.github_contents_url(url, "face.dat") is None
+    assert runner.github_contents_url(url.replace("main", "dev"), "ascent.dat") is None
+    assert (
+        runner.github_contents_url(url.replace("scipy", "other"), "ascent.dat") is None
+    )
+
+
 @pytest.mark.parametrize("filename", ["tests/test_example.py", "core.so", "lib.so.1"])
 def test_wheel_code_matches_record(tmp_path, filename, monkeypatch):
     info = tmp_path / "example-1.dist-info"

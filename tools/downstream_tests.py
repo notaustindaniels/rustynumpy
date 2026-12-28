@@ -218,17 +218,26 @@ def check_isolation(root, paths):
         )
 
 
+def github_contents_url(url, filename):
+    """Use the same SciPy repository, file and branch through the contents API."""
+    repo = f"dataset-{Path(filename).stem}"
+    if url == f"https://raw.githubusercontent.com/scipy/{repo}/main/{filename}":
+        return f"https://api.github.com/repos/scipy/{repo}/contents/{filename}?ref=main"
+    return None
+
+
 def cache_scipy_datasets():
     """Warm this worker's private cache with SciPy's own verified downloads."""
     if importlib.util.find_spec("pooch") is None:
         return
+    import pooch
     from requests.exceptions import RequestException
-    from scipy.datasets import download_all
+    from scipy.datasets import _registry, download_all
 
     # Raw GitHub URLs can return 503 even when the matching dataset exists.
     # Retry the network transfer, never the tests. The upstream module fixture
     # still calls download_all and the tests verify the saved files' hashes.
-    for delay in (2, 5, 10):
+    for delay in (2, 5):
         try:
             download_all()
             return
@@ -237,6 +246,26 @@ def cache_scipy_datasets():
                 f"Fetching SciPy data failed ({error}), retry in {delay}s", flush=True
             )
             time.sleep(delay)
+    # raw.githubusercontent.com sometimes keeps returning 503 for the
+    # entire job. Pooch verifies SciPy's original digest before installing
+    # each file and leaves files that already match alone.
+    downloader = pooch.HTTPDownloader(
+        headers={"Accept": "application/vnd.github.raw+json"}, timeout=30
+    )
+    for name, digest in _registry.registry.items():
+        url = github_contents_url(_registry.registry_urls[name], name)
+        if url is None:
+            continue
+        try:
+            pooch.retrieve(
+                url=url,
+                known_hash=digest,
+                fname=name,
+                path=pooch.os_cache("scipy-data"),
+                downloader=downloader,
+            )
+        except RequestException as error:
+            print(f"GitHub contents request failed for {name} ({error})", flush=True)
     # Let the normal fixture try the download and report any remaining error.
 
 
