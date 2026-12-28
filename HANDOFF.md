@@ -312,6 +312,17 @@ has the sequence of fixes and intermediate measurements. Use the latest run for 
   Python methods ran in a different order. Check all 16 multiplications
   of a 2 by 2 matrix with two right matrices. Finish a row before
   starting the next for both object and registered dtype callbacks.
+* Promotion of renamed empty fields reconstructs a list. Assign generated
+  names and check collisions before testing the original offsets and
+  preserving identity. NumPy can raise KeyError for a missing original
+  key only when reusing the same descriptor. Verified the distinction
+  with separate and identical descriptors on this Mac.
+* The Arm64 [compiler and test run](https://github.com/notaustindaniels/rustynumpy/actions/runs/52196035887)
+  passed on 3a85493. In [the earlier x86-64 run](https://github.com/notaustindaniels/rustynumpy/actions/runs/52194870143)
+  the wheel and port both skipped test_runtime_feature_selection on a
+  machine with one non-baseline dispatch level. The saved baseline has
+  a pass there. Keep the comparison strict and verify on a host with
+  all relevant CPU features too.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

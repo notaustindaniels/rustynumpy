@@ -521,19 +521,30 @@ fn promote_fields(a: &DType, x: &[Field], b: &DType, y: &[Field]) -> Result<DTyp
                 x.name
             )));
         }
-        builder.push(x.name.clone(), x.title.clone(), dtype)?;
+        // _promote_fields reconstructs a list of fields. In this form a
+        // renamed empty field acquires its title or a generated name.
+        let name = if x.name.is_empty() {
+            builder.next_name(&x.name, x.title.as_ref())?
+        } else {
+            x.name.clone()
+        };
+        builder.push(name, x.title.clone(), dtype)?;
     }
     let result = builder.finish()?;
     // The identity is kept where possible, and with it the metadata.
-    let same_layout = result.itemsize() == a.itemsize()
-        && result
-            .fields()
-            .is_some_and(|fields| fields.iter().zip(x).all(|(f, x)| f.offset == x.offset));
-    Ok(if unchanged && same_layout {
-        a.clone()
-    } else {
-        result
-    })
+    if unchanged && result.itemsize() == a.itemsize() {
+        for (old, new) in x.iter().zip(result.any_fields().unwrap_or_default()) {
+            // NumPy looks up each original key to compare offsets.
+            if old.name != new.name {
+                return Err(Error::key(old.name.to_string()));
+            }
+            if old.offset != new.offset {
+                return Ok(result);
+            }
+        }
+        return Ok(a.clone());
+    }
+    Ok(result)
 }
 
 /// `repr(dtype.names)`

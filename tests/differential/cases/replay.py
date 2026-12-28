@@ -41,3 +41,11 @@ def products():
 products()
 """
 ]
+
+CASES += [
+    # List construction during promotion regenerates names of renamed fields.
+    "d = np.dtype([('x', 'i4')])\nd.names = ('',)\nnp.promote_types(d, d)",
+    "a, b = (np.dtype([('x', 'i4')]) for _ in range(2))\na.names = b.names = ('',)\nnp.promote_types(a, b)",
+    "d = np.dtype([('x', 'i4'), ('y', 'i4')])\nd.names = ('', 'f0')\nnp.promote_types(d, d)",
+    "d = np.dtype([(('T', 'x'), 'i4')])\nd.names = ('',)\nnp.promote_types(d, d)",
+]
