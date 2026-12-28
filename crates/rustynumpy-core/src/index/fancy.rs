@@ -255,13 +255,13 @@ impl FancyAxes {
         }
         for (axis, position) in self.axes.iter().zip(index.positions()) {
             let source = &*arrays[position];
-            // The original shape visits each index once. The order in which
-            // NumPy visits them decides which bad index it reports.
+            // Check repeated elements once, retaining the original iteration
+            // order since it decides which bad index is reported.
             let skip = self.nd_fancy - source.ndim();
             let strides: Dims = (0..source.ndim()).map(|i| axis.strides[skip + i]).collect();
             let trivial = is_plain_intp(source) && trivially_iterable(source);
             let mut walk = Walk::keep_order(
-                &source.shape,
+                &index_shape(source),
                 &[&walk_strides(source)],
                 trivial,
                 &[(axis.data, &strides)],
@@ -325,6 +325,18 @@ pub(super) fn holds_intp(dtype: &DType, is_aligned: bool) -> bool {
         && !dtype.is_swapped()
 }
 
+/// A zero stride repeats a single index along the entire axis. This only
+/// reduces work done to prepare and validate indices. The actual gather or
+/// scatter must still visit every element of the broadcast result.
+fn index_shape(array: &RawArray) -> Dims {
+    array
+        .shape
+        .iter()
+        .zip(&array.strides)
+        .map(|(&len, &stride)| if stride == 0 { len.min(1) } else { len })
+        .collect()
+}
+
 /// Converts an index array, if necessary. Large unsigned numbers wrap around to
 /// negative ones, as in NumPy.
 ///
@@ -334,6 +346,15 @@ unsafe fn to_intp(array: &RawArray) -> Result<Option<Allocated>> {
     if is_plain_intp(array) {
         return Ok(None);
     }
+    // Expanding a broadcast byte index here could require an impossible
+    // allocation before the map iterator has even checked its dimensions.
+    let compact;
+    let array = if array.strides.contains(&0) {
+        compact = array.with_layout(&index_shape(array), &array.strides);
+        &compact
+    } else {
+        array
+    };
     let out = Allocated::like(array, Order::Keep, Some(DType::intp()), None)?;
     // SAFETY: a fresh array of the same shape.
     unsafe { assign_array(&out, array, None, Casting::Unsafe)? };

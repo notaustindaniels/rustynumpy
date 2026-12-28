@@ -1017,6 +1017,29 @@ mod tests {
     }
 
     #[test]
+    fn converted_indices_keep_broadcast_strides() {
+        let index = view(&[0i16, 1], &[2, 1]).broadcast_to(&[2, 3]).unwrap();
+        let value = view(&[11i64, 12, 13, 14, 15, 16], &[2, 3]);
+        let items = vec![Integer(0), Integer(0), IndexItem::Array(index)];
+        assert_eq!(assign(items, &value).unwrap(), [(0, 13), (1, 16)]);
+    }
+
+    #[test]
+    fn broadcast_index_overflow_precedes_the_empty_axis() {
+        let count = 1isize << (isize::BITS - 3);
+        let index = view(&[0i8], &[]).broadcast_to(&[count]).unwrap();
+        let target = zeros(&[1, 8, 0]);
+        let key = Index::new(&target.shape, vec![IndexItem::Array(index)]).unwrap();
+        let value = view(&[1i64], &[]);
+        // SAFETY: the broadcast view refers to a live scalar, the target is empty.
+        let result = unsafe { set(&target, key, &value) };
+        assert_eq!(
+            message(result).1,
+            "advanced indexing operation result is too large"
+        );
+    }
+
+    #[test]
     fn the_last_value_wins() {
         let zero = || Integer(0);
         // a[0, 0, [1, 1, 1]] = [7, 8, 9]

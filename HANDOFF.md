@@ -255,6 +255,19 @@ has the sequence of fixes and intermediate measurements. Use the latest run for 
   sides. PyQt6 could not load libEGL.so.1. Install the offscreen Qt runtime
   on that runner and check the clipboard before building. A collection
   error on both implementations still fails the comparison.
+* [CI](https://github.com/notaustindaniels/rustynumpy/actions/runs/52193509053)
+  on 31c6fa2 passed 2,762 Rust tests, 243 memory programs, 643 differential
+  cases, the native consumers and 49,319 of 51,475 wheel passes. All
+  [package checks](https://github.com/notaustindaniels/rustynumpy/actions/runs/52193525984)
+  passed. The [recorded calls](https://github.com/notaustindaniels/rustynumpy/actions/runs/52193510289)
+  all ran. Of 713,945 calls, 6,227 differed from the recordings. Of 142,033
+  private kernel results, 6,365 differed. The strict comparison reports failure.
+* The index-fuzz replay exposed an unnecessary allocation. A single int8
+  index broadcast to (2**31, 2**30) overflowed during conversion to intp
+  before the selection shape could be checked. Convert and validate repeated
+  indices once and keep their zero strides when visiting the selection.
+  The original wheel diagnosed the prefix overflow on this Mac too. Added
+  core and memory tests for overflow, repeated assignments and empty targets.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching
