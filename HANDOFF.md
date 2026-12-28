@@ -102,6 +102,10 @@ artifacts with
 `python tools/numpy_tests.py compare --preserve-passes --baseline OLD --outcomes NEW`.
 The previous and current files are both named `numpy-tests.json`, in
 `previous-outcomes` and `numpy-outcomes`, respectively.
+[Other systems](.github/workflows/other-systems.yml) also accepts `previous_port`
+for a same-runner comparison on Apple Silicon, Windows and Linux Arm. Both
+versions of the wheel run with the same Python and test dependencies. Look in
+`outcomes-SYSTEM` for `previous/build/numpy-tests.json` and `numpy-tests.json`.
 
 The third workflow, [Package checks](.github/workflows/release.yml), builds the Python
 source archive, tests twelve wheels on their target systems and verifies the ten Rust libraries.
