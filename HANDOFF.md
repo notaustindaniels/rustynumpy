@@ -337,6 +337,26 @@ has the sequence of fixes and intermediate measurements. Use the latest run for 
   quiet these values with arithmetic. All 44 rnp-math tests and 56
   direct checks of flags and payloads passed on the Mac. Repeat the
   probes on both Linux targets and check the new replay counts.
+* Both [x86-64](https://github.com/notaustindaniels/rustynumpy/actions/runs/52214895066)
+  and [Arm64](https://github.com/notaustindaniels/rustynumpy/actions/runs/52214898385)
+  Linux passed the rounding checks on `74bb94e`. The earlier full run
+  at `1002540` had one [macOS backend signal test](https://github.com/notaustindaniels/rustynumpy/actions/runs/52211833810)
+  marked xfail by matplotlib which passed unexpectedly on the port.
+  The same wheel had produced both outcomes in different runs. Retain
+  both outcomes and require equal results for the latest build. The
+  [extra Linux dependencies](https://github.com/notaustindaniels/rustynumpy/actions/runs/52211855239)
+  gave the same outcomes for all three packages.
+* The `74bb94e` replay matched all 1,022 core math vectors and 161
+  half vectors, correcting the 26 rounding differences. That host
+  lacked AVX-512 and could not run two v4 drivers. Repeat the entire
+  workload on a host with v4.
+* The legacy quicksort hooks now use the native numeric sort and the
+  x86 vector argsort accepts the caller's permutation. On Arm the
+  short sorting networks order signed zeros and quicksort normalizes
+  NaNs. The two header probes, smoke tests and 690 Rust tests passed
+  here. Of 1,800 extra sorts all 1,128 short results matched byte for
+  byte. Large unstable sorts differed only in zero signs. Running NumPy
+  twice changed 214 of those outputs, including 158 sign counts.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

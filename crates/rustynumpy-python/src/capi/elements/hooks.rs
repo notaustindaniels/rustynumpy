@@ -256,10 +256,14 @@ unsafe extern "C" fn argsort<const N: usize, const K: usize>(
 unsafe fn sort_run(num: TypeNum, k: usize, values: *mut u8, perm: *mut isize, n: isize) -> c_int {
     boundary(-1, |_| {
         let kind = [SortKind::Quick, SortKind::Heap, SortKind::Stable][k];
+        let n = n.max(0) as usize;
+        // SAFETY: a native run and optionally a writable index permutation.
+        if kind == SortKind::Quick && unsafe { select::try_quicksort(num, values, perm, n) } {
+            return Ok(0);
+        }
         let dtype = DType::builtin_ref(num);
         let rule = select::Comparator::new(dtype).or_raise()?;
         let size = dtype.itemsize();
-        let n = n.max(0) as usize;
         // SAFETY: a valid contiguous native run. For argsort, keep the
         // caller's input permutation (lexsort relies on this).
         let sorted = unsafe {

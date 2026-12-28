@@ -36,6 +36,7 @@ use crate::timsort::{MergePolicy, timsort};
 use core::cmp::Ordering;
 
 pub use crate::search::Operand;
+pub use crate::sort::try_argquicksort;
 
 unsafe fn sort_seq<S: MergeSeq>(
     seq: &mut S,

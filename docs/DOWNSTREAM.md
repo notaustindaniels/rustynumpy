@@ -140,7 +140,17 @@ capsules and upstream tests untouched. All 259 array and 43 ufunc function
 slots must be reached. The counts are reads, which can include obtaining
 a function pointer. Only the separate assertions check the call results.
 The ordinary probe also compares the data slots, reserved holes and DType
-hooks before and after registration.
+hooks before and after registration. It checks the strided loop pointer,
+the auxiliary data and its destructor, and the flags visible to a caller
+that resolves an ArrayMethod.
+
+The legacy dtype tables contain their own sort callbacks. The probe
+calls them with raw data and an existing permutation, including reversed
+indices. It compares the value bytes and the index order with the local
+wheel. The three entries still have distinct semantics even though
+`np.sort` treats `kind="heapsort"` like `kind="quicksort"`. For example,
+the half-precision comparison callback orders NaNs first, while the sort
+and argsort functions place them last.
 
 ## Building consumers
 

@@ -1424,6 +1424,18 @@ int long_storage(PyObject *real, PyObject *complex_value,
     return 0;
 }
 
+// Exercise each pointer on raw native storage. In particular, argsort
+// receives an existing vector of indices, not an output buffer.
+int direct_sort(PyArrayObject *a, PyArrayObject *indices, int kind) {
+    if (_import_array() < 0) return -1;
+    PyArray_ArrFuncs *f = PyDataType_GetArrFuncs(PyArray_DESCR(a));
+    if (!f || !f->sort[kind] || !f->argsort[kind]) return 1;
+    npy_intp n = PyArray_SIZE(a);
+    if (f->argsort[kind](PyArray_DATA(a), PyArray_DATA(indices), n, NULL)) return 2;
+    if (f->sort[kind](PyArray_DATA(a), n, NULL)) return 3;
+    return 0;
+}
+
 // The legacy float16 comparator puts NaNs first. All six typed sorting
 // functions put them last, including the two heapsort entry points.
 int half_sort_hooks(PyArrayObject *a) {

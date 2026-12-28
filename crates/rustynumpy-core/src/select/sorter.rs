@@ -40,6 +40,81 @@ enum Method {
     User(&'static dyn SortMethod, DType, SortFlags),
 }
 
+/// NumPy's NEON quicksort replaces every NaN with an all-ones payload.
+/// Its small sorting networks use min/max, so a negative zero sorts
+/// before a positive zero in ascending order. Larger runs are partitioned
+/// at random pivots and have no fixed tie order.
+#[cfg(target_arch = "aarch64")]
+fn finish_float_quicksort<T: SortKey>(values: &mut [T], descending: bool) {
+    use kernels::Kind;
+    macro_rules! finish {
+        ($word:ty, $inf:expr, $lanes:expr) => {{
+            const SIGN: $word = 1 << (<$word>::BITS - 1);
+            // SAFETY: the key kind fixes the width and alignment, and
+            // every bit pattern is valid for both the float and the word.
+            let words = unsafe {
+                std::slice::from_raw_parts_mut(values.as_mut_ptr().cast::<$word>(), values.len())
+            };
+            for word in words.iter_mut().rev() {
+                if *word & !SIGN <= $inf {
+                    break;
+                }
+                *word = SIGN - 1;
+            }
+            if words.len() <= $lanes
+                && let Some(first) = words.iter().position(|&word| word & !SIGN == 0)
+            {
+                let zeros = words[first..].iter().take_while(|&&word| word & !SIGN == 0);
+                let (mut n, mut neg) = (0, 0);
+                for &word in zeros {
+                    n += 1;
+                    neg += usize::from(word == SIGN);
+                }
+                let run = &mut words[first..first + n];
+                let (start, end) = run.split_at_mut(if descending { n - neg } else { neg });
+                start.fill(if descending { 0 } else { SIGN });
+                end.fill(if descending { SIGN } else { 0 });
+            }
+        }};
+    }
+    // For a 128-bit vector Highway uses 16 rows of 4 or 8 lanes,
+    // or 8 rows when only two lanes fit.
+    match T::KIND {
+        Kind::F16 if std::arch::is_aarch64_feature_detected!("fp16") => finish!(u16, 0x7c00, 128),
+        Kind::F32 => finish!(u32, 0x7f80_0000, 64),
+        Kind::F64 => finish!(u64, 0x7ff0_0000_0000_0000, 16),
+        _ => {}
+    }
+}
+
+/// Try the native quicksort used by legacy dtype sort and argsort
+/// callbacks. Return false for the generic comparison path.
+///
+/// # Safety
+/// `data` points to n contiguous native values. For an indirect sort
+/// `indices` is a writable permutation of the n indices. Otherwise it
+/// is null and the values themselves must be writable.
+pub unsafe fn try_quicksort(num: TypeNum, data: *mut u8, indices: *mut isize, n: usize) -> bool {
+    if n == 0 || num == TypeNum::LongDouble {
+        return false;
+    }
+    match_numeric!(num, T => {
+        let keys = data.cast::<T>();
+        if !keys.is_aligned() {
+            return false;
+        }
+        // SAFETY: a native run and optional index array from the caller.
+        unsafe {
+            if indices.is_null() {
+                // A quicksort always has an allocation-free fallback.
+                sort_typed::<T>(data, n, SortKind::Quick, false).is_ok()
+            } else {
+                kernels::generic::try_argquicksort(keys, indices, n)
+            }
+        }
+    }, _ => false)
+}
+
 unsafe fn sort_typed<T: SortKey>(
     data: *mut u8,
     n: usize,
@@ -48,7 +123,12 @@ unsafe fn sort_typed<T: SortKey>(
 ) -> Result<(), NoMemory> {
     // SAFETY: the caller passes `n` aligned elements of this type.
     let values = unsafe { std::slice::from_raw_parts_mut(data.cast::<T>(), n) };
-    kernels::sort(values, kind, descending)
+    kernels::sort(values, kind, descending)?;
+    #[cfg(target_arch = "aarch64")]
+    if kind == SortKind::Quick {
+        finish_float_quicksort(values, descending);
+    }
+    Ok(())
 }
 
 unsafe fn argsort_typed<T: SortKey>(

@@ -76,6 +76,34 @@ def casting_rules(slots):
     return "".join(map(str, bits))
 
 
+def sort_results(binary):
+    """Compare raw output and tie order, including SIMD and scalar paths."""
+    sort = ctypes.PyDLL(binary).direct_sort
+    sort.argtypes = [ctypes.py_object, ctypes.py_object, ctypes.c_int]
+    out = {}
+    for code in ("i", "I", "q", "Q", "e", "f", "d", "F", "D", "m8[s]"):
+        for label, values in (
+            ("ties", [3, 1, 1, 0, 4, 2] * 6),
+            ("ordered", [1, 2, 3, 3, 4, 5]),
+        ):
+            for kind in range(3):
+                for step in (1, -1):
+                    a = np.array(values, dtype=code)
+                    idx = np.arange(len(a), dtype=np.intp)[::step].copy()
+                    assert sort(a, idx, kind) == 0
+                    out[f"sort {code} {label} {kind} {step}"] = [
+                        a.tobytes().hex(),
+                        idx.tolist(),
+                    ]
+    for code in ("e", "f", "d"):
+        for kind in range(3):
+            a = np.array([np.nan, 0, -np.nan, -0.0, 0, -2, 5, -0.0], dtype=code)
+            idx = np.arange(len(a), dtype=np.intp)
+            assert sort(a, idx, kind) == 0
+            out[f"sort {code} special {kind}"] = [a.tobytes().hex(), idx.tolist()]
+    return out
+
+
 def method_flags(binary):
     """Exercise the public ufunc headers and their strided loop contexts."""
     probe = ctypes.PyDLL(binary)
@@ -609,7 +637,9 @@ def main(directory):
             )
             if implementation == "reference":
                 expected.write_text(
-                    json.dumps({**method_flags(binary), **edge_cases()})
+                    json.dumps(
+                        {**method_flags(binary), **edge_cases(), **sort_results(binary)}
+                    )
                 )
                 check(binary, "reference")
             subprocess.run(
@@ -633,7 +663,11 @@ if __name__ == "__main__":
         from longdouble import edge_cases
 
         wanted = json.loads(Path(sys.argv[5]).read_text())
-        actual = {**method_flags(sys.argv[2]), **edge_cases()}
+        actual = {
+            **method_flags(sys.argv[2]),
+            **edge_cases(),
+            **sort_results(sys.argv[2]),
+        }
         assert actual.keys() == wanted.keys()
         assert actual == wanted, {
             key: (wanted[key], actual[key])

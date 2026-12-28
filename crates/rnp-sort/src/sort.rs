@@ -368,6 +368,18 @@ fn sort_complex<T: SortKey, F: Float>(v: &mut [T]) -> bool {
     !special.nan && !special.neg_zero && sort_by_rank(v)
 }
 
+/// Try NumPy's vector quicksort on an existing index array. Unlike
+/// [`argsort`], the legacy dtype callbacks do not initialise the indices.
+/// Returns false without writing if there is no vector kernel.
+///
+/// # Safety
+/// The keys must be readable for `n` native values and the indices must
+/// point to a writable, disjoint permutation of `0..n`.
+pub unsafe fn try_argquicksort<T: SortKey>(keys: *const T, indices: *mut isize, n: usize) -> bool {
+    // SAFETY: the index kernels gather from the supplied permutation.
+    unsafe { simd::argsort(keys, indices, n) }
+}
+
 /// Fills `perm` with the indices that sort `keys`, NaN and NaT last.
 ///
 /// The result is that of `keys.argsort(stable=..., descending=...)`, including the
