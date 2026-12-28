@@ -29,7 +29,8 @@ digests in the wheels' `RECORD` files. Each report includes the code file
 counts and combined hashes under `environment.wheel_code`.
 
 The pandas wheel omits fixture files. Its tests use a local HTTP server and
-an offscreen Qt clipboard. The matplotlib wheel omits the test fonts and images
+an offscreen Qt clipboard. The Linux Arm64 job uses PyQt6 for that clipboard
+because PyQt5 has no compatible wheel. The matplotlib wheel omits the test fonts and images
 against which plots are compared. The data tool fills in those files from
 the corresponding pandas release commit and matplotlib source archive, checks
 versions and existing files and refuses to replace code or conflicting data.
@@ -85,7 +86,10 @@ python tools/downstream_tests.py run pandas --which port --port build/port
 python tools/downstream_tests.py compare pandas
 ```
 
-The workflow also accepts `group` for manual diagnosis, e.g. select
+The [comparison workflow](../.github/workflows/downstream.yml) runs on Linux
+x86-64, Linux Arm64 or Apple Silicon. Choose the platform under `system`.
+The SciPy job also compiles the layout probe against both sets of headers.
+The workflow accepts `group` for manual diagnosis, e.g. select
 `scipy` and enter `scipy.optimize`. Leave the field empty for the full suite.
 Use the pinned pytest to include tracebacks for unexpected changes to tests
 marked xfail. A diagnostic run can use a different output directory to preserve a complete

@@ -99,8 +99,8 @@ source archive, tests twelve wheels on their target systems and verifies the ten
 Run it by hand. `python tools/check_packages.py` checks versions and dependency pins locally.
 
 [Downstream comparisons](.github/workflows/downstream.yml) runs each package
-on a separate standard Linux x86-64 or Apple Silicon runner. It starts when its workflow file
-changes or on manual dispatch. Its one-day artifacts contain test IDs, reasons
+on a separate standard Linux x86-64, Linux Arm64 or Apple Silicon runner. It starts
+when its workflow file changes on main or on manual dispatch. Its one-day artifacts contain test IDs, reasons
 and logs for both runs. Download these before they expire to inspect failures.
 
 [Recorded calls](.github/workflows/replay.yml) compares the pinned corpus on
@@ -232,6 +232,13 @@ has the sequence of fixes and intermediate measurements. Use the latest run for 
   calls. Replay now reports the host CPU levels and runs the original wheel
   separately after the port. An x86-64-v4 CPU is needed for all 147 drivers.
   Keep strict differences visible even when the wheel differs too.
+* The snapshot at 31c6fa2 passed all 517 core tests locally. The
+  [Linux x86-64](https://github.com/notaustindaniels/rustynumpy/actions/runs/52193518615)
+  and [Apple Silicon](https://github.com/notaustindaniels/rustynumpy/actions/runs/52193513987)
+  jobs and this Mac are checking the same code. Use ubuntu-24.04-arm
+  to test the binary128 ABI as well. Both sides of the Arm Linux
+  comparison use PyQt6 to supply the clipboard fixture. All other
+  hosts still use PyQt5. The platform markers and workflow lint passed.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

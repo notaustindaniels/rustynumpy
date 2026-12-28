@@ -6,7 +6,7 @@ on:
       system:
         description: Standard public runner
         type: choice
-        options: [ubuntu-24.04, macos-latest]
+        options: [ubuntu-24.04, macos-latest, ubuntu-24.04-arm]
         default: ubuntu-24.04
       package:
         description: Installed package to compare
@@ -55,6 +55,7 @@ jobs:
           python -m pip install --only-binary=:all: -r tests/capi/pandas-requirements.txt
       - run: python tools/downstream_data.py
       - name: Build rustynumpy as numpy
+        id: port
         run: |
           python tools/vendor_numpy.py --package numpy --output build/port/numpy
           python tools/dev.py build --profile release --features as-numpy --package-dir build/port/numpy
@@ -79,6 +80,9 @@ jobs:
         run: |
           python tests/capi/linprog_trace.py build/downstream/trace/reference.json
           PYTHONPATH="$PWD/build/port" python tests/capi/linprog_trace.py build/downstream/trace/port.json --port
+      - name: Check native layouts and long double with both header sets
+        if: ${{ !cancelled() && matrix.package == 'scipy' && steps.port.outcome == 'success' }}
+        run: python tests/capi/layout.py build/port
       - name: Keep individual outcomes, differences and failure traces
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

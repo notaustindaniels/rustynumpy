@@ -1,6 +1,8 @@
 # Fixtures for pandas' HTTP, HTML, XML and clipboard tests.
 pytest-localserver==0.10.0.post0
 pytest-qt==4.5.0
-PyQt5==5.15.13
+# Linux Arm64 has no PyQt5 wheel. pytest-qt and qtpy support both bindings.
+PyQt5==5.15.13 ; platform_machine != "aarch64" or sys_platform != "linux"
+PyQt6==6.12.2 ; platform_machine == "aarch64" and sys_platform == "linux"
 qtpy==2.4.3
 pandas[html,xml]==3.1.2
