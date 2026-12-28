@@ -1368,3 +1368,5 @@ int compare_records(PyArrayObject *records) {
     if (ops->compare(b, b, records) != 0) return 4;
     return 0;
 }
+
+#include "loop_checks.h"

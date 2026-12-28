@@ -271,6 +271,11 @@ has the sequence of fixes and intermediate measurements. Use the latest run for 
   delayed buffer allocation, fixed strides and first visits in a reduction.
   Compiled the consumer once on the M1 with NumPy's headers. The same
   binary handled all four sequences with both the wheel and the port.
+* The C consumer now exercises the remaining ufunc entry points directly.
+  It passes strided real, complex, half and object callbacks, handles the
+  floating-point status under `errstate`, validates casts and creates a
+  generalized loop, a reduction with identity 7 and a structured loop.
+  The new callbacks passed with the wheel and the Apple Silicon build.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

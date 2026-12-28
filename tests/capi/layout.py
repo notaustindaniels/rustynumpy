@@ -386,6 +386,29 @@ def check(binary, expected):
     assert prod.tolist() == [5, 50]
     assert diagonal.tolist() == [2, 4] and count == 5
     run("generic_loops")
+    run("numeric_callbacks")
+    run("object_callbacks", 23, 5, divmod)
+    run("validate_loops", np.add, np.arange(5, dtype="i4"), np.zeros(5))
+    with np.errstate(invalid="raise"):
+        try:
+            probe.fp_errors()
+        except FloatingPointError as exc:
+            assert str(exc) == "invalid value encountered in probe"
+        else:
+            raise AssertionError("floating-point error was lost")
+
+    probe.custom_ufuncs.argtypes = [ctypes.py_object] * 2
+    probe.custom_ufuncs.restype = ctypes.py_object
+    record = np.dtype([("x", "u4")])
+    g, shifted, inc = probe.custom_ufuncs(record, 7.0)
+    assert g.signature == "(n)->()" and g.types == ["d->d"]
+    np.testing.assert_array_equal(g(a[:, ::-1]), [7.0, 5.0, 3.0])
+    assert shifted.identity == 7.0 and shifted.types == ["dd->d"]
+    assert shifted.reduce(np.empty(0)) == 7.0
+    assert shifted.reduce([7.0, 9.0, 3.0]) == 5.0
+    structured = np.array([(2,), (4,)], dtype=record)
+    result = inc(structured[::-1])
+    assert result.dtype == record and result.tolist() == [(5,), (3,)]
     from longdouble import check as check_longdouble
 
     real, pair = check_longdouble()
