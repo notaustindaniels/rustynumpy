@@ -203,6 +203,11 @@ has the sequence of fixes and intermediate measurements. Use the latest run for 
   copy/reshape probes and 12 memory-map cases, including both Unicode
   byte orders. Existing memory programs are unmodified. The new padded
   block program binds its argument explicitly.
+* Non-finite long doubles and complex long doubles now give the scalar
+  conversion errors of the 2.5.3 wheel when converted to integers. The
+  Mac matched 24 scalar and string formatting probes. The compiler,
+  layout and downstream smoke checks passed. A small end-to-end comparison
+  with code verification matched all 16 SciPy constants tests.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

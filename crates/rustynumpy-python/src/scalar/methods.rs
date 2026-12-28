@@ -628,9 +628,15 @@ fn decompose<T: Float>(x: T) -> (i128, i32) {
 }
 
 pub(super) fn long_integer(py: Python<'_>, x: L) -> PyResult<Obj<'_>> {
-    if !x.is_finite() {
-        // SAFETY: CPython sets its usual NaN or infinity exception.
-        return unsafe { Bound::from_owned_ptr_or_err(py, ffi::PyLong_FromDouble(x.to_f64())) };
+    if x.is_infinite() {
+        return Err(PyOverflowError::new_err(
+            "cannot convert longdouble infinity to integer",
+        ));
+    }
+    if x.is_nan() {
+        return Err(PyValueError::new_err(
+            "cannot convert longdouble NaN to integer",
+        ));
     }
     let (n, exponent) = decompose(x);
     if exponent <= 0 {

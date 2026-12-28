@@ -25,6 +25,18 @@ def check():
     assert not up.is_integer()
     assert up.as_integer_ratio() == (2**info.nmant + 1, 2**info.nmant)
     assert int(np.ldexp(up, info.nmant)) == 2**info.nmant + 1
+    for text, error, message in (
+        ("nan", ValueError, "cannot convert longdouble NaN to integer"),
+        ("inf", OverflowError, "cannot convert longdouble infinity to integer"),
+        ("-inf", OverflowError, "cannot convert longdouble infinity to integer"),
+    ):
+        for convert in (int, lambda x: np.strings.mod("%d", x)):
+            try:
+                convert(real(text))
+            except error as exc:
+                assert str(exc) == message
+            else:
+                raise AssertionError(f"accepted non-finite long double {text}")
     assert real(str(up)) == up
     assert real(np.format_float_positional(up)) == up
     assert real(np.format_float_scientific(up)) == up
