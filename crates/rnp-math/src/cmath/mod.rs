@@ -211,7 +211,7 @@ pub fn sign<T: Float>(z: Complex<T>) -> Complex<T> {
 /// `np.rint`: rounds both parts to the nearest integer, ties to even.
 #[inline]
 pub fn rint<T: Float>(z: Complex<T>) -> Complex<T> {
-    Complex::new(z.re.rint(), z.im.rint())
+    Complex::new(crate::real::rint(z.re), crate::real::rint(z.im))
 }
 
 /// `np.isnan`: true if either part is NaN.

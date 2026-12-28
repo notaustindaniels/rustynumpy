@@ -573,28 +573,41 @@ pub fn sqrt<T: Float>(x: T) -> T {
     x.sqrt()
 }
 
+// Some x86 implementations of the rounding intrinsics return NaNs
+// unchanged. NumPy quiets signalling NaNs and reports invalid. As in
+// frexp, pin the addition to the NaN branch so even the largest finite
+// input can never set overflow. Long double uses the system functions.
+#[inline]
+fn rounded<T: Float>(x: T, op: impl FnOnce(T) -> T) -> T {
+    if cfg!(target_arch = "x86_64") && size_of::<T>() <= 8 && x.is_nan() {
+        x.opaque() + x
+    } else {
+        op(x)
+    }
+}
+
 /// `np.rint`: rounds to the nearest integer, ties to even.
 #[inline]
 pub fn rint<T: Float>(x: T) -> T {
-    x.rint()
+    rounded(x, T::rint)
 }
 
 /// `np.floor`.
 #[inline]
 pub fn floor<T: Float>(x: T) -> T {
-    x.floor()
+    rounded(x, T::floor)
 }
 
 /// `np.ceil`.
 #[inline]
 pub fn ceil<T: Float>(x: T) -> T {
-    x.ceil()
+    rounded(x, T::ceil)
 }
 
 /// `np.trunc`.
 #[inline]
 pub fn trunc<T: Float>(x: T) -> T {
-    x.trunc()
+    rounded(x, T::trunc)
 }
 
 macro_rules! libm_functions {
@@ -721,6 +734,23 @@ mod tests {
         for (x, flags) in [(NAN, FpFlags::NONE), (signalling, FpFlags::INVALID)] {
             let ((mantissa, exponent), raised) = fpstatus::capture(|| frexp(x));
             assert_eq!((mantissa.is_nan(), exponent, raised), (true, 0, flags));
+        }
+    }
+
+    #[test]
+    fn rounding_signals_and_quiets_nan() {
+        for round in [rint::<f64>, floor, ceil, trunc] {
+            let snan = f64::from_bits(0xfff0_0000_0000_0123);
+            let qnan = f64::from_bits(0xfff8_0000_0000_0123);
+            for (x, expected, flags) in [
+                (snan, qnan, FpFlags::INVALID),
+                (qnan, qnan, FpFlags::NONE),
+                (f64::MAX, f64::MAX, FpFlags::NONE),
+                (-0.0, -0.0, FpFlags::NONE),
+            ] {
+                let (actual, raised) = fpstatus::capture(|| round(x));
+                assert_eq!((actual.to_bits(), raised), (expected.to_bits(), flags));
+            }
         }
     }
 

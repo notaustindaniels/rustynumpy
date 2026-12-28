@@ -332,6 +332,11 @@ has the sequence of fixes and intermediate measurements. Use the latest run for 
   index orders agreed. The 90 byte differences left in quicksort are
   floating-point NaN bits or the sign of equal zeros. Stable and heap
   sort matched byte for byte.
+* Linux replay on `bc23de2` showed quiet-bit and invalid-flag differences
+  in ceil, floor, trunc and rint on signalling NaNs. The x86 kernels now
+  quiet these values with arithmetic. All 44 rnp-math tests and 56
+  direct checks of flags and payloads passed on the Mac. Repeat the
+  probes on both Linux targets and check the new replay counts.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

@@ -74,6 +74,36 @@ def edge_cases():
                 dest.view(raw).tolist(),
                 [str(w.message) for w in caught],
             ]
+    # Keep the payload and the exception separate. NumPy's rounding
+    # loops signal invalid for a signalling NaN, even through a float16
+    # conversion. A quiet NaN on its own must leave the flag clear.
+    for code, raw, inf, quiet in (
+        ("e", "H", 0x7C00, 0x200),
+        ("f", "I", 0x7F800000, 0x400000),
+        ("d", "Q", 0x7FF0000000000000, 0x8000000000000),
+        ("F", "I", 0x7F800000, 0x400000),
+        ("D", "Q", 0x7FF0000000000000, 0x8000000000000),
+    ):
+        ops = (np.rint,) if code in "FD" else (np.ceil, np.floor, np.trunc, np.rint)
+        for length in (1, 64):
+            for bit in (0, quiet):
+                words = np.zeros(length * (2 if code in "FD" else 1), dtype=raw)
+                words[-1] = inf | bit | 5
+                source = words.view(code)
+                for op in ops:
+                    with np.errstate(invalid="raise"):
+                        try:
+                            result = op(source)
+                        except FloatingPointError:
+                            invalid = True
+                            with np.errstate(invalid="ignore"):
+                                result = op(source)
+                        else:
+                            invalid = False
+                    out[f"{op.__name__} {code} {length} {bit}"] = [
+                        int(result.view(raw)[-1]),
+                        invalid,
+                    ]
     return out
 
 
