@@ -723,6 +723,10 @@ static npy_bool boxed_truth(void *p, void *arr) {
     memcpy(&value, p, sizeof value);
     return value > 0;
 }
+static int boxed_kind(void *arr) {
+    return arr ? NPY_INTPOS_SCALAR : NPY_FLOAT_SCALAR;
+}
+
 static int boxed_fill(void *data, npy_intp n, void *arr) {
     int *x = data;
     for (npy_intp i = 2; i < n; i++) x[i] = x[i-1] + (x[1] - x[0]);
@@ -763,6 +767,7 @@ PyObject *register_boxes(PyObject *negative) {
     ops.nonzero = boxed_truth;
     ops.dotfunc = boxed_dot;
     ops.fill = boxed_fill;
+    ops.scalarkind = boxed_kind;
     Py_SET_TYPE(&proto, &PyArrayDescr_Type);
     proto.typeobj = &BoxedInt;
     proto.kind = 'V';
@@ -788,6 +793,14 @@ PyObject *register_boxes(PyObject *negative) {
         PyArray_RegisterCanCast(base, id, NPY_NOSCALAR) < 0 ||
         PyUFunc_RegisterLoopForType((PyUFuncObject *)negative, id, neg_boxes, NULL, NULL) < 0)
         return NULL;
+    if (PyArray_ScalarKind(id, NULL) != NPY_FLOAT_SCALAR ||
+        PyArray_CanCoerceScalar(id, NPY_INT, NPY_FLOAT_SCALAR) ||
+        PyArray_RegisterCanCast(dt, NPY_INT, NPY_FLOAT_SCALAR) < 0 ||
+        !PyArray_CanCoerceScalar(id, NPY_INT, NPY_FLOAT_SCALAR) ||
+        PyArray_CanCoerceScalar(id, NPY_INT, NPY_COMPLEX_SCALAR)) {
+        PyErr_SetString(PyExc_AssertionError, "incorrect user scalar cast classes");
+        return NULL;
+    }
     Py_DECREF(base);
     return (PyObject *)dt;
 }

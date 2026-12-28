@@ -258,6 +258,14 @@ has the sequence of fixes and intermediate measurements. Use the latest run for 
   identity, and pass on the wheel locally. A separate memory test covers
   PyArray_Std writing to a scalar output. On the reference wheel that call
   caused a bus error. Use the memory program on the port alone.
+* Compare type-number casts with the safety registered for a pair of
+  classes. A destination such as S, U or V can be too narrow, even if
+  a particular descriptor permits a safe cast. Keep promotion and
+  instance casting separate. Exercise the scalar-kind callbacks and
+  per-kind casts of a third-party dtype. The reference probe on Apple
+  Silicon now records 9,032 cast decisions before and after registration.
+  Linux CI on `5484069` has passed the earlier native products and
+  reductions checks. Verify this expanded matrix on the next port build.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

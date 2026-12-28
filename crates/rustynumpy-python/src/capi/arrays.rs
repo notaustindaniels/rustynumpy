@@ -13,7 +13,7 @@ pub(super) fn install(a: &mut [Ptr]) {
         176 => dimensions, 178 => axis, 179 => boolean, 181 => order_converter,
         186 => arange, 187 => arange_obj, 269 => casting_converter, 273 => result_type,
         45 => descr_from_type, 46 => type_object, 49 => cast_to_type, 50 => copy_into,
-        51 => copy_any, 52 => can_cast_safely, 53 => can_cast_to, 54 => object_type,
+        51 => copy_any, 53 => can_cast_to, 54 => object_type,
         55 => descr_from_object, 57 => descr_scalar, 58 => descr_type_object,
         59 => size, 60 => scalar_from_memory, 61 => from_scalar, 62 => scalar_as_ctype,
         63 => cast_scalar, 64 => cast_direct, 65 => pack,
@@ -254,16 +254,6 @@ unsafe extern "C" fn copy_any(dst: Object, src: Object) -> c_int {
             transfer::copy_as_flat(&dst.raw(), &src.raw(), Order::C).or_raise()?;
         }
         Ok(0)
-    })
-}
-unsafe extern "C" fn can_cast_safely(a: c_int, b: c_int) -> c_int {
-    boundary(0, |_py| {
-        Ok(can_cast_types(
-            DType::builtin_ref(num(a)?),
-            DType::builtin_ref(num(b)?),
-            Casting::Safe,
-        )
-        .into())
     })
 }
 unsafe extern "C" fn can_cast_to(a: Object, b: Object) -> u8 {

@@ -22,8 +22,9 @@ pub mod user;
 pub use adapt::{adapt_to_array, requested_class};
 pub(crate) use castinfo::same_representation;
 pub use castinfo::{
-    CastInfo, can_cast_pyscalar, can_cast_safely, can_cast_types, cast_info, cast_info_to_class,
-    cast_safety, cast_to_class, is_view_safe_cast, resolve_cast_to_class, same_value_name,
+    CastInfo, can_cast_pyscalar, can_cast_safely, can_cast_type_numbers, can_cast_types, cast_info,
+    cast_info_to_class, cast_safety, cast_to_class, is_view_safe_cast, resolve_cast_to_class,
+    same_value_name,
 };
 pub use minimal::min_scalar_type;
 pub use parse::{TypeCode, is_removed};

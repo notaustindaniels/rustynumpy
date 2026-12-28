@@ -2,10 +2,10 @@
 
 use super::*;
 use crate::array::{element, storage};
-use rustynumpy_core::dtype::{can_cast_safely, common_class, promote_classes};
+use rustynumpy_core::dtype::{can_cast_type_numbers, common_class, promote_classes};
 
 pub(super) fn install(a: &mut [Ptr]) {
-    slots!(a,44=>set_string,47=>constant::<0>,48=>constant::<1>,
+    slots!(a,44=>set_string,47=>constant::<0>,48=>constant::<1>,52=>safe_type_numbers,
         105=>check_strides,106=>byteorder,113=>scalar_kind,114=>coerce_scalar,116=>can_cast_scalar,
         283=>sort_strides,284=>remove_axes,285=>debug,287=>update_if_copy,300=>exact,
         361=>default_descr,363=>common,364=>promote);
@@ -82,6 +82,16 @@ unsafe extern "C" fn byteorder(obj: Object, code: c_char) -> Object {
     })
 }
 
+extern "C" fn safe_type_numbers(from: c_int, to: c_int) -> c_int {
+    if from == to {
+        return 1;
+    }
+    match (TypeNum::from_number(from), TypeNum::from_number(to)) {
+        (Some(src), Some(dst)) => can_cast_type_numbers(src, dst).into(),
+        _ => 0,
+    }
+}
+
 fn kind(id: c_int) -> c_int {
     // NPY_SCALARKIND uses two separate signedness ranks.
     match id {
@@ -96,6 +106,24 @@ fn kind(id: c_int) -> c_int {
 }
 
 unsafe extern "C" fn scalar_kind(id: c_int, arr: *const *mut array::ArrayObject) -> c_int {
+    if let Some(funcs) = legacy::registered(id as usize) {
+        return boundary(-1, |_py| {
+            // SAFETY: registered tables live as long as the type. The
+            // optional callback receives an array (not a data pointer).
+            unsafe {
+                let hook = (*funcs).scalarkind;
+                if hook.is_null() {
+                    return Ok(-1);
+                }
+                let f: unsafe extern "C" fn(Ptr) -> c_int = std::mem::transmute(hook);
+                Ok(f(if arr.is_null() {
+                    null_mut()
+                } else {
+                    (*arr).cast()
+                }))
+            }
+        });
+    }
     let rank = kind(id);
     if rank != 2 {
         return rank;
@@ -118,13 +146,42 @@ unsafe extern "C" fn scalar_kind(id: c_int, arr: *const *mut array::ArrayObject)
 }
 
 unsafe extern "C" fn coerce_scalar(from: c_int, to: c_int, rank: c_int) -> c_int {
-    if rank >= 0 && rank != 5 && kind(to) != -1 {
-        return (kind(to) >= rank).into();
+    if rank == -1 || rank == 5 && kind(to) != -1 {
+        return safe_type_numbers(from, to);
     }
-    match (TypeNum::from_number(from), TypeNum::from_number(to)) {
-        (Some(src), Some(dst)) => can_cast_safely(src, dst).into(),
-        _ => 0,
+    if !(0..6).contains(&rank) {
+        return 0;
     }
+    if kind(to) != -1 {
+        if kind(to) >= rank {
+            return 1;
+        }
+        if legacy::registered(from as usize).is_none() {
+            return 0;
+        }
+    }
+    boundary(0, |py| {
+        let descr = PyDescr::builtin(py, num(from)?);
+        // SAFETY: RegisterCanCast publishes six optional NPY_NOTYPE-
+        // terminated lists. Registration and reads occur under the GIL.
+        unsafe {
+            let funcs = elements::get_funcs(descr.as_descr_ptr());
+            let lists = (*funcs).cancastscalarkindto.cast::<*const c_int>();
+            if lists.is_null() {
+                return Ok(0);
+            }
+            let mut ids = *lists.add(rank as usize);
+            if !ids.is_null() {
+                while *ids != 25 {
+                    if *ids == to {
+                        return Ok(1);
+                    }
+                    ids = ids.add(1);
+                }
+            }
+            Ok(0)
+        }
+    })
 }
 
 unsafe extern "C" fn can_cast_scalar(
@@ -134,7 +191,7 @@ unsafe extern "C" fn can_cast_scalar(
     boundary(0, |_py| {
         Ok(
             match (scalar::exact_typenum(from), scalar::exact_typenum(to)) {
-                (Some(src), Some(dst)) => can_cast_safely(src, dst).into(),
+                (Some(src), Some(dst)) => can_cast_type_numbers(src, dst).into(),
                 _ => 0,
             },
         )

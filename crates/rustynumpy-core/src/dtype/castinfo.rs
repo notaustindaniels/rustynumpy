@@ -93,7 +93,8 @@ pub const fn same_value_name(num: TypeNum) -> &'static str {
     }
 }
 
-/// `PyArray_CanCastSafely`: safety between types regardless of any instance parameters.
+/// Safety for the legacy promotion table, which can choose a suitable
+/// width for a flexible destination. For the C API use [`can_cast_type_numbers`].
 pub fn can_cast_safely(from: TypeNum, to: TypeNum) -> bool {
     if from.is_user() || to.is_user() {
         let is_safe = |info: CastInfo| info.safety.level() <= Casting::Safe.level();
@@ -182,6 +183,12 @@ fn registered(from: TypeNum, to: TypeNum) -> Option<CastInfo> {
         return Some(CastInfo::plain(find_cast(from, to)?.casting()));
     }
     registered_builtin(from, to)
+}
+
+/// `PyArray_CanCastSafely` uses the safety of the registered cast itself.
+/// It has no descriptors to resolve and cannot assume a destination width.
+pub fn can_cast_type_numbers(from: TypeNum, to: TypeNum) -> bool {
+    from == to || registered(from, to).is_some_and(|info| info.permitted_by(Casting::Safe))
 }
 
 /// Whether a cast has to come from [`user::add_cast`](super::user::add_cast). All types can be
@@ -807,6 +814,20 @@ mod tests {
     fn info(from: &DType, to: &DType) -> (Casting, Option<isize>) {
         let info = cast_info(from, to).unwrap();
         (info.safety, info.view_offset)
+    }
+
+    #[test]
+    fn registered_cast_safety_is_independent_of_width() {
+        use TypeNum::*;
+        for dst in [String, Unicode, Void] {
+            assert!(can_cast_type_numbers(dst, dst));
+            assert!(!can_cast_type_numbers(Int, dst));
+        }
+        assert!(!can_cast_type_numbers(String, Unicode));
+        assert!(can_cast_types(&dt("S3"), &dt("U3"), Casting::Safe));
+        assert!(!can_cast_type_numbers(Bool, VString));
+        assert!(can_cast_type_numbers(Int, VString));
+        assert!(can_cast_type_numbers(Half, Double));
     }
 
     #[test]

@@ -53,6 +53,28 @@ def type_slots(slots):
     return ",".join(names)
 
 
+def casting_rules(slots):
+    """Type numbers, scalar classes and sized descriptors use different rules."""
+    integer, obj, flag = ctypes.c_int, ctypes.py_object, ctypes.c_ubyte
+    types = ctypes.PYFUNCTYPE(integer, integer, integer)(slots[52])
+    descriptors = ctypes.PYFUNCTYPE(flag, obj, obj)(slots[53])
+    coerce = ctypes.PYFUNCTYPE(integer, integer, integer, integer)(slots[114])
+    scalars = ctypes.PYFUNCTYPE(flag, obj, obj)(slots[116])
+    by_rule = ctypes.PYFUNCTYPE(flag, obj, obj, integer)(slots[275])
+    dtypes = [np.dtype(code) for code in "?bBhHiIlLqQfdgFDGOSUVMmeT"]
+    bits = []
+    for src in dtypes:
+        for dst in dtypes:
+            bits.append(types(src.num, dst.num))
+            bits.append(descriptors(src, dst))
+            bits.append(scalars(src.type, dst.type))
+            bits.extend(by_rule(src, dst, k) for k in range(5))
+            if src.num < 24 and dst.num < 24:
+                bits.extend(coerce(src.num, dst.num, k) for k in range(-1, 6))
+    assert set(bits) == {0, 1}
+    return "".join(map(str, bits))
+
+
 def tables():
     """Slots are part of the ABI. Preserve holes as well as active entries."""
     m = np._core._multiarray_umath
@@ -68,6 +90,7 @@ def tables():
     # sort kinds individually. Compare all optional function masks.
     slots = (ctypes.c_void_p * 379).from_address(get_pointer(m._ARRAY_API, None))
     result.append(type_slots(slots))
+    result.append(casting_rules(slots))
     ufuncs = (ctypes.c_void_p * 49).from_address(get_pointer(m._UFUNC_API, None))
     assert ufuncs[0] == id(np.ufunc)
     functions = ctypes.PYFUNCTYPE(ctypes.POINTER(ctypes.c_void_p), ctypes.py_object)(
