@@ -336,6 +336,12 @@ has the sequence of fixes and intermediate measurements. Use the latest run for 
   resolution tables and the mixed creation cases. Two index-fuzz records
   still differ in padding of intermediate structured arrays. The bytes
   of the fields agree. An identical wheel replay differs on 243 warnings.
+* [Arm64 Linux SciPy](https://github.com/notaustindaniels/rustynumpy/actions/runs/52193733167)
+  matched all 87,945 passes and 22 XPASS outcomes on the 31c6fa2 runtime.
+  The full comparison workflow now separates the NumPy wheel from the
+  consumer environment. With `--reference DIR`, both workers reject even
+  a shadowed second NumPy on their import path. Eight runner tests and
+  an isolated comparison of all scipy.odr tests passed locally.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

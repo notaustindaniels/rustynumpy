@@ -8,6 +8,10 @@ dependencies. DIR contains numpy/ from vendor_numpy.py and the as-numpy build.
     python tools/downstream_tests.py run pandas matplotlib --port DIR
     python tools/downstream_tests.py compare
 
+To run with only one implementation visible at a time, install the NumPy
+wheel in a separate target directory and pass --reference TARGET. The
+environment containing the consumer wheels must then have no NumPy.
+
 --which reference or --which port runs only one side. --group limits a
 diagnostic run to one group, e.g. scipy.linalg or pandas.tests.frame.
 Each group runs in its own process and temporary directory. An interrupted
@@ -19,6 +23,7 @@ import argparse
 import base64
 import collections
 import hashlib
+import importlib.machinery
 import importlib.metadata
 import importlib.util
 import json
@@ -199,6 +204,20 @@ def wheel_code(package):
     return {"files": count, "sha256": checksum.hexdigest()}
 
 
+def check_isolation(root, paths):
+    """A shadowed NumPy can still be used by subprocesses or import hooks."""
+    expected = (Path(root) / "numpy" / "__init__.py").resolve()
+    origins = set()
+    for path in paths:
+        spec = importlib.machinery.PathFinder.find_spec("numpy", [path])
+        if spec and spec.origin:
+            origins.add(Path(spec.origin).resolve())
+    if origins != {expected}:
+        raise RuntimeError(
+            f"Expected only {expected} on the import path, found {origins}"
+        )
+
+
 def worker(job_path):
     import pytest
 
@@ -208,9 +227,11 @@ def worker(job_path):
     sys.path.pop(0)
     job = json.loads(Path(job_path).read_text())
     site = Path(job["site"])
+    port = job["port"]
+    if job["reference"]:
+        check_isolation(port or job["reference"], sys.path)
     import numpy as np
 
-    port = job["port"]
     if np.__version__ != "2.5.3" or hasattr(np, "__rustynumpy_version__") != bool(port):
         raise RuntimeError(f"Wrong implementation: {np.__version__} in {np.__file__}")
     if port and Path(np.__file__).resolve().parent != Path(port) / "numpy":
@@ -290,13 +311,15 @@ def worker(job_path):
             ],
             plugins=[recorder],
         )
+        if job["reference"]:
+            check_isolation(port or job["reference"], sys.path)
         if port:
             # A reference extension loaded into the port invalidates the check.
             for name, module in tuple(sys.modules.items()):
                 if (
                     name.startswith("numpy.")
                     and (path := getattr(module, "__file__", None))
-                    and Path(path).resolve().is_relative_to(site / "numpy")
+                    and not Path(path).resolve().is_relative_to(Path(port) / "numpy")
                 ):
                     raise RuntimeError(f"Reference NumPy module loaded on port: {path}")
         recorder.record("exit", int(status))
@@ -307,7 +330,8 @@ def run_process(job, work, log, timeout):
     for variable in ("PYTHONPATH", "PYTEST_ADDOPTS", "PYTEST_PLUGINS", "MPLBACKEND"):
         environment.pop(variable, None)
     # Also support an isolated --target installation outside site-packages.
-    roots = [job["port"]] if job["port"] else []
+    runtime = job["port"] or job["reference"]
+    roots = [runtime] if runtime else []
     if job["site"] in os.environ.get("PYTHONPATH", "").split(os.pathsep):
         roots.append(job["site"])
     if roots:
@@ -330,6 +354,8 @@ def run_process(job, work, log, timeout):
         commands = Path(job["port"]) / ".dev-bin"
         if commands.is_dir():
             bins.insert(0, str(commands))
+    elif job["reference"]:
+        bins.insert(0, str(Path(job["reference"]) / "bin"))
     environment.update(
         # pandas' qapp fixtures write to the clipboard. Keep it virtual.
         QT_QPA_PLATFORM="offscreen",
@@ -404,7 +430,9 @@ def read_journal(path, rows, parameters=None):
     return active, expected, count, status
 
 
-def run_group(folder, name, site, targets, port, timeout, digest, wheels=None):
+def run_group(
+    folder, name, site, targets, port, timeout, digest, wheels=None, reference=None
+):
     folder.mkdir(exist_ok=True, parents=True)
     path = folder / (name + ".json")
     path.unlink(missing_ok=True)
@@ -419,6 +447,7 @@ def run_group(folder, name, site, targets, port, timeout, digest, wheels=None):
         attempts += 1
         journal.unlink(missing_ok=True)
         job = {
+            "reference": str(reference) if reference else None,
             "port": str(port) if port else None,
             "site": str(site),
             "targets": targets,
@@ -447,7 +476,11 @@ def run_group(folder, name, site, targets, port, timeout, digest, wheels=None):
         "tests": rows,
         "float_parameters": parameters,
         "duration": round(time.monotonic() - started, 2),
-        "environment": {**fingerprint(), "wheel_code": wheels},
+        "environment": {
+            **fingerprint(),
+            "wheel_code": wheels,
+            "isolated": reference is not None,
+        },
         "numpy_sha256": digest,
         "targets": targets,
         "attempts": attempts,
@@ -527,6 +560,11 @@ def main():
     parser.add_argument("action", choices=("run", "compare"))
     parser.add_argument("packages", nargs="*", metavar="PACKAGE")
     parser.add_argument("--port", type=Path, help="parent of the as-numpy package")
+    parser.add_argument(
+        "--reference",
+        type=Path,
+        help="separate NumPy wheel directory for isolated comparisons",
+    )
     parser.add_argument("--output", type=Path, default=OUTPUT)
     parser.add_argument("--which", choices=(*IMPLEMENTATIONS, "both"), default="both")
     parser.add_argument(
@@ -560,11 +598,19 @@ def main():
         not args.port or not (args.port / "numpy/__init__.py").is_file()
     ):
         parser.error("--port must be the parent of the as-numpy package")
+    reference = args.reference.resolve() if args.reference else None
+    if reference:
+        if importlib.util.find_spec("numpy") is not None:
+            parser.error("--reference requires an environment without another NumPy")
+        if not (reference / "numpy/__init__.py").is_file():
+            parser.error("--reference must be the parent of the NumPy wheel package")
+        # Only the coordinator reads the reference RECORD for both workers.
+        sys.path.insert(0, str(reference))
     failure = False
     wheels = {pkg: wheel_code(pkg) for pkg in ("numpy", *packages)}
     for side in IMPLEMENTATIONS if args.which == "both" else [args.which]:
         port = args.port.resolve() if side == "port" else None
-        source = (port or next(iter(groups.values()))[0]) / "numpy"
+        source = (port or reference or next(iter(groups.values()))[0]) / "numpy"
         digest = implementation_hash(source)
         for name, (site, targets) in groups.items():
             pkg = name.partition(".")[0]
@@ -579,6 +625,7 @@ def main():
                 args.timeout,
                 digest,
                 {"numpy": wheels["numpy"], pkg: wheels[pkg]},
+                reference,
             )
         if digest != implementation_hash(source):
             raise RuntimeError(f"{source} changed during the run")

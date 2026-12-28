@@ -18,11 +18,26 @@ PYTHONPATH="$PWD/build/port" python tests/capi/downstream.py --port
 python tools/downstream_tests.py run --port build/port
 ```
 
-The comparison uses the same interpreter and the same wheels on both sides.
-NumPy 2.5.3 stays installed in the virtual environment. For the port only, a
-fresh Python process puts the directory containing the generated `numpy`
-package first on the module path. The worker verifies which implementation
-loaded and checks for NumPy modules that came from the reference install.
+The comparison uses the same interpreter and the same consumer wheels
+on both sides. The commands above leave NumPy 2.5.3 installed in the virtual
+environment. Each port worker puts the generated package first on its module
+path. It checks where NumPy loaded from and rejects foreign NumPy modules.
+
+For stronger isolation the comparison workflow installs NumPy in a separate
+directory and checks that each worker can see only its chosen implementation,
+before and after pytest. To reproduce this in the **disposable virtual
+environment** above, run the following after the build and layout checks.
+
+```sh
+python -m pip uninstall -y numpy
+python -m pip install --only-binary=:all: --target build/reference numpy==2.5.3
+PYTHONPATH="$PWD/build/reference" python -m pip check
+PYTHONPATH="$PWD/build/port" python -m pip check
+python tools/downstream_tests.py run --reference build/reference --port build/port
+```
+
+The coordinator checks the reference wheel and the consumer wheels in both
+modes. Its reports record the isolation setting as `environment.isolated`.
 Before testing and after each implementation finishes, the runner checks
 the installed Python files, tests and native libraries against the SHA-256
 digests in the wheels' `RECORD` files. Each report includes the code file

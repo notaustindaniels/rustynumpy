@@ -65,11 +65,19 @@ jobs:
         run: |
           python tools/vendor_numpy.py --package numpy --output build/port/numpy
           python tools/dev.py build --profile release --features as-numpy --package-dir build/port/numpy
+      - name: Keep the NumPy wheel out of the port's import path
+        run: |
+          # Only this job's disposable venv. Keep all the consumer wheels in place.
+          python -m pip uninstall -y numpy
+          python -m pip install --only-binary=:all: --target build/reference numpy==2.5.3
+          python -P -c 'from importlib.util import find_spec; assert find_spec("numpy") is None'
+          PYTHONPATH="$PWD/build/reference" python -m pip check
+          PYTHONPATH="$PWD/build/port" python -m pip check
       - name: Run every installed test with both implementations
         env:
           COMPONENT: ${{ inputs.group }}
         run: |
-          args=(run "${{ matrix.package }}" --port build/port)
+          args=(run "${{ matrix.package }}" --reference build/reference --port build/port)
           if [[ -n "$COMPONENT" ]]; then
             args+=(--group "$COMPONENT")
           fi
@@ -84,11 +92,11 @@ jobs:
           VECLIB_MAXIMUM_THREADS: "1"
           NUMEXPR_NUM_THREADS: "1"
         run: |
-          python tests/capi/linprog_trace.py build/downstream/trace/reference.json
+          PYTHONPATH="$PWD/build/reference" python tests/capi/linprog_trace.py build/downstream/trace/reference.json
           PYTHONPATH="$PWD/build/port" python tests/capi/linprog_trace.py build/downstream/trace/port.json --port
       - name: Check native layouts and long double with both header sets
         if: ${{ !cancelled() && matrix.package == 'scipy' && steps.port.outcome == 'success' }}
-        run: python tests/capi/layout.py build/port
+        run: PYTHONPATH="$PWD/build/reference" python tests/capi/layout.py build/port
       - name: Keep individual outcomes, differences and failure traces
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

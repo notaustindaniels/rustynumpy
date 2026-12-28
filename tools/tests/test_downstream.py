@@ -135,3 +135,16 @@ def test_compare_adjacent_float_parameters():
     ):
         changes = runner.differences(ref, port, left, {b: other})
         assert [row["id"] for row in changes if row["lost_pass"]] == [a]
+
+
+def test_hidden_reference_install(tmp_path):
+    roots = [tmp_path / name for name in ("port", "wheel")]
+    for root in roots:
+        (root / "numpy").mkdir(parents=True)
+        (root / "numpy/__init__.py").write_text("raise AssertionError('do not import')")
+    paths = list(map(str, roots))
+    runner.check_isolation(roots[0], paths[:1])
+    with pytest.raises(RuntimeError, match="Expected only"):
+        runner.check_isolation(roots[0], paths)
+    with pytest.raises(RuntimeError, match="Expected only"):
+        runner.check_isolation(roots[0], paths[1:])
