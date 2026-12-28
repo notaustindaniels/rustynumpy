@@ -110,6 +110,8 @@ jobs:
           python-version: "3.13"
       - run: rustup toolchain install stable --profile minimal
       - run: pip install pytest hypothesis numpy==2.5.3 meson ninja cython
+      - name: Check the generated Python files against their source
+        run: python tools/vendor_numpy.py --check
       - run: python -m pytest
       # Run both on this exact CPU. Separate instances of the same runner
       # label can differ in AVX-512 support, affecting feature tests.
