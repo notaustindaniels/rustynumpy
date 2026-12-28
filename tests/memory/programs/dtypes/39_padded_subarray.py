@@ -21,15 +21,15 @@ for itemsize in (1, 64, 8193):
         assert a.shape == (2, 0) and a.nbytes == 0
         assert stream.tell() == itemsize * 2
     for make in (
-        lambda: np.fromiter([1, 2], block),
-        lambda: np.arange(2).astype(block, order="F"),
-        lambda: np.array(5, dtype=block),
-        lambda: np.nditer([np.arange(2), None], op_dtypes=[None, block]),
-        lambda: np.dtype((block, (2,))),
-        lambda: np.dtype([("nested", block)]),
+        lambda block: np.fromiter([1, 2], block),
+        lambda block: np.arange(2).astype(block, order="F"),
+        lambda block: np.array(5, dtype=block),
+        lambda block: np.nditer([np.arange(2), None], op_dtypes=[None, block]),
+        lambda block: np.dtype((block, (2,))),
+        lambda block: np.dtype([("nested", block)]),
     ):
         try:
-            make()
+            make(block)
         except (TypeError, ValueError):
             pass
         else:

@@ -443,7 +443,11 @@ pub fn from_array<'py>(
         unsafe { transfer::assign_array(out, &array.raw(), None, Casting::Unsafe).or_raise() }
     })?;
     // Callers rely on this, whatever `__array_finalize__` does.
-    let is_as_wanted = dtype.has_subarray() || out.dtype().equiv(dtype);
+    // A view of a zero-width string field keeps its dtype. A copy has
+    // space for one character, as in allocate() above.
+    let is_as_wanted = dtype.has_subarray()
+        || out.dtype().equiv(dtype)
+        || (dtype.is_unsized() && out.dtype().equiv(&dtype.of_new_array()));
     if !is_as_wanted || flags.contains(ArrayFlags::ALIGNED) && !out.raw().is_aligned() {
         return Err(changed_by_finalize(&out));
     }
