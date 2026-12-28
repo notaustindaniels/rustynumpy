@@ -367,6 +367,17 @@ has the sequence of fixes and intermediate measurements. Use the latest run for 
   fields per component, excluding the padding as in NumPy. Recomputing
   bucket order reproduced all six recordings. Check the Rust build with
   deliberately different padding on duplicates and repeat the replay.
+* On `91e71c5` the probes passed on [x86-64](https://github.com/notaustindaniels/rustynumpy/actions/runs/52218266647)
+  and [Arm64](https://github.com/notaustindaniels/rustynumpy/actions/runs/52218270101)
+  Linux. All 6,592 unique records now match. The [full replay](https://github.com/notaustindaniels/rustynumpy/actions/runs/52218273622)
+  ran all 147 drivers twice. The Rust build differed in 6,095 regular
+  calls and 6,305 kernels. The wheel differed in 243 regular calls.
+* On an [AVX2 host](https://github.com/notaustindaniels/rustynumpy/actions/runs/52216603575)
+  the saved AVX-512 check again flagged one feature-selection test. The
+  wheel and both ports had the same skip reason. No shared passes were lost.
+  The new CI job has AVX-512. In the extra Linux Arm environment, install
+  the ASV test helper from its pinned source archive. PyPI has no wheel for
+  this platform. Run solver diagnostics only after the suites actually run.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

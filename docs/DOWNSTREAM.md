@@ -116,6 +116,10 @@ python -m pip install --only-binary=:all: -r tests/capi/extra/pandas.txt
 
 The pandas set adds Arrow storage, NumExpr, Bottleneck, PyTables, SQLAlchemy
 and spreadsheet readers and writers. SciPy gets PyData Sparse and Numba.
+On Linux Arm64 add `--no-binary=asv` after `--only-binary=:all:` when
+installing `tests/capi/extra/scipy.txt`. PyPI has no Linux Arm64 wheel
+for ASV 0.6.6, so pip builds that test helper from source. SciPy itself
+still comes from the unmodified wheel.
 Matplotlib gets Tornado and, on Linux, a Cairo binding. Linux runners also
 install Ghostscript and Inkscape to compare vector figures. Keep these
 reports separate from the normal runs. Optional libraries can change data

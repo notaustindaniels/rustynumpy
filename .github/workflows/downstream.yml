@@ -73,7 +73,13 @@ jobs:
       - name: Install additional optional dependencies for both runs
         if: inputs.extended
         run: |
-          python -m pip install --only-binary=:all: -r tests/capi/extra/${{ matrix.package }}.txt
+          formats=(--only-binary=:all:)
+          # ASV 0.6.6 has no Linux Arm wheel. Build that test helper
+          # from its pinned source distribution. Keep the consumer wheels.
+          if [[ "$RUNNER_OS-$RUNNER_ARCH" == Linux-ARM64 ]]; then
+            formats+=(--no-binary=asv)
+          fi
+          python -m pip install "${formats[@]}" -r tests/capi/extra/${{ matrix.package }}.txt
       - run: python tools/downstream_data.py
       - name: Build rustynumpy as numpy
         id: port
@@ -89,6 +95,7 @@ jobs:
           PYTHONPATH="$PWD/build/reference" python -m pip check
           PYTHONPATH="$PWD/build/port" python -m pip check
       - name: Run every installed test with both implementations
+        id: suites
         env:
           COMPONENT: ${{ inputs.group }}
         run: |
@@ -98,7 +105,10 @@ jobs:
           fi
           python tools/downstream_tests.py "${args[@]}"
       - name: Trace sparse solver arithmetic in fresh processes
-        if: ${{ !cancelled() && matrix.package == 'scipy' && (failure() || inputs.group == 'scipy.optimize') }}
+        if: >-
+          ${{ !cancelled() && matrix.package == 'scipy' &&
+              (steps.suites.outcome == 'failure' ||
+              (steps.suites.outcome == 'success' && inputs.group == 'scipy.optimize')) }}
         env:
           PYTHONHASHSEED: "0"
           OPENBLAS_NUM_THREADS: "1"
