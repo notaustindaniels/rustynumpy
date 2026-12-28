@@ -1,9 +1,10 @@
 # rustynumpy
 
-**This port is unfinished.** Installing `rustynumpy` under its own name
-does not replace NumPy for SciPy, pandas or matplotlib. The separate
-[`as-numpy` build](docs/DOWNSTREAM.md) runs all three unmodified PyPI
-wheels on Apple Silicon and Linux.
+**This port is unfinished.** To use SciPy, pandas or matplotlib, follow the
+[instructions for building it as `numpy`](docs/DOWNSTREAM.md#try-the-three-packages-without-a-numpy-wheel).
+The three unmodified PyPI wheels run on Apple Silicon and Linux. Installing
+`rustynumpy` under its own name leaves those packages using their existing
+NumPy installation.
 
 rustynumpy runs [NumPy](https://numpy.org)'s Python files on a Rust implementation
 of its compiled core. The same engine is available as a library for Rust programs.

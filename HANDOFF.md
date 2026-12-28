@@ -425,6 +425,14 @@ has the sequence of fixes and intermediate measurements. Use the latest run for 
   compiled Fortran call worked. A three-thread check of raw C blocks
   and resizes at ranks 1–64 left no NumPy traces after 3,360 cycles per
   build for each of pymalloc, debug and malloc.
+* In a clean CPython 3.13.18 virtual environment on this Mac,
+  [building directly as numpy](docs/DOWNSTREAM.md#try-the-three-packages-without-a-numpy-wheel)
+  let pip install all three PyPI wheels without fetching a NumPy wheel.
+  Pip checked the dependencies. The original wheel hashes matched 1,097
+  SciPy files, 1,485 pandas files and 298 matplotlib files, including
+  the compiled code. Isolated Python imported the consumers first and
+  passed the numerical and drawing checks without PYTHONPATH. Both
+  numpy-config and f2py resolved to this environment.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

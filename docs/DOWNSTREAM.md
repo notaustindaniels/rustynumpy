@@ -30,6 +30,44 @@ It pairs only a unique, single binary64 parameter with the same function,
 name, type and index when both cases pass. A failure or a skip cannot match
 this way.
 
+## Try the three packages without a NumPy wheel
+
+Use a **new, disposable** virtual environment. The commands below put
+the Rust build directly in that environment under the name `numpy`.
+The build writes version metadata that pip can use when resolving the
+three packages. There is no need for a NumPy wheel or a `PYTHONPATH`
+override. Never write these files over an existing NumPy installation.
+
+Run from the repository root on macOS or Linux with Rust 1.101 or newer
+and CPython 3.13. Start with a path that does not exist.
+
+```sh
+(
+    set -e
+    unset PYTHONPATH RUSTYNUMPY_PYTHON
+    test ! -e build/try
+    python3.13 -m venv build/try
+    . build/try/bin/activate
+    python -c 'import sys, importlib.util; assert sys.prefix != sys.base_prefix and importlib.util.find_spec("numpy") is None'
+    site=$(python -c 'import sysconfig; print(sysconfig.get_path("platlib"))')
+    python tools/vendor_numpy.py --package numpy --output "$site/numpy"
+    python tools/dev.py build --profile release --features as-numpy --package-dir "$site/numpy"
+    python -m pip install --only-binary=:all: scipy==1.18.1 pandas==3.1.2 matplotlib==3.11.2
+    python -m pip check
+    "$site/.dev-bin/numpy-config" --cflags
+    "$site/.dev-bin/f2py" -v
+    python -I tests/capi/downstream.py --port
+)
+```
+
+Then run programs with `build/try/bin/python`. The last check verifies
+the port's identity, exercises compiled SciPy routines and pandas, and
+draws a figure with matplotlib. The `-I` option runs Python in isolated
+mode. The development commands `numpy-config` and `f2py` are in
+`$site/.dev-bin` inside the environment. To switch NumPy implementations
+use another environment. The development build lives directly in this
+virtual environment. Rebuild it there after changes to the Rust code.
+
 ## Running the suites
 
 Use an empty virtual environment with CPython 3.13, a Rust toolchain, a C compiler
