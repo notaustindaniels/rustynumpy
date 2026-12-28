@@ -63,6 +63,68 @@ int multi(PyArrayMultiIterObject *m) {
     return 0;
 }
 
+// Public prefix documented by ufunc._get_strided_loop.
+typedef struct {
+    PyArrayMethod_StridedLoop *loop;
+    PyArrayMethod_Context *context;
+    NpyAuxData *auxdata;
+    npy_bool needs_python;
+    npy_bool no_fp_errors;
+} CallInfo;
+
+static CallInfo *loop_info(PyObject *capsule) {
+    return PyCapsule_GetPointer(capsule, "numpy_1.24_ufunc_call_info");
+}
+
+int header_flags(PyUFuncObject *op) {
+    return op->_ufunc_flags;
+}
+
+int loop_flags(PyUFuncObject *ufunc, PyObject *capsule, PyObject *types, int bound) {
+    CallInfo *info = loop_info(capsule);
+    if (!info || !info->context || !!info->loop != bound) return -1;
+    PyArrayMethod_Context *ctx = info->context;
+    if (ctx->caller != (PyObject *)ufunc || !ctx->method) return -2;
+    if (!ctx->descriptors || PyTuple_GET_SIZE(types) != ufunc->nargs) return -3;
+    for (int i = 0; i < ufunc->nargs; i++) {
+        if ((PyObject *)ctx->descriptors[i] != PyTuple_GET_ITEM(types, i)) return -4;
+    }
+    int flags = ufunc->_ufunc_flags << 2;
+    if (bound) {
+        flags |= (info->needs_python << 1) | info->no_fp_errors;
+        if (info->auxdata) {
+            if (!info->auxdata->free) return -5;
+            flags |= 1 << 16;
+            if (info->auxdata->clone) flags |= 1 << 17;
+        }
+    } else if (info->auxdata) return -6;
+    return flags;
+}
+
+PyObject *loop_method(PyObject *capsule) {
+    CallInfo *info = loop_info(capsule);
+    if (!info) return NULL;
+    return Py_NewRef((PyObject *)info->context->method);
+}
+
+int invoke_negative(PyObject *capsule) {
+    // No Python reference to the tuple of dtypes is required.
+    CallInfo *info = loop_info(capsule);
+    if (!info || !info->loop || info->needs_python) return 1;
+    if (info->context->descriptors[0]->type_num != NPY_DOUBLE ||
+        info->context->descriptors[1]->type_num != NPY_DOUBLE) return 2;
+    double source[] = {1., 2., -3.}, result[] = {0., 0., 0.};
+    char *data[] = {(char *)&source[2], (char *)result};
+    npy_intp size = 3, steps[] = {-(npy_intp)sizeof(double), sizeof(double)};
+    int rc;
+    PyArrayMethod_Context copy = *info->context;
+    Py_BEGIN_ALLOW_THREADS
+    rc = info->loop(&copy, data, &size, steps, info->auxdata);
+    Py_END_ALLOW_THREADS
+    if (rc != 0) return 3;
+    return result[0] != 3. || result[1] != -2. || result[2] != -1. ? 4 : 0;
+}
+
 int add(PyUFuncObject *f) {
     if (sizeof *f != (size_t)Py_TYPE(f)->tp_basicsize) return 1;
     if (f->nin != 2 || f->nout != 1 || f->nargs != 3 || strcmp(f->name, "add")) return 2;

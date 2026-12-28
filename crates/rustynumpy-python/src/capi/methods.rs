@@ -48,7 +48,7 @@ struct LoopSlot {
 }
 
 #[repr(C)]
-struct Context {
+pub(crate) struct Context {
     caller: Object,
     method: Object,
     descriptors: *const Object,
@@ -58,10 +58,20 @@ struct Context {
 }
 
 #[repr(C)]
-pub(super) struct Aux {
+pub(crate) struct Aux {
     free: Option<unsafe extern "C" fn(*mut Aux)>,
     clone: Option<unsafe extern "C" fn(*const Aux) -> *mut Aux>,
     reserved: [Ptr; 2],
+}
+
+impl Aux {
+    pub(crate) fn new(free: unsafe extern "C" fn(*mut Self)) -> Self {
+        Self {
+            free: Some(free),
+            clone: None,
+            reserved: [null_mut(); 2],
+        }
+    }
 }
 
 type Resolver =
@@ -199,17 +209,41 @@ fn native(method: &ArrayMethod) -> &Native {
         .expect("native array method")
 }
 
-impl Native {
-    fn context(&self, descriptors: &Descriptors) -> Context {
-        Context {
-            caller: self.caller.as_ref().map_or(null_mut(), Py::as_ptr),
-            method: self.method.as_ptr(),
-            descriptors: descriptors.as_ptr(),
+impl Context {
+    pub(crate) fn new(caller: Object, method: Object, descriptors: *const Object) -> Self {
+        Self {
+            caller,
+            method,
+            descriptors,
             reserved: null_mut(),
             flags: 0,
             parameters: null_mut(),
         }
     }
+}
+
+impl Native {
+    fn context(&self, descriptors: &Descriptors) -> Context {
+        Context::new(
+            self.caller.as_ref().map_or(null_mut(), Py::as_ptr),
+            self.method.as_ptr(),
+            descriptors.as_ptr(),
+        )
+    }
+}
+
+/// C callbacks and capsules for a native method must see the same opaque
+/// PyArrayMethodObject. Built-ins use an equivalent handle owned by the ufunc.
+pub(crate) fn method_object(py: Python<'_>, method: &ArrayMethod) -> PyResult<Py<PyAny>> {
+    if let Some(native) = method
+        .data
+        .as_ref()
+        .and_then(|data| data.downcast_ref::<Native>())
+    {
+        return Ok(native.method.clone_ref(py));
+    }
+    // SAFETY: this type is initialized together with the C API.
+    Ok(unsafe { Instance::create(&TYPE.bind(py), method.name.to_string())? }.unbind())
 }
 
 pub(super) fn resolve_with_offset(
@@ -288,7 +322,8 @@ unsafe impl Sync for Prepared {}
 
 /// A loop getter transfers one NpyAuxData allocation on success. Drop
 /// it even if the loop is missing, or reports a Python exception.
-pub(super) struct OwnedAux(pub(super) *mut Aux);
+#[repr(transparent)]
+pub(crate) struct OwnedAux(pub(crate) *mut Aux);
 
 impl Drop for OwnedAux {
     fn drop(&mut self) {

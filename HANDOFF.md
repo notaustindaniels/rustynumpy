@@ -268,6 +268,20 @@ has the sequence of fixes and intermediate measurements. Use the latest run for 
   expectations. The stricter saved CPU comparison on 835b216 flagged
   test_runtime_feature_selection on an AVX2-only host. The previous port,
   new port and NumPy all skip it there. Keep the saved AVX-512 check.
+* A native consumer of `_resolve_dtypes_and_context` now sees an actual
+  PyArrayMethod_Context with its caller, an opaque method object and the
+  exact operand descriptors. Each bound loop has its own NpyAuxData,
+  which keeps the Rust state independent of the address of the context.
+  Check capsule ownership before accessing private fields. Both native
+  builds on the M1 compared 130 ufunc headers and 1,184 distinct signatures,
+  reusing method handles and running a negative-stride loop without the GIL.
+  All 1,249 advertised signatures (counting repeats) also matched for
+  presence of the auxiliary allocation, destructor and clone hook.
+* The new Linux edge probes found two more differences. Arm converts to
+  small unsigned types with an unsigned intermediate and reverses the
+  operands of indexed fminl and fmaxl. On x86-64 check the first stage
+  of the eight-way extrema reduction. The x86 dataset job also saw HTTP
+  503 responses in SciPy's upstream fixture on both sides.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

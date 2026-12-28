@@ -7,6 +7,8 @@ use super::{PyUfunc, UfuncMethods, identity_object};
 use crate::prelude::*;
 use rustynumpy_core::dtype::DTypeClass;
 use rustynumpy_core::ufunc::{Identity, LoopFlags, LoopRequest, Ufunc};
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::ffi::{CString, c_char, c_int, c_void};
 use std::sync::Arc;
 
@@ -73,6 +75,7 @@ struct Context {
 
 pub(super) struct Storage {
     pub ufunc: Arc<Ufunc>,
+    method_handles: RefCell<HashMap<usize, Py<PyAny>>>,
     name: CString,
     doc: Option<CString>,
     signature: Option<CString>,
@@ -89,6 +92,26 @@ pub(super) struct Storage {
     identity: Option<Py<PyAny>>,
 }
 
+/// Registered methods have stable addresses and live as long as the ufunc.
+/// Only the thread holding the interpreter lock accesses these handles.
+pub(super) fn method_handle(
+    caller: &Bound<'_, PyUfunc>,
+    method: &rustynumpy_core::ufunc::ArrayMethod,
+) -> PyResult<Py<PyAny>> {
+    let py = caller.py();
+    // SAFETY: caller owns its storage and holds it throughout this call.
+    let store = unsafe { &*(*caller.as_ptr().cast::<UfuncObject>()).storage };
+    let key = std::ptr::from_ref(method).addr();
+    if let Some(handle) = store.method_handles.borrow().get(&key) {
+        return Ok(handle.clone_ref(py));
+    }
+    // Creating a Python object may run other Python code. No map borrow
+    // may be outstanding then. A nested call may have filled the entry.
+    let handle = crate::capi::method_object(py, method)?;
+    let mut handles = store.method_handles.borrow_mut();
+    Ok(handles.entry(key).or_insert(handle).clone_ref(py))
+}
+
 fn ctext(text: &str) -> CString {
     CString::new(text.split('\0').next().unwrap_or_default()).expect("no embedded NUL")
 }
@@ -103,6 +126,7 @@ impl UfuncObject {
     ) -> PyResult<()> {
         let mut aux = Box::new(Storage {
             name: ctext(&ufunc.name),
+            method_handles: RefCell::new(HashMap::new()),
             doc: doc.map(ctext),
             signature: ufunc.signature.as_ref().map(|s| ctext(&s.text)),
             types: ufunc

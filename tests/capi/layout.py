@@ -76,6 +76,46 @@ def casting_rules(slots):
     return "".join(map(str, bits))
 
 
+def method_flags(binary):
+    """Exercise the public ufunc headers and their strided loop contexts."""
+    probe = ctypes.PyDLL(binary)
+    obj = ctypes.py_object
+    probe.header_flags.argtypes = [obj]
+    probe.loop_flags.argtypes = [obj, obj, obj, ctypes.c_int]
+    probe.loop_method.argtypes = [obj]
+    probe.loop_method.restype = obj
+    probe.invoke_negative.argtypes = [obj]
+    results = {}
+    for op in sorted(
+        {
+            u
+            for u in vars(np._core._multiarray_umath).values()
+            if isinstance(u, np.ufunc)
+        },
+        key=lambda f: f.__name__,
+    ):
+        results[op.__name__] = probe.header_flags(op)
+        for spec in op.types:
+            key = f"{op.__name__} {spec}"
+            signature = tuple(map(np.dtype, spec.replace("->", "")))
+            resolved, info = op._resolve_dtypes_and_context(signature)
+            initial = probe.loop_flags(op, info, resolved, 0)
+            assert initial >= 0, (key, initial)
+            method = probe.loop_method(info)
+            op._get_strided_loop(info)
+            flags = probe.loop_flags(op, info, resolved, 1)
+            assert flags >= 0 and flags & 0xFFFC == initial, (key, flags, initial)
+            assert probe.loop_method(info) is method
+            results[key] = flags
+    types = (np.dtype("d"), None)
+    first = np.negative._resolve_dtypes_and_context(types)[1]
+    second = np.negative._resolve_dtypes_and_context(types)[1]
+    assert probe.loop_method(first) is probe.loop_method(second)
+    np.negative._get_strided_loop(first, fixed_strides=(-8, 8))
+    assert probe.invoke_negative(first) == 0
+    return results
+
+
 def tables():
     """Slots are part of the ABI. Preserve holes as well as active entries."""
     m = np._core._multiarray_umath
@@ -529,7 +569,7 @@ def main(directory):
         )
         from longdouble import edge_cases
 
-        expected = json.dumps(edge_cases())
+        expected = Path(work) / "expected.json"
         before = tables()
         for implementation, include in [
             ("reference", np.get_include()),
@@ -561,6 +601,9 @@ def main(directory):
                 check=True,
             )
             if implementation == "reference":
+                expected.write_text(
+                    json.dumps({**method_flags(binary), **edge_cases()})
+                )
                 check(binary, "reference")
             subprocess.run(
                 [
@@ -582,8 +625,9 @@ if __name__ == "__main__":
         assert tables() == sys.argv[3], "C API slot positions differ from NumPy"
         from longdouble import edge_cases
 
-        wanted = json.loads(sys.argv[5])
-        actual = edge_cases()
+        wanted = json.loads(Path(sys.argv[5]).read_text())
+        actual = {**method_flags(sys.argv[2]), **edge_cases()}
+        assert actual.keys() == wanted.keys()
         assert actual == wanted, {
             key: (wanted[key], actual[key])
             for key in wanted

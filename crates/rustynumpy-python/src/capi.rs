@@ -37,6 +37,7 @@ pub(crate) mod legacy;
 mod loops;
 mod metadata;
 mod methods;
+pub(crate) use methods::{Aux, Context as MethodContext, OwnedAux, method_object};
 pub(crate) mod modern;
 mod neighborhood;
 mod operations;
