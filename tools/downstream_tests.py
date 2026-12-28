@@ -580,7 +580,10 @@ def compare(root, names):
             a, b, left.get("float_parameters"), right.get("float_parameters")
         ):
             all_differences.append(change)
-            if change["lost_pass"]:
+            # Agreement is symmetric. A gain can also mean the two
+            # environments did not exercise the same code or fixtures.
+            # The one-ULP ID pairs above have two ordinary passes.
+            if change["reference"] != change["port"]:
                 failed = True
             print(
                 change["reference"],
@@ -594,6 +597,12 @@ def compare(root, names):
         if len(values) > 1:
             print(f"Results from different {side} builds, rerun with a single build")
             failed = True
+    if digests["reference"] & digests["port"]:
+        print("Reference and port have the same implementation hash")
+        failed = True
+    if not total["reference"] or not total["port"]:
+        print("No test outcomes for one or both implementations")
+        failed = True
     print("Reference", dict(total["reference"]))
     print("Port", dict(total["port"]))
     print(

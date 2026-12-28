@@ -178,9 +178,11 @@ and skips under `build/downstream/{reference,port}`. The logs contain tracebacks
 On a fatal signal it records a crash at the active test and starts a fresh
 worker for all remaining tests. A crash during collection or process teardown
 also fails the check. A test that passed on NumPy and disappeared, failed or
-was skipped on the port counts as a lost pass. The comparison lists every
-change in `differences.json`, including any gains. It does not suppress rounding
-differences. Inspect these individually against [DEVIATIONS.md](DEVIATIONS.md).
+was skipped on the port counts as a lost pass. Any outcome change fails
+the comparison, including a gain. A comparison also fails if the builds
+have the same hash or one side recorded no outcomes. The runner lists every
+change in `differences.json`, including paired one-ULP parameter labels
+where both tests passed. Check these against [DEVIATIONS.md](DEVIATIONS.md).
 
 ```sh
 python tools/downstream_tests.py run --list

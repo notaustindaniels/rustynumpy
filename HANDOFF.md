@@ -296,6 +296,20 @@ has the sequence of fixes and intermediate measurements. Use the latest run for 
   all three hashes after simulating HTTP failure with an empty local
   cache. The unchanged five tests in scipy.datasets passed on both sides
   and all ten comparison runner tests passed. Fixture failures remain fatal.
+* [x86-64 Linux](https://github.com/notaustindaniels/rustynumpy/actions/runs/52211314602)
+  also passed the expanded probes on `bc23de2`. The dataset check passed
+  [in isolation](https://github.com/notaustindaniels/rustynumpy/actions/runs/52211723278).
+  On this Mac the NumPy and rustynumpy ufunc implementations both rejected
+  the other's real loop capsule and could then bind their own exactly once.
+* Require the comparison command to fail for gains or any other change in
+  outcome, as well as lost passes, identical builds or an empty run. All
+  18 runner checks passed. Rechecking the full saved reports still agreed
+  on the test outcomes, including the one-ULP SciPy ID and shared failures.
+  [Extended pandas](https://github.com/notaustindaniels/rustynumpy/actions/runs/52207391975)
+  at `835b216` finished with 248,647 passes on each side and no differences.
+  Both failed the same NumExpr test on a warning about bitwise inversion
+  of a Python bool. The Arrow and NumExpr fixes eliminated the earlier
+  port-only failures and the hang.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

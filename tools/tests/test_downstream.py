@@ -47,6 +47,37 @@ def test_wheel_code_matches_record(tmp_path, filename, monkeypatch):
         runner.wheel_code("example")
 
 
+@pytest.mark.parametrize(
+    ("before", "after", "same_build", "must_fail"),
+    [
+        ("passed", "passed", False, False),
+        ("failed", "failed", False, False),
+        ("passed", "passed", True, True),
+        ("skipped", "passed", False, True),
+        ("xfailed", "xpassed", False, True),
+        ("skipped", "failed", False, True),
+        ("passed", None, False, True),
+        (None, None, False, True),
+    ],
+)
+def test_compare_requires_identical_outcomes_on_distinct_builds(
+    tmp_path, before, after, same_build, must_fail
+):
+    for side, status in zip(runner.IMPLEMENTATIONS, (before, after)):
+        folder = tmp_path / side
+        folder.mkdir()
+        report = {
+            "group": "pkg",
+            "tests": {"case": [status, None]} if status else {},
+            "targets": ["pkg"],
+            "environment": {},
+            "implementation": side,
+            "numpy_sha256": "same" if same_build else side,
+        }
+        (folder / "pkg.json").write_text(json.dumps(report))
+    assert runner.compare(tmp_path, ["pkg"]) is must_fail
+
+
 def test_compare_passes(tmp_path):
     ref = {
         "a": ["passed", None],
