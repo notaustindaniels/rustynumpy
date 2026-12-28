@@ -148,4 +148,7 @@ def check(probe):
         stream.seek(0)
         text = stream.read()
     assert b"BEGIN ITERATOR DUMP" in text and b"IterSize: 6" in text
-    assert b"Dump of NumPy ndarray" in text and b"float64" in text
+    assert text.count(b"Dump of NumPy ndarray") == 2
+    assert b"Dump of array's BASE" in text and b"float64" in text
+    assert b" shape  : 3 2" in text and b" strides: -8 24" in text
+    assert b" flags : NPY_ALIGNED NPY_WRITEABLE" in text

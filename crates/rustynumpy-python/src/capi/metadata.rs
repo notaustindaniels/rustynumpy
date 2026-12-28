@@ -265,26 +265,71 @@ unsafe extern "C" fn remove_axes(obj: Object, flags: *const u8) {
 unsafe extern "C" fn debug(obj: Object) {
     boundary((), |py| {
         use std::io::Write;
+        const LINE: &str = "-------------------------------------------------------";
+        const FLAGS: [(ArrayFlags, &str); 6] = [
+            (ArrayFlags::C_CONTIGUOUS, "NPY_C_CONTIGUOUS"),
+            (ArrayFlags::F_CONTIGUOUS, "NPY_F_CONTIGUOUS"),
+            (ArrayFlags::OWNDATA, "NPY_OWNDATA"),
+            (ArrayFlags::ALIGNED, "NPY_ALIGNED"),
+            (ArrayFlags::WRITEABLE, "NPY_WRITEABLE"),
+            (ArrayFlags::WRITEBACKIFCOPY, "NPY_WRITEBACKIFCOPY"),
+        ];
         let mut stdout = std::io::stdout().lock();
-        let _ = writeln!(
-            stdout,
-            "-------------------------------------------------------\n Dump of NumPy ndarray at address {obj:p}"
-        );
-        if let Some(o) = optional(py, obj) {
+        // A strided view can own another view through its base. Traverse
+        // iteratively, with a guard against cycles made by a foreign caller.
+        let mut current = optional(py, obj);
+        let mut seen = std::collections::HashSet::new();
+        loop {
+            let addr = current.as_ref().map_or(null_mut(), Bound::as_ptr);
+            let _ = writeln!(stdout, "{LINE}\n Dump of NumPy ndarray at address {addr:p}");
+            let Some(o) = current else {
+                let _ = writeln!(stdout, " It's NULL!");
+                break;
+            };
+            seen.insert(addr);
             let a = o.cast::<PyArray>()?;
+            let base = a.base().cloned();
+            let _ = write!(stdout, " ndim   : {}\n shape  :", a.ndim());
+            for n in a.dims() {
+                let _ = write!(stdout, " {n}");
+            }
+            let _ = write!(
+                stdout,
+                "\n dtype  : {:?}\n data   : {:p}\n strides:",
+                a.dtype(),
+                a.data()
+            );
+            for step in a.strides() {
+                let _ = write!(stdout, " {step}");
+            }
+            let ptr = base.as_ref().map_or(null_mut(), Bound::as_ptr);
+            if ptr.is_null() && cfg!(target_os = "linux") {
+                let _ = write!(stdout, "\n base   : (nil)");
+            } else {
+                let _ = write!(stdout, "\n base   : {ptr:p}");
+            }
+            let _ = write!(stdout, "\n flags :");
+            for (flag, name) in FLAGS {
+                if a.flags().contains(flag) {
+                    let _ = write!(stdout, " {name}");
+                }
+            }
+            let _ = writeln!(stdout);
+            if seen.contains(&ptr) || !base.as_ref().is_some_and(|b| b.is_instance_of::<PyArray>())
+            {
+                break;
+            }
             let _ = writeln!(
                 stdout,
-                " ndim : {}\n shape : {:?}\n dtype : {:?}\n data : {:p}\n strides : {:?}\n flags : {:#x}",
-                a.ndim(),
-                a.dims(),
-                a.dtype(),
-                a.data(),
-                a.strides(),
-                a.flags().0
+                "<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<\nDump of array's BASE:"
             );
-        } else {
-            let _ = writeln!(stdout, " It's NULL!");
+            current = base;
         }
+        let _ = writeln!(stdout, "{LINE}");
+        for _ in 1..seen.len() {
+            let _ = writeln!(stdout, ">>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>\n{LINE}");
+        }
+        let _ = stdout.flush();
         Ok(())
     })
 }

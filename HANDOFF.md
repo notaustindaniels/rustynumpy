@@ -209,6 +209,15 @@ has the sequence of fixes and intermediate measurements. Use the latest run for 
   separate build counting table accesses in the compiled consumer reached
   all 259 array and 43 ufunc functions on both sides. A read proves coverage
   of a slot, not coverage of every argument or error path.
+* PyArray_DebugPrint now lists each owning array, the named flags and
+  shape, strides and dtype in NumPy's order. The compiled consumer and
+  Clippy passed locally. NpyIter_DebugPrint reports the real Rust state
+  size, so this number still differs from NumPy's allocator in the replay.
+* The first additional pandas run with Arrow and NumExpr found 65 lost
+  passes on Linux. In particular, a C extension can finish a fresh
+  datetime descriptor by setting its unit before or just after allocation.
+  The port saw a generic unit in both cases. Reproduced with a small C
+  caller on the Mac. Also investigate the expression timeout.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching
