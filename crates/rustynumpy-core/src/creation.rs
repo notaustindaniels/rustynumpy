@@ -41,6 +41,19 @@ pub fn check_buffer_dtype(dtype: &DType) -> Result<()> {
 /// at `offset`. A negative `count` stands for all of them, which must end where the buffer
 /// ends (`PyArray_FromBuffer`).
 pub fn buffer_count(len: usize, itemsize: usize, count: isize, offset: isize) -> Result<usize> {
+    buffer_count_with_axes(len, itemsize, count, offset, 0)
+}
+
+/// Like [`buffer_count`] when each buffer item expands into a subarray.
+/// NumPy validates the byte range, then the expanded rank, then the
+/// product of the dimensions. Keep that order even on integer overflow.
+pub fn buffer_count_with_axes(
+    len: usize,
+    itemsize: usize,
+    count: isize,
+    offset: isize,
+    inner_ndim: usize,
+) -> Result<usize> {
     let available = usize::try_from(offset)
         .ok()
         .and_then(|offset| len.checked_sub(offset))
@@ -49,7 +62,13 @@ pub fn buffer_count(len: usize, itemsize: usize, count: isize, offset: isize) ->
                 "offset must be non-negative and no greater than buffer length ({len})"
             ))
         })?;
-    let Ok(count) = usize::try_from(count) else {
+    let count = if let Ok(n) = usize::try_from(count) {
+        // The product may overflow in NumPy, which goes on if the rest is small enough.
+        if (available as isize) < count.wrapping_mul(itemsize as isize) {
+            return Err(Error::value("buffer is smaller than requested size"));
+        }
+        n
+    } else {
         if itemsize == 0 {
             return Err(Error::value("cannot determine count if itemsize is 0"));
         }
@@ -58,11 +77,13 @@ pub fn buffer_count(len: usize, itemsize: usize, count: isize, offset: isize) ->
                 "buffer size must be a multiple of element size",
             ));
         }
-        return Ok(available / itemsize);
+        available / itemsize
     };
-    // The product may overflow in NumPy, which goes on if the rest is small enough.
-    if (available as isize) < (count as isize).wrapping_mul(itemsize as isize) {
-        return Err(Error::value("buffer is smaller than requested size"));
+    if inner_ndim >= crate::MAXDIMS {
+        return Err(Error::value(format!(
+            "number of dimensions must be within [0, {}]",
+            crate::MAXDIMS
+        )));
     }
     crate::alloc::allocation_size(&[count as isize], itemsize)?;
     Ok(count)

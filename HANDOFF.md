@@ -222,6 +222,11 @@ has the sequence of fixes and intermediate measurements. Use the latest run for 
 * Axis conversion now treats only NPY_MIN_INT as NPY_RAVEL_AXIS. C
   repetition and concatenation reject axis 64. Both native header
   probes and the Mac comparison of 22 operations across six axes passed.
+* PyArray_FromBuffer and np.frombuffer now validate offset and length,
+  expanded rank and then allocation overflow in that order. The check
+  still rejects ranges that would overflow in C. All 210 combinations
+  of input lengths, counts, offsets and extreme subarray ranks matched
+  NumPy locally.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching
