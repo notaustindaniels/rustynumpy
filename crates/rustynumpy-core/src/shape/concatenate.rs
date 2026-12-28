@@ -3,7 +3,10 @@
 use super::strides::{common_stride_order, strides_in_order};
 use crate::alloc::Allocated;
 use crate::dims::{Dims, normalize_axis};
-use crate::dtype::{DType, OpType, can_cast_pyscalar, can_cast_types, concatenation_dtype};
+use crate::dtype::{
+    DType, OpType, can_cast_pyscalar, can_cast_types, concatenation_dtype, promote_to_class,
+    requested_class,
+};
 use crate::error::{Error, Result};
 use crate::flags::{ArrayFlags, Casting, Order};
 use crate::raw::RawArray;
@@ -118,6 +121,12 @@ impl<'a, A: Borrow<RawArray>> Concatenation<'a, A> {
 
     /// The dtype of a new result, for the `dtype` argument if there was one.
     pub fn dtype(&self, requested: Option<&DType>) -> Result<DType> {
+        // For an explicit unsized dtype, NumPy adapts the actual descriptors.
+        // Treating every Python integer as intp here can silently truncate
+        // integers that were converted to object arrays.
+        if let Some(class) = requested.and_then(requested_class) {
+            return promote_to_class(self.arrays.iter().map(|a| &a.borrow().dtype), class);
+        }
         match (self.arrays, requested) {
             // Nothing is promoted for a single array, so that a Python number has the dtype of
             // an array of it, which may be `uint64` or `object`.

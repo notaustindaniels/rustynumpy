@@ -268,6 +268,15 @@ has the sequence of fixes and intermediate measurements. Use the latest run for 
   indices once and keep their zero strides when visiting the selection.
   The original wheel diagnosed the prefix overflow on this Mac too. Added
   core and memory tests for overflow, repeated assignments and empty targets.
+* The wheel run on the same Linux host completed all 147 drivers. Its
+  only 243 differences were warnings. Every one was identical to an entry
+  in the port's differences file. Keep these visible in both sets of totals.
+* In the mixed concatenation replay, an explicit unsized dtype was using
+  intp for every Python integer. This could silently truncate integers
+  beyond uint64 when converting to strings. Use each array's descriptor
+  to determine the output width or reject the cast. Keep weak scalar types
+  for normal promotion and casting rules. Four small differential cases
+  now cover these inputs and repeated index arrays.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching
