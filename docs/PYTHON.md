@@ -23,8 +23,9 @@ print(centered.T @ centered)
 NumPy itself is optional. This package installs under the name `rustynumpy`.
 A prebuilt extension that imports `numpy` needs the separate
 [compatibility build](https://github.com/notaustindaniels/rustynumpy/blob/main/docs/DOWNSTREAM.md).
-It runs unmodified SciPy, pandas and matplotlib binaries. The C API is still
-being tested against their suites.
+The unmodified SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2 wheels
+matched the NumPy 2.5.3 test outcomes on Apple Silicon and Linux. Other
+uses of the C API may still be incompatible.
 
 To build consumers of the side-by-side package, use `np.get_include()` or
 `rustynumpy-config --cflags`. It includes Cython declarations and static math

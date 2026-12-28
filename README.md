@@ -1,8 +1,9 @@
 # rustynumpy
 
-**This port is unfinished.** SciPy, pandas and matplotlib do not yet all work
-with rustynumpy in place of NumPy. Finishing the Rust C interface and matching
-their own test results on NumPy 2.5.3 are the priorities.
+**This port is unfinished.** Installing `rustynumpy` under its own name
+does not replace NumPy for SciPy, pandas or matplotlib. The separate
+[`as-numpy` build](docs/DOWNSTREAM.md) runs all three unmodified PyPI
+wheels on Apple Silicon and Linux.
 
 rustynumpy runs [NumPy](https://numpy.org)'s Python files on a Rust implementation
 of its compiled core. The same engine is available as a library for Rust programs.
@@ -27,10 +28,11 @@ module with NumPy's vector instructions.
 
 ### Compiled extensions
 
-The `as-numpy` build can load unmodified binary wheels. The first full
-comparisons matched all matplotlib and pandas outcomes on macOS and Linux. SciPy still has differences.
-[Testing compiled consumers](docs/DOWNSTREAM.md) gives the commands, coverage
-and limits. Untested native callers can crash the interpreter.
+With the build named `numpy`, SciPy 1.18.1, pandas 3.1.2 and matplotlib
+3.11.2 passed the same tests they passed with NumPy 2.5.3 on macOS Arm64
+and on Linux x86-64 and Arm64. [Testing compiled consumers](docs/DOWNSTREAM.md)
+gives the results, including shared failures, and the commands to repeat them.
+Untested native callers can still crash the interpreter.
 
 The headers are in `np.get_include()`. Builds also include Cython declarations,
 the random and math archives, and f2py. The side-by-side package installs

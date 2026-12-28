@@ -1,5 +1,37 @@
 # Testing compiled consumers of NumPy
 
+## Measured compatibility
+
+The first full comparison with no lost passes used the Rust core at
+[`31c6fa2`](https://github.com/notaustindaniels/rustynumpy/tree/31c6fa2)
+on CPython 3.13.18. Each row counts tests that passed on NumPy 2.5.3 and
+on the build of rustynumpy named `numpy`. A pass includes an unexpected
+success (XPASS). Each pytest group completed in a single attempt.
+
+| Runner | SciPy 1.18.1 | pandas 3.1.2 | matplotlib 3.11.2 | Lost passes |
+| --- | ---: | ---: | ---: | ---: |
+| [macOS, Apple Silicon](https://github.com/notaustindaniels/rustynumpy/actions/runs/52193513987) | 87,935 | 203,075 | 8,862 | 0 |
+| [Linux x86-64](https://github.com/notaustindaniels/rustynumpy/actions/runs/52193518615) | 87,979 | 202,015 | 8,836 | 0 |
+| [Linux Arm64](https://github.com/notaustindaniels/rustynumpy/actions/runs/52193733167) with the [Qt fixture for pandas](https://github.com/notaustindaniels/rustynumpy/actions/runs/52194631293) | 87,967 | 202,015 | 8,836 | 0 |
+
+All outcomes agreed, including skips and expected failures chosen by
+the packages themselves. On Apple Silicon the same three SciPy tests
+failed with both implementations. They were `TestEig.test_singular` and
+`test_singular` for the two RBFInterpolator neighbors classes. On Linux
+Arm64 the first pandas run failed to load Qt on **both** sides. Installing
+the missing system runtime let the full suite run.
+
+On x86-64, one SciPy `test_numerical_stability_pi` case had a different
+automatically formatted ID. The same `logspace` element was
+`9.999999999999999e-06` and `1e-05`, one representable step apart.
+Both tests passed. See [the existing SVML difference](DEVIATIONS.md#numbers).
+The runner preserves both IDs and hexadecimal values in `differences.json`.
+It pairs only a unique, single binary64 parameter with the same function,
+name, type and index when both cases pass. A failure or a skip cannot match
+this way.
+
+## Running the suites
+
 Use an empty virtual environment with CPython 3.13, a Rust toolchain, a C compiler
 and Git. Run these commands at the repository root.
 
