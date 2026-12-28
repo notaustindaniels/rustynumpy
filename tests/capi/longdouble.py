@@ -9,6 +9,39 @@ import numpy as np
 def edge_cases():
     """Return results for comparison with the same host's NumPy wheel."""
     out = {}
+    if np.finfo(np.longdouble).nmant == 63:
+        # x87 has six bytes of padding per component. Change them on
+        # repeated values. Neither membership nor bucket order should
+        # depend on padding. Compare the order with this host's wheel.
+        z = np.array(
+            [
+                complex(-0.0, 1),
+                -2.5j,
+                4,
+                2,
+                complex(1, np.inf),
+                1j,
+                -np.inf,
+                complex(np.nan, -1),
+                5,
+                0,
+                -3 + 4.75j,
+                4,
+                complex(0, -0.0),
+                2,
+                complex(4, np.nan),
+                3,
+            ],
+            dtype=np.clongdouble,
+        )
+        words = z.view(np.uint8).reshape(-1, 16)
+        words[:, 10:] = np.arange(len(words))[:, None]
+        for equal in (False, True):
+            unique = np.unique(z[::-1], equal_nan=equal, sorted=False)
+            out[f"x87 complex unique {equal}"] = (
+                unique.astype(np.complex128).view(np.uint64).tolist()
+            )
+
     # Include each side of the signed short boundary. On x87 even the
     # casts to one-byte types can signal invalid at this boundary.
     for code in "bBhH":

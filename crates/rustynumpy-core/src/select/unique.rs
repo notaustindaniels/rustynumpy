@@ -270,21 +270,42 @@ macro_rules! complex {
 complex!(c64: 8 c128: 16);
 
 rnp_math::extended_only! {
-    use rnp_math::{CLongDouble as C,LongDouble as L,Float};
+    use rnp_math::{CLongDouble, Float, LongDouble};
 
-    impl Number for C {
-        fn hash(self,equal_nan:bool)->u64 {
-            if equal_nan && (self.re.is_nan() || self.im.is_nan()) {return 0}
-            // Exclude the x87 padding and make the two zeros identical.
-            let part=|x:L| if x==L::ZERO {0} else {x.to_bits()};
-            let mut bytes=[0;32];
-            bytes[..16].copy_from_slice(&part(self.re).to_ne_bytes());
-            bytes[16..].copy_from_slice(&part(self.im).to_ne_bytes());
+    // Match hash_complex_clongdouble in unique.cpp so the set visits
+    // its buckets in the same order, even on x87 with six padding bytes.
+    fn component_bytes(x: LongDouble) -> [u8; 16] {
+        let x = if x == LongDouble::ZERO { LongDouble::ZERO } else { x };
+        #[cfg(target_arch = "aarch64")]
+        {
+            x.to_ne_bytes()
+        }
+        #[cfg(target_arch = "x86_64")]
+        {
+            // Four u32 fields: high and low mantissa (including the
+            // explicit integer bit), biased exponent, sign.
+            let mut bytes = x.to_ne_bytes();
+            bytes[..8].rotate_left(4);
+            let high = u32::from(u16::from_le_bytes([bytes[8], bytes[9]]));
+            bytes[8..12].copy_from_slice(&(high & 0x7fff).to_le_bytes());
+            bytes[12..].copy_from_slice(&(high >> 15).to_le_bytes());
+            bytes
+        }
+    }
+
+    impl Number for CLongDouble {
+        fn hash(self, equal_nan: bool) -> u64 {
+            if equal_nan && (self.re.is_nan() || self.im.is_nan()) {
+                return 0;
+            }
+            let mut bytes = [0; 32];
+            bytes[..16].copy_from_slice(&component_bytes(self.re));
+            bytes[16..].copy_from_slice(&component_bytes(self.im));
             fnv1a(&bytes)
         }
-        fn equal(self,other:Self,equal_nan:bool)->bool {
-            let nan=|z:C| z.re.is_nan() || z.im.is_nan();
-            self==other || equal_nan && nan(self) && nan(other)
+        fn equal(self, other: Self, equal_nan: bool) -> bool {
+            let nan = |z: Self| z.re.is_nan() || z.im.is_nan();
+            self == other || equal_nan && nan(self) && nan(other)
         }
     }
 }

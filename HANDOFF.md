@@ -357,6 +357,16 @@ has the sequence of fixes and intermediate measurements. Use the latest run for 
   here. Of 1,800 extra sorts all 1,128 short results matched byte for
   byte. Large unstable sorts differed only in zero signs. Running NumPy
   twice changed 214 of those outputs, including 158 sign counts.
+* The [Linux x86-64](https://github.com/notaustindaniels/rustynumpy/actions/runs/52216592575)
+  and [Arm64](https://github.com/notaustindaniels/rustynumpy/actions/runs/52216595742)
+  probes passed on `bc5deee`. On the local M1 all 302 function declarations
+  and the C, Cython and Fortran consumers passed. A further 15,872 direct
+  comparisons matched. In the [replay](https://github.com/notaustindaniels/rustynumpy/actions/runs/52216598992)
+  the sort kernels matched. Six results for unsorted complex unique on
+  x87 had the right values in a different order. Hash the four native
+  fields per component, excluding the padding as in NumPy. Recomputing
+  bucket order reproduced all six recordings. Check the Rust build with
+  deliberately different padding on duplicates and repeat the replay.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching
