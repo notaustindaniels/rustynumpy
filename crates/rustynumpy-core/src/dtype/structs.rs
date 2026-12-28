@@ -31,8 +31,7 @@ pub(super) fn checked_size(size: usize) -> Result<usize> {
 
 /// Where a field ends.
 fn field_end(offset: usize, dtype: &DType) -> Result<usize> {
-    let end = offset.checked_add(dtype.itemsize());
-    checked_size(end.ok_or_else(too_large)?)
+    offset.checked_add(dtype.itemsize()).ok_or_else(too_large)
 }
 
 /// The size of fields one after the other, given by their sizes and alignments.
@@ -145,8 +144,8 @@ impl StructBuilder {
     }
 
     fn append(&mut self, name: Arc<str>, title: Option<Title>, dtype: DType) -> Result<()> {
-        let offset = self.next_offset(&dtype);
-        let end = field_end(offset, &dtype)?;
+        let offset = self.next_offset(&dtype)?;
+        let end = checked_size(field_end(offset, &dtype)?)?;
         self.insert(name, title, dtype, offset)?;
         self.end = end;
         Ok(())
@@ -164,7 +163,7 @@ impl StructBuilder {
     ) -> Result<()> {
         let offset = match offset {
             None => {
-                let offset = self.next_offset(&dtype);
+                let offset = self.next_offset(&dtype)?;
                 self.end = field_end(offset, &dtype)?;
                 offset
             }
@@ -195,13 +194,15 @@ impl StructBuilder {
     }
 
     /// Where a field goes that follows the ones before.
-    fn next_offset(&mut self, dtype: &DType) -> usize {
+    fn next_offset(&mut self, dtype: &DType) -> Result<usize> {
         if !self.align {
-            return self.end;
+            return Ok(self.end);
         }
         let alignment = dtype.alignment().max(1);
         self.max_align = self.max_align.max(alignment);
-        self.end.next_multiple_of(alignment)
+        self.end
+            .checked_next_multiple_of(alignment)
+            .ok_or_else(too_large)
     }
 
     fn insert(
@@ -237,14 +238,22 @@ impl StructBuilder {
     /// The finished dtype, whose size is maybe given by the `'itemsize'` entry of a
     /// dictionary. NumPy looks at this entry in the end.
     pub fn finish_with(self, itemsize: impl FnOnce() -> Result<Option<isize>>) -> Result<DType> {
-        let end = checked_size(self.end.next_multiple_of(self.max_align))?;
         let mut flags = inherited_flags(&self.fields);
         if self.out_of_order && flags.contains(ItemFlags::REFCOUNT) {
             check_object_overlap(&self.fields)?;
         }
         flags.set(ItemFlags::ALIGNED_STRUCT, self.align);
+        // Dictionary fields can have valid individual offsets but a total
+        // larger than a C int. NumPy converts an explicit itemsize first.
+        // Keep the computed extent checked and never publish a wrapped size.
+        let requested = itemsize()?;
+        let end = checked_size(
+            self.end
+                .checked_next_multiple_of(self.max_align)
+                .ok_or_else(too_large)?,
+        )?;
         let mut size = end;
-        if let Some(itemsize) = itemsize()? {
+        if let Some(itemsize) = requested {
             size = usize::try_from(itemsize)
                 .ok()
                 .filter(|&size| size >= end)
@@ -735,6 +744,33 @@ mod tests {
             message(dict(&[("a", "i4", i32::MAX as isize)], false, None)),
             "dtype size in bytes must fit into a C int."
         );
+    }
+
+    #[test]
+    fn oversized_dictionary_extent() {
+        for offset in [Some(i32::MAX as isize), None] {
+            let mut fields = StructBuilder::new(false);
+            fields
+                .place(None, dt("V2147483647"), Some(0), || Ok("x".into()))
+                .unwrap();
+            fields
+                .place(None, dt("V2147483647"), offset, || Ok("y".into()))
+                .unwrap();
+            let err = fields
+                .finish_with(|| Err(Error::value("invalid itemsize")))
+                .unwrap_err();
+            assert_eq!(err.message(), "invalid itemsize");
+        }
+        let fields = &[
+            ("x", "V2147483647", 0),
+            ("y", "V2147483647", i32::MAX as isize),
+        ];
+        for size in [None, Some(1), Some(i32::MAX as isize)] {
+            assert_eq!(
+                dict(fields, false, size).unwrap_err().message(),
+                "dtype size in bytes must fit into a C int."
+            );
+        }
     }
 
     #[test]

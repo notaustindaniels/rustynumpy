@@ -110,6 +110,14 @@ def check(binary, expected):
     for result in (left == right, left != right):
         assert result.strides == (1, 2)
     assert (left == right).tolist() == [[True, False, True], [False, False, False]]
+    # The .npy reader builds a dictionary of offsets and an explicit itemsize.
+    # The individual field lengths fit into a C int. Their sum does not.
+    try:
+        np.lib.format.descr_to_dtype([("x", "|V2147483647"), ("y", "|V2147483647")])
+    except ValueError as exc:
+        assert str(exc) == "integer won't fit into a C int"
+    else:
+        raise AssertionError("unrepresentable itemsize accepted")
     plain = np.dtype(("i4", 2))
     named = np.dtype((plain, "i8,"))
     assert named != plain and named == np.dtype("i8,")
