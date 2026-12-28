@@ -1046,9 +1046,37 @@ static int box_get_loop(PyArrayMethod_Context *ctx, int aligned, int move,
     *aux = calloc(1, sizeof(NpyAuxData));
     if (!*aux) return -1;
     (*aux)->free = free_loop;
+    *flags = NPY_METH_NO_FLOATINGPOINT_ERRORS;
     bound_loops++;
     return 0;
 }
+
+// A third-party getter supplies the public loop pointer and auxiliary data.
+// A caller can recognize the loop, inspect the bits and use the same aux
+// pointer that the capsule will eventually destroy.
+int invoke_box_capsule(PyObject *capsule, PyObject *op) {
+    CallInfo *info = loop_info(capsule);
+    if (!info || !info->context || info->context->caller != op) return 1;
+    if (info->needs_python || !info->context->method) return 2;
+    int unary = ((PyUFuncObject *)op)->nin == 1;
+    if (unary) {
+        if (info->loop != box_positive || info->auxdata || info->no_fp_errors) return 3;
+    } else {
+        if (info->loop != box_add || !info->auxdata) return 4;
+        if (info->auxdata->free != free_loop || bound_loops != freed_loops + 1) return 5;
+        if (info->no_fp_errors != NPY_METH_NO_FLOATINGPOINT_ERRORS) return 6;
+    }
+    int a[] = {1, 3}, b[] = {-4, 5}, out[] = {0, 0};
+    char *data[] = {(char *)a, (char *)(unary ? out : b), (char *)out};
+    npy_intp n = 2, strides[] = {sizeof(int), sizeof(int), sizeof(int)};
+    int rc;
+    Py_BEGIN_ALLOW_THREADS
+    rc = info->loop(info->context, data, &n, strides, info->auxdata);
+    Py_END_ALLOW_THREADS
+    if (rc < 0 || out[0] != (unary ? 2 : -3) || out[1] != (unary ? 4 : 8)) return 7;
+    return 0;
+}
+
 static int indexed_calls;
 int box_indexed_calls(void) { return indexed_calls; }
 

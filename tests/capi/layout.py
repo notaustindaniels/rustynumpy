@@ -383,6 +383,12 @@ def check(binary, expected):
     assert np.arange(1, 8, 2, dtype=boxed).tolist() == [1, 3, 5, 7]
     assert np.dot(v, v) == 155
     run("box_methods", boxed, np.positive, np.add, np.subtract)
+    for op in (np.positive, np.add):
+        for strides in (None, (boxed.itemsize,) * op.nargs):
+            info = op._resolve_dtypes_and_context((boxed,) * op.nin + (None,))[1]
+            op._get_strided_loop(info, fixed_strides=strides)
+            run("invoke_box_capsule", info, op)
+            del info
     assert np.positive(v[::-1]).tolist() == [12, -2, 1, 6]
     assert np.add(v, v).tolist() == [10, 0, -6, 22]
     assert np.add(v, np.arange(4, dtype="i")).tolist() == [12, 8, 6, 21]

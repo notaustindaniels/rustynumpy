@@ -310,6 +310,19 @@ has the sequence of fixes and intermediate measurements. Use the latest run for 
   Both failed the same NumExpr test on a warning about bitwise inversion
   of a Python bool. The Arrow and NumExpr fixes eliminated the earlier
   port-only failures and the hang.
+* A third-party ArrayMethod could see an adapter in its strided loop
+  capsule. Expose the actual callback, the exact NpyAuxData from get_loop
+  (including NULL) and the runtime flag bits. NumPy writes 2 to the byte
+  that carries NO_FLOATINGPOINT_ERRORS. The new C probe first reproduced
+  the difference, then passed with both header sets on this Mac, including
+  GIL-free invocation and exactly one destruction per allocation.
+* The [package matrix](https://github.com/notaustindaniels/rustynumpy/actions/runs/52211850234)
+  passed at `1002540`. A full local run of the Linux memory programs
+  found two missing Linux device or sysfs paths and three enormous
+  allocation tests killed by macOS without Linux's virtual memory limit.
+  Use the bounded Linux job for the full set. Another program saw the
+  Rust standard sort reject keys modified concurrently on Arm. Investigate
+  that separately under the original thread stress test.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching
