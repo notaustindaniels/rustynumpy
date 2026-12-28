@@ -323,6 +323,15 @@ has the sequence of fixes and intermediate measurements. Use the latest run for 
   machine with one non-baseline dispatch level. The saved baseline has
   a pass there. Keep the comparison strict and verify on a host with
   all relevant CPU features too.
+* Run AddressSanitizer across the C interface too. The CI memory job
+  builds both the extension and the two C layout probes with the same
+  Clang runtime and then exercises the PyPI wheels. Also collect the
+  previous port's outcomes if a comparison with the saved baseline
+  fails, so a CPU difference cannot hide the same-machine comparison.
+* The next complete replay on 0d1b535 matched every row in both dtype
+  resolution tables and the mixed creation cases. Two index-fuzz records
+  still differ in padding of intermediate structured arrays. The bytes
+  of the fields agree. An identical wheel replay differs on 243 warnings.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

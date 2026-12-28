@@ -277,6 +277,17 @@ def main(directory):
         ]:
             binary = str(Path(work) / f"{implementation}.so")
             cmd = shlex.split(sysconfig.get_config_var("LDSHARED"))
+            if os.environ.get("CAPI_ASAN") == "1":
+                # Use the same Clang runtime preloaded for the Rust cdylib
+                # to instrument the direct struct accesses in the C macros.
+                cmd = [
+                    "clang",
+                    "-shared",
+                    "-g",
+                    "-O1",
+                    "-fno-omit-frame-pointer",
+                    "-fsanitize=address",
+                ]
             subprocess.run(
                 [
                     *cmd,
