@@ -232,6 +232,33 @@ PyObject *exchange_loop(PyObject *input) {
     return result;
 }
 
+/* These return arrays even when the Python methods return scalars.
+ * The third argument of PyArray_Choose is a caller-owned destination. */
+PyObject *scalar_selection(PyArrayObject *indices, PyObject *choices,
+                           PyArrayObject *out, PyArrayObject *source) {
+    if (_import_array() < 0) return NULL;
+    PyObject *wrapped = NULL, *clipped = NULL, *taken = NULL, *order = NULL;
+    PyObject *rounded = NULL, *results = NULL;
+    wrapped = PyArray_Choose(indices, choices, NULL, NPY_WRAP);
+    if (!wrapped) goto done;
+    clipped = PyArray_Choose(indices, choices, out, NPY_CLIP);
+    if (!clipped) goto done;
+    taken = PyArray_TakeFrom(source, (PyObject *)indices, 0, NULL, NPY_RAISE);
+    if (!taken) goto done;
+    order = PyArray_LexSort(choices, -1);
+    if (!order) goto done;
+    rounded = PyArray_Round(indices, 2, NULL);
+    if (rounded)
+        results = PyTuple_Pack(5, wrapped, clipped, taken, order, rounded);
+done:
+    Py_XDECREF(wrapped);
+    Py_XDECREF(clipped);
+    Py_XDECREF(taken);
+    Py_XDECREF(order);
+    Py_XDECREF(rounded);
+    return results;
+}
+
 PyObject *selection(PyObject *input) {
     if (_import_array() < 0) return NULL;
     PyArrayObject *a = (PyArrayObject *)input;

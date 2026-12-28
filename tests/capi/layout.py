@@ -285,6 +285,22 @@ def check(binary, expected):
     run("metadata", a, np.dtype("M8[15m]"), datetime.date(2024, 2, 29))
     assert m.index == 1 and next(m) == (1.0, 5.0)
     assert m.iters[1].index == 2
+    probe.scalar_selection.argtypes = [ctypes.py_object] * 4
+    probe.scalar_selection.restype = ctypes.py_object
+    choices = (np.array(5, dtype="i4"), np.array(9, dtype="i4"))
+    obj = np.empty(3, dtype=object)
+    obj[2] = [1, 3]
+    for src in (obj, np.arange(3, dtype=">i4")):
+        out = np.empty((), dtype="i4")
+        result = probe.scalar_selection(np.array(2), choices, out, src)
+        assert all(type(x) is np.ndarray and x.ndim == 0 for x in result)
+        wrap, clip, taken, index, rounded = result
+        assert (wrap.item(), clip.item(), index.item(), rounded.item()) == (5, 9, 0, 2)
+        assert clip is out and wrap.dtype == out.dtype
+        assert taken.dtype == src.dtype and taken.item() == src[2]
+        if src is obj:
+            assert taken.item() is src[2]
+
     probe.selection.argtypes = [ctypes.py_object]
     probe.selection.restype = ctypes.py_object
     arg, taken, total, mean, prod, diagonal, count = probe.selection(a)

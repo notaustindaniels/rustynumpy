@@ -221,6 +221,18 @@ has the sequence of fixes and intermediate measurements. Use the latest run for 
   includes NEON. Checked the constants in rustc output for x86-64,
   x86-64-v2 and both Arm64 targets. Removed the old exception for NumPy's
   test of disabling a baseline feature. Verify that test on Linux x86-64.
+* The [as-numpy check](https://github.com/notaustindaniels/rustynumpy/actions/runs/52200816750/job/161421949453)
+  completed with no wheel installed. It matched 49,322 of 51,478 passes
+  including all 971 f2py passes. On Linux Arm64 all 48,212 tests passed
+  by both the previous port and wheel were preserved.
+* Direct calls through the capsule found a problem the three wheels'
+  tests did not expose. The Python `choose` method treats extra positional
+  arguments as more choices. Call the underlying operation with the actual
+  destination and clip mode. Keep zero-dimensional results intact for
+  PyArray_TakeFrom, PyArray_Choose, PyArray_LexSort and PyArray_Round.
+  The new C consumer checks output identity, object references, and byte
+  order. It passed on the reference wheel locally. Verify both header
+  sets on the next native builds.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

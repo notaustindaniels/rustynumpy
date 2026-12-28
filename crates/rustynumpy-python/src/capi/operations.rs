@@ -7,7 +7,7 @@ use crate::support::convert;
 use crate::support::convert::ravel_axis as axis;
 use crate::{index::select, products};
 use rustynumpy_core::dtype::ByteOrderChange;
-use rustynumpy_core::flags::{SearchSide, SortFlags};
+use rustynumpy_core::flags::{ClipMode, SearchSide, SortFlags};
 
 pub(super) fn install(a: &mut [Ptr]) {
     slots!(a,
@@ -25,11 +25,11 @@ pub(super) fn install(a: &mut [Ptr]) {
     );
 }
 
-fn mode(code: c_int) -> PyResult<&'static str> {
+fn mode(code: c_int) -> PyResult<ClipMode> {
     match code {
-        0 => Ok("clip"),
-        1 => Ok("wrap"),
-        2 => Ok("raise"),
+        0 => Ok(ClipMode::Clip),
+        1 => Ok(ClipMode::Wrap),
+        2 => Ok(ClipMode::Raise),
         _ => Err(PyValueError::new_err("invalid clip mode")),
     }
 }
@@ -83,17 +83,15 @@ unsafe extern "C" fn take(
     clip: c_int,
 ) -> Object {
     boundary(null_mut(), |py| {
-        let result = array(py, a)?.call_method1(
-            "take",
-            (
-                object(py, indices)?,
-                axis(ax),
-                optional(py, out),
-                mode(clip)?,
-            ),
-        )?;
-        // PyArray_TakeFrom returns an array, even for a scalar index.
-        Ok(ctors::as_any_array(&result)?.into_ptr())
+        let out = optional(py, out);
+        Ok(select::take_from(
+            &array(py, a)?,
+            &object(py, indices)?,
+            axis(ax).map(|i| i as isize),
+            convert::out_arg(out.as_ref())?,
+            mode(clip)?,
+        )?
+        .into_ptr())
     })
 }
 
@@ -102,7 +100,11 @@ unsafe extern "C" fn put(a: Object, values: Object, indices: Object, clip: c_int
         Ok(array(py, a)?
             .call_method1(
                 "put",
-                (object(py, indices)?, object(py, values)?, mode(clip)?),
+                (
+                    object(py, indices)?,
+                    object(py, values)?,
+                    mode(clip)? as i32,
+                ),
             )?
             .into_ptr())
     })
@@ -117,11 +119,14 @@ unsafe extern "C" fn put_mask(a: Object, values: Object, mask: Object) -> Object
 
 unsafe extern "C" fn choose(a: Object, choices: Object, out: Object, clip: c_int) -> Object {
     boundary(null_mut(), |py| {
-        let result = array(py, a)?.call_method1(
-            "choose",
-            (object(py, choices)?, optional(py, out), mode(clip)?),
-        )?;
-        Ok(ctors::as_any_array(&result)?.into_ptr())
+        let out = optional(py, out);
+        Ok(select::choose_from(
+            &array(py, a)?,
+            &object(py, choices)?,
+            convert::out_arg(out.as_ref())?,
+            mode(clip)?,
+        )?
+        .into_ptr())
     })
 }
 
@@ -319,15 +324,13 @@ unsafe extern "C" fn where_(cond: Object, x: Object, y: Object) -> Object {
 }
 unsafe extern "C" fn lexsort(keys: Object, ax: c_int) -> Object {
     boundary(null_mut(), |py| {
-        let args = [object(py, keys)?, ax.into_pyobject(py)?.into_any()];
-        Ok(select::lexsort(py, &Args::from_slice(py, &args))?.into_ptr())
+        Ok(select::lexsort_array(py, &object(py, keys)?, ax as isize)?.into_ptr())
     })
 }
 unsafe extern "C" fn round(a: Object, digits: c_int, out: Object) -> Object {
     boundary(null_mut(), |py| {
-        Ok(array(py, a)?
-            .call_method1("round", (digits, optional(py, out)))?
-            .into_ptr())
+        let out = optional(py, out);
+        Ok(select::rounded(&array(py, a)?, digits, convert::out_arg(out.as_ref())?)?.into_ptr())
     })
 }
 unsafe extern "C" fn count_nonzero(a: Object) -> isize {
