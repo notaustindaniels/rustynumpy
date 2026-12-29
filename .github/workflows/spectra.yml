@@ -1,0 +1,36 @@
+name: Diagnose large spectral differences
+
+on:
+  push:
+    branches: [capi/verification]
+    paths:
+      - tools/inspect_spectra.py
+      - .github/workflows/spectra.yml
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.13"
+      - name: Prepare an independent arithmetic library
+        run: python -m pip install --only-binary=:all: numpy==2.5.3 mpmath==1.3.0
+      - name: Inspect spectra from the checked source inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python -u tools/inspect_spectra.py 18107649861 86e8fb03021cd88186ea00de61aaecc7f797363873df13fa8f0fdbb202a0d5a9
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: spectra
+          path: ${{ runner.temp }}/evidence
+          retention-days: 7
+          if-no-files-found: error
