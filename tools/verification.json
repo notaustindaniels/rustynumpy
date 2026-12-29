@@ -189,109 +189,23 @@
       ]
     }
   },
-  "source": "e762be988650346a1a8cb6d77e589c1cc019e476",
-  "history": {
-    "expires": "2027-01-05T03:36:44Z",
-    "id": 18111222950,
-    "sha256": "sha256:bc10c7512712b5d4292af932ee071ead2a77dd637b1cfe727157cb0de9c38e5d",
-    "size": 26507571,
-    "run": 52441751040,
-    "source": "fb274c274345c880c7e1bb93a44f8c8b17cf0b4d"
-  },
-  "runs": [
-    {
-      "id": 52466255397,
-      "revision": "e762be9",
-      "label": "Direct installation",
-      "workflow": "installed",
-      "managed": true,
-      "earlier": 52428679448
+  "source": "ec40a8e81efc248c10fce0d171b907f25e4ea5c8",
+  "runs": [],
+  "native": {
+    "random": {
+      "run": 52464566354,
+      "revision": "873db91d3108e99e56b601073c3127816bf5f059",
+      "base": "4a22d74511ac24bb513027981fd5716f4d368e66",
+      "workflow": "random-native",
+      "count": 3
     },
-    {
-      "id": 52466275209,
-      "revision": "e762be9",
-      "label": "Linux x86-64",
-      "workflow": "downstream",
-      "joint": true,
-      "managed": false,
-      "also_pandas": true,
-      "earlier": 52227967633,
-      "earlier_whole": 52419683075
-    },
-    {
-      "id": 52466279526,
-      "revision": "e762be9",
-      "label": "Linux Arm64",
-      "workflow": "downstream",
-      "joint": true,
-      "managed": false,
-      "also_pandas": true,
-      "earlier": 52227970971,
-      "earlier_whole": 52419692608
-    },
-    {
-      "id": 52466243780,
-      "revision": "e762be9",
-      "label": "Hosted Mac managed",
-      "workflow": "downstream",
-      "joint": true,
-      "managed": true,
-      "also_pandas": true,
-      "earlier": 52423110872,
-      "earlier_whole": 52424978626
-    },
-    {
-      "id": 52466283569,
-      "revision": "e762be9",
-      "label": "Linux x86-64 + extras",
-      "workflow": "downstream",
-      "joint": true,
-      "managed": false,
-      "single": true,
-      "earlier": 52421164258
-    },
-    {
-      "id": 52466287316,
-      "revision": "e762be9",
-      "label": "Linux Arm64 + extras",
-      "workflow": "downstream",
-      "joint": true,
-      "managed": false,
-      "single": true,
-      "earlier": 52421182054
-    },
-    {
-      "id": 52466263592,
-      "revision": "e762be9",
-      "label": "Hosted Mac managed + extras",
-      "workflow": "downstream",
-      "joint": true,
-      "managed": true,
-      "single": true,
-      "earlier": 52424982556
-    },
-    {
-      "id": 52466267547,
-      "revision": "e762be9",
-      "label": "Direct installation + extras",
-      "workflow": "installed",
-      "managed": true,
-      "extended": true
-    },
-    {
-      "id": 52468865830,
-      "revision": "7c33ce56be020ee98db4a3487ce8d6f60cc818e7",
-      "label": "scipy.signal via pytest CLI",
-      "workflow": "signal-cli",
-      "archive": "macos-installed-signal-cli",
-      "initial_parser": true
-    },
-    {
-      "id": 52474076045,
-      "revision": "cd7c91017d952da5f4c4da1314ea37eb14b4c6aa",
-      "label": "scipy.signal via pytest CLI, second host",
-      "workflow": "signal-cli",
-      "archive": "macos-installed-signal-cli"
+    "products": {
+      "run": 52480354656,
+      "revision": "5fffe64f9cca21fe6570ab17bd4a9a5cc16c7f48",
+      "base": "996059ec9a98ed9395724f088d257a82b84696f8",
+      "workflow": "apple-products",
+      "count": 1,
+      "portable": true
     }
-  ]
+  }
 }

@@ -107,7 +107,7 @@ def info(item):
     else:
         assert attempt == 1, (n, attempt)
     checked = run["head_sha"]
-    if item["workflow"] in ("whole-mac", "signal-component", "signal-cli", "mac-tornado"):
+    if item["workflow"] in ("whole-mac", "signal-component", "signal-cli", "mpl-cli", "mac-tornado"):
         assert run["head_sha"] == item["revision"] and run["head_branch"] == "capi/verification"
         workflow = subprocess.check_output(["git","show",checked+":"+run["path"]], text=True)
         assert "          ref: " + CODE + "\n          path: code\n" in workflow
@@ -974,18 +974,22 @@ def direct_signal(z, desc, item):
     for name in ("standard","extended"):
         prefix = "" if name == "standard" else "extended-"
         root = name + "/"
-        mode = "signal-cli/" + str(item["id"]) + "/" + name
+        plotting = item["workflow"] == "mpl-cli"
+        mode = item["workflow"] + "/" + str(item["id"]) + "/" + name
         lists = [z.read(prefix+r+".txt") for r in runtimes]
         assert lists[0] == lists[1] == lists[2]
         assert b"scipy==1.18.1" in lists[0] and b"numpy==2.5.3" in lists[0]
-        assert (b"numba==" in lists[0]) == (name == "extended")
+        assert b"matplotlib==3.11.2" in lists[0]
+        extra = b"tornado==" if plotting else b"numba=="
+        assert (extra in lists[0]) == (name == "extended")
         dump(f"controls/{mode}/packages.txt", lists[0])
         columns = []
         tests = {}
         identities = defaultdict(set)
         rows = [["Round","Position","Runtime","PASS","XPASS","SKIP","XFAIL","FAIL"]]
         wheel = None
-        env = {"invocation":"python -I -B -m pytest --pyargs scipy.signal"}
+        testspec = "matplotlib.tests mpl_toolkits.axes_grid1.tests mpl_toolkits.axisartist.tests mpl_toolkits.mplot3d.tests" if plotting else "scipy.signal"
+        env = {"invocation":"python -I -B -m pytest --pyargs " + testspec}
         statuses = {"PASSED":"passed","FAILED":"failed","SKIPPED":"skipped","XPASS":"xpassed",
                     "XFAIL":"xfailed"}
         for i in range(3):
@@ -995,9 +999,13 @@ def direct_signal(z, desc, item):
                 base = root + tag
                 before = z.read(base+"-before.json")
                 assert before == z.read(base+"-after.json")
-                scipy, key = json.loads(before)
-                assert len(scipy)>500 and "scipy/signal/tests/test_bsplines.py" in scipy
-                identity = {"files":len(scipy), "digest":digest(json.dumps(scipy,sort_keys=True).encode())}
+                dist, key = json.loads(before)
+                if plotting:
+                    for pkg in ("matplotlib","mpl_toolkits/axes_grid1","mpl_toolkits/axisartist","mpl_toolkits/mplot3d"):
+                        assert any(name.startswith(pkg+"/tests/test_") for name in dist)
+                else:
+                    assert len(dist)>500 and "scipy/signal/tests/test_bsplines.py" in dist
+                identity = {"files":len(dist), "digest":digest(json.dumps(dist,sort_keys=True).encode())}
                 if wheel is None:
                     wheel = identity
                 assert wheel == identity
@@ -1025,7 +1033,7 @@ def direct_signal(z, desc, item):
                 counts = Counter(r[0] for r in current.values())
                 xml = ET.fromstring(z.read(base+".xml"))
                 cases = xml.findall(".//testcase")
-                assert len(cases)==len(current)==15907
+                assert len(cases)==len(current)==(10477 if plotting else 15907)
                 assert not xml.findall(".//error")
                 assert len(xml.findall(".//failure"))==counts["failed"]
                 assert len(xml.findall(".//skipped"))==counts["skipped"]+counts["xfailed"]
@@ -1053,7 +1061,7 @@ def direct_signal(z, desc, item):
                 rows.append([i+1,j+1,runtime,*(counts[k] for k in ("passed","xpassed","skipped","xfailed","failed"))])
         assert len(identities["reference"])==len(identities["port"])==1
         assert not (identities["reference"] & identities["port"])
-        signals = "test_sepfir2d_strided_3"
+        signals = "test_other_signal_before_sigint" if plotting else "test_sepfir2d_strided_3"
         test_names = sorted(set().union(*(r.keys() for r in tests.values())))
         raw = [["Test ID", *(col[0] for col in columns)]]
         observations = {}
@@ -1149,7 +1157,18 @@ def native_source(spec, files):
     for job in jobs:
         assert job["head_sha"] == revision
         log = api("jobs/"+str(job["id"])+"/logs", binary=True).decode(errors="replace")
-        if spec["workflow"] == "apple-products":
+        if spec["workflow"] == "apple-products" and spec.get("portable"):
+            assert job["conclusion"] == "success"
+            assert "cp -R ../diagnostic/candidate/engine/crates/. crates/" in workflow
+            assert "cargo +stable test --workspace --exclude rustynumpy-python --no-fail-fast" in workflow
+            assert "test ma_fuzz::case_58 ... ok" in log and "361 passed; 0 failed" in log
+            assert " ... FAILED" not in log
+            assert set(git("ls-tree","-r","--name-only",revision,"candidate/engine").splitlines()) == set(files.values())
+            for path,candidate in files.items():
+                blob = git("rev-parse", CODE+":"+path)
+                assert blob == git("rev-parse", revision+":"+candidate)
+                checks[path] = blob
+        elif spec["workflow"] == "apple-products":
             for path in files:
                 blob = git("rev-parse", CODE+":"+path)
                 end = "#end " + path.split("/")[-1]
@@ -1200,12 +1219,25 @@ def native_random(spec):
 
 
 def native_products(spec):
-    files = {f"crates/rustynumpy-core/src/loops/matmul/{f}.rs":None for f in ["apple","mod"]}
+    if spec.get("portable"):
+        files = {path:"candidate/engine/"+path for path in (
+            "crates/rustynumpy-core/src/loops/matmul/mod.rs",
+            "crates/rustynumpy-core/src/cpu.rs","crates/rustynumpy-python/src/module.rs")}
+    else:
+        files = {f"crates/rustynumpy-core/src/loops/matmul/{f}.rs":None for f in ["apple","mod"]}
     desc, archives = native_source(spec,files)
     with fetch(desc,archives,"arpack-start-vectors") as z:
         def read(key):
             return json.loads(z.read(key+".json"))
         assert z.read("left.txt")==z.read("right.txt")==z.read("port.txt")
+        if spec.get("portable"):
+            raw = z.read("left.inner")
+            assert raw == z.read("port.inner")
+            assert raw.count(b"{'INININ': 3375}") == 16
+            assert raw.count(b"inf+nanj") >= 6
+            assert "masked" in raw.decode()
+            desc["nonfinite_inner"] = 16*3375
+            dump("native/apple-inner.txt", raw)
         data = {}
         for name in ("left","port","right"):
             data[name] = read(name)
@@ -1348,7 +1380,7 @@ def validate():
         elif workflow in ("whole-mac", "signal-component", "mac-tornado"):
             with fetch(desc, files, item["archive"]) as z:
                 control_series(z, desc, item)
-        if workflow == "signal-cli":
+        if workflow in ("signal-cli","mpl-cli"):
             with fetch(desc,files,item["archive"]) as z:
                 direct_signal(z,desc,item)
         if workflow == "installed":
@@ -1733,6 +1765,10 @@ successes (XPASS). A changed skip or expected failure also counts as a differenc
             "matched the eigenvalue, eigenvector, residual and generator checks on both builds. "
             f"With {len(products['shared_solver_misses'])} seeds, both builds missed a tolerance. "
             "The separate experiments do not change the suite totals.</p>")
+        if products.get("nonfinite_inner"):
+            add(f"<p>The standalone Rust tests retained the portable BLAS result for masked inner products. "
+                f"The Python extension matched the Apple Silicon NumPy wheel in {products['nonfinite_inner']:,} "
+                "configurations involving infinity. " + link("native/apple-inner.txt","Input and output checks") + "</p>")
         add("<p>Unmodified SciPy test module logs " + " · ".join(
             link("native/arpack-"+key+".log", label) for key,label in
             [("left","NumPy 1"),("port","Rust"),("right","NumPy 2")]) + "</p>")
