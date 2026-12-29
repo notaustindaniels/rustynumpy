@@ -994,8 +994,11 @@ def direct_signal(z, desc, item):
         testspec = "matplotlib.tests mpl_toolkits.axes_grid1.tests mpl_toolkits.axisartist.tests mpl_toolkits.mplot3d.tests" if plotting else "scipy.signal"
         if sample:
             testspec = "matplotlib.tests.test_backends_interactive::test_other_signal_before_sigint"
-            signals_report = json.loads(z.read(root+"summary.json"))
-            assert len(signals_report)==9
+            if item.get("initial_parser"):
+                assert root+"summary.json" not in z.namelist()
+            else:
+                signals_report = json.loads(z.read(root+"summary.json"))
+                assert len(signals_report)==9
         env = {"invocation":"python -I -B -m pytest --pyargs " + testspec}
         statuses = {"PASSED":"passed","FAILED":"failed","SKIPPED":"skipped","XPASS":"xpassed",
                     "XFAIL":"xfailed"}
@@ -1021,13 +1024,16 @@ def direct_signal(z, desc, item):
                 current = {}
                 provenance = []
                 for line in log.splitlines():
-                    m = re.fullmatch(r"(.*?\.py::.*?)\s+(PASSED|FAILED|XPASS|XFAIL|SKIPPED|ERROR)(?:\s+.*)?",line.rstrip())
+                    m = re.fullmatch(r"((?:.*?\.py)?::.*?)\s+(PASSED|FAILED|XPASS|XFAIL|SKIPPED|ERROR)(?:\s+.*)?",line.rstrip())
                     if not m or m[1].startswith(("XPASS ","XFAIL ","FAILED ","ERROR ")):
                         continue
                     original = m[1]
                     # A verbose result may include another source path after the ID.
                     # Only strip the installation prefix from the path before '::'.
                     filename, params = original.split("::",1)
+                    if not filename:
+                        assert " <- " in params and "/site-packages/" in params
+                        filename = params.rsplit(" <- ",1)[1]
                     filename = filename.split("/site-packages/")[-1]
                     node = filename+"::"+params.split(" <- ",1)[0]
                     if i==j==0 and len(current)<2:
@@ -1042,9 +1048,22 @@ def direct_signal(z, desc, item):
                 cases = xml.findall(".//testcase")
                 if sample:
                     assert len(cases)==len(current)>1
-                    original = signals_report[tag]
-                    assert original["all"] == {k.split("::",1)[1]: next(s for s,o in statuses.items() if o==val[0])
-                                               for k,val in current.items()}
+                    parsed = {k.split("::",1)[1]: next(s for s,o in statuses.items() if o==val[0]) for k,val in current.items()}
+                    assert len(parsed)==32 and set(parsed)=={c.get("name") for c in cases}
+                    assert all(k.startswith("matplotlib/tests/test_backends_interactive.py::") for k in current)
+                    for c in cases:
+                        status = parsed[c.get("name")]
+                        skipped = c.find("skipped")
+                        if skipped is not None:
+                            assert status == ("XFAIL" if skipped.get("type")=="pytest.xfail" else "SKIPPED")
+                        else:
+                            assert status in ("XPASS","PASSED") and c.find("failure") is None
+                    if item.get("initial_parser"):
+                        original = {"all":parsed, "stack":base+".stack" in z.namelist(),
+                                    "timed_out":{p:p in log for p in ("TimeoutExpired","proc.communicate(timeout=","proc.wait_for('SIGUSR1')")}}
+                    else:
+                        original = signals_report[tag]
+                        assert original["all"] == parsed
                     event = {k:v[0] for k,v in current.items() if "MPLBACKEND=macosx-" in k}
                     assert len(event)==2
                     assert all("::test_other_signal_before_sigint[" in k for k in current)
@@ -1055,10 +1074,17 @@ def direct_signal(z, desc, item):
                     if original["stack"]:
                         tree = z.read(stack_path)
                         dump(f"controls/{mode}/{tag}.stack.txt",tree)
-                        frames = tree.decode(errors="replace").splitlines()[:40]
+                        main_thread = tree.decode(errors="replace").split("Thread_",2)[1]
+                        assert all(p in main_thread for p in ("show  (in _macosx","NSApplication run","mach_msg2_trap"))
+                        assert not any(p in main_thread for p in ("in _rust.", "in _multiarray_umath.", "rustynumpy_core::"))
+                        frames = main_thread.splitlines()[:40]
                     main = "\n".join(frames[:25])
                     assert original["timed_out"] == {phrase: phrase in log for phrase in original["timed_out"]}
-                    print("Event loop",name,tag,event,seconds,original["timed_out"],"stack",len(frames))
+                    timed = original["timed_out"]["TimeoutExpired"]
+                    status, = [s for k,s in event.items() if "sigint[show-" in k]
+                    assert (status == "xfailed")==timed==bool(frames)
+                    assert not timed or original["timed_out"]["proc.communicate(timeout="]
+                    print("Event loop",name,tag,status,seconds,original["timed_out"],"stack",len(frames))
                     record = dict(seconds=seconds, statuses=event, stack=original["stack"],
                                   markers=original["timed_out"], first_lines=frames, profile=name, tag=tag,
                                   path=f"controls/{mode}/{tag}.stack.txt" if frames else None)
@@ -1148,10 +1174,11 @@ def direct_signal(z, desc, item):
             for a,b in zip(rows_original[1:],raw[1:],strict=True):
                 assert [statuses[x] if x!="ABSENT" else "missing" for x in a[1:]]==b[1:]
     if item.get("initial_parser"):
-        # The initial reporter split on a source path printed after the test ID.
+        # A pytest node ID can have the source path after it, or lack a filename altogether.
         # Check the original logs against JUnit instead and retain the failed workflow.
         assert desc["conclusion"] == "failure"
         desc["comparison_rebuilt_from_xml_and_console"] = True
+        desc["recovered_scope"] = item["label"]
     else:
         assert (desc["conclusion"]=="failure")==changed_any
     desc["recomputed_changes"] = changed_any
@@ -1834,7 +1861,9 @@ successes (XPASS). A changed skip or expected failure also counts as a differenc
             "wheel installs are compared three times and each is compared with the port three times. "
             "These separate checks never replace a result in the package totals.</p>")
         if any(v.get('comparison_rebuilt_from_xml_and_console') for v in runs.values()):
-            add('<p>The first CLI reporter failed on a source path appended to the test ID. Its workflow remains marked failed. We reconstructed each result from the 18 original unmodified pytest logs and checked it against the matching JUnit XML and process exit status.</p>')
+            for d in runs.values():
+                if d.get("recovered_scope"):
+                    add("<p>" + html.escape(d["recovered_scope"]) + " had a reporting error. Pytest printed the source path after the test ID. The workflow still reports failure. Each status was reconstructed from the original terminal output and checked against the matching JUnit XML and process exit status.</p>")
         if any(v.get("fixture_failure") for v in runs.values()):
             add("<p>The initial plain matplotlib command could not collect tests in any environment because the PyPI wheels omit baseline images. The " + link("controls/missing-images.tsv","18 failed collections") + " are separate. The corrected comparison uses the same pinned data archives as the normal installation tests.</p>")
         if any(c.get("log_only") for _,c in controls):
