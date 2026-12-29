@@ -188,7 +188,14 @@ unsafe extern "C" fn resize(
     boundary(null_mut(), |py| {
         // SAFETY: the caller provides the new shape and its length.
         let dims = unsafe { arrays::Dimensions::get(dims)? }.to_vec();
-        storage::resize(&array(py, a)?, &dims, refcheck != 0)?;
+        if a.is_null() {
+            return Err(null_error());
+        }
+        // SAFETY: the caller keeps the array alive for PyArray_Resize.
+        // A new strong reference here would make the resize count the
+        // adapter as another owner, even for a uniquely owned C array.
+        let input = unsafe { Bound::ref_from_ptr(py, &a) };
+        storage::resize(input.cast::<PyArray>()?, &dims, refcheck != 0)?;
         Ok(py.None().into_ptr())
     })
 }

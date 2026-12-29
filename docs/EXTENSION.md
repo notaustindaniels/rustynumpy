@@ -186,6 +186,10 @@ the installed headers. A non-null slot alone says nothing about its type.
   ownership use `take_descr`, including on errors. Both import a size set
   through `PyDataType_SET_ELSIZE` on a fresh flexible descriptor. Before
   treating subarray axes as storage, call `DType::check_storage`.
+* `PyArray_Resize` counts the caller's existing references. Borrow its
+  input for the call. Creating an owned reference first can cause a
+  false rejection under `refcheck`. [The C resize probe](../tests/capi/resize.c)
+  controls the number of owners separately from Python's evaluation stack.
 * A client can read fields and advance an iterator through C macros.
   `iter/flatiter.rs`, `iter/broadcast.rs` and `ufunc/abi.rs` describe the
   layouts. On 64-bit CPython their public sizes are 2,632, 816 and 240

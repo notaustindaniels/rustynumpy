@@ -26,7 +26,24 @@ Do not modify or skip tests to improve the comparison.
 | `crates/rustynumpy` | the safe library for Rust |
 | `tools`, `tests` | NumPy's test suite, comparisons with the real NumPy, speed, programs that try to crash the extension |
 
-**Current code.** [`ec40a8e`](https://github.com/notaustindaniels/rustynumpy/tree/ec40a8e)
+**C resize ownership.** A [Python 3.14 check](https://github.com/notaustindaniels/rustynumpy/actions/runs/52498442853/job/162413902365)
+stopped on the reference wheel at `grow.resize(5)` in the long
+layout probe. The [same program on Linux](https://github.com/notaustindaniels/rustynumpy/actions/runs/52502480783/job/162427636609)
+raised the same error on both builds. CPython 3.14 emits `LOAD_FAST`
+for this local and `LOAD_FAST_BORROW` in the shorter example.
+The former adds a reference. Both implementations reject it with
+the same false-positive warning in the exception. Keep the probe
+intact. The CPython 3.14 layout and read-count checks remain incomplete.
+
+A separate [C caller](tests/capi/resize.c) exposed a genuine issue in
+slot 80. The adapter was adding a reference before counting owners.
+It now borrows the input for the duration of the call. On Linux
+x86-64 with CPython 3.14 the reference wheel and the corrected
+adapter agreed on all 24 cases, with both sets of headers and the
+normal and debug Python allocators. Run
+`python tests/capi/resize.py build/port` as part of the C checks.
+
+**Last full downstream comparison.** [`ec40a8e`](https://github.com/notaustindaniels/rustynumpy/tree/ec40a8e)
 on `capi/compatibility` runs the original PyPI wheels of SciPy 1.18.1,
 pandas 3.1.2 and matplotlib 3.11.2. Install the port as `numpy`.
 The [standard](https://github.com/notaustindaniels/rustynumpy/actions/runs/52482767005)
