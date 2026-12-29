@@ -67,3 +67,23 @@ pub fn limit(max: Level) {
     blas::set_simd_level(products);
     sorts::set_max_level(order);
 }
+
+/// The macOS NumPy wheel uses Accelerate. The standalone Rust library
+/// keeps the portable complex BLAS kernels, even on Apple silicon.
+/// In particular, those kernels multiply a matrix product by 1 + 0i,
+/// which changes infinities when the other component is NaN.
+#[cfg(all(target_arch = "aarch64", target_os = "macos"))]
+pub mod apple {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    static WHEEL_ORDER: AtomicBool = AtomicBool::new(false);
+
+    /// Select the wheel's order for small complex products at engine startup.
+    pub fn use_wheel_order() {
+        WHEEL_ORDER.store(true, Ordering::Relaxed);
+    }
+
+    pub(crate) fn wheel_order() -> bool {
+        WHEEL_ORDER.load(Ordering::Relaxed)
+    }
+}

@@ -18,6 +18,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub fn create(py: Python<'_>) -> PyResult<Bound<'_, PyModule>> {
     let m = PyModule::new(py, concat!(package!(), "._core._multiarray_umath"))?;
     rustynumpy_core::package::set_name(package!());
+    #[cfg(all(target_arch = "aarch64", target_os = "macos"))]
+    rustynumpy_core::cpu::apple::use_wheel_order();
     crate::cpu_features::add_to_module(&m)?;
     array::memory::install(py)?;
     object_ops::install_hooks();

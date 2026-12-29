@@ -67,7 +67,10 @@ differences and cases where results depend on the platform.
   The Rust loops for [small complex products](DOWNSTREAM.md#scipy-hermitian-eigenvectors-on-apple-silicon)
   on Apple Silicon accumulate separate real dot products for matrix-vector
   operations with dimensions 2 through 32 and matrix products with dimensions
-  2 through 16. The reduction order can still differ for larger problems.
+  2 through 16. The standalone Rust library retains its portable complex
+  BLAS calculation. Scaling the result by complex one can yield a NaN
+  where the macOS wheel and Python package give infinity. Larger
+  products can also differ in reduction order.
   On Linux x86-64 with AVX-512, double-precision dots and narrow matrix-vector
   products follow OpenBLAS on Skylake-X. Other vector products generally follow
   the AVX2 order of OpenBLAS. Factors of small matrices are those of processors with

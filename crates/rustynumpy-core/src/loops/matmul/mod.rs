@@ -322,7 +322,13 @@ pub(crate) unsafe fn gemv<T: Scalar>(
     // SAFETY: forwarded from the caller.
     unsafe {
         #[cfg(all(target_arch = "aarch64", target_os = "macos"))]
-        if T::COMPLEX && (2..=32).contains(&m) && (2..=32).contains(&n) && incx > 0 && incy > 0 {
+        if T::COMPLEX
+            && (2..=32).contains(&m)
+            && (2..=32).contains(&n)
+            && incx > 0
+            && incy > 0
+            && crate::cpu::apple::wheel_order()
+        {
             return apple::product(
                 operand::<T>(a, rs, cs),
                 Operand::new(x.cast(), incx, 0),
@@ -376,7 +382,12 @@ pub(crate) unsafe fn gemm<T: Scalar>(
     // SAFETY: forwarded from the caller.
     unsafe {
         #[cfg(all(target_arch = "aarch64", target_os = "macos"))]
-        if T::COMPLEX && !a.conj && !b.conj && [m, n, p].iter().all(|v| (2..=16).contains(v)) {
+        if T::COMPLEX
+            && !a.conj
+            && !b.conj
+            && [m, n, p].iter().all(|v| (2..=16).contains(v))
+            && crate::cpu::apple::wheel_order()
+        {
             return apple::product(a, b, to, rsc, csc, m, n, p);
         }
         without_stray_flags::<T, _>(

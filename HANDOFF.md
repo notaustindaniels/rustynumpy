@@ -26,76 +26,40 @@ Do not modify or skip tests to improve the comparison.
 | `crates/rustynumpy` | the safe library for Rust |
 | `tools`, `tests` | NumPy's test suite, comparisons with the real NumPy, speed, programs that try to crash the extension |
 
-**Current revision.** [`e762be9`](https://github.com/notaustindaniels/rustynumpy/tree/e762be9)
-includes the Apple Silicon fixes for Hermitian products, complex
-matrix-vector multiplication and the C random archive. Check the
-[standard](https://github.com/notaustindaniels/rustynumpy/actions/runs/52466255397)
-and [extended](https://github.com/notaustindaniels/rustynumpy/actions/runs/52466267547)
-direct installations. Compare each original PyPI test in a clean
-environment with the same wheel against NumPy 2.5.3. Grouped checks
-cover [Apple Silicon](https://github.com/notaustindaniels/rustynumpy/actions/runs/52466243780),
-[Linux x86-64](https://github.com/notaustindaniels/rustynumpy/actions/runs/52466275209)
-and [Linux Arm64](https://github.com/notaustindaniels/rustynumpy/actions/runs/52466279526).
-Separate extended sessions use the two installation trees on
-[Apple Silicon](https://github.com/notaustindaniels/rustynumpy/actions/runs/52466263592),
-[Linux x86-64](https://github.com/notaustindaniels/rustynumpy/actions/runs/52466283569)
-and [Linux Arm64](https://github.com/notaustindaniels/rustynumpy/actions/runs/52466287316).
+**Apple Silicon.** The [previous platform check](https://github.com/notaustindaniels/rustynumpy/actions/runs/52466251660/job/162326740406)
+at `e762be9` passed the NumPy comparison but failed the standalone
+Rust test `ma_fuzz::case_58`. The [installed wheel](https://github.com/notaustindaniels/rustynumpy/actions/runs/52480050560)
+keeps the infinity where the portable BLAS calculation gives a NaN.
+The Python module now selects the wheel's complex reduction order at
+startup. The standalone library keeps its original order. The [same-host
+check](https://github.com/notaustindaniels/rustynumpy/actions/runs/52480354656)
+covered both paths, all 54,000 nonfinite product configurations and
+SciPy's unmodified ARPACK file. No tests or reference values changed.
 
-[Package checks](https://github.com/notaustindaniels/rustynumpy/actions/runs/52466271677)
-and [strict replay](https://github.com/notaustindaniels/rustynumpy/actions/runs/52466259393)
-use that same commit. Also retain the two independent wheel controls
-for [scipy.signal](https://github.com/notaustindaniels/rustynumpy/actions/runs/52466311465)
-and [matplotlib](https://github.com/notaustindaniels/rustynumpy/actions/runs/52466311504)
-on one hosted Mac per comparison.
+On `e762be9` all 1,001,315 standard and 1,099,412 extended
+[clean installation results](https://github.com/notaustindaniels/rustynumpy/actions/runs/52481820422)
+matched. The 897,565 standard and 1,039,990 extended passes include
+XPASS. The same three and 39 failures respectively occurred with
+NumPy 2.5.3. This includes the checks on Apple Silicon, Linux x86-64
+and Linux Arm64. A separate Mac run with extra dependencies lost
+one matplotlib XPASS. Both plain CLI controls matched for every
+SciPy signal case. See [the complete comparison](docs/DOWNSTREAM.md#measured-compatibility).
 
-The [component comparisons](https://github.com/notaustindaniels/rustynumpy/actions/runs/52473754090)
-matched 1,001,306 outcomes, including 897,519 passes counting XPASS
-with the standard dependencies. Both extended Linux sessions matched.
-The independent check also verified all 12 wheels, the source archive
-and ten crates against the package job's hashes. All are build
-artifacts only. The [source review](https://github.com/notaustindaniels/rustynumpy/actions/runs/52471985839)
-verified the unchanged upstream sources, the generated files and the
-table in [COMPATIBILITY.md](docs/COMPATIBILITY.md).
+Repeat the direct installations, package comparisons, native
+checks and replay on the revision that separates the portable
+Rust library from the Python extension. Leave all runs on GitHub.
 
-[CI](https://github.com/notaustindaniels/rustynumpy/actions/runs/52466247688)
-passed on `e762be9`. Use the original [platform run](https://github.com/notaustindaniels/rustynumpy/actions/runs/52466251660)
-for Windows, Apple Silicon and Linux Arm64. The first two dispatches
-took 43 minutes to create any jobs. On `9f6da7d` with identical code,
-[CI](https://github.com/notaustindaniels/rustynumpy/actions/runs/52469205365)
-also passed. The platform run superseded the [other dispatch](https://github.com/notaustindaniels/rustynumpy/actions/runs/52469251737)
-during the Windows test suite. The second dispatch had already passed
-on Linux Arm64, CPython 3.12 and 3.14.
+[Linux CI](https://github.com/notaustindaniels/rustynumpy/actions/runs/52466247688)
+and [package builds](https://github.com/notaustindaniels/rustynumpy/actions/runs/52466271677)
+passed on `e762be9`. See [the platform audit](https://github.com/notaustindaniels/rustynumpy/actions/runs/52480600337)
+for the standalone Rust failure and the tests of the installed
+wheels on four platforms. The original
+[Apple Silicon signal control](https://github.com/notaustindaniels/rustynumpy/actions/runs/52466311465)
+with the component recorder still lost one XPASS with extras.
+The [Tornado comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52469635332)
+runs the entire matplotlib suite nine times in rotating orders.
 
-**Latest package results.** On hosted Apple Silicon the port matched
-[all 87,935 standard SciPy passes](https://github.com/notaustindaniels/rustynumpy/actions/runs/52466243780/job/162306841940)
-and [all 88,005 extended passes](https://github.com/notaustindaniels/rustynumpy/actions/runs/52466263592/job/162306902863),
-counting XPASS. The latter includes the previously failing ARPACK
-case. The [standard matplotlib comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52466243780/job/162306841575)
-agreed on all 10,477 outcomes. The [extended comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52466263592/job/162306903212)
-matched all 8,863 ordinary passes but lost the macOS `show` signal
-XPASS. The optional-dependency `scipy.signal` component still lost
-the oversized filter XPASS in each of three orders on the port.
-All nine standard sessions agreed. See [the two cases](docs/DOWNSTREAM.md#additional-hosted-mac-comparisons).
-
-[Invoking pytest directly](https://github.com/notaustindaniels/rustynumpy/actions/runs/52473526937)
-in three clean environments with no comparison plugin gave identical
-results on all 15,907 SciPy signal tests in each of 18 sessions,
-nine standard and nine extended. The [initial path parser](https://github.com/notaustindaniels/rustynumpy/actions/runs/52468865830)
-failed after the test processes finished. The [corrected parser](https://github.com/notaustindaniels/rustynumpy/actions/runs/52474076045/job/162332430653)
-also verified all the original logs against JUnit. Keep the affected
-component result. Check the [second CLI experiment](https://github.com/notaustindaniels/rustynumpy/actions/runs/52474076045)
-and [matplotlib with Tornado](https://github.com/notaustindaniels/rustynumpy/actions/runs/52469635332).
-The [standalone wheel consumers](https://github.com/notaustindaniels/rustynumpy/actions/runs/52472805711)
-use no NumPy installation. They build C and Cython modules on four
-systems plus a Fortran module on Unix.
-
-Both installation profiles completed on both Linux architectures.
-All 597,678 standard passes matched. With optional dependencies all
-693,245 passes matched, including XPASS. The x86-64 SciPy parameter
-at `1e-5` had its documented one-step rounding change in both runs.
-The port and NumPy both passed that test.
-
-**Linux CI.** The [independent comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52471169943)
+The [independent CI comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52471169943)
 checked the NumPy, C and replay reports against the source trees.
 Both builds passed 49,323 of the wheel's 51,478 ordinary passes,
 including 971 of 971 f2py cases. The C interface build retained
