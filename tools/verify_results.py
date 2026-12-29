@@ -104,7 +104,13 @@ def info(item):
         assert sorted(j["id"] for j in earlier_jobs) == sorted(item["cancelled_jobs"])
     else:
         assert attempt == 1, (n, attempt)
-    assert sources(run["head_sha"]) == sources(CODE), n
+    checked = run["head_sha"]
+    if item["workflow"] in ("whole-mac", "signal-component"):
+        assert run["head_sha"] == item["revision"] and run["head_branch"] == "capi/verification"
+        workflow = subprocess.check_output(["git","show",checked+":"+run["path"]], text=True)
+        assert "          ref: " + CODE + "\n          path: code\n" in workflow
+        checked = CODE
+    assert sources(checked) == sources(CODE), n
     jobs = api(f"runs/{n}/jobs?per_page=100")
     assert jobs["total_count"] == len(jobs["jobs"])
     files = api(f"runs/{n}/artifacts?per_page=100")
@@ -120,7 +126,8 @@ def info(item):
         desc["superseded_jobs"] = [
             dict(name=j["name"], url=j["html_url"], conclusion=j["conclusion"]) for j in earlier_jobs
         ]
-    desc["sources"] = sources(run["head_sha"])
+    desc["sources"] = sources(checked)
+    desc["tested_tree"] = checked
     desc["archives"] = {}
     print(f"{n} {item['label']} {desc['conclusion']}", flush=True)
     return desc, files["artifacts"]
@@ -740,6 +747,109 @@ def compare_history(records, z):
     dump("earlier/changes.tsv", tsv(changes))
 
 
+def control_series(z, desc, item):
+    """Read all nine sessions for each profile without trusting the summary."""
+    complete = item["workflow"] == "whole-mac"
+    key = "matplotlib.all" if complete else "scipy.signal"
+    expected = (sorted(itertools.chain.from_iterable(PLAN["components"]["matplotlib"].values()))
+                if complete else PLAN["components"]["scipy"][key])
+    profiles = [""] if complete else ["standard", "extended"]
+    runtimes = ["left", "right", "port"]
+    changed_any = False
+    desc["controls"] = []
+    for profile in profiles:
+        root = profile + "/" if profile else ""
+        name = profile or "standard"
+        mode = item["workflow"] + "/" + name
+        files = [z.read((profile + "-" if profile else "") + build + ".txt") for build in runtimes]
+        assert files[0] == files[1] == files[2]
+        dump(f"controls/{mode}/packages.txt", files[0])
+        columns = []
+        tests = {}
+        identities = defaultdict(set)
+        env = None
+        wheel = None
+        rows = [["Round", "Position", "Runtime", "PASS", "XPASS", "SKIP", "XFAIL", "FAIL"]]
+        for i in range(3):
+            for j, runtime in enumerate(runtimes[i:] + runtimes[:i]):
+                tag = f"{i+1}-{j+1}-{runtime}"
+                columns.append([tag, i, runtime])
+                side = "port" if runtime == "port" else "reference"
+                data = json.loads(z.read(f"{root}{tag}/{side}/{key}.json"))
+                assert data["implementation"] == side
+                assert data["group"] == key and sorted(data["targets"]) == expected
+                assert data["attempts"] == 1
+                if env is None:
+                    env = data["environment"]
+                assert env == data["environment"] and env["isolated"]
+                assert env["python"].startswith("3.13.18 ")
+                assert all(env["packages"][pkg] == v for pkg,v in VERSIONS.items())
+                if complete:
+                    assert env["mode"] == "installed" and env["test_modules"] == 101
+                    assert set(env["wheel_code"]) == {"matplotlib"}
+                    if side == "reference":
+                        if wheel is None:
+                            wheel = data["numpy_record"]
+                        assert wheel == data["numpy_record"] and wheel["files"] > 0
+                    else:
+                        assert data["numpy_record"] is None
+                else:
+                    assert set(env["wheel_code"]) == {"numpy", "scipy"}
+                    assert ("numba" in {p.lower() for p in env["packages"]}) == (name == "extended")
+                identities[side].add(data["numpy_sha256"])
+                current = data["tests"]
+                assert len(current) > (10000 if complete else 1000)
+                counts = Counter(v[0] for v in current.values())
+                assert not set(counts) - NORMAL
+                tests[i,runtime] = current
+                rows.append([i+1,j+1,runtime,*(counts[k] for k in ("passed","xpassed","skipped","xfailed","failed"))])
+        assert len(identities["reference"]) == len(identities["port"]) == 1
+        assert not (identities["reference"] & identities["port"])
+        signals = ("other_signal_before_sigint" if complete else "test_sepfir2d_strided_3")
+        test_names = sorted(set().union(*(r.keys() for r in tests.values())))
+        raw = [["Test ID", *(col[0] for col in columns)]]
+        observations = {}
+        varying = []
+        facts = {}
+        pairs = []
+        for ident in test_names:
+            group = {r: [tests[i,r].get(ident,["missing"])[0] for i in range(3)] for r in runtimes}
+            values = [group[r][i] for _,i,r in columns]
+            raw.append([ident, *values])
+            if len(set(values)) != 1:
+                varying.append(ident)
+            if len(set(values)) != 1 or signals in ident:
+                observations[ident] = group
+                facts[ident] = [tests[i,r].get(ident, ["missing"]) for _,i,r in columns]
+        assert any(signals in ident for ident in observations)
+        for i in range(3):
+            for a,b in itertools.combinations(runtimes,2):
+                changes = {}
+                for ident, series in observations.items():
+                    x,y = series[a][i], series[b][i]
+                    if x != y:
+                        changes[ident] = [x,y]
+                if changes:
+                    changed_any = True
+                pairs.append([i+1, a, b, changes])
+        summary = {"test_ids":len(test_names),"columns":columns,"observations":observations,"pairs":pairs}
+        assert json.loads(z.read(root+"summary.json")) == summary
+        same = sum(1 for _,a,b,ch in pairs if a == "left" and b == "right" and ch)
+        mixed = sum(1 for _,a,b,ch in pairs if b == "port" and ch)
+        meta = {"label":item["label"], "profile":name, "path":"controls/"+mode, "ids":len(test_names),
+                "varied":len(varying),"between_wheels":same,"versus_port":mixed}
+        print("Independent controls", meta)
+        for ident in varying:
+            print("Variation", name, ident, observations[ident])
+        desc["controls"].append(meta)
+        dump(f"controls/{mode}/all.tsv", tsv(raw))
+        dump(f"controls/{mode}/totals.tsv", tsv(rows))
+        dump(f"controls/{mode}/details.json", {"summary":summary,"varied":varying,
+              "details":facts,"wheel":wheel,"environment":env,
+              "identities":{k:sorted(v) for k,v in identities.items()}})
+    assert (desc["conclusion"] == "failure") == changed_any
+
+
 def validate():
     assert __debug__
     TEMP.mkdir(exist_ok=True)
@@ -752,6 +862,9 @@ def validate():
         n = item["id"]
         runs[n] = desc
         workflow = item["workflow"]
+        if workflow in ("whole-mac", "signal-component"):
+            with fetch(desc, files, item["archive"]) as z:
+                control_series(z, desc, item)
         if workflow == "installed":
             for system in item.get("platforms", ["ubuntu-24.04", "ubuntu-24.04-arm", "macos-latest"]):
                 for pkg in item.get("packages", ["scipy", "pandas", "matplotlib"]):
@@ -1065,6 +1178,19 @@ successes (XPASS). A changed skip or expected failure also counts as a differenc
             + " · " + link("earlier/changes.tsv", "Raw ID and outcome changes") + "</p>")
         for path in sorted((RESULT / "numpy").glob("*-cross-host.tsv")):
             add("<p>" + link(path.relative_to(RESULT), path.stem) + "</p>")
+    controls = [(k,ctrl) for k,v in runs.items() for ctrl in v.get("controls",[])]
+    if controls:
+        add("<h2>Same-host controls on Apple Silicon</h2><p>Each row covers nine fresh pytest "
+            "sessions on one host. Two independent NumPy installations and the port each ran first, "
+            "second and third. A changed pair has one or more test outcomes that differ. The two "
+            "wheel installs are compared three times and each is compared with the port three times. "
+            "These separate checks never replace a result in the package totals.</p>")
+        table(["Profile","Options","IDs","Variable IDs","Two wheels","Wheel and port","Data"], [
+            [link(runs[k]["html_url"], c["label"]), c["profile"], c["ids"], c["varied"],
+             f'{c["between_wheels"]} / 3', f'{c["versus_port"]} / 6',
+             link(c["path"]+"/all.tsv","All IDs") + " · " + link(c["path"]+"/totals.tsv","Counts")
+             + " · " + link(c["path"]+"/details.json","Details")]
+            for k,c in controls])
     add('<h2>Workflow outcomes</h2><p>This report checks the source data and recomputes '
         'the comparisons. A successful verification can include failed test jobs and '
         'strict byte mismatches. These results are preserved below.</p>')

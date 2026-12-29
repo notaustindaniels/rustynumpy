@@ -189,7 +189,7 @@
       ]
     }
   },
-  "source": "0572c3d04c32fda1ba88184986fcd350b09fd7d7",
+  "source": "83823cb583c319022ec2261d92a2ae2b9e4c8af5",
   "history": {
     "expires": "2027-01-05T03:36:44Z",
     "id": 18111222950,
@@ -200,16 +200,16 @@
   },
   "runs": [
     {
-      "id": 52437224482,
-      "revision": "0572c3d",
+      "id": 52440188185,
+      "revision": "83823cb",
       "label": "Direct installation",
       "workflow": "installed",
       "managed": true,
       "earlier": 52428679448
     },
     {
-      "id": 52437236277,
-      "revision": "0572c3d",
+      "id": 52440202096,
+      "revision": "83823cb",
       "label": "Linux x86-64",
       "workflow": "downstream",
       "joint": true,
@@ -219,8 +219,8 @@
       "earlier_whole": 52419683075
     },
     {
-      "id": 52437239521,
-      "revision": "0572c3d",
+      "id": 52440205387,
+      "revision": "83823cb",
       "label": "Linux Arm64",
       "workflow": "downstream",
       "joint": true,
@@ -230,8 +230,8 @@
       "earlier_whole": 52419692608
     },
     {
-      "id": 52437243151,
-      "revision": "0572c3d",
+      "id": 52440209086,
+      "revision": "83823cb",
       "label": "Hosted Mac managed",
       "workflow": "downstream",
       "joint": true,
@@ -241,70 +241,18 @@
       "earlier_whole": 52424978626
     },
     {
-      "id": 52437874820,
-      "revision": "bd11d60",
-      "label": "Linux x86-64 + extras",
-      "workflow": "downstream",
-      "joint": true,
-      "managed": false,
-      "single": true,
-      "earlier": 52421164258
+      "id": 52451933193,
+      "revision": "c8e4e28e5d5afb05f4938944c962e6c2440dd2da",
+      "label": "scipy.signal",
+      "workflow": "signal-component",
+      "archive": "macos-scipy-signal-controls"
     },
     {
-      "id": 52437877821,
-      "revision": "bd11d60",
-      "label": "Linux Arm64 + extras",
-      "workflow": "downstream",
-      "joint": true,
-      "managed": false,
-      "single": true,
-      "earlier": 52421182054
-    },
-    {
-      "id": 52437881181,
-      "revision": "bd11d60",
-      "label": "Hosted Mac managed + extras",
-      "workflow": "downstream",
-      "joint": true,
-      "managed": true,
-      "single": true,
-      "earlier": 52424982556
-    },
-    {
-      "id": 52437217549,
-      "revision": "0572c3d",
-      "label": "CI, clean installations and previous port",
-      "workflow": "ci",
-      "joint": true,
-      "clean": true,
-      "slots": true,
-      "numpy": true
-    },
-    {
-      "id": 52437246560,
-      "revision": "0572c3d",
-      "label": "Other systems",
-      "workflow": "other-systems",
-      "numpy": true,
-      "cancelled_jobs": [
-        162211280059
-      ]
-    },
-    {
-      "id": 52437250356,
-      "revision": "0572c3d",
-      "label": "Package builds and tests",
-      "workflow": "release",
-      "cancelled_jobs": [
-        162211459129,
-        162221304507
-      ]
-    },
-    {
-      "id": 52437221015,
-      "revision": "0572c3d",
-      "label": "Recorded calls",
-      "workflow": "replay"
+      "id": 52450006102,
+      "revision": "dd1bc7b3c5e8eb15e85e547bfb43366e78d687a8",
+      "label": "matplotlib",
+      "workflow": "whole-mac",
+      "archive": "macos-full-suite-controls"
     }
   ]
 }
