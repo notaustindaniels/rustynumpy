@@ -20,7 +20,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          ref: 4491055d1d5c5a310e0c2d25550565fbfb7e9e69
+          ref: d0acd01b57bc3ca28c22a38266e62a9c3d9817e3
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: "3.13"
@@ -44,8 +44,32 @@ jobs:
         if: ${{ !cancelled() }}
         run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 .github/workflows/*.yml
 
+  diagnostic:
+    name: Check collection across whole packages and grouped runs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.13"
+      - name: Compare original IDs, versions and failure reasons
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python -u tools/collection_details.py
+      - name: Retain all cross-session ID differences
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: collection-details
+          path: build/collection
+          retention-days: 7
+          if-no-files-found: error
+
   wheel:
-    name: Matplotlib repeated with only the NumPy 2.5.3 wheel
+    name: Matplotlib on managed CPython 3.13.18 with only the NumPy wheel
     runs-on: macos-latest
     timeout-minutes: 90
     steps:
@@ -57,7 +81,10 @@ jobs:
           python-version: "3.13.17"
       - name: Install genuine PyPI wheels without building the port
         run: |
-          python -m venv .venv
+          python -m venv build/installer
+          build/installer/bin/python -m pip install --only-binary=:all: uv==0.14.0
+          build/installer/bin/uv venv --managed-python --python 3.13.18 --seed .venv
+          .venv/bin/python -VV
           echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
           .venv/bin/python -m pip install --only-binary=:all: -r tests/capi/requirements.txt
           .venv/bin/python tools/downstream_data.py
