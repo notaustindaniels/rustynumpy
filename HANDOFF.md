@@ -37,7 +37,9 @@ also work in a clean environment without any NumPy wheel. Other compiled
 callers may still encounter [limitations](docs/DEVIATIONS.md).
 
 **Python package.** In [the compiler-enabled comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52227940657)
-on Linux x86-64, 49,323 of 51,478 tests that pass with NumPy also pass here (95.81 %).
+on Linux x86-64, 49,323 of 51,478 ordinary NumPy passes also pass here (95.81 %).
+Both unexpected passes were preserved as well, giving 49,325 of 51,480
+when counting them as in the downstream runs.
 This includes all 971 f2py tests that pass with NumPy. The others are about what
 is left out on purpose, nearly all of them (2,148) about a private module with NumPy's vector instructions.
 [COMPATIBILITY.md](docs/COMPATIBILITY.md) lists them by file, and [DEVIATIONS.md](docs/DEVIATIONS.md) says what differs

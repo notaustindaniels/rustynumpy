@@ -7,9 +7,13 @@ with NumPy 2.5.3 also pass with rustynumpy 0.1.0:
 **49323 of 51478 tests, 95.81 %**
 
 NumPy ran them with Python 3.13.18 on Linux x86_64, and rustynumpy with
-Python 3.13.18 on Linux x86_64. Another 556 tests do not pass with NumPy
-there, most of them because they are skipped where something that they need is not
-available, such as a compiler or a lot of memory. They are not counted.
+Python 3.13.18 on Linux x86_64.
+
+The table uses ordinary NumPy passes as its denominator. It counts both
+PASS and XPASS on the port for those tests. Of the 2 unexpected
+passes (XPASS) on NumPy, 2 also passed on the port. Including them gives
+**49325 of 51480**.
+
 This run includes f2py. The compiled cases need a Fortran compiler, Meson and Ninja.
 
 | Test file | NumPy | passed | failed | error | crashed | skipped | missing |  |

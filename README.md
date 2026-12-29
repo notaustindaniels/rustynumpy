@@ -31,11 +31,11 @@ module with NumPy's vector instructions.
 
 ### Compiled extensions
 
-With the build named `numpy`, SciPy 1.18.1, pandas 3.1.2 and matplotlib
-3.11.2 passed the same tests they passed with NumPy 2.5.3 on macOS Arm64
-and on Linux x86-64 and Arm64. [Testing compiled consumers](docs/DOWNSTREAM.md)
-gives the results, including shared failures, and the commands to repeat them.
-Untested native callers can still crash the interpreter.
+[Testing compiled consumers](docs/DOWNSTREAM.md) gives per-platform
+results for SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2, including
+shared failures and changes in unexpected passes on hosted macOS.
+It also explains how to repeat the comparison with one NumPy implementation
+visible at a time. Untested native callers can still crash the interpreter.
 
 The headers are in `np.get_include()`. Builds also include Cython declarations,
 the random and math archives, and f2py. The side-by-side package installs

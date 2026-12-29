@@ -802,7 +802,14 @@ def as_markdown(baseline, results):
         for file, kinds in [*files, ("Total", total)]
     ]
     table = [header, ["---", *["---:"] * (len(header) - 1)], *rows]
-    others = sum(len(tests) for tests in baseline.files.values()) - total.total()
+    unexpected = [
+        (file, test)
+        for file, tests in baseline.files.items()
+        for test, outcome in tests.items()
+        if outcome.kind == "xpassed"
+    ]
+    extra = sum(results.outcome(file, test).passes for file, test in unexpected)
+    including_xpass = total["passed"] + total["xpassed"] + extra
     failures = list(baseline.failures(results))
     by_part = collections.defaultdict(list)
     for file, test, outcome in failures:
@@ -841,9 +848,13 @@ with NumPy {numpy["numpy version"]} also pass with rustynumpy {about["rustynumpy
 **{total["passed"] + total["xpassed"]} of {total.total()} tests, {percentage(total)}**
 
 NumPy ran them with Python {numpy["python version"]} on {numpy["platform"]}, and rustynumpy with
-Python {about["python version"]} on {about["platform"]}. Another {others} tests do not pass with NumPy
-there, most of them because they are skipped where something that they need is not
-available, such as a compiler or a lot of memory. They are not counted.
+Python {about["python version"]} on {about["platform"]}.
+
+The table uses ordinary NumPy passes as its denominator. It counts both
+PASS and XPASS on the port for those tests. Of the {len(unexpected)} unexpected
+passes (XPASS) on NumPy, {extra} also passed on the port. Including them gives
+**{including_xpass} of {total.total() + len(unexpected)}**.
+
 {fortran}
 
 {chr(10).join(f"| {' | '.join(map(str, row))} |" for row in table)}
