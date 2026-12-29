@@ -1,0 +1,44 @@
+name: Inspect the original macOS pytest CLI collection and JUnit output
+on:
+  push:
+    branches: [capi/verification]
+    paths: [.github/workflows/inspect-collection.yml]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  read:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          github-token: ${{ github.token }}
+          name: macos-installed-mpl-cli
+          run-id: 52482860168
+          path: original
+      - name: Check each independent log for collection errors
+        run: |
+          python - <<'PY'
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+          from collections import Counter
+          import hashlib
+          for mode in ('standard','extended'):
+              entries=list(sorted((Path('original')/mode).glob("*.log")))
+              statuses=Counter()
+              for idx,p in enumerate(entries):
+                  s=p.read_text(errors='replace')
+                  statuses[int(p.with_suffix(".exit").read_text())]+=1
+                  x=ET.parse(p.with_suffix('.xml'))
+                  errors=x.findall(".//error")
+                  print(p, len(errors),hashlib.sha256(p.read_bytes()).hexdigest())
+                  if idx==0:
+                      print("Header and details")
+                      print(s[:4100])
+                      print(s[-1100:])
+                      if errors: print((errors[0].text or "")[:1400])
+                  else:
+                      print([l[:180] for l in s.splitlines() if l.startswith(("E  ","ERROR "))][:2])
+              print(mode,len(entries),statuses)
+          PY
