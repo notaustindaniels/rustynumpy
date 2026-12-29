@@ -200,77 +200,32 @@
   },
   "runs": [
     {
-      "id": 52466275209,
+      "id": 52466263592,
       "revision": "e762be9",
-      "label": "Linux x86-64",
-      "workflow": "downstream",
-      "joint": true,
-      "managed": false,
-      "also_pandas": true,
-      "earlier": 52227967633,
-      "earlier_whole": 52419683075
-    },
-    {
-      "id": 52466279526,
-      "revision": "e762be9",
-      "label": "Linux Arm64",
-      "workflow": "downstream",
-      "joint": true,
-      "managed": false,
-      "also_pandas": true,
-      "earlier": 52227970971,
-      "earlier_whole": 52419692608
-    },
-    {
-      "id": 52466243780,
-      "revision": "e762be9",
-      "label": "Hosted Mac managed",
+      "label": "Hosted Mac managed + extras",
       "workflow": "downstream",
       "joint": true,
       "managed": true,
-      "also_pandas": true,
-      "earlier": 52423110872,
-      "earlier_whole": 52424978626
-    },
-    {
-      "id": 52466283569,
-      "revision": "e762be9",
-      "label": "Linux x86-64 + extras",
-      "workflow": "downstream",
-      "joint": true,
-      "managed": false,
       "single": true,
-      "earlier": 52421164258
-    },
-    {
-      "id": 52466287316,
-      "revision": "e762be9",
-      "label": "Linux Arm64 + extras",
-      "workflow": "downstream",
-      "joint": true,
-      "managed": false,
-      "single": true,
-      "earlier": 52421182054
-    },
-    {
-      "id": 52466271677,
-      "revision": "e762be9",
-      "label": "Package builds and tests",
-      "workflow": "release"
-    },
-    {
-      "id": 52466311465,
-      "revision": "ea4bf6e908d6e39976bd4b81850838b198837552",
-      "label": "scipy.signal",
-      "workflow": "signal-component",
-      "archive": "macos-scipy-signal-controls"
+      "earlier": 52424982556
     },
     {
       "id": 52468865830,
       "revision": "7c33ce56be020ee98db4a3487ce8d6f60cc818e7",
       "label": "scipy.signal via pytest CLI",
       "workflow": "signal-cli",
-      "archive": "macos-installed-signal-cli"
+      "archive": "macos-installed-signal-cli",
+      "initial_parser": true
+    },
+    {
+      "id": 52466247688,
+      "revision": "e762be9",
+      "label": "CI with both wheel baselines",
+      "workflow": "ci",
+      "joint": true,
+      "clean": true,
+      "slots": true,
+      "numpy": true
     }
   ]
 }

@@ -899,7 +899,7 @@ def direct_signal(z, desc, item):
     for name in ("standard","extended"):
         prefix = "" if name == "standard" else "extended-"
         root = name + "/"
-        mode = "signal-cli/" + name
+        mode = "signal-cli/" + str(item["id"]) + "/" + name
         lists = [z.read(prefix+r+".txt") for r in runtimes]
         assert lists[0] == lists[1] == lists[2]
         assert b"scipy==1.18.1" in lists[0] and b"numpy==2.5.3" in lists[0]
@@ -1019,13 +1019,28 @@ def direct_signal(z, desc, item):
         dump(f"controls/{mode}/details.json", {"summary":summary,"varied":varying,
               "details":facts,"wheel":wheel,"environment":env,
               "identities":{k:sorted(v) for k,v in identities.items()}})
-    # The original reporter split on a source path printed after the test ID.
-    # Keep the run red and reconstruct every verdict from its XML and console text.
-    assert desc["conclusion"] == "failure"
-    desc["comparison_rebuilt_from_xml_and_console"] = True
+        if not item.get("initial_parser"):
+            report = json.loads(z.read(root+"summary.json"))
+            assert report["ids"]==len(test_names) and len(report["columns"])==9
+            assert sorted(report["changes"]) == sorted(varying)
+            for ident,values in report["changes"].items():
+                assert [statuses[x] if x!="ABSENT" else "missing" for x in values] == [
+                    observations[ident][runtime][i] for _,i,runtime in columns
+                ]
+            rows_original = list(csv.reader(io.StringIO(z.read(root+"statuses.tsv").decode()),delimiter="\t"))
+            assert [row[0] for row in rows_original] == [row[0] for row in raw]
+            assert rows_original[0] == raw[0]
+            for a,b in zip(rows_original[1:],raw[1:],strict=True):
+                assert [statuses[x] if x!="ABSENT" else "missing" for x in a[1:]]==b[1:]
+    if item.get("initial_parser"):
+        # The initial reporter split on a source path printed after the test ID.
+        # Check the original logs against JUnit instead and retain the failed workflow.
+        assert desc["conclusion"] == "failure"
+        desc["comparison_rebuilt_from_xml_and_console"] = True
+    else:
+        assert (desc["conclusion"]=="failure")==changed_any
     desc["recomputed_changes"] = changed_any
     print("Rebuilt every CLI result. Original workflow status:", desc["conclusion"])
-
 
 
 def native_source(spec, files):
