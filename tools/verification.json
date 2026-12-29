@@ -190,64 +190,13 @@
     }
   },
   "source": "e762be988650346a1a8cb6d77e589c1cc019e476",
-  "history": {
-    "expires": "2027-01-05T03:36:44Z",
-    "id": 18111222950,
-    "sha256": "sha256:bc10c7512712b5d4292af932ee071ead2a77dd637b1cfe727157cb0de9c38e5d",
-    "size": 26507571,
-    "run": 52441751040,
-    "source": "fb274c274345c880c7e1bb93a44f8c8b17cf0b4d"
-  },
   "runs": [
     {
-      "id": 52466275209,
-      "revision": "e762be9",
-      "label": "Linux x86-64",
-      "workflow": "downstream",
-      "joint": true,
-      "managed": false,
-      "also_pandas": true,
-      "earlier": 52227967633,
-      "earlier_whole": 52419683075
-    },
-    {
-      "id": 52466259393,
-      "revision": "e762be9",
-      "label": "Recorded calls",
-      "workflow": "replay"
-    },
-    {
-      "id": 52469205365,
-      "revision": "9f6da7d",
-      "label": "CI with both wheel baselines",
-      "workflow": "ci",
-      "joint": true,
-      "clean": true,
-      "slots": true,
-      "numpy": true
-    },
-    {
-      "id": 52466311465,
-      "revision": "ea4bf6e908d6e39976bd4b81850838b198837552",
-      "label": "scipy.signal",
-      "workflow": "signal-component",
-      "archive": "macos-scipy-signal-controls"
+      "id": 52468865830,
+      "revision": "7c33ce56be020ee98db4a3487ce8d6f60cc818e7",
+      "label": "scipy.signal via pytest CLI",
+      "workflow": "signal-cli",
+      "archive": "macos-installed-signal-cli"
     }
-  ],
-  "native": {
-    "random": {
-      "run": 52464566354,
-      "revision": "873db91d3108e99e56b601073c3127816bf5f059",
-      "base": "4a22d74511ac24bb513027981fd5716f4d368e66",
-      "workflow": "random-native",
-      "count": 3
-    },
-    "products": {
-      "run": 52465153194,
-      "revision": "5b3e81f74837dc981b528bb6da9fe353f2008283",
-      "base": "92ace95e3c2ca195c0234e9a67fe1c9e2e761b19",
-      "workflow": "apple-products",
-      "count": 1
-    }
-  }
+  ]
 }
