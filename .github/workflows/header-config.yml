@@ -1,4 +1,4 @@
-name: Compare the shipped NumPy 2.5.3 include tree and the effective C configuration
+name: Compare C and C++ clients compiled with both NumPy 2.5.3 header trees
 
 on:
   push:
@@ -23,8 +23,8 @@ jobs:
       max-parallel: 1
       matrix:
         include:
-          - {system: ubuntu-24.04, python: "3.13"}
           - {system: windows-latest, python: "3.13"}
+          - {system: ubuntu-24.04, python: "3.13"}
           - {system: macos-latest, python: "3.13"}
           - {system: ubuntu-24.04-arm, python: "3.13"}
     steps:
@@ -46,7 +46,7 @@ jobs:
           git rev-parse HEAD
           python -m pip install --only-binary=:all: numpy==2.5.3 setuptools wheel
           python tools/vendor_numpy.py --package numpy --output build/port/numpy
-      - name: Compile a native client against both public include trees
+      - name: Compile C and C++ clients against both public include trees
         run: |
           unset PYTHONPATH
           python -I -u ../diagnostic/tools/header_check.py build/port build/result
