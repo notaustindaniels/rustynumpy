@@ -42,48 +42,72 @@ def vector_analysis(source, directory, entries):
                 continue
             changed = set(golden.fields(a,b))
             op = a.get("f", a.get("op"))
-            if changed - {"out","y"} or len(changed) != 1:
+            allowed = ({"ab","ax","dot","vdot"} if op == "special" else
+                       {"out"} if topic == "math/blas" else {"out", "y"})
+            if not changed or changed - allowed:
                 skipped[tuple(sorted(changed))] += 1
                 continue
-            field, = changed
-            if not isinstance(a[field], str) or ":" not in a[field]:
-                skipped["type"] += 1
-                continue
-            dtype = a[field].split(":")[0]
-            if dtype.lstrip("<") not in {"f4", "f8", "c8", "c16"}:
-                skipped[dtype] += 1
-                continue
-            assert b[field].split(":")[0] == dtype
-            totals = Counter()
-            scale = defaultdict(float)
-            example = {}
-            for j, ((x, xb), (y, yb)) in enumerate(zip(raw(a[field]), raw(b[field]), strict=True)):
-                if xb == yb:
+            for field in sorted(changed):
+                if not isinstance(a[field], str) or ":" not in a[field]:
+                    skipped["type"] += 1
                     continue
-                if math.isnan(x) and math.isnan(y):
-                    tag = "NaN payload or sign"
-                elif x == y:
-                    assert x == y == 0
-                    tag = "sign of zero"
-                elif math.isfinite(x) and math.isfinite(y):
-                    tag = "finite"
-                    denom = max(abs(x), abs(y), 1)
-                    scale[tag] = max(scale[tag], abs(x/denom - y/denom))
-                else:
-                    tag = "nonfinite"
-                totals[tag] += 1
-                example.setdefault(tag, [j, x, y, xb, yb])
-            for tag, count in totals.items():
-                stats[dtype,tag] += count
-                worst[dtype,tag] = max(worst[dtype,tag], scale[tag])
-                lines.append([topic,i,op,dtype,field,count,tag,scale[tag],example[tag]])
-                if tag == "nonfinite" or scale[tag] > 1e-5:
-                    print("Inspect", lines[-1])
-                if topic.startswith("core/"):
-                    j = example[tag][0] // 2
-                    print("Power", i, tag, count, example[tag], raw(a["x"])[2*j:2*j+2], raw(a["y"])[:2])
+                dtype = a[field].split(":")[0]
+                if dtype.lstrip("<") not in {"f4", "f8", "c8", "c16"}:
+                    skipped[dtype] += 1
+                    continue
+                assert b[field].split(":")[0] == dtype
+                totals = Counter()
+                scale = defaultdict(float)
+                example = {}
+                for j, ((x, xb), (y, yb)) in enumerate(zip(raw(a[field]), raw(b[field]), strict=True)):
+                    if xb == yb:
+                        continue
+                    if math.isnan(x) and math.isnan(y):
+                        tag = "NaN payload or sign"
+                    elif x == y:
+                        assert x == y == 0
+                        tag = "sign of zero"
+                    elif math.isfinite(x) and math.isfinite(y):
+                        tag = "finite"
+                        denom = max(abs(x), abs(y), 1)
+                        scale[tag] = max(scale[tag], abs(x/denom - y/denom))
+                    else:
+                        tag = "nonfinite"
+                    totals[tag] += 1
+                    example.setdefault(tag, [j, x, y, xb, yb])
+                for tag, count in totals.items():
+                    stats[dtype,tag] += count
+                    worst[dtype,tag] = max(worst[dtype,tag], scale[tag])
+                    lines.append([topic,i,op,dtype,field,count,tag,scale[tag],example[tag]])
+                    if tag == "nonfinite" or scale[tag] > 1e-5:
+                        print("Inspect", lines[-1])
+                    if topic.startswith("core/"):
+                        j = example[tag][0] // 2
+                        print("Power", i, tag, count, example[tag], raw(a["x"])[2*j:2*j+2], raw(a["y"])[:2])
         print("Components", topic, len(differences[topic]), stats, "maxima", dict(worst), "other fields", skipped)
     dump("vectors.tsv", tsv(lines))
+
+    # A digest may describe an entire matrix. Report every positional
+    # change without treating the row number as proof of equal inputs.
+    rows = [["Topic", "Operation", "Changed fields", "Count"]]
+    positions = [["Topic", "Position", "Operation", "Field", "First", "Second"]]
+    for topic in sorted(differences):
+        fields = Counter()
+        flags = Counter()
+        for area, i, kind, op, record in entries:
+            if area != topic or kind != "kernel_difference":
+                continue
+            keys = record.get("same_position", {})
+            fields[str(op), ",".join(keys)] += 1
+            for key, data in keys.items():
+                if key in ("info", "status", "ierr", "err", "converged", "rank", "nfound", "ok"):
+                    flags[key] += 1
+                    positions.append([topic, i, op, key, *data])
+        for names, count in fields.most_common():
+            rows.append([topic, *names, count])
+        print("Kernel positions", topic, sum(fields.values()), fields.most_common(5), flags)
+    dump("kernel-fields.tsv", tsv(rows))
+    dump("kernel-status.tsv", tsv(positions))
 
 
 def load(run_id, revision, label, source):
