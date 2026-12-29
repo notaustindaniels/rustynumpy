@@ -1,0 +1,112 @@
+name: Compare C resize owners with the wheel on CPython 3.12, 3.13 and 3.14
+
+on:
+  push:
+    branches: [capi/verification]
+    paths:
+      - .github/workflows/resize-owners.yml
+      - tools/count-owners/*
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: ${{ matrix.system }}
+    timeout-minutes: 22
+    defaults:
+      run:
+        shell: bash
+        working-directory: code
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          - {system: ubuntu-24.04, python: "3.14"}
+          - {system: ubuntu-24.04, python: "3.13"}
+          - {system: ubuntu-24.04, python: "3.12"}
+          - {system: macos-latest, python: "3.14"}
+          - {system: ubuntu-24.04-arm, python: "3.14"}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          path: diagnostic
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          path: code
+          ref: ec40a8e81efc248c10fce0d171b907f25e4ea5c8
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Record the original wheel and compile the previous adapter
+        run: |
+          unset PYTHONPATH
+          mkdir -p build/results
+          git rev-parse HEAD
+          rustup toolchain install stable --profile minimal
+          python -m pip install --only-binary=:all: numpy==2.5.3 ruff
+          python -VV
+          python tools/vendor_numpy.py --package numpy --output build/port/numpy
+          python tools/dev.py build --features as-numpy --package-dir build/port/numpy
+      - name: Demonstrate the discrepancy with a C caller and the unmodified reference
+        run: |
+          unset PYTHONPATH
+          path=../diagnostic/tools/count-owners
+          set +e
+          python "$path/resize.py" build/port 2>&1 | tee build/results/before.log
+          code=${PIPESTATUS[0]}
+          set -e
+          if [[ "$code" != 1 ]]; then echo "Previous result differs from expectation"; exit 1; fi
+          grep -F 'owners=' build/results/before.log
+          grep -F 'cannot resize' build/results/before.log
+      - name: Build only the changed adapter and check formatting
+        if: ${{ !cancelled() }}
+        run: |
+          unset PYTHONPATH
+          path=../diagnostic/tools/count-owners
+          cp "$path/io.rs" crates/rustynumpy-python/src/capi/io.rs
+          git diff --check
+          git diff | tee build/results/revision.diff
+          git hash-object crates/rustynumpy-python/src/capi/io.rs
+          python tools/dev.py build --features as-numpy --package-dir build/port/numpy
+          cargo fmt --all --check
+          ruff check "$path/resize.py"
+          ruff format --diff "$path/resize.py"
+      - name: Check all native ownership cases again on the proposed change
+        if: ${{ !cancelled() }}
+        run: |
+          unset PYTHONPATH
+          path=../diagnostic/tools/count-owners
+          python "$path/resize.py" build/port 2>&1 | tee build/results/after.log
+          PYTHONMALLOC=debug python "$path/resize.py" build/port
+      - name: Check reference and port bytecode and ordinary Python ownership cases
+        if: ${{ !cancelled() }}
+        run: |
+          path=../diagnostic/tools/count-owners
+          PYTHONPATH=tests/capi python "$path/inspect_resize.py" | tee build/results/reference.json
+          PYTHONPATH=build/port:tests/capi python "$path/inspect_resize.py" | tee build/results/port.json
+          diff -u build/results/reference.json build/results/port.json
+      - name: Run the unchanged original layout check
+        if: ${{ !cancelled() }}
+        run: |
+          unset PYTHONPATH
+          python tests/capi/layout.py build/port 2>&1 | tee build/results/layout.log
+      - name: Record both original probes even if the first exits with an error
+        if: ${{ !cancelled() }}
+        run: |
+          unset PYTHONPATH
+          status=0
+          python tests/capi/slot_reads.py --output build/results/before.csv 2>&1 | tee build/results/wheel.log || status=1
+          PYTHONPATH=build/port python tests/capi/slot_reads.py --output build/results/after.csv 2>&1 | tee build/results/port.log || status=1
+          if [[ $status == 0 ]]; then diff -u build/results/{before,after}.csv; fi
+          exit "$status"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ !cancelled() }}
+        with:
+          name: ownership-${{ matrix.system }}-${{ matrix.python }}
+          path: code/build/results
+          retention-days: 7
+          if-no-files-found: error
