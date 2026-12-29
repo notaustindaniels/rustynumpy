@@ -380,6 +380,40 @@
       "revision": "fb274c2",
       "label": "Strict replay",
       "workflow": "replay"
+    },
+    {
+      "id": 52419692608,
+      "revision": "a5fc6a7",
+      "label": "Linux Arm64",
+      "workflow": "downstream",
+      "single": true
+    },
+    {
+      "id": 52419668276,
+      "revision": "a5fc6a7",
+      "label": "Hosted Mac",
+      "workflow": "downstream",
+      "single": true,
+      "packages": [
+        "pandas"
+      ]
+    },
+    {
+      "id": 52419676996,
+      "revision": "a5fc6a7",
+      "label": "Hosted Mac + extras",
+      "workflow": "downstream",
+      "single": true,
+      "packages": [
+        "pandas"
+      ]
+    },
+    {
+      "id": 52422132192,
+      "revision": "6a8d622",
+      "label": "CI and all import orders",
+      "workflow": "ci",
+      "joint": true
     }
   ]
 }

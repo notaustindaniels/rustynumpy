@@ -86,7 +86,7 @@ def info(item):
     n = item["id"]
     run = api(f"runs/{n}")
     assert run["head_repository"]["full_name"] == SLUG
-    assert run["head_branch"] in ("main", "capi/compatibility")
+    assert run["head_branch"] in ("main", "capi/compatibility", "capi/verification")
     assert run["path"] == ".github/workflows/" + item["workflow"] + ".yml"
     assert run["head_sha"].startswith(item["revision"])
     assert run["status"] == "completed" and run["conclusion"] in ("success", "failure")
@@ -198,6 +198,7 @@ def pair(z, prefix, item, pkg):
     outcomes = {s: Counter() for s in RECORD}
     changes = []
     shared = []
+    reasons = {}
     lines = [["Group", "NumPy", "Port", "Test ID", "Port ID if different"]]
     for group, left in a.items():
         right = b[group]
@@ -217,6 +218,7 @@ def pair(z, prefix, item, pkg):
                 changes.append(change)
             if before == after == "failed":
                 shared.append(ident)
+                reasons[ident] = {"wheel": why, "port": detail}
             outcomes["reference"][before] += 1
             outcomes["port"][after] += 1
             lines.append([group, before, after, ident, target if labels else ""])
@@ -227,8 +229,8 @@ def pair(z, prefix, item, pkg):
     dump(f"tests/{sha}.tsv", t)
     summary = dict(item, package=pkg, trial=prefix.rstrip("/"), environment=env, outcomes=outcomes,
                    reference_sha256=old, port_sha256=new, table_sha256=sha, changes=changes,
-                   shared_failures=shared, targets=targets(item, pkg))
-    tag = f"{item['id']}/{pkg}/" + prefix
+                   shared_failures=shared, shared_reasons=reasons, targets=targets(item, pkg))
+    tag = f"{item['id']}/{pkg}/" + ("whole/" if item.get("additional") else "") + prefix
     dump(f"pairs/{tag}outcomes.json", summary)
     before, after = (sum(outcomes[s][k] for k in POSITIVE) for s in RECORD)
     unequal = sum(c["reference"] != c["port"] for c in changes)
@@ -253,11 +255,22 @@ def suites(item, desc, files):
                     yield pair(z, f"trial-{num}/", item, pkg)
             else:
                 yield pair(z, "", item, pkg)
+    if item.get("also_pandas"):
+        with fetch(desc, files, "session-pandas") as z:
+            yield pair(z, "", dict(item, single=True, additional=True), "pandas")
+    else:
+        assert all(f["name"] != "session-pandas" for f in files)
+
 
 def interop(n, desc, files):
     with fetch(desc, files, "downstream-interop") as z:
         record = json.loads(z.read("comparison.json"))
         image = z.read("figure.png")
+        if "installed/comparison.json" in z.namelist():
+            assert z.read("installed/comparison.json") == z.read("comparison.json")
+            assert z.read("installed/figure.png") == image
+            desc["clean_installation_checked"] = True
+            dump(f"interop/{n}/installed/comparison.json", record)
     assert record.keys() == {
         "/".join((side, *order)) for side in RECORD
         for order in itertools.permutations(["scipy", "pandas", "matplotlib"])
@@ -392,7 +405,8 @@ def replay(desc, files):
         recalculated = json.loads((directory / "summary.json").read_bytes())
         for k in ("count", "coverage", "topics", "totals"):
             assert recalculated[k] == summary[k]
-        assert gzip.open(directory / "differences.jsonl.gz").read() == rows
+        with gzip.open(directory / "differences.jsonl.gz") as stream:
+            assert stream.read() == rows
         dump(f"replay/{label}.json", summary)
         dump(f"replay/{label}.jsonl", rows)
         comparisons[label] = dict(full_differences(
@@ -432,6 +446,31 @@ def validate():
             numpy_suites(desc, files, workflow)
         if item.get("joint"):
             interop(n, desc, files)
+            if item.get("clean"):
+                assert desc["clean_installation_checked"]
+        if workflow == "controls":
+            with fetch(desc, files, "wheel-control") as z:
+                original = json.loads(z.read("baseline.json"))
+                assert original["repetitions"] == 8
+                statuses = defaultdict(list)
+                groups = []
+                for trial in range(1, 9):
+                    name = f"trial-{trial}/reference/matplotlib.tests.test_backends_interactive.json"
+                    group = json.loads(z.read(name))
+                    assert group["environment"] == original["environment"]
+                    assert group["environment"]["packages"]["numpy"] == "2.5.3"
+                    assert group["environment"]["packages"]["matplotlib"] == "3.11.2"
+                    assert group["numpy_sha256"] == original["numpy_sha256"]
+                    assert group["implementation"] == "reference" and group["attempts"] == 1
+                    groups.append(group["tests"])
+                for ident in set().union(*groups):
+                    statuses[ident] = [g.get(ident, ["missing"])[0] for g in groups]
+                for key, entries in original["changes_and_signal_test"].items():
+                    assert statuses[key] == entries
+                assert all(ident in original["changes_and_signal_test"] for ident, statuses_ in statuses.items()
+                           if len(set(statuses_)) > 1)
+                dump(f"control/{n}/summary.json", original)
+                dump(f"control/{n}/trials.json", groups)
         if workflow == "replay":
             replay(desc, files)
         dump("workflows.json", runs)
@@ -502,7 +541,10 @@ successes (XPASS). A changed skip or expected failure also counts as a differenc
         losses = sum(c["lost_pass"] for c in item["changes"])
         shared = len(item["shared_failures"])
         renamed = len(item["changes"]) - delta
-        path = f"pairs/{n}/{pkg}/" + (tag + "/" if tag else "") + "outcomes.json"
+        subfolder = "whole/" if item.get("additional") else ""
+        path = f"pairs/{n}/{pkg}/" + subfolder + (tag + "/" if tag else "") + "outcomes.json"
+        if item.get("additional"):
+            name += " (whole session)"
         results = link(path, "JSON") + " · " + link("tests/" + item["table_sha256"] + ".tsv", "TSV")
         short = html.escape(name) + (" " + tag if tag else "")
         def warn(k):
@@ -530,6 +572,9 @@ successes (XPASS). A changed skip or expected failure also counts as a differenc
             add("<li><code>" + html.escape(ident) + f"</code> · {a} → {b}<br>"
                 + " · ".join(refs) + "</li>")
         add("</ul></article>")
+    add("<p>One session can collect more tests. In pandas, collecting the extension tests "
+        "registers three more parameters for a DataFrame test. Each affected row counts only "
+        "what pytest collected in that run. Do not add the rows together.</p>")
     add("<p>Open a JSON report to see hashes, package versions, targets, both outcome counts, "
         "every shared failure and each discrepancy. Each TSV links the two outcomes by original "
         "test ID. An ID shift records a single floating-point parameter one representable "
@@ -541,6 +586,20 @@ successes (XPASS). A changed skip or expected failure also counts as a differenc
     for n, lines in summaries.items():
         print(f"::notice title={n}::" + " | ".join(lines))
 
+    controls = sorted((RESULT / "control").glob("*/summary.json"))
+    if controls:
+        add("<h2>NumPy wheel against itself</h2><p>The original interactive backend test file "
+            "ran eight times in separate processes with only the original NumPy wheel. "
+            "This is a reproducibility control. It does not replace any package result.</p>")
+        for path in controls:
+            data = json.loads(path.read_bytes())
+            env = data["environment"]
+            title = "Python " + env["python"].split()[0] + " · " + env["platform"]
+            add("<p>" + link(path.relative_to(RESULT), title) + " · "
+                + link(path.with_name("trials.json").relative_to(RESULT), "All eight trials") + "</p><ul>")
+            for ident, statuses in data["changes_and_signal_test"].items():
+                add("<li>" + html.escape(ident) + "<br>" + " · ".join(statuses) + "</li>")
+            add("</ul>")
     manifests = sorted((RESULT / "interop").glob("*/comparison.json"))
     if manifests:
         add("<h2>The packages used together</h2><p>Each run compares pandas interpolation, "
