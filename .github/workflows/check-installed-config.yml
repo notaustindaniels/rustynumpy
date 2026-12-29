@@ -1,0 +1,89 @@
+name: Build an extension in two languages and check the bounded integer declarations with Cython
+
+on:
+  push:
+    branches: [capi/verification]
+    paths:
+      - .github/workflows/check-installed-config.yml
+      - tools/check-config/wheel_headers.*
+      - tools/check-config/cython_headers.py
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: ${{ matrix.system }}
+    timeout-minutes: 22
+    defaults:
+      run:
+        shell: bash
+        working-directory: code
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          - {system: windows-latest, python: "3.13"}
+          - {system: ubuntu-24.04, python: "3.13"}
+          - {system: macos-latest, python: "3.13"}
+          - {system: ubuntu-24.04-arm, python: "3.13"}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          path: diagnostic
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          path: code
+          ref: 1c37e3e1bf6bb0644155e98e1c656a16fb0aec9e
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Generate headers for the unmodified import name on this platform
+        run: |
+          unset PYTHONPATH
+          git rev-parse HEAD
+          python -m pip install --only-binary=:all: numpy==2.5.3 setuptools wheel cython ruff
+          cp ../diagnostic/tools/check-config/vendor_numpy.py tools/vendor_numpy.py
+          python tools/vendor_numpy.py
+          python - <<'PY'
+          from pathlib import Path
+          import numpy as np
+          for name in (Path("python/rustynumpy/random/_bounded_integers.pxd"),Path(np.__file__).resolve().parent/"random/_bounded_integers.pxd"):
+              data=name.read_bytes()
+              print(name, len(data), data.count(b"\r\n"), data.count(b"\r\r\n"),repr(data[:195]),repr(data[-162:]))
+          PY
+          git diff --name-only
+          git diff --stat
+          git diff -- python/rustynumpy/random/_bounded_integers.pxd | head -n 125
+          git diff --check
+          git diff --exit-code -- python/rustynumpy/random/_bounded_integers.pxd python/rustynumpy/_core/include/numpy/__multiarray_api.h python/rustynumpy/_core/include/numpy/__ufunc_api.h
+          python tools/vendor_numpy.py --check
+          python tools/vendor_numpy.py --package numpy --output build/port/numpy
+          cmp python/rustynumpy/_core/include/numpy/_numpyconfig.h build/port/numpy/_core/include/numpy/_numpyconfig.h
+          python - <<'PY'
+          import pathlib
+          import json
+          import hashlib
+          header = pathlib.Path("python/rustynumpy/_core/include/numpy/_numpyconfig.h").read_bytes()
+          print("GENERATED", json.dumps(header.decode("utf8")))
+          print("DIGEST", hashlib.sha256(header).hexdigest())
+          PY
+          git hash-object python/rustynumpy/_core/include/numpy/_numpyconfig.h
+          git hash-object tools/vendor_numpy.py
+      - name: Import both capsule tables and compare Cython declared records
+        run: |
+          unset PYTHONPATH
+          ruff check ../diagnostic/tools/check-config/wheel_headers.py
+          ruff format ../diagnostic/tools/check-config/wheel_headers.py
+          git -C ../diagnostic diff -- tools/check-config/wheel_headers.py
+          python -u ../diagnostic/tools/check-config/cython_headers.py build/consumer-checks build/port
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ !cancelled() }}
+        with:
+          name: bounded-${{ matrix.system }}
+          path: code/build/consumer-checks
+          retention-days: 7
+          if-no-files-found: error
