@@ -8,6 +8,7 @@ on:
       - tools/verify_results.py
       - tools/verification.json
       - tools/collection_details.py
+      - tools/describe_replay.py
 
 permissions:
   actions: read

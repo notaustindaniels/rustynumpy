@@ -24,6 +24,7 @@ from functools import cache
 from pathlib import Path
 
 import replay_golden as golden
+from describe_replay import classify
 
 SOURCE = Path(__file__).resolve().parents[1]
 PLAN = json.loads((SOURCE / "tools/verification.json").read_text())
@@ -377,7 +378,7 @@ def full_differences(source, directory, rows):
             op, changes = wanted[i]
             assert op == before["op"] and golden.fields(before, after) == changes
             yield (topic, i), [op, ",".join(changes), digest(golden.dump(before).encode()),
-                               digest(golden.dump(after).encode())]
+                               digest(golden.dump(after).encode()), *classify(before, after, changes)]
 
 
 def replay(desc, files):
@@ -413,14 +414,30 @@ def replay(desc, files):
             source, directory, [json.loads(s) for s in rows.splitlines()]))
         assert len(comparisons[label]) == summary["totals"]["different"]
     lines = [["Topic", "Row", "Op", "Fields", "Recording SHA256", "Port SHA256", "Wheel SHA256"]]
+    details = [["Topic", "Row", "Op", "Implementation", "Kinds", "Max absolute", "Max scaled"]]
+    totals = defaultdict(Counter)
     for key in sorted(set().union(*comparisons.values())):
         info = comparisons["port"].get(key) or comparisons["wheel"][key]
-        for subset in comparisons.values():
-            assert key not in subset or subset[key][2] == info[2]
+        for label, subset in comparisons.items():
+            if key not in subset:
+                continue
+            assert subset[key][2] == info[2]
+            fields = subset[key]
+            details.append([*key, fields[0], label, *fields[4:]])
+            if label == "port":
+                category = fields[4]
+                if fields[6] is not None and fields[6] > 1e-5:
+                    category += " (>1e-5 scaled)"
+                totals[key[0]][category] += 1
         lines.append([*key, *info[:3], *(
-            subset[key][-1] if key in subset else info[2] for subset in comparisons.values()
+            subset[key][3] if key in subset else info[2] for subset in comparisons.values()
         )])
     dump("replay/ordinary.tsv", tsv(lines))
+    dump("replay/descriptions.tsv", tsv(details))
+    dump("replay/topics.json", totals)
+    for topic, stats in totals.items():
+        print("replay", topic, dict(stats))
+    print("replay across topics", sum(totals.values(), Counter()))
     print("Identical complete changes to recorded calls", sum(x[-1] == x[-2] for x in lines[1:]))
 
 
@@ -448,6 +465,16 @@ def validate():
             interop(n, desc, files)
             if item.get("clean"):
                 assert desc["clean_installation_checked"]
+        if item.get("slots"):
+            with fetch(desc, files, "slot-reads") as z:
+                raw = z.read("reference.csv")
+                assert z.read("port.csv") == raw
+                functions = list(csv.DictReader(io.StringIO(raw.decode())))
+                assert Counter(r["Table"] for r in functions) == {"Array": 259, "UFunc": 43}
+                assert len({(r["Table"], r["Index"]) for r in functions}) == 302
+                assert all(int(r["Reads"]) > 0 for r in functions)
+                desc["slot_reads"] = sum(int(r["Reads"]) for r in functions)
+                dump(f"slots/{n}.csv", raw)
         if workflow == "controls":
             with fetch(desc, files, "wheel-control") as z:
                 original = json.loads(z.read("baseline.json"))
@@ -608,6 +635,15 @@ successes (XPASS). A changed skip or expected failure also counts as a differenc
         add(f'<img src="interop/{manifests[0].parent.name}/figure.png" alt="Interpolated values and frequency spectrum">')
         add("<p>" + " · ".join(link(p.relative_to(RESULT), p.parent.name) for p in manifests) + "</p>")
 
+    slot_tables = sorted((RESULT / "slots").glob("*.csv"))
+    if slot_tables:
+        add("<h2>Native function tables</h2>")
+        for path in slot_tables:
+            n = int(path.stem)
+            add("<p>" + link(path.relative_to(RESULT), f"Run {n}") + " · "
+                + str(runs[n]["slot_reads"]) + " table reads per build. The consumer reached all "
+                "259 array and 43 ufunc function slots. Counting addresses supplements the separate "
+                "checks for numerical results, layouts and reference ownership.</p>")
     checks = sorted((RESULT / "numpy").glob("*.json"))
     if checks:
         add("<h2>NumPy’s own tests</h2><p>Ordinary passes use the denominator in the NumPy report. "
@@ -634,7 +670,13 @@ successes (XPASS). A changed skip or expected failure also counts as a differenc
                          *(f"{values[k]:,}" for k in ("match","different","kernel_match","kernel_difference")),
                          link(f"replay/{title}.jsonl", "JSONL")])
         table(["Run", "Same calls", "Changed calls", "Same kernels", "Changed kernels", "Differences"], rows)
-        add("<p>" + link("replay/ordinary.tsv", "Hashes of complete records for every changed ordinary call") + "</p>")
+        add("<p>" + link("replay/ordinary.tsv", "Hashes of all changed ordinary calls")
+            + " · " + link("replay/descriptions.tsv", "Field differences by call")
+            + " · " + link("replay/topics.json", "By topic")
+            + "</p><p>Finite floating-point component differences include the maximum absolute "
+            "difference and the maximum difference scaled by the larger magnitude or one, whichever "
+            "is greater. The 1e-5 marker helps locate cases for inspection. All byte differences "
+            "still count, including changes to the sign of zero.</p>")
     add('<h2>Workflow outcomes</h2><p>The verification job checks the evidence. '
         'Its own status is independent of these results.</p>')
     table(["Workflow","Run","Revision","Result"], [
