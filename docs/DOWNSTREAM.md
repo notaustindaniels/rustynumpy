@@ -121,9 +121,10 @@ each with **only the NumPy wheel**. The signal case had
 [eight XFAILs on CPython 3.13.17](https://github.com/notaustindaniels/rustynumpy/actions/runs/52424353975/job/162167989602)
 and [eight XPASSes on CPython 3.13.18](https://github.com/notaustindaniels/rustynumpy/actions/runs/52424634073/job/162168934126).
 These runs used different hosts. They show both outcomes with the wheel
-alone and do not establish a cause. The separate collection checks in
-those workflows flagged the one-step change in a SciPy parameter ID
-described above.
+alone and do not establish a cause. In the same workflows, separate
+checks flagged formatting and shell lint issues in the first run and
+the one-step change in a SciPy parameter ID in the second. Both
+diagnostics were subsequently [checked again](https://github.com/notaustindaniels/rustynumpy/actions/runs/52433615302).
 
 ## Try the three packages without a NumPy wheel
 

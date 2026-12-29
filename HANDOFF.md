@@ -304,6 +304,13 @@ below. The cached ufunc correction on `b445752` is recorded separately.
   a SciPy XPASS. Retain the [individual outcomes](docs/DOWNSTREAM.md#additional-hosted-mac-comparisons)
   and compare the full installed wheels on fresh standard runners.
 
+* The replay also reached the private `_umath_linalg.lstsq` directly with
+  no right-hand sides. The [wheel comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52434893205)
+  found 72 differences in that private call on each Linux host. All 432
+  public least-squares cases matched on each. Keep the private failure
+  path for nonzero matrices separate from the public Python wrapper
+  and from the general Rust solver. The wrapper supplies a spare column.
+
 ## What is next
 
 1. **Keep the Rust C interface compatible with NumPy 2.5.3.** Exercise the

@@ -2,6 +2,7 @@
 
 use super::layout::{Layout, identity, sum_of_squares, value};
 use super::{elements, for_each, have_memory, signal_failure};
+use crate::lapack::gesdd::max_abs;
 use crate::lapack::{SvdVectors, gelsd, gesdd};
 use crate::scalar::Scalar;
 use crate::view::Mat;
@@ -154,7 +155,12 @@ pub unsafe fn lstsq<T: Scalar>(args: &[*mut u8], dims: &[isize], steps: &[isize]
                 a_in.read(p[0], a);
                 b_in.read(p[1], b);
                 let rank = p[5] as *mut c_int;
-                if let Ok(r) = gelsd(a, b, &mut s, value(p[2])) {
+                // xGELSD returns early for an empty or all-zero matrix. Otherwise
+                // xLALSD requires at least one right-hand side. Only a direct call
+                // of this gufunc can get here with none. The public Python wrapper
+                // supplies a temporary column and removes it from the result.
+                let valid = nrhs != 0 || k == 0 || max_abs(a) == T::Real::ZERO;
+                if valid && let Ok(r) = gelsd(a, b, &mut s, value(p[2])) {
                     x_out.write(p[3], b);
                     *rank = r as c_int;
                     s_out.write_slice(p[6], &s);

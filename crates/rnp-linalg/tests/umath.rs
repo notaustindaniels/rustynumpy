@@ -241,6 +241,36 @@ fn least_squares_without_rows() {
 }
 
 #[test]
+fn least_squares_without_right_hand_sides() {
+    // The middle matrix returns early, even between two failures.
+    let mut a = [[1.0f64, 0.0, 0.0, 1.0], [0.0; 4], [1.0; 4]];
+    let mut cut = 1e-15f64;
+    let mut rank = [-77i32; 3];
+    let mut s = [[-77.0f64; 2]; 3];
+    let mut unused = -77.0f64;
+    let empty = (&raw mut unused).cast::<u8>();
+    let args = [
+        a.as_mut_ptr().cast(),
+        empty,
+        (&raw mut cut).cast(),
+        empty,
+        empty,
+        rank.as_mut_ptr().cast(),
+        s.as_mut_ptr().cast(),
+    ];
+    let steps = [32, 0, 0, 0, 0, 4, 16, 16, 8, 0, 8, 0, 8, 8, 8];
+    fpstatus::clear();
+    // SAFETY: three 2-by-2 matrices, one shared cutoff, and matching
+    // outputs. The right-hand sides, solutions and residuals have no entries.
+    unsafe { rnp_linalg::umath::lstsq::<f64>(&args, &[3, 2, 2, 0, 2], &steps) };
+    assert_eq!(fpstatus::take(), FpFlags::INVALID);
+    assert_eq!(rank, [-1, 0, -1]);
+    assert!(s[0].iter().chain(&s[2]).all(|v| v.is_nan()));
+    assert_eq!(s[1], [0.0; 2]);
+    assert_eq!(unused, -77.0);
+}
+
+#[test]
 fn too_large_for_memory() {
     // The outputs stay as they are, and nothing is read.
     let n = 1usize << 40;
