@@ -63,7 +63,9 @@ def api(path, *, binary=False):
     endpoint = f"repos/{SLUG}/actions/{path}"
     for attempt in range(4):
         try:
-            data = subprocess.check_output(["gh", "api", endpoint], timeout=180)
+            # Logs can contain Rust compiler colors. Consume them in memory only.
+            options = ["--allow-escape-sequences"] if binary and path.endswith("/logs") else []
+            data = subprocess.check_output(["gh", "api", *options, endpoint], timeout=180)
             return data if binary else json.loads(data)
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
             if attempt == 3:
