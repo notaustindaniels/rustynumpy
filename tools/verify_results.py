@@ -112,6 +112,15 @@ def info(item):
         workflow = subprocess.check_output(["git","show",checked+":"+run["path"]], text=True)
         assert "          ref: " + CODE + "\n          path: code\n" in workflow
         checked = CODE
+    if item["workflow"] == "wheel-consumers":
+        assert checked == item["revision"] and run["head_branch"] == "capi/verification"
+        workflow = subprocess.check_output(["git","show",checked+":"+run["path"]],text=True)
+        assert "run-id: "+str(item["packages_id"])+"\n" in workflow
+        assert CODE in workflow
+        original = api("runs/"+str(item["packages_id"]))
+        assert original["head_sha"]==CODE and original["conclusion"]=="success"
+        assert original["path"]==".github/workflows/release.yml"
+        checked = CODE
     assert sources(checked) == sources(CODE), n
     jobs = api(f"runs/{n}/jobs?per_page=100")
     assert jobs["total_count"] == len(jobs["jobs"])
@@ -1010,7 +1019,7 @@ def direct_signal(z, desc, item):
         dump(f"controls/{mode}/details.json", {"summary":summary,"varied":varying,
               "details":facts,"wheel":wheel,"environment":env,
               "identities":{k:sorted(v) for k,v in identities.items()}})
-    # The original reporter failed while splitting paths in an inherited test.
+    # The original reporter split on a source path printed after the test ID.
     # Keep the run red and reconstruct every verdict from its XML and console text.
     assert desc["conclusion"] == "failure"
     desc["comparison_rebuilt_from_xml_and_console"] = True
@@ -1208,6 +1217,29 @@ def built_packages(n, desc, files):
     print("Matching package hashes",n,len(hashes))
 
 
+def wheel_consumers(n, desc, files):
+    assert desc["conclusion"] == "success"
+    assert len(desc["jobs"]) == 4
+    sources = []
+    for system in ("ubuntu-24.04","ubuntu-24.04-arm","macos-latest","windows-latest"):
+        name = f"consumers ({system})"
+        output = completed_log(desc,name)
+        assert "Finished without an upstream NumPy installation" in output
+        assert "Native C and Cython callers matched 2560 draws on five bit generators" in output
+        with fetch(desc,files,"native-consumers-"+system) as z:
+            result = json.loads(z.read("native.json"))
+        assert result["draws"]==2560 and result["runtime"]=="2.5.3"
+        assert result["cpython"].startswith("3.13.")
+        assert result["array"] == [[2*(7*i+j)+1 for j in (6,4,2,0)] for i in (3,2,1,0)]
+        if system != "windows-latest":
+            assert result["fortran"]
+            assert "Compiled f2py extension matched the C extension on a strided input" in output
+        dump(f"consumers/{system}.json",result)
+        sources.append([system,result["cpython"],result["draws"],"yes" if "fortran" in result else "—"])
+    desc["installed_consumer_results"] = sources
+    print("Compiled against the four standalone wheels",n,sources)
+
+
 def validate():
     assert __debug__
     TEMP.mkdir(exist_ok=True)
@@ -1252,6 +1284,8 @@ def validate():
                 assert desc["conclusion"] == "failure"
         if workflow == "ci":
             ci_counts(n,desc)
+        if workflow == "wheel-consumers":
+            wheel_consumers(n,desc,files)
         if workflow == "release":
             built_packages(n,desc,files)
         if item.get("numpy"):
@@ -1456,7 +1490,7 @@ successes (XPASS). A changed skip or expected failure also counts as a differenc
     controls = sorted((RESULT / "control").glob("*/summary.json"))
     if controls:
         if any(v.get('comparison_rebuilt_from_xml_and_console') for v in runs.values()):
-            add('<p>The first CLI reporter failed on a path containing two copies of the site-packages prefix. Its workflow remains marked failed. We reconstructed each result from the 18 original unmodified pytest logs and checked it against the matching JUnit XML and process exit status.</p>')
+            add('<p>The first CLI reporter failed on a source path appended to the test ID. Its workflow remains marked failed. We reconstructed each result from the 18 original unmodified pytest logs and checked it against the matching JUnit XML and process exit status.</p>')
         add("<h2>NumPy wheel against itself</h2><p>The original interactive backend test file "
             "ran eight times in separate processes with only the original NumPy wheel. "
             "This is a reproducibility control. It does not replace any package result.</p>")
@@ -1491,6 +1525,16 @@ successes (XPASS). A changed skip or expected failure also counts as a differenc
             add("<h2>Package checks</h2><p>All 12 wheels, the source archive and 10 crates "
                 "matched the SHA-256 values in the " + link(r["html_url"],"inspection job")
                 + ". " + link(f"builds/{n}.tsv","Files and hashes") + "</p>")
+    for n,r in runs.items():
+        if "installed_consumer_results" in r:
+            add("<h2>Using the installed rustynumpy wheels</h2><p>These are separate "
+                "from the builds installed as numpy. Each environment installed a "
+                "wheel from the package checks without upstream NumPy. The external "
+                "modules used both capsules, a typed strided array, two static "
+                "archives and five bit generators. " + link(r["html_url"],"Build logs") + "</p>")
+            table(["Runner","CPython","C and Cython draws","Fortran","Result"],[
+                [sysname,py,draws,fort,link("consumers/"+sysname+".json","JSON")]
+                for sysname,py,draws,fort in r["installed_consumer_results"]])
     slot_tables = sorted((RESULT / "slots").glob("*.csv"))
     if slot_tables:
         add("<h2>Native function tables</h2>")
