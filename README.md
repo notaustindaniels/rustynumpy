@@ -1,12 +1,12 @@
 # rustynumpy
 
-**This port is unfinished.** For SciPy, pandas and matplotlib,
-[build it as `numpy`](docs/DOWNSTREAM.md#try-the-three-packages-without-a-numpy-wheel).
-The unmodified PyPI wheels matched their NumPy 2.5.3 test outcomes on
-a local Apple M1 and on Linux x86-64 and Arm64. [Additional hosted Mac
-checks](docs/DOWNSTREAM.md#additional-hosted-mac-comparisons) found two
-differences. Installing `rustynumpy` under its own name leaves the three
-packages using their existing NumPy installation.
+**This port is unfinished.** The [build installed as `numpy`](docs/DOWNSTREAM.md#try-the-three-packages-without-a-numpy-wheel)
+runs unmodified SciPy, pandas and matplotlib wheels. The
+[comparison with NumPy 2.5.3](docs/DOWNSTREAM.md#measured-compatibility)
+shows which tests passed with each build. Two [Apple Silicon checks](docs/DOWNSTREAM.md#additional-hosted-mac-comparisons)
+can still change between expected failure and unexpected pass.
+Installing `rustynumpy` under its own name leaves the three packages
+using their existing NumPy installation.
 
 rustynumpy runs [NumPy](https://numpy.org)'s Python files on a Rust implementation
 of its compiled core. The same engine is available as a library for Rust programs.

@@ -89,7 +89,13 @@ differed on 12,281 of 855,978 recordings and the NumPy wheel on 259.
 | NumPy 2.5.3 | 713,702 | 243 | 142,017 | 16 | 662 |
 
 On the [earlier Intel AVX-512 run](https://github.com/notaustindaniels/rustynumpy/actions/runs/52443043424)
-the counts for the port were the same. The NumPy wheel there matched
+the counts for the port were the same. An [independent check of both runs](https://github.com/notaustindaniels/rustynumpy/actions/runs/52468547819)
+compared the serialized output of every matched ordinary call and
+every kernel row. No port results changed. The wheel produced the
+same ordinary outputs on both CPUs. All 16 kernel changes were in
+LAPACK, including six large factorizations, five general eigenvalue
+problems, three singular value decompositions, a Hessenberg reduction
+and a symmetric eigenvalue problem. The wheel on the Intel host matched
 all 142,033 kernel records. The strict replay compares with the original
 recordings. The [downstream suites](DOWNSTREAM.md#measured-compatibility)
 compare directly with an installation of the wheel on the same host.
