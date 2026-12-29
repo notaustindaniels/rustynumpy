@@ -1,4 +1,4 @@
-name: Check small complex products and an unchanged SciPy solver on Apple silicon
+name: Check portable Rust and Apple Silicon Python products separately
 
 on:
   push:
@@ -6,8 +6,8 @@ on:
     paths:
       - .github/workflows/apple-products.yml
       - tools/apple_grid.py
-      - candidate/apple.rs
-      - candidate/mod.rs
+      - candidate/engine/**
+      - tools/check_inner.py
 
 permissions:
   contents: read
@@ -31,7 +31,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          ref: 92ace95e3c2ca195c0234e9a67fe1c9e2e761b19
+          ref: 996059ec9a98ed9395724f088d257a82b84696f8
           path: code
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
@@ -40,21 +40,14 @@ jobs:
         working-directory: code
         run: |
           rustup toolchain install stable --profile minimal --component rustfmt,clippy
-          for f in apple.rs mod.rs; do
-            target=crates/rustynumpy-core/src/loops/matmul/$f
-            cp ../diagnostic/candidate/$f "$target"
-            rustfmt +stable --edition 2024 --config skip_children=true "$target"
-            echo "#begin $f"
-            cat "$target"
-            echo "#end $f"
-            git hash-object "$target"
-          done
+          cp -R ../diagnostic/candidate/engine/crates/. crates/
+          git diff --stat
           cargo +stable fmt --all --check
-      - name: Check candidate tests and warnings
+      - name: Test all Rust code with the existing platform-independent expectations
         working-directory: code
         run: |
+          cargo +stable test --workspace --exclude rustynumpy-python --no-fail-fast
           cargo +stable clippy -p rustynumpy-core --all-targets -- -D warnings
-          cargo +stable test -p rustynumpy-core --lib loops::matmul::apple
       - name: Install two unmodified NumPy wheels and a separate Rust build
         id: install
         working-directory: code
@@ -84,6 +77,14 @@ jobs:
           done
           diff -u build/reports/left.txt build/reports/right.txt
           diff -u build/reports/left.txt build/reports/port.txt
+      - name: Compare masked and ordinary inner plus 54000 nonfinite input configurations
+        working-directory: code
+        run: |
+          for env in left port; do
+            "build/$env/bin/python" -I -B -u ../diagnostic/tools/check_inner.py >"build/reports/$env.inner"
+            head -n 8 "build/reports/$env.inner"
+          done
+          diff -u build/reports/left.inner build/reports/port.inner
       - name: Compare the complete ARPACK file and study the start vector separately
         working-directory: code
         run: |
