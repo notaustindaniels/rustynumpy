@@ -1713,7 +1713,22 @@ def validate():
     if "native" in PLAN:
         native_random(PLAN["native"]["random"])
         native_products(PLAN["native"]["products"])
-    compare_installations(records)
+    # The isolated-installation report precedes the grouped runs on this revision.
+    # Require every installed wheel, exact job status and both complete environments.
+    assert old is not None and len(runs) in (1,2)
+    combos=set(itertools.product(("ubuntu-24.04","ubuntu-24.04-arm","macos-latest"),("matplotlib","scipy","pandas")))
+    assert all(r["workflow"]=="installed" for r in records)
+    for key,desc in runs.items():
+        group=[r for r in records if r["id"]==key]
+        assert len(group)==len(combos)==len(desc["jobs"])==len(desc["archives"])==9
+        assert {(r["system"],r["package"]) for r in group}==combos
+        for row in group:
+            job,=[j for j in desc["jobs"] if j["name"]=="Installed "+row["package"]+" on "+row["system"]]
+            different=any(x["reference"]!=x["port"] for x in row["changes"])
+            assert job["conclusion"]==("failure" if different else "success")
+            assert job["failed_steps"]==(["Check every outcome against the original wheel"] if different else [])
+            assert "earlier" in row
+        print("Installed job and artifact identities",key,len(group))
     compare_history(records, old)
     if old is not None:
         old.close()
@@ -1961,7 +1976,7 @@ successes (XPASS). A changed skip or expected failure also counts as a differenc
             "errors for linear systems. See "
             + link(f"{BASE}/blob/{os.environ['GITHUB_SHA']}/tools/inspect_residuals.py", "the formulas")
             + ". These diagnostics never change an outcome.</p>")
-    if any(r["workflow"] == "installed" for r in records):
+    if (RESULT / "discovery/totals.tsv").is_file():
         add("<h2>Test discovery</h2><p>" + link("discovery/totals.tsv", "Counts by host and mode")
             + " · " + link("discovery/changes.tsv", "All raw test ID and outcome changes")
             + "</p><p>These tables compare each implementation with itself when tests are found "
