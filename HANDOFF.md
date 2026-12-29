@@ -26,6 +26,19 @@ Do not modify or skip tests to improve the comparison.
 | `crates/rustynumpy` | the safe library for Rust |
 | `tools`, `tests` | NumPy's test suite, comparisons with the real NumPy, speed, programs that try to crash the extension |
 
+**Current build.** [`0572c3d`](https://github.com/notaustindaniels/rustynumpy/tree/0572c3d)
+includes the complex product, magnitude and private least-squares fixes
+from the replay. Track its [direct installations](https://github.com/notaustindaniels/rustynumpy/actions/runs/52437224482),
+[Linux x86-64](https://github.com/notaustindaniels/rustynumpy/actions/runs/52437236277),
+[Linux Arm64](https://github.com/notaustindaniels/rustynumpy/actions/runs/52437239521)
+and [hosted Mac](https://github.com/notaustindaniels/rustynumpy/actions/runs/52437243151)
+comparisons separately from the measurements below. Also check
+[CI](https://github.com/notaustindaniels/rustynumpy/actions/runs/52437217549),
+[other systems](https://github.com/notaustindaniels/rustynumpy/actions/runs/52437246560),
+[packages](https://github.com/notaustindaniels/rustynumpy/actions/runs/52437250356)
+and [replay](https://github.com/notaustindaniels/rustynumpy/actions/runs/52437221015).
+Keep the local M1 free of work.
+
 **Compiled wheels.** With the Rust implementation at `fb274c2` installed as
 `numpy`, unmodified SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2 matched
 the NumPy 2.5.3 wheel on this M1 (300,475 passes), Linux x86-64 (298,830)
@@ -156,7 +169,7 @@ See [the replay guide](docs/REPLAY.md).
 The [implementation log](https://github.com/notaustindaniels/rustynumpy/blob/a5fc6a7/HANDOFF.md#c-interface-checkpoints)
 has intermediate measurements and failed approaches. The results above
 are for the same Rust code as the grouped and single-session comparisons
-below. The cached ufunc correction on `b445752` is recorded separately.
+below. The corrections from `b445752` to `0572c3d` are recorded separately.
 
 * The implementation lives in `crates/rustynumpy-python/src/capi.rs` and
   `src/capi/` in that crate. The NumPy 2.5.3 capsule layouts include all 346
@@ -327,6 +340,15 @@ below. The cached ufunc correction on `b445752` is recorded separately.
   agreed for v3 but exposed a payload difference at the baseline level.
   On x86 keep the normalized imaginary component for unordered comparisons.
   Recheck both floating types, signs, masks, views and tails at each level.
+
+* On `0572c3d` the [Linux x86-64](https://github.com/notaustindaniels/rustynumpy/actions/runs/52436796677/job/162209785891)
+  and [Arm64](https://github.com/notaustindaniels/rustynumpy/actions/runs/52436796677/job/162209785453)
+  probes agreed in all 1,008 cases per host. Each included 432 public
+  and 432 private least-squares calls, and 144 strided magnitude checks.
+  All 1,764 additional magnitude elements per configuration matched in
+  bytes and warnings at baseline, v3, v4 and on Arm64. See [numerical
+  checks](docs/REPLAY.md#additional-numerical-checks) for the high
+  precision analysis of condition numbers and the exceptional norm.
 
 ## What is next
 
