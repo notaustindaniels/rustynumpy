@@ -572,7 +572,11 @@ mod tests {
             (zero, zero, c64::ONE),
             (zero, c64::new(1.0, 2.0), c64::ZERO),
             (c64::new(3.0, 4.0), c64::new(2.0, 0.0), c64::new(-7.0, 24.0)),
-            (c64::new(2.0, 0.0), c64::new(-3.0, 0.0), c64::new(0.125, 0.0)),
+            (
+                c64::new(2.0, 0.0),
+                c64::new(-3.0, 0.0),
+                c64::new(0.125, 0.0),
+            ),
         ] {
             let (value, flags) = fpstatus::capture(|| msun::power(z, w));
             assert_eq!(value, expected);
