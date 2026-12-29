@@ -31,7 +31,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          ref: 406c57c363fe70655b0bfce2f4904f8d6f7b1dcf
+          ref: 92ace95e3c2ca195c0234e9a67fe1c9e2e761b19
           path: code
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
@@ -109,6 +109,14 @@ jobs:
             "build/$env/bin/python" -I -B -u ../diagnostic/tools/apple_grid.py "$env"
           done
           python -I -B -u ../diagnostic/tools/apple_grid.py compare
+      - name: Check 65536 solver seeds and 29952 exceptional products
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        working-directory: code
+        run: |
+          for env in left port; do
+            "build/$env/bin/python" -I -B -u ../diagnostic/tools/apple_strict.py "$env"
+          done
+          python -I -B -u ../diagnostic/tools/apple_strict.py compare
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         with:

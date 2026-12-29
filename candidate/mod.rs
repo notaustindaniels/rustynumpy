@@ -321,26 +321,18 @@ pub(crate) unsafe fn gemv<T: Scalar>(
     }
     // SAFETY: forwarded from the caller.
     unsafe {
+        #[cfg(all(target_arch = "aarch64", target_os = "macos"))]
+        if T::COMPLEX && (2..=32).contains(&m) && (2..=32).contains(&n)
+            && incx > 0 && incy > 0
+        {
+            return apple::product(
+                operand::<T>(a, rs, cs),
+                Operand::new(x.cast(), incx, 0),
+                y.cast(), incy, 0, m, n, 1,
+            );
+        }
         without_stray_flags::<T, _>(
             || {
-                #[cfg(all(target_arch = "aarch64", target_os = "macos"))]
-                if T::COMPLEX
-                    && (2..=32).contains(&m)
-                    && (2..=32).contains(&n)
-                    && incx > 0
-                    && incy > 0
-                {
-                    return apple::product(
-                        operand::<T>(a, rs, cs),
-                        Operand::new(x.cast(), incx, 0),
-                        y.cast(),
-                        incy,
-                        0,
-                        m,
-                        n,
-                        1,
-                    );
-                }
                 blas::gemv(
                     op,
                     rows,
@@ -380,18 +372,12 @@ pub(crate) unsafe fn gemm<T: Scalar>(
     let (rows, columns, terms) = (m as usize, p as usize, n as usize);
     // SAFETY: forwarded from the caller.
     unsafe {
+        #[cfg(all(target_arch = "aarch64", target_os = "macos"))]
+        if T::COMPLEX && !a.conj && !b.conj && [m, n, p].iter().all(|v| (2..=16).contains(v)) {
+            return apple::product(a, b, to, rsc, csc, m, n, p);
+        }
         without_stray_flags::<T, _>(
-            || {
-                #[cfg(all(target_arch = "aarch64", target_os = "macos"))]
-                if T::COMPLEX
-                    && !a.conj
-                    && !b.conj
-                    && [m, n, p].iter().all(|v| (2..=16).contains(v))
-                {
-                    return apple::product(a, b, to, rsc, csc, m, n, p);
-                }
-                blas::gemm(rows, columns, terms, one, a, b, zero, to, rsc, csc)
-            },
+            || blas::gemm(rows, columns, terms, one, a, b, zero, to, rsc, csc),
             |_| has_nan::<T>(c, rs, cs, m, p),
         )
     }

@@ -7,7 +7,7 @@
 //! input to iterative solvers, even when those terms are very small.
 
 use super::{Operand, Scalar};
-use crate::math::Float;
+use crate::math::{Float, fpstatus};
 
 #[derive(Default, Clone, Copy)]
 struct Parts<R> {
@@ -66,6 +66,9 @@ pub(super) unsafe fn product<T: Scalar>(
     p: isize,
 ) {
     debug_assert!(T::COMPLEX && !a.conj && !b.conj);
+    // Accelerate preserves the floating-point status of its caller.
+    // A flagged operation before this product must remain visible.
+    let before = fpstatus::get();
     let row_gemv = p == 1 && a.cs == 1;
     let single = size_of::<T::Real>() == 4;
     for i in 0..m {
@@ -75,7 +78,10 @@ pub(super) unsafe fn product<T: Scalar>(
                 unsafe {
                     let x = a.ptr.offset(i * a.rs + k * a.cs).read();
                     let y = b.ptr.offset(k * b.rs + j * b.cs).read();
-                    (x, y)
+                    // GEMV scales the right vector by the complex
+                    // coefficient 1+0i before the reduction. With an
+                    // infinite component this creates a NaN in the other.
+                    (x, if p == 1 { T::one() * y } else { y })
                 }
             };
             let mut sum = Parts::default();
@@ -116,6 +122,7 @@ pub(super) unsafe fn product<T: Scalar>(
             unsafe { c.offset(i * rs + j * cs).write(result) };
         }
     }
+    fpstatus::restore(before);
 }
 
 #[cfg(test)]
@@ -187,6 +194,24 @@ mod tests {
             };
             assert_eq!(rows(&a[..n], &x[..n], false), expected);
         }
+    }
+
+    #[test]
+    fn vector_scaling_and_exception_flags() {
+        use crate::math::fpstatus::FpFlags;
+        let x = [c64::new(f32::INFINITY, 1.0), c64::one()];
+        let y = [c64::new(2.0, 3.0), c64::one()];
+        let saved = fpstatus::take();
+        fpstatus::raise(FpFlags::DIVIDE_BY_ZERO);
+        let scaled = rows(&y, &x, false);
+        let unscaled = rows(&x, &y, true);
+        let raised = fpstatus::take();
+        fpstatus::restore(saved);
+        assert_eq!(raised, FpFlags::DIVIDE_BY_ZERO);
+        for v in scaled {
+            assert!(v.re.is_nan() && v.im.is_nan());
+        }
+        assert_eq!(unscaled, [c64::new(f32::INFINITY, f32::INFINITY); 3]);
     }
 
     #[test]
