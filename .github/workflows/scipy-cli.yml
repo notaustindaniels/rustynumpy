@@ -1,0 +1,76 @@
+name: Compare the complete SciPy suite in three environments on one Apple Silicon host
+
+on:
+  push:
+    branches: [capi/verification]
+    paths:
+      - .github/workflows/scipy-cli.yml
+      - tools/scipy_cli.py
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: macos-latest
+    timeout-minutes: 230
+    env:
+      QT_QPA_PLATFORM: offscreen
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+      VECLIB_MAXIMUM_THREADS: "1"
+      NUMEXPR_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          path: diagnostic
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: dff30919fb46a7addcd28214e0f4b690a3530487
+          path: code
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.13"
+      - name: Install two unmodified NumPy wheels and a separate Rust build
+        working-directory: code
+        run: |
+          unset PYTHONPATH RUSTYNUMPY_PYTHON
+          test "$(git rev-parse HEAD)" = "dff30919fb46a7addcd28214e0f4b690a3530487"
+          python -m venv build/installer
+          build/installer/bin/python -m pip install --only-binary=:all: uv==0.14.0
+          for env in left right port; do
+            build/installer/bin/uv venv --managed-python --python 3.13.18 --seed "build/$env"
+          done
+          rustup toolchain install stable --profile minimal
+          (
+            . build/port/bin/activate
+            site=$(python -I -c 'import sysconfig; print(sysconfig.get_path("platlib"))')
+            python tools/vendor_numpy.py --package numpy --output "$site/numpy"
+            python tools/dev.py build --profile release --features as-numpy --package-dir "$site/numpy"
+          )
+          mkdir build/reports
+          for env in left right port; do
+            exe="build/$env/bin/python"
+            "$exe" -m pip install --only-binary=:all: -r tests/capi/requirements.txt
+            "$exe" -m pip install --only-binary=:all: -r tests/capi/extra/scipy.txt
+            "$exe" -m pip check
+            "$exe" tools/downstream_data.py --cache build/fixtures
+            "$exe" -I -c "import numpy as np; print(np.__file__); assert hasattr(np, '__rustynumpy_version__') == ('$env' == 'port')"
+            "$exe" -m pip list --format=freeze | sort > "build/reports/$env.txt"
+          done
+          diff -u build/reports/left.txt build/reports/right.txt
+          diff -u build/reports/left.txt build/reports/port.txt
+      - name: Run the original SciPy suite with each pytest collection mode and compare every result
+        run: |
+          unset PYTHONPATH PYTEST_ADDOPTS PYTEST_PLUGINS MPLBACKEND
+          python -I -u diagnostic/tools/scipy_cli.py code code/build/reports "$RUNNER_TEMP"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ !cancelled() }}
+        with:
+          name: macos-scipy-cli
+          path: code/build/reports
+          retention-days: 7
+          if-no-files-found: error
