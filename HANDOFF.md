@@ -186,6 +186,8 @@ below. Later changes concern the comparison tool and documentation.
   M1 read all of them. The 942 reads per build, 15,872 native comparisons
   and the counts of C symbols in the two static libraries (70 and 194)
   agreed. A table read alone cannot prove correct behavior or ownership.
+  The consumer CI job also compares both instrumented CSVs on Linux
+  and keeps the full counts as `slot-reads`.
 * CPython's raw allocator backs PyDataMem and the default data and
   dimension caches. Do not mix the release paths for the public slots,
   custom handlers and external C allocations. Verify with tracemalloc,

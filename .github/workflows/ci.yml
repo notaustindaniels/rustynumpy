@@ -188,6 +188,20 @@ jobs:
           python tests/capi/layout.py build/port
           PYTHONMALLOC=debug python tests/capi/layout.py build/port
           python tests/capi/development.py build/port
+      - name: Check the slots read by the instrumented native consumer
+        run: |
+          mkdir build/slot-reads
+          python tests/capi/slot_reads.py --output build/slot-reads/reference.csv
+          PYTHONPATH="$PWD/build/port" python tests/capi/slot_reads.py --output build/slot-reads/port.csv
+          diff -u build/slot-reads/reference.csv build/slot-reads/port.csv
+      - name: Keep function names, positions and read counts
+        if: ${{ !cancelled() && hashFiles('build/slot-reads/*.csv') != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: slot-reads
+          path: build/slot-reads
+          retention-days: 1
+          if-no-files-found: error
       - name: Exercise unmodified downstream wheels on both NumPy and the port
         env:
           OPENBLAS_NUM_THREADS: "1"

@@ -35,8 +35,12 @@ The local M1 figures above cover the grouped run only.
 The three standard runs in the table had no ordinary failures on either build.
 With [extra dependencies](#more-optional-dependencies), one pandas
 NumExpr warning test and 11 matplotlib WebSocket tests failed on both
-builds on both Linux hosts. The optional engines and backends also
-enabled thousands of additional tests. An
+builds on both Linux hosts. The warning was about bitwise inversion
+of a boolean. In all 11 WebSocket cases the test constructed a Tornado
+handler without an `application` attribute. Both implementations raised
+the same AttributeError. The [comparison of the original reports](https://github.com/notaustindaniels/rustynumpy/actions/runs/52425300944/job/162171203639)
+retains the shared failure reasons and cross-session changes.
+The optional engines and backends enabled thousands of additional tests. An
 [extended Linux SciPy run in one session](https://github.com/notaustindaniels/rustynumpy/actions/runs/52229192486)
 matched all 88,049 passes from the grouped Linux x86-64 run.
 
@@ -285,6 +289,9 @@ reference wheel is still installed.
 python tests/capi/slot_reads.py --output build/reference-reads.csv
 PYTHONPATH="$PWD/build/port" python tests/capi/slot_reads.py --output build/port-reads.csv
 ```
+
+The CI consumer job runs both commands and compares the CSV files.
+The `slot-reads` artifact contains the function names, positions and counts.
 
 The diagnostic preprocesses a temporary copy of the native consumer, then
 counts accesses to constant table indices as it runs. It leaves the headers,
