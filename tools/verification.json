@@ -201,21 +201,11 @@
   },
   "runs": [
     {
-      "id": 52515322415,
+      "id": 52532698286,
       "revision": "bdbbbbe",
-      "label": "Direct installation",
-      "workflow": "installed",
-      "managed": true,
-      "earlier": 52482767005
-    },
-    {
-      "id": 52523428945,
-      "revision": "bdbbbbe",
-      "label": "Direct installation + extras",
-      "workflow": "installed",
-      "managed": true,
-      "extended": true,
-      "earlier": 52482770993
+      "label": "Other systems",
+      "workflow": "other-systems",
+      "numpy": true
     }
   ]
 }
