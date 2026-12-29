@@ -1,0 +1,66 @@
+name: Compile callers against installed CPython 3.13 wheels without upstream NumPy
+
+on:
+  push:
+    branches: [capi/verification]
+    paths:
+      - .github/workflows/wheel-consumers.yml
+      - tools/wheel_probe.py
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  consumers:
+    runs-on: ${{ matrix.system }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [ubuntu-24.04, ubuntu-24.04-arm, macos-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          path: checks
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.13"
+      - name: Check the exact origin of the tested wheels
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha=$(gh api repos/"$GITHUB_REPOSITORY"/actions/runs/52466271677 --jq '.head_sha')
+          test "$sha" = e762be988650346a1a8cb6d77e589c1cc019e476
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          run-id: 52466271677
+          name: python-${{ matrix.system }}-cp313
+          github-token: ${{ github.token }}
+          path: wheels
+      - name: Build C and Cython extensions and test the Fortran generator on Unix
+        run: |
+          unset PYTHONPATH
+          python -m venv env
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            source env/Scripts/activate
+          else
+            source env/bin/activate
+          fi
+          python -m pip install --only-binary=:all: setuptools wheel Cython meson ninja
+          python -m pip install --no-index --no-deps wheels/*.whl
+          python -m pip check
+          python -m pip list
+          mkdir consumer
+          cd consumer
+          python -I -u ../checks/tools/wheel_probe.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: native-consumers-${{ matrix.system }}
+          path: consumer/native.json
+          if-no-files-found: error
+          retention-days: 7
