@@ -112,19 +112,20 @@ def info(item):
         workflow = subprocess.check_output(["git","show",checked+":"+run["path"]], text=True)
         assert "          ref: " + CODE + "\n          path: code\n" in workflow
         checked = CODE
-    if item["workflow"] == "resize-owners":
-        assert run["head_branch"] == "capi/verification" and checked==item["revision"]
+    if item["workflow"]=="array-constructors":
+        assert run["head_branch"]=="capi/verification" and checked==item["revision"]
         def git(*args):
             return subprocess.check_output(["git",*args],text=True).strip()
         workflow=git("show",checked+":"+run["path"])
-        assert "ref: "+item["before"] in workflow and "cp " in workflow
-        assert 'cp "$path/io.rs" crates/rustynumpy-python/src/capi/io.rs' in workflow
-        assert git("diff","--name-only",item["before"],CODE,"--",*sources(CODE))=="crates/rustynumpy-python/src/capi/io.rs"
-        assert "python tests/capi/layout.py build/port" in workflow
-        for file in ("resize.c","resize.py","io.rs"):
-            real=("crates/rustynumpy-python/src/capi/" if file=="io.rs" else "tests/capi/")+file
-            assert git("rev-parse",CODE+":"+real)==git("rev-parse",checked+":tools/count-owners/"+file)
-        assert git("diff","--name-only",item["before"],CODE,"--","tests/capi/layout.c","tests/capi/layout.py","tests/capi/slot_reads.py")==""
+        assert "ref: "+item["before"] in workflow
+        assert 'cp "$path/"*.rs crates/rustynumpy-python/src/capi/' in workflow
+        assert 'cargo fmt --all' in workflow and 'ruff format "$path/"*.py' in workflow
+        path="crates/rustynumpy-python/src/capi/"
+        assert git("diff","--name-only",item["before"],CODE,"--",*sources(CODE)).splitlines()==[path+"arrays.rs",path+"io.rs"]
+        tests="tests/capi/"
+        for file in ("constructors.c","resize.py","header_pairs.py"):
+            assert git("rev-parse",CODE+":"+tests+file)==git("rev-parse",checked+":tools/array-constructors/"+file)
+        assert git("diff","--name-only",item["before"],CODE,"--",tests+"layout.c",tests+"layout.py",tests+"slot_reads.py",tests+"resize.c")==""
         checked=CODE
     if item["workflow"] == "consumer-abi":
         assert checked == item["revision"] and run["head_branch"]=="capi/verification"
@@ -1063,39 +1064,6 @@ def direct_signal(z, desc, item):
                     assert node not in current, (node,line)
                     current[node] = [statuses[m[2]]]
                     provenance.append([node,m[2],original])
-                if item["workflow"]=="mpl-cli" and item.get("initial_parser"):
-                    # Pytest records module-level skips in JUnit before the terminal node list.
-                    # A long skip reason can also touch the end of a status word.
-                    import ast
-                    xml_cases=ET.fromstring(z.read(base+".xml")).findall(".//testcase")
-                    modules=wrapped=0
-                    for case in xml_cases:
-                        mark=case.find("skipped")
-                        if mark is None or mark.get("message")!="collection skipped": continue
-                        assert not case.get("classname") and len(mark.text)<800
-                        path,number,reason=ast.literal_eval(mark.text)
-                        module_name=case.attrib["name"]
-                        assert "/site-packages/" in path and path.endswith("/"+module_name+".py")
-                        assert number>0 and reason.startswith("Skipped: ")
-                        node=path.split("/site-packages/")[-1]+"::"+module_name
-                        assert node not in current
-                        current[node]=["skipped"]
-                        provenance.append([node,"SKIPPED",mark.text])
-                        modules+=1
-                    for line in log.splitlines():
-                        w=re.fullmatch(r"(\S+\.py::.+?) <- (\S+\.py) SKIPPED(\S.*?)\) \[\s*\d+%\]",line)
-                        if not w:continue
-                        node,path,end=w.groups()
-                        case,=(c for c in xml_cases if c.get("name")==node.split("::",1)[1])
-                        mark=case.find("skipped")
-                        assert mark is not None and mark.get("type")=="pytest.skip"
-                        assert mark.get("message").endswith(end) and "/site-packages/" in path
-                        assert path.split("/site-packages/")[-1] in mark.text
-                        assert node not in current
-                        current[node]=["skipped"]
-                        provenance.append([node,"SKIPPED",line])
-                        wrapped+=1
-                    assert (modules,wrapped)==(3,2),(base,modules,wrapped)
                 dump(f"controls/{mode}/{tag}-raw.tsv",tsv([["Test ID","Status","Full console ID"],*provenance]))
                 print("CLI and JUnit counts",name,tag,len(current),len(ET.fromstring(z.read(base+".xml")).findall(".//testcase")),Counter(v[0] for v in current.values()))
                 counts = Counter(r[0] for r in current.values())
@@ -1415,7 +1383,9 @@ def ci_counts(n, desc):
     objects, = re.findall(r"^(\d+) objects, (\d+) known differences, 0 others$", suites, re.M)
     tools, = re.findall(r"^=+ (\d+) passed in .+s =+$", suites, re.M)
     c = completed_log(desc, "C, Cython and Fortran consumers")
-    for line in ("Cython random signatures and distribution calls matched",
+    for line in ("C constructor checks agreed with both sets of headers 528",
+                 "C resize checks agreed on all 24 cases with both sets of headers",
+                 "Cython random signatures and distribution calls matched",
                  "Fortran array input and output passed",
                  "reference C layouts, iterators, memory, ufunc and DType checks passed",
                  "port C layouts, iterators, memory, ufunc and DType checks passed"):
@@ -1436,6 +1406,19 @@ def built_packages(n, desc, files):
     assert sum(p.endswith(".whl") for p in hashes)==12
     assert sum(p.endswith(".tar.gz") for p in hashes)==1
     assert sum(p.endswith(".crate") for p in hashes)==10
+    clients=[]
+    for host in ("ubuntu-24.04","ubuntu-24.04-arm","macos-latest","windows-latest"):
+        for py in ("3.12","3.13","3.14"):
+            name=host+" · CPython "+py
+            text=completed_log(desc,name)
+            for lang in ("c","cpp"):
+                assert text.splitlines().count("Installed headers and capsule imports passed rustynumpy "+lang)==1
+            clients.append([host,py,"C","C++"])
+    print("Verified both capsule imports in C and C++ on",len(clients),"wheels")
+    dump(f"builds/{n}-clients.tsv",tsv([["Host","Python","First language","Second language"],*clients]))
+    dev={p:subprocess.check_output(["git","show",CODE+":python/"+p]) for p in (
+        "rustynumpy/_core/include/numpy/_numpyconfig.h","rustynumpy/_core/include/numpy/__multiarray_api.h",
+        "rustynumpy/_core/include/numpy/__ufunc_api.h","rustynumpy/random/_bounded_integers.pxd")}
     by_name = {}
     for name in sorted(a["name"] for a in files if a["name"].startswith("python-") or a["name"]=="rust-crates"):
         with fetch(desc, files, name) as z:
@@ -1446,6 +1429,11 @@ def built_packages(n, desc, files):
                 assert base not in by_name
                 sha = digest(z.read(member))
                 assert hashes[base] == sha
+                if base.endswith(".whl"):
+                    with zipfile.ZipFile(io.BytesIO(z.read(member))) as whl:
+                        assert len(set(whl.namelist()))==len(whl.namelist())
+                        for path,source in dev.items():
+                            assert whl.read(path)==source, (base,path)
                 by_name[base] = [name,sha]
     assert by_name.keys()==hashes.keys()
     desc["package_count"] = len(hashes)
@@ -1543,54 +1531,42 @@ def check_abi(n, desc, files):
     desc["python_abi"] = checks
 
 
-def verify_resize(item,desc,files):
-    configs = [("ubuntu-24.04","3.14"), ("ubuntu-24.04","3.13"),("ubuntu-24.04","3.12"),
-               ("ubuntu-24.04-arm","3.14"),("macos-latest","3.14")]
-    before_count = 0
-    assert len(desc["jobs"])==len(configs)==len(files)
-    assert desc["conclusion"]=="failure"
-    table = []
-    for host, version in configs:
-        name = f"inspect ({host}, {version})"
-        incomplete=version=="3.14"
-        expected = ["Run the unchanged original layout check",
-                    "Record both original probes even if the first exits with an error"] if incomplete else []
-        log = completed_log(desc,name,expected)
-        assert log.count("C resize checks agreed on all 24 cases with both sets of headers")==2
-        assert "fae7a6b0e4afec54f8f3510989876f0991f3cd0d" in log
-        assert "All checks passed!" in log
-        label=f"ownership-{host}-{version}"
-        with fetch(desc,files,label) as z:
-            folder=f"resize/{label}/"
-            data=z.read("before.log").decode()
-            before=re.findall(r"owners=(\d) check=(True|False) size=(\d)",data)
-            counts=("1","2") if incomplete else ("2",)
-            assert sorted(before)==sorted((c,"True",v) for c in counts for v in ("0","1","5"))
-            before_count+=len(before)
-            assert "cannot resize an array" in data
-            assert b"C resize checks agreed on all 24 cases with both sets of headers" in z.read("after.log")
-            assert z.read("port.json")==z.read("reference.json")
-            py=json.loads(z.read("reference.json"))
-            assert py["local"]==["returned",[0,10,0,0,0]] and py["temporary"]==["returned",None]
-            assert py["aliased"][0]=="ValueError"
-            assert py["call_method"][0]==("ValueError" if incomplete else "returned")
-            for f in z.namelist():
-                assert not f.startswith("/") and ".." not in f.split("/")
-                if not f.endswith("/"):dump(folder+f,z.read(f))
-            if incomplete:
-                for f in ("wheel.log","port.log","layout.log"):
-                    body=z.read(f)
-                    assert b"grow.resize(5)" in body and b"cannot resize an array that may be referenced" in body
-                assert "LOAD_FAST grow" in log and "LOAD_FAST_BORROW value" in log
-                assert not {"before.csv","after.csv"}.intersection(z.namelist())
-            else:
-                assert b"C layouts, iterators, memory, ufunc and DType checks passed" in z.read("layout.log")
-                assert z.read("before.csv")==z.read("after.csv")
-                assert len(z.read("after.csv").splitlines())==303
-        table.append(dict(host=host,python=version,before=len(before),after=0,checked=24,folder=folder,incomplete=incomplete))
-        print("Native resize",host,version,len(before),"original discrepancies, 24 matched cases in two builds, two header sets, and two allocation modes. Layout incomplete:",incomplete)
-    desc["resize"] = table
-    assert before_count==24
+def verify_constructors(item,desc,files):
+    assert desc["conclusion"]=="success" and len(desc["jobs"])==len(files)==1
+    log=completed_log(desc,"inspect (ubuntu-24.04, 3.13)")
+    clean="C constructor checks agreed with both sets of headers 528"
+    assert log.count(clean)==3
+    assert "C resize checks agreed on all 24 cases with both sets of headers" in log
+    for side in RECORD:
+        for name,count in (("Array",259),("UFunc",43)):
+            assert f"{side} {name} API reached {count} of {count} function slots" in log
+    for file in ("arrays.rs","io.rs"):
+        ref=CODE+":crates/rustynumpy-python/src/capi/"+file
+        assert subprocess.check_output(["git","rev-parse",ref],text=True).strip() in log.splitlines()
+    new=subprocess.check_output(["git","rev-parse",CODE+":tests/capi/constructors.py"],text=True).strip()
+    old=subprocess.check_output(["git","rev-parse",item["revision"]+":tools/array-constructors/constructors.py"],text=True).strip()
+    assert "index "+old[:7]+".."+new[:7]+" 100644" in log
+    with fetch(desc,files,"constructors-ubuntu-24.04-3.13") as z:
+        assert int(z.read("before.exit"))==1
+        assert z.read("after.log").decode().strip()==clean
+        report=z.read("before.log").decode()
+        assert "AssertionError: 245 different C constructor outcomes" in report
+        changes=[line.split(" ",1)[0] for line in report.splitlines() if line.startswith(("slot=","null "))]
+        expected={"slot=46":33,"slot=91":30,"slot=93":138,"slot=95":2,"slot=96":34,"null":8}
+        assert Counter(changes)==expected and len(changes)==245
+        diff=subprocess.check_output(["git","diff","--abbrev=7",item["before"],CODE,"--","crates"])
+        assert diff==z.read("revision.diff")
+        for filename in ("before.exit","before.log","after.log","revision.diff","before.csv","after.csv"):
+            dump("constructors/"+filename,z.read(filename))
+        slots=z.read("after.csv")
+        assert slots==z.read("before.csv")
+        rows=list(csv.DictReader(io.StringIO(slots.decode())))
+        assert len(rows)==len({(r["Table"],r["Index"]) for r in rows})==302
+        assert Counter(r["Table"] for r in rows)=={"Array":259,"UFunc":43}
+        assert all(int(r["Reads"])>0 for r in rows)
+        count=sum(int(r["Reads"]) for r in rows)
+    desc["constructors"]=dict(cases=528,original=expected,reads=count)
+    print("Verified original 245 differences, 528 corrected outcomes, both allocators, all 302 function slots,",count,"reads")
 
 
 def validate():
@@ -1656,8 +1632,8 @@ def validate():
                 assert desc["conclusion"] == "failure"
         if workflow == "ci":
             ci_counts(n,desc)
-        if workflow == "resize-owners":
-            verify_resize(item,desc,files)
+        if workflow == "array-constructors":
+            verify_constructors(item,desc,files)
         if workflow == "consumer-abi":
             check_abi(n,desc,files)
         if workflow == "wheel-consumers":
@@ -2029,17 +2005,13 @@ successes (XPASS). A changed skip or expected failure also counts as a differenc
             [r["platform"],r["profile"],r["symbols"],f'{r["rows"]:,}',
              link("native/"+r["platform"]+"-"+r["profile"]+".tsv","TSV")]
             for r in random["samples"]])
-    resize = [m for v in runs.values() for m in v.get("resize",[])]
-    if resize:
-        add("<h2>Ownership at PyArray_Resize</h2><p>The caller holds one, two or three strong references. "
-            "Each comparison has 24 cases with both sets of headers and both allocation modes. "
-            "A separate Python resize in the original long layout probe fails on both runtimes on 3.14. "
-            "It adds a reference on the evaluation stack. Those jobs retain their failure.</p>")
-        table(["Host","CPython","Original differences","After change","Other layout probe","Details"],
-            [[r["host"],r["python"],r["before"],r["after"],
-              "<strong>Incomplete</strong>" if r["incomplete"] else "Passed",link(r["folder"]+"before.log","Original")+
-              " · "+link(r["folder"]+"after.log","After")+" · "+link(r["folder"]+"layout.log","Layout")+
-              " · "+link(r["folder"]+"revision.diff","Source")] for r in resize])
+    for v in runs.values():
+        if "constructors" in v:
+            add("<h2>C array constructors</h2><p>The old adapter differed on 245 of 528 cases. All 528 now match "
+                "with both sets of headers and both Python allocators. The same clients read all 302 function "
+                "slots "+str(v["constructors"]["reads"])+" times in total. "
+                +link("constructors/before.log","Original results")+" · "+link("constructors/after.log","After")+
+                " · "+link("constructors/revision.diff","Source")+" · "+link("constructors/after.csv","Table reads")+"</p>")
     versions = [r for v in runs.values() for r in v.get("python_abi",[])]
     if versions:
         add("<h2>Installed consumers across Python versions</h2><p>Each row compares the original three PyPI wheels "
@@ -2061,8 +2033,7 @@ successes (XPASS). A changed skip or expected failure also counts as a differenc
         if any(v.get('comparison_rebuilt_from_xml_and_console') for v in runs.values()):
             for d in runs.values():
                 if d.get("recovered_scope"):
-                    cause = ("The first report missed three collection skips and two skip labels joined to a truncated reason." if d["recovered_scope"]=="matplotlib via pytest CLI" else "Pytest printed the source path after the test ID.")
-                    add("<p>" + html.escape(d["recovered_scope"]) + " had a reporting error. "+cause+" The workflow still reports failure. The comparison uses the original terminal output, JUnit XML and process exit status.</p>")
+                    add("<p>" + html.escape(d["recovered_scope"]) + " had a reporting error. Pytest printed the source path after the test ID. The workflow still reports failure. Each status was reconstructed from the original terminal output and checked against the matching JUnit XML and process exit status.</p>")
         if any(v.get("fixture_failure") for v in runs.values()):
             add("<p>The initial plain matplotlib command could not collect tests in any environment because the PyPI wheels omit baseline images. The " + link("controls/missing-images.tsv","18 failed collections") + " are separate. The corrected comparison uses the same pinned data archives as the normal installation tests.</p>")
         if any(c.get("log_only") for _,c in controls):

@@ -189,184 +189,26 @@
       ]
     }
   },
-  "source": "ec40a8e81efc248c10fce0d171b907f25e4ea5c8",
+  "source": "bdbbbbee200c1a2426082b94a97b57ff17b403e0",
   "history": {
-    "expires": "2027-01-05T03:36:44Z",
-    "id": 18111222950,
-    "sha256": "sha256:bc10c7512712b5d4292af932ee071ead2a77dd637b1cfe727157cb0de9c38e5d",
-    "size": 26507571,
-    "run": 52441751040,
-    "source": "fb274c274345c880c7e1bb93a44f8c8b17cf0b4d"
+    "id": 18141067414,
+    "size": 27783379,
+    "sha256": "sha256:a9bce2e388932d9240c39634eae8e3d08b6657249f88f584b2bc7909008b0a83",
+    "expires": "2027-01-05T11:48:15Z",
+    "job": 162463995480,
+    "run": 52513249043,
+    "source": "ec40a8e81efc248c10fce0d171b907f25e4ea5c8"
   },
   "runs": [
     {
-      "id": 52482767005,
-      "revision": "ec40a8e",
-      "label": "Direct installation",
-      "workflow": "installed",
-      "managed": true,
-      "earlier": 52428679448
-    },
-    {
-      "id": 52482806235,
-      "revision": "ec40a8e",
-      "label": "Linux x86-64",
-      "workflow": "downstream",
-      "joint": true,
-      "managed": false,
-      "also_pandas": true,
-      "earlier": 52227967633,
-      "earlier_whole": 52419683075
-    },
-    {
-      "id": 52482814428,
-      "revision": "ec40a8e",
-      "label": "Linux Arm64",
-      "workflow": "downstream",
-      "joint": true,
-      "managed": false,
-      "also_pandas": true,
-      "earlier": 52227970971,
-      "earlier_whole": 52419692608
-    },
-    {
-      "id": 52482797943,
-      "revision": "ec40a8e",
-      "label": "Hosted Mac managed",
-      "workflow": "downstream",
-      "joint": true,
-      "managed": true,
-      "also_pandas": true,
-      "earlier": 52423110872,
-      "earlier_whole": 52424978626
-    },
-    {
-      "id": 52482809943,
-      "revision": "ec40a8e",
-      "label": "Linux x86-64 + extras",
-      "workflow": "downstream",
-      "joint": true,
-      "managed": false,
-      "single": true,
-      "earlier": 52421164258
-    },
-    {
-      "id": 52482818605,
-      "revision": "ec40a8e",
-      "label": "Linux Arm64 + extras",
-      "workflow": "downstream",
-      "joint": true,
-      "managed": false,
-      "single": true,
-      "earlier": 52421182054
-    },
-    {
-      "id": 52482801915,
-      "revision": "ec40a8e",
-      "label": "Hosted Mac managed + extras",
-      "workflow": "downstream",
-      "joint": true,
-      "managed": true,
-      "single": true,
-      "earlier": 52424982556
-    },
-    {
-      "id": 52482779610,
-      "revision": "ec40a8e",
-      "label": "Other systems",
-      "workflow": "other-systems",
-      "numpy": true
-    },
-    {
-      "id": 52482822754,
-      "revision": "ec40a8e",
-      "label": "Package builds and tests",
-      "workflow": "release"
-    },
-    {
-      "id": 52482783976,
-      "revision": "ec40a8e",
-      "label": "Recorded calls",
-      "workflow": "replay"
-    },
-    {
-      "id": 52482770993,
-      "revision": "ec40a8e",
-      "label": "Direct installation + extras",
-      "workflow": "installed",
-      "managed": true,
-      "extended": true
-    },
-    {
-      "id": 52482775574,
-      "revision": "ec40a8e",
+      "id": 52512918132,
+      "revision": "bdbbbbe",
       "label": "CI with both wheel baselines",
       "workflow": "ci",
       "joint": true,
       "clean": true,
       "slots": true,
       "numpy": true
-    },
-    {
-      "id": 52490970130,
-      "revision": "c63001920f59a22f55e6290fb32bac230631a1db",
-      "label": "Installed wheel consumers",
-      "workflow": "wheel-consumers",
-      "packages_id": 52482822754
-    },
-    {
-      "id": 52482860024,
-      "revision": "debaf213df568befebf1712fe5be073623972fae",
-      "label": "scipy.signal via pytest CLI",
-      "workflow": "signal-cli",
-      "archive": "macos-installed-signal-cli"
-    },
-    {
-      "id": 52491188050,
-      "revision": "c78d2f637f0851763ee9045263c443c6fa60b644",
-      "label": "matplotlib via pytest CLI",
-      "workflow": "mpl-cli",
-      "archive": "macos-installed-mpl-cli",
-      "initial_parser": true
-    },
-    {
-      "id": 52482860168,
-      "revision": "debaf213df568befebf1712fe5be073623972fae",
-      "label": "Matplotlib without test images",
-      "workflow": "mpl-cli",
-      "archive": "macos-installed-mpl-cli",
-      "missing_images": true
-    },
-    {
-      "id": 52491188191,
-      "revision": "c78d2f637f0851763ee9045263c443c6fa60b644",
-      "label": "Signal test with external observation",
-      "workflow": "native-events",
-      "archive": "macos-installed-native-events",
-      "initial_parser": true
-    },
-    {
-      "id": 52498442853,
-      "revision": "576ef8c2d9bbcd7e3e7a61a9b6d2420e847b39d1",
-      "label": "Native probes across CPython",
-      "workflow": "consumer-abi"
     }
-  ],
-  "native": {
-    "random": {
-      "run": 52464566354,
-      "revision": "873db91d3108e99e56b601073c3127816bf5f059",
-      "base": "4a22d74511ac24bb513027981fd5716f4d368e66",
-      "workflow": "random-native",
-      "count": 3
-    },
-    "products": {
-      "run": 52480354656,
-      "revision": "5fffe64f9cca21fe6570ab17bd4a9a5cc16c7f48",
-      "base": "996059ec9a98ed9395724f088d257a82b84696f8",
-      "workflow": "apple-products",
-      "count": 1,
-      "portable": true
-    }
-  }
+  ]
 }
