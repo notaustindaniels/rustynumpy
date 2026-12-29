@@ -1,5 +1,5 @@
 {
-  "source": "ec40a8e81efc248c10fce0d171b907f25e4ea5c8",
+  "source": "1c37e3e1bf6bb0644155e98e1c656a16fb0aec9e",
   "components": {
     "scipy": {
       "scipy._lib": [
@@ -192,10 +192,11 @@
   },
   "runs": [
     {
-      "id": 52498442853,
-      "revision": "576ef8c2d9bbcd7e3e7a61a9b6d2420e847b39d1",
-      "label": "Native probes across CPython",
-      "workflow": "consumer-abi"
+      "id": 52505519290,
+      "revision": "fecdb792ce456c5735b3650e424c06c96c2d6f68",
+      "before": "e1776c1c95e6af9a0b346f434c35c0fd3018c382",
+      "workflow": "array-constructors",
+      "label": "Array constructors and type lookup"
     }
   ]
 }
