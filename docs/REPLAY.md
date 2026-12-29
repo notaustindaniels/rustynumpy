@@ -143,6 +143,25 @@ Only NaN bits differed in those vectors, in 12 real or imaginary
 components of powers and 136 components of FFTs. The strict verdicts
 remain failures.
 
+## Additional numerical checks
+
+An [independent inspection](https://github.com/notaustindaniels/rustynumpy/actions/runs/52436637555/job/162209242904)
+evaluated the exceptional spectra at 60 and 120 decimal digits. All nine
+condition numbers that were finite in the recordings and infinite in
+the port came from rank-one matrices of ones. The smallest singular
+value is zero. In a separate nearly singular complex matrix, the
+1-norm condition number was about `3.54e17` at both higher precisions,
+`4.20e17` in the recording and `4.06e17` here.
+
+For a 7-by-9 unsigned integer input the smallest singular value was
+about 3.54 and the largest about `4.26e19`, also after conversion to
+binary64. The recording gave 13.42 for the smaller one and the port
+gave 257.96. The absolute errors divided by the largest singular
+value were below `6e-18` on both sides. All twelve changed determinant,
+log determinant, inverse and solve cases with nonfinite inputs contained
+NaN. For the three private QR calls differing only in modified buffers
+the largest absolute change was below `4.45e-16`.
+
 ## Interpreting results
 
 Several generators build matrices with previous floating-point results or

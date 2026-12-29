@@ -321,6 +321,13 @@ below. The cached ufunc correction on `b445752` is recorded separately.
   when computing complex magnitudes. Infinity takes precedence in the
   vector loop. Keep each architecture's convention.
 
+* The [Arm64 probe](https://github.com/notaustindaniels/rustynumpy/actions/runs/52436129530/job/162207548697)
+  now matched all 1,008 calls and all strided magnitude matrices. The
+  [x86-64 probe](https://github.com/notaustindaniels/rustynumpy/actions/runs/52436129530/job/162207548229)
+  agreed for v3 but exposed a payload difference at the baseline level.
+  On x86 keep the normalized imaginary component for unordered comparisons.
+  Recheck both floating types, signs, masks, views and tails at each level.
+
 ## What is next
 
 1. **Keep the Rust C interface compatible with NumPy 2.5.3.** Exercise the
