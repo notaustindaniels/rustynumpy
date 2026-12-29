@@ -1173,7 +1173,11 @@ def verify_headers(item,desc,files):
             assert "Verified every effective configuration macro" in log
         assert log.count("Native client ")==2
         with fetch(desc,files,"compiled-headers-"+host) as z:
-            caller=z.read("caller.c")
+            original_client=z.read("caller.c")
+            dump(root+"/"+host+".c",original_client)
+            caller=original_client.replace(b"\r\n",b"\n") if win else original_client
+            assert b"\r" not in caller
+            if win:assert caller.replace(b"\n",b"\r\n")==original_client
             if common is None: common=caller
             assert caller==common
             d=json.loads(z.read("definitions.json"))
