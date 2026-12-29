@@ -1,0 +1,76 @@
+name: Compare complex product loops
+
+on:
+  push:
+    branches: [capi/verification]
+    paths:
+      - tools/complex_products.py
+      - .github/workflows/complex.yml
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    name: Product loops on ${{ matrix.system }}
+    runs-on: ${{ matrix.system }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [ubuntu-24.04, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          path: diagnostic
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          path: code
+          ref: fe930f8d6f283b2c215ae5d032777c9c10190daa
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.13"
+      - name: Probe the installed wheel
+        run: |
+          python -m venv reference
+          reference/bin/python -m pip install --only-binary=:all: numpy==2.5.3
+          reference/bin/python -u diagnostic/tools/complex_products.py wheel auto
+          if [[ "$RUNNER_ARCH" == X64 ]]; then
+            NPY_DISABLE_CPU_FEATURES="X86_V4 AVX512_ICL AVX512_SPR" reference/bin/python -u diagnostic/tools/complex_products.py wheel v3
+            NPY_DISABLE_CPU_FEATURES="X86_V3 X86_V4 AVX512_ICL AVX512_SPR" reference/bin/python -u diagnostic/tools/complex_products.py wheel base
+          fi
+      - name: Build the Rust implementation
+        working-directory: code
+        run: |
+          rustup toolchain install stable --profile minimal
+          python -m venv .venv
+          . .venv/bin/activate
+          python tools/vendor_numpy.py --package numpy --output build/port/numpy
+          python tools/dev.py build --profile release --features as-numpy --package-dir build/port/numpy
+      - name: Compare the Rust kernels
+        run: |
+          export PYTHONPATH="$PWD/code/build/port"
+          . code/.venv/bin/activate
+          python -u diagnostic/tools/complex_products.py port auto
+          if [[ "$RUNNER_ARCH" == X64 ]]; then
+            NPY_DISABLE_CPU_FEATURES="X86_V4 AVX512_ICL AVX512_SPR" python -u diagnostic/tools/complex_products.py port v3
+            NPY_DISABLE_CPU_FEATURES="X86_V3 X86_V4 AVX512_ICL AVX512_SPR" python -u diagnostic/tools/complex_products.py port base
+          fi
+          result=0
+          for path in *-wheel.json; do
+            python -u diagnostic/tools/complex_products.py compare "${path%-wheel.json}" || result=1
+          done
+          exit "$result"
+      - name: Preserve all results and individual differences
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: complex-${{ matrix.system }}
+          path: |
+            *-wheel.json
+            *-port.json
+            *-changed.txt
+          retention-days: 2
+          if-no-files-found: error
