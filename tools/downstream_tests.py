@@ -481,9 +481,12 @@ def installed_runtime(site, side):
     ):
         raise RuntimeError(f"Unexpected {side} runtime at {np.__file__}")
     for name, module in tuple(sys.modules.items()):
-        if name.startswith("numpy.") and (path := getattr(module, "__file__", None)):
-            if not Path(path).resolve().is_relative_to(site / "numpy"):
-                raise RuntimeError(f"Foreign NumPy module loaded: {name} from {path}")
+        if (
+            name.startswith("numpy.")
+            and (path := getattr(module, "__file__", None))
+            and not Path(path).resolve().is_relative_to(site / "numpy")
+        ):
+            raise RuntimeError(f"Foreign NumPy module loaded: {name} from {path}")
     return np
 
 
