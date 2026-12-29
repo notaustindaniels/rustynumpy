@@ -26,14 +26,22 @@ Do not modify or skip tests to improve the comparison.
 | `crates/rustynumpy` | the safe library for Rust |
 | `tools`, `tests` | NumPy's test suite, comparisons with the real NumPy, speed, programs that try to crash the extension |
 
-**New Apple Silicon code.** Small complex products now follow the
-wheel's order for the four real sums. The [comparison on a hosted Mac](https://github.com/notaustindaniels/rustynumpy/actions/runs/52463412725)
-matched 50,064 pairs of products, all 690 ARPACK tests and all
-2,048 common-start eigenpairs, including the eigenvector bytes.
-See [the Hermitian eigenvector case](docs/DOWNSTREAM.md#scipy-hermitian-eigenvectors-on-apple-silicon).
-Keep the owner's Mac free of work. Check [nonfinite operands and seeded
-solver calls](https://github.com/notaustindaniels/rustynumpy/actions/runs/52463766841)
-and repeat the package comparisons on GitHub.
+**Apple Silicon verification.** The [complete product checks](https://github.com/notaustindaniels/rustynumpy/actions/runs/52465153194)
+cover small complex matrix and vector products, including nonfinite
+inputs and warnings. The earlier [failed check](https://github.com/notaustindaniels/rustynumpy/actions/runs/52463766841)
+showed that GEMV scales the vector by complex one even when one
+component is infinite. Keep the floating-point status from before
+the product. See [the ARPACK results](docs/DOWNSTREAM.md#scipy-hermitian-eigenvectors-on-apple-silicon)
+for the experimental starts. The original package tests remain
+unchanged. Verify this revision with both downstream workflows,
+the native builds, CI, the package checks and the recorded calls.
+Use standard hosted runners only.
+The solver matched both NumPy installations on all 690 ARPACK
+tests and all 2,048 explicit starts. Of 65,536 seeded `eigs` calls,
+the same eight missed the residual bound on both builds. In 2,048
+extra unseeded calls per installation, the original test failed once
+on one NumPy installation, once on the port and never on the other
+NumPy installation.
 
 **C random archive.** The [native checks](https://github.com/notaustindaniels/rustynumpy/actions/runs/52464566354)
 now match all 70 functions including the 738 earlier differences on

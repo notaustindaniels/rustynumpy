@@ -233,6 +233,27 @@ ARPACK tests and 2,048 additional calls to the unchanged failing
 case. Only the separate experiments supplied common starting
 vectors. The package comparison uses the original test and generator.
 
+The [first comparison of exceptional inputs](https://github.com/notaustindaniels/rustynumpy/actions/runs/52463766841)
+also showed why finite matrices alone were insufficient. The wheel
+scales the right vector by the complex coefficient `1+0j` before a
+matrix-vector product. With an infinite component this can give a NaN
+in the other component. The [wheel check](https://github.com/notaustindaniels/rustynumpy/actions/runs/52465019829)
+also observed no additional floating-point warnings in 1,760 products
+on Apple Silicon. The small Rust kernels now perform this scaling
+for vectors and restore the caller's floating-point status.
+
+The [second comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52465153194)
+checked the values and warning lists of 29,952 additional cases.
+All matched. It repeated the product grid, ARPACK module and explicit starts.
+We also used the public `eigs` function with a generator for each seed
+from 0 through 65,535. Every eigenvalue, eigenvector, residual and
+sample of the subsequent generator state matched. Both builds failed
+the same eight residual checks. The unmodified ARPACK file passed
+all 690 tests in each environment. Among 2,048 additional unseeded
+calls to the original case per environment, the two NumPy installations
+had one failure and zero failures. The port had one. This experiment leaves the ordinary
+SciPy test unseeded. It cannot recover the start of the failed test.
+
 ## Try the three packages without a NumPy wheel
 
 Use a **new, disposable** virtual environment. The commands below put
