@@ -327,7 +327,11 @@ pub(super) mod portable {
                     Lanes(from_fn(|i| {
                         let x = self.0[i].to_bits();
                         let y = b.0[i].to_bits();
-                        let bits = if x & quiet != 0 && y & quiet == 0 { y } else { x };
+                        let bits = if x & quiet != 0 && y & quiet == 0 {
+                            y
+                        } else {
+                            x
+                        };
                         $float::from_bits(bits | quiet)
                     }))
                 }
