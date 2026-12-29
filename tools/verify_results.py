@@ -124,6 +124,10 @@ def fetch(desc, files, name):
 
 def targets(item, pkg):
     groups = PLAN["components"][pkg]
+    if item["workflow"] == "installed":
+        roots = {"pandas": ["pandas/tests"], "scipy": ["scipy"],
+                 "matplotlib": sorted(itertools.chain.from_iterable(groups.values()))}
+        return {pkg + ".all": roots[pkg]}
     if item.get("group"):
         group = item["group"]
         return {group: groups[group]}
@@ -154,7 +158,17 @@ def load_side(z, prefix, side, item, pkg):
         if item.get("managed"):
             assert env["python"].startswith("3.13.18 ")
         assert all(env["packages"][k] == v for k, v in VERSIONS.items())
-        assert set(env["wheel_code"]) == {"numpy", pkg}
+        if item["workflow"] == "installed":
+            assert set(env["wheel_code"]) == {pkg}
+            assert env["mode"] == "installed"
+            assert sorted(path.replace(".", "/") for path in env["pyargs"]) == sorted(expected[group])
+            assert env["test_modules"] == {"scipy":340, "pandas":981, "matplotlib":101}[pkg]
+            if side == "reference":
+                assert row["numpy_record"]["files"] > 0
+            else:
+                assert row["numpy_record"] is None
+        else:
+            assert set(env["wheel_code"]) == {"numpy", pkg}
         if first is None:
             first = env
         assert first == env
@@ -231,7 +245,11 @@ def pair(z, prefix, item, pkg):
     summary = dict(item, package=pkg, trial=prefix.rstrip("/"), environment=env, outcomes=outcomes,
                    reference_sha256=old, port_sha256=new, table_sha256=sha, changes=changes,
                    shared_failures=shared, shared_reasons=reasons, targets=targets(item, pkg))
-    tag = f"{item['id']}/{pkg}/" + ("whole/" if item.get("additional") else "") + prefix
+    sub = item.get("system", "")
+    if sub:
+        sub += "/"
+        summary["reference_wheel"] = next(iter(a.values()))["numpy_record"]
+    tag = f"{item['id']}/{sub}{pkg}/" + ("whole/" if item.get("additional") else "") + prefix
     dump(f"pairs/{tag}outcomes.json", summary)
     before, after = (sum(outcomes[s][k] for k in POSITIVE) for s in RECORD)
     unequal = sum(c["reference"] != c["port"] for c in changes)
@@ -337,17 +355,19 @@ def numpy_suites(desc, files, workflow):
     def get(archive, path):
         with fetch(desc, files, archive) as z:
             return z.read(path)
+    n = desc["html_url"].split("/")[-1]
+    prefix = "" if n in ("52227940657", "52227974814") else (n + "-")
     if workflow == "ci":
-        numpy_check("linux", get("numpy-reference", "reference.json.xz"),
+        numpy_check(prefix + "linux", get("numpy-reference", "reference.json.xz"),
                     get("numpy-outcomes", "numpy-tests.json"),
                     get("previous-outcomes", "numpy-tests.json"))
         with fetch(desc, files, "native-suite") as z:
-            numpy_check("linux-as-numpy", z.read("native-reference.json.xz"),
+            numpy_check(prefix + "linux-as-numpy", z.read("native-reference.json.xz"),
                         z.read("native-outcomes.json"))
     else:
         for os_name in ("macos-latest", "windows-latest", "ubuntu-24.04-arm"):
             with fetch(desc, files, "outcomes-" + os_name) as z:
-                numpy_check(os_name, z.read("reference.json.xz"), z.read("numpy-tests.json"),
+                numpy_check(prefix + os_name, z.read("reference.json.xz"), z.read("numpy-tests.json"),
                             z.read("previous/build/numpy-tests.json"))
 
 
@@ -377,8 +397,15 @@ def full_differences(source, directory, rows):
                 continue
             op, changes = wanted[i]
             assert op == before["op"] and golden.fields(before, after) == changes
+            tags, absolute, scaled = classify(before, after, changes)
+            if topic.startswith("core/nditer_"):
+                # Keep the byte differences. Independently check which text varied.
+                def sizes(record):
+                    return re.sub(r"((?:Iterator|BufferData) SizeOf:\s*)[0-9]+", r"\1#", golden.dump(record))
+                if sizes(before) == sizes(after):
+                    tags = "iterator allocation sizes"
             yield (topic, i), [op, ",".join(changes), digest(golden.dump(before).encode()),
-                               digest(golden.dump(after).encode()), *classify(before, after, changes)]
+                               digest(golden.dump(after).encode()), tags, absolute, scaled]
 
 
 def replay(desc, files):
@@ -416,6 +443,7 @@ def replay(desc, files):
     lines = [["Topic", "Row", "Op", "Fields", "Recording SHA256", "Port SHA256", "Wheel SHA256"]]
     details = [["Topic", "Row", "Op", "Implementation", "Kinds", "Max absolute", "Max scaled"]]
     totals = defaultdict(Counter)
+    review = defaultdict(Counter)
     for key in sorted(set().union(*comparisons.values())):
         info = comparisons["port"].get(key) or comparisons["wheel"][key]
         for label, subset in comparisons.items():
@@ -429,6 +457,9 @@ def replay(desc, files):
                 if fields[6] is not None and fields[6] > 1e-5:
                     category += " (>1e-5 scaled)"
                 totals[key[0]][category] += 1
+                if ("nonfinite" in category or "exception" in category or "scaled" in category
+                        or "other" in category or category == "modified buffer"):
+                    review[category][fields[0]] += 1
         lines.append([*key, *info[:3], *(
             subset[key][3] if key in subset else info[2] for subset in comparisons.values()
         )])
@@ -438,7 +469,19 @@ def replay(desc, files):
     for topic, stats in totals.items():
         print("replay", topic, dict(stats))
     print("replay across topics", sum(totals.values(), Counter()))
-    print("Identical complete changes to recorded calls", sum(x[-1] == x[-2] for x in lines[1:]))
+    for tag, count in sorted(review.items()):
+        print("inspect", tag, dict(count))
+    dump("replay/inspection.json", review)
+    changes = sum(x[-1] == x[-2] for x in lines[1:])
+    print("Identical complete changes to recorded calls", changes)
+    dump("replay/checks.json", {
+        "equal_complete_ordinary_changes": changes,
+        "port_by_category": sum(totals.values(), Counter()),
+        "strict_totals": {
+            key: json.loads((RESULT / f"replay/{key}.json").read_bytes())["totals"]
+            for key in comparisons
+        },
+    })
 
 
 def validate():
@@ -452,6 +495,21 @@ def validate():
         n = item["id"]
         runs[n] = desc
         workflow = item["workflow"]
+        if workflow == "installed":
+            for system in item.get("platforms", ["ubuntu-24.04", "ubuntu-24.04-arm", "macos-latest"]):
+                for pkg in item.get("packages", ["scipy", "pandas", "matplotlib"]):
+                    name = f"installed-{system}-{pkg}"
+                    with fetch(desc, files, name) as z:
+                        assert z.read("port.txt") == z.read("reference.txt")
+                        dump(f"pairs/{n}/{system}/{pkg}/requirements.txt", z.read("port.txt"))
+                        checked = dict(item, system=system, single=True, label={
+                            "ubuntu-24.04": "Linux x86-64", "ubuntu-24.04-arm": "Linux Arm64",
+                            "macos-latest": "Hosted Mac",
+                        }[system])
+                        row = pair(z, "", checked, pkg)
+                        if any(c["reference"] != c["port"] for c in row["changes"]):
+                            assert desc["conclusion"] == "failure"
+                        records.append(row)
         if workflow == "downstream":
             previous = len(records)
             records.extend(suites(item, desc, files))
@@ -474,6 +532,7 @@ def validate():
                 assert len({(r["Table"], r["Index"]) for r in functions}) == 302
                 assert all(int(r["Reads"]) > 0 for r in functions)
                 desc["slot_reads"] = sum(int(r["Reads"]) for r in functions)
+                print("All function slots", n, desc["slot_reads"], "reads per implementation")
                 dump(f"slots/{n}.csv", raw)
         if workflow == "controls":
             with fetch(desc, files, "wheel-control") as z:
@@ -569,7 +628,10 @@ successes (XPASS). A changed skip or expected failure also counts as a differenc
         shared = len(item["shared_failures"])
         renamed = len(item["changes"]) - delta
         subfolder = "whole/" if item.get("additional") else ""
-        path = f"pairs/{n}/{pkg}/" + subfolder + (tag + "/" if tag else "") + "outcomes.json"
+        host = item.get("system", "")
+        if host:
+            host += "/"
+        path = f"pairs/{n}/{host}{pkg}/" + subfolder + (tag + "/" if tag else "") + "outcomes.json"
         if item.get("additional"):
             name += " (whole session)"
         results = link(path, "JSON") + " · " + link("tests/" + item["table_sha256"] + ".tsv", "TSV")
@@ -579,7 +641,8 @@ successes (XPASS). A changed skip or expected failure also counts as a differenc
         env = item["environment"]
         row = [short, pkg, link(runs[n]["html_url"], n), f"{a:,}", f"{b:,}", warn(delta),
                warn(losses), shared, renamed, results]
-        section = ("Component investigations" if item.get("group") else
+        section = ("Direct installation under isolated Python" if item["workflow"] == "installed" else
+                   "Component investigations" if item.get("group") else
                    "Whole packages in one session" if item.get("single") else "Packages by component")
         sections[section].append(row)
         comparisons.append([n, code, name, pkg, tag, env["platform"], env["python"].split()[0],
@@ -607,9 +670,17 @@ successes (XPASS). A changed skip or expected failure also counts as a differenc
         "test ID. An ID shift records a single floating-point parameter one representable "
         "value apart in two passing cases. The raw labels and hexadecimal values are preserved. "
         "Every repetition below stands on its own.</p>")
-    for section, rows in sections.items():
+    for section in ("Direct installation under isolated Python", "Whole packages in one session",
+                    "Packages by component", "Component investigations"):
+        if section not in sections:
+            continue
         add("<h3>" + section + "</h3>")
-        table(cols, rows)
+        if section.startswith("Direct"):
+            add("<p>Two fresh virtual environments. The replacement environment installed rustynumpy "
+                "as numpy before pip resolved any consumers. Each interpreter used <code>-I</code> with "
+                "no path overrides and pytest discovered the actual installed packages by module name. "
+                "The version lists had to be identical.</p>")
+        table(cols, sections[section])
     for n, lines in summaries.items():
         print(f"::notice title={n}::" + " | ".join(lines))
 
@@ -673,22 +744,36 @@ successes (XPASS). A changed skip or expected failure also counts as a differenc
         add("<p>" + link("replay/ordinary.tsv", "Hashes of all changed ordinary calls")
             + " · " + link("replay/descriptions.tsv", "Field differences by call")
             + " · " + link("replay/topics.json", "By topic")
+            + " · " + link("replay/checks.json", "Totals")
             + "</p><p>Finite floating-point component differences include the maximum absolute "
             "difference and the maximum difference scaled by the larger magnitude or one, whichever "
             "is greater. The 1e-5 marker helps locate cases for inspection. All byte differences "
             "still count, including changes to the sign of zero.</p>")
     add('<h2>Workflow outcomes</h2><p>The verification job checks the evidence. '
-        'Its own status is independent of these results.</p>')
+        'Its own status is independent of these results. The two NumPy-only control runs also '
+        'had separate tooling jobs. Their original failures remain in the log. See '
+        + link(f"{BASE}/actions/runs/52425300944", "the corrected tool checks") + '.</p>')
     table(["Workflow","Run","Revision","Result"], [
         [r["name"], link(r["html_url"], n), r["head_sha"][:7],
          "success" if r["conclusion"] == "success" else "<strong>failure</strong>"]
         for n,r in runs.items()
     ])
+    add("<details><summary>Unsuccessful jobs in the source workflows</summary><ul>")
+    for run in runs.values():
+        for job in run["jobs"]:
+            if job["conclusion"] != "success":
+                add("<li>" + link(job["url"], job["name"]) + " · "
+                    + html.escape(", ".join(job["failed_steps"]) or job["conclusion"]) + "</li>")
+    add("</ul></details>")
     add('<p><small>Use SHA256SUMS to verify the files after extraction.</small></p></html>')
     dump("index.html", "\n".join(body).encode())
 
 
 def finish():
+    page = (RESULT / "index.html").read_text()
+    for target in re.findall(r'(?:href|src)="([^"]+)"', page):
+        if not target.startswith("https://"):
+            assert (RESULT / target).is_file(), target
     manifest = []
     for path in sorted(RESULT.rglob("*")):
         if path.is_file():

@@ -434,6 +434,51 @@
       "revision": "75663e3",
       "label": "Original matplotlib file, NumPy only",
       "workflow": "controls"
+    },
+    {
+      "id": 52421157022,
+      "revision": "54aae51",
+      "label": "Hosted Mac + extras, RECORD coverage",
+      "workflow": "downstream",
+      "single": true
+    },
+    {
+      "id": 52421164258,
+      "revision": "54aae51",
+      "label": "Linux x86-64 + extras",
+      "workflow": "downstream",
+      "single": true
+    },
+    {
+      "id": 52421182054,
+      "revision": "54aae51",
+      "label": "Linux Arm64 + extras",
+      "workflow": "downstream",
+      "single": true
+    },
+    {
+      "id": 52424043697,
+      "revision": "4491055",
+      "label": "Linux x86-64, RECORD coverage",
+      "workflow": "downstream",
+      "joint": true
+    },
+    {
+      "id": 52424040078,
+      "revision": "4491055",
+      "label": "Linux Arm64, RECORD coverage",
+      "workflow": "downstream",
+      "joint": true
+    },
+    {
+      "id": 52426780092,
+      "revision": "fe930f8",
+      "label": "CI, direct installation and slot coverage",
+      "workflow": "ci",
+      "joint": true,
+      "slots": true,
+      "clean": true,
+      "numpy": true
     }
   ]
 }
