@@ -64,6 +64,10 @@ differences and cases where results depend on the platform.
   the BLAS library used by the NumPy wheel, where it also depends on the processor.
   On Apple Silicon, double-precision dot products and small matrix-vector products
   use Accelerate's order, including the alignment of contiguous dot inputs.
+  The Rust loops for [small complex products](DOWNSTREAM.md#scipy-hermitian-eigenvectors-on-apple-silicon)
+  on Apple Silicon accumulate separate real dot products for matrix-vector
+  operations with dimensions 2 through 32 and matrix products with dimensions
+  2 through 16. The reduction order can still differ for larger problems.
   On Linux x86-64 with AVX-512, double-precision dots and narrow matrix-vector
   products follow OpenBLAS on Skylake-X. Other vector products generally follow
   the AVX2 order of OpenBLAS. Factors of small matrices are those of processors with

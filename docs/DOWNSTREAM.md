@@ -198,6 +198,41 @@ neither build raised the expected `LinAlgError`. In the third, both
 exceeded the test's tolerance. Their IDs and summaries are in the
 [comparison log](https://github.com/notaustindaniels/rustynumpy/actions/runs/52449904104/job/162253180264).
 
+### SciPy Hermitian eigenvectors on Apple Silicon
+
+One [extended whole-package run](https://github.com/notaustindaniels/rustynumpy/actions/runs/52442808786/job/162229794345)
+at `b3b5e9d` lost an ordinary pass in
+`test_hermitian_modes[D2-F-LM-asarray-None]`. One of twelve entries
+of the eigenvector equation missed the tolerance. In the
+[original test](https://github.com/scipy/scipy/blob/v1.18.1/scipy/sparse/linalg/_eigen/arpack/tests/test_arpack.py#L201-L283)
+SciPy passes a generator to `eigsh`. The
+[complex branch](https://github.com/scipy/scipy/blob/v1.18.1/scipy/sparse/linalg/_eigen/arpack/arpack.py#L1654-L1673)
+calls `eigs` without forwarding the generator. In 16 observed calls
+per installation, all starts were distinct. The failed run did not
+record its start. Keep its original result.
+
+A [controlled comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52460411849)
+also found a reproducible numerical difference. SciPy builds two
+six-by-six Hermitian matrices in double precision before converting
+them to `complex64`. All six imaginary diagonal entries of each
+matrix were zero with the wheel and slightly nonzero in the port.
+With 2,048 identical explicit starts, only three pairs of eigenvalues
+matched byte for byte. No pair of eigenvector matrices did. Both
+NumPy installations agreed on every input and solution.
+
+[Small product measurements](https://github.com/notaustindaniels/rustynumpy/actions/runs/52462625010)
+and a [double-precision check](https://github.com/notaustindaniels/rustynumpy/actions/runs/52462738625)
+identified four separate sums of real products and the order used
+for row and column strides. The new Rust loops combine the terms
+after reducing each sum. In the
+[candidate check](https://github.com/notaustindaniels/rustynumpy/actions/runs/52463412725/job/162297538955),
+50,064 pairs of products matched for both `dot` and `@`. The inputs,
+eigenvalues and eigenvectors matched both NumPy installations for
+all 2,048 common starts. Each installation passed the 690 original
+ARPACK tests and 2,048 additional calls to the unchanged failing
+case. Only the separate experiments supplied common starting
+vectors. The package comparison uses the original test and generator.
+
 ## Try the three packages without a NumPy wheel
 
 Use a **new, disposable** virtual environment. The commands below put

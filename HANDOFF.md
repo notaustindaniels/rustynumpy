@@ -26,7 +26,16 @@ Do not modify or skip tests to improve the comparison.
 | `crates/rustynumpy` | the safe library for Rust |
 | `tools`, `tests` | NumPy's test suite, comparisons with the real NumPy, speed, programs that try to crash the extension |
 
-**Current build.** [`83823cb`](https://github.com/notaustindaniels/rustynumpy/tree/83823cb)
+**New Apple Silicon code.** Small complex products now follow the
+wheel's order for the four real sums. The [comparison on a hosted Mac](https://github.com/notaustindaniels/rustynumpy/actions/runs/52463412725)
+matched 50,064 pairs of products, all 690 ARPACK tests and all
+2,048 common-start eigenpairs, including the eigenvector bytes.
+See [the Hermitian eigenvector case](docs/DOWNSTREAM.md#scipy-hermitian-eigenvectors-on-apple-silicon).
+Keep the owner's Mac free of work. Check [nonfinite operands and seeded
+solver calls](https://github.com/notaustindaniels/rustynumpy/actions/runs/52463766841)
+and repeat the package comparisons on GitHub.
+
+**Previous build.** [`83823cb`](https://github.com/notaustindaniels/rustynumpy/tree/83823cb)
 includes the complex product, magnitude and private least-squares fixes,
 the power replay adapter and the macOS quiet NaN correction.
 Track its [direct installations](https://github.com/notaustindaniels/rustynumpy/actions/runs/52440188185),
@@ -527,7 +536,8 @@ of NumPy's mistakes (section 11 of its `docs/ARCHITECTURE.md`) have been tried h
   reference, never as the implementation behind the port.
 * **The same digits as NumPy where that is possible.** The mathematical functions are those of the system's C library,
   in the versions that NumPy uses. NumPy's AVX-512 vector math library can give different last digits.
-  Follow the platform's reduction order for double dot products when it affects convergence.
+  Follow the platform's reduction order for double dot products and small
+  complex matrix products when it affects convergence.
 * **BLAS, LAPACK and FFT are written in Rust,** so that no other compiler or library is needed. Linear algebra agrees
   with NumPy up to rounding.
 * **Platform ABI matters.** Store C long double at its native width and alignment, including
