@@ -64,11 +64,17 @@ and whole-package outcomes across the three hosts, 2,100,716
 matched. The port remains on `capi/compatibility` while these
 comparisons and the strict replay report failures.
 
-A [separate Mac comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52594453323)
-is running the full SciPy suite with optional packages directly
-through pytest, without the project recorder. Check the original
-XML and logs from both NumPy controls and the port. Keep these
-results separate from the comparisons above.
+**SciPy without the recorder.** On one [hosted Mac](https://github.com/notaustindaniels/rustynumpy/actions/runs/52594453323)
+the full `pytest --pyargs scipy` run agreed on all 96,456 outcomes
+with two independent NumPy installations. With importlib collection
+the port lost two unexpected passes, the integer and floating-point
+cases of the same oversized filter. The [check of the original XML](https://github.com/notaustindaniels/rustynumpy/actions/runs/52608518123)
+recovered three incomplete console labels. All six sessions matched
+on ordinary passes. See [the full comparison](docs/DOWNSTREAM.md#full-scipy-sessions-without-the-recorder).
+
+[Clean installs on CPython 3.14](https://github.com/notaustindaniels/rustynumpy/actions/runs/52608395520)
+are running on GitHub. Keep the interpreter versions separate in
+the results and preserve any differences from NumPy on each host.
 
 **Native headers.** On Windows the C runtime uses a four-byte
 `off_t`. The public header used to advertise eight. The [generator](tools/vendor_numpy.py)

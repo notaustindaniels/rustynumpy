@@ -115,6 +115,50 @@ The extended whole-package run gained that XPASS. The standard
 clean installation also lost it. The [earlier controls](https://github.com/notaustindaniels/rustynumpy/actions/runs/52513249043)
 retain each comparison, including between separate NumPy copies.
 
+### Full SciPy sessions without the recorder
+
+A [separate comparison on Apple Silicon](https://github.com/notaustindaniels/rustynumpy/actions/runs/52594453323)
+installed two independent copies of NumPy 2.5.3 and the port at
+`dff30919`. All three used CPython 3.13.18 and the same [optional
+SciPy requirements](../tests/capi/extra/scipy.txt). The job ran the
+entire SciPy wheel six times with the pytest CLI. No project plugin
+ran in pytest. The two NumPy installations ran on either side of the
+port. The order of the NumPy copies reversed for the second command.
+
+| Invocation | NumPy passes, each copy | Port passes | Changes |
+| --- | ---: | ---: | ---: |
+| `python -I -B -m pytest --pyargs scipy` | 88,005 | 88,005 | 0 |
+| `python -I -B -m pytest --import-mode=importlib "$site/scipy"` | 88,005 | 88,003 | 2 |
+
+The [exact commands and options](https://github.com/notaustindaniels/rustynumpy/blob/bd6fa7a/tools/scipy_cli.py)
+include the site-packages root, full reporting and JUnit XML.
+Each session had 87,983 ordinary passes, three failures and 8,061
+skips. With package discovery, all 96,456 outcomes matched, including
+the 22 unexpected passes. With importlib, the port lost the XPASS
+in both the `numpy-int` and `numpy-float` cases of
+`TestSepfir2d.test_sepfir2d_strided_3`. The two NumPy copies agreed
+in both modes. The result changes with how the suite is run. The
+experiment does not establish that importlib itself is the cause.
+
+Both changed cases applied a seven-tap filter to five columns.
+Only elements `[0, 2]` and `[1, 2]` differed from the expected 91
+and 126. The integer case gave 151 and 156. The floating-point case
+gave 99 and 130. Those are exactly the results of the [filter
+calculation below](#additional-hosted-mac-comparisons) for symbolic
+values of 7.5 and 1 respectively. No value outside an array is
+part of the ABI.
+
+The first console parser missed three outcomes in the first report.
+Two `SKIPPED` labels and one `XFAIL` label ran into the following
+text. Its comparison failed after all six sessions had finished.
+A [separate check of the original XML and terminal output](https://github.com/notaustindaniels/rustynumpy/actions/runs/52608518123)
+identified all 96,456 cases in each session, including the module
+skipped during collection. It verified the hashes of all 1,425
+SciPy files before and after each run. The `mac-scipy-reports`
+artifact compares the six sessions and the four earlier results
+from the two extended Mac jobs. All ten columns agreed on 96,454
+test IDs. The two filter cases account for every change.
+
 ### Earlier runs including the local M1
 
 These runs tested the Rust code at
