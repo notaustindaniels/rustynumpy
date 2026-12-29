@@ -1,0 +1,103 @@
+name: Check CPU-specific test collection across two committed builds
+
+on:
+  push:
+    branches: [capi/verification]
+    paths: [.github/workflows/cpu-coverage.yml]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: ec40a8e81efc248c10fce0d171b907f25e4ea5c8
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.13"
+      - name: Regenerate both versions of both Linux reports with the original tools
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p build/reports
+          for check in 52466247688:e762be988650346a1a8cb6d77e589c1cc019e476 52482775574:ec40a8e81efc248c10fce0d171b907f25e4ea5c8; do
+            id=${check%:*}
+            sha=${check#*:}
+            actual=$(gh api repos/"$GITHUB_REPOSITORY"/actions/runs/"$id" --jq 'select(.path==".github/workflows/ci.yml" and .conclusion=="success" and .run_attempt==1)|.head_sha')
+            test "$actual" = "$sha"
+            for label in numpy-reference numpy-outcomes native-suite previous-outcomes; do
+              gh run download "$id" -n "$label" -D "build/$id/$label"
+            done
+            python tools/numpy_tests.py report --baseline "build/$id/numpy-reference/reference.json.xz" --outcomes "build/$id/numpy-outcomes/numpy-tests.json" --write "build/reports/$id.md"
+            python tools/numpy_tests.py report --baseline "build/$id/native-suite/native-reference.json.xz" --outcomes "build/$id/native-suite/native-outcomes.json" --write "build/reports/$id-as-numpy.md"
+          done
+          diff -u docs/COMPATIBILITY.md build/reports/52466247688.md
+      - name: Show every changed pass status and check the matching wheel and previous implementation
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import csv
+          import json
+          import lzma
+          from collections import Counter
+          runs = [52466247688,52482775574]
+          folders = [Path('build') / str(n) for n in runs]
+          files = {
+              'wheel':'numpy-reference/reference.json.xz',
+              'port':'numpy-outcomes/numpy-tests.json',
+              'old':'previous-outcomes/numpy-tests.json',
+              'wheel_direct':'native-suite/native-reference.json.xz',
+              'port_direct':'native-suite/native-outcomes.json'
+          }
+          good = {'passed','xpassed'}
+          def read(p):
+              data=p.read_bytes()
+              doc=json.loads(lzma.decompress(data) if p.suffix=='.xz' else data)
+              return {(path,name):value[0] for path,rows in doc["files"].items()
+                      for name,value in rows.items() if name}
+          states = [{k:read(base/f) for k,f in files.items()} for base in folders]
+          ids = sorted(set().union(*(q.keys() for side in states for q in side.values())))
+          lost = []
+          for k in files:
+              a,b=[s[k] for s in states]
+              changes=[(x,a.get(x),b.get(x)) for x in ids if a.get(x)!=b.get(x)]
+              print(k,"changes by file",Counter(x[0] for x,_,_ in changes))
+              for x,left,right in changes:
+                  if "test_cpu_features" in x[0]:
+                      print(k, x, left, right)
+          for suffix in ("","_direct"):
+              wheel,port="wheel"+suffix,"port"+suffix
+              for j,side in enumerate(states):
+                  ok = lambda k,x: side[k].get(x) in good
+                  common = [x for x in ids if ok(wheel,x) and ok(port,x)]
+                  print(runs[j],port,"joint passes",len(common),
+                        "CPU cases",[x[1] for x in common if "test_cpu_features" in x[0]])
+                  for x in ids:
+                      if not ok(wheel,x) or ok(port,x):
+                          continue
+                      if (not suffix and ok("old",x)) or (j and states[0][port].get(x) in good):
+                          lost.append([suffix,j,x])
+          keys = [(str(n)+"-"+k,st[k]) for n,st in zip(runs,states) for k in files]
+          with Path("build/reports/statuses.tsv").open("w") as f:
+              w=csv.writer(f,delimiter="\t")
+              w.writerow(["file","case",*(n for n,_ in keys)])
+              for x in ids:
+                  w.writerow([*x,*(a.get(x,"absent") for _,a in keys)])
+          print("Missing earlier passes that also pass with the matching wheel",len(lost),lost[:5])
+          assert not lost
+          for f in Path("build/reports").glob("*.md"):
+              print("Generated",f, f.read_bytes()==Path("docs/COMPATIBILITY.md").read_bytes())
+          PY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ !cancelled() }}
+        with:
+          name: cpu-coverage
+          path: build/reports
+          retention-days: 7
+          if-no-files-found: error
