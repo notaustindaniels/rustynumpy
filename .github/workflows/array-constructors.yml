@@ -1,0 +1,106 @@
+name: Check type code resolution, descriptor copies and array creation from C
+
+on:
+  push:
+    branches: [capi/verification]
+    paths:
+      - .github/workflows/array-constructors.yml
+      - tools/array-constructors/*
+
+permissions:
+  contents: read
+
+jobs:
+  inspect:
+    runs-on: ${{ matrix.system }}
+    timeout-minutes: 22
+    defaults:
+      run:
+        shell: bash
+        working-directory: code
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          - {system: ubuntu-24.04, python: "3.13"}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          path: diagnostic
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          path: code
+          ref: e1776c1c95e6af9a0b346f434c35c0fd3018c382
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Record the original wheel and compile the previous adapter
+        run: |
+          unset PYTHONPATH
+          mkdir -p build/results
+          git rev-parse HEAD
+          rustup toolchain install stable --profile minimal
+          python -m pip install --only-binary=:all: numpy==2.5.3 ruff
+          python -VV
+          python tools/vendor_numpy.py --package numpy --output build/port/numpy
+          python tools/dev.py build --profile release --features as-numpy --package-dir build/port/numpy
+      - name: Compare the original C caller with NumPy
+        run: |
+          unset PYTHONPATH
+          path=../diagnostic/tools/array-constructors
+          set +e
+          python "$path/constructors.py" build/port 2>&1 | tee build/results/before.log
+          code=${PIPESTATUS[0]}
+          set -e
+          echo "$code" > build/results/before.exit
+          grep -F 'different C constructor outcomes' build/results/before.log
+      - name: Compile the adapters and record every changed file
+        if: ${{ !cancelled() }}
+        run: |
+          unset PYTHONPATH
+          path=../diagnostic/tools/array-constructors
+          cp "$path/"*.rs crates/rustynumpy-python/src/capi/
+          cargo fmt --all
+          ruff format "$path/"*.py
+          git -C ../diagnostic diff -- tools/array-constructors
+          ruff check "$path/"*.py
+          git diff --check
+          git diff | tee build/results/revision.diff
+          for file in arrays.rs io.rs; do
+            new=crates/rustynumpy-python/src/capi/$file
+            diff -u "$path/$file" "$new" || true
+            git hash-object "$new"
+          done
+          python tools/dev.py build --profile release --features as-numpy --package-dir build/port/numpy
+      - name: Compare all native cases with both sets of headers
+        if: ${{ !cancelled() }}
+        run: |
+          unset PYTHONPATH
+          path=../diagnostic/tools/array-constructors
+          python "$path/constructors.py" build/port 2>&1 | tee build/results/after.log
+          PYTHONMALLOC=debug python "$path/constructors.py" build/port
+      - name: Check native ownership, layout and function tables
+        if: ${{ !cancelled() }}
+        run: |
+          unset PYTHONPATH
+          cp ../diagnostic/tools/array-constructors/*.py tests/capi/
+          cp ../diagnostic/tools/array-constructors/constructors.c tests/capi/
+          python tests/capi/resize.py build/port
+          python tests/capi/constructors.py build/port
+          python tests/capi/layout.py build/port
+          python tests/capi/slot_reads.py --output build/results/before.csv
+          PYTHONPATH=build/port python tests/capi/slot_reads.py --output build/results/after.csv
+          diff -u build/results/{before,after}.csv
+      - name: Check for diagnostics in the Rust changes
+        if: ${{ !cancelled() }}
+        run: cargo clippy -p rustynumpy-python --features as-numpy -- -D warnings
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ !cancelled() }}
+        with:
+          name: constructors-${{ matrix.system }}-${{ matrix.python }}
+          path: code/build/results
+          retention-days: 7
+          if-no-files-found: error
