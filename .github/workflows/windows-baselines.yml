@@ -1,0 +1,63 @@
+name: Verify Windows CPU feature results on both original hosts
+
+on:
+  push:
+    branches: [capi/verification]
+    paths: [.github/workflows/windows-baselines.yml]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - name: Read both archives and compare the NumPy tests without rerunning them
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python - <<'PY'
+          import hashlib, io, json, lzma, os, subprocess, zipfile
+          from collections import Counter
+          def fetch(path,raw=False):
+              endpoint="repos/"+os.environ["GITHUB_REPOSITORY"]+"/actions/"+path
+              result=subprocess.check_output(["gh","api",endpoint])
+              return result if raw else json.loads(result)
+          results=[]
+          for rid,commit in ((52482779610,"ec40a8e81efc248c10fce0d171b907f25e4ea5c8"),(52532698286,"bdbbbbee200c1a2426082b94a97b57ff17b403e0")):
+              run=fetch(f"runs/{rid}")
+              assert run["head_sha"]==commit and run["path"]==".github/workflows/other-systems.yml"
+              assert run["run_attempt"]==1 and run["conclusion"]=="success"
+              assets=fetch(f"runs/{rid}/artifacts")["artifacts"]
+              item,=(x for x in assets if x["name"]=="outcomes-windows-latest")
+              assert item["workflow_run"]["head_sha"]==commit and not item["expired"]
+              body=fetch(f"artifacts/{item['id']}/zip",True)
+              assert item["digest"]=="sha256:"+hashlib.sha256(body).hexdigest()
+              z=zipfile.ZipFile(io.BytesIO(body))
+              records={"wheel":json.loads(lzma.decompress(z.read("reference.json.xz"))),
+                       "before_c":json.loads(z.read("previous/build/numpy-tests.json")),
+                       "current":json.loads(z.read("numpy-tests.json"))}
+              print(rid,item["digest"],records["current"]["about"])
+              rows={}
+              for k,r in records.items():
+                  entries={(file+"::"+name):stat for file,cases in r["files"].items() for name,stat in cases.items() if name}
+                  print(k,Counter(v[0] for v in entries.values()))
+                  rows[k]=entries
+              results.append(rows)
+          def status(data,name):
+              return data.get(name,["uncollected"])[0]
+          keys=set().union(*(r[s].keys() for r in results for s in r))
+          for side in results[0]:
+              changed=sorted(k for k in keys if status(results[0][side],k)!=status(results[1][side],k))
+              print("Host changes",side,len(changed),changed[:8])
+          changed=sorted(k for k in keys if status(results[0]["current"],k)!=status(results[1]["current"],k))
+          assert len(changed)==4 and all(k.startswith("_core/tests/test_cpu_features.py::TestEnvPrivation::") for k in changed)
+          for k in changed:
+              print("ID",k)
+              for rows in results:
+                  print({s:[a[k][0],*a[k][2:]] for s,a in rows.items()})
+          for rows in results:
+              assert all(status(rows["before_c"],k)==status(rows["current"],k) for k in changed)
+          PY
