@@ -1,0 +1,87 @@
+name: Check the original macOS filter and signal traces
+
+on:
+  push:
+    branches: [capi/verification]
+    paths: [.github/workflows/mac-outcomes.yml]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Read the artifact hashes and original outcome records
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir records
+          python - <<'PY'
+          import hashlib, io, json, os, re, subprocess, zipfile
+          from pathlib import Path
+          mapping = {"52515322415":[{"digest":"sha256:467f6c210afcafb859334296e0bda81985ca70ad5c26c5019bc0ef9529ae5d5e","id":18144732496,"name":"installed-macos-latest-matplotlib","size":157397},{"digest":"sha256:2974676cfd654acd1c44ea670c96e8b43ccc585aa4262956fb1a52bb69477af3","id":18144672512,"name":"installed-macos-latest-scipy","size":1028410}],"52523428945":[{"digest":"sha256:1ff12dc5c32fba432ec2acdb421c6d0e874aa4ff0c1d37c5fab487449d9fdb90","id":18148242788,"name":"installed-macos-latest-matplotlib","size":158406},{"digest":"sha256:b168c6e61c1127fc5352a9a62c602c6a743c44bbc483e5da7b157ad00d440b0e","id":18147039015,"name":"installed-macos-latest-scipy","size":1039283}],"52542760161":[{"digest":"sha256:413bd6ea3eaf07ac6e3d1dcd6005f5a808d19b4b45d73108f1e108871c4cf82d","id":18156866943,"name":"comparison-scipy","size":1071946},{"digest":"sha256:b32331eebb0be98ca7578fe1535c77bfe0156596643c151289adc19586abd675","id":18156155197,"name":"comparison-matplotlib","size":164144}],"52551133575":[{"digest":"sha256:cb09ff520a175034cd4774f6222eae1d4aa85886dd2379ebcae7006cd63ade77","id":18159349398,"name":"comparison-scipy","size":1652587},{"digest":"sha256:35fad0bc37d0501b305abc0f20a8ee0808c5d8211126e4c3391a006deb0159a9","id":18158498001,"name":"comparison-matplotlib","size":156494}]}
+          records = {}
+          cases = ["test_sepfir2d_strided_3[numpy-float]", "test_other_signal_before_sigint[show-kwargs0-MPLBACKEND=macosx-"]
+          def gh(where):
+              return subprocess.check_output(["gh","api", "repos/"+os.environ["GITHUB_REPOSITORY"]+"/actions/"+where])
+          for n, files in mapping.items():
+              assert len(files)==2
+              data = json.loads(gh("runs/"+n))
+              assert data["head_sha"] in ("bdbbbbee200c1a2426082b94a97b57ff17b403e0","dff30919fb46a7addcd28214e0f4b690a3530487")
+              assert data["head_branch"]=="capi/compatibility" and data["run_attempt"]==1
+              for item in files:
+                  route = "artifacts/"+str(item["id"])
+                  meta = json.loads(gh(route))
+                  assert meta["workflow_run"]["id"] == int(n) and meta["digest"]==item["digest"]
+                  raw = gh(route+"/zip")
+                  assert "sha256:"+hashlib.sha256(raw).hexdigest()==item["digest"]
+                  arc = zipfile.ZipFile(io.BytesIO(raw))
+                  pkg = item["name"].split("-")[-1]
+                  idx = int(pkg=="matplotlib")
+                  test = cases[idx]
+                  for side in ("reference","port"):
+                      found = []
+                      for f in arc.namelist():
+                          if f.startswith(side+"/") and f.endswith(".json"):
+                              js = json.loads(arc.read(f))
+                              for ident,pair in js.get("tests",{}).items():
+                                  if test in ident:
+                                      found.append((f,ident,pair))
+                      assert len(found)==1, found
+                      f,ident,pair = found[0]
+                      key = f"{n}-{pkg}-{side}"
+                      records[key] = {"test":ident,"status":pair, "digest":item["digest"]}
+                      print("Result",key,pair)
+                      if pair[0] != "xfailed":
+                          continue
+                      log = next(path for path in (str(Path(f).with_suffix(".log")),side+".log") if path in arc.namelist())
+                      body = arc.read(log).decode(errors="replace")
+                      lines = body.splitlines()
+                      positions = [i for i,line in enumerate(lines) if test in line]
+                      print("Trace",key,log,positions)
+                      for i in positions[:2]:
+                          trace = []
+                          for line in lines[i:i+130]:
+                              if trace and re.search("_{12,}[^_]|={12,}[^=]",line):
+                                  break
+                              trace.append(line)
+                          excerpt = "\n".join(trace)
+                          Path(f"records/{key}-{i}.txt").write_text(excerpt+"\n")
+                          print("Trace lines",len(trace))
+                          for line in trace:
+                              if re.search("AssertionError|Mismatched|ACTUAL|DESIRED|mismatch|timeout|TimeoutExpired|SIGINT|SIGUSR1|E +[0-9].*|^E +\\[",line):
+                                  print(line[:232])
+                      Path(f"records/{key}.log").write_text(body)
+          assert len(records)==16
+          Path("records/outcomes.json").write_text(json.dumps(records,indent=2))
+          PY
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ !cancelled() }}
+        with:
+          name: mac-outcomes
+          path: records
+          retention-days: 7
+          if-no-files-found: error
