@@ -453,6 +453,17 @@ pub fn expm1<T: Float>(z: Complex<T>) -> Complex<T> {
 /// exponent as in [`crate::real::PowerKernel`].
 #[inline]
 pub fn power<T: Float>(z: Complex<T>, w: Complex<T>) -> Complex<T> {
+    power_with(z, w, T::c_cpow)
+}
+
+// NumPy handles zeros and small integer powers before calling either
+// the C library or its replacement. Keep both paths in lockstep.
+#[inline]
+fn power_with<T: Float>(
+    z: Complex<T>,
+    w: Complex<T>,
+    general: impl FnOnce(Complex<T>, Complex<T>) -> Complex<T>,
+) -> Complex<T> {
     if w.re == T::ZERO && w.im == T::ZERO {
         return Complex::ONE;
     }
@@ -471,7 +482,7 @@ pub fn power<T: Float>(z: Complex<T>, w: Complex<T>) -> Complex<T> {
             return power_small_int(z, w.re.to_f64() as i32);
         }
     }
-    T::c_cpow(z, w)
+    general(z, w)
 }
 
 /// `z ** n` by repeated multiplication, for `0 < |n| < 100`.
@@ -553,6 +564,24 @@ mod tests {
     use super::*;
     use crate::c64;
     use crate::fpstatus::FpFlags;
+
+    #[test]
+    fn fallback_power_uses_numpy_rules_before_the_logarithm() {
+        let zero = c64::new(-0.0, 0.0);
+        for (z, w, expected) in [
+            (zero, zero, c64::ONE),
+            (zero, c64::new(1.0, 2.0), c64::ZERO),
+            (c64::new(3.0, 4.0), c64::new(2.0, 0.0), c64::new(-7.0, 24.0)),
+            (c64::new(2.0, 0.0), c64::new(-3.0, 0.0), c64::new(0.125, 0.0)),
+        ] {
+            let (value, flags) = fpstatus::capture(|| msun::power(z, w));
+            assert_eq!(value, expected);
+            assert_eq!(flags, FpFlags::NONE);
+        }
+        let (value, flags) = fpstatus::capture(|| msun::power(zero, c64::new(-1.0, 0.0)));
+        assert!(value.re.is_nan() && value.im.is_nan());
+        assert_eq!(flags, FpFlags::INVALID);
+    }
 
     /// Signalling NaNs are reported if NumPy's compiled code looks at them.
     #[test]

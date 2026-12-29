@@ -162,7 +162,8 @@ fn complex_fallback<'py>(
             };
             type C = Complex<$ty>;
             let kernel: fn(C, C) -> C = match name {
-                "cpow" => msun::cpow,
+                // The driver calls npy_cpow, which wraps the math library's cpow.
+                "cpow" => msun::power,
                 "cexp" => |a, _| msun::cexp(a),
                 "clog" => |a, _| msun::clog(a),
                 "csqrt" => |a, _| msun::csqrt(a),

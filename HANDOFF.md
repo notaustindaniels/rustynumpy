@@ -350,6 +350,16 @@ below. The corrections from `b445752` to `0572c3d` are recorded separately.
   checks](docs/REPLAY.md#additional-numerical-checks) for the high
   precision analysis of condition numbers and the exceptional norm.
 
+* The [complex fallback diagnostic](https://github.com/notaustindaniels/rustynumpy/actions/runs/52437760333)
+  inspected all 653,148 individual elements behind NumPy's private
+  complex checksums. The replay adapter called the raw logarithm-based
+  power kernel. The recorded driver calls `npy_cpow`, which first handles
+  zero bases and exponents and small integral powers. Share that wrapper
+  with the regular implementation, selecting the Rust fallback for
+  general powers. The ordinary ufunc and static C archive already used
+  the wrapper. Do not copy the old C fallback's loss of a factor of two
+  in the imaginary part of a square root after rescaling.
+
 ## What is next
 
 1. **Keep the Rust C interface compatible with NumPy 2.5.3.** Exercise the

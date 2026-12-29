@@ -272,6 +272,13 @@ pub fn csqrt<T: MsunFloat>(z: Complex<T>) -> Complex<T> {
     result
 }
 
+/// NumPy's complex power with the Rust replacement for the system
+/// `cpow`, including NumPy's handling of zero and integer powers.
+#[inline]
+pub fn power<T: MsunFloat>(z: Complex<T>, w: Complex<T>) -> Complex<T> {
+    super::power_with(z, w, cpow)
+}
+
 /// `z ** w` as `exp(w * log(z))`.
 pub fn cpow<T: MsunFloat>(z: Complex<T>, w: Complex<T>) -> Complex<T> {
     // NumPy multiplies with the textbook formula here. C compilers follow Annex G when
