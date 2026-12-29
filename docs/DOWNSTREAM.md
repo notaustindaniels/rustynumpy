@@ -2,7 +2,7 @@
 
 ## Measured compatibility
 
-The Rust implementation at [`ec40a8e`](https://github.com/notaustindaniels/rustynumpy/tree/ec40a8e)
+The Rust implementation at [`bdbbbbee`](https://github.com/notaustindaniels/rustynumpy/tree/bdbbbbee)
 was installed as `numpy` before pip resolved the consumer packages.
 The [two clean installations](#checking-two-clean-installations) used
 CPython 3.13.18 and the same unmodified SciPy 1.18.1, pandas 3.1.2
@@ -15,19 +15,18 @@ when they differ. Outcomes include skips and expected failures.
 Shared failures failed on both builds. The last column counts changes
 to any outcome, including a change between XFAIL and XPASS.
 
-**[Standard installation](https://github.com/notaustindaniels/rustynumpy/actions/runs/52482767005)**
+**[Standard installation](https://github.com/notaustindaniels/rustynumpy/actions/runs/52515322415)**
 
 | Host | SciPy | pandas | matplotlib | Outcomes | Shared failures | Changes |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Linux x86-64 | 87,979 | 202,030 | 8,836 | 333,417 | 0 | 0 |
 | Linux Arm64 | 87,967 | 202,030 | 8,836 | 333,417 | 0 | 0 |
-| Apple Silicon | 87,935 | 203,090 | 8,862 → 8,861 | 334,481 | 3 | 1 |
+| Apple Silicon | 87,935 | 203,090 | 8,862 | 334,481 | 3 | 0 |
 
-The wheel had 897,462 ordinary passes and 103 unexpected
-passes in 1,001,315 outcomes. The port had 897,564 passes
-including unexpected passes. The reports retain every change.
+The port matched all 1,001,315 outcomes, including 897,462 ordinary
+passes and 103 unexpected passes.
 
-**[With optional engines](https://github.com/notaustindaniels/rustynumpy/actions/runs/52482770993)**
+**[With optional engines](https://github.com/notaustindaniels/rustynumpy/actions/runs/52523428945)**
 
 | Host | SciPy | pandas | matplotlib | Outcomes | Shared failures | Changes |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -38,13 +37,17 @@ including unexpected passes. The reports retain every change.
 The port matched all 1,099,412 outcomes, including 1,039,876 ordinary
 passes and 114 unexpected passes.
 
-The only different outcome across the two clean installation
-profiles was in [the native macOS signal test](#additional-hosted-mac-comparisons).
-It was an unexpected pass on NumPy and an expected failure on the
-port. All 1,937,338 ordinary passes matched across these profiles.
-The two x86-64 SciPy sessions each included [one parameter whose name
-differs by a single binary64 step](#rounding-in-a-test-name). Both
-builds passed the test in each session.
+Each dependency profile produced the same outcomes with both
+builds. Across the two profiles the port matched all **1,937,338
+ordinary passes** and all **217 unexpected passes**. The total
+includes the macOS native `show` and `pause` signal tests. Both
+were XPASS with both installations in both profiles. See the
+[additional macOS comparisons](#additional-hosted-mac-comparisons)
+for the variability of `show` in other sessions.
+
+In each Linux x86-64 SciPy job, the text of one generated test ID
+[differed by a single binary64 step](#rounding-in-a-test-name).
+Both builds passed that case. The original IDs are in the reports.
 
 The three common failures on Apple Silicon were in SciPy's singular
 matrix tests. With extra dependencies, each host had one more failure
@@ -55,13 +58,20 @@ cases, `test_websocket_rejects_cross_origin` reported that the
 WebSocket lacked an `application` attribute. These were failures
 with NumPy as well as with the port. All remain in the totals.
 
-The [independent comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52497827956)
+The [independent comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52532736525)
 checks the source revisions, outcome for each test ID and package
 hashes. Its `compatibility-evidence` artifact includes `index.html`,
 counts for each group and the original test IDs. GitHub retains it
 for seven days. The commands below recreate the comparisons.
 
 ### Component and whole-package checks
+
+The table below shows [the earlier code at `ec40a8e`](https://github.com/notaustindaniels/rustynumpy/tree/ec40a8e),
+before the C constructor, resize and Windows configuration fixes.
+For that revision, the [standard installation](https://github.com/notaustindaniels/rustynumpy/actions/runs/52482767005)
+also lost the native macOS `show` XPASS. Its [extended installation](https://github.com/notaustindaniels/rustynumpy/actions/runs/52482770993)
+matched all outcomes. The [review of all the original reports](https://github.com/notaustindaniels/rustynumpy/actions/runs/52513249043)
+retains the exact IDs, shared failures and the independent controls.
 
 The [comparison runner](#running-the-suites) also tests each
 component with fresh imports. The extended runs below load all the
@@ -358,6 +368,28 @@ data with [downstream_data.py](../tools/downstream_data.py).
 It verifies the source archive's SHA-256 and refuses to replace any
 file with different contents. Neither the packages nor their test
 code are changed.
+
+The corrected command finished [all 18 sessions](https://github.com/notaustindaniels/rustynumpy/actions/runs/52491188050)
+at `ec40a8e`. Its reporter missed five skips in each session.
+[Inspection of the original files](https://github.com/notaustindaniels/rustynumpy/actions/runs/52512977980)
+found three modules skipped during collection. In two long Qt test
+IDs, pytest joined the text `SKIPPED` to the end of its reason.
+The [full review](https://github.com/notaustindaniels/rustynumpy/actions/runs/52513249043)
+reconciled the terminal output with JUnit XML, exit codes and
+installed file hashes without rerunning the tests.
+
+| Native `show` | NumPy, first copy | NumPy, second copy | Port |
+| --- | ---: | ---: | ---: |
+| Standard, XPASS / XFAIL | 2 / 1 | 1 / 2 | 3 / 0 |
+| With Tornado, XPASS / XFAIL | 3 / 0 | 2 / 1 | 3 / 0 |
+
+In **each** dependency profile 10,476 of 10,477 outcomes stayed
+the same across the nine sessions. The table shows the remaining
+test. Every standard session had 8,860 ordinary passes. Every
+extended session had 8,863 ordinary passes and the same eleven
+WebAgg failures. The two NumPy copies disagreed once in each
+profile. The port had no lost passes in this experiment. The
+earlier lost XPASS in the standard installation is still recorded.
 
 A [separate GUI experiment](https://github.com/notaustindaniels/rustynumpy/actions/runs/52491188191)
 called the unmodified `test_other_signal_before_sigint` function
@@ -927,6 +959,11 @@ importing either package first. To compile and run it in both
 languages in an environment with the wheel and setuptools, use
 `python -I tests/capi/wheel_headers.py rustynumpy`. For the port
 installed as `numpy`, pass `numpy` as the last argument.
+
+The [independent review](https://github.com/notaustindaniels/rustynumpy/actions/runs/52509394466)
+checked the exact generator, data files, client sources and results
+from all twelve jobs. The compiler check covers the headers. The
+tests below also exercise the actual loaded libraries.
 
 ## Building consumers
 

@@ -26,6 +26,34 @@ Do not modify or skip tests to improve the comparison.
 | `crates/rustynumpy` | the safe library for Rust |
 | `tools`, `tests` | NumPy's test suite, comparisons with the real NumPy, speed, programs that try to crash the extension |
 
+**Clean installations.** At [`bdbbbbee`](https://github.com/notaustindaniels/rustynumpy/tree/bdbbbbee)
+the port installed as `numpy` ran the original PyPI wheels of
+SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2. The [standard](https://github.com/notaustindaniels/rustynumpy/actions/runs/52515322415)
+and [extended](https://github.com/notaustindaniels/rustynumpy/actions/runs/52523428945)
+comparisons matched **all 2,100,727 outcomes** on Apple Silicon,
+Linux x86-64 and Linux Arm64 with CPython 3.13.18. The [check of
+the original reports](https://github.com/notaustindaniels/rustynumpy/actions/runs/52532736525)
+found 1,937,338 ordinary passes and 217 unexpected passes on each
+build. The three standard and 39 extended failures also happened
+on NumPy 2.5.3. A SciPy test ID differed by one binary64 step on
+x86-64. Both builds passed it in both profiles. See [the tables](docs/DOWNSTREAM.md#measured-compatibility).
+
+**Earlier variability.** The only change in these installations
+from `ec40a8e` was the native macOS matplotlib `show` signal test.
+It now matched NumPy's XPASS. The [plain pytest runs](https://github.com/notaustindaniels/rustynumpy/actions/runs/52513249043)
+on that earlier build saw this outcome change between two NumPy
+copies. In a [separate diagnostic](https://github.com/notaustindaniels/rustynumpy/actions/runs/52498142780)
+all ten timeout samples showed the main thread in matplotlib and
+AppKit. Keep the original failures and test markers. Do not infer
+that any change to the port fixed that timing issue.
+
+**Follow-up checks.** Keep the work on `capi/compatibility`
+while the [other platform tests](https://github.com/notaustindaniels/rustynumpy/actions/runs/52532698286),
+the package builds, the component and whole-package comparisons
+and the strict replay are checked against the same code. Use only
+GitHub-hosted runners. The earlier reports below remain relevant
+until those checks finish.
+
 **Native headers.** On Windows the C runtime uses a four-byte
 `off_t`. The public header used to advertise eight. The [generator](tools/vendor_numpy.py)
 now selects the correct width and writes identical API headers
@@ -55,33 +83,6 @@ covered all nine environments, including all six import orders,
 but could not finish the layout or read counts on 3.14.
 The [independent constructor check](https://github.com/notaustindaniels/rustynumpy/actions/runs/52506686143)
 verified the exact compiled source and 942 table reads per build.
-The last full package comparison predates these changes.
-
-**Last full downstream comparison.** [`ec40a8e`](https://github.com/notaustindaniels/rustynumpy/tree/ec40a8e)
-on `capi/compatibility` runs the original PyPI wheels of SciPy 1.18.1,
-pandas 3.1.2 and matplotlib 3.11.2. Install the port as `numpy`.
-The [standard](https://github.com/notaustindaniels/rustynumpy/actions/runs/52482767005)
-and [extended](https://github.com/notaustindaniels/rustynumpy/actions/runs/52482770993)
-clean installations matched all **1,937,338 ordinary passes** on
-Linux x86-64, Linux Arm64 and Apple Silicon. The [independent
-comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52497827956)
-found 2,100,726 matching outcomes out of 2,100,727. See [the table
-for each package](docs/DOWNSTREAM.md#measured-compatibility).
-
-**One outcome still differs.** In the standard Apple Silicon
-installation, matplotlib's `test_other_signal_before_sigint` for
-native `show` passed unexpectedly on NumPy and timed out as an
-expected failure on the port. The extended installation matched
-every test. In the [component and whole-package runs](docs/DOWNSTREAM.md#component-and-whole-package-checks)
-the same case changed in both directions. Keep the failed comparisons.
-
-[Independent NumPy installations](docs/DOWNSTREAM.md#additional-hosted-mac-comparisons)
-can disagree on this test. In a [diagnostic run](https://github.com/notaustindaniels/rustynumpy/actions/runs/52498142780)
-seven of twelve NumPy controls and three of six port sessions
-timed out. All ten sampled main threads were in matplotlib's native
-`show` and AppKit's event loop. The test and its marks are intact.
-Keep the compatibility work separate from `main` while the strict
-comparison differs.
 
 **Apple Silicon.** The [previous platform check](https://github.com/notaustindaniels/rustynumpy/actions/runs/52466251660/job/162326740406)
 at `e762be9` passed the NumPy comparison but failed the standalone
@@ -99,8 +100,8 @@ in three environments. Across 65,536 explicit seeds the same eight
 residual checks missed their tolerance on both builds. The C random
 comparison verified 940,848 output and generator state records.
 
-**CI and NumPy's own tests.** [CI](https://github.com/notaustindaniels/rustynumpy/actions/runs/52482775574)
-passed at `ec40a8e`. On Linux x86-64 the build named `numpy`
+**CI and NumPy's own tests.** [CI](https://github.com/notaustindaniels/rustynumpy/actions/runs/52512918132)
+passed at `bdbbbbee`. On Linux x86-64 the build named `numpy`
 passed 49,323 of 51,478 ordinary NumPy passes and both unexpected
 passes. Its [per-file report](docs/COMPATIBILITY.md) includes all
 971 f2py passes. On a different CPU the side-by-side build passed
@@ -118,22 +119,24 @@ It gained 1,099 passes. See [the Linux comparison](#how-to-work-on-it)
 for the nine changes where using 16-byte long doubles restored
 NumPy's own collection, skips and expected failures.
 
-The [independent CI check](https://github.com/notaustindaniels/rustynumpy/actions/runs/52485230360)
+The [independent CI check](https://github.com/notaustindaniels/rustynumpy/actions/runs/52515480064)
 verified 2,778 Rust passes, two existing ignored cases, 126 tool
 tests, 670 differential cases and 248 memory programs. The 4,384
 object checks retained 217 known differences and found no new ones.
 Both builds recorded 942 function table reads covering all 259
 array and 43 ufunc functions. Miri, AddressSanitizer and the C,
-Cython and Fortran consumers passed.
+Cython and Fortran consumers passed. The [source review](https://github.com/notaustindaniels/rustynumpy/actions/runs/52515530036)
+regenerated both reports and verified the test and package workflows.
+The classifications for both Linux builds were unchanged from `ec40a8e`.
 
-[Other systems](https://github.com/notaustindaniels/rustynumpy/actions/runs/52482779610)
+On `ec40a8e`, [other systems](https://github.com/notaustindaniels/rustynumpy/actions/runs/52482779610)
 and [package checks](https://github.com/notaustindaniels/rustynumpy/actions/runs/52482822754)
 passed. The package job verified twelve wheels, the Python source
 archive and ten Rust packages. The [installed wheel check](https://github.com/notaustindaniels/rustynumpy/actions/runs/52490970130)
 compiled C and Cython callers on all four systems, including
 Windows, and tested f2py on the three Unix platforms.
 
-**Recorded calls.** All 147 drivers finished with both implementations
+**Recorded calls on `ec40a8e`.** All 147 drivers finished with both implementations
 on a [Xeon 6973P-C](https://github.com/notaustindaniels/rustynumpy/actions/runs/52482783976)
 with AVX-512. All 855,978 records had outputs. The [strict replay](docs/REPLAY.md#current-replay)
 failed on 5,976 ordinary calls and 6,305 kernel rows for the port.

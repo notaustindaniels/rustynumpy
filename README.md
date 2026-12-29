@@ -1,11 +1,11 @@
 # rustynumpy
 
 **This port is unfinished.** The [build installed as `numpy`](docs/DOWNSTREAM.md#try-the-three-packages-without-a-numpy-wheel)
-runs unmodified SciPy, pandas and matplotlib wheels. The
-[comparison with NumPy 2.5.3](docs/DOWNSTREAM.md#measured-compatibility)
-shows which tests passed with each build. All ordinary passes agreed
-in the clean installations. One [macOS matplotlib signal test](docs/DOWNSTREAM.md#additional-hosted-mac-comparisons)
-changed from an unexpected pass to an expected failure.
+runs unmodified SciPy, pandas and matplotlib wheels from PyPI.
+In [two clean installation profiles](docs/DOWNSTREAM.md#measured-compatibility)
+on Linux x86-64, Linux Arm64 and Apple Silicon, all 2,100,727
+test outcomes matched NumPy 2.5.3. A [macOS signal test](docs/DOWNSTREAM.md#additional-hosted-mac-comparisons)
+has varied in other runs, including between two NumPy installations.
 Installing `rustynumpy` under its own name leaves the three packages
 using their existing NumPy installation.
 
