@@ -1,0 +1,602 @@
+"""Read-only verification of the public test artifacts for the C ABI work.
+
+Only data files are read from artifacts. The reporter, rather than any
+downloaded code, checks the outcome of every test and every replay record.
+"""
+
+import csv
+import gzip
+import hashlib
+import html
+import io
+import itertools
+import json
+import lzma
+import math
+import os
+import re
+import subprocess
+import sys
+import time
+import zipfile
+from collections import Counter, defaultdict, deque
+from functools import cache
+from pathlib import Path
+
+import replay_golden as golden
+
+SOURCE = Path(__file__).resolve().parents[1]
+PLAN = json.loads((SOURCE / "tools/verification.json").read_text())
+RESULT = Path(os.environ["RUNNER_TEMP"]) / "evidence"
+TEMP = Path(os.environ["RUNNER_TEMP"]) / "inputs"
+SLUG = os.environ["GITHUB_REPOSITORY"]
+BASE = "https://github.com/" + SLUG
+CODE = "fb274c274345c880c7e1bb93a44f8c8b17cf0b4d"
+RECORD = ("reference", "port")
+POSITIVE = {"passed", "xpassed"}
+NORMAL = POSITIVE | {"skipped", "failed", "xfailed"}
+VERSIONS = {
+    "numpy": "2.5.3", "scipy": "1.18.1", "pandas": "3.1.2", "matplotlib": "3.11.2",
+}
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def dump(name, data):
+    target = RESULT / name
+    target.parent.mkdir(exist_ok=True, parents=True)
+    if not isinstance(data, bytes):
+        data = (json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode()
+    target.write_bytes(data)
+
+
+def tsv(rows):
+    out = io.StringIO()
+    csv.writer(out, delimiter="\t", lineterminator="\n").writerows(rows)
+    return out.getvalue().encode()
+
+
+def api(path, *, binary=False):
+    endpoint = f"repos/{SLUG}/actions/{path}"
+    for attempt in range(4):
+        try:
+            data = subprocess.check_output(["gh", "api", endpoint], timeout=180)
+            return data if binary else json.loads(data)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            if attempt == 3:
+                raise
+            time.sleep(2**attempt)
+
+
+@cache
+def sources(revision):
+    assert re.fullmatch("[0-9a-f]{40}", revision)
+    result = {}
+    for path in ("crates", "python", "tools/vendor_numpy.py", "tools/dev.py",
+                 "Cargo.toml", "Cargo.lock", "tools/test_worker.py"):
+        result[path] = subprocess.check_output(
+            ["git", "rev-parse", f"{revision}:{path}"], text=True
+        ).strip()
+    return result
+
+
+def info(item):
+    n = item["id"]
+    run = api(f"runs/{n}")
+    assert run["head_repository"]["full_name"] == SLUG
+    assert run["head_branch"] in ("main", "capi/compatibility")
+    assert run["path"] == ".github/workflows/" + item["workflow"] + ".yml"
+    assert run["head_sha"].startswith(item["revision"])
+    assert run["status"] == "completed" and run["conclusion"] in ("success", "failure")
+    assert run["run_attempt"] == 1, (n, run["run_attempt"])
+    assert sources(run["head_sha"]) == sources(CODE), n
+    jobs = api(f"runs/{n}/jobs?per_page=100")
+    assert jobs["total_count"] == len(jobs["jobs"])
+    files = api(f"runs/{n}/artifacts?per_page=100")
+    assert files["total_count"] == len(files["artifacts"])
+    desc = {k: run[k] for k in ("head_sha", "html_url", "name", "conclusion", "run_attempt", "created_at")}
+    desc["jobs"] = [{
+        "name": job["name"], "url": job["html_url"], "conclusion": job["conclusion"],
+        "failed_steps": [s["name"] for s in job["steps"] if s["conclusion"] == "failure"],
+    } for job in jobs["jobs"]]
+    desc["sources"] = sources(run["head_sha"])
+    desc["archives"] = {}
+    print(f"{n} {item['label']} {desc['conclusion']}", flush=True)
+    return desc, files["artifacts"]
+
+
+def fetch(desc, files, name):
+    meta, = [f for f in files if f["name"] == name]
+    assert meta["workflow_run"]["head_sha"] == desc["head_sha"]
+    assert not meta["expired"]
+    raw = api(f"artifacts/{meta['id']}/zip", binary=True)
+    assert len(raw) == meta["size_in_bytes"] < 200_000_000
+    assert "sha256:" + digest(raw) == meta["digest"]
+    desc["archives"][name] = {k: meta[k] for k in ("id", "digest", "size_in_bytes")}
+    z = zipfile.ZipFile(io.BytesIO(raw))
+    assert len(z.namelist()) == len(set(z.namelist()))
+    assert sum(member.file_size for member in z.infolist()) < 2_000_000_000
+    return z
+
+
+def targets(item, pkg):
+    groups = PLAN["components"][pkg]
+    if item.get("group"):
+        group = item["group"]
+        return {group: groups[group]}
+    if item.get("single"):
+        return {pkg + ".all": sorted(itertools.chain.from_iterable(groups.values()))}
+    return groups
+
+
+def load_side(z, prefix, side, item, pkg):
+    root = prefix + side + "/"
+    reports = {}
+    ids = set()
+    identities = set()
+    first = None
+    expected = targets(item, pkg)
+    for path in sorted(z.namelist()):
+        if not (path.startswith(root) and path.endswith(".json")):
+            continue
+        row = json.loads(z.read(path))
+        group = row["group"]
+        assert path == root + group + ".json"
+        assert group in expected and group not in reports
+        assert sorted(row["targets"]) == sorted(expected[group])
+        assert row["implementation"] == side
+        assert row["attempts"] == 1 and row["tests"]
+        env = row["environment"]
+        assert env["isolated"] and env["python"].startswith("3.13.")
+        if item.get("managed"):
+            assert env["python"].startswith("3.13.18 ")
+        assert all(env["packages"][k] == v for k, v in VERSIONS.items())
+        assert set(env["wheel_code"]) == {"numpy", pkg}
+        if first is None:
+            first = env
+        assert first == env
+        assert ids.isdisjoint(row["tests"]), group
+        ids.update(row["tests"])
+        assert all(result[0] in NORMAL for result in row["tests"].values())
+        identities.add(row["numpy_sha256"])
+        reports[group] = row
+    assert reports.keys() == expected.keys(), (root, reports.keys(), expected.keys())
+    identity, = identities
+    return reports, first, identity
+
+
+def recheck(left, right):
+    """Only pair unambiguous single-parameter shifts between two passes."""
+    names = []
+    for side in (left, right):
+        by_key = defaultdict(list)
+        for key, parts in side["float_parameters"].items():
+            if key in side["tests"]:
+                by_key[tuple(parts[:-1])].append(key)
+        names.append(by_key)
+    mapping = {}
+    for key in names[0].keys() & names[1].keys():
+        if len(names[0][key]) != 1 or len(names[1][key]) != 1:
+            continue
+        old, new = (m[key][0] for m in names)
+        if old in right["tests"] or new in left["tests"]:
+            continue
+        a, b = left["float_parameters"][old][-1], right["float_parameters"][new][-1]
+        x, y = map(float.fromhex, (a, b))
+        if (left["tests"][old][0] == right["tests"][new][0] == "passed"
+                and math.isfinite(x) and math.isfinite(y) and x != y and math.nextafter(x, y) == y):
+            mapping[old] = (new, [a, b])
+    return mapping
+
+
+def pair(z, prefix, item, pkg):
+    a, env, old = load_side(z, prefix, "reference", item, pkg)
+    b, env2, new = load_side(z, prefix, "port", item, pkg)
+    assert env == env2 and old != new
+    outcomes = {s: Counter() for s in RECORD}
+    changes = []
+    shared = []
+    lines = [["Group", "NumPy", "Port", "Test ID", "Port ID if different"]]
+    for group, left in a.items():
+        right = b[group]
+        assert left["targets"] == right["targets"]
+        mapping = recheck(left, right)
+        excluded = {entry[0] for entry in mapping.values()}
+        for ident in sorted((left["tests"].keys() | right["tests"].keys()) - excluded):
+            target, labels = mapping.get(ident, (ident, []))
+            before, why = left["tests"].get(ident, ["missing", ""])
+            after, detail = right["tests"].get(target, ["missing", ""])
+            if before != after or labels:
+                change = dict(id=ident, reference=before, port=after,
+                              reference_reason=why, port_reason=detail,
+                              lost_pass=before in POSITIVE and after not in POSITIVE)
+                if labels:
+                    change.update(port_id=target, parameter_hex=labels)
+                changes.append(change)
+            if before == after == "failed":
+                shared.append(ident)
+            outcomes["reference"][before] += 1
+            outcomes["port"][after] += 1
+            lines.append([group, before, after, ident, target if labels else ""])
+    reported = json.loads(z.read(prefix + "differences.json"))
+    assert sorted(changes, key=lambda d: d["id"]) == sorted(reported, key=lambda d: d["id"])
+    t = tsv(lines)
+    sha = digest(t)
+    dump(f"tests/{sha}.tsv", t)
+    summary = dict(item, package=pkg, trial=prefix.rstrip("/"), environment=env, outcomes=outcomes,
+                   reference_sha256=old, port_sha256=new, table_sha256=sha, changes=changes,
+                   shared_failures=shared, targets=targets(item, pkg))
+    tag = f"{item['id']}/{pkg}/" + prefix
+    dump(f"pairs/{tag}outcomes.json", summary)
+    before, after = (sum(outcomes[s][k] for k in POSITIVE) for s in RECORD)
+    unequal = sum(c["reference"] != c["port"] for c in changes)
+    print(f"{pkg} {prefix} {before} {after} changed={unequal} labels={len(changes)-unequal} shared={len(shared)}", flush=True)
+    for row in changes:
+        if row["reference"] != row["port"]:
+            print(row["id"], row["reference"], "=>", row["port"])
+    return summary
+
+
+def suites(item, desc, files):
+    pkgs = item.get("packages", ["scipy", "pandas", "matplotlib"])
+    assert sorted("comparison-" + k for k in pkgs) == sorted(
+        k["name"] for k in files if k["name"].startswith("comparison-")
+    )
+    for pkg in pkgs:
+        with fetch(desc, files, "comparison-" + pkg) as z:
+            if item.get("repeat"):
+                variation = json.loads(z.read("variation.json"))
+                dump(f"pairs/{item['id']}/{pkg}/variation.json", variation)
+                for num in range(1, 5):
+                    yield pair(z, f"trial-{num}/", item, pkg)
+            else:
+                yield pair(z, "", item, pkg)
+
+def interop(n, desc, files):
+    with fetch(desc, files, "downstream-interop") as z:
+        record = json.loads(z.read("comparison.json"))
+        image = z.read("figure.png")
+    assert record.keys() == {
+        "/".join((side, *order)) for side in RECORD
+        for order in itertools.permutations(["scipy", "pandas", "matplotlib"])
+    }
+    first = next(iter(record.values()))
+    for metrics in record.values():
+        assert metrics == first and not metrics["changed"]
+        assert metrics["packages"] == VERSIONS
+        assert metrics["filter_checks"] == 18 and metrics["canvas"] == [1000, 400]
+        assert metrics["sha256"]["figure.png"] == digest(image)
+    dump(f"interop/{n}/comparison.json", record)
+    dump(f"interop/{n}/figure.png", image)
+    print("All 12 processes agree", n, digest(image))
+
+
+def numpy_check(name, wheel, new, previous=None):
+    """Check both the usual NumPy denominator and every prior pass and XPASS."""
+    data = {"wheel": json.loads(lzma.decompress(wheel)), "port": json.loads(new)}
+    if previous is not None:
+        data["previous"] = json.loads(previous)
+    for obj in data.values():
+        for k in ("platform", "python version", "numpy version"):
+            assert obj["about"][k] == data["wheel"]["about"][k]
+    assert not data["wheel"]["about"]["rustynumpy version"]
+    assert data["port"]["about"]["rustynumpy version"]
+    kinds = {key: {(f, t): v[0] for f, rows in report["files"].items()
+                   for t, v in rows.items() if t} for key, report in data.items()}
+    table = [["Test", *kinds]]
+    for key in sorted(set().union(*kinds.values())):
+        table.append(["::".join(key), *(k.get(key, "missing") for k in kinds.values())])
+    wins = {k: {test for test, result in rows.items() if result in POSITIVE}
+            for k, rows in kinds.items()}
+    assert all(len(v) > 45000 for v in wins.values())
+    regular = {k for k, v in kinds["wheel"].items() if v == "passed"}
+    f2py = {key for key in regular if key[0].startswith("f2py/")}
+    prior = wins.get("previous", set())
+    current = wins["port"]
+    report = {
+        "platform": data["port"]["about"],
+        "counts": {k: Counter(v.values()) for k, v in kinds.items()},
+        "regular": [len(regular & current), len(regular)],
+        "including_xpass": [len(current & wins["wheel"]), len(wins["wheel"])],
+        "f2py": [len(f2py & current), len(f2py)],
+    }
+    if prior:
+        changed = []
+        for f, t in sorted(prior - current):
+            x, y = (data[k]["files"].get(f, {}) for k in ("port", "wheel"))
+            assert x.keys() == y.keys() and x and "" not in x
+            a, b = (side.get(t, ["uncollected", None]) for side in (x, y))
+            assert a[0] == b[0] and a[2:] == b[2:] and a[0] in ("uncollected", "skipped", "xfailed")
+            changed.append(dict(test=f + "::" + t, status=a[0], reason=a[2:]))
+        assert not (prior & wins["wheel"]) - current
+        report.update(gained=len(current - prior), changed=changed,
+                      previous_and_wheel=len(prior & wins["wheel"]), lost_against_both=0)
+    print("NumPy", name, report["regular"], report["including_xpass"], report["f2py"],
+          report.get("gained"), len(report.get("changed", [])))
+    dump(f"numpy/{name}.json", report)
+    dump(f"numpy/{name}.tsv", tsv(table))
+
+
+def numpy_suites(desc, files, workflow):
+    def get(archive, path):
+        with fetch(desc, files, archive) as z:
+            return z.read(path)
+    if workflow == "ci":
+        numpy_check("linux", get("numpy-reference", "reference.json.xz"),
+                    get("numpy-outcomes", "numpy-tests.json"),
+                    get("previous-outcomes", "numpy-tests.json"))
+        with fetch(desc, files, "native-suite") as z:
+            numpy_check("linux-as-numpy", z.read("native-reference.json.xz"),
+                        z.read("native-outcomes.json"))
+    else:
+        for os_name in ("macos-latest", "windows-latest", "ubuntu-24.04-arm"):
+            with fetch(desc, files, "outcomes-" + os_name) as z:
+                numpy_check(os_name, z.read("reference.json.xz"), z.read("numpy-tests.json"),
+                            z.read("previous/build/numpy-tests.json"))
+
+
+def full_differences(source, directory, rows):
+    """Include the full byte strings in the comparison, even for abbreviated logs."""
+    by_topic = defaultdict(dict)
+    for topic, i, kind, operation, fields in rows:
+        if kind == "different":
+            by_topic[topic][i] = (operation, fields)
+    for topic, wanted in sorted(by_topic.items()):
+        area, file = topic.split("/")
+        old = source / f"crates/{area}/tests/golden/{file}.jsonl.gz"
+        new = directory / f"records/{area}.{file}.jsonl.gz"
+        names = {}
+        selected = {golden.input_key(v): deque() for i, v in enumerate(golden.rows(old, names))
+                    if i in wanted}
+        for record in golden.rows(new, names):
+            key = golden.input_key(record)
+            if key in selected:
+                selected[key].append(record)
+        for i, before in enumerate(golden.rows(old, names)):
+            key = golden.input_key(before)
+            if key not in selected:
+                continue
+            after = selected[key].popleft()
+            if i not in wanted:
+                continue
+            op, changes = wanted[i]
+            assert op == before["op"] and golden.fields(before, after) == changes
+            yield (topic, i), [op, ",".join(changes), digest(golden.dump(before).encode()),
+                               digest(golden.dump(after).encode())]
+
+
+def replay(desc, files):
+    source = TEMP / "corpus"
+    golden.prepare(source)
+    counts = golden.inventory(source)
+    comparisons = {}
+    for label, artifact in [("port", "replay"), ("wheel", "reference-replay")]:
+        directory = TEMP / label
+        (directory / "records").mkdir(parents=True, exist_ok=True)
+        with fetch(desc, files, artifact) as z:
+            summary = json.loads(z.read("summary.json"))
+            rows = gzip.decompress(z.read("differences.jsonl.gz"))
+            for topic in counts:
+                name = "records/" + topic.replace("/", ".") + ".jsonl.gz"
+                (directory / name).write_bytes(z.read(name))
+        assert summary["count"] == 855978 and len(summary["topics"]) == 310
+        assert len(summary["runs"]) == 147
+        assert all(d["returncode"] == 0 for d in summary["runs"].values())
+        assert summary["revision"] == golden.REVISION
+        assert not (summary["totals"].keys() - {
+            "match", "different", "kernel_match", "kernel_difference", "unpaired_outputs"
+        })
+        golden.compare(source, directory, counts, summary["runs"])
+        recalculated = json.loads((directory / "summary.json").read_bytes())
+        for k in ("count", "coverage", "topics", "totals"):
+            assert recalculated[k] == summary[k]
+        assert gzip.open(directory / "differences.jsonl.gz").read() == rows
+        dump(f"replay/{label}.json", summary)
+        dump(f"replay/{label}.jsonl", rows)
+        comparisons[label] = dict(full_differences(
+            source, directory, [json.loads(s) for s in rows.splitlines()]))
+        assert len(comparisons[label]) == summary["totals"]["different"]
+    lines = [["Topic", "Row", "Op", "Fields", "Recording SHA256", "Port SHA256", "Wheel SHA256"]]
+    for key in sorted(set().union(*comparisons.values())):
+        info = comparisons["port"].get(key) or comparisons["wheel"][key]
+        for subset in comparisons.values():
+            assert key not in subset or subset[key][2] == info[2]
+        lines.append([*key, *info[:3], *(
+            subset[key][-1] if key in subset else info[2] for subset in comparisons.values()
+        )])
+    dump("replay/ordinary.tsv", tsv(lines))
+    print("Identical complete changes to recorded calls", sum(x[-1] == x[-2] for x in lines[1:]))
+
+
+def validate():
+    assert __debug__
+    TEMP.mkdir(exist_ok=True)
+    RESULT.mkdir(exist_ok=True)
+    records = []
+    runs = {}
+    for item in PLAN["runs"]:
+        desc, files = info(item)
+        n = item["id"]
+        runs[n] = desc
+        workflow = item["workflow"]
+        if workflow == "downstream":
+            previous = len(records)
+            records.extend(suites(item, desc, files))
+            altered = any(c["reference"] != c["port"]
+                          for row in records[previous:] for c in row["changes"])
+            if altered:
+                assert desc["conclusion"] == "failure"
+        if item.get("numpy"):
+            numpy_suites(desc, files, workflow)
+        if item.get("joint"):
+            interop(n, desc, files)
+        if workflow == "replay":
+            replay(desc, files)
+        dump("workflows.json", runs)
+    return records, runs
+
+
+def render(records, runs):
+    body = []
+    def add(s):
+        body.append(s)
+    def link(url, title):
+        return f'<a href="{html.escape(str(url), quote=True)}">{html.escape(str(title))}</a>'
+    def table(headers, rows):
+        add("<div><table><thead><tr>" + "".join(f"<th>{x}</th>" for x in headers)
+            + "</tr></thead><tbody>")
+        for row in rows:
+            add("<tr>" + "".join(f"<td>{x}</td>" for x in row) + "</tr>")
+        add("</tbody></table></div>")
+
+    add("""<!DOCTYPE html><html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>rustynumpy | Compatibility evidence</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;max-width:74rem;font:16px/1.55 system-ui,sans-serif;
+padding:2.5rem 4%;color:#172f32;background:#fbfcfa}span{font-size:.8rem;font-weight:650;
+letter-spacing:.13em;text-transform:uppercase;color:#115952}h1,h2,h3{line-height:1.2;letter-spacing:-.03em}
+h1{font-size:clamp(28px,5vw,54px);margin:.55em 0 .4em}h2{margin:1.6em 0 .4em;font-size:1.65rem}
+a{color:#006459;text-underline-offset:3px}p,li{max-width:82ch}p{margin:.8em 0 1.35em}
+div{overflow:auto}table{border-collapse:collapse;min-width:100%;font-size:.85rem;
+font-variant-numeric:tabular-nums;text-align:right}td,th{border-bottom:1px solid #dce4e4;padding:.63em .85em;
+white-space:nowrap}td:nth-child(-n+2),th:nth-child(-n+2){text-align:left}
+th{color:#1c4b49;background:#e7efec}tr:hover{background:#f0f5f3}strong{color:#a5320f}
+summary{cursor:pointer;font-weight:650;color:#165756;margin-top:1em}img{width:min(100%, 800px)}
+code{font-size:.9em}small{color:#446468}li{margin-bottom:.55em;overflow-wrap:anywhere}
+article{border-left:.25rem solid #c26443;margin:1rem 0;padding:0 1.1em}
+</style>
+<span>rustynumpy &nbsp; / &nbsp; CPython 3.13</span>
+<h1>NumPy 2.5.3 compatibility</h1>
+<p>Each row compares two isolated implementations using the same unmodified PyPI wheels and tests.
+The Rust build replaces <code>numpy</code>. Counts include ordinary passes and unexpected
+successes (XPASS). A changed skip or expected failure also counts as a difference.</p>""")
+    add("<p>Tested " + link(f"{BASE}/tree/{CODE}", "Rust implementation")
+        + " · " + link("workflows.json", "Workflows and source hashes") + " · "
+        + link("comparisons.tsv", "All comparisons") + " · "
+        + link("changes.tsv", "Changes and ID shifts") + "</p>")
+    add("<h2>Three unmodified packages</h2><p>SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2. "
+        "Each paired run uses a separate process per component or one pytest process for the "
+        "entire package. The tables below cover hosted runners. "
+        "The <a href='" + BASE + "/blob/" + CODE + "/docs/DOWNSTREAM.md'>project notes</a> "
+        "and <a href='" + BASE + "/blob/59de477/docs/DOWNSTREAM.md'>M1 measurements</a> "
+        "give the context for the Mac results.</p>")
+    cols = ["Profile", "Package", "Run", "NumPy", "Port", "Changed", "Lost", "Shared failures", "ID shifts", "Data"]
+    changes = [["Run", "Profile", "Package", "Trial", "Reference", "Port", "ID", "Port ID", "Parameters"]]
+    comparisons = [["Run", "Commit", "Profile", "Package", "Trial", "Platform", "CPython", "Wheel passes",
+                    "Port passes", "Changes", "Lost", "Shared failures", "ID shifts", "Table SHA256"]]
+    sections = defaultdict(list)
+    change_map = defaultdict(list)
+    summaries = defaultdict(list)
+    for item in records:
+        n = item["id"]
+        pkg = item["package"]
+        tag = item["trial"]
+        name = item["label"]
+        code = runs[n]["head_sha"]
+        outcomes = item["outcomes"]
+        a, b = (sum(outcomes[s][k] for k in POSITIVE) for s in RECORD)
+        delta = sum(c["reference"] != c["port"] for c in item["changes"])
+        losses = sum(c["lost_pass"] for c in item["changes"])
+        shared = len(item["shared_failures"])
+        renamed = len(item["changes"]) - delta
+        path = f"pairs/{n}/{pkg}/" + (tag + "/" if tag else "") + "outcomes.json"
+        results = link(path, "JSON") + " · " + link("tests/" + item["table_sha256"] + ".tsv", "TSV")
+        short = html.escape(name) + (" " + tag if tag else "")
+        def warn(k):
+            return f"<strong>{k}</strong>" if k else "0"
+        env = item["environment"]
+        row = [short, pkg, link(runs[n]["html_url"], n), f"{a:,}", f"{b:,}", warn(delta),
+               warn(losses), shared, renamed, results]
+        section = ("Component investigations" if item.get("group") else
+                   "Whole packages in one session" if item.get("single") else "Packages by component")
+        sections[section].append(row)
+        comparisons.append([n, code, name, pkg, tag, env["platform"], env["python"].split()[0],
+                            a, b, delta, losses, shared, renamed, item["table_sha256"]])
+        summaries[n].append(f"{pkg} {a}/{b} ({delta} changed, {shared} shared)")
+        for change in item["changes"]:
+            changes.append([n, name, pkg, tag, change["reference"], change["port"], change["id"],
+                            change.get("port_id", ""), " ".join(change.get("parameter_hex", []))])
+            if change["reference"] != change["port"]:
+                key = (change["id"], change["reference"], change["port"])
+                change_map[key].append(link(path, str(n) + " " + tag))
+    dump("comparisons.tsv", tsv(comparisons))
+    dump("changes.tsv", tsv(changes))
+    if change_map:
+        add("<article><h3>Changed test outcomes</h3><ul>")
+        for (ident, a, b), refs in change_map.items():
+            add("<li><code>" + html.escape(ident) + f"</code> · {a} → {b}<br>"
+                + " · ".join(refs) + "</li>")
+        add("</ul></article>")
+    add("<p>Open a JSON report to see hashes, package versions, targets, both outcome counts, "
+        "every shared failure and each discrepancy. Each TSV links the two outcomes by original "
+        "test ID. An ID shift records a single floating-point parameter one representable "
+        "value apart in two passing cases. The raw labels and hexadecimal values are preserved. "
+        "Every repetition below stands on its own.</p>")
+    for section, rows in sections.items():
+        add("<h3>" + section + "</h3>")
+        table(cols, rows)
+    for n, lines in summaries.items():
+        print(f"::notice title={n}::" + " | ".join(lines))
+
+    manifests = sorted((RESULT / "interop").glob("*/comparison.json"))
+    if manifests:
+        add("<h2>The packages used together</h2><p>Each run compares pandas interpolation, "
+            "SciPy transforms, 18 strided filters, the raw matplotlib canvas and PNG bytes "
+            "in all six import orders per implementation. The image is from the first run.</p>")
+        add(f'<img src="interop/{manifests[0].parent.name}/figure.png" alt="Interpolated values and frequency spectrum">')
+        add("<p>" + " · ".join(link(p.relative_to(RESULT), p.parent.name) for p in manifests) + "</p>")
+
+    checks = sorted((RESULT / "numpy").glob("*.json"))
+    if checks:
+        add("<h2>NumPy’s own tests</h2><p>Ordinary passes use the denominator in the NumPy report. "
+            "The next column also includes XPASS for the wheel. An old pass can stop appearing "
+            "after matching the wheel’s 16-byte long double. The JSON reports retain the IDs and "
+            "reasons for every change from the previous port.</p>")
+        rows = []
+        for path in checks:
+            data = json.loads(path.read_bytes())
+            rows.append([link(path.relative_to(RESULT), path.stem),
+                         *(f"{data[k][0]:,} / {data[k][1]:,}" for k in ("regular","including_xpass","f2py")),
+                         data.get("gained", "—"), len(data["changed"]) if "changed" in data else "—",
+                         data.get("lost_against_both", "—"), link("numpy/"+path.stem+".tsv","TSV")])
+        table(["Run","Ordinary","With XPASS","f2py","Gained","Old passes changed","Lost vs both","Data"], rows)
+    if (RESULT / "replay").is_dir():
+        add("<h2>Recorded calls</h2><p>Strict byte comparisons with the pinned corpus. "
+            "Both runs completed all 147 drivers. Differences remain on both sides. "
+            "The verification job read the original records again and compared all 855,978 "
+            "entries with each run’s saved outputs.</p>")
+        rows = []
+        for title in ("port", "wheel"):
+            values = json.loads((RESULT / "replay" / (title + ".json")).read_bytes())["totals"]
+            rows.append([link(f"replay/{title}.json", title),
+                         *(f"{values[k]:,}" for k in ("match","different","kernel_match","kernel_difference")),
+                         link(f"replay/{title}.jsonl", "JSONL")])
+        table(["Run", "Same calls", "Changed calls", "Same kernels", "Changed kernels", "Differences"], rows)
+        add("<p>" + link("replay/ordinary.tsv", "Hashes of complete records for every changed ordinary call") + "</p>")
+    add('<h2>Workflow outcomes</h2><p>The verification job checks the evidence. '
+        'Its own status is independent of these results.</p>')
+    table(["Workflow","Run","Revision","Result"], [
+        [r["name"], link(r["html_url"], n), r["head_sha"][:7],
+         "success" if r["conclusion"] == "success" else "<strong>failure</strong>"]
+        for n,r in runs.items()
+    ])
+    add('<p><small>Use SHA256SUMS to verify the files after extraction.</small></p></html>')
+    dump("index.html", "\n".join(body).encode())
+
+
+def finish():
+    manifest = []
+    for path in sorted(RESULT.rglob("*")):
+        if path.is_file():
+            manifest.append(f"{digest(path.read_bytes())}  {path.relative_to(RESULT)}\n")
+    dump("SHA256SUMS", "".join(manifest).encode())
+    subprocess.run(["sha256sum", "--quiet", "--check", "SHA256SUMS"], cwd=RESULT, check=True)
+    print("Verified", len(manifest), "files")
+
+
+if __name__ == "__main__":
+    render(*validate())
+    finish()
