@@ -192,20 +192,14 @@
   "source": "83823cb583c319022ec2261d92a2ae2b9e4c8af5",
   "runs": [
     {
-      "id": 52440181394,
-      "revision": "83823cb",
-      "label": "CI, clean installations and previous port",
-      "workflow": "ci",
+      "id": 52442808786,
+      "revision": "b3b5e9d",
+      "label": "Hosted Mac managed + extras",
+      "workflow": "downstream",
       "joint": true,
-      "clean": true,
-      "slots": true,
-      "numpy": true
-    },
-    {
-      "id": 52440216507,
-      "revision": "83823cb",
-      "label": "Package builds and tests",
-      "workflow": "release"
+      "managed": true,
+      "single": true,
+      "earlier": 52424982556
     }
   ]
 }

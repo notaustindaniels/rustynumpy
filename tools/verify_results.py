@@ -107,7 +107,7 @@ def info(item):
     else:
         assert attempt == 1, (n, attempt)
     checked = run["head_sha"]
-    if item["workflow"] in ("whole-mac", "signal-component"):
+    if item["workflow"] in ("whole-mac", "signal-component", "signal-cli", "mac-tornado"):
         assert run["head_sha"] == item["revision"] and run["head_branch"] == "capi/verification"
         workflow = subprocess.check_output(["git","show",checked+":"+run["path"]], text=True)
         assert "          ref: " + CODE + "\n          path: code\n" in workflow
@@ -291,6 +291,27 @@ def pair(z, prefix, item, pkg):
         sub += "/"
         summary["reference_wheel"] = next(iter(a.values()))["numpy_record"]
     tag = f"{item['id']}/{sub}{pkg}/" + ("whole/" if item.get("additional") else "") + prefix
+    if any(c["reference"] != c["port"] for c in changes):
+        summary["changed_logs"] = []
+        for side,data in (("reference",a),("port",b)):
+            groups = [group for group,record in data.items() if any(
+                ch["reference"]!=ch["port"] and ch["id"] in record["tests"] for ch in changes)]
+            for group in groups:
+                path = prefix+side+".log" if item.get("system") else prefix+side+"/"+group+".log"
+                if path not in z.namelist():
+                    print("No separate pytest console log for", item['id'], path)
+                    continue
+                content = z.read(path)
+                name = "pairs/"+tag+side+"-"+group+".txt"
+                dump(name,content)
+                log = content.decode(errors="replace")
+                flags = []
+                for value in ("TimeoutExpired", "proc.wait_for('DRAW')", "proc.wait_for('SIGUSR1')",
+                              "proc.communicate(timeout=", "test_other_signal_before_sigint[show"):
+                    if value in log:
+                        flags.append(value)
+                summary["changed_logs"].append(dict(side=side, path=name, sha256=digest(content), flags=flags))
+                print("Preserved output",item["id"],side,group,len(content),flags)
     dump(f"pairs/{tag}outcomes.json", summary)
     before, after = (sum(outcomes[s][k] for k in POSITIVE) for s in RECORD)
     unequal = sum(c["reference"] != c["port"] for c in changes)
@@ -753,11 +774,13 @@ def compare_history(records, z):
 
 def control_series(z, desc, item):
     """Read all nine sessions for each profile without trusting the summary."""
-    complete = item["workflow"] == "whole-mac"
+    installed = item["workflow"] == "whole-mac"
+    tornado = item["workflow"] == "mac-tornado"
+    complete = installed or tornado
     key = "matplotlib.all" if complete else "scipy.signal"
     expected = (sorted(itertools.chain.from_iterable(PLAN["components"]["matplotlib"].values()))
                 if complete else PLAN["components"]["scipy"][key])
-    profiles = [""] if complete else ["standard", "extended"]
+    profiles = [""] if installed else ["extended"] if tornado else ["standard","extended"]
     runtimes = ["left", "right", "port"]
     changed_any = False
     desc["controls"] = []
@@ -788,7 +811,10 @@ def control_series(z, desc, item):
                 assert env == data["environment"] and env["isolated"]
                 assert env["python"].startswith("3.13.18 ")
                 assert all(env["packages"][pkg] == v for pkg,v in VERSIONS.items())
-                if complete:
+                if tornado:
+                    assert set(env["wheel_code"]) == {"numpy", "matplotlib"}
+                    assert "tornado" in {p.lower() for p in env["packages"]}
+                elif installed:
                     assert env["mode"] == "installed" and env["test_modules"] == 101
                     assert set(env["wheel_code"]) == {"matplotlib"}
                     if side == "reference":
@@ -838,6 +864,133 @@ def control_series(z, desc, item):
                 pairs.append([i+1, a, b, changes])
         summary = {"test_ids":len(test_names),"columns":columns,"observations":observations,"pairs":pairs}
         assert json.loads(z.read(root+"summary.json")) == summary
+        same = sum(1 for _,a,b,ch in pairs if a == "left" and b == "right" and ch)
+        mixed = sum(1 for _,a,b,ch in pairs if b == "port" and ch)
+        meta = {"label":item["label"], "profile":name, "path":"controls/"+mode, "ids":len(test_names),
+                "varied":len(varying),"between_wheels":same,"versus_port":mixed}
+        print("Independent controls", meta)
+        for ident in varying:
+            print("Variation", name, ident, observations[ident])
+        desc["controls"].append(meta)
+        dump(f"controls/{mode}/all.tsv", tsv(raw))
+        dump(f"controls/{mode}/totals.tsv", tsv(rows))
+        dump(f"controls/{mode}/details.json", {"summary":summary,"varied":varying,
+              "details":facts,"wheel":wheel,"environment":env,
+              "identities":{k:sorted(v) for k,v in identities.items()}})
+    assert (desc["conclusion"] == "failure") == changed_any
+
+
+
+def direct_signal(z, desc, item):
+    """Verify the independent pytest command, which loads no project plugin."""
+    import xml.etree.ElementTree as ET
+    runtimes = ["left","right","port"]
+    changed_any = False
+    desc["controls"] = []
+    for name in ("standard","extended"):
+        prefix = "" if name == "standard" else "extended-"
+        root = name + "/"
+        mode = "signal-cli/" + name
+        lists = [z.read(prefix+r+".txt") for r in runtimes]
+        assert lists[0] == lists[1] == lists[2]
+        assert b"scipy==1.18.1" in lists[0] and b"numpy==2.5.3" in lists[0]
+        assert (b"numba==" in lists[0]) == (name == "extended")
+        dump(f"controls/{mode}/packages.txt", lists[0])
+        table = list(csv.reader(io.StringIO(z.read(root+"statuses.tsv").decode()),delimiter="\t"))
+        headers = table.pop(0)
+        ids = [row[0] for row in table]
+        assert len(set(ids)) == len(ids) > 15000
+        assert all(len(row)==10 for row in table)
+        columns = []
+        tests = {}
+        identities = defaultdict(set)
+        rows = [["Round","Position","Runtime","PASS","XPASS","SKIP","XFAIL","FAIL"]]
+        wheel = None
+        env = {"invocation":"python -I -B -m pytest --pyargs scipy.signal"}
+        statuses = {"PASSED":"passed","FAILED":"failed","SKIPPED":"skipped","XPASS":"xpassed",
+                    "XFAIL":"xfailed"}
+        for i in range(3):
+            for j,runtime in enumerate(runtimes[i:]+runtimes[:i]):
+                tag = f"{i+1}-{j+1}-{runtime}"
+                columns.append([tag,i,runtime])
+                assert headers[len(columns)] == tag
+                base = root + tag
+                before = z.read(base+"-before.json")
+                assert before == z.read(base+"-after.json")
+                scipy, key = json.loads(before)
+                assert len(scipy)>500 and "scipy/signal/tests/test_bsplines.py" in scipy
+                identity = {"files":len(scipy), "digest":digest(json.dumps(scipy,sort_keys=True).encode())}
+                if wheel is None:
+                    wheel = identity
+                assert wheel == identity
+                identities["reference" if runtime != "port" else "port"].add(key)
+                current = {row[0]:[statuses[row[len(columns)]]] for row in table if row[len(columns)]!="ABSENT"}
+                counts = Counter(r[0] for r in current.values())
+                xml = ET.fromstring(z.read(base+".xml"))
+                cases = xml.findall(".//testcase")
+                assert len(cases)==len(current)
+                assert not xml.findall(".//error")
+                assert len(xml.findall(".//failure"))==counts["failed"]
+                assert len(xml.findall(".//skipped"))==counts["skipped"]+counts["xfailed"]
+                assert int(z.read(base+".exit"))==int(counts["failed"]>0)
+                log = z.read(base+".log").decode(errors="replace")
+                for k,c in counts.items():
+                    assert re.search(r"\b"+str(c)+" "+k+r"\b",log), (base,k,c)
+                # Split only the node's file/class prefix. Parameters can include '::'.
+                statuses_by_name = Counter((ident.split("::", 1)[1].split("[",1)[0].rsplit("::",1)[-1],v[0])
+                                           for ident,v in current.items())
+                xml_by_name = Counter()
+                for case in cases:
+                    fn = case.attrib["name"].split("[",1)[0]
+                    if case.find('failure') is not None:
+                        state = "failed"
+                    elif (mark:=case.find("skipped")) is not None:
+                        state = "xfailed" if mark.get("type")=="pytest.xfail" else "skipped"
+                    else:
+                        state = "passed"
+                    xml_by_name[fn,state] += 1
+                for (fn,state),count in statuses_by_name.items():
+                    xml_by_name[fn,"passed" if state=="xpassed" else state] -= count
+                assert not any(xml_by_name.values()), (base,xml_by_name.most_common(4))
+                tests[i,runtime] = current
+                rows.append([i+1,j+1,runtime,*(counts[k] for k in ("passed","xpassed","skipped","xfailed","failed"))])
+        assert len(identities["reference"])==len(identities["port"])==1
+        assert not (identities["reference"] & identities["port"])
+        signals = "test_sepfir2d_strided_3"
+        test_names = sorted(set().union(*(r.keys() for r in tests.values())))
+        raw = [["Test ID", *(col[0] for col in columns)]]
+        observations = {}
+        varying = []
+        facts = {}
+        pairs = []
+        for ident in test_names:
+            group = {r: [tests[i,r].get(ident,["missing"])[0] for i in range(3)] for r in runtimes}
+            values = [group[r][i] for _,i,r in columns]
+            raw.append([ident, *values])
+            if len(set(values)) != 1:
+                varying.append(ident)
+            if len(set(values)) != 1 or signals in ident:
+                observations[ident] = group
+                facts[ident] = [tests[i,r].get(ident, ["missing"]) for _,i,r in columns]
+        assert any(signals in ident for ident in observations)
+        for i in range(3):
+            for a,b in itertools.combinations(runtimes,2):
+                changes = {}
+                for ident, series in observations.items():
+                    x,y = series[a][i], series[b][i]
+                    if x != y:
+                        changes[ident] = [x,y]
+                if changes:
+                    changed_any = True
+                pairs.append([i+1, a, b, changes])
+        summary = {"test_ids":len(test_names),"columns":columns,"observations":observations,"pairs":pairs}
+        result = json.loads(z.read(root+"summary.json"))
+        assert len(result["columns"]) == 9 and result["ids"]==len(test_names)
+        assert sorted(result["changes"]) == sorted(varying)
+        for ident,values in result["changes"].items():
+            assert [statuses[x] if x!="ABSENT" else "missing" for x in values] == [
+                observations[ident][runtime][i] for _,i,runtime in columns
+            ]
         same = sum(1 for _,a,b,ch in pairs if a == "left" and b == "right" and ch)
         mixed = sum(1 for _,a,b,ch in pairs if b == "port" and ch)
         meta = {"label":item["label"], "profile":name, "path":"controls/"+mode, "ids":len(test_names),
@@ -1056,9 +1209,12 @@ def validate():
         n = item["id"]
         runs[n] = desc
         workflow = item["workflow"]
-        if workflow in ("whole-mac", "signal-component"):
+        if workflow in ("whole-mac", "signal-component", "mac-tornado"):
             with fetch(desc, files, item["archive"]) as z:
                 control_series(z, desc, item)
+        if workflow == "signal-cli":
+            with fetch(desc,files,item["archive"]) as z:
+                direct_signal(z,desc,item)
         if workflow == "installed":
             for system in item.get("platforms", ["ubuntu-24.04", "ubuntu-24.04-arm", "macos-latest"]):
                 for pkg in item.get("packages", ["scipy", "pandas", "matplotlib"]):
@@ -1235,6 +1391,8 @@ successes (XPASS). A changed skip or expected failure also counts as a differenc
         if item.get("additional"):
             name += " (whole session)"
         results = link(path, "JSON") + " · " + link("tests/" + item["table_sha256"] + ".tsv", "TSV")
+        for log in item.get("changed_logs", []):
+            results += " · " + link(log["path"], log["side"]+" log")
         short = html.escape(name) + (" " + tag if tag else "")
         def warn(k):
             return f"<strong>{k}</strong>" if k else "0"
