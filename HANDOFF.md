@@ -277,6 +277,14 @@ below. Later changes concern the comparison tool and documentation.
   compatible versions when work started. Supply missing test assets from the matching
   source archives. The package code and tests must stay unchanged.
 
+* The [complex product probe](https://github.com/notaustindaniels/rustynumpy/actions/runs/52432676746)
+  reproduced bad NaNs and missing invalid-operation warnings from the
+  replay. A cached ufunc call with one in-place element bypassed the
+  iterator and could take a fused vector loop. Negative output strides
+  also exposed discrepancies. Check both cached and uncached calls,
+  zero strides, reversed views and masks on x86-64 and Arm64.
+  The measurements at `fb274c2` predate this correction.
+
 ## What is next
 
 1. **Keep the Rust C interface compatible with NumPy 2.5.3.** Exercise the
