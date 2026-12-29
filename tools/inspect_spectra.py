@@ -1,5 +1,6 @@
 """Resolve the exceptional cases outside the decomposition residual checks."""
 
+import base64
 import io
 import json
 import sys
@@ -48,6 +49,23 @@ def describe(exp, got):
                 raise ValueError(op)
             values.extend(mp.nstr(x, 16) for x in [high, low, measure])
     print("Precision", op, values)
+    if op == "norm":
+        assert exp["kw"]["ord"] == -2
+        # NumPy first converts an integer matrix to binary64. Evaluate the
+        # spectrum of that matrix independently of the original integers.
+        rounded = a.astype(np.float64)
+        for precise in (60, 120):
+            with mp.workdps(precise):
+                singular = list(mp.svd(matrix(rounded), compute_uv=False))
+                norm = singular[0]
+                exact = singular[-1]
+                scaled = [abs(x - exact) / norm for x in results]
+                notes = [mp.nstr(x, 16) for x in (norm, exact, *scaled)]
+                print("Binary64 inputs", precise, notes)
+                values.extend(notes)
+    elif op == "cond" and any(np.isinf(x) for x in results):
+        assert a.ndim == 2 and np.all(a == 1)
+        print("All ones, rank one", a.shape)
     return [json.dumps(affixes), str(a.shape), *results, *values]
 
 
@@ -61,7 +79,9 @@ def main():
         source = z.read(fname)
         assert digest(source) + "  " + fname in z.read("SHA256SUMS").decode().splitlines()
     rows = [["Topic", "Index", "Function", "Argument details", "Shape", "Recording", "Port",
-             "smax60", "smin60", "value60", "smax120", "smin120", "value120"]]
+             "smax60", "smin60", "value60", "smax120", "smin120", "value120",
+             *[f"Rounded {name} {dps}" for dps in [60, 120] for name in ["smax","smin","wheel error","port error"]]]]
+    qr = [["Topic","Index","Buffer","Components","Unequal","Max absolute error","Max scaled error"]]
     tally = Counter()
     for entry in map(json.loads, source.splitlines()):
         e, g = entry["expected"], entry["observed"]
@@ -69,7 +89,19 @@ def main():
         if not entry["topic"].startswith("linalg/"):
             continue
         if op == "gufunc" and e["args"][0] == "qr_r_raw":
-            print("QR", e["args"], e.get("kw"), str(e["after"])[:320], str(g["after"])[:320])
+            assert e["after"].keys() == g["after"].keys()
+            for buffer in e["after"]:
+                if e["after"][buffer] == g["after"][buffer]:
+                    continue
+                assert buffer == "0" and e["args"][1]["a"]["d"] == "d"
+                x, y = [np.frombuffer(base64.b64decode(obj["after"][buffer]["x"], validate=True),
+                                      dtype="<f8").astype(np.longdouble) for obj in (e,g)]
+                assert x.shape == y.shape and np.isfinite(x).all() and np.isfinite(y).all()
+                bound = np.maximum(1, np.maximum(abs(x), abs(y)))
+                details = [entry["topic"], entry["row"], buffer, x.size, int(np.sum(x != y)),
+                           float(np.max(abs(x-y))), float(np.max(abs(x-y)/bound))]
+                print("QR changes", *details)
+                qr.append(details)
         if op not in ("det", "slogdet", "cond", "norm", "inv", "solve"):
             continue
         if op in ("inv","solve") and "err" not in e and "err" not in g:
@@ -81,6 +113,7 @@ def main():
         rows.append([*key, *result])
     print("Additional cases", tally)
     dump("spectra.tsv", tsv(rows))
+    dump("qr.tsv", tsv(qr))
 
 
 if __name__ == "__main__":
