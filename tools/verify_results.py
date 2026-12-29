@@ -112,28 +112,20 @@ def info(item):
         workflow = subprocess.check_output(["git","show",checked+":"+run["path"]], text=True)
         assert "          ref: " + CODE + "\n          path: code\n" in workflow
         checked = CODE
-    if item["workflow"] in ("header-config","check-installed-config"):
-        assert checked==item["revision"] and run["head_branch"]=="capi/verification"
+    if item["workflow"] == "resize-owners":
+        assert run["head_branch"] == "capi/verification" and checked==item["revision"]
         def git(*args):
             return subprocess.check_output(["git",*args],text=True).strip()
         workflow=git("show",checked+":"+run["path"])
-        original=PLAN["original"]
-        assert ("          ref: "+original+"\n") in workflow and "numpy==2.5.3" in workflow
-        assert "tools/vendor_numpy.py --package numpy --output build/port/numpy" in workflow
-        assert git("diff","--name-only",original,CODE,"--",*sources(CODE)).splitlines()==[
-            "python/rustynumpy/_core/include/numpy/_numpyconfig.h","tools/vendor_numpy.py"]
-        if item.get("original"):
-            assert item["original"]==original and "cp " not in workflow
-            checked=original
-        else:
-            assert "cp ../diagnostic/tools/check-config/vendor_numpy.py tools/vendor_numpy.py" in workflow
-            assert "python tools/vendor_numpy.py --check" in workflow
-            assert git("rev-parse",CODE+":tools/vendor_numpy.py")==git("rev-parse",checked+":tools/check-config/vendor_numpy.py")
-            if item["workflow"]=="check-installed-config":
-                for ext in ("py","c"):
-                    name="wheel_headers."+ext
-                    assert git("rev-parse",CODE+":tests/capi/"+name)==git("rev-parse",checked+":tools/check-config/"+name)
-            checked=CODE
+        assert "ref: "+item["before"] in workflow and "cp " in workflow
+        assert 'cp "$path/io.rs" crates/rustynumpy-python/src/capi/io.rs' in workflow
+        assert git("diff","--name-only",item["before"],CODE,"--",*sources(CODE))=="crates/rustynumpy-python/src/capi/io.rs"
+        assert "python tests/capi/layout.py build/port" in workflow
+        for file in ("resize.c","resize.py","io.rs"):
+            real=("crates/rustynumpy-python/src/capi/" if file=="io.rs" else "tests/capi/")+file
+            assert git("rev-parse",CODE+":"+real)==git("rev-parse",checked+":tools/count-owners/"+file)
+        assert git("diff","--name-only",item["before"],CODE,"--","tests/capi/layout.c","tests/capi/layout.py","tests/capi/slot_reads.py")==""
+        checked=CODE
     if item["workflow"] == "consumer-abi":
         assert checked == item["revision"] and run["head_branch"]=="capi/verification"
         workflow = subprocess.check_output(["git","show",checked+":"+run["path"]],text=True)
@@ -150,7 +142,7 @@ def info(item):
         assert original["head_sha"]==CODE and original["conclusion"]=="success"
         assert original["path"]==".github/workflows/release.yml"
         checked = CODE
-    assert sources(checked) == sources(item.get("original",CODE)), n
+    assert sources(checked) == sources(CODE), n
     jobs = api(f"runs/{n}/jobs?per_page=100")
     assert jobs["total_count"] == len(jobs["jobs"])
     files = api(f"runs/{n}/artifacts?per_page=100")
@@ -997,6 +989,410 @@ def logged_controls(desc, item):
         limit="Only console observations and counts survived the artifact upload failure."))
 
 
+def direct_signal(z, desc, item):
+    """Verify the independent pytest command, which loads no project plugin."""
+    import xml.etree.ElementTree as ET
+    runtimes = ["left","right","port"]
+    changed_any = False
+    desc["controls"] = []
+    for name in ("standard","extended"):
+        prefix = "" if name == "standard" else "extended-"
+        root = name + "/"
+        sample = item["workflow"] == "native-events"
+        plotting = item["workflow"] in ("mpl-cli","native-events")
+        mode = item["workflow"] + "/" + str(item["id"]) + "/" + name
+        lists = [z.read(prefix+r+".txt") for r in runtimes]
+        assert lists[0] == lists[1] == lists[2]
+        assert b"scipy==1.18.1" in lists[0] and b"numpy==2.5.3" in lists[0]
+        assert b"matplotlib==3.11.2" in lists[0]
+        extra = b"tornado==" if plotting else b"numba=="
+        assert (extra in lists[0]) == (name == "extended")
+        dump(f"controls/{mode}/packages.txt", lists[0])
+        columns = []
+        tests = {}
+        identities = defaultdict(set)
+        rows = [["Round","Position","Runtime","PASS","XPASS","SKIP","XFAIL","FAIL"]]
+        wheel = None
+        testspec = "matplotlib.tests mpl_toolkits.axes_grid1.tests mpl_toolkits.axisartist.tests mpl_toolkits.mplot3d.tests" if plotting else "scipy.signal"
+        if sample:
+            testspec = "matplotlib.tests.test_backends_interactive::test_other_signal_before_sigint"
+            if item.get("initial_parser"):
+                assert root+"summary.json" not in z.namelist()
+            else:
+                signals_report = json.loads(z.read(root+"summary.json"))
+                assert len(signals_report)==9
+        env = {"invocation":"python -I -B -m pytest --pyargs " + testspec}
+        statuses = {"PASSED":"passed","FAILED":"failed","SKIPPED":"skipped","XPASS":"xpassed",
+                    "XFAIL":"xfailed"}
+        for i in range(3):
+            for j,runtime in enumerate(runtimes[i:]+runtimes[:i]):
+                tag = f"{i+1}-{j+1}-{runtime}"
+                columns.append([tag,i,runtime])
+                base = root + tag
+                before = z.read(base+"-before.json")
+                assert before == z.read(base+"-after.json")
+                dist, key = json.loads(before)
+                if plotting:
+                    for pkg in ("matplotlib","mpl_toolkits/axes_grid1","mpl_toolkits/axisartist","mpl_toolkits/mplot3d"):
+                        assert any(name.startswith(pkg+"/tests/test_") for name in dist)
+                else:
+                    assert len(dist)>500 and "scipy/signal/tests/test_bsplines.py" in dist
+                identity = {"files":len(dist), "digest":digest(json.dumps(dist,sort_keys=True).encode())}
+                if wheel is None:
+                    wheel = identity
+                assert wheel == identity
+                identities["reference" if runtime != "port" else "port"].add(key)
+                log = z.read(base+".log").decode(errors="replace")
+                current = {}
+                provenance = []
+                for line in log.splitlines():
+                    m = re.fullmatch(r"((?:.*?\.py)?::.*?)\s+(PASSED|FAILED|XPASS|XFAIL|SKIPPED|ERROR)(?:\s+.*)?",line.rstrip())
+                    if not m or m[1].startswith(("XPASS ","XFAIL ","FAILED ","ERROR ")):
+                        continue
+                    original = m[1]
+                    # A verbose result may include another source path after the ID.
+                    # Only strip the installation prefix from the path before '::'.
+                    filename, params = original.split("::",1)
+                    if not filename:
+                        assert " <- " in params and "/site-packages/" in params
+                        filename = params.rsplit(" <- ",1)[1]
+                    filename = filename.split("/site-packages/")[-1]
+                    node = filename+"::"+params.split(" <- ",1)[0]
+                    if i==j==0 and len(current)<2:
+                        print("Original CLI record",name,line[:460])
+                    assert node not in current, (node,line)
+                    current[node] = [statuses[m[2]]]
+                    provenance.append([node,m[2],original])
+                if item["workflow"]=="mpl-cli" and item.get("initial_parser"):
+                    # Pytest records module-level skips in JUnit before the terminal node list.
+                    # A long skip reason can also touch the end of a status word.
+                    import ast
+                    xml_cases=ET.fromstring(z.read(base+".xml")).findall(".//testcase")
+                    modules=wrapped=0
+                    for case in xml_cases:
+                        mark=case.find("skipped")
+                        if mark is None or mark.get("message")!="collection skipped": continue
+                        assert not case.get("classname") and len(mark.text)<800
+                        path,number,reason=ast.literal_eval(mark.text)
+                        name=case.attrib["name"]
+                        assert "/site-packages/" in path and path.endswith("/"+name+".py")
+                        assert number>0 and reason.startswith("Skipped: ")
+                        node=path.split("/site-packages/")[-1]+"::"+name
+                        assert node not in current
+                        current[node]=["skipped"]
+                        provenance.append([node,"SKIPPED",mark.text])
+                        modules+=1
+                    for line in log.splitlines():
+                        w=re.fullmatch(r"(\S+\.py::.+?) <- (\S+\.py) SKIPPED(\S.*?)\) \[\s*\d+%\]",line)
+                        if not w:continue
+                        node,path,end=w.groups()
+                        case,=(c for c in xml_cases if c.get("name")==node.split("::",1)[1])
+                        mark=case.find("skipped")
+                        assert mark is not None and mark.get("type")=="pytest.skip"
+                        assert mark.get("message").endswith(end) and "/site-packages/" in path
+                        assert path.split("/site-packages/")[-1] in mark.text
+                        assert node not in current
+                        current[node]=["skipped"]
+                        provenance.append([node,"SKIPPED",line])
+                        wrapped+=1
+                    assert (modules,wrapped)==(3,2),(base,modules,wrapped)
+                dump(f"controls/{mode}/{tag}-raw.tsv",tsv([["Test ID","Status","Full console ID"],*provenance]))
+                print("CLI and JUnit counts",name,tag,len(current),len(ET.fromstring(z.read(base+".xml")).findall(".//testcase")),Counter(v[0] for v in current.values()))
+                counts = Counter(r[0] for r in current.values())
+                xml = ET.fromstring(z.read(base+".xml"))
+                cases = xml.findall(".//testcase")
+                if sample:
+                    assert len(cases)==len(current)>1
+                    parsed = {k.split("::",1)[1]: next(s for s,o in statuses.items() if o==val[0]) for k,val in current.items()}
+                    assert len(parsed)==32 and set(parsed)=={c.get("name") for c in cases}
+                    assert all(k.startswith("matplotlib/tests/test_backends_interactive.py::") for k in current)
+                    for c in cases:
+                        status = parsed[c.get("name")]
+                        skipped = c.find("skipped")
+                        if skipped is not None:
+                            assert status == ("XFAIL" if skipped.get("type")=="pytest.xfail" else "SKIPPED")
+                        else:
+                            assert status in ("XPASS","PASSED") and c.find("failure") is None
+                    if item.get("initial_parser"):
+                        original = {"all":parsed, "stack":base+".stack" in z.namelist(),
+                                    "timed_out":{p:p in log for p in ("TimeoutExpired","proc.communicate(timeout=","proc.wait_for('SIGUSR1')")}}
+                    else:
+                        original = signals_report[tag]
+                        assert original["all"] == parsed
+                    event = {k:v[0] for k,v in current.items() if "MPLBACKEND=macosx-" in k}
+                    assert len(event)==2
+                    assert all("::test_other_signal_before_sigint[" in k for k in current)
+                    seconds = json.loads(z.read(base+".waits"))
+                    stack_path = base+".stack"
+                    assert original["stack"] == (stack_path in z.namelist())
+                    frames = []
+                    if original["stack"]:
+                        tree = z.read(stack_path)
+                        dump(f"controls/{mode}/{tag}.stack.txt",tree)
+                        main_thread = tree.decode(errors="replace").split("Thread_",2)[1]
+                        assert all(p in main_thread for p in ("show  (in _macosx","NSApplication run","mach_msg2_trap"))
+                        assert not any(p in main_thread for p in ("in _rust.", "in _multiarray_umath.", "rustynumpy_core::"))
+                        frames = main_thread.splitlines()[:40]
+                    main = "\n".join(frames[:25])
+                    assert original["timed_out"] == {phrase: phrase in log for phrase in original["timed_out"]}
+                    timed = original["timed_out"]["TimeoutExpired"]
+                    status, = [s for k,s in event.items() if "sigint[show-" in k]
+                    assert (status == "xfailed")==timed==bool(frames)
+                    assert not timed or original["timed_out"]["proc.communicate(timeout="]
+                    print("Event loop",name,tag,status,seconds,original["timed_out"],"stack",len(frames))
+                    record = dict(seconds=seconds, statuses=event, stack=original["stack"],
+                                  markers=original["timed_out"], first_lines=frames, profile=name, tag=tag,
+                                  path=f"controls/{mode}/{tag}.stack.txt" if frames else None)
+                    desc.setdefault("mac_events",[]).append(record)
+                    if frames: print("Top frames",name,tag,main[:1250])
+                else:
+                    assert len(cases)==len(current)==(10477 if plotting else 15907)
+                assert not xml.findall(".//error")
+                assert len(xml.findall(".//failure"))==counts["failed"]
+                assert len(xml.findall(".//skipped"))==counts["skipped"]+counts["xfailed"]
+                assert int(z.read(base+".exit"))==int(counts["failed"]>0)
+                log = z.read(base+".log").decode(errors="replace")
+                for k,c in counts.items():
+                    assert re.search(r"\b"+str(c)+" "+k+r"\b",log), (base,k,c)
+                # Split only the node's file/class prefix. Parameters can include '::'.
+                statuses_by_name = Counter((ident.split("::", 1)[1].split("[",1)[0].rsplit("::",1)[-1],v[0])
+                                           for ident,v in current.items())
+                xml_by_name = Counter()
+                for case in cases:
+                    fn = case.attrib["name"].split("[",1)[0]
+                    if case.find('failure') is not None:
+                        state = "failed"
+                    elif (mark:=case.find("skipped")) is not None:
+                        state = "xfailed" if mark.get("type")=="pytest.xfail" else "skipped"
+                    else:
+                        state = "passed"
+                    xml_by_name[fn,state] += 1
+                for (fn,state),count in statuses_by_name.items():
+                    xml_by_name[fn,"passed" if state=="xpassed" else state] -= count
+                assert not any(xml_by_name.values()), (base,xml_by_name.most_common(4))
+                tests[i,runtime] = current
+                rows.append([i+1,j+1,runtime,*(counts[k] for k in ("passed","xpassed","skipped","xfailed","failed"))])
+        assert len(identities["reference"])==len(identities["port"])==1
+        assert not (identities["reference"] & identities["port"])
+        signals = "test_other_signal_before_sigint" if plotting else "test_sepfir2d_strided_3"
+        test_names = sorted(set().union(*(r.keys() for r in tests.values())))
+        raw = [["Test ID", *(col[0] for col in columns)]]
+        observations = {}
+        varying = []
+        facts = {}
+        pairs = []
+        for ident in test_names:
+            group = {r: [tests[i,r].get(ident,["missing"])[0] for i in range(3)] for r in runtimes}
+            values = [group[r][i] for _,i,r in columns]
+            raw.append([ident, *values])
+            if len(set(values)) != 1:
+                varying.append(ident)
+            if len(set(values)) != 1 or signals in ident:
+                observations[ident] = group
+                facts[ident] = [tests[i,r].get(ident, ["missing"]) for _,i,r in columns]
+        assert any(signals in ident for ident in observations)
+        for i in range(3):
+            for a,b in itertools.combinations(runtimes,2):
+                changes = {}
+                for ident, series in observations.items():
+                    x,y = series[a][i], series[b][i]
+                    if x != y:
+                        changes[ident] = [x,y]
+                if changes:
+                    changed_any = True
+                pairs.append([i+1, a, b, changes])
+        summary = {"test_ids":len(test_names),"columns":columns,"observations":observations,"pairs":pairs}
+        same = sum(1 for _,a,b,ch in pairs if a == "left" and b == "right" and ch)
+        mixed = sum(1 for _,a,b,ch in pairs if b == "port" and ch)
+        meta = {"label":item["label"], "profile":name, "path":"controls/"+mode, "ids":len(test_names),
+                "varied":len(varying),"between_wheels":same,"versus_port":mixed}
+        print("Independent controls", meta)
+        for ident in varying:
+            print("Variation", name, ident, observations[ident])
+        desc["controls"].append(meta)
+        dump(f"controls/{mode}/all.tsv", tsv(raw))
+        dump(f"controls/{mode}/totals.tsv", tsv(rows))
+        dump(f"controls/{mode}/details.json", {"summary":summary,"varied":varying,
+              "details":facts,"wheel":wheel,"environment":env,
+              "identities":{k:sorted(v) for k,v in identities.items()}})
+        if not item.get("initial_parser") and not sample:
+            report = json.loads(z.read(root+"summary.json"))
+            assert report["ids"]==len(test_names) and len(report["columns"])==9
+            assert sorted(report["changes"]) == sorted(varying)
+            for ident,values in report["changes"].items():
+                assert [statuses[x] if x!="ABSENT" else "missing" for x in values] == [
+                    observations[ident][runtime][i] for _,i,runtime in columns
+                ]
+            rows_original = list(csv.reader(io.StringIO(z.read(root+"statuses.tsv").decode()),delimiter="\t"))
+            assert [row[0] for row in rows_original] == [row[0] for row in raw]
+            assert rows_original[0] == raw[0]
+            for a,b in zip(rows_original[1:],raw[1:],strict=True):
+                assert [statuses[x] if x!="ABSENT" else "missing" for x in a[1:]]==b[1:]
+    if item.get("initial_parser"):
+        # A pytest node ID can have the source path after it, or lack a filename altogether.
+        # Check the original logs against JUnit instead and retain the failed workflow.
+        assert desc["conclusion"] == "failure"
+        desc["comparison_rebuilt_from_xml_and_console"] = True
+        desc["recovered_scope"] = item["label"]
+    else:
+        assert (desc["conclusion"]=="failure")==changed_any
+    desc["recomputed_changes"] = changed_any
+    print("Rebuilt every CLI result. Original workflow status:", desc["conclusion"])
+
+
+def native_source(spec, files):
+    """Check exactly which input files came from the diagnostic checkout."""
+    rid = spec["run"]
+    run = api(f"runs/{rid}")
+    assert run["head_repository"]["full_name"] == SLUG
+    assert run["head_branch"] == "capi/verification"
+    assert run["run_attempt"] == 1 and run["status"] == "completed"
+    assert run["head_sha"] == spec["revision"]
+    assert run["path"] == ".github/workflows/" + spec["workflow"] + ".yml"
+    revision = run["head_sha"]
+
+    def git(*args):
+        return subprocess.check_output(["git", *args], text=True).strip()
+
+    workflow = git("show", revision+":"+run["path"])
+    ref = re.findall(r"^          ref: ([a-f0-9]{40})\n          path: code$", workflow, re.M)
+    assert ref == [spec["base"]]
+    if spec["workflow"] == "apple-products":
+        paths = list(sources(CODE)) + ["tests/capi"]
+    else:
+        # This probe builds standalone static archives and a C consumer.
+        paths = ["crates/rnp-random", "crates/rnp-math", "tools/vendor_numpy.py",
+                 "tests/capi/libraries.c", "tests/capi/development.py", "third_party"]
+    changed = set(git("diff", "--name-only", spec["base"], CODE, "--", *paths).splitlines())
+    assert changed == set(files), (rid, changed)
+    jobs = api(f"runs/{rid}/jobs?per_page=100")["jobs"]
+    assert len(jobs) == spec["count"]
+    checks = {}
+    for job in jobs:
+        assert job["head_sha"] == revision
+        log = api("jobs/"+str(job["id"])+"/logs", binary=True).decode(errors="replace")
+        if spec["workflow"] == "apple-products" and spec.get("portable"):
+            assert job["conclusion"] == "success"
+            assert "cp -R ../diagnostic/candidate/engine/crates/. crates/" in workflow
+            assert "cargo +stable test --workspace --exclude rustynumpy-python --no-fail-fast" in workflow
+            assert "test ma_fuzz::case_58 ... ok" in log and "361 passed; 0 failed" in log
+            assert " ... FAILED" not in log
+            assert set(git("ls-tree","-r","--name-only",revision,"candidate/engine").splitlines()) == set(files.values())
+            for path,candidate in files.items():
+                blob = git("rev-parse", CODE+":"+path)
+                assert blob == git("rev-parse", revision+":"+candidate)
+                checks[path] = blob
+        elif spec["workflow"] == "apple-products":
+            for path in files:
+                blob = git("rev-parse", CODE+":"+path)
+                end = "#end " + path.split("/")[-1]
+                assert re.search(re.escape(end)+r"\r?\n\S+ "+blob+r"\r?$",log,re.M), (end,blob)
+                checks[path] = blob
+        else:
+            for path, candidate in files.items():
+                blob = git("rev-parse", CODE+":"+path)
+                assert blob == git("rev-parse", revision+":"+candidate)
+                checks[path] = blob
+                if path.endswith(".rs"):
+                    assert blob in log
+            assert "reference static symbols [70, 194] sample lines 501" in log
+            assert "port static symbols [70, 194] sample lines 501" in log
+        assert all(step["conclusion"] == "success" for step in job["steps"] if step["name"] == "Prepare and format the candidate")
+    archives = api(f"runs/{rid}/artifacts?per_page=100")["artifacts"]
+    return dict(head_sha=revision, html_url=run["html_url"], conclusion=run["conclusion"],
+                base=spec["base"], code=CODE, source_blobs=checks,
+                jobs={job["html_url"]:job["conclusion"] for job in jobs}, archives={}), archives
+
+
+def native_random(spec):
+    files = {"crates/rnp-random/src/"+name: "candidate/random/"+name for name in
+             ["capi.rs","cmath.rs","distributions.rs","hypergeometric.rs"]}
+    files["tests/capi/libraries.c"] = "candidate/c-libraries.c"
+    desc, archives = native_source(spec, files)
+    comparisons = []
+    for platform in ["ubuntu-24.04", "ubuntu-24.04-arm", "macos-latest"]:
+        with fetch(desc, archives, "random-exports-"+platform) as z:
+            for profile,expected in (("random-report",34952),("random-extra",278664)):
+                left = z.read(profile+"/reference.txt")
+                right = z.read(profile+"/port.txt")
+                assert left == right
+                assert json.loads(z.read(profile+"/differences.json")) == []
+                rows = Counter()
+                for line in io.BytesIO(left):
+                    name, state, count, buf, value = line.decode().split()
+                    assert len(state)==16 and count.isdecimal() and buf.isdecimal()
+                    rows[name]+=1
+                assert len(rows)==70 and sum(rows.values())==expected
+                dump(f"native/{platform}-{profile}.tsv", tsv([["Function","Rows"],*sorted(rows.items())]))
+                comparisons.append(dict(platform=platform,profile=profile,rows=expected,
+                                        symbols=len(rows),sha256=digest(left)))
+    desc["samples"] = comparisons
+    dump("native/random.json", desc)
+    print("Verified native draws", desc["conclusion"], sum(x["rows"] for x in comparisons))
+    return desc
+
+
+def native_products(spec):
+    if spec.get("portable"):
+        files = {path:"candidate/engine/"+path for path in (
+            "crates/rustynumpy-core/src/loops/matmul/mod.rs",
+            "crates/rustynumpy-core/src/cpu.rs","crates/rustynumpy-python/src/module.rs")}
+    else:
+        files = {f"crates/rustynumpy-core/src/loops/matmul/{f}.rs":None for f in ["apple","mod"]}
+    desc, archives = native_source(spec,files)
+    with fetch(desc,archives,"arpack-start-vectors") as z:
+        def read(key):
+            return json.loads(z.read(key+".json"))
+        assert z.read("left.txt")==z.read("right.txt")==z.read("port.txt")
+        if spec.get("portable"):
+            raw = z.read("left.inner")
+            assert raw == z.read("port.inner")
+            assert raw.count(b"{'INININ': 3375}") == 16
+            assert raw.count(b"inf+nanj") >= 6
+            assert "masked" in raw.decode()
+            desc["nonfinite_inner"] = 16*3375
+            dump("native/apple-inner.txt", raw)
+        data = {}
+        for name in ("left","port","right"):
+            data[name] = read(name)
+            log = z.read(name+".log")
+            dump(f"native/arpack-{name}.log", log)
+            assert "690 passed" in log.decode(errors="replace"),name
+        first = data["left"]
+        for key in ("sources","keywords","inputs","vectors","products"):
+            assert data["right"][key] == first[key] == data["port"][key]
+        assert len(first["vectors"]) == len(first["solutions"]) == 2048
+        for other in ("right","port"):
+            for x,y in zip(first["solutions"],data[other]["solutions"],strict=True):
+                assert x[0]==y[0] and x[2:]==y[2:]
+        desc["common_starts"] = len(first["vectors"])
+        desc["explicit_residual_failures"] = sum(not r[0] for r in first["solutions"])
+        desc["extra_unseeded_failures"] = {name:len(controls["original"]) for name,controls in data.items()}
+        desc["failed_observations"] = {name:[x for x in controls["observed"] if x] for name,controls in data.items()}
+        desc["test_files"] = first["sources"]
+        for group,count in (("grid",50064),("exceptional",29952)):
+            reference = read(group+"-left")
+            port = read(group+"-port")
+            assert reference == port and len(port) == count
+            desc[group] = dict(count=count, reference_sha256=digest(z.read(group+"-left.json")),
+                               port_sha256=digest(z.read(group+"-port.json")))
+        left, port = read("eigs-left"),read("eigs-port")
+        assert left["input"]==port["input"]
+        assert len(left["outputs"])==65536
+        examples = []
+        for seed, (a,b) in enumerate(zip(left["outputs"],port["outputs"],strict=True)):
+            assert a[:6] == b[:6],seed
+            if not a[4] or not a[5]:
+                examples.append([seed,a[4],a[5],a[6],b[6]])
+        desc["solver_seeds"] = len(left["outputs"])
+        desc["shared_solver_misses"] = examples
+        dump("native/shared-residuals.tsv",tsv([["Seed","Values within tolerance","Vectors within tolerance",
+                                                "NumPy ratio","Rust ratio"],*examples]))
+    dump("native/apple-products.json",desc)
+    print("Verified Apple products", desc["conclusion"],desc["solver_seeds"],len(examples),desc["extra_unseeded_failures"])
+    return desc
+
+
 def completed_log(desc, name, expected_failures=()):
     job, = (j for j in desc["jobs"] if j["name"] == name)
     assert job["conclusion"] == ("failure" if expected_failures else "success"), (name,job["failed_steps"])
@@ -1019,9 +1415,7 @@ def ci_counts(n, desc):
     objects, = re.findall(r"^(\d+) objects, (\d+) known differences, 0 others$", suites, re.M)
     tools, = re.findall(r"^=+ (\d+) passed in .+s =+$", suites, re.M)
     c = completed_log(desc, "C, Cython and Fortran consumers")
-    for line in ("C constructor checks agreed with both sets of headers 528",
-                 "C resize checks agreed on all 24 cases with both sets of headers",
-                 "Cython random signatures and distribution calls matched",
+    for line in ("Cython random signatures and distribution calls matched",
                  "Fortran array input and output passed",
                  "reference C layouts, iterators, memory, ufunc and DType checks passed",
                  "port C layouts, iterators, memory, ufunc and DType checks passed"):
@@ -1149,106 +1543,54 @@ def check_abi(n, desc, files):
     desc["python_abi"] = checks
 
 
-def measured(log):
-    for file in ("tools/vendor_numpy.py","python/rustynumpy/_core/include/numpy/_numpyconfig.h"):
-        sha=subprocess.check_output(["git","rev-parse",CODE+":"+file],text=True).strip()
-        assert sha in log.splitlines()
-    header=subprocess.check_output(["git","show",CODE+":python/rustynumpy/_core/include/numpy/_numpyconfig.h"])
-    assert "DIGEST "+digest(header) in log and "GENERATED "+json.dumps(header.decode()) in log
-
-def verify_headers(item,desc,files):
-    assert desc["conclusion"]=="failure" and len(desc["jobs"])==len(files)==4
-    old=bool(item.get("original"))
-    root="headers/"+("before" if old else "after")
-    table=[]
-    common=None
-    for host in ("ubuntu-24.04","ubuntu-24.04-arm","windows-latest","macos-latest"):
-        win=host=="windows-latest"
-        steps=["Compile C and C++ clients against both public include trees"] if win else []
-        log=completed_log(desc,"inspect ("+host+", 3.13)",steps)
-        if not old: measured(log)
-        if win:
-            assert '    assert {k for k in changed if k not in (config,"_core/include/include/aligned_malloc.h")}==set()' in log
-        else:
-            assert "Verified every effective configuration macro" in log
-        assert log.count("Native client ")==2
-        with fetch(desc,files,"compiled-headers-"+host) as z:
-            original_client=z.read("caller.c")
-            dump(root+"/"+host+".c",original_client)
-            caller=original_client.replace(b"\r\n",b"\n") if win else original_client
-            assert b"\r" not in caller
-            if win:assert caller.replace(b"\n",b"\r\n")==original_client
-            if common is None: common=caller
-            assert caller==common
-            d=json.loads(z.read("definitions.json"))
-            left,right=(d["files"][s] for s in RECORD)
-            plus="_core/include/include/aligned_malloc.h"
-            config="_core/include/numpy/_numpyconfig.h"
-            assert len(left)==35 and set(right)-set(left)=={plus}
-            assert set(left)<set(right)
-            expected={config,plus}
-            if win:expected.add("random/_bounded_integers.pxd")
-            assert set(d["changed"])==expected
-            assert {k for k in left if left[k]!=right[k]}==expected-{plus}
-            assert all(re.fullmatch("[0-9a-f]{64}",v) for v in list(left.values())+list(right.values()))
-            for lang in ("c","cpp"):
-                row=d[lang]
-                a,b=row["reference"],row["port"]
-                changes={"NPY_SIZEOF_OFF_T":["4","8"]} if old and win else {}
-                assert row["changes"]==changes
-                assert {k:[a[k],b[k]] for k in a if a[k]!=b[k]}==changes and a.keys()==b.keys()
-                counts=[sum(k.startswith(b) for k in a) for b in ("size_","offset_","NPY_")]
-                assert counts[:2]==[17,68] and sum(counts)==len(a)==(109 if host.startswith("ubuntu") else 108)
-                assert a["NPY_API_VERSION"]==a["NPY_FEATURE_VERSION"]=="0x00000016"
-                assert a["NPY_ABI_VERSION"]=="0x02000000"
-                assert a["size_PyArrayIterObject"]==2632 and a["size_PyUFuncObject"]==240
-                assert a["size_PyArrayMultiIterObject"]==(304 if lang=="c" else 560)
-                assert a["offset_PyArrayMultiIterObject_iters"]+64*a["size_npy_intp"]==816
-                assert a["size_npy_longdouble"]==int(a["NPY_SIZEOF_LONGDOUBLE"])==(16 if host.startswith("ubuntu") else 8)
-                assert a["NPY_SIZEOF_OFF_T"]==("4" if win else "8")
-                table.append([host,lang,*counts,a["size_PyArrayMultiIterObject"],a["size_npy_longdouble"],len(changes)])
-                print("Verified compile-time definitions",root,table[-1])
-            dump(root+"/"+host+".json",d)
-    desc["headers"]=table
-    desc["folder"]=root
-    dump(root+"/caller.c",common)
-    dump(root+"/clients.tsv",tsv([["Host","Language","Sizes","Offsets","Defines","MultiIter bytes","Long double bytes","Changed"],*table]))
-
-def verify_declarations(desc,files):
-    assert desc["conclusion"]=="success" and len(desc["jobs"])==len(files)==4
-    after=RESULT/"headers/after"
-    portable=None
-    for host in ("ubuntu-24.04","ubuntu-24.04-arm","windows-latest","macos-latest"):
-        log=completed_log(desc,"inspect ("+host+", 3.13)")
-        measured(log)
-        assert "1 file left unchanged" in log
-        assert log.splitlines().count("Installed headers and capsule imports passed numpy c")==2
-        assert log.splitlines().count("Installed headers and capsule imports passed numpy cpp")==2
-        prior=json.loads((after/(host+".json")).read_bytes())
-        prefix=f"headers/cython/{host}/"
-        with fetch(desc,files,"bounded-"+host) as z:
-            data=json.loads(z.read("verified.json"))
-            assert len(data["outputs"])==190
-            expected=sorted({0,1}|{(1<<i)+j for i in range(1,65) for j in (-1,0,1) if (1<<i)+j<1<<64})
-            assert data["outputs"]==[[n,(1<<n.bit_length())-1] for n in expected]
-            if portable is None:portable=data["outputs"]
-            assert data["outputs"]==portable
-            parts=[]
-            for side in RECORD:
-                raw=z.read(side+".pxd")
-                lines=[line for line in raw.splitlines() if line.strip()]
-                assert len(lines)==26 and data["declarations"][side]==dict(sha256=digest(raw),declarations=digest(b"\n".join(lines)))
-                assert digest(raw.replace(b"\r\n",b"\n"))==prior["files"][side]["random/_bounded_integers.pxd"]
-                if host=="windows-latest" and side=="reference":assert raw.count(b"\r\r\n")==38
-                if side=="port":assert b"\r" not in raw
-                parts.append(lines)
-                deps=z.read(side+".dep")
-                assert deps.count(b"_bounded_integers.pxd")==1
-                dump(prefix+side+".dep",deps)
-                dump(prefix+side+".pxd",raw)
-            assert parts[0]==parts[1]
-            dump(prefix+"verified.json",data)
-            print("Verified C and C++ consumers and Cython input and output",host,"26 nonempty lines, 190 mask values")
+def verify_resize(item,desc,files):
+    configs = [("ubuntu-24.04","3.14"), ("ubuntu-24.04","3.13"),("ubuntu-24.04","3.12"),
+               ("ubuntu-24.04-arm","3.14"),("macos-latest","3.14")]
+    before_count = 0
+    assert len(desc["jobs"])==len(configs)==len(files)
+    assert desc["conclusion"]=="failure"
+    table = []
+    for host, version in configs:
+        name = f"inspect ({host}, {version})"
+        incomplete=version=="3.14"
+        expected = ["Run the unchanged original layout check",
+                    "Record both original probes even if the first exits with an error"] if incomplete else []
+        log = completed_log(desc,name,expected)
+        assert log.count("C resize checks agreed on all 24 cases with both sets of headers")==2
+        assert "fae7a6b0e4afec54f8f3510989876f0991f3cd0d" in log
+        assert "All checks passed!" in log
+        label=f"ownership-{host}-{version}"
+        with fetch(desc,files,label) as z:
+            folder=f"resize/{label}/"
+            data=z.read("before.log").decode()
+            before=re.findall(r"owners=(\d) check=(True|False) size=(\d)",data)
+            counts=("1","2") if incomplete else ("2",)
+            assert sorted(before)==sorted((c,"True",v) for c in counts for v in ("0","1","5"))
+            before_count+=len(before)
+            assert "cannot resize an array" in data
+            assert b"C resize checks agreed on all 24 cases with both sets of headers" in z.read("after.log")
+            assert z.read("port.json")==z.read("reference.json")
+            py=json.loads(z.read("reference.json"))
+            assert py["local"]==["returned",[0,10,0,0,0]] and py["temporary"]==["returned",None]
+            assert py["aliased"][0]=="ValueError"
+            assert py["call_method"][0]==("ValueError" if incomplete else "returned")
+            for f in z.namelist():
+                assert not f.startswith("/") and ".." not in f.split("/")
+                if not f.endswith("/"):dump(folder+f,z.read(f))
+            if incomplete:
+                for f in ("wheel.log","port.log","layout.log"):
+                    body=z.read(f)
+                    assert b"grow.resize(5)" in body and b"cannot resize an array that may be referenced" in body
+                assert "LOAD_FAST grow" in log and "LOAD_FAST_BORROW value" in log
+                assert not {"before.csv","after.csv"}.intersection(z.namelist())
+            else:
+                assert b"C layouts, iterators, memory, ufunc and DType checks passed" in z.read("layout.log")
+                assert z.read("before.csv")==z.read("after.csv")
+                assert len(z.read("after.csv").splitlines())==303
+        table.append(dict(host=host,python=version,before=len(before),after=0,checked=24,folder=folder,incomplete=incomplete))
+        print("Native resize",host,version,len(before),"original discrepancies, 24 matched cases in two builds, two header sets, and two allocation modes. Layout incomplete:",incomplete)
+    desc["resize"] = table
+    assert before_count==24
 
 
 def validate():
@@ -1314,10 +1656,8 @@ def validate():
                 assert desc["conclusion"] == "failure"
         if workflow == "ci":
             ci_counts(n,desc)
-        if workflow=="header-config":
-            verify_headers(item,desc,files)
-        if workflow=="check-installed-config":
-            verify_declarations(desc,files)
+        if workflow == "resize-owners":
+            verify_resize(item,desc,files)
         if workflow == "consumer-abi":
             check_abi(n,desc,files)
         if workflow == "wheel-consumers":
@@ -1689,17 +2029,17 @@ successes (XPASS). A changed skip or expected failure also counts as a differenc
             [r["platform"],r["profile"],r["symbols"],f'{r["rows"]:,}',
              link("native/"+r["platform"]+"-"+r["profile"]+".tsv","TSV")]
             for r in random["samples"]])
-    add("<h2>Installed headers</h2><p>The first measurement compares the public headers before the generator change. "
-        "The second uses the exact generated configuration checked into this revision. "
-        "Both header jobs failed the file comparison on Windows. The NumPy wheel uses repeated carriage returns "
-        "and blank lines in a generated .pxd file. The separate Cython test checks its raw bytes and all "
-        "nonempty lines, compiles against each copy and verifies 190 results. All discrepancies remain recorded.</p>")
-    for v in runs.values():
-        if "headers" in v:
-            folder=v["folder"]+"/"
-            add("<h3>"+v["folder"]+"</h3>"+link(folder+"caller.c","Client"))
-            table(["Host","Language","Sizes","Offsets","Macros","MultiIter C size","Long double bytes","Value differences"],
-                  [[link(folder+r[0]+".json",r[0]),*r[1:]] for r in v["headers"]])
+    resize = [m for v in runs.values() for m in v.get("resize",[])]
+    if resize:
+        add("<h2>Ownership at PyArray_Resize</h2><p>The caller holds one, two or three strong references. "
+            "Each comparison has 24 cases with both sets of headers and both allocation modes. "
+            "A separate Python resize in the original long layout probe fails on both runtimes on 3.14. "
+            "It adds a reference on the evaluation stack. Those jobs retain their failure.</p>")
+        table(["Host","CPython","Original differences","After change","Other layout probe","Details"],
+            [[r["host"],r["python"],r["before"],r["after"],
+              "<strong>Incomplete</strong>" if r["incomplete"] else "Passed",link(r["folder"]+"before.log","Original")+
+              " · "+link(r["folder"]+"after.log","After")+" · "+link(r["folder"]+"layout.log","Layout")+
+              " · "+link(r["folder"]+"revision.diff","Source")] for r in resize])
     versions = [r for v in runs.values() for r in v.get("python_abi",[])]
     if versions:
         add("<h2>Installed consumers across Python versions</h2><p>Each row compares the original three PyPI wheels "
