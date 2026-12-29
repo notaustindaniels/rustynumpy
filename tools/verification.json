@@ -200,6 +200,14 @@
   },
   "runs": [
     {
+      "id": 52482767005,
+      "revision": "ec40a8e",
+      "label": "Direct installation",
+      "workflow": "installed",
+      "managed": true,
+      "earlier": 52428679448
+    },
+    {
       "id": 52482806235,
       "revision": "ec40a8e",
       "label": "Linux x86-64",
@@ -253,6 +261,16 @@
       "earlier": 52421182054
     },
     {
+      "id": 52482801915,
+      "revision": "ec40a8e",
+      "label": "Hosted Mac managed + extras",
+      "workflow": "downstream",
+      "joint": true,
+      "managed": true,
+      "single": true,
+      "earlier": 52424982556
+    },
+    {
       "id": 52482779610,
       "revision": "ec40a8e",
       "label": "Other systems",
@@ -264,6 +282,37 @@
       "revision": "ec40a8e",
       "label": "Package builds and tests",
       "workflow": "release"
+    },
+    {
+      "id": 52482783976,
+      "revision": "ec40a8e",
+      "label": "Recorded calls",
+      "workflow": "replay"
+    },
+    {
+      "id": 52482770993,
+      "revision": "ec40a8e",
+      "label": "Direct installation + extras",
+      "workflow": "installed",
+      "managed": true,
+      "extended": true
+    },
+    {
+      "id": 52482775574,
+      "revision": "ec40a8e",
+      "label": "CI with both wheel baselines",
+      "workflow": "ci",
+      "joint": true,
+      "clean": true,
+      "slots": true,
+      "numpy": true
+    },
+    {
+      "id": 52490970130,
+      "revision": "c63001920f59a22f55e6290fb32bac230631a1db",
+      "label": "Installed wheel consumers",
+      "workflow": "wheel-consumers",
+      "packages_id": 52482822754
     },
     {
       "id": 52482860024,
@@ -280,5 +329,22 @@
       "archive": "macos-installed-mpl-cli",
       "missing_images": true
     }
-  ]
+  ],
+  "native": {
+    "random": {
+      "run": 52464566354,
+      "revision": "873db91d3108e99e56b601073c3127816bf5f059",
+      "base": "4a22d74511ac24bb513027981fd5716f4d368e66",
+      "workflow": "random-native",
+      "count": 3
+    },
+    "products": {
+      "run": 52480354656,
+      "revision": "5fffe64f9cca21fe6570ab17bd4a9a5cc16c7f48",
+      "base": "996059ec9a98ed9395724f088d257a82b84696f8",
+      "workflow": "apple-products",
+      "count": 1,
+      "portable": true
+    }
+  }
 }
