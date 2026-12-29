@@ -107,7 +107,7 @@ def info(item):
     else:
         assert attempt == 1, (n, attempt)
     checked = run["head_sha"]
-    if item["workflow"] in ("whole-mac", "signal-component", "signal-cli", "mac-tornado"):
+    if item["workflow"] in ("whole-mac", "signal-component", "signal-cli", "mpl-cli", "native-events", "mac-tornado"):
         assert run["head_sha"] == item["revision"] and run["head_branch"] == "capi/verification"
         workflow = subprocess.check_output(["git","show",checked+":"+run["path"]], text=True)
         assert "          ref: " + CODE + "\n          path: code\n" in workflow
@@ -268,6 +268,8 @@ def pair(z, prefix, item, pkg):
             target, labels = mapping.get(ident, (ident, []))
             before, why = left["tests"].get(ident, ["missing", ""])
             after, detail = right["tests"].get(target, ["missing", ""])
+            if "::test_other_signal_before_sigint[" in ident and "MPLBACKEND=macosx-" in ident:
+                print("Mac GUI outcome",item["id"],ident,before,after)
             if before != after or labels:
                 change = dict(id=ident, reference=before, port=after,
                               reference_reason=why, port_reason=detail,
@@ -974,18 +976,27 @@ def direct_signal(z, desc, item):
     for name in ("standard","extended"):
         prefix = "" if name == "standard" else "extended-"
         root = name + "/"
-        mode = "signal-cli/" + str(item["id"]) + "/" + name
+        sample = item["workflow"] == "native-events"
+        plotting = item["workflow"] in ("mpl-cli","native-events")
+        mode = item["workflow"] + "/" + str(item["id"]) + "/" + name
         lists = [z.read(prefix+r+".txt") for r in runtimes]
         assert lists[0] == lists[1] == lists[2]
         assert b"scipy==1.18.1" in lists[0] and b"numpy==2.5.3" in lists[0]
-        assert (b"numba==" in lists[0]) == (name == "extended")
+        assert b"matplotlib==3.11.2" in lists[0]
+        extra = b"tornado==" if plotting else b"numba=="
+        assert (extra in lists[0]) == (name == "extended")
         dump(f"controls/{mode}/packages.txt", lists[0])
         columns = []
         tests = {}
         identities = defaultdict(set)
         rows = [["Round","Position","Runtime","PASS","XPASS","SKIP","XFAIL","FAIL"]]
         wheel = None
-        env = {"invocation":"python -I -B -m pytest --pyargs scipy.signal"}
+        testspec = "matplotlib.tests mpl_toolkits.axes_grid1.tests mpl_toolkits.axisartist.tests mpl_toolkits.mplot3d.tests" if plotting else "scipy.signal"
+        if sample:
+            testspec = "matplotlib.tests.test_backends_interactive::test_other_signal_before_sigint"
+            signals_report = json.loads(z.read(root+"summary.json"))
+            assert len(signals_report)==9
+        env = {"invocation":"python -I -B -m pytest --pyargs " + testspec}
         statuses = {"PASSED":"passed","FAILED":"failed","SKIPPED":"skipped","XPASS":"xpassed",
                     "XFAIL":"xfailed"}
         for i in range(3):
@@ -995,9 +1006,13 @@ def direct_signal(z, desc, item):
                 base = root + tag
                 before = z.read(base+"-before.json")
                 assert before == z.read(base+"-after.json")
-                scipy, key = json.loads(before)
-                assert len(scipy)>500 and "scipy/signal/tests/test_bsplines.py" in scipy
-                identity = {"files":len(scipy), "digest":digest(json.dumps(scipy,sort_keys=True).encode())}
+                dist, key = json.loads(before)
+                if plotting:
+                    for pkg in ("matplotlib","mpl_toolkits/axes_grid1","mpl_toolkits/axisartist","mpl_toolkits/mplot3d"):
+                        assert any(name.startswith(pkg+"/tests/test_") for name in dist)
+                else:
+                    assert len(dist)>500 and "scipy/signal/tests/test_bsplines.py" in dist
+                identity = {"files":len(dist), "digest":digest(json.dumps(dist,sort_keys=True).encode())}
                 if wheel is None:
                     wheel = identity
                 assert wheel == identity
@@ -1025,7 +1040,32 @@ def direct_signal(z, desc, item):
                 counts = Counter(r[0] for r in current.values())
                 xml = ET.fromstring(z.read(base+".xml"))
                 cases = xml.findall(".//testcase")
-                assert len(cases)==len(current)==15907
+                if sample:
+                    assert len(cases)==len(current)>1
+                    original = signals_report[tag]
+                    assert original["all"] == {k.split("::",1)[1]: next(s for s,o in statuses.items() if o==val[0])
+                                               for k,val in current.items()}
+                    event = {k:v[0] for k,v in current.items() if "MPLBACKEND=macosx-" in k}
+                    assert len(event)==2
+                    assert all("::test_other_signal_before_sigint[" in k for k in current)
+                    seconds = json.loads(z.read(base+".waits"))
+                    stack_path = base+".stack"
+                    assert original["stack"] == (stack_path in z.namelist())
+                    frames = []
+                    if original["stack"]:
+                        tree = z.read(stack_path)
+                        dump(f"controls/{mode}/{tag}.stack.txt",tree)
+                        frames = tree.decode(errors="replace").splitlines()[:40]
+                    main = "\n".join(frames[:25])
+                    assert original["timed_out"] == {phrase: phrase in log for phrase in original["timed_out"]}
+                    print("Event loop",name,tag,event,seconds,original["timed_out"],"stack",len(frames))
+                    record = dict(seconds=seconds, statuses=event, stack=original["stack"],
+                                  markers=original["timed_out"], first_lines=frames, profile=name, tag=tag,
+                                  path=f"controls/{mode}/{tag}.stack.txt" if frames else None)
+                    desc.setdefault("mac_events",[]).append(record)
+                    if frames: print("Top frames",name,tag,main[:1250])
+                else:
+                    assert len(cases)==len(current)==(10477 if plotting else 15907)
                 assert not xml.findall(".//error")
                 assert len(xml.findall(".//failure"))==counts["failed"]
                 assert len(xml.findall(".//skipped"))==counts["skipped"]+counts["xfailed"]
@@ -1053,7 +1093,7 @@ def direct_signal(z, desc, item):
                 rows.append([i+1,j+1,runtime,*(counts[k] for k in ("passed","xpassed","skipped","xfailed","failed"))])
         assert len(identities["reference"])==len(identities["port"])==1
         assert not (identities["reference"] & identities["port"])
-        signals = "test_sepfir2d_strided_3"
+        signals = "test_other_signal_before_sigint" if plotting else "test_sepfir2d_strided_3"
         test_names = sorted(set().union(*(r.keys() for r in tests.values())))
         raw = [["Test ID", *(col[0] for col in columns)]]
         observations = {}
@@ -1094,7 +1134,7 @@ def direct_signal(z, desc, item):
         dump(f"controls/{mode}/details.json", {"summary":summary,"varied":varying,
               "details":facts,"wheel":wheel,"environment":env,
               "identities":{k:sorted(v) for k,v in identities.items()}})
-        if not item.get("initial_parser"):
+        if not item.get("initial_parser") and not sample:
             report = json.loads(z.read(root+"summary.json"))
             assert report["ids"]==len(test_names) and len(report["columns"])==9
             assert sorted(report["changes"]) == sorted(varying)
@@ -1149,7 +1189,18 @@ def native_source(spec, files):
     for job in jobs:
         assert job["head_sha"] == revision
         log = api("jobs/"+str(job["id"])+"/logs", binary=True).decode(errors="replace")
-        if spec["workflow"] == "apple-products":
+        if spec["workflow"] == "apple-products" and spec.get("portable"):
+            assert job["conclusion"] == "success"
+            assert "cp -R ../diagnostic/candidate/engine/crates/. crates/" in workflow
+            assert "cargo +stable test --workspace --exclude rustynumpy-python --no-fail-fast" in workflow
+            assert "test ma_fuzz::case_58 ... ok" in log and "361 passed; 0 failed" in log
+            assert " ... FAILED" not in log
+            assert set(git("ls-tree","-r","--name-only",revision,"candidate/engine").splitlines()) == set(files.values())
+            for path,candidate in files.items():
+                blob = git("rev-parse", CODE+":"+path)
+                assert blob == git("rev-parse", revision+":"+candidate)
+                checks[path] = blob
+        elif spec["workflow"] == "apple-products":
             for path in files:
                 blob = git("rev-parse", CODE+":"+path)
                 end = "#end " + path.split("/")[-1]
@@ -1200,12 +1251,25 @@ def native_random(spec):
 
 
 def native_products(spec):
-    files = {f"crates/rustynumpy-core/src/loops/matmul/{f}.rs":None for f in ["apple","mod"]}
+    if spec.get("portable"):
+        files = {path:"candidate/engine/"+path for path in (
+            "crates/rustynumpy-core/src/loops/matmul/mod.rs",
+            "crates/rustynumpy-core/src/cpu.rs","crates/rustynumpy-python/src/module.rs")}
+    else:
+        files = {f"crates/rustynumpy-core/src/loops/matmul/{f}.rs":None for f in ["apple","mod"]}
     desc, archives = native_source(spec,files)
     with fetch(desc,archives,"arpack-start-vectors") as z:
         def read(key):
             return json.loads(z.read(key+".json"))
         assert z.read("left.txt")==z.read("right.txt")==z.read("port.txt")
+        if spec.get("portable"):
+            raw = z.read("left.inner")
+            assert raw == z.read("port.inner")
+            assert raw.count(b"{'INININ': 3375}") == 16
+            assert raw.count(b"inf+nanj") >= 6
+            assert "masked" in raw.decode()
+            desc["nonfinite_inner"] = 16*3375
+            dump("native/apple-inner.txt", raw)
         data = {}
         for name in ("left","port","right"):
             data[name] = read(name)
@@ -1348,9 +1412,25 @@ def validate():
         elif workflow in ("whole-mac", "signal-component", "mac-tornado"):
             with fetch(desc, files, item["archive"]) as z:
                 control_series(z, desc, item)
-        if workflow == "signal-cli":
+        if workflow in ("signal-cli","mpl-cli","native-events"):
             with fetch(desc,files,item["archive"]) as z:
-                direct_signal(z,desc,item)
+                if item.get("missing_images"):
+                    assert workflow=="mpl-cli" and desc["conclusion"]=="failure"
+                    failed=[]
+                    for profile in ("standard","extended"):
+                        sessions=sorted(f for f in z.namelist() if f.startswith(profile+"/") and f.endswith(".log"))
+                        assert len(sessions)==9
+                        for f in sessions:
+                            key=f[:-4]
+                            log=z.read(f)
+                            assert int(z.read(key+".exit"))==2 and b"The baseline image directory does not exist" in log
+                            assert z.read(key+"-before.json")==z.read(key+"-after.json")
+                            failed.append((key,digest(log)))
+                    desc["fixture_failure"]=len(failed)
+                    dump("controls/missing-images.tsv",tsv([["Session","Console SHA256"],*failed]))
+                    print("Preserved fixture error on all three installations",len(failed))
+                else:
+                    direct_signal(z,desc,item)
         if workflow == "installed":
             for system in item.get("platforms", ["ubuntu-24.04", "ubuntu-24.04-arm", "macos-latest"]):
                 for pkg in item.get("packages", ["scipy", "pandas", "matplotlib"]):
@@ -1733,6 +1813,10 @@ successes (XPASS). A changed skip or expected failure also counts as a differenc
             "matched the eigenvalue, eigenvector, residual and generator checks on both builds. "
             f"With {len(products['shared_solver_misses'])} seeds, both builds missed a tolerance. "
             "The separate experiments do not change the suite totals.</p>")
+        if products.get("nonfinite_inner"):
+            add(f"<p>The standalone Rust tests retained the portable BLAS result for masked inner products. "
+                f"The Python extension matched the Apple Silicon NumPy wheel in {products['nonfinite_inner']:,} "
+                "configurations involving infinity. " + link("native/apple-inner.txt","Input and output checks") + "</p>")
         add("<p>Unmodified SciPy test module logs " + " · ".join(
             link("native/arpack-"+key+".log", label) for key,label in
             [("left","NumPy 1"),("port","Rust"),("right","NumPy 2")]) + "</p>")
@@ -1751,6 +1835,8 @@ successes (XPASS). A changed skip or expected failure also counts as a differenc
             "These separate checks never replace a result in the package totals.</p>")
         if any(v.get('comparison_rebuilt_from_xml_and_console') for v in runs.values()):
             add('<p>The first CLI reporter failed on a source path appended to the test ID. Its workflow remains marked failed. We reconstructed each result from the 18 original unmodified pytest logs and checked it against the matching JUnit XML and process exit status.</p>')
+        if any(v.get("fixture_failure") for v in runs.values()):
+            add("<p>The initial plain matplotlib command could not collect tests in any environment because the PyPI wheels omit baseline images. The " + link("controls/missing-images.tsv","18 failed collections") + " are separate. The corrected comparison uses the same pinned data archives as the normal installation tests.</p>")
         if any(c.get("log_only") for _,c in controls):
             add("<p>The standard macOS matplotlib job completed nine sessions but DNS resolution failed during artifact upload. Its log gives counts, the observed cases and all nine pair comparisons. Only these survived, so the full individual test lists for that diagnostic could not be verified a second time.</p>")
         table(["Profile","Options","IDs","Variable IDs","Two wheels","Wheel and port","Data"], [
@@ -1759,6 +1845,18 @@ successes (XPASS). A changed skip or expected failure also counts as a differenc
              (link(c["path"]+"/observed.tsv","Logged IDs") if c.get("log_only") else link(c["path"]+"/all.tsv","All IDs")) + " · " + link(c["path"]+"/totals.tsv","Counts")
              + " · " + link(c["path"]+"/details.json","Details")]
             for k,c in controls])
+    events = [e for desc in runs.values() for e in desc.get("mac_events",[])]
+    if events:
+        add("<h2>Native macOS show</h2><p>The separate GUI diagnostic observes only the test's own show "
+            "process from outside pytest. After eight seconds it requests a one-second sample of the waiting process. "
+            "This extra observation can affect timing. The normal package runs do not run the sampler.</p>")
+        def state(e, name):
+            status, = [x for k,x in e["statuses"].items() if "sigint["+name+"-" in k]
+            return status
+        table(["Profile","Round and order","Show","Pause","Timeout in output","Sample"],[
+            [e["profile"],e["tag"],state(e,"show"),state(e,"pause"),
+             "Yes" if e["markers"]["TimeoutExpired"] else "No",
+             link(e["path"],"Stack") if e["path"] else "—"] for e in events])
     add('<h2>Workflow outcomes</h2><p>This report checks the source data and recomputes '
         'the comparisons. A successful verification can include failed test jobs and '
         'strict byte mismatches. These results are preserved below.</p>')
