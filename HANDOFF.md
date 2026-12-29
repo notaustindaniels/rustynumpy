@@ -265,6 +265,11 @@ below. Later changes concern the comparison tool and documentation.
   and both Linux architectures. The full grouped workflow also runs this
   second session and keeps a separate `session-pandas` artifact. These
   numbers are [per run](docs/DOWNSTREAM.md#measured-compatibility).
+* The consumer CI job also exercises the direct installation in
+  [the guide](docs/DOWNSTREAM.md#try-the-three-packages-without-a-numpy-wheel).
+  It installs the port before pip resolves the three consumers. Check
+  the development commands and run each import order with isolated
+  Python (`-I`) as well as with the two package trees.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

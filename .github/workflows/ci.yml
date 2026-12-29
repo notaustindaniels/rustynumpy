@@ -200,6 +200,26 @@ jobs:
           python tests/capi/downstream.py
           PYTHONPATH="$PWD/build/port" python tests/capi/downstream.py --port
           python tests/capi/interop.py --port build/port --output build/interop
+          # Install the port first, so pip must resolve the consumer wheels
+          # with it as their only NumPy. Check -I without a path override.
+          (
+            unset PYTHONPATH RUSTYNUMPY_PYTHON
+            test ! -e build/installed
+            python -m venv build/installed
+            . build/installed/bin/activate
+            python -I -c 'import sys, importlib.util; assert sys.prefix != sys.base_prefix and importlib.util.find_spec("numpy") is None'
+            site=$(python -I -c 'import sysconfig; print(sysconfig.get_path("platlib"))')
+            python tools/vendor_numpy.py --package numpy --output "$site/numpy"
+            python tools/dev.py build --profile release --features as-numpy --package-dir "$site/numpy"
+            python -m pip install --only-binary=:all: scipy==1.18.1 pandas==3.1.2 matplotlib==3.11.2
+            python -m pip check
+            "$site/.dev-bin/numpy-config" --cflags
+            "$site/.dev-bin/f2py" -v
+            python -I tests/capi/downstream.py --port
+          )
+          python tests/capi/interop.py --port-python build/installed/bin/python --output build/interop/installed
+          cmp build/interop/comparison.json build/interop/installed/comparison.json
+          cmp build/interop/figure.png build/interop/installed/figure.png
           # Remove only this disposable environment's reference wheel. Its
           # binary consumers must still work with the Rust build alone.
           python -m pip uninstall -y numpy

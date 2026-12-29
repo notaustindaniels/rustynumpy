@@ -194,6 +194,13 @@ adds only the Rust build. It runs `pip check`, SciPy numerical operations,
 pandas operations and a matplotlib render with the same binary wheels.
 The only native module loaded under `numpy` must be `numpy._rust`.
 
+The same job creates a separate virtual environment, puts the port
+directly in site-packages and asks pip to install the three wheels
+with their dependencies. It checks both development commands and runs
+Python with `-I`. The results and figure from every import order must agree
+with the path-based run. Look for the second set of checks in the
+`installed` directory of the CI artifact `downstream-interop`.
+
 For the SciPy datasets group each worker first downloads the three files
 into its own empty cache with `scipy.datasets.download_all()`. This retries
 transient HTTP failures before pytest starts. If the raw file host is
