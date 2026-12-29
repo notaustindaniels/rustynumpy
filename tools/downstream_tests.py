@@ -530,7 +530,9 @@ def installed_run(package, side, output):
         "test_modules": count,
         "pyargs": selected,
     }
-    print(sys.version, environment["platform"], side, selected, count, wheel, flush=True)
+    print(
+        sys.version, environment["platform"], side, selected, count, wheel, flush=True
+    )
     print("Import path before pytest:", sys.path, flush=True)
     if package == "scipy":
         cache_scipy_datasets()
