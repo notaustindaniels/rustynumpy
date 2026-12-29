@@ -1,0 +1,154 @@
+"""Run scipy.signal via the installed pytest CLI, with no in-process recorder.
+
+Compare every outcome and preserve the original JUnit XML and terminal output.
+The installation order rotates independently of the comparison.
+"""
+
+from collections import Counter
+from itertools import combinations
+from pathlib import Path
+import csv
+import json
+import os
+import re
+import subprocess
+import sys
+import xml.etree.ElementTree as ET
+
+NAMES = ("left", "right", "port")
+CHECK = """
+from hashlib import sha256
+from importlib import metadata
+import json
+import sys
+import numpy as np
+import scipy
+from pathlib import Path
+def digest(file):
+    return sha256(file.read_bytes()).hexdigest()
+assert sys.version_info[:3] == (3,13,18) and sys.flags.isolated
+assert not any(p.endswith("/code") for p in sys.path)
+assert np.__version__ == "2.5.3" and scipy.__version__ == "1.18.1"
+assert hasattr(np, "__rustynumpy_version__") == (sys.argv[1] == "port")
+dist = metadata.distribution("scipy")
+files = list(dist.files)
+root = Path(sys.prefix)
+assert all(Path(m.__file__).is_relative_to(root) for m in (np,scipy))
+result = {str(f):digest(Path(f.locate())) for f in files
+          if f.hash and str(f).startswith("scipy/")}
+assert any("signal/tests/test_bsplines.py" in f for f in result)
+numpy = Path(np.__file__).parent
+extensions = sorted((str(p.relative_to(numpy)),digest(p)) for p in numpy.rglob('*.so'))
+assert extensions
+print(json.dumps([result, sha256(json.dumps(extensions).encode()).hexdigest()],sort_keys=True))
+"""
+
+
+def run(code, out, scratch, profile):
+    assert sys.platform == "darwin" and sys.flags.isolated
+    assert not set(os.environ) & {"PYTHONPATH","PYTEST_ADDOPTS","PYTEST_PLUGINS","MPLBACKEND"}
+    out.mkdir()
+    for trial in range(3):
+        for pos, name in enumerate(NAMES[trial:] + NAMES[:trial], 1):
+            key = f"{trial+1}-{pos}-{name}"
+            print(profile, key, flush=True)
+            work = scratch / f"cli-{profile}-{key}"
+            work.mkdir()
+            venv = code / "build" / name
+            exe = venv / "bin/python"
+            env = os.environ | {"VIRTUAL_ENV": str(venv), "PATH": str(venv / "bin")+":"+os.environ["PATH"]}
+            for var in ("HOME","TMPDIR","MPLCONFIGDIR","XDG_CACHE_HOME","XDG_CONFIG_HOME",
+                        "HYPOTHESIS_STORAGE_DIRECTORY"):
+                path = work / var.lower()
+                path.mkdir()
+                env[var] = str(path)
+            env.update(TEMP=env["TMPDIR"], TMP=env["TMPDIR"])
+            for stage in ("before", "after"):
+                proof = subprocess.check_output([exe, "-I", "-B", "-c", CHECK, name],
+                                                cwd=work, env=env)
+                (out / f"{key}-{stage}.json").write_bytes(proof)
+                if stage == "after":
+                    break
+                with (out / f"{key}.log").open("xb") as log:
+                    p = subprocess.run([exe,"-I","-B","-m","pytest","--pyargs","scipy.signal",
+                                        "-vv","-rfExX","--color=no","--tb=short",
+                                        "--junitxml",str(out / f"{key}.xml")],
+                                       cwd=work, env=env, stdout=log, stderr=subprocess.STDOUT,
+                                       timeout=900)
+                (out / f"{key}.exit").write_text(str(p.returncode))
+                tail = (out / f"{key}.log").read_text(errors="replace").splitlines()
+                print("Finished", p.returncode, tail[-1][:300], flush=True)
+
+
+def parse(out, key):
+    log = (out / f"{key}.log").read_text(errors="replace")
+    entries = {}
+    for line in log.splitlines():
+        m = re.fullmatch(r"(.*?::.*?) (PASSED|FAILED|XPASS|XFAIL|SKIPPED|ERROR)(?: +.*)?",line.rstrip())
+        if not m:
+            continue
+        node = m[1].split("/site-packages/")[-1]
+        if node.startswith(("XPASS ", "XFAIL ", "FAILED ", "ERROR ")):
+            continue
+        assert node not in entries, node
+        entries[node] = m[2]
+    xml = ET.parse(out / f"{key}.xml")
+    tests = xml.findall(".//testcase")
+    c = Counter(entries.values())
+    print(key, "Parsed", len(entries), "JUnit", len(tests), c, flush=True)
+    assert len(entries)==len(tests)>15000, (len(entries),len(tests))
+    assert len(xml.findall(".//failure")) == c["FAILED"]
+    assert len(xml.findall(".//error")) == c["ERROR"] == 0
+    assert len(xml.findall(".//skipped")) == c["XFAIL"] + c["SKIPPED"]
+    assert int((out / f"{key}.exit").read_text()) == int(c["FAILED"] > 0)
+    return entries
+
+
+def compare(out):
+    sample = None
+    extensions = {}
+    runs = {}
+    pairs = []
+    for trial in range(3):
+        current = []
+        for pos,name in enumerate(NAMES[trial:]+NAMES[:trial],1):
+            key = f"{trial+1}-{pos}-{name}"
+            raw = (out / f"{key}-before.json").read_bytes()
+            assert raw == (out / f"{key}-after.json").read_bytes()
+            scipy, extension = json.loads(raw)
+            if sample is None:
+                sample = scipy
+            assert scipy == sample
+            assert extensions.setdefault(name,extension) == extension
+            runs[key] = parse(out,key)
+            current.append(key)
+        pairs.extend(combinations(current,2))
+    assert extensions["left"]==extensions["right"]!=extensions["port"]
+    ids = sorted(set().union(*runs.values()))
+    changed = {}
+    with (out / "statuses.tsv").open("w") as stream:
+        w = csv.writer(stream,delimiter="\t",lineterminator="\n")
+        w.writerow(["Test ID",*runs])
+        for node in ids:
+            row = [v.get(node,"ABSENT") for v in runs.values()]
+            w.writerow([node,*row])
+            if len(set(row)) > 1:
+                changed[node] = row
+    differences = []
+    for a,b in pairs:
+        d = sum(runs[a].get(i) != runs[b].get(i) for i in ids)
+        differences.append([a,b,d])
+        print("Pair",a,b,d)
+    print(out.name, "Variable",len(changed),"of",len(ids), "IDs in",len(sample),"SciPy files")
+    for k,v in list(changed.items())[:20]:
+        print(k, v)
+    (out/"summary.json").write_text(json.dumps(dict(columns=list(runs),ids=len(ids),changes=changed,
+                                                   comparisons=differences,extensions=extensions),indent=2))
+    return bool(changed)
+
+
+if __name__ == "__main__":
+    code, dest, scratch = [Path(x).resolve() for x in sys.argv[1:4]]
+    profile = sys.argv[4]
+    run(code,dest/profile,scratch,profile)
+    sys.exit(compare(dest/profile))
