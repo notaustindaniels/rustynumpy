@@ -984,6 +984,66 @@ def native_products(spec):
     return desc
 
 
+def completed_log(desc, name):
+    job, = (j for j in desc["jobs"] if j["name"] == name)
+    assert job["conclusion"] == "success", (name,job["failed_steps"])
+    jid = int(job["url"].split("/")[-1])
+    raw = api(f"jobs/{jid}/logs", binary=True)
+    job["log_sha256"] = digest(raw)
+    log = raw.decode(errors="replace")
+    return re.sub(r"(?m)^\ufeff?\d{4}-\d\d-\d\dT\d\d:\d\d:[0-9.]+Z ", "", log.replace("\r\n","\n"))
+
+
+def ci_counts(n, desc):
+    rust = completed_log(desc, "Rust")
+    results = re.findall(r"^test result: ok\. (\d+) passed; 0 failed; (\d+) ignored; \d+ measured; (\d+) filtered out;", rust, re.M)
+    assert results and all(f == "0" for _,_,f in results)
+    assert len(results) == len(re.findall(r"^test result: ", rust, re.M))
+    suites = completed_log(desc, "NumPy's tests")
+    differential, = re.findall(r"^(\d+) cases, 0 make a difference$", suites, re.M)
+    memory, = re.findall(r"^(\d+) programs have passed, 0 have not\.$", suites, re.M)
+    objects, = re.findall(r"^(\d+) objects, (\d+) known differences, 0 others$", suites, re.M)
+    tools, = re.findall(r"^=+ (\d+) passed in .+s =+$", suites, re.M)
+    c = completed_log(desc, "C, Cython and Fortran consumers")
+    for line in ("Cython random signatures and distribution calls matched",
+                 "Fortran array input and output passed",
+                 "reference C layouts, iterators, memory, ufunc and DType checks passed",
+                 "port C layouts, iterators, memory, ufunc and DType checks passed"):
+        assert line in c.splitlines(), line
+    result = dict(rust=sum(int(x[0]) for x in results), ignored=sum(int(x[1]) for x in results),
+                  tools=int(tools), differential=int(differential), memory=int(memory),
+                  objects=int(objects[0]),known_object_differences=int(objects[1]))
+    desc["ci_counts"] = result
+    dump(f"checks/{n}.json",result)
+    print("CI counts", n, result)
+
+
+def built_packages(n, desc, files):
+    log = completed_log(desc, "Inspect the built packages")
+    entries = re.findall(r"^([0-9a-f]{64})  (python|crates)/([-A-Za-z0-9_.]+)$", log, re.M)
+    hashes = {p:f for f,_,p in entries}
+    assert len(hashes)==len(entries)==23
+    assert sum(p.endswith(".whl") for p in hashes)==12
+    assert sum(p.endswith(".tar.gz") for p in hashes)==1
+    assert sum(p.endswith(".crate") for p in hashes)==10
+    by_name = {}
+    for name in sorted(a["name"] for a in files if a["name"].startswith("python-") or a["name"]=="rust-crates"):
+        with fetch(desc, files, name) as z:
+            for member in z.namelist():
+                if member.endswith("/"):
+                    continue
+                base = Path(member).name
+                assert base not in by_name
+                sha = digest(z.read(member))
+                assert hashes[base] == sha
+                by_name[base] = [name,sha]
+    assert by_name.keys()==hashes.keys()
+    desc["package_count"] = len(hashes)
+    dump(f"builds/{n}.tsv", tsv([["File","Original artifact","SHA256"],
+                                 *([k,*v] for k,v in sorted(by_name.items()))]))
+    print("Matching package hashes",n,len(hashes))
+
+
 def validate():
     assert __debug__
     TEMP.mkdir(exist_ok=True)
@@ -1023,6 +1083,10 @@ def validate():
                           for row in records[previous:] for c in row["changes"])
             if altered:
                 assert desc["conclusion"] == "failure"
+        if workflow == "ci":
+            ci_counts(n,desc)
+        if workflow == "release":
+            built_packages(n,desc,files)
         if item.get("numpy"):
             numpy_suites(desc, files, workflow)
         if item.get("joint"):
@@ -1242,6 +1306,20 @@ successes (XPASS). A changed skip or expected failure also counts as a differenc
         add(f'<img src="interop/{manifests[0].parent.name}/figure.png" alt="Interpolated values and frequency spectrum">')
         add("<p>" + " · ".join(link(p.relative_to(RESULT), p.parent.name) for p in manifests) + "</p>")
 
+    checked_ci = [(n,r) for n,r in runs.items() if "ci_counts" in r]
+    if checked_ci:
+        add("<h2>Rust and Python checks</h2>")
+        table(["Run","Rust passes","Rust ignored","Tools","Differential","Memory",
+               "Object probes","Known differences","Counts"],[
+            [link(r["html_url"],n), *[f'{v:,}' for v in r["ci_counts"].values()],
+             link(f"checks/{n}.json","JSON")] for n,r in checked_ci])
+        add("<p>The object checks found no new differences. The memory column counts "
+            "the Python programs. The C, Cython and Fortran consumer logs were checked separately.</p>")
+    for n,r in runs.items():
+        if "package_count" in r:
+            add("<h2>Package checks</h2><p>All 12 wheels, the source archive and 10 crates "
+                "matched the SHA-256 values in the " + link(r["html_url"],"inspection job")
+                + ". " + link(f"builds/{n}.tsv","Files and hashes") + "</p>")
     slot_tables = sorted((RESULT / "slots").glob("*.csv"))
     if slot_tables:
         add("<h2>Native function tables</h2>")
