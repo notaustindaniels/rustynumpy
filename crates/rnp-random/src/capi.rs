@@ -79,7 +79,6 @@ draw! {
     dist::random_gamma(shape: f64, scale: f64) -> f64;
     dist::random_gamma_f(shape: f32, scale: f32) -> f32;
     dist::random_exponential(scale: f64) -> f64;
-    dist::random_uniform(lower: f64, range: f64) -> f64;
     dist::random_beta(a: f64, b: f64) -> f64;
     dist::random_chisquare(df: f64) -> f64;
     dist::random_f(dfnum: f64, dfden: f64) -> f64;
@@ -107,6 +106,13 @@ draw! {
     dist::random_zipf(a: f64) -> i64;
     hypergeometric::random_hypergeometric(good: i64, bad: i64, sample: i64) -> i64;
     bounded::random_interval(max: u64) -> u64;
+}
+
+// The Rust generator promises portable uniform streams. This C entry
+// follows the target library's rounding of the affine transformation.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn random_uniform(state: *const BitGenerator, lower: f64, range: f64) -> f64 {
+    crate::cmath::mul_add(range, Source(state).next_f64(), lower)
 }
 
 #[unsafe(no_mangle)]

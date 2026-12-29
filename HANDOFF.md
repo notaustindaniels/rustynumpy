@@ -35,6 +35,15 @@ Keep the owner's Mac free of work. Check [nonfinite operands and seeded
 solver calls](https://github.com/notaustindaniels/rustynumpy/actions/runs/52463766841)
 and repeat the package comparisons on GitHub.
 
+**C random archive.** The [native checks](https://github.com/notaustindaniels/rustynumpy/actions/runs/52464566354)
+now match all 70 functions including the 738 earlier differences on
+Apple Silicon. The 34,952 original and 278,664 additional rows per
+platform include caller-owned state. They use the [same C caller
+on both libraries](docs/DOWNSTREAM.md#building-consumers). Preserve
+the Rust generator's portable uniform stream and the platform
+rounding of the separate archive. The earlier measurements below
+use the code before both Apple Silicon changes.
+
 **Previous build.** [`83823cb`](https://github.com/notaustindaniels/rustynumpy/tree/83823cb)
 includes the complex product, magnitude and private least-squares fixes,
 the power replay adapter and the macOS quiet NaN correction.

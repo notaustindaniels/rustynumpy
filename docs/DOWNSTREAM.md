@@ -564,7 +564,7 @@ matched exactly, including generator state and buffered integer state.
 The [test program](https://github.com/notaustindaniels/rustynumpy/blob/e44cfcf/tools/random_exports.py)
 also saves each returned floating-point number in hexadecimal.
 
-In the [Apple Silicon run](https://github.com/notaustindaniels/rustynumpy/actions/runs/52445237346)
+In the [earlier Apple Silicon run](https://github.com/notaustindaniels/rustynumpy/actions/runs/52445237346)
 all integer results and generator states matched. The strict comparison
 reported 738 differing floating-point values. The largest absolute
 difference divided by the larger magnitude or one was `3.54e-7`.
@@ -578,6 +578,16 @@ matched the wheel. With `-ffp-contract=off`, every row matched Rust.
 The 738 differences split into 710 double and 28 single precision
 values. The corresponding largest scaled differences were `8.44e-14`
 and `3.54e-7`. The original strict comparison still reports a mismatch.
+
+The [updated C archive](https://github.com/notaustindaniels/rustynumpy/actions/runs/52464566354)
+now uses fused instructions for these expressions on Apple Silicon.
+The 34,952 rows matched exactly on each of Apple Silicon, Linux x86-64
+and Linux Arm64. A [second stream with other parameters](https://github.com/notaustindaniels/rustynumpy/blob/873db91/tools/random_extra.py)
+matched all 278,664 rows on each host. The [C consumer](../tests/capi/libraries.c)
+compares the full precision of 320 more draws and function values
+plus the final caller-owned state. The ordinary Rust generator
+continues to use its portable uniform stream. The `c-api` feature
+builds the archive that native extensions link to.
 
 For other projects using the compatibility build, activate it in a subshell.
 

@@ -96,5 +96,22 @@ int check(void) {
     random_multivariate_hypergeometric_marginals(&gen, 28, 3, colors, 11, 1, draw);
     CHECK(draw[0] + draw[1] + draw[2] == 11);
     printf("%llu\n", (unsigned long long)seed);
+
+    // Keep the last bit of the platform's distribution expressions.
+    // Reset the external generator so these draws stand on their own.
+    seed = UINT64_C(78429423812252513);
+    for (int i = 0; i < 32; ++i) {
+        printf("%a\n", random_uniform(&gen, -3., 9.));
+        printf("%a\n", random_normal(&gen, -3., 8.6));
+        printf("%a\n", random_standard_gamma(&gen, .42));
+        printf("%a\n", random_standard_gamma_f(&gen, 4.27f));
+        printf("%a\n", random_noncentral_chisquare(&gen, 2.2, 4.5));
+        printf("%a\n", random_laplace(&gen, .7, 1.9));
+        printf("%a\n", random_gumbel(&gen, 2., .65));
+        printf("%a\n", random_logistic(&gen, .95, 1.35));
+        printf("%a\n", random_vonmises(&gen, 2.4, 4.1));
+        printf("%a\n", random_loggam(0.375 + 0.75 * i));
+    }
+    printf("%llu\n", (unsigned long long)seed);
     return 0;
 }

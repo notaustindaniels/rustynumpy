@@ -6,7 +6,7 @@
 
 use crate::bitgen::BitGen;
 use crate::bounded::random_interval;
-use crate::cmath::floor_to_int64;
+use crate::cmath::{floor_to_int64, mul_add};
 use crate::error::{RandomError, Result};
 
 /// `log(k!)` for k = 0, 1, 2, ..., 125.
@@ -57,7 +57,8 @@ pub fn logfactorial(k: i64) -> f64 {
     // implementation of this approximation, the result was within 2 ULP of the
     // best 64 bit floating point value for k up to 10000000.)
     let k = k as f64;
-    (k + 0.5) * k.ln() - k + (HALF_LN_2PI + (1.0 / k) * (1.0 / 12.0 - 1.0 / (360.0 * k * k)))
+    let correction = 1.0 / 12.0 - 1.0 / (360.0 * k * k);
+    mul_add(k + 0.5, k.ln(), -k) + mul_add(1.0 / k, correction, HALF_LN_2PI)
 }
 
 /// Selects items one by one. Efficient if `sample` or its complement is small.
