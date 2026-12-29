@@ -75,6 +75,25 @@ finishes. Both runs compare independently with the pinned data. Download
 and actual values before attributing a discrepancy to the port. Shared
 differences are never subtracted from the counts.
 
+## Current replay
+
+On [`e762be9` on an AMD EPYC 9V45](https://github.com/notaustindaniels/rustynumpy/actions/runs/52466259393)
+all 147 drivers completed on each implementation. Both reproduced
+all 713,945 ordinary inputs and produced all 142,033 kernel records.
+The strict comparison failed for both implementations. The port
+differed on 12,281 of 855,978 recordings and the NumPy wheel on 259.
+
+| Implementation | Equal calls | Different calls | Equal kernels | Different kernels | Extra regular outputs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| rustynumpy | 707,969 | 5,976 | 135,728 | 6,305 | 3,059 |
+| NumPy 2.5.3 | 713,702 | 243 | 142,017 | 16 | 662 |
+
+On the [earlier Intel AVX-512 run](https://github.com/notaustindaniels/rustynumpy/actions/runs/52443043424)
+the counts for the port were the same. The NumPy wheel there matched
+all 142,033 kernel records. The strict replay compares with the original
+recordings. The [downstream suites](DOWNSTREAM.md#measured-compatibility)
+compare directly with an installation of the wheel on the same host.
+
 ## Measured replay
 
 The [strict run on Linux x86-64](https://github.com/notaustindaniels/rustynumpy/actions/runs/52227943504)
