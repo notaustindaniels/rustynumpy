@@ -1,4 +1,4 @@
-name: Compare C and C++ clients compiled with both NumPy 2.5.3 header trees
+name: Validate target-specific file offsets with native C and C++ clients
 
 on:
   push:
@@ -6,6 +6,7 @@ on:
     paths:
       - .github/workflows/header-config.yml
       - tools/header_check.py
+      - tools/check-config/*
 
 permissions:
   contents: read
@@ -45,7 +46,23 @@ jobs:
           unset PYTHONPATH
           git rev-parse HEAD
           python -m pip install --only-binary=:all: numpy==2.5.3 setuptools wheel
+          cp ../diagnostic/tools/check-config/vendor_numpy.py tools/vendor_numpy.py
+          python tools/vendor_numpy.py
+          git diff --name-only
+          git diff --check
+          python tools/vendor_numpy.py --check
           python tools/vendor_numpy.py --package numpy --output build/port/numpy
+          cmp python/rustynumpy/_core/include/numpy/_numpyconfig.h build/port/numpy/_core/include/numpy/_numpyconfig.h
+          python - <<'PY'
+          import pathlib
+          import json
+          import hashlib
+          header = pathlib.Path("python/rustynumpy/_core/include/numpy/_numpyconfig.h").read_bytes()
+          print("GENERATED", json.dumps(header.decode("utf8")))
+          print("DIGEST", hashlib.sha256(header).hexdigest())
+          PY
+          git hash-object python/rustynumpy/_core/include/numpy/_numpyconfig.h
+          git hash-object tools/vendor_numpy.py
       - name: Compile C and C++ clients against both public include trees
         run: |
           unset PYTHONPATH

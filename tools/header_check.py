@@ -103,6 +103,14 @@ def hashes(tree):
 
 changed = diff(hashes(left),hashes(right))
 print("Header file differences",sorted(changed))
+import difflib
+for path in sorted(changed):
+    if path in left and path in right and path!=config:
+        l, r = left[path].read_bytes(),right[path].read_bytes()
+        print("Different file",path,len(l),len(r),repr(l[:120]),repr(r[:120]))
+        delta = list(difflib.unified_diff(l.decode().splitlines(),r.decode().splitlines()))
+        print("Diff lines",len(delta))
+        print("\n".join(delta[:32]))
 data = dict(system=sysconfig.get_platform(),files={"reference":hashes(left),"port":hashes(right)},changed=changed)
 checks = []
 for lang in ("c","cpp"):
