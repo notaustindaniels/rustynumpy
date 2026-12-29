@@ -1,0 +1,81 @@
+name: Compare the SciPy signal component with two independent wheel controls
+
+on:
+  push:
+    branches: [capi/verification]
+    paths:
+      - .github/workflows/signal-component.yml
+      - tools/signal_component.py
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    env:
+      QT_QPA_PLATFORM: offscreen
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+      VECLIB_MAXIMUM_THREADS: "1"
+      NUMEXPR_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          path: diagnostic
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: 83823cb583c319022ec2261d92a2ae2b9e4c8af5
+          path: code
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.13"
+      - name: Build one Rust runtime and install two independent wheels
+        working-directory: code
+        run: |
+          unset PYTHONPATH RUSTYNUMPY_PYTHON
+          python -m venv build/installer
+          build/installer/bin/python -m pip install --only-binary=:all: uv==0.14.0
+          build/installer/bin/uv venv --managed-python --python 3.13.18 --seed .venv
+          . .venv/bin/activate
+          python -m pip install --only-binary=:all: -r tests/capi/requirements.txt
+          python tools/downstream_data.py
+          rustup toolchain install stable --profile minimal
+          python tools/vendor_numpy.py --package numpy --output build/port/numpy
+          python tools/dev.py build --profile release --features as-numpy --package-dir build/port/numpy
+          for env in left right; do
+            python -m pip install --only-binary=:all: --target "build/$env" numpy==2.5.3
+          done
+          mkdir build/reports
+      - name: Run all scipy.signal tests in the standard and extended environments
+        working-directory: code
+        run: |
+          unset PYTHONPATH PYTEST_ADDOPTS PYTEST_PLUGINS MPLBACKEND
+          . .venv/bin/activate
+          status=0
+          for mode in standard extended; do
+            if [[ "$mode" == extended ]]; then
+              python -m pip install --only-binary=:all: -r tests/capi/extra/scipy.txt
+            fi
+            python -m pip uninstall -y numpy
+            python -P -c 'from importlib.util import find_spec; assert find_spec("numpy") is None'
+            for env in left right port; do
+              PYTHONPATH="$PWD/build/$env" python -m pip check
+              PYTHONPATH="$PWD/build/$env" python -m pip list --format=freeze | sort > "build/reports/$mode-$env.txt"
+            done
+            diff -u "build/reports/$mode-left.txt" "build/reports/$mode-right.txt"
+            diff -u "build/reports/$mode-left.txt" "build/reports/$mode-port.txt"
+            python -I -u ../diagnostic/tools/signal_component.py "$mode" || status=1
+          done
+          exit "$status"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ !cancelled() }}
+        with:
+          name: macos-scipy-signal-controls
+          path: code/build/reports
+          retention-days: 7
+          if-no-files-found: error
