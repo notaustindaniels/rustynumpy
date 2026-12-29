@@ -167,6 +167,21 @@ XPASSes. All other outcomes, including the `pause` case, agreed
 in all 18 sessions. The [independent check](https://github.com/notaustindaniels/rustynumpy/actions/runs/52443192162)
 compared the recorded ID lists, wheel hashes and outcomes.
 
+A [second control using the entire installed package](https://github.com/notaustindaniels/rustynumpy/actions/runs/52450006102)
+ran each of two independent NumPy installations and the Rust build at
+`83823cb` in each of three positions. Each of the nine sessions ran
+all 10,477 tests, including the three toolkit packages. The native
+`show` signal test was the only case that varied. The two NumPy
+installations disagreed with each other in two of three rounds. Each
+gave XPASS once and XFAIL twice. The port gave XPASS three times.
+All 8,860 ordinary passes agreed in every session.
+
+In the [extended complete session with `83823cb`](https://github.com/notaustindaniels/rustynumpy/actions/runs/52442808786/job/162229794698)
+the port passed all 8,863 ordinary tests that passed with NumPy and
+one of two XPASSes. The same native `show` test had XFAIL on the port.
+The [standard grouped session](https://github.com/notaustindaniels/rustynumpy/actions/runs/52440209086/job/162221143881)
+had both XPASSes on both builds and no outcome changes.
+
 The [macOS backend](https://github.com/matplotlib/matplotlib/blob/v3.11.2/lib/matplotlib/backends/backend_macosx.py#L18-L21)
 connects [the signal socket](https://github.com/matplotlib/matplotlib/blob/v3.11.2/lib/matplotlib/backend_bases.py#L1685-L1706)
 to a [native observer](https://github.com/matplotlib/matplotlib/blob/v3.11.2/src/_macosx.m#L294-L313).
@@ -518,6 +533,16 @@ In the [Apple Silicon run](https://github.com/notaustindaniels/rustynumpy/action
 all integer results and generator states matched. The strict comparison
 reported 738 differing floating-point values. The largest absolute
 difference divided by the larger magnitude or one was `3.54e-7`.
+
+To isolate the [Arm rounding difference](DEVIATIONS.md#numbers), a
+[compiler control](https://github.com/notaustindaniels/rustynumpy/actions/runs/52445813993/job/162239657149)
+built the same caller with NumPy's own
+[distribution sources](https://github.com/numpy/numpy/tree/dd88c0c19b54ad9ed3533224221285bf0873249a/numpy/random/src/distributions)
+three times. With Clang's `-ffp-contract=on` or `fast`, every row
+matched the wheel. With `-ffp-contract=off`, every row matched Rust.
+The 738 differences split into 710 double and 28 single precision
+values. The corresponding largest scaled differences were `8.44e-14`
+and `3.54e-7`. The original strict comparison still reports a mismatch.
 
 For other projects using the compatibility build, activate it in a subshell.
 

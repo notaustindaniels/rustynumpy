@@ -72,6 +72,24 @@ native signal case was XFAIL for both implementations. All three
 [extended package sessions](https://github.com/notaustindaniels/rustynumpy/actions/runs/52437881181)
 also agreed on a hosted Mac with the same Rust code.
 
+**New results on `83823cb`.** The three standard grouped runs above
+matched, including both pandas discovery modes. All [package checks](https://github.com/notaustindaniels/rustynumpy/actions/runs/52440216507)
+passed. The [Apple random control](https://github.com/notaustindaniels/rustynumpy/actions/runs/52445813993)
+reproduced all 34,952 wheel outputs with multiply-add contraction on
+and all 34,952 port outputs with it off. In the [complete matplotlib
+control](https://github.com/notaustindaniels/rustynumpy/actions/runs/52450006102),
+two fresh NumPy installs disagreed in two of three rounds on the
+same `show` signal case. The port had XPASS three times.
+
+In the [extended hosted Mac run](https://github.com/notaustindaniels/rustynumpy/actions/runs/52442808786)
+matplotlib lost the signal XPASS. SciPy lost one ordinary pass in
+`test_hermitian_modes[D2-F-LM-asarray-None]`. Check [the starting
+vector comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52460411849)
+and [complex product order](https://github.com/notaustindaniels/rustynumpy/actions/runs/52460670862).
+For complex matrices `eigsh` calls `eigs` without passing the test's
+generator. Keep the original unseeded outcome. Never set the seed in
+a test to improve the comparison.
+
 **Compiled wheels.** With the Rust implementation at `fb274c2` installed as
 `numpy`, unmodified SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2 matched
 the NumPy 2.5.3 wheel on this M1 (300,475 passes), Linux x86-64 (298,830)
