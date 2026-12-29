@@ -1,4 +1,4 @@
-name: Inspect the original macOS pytest CLI collection and JUnit output
+name: Read native event stack traces and the original pytest terminal and XML records
 on:
   push:
     branches: [capi/verification]
@@ -14,10 +14,10 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           github-token: ${{ github.token }}
-          name: macos-installed-mpl-cli
-          run-id: 52482860168
+          name: macos-installed-native-events
+          run-id: 52491188191
           path: original
-      - name: Check each independent log for collection errors
+      - name: Inspect all native show, pause and stack records
         run: |
           python - <<'PY'
           import xml.etree.ElementTree as ET
@@ -31,14 +31,18 @@ jobs:
                   s=p.read_text(errors='replace')
                   statuses[int(p.with_suffix(".exit").read_text())]+=1
                   x=ET.parse(p.with_suffix('.xml'))
-                  errors=x.findall(".//error")
-                  print(p, len(errors),hashlib.sha256(p.read_bytes()).hexdigest())
+                  entries = x.findall('.//testcase')
+                  cases = {q.attrib["name"]: [k.tag for k in q] for q in entries if "MPLBACKEND=macosx" in q.attrib["name"]}
+                  print("XML",mode,p.stem,len(entries),cases)
                   if idx==0:
-                      print("Header and details")
-                      print(s[:4100])
-                      print(s[-1100:])
-                      if errors: print((errors[0].text or "")[:1400])
-                  else:
-                      print([l[:180] for l in s.splitlines() if l.startswith(("E  ","ERROR "))][:2])
+                      print(s[:1453])
+                      print([q[:392] for q in s.splitlines() if "show-kwargs0-MPLBACKEND=macosx" in q][:4])
+                      print("Terminal",s.splitlines()[-1])
+                      print('First XML',ET.tostring(entries[0])[:500])
+                  if (k:=p.with_suffix(".stack")).exists():
+                      tree=k.read_text()
+                      first=tree.split("Thread_",2)[1]
+                      print("Sample",mode,p.stem, [l.strip()[:154] for l in first.splitlines()
+                           if "(_rust" in l or "in _rust" in l or "in _macos" in l or "mach_msg2_trap" in l or "NSApplication run" in l])
               print(mode,len(entries),statuses)
           PY
