@@ -26,7 +26,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          ref: 8a1919452f8ef64b443315de0aaf8b1d376a22ca
+          ref: beb5f71d7576c23096e931c00ea80d19e54993a7
           path: code
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
@@ -36,6 +36,11 @@ jobs:
           python -m venv wheel
           wheel/bin/python -m pip install --only-binary=:all: numpy==2.5.3
           wheel/bin/python -I -u diagnostic/tools/empty_rhs.py wheel
+          wheel/bin/python -I -u diagnostic/tools/magnitude.py wheel auto
+          if [[ "$RUNNER_ARCH" == X64 ]]; then
+            NPY_DISABLE_CPU_FEATURES="X86_V4 AVX512_ICL AVX512_SPR" wheel/bin/python -I -u diagnostic/tools/magnitude.py wheel v3
+            NPY_DISABLE_CPU_FEATURES="X86_V3 X86_V4 AVX512_ICL AVX512_SPR" wheel/bin/python -I -u diagnostic/tools/magnitude.py wheel base
+          fi
       - name: Compile and test the Rust loops
         working-directory: code
         run: |
@@ -43,14 +48,28 @@ jobs:
           . .venv/bin/activate
           rustup toolchain install stable --profile minimal --component rustfmt,clippy
           cargo +stable fmt --all --check
+          cargo +stable test -p rnp-math --lib simd::complex
+          cargo +stable clippy --all-targets -p rnp-math -- -D warnings
           cargo +stable test -p rnp-linalg --test umath
           cargo +stable clippy --all-targets -p rnp-linalg -- -D warnings
           python tools/vendor_numpy.py --package numpy --output build/port/numpy
           python tools/dev.py build --profile release --features as-numpy --package-dir build/port/numpy
       - name: Compare both APIs
         run: |
-          PYTHONPATH="$PWD/code/build/port" code/.venv/bin/python -u diagnostic/tools/empty_rhs.py port
-          python -I diagnostic/tools/empty_rhs.py compare
+          export PYTHONPATH="$PWD/code/build/port"
+          exe=code/.venv/bin/python
+          "$exe" -u diagnostic/tools/empty_rhs.py port
+          "$exe" -u diagnostic/tools/magnitude.py port auto
+          if [[ "$RUNNER_ARCH" == X64 ]]; then
+            NPY_DISABLE_CPU_FEATURES="X86_V4 AVX512_ICL AVX512_SPR" "$exe" -u diagnostic/tools/magnitude.py port v3
+            NPY_DISABLE_CPU_FEATURES="X86_V3 X86_V4 AVX512_ICL AVX512_SPR" "$exe" -u diagnostic/tools/magnitude.py port base
+          fi
+          code=0
+          python -I diagnostic/tools/empty_rhs.py compare || code=1
+          for path in wheel-*.json; do
+            cmp "$path" "port-${path#wheel-}" || code=1
+          done
+          exit "$code"
       - name: Preserve every case
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
