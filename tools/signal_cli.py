@@ -84,12 +84,13 @@ def parse(out, key):
     log = (out / f"{key}.log").read_text(errors="replace")
     entries = {}
     for line in log.splitlines():
-        m = re.fullmatch(r"(.*?::.*?) (PASSED|FAILED|XPASS|XFAIL|SKIPPED|ERROR)(?: +.*)?",line.rstrip())
-        if not m:
+        m = re.fullmatch(r"(.*?\.py::.*?)\s+(PASSED|FAILED|XPASS|XFAIL|SKIPPED|ERROR)(?:\s+.*)?",line.rstrip())
+        if not m or m[1].startswith(("XPASS ", "XFAIL ", "FAILED ", "ERROR ")):
             continue
-        node = m[1].split("/site-packages/")[-1]
-        if node.startswith(("XPASS ", "XFAIL ", "FAILED ", "ERROR ")):
-            continue
+        # Pytest may append ' <- .../site-packages/path.py' to the node.
+        # Keep the complete test ID and drop only its source annotation.
+        filename, params = m[1].split("::",1)
+        node = filename.split("/site-packages/")[-1]+"::"+params.split(" <- ",1)[0]
         assert node not in entries, node
         entries[node] = m[2]
     xml = ET.parse(out / f"{key}.xml")
@@ -148,6 +149,10 @@ def compare(out):
 
 
 if __name__ == "__main__":
+    if sys.argv[1]=="--read-existing":
+        # Recompute both profiles from archived test output without starting pytest.
+        result = [compare(Path(sys.argv[2])/mode) for mode in ("standard","extended")]
+        sys.exit(any(result))
     code, dest, scratch = [Path(x).resolve() for x in sys.argv[1:4]]
     profile = sys.argv[4]
     run(code,dest/profile,scratch,profile)
