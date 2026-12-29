@@ -115,9 +115,21 @@ errors only show with `--profile release`. So build both before a change counts 
 GitHub has six workflows. CI starts with every push to `main` or by hand.
 Use the standard public runners. Other systems is manual.
 
-When starting [CI](.github/workflows/ci.yml) by hand, set `reference` to compare
-against a fresh NumPy 2.5.3 wheel and `previous_port` to rebuild the state before
-the C interface (`d63aedc`). The latter runs both ports and the wheel on the same host.
+[CI](.github/workflows/ci.yml) runs NumPy's tests with the installed
+NumPy 2.5.3 wheel and the side-by-side build on the same x86-64 runner.
+The command `python tools/compare_ports.py references build/numpy-tests.json build/reference.json.xz`
+checks the union of passes and XPASSes from this wheel and the stored reference.
+It keeps the existing [documented omissions](docs/DEVIATIONS.md) visible.
+A stored pass that both live builds skip requires CPU features absent on
+this host, identical test lists for the file and the same nonempty reason.
+The [original check](https://github.com/notaustindaniels/rustynumpy/actions/runs/52433479784)
+reported a missing AVX-512 pass on an AVX2 machine. The wheel and both
+ports skipped it there. Check [the original reports on both CPU types](https://github.com/notaustindaniels/rustynumpy/actions/runs/52443512000).
+Crashes, timeouts and errors in either live report fail the comparison.
+
+For a manual run, set `reference` to check the build named `numpy` as well.
+Set `previous_port` to rebuild the state before the C interface (`d63aedc`).
+The latter runs both ports and the wheel on the same host.
 Keep both comparisons. The two-way command
 `python tools/numpy_tests.py compare --preserve-passes --baseline OLD --outcomes NEW`
 strictly reports lost passes. The [Linux comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52227940657)
@@ -133,8 +145,8 @@ or to match the same host's NumPy collection and skip or xfail reason exactly.
 Failures, crashes and timeouts always count against the new build. The old
 code fails C extension tests with compilers installed. Its own test command's
 exit status and outcome counts are recorded and incomplete reports fail the job.
-The `reference` option also tests the `as-numpy` build in the native
-consumer job. It records a second baseline, removes NumPy from that
+With `reference` selected, the native consumer job records a second
+baseline for the `as-numpy` build. It removes NumPy from that
 job's environment, then runs the suite without an alias. Compare the
 two files from `native-suite` with the same tools.
 
@@ -234,7 +246,7 @@ below. The corrections from `b445752` to `0572c3d` are recorded separately.
   against recorded AVX-512 results flags a feature test on some AVX2-only
   hosts. The previous port, new port and wheel skip it there for the same
   reason. Keep the stored baseline and the checks on AVX-512 hardware.
-* Both [strict replays](docs/REPLAY.md#measured-replay) finished all 147
+* The first two [strict replays](docs/REPLAY.md#measured-replay) finished all 147
   drivers. Out of 855,978 records, 12,398 differed with the port and
   259 with the original wheel. Keep the strict failure statuses visible.
 * Retain all [hosted Mac outcomes](docs/DOWNSTREAM.md#additional-hosted-mac-comparisons).
@@ -388,6 +400,18 @@ below. The corrections from `b445752` to `0572c3d` are recorded separately.
   exactly the same positions in the unmodified NumPy 2.5.3 source.
   Keep those sources generated and check the full result with
   `python tools/vendor_numpy.py --check`.
+
+* On AMD EPYC 7763 the [replay](https://github.com/notaustindaniels/rustynumpy/actions/runs/52440184634)
+  could not complete two v4 arithmetic drivers. NumPy's LAPACK rounding
+  driver also failed when its v4 child hit an illegal instruction.
+  The port lacked 2,644 outputs and the wheel 5,586. Keep the original
+  failures. A complete run requires an AVX-512 CPU.
+* A [same-host control](https://github.com/notaustindaniels/rustynumpy/actions/runs/52438902909)
+  ran the full interactive matplotlib test file 18 times on a hosted Mac
+  in all orders of two fresh NumPy installations and one Rust build.
+  Both NumPy installations independently gave five XPASSes and one XFAIL
+  for the native `show` signal test. The port gave six XPASSes. Every
+  other status agreed. See [the check of the raw reports](https://github.com/notaustindaniels/rustynumpy/actions/runs/52443192162).
 
 ## What is next
 

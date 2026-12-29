@@ -135,6 +135,17 @@ lost it. In the latter, SciPy matched 88,005 passes and pandas
 The port passed all 8,863 ordinary matplotlib cases that passed with
 the wheel. The difference was one of two XPASSes on the wheel.
 
+A [same-machine control](https://github.com/notaustindaniels/rustynumpy/actions/runs/52438902909/job/162216756794)
+used two independent installations of the same NumPy wheel and one
+of the port at `0572c3d`. On one hosted Mac, each installation ran
+all 166 tests in the interactive backend file once in each of the
+six possible orders. The two wheel installations disagreed with
+each other on the native `show` case in two of the six rounds.
+Each produced five XPASSes and one XFAIL. The port produced six
+XPASSes. All other outcomes, including the `pause` case, agreed
+in all 18 sessions. The [independent check](https://github.com/notaustindaniels/rustynumpy/actions/runs/52443192162)
+compared the recorded ID lists, wheel hashes and outcomes.
+
 The [macOS backend](https://github.com/matplotlib/matplotlib/blob/v3.11.2/lib/matplotlib/backends/backend_macosx.py#L18-L21)
 connects [the signal socket](https://github.com/matplotlib/matplotlib/blob/v3.11.2/lib/matplotlib/backend_bases.py#L1685-L1706)
 to a [native observer](https://github.com/matplotlib/matplotlib/blob/v3.11.2/src/_macosx.m#L294-L313).

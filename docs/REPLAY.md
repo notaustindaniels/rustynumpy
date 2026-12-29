@@ -7,7 +7,14 @@ The other implementation is never built or imported.
 
 Use Linux x86-64 with AVX-512 (x86-64-v4) and CPython 3.13. Two drivers
 assert that the v4 instructions are available. On a v3 host these drivers
-will fail and 2,644 rows will be missing. The recording format for extended
+will fail and 2,644 rows will be missing. On this hardware the NumPy
+wheel can also fail to generate a further 2,942 LAPACK records.
+The [v3 run](https://github.com/notaustindaniels/rustynumpy/actions/runs/52440184634)
+on AMD EPYC 7763 retains both failures. A [check of the logs](https://github.com/notaustindaniels/rustynumpy/actions/runs/52443192162)
+found that the wheel's `lapack_rounding` child exited on an illegal
+instruction in v4 mode. Keep partial runs separate from full replays.
+
+The recording format for extended
 precision assumes 16-byte aligned elements. Build as `numpy` as described in
 [the consumer guide](DOWNSTREAM.md). Include NumPy's own test data in the
 generated tree. Use a separate output directory for each implementation.

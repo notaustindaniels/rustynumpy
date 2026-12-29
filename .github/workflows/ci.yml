@@ -9,7 +9,7 @@ on:
       reference:
         type: boolean
         default: false
-        description: Also record the installed NumPy 2.5.3 wheel with the same compilers
+        description: Also run the NumPy suite on the isolated build named numpy
       previous_port:
         type: boolean
         default: false
@@ -116,29 +116,28 @@ jobs:
       # Run both on this exact CPU. Separate instances of the same runner
       # label can differ in AVX-512 support, affecting feature tests.
       - name: Record NumPy on the same hardware
-        if: inputs.reference || inputs.previous_port
         run: python tools/numpy_tests.py baseline --memory 10 -j 2 --output build/reference.json.xz
       - uses: actions/upload-artifact@v4
-        if: inputs.reference || inputs.previous_port
         with:
           name: numpy-reference
           path: build/reference.json.xz
       # What users get. Mistakes in unsafe code may not show in builds that are optimised less.
       - run: python tools/dev.py build --profile release
       - run: python tools/numpy_tests.py prepare
-      # Fails if a test does not pass that does with NumPy, unless rustynumpy leaves out
-      # what it is about.
-      # Use the documented full-suite budget on the public Linux runner.
-      # Bound parallelism when multi-gigabyte array tests overlap.
-      - run: python tools/numpy_tests.py run --memory 10 -j 2 || { python tools/numpy_tests.py compare; exit 1; }
+      # Use the full-suite budget and bound concurrent multi-gigabyte arrays.
+      - name: Run the NumPy suite against the same machine's wheel
+        run: python tools/numpy_tests.py run --memory 10 -j 2 --baseline build/reference.json.xz
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
           name: numpy-outcomes
           path: build/numpy-tests.json
-      - name: Compare against the current compiler-enabled reference
-        if: ${{ !cancelled() && (inputs.reference || inputs.previous_port) }}
-        run: python tools/numpy_tests.py compare --baseline build/reference.json.xz
+      - name: Require the passes from both the stored and the live wheel
+        if: ${{ !cancelled() }}
+        run: |
+          python tools/numpy_tests.py compare
+          python tools/numpy_tests.py compare --baseline build/reference.json.xz
+          python tools/compare_ports.py references build/numpy-tests.json build/reference.json.xz
       - run: python tools/dev.py python tests/differential/compare.py cases
       - run: python tools/dev.py python tests/differential/objects.py
       - run: python tools/dev.py python tests/memory/run.py
