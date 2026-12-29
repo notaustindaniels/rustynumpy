@@ -5,6 +5,8 @@ on:
     branches: [capi/verification]
     paths:
       - tools/host_diagnosis.py
+      - tools/compare_ports.py
+      - tools/tests/test_references.py
       - .github/workflows/host-diagnosis.yml
 
 permissions:

@@ -32,7 +32,7 @@ def test_stored_pass_on_a_different_cpu(capsys):
     assert references(after, wheel, saved)
 
 
-@pytest.mark.parametrize("status", ["skipped", "xfailed", "failed", "crashed", None])
+@pytest.mark.parametrize("status", ["skipped", "xfailed", "failed", None])
 @pytest.mark.parametrize("positive", ["passed", "xpassed"])
 def test_live_pass_is_required(status, positive):
     after = results(status, port=True)
@@ -40,9 +40,14 @@ def test_live_pass_is_required(status, positive):
     assert references(after, results(positive), results(positive))
 
 
-@pytest.mark.parametrize(
-    "status", ["xfailed", "failed", "error", "crashed", "timeout", None]
-)
+@pytest.mark.parametrize("status", ["crashed", "timeout", "error"])
+def test_incomplete_reports_cannot_lose_or_define_the_live_pass_set(status):
+    for port, wheel in [(status, "passed"), ("passed", status), (status, status)]:
+        with pytest.raises(ValueError, match=status):
+            references(results(port, port=True), results(wheel), results("passed"))
+
+
+@pytest.mark.parametrize("status", ["xfailed", "failed", None])
 def test_two_nonpasses_cannot_replace_a_stored_pass(status):
     after = results(status, port=True)
     saved = results("passed", features=("v3", "v4"))
@@ -54,7 +59,11 @@ def test_new_failure_without_a_previous_pass():
 
 
 def test_unchanged_omissions_are_still_counted(capsys):
-    after, live, saved = results("passed", port=True), results("passed"), results("passed")
+    after, live, saved = (
+        results("passed", port=True),
+        results("passed"),
+        results("passed"),
+    )
     omitted = "_core/tests/test_simd.py"
     live.files[omitted] = {"private": Outcome("passed")}
     after.files[omitted] = {}

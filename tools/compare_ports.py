@@ -103,6 +103,12 @@ def references(after, reference, stored):
     if after.files.keys() != reference.files.keys():
         raise ValueError("Port and wheel ran different test files")
 
+    for report in (after, reference):
+        for file, rows in report.files.items():
+            for test, outcome in rows.items():
+                if outcome.kind in ("crashed", "timeout", "error"):
+                    raise ValueError(f"{file}::{test} {outcome.kind} in live report")
+
     absent = set(stored.about["cpu features"]) - set(reference.about["cpu features"])
     shared = 0
     required = wheel | saved
