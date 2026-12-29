@@ -34,11 +34,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          sha=$(gh api repos/"$GITHUB_REPOSITORY"/actions/runs/52466271677 --jq '.head_sha')
-          test "$sha" = e762be988650346a1a8cb6d77e589c1cc019e476
+          sha=$(gh api repos/"$GITHUB_REPOSITORY"/actions/runs/52482822754 --jq '.head_sha')
+          test "$sha" = ec40a8e81efc248c10fce0d171b907f25e4ea5c8
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          run-id: 52466271677
+          run-id: 52482822754
           name: python-${{ matrix.system }}-cp313
           github-token: ${{ github.token }}
           path: wheels
