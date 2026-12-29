@@ -28,18 +28,26 @@ Do not modify or skip tests to improve the comparison.
 
 **Current code.** [`ec40a8e`](https://github.com/notaustindaniels/rustynumpy/tree/ec40a8e)
 is on `capi/compatibility`. The unmodified packages import, calculate
-and draw plots. Keep checking both the [standard](https://github.com/notaustindaniels/rustynumpy/actions/runs/52482767005)
+and draw plots. Check the [standard](https://github.com/notaustindaniels/rustynumpy/actions/runs/52482767005)
 and [extended](https://github.com/notaustindaniels/rustynumpy/actions/runs/52482770993)
-installations against NumPy 2.5.3. Also check [other systems](https://github.com/notaustindaniels/rustynumpy/actions/runs/52482779610)
-and [package builds](https://github.com/notaustindaniels/rustynumpy/actions/runs/52482822754).
+clean installations. [CI](https://github.com/notaustindaniels/rustynumpy/actions/runs/52482775574),
+[other systems](https://github.com/notaustindaniels/rustynumpy/actions/runs/52482779610)
+and [package builds](https://github.com/notaustindaniels/rustynumpy/actions/runs/52482822754)
+passed. The [independent audit](https://github.com/notaustindaniels/rustynumpy/actions/runs/52491416069)
+verified the other platforms, all 23 package archives, the plain
+SciPy signal tests and the comparison runs it lists.
 
-The [separate standard Mac run](https://github.com/notaustindaniels/rustynumpy/actions/runs/52482797943/job/162361342345)
-matched all 8,860 ordinary matplotlib passes. The macOS `show`
-signal test changed from XPASS to XFAIL. Keep that lost pass
-visible. [Plain pytest](https://github.com/notaustindaniels/rustynumpy/actions/runs/52482860168)
-runs the whole suite including the toolkits against two independent
-NumPy installations and the port. See also [SciPy's signal tests](https://github.com/notaustindaniels/rustynumpy/actions/runs/52482860024)
-and the [separate GUI diagnostic](https://github.com/notaustindaniels/rustynumpy/actions/runs/52486067402).
+On Apple Silicon a [separate component run](https://github.com/notaustindaniels/rustynumpy/actions/runs/52482797943/job/162361342345)
+matched 8,860 ordinary matplotlib passes. The native `show` signal
+case changed from XPASS to XFAIL. With [optional dependencies](https://github.com/notaustindaniels/rustynumpy/actions/runs/52482801915/job/162361356002)
+8,863 ordinary passes agreed and the same case changed from XFAIL
+to XPASS. These are two differences. See [the tests with two
+independent wheels](docs/DOWNSTREAM.md#additional-hosted-mac-comparisons).
+For the additional diagnostics use the [corrected plain pytest
+command](https://github.com/notaustindaniels/rustynumpy/actions/runs/52491188050)
+and [GUI observation](https://github.com/notaustindaniels/rustynumpy/actions/runs/52491188191)
+which install the omitted image data. The first additional command
+failed collection for all three environments without it.
 
 **Apple Silicon.** The [previous platform check](https://github.com/notaustindaniels/rustynumpy/actions/runs/52466251660/job/162326740406)
 at `e762be9` passed the NumPy comparison but failed the standalone

@@ -208,6 +208,11 @@ All 18 sessions agreed again on all 15,907 IDs without the project
 recorder. The optional-dependency result from the component runner
 is still a lost XPASS. The complete SciPy suite keeps this check.
 
+On [`ec40a8e`](https://github.com/notaustindaniels/rustynumpy/actions/runs/52482860024),
+the same command in three new environments agreed on all 15,907
+test IDs in all 18 sessions. This includes the oversized filter
+case. All three installations used the same 1,425 SciPy files.
+
 The [compiled conversion checks](https://github.com/notaustindaniels/rustynumpy/actions/runs/52440209086/job/162221143452)
 compare the public array metadata, aliasing and every logical element
 of the image and filter views. The [joint test](#using-the-packages-together)
@@ -305,10 +310,33 @@ comparisons. The other individual IDs could not be independently
 verified in that diagnostic. The records of the primary package
 comparisons are separate.
 
-The [next standard component run](https://github.com/notaustindaniels/rustynumpy/actions/runs/52482797943/job/162361342345)
-on `ec40a8e` matched the wheel's 8,860 ordinary passes. The native
-`show` result changed from XPASS to XFAIL. Matplotlib's `pause`
-case remained an XPASS. Both cases still count in the comparison.
+With [Tornado installed](https://github.com/notaustindaniels/rustynumpy/actions/runs/52469635332)
+the two NumPy copies disagreed in one of the three orders.
+The first had three XPASS results and the second had two XPASS
+and one XFAIL. The port had three XPASS results. All other IDs
+agreed, including `pause`. An [independent review](https://github.com/notaustindaniels/rustynumpy/actions/runs/52487723086)
+compared every outcome from these nine runs with the original
+reports.
+
+On `ec40a8e` the [standard component run](https://github.com/notaustindaniels/rustynumpy/actions/runs/52482797943/job/162361342345)
+again matched all 8,860 ordinary matplotlib passes. The `show` test
+changed from XPASS on NumPy to XFAIL on the port. In the [extended
+whole-package comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52482801915/job/162361356002),
+all 8,863 ordinary passes agreed. The same test changed in the
+opposite direction. Both comparisons reported a difference. The
+two changes are recorded separately.
+
+A separate [plain pytest control](https://github.com/notaustindaniels/rustynumpy/actions/runs/52491188050)
+uses `python -I -B -m pytest --pyargs` with `matplotlib.tests` and
+the three toolkits. It checks the files listed by the installed wheel
+before and after each session. The [first command](https://github.com/notaustindaniels/rustynumpy/actions/runs/52482860168)
+omitted the upstream baseline images, so [collection failed](https://github.com/notaustindaniels/rustynumpy/actions/runs/52491057977)
+in all 18 sessions. Those sessions provide no test results. The
+corrected command and all ordinary suites install the missing
+data with [downstream_data.py](../tools/downstream_data.py).
+It verifies the source archive's SHA-256 and refuses to replace any
+file with different contents. Neither the packages nor their test
+code are changed.
 
 The [macOS backend](https://github.com/matplotlib/matplotlib/blob/v3.11.2/lib/matplotlib/backends/backend_macosx.py#L18-L21)
 connects [the signal socket](https://github.com/matplotlib/matplotlib/blob/v3.11.2/lib/matplotlib/backend_bases.py#L1685-L1706)
