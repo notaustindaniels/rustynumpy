@@ -1,0 +1,39 @@
+name: Check the ARPACK controls and recompute the residuals
+
+on:
+  push:
+    branches: [capi/verification]
+    paths:
+      - .github/workflows/verify-arpack.yml
+      - tools/verify_arpack.py
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.13"
+      - run: |
+          python -m pip install --only-binary=:all: numpy==2.5.3
+      - name: Check all three sets of solutions using double precision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python -u tools/verify_arpack.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ !cancelled() }}
+        with:
+          name: residual-tables
+          path: ${{ runner.temp }}/evidence
+          retention-days: 7
+          if-no-files-found: error
