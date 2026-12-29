@@ -107,6 +107,24 @@ complete matplotlib sessions agreed. A [later whole session](https://github.com/
 lost the signal XPASS again, with 8,862 passes on the wheel and
 8,861 on the port. Keep the original tests and all failed comparisons.
 
+**Matching the M1 interpreter.** Using the managed CPython 3.13.18
+distribution on hosted Apple Silicon did not stabilize these outcomes.
+The [standard](https://github.com/notaustindaniels/rustynumpy/actions/runs/52423110872)
+and [extended](https://github.com/notaustindaniels/rustynumpy/actions/runs/52423106932)
+grouped comparisons changed that same signal case from XFAIL on the
+wheel to XPASS on the port. In the extended run SciPy lost the same
+oversized filter XPASS as before. The standard SciPy comparison
+matched all 87,935 passes.
+
+Two controls ran the original interactive backend test file eight times
+each with **only the NumPy wheel**. The signal case had
+[eight XFAILs on CPython 3.13.17](https://github.com/notaustindaniels/rustynumpy/actions/runs/52424353975/job/162167989602)
+and [eight XPASSes on CPython 3.13.18](https://github.com/notaustindaniels/rustynumpy/actions/runs/52424634073/job/162168934126).
+These runs used different hosts. They show both outcomes with the wheel
+alone and do not establish a cause. The separate collection checks in
+those workflows flagged the one-step change in a SciPy parameter ID
+described above.
+
 ## Try the three packages without a NumPy wheel
 
 Use a **new, disposable** virtual environment. The commands below put
@@ -144,6 +162,40 @@ mode. The development commands `numpy-config` and `f2py` are in
 `$site/.dev-bin` inside the environment. To switch NumPy implementations
 use another environment. The development build lives directly in this
 virtual environment. Rebuild it there after changes to the Rust code.
+
+## Checking two clean installations
+
+The [isolated installation workflow](../.github/workflows/installed.yml)
+runs the suites directly from two virtual environments. In one, pip
+installs the NumPy wheel. In the other, the Rust build is already
+installed as `numpy` before pip resolves the consumer wheels. It never
+installs upstream NumPy in that environment. Both environments must
+pass `pip check` and have identical package versions.
+
+Each worker starts from an empty directory with isolated Python, no
+`PYTHONPATH` and its own home and caches. Pytest finds the packages
+by name with `--pyargs`, including the separately installed matplotlib
+toolkits. The recorder checks the NumPy import during collection and
+after the last test. It checks the original wheel hashes before and
+after pytest and refuses to overwrite a previous session. A crash or
+an incomplete journal fails the job.
+
+For a manual comparison, install the same test dependencies and data
+in each disposable environment as in the workflow. Use the port build
+above in the second one. Set `repo` to this checkout, `wheel` and
+`port` to the two environment directories, and `results` to a new
+directory, all as absolute paths. For example, for SciPy use
+
+```sh
+unset PYTHONPATH PYTEST_ADDOPTS PYTEST_PLUGINS
+"$wheel/bin/python" -I "$repo/tools/downstream_tests.py" run scipy --installed --which reference --output "$results"
+"$port/bin/python" -I "$repo/tools/downstream_tests.py" run scipy --installed --which port --output "$results"
+"$wheel/bin/python" -I "$repo/tools/downstream_tests.py" compare scipy --installed --output "$results"
+```
+
+Keep these reports separate from the comparisons below. The collection
+roots and import modes differ, and a grouped comparison can locate
+failures that depend on the order in which modules are loaded.
 
 ## Running the suites
 

@@ -103,6 +103,35 @@ outputs from the generators, separate from the 855,978 records.
   586 math functions, 33 FFTs and 6 core operations. The results above
   count all of them. Retain the strict comparison and the control run.
 
+## Investigating the byte differences
+
+The [independent check](https://github.com/notaustindaniels/rustynumpy/actions/runs/52433615302)
+recomputed the two reports above and compared the full serialized
+records. The 243 ordinary differences on the wheel were byte-for-byte
+identical to the corresponding port outputs.
+
+* For 89 ordinary results with a component difference greater than
+  `1e-5` after scaling by `max(1, abs(x), abs(y))`, all 89 involved
+  linear algebra. For 85 of them the check used the original inputs
+  to compute [residuals in extended precision](https://github.com/notaustindaniels/rustynumpy/blob/8037333/tools/inspect_residuals.py)
+  for both answers. The largest scaled residual was below `4.54e-15`
+  for double precision and `1.50e-7` for single precision. This
+  includes checks of reconstructions and eigenvector equations,
+  which are insensitive to a change of sign of the vectors.
+  The other four operations were a norm, a condition number and two
+  log determinants. The threshold only selected examples for study.
+  The original strict comparison still counts every unequal byte.
+* Four complex products returned an infinity where NumPy gave NaN.
+  They also missed an invalid-operation warning. The cached call used
+  a vector loop for an in-place array with one element, even though
+  NumPy switches to zero-stride iteration. Backwards output strides
+  could also select a different loop. The [probe before the change](https://github.com/notaustindaniels/rustynumpy/actions/runs/52432676746)
+  showed 363 mismatches at each of x86-64-v3 and v4 and 285 on Arm64.
+  [After the change](https://github.com/notaustindaniels/rustynumpy/actions/runs/52433429294)
+  all 3,812 cases per configuration matched on both architectures,
+  including the x86-64 baseline. The original counts above are for
+  the earlier code.
+
 ## Interpreting results
 
 Several generators build matrices with previous floating-point results or

@@ -382,3 +382,48 @@ def test_missing_wheel_module_fails_integrity_check(tmp_path, monkeypatch):
         RuntimeError, match="Missing example wheel file: .*test_missing,quoted"
     ):
         runner.wheel_code("example")
+
+
+def test_new_session_only_records_results():
+    recorder = runner.recorder_for(None, None, None)
+    assert not hasattr(recorder, "pytest_collection_modifyitems")
+
+
+def test_installed_requires_isolated_python(tmp_path, monkeypatch):
+    monkeypatch.setattr(runner.sys, "base_prefix", runner.sys.prefix)
+    with pytest.raises(RuntimeError, match="virtual environment"):
+        runner.installed_run("scipy", "port", tmp_path)
+
+
+def test_installed_reports_are_distinct_from_overlay_checks(tmp_path):
+    for side in runner.IMPLEMENTATIONS:
+        folder = tmp_path / side
+        folder.mkdir()
+        data = {
+            "group": "scipy.all",
+            "tests": {"case": ["passed", None]},
+            "environment": {"mode": "installed"},
+            "implementation": side,
+            "numpy_sha256": side,
+            "numpy_record": {"files": 100} if side == "reference" else None,
+            "targets": ["scipy"],
+        }
+        (folder / "scipy.all.json").write_text(json.dumps(data))
+
+    assert not runner.compare(tmp_path, ["scipy.all"], installed=True)
+    with pytest.raises(ValueError, match="installation mode"):
+        runner.compare(tmp_path, ["scipy.all"])
+    data["numpy_record"] = {"files": 100}
+    (tmp_path / "port" / "scipy.all.json").write_text(json.dumps(data))
+    with pytest.raises(ValueError, match="wheel record"):
+        runner.compare(tmp_path, ["scipy.all"], installed=True)
+
+
+def test_installed_matplotlib_includes_external_toolkits():
+    targets = runner.installed_targets("matplotlib")
+    assert set(targets) == {
+        "matplotlib.tests",
+        "mpl_toolkits.axes_grid1.tests",
+        "mpl_toolkits.axisartist.tests",
+        "mpl_toolkits.mplot3d.tests",
+    }

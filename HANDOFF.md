@@ -98,7 +98,7 @@ anything there: these rules are easy to break, and no compiler notices.
 `cargo check` does not find everything that a build of the extension does (constants in generic functions), and some
 errors only show with `--profile release`. So build both before a change counts as done.
 
-GitHub has five workflows. CI starts with every push to `main` or by hand.
+GitHub has six workflows. CI starts with every push to `main` or by hand.
 Use the standard public runners. Other systems is manual.
 
 When starting [CI](.github/workflows/ci.yml) by hand, set `reference` to compare
@@ -140,6 +140,13 @@ on a separate standard Linux x86-64, Linux Arm64 or Apple Silicon runner. It sta
 when its workflow file changes on main or on manual dispatch. Its one-day artifacts contain test IDs, reasons
 and logs for both runs. Download these before they expire to inspect failures.
 
+[Isolated site-packages comparison](.github/workflows/installed.yml)
+installs each runtime in a fresh virtual environment. It uses the
+`--installed` mode of the [same tool](tools/downstream_tests.py)
+with Python's isolated mode and pytest's package discovery. This
+checks the entire installation without a path override or a copy of
+the NumPy wheel on the port side.
+
 [Recorded calls](.github/workflows/replay.yml) compares the pinned corpus on
 Linux x86-64. Its one-day artifact includes each driver log and the new outputs.
 See [the replay guide](docs/REPLAY.md).
@@ -149,7 +156,7 @@ See [the replay guide](docs/REPLAY.md).
 The [implementation log](https://github.com/notaustindaniels/rustynumpy/blob/a5fc6a7/HANDOFF.md#c-interface-checkpoints)
 has intermediate measurements and failed approaches. The results above
 are for the same Rust code as the grouped and single-session comparisons
-below. Later changes concern the comparison tool and documentation.
+below. The cached ufunc correction on `b445752` is recorded separately.
 
 * The implementation lives in `crates/rustynumpy-python/src/capi.rs` and
   `src/capi/` in that crate. The NumPy 2.5.3 capsule layouts include all 346
@@ -283,7 +290,19 @@ below. Later changes concern the comparison tool and documentation.
   iterator and could take a fused vector loop. Negative output strides
   also exposed discrepancies. Check both cached and uncached calls,
   zero strides, reversed views and masks on x86-64 and Arm64.
-  The measurements at `fb274c2` predate this correction.
+  After [the fix](https://github.com/notaustindaniels/rustynumpy/tree/b445752),
+  [all 3,812 cases per dispatch level](https://github.com/notaustindaniels/rustynumpy/actions/runs/52433429294)
+  matched the wheel in both bytes and warnings on Linux Arm64 and
+  on x86-64 at baseline, v3 and v4. All six Rust tests of this path
+  passed on both architectures. The M1 measurements at `fb274c2`
+  predate this correction. Keep the owner's Mac free of workloads.
+* The [extended evidence check](https://github.com/notaustindaniels/rustynumpy/actions/runs/52433615302)
+  rechecked 42 hosted runs of the earlier implementation. The original
+  matplotlib file produced eight XFAILs with the 3.13.17 wheel-only
+  environment and eight XPASSes with the 3.13.18 one. The grouped
+  managed Mac runs gained that XPASS on the port. The extended run lost
+  a SciPy XPASS. Retain the [individual outcomes](docs/DOWNSTREAM.md#additional-hosted-mac-comparisons)
+  and compare the full installed wheels on fresh standard runners.
 
 ## What is next
 

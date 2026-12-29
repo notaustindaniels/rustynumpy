@@ -22,6 +22,13 @@ alternating which side goes first. All comparisons must agree, including
 across repetitions of the same build. An interrupted run leaves a journal.
 Only tests with recorded results are omitted on recovery after a fatal
 signal. The crash itself is always a result.
+
+Use --installed for a separate check with two clean virtual environments.
+Run each side in its own interpreter with -I, then compare the reports.
+
+    python -I tools/downstream_tests.py run scipy --installed --which reference
+    python -I tools/downstream_tests.py run scipy --installed --which port
+    python -I tools/downstream_tests.py compare scipy --installed
 """
 
 import argparse
@@ -40,6 +47,7 @@ import platform
 import signal
 import subprocess
 import sys
+import sysconfig
 import tempfile
 import time
 from pathlib import Path
@@ -323,6 +331,57 @@ def cache_scipy_datasets():
     # Let the normal fixture try the download and report any remaining error.
 
 
+def recorder_for(journal, reports, load_numpy, completed=()):
+    """Record the original pytest IDs, every result and the final exit status."""
+    import pytest
+
+    class Recorder:
+        """Persist the active ID before any fixtures or extension code can run."""
+
+        def record(self, *fields):
+            print(json.dumps(fields), file=journal, flush=True)
+
+        def pytest_collectreport(self, report):
+            if not report.passed:
+                status = "error" if report.failed else "skipped"
+                self.record(
+                    "result",
+                    report.nodeid + "::<collection>",
+                    status,
+                    reports.reason(report),
+                )
+
+        if completed:
+
+            @pytest.hookimpl(trylast=True)
+            def pytest_collection_modifyitems(self, items):
+                items[:] = [item for item in items if item.nodeid not in completed]
+
+        def pytest_collection_finish(self, session):
+            np = load_numpy()
+            self.record("count", len(session.items))
+            for item in session.items:
+                if parameter := float_parameter(item, np):
+                    self.record("parameter", item.nodeid, parameter)
+
+        def pytest_runtest_logstart(self, nodeid):
+            self.reports = []
+            self.record("start", nodeid)
+
+        def pytest_runtest_logreport(self, report):
+            self.reports.append(report)
+
+        def pytest_runtest_logfinish(self, nodeid):
+            if not self.reports:
+                self.record(
+                    "result", nodeid, "error", "pytest emitted no phase reports"
+                )
+            else:
+                self.record("result", nodeid, *reports.summarise(self.reports))
+
+    return Recorder()
+
+
 def worker(job_path):
     import pytest
 
@@ -330,7 +389,7 @@ def worker(job_path):
     # generate_legacy_storage_files helper removes that entry at import.
     # Without it pandas would remove the selected NumPy from the path.
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-    from test_worker import reason, summarise
+    import test_worker
 
     job = json.loads(Path(job_path).read_text())
     site = Path(job["site"])
@@ -357,47 +416,8 @@ def worker(job_path):
 
     completed = set(job["completed"])
 
-    class Recorder:
-        """Persist the active ID before any fixtures or extension code can run."""
-
-        def record(self, *fields):
-            print(json.dumps(fields), file=journal, flush=True)
-
-        def pytest_collectreport(self, report):
-            if not report.passed:
-                status = "error" if report.failed else "skipped"
-                self.record(
-                    "result", report.nodeid + "::<collection>", status, reason(report)
-                )
-
-        @pytest.hookimpl(trylast=True)
-        def pytest_collection_modifyitems(self, items):
-            if completed:
-                items[:] = [item for item in items if item.nodeid not in completed]
-
-        def pytest_collection_finish(self, session):
-            self.record("count", len(session.items))
-            for item in session.items:
-                if parameter := float_parameter(item, np):
-                    self.record("parameter", item.nodeid, parameter)
-
-        def pytest_runtest_logstart(self, nodeid):
-            self.reports = []
-            self.record("start", nodeid)
-
-        def pytest_runtest_logreport(self, report):
-            self.reports.append(report)
-
-        def pytest_runtest_logfinish(self, nodeid):
-            if not self.reports:
-                self.record(
-                    "result", nodeid, "error", "pytest emitted no phase reports"
-                )
-            else:
-                self.record("result", nodeid, *summarise(self.reports))
-
     with open(job["journal"], "w", encoding="utf-8") as journal:
-        recorder = Recorder()
+        recorder = recorder_for(journal, test_worker, lambda: np, completed)
         recorder.record("import", np.__file__)
         status = pytest.main(
             [
@@ -433,6 +453,144 @@ def worker(job_path):
                 ):
                     raise RuntimeError(f"Reference NumPy module loaded on port: {path}")
         recorder.record("exit", int(status))
+
+
+def installed_targets(package):
+    """Importable names for pytest --pyargs, including separate toolkit packages."""
+    return {
+        "scipy": ["scipy"],
+        "pandas": ["pandas.tests"],
+        "matplotlib": [
+            "matplotlib.tests",
+            "mpl_toolkits.axes_grid1.tests",
+            "mpl_toolkits.axisartist.tests",
+            "mpl_toolkits.mplot3d.tests",
+        ],
+    }[package]
+
+
+def installed_runtime(site, side):
+    # Check the implementation imported by the package during collection.
+    import numpy as np
+
+    check_isolation(site, sys.path)
+    if (
+        np.__version__ != "2.5.3"
+        or hasattr(np, "__rustynumpy_version__") != (side == "port")
+        or Path(np.__file__).resolve() != site / "numpy/__init__.py"
+    ):
+        raise RuntimeError(f"Unexpected {side} runtime at {np.__file__}")
+    for name, module in tuple(sys.modules.items()):
+        if (
+            name.startswith("numpy.")
+            and (path := getattr(module, "__file__", None))
+            and not Path(path).resolve().is_relative_to(site / "numpy")
+        ):
+            raise RuntimeError(f"Foreign NumPy module loaded: {name} from {path}")
+    return np
+
+
+def installed_run(package, side, output):
+    """Use the installed packages directly, without adding anything to sys.path."""
+    if not sys.flags.isolated or sys.prefix == sys.base_prefix:
+        raise RuntimeError("Use a fresh virtual environment and python -I")
+    for key in ("PYTHONPATH", "PYTEST_ADDOPTS", "PYTEST_PLUGINS"):
+        if key in os.environ:
+            raise RuntimeError(f"Unset {key} before running an installed comparison")
+    site = Path(sysconfig.get_path("platlib")).resolve()
+    if not site.is_relative_to(Path(sys.prefix).resolve()):
+        raise RuntimeError(f"Unexpected installation directory: {site}")
+    check_isolation(site, sys.path)
+    for name in ("numpy", package):
+        dist = importlib.metadata.distribution(name)
+        if Path(dist.locate_file(name)).resolve() != site / name:
+            raise RuntimeError(f"Expected {name} in {site}")
+    if importlib.metadata.version("numpy") != "2.5.3":
+        raise RuntimeError("Install NumPy 2.5.3 or the as-numpy build")
+
+    import pytest
+
+    path = Path(__file__).with_name("test_worker.py")
+    spec = importlib.util.spec_from_file_location("test_worker", path)
+    reports = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(reports)
+
+    group = f"{package}.all"
+    selected = installed_targets(package)
+    targets = [name.replace(".", "/") for name in selected]
+    count = check_wheel_targets(package, {group: (site, targets)})
+    wheel = wheel_code(package)
+    reference = wheel_code("numpy") if side == "reference" else None
+    digest = implementation_hash(site / "numpy")
+    environment = {
+        **fingerprint(),
+        "isolated": True,
+        "wheel_code": {package: wheel},
+        "mode": "installed",
+        "test_modules": count,
+        "pyargs": selected,
+    }
+    print(
+        sys.version, environment["platform"], side, selected, count, wheel, flush=True
+    )
+    print("Import path before pytest:", sys.path, flush=True)
+    if package == "scipy":
+        cache_scipy_datasets()
+    dest = output / side
+    dest.mkdir(exist_ok=True, parents=True)
+    result = dest / (group + ".json")
+    journal = result.with_suffix(".jsonl")
+    if result.exists() or journal.exists():
+        raise RuntimeError(f"Use a fresh output directory for {side} {package}")
+
+    started = time.monotonic()
+    with journal.open("x", encoding="utf-8") as stream:
+        recorder = recorder_for(stream, reports, lambda: installed_runtime(site, side))
+        status = pytest.main(
+            [
+                "-q",
+                "--tb=short",
+                "-rfxXE",
+                "--xfail-tb",
+                "--color=no",
+                "--disable-warnings",
+                "--continue-on-collection-errors",
+                "--rootdir",
+                str(site),
+                "-o",
+                "cache_dir=" + str(Path.cwd() / ".pytest_cache"),
+                "--pyargs",
+                *selected,
+            ],
+            plugins=[recorder],
+        )
+        recorder.record("exit", int(status))
+    rows = {}
+    parameters = {}
+    active, expected, recorded, code = read_journal(journal, rows, parameters)
+    if active or not expected or recorded != expected or code not in (0, 1):
+        raise RuntimeError(f"Incomplete session: {recorded} of {expected}, exit {code}")
+    installed_runtime(site, side)
+    if digest != implementation_hash(site / "numpy") or wheel_code(package) != wheel:
+        raise RuntimeError("The NumPy installation or test wheel changed during pytest")
+    if reference is not None and wheel_code("numpy") != reference:
+        raise RuntimeError("The reference wheel changed during pytest")
+    record = {
+        "group": group,
+        "tests": rows,
+        "float_parameters": parameters,
+        "environment": environment,
+        "implementation": side,
+        "attempts": 1,
+        "duration": round(time.monotonic() - started, 2),
+        "numpy_sha256": digest,
+        "numpy_record": reference,
+        "targets": targets,
+    }
+    result.write_text(json.dumps(record), encoding="utf-8")
+    journal.unlink()
+    print("Installed", side, package, outcomes(rows), flush=True)
+    return any(row[0] == "error" for row in rows.values())
 
 
 def run_process(job, work, log, timeout):
@@ -604,7 +762,7 @@ def run_group(
     return any(row[0] in {"error", "crashed", "timeout"} for row in rows.values())
 
 
-def compare(root, names):
+def compare(root, names, *, installed=False):
     failed = False
     all_differences = []
     total = {side: collections.Counter() for side in IMPLEMENTATIONS}
@@ -622,6 +780,10 @@ def compare(root, names):
         for side, report in zip(IMPLEMENTATIONS, (left, right)):
             if report["implementation"] != side or report["group"] != name:
                 raise ValueError(f"Wrong report for {side} {name}")
+            if (report["environment"].get("mode") == "installed") != installed:
+                raise ValueError(f"Wrong installation mode for {side} {name}")
+            if installed and bool(report.get("numpy_record")) != (side == "reference"):
+                raise ValueError(f"Wrong NumPy wheel record for {side} {name}")
             digests[side].add(report["numpy_sha256"])
         a, b = left["tests"], right["tests"]
         for side, rows in zip(IMPLEMENTATIONS, (a, b)):
@@ -751,6 +913,11 @@ def main():
         action="store_true",
         help="run all components of each package in the same pytest process",
     )
+    scope.add_argument(
+        "--installed",
+        action="store_true",
+        help="check a clean site-packages install using pytest --pyargs and python -I",
+    )
     parser.add_argument(
         "--timeout",
         type=int,
@@ -768,6 +935,15 @@ def main():
     packages = args.packages or PACKAGES
     if not set(packages) <= set(PACKAGES):
         parser.error(f"supported packages: {', '.join(PACKAGES)}")
+    if args.installed:
+        if args.repeat_pairs != 1 or args.port or args.reference or args.list:
+            parser.error("--installed uses two environments without path overrides")
+        root = (args.output or OUTPUT.with_name("downstream-installed")).resolve()
+        if args.action == "compare":
+            return compare(root, [f"{pkg}.all" for pkg in packages], installed=True)
+        if len(packages) != 1 or args.which == "both":
+            parser.error("--installed needs one package and --which reference or port")
+        return installed_run(packages[0], args.which, root)
     groups = {}
     for pkg in packages:
         components = dict(test_groups(pkg, single_session=args.single_session))
