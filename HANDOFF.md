@@ -26,22 +26,24 @@ Do not modify or skip tests to improve the comparison.
 | `crates/rustynumpy` | the safe library for Rust |
 | `tools`, `tests` | NumPy's test suite, comparisons with the real NumPy, speed, programs that try to crash the extension |
 
-**C resize ownership.** A [Python 3.14 check](https://github.com/notaustindaniels/rustynumpy/actions/runs/52498442853/job/162413902365)
-stopped on the reference wheel at `grow.resize(5)` in the long
-layout probe. The [same program on Linux](https://github.com/notaustindaniels/rustynumpy/actions/runs/52502480783/job/162427636609)
-raised the same error on both builds. CPython 3.14 emits `LOAD_FAST`
-for this local and `LOAD_FAST_BORROW` in the shorter example.
-The former adds a reference. Both implementations reject it with
-the same false-positive warning in the exception. Keep the probe
-intact. The CPython 3.14 layout and read-count checks remain incomplete.
+**C constructors and resize.** The [new C caller](tests/capi/constructors.c)
+found 245 differences from NumPy in 528 cases, mostly in
+`PyArray_New`. Type numbers and letters now use the same lookup.
+The adapter handles unsized dtypes, descriptor ownership and
+missing inputs like the wheel in all [528 checks on Linux](https://github.com/notaustindaniels/rustynumpy/actions/runs/52505519290).
+Both header sets and both Python allocators passed. CI runs
+[the constructor and resize probes](docs/DOWNSTREAM.md#checking-c-array-constructors)
+alongside the original layout and function-table checks.
 
-A separate [C caller](tests/capi/resize.c) exposed a genuine issue in
-slot 80. The adapter was adding a reference before counting owners.
-It now borrows the input for the duration of the call. On Linux
-x86-64 with CPython 3.14 the reference wheel and the corrected
-adapter agreed on all 24 cases, with both sets of headers and the
-normal and debug Python allocators. Run
-`python tests/capi/resize.py build/port` as part of the C checks.
+The C adapter for `PyArray_Resize` now borrows the input while
+counting references. The [controlled comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52505549621)
+agreed on all 24 cases in five Python and platform combinations.
+The [Python 3.14 layout probe](docs/DOWNSTREAM.md#checking-the-number-of-array-owners)
+still stops on the NumPy wheel at `grow.resize(5)`. Both runtimes
+raise the same error there. The [earlier consumer check](https://github.com/notaustindaniels/rustynumpy/actions/runs/52506098272)
+covered all nine environments, including all six import orders,
+but could not finish the layout or read counts on 3.14.
+The full package results below predate the two C fixes.
 
 **Last full downstream comparison.** [`ec40a8e`](https://github.com/notaustindaniels/rustynumpy/tree/ec40a8e)
 on `capi/compatibility` runs the original PyPI wheels of SciPy 1.18.1,

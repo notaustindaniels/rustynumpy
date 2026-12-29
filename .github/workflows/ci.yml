@@ -187,6 +187,7 @@ jobs:
           python tests/capi/layout.py build/port
           PYTHONMALLOC=debug python tests/capi/layout.py build/port
           python tests/capi/resize.py build/port
+          python tests/capi/constructors.py build/port
           python tests/capi/development.py build/port
       - name: Check the slots read by the instrumented native consumer
         run: |

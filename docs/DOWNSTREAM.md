@@ -806,6 +806,86 @@ wheel. The three entries still have distinct semantics even though
 the half-precision comparison callback orders NaNs first, while the sort
 and argsort functions place them last.
 
+### Three Python versions
+
+[The same downstream wheels](https://github.com/notaustindaniels/rustynumpy/actions/runs/52498442853)
+ran in six import orders with NumPy and with the port at `ec40a8e`.
+All nine combinations of CPython 3.12, 3.13 and 3.14 with Apple
+Silicon, Linux Arm64 and Linux x86-64 passed the joint import, long
+double and plotting checks. The PNG files matched on each host.
+These are smoke tests. See the [full suite results](#measured-compatibility)
+for the comparison of test IDs.
+
+The [review of all nine sessions](https://github.com/notaustindaniels/rustynumpy/actions/runs/52506098272)
+found 942 matching table reads per implementation in each Python
+3.12 and 3.13 job. All three CPython 3.14 jobs failed in the
+reference layout and slot probes. They have no final read counts.
+
+### Checking the number of array owners
+
+Run `python tests/capi/resize.py build/port` on Unix. The [C
+caller](../tests/capi/resize.c) keeps one, two or three strong
+references to a two-element array. It asks `PyArray_Resize` for
+zero, one, two or five elements, with and without reference
+checking. Each fresh interpreter calls the same native code. The
+test compares values, ownership and exceptions using both sets of
+headers and both runtimes.
+
+The [original adapter](https://github.com/notaustindaniels/rustynumpy/blob/ec40a8e/crates/rustynumpy-python/src/capi/io.rs)
+added a strong reference before asking the engine to count them.
+This rejected a two-owner resize on CPython 3.12 and 3.13. On
+CPython 3.14 it also rejected a unique owner and gave a different
+message for the two-owner case. [The fix](https://github.com/notaustindaniels/rustynumpy/commit/e1776c1c95e6af9a0b346f434c35c0fd3018c382)
+borrows the array for the call. The [controlled check](https://github.com/notaustindaniels/rustynumpy/actions/runs/52502480783)
+compares the old and new code with NumPy's own wheel on each host.
+The original failures remain in its logs.
+
+The [review of five host and interpreter combinations](https://github.com/notaustindaniels/rustynumpy/actions/runs/52505549621)
+verified 24 matching results in each run with the corrected code.
+It covered CPython 3.12, 3.13 and 3.14 on Linux x86-64, plus 3.14
+on Linux Arm64 and Apple Silicon. Each run used both the normal
+and the debug Python allocator. The original adapter disagreed on
+three cases on 3.12 and 3.13 and six cases on 3.14.
+
+The [reference check in NumPy 2.5.3](https://github.com/numpy/numpy/blob/dd88c0c19b54ad9ed3533224221285bf0873249a/numpy/_core/src/multiarray/shape.c#L75-L119)
+is stricter on CPython 3.14. The interpreter can [borrow a local
+variable](https://docs.python.org/3.14/whatsnew/3.14.html#whatsnew314-refcount)
+for a method call. In the longer [layout check](../tests/capi/layout.py),
+the compiler used `LOAD_FAST` at `grow.resize(5)` and added a
+reference. In a short function it used `LOAD_FAST_BORROW`.
+The long function raised the same `ValueError` on both builds.
+The short one succeeded on both. The original layout and slot
+checks therefore stopped early on 3.14. No assertion was removed
+and reference checking remains enabled.
+
+### Checking C array constructors
+
+Run `python tests/capi/constructors.py build/port` on Unix. The
+[C caller](../tests/capi/constructors.c) exercises type numbers,
+letter codes, flexible item sizes, descriptor copies and null
+arguments. It distinguishes a null result with no exception from
+a Python error and checks reference ownership on a failing call.
+The [driver](../tests/capi/constructors.py) compares the type,
+item size, shape, strides, ownership, and exception type and text.
+It calls `PyArray_ValidType` only on known types because the
+reference implementation can dereference a failed lookup.
+
+On [Linux x86-64 with CPython 3.13](https://github.com/notaustindaniels/rustynumpy/actions/runs/52505519290)
+the adapter at `e1776c1` disagreed with NumPy on 245 of 528
+cases. Of those, 138 involved `PyArray_New`. Its type argument
+can be a character code. For example, `'c'` requests a one-byte
+string and a bare `NPY_STRING` requires the caller to supply a
+positive item size. The corrected adapter shares the descriptor
+lookup with `PyArray_DescrFromType`. Copying a new-style dtype
+with the legacy API raises NumPy's `RuntimeError`. Only
+`PyArray_FromString` uses a default dtype among the four tested
+input functions. The file, buffer and iterator constructors
+return null for a missing descriptor.
+
+The corrected code matched all 528 outcomes with both sets of
+headers and both Python allocators. The same job checked all 24
+resize cases and reached all 302 C function slots.
+
 ## Building consumers
 
 With the same environment, install a Fortran compiler and run

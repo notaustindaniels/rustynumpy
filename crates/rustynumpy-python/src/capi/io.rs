@@ -15,14 +15,6 @@ pub(super) fn install(a: &mut [Ptr]) {
     );
 }
 
-fn dtype(py: Python<'_>, dt: Object) -> PyResult<Descr<'_>> {
-    if dt.is_null() {
-        Ok(PyDescr::builtin(py, TypeNum::Double))
-    } else {
-        take_descr(py, dt)
-    }
-}
-
 fn separator(p: *const c_char) -> PyResult<String> {
     if p.is_null() {
         Ok(String::new())
@@ -37,8 +29,13 @@ unsafe extern "C" fn from_file(
     count: isize,
     sep: *const c_char,
 ) -> Object {
+    // Unlike PyArray_FromString, these three constructors require a
+    // descriptor. Preserve a pending error from the caller's lookup.
+    if dt.is_null() {
+        return null_mut();
+    }
     boundary(null_mut(), |py| {
-        let dt = dtype(py, dt)?;
+        let dt = take_descr(py, dt)?;
         if stream.is_null() {
             return Err(null_error());
         }
@@ -79,7 +76,11 @@ unsafe extern "C" fn from_string(
     sep: *const c_char,
 ) -> Object {
     boundary(null_mut(), |py| {
-        let dt = dtype(py, dt)?;
+        let dt = if dt.is_null() {
+            PyDescr::builtin(py, TypeNum::Double)
+        } else {
+            take_descr(py, dt)?
+        };
         let d = dt.dtype();
         let sep = separator(sep)?;
         let len = if len < 0 {
@@ -142,8 +143,11 @@ unsafe extern "C" fn from_string(
 }
 
 unsafe extern "C" fn from_buffer(buf: Object, dt: Object, count: isize, offset: isize) -> Object {
+    if dt.is_null() {
+        return null_mut();
+    }
     boundary(null_mut(), |py| {
-        let dt = dtype(py, dt)?;
+        let dt = take_descr(py, dt)?;
         let args = [
             object(py, buf)?,
             dt.into_any(),
@@ -154,8 +158,11 @@ unsafe extern "C" fn from_buffer(buf: Object, dt: Object, count: isize, offset: 
     })
 }
 unsafe extern "C" fn from_iter(iter: Object, dt: Object, count: isize) -> Object {
+    if dt.is_null() {
+        return null_mut();
+    }
     boundary(null_mut(), |py| {
-        let dt = dtype(py, dt)?;
+        let dt = take_descr(py, dt)?;
         let args = [
             object(py, iter)?,
             dt.into_any(),

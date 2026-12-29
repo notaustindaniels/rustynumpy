@@ -201,32 +201,42 @@ fn convert_descr(
     Ok(1)
 }
 
-unsafe extern "C" fn descr_from_type(id: c_int) -> Object {
+fn type_number_or_letter(id: c_int) -> Option<TypeNum> {
+    TypeNum::from_number(id).or_else(|| u8::try_from(id).ok().and_then(TypeNum::from_char))
+}
+
+/// PyArray_New, PyArray_TypeObjectFromType and PyArray_DescrNewFromType
+/// all use PyArray_DescrFromType. In particular, a letter can describe
+/// more than a type number: 'c' requests a one-byte character.
+fn descriptor_for_id(py: Python<'_>, id: c_int) -> PyResult<Option<Descr<'_>>> {
     // PyArray_FROM_OTF(op, NPY_NOTYPE, flags) relies on this returning
     // NULL without setting a Python exception, to request dtype discovery.
     if id == 25 {
-        return null_mut();
+        return Ok(None);
     }
+    let kind = type_number_or_letter(id)
+        .ok_or_else(|| PyValueError::new_err("Invalid data-type for array"))?;
+    let dtype = match kind {
+        TypeNum::VString => PyDescr::from_dtype(py, &descr::construct::string_dtype(None, true)?),
+        TypeNum::String if id == b'c' as i32 => {
+            PyDescr::from_dtype(py, &descr::construct::char_dtype().duplicate())
+        }
+        _ => PyDescr::builtin(py, kind),
+    };
+    Ok(Some(dtype))
+}
+
+unsafe extern "C" fn descr_from_type(id: c_int) -> Object {
     boundary(null_mut(), |py| {
-        let kind = TypeNum::from_number(id)
-            .or_else(|| u8::try_from(id).ok().and_then(TypeNum::from_char))
-            .ok_or_else(|| PyValueError::new_err("Invalid data-type for array"))?;
-        let dtype = match kind {
-            TypeNum::VString => {
-                PyDescr::from_dtype(py, &descr::construct::string_dtype(None, true)?)
-            }
-            TypeNum::String if id == b'c' as i32 => {
-                PyDescr::from_dtype(py, &descr::construct::char_dtype().duplicate())
-            }
-            _ => PyDescr::builtin(py, kind),
-        };
-        Ok(dtype.into_ptr())
+        Ok(descriptor_for_id(py, id)?.map_or(null_mut(), Bound::into_ptr))
     })
 }
 unsafe extern "C" fn type_object(id: c_int) -> Object {
     boundary(null_mut(), |py| {
-        let ptr = scalar::type_for(num(id)?);
-        Ok(object(py, ptr.cast())?.into_ptr())
+        let Some(dt) = descriptor_for_id(py, id)? else {
+            return Ok(null_mut());
+        };
+        Ok(dt.typeobj().into_ptr())
     })
 }
 unsafe extern "C" fn cast_to_type(src: Object, dt: Object, fortran: c_int) -> Object {
@@ -458,12 +468,18 @@ unsafe extern "C" fn new_array(
     obj: Object,
 ) -> Object {
     boundary(null_mut(), |py| {
-        let num = num(id)?;
-        let dt = if num.is_flexible() && itemsize > 0 {
-            PyDescr::from_dtype(py, &DType::builtin(num).with_itemsize(itemsize as usize))
-        } else {
-            PyDescr::builtin(py, num)
+        if ty.is_null() {
+            return Err(PyValueError::new_err("subtype is NULL in PyArray_New"));
+        }
+        let Some(mut dt) = descriptor_for_id(py, id)? else {
+            return Ok(null_mut());
         };
+        if dt.dtype().looks_unsized() {
+            if itemsize < 1 {
+                return Err(PyValueError::new_err("data type must provide an itemsize"));
+            }
+            dt = PyDescr::from_dtype(py, &dt.dtype().with_itemsize(itemsize as usize));
+        }
         Ok(create(py, ty, dt, nd, dims, strides, data, flags, obj)?.into_ptr())
     })
 }
@@ -478,28 +494,39 @@ unsafe extern "C" fn new_from_descr(
     obj: Object,
 ) -> Object {
     boundary(null_mut(), |py| {
-        Ok(create(
-            py,
-            ty,
-            take_descr(py, dt)?,
-            nd,
-            dims,
-            strides,
-            data,
-            flags,
-            obj,
-        )?
-        .into_ptr())
+        if dt.is_null() {
+            return Err(PyValueError::new_err(
+                "descr is NULL in PyArray_NewFromDescr",
+            ));
+        }
+        let dt = take_descr(py, dt)?;
+        if ty.is_null() {
+            return Err(PyValueError::new_err(
+                "subtype is NULL in PyArray_NewFromDescr",
+            ));
+        }
+        Ok(create(py, ty, dt, nd, dims, strides, data, flags, obj)?.into_ptr())
     })
 }
+
+fn copy_descriptor(dt: &Descr<'_>) -> PyResult<Object> {
+    if !dt.dtype().num().is_legacy() {
+        return Err(pyo3::exceptions::PyRuntimeError::new_err(
+            "cannot use `PyArray_DescrNew` on new style DTypes.",
+        ));
+    }
+    Ok(PyDescr::copy_for_c(dt.py(), dt.dtype()).into_ptr())
+}
+
 unsafe extern "C" fn descr_new(obj: Object) -> Object {
-    boundary(null_mut(), |py| {
-        Ok(PyDescr::copy_for_c(py, descr(py, obj)?.dtype()).into_ptr())
-    })
+    boundary(null_mut(), |py| copy_descriptor(&descr(py, obj)?))
 }
 unsafe extern "C" fn new_descr_type(id: c_int) -> Object {
     boundary(null_mut(), |py| {
-        Ok(PyDescr::copy_for_c(py, DType::builtin_ref(num(id)?)).into_ptr())
+        let Some(dt) = descriptor_for_id(py, id)? else {
+            return Ok(null_mut());
+        };
+        copy_descriptor(&dt)
     })
 }
 unsafe extern "C" fn priority(obj: Object, default: f64) -> f64 {
@@ -747,6 +774,11 @@ unsafe extern "C" fn new_like(a: Object, layout: c_int, dt: Object, subok: c_int
 }
 unsafe extern "C" fn set_base(a: Object, base: Object) -> c_int {
     boundary(-1, |py| {
+        if base.is_null() {
+            return Err(PyValueError::new_err(
+                "Cannot set the NumPy array 'base' dependency to NULL after initialization",
+            ));
+        }
         let base = owned(py, base)?;
         array::set_base_object(&array(py, a)?, base)?;
         Ok(0)
@@ -770,6 +802,11 @@ unsafe extern "C" fn resolve_writeback(a: Object) -> c_int {
 }
 unsafe extern "C" fn writeback_base(a: Object, base: Object) -> c_int {
     boundary(-1, |py| {
+        if base.is_null() {
+            return Err(PyValueError::new_err(
+                "Cannot WRITEBACKIFCOPY to NULL array",
+            ));
+        }
         let base = owned(py, base)?.cast_into::<PyArray>()?;
         array_object::set_writeback_base(&array(py, a)?, &base)?;
         Ok(0)
@@ -789,7 +826,7 @@ unsafe extern "C" fn handler() -> Object {
 }
 
 extern "C" fn valid_type(id: c_int) -> c_int {
-    TypeNum::from_number(id).is_some().into()
+    type_number_or_letter(id).is_some().into()
 }
 
 // These functions are also called without the GIL. Their buffers are

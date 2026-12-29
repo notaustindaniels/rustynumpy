@@ -6,15 +6,10 @@ same client against both header sets and run each in fresh interpreters.
 
 import ctypes
 import json
-import os
-import shlex
-import subprocess
 import sys
-import sysconfig
-import tempfile
-from pathlib import Path
 
 import numpy as np
+from header_pairs import compare_headers
 
 
 def exercise(binary, implementation):
@@ -39,39 +34,7 @@ def exercise(binary, implementation):
 
 
 def main(directory):
-    assert not hasattr(np, "__rustynumpy_version__")
-    site = Path(directory).resolve()
-    assert (site / "numpy" / "__init__.py").is_file()
-    runtime = {
-        "reference": dict(os.environ),
-        "port": {**os.environ, "PYTHONPATH": str(site)},
-    }
-    includes = (Path(np.get_include()), site / "numpy" / "_core" / "include")
-    compiler = shlex.split(sysconfig.get_config_var("LDSHARED"))
-    script = Path(__file__).resolve()
-    results = []
-    with tempfile.TemporaryDirectory() as work:
-        for index, include in enumerate(includes):
-            binary = str(Path(work) / f"resize{index}.so")
-            subprocess.run(
-                [
-                    *compiler,
-                    "-fPIC",
-                    "-I" + str(include),
-                    "-I" + sysconfig.get_path("include"),
-                    script.with_suffix(".c"),
-                    "-o",
-                    binary,
-                ],
-                check=True,
-            )
-            for name, env in runtime.items():
-                report = subprocess.check_output(
-                    [sys.executable, script, "--exercise", binary, name],
-                    env=env,
-                    cwd=work,
-                )
-                results.append(json.loads(report))
+    results = compare_headers(__file__, directory)
     expected = results[0]
     assert len(expected) == 24
     assert expected["owners=1 check=True size=5"] == [7, -3, 0, 0, 0]
