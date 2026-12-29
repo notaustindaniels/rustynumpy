@@ -310,6 +310,16 @@ below. The cached ufunc correction on `b445752` is recorded separately.
   public least-squares cases matched on each. Keep the private failure
   path for nonzero matrices separate from the public Python wrapper
   and from the general Rust solver. The wrapper supplies a spare column.
+  The [Arm64 retest](https://github.com/notaustindaniels/rustynumpy/actions/runs/52435528687/job/162205524961)
+  agreed for all 864 public and private least-squares calls. Its remaining
+  144 discrepancies were signaling NaN payloads in complex magnitudes.
+
+* The [second complete replay](https://github.com/notaustindaniels/rustynumpy/actions/runs/52433482951)
+  on `b445752` corrected 107 ordinary calls. An [independent comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52435632707)
+  found no new ordinary differences. On Arm64, check the [payloads of
+  signaling and quiet NaNs](https://github.com/notaustindaniels/rustynumpy/actions/runs/52435325512)
+  when computing complex magnitudes. Infinity takes precedence in the
+  vector loop. Keep each architecture's convention.
 
 ## What is next
 

@@ -73,6 +73,10 @@ pub(super) trait Vector: Copy {
     unsafe fn le(self, b: Self) -> Self::Mask;
     unsafe fn eq(self, b: Self) -> Self::Mask;
     unsafe fn is_nan(self) -> Self::Mask;
+    /// For a pair of NaNs, quiet the first signaling NaN or take the
+    /// first quiet one, as in Arm's FMAX. Other lanes are unspecified.
+    #[cfg(target_arch = "aarch64")]
+    unsafe fn quiet_nan_pair(self, b: Self) -> Self;
     /// Like [`Self::is_nan`], but with AVX-512 even a signaling NaN does not raise
     /// `invalid`.
     #[inline(always)]
@@ -315,6 +319,17 @@ pub(super) mod portable {
                 #[inline(always)]
                 unsafe fn is_nan(self) -> [bool; N] {
                     self.0.map(|x| x.is_nan())
+                }
+                #[cfg(target_arch = "aarch64")]
+                #[inline(always)]
+                unsafe fn quiet_nan_pair(self, b: Self) -> Self {
+                    let quiet: $bits = 1 << ($float::MANTISSA_DIGITS - 2);
+                    Lanes(from_fn(|i| {
+                        let x = self.0[i].to_bits();
+                        let y = b.0[i].to_bits();
+                        let bits = if x & quiet != 0 && y & quiet == 0 { y } else { x };
+                        $float::from_bits(bits | quiet)
+                    }))
                 }
                 #[inline(always)]
                 unsafe fn select(mask: [bool; N], yes: Self, no: Self) -> Self {

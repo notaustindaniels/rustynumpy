@@ -132,6 +132,17 @@ identical to the corresponding port outputs.
   including the x86-64 baseline. The original counts above are for
   the earlier code.
 
+On [`b445752`](https://github.com/notaustindaniels/rustynumpy/actions/runs/52433482951)
+both implementations again completed 147 drivers. The port matched
+707,959 ordinary calls, leaving 5,986 ordinary and 6,305 kernel
+differences. The wheel had 243 ordinary and 16 kernel differences.
+The [comparison by input and output hashes](https://github.com/notaustindaniels/rustynumpy/actions/runs/52435632707)
+found 107 newly matching ordinary calls and no new differences.
+It also checked all six unequal core vectors and 33 FFT vectors.
+Only NaN bits differed in those vectors, in 12 real or imaginary
+components of powers and 136 components of FFTs. The strict verdicts
+remain failures.
+
 ## Interpreting results
 
 Several generators build matrices with previous floating-point results or
