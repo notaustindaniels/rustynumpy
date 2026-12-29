@@ -16,7 +16,7 @@ jobs:
     timeout-minutes: 12
     env:
       BASE: 1273f1a448c8f77af3f7a08fefbd3f909f27940b
-      SOURCE: 996059ec9a98ed9395724f088d257a82b84696f8
+      SOURCE: ec40a8e81efc248c10fce0d171b907f25e4ea5c8
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -129,9 +129,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          git diff --exit-code e762be988650346a1a8cb6d77e589c1cc019e476 HEAD -- crates python tools/dev.py tools/test_worker.py tools/numpy_tests.py tools/vendor_numpy.py Cargo.toml Cargo.lock
-          gh run download 52466247688 -n numpy-reference -D build/inputs
-          gh run download 52466247688 -n numpy-outcomes -D build/inputs
+          git diff --exit-code ec40a8e81efc248c10fce0d171b907f25e4ea5c8 HEAD -- crates python tools/dev.py tools/test_worker.py tools/numpy_tests.py tools/vendor_numpy.py Cargo.toml Cargo.lock
+          gh run download 52482775574 -n numpy-reference -D build/inputs
+          gh run download 52482775574 -n numpy-outcomes -D build/inputs
           python tools/numpy_tests.py report --baseline build/inputs/reference.json.xz --outcomes build/inputs/numpy-tests.json --write build/COMPATIBILITY.md
           diff -u docs/COMPATIBILITY.md build/COMPATIBILITY.md
           cp build/COMPATIBILITY.md "$RUNNER_TEMP/review/"
