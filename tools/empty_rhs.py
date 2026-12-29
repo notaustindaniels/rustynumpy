@@ -28,9 +28,14 @@ def check(side):
                         key = f"{name} {t} {m}x{n} {k} {layout}"
                         with np.errstate(all="warn"), warnings.catch_warnings(record=True) as caught:
                             warnings.simplefilter("always")
-                            solution, residual, rank, values = func(x, b, 1e-4)
-                        records[key] = [list(solution.shape), list(residual.shape), np.asarray(rank).tolist(),
-                                        [str(v) for v in values.flat], [str(w.message) for w in caught]]
+                            try:
+                                solution, residual, rank, values = func(x, b, 1e-4)
+                            except np.linalg.LinAlgError as error:
+                                records[key] = ["LinAlgError", str(error)]
+                            else:
+                                records[key] = [list(solution.shape), list(residual.shape),
+                                                np.asarray(rank).tolist(), [str(v) for v in values.flat]]
+                        records[key].append([str(w.message) for w in caught])
     for t, bits, raw in (("F","u4",0x7f800001),("D","u8",0x7ff0000000000001)):
         for step in [-3, -2, -1, 1, 2, 3]:
             for n in (1, 2, 31):
