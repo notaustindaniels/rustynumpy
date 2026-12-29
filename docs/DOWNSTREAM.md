@@ -2,6 +2,22 @@
 
 ## Measured compatibility
 
+The [standard component comparisons](https://github.com/notaustindaniels/rustynumpy/actions/runs/52473754090)
+for [`e762be9`](https://github.com/notaustindaniels/rustynumpy/tree/e762be9)
+matched all 1,001,306 outcomes on Linux x86-64, Linux Arm64 and
+Apple Silicon. These include 897,519 passes counting unexpected passes
+(XPASS). The three ordinary failures on macOS were shared. The
+[one-step change in a SciPy test name](#rounding-in-a-test-name)
+on x86-64 retained both original identifiers. Both builds passed the case.
+
+With additional dependencies the complete Linux sessions also matched.
+On the Mac [SciPy passed](#scipy-hermitian-eigenvectors-on-apple-silicon)
+the previously failing solver test. The [separate Mac comparisons](#additional-hosted-mac-comparisons)
+still report changes in unexpected passes. See the [handoff](../HANDOFF.md)
+for the two clean installations and the remaining platform checks.
+
+### Earlier runs including the local M1
+
 These runs tested the Rust code at
 [`fb274c2`](https://github.com/notaustindaniels/rustynumpy/tree/fb274c2)
 against the NumPy 2.5.3 wheel in isolated workers. Each row uses the
@@ -44,6 +60,8 @@ The optional engines and backends enabled thousands of additional tests. An
 [extended Linux SciPy run in one session](https://github.com/notaustindaniels/rustynumpy/actions/runs/52229192486)
 matched all 88,049 passes from the grouped Linux x86-64 run.
 
+### Rounding in a test name
+
 On x86-64, one SciPy `test_numerical_stability_pi` case had a different
 automatically formatted ID. The same `logspace` element was
 `9.999999999999999e-06` and `1e-05`, one representable step apart.
@@ -56,7 +74,7 @@ this way.
 ### Additional hosted Mac comparisons
 
 Keep these results separate from the local M1. The GitHub runners used
-macOS 26.7.3 and CPython 3.13.17. This Mac used macOS 26.2 and CPython
+macOS 26.7.3 and CPython 3.13.17. The local M1 used macOS 26.2 and CPython
 3.13.18. A change from XPASS to XFAIL counts as a lost pass. An XFAIL
 that turns into an XPASS also fails the comparison.
 
@@ -92,7 +110,7 @@ The [standard](https://github.com/notaustindaniels/rustynumpy/actions/runs/52229
 and [extended](https://github.com/notaustindaniels/rustynumpy/actions/runs/52229186093)
 complete SciPy sessions each produced XPASS on both sides.
 
-A [same-host comparison on the current Rust build](https://github.com/notaustindaniels/rustynumpy/actions/runs/52451933193/job/162259907577)
+A [same-host comparison on `83823cb`](https://github.com/notaustindaniels/rustynumpy/actions/runs/52451933193/job/162259907577)
 took two independent NumPy installations and the port through three
 different orders. Each installation ran first, second and third.
 Each session covered all 15,907 `scipy.signal` cases. With standard
@@ -103,6 +121,28 @@ had XFAIL in all three. Both implementations passed 15,893 ordinary
 tests. Including XPASS, NumPy passed 15,897 and the port 15,896.
 The isolated extended comparison fails. A passing whole-package run
 does not erase this result.
+
+On [`e762be9` with one worker per component](https://github.com/notaustindaniels/rustynumpy/actions/runs/52466311465)
+the standard cases again matched in all nine sessions. With optional
+dependencies the port again lost the same XPASS in all three orders.
+To test the effect of the harness, a [second experiment](https://github.com/notaustindaniels/rustynumpy/actions/runs/52468865830)
+ran `python -I -B -m pytest --pyargs scipy.signal` directly in three
+clean environments. The two NumPy installs and the port took all
+three positions with each dependency set. Every original pytest process
+exited successfully. All 18 sessions agreed on every one of the
+15,907 outcomes. Each had 15,893 ordinary passes, four unexpected
+passes, five expected failures and five skips.
+
+The initial parser for the second experiment took pytest's trailing
+source path for the test ID. The workflow remains red. An
+[independent check of the original output](https://github.com/notaustindaniels/rustynumpy/actions/runs/52473526937)
+recovered each full ID from the verbose output, checked the exit
+codes, JUnit XML and file hashes, and compared every outcome.
+The [corrected parser](https://github.com/notaustindaniels/rustynumpy/actions/runs/52474076045/job/162332430653)
+also replayed all 18 archived sessions with no change to the tests.
+Every session had the same 1,425 SciPy files and all IDs agreed.
+The component runner still reports its original XPASS loss. Neither
+experiment supplies a value for memory outside an array.
 
 The [compiled conversion checks](https://github.com/notaustindaniels/rustynumpy/actions/runs/52440209086/job/162221143452)
 compare the public array metadata, aliasing and every logical element
@@ -182,6 +222,12 @@ one of two XPASSes. The same native `show` test had XFAIL on the port.
 The [standard grouped session](https://github.com/notaustindaniels/rustynumpy/actions/runs/52440209086/job/162221143881)
 had both XPASSes on both builds and no outcome changes.
 
+For [the extended run with `e762be9`](https://github.com/notaustindaniels/rustynumpy/actions/runs/52466263592/job/162306903212)
+all 8,863 ordinary passes agreed. The reference had two unexpected
+passes and the port had one. The difference was the same `show`
+signal test. The [standard grouped comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52466243780/job/162306841575)
+agreed on all 10,477 tests with 8,861 passes counting XPASS.
+
 The [macOS backend](https://github.com/matplotlib/matplotlib/blob/v3.11.2/lib/matplotlib/backends/backend_macosx.py#L18-L21)
 connects [the signal socket](https://github.com/matplotlib/matplotlib/blob/v3.11.2/lib/matplotlib/backend_bases.py#L1685-L1706)
 to a [native observer](https://github.com/matplotlib/matplotlib/blob/v3.11.2/src/_macosx.m#L294-L313).
@@ -253,6 +299,12 @@ all 690 tests in each environment. Among 2,048 additional unseeded
 calls to the original case per environment, the two NumPy installations
 had one failure and zero failures. The port had one. This experiment leaves the ordinary
 SciPy test unseeded. It cannot recover the start of the failed test.
+
+The [whole extended SciPy suite](https://github.com/notaustindaniels/rustynumpy/actions/runs/52466263592/job/162306902863)
+on Apple Silicon at `e762be9` matched all 88,005 passes including
+the original unseeded test. All three ordinary failures were shared.
+The [standard suite](https://github.com/notaustindaniels/rustynumpy/actions/runs/52466243780/job/162306841940)
+also matched all 87,935 passes.
 
 ## Try the three packages without a NumPy wheel
 

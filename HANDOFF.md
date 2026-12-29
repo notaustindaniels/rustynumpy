@@ -48,13 +48,23 @@ for [scipy.signal](https://github.com/notaustindaniels/rustynumpy/actions/runs/5
 and [matplotlib](https://github.com/notaustindaniels/rustynumpy/actions/runs/52466311504)
 on one hosted Mac per comparison.
 
+The [component comparisons](https://github.com/notaustindaniels/rustynumpy/actions/runs/52473754090)
+matched 1,001,306 outcomes, including 897,519 passes counting XPASS
+with the standard dependencies. Both extended Linux sessions matched.
+The independent check also verified all 12 wheels, the source archive
+and ten crates against the package job's hashes. All are build
+artifacts only. The [source review](https://github.com/notaustindaniels/rustynumpy/actions/runs/52471985839)
+verified the unchanged upstream sources, the generated files and the
+table in [COMPATIBILITY.md](docs/COMPATIBILITY.md).
+
+[CI](https://github.com/notaustindaniels/rustynumpy/actions/runs/52466247688)
+passed on `e762be9`. Use the original [platform run](https://github.com/notaustindaniels/rustynumpy/actions/runs/52466251660)
+for Windows, Apple Silicon and Linux Arm64. The first two dispatches
+took 43 minutes to create any jobs. On `9f6da7d` with identical code,
 [CI](https://github.com/notaustindaniels/rustynumpy/actions/runs/52469205365)
-and [the other systems](https://github.com/notaustindaniels/rustynumpy/actions/runs/52469251737)
-use `9f6da7d`, which differs from `e762be9` only in this file and
-the replay guide. The first [CI](https://github.com/notaustindaniels/rustynumpy/actions/runs/52466247688)
-and [platform](https://github.com/notaustindaniels/rustynumpy/actions/runs/52466251660)
-requests were still waiting with zero jobs after twenty minutes.
-Use the results from the runs with actual jobs.
+also passed. The platform run superseded the [other dispatch](https://github.com/notaustindaniels/rustynumpy/actions/runs/52469251737)
+during the Windows test suite. The second dispatch had already passed
+on Linux Arm64, CPython 3.12 and 3.14.
 
 **Latest package results.** On hosted Apple Silicon the port matched
 [all 87,935 standard SciPy passes](https://github.com/notaustindaniels/rustynumpy/actions/runs/52466243780/job/162306841940)
@@ -67,11 +77,17 @@ XPASS. The optional-dependency `scipy.signal` component still lost
 the oversized filter XPASS in each of three orders on the port.
 All nine standard sessions agreed. See [the two cases](docs/DOWNSTREAM.md#additional-hosted-mac-comparisons).
 
-Check the [pytest command in clean environments](https://github.com/notaustindaniels/rustynumpy/actions/runs/52468865830)
-and [all matplotlib tests with Tornado](https://github.com/notaustindaniels/rustynumpy/actions/runs/52469635332).
-Each comparison uses two copies of the NumPy wheel and the port
-on one GitHub-hosted Mac.
-Do not discard changed outcomes because another run passed.
+[Invoking pytest directly](https://github.com/notaustindaniels/rustynumpy/actions/runs/52473526937)
+in three clean environments with no comparison plugin gave identical
+results on all 15,907 SciPy signal tests in each of 18 sessions,
+nine standard and nine extended. The [initial path parser](https://github.com/notaustindaniels/rustynumpy/actions/runs/52468865830)
+failed after the test processes finished. The [corrected parser](https://github.com/notaustindaniels/rustynumpy/actions/runs/52474076045/job/162332430653)
+also verified all the original logs against JUnit. Keep the affected
+component result. Check the [second CLI experiment](https://github.com/notaustindaniels/rustynumpy/actions/runs/52474076045)
+and [matplotlib with Tornado](https://github.com/notaustindaniels/rustynumpy/actions/runs/52469635332).
+The [standalone wheel consumers](https://github.com/notaustindaniels/rustynumpy/actions/runs/52472805711)
+use no NumPy installation. They build C and Cython modules on four
+systems plus a Fortran module on Unix.
 
 Both installation profiles completed on both Linux architectures.
 All 597,678 standard passes matched. With optional dependencies all
@@ -186,7 +202,7 @@ Set `previous_port` to rebuild the state before the C interface (`d63aedc`).
 The latter runs both ports and the wheel on the same host.
 Keep both comparisons. The two-way command
 `python tools/numpy_tests.py compare --preserve-passes --baseline OLD --outcomes NEW`
-strictly reports lost passes. The [Linux comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52469205365)
+strictly reports lost passes. The [Linux comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52466247688)
 found 1,099 new passes and nine old ones that no longer pass. The earlier
 8-byte long double made upstream collect three extra safe casts in matmul,
 run four tests that NumPy skips and pass two tests that NumPy marks as
