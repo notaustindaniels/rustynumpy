@@ -145,7 +145,7 @@ def main():
     desired = {name for address in addresses.values() for name in syms.get(address, [])}
     print("Found", len(desired), "names at", len(set(addresses.values())), "unique function addresses")
     ir = {}
-    files = sorted((ROOT / "target/debug/deps").glob("*.ll"))
+    files = sorted(ROOT.rglob("*.ll"))
     assert files
     for path in files:
         with path.open(errors="strict") as stream:

@@ -46,8 +46,10 @@ jobs:
         working-directory: code
         run: |
           export PYO3_PYTHON="$PWD/build/python/bin/python"
+          export CARGO_INCREMENTAL=0
           cargo +stable rustc --lib -p rustynumpy-python --features as-numpy -- \
-            -Copt-level=0 -Cdebuginfo=0 -Cstrip=none -Ccodegen-units=32 --emit=llvm-ir,link
+            -Copt-level=0 -Cdebuginfo=0 -Cstrip=none -Ccodegen-units=1 --emit="llvm-ir=$PWD/build/extension.ll,link"
+          find build target -name '*.ll' -print
       - name: Match each live function with the call expected by both sets of C headers
         working-directory: code
         run: python -I -u ../diagnostic/tools/abi_shapes.py
