@@ -1,0 +1,41 @@
+name: Identify complex magnitude semantics
+
+on:
+  push:
+    branches: [capi/verification]
+    paths:
+      - tools/magnitude.py
+      - .github/workflows/magnitude.yml
+
+permissions:
+  contents: read
+
+jobs:
+  results:
+    runs-on: ${{ matrix.system }}
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [ubuntu-24.04, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.13"
+      - name: Compare native, masked and cached calls with one NaN or two
+        run: |
+          python -m pip install --only-binary=:all: numpy==2.5.3
+          python -I -u tools/magnitude.py wheel auto
+          if [[ "$RUNNER_ARCH" == X64 ]]; then
+            NPY_DISABLE_CPU_FEATURES="X86_V4 AVX512_ICL AVX512_SPR" python -I -u tools/magnitude.py wheel v3
+            NPY_DISABLE_CPU_FEATURES="X86_V3 X86_V4 AVX512_ICL AVX512_SPR" python -I -u tools/magnitude.py wheel base
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: magnitude-${{ matrix.system }}
+          path: wheel-*.json
+          retention-days: 2
+          if-no-files-found: error
