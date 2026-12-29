@@ -23,7 +23,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          ref: 7e3525db64bbce611f8df7b16b35db0eba5a4d1a
+          ref: fe930f8d6f283b2c215ae5d032777c9c10190daa
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: "3.13"

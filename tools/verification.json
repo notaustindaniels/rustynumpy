@@ -413,7 +413,8 @@
       "revision": "6a8d622",
       "label": "CI and all import orders",
       "workflow": "ci",
-      "joint": true
+      "joint": true,
+      "numpy": true
     },
     {
       "id": 52421147801,
@@ -427,7 +428,8 @@
       "revision": "4491055",
       "label": "CI and installation comparisons",
       "workflow": "ci",
-      "joint": true
+      "joint": true,
+      "numpy": true
     },
     {
       "id": 52424353975,

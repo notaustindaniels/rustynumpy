@@ -347,6 +347,34 @@ def numpy_check(name, wheel, new, previous=None):
                       previous_and_wheel=len(prior & wins["wheel"]), lost_against_both=0)
     print("NumPy", name, report["regular"], report["including_xpass"], report["f2py"],
           report.get("gained"), len(report.get("changed", [])))
+    if name.partition("-")[0].isdigit():
+        run_id, original = name.split("-", 1)
+        baseline_path = RESULT / f"numpy/{original}.tsv"
+        if baseline_path.exists():
+            with baseline_path.open() as stream:
+                initial = {row["Test"]: row for row in csv.DictReader(stream, delimiter="\t")}
+            rerun = {"wheel": [], "port": []}
+            now = {"::".join(pair): pair for pair in set().union(*kinds.values())}
+            for test in sorted(set(initial) | set(now)):
+                for which, rows in rerun.items():
+                    then = initial.get(test, {}).get(which, "missing")
+                    key = now.get(test)
+                    this = kinds[which].get(key, "missing")
+                    if then != this:
+                        message = None
+                        if key is not None and key in kinds[which]:
+                            info = data[which]["files"][key[0]][key[1]]
+                            message = info[2] if len(info) > 2 else None
+                        rows.append(dict(id=test, before=then, after=this, reason=message))
+            for which, rows in rerun.items():
+                print("Environment change", name, which, len(rows),
+                      Counter(r["id"].split("::", 1)[0] for r in rows).most_common(8))
+                for entry in [r for r in rows if "_simd" not in r["id"]][:5]:
+                    print("Environment example", name, which, str(entry)[:300])
+            dump(f"numpy/{name}-cross-host.tsv", tsv(
+                [["Build", "ID", "Earlier runner", "Later runner", "Later reason"]]
+                + [[which, *entry.values()] for which, rows in rerun.items() for entry in rows]
+            ))
     dump(f"numpy/{name}.json", report)
     dump(f"numpy/{name}.tsv", tsv(table))
 
@@ -371,7 +399,7 @@ def numpy_suites(desc, files, workflow):
                             z.read("previous/build/numpy-tests.json"))
 
 
-def full_differences(source, directory, rows):
+def full_differences(source, directory, rows, examples):
     """Include the full byte strings in the comparison, even for abbreviated logs."""
     by_topic = defaultdict(dict)
     for topic, i, kind, operation, fields in rows:
@@ -404,6 +432,9 @@ def full_differences(source, directory, rows):
                     return re.sub(r"((?:Iterator|BufferData) SizeOf:\s*)[0-9]+", r"\1#", golden.dump(record))
                 if sizes(before) == sizes(after):
                     tags = "iterator allocation sizes"
+            if ("exception" in tags or "nonfinite" in tags or tags == "modified buffer"
+                    or (scaled is not None and scaled > 1e-5)):
+                examples.append({"topic": topic, "row": i, "kinds": tags, "expected": before, "observed": after})
             yield (topic, i), [op, ",".join(changes), digest(golden.dump(before).encode()),
                                digest(golden.dump(after).encode()), tags, absolute, scaled]
 
@@ -437,8 +468,21 @@ def replay(desc, files):
             assert stream.read() == rows
         dump(f"replay/{label}.json", summary)
         dump(f"replay/{label}.jsonl", rows)
+        examples = []
         comparisons[label] = dict(full_differences(
-            source, directory, [json.loads(s) for s in rows.splitlines()]))
+            source, directory, [json.loads(s) for s in rows.splitlines()], examples))
+        dump(f"replay/{label}-inspection.jsonl", b"".join(
+            (golden.dump(row) + "\n").encode() for row in examples
+        ))
+        if label == "port":
+            for row in examples:
+                current = row["expected"]
+                op = current["op"]
+                before, after = row["expected"], row["observed"]
+                def brief(obj):
+                    return obj["err"] if "err" in obj else obj.get("ok")
+                print("Example", row["topic"], row["row"], op,
+                      golden.dump(current["args"])[:140], str(brief(before))[:55], str(brief(after))[:55])
         assert len(comparisons[label]) == summary["totals"]["different"]
     lines = [["Topic", "Row", "Op", "Fields", "Recording SHA256", "Port SHA256", "Wheel SHA256"]]
     details = [["Topic", "Row", "Op", "Implementation", "Kinds", "Max absolute", "Max scaled"]]
@@ -745,6 +789,7 @@ successes (XPASS). A changed skip or expected failure also counts as a differenc
             + " · " + link("replay/descriptions.tsv", "Field differences by call")
             + " · " + link("replay/topics.json", "By topic")
             + " · " + link("replay/checks.json", "Totals")
+            + " · " + link("replay/port-inspection.jsonl", "Complete inputs and outputs for inspection")
             + "</p><p>Finite floating-point component differences include the maximum absolute "
             "difference and the maximum difference scaled by the larger magnitude or one, whichever "
             "is greater. The 1e-5 marker helps locate cases for inspection. All byte differences "
