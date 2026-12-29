@@ -5,7 +5,7 @@ from itertools import permutations
 from pathlib import Path
 
 from numpy_tests import BASELINE, Results, left_out
-from compare_ports import matches_reference, passes
+from compare_ports import matches_reference, passes, references
 from verify_results import RESULT, SLUG, TEMP, api, dump, fetch, tsv
 
 
@@ -33,6 +33,7 @@ def environments(n, rev):
     live = load("numpy-reference", "reference.json.xz")
     previous = load("previous-outcomes", "numpy-tests.json")
     port = load("numpy-outcomes", "numpy-tests.json")
+    assert not references(port, live, stored)
     for r in (live, previous, port):
         print(n, r.about, len(passes(r)), len(r.files))
     keys = ["Stored wheel", "Host wheel", "Previous port", "Port"]
@@ -122,4 +123,4 @@ if __name__ == "__main__":
     interrupt()
     for run, rev in ((52433479784, "b445752"), (52437217549, "0572c3d"), (52440181394, "83823cb")):
         environments(run, rev)
-    partial(52440184634, "83823cb")
+    print("Checked all three pairs against both baselines")

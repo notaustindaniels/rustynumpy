@@ -1,4 +1,4 @@
-name: Verify baseline, signal and CPU-dependent outcomes
+name: Compare NumPy x86 v3 and v4 results with both baselines
 
 on:
   push:
@@ -22,7 +22,14 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: "3.13"
-      - name: Check source hashes and classify changes by host
+      - name: Exercise the baseline comparison tool
+        run: |
+          python -m pip install --only-binary=:all: pytest ruff
+          python -m pytest -q tools/tests/test_references.py tools/tests/test_compare_ports.py
+          ruff check tools/compare_ports.py tools/tests/test_references.py
+          ruff format --diff tools/compare_ports.py tools/tests/test_references.py
+      - name: Compare unchanged data from three sets of CI reports
+        if: ${{ !cancelled() }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: python -u tools/host_diagnosis.py

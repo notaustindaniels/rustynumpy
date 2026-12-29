@@ -3,6 +3,7 @@
 For strict pairwise verification use numpy_tests.py compare --preserve-passes.
 This additional comparison reports every changed pass, including changes in
 collection and markers when the old port had the wrong long double ABI.
+Use references in Linux CI to check both a stored and a live NumPy wheel.
 """
 
 import argparse
@@ -11,7 +12,7 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-from numpy_tests import Results, Suite
+from numpy_tests import BASELINE, Results, Suite, left_out
 
 
 def measure(options):
@@ -77,6 +78,66 @@ def passes(report):
     }
 
 
+def references(after, reference, stored):
+    """Check two wheel baselines without changing test selection on either side.
+
+    Keep the committed pass set, including XPASS, and add every pass seen on
+    this host (including f2py). The historical wheel may have more CPU features.
+    A shared skip must include the exact reason and the complete list of IDs.
+    """
+    if (
+        not after.about["rustynumpy version"]
+        or reference.about["rustynumpy version"]
+        or stored.about["rustynumpy version"]
+    ):
+        raise ValueError("Expected a port and two NumPy wheels")
+    for key in ("platform", "numpy version"):
+        if not after.about[key] == reference.about[key] == stored.about[key]:
+            raise ValueError(f"Cannot compare different {key} values")
+    for key in ("python version", "cpu features"):
+        if after.about[key] != reference.about[key]:
+            raise ValueError(f"Different host {key} values")
+    current, wheel, saved = map(passes, (after, reference, stored))
+    if not current or not wheel or not saved:
+        raise ValueError("Empty test results")
+    if after.files.keys() != reference.files.keys():
+        raise ValueError("Port and wheel ran different test files")
+
+    absent = set(stored.about["cpu features"]) - set(reference.about["cpu features"])
+    shared = 0
+    required = wheel | saved
+    unexpected = {
+        (file, test)
+        for baseline in (reference, stored)
+        for file, test, _ in baseline.new_failures(after)
+    }
+    failed = 0
+    omitted = 0
+    for file, test in sorted((required - current) | unexpected):
+        actual = after.outcome(file, test)
+        if left_out(file, test):
+            omitted += 1
+        elif (
+            absent
+            and actual.kind == "skipped"
+            and matches_reference(file, test, after, reference)
+        ):
+            print(f"{file}::{test} skipped on both builds here: {actual.message}")
+            shared += 1
+        else:
+            print(f"REGRESSION {file}::{test} {actual.kind} {actual.message or ''}")
+            failed += 1
+    print(
+        f"{len(saved)} stored and {len(wheel)} same-host passes including XPASS, "
+        f"{len(required & current)} of {len(required)} distinct passes preserved"
+    )
+    print(
+        f"{omitted} documented omissions, {shared} identical host skips, "
+        f"{failed} regressions"
+    )
+    return bool(failed)
+
+
 def compare(before, after, reference):
     if [r.about["package"] for r in (before, after, reference)] != [
         "rustynumpy",
@@ -128,9 +189,21 @@ def main():
     )
     for key in ("before", "after", "reference"):
         check.add_argument(key, type=Path)
+    refs = modes.add_parser(
+        "references", help="check a full run against live and stored NumPy wheels"
+    )
+    refs.add_argument("after", type=Path)
+    refs.add_argument("reference", type=Path)
+    refs.add_argument("--stored", type=Path, default=BASELINE)
     args = parser.parse_args()
     if args.action == "measure":
         return measure(args)
+    if args.action == "references":
+        return references(
+            Results.load(args.after),
+            Results.load(args.reference),
+            Results.load(args.stored),
+        )
     return compare(
         *(Results.load(path) for path in (args.before, args.after, args.reference))
     )
