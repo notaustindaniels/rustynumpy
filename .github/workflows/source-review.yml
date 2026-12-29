@@ -15,7 +15,7 @@ jobs:
     timeout-minutes: 12
     env:
       BASE: 1273f1a448c8f77af3f7a08fefbd3f909f27940b
-      SOURCE: bd11d605468f323c4c9dafca05172acb6e071319
+      SOURCE: 8f1d70eb198bddba016c963f0c34b33fb763ca30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -31,7 +31,34 @@ jobs:
           git merge-base --is-ancestor "$BASE" HEAD
           git diff --name-status "$BASE" HEAD > "$RUNNER_TEMP/review/paths.tsv"
           git diff --shortstat "$BASE" HEAD
-          git diff --check "$BASE" HEAD
+      - name: Check the source of each whitespace diagnostic
+        run: |
+          python tools/vendor_numpy.py --check
+          python tools/vendor_numpy.py --package numpy --output build/numpy
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          import re
+          import subprocess
+          report = subprocess.run(["git", "diff", "--check", os.environ["BASE"], "HEAD"],
+                                  capture_output=True, text=True)
+          assert report.returncode in (0, 2) and not report.stderr
+          print(report.stdout)
+          root = Path(os.environ["RUNNER_TEMP"]) / "review"
+          (root / "whitespace.txt").write_text(report.stdout)
+          upstream = Path("third_party/numpy-2.5.3/numpy")
+          for line in report.stdout.splitlines():
+              if line.startswith("+"):
+                  continue
+              m = re.fullmatch(r"python/rustynumpy/([^:]+):(\d+): (new blank line at EOF|trailing whitespace)\.", line)
+              assert m, line
+              path, index = m[1], int(m[2]) - 1
+              original = (upstream / path).read_bytes()
+              assert original == (Path("build/numpy") / path).read_bytes()
+              local = (Path("python/rustynumpy") / path).read_bytes()
+              assert local.splitlines(keepends=True)[index] == original.splitlines(keepends=True)[index]
+              print("Matches original NumPy bytes", path, index + 1)
+          PY
       - name: Inspect the runtime for signal handling
         if: ${{ !cancelled() }}
         run: |
