@@ -13,6 +13,10 @@ on:
         type: choice
         options: [all, scipy, pandas, matplotlib]
         default: all
+      extended:
+        description: Include the optional engines and converters for each package
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -48,6 +52,13 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -y --no-install-recommends libgl1 libegl1 libdbus-1-3 libxkbcommon0
+      - name: Install vector graphics converters for the extended comparison
+        if: inputs.extended && matrix.package == 'matplotlib' && runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends ghostscript inkscape libcairo2
+          inkscape --version
+          gs --version
       - name: Create two clean environments with CPython 3.13.18
         run: |
           unset PYTHONPATH RUSTYNUMPY_PYTHON
@@ -76,15 +87,25 @@ jobs:
           "$site/.dev-bin/f2py" -v
       - name: Resolve exactly the same requirements with pip
         id: install
+        env:
+          EXTENDED: ${{ inputs.extended }}
         run: |
           unset PYTHONPATH
           mkdir build/reports
+          formats=(--only-binary=:all:)
+          if [[ "$RUNNER_OS-$RUNNER_ARCH" == Linux-ARM64 && "$SUITE" == scipy ]]; then
+            # Only the ASV test helper lacks a wheel on Linux Arm.
+            formats+=(--no-binary=asv)
+          fi
           for env in reference port; do
             exe="build/$env/bin/python"
             "$exe" -m pip install --only-binary=:all: -r tests/capi/requirements.txt
             if [[ "$SUITE" == pandas ]]; then
               "$exe" -m pip install --only-binary=:all: -r tests/capi/pandas-requirements.txt
               "$exe" -I -c 'from qtpy.QtWidgets import QApplication; app = QApplication([]); assert app.clipboard() is not None'
+            fi
+            if [[ "$EXTENDED" == true ]]; then
+              "$exe" -m pip install "${formats[@]}" -r "tests/capi/extra/$SUITE.txt"
             fi
             "$exe" -m pip check
             "$exe" tools/downstream_data.py --cache build/fixtures

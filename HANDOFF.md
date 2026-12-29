@@ -171,7 +171,9 @@ installs each runtime in a fresh virtual environment. It uses the
 `--installed` mode of the [same tool](tools/downstream_tests.py)
 with Python's isolated mode and pytest's package discovery. This
 checks the entire installation without a path override or a copy of
-the NumPy wheel on the port side.
+the NumPy wheel on the port side. Both downstream workflows accept
+`extended` to include extra engines such as PyArrow, Numba and NumExpr.
+Keep their outcomes separate from the base installation.
 
 [Recorded calls](.github/workflows/replay.yml) compares the pinned corpus on
 Linux x86-64. Its one-day artifact includes each driver log and the new outputs.

@@ -311,9 +311,15 @@ test selection and markers in effect.
 
 ## More optional dependencies
 
-A second comparison can exercise additional features. Use `extended` in
-the workflow or install the [extra dependencies](../tests/capi/extra)
-for one suite into a fresh copy of its environment before separating NumPy.
+To test additional features, set `extended` in either
+[Downstream comparisons](../.github/workflows/downstream.yml) or
+[Isolated site-packages comparison](../.github/workflows/installed.yml).
+The second workflow installs the same extra packages in each environment
+after installing NumPy or its Rust replacement. The two installations
+must still agree on the versions of every distribution.
+
+For manual comparisons install the [extra dependencies](../tests/capi/extra)
+for one suite per environment. Use the command below for pandas.
 
 ```sh
 python -m pip install --only-binary=:all: -r tests/capi/extra/pandas.txt
