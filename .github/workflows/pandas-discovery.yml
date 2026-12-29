@@ -1,0 +1,56 @@
+name: Compare pytest discovery on the stock pandas wheel
+
+on:
+  push:
+    branches: [capi/verification]
+    paths:
+      - tools/pandas_discovery.py
+      - .github/workflows/pandas-discovery.yml
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      PYTHONHASHSEED: "0"
+      QT_QPA_PLATFORM: offscreen
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+      NUMEXPR_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          path: diagnostic
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: 83823cb583c319022ec2261d92a2ae2b9e4c8af5
+          path: code
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.13"
+      - name: Read both original pairs before running controls
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python -u diagnostic/tools/pandas_discovery.py original
+      - name: Install only original wheels for the control
+        run: |
+          python -m venv wheel
+          wheel/bin/python -m pip install --only-binary=:all: -r code/tests/capi/requirements.txt -r code/tests/capi/pandas-requirements.txt
+      - name: Exercise all tests in the same file under both import and discovery modes
+        run: |
+          unset PYTHONPATH PYTEST_ADDOPTS PYTEST_PLUGINS MPLBACKEND
+          wheel/bin/python -I -u diagnostic/tools/pandas_discovery.py run
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ !cancelled() }}
+        with:
+          name: pandas-discovery
+          path: ${{ runner.temp }}/evidence
+          retention-days: 7
+          if-no-files-found: error
