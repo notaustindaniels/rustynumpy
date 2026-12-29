@@ -1,0 +1,70 @@
+name: Check the C interface source and workflow changes
+
+on:
+  push:
+    branches: [capi/verification]
+    paths:
+      - .github/workflows/source-review.yml
+
+permissions:
+  contents: read
+
+jobs:
+  review:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      BASE: 1273f1a448c8f77af3f7a08fefbd3f909f27940b
+      SOURCE: bd11d605468f323c4c9dafca05172acb6e071319
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: ${{ env.SOURCE }}
+          fetch-depth: 225
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.13"
+      - name: Check ancestry and the complete set of changed files
+        run: |
+          mkdir "$RUNNER_TEMP/review"
+          git merge-base --is-ancestor "$BASE" HEAD
+          git diff --name-status "$BASE" HEAD > "$RUNNER_TEMP/review/paths.tsv"
+          git diff --shortstat "$BASE" HEAD
+          git diff --check "$BASE" HEAD
+      - name: Inspect the runtime for signal handling
+        if: ${{ !cancelled() }}
+        run: |
+          git grep -nEi 'PyOS_setsig|SIGINT|SIGUSR1|set_wakeup_fd|sigaction|PyErr_CheckSignals|libc::signal|signal\.signal\(' -- crates python tools/vendor_numpy.py > "$RUNNER_TEMP/review/signals.txt" || test "$?" = 1
+          cat "$RUNNER_TEMP/review/signals.txt"
+      - name: Inspect test changes, including skips and expected failures
+        if: ${{ !cancelled() }}
+        run: |
+          git diff --unified=0 "$BASE" -- tests 'crates/*/tests' tools | awk '
+            /^diff --git/ {file=$NF}
+            /^\+[^+]/ && /pytest\.(skip|xfail)|mark\.(skip|xfail)|#\[ignore\]|@unittest.skip|--deselect|--ignore|filterwarnings|skipif|left_out\(/ {print file,substr($0,2)}
+          ' | tee "$RUNNER_TEMP/review/markers.txt"
+          git diff --numstat "$BASE" -- tests 'crates/*/tests' | tee "$RUNNER_TEMP/review/tests.tsv"
+      - name: Confirm that workflows build and test without release commands
+        if: ${{ !cancelled() }}
+        run: |
+          git diff --exit-code "$BASE" HEAD -- .github/workflows/release.yml
+          if git grep -nEi '(id-token|contents|packages): write|cargo[[:space:]]+publish|twine[[:space:]]+upload|gh[[:space:]]+release|pypa/gh-action-pypi-publish|maturin[[:space:]]+(publish|upload)|actions/create-release' -- .github tools; then
+            exit 1
+          fi
+          git ls-files '.github/workflows/*' | tee "$RUNNER_TEMP/review/workflows.txt"
+          go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 .github/workflows/*.yml
+      - name: Recheck the test runners and native comparison scripts
+        if: ${{ !cancelled() }}
+        run: |
+          python -m pip install --only-binary=:all: ruff pytest
+          python -m pytest -q tools/tests/test_report.py tools/tests/test_downstream.py tools/tests/test_replay.py
+          ruff check tools/tests/test_report.py tests/capi/interop.py tools/downstream_tests.py
+          ruff format --check tools/tests/test_report.py tests/capi/interop.py tools/downstream_tests.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ !cancelled() }}
+        with:
+          name: source-review
+          path: ${{ runner.temp }}/review
+          retention-days: 7
+          if-no-files-found: error
