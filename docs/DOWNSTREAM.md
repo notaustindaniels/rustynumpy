@@ -2,24 +2,31 @@
 
 ## Measured compatibility
 
-The first full comparison with no lost passes used the Rust core at
-[`31c6fa2`](https://github.com/notaustindaniels/rustynumpy/tree/31c6fa2)
-on CPython 3.13.18. Each row counts tests that passed on NumPy 2.5.3 and
-on the build of rustynumpy named `numpy`. A pass includes an unexpected
-success (XPASS). Each pytest group completed in a single attempt.
+These runs tested the Rust code at
+[`fb274c2`](https://github.com/notaustindaniels/rustynumpy/tree/fb274c2)
+against the NumPy 2.5.3 wheel in isolated workers. Each row uses the
+same CPython 3.13 interpreter, unmodified PyPI wheels and dependencies
+on both sides. Each count includes ordinary passes and unexpected
+successes (XPASS). The last column counts all changes including skips,
+missing tests and expected failures. Every group finished on its first
+attempt. The [additional hosted Mac checks](#additional-hosted-mac-comparisons)
+include two cases that did change outcome.
 
-| Runner | SciPy 1.18.1 | pandas 3.1.2 | matplotlib 3.11.2 | Lost passes |
+| Host | SciPy 1.18.1 | pandas 3.1.2 | matplotlib 3.11.2 | Changed outcomes |
 | --- | ---: | ---: | ---: | ---: |
-| [macOS, Apple Silicon](https://github.com/notaustindaniels/rustynumpy/actions/runs/52193513987) | 87,935 | 203,075 | 8,862 | 0 |
-| [Linux x86-64](https://github.com/notaustindaniels/rustynumpy/actions/runs/52193518615) | 87,979 | 202,015 | 8,836 | 0 |
-| [Linux Arm64](https://github.com/notaustindaniels/rustynumpy/actions/runs/52193733167) with the [Qt fixture for pandas](https://github.com/notaustindaniels/rustynumpy/actions/runs/52194631293) | 87,967 | 202,015 | 8,836 | 0 |
+| Local Apple M1 | 87,938 | 203,075 | 9,462 | 0 |
+| [Linux x86-64](https://github.com/notaustindaniels/rustynumpy/actions/runs/52227967633) | 87,979 | 202,015 | 8,836 | 0 |
+| [Linux Arm64](https://github.com/notaustindaniels/rustynumpy/actions/runs/52227970971) | 87,967 | 202,015 | 8,836 | 0 |
+| [Linux x86-64, extra dependencies](https://github.com/notaustindaniels/rustynumpy/actions/runs/52227981717) | 88,049 | 248,647 | 9,915 | 0 |
+| [Linux Arm64, extra dependencies](https://github.com/notaustindaniels/rustynumpy/actions/runs/52227984543) | 88,037 | 248,647 | 9,915 | 0 |
 
-All outcomes agreed, including skips and expected failures chosen by
-the packages themselves. On Apple Silicon the same three SciPy tests
-failed with both implementations. They were `TestEig.test_singular` and
-`test_singular` for the two RBFInterpolator neighbors classes. On Linux
-Arm64 the first pandas run failed to load Qt on **both** sides. Installing
-the missing system runtime let the full suite run.
+The three standard runs had no ordinary failures on either build.
+With [extra dependencies](#more-optional-dependencies), one pandas
+NumExpr warning test and 11 matplotlib WebSocket tests failed on both
+builds on both Linux hosts. The optional engines and backends also
+enabled thousands of additional tests. An
+[extended Linux SciPy run in one session](https://github.com/notaustindaniels/rustynumpy/actions/runs/52229192486)
+matched all 88,049 passes from the grouped Linux x86-64 run.
 
 On x86-64, one SciPy `test_numerical_stability_pi` case had a different
 automatically formatted ID. The same `logspace` element was
@@ -29,6 +36,59 @@ The runner preserves both IDs and hexadecimal values in `differences.json`.
 It pairs only a unique, single binary64 parameter with the same function,
 name, type and index when both cases pass. A failure or a skip cannot match
 this way.
+
+### Additional hosted Mac comparisons
+
+Keep these results separate from the local M1. The GitHub runners used
+macOS 26.7.3 and CPython 3.13.17. This Mac used macOS 26.2 and CPython
+3.13.18. A change from XPASS to XFAIL counts as a lost pass. An XFAIL
+that turns into an XPASS also fails the comparison.
+
+* The [standard grouped run](https://github.com/notaustindaniels/rustynumpy/actions/runs/52227950826)
+  lost a matplotlib XPASS. The [extended grouped run](https://github.com/notaustindaniels/rustynumpy/actions/runs/52227946996)
+  lost that XPASS and a SciPy XPASS. The 3 ordinary SciPy failures,
+  and in the extended run one pandas and 11 matplotlib failures, were
+  shared by both implementations.
+* With the updated comparison tool and unchanged Rust code, the
+  [standard grouped run](https://github.com/notaustindaniels/rustynumpy/actions/runs/52231666656)
+  matched at 87,935 SciPy, 203,075 pandas and 8,861 matplotlib passes.
+  The [extended run](https://github.com/notaustindaniels/rustynumpy/actions/runs/52230473659)
+  still lost the SciPy XPASS. The two implementations matched at
+  249,857 pandas and 8,865 matplotlib passes.
+
+**SciPy.** In [four paired runs of scipy.signal](https://github.com/notaustindaniels/rustynumpy/actions/runs/52231997079)
+with extra dependencies, every pair lost the XPASS in
+`TestSepfir2d.test_sepfir2d_strided_3[numpy-float]`, even when the
+port ran first. The [test](https://github.com/scipy/scipy/blob/v1.18.1/scipy/signal/tests/test_bsplines.py#L339-L364)
+marks this case as flaky. It gives a seven-tap filter a five-column
+image. SciPy's [C++ wrapper](https://github.com/scipy/scipy/blob/v1.18.1/scipy/signal/_splinemodule.cc#L95)
+documents a length assumption violated by this input.
+
+The [kernel](https://github.com/scipy/scipy/blob/v1.18.1/scipy/signal/_splinemodule.h#L272)
+visits columns 4, 4, 3, 2, 1, 0 and −1 for output column 2. On the
+first row, −1 is outside the image. Substituting a symbolic value
+`p` at that position changes the two outputs from 91 and 126 to
+`91 + 8p` and `126 + 4p`. The recorded values 110.05975145422514
+and 135.52987572711257 have exactly that relationship. No value outside
+an array is guaranteed by the NumPy ABI. The 840 separate C conversion
+checks agreed, including the dtype, strides, bytes and shared storage.
+The [standard](https://github.com/notaustindaniels/rustynumpy/actions/runs/52229189571)
+and [extended](https://github.com/notaustindaniels/rustynumpy/actions/runs/52229186093)
+complete SciPy sessions each produced XPASS on both sides.
+
+**Matplotlib.** In [four paired runs of matplotlib.tests](https://github.com/notaustindaniels/rustynumpy/actions/runs/52232000412),
+the native macOS backend's `test_other_signal_before_sigint` with
+`show` produced both XFAIL and XPASS on each build. Pairs one and
+three lost the XPASS. Both sides had XFAIL in pair two and XPASS
+in pair four. An [earlier run](https://github.com/notaustindaniels/rustynumpy/actions/runs/52211833810)
+had the reverse difference. The [test](https://github.com/matplotlib/matplotlib/blob/v3.11.2/lib/matplotlib/tests/test_backends_interactive.py#L785-L814)
+marks this backend as expected to fail. In the recorded timeouts the child
+had already drawn the plot and responded to SIGUSR1. The parent then sent
+SIGINT and timed out waiting for the process to exit. The
+[standard](https://github.com/notaustindaniels/rustynumpy/actions/runs/52231671260)
+and [extended](https://github.com/notaustindaniels/rustynumpy/actions/runs/52230416856)
+complete matplotlib sessions agreed. Keep the original tests and
+all failed comparisons.
 
 ## Try the three packages without a NumPy wheel
 
@@ -225,6 +285,10 @@ and `npymath.lib`. Do not mix two runtimes' arrays, dtypes or capsules.
 ## Reading the results
 
 By default each component runs in a separate process in a temporary working directory.
+A full run first checks the package's wheel manifest independently of
+the test directory search. Every recorded `test_*.py` or `*_test.py` file
+must be covered by exactly one target, including the toolkit tests outside
+matplotlib's main directory. This detects omissions shared by both sides.
 The runner records pytest node IDs, outcomes and a short reason for failures
 and skips under `build/downstream/{reference,port}`. The logs contain tracebacks.
 On a fatal signal it records a crash at the active test and starts a fresh

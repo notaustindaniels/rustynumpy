@@ -323,3 +323,62 @@ def test_repeat_pairs_preserves_each_comparison(
     latest.write_text(json.dumps(report))
     with pytest.raises(SystemExit, match="Changed environment, targets or build"):
         runner.compare_trials(tmp_path, ["pkg"], 2)
+
+
+def test_wheel_targets_include_separate_namespace_and_top_level_files(
+    tmp_path, monkeypatch
+):
+    info = tmp_path / "example-1.dist-info"
+    info.mkdir()
+    record = info / "RECORD"
+    record.write_text(
+        "example/tests/test_base.py,,\n"
+        "example/tests/sub/extra_test.py,,\n"
+        "example/tests/conftest.py,,\n"
+        "example/test_data/helpers.py,,\n"
+        "example/test_main.py,,\n"
+        "toolkits/other/tests/test_shapes.py,,\n"
+    )
+    for entry in record.read_text().splitlines():
+        module = tmp_path / entry.split(",")[0]
+        module.parent.mkdir(parents=True, exist_ok=True)
+        module.touch()
+    (tmp_path / "example/core.py").touch()
+    monkeypatch.setattr(
+        runner.importlib.metadata,
+        "distribution",
+        lambda name: importlib.metadata.PathDistribution(info),
+    )
+    groups = {"example": (tmp_path, ["example/tests", "example/test_main.py"])}
+    with pytest.raises(RuntimeError, match="test_shapes.py covered by 0 targets"):
+        runner.check_wheel_targets("example", groups)
+    groups["toolkits.other.tests"] = tmp_path, ["toolkits/other/tests"]
+    assert runner.check_wheel_targets("example", groups) == 4
+    groups["nested"] = tmp_path, ["example/tests/sub"]
+    with pytest.raises(RuntimeError, match="extra_test.py covered by 2 targets"):
+        runner.check_wheel_targets("example", groups)
+    record.write_text("example/core.py,,\n")
+    with pytest.raises(RuntimeError, match="No pytest test modules"):
+        runner.check_wheel_targets("example", groups)
+
+
+def test_missing_wheel_module_fails_integrity_check(tmp_path, monkeypatch):
+    info = tmp_path / "example-1.dist-info"
+    info.mkdir()
+    module = tmp_path / "present.py"
+    module.write_bytes(b"original")
+    digest = (
+        base64.urlsafe_b64encode(hashlib.sha256(module.read_bytes()).digest())
+        .decode()
+        .rstrip("=")
+    )
+    (info / "RECORD").write_text(
+        f"present.py,sha256={digest},8\n"
+        f'"tests/test_missing,quoted.py",sha256={digest},8\n'
+    )
+    dist = importlib.metadata.PathDistribution(info)
+    monkeypatch.setattr(runner.importlib.metadata, "distribution", lambda name: dist)
+    with pytest.raises(
+        RuntimeError, match="Missing example wheel file: .*test_missing,quoted"
+    ):
+        runner.wheel_code("example")

@@ -27,10 +27,12 @@ signal. The crash itself is always a result.
 import argparse
 import base64
 import collections
+import csv
 import hashlib
 import importlib.machinery
 import importlib.metadata
 import importlib.util
+import io
 import json
 import math
 import os
@@ -193,26 +195,67 @@ def implementation_hash(directory):
     return checksum.hexdigest()
 
 
+def wheel_records(package):
+    # Distribution.files omits missing entries on some Python versions.
+    # A missing test file must fail even when it is absent from both runs.
+    dist = importlib.metadata.distribution(package)
+    manifest = dist.read_text("RECORD")
+    if not manifest:
+        raise RuntimeError(f"Install the {package} wheel with its RECORD file")
+    for relative, digest, _size in csv.reader(io.StringIO(manifest, newline="")):
+        yield Path(relative), Path(dist.locate_file(relative)), digest
+
+
 def wheel_code(package):
     """Check the installed Python code, tests and native libraries against RECORD."""
-    dist = importlib.metadata.distribution(package)
     checksum = hashlib.sha256()
     count = 0
     extensions = {".py", ".pyd", ".so", ".dll", ".dylib"}
-    for entry in sorted(dist.files or ()):
+    for entry, path, expected in sorted(wheel_records(package)):
         if entry.suffix not in extensions and ".so." not in entry.name:
             continue
-        if not entry.hash or entry.hash.mode != "sha256":
+        algorithm, _, value = expected.partition("=")
+        if algorithm != "sha256" or not value:
             raise RuntimeError(f"No wheel SHA-256 for {package} file {entry}")
-        with entry.locate().open("rb") as source:
+        if not path.is_file():
+            raise RuntimeError(f"Missing {package} wheel file: {entry}")
+        with path.open("rb") as source:
             digest = hashlib.file_digest(source, "sha256").digest()
-        if base64.urlsafe_b64encode(digest).rstrip(b"=") != entry.hash.value.encode():
+        if base64.urlsafe_b64encode(digest).rstrip(b"=") != value.encode():
             raise RuntimeError(f"Modified {package} wheel file: {entry}")
         checksum.update(entry.as_posix().encode() + b"\0" + digest)
         count += 1
     if not count:
-        raise RuntimeError(f"Install the {package} wheel with its RECORD file")
+        raise RuntimeError(f"No code in {package} wheel RECORD")
     return {"files": count, "sha256": checksum.hexdigest()}
+
+
+def check_wheel_targets(package, components):
+    """Independently check the selection against the wheel's RECORD.
+
+    Equal outcome files alone cannot detect a test tree omitted on both
+    sides. Check the two default pytest file patterns, including tests in
+    separately installed namespace directories such as mpl_toolkits.
+    """
+    targets = collections.Counter(
+        (site / target).resolve()
+        for site, paths in components.values()
+        for target in paths
+    )
+    count = 0
+    for entry, path, _ in wheel_records(package):
+        if not (entry.match("test_*.py") or entry.match("*_test.py")):
+            continue
+        path = path.resolve()
+        matches = targets[path] + sum(targets[parent] for parent in path.parents)
+        if matches != 1:
+            raise RuntimeError(
+                f"{package} wheel test module {entry} covered by {matches} targets"
+            )
+        count += 1
+    if not count:
+        raise RuntimeError(f"No pytest test modules in {package} wheel RECORD")
+    return count
 
 
 def check_isolation(root, paths):
@@ -725,11 +768,13 @@ def main():
     packages = args.packages or PACKAGES
     if not set(packages) <= set(PACKAGES):
         parser.error(f"supported packages: {', '.join(PACKAGES)}")
-    groups = dict(
-        pair
-        for pkg in packages
-        for pair in test_groups(pkg, single_session=args.single_session)
-    )
+    groups = {}
+    for pkg in packages:
+        components = dict(test_groups(pkg, single_session=args.single_session))
+        if not args.group and not args.list and args.action == "run":
+            count = check_wheel_targets(pkg, components)
+            print(f"{pkg}: {count} wheel test modules covered exactly once", flush=True)
+        groups.update(components)
     if args.group:
         if missing := set(args.group) - groups.keys():
             parser.error(f"unknown groups: {sorted(missing)}")
