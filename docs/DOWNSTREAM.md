@@ -92,6 +92,27 @@ The [standard](https://github.com/notaustindaniels/rustynumpy/actions/runs/52229
 and [extended](https://github.com/notaustindaniels/rustynumpy/actions/runs/52229186093)
 complete SciPy sessions each produced XPASS on both sides.
 
+A [same-host comparison on the current Rust build](https://github.com/notaustindaniels/rustynumpy/actions/runs/52451933193/job/162259907577)
+took two independent NumPy installations and the port through three
+different orders. Each installation ran first, second and third.
+Each session covered all 15,907 `scipy.signal` cases. With standard
+dependencies all nine sessions agreed. With the optional SciPy
+dependencies only the oversized filter with `numpy-float` changed.
+Both NumPy installations had XPASS in all three orders. The port
+had XFAIL in all three. Both implementations passed 15,893 ordinary
+tests. Including XPASS, NumPy passed 15,897 and the port 15,896.
+The isolated extended comparison fails. A passing whole-package run
+does not erase this result.
+
+The [compiled conversion checks](https://github.com/notaustindaniels/rustynumpy/actions/runs/52440209086/job/162221143452)
+compare the public array metadata, aliasing and every logical element
+of the image and filter views. The [joint test](#using-the-packages-together)
+checks 18 in-bounds convolutions against independent sums, including
+a seven-tap filter on seven columns. The port uses the same small-block
+cache sizes and CPython raw allocation API as NumPy. The ABI makes no
+promise about the bytes before an array. The port leaves the allocation
+bounds and SciPy's code and test markers unchanged.
+
 **Matplotlib.** In [four paired runs of matplotlib.tests](https://github.com/notaustindaniels/rustynumpy/actions/runs/52232000412),
 the native macOS backend's `test_other_signal_before_sigint` with
 `show` produced both XFAIL and XPASS on each build. Pairs one and

@@ -57,6 +57,21 @@ preserves both results. The [complete matplotlib control](https://github.com/not
 runs the full suite in three separate installs on a hosted Mac,
 rotating two NumPy wheels and the current port through each position.
 
+**Current Mac finding.** [All 15,907 SciPy signal outcomes](https://github.com/notaustindaniels/rustynumpy/actions/runs/52451933193)
+matched across two NumPy installs and the current port in all three
+orders with standard dependencies. The extended isolated component
+lost one XPASS in every order. The [oversized filter](docs/DOWNSTREAM.md#additional-hosted-mac-comparisons)
+can access data outside the image. Keep this comparison red and the
+upstream test unchanged. The [native conversions and in-bounds controls](https://github.com/notaustindaniels/rustynumpy/actions/runs/52440209086/job/162221143452)
+passed. The [strided magnitude and least-squares probe](https://github.com/notaustindaniels/rustynumpy/actions/runs/52439461921)
+also passed on Apple Silicon, Linux Arm64 and Linux x86-64.
+
+The [standard clean installs](https://github.com/notaustindaniels/rustynumpy/actions/runs/52437224482)
+on `0572c3d` matched 897,564 passes. In this pair the matplotlib
+native signal case was XFAIL for both implementations. All three
+[extended package sessions](https://github.com/notaustindaniels/rustynumpy/actions/runs/52437881181)
+also agreed on a hosted Mac with the same Rust code.
+
 **Compiled wheels.** With the Rust implementation at `fb274c2` installed as
 `numpy`, unmodified SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2 matched
 the NumPy 2.5.3 wheel on this M1 (300,475 passes), Linux x86-64 (298,830)
