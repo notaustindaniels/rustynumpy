@@ -1,11 +1,18 @@
 name: Isolated site-packages comparison
 
 on:
-  push:
-    branches: [capi/verification]
-    paths:
-      - tools/installed_suite.py
-      - .github/workflows/installed.yml
+  workflow_dispatch:
+    inputs:
+      system:
+        description: Standard public runner
+        type: choice
+        options: [all, ubuntu-24.04, ubuntu-24.04-arm, macos-latest]
+        default: all
+      package:
+        description: Installed package to compare
+        type: choice
+        options: [all, scipy, pandas, matplotlib]
+        default: all
 
 permissions:
   contents: read
@@ -19,8 +26,8 @@ jobs:
       fail-fast: false
       max-parallel: 6
       matrix:
-        system: [ubuntu-24.04, ubuntu-24.04-arm, macos-latest]
-        package: [scipy, pandas, matplotlib]
+        system: ${{ fromJSON(inputs.system == 'all' && '["ubuntu-24.04","ubuntu-24.04-arm","macos-latest"]' || format('["{0}"]', inputs.system)) }}
+        package: ${{ fromJSON(inputs.package == 'all' && '["scipy","pandas","matplotlib"]' || format('["{0}"]', inputs.package)) }}
     env:
       SUITE: ${{ matrix.package }}
       QT_QPA_PLATFORM: offscreen
@@ -102,13 +109,14 @@ jobs:
               export MPLCONFIGDIR="$work/mpl" XDG_CACHE_HOME="$work/cache" XDG_CONFIG_HOME="$work/config"
               export HYPOTHESIS_STORAGE_DIRECTORY="$work/hypothesis"
               mkdir -p "$HOME" "$TMPDIR" "$MPLCONFIGDIR" "$XDG_CACHE_HOME" "$XDG_CONFIG_HOME" "$HYPOTHESIS_STORAGE_DIRECTORY"
-              python -I -B -X faulthandler -u "$GITHUB_WORKSPACE/tools/installed_suite.py" "$env" "$SUITE" "$out" 2>&1 | tee "$out/$env.log"
+              python -I -B -X faulthandler -u "$GITHUB_WORKSPACE/tools/downstream_tests.py" run "$SUITE" \
+                --installed --which "$env" --output "$out" 2>&1 | tee "$out/$env.log"
             )
           done
         shell: bash
       - name: Check every outcome against the original wheel
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: build/reference/bin/python -I tools/installed_suite.py compare "$SUITE" build/reports
+        run: build/reference/bin/python -I tools/downstream_tests.py compare "$SUITE" --installed --output build/reports
       - name: Preserve the original outcomes even on failure
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
