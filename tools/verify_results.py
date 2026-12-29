@@ -603,6 +603,10 @@ def validate():
                 dump(f"control/{n}/trials.json", groups)
         if workflow == "replay":
             replay(desc, files)
+            subprocess.run(
+                [sys.executable, "-I", SOURCE / "tools/inspect_residuals.py"],
+                env={k: v for k, v in os.environ.items() if k != "GH_TOKEN"}, check=True,
+            )
         dump("workflows.json", runs)
     return records, runs
 
@@ -794,6 +798,13 @@ successes (XPASS). A changed skip or expected failure also counts as a differenc
             "difference and the maximum difference scaled by the larger magnitude or one, whichever "
             "is greater. The 1e-5 marker helps locate cases for inspection. All byte differences "
             "still count, including changes to the sign of zero.</p>")
+        add("<p>" + link("replay/residuals.tsv", "Matrix checks in extended precision")
+            + " compare how closely each returned answer satisfies its defining equations. "
+            "We measured reconstruction and orthogonality errors for SVD, eigenvector equation "
+            "errors, scaled characteristic determinants for eigenvalues alone and scaled backward "
+            "errors for linear systems. See "
+            + link(f"{BASE}/blob/{os.environ['GITHUB_SHA']}/tools/inspect_residuals.py", "the formulas")
+            + ". These diagnostics never change an outcome.</p>")
     add('<h2>Workflow outcomes</h2><p>The verification job checks the evidence. '
         'Its own status is independent of these results. The two NumPy-only control runs also '
         'had separate tooling jobs. Their original failures remain in the log. See '

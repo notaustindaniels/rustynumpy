@@ -9,6 +9,7 @@ on:
       - tools/verification.json
       - tools/collection_details.py
       - tools/describe_replay.py
+      - tools/inspect_residuals.py
 
 permissions:
   actions: read
@@ -83,6 +84,8 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
+      - name: Install the reference wheel for extended-precision residual calculations
+        run: python -m pip install --only-binary=:all: numpy==2.5.3
       - name: Fetch the measured source trees and pinned recording corpus
         run: |
           git fetch --no-tags --depth=240 origin capi/compatibility capi/verification main
