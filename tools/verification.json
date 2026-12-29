@@ -201,17 +201,10 @@
   },
   "runs": [
     {
-      "id": 52539131923,
+      "id": 52540427678,
       "revision": "dff3091",
-      "label": "Package builds and tests",
-      "workflow": "release"
-    },
-    {
-      "id": 52540447627,
-      "revision": "78e569f3680439c7c20e2f9a960a4ea116051105",
-      "label": "Installed wheel consumers",
-      "workflow": "wheel-consumers",
-      "packages_id": 52539131923
+      "label": "Recorded calls",
+      "workflow": "replay"
     }
   ]
 }
