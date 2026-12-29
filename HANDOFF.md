@@ -26,6 +26,16 @@ Do not modify or skip tests to improve the comparison.
 | `crates/rustynumpy` | the safe library for Rust |
 | `tools`, `tests` | NumPy's test suite, comparisons with the real NumPy, speed, programs that try to crash the extension |
 
+**Native headers.** On Windows the C runtime uses a four-byte
+`off_t`. The public header used to advertise eight. The [generator](tools/vendor_numpy.py)
+now selects the correct width and writes identical API headers
+and Cython declarations across hosts. The [C and C++ comparisons](docs/DOWNSTREAM.md#the-public-headers-on-different-targets)
+matched all 17 sizes, 68 offsets and configuration values on four
+platforms. NumPy's Windows wheel uses different line endings in
+one Cython file. Keep the original file comparison. The separate
+Cython clients agreed on the declarations and on 190 results.
+The package job builds a C and a C++ caller against each wheel.
+
 **C constructors and resize.** The [new C caller](tests/capi/constructors.c)
 found 245 differences from NumPy in 528 cases, mostly in
 `PyArray_New`. Type numbers and letters now use the same lookup.
@@ -43,7 +53,9 @@ still stops on the NumPy wheel at `grow.resize(5)`. Both runtimes
 raise the same error there. The [earlier consumer check](https://github.com/notaustindaniels/rustynumpy/actions/runs/52506098272)
 covered all nine environments, including all six import orders,
 but could not finish the layout or read counts on 3.14.
-The full package results below predate the two C fixes.
+The [independent constructor check](https://github.com/notaustindaniels/rustynumpy/actions/runs/52506686143)
+verified the exact compiled source and 942 table reads per build.
+The last full package comparison predates these changes.
 
 **Last full downstream comparison.** [`ec40a8e`](https://github.com/notaustindaniels/rustynumpy/tree/ec40a8e)
 on `capi/compatibility` runs the original PyPI wheels of SciPy 1.18.1,

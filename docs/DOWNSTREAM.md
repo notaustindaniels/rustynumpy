@@ -886,6 +886,48 @@ The corrected code matched all 528 outcomes with both sets of
 headers and both Python allocators. The same job checked all 24
 resize cases and reached all 302 C function slots.
 
+### The public headers on different targets
+
+Compare a program built with `np.get_include()` to the same program
+built with the NumPy 2.5.3 wheel. On Linux x86-64, Linux Arm64,
+Apple Silicon and Windows, [a C and C++ check](https://github.com/notaustindaniels/rustynumpy/actions/runs/52507534758)
+compared 17 sizes, 68 field offsets and the public configuration
+macros in each language. The only differing value was
+`NPY_SIZEOF_OFF_T` on Windows. The MSVC runtime uses a four-byte
+`off_t`. NumPy uses the distinct eight-byte `npy_off_t` for its
+large-file functions. The [regenerated headers](https://github.com/notaustindaniels/rustynumpy/actions/runs/52508164203)
+matched all 109 native values on each Linux platform and all 108
+on each of macOS and Windows, in both languages.
+
+For example, `sizeof(PyArrayMultiIterObject)` is 304 bytes in C
+and 560 bytes in C++. Its last member is an array of pointers.
+C leaves its length open. C++ declares 32. NumPy allocates space
+for 64 pointers at runtime. In both languages add 64 pointer
+widths to `offsetof(PyArrayMultiIterObject, iters)` to obtain the
+816-byte runtime size.
+
+An [earlier regeneration on Windows](https://github.com/notaustindaniels/rustynumpy/actions/runs/52507882397)
+also caught platform-specific line endings in the two API headers
+and one generated Cython file. The vendor tool now reads all three
+with universal newlines. The generated files agree on all four
+systems. The comparison to the *installed NumPy wheel* still
+reports a file difference on Windows. Its `_bounded_integers.pxd`
+has doubled carriage returns and extra blank lines.
+
+The [separate Cython check](https://github.com/notaustindaniels/rustynumpy/actions/runs/52508552584)
+saved both files and checked exactly which one each compilation
+used. All 26 nonempty lines agree. Both versions of the inline
+mask function matched an independent calculation for 190 values
+including the 64-bit boundaries. The original Windows comparison
+still fails on the file bytes.
+
+The [wheel consumer](../tests/capi/wheel_headers.c) uses the
+compiler's `sizeof(off_t)` and tests the two capsules without
+importing either package first. To compile and run it in both
+languages in an environment with the wheel and setuptools, use
+`python -I tests/capi/wheel_headers.py rustynumpy`. For the port
+installed as `numpy`, pass `numpy` as the last argument.
+
 ## Building consumers
 
 With the same environment, install a Fortran compiler and run

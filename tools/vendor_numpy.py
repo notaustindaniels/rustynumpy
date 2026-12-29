@@ -459,7 +459,6 @@ def config_header(template):
         "PY_INTPTR_T": 8,
         "INTP": 8,
         "UINTP": 8,
-        "OFF_T": 8,
         "PY_LONG_LONG": 8,
         "LONGLONG": 8,
     }
@@ -467,6 +466,9 @@ def config_header(template):
     for key, windows, unix in (
         ("NPY_SIZEOF_LONG", 4, 8),
         ("NPY_SIZEOF_WCHAR_T", 2, 4),
+        # The MSVC CRT's off_t is 32-bit. NumPy's npy_off_t is a
+        # separate 64-bit type used by npy_fseek and npy_ftell.
+        ("NPY_SIZEOF_OFF_T", 4, 8),
         ("NPY_VISIBILITY_HIDDEN", "", '__attribute__((visibility("hidden")))'),
     ):
         defines[key] = f"#ifdef _WIN32\n#define {key} {windows}\n#else\n#define {key} {unix}\n#endif".replace(
@@ -521,8 +523,10 @@ def development_files(source, package):
             subprocess.run(
                 [sys.executable, "-B", "-m", "code_generators." + tool, *args], cwd=core, check=True
             )
+        # NumPy's generators write native newlines. Read the three
+        # generated files as text so Windows produces the same bytes.
         for name in ("__multiarray_api.h", "__ufunc_api.h"):
-            contents = read(work / name).replace('"numpy.', f'"{package}.')
+            contents = (work / name).read_text(encoding="utf-8").replace('"numpy.', f'"{package}.')
             files[root + name] = contents.encode()
         bounded = work / "_bounded_integers.pxd"
         subprocess.run(
@@ -543,7 +547,8 @@ def development_files(source, package):
         ]:
             # Cython uses the module name for imports and external classes.
             # The public #include paths are always numpy/*.h.
-            text = re.sub(r"(?m)(\b(?:c?import|from|ctypedef class) )numpy\b", rf"\g<1>{package}", read(path))
+            source_text = path.read_text(encoding="utf-8") if path == bounded else read(path)
+            text = re.sub(r"(?m)(\b(?:c?import|from|ctypedef class) )numpy\b", rf"\g<1>{package}", source_text)
             name = path.name if path.parent == core.parent else "random/" + path.name
             files[name] = text.encode()
     examples = core.parent / "random/_examples/cython"

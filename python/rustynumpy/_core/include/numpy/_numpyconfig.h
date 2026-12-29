@@ -31,7 +31,11 @@
 #else
 #define NPY_SIZEOF_WCHAR_T 4
 #endif
+#ifdef _WIN32
+#define NPY_SIZEOF_OFF_T 4
+#else
 #define NPY_SIZEOF_OFF_T 8
+#endif
 #define NPY_SIZEOF_PY_LONG_LONG 8
 #define NPY_SIZEOF_LONGLONG 8
 
