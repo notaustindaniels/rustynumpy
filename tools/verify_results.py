@@ -890,6 +890,81 @@ def control_series(z, desc, item):
 
 
 
+def logged_controls(desc, item):
+    """Check the surviving log, without implying that the full per-ID artifact exists."""
+    import ast
+    assert item["workflow"]=="whole-mac"
+    assert desc["conclusion"]=="failure" and len(desc["jobs"])==1
+    job, = desc["jobs"]
+    jid = int(job["url"].split("/")[-1])
+    assert jid == item["logged"]
+    log = api(f"jobs/{jid}/logs",binary=True)
+    job["log_sha256"] = digest(log)
+    text = log.decode(errors="replace").replace("\r\n","\n")
+    text = re.sub(r"(?m)^\ufeff?\d{4}-\d\d-\d\dT\d\d:\d\d:[0-9.]+Z ", "", text)
+    error = "Failed to CreateArtifact: Unable to make request: ENOTFOUND"
+    assert error in text and "Observed changes in one or more pairs." in text
+    names = ["left","right","port"]
+    actual = re.findall(r"^(\d-\d-\w+) Counter\((\{.*\})\) ([\d.]+)$",text,re.M)
+    assert len(actual)==9
+    seen = {}
+    columns = []
+    rows = [["Round","Position","Runtime","PASS","XPASS","SKIP","XFAIL","FAIL"]]
+    for k,(label,counts,seconds) in enumerate(actual):
+        i,j=divmod(k,3)
+        name = names[(i+j)%3]
+        assert label==f"{i+1}-{j+1}-{name}"
+        columns.append([label,i,name])
+        counter = Counter(ast.literal_eval(counts))
+        assert not (counter.keys()-NORMAL) and sum(counter.values()) == 10477
+        assert float(seconds)>0
+        seen[i,name] = counter
+        rows.append([i+1,j+1,name,*(counter[k] for k in ("passed","xpassed","skipped","xfailed","failed"))])
+    observations = {}
+    for ident,body in re.findall(r"^Observed (.+?) (\{'left': .*\})$",text,re.M):
+        assert ident not in observations
+        record = ast.literal_eval(body)
+        assert sorted(record)==sorted(names) and all(len(v)==3 for v in record.values())
+        observations[ident]=record
+    assert observations
+    varying = []
+    raw = [["Test ID", *(col[0] for col in columns)]]
+    for ident,group in observations.items():
+        values = [group[name][i] for _,i,name in columns]
+        raw.append([ident,*values])
+        if len(set(values))>1:
+            varying.append(ident)
+        for _,i,name in columns:
+            outcome = group[name][i]
+            assert seen[i,name][outcome]>0
+            seen[i,name][outcome]-=1
+    assert all(c==seen[0,"left"] for c in seen.values())
+    assert len(varying)==1 and "::test_other_signal_before_sigint[show-" in varying[0]
+    printed=re.findall(r"^Pair (\d) (\w+) (\w+) (\d+) changes$",text,re.M)
+    assert len(printed)==9
+    pairs = []
+    for i in range(3):
+        for a,b in itertools.combinations(names,2):
+            changes={k:[v[a][i],v[b][i]] for k,v in observations.items() if v[a][i]!=v[b][i]}
+            assert printed[len(pairs)]==(str(i+1),a,b,str(len(changes)))
+            pairs.append([i+1,a,b,changes])
+    same = sum(1 for _,a,b,ch in pairs if a == "left" and b == "right" and ch)
+    mixed = sum(1 for _,a,b,ch in pairs if b=="port" and ch)
+    assert f"9 complete sessions, 10477 test IDs, {same+mixed} pairs with changes" in text
+    root = "controls/whole-mac/standard"
+    meta = dict(label=item["label"], profile="standard", path=root, ids=10477,
+                varied=len(varying), between_wheels=same, versus_port=mixed, log_only=True)
+    print("Independent controls",meta)
+    for ident in varying:
+        print("Variation","standard",ident,observations[ident])
+    desc["controls"] = [meta]
+    dump(root+"/observed.tsv",tsv(raw))
+    dump(root+"/totals.tsv",tsv(rows))
+    dump(root+"/details.json",dict(source=job,upload_failure=error,columns=columns,
+        observations=observations,pairs=pairs,varied=varying,
+        limit="Only console observations and counts survived the artifact upload failure."))
+
+
 def direct_signal(z, desc, item):
     """Verify the independent pytest command, which loads no project plugin."""
     import xml.etree.ElementTree as ET
@@ -1267,7 +1342,10 @@ def validate():
         n = item["id"]
         runs[n] = desc
         workflow = item["workflow"]
-        if workflow in ("whole-mac", "signal-component", "mac-tornado"):
+        if item.get("logged"):
+            assert not files
+            logged_controls(desc,item)
+        elif workflow in ("whole-mac", "signal-component", "mac-tornado"):
             with fetch(desc, files, item["archive"]) as z:
                 control_series(z, desc, item)
         if workflow == "signal-cli":
@@ -1504,8 +1582,6 @@ successes (XPASS). A changed skip or expected failure also counts as a differenc
 
     controls = sorted((RESULT / "control").glob("*/summary.json"))
     if controls:
-        if any(v.get('comparison_rebuilt_from_xml_and_console') for v in runs.values()):
-            add('<p>The first CLI reporter failed on a source path appended to the test ID. Its workflow remains marked failed. We reconstructed each result from the 18 original unmodified pytest logs and checked it against the matching JUnit XML and process exit status.</p>')
         add("<h2>NumPy wheel against itself</h2><p>The original interactive backend test file "
             "ran eight times in separate processes with only the original NumPy wheel. "
             "This is a reproducibility control. It does not replace any package result.</p>")
@@ -1656,10 +1732,14 @@ successes (XPASS). A changed skip or expected failure also counts as a differenc
             "second and third. A changed pair has one or more test outcomes that differ. The two "
             "wheel installs are compared three times and each is compared with the port three times. "
             "These separate checks never replace a result in the package totals.</p>")
+        if any(v.get('comparison_rebuilt_from_xml_and_console') for v in runs.values()):
+            add('<p>The first CLI reporter failed on a source path appended to the test ID. Its workflow remains marked failed. We reconstructed each result from the 18 original unmodified pytest logs and checked it against the matching JUnit XML and process exit status.</p>')
+        if any(c.get("log_only") for _,c in controls):
+            add("<p>The standard macOS matplotlib job completed nine sessions but DNS resolution failed during artifact upload. Its log gives counts, the observed cases and all nine pair comparisons. Only these survived, so the full individual test lists for that diagnostic could not be verified a second time.</p>")
         table(["Profile","Options","IDs","Variable IDs","Two wheels","Wheel and port","Data"], [
             [link(runs[k]["html_url"], c["label"]), c["profile"], c["ids"], c["varied"],
              f'{c["between_wheels"]} / 3', f'{c["versus_port"]} / 6',
-             link(c["path"]+"/all.tsv","All IDs") + " · " + link(c["path"]+"/totals.tsv","Counts")
+             (link(c["path"]+"/observed.tsv","Logged IDs") if c.get("log_only") else link(c["path"]+"/all.tsv","All IDs")) + " · " + link(c["path"]+"/totals.tsv","Counts")
              + " · " + link(c["path"]+"/details.json","Details")]
             for k,c in controls])
     add('<h2>Workflow outcomes</h2><p>This report checks the source data and recomputes '

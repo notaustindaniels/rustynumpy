@@ -190,24 +190,14 @@
     }
   },
   "source": "e762be988650346a1a8cb6d77e589c1cc019e476",
-  "history": {
-    "expires": "2027-01-05T03:36:44Z",
-    "id": 18111222950,
-    "sha256": "sha256:bc10c7512712b5d4292af932ee071ead2a77dd637b1cfe727157cb0de9c38e5d",
-    "size": 26507571,
-    "run": 52441751040,
-    "source": "fb274c274345c880c7e1bb93a44f8c8b17cf0b4d"
-  },
   "runs": [
     {
-      "id": 52466263592,
-      "revision": "e762be9",
-      "label": "Hosted Mac managed + extras",
-      "workflow": "downstream",
-      "joint": true,
-      "managed": true,
-      "single": true,
-      "earlier": 52424982556
+      "id": 52466311504,
+      "revision": "ea4bf6e908d6e39976bd4b81850838b198837552",
+      "label": "matplotlib",
+      "workflow": "whole-mac",
+      "archive": "macos-full-suite-controls",
+      "logged": 162307050648
     },
     {
       "id": 52468865830,
@@ -216,16 +206,6 @@
       "workflow": "signal-cli",
       "archive": "macos-installed-signal-cli",
       "initial_parser": true
-    },
-    {
-      "id": 52466247688,
-      "revision": "e762be9",
-      "label": "CI with both wheel baselines",
-      "workflow": "ci",
-      "joint": true,
-      "clean": true,
-      "slots": true,
-      "numpy": true
     }
   ]
 }
