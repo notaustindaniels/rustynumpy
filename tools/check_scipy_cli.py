@@ -95,7 +95,9 @@ def incoming(earlier, entry, directory):
 
 
 def mangle(ident):
-    main,sep,param=ident.partition("[")
+    # The recorder labels collection reports with a synthetic suffix.
+    # Pytest only uses the module for that report in JUnit.
+    main,sep,param=ident.removesuffix("::<collection>").partition("[")
     fields=main.split("::")
     fields[0]=fields[0].removesuffix(".py").replace("/",".")
     fields[-1]+=sep+param
@@ -145,6 +147,23 @@ def read_run(archive, name, by_xml):
         else:
             value="xpassed" if ident in marks else "passed"
         rows[ident]=value
+    verbose={}
+    for line in log.splitlines():
+        m=re.fullmatch(r"((?:.*?\.py)?::.*?)\s+(PASSED|FAILED|XPASS|XFAIL|SKIPPED|ERROR)(?:\s+.*)?",line.rstrip())
+        if not m or m[1].startswith(("XPASS ","XFAIL ","FAILED ","ERROR ")):
+            continue
+        path,fields=m[1].split("::",1)
+        if not path:
+            path=fields.rsplit(" <- ",1)[1]
+        key=path.split("/site-packages/")[-1]+"::"+fields.split(" <- ",1)[0]
+        assert key not in verbose
+        verbose[key]={"PASSED":"passed","FAILED":"failed","XPASS":"xpassed","SKIPPED":"skipped","XFAIL":"xfailed","ERROR":"error"}[m[2]]
+    gaps=sorted(set(rows)-set(verbose))
+    for k in gaps:
+        print("Console gap",name,rows[k],k[:230])
+        for line in [s for s in log.splitlines() if k.removesuffix("::<collection>") in s][:2]:
+            print("Console example",name,line[-288:])
+    assert all(k in rows and v==rows[k] for k,v in verbose.items())
     print("XML totals",name,len(rows),len(unknown),Counter(rows.values()),rows.get(FOCUS))
     if unknown:
         print("Unpaired XML",name,unknown[:6])
@@ -225,6 +244,20 @@ def check():
     print("Filter",{key:vals[FOCUS] for key,vals in pairs.items()})
     for row in changed[:9]:
         print("Difference",row)
+        ident=row[0]
+        for name in list(pairs)[4:]:
+            if pairs[name][ident] not in ("xfailed","failed"):
+                continue
+            lines=cli.read(name+".log").decode(errors="replace").splitlines()
+            function=ident.split(".py::",1)[-1].replace("::",".")
+            headers=[i for i,x in enumerate(lines) if x.startswith("___") and function in x]
+            print("Trace headers",name,function,headers[:3])
+            for i in headers[:1]:
+                where=next((k for k in range(i+1,len(lines)) if lines[k].startswith(("______","======"))),i+120)
+                trace=lines[i:where]
+                dump("traces/"+name+"-"+str(i)+".txt",("\n".join(trace)+"\n").encode())
+                for line in [x for x in trace if x.startswith("E ")][:12]:
+                    print("Observed",line[:234])
 
 
 if __name__=="__main__":
