@@ -41,6 +41,7 @@ jobs:
           echo "$PWD/build/python/bin" >> "$GITHUB_PATH"
           build/python/bin/python -m pip install --only-binary=:all: --target build/reference numpy==2.5.3
           build/python/bin/python tools/vendor_numpy.py --package numpy --output build/port/numpy
+          build/python/bin/python -I -u ../diagnostic/tools/abi_shapes.py --headers
       - name: Emit symbol information and LLVM IR for the Rust extension
         working-directory: code
         run: |

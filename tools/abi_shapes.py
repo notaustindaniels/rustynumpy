@@ -23,10 +23,10 @@ FLAGS = r"signext|zeroext|noext|sret|byval|byref|inreg|inalloca|nest|swiftself|s
 def names(include):
     for name, file, count, _ in TABLES:
         header = (include / "numpy" / f"__{file}_api.h").read_text().replace("\\\n", " ")
-        found = re.findall(rf"^#define (\w+) .*\(\*\).*Py{name}_API\[(\d+)\]", header, re.M)
-        assert len(found) == count == len(set(i for _, i in found))
-        for symbol, pos in found:
-            yield (name, int(pos)), symbol
+        found = re.findall(rf"^#define (\w+) (.*\(\*\).*Py{name}_API\[(\d+)\].*)$", header, re.M)
+        assert len(found) == count == len(set(i for _, _, i in found))
+        for symbol, expr, pos in found:
+            yield (name, int(pos)), (symbol, expr.strip())
 
 
 def signature(line):
@@ -70,9 +70,11 @@ def declarations(include, entries, label):
         "#include <Python.h>", "#include <numpy/arrayobject.h>",
         "#include <numpy/arrayscalars.h>", "#include <numpy/ufuncobject.h>",
     ]
-    for (table, index), name in entries.items():
+    # Use the expression from the header even if a preprocessor guard
+    # hides the accessor on this interpreter (e.g. Py_LIMITED_API).
+    for (table, index), (name, expr) in entries.items():
         key = f"expected_{table}_{index}"
-        lines.extend([f"extern __typeof__({name}) {key};",
+        lines.extend([f"extern __typeof__({expr}) {key};",
                       f"__typeof__(&{key}) use_{key} = &{key};"])
     probe = OUTPUT / (label + ".c")
     probe.write_text("\n".join(lines) + "\n")
@@ -112,12 +114,14 @@ def main():
     dest = ROOT / "build/port/numpy"
     binary = dest / ("_rust" + sysconfig.get_config_var("EXT_SUFFIX"))
     ext = "dylib" if sys.platform == "darwin" else "so"
-    shutil.copyfile(ROOT / f"target/debug/lib_rust.{ext}", binary)
     entries = dict(names(ref))
     assert dict(names(dest / "_core/include")) == entries
     print("Header functions", len(entries), flush=True)
     original = declarations(ref, entries, "wheel")
     assert original == declarations(dest / "_core/include", entries, "port")
+    if "--headers" in sys.argv:
+        return
+    shutil.copyfile(ROOT / f"target/debug/lib_rust.{ext}", binary)
 
     import importlib.util
     assert importlib.util.find_spec("numpy") is None
@@ -157,7 +161,7 @@ def main():
     with (OUTPUT / "calls.tsv").open("w") as dst:
         writer = csv.writer(dst, delimiter="\t")
         writer.writerow(["Table", "Index", "C name", "C signature", "Rust signature", "Rust symbol"])
-        for key, opname in entries.items():
+        for key, (opname, expr) in entries.items():
             choices = syms.get(addresses[key], [])
             observed = {signature(ir[choice]) for choice in choices if choice in ir}
             row = [*key, opname, original[key], "|".join(sorted(observed)), "|".join(choices)]
