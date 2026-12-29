@@ -41,7 +41,8 @@ jobs:
           sparse-checkout: numpy/random/src/distributions
       - name: Collect the official headers and math archive
         working-directory: code
-        run: python -m pip install --only-binary=:all: --target build/reference numpy==2.5.3
+        run: |
+          python -m pip install --only-binary=:all: --target build/reference numpy==2.5.3
       - name: Compare original results with three compiler modes
         working-directory: code
         env:
