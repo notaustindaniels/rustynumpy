@@ -162,6 +162,27 @@ log determinant, inverse and solve cases with nonfinite inputs contained
 NaN. For the three private QR calls differing only in modified buffers
 the largest absolute change was below `4.45e-16`.
 
+### Private complex fallbacks
+
+The complex fallback driver stores checksums of groups of 256 elements.
+The [element comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52437760333)
+verified the original checksums against NumPy's fallback C source. Out of
+653,148 elements, 4,677 results and 3,666 sets of flags differed. In
+particular, the replay adapter for `npy_cpow` called the raw logarithmic
+power kernel without the handling of zeros and small integral exponents
+that the ordinary Rust ufunc and C API already applied.
+
+[Using the same power rules](https://github.com/notaustindaniels/rustynumpy/actions/runs/52438633245)
+reduced those figures to 2,743 values and 2,709 sets of flags. The
+same 51 kernel records still differed. Finite component differences
+above `1e-5` scaled were confined to the fallback complex square root.
+NumPy's old C fallback rescales only one component after reducing large
+inputs. The Rust implementation rescales both and handles tiny inputs
+that underflow in the C formula. The private Rust functions also follow
+C99 rules for some nonfinite values where the C fallback differs.
+Both standard Linux and macOS builds use the system math library for
+these elementary functions.
+
 ## Interpreting results
 
 Several generators build matrices with previous floating-point results or

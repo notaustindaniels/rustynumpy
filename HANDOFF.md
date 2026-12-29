@@ -360,6 +360,18 @@ below. The corrections from `b445752` to `0572c3d` are recorded separately.
   the wrapper. Do not copy the old C fallback's loss of a factor of two
   in the imaginary part of a square root after rescaling.
 
+* The [hosted Apple Silicon comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52436796677/job/162209785864)
+  agreed on all 1,008 cases above. Its separate quiet NaN matrix
+  exposed a difference between the two Arm64 wheels. For two normalized
+  quiet NaNs the macOS wheel keeps the imaginary payload and the Linux
+  wheel the real one. Keep this platform distinction in the NEON test.
+  Signaling NaNs take priority in both wheels.
+* [Rechecking every complex element](https://github.com/notaustindaniels/rustynumpy/actions/runs/52438633245)
+  after correcting the power adapter reduced the value differences
+  from 4,677 to 2,743 and the flag differences from 3,666 to 2,709.
+  The same 51 kernel digests were unequal. The reference and port use
+  different special-value rules for nonfinite arguments.
+
 ## What is next
 
 1. **Keep the Rust C interface compatible with NumPy 2.5.3.** Exercise the

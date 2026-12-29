@@ -241,11 +241,18 @@ unsafe fn absolute_vector<V: Vector, const FUSED: bool>(re: V, im: V) -> V {
             ratio.mul(ratio).add(one)
         };
         let result = sum.sqrt().mul(larger);
-        // NEON propagates a signaling NaN in either position. For two
-        // quiet NaNs the maximum keeps the real component. Use the
-        // normalized pair above so an infinity still wins over a NaN.
+        // NEON propagates a signaling NaN in either position. When
+        // both are quiet, the two NumPy wheels use opposite operand
+        // orders. Use the normalized pair so infinity still wins.
         #[cfg(target_arch = "aarch64")]
-        let result = V::select(V::or(re_nan, im_nan), re.quiet_nan_pair(im), result);
+        let result = {
+            let payload = if cfg!(target_os = "macos") {
+                im.quiet_nan_pair(re)
+            } else {
+                re.quiet_nan_pair(im)
+            };
+            V::select(V::or(re_nan, im_nan), payload, result)
+        };
         result
     }
 }
@@ -556,10 +563,15 @@ mod tests {
         let mut out = [0.0; 6];
         absolute_c64(&x, &mut out);
         let nan = f32::NAN.to_bits();
-        assert_eq!(
-            out.map(f32::to_bits),
-            [nan | 7, nan, nan | 9, nan | 9, nan, f32::INFINITY.to_bits()]
-        );
+        let inf = f32::INFINITY.to_bits();
+        // The wheel preserves a lone quiet payload in the imaginary
+        // component on Apple Silicon and the real component on Linux.
+        let expected = if cfg!(target_os = "macos") {
+            [nan, nan | 7, nan | 9, nan | 9, nan, inf]
+        } else {
+            [nan | 7, nan, nan | 9, nan | 9, nan, inf]
+        };
+        assert_eq!(out.map(f32::to_bits), expected);
     }
 
     #[test]
