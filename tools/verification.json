@@ -481,6 +481,38 @@
       "slots": true,
       "clean": true,
       "numpy": true
+    },
+    {
+      "id": 52423110872,
+      "revision": "59de477",
+      "label": "Hosted Mac managed",
+      "workflow": "downstream",
+      "managed": true,
+      "joint": true
+    },
+    {
+      "id": 52423106932,
+      "revision": "59de477",
+      "label": "Hosted Mac managed + extras",
+      "workflow": "downstream",
+      "managed": true,
+      "joint": true
+    },
+    {
+      "id": 52424973978,
+      "revision": "ee7207f",
+      "label": "Linux x86-64, two modes",
+      "workflow": "downstream",
+      "also_pandas": true,
+      "packages": [
+        "pandas"
+      ]
+    },
+    {
+      "id": 52424634073,
+      "revision": "3474de7",
+      "label": "Managed Mac wheel only",
+      "workflow": "controls"
     }
   ]
 }

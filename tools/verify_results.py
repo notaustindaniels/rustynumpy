@@ -432,7 +432,7 @@ def full_differences(source, directory, rows, examples):
                     return re.sub(r"((?:Iterator|BufferData) SizeOf:\s*)[0-9]+", r"\1#", golden.dump(record))
                 if sizes(before) == sizes(after):
                     tags = "iterator allocation sizes"
-            if ("exception" in tags or "nonfinite" in tags or tags == "modified buffer"
+            if ("exception" in tags or "nonfinite" in tags or "warning" in tags or tags == "modified buffer"
                     or (scaled is not None and scaled > 1e-5)):
                 examples.append({"topic": topic, "row": i, "kinds": tags, "expected": before, "observed": after})
             yield (topic, i), [op, ",".join(changes), digest(golden.dump(before).encode()),
@@ -444,6 +444,8 @@ def replay(desc, files):
     golden.prepare(source)
     counts = golden.inventory(source)
     comparisons = {}
+    selections = {}
+    kernels = {}
     for label, artifact in [("port", "replay"), ("wheel", "reference-replay")]:
         directory = TEMP / label
         (directory / "records").mkdir(parents=True, exist_ok=True)
@@ -469,13 +471,19 @@ def replay(desc, files):
         dump(f"replay/{label}.json", summary)
         dump(f"replay/{label}.jsonl", rows)
         examples = []
-        comparisons[label] = dict(full_differences(
-            source, directory, [json.loads(s) for s in rows.splitlines()], examples))
+        entries = [json.loads(s) for s in rows.splitlines()]
+        comparisons[label] = dict(full_differences(source, directory, entries, examples))
+        selections[label] = {(x["topic"], x["row"]): x for x in examples}
+        kernels[label] = [(topic, i, op, flags["same_position"] if "same_position" in flags else {})
+                          for topic, i, kind, op, flags in entries if kind == "kernel_difference"]
+        assert len(kernels[label]) == summary["totals"]["kernel_difference"]
         dump(f"replay/{label}-inspection.jsonl", b"".join(
             (golden.dump(row) + "\n").encode() for row in examples
         ))
         if label == "port":
             for row in examples:
+                if row["kinds"] == "warning":
+                    continue
                 current = row["expected"]
                 op = current["op"]
                 before, after = row["expected"], row["observed"]
@@ -507,6 +515,34 @@ def replay(desc, files):
         lines.append([*key, *info[:3], *(
             subset[key][3] if key in subset else info[2] for subset in comparisons.values()
         )])
+    differences = []
+    for key, entry in selections["port"].items():
+        if key in comparisons["wheel"] and comparisons["wheel"][key][3] == comparisons["port"][key][3]:
+            continue
+        before, after = entry["expected"], entry["observed"]
+        tag = entry["kinds"]
+        if "warning" in tag or "exception" in tag:
+            print("Flag change", *key, before["op"], str(before.get("kw", {}))[:100],
+                  str(before.get("warn"))[:150], str(after.get("warn"))[:150],
+                  str(before.get("err"))[:120], str(after.get("err"))[:120])
+        if key in comparisons["wheel"]:
+            assert key in selections["wheel"]
+            entry = dict(entry, wheel=selections["wheel"][key]["observed"])
+        differences.append(entry)
+    dump("replay/unshared-inspection.jsonl", b"".join(
+        (golden.dump(row) + "\n").encode() for row in differences
+    ))
+    kt = [["Implementation", "Topic", "Row", "Operation", "Fields compared at the same position"]]
+    groups = Counter()
+    for label, entries in kernels.items():
+        for topic, i, op, fields in entries:
+            kt.append([label, topic, i, op, ",".join(fields)])
+            groups[label, topic] += 1
+            if topic.startswith("core/"):
+                print("Core vector", label, topic, i, op, str(fields)[:350])
+    for (label, topic), count in sorted(groups.items()):
+        print("Vector totals", label, topic, count)
+    dump("replay/kernels.tsv", tsv(kt))
     dump("replay/ordinary.tsv", tsv(lines))
     dump("replay/descriptions.tsv", tsv(details))
     dump("replay/topics.json", totals)
@@ -792,6 +828,8 @@ successes (XPASS). A changed skip or expected failure also counts as a differenc
         add("<p>" + link("replay/ordinary.tsv", "Hashes of all changed ordinary calls")
             + " · " + link("replay/descriptions.tsv", "Field differences by call")
             + " · " + link("replay/topics.json", "By topic")
+            + " · " + link("replay/kernels.tsv", "Kernel differences by position")
+            + " · " + link("replay/unshared-inspection.jsonl", "Selected records with different outcomes between builds")
             + " · " + link("replay/checks.json", "Totals")
             + " · " + link("replay/port-inspection.jsonl", "Complete inputs and outputs for inspection")
             + "</p><p>Finite floating-point component differences include the maximum absolute "
