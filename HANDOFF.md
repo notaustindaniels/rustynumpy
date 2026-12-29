@@ -248,6 +248,17 @@ below. Later changes concern the comparison tool and documentation.
   Apple Silicon runner to match CPython 3.13.18. Record the actual OS and
   architecture separately. The joint import-order check now uses the same
   isolated wheel and port trees as the upstream suites on each platform.
+* A [whole matplotlib session](https://github.com/notaustindaniels/rustynumpy/actions/runs/52421147801/job/162157157815)
+  on a hosted Mac also lost the native signal XPASS. Process grouping
+  does not reliably reproduce or prevent this. Keep earlier pairs and
+  the additional NumPy-only control separate from the compatibility runs.
+* The [evidence check](https://github.com/notaustindaniels/rustynumpy/actions/runs/52423710440)
+  verified the original hosted comparisons, source hashes, NumPy
+  baselines and both complete replay outputs. The branch `capi/verification`
+  handles retrospective analysis on GitHub only. The report generator
+  reproduced the checked-in NumPy table byte for byte. Keep the nightly
+  toolchain argument quoted and set the certificate path before exporting
+  it so lookup failures reach the CI shell.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

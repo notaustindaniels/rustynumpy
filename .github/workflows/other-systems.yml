@@ -57,14 +57,16 @@ jobs:
           # headers. The test process loads rustynumpy via numpy_alias.
           pip install pytest hypothesis certifi meson ninja cython numpy==2.5.3
           # Windows ends lines with another character in addition.
-          export SSL_CERT_FILE=$(python -m certifi | tr -d '\r')
+          SSL_CERT_FILE=$(python -m certifi | tr -d '\r')
+          export SSL_CERT_FILE
           package=$(python -P -c "import os, rustynumpy; print(os.path.dirname(rustynumpy.__file__))" | tr -d '\r')
           python tools/numpy_tests.py prepare --directory "$package"
           python tools/numpy_tests.py run --directory "$package" || { python tools/numpy_tests.py compare; exit 1; }
       - name: Record the NumPy wheel on this runner
         if: ${{ !cancelled() && inputs.previous_port }}
         run: |
-          export SSL_CERT_FILE=$(python -m certifi | tr -d '\r')
+          SSL_CERT_FILE=$(python -m certifi | tr -d '\r')
+          export SSL_CERT_FILE
           python tools/numpy_tests.py baseline --output build/reference.json.xz
       - name: Rebuild the previous port on this runner
         if: ${{ !cancelled() && inputs.previous_port }}
@@ -78,7 +80,8 @@ jobs:
           # Keep generated tests and Python files from the two builds separate.
           python -m pip uninstall -y rustynumpy
           python -m pip install --target ../previous-site --no-index --find-links dist rustynumpy
-          export SSL_CERT_FILE=$(python -m certifi | tr -d '\r')
+          SSL_CERT_FILE=$(python -m certifi | tr -d '\r')
+          export SSL_CERT_FILE
           package=$(python -P -c "from pathlib import Path; print(Path('../previous-site/rustynumpy').resolve())" | tr -d '\r')
           python tools/numpy_tests.py prepare --directory "$package"
           python ../../tools/compare_ports.py measure "$package"

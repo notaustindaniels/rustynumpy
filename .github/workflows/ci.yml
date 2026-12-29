@@ -56,19 +56,19 @@ jobs:
       NIGHTLY: nightly-2026-12-25
     steps:
       - uses: actions/checkout@v5
-      - run: rustup toolchain install $NIGHTLY --profile minimal --component miri,rust-src
+      - run: rustup toolchain install "$NIGHTLY" --profile minimal --component miri,rust-src
       # Interprets the programs that try to break the memory model of the Rust library.
-      - run: cargo +$NIGHTLY miri test -p rustynumpy --test memory
+      - run: cargo "+$NIGHTLY" miri test -p rustynumpy --test memory
         env:
           MIRIFLAGS: -Zmiri-permissive-provenance -Zmiri-disable-isolation
       # Calls each function of the engine that the library uses with random arrays.
-      - run: cargo +$NIGHTLY test -Zbuild-std --target x86_64-unknown-linux-gnu -p rustynumpy --lib calls
+      - run: cargo "+$NIGHTLY" test -Zbuild-std --target x86_64-unknown-linux-gnu -p rustynumpy --lib calls
         env:
           RUSTFLAGS: -Zsanitizer=address
           ASAN_OPTIONS: detect_leaks=0
           COUNT: 1000
       # What must not compile has to fail for the reason that is given. Only nightly versions look at it.
-      - run: cargo +$NIGHTLY test -p rustynumpy --doc rejected
+      - run: cargo "+$NIGHTLY" test -p rustynumpy --doc rejected
       - uses: actions/setup-python@v6
         with:
           python-version: "3.13"

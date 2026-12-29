@@ -12,7 +12,9 @@ def test_report_counts_xpass_by_id():
     }
 
     def suite(**kinds):
-        return Results(about, {"test_file.py": {k: Outcome(v) for k, v in kinds.items()}})
+        return Results(
+            about, {"test_file.py": {k: Outcome(v) for k, v in kinds.items()}}
+        )
 
     reference = suite(a="passed", b="xpassed", c="xpassed", d="skipped")
     port = suite(a="xpassed", b="passed", c="xfailed", d="passed", e="passed")

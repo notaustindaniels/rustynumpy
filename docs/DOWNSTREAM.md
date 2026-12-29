@@ -87,8 +87,9 @@ had already drawn the plot and responded to SIGUSR1. The parent then sent
 SIGINT and timed out waiting for the process to exit. The
 [standard](https://github.com/notaustindaniels/rustynumpy/actions/runs/52231671260)
 and [extended](https://github.com/notaustindaniels/rustynumpy/actions/runs/52230416856)
-complete matplotlib sessions agreed. Keep the original tests and
-all failed comparisons.
+complete matplotlib sessions agreed. A [later whole session](https://github.com/notaustindaniels/rustynumpy/actions/runs/52421147801/job/162157157815)
+lost the signal XPASS again, with 8,862 passes on the wheel and
+8,861 on the port. Keep the original tests and all failed comparisons.
 
 ## Try the three packages without a NumPy wheel
 
