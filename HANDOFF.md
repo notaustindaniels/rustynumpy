@@ -47,12 +47,28 @@ all ten timeout samples showed the main thread in matplotlib and
 AppKit. Keep the original failures and test markers. Do not infer
 that any change to the port fixed that timing issue.
 
-**Follow-up checks.** Keep the work on `capi/compatibility`
-while the [other platform tests](https://github.com/notaustindaniels/rustynumpy/actions/runs/52532698286),
-the package builds, the component and whole-package comparisons
-and the strict replay are checked against the same code. Use only
-GitHub-hosted runners. The earlier reports below remain relevant
-until those checks finish.
+**Separate tests on Apple Silicon.** Two [comparisons by collection
+mode](docs/DOWNSTREAM.md#component-and-whole-package-checks) failed.
+The native macOS matplotlib `show` test timed out with NumPy and
+passed with the port. With optional dependencies the port lost a
+SciPy XPASS on a seven-tap filter applied to five columns. [The
+original traces](https://github.com/notaustindaniels/rustynumpy/actions/runs/52558788501)
+show the same boundary issue as before. No ordinary pass was lost.
+Do not change signal timing, supply values outside an array or
+discard either result.
+
+The [audit of all thirteen workflows](https://github.com/notaustindaniels/rustynumpy/actions/runs/52594494467)
+verified the same code at `bdbbbbee` and `dff30919`. All outcomes
+matched in both Linux collections. Of the 2,100,718 component
+and whole-package outcomes across the three hosts, 2,100,716
+matched. The port remains on `capi/compatibility` while these
+comparisons and the strict replay report failures.
+
+A [separate Mac comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52594453323)
+is running the full SciPy suite with optional packages directly
+through pytest, without the project recorder. Check the original
+XML and logs from both NumPy controls and the port. Keep these
+results separate from the comparisons above.
 
 **Native headers.** On Windows the C runtime uses a four-byte
 `off_t`. The public header used to advertise eight. The [generator](tools/vendor_numpy.py)
@@ -129,20 +145,33 @@ Cython and Fortran consumers passed. The [source review](https://github.com/nota
 regenerated both reports and verified the test and package workflows.
 The classifications for both Linux builds were unchanged from `ec40a8e`.
 
-On `ec40a8e`, [other systems](https://github.com/notaustindaniels/rustynumpy/actions/runs/52482779610)
-and [package checks](https://github.com/notaustindaniels/rustynumpy/actions/runs/52482822754)
-passed. The package job verified twelve wheels, the Python source
-archive and ten Rust packages. The [installed wheel check](https://github.com/notaustindaniels/rustynumpy/actions/runs/52490970130)
-compiled C and Cython callers on all four systems, including
-Windows, and tested f2py on the three Unix platforms.
+The [other systems job](https://github.com/notaustindaniels/rustynumpy/actions/runs/52532698286)
+passed on Apple Silicon, Windows and Arm64 Linux.
+The [cross-platform check](https://github.com/notaustindaniels/rustynumpy/actions/runs/52539165975)
+kept every pass shared by the previous port and the wheel on all
+three runners. The [Windows comparison across hosts](https://github.com/notaustindaniels/rustynumpy/actions/runs/52539664871)
+found four CPU selection tests that changed outcome from the
+AVX-512 host to the AVX2 host. Three skips became passes and one
+pass became a skip. The pre-C-interface build made exactly the
+same four changes. NumPy skipped these four tests on both hosts.
 
-**Recorded calls on `ec40a8e`.** All 147 drivers finished with both implementations
-on a [Xeon 6973P-C](https://github.com/notaustindaniels/rustynumpy/actions/runs/52482783976)
+**Built packages.** The [package job](https://github.com/notaustindaniels/rustynumpy/actions/runs/52539131923)
+built and checked twelve wheels, the Python source archive and ten
+Rust packages from `dff30919`. Every wheel loaded both API capsules
+from C and C++. The [standalone consumers](https://github.com/notaustindaniels/rustynumpy/actions/runs/52540447627)
+also ran C and Cython code on all four platforms and f2py on the
+three Unix platforms with CPython 3.13. An [independent check](https://github.com/notaustindaniels/rustynumpy/actions/runs/52540842642)
+verified the package hashes, installed files and native results.
+
+**Recorded calls.** At `dff30919` all 147 drivers finished for
+both implementations on an [AMD EPYC 9V45](https://github.com/notaustindaniels/rustynumpy/actions/runs/52540427678)
 with AVX-512. All 855,978 records had outputs. The [strict replay](docs/REPLAY.md#current-replay)
 failed on 5,976 ordinary calls and 6,305 kernel rows for the port.
-The NumPy 2.5.3 wheel differed on 243 calls and no kernel rows.
-[Comparing all outputs](https://github.com/notaustindaniels/rustynumpy/actions/runs/52485220904)
-against the previous AMD run showed no change in the port.
+The NumPy 2.5.3 wheel differed on 243 calls and 16 kernel rows.
+The [independent check](https://github.com/notaustindaniels/rustynumpy/actions/runs/52542848297)
+recomputed both reports. [Comparing all outputs](https://github.com/notaustindaniels/rustynumpy/actions/runs/52542788504)
+against the previous Intel run showed no change in the port.
+The wheel's 16 changed kernel records were all in LAPACK.
 
 **Rust library.** It has 444 of the 498 public names of NumPy's main module, and all of `fft`, `random`, `strings` and
 `emath`. `tools/rust_names.py` lists what is missing. Most of that only makes sense in Python.
@@ -201,7 +230,7 @@ Set `previous_port` to rebuild the state before the C interface (`d63aedc`).
 The latter runs both ports and the wheel on the same host.
 Keep both comparisons. The two-way command
 `python tools/numpy_tests.py compare --preserve-passes --baseline OLD --outcomes NEW`
-strictly reports lost passes. The [Linux comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52482775574)
+strictly reports lost passes. The [Linux comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52512918132)
 found 1,099 new passes and nine old ones that no longer pass. The earlier
 8-byte long double made upstream collect three extra safe casts in matmul,
 run four tests that NumPy skips and pass two tests that NumPy marks as

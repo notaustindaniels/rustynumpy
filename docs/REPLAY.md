@@ -77,25 +77,33 @@ differences are never subtracted from the counts.
 
 ## Current replay
 
-The [latest replay](https://github.com/notaustindaniels/rustynumpy/actions/runs/52482783976)
-used [`ec40a8e`](https://github.com/notaustindaniels/rustynumpy/tree/ec40a8e)
-on an Intel Xeon 6973P-C with AVX-512. All 147 drivers ran to
-completion on both implementations. All 713,945 ordinary inputs
-were reproduced and all 142,033 kernel records had outputs. Both
-strict comparisons failed.
+On the [latest run](https://github.com/notaustindaniels/rustynumpy/actions/runs/52540427678),
+[`dff30919`](https://github.com/notaustindaniels/rustynumpy/tree/dff30919)
+and NumPy 2.5.3 ran all 147 drivers on an AMD EPYC 9V45 with
+AVX-512. Both reproduced all 713,945 ordinary inputs and produced
+all 142,033 kernel records. The strict comparison failed on
+12,281 of 855,978 records for the port and 259 for NumPy.
 
 | Implementation | Equal calls | Different calls | Equal kernels | Different kernels | Extra regular outputs |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | rustynumpy | 707,969 | 5,976 | 135,728 | 6,305 | 3,059 |
-| NumPy 2.5.3 | 713,702 | 243 | 142,033 | 0 | 662 |
+| NumPy 2.5.3 | 713,702 | 243 | 142,017 | 16 | 662 |
 
-The [independent replay check](https://github.com/notaustindaniels/rustynumpy/actions/runs/52485230360)
-recomputed the comparisons from the original records. The
-[comparison across CPUs](https://github.com/notaustindaniels/rustynumpy/actions/runs/52485220904)
-checked all serialized outputs against the earlier AMD run below.
-No port output changed. The 16 kernel differences seen with the
-NumPy wheel on AMD disappeared on Intel. The same 243 ordinary
-results still differ with the wheel. No differences are subtracted.
+An [independent calculation](https://github.com/notaustindaniels/rustynumpy/actions/runs/52542848297)
+verified the two reports against all 310 original files. Among
+the ordinary differences on the port, 1,059 concern iterator
+allocation sizes, 581 concern only NaN bits and 243 concern only
+warnings. The port and the wheel gave identical results on the
+243 calls with changed warnings. The nineteen changes in exception
+behavior are described below. All differences count.
+
+The [comparison with the Intel run](https://github.com/notaustindaniels/rustynumpy/actions/runs/52542788504)
+found no change to any matched port output or kernel record since
+[`ec40a8e` on a Xeon 6973P-C](https://github.com/notaustindaniels/rustynumpy/actions/runs/52482783976).
+The wheel had the same ordinary outputs, but 16 LAPACK records
+changed between the two hosts. It matched all 142,033 kernel
+records on Intel. See [the earlier replay on AMD](#previous-replay-on-amd)
+for the corresponding comparison with `e762be9`.
 
 Of the 19 calls with different exception behavior on the port, four
 involve `fftfreq` on an unsigned 64-bit zero. Its signed-frequency

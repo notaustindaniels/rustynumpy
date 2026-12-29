@@ -66,43 +66,54 @@ for seven days. The commands below recreate the comparisons.
 
 ### Component and whole-package checks
 
-The table below shows [the earlier code at `ec40a8e`](https://github.com/notaustindaniels/rustynumpy/tree/ec40a8e),
-before the C constructor, resize and Windows configuration fixes.
-For that revision, the [standard installation](https://github.com/notaustindaniels/rustynumpy/actions/runs/52482767005)
-also lost the native macOS `show` XPASS. Its [extended installation](https://github.com/notaustindaniels/rustynumpy/actions/runs/52482770993)
-matched all outcomes. The [review of all the original reports](https://github.com/notaustindaniels/rustynumpy/actions/runs/52513249043)
-retains the exact IDs, shared failures and the independent controls.
-
-The [comparison runner](#running-the-suites) also tests each
+At [`dff30919`](https://github.com/notaustindaniels/rustynumpy/tree/dff30919),
+the [comparison runner](#running-the-suites) also tests each
 component with fresh imports. The extended runs below load all the
 modules of each package in one process. Both modes use the same
 consumer wheels. Keep their results separate from the clean installs.
 
 | Host | Collection | SciPy | pandas | matplotlib | Outcomes | Shared failures | Changes |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| [Linux x86-64](https://github.com/notaustindaniels/rustynumpy/actions/runs/52482806235) | By component | 87,979 | 202,015 | 8,836 | 333,414 | 0 | 0 |
-| [Linux Arm64](https://github.com/notaustindaniels/rustynumpy/actions/runs/52482814428) | By component | 87,967 | 202,015 | 8,836 | 333,414 | 0 | 0 |
-| [Apple Silicon](https://github.com/notaustindaniels/rustynumpy/actions/runs/52482797943) | By component | 87,935 | 203,075 | 8,862 → 8,861 | 334,478 | 3 | 1 |
-| [Linux x86-64](https://github.com/notaustindaniels/rustynumpy/actions/runs/52482809943) | Whole package with extras | 88,049 | 248,650 | 9,915 | 366,116 | 12 | 0 |
-| [Linux Arm64](https://github.com/notaustindaniels/rustynumpy/actions/runs/52482818605) | Whole package with extras | 88,037 | 248,650 | 9,915 | 366,116 | 12 | 0 |
-| [Apple Silicon](https://github.com/notaustindaniels/rustynumpy/actions/runs/52482801915) | Whole package with extras | 88,005 | 249,860 | 8,864 → 8,865 | 367,180 | 15 | 1 |
+| [Linux x86-64](https://github.com/notaustindaniels/rustynumpy/actions/runs/52558284592) | By component | 87,979 | 202,015 | 8,836 | 333,414 | 0 | 0 |
+| [Linux Arm64](https://github.com/notaustindaniels/rustynumpy/actions/runs/52568752168) | By component | 87,967 | 202,015 | 8,836 | 333,414 | 0 | 0 |
+| [Apple Silicon](https://github.com/notaustindaniels/rustynumpy/actions/runs/52542760161) | By component | 87,935 | 203,075 | 8,861 → 8,862 | 334,478 | 3 | 1 |
+| [Linux x86-64](https://github.com/notaustindaniels/rustynumpy/actions/runs/52578724348) | Whole package with extras | 88,049 | 248,650 | 9,915 | 366,116 | 12 | 0 |
+| [Linux Arm64](https://github.com/notaustindaniels/rustynumpy/actions/runs/52586354896) | Whole package with extras | 88,037 | 248,650 | 9,915 | 366,116 | 12 | 0 |
+| [Apple Silicon](https://github.com/notaustindaniels/rustynumpy/actions/runs/52551133575) | Whole package with extras | 88,005 → 88,004 | 249,860 | 8,865 | 367,180 | 15 | 1 |
 
 The component jobs also collected the full pandas suite again in one
 process. Both builds passed 202,018 tests on Linux x86-64, 202,018
 on Arm64 Linux and 203,078 on Apple Silicon. See [why collection
 changes the counts](#why-the-pandas-counts-differ).
 
-The macOS signal test accounts for both differences above. The
-component job lost the XPASS. With extra dependencies the port
-had the XPASS and the NumPy wheel timed out. Neither result cancels
-the other. No other outcome changed.
+The [audit of the original results](https://github.com/notaustindaniels/rustynumpy/actions/runs/52594494467)
+verified the same code as the two clean installations above. Of
+the 2,100,718 outcomes in this table, 2,100,716 matched exactly
+by status. All ordinary passes matched. Both changed outcomes
+were on Apple Silicon. Neither cancels the other.
 
-On the [previous build](https://github.com/notaustindaniels/rustynumpy/actions/runs/52487723086)
-at `e762be9` the two clean installations matched all 2,100,727
-outcomes. An additional full matplotlib run lost the macOS signal
-XPASS. The new code selects the same small complex product kernels
-in the Python extension and restores the portable defaults in the
-standalone Rust library. See [the earlier tables and reports](https://github.com/notaustindaniels/rustynumpy/blob/ec40a8e/docs/DOWNSTREAM.md#measured-compatibility).
+The [Apple Silicon component run](https://github.com/notaustindaniels/rustynumpy/actions/runs/52542760161/job/162564537710)
+reported one change in matplotlib. The native macOS `show` signal
+test was XFAIL with NumPy and XPASS with the port. Both had 8,860
+ordinary passes. The comparison failed because the outcome changed.
+
+In the [extended SciPy run on Apple Silicon](https://github.com/notaustindaniels/rustynumpy/actions/runs/52551133575/job/162593490890),
+the port matched all 87,983 ordinary passes but lost one unexpected
+pass. `TestSepfir2d.test_sepfir2d_strided_3[numpy-float]` was
+XPASS with NumPy and XFAIL with the port. The [original logs](https://github.com/notaustindaniels/rustynumpy/actions/runs/52558788501)
+show that only two of 25 elements differed from the expected image.
+Their values, 99 and 130 instead of 91 and 126, are exactly the
+[oversized filter case](#additional-hosted-mac-comparisons) with
+the symbolic value `p = 1`. SciPy marks the test as flaky because
+it may read past an array boundary. Both clean installations and the
+component job recorded XPASS on both builds. Keep this lost pass
+and the separate matplotlib change in the totals.
+
+In the [earlier measurements for `ec40a8e`](https://github.com/notaustindaniels/rustynumpy/blob/dff30919/docs/DOWNSTREAM.md#component-and-whole-package-checks),
+the component run on Apple Silicon lost one macOS signal XPASS.
+The extended whole-package run gained that XPASS. The standard
+clean installation also lost it. The [earlier controls](https://github.com/notaustindaniels/rustynumpy/actions/runs/52513249043)
+retain each comparison, including between separate NumPy copies.
 
 ### Earlier runs including the local M1
 
@@ -1007,15 +1018,18 @@ plus the final caller-owned state. The ordinary Rust generator
 continues to use its portable uniform stream. The `c-api` feature
 builds the archive that native extensions link to.
 
-The [standalone installation check](https://github.com/notaustindaniels/rustynumpy/actions/runs/52490970130)
-used the four CPython 3.13 wheels from the [package job](https://github.com/notaustindaniels/rustynumpy/actions/runs/52482822754)
-on `ec40a8e`. Each virtual environment started without NumPy.
-On Linux x86-64, Linux Arm64, Apple Silicon and Windows, separately
-compiled C and Cython callers agreed on 2,560 draws across five
-bit generators per host and on arrays with negative strides.
-The Unix builds also compiled and ran a Fortran extension with f2py.
-An [independent check](https://github.com/notaustindaniels/rustynumpy/actions/runs/52497827956)
-verified the package source, four logs and consumer records.
+The [package job](https://github.com/notaustindaniels/rustynumpy/actions/runs/52539131923)
+at `dff30919` tested all twelve wheels for CPython 3.12, 3.13 and
+3.14. Both C and C++ clients imported the array and ufunc capsules
+from each wheel. The [standalone installation check](https://github.com/notaustindaniels/rustynumpy/actions/runs/52540447627)
+used the four CPython 3.13 wheels. Each virtual environment started
+without NumPy. On Linux x86-64, Linux Arm64, Apple Silicon and
+Windows, separately compiled C and Cython callers agreed on
+2,560 draws across five bit generators per host and on arrays with
+negative strides. The Unix builds also compiled and ran a Fortran
+extension with f2py. An [independent check](https://github.com/notaustindaniels/rustynumpy/actions/runs/52540842642)
+verified all 23 package hashes, the installed files and the records
+from the native consumers.
 
 For other projects using the compatibility build, activate it in a subshell.
 
