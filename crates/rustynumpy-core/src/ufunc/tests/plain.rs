@@ -218,16 +218,18 @@ fn in_place_complex_products_of_one_element() {
 fn backwards_complex_output_uses_the_same_direction_as_the_iterator() {
     use crate::math::c64;
 
-    let mut values = [
-        c64::new(1.1, 1.1),
-        c64::new(3.3, -2.2),
-        c64::new(-0.1, 0.1),
-    ];
+    let mut values = [c64::new(1.1, 1.1), c64::new(3.3, -2.2), c64::new(-0.1, 0.1)];
     let a = RawArray::contiguous(values.as_mut_ptr().cast(), &[3], dt("c8"), true);
     let reversed = view(&a, 2, &[3], &[-1]);
     let expected = call("square", &[(&a).into()]).unwrap();
     // SAFETY: values is alive and these views alias exactly.
-    let result = unsafe { call_plain(find("square"), &[input(&reversed)], Some((&reversed).into())) };
+    let result = unsafe {
+        call_plain(
+            find("square"),
+            &[input(&reversed)],
+            Some((&reversed).into()),
+        )
+    };
     assert!(matches!(result.unwrap(), PlainCall::Stored));
     assert_eq!(elements(&a), elements(&expected));
 }
