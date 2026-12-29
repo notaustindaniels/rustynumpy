@@ -26,7 +26,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          ref: 0572c3d04c32fda1ba88184986fcd350b09fd7d7
+          ref: 7d7f8d2ca23a65d5c9486aa4bd647ac3d44a015c
           path: code
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
@@ -48,7 +48,12 @@ jobs:
         run: |
           python -m venv .venv
           . .venv/bin/activate
-          rustup toolchain install stable --profile minimal
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          cargo +stable fmt --all --check
+          cargo +stable test -p rnp-math --lib cmath
+          cargo +stable test -p rnp-math --release --lib cmath
+          cargo +stable clippy -p rnp-math --all-targets -- -D warnings
+          cargo +stable clippy --no-deps --features as-numpy,replay -p rustynumpy-python -- -D warnings
           python tools/dev.py build --profile release --features as-numpy,replay --package-dir build/port/numpy
       - name: Run the port on every original element and check the output
         run: |
