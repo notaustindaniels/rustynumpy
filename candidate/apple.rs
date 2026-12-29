@@ -129,7 +129,7 @@ mod tests {
         let mut result = [T::default(); 5];
         let mut a = row.repeat(3);
         let (rs, cs) = if column_major {
-            for (column, x) in a.chunks_exact_mut(3).zip(row) {
+            for (column, x) in a.as_chunks_mut::<3>().0.iter_mut().zip(row) {
                 column.fill(*x);
             }
             (1, 3)
@@ -180,22 +180,38 @@ mod tests {
         let pair = c64::new(1.0, large + large);
         let last = c64::new(0.0, large + large);
         for n in 3..=6 {
-            let expected = if n <= 4 { [last; 3] } else { [pair, pair, last] };
+            let expected = if n <= 4 {
+                [last; 3]
+            } else {
+                [pair, pair, last]
+            };
             assert_eq!(rows(&a[..n], &x[..n], false), expected);
         }
     }
 
     #[test]
     fn hermitian_diagonal_cancels_with_strided_output() {
-        let a = [c128::new(0.1, 0.7), c128::new(-0.4, 1.7),
-                 c128::new(2.3, 0.6), c128::new(0.9, -1.2)];
+        let a = [
+            c128::new(0.1, 0.7),
+            c128::new(-0.4, 1.7),
+            c128::new(2.3, 0.6),
+            c128::new(0.9, -1.2),
+        ];
         let b = a.map(|x| x.conj());
         let mut c = [c128::one(); 5];
         // SAFETY: A and conjugate(A) are 2 by 2. The transpose of B
         // uses the same storage. Output rows have a gap of one element.
         unsafe {
-            product(Operand::new(a.as_ptr(), 2, 1), Operand::new(b.as_ptr(), 1, 2),
-                    c.as_mut_ptr(), 3, 1, 2, 2, 2);
+            product(
+                Operand::new(a.as_ptr(), 2, 1),
+                Operand::new(b.as_ptr(), 1, 2),
+                c.as_mut_ptr(),
+                3,
+                1,
+                2,
+                2,
+                2,
+            );
         }
         assert_eq!((c[0].im, c[4].im), (0.0, 0.0));
         assert_eq!(c[1], c[3].conj());
