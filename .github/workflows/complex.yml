@@ -28,7 +28,7 @@ jobs:
         with:
           persist-credentials: false
           path: code
-          ref: fe930f8d6f283b2c215ae5d032777c9c10190daa
+          ref: 734253f751e73f7d69f75afd4e9106855134b0a4
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: "3.13"
@@ -49,7 +49,15 @@ jobs:
           . .venv/bin/activate
           python tools/vendor_numpy.py --package numpy --output build/port/numpy
           python tools/dev.py build --profile release --features as-numpy --package-dir build/port/numpy
+      - name: Check the core shortcut and formatting
+        working-directory: code
+        run: |
+          rustup component add rustfmt clippy --toolchain stable
+          cargo +stable fmt --all --check
+          cargo +stable test -p rustynumpy-core ufunc::tests::plain
+          cargo +stable clippy --all-targets -p rustynumpy-core -- -D warnings
       - name: Compare the Rust kernels
+        if: ${{ !cancelled() }}
         run: |
           export PYTHONPATH="$PWD/code/build/port"
           . code/.venv/bin/activate
