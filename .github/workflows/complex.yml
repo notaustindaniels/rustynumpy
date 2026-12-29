@@ -28,7 +28,7 @@ jobs:
         with:
           persist-credentials: false
           path: code
-          ref: 734253f751e73f7d69f75afd4e9106855134b0a4
+          ref: b44575220f4a4ee0e402e9eec7f7093fda708993
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: "3.13"
