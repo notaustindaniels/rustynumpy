@@ -26,7 +26,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          ref: cf4193da4e70cd5dfad4fc552383c3e0ce5b73c9
+          ref: 8a1919452f8ef64b443315de0aaf8b1d376a22ca
           path: code
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
