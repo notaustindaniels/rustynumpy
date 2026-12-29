@@ -1,0 +1,59 @@
+name: Check all NumPy function table call signatures
+
+on:
+  push:
+    branches: [capi/verification]
+    paths:
+      - tools/abi_shapes.py
+      - .github/workflows/abi-shapes.yml
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ${{ matrix.system }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [ubuntu-24.04, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          path: diagnostic
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: 83823cb583c319022ec2261d92a2ae2b9e4c8af5
+          path: code
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.13"
+      - name: Obtain the reference headers and create a disjoint port directory
+        working-directory: code
+        run: |
+          clang --version
+          rustup toolchain install stable --profile minimal
+          rustc +stable --version
+          python -m venv build/python
+          echo "$PWD/build/python/bin" >> "$GITHUB_PATH"
+          build/python/bin/python -m pip install --only-binary=:all: --target build/reference numpy==2.5.3
+          build/python/bin/python tools/vendor_numpy.py --package numpy --output build/port/numpy
+      - name: Emit symbol information and LLVM IR for the Rust extension
+        working-directory: code
+        run: |
+          export PYO3_PYTHON="$PWD/build/python/bin/python"
+          cargo +stable rustc --lib -p rustynumpy-python --features as-numpy -- \
+            -Copt-level=0 -Cdebuginfo=0 -Cstrip=none -Ccodegen-units=32 --emit=llvm-ir,link
+      - name: Match each live function with the call expected by both sets of C headers
+        working-directory: code
+        run: python -I -u ../diagnostic/tools/abi_shapes.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ !cancelled() }}
+        with:
+          name: call-signatures-${{ matrix.system }}
+          path: code/build/abi-report
+          retention-days: 7
+          if-no-files-found: error
