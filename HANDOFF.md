@@ -27,27 +27,30 @@ Do not modify or skip tests to improve the comparison.
 | `tools`, `tests` | NumPy's test suite, comparisons with the real NumPy, speed, programs that try to crash the extension |
 
 **Current code.** [`ec40a8e`](https://github.com/notaustindaniels/rustynumpy/tree/ec40a8e)
-is on `capi/compatibility`. The unmodified packages import, calculate
-and draw plots. Check the [standard](https://github.com/notaustindaniels/rustynumpy/actions/runs/52482767005)
+on `capi/compatibility` runs the original PyPI wheels of SciPy 1.18.1,
+pandas 3.1.2 and matplotlib 3.11.2. Install the port as `numpy`.
+The [standard](https://github.com/notaustindaniels/rustynumpy/actions/runs/52482767005)
 and [extended](https://github.com/notaustindaniels/rustynumpy/actions/runs/52482770993)
-clean installations. [CI](https://github.com/notaustindaniels/rustynumpy/actions/runs/52482775574),
-[other systems](https://github.com/notaustindaniels/rustynumpy/actions/runs/52482779610)
-and [package builds](https://github.com/notaustindaniels/rustynumpy/actions/runs/52482822754)
-passed. The [independent audit](https://github.com/notaustindaniels/rustynumpy/actions/runs/52491416069)
-verified the other platforms, all 23 package archives, the plain
-SciPy signal tests and the comparison runs it lists.
+clean installations matched all **1,937,338 ordinary passes** on
+Linux x86-64, Linux Arm64 and Apple Silicon. The [independent
+comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52497827956)
+found 2,100,726 matching outcomes out of 2,100,727. See [the table
+for each package](docs/DOWNSTREAM.md#measured-compatibility).
 
-On Apple Silicon a [separate component run](https://github.com/notaustindaniels/rustynumpy/actions/runs/52482797943/job/162361342345)
-matched 8,860 ordinary matplotlib passes. The native `show` signal
-case changed from XPASS to XFAIL. With [optional dependencies](https://github.com/notaustindaniels/rustynumpy/actions/runs/52482801915/job/162361356002)
-8,863 ordinary passes agreed and the same case changed from XFAIL
-to XPASS. These are two differences. See [the tests with two
-independent wheels](docs/DOWNSTREAM.md#additional-hosted-mac-comparisons).
-For the additional diagnostics use the [corrected plain pytest
-command](https://github.com/notaustindaniels/rustynumpy/actions/runs/52491188050)
-and [GUI observation](https://github.com/notaustindaniels/rustynumpy/actions/runs/52491188191)
-which install the omitted image data. The first additional command
-failed collection for all three environments without it.
+**One outcome still differs.** In the standard Apple Silicon
+installation, matplotlib's `test_other_signal_before_sigint` for
+native `show` passed unexpectedly on NumPy and timed out as an
+expected failure on the port. The extended installation matched
+every test. In the [component and whole-package runs](docs/DOWNSTREAM.md#component-and-whole-package-checks)
+the same case changed in both directions. Keep the failed comparisons.
+
+[Independent NumPy installations](docs/DOWNSTREAM.md#additional-hosted-mac-comparisons)
+can disagree on this test. In a [diagnostic run](https://github.com/notaustindaniels/rustynumpy/actions/runs/52498142780)
+seven of twelve NumPy controls and three of six port sessions
+timed out. All ten sampled main threads were in matplotlib's native
+`show` and AppKit's event loop. The test and its marks are intact.
+Keep the compatibility work separate from `main` while the strict
+comparison differs.
 
 **Apple Silicon.** The [previous platform check](https://github.com/notaustindaniels/rustynumpy/actions/runs/52466251660/job/162326740406)
 at `e762be9` passed the NumPy comparison but failed the standalone
@@ -64,13 +67,6 @@ verified the exact source files. All 690 original ARPACK tests passed
 in three environments. Across 65,536 explicit seeds the same eight
 residual checks missed their tolerance on both builds. The C random
 comparison verified 940,848 output and generator state records.
-
-On the preceding build `e762be9`, [clean installations](https://github.com/notaustindaniels/rustynumpy/actions/runs/52481820422)
-matched 1,001,315 standard and 1,099,412 extended outcomes, with
-897,565 and 1,039,990 passes counting XPASS. A [separate session](https://github.com/notaustindaniels/rustynumpy/actions/runs/52466263592)
-lost one matplotlib XPASS and [the SciPy signal component](https://github.com/notaustindaniels/rustynumpy/actions/runs/52466311465)
-lost one XPASS with optional dependencies. See [the individual
-reports](docs/DOWNSTREAM.md#additional-hosted-mac-comparisons).
 
 **CI and NumPy's own tests.** [CI](https://github.com/notaustindaniels/rustynumpy/actions/runs/52482775574)
 passed at `ec40a8e`. On Linux x86-64 the build named `numpy`
@@ -98,6 +94,13 @@ object checks retained 217 known differences and found no new ones.
 Both builds recorded 942 function table reads covering all 259
 array and 43 ufunc functions. Miri, AddressSanitizer and the C,
 Cython and Fortran consumers passed.
+
+[Other systems](https://github.com/notaustindaniels/rustynumpy/actions/runs/52482779610)
+and [package checks](https://github.com/notaustindaniels/rustynumpy/actions/runs/52482822754)
+passed. The package job verified twelve wheels, the Python source
+archive and ten Rust packages. The [installed wheel check](https://github.com/notaustindaniels/rustynumpy/actions/runs/52490970130)
+compiled C and Cython callers on all four systems, including
+Windows, and tested f2py on the three Unix platforms.
 
 **Recorded calls.** All 147 drivers finished with both implementations
 on a [Xeon 6973P-C](https://github.com/notaustindaniels/rustynumpy/actions/runs/52482783976)

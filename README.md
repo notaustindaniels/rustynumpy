@@ -3,8 +3,9 @@
 **This port is unfinished.** The [build installed as `numpy`](docs/DOWNSTREAM.md#try-the-three-packages-without-a-numpy-wheel)
 runs unmodified SciPy, pandas and matplotlib wheels. The
 [comparison with NumPy 2.5.3](docs/DOWNSTREAM.md#measured-compatibility)
-shows which tests passed with each build. Two [Apple Silicon checks](docs/DOWNSTREAM.md#additional-hosted-mac-comparisons)
-can still change between expected failure and unexpected pass.
+shows which tests passed with each build. All ordinary passes agreed
+in the clean installations. One [macOS matplotlib signal test](docs/DOWNSTREAM.md#additional-hosted-mac-comparisons)
+changed from an unexpected pass to an expected failure.
 Installing `rustynumpy` under its own name leaves the three packages
 using their existing NumPy installation.
 

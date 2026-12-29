@@ -2,7 +2,7 @@
 
 ## Measured compatibility
 
-The Rust implementation at [`e762be9`](https://github.com/notaustindaniels/rustynumpy/tree/e762be9)
+The Rust implementation at [`ec40a8e`](https://github.com/notaustindaniels/rustynumpy/tree/ec40a8e)
 was installed as `numpy` before pip resolved the consumer packages.
 The [two clean installations](#checking-two-clean-installations) used
 CPython 3.13.18 and the same unmodified SciPy 1.18.1, pandas 3.1.2
@@ -15,18 +15,19 @@ when they differ. Outcomes include skips and expected failures.
 Shared failures failed on both builds. The last column counts changes
 to any outcome, including a change between XFAIL and XPASS.
 
-**[Standard installation](https://github.com/notaustindaniels/rustynumpy/actions/runs/52466255397)**
+**[Standard installation](https://github.com/notaustindaniels/rustynumpy/actions/runs/52482767005)**
 
 | Host | SciPy | pandas | matplotlib | Outcomes | Shared failures | Changes |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Linux x86-64 | 87,979 | 202,030 | 8,836 | 333,417 | 0 | 0 |
 | Linux Arm64 | 87,967 | 202,030 | 8,836 | 333,417 | 0 | 0 |
-| Apple Silicon | 87,935 | 203,090 | 8,862 | 334,481 | 3 | 0 |
+| Apple Silicon | 87,935 | 203,090 | 8,862 → 8,861 | 334,481 | 3 | 1 |
 
-The port matched all 1,001,315 outcomes, including 897,462 ordinary
-passes and 103 unexpected passes.
+The wheel had 897,462 ordinary passes and 103 unexpected
+passes in 1,001,315 outcomes. The port had 897,564 passes
+including unexpected passes. The reports retain every change.
 
-**[With optional engines](https://github.com/notaustindaniels/rustynumpy/actions/runs/52466267547)**
+**[With optional engines](https://github.com/notaustindaniels/rustynumpy/actions/runs/52482770993)**
 
 | Host | SciPy | pandas | matplotlib | Outcomes | Shared failures | Changes |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -37,12 +38,24 @@ passes and 103 unexpected passes.
 The port matched all 1,099,412 outcomes, including 1,039,876 ordinary
 passes and 114 unexpected passes.
 
-The same three failures with standard dependencies and 39 with
-extras occurred in both environments. In each of the two x86-64
-SciPy suites, both builds passed [one test whose name differed
-by a single bit of precision](#rounding-in-a-test-name).
+The only different outcome across the two clean installation
+profiles was in [the native macOS signal test](#additional-hosted-mac-comparisons).
+It was an unexpected pass on NumPy and an expected failure on the
+port. All 1,937,338 ordinary passes matched across these profiles.
+The two x86-64 SciPy sessions each included [one parameter whose name
+differs by a single binary64 step](#rounding-in-a-test-name). Both
+builds passed the test in each session.
 
-The [independent comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52481820422)
+The three common failures on Apple Silicon were in SciPy's singular
+matrix tests. With extra dependencies, each host had one more failure
+in pandas and eleven in matplotlib. The pandas case
+`TestEval.test_scalar_unary[numexpr-pandas]` reported a deprecation
+warning for Python's `~` operator on a boolean. In all eleven WebAgg
+cases, `test_websocket_rejects_cross_origin` reported that the
+WebSocket lacked an `application` attribute. These were failures
+with NumPy as well as with the port. All remain in the totals.
+
+The [independent comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52497827956)
 checks the source revisions, outcome for each test ID and package
 hashes. Its `compatibility-evidence` artifact includes `index.html`,
 counts for each group and the original test IDs. GitHub retains it
@@ -57,22 +70,29 @@ consumer wheels. Keep their results separate from the clean installs.
 
 | Host | Collection | SciPy | pandas | matplotlib | Outcomes | Shared failures | Changes |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| [Linux x86-64](https://github.com/notaustindaniels/rustynumpy/actions/runs/52466275209) | By component | 87,979 | 202,015 | 8,836 | 333,414 | 0 | 0 |
-| [Linux Arm64](https://github.com/notaustindaniels/rustynumpy/actions/runs/52466279526) | By component | 87,967 | 202,015 | 8,836 | 333,414 | 0 | 0 |
-| [Apple Silicon](https://github.com/notaustindaniels/rustynumpy/actions/runs/52466243780) | By component | 87,935 | 203,075 | 8,861 | 334,478 | 3 | 0 |
-| [Linux x86-64](https://github.com/notaustindaniels/rustynumpy/actions/runs/52466283569) | Whole package with extras | 88,049 | 248,650 | 9,915 | 366,116 | 12 | 0 |
-| [Linux Arm64](https://github.com/notaustindaniels/rustynumpy/actions/runs/52466287316) | Whole package with extras | 88,037 | 248,650 | 9,915 | 366,116 | 12 | 0 |
-| [Apple Silicon](https://github.com/notaustindaniels/rustynumpy/actions/runs/52466263592) | Whole package with extras | 88,005 | 249,860 | 8,865 → 8,864 | 367,180 | 15 | 1 |
+| [Linux x86-64](https://github.com/notaustindaniels/rustynumpy/actions/runs/52482806235) | By component | 87,979 | 202,015 | 8,836 | 333,414 | 0 | 0 |
+| [Linux Arm64](https://github.com/notaustindaniels/rustynumpy/actions/runs/52482814428) | By component | 87,967 | 202,015 | 8,836 | 333,414 | 0 | 0 |
+| [Apple Silicon](https://github.com/notaustindaniels/rustynumpy/actions/runs/52482797943) | By component | 87,935 | 203,075 | 8,862 → 8,861 | 334,478 | 3 | 1 |
+| [Linux x86-64](https://github.com/notaustindaniels/rustynumpy/actions/runs/52482809943) | Whole package with extras | 88,049 | 248,650 | 9,915 | 366,116 | 12 | 0 |
+| [Linux Arm64](https://github.com/notaustindaniels/rustynumpy/actions/runs/52482818605) | Whole package with extras | 88,037 | 248,650 | 9,915 | 366,116 | 12 | 0 |
+| [Apple Silicon](https://github.com/notaustindaniels/rustynumpy/actions/runs/52482801915) | Whole package with extras | 88,005 | 249,860 | 8,864 → 8,865 | 367,180 | 15 | 1 |
 
 The component jobs also collected the full pandas suite again in one
 process. Both builds passed 202,018 tests on Linux x86-64, 202,018
 on Arm64 Linux and 203,078 on Apple Silicon. See [why collection
 changes the counts](#why-the-pandas-counts-differ).
 
-One [Apple Silicon matplotlib XPASS](#additional-hosted-mac-comparisons)
-changed to XFAIL with the extra dependencies. This is a difference
-in one of the additional sessions. The clean installations agreed
-on both configurations. The comparison retains the changed outcome.
+The macOS signal test accounts for both differences above. The
+component job lost the XPASS. With extra dependencies the port
+had the XPASS and the NumPy wheel timed out. Neither result cancels
+the other. No other outcome changed.
+
+On the [previous build](https://github.com/notaustindaniels/rustynumpy/actions/runs/52487723086)
+at `e762be9` the two clean installations matched all 2,100,727
+outcomes. An additional full matplotlib run lost the macOS signal
+XPASS. The new code selects the same small complex product kernels
+in the Python extension and restores the portable defaults in the
+standalone Rust library. See [the earlier tables and reports](https://github.com/notaustindaniels/rustynumpy/blob/ec40a8e/docs/DOWNSTREAM.md#measured-compatibility).
 
 ### Earlier runs including the local M1
 
@@ -131,9 +151,10 @@ this way.
 
 ### Additional hosted Mac comparisons
 
-Keep these results separate from the local M1. The GitHub runners used
-macOS 26.7.3 and CPython 3.13.17. The local M1 used macOS 26.2 and CPython
-3.13.18. A change from XPASS to XFAIL counts as a lost pass. An XFAIL
+Keep these results separate from the local M1. The first GitHub
+runs used macOS 26.7.3 and CPython 3.13.17. The local M1 used macOS
+26.2 and CPython 3.13.18. The clean installations above use CPython
+3.13.18 on GitHub. A change from XPASS to XFAIL counts as a lost pass. An XFAIL
 that turns into an XPASS also fails the comparison.
 
 * The [standard grouped run](https://github.com/notaustindaniels/rustynumpy/actions/runs/52227950826)
@@ -337,6 +358,34 @@ data with [downstream_data.py](../tools/downstream_data.py).
 It verifies the source archive's SHA-256 and refuses to replace any
 file with different contents. Neither the packages nor their test
 code are changed.
+
+A [separate GUI experiment](https://github.com/notaustindaniels/rustynumpy/actions/runs/52491188191)
+called the unmodified `test_other_signal_before_sigint` function
+with all 32 original parameters in each environment. A process
+outside pytest observed only the native macOS `show` subprocess.
+If that subprocess was still running after eight seconds, the
+observer took a one-second stack sample. Sampling can affect timing.
+The ordinary package comparisons have no sampler.
+
+| Installation | Standard XPASS / XFAIL | With Tornado XPASS / XFAIL |
+| --- | ---: | ---: |
+| NumPy, first copy | 0 / 3 | 2 / 1 |
+| NumPy, second copy | 2 / 1 | 1 / 2 |
+| rustynumpy | 1 / 2 | 2 / 1 |
+
+The table covers `show`. The `pause` parameter was XPASS in all
+18 sessions. Only `show` varied. Seven of twelve wheel controls
+and three of six port runs timed out in `proc.communicate`. All ten
+samples placed the main thread in matplotlib's native `show`,
+then AppKit's `NSApplication` event loop and a Mach wait. None of
+those main-thread samples contained NumPy or Rust array code.
+
+The initial reporter expected a filename before `::`. Pytest printed
+it after the ID. [Inspection of the archived logs](https://github.com/notaustindaniels/rustynumpy/actions/runs/52497926998)
+and [a separate check against JUnit](https://github.com/notaustindaniels/rustynumpy/actions/runs/52498142780)
+recovered all 576 statuses, checked the exit codes and verified
+the ten stacks without rerunning the tests. The comparison keeps
+the failed runs.
 
 The [macOS backend](https://github.com/matplotlib/matplotlib/blob/v3.11.2/lib/matplotlib/backends/backend_macosx.py#L18-L21)
 connects [the signal socket](https://github.com/matplotlib/matplotlib/blob/v3.11.2/lib/matplotlib/backend_bases.py#L1685-L1706)
@@ -799,14 +848,14 @@ plus the final caller-owned state. The ordinary Rust generator
 continues to use its portable uniform stream. The `c-api` feature
 builds the archive that native extensions link to.
 
-The [standalone installation check](https://github.com/notaustindaniels/rustynumpy/actions/runs/52472805711)
-used the four CPython 3.13 wheels from the [package job](https://github.com/notaustindaniels/rustynumpy/actions/runs/52466271677)
-on `e762be9`. Each virtual environment started without NumPy.
+The [standalone installation check](https://github.com/notaustindaniels/rustynumpy/actions/runs/52490970130)
+used the four CPython 3.13 wheels from the [package job](https://github.com/notaustindaniels/rustynumpy/actions/runs/52482822754)
+on `ec40a8e`. Each virtual environment started without NumPy.
 On Linux x86-64, Linux Arm64, Apple Silicon and Windows, separately
 compiled C and Cython callers agreed on 2,560 draws across five
 bit generators per host and on arrays with negative strides.
 The Unix builds also compiled and ran a Fortran extension with f2py.
-An [independent check](https://github.com/notaustindaniels/rustynumpy/actions/runs/52480600337)
+An [independent check](https://github.com/notaustindaniels/rustynumpy/actions/runs/52497827956)
 verified the package source, four logs and consumer records.
 
 For other projects using the compatibility build, activate it in a subshell.
