@@ -1,5 +1,5 @@
 {
-  "source": "e1776c1c95e6af9a0b346f434c35c0fd3018c382",
+  "source": "ec40a8e81efc248c10fce0d171b907f25e4ea5c8",
   "components": {
     "scipy": {
       "scipy._lib": [
@@ -192,11 +192,10 @@
   },
   "runs": [
     {
-      "id": 52502480783,
-      "revision": "892c8b5090bd74aaa968f8c969435a373f00fa5b",
-      "before": "ec40a8e81efc248c10fce0d171b907f25e4ea5c8",
-      "workflow": "resize-owners",
-      "label": "Native resize reference counts"
+      "id": 52498442853,
+      "revision": "576ef8c2d9bbcd7e3e7a61a9b6d2420e847b39d1",
+      "label": "Native probes across CPython",
+      "workflow": "consumer-abi"
     }
   ]
 }
