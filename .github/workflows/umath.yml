@@ -1,0 +1,61 @@
+name: Compare empty least squares and strided magnitudes
+
+on:
+  push:
+    branches: [capi/verification]
+    paths:
+      - tools/empty_rhs.py
+      - .github/workflows/umath.yml
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ${{ matrix.system }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [ubuntu-24.04, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          path: diagnostic
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: cf4193da4e70cd5dfad4fc552383c3e0ce5b73c9
+          path: code
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.13"
+      - name: Collect NumPy results
+        run: |
+          python -m venv wheel
+          wheel/bin/python -m pip install --only-binary=:all: numpy==2.5.3
+          wheel/bin/python -I -u diagnostic/tools/empty_rhs.py wheel
+      - name: Compile and test the Rust loops
+        working-directory: code
+        run: |
+          python -m venv .venv
+          . .venv/bin/activate
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          cargo +stable fmt --all --check
+          cargo +stable test -p rnp-linalg --test umath
+          cargo +stable clippy --all-targets -p rnp-linalg -- -D warnings
+          python tools/vendor_numpy.py --package numpy --output build/port/numpy
+          python tools/dev.py build --profile release --features as-numpy --package-dir build/port/numpy
+      - name: Compare both APIs
+        run: |
+          PYTHONPATH="$PWD/code/build/port" code/.venv/bin/python -u diagnostic/tools/empty_rhs.py port
+          python -I diagnostic/tools/empty_rhs.py compare
+      - name: Preserve every case
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: least-squares-${{ matrix.system }}
+          path: ./*.json
+          retention-days: 2
+          if-no-files-found: error
