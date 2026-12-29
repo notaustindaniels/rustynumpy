@@ -16,7 +16,7 @@ jobs:
     timeout-minutes: 12
     env:
       BASE: 1273f1a448c8f77af3f7a08fefbd3f909f27940b
-      SOURCE: a8bc6de6ba60e998a6c9b062d9d3bb8d4e010add
+      SOURCE: 84109822638e14f4723dc6dab5d43d133bc35501
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -32,6 +32,17 @@ jobs:
           git merge-base --is-ancestor "$BASE" HEAD
           git diff --name-status "$BASE" HEAD > "$RUNNER_TEMP/review/paths.tsv"
           git diff --shortstat "$BASE" HEAD
+          git diff --name-status "$BASE" HEAD -- third_party > "$RUNNER_TEMP/review/vendor.tsv"
+          wc -l "$RUNNER_TEMP/review/vendor.tsv"
+          sed -n '1,30p' "$RUNNER_TEMP/review/vendor.tsv"
+          git diff --name-status "$BASE" HEAD -- tests tools/tests | tee "$RUNNER_TEMP/review/test-paths.tsv"
+          for rev in "$BASE" HEAD; do
+            git grep -nE '^\s*#\[ignore|^\s*```.*ignore' "$rev" -- 'crates/*.rs' 'crates/*/*.rs' > "$RUNNER_TEMP/review/ignored-$rev.txt" || test "$?" = 1
+            wc -l "$RUNNER_TEMP/review/ignored-$rev.txt"
+          done
+          sed 's/^[^:]*://' "$RUNNER_TEMP/review/ignored-$BASE.txt" > "$RUNNER_TEMP/review/before"
+          sed 's/^[^:]*://' "$RUNNER_TEMP/review/ignored-HEAD.txt" > "$RUNNER_TEMP/review/after"
+          diff -u "$RUNNER_TEMP/review/before" "$RUNNER_TEMP/review/after" || test "$?" = 1
       - name: Check the source of each whitespace diagnostic
         run: |
           python tools/vendor_numpy.py --check
@@ -87,9 +98,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          git diff --exit-code 83823cb583c319022ec2261d92a2ae2b9e4c8af5 HEAD -- crates python tools/dev.py tools/test_worker.py tools/numpy_tests.py tools/vendor_numpy.py Cargo.toml Cargo.lock
-          gh run download 52440181394 -n numpy-reference -D build/inputs
-          gh run download 52440181394 -n numpy-outcomes -D build/inputs
+          git diff --exit-code e762be988650346a1a8cb6d77e589c1cc019e476 HEAD -- crates python tools/dev.py tools/test_worker.py tools/numpy_tests.py tools/vendor_numpy.py Cargo.toml Cargo.lock
+          gh run download 52469205365 -n numpy-reference -D build/inputs
+          gh run download 52469205365 -n numpy-outcomes -D build/inputs
           python tools/numpy_tests.py report --baseline build/inputs/reference.json.xz --outcomes build/inputs/numpy-tests.json --write build/COMPATIBILITY.md
           diff -u docs/COMPATIBILITY.md build/COMPATIBILITY.md
           cp build/COMPATIBILITY.md "$RUNNER_TEMP/review/"
