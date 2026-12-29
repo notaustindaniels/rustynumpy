@@ -62,15 +62,22 @@ def record(path, tools, target, mode, pre):
     assert sys.prefix != sys.base_prefix
     opts = ["-q", "--tb=short", "--disable-warnings", "--xfail-tb", "-rfxXE",
             "--rootdir", str(site), "-o", "cache_dir=" + str(Path.cwd() / ".pytest_cache")]
+    if mode == "cutdir":
+        opts.extend(["--confcutdir", str(site)])
     if target == "name":
         opts.extend(["--pyargs", test])
     else:
-        opts.extend(["--confcutdir", str(site), str(site / "pandas/tests/extension/test_numpy.py")])
-    if mode == "importlib":
-        opts.append("--import-mode=importlib")
+        opts.append(str(site / "pandas/tests/extension/test_numpy.py"))
+    class Observe:
+        def pytest_runtest_logreport(self, report):
+            if (report.when == "call" and
+                "::test_arith_frame_with_scalar[object-__add__]" in report.nodeid):
+                excerpt = report.longreprtext if report.longrepr else ""
+                path.with_suffix(".result").write_text(excerpt + "\n" + str(report.outcome))
+    print("Invocation", opts, flush=True)
     with path.with_suffix(".jsonl").open("x") as stream:
         monitor = recorder.recorder_for(stream, worker, lambda: recorder.installed_runtime(site, "reference"))
-        status = pytest.main(opts, plugins=[monitor])
+        status = pytest.main(opts, plugins=[monitor, Observe()])
         monitor.record("exit", int(status))
     rows = {}
     active, count, done, status = recorder.read_journal(path.with_suffix(".jsonl"), rows)
@@ -84,8 +91,8 @@ def run(root):
     output = root / "evidence/discovery"
     output.mkdir(parents=True, exist_ok=True)
     trials = {}
-    for flags, target, mode, pre in itertools.product(("-I", "-P"), ("name", "file"),
-                                                     ("default", "importlib"), ("cold", "numpy-path")):
+    for flags, target, mode, pre in itertools.product(("-I",), ("name", "file"),
+                                                     ("default", "cutdir"), ("cold",)):
         name = "_".join((flags[1:],target,mode,pre))
         dest = output / (name + ".json")
         work = root / name
@@ -103,6 +110,7 @@ def run(root):
             proc.check_returncode()
         rows = json.loads(dest.read_bytes())
         trials[name] = rows
+        print("Observation", name, dest.with_suffix(".result").read_text()[-1550:])
         print(name, len(rows), Counter(v[0] for v in rows.values()),
               Counter(v[0] for k,v in rows.items() if "::test_arith_frame_with_scalar[object-" in k))
     changed = {}

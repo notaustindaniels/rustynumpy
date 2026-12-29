@@ -1,4 +1,4 @@
-name: Compare pytest discovery on the stock pandas wheel
+name: Measure pytest pyargs separately from conftest discovery
 
 on:
   push:
