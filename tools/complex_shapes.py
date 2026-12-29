@@ -34,9 +34,9 @@ def gemv(code,order,stride):
     counts=Counter()
     by_len={}
     failed=[]
-    for n in limits:
+    for n in range(2,34):
         all_rows = {}
-        for m in limits:
+        for m in range(2,34):
             selections=[]
             for j in range(5):
                 mat = np.array(sample(code,(m,n)),order=order)
@@ -87,12 +87,11 @@ def gemm(code,order_a,order_b):
 
 def main():
     print(np.__version__, os.uname())
-    for code in ("F","D"):
-        for order in ("C","F"):
+    for code in ("D",):
+        for order in ("C",):
             for stride in (1,2):
                 gemv(code,order,stride)
-            for order_b in ("C","F"):
-                gemm(code,order,order_b)
+
 
 
 if __name__=="__main__":

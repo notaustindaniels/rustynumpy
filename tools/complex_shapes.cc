@@ -35,6 +35,11 @@ void run(const Z<T> *a, const Z<T> *x, const Z<T> *y, int m, int n, int p, uint3
         }
         match(0,fused.value()); match(1,non.value());
         if (p==1) {
+            for (int tail=1;tail<=4;tail++) {
+                Parts<T> parts{};
+                for(int k=0;k<n;k++) parts.add(a[i*n+k],x[k],k<n-tail);
+                match(17+tail,parts.value());
+            }
             for(int mode=0;mode<8;mode++) {
                 Parts<T> both[2]{};
                 int end=(n-1)&~1;
