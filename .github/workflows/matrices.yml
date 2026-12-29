@@ -1,0 +1,66 @@
+name: Check factorization decisions on the original matrix bytes
+
+on:
+  push:
+    branches: [capi/verification]
+    paths:
+      - .github/workflows/matrices.yml
+      - tools/rounding_inspect.py
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  inspect:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          path: inspection
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: 83823cb583c319022ec2261d92a2ae2b9e4c8af5
+          path: code
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.13"
+      - name: Check the CPU and pinned drivers
+        working-directory: code
+        run: |
+          lscpu
+          grep -qw avx512f /proc/cpuinfo || { echo "These comparisons require AVX-512"; exit 1; }
+          git fetch --no-tags --depth=1 origin fb1ebaea404eac9e1474e0f8cf68f85e3011c38b
+          python tools/replay_golden.py prepare
+      - name: Load both complete replay records and verify archive digests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python inspection/tools/rounding_inspect.py fetch
+      - name: Build the production and private Rust kernels
+        working-directory: code
+        run: |
+          python -m venv .venv
+          . .venv/bin/activate
+          rustup toolchain install stable --profile minimal
+          python tools/vendor_numpy.py --package numpy --output build/port/numpy
+          python tools/dev.py build --profile release --features as-numpy,replay --package-dir build/port/numpy
+      - name: Factor each recorded matrix at its original instruction level
+        run: code/.venv/bin/python -I -u inspection/tools/rounding_inspect.py rust
+      - name: Compare all return codes and measure distance from singularity
+        run: |
+          python -m venv wheel
+          wheel/bin/python -m pip install --only-binary=:all: numpy==2.5.3
+          wheel/bin/python -I -u inspection/tools/rounding_inspect.py compare
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ !cancelled() }}
+        with:
+          name: matrix-checks
+          path: checks
+          retention-days: 7
+          if-no-files-found: warn
