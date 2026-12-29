@@ -1,0 +1,81 @@
+name: Test Apple Silicon contraction for the C distribution library
+
+on:
+  push:
+    branches: [capi/verification]
+    paths:
+      - candidate/random/*.rs
+      - .github/workflows/random-apple.yml
+      - tools/random_extra.py
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ${{ matrix.system }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [macos-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          path: diagnostic
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: 83823cb583c319022ec2261d92a2ae2b9e4c8af5
+          path: code
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.13"
+      - name: Format the standalone library and check the patch
+        working-directory: code
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          cp ../diagnostic/candidate/random/*.rs crates/rnp-random/src/
+          cargo +stable fmt -p rnp-random
+          git diff --stat
+          git diff -- crates/rnp-random/src/
+          git diff --check
+      - name: Build the two archives as in the extension build script
+        working-directory: code
+        run: |
+          python -m pip install --only-binary=:all: --target build/reference numpy==2.5.3
+          python tools/vendor_numpy.py --package numpy --output build/port/numpy
+          rustup toolchain install stable --profile minimal
+          mkdir -p build/port/numpy/{_core,random}/lib
+          for package in random math; do
+            out=random
+            if [[ "$package" == math ]]; then out=_core; fi
+            rustc +stable --crate-name "npy$package" --out-dir "build/port/numpy/$out/lib" \
+              --edition=2024 --crate-type=staticlib --cfg 'feature="c-api"' \
+              -Copt-level=2 -Cpanic=abort -Cstrip=debuginfo -Crelocation-model=pic "crates/rnp-$package/src/lib.rs"
+          done
+      - name: Compare C draws and caller-owned state from the two independent libraries
+        working-directory: code
+        run: python -I -u ../diagnostic/tools/random_exports.py
+      - name: Probe other parameters and a second stream
+        if: ${{ !cancelled() }}
+        working-directory: code
+        run: python -I -u ../diagnostic/tools/random_extra.py
+      - name: Check both feature configurations
+        if: ${{ !cancelled() }}
+        working-directory: code
+        run: |
+          cargo +stable clippy -p rnp-random --all-targets -- -D warnings
+          cargo +stable clippy -p rnp-random --all-targets --features c-api -- -D warnings
+          cargo +stable test -p rnp-random --no-fail-fast
+          cargo +stable test -p rnp-random --features c-api --no-fail-fast
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ !cancelled() }}
+        with:
+          name: random-exports-${{ matrix.system }}
+          path: |
+            code/build/random-report
+            code/build/random-extra
+          retention-days: 7
+          if-no-files-found: error
