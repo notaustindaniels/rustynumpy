@@ -143,6 +143,14 @@ Only NaN bits differed in those vectors, in 12 real or imaginary
 components of powers and 136 components of FFTs. The strict verdicts
 remain failures.
 
+On [`0572c3d`](https://github.com/notaustindaniels/rustynumpy/actions/runs/52437221015)
+all 147 drivers finished again. The port matched 707,969 ordinary
+calls and 135,728 kernel records. Of the 5,976 different ordinary
+calls, none were new. The [comparison with `b445752`](https://github.com/notaustindaniels/rustynumpy/actions/runs/52439373076)
+identified ten corrections, eight in zero-column private least squares
+and two in complex absolute value. On this CPU the NumPy wheel differed
+on 243 ordinary calls and matched all 142,033 kernel records.
+
 ## Additional numerical checks
 
 An [independent inspection](https://github.com/notaustindaniels/rustynumpy/actions/runs/52436637555/job/162209242904)
@@ -161,6 +169,24 @@ value were below `6e-18` on both sides. All twelve changed determinant,
 log determinant, inverse and solve cases with nonfinite inputs contained
 NaN. For the three private QR calls differing only in modified buffers
 the largest absolute change was below `4.45e-16`.
+
+The [small factorization check](https://github.com/notaustindaniels/rustynumpy/actions/runs/52439691965)
+compared all 2,102 recorded LU and Cholesky factorizations at their
+original x86 instruction levels. The same seed regenerated 102
+different input buffers and there were 62 changes to LAPACK's
+`info` status. The check then supplied the exact original buffers
+to Rust. Of the 59 status differences that remained, 12 had nonfinite
+inputs. For the other 47 the smallest singular value (LU) or magnitude
+of the lowest eigenvalue (Cholesky), divided by the spectral norm,
+was at most the matrix order times machine epsilon for the input type.
+This measurement describes how close the matrices are to singularity.
+All status differences remain in the strict results.
+
+In all 535 differing [BLAS records](https://github.com/notaustindaniels/rustynumpy/actions/runs/52439373076/job/162218332612)
+only output fields changed. The finite component differences scaled
+by the larger magnitude or one were at most `3.58e-7` in single
+precision and `1e-15` in double precision. Other component differences
+were confined to signs of zero and NaN signs or payloads.
 
 ### Private complex fallbacks
 

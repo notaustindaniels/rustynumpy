@@ -126,6 +126,24 @@ checks flagged formatting and shell lint issues in the first run and
 the one-step change in a SciPy parameter ID in the second. Both
 diagnostics were subsequently [checked again](https://github.com/notaustindaniels/rustynumpy/actions/runs/52433615302).
 
+In complete sessions on the managed interpreter the
+[standard comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52424978626)
+gained the signal XPASS and the
+[extended comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52424982556)
+lost it. In the latter, SciPy matched 88,005 passes and pandas
+249,860. Both implementations had 11 ordinary matplotlib failures.
+The port passed all 8,863 ordinary matplotlib cases that passed with
+the wheel. The difference was one of two XPASSes on the wheel.
+
+The [macOS backend](https://github.com/matplotlib/matplotlib/blob/v3.11.2/lib/matplotlib/backends/backend_macosx.py#L18-L21)
+connects [the signal socket](https://github.com/matplotlib/matplotlib/blob/v3.11.2/lib/matplotlib/backend_bases.py#L1685-L1706)
+to a [native observer](https://github.com/matplotlib/matplotlib/blob/v3.11.2/src/_macosx.m#L294-L313).
+The observer calls `PyErr_CheckSignals` and removes itself on its
+first notification. The test sends two signals. After the first,
+the second may need another event for Python to handle it. This
+provides a timing explanation for the observed timeout. Neither
+the port nor the comparison runner should replace this signal handler.
+
 ## Try the three packages without a NumPy wheel
 
 Use a **new, disposable** virtual environment. The commands below put

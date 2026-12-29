@@ -26,17 +26,18 @@ Do not modify or skip tests to improve the comparison.
 | `crates/rustynumpy` | the safe library for Rust |
 | `tools`, `tests` | NumPy's test suite, comparisons with the real NumPy, speed, programs that try to crash the extension |
 
-**Current build.** [`0572c3d`](https://github.com/notaustindaniels/rustynumpy/tree/0572c3d)
-includes the complex product, magnitude and private least-squares fixes
-from the replay. Track its [direct installations](https://github.com/notaustindaniels/rustynumpy/actions/runs/52437224482),
-[Linux x86-64](https://github.com/notaustindaniels/rustynumpy/actions/runs/52437236277),
-[Linux Arm64](https://github.com/notaustindaniels/rustynumpy/actions/runs/52437239521)
-and [hosted Mac](https://github.com/notaustindaniels/rustynumpy/actions/runs/52437243151)
+**Current build.** [`83823cb`](https://github.com/notaustindaniels/rustynumpy/tree/83823cb)
+includes the complex product, magnitude and private least-squares fixes,
+the power replay adapter and the macOS quiet NaN correction.
+Track its [direct installations](https://github.com/notaustindaniels/rustynumpy/actions/runs/52440188185),
+[Linux x86-64](https://github.com/notaustindaniels/rustynumpy/actions/runs/52440202096),
+[Linux Arm64](https://github.com/notaustindaniels/rustynumpy/actions/runs/52440205387)
+and [hosted Mac](https://github.com/notaustindaniels/rustynumpy/actions/runs/52440209086)
 comparisons separately from the measurements below. Also check
-[CI](https://github.com/notaustindaniels/rustynumpy/actions/runs/52437217549),
-[other systems](https://github.com/notaustindaniels/rustynumpy/actions/runs/52437246560),
-[packages](https://github.com/notaustindaniels/rustynumpy/actions/runs/52437250356)
-and [replay](https://github.com/notaustindaniels/rustynumpy/actions/runs/52437221015).
+[CI](https://github.com/notaustindaniels/rustynumpy/actions/runs/52440181394),
+[other systems](https://github.com/notaustindaniels/rustynumpy/actions/runs/52440212624),
+[packages](https://github.com/notaustindaniels/rustynumpy/actions/runs/52440216507)
+and [replay](https://github.com/notaustindaniels/rustynumpy/actions/runs/52440184634).
 Keep the local M1 free of work.
 
 **Compiled wheels.** With the Rust implementation at `fb274c2` installed as
@@ -371,6 +372,22 @@ below. The corrections from `b445752` to `0572c3d` are recorded separately.
   from 4,677 to 2,743 and the flag differences from 3,666 to 2,709.
   The same 51 kernel digests were unequal. The reference and port use
   different special-value rules for nonfinite arguments.
+
+* [CI on `0572c3d`](https://github.com/notaustindaniels/rustynumpy/actions/runs/52437217549)
+  passed all seven jobs. The build named `numpy` matched 49,323 of
+  51,478 ordinary wheel passes. On a separate runner the side-by-side
+  build matched 49,320 of 51,475. It preserved all 48,223 tests passing
+  with both the earlier port and the wheel. The same nine long-double
+  differences are still listed. All 2,773 Rust tests, 670 differential
+  cases and 248 memory programs passed. The [complete replay](docs/REPLAY.md#measured-replay)
+  corrected another ten ordinary calls. Inspect actual input bytes before
+  comparing LAPACK status codes. Some drivers generate matrices with
+  previous floating-point products.
+* [Source review](https://github.com/notaustindaniels/rustynumpy/actions/runs/52438633349)
+  found the four whitespace warnings in two generated Cython files at
+  exactly the same positions in the unmodified NumPy 2.5.3 source.
+  Keep those sources generated and check the full result with
+  `python tools/vendor_numpy.py --check`.
 
 ## What is next
 
