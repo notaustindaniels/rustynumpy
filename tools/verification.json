@@ -201,14 +201,12 @@
   },
   "runs": [
     {
-      "id": 52512918132,
+      "id": 52515322415,
       "revision": "bdbbbbe",
-      "label": "CI with both wheel baselines",
-      "workflow": "ci",
-      "joint": true,
-      "clean": true,
-      "slots": true,
-      "numpy": true
+      "label": "Direct installation",
+      "workflow": "installed",
+      "managed": true,
+      "earlier": 52482767005
     }
   ]
 }
