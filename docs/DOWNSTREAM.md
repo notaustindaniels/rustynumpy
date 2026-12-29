@@ -155,6 +155,13 @@ the second may need another event for Python to handle it. This
 provides a timing explanation for the observed timeout. Neither
 the port nor the comparison runner should replace this signal handler.
 
+The three shared SciPy failures on hosted Apple Silicon were the
+`test_singular` cases in `TestRBFInterpolatorNeighborsInf`,
+`TestRBFInterpolatorNeighborsNone` and `TestEig`. In the first two,
+neither build raised the expected `LinAlgError`. In the third, both
+exceeded the test's tolerance. Their IDs and summaries are in the
+[comparison log](https://github.com/notaustindaniels/rustynumpy/actions/runs/52449904104/job/162253180264).
+
 ## Try the three packages without a NumPy wheel
 
 Use a **new, disposable** virtual environment. The commands below put
@@ -242,6 +249,18 @@ macOS also failed with NumPy.
 | Hosted Apple Silicon | 87,935 | 203,090 | 8,862 | 0 |
 | Linux x86-64 | 87,979 | 202,030 | 8,836 | 0 |
 | Linux Arm64 | 87,967 | 202,030 | 8,836 | 0 |
+
+In a [second set of direct installations](https://github.com/notaustindaniels/rustynumpy/actions/runs/52434669913)
+using the Rust code at `b445752`, all 897,462 ordinary passes matched.
+The wheel had 103 XPASSes. The port had 102. The one lost pass was the
+[macOS signal test](#additional-hosted-mac-comparisons) with `show`.
+The [comparison of the reports](https://github.com/notaustindaniels/rustynumpy/actions/runs/52449904104)
+retains this failure. For the same source the grouped runs matched all
+outcomes on [Apple Silicon](https://github.com/notaustindaniels/rustynumpy/actions/runs/52433525594),
+[Linux x86-64](https://github.com/notaustindaniels/rustynumpy/actions/runs/52433515212)
+and [Linux Arm64](https://github.com/notaustindaniels/rustynumpy/actions/runs/52433520466).
+The [full-suite control](https://github.com/notaustindaniels/rustynumpy/actions/runs/52450006102)
+uses two wheel installs and a separate Rust install on a single host.
 
 ### Why the pandas counts differ
 
@@ -428,7 +447,7 @@ the auxiliary data and its destructor, and the flags visible to a caller
 that resolves an ArrayMethod.
 
 A [separate signature comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52444714657)
-used the actual function addresses from both Rust capsules. The 302
+used the actual function addresses from both Rust capsules. On Linux the 302
 entries resolved to 294 distinct function addresses. For each index,
 Clang compiled the function type from both sets of headers. The check
 then compared it with the LLVM definition of the Rust function at that
@@ -436,7 +455,9 @@ address. This covers argument and return widths, variadic parameters
 and pointer positions. It cannot determine a pointer's element type
 or ownership.
 
-On Linux Arm64 all 302 signatures agreed. On Linux x86-64 the strict
+On Linux Arm64 and [Apple Silicon](https://github.com/notaustindaniels/rustynumpy/actions/runs/52445237369)
+all 302 signatures agreed. The macOS build had 292 distinct addresses.
+On Linux x86-64 the strict
 IR comparison failed for 16 functions returning `npy_bool`. Clang 18
 emitted `zeroext i8`, while rustc 1.101 emitted `i8`. The difference
 also occurred for a standalone C `unsigned char` and Rust

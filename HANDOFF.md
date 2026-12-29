@@ -40,6 +40,23 @@ comparisons separately from the measurements below. Also check
 and [replay](https://github.com/notaustindaniels/rustynumpy/actions/runs/52440184634).
 Keep the local M1 free of work.
 
+[CI](https://github.com/notaustindaniels/rustynumpy/actions/runs/52443625584)
+and the other systems comparison passed. Both Linux hosts matched
+all standard direct installation outcomes, including 597,678 passes.
+Keep the [optional engines](https://github.com/notaustindaniels/rustynumpy/actions/runs/52443732979)
+separate. The [independent check](https://github.com/notaustindaniels/rustynumpy/actions/runs/52448253520)
+also checked all 855,978 records in the complete AVX-512 replay.
+The [Apple Silicon calling convention check](https://github.com/notaustindaniels/rustynumpy/actions/runs/52445237369)
+agreed on all 302 function types.
+
+For the earlier `b445752` implementation the [installed comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52434669913)
+preserved all 897,462 ordinary passes and lost one of 103 XPASSes,
+the native matplotlib `show` signal case. The grouped comparisons
+agreed. The [audit](https://github.com/notaustindaniels/rustynumpy/actions/runs/52449904104)
+preserves both results. The [complete matplotlib control](https://github.com/notaustindaniels/rustynumpy/actions/runs/52450006102)
+runs the full suite in three separate installs on a hosted Mac,
+rotating two NumPy wheels and the current port through each position.
+
 **Compiled wheels.** With the Rust implementation at `fb274c2` installed as
 `numpy`, unmodified SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2 matched
 the NumPy 2.5.3 wheel on this M1 (300,475 passes), Linux x86-64 (298,830)

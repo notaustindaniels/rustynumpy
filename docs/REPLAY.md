@@ -178,6 +178,16 @@ The port differed on 12,281 recordings and the original wheel on 243.
 Both jobs report failure under strict byte comparison. The total for
 the port fell by 117 ordinary differences from `fb274c2`.
 
+An [independent check of the full outputs](https://github.com/notaustindaniels/rustynumpy/actions/runs/52448253520/job/162247718556)
+found that each of the wheel's 243 differences was a warning change.
+Each of those outputs matched the corresponding port output byte for
+byte. Of the port's 5,976 unequal ordinary calls, 1,059 changed only
+the reported size of an iterator or its buffer. There were 19 changes
+in exception behavior, including four in `fftfreq`, four in `histogram`,
+seven in `histogram_bin_edges` and two each in `inv` and `solve`.
+These are included in the totals above. The check also repeated the
+residual calculations and the comparison of NaN bits.
+
 ## Additional numerical checks
 
 An [independent inspection](https://github.com/notaustindaniels/rustynumpy/actions/runs/52436637555/job/162209242904)
