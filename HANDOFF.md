@@ -70,7 +70,8 @@ on `fb274c2`.
 
 **Branches.** C interface work started from `main` at `d63aedc` on `capi/compatibility`.
 The package workflow now only builds and checks packages. Do not create releases or tags,
-upload packages, force-push or delete branches. Keep one heavy job running at a time on the Mac.
+upload packages, force-push or delete branches. Keep builds, tests and result processing on
+standard GitHub-hosted runners. Do not run workloads on the owner's Mac.
 
 ## How to work on it
 
@@ -239,6 +240,12 @@ below. Later changes concern the comparison tool and documentation.
   matplotlib figure. Also check the seven-tap kernel on in-bounds
   inputs of all six dtypes against independent Python sums. Keep
   the original oversized upstream test in the package runs.
+* The completed M1 standard run still stands. The additional M1 run with
+  optional dependencies was stopped at the owner's request. Do not count
+  the interrupted results. Use the managed Python option on a hosted
+  Apple Silicon runner to match CPython 3.13.18. Record the actual OS and
+  architecture separately. The joint import-order check now uses the same
+  isolated wheel and port trees as the upstream suites on each platform.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

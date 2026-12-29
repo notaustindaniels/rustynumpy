@@ -235,6 +235,12 @@ python tests/capi/interop.py --port build/port --output build/interop
 
 For two physically separate environments, use
 `--port-python build/try/bin/python` in place of `--port build/port`.
+On a runner with the NumPy wheel unpacked into `build/reference`
+and no NumPy in the base environment, pass both `--reference build/reference`
+and `--port build/port`. The comparison workflow uses this arrangement.
+Its optional `managed_python` input selects the same CPython patch version
+and distribution as the M1 run. The hosted OS and hardware can differ.
+
 Use matching consumer and rendering dependencies. Each invocation with
 `--output` needs a new directory.
 

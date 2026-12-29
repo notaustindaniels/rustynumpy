@@ -2,12 +2,14 @@
 
 Run with a reference NumPy wheel installed. Supply either the parent
 directory of a port built as numpy or a separate Python interpreter
-using the port as its only NumPy. No changes to the consumer packages are needed.
+using the port as its only NumPy. Alternatively pass --reference and --port
+with a coordinator environment in which no NumPy is installed.
 """
 
 import argparse
 import hashlib
 import importlib
+import importlib.util
 import itertools
 import json
 import os
@@ -87,6 +89,9 @@ def exercise(order, mode, directory):
 
     assert hasattr(np, "__rustynumpy_version__") == (mode == "port")
     assert np.__version__ == "2.5.3"
+    if "PYTHONPATH" in os.environ:
+        expected_root = Path(os.environ["PYTHONPATH"]) / "numpy"
+        assert Path(np.__file__).resolve().parent == expected_root.resolve()
     if mode == "port":
         native = sys.modules["numpy._rust"]
         assert (
@@ -153,12 +158,18 @@ def main():
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--port", type=Path)
     group.add_argument("--port-python", type=Path)
+    parser.add_argument("--reference", type=Path)
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     if not __debug__:
         raise SystemExit("Run without -O to enable the assertions")
     if args.port and not (args.port / "numpy" / "__init__.py").is_file():
         parser.error("--port must contain the generated numpy package")
+    if args.reference:
+        if not args.port or not (args.reference / "numpy" / "__init__.py").is_file():
+            parser.error("--reference needs a separate NumPy wheel tree and --port")
+        if importlib.util.find_spec("numpy") is not None:
+            parser.error("--reference requires an environment without NumPy")
     if args.output:
         args.output.mkdir(parents=True, exist_ok=False)
     report = {}
@@ -185,12 +196,12 @@ def main():
                 )
                 exe = sys.executable
                 flag = "-I"
-                if mode == "port":
-                    if args.port:
-                        env["PYTHONPATH"] = str(args.port.resolve())
-                        flag = "-P"
-                    else:
-                        exe = str(args.port_python.absolute())
+                root = args.port if mode == "port" else args.reference
+                if root:
+                    env["PYTHONPATH"] = str(root.resolve())
+                    flag = "-P"
+                elif mode == "port":
+                    exe = str(args.port_python.absolute())
                 command = [
                     exe,
                     flag,
