@@ -77,6 +77,39 @@ differences are never subtracted from the counts.
 
 ## Current replay
 
+The [latest replay](https://github.com/notaustindaniels/rustynumpy/actions/runs/52482783976)
+used [`ec40a8e`](https://github.com/notaustindaniels/rustynumpy/tree/ec40a8e)
+on an Intel Xeon 6973P-C with AVX-512. All 147 drivers ran to
+completion on both implementations. All 713,945 ordinary inputs
+were reproduced and all 142,033 kernel records had outputs. Both
+strict comparisons failed.
+
+| Implementation | Equal calls | Different calls | Equal kernels | Different kernels | Extra regular outputs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| rustynumpy | 707,969 | 5,976 | 135,728 | 6,305 | 3,059 |
+| NumPy 2.5.3 | 713,702 | 243 | 142,033 | 0 | 662 |
+
+The [independent replay check](https://github.com/notaustindaniels/rustynumpy/actions/runs/52485230360)
+recomputed the comparisons from the original records. The
+[comparison across CPUs](https://github.com/notaustindaniels/rustynumpy/actions/runs/52485220904)
+checked all serialized outputs against the earlier AMD run below.
+No port output changed. The 16 kernel differences seen with the
+NumPy wheel on AMD disappeared on Intel. The same 243 ordinary
+results still differ with the wheel. No differences are subtracted.
+
+Of the 19 calls with different exception behavior on the port, four
+involve `fftfreq` on an unsigned 64-bit zero. Its signed-frequency
+split computes `n - 1` in unsigned arithmetic before dividing by
+two. Adding one then gives a range ending at 2⁶³. Eleven histogram
+calls also request oversized ranges. The port rejects these lengths
+at construction. The wheel can produce an empty array, followed by
+an indexing error in the histogram functions. Four more calls
+involve `inv` or `solve` on inputs containing NaNs. The differences
+are included in the totals. See [DEVIATIONS.md](DEVIATIONS.md)
+for the corresponding size and factorization rules.
+
+### Previous replay on AMD
+
 On [`e762be9` on an AMD EPYC 9V45](https://github.com/notaustindaniels/rustynumpy/actions/runs/52466259393)
 all 147 drivers completed on each implementation. Both reproduced
 all 713,945 ordinary inputs and produced all 142,033 kernel records.

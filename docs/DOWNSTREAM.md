@@ -305,6 +305,11 @@ comparisons. The other individual IDs could not be independently
 verified in that diagnostic. The records of the primary package
 comparisons are separate.
 
+The [next standard component run](https://github.com/notaustindaniels/rustynumpy/actions/runs/52482797943/job/162361342345)
+on `ec40a8e` matched the wheel's 8,860 ordinary passes. The native
+`show` result changed from XPASS to XFAIL. Matplotlib's `pause`
+case remained an XPASS. Both cases still count in the comparison.
+
 The [macOS backend](https://github.com/matplotlib/matplotlib/blob/v3.11.2/lib/matplotlib/backends/backend_macosx.py#L18-L21)
 connects [the signal socket](https://github.com/matplotlib/matplotlib/blob/v3.11.2/lib/matplotlib/backend_bases.py#L1685-L1706)
 to a [native observer](https://github.com/matplotlib/matplotlib/blob/v3.11.2/src/_macosx.m#L294-L313).
@@ -400,6 +405,15 @@ depend on the input values. The [paired check](https://github.com/notaustindanie
 ran the existing Rust suite, then checked the masked array, all
 54,000 nonfinite configurations, the earlier product grids and the
 unmodified ARPACK tests on that same machine.
+
+The [source-verified comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52482872008)
+matched the three changed files to the commit. Both wheel installations
+and the Rust build passed all 690 tests in SciPy's original ARPACK
+file. All 2,048 common starts agreed. In a separate 2,048 unseeded
+calls per environment there were no failures. The two implementations
+also agreed on all 65,536 explicit seeds, including the same eight
+residual misses. The script used the ordinary unmodified tests to
+obtain the package totals.
 
 ## Try the three packages without a NumPy wheel
 
