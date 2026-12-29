@@ -1074,10 +1074,10 @@ def direct_signal(z, desc, item):
                         if mark is None or mark.get("message")!="collection skipped": continue
                         assert not case.get("classname") and len(mark.text)<800
                         path,number,reason=ast.literal_eval(mark.text)
-                        name=case.attrib["name"]
-                        assert "/site-packages/" in path and path.endswith("/"+name+".py")
+                        module_name=case.attrib["name"]
+                        assert "/site-packages/" in path and path.endswith("/"+module_name+".py")
                         assert number>0 and reason.startswith("Skipped: ")
-                        node=path.split("/site-packages/")[-1]+"::"+name
+                        node=path.split("/site-packages/")[-1]+"::"+module_name
                         assert node not in current
                         current[node]=["skipped"]
                         provenance.append([node,"SKIPPED",mark.text])
@@ -2061,7 +2061,8 @@ successes (XPASS). A changed skip or expected failure also counts as a differenc
         if any(v.get('comparison_rebuilt_from_xml_and_console') for v in runs.values()):
             for d in runs.values():
                 if d.get("recovered_scope"):
-                    add("<p>" + html.escape(d["recovered_scope"]) + " had a reporting error. Pytest printed the source path after the test ID. The workflow still reports failure. Each status was reconstructed from the original terminal output and checked against the matching JUnit XML and process exit status.</p>")
+                    cause = ("The first report missed three collection skips and two skip labels joined to a truncated reason." if d["recovered_scope"]=="matplotlib via pytest CLI" else "Pytest printed the source path after the test ID.")
+                    add("<p>" + html.escape(d["recovered_scope"]) + " had a reporting error. "+cause+" The workflow still reports failure. The comparison uses the original terminal output, JUnit XML and process exit status.</p>")
         if any(v.get("fixture_failure") for v in runs.values()):
             add("<p>The initial plain matplotlib command could not collect tests in any environment because the PyPI wheels omit baseline images. The " + link("controls/missing-images.tsv","18 failed collections") + " are separate. The corrected comparison uses the same pinned data archives as the normal installation tests.</p>")
         if any(c.get("log_only") for _,c in controls):
