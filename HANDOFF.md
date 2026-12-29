@@ -259,6 +259,12 @@ below. Later changes concern the comparison tool and documentation.
   reproduced the checked-in NumPy table byte for byte. Keep the nightly
   toolchain argument quoted and set the certificate path before exporting
   it so lookup failures reach the CI shell.
+* Run pandas in both modes. Collecting all its modules together
+  additionally registers three dtype names for a parametrized DataFrame
+  test. All three passed in both implementations on hosted Apple Silicon
+  and both Linux architectures. The full grouped workflow also runs this
+  second session and keeps a separate `session-pandas` artifact. These
+  numbers are [per run](docs/DOWNSTREAM.md#measured-compatibility).
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

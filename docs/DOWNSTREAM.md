@@ -20,7 +20,19 @@ include two cases that did change outcome.
 | [Linux x86-64, extra dependencies](https://github.com/notaustindaniels/rustynumpy/actions/runs/52227981717) | 88,049 | 248,647 | 9,915 | 0 |
 | [Linux Arm64, extra dependencies](https://github.com/notaustindaniels/rustynumpy/actions/runs/52227984543) | 88,037 | 248,647 | 9,915 | 0 |
 
-The three standard runs had no ordinary failures on either build.
+The table records the runs with one process per component. In a single
+pytest session for the entire package, pandas collected three additional
+parameters on both implementations. The test
+[`test_setitem_with_ea_name`](https://github.com/pandas-dev/pandas/blob/v3.1.2/pandas/tests/frame/indexing/test_setitem.py#L265-L280)
+reads pandas' extension dtype registry during collection. The extension tests
+register `decimal`, `decimal2` and `uuid` before the DataFrame test loads.
+The three extra cases passed on both implementations. Both had
+202,018 pandas passes on [Linux x86-64](https://github.com/notaustindaniels/rustynumpy/actions/runs/52419683075)
+and [Linux Arm64](https://github.com/notaustindaniels/rustynumpy/actions/runs/52419692608)
+and 203,078 on [hosted Apple Silicon](https://github.com/notaustindaniels/rustynumpy/actions/runs/52419668276).
+The local M1 figures above cover the grouped run only.
+
+The three standard runs in the table had no ordinary failures on either build.
 With [extra dependencies](#more-optional-dependencies), one pandas
 NumExpr warning test and 11 matplotlib WebSocket tests failed on both
 builds on both Linux hosts. The optional engines and backends also
@@ -165,6 +177,7 @@ python -m pip install --only-binary=:all: --target build/reference numpy==2.5.3
 PYTHONPATH="$PWD/build/reference" python -m pip check
 PYTHONPATH="$PWD/build/port" python -m pip check
 python tools/downstream_tests.py run --reference build/reference --port build/port
+python tools/downstream_tests.py run --single-session --reference build/reference --port build/port
 ```
 
 The coordinator checks the reference wheel and the consumer wheels in both
@@ -353,6 +366,9 @@ python tools/downstream_tests.py compare scipy --single-session
 This mode keeps the same assertions, pytest options, markers and comparison
 rules. It includes the top-level files and all the separate toolkit directories.
 Use the workflow's `single_session` option for the same check on a runner.
+Full grouped pandas jobs also run the whole package in one process per
+implementation. Download both `comparison-pandas` and `session-pandas`.
+The checks are independent and a failure in either mode fails the job.
 Keep both reports if a test changes outcome.
 
 The SciPy job also compiles the layout probe against both sets of headers.

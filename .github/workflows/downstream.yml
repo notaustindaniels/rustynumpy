@@ -135,6 +135,23 @@ jobs:
             args+=(--repeat-pairs 4 --output build/downstream)
           fi
           python tools/downstream_tests.py "${args[@]}"
+      # Collecting the extension tests registers dtypes that add parameters
+      # to a DataFrame test. Keep both sets of unmodified pandas outcomes.
+      - name: Run pandas with all its test modules collected together
+        id: pandas_session
+        if: >-
+          ${{ !cancelled() && matrix.package == 'pandas' && !inputs.group &&
+              !inputs.single_session && !inputs.repeat_component &&
+              (steps.suites.outcome == 'success' || steps.suites.outcome == 'failure') }}
+        run: python tools/downstream_tests.py run pandas --single-session --reference build/reference --port build/port
+      - name: Keep the whole pandas session separately
+        if: ${{ !cancelled() && (steps.pandas_session.outcome == 'success' || steps.pandas_session.outcome == 'failure') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: session-pandas
+          path: build/downstream-session
+          retention-days: 1
+          if-no-files-found: error
       - name: Trace sparse solver arithmetic in fresh processes
         if: >-
           ${{ !cancelled() && matrix.package == 'scipy' &&
