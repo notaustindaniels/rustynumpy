@@ -189,7 +189,7 @@
       ]
     }
   },
-  "source": "83823cb583c319022ec2261d92a2ae2b9e4c8af5",
+  "source": "b44575220f4a4ee0e402e9eec7f7093fda708993",
   "history": {
     "expires": "2027-01-05T03:36:44Z",
     "id": 18111222950,
@@ -200,8 +200,16 @@
   },
   "runs": [
     {
-      "id": 52440202096,
-      "revision": "83823cb",
+      "id": 52434669913,
+      "revision": "cf4193d",
+      "label": "Direct installation",
+      "workflow": "installed",
+      "managed": true,
+      "earlier": 52428679448
+    },
+    {
+      "id": 52433515212,
+      "revision": "b445752",
       "label": "Linux x86-64",
       "workflow": "downstream",
       "joint": true,
@@ -211,8 +219,8 @@
       "earlier_whole": 52419683075
     },
     {
-      "id": 52440205387,
-      "revision": "83823cb",
+      "id": 52433520466,
+      "revision": "b445752",
       "label": "Linux Arm64",
       "workflow": "downstream",
       "joint": true,
@@ -222,8 +230,19 @@
       "earlier_whole": 52419692608
     },
     {
-      "id": 52440181394,
-      "revision": "83823cb",
+      "id": 52433525594,
+      "revision": "b445752",
+      "label": "Hosted Mac managed",
+      "workflow": "downstream",
+      "joint": true,
+      "managed": true,
+      "also_pandas": true,
+      "earlier": 52423110872,
+      "earlier_whole": 52424978626
+    },
+    {
+      "id": 52433479784,
+      "revision": "b445752",
       "label": "CI, clean installations and previous port",
       "workflow": "ci",
       "joint": true,
@@ -232,27 +251,10 @@
       "numpy": true
     },
     {
-      "id": 52440212624,
-      "revision": "83823cb",
-      "label": "Other systems",
-      "workflow": "other-systems",
-      "numpy": true
-    },
-    {
-      "id": 52443043424,
-      "revision": "b3b5e9d",
+      "id": 52433482951,
+      "revision": "b445752",
       "label": "Recorded calls",
       "workflow": "replay"
-    },
-    {
-      "id": 52443625584,
-      "revision": "cc60e17",
-      "label": "CI with both wheel baselines",
-      "workflow": "ci",
-      "joint": true,
-      "clean": true,
-      "slots": true,
-      "numpy": true
     }
   ]
 }
