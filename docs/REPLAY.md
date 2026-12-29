@@ -158,6 +158,26 @@ identified ten corrections, eight in zero-column private least squares
 and two in complex absolute value. On this CPU the NumPy wheel differed
 on 243 ordinary calls and matched all 142,033 kernel records.
 
+For the [AVX-512 run](https://github.com/notaustindaniels/rustynumpy/actions/runs/52443043424)
+on a Xeon 6975P-C, `b3b5e9d` used the Rust implementation at `83823cb`.
+All 147 drivers completed on both builds. The port and the wheel each
+recreated all 713,945 ordinary inputs and produced all 142,033 kernel
+records. The [independent comparison with `0572c3d`](https://github.com/notaustindaniels/rustynumpy/actions/runs/52444860212)
+found no changed ordinary results among the matched inputs. Two kernel
+outputs changed, the private complex power digests for single and double
+precision. Both still differ from the originals. The corresponding
+[element comparison](#private-complex-fallbacks) shows what changed
+inside those digests.
+
+| Implementation | Equal calls | Different calls | Equal kernels | Different kernels | Extra regular outputs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| rustynumpy | 707,969 | 5,976 | 135,728 | 6,305 | 3,059 |
+| NumPy 2.5.3 | 713,702 | 243 | 142,033 | 0 | 662 |
+
+The port differed on 12,281 recordings and the original wheel on 243.
+Both jobs report failure under strict byte comparison. The total for
+the port fell by 117 ordinary differences from `fb274c2`.
+
 ## Additional numerical checks
 
 An [independent inspection](https://github.com/notaustindaniels/rustynumpy/actions/runs/52436637555/job/162209242904)

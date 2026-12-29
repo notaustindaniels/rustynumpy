@@ -248,9 +248,11 @@ below. The corrections from `b445752` to `0572c3d` are recorded separately.
   against recorded AVX-512 results flags a feature test on some AVX2-only
   hosts. The previous port, new port and wheel skip it there for the same
   reason. Keep the stored baseline and the checks on AVX-512 hardware.
-* The first two [strict replays](docs/REPLAY.md#measured-replay) finished all 147
-  drivers. Out of 855,978 records, 12,398 differed with the port and
-  259 with the original wheel. Keep the strict failure statuses visible.
+* The [strict replay](docs/REPLAY.md#measured-replay) on AVX-512 at
+  `b3b5e9d` completed all 147 drivers twice. The port differed on
+  12,281 of 855,978 recordings, down from 12,398. The wheel differed
+  on 243. Keep both strict failures visible. In the [latest comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52444860212)
+  only two private power digests changed from `0572c3d`.
 * Retain all [hosted Mac outcomes](docs/DOWNSTREAM.md#additional-hosted-mac-comparisons).
   A SciPy filter longer than the image width can read beyond the image.
   Its XPASS was lost in all four isolated component comparisons with extra
@@ -414,6 +416,25 @@ below. The corrections from `b445752` to `0572c3d` are recorded separately.
   Both NumPy installations independently gave five XPASSes and one XFAIL
   for the native `show` signal test. The port gave six XPASSes. Every
   other status agreed. See [the check of the raw reports](https://github.com/notaustindaniels/rustynumpy/actions/runs/52443192162).
+
+* The [first nine direct installation comparisons](https://github.com/notaustindaniels/rustynumpy/actions/runs/52428679448)
+  matched every recorded outcome. They used the earlier `fb274c2` Rust
+  code. The [pandas control](docs/DOWNSTREAM.md#why-the-pandas-counts-differ)
+  confirmed that using module names instead of file paths gives twelve
+  additional XPASSes on the original wheels. Keep both comparisons.
+* The [native random probe](https://github.com/notaustindaniels/rustynumpy/actions/runs/52445032813)
+  called all 70 exported functions on Linux x86-64 and Linux Arm64.
+  The values and external generator state matched on all 34,952 rows
+  per architecture. On [Apple Silicon](https://github.com/notaustindaniels/rustynumpy/actions/runs/52445237346)
+  738 floating-point results differed. All integer results and
+  generator states agreed.
+* The [call signature check](https://github.com/notaustindaniels/rustynumpy/actions/runs/52444714657)
+  resolved each of the 302 function entries to a symbol in the live
+  extension. All argument and result widths agreed on both Linux CPUs.
+  The x86-64 IR check failed on a `zeroext` attribute on 16 byte returns.
+  Clang and rustc also differ on this attribute for an independent
+  unsigned char function. [GCC and Clang consumers](https://github.com/notaustindaniels/rustynumpy/actions/runs/52445346558)
+  agreed with NumPy on all 7,434 results per configuration.
 
 ## What is next
 

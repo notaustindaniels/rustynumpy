@@ -227,6 +227,42 @@ Keep these reports separate from the comparisons below. The collection
 roots and import modes differ, and a grouped comparison can locate
 failures that depend on the order in which modules are loaded.
 
+### Original clean installation check
+
+The [first complete run from site-packages](https://github.com/notaustindaniels/rustynumpy/actions/runs/52428679448)
+used the Rust code from `fb274c2`. Across the nine comparisons the port
+matched every status, including 897,565 passes and unexpected passes.
+The [independent report](https://github.com/notaustindaniels/rustynumpy/actions/runs/52441751040)
+checked the test IDs and the source trees against the other runs.
+Each platform counts separately. The three SciPy failures on hosted
+macOS also failed with NumPy.
+
+| Host | SciPy | pandas | matplotlib | Changed outcomes |
+| --- | ---: | ---: | ---: | ---: |
+| Hosted Apple Silicon | 87,935 | 203,090 | 8,862 | 0 |
+| Linux x86-64 | 87,979 | 202,030 | 8,836 | 0 |
+| Linux Arm64 | 87,967 | 202,030 | 8,836 | 0 |
+
+### Why the pandas counts differ
+
+Discovering the installed package by name with `--pyargs` gave twelve
+additional XPASSes on **both** implementations compared with a single
+session using filesystem paths. This is separate from the three extra
+dtype parameters collected in a whole session. The affected tests are
+the object cases of [`test_arith_frame_with_scalar`](https://github.com/pandas-dev/pandas/blob/v3.1.2/pandas/tests/extension/test_numpy.py#L312-L331).
+Pandas marks these as expected failures.
+
+A [wheel-only control](https://github.com/notaustindaniels/rustynumpy/actions/runs/52444363734)
+ran the complete file 16 times on Linux x86-64. All 2,034 cases were
+collected each time. The same twelve cases had XPASS when discovered
+by module name and XFAIL by file path, including when varying the import
+mode, interpreter isolation and whether NumPy was imported in advance.
+A [second control](https://github.com/notaustindaniels/rustynumpy/actions/runs/52444798166)
+varied the configuration search path separately and saw the same split.
+The file-path case for `__add__` failed on a `Pandas4Warning` about
+tuple operands. The suite and warning filters were left intact.
+Compare each invocation only with its equivalent on the other build.
+
 ## Running the suites
 
 Use an empty virtual environment with CPython 3.13, a Rust toolchain, a C compiler
@@ -391,6 +427,26 @@ hooks before and after registration. It checks the strided loop pointer,
 the auxiliary data and its destructor, and the flags visible to a caller
 that resolves an ArrayMethod.
 
+A [separate signature comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52444714657)
+used the actual function addresses from both Rust capsules. The 302
+entries resolved to 294 distinct function addresses. For each index,
+Clang compiled the function type from both sets of headers. The check
+then compared it with the LLVM definition of the Rust function at that
+address. This covers argument and return widths, variadic parameters
+and pointer positions. It cannot determine a pointer's element type
+or ownership.
+
+On Linux Arm64 all 302 signatures agreed. On Linux x86-64 the strict
+IR comparison failed for 16 functions returning `npy_bool`. Clang 18
+emitted `zeroext i8`, while rustc 1.101 emitted `i8`. The difference
+also occurred for a standalone C `unsigned char` and Rust
+`std::ffi::c_uchar` control. The [x86-64 System V ABI](https://gitlab.com/x86-psABIs/x86-64-ABI/-/merge_requests/61)
+leaves excess bits unspecified. To test the observable result, a
+[C caller](https://github.com/notaustindaniels/rustynumpy/actions/runs/52445346558)
+widened the returns of all 16 functions to unsigned int. GCC 13 and
+Clang 18 at `-O0` and `-O3`, using each set of headers, agreed between
+the two implementations on every one of 7,434 calls per configuration.
+
 The legacy dtype tables contain their own sort callbacks. The probe
 calls them with raw data and an existing permutation, including reversed
 indices. It compares the value bytes and the index order with the local
@@ -407,6 +463,19 @@ directories and uses separate interpreters for each implementation. It checks
 the two static libraries, the Cython bit generators and seed sequences,
 random distribution callbacks and an f2py routine built with Meson. The
 layout test above builds the same C probe against both sets of headers.
+
+An [additional C comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52445032813)
+linked the same consumer to the two random libraries in separate processes.
+It called all 70 exported random functions using a caller-supplied
+`bitgen_t`. On Linux x86-64 and Arm64 all 34,952 output rows per build
+matched exactly, including generator state and buffered integer state.
+The [test program](https://github.com/notaustindaniels/rustynumpy/blob/e44cfcf/tools/random_exports.py)
+also saves each returned floating-point number in hexadecimal.
+
+In the [Apple Silicon run](https://github.com/notaustindaniels/rustynumpy/actions/runs/52445237346)
+all integer results and generator states matched. The strict comparison
+reported 738 differing floating-point values. The largest absolute
+difference divided by the larger magnitude or one was `3.54e-7`.
 
 For other projects using the compatibility build, activate it in a subshell.
 
