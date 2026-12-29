@@ -130,11 +130,41 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           git diff --exit-code ec40a8e81efc248c10fce0d171b907f25e4ea5c8 HEAD -- crates python tools/dev.py tools/test_worker.py tools/numpy_tests.py tools/vendor_numpy.py Cargo.toml Cargo.lock
+          gh run download 52482775574 -n native-suite -D build/native
           gh run download 52482775574 -n numpy-reference -D build/inputs
           gh run download 52482775574 -n numpy-outcomes -D build/inputs
-          python tools/numpy_tests.py report --baseline build/inputs/reference.json.xz --outcomes build/inputs/numpy-tests.json --write build/COMPATIBILITY.md
+          python tools/numpy_tests.py report --baseline build/native/native-reference.json.xz --outcomes build/native/native-outcomes.json --write build/COMPATIBILITY.md
           diff -u docs/COMPATIBILITY.md build/COMPATIBILITY.md
           cp build/COMPATIBILITY.md "$RUNNER_TEMP/review/"
+          python tools/numpy_tests.py report --baseline build/inputs/reference.json.xz --outcomes build/inputs/numpy-tests.json --write "$RUNNER_TEMP/review/side-by-side.md"
+          python - <<'PY'
+          import json
+          import lzma
+          from pathlib import Path
+          def read(name):
+              data = Path("build",name).read_bytes()
+              if name.endswith("xz"):
+                  data = lzma.decompress(data)
+              files = json.loads(data)["files"]
+              return {(f,t):out for f,items in files.items() for t,out in items.items() if t}
+          comparisons = [
+              ("native/native-reference.json.xz","inputs/reference.json.xz"),
+              ("native/native-outcomes.json","inputs/numpy-tests.json")
+          ]
+          expected = {("_core/tests/test_cpu_features.py","TestEnvPrivation::test_"+s)
+                      for s in ["impossible_feature_enable","repeated_unavailable_feature[ENABLE]",
+                                "repeated_unavailable_feature[DISABLE]"]}
+          for native,side in comparisons:
+              left, right = read(native),read(side)
+              changes = {i for i in left.keys() | right.keys()
+                         if left.get(i,["missing"])[0] != right.get(i,["missing"])[0]}
+              print(native,len(left),side,len(right),"different outcomes",len(changes))
+              assert changes == expected, (len(changes),sorted(changes^expected)[:6])
+              for test in sorted(changes):
+                  print(test, left[test],right[test])
+                  assert left[test][0]=="passed" and right[test][0]=="skipped"
+                  assert right[test][2]=="There are no unavailable features to test with"
+          PY
       - name: Verify internal links and local section anchors
         if: ${{ !cancelled() }}
         run: |
