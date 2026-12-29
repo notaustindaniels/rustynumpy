@@ -28,7 +28,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          python -u tools/replay_changes.py 52443043424:b3b5e9d 52466259393:e762be9
+          python -u tools/replay_changes.py 52466259393:e762be9 52482783976:ec40a8e
           (cd "$RUNNER_TEMP/evidence" && sha256sum --check SHA256SUMS)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: ${{ !cancelled() }}
