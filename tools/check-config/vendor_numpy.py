@@ -523,8 +523,10 @@ def development_files(source, package):
             subprocess.run(
                 [sys.executable, "-B", "-m", "code_generators." + tool, *args], cwd=core, check=True
             )
+        # NumPy's generators write native newlines. Read the three
+        # generated files as text so Windows produces the same bytes.
         for name in ("__multiarray_api.h", "__ufunc_api.h"):
-            contents = read(work / name).replace('"numpy.', f'"{package}.')
+            contents = (work / name).read_text(encoding="utf-8").replace('"numpy.', f'"{package}.')
             files[root + name] = contents.encode()
         bounded = work / "_bounded_integers.pxd"
         subprocess.run(
@@ -545,7 +547,8 @@ def development_files(source, package):
         ]:
             # Cython uses the module name for imports and external classes.
             # The public #include paths are always numpy/*.h.
-            text = re.sub(r"(?m)(\b(?:c?import|from|ctypedef class) )numpy\b", rf"\g<1>{package}", read(path))
+            source_text = path.read_text(encoding="utf-8") if path == bounded else read(path)
+            text = re.sub(r"(?m)(\b(?:c?import|from|ctypedef class) )numpy\b", rf"\g<1>{package}", source_text)
             name = path.name if path.parent == core.parent else "random/" + path.name
             files[name] = text.encode()
     examples = core.parent / "random/_examples/cython"

@@ -1,4 +1,4 @@
-name: Validate target-specific file offsets with native C and C++ clients
+name: Check reproducible headers and the width of the target's file offsets
 
 on:
   push:
@@ -48,8 +48,18 @@ jobs:
           python -m pip install --only-binary=:all: numpy==2.5.3 setuptools wheel
           cp ../diagnostic/tools/check-config/vendor_numpy.py tools/vendor_numpy.py
           python tools/vendor_numpy.py
+          python - <<'PY'
+          from pathlib import Path
+          import numpy as np
+          for name in (Path("python/rustynumpy/random/_bounded_integers.pxd"),Path(np.__file__).resolve().parent/"random/_bounded_integers.pxd"):
+              data=name.read_bytes()
+              print(name, len(data), data.count(b"\r\n"), data.count(b"\r\r\n"),repr(data[:195]),repr(data[-162:]))
+          PY
           git diff --name-only
+          git diff --stat
+          git diff -- python/rustynumpy/random/_bounded_integers.pxd | head -n 125
           git diff --check
+          git diff --exit-code -- python/rustynumpy/random/_bounded_integers.pxd python/rustynumpy/_core/include/numpy/__multiarray_api.h python/rustynumpy/_core/include/numpy/__ufunc_api.h
           python tools/vendor_numpy.py --check
           python tools/vendor_numpy.py --package numpy --output build/port/numpy
           cmp python/rustynumpy/_core/include/numpy/_numpyconfig.h build/port/numpy/_core/include/numpy/_numpyconfig.h
