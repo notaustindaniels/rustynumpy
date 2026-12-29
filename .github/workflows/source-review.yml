@@ -8,6 +8,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   review:
@@ -15,7 +16,7 @@ jobs:
     timeout-minutes: 12
     env:
       BASE: 1273f1a448c8f77af3f7a08fefbd3f909f27940b
-      SOURCE: 8f1d70eb198bddba016c963f0c34b33fb763ca30
+      SOURCE: a8bc6de6ba60e998a6c9b062d9d3bb8d4e010add
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -81,13 +82,46 @@ jobs:
           fi
           git ls-files '.github/workflows/*' | tee "$RUNNER_TEMP/review/workflows.txt"
           go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 .github/workflows/*.yml
+      - name: Rebuild the NumPy table from the compiler-enabled suite on this Rust revision
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git diff --exit-code 83823cb583c319022ec2261d92a2ae2b9e4c8af5 HEAD -- crates python tools/dev.py tools/test_worker.py tools/numpy_tests.py tools/vendor_numpy.py Cargo.toml Cargo.lock
+          gh run download 52440181394 -n numpy-reference -D build/inputs
+          gh run download 52440181394 -n numpy-outcomes -D build/inputs
+          python tools/numpy_tests.py report --baseline build/inputs/reference.json.xz --outcomes build/inputs/numpy-tests.json --write build/COMPATIBILITY.md
+          diff -u docs/COMPATIBILITY.md build/COMPATIBILITY.md
+          cp build/COMPATIBILITY.md "$RUNNER_TEMP/review/"
+      - name: Verify internal links and local section anchors
+        if: ${{ !cancelled() }}
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import re
+          count = 0
+          for item in ("README.md","HANDOFF.md","docs/DOWNSTREAM.md","docs/EXTENSION.md","docs/PYTHON.md","docs/REPLAY.md","docs/DEVIATIONS.md"):
+              doc = Path(item)
+              for url in re.findall(r"\]\(([^)\n]+)\)", doc.read_text()):
+                  if "://" in url:
+                      continue
+                  path, _, anchor = url.partition("#")
+                  target = doc.parent / path if path else doc
+                  assert target.exists(), (item,url)
+                  if anchor:
+                      titles = re.findall(r"^#+ (.+)$", target.read_text(), re.M)
+                      slugs = [re.sub(r"[^\w -]", "", s.lower()).replace(" ", "-") for s in titles]
+                      assert anchor in slugs, (item,url)
+                  count += 1
+          print("Verified local links", count)
+          PY
       - name: Recheck the test runners and native comparison scripts
         if: ${{ !cancelled() }}
         run: |
           python -m pip install --only-binary=:all: ruff pytest
-          python -m pytest -q tools/tests/test_report.py tools/tests/test_downstream.py tools/tests/test_replay.py
-          ruff check tools/tests/test_report.py tests/capi/interop.py tools/downstream_tests.py
-          ruff format --check tools/tests/test_report.py tests/capi/interop.py tools/downstream_tests.py
+          python -m pytest -q tools/tests/test_report.py tools/tests/test_downstream.py tools/tests/test_replay.py tools/tests/test_compare_ports.py tools/tests/test_references.py
+          ruff check tools/tests/test_report.py tests/capi/interop.py tools/downstream_tests.py tools/compare_ports.py tools/tests/test_references.py
+          ruff format --check tools/tests/test_report.py tests/capi/interop.py tools/downstream_tests.py tools/compare_ports.py tools/tests/test_references.py
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: ${{ !cancelled() }}
         with:
