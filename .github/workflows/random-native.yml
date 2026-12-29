@@ -1,0 +1,106 @@
+name: Check exact draws from the C archive on Apple Silicon and Linux
+
+on:
+  push:
+    branches: [capi/verification]
+    paths:
+      - candidate/c-libraries.c
+      - .github/workflows/random-native.yml
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ${{ matrix.system }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [macos-latest, ubuntu-24.04, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          path: diagnostic
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: 4a22d74511ac24bb513027981fd5716f4d368e66
+          path: code
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.13"
+      - name: Format the standalone library and check the patch
+        working-directory: code
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          cp ../diagnostic/candidate/random/*.rs crates/rnp-random/src/
+          cp ../diagnostic/candidate/c-libraries.c tests/capi/libraries.c
+          for f in ../diagnostic/candidate/random/*.rs; do
+            git hash-object "crates/rnp-random/src/$(basename "$f")"
+          done
+          cargo +stable fmt -p rnp-random --check
+          git diff --stat
+          git diff --check
+      - name: Build the two archives as in the extension build script
+        working-directory: code
+        run: |
+          python -m pip install --only-binary=:all: --target build/reference numpy==2.5.3
+          python tools/vendor_numpy.py --package numpy --output build/port/numpy
+          rustup toolchain install stable --profile minimal
+          mkdir -p build/port/numpy/{_core,random}/lib
+          for package in random math; do
+            out=random
+            if [[ "$package" == math ]]; then out=_core; fi
+            rustc +stable --crate-name "npy$package" --out-dir "build/port/numpy/$out/lib" \
+              --edition=2024 --crate-type=staticlib --cfg 'feature="c-api"' \
+              -Copt-level=2 -Cpanic=abort -Cstrip=debuginfo -Crelocation-model=pic "crates/rnp-$package/src/lib.rs"
+          done
+      - name: Compare C draws and caller-owned state from the two independent libraries
+        working-directory: code
+        run: python -I -u ../diagnostic/tools/random_exports.py
+      - name: Probe other parameters and a second stream
+        if: ${{ !cancelled() }}
+        working-directory: code
+        run: python -I -u ../diagnostic/tools/random_extra.py
+      - name: Compare the expanded in-tree C consumer
+        if: ${{ !cancelled() }}
+        working-directory: code
+        run: |
+          python -I - <<'PY'
+          from pathlib import Path
+          import sys
+          sys.path.insert(0, str(Path("tests/capi").resolve()))
+          from development import libraries
+          results=[]
+          for name in ("reference","port"):
+              dest=Path("build/libraries") / name
+              dest.mkdir(parents=True,exist_ok=True)
+              root = Path("build") / name / "numpy"
+              symbols,samples=libraries(root.resolve(),dest.resolve())
+              print(name, "static symbols", [len(g) for g in symbols], "sample lines", len(samples.splitlines()),flush=True)
+              results.append((symbols,samples))
+          (old,a),(new,b)=results
+          if a!=b:
+              print([(i,x,y) for i,(x,y) in enumerate(zip(a.splitlines(),b.splitlines(),strict=True)) if x!=y][:15])
+          assert a==b
+          assert all(not (x-y) for x,y in zip(old,new,strict=True))
+          PY
+      - name: Check both feature configurations
+        if: ${{ !cancelled() }}
+        working-directory: code
+        run: |
+          cargo +stable clippy -p rnp-random --all-targets -- -D warnings
+          cargo +stable clippy -p rnp-random --all-targets --features c-api -- -D warnings
+          cargo +stable test -p rnp-random --no-fail-fast
+          cargo +stable test -p rnp-random --features c-api --no-fail-fast
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ !cancelled() }}
+        with:
+          name: random-exports-${{ matrix.system }}
+          path: |
+            code/build/random-report
+            code/build/random-extra
+          retention-days: 7
+          if-no-files-found: error
