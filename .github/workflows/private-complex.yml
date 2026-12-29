@@ -36,6 +36,8 @@ jobs:
         run: |
           git fetch --no-tags --depth=1 origin fb1ebaea404eac9e1474e0f8cf68f85e3011c38b
           python tools/replay_golden.py prepare
+          python tools/vendor_numpy.py --package numpy --output build/port/numpy
+          test -f third_party/numpy-2.5.3/numpy/_build_utils/conv_template.py
       - name: Verify the reference and save each set of arguments
         run: |
           python -m venv wheel
@@ -47,7 +49,6 @@ jobs:
           python -m venv .venv
           . .venv/bin/activate
           rustup toolchain install stable --profile minimal
-          python tools/vendor_numpy.py --package numpy --output build/port/numpy
           python tools/dev.py build --profile release --features as-numpy,replay --package-dir build/port/numpy
       - name: Run the port on every original element and check the output
         run: |
