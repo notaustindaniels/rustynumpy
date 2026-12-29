@@ -55,6 +55,7 @@ jobs:
             exe="build/$env/bin/python"
             "$exe" -m pip install --only-binary=:all: -r tests/capi/requirements.txt
             "$exe" -m pip check
+            "$exe" tools/downstream_data.py --cache build/fixtures
             "$exe" -I -c "import numpy as np; print(np.__file__); assert hasattr(np, '__rustynumpy_version__') == ('$env' == 'port')"
             "$exe" -m pip list --format=freeze | sort > "build/reports/$env.txt"
           done
