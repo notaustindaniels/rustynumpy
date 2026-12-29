@@ -388,6 +388,8 @@ def numpy_check(name, wheel, new, previous=None):
         assert not (prior & wins["wheel"]) - current
         report.update(gained=len(current - prior), changed=changed,
                       previous_and_wheel=len(prior & wins["wheel"]), lost_against_both=0)
+    if "previous_and_wheel" in report:
+        print("Kept previous wheel passes",name,report["previous_and_wheel"])
     print("NumPy", name, report["regular"], report["including_xpass"], report["f2py"],
           report.get("gained"), len(report.get("changed", [])))
     if name.partition("-")[0].isdigit():
@@ -850,6 +852,136 @@ def control_series(z, desc, item):
     assert (desc["conclusion"] == "failure") == changed_any
 
 
+
+def native_source(spec, files):
+    """Check exactly which input files came from the diagnostic checkout."""
+    rid = spec["run"]
+    run = api(f"runs/{rid}")
+    assert run["head_repository"]["full_name"] == SLUG
+    assert run["head_branch"] == "capi/verification"
+    assert run["run_attempt"] == 1 and run["status"] == "completed"
+    assert run["head_sha"] == spec["revision"]
+    assert run["path"] == ".github/workflows/" + spec["workflow"] + ".yml"
+    revision = run["head_sha"]
+
+    def git(*args):
+        return subprocess.check_output(["git", *args], text=True).strip()
+
+    workflow = git("show", revision+":"+run["path"])
+    ref = re.findall(r"^          ref: ([a-f0-9]{40})\n          path: code$", workflow, re.M)
+    assert ref == [spec["base"]]
+    if spec["workflow"] == "apple-products":
+        paths = list(sources(CODE)) + ["tests/capi"]
+    else:
+        # This probe builds standalone static archives and a C consumer.
+        paths = ["crates/rnp-random", "crates/rnp-math", "tools/vendor_numpy.py",
+                 "tests/capi/libraries.c", "tests/capi/development.py", "third_party"]
+    changed = set(git("diff", "--name-only", spec["base"], CODE, "--", *paths).splitlines())
+    assert changed == set(files), (rid, changed)
+    jobs = api(f"runs/{rid}/jobs?per_page=100")["jobs"]
+    assert len(jobs) == spec["count"]
+    checks = {}
+    for job in jobs:
+        assert job["head_sha"] == revision
+        log = api("jobs/"+str(job["id"])+"/logs", binary=True).decode(errors="replace")
+        if spec["workflow"] == "apple-products":
+            for path in files:
+                blob = git("rev-parse", CODE+":"+path)
+                end = "#end " + path.split("/")[-1]
+                assert re.search(re.escape(end)+r"\r?\n\S+ "+blob+r"\r?$",log,re.M), (end,blob)
+                checks[path] = blob
+        else:
+            for path, candidate in files.items():
+                blob = git("rev-parse", CODE+":"+path)
+                assert blob == git("rev-parse", revision+":"+candidate)
+                checks[path] = blob
+                if path.endswith(".rs"):
+                    assert blob in log
+            assert "reference static symbols [70, 194] sample lines 501" in log
+            assert "port static symbols [70, 194] sample lines 501" in log
+        assert all(step["conclusion"] == "success" for step in job["steps"] if step["name"] == "Prepare and format the candidate")
+    archives = api(f"runs/{rid}/artifacts?per_page=100")["artifacts"]
+    return dict(head_sha=revision, html_url=run["html_url"], conclusion=run["conclusion"],
+                base=spec["base"], code=CODE, source_blobs=checks,
+                jobs={job["html_url"]:job["conclusion"] for job in jobs}, archives={}), archives
+
+
+def native_random(spec):
+    files = {"crates/rnp-random/src/"+name: "candidate/random/"+name for name in
+             ["capi.rs","cmath.rs","distributions.rs","hypergeometric.rs"]}
+    files["tests/capi/libraries.c"] = "candidate/c-libraries.c"
+    desc, archives = native_source(spec, files)
+    comparisons = []
+    for platform in ["ubuntu-24.04", "ubuntu-24.04-arm", "macos-latest"]:
+        with fetch(desc, archives, "random-exports-"+platform) as z:
+            for profile,expected in (("random-report",34952),("random-extra",278664)):
+                left = z.read(profile+"/reference.txt")
+                right = z.read(profile+"/port.txt")
+                assert left == right
+                assert json.loads(z.read(profile+"/differences.json")) == []
+                rows = Counter()
+                for line in io.BytesIO(left):
+                    name, state, count, buf, value = line.decode().split()
+                    assert len(state)==16 and count.isdecimal() and buf.isdecimal()
+                    rows[name]+=1
+                assert len(rows)==70 and sum(rows.values())==expected
+                dump(f"native/{platform}-{profile}.tsv", tsv([["Function","Rows"],*sorted(rows.items())]))
+                comparisons.append(dict(platform=platform,profile=profile,rows=expected,
+                                        symbols=len(rows),sha256=digest(left)))
+    desc["samples"] = comparisons
+    dump("native/random.json", desc)
+    print("Verified native draws", desc["conclusion"], sum(x["rows"] for x in comparisons))
+    return desc
+
+
+def native_products(spec):
+    files = {f"crates/rustynumpy-core/src/loops/matmul/{f}.rs":None for f in ["apple","mod"]}
+    desc, archives = native_source(spec,files)
+    with fetch(desc,archives,"arpack-start-vectors") as z:
+        def read(key):
+            return json.loads(z.read(key+".json"))
+        assert z.read("left.txt")==z.read("right.txt")==z.read("port.txt")
+        data = {}
+        for name in ("left","port","right"):
+            data[name] = read(name)
+            log = z.read(name+".log")
+            dump(f"native/arpack-{name}.log", log)
+            assert "690 passed" in log.decode(errors="replace"),name
+        first = data["left"]
+        for key in ("sources","keywords","inputs","vectors","products"):
+            assert data["right"][key] == first[key] == data["port"][key]
+        assert len(first["vectors"]) == len(first["solutions"]) == 2048
+        for other in ("right","port"):
+            for x,y in zip(first["solutions"],data[other]["solutions"],strict=True):
+                assert x[0]==y[0] and x[2:]==y[2:]
+        desc["common_starts"] = len(first["vectors"])
+        desc["explicit_residual_failures"] = sum(not r[0] for r in first["solutions"])
+        desc["extra_unseeded_failures"] = {name:len(controls["original"]) for name,controls in data.items()}
+        desc["failed_observations"] = {name:[x for x in controls["observed"] if x] for name,controls in data.items()}
+        desc["test_files"] = first["sources"]
+        for group,count in (("grid",50064),("exceptional",29952)):
+            reference = read(group+"-left")
+            port = read(group+"-port")
+            assert reference == port and len(port) == count
+            desc[group] = dict(count=count, reference_sha256=digest(z.read(group+"-left.json")),
+                               port_sha256=digest(z.read(group+"-port.json")))
+        left, port = read("eigs-left"),read("eigs-port")
+        assert left["input"]==port["input"]
+        assert len(left["outputs"])==65536
+        examples = []
+        for seed, (a,b) in enumerate(zip(left["outputs"],port["outputs"],strict=True)):
+            assert a[:6] == b[:6],seed
+            if not a[4] or not a[5]:
+                examples.append([seed,a[4],a[5],a[6],b[6]])
+        desc["solver_seeds"] = len(left["outputs"])
+        desc["shared_solver_misses"] = examples
+        dump("native/shared-residuals.tsv",tsv([["Seed","Values within tolerance","Vectors within tolerance",
+                                                "NumPy ratio","Rust ratio"],*examples]))
+    dump("native/apple-products.json",desc)
+    print("Verified Apple products", desc["conclusion"],desc["solver_seeds"],len(examples),desc["extra_unseeded_failures"])
+    return desc
+
+
 def validate():
     assert __debug__
     TEMP.mkdir(exist_ok=True)
@@ -935,7 +1067,10 @@ def validate():
                 [sys.executable, "-I", SOURCE / "tools/inspect_residuals.py"],
                 env={k: v for k, v in os.environ.items() if k != "GH_TOKEN"}, check=True,
             )
-        dump("workflows.json", runs)
+    dump("workflows.json", runs)
+    if "native" in PLAN:
+        native_random(PLAN["native"]["random"])
+        native_products(PLAN["native"]["products"])
     compare_installations(records)
     compare_history(records, old)
     if old is not None:
@@ -1178,6 +1313,32 @@ successes (XPASS). A changed skip or expected failure also counts as a differenc
             + " · " + link("earlier/changes.tsv", "Raw ID and outcome changes") + "</p>")
         for path in sorted((RESULT / "numpy").glob("*-cross-host.tsv")):
             add("<p>" + link(path.relative_to(RESULT), path.stem) + "</p>")
+    if "native" in PLAN:
+        products = json.loads((RESULT / "native/apple-products.json").read_bytes())
+        random = json.loads((RESULT / "native/random.json").read_bytes())
+        add("<h2>Numerical checks</h2>")
+        add("<p>The two source comparisons below verify the exact files used before the changes "
+            "were committed. Both checks use the same source blobs as the package build for all "
+            "modified Rust files exercised by each experiment.</p>")
+        add("<p>" + link(products["html_url"], "Apple Silicon") + " · "
+            + link("native/apple-products.json","Product and solver data")
+            + " · " + link("native/shared-residuals.tsv","Shared residual failures") + "</p>")
+        add(f"<p>{products['grid']['count']:,} finite products and {products['exceptional']['count']:,} "
+            "additional cases including infinities and warnings agreed. For SciPy ARPACK, "
+            f"all {products['common_starts']:,} solutions with explicit starting vectors agreed. "
+            f"A separate experiment with {products['solver_seeds']:,} seeds on the public eigs method "
+            "matched the eigenvalue, eigenvector, residual and generator checks on both builds. "
+            f"With {len(products['shared_solver_misses'])} seeds, both builds missed a tolerance. "
+            "The separate experiments do not change the suite totals.</p>")
+        add("<p>Unmodified SciPy test module logs " + " · ".join(
+            link("native/arpack-"+key+".log", label) for key,label in
+            [("left","NumPy 1"),("port","Rust"),("right","NumPy 2")]) + "</p>")
+        add("<p>" + link(random["html_url"], "C random library")
+            + " · " + link("native/random.json","Archive and source checks") + "</p>")
+        table(["Host","Stream","Functions","Matched rows","Counts"], [
+            [r["platform"],r["profile"],r["symbols"],f'{r["rows"]:,}',
+             link("native/"+r["platform"]+"-"+r["profile"]+".tsv","TSV")]
+            for r in random["samples"]])
     controls = [(k,ctrl) for k,v in runs.items() for ctrl in v.get("controls",[])]
     if controls:
         add("<h2>Same-host controls on Apple Silicon</h2><p>Each row covers nine fresh pytest "

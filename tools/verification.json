@@ -189,70 +189,22 @@
       ]
     }
   },
-  "source": "83823cb583c319022ec2261d92a2ae2b9e4c8af5",
-  "history": {
-    "expires": "2027-01-05T03:36:44Z",
-    "id": 18111222950,
-    "sha256": "sha256:bc10c7512712b5d4292af932ee071ead2a77dd637b1cfe727157cb0de9c38e5d",
-    "size": 26507571,
-    "run": 52441751040,
-    "source": "fb274c274345c880c7e1bb93a44f8c8b17cf0b4d"
-  },
-  "runs": [
-    {
-      "id": 52440188185,
-      "revision": "83823cb",
-      "label": "Direct installation",
-      "workflow": "installed",
-      "managed": true,
-      "earlier": 52428679448
+  "source": "e762be988650346a1a8cb6d77e589c1cc019e476",
+  "runs": [],
+  "native": {
+    "random": {
+      "run": 52464566354,
+      "revision": "873db91d3108e99e56b601073c3127816bf5f059",
+      "base": "4a22d74511ac24bb513027981fd5716f4d368e66",
+      "workflow": "random-native",
+      "count": 3
     },
-    {
-      "id": 52440202096,
-      "revision": "83823cb",
-      "label": "Linux x86-64",
-      "workflow": "downstream",
-      "joint": true,
-      "managed": false,
-      "also_pandas": true,
-      "earlier": 52227967633,
-      "earlier_whole": 52419683075
-    },
-    {
-      "id": 52440205387,
-      "revision": "83823cb",
-      "label": "Linux Arm64",
-      "workflow": "downstream",
-      "joint": true,
-      "managed": false,
-      "also_pandas": true,
-      "earlier": 52227970971,
-      "earlier_whole": 52419692608
-    },
-    {
-      "id": 52440209086,
-      "revision": "83823cb",
-      "label": "Hosted Mac managed",
-      "workflow": "downstream",
-      "joint": true,
-      "managed": true,
-      "also_pandas": true,
-      "earlier": 52423110872,
-      "earlier_whole": 52424978626
-    },
-    {
-      "id": 52451933193,
-      "revision": "c8e4e28e5d5afb05f4938944c962e6c2440dd2da",
-      "label": "scipy.signal",
-      "workflow": "signal-component",
-      "archive": "macos-scipy-signal-controls"
-    },
-    {
-      "id": 52450006102,
-      "revision": "dd1bc7b3c5e8eb15e85e547bfb43366e78d687a8",
-      "label": "matplotlib",
-      "workflow": "whole-mac",
-      "archive": "macos-full-suite-controls"
+    "products": {
+      "run": 52465153194,
+      "revision": "5b3e81f74837dc981b528bb6da9fe353f2008283",
+      "base": "92ace95e3c2ca195c0234e9a67fe1c9e2e761b19",
+      "workflow": "apple-products",
+      "count": 1
     }
-  ]
+  }
 }
