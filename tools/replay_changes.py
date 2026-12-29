@@ -147,6 +147,31 @@ def load(run_id, revision, label, source):
     return records
 
 
+def compare_kernel_outputs(source):
+    """Compare entire kernel results, including differences inside a failed CRC row."""
+    table = [["Build", "Topic", "Position", "Operation", "Fields", "Prior SHA256", "New SHA256"]]
+    for side in ("port", "wheel"):
+        counts = Counter()
+        for left in sorted((TEMP / "before" / side / "records").glob("*.jsonl.gz")):
+            right = TEMP / "after" / side / "records" / left.name
+            assert right.is_file()
+            topic = left.name.removesuffix(".jsonl.gz").replace(".", "/", 1)
+            def collect(path, names):
+                return [r for r in golden.rows(path, names) if not ("op" in r and "args" in r)]
+            names = {}
+            a = collect(left, names)
+            b = collect(right, names)
+            for i, (before, after) in enumerate(zip(a, b, strict=True)):
+                if golden.dump(before) == golden.dump(after):
+                    continue
+                operation = before.get("op") or before.get("f")
+                counts[topic, str(operation)] += 1
+                table.append([side, topic, i, operation, ",".join(golden.fields(before, after)),
+                              digest(golden.dump(before).encode()), digest(golden.dump(after).encode())])
+        print("Full kernel changes", side, sum(counts.values()), counts.most_common(20))
+    dump("changed-kernel-outputs.tsv", tsv(table))
+
+
 def main():
     assert __debug__
     source = TEMP / "original"
@@ -172,6 +197,7 @@ def main():
                 print("Change", side, *key, ref[0], action, *lines[-1][-2:])
         print("Changes", side, totals)
     dump("changes.tsv", tsv(lines))
+    compare_kernel_outputs(source)
     rows = [digest(p.read_bytes())+"  "+str(p.relative_to(RESULT)) for p in sorted(RESULT.rglob("*")) if p.is_file()]
     dump("SHA256SUMS", ("\n".join(rows)+"\n").encode())
 
