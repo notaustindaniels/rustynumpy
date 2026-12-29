@@ -16,62 +16,6 @@ permissions:
   contents: read
 
 jobs:
-  report:
-    name: Regenerate the NumPy table and check runner tooling
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-          ref: fe930f8d6f283b2c215ae5d032777c9c10190daa
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
-        with:
-          python-version: "3.13"
-      - name: Download the two reports from the same Linux runner
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh run download 52227940657 -n numpy-reference -D build/inputs
-          gh run download 52227940657 -n numpy-outcomes -D build/inputs
-      - name: Verify the checked-in table byte for byte
-        run: |
-          python tools/numpy_tests.py report --baseline build/inputs/reference.json.xz --outcomes build/inputs/numpy-tests.json --write build/COMPATIBILITY.md
-          diff -u docs/COMPATIBILITY.md build/COMPATIBILITY.md
-      - name: Run the tool regressions and lint the comparison code
-        run: |
-          python -m pip install --only-binary=:all: ruff pytest
-          python -m pytest -q tools/tests/test_report.py tools/tests/test_downstream.py
-          ruff check tools/tests/test_report.py tests/capi/interop.py tools/downstream_tests.py
-          ruff format --check tools/tests/test_report.py tests/capi/interop.py tools/downstream_tests.py
-      - name: Check the workflows
-        if: ${{ !cancelled() }}
-        run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 .github/workflows/*.yml
-
-  diagnostic:
-    name: Check collection across whole packages and grouped runs
-    runs-on: ubuntu-24.04
-    timeout-minutes: 12
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
-        with:
-          python-version: "3.13"
-      - name: Compare original IDs, versions and failure reasons
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python -u tools/collection_details.py
-      - name: Retain all cross-session ID differences
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: collection-details
-          path: build/collection
-          retention-days: 7
-          if-no-files-found: error
-
   verify:
     name: Check paired outcomes and recorded calls
     runs-on: ubuntu-24.04

@@ -189,362 +189,70 @@
       ]
     }
   },
+  "source": "83823cb583c319022ec2261d92a2ae2b9e4c8af5",
+  "history": {
+    "expires": "2027-01-05T03:36:44Z",
+    "id": 18111222950,
+    "sha256": "sha256:bc10c7512712b5d4292af932ee071ead2a77dd637b1cfe727157cb0de9c38e5d",
+    "size": 26507571,
+    "run": 52441751040,
+    "source": "fb274c274345c880c7e1bb93a44f8c8b17cf0b4d"
+  },
   "runs": [
     {
-      "id": 52227967633,
-      "revision": "fb274c2",
-      "label": "Linux x86-64",
-      "workflow": "downstream"
-    },
-    {
-      "id": 52227970971,
-      "revision": "fb274c2",
-      "label": "Linux Arm64",
-      "workflow": "downstream"
-    },
-    {
-      "id": 52227950826,
-      "revision": "fb274c2",
-      "label": "Hosted Mac",
-      "workflow": "downstream"
-    },
-    {
-      "id": 52227981717,
-      "revision": "fb274c2",
-      "label": "Linux x86-64 + extras",
-      "workflow": "downstream"
-    },
-    {
-      "id": 52227984543,
-      "revision": "fb274c2",
-      "label": "Linux Arm64 + extras",
-      "workflow": "downstream"
-    },
-    {
-      "id": 52227946996,
-      "revision": "fb274c2",
-      "label": "Hosted Mac + extras",
-      "workflow": "downstream"
-    },
-    {
-      "id": 52227937569,
-      "revision": "fb274c2",
-      "label": "Hosted Mac",
-      "workflow": "downstream",
-      "packages": [
-        "scipy"
-      ],
-      "group": "scipy.signal"
-    },
-    {
-      "id": 52227934452,
-      "revision": "fb274c2",
-      "label": "Hosted Mac + extras",
-      "workflow": "downstream",
-      "packages": [
-        "scipy"
-      ],
-      "group": "scipy.signal"
-    },
-    {
-      "id": 52229189571,
-      "revision": "03eba4a",
-      "label": "Hosted Mac",
-      "workflow": "downstream",
-      "single": true,
-      "packages": [
-        "scipy"
-      ]
-    },
-    {
-      "id": 52229186093,
-      "revision": "03eba4a",
-      "label": "Hosted Mac + extras",
-      "workflow": "downstream",
-      "single": true,
-      "packages": [
-        "scipy"
-      ]
-    },
-    {
-      "id": 52229192486,
-      "revision": "03eba4a",
-      "label": "Linux x86-64 + extras",
-      "workflow": "downstream",
-      "single": true,
-      "packages": [
-        "scipy"
-      ]
-    },
-    {
-      "id": 52230416856,
-      "revision": "bafdccc",
-      "label": "Hosted Mac + extras",
-      "workflow": "downstream",
-      "single": true,
-      "packages": [
-        "matplotlib"
-      ]
-    },
-    {
-      "id": 52230473659,
-      "revision": "bafdccc",
-      "label": "Hosted Mac + extras",
-      "workflow": "downstream"
-    },
-    {
-      "id": 52230477529,
-      "revision": "bafdccc",
-      "label": "Linux x86-64 + extras",
-      "workflow": "downstream"
-    },
-    {
-      "id": 52231671260,
-      "revision": "e83ec77",
-      "label": "Hosted Mac",
-      "workflow": "downstream",
-      "single": true,
-      "packages": [
-        "matplotlib"
-      ]
-    },
-    {
-      "id": 52231666656,
-      "revision": "e83ec77",
-      "label": "Hosted Mac",
-      "workflow": "downstream"
-    },
-    {
-      "id": 52231997079,
-      "revision": "a5fc6a7",
-      "label": "Hosted Mac + extras",
-      "workflow": "downstream",
-      "repeat": true,
-      "packages": [
-        "scipy"
-      ],
-      "group": "scipy.signal"
-    },
-    {
-      "id": 52232000412,
-      "revision": "a5fc6a7",
-      "label": "Hosted Mac",
-      "workflow": "downstream",
-      "repeat": true,
-      "packages": [
-        "matplotlib"
-      ],
-      "group": "matplotlib.tests"
-    },
-    {
-      "id": 52419683075,
-      "revision": "a5fc6a7",
+      "id": 52440202096,
+      "revision": "83823cb",
       "label": "Linux x86-64",
       "workflow": "downstream",
-      "single": true
-    },
-    {
-      "id": 52227940657,
-      "revision": "fb274c2",
-      "label": "CI with previous port",
-      "workflow": "ci",
-      "numpy": true
-    },
-    {
-      "id": 52227974814,
-      "revision": "fb274c2",
-      "label": "Additional platforms",
-      "workflow": "other-systems",
-      "numpy": true
-    },
-    {
-      "id": 52227978130,
-      "revision": "fb274c2",
-      "label": "Package builds",
-      "workflow": "release"
-    },
-    {
-      "id": 52230646945,
-      "revision": "e83ec77",
-      "label": "CI",
-      "workflow": "ci"
-    },
-    {
-      "id": 52419699962,
-      "revision": "a5fc6a7",
-      "label": "CI",
-      "workflow": "ci"
-    },
-    {
-      "id": 52227943504,
-      "revision": "fb274c2",
-      "label": "Strict replay",
-      "workflow": "replay"
-    },
-    {
-      "id": 52419692608,
-      "revision": "a5fc6a7",
-      "label": "Linux Arm64",
-      "workflow": "downstream",
-      "single": true
-    },
-    {
-      "id": 52419668276,
-      "revision": "a5fc6a7",
-      "label": "Hosted Mac",
-      "workflow": "downstream",
-      "single": true,
-      "packages": [
-        "pandas"
-      ]
-    },
-    {
-      "id": 52419676996,
-      "revision": "a5fc6a7",
-      "label": "Hosted Mac + extras",
-      "workflow": "downstream",
-      "single": true,
-      "packages": [
-        "pandas"
-      ]
-    },
-    {
-      "id": 52422132192,
-      "revision": "6a8d622",
-      "label": "CI and all import orders",
-      "workflow": "ci",
       "joint": true,
-      "numpy": true
-    },
-    {
-      "id": 52421147801,
-      "revision": "54aae51",
-      "label": "Hosted Mac, RECORD coverage",
-      "workflow": "downstream",
-      "single": true
-    },
-    {
-      "id": 52424370188,
-      "revision": "4491055",
-      "label": "CI and installation comparisons",
-      "workflow": "ci",
-      "joint": true,
-      "numpy": true
-    },
-    {
-      "id": 52424353975,
-      "revision": "75663e3",
-      "label": "Original matplotlib file, NumPy only",
-      "workflow": "controls"
-    },
-    {
-      "id": 52421157022,
-      "revision": "54aae51",
-      "label": "Hosted Mac + extras, RECORD coverage",
-      "workflow": "downstream",
-      "single": true
-    },
-    {
-      "id": 52421164258,
-      "revision": "54aae51",
-      "label": "Linux x86-64 + extras",
-      "workflow": "downstream",
-      "single": true
-    },
-    {
-      "id": 52421182054,
-      "revision": "54aae51",
-      "label": "Linux Arm64 + extras",
-      "workflow": "downstream",
-      "single": true
-    },
-    {
-      "id": 52424043697,
-      "revision": "4491055",
-      "label": "Linux x86-64, RECORD coverage",
-      "workflow": "downstream",
-      "joint": true
-    },
-    {
-      "id": 52424040078,
-      "revision": "4491055",
-      "label": "Linux Arm64, RECORD coverage",
-      "workflow": "downstream",
-      "joint": true
-    },
-    {
-      "id": 52426780092,
-      "revision": "fe930f8",
-      "label": "CI, direct installation and slot coverage",
-      "workflow": "ci",
-      "joint": true,
-      "slots": true,
-      "clean": true,
-      "numpy": true
-    },
-    {
-      "id": 52423110872,
-      "revision": "59de477",
-      "label": "Hosted Mac managed",
-      "workflow": "downstream",
-      "managed": true,
-      "joint": true
-    },
-    {
-      "id": 52423106932,
-      "revision": "59de477",
-      "label": "Hosted Mac managed + extras",
-      "workflow": "downstream",
-      "managed": true,
-      "joint": true
-    },
-    {
-      "id": 52424973978,
-      "revision": "ee7207f",
-      "label": "Linux x86-64, two modes",
-      "workflow": "downstream",
+      "managed": false,
       "also_pandas": true,
-      "packages": [
-        "pandas"
-      ]
+      "earlier": 52227967633,
+      "earlier_whole": 52419683075
     },
     {
-      "id": 52424634073,
-      "revision": "3474de7",
-      "label": "Managed Mac wheel only",
-      "workflow": "controls"
+      "id": 52440205387,
+      "revision": "83823cb",
+      "label": "Linux Arm64",
+      "workflow": "downstream",
+      "joint": true,
+      "managed": false,
+      "also_pandas": true,
+      "earlier": 52227970971,
+      "earlier_whole": 52419692608
     },
     {
-      "id": 52424566063,
-      "revision": "d0acd01",
+      "id": 52440181394,
+      "revision": "83823cb",
+      "label": "CI, clean installations and previous port",
+      "workflow": "ci",
+      "joint": true,
+      "clean": true,
+      "slots": true,
+      "numpy": true
+    },
+    {
+      "id": 52440212624,
+      "revision": "83823cb",
       "label": "Other systems",
       "workflow": "other-systems",
       "numpy": true
     },
     {
-      "id": 52424978626,
-      "revision": "ee7207f",
-      "label": "Hosted Mac managed",
-      "workflow": "downstream",
-      "managed": true,
-      "joint": true,
-      "single": true
+      "id": 52443043424,
+      "revision": "b3b5e9d",
+      "label": "Recorded calls",
+      "workflow": "replay"
     },
     {
-      "id": 52424982556,
-      "revision": "ee7207f",
-      "label": "Hosted Mac managed + extras",
-      "workflow": "downstream",
-      "managed": true,
+      "id": 52443625584,
+      "revision": "cc60e17",
+      "label": "CI with both wheel baselines",
+      "workflow": "ci",
       "joint": true,
-      "single": true
-    },
-    {
-      "id": 52428679448,
-      "revision": "3b861bd",
-      "label": "Direct site-packages",
-      "workflow": "installed",
-      "managed": true
+      "clean": true,
+      "slots": true,
+      "numpy": true
     }
   ]
 }

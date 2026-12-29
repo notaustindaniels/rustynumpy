@@ -32,7 +32,7 @@ RESULT = Path(os.environ["RUNNER_TEMP"]) / "evidence"
 TEMP = Path(os.environ["RUNNER_TEMP"]) / "inputs"
 SLUG = os.environ["GITHUB_REPOSITORY"]
 BASE = "https://github.com/" + SLUG
-CODE = "fb274c274345c880c7e1bb93a44f8c8b17cf0b4d"
+CODE = PLAN["source"]
 RECORD = ("reference", "port")
 POSITIVE = {"passed", "xpassed"}
 NORMAL = POSITIVE | {"skipped", "failed", "xfailed"}
@@ -91,7 +91,19 @@ def info(item):
     assert run["path"] == ".github/workflows/" + item["workflow"] + ".yml"
     assert run["head_sha"].startswith(item["revision"])
     assert run["status"] == "completed" and run["conclusion"] in ("success", "failure")
-    assert run["run_attempt"] == 1, (n, run["run_attempt"])
+    attempt = run["run_attempt"]
+    earlier_jobs = []
+    if item.get("cancelled_jobs"):
+        assert attempt == 2 and run["conclusion"] == "success"
+        prior = api(f"runs/{n}/attempts/1")
+        assert prior["conclusion"] == "cancelled" and prior["head_sha"] == run["head_sha"]
+        jobs1 = api(f"runs/{n}/attempts/1/jobs?per_page=100")
+        assert jobs1["total_count"] == len(jobs1["jobs"])
+        assert all(j["conclusion"] in ("success", "cancelled") for j in jobs1["jobs"])
+        earlier_jobs = [j for j in jobs1["jobs"] if j["conclusion"] == "cancelled"]
+        assert sorted(j["id"] for j in earlier_jobs) == sorted(item["cancelled_jobs"])
+    else:
+        assert attempt == 1, (n, attempt)
     assert sources(run["head_sha"]) == sources(CODE), n
     jobs = api(f"runs/{n}/jobs?per_page=100")
     assert jobs["total_count"] == len(jobs["jobs"])
@@ -102,6 +114,12 @@ def info(item):
         "name": job["name"], "url": job["html_url"], "conclusion": job["conclusion"],
         "failed_steps": [s["name"] for s in job["steps"] if s["conclusion"] == "failure"],
     } for job in jobs["jobs"]]
+    if earlier_jobs:
+        completed = {j["name"] for j in jobs["jobs"] if j["conclusion"] == "success"}
+        assert all(j["name"] in completed for j in earlier_jobs)
+        desc["superseded_jobs"] = [
+            dict(name=j["name"], url=j["html_url"], conclusion=j["conclusion"]) for j in earlier_jobs
+        ]
     desc["sources"] = sources(run["head_sha"])
     desc["archives"] = {}
     print(f"{n} {item['label']} {desc['conclusion']}", flush=True)
@@ -160,6 +178,14 @@ def load_side(z, prefix, side, item, pkg):
         assert all(env["packages"][k] == v for k, v in VERSIONS.items())
         if item["workflow"] == "installed":
             assert set(env["wheel_code"]) == {pkg}
+            packages = {k.lower(): v for k,v in env["packages"].items()}
+            extras = {"scipy":{"numba": "0.68.1", "sparse": "0.19.3"},
+                      "matplotlib":{"tornado": "6.6.2"},
+                      "pandas":{"pyarrow": "27.0.0", "numexpr": "2.14.2", "bottleneck": "1.6.1"}}[pkg]
+            if item.get("extended"):
+                assert all(packages[k] == v for k,v in extras.items())
+            else:
+                assert not (packages.keys() & extras.keys())
             assert env["mode"] == "installed"
             assert sorted(path.replace(".", "/") for path in env["pyargs"]) == sorted(expected[group])
             assert env["test_modules"] == {"scipy":340, "pandas":981, "matplotlib":101}[pkg]
@@ -229,6 +255,12 @@ def pair(z, prefix, item, pkg):
                               reference_reason=why, port_reason=detail,
                               lost_pass=before in POSITIVE and after not in POSITIVE)
                 if labels:
+                    # Verify the one documented parameter drift on these hosts.
+                    # Stop the evidence check for any new case or floating-point pair.
+                    x, y = map(float.fromhex, labels)
+                    assert pkg == "scipy" and "::test_numerical_stability_pi[" in ident, (ident, target)
+                    assert {x, y} == {float("9.999999999999999e-06"), float("1e-05")}, labels
+                    print("Parameter rounding", ident, target, labels)
                     change.update(port_id=target, parameter_hex=labels)
                 changes.append(change)
             if before == after == "failed":
@@ -254,6 +286,10 @@ def pair(z, prefix, item, pkg):
     before, after = (sum(outcomes[s][k] for k in POSITIVE) for s in RECORD)
     unequal = sum(c["reference"] != c["port"] for c in changes)
     print(f"{pkg} {prefix} {before} {after} changed={unequal} labels={len(changes)-unequal} shared={len(shared)}", flush=True)
+    print("Outcomes", item.get("system", item["label"]), pkg, *(dict(outcomes[side]) for side in RECORD))
+    if item["workflow"] == "installed" and shared:
+        for ident in shared:
+            print("Failed under both", ident, str(reasons[ident]["wheel"])[:180])
     for row in changes:
         if row["reference"] != row["port"]:
             print(row["id"], row["reference"], "=>", row["port"])
@@ -349,7 +385,7 @@ def numpy_check(name, wheel, new, previous=None):
           report.get("gained"), len(report.get("changed", [])))
     if name.partition("-")[0].isdigit():
         run_id, original = name.split("-", 1)
-        baseline_path = RESULT / f"numpy/{original}.tsv"
+        baseline_path = RESULT / f"earlier/numpy/{original}.tsv"
         if baseline_path.exists():
             with baseline_path.open() as stream:
                 initial = {row["Test"]: row for row in csv.DictReader(stream, delimiter="\t")}
@@ -476,7 +512,9 @@ def replay(desc, files):
         selections[label] = {(x["topic"], x["row"]): x for x in examples}
         kernels[label] = [(topic, i, op, flags["same_position"] if "same_position" in flags else {})
                           for topic, i, kind, op, flags in entries if kind == "kernel_difference"]
-        assert len(kernels[label]) == summary["totals"]["kernel_difference"]
+        assert len(kernels[label]) == summary["totals"].get("kernel_difference", 0)
+        assert sum(summary["totals"].get(k, 0) for k in
+                   ("match", "different", "kernel_match", "kernel_difference")) == 855978
         dump(f"replay/{label}-inspection.jsonl", b"".join(
             (golden.dump(row) + "\n").encode() for row in examples
         ))
@@ -564,12 +602,151 @@ def replay(desc, files):
     })
 
 
+def history():
+    """Retain the earlier source identity. Read only checksum-verified data tables."""
+    if "history" not in PLAN:
+        return None
+    config = PLAN["history"]
+    n = config["run"]
+    base = api(f"runs/{n}")
+    assert base["head_repository"]["full_name"] == SLUG and base["head_branch"] == "capi/verification"
+    assert base["status"] == "completed" and base["conclusion"] == "success"
+    assert base["path"] == ".github/workflows/verify-results.yml"
+    desc = {"head_sha": base["head_sha"], "archives": {}, "html_url": base["html_url"]}
+    files = api(f"runs/{n}/artifacts")["artifacts"]
+    z = fetch(desc, files, "compatibility-evidence")
+    archive = desc["archives"]["compatibility-evidence"]
+    assert [archive["id"], archive["digest"]] == [config["id"], config["sha256"]]
+    inventory = {}
+    for line in z.read("SHA256SUMS").decode().splitlines():
+        sha, name = line.split("  ", 1)
+        assert digest(z.read(name)) == sha and name not in inventory
+        inventory[name] = sha
+    assert {n for n in z.namelist() if not n.endswith("/")} == set(inventory) | {"SHA256SUMS"}
+    desc["files_verified"] = len(inventory)
+    print("Earlier report", desc)
+    dump("earlier/source.json", desc)
+    for file in ("linux", "linux-as-numpy", "macos-latest", "windows-latest", "ubuntu-24.04-arm"):
+        path = f"numpy/{file}.tsv"
+        dump("earlier/" + path, z.read(path))
+    return z
+
+
+def parse_tables(data):
+    out = {"reference": {}, "port": {}}
+    rows = csv.reader(io.StringIO(data.decode()), delimiter="\t")
+    assert next(rows) == ["Group", "NumPy", "Port", "Test ID", "Port ID if different"]
+    for group, a, b, aid, bid in rows:
+        for side, ident, status in (("reference", aid, a), ("port", bid or aid, b)):
+            if status == "missing":
+                continue
+            assert ident not in out[side]
+            out[side][ident] = status
+    return out
+
+
+def compare_installations(records):
+    """Cross-check single-environment discovery against the component runs."""
+    groups = {"ubuntu-24.04": "Linux x86-64", "ubuntu-24.04-arm": "Linux Arm64",
+              "macos-latest": "Hosted Mac managed"}
+    totals = [["Host", "Package", "Mode", "Run", "Installed run", "Side", "IDs", "Installed IDs",
+               "Changed status", "Only in component runner", "Only installed"]]
+    changes = [["Host", "Package", "Mode", "Run", "Installed run", "Side", "ID",
+                "Component or whole session", "Installed"]]
+
+    def read(row):
+        path = RESULT / ("tests/" + row["table_sha256"] + ".tsv")
+        return parse_tables(path.read_bytes())
+
+    for installed in records:
+        if installed["workflow"] != "installed":
+            continue
+        host, pkg = installed["system"], installed["package"]
+        extras = installed.get("extended", False)
+        label = groups[host] + (" + extras" if extras else "")
+        selected = [r for r in records if r["workflow"] == "downstream"
+                    and r["label"] == label and r["package"] == pkg]
+        assert len(selected) == (2 if pkg == "pandas" and not extras else 1)
+        now = read(installed)
+        for row in selected:
+            old = read(row)
+            mode = "whole" if row.get("single") else "components"
+            for side in RECORD:
+                a, b = old[side], now[side]
+                key = [label, pkg, mode, row["id"], installed["id"], side]
+                shared = sum(1 for n in a.keys() & b.keys() if a[n] != b[n])
+                values = [len(a), len(b), shared, len(a.keys() - b.keys()), len(b.keys() - a.keys())]
+                print("Entry points", *key, *values)
+                totals.append([*key, *values])
+                changed = Counter()
+                for ident in sorted(a.keys() | b.keys()):
+                    if a.get(ident) != b.get(ident):
+                        before, after = a.get(ident, "missing"), b.get(ident, "missing")
+                        changes.append([*key, ident, before, after])
+                        changed[ident.split("[", 1)[0], before, after] += 1
+                if changed:
+                    print("Discovery", *key, changed.most_common(8))
+    dump("discovery/totals.tsv", tsv(totals))
+    dump("discovery/changes.tsv", tsv(changes))
+
+
+def compare_history(records, z):
+    if z is None:
+        return
+    previous = json.loads(z.read("workflows.json"))
+    rows = [["Profile", "Package", "Mode", "Earlier run", "Current run", "Build",
+             "Earlier IDs", "Current IDs", "Classifications changed", "Earlier passes lost",
+             "Earlier Wheel SHA", "New Wheel SHA"]]
+    changes = [["Earlier run", "Current run", "Host", "Package", "Mode", "Build", "ID", "Earlier", "Current"]]
+
+    for row in records:
+        if "earlier" not in row:
+            continue
+        n, m = row["earlier"], row["id"]
+        host = row.get("system", "")
+        pkg = row["package"]
+        mode = ("installed" if row["workflow"] == "installed" else
+                "whole" if row.get("single") else "grouped")
+        sub = host + "/" if host else ""
+        if row.get("additional"):
+            n = row["earlier_whole"]
+        assert previous[str(n)]["sources"] == sources(PLAN["history"]["source"])
+        old = json.loads(z.read(f"pairs/{n}/{sub}{pkg}/outcomes.json"))
+        assert old["package"] == pkg and old["targets"] == row["targets"]
+        earlier_sha, current_sha = old["table_sha256"], row["table_sha256"]
+        left_data = z.read("tests/" + earlier_sha + ".tsv")
+        assert digest(left_data) == earlier_sha
+        right_data = (RESULT / ("tests/" + current_sha + ".tsv")).read_bytes()
+        assert digest(right_data) == current_sha
+        left = parse_tables(left_data)
+        right = parse_tables(right_data)
+        for side in RECORD:
+            old_ids, new_ids = left[side], right[side]
+            modified = 0
+            losses = 0
+            for test in sorted(set(old_ids) | set(new_ids)):
+                a = old_ids.get(test, "missing")
+                b = new_ids.get(test, "missing")
+                if a == b:
+                    continue
+                modified += 1
+                losses += int(a in POSITIVE and b not in POSITIVE)
+                changes.append([n, m, host, pkg, mode, side, test, a, b])
+            print("History", n, m, row["label"], pkg, mode, side, len(old_ids), len(new_ids),
+                  "changed", modified, "lost", losses)
+            rows.append([row["label"], pkg, mode, n, m, side, len(old_ids), len(new_ids),
+                         modified, losses, old["reference_sha256"], row["reference_sha256"]])
+    dump("earlier/comparisons.tsv", tsv(rows))
+    dump("earlier/changes.tsv", tsv(changes))
+
+
 def validate():
     assert __debug__
     TEMP.mkdir(exist_ok=True)
     RESULT.mkdir(exist_ok=True)
     records = []
     runs = {}
+    old = history()
     for item in PLAN["runs"]:
         desc, files = info(item)
         n = item["id"]
@@ -586,6 +763,8 @@ def validate():
                             "ubuntu-24.04": "Linux x86-64", "ubuntu-24.04-arm": "Linux Arm64",
                             "macos-latest": "Hosted Mac",
                         }[system])
+                        if item.get("extended"):
+                            checked["label"] += " + extras"
                         row = pair(z, "", checked, pkg)
                         if any(c["reference"] != c["port"] for c in row["changes"]):
                             assert desc["conclusion"] == "failure"
@@ -644,6 +823,10 @@ def validate():
                 env={k: v for k, v in os.environ.items() if k != "GH_TOKEN"}, check=True,
             )
         dump("workflows.json", runs)
+    compare_installations(records)
+    compare_history(records, old)
+    if old is not None:
+        old.close()
     return records, runs
 
 
@@ -686,6 +869,25 @@ successes (XPASS). A changed skip or expected failure also counts as a differenc
         + " · " + link("workflows.json", "Workflows and source hashes") + " · "
         + link("comparisons.tsv", "All comparisons") + " · "
         + link("changes.tsv", "Changes and ID shifts") + "</p>")
+    direct = []
+    for item in PLAN["runs"]:
+        if item["workflow"] != "installed":
+            continue
+        selected = [r for r in records if r["id"] == item["id"]]
+        counts = {key: sum((Counter(r["outcomes"][key]) for r in selected), Counter()) for key in RECORD}
+        modified = [c for r in selected for c in r["changes"] if c["reference"] != c["port"]]
+        lost = sum(c["lost_pass"] for c in modified)
+        shared = sum(len(r["shared_failures"]) for r in selected)
+        label = "With optional engines" if item.get("extended") else "Standard"
+        print("Direct", item["id"], label, counts, len(modified), "changed", lost, "lost", shared, "shared failures")
+        direct.append([label, link(runs[item["id"]]["html_url"], item["id"]),
+                       *(f'{s["passed"] + s["xpassed"]:,}' for s in counts.values()),
+                       len(modified), lost, shared])
+    if direct:
+        add("<h2>Clean installation totals</h2><p>Each test run on a different architecture counts "
+            "separately. The two profiles have overlapping coverage. Shared failures are tests that "
+            "also failed with the NumPy wheel. They count as zero passes for both sides.</p>")
+        table(["Profile", "Run", "NumPy", "Port", "Changed", "Lost", "Shared failures"], direct)
     add("<h2>Three unmodified packages</h2><p>SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2. "
         "Each paired run uses a separate process per component or one pytest process for the "
         "entire package. The tables below cover hosted runners. "
@@ -822,7 +1024,7 @@ successes (XPASS). A changed skip or expected failure also counts as a differenc
         for title in ("port", "wheel"):
             values = json.loads((RESULT / "replay" / (title + ".json")).read_bytes())["totals"]
             rows.append([link(f"replay/{title}.json", title),
-                         *(f"{values[k]:,}" for k in ("match","different","kernel_match","kernel_difference")),
+                         *(f"{values.get(k, 0):,}" for k in ("match","different","kernel_match","kernel_difference")),
                          link(f"replay/{title}.jsonl", "JSONL")])
         table(["Run", "Same calls", "Changed calls", "Same kernels", "Changed kernels", "Differences"], rows)
         add("<p>" + link("replay/ordinary.tsv", "Hashes of all changed ordinary calls")
@@ -843,15 +1045,40 @@ successes (XPASS). A changed skip or expected failure also counts as a differenc
             "errors for linear systems. See "
             + link(f"{BASE}/blob/{os.environ['GITHUB_SHA']}/tools/inspect_residuals.py", "the formulas")
             + ". These diagnostics never change an outcome.</p>")
-    add('<h2>Workflow outcomes</h2><p>The verification job checks the evidence. '
-        'Its own status is independent of these results. The two NumPy-only control runs also '
-        'had separate tooling jobs. Their original failures remain in the log. See '
-        + link(f"{BASE}/actions/runs/52425300944", "the corrected tool checks") + '.</p>')
+    if any(r["workflow"] == "installed" for r in records):
+        add("<h2>Test discovery</h2><p>" + link("discovery/totals.tsv", "Counts by host and mode")
+            + " · " + link("discovery/changes.tsv", "All raw test ID and outcome changes")
+            + "</p><p>These tables compare each implementation with itself when tests are found "
+            "in isolated site-packages and when workers run from the two package trees. "
+            "They include every ID difference. Collection order, different hosts and the number "
+            "of pytest sessions can affect these comparisons.</p>")
+    if "history" in PLAN:
+        earlier = PLAN["history"]
+        add("<h2>Earlier measurements</h2><p>We verified every checksum in "
+            + link(f"{BASE}/actions/runs/{earlier['run']}", "the earlier report")
+            + " for " + link(f"{BASE}/tree/{earlier['source']}", earlier["source"][:7]) + ". "
+            "The following comparisons track the same suites across revisions on separate hosts. "
+            "They retain changes in automatically generated test names, including shifts in floating "
+            "point parameters. Use the paired comparisons above for differences on a single host.</p>")
+        add("<p>" + link("earlier/source.json", "Source and digest")
+            + " · " + link("earlier/comparisons.tsv", "Comparison by suite")
+            + " · " + link("earlier/changes.tsv", "Raw ID and outcome changes") + "</p>")
+        for path in sorted((RESULT / "numpy").glob("*-cross-host.tsv")):
+            add("<p>" + link(path.relative_to(RESULT), path.stem) + "</p>")
+    add('<h2>Workflow outcomes</h2><p>This report checks the source data and recomputes '
+        'the comparisons. A successful verification can include failed test jobs and '
+        'strict byte mismatches. These results are preserved below.</p>')
     table(["Workflow","Run","Revision","Result"], [
         [r["name"], link(r["html_url"], n), r["head_sha"][:7],
          "success" if r["conclusion"] == "success" else "<strong>failure</strong>"]
         for n,r in runs.items()
     ])
+    for n, source in runs.items():
+        if source.get("superseded_jobs"):
+            add("<p>Run " + str(n) + " completed on a second attempt. Newer runs in the same "
+                "concurrency group cancelled the following jobs. These were the only outstanding "
+                "jobs, and the remaining jobs passed on the first attempt. "
+                + " · ".join(link(j["url"], j["name"]) for j in source["superseded_jobs"]) + "</p>")
     add("<details><summary>Unsuccessful jobs in the source workflows</summary><ul>")
     for run in runs.values():
         for job in run["jobs"]:
