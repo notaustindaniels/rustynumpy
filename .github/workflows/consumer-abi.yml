@@ -1,0 +1,92 @@
+name: Test the NumPy ABI and original downstream wheels across CPython versions
+on:
+  push:
+    branches: [capi/verification]
+    paths: [.github/workflows/consumer-abi.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  probes:
+    runs-on: ${{ matrix.host }}
+    timeout-minutes: 30
+    strategy:
+      max-parallel: 1
+      fail-fast: false
+      matrix:
+        host: [macos-latest, ubuntu-24.04, ubuntu-24.04-arm]
+        python: ["3.12", "3.14", "3.13"]
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+      VECLIB_MAXIMUM_THREADS: "1"
+      NUMEXPR_NUM_THREADS: "1"
+      MPLBACKEND: Agg
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: ec40a8e81efc248c10fce0d171b907f25e4ea5c8
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install original PyPI consumers into two separate environments
+        id: setup
+        run: |
+          unset PYTHONPATH RUSTYNUMPY_PYTHON
+          git rev-parse HEAD
+          mkdir -p build/results
+          rustup toolchain install stable --profile minimal
+          for env in reference port; do
+            python -m venv "build/$env"
+            (
+              . "build/$env/bin/activate"
+              python -I -c 'import sys, importlib.util; print(sys.version); assert sys.prefix != sys.base_prefix and importlib.util.find_spec("numpy") is None'
+              if [[ "$env" == "reference" ]]; then
+                python -m pip install --only-binary=:all: numpy==2.5.3
+              else
+                site=$(python -I -c 'import sysconfig; print(sysconfig.get_path("platlib"))')
+                python tools/vendor_numpy.py --package numpy --output "$site/numpy"
+                python tools/dev.py build --profile release --features as-numpy --package-dir "$site/numpy"
+              fi
+              python -m pip install --only-binary=:all: scipy==1.18.1 pandas==3.1.2 matplotlib==3.11.2
+              python -m pip check
+              python -m pip list --format=freeze | sort > "build/results/$env.txt"
+              python -I -c "import numpy as np; print(np.__file__,np.get_include()); assert bool(hasattr(np,'__rustynumpy_version__'))==('$env'=='port')"
+            )
+          done
+          diff -u build/results/reference.txt build/results/port.txt
+      - name: Check all import orders, numerical operations and exact plot bytes
+        run: |
+          unset PYTHONPATH
+          build/reference/bin/python -I tests/capi/downstream.py
+          build/port/bin/python -I tests/capi/downstream.py --port
+          build/reference/bin/python -I tests/capi/interop.py --port-python build/port/bin/python --output build/results/interop
+      - name: Compile the existing C probes against both header trees
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          unset PYTHONPATH
+          site=$(build/port/bin/python -I -c 'import sysconfig; print(sysconfig.get_path("platlib"))')
+          build/reference/bin/python tests/capi/layout.py "$site"
+      - name: Verify long doubles, including width and alignment
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          unset PYTHONPATH
+          build/reference/bin/python -I tests/capi/longdouble.py
+          build/port/bin/python -I tests/capi/longdouble.py
+      - name: Compare reads from the complete function tables
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          unset PYTHONPATH
+          build/reference/bin/python tests/capi/slot_reads.py --output build/results/left.csv
+          build/port/bin/python tests/capi/slot_reads.py --output build/results/right.csv
+          diff -u build/results/left.csv build/results/right.csv
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ !cancelled() }}
+        with:
+          name: abi-${{ matrix.host }}-${{ matrix.python }}
+          path: build/results
+          retention-days: 7
+          if-no-files-found: error
