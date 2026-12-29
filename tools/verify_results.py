@@ -692,8 +692,14 @@ def history():
     print("Earlier report", desc)
     dump("earlier/source.json", desc)
     for file in ("linux", "linux-as-numpy", "macos-latest", "windows-latest", "ubuntu-24.04-arm"):
-        path = f"numpy/{file}.tsv"
-        dump("earlier/" + path, z.read(path))
+        # Current reports prefix every result with its original workflow ID.
+        runs=json.loads(z.read("workflows.json"))
+        candidates=[(n,f"numpy/{n}-{file}.tsv") for n in runs if f"numpy/{n}-{file}.tsv" in inventory]
+        (n,path),=candidates
+        assert runs[n]["tested_tree"]==config["source"] and runs[n]["sources"]==sources(config["source"])
+        assert runs[n]["html_url"]==f"{BASE}/actions/runs/{n}"
+        print("Original NumPy table",path,inventory[path])
+        dump(f"earlier/numpy/{file}.tsv",z.read(path))
     return z
 
 
