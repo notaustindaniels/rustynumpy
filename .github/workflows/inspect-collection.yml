@@ -1,4 +1,4 @@
-name: Read native event stack traces and the original pytest terminal and XML records
+name: Inspect collection skips and wrapped test IDs in both original macOS pytest reporters
 on:
   push:
     branches: [capi/verification]
@@ -14,10 +14,10 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           github-token: ${{ github.token }}
-          name: macos-installed-native-events
-          run-id: 52491188191
+          name: macos-installed-mpl-cli
+          run-id: 52491188050
           path: original
-      - name: Inspect all native show, pause and stack records
+      - name: Recover the unmodified pytest and JUnit records
         run: |
           python - <<'PY'
           import xml.etree.ElementTree as ET
@@ -31,18 +31,30 @@ jobs:
                   s=p.read_text(errors='replace')
                   statuses[int(p.with_suffix(".exit").read_text())]+=1
                   x=ET.parse(p.with_suffix('.xml'))
-                  entries = x.findall('.//testcase')
-                  cases = {q.attrib["name"]: [k.tag for k in q] for q in entries if "MPLBACKEND=macosx" in q.attrib["name"]}
-                  print("XML",mode,p.stem,len(entries),cases)
+                  import re
+                  cases=x.findall(".//testcase")
+                  assert len(cases)==10477
+                  parsed={}
+                  for line in s.splitlines():
+                      m=re.fullmatch(r"((?:.*?\.py)?::.*?)\s+(PASSED|FAILED|XPASS|XFAIL|SKIPPED|ERROR)(?:\s+.*)?",line.rstrip())
+                      if m and not m[1].startswith(("XPASS ","XFAIL ","FAILED ","ERROR ")):
+                          assert m[1] not in parsed
+                          parsed[m[1]]=m[2]
+                  missing=Counter(q.attrib["name"] for q in cases)
+                  missing.subtract(k.split("::",1)[1].split(" <- ",1)[0].split("[",1)[0].rsplit("::",1)[-1]+("["+k.split("[",1)[1].split(" <- ",1)[0] if "[" in k else "") for k in parsed)
+                  lost=[k for k,n in missing.items() if n>0]
+                  print(p,len(cases),len(parsed),len(lost),lost[:6])
+                  for q in cases:
+                      if q.get("name") in lost and idx==0:print("ABSENT",ET.tostring(q,encoding="unicode")[:430])
+                      if "test_other_signal_before_sigint[" in q.get("name") and "MPLBACKEND=macosx" in q.get("name"):
+                          print("EVENT",p.stem,q.get("name"),[c.tag for c in q])
                   if idx==0:
-                      print(s[:1453])
-                      print([q[:392] for q in s.splitlines() if "show-kwargs0-MPLBACKEND=macosx" in q][:4])
-                      print("Terminal",s.splitlines()[-1])
-                      print('First XML',ET.tostring(entries[0])[:500])
-                  if (k:=p.with_suffix(".stack")).exists():
-                      tree=k.read_text()
-                      first=tree.split("Thread_",2)[1]
-                      print("Sample",mode,p.stem, [l.strip()[:154] for l in first.splitlines()
-                           if "(_rust" in l or "in _rust" in l or "in _macos" in l or "mach_msg2_trap" in l or "NSApplication run" in l])
+                      print("SOURCE LINES")
+                      lines=s.splitlines()
+                      for i,line in enumerate(lines):
+                          if any(key in line for key in ("test_getattr[matplotlib.backends.qt_editor.figureoptions]", "test_backend_getattr[matplotlib.backends.backend_qtagg]", "test_backend_inline","test_backend_nbagg","test_sphinxext")):
+                              print("RAW",i,[q[:300] for q in lines[max(i-1,0):i+3]])
+                      print("MOD",s[:840])
+                      print("TAIL",s[-550:])
               print(mode,len(entries),statuses)
           PY
