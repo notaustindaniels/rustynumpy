@@ -513,6 +513,38 @@
       "revision": "3474de7",
       "label": "Managed Mac wheel only",
       "workflow": "controls"
+    },
+    {
+      "id": 52424566063,
+      "revision": "d0acd01",
+      "label": "Other systems",
+      "workflow": "other-systems",
+      "numpy": true
+    },
+    {
+      "id": 52424978626,
+      "revision": "ee7207f",
+      "label": "Hosted Mac managed",
+      "workflow": "downstream",
+      "managed": true,
+      "joint": true,
+      "single": true
+    },
+    {
+      "id": 52424982556,
+      "revision": "ee7207f",
+      "label": "Hosted Mac managed + extras",
+      "workflow": "downstream",
+      "managed": true,
+      "joint": true,
+      "single": true
+    },
+    {
+      "id": 52428679448,
+      "revision": "3b861bd",
+      "label": "Direct site-packages",
+      "workflow": "installed",
+      "managed": true
     }
   ]
 }
