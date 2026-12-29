@@ -224,6 +224,29 @@ reports separate from the normal runs. Optional libraries can change data
 types, which tests upstream collects and which backend actually runs.
 Both sides still run every collected test with the same dependencies.
 
+## Using the packages together
+
+With NumPy 2.5.3 and all three consumer wheels installed in the reference
+environment, run the integration check against a separate build.
+
+```sh
+python tests/capi/interop.py --port build/port --output build/interop
+```
+
+For two physically separate environments, use
+`--port-python build/try/bin/python` in place of `--port build/port`.
+Use matching consumer and rendering dependencies. Each invocation with
+`--output` needs a new directory.
+
+This starts a fresh process per import order on each implementation.
+A pandas Series uses SciPy to interpolate eight samples, SciPy computes
+its Fourier transform, and pandas plots the data with matplotlib. The
+check compares the arrays, raw canvas and PNG bytes across all twelve
+processes. It also tests the seven-tap filter on images at least seven
+columns wide, including reversed and transposed inputs. A separate Python
+sum checks each result. Signal handlers are checked before and after
+the calls. This check supplements the packages' original test suites.
+
 ## Checking the function tables
 
 The normal probe compiles a C consumer against both sets of headers. For

@@ -233,6 +233,12 @@ below. Later changes concern the comparison tool and documentation.
   patterns before the workers start. All 30 comparison tool tests
   passed locally, including a missing test with a comma in its filename.
   The wheel digests matched the earlier end-to-end installation.
+* The [joint check](docs/DOWNSTREAM.md#using-the-packages-together)
+  exercises all six import orders per build. Compare the bytes of
+  an interpolated pandas Series, its SciPy transform and a rendered
+  matplotlib figure. Also check the seven-tap kernel on in-bounds
+  inputs of all six dtypes against independent Python sums. Keep
+  the original oversized upstream test in the package runs.
 * Use the ordinary PyPI wheels of SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2
   with the same interpreter and dependencies for both runs. These were the current
   compatible versions when work started. Supply missing test assets from the matching

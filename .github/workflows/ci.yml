@@ -199,6 +199,7 @@ jobs:
           python -m pip install --only-binary=:all: numpy==2.5.3 scipy==1.18.1 pandas==3.1.2 matplotlib==3.11.2
           python tests/capi/downstream.py
           PYTHONPATH="$PWD/build/port" python tests/capi/downstream.py --port
+          python tests/capi/interop.py --port build/port --output build/interop
           # Remove only this disposable environment's reference wheel. Its
           # binary consumers must still work with the Rust build alone.
           python -m pip uninstall -y numpy
@@ -206,6 +207,15 @@ jobs:
           export PYTHONPATH="$PWD/build/port"
           python -m pip check
           python -P tests/capi/downstream.py --port
+
+      - name: Keep the import-order checks and the reference plot
+        if: ${{ !cancelled() && hashFiles('build/interop/comparison.json') != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: downstream-interop
+          path: build/interop
+          retention-days: 1
+          if-no-files-found: error
 
       - name: Record the NumPy wheel and test the as-numpy build without it
         if: inputs.reference
