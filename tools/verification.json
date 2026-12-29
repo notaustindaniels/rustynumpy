@@ -207,6 +207,15 @@
       "workflow": "installed",
       "managed": true,
       "earlier": 52482767005
+    },
+    {
+      "id": 52523428945,
+      "revision": "bdbbbbe",
+      "label": "Direct installation + extras",
+      "workflow": "installed",
+      "managed": true,
+      "extended": true,
+      "earlier": 52482770993
     }
   ]
 }
