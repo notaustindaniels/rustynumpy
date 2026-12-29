@@ -1,0 +1,62 @@
+name: Compare individual elements behind the complex kernel digests
+
+on:
+  push:
+    branches: [capi/verification]
+    paths:
+      - .github/workflows/private-complex.yml
+      - tools/review_fallback.py
+
+permissions:
+  contents: read
+
+jobs:
+  vectors:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          path: inspection
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: 0572c3d04c32fda1ba88184986fcd350b09fd7d7
+          path: code
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.13"
+      - name: Verify the pinned recordings and source
+        working-directory: code
+        run: |
+          git fetch --no-tags --depth=1 origin fb1ebaea404eac9e1474e0f8cf68f85e3011c38b
+          python tools/replay_golden.py prepare
+      - name: Verify the reference and save each set of arguments
+        run: |
+          python -m venv wheel
+          wheel/bin/python -m pip install --only-binary=:all: numpy==2.5.3
+          NUMPY_SOURCE="$PWD/code/third_party/numpy-2.5.3/numpy" wheel/bin/python -I -B -u inspection/tools/review_fallback.py wheel
+      - name: Build the independent Rust kernels
+        working-directory: code
+        run: |
+          python -m venv .venv
+          . .venv/bin/activate
+          rustup toolchain install stable --profile minimal
+          python tools/vendor_numpy.py --package numpy --output build/port/numpy
+          python tools/dev.py build --profile release --features as-numpy,replay --package-dir build/port/numpy
+      - name: Run the port on every original element and check the output
+        run: |
+          code/.venv/bin/python -I -B -u inspection/tools/review_fallback.py port
+          wheel/bin/python -I -B -u inspection/tools/review_fallback.py compare
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ !cancelled() }}
+        with:
+          name: private-kernel-inspection
+          path: checks
+          retention-days: 7
+          if-no-files-found: error
