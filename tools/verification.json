@@ -1,5 +1,5 @@
 {
-  "source": "ec40a8e81efc248c10fce0d171b907f25e4ea5c8",
+  "source": "e1776c1c95e6af9a0b346f434c35c0fd3018c382",
   "components": {
     "scipy": {
       "scipy._lib": [
@@ -192,12 +192,11 @@
   },
   "runs": [
     {
-      "id": 52491188191,
-      "revision": "c78d2f637f0851763ee9045263c443c6fa60b644",
-      "label": "Signal test with external observation",
-      "workflow": "native-events",
-      "archive": "macos-installed-native-events",
-      "initial_parser": true
+      "id": 52502480783,
+      "revision": "892c8b5090bd74aaa968f8c969435a373f00fa5b",
+      "before": "ec40a8e81efc248c10fce0d171b907f25e4ea5c8",
+      "workflow": "resize-owners",
+      "label": "Native resize reference counts"
     }
   ]
 }
