@@ -1383,6 +1383,23 @@ def validate():
             built_packages(n,desc,files)
         if item.get("numpy"):
             numpy_suites(desc, files, workflow)
+            if workflow == "other-systems":
+                bad = [j for j in desc["jobs"] if j["conclusion"] != "success"]
+                if "portable_failure" in item:
+                    job, = bad
+                    assert job["name"] == "macos-latest" and job["failed_steps"] == ["Rust tests"]
+                    jid = item["portable_failure"]
+                    assert job["url"].endswith("/job/"+str(jid))
+                    raw = api(f"jobs/{jid}/logs", binary=True)
+                    job["log_sha256"] = digest(raw)
+                    log = raw.decode(errors="replace")
+                    assert "ma_fuzz::case_58 ... FAILED" in log
+                    assert "360 passed; 1 failed" in log and log.count(" ... FAILED") == 1
+                    assert 'np.ma.inner(a, b)' in log and '6 of 9 are different' in log
+                    assert 'Complex { re: inf, im: NaN } instead of ["nan","nan"]' in log
+                    print("Preserved standalone Rust failure",jid,"ma_fuzz::case_58")
+                else:
+                    assert desc["conclusion"] == "success" and not bad
         if item.get("joint"):
             interop(n, desc, files)
             if item.get("clean"):

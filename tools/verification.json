@@ -1,4 +1,22 @@
 {
+  "source": "e762be988650346a1a8cb6d77e589c1cc019e476",
+  "runs": [
+    {
+      "id": 52466251660,
+      "revision": "e762be9",
+      "label": "Other systems",
+      "workflow": "other-systems",
+      "numpy": true,
+      "portable_failure": 162326740406
+    },
+    {
+      "id": 52472805711,
+      "revision": "e83e41d65cc3b0440613206c6f872070f9ee6149",
+      "label": "Installed wheel consumers",
+      "workflow": "wheel-consumers",
+      "packages_id": 52466271677
+    }
+  ],
   "components": {
     "scipy": {
       "scipy._lib": [
@@ -188,24 +206,5 @@
         "mpl_toolkits/mplot3d/tests"
       ]
     }
-  },
-  "source": "e762be988650346a1a8cb6d77e589c1cc019e476",
-  "runs": [
-    {
-      "id": 52466311504,
-      "revision": "ea4bf6e908d6e39976bd4b81850838b198837552",
-      "label": "matplotlib",
-      "workflow": "whole-mac",
-      "archive": "macos-full-suite-controls",
-      "logged": 162307050648
-    },
-    {
-      "id": 52468865830,
-      "revision": "7c33ce56be020ee98db4a3487ce8d6f60cc818e7",
-      "label": "scipy.signal via pytest CLI",
-      "workflow": "signal-cli",
-      "archive": "macos-installed-signal-cli",
-      "initial_parser": true
-    }
-  ]
+  }
 }
