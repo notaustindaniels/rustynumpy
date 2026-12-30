@@ -1,0 +1,65 @@
+name: Check Python speed ratios from the six raw timing files
+on:
+  push:
+    branches: [capi/verification]
+    paths: [.github/workflows/bench-verify.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  check:
+    name: benchmark-crosscheck-127
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+        working-directory: code
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      PYTHONUNBUFFERED: "1"
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: f7a0e4a112819121379897d048c34b3e607d0ea8
+          persist-credentials: false
+          path: code
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Collect raw timings on both hosts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 52724298247 --repo "$GITHUB_REPOSITORY" -n release-build-timings -D linux
+          gh run download 52725336307 --repo "$GITHUB_REPOSITORY" -n release-build-timings -D apple
+      - name: Recalculate ratios from the individual NumPy and port times
+        run: |
+          python - <<'PY'
+          import math, json, statistics
+          from pathlib import Path
+          def results(host):
+              runs = [json.loads(p.read_text()) for p in sorted(Path(host).rglob("timing-*.json"))]
+              assert len(runs)==3 and all(len(r)==545 for r in runs)
+              data = []
+              for trio in zip(*runs,strict=True):
+                  labels = {(g, expr, dtype) for g, ratio, expr, dtype, a, b in trio}
+                  assert len(labels)==1
+                  g,expr,dtype = labels.pop()
+                  assert all(a>0 and b>0 and math.isclose(ratio, b/a) for _,ratio,_,_,a,b in trio)
+                  speed, wheel, port = sorted((a/b, a, b) for _,_,_,_,a,b in trio)[1]
+                  data.append((g,expr,dtype,speed,wheel,port))
+              return data
+          left,right = results("linux"),results("apple")
+          assert [r[:3] for r in left]==[r[:3] for r in right]
+          for system, data in (("Linux",left),("Apple",right)):
+              for name in ["all"] + sorted({r[0] for r in data}):
+                  rates = [x[3] for x in data if name=="all" or x[0]==name]
+                  ratio = math.exp(math.fsum(math.log(r) for r in rates)/len(rates))
+                  print("TABLE",system,name,len(rates),round(ratio,6),sum(r>1 for r in rates),sum(r>1.05 for r in rates),sum(r<1/1.05 for r in rates))
+              for g, expr, dtype, speed, wheel, port in data:
+                  if (expr in ["np.argsort(a)", "np.sort(a, kind='stable')", "np.tan(a)", "np.cbrt(a)"] and dtype in ("f4","i4")) or expr in ("g.normal(size=10000)", "np.fft.fft(b)", "a[i]", "np.linalg.inv(k)"):
+                      print("EXAMPLE",system,g,expr,dtype,"wheel",round(1e6*wheel,2),"us","port",round(1e6*port,2),"us","speed",round(speed,3))
+          PY
