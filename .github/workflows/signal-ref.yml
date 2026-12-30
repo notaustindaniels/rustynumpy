@@ -7,8 +7,8 @@ permissions:
   contents: read
 jobs:
   check:
-    name: snan-linux-127
-    runs-on: ubuntu-24.04
+    name: snan-mac-127
+    runs-on: macos-latest
     timeout-minutes: 35
     defaults:
       run:
