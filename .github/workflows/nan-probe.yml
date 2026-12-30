@@ -1,0 +1,61 @@
+name: Check the order of NaNs at each vector width
+on:
+  push:
+    branches: [capi/verification]
+    paths: [.github/workflows/nan-probe.yml]
+permissions:
+  contents: read
+jobs:
+  check:
+    name: nan-ref-linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+        working-directory: code
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      PYTHONUNBUFFERED: "1"
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: f7a0e4a112819121379897d048c34b3e607d0ea8
+          persist-credentials: false
+          path: code
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Inspect reference and source
+        run: |
+          python -m pip install --only-binary=:all: numpy==2.5.3
+          python - <<'PY'
+          from numpy._core import _simd as api
+          import math, itertools
+          for name,t in api.targets.items():
+              if t is None: continue
+              for k in ('f32','f64'):
+                  w = k[1:]
+                  u = 'u' + w
+                  v, n = getattr(t,'setall_'+u),getattr(t,'nlanes_'+k)
+                  raw = getattr(t,'reinterpret_'+u+'_'+k)
+                  cast = getattr(t,'reinterpret_'+k+'_'+u)
+                  one = 0x3f800000 if w=='32' else 0x3ff0000000000000
+                  nan = 0x7fc00000 if w=='32' else 0x7ff8000000000000
+                  def f(flag): return cast(v(nan + flag if flag else one))
+                  for op in ('muladd','mulsub','nmuladd','nmulsub','muladdsub','add','mul','div','sub','max','min','minn','maxn','minp','maxp'):
+                      count = 3 if op.endswith(('add','sub')) and op not in ('add','sub') else 2
+                      patterns = []
+                      for i in range(1,1<<count):
+                          data=[f(j+1 if i & (1<<j) else 0) for j in range(count)]
+                          api.clear_floatstatus()
+                          out = getattr(t,op+'_'+k)(*data)
+                          flags=api.get_floatstatus()
+                          bits=list(raw(out))
+                          if op!='muladdsub': bits=bits[:1]
+                          else: bits=bits[:2]
+                          patterns.append(('/'.join(str((b & 255)*(-1 if b>>(int(w)-1) else 1)) for b in bits)) + (':'+str(flags) if flags else ''))
+                      print("NAN",name,k,op,*patterns)
+          PY
