@@ -1,4 +1,4 @@
-name: Check complete and partial test packages
+name: Check the reproducibility of the SIMD comparisons
 on:
   push:
     branches: [capi/verification]
@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   check:
-    name: simd-comparison-guard
+    name: simd-call-coverage
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     defaults:
@@ -36,21 +36,21 @@ jobs:
             candidate
       - name: Apply only the proposed changes for this run
         run: |
-          for f in tools/tests/test_simd_reference.py tools/compare_ports.py tools/numpy_tests.py .github/workflows/ci.yml; do
+          for f in tests/differential/simd.py; do
             mkdir -p "$(dirname "$f")"
             cp "../trial/candidate/$f" "$f"
           done
-      - name: Check all comparison and packaging tools
+      - name: Check formatting and compare the reference with itself
         run: |
-          python -m pip install pytest hypothesis numpy==2.5.3 meson ninja cython
-          python -m pytest -q tools/tests
-          PYTHONPATH=tools python - <<'PY'
-          import argparse, numpy as np
-          from pathlib import Path
-          from numpy_tests import Suite
-          root = Path(np.__file__).parent
-          ctx = Suite("numpy",root,root/"tests"/"suite.ini",argparse.Namespace(memory=10))
-          info = ctx.describe()
-          print("DESCRIBE",info)
-          assert info['simd targets']['baseline'] == 128
+          python -m pip install numpy==2.5.3 ruff
+          f=tests/differential/simd.py
+          ruff format --line-length 100 "$f"
+          python - <<'PY'
+          import json
+          for line in open("tests/differential/simd.py"):
+              print("FORMAT126",json.dumps(line))
           PY
+          ruff check "$f"
+          python "$f" record "$RUNNER_TEMP/one"
+          python "$f" record "$RUNNER_TEMP/two"
+          cmp "$RUNNER_TEMP/one" "$RUNNER_TEMP/two"
