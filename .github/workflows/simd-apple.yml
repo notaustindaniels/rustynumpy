@@ -1,0 +1,72 @@
+name: Check native SIMD vectors on Apple Silicon
+on:
+  push:
+    branches: [capi/verification]
+    paths: [.github/workflows/simd-apple.yml]
+permissions:
+  contents: read
+jobs:
+  check:
+    name: simd-registers-macos
+    runs-on: macos-latest
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+        working-directory: code
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      PYTHONUNBUFFERED: "1"
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: e34de11e0a588494fc3b21e52c356261ba38a29f
+          persist-credentials: false
+          path: code
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Build the isolated port
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          rustup default stable
+          python -m pip install pytest hypothesis numpy==2.5.3 meson ninja cython
+          python tools/vendor_numpy.py --package numpy --output build/port/numpy
+          python tools/dev.py build --features as-numpy --package-dir build/port/numpy
+          python tools/numpy_tests.py prepare --package numpy --directory build/port/numpy
+      - name: Compare CPU selection and exercise the SIMD module interface
+        run: |
+          cat > "$RUNNER_TEMP/targets.py" <<'PY'
+          import numpy as np
+          from numpy._core import _simd as api
+          print(np.__file__)
+          for name, t in api.targets.items():
+              assert getattr(api, name) is t
+              if not t:
+                  print("SIMD",name,None)
+                  continue
+              v = t.setall_u32(-1)
+              print("SIMD",name,t.__name__, t.vector_type.__basicsize__, t.vector_type.__flags__, t.simd_width, t.simd, t.simd_fma3, t.simd_bigendian, t.simd_f32, t.simd_f64)
+              print("SIMD",name, v, type(v), t.add_u32, t.add_u32.__module__, t.add_u32.__self__)
+              assert t.add_u32(v,v)[0] == 2**32-2
+              assert t.sub_u32(v,v)[-1] == 0
+              for i in range(-len(v), len(v)):
+                  assert v[i] == 2**32-1
+              for other in [lambda: v[2*len(v)], lambda: t.vector_type(), lambda: t.setall_s8(x=1)]:
+                  try: other()
+                  except (TypeError, IndexError): pass
+                  else: raise AssertionError
+          PY
+          python "$RUNNER_TEMP/targets.py" | tee "$RUNNER_TEMP/ref"
+          PYTHONPATH="$PWD/build/port" python -X dev "$RUNNER_TEMP/targets.py" | tee "$RUNNER_TEMP/port"
+          diff <(grep '^SIMD' "$RUNNER_TEMP/ref") <(grep '^SIMD' "$RUNNER_TEMP/port")
+          PYTHONPATH="$PWD/build/port" python -m pytest -q --tb=short build/port/numpy/_core/tests/test_simd_module.py
+      - name: Exercise upstream memory, permutation and construction tests
+        if: ${{ !cancelled() }}
+        run: |
+          PYTHONPATH="$PWD/build/port" python -m pytest -q --tb=short --maxfail=10 build/port/numpy/_core/tests/test_simd.py -k 'test_memory or test_misc or test_reorder or test_lut'
+      - name: Lint
+        if: ${{ !cancelled() }}
+        run: cargo clippy -p rustynumpy-python --features as-numpy -- --deny warnings
