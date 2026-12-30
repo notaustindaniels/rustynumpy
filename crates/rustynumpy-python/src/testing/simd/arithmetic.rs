@@ -116,6 +116,13 @@ impl<'py> Call<'_, 'py> {
         }
         self.wrap(self.make(|i| {
             let x = a.get(k, i);
+            // Some scalar rounding functions copy a signaling NaN without
+            // raising invalid. Vector rounding and sqrt quiet the input.
+            // The absolute value only clears its sign bit.
+            if self.op != O::abs && k.signaling(x) {
+                fpstatus::raise_invalid();
+                return x | k.quiet_bit();
+            }
             if k == F32 {
                 u64::from(map!(f32::from_bits(x as u32)))
             } else {
@@ -232,19 +239,29 @@ impl<'py> Call<'_, 'py> {
                     // In AVX-512 the p/n variants mask off the MIN/MAX
                     // instruction when the second/first operand is NaN.
                     let masked = self.target.width == 64
+                        && !reduction
                         && ((prefer_number && k.nan(y)) || (propagate && k.nan(x)));
-                    let compares = !(masked || reduction && (prefer_number || propagate));
-                    if k.signaling(x)
-                        || k.signaling(y)
-                        || (cfg!(target_arch = "x86_64") && compares)
-                    {
+                    let invalid = if masked {
+                        // Only the operand used for the mask is examined.
+                        k.signaling(if prefer_number { y } else { x })
+                    } else {
+                        k.signaling(x)
+                            || k.signaling(y)
+                            || (cfg!(target_arch = "x86_64")
+                                && !(reduction && (prefer_number || propagate)))
+                    };
+                    if invalid {
                         fpstatus::raise_invalid();
                     }
-                    if prefer_number && k.nan(x) != k.nan(y) {
+                    if cfg!(target_arch = "aarch64") && (k.signaling(x) || k.signaling(y)) {
+                        // Arm gives a signaling input precedence over a
+                        // quiet NaN and even over a number in FMINNM.
+                        (if k.signaling(x) { x } else { y }) | k.quiet_bit()
+                    } else if prefer_number && k.nan(x) != k.nan(y) {
                         if k.nan(x) { y } else { x }
                     } else if propagate || prefer_number || cfg!(target_arch = "aarch64") {
-                        let nan = if k.nan(x) { x } else { y };
-                        nan | k.quiet_bit()
+                        // The x86 mask selects the original lane bits.
+                        if k.nan(x) { x } else { y }
                     } else {
                         // x86 MAX/MIN return the second operand for unordered lanes.
                         y
@@ -265,7 +282,7 @@ impl<'py> Call<'_, 'py> {
                         f64::NAN.to_bits()
                     };
                 } else if prefer_number {
-                    value = a.get(k, 0) | k.quiet_bit();
+                    value = a.get(k, 0);
                 }
             }
             k.scalar(self.py, value)

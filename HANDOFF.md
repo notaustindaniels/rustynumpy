@@ -135,9 +135,21 @@ these files so an exception on the small stack fails the test.
   in class IDs. Give each package its own pytest root and compare again.
   See [the storage notes](docs/ARCHITECTURE.md#elements-that-own-something)
   before moving packed strings between arrays.
-* Next, finish the signaling NaN checks and regenerate the full-suite
-  results. The full-suite and downstream numbers below describe earlier
-  code.
+* **Signaling NaNs.** The [Windows rerun](https://github.com/notaustindaniels/rustynumpy/actions/runs/52730020093)
+  matched all 4,193 dtype outcomes, 1,444 SIMD passes, 115,995 direct
+  calls and 3,504 signaling NaN checks. Preserve the raw first lane
+  in x86 number-preferring reductions when all lanes are NaNs.
+  The [Apple Silicon run](https://github.com/notaustindaniels/rustynumpy/actions/runs/52728717385)
+  matched all 740 SIMD outcomes, 57,849 direct calls and 1,752 signaling
+  NaN checks. A [Linux x86-64 run](https://github.com/notaustindaniels/rustynumpy/actions/runs/52731033114)
+  found 32 differences on four rounding operations. Some scalar
+  implementations return signaling NaNs unchanged. Vector rounding
+  quiets them and sets the invalid flag. The [repeat with AVX-512](https://github.com/notaustindaniels/rustynumpy/actions/runs/52731908172)
+  matched 4,193 dtype outcomes, 2,148 SIMD passes, 175,659 direct
+  calls and 5,256 signaling NaN checks. Clippy, both layout probes
+  and all 302 C function slots passed.
+* Next, finish the Arm reruns and regenerate the full-suite results.
+  The full-suite and downstream numbers below describe earlier code.
 
 ## What is done
 
