@@ -192,55 +192,22 @@
   },
   "runs": [
     {
-      "revision": "5a78239c44d9568454a1af838ca1e0260279efe6",
-      "workflow": "python-consumers",
-      "label": "all three PyPI test suites on CPython 3.14",
-      "id": 52608395520,
+      "revision": "7c20b1060626a8e8043f584090bb5a6d9a25bec8",
+      "workflow": "gui-consumers",
+      "label": "matplotlib and its toolkits on an X display with Qt 6 and Cairo",
+      "id": 52645984401,
       "matrix": [
         {
           "system": "ubuntu-24.04",
           "package": "matplotlib",
-          "python": "3.14"
-        },
-        {
-          "system": "ubuntu-24.04",
-          "package": "pandas",
-          "python": "3.14"
-        },
-        {
-          "system": "ubuntu-24.04",
-          "package": "scipy",
-          "python": "3.14"
-        },
-        {
-          "system": "macos-latest",
-          "package": "matplotlib",
-          "python": "3.14"
-        },
-        {
-          "system": "macos-latest",
-          "package": "pandas",
-          "python": "3.14"
-        },
-        {
-          "system": "macos-latest",
-          "package": "scipy",
-          "python": "3.14"
+          "python": "3.13",
+          "gui": true
         },
         {
           "system": "ubuntu-24.04-arm",
           "package": "matplotlib",
-          "python": "3.14"
-        },
-        {
-          "system": "ubuntu-24.04-arm",
-          "package": "pandas",
-          "python": "3.14"
-        },
-        {
-          "system": "ubuntu-24.04-arm",
-          "package": "scipy",
-          "python": "3.14"
+          "python": "3.13",
+          "gui": true
         }
       ]
     }
