@@ -1,4 +1,4 @@
-name: Locate consumers of dispatch tables across the workspace
+name: Identify loop registration and dispatch points in the engine
 on:
   push:
     branches: [capi/verification]
@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   check:
-    name: cpu-map-128
+    name: target-record-128
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     defaults:
@@ -27,6 +27,7 @@ jobs:
           path: code
       - name: Inspect reference and source
         run: |
-          git grep -nE '__cpu_targets_info__|opt_func_info|__cpu_dispatch__|NPY_DISABLE_CPU_FEATURES|NPY_ENABLE_CPU_FEATURES|cpu_features::' -- 'crates/**/*.rs' 'docs/*.md' 'tools/**/*.py' 'tests/**/*.py' | head -n 125
-          git grep -n 'ASIMDFHM\|ASIMDDP\|ASIMDHP' -- 'crates/**/*.rs' 'tools/**/*.py' 'docs/*.md' | head -100
-          git grep -n 'simd_width\|__cpu_baseline__' -- tools tests | head -45
+          git grep -nE 'LoopFn::(Kernel|Strided)' -- 'crates/**/*.rs' | grep -E 'match| =>|if let|while let|let LoopFn|matches!|[ |]LoopFn::Kernel\(' | head -110
+          git grep -hoE 'isa::[A-Za-z0-9_]+' -- 'crates/rustynumpy-core/src/loops/*.rs' | sort | uniq -c
+          git grep -nE 'isa::|^pub fn|^[^ /]+ fn' -- 'crates/rustynumpy-core/src/loops/float.rs' | head -55
+          git grep -n 'fn get\|isa::' -- 'crates/rustynumpy-core/src/loops/int.rs' | head -28
