@@ -99,10 +99,19 @@ these files so an exception on the small stack fails the test.
   differences and two warnings in C integer parsing. In the [Linux
   benchmark job](https://github.com/notaustindaniels/rustynumpy/actions/runs/52724298247)
   all timings completed. A later step with additional inputs found two
-  NaN sign differences in the optimized build. Check the operand order
-  in horizontal sums and multiply-add operations before regenerating the
-  full-suite results. The full-suite and downstream numbers below describe
-  earlier code.
+  NaN sign differences in the optimized build.
+* **NaN signs and payloads.** The [optimized Linux comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52726421343)
+  passed all 2,148 upstream tests on x86-64 and matched all 15,741
+  direct comparisons, then ten further input sets of the same size.
+  The check now compares the bits of scalar returns too. Different NaN
+  payloads reveal the actual order of the operands in a reduction or
+  multiply-add. The [Apple Silicon memory check](https://github.com/notaustindaniels/rustynumpy/actions/runs/52725336307)
+  also exercised conversion and write-back callbacks that clear a
+  sequence. The recording command can use `--package rustynumpy`
+  for the side-by-side build.
+* Next, check the optimized build on Windows and Arm, including signaling
+  NaNs. Regenerate the full-suite results. The full-suite and downstream
+  numbers below describe earlier code.
 
 ## What is done
 

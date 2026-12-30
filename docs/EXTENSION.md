@@ -25,6 +25,22 @@ line names the C file.
 | `datetime/`, `busday.rs` | conversions of dates and times, business days |
 | `object_ops.rs` | what the engine may ask of Python objects |
 | `testing/` | the native modules that only NumPy's own tests use |
+| `testing/simd.rs`, `testing/simd/` | `_core._simd`, NumPy's private interface to vector operations |
+
+### Checking SIMD changes
+
+The wheel provides different intrinsics modules on different platforms.
+Check the wheel and the port on the same CPU. A disabled target has a
+`None` entry in `targets`. A target the wheel does not build has no entry.
+Keep the target selection in sync with `cpu_features.rs`. The private
+module and the kernels for ordinary array expressions are separate.
+
+Run both `test_simd.py` and `test_simd_module.py` and the
+[direct comparisons](../tests/differential/simd.py). The latter check
+every intrinsic, including the bytes written by stores. Read exception
+flags immediately after the operation. Even an unused result can change
+the flags if the compiler evaluates an extra floating-point operation.
+Check an optimized build as well as the development build.
 
 ## Functions, methods and types
 
