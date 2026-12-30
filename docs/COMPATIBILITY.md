@@ -1,18 +1,23 @@
 # Compatibility with NumPy
 
-rustynumpy is tested with NumPy's own tests, in which only the names of the package
-and of its shared library have been changed. This is how many of those that pass
-with NumPy 2.5.3 also pass with rustynumpy 0.1.0:
+This report compares the side-by-side build of rustynumpy 0.1.0
+with NumPy 2.5.3 on NumPy's own test suite.
 
-**49323 of 51478 tests, 95.81 %**
+**51478 of 51478 tests, 100 %**
 
 NumPy ran them with Python 3.13.18 on Linux x86_64, and rustynumpy with
 Python 3.13.18 on Linux x86_64.
 
-The table uses ordinary NumPy passes as its denominator. It counts both
+| SIMD target | NumPy | rustynumpy |
+| --- | --- | --- |
+| `X86_V3` | 256 bits | 256 bits |
+| `X86_V4` | 512 bits | 512 bits |
+| `baseline` | 128 bits | 128 bits |
+
+The per-file table uses ordinary NumPy passes as its denominator. It counts both
 PASS and XPASS on the port for those tests. Of the 2 unexpected
 passes (XPASS) on NumPy, 2 also passed on the port. Including them gives
-**49325 of 51480**.
+**51480 of 51480**.
 
 This run includes f2py. The compiled cases need a Fortran compiler, Meson and Ninja.
 
@@ -39,7 +44,7 @@ This run includes f2py. The compiled cases need a Fortran compiler, Meson and Ni
 | `_core/tests/test_defchararray.py` | 100 | 100 |  |  |  |  |  | 100 % |
 | `_core/tests/test_deprecations.py` | 75 | 75 |  |  |  |  |  | 100 % |
 | `_core/tests/test_dlpack.py` | 95 | 95 |  |  |  |  |  | 100 % |
-| `_core/tests/test_dtype.py` | 1179 | 1177 | 2 |  |  |  |  | 99.83 % |
+| `_core/tests/test_dtype.py` | 1179 | 1179 |  |  |  |  |  | 100 % |
 | `_core/tests/test_einsum.py` | 78 | 78 |  |  |  |  |  | 100 % |
 | `_core/tests/test_errstate.py` | 6 | 6 |  |  |  |  |  | 100 % |
 | `_core/tests/test_extint128.py` | 13 | 13 |  |  |  |  |  | 100 % |
@@ -75,9 +80,9 @@ This run includes f2py. The compiled cases need a Fortran compiler, Meson and Ni
 | `_core/tests/test_scalarmath.py` | 1581 | 1581 |  |  |  |  |  | 100 % |
 | `_core/tests/test_scalarprint.py` | 34 | 34 |  |  |  |  |  | 100 % |
 | `_core/tests/test_shape_base.py` | 213 | 213 |  |  |  |  |  | 100 % |
-| `_core/tests/test_simd.py` | 2112 |  |  |  |  |  | 2112 | 0.00 % |
-| `_core/tests/test_simd_module.py` | 36 |  |  |  |  | 36 |  | 0.00 % |
-| `_core/tests/test_stringdtype.py` | 3007 | 3002 | 5 |  |  |  |  | 99.83 % |
+| `_core/tests/test_simd.py` | 2112 | 2112 |  |  |  |  |  | 100 % |
+| `_core/tests/test_simd_module.py` | 36 | 36 |  |  |  |  |  | 100 % |
+| `_core/tests/test_stringdtype.py` | 3007 | 3007 |  |  |  |  |  | 100 % |
 | `_core/tests/test_strings.py` | 2025 | 2025 |  |  |  |  |  | 100 % |
 | `_core/tests/test_ufunc.py` | 860 | 860 |  |  |  |  |  | 100 % |
 | `_core/tests/test_umath.py` | 4710 | 4710 |  |  |  |  |  | 100 % |
@@ -195,21 +200,14 @@ This run includes f2py. The compiled cases need a Fortran compiler, Meson and Ni
 | `tests/test_warnings.py` | 1 | 1 |  |  |  |  |  | 100 % |
 | `typing/tests/test_isfile.py` | 1 | 1 |  |  |  |  |  | 100 % |
 | `typing/tests/test_runtime.py` | 23 | 23 |  |  |  |  |  | 100 % |
-| `Total` | 51478 | 49323 | 7 |  |  | 36 | 2112 | 95.81 % |
+| `Total` | 51478 | 51478 |  |  |  |  |  | 100 % |
 
-"crashed" includes tests that were stopped after too long a time, and "missing" are
-tests that do not exist here, because they depend on something that NumPy has and
-rustynumpy does not. The 2155 tests that do not pass cannot, since
-rustynumpy leaves out what they are about:
+`crashed` includes timeouts. `missing` means the port did not collect
+the corresponding test ID. The port preserved every ordinary pass by test ID.
 
-- `_simd`, which makes NumPy's internal vector instructions callable: 2148 in `_core/tests/test_simd.py`, `_core/tests/test_simd_module.py`
-- the arena that NumPy keeps long strings of a StringDType array in: 5 in `_core/tests/test_stringdtype.py`
-- raw bytes that claim to contain objects: 1 in `_core/tests/test_dtype.py`
-- dtypes that are nested in more than 100 levels: 1 in `_core/tests/test_dtype.py`
-
-This file is generated:
+Regenerate this report from a built checkout with the following commands.
 
     python tools/numpy_tests.py baseline --memory 10 -j 2 --output build/reference.json.xz
     python tools/numpy_tests.py prepare
-    python tools/numpy_tests.py run --fresh --memory 10 -j 2
+    python tools/numpy_tests.py run --fresh --memory 10 -j 2 --baseline build/reference.json.xz
     python tools/numpy_tests.py report --baseline build/reference.json.xz --write

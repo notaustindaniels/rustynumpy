@@ -27,12 +27,24 @@ a = np.arange(12).reshape(3, 4)
 np.linalg.svd(a @ a.T)
 ```
 
-The Python package aims to match NumPy's functions, dtypes, memory layouts, warnings
-and error messages. In the Linux x86-64 comparison, 49,323 of 51,478 tests that
-passed on NumPy also passed here, including all 971 passing f2py cases. Most of the gap concerns a private
-module with NumPy's vector instructions.
-[docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) has the numbers for each file, and
-[docs/DEVIATIONS.md](docs/DEVIATIONS.md) says what is different on purpose.
+Both builds retained every NumPy 2.5.3 test pass on their Linux x86-64
+runners. The [per-file report](docs/COMPATIBILITY.md) covers the
+side-by-side build. Each [comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52738200708)
+used the upstream wheel on the same machine as the port.
+
+| Python package | Ordinary passes retained | SIMD passes included |
+| --- | ---: | ---: |
+| [`rustynumpy`](https://github.com/notaustindaniels/rustynumpy/actions/runs/52734901825/job/163213421493) | 51,478 of 51,478 | 2,148 |
+| [`numpy`](https://github.com/notaustindaniels/rustynumpy/actions/runs/52734901825/job/163213421679) | 50,773 of 50,773 | 1,444 |
+
+Both retained the two unexpected passes and all 971 f2py passes.
+The second runner lacked AVX-512. Both implementations skipped 704 SIMD
+cases and one CPU feature case there. On each runner the port also passed
+`test_xerbla_override`, which NumPy skipped because its LAPACK error
+handler was not linked in.
+
+Passing these tests still leaves [known differences](docs/DEVIATIONS.md)
+and [byte-level differences in recorded calls](docs/REPLAY.md#current-replay).
 
 ### Compiled extensions
 
@@ -159,8 +171,10 @@ python tools/numpy_tests.py compare                     # why tests fail that pa
 With NumPy 2.5.3 installed, `tests/differential/compare.py` runs the same code with both
 packages and reports every difference, for code that you type, that was wrong once, or that
 it makes up. `tests/differential/objects.py` compares the names, signatures and documentation
-of all public objects, and `tools/benchmark.py` the speed. `tests/memory/run.py` runs programs
-that change arrays while an operation uses them, which must not harm the memory of anybody.
+of all public objects. [The SIMD comparison](tests/differential/simd.py)
+checks all 807 operations on each enabled CPU target, including stored
+bytes and floating-point flags. `tests/memory/run.py` exercises operations
+that can change an array while other code is using it.
 
 [Running the downstream suites](docs/DOWNSTREAM.md) explains how to compare SciPy,
 pandas and matplotlib with both implementations, down to individual test IDs.
