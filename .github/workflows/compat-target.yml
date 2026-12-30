@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   check:
-    name: opaque-record
+    name: opaque-record-2
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     defaults:
@@ -70,6 +70,6 @@ jobs:
           sed 's/import rustynumpy as np/import numpy as np/' tests/memory/programs/dtypes/41_opaque_object_record.py | python -X dev -
           python -m pytest --tb=short -q build/port/numpy/_core/tests/test_dtype.py::TestRecord
       - name: Check Rust ownership and nesting
-        run: cargo test -p rustynumpy-core --lib dtype::
+        run: cargo test -p rustynumpy-core --lib 'dtype::'
       - name: Lint
         run: cargo clippy -p rustynumpy-python --features as-numpy -- --deny warnings
