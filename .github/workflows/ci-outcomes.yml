@@ -1,0 +1,68 @@
+name: Check the paired reports and render compatibility results
+on:
+  push:
+    branches: [capi/verification]
+    paths: [.github/workflows/ci-outcomes.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  check:
+    name: paired-side-127
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+        working-directory: code
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      PYTHONUNBUFFERED: "1"
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: 3b7838aaffc83d5cf54f1595e87039e27fcf9527
+          persist-credentials: false
+          path: code
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Download the paired wheel and extension reports from the completed CI run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p build
+          gh run download 52734901825 --repo "$GITHUB_REPOSITORY" -D build -n numpy-reference -n numpy-outcomes
+          find build -type f -name '*.json*'
+      - name: Verify each test ID and regenerate the compatibility report
+        run: |
+          PYTHONPATH=tools python - <<'PY'
+          from collections import Counter
+          from pathlib import Path
+          import json, subprocess, sys
+          from numpy_tests import Results
+          for kind, ref, port in [
+              ("native","native-reference.json.xz","native-outcomes.json"),
+              ("side","reference.json.xz","numpy-tests.json"),
+          ]:
+              if "side" not in ("both",kind): continue
+              a,b = (next(Path("build").rglob(name)) for name in (ref,port))
+              pair = ["--baseline",str(a),"--outcomes",str(b)]
+              out = Path("build") / (kind+".md")
+              subprocess.run([sys.executable,"tools/numpy_tests.py","report",*pair,"--write",str(out)],check=True)
+              first,second = Results.load(a),Results.load(b)
+              print("HOST",kind,json.dumps(first.about))
+              for report in (first,second):
+                  print("CHECK", kind,report.about["package"],len(report.files),dict(Counter(o.kind for rows in report.files.values() for o in rows.values())))
+                  print("F2PY",kind,dict(Counter(o.kind for file,rows in report.files.items() if file.startswith('f2py/') for o in rows.values())))
+              changes=[]
+              for file in set(first.files)|set(second.files):
+                  for row in set(first.files.get(file,{}))|set(second.files.get(file,{})):
+                      x,y=first.outcome(file,row),second.outcome(file,row)
+                      if x.kind!=y.kind: changes.append((file,row,x.kind,y.kind))
+              print("CHANGES",kind,len(changes),json.dumps(sorted(changes)[:12]))
+              for line in out.open(): print("REPORT126",kind,json.dumps(line))
+              subprocess.run([sys.executable,"tools/numpy_tests.py","compare","--preserve-passes",*pair],check=True)
+          PY
