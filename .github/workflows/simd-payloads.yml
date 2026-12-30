@@ -7,8 +7,8 @@ permissions:
   contents: read
 jobs:
   check:
-    name: simd-payload-mac-127
-    runs-on: macos-latest
+    name: simd-signals-arm-127
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 35
     defaults:
       run:
@@ -22,7 +22,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: d7f04e79ad7cbee8a3b8ba64de881c40ac5354e3
+          ref: 933e25fdad6007e9268c2aba80d2ed069cb82626
           persist-credentials: false
           path: code
       - uses: actions/setup-python@v6
@@ -36,7 +36,7 @@ jobs:
             candidate
       - name: Apply only the proposed changes for this run
         run: |
-          for f in crates/rustynumpy-python/src/support/convert.rs crates/rustynumpy-python/src/testing/simd/arithmetic.rs tests/differential/simd.py; do
+          for f in crates/rustynumpy-python/src/support/convert.rs crates/rustynumpy-python/src/testing/simd/arithmetic.rs tests/differential/simd.py crates/rustynumpy-python/src/capi/metadata.rs crates/rustynumpy-python/src/capi/ufuncs.rs; do
             mkdir -p "$(dirname "$f")"
             cp "../trial/candidate/$f" "$f"
           done
@@ -47,7 +47,7 @@ jobs:
           cargo fmt --all
           python - <<'PY'
           import difflib, json, pathlib
-          for path in ["crates/rustynumpy-python/src/support/convert.rs","crates/rustynumpy-python/src/testing/simd/arithmetic.rs"]:
+          for path in ["crates/rustynumpy-python/src/support/convert.rs","crates/rustynumpy-python/src/testing/simd/arithmetic.rs","crates/rustynumpy-python/src/capi/metadata.rs","crates/rustynumpy-python/src/capi/ufuncs.rs"]:
               a = (pathlib.Path('../trial/candidate') / path).read_text().splitlines(True)
               b = pathlib.Path(path).read_text().splitlines(True)
               if a != b:
@@ -345,3 +345,28 @@ jobs:
           print("Checked signals",total,"differences",sum(counts.values()))
           assert not counts
           PY
+      - name: Recheck both dtype files on the optimized build
+        if: ${{ !cancelled() }}
+        run: |
+          options=(-q -W error::pytest.PytestUnhandledThreadExceptionWarning --tb=short --pyargs numpy._core.tests.test_dtype numpy._core.tests.test_stringdtype)
+          python -m pytest "${options[@]}" --junitxml="$RUNNER_TEMP/wheel-dtype.xml"
+          PYTHONPATH="$PWD/build/port" python -m pytest "${options[@]}" --junitxml="$RUNNER_TEMP/port-dtype.xml"
+          python - <<'PY'
+          import os, xml.etree.ElementTree as et
+          def read(label):
+              root=et.parse(os.path.join(os.environ["RUNNER_TEMP"],label+"-dtype.xml"))
+              return sorted((t.attrib["classname"].split("._core.tests.")[-1], t.attrib["name"], list(t)[0].tag if len(t) else "passed") for t in root.iter("testcase"))
+          a,b=read("wheel"),read("port")
+          assert a==b,(list(set(a)-set(b))[:5],list(set(b)-set(a))[:5])
+          print("Verified dtype outcomes",len(a))
+          PY
+      - name: Verify C layouts, byte order, ufunc registration and table access
+        if: ${{ !cancelled() }}
+        run: |
+          python tests/capi/layout.py build/port
+          PYTHONMALLOC=debug python tests/capi/layout.py build/port
+          mkdir -p build/slot-reads
+          python tests/capi/slot_reads.py --output build/slot-reads/reference.csv
+          PYTHONPATH="$PWD/build/port" python tests/capi/slot_reads.py --output build/slot-reads/port.csv
+          diff -u build/slot-reads/reference.csv build/slot-reads/port.csv
+          wc -l build/slot-reads/*.csv
