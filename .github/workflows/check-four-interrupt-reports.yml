@@ -1,0 +1,128 @@
+name: Verify the changes across all four installs and both macOS packages
+on:
+  push:
+    branches: [capi/verification]
+    paths: [.github/workflows/check-four-interrupt-reports.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  check:
+    name: check-controls-136
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+        working-directory: code
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      PYTHONUNBUFFERED: "1"
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: 70995751fb62974919c2145b37769ed0d6603d73
+          persist-credentials: false
+          path: code
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Read the reports and logs from every position in each of the four orders
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 52787718632 --repo "$GITHUB_REPOSITORY" -n macos-two-commits -D evidence
+      - name: Cross-check versions, all original journals, timeouts and outcomes
+        run: |
+          python -u - <<'PY'
+          from collections import defaultdict,Counter
+          import json
+          from pathlib import Path
+          root=Path('evidence')/"interactive"
+          results={}
+          totals=defaultdict(Counter)
+          digests=defaultdict(set)
+          group={k:(root/(k+".txt")).read_bytes() for k in ("left","right","base","port")}
+          assert len(set(group.values()))==1
+          for path in sorted(root.glob("?-?-*.json")):
+              order,position,name=path.stem.split("-")
+              obj=json.loads(path.read_bytes())
+              assert name==obj["name"] and name in group
+              digests[name].add(obj["implementation"])
+              journal=[json.loads(l) for l in path.with_suffix(".jsonl").read_text().splitlines()]
+              assert journal[-1]==["exit",0]
+              assert [v[1] for v in journal if v[0]=="count"]==[166]
+              unpacked={row[1]:row[2:] for row in journal if row[0]=="result"}
+              assert unpacked==obj["tests"]
+              assert len(unpacked)==166 and len({row[1] for row in journal if row[0]=="start"})==166
+              if not results: first=obj
+              assert obj["env"]==first["env"] and obj["wheel"]==first["wheel"]
+              assert obj["tests"].keys()==first["tests"].keys()
+              assert obj["reference"]==(first["reference"] if name in ("left","right") else None)
+              results[order,position,name]=unpacked
+              native=[(k,v[0]) for k,v in unpacked.items() if "other_signal_before_sigint[show-" in k and "MPLBACKEND=macosx" in k]
+              pause=[v[0] for k,v in unpacked.items() if "other_signal_before_sigint[pause-" in k and "MPLBACKEND=macosx" in k]
+              assert len(native)==1 and len(pause)==1
+              label,show=native[0]
+              log=path.with_suffix(".log").read_text(errors="replace")
+              timed_out=any("TimeoutExpired" in line and "macosx" in line and "'show'" in line and "timed out after 20 seconds" in line for line in log.splitlines())
+              print("SESSION",path.stem,"show",show,"pause",pause[0],"timeout",timed_out)
+              totals[name][show]+=1
+              if timed_out: totals[name]["timeouts"]+=1
+          assert len(results)==16
+          assert digests["left"]==digests["right"]
+          assert len(set.union(*digests.values()))==3 and all(len(h)==1 for h in digests.values())
+          assert all({k[2] for k in results if k[1]==position}==group.keys() for position in "1234")
+          assert all({k[2] for k in results if k[0]==order}==group.keys() for order in "1234")
+          changes={t for t in first["tests"] if len({r[t][0] for r in results.values()})>1}
+          for t in changes:
+              print("CHANGED",t,[(c[2],rows[t][0]) for c,rows in results.items()])
+          summary=json.loads((root/"summary.json").read_text())
+          assert len(changes)==summary["varying_outcomes"]
+          assert summary["test_count"]==166
+          for name,stats in totals.items():
+              print("SIGNAL",name,dict(stats))
+              assert stats["xpassed"]+stats["xfailed"]==4
+              assert stats["xfailed"]==stats["timeouts"]
+          print("RETAINED",166-len(changes),"invariant IDs out of 166 across 16 sessions")
+          print("DISAGREEMENTS",sum(len({r[label][0] for k,r in results.items() if k[0]==order and k[2] in {"left","right"}})>1 for order in "1234"),"of four pairs of NumPy controls")
+          for profile in ("scipy","scipy-extra"):
+              directory=root.parent/profile
+              print("PROFILE",profile)
+              assert len({(directory/(n+".txt")).read_bytes() for n in group})==1
+              before=None
+              output={}
+              for path in sorted(directory.glob("?-?-*.json")):
+                  order,position,name=path.stem.split("-")
+                  obj=json.loads(path.read_bytes())
+                  assert (order,position,name) in results and obj["name"]==name
+                  assert obj["implementation"] in digests[name]
+                  if before is None: before=obj
+                  assert obj["env"]==before["env"] and obj["wheel"]==before["wheel"]
+                  assert obj["reference"]==(first["reference"] if name in ("left","right") else None)
+                  rows={}
+                  seen=[]
+                  with path.with_suffix(".jsonl").open() as journal:
+                      for line in journal:
+                          row=json.loads(line)
+                          if row[0]=="start": seen.append(row[1])
+                          if row[0]=="result":
+                              assert row[1] not in rows
+                              rows[row[1]]=row[2:]
+                  assert row==["exit",0]
+                  assert rows.keys()==before["tests"].keys() and rows==obj["tests"]
+                  assert len(seen)==len(set(seen))==len(rows)==15907
+                  output[order,position,name]={k:v[0] for k,v in rows.items()}
+              assert len(output)==16
+              variant={i for i in before["tests"] if len({r[i] for r in output.values()})>1}
+              for ident in sorted(variant|{i for i in before["tests"] if "test_sepfir2d_strided_3[numpy-int]" in i or "test_sepfir2d_strided_3[numpy-float]" in i}):
+                  print("CASE",profile,ident)
+                  for env in group:
+                      v=[r[ident] for k,r in output.items() if k[2]==env]
+                      print("DISTRIBUTION",profile,env,v)
+              print("UNIFORM",profile,len(before["tests"])-len(variant),"of",len(before["tests"]),"across 16 sessions")
+              print("COUNTS",profile,sorted({tuple(sorted(Counter(r.values()).items())) for r in output.values()}))
+              assert len(variant)==json.loads((directory/"summary.json").read_text())["varying_outcomes"]
+          PY
