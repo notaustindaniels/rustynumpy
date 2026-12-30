@@ -6,8 +6,8 @@
 
 use super::arena::{self, Arena, Slot};
 use super::info::{Missing, VStringInfo};
-use rnp_text::vstring::storage::flags::{INITIALIZED, LONG, MISSING, OUTSIDE_ARENA};
 use crate::error::{Error, Result};
+use rnp_text::vstring::storage::flags::{INITIALIZED, LONG, MISSING, OUTSIDE_ARENA};
 use std::cmp::Ordering;
 use std::hash::{Hash, Hasher};
 
@@ -136,7 +136,10 @@ impl VString {
     #[inline]
     fn inline(text: u128, len: usize) -> VString {
         let tag = if len == 0 { 0 } else { TAG_INLINE | len as u8 };
-        VString::from_words(text as u64, (text >> 64) as u64 | u64::from(tag) << TAG_SHIFT)
+        VString::from_words(
+            text as u64,
+            (text >> 64) as u64 | u64::from(tag) << TAG_SHIFT,
+        )
     }
 
     /// Stores a string, allocating if it does not fit inline.
@@ -309,7 +312,8 @@ pub unsafe fn text<'a>(item: *const u8) -> Option<&'a [u8]> {
         if value.tag() == 0 {
             return Some(&[]);
         }
-        value.heap()
+        value
+            .heap()
             .map(|(ptr, len)| std::slice::from_raw_parts(ptr, len))
     }
 }
@@ -413,7 +417,7 @@ impl PackedStorage {
     /// # Safety
     /// The item must have been initialized by this allocator or zeroed,
     /// and stay alive and unchanged until the result is no longer used.
-    pub unsafe fn bytes<'a>(&'a self, item: *const u8) -> Result<Option<&'a [u8]>> {
+    pub unsafe fn bytes(&self, item: *const u8) -> Result<Option<&[u8]>> {
         // SAFETY: the caller supplies a valid packed value.
         unsafe {
             let value = item.cast::<VString>().read_unaligned();
@@ -422,7 +426,10 @@ impl PackedStorage {
             }
             if let Some(slot) = value.slot() {
                 let len = (value.word(1) & MAX_LEN) as usize;
-                let ptr = self.0.address(slot, len).ok_or_else(|| Error::memory("Invalid string offset"))?;
+                let ptr = self
+                    .0
+                    .address(slot, len)
+                    .ok_or_else(|| Error::memory("Invalid string offset"))?;
                 return Ok(Some(std::slice::from_raw_parts(ptr, len)));
             }
             Ok(packed(item))
@@ -462,7 +469,10 @@ unsafe fn load_with(item: *const u8, fallback: Option<&Arena>) -> VString {
         let ptr = arena.address(slot, len).expect("valid string offset");
         // A borrowed, directly addressable value. Its owner still holds
         // the slot and clear() always examines the original packed value.
-        return VString::from_words(ptr as usize as u64, len as u64 | u64::from(TAG_HEAP) << TAG_SHIFT);
+        return VString::from_words(
+            ptr as usize as u64,
+            len as u64 | u64::from(TAG_HEAP) << TAG_SHIFT,
+        );
     }
     if value.tag() == TAG_INLINE {
         return VString::EMPTY;
@@ -517,14 +527,25 @@ unsafe fn store_with(item: *mut u8, mut value: VString, storage: Option<&Arena>)
             };
             value = VString::from_words(word, u64::from(flags | missing) << TAG_SHIFT);
         } else if value.tag() == TAG_HEAP && (first || slot.is_some()) {
-            let owner = if storage.is_none() { arena::lookup(item) } else { None };
+            let owner = if storage.is_none() {
+                arena::lookup(item)
+            } else {
+                None
+            };
             if let Some(arena) = storage.or(owner.as_deref())
                 && let Some((src, len)) = value.heap()
                 && let Some(place) = arena.write(slot, std::slice::from_raw_parts(src, len))
             {
                 libc::free(src.cast());
-                let tag = if place.wide { INITIALIZED | LONG } else { INITIALIZED };
-                value = VString::from_words(place.offset as u64, len as u64 | u64::from(tag) << TAG_SHIFT);
+                let tag = if place.wide {
+                    INITIALIZED | LONG
+                } else {
+                    INITIALIZED
+                };
+                value = VString::from_words(
+                    place.offset as u64,
+                    len as u64 | u64::from(tag) << TAG_SHIFT,
+                );
             }
         }
         item.cast::<VString>().write_unaligned(value);
@@ -638,7 +659,10 @@ pub(crate) unsafe fn equal_present(a: &VString, b: &VString) -> bool {
 pub unsafe fn compare(info: &VStringInfo, a: *const u8, b: *const u8) -> Result<Ordering> {
     // SAFETY: guaranteed by the caller.
     unsafe {
-        let (x, y) = (load_with(a, Some(&info.arena)), load_with(b, Some(&info.arena)));
+        let (x, y) = (
+            load_with(a, Some(&info.arena)),
+            load_with(b, Some(&info.arena)),
+        );
         if (x.tag() | y.tag()) & TAG_MISSING == 0 {
             return Ok(compare_present(&x, &y));
         }
@@ -796,7 +820,10 @@ mod tests {
             set(a.data, Some("")).unwrap();
             assert_eq!(get(a.data), Some(""));
             set(a.data, Some(value)).unwrap();
-            assert_eq!(a.data.cast::<VString>().read_unaligned().word(0), first.word(0));
+            assert_eq!(
+                a.data.cast::<VString>().read_unaligned().word(0),
+                first.word(0)
+            );
             a.resize(&[1]).unwrap();
             assert_eq!(get(a.data), Some(value));
             assert_eq!(get(b.data), Some(other));

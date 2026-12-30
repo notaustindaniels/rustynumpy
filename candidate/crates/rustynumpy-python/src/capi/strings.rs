@@ -101,7 +101,11 @@ impl StringFields {
     }
 }
 
-unsafe extern "C" fn load(lock: *const Allocator, item: *const u8, out: *mut StaticString) -> c_int {
+unsafe extern "C" fn load(
+    lock: *const Allocator,
+    item: *const u8,
+    out: *mut StaticString,
+) -> c_int {
     if lock.is_null() || item.is_null() || out.is_null() {
         return -1;
     }
@@ -127,7 +131,11 @@ unsafe extern "C" fn pack(
     bytes: *const u8,
     len: usize,
 ) -> c_int {
-    if lock.is_null() || item.is_null() || (len != 0 && bytes.is_null()) || len > isize::MAX as usize {
+    if lock.is_null()
+        || item.is_null()
+        || (len != 0 && bytes.is_null())
+        || len > isize::MAX as usize
+    {
         return -1;
     }
     // SAFETY: the caller supplies len readable bytes. Copy before replacing
