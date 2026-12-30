@@ -223,8 +223,8 @@ uses `l`. Both platforms report 650 signatures.
 on four platforms. The built packages passed their checks. The
 [strict replay](docs/REPLAY.md#current-replay) retained the known
 differences. The [Python 3.12 comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52799926267)
-uses the same source and runs one installation at a time. Repeat
-it for 3.14. The last step of each matplotlib job checks the six
+retained all 897,456 ordinary passes. The [Python 3.14 comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52838208874)
+uses the same source. The last step of each matplotlib job checks the six
 original dtype, SIMD and CPU files directly in both installations
 after saving the consumer reports.
 
@@ -309,12 +309,19 @@ cases of the same oversized filter. The [check of the original XML](https://gith
 recovered three incomplete console labels. All six sessions matched
 on ordinary passes. See [the full comparison](docs/DOWNSTREAM.md#full-scipy-sessions-without-the-recorder).
 
-**Python 3.12.** The [audit of nine clean installations](https://github.com/notaustindaniels/rustynumpy/actions/runs/52685620590)
+**Python 3.12.** With the SIMD implementation the [nine reports](https://github.com/notaustindaniels/rustynumpy/actions/runs/52838218179)
+matched on 1,001,313 of 1,001,315 outcomes. The two changes on Apple
+Silicon were the same as in the standard Python 3.13 comparison.
+The port kept all 897,456 ordinary passes. The six original dtype,
+SIMD and CPU files agreed on all 16,261 outcomes in three pairs of
+isolated environments. See the [per-host results](docs/DOWNSTREAM.md#other-cpython-versions).
+
+**Earlier Python 3.12 runs.** The [audit of nine clean installations](https://github.com/notaustindaniels/rustynumpy/actions/runs/52685620590)
 found 1,001,314 matching outcomes out of 1,001,315. All 897,456
 ordinary passes and all 666,834 Linux outcomes matched. The native
 macOS `show` signal check timed out on the port, losing one XPASS.
 
-**Python 3.14.** In [nine clean installations](docs/DOWNSTREAM.md#other-cpython-versions)
+**Earlier Python 3.14 runs.** In [nine clean installations](docs/DOWNSTREAM.md#before-the-dtype-and-simd-changes)
 the port retained all 897,516 ordinary passes. The [original reports](https://github.com/notaustindaniels/rustynumpy/actions/runs/52646003757)
 show two changes on Apple Silicon. SciPy lost the oversized filter
 XPASS. Matplotlib gained the native signal XPASS. All 666,834 Linux

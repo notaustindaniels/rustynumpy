@@ -213,6 +213,33 @@ retain each comparison, including between separate NumPy copies.
 
 ### Other CPython versions
 
+The [Python 3.12 workflow](https://github.com/notaustindaniels/rustynumpy/blob/b23916bcff7cc7fa1f32f4536c8b71b0615393f5/.github/workflows/python-consumers.yml)
+uses the standard dependencies with the Rust source at `95a7f35`.
+Each job builds two clean installations. The package counts include
+XPASS. Arrows show NumPy first and the port second.
+
+| Python | Host | SciPy | pandas | matplotlib | Outcomes | Shared failures | Changes |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| [3.12.16](https://github.com/notaustindaniels/rustynumpy/actions/runs/52799926267) | Linux x86-64 | 87,979 | 202,028 | 8,836 | 333,417 | 0 | 0 |
+| [3.12.16](https://github.com/notaustindaniels/rustynumpy/actions/runs/52799926267) | Linux Arm64 | 87,967 | 202,028 | 8,836 | 333,417 | 0 | 0 |
+| [3.12.10](https://github.com/notaustindaniels/rustynumpy/actions/runs/52799926267) | Apple Silicon | 87,934 → 87,935 | 203,088 | 8,862 → 8,861 | 334,481 | 3 | 2 |
+
+The [Python 3.12 reports](https://github.com/notaustindaniels/rustynumpy/actions/runs/52838218179)
+matched all 897,456 ordinary passes and 1,001,313 of 1,001,315
+outcomes. Both installations had 102 unexpected passes. On Apple
+Silicon the [integer filter](https://github.com/notaustindaniels/rustynumpy/actions/runs/52799926267/job/163434494483)
+went from XFAIL to XPASS and the [native signal test](https://github.com/notaustindaniels/rustynumpy/actions/runs/52799926267/job/163434494309)
+went from XPASS to XFAIL. All 666,834 Linux outcomes matched,
+including the SciPy case with a [rounded test name](#rounding-in-a-test-name).
+
+After preserving the consumer results, each matplotlib job compared
+six original NumPy test files on dtypes, CPU selection and SIMD
+directly in the two installations. Each pair of files was identical
+byte for byte. Both packages were named `numpy` and ran in separate
+interpreters. All 16,261 outcomes matched across the three hosts.
+
+#### Before the dtype and SIMD changes
+
 Each [clean installation](#checking-two-clean-installations) used
 the standard dependencies, the Python version shown and the source
 at `dff30919`. The [Python 3.12](https://github.com/notaustindaniels/rustynumpy/blob/4737591/.github/workflows/python-consumers.yml)
