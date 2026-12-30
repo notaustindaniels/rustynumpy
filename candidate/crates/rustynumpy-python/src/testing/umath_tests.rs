@@ -14,9 +14,13 @@ use rustynumpy_core::ufunc::{
 use std::ffi::CStr;
 use std::num::Wrapping;
 use std::ops::{Add, Mul, Sub};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
+
+static COPIES: OnceLock<loops::Copies> = OnceLock::new();
 
 pub fn umath_tests(py: Python<'_>) -> PyResult<Bound<'_, PyModule>> {
+    let features = crate::cpu_features::from_env(py)?;
+    COPIES.get_or_init(|| dispatch_copies(&features));
     let m = PyModule::new(py, full_name!("._core._umath_tests"))?;
     m.setattr("__version__", "0.1")?;
     add_functions(&m)?;
@@ -572,24 +576,38 @@ fn test_signature<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'p
     Ok(result.into_pyobject(py)?.into_any())
 }
 
-// The wheel's test dispatcher also compiles a function for Arm FP16.
-// This target is independent of the baseline-only NEON vector module.
-fn dispatch_copies() -> loops::Copies {
+// NumPy compiles this test with a different set of targets from
+// _simd. Pick its copy at module import, separately from the engine.
+fn dispatch_copies(features: &crate::cpu_features::Features) -> loops::Copies {
     #[cfg(target_arch = "aarch64")]
-    if crate::cpu_features::enabled("ASIMDHP") {
-        #[target_feature(enable = "fp16")]
+    const NAME: &str = "ASIMDHP";
+    #[cfg(target_arch = "x86_64")]
+    const NAME: &str = "X86_V3";
+
+    #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+    if features.get(NAME) {
+        #[cfg_attr(target_arch = "aarch64", target_feature(enable = "fp16"))]
+        #[cfg_attr(
+            target_arch = "x86_64",
+            target_feature(enable = "avx2,fma,bmi1,bmi2,lzcnt,popcnt,f16c,movbe")
+        )]
         fn target() -> &'static str {
-            "ASIMDHP"
+            NAME
         }
-        // SAFETY: the active feature set already checked hardware
-        // support for fp16 and both environment masks.
+        // SAFETY: from_env has checked every required feature on this
+        // CPU, including OS support, and applied the user's mask.
         let chosen = Some(unsafe { target() });
         return loops::Copies {
             chosen,
             usable: vec![chosen, None],
         };
     }
-    loops::probe()
+    #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
+    let _ = features;
+    loops::Copies {
+        chosen: None,
+        usable: vec![None],
+    }
 }
 
 /// `test_dispatch()`: which copies of a loop that was compiled for several instruction sets
@@ -597,7 +615,7 @@ fn dispatch_copies() -> loops::Copies {
 /// variable, which are the same thing here.
 fn test_dispatch<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     args.none(full_name!("._core._umath_tests.test_dispatch"))?;
-    let copies = dispatch_copies();
+    let copies = COPIES.get().expect("initialized by umath_tests");
     let name = |what: &str, target: Option<&str>| match target {
         Some(target) => format!("{what}_{target}"),
         None => what.to_owned(),

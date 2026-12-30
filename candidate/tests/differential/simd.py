@@ -20,6 +20,8 @@ import math
 import platform
 import random
 import struct
+import subprocess
+import sys
 from collections import Counter
 from importlib import import_module
 from pathlib import Path
@@ -287,6 +289,7 @@ def compare(left, right):
     assert first["arm_dispatch"] == second["arm_dispatch"], (
         first["arm_dispatch"], second["arm_dispatch"]
     )
+    assert first["imports"] == second["imports"], (first["imports"], second["imports"])
     expected, got = first["calls"], second["calls"]
     assert len(expected) == len(got)
     groups = Counter()
@@ -309,6 +312,44 @@ def compare(left, right):
         print("MISMATCH", key, n, json.dumps(a)[:190], json.dumps(b)[:190])
     if groups:
         raise SystemExit(1)
+
+
+def masked_imports(np):
+    """Each private module reads the CPU masks when it is first imported."""
+    cpu = np._core._multiarray_umath
+    if not cpu.__cpu_dispatch__:
+        return []
+    # Change the environment in a fresh interpreter. Check the actual
+    # modules enabled in _simd, the test dispatcher and the number of
+    # warnings. Mutate the environment again before using either module.
+    script = """
+import json, os, sys, warnings
+from importlib import import_module
+root, pkg, before, after = sys.argv[1:]
+sys.path.insert(0, root)
+os.environ.pop("NPY_ENABLE_CPU_FEATURES", None)
+os.environ["NPY_DISABLE_CPU_FEATURES"] = before
+np = import_module(pkg)
+cpu = np._core._multiarray_umath
+original = cpu.__cpu_features__.copy()
+with warnings.catch_warnings(record=True) as caught:
+    warnings.simplefilter("always", ImportWarning)
+    os.environ["NPY_DISABLE_CPU_FEATURES"] = after
+    vectors = import_module(pkg + "._core._simd")
+    tests = import_module(pkg + "._core._umath_tests")
+    os.environ["NPY_DISABLE_CPU_FEATURES"] = before
+    enabled = [k for k, t in vectors.targets.items() if t is not None]
+    assert cpu.__cpu_features__ == original
+    count = sum(w.category is ImportWarning for w in caught)
+    print(json.dumps([enabled, tests.test_dispatch(), count]))
+"""
+    root = Path(np.__file__).resolve().parent.parent
+    start = [sys.executable, "-I", "-c", script, str(root), np.__name__]
+    name = cpu.__cpu_dispatch__[0]
+    return [
+        json.loads(subprocess.check_output([*start, before, after]))
+        for before, after in [("", name), (name, ""), ("", "UNKNOWN_FEATURE")]
+    ]
 
 
 def record(path, package):
@@ -345,6 +386,7 @@ def record(path, package):
         "port": hasattr(np, "__rustynumpy_version__"),
         "targets": targets,
         "arm_dispatch": arm_dispatch,
+        "imports": masked_imports(np),
         "calls": cases,
     }
     print("Recorded", len(cases), "calls with", np.__file__)

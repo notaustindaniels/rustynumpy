@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   check:
-    name: edges-arm-128
+    name: masks-arm-130
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 48
     defaults:

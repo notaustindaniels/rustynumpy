@@ -40,8 +40,16 @@ impl Target {
         cfg!(target_arch = "aarch64") || self.width >= 32
     }
 
-    fn import<'py>(&self, py: Python<'py>) -> PyResult<Obj<'py>> {
-        if self.name != "baseline" && !crate::cpu_features::enabled(self.name) {
+    fn import<'py>(
+        &self,
+        py: Python<'py>,
+        features: &crate::cpu_features::Features,
+    ) -> PyResult<Obj<'py>> {
+        // The X86_V4 copy also needs the X86_V3 instructions. Its
+        // feature bit alone can still be set after a mask disabled V3.
+        if (self.name != "baseline" && !features.get(self.name))
+            || (self.name == "X86_V4" && !features.get("X86_V3"))
+        {
             return Ok(py.None().into_bound(py));
         }
         let module = self.module.get_or_try_init(py, || -> PyResult<_> {
@@ -86,6 +94,7 @@ fn targets() -> &'static [Target] {
 }
 
 pub fn simd(py: Python<'_>) -> PyResult<Bound<'_, PyModule>> {
+    let features = crate::cpu_features::from_env(py)?;
     let m = PyModule::new(py, full_name!("._core._simd"))?;
     functions!(&m => {
         "get_floatstatus" => get_floatstatus,
@@ -93,7 +102,7 @@ pub fn simd(py: Python<'_>) -> PyResult<Bound<'_, PyModule>> {
     })?;
     let table = PyDict::new(py);
     for target in targets() {
-        let module = target.import(py)?;
+        let module = target.import(py, &features)?;
         table.set_item(target.name, &module)?;
         m.setattr(target.name, module)?;
     }
