@@ -182,9 +182,18 @@ variants in the report. The two Rust selector tests passed.
 The [installation check](tools/check_install.py) exercises the public
 query, a vector addition and a StringDType copy without importing NumPy.
 
-Check the reports on Arm64 Linux, Apple Silicon, Windows and an
-AVX-512 runner. Then rerun the full comparisons, installed downstream
-packages, package checks and strict replay.
+Both [Arm64 Linux](https://github.com/notaustindaniels/rustynumpy/actions/runs/52750580690)
+and [Apple Silicon](https://github.com/notaustindaniels/rustynumpy/actions/runs/52751194587)
+use baseline NEON. The Rust builds reported 641 and 650 signatures
+respectively. Both checks matched all 4,193 dtype outcomes, the 740
+SIMD outcomes, 68,915 direct calls per host and all 1,752 signaling
+NaN probes per host. In NEON fused operations, use the same order of
+multiplicands for the computation and for breaking NaN ties. A fused
+subtraction can change a single NaN's sign when the compiler swaps
+the inputs.
+
+Check Windows and an AVX-512 runner. Then rerun the full comparisons,
+installed downstream packages, package checks and strict replay.
 
 ## What is done
 
