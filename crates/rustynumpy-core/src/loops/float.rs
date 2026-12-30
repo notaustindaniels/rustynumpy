@@ -13,13 +13,12 @@ use super::drive::{
 };
 use super::extremum::Extremum;
 use super::int::copy;
-use super::isa::{Body, avx2, avx512, avx512_exchanged, plain};
+use super::isa::{self, Body, Selected, avx2, avx512, avx512_exchanged, plain};
 use super::pairwise;
 use super::vector::{Collected, Divide, Reciprocal, SquareRoot};
 use crate::math::Float;
 use crate::math::real::{self, PowerKernel};
 use crate::math::simd::{self, Level};
-use crate::ufunc::LoopFn;
 
 /// A function for arrays: the first element and the stride in bytes of the argument and of
 /// the result, and the number of elements.
@@ -65,8 +64,8 @@ impl<T: Float, F: Fn() -> ArrayFn<T> + Copy + 'static> Body for ArrayFunction<F>
 }
 
 /// The loop of a ufunc whose inputs are all of type `T`.
-pub(super) fn get<T: Vectorised>(ufunc: &str) -> Option<LoopFn> {
-    Some(match ufunc {
+pub(super) fn get<T: Vectorised>(ufunc: &str) -> Option<Selected> {
+    let selected = match ufunc {
         // NumPy clears the flags after its own code, but not if that calls the C library.
         "tanh" if simd::level() > Level::Baseline || cfg!(target_arch = "aarch64") => {
             plain(quiet(ArrayFunction(|| T::TANH)))
@@ -77,11 +76,18 @@ pub(super) fn get<T: Vectorised>(ufunc: &str) -> Option<LoopFn> {
         "exp" => plain(ArrayFunction(|| T::EXP)),
         "log" => plain(ArrayFunction(|| T::LOG)),
         _ => return common::<T>(ufunc),
+    };
+    // The strided math kernels dispatch inside the baseline wrapper.
+    // f64 sin/cos currently use libm on every target.
+    Some(match (ufunc, size_of::<T>()) {
+        ("sin" | "cos", 8) => selected,
+        ("exp" | "log", 8) => selected.math(isa::AVX512_ONLY),
+        _ => selected.math(isa::AVX512),
     })
 }
 
 /// These functions have no long double SIMD variant.
-pub(super) fn extended(ufunc: &str) -> Option<LoopFn> {
+pub(super) fn extended(ufunc: &str) -> Option<Selected> {
     use rnp_math::LongDouble as L;
     Some(match ufunc {
         "sin" => plain(map_in_order(real::sin::<L>)),
@@ -102,7 +108,7 @@ pub(super) fn extended(ufunc: &str) -> Option<LoopFn> {
     })
 }
 
-fn common<T: Float>(ufunc: &str) -> Option<LoopFn> {
+fn common<T: Float>(ufunc: &str) -> Option<Selected> {
     Some(match ufunc {
         "add" => avx2(custom!(add::<T: Float>)),
         "subtract" => avx2(reducing(zip(|a: T, b: T| a - b), |acc, b: Column<T>| {
@@ -237,7 +243,7 @@ impl Exponent for i64 {
 }
 
 /// The loop of `np.ldexp`.
-pub(super) fn ldexp<T: Float, E: Exponent>() -> LoopFn {
+pub(super) fn ldexp<T: Float, E: Exponent>() -> Selected {
     avx512(custom!(scale::<T: Float, E: Exponent>))
 }
 

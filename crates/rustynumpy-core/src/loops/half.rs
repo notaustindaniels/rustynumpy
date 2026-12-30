@@ -10,14 +10,13 @@ use super::drive::{
     zip2_in_order,
 };
 use super::int::copy;
-use super::isa::{Body, avx2, plain};
+use super::isa::{Body, Selected, avx2, plain};
 use super::pairwise;
 use crate::math::half_ops::{self, via_f32, via_f32_2};
 use crate::math::{f16, real};
-use crate::ufunc::LoopFn;
 
 /// The loop of a ufunc whose inputs are all of type `f16`.
-pub(super) fn get(ufunc: &str) -> Option<LoopFn> {
+pub(super) fn get(ufunc: &str) -> Option<Selected> {
     Some(match ufunc {
         "add" => plain(reducing(
             zip_in_order(half_ops::add),
@@ -101,12 +100,12 @@ pub(super) fn get(ufunc: &str) -> Option<LoopFn> {
 }
 
 /// `np.ldexp` with an exponent of type `int`.
-pub(super) fn ldexp_i32() -> LoopFn {
+pub(super) fn ldexp_i32() -> Selected {
     plain(zip_in_order(half_ops::ldexp))
 }
 
 /// `np.ldexp` with an exponent of type `int64`.
-pub(super) fn ldexp_i64() -> LoopFn {
+pub(super) fn ldexp_i64() -> Selected {
     plain(zip_in_order(half_ops::ldexp_i64))
 }
 

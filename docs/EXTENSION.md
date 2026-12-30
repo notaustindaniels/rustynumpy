@@ -43,6 +43,16 @@ applying those masks. A user can edit the exported Python dictionary.
 A V4 vector module requires both X86_V3 and X86_V4. Arm builds
 accept optional feature groups even with just one vector module.
 
+For `np.lib.introspect.opt_func_info()`, keep the selected function and
+its CPU targets together in `loops::isa::Selected`. The registration path
+extracts the function. `loops::targets()` uses the same selection for
+each built-in type signature and supplies the table to Python. Include
+the instruction sets the build contains in priority order, even when
+a CPU mask leaves only the baseline enabled. For wrappers that call
+the strided math routines, check which variants those routines actually
+compile. Calls without a dispatch choice have no entry. The Python
+table describes the choices. Editing it cannot redirect a native call.
+
 Run both `test_simd.py` and `test_simd_module.py` and the
 [direct comparisons](../tests/differential/simd.py). The latter check
 every intrinsic, including the bytes written by stores. Read exception

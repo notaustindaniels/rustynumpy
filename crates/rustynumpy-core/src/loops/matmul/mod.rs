@@ -9,7 +9,7 @@ mod apple;
 pub(super) mod generic;
 
 use super::dot::{blas_dot, without_stray_flags};
-use super::isa::{Adapter, avx512, avx512_adapted};
+use super::isa::{Adapter, Selected, avx512, avx512_adapted};
 use super::object;
 use crate::linalg_kernels::Scalar;
 use crate::linalg_kernels::blas::{self, Op, Operand};
@@ -18,7 +18,7 @@ use crate::ufunc::{Kernel, LoopFn};
 use generic::{Bool, Matrix, Multiply, Term};
 
 /// The loop of a ufunc whose operands are all of one type.
-pub(super) fn get(ufunc: &str, code: u8) -> Option<LoopFn> {
+pub(super) fn get(ufunc: &str, code: u8) -> Option<Selected> {
     match code {
         b'?' => for_any::<Bool>(ufunc),
         b'b' | b'B' => for_any::<u8>(ufunc),
@@ -27,17 +27,17 @@ pub(super) fn get(ufunc: &str, code: u8) -> Option<LoopFn> {
         b'l' | b'L' if size_of::<std::ffi::c_long>() == 4 => for_any::<u32>(ufunc),
         b'l' | b'L' | b'q' | b'Q' => for_any::<u64>(ufunc),
         b'e' => for_any::<f16>(ufunc),
-        b'f' => for_blas::<f32>(ufunc),
+        b'f' => for_blas::<f32>(ufunc).map(Selected::plain),
         b'g' if rnp_math::NATIVE_EXTENDED => for_any::<rnp_math::LongDouble>(ufunc),
-        b'd' | b'g' => for_blas::<f64>(ufunc),
-        b'F' => for_blas::<c64>(ufunc),
+        b'd' | b'g' => for_blas::<f64>(ufunc).map(Selected::plain),
+        b'F' => for_blas::<c64>(ufunc).map(Selected::plain),
         b'G' if rnp_math::NATIVE_EXTENDED => match ufunc {
-            "vecdot" => Some(LoopFn::Kernel(extended_vector::<false>)),
-            "vecmat" => Some(LoopFn::Kernel(extended_vector::<true>)),
+            "vecdot" => Some(Selected::plain(LoopFn::Kernel(extended_vector::<false>))),
+            "vecmat" => Some(Selected::plain(LoopFn::Kernel(extended_vector::<true>))),
             _ => for_any::<rnp_math::CLongDouble>(ufunc),
         },
-        b'D' | b'G' => for_blas::<c128>(ufunc),
-        b'O' => object::product(ufunc),
+        b'D' | b'G' => for_blas::<c128>(ufunc).map(Selected::plain),
+        b'O' => object::product(ufunc).map(Selected::plain),
         _ => None,
     }
 }
@@ -71,7 +71,7 @@ unsafe fn extended_vector<const MATRIX: bool>(args: &[*mut u8], dims: &[isize], 
     }
 }
 
-fn for_any<T: Term>(ufunc: &str) -> Option<LoopFn> {
+fn for_any<T: Term>(ufunc: &str) -> Option<Selected> {
     let multiply = Multiply::<T>::NEW;
     Some(match ufunc {
         "matmul" => avx512(multiply),

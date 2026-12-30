@@ -10,12 +10,11 @@ use super::drive::{
     repeating, zip, zip_commutative, zip_in_order,
 };
 use super::int::copy;
-use super::isa::{Body, avx2, plain};
+use super::isa::{self, Body, Selected, avx2, plain};
 use super::pairwise;
 use super::vector::has_vector_strides;
 use crate::math::simd::{self, Level};
 use crate::math::{Complex, Float, c64, c128, cmath, fpstatus};
-use crate::ufunc::LoopFn;
 use std::hint::black_box;
 
 /// The functions of [`simd`] for complex numbers with parts of this type. Strides are in
@@ -167,16 +166,16 @@ unsafe fn absolute<T: Part>(args: &[*mut u8], dims: &[isize], steps: &[isize]) {
 }
 
 /// The loop of a ufunc whose inputs are all of type `Complex<T>`.
-pub(super) fn get<T: Part>(ufunc: &str) -> Option<LoopFn> {
+pub(super) fn get<T: Part>(ufunc: &str) -> Option<Selected> {
     Some(match ufunc {
-        "multiply" => plain(custom!(multiply::<T: Part>)),
-        "square" => plain(custom!(square::<T: Part>)),
-        "absolute" => plain(custom!(absolute::<T: Part>)),
+        "multiply" => plain(custom!(multiply::<T: Part>)).math(isa::AVX2),
+        "square" => plain(custom!(square::<T: Part>)).math(isa::AVX2),
+        "absolute" => plain(custom!(absolute::<T: Part>)).math(isa::AVX512),
         _ => return common::<T>(ufunc),
     })
 }
 
-pub(super) fn extended(ufunc: &str) -> Option<LoopFn> {
+pub(super) fn extended(ufunc: &str) -> Option<Selected> {
     use rnp_math::LongDouble as L;
     Some(match ufunc {
         "multiply" => plain(zip_in_order(cmath::multiply::<L>)),
@@ -186,7 +185,7 @@ pub(super) fn extended(ufunc: &str) -> Option<LoopFn> {
     })
 }
 
-fn common<T: Float>(ufunc: &str) -> Option<LoopFn> {
+fn common<T: Float>(ufunc: &str) -> Option<Selected> {
     Some(match ufunc {
         "add" => avx2(custom!(add::<T: Float>)),
         "subtract" => avx2(repeating::<Complex<T>, _>(zip(cmath::subtract::<T>))),

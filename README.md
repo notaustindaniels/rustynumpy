@@ -65,6 +65,13 @@ with Arm processors.
 
 ### Speed
 
+Use `np.lib.introspect.opt_func_info("^add$", "^float64$")` to see
+which CPU target the installed build selected for double addition.
+The [targets and signatures](docs/DEVIATIONS.md#private-simd-module)
+depend on the build and the CPU. NumPy's private `_simd` test module
+exposes individual vector instructions. Array expressions use the
+engine's own kernels.
+
 The [optimized Python extension](https://github.com/notaustindaniels/rustynumpy/tree/f7a0e4a)
 was about as fast overall as NumPy 2.5.3 on Linux and took 1.4% longer
 on Apple Silicon. Sorting and searching were faster on both machines.

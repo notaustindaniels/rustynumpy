@@ -26,7 +26,8 @@ pub(crate) use dot::{vector_product, without_stray_flags};
 pub use indexed::get as indexed;
 #[cfg(target_arch = "aarch64")]
 pub(crate) use indexed::native_extremum;
-pub use isa::{Copies, probe};
+use isa::Selected;
+pub use isa::{Copies, Targets, probe};
 pub(crate) use matmul::{gemm, gemv, gram, operand as matrix_operand};
 
 use crate::math::int as math_int;
@@ -36,8 +37,27 @@ use std::ffi::{c_int, c_long, c_short, c_uint, c_ulong, c_ushort};
 /// The loop of a built-in ufunc for a type string such as `"dd->d"`. Every pair
 /// that occurs in [`crate::ufunc::definitions`] has one.
 pub fn get(ufunc: &str, types: &str) -> Option<LoopFn> {
+    Some(select(ufunc, types)?.func)
+}
+
+/// Compiled and selected targets for each dispatched ufunc loop, in
+/// registration order. The result describes the actual kernels in this
+/// build. Target masks change the selection, never the compiled set.
+pub fn targets() -> impl Iterator<Item = (&'static str, &'static str, Targets)> {
+    crate::ufunc::definitions::DEFINITIONS
+        .iter()
+        .flat_map(|def| {
+            def.types.split_whitespace().filter_map(move |types| {
+                let choice = select(def.name, types)?;
+                Some((def.name, types, choice.targets?))
+            })
+        })
+}
+
+fn select(ufunc: &str, types: &str) -> Option<Selected> {
     if types.contains(['M', 'm']) {
-        return crate::datetimes::loops::get(ufunc, types);
+        return crate::datetimes::loops::get(ufunc, types)
+            .map(|func| Selected::plain(func).math(isa::AVX2));
     }
     let (inputs, _outputs) = types.split_once("->")?;
     match (ufunc, inputs) {
@@ -80,7 +100,7 @@ pub fn get(ufunc: &str, types: &str) -> Option<LoopFn> {
         b'F' => complex::get::<f32>(ufunc),
         b'G' if rnp_math::NATIVE_EXTENDED => complex::extended(ufunc),
         b'D' | b'G' => complex::get::<f64>(ufunc),
-        b'O' => object::get(ufunc, types),
+        b'O' => object::get(ufunc, types).map(Selected::plain),
         _ => None,
     }
 }
@@ -92,7 +112,7 @@ pub fn register(ufunc: &mut Ufunc) {
 }
 
 /// The comparisons of `int64` with `uint64` (`LONGLONG_qQ_bool_@kind@`).
-fn compare_i64_u64(ufunc: &str) -> Option<LoopFn> {
+fn compare_i64_u64(ufunc: &str) -> Option<Selected> {
     use drive::zip;
     use isa::avx512;
     Some(match ufunc {
@@ -107,7 +127,7 @@ fn compare_i64_u64(ufunc: &str) -> Option<LoopFn> {
 }
 
 /// The comparisons of `uint64` with `int64` (`LONGLONG_Qq_bool_@kind@`).
-fn compare_u64_i64(ufunc: &str) -> Option<LoopFn> {
+fn compare_u64_i64(ufunc: &str) -> Option<Selected> {
     use drive::zip;
     use isa::avx512_exchanged;
     Some(match ufunc {

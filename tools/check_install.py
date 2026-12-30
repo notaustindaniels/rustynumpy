@@ -6,11 +6,30 @@ from importlib.metadata import version
 
 import rustynumpy as np
 from rustynumpy import _rust
+from rustynumpy._core import _simd
 
 expected = sys.argv[1]
 assert version("rustynumpy") == np.__rustynumpy_version__ == expected
 assert np.__version__ == "2.5.3"
 assert _rust.__file__.endswith((".so", ".pyd"))
+assert "numpy" not in sys.modules
+
+# Check the compiled SIMD interface and public dispatch paths on every
+# interpreter in the wheel matrix, without a reference package on sys.path.
+assert _simd.targets["baseline"] is _simd.baseline
+for target in _simd.targets.values():
+    if target is not None:
+        lanes = target.nlanes_u32
+        vec = target.add_u32(target.load_u32(range(lanes)), target.setall_u32(2))
+        assert list(vec) == list(range(2, lanes + 2))
+info = np.lib.introspect.opt_func_info("^add$", "^float64$")
+addition = info["add"]["ddd"]
+assert addition["current"] in addition["available"]
+values = ["short", "a" * 16, "b" * 255, "c" * 256]
+strings = np.array(values, dtype="T")
+reverse = strings[::-1].copy()
+strings[1] = "longer" * 100
+assert reverse.tolist() == values[::-1]
 assert "numpy" not in sys.modules
 
 # The example in docs/PYTHON.md.

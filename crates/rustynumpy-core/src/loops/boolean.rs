@@ -6,11 +6,10 @@
 
 use super::drive::{Column, fill, map, reducing, zip, zip_commutative};
 use super::int::copy;
-use super::isa::{avx2, avx512_exchanged, plain};
-use crate::ufunc::LoopFn;
+use super::isa::{Selected, avx2, avx512_exchanged, plain};
 
 /// The loop of a ufunc whose inputs are all of type `bool`.
-pub(super) fn get(ufunc: &str) -> Option<LoopFn> {
+pub(super) fn get(ufunc: &str) -> Option<Selected> {
     Some(match ufunc {
         "add" | "logical_or" | "bitwise_or" | "maximum" | "fmax" => avx2(reducing(
             zip_commutative(|a: u8, b: u8| (a | b != 0) as u8),

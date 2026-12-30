@@ -8,10 +8,9 @@
 use super::drive::{
     Column, broadcast_value, independent, is_reduction, quiet, reducing, zip, zip_in_order,
 };
-use super::isa::{Body, plain};
+use super::isa::{Body, Selected, plain};
 use super::vector::{self, has_vector_strides, per_vector};
 use crate::math::{Float, fpstatus, real};
-use crate::ufunc::LoopFn;
 use std::hint::black_box;
 use std::marker::PhantomData;
 
@@ -63,7 +62,7 @@ fn extremum<T: Float, const MAX: bool, const IGNORE_NAN: bool>(a: T, b: T) -> T 
 
 /// NumPy's non-vectorized long double loops use the same eight independent
 /// accumulators for contiguous as well as strided reductions.
-pub(super) fn extended<const MAX: bool, const IGNORE_NAN: bool>() -> LoopFn {
+pub(super) fn extended<const MAX: bool, const IGNORE_NAN: bool>() -> Selected {
     use rnp_math::LongDouble as L;
     plain(quiet(reducing(
         zip_in_order(single_extremum::<L, MAX, IGNORE_NAN>),

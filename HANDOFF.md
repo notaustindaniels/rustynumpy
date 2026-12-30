@@ -169,9 +169,22 @@ including the warning counts. The arithmetic, mask, NaN precedence
 and vector protocol probes found no differences. Keep the hardware
 flags and resolve NaN ties in the instruction's operand order.
 
-The next step is to expose the Rust kernels' dispatch choices through
-`np.lib.introspect.opt_func_info()`. Then rerun the complete suites on all
-hosts and the installed downstream packages.
+### CPU dispatch reporting
+
+`np.lib.introspect.opt_func_info()` now reports the selected Rust loops.
+For example, use `np.lib.introspect.opt_func_info("^add$", "^float64$")`.
+The [Linux x86-64 check](https://github.com/notaustindaniels/rustynumpy/actions/runs/52749489623)
+verified 641 signatures in 67 operations, including the regular
+expression filters. The NumPy 2.5.3 wheel reported 477 in 70.
+This runner had AVX2. Disabling X86_V3 changed the selected loop
+for double addition to the baseline while leaving the compiled
+variants in the report. The two Rust selector tests passed.
+The [installation check](tools/check_install.py) exercises the public
+query, a vector addition and a StringDType copy without importing NumPy.
+
+Check the reports on Arm64 Linux, Apple Silicon, Windows and an
+AVX-512 runner. Then rerun the full comparisons, installed downstream
+packages, package checks and strict replay.
 
 ## What is done
 

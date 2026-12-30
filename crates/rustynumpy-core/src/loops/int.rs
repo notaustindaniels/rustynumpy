@@ -9,13 +9,13 @@ use super::drive::{
     Column, broadcast_value, custom, fill, independent, map, map_in_order, preserving_flags, quiet,
     reducing, unary, zip, zip_commutative, zip_in_order, zip2_in_order,
 };
-use super::isa::{avx2, avx512, avx512_exchanged, plain};
+use super::isa::{Selected, avx2, avx512, avx512_exchanged, plain};
 use crate::error::{Error, Result};
 use crate::math::int::{self, Int};
 use crate::ufunc::{LoopCtx, LoopFn};
 
 /// The loop of a ufunc whose inputs are all of type `T`.
-pub(super) fn get<T: Int>(ufunc: &str) -> Option<LoopFn> {
+pub(super) fn get<T: Int>(ufunc: &str) -> Option<Selected> {
     if let Some(func) = sign_agnostic::<T::Unsigned>(ufunc) {
         return Some(func);
     }
@@ -24,7 +24,7 @@ pub(super) fn get<T: Int>(ufunc: &str) -> Option<LoopFn> {
         "remainder" => avx512(custom!(remainder::<T: Int>)),
         "divmod" => plain(zip2_in_order::<false, _, _, _, _, _>(divmod::<T>)),
         "fmod" => plain(zip_in_order(fmod::<T>)),
-        "power" => LoopFn::Strided(power::<T>),
+        "power" => Selected::plain(LoopFn::Strided(power::<T>)),
         "gcd" => avx2(reducing(
             zip_in_order(int::gcd::<T>),
             |mut acc, b: Column<T>| {
@@ -62,7 +62,7 @@ pub(super) fn get<T: Int>(ufunc: &str) -> Option<LoopFn> {
 }
 
 /// The loops that do the same to the bits of signed and unsigned integers.
-fn sign_agnostic<U: Int>(ufunc: &str) -> Option<LoopFn> {
+fn sign_agnostic<U: Int>(ufunc: &str) -> Option<Selected> {
     Some(match ufunc {
         "add" => avx2(reducing(
             zip_commutative(|a: U, b: U| a.wrapping_add(b)),
@@ -118,12 +118,12 @@ fn sign_agnostic<U: Int>(ufunc: &str) -> Option<LoopFn> {
 ///
 /// With SSE2 the compiler makes powers of two out of the counts by converting them from
 /// floating point numbers, which raises `invalid` if they are too large.
-pub(super) fn left_shift<U: Int>() -> LoopFn {
+pub(super) fn left_shift<U: Int>() -> Selected {
     avx512(preserving_flags(zip(int::left_shift::<U>)))
 }
 
 /// A loop that copies its input.
-pub(super) fn copy<T: Copy + 'static>() -> LoopFn {
+pub(super) fn copy<T: Copy + 'static>() -> Selected {
     plain(map(|x: T| x))
 }
 
@@ -152,7 +152,7 @@ unsafe fn power<T: Int>(
             && r.1 != 0
             && independent::<T, T>(a, r, n)
             && let Some(e) = broadcast_value::<T, T>(b, r, n)
-            && let LoopFn::Kernel(kernel) = constant_power::<T>()
+            && let LoopFn::Kernel(kernel) = constant_power::<T>().func
         {
             // Finds out whether the exponent is negative.
             int::power(T::ONE, e).map_err(negative)?;
@@ -171,7 +171,7 @@ unsafe fn power<T: Int>(
 
 /// The loop of [`power`] for an exponent that is the same for all elements, and not
 /// negative.
-fn constant_power<T: Int>() -> LoopFn {
+fn constant_power<T: Int>() -> Selected {
     avx512(custom!(square_and_multiply::<T: Int>))
 }
 

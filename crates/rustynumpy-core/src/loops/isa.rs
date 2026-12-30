@@ -140,19 +140,80 @@ unsafe fn adapted<A: Adapter, T: Target, B: Body>(
     unsafe { A::adapt(args, dims, steps, T::run::<B>) }
 }
 
+/// Instruction sets compiled for a built-in loop and the one selected
+/// after the caller's CPU masks. The baseline is always last.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Targets {
+    /// The choice for this process.
+    pub current: Level,
+    /// The compiled versions in priority order.
+    pub available: &'static [Level],
+}
+
+pub(super) const AVX2: &[Level] = &[Level::X86V3, Level::Baseline];
+pub(super) const AVX512: &[Level] = &[Level::X86V4, Level::X86V3, Level::Baseline];
+pub(super) const AVX512_ONLY: &[Level] = &[Level::X86V4, Level::Baseline];
+
+impl Targets {
+    fn select(versions: &'static [Level], limit: Level) -> Self {
+        let available = if cfg!(target_arch = "x86_64") {
+            versions
+        } else {
+            &[Level::Baseline]
+        };
+        let current = available
+            .iter()
+            .copied()
+            .find(|&v| v <= limit)
+            .expect("baseline compiled");
+        Self { current, available }
+    }
+}
+
+/// Keep the dispatch decision alongside the function until registration.
+/// The registered ufunc and its hot path still use the original LoopFn.
+pub(super) struct Selected {
+    pub func: LoopFn,
+    pub targets: Option<Targets>,
+}
+
+impl Selected {
+    pub(super) fn plain(func: LoopFn) -> Self {
+        Self {
+            func,
+            targets: None,
+        }
+    }
+
+    fn kernel(func: Kernel, targets: Targets) -> Self {
+        Self {
+            func: LoopFn::Kernel(func),
+            targets: Some(targets),
+        }
+    }
+
+    /// Some loops delegate vector selection to the math kernels, or
+    /// (for dates) use the same level with their own calling convention.
+    pub(super) fn math(mut self, versions: &'static [Level]) -> Self {
+        self.targets = Some(Targets::select(versions, crate::math::simd::level()));
+        self
+    }
+}
+
 /// The loop compiled for the baseline only. For loops that spend their time in
 /// functions or instructions that a better instruction set does not speed up.
-pub(super) fn plain<B: Body>(_: B) -> LoopFn {
-    LoopFn::Kernel(Baseline::run::<B>)
+pub(super) fn plain<B: Body>(_: B) -> Selected {
+    Selected::plain(LoopFn::Kernel(Baseline::run::<B>))
 }
 
 /// The loop compiled for the baseline and for AVX2.
-pub(super) fn avx2<B: Body>(body: B) -> LoopFn {
-    LoopFn::Kernel(avx2_kernel(body))
+pub(super) fn avx2<B: Body>(body: B) -> Selected {
+    let targets = Targets::select(AVX2, level());
+    Selected::kernel(avx2_kernel(body, targets.current), targets)
 }
 
-fn avx2_kernel<B: Body>(_: B) -> Kernel {
-    match level() {
+fn avx2_kernel<B: Body>(_: B, current: Level) -> Kernel {
+    match current {
         #[cfg(target_arch = "x86_64")]
         Level::X86V3 | Level::X86V4 => X86V3::run::<B>,
         _ => Baseline::run::<B>,
@@ -161,30 +222,34 @@ fn avx2_kernel<B: Body>(_: B) -> Kernel {
 
 /// The loop compiled for the baseline, AVX2 and AVX-512. For loops that gain from
 /// AVX-512's masks or from its instructions for 64-bit integers.
-pub(super) fn avx512<B: Body>(_: B) -> LoopFn {
-    LoopFn::Kernel(match level() {
+pub(super) fn avx512<B: Body>(_: B) -> Selected {
+    let targets = Targets::select(AVX512, level());
+    let func: Kernel = match targets.current {
         #[cfg(target_arch = "x86_64")]
         Level::X86V4 => X86V4::run::<B>,
         #[cfg(target_arch = "x86_64")]
         Level::X86V3 => X86V3::run::<B>,
         _ => Baseline::run::<B>,
-    })
+    };
+    Selected::kernel(func, targets)
 }
 
 /// A loop that gets its arguments through `A`, for the same instruction sets as
 /// [`avx512`].
-pub(super) fn avx512_adapted<A: Adapter, B: Body>(_: B) -> LoopFn {
-    LoopFn::Kernel(match level() {
+pub(super) fn avx512_adapted<A: Adapter, B: Body>(_: B) -> Selected {
+    let targets = Targets::select(AVX512, level());
+    let func: Kernel = match targets.current {
         #[cfg(target_arch = "x86_64")]
         Level::X86V4 => adapted::<A, X86V4, B>,
         #[cfg(target_arch = "x86_64")]
         Level::X86V3 => adapted::<A, X86V3, B>,
         _ => adapted::<A, Baseline, B>,
-    })
+    };
+    Selected::kernel(func, targets)
 }
 
 /// The binary loop that computes `f(b, a)` if `body` computes `f(a, b)`.
-pub(super) fn avx512_exchanged<B: Body>(body: B) -> LoopFn {
+pub(super) fn avx512_exchanged<B: Body>(body: B) -> Selected {
     avx512_adapted::<Exchanged, B>(body)
 }
 
@@ -265,7 +330,68 @@ pub fn probe() -> Copies {
     #[cfg(not(target_arch = "x86_64"))]
     let usable = vec![baseline];
     Copies {
-        chosen: target(avx2_kernel(Width)),
+        chosen: target(avx2_kernel(Width, level())),
         usable,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mask_limits_the_selected_loop_but_preserves_all_compiled_targets() {
+        for variants in [AVX2, AVX512, AVX512_ONLY] {
+            let masked = Targets::select(variants, Level::Baseline);
+            assert_eq!(masked.current, Level::Baseline);
+            assert_eq!(masked.available.last(), Some(&Level::Baseline));
+            for limit in [Level::X86V3, Level::X86V4] {
+                let chosen = Targets::select(variants, limit);
+                assert_eq!(masked.available, chosen.available);
+                assert!(chosen.current <= limit);
+                assert!(chosen.available.contains(&chosen.current));
+            }
+        }
+        let v3 = Targets::select(AVX512_ONLY, Level::X86V3);
+        assert_eq!(v3.current, Level::Baseline);
+    }
+
+    #[test]
+    fn report_matches_the_compiled_add_loop() {
+        let rows: Vec<_> = crate::loops::targets().collect();
+        let find = |name: &str, sig: &str| {
+            rows.iter()
+                .find(|(op, types, _)| *op == name && *types == sig)
+                .map(|row| row.2)
+        };
+        let add = find("add", "dd->d").unwrap();
+        let chosen = match add.current {
+            Level::Baseline => None,
+            Level::X86V3 => Some("X86_V3"),
+            Level::X86V4 => Some("X86_V4"),
+        };
+        assert_eq!(chosen, probe().chosen);
+        assert_eq!(find("add", "mm->m").unwrap().available, add.available);
+        assert_eq!(find("multiply", "FF->F").unwrap().available, add.available);
+        let greater = find("greater", "dd->?").unwrap();
+        assert_eq!(greater, find("less", "dd->?").unwrap());
+        assert_eq!(
+            greater.available,
+            Targets::select(AVX512, Level::Baseline).available
+        );
+        assert_eq!(
+            find("exp", "d->d"),
+            Some(Targets::select(AVX512_ONLY, crate::math::simd::level()))
+        );
+        assert_eq!(
+            find("exp", "f->f"),
+            Some(Targets::select(AVX512, crate::math::simd::level()))
+        );
+        assert!(find("exp", "dd->d").is_none());
+        assert!(find("add", "OO->O").is_none());
+        assert!(!rows.is_empty());
+        for (_, _, target) in rows {
+            assert!(target.available.contains(&target.current));
+        }
     }
 }

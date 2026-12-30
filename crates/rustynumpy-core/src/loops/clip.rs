@@ -1,9 +1,8 @@
 //! `np.clip`, ported from `clip.cpp`.
 
 use super::drive::{self, custom};
-use super::isa::avx512;
+use super::isa::{Selected, avx512};
 use crate::math::{Complex, Float, cmath, f16, fpstatus, half_ops, int, real};
-use crate::ufunc::LoopFn;
 
 /// A type that has a `clip` loop.
 trait Clip: Copy + 'static {
@@ -80,7 +79,7 @@ impl_clip_float!(f32 f64);
 rnp_math::extended_only! { impl_clip_float!(rnp_math::LongDouble); }
 
 /// The loop for operands of the type with this character code.
-pub(super) fn get(code: u8) -> Option<LoopFn> {
+pub(super) fn get(code: u8) -> Option<Selected> {
     use std::ffi::{c_int, c_long, c_uint, c_ulong};
     Some(match code {
         b'?' | b'B' => kernel::<u8>(),
@@ -104,7 +103,7 @@ pub(super) fn get(code: u8) -> Option<LoopFn> {
     })
 }
 
-fn kernel<T: Clip>() -> LoopFn {
+fn kernel<T: Clip>() -> Selected {
     avx512(custom!(clip::<T: Clip>))
 }
 

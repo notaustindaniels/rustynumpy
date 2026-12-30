@@ -21,6 +21,13 @@ differences and cases where results depend on the platform.
 * The Rust implementation of `numpy._core._simd` exposes the CPU targets
   available on the host. The private test intrinsics are separate from
   the kernels used for ordinary array expressions.
+* `np.lib.introspect.opt_func_info()` reports the Rust kernels. The
+  available signatures and CPU targets depend on the build. A normal
+  x86-64 Rust build uses SSE and SSE2 as the baseline. NumPy 2.5.3
+  wheels use X86_V2. On Windows the Rust array engine can dispatch
+  AVX-512 loops even though both private vector modules stop at X86_V3.
+  The environment variables for optional CPU features apply to the
+  groups listed in `np._core._multiarray_umath.__cpu_dispatch__`.
 * Inputs outside the valid range of a private intrinsic can trigger
   unsafe memory access in NumPy. The port checks both halves of paired
   loads and stores, requires complete lookup tables and uses the fill value

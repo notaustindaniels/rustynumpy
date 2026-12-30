@@ -72,12 +72,12 @@ fn resolve(method: &ArrayMethod, given: &[Option<DType>]) -> Result<Resolution> 
 
 /// `extract_complex_part_loop` for real parts of the size of `U`.
 fn real<U: Copy + 'static>() -> LoopFn {
-    avx2(custom!(copy_real::<U: Copy>))
+    avx2(custom!(copy_real::<U: Copy>)).func
 }
 
 /// `extract_complex_part_loop` for imaginary parts of the size of `U`.
 fn imag<U: Copy + 'static>() -> LoopFn {
-    avx2(custom!(copy_imag::<U: Copy>))
+    avx2(custom!(copy_imag::<U: Copy>)).func
 }
 
 /// # Safety
