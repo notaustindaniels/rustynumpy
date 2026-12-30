@@ -62,21 +62,14 @@ impl<'py> Call<'_, 'py> {
         // AVX-512 masks the actual instruction. NumPy's other targets
         // compute add/sub before selecting, and replace only the divisor
         // for inactive division lanes. This affects the exception flags.
+        if self.target.width == 64 {
+            a = self.blend(test, a, Register::ZERO);
+        }
         if self.target.width == 64 || op == O::div {
-            for i in 0..self.lanes() {
-                if test.get(k, i) == 0 {
-                    if self.target.width == 64 {
-                        a.set(k, i, 0);
-                    }
-                    b.set(k, i, k.one());
-                }
-            }
+            b = self.blend(test, b, self.make(|_| k.one()));
         }
         let value = self.target.arithmetic(op, k, a, b);
-        self.wrap(self.make(|i| {
-            let mask = test.get(k, i);
-            (value.get(k, i) & mask) | (other.get(k, i) & !mask)
-        }))
+        self.wrap(self.blend(test, value, other))
     }
 
     pub(super) fn fused(&self) -> PyResult<Obj<'py>> {

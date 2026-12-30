@@ -134,6 +134,12 @@ impl<'py> Call<'_, 'py> {
             }
             return U64.scalar(self.py, result);
         }
+        // NumPy compares all floating lanes with zero before reducing.
+        // A signaling NaN raises invalid even if an earlier lane already
+        // determines the result. The bit test below cannot raise it.
+        if k.is_float() && (0..self.lanes()).any(|i| k.signaling(a.get(k, i))) {
+            fpstatus::raise_invalid();
+        }
         let all = self.op == O::all;
         let value = if cfg!(target_arch = "x86_64") && k.is_mask() {
             let bytes = &a.0[..self.target.width];
@@ -180,7 +186,15 @@ impl<'py> Call<'_, 'py> {
         self.check(3)?;
         let k = self.kind;
         let mask = self.target.read(&self.args[0], k.boolean())?;
-        let (mut a, b) = (self.read(1)?, self.read(2)?);
+        self.wrap(self.blend(mask, self.read(1)?, self.read(2)?))
+    }
+
+    // A conversion to a mask can preserve arbitrary bits. SSE and AVX
+    // blend on each byte's sign for integers, and on each lane's sign
+    // for floats. NEON selects by bit. AVX-512 already expanded its
+    // single mask bit to the whole lane in convert_mask().
+    pub(super) fn blend(&self, mask: Register, mut a: Register, b: Register) -> Register {
+        let k = self.kind;
         for i in 0..self.target.width {
             let bits = if cfg!(target_arch = "x86_64") {
                 let j = if k.is_float() { i | (k.bytes() - 1) } else { i };
@@ -190,7 +204,7 @@ impl<'py> Call<'_, 'py> {
             };
             a.0[i] = (a.0[i] & bits) | (b.0[i] & !bits);
         }
-        self.wrap(a)
+        a
     }
 
     pub(super) fn pack(&self) -> PyResult<Obj<'py>> {

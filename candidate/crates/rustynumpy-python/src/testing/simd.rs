@@ -245,7 +245,15 @@ impl<'py> Call<'_, 'py> {
     fn check(&self, expected: usize) -> PyResult<()> {
         let count = self.args.len();
         if count != expected {
-            let name = self.name;
+            // The generated C parser uses the helper's name for a
+            // permutation and one common name for all strided stores.
+            let name = match self.op {
+                Op::permi128 => format!("{}_", self.name),
+                Op::storen_till | Op::storen2 | Op::storen2_till => {
+                    format!("storen_{}", self.kind.suffix())
+                }
+                _ => self.name.to_owned(),
+            };
             let plural = if expected == 1 { "" } else { "s" };
             return Err(PyTypeError::new_err(format!(
                 "{name}() takes exactly {expected} argument{plural} ({count} given)"

@@ -96,13 +96,24 @@ const BASELINE: &[&str] = if cfg!(all(
     &[]
 };
 
-/// The groups of features that the engine has special code for.
+/// NumPy feature groups accepted by the runtime masks and the highest
+/// engine level for each one. A group need not have its own vector
+/// module. On AArch64 both NumPy 2.5.3 wheels have only baseline NEON
+/// loops, but they expose additional feature groups to callers.
 const DISPATCH: &[(&str, Level)] = if cfg!(target_arch = "x86_64") {
     &[
         ("X86_V3", Level::X86V3),
         ("X86_V4", Level::X86V4),
         ("AVX512_ICL", Level::Avx512Icl),
         ("AVX512_SPR", Level::Avx512Spr),
+    ]
+} else if cfg!(target_arch = "aarch64") {
+    &[
+        ("ASIMDHP", Level::Baseline),
+        ("ASIMDDP", Level::Baseline),
+        ("ASIMDFHM", Level::Baseline),
+        #[cfg(target_os = "linux")]
+        ("SVE", Level::Baseline),
     ]
 } else {
     &[]
@@ -201,7 +212,9 @@ fn has(name: &str) -> bool {
         "NEON" | "NEON_FP16" | "NEON_VFPV4" | "ASIMD" => true,
         "FPHP" | "ASIMDHP" => detected!("fp16"),
         "ASIMDDP" => detected!("dotprod"),
-        "ASIMDFHM" => detected!("fhm"),
+        // NumPy on macOS uses the wheel's compile-time feature set.
+        // It lists FHM as a possible target but its baseline lacks FHM.
+        "ASIMDFHM" => !cfg!(target_os = "macos") && detected!("fhm"),
         "SVE" => detected!("sve"),
         _ => false,
     }
@@ -388,4 +401,33 @@ pub fn add_to_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.setattr("__cpu_baseline__", PyList::new(py, BASELINE)?)?;
     let dispatched = DISPATCH.iter().map(|(name, _)| *name);
     m.setattr("__cpu_dispatch__", PyList::new(py, dispatched)?)
+}
+
+/// The generated `numpy.lib.introspect.opt_func_info` filters this table
+/// by function and signature. A separate dict for each signature lets
+/// callers inspect or edit the result without affecting loop selection.
+pub(super) fn targets_info(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
+    use rustynumpy_core::math::simd::Level;
+    let baseline = format!("baseline({})", BASELINE.join(" "));
+    let label = |level: Level| match level {
+        Level::X86V3 => "X86_V3",
+        Level::X86V4 => "X86_V4",
+        Level::Baseline => baseline.as_str(),
+    };
+    let info = PyDict::new(py);
+    let mut previous = "";
+    let mut signatures = PyDict::new(py);
+    for (name, types, targets) in rustynumpy_core::loops::targets() {
+        if name != previous {
+            previous = name;
+            signatures = PyDict::new(py);
+            info.set_item(name, &signatures)?;
+        }
+        let line = PyDict::new(py);
+        let available = targets.available.iter().copied().map(label).collect::<Vec<_>>();
+        line.set_item("current", label(targets.current))?;
+        line.set_item("available", available.join(" "))?;
+        signatures.set_item(types.replace("->", ""), line)?;
+    }
+    Ok(info)
 }

@@ -1,0 +1,65 @@
+name: Validate source formatting and the new NumPy reference probes
+on:
+  push:
+    branches: [capi/verification]
+    paths: [.github/workflows/simd-formatting.yml]
+permissions:
+  contents: read
+jobs:
+  check:
+    name: prep-meta-129
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+        working-directory: code
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      PYTHONUNBUFFERED: "1"
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: fabc1967a1fa527fcd520741508bdd0e34e65d72
+          persist-credentials: false
+          path: code
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          path: trial
+          sparse-checkout: |
+            candidate
+      - name: Apply only the proposed changes for this run
+        run: |
+          for f in crates/rustynumpy-python/src/testing/simd/operators.rs tests/differential/simd.py crates/rustynumpy-python/src/testing/simd.rs crates/rustynumpy-python/src/testing/simd/memory.rs tests/memory/programs/simd_sequences.py crates/rustynumpy-python/src/testing/simd/arithmetic.rs crates/rustynumpy-python/src/cpu_features.rs crates/rustynumpy-python/src/testing/umath_tests.rs crates/rustynumpy-core/src/loops/isa.rs crates/rustynumpy-core/src/loops/boolean.rs crates/rustynumpy-core/src/loops/float.rs crates/rustynumpy-core/src/loops/complex.rs crates/rustynumpy-core/src/loops/half.rs crates/rustynumpy-core/src/loops/clip.rs crates/rustynumpy-core/src/loops/extremum.rs crates/rustynumpy-core/src/loops/int.rs crates/rustynumpy-core/src/loops/parts.rs crates/rustynumpy-core/src/loops/matmul/mod.rs crates/rustynumpy-core/src/loops/mod.rs crates/rustynumpy-python/src/module.rs; do
+            mkdir -p "$(dirname "$f")"
+            cp "../trial/candidate/$f" "$f"
+          done
+      - name: Check formatting and report any differences
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy,rustfmt
+          rustup default stable
+          cargo fmt --all
+          python - <<'PY'
+          import difflib, json, pathlib
+          for path in ["crates/rustynumpy-python/src/testing/simd/operators.rs","crates/rustynumpy-python/src/testing/simd.rs","crates/rustynumpy-python/src/testing/simd/memory.rs","crates/rustynumpy-python/src/testing/simd/arithmetic.rs","crates/rustynumpy-python/src/cpu_features.rs","crates/rustynumpy-python/src/testing/umath_tests.rs","crates/rustynumpy-core/src/loops/isa.rs","crates/rustynumpy-core/src/loops/boolean.rs","crates/rustynumpy-core/src/loops/float.rs","crates/rustynumpy-core/src/loops/complex.rs","crates/rustynumpy-core/src/loops/half.rs","crates/rustynumpy-core/src/loops/clip.rs","crates/rustynumpy-core/src/loops/extremum.rs","crates/rustynumpy-core/src/loops/int.rs","crates/rustynumpy-core/src/loops/parts.rs","crates/rustynumpy-core/src/loops/matmul/mod.rs","crates/rustynumpy-core/src/loops/mod.rs","crates/rustynumpy-python/src/module.rs"]:
+              a = (pathlib.Path('../trial/candidate') / path).read_text().splitlines(True)
+              b = pathlib.Path(path).read_text().splitlines(True)
+              if a != b:
+                  for kind, i, j, m, n in difflib.SequenceMatcher(a=a,b=b,autojunk=False).get_opcodes():
+                      if kind != 'equal':
+                          print('FMT123',json.dumps([path,i,j,b[m:n]]))
+          PY
+      - name: Check reference introspection and CPU masks
+        run: |
+          git diff --check
+          python -m pip install numpy==2.5.3
+          python tests/differential/simd.py record build-control.json
+          NPY_DISABLE_CPU_FEATURES=X86_V3,X86_V4 python tests/differential/simd.py record build-control-mask.json
+          python -m compileall -q tests/differential/simd.py tests/memory/programs/simd_sequences.py
+          git diff --stat

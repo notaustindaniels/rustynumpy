@@ -56,7 +56,12 @@ def nan_cases(t, k, fn):
         fn(op, nans[0], nans[1])
     vector = cast(load([nan + i + 1 for i in range(n)]))
     # Build a signaling NaN from bits so Python cannot quiet it on input.
-    signaling = cast(load([0x7F800001 if w == "32" else 0x7FF0000000000001] * n))
+    snan = 0x7F800001 if w == "32" else 0x7FF0000000000001
+    signaling = cast(load([snan] * n))
+    # An early true or false lane cannot suppress the exception in a later one.
+    for op, first in (("any", one), ("all", 0)):
+        for last in (snan, nan):
+            fn(op, cast(load([first] * (n - 1) + [last])))
     for op in ("max", "min", "maxn", "minn", "maxp", "minp"):
         fn("reduce_" + op, vector)
         fn("reduce_" + op, signaling)
@@ -211,6 +216,16 @@ def exercise(_simd, name, t, out, iteration):
         if f:
             fn("ifdiv", m, a, c, d)
             fn("ifdivz", m, a, c)
+        if iteration == 0:
+            # A converted integer need not be all zeroes or all ones.
+            # Test partially set bytes and lanes through each operation.
+            mixed = unpack([1 if i % 2 else 1 << (w - 1) for i in range(n)])
+            fn("select", mixed, a, c)
+            fn("ifadd", mixed, a, c, d)
+            fn("ifsub", mixed, a, c, d)
+            if f:
+                fn("ifdiv", mixed, a, c, d)
+                fn("ifdivz", mixed, a, c)
         if k[0] == "u":
             for op in ("any", "all", "not", "tobits"):
                 run(op + "_" + b, m)
@@ -227,6 +242,10 @@ def exercise(_simd, name, t, out, iteration):
             idx = getattr(t, "load_u" + str(w))([rng.randrange(lut_n) for _ in range(n)])
             fn("lut" + str(lut_n), lut, idx)
             fn("permi128", a, *[rng.randrange(128 // w) for _ in range(128 // w)])
+            if iteration == 0:
+                # The 64-bit wrapper falls back as a pair, the 32-bit
+                # wrapper falls back independently for each lane.
+                fn("permi128", a, *([1, 2] if w == 64 else [0, 4, 2, 3]))
             for suffix, size in (("", 1), ("2", 2)):
                 fills = values[0][:size]
                 amount = max(1, n // size - 1)
@@ -249,11 +268,25 @@ def exercise(_simd, name, t, out, iteration):
     }
     assert expected == seen and len(seen) == 807, (expected - seen, seen - expected)
 
+    if iteration == 0:
+        for fn in sorted(seen):
+            if fn == "cleanup" or fn.startswith("zero_"):
+                continue  # Their empty call is already covered above.
+            try:
+                getattr(t, fn)()
+            except (TypeError, ValueError) as error:
+                out.append([name, iteration, fn, "arity", [type(error).__name__, str(error)]])
+            else:
+                raise AssertionError(f"{fn} accepted an empty argument list")
+
 
 def compare(left, right):
     first, second = (json.loads(p.read_text()) for p in (left, right))
     assert not first["port"] and second["port"], "expected the NumPy wheel, then the Rust build"
     assert first["targets"] == second["targets"], (first["targets"], second["targets"])
+    assert first["arm_dispatch"] == second["arm_dispatch"], (
+        first["arm_dispatch"], second["arm_dispatch"]
+    )
     expected, got = first["calls"], second["calls"]
     assert len(expected) == len(got)
     groups = Counter()
@@ -278,8 +311,36 @@ def compare(left, right):
         raise SystemExit(1)
 
 
+def check_dispatch(np):
+    """Check what this build actually compiled, including the active CPU mask."""
+    cpu = np._core._multiarray_umath
+    info = np.lib.introspect.opt_func_info
+    table = info()
+    assert table and table == cpu.__cpu_targets_info__
+    baseline = "baseline(" + " ".join(cpu.__cpu_baseline__) + ")"
+    for name, signatures in table.items():
+        assert signatures, name
+        for sig, targets in signatures.items():
+            assert sig and set(targets) == {"available", "current"}
+            available = targets["available"]
+            assert available.endswith(baseline), (name, sig, targets)
+            optional = available.removesuffix(baseline).split()
+            assert all(k in cpu.__cpu_dispatch__ for k in optional)
+            current = targets["current"]
+            if current != baseline:
+                assert current in optional and cpu.__cpu_features__[current], (name, sig, targets)
+    # Check exact signature letters and the human-readable dtype filter.
+    double = table["add"]["ddd"]
+    assert info("^add$", "^d$") == {"add": {"ddd": double}}
+    assert info("^add$", "^float64$")["add"]["ddd"] == double
+    assert not info("^nonexistent_ufunc$")
+    print("Dispatch", len(table), "functions,", sum(map(len, table.values())), "signatures")
+    print("Double addition", double["current"], "from", double["available"])
+
+
 def record(path, package):
     np = import_module(package)
+    check_dispatch(np)
     _simd = import_module(f"{package}._core._simd")
     cases = []
     targets = {}
@@ -302,7 +363,18 @@ def record(path, package):
         for iteration in range(6):
             exercise(_simd, key, t, cases, iteration)
     assert cases and np.__version__ == "2.5.3"
-    data = {"port": hasattr(np, "__rustynumpy_version__"), "targets": targets, "calls": cases}
+    # The Arm wheels have only one _simd target, but process CPU
+    # feature masks for several additional hardware capabilities.
+    arm_dispatch = None
+    if platform.machine().lower() in ("arm64", "aarch64"):
+        cpu = np._core._multiarray_umath
+        arm_dispatch = [[name, cpu.__cpu_features__[name]] for name in cpu.__cpu_dispatch__]
+    data = {
+        "port": hasattr(np, "__rustynumpy_version__"),
+        "targets": targets,
+        "arm_dispatch": arm_dispatch,
+        "calls": cases,
+    }
     print("Recorded", len(cases), "calls with", np.__file__)
     path.write_text(json.dumps(data, allow_nan=False))
 
