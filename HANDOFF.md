@@ -17,10 +17,11 @@ Do not modify or skip tests to improve the comparison.
 * Use stable Rust. The minimum version for this workspace is 1.101.
 
 **Status.** The Rust C interface runs the three unmodified PyPI
-packages. On this branch the [standard clean installations](docs/DOWNSTREAM.md#measured-compatibility)
-retained all 897,462 ordinary passes on CPython 3.13.18. Of 1,001,315
-outcomes, two differed on Apple Silicon. The port gained one unexpected
-pass in SciPy and lost one in matplotlib.
+packages. The [two clean installation profiles](docs/DOWNSTREAM.md#measured-compatibility)
+retained all 1,937,338 ordinary passes on CPython 3.13.18. Of
+2,100,727 outcomes, 2,100,723 matched. On Apple Silicon the port
+lost three unexpected passes and gained one. The two comparisons
+remain red. See the test IDs and separate counts below.
 
 **Previous results.** Before the dtype and SIMD changes, the
 [clean installations](docs/DOWNSTREAM.md#clean-installations-before-the-dtype-and-simd-changes)
@@ -219,9 +220,8 @@ three `ldexp` signatures use `q` for the 64-bit exponent where macOS
 uses `l`. Both platforms report 650 signatures.
 
 [Full NumPy checks](#what-is-done) at `95a7f35` retained all passes
-on four platforms. The built packages passed their checks. Check the
-optional dependency profiles, the other Python versions and the strict
-replay with this code.
+on four platforms. The built packages passed their checks. Recheck
+the other Python versions and the strict replay with this code.
 
 ## What is done
 
@@ -240,6 +240,14 @@ found the same number of unexpected passes, but two test IDs changed
 status. The `numpy-int` variant of SciPy’s oversized filter passed only
 with the port. Matplotlib’s native `show` case timed out on the port.
 All other outcomes matched, including three failures in SciPy.
+
+The [extended CPython 3.13 comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52776475994)
+at `851ce34` matched all 732,232 Linux outcomes. Both macOS jobs
+with a lost XPASS failed. The [nine reports](https://github.com/notaustindaniels/rustynumpy/actions/runs/52787732230)
+identified the floating-point variant of the oversized filter and
+the same signal timeout. The 39 ordinary failures were shared.
+A [rounded parameter](docs/DOWNSTREAM.md#rounding-in-a-test-name)
+in one Linux SciPy test name affected neither result.
 
 **Earlier clean installations.** At [`bdbbbbee`](https://github.com/notaustindaniels/rustynumpy/tree/bdbbbbee)
 the port installed as `numpy` ran the original PyPI wheels of

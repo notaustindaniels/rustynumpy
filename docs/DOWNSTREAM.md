@@ -2,8 +2,9 @@
 
 ## Measured compatibility
 
-The [standard clean installations](#checking-two-clean-installations)
+The [clean installations](#checking-two-clean-installations)
 at [`4634240`](https://github.com/notaustindaniels/rustynumpy/tree/4634240)
+and [`851ce34`](https://github.com/notaustindaniels/rustynumpy/tree/851ce34)
 use the SIMD implementation tested at `95a7f35`. CPython 3.13.18
 loaded either NumPy 2.5.3 or the Rust build installed as `numpy`.
 Both used the same unmodified SciPy 1.18.1, pandas 3.1.2 and
@@ -36,6 +37,31 @@ the IDs reveals two changes on Apple Silicon.
 Both comparisons failed. The three shared failures involved singular
 matrices in SciPy. All Linux outcomes and every pandas outcome agreed.
 See the [earlier investigations](#additional-hosted-mac-comparisons).
+
+**[With optional engines](https://github.com/notaustindaniels/rustynumpy/actions/runs/52776475994)**
+
+| Host | SciPy | pandas | matplotlib | Outcomes | Shared failures | Changes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Linux x86-64 | 88,049 | 248,664 | 9,915 | 366,116 | 12 | 0 |
+| Linux Arm64 | 88,037 | 248,665 | 9,915 | 366,116 | 12 | 0 |
+| Apple Silicon | 88,005 → 88,004 | 249,875 | 8,865 → 8,864 | 367,180 | 15 | 2 |
+
+The [comparison of the extended reports](https://github.com/notaustindaniels/rustynumpy/actions/runs/52787732230)
+matched all 1,039,876 ordinary passes and 1,099,410 of 1,099,412
+outcomes. On Apple Silicon the [floating-point filter](https://github.com/notaustindaniels/rustynumpy/actions/runs/52776475994/job/163354182115)
+and [native `show` signal case](https://github.com/notaustindaniels/rustynumpy/actions/runs/52776475994/job/163354182118)
+both went from XPASS to XFAIL. The integer filter and `pause` cases
+were XPASS on both installations. The same three singular matrix
+cases failed on both builds. Each platform also had one shared pandas
+warning failure and eleven shared WebAgg failures.
+
+**Across both profiles**, the port retained 1,937,338 of 1,937,338
+ordinary passes and 213 of 216 unexpected passes. One additional
+XPASS on the port brings its total to 214. These four changes on
+Apple Silicon leave both strict comparisons failing. All 1,399,066
+Linux outcomes agreed. The extended Linux x86-64 SciPy job had
+[one rounded parameter in a test ID](#rounding-in-a-test-name).
+Both implementations passed it.
 
 ### Clean installations before the dtype and SIMD changes
 

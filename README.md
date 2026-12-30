@@ -2,13 +2,13 @@
 
 **This port is unfinished.** The [build installed as `numpy`](docs/DOWNSTREAM.md#try-the-three-packages-without-a-numpy-wheel)
 runs unmodified SciPy, pandas and matplotlib wheels from PyPI.
-In [clean installations](docs/DOWNSTREAM.md#measured-compatibility)
+In [two clean installation profiles](docs/DOWNSTREAM.md#measured-compatibility)
 on Linux x86-64, Linux Arm64 and Apple Silicon with CPython 3.13,
-the port retained all 897,462 ordinary NumPy 2.5.3 passes. Of
-1,001,315 outcomes, two differed on Apple Silicon. SciPy’s oversized
-filter passed unexpectedly on the port. A matplotlib signal test
-passed unexpectedly on NumPy. Both projects mark these tests as
-expected failures.
+the port retained all 1,937,338 ordinary NumPy 2.5.3 passes.
+Of 2,100,727 outcomes, four differed on Apple Silicon. They involved
+SciPy’s oversized filter and matplotlib’s native signal test. Both
+projects mark these tests as expected failures. Three passed only
+on NumPy and one passed only on the port.
 
 Installing `rustynumpy` under its own name leaves the three packages
 using their existing NumPy installation.
