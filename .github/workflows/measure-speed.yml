@@ -1,0 +1,125 @@
+name: Time the optimized Python extension against NumPy 2.5.3
+on:
+  push:
+    branches: [capi/verification]
+    paths: [.github/workflows/measure-speed.yml]
+permissions:
+  contents: read
+jobs:
+  check:
+    name: benchmark-linux-127
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    defaults:
+      run:
+        shell: bash
+        working-directory: code
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      PYTHONUNBUFFERED: "1"
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: f7a0e4a112819121379897d048c34b3e607d0ea8
+          persist-credentials: false
+          path: code
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          path: trial
+          sparse-checkout: |
+            candidate
+      - name: Apply only the proposed changes for this run
+        run: |
+          for f in tests/differential/simd.py .github/workflows/other-systems.yml; do
+            mkdir -p "$(dirname "$f")"
+            cp "../trial/candidate/$f" "$f"
+          done
+      - name: Record the environment and build the optimized Python package
+        env:
+          VECLIB_MAXIMUM_THREADS: "1"
+          MKL_NUM_THREADS: "1"
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          python -m pip install numpy==2.5.3
+          python tools/dev.py build --profile release
+          if [[ "$RUNNER_OS" == "macOS" ]]; then sysctl machdep.cpu.brand_string; else lscpu | grep -E 'Model name:|Architecture:'; fi
+          python tools/dev.py python - <<'PY'
+          import platform, numpy, rustynumpy
+          for m in (numpy, rustynumpy):
+              print("BUILD", platform.python_version(), platform.platform(), m.__version__, m.__file__,getattr(m,"__build_info__", None))
+              print("ACTIVE", [k for k,v in m._core._multiarray_umath.__cpu_features__.items() if v])
+          assert numpy.__version__ == "2.5.3"
+          PY
+      - name: Run every statement in the benchmark suite three times
+        env:
+          VECLIB_MAXIMUM_THREADS: "1"
+          MKL_NUM_THREADS: "1"
+          NUMEXPR_NUM_THREADS: "1"
+          PYTHONHASHSEED: "0"
+        run: |
+          mkdir -p build
+          for i in 1 2 3; do
+            python tools/dev.py python tools/benchmark.py --json "build/timing-$i.json" --slower-than 1.75 --sort
+          done
+          python - <<'PY'
+          import json, statistics
+          from pathlib import Path
+          runs = [json.loads(p.read_text()) for p in sorted(Path('build').glob('timing-*.json'))]
+          assert len(runs)==3
+          rows = []
+          for tests in zip(*runs, strict=True):
+              group, _, statement, dtype, _, _ = tests[0]
+              assert all((r[0], r[2], r[3])==(group,statement,dtype) for r in tests)
+              rows.append((group, statement, dtype, statistics.median([r[1] for r in tests]), [r[1] for r in tests]))
+          for group in ["overall"] + list(dict.fromkeys(r[0] for r in rows)):
+              items = [r for r in rows if group=='overall' or r[0]==group]
+              ratios = [r[3] for r in items]
+              typical = statistics.geometric_mean(ratios)
+              spread = [statistics.geometric_mean(r[4][i] for r in items) for i in range(3)]
+              print("BENCH",json.dumps(dict(group=group,count=len(items),speed=1/typical,ratio=typical,wins=sum(r<1 for r in ratios),runs=spread)))
+          ranked = sorted(rows, key=lambda row:row[3])
+          for row in ranked[:8]+ranked[-8:]: print("SAMPLE", json.dumps(row))
+          PY
+      - name: Keep the raw timings for review
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-build-timings
+          path: code/build/timing-*.json
+          retention-days: 2
+          if-no-files-found: error
+
+      - name: Compare the two optimized packages with the normal test driver
+        run: |
+          python tests/differential/simd.py record build/simd-wheel.json
+          python tools/dev.py python tests/differential/simd.py record build/simd-port.json --package rustynumpy
+          python tests/differential/simd.py compare build/simd-wheel.json build/simd-port.json
+      - name: Verify release-mode vector operations on additional inputs
+        run: |
+          cat > "$RUNNER_TEMP/verify.py" <<'PY'
+          import importlib.util
+          import os, random, sys
+          from pathlib import Path
+          from types import SimpleNamespace
+          spec = importlib.util.spec_from_file_location('direct', 'tests/differential/simd.py')
+          d = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(d)
+          port = sys.argv[1] == 'port'
+          root = Path(os.environ['RUNNER_TEMP'])
+          for salt in (10, 20, 30, 40):
+              d.random = SimpleNamespace(Random=lambda n: random.Random(n+salt))
+              expected, actual = (root/f"{p}-{salt}.json" for p in ("wheel","port"))
+              if sys.argv[1] == "check":
+                  d.compare(expected,actual)
+              else:
+                  d.record(actual if port else expected, "rustynumpy" if port else "numpy")
+          PY
+          python "$RUNNER_TEMP/verify.py" wheel
+          python tools/dev.py python "$RUNNER_TEMP/verify.py" port
+          python "$RUNNER_TEMP/verify.py" check

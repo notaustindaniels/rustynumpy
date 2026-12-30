@@ -6,6 +6,9 @@ Run from the checkout after building the port as numpy.
     PYTHONPATH=build/port python tests/differential/simd.py record build/port.json
     python tests/differential/simd.py compare build/wheel.json build/port.json
 
+For the side-by-side build, run the second command with the installed
+rustynumpy wheel or through tools/dev.py and use --package rustynumpy.
+
 Each record captures the vector tag and exact lane bits, the destination of
 a store, or the returned scalar. Check exception flags before reading out
 the result, since conversion to Python can itself set flags.
@@ -16,11 +19,10 @@ import json
 import math
 import platform
 import random
+import struct
 from collections import Counter
+from importlib import import_module
 from pathlib import Path
-
-import numpy as np
-from numpy._core import _simd
 
 
 def snapshot(t, v):
@@ -32,11 +34,12 @@ def snapshot(t, v):
     if isinstance(v, (tuple, list)):
         return [snapshot(t, x) for x in v]
     if isinstance(v, float):
-        return v.hex()
+        # float.hex() loses the sign and payload of NaNs.
+        return struct.pack(">d", v).hex()
     return v
 
 
-def exercise(name, t, out, iteration):
+def exercise(_simd, name, t, out, iteration):
     rng = random.Random(31 + iteration)
     seen = set()
 
@@ -240,7 +243,9 @@ def compare(left, right):
         raise SystemExit(1)
 
 
-def record(path):
+def record(path, package):
+    np = import_module(package)
+    _simd = import_module(f"{package}._core._simd")
     cases = []
     targets = {}
     for key, t in _simd.targets.items():
@@ -260,7 +265,7 @@ def record(path):
                 attributes[name] = value
         targets[key] = [t.vector_type.__name__, t.vector_type.__basicsize__, attributes]
         for iteration in range(6):
-            exercise(key, t, cases, iteration)
+            exercise(_simd, key, t, cases, iteration)
     assert cases and np.__version__ == "2.5.3"
     data = {"port": hasattr(np, "__rustynumpy_version__"), "targets": targets, "calls": cases}
     print("Recorded", len(cases), "calls with", np.__file__)
@@ -272,12 +277,13 @@ def main():
     commands = parser.add_subparsers(required=True, dest="action")
     capture = commands.add_parser("record")
     capture.add_argument("output", type=Path)
+    capture.add_argument("--package", choices=("numpy", "rustynumpy"), default="numpy")
     check = commands.add_parser("compare")
     check.add_argument("wheel", type=Path)
     check.add_argument("port", type=Path)
     args = parser.parse_args()
     if args.action == "record":
-        record(args.output)
+        record(args.output, args.package)
     else:
         compare(args.wheel, args.port)
 
