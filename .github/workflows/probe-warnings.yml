@@ -1,0 +1,53 @@
+name: Check when NumPy reads feature masks
+on:
+  push:
+    branches: [capi/verification]
+    paths: [.github/workflows/probe-warnings.yml]
+permissions:
+  contents: read
+jobs:
+  check:
+    name: later-opts-130
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+        working-directory: code
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      PYTHONUNBUFFERED: "1"
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: fabc1967a1fa527fcd520741508bdd0e34e65d72
+          persist-credentials: false
+          path: code
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Inspect reference and source
+        run: |
+          python -m pip install numpy==2.5.3
+          python -I - <<'PY'
+          import sys,subprocess
+          for before, change in [('BAD',None),(None,'BAD'),(None,'X86_V3'),(None,'X86_V4'),(None,'AVX512_ICL'),(None,'SSE2'),("X86_V3",""),(None,None)]:
+              script=f"""
+          import os, warnings, importlib, sys
+          warnings.simplefilter('always', ImportWarning)
+          if {before!r}:os.environ['NPY_DISABLE_CPU_FEATURES']={before!r}
+          with warnings.catch_warnings(record=True) as w:
+              import numpy as np
+              print("PRE",{before!r},{change!r},len(w),np._core._multiarray_umath.__cpu_dispatch__,[i for i in sys.modules if i.endswith(('_simd','_umath_tests'))])
+              if {change!r} is not None:os.environ['NPY_DISABLE_CPU_FEATURES']=str({change!r})
+              for mod in ['_simd','_umath_tests','_multiarray_tests']:
+                  w.clear()
+                  try:
+                      m=importlib.import_module('numpy._core.'+mod)
+                      print("OPEN",mod,len(w),[(k,t!=None) for k,t in m.targets.items()] if mod=='_simd' else m.test_dispatch() if mod=='_umath_tests' else '')
+                  except Exception as e:print('FAIL',mod,len(w),str(e))
+          """
+              subprocess.run([sys.executable,"-I","-c",script],check=True)
+          PY
