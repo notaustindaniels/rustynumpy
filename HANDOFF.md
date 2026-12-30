@@ -31,7 +31,11 @@ independent checks on `capi/verification` separate.
 
 ## NumPy 2.5.3 parity work
 
-On `compat/numpy-2.5.3`, starting from `22966067`. The
+The changes on `compat/numpy-2.5.3` started from `22966067`.
+All seven dtype cases and 2,148 SIMD cases pass. The [Linux](https://github.com/notaustindaniels/rustynumpy/actions/runs/52756696478)
+and [other platform](https://github.com/notaustindaniels/rustynumpy/actions/runs/52761777342)
+comparisons found zero lost NumPy passes. Read [the current results](#what-is-done)
+for the remaining differences. The
 [initial run](https://github.com/notaustindaniels/rustynumpy/actions/runs/52712859564)
 found six failures and an unhandled thread exception in the two dtype files.
 Use `-W error::pytest.PytestUnhandledThreadExceptionWarning` when checking
@@ -200,9 +204,9 @@ CPU mask disabled that target. The private module in both packages
 exposed only X86_V3 and the baseline. The [source audit](https://github.com/notaustindaniels/rustynumpy/actions/runs/52752311525)
 found no edits to the generated Python tree or existing test files.
 
-[Both full Linux x86-64 suites passed](#what-is-done) at `95a7f35`.
-Check the [remaining platforms](https://github.com/notaustindaniels/rustynumpy/actions/runs/52756681853),
-the installed PyPI wheels, the package builds and the strict replay.
+[Full NumPy checks](#what-is-done) at `95a7f35` retained all passes
+on four platforms. Recheck the installed PyPI wheels, package builds
+and strict replay with this code.
 
 ## What is done
 
@@ -355,15 +359,26 @@ All 48,223 cases that passed on both `d63aedc` and the wheel also
 passed here. See [the three-way check](#how-to-work-on-it) for the nine
 older passes that changed to match NumPy.
 
-The [other systems job](https://github.com/notaustindaniels/rustynumpy/actions/runs/52532698286)
-passed on Apple Silicon, Windows and Arm64 Linux.
-The [cross-platform check](https://github.com/notaustindaniels/rustynumpy/actions/runs/52539165975)
-kept every pass shared by the previous port and the wheel on all
-three runners. The [Windows comparison across hosts](https://github.com/notaustindaniels/rustynumpy/actions/runs/52539664871)
-found four CPU selection tests that changed outcome from the
-AVX-512 host to the AVX2 host. Three skips became passes and one
-pass became a skip. The pre-C-interface build made exactly the
-same four changes. NumPy skipped these four tests on both hosts.
+**Other systems.** The [five jobs](https://github.com/notaustindaniels/rustynumpy/actions/runs/52756681853)
+passed at the same revision. The [independent comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52761777342)
+checked every test ID across all 179 files on each host. It also
+confirmed that both SIMD and both dtype files matched exactly,
+including skips and expected failures. The other two jobs built and
+imported the package on CPython 3.12 and 3.14.
+
+| CPython 3.13 host | Ordinary passes retained | XPASS retained | Other outcomes that passed here |
+| --- | ---: | ---: | --- |
+| Linux Arm64 | 48,526 of 48,526 | 1,536 of 1,536 | 1 skip |
+| Apple Silicon | 49,172 of 49,172 | 2 of 2 | 2 skips, 12 XFAIL |
+| Windows x86-64 | 49,752 of 49,752 | 2 of 2 | 4 skips, 1 failure |
+
+NumPy skipped `test_xerbla_override` on both Arm hosts. Its macOS
+BLAS also skipped `test_dot_errstate[float64]`. Twelve `divmod`,
+`fmod` and remainder cases marked as expected failures for the
+invalid warning passed here. On Windows the Rust engine has more
+optional CPU targets. Four more CPU selection tests ran and passed.
+NumPy failed `test_exp2` because the expected `FloatingPointError`
+was absent. The port raised it. Keep these differences visible.
 
 **Built packages.** The [package job](https://github.com/notaustindaniels/rustynumpy/actions/runs/52539131923)
 built and checked twelve wheels, the Python source archive and ten

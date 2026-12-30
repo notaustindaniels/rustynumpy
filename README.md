@@ -27,22 +27,25 @@ a = np.arange(12).reshape(3, 4)
 np.linalg.svd(a @ a.T)
 ```
 
-Both builds retained every NumPy 2.5.3 pass on Linux x86-64.
-The [per-file report](docs/COMPATIBILITY.md) covers the side-by-side
-build. Each [comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52756696478)
-used the upstream wheel on the same machine as the port.
+The port retained every ordinary and unexpected pass from NumPy 2.5.3
+on all four platforms. The [Linux x86-64](https://github.com/notaustindaniels/rustynumpy/actions/runs/52756696478)
+and [other platform](https://github.com/notaustindaniels/rustynumpy/actions/runs/52761777342)
+comparisons used the upstream wheel on the same runner as the port.
+The [per-file report](docs/COMPATIBILITY.md) covers the first row.
 
-| Python package | Ordinary passes retained | SIMD passes included |
-| --- | ---: | ---: |
-| [`rustynumpy`](https://github.com/notaustindaniels/rustynumpy/actions/runs/52754011772/job/163277825797) | 51,475 of 51,475 | 2,148 |
-| [`numpy`](https://github.com/notaustindaniels/rustynumpy/actions/runs/52754011772/job/163277825694) | 51,475 of 51,475 | 2,148 |
+| Platform | Package | Ordinary passes retained | SIMD passes included |
+| --- | --- | ---: | ---: |
+| Linux x86-64 | [`rustynumpy`](https://github.com/notaustindaniels/rustynumpy/actions/runs/52754011772/job/163277825797) | 51,475 of 51,475 | 2,148 |
+| Linux x86-64 | [`numpy`](https://github.com/notaustindaniels/rustynumpy/actions/runs/52754011772/job/163277825694) | 51,475 of 51,475 | 2,148 |
+| Linux Arm64 | [`rustynumpy`](https://github.com/notaustindaniels/rustynumpy/actions/runs/52756681853/job/163286821049) | 48,526 of 48,526 | 739 |
+| Apple Silicon | [`rustynumpy`](https://github.com/notaustindaniels/rustynumpy/actions/runs/52756681853/job/163286821651) | 49,172 of 49,172 | 739 |
+| Windows x86-64 | [`rustynumpy`](https://github.com/notaustindaniels/rustynumpy/actions/runs/52756681853/job/163286821493) | 49,752 of 49,752 | 1,444 |
 
-Each build also retained both unexpected passes. The ordinary passes
-include all 971 f2py tests that passed on NumPy. The [comparison by test ID](https://github.com/notaustindaniels/rustynumpy/actions/runs/52756850792)
-confirmed seven new dtype passes and 2,148 new SIMD passes. Three
-other tests need a CPU with an unavailable feature. Both implementations
-skipped them on these runners. The port also passed `test_xerbla_override`,
-which NumPy skipped because its LAPACK error handler was not linked in.
+The [comparison by test ID](https://github.com/notaustindaniels/rustynumpy/actions/runs/52756850792)
+confirmed seven new dtype passes and 2,148 new SIMD passes on Linux
+x86-64. Both package names also retained all 971 f2py passes.
+The available CPU targets affect how many tests run. Some cases
+the upstream wheel skipped or failed [passed on the port](HANDOFF.md#what-is-done).
 
 Passing these tests still leaves [known differences](docs/DEVIATIONS.md)
 and [byte-level differences in recorded calls](docs/REPLAY.md#current-replay).
