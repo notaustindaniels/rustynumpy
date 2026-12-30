@@ -249,6 +249,15 @@ the same signal timeout. The 39 ordinary failures were shared.
 A [rounded parameter](docs/DOWNSTREAM.md#rounding-in-a-test-name)
 in one Linux SciPy test name affected neither result.
 
+**Repeatability on one Mac.** The [48 sessions](docs/DOWNSTREAM.md#repeating-the-two-macos-cases)
+used two NumPy installations plus `22966067` and `95a7f35`. Each
+had three unexpected passes and one 20-second timeout on the native
+`show` test. The two NumPy copies disagreed twice on the standard
+floating-point SciPy filter. Both Rust revisions passed it four times.
+The strict comparison failed. An [independent check](https://github.com/notaustindaniels/rustynumpy/actions/runs/52796245556)
+confirmed every outcome. Keep the component and installation results
+separate and preserve timeouts and changes in both directions.
+
 **Earlier clean installations.** At [`bdbbbbee`](https://github.com/notaustindaniels/rustynumpy/tree/bdbbbbee)
 the port installed as `numpy` ran the original PyPI wheels of
 SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2. The [standard](https://github.com/notaustindaniels/rustynumpy/actions/runs/52515322415)

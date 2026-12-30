@@ -63,6 +63,39 @@ Linux outcomes agreed. The extended Linux x86-64 SciPy job had
 [one rounded parameter in a test ID](#rounding-in-a-test-name).
 Both implementations passed it.
 
+### Repeating the two macOS cases
+
+On [one hosted Mac](https://github.com/notaustindaniels/rustynumpy/actions/runs/52787718632)
+we installed the same NumPy 2.5.3 wheel twice, the Rust build before
+these changes (`22966067`) and the build with SIMD (`95a7f35`).
+Each installation ran first, second, third and fourth once. The
+[recorded results](https://github.com/notaustindaniels/rustynumpy/actions/runs/52796245556)
+include all 166 tests of the matplotlib interactive backend file
+and all 15,907 tests in `scipy.signal` with each dependency profile.
+
+The table counts XPASS / XFAIL in the four runs per installation.
+
+| Test | NumPy A | NumPy B | Earlier Rust | Rust with SIMD |
+| --- | ---: | ---: | ---: | ---: |
+| Native matplotlib `show` | 3 / 1 | 3 / 1 | 3 / 1 | 3 / 1 |
+| SciPy integer filter, standard | 4 / 0 | 4 / 0 | 4 / 0 | 4 / 0 |
+| SciPy floating-point filter, standard | 2 / 2 | 2 / 2 | 4 / 0 | 4 / 0 |
+| SciPy integer filter, optional engines | 4 / 0 | 4 / 0 | 4 / 0 | 4 / 0 |
+| SciPy floating-point filter, optional engines | 4 / 0 | 4 / 0 | 4 / 0 | 4 / 0 |
+
+Each `show` failure was a 20-second timeout. The two NumPy copies
+disagreed on the standard floating-point filter in two of the four
+rounds. All other outcomes were stable, including `pause` and
+15,893 ordinary SciPy passes per session. The control failed its
+strict comparison. The [audit](https://github.com/notaustindaniels/rustynumpy/actions/runs/52796245556)
+checked all 48 journals against the test reports, wheel identities,
+run order and timeout logs.
+
+Both issues occurred with NumPy alone. These trials found no drop in
+pass counts between the two Rust revisions. They do not remove the
+four differences from the full package comparisons. See the [filter
+bounds and signal traces](#additional-hosted-mac-comparisons).
+
 ### Clean installations before the dtype and SIMD changes
 
 The Rust implementation at [`bdbbbbee`](https://github.com/notaustindaniels/rustynumpy/tree/bdbbbbee)
