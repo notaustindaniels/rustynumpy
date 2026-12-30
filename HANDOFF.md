@@ -220,8 +220,9 @@ three `ldexp` signatures use `q` for the 64-bit exponent where macOS
 uses `l`. Both platforms report 650 signatures.
 
 [Full NumPy checks](#what-is-done) at `95a7f35` retained all passes
-on four platforms. The built packages passed their checks. Recheck
-the other Python versions and the strict replay with this code.
+on four platforms. The built packages passed their checks. The
+[strict replay](docs/REPLAY.md#current-replay) retained the known
+differences. Repeat the consumer checks with Python 3.12 and 3.14.
 
 ## What is done
 
@@ -442,15 +443,16 @@ three Unix platforms with CPython 3.13. An [independent check](https://github.co
 verified the package hashes, installed files and native results.
 
 **Recorded calls.** All 147 drivers ran on the port and on the
-NumPy 2.5.3 wheel [on one Intel Xeon 6975P-C](https://github.com/notaustindaniels/rustynumpy/actions/runs/52738211620).
+NumPy 2.5.3 wheel [on one Intel Xeon 6975P-C](https://github.com/notaustindaniels/rustynumpy/actions/runs/52796226312).
 The [strict replay](docs/REPLAY.md#current-replay) found differences
 in 5,976 ordinary calls and 6,305 kernel results on the port. On this
 CPU NumPy differed from the recordings in 243 ordinary calls. Keep
 the byte-level checks separate from the NumPy pass counts.
-The [comparison of all 310 files](https://github.com/notaustindaniels/rustynumpy/actions/runs/52740619624)
-found 12,038 differences against the live wheel. The port still differed
-from the recordings on 12,281 of 855,978 inputs, the same set as before.
-The only change to matched port results was the [size of buffered iterator
+The [comparison of all 310 files](https://github.com/notaustindaniels/rustynumpy/actions/runs/52799317405)
+found 12,038 differences against the live wheel and 12,281 against
+the 855,978 recordings. All paired port results at `7099575` matched
+the earlier SIMD build at `3b7838a`. Relative to the port before the
+dtype changes, the only difference was the [size of buffered iterator
 state](https://github.com/notaustindaniels/rustynumpy/actions/runs/52741380627)
 in 615 debug transcripts. It grew from 528 to 560 bytes. Keep the actual
 sizes in the comparison.
