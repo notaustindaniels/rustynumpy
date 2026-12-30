@@ -7,8 +7,8 @@ permissions:
   contents: read
 jobs:
   check:
-    name: simd-payload-arm-127
-    runs-on: ubuntu-24.04-arm
+    name: simd-payload-mac-127
+    runs-on: macos-latest
     timeout-minutes: 35
     defaults:
       run:
