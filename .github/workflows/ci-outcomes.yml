@@ -8,7 +8,7 @@ permissions:
   actions: read
 jobs:
   check:
-    name: paired-side-127
+    name: paired-all-127
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     defaults:
@@ -34,7 +34,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p build
-          gh run download 52734901825 --repo "$GITHUB_REPOSITORY" -D build -n numpy-reference -n numpy-outcomes
+          gh run download 52734901825 --repo "$GITHUB_REPOSITORY" -D build -n numpy-reference -n numpy-outcomes -n native-suite
           find build -type f -name '*.json*'
       - name: Verify each test ID and regenerate the compatibility report
         run: |
@@ -47,7 +47,7 @@ jobs:
               ("native","native-reference.json.xz","native-outcomes.json"),
               ("side","reference.json.xz","numpy-tests.json"),
           ]:
-              if "side" not in ("both",kind): continue
+              if "both" not in ("both",kind): continue
               a,b = (next(Path("build").rglob(name)) for name in (ref,port))
               pair = ["--baseline",str(a),"--outcomes",str(b)]
               out = Path("build") / (kind+".md")
@@ -63,6 +63,10 @@ jobs:
                       x,y=first.outcome(file,row),second.outcome(file,row)
                       if x.kind!=y.kind: changes.append((file,row,x.kind,y.kind))
               print("CHANGES",kind,len(changes),json.dumps(sorted(changes)[:12]))
+              for file,row,one,two in sorted(changes)[:20]:
+                  print("REASON",kind,json.dumps([file,row,one,str(first.outcome(file,row).message)[:260],two,str(second.outcome(file,row).message)[:260]]))
+              print("TARGETS",kind,first.about.get('simd targets'),second.about.get('simd targets'))
+              assert first.about.get("simd targets")==second.about.get("simd targets")
               for line in out.open(): print("REPORT126",kind,json.dumps(line))
               subprocess.run([sys.executable,"tools/numpy_tests.py","compare","--preserve-passes",*pair],check=True)
           PY
