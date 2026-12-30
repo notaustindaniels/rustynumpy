@@ -1,0 +1,42 @@
+name: Library documentation
+on:
+  push:
+    branches: [capi/verification]
+    paths: [.github/workflows/compat-docs.yml]
+permissions:
+  contents: read
+jobs:
+  check:
+    name: numpy-vec-docs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+        working-directory: code
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      PYTHONUNBUFFERED: "1"
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ce071153b4a4e672a837a32784a46803a3282d64
+          persist-credentials: false
+          path: code
+      - name: Inspect reference and source
+        run: |
+          python - <<'PY'
+          import json, urllib.request
+          payload = {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"resolve-library-id","arguments":{"libraryName":"NumPy","query":"NumPy 2.5.3 CPU SIMD dispatch, targets, universal intrinsics and the private numpy._core._simd module"}}}
+          h = {'Accept':'application/json, text/event-stream','Content-Type':'application/json'}
+          req = urllib.request.Request('https://mcp.context7.com/mcp', data=json.dumps(payload).encode(), headers=h)
+          with urllib.request.urlopen(req,timeout=30) as reply:
+              body = reply.read().decode()
+          data = json.loads(body[body.index('{'):])
+          if 'error' in data:
+              raise ValueError(data['error'])
+          for block in data["result"]["content"]:
+              print("CTX7",json.dumps(block.get("text", "")))
+          PY
