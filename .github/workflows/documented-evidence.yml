@@ -1,0 +1,137 @@
+name: Check the raw outcomes and timings against every source revision
+on:
+  push:
+    branches: [capi/verification]
+    paths: [.github/workflows/documented-evidence.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  check:
+    name: evidence-313-136
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+        working-directory: code
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      PYTHONUNBUFFERED: "1"
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: 7562fafea19b0b15849d3c42bc768cf42301e97d
+          persist-credentials: false
+          path: code
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Verify that compared revisions have the same code and test sources
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python -u - <<'PY'
+          import os,subprocess,ast,json,re,math,base64
+          from collections import Counter,defaultdict
+          from pathlib import Path
+          def gh(path):
+              return subprocess.check_output(["gh","api","--allow-escape-sequences","repos/"+os.environ["GITHUB_REPOSITORY"]+"/"+path])
+          def read(path): return json.loads(gh(path))
+          def log(j):
+              return [s.split(" ",1)[1].rstrip() for s in gh("actions/jobs/"+str(j)+"/logs").decode(errors="replace").splitlines() if " " in s]
+          def git(*args):return subprocess.check_output(["git",*args],text=True).strip()
+          ready="95a7f3509f082b484fd7fe8c906f91a93b77a6ad"
+          base="22966067eb318463a2bb3412ef93f4ef5d48e619"
+          known=set()
+          def same(sha):
+              if sha not in known:
+                  git("fetch","--no-tags","--depth=1","origin",sha)
+                  git("diff","--quiet",sha,"HEAD","--",".",":!*.md")
+                  known.add(sha)
+          same(ready)
+          git("fetch","--no-tags","--depth=1","origin",base)
+          git("diff","--check",base,"HEAD")
+          git("diff","--quiet",base,"HEAD","--","python",".github/workflows/release.yml","tools/downstream_tests.py","tools/benchmark.py","tools/replay_golden.py")
+          untouched=git("diff","--name-only","--diff-filter=MDTRC",base,"HEAD","--","tests/","tools/tests/")
+          assert not untouched,untouched
+          print("SOURCE No edits to generated modules, existing test files or the benchmark, replay or downstream test runner.")
+          main_runs={"both":52754011772,"others":52756681853,"wheels":52761762569,"installed":52767927330,"extended":52776475994,"replay":52796226312}
+          for name,id in main_runs.items():
+              meta=read("actions/runs/"+str(id))
+              assert meta["head_branch"]=="compat/numpy-2.5.3" and meta["status"]=="completed"
+              same(meta["head_sha"])
+              print("SOURCE",name,id,meta["head_sha"],meta["conclusion"])
+              if name in ("both","others","wheels"):assert meta["conclusion"]=="success"
+          scripts={"standard":[52767927330,163354231801,52776494784],"extended":[52776475994,163392668748,52787732230]}
+          docs=Path("docs/DOWNSTREAM.md").read_text()
+          handoff=Path("HANDOFF.md").read_text()
+          readme=Path("README.md").read_text()
+          aggregates=[Counter(),Counter()]
+          retained=lost=gained=delta=alias=0
+          unique=set()
+          for label,(run,check,report) in scripts.items():
+              measure=read("actions/runs/"+str(run))
+              assert measure["status"]=="completed"
+              if measure["head_branch"]=="capi/verification":
+                  requested=read("contents/"+measure["path"]+"?ref="+measure["head_sha"])
+                  code=base64.b64decode(requested["content"]).decode()
+                  assert code.count(ready)==2 and "max-parallel: 1" in code
+              else:same(measure["head_sha"])
+              checkmeta=read("actions/runs/"+str(report))
+              script=read("contents/"+checkmeta["path"]+"?ref="+checkmeta["head_sha"])
+              text=base64.b64decode(script["content"]).decode()
+              assert "gh run download "+str(run)+" " in text
+              records=log(check)
+              assert len([z for z in records if z.startswith("SUMMARY ")])==1,label
+              stats={s.split(" ")[1]:json.loads(s.split(" ",2)[2]) for s in records if s.startswith("STATS ")}
+              assert len(stats)==9
+              pairs=[z.split(" ",4)[1:] for z in records if z.startswith("CHANGE ")]
+              assert len(pairs)==sum(v[3] for v in stats.values())
+              assert all(a==b for _,a,b,_,_ in stats.values() if a.get("xpassed")==b.get("xpassed") and a.get("xfailed")==b.get("xfailed"))
+              for suite,(count,a,b,d,ids) in stats.items():
+                  assert a["passed"]==b["passed"] and a.get("failed")==b.get("failed") and a.get("skipped")==b.get("skipped")
+                  assert sum(a.values())==sum(b.values())==count
+                  if suite.startswith("installed-ubuntu") or suite.endswith("pandas"): assert not d
+                  assert all(k in ("passed","xpassed","xfailed","failed","skipped") for k in a.keys()|b.keys())
+                  for t,val in zip(aggregates,[a,b]): t.update(val)
+                  alias+=ids
+                  total_lost=sum(act=="xpassed" for name,act,got,case in pairs if name==suite)
+                  retained+=a.get("xpassed",0)-total_lost
+              for suite,a,b,case in pairs:
+                  delta+=1
+                  print("DIFF",label,suite,a,b,case)
+                  unique.add(case)
+                  assert {a,b}=={"xpassed","xfailed"}
+                  assert "test_sepfir2d_strided_3[" in case or "test_other_signal_before_sigint[show-" in case
+                  lost+=a=="xpassed"
+                  gained+=b=="xpassed"
+              print("PROFILE",label,run,report,sum(v[0] for v in stats.values()),sum(v[1]['passed'] for v in stats.values()),len(pairs))
+              if True: assert str(run) in docs and str(report) in docs
+          a,b=aggregates
+          n=sum(a.values())
+          assert n==sum(b.values())
+          assert retained+lost==a["xpassed"] and retained+gained==b["xpassed"]
+          print("TOTAL",n,"matched",n-delta,"ordinary",a["passed"],"unexpected retained",retained,"of",a["xpassed"],"lost",lost,"gained",gained,"known changes",len(unique),"rounded IDs",alias)
+          print("NUMPY",dict(a))
+          print("PORT",dict(b))
+          if True:
+              for s in [readme,handoff,docs]:
+                  for value in [n,a["passed"]]:
+                      assert f"{value:,}" in s,value
+          table=[s.split() for s in log(163325021956) if s.startswith("TABLE ")]
+          names=["ubuntu-24.04","ubuntu-24.04-arm","macos-latest","windows-latest"]
+          categories="all overhead ufuncs reductions indexing manipulation sorting linalg fft random others".split()
+          assert len(table)==44
+          rows=[r for r in readme.split("### Speed")[1].split("## For Rust")[0].splitlines() if r.startswith("| ")][2:]
+          assert len(rows)==12
+          for k,r in zip(categories,rows):
+              scores=[next(v for v in table if v[1]==h and v[2]==k) for h in names]
+              cells=[v.strip().strip("*") for v in r.strip("|").split("|")]
+              assert all(int(cells[1])==int(v[3]) for v in scores)
+              assert all(abs(float(v[4])-float(c.rstrip("×")))<=(0.000501 if k=="all" else 0.005001) for v,c in zip(scores,cells[2:],strict=True)),(scores,cells)
+          assert [v.strip() for v in rows[-1].strip("|").split("|")][2:]==[next(v[5] for v in table if v[1]==h and v[2]=="all") for h in names]
+          print("SPEED Checked the counts and all 44 speed ratios against the independent calculation.")
+          PY
