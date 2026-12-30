@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   check:
-    name: opaque-record-2
+    name: deep-descriptors
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     defaults:
@@ -22,7 +22,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: 22966067eb318463a2bb3412ef93f4ef5d48e619
+          ref: eee317f5c17ddff3b84b3caa15d02b8e630548aa
           persist-credentials: false
           path: code
       - uses: actions/setup-python@v6
@@ -36,7 +36,7 @@ jobs:
             candidate
       - name: Apply only the proposed changes for this run
         run: |
-          for f in crates/rustynumpy-core/src/dtype/mod.rs crates/rustynumpy-python/src/descr/construct.rs crates/rustynumpy-python/src/scalar/api.rs tests/memory/programs/dtypes/41_opaque_object_record.py; do
+          for f in crates/rustynumpy-core/src/dtype/mod.rs crates/rustynumpy-python/src/descr/construct.rs crates/rustynumpy-python/src/descr/mod.rs crates/rustynumpy-python/src/descr/methods.rs crates/rustynumpy-core/src/dtype/castinfo.rs crates/rustynumpy-core/src/dtype/repr.rs crates/rustynumpy-core/src/dtype/user.rs crates/rustynumpy-core/src/dtype/promote.rs crates/rustynumpy-core/src/transfer/void.rs crates/rustynumpy-python/src/textreading.rs crates/rustynumpy-core/src/refs.rs crates/rustynumpy-core/src/transfer/swap.rs tests/memory/programs/dtypes/42_subarray_chain.py; do
             mkdir -p "$(dirname "$f")"
             cp "../trial/candidate/$f" "$f"
           done
@@ -47,7 +47,7 @@ jobs:
           cargo fmt --all
           python - <<'PY'
           import difflib, json, pathlib
-          for path in ["crates/rustynumpy-core/src/dtype/mod.rs","crates/rustynumpy-python/src/descr/construct.rs","crates/rustynumpy-python/src/scalar/api.rs"]:
+          for path in ["crates/rustynumpy-core/src/dtype/mod.rs","crates/rustynumpy-python/src/descr/construct.rs","crates/rustynumpy-python/src/descr/mod.rs","crates/rustynumpy-python/src/descr/methods.rs","crates/rustynumpy-core/src/dtype/castinfo.rs","crates/rustynumpy-core/src/dtype/repr.rs","crates/rustynumpy-core/src/dtype/user.rs","crates/rustynumpy-core/src/dtype/promote.rs","crates/rustynumpy-core/src/transfer/void.rs","crates/rustynumpy-python/src/textreading.rs","crates/rustynumpy-core/src/refs.rs","crates/rustynumpy-core/src/transfer/swap.rs"]:
               a = (pathlib.Path('../trial/candidate') / path).read_text().splitlines(True)
               b = pathlib.Path(path).read_text().splitlines(True)
               if a != b:
@@ -63,13 +63,19 @@ jobs:
           python tools/vendor_numpy.py --package numpy --output build/port/numpy
           python tools/dev.py build --features as-numpy --package-dir build/port/numpy
           python tools/numpy_tests.py prepare --package numpy --directory build/port/numpy
-      - name: Check raw record bytes, metadata, copies and the original test
+      - name: Check the descriptor chain and unmodified dtype tests
         run: |
           export PYTHONPATH="$PWD/build/port"
           python -c 'import numpy; assert numpy.__rustynumpy_version__'
-          sed 's/import rustynumpy as np/import numpy as np/' tests/memory/programs/dtypes/41_opaque_object_record.py | python -X dev -
-          python -m pytest --tb=short -q build/port/numpy/_core/tests/test_dtype.py::TestRecord
-      - name: Check Rust ownership and nesting
-        run: cargo test -p rustynumpy-core --lib 'dtype::'
+          python -X dev - <<'PY'
+          import numpy, sys, runpy
+          sys.modules['rustynumpy'] = numpy
+          runpy.run_path('tests/memory/programs/dtypes/42_subarray_chain.py')
+          PY
+          python -m pytest -W error::pytest.PytestUnhandledThreadExceptionWarning --tb=short -q build/port/numpy/_core/tests/test_dtype.py
+      - name: Rust dtype and transfer tests
+        if: ${{ !cancelled() }}
+        run: cargo test -p rustynumpy-core --lib
       - name: Lint
+        if: ${{ !cancelled() }}
         run: cargo clippy -p rustynumpy-python --features as-numpy -- --deny warnings

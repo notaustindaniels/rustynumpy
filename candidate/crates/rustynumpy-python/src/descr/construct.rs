@@ -400,7 +400,7 @@ fn from_tuple<'py>(tuple: &Bound<'py, PyTuple>, align: bool) -> PyResult<Descr<'
     }
     Ok(PyDescr::from_dtype(
         py,
-        &DType::block(dtype.clone(), &shape).or_raise()?,
+        &DType::block_descriptor(dtype.clone(), &shape).or_raise()?,
     ))
 }
 
@@ -434,7 +434,10 @@ fn from_inherit_tuple<'py>(base: &Descr<'py>, value: &Obj<'py>) -> PyResult<Opti
     {
         // (np.record, object) inherits the size and flags, but has no
         // object field. Its elements are opaque bytes, even when nonempty.
-        dtype.sized_from_tuple(other.itemsize()).or_raise()?.with_flags(other.flags())
+        dtype
+            .sized_from_tuple(other.itemsize())
+            .or_raise()?
+            .with_flags(other.flags())
     } else {
         dtype.with_fields_of(other).or_raise()?
     };
