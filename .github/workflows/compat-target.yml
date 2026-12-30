@@ -7,8 +7,8 @@ permissions:
   contents: read
 jobs:
   check:
-    name: packed-storage
-    runs-on: ubuntu-24.04
+    name: simd-registers
+    runs-on: ubuntu-latest
     timeout-minutes: 35
     defaults:
       run:
@@ -22,7 +22,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: 72b14f4359b816018de7a7e07d398b584fb234ef
+          ref: c342ddf983af1b1b2b2ae30d205bbd0f30835101
           persist-credentials: false
           path: code
       - uses: actions/setup-python@v6
@@ -36,7 +36,7 @@ jobs:
             candidate
       - name: Apply only the proposed changes for this run
         run: |
-          for f in crates/rustynumpy-core/src/vstring.rs crates/rustynumpy-core/src/vstring/element.rs crates/rustynumpy-python/src/capi/strings.rs; do
+          for f in crates/rustynumpy-python/src/cpu_features.rs crates/rustynumpy-python/src/testing/simd.rs crates/rustynumpy-python/src/testing/simd/vector.rs crates/rustynumpy-python/src/testing/simd/methods.rs crates/rustynumpy-python/src/testing/simd/memory.rs crates/rustynumpy-python/src/testing/simd/native.rs; do
             mkdir -p "$(dirname "$f")"
             cp "../trial/candidate/$f" "$f"
           done
@@ -47,7 +47,7 @@ jobs:
           cargo fmt --all
           python - <<'PY'
           import difflib, json, pathlib
-          for path in ["crates/rustynumpy-core/src/vstring.rs","crates/rustynumpy-core/src/vstring/element.rs","crates/rustynumpy-python/src/capi/strings.rs"]:
+          for path in ["crates/rustynumpy-python/src/cpu_features.rs","crates/rustynumpy-python/src/testing/simd.rs","crates/rustynumpy-python/src/testing/simd/vector.rs","crates/rustynumpy-python/src/testing/simd/methods.rs","crates/rustynumpy-python/src/testing/simd/memory.rs","crates/rustynumpy-python/src/testing/simd/native.rs"]:
               a = (pathlib.Path('../trial/candidate') / path).read_text().splitlines(True)
               b = pathlib.Path(path).read_text().splitlines(True)
               if a != b:
@@ -63,158 +63,39 @@ jobs:
           python tools/vendor_numpy.py --package numpy --output build/port/numpy
           python tools/dev.py build --features as-numpy --package-dir build/port/numpy
           python tools/numpy_tests.py prepare --package numpy --directory build/port/numpy
-      - name: Compare the two dtype files on the same host
+      - name: Compare CPU selection and exercise the SIMD module interface
         run: |
-          port=$PWD/build/port
-          wheel=$(python -c 'import numpy,pathlib; print(pathlib.Path(numpy.__file__).resolve().parent.parent)')
-          cd "$RUNNER_TEMP"
-          status=0
-          for pkg in "$wheel" "$port"; do
-            export PYTHONPATH="$pkg"
-            python -c 'import numpy as n; print(n.__file__, n.__version__)'
-            python -m pytest -W error::pytest.PytestUnhandledThreadExceptionWarning --tb=short -q "$pkg"/numpy/_core/tests/test_{dtype,stringdtype}.py || status=$?
-          done
-          exit "$status"
-      - name: Check C API loads, writes and allocator lifetime
-        if: ${{ !cancelled() }}
-        run: PYTHONMALLOC=debug python tests/capi/layout.py build/port
-      - name: Compare mixed string lengths, copies, searches, ordering and resize
-        if: ${{ !cancelled() }}
-        run: |
-          cat > "$RUNNER_TEMP/strings.py" <<'PY'
-          # Cross-check a pair of equal dtypes whose identical offsets hold different data.
-          import copy
-          import gc
-          import json
-          import pickle
-          import random
-          import sys
+          cat > "$RUNNER_TEMP/targets.py" <<'PY'
           import numpy as np
-
-          results = []
-          def record(a):
-              results.append(a.tolist() if isinstance(a, np.ndarray) else a)
-
-          def layout(a):
-              raw = a.tobytes()
-              result = []
-              for pos in range(0, len(raw), a.itemsize):
-                  chunk = raw[pos:pos+a.itemsize]
-                  flags = chunk[-1]
-                  if flags & 0x20:
-                      # Inline data and absolute heap addresses are not offsets.
-                      result.append([flags])
-                  else:
-                      result.append([flags, int.from_bytes(chunk[:8], "little"), int.from_bytes(chunk[8:15], "little")])
-              return result
-
-          s = np.dtypes.StringDType()
-          words = ["", "a", "x"*15, "x"*16, "x"*255, "x"*256, "ä"*7+"y", "ä"*8, "x"*4097]
-          a = np.array(words, dtype=s)
-          record(layout(a))
-          record(layout(a.copy()))
-          for val in ["q"*40, "", "w"*20, "ü", "q"*80]:
-              a[:] = val
-              record(layout(a))
-              record(a)
-          for n in [1, 2, 25, 129, 520]:
-              r = random.Random(n)
-              keys = [f"{i:04d}" + chr(65 + i % 26) * r.choice([0, 1, 12, 63, 255, 256, 1000]) for i in range(n)]
-              r.shuffle(keys)
-              x = np.array(keys, dtype=s)
-              y = np.array([k.swapcase() for k in keys], dtype=s)
-              assert y.dtype is not x.dtype
-              record(x + y)
-              record(np.strings.upper(x[::-1]))
-              record(np.strings.str_len(x))
-              record(np.argsort(x, kind="stable"))
-              record(np.sort(x, kind="quicksort"))
-              record(np.sort(x, kind="stable"))
-              record(np.unique(x))
-              record(np.take(x, np.arange(n)[::-2]))
-              record(np.stack((x, y), axis=1))
-              record(np.searchsorted(np.sort(x), y))
-              record(np.searchsorted(np.sort(x), x))
-              record(np.argmax(x).item())
-              record(np.argmin(x).item())
-              record(np.lexsort((x, y)))
-              record(np.char.add(x, y))
-              record(x.tolist())
-              record(pickle.loads(pickle.dumps(x)))
-              z = x.copy()
-              z[1:] = z[:-1]
-              record(z)
-              z[:] = y[::-1]
-              record(z)
-              z[::-1].sort()
-              record(z)
-              if n > 1:
-                  w = copy.deepcopy(x)
-                  w.resize(n*2, refcheck=False)
-                  w[n:] = y
-                  record(w)
-                  w.resize(n-1, refcheck=False)
-                  record(w)
-              del x, y, z
-              gc.collect()
-          with open(sys.argv[1], 'w') as f:
-              json.dump(results, f, ensure_ascii=False)
-          print('checked',len(results),'string operations')
+          from numpy._core import _simd as api
+          print(np.__file__)
+          for name, t in api.targets.items():
+              assert getattr(api, name) is t
+              if not t:
+                  print("SIMD",name,None)
+                  continue
+              v = t.setall_u32(-1)
+              print("SIMD",name,t.__name__, t.vector_type.__basicsize__, t.vector_type.__flags__, t.simd_width, t.simd, t.simd_fma3, t.simd_bigendian, t.simd_f32, t.simd_f64)
+              print("SIMD",name, v, type(v), t.add_u32, t.add_u32.__module__, t.add_u32.__self__)
+              assert t.add_u32(v,v)[0] == 2**32-2
+              assert t.sub_u32(v,v)[-1] == 0
+              for i in range(-len(v), len(v)):
+                  assert v[i] == 2**32-1
+              for other in [lambda: v[2*len(v)], lambda: t.vector_type(), lambda: t.setall_s8(x=1)]:
+                  try: other()
+                  except (TypeError, IndexError): pass
+                  else: raise AssertionError
           PY
-          python -X dev "$RUNNER_TEMP/strings.py" build/reference.json
-          PYTHONPATH="$PWD/build/port" python -X dev "$RUNNER_TEMP/strings.py" build/result.json
-          python - <<'PY'
-          import json
-          with open('build/reference.json') as f, open('build/result.json') as g:
-              pairs = list(zip(json.load(f), json.load(g), strict=True))
-          diffs = [(i,x,y) for i,(x,y) in enumerate(pairs) if x != y]
-          for i, x, y in diffs[:8]:
-              print('DIFF',i, str(x)[:250], str(y)[:250])
-          print('Unequal', len(diffs),'of',len(pairs))
-          assert not diffs
-          PY
-      - name: Exercise standalone packed values through the wheel ABI
+          python "$RUNNER_TEMP/targets.py" | tee "$RUNNER_TEMP/ref"
+          PYTHONPATH="$PWD/build/port" python -X dev "$RUNNER_TEMP/targets.py" | tee "$RUNNER_TEMP/port"
+          diff <(grep '^SIMD' "$RUNNER_TEMP/ref") <(grep '^SIMD' "$RUNNER_TEMP/port")
+          PYTHONPATH="$PWD/build/port" python -m pytest -q --tb=short build/port/numpy/_core/tests/test_simd_module.py
+      - name: Exercise upstream memory, permutation and construction tests
         if: ${{ !cancelled() }}
         run: |
-          cat > "$RUNNER_TEMP/packed.py" <<'PY'
-          import ctypes as c
-          import numpy as np
-          from numpy._core import _multiarray_umath as m
-          p, n, i = c.c_void_p, c.c_size_t, c.c_int
-          class Text(c.Structure):
-              _fields_ = [('size', n), ('buf', p)]
-          capsule = c.pythonapi.PyCapsule_GetPointer
-          capsule.restype, capsule.argtypes = c.POINTER(p), (c.py_object, p)
-          api = capsule(m._ARRAY_API, None)
-          load = c.CFUNCTYPE(i, p, p, c.POINTER(Text))(api[313])
-          pack = c.CFUNCTYPE(i, p, p, p, n)(api[314])
-          null = c.CFUNCTYPE(i, p, p)(api[315])
-          acquire = c.CFUNCTYPE(p, p)(api[316])
-          release = c.CFUNCTYPE(None, p)(api[318])
-          a = np.array(["a" * 1025], dtype="T")
-          lock = acquire(id(a.dtype))
-          assert lock
-          try:
-              text = Text()
-              copied = (n*2).from_buffer_copy(a.tobytes())
-              assert load(lock, copied, c.byref(text)) == 0
-              assert c.string_at(text.buf, text.size) == b"a" * 1025
-              own = (n*2)()
-              for data in (b"hello"*80, b"z"*26, b"b"*520, b"a\0x"):
-                  assert pack(lock, own, data, len(data)) == 0
-                  assert load(lock, own, c.byref(text)) == 0
-                  assert c.string_at(text.buf, text.size) == data
-              assert null(lock, own) == 0
-              assert load(lock, own, c.byref(text)) == 1
-          finally:
-              release(lock)
-          print("Verified independent packed values", np.__file__)
-          PY
-          python -X dev "$RUNNER_TEMP/packed.py"
-          PYTHONPATH="$PWD/build/port" python -X dev "$RUNNER_TEMP/packed.py"
-      - name: Rust engine and string kernels
-        if: ${{ !cancelled() }}
-        run: cargo test -p rustynumpy-core -p rnp-text --lib
+          if test -e build/port/numpy/_core/tests/test_simd.py; then
+            PYTHONPATH="$PWD/build/port" python -m pytest -q --tb=short --maxfail=10 build/port/numpy/_core/tests/test_simd.py -k 'test_memory or test_misc or test_reorder or test_lut'
+          fi
       - name: Lint
         if: ${{ !cancelled() }}
         run: cargo clippy -p rustynumpy-python --features as-numpy -- --deny warnings
