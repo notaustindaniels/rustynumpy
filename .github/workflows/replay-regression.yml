@@ -1,0 +1,115 @@
+name: Compare all recorded calls with main and the same-host NumPy wheel
+on:
+  push:
+    branches: [capi/verification]
+    paths: [.github/workflows/replay-regression.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  check:
+    name: replay-compared-127
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+        working-directory: code
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      PYTHONUNBUFFERED: "1"
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: 8bd6c2e8d443b7a0ac13f977f1ce6f0be010bea9
+          persist-credentials: false
+          path: code
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Get the pinned corpus and the three complete sets of recorded outputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 52540427678 --repo "$GITHUB_REPOSITORY" -n replay -D build/previous
+          gh run download 52738211620 --repo "$GITHUB_REPOSITORY" -n replay -D build/current
+          gh run download 52738211620 --repo "$GITHUB_REPOSITORY" -n reference-replay -D build/wheel
+          git fetch --no-tags --depth=1 origin fb1ebaea404eac9e1474e0f8cf68f85e3011c38b
+          python tools/replay_golden.py prepare
+      - name: Check every recorded input and each full result against the earlier port
+        run: |
+          PYTHONPATH=tools python -u - <<'PY'
+          from collections import Counter, defaultdict, deque
+          import json
+          from pathlib import Path
+          import replay_golden as r
+          pinned=Path("build/golden") / r.REVISION
+          original=r.inventory(pinned)
+          folders = [Path("build")/p for p in ("previous","current","wheel")]
+          summaries=[json.loads((dest/"summary.json").read_text()) for dest in folders]
+          totals=[Counter() for _ in folders]
+          for dest,s in zip(folders,summaries):
+              assert s["revision"]==r.REVISION and s["count"]==sum(original.values())
+              assert len(s["runs"])==147 and all(not v["returncode"] for v in s["runs"].values())
+              print("SOURCE",dest,s["count"],len(s["topics"]),len(s["runs"]),s["totals"])
+          changed=Counter()
+          for topic,n in original.items():
+              crate,stem=topic.split("/")
+              names={}
+              input_file=pinned/f"crates/{crate}/tests/golden/{stem}.jsonl.gz"
+              recorded=list(r.rows(input_file,names))
+              assert len(recorded)==n
+              def canonical(rows):
+                  calls=defaultdict(deque)
+                  kernels=Counter()
+                  for row in rows:
+                      if "op" in row and "args" in row:
+                          calls[r.input_key(row)].append(r.dump(row))
+                      else:
+                          kernels[r.dump(row)]+=1
+                  return calls,kernels
+              results=[]
+              expected=canonical(recorded)[1]
+              for folder,s,total in zip(folders,summaries,totals):
+                  path=folder/"records"/f"{crate}.{stem}.jsonl.gz"
+                  calls,kernels=canonical(r.rows(path,names))
+                  stats=Counter()
+                  stats["kernel_match"]=sum((expected & kernels).values())
+                  stats["kernel_difference"]=sum((expected-kernels).values())
+                  ordered=[]
+                  for row in recorded:
+                      if "op" in row and "args" in row:
+                          ident=r.input_key(row)
+                          assert calls[ident],(folder,topic,ident)
+                          actual=calls[ident].popleft()
+                          ordered.append(actual)
+                          stats["match" if actual==r.dump(row) else "different"]+=1
+                  surplus=sum(map(len,calls.values()))
+                  stats["unpaired_outputs"]=surplus+sum((kernels-expected).values())
+                  assert stats==Counter(s["topics"][topic]),(folder,topic,stats,s["topics"][topic])
+                  total.update(stats)
+                  total["surplus_regular"]+=surplus
+                  results.append((ordered,kernels))
+              changes=Counter()
+              for i,(a,b,c) in enumerate(zip(*(z[0] for z in results),strict=True)):
+                  if a!=b:
+                      changes['changed_calls']+=1
+                      changes['now_matches_wheel' if b==c else 'lost_wheel_match' if a==c else 'other']+=1
+                      if changes['changed_calls']<=2:
+                          print("CALL",topic,i,json.loads(b).get("op"),a==c,b==c,r.dump(r.fields(json.loads(a),json.loads(b)))[:320])
+                  if b!=c: changes["port_vs_live_calls"]+=1
+              old,new,live=(z[1] for z in results)
+              changes['old_kernels_removed']=sum((old-new).values())
+              changes['new_kernels_added']=sum((new-old).values())
+              changes['port_kernels_vs_live']=sum((new-live).values())
+              changes['live_kernels_vs_port']=sum((live-new).values())
+              if changes["changed_calls"] or old!=new: print("DELTA",topic,dict(changes))
+              changed.update(changes)
+          for f,s,stats in zip(folders,summaries,totals):
+              extra=stats.pop("surplus_regular")
+              assert stats==Counter(s["totals"])
+              print("VERIFIED",f.name,dict(stats),"extra regular",extra)
+          print("CHANGES",dict(changed))
+          PY
