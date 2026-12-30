@@ -159,18 +159,20 @@ impl Buffer {
 
     /// Grows or shrinks the block, keeping its contents.
     pub fn resize(&mut self, size: usize) -> Result<()> {
+        let needed = if self.policy.is_some() { request_size(size)? } else { rounded(size)? };
+        let rebind = self.strings.as_mut().map(crate::vstring::Binding::resizing);
         // SAFETY: the matching policy is kept with the block.
         let ptr = unsafe {
             match &self.policy {
-                Some(policy) => policy.resize(self.ptr.as_ptr(), request_size(size)?),
-                None => libc::realloc(self.ptr.as_ptr().cast(), rounded(size)?).cast(),
+                Some(policy) => policy.resize(self.ptr.as_ptr(), needed),
+                None => libc::realloc(self.ptr.as_ptr().cast(), needed).cast(),
             }
         };
+        if let Some(rebind) = rebind {
+            rebind(ptr, size);
+        }
         self.ptr = NonNull::new(ptr).ok_or_else(|| out_of_memory(size))?;
         self.size = size;
-        if let Some(strings) = &mut self.strings {
-            strings.move_to(self.ptr.as_ptr(), size);
-        }
         Ok(())
     }
 

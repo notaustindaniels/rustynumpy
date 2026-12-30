@@ -136,15 +136,26 @@ impl Binding {
         Self(start)
     }
 
-    pub(crate) fn move_to(&mut self, ptr: *mut u8, size: usize) {
-        let mut ranges = RANGES.write().unwrap_or_else(PoisonError::into_inner);
-        let Range { arena, .. } = ranges.remove(&self.0.get()).expect("live string allocation");
-        self.0 = NonZeroUsize::new(ptr.addr()).expect("array allocation");
-        ranges.insert(self.0.get(), Range { size, arena });
+    /// Remove the old address before realloc can make it available on
+    /// another thread. On failure, restore the binding at that address.
+    pub(crate) fn resizing(&mut self) -> impl FnOnce(*mut u8, usize) + '_ {
+        let mut range = RANGES.write().unwrap_or_else(PoisonError::into_inner)
+            .remove(&self.0.get()).expect("live string allocation");
+        move |ptr, size| {
+            if let Some(new) = NonZeroUsize::new(ptr.addr()) {
+                self.0 = new;
+                range.size = size;
+            }
+            RANGES.write().unwrap_or_else(PoisonError::into_inner)
+                .insert(self.0.get(), range);
+        }
     }
 
     /// The new block of a resized array inherits the source descriptor.
-    pub fn use_arena_of(&self, info: &super::VStringInfo) {
+    ///
+    /// # Safety
+    /// The block must be fresh, zeroed and not yet visible to other callers.
+    pub unsafe fn use_arena_of(&mut self, info: &super::VStringInfo) {
         let mut ranges = RANGES.write().unwrap_or_else(PoisonError::into_inner);
         ranges.get_mut(&self.0.get()).expect("live string allocation").arena = info.arena.clone();
     }

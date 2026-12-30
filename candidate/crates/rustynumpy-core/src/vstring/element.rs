@@ -487,7 +487,8 @@ pub unsafe fn clear(item: *mut u8) {
     // SAFETY: only a heap value owns a separate allocation. Unlike
     // assignment of "", teardown does not preserve an arena reservation.
     unsafe {
-        let old = item.cast::<VString>().replace_unaligned(VString::EMPTY);
+        let old = item.cast::<VString>().read_unaligned();
+        item.cast::<VString>().write_unaligned(VString::EMPTY);
         if let Some((ptr, _)) = old.heap() {
             libc::free(ptr.cast());
         }

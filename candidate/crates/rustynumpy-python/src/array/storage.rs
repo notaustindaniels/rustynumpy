@@ -480,9 +480,11 @@ fn replace_memory(
         if let Some(info) = raw.dtype.vstring_info() {
             // SAFETY: this is a private, zeroed block, before any strings
             // have moved. Keep the old offsets valid in both allocations.
-            let extra = unsafe { &(*new.as_array_ptr()).storage.extra };
-            if let Some(binding) = extra.as_ref().and_then(|e| e.strings.as_ref()) {
-                binding.use_arena_of(info);
+            unsafe {
+                let extra = &mut (*new.as_array_ptr()).storage.extra;
+                if let Some(binding) = extra.as_mut().and_then(|e| e.strings.as_mut()) {
+                    binding.use_arena_of(info);
+                }
             }
         }
         Ok::<_, PyErr>(new)
