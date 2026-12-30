@@ -426,15 +426,25 @@ sizes in the comparison.
 **Rust library.** It has 444 of the 498 public names of NumPy's main module, and all of `fft`, `random`, `strings` and
 `emath`. `tools/rust_names.py` lists what is missing. Most of that only makes sense in Python.
 
-**Speed.** At `f7a0e4a` the [545 statements](README.md#speed) of
-`tools/benchmark.py` took about the same time overall with both
-packages on a Linux AMD EPYC 9V45. The port took 1.4% longer on a
-virtual Apple M1. Sorting, searching and random generation were faster
-on both. Each host ran three rounds on CPython 3.13 with one BLAS
-thread and `--profile release`. The [independent calculation](https://github.com/notaustindaniels/rustynumpy/actions/runs/52726558814)
-uses the six raw timing files. The [older Xeon measurements](https://github.com/notaustindaniels/rustynumpy/blob/22966067/README.md#speed)
-used different hardware. Keep these timings separate from the tests of
-the private SIMD interface, which ordinary array operations do not call.
+**Speed.** The [installed wheels](https://github.com/notaustindaniels/rustynumpy/actions/runs/52764568964)
+ran [545 statements](README.md#speed) three times on each host.
+The [independent calculation](https://github.com/notaustindaniels/rustynumpy/actions/runs/52767944871)
+verified all 6,540 timing pairs. Overall speed relative to NumPy 2.5.3
+was 1.004× on a Linux Xeon 8573C, 0.960× on Linux Arm Neoverse N2,
+0.991× on a virtual Apple M1 and 1.115× on a Windows AMD EPYC 9V74.
+Each used CPython 3.13 and one BLAS thread. The port won 242, 166,
+216 and 264 of 545 statements, respectively. For the stable sort
+and tangent examples, both builds used byte-identical inputs.
+The stable sorts matched on all four hosts. Only the Xeon gave
+different tangent results, up to two units in the last place.
+
+An [earlier source build](https://github.com/notaustindaniels/rustynumpy/actions/runs/52726558814)
+at `f7a0e4a` ran at 1.002× on a Linux AMD EPYC 9V45 and took 1.4%
+longer on a virtual Apple M1. Keep these results separate from the
+[older Xeon measurements](https://github.com/notaustindaniels/rustynumpy/blob/22966067/README.md#speed).
+The private SIMD interface and the array kernels have different
+purposes. The timing results do not measure the cost of calling
+the private intrinsics from Python.
 
 **Branches.** The C interface was merged from `capi/compatibility`
 into `main`. Use `d63aedc` as the pre-C-API baseline. Keep

@@ -69,6 +69,52 @@ with Arm processors.
 
 ### Speed
 
+The [installed wheels](https://github.com/notaustindaniels/rustynumpy/actions/runs/52764568964)
+ran about as fast as NumPy 2.5.3 overall on Linux x86-64 and Apple
+Silicon. On Windows the port was 11.5% faster. On Linux Arm64 it
+took 4.2% longer. Sorting, searching, indexing and random generation
+were faster on all four hosts. Small arrays had more overhead.
+
+**Above 1× means rustynumpy is faster.** At 2× a call takes half as long.
+The last row counts statements. Large gains on a few operations can
+raise the average even when most statements run more slowly.
+
+| Workload | Statements | Linux x86-64 | Linux Arm64 | Apple Silicon | Windows x86-64 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| All statements | 545 | **1.004×** | **0.960×** | **0.991×** | **1.115×** |
+| Small arrays and call overhead | 70 | 0.87× | 0.79× | 0.84× | 0.83× |
+| Elementwise functions | 119 | 0.68× | 0.85× | 0.91× | 1.11× |
+| Reductions | 71 | 0.98× | 0.76× | 0.80× | 0.99× |
+| Indexing | 38 | 1.33× | 1.16× | 1.56× | 1.33× |
+| Array manipulation | 39 | 1.03× | 0.96× | 1.01× | 1.23× |
+| Sorting and searching | 48 | 1.75× | 2.03× | 2.45× | 1.80× |
+| Linear algebra | 58 | 0.99× | 0.79× | 0.58× | 0.83× |
+| Fourier transforms and convolution | 14 | 1.25× | 0.98× | 0.84× | 1.52× |
+| Random numbers | 26 | 1.59× | 1.39× | 1.31× | 1.58× |
+| Other operations | 62 | 1.10× | 1.00× | 1.03× | 1.10× |
+| Statements faster on the port | 545 | 242 | 166 | 216 | 264 |
+
+The Linux runners used an [Intel Xeon Platinum 8573C with AVX-512](https://github.com/notaustindaniels/rustynumpy/actions/runs/52764568964/job/163313582482)
+and an [Arm Neoverse N2](https://github.com/notaustindaniels/rustynumpy/actions/runs/52764568964/job/163313582477).
+The other hosts used a [virtual Apple M1](https://github.com/notaustindaniels/rustynumpy/actions/runs/52764568964/job/163313581959)
+and an [AMD EPYC 9V74 with AVX2](https://github.com/notaustindaniels/rustynumpy/actions/runs/52764568964/job/163313582508).
+These are measurements of particular machines. For example, on
+the M1, linear algebra took 74% longer with the port. NumPy used
+Apple Accelerate on that host and OpenBLAS on the others.
+
+[`tools/benchmark.py`](tools/benchmark.py) alternates between the two
+packages in one CPython 3.13 process and records each package's best time.
+Each host ran the suite three times with one BLAS thread. The
+[calculation from the twelve timing files](https://github.com/notaustindaniels/rustynumpy/actions/runs/52767944871)
+uses the median of three speed ratios for each statement and the
+geometric mean across statements. Each statement has equal weight.
+
+For 10,000 `float32` values on the Xeon, a stable sort took 26 µs
+with the port and 500 µs with NumPy. The outputs matched byte for byte.
+On the same machine, `np.tan` took 116 µs with the port and 4 µs
+with NumPy. For 2,546 of the 10,000 inputs, the tangent results differed
+by at most two [units in the last place](docs/DEVIATIONS.md#numbers).
+
 Use `np.lib.introspect.opt_func_info("^add$", "^float64$")` to see
 which CPU target the installed build selected for double addition.
 The [targets and signatures](docs/DEVIATIONS.md#private-simd-module)
@@ -76,46 +122,12 @@ depend on the build and the CPU. NumPy's private `_simd` test module
 exposes individual vector instructions. Array expressions use the
 engine's own kernels.
 
-The [optimized Python extension](https://github.com/notaustindaniels/rustynumpy/tree/f7a0e4a)
-was about as fast overall as NumPy 2.5.3 on Linux and took 1.4% longer
-on Apple Silicon. Sorting and searching were faster on both machines.
-Small arrays had more overhead.
-
-**Above 1× means rustynumpy is faster.** At 2× a call takes half as long.
-The [Linux runner](https://github.com/notaustindaniels/rustynumpy/actions/runs/52724298247/job/163177576758#step:7:1) used an AMD EPYC 9V45 with AVX-512.
-The [macOS runner](https://github.com/notaustindaniels/rustynumpy/actions/runs/52725336307/job/163181098083#step:7:1) used a virtual Apple M1.
-
-| Workload | Statements | Linux x86-64 | Apple Silicon |
-| --- | ---: | ---: | ---: |
-| All statements | 545 | 1.00× | 0.99× |
-| Small arrays and call overhead | 70 | 0.77× | 0.84× |
-| Elementwise functions | 119 | 0.67× | 0.90× |
-| Reductions | 71 | 1.00× | 0.80× |
-| Indexing | 38 | 1.21× | 1.56× |
-| Array manipulation | 39 | 1.11× | 1.01× |
-| Sorting and searching | 48 | 1.93× | 2.49× |
-| Linear algebra | 58 | 1.06× | 0.56× |
-| Fourier transforms and convolution | 14 | 1.41× | 0.85× |
-| Random numbers | 26 | 1.61× | 1.31× |
-| Other operations | 62 | 1.07× | 1.03× |
-
-The port took less time on 238 of 545 statements on Linux
-and 220 on macOS. `tools/benchmark.py` alternates between both
-packages in one CPython 3.13 process and uses the best time for each.
-Each runner ran the full suite three times with one BLAS thread. The table
-uses the median speed ratio for each statement and the geometric mean
-across statements. Each statement has equal weight. The mix of operations,
-array sizes and hardware determine the speed of an application.
-
-Individual operations can differ sharply. For 10,000 `float32` values,
-[a stable sort on Linux](https://github.com/notaustindaniels/rustynumpy/actions/runs/52726558814)
-took 17 µs with the port and 416 µs with NumPy. On the same machine
-`np.tan` took 79 µs with the port and 2.6 µs with NumPy.
-
-To repeat a measurement, build with `python tools/dev.py build --profile release`
-and run `python tools/dev.py python tools/benchmark.py` with NumPy 2.5.3
-installed. The script prints relative **times**, the reciprocal of the
-speed ratios above.
+To repeat the measurement with both wheels installed, run
+`python -P tools/benchmark.py`. For a source build, run
+`python tools/dev.py build --profile release` and
+`python tools/dev.py python tools/benchmark.py` with NumPy 2.5.3
+installed. The script prints relative **times**, the reciprocal of
+the speed ratios above.
 
 ## For Rust
 
