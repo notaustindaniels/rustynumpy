@@ -1,0 +1,81 @@
+name: Trace each missing or changed NumPy outcome across revisions
+on:
+  push:
+    branches: [capi/verification]
+    paths: [.github/workflows/three-cpu-sets.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  check:
+    name: per-host-133
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+        working-directory: code
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      PYTHONUNBUFFERED: "1"
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: 95a7f3509f082b484fd7fe8c906f91a93b77a6ad
+          persist-credentials: false
+          path: code
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Fetch complete NumPy test reports for all three revisions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 52705872721 --repo "$GITHUB_REPOSITORY" -n numpy-reference -n numpy-outcomes -D build/main
+          gh run download 52734901825 --repo "$GITHUB_REPOSITORY" -n numpy-reference -n numpy-outcomes -D build/old
+          gh run download 52754011772 --repo "$GITHUB_REPOSITORY" -n numpy-reference -n numpy-outcomes -n native-suite -D build/current
+      - name: Check all test IDs, CPU selection and pass changes
+        run: |
+          PYTHONPATH=tools python - <<'PY'
+          import json,collections
+          from pathlib import Path
+          from numpy_tests import Results
+          def load(folder,ref='reference.json.xz',test='numpy-tests.json'):
+              paths=Path('build')/folder
+              wheel,port=[Results.load(next(paths.rglob(p))) for p in (ref,test)]
+              keys=lambda r:{(f,k) for f,tests in r.files.items() for k in tests if k}
+              wk,pk=keys(wheel),keys(port)
+              misses=sorted(x for x in wk if wheel.outcome(*x).passes and not port.outcome(*x).passes)
+              print("COVERAGE",folder,test,len(wk),len(pk),len(misses),collections.Counter(x[0] for x in misses))
+              print("FEATURES",folder,[k for k in wheel.about["cpu features"] if k in ["X86_V3","X86_V4","AVX512_ICL","AVX512_SPR"]])
+              for x in misses:
+                  if "simd" not in x[0]: print("DTYPE",*x,port.outcome(*x).kind)
+              if folder!='main':
+                  assert wk==pk and not misses
+                  assert port.about["simd targets"]==wheel.about["simd targets"]
+              return wheel,port,wk,pk
+          base,old,cur=map(load,["main","old","current"])
+          native=load("current","native-reference.json.xz","native-outcomes.json")
+          assert cur[2]==native[2]
+          assert not any(left.outcome(*x).kind!=right.outcome(*x).kind for left,right in zip(cur[:2],native[:2]) for x in cur[2])
+          for ident,(before,previous,wh,ph) in zip(["main","old"],[base,old]):
+              now,latest,wn,pn=cur
+              delta=[item for item in (wh|wn) if before.outcome(*item).kind!=now.outcome(*item).kind]
+              print("WHEEL",ident,len(delta),collections.Counter(x[0] for x in delta))
+              for item in sorted(delta)[:9]:
+                  print("STATUS",ident,*item,before.outcome(*item).kind,now.outcome(*item).kind,now.outcome(*item).message)
+              changes=[item for item in ph if previous.outcome(*item).passes and not latest.outcome(*item).passes]
+              gained=[item for item in pn if latest.outcome(*item).passes and not previous.outcome(*item).passes]
+              print("GAIN",ident,len(gained),collections.Counter(x[0] for x in gained))
+              print("DROP",ident,len(changes),collections.Counter(x[0] for x in changes))
+              for item in sorted(changes)[:9]:
+                  print("DROP_REASON",ident,*item,latest.outcome(*item).kind,latest.outcome(*item).message)
+              shared=[item for item in ph if previous.outcome(*item).passes and now.outcome(*item).passes]
+              assert all(latest.outcome(*item).passes for item in shared)
+              for item in changes:
+                  a,b=now.outcome(*item),latest.outcome(*item)
+                  assert a.kind==b.kind=="skipped" and a.message==b.message,(item,a,b)
+              print("RETAINED",ident,len(shared),"passes shared with the current wheel",len(changes),"changed to the exact live wheel skip")
+          PY
