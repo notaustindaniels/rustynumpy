@@ -338,7 +338,11 @@ macro_rules! neon_fused {
                 // The Linux and Apple wheels use opposite orders for
                 // the multiplicands. FMLS flips the sign of the first
                 // one, which matters even for a single NaN.
-                let (x, y) = if cfg!(target_os = "linux") { (y, x) } else { (x, y) };
+                let (x, y) = if cfg!(target_os = "linux") {
+                    (y, x)
+                } else {
+                    (x, y)
+                };
                 let value = if SUB { $sub(z, x, y) } else { $add(z, x, y) };
                 std::ptr::write_unaligned(result.0.as_mut_ptr().cast(), value);
             }
@@ -370,7 +374,9 @@ impl Target {
                     _ => unreachable!("target width"),
                 }
             };
-            return value.prefer_nan(k, self.width, b).prefer_nan(k, self.width, a);
+            return value
+                .prefer_nan(k, self.width, b)
+                .prefer_nan(k, self.width, a);
         }
         #[cfg(target_arch = "aarch64")]
         // SAFETY: baseline NEON supports fused multiply and add.
@@ -395,7 +401,11 @@ impl Target {
             let product = self.binary(O::mul, k, first, b);
             #[cfg(target_arch = "x86_64")]
             let product = {
-                let operand = if cfg!(target_os = "linux") && op != O::nmulsub { b } else { first };
+                let operand = if cfg!(target_os = "linux") && op != O::nmulsub {
+                    b
+                } else {
+                    first
+                };
                 product.prefer_nan(k, self.width, operand)
             };
             match op {

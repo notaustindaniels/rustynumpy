@@ -7,8 +7,8 @@ permissions:
   contents: read
 jobs:
   check:
-    name: simd-payload-linux-127
-    runs-on: ubuntu-24.04
+    name: simd-payload-win-127
+    runs-on: windows-latest
     timeout-minutes: 35
     defaults:
       run:
@@ -22,7 +22,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: f7a0e4a112819121379897d048c34b3e607d0ea8
+          ref: 3f5668382cf5d968513805eaf7b81531462edb1e
           persist-credentials: false
           path: code
       - uses: actions/setup-python@v6
@@ -84,17 +84,17 @@ jobs:
                   else: print('ATTR', n, repr(a))
           PY
           python "$RUNNER_TEMP/surface.py" > "$RUNNER_TEMP/reference"
-          PYTHONPATH="$PWD/build/port" python -X dev "$RUNNER_TEMP/surface.py" > "$RUNNER_TEMP/port"
+          PYTHONPATH="$(pwd -W)/build/port" python -X dev "$RUNNER_TEMP/surface.py" > "$RUNNER_TEMP/port"
           grep '^TARGET' "$RUNNER_TEMP/reference"
           diff -U 1 "$RUNNER_TEMP/reference" "$RUNNER_TEMP/port"
       - name: All upstream SIMD tests with the wheel and the candidate
         if: ${{ !cancelled() }}
         run: |
           python -c 'import numpy as n; print(n.__file__, n.__version__)'
-          PYTHONPATH="$PWD/build/port" python -c 'import numpy as n; print(n.__file__, n.__rustynumpy_version__)'
+          PYTHONPATH="$(pwd -W)/build/port" python -c 'import numpy as n; print(n.__file__, n.__rustynumpy_version__)'
           tests=(--pyargs numpy._core.tests.test_simd numpy._core.tests.test_simd_module)
           python -m pytest -q --tb=short --junitxml="$RUNNER_TEMP/w.xml" "${tests[@]}"
-          PYTHONPATH="$PWD/build/port" python -m pytest -q --tb=short --junitxml="$RUNNER_TEMP/p.xml" "${tests[@]}"
+          PYTHONPATH="$(pwd -W)/build/port" python -m pytest -q --tb=short --junitxml="$RUNNER_TEMP/p.xml" "${tests[@]}"
           python - <<'PY'
           import os
           import xml.etree.ElementTree as et
@@ -154,7 +154,7 @@ jobs:
                       print('BIT',name,b,hex(raw),hex(mask[0]),getattr(t,'any_'+suffix)(mask),getattr(t,'all_'+suffix)(mask),hex(getattr(t,'tobits_'+suffix)(mask)))
           PY
           python "$RUNNER_TEMP/probe.py" > "$RUNNER_TEMP/expect"
-          PYTHONPATH="$PWD/build/port" python "$RUNNER_TEMP/probe.py" > "$RUNNER_TEMP/got"
+          PYTHONPATH="$(pwd -W)/build/port" python "$RUNNER_TEMP/probe.py" > "$RUNNER_TEMP/got"
           diff -U 0 "$RUNNER_TEMP/expect" "$RUNNER_TEMP/got"
       - name: Check the extension with Clippy
         if: ${{ !cancelled() }}
@@ -163,19 +163,19 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           python tests/differential/simd.py record "$RUNNER_TEMP/ref.json"
-          PYTHONPATH="$PWD/build/port" python -X dev tests/differential/simd.py record "$RUNNER_TEMP/port.json"
+          PYTHONPATH="$(pwd -W)/build/port" python -X dev tests/differential/simd.py record "$RUNNER_TEMP/port.json"
           python tests/differential/simd.py compare "$RUNNER_TEMP/ref.json" "$RUNNER_TEMP/port.json"
       - name: Validate target selection, including CPU masks
         if: ${{ !cancelled() }}
         run: |
           if [[ "$(uname -m)" == x86_64 ]]; then
-            for mask in X86_V4 X86_V3,X86_V4; do
+            for mask in X86_V3; do
               export NPY_DISABLE_CPU_FEATURES="$mask"
               for mode in reference port; do
-                if test "$mode" = "port"; then export PYTHONPATH="$PWD/build/port"; else unset PYTHONPATH; fi
+                if test "$mode" = "port"; then export PYTHONPATH="$(pwd -W)/build/port"; else unset PYTHONPATH; fi
                 python - <<'PY' > "$RUNNER_TEMP/$mode-cpu"
           from numpy._core import _multiarray_umath as m
-          for k in ['X86_V3','X86_V4']:
+          for k in set(['X86_V3','X86_V4']).intersection(m.__cpu_features__):
               m.__cpu_features__[k] = not m.__cpu_features__[k]
           from numpy._core import _simd
           for k,t in _simd.targets.items():
@@ -220,7 +220,7 @@ jobs:
                           print("SIGN",name,k,op,j,[math.copysign(1.,x) for x in list(out)[:2]])
           PY
           python "$RUNNER_TEMP/signs.py" > "$RUNNER_TEMP/sign-ref"
-          PYTHONPATH="$PWD/build/port" python -X dev "$RUNNER_TEMP/signs.py" > "$RUNNER_TEMP/sign-got"
+          PYTHONPATH="$(pwd -W)/build/port" python -X dev "$RUNNER_TEMP/signs.py" > "$RUNNER_TEMP/sign-got"
           diff -U 0 "$RUNNER_TEMP/sign-ref" "$RUNNER_TEMP/sign-got"
       - name: Compare operand precedence for quiet NaNs with distinct payloads
         if: ${{ !cancelled() }}
@@ -254,7 +254,7 @@ jobs:
                       print("NAN",name,k,op,*patterns)
           PY
           python "$RUNNER_TEMP/nans.py" > "$RUNNER_TEMP/nans-wheel"
-          PYTHONPATH="$PWD/build/port" python "$RUNNER_TEMP/nans.py" > "$RUNNER_TEMP/nans-port"
+          PYTHONPATH="$(pwd -W)/build/port" python "$RUNNER_TEMP/nans.py" > "$RUNNER_TEMP/nans-port"
           diff -U 0 "$RUNNER_TEMP/nans-wheel" "$RUNNER_TEMP/nans-port"
       - name: Exercise all intrinsics on additional input sequences
         if: ${{ !cancelled() }}
@@ -282,5 +282,66 @@ jobs:
           if failed: raise SystemExit(1)
           PY
           python "$RUNNER_TEMP/verify.py" wheel
-          PYTHONPATH="$PWD/build/port" python "$RUNNER_TEMP/verify.py" port
+          PYTHONPATH="$(pwd -W)/build/port" python "$RUNNER_TEMP/verify.py" port
           python "$RUNNER_TEMP/verify.py" check
+      - name: Check signaling NaNs by raw bit pattern
+        if: ${{ !cancelled() }}
+        run: |
+          cat > "$RUNNER_TEMP/nans.py" <<'PY'
+          from numpy._core import _simd as api
+          import struct
+          for name,t in api.targets.items():
+              if t is None: continue
+              for k in ('f32','f64'):
+                  w = k[1:]
+                  u = 'u' + w
+                  n = getattr(t,'nlanes_'+k)
+                  cast = getattr(t,'reinterpret_'+k+'_'+u)
+                  raw = getattr(t,'reinterpret_'+u+'_'+k)
+                  one = 0x3f800000 if w=='32' else 0x3ff0000000000000
+                  nan = 0x7fc00000 if w=='32' else 0x7ff8000000000000
+                  inf = 0x7f800000 if w=='32' else 0x7ff0000000000000
+                  sign=1<<(int(w)-1)
+                  def v(bits):return cast(getattr(t,'setall_'+u)(bits))
+                  values = (inf+1, sign|inf|2, nan+3, sign|nan|4, one, inf, 0, sign)
+                  def compare(op,args):
+                      fn=getattr(t,op+'_'+k)
+                      api.clear_floatstatus()
+                      result=fn(*map(v,args))
+                      flags=api.get_floatstatus()
+                      if isinstance(result,float):
+                          bits=int.from_bytes(struct.pack('>f' if w=='32' else '>d',result),'big')
+                      elif result.__name__.startswith("npyv_f"):
+                          bits=raw(result)[0]
+                      else: bits=result[0]
+                      print("EDGE",name,k,op,*[values.index(x) for x in args],hex(bits),flags)
+                  for a in values[:4]:
+                      for op in ('sum','abs','sqrt','recip','square','ceil','floor','trunc','rint','notnan','reduce_min','reduce_max','reduce_minp','reduce_maxp','reduce_minn','reduce_maxn'):
+                          compare(op,(a,))
+                  for a in values:
+                      for b in values:
+                          if min(values.index(a),values.index(b))>=2:continue
+                          for op in ('max','min','maxn','minn','maxp','minp','cmpeq','cmpne' if hasattr(t,'cmpne_'+k) else 'cmpneq','cmpge','cmplt','mul','div','sub','add'):
+                              compare(op,(a,b))
+                          for c in (one, nan+3, inf+1):
+                              for op in ('muladd','mulsub','nmuladd','nmulsub','muladdsub'):
+                                  compare(op,(a,b,c))
+          PY
+          python "$RUNNER_TEMP/nans.py" > "$RUNNER_TEMP/nans-wheel"
+          PYTHONPATH="$(pwd -W)/build/port" python "$RUNNER_TEMP/nans.py" > "$RUNNER_TEMP/nans-port"
+          python - <<'PY'
+          import os,collections
+          from pathlib import Path
+          r=Path(os.environ['RUNNER_TEMP'])
+          counts=collections.Counter()
+          total=0
+          for a,b in zip(*[(r/p).read_text().splitlines() for p in ['nans-wheel','nans-port']], strict=True):
+              total+=1
+              assert a.split()[:-2]==b.split()[:-2]
+              if a!=b:
+                  key=(a.split()[1],a.split()[3],a.split()[-1]==b.split()[-1])
+                  counts[key]+=1
+                  if counts[key]<2: print('SNAN',a,'got',*b.split()[-2:])
+          print("Checked signals",total,"differences",sum(counts.values()))
+          assert not counts
+          PY

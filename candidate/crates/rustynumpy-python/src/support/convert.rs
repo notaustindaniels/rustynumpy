@@ -95,7 +95,9 @@ pub fn python_int_arg(obj: &Obj<'_>) -> PyResult<i32> {
         {
             return Err(err);
         }
-        as_c_int(value, || PyOverflowError::new_err("Python int too large to convert to C int"))
+        as_c_int(value, || {
+            PyOverflowError::new_err("Python int too large to convert to C int")
+        })
     }
 }
 

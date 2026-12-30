@@ -143,10 +143,11 @@ impl<'py> Call<'_, 'py> {
         let mut n = self.lanes();
         while n > 1 {
             n /= 2;
-            let high_first = self.target.width == 64 && match self.op {
-                O::sum => n > 1,
-                _ => n * k.bytes() >= 16,
-            };
+            let high_first = self.target.width == 64
+                && match self.op {
+                    O::sum => n > 1,
+                    _ => n * k.bytes() >= 16,
+                };
             for i in 0..n {
                 // Preserve the reduction tree and the operand order at
                 // each node. Both are observable with distinct NaNs.
@@ -184,7 +185,11 @@ impl<'py> Call<'_, 'py> {
                 if k.signaling(x) || k.signaling(y) {
                     fpstatus::raise_invalid();
                 }
-                let first = if cfg!(target_arch = "aarch64") && !k.signaling(x) && k.signaling(y) { y } else { x };
+                let first = if cfg!(target_arch = "aarch64") && !k.signaling(x) && k.signaling(y) {
+                    y
+                } else {
+                    x
+                };
                 return first | k.quiet_bit();
             }
             match k {
@@ -226,20 +231,27 @@ impl<'py> Call<'_, 'py> {
                 None => {
                     // In AVX-512 the p/n variants mask off the MIN/MAX
                     // instruction when the second/first operand is NaN.
-                    let masked = self.target.width == 64
+                    let masked = self.target.width == 64 && !reduction
                         && ((prefer_number && k.nan(y)) || (propagate && k.nan(x)));
-                    let compares = !(masked || reduction && (prefer_number || propagate));
-                    if k.signaling(x)
-                        || k.signaling(y)
-                        || (cfg!(target_arch = "x86_64") && compares)
-                    {
+                    let invalid = if masked {
+                        // Only the operand used for the mask is examined.
+                        k.signaling(if prefer_number { y } else { x })
+                    } else {
+                        k.signaling(x) || k.signaling(y)
+                            || (cfg!(target_arch = "x86_64") && !(reduction && (prefer_number || propagate)))
+                    };
+                    if invalid {
                         fpstatus::raise_invalid();
                     }
-                    if prefer_number && k.nan(x) != k.nan(y) {
+                    if cfg!(target_arch = "aarch64") && (k.signaling(x) || k.signaling(y)) {
+                        // Arm gives a signaling input precedence over a
+                        // quiet NaN and even over a number in FMINNM.
+                        (if k.signaling(x) { x } else { y }) | k.quiet_bit()
+                    } else if prefer_number && k.nan(x) != k.nan(y) {
                         if k.nan(x) { y } else { x }
                     } else if propagate || prefer_number || cfg!(target_arch = "aarch64") {
-                        let nan = if k.nan(x) { x } else { y };
-                        nan | k.quiet_bit()
+                        // The x86 mask selects the original lane bits.
+                        if k.nan(x) { x } else { y }
                     } else {
                         // x86 MAX/MIN return the second operand for unordered lanes.
                         y
@@ -254,7 +266,11 @@ impl<'py> Call<'_, 'py> {
                 // The x86 NaN-propagating reductions return the canonical
                 // NaN. The all-NaN number-preferring case returns lane zero.
                 if propagate {
-                    value = if k == F32 { u64::from(f32::NAN.to_bits()) } else { f64::NAN.to_bits() };
+                    value = if k == F32 {
+                        u64::from(f32::NAN.to_bits())
+                    } else {
+                        f64::NAN.to_bits()
+                    };
                 } else if prefer_number {
                     value = a.get(k, 0) | k.quiet_bit();
                 }
