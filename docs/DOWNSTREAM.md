@@ -2,6 +2,43 @@
 
 ## Measured compatibility
 
+The [standard clean installations](#checking-two-clean-installations)
+at [`4634240`](https://github.com/notaustindaniels/rustynumpy/tree/4634240)
+use the SIMD implementation tested at `95a7f35`. CPython 3.13.18
+loaded either NumPy 2.5.3 or the Rust build installed as `numpy`.
+Both used the same unmodified SciPy 1.18.1, pandas 3.1.2 and
+matplotlib 3.11.2 wheels.
+
+Package counts include unexpected passes (XPASS). An arrow gives
+NumPy first and the port second. Outcomes include skips, expected
+failures (XFAIL) and shared failures. Each platform counts separately.
+
+**[Standard installation](https://github.com/notaustindaniels/rustynumpy/actions/runs/52767927330)**
+
+| Host | SciPy | pandas | matplotlib | Outcomes | Shared failures | Changes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Linux x86-64 | 87,979 | 202,030 | 8,836 | 333,417 | 0 | 0 |
+| Linux Arm64 | 87,967 | 202,030 | 8,836 | 333,417 | 0 | 0 |
+| Apple Silicon | 87,934 → 87,935 | 203,090 | 8,862 → 8,861 | 334,481 | 3 | 2 |
+
+The [comparison of the original reports](https://github.com/notaustindaniels/rustynumpy/actions/runs/52776494784)
+matched all 897,462 ordinary passes and 1,001,313 of 1,001,315
+outcomes. Both installations had 102 unexpected passes. Looking at
+the IDs reveals two changes on Apple Silicon.
+
+* The [SciPy integer filter](https://github.com/notaustindaniels/rustynumpy/actions/runs/52767927330/job/163324983878)
+  changed from XFAIL to XPASS. The seven-tap filter reads past a
+  five-column image. The floating-point variant was XPASS on both.
+* The native [matplotlib `show` signal test](https://github.com/notaustindaniels/rustynumpy/actions/runs/52767927330/job/163324983713)
+  changed from XPASS to XFAIL. The child process timed out after
+  20 seconds. Both implementations passed the `pause` variant.
+
+Both comparisons failed. The three shared failures involved singular
+matrices in SciPy. All Linux outcomes and every pandas outcome agreed.
+See the [earlier investigations](#additional-hosted-mac-comparisons).
+
+### Clean installations before the dtype and SIMD changes
+
 The Rust implementation at [`bdbbbbee`](https://github.com/notaustindaniels/rustynumpy/tree/bdbbbbee)
 was installed as `numpy` before pip resolved the consumer packages.
 The [two clean installations](#checking-two-clean-installations) used

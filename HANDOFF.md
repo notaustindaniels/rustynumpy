@@ -17,8 +17,14 @@ Do not modify or skip tests to improve the comparison.
 * Use stable Rust. The minimum version for this workspace is 1.101.
 
 **Status.** The Rust C interface runs the three unmodified PyPI
-packages. In the [clean installations](docs/DOWNSTREAM.md#measured-compatibility)
-on Python 3.12 through 3.14, all 3,732,310 ordinary passes matched.
+packages. On this branch the [standard clean installations](docs/DOWNSTREAM.md#measured-compatibility)
+retained all 897,462 ordinary passes on CPython 3.13.18. Of 1,001,315
+outcomes, two differed on Apple Silicon. The port gained one unexpected
+pass in SciPy and lost one in matplotlib.
+
+**Previous results.** Before the dtype and SIMD changes, the
+[clean installations](docs/DOWNSTREAM.md#clean-installations-before-the-dtype-and-simd-changes)
+on Python 3.12 through 3.14 matched all 3,732,310 ordinary passes.
 Of 4,103,357 outcomes, 4,103,354 agreed. The counts include
 separate runs per interpreter, host and dependency profile.
 On Apple Silicon the port lost two unexpected passes and gained
@@ -213,8 +219,9 @@ three `ldexp` signatures use `q` for the 64-bit exponent where macOS
 uses `l`. Both platforms report 650 signatures.
 
 [Full NumPy checks](#what-is-done) at `95a7f35` retained all passes
-on four platforms. The built packages passed their checks. Repeat
-the three PyPI consumer suites and the strict replay with this code.
+on four platforms. The built packages passed their checks. Check the
+optional dependency profiles, the other Python versions and the strict
+replay with this code.
 
 ## What is done
 
@@ -226,7 +233,15 @@ the three PyPI consumer suites and the strict replay with this code.
 | `crates/rustynumpy` | the safe library for Rust |
 | `tools`, `tests` | NumPy's test suite, comparisons with the real NumPy, speed, programs that try to crash the extension |
 
-**Clean installations.** At [`bdbbbbee`](https://github.com/notaustindaniels/rustynumpy/tree/bdbbbbee)
+**Clean installations.** The [standard CPython 3.13 comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52767927330)
+at `4634240` agreed on all 666,834 Linux outcomes. On Apple Silicon
+the [audit of the nine jobs](https://github.com/notaustindaniels/rustynumpy/actions/runs/52776494784)
+found the same number of unexpected passes, but two test IDs changed
+status. The `numpy-int` variant of SciPy’s oversized filter passed only
+with the port. Matplotlib’s native `show` case timed out on the port.
+All other outcomes matched, including three failures in SciPy.
+
+**Earlier clean installations.** At [`bdbbbbee`](https://github.com/notaustindaniels/rustynumpy/tree/bdbbbbee)
 the port installed as `numpy` ran the original PyPI wheels of
 SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2. The [standard](https://github.com/notaustindaniels/rustynumpy/actions/runs/52515322415)
 and [extended](https://github.com/notaustindaniels/rustynumpy/actions/runs/52523428945)
