@@ -1,0 +1,56 @@
+name: Enforce full SIMD coverage in the comparisons
+on:
+  push:
+    branches: [capi/verification]
+    paths: [.github/workflows/simd-tools.yml]
+permissions:
+  contents: read
+jobs:
+  check:
+    name: simd-reference-requirements
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+        working-directory: code
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      PYTHONUNBUFFERED: "1"
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: e34de11e0a588494fc3b21e52c356261ba38a29f
+          persist-credentials: false
+          path: code
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          path: trial
+          sparse-checkout: |
+            candidate
+      - name: Apply only the proposed changes for this run
+        run: |
+          for f in tools/tests/test_simd_reference.py tools/compare_ports.py tools/numpy_tests.py .github/workflows/ci.yml; do
+            mkdir -p "$(dirname "$f")"
+            cp "../trial/candidate/$f" "$f"
+          done
+      - name: Check all comparison and packaging tools
+        run: |
+          python -m pip install pytest hypothesis numpy==2.5.3 meson ninja cython
+          python -m pytest -q tools/tests
+          PYTHONPATH=tools python - <<'PY'
+          import argparse, numpy as np
+          from pathlib import Path
+          from numpy_tests import Suite
+          root = Path(np.__file__).parent
+          ctx = Suite("numpy",root,root/"tests"/"suite.ini",argparse.Namespace(memory=10))
+          info = ctx.describe()
+          print("DESCRIBE",info)
+          assert info['simd targets']['baseline'] == 128
+          PY

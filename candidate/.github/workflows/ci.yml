@@ -1,0 +1,306 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      reference:
+        type: boolean
+        default: false
+        description: Also run the NumPy suite on the isolated build named numpy
+      previous_port:
+        type: boolean
+        default: false
+        description: Rebuild the port before the C API work and check every previous pass on this CPU
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rust:
+    name: Rust
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
+      - run: cargo +stable fmt --all --check
+      - run: cargo +stable clippy --workspace --all-targets -- --deny warnings
+      - run: cargo +stable clippy -p rnp-math -p rnp-random --features c-api -- --deny warnings
+      - run: cargo +stable test --workspace --exclude rustynumpy-python --no-fail-fast
+
+  oldest-rust:
+    name: Oldest supported Rust
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup toolchain install 1.101 --profile minimal
+      - run: cargo +1.101 check --workspace
+
+  memory:
+    name: Memory safety
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      # The tools need a nightly version of Rust. A certain one, so that only our changes can break this.
+      NIGHTLY: nightly-2026-12-25
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup toolchain install "$NIGHTLY" --profile minimal --component miri,rust-src
+      # Interprets the programs that try to break the memory model of the Rust library.
+      - run: cargo "+$NIGHTLY" miri test -p rustynumpy --test memory
+        env:
+          MIRIFLAGS: -Zmiri-permissive-provenance -Zmiri-disable-isolation
+      # Calls each function of the engine that the library uses with random arrays.
+      - run: cargo "+$NIGHTLY" test -Zbuild-std --target x86_64-unknown-linux-gnu -p rustynumpy --lib calls
+        env:
+          RUSTFLAGS: -Zsanitizer=address
+          ASAN_OPTIONS: detect_leaks=0
+          COUNT: 1000
+      # What must not compile has to fail for the reason that is given. Only nightly versions look at it.
+      - run: cargo "+$NIGHTLY" test -p rustynumpy --doc rejected
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Instrument the Rust extension and both native layout probes
+        run: |
+          python -m venv build/asan-env
+          . build/asan-env/bin/activate
+          python -m pip install --only-binary=:all: numpy==2.5.3 scipy==1.18.1 pandas==3.1.2 matplotlib==3.11.2
+          python tools/vendor_numpy.py --package numpy --output build/asan/numpy
+          RUSTUP_TOOLCHAIN="$NIGHTLY" CARGO_BUILD_TARGET=x86_64-unknown-linux-gnu \
+            RUSTFLAGS="-Zsanitizer=address -Zexternal-clangrt" \
+            python tools/dev.py build --features as-numpy --package-dir build/asan/numpy
+          runtime=$(clang --print-file-name=libclang_rt.asan-x86_64.so)
+          test -f "$runtime"
+          export LD_PRELOAD="$runtime" PYTHONMALLOC=malloc ASAN_OPTIONS=detect_leaks=0:detect_stack_use_after_return=1
+          CAPI_ASAN=1 python tests/capi/layout.py build/asan
+          PYTHONPATH="$PWD/build/asan" MPLBACKEND=Agg OPENBLAS_NUM_THREADS=1 \
+            python tests/capi/downstream.py --port
+
+  crates:
+    name: Rust packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup toolchain install stable --profile minimal
+      - run: cargo +stable package --workspace --exclude rustynumpy-python
+
+  numpy:
+    name: NumPy's tests
+    # Not a newer version: the C library of 26.04 for x86-64-v3 has a `cbrt` that is less exact than one of the tests
+    # demands. NumPy uses it as well, unless the processor has AVX-512.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: rustup toolchain install stable --profile minimal
+      - run: pip install pytest hypothesis numpy==2.5.3 meson ninja cython
+      - name: Check the generated Python files against their source
+        run: python tools/vendor_numpy.py --check
+      - run: python -m pytest
+      # Run both on this exact CPU. Separate instances of the same runner
+      # label can differ in AVX-512 support, affecting feature tests.
+      - name: Record NumPy on the same hardware
+        run: python tools/numpy_tests.py baseline --memory 10 -j 2 --output build/reference.json.xz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: numpy-reference
+          path: build/reference.json.xz
+      # What users get. Mistakes in unsafe code may not show in builds that are optimised less.
+      - run: python tools/dev.py build --profile release
+      - run: python tools/numpy_tests.py prepare
+      # Use the full-suite budget and bound concurrent multi-gigabyte arrays.
+      - name: Run the NumPy suite against the same machine's wheel
+        run: python tools/numpy_tests.py run --memory 10 -j 2 --baseline build/reference.json.xz
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: numpy-outcomes
+          path: build/numpy-tests.json
+      - name: Require the passes from both the stored and the live wheel
+        if: ${{ !cancelled() }}
+        run: |
+          python tools/numpy_tests.py compare
+          python tools/numpy_tests.py compare --baseline build/reference.json.xz
+          python tools/compare_ports.py references build/numpy-tests.json build/reference.json.xz
+      - run: python tools/dev.py python tests/differential/compare.py cases
+      - run: python tools/dev.py python tests/differential/objects.py
+      - run: python tools/dev.py python tests/memory/run.py
+      # What NumPy returns for the examples in the tests of the Rust library.
+      - run: python tools/expected_values.py --check
+      - name: Rebuild and run the pre-C-API port on the same machine
+        if: ${{ !cancelled() && inputs.previous_port }}
+        run: |
+          previous=d63aedcd1a6ef4fb84d4c7f681107a1e0852c597
+          git fetch --no-tags --depth=1 origin "$previous"
+          mkdir -p build/previous
+          git archive "$previous" | tar -xf - -C build/previous
+          cd build/previous
+          python tools/dev.py build --profile release
+          python tools/numpy_tests.py prepare
+          python ../../tools/compare_ports.py measure python/rustynumpy --memory 10 -j 2
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && inputs.previous_port }}
+        with:
+          name: previous-outcomes
+          path: build/previous/build/numpy-tests.json
+          if-no-files-found: error
+      - name: Report every changed PASS and XPASS against both previous port and host wheel
+        if: ${{ !cancelled() && inputs.previous_port }}
+        run: |
+          python tools/compare_ports.py compare build/previous/build/numpy-tests.json build/numpy-tests.json build/reference.json.xz
+
+  consumers:
+    name: C, Cython and Fortran consumers
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: rustup toolchain install stable --profile minimal
+      - run: |
+          gfortran --version
+          python -m venv build/native-env
+          echo "$PWD/build/native-env/bin" >> "$GITHUB_PATH"
+          build/native-env/bin/python -m pip install --only-binary=:all: numpy==2.5.3 meson ninja cython
+      - name: Check binary layouts against NumPy 2.5.3 headers
+        run: |
+          python tools/vendor_numpy.py --package numpy --output build/port/numpy
+          python tools/dev.py build --profile release --features as-numpy --package-dir build/port/numpy
+          python tests/capi/layout.py build/port
+          PYTHONMALLOC=debug python tests/capi/layout.py build/port
+          python tests/capi/resize.py build/port
+          python tests/capi/constructors.py build/port
+          python tests/capi/development.py build/port
+      - name: Check the slots read by the instrumented native consumer
+        run: |
+          mkdir build/slot-reads
+          python tests/capi/slot_reads.py --output build/slot-reads/reference.csv
+          PYTHONPATH="$PWD/build/port" python tests/capi/slot_reads.py --output build/slot-reads/port.csv
+          diff -u build/slot-reads/reference.csv build/slot-reads/port.csv
+      - name: Keep function names, positions and read counts
+        if: ${{ !cancelled() && hashFiles('build/slot-reads/*.csv') != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: slot-reads
+          path: build/slot-reads
+          retention-days: 1
+          if-no-files-found: error
+      - name: Exercise unmodified downstream wheels on both NumPy and the port
+        env:
+          OPENBLAS_NUM_THREADS: "1"
+          OMP_NUM_THREADS: "1"
+          MPLBACKEND: Agg
+        run: |
+          python -m venv build/downstream-env
+          . build/downstream-env/bin/activate
+          python -m pip install --only-binary=:all: numpy==2.5.3 scipy==1.18.1 pandas==3.1.2 matplotlib==3.11.2
+          python tests/capi/downstream.py
+          PYTHONPATH="$PWD/build/port" python tests/capi/downstream.py --port
+          python tests/capi/interop.py --port build/port --output build/interop
+          # Install the port first, so pip must resolve the consumer wheels
+          # with it as their only NumPy. Check -I without a path override.
+          (
+            unset PYTHONPATH RUSTYNUMPY_PYTHON
+            test ! -e build/installed
+            python -m venv build/installed
+            . build/installed/bin/activate
+            python -I -c 'import sys, importlib.util; assert sys.prefix != sys.base_prefix and importlib.util.find_spec("numpy") is None'
+            site=$(python -I -c 'import sysconfig; print(sysconfig.get_path("platlib"))')
+            python tools/vendor_numpy.py --package numpy --output "$site/numpy"
+            python tools/dev.py build --profile release --features as-numpy --package-dir "$site/numpy"
+            python -m pip install --only-binary=:all: scipy==1.18.1 pandas==3.1.2 matplotlib==3.11.2
+            python -m pip check
+            "$site/.dev-bin/numpy-config" --cflags
+            "$site/.dev-bin/f2py" -v
+            python -I tests/capi/downstream.py --port
+          )
+          python tests/capi/interop.py --port-python build/installed/bin/python --output build/interop/installed
+          cmp build/interop/comparison.json build/interop/installed/comparison.json
+          cmp build/interop/figure.png build/interop/installed/figure.png
+          # Remove only this disposable environment's reference wheel. Its
+          # binary consumers must still work with the Rust build alone.
+          python -m pip uninstall -y numpy
+          python -I -c 'from importlib.util import find_spec; assert find_spec("numpy") is None'
+          export PYTHONPATH="$PWD/build/port"
+          python -m pip check
+          python -P tests/capi/downstream.py --port
+
+      - name: Keep the import-order checks and the reference plot
+        if: ${{ !cancelled() && hashFiles('build/interop/comparison.json') != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: downstream-interop
+          path: build/interop
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Record the NumPy wheel and test the as-numpy build without it
+        if: inputs.reference
+        run: |
+          python -m pip install pytest hypothesis
+          python tools/numpy_tests.py baseline --memory 10 -j 2 --output build/native-reference.json.xz
+          python -m pip uninstall -y numpy
+          # After exercising the installed test suite pip can leave a numpy/
+          # namespace in site-packages. Use a fresh venv with the same tools
+          # and generate the two CLI launchers against that interpreter.
+          python -m pip freeze > build/native-tools.txt
+          python -m venv build/port-env
+          . build/port-env/bin/activate
+          python -m pip install --only-binary=:all: -r build/native-tools.txt
+          python -P -c 'from importlib.util import find_spec; assert find_spec("numpy") is None'
+          package="$PWD/build/port/numpy"
+          python tools/dev.py build --profile release --features as-numpy --package-dir "$package"
+          PYTHONPATH="$PWD/build/port" python -P -c 'import numpy as np; assert np.__rustynumpy_version__'
+          python tools/numpy_tests.py prepare --package numpy --directory "$package"
+          python tools/numpy_tests.py run --package numpy --directory "$package" --memory 10 -j 2 \
+            --baseline build/native-reference.json.xz --outcomes build/native-outcomes.json
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && inputs.reference }}
+        with:
+          name: native-suite
+          path: |
+            build/native-reference.json.xz
+            build/native-outcomes.json
+          if-no-files-found: error
+      - name: Compare the build named numpy with the reference
+        if: ${{ !cancelled() && inputs.reference }}
+        run: |
+          python tools/numpy_tests.py compare --baseline build/native-reference.json.xz --outcomes build/native-outcomes.json
+          python tools/compare_ports.py references build/native-outcomes.json build/native-reference.json.xz
+
+  package:
+    name: Python package
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: rustup toolchain install stable --profile minimal
+      - run: pip wheel . --wheel-dir dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheel
+          path: dist
+      - run: |
+          pip install dist/*.whl
+          cd /tmp && python -c "import rustynumpy as np; print(np.linalg.inv(np.eye(3) + 1))"
