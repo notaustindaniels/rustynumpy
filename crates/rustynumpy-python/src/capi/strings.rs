@@ -1,11 +1,10 @@
-//! StringDType's allocator API. The packed 16-byte value is opaque to
-//! callers. Long strings belong to individual elements in the Rust engine.
-//! Each descriptor still has its own allocator lock for external callers.
+//! StringDType's allocator API. Each lock keeps the descriptor's arena
+//! accessible for both array elements and independent packed values.
 //! None of these functions require the GIL.
 
 use super::*;
 use crate::descr::DescrObject;
-use rustynumpy_core::vstring::{self, Missing, VString, VStringInfo};
+use rustynumpy_core::vstring::{Missing, PackedStorage, VString, VStringInfo};
 use std::sync::{Condvar, Mutex};
 
 pub(super) fn install(a: &mut [Ptr]) {
@@ -15,6 +14,7 @@ pub(super) fn install(a: &mut [Ptr]) {
 
 #[derive(Default)]
 pub(crate) struct Allocator {
+    storage: PackedStorage,
     busy: Mutex<bool>,
     ready: Condvar,
 }
@@ -93,23 +93,31 @@ impl StringFields {
             } else {
                 StaticString::null()
             },
-            allocator: Box::default(),
+            allocator: Box::new(Allocator {
+                storage: info.packed_storage(),
+                ..Allocator::default()
+            }),
         }
     }
 }
 
-unsafe extern "C" fn load(_: *const Allocator, item: *const u8, out: *mut StaticString) -> c_int {
-    if item.is_null() || out.is_null() {
+unsafe extern "C" fn load(
+    lock: *const Allocator,
+    item: *const u8,
+    out: *mut StaticString,
+) -> c_int {
+    if lock.is_null() || item.is_null() || out.is_null() {
         return -1;
     }
     // SAFETY: the caller owns the allocator lock and keeps the element alive.
     unsafe {
-        match vstring::packed(item) {
-            Some(s) => {
+        match (*lock).storage.bytes(item) {
+            Err(_) => -1,
+            Ok(Some(s)) => {
                 out.write(StaticString::from_bytes(s));
                 0
             }
-            None => {
+            Ok(None) => {
                 out.write(StaticString::null());
                 1
             }
@@ -118,12 +126,16 @@ unsafe extern "C" fn load(_: *const Allocator, item: *const u8, out: *mut Static
 }
 
 unsafe extern "C" fn pack(
-    _: *const Allocator,
+    lock: *const Allocator,
     item: *mut u8,
     bytes: *const u8,
     len: usize,
 ) -> c_int {
-    if item.is_null() || (len != 0 && bytes.is_null()) || len > isize::MAX as usize {
+    if lock.is_null()
+        || item.is_null()
+        || (len != 0 && bytes.is_null())
+        || len > isize::MAX as usize
+    {
         return -1;
     }
     // SAFETY: the caller supplies len readable bytes. Copy before replacing
@@ -133,16 +145,16 @@ unsafe extern "C" fn pack(
         return -1;
     };
     // SAFETY: the caller has exclusive access, and transfers the new value.
-    unsafe { vstring::store(item, value) };
+    unsafe { (*lock).storage.store(item, value) };
     0
 }
 
-unsafe extern "C" fn pack_null(_: *const Allocator, item: *mut u8) -> c_int {
-    if item.is_null() {
+unsafe extern "C" fn pack_null(lock: *const Allocator, item: *mut u8) -> c_int {
+    if lock.is_null() || item.is_null() {
         return -1;
     }
     // SAFETY: the caller has exclusive access to this initialized element.
-    unsafe { vstring::store(item, VString::MISSING) };
+    unsafe { (*lock).storage.store(item, VString::MISSING) };
     0
 }
 

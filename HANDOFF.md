@@ -56,8 +56,12 @@ these files so an exception on the small stack fails the test.
   4,186 passes, four skips and three expected failures across the two files.
   A separate comparison matched all 120 results including offsets and
   resize. Both core and text unit suites, the C layout probe and Clippy passed.
-* Next, check C consumers that hold packed values outside an array. Then
-  implement `numpy._core._simd` and compare all NumPy outcomes on one host.
+* **Packed values in C.** The allocator handle keeps its descriptor arena
+  alive even when the caller uses a separate buffer. The [C API check](https://github.com/notaustindaniels/rustynumpy/actions/runs/52717801786)
+  loaded a byte copy, repacked a value several times and set it to missing
+  using the public table. The two dtype files, 120 additional comparisons,
+  652 Rust unit tests and Clippy also passed.
+* Next, implement `numpy._core._simd` and compare all NumPy outcomes on one host.
   The full-suite and downstream numbers below describe the earlier code.
 
 ## What is done
