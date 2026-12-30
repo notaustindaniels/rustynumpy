@@ -204,9 +204,17 @@ CPU mask disabled that target. The private module in both packages
 exposed only X86_V3 and the baseline. The [source audit](https://github.com/notaustindaniels/rustynumpy/actions/runs/52752311525)
 found no edits to the generated Python tree or existing test files.
 
+The installed wheels report the same 67 functions. Comparing Linux
+(641 signatures) with macOS (650) isolates the changes to `g` and
+`G` (long double and its complex counterpart). The 16-byte builds
+have six extra matrix and vector signatures. The 8-byte builds have
+fifteen other signatures, including `exp` and `sqrt`. On Windows
+three `ldexp` signatures use `q` for the 64-bit exponent where macOS
+uses `l`. Both platforms report 650 signatures.
+
 [Full NumPy checks](#what-is-done) at `95a7f35` retained all passes
-on four platforms. Recheck the installed PyPI wheels, package builds
-and strict replay with this code.
+on four platforms. The built packages passed their checks. Repeat
+the three PyPI consumer suites and the strict replay with this code.
 
 ## What is done
 
@@ -380,11 +388,24 @@ optional CPU targets. Four more CPU selection tests ran and passed.
 NumPy failed `test_exp2` because the expected `FloatingPointError`
 was absent. The port raised it. Keep these differences visible.
 
-**Built packages.** The [package job](https://github.com/notaustindaniels/rustynumpy/actions/runs/52539131923)
-built and checked twelve wheels, the Python source archive and ten
-Rust packages from `dff30919`. Every wheel loaded both API capsules
-from C and C++. The [standalone consumers](https://github.com/notaustindaniels/rustynumpy/actions/runs/52540447627)
-also ran C and Cython code on all four platforms and f2py on the
+**Built packages.** All [15 package jobs](https://github.com/notaustindaniels/rustynumpy/actions/runs/52761762569)
+passed at `31d0a43`, with the same code as `95a7f35`. GitHub built
+twelve wheels, the Python source archive and ten Rust crates.
+Every wheel loaded both API capsules from C and C++. The [installed
+checks](https://github.com/notaustindaniels/rustynumpy/actions/runs/52763741140)
+verified all 23 checksums and compared 132,150 direct SIMD calls
+and their floating-point flags. All agreed.
+
+On Python 3.12, 3.13 and 3.14, six upstream files per wheel exercised
+dtypes, SIMD, CPU features and dispatch. The port retained all 65,580
+passes out of 65,748 cases, including all 15,210 SIMD passes. Ten
+Windows CPU checks skipped by NumPy passed on the port. All other
+outcomes matched. See the [comparison
+of the original logs](https://github.com/notaustindaniels/rustynumpy/actions/runs/52764664454)
+and the [setup for side-by-side tests](#how-to-work-on-it).
+
+The [earlier consumers](https://github.com/notaustindaniels/rustynumpy/actions/runs/52540447627)
+at `dff30919` ran C and Cython on all four platforms and f2py on the
 three Unix platforms with CPython 3.13. An [independent check](https://github.com/notaustindaniels/rustynumpy/actions/runs/52540842642)
 verified the package hashes, installed files and native results.
 
@@ -489,6 +510,17 @@ With `reference` selected, the native consumer job records a second
 baseline for the `as-numpy` build. It removes NumPy from that
 job's environment, then runs the suite without an alias. Compare the
 two files from `native-suite` with the same tools.
+
+For side-by-side tests, [the test worker](tools/test_worker.py)
+uses [numpy_alias](tools/numpy_alias.py) before importing pytest.
+This lets Hypothesis create dtypes with the package under test.
+A [plain pytest run](https://github.com/notaustindaniels/rustynumpy/actions/runs/52762902952)
+on all twelve wheels mixed NumPy dtypes into `rustynumpy.result_type`
+in both Hypothesis cases of `TestDTypeMakeCanonical`. Each raised
+`TypeError`. The [separate check](https://github.com/notaustindaniels/rustynumpy/actions/runs/52763741140)
+reproduced this in both directions with boolean and structured
+dtypes. Use separate environments for the build named `numpy` and
+the NumPy wheel when testing installed consumers.
 
 For the side-by-side build the previous and current files are both named `numpy-tests.json`, in
 `previous-outcomes` and `numpy-outcomes`, respectively.

@@ -15,6 +15,11 @@ differences and cases where results depend on the platform.
 * The side-by-side installation uses `rustynumpy-config` and `rustynumpy-f2py` to
   avoid replacing NumPy's commands. The compatibility build uses `numpy-config`
   and `f2py`.
+* When both packages are installed, create dtypes with the package that
+  will consume them. For instance, `numpy.result_type` raises `TypeError`
+  for `rustynumpy.dtype("bool")`, and `rustynumpy.result_type` does the
+  same for `numpy.dtype("bool")`. The build installed as `numpy` gives
+  all dependencies the same dtype classes.
 
 ## Private SIMD module
 
