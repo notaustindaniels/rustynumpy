@@ -1,0 +1,113 @@
+name: Compare installed wheels with NumPy 2.5.3
+on:
+  push:
+    branches: [capi/verification]
+    paths: [.github/workflows/time-installed-wheels.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  time:
+    name: times-133 ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        os: ["ubuntu-24.04","macos-latest","ubuntu-24.04-arm","windows-latest"]
+    timeout-minutes: 30
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      VECLIB_MAXIMUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+      NUMEXPR_NUM_THREADS: "1"
+      PYTHONHASHSEED: "0"
+      PYTHONUNBUFFERED: "1"
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 95a7f3509f082b484fd7fe8c906f91a93b77a6ad
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.13"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52761762569
+          name: python-${{ matrix.os }}-cp313
+          path: artifact
+      - name: Install matching distributions in one interpreter
+        run: |
+          python -m pip install --no-index --no-deps artifact/*.whl
+          python -m pip install --only-binary=:all: numpy==2.5.3
+          if [[ "$RUNNER_OS" == "macOS" ]]; then
+            sysctl machdep.cpu.brand_string
+          elif [[ "$RUNNER_OS" == "Windows" ]]; then
+            powershell.exe -NoProfile -Command 'Get-CimInstance Win32_Processor | Select-Object -ExpandProperty Name'
+          else
+            lscpu | grep -E 'Model name:|Architecture:'
+          fi
+          python -P - <<'PY'
+          import numpy, rustynumpy, platform, os
+          for m in (numpy,rustynumpy):
+              print("BUILD",platform.python_version(), platform.platform(), m.__version__,m.__file__)
+              assert m.__version__=="2.5.3" and "site-packages" in m.__file__
+              print("ACTIVE",[k for k,v in m._core._multiarray_umath.__cpu_features__.items() if v])
+              print("REPORT",m.lib.introspect.opt_func_info("^add$","^float64$"))
+          print("BLAS",getattr(numpy.__config__,"CONFIG",{}).get("Build Dependencies",{}).get("blas",{}).get("name"))
+          from rustynumpy import _rust
+          print("RUST",_rust.__build_info__)
+          assert os.environ["OPENBLAS_NUM_THREADS"]=="1"
+          # Confirm both timing examples use identical seeded inputs.
+          def samples(np):
+              a=(np.random.default_rng(1).random(10000)*30000).astype('f4')
+              b=(np.random.default_rng(1).random(10000)*5+0.1).astype('f4')
+              return a.tobytes(),b.tobytes(),np.sort(a,kind='stable').tobytes(),np.tan(b).tobytes()
+          left,right=map(samples,(numpy,rustynumpy))
+          assert left[:3]==right[:3]
+          t1,t2=[numpy.frombuffer(t[3],dtype='f4') for t in (left,right)]
+          assert numpy.isfinite(t1).all() and numpy.isfinite(t2).all()
+          print("SAMPLES", "Identical inputs and stable sort", "Tan differences",int((t1!=t2).sum()),"max ulps",float(numpy.max(numpy.abs((t1-t2)/numpy.spacing(t1)))))
+          PY
+      - name: Run every statement in the benchmark suite three times
+        env:
+          VECLIB_MAXIMUM_THREADS: "1"
+          MKL_NUM_THREADS: "1"
+          NUMEXPR_NUM_THREADS: "1"
+          PYTHONHASHSEED: "0"
+        run: |
+          mkdir -p build
+          for i in 1 2 3; do
+            python -P tools/benchmark.py --json "build/timing-$i.json" --slower-than 1.75 --sort
+          done
+          python - <<'PY'
+          import json, statistics
+          from pathlib import Path
+          runs = [json.loads(p.read_text()) for p in sorted(Path('build').glob('timing-*.json'))]
+          assert len(runs)==3 and all(len(rows)==545 for rows in runs)
+          rows = []
+          for tests in zip(*runs, strict=True):
+              group, _, statement, dtype, _, _ = tests[0]
+              assert all((r[0], r[2], r[3])==(group,statement,dtype) for r in tests)
+              rows.append((group, statement, dtype, statistics.median([r[1] for r in tests]), [r[1] for r in tests]))
+          for group in ["overall"] + list(dict.fromkeys(r[0] for r in rows)):
+              items = [r for r in rows if group=='overall' or r[0]==group]
+              ratios = [r[3] for r in items]
+              typical = statistics.geometric_mean(ratios)
+              spread = [statistics.geometric_mean(r[4][i] for r in items) for i in range(3)]
+              print("BENCH",json.dumps(dict(group=group,count=len(items),speed=1/typical,ratio=typical,wins=sum(r<1 for r in ratios),runs=spread)))
+          ranked = sorted(rows, key=lambda row:row[3])
+          for row in ranked[:8]+ranked[-8:]: print("SAMPLE", json.dumps(row))
+          PY
+      - name: Keep the raw timings for review
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: timings-${{ matrix.os }}
+          path: build/timing-*.json
+          retention-days: 2
+          if-no-files-found: error
