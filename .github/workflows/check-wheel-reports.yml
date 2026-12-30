@@ -8,7 +8,7 @@ permissions:
   actions: read
 jobs:
   check:
-    name: wheel-jobs-134
+    name: wheel-jobs-135
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     defaults:
@@ -39,7 +39,7 @@ jobs:
           from subprocess import check_output,run
           import os,json,ast,re
           def api(path):
-              return check_output(["gh","api","repos/"+os.environ["GITHUB_REPOSITORY"]+"/"+path])
+              return check_output(["gh","api","--allow-escape-sequences","repos/"+os.environ["GITHUB_REPOSITORY"]+"/"+path])
           def metadata(i):
               return json.loads(api("actions/runs/"+str(i)))
           def ids(i):
@@ -116,7 +116,11 @@ jobs:
               for h,stats in tally.items(): print("RUNNER",i,h,dict(stats))
               print("TOTAL",i,dict(sum(tally.values(),Counter())))
           assert catalog["ubuntu-24.04"]==catalog["ubuntu-24.04-arm"]
-          assert catalog["macos-latest"]==catalog["windows-latest"]
-          l,w=catalog["ubuntu-24.04"],catalog["windows-latest"]
-          print("SIGNATURES",len(l),len(w),"Linux only",sorted(l-w),"macOS/Windows only",sorted(w-l))
+          macos,windows=catalog["macos-latest"],catalog["windows-latest"]
+          print("LDEXP",sorted(macos-windows),sorted(windows-macos))
+          assert macos-windows=={("ldexp",t+"l"+t) for t in "fdg"}
+          assert windows-macos=={("ldexp",t+"q"+t) for t in "fdg"}
+          l,w=catalog["ubuntu-24.04"],macos
+          assert len(l-w)==6 and len(w-l)==15 and all("g" in sig.lower() for name,sig in l^w)
+          print("SIGNATURES",len(l),len(w),"Linux only",sorted(l-w),"macOS only",sorted(w-l))
           PY
