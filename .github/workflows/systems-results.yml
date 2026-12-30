@@ -1,0 +1,78 @@
+name: Compare each platform with the live NumPy wheel and the earlier port
+on:
+  push:
+    branches: [capi/verification]
+    paths: [.github/workflows/systems-results.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  check:
+    name: arm-ids-128
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+        working-directory: code
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      PYTHONUNBUFFERED: "1"
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: 129b9bdff882306faa0984169ae6fcfa4d918aa9
+          persist-credentials: false
+          path: code
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Fetch complete results for each system
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for system in ubuntu-24.04-arm; do
+            gh run download 52741010129 --repo "$GITHUB_REPOSITORY" -n "outcomes-$system" -D "build/$system"
+          done
+      - name: Check every test ID against the same wheel
+        run: |
+          PYTHONPATH=tools python - <<'PY'
+          from collections import Counter
+          from pathlib import Path
+          from numpy_tests import Results
+          import json,sys
+          lost = []
+          for folder in sorted(Path("build").iterdir()):
+              name = folder.name
+              paths = sorted(folder.rglob("numpy-tests.json"),key=lambda p:len(p.parts))
+              assert len(paths)==2,paths
+              new,old=map(Results.load,paths)
+              ref=Results.load(next(folder.rglob("reference.json.xz")))
+              print("HOST",name, ref.about.get("python version"),ref.about.get("simd targets"),new.about.get("simd targets"))
+              assert ref.about["simd targets"]==new.about["simd targets"]
+              def flat(r): return {(f,t):o for f,tests in r.files.items() for t,o in tests.items()}
+              for kind,r in (("wheel",ref),("previous",old),("port",new)):
+                  rows = flat(r)
+                  print("TOTAL",name,kind,len(r.files),len(rows),dict(Counter(o.kind for o in rows.values())))
+                  critical = {"test_simd.py","test_simd_module.py","test_dtype.py","test_stringdtype.py","test_stringdtype_casting.py"}
+                  print("SIMD",name,kind,{Path(f).name:dict(Counter(o.kind for o in tests.values())) for f,tests in r.files.items() if Path(f).name in critical})
+              for kind,r in (("wheel",ref),("previous",old)):
+                  changes,drop,gain=[],[],[]
+                  for item in sorted(set(flat(r))|set(flat(new))):
+                      a,b = r.outcome(*item),new.outcome(*item)
+                      if a.kind!=b.kind:
+                          row=[*item,a.kind,b.kind]
+                          changes.append(row)
+                          if a.passes and not b.passes:
+                              drop.append([*row,str(b.message)[:300]])
+                              if kind=='wheel' or ref.outcome(*item).passes: lost.append((name,kind,row))
+                          if b.passes and not a.passes: gain.append(row)
+                  print("DIFF",name,kind,len(changes),"lost",len(drop),"gained",len(gain),dict(Counter((r[2],r[3]) for r in changes)))
+                  for row in drop[:20]: print("LOST",name,kind,json.dumps(row))
+                  if kind=="wheel":
+                      for row in changes[:20]: print("CHANGE",name,kind,json.dumps(row))
+          print("VERDICT",len(lost),"lost current or shared passes")
+          sys.exit(bool(lost))
+          PY
