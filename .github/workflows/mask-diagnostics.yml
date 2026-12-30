@@ -1,0 +1,116 @@
+name: Check bit patterns from vector-to-mask conversions
+on:
+  push:
+    branches: [capi/verification]
+    paths: [.github/workflows/mask-diagnostics.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  check:
+    name: masks-wheel-128
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+        working-directory: code
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      PYTHONUNBUFFERED: "1"
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: 129b9bdff882306faa0984169ae6fcfa4d918aa9
+          persist-credentials: false
+          path: code
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Install two independent optimized wheels
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 52734901825 --repo "$GITHUB_REPOSITORY" -n "wheel" -D build/dist
+          python -m pip install --only-binary=:all: numpy==2.5.3 build/dist/*.whl
+          python -P -c "import numpy,rustynumpy; print(numpy.__file__,rustynumpy.__file__)"
+      - name: Check mixed and boundary values in separate interpreters
+        run: |
+          cat > build/probe.py <<'PY'
+          import struct, sys, importlib, random, json
+          pkg=sys.argv[1]
+          s=importlib.import_module(f'{pkg}._core._simd')
+          r=random.Random(244427)
+          def view(t, y):
+              if isinstance(y,t.vector_type):
+                  k=y.__name__[5:]
+                  if k.startswith('f'):
+                      y=getattr(t,'reinterpret_u'+k[1:]+'_'+k)(y)
+                  return list(y)
+              if isinstance(y,(list,tuple)):
+                  return [view(t,v) for v in y]
+              if isinstance(y,float):
+                  return struct.pack(">d",y).hex()
+              return y
+          def run(op,*args):
+              name=op+'_'+k
+              s.clear_floatstatus()
+              x=getattr(t,name)(*args)
+              flags=s.get_floatstatus()
+              print(json.dumps([target,k,op,i,flags,view(t,x)],separators=(',',':')))
+          for target,t in s.targets.items():
+              if t is None:continue
+              for w in (8,16,32,64):
+                  u='u'+str(w)
+                  b='b'+str(w)
+                  n=getattr(t,'nlanes_'+u)
+                  v=getattr(t,'load_'+u)
+                  cvt=getattr(t,'cvt_'+b+'_'+u)
+                  for i in range(52):
+                      def raw():
+                          if i < 8:
+                              return (0,1,-1,-2,0x80808080,1<<(w-1),(1<<(w-1))-1,0x7f7f7f7f)[i]
+                          return r.getrandbits(w)
+                      def vector():
+                          return v([raw() for _ in range(n)])
+                      m=cvt(vector())
+                      k=b
+                      for op in ('all','any','tobits','not'):run(op,m)
+                      for op in ('and','or','xor'):run(op,m,cvt(vector()))
+                      if w>8:
+                          run('pack_b8',*([m]*(w//8)))
+                      for prefix in ('usf' if w>=32 else 'us'):
+                          k=prefix+str(w)
+                          load=getattr(t,'load_'+k)
+                          a,b1,c=[load([r.randint(-101,101) for _ in range(n)]) for _ in range(3)]
+                          run("select",m,a,b1)
+                          for op in ('ifadd','ifsub'):run(op,m,a,b1,c)
+                          if prefix=='f':
+                              run('ifdiv',m,a,b1,c)
+                              run('ifdivz',m,a,b1)
+          PY
+          python -I build/probe.py numpy > build/test-wheel.jsonl
+          python -I build/probe.py rustynumpy > build/test-port.jsonl
+          python -I - <<'PY'
+          import collections,json,itertools
+          groups=collections.Counter()
+          dif=collections.Counter()
+          samples={}
+          n=0
+          with open('build/test-wheel.jsonl') as a,open('build/test-port.jsonl') as b:
+              for x,y in zip(a,b,strict=True):
+                  n+=1
+                  if x==y:continue
+                  x,y=json.loads(x),json.loads(y)
+                  assert x[:4]==y[:4]
+                  key=(x[0],x[1],x[2],'value' if x[-1]!=y[-1] else 'flags')
+                  groups[key]+=1
+                  dif[key[:3]]+=1
+                  samples.setdefault(key,[x[3],x[4:],y[4:]])
+          print('CHECKS',n,sum(groups.values()),'changed',len(groups),'classes')
+          for key,count in sorted(groups.items()):
+              print('DIFF',*key,count,str(samples[key])[:190])
+          assert n and not dif
+          PY
