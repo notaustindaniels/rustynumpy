@@ -115,6 +115,30 @@ The extended whole-package run gained that XPASS. The standard
 clean installation also lost it. The [earlier controls](https://github.com/notaustindaniels/rustynumpy/actions/runs/52513249043)
 retain each comparison, including between separate NumPy copies.
 
+### Other CPython versions
+
+Each [clean installation](#checking-two-clean-installations) used
+the standard dependencies, the Python version shown and the source
+at `dff30919`. The [Python 3.14 workflow](https://github.com/notaustindaniels/rustynumpy/blob/5a78239/.github/workflows/python-consumers.yml)
+ran one package at a time. Each cell counts ordinary passes and
+XPASS. An arrow gives the NumPy result first and the port second.
+
+| Python | Host | SciPy | pandas | matplotlib | Outcomes | Shared failures | Changes |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| [3.14.10](https://github.com/notaustindaniels/rustynumpy/actions/runs/52608395520) | Linux x86-64 | 87,997 | 202,030 | 8,836 | 333,417 | 0 | 0 |
+| [3.14.11](https://github.com/notaustindaniels/rustynumpy/actions/runs/52608395520) | Linux Arm64 | 87,985 | 202,030 | 8,836 | 333,417 | 0 | 0 |
+| [3.14.11](https://github.com/notaustindaniels/rustynumpy/actions/runs/52608395520) | Apple Silicon | 87,953 → 87,952 | 203,090 | 8,861 → 8,862 | 334,481 | 3 | 2 |
+
+The [Python 3.14 audit](https://github.com/notaustindaniels/rustynumpy/actions/runs/52646003757)
+checked every test ID in the nine jobs, including 897,516 ordinary
+passes. The outcomes matched for 1,001,313 of 1,001,315 cases.
+All 666,834 Linux outcomes matched. On Apple Silicon the [oversized
+SciPy filter](https://github.com/notaustindaniels/rustynumpy/actions/runs/52608395520/job/162791971840)
+went from XPASS to XFAIL with the port. The [macOS signal test](https://github.com/notaustindaniels/rustynumpy/actions/runs/52608395520/job/162791972189)
+timed out with NumPy and passed with the port. Both comparisons
+failed. These are the same two cases as in the [Python 3.13
+component and whole-package checks](#component-and-whole-package-checks).
+
 ### Full SciPy sessions without the recorder
 
 A [separate comparison on Apple Silicon](https://github.com/notaustindaniels/rustynumpy/actions/runs/52594453323)

@@ -1,6 +1,6 @@
 # Handoff
 
-State of 29 December 2026. Start here for the current results and the commands to repeat them.
+State of 30 December 2026. Start here for the current results and the commands to repeat them.
 
 ## The goal
 
@@ -72,9 +72,15 @@ cases of the same oversized filter. The [check of the original XML](https://gith
 recovered three incomplete console labels. All six sessions matched
 on ordinary passes. See [the full comparison](docs/DOWNSTREAM.md#full-scipy-sessions-without-the-recorder).
 
-[Clean installs on CPython 3.14](https://github.com/notaustindaniels/rustynumpy/actions/runs/52608395520)
-are running on GitHub. Keep the interpreter versions separate in
-the results and preserve any differences from NumPy on each host.
+**Python 3.14.** In [nine clean installations](docs/DOWNSTREAM.md#other-cpython-versions)
+the port retained all 897,516 ordinary passes. The [original reports](https://github.com/notaustindaniels/rustynumpy/actions/runs/52646003757)
+show two changes on Apple Silicon. SciPy lost the oversized filter
+XPASS. Matplotlib gained the native signal XPASS. All 666,834 Linux
+outcomes matched.
+
+The [Linux graphics run](https://github.com/notaustindaniels/rustynumpy/actions/runs/52645984401)
+is checking matplotlib on X11. The remaining clean installation
+comparison uses CPython 3.12. Keep those counts separate.
 
 **Native headers.** On Windows the C runtime uses a four-byte
 `off_t`. The public header used to advertise eight. The [generator](tools/vendor_numpy.py)

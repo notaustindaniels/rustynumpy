@@ -3,8 +3,8 @@
 **This port is unfinished.** The [build installed as `numpy`](docs/DOWNSTREAM.md#try-the-three-packages-without-a-numpy-wheel)
 runs unmodified SciPy, pandas and matplotlib wheels from PyPI.
 In [two clean installation profiles](docs/DOWNSTREAM.md#measured-compatibility)
-on Linux x86-64, Linux Arm64 and Apple Silicon, all 2,100,727
-test outcomes matched NumPy 2.5.3. In [separate tests on Apple Silicon](docs/DOWNSTREAM.md#component-and-whole-package-checks),
+using CPython 3.13 on Linux x86-64, Linux Arm64 and Apple Silicon,
+all 2,100,727 test outcomes matched NumPy 2.5.3. In [separate tests on Apple Silicon](docs/DOWNSTREAM.md#component-and-whole-package-checks),
 one SciPy filter test passed only with NumPy and one matplotlib
 signal test passed only with the port. Both projects mark these
 tests as expected failures.
