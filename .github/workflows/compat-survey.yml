@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   check:
-    name: dtype-flags
+    name: string-ownership
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     defaults:
@@ -22,13 +22,15 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: 22966067eb318463a2bb3412ef93f4ef5d48e619
+          ref: eee317f5c17ddff3b84b3caa15d02b8e630548aa
           persist-credentials: false
           path: code
       - name: Inspect reference and source
         run: |
-          git grep -nE '\.has_refs\(|ItemFlags::(REFCOUNT|IS_POINTER|USE_GETITEM)' -- crates/rustynumpy-{core,python}/src
-          echo START_STORAGE
-          git grep -nE 'vstring::|VString::|\bVString\b' -- crates/rustynumpy-{core,python}/src | grep -vE 'vstring/(element|info)\.rs'
-          echo START_OMISSIONS
-          git grep -nE '(_simd|LEFT_OUT|2,148|49,323|51,478|100 levels|np.recarray\(shape)' -- README.md HANDOFF.md docs tools tests | cut -c1-150
+          git grep -nE '\.into_raw_parts\(|buffer\.into_raw\(|[Bb]uffer::from_raw\(|(adopt_copy|vstring::(get|text|hash|compare|fill|[a-zA-Z_]+))\(' -- crates | grep -vE 'test|/vstring/element.rs'
+          echo START_COPY
+          git grep -nE 'into_parts\(|swap_capacity|extra\.take|release_part\(|fn dealloc|storage\.extra' -- crates/rustynumpy-python/src/array
+          echo START_SLOTS
+          git grep -nE 'NpyString|StringDType|npy_packed' -- tests/capi | cut -c1-161
+          echo START_SORT
+          git grep -nE 'Comparator::|compare\(|Rule::VString|copy_nonoverlapping|VString' -- crates/rustynumpy-core/src/select | grep -v 'tests.rs' | cut -c1-150
