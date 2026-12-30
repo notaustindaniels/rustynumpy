@@ -16,6 +16,17 @@ Do not modify or skip tests to improve the comparison.
 * Compare with NumPy's own tests and with the wheel directly, including error messages.
 * Use stable Rust. The minimum version for this workspace is 1.101.
 
+**Status.** The Rust C interface runs the three unmodified PyPI
+packages. In the [clean installations](docs/DOWNSTREAM.md#measured-compatibility)
+on Python 3.12 through 3.14, all 3,732,310 ordinary passes matched.
+Of 4,103,357 outcomes, 4,103,354 agreed. The counts include
+separate runs per interpreter, host and dependency profile.
+On Apple Silicon the port lost two unexpected passes and gained
+one. See the [results by Python version](docs/DOWNSTREAM.md#other-cpython-versions).
+These differences and the [strict replay](docs/REPLAY.md#current-replay)
+remain unresolved. The implementation is on `capi/compatibility`.
+Keep the independent checks on `capi/verification` separate.
+
 ## What is done
 
 | | |
@@ -72,6 +83,11 @@ cases of the same oversized filter. The [check of the original XML](https://gith
 recovered three incomplete console labels. All six sessions matched
 on ordinary passes. See [the full comparison](docs/DOWNSTREAM.md#full-scipy-sessions-without-the-recorder).
 
+**Python 3.12.** The [audit of nine clean installations](https://github.com/notaustindaniels/rustynumpy/actions/runs/52685620590)
+found 1,001,314 matching outcomes out of 1,001,315. All 897,456
+ordinary passes and all 666,834 Linux outcomes matched. The native
+macOS `show` signal check timed out on the port, losing one XPASS.
+
 **Python 3.14.** In [nine clean installations](docs/DOWNSTREAM.md#other-cpython-versions)
 the port retained all 897,516 ordinary passes. The [original reports](https://github.com/notaustindaniels/rustynumpy/actions/runs/52646003757)
 show two changes on Apple Silicon. SciPy lost the oversized filter
@@ -82,9 +98,6 @@ outcomes matched.
 matched all 20,970 matplotlib outcomes on x86-64 and Arm64. Both
 builds passed the four PyQt6 signal checks per host. Both also had
 22 failures per host involving WebAgg and missing test fixtures.
-
-The last comparison is [CPython 3.12](https://github.com/notaustindaniels/rustynumpy/actions/runs/52651675062)
-with the standard dependencies. The nine jobs run in sequence.
 
 **Native headers.** On Windows the C runtime uses a four-byte
 `off_t`. The public header used to advertise eight. The [generator](tools/vendor_numpy.py)

@@ -4,10 +4,11 @@
 runs unmodified SciPy, pandas and matplotlib wheels from PyPI.
 In [two clean installation profiles](docs/DOWNSTREAM.md#measured-compatibility)
 using CPython 3.13 on Linux x86-64, Linux Arm64 and Apple Silicon,
-all 2,100,727 test outcomes matched NumPy 2.5.3. In [separate tests on Apple Silicon](docs/DOWNSTREAM.md#component-and-whole-package-checks),
-one SciPy filter test passed only with NumPy and one matplotlib
-signal test passed only with the port. Both projects mark these
-tests as expected failures.
+all 2,100,727 test outcomes matched NumPy 2.5.3. On Apple Silicon,
+[a SciPy filter test and a matplotlib signal test](docs/DOWNSTREAM.md#other-cpython-versions)
+varied with the Python version and how pytest collected the tests.
+Both projects mark these tests as expected failures. The port
+retained every ordinary pass on all three platforms.
 
 Installing `rustynumpy` under its own name leaves the three packages
 using their existing NumPy installation.

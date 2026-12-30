@@ -119,15 +119,28 @@ retain each comparison, including between separate NumPy copies.
 
 Each [clean installation](#checking-two-clean-installations) used
 the standard dependencies, the Python version shown and the source
-at `dff30919`. The [Python 3.14 workflow](https://github.com/notaustindaniels/rustynumpy/blob/5a78239/.github/workflows/python-consumers.yml)
-ran one package at a time. Each cell counts ordinary passes and
-XPASS. An arrow gives the NumPy result first and the port second.
+at `dff30919`. The [Python 3.12](https://github.com/notaustindaniels/rustynumpy/blob/4737591/.github/workflows/python-consumers.yml)
+and [Python 3.14 workflows](https://github.com/notaustindaniels/rustynumpy/blob/5a78239/.github/workflows/python-consumers.yml)
+ran one package at a time. The package columns include ordinary
+passes and XPASS. An arrow gives the NumPy result first and the
+port second.
 
 | Python | Host | SciPy | pandas | matplotlib | Outcomes | Shared failures | Changes |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| [3.12.16](https://github.com/notaustindaniels/rustynumpy/actions/runs/52651675062) | Linux x86-64 | 87,979 | 202,028 | 8,836 | 333,417 | 0 | 0 |
+| [3.12.16](https://github.com/notaustindaniels/rustynumpy/actions/runs/52651675062) | Linux Arm64 | 87,967 | 202,028 | 8,836 | 333,417 | 0 | 0 |
+| [3.12.10](https://github.com/notaustindaniels/rustynumpy/actions/runs/52651675062) | Apple Silicon | 87,935 | 203,088 | 8,862 → 8,861 | 334,481 | 3 | 1 |
 | [3.14.10](https://github.com/notaustindaniels/rustynumpy/actions/runs/52608395520) | Linux x86-64 | 87,997 | 202,030 | 8,836 | 333,417 | 0 | 0 |
 | [3.14.11](https://github.com/notaustindaniels/rustynumpy/actions/runs/52608395520) | Linux Arm64 | 87,985 | 202,030 | 8,836 | 333,417 | 0 | 0 |
 | [3.14.11](https://github.com/notaustindaniels/rustynumpy/actions/runs/52608395520) | Apple Silicon | 87,953 → 87,952 | 203,090 | 8,861 → 8,862 | 334,481 | 3 | 2 |
+
+The [Python 3.12 audit](https://github.com/notaustindaniels/rustynumpy/actions/runs/52685620590)
+found 1,001,314 matching outcomes across 1,001,315 cases. All
+897,456 ordinary passes matched, as did every outcome on both
+Linux hosts. In the [Apple Silicon matplotlib run](https://github.com/notaustindaniels/rustynumpy/actions/runs/52651675062/job/162938193291)
+the native `show` signal test timed out after 20 seconds with the
+port. The NumPy wheel had an unexpected pass. The comparison
+therefore recorded one lost pass.
 
 The [Python 3.14 audit](https://github.com/notaustindaniels/rustynumpy/actions/runs/52646003757)
 checked every test ID in the nine jobs, including 897,516 ordinary
