@@ -1,0 +1,71 @@
+name: Check the installed wheel speed ratios from all measured calls
+on:
+  push:
+    branches: [capi/verification]
+    paths: [.github/workflows/wheel-timing-review.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  check:
+    name: verified-times-133
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+        working-directory: code
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      PYTHONUNBUFFERED: "1"
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: 46342400df6c03796c77652f5569f1f35e6847d7
+          persist-credentials: false
+          path: code
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Download every raw timing file from the installed wheels
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 52764568964 --repo "$GITHUB_REPOSITORY" -p "timings-*" -D times
+      - name: Recalculate ratios from the individual NumPy and port times
+        run: |
+          python - <<'PY'
+          import math, json, statistics
+          from pathlib import Path
+          def results(host):
+              runs = [json.loads(p.read_text()) for p in sorted(Path(host).rglob("timing-*.json"))]
+              assert len(runs)==3 and all(len(r)==545 for r in runs)
+              data = []
+              for trio in zip(*runs,strict=True):
+                  labels = {(g, expr, dtype) for g, ratio, expr, dtype, a, b in trio}
+                  assert len(labels)==1
+                  g,expr,dtype = labels.pop()
+                  assert all(a>0 and b>0 and math.isclose(ratio, b/a) for _,ratio,_,_,a,b in trio)
+                  speed, wheel, port = sorted((a/b, a, b) for _,_,_,_,a,b in trio)[1]
+                  data.append((g,expr,dtype,speed,wheel,port))
+              return data
+          folders = sorted(Path("times").glob("timings-*"))
+          assert len(folders)==4
+          base=None
+          for folder in folders:
+              data=results(folder)
+              system=folder.name.removeprefix("timings-")
+              if base is None: base=[r[:3] for r in data]
+              assert base==[r[:3] for r in data]
+              for name in ["all"] + sorted({r[0] for r in data}):
+                  rates = [x[3] for x in data if name=="all" or x[0]==name]
+                  ratio = math.exp(math.fsum(math.log(r) for r in rates)/len(rates))
+                  print("TABLE",system,name,len(rates),round(ratio,6),sum(r>1 for r in rates),sum(r>1.05 for r in rates),sum(r<1/1.05 for r in rates))
+              ratios=[v[3] for v in data]
+              print("SPREAD",system,"median",statistics.median(ratios),"faster than 1.05",sum(r>1.05 for r in ratios),"within",sum(1/1.05<=r<=1.05 for r in ratios),"slower than 1/1.05",sum(r<1/1.05 for r in ratios))
+              for g, expr, dtype, speed, wheel, port in data:
+                  if (expr in ["np.argsort(a)", "np.sort(a, kind='stable')", "np.tan(a)", "np.cbrt(a)"] and dtype in ("f4","i4")) or expr in ("g.normal(size=10000)", "np.fft.fft(b)", "a[i]", "np.linalg.inv(k)"):
+                      print("EXAMPLE",system,g,expr,dtype,"wheel",round(1e6*wheel,2),"us","port",round(1e6*port,2),"us","speed",round(speed,3))
+          PY
