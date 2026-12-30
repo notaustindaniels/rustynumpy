@@ -130,7 +130,7 @@ impl Rule {
             return Ok(Rule::Text(dtype.itemsize(), chars));
         }
         if let Some(info) = dtype.vstring_info() {
-            return Ok(Rule::VString(info.clone()));
+            return Ok(Rule::VString(info.for_comparison()));
         }
         if let Some(rule) = dtype.user().and_then(|user| UserRule::new(dtype, user)) {
             return Ok(Rule::User(rule));

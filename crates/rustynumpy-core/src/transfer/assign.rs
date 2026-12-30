@@ -443,7 +443,11 @@ pub unsafe fn copy_element(dtype: &DType, src: *const u8, dst: *mut u8) {
     // SAFETY: as documented. The temporary holds the new references while the old ones are
     // dropped.
     unsafe {
-        if dtype.has_refs() {
+        if dtype.vstring_info().is_some() {
+            // An offset copied into a temporary would lose its allocator.
+            let copy = crate::vstring::duplicate(src).unwrap_or(crate::vstring::VString::MISSING);
+            crate::vstring::store(dst, copy);
+        } else if dtype.has_refs() {
             let mut item = Item::zeroed(dtype);
             let item = item.as_mut_ptr();
             std::ptr::copy_nonoverlapping(src, item, dtype.itemsize());

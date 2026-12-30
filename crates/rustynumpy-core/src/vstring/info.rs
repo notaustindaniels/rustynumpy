@@ -105,6 +105,7 @@ struct Parameters {
 /// The parameters carried by a `StringDType` instance.
 pub struct VStringInfo {
     parameters: Arc<Parameters>,
+    pub(crate) arena: Arc<super::arena::Arena>,
     /// Whether an array has been created with the dtype; see [`claim`].
     array_owned: AtomicBool,
 }
@@ -163,7 +164,18 @@ impl VStringInfo {
     fn from_parameters(parameters: Arc<Parameters>) -> VStringInfo {
         VStringInfo {
             parameters,
+            arena: Arc::default(),
             array_owned: AtomicBool::new(false),
+        }
+    }
+
+    /// A comparator can receive a copy of an element outside its array.
+    /// Remember the source of its offsets, also for private sort buffers.
+    pub(crate) fn for_comparison(&self) -> Self {
+        Self {
+            parameters: self.parameters.clone(),
+            arena: self.arena.clone(),
+            array_owned: AtomicBool::new(true),
         }
     }
 
@@ -338,6 +350,7 @@ pub fn claim(dtype: DType) -> Result<DType> {
     };
     Ok(DType::vstring(VStringInfo {
         parameters,
+        arena: Arc::default(),
         array_owned: AtomicBool::new(true),
     }))
 }

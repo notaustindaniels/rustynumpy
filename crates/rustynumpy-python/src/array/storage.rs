@@ -21,6 +21,7 @@ use pyo3::exceptions::{PyMemoryError, PyValueError};
 use rustynumpy_core::Element;
 use rustynumpy_core::alloc::Allocated;
 use rustynumpy_core::shape::Resize;
+use rustynumpy_core::vstring::Binding;
 use std::ffi::c_int;
 use std::ptr::null_mut;
 
@@ -49,6 +50,7 @@ struct Extra {
     capacity: usize,
     /// What has to live as long as the array.
     kept: Vec<Py<PyAny>>,
+    strings: Option<Binding>,
 }
 
 /// The shape and the strides of an array object, in a block of their own.
@@ -233,6 +235,23 @@ pub fn keep(array: &Arr<'_>, object: Py<PyAny>) {
     extra.get_or_insert_default().kept.push(object);
 }
 
+/// Transfers ownership with the block. A view pins the owner instead.
+pub(super) fn set_strings(array: &Arr<'_>, strings: Binding) {
+    // SAFETY: the array is still under construction, with the GIL held.
+    let extra = unsafe { &mut (*array.as_array_ptr()).storage.extra };
+    extra.get_or_insert_default().strings = Some(strings);
+}
+
+/// # Safety
+/// Only during deallocation, after clearing references and before freeing
+/// the block. Its address can immediately be reused by another thread.
+pub(super) unsafe fn release_strings(array: *mut ArrayObject) {
+    // SAFETY: guaranteed by the caller.
+    if let Some(extra) = unsafe { &mut (*array).storage.extra } {
+        drop(extra.strings.take());
+    }
+}
+
 /// Releases what an array has kept.
 ///
 /// # Safety
@@ -274,6 +293,20 @@ pub fn swap_capacity(a: &Arr<'_>, b: &Arr<'_>) {
     let (for_b, for_a) = (capacity(a, 0), capacity(b, 0));
     set_capacity(a, for_a);
     set_capacity(b, for_b);
+    // Move the string bindings with the blocks, leaving pins and kept
+    // objects on their original arrays. The arrays may be identical.
+    let take = |array: &Arr<'_>| {
+        // SAFETY: one short exclusive borrow at a time under the GIL.
+        let extra = unsafe { &mut (*array.as_array_ptr()).storage.extra };
+        extra.as_mut().and_then(|e| e.strings.take())
+    };
+    let (first, second) = (take(a), take(b));
+    if let Some(strings) = first {
+        set_strings(b, strings);
+    }
+    if let Some(strings) = second {
+        set_strings(a, strings);
+    }
 }
 
 /// Whether nobody but the function that has called a method of an array can use the array: there are
@@ -443,7 +476,18 @@ fn replace_memory(
     let new_block = |nbytes: usize| {
         let shape = [(nbytes / itemsize) as isize];
         let allocated = Allocated::uninit(&shape, raw.dtype.clone(), Order::C).or_raise()?;
-        PyArray::wrap_allocated(array.py(), allocated, None, None)
+        let new = PyArray::wrap_allocated(array.py(), allocated, None, None)?;
+        if let Some(info) = raw.dtype.vstring_info() {
+            // SAFETY: this is a private, zeroed block, before any strings
+            // have moved. Keep the old offsets valid in both allocations.
+            unsafe {
+                let extra = &mut (*new.as_array_ptr()).storage.extra;
+                if let Some(binding) = extra.as_mut().and_then(|e| e.strings.as_mut()) {
+                    binding.use_arena_of(info);
+                }
+            }
+        }
+        Ok::<_, PyErr>(new)
     };
     // Elements with references are moved, so that there is always one array that owns them. Zeros
     // are valid elements of their dtypes, so that nobody finds anything invalid in the old place.

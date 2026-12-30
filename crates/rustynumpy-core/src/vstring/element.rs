@@ -1,12 +1,13 @@
 //! The storage of `StringDType` elements.
 //!
-//! NumPy keeps long strings in an arena that belongs to the dtype instance
-//! (`static_string.c`), which needs a lock for every operation and a dtype per
-//! array. Here every element owns its string, so that elements can be moved
-//! between arrays and threads freely.
+//! Array elements use the packed ABI from NumPy's static_string.c.
+//! Array memory can refer to the owning dtype's arena. Standalone values
+//! use the same inline and heap representations.
 
+use super::arena::{self, Arena, Slot};
 use super::info::{Missing, VStringInfo};
 use crate::error::{Error, Result};
+use rnp_text::vstring::storage::flags::{INITIALIZED, LONG, MISSING, OUTSIDE_ARENA};
 use std::cmp::Ordering;
 use std::hash::{Hash, Hasher};
 
@@ -16,11 +17,12 @@ pub const ITEMSIZE: usize = 16;
 pub const MAX_INLINE: usize = ITEMSIZE - 1;
 
 const TAG: usize = ITEMSIZE - 1;
-const TAG_MISSING: u8 = 0x80;
-const TAG_HEAP: u8 = 0x40;
+const TAG_MISSING: u8 = MISSING;
+const TAG_INLINE: u8 = INITIALIZED | OUTSIDE_ARENA;
+const TAG_HEAP: u8 = TAG_INLINE | LONG;
 // NpyString_pack accepts arbitrary bytes. Only invalid strings carry a
 // second representation, so ordinary strings keep their layout and cost.
-const TAG_INVALID: u8 = TAG_HEAP | 0x20;
+const TAG_INVALID: u8 = TAG_HEAP | 1;
 /// Where the tag is in the second word.
 const TAG_SHIFT: u32 = 56;
 /// The largest length that leaves room for the tag, far beyond any address
@@ -28,7 +30,7 @@ const TAG_SHIFT: u32 = 56;
 const MAX_LEN: u64 = (1 << TAG_SHIFT) - 1;
 
 /// One element of a `StringDType` array: 16 bytes that hold a short UTF-8
-/// string directly, or the address of a longer one.
+/// string directly, or the offset or address of a longer one.
 ///
 /// The last byte is a tag. Inline strings store their length there, and the
 /// bytes they do not use are zero; zeroed memory is the empty string.
@@ -36,8 +38,8 @@ const MAX_LEN: u64 = (1 << TAG_SHIFT) - 1;
 /// the second word; `TAG_MISSING` marks a missing value.
 ///
 /// Copying one does not copy the string behind it: like a raw pointer, a
-/// `VString` says nothing about who frees it. Elements of an array own their
-/// strings.
+/// `VString` says nothing about who frees it. A loaded value borrows its
+/// data. A duplicate owns a new allocation when the data is long.
 ///
 /// The type has two words, whose lowest bytes come first on any machine, since
 /// compilers copy an array of bytes in pieces that are slow to read as a whole.
@@ -78,13 +80,20 @@ impl VString {
 
     #[inline]
     fn is_inline(&self) -> bool {
-        self.tag() <= MAX_INLINE as u8
+        self.tag() == 0 || self.tag() & 0xf0 == TAG_INLINE
+    }
+
+    fn slot(&self) -> Option<Slot> {
+        (self.tag() & (INITIALIZED | OUTSIDE_ARENA) == INITIALIZED).then(|| Slot {
+            offset: self.word(0) as usize,
+            wide: self.tag() & LONG != 0,
+        })
     }
 
     /// Address and length of a string that is not stored inline.
     #[inline]
     fn heap(&self) -> Option<(*mut u8, usize)> {
-        if self.tag() & TAG_HEAP == 0 {
+        if !matches!(self.tag(), TAG_HEAP | TAG_INVALID) {
             return None;
         }
         Some((
@@ -126,7 +135,11 @@ impl VString {
     /// order of memory; the others have to be zero.
     #[inline]
     fn inline(text: u128, len: usize) -> VString {
-        VString::from_words(text as u64, (text >> 64) as u64 | (len as u64) << TAG_SHIFT)
+        let tag = if len == 0 { 0 } else { TAG_INLINE | len as u8 };
+        VString::from_words(
+            text as u64,
+            (text >> 64) as u64 | u64::from(tag) << TAG_SHIFT,
+        )
     }
 
     /// Stores a string, allocating if it does not fit inline.
@@ -222,11 +235,11 @@ impl VString {
     /// The strings must be valid.
     #[inline]
     pub(crate) unsafe fn join(a: &VString, b: &VString) -> Result<VString> {
-        // The tags of strings that are not inline are larger than any length.
-        let len = a.tag() as usize + b.tag() as usize;
-        if len <= MAX_INLINE {
+        let first = a.tag() & 0xf;
+        let len = usize::from(first + (b.tag() & 0xf));
+        if a.is_inline() && b.is_inline() && len <= MAX_INLINE {
             let text = |s: &VString| s.bits() << 8 >> 8;
-            return Ok(VString::inline(text(a) | text(b) << (8 * a.tag()), len));
+            return Ok(VString::inline(text(a) | text(b) << (8 * first), len));
         }
         // SAFETY: guaranteed by the caller.
         let texts = unsafe { (a.as_bytes(), b.as_bytes()) };
@@ -292,10 +305,14 @@ pub unsafe fn text<'a>(item: *const u8) -> Option<&'a [u8]> {
     // SAFETY: guaranteed by the caller. The tag tells where the bytes are.
     unsafe {
         let tag = *item.add(TAG);
-        if tag <= MAX_INLINE as u8 {
-            return Some(std::slice::from_raw_parts(item, tag as usize));
+        if tag == 0 || tag & 0xf0 == TAG_INLINE {
+            return Some(std::slice::from_raw_parts(item, usize::from(tag & 0xf)));
         }
-        load(item)
+        let value = load(item);
+        if value.tag() == 0 {
+            return Some(&[]);
+        }
+        value
             .heap()
             .map(|(ptr, len)| std::slice::from_raw_parts(ptr, len))
     }
@@ -382,26 +399,94 @@ pub unsafe fn set(item: *mut u8, value: Option<&str>) -> Result<()> {
     Ok(())
 }
 
+/// Looks up the offset of a long value while its element is still in
+/// array memory. A sort can also pass the original arena for a scratch copy.
+///
+/// # Safety
+/// The element and any backing storage must stay live and unmodified
+/// while the result is borrowed.
+unsafe fn load_with(item: *const u8, fallback: Option<&Arena>) -> VString {
+    // SAFETY: valid, possibly unaligned element.
+    let value = unsafe { item.cast::<VString>().read_unaligned() };
+    if value.is_missing() {
+        return VString::MISSING;
+    }
+    if let Some(slot) = value.slot() {
+        let len = (value.word(1) & MAX_LEN) as usize;
+        if len == 0 {
+            return VString::EMPTY;
+        }
+        let owner = arena::lookup(item);
+        let arena = owner.as_deref().or(fallback).expect("string arena");
+        let ptr = arena.address(slot, len).expect("valid string offset");
+        // A borrowed, directly addressable value. Its owner still holds
+        // the slot and clear() always examines the original packed value.
+        return VString::from_words(
+            ptr as usize as u64,
+            len as u64 | u64::from(TAG_HEAP) << TAG_SHIFT,
+        );
+    }
+    if value.tag() == TAG_INLINE {
+        return VString::EMPTY;
+    }
+    value
+}
+
 /// Reads the element at `item` without taking ownership.
 ///
 /// # Safety
-/// `item` must be a valid element.
+/// `item` and its backing allocation must outlive the borrowed value.
 #[inline]
 pub unsafe fn load(item: *const u8) -> VString {
     // SAFETY: guaranteed by the caller.
-    unsafe { item.cast::<VString>().read_unaligned() }
+    unsafe { load_with(item, None) }
 }
 
 /// Replaces the element at `item`, freeing the string it held.
 ///
 /// # Safety
-/// `item` must be a valid, writable element, and `value` not owned elsewhere.
+/// `item` must be a valid, writable element, and `value` a fresh value
+/// with no other owner.
 #[inline]
-pub unsafe fn store(item: *mut u8, value: VString) {
-    // SAFETY: the element owns the string that is freed.
+pub unsafe fn store(item: *mut u8, mut value: VString) {
+    // SAFETY: the old element owns its heap string or has exclusive
+    // access to its assigned slot. A new long value owns its allocation
+    // until the copy into the arena has succeeded.
     unsafe {
-        if let Some((ptr, _)) = load(item).heap() {
+        let old = item.cast::<VString>().read_unaligned();
+        if let Some((ptr, _)) = old.heap() {
             libc::free(ptr.cast());
+        }
+        let slot = old.slot();
+        let first = old.tag() & INITIALIZED == 0;
+        if value.is_missing() || value.tag() == 0 {
+            // A null or empty string retains the location. An inline or
+            // heap value has already lost its offset permanently.
+            let missing = value.tag() & TAG_MISSING;
+            let (word, flags) = if slot.is_some() {
+                (old.word(0), old.tag() & (INITIALIZED | LONG))
+            } else if first {
+                (0, 0)
+            } else {
+                (0, TAG_INLINE)
+            };
+            value = VString::from_words(word, u64::from(flags | missing) << TAG_SHIFT);
+        } else if value.tag() == TAG_HEAP
+            && (first || slot.is_some())
+            && let Some(arena) = arena::lookup(item)
+            && let Some((src, len)) = value.heap()
+            && let Some(place) = arena.write(slot, std::slice::from_raw_parts(src, len))
+        {
+            libc::free(src.cast());
+            let tag = if place.wide {
+                INITIALIZED | LONG
+            } else {
+                INITIALIZED
+            };
+            value = VString::from_words(
+                place.offset as u64,
+                len as u64 | u64::from(tag) << TAG_SHIFT,
+            );
         }
         item.cast::<VString>().write_unaligned(value);
     }
@@ -413,8 +498,15 @@ pub unsafe fn store(item: *mut u8, value: VString) {
 /// `item` must be a valid, writable element.
 #[inline]
 pub unsafe fn clear(item: *mut u8) {
-    // SAFETY: guaranteed by the caller.
-    unsafe { store(item, VString::EMPTY) }
+    // SAFETY: only a heap value owns a separate allocation. Unlike
+    // assignment of "", teardown does not preserve an arena reservation.
+    unsafe {
+        let old = item.cast::<VString>().read_unaligned();
+        item.cast::<VString>().write_unaligned(VString::EMPTY);
+        if let Some((ptr, _)) = old.heap() {
+            libc::free(ptr.cast());
+        }
+    }
 }
 
 /// An element of its own with the string at `item` (`NpyString_dup`).
@@ -507,7 +599,10 @@ pub(crate) unsafe fn equal_present(a: &VString, b: &VString) -> bool {
 pub unsafe fn compare(info: &VStringInfo, a: *const u8, b: *const u8) -> Result<Ordering> {
     // SAFETY: guaranteed by the caller.
     unsafe {
-        let (x, y) = (load(a), load(b));
+        let (x, y) = (
+            load_with(a, Some(&info.arena)),
+            load_with(b, Some(&info.arena)),
+        );
         if (x.tag() | y.tag()) & TAG_MISSING == 0 {
             return Ok(compare_present(&x, &y));
         }

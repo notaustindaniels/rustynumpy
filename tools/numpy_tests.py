@@ -107,9 +107,6 @@ LEFT_OUT = {
         "_core/tests/test_simd.py",
         "_core/tests/test_simd_module.py",
     ],
-    "the arena that NumPy keeps long strings of a StringDType array in": [
-        "_core/tests/test_stringdtype.py::TestImplementation",
-    ],
 }
 
 

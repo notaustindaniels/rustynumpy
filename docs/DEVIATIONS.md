@@ -89,10 +89,10 @@ differences and cases where results depend on the platform.
 
 ## Strings
 
-* **`StringDType` elements own their strings.** NumPy keeps the longer ones in an arena that
-  belongs to the dtype, behind a lock. Elements are as large as NumPy's, but their bytes mean
-  something else, so the tests of the arena (`TestImplementation` in `test_stringdtype.py`)
-  fail. Without the lock, loops over such arrays have to keep the GIL.
+* **String storage.** The packed flags, offsets and length headers follow NumPy's
+  `StringDType`. The arena grows in stable chunks so that extending it leaves borrowed
+  bytes valid. Loops over these arrays still hold the GIL. The C allocator interface
+  has a lock for callers working without the GIL.
 * **Mistakes of NumPy with `StringDType` are not repeated** where they give wrong results:
   string functions respect the byte order of integers, `argsort(axis=None)` and `lexsort`
   work for arrays that are not contiguous, short strings survive if they are copied onto

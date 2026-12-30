@@ -354,8 +354,11 @@ unsafe fn new_array_object<'py>(
         (*obj).flags = memory.flags.0 as c_int;
         let array = Bound::from_owned_ptr(py, ptr).cast_into_unchecked::<PyArray>();
         (*obj).mem_handler = match buffer {
-            Some(block) => {
+            Some(mut block) => {
                 let bytes = block.size();
+                if let Some(strings) = block.take_strings() {
+                    storage::set_strings(&array, strings);
+                }
                 let (data, policy) = block.into_raw_parts();
                 debug_assert_eq!(data, memory.data);
                 if let Some(policy) = policy {
@@ -549,6 +552,7 @@ unsafe fn dealloc(py: Python<'_>, ptr: *mut ffi::PyObject) {
                     true,
                 ));
             }
+            storage::release_strings(obj);
             memory::free_data(py, obj);
         }
         storage::release_kept(obj);

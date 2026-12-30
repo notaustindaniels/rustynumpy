@@ -5,9 +5,11 @@
 //! on elements in array memory; what `NpyString_load`, `NpyString_pack` and
 //! friends are for NumPy, [`text`], [`store`] and [`VString::new`] are here.
 
+mod arena;
 mod element;
 mod info;
 
+pub use arena::Binding;
 pub use element::{
     ITEMSIZE, MAX_INLINE, VString, adopt_copy, argmax, argmin, clear, compare, duplicate, fill,
     get, hash, is_nonzero, load, packed, set, store, text,

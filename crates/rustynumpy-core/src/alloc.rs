@@ -52,6 +52,7 @@ pub struct Buffer {
     ptr: NonNull<u8>,
     size: usize,
     policy: Option<Policy>,
+    strings: Option<crate::vstring::Binding>,
 }
 
 // SAFETY: a Buffer is a uniquely owned allocation, like Box<[u8]>.
@@ -116,6 +117,7 @@ impl Buffer {
             ptr: NonNull::new(ptr).ok_or_else(|| out_of_memory(size))?,
             size,
             policy: None,
+            strings: None,
         })
     }
 
@@ -127,6 +129,7 @@ impl Buffer {
             ptr: NonNull::new(ptr).ok_or_else(|| out_of_memory(size))?,
             size,
             policy: None,
+            strings: None,
         })
     }
 
@@ -144,18 +147,34 @@ impl Buffer {
             ptr,
             size,
             policy: Some(policy),
+            strings: None,
         })
+    }
+
+    /// Transfer the array's string arena binding to a host together with
+    /// the data block. The host keeps it until just before freeing the data.
+    pub fn take_strings(&mut self) -> Option<crate::vstring::Binding> {
+        self.strings.take()
     }
 
     /// Grows or shrinks the block, keeping its contents.
     pub fn resize(&mut self, size: usize) -> Result<()> {
+        let needed = if self.policy.is_some() {
+            request_size(size)?
+        } else {
+            rounded(size)?
+        };
+        let rebind = self.strings.as_mut().map(crate::vstring::Binding::resizing);
         // SAFETY: the matching policy is kept with the block.
         let ptr = unsafe {
             match &self.policy {
-                Some(policy) => policy.resize(self.ptr.as_ptr(), request_size(size)?),
-                None => libc::realloc(self.ptr.as_ptr().cast(), rounded(size)?).cast(),
+                Some(policy) => policy.resize(self.ptr.as_ptr(), needed),
+                None => libc::realloc(self.ptr.as_ptr().cast(), needed).cast(),
             }
         };
+        if let Some(rebind) = rebind {
+            rebind(ptr, size);
+        }
         self.ptr = NonNull::new(ptr).ok_or_else(|| out_of_memory(size))?;
         self.size = size;
         Ok(())
@@ -185,6 +204,7 @@ impl Buffer {
     pub fn into_raw_parts(mut self) -> (*mut u8, Option<Policy>) {
         let ptr = self.ptr.as_ptr();
         let policy = self.policy.take();
+        drop(self.strings.take());
         std::mem::forget(self);
         (ptr, policy)
     }
@@ -199,12 +219,14 @@ impl Buffer {
             ptr,
             size,
             policy: None,
+            strings: None,
         }
     }
 }
 
 impl Drop for Buffer {
     fn drop(&mut self) {
+        drop(self.strings.take());
         // SAFETY: the matching policy is kept with the block.
         unsafe {
             match &self.policy {
@@ -404,8 +426,15 @@ fn memory_for(shape: &[isize], dtype: DType, zeroed: bool) -> Result<(Buffer, DT
     dtype.check_storage()?;
     let nbytes = allocation_size(shape, dtype.itemsize())?;
     let dtype = crate::vstring::claim(dtype)?;
-    let buffer = Buffer::for_array(nbytes, zeroed || dtype.needs_init())
+    let mut buffer = Buffer::for_array(nbytes, zeroed || dtype.needs_init())
         .map_err(|_| array_memory_error(shape, &dtype, nbytes))?;
+    if let Some(info) = dtype.vstring_info() {
+        buffer.strings = Some(crate::vstring::Binding::new(
+            buffer.as_ptr(),
+            nbytes,
+            info.arena.clone(),
+        ));
+    }
     Ok((buffer, dtype))
 }
 

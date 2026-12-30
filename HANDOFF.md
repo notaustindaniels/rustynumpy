@@ -48,8 +48,16 @@ these files so an exception on the small stack fails the test.
   checks hashing, comparison, changed byte order and a shared middle node.
   All 533 engine unit tests and Clippy passed. Keep the storage limit
   separate from descriptor construction.
-* Next, implement StringDType's arena for the other five differences.
-  Implement the private SIMD interface after these seven cases agree.
+* **StringDType.** An allocation now keeps its binding to a descriptor's
+  arena during view creation, resize, and transfer to Python. Short strings
+  live inline. Longer ones reuse an arena slot or move to the heap. The
+  [same-runner comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52715791672)
+  passed all seven previously missing non-SIMD cases. Both sides had
+  4,186 passes, four skips and three expected failures across the two files.
+  A separate comparison matched all 120 results including offsets and
+  resize. Both core and text unit suites, the C layout probe and Clippy passed.
+* Next, check C consumers that hold packed values outside an array. Then
+  implement `numpy._core._simd` and compare all NumPy outcomes on one host.
   The full-suite and downstream numbers below describe the earlier code.
 
 ## What is done
