@@ -1,0 +1,81 @@
+name: Check the changed iterator transcripts from the original artifacts
+on:
+  push:
+    branches: [capi/verification]
+    paths: [.github/workflows/iter-compare.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  check:
+    name: iter-check-127
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+        working-directory: code
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      PYTHONUNBUFFERED: "1"
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: 8bd6c2e8d443b7a0ac13f977f1ce6f0be010bea9
+          persist-credentials: false
+          path: code
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Retrieve the earlier and present iterator transcripts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 52540427678 --repo "$GITHUB_REPOSITORY" -n replay -D build/previous
+          gh run download 52738211620 --repo "$GITHUB_REPOSITORY" -n replay -D build/current
+          gh run download 52738211620 --repo "$GITHUB_REPOSITORY" -n reference-replay -D build/wheel
+      - name: Isolate every byte difference between the port versions
+        run: |
+          PYTHONPATH=tools python - <<'PY'
+          from pathlib import Path
+          from collections import Counter
+          import difflib, re
+          import replay_golden as r
+          def edits(a,b,c):
+              if isinstance(a,dict) and isinstance(b,dict) and a.keys()==b.keys():
+                  for k in a:yield from edits(a[k],b[k],c.get(k) if isinstance(c,dict) else None)
+              elif isinstance(a,list) and isinstance(b,list) and len(a)==len(b):
+                  for i in range(len(a)):yield from edits(a[i],b[i],c[i] if isinstance(c,list) and i<len(c) else None)
+              elif r.dump(a)!=r.dump(b):
+                  if isinstance(a,str) and isinstance(b,str) and len(a.splitlines())==len(b.splitlines()):
+                      av=a.splitlines()
+                      bv=b.splitlines()
+                      cv=c.splitlines() if isinstance(c,str) else []
+                      for i,(x,y) in enumerate(zip(av,bv)):
+                          if x!=y: yield x,y,cv[i] if i<len(cv) else ""
+                  else: yield r.dump(a),r.dump(b),r.dump(c)
+          counts=Counter()
+          changed=Counter()
+          for name in ["core.nditer_flags","core.nditer_random"]:
+              files=[Path('build')/p/'records'/f'{name}.jsonl.gz' for p in ("previous","current","wheel")]
+              names={}
+              def group(path):
+                  from collections import defaultdict,deque
+                  result=defaultdict(deque)
+                  for x in r.rows(path,names):result[r.input_key(x)].append(x)
+                  return result
+              old,new,wheel=map(group,files)
+              for key,rows in old.items():
+                  for a in rows:
+                      b=new[key].popleft()
+                      c=wheel[key].popleft()
+                      if r.dump(a)!=r.dump(b):
+                          counts[name]+=1
+                          for x,y,z in edits(a,b,c):
+                              changed[(x,y,z)]+=1
+          print("COUNTS",counts,"line variants",len(changed),"lines",sum(changed.values()))
+          for row,n in changed.most_common(18):print("VALUE",n,repr(row)[:255])
+          print("CLASSES",Counter(re.sub(r"\d+","#",x).strip()[:120] for x,y,z in changed))
+          PY
