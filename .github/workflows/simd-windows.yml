@@ -1,0 +1,224 @@
+name: Verify the Windows wheel targets and arithmetic
+on:
+  push:
+    branches: [capi/verification]
+    paths: [.github/workflows/simd-windows.yml]
+permissions:
+  contents: read
+jobs:
+  check:
+    name: simd-windows
+    runs-on: windows-latest
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+        working-directory: code
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      PYTHONUNBUFFERED: "1"
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: cc8aade11ad005447fbfec2700cba8063a4929cf
+          persist-credentials: false
+          path: code
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          path: trial
+          sparse-checkout: |
+            candidate
+      - name: Apply only the proposed changes for this run
+        run: |
+          for f in crates/rustynumpy-python/src/testing/simd/native.rs crates/rustynumpy-python/src/testing/simd.rs; do
+            mkdir -p "$(dirname "$f")"
+            cp "../trial/candidate/$f" "$f"
+          done
+      - name: Check formatting and report any differences
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy,rustfmt
+          rustup default stable
+          cargo fmt --all
+          python - <<'PY'
+          import difflib, json, pathlib
+          for path in ["crates/rustynumpy-python/src/testing/simd/native.rs","crates/rustynumpy-python/src/testing/simd.rs"]:
+              a = (pathlib.Path('../trial/candidate') / path).read_text().splitlines(True)
+              b = pathlib.Path(path).read_text().splitlines(True)
+              if a != b:
+                  for kind, i, j, m, n in difflib.SequenceMatcher(a=a,b=b,autojunk=False).get_opcodes():
+                      if kind != 'equal':
+                          print('FMT123',json.dumps([path,i,j,b[m:n]]))
+          PY
+      - name: Build the isolated port
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          rustup default stable
+          python -m pip install pytest hypothesis numpy==2.5.3 meson ninja cython
+          python tools/vendor_numpy.py --package numpy --output build/port/numpy
+          python tools/dev.py build --features as-numpy --package-dir build/port/numpy
+          python tools/numpy_tests.py prepare --package numpy --directory build/port/numpy
+      - name: Compare the NumPy 2.5.3 vector modules on this host
+        run: |
+          cat > "$RUNNER_TEMP/surface.py" <<'PY'
+          import numpy as np
+          from numpy._core import _simd
+          for key, t in _simd.targets.items():
+              assert t is getattr(_simd,key)
+              if t is None:
+                  print('TARGET', key, None)
+                  continue
+              names = sorted(n for n in dir(t) if not n.startswith('_'))
+              methods = [n for n in names if callable(getattr(t,n)) and n != 'vector_type']
+              print('TARGET', key, t, t.vector_type.__name__, t.vector_type.__basicsize__, len(methods))
+              for n in names:
+                  a = getattr(t,n)
+                  if callable(a) and n != 'vector_type':
+                      assert a.__name__ == n and a.__self__ is t
+                      print('FN', n, a.__module__, a.__doc__)
+                  else: print('ATTR', n, repr(a))
+          PY
+          python "$RUNNER_TEMP/surface.py" > "$RUNNER_TEMP/reference"
+          PYTHONPATH="$(pwd -W)/build/port" python -X dev "$RUNNER_TEMP/surface.py" > "$RUNNER_TEMP/port"
+          grep '^TARGET' "$RUNNER_TEMP/reference"
+          diff -U 1 "$RUNNER_TEMP/reference" "$RUNNER_TEMP/port"
+      - name: All upstream SIMD tests with the wheel and the candidate
+        if: ${{ !cancelled() }}
+        run: |
+          python -c 'import numpy as n; print(n.__file__, n.__version__)'
+          PYTHONPATH="$(pwd -W)/build/port" python -c 'import numpy as n; print(n.__file__, n.__rustynumpy_version__)'
+          tests=(--pyargs numpy._core.tests.test_simd numpy._core.tests.test_simd_module)
+          python -m pytest -q --tb=short --junitxml="$RUNNER_TEMP/w.xml" "${tests[@]}"
+          PYTHONPATH="$(pwd -W)/build/port" python -m pytest -q --tb=short --junitxml="$RUNNER_TEMP/p.xml" "${tests[@]}"
+          python - <<'PY'
+          import os
+          import xml.etree.ElementTree as et
+          def read(name):
+              root = et.parse(os.path.join(os.environ["RUNNER_TEMP"],name+".xml"))
+              return sorted((t.attrib["classname"].split(".")[-1], t.attrib["name"], list(t)[0].tag if len(t) else "passed") for t in root.iter("testcase"))
+          expected = read("w")
+          actual = read("p")
+          assert expected == actual, (list(set(expected)-set(actual))[:3], list(set(actual)-set(expected))[:3])
+          print("Verified", len(actual), "outcomes,", sum(t[2]=='passed' for t in actual),"passes")
+          PY
+      - name: Check shifts, conversions, NaNs, infinities and floating-point exceptions
+        if: ${{ !cancelled() }}
+        run: |
+          cat > "$RUNNER_TEMP/probe.py" <<'PY'
+          from numpy._core import _simd as s
+          for name, t in s.targets.items():
+              if not t: continue
+              print("DOMAIN", name)
+              for k in ('s16','s32','s64'):
+                  x = getattr(t,'setall_'+k)(-3)
+                  for op in ('shl','shli','shr','shri'):
+                      w=int(k[1:])
+                      print("SHIFT", name, k, op, [getattr(t,op+'_'+k)(x,i)[0] for i in (0,1,w-1,w,w+1,128,255,256,-1)])
+              for k in ('f32', 'f64'):
+                  b = 'b'+k[1:]
+                  v = getattr(t,'setall_'+k)
+                  u = getattr(t, 'reinterpret_u'+k[1:]+'_'+k)
+                  nan = float('nan')
+                  for op in ('min','max','minp','maxp','minn','maxn', 'cmplt', 'cmpeq', 'cmpneq'):
+                      pairs = ((0.,-0.),(-0.,0.),(nan,1.),(1.,nan), (nan,nan))
+                      results = []
+                      for a,c in pairs:
+                          x,y=v(a),v(c)
+                          s.clear_floatstatus()
+                          r=getattr(t, op+'_'+k)(x,y)
+                          status=s.get_floatstatus()
+                          results.append((hex((r if op.startswith('cmp') else u(r))[0]),status))
+                      print("MINMAX",name,k,op,results)
+                  for op in ('ifdiv','ifdivz','ifadd'):
+                      m = getattr(t,'cmpneq_'+k)(v(0.),v(0.))
+                      x,y=v(0.),v(0.)
+                      args=(m,x,y) if op=='ifdivz' else (m,x,y,v(5.))
+                      s.clear_floatstatus()
+                      r=getattr(t,op+'_'+k)(*args)
+                      print('MASK', name,k,op,s.get_floatstatus(),r[0])
+                  for val in [0.,-0.,1.,float('inf'),-float('inf'),float('nan'),-0.4,1e40]:
+                      x=v(val)
+                      s.clear_floatstatus()
+                      r = getattr(t,'round_s32_'+k)(*([x]* (1 if k=='f32' else 2)))
+                      print('ROUND',name,k,val,s.get_floatstatus(),r[0])
+              for b in (8,16,32,64):
+                  suffix = 'b'+str(b)
+                  for raw in (1,0x80,1<<(b-1),(1<<b)-1):
+                      x = getattr(t,'setall_u'+str(b))(raw)
+                      mask = getattr(t,'cvt_'+suffix+'_u'+str(b))(x)
+                      print('BIT',name,b,hex(raw),hex(mask[0]),getattr(t,'any_'+suffix)(mask),getattr(t,'all_'+suffix)(mask),hex(getattr(t,'tobits_'+suffix)(mask)))
+          PY
+          python "$RUNNER_TEMP/probe.py" > "$RUNNER_TEMP/expect"
+          PYTHONPATH="$(pwd -W)/build/port" python "$RUNNER_TEMP/probe.py" > "$RUNNER_TEMP/got"
+          diff -U 0 "$RUNNER_TEMP/expect" "$RUNNER_TEMP/got"
+      - name: Check the extension with Clippy
+        if: ${{ !cancelled() }}
+        run: cargo clippy -p rustynumpy-python --features as-numpy -- --deny warnings
+      - name: Differential check of every exported intrinsic
+        if: ${{ !cancelled() }}
+        run: |
+          python tests/differential/simd.py record "$RUNNER_TEMP/ref.json"
+          PYTHONPATH="$(pwd -W)/build/port" python -X dev tests/differential/simd.py record "$RUNNER_TEMP/port.json"
+          python tests/differential/simd.py compare "$RUNNER_TEMP/ref.json" "$RUNNER_TEMP/port.json"
+      - name: Validate target selection, including CPU masks
+        if: ${{ !cancelled() }}
+        run: |
+          if [[ "$(uname -m)" == x86_64 ]]; then
+            for mask in X86_V3; do
+              export NPY_DISABLE_CPU_FEATURES="$mask"
+              for mode in reference port; do
+                if test "$mode" = "port"; then export PYTHONPATH="$(pwd -W)/build/port"; else unset PYTHONPATH; fi
+                python - <<'PY' > "$RUNNER_TEMP/$mode-cpu"
+          from numpy._core import _multiarray_umath as m
+          for k in set(['X86_V3','X86_V4']).intersection(m.__cpu_features__):
+              m.__cpu_features__[k] = not m.__cpu_features__[k]
+          from numpy._core import _simd
+          for k,t in _simd.targets.items():
+              print(k, t.simd_width if t is not None else None)
+          PY
+              done
+              cat "$RUNNER_TEMP/port-cpu"
+              diff "$RUNNER_TEMP/reference-cpu" "$RUNNER_TEMP/port-cpu"
+            done
+          fi
+      - name: NaN signs, lane selection and reduction order
+        if: ${{ !cancelled() }}
+        run: |
+          cat > "$RUNNER_TEMP/signs.py" <<'PY'
+          from numpy._core import _simd as api
+          import math,itertools,random
+          for name,t in api.targets.items():
+              if t is None: continue
+              for k in ('f32','f64'):
+                  v=getattr(t,'load_'+k)
+                  n=getattr(t,'nlanes_'+k)
+                  choices=list(itertools.product(range(2),repeat=int(math.log2(n))))
+                  def val(x):
+                      return x.hex()
+                  def check(path, seq):
+                      for swap in path:
+                          m=len(seq)//2
+                          left,right=seq[:m],seq[m:]
+                          if swap: left,right=right,left
+                          seq=[a if a>b else b for a,b in zip(left,right)]
+                      return val(seq[0])
+                  rng=random.Random(7)
+                  for i in range(2000):
+                      a=[rng.choice([math.nan,-0.,0.,float(rng.randrange(-4,5))]) for j in range(n)]
+                      want=val(getattr(t,'reduce_max_'+k)(v(a)))
+                      choices=[p for p in choices if check(p,a)==want]
+                  print("ORDER",name,k,choices)
+                  for op in ('muladd','mulsub','nmuladd','nmulsub','muladdsub'):
+                      for j in range(3):
+                          data=[v([math.nan if l==j else 1.]*n) for l in range(3)]
+                          out=getattr(t,op+'_'+k)(*data)
+                          print("SIGN",name,k,op,j,[math.copysign(1.,x) for x in list(out)[:2]])
+          PY
+          python "$RUNNER_TEMP/signs.py" > "$RUNNER_TEMP/sign-ref"
+          PYTHONPATH="$(pwd -W)/build/port" python -X dev "$RUNNER_TEMP/signs.py" > "$RUNNER_TEMP/sign-got"
+          diff -U 0 "$RUNNER_TEMP/sign-ref" "$RUNNER_TEMP/sign-got"
