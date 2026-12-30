@@ -148,8 +148,17 @@ these files so an exception on the small stack fails the test.
   matched 4,193 dtype outcomes, 2,148 SIMD passes, 175,659 direct
   calls and 5,256 signaling NaN checks. Clippy, both layout probes
   and all 302 C function slots passed.
-* Next, finish the Arm reruns and regenerate the full-suite results.
-  The full-suite and downstream numbers below describe earlier code.
+* The [Linux Arm rerun](https://github.com/notaustindaniels/rustynumpy/actions/runs/52732518711)
+  matched all 4,193 dtype outcomes by ID, 740 SIMD outcomes, 57,937
+  direct calls and 1,752 signaling NaN checks. Clippy, both C layout
+  probes and all 302 function slots passed.
+* **Reading a comparison.** The per-file Markdown report gives the SIMD
+  width for each build. A missing target, a disabled target and a report
+  predating this measurement are distinct. [All 138 comparison tool tests](https://github.com/notaustindaniels/rustynumpy/actions/runs/52732711004)
+  passed. Regenerate the report with the current tool.
+* Next, finish the Apple Silicon rerun and regenerate the full-suite
+  results. The full-suite and downstream numbers below describe earlier
+  code.
 
 ## What is done
 
