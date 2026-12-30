@@ -1,0 +1,50 @@
+name: Check the reference SIMD ABI on macOS
+on:
+  push:
+    branches: [capi/verification]
+    paths: [.github/workflows/simd-surface.yml]
+permissions:
+  contents: read
+jobs:
+  check:
+    name: simd-reference-arm
+    runs-on: macos-latest
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+        working-directory: code
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      PYTHONUNBUFFERED: "1"
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: 72b14f4359b816018de7a7e07d398b584fb234ef
+          persist-credentials: false
+          path: code
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Inspect reference and source
+        run: |
+          python -m pip install --only-binary=:all: numpy==2.5.3
+          python - <<'PY'
+          from numpy._core import _simd as s
+          for name, t in s.targets.items():
+              if t is None: continue
+              print('META',name,t.vector_type,t.vector_type.__basicsize__,t.vector_type.__flags__,t.__doc__, t.__package__,getattr(t,'__file__',None))
+              print('INFO',name, t.__name__, t.add_u32.__name__, t.add_u32.__self__, t.add_u32.__module__, t.add_u32.__doc__)
+              a = t.load_u32(range(t.nlanes_u32))
+              b = t.setall_s32(-1)
+              tests = ['t.vector_type()', 'a==list(a)', 'a==range(len(a))', 'a==b', 't.add_u32(a,a)', 't.loadl_u32(range(len(a)))', 't.setf_u32(1,*a)', 't.set_u32(*a,55)', 't.add_u32(1, a)', 't.store_u32(tuple(a),a)', 't.store_u32x2([0]*(len(a)*2), [a,a])','t.store_u32x2([0]*(len(a)*2), (a,))', 't.cvt_b32_u32(a)', 't.cvt_b32_u32(t.setall_u32(1<<31))', 't.shli_u32(a,33)', 't.shri_u32(a,32)', 't.shl_u32(a,32)', 't.shr_s32(b,132)', 't.cmpneq_s32(b,b)', 't.any_u32(a)', 't.all_s32(b)', 't.sum_u32(t.setall_u32(-1))', 't.setall_f32(-0.)', 't.cleanup(1)','t.setf_u32(*a)', 't.setf_u32(1,2,3)', 't.set_u32(1)', 't.setall_u32()', 't.add_u32(x=a,y=a)', 't.loadn_u32([1,2],-2)', 't.loadl_u32([1,2])', 't.load2_till_u32([5]*len(a),1,7,8)', 't.setall_f64(3)', 't.shli_u32(a,-1)', 't.shl_u32(a,-1)', 't.shr_s32(b,-1)', 't.shr_s32(b,1<<40)', 't.permi128_u32(a,0,7,1,80)', 't.any_f32(t.setall_f32(-0.))', 't.tobits_b32(t.cvt_b32_u32(a))']
+              for expr in tests:
+                  try: print('PROBE',name,expr,"=>",repr(eval(expr)))
+                  except Exception as e: print('PROBE',name,expr,"!!",type(e).__name__,str(e))
+              for k in ['u8','s8','u16','s16','u32','s32','u64','s64']:
+                  for d in [1,2,3,7,-1,-7,63]:
+                      x=getattr(t,'divisor_'+k)(d)
+                      print("PARAM",name,k,d,[(j.__name__,list(j)[:3]) for j in x])
+          PY
