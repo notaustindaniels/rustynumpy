@@ -1,0 +1,32 @@
+name: Locate consumers of dispatch tables across the workspace
+on:
+  push:
+    branches: [capi/verification]
+    paths: [.github/workflows/dispatch-map.yml]
+permissions:
+  contents: read
+jobs:
+  check:
+    name: cpu-map-128
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+        working-directory: code
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      PYTHONUNBUFFERED: "1"
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: fabc1967a1fa527fcd520741508bdd0e34e65d72
+          persist-credentials: false
+          path: code
+      - name: Inspect reference and source
+        run: |
+          git grep -nE '__cpu_targets_info__|opt_func_info|__cpu_dispatch__|NPY_DISABLE_CPU_FEATURES|NPY_ENABLE_CPU_FEATURES|cpu_features::' -- 'crates/**/*.rs' 'docs/*.md' 'tools/**/*.py' 'tests/**/*.py' | head -n 125
+          git grep -n 'ASIMDFHM\|ASIMDDP\|ASIMDHP' -- 'crates/**/*.rs' 'tools/**/*.py' 'docs/*.md' | head -100
+          git grep -n 'simd_width\|__cpu_baseline__' -- tools tests | head -45
