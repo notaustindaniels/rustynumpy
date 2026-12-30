@@ -112,28 +112,122 @@ fn clear_floatstatus<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj
 
 // Keep the intrinsic spellings in the registry and the dispatcher in sync.
 #[allow(non_camel_case_types)]
-#[derive(Copy,Clone,Eq,PartialEq)]
+#[derive(Copy, Clone, Eq, PartialEq)]
 enum Op {
-    cleanup, zero, setall, set, setf, extract0, reinterpret,
-    load, loada, loads, loadl, loadx2, load_till, load_tillz, load2_till, load2_tillz,
-    loadn, loadn_till, loadn_tillz, loadn2, loadn2_till, loadn2_tillz,
-    store, storea, stores, storel, storeh, storex2, store_till, store2_till,
-    storen, storen_till, storen2, storen2_till,
-    lut16, lut32, rev64, permi128, combinel, combineh, combine, zip, unzip,
-    cmpeq, cmpneq, cmple, cmplt, cmpge, cmpgt, notnan,
-    and, or, xor, not, andc, orc, xnor, any, all, tobits, select,
-    cvt, expand, pack, shl, shr, shli, shri,
-    add, sub, adds, subs, mul, div, ifadd, ifsub, ifdiv, ifdivz, divisor, divc, sum, sumup,
-    max, min, maxp, minp, maxn, minn, reduce_max, reduce_min,
-    reduce_maxp, reduce_minp, reduce_maxn, reduce_minn,
-    abs, square, sqrt, recip, ceil, floor, rint, trunc, round,
-    muladd, mulsub, nmuladd, nmulsub, muladdsub,
+    cleanup,
+    zero,
+    setall,
+    set,
+    setf,
+    extract0,
+    reinterpret,
+    load,
+    loada,
+    loads,
+    loadl,
+    loadx2,
+    load_till,
+    load_tillz,
+    load2_till,
+    load2_tillz,
+    loadn,
+    loadn_till,
+    loadn_tillz,
+    loadn2,
+    loadn2_till,
+    loadn2_tillz,
+    store,
+    storea,
+    stores,
+    storel,
+    storeh,
+    storex2,
+    store_till,
+    store2_till,
+    storen,
+    storen_till,
+    storen2,
+    storen2_till,
+    lut16,
+    lut32,
+    rev64,
+    permi128,
+    combinel,
+    combineh,
+    combine,
+    zip,
+    unzip,
+    cmpeq,
+    cmpneq,
+    cmple,
+    cmplt,
+    cmpge,
+    cmpgt,
+    notnan,
+    and,
+    or,
+    xor,
+    not,
+    andc,
+    orc,
+    xnor,
+    any,
+    all,
+    tobits,
+    select,
+    cvt,
+    expand,
+    pack,
+    shl,
+    shr,
+    shli,
+    shri,
+    add,
+    sub,
+    adds,
+    subs,
+    mul,
+    div,
+    ifadd,
+    ifsub,
+    ifdiv,
+    ifdivz,
+    divisor,
+    divc,
+    sum,
+    sumup,
+    max,
+    min,
+    maxp,
+    minp,
+    maxn,
+    minn,
+    reduce_max,
+    reduce_min,
+    reduce_maxp,
+    reduce_minp,
+    reduce_maxn,
+    reduce_minn,
+    abs,
+    square,
+    sqrt,
+    recip,
+    ceil,
+    floor,
+    rint,
+    trunc,
+    round,
+    muladd,
+    mulsub,
+    nmuladd,
+    nmulsub,
+    muladdsub,
 }
 
-use vector::{Kind,Register};
 use pyo3::exceptions::PyTypeError;
+use vector::{Kind, Register};
 
-struct Call<'a,'py> {
+struct Call<'a, 'py> {
     py: Python<'py>,
     target: &'static Target,
     args: &'a [Obj<'py>],
@@ -192,30 +286,57 @@ impl<'py> Call<'_, 'py> {
             O::setall => {
                 self.check(1)?;
                 let value = k.parse(&self.args[0])?;
-                self.wrap(self.make(|_|value))
+                self.wrap(self.make(|_| value))
             }
             O::set | O::setf => self.set(),
             O::extract0 => {
                 self.check(1)?;
-                k.scalar(self.py, self.read(0)?.get(k,0))
+                k.scalar(self.py, self.read(0)?.get(k, 0))
             }
             O::reinterpret => {
                 self.check(1)?;
-                self.wrap(self.target.read(&self.args[0],self.source)?)
+                self.wrap(self.target.read(&self.args[0], self.source)?)
             }
-            O::load | O::loada | O::loads | O::loadl | O::loadx2 | O::load_till | O::load_tillz
-            | O::load2_till | O::load2_tillz | O::loadn | O::loadn_till | O::loadn_tillz
-            | O::loadn2 | O::loadn2_till | O::loadn2_tillz | O::store | O::storea | O::stores
-            | O::storel | O::storeh | O::storex2 | O::store_till | O::store2_till | O::storen
-            | O::storen_till | O::storen2 | O::storen2_till => self.memory(),
+            O::load
+            | O::loada
+            | O::loads
+            | O::loadl
+            | O::loadx2
+            | O::load_till
+            | O::load_tillz
+            | O::load2_till
+            | O::load2_tillz
+            | O::loadn
+            | O::loadn_till
+            | O::loadn_tillz
+            | O::loadn2
+            | O::loadn2_till
+            | O::loadn2_tillz
+            | O::store
+            | O::storea
+            | O::stores
+            | O::storel
+            | O::storeh
+            | O::storex2
+            | O::store_till
+            | O::store2_till
+            | O::storen
+            | O::storen_till
+            | O::storen2
+            | O::storen2_till => self.memory(),
             O::lut16 | O::lut32 => self.lookup(),
             O::permi128 | O::rev64 => self.permute(),
             O::combinel | O::combineh | O::combine | O::zip | O::unzip => self.reorder(),
             O::add | O::sub | O::mul | O::div | O::adds | O::subs => {
                 self.check(2)?;
-                self.wrap(self.target.arithmetic(self.op,k, self.read(0)?, self.read(1)?))
+                self.wrap(
+                    self.target
+                        .arithmetic(self.op, k, self.read(0)?, self.read(1)?),
+                )
             }
-            O::cmpeq | O::cmpneq | O::cmple | O::cmplt | O::cmpge | O::cmpgt | O::notnan => self.compare(),
+            O::cmpeq | O::cmpneq | O::cmple | O::cmplt | O::cmpge | O::cmpgt | O::notnan => {
+                self.compare()
+            }
             O::and | O::or | O::xor | O::not | O::andc | O::orc | O::xnor => self.logical(),
             O::any | O::all | O::tobits => self.test_bits(),
             O::select => self.select(),
@@ -227,12 +348,23 @@ impl<'py> Call<'_, 'py> {
             O::divc => self.divide_constant(),
             O::ifadd | O::ifsub | O::ifdiv | O::ifdivz => self.conditional(),
             O::sum | O::sumup => self.sum(),
-            O::max | O::min | O::maxp | O::minp | O::maxn | O::minn |
-            O::reduce_max | O::reduce_min | O::reduce_maxp | O::reduce_minp |
-            O::reduce_maxn | O::reduce_minn => self.extrema(),
+            O::max
+            | O::min
+            | O::maxp
+            | O::minp
+            | O::maxn
+            | O::minn
+            | O::reduce_max
+            | O::reduce_min
+            | O::reduce_maxp
+            | O::reduce_minp
+            | O::reduce_maxn
+            | O::reduce_minn => self.extrema(),
             O::round => self.round_int(),
             O::muladd | O::mulsub | O::nmuladd | O::nmulsub | O::muladdsub => self.fused(),
-            O::abs | O::square | O::sqrt | O::recip | O::ceil | O::floor | O::rint | O::trunc => self.unary(),
+            O::abs | O::square | O::sqrt | O::recip | O::ceil | O::floor | O::rint | O::trunc => {
+                self.unary()
+            }
         }
     }
 }

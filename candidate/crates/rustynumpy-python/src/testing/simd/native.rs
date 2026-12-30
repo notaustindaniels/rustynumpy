@@ -1,8 +1,8 @@
 //! Full-width arithmetic. Never cast a Python allocation to an aligned
 //! register. Each load and store operates on an owned 64-byte snapshot.
 
-use super::{Op as O, Target};
 use super::vector::{Kind, Register};
+use super::{Op as O, Target};
 use Kind::*;
 
 // The intrinsic determines the input and output types. All are plain
@@ -19,7 +19,7 @@ macro_rules! binary {
     }};
 }
 
-#[cfg(target_arch="x86_64")]
+#[cfg(target_arch = "x86_64")]
 mod x86 {
     use std::arch::x86_64::*;
 
@@ -29,31 +29,61 @@ mod x86 {
         ($name:ident, $ty:ident, $isa:literal, $mul:ident, $right:ident, $left:ident,
          $and:ident, $or:ident, $set:ident) => {
             #[target_feature(enable=$isa)]
-            pub(super) fn $name(x:$ty, y:$ty) -> $ty {
-                let lo = $and($mul(x,y),$set(255));
-                let hi = $mul($right::<8>(x),$right::<8>(y));
-                $or(lo,$left::<8>(hi))
+            pub(super) fn $name(x: $ty, y: $ty) -> $ty {
+                let lo = $and($mul(x, y), $set(255));
+                let hi = $mul($right::<8>(x), $right::<8>(y));
+                $or(lo, $left::<8>(hi))
             }
-        }
+        };
     }
-    bytes!(mul8_sse,__m128i,"sse2",_mm_mullo_epi16,_mm_srli_epi16,_mm_slli_epi16,
-        _mm_and_si128,_mm_or_si128,_mm_set1_epi16);
-    bytes!(mul8_avx,__m256i,"avx2",_mm256_mullo_epi16,_mm256_srli_epi16,_mm256_slli_epi16,
-        _mm256_and_si256,_mm256_or_si256,_mm256_set1_epi16);
-    bytes!(mul8_avx512,__m512i,"avx512f,avx512bw",_mm512_mullo_epi16,_mm512_srli_epi16,_mm512_slli_epi16,
-        _mm512_and_si512,_mm512_or_si512,_mm512_set1_epi16);
+    bytes!(
+        mul8_sse,
+        __m128i,
+        "sse2",
+        _mm_mullo_epi16,
+        _mm_srli_epi16,
+        _mm_slli_epi16,
+        _mm_and_si128,
+        _mm_or_si128,
+        _mm_set1_epi16
+    );
+    bytes!(
+        mul8_avx,
+        __m256i,
+        "avx2",
+        _mm256_mullo_epi16,
+        _mm256_srli_epi16,
+        _mm256_slli_epi16,
+        _mm256_and_si256,
+        _mm256_or_si256,
+        _mm256_set1_epi16
+    );
+    bytes!(
+        mul8_avx512,
+        __m512i,
+        "avx512f,avx512bw",
+        _mm512_mullo_epi16,
+        _mm512_srli_epi16,
+        _mm512_slli_epi16,
+        _mm512_and_si512,
+        _mm512_or_si512,
+        _mm512_set1_epi16
+    );
 
-    #[target_feature(enable="sse2")]
-    pub(super) fn mul32_sse(x:__m128i,y:__m128i) -> __m128i {
-        let even = _mm_mul_epu32(x,y);
-        let odd = _mm_mul_epu32(_mm_srli_si128::<4>(x),_mm_srli_si128::<4>(y));
-        _mm_unpacklo_epi32(_mm_shuffle_epi32::<0x88>(even), _mm_shuffle_epi32::<0x88>(odd))
+    #[target_feature(enable = "sse2")]
+    pub(super) fn mul32_sse(x: __m128i, y: __m128i) -> __m128i {
+        let even = _mm_mul_epu32(x, y);
+        let odd = _mm_mul_epu32(_mm_srli_si128::<4>(x), _mm_srli_si128::<4>(y));
+        _mm_unpacklo_epi32(
+            _mm_shuffle_epi32::<0x88>(even),
+            _mm_shuffle_epi32::<0x88>(odd),
+        )
     }
 }
 
 // Keep the four implementations side by side, with the compiler checking
 // the signatures of the corresponding platform intrinsics.
-#[cfg(any(target_arch="x86_64",target_arch="aarch64"))]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 macro_rules! kernel {
     ($name:ident, $isa:literal, $arch:ident, $($pattern:pat => $func:ident,)*) => {
         #[target_feature(enable=$isa)]
@@ -73,7 +103,7 @@ macro_rules! kernel {
     }
 }
 
-#[cfg(any(target_arch="x86_64",target_arch="aarch64"))]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 macro_rules! arithmetic {
     ($($pattern:pat => [$sse:ident,$avx:ident,$wide:ident,$arm:ident],)*) => {
         #[cfg(target_arch="x86_64")]
@@ -87,7 +117,7 @@ macro_rules! arithmetic {
     }
 }
 
-#[cfg(any(target_arch="x86_64",target_arch="aarch64"))]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 arithmetic! {
     (O::add, U8 | S8) => [_mm_add_epi8, _mm256_add_epi8, _mm512_add_epi8, vaddq_u8],
     (O::add, U16 | S16) => [_mm_add_epi16, _mm256_add_epi16, _mm512_add_epi16, vaddq_u16],
@@ -119,53 +149,56 @@ arithmetic! {
 }
 
 impl Target {
-    pub(super) fn arithmetic(&self, op:O, k: Kind, a: Register, b: Register) -> Register {
-        #[cfg(target_arch="x86_64")]
+    pub(super) fn arithmetic(&self, op: O, k: Kind, a: Register, b: Register) -> Register {
+        #[cfg(target_arch = "x86_64")]
         // SAFETY: SSE2 is baseline on x86-64. import() exposes the
         // wider targets only after the CPU and OS feature checks.
         unsafe {
             match self.width {
-                16 => sse2(op,k,a,b),
-                32 => avx2(op,k,a,b),
-                64 => avx512(op,k,a,b),
+                16 => sse2(op, k, a, b),
+                32 => avx2(op, k, a, b),
+                64 => avx512(op, k, a, b),
                 _ => unreachable!("target width"),
             }
         }
-        #[cfg(target_arch="aarch64")]
+        #[cfg(target_arch = "aarch64")]
         // SAFETY: Advanced SIMD is part of the AArch64 baseline.
-        unsafe { neon(op,k,a,b) }
-        #[cfg(not(any(target_arch="aarch64", target_arch="x86_64")))]
+        unsafe {
+            neon(op, k, a, b)
+        }
+        #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
         Register::from_fn(self.width, k, |i| {
             let (x, y) = (a.get(k, i), b.get(k, i));
             macro_rules! compute {
                 ($x:expr,$y:expr) => {{
-                    let (x,y) = ($x,$y);
+                    let (x, y) = ($x, $y);
                     match op {
-                        O::add => x+y,
-                        O::sub => x-y,
-                        O::mul => x*y,
-                        O::div => x/y,
+                        O::add => x + y,
+                        O::sub => x - y,
+                        O::mul => x * y,
+                        O::div => x / y,
                         _ => unreachable!(),
-                    }.to_bits()
-                }}
+                    }
+                    .to_bits()
+                }};
             }
             match k {
-                F32 => u64::from(compute!(f32::from_bits(x as u32),f32::from_bits(y as u32))),
-                F64 => compute!(f64::from_bits(x),f64::from_bits(y)),
+                F32 => u64::from(compute!(f32::from_bits(x as u32), f32::from_bits(y as u32))),
+                F64 => compute!(f64::from_bits(x), f64::from_bits(y)),
                 _ => match op {
                     O::add => x.wrapping_add(y),
                     O::sub => x.wrapping_sub(y),
                     O::mul => x.wrapping_mul(y),
                     O::adds | O::subs => {
                         let signed = k.signed();
-                        let low = if signed {-(1i64 << (k.bits()-1))} else {0};
-                        let high = low+k.mask() as i64;
-                        let widen = |x| if signed {k.sign_extend(x)} else {x as i64};
-                        let rhs = if op==O::adds {widen(y)} else {-widen(y)};
-                        (widen(x)+rhs).clamp(low,high) as u64
+                        let low = if signed { -(1i64 << (k.bits() - 1)) } else { 0 };
+                        let high = low + k.mask() as i64;
+                        let widen = |x| if signed { k.sign_extend(x) } else { x as i64 };
+                        let rhs = if op == O::adds { widen(y) } else { -widen(y) };
+                        (widen(x) + rhs).clamp(low, high) as u64
                     }
                     _ => unreachable!(),
-                }
+                },
             }
         })
     }
@@ -181,59 +214,82 @@ impl Target {
 
 // The caller changes the signs for mulsub, nmuladd, nmulsub and
 // muladdsub before applying the fused operation.
-#[cfg(any(target_arch="x86_64",target_arch="aarch64"))]
+#[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 macro_rules! multiply_add {
     ($name:ident, $arch:ident, $isa:literal, $fp32:ident, $fp64:ident, $x:literal, $y:literal, $z:literal) => {
         #[target_feature(enable=$isa)]
-        fn $name(k: Kind, a:Register, b:Register, c:Register) -> Register {
+        fn $name(k: Kind, a: Register, b: Register, c: Register) -> Register {
             use std::arch::$arch::*;
             let mut result = Register::ZERO;
             // SAFETY: each input and the result have the same width.
             // The order differs between NEON and x86 (accumulator first
             // on NEON). All bit patterns are valid.
             unsafe {
-                let sources = [a,b,c];
+                let sources = [a, b, c];
                 macro_rules! run {
                     ($f:ident) => {
-                        std::ptr::write_unaligned(result.0.as_mut_ptr().cast(),$f(
-                            std::ptr::read_unaligned(sources[$x].0.as_ptr().cast()),
-                            std::ptr::read_unaligned(sources[$y].0.as_ptr().cast()),
-                            std::ptr::read_unaligned(sources[$z].0.as_ptr().cast())
-                        ))
-                    }
+                        std::ptr::write_unaligned(
+                            result.0.as_mut_ptr().cast(),
+                            $f(
+                                std::ptr::read_unaligned(sources[$x].0.as_ptr().cast()),
+                                std::ptr::read_unaligned(sources[$y].0.as_ptr().cast()),
+                                std::ptr::read_unaligned(sources[$z].0.as_ptr().cast()),
+                            ),
+                        )
+                    };
                 }
-                if k==F32 {run!($fp32)} else {run!($fp64)}
+                if k == F32 { run!($fp32) } else { run!($fp64) }
             }
             result
         }
-    }
+    };
 }
 
-#[cfg(target_arch="x86_64")]
-multiply_add!(fma256,x86_64,"avx2,fma",_mm256_fmadd_ps,_mm256_fmadd_pd,0,1,2);
-#[cfg(target_arch="x86_64")]
-multiply_add!(fma512,x86_64,"avx512f",_mm512_fmadd_ps,_mm512_fmadd_pd,0,1,2);
-#[cfg(target_arch="aarch64")]
-multiply_add!(fma128,aarch64,"neon",vfmaq_f32,vfmaq_f64,2,0,1);
+#[cfg(target_arch = "x86_64")]
+multiply_add!(
+    fma256,
+    x86_64,
+    "avx2,fma",
+    _mm256_fmadd_ps,
+    _mm256_fmadd_pd,
+    0,
+    1,
+    2
+);
+#[cfg(target_arch = "x86_64")]
+multiply_add!(
+    fma512,
+    x86_64,
+    "avx512f",
+    _mm512_fmadd_ps,
+    _mm512_fmadd_pd,
+    0,
+    1,
+    2
+);
+#[cfg(target_arch = "aarch64")]
+multiply_add!(fma128, aarch64, "neon", vfmaq_f32, vfmaq_f64, 2, 0, 1);
 
 impl Target {
-    pub(super) fn multiply_add(&self, k:Kind, a:Register, b:Register, c:Register) -> Register {
-        #[cfg(target_arch="x86_64")]
+    pub(super) fn multiply_add(&self, k: Kind, a: Register, b: Register, c: Register) -> Register {
+        #[cfg(target_arch = "x86_64")]
         // SAFETY: the wide targets require FMA3 and AVX-512F respectively.
         unsafe {
             match self.width {
-                32 => return fma256(k,a,b,c),
-                64 => return fma512(k,a,b,c),
+                32 => return fma256(k, a, b, c),
+                64 => return fma512(k, a, b, c),
                 _ => {}
             }
         }
-        #[cfg(target_arch="aarch64")]
+        #[cfg(target_arch = "aarch64")]
         // SAFETY: baseline NEON supports fused multiply and add.
-        unsafe { fma128(k,a,b,c) }
-        #[cfg(not(target_arch="aarch64"))]
+        unsafe {
+            fma128(k, a, b, c)
+        }
+        #[cfg(not(target_arch = "aarch64"))]
         {
-            let product = self.arithmetic(O::mul,k,a,b);
-            self.arithmetic(O::add,k,product,c)
+            let product = self.arithmetic(O::mul, k, a, b);
+            self.arithmetic(O::add, k, product, c)
         }
     }
 }
