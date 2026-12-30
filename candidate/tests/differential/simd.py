@@ -60,6 +60,18 @@ def nan_cases(t, k, fn):
     # Build a signaling NaN from bits so Python cannot quiet it on input.
     snan = 0x7F800001 if w == "32" else 0x7FF0000000000001
     signaling = cast(load([snan] * n))
+    # Optimizers can exchange the inputs of a commutative operation.
+    # Include conditional addition and both quiet/signaling orders.
+    mask = getattr(t, f"cvt_b{w}_u{w}")(load([-1] * n))
+    other = cast(load([snan + 1] * n))
+    for x in (signaling, nans[0]):
+        for y in (other, nans[1]):
+            for op in ("add", "mul"):
+                fn(op, x, y)
+            fn("ifadd", mask, x, y, numbers)
+            for op in ("muladd", "mulsub", "nmuladd", "nmulsub", "muladdsub"):
+                for z in (numbers, nans[2], signaling):
+                    fn(op, x, y, z)
     # An early true or false lane cannot suppress the exception in a later one.
     for op, first in (("any", one), ("all", 0)):
         for last in (snan, nan):
