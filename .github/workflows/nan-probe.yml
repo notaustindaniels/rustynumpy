@@ -7,8 +7,8 @@ permissions:
   contents: read
 jobs:
   check:
-    name: nan-ref-linux
-    runs-on: ubuntu-24.04
+    name: nan-ref-windows
+    runs-on: windows-latest
     timeout-minutes: 35
     defaults:
       run:
