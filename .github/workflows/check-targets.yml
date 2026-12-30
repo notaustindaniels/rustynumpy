@@ -1,0 +1,61 @@
+name: Check loop metadata
+on:
+  push:
+    branches: [capi/verification]
+    paths: [.github/workflows/check-targets.yml]
+permissions:
+  contents: read
+jobs:
+  check:
+    name: quick-info-132
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    defaults:
+      run:
+        shell: bash
+        working-directory: code
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      PYTHONUNBUFFERED: "1"
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: 6b7871184a4294db3d00ece630feb795309ab290
+          persist-credentials: false
+          path: code
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          path: trial
+          sparse-checkout: |
+            candidate
+      - name: Apply only the proposed changes for this run
+        run: |
+          for f in crates/rustynumpy-core/src/loops/isa.rs crates/rustynumpy-core/src/loops/boolean.rs crates/rustynumpy-core/src/loops/float.rs crates/rustynumpy-core/src/loops/complex.rs crates/rustynumpy-core/src/loops/half.rs crates/rustynumpy-core/src/loops/clip.rs crates/rustynumpy-core/src/loops/extremum.rs crates/rustynumpy-core/src/loops/int.rs crates/rustynumpy-core/src/loops/parts.rs crates/rustynumpy-core/src/loops/matmul/mod.rs crates/rustynumpy-core/src/loops/mod.rs crates/rustynumpy-python/src/cpu_features.rs crates/rustynumpy-python/src/module.rs tests/differential/simd.py tools/check_install.py crates/rustynumpy-python/src/testing/simd/native.rs; do
+            mkdir -p "$(dirname "$f")"
+            cp "../trial/candidate/$f" "$f"
+          done
+      - name: Check formatting and report any differences
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy,rustfmt
+          rustup default stable
+          cargo fmt --all
+          python - <<'PY'
+          import difflib, json, pathlib
+          for path in ["crates/rustynumpy-core/src/loops/isa.rs","crates/rustynumpy-core/src/loops/boolean.rs","crates/rustynumpy-core/src/loops/float.rs","crates/rustynumpy-core/src/loops/complex.rs","crates/rustynumpy-core/src/loops/half.rs","crates/rustynumpy-core/src/loops/clip.rs","crates/rustynumpy-core/src/loops/extremum.rs","crates/rustynumpy-core/src/loops/int.rs","crates/rustynumpy-core/src/loops/parts.rs","crates/rustynumpy-core/src/loops/matmul/mod.rs","crates/rustynumpy-core/src/loops/mod.rs","crates/rustynumpy-python/src/cpu_features.rs","crates/rustynumpy-python/src/module.rs","crates/rustynumpy-python/src/testing/simd/native.rs"]:
+              a = (pathlib.Path('../trial/candidate') / path).read_text().splitlines(True)
+              b = pathlib.Path(path).read_text().splitlines(True)
+              if a != b:
+                  for kind, i, j, m, n in difflib.SequenceMatcher(a=a,b=b,autojunk=False).get_opcodes():
+                      if kind != 'equal':
+                          print('FMT123',json.dumps([path,i,j,b[m:n]]))
+          PY
+      - name: Build and check the selectors
+        run: |
+          cargo clippy -p rustynumpy-core -p rustynumpy-python --all-targets --features as-numpy -- --deny warnings
+          cargo test -p rustynumpy-core --lib loops::isa

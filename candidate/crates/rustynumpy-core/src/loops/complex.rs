@@ -10,7 +10,7 @@ use super::drive::{
     repeating, zip, zip_commutative, zip_in_order,
 };
 use super::int::copy;
-use super::isa::{Selected, self, Body, avx2, plain};
+use super::isa::{self, Body, Selected, avx2, plain};
 use super::pairwise;
 use super::vector::has_vector_strides;
 use crate::math::simd::{self, Level};

@@ -44,12 +44,14 @@ pub fn get(ufunc: &str, types: &str) -> Option<LoopFn> {
 /// registration order. The result describes the actual kernels in this
 /// build. Target masks change the selection, never the compiled set.
 pub fn targets() -> impl Iterator<Item = (&'static str, &'static str, Targets)> {
-    crate::ufunc::definitions::DEFINITIONS.iter().flat_map(|def| {
-        def.types.split_whitespace().filter_map(move |types| {
-            let choice = select(def.name, types)?;
-            Some((def.name, types, choice.targets?))
+    crate::ufunc::definitions::DEFINITIONS
+        .iter()
+        .flat_map(|def| {
+            def.types.split_whitespace().filter_map(move |types| {
+                let choice = select(def.name, types)?;
+                Some((def.name, types, choice.targets?))
+            })
         })
-    })
 }
 
 fn select(ufunc: &str, types: &str) -> Option<Selected> {

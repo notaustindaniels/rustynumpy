@@ -8,7 +8,7 @@
 use super::drive::{
     Column, broadcast_value, independent, is_reduction, quiet, reducing, zip, zip_in_order,
 };
-use super::isa::{Selected, Body, plain};
+use super::isa::{Body, Selected, plain};
 use super::vector::{self, has_vector_strides, per_vector};
 use crate::math::{Float, fpstatus, real};
 use std::hint::black_box;

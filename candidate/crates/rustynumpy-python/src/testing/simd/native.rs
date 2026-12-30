@@ -355,36 +355,30 @@ macro_rules! neon_fused {
                 }
             }
             let mut result = Register::ZERO;
+            // The Linux and Apple wheels use opposite orders for the
+            // multiplicands. FMLS negates the first one.
+            let (lhs, rhs) = if cfg!(target_os = "linux") {
+                (a, b)
+            } else {
+                (b, a)
+            };
             // SAFETY: every register holds at least the 16 bytes needed
             // by the NEON operation. All bit patterns are valid.
             unsafe {
-                let x = std::ptr::read_unaligned(a.0.as_ptr().cast());
-                let y = std::ptr::read_unaligned(b.0.as_ptr().cast());
+                let x = std::ptr::read_unaligned(lhs.0.as_ptr().cast());
+                let y = std::ptr::read_unaligned(rhs.0.as_ptr().cast());
                 let z = std::ptr::read_unaligned(c.0.as_ptr().cast());
-                // The Linux and Apple wheels use opposite orders for
-                // the multiplicands. FMLS flips the sign of the first
-                // one, which matters even for a single NaN.
-                let (x, y) = if cfg!(target_os = "linux") {
-                    (y, x)
-                } else {
-                    (x, y)
-                };
                 let value = if SUB { $sub(z, x, y) } else { $add(z, x, y) };
                 std::ptr::write_unaligned(result.0.as_mut_ptr().cast(), value);
             }
-            // Preserve the hardware flags. The wheel gives priority to
-            // the accumulator, then the multiplicands in instruction
-            // order. FMLS also negates the first multiplicand.
+            // Preserve the hardware flags. If LLVM commuted an FMLS
+            // even a single NaN can have the wrong sign. For ties, the
+            // accumulator comes before the two multiplicands.
             for i in 0..16 / k.bytes() {
-                let (x, y) = (a.get(k, i), b.get(k, i));
-                if k.nan(x) || k.nan(y) {
-                    let (mut first, second) = if cfg!(target_os = "linux") {
-                        (x, y)
-                    } else {
-                        (y, x)
-                    };
+                let (mut first, second) = (lhs.get(k, i), rhs.get(k, i));
+                if k.nan(first) || k.nan(second) {
                     if SUB {
-                        first ^= 1 << (k.bits() - 1);
+                        first ^= 1_u64 << (k.bits() - 1);
                     }
                     result.set(k, i, k.neon_nan([c.get(k, i), first, second]));
                 }

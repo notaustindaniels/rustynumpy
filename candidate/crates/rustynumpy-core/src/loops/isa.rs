@@ -161,7 +161,11 @@ impl Targets {
         } else {
             &[Level::Baseline]
         };
-        let current = available.iter().copied().find(|&v| v <= limit).expect("baseline compiled");
+        let current = available
+            .iter()
+            .copied()
+            .find(|&v| v <= limit)
+            .expect("baseline compiled");
         Self { current, available }
     }
 }
@@ -175,11 +179,17 @@ pub(super) struct Selected {
 
 impl Selected {
     pub(super) fn plain(func: LoopFn) -> Self {
-        Self { func, targets: None }
+        Self {
+            func,
+            targets: None,
+        }
     }
 
     fn kernel(func: Kernel, targets: Targets) -> Self {
-        Self { func: LoopFn::Kernel(func), targets: Some(targets) }
+        Self {
+            func: LoopFn::Kernel(func),
+            targets: Some(targets),
+        }
     }
 
     /// Some loops delegate vector selection to the math kernels, or
@@ -350,7 +360,9 @@ mod tests {
     fn report_matches_the_compiled_add_loop() {
         let rows: Vec<_> = crate::loops::targets().collect();
         let find = |name: &str, sig: &str| {
-            rows.iter().find(|(op, types, _)| *op == name && *types == sig).map(|row| row.2)
+            rows.iter()
+                .find(|(op, types, _)| *op == name && *types == sig)
+                .map(|row| row.2)
         };
         let add = find("add", "dd->d").unwrap();
         let chosen = match add.current {
@@ -363,8 +375,14 @@ mod tests {
         assert_eq!(find("multiply", "FF->F").unwrap().available, add.available);
         let greater = find("greater", "dd->?").unwrap();
         assert_eq!(greater, find("less", "dd->?").unwrap());
-        assert_eq!(greater.available, Targets::select(AVX512, Level::Baseline).available);
-        assert_eq!(find("exp", "dd->d"), Some(Targets::select(AVX512_ONLY, crate::math::simd::level())));
+        assert_eq!(
+            greater.available,
+            Targets::select(AVX512, Level::Baseline).available
+        );
+        assert_eq!(
+            find("exp", "dd->d"),
+            Some(Targets::select(AVX512_ONLY, crate::math::simd::level()))
+        );
         assert!(find("add", "OO->O").is_none());
         assert!(!rows.is_empty());
         for (_, _, target) in rows {

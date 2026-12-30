@@ -50,7 +50,10 @@ fn add_constants(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.setattr("error", py.get_type::<PyException>())?;
     m.setattr("tracemalloc_domain", array::memory::TRACE_DOMAIN)?;
     m.setattr("__version__", "3.1")?;
-    m.setattr("__cpu_targets_info__", crate::cpu_features::targets_info(py)?)?;
+    m.setattr(
+        "__cpu_targets_info__",
+        crate::cpu_features::targets_info(py)?,
+    )?;
     for (name, value) in [
         ("ALLOW_THREADS", 1),
         ("BUFSIZE", 8192),

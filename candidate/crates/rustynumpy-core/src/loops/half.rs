@@ -10,7 +10,7 @@ use super::drive::{
     zip2_in_order,
 };
 use super::int::copy;
-use super::isa::{Selected, Body, avx2, plain};
+use super::isa::{Body, Selected, avx2, plain};
 use super::pairwise;
 use crate::math::half_ops::{self, via_f32, via_f32_2};
 use crate::math::{f16, real};

@@ -13,7 +13,7 @@ use super::drive::{
 };
 use super::extremum::Extremum;
 use super::int::copy;
-use super::isa::{Selected, self, Body, avx2, avx512, avx512_exchanged, plain};
+use super::isa::{self, Body, Selected, avx2, avx512, avx512_exchanged, plain};
 use super::pairwise;
 use super::vector::{Collected, Divide, Reciprocal, SquareRoot};
 use crate::math::Float;
