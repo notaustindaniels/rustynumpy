@@ -3,7 +3,7 @@
 This report compares the side-by-side build of rustynumpy 0.1.0
 with NumPy 2.5.3 on NumPy's own test suite.
 
-**51478 of 51478 tests, 100 %**
+**51475 of 51475 tests, 100 %**
 
 NumPy ran them with Python 3.13.18 on Linux x86_64, and rustynumpy with
 Python 3.13.18 on Linux x86_64.
@@ -17,7 +17,7 @@ Python 3.13.18 on Linux x86_64.
 The per-file table uses ordinary NumPy passes as its denominator. It counts both
 PASS and XPASS on the port for those tests. Of the 2 unexpected
 passes (XPASS) on NumPy, 2 also passed on the port. Including them gives
-**51480 of 51480**.
+**51477 of 51477**.
 
 This run includes f2py. The compiled cases need a Fortran compiler, Meson and Ninja.
 
@@ -37,7 +37,7 @@ This run includes f2py. The compiled cases need a Fortran compiler, Meson and Ni
 | `_core/tests/test_casting_unittests.py` | 960 | 960 |  |  |  |  |  | 100 % |
 | `_core/tests/test_conversion_utils.py` | 28 | 28 |  |  |  |  |  | 100 % |
 | `_core/tests/test_cpu_dispatcher.py` | 1 | 1 |  |  |  |  |  | 100 % |
-| `_core/tests/test_cpu_features.py` | 12 | 12 |  |  |  |  |  | 100 % |
+| `_core/tests/test_cpu_features.py` | 9 | 9 |  |  |  |  |  | 100 % |
 | `_core/tests/test_custom_dtypes.py` | 54 | 54 |  |  |  |  |  | 100 % |
 | `_core/tests/test_cython.py` | 26 | 26 |  |  |  |  |  | 100 % |
 | `_core/tests/test_datetime.py` | 490 | 490 |  |  |  |  |  | 100 % |
@@ -200,7 +200,7 @@ This run includes f2py. The compiled cases need a Fortran compiler, Meson and Ni
 | `tests/test_warnings.py` | 1 | 1 |  |  |  |  |  | 100 % |
 | `typing/tests/test_isfile.py` | 1 | 1 |  |  |  |  |  | 100 % |
 | `typing/tests/test_runtime.py` | 23 | 23 |  |  |  |  |  | 100 % |
-| `Total` | 51478 | 51478 |  |  |  |  |  | 100 % |
+| `Total` | 51475 | 51475 |  |  |  |  |  | 100 % |
 
 `crashed` includes timeouts. `missing` means the port did not collect
 the corresponding test ID. The port preserved every ordinary pass by test ID.

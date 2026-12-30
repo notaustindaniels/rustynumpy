@@ -200,9 +200,9 @@ CPU mask disabled that target. The private module in both packages
 exposed only X86_V3 and the baseline. The [source audit](https://github.com/notaustindaniels/rustynumpy/actions/runs/52752311525)
 found no edits to the generated Python tree or existing test files.
 
-Repeat both full Linux suites and the other systems comparison at this
-revision. Recheck the installed PyPI wheels, the package builds and
-the strict replay.
+[Both full Linux x86-64 suites passed](#what-is-done) at `95a7f35`.
+Check the [remaining platforms](https://github.com/notaustindaniels/rustynumpy/actions/runs/52756681853),
+the installed PyPI wheels, the package builds and the strict replay.
 
 ## What is done
 
@@ -322,34 +322,38 @@ in three environments. Across 65,536 explicit seeds the same eight
 residual checks missed their tolerance on both builds. The C random
 comparison verified 940,848 output and generator state records.
 
-**CI and NumPy's own tests.** [All seven jobs](https://github.com/notaustindaniels/rustynumpy/actions/runs/52734901825)
-passed at `3b7838a`. An [independent comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52738200708)
-checked 179 files per build by test ID. Both Linux x86-64 builds
-retained every pass from the wheel, including all 971 f2py passes
-and both unexpected passes.
+**CI and NumPy's own tests.** [All seven jobs](https://github.com/notaustindaniels/rustynumpy/actions/runs/52754011772)
+passed at `95a7f35`. An [independent comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52756696478)
+checked 52,034 test IDs in 179 files for each build. Both Linux
+x86-64 builds retained every pass from their NumPy 2.5.3 wheel,
+including all 971 f2py passes and both unexpected passes.
 
 | Package | CPU targets | Ordinary passes retained | XPASS retained |
 | --- | --- | ---: | ---: |
-| [`rustynumpy`](docs/COMPATIBILITY.md) | baseline, x86-64-v3, x86-64-v4 | 51,478 of 51,478 | 2 of 2 |
-| [`numpy`](https://github.com/notaustindaniels/rustynumpy/actions/runs/52734901825/job/163213421679) | baseline, x86-64-v3 | 50,773 of 50,773 | 2 of 2 |
+| [`rustynumpy`](docs/COMPATIBILITY.md) | baseline, x86-64-v3, x86-64-v4 | 51,475 of 51,475 | 2 of 2 |
+| [`numpy`](https://github.com/notaustindaniels/rustynumpy/actions/runs/52754011772/job/163277825694) | baseline, x86-64-v3, x86-64-v4 | 51,475 of 51,475 | 2 of 2 |
 
-The second machine lacked AVX-512. Both builds there skipped 704
-x86-64-v4 tests and `test_runtime_feature_selection`. The two per-file
-reports differ only in `test_simd.py` and `test_cpu_features.py`.
+The [comparison with `22966067` and `3b7838a`](https://github.com/notaustindaniels/rustynumpy/actions/runs/52756850792)
+confirmed 2,155 gains over the [pre-SIMD run](https://github.com/notaustindaniels/rustynumpy/blob/22966067/docs/COMPATIBILITY.md).
+Two were in `test_dtype.py`, five in `test_stringdtype.py`, 2,112 in
+`test_simd.py` and 36 in `test_simd_module.py`. The [earlier runner](https://github.com/notaustindaniels/rustynumpy/actions/runs/52738200708)
+had 51,478 ordinary wheel passes. Both new runners also support
+AVX512_SPR. NumPy and the port now skip three tests that require
+at least one unavailable feature. The IDs and reasons agree.
+
 On both machines, the only change from the wheel's outcome was
 `linalg/tests/test_linalg.py::test_xerbla_override`. NumPy reported
 `Numpy xerbla not linked in.` and skipped. The port raised the
 expected `ValueError` for an invalid DORGQR parameter and passed.
 Keep the upstream test unchanged.
 
-There were 2,782 Rust passes, two existing ignored cases, 138 tool
+There were 2,784 Rust passes, two existing ignored cases, 138 tool
 tests, 670 differential cases and 251 memory programs. The 4,384
 object checks retained 217 known differences and found no new ones.
 Miri, AddressSanitizer and the C, Cython and Fortran consumers passed.
-All 48,226 cases that passed on both `d63aedc` and the wheel also
+All 48,223 cases that passed on both `d63aedc` and the wheel also
 passed here. See [the three-way check](#how-to-work-on-it) for the nine
-older passes that changed to match NumPy. The [pre-SIMD comparison](https://github.com/notaustindaniels/rustynumpy/blob/22966067/docs/COMPATIBILITY.md)
-was 49,323 of 51,478. The new work closed all 2,155 gaps.
+older passes that changed to match NumPy.
 
 The [other systems job](https://github.com/notaustindaniels/rustynumpy/actions/runs/52532698286)
 passed on Apple Silicon, Windows and Arm64 Linux.
@@ -452,7 +456,7 @@ Set `previous_port` to rebuild the state before the C interface (`d63aedc`).
 The latter runs both ports and the wheel on the same host.
 Keep both comparisons. The two-way command
 `python tools/numpy_tests.py compare --preserve-passes --baseline OLD --outcomes NEW`
-strictly reports lost passes. The [Linux comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52734901825/job/163213421493)
+strictly reports lost passes. The [Linux comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52754011772/job/163277825797)
 found 3,254 gains over the pre-C-API port and nine old passes that
 changed to match the NumPy wheel. The earlier
 8-byte long double made upstream collect three extra safe casts in matmul,

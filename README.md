@@ -27,21 +27,22 @@ a = np.arange(12).reshape(3, 4)
 np.linalg.svd(a @ a.T)
 ```
 
-Both builds retained every NumPy 2.5.3 test pass on their Linux x86-64
-runners. The [per-file report](docs/COMPATIBILITY.md) covers the
-side-by-side build. Each [comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52738200708)
+Both builds retained every NumPy 2.5.3 pass on Linux x86-64.
+The [per-file report](docs/COMPATIBILITY.md) covers the side-by-side
+build. Each [comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52756696478)
 used the upstream wheel on the same machine as the port.
 
 | Python package | Ordinary passes retained | SIMD passes included |
 | --- | ---: | ---: |
-| [`rustynumpy`](https://github.com/notaustindaniels/rustynumpy/actions/runs/52734901825/job/163213421493) | 51,478 of 51,478 | 2,148 |
-| [`numpy`](https://github.com/notaustindaniels/rustynumpy/actions/runs/52734901825/job/163213421679) | 50,773 of 50,773 | 1,444 |
+| [`rustynumpy`](https://github.com/notaustindaniels/rustynumpy/actions/runs/52754011772/job/163277825797) | 51,475 of 51,475 | 2,148 |
+| [`numpy`](https://github.com/notaustindaniels/rustynumpy/actions/runs/52754011772/job/163277825694) | 51,475 of 51,475 | 2,148 |
 
-Both retained the two unexpected passes and all 971 f2py passes.
-The second runner lacked AVX-512. Both implementations skipped 704 SIMD
-cases and one CPU feature case there. On each runner the port also passed
-`test_xerbla_override`, which NumPy skipped because its LAPACK error
-handler was not linked in.
+Each build also retained both unexpected passes. The ordinary passes
+include all 971 f2py tests that passed on NumPy. The [comparison by test ID](https://github.com/notaustindaniels/rustynumpy/actions/runs/52756850792)
+confirmed seven new dtype passes and 2,148 new SIMD passes. Three
+other tests need a CPU with an unavailable feature. Both implementations
+skipped them on these runners. The port also passed `test_xerbla_override`,
+which NumPy skipped because its LAPACK error handler was not linked in.
 
 Passing these tests still leaves [known differences](docs/DEVIATIONS.md)
 and [byte-level differences in recorded calls](docs/REPLAY.md#current-replay).
