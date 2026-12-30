@@ -78,9 +78,13 @@ show two changes on Apple Silicon. SciPy lost the oversized filter
 XPASS. Matplotlib gained the native signal XPASS. All 666,834 Linux
 outcomes matched.
 
-The [Linux graphics run](https://github.com/notaustindaniels/rustynumpy/actions/runs/52645984401)
-is checking matplotlib on X11. The remaining clean installation
-comparison uses CPython 3.12. Keep those counts separate.
+**Linux graphics.** The [X11 comparisons](docs/DOWNSTREAM.md#linux-graphics-with-an-x-display)
+matched all 20,970 matplotlib outcomes on x86-64 and Arm64. Both
+builds passed the four PyQt6 signal checks per host. Both also had
+22 failures per host involving WebAgg and missing test fixtures.
+
+The last comparison is [CPython 3.12](https://github.com/notaustindaniels/rustynumpy/actions/runs/52651675062)
+with the standard dependencies. The nine jobs run in sequence.
 
 **Native headers.** On Windows the C runtime uses a four-byte
 `off_t`. The public header used to advertise eight. The [generator](tools/vendor_numpy.py)

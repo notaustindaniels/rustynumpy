@@ -139,6 +139,29 @@ timed out with NumPy and passed with the port. Both comparisons
 failed. These are the same two cases as in the [Python 3.13
 component and whole-package checks](#component-and-whole-package-checks).
 
+### Linux graphics with an X display
+
+On [Linux x86-64 and Arm64](https://github.com/notaustindaniels/rustynumpy/actions/runs/52645984401)
+the full matplotlib suite ran with Xvfb, Qt 6, Cairo, Ghostscript and
+Inkscape. The [job definition](https://github.com/notaustindaniels/rustynumpy/blob/7c20b10/.github/workflows/gui-consumers.yml)
+checks the X connection with both Qt and matplotlib before pytest
+starts. CPython 3.13.18 loaded either NumPy 2.5.3 or the port in a
+fresh environment. All 10,485 outcomes per host agreed.
+
+Each installation had 10,004 ordinary passes, one unexpected pass,
+429 skips, 29 expected failures and 22 failures. The [test ID
+comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52651692115)
+confirmed that both builds passed the `show` and `pause` signal
+checks with both QtAgg and QtCairo on each machine.
+
+Of the 22 failures per host, eleven were the WebAgg failures seen
+with optional dependencies. Nine Sphinx tests could not find the
+`tinypages` directory or its configuration. Two notebook tests
+could not find `test_inline_01.ipynb` and `test_nbagg_01.ipynb`.
+Both installations lacked these fixtures. The [data installer](../tools/downstream_data.py)
+does not add executable test code. The missing fixtures and the
+WebAgg errors remain in the comparison.
+
 ### Full SciPy sessions without the recorder
 
 A [separate comparison on Apple Silicon](https://github.com/notaustindaniels/rustynumpy/actions/runs/52594453323)
