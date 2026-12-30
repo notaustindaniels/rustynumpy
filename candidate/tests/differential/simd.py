@@ -10,6 +10,7 @@ Each record captures the vector tag and exact lane bits, the destination of
 a store, or the returned scalar. Check exception flags before reading out
 the result, since conversion to Python can itself set flags.
 """
+
 import argparse
 import json
 import math
@@ -38,6 +39,7 @@ def snapshot(t, v):
 def exercise(name, t, out, iteration):
     rng = random.Random(31 + iteration)
     seen = set()
+
     def run(fn, *args):
         seen.add(fn)
         func = getattr(t, fn)
@@ -49,120 +51,165 @@ def exercise(name, t, out, iteration):
             encoded = snapshot(t, args[0])
         # Only the first parameter (and the sign for signed lanes) is
         # defined by NumPy on NEON, which divides 64-bit values directly.
-        if platform.machine().lower() in ("arm64", "aarch64") and fn in ("divisor_u64","divisor_s64"):
-            encoded = encoded[:1 if fn=="divisor_u64" else 2]
+        if platform.machine().lower() in ("arm64", "aarch64") and fn in (
+            "divisor_u64",
+            "divisor_s64",
+        ):
+            encoded = encoded[: 1 if fn == "divisor_u64" else 2]
         out.append([name, iteration, fn, flags, encoded])
         return value
+
     run("cleanup")
-    types = "u8 u16 u32 u64 s8 s16 s32 s64 f32 f64".split()
-    for k in types:
-        n = getattr(t, "nlanes_"+k)
-        f = k[0]=="f"
+    types = ("u8", "u16", "u32", "u64", "s8", "s16", "s32", "s64", "f32", "f64")
+
+    def typed(k):
+        n = getattr(t, "nlanes_" + k)
+        f = k[0] == "f"
         w = int(k[1:])
-        b = "b"+k[1:]
+        b = "b" + k[1:]
+
         def random_value():
             if f:
                 if iteration == 2:
-                    return rng.choice([-0., 0., math.inf, -math.inf, math.nan, 1., -1.])
-                return math.ldexp(rng.uniform(-1,1),rng.randint(-10,10))
+                    return rng.choice([-0.0, 0.0, math.inf, -math.inf, math.nan, 1.0, -1.0])
+                return math.ldexp(rng.uniform(-1, 1), rng.randint(-10, 10))
             return rng.getrandbits(w)
+
         values = [[random_value() for i in range(n)] for _ in range(3)]
         seq = [random_value() for i in range(n * 5)]
-        a,c,d = (run("load_"+k, x) for x in values)
+        a, c, d = (run("load_" + k, x) for x in values)
+
         def fn(op, *args):
-            return run(op+"_"+k, *args)
+            return run(op + "_" + k, *args)
+
         fn("zero")
         fn("setall", values[1][0])
         fn("set", *values[0])
         fn("setf", values[0][1], *values[2])
         fn("extract0", a)
-        for op in ("loada","loads","loadl"):
+        for op in ("loada", "loads", "loadl"):
             fn(op, seq)
-        for op in ("store","storea","stores","storel","storeh"):
+        for op in ("store", "storea", "stores", "storel", "storeh"):
             fn(op, list(seq), a)
-        pair = run("load_"+k+"x2", seq)
-        run("store_"+k+"x2", list(seq), pair)
+        pair = run("load_" + k + "x2", seq)
+        run("store_" + k + "x2", list(seq), pair)
         for dst in types:
-            run("reinterpret_"+dst+"_"+k, a)
-        for op in ("add", "sub", "min", "max", "combine", "combinel", "combineh",
-                   "zip", "unzip", "cmpeq", "cmpneq", "cmpgt", "cmpge", "cmplt", "cmple",
-                   "and", "or", "xor"):
-            fn(op,a,c)
-        if w!=64 or f:
-            fn("mul",a,c)
-        for op in ("any","all","not","reduce_min","reduce_max"):
-            fn(op,a)
-        if w!=64:
-            fn("rev64",a)
-        if w<=16:
-            fn("adds",a,c)
-            fn("subs",a,c)
-        if k=="u8":
-            fn("andc",a,c)
-        if k in ("u8","u16"):
-            fn("sumup",a)
-            run(f"expand_u{w*2}_"+k,a)
-        if k in ("f32","f64","u32","u64"):
-            fn("sum",a)
+            run("reinterpret_" + dst + "_" + k, a)
+        for op in (
+            "add",
+            "sub",
+            "min",
+            "max",
+            "combine",
+            "combinel",
+            "combineh",
+            "zip",
+            "unzip",
+            "cmpeq",
+            "cmpneq",
+            "cmpgt",
+            "cmpge",
+            "cmplt",
+            "cmple",
+            "and",
+            "or",
+            "xor",
+        ):
+            fn(op, a, c)
+        if w != 64 or f:
+            fn("mul", a, c)
+        for op in ("any", "all", "not", "reduce_min", "reduce_max"):
+            fn(op, a)
+        if w != 64:
+            fn("rev64", a)
+        if w <= 16:
+            fn("adds", a, c)
+            fn("subs", a, c)
+        if k == "u8":
+            fn("andc", a, c)
+        if k in ("u8", "u16"):
+            fn("sumup", a)
+            run(f"expand_u{w * 2}_" + k, a)
+        if k in ("f32", "f64", "u32", "u64"):
+            fn("sum", a)
         if not f:
-            raw = (7,-7,3,1,2,2**(w-1))[iteration]
+            raw = (7, -7, 3, 1, 2, 2 ** (w - 1))[iteration]
             div = fn("divisor", raw)
             fn("divc", a, div)
-            if w!=8:
-                for op in ("shl","shr","shli","shri"):
-                    fn(op, a, rng.randrange(1,w))
+            if w != 8:
+                for op in ("shl", "shr", "shli", "shri"):
+                    fn(op, a, rng.randrange(1, w))
         else:
-            fn("div",a,c)
-            for op in ("muladd","mulsub","nmuladd","nmulsub","muladdsub"):
-                fn(op,a,c,d)
-            for op in ("minp","minn","maxp","maxn"):
-                fn(op,a,c)
-                fn("reduce_"+op,a)
-            for op in ("rint","ceil","floor","trunc","square","sqrt","abs","notnan","recip"):
-                fn(op,a)
-            run("round_s32_"+k,*([a] if w==32 else [a,c]))
-        masks = [[rng.choice([0,-1]) for _ in range(n)] for _ in range(2)]
+            fn("div", a, c)
+            for op in ("muladd", "mulsub", "nmuladd", "nmulsub", "muladdsub"):
+                fn(op, a, c, d)
+            for op in ("minp", "minn", "maxp", "maxn"):
+                fn(op, a, c)
+                fn("reduce_" + op, a)
+            for op in (
+                "rint",
+                "ceil",
+                "floor",
+                "trunc",
+                "square",
+                "sqrt",
+                "abs",
+                "notnan",
+                "recip",
+            ):
+                fn(op, a)
+            run("round_s32_" + k, *([a] if w == 32 else [a, c]))
+        masks = [[rng.choice([0, -1]) for _ in range(n)] for _ in range(2)]
+
         def unpack(m):
-            return run(f"cvt_{b}_u{w}",getattr(t,"load_u"+str(w))(m))
-        m,r = map(unpack,masks)
-        run("cvt_"+b+"_"+k,a)
-        run("cvt_"+k+"_"+b,m)
-        fn("select",m,a,c)
-        fn("ifadd",m,a,c,d)
-        fn("ifsub",m,a,c,d)
+            return run(f"cvt_{b}_u{w}", getattr(t, "load_u" + str(w))(m))
+
+        m, r = map(unpack, masks)
+        run("cvt_" + b + "_" + k, a)
+        run("cvt_" + k + "_" + b, m)
+        fn("select", m, a, c)
+        fn("ifadd", m, a, c, d)
+        fn("ifsub", m, a, c, d)
         if f:
-            fn("ifdiv",m,a,c,d)
-            fn("ifdivz",m,a,c)
-        if k[0]=="u":
-            for op in ("any","all","not","tobits"):
-                run(op+"_"+b,m)
-            for op in ("and","or","xor"):
-                run(op+"_"+b,m,r)
-            if w==8:
-                for op in ("andc","orc","xnor"):
-                    run(op+"_"+b,m,r)
+            fn("ifdiv", m, a, c, d)
+            fn("ifdivz", m, a, c)
+        if k[0] == "u":
+            for op in ("any", "all", "not", "tobits"):
+                run(op + "_" + b, m)
+            for op in ("and", "or", "xor"):
+                run(op + "_" + b, m, r)
+            if w == 8:
+                for op in ("andc", "orc", "xnor"):
+                    run(op + "_" + b, m, r)
             else:
-                run("pack_b8_"+b,*([m,r]*(w//16)))
-        if w>=32:
-            lut_n = 32 if w==32 else 16
+                run("pack_b8_" + b, *([m, r] * (w // 16)))
+        if w >= 32:
+            lut_n = 32 if w == 32 else 16
             lut = [random_value() for i in range(lut_n)]
-            idx = getattr(t,"load_u"+str(w))([rng.randrange(lut_n) for _ in range(n)])
-            fn("lut"+str(lut_n),lut,idx)
-            fn("permi128",a,*[rng.randrange(128//w) for _ in range(128//w)])
-            for suffix, size in (("",1),("2",2)):
+            idx = getattr(t, "load_u" + str(w))([rng.randrange(lut_n) for _ in range(n)])
+            fn("lut" + str(lut_n), lut, idx)
+            fn("permi128", a, *[rng.randrange(128 // w) for _ in range(128 // w)])
+            for suffix, size in (("", 1), ("2", 2)):
                 fills = values[0][:size]
-                amount = max(1, n//size-1)
-                fn("load"+suffix+"_till",seq,amount,*fills)
-                fn("load"+suffix+"_tillz",seq,amount)
-                fn("store"+suffix+"_till",list(seq),amount,a)
-                stride = [3,-3,0,-2,2,4][iteration]
-                fn("loadn"+suffix,seq,stride)
-                fn("storen"+suffix,list(seq),stride,a)
-                fn("loadn"+suffix+"_till",seq,stride,amount,*fills)
-                fn("loadn"+suffix+"_tillz",seq,stride,amount)
-                fn("storen"+suffix+"_till",list(seq),stride,amount,a)
-    expected = {s for s in dir(t) if not s.startswith("_") and s!="vector_type" and callable(getattr(t,s))}
-    assert expected == seen and len(seen)==807, (expected - seen, seen - expected)
+                amount = max(1, n // size - 1)
+                fn("load" + suffix + "_till", seq, amount, *fills)
+                fn("load" + suffix + "_tillz", seq, amount)
+                fn("store" + suffix + "_till", list(seq), amount, a)
+                stride = [3, -3, 0, -2, 2, 4][iteration]
+                fn("loadn" + suffix, seq, stride)
+                fn("storen" + suffix, list(seq), stride, a)
+                fn("loadn" + suffix + "_till", seq, stride, amount, *fills)
+                fn("loadn" + suffix + "_tillz", seq, stride, amount)
+                fn("storen" + suffix + "_till", list(seq), stride, amount, a)
+
+    for kind in types:
+        typed(kind)
+    expected = {
+        s
+        for s in dir(t)
+        if not s.startswith("_") and s != "vector_type" and callable(getattr(t, s))
+    }
+    assert expected == seen and len(seen) == 807, (expected - seen, seen - expected)
 
 
 def compare(left, right):
@@ -173,15 +220,21 @@ def compare(left, right):
     assert len(expected) == len(got)
     groups = Counter()
     examples = {}
-    for x,y in zip(expected,got):
-        assert x[:3]==y[:3]
-        if x[3:]!=y[3:]:
-            key = (x[0],x[2], "value" if x[-1]!=y[-1] else "flags")
+    for x, y in zip(expected, got):
+        assert x[:3] == y[:3]
+        if x[3:] != y[3:]:
+            key = (x[0], x[2], "value" if x[-1] != y[-1] else "flags")
             groups[key] += 1
-            examples.setdefault(key,(x,y))
-    print("Compared",len(expected),"SIMD calls including flags,", sum(groups.values()), "differences")
-    for key,n in sorted(groups.items()):
-        a,b = examples[key]
+            examples.setdefault(key, (x, y))
+    print(
+        "Compared",
+        len(expected),
+        "SIMD calls including flags,",
+        sum(groups.values()),
+        "differences",
+    )
+    for key, n in sorted(groups.items()):
+        a, b = examples[key]
         print("MISMATCH", key, n, json.dumps(a)[:190], json.dumps(b)[:190])
     if groups:
         raise SystemExit(1)
@@ -211,7 +264,7 @@ def record(path):
     assert cases and np.__version__ == "2.5.3"
     data = {"port": hasattr(np, "__rustynumpy_version__"), "targets": targets, "calls": cases}
     print("Recorded", len(cases), "calls with", np.__file__)
-    path.write_text(json.dumps(data,allow_nan=False))
+    path.write_text(json.dumps(data, allow_nan=False))
 
 
 def main():

@@ -1,4 +1,4 @@
-name: Check the reproducibility of the SIMD comparisons
+name: Check reproducibility of the full SIMD call set
 on:
   push:
     branches: [capi/verification]
@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   check:
-    name: simd-call-coverage
+    name: simd-call-reproducibility
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     defaults:
