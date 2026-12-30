@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   check:
-    name: string-arena-2
+    name: packed-handles
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     defaults:
@@ -22,7 +22,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ce071153b4a4e672a837a32784a46803a3282d64
+          ref: 72b14f4359b816018de7a7e07d398b584fb234ef
           persist-credentials: false
           path: code
       - uses: actions/setup-python@v6
@@ -36,7 +36,7 @@ jobs:
             candidate
       - name: Apply only the proposed changes for this run
         run: |
-          for f in crates/rustynumpy-core/src/vstring/arena.rs crates/rustynumpy-core/src/vstring.rs crates/rustynumpy-core/src/vstring/info.rs crates/rustynumpy-core/src/alloc.rs crates/rustynumpy-python/src/array/mod.rs crates/rustynumpy-python/src/array/storage.rs crates/rustynumpy-core/src/select/compare.rs crates/rustynumpy-core/src/transfer/assign.rs crates/rustynumpy-core/src/vstring/element.rs; do
+          for f in crates/rustynumpy-core/src/vstring.rs crates/rustynumpy-core/src/vstring/element.rs crates/rustynumpy-python/src/capi/strings.rs; do
             mkdir -p "$(dirname "$f")"
             cp "../trial/candidate/$f" "$f"
           done
@@ -47,7 +47,7 @@ jobs:
           cargo fmt --all
           python - <<'PY'
           import difflib, json, pathlib
-          for path in ["crates/rustynumpy-core/src/vstring/arena.rs","crates/rustynumpy-core/src/vstring.rs","crates/rustynumpy-core/src/vstring/info.rs","crates/rustynumpy-core/src/alloc.rs","crates/rustynumpy-python/src/array/mod.rs","crates/rustynumpy-python/src/array/storage.rs","crates/rustynumpy-core/src/select/compare.rs","crates/rustynumpy-core/src/transfer/assign.rs","crates/rustynumpy-core/src/vstring/element.rs"]:
+          for path in ["crates/rustynumpy-core/src/vstring.rs","crates/rustynumpy-core/src/vstring/element.rs","crates/rustynumpy-python/src/capi/strings.rs"]:
               a = (pathlib.Path('../trial/candidate') / path).read_text().splitlines(True)
               b = pathlib.Path(path).read_text().splitlines(True)
               if a != b:
@@ -173,6 +173,45 @@ jobs:
           print('Unequal', len(diffs),'of',len(pairs))
           assert not diffs
           PY
+      - name: Exercise standalone packed values through the wheel ABI
+        if: ${{ !cancelled() }}
+        run: |
+          cat > "$RUNNER_TEMP/packed.py" <<'PY'
+          import ctypes as c
+          import numpy as np
+          from numpy._core import _multiarray_umath as m
+          p, n, i = c.c_void_p, c.c_size_t, c.c_int
+          class Text(c.Structure):
+              _fields_ = [('size', n), ('buf', p)]
+          capsule = c.pythonapi.PyCapsule_GetPointer
+          capsule.restype, capsule.argtypes = c.POINTER(p), (c.py_object, p)
+          api = capsule(m._ARRAY_API, None)
+          load = c.CFUNCTYPE(i, p, p, c.POINTER(Text))(api[313])
+          pack = c.CFUNCTYPE(i, p, p, p, n)(api[314])
+          null = c.CFUNCTYPE(i, p, p)(api[315])
+          acquire = c.CFUNCTYPE(p, p)(api[316])
+          release = c.CFUNCTYPE(None, p)(api[318])
+          a = np.array(["a" * 1025], dtype="T")
+          lock = acquire(id(a.dtype))
+          assert lock
+          try:
+              text = Text()
+              copied = (n*2).from_buffer_copy(a.tobytes())
+              assert load(lock, copied, c.byref(text)) == 0
+              assert c.string_at(text.buf, text.size) == b"a" * 1025
+              own = (n*2)()
+              for data in (b"hello"*80, b"z"*26, b"b"*520, b"a\0x"):
+                  assert pack(lock, own, data, len(data)) == 0
+                  assert load(lock, own, c.byref(text)) == 0
+                  assert c.string_at(text.buf, text.size) == data
+              assert null(lock, own) == 0
+              assert load(lock, own, c.byref(text)) == 1
+          finally:
+              release(lock)
+          print("Verified independent packed values", np.__file__)
+          PY
+          python -X dev "$RUNNER_TEMP/packed.py"
+          PYTHONPATH="$PWD/build/port" python -X dev "$RUNNER_TEMP/packed.py"
       - name: Rust engine and string kernels
         if: ${{ !cancelled() }}
         run: cargo test -p rustynumpy-core -p rnp-text --lib

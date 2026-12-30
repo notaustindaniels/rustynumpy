@@ -11,7 +11,7 @@ mod info;
 
 pub use arena::Binding;
 pub use element::{
-    ITEMSIZE, MAX_INLINE, VString, adopt_copy, argmax, argmin, clear, compare, duplicate, fill,
+    ITEMSIZE, MAX_INLINE, PackedStorage, VString, adopt_copy, argmax, argmin, clear, compare, duplicate, fill,
     get, hash, is_nonzero, load, packed, set, store, text,
 };
 pub(crate) use element::{compare_present, decoded, equal_present};

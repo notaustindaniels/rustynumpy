@@ -395,6 +395,51 @@ pub unsafe fn set(item: *mut u8, value: Option<&str>) -> Result<()> {
     Ok(())
 }
 
+/// An explicit handle to the allocator of a descriptor. The C API also
+/// accepts packed strings in buffers that do not belong to an array.
+#[derive(Default)]
+pub struct PackedStorage(std::sync::Arc<Arena>);
+
+impl VStringInfo {
+    /// Keep this descriptor's arena alive independently of the GIL.
+    pub fn packed_storage(&self) -> PackedStorage {
+        PackedStorage(self.arena.clone())
+    }
+}
+
+impl PackedStorage {
+    /// The raw bytes of a packed value, including malformed UTF-8.
+    ///
+    /// # Safety
+    /// The item must have been initialized by this allocator or zeroed,
+    /// and stay alive and unchanged until the result is no longer used.
+    pub unsafe fn bytes<'a>(&'a self, item: *const u8) -> Result<Option<&'a [u8]>> {
+        // SAFETY: the caller supplies a valid packed value.
+        unsafe {
+            let value = item.cast::<VString>().read_unaligned();
+            if value.is_missing() {
+                return Ok(None);
+            }
+            if let Some(slot) = value.slot() {
+                let len = (value.word(1) & MAX_LEN) as usize;
+                let ptr = self.0.address(slot, len).ok_or_else(|| Error::memory("Invalid string offset"))?;
+                return Ok(Some(std::slice::from_raw_parts(ptr, len)));
+            }
+            Ok(packed(item))
+        }
+    }
+
+    /// Replace a packed value, retaining its slot when possible.
+    ///
+    /// # Safety
+    /// The item belongs to this allocator and is exclusively writable.
+    /// The new value must be independently owned.
+    pub unsafe fn store(&self, item: *mut u8, value: VString) {
+        // SAFETY: guaranteed by the caller.
+        unsafe { store_with(item, value, Some(&self.0)) }
+    }
+}
+
 /// Looks up the offset of a long value while its element is still in
 /// array memory. A sort can also pass the original arena for a scratch copy.
 ///
@@ -441,7 +486,14 @@ pub unsafe fn load(item: *const u8) -> VString {
 /// `item` must be a valid, writable element, and `value` a fresh value
 /// with no other owner.
 #[inline]
-pub unsafe fn store(item: *mut u8, mut value: VString) {
+pub unsafe fn store(item: *mut u8, value: VString) {
+    // SAFETY: guaranteed by the caller.
+    unsafe { store_with(item, value, None) }
+}
+
+/// # Safety
+/// As for [`store`]. An explicit allocator must own the element.
+unsafe fn store_with(item: *mut u8, mut value: VString, storage: Option<&Arena>) {
     // SAFETY: the old element owns its heap string or has exclusive
     // access to its assigned slot. A new long value owns its allocation
     // until the copy into the arena has succeeded.
@@ -464,15 +516,16 @@ pub unsafe fn store(item: *mut u8, mut value: VString) {
                 (0, TAG_INLINE)
             };
             value = VString::from_words(word, u64::from(flags | missing) << TAG_SHIFT);
-        } else if value.tag() == TAG_HEAP
-            && (first || slot.is_some())
-            && let Some(arena) = arena::lookup(item)
-            && let Some((src, len)) = value.heap()
-            && let Some(place) = arena.write(slot, std::slice::from_raw_parts(src, len))
-        {
-            libc::free(src.cast());
-            let tag = if place.wide { INITIALIZED | LONG } else { INITIALIZED };
-            value = VString::from_words(place.offset as u64, len as u64 | u64::from(tag) << TAG_SHIFT);
+        } else if value.tag() == TAG_HEAP && (first || slot.is_some()) {
+            let owner = if storage.is_none() { arena::lookup(item) } else { None };
+            if let Some(arena) = storage.or(owner.as_deref())
+                && let Some((src, len)) = value.heap()
+                && let Some(place) = arena.write(slot, std::slice::from_raw_parts(src, len))
+            {
+                libc::free(src.cast());
+                let tag = if place.wide { INITIALIZED | LONG } else { INITIALIZED };
+                value = VString::from_words(place.offset as u64, len as u64 | u64::from(tag) << TAG_SHIFT);
+            }
         }
         item.cast::<VString>().write_unaligned(value);
     }
@@ -674,6 +727,81 @@ pub unsafe fn hash<H: Hasher>(item: *const u8, state: &mut H) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn descriptor_offsets_survive_growth_and_reuse() {
+        let info = VStringInfo::default();
+        let storage = info.packed_storage();
+        let mut a = VString::EMPTY;
+        let mut b = VString::EMPTY;
+        let mut c = VString::EMPTY;
+        let (x, y, z) = (
+            (&raw mut a).cast::<u8>(),
+            (&raw mut b).cast::<u8>(),
+            (&raw mut c).cast::<u8>(),
+        );
+        let medium = "s".repeat(255);
+        let long = "t".repeat(256);
+        // SAFETY: each packed value is exclusively owned, all writes
+        // create independent copies and we release each one once.
+        unsafe {
+            storage.store(x, VString::new(&medium).unwrap());
+            let saved = storage.bytes(x).unwrap().unwrap();
+            storage.store(y, VString::new(&long).unwrap());
+            assert_eq!(a.word(0), 1);
+            assert_eq!(b.word(0), 256 + size_of::<usize>() as u64);
+            assert_eq!(a.tag(), INITIALIZED);
+            assert_eq!(b.tag(), INITIALIZED | LONG);
+            assert_eq!(saved, medium.as_bytes());
+            let offset = b.word(0);
+            storage.store(y, VString::MISSING);
+            assert!(storage.bytes(y).unwrap().is_none());
+            storage.store(y, VString::new(&medium).unwrap());
+            assert_eq!(b.word(0), offset);
+            assert_eq!(b.tag(), INITIALIZED | LONG);
+            assert_eq!(storage.bytes(y).unwrap().unwrap(), saved);
+            storage.store(y, VString::new("small").unwrap());
+            storage.store(y, VString::new(&medium).unwrap());
+            assert_eq!(b.tag(), TAG_HEAP);
+            storage.store(z, VString::new(&long.repeat(500)).unwrap());
+            assert_eq!(saved, medium.as_bytes());
+            clear(x);
+            clear(y);
+            clear(z);
+        }
+    }
+
+    #[test]
+    fn arrays_resolve_equal_offsets_independently() {
+        use crate::alloc::Allocated;
+        use crate::dtype::DType;
+        use crate::flags::Order;
+
+        let dtype = DType::vstring(VStringInfo::default());
+        let mut a = Allocated::uninit(&[2], dtype.clone(), Order::C).unwrap();
+        let b = Allocated::uninit(&[2], dtype, Order::C).unwrap();
+        let value = "a multibyte string 🐿";
+        let other = "a different string 🦀";
+        // SAFETY: live, disjoint, initialized elements owned by the arrays.
+        unsafe {
+            set(a.data, Some(value)).unwrap();
+            set(b.data, Some(other)).unwrap();
+            let first = a.data.cast::<VString>().read_unaligned();
+            let second = b.data.cast::<VString>().read_unaligned();
+            assert_eq!(first.word(0), second.word(0));
+            assert_eq!(get(a.data), Some(value));
+            assert_eq!(get(b.data), Some(other));
+            a.resize(&[4096]).unwrap();
+            assert_eq!(get(a.data), Some(value));
+            set(a.data, Some("")).unwrap();
+            assert_eq!(get(a.data), Some(""));
+            set(a.data, Some(value)).unwrap();
+            assert_eq!(a.data.cast::<VString>().read_unaligned().word(0), first.word(0));
+            a.resize(&[1]).unwrap();
+            assert_eq!(get(a.data), Some(value));
+            assert_eq!(get(b.data), Some(other));
+        }
+    }
 
     #[test]
     fn packed_bytes_survive_copy_and_decode_errors() {
