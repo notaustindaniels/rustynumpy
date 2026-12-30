@@ -1,0 +1,108 @@
+name: Compare SIMD signatures, sequences, conversion errors and vector slots
+on:
+  push:
+    branches: [capi/verification]
+    paths: [.github/workflows/args-diagnostics.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  check:
+    name: args-wheel-128
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+        working-directory: code
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      PYTHONUNBUFFERED: "1"
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: 129b9bdff882306faa0984169ae6fcfa4d918aa9
+          persist-credentials: false
+          path: code
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Install two independent optimized wheels
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 52734901825 --repo "$GITHUB_REPOSITORY" -n "wheel" -D build/dist
+          python -m pip install --only-binary=:all: numpy==2.5.3 build/dist/*.whl
+          python -P -c "import numpy,rustynumpy; print(numpy.__file__,rustynumpy.__file__)"
+      - name: Check mixed and boundary values in separate interpreters
+        run: |
+          cat > build/probe.py <<'PY'
+          import sys,importlib,json,struct
+          s=importlib.import_module(sys.argv[1]+'._core._simd')
+          def check(op,tag,fn,*values,**kw):
+              try:
+                  v=fn(*values,**kw)
+                  if op.startswith('store_') and values:v=values[0]
+                  if callable(v): v=v.__name__
+                  line=['ok',repr(v)]
+              except Exception as e:line=[type(e).__name__,str(e).replace('rustynumpy','numpy')]
+              print(json.dumps([target,op,tag,0,*line]),flush=True)
+          class Number:
+              def __float__(self):return 2.42
+              def __index__(self):return 17
+          class Broken:
+              def __index__(self):raise ValueError('bad index')
+              def __float__(self):raise ValueError('bad float')
+          for target,t in s.targets.items():
+              if not t:continue
+              for op in dir(t):
+                  fn=getattr(t,op)
+                  if op.startswith('_') or not callable(fn) or op=='vector_type':continue
+                  check(op,'none',fn)
+                  check(op,'kw',fn,value=1)
+                  check(op,'doc',lambda:fn.__doc__)
+              for k in ('s8','u8','s16','u16','s32','u32','s64','u64','f32','f64'):
+                  n=getattr(t,'nlanes_'+k)
+                  x=getattr(t,'setall_'+k)(2)
+                  for i,arg in enumerate([True,10**43,-10**43,0,0.25,'h',None,Number(),Broken()]):
+                      check('setall_'+k,'number'+str(i),getattr(t,'setall_'+k),arg)
+                  for i,arg in enumerate([None,22,[1],[None]*n, list(range(n)),range(n),(i for i in range(n)),[Number()]*n,[Broken()]*n,[2.0]*n]):
+                      check('load_'+k,'seq'+str(i),getattr(t,'load_'+k),arg)
+                  for i,arg in enumerate([None,22,[1], list(range(n)),range(n),(i for i in range(n)),tuple(range(n)),[Number()]*n,[Broken()]*n]):
+                      check('store_'+k,'seq'+str(i),getattr(t,'store_'+k),arg,x)
+                  for i,arg in enumerate([None,[],3,t.zero_f64(),t.zero_s16()]):
+                      check('add_'+k,'arg'+str(i),getattr(t,'add_'+k),x,arg)
+                  for i,arg in enumerate([0,-1,n,-n-1,2**100,slice(0,1),None]):
+                      check('index_'+k,'index'+str(i),lambda:x[arg])
+                  for i,arg in enumerate([repr,str,type,len,hash,bool]):
+                      check('type_'+k,'function'+str(i),arg,x)
+                  check('type_'+k,'basicsize',lambda:type(x).__basicsize__)
+                  check('type_'+k,'module',lambda:type(x).__module__)
+                  check('type_'+k,'name',lambda:type(x).__name__)
+                  check('type_'+k,'doc',lambda:type(x).__doc__)
+          PY
+          python -I build/probe.py numpy > build/test-wheel.jsonl
+          python -I build/probe.py rustynumpy > build/test-port.jsonl
+          python -I - <<'PY'
+          import collections,json,itertools
+          groups=collections.Counter()
+          dif=collections.Counter()
+          samples={}
+          n=0
+          with open('build/test-wheel.jsonl') as a,open('build/test-port.jsonl') as b:
+              for x,y in zip(a,b,strict=True):
+                  n+=1
+                  if x==y:continue
+                  x,y=json.loads(x),json.loads(y)
+                  assert x[:4]==y[:4]
+                  key=(x[0],x[1].split("_")[0],x[2],'value' if x[-1]!=y[-1] else 'flags')
+                  groups[key]+=1
+                  dif[key[:3]]+=1
+                  samples.setdefault(key,[x[1],x[4:],y[4:]])
+          print('CHECKS',n,sum(groups.values()),'changed',len(groups),'classes')
+          for key,count in sorted(groups.items()):
+              print('DIFF',*key,count,str(samples[key])[:190])
+          assert n and not dif
+          PY
