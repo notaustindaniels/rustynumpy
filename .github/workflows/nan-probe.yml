@@ -7,8 +7,8 @@ permissions:
   contents: read
 jobs:
   check:
-    name: nan-ref-windows
-    runs-on: windows-latest
+    name: nan-ref-apple
+    runs-on: macos-latest
     timeout-minutes: 35
     defaults:
       run:
