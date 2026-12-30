@@ -1,0 +1,122 @@
+name: Validate each package job and compare the raw installed wheel logs
+on:
+  push:
+    branches: [capi/verification]
+    paths: [.github/workflows/check-wheel-reports.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  check:
+    name: wheel-jobs-134
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+        working-directory: code
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      PYTHONUNBUFFERED: "1"
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: 95ac8e399dd311029a78452f9833edddc5554f3f
+          persist-credentials: false
+          path: code
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Check revisions and the complete manifest of build and wheel jobs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python -u - <<'PY'
+          from collections import Counter, defaultdict
+          from pathlib import Path
+          from subprocess import check_output,run
+          import os,json,ast,re
+          def api(path):
+              return check_output(["gh","api","repos/"+os.environ["GITHUB_REPOSITORY"]+"/"+path])
+          def metadata(i):
+              return json.loads(api("actions/runs/"+str(i)))
+          def ids(i):
+              return json.loads(api("actions/runs/"+str(i)+"/jobs?per_page=100"))["jobs"]
+          source=metadata(52761762569)
+          assert source["conclusion"]=="success"
+          assert len(ids(52761762569))==15 and all(z["conclusion"]=="success" for z in ids(52761762569))
+          revision=source["head_sha"]
+          print("PACKAGES",revision)
+          run(["git","fetch","--no-tags","--depth=1","origin",revision,"95a7f3509f082b484fd7fe8c906f91a93b77a6ad"],check=True)
+          run(["git","diff","--quiet",revision,"95a7f3509f082b484fd7fe8c906f91a93b77a6ad","--",".",":!*.md"],check=True)
+          expected={(h,t) for h in ("ubuntu-24.04","ubuntu-24.04-arm","windows-latest","macos-latest") for t in ("cp312","cp313","cp314")}
+          def lines(job):
+              return [v.split(" ",1)[1].rstrip() for v in api("actions/jobs/"+str(job["id"])+"/logs").decode("utf-8",errors="replace").splitlines() if " " in v]
+          def one(q,prefix):
+              vals=[x[len(prefix):] for x in q if x.startswith(prefix)]
+              assert len(vals)==1,(prefix,len(vals))
+              return vals[0]
+          catalog={}
+          for i,is_mixed in ((52762902952,True),(52763741140,False)):
+              mo=metadata(i)
+              assert mo["conclusion"]==("failure" if is_mixed else "success")
+              text=api("contents/.github/workflows/check-installed-vectors.yml?ref="+mo["head_sha"])
+              from base64 import b64decode
+              workflow=b64decode(json.loads(text)["content"]).decode()
+              assert "ref: 95a7f3509f082b484fd7fe8c906f91a93b77a6ad" in workflow and "run-id: 52761762569" in workflow
+              jobs=ids(i)
+              checks=[j for j in jobs if j["name"].endswith("bundle")]
+              assert len(checks)==1 and checks[0]["conclusion"]=="success"
+              assert one(lines(checks[0]),"VERIFIED ")=="23 package checksums"
+              selected=[z for z in jobs if z not in checks]
+              assert len(selected)==12 and {tuple(j["name"].split()[-2:]) for j in selected}==expected
+              tally=defaultdict(Counter)
+              for job in selected:
+                  h,py=job["name"].split()[-2:]
+                  q=lines(job)
+                  assert job["conclusion"]==("failure" if is_mixed else "success"),job["name"]
+                  result=one(q,"Compared ")
+                  assert result.endswith("SIMD calls including flags, 0 differences")
+                  tally[h]["calls"]+=int(result.split()[0])
+                  if is_mixed:
+                      failures=[s.split("::")[-1].split(" ")[0] for s in q if s.startswith("FAILED ")]
+                      assert sorted(failures)==["test_make_canonical_hypothesis","test_structured"]
+                      tally[h]["mixed_dtype_failures"]+=len(failures)
+                      continue
+                  assert sum(1 for s in q if s.startswith("FOREIGN DTYPE ") and "TypeError" in s)==4
+                  assert sum(1 for s in q if s.startswith("LOCAL DTYPE "))==4
+                  widths=ast.literal_eval(one(q,"WIDTHS "))
+                  assert widths["baseline"]==128
+                  table=json.loads(one(q,"REPORT_ROWS "))
+                  signatures={(k,t) for k,v in table.items() for t in v}
+                  assert catalog.setdefault(h,signatures)==signatures
+                  assert len(table)==67
+                  perfile={}
+                  for package in ("numpy","rustynumpy"):
+                      parsed={name:ast.literal_eval(value) for name,value in [s.split(" ",3)[-2:] for s in q if s.startswith("FILE "+package+" ")]}
+                      assert len(parsed)==6
+                      count,stats=one(q,"CASES "+package+" ").split(" ",1)
+                      assert int(count)==sum(sum(v.values()) for v in parsed.values())
+                      assert sum((Counter(o) for o in parsed.values()),Counter())==ast.literal_eval(stats)
+                      if package=="numpy":
+                          tally[h]["passes"]+=ast.literal_eval(stats)["passed"]
+                          tally[h]["cases"]+=int(count)
+                          for t in ["test_simd","test_simd_module"]: tally[h]["simd"]+=parsed[t]["passed"]
+                      perfile[package]=parsed
+                  n=int(one(q,"CHANGES ").split()[0])
+                  assert not n or h=="windows-latest"
+                  tally[h]["extra"]+=n
+                  for f,d in perfile["numpy"].items():
+                      if f=="test_cpu_features":
+                          d["passed"]+=n
+                          d["skipped"]=d.get("skipped",0)-n
+                      assert Counter(d)==Counter(perfile["rustynumpy"][f]),(f,d)
+              for h,stats in tally.items(): print("RUNNER",i,h,dict(stats))
+              print("TOTAL",i,dict(sum(tally.values(),Counter())))
+          assert catalog["ubuntu-24.04"]==catalog["ubuntu-24.04-arm"]
+          assert catalog["macos-latest"]==catalog["windows-latest"]
+          l,w=catalog["ubuntu-24.04"],catalog["windows-latest"]
+          print("SIGNATURES",len(l),len(w),"Linux only",sorted(l-w),"macOS/Windows only",sorted(w-l))
+          PY
