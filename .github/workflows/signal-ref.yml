@@ -1,0 +1,73 @@
+name: Measure signaling NaN results in the wheel
+on:
+  push:
+    branches: [capi/verification]
+    paths: [.github/workflows/signal-ref.yml]
+permissions:
+  contents: read
+jobs:
+  check:
+    name: snan-linux-127
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+        working-directory: code
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      PYTHONUNBUFFERED: "1"
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: 3f5668382cf5d968513805eaf7b81531462edb1e
+          persist-credentials: false
+          path: code
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Inspect reference and source
+        run: |
+          python -m pip install --only-binary=:all: numpy==2.5.3
+          python - <<'PY'
+          from numpy._core import _simd as api
+          import struct
+          for name,t in api.targets.items():
+              if t is None: continue
+              for k in ('f32','f64'):
+                  w = k[1:]
+                  u = 'u' + w
+                  n = getattr(t,'nlanes_'+k)
+                  cast = getattr(t,'reinterpret_'+k+'_'+u)
+                  raw = getattr(t,'reinterpret_'+u+'_'+k)
+                  one = 0x3f800000 if w=='32' else 0x3ff0000000000000
+                  nan = 0x7fc00000 if w=='32' else 0x7ff8000000000000
+                  inf = 0x7f800000 if w=='32' else 0x7ff0000000000000
+                  sign=1<<(int(w)-1)
+                  def v(bits):return cast(getattr(t,'setall_'+u)(bits))
+                  values = (inf+1, sign|inf|2, nan+3, sign|nan|4, one, inf, 0, sign)
+                  def compare(op,args):
+                      fn=getattr(t,op+'_'+k)
+                      api.clear_floatstatus()
+                      result=fn(*map(v,args))
+                      flags=api.get_floatstatus()
+                      if isinstance(result,float):
+                          bits=int.from_bytes(struct.pack('>f' if w=='32' else '>d',result),'big')
+                      elif result.__name__.startswith("npyv_f"):
+                          bits=raw(result)[0]
+                      else: bits=result[0]
+                      if k=='f32' and tuple(values.index(x) for x in args) in [(0,), (0,4),(4,0),(2,0),(0,2),(2,0,4),(4,0,4),(0,4,4)]: print('EDGE',name,k,op,*[values.index(x) for x in args],hex(bits),flags)
+                  for a in values[:4]:
+                      for op in ('sum','abs','sqrt','recip','square','ceil','floor','trunc','rint','notnan','reduce_min','reduce_max','reduce_minp','reduce_maxp','reduce_minn','reduce_maxn'):
+                          compare(op,(a,))
+                  for a in values:
+                      for b in values:
+                          if min(values.index(a),values.index(b))>=2:continue
+                          for op in ('max','min','maxn','minn','maxp','minp','cmpeq','cmpne' if hasattr(t,'cmpne_'+k) else 'cmpneq','cmpge','cmplt','mul','div','sub','add'):
+                              compare(op,(a,b))
+                          for c in (one, nan+3, inf+1):
+                              for op in ('muladd','mulsub','nmuladd','nmulsub','muladdsub'):
+                                  compare(op,(a,b,c))
+          PY
