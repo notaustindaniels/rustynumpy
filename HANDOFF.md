@@ -61,7 +61,15 @@ these files so an exception on the small stack fails the test.
   loaded a byte copy, repacked a value several times and set it to missing
   using the public table. The two dtype files, 120 additional comparisons,
   652 Rust unit tests and Clippy also passed.
-* Next, implement `numpy._core._simd` and compare all NumPy outcomes on one host.
+* **SIMD vectors and memory operations.** The [first x86-64 run](https://github.com/notaustindaniels/rustynumpy/actions/runs/52718982829)
+  matched the NumPy wheel's three target modules and vector layouts. All
+  36 module tests and the 600 selected memory, construction, lookup and
+  permutation tests passed. Clippy passed. The implementation uses native
+  SSE2, AVX2, AVX-512 and NEON addition and subtraction. Only the x86
+  paths have run so far.
+* Next, finish the arithmetic, masks, conversions and reductions. Run
+  both SIMD files without selection on Linux and macOS, then compare
+  the complete NumPy suites against the wheel on the same hosts.
   The full-suite and downstream numbers below describe the earlier code.
 
 ## What is done

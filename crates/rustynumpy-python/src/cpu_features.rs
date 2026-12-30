@@ -215,6 +215,14 @@ fn has(_name: &str) -> bool {
 /// The features in use: those of the CPU, without what the user has disabled.
 struct Features([bool; FEATURES.len()]);
 
+// The tables used for dispatch must not depend on a Python dictionary
+// which a caller can edit after import.
+static ACTIVE: std::sync::OnceLock<Features> = std::sync::OnceLock::new();
+
+pub(crate) fn enabled(name: &str) -> bool {
+    ACTIVE.get().is_some_and(|features| features.get(name))
+}
+
 impl Features {
     fn detect() -> Features {
         Features(FEATURES.map(has))
@@ -375,6 +383,7 @@ pub fn add_to_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
     for (name, value) in FEATURES.iter().zip(features.0) {
         table.set_item(name, value)?;
     }
+    let _ = ACTIVE.set(features);
     m.setattr("__cpu_features__", table)?;
     m.setattr("__cpu_baseline__", PyList::new(py, BASELINE)?)?;
     let dispatched = DISPATCH.iter().map(|(name, _)| *name);
