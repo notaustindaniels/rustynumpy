@@ -29,6 +29,23 @@ The [merged source](https://github.com/notaustindaniels/rustynumpy/tree/6546bf98
 retains the comparisons and their original outcomes. Keep the
 independent checks on `capi/verification` separate.
 
+## NumPy 2.5.3 parity work
+
+On `compat/numpy-2.5.3`, starting from `22966067`. The
+[initial run](https://github.com/notaustindaniels/rustynumpy/actions/runs/52712859564)
+found six failures and an unhandled thread exception in the two dtype files.
+Use `-W error::pytest.PytestUnhandledThreadExceptionWarning` when checking
+these files so an exception on the small stack fails the test.
+
+* **Fieldless object records.** The Python constructor inherits the size
+  and object flags, including the restrictions on views. Only actual object
+  fields participate in reference counting. The [GitHub check](https://github.com/notaustindaniels/rustynumpy/actions/runs/52713590373)
+  passed all 29 TestRecord cases, 53 engine dtype tests, the new nonempty
+  record probe and Clippy. The test now counts against the pass requirement.
+* Next, support long subarray descriptor chains, then StringDType's arena.
+  Implement the private SIMD interface after these seven cases agree.
+  The full-suite and downstream numbers below describe the earlier code.
+
 ## What is done
 
 | | |

@@ -113,9 +113,6 @@ LEFT_OUT = {
     "dtypes that are nested in more than 100 levels": [
         "_core/tests/test_dtype.py::TestMonsterType::test_deep_subarray_dtype_dealloc",
     ],
-    "raw bytes that claim to contain objects": [
-        "_core/tests/test_dtype.py::TestRecord::test_nonstructured_with_object",
-    ],
 }
 
 

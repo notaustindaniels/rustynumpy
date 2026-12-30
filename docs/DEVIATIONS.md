@@ -193,8 +193,6 @@ The port raises an exception or returns something sensible instead.
   Python returns too few numbers.
 * Dtypes can be nested in 100 levels at most, and more raise a `RecursionError`. NumPy crashes when
   it shows, compares or hashes dtypes that are nested very deeply.
-* `np.dtype((np.void, object))`, which `np.recarray(shape, dtype=object)` needs as well, raises a
-  `ValueError`. NumPy makes raw bytes of it that claim to contain objects.
 * A dtype such as `np.dtype((np.dtype(('i4', 0)), 64))` describes 64 bytes
   of padding on an empty subarray. Expanding its shape leaves no room for
   them. Binary `fromfile` consumes the padding separately and returns an

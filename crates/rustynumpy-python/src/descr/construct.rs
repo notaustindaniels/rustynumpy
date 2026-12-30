@@ -427,7 +427,20 @@ fn from_inherit_tuple<'py>(base: &Descr<'py>, value: &Obj<'py>) -> PyResult<Opti
     if !dtype.num().is_legacy() || !other.num().is_legacy() {
         return Ok(None);
     }
-    let mut result = dtype.with_fields_of(other).or_raise()?;
+    let mut result = if dtype.num() == TypeNum::Void
+        && dtype.is_unsized()
+        && other.has_refs()
+        && other.any_fields().is_none()
+    {
+        // (np.record, object) inherits the size and flags, but has no
+        // object field. Its elements are opaque bytes, even when nonempty.
+        dtype
+            .sized_from_tuple(other.itemsize())
+            .or_raise()?
+            .with_flags(other.flags())
+    } else {
+        dtype.with_fields_of(other).or_raise()?
+    };
     if let Some(metadata) = HostData::of(other).and_then(|host| host.metadata.as_ref()) {
         let mut host = HostData::of(dtype)
             .map(|host| host.duplicate(py))

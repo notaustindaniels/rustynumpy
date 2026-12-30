@@ -860,6 +860,15 @@ impl DType {
         if self.has_refs() {
             let needed = ItemFlags::REFCOUNT | ItemFlags::IS_POINTER | ItemFlags::NEEDS_INIT;
             flags |= own & (needed | ItemFlags::LIST_PICKLE);
+        } else if self.num() == TypeNum::Void
+            && matches!(self.detail(), Detail::Plain)
+            && self.any_fields().is_none()
+            && flags.contains(ItemFlags::REFCOUNT)
+        {
+            // A void descriptor can inherit the flags of an object without
+            // inheriting any fields. Keep the view and initialization guards.
+            // Only refs::owners identifies pointers, and finds none here.
+            flags |= ItemFlags::NEEDS_INIT;
         } else {
             flags = flags.without(ItemFlags::REFCOUNT | ItemFlags::IS_POINTER);
         }
@@ -1045,8 +1054,8 @@ impl DType {
         }
     }
 
-    /// Elements hold references that must be counted (`PyDataType_REFCHK`).
-    /// True for `object` and `StringDType`, and structs containing them.
+    /// Whether to guard the data as references (`PyDataType_REFCHK`).
+    /// A fieldless void with object flags has no actual pointers to visit.
     #[inline]
     pub fn has_refs(&self) -> bool {
         self.0.flags.contains(ItemFlags::REFCOUNT)
@@ -1273,6 +1282,17 @@ mod tests {
         let padded = DType::from_layout(vec![], 8, 1, ItemFlags::NONE).unwrap();
         let own = padded.flags() & ItemFlags::NOT_TRIVIALLY_COPYABLE;
         assert!(padded.with_flags(ItemFlags::NONE).flags().contains(own));
+    }
+
+    #[test]
+    fn opaque_records_protect_bytes_without_owning_references() {
+        let dtype = DType::void(8).with_flags(ItemFlags::OBJECT);
+        assert!(dtype.has_refs() && dtype.needs_init());
+        assert_eq!(dtype.flags(), ItemFlags::OBJECT);
+        assert!(crate::refs::owners(&dtype).is_empty());
+        let record =
+            DType::structured([("prefix", dtype), ("obj", DType::object())], false).unwrap();
+        assert_eq!(crate::refs::owners(&record), [(8, TypeNum::Object)]);
     }
 
     #[test]

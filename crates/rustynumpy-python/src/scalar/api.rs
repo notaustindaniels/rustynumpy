@@ -94,7 +94,9 @@ unsafe fn new_void<'py>(
 ) -> PyResult<Obj<'py>> {
     let py = descr.py();
     let dtype = descr.dtype();
-    if let Detail::Subarray { .. } = dtype.detail() {
+    if matches!(dtype.detail(), Detail::Subarray { .. })
+        || matches!(dtype.detail(), Detail::Plain) && dtype.has_refs()
+    {
         // SAFETY: guaranteed by the caller.
         return unsafe { element::getitem(py, dtype, data) };
     }
