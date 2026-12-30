@@ -40,7 +40,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          ref: dff30919fb46a7addcd28214e0f4b690a3530487
+          ref: 95a7f3509f082b484fd7fe8c906f91a93b77a6ad
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: ${{ matrix.python }}
@@ -63,7 +63,7 @@ jobs:
       - name: Check the revision and create two fresh environments
         run: |
           unset PYTHONPATH RUSTYNUMPY_PYTHON
-          test "$(git rev-parse HEAD)" = "dff30919fb46a7addcd28214e0f4b690a3530487"
+          test "$(git rev-parse HEAD)" = "95a7f3509f082b484fd7fe8c906f91a93b77a6ad"
           for env in reference port; do
             python -m venv "build/$env"
             "build/$env/bin/python" -I -c 'import importlib.util, os, sys; print(sys.version); assert sys.version.startswith(os.environ["EXPECTED_PYTHON"] + ".") and importlib.util.find_spec("numpy") is None'
@@ -135,7 +135,46 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: suites-${{ matrix.python }}-${{ matrix.system }}-${{ matrix.package }}
+          name: installed-${{ matrix.system }}-${{ matrix.package }}
           path: build/reports
           retention-days: 7
           if-no-files-found: error
+      - name: Compare upstream dtype and vector tests on the two isolated NumPy installations
+        if: ${{ !cancelled() && matrix.package == 'matplotlib' && steps.install.outcome == 'success' }}
+        shell: bash
+        run: |
+          unset PYTHONPATH PYTEST_ADDOPTS PYTEST_PLUGINS MPLBACKEND NUMPY_ALIAS
+          package=$(build/port/bin/python -I -c 'import numpy as np; from pathlib import Path; assert np.__rustynumpy_version__; print(Path(np.__file__).parent)')
+          python tools/numpy_tests.py prepare --package numpy --directory "$package"
+          python -u - <<'PY'
+          import importlib,subprocess,sys,xml.etree.ElementTree as et
+          from pathlib import Path
+          from collections import Counter
+          rel=["_core/tests/test_"+f+".py" for f in ["simd","simd_module","dtype","stringdtype","cpu_features","cpu_dispatcher"]]
+          ref=None
+          for label in ("reference","port"):
+              exe=str(Path("build",label,"bin","python").absolute())
+              cmd=("import sys, numpy as np; from pathlib import Path; "
+                   "assert np.__version__=='2.5.3' and hasattr(np,'__rustynumpy_version__')=="+repr(label=="port")+"; "
+                   "assert 'numpy_alias' not in sys.modules; print(Path(np.__file__).parent)")
+              root=Path(subprocess.check_output([exe,"-I","-c",cmd],text=True).strip())
+              print("RUNTIME",label,exe,root)
+              if ref is None: ref=root
+              for f in rel: assert (root/f).read_bytes()==(ref/f).read_bytes(),f
+              print("VERBATIM",label,len(rel))
+              path=Path("build",label+"-dtype-simd.xml")
+              args=[exe,"-I","-m","pytest","-q","--tb=short","-W","error::pytest.PytestUnhandledThreadExceptionWarning","--rootdir="+str(root),"--junitxml="+str(path),*[str(root/f) for f in rel]]
+              subprocess.run(args,check=True)
+              def result(x):
+                  if not len(x): return "passed"
+                  return (x[0].tag,x[0].get("type",""))
+              cases=list(et.parse(path).iter("testcase"))
+              rows={(x.get("classname"),x.get("name")):result(x) for x in cases}
+              assert len(rows)==len(cases)>4800
+              print("CASES",label,len(rows),dict(Counter(rows.values())))
+              if label=="reference": before=rows
+              else:
+                  changed=[(name,before.get(name),rows.get(name)) for name in before.keys()|rows.keys() if before.get(name)!=rows.get(name)]
+                  print("CHANGED",len(changed),changed[:10])
+                  assert not changed
+          PY
