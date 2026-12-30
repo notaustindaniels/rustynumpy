@@ -7,8 +7,8 @@ permissions:
   contents: read
 jobs:
   check:
-    name: sum-ref-linux
-    runs-on: ubuntu-24.04
+    name: sum-ref-win
+    runs-on: windows-latest
     timeout-minutes: 35
     defaults:
       run:
