@@ -1,4 +1,4 @@
-name: Check the changed iterator transcripts from the original artifacts
+name: Verify changes to buffered iterator diagnostics
 on:
   push:
     branches: [capi/verification]
@@ -8,7 +8,7 @@ permissions:
   actions: read
 jobs:
   check:
-    name: iter-check-127
+    name: iter-check-128
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     defaults:
@@ -43,39 +43,23 @@ jobs:
           from collections import Counter
           import difflib, re
           import replay_golden as r
-          def edits(a,b,c):
-              if isinstance(a,dict) and isinstance(b,dict) and a.keys()==b.keys():
-                  for k in a:yield from edits(a[k],b[k],c.get(k) if isinstance(c,dict) else None)
-              elif isinstance(a,list) and isinstance(b,list) and len(a)==len(b):
-                  for i in range(len(a)):yield from edits(a[i],b[i],c[i] if isinstance(c,list) and i<len(c) else None)
-              elif r.dump(a)!=r.dump(b):
-                  if isinstance(a,str) and isinstance(b,str) and len(a.splitlines())==len(b.splitlines()):
-                      av=a.splitlines()
-                      bv=b.splitlines()
-                      cv=c.splitlines() if isinstance(c,str) else []
-                      for i,(x,y) in enumerate(zip(av,bv)):
-                          if x!=y: yield x,y,cv[i] if i<len(cv) else ""
-                  else: yield r.dump(a),r.dump(b),r.dump(c)
-          counts=Counter()
-          changed=Counter()
-          for name in ["core.nditer_flags","core.nditer_random"]:
-              files=[Path('build')/p/'records'/f'{name}.jsonl.gz' for p in ("previous","current","wheel")]
-              names={}
-              def group(path):
-                  from collections import defaultdict,deque
-                  result=defaultdict(deque)
-                  for x in r.rows(path,names):result[r.input_key(x)].append(x)
-                  return result
-              old,new,wheel=map(group,files)
-              for key,rows in old.items():
-                  for a in rows:
-                      b=new[key].popleft()
-                      c=wheel[key].popleft()
-                      if r.dump(a)!=r.dump(b):
-                          counts[name]+=1
-                          for x,y,z in edits(a,b,c):
-                              changed[(x,y,z)]+=1
-          print("COUNTS",counts,"line variants",len(changed),"lines",sum(changed.values()))
-          for row,n in changed.most_common(18):print("VALUE",n,repr(row)[:255])
-          print("CLASSES",Counter(re.sub(r"\d+","#",x).strip()[:120] for x,y,z in changed))
+          for name,expected in [('core.nditer_random',345),('core.nditer_flags',270)]:
+              def outputs(build):
+                  from collections import defaultdict
+                  out=defaultdict(list)
+                  for x in r.rows(Path('build')/build/'records'/f'{name}.jsonl.gz',{}):
+                      out[r.input_key(x)].append(r.dump(x))
+                  return out
+              old,new=outputs('previous'),outputs('current')
+              assert old.keys()==new.keys()
+              differences=Counter()
+              for key,records in old.items():
+                  for a,b in zip(records,new[key],strict=True):
+                      if a==b:continue
+                      tag="| BufferData SizeOf: 528"
+                      assert tag in a,repr(a[:100])
+                      assert a.replace(tag,"| BufferData SizeOf: 560")==b,(a[:230],b[:230])
+                      differences[a.count(tag)]+=1
+              assert differences.total()==expected
+              print("VALIDATED",name,"only the size of BufferData changed",differences.total(),"records,",sum(k*v for k,v in differences.items()),"lines")
           PY
