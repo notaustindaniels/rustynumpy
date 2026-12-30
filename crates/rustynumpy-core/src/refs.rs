@@ -28,6 +28,7 @@ fn for_each_owner(dtype: &DType, offset: usize, f: &mut dyn FnMut(usize, TypeNum
             if base.itemsize() == 0 || shape.contains(&0) {
                 return;
             }
+            let base = base.block_element();
             for i in 0..dtype.itemsize() / base.itemsize() {
                 for_each_owner(base, offset + i * base.itemsize(), f);
             }
@@ -129,6 +130,7 @@ unsafe fn fill_user(dtype: &DType, data: *mut u8, stride: isize, n: usize) -> Re
             }
         }
         Detail::Subarray { base, shape } if base.itemsize() != 0 && !shape.contains(&0) => {
+            let base = base.block_element();
             let count = dtype.itemsize() / base.itemsize();
             let step = base.itemsize() as isize;
             if stride == dtype.itemsize() as isize {

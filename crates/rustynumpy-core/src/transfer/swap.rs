@@ -84,6 +84,7 @@ pub(crate) unsafe fn swap_run(dtype: &DType, data: *mut u8, step: isize, n: usiz
         } else if let Some((base, _)) = dtype.subarray_info()
             && base.itemsize() > 0
         {
+            let base = base.block_element();
             base.has_copyswap()?;
             let part = base.itemsize();
             for i in 0..n {

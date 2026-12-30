@@ -413,6 +413,7 @@ pub fn load_from_filelike<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResul
         Source::Lines(lines.clone())
     };
 
+    dtype.dtype().check_storage().or_raise()?;
     let item_size = dtype.dtype().itemsize();
     let (row_type, dtypes) =
         field_types(dtype.dtype().clone(), item_size, layout_of).map_err(raise)?;

@@ -110,9 +110,6 @@ LEFT_OUT = {
     "the arena that NumPy keeps long strings of a StringDType array in": [
         "_core/tests/test_stringdtype.py::TestImplementation",
     ],
-    "dtypes that are nested in more than 100 levels": [
-        "_core/tests/test_dtype.py::TestMonsterType::test_deep_subarray_dtype_dealloc",
-    ],
 }
 
 

@@ -460,6 +460,12 @@ fn common_instance(a: &DType, b: &DType) -> Result<DType> {
 
 /// `void_common_instance`
 fn common_void(a: &DType, b: &DType) -> Result<DType> {
+    if a.ptr_eq(b) && a.has_subarray() {
+        return Ok(a.to_native());
+    }
+    // Promotion assembles a new storage dtype. Check before descending.
+    a.check_storage()?;
+    b.check_storage()?;
     match (a.detail(), b.detail()) {
         (Detail::Struct { fields: x }, Detail::Struct { fields: y }) => promote_fields(a, x, b, y),
         (

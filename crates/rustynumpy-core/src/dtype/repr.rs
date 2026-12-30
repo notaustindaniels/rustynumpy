@@ -100,12 +100,23 @@ impl DType {
     fn construction(&self, with_align: bool, short: bool) -> String {
         match self.detail() {
             _ if let Some(fields) = self.any_fields() => self.struct_text(fields, with_align),
-            Detail::Subarray { base, shape } => {
-                format!(
-                    "({}, {})",
-                    base.construction(false, true),
-                    python_tuple(shape)
-                )
+            Detail::Subarray { .. } => {
+                let mut inner = self;
+                let mut shapes = Vec::new();
+                while let Some((base, shape)) = inner.subarray_info()
+                    && inner.any_fields().is_none()
+                {
+                    shapes.push(shape);
+                    inner = base;
+                }
+                let mut text = "(".repeat(shapes.len());
+                text.push_str(&inner.construction(false, true));
+                for shape in shapes.into_iter().rev() {
+                    text.push_str(", ");
+                    text.push_str(&python_tuple(shape));
+                    text.push(')');
+                }
+                text
             }
             _ => self.scalar_text(short),
         }

@@ -191,8 +191,9 @@ The port raises an exception or returns something sensible instead.
   elements if `integers` or `randint` have a `size` with some, for methods with another object
   as `self`, such as `np.random.Generator.random(5)`, and if a seed sequence that is written in
   Python returns too few numbers.
-* Dtypes can be nested in 100 levels at most, and more raise a `RecursionError`. NumPy crashes when
-  it shows, compares or hashes dtypes that are nested very deeply.
+* Standalone subarray descriptors can nest beyond 100 levels. Storage and structured
+  fields still have a 100-level limit and raise `RecursionError` beyond it. This protects
+  recursive operations on arrays. The ordinary limit on array dimensions also applies.
 * A dtype such as `np.dtype((np.dtype(('i4', 0)), 64))` describes 64 bytes
   of padding on an empty subarray. Expanding its shape leaves no room for
   them. Binary `fromfile` consumes the padding separately and returns an

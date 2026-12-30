@@ -337,10 +337,8 @@ pub struct Descr {
     is_builtin: bool,
 }
 
-/// How many dtypes can be nested in each other. A struct of numbers has two levels.
-///
-/// Many functions call themselves for the parts of a dtype, and could use up the stack otherwise.
-/// NumPy has no limit, and crashes with some thousand levels.
+/// Maximum nesting for storage and recursive field operations. A struct of
+/// numbers has two levels. Standalone subarray descriptors can be deeper.
 pub const MAX_LEVELS: u32 = 100;
 
 /// What a dtype has because of others that it contains.
@@ -518,12 +516,7 @@ impl DType {
     /// what it was made from.
     fn checked(self) -> Result<DType> {
         self.check_storage()?;
-        let Nested { levels, packed, .. } = self.0.nested;
-        if levels > MAX_LEVELS {
-            let message = format!("dtypes cannot be nested in more than {MAX_LEVELS} levels");
-            return Err(Error::new(ErrorKind::Recursion, message));
-        }
-        structs::checked_size(packed)?;
+        structs::checked_size(self.0.nested.packed)?;
         Ok(self)
     }
 
@@ -703,6 +696,16 @@ impl DType {
     /// Like [`subarray`](Self::subarray), but an empty shape makes a block of a single element.
     /// NumPy has them for empty shapes that are no tuple.
     pub fn block(base: DType, shape: &[isize]) -> Result<DType> {
+        let dtype = DType::block_descriptor(base, shape)?;
+        dtype.check_storage()?;
+        Ok(dtype)
+    }
+
+    /// Like [`block`](Self::block), but allow a host to describe nested
+    /// subarrays even after they cease to be usable for storage. Each layer
+    /// owns a reference to its immediate base. Size and depth are cached so
+    /// adding a layer never walks the chain.
+    pub fn block_descriptor(base: DType, shape: &[isize]) -> Result<DType> {
         let invalid = |what: &str| Error::value(format!("invalid shape in fixed-type tuple{what}"));
         if shape.len() > MAXDIMS {
             return Err(invalid("."));
@@ -721,7 +724,7 @@ impl DType {
                 size <= i32::MAX as usize && checked_product(shape) <= Some(i32::MAX as isize)
             })
             .ok_or_else(|| invalid(": dtype size in bytes must fit into a C int."))?;
-        DType::from_descr(Descr {
+        let dtype = DType::from_descr(Descr {
             num: TypeNum::Void,
             byteorder: ByteOrder::NotApplicable,
             flags: base.flags(),
@@ -736,8 +739,10 @@ impl DType {
             host: HostSlot::default(),
             nested: Nested::default(),
             is_builtin: false,
-        })
-        .checked()
+        });
+        dtype.check_block_size()?;
+        structs::checked_size(dtype.0.nested.packed)?;
+        Ok(dtype)
     }
 
     /// The same block with another element type.
@@ -802,6 +807,14 @@ impl DType {
     /// writers otherwise use the descriptor size on a smaller buffer.
     #[inline]
     pub fn check_storage(&self) -> Result<()> {
+        if self.0.nested.levels > MAX_LEVELS {
+            let message = format!("dtypes cannot be nested in more than {MAX_LEVELS} levels");
+            return Err(Error::new(ErrorKind::Recursion, message));
+        }
+        self.check_block_size()
+    }
+
+    fn check_block_size(&self) -> Result<()> {
         if self.0.nested.padded_block {
             return Err(Error::value("subarray shape and itemsize are inconsistent"));
         }
@@ -910,6 +923,39 @@ impl DType {
         DType::from_descr(descr)
     }
 
+    /// Rebuild an arbitrarily long chain of blocks from the inside out.
+    /// A union or a record ends the chain and has bounded depth.
+    fn map_blocks(&self, change: Option<ByteOrderChange>) -> DType {
+        let mut blocks = Vec::new();
+        let mut inner = self;
+        while let Some((base, shape)) = inner.subarray_info()
+            && (change.is_none() || inner.any_fields().is_none())
+        {
+            blocks.push((inner, base, shape));
+            inner = base;
+        }
+        let mut result = match change {
+            Some(order) => inner.new_byteorder(order),
+            None => inner.to_native(),
+        };
+        for (block, base, shape) in blocks.into_iter().rev() {
+            if change.is_none() && base.ptr_eq(&result) {
+                result = block.clone();
+            } else if result.itemsize() != base.itemsize() || result.flags() != base.flags() {
+                result = block.with_subarray_base(result, shape);
+            } else {
+                // Keep the original alignment when only the base changes.
+                let mut descr = block.to_descr();
+                descr.detail = Detail::Subarray {
+                    base: result,
+                    shape: shape.clone(),
+                };
+                result = DType::from_descr(descr);
+            }
+        }
+        result
+    }
+
     /// `dtype.newbyteorder`, applied recursively to fields and sub-arrays
     /// (`PyArray_DescrNewByteorder`).
     pub fn new_byteorder(&self, change: ByteOrderChange) -> DType {
@@ -936,6 +982,9 @@ impl DType {
             Detail::Struct { fields } => Detail::Struct {
                 fields: changed(fields),
             },
+            Detail::Subarray { .. } if self.any_fields().is_none() => {
+                return self.map_blocks(Some(change));
+            }
             Detail::Subarray { base, shape } => Detail::Subarray {
                 base: base.new_byteorder(change),
                 shape: shape.clone(),
@@ -957,28 +1006,7 @@ impl DType {
     pub fn to_native(&self) -> DType {
         match (self.num(), &self.0.detail) {
             (TypeNum::Void, Detail::Struct { fields }) => self.canonical_struct(fields),
-            (TypeNum::Void, Detail::Subarray { base, shape }) => {
-                let canonical = base.to_native();
-                if canonical.ptr_eq(base) {
-                    self.clone()
-                } else if canonical.itemsize() == base.itemsize()
-                    && canonical.flags() == base.flags()
-                {
-                    // void_ensure_canonical replaces only the base pointer.
-                    // In particular a record can acquire stricter alignment
-                    // while the outer block retains its original alignment.
-                    let mut descr = self.to_descr();
-                    descr.detail = Detail::Subarray {
-                        base: canonical,
-                        shape: shape.clone(),
-                    };
-                    DType::from_descr(descr)
-                } else {
-                    // Recompute the storage when repacking changed the
-                    // element size or ownership requirements.
-                    self.with_subarray_base(canonical, shape)
-                }
-            }
+            (TypeNum::Void, Detail::Subarray { .. }) => self.map_blocks(None),
             _ if self.is_swapped() => self.new_byteorder(ByteOrderChange::Native),
             _ => self.clone(),
         }
@@ -1047,10 +1075,10 @@ impl DType {
 
     /// `dtype.isnative`, looking into fields and sub-arrays.
     pub fn is_native(&self) -> bool {
-        match &self.0.detail {
+        let inner = self.block_element();
+        match &inner.0.detail {
             Detail::Struct { fields } => fields.iter().all(|f| f.dtype.is_native()),
-            Detail::Subarray { base, .. } => base.is_native(),
-            _ => !self.is_swapped(),
+            _ => !inner.is_swapped(),
         }
     }
 
@@ -1134,6 +1162,15 @@ impl DType {
         }
     }
 
+    /// Innermost element of a sequence of contiguous blocks.
+    pub(crate) fn block_element(&self) -> &DType {
+        let mut inner = self;
+        while let Some((base, _)) = inner.subarray_info() {
+            inner = base;
+        }
+        inner
+    }
+
     /// What distinguishes this instance of a user-defined class from others.
     #[inline]
     pub fn user_params(&self) -> Option<&user::Params> {
@@ -1198,27 +1235,32 @@ impl Hash for DType {
     /// Consistent with `==`: built from the kind, order and size rather than
     /// the type number, and without the unit of datetimes (`_array_descr_walk`).
     fn hash<H: Hasher>(&self, state: &mut H) {
-        self.kind().hash(state);
-        self.is_swapped().hash(state);
-        self.itemsize().hash(state);
-        if self.num().is_user() {
-            self.num().hash(state);
-        } else if self.num() == TypeNum::Void {
-            if let Some(fields) = self.any_fields() {
-                for field in fields.iter() {
-                    field.name.hash(state);
-                    field.offset.hash(state);
-                    if let Some(Title::Str(title)) = &field.title {
-                        title.hash(state);
+        let mut dtype = self;
+        loop {
+            dtype.kind().hash(state);
+            dtype.is_swapped().hash(state);
+            dtype.itemsize().hash(state);
+            if dtype.num().is_user() {
+                dtype.num().hash(state);
+            } else if dtype.num() == TypeNum::Void {
+                if let Some(fields) = dtype.any_fields() {
+                    for field in fields.iter() {
+                        field.name.hash(state);
+                        field.offset.hash(state);
+                        if let Some(Title::Str(title)) = &field.title {
+                            title.hash(state);
+                        }
+                        field.dtype.hash(state);
                     }
-                    field.dtype.hash(state);
+                } else if let Some((base, shape)) = dtype.subarray_info() {
+                    shape.hash(state);
+                    dtype = base;
+                    continue;
                 }
-            } else if let Some((base, shape)) = self.subarray_info() {
-                shape.hash(state);
-                base.hash(state);
+            } else if let Some(info) = dtype.vstring_info() {
+                info.coerce().hash(state);
             }
-        } else if let Some(info) = self.vstring_info() {
-            info.coerce().hash(state);
+            break;
         }
     }
 }
@@ -1401,6 +1443,33 @@ mod tests {
             .spawn(|| {
                 build_and_drop(|dtype| DType::subarray(dtype, &[1]).unwrap());
                 build_and_drop(|dtype| DType::structured([("a", dtype)], false).unwrap());
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    #[test]
+    fn standalone_descriptors_do_not_need_recursive_walks() {
+        std::thread::Builder::new()
+            .stack_size(1024 * 1024)
+            .spawn(|| {
+                let mut dtype = DType::of::<i32>();
+                for _ in 0..4096 {
+                    dtype = DType::block_descriptor(dtype, &[1]).unwrap();
+                }
+                assert!(dtype.check_storage().is_err());
+                assert!(dtype.is_native());
+                let swapped = dtype.new_byteorder(ByteOrderChange::Swap);
+                assert!(!swapped.is_native());
+                assert_ne!(swapped, dtype);
+                assert_eq!(swapped.to_native(), dtype);
+                let mut hash = std::hash::DefaultHasher::new();
+                dtype.hash(&mut hash);
+                assert!(dtype.to_string().starts_with("((("));
+                let held = dtype.subarray_info().unwrap().0.clone();
+                drop(dtype);
+                assert_eq!(held.itemsize(), 4);
             })
             .unwrap()
             .join()

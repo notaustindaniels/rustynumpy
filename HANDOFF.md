@@ -42,7 +42,13 @@ these files so an exception on the small stack fails the test.
   fields participate in reference counting. The [GitHub check](https://github.com/notaustindaniels/rustynumpy/actions/runs/52713590373)
   passed all 29 TestRecord cases, 53 engine dtype tests, the new nonempty
   record probe and Clippy. The test now counts against the pass requirement.
-* Next, support long subarray descriptor chains, then StringDType's arena.
+* **Nested subarray descriptors.** The [GitHub check](https://github.com/notaustindaniels/rustynumpy/actions/runs/52714422598)
+  passed 1,179 tests in test_dtype.py with one upstream expected failure,
+  including the 200,000-deep teardown on a 1 MiB stack. Another probe
+  checks hashing, comparison, changed byte order and a shared middle node.
+  All 533 engine unit tests and Clippy passed. Keep the storage limit
+  separate from descriptor construction.
+* Next, implement StringDType's arena for the other five differences.
   Implement the private SIMD interface after these seven cases agree.
   The full-suite and downstream numbers below describe the earlier code.
 

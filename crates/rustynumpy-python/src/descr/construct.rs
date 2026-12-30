@@ -400,7 +400,7 @@ fn from_tuple<'py>(tuple: &Bound<'py, PyTuple>, align: bool) -> PyResult<Descr<'
     }
     Ok(PyDescr::from_dtype(
         py,
-        &DType::block(dtype.clone(), &shape).or_raise()?,
+        &DType::block_descriptor(dtype.clone(), &shape).or_raise()?,
     ))
 }
 

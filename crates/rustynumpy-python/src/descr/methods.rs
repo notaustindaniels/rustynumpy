@@ -333,6 +333,15 @@ pub fn hash(slf: &Descr<'_>) -> PyResult<isize> {
 /// `_array_descr_walk`: one flat list for the dtype and all its parts.
 fn add_hashed_items<'py>(dtype: &DType, items: &Bound<'py, PyList>) -> PyResult<()> {
     let py = items.py();
+    let mut dtype = dtype;
+    while let Some((base, shape)) = dtype.subarray_info()
+        && dtype.any_fields().is_none()
+    {
+        for len in shape {
+            items.append(len)?;
+        }
+        dtype = base;
+    }
     if let Some(fields) = dtype.any_fields() {
         for field in fields {
             items.append(&*field.name)?;
@@ -342,11 +351,6 @@ fn add_hashed_items<'py>(dtype: &DType, items: &Bound<'py, PyList>) -> PyResult<
                 items.append(title_object(py, title))?;
             }
         }
-    } else if let Some((base, shape)) = dtype.subarray_info() {
-        for len in shape {
-            items.append(len)?;
-        }
-        add_hashed_items(base, items)?;
     } else {
         items.append(PyBytes::new(py, &[dtype.kind()]))?;
         items.append(PyBytes::new(py, &[explicit_byteorder(dtype)]))?;
@@ -474,10 +478,12 @@ pub fn field_subset(slf: &Descr<'_>, names: &[Bound<'_, PyString>]) -> PyResult<
 }
 
 /// Whether a dtype and all its parts are of the old style.
-fn is_legacy(dtype: &DType) -> bool {
+fn is_legacy(mut dtype: &DType) -> bool {
+    while let Some((base, _)) = dtype.subarray_info() {
+        dtype = base;
+    }
     match dtype.detail() {
         Detail::Struct { fields } => fields.iter().all(|field| is_legacy(&field.dtype)),
-        Detail::Subarray { base, .. } => is_legacy(base),
         _ => dtype.num().is_legacy(),
     }
 }
@@ -853,7 +859,7 @@ fn unpickle_subarray(subarray: &Obj<'_>) -> PyResult<DType> {
     } else {
         return Err(bad_state("incorrect subarray shape in __setstate__"));
     };
-    DType::block(base.dtype().clone(), &shape).or_raise()
+    DType::block_descriptor(base.dtype().clone(), &shape).or_raise()
 }
 
 fn unpickle_fields(names: &Bound<'_, PyTuple>, fields: &Bound<'_, PyDict>) -> PyResult<Vec<Field>> {

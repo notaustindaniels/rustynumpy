@@ -745,9 +745,11 @@ impl DType {
                 .iter()
                 .try_for_each(|field| field.dtype.check_swappable());
         }
-        match self.subarray_info() {
-            Some((base, _)) => base.check_swappable(),
-            None => self.has_copyswap(),
+        let inner = self.block_element();
+        if inner.ptr_eq(self) {
+            self.has_copyswap()
+        } else {
+            inner.check_swappable()
         }
     }
 }

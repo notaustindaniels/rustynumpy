@@ -446,28 +446,40 @@ fn void_to_void(from: &DType, to: &DType) -> Option<CastInfo> {
 }
 
 /// Between sub-arrays, or a sub-array and plain void.
-fn subarray_cast_info(from: &DType, to: &DType) -> Option<CastInfo> {
-    let (from_base, from_shape) = from
-        .subarray_info()
-        .map_or((from, None), |(b, s)| (b, Some(s)));
-    let (to_base, to_shape) = to.subarray_info().map_or((to, None), |(b, s)| (b, Some(s)));
-    // A view is possible if the elements are in the same places, or if there is
-    // only one, so that being a sub-array has no effect.
-    let (safety, can_be_view) = match (from_shape, to_shape) {
-        (Some(a), Some(b)) => {
-            let same_size = from_base.itemsize() == to_base.itemsize();
-            let single = from.itemsize() == from_base.itemsize();
-            if a == b {
-                (Casting::No, same_size || single)
-            } else {
-                (Casting::Unsafe, false)
+fn subarray_cast_info(mut from: &DType, mut to: &DType) -> Option<CastInfo> {
+    let mut safety = Casting::No;
+    let mut view = true;
+    // Walk matching layers together. A singleton block does not move the
+    // first element, even when only one side has a subarray.
+    while from.num() == TypeNum::Void
+        && to.num() == TypeNum::Void
+        && from.any_fields().is_none()
+        && to.any_fields().is_none()
+    {
+        match (from.subarray_info(), to.subarray_info()) {
+            (Some((a, x)), Some((b, y))) => {
+                if x != y {
+                    safety = Casting::Unsafe;
+                    view = false;
+                }
+                view &= a.itemsize() == b.itemsize() || from.itemsize() == a.itemsize();
+                (from, to) = (a, b);
             }
+            (Some((a, _)), None) => {
+                safety = Casting::Unsafe;
+                view &= from.itemsize() == a.itemsize();
+                from = a;
+            }
+            (None, Some((b, _))) => {
+                safety = Casting::Unsafe;
+                view &= to.itemsize() == b.itemsize();
+                to = b;
+            }
+            (None, None) => break,
         }
-        (Some(_), None) => (Casting::Unsafe, from.itemsize() == from_base.itemsize()),
-        _ => (Casting::Unsafe, to.itemsize() == to_base.itemsize()),
-    };
-    let base = cast_info(from_base, to_base)?;
-    Some(CastInfo::new(safety, base.view_offset.filter(|_| can_be_view)).and(base))
+    }
+    let base = cast_info(from, to)?;
+    Some(CastInfo::new(safety, base.view_offset.filter(|_| view)).and(base))
 }
 
 /// `can_cast_fields_safety`: fields correspond by position.
@@ -534,10 +546,16 @@ fn nonstructured_to_structured(from: &DType, to: &DType) -> Option<CastInfo> {
             ))
         }
         (_, Detail::Subarray { base, .. }) => {
-            let base_info = cast_info(from, base)?;
-            let view = base_info
-                .view_offset
-                .filter(|_| to.itemsize() == base.itemsize());
+            let mut inner = base;
+            let mut single = to.itemsize() == base.itemsize();
+            while let Some((base, _)) = inner.subarray_info()
+                && inner.any_fields().is_none()
+            {
+                single &= inner.itemsize() == base.itemsize();
+                inner = base;
+            }
+            let base_info = cast_info(from, inner)?;
+            let view = base_info.view_offset.filter(|_| single);
             Some(CastInfo::new(Casting::Safe, view).and(base_info))
         }
         _ => {
@@ -566,7 +584,15 @@ fn structured_to_nonstructured(
         // NumPy rejects zero or multiple fields without setting an exception.
         (Some(_), _) => return Err(None),
         (_, Detail::Subarray { base, .. }) => {
-            (base, (from.itemsize() == base.itemsize()).then_some(0))
+            let mut inner = base;
+            let mut single = from.itemsize() == base.itemsize();
+            while let Some((base, _)) = inner.subarray_info()
+                && inner.any_fields().is_none()
+            {
+                single &= inner.itemsize() == base.itemsize();
+                inner = base;
+            }
+            (inner, single.then_some(0))
         }
         _ => return Ok(CastInfo::plain(Casting::Unsafe)),
     };

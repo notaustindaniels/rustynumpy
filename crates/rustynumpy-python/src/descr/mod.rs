@@ -130,8 +130,21 @@ impl DescrObject {
 /// the two optional allocations in the legacy descriptor do in C.
 #[repr(C)]
 struct Subarray {
-    base: Py<PyDescr>,
+    base: ManuallyDrop<Py<PyDescr>>,
     shape: Py<PyTuple>,
+}
+
+impl Drop for Subarray {
+    fn drop(&mut self) {
+        // The last reference to the next descriptor may in turn release
+        // another base. Drain long chains through the same bounded queue
+        // as object arrays. This also covers delayed release_part calls.
+        // SAFETY: the interpreter lock is held while retiring the C fields.
+        // Take exactly the reference stored by sync_fields.
+        unsafe {
+            crate::support::release(ManuallyDrop::take(&mut self.base).into_ptr());
+        }
+    }
 }
 
 /// PyArray_DatetimeDTypeMetaData starts with a cloneable NpyAuxData.
@@ -374,6 +387,26 @@ impl PyDescr {
             // SAFETY: the slot is reset when the object dies.
             return unsafe { Bound::from_borrowed_ptr(py, existing).cast_into_unchecked() };
         }
+        // Usually the base already has an owner. A byte-order change can
+        // create a completely new chain. Populate those slots bottom up
+        // so sync_fields only ever needs the immediate parent.
+        if dtype.has_subarray() {
+            let mut parents = Vec::new();
+            let mut inner = dtype;
+            while let Some((base, _)) = inner.subarray_info()
+                && base.host_slot().get().is_null()
+            {
+                parents.push(inner);
+                inner = base;
+            }
+            if !parents.is_empty() {
+                let mut owned = Self::from_dtype(py, inner);
+                for parent in parents.into_iter().rev() {
+                    owned = Self::from_dtype(py, parent);
+                }
+                return owned;
+            }
+        }
         if let Some(own) = dtype.user()
             && let Some(d) = modern::original(py, own, dtype)
         {
@@ -471,7 +504,7 @@ unsafe fn sync_fields(py: Python<'_>, obj: *mut DescrObject) -> [Option<Py<PyAny
             .map(|meta| Box::new(DatetimeAux::new([meta.unit as c_int, meta.num])));
         let subarray = dtype.subarray_info().map(|(base, shape)| {
             Box::new(Subarray {
-                base: PyDescr::from_dtype(py, base).unbind(),
+                base: ManuallyDrop::new(PyDescr::from_dtype(py, base).unbind()),
                 shape: PyTuple::new(py, shape.iter())
                     .expect("subarray shape")
                     .unbind(),

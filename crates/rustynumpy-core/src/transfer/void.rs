@@ -175,6 +175,8 @@ impl Transfer for Fields {
 
 /// `get_subarray_transfer_function`
 fn subarrays(request: &Request<'_>) -> Result<Box<dyn Transfer>> {
+    request.src.check_storage()?;
+    request.dst.check_storage()?;
     fn parts(dtype: &DType) -> (&DType, &[isize]) {
         match dtype.subarray_info() {
             Some((base, shape)) => (base, shape),
