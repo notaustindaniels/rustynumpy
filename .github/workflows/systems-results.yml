@@ -8,7 +8,7 @@ permissions:
   actions: read
 jobs:
   check:
-    name: arm-ids-128
+    name: all-ids-128
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     defaults:
@@ -23,7 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: 129b9bdff882306faa0984169ae6fcfa4d918aa9
+          ref: fabc1967a1fa527fcd520741508bdd0e34e65d72
           persist-credentials: false
           path: code
       - uses: actions/setup-python@v6
@@ -33,7 +33,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          for system in ubuntu-24.04-arm; do
+          for system in macos-latest ubuntu-24.04-arm windows-latest; do
             gh run download 52741010129 --repo "$GITHUB_REPOSITORY" -n "outcomes-$system" -D "build/$system"
           done
       - name: Check every test ID against the same wheel
