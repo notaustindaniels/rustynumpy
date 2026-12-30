@@ -7,8 +7,8 @@ permissions:
   contents: read
 jobs:
   check:
-    name: benchmark-linux-127
-    runs-on: ubuntu-24.04
+    name: benchmark-apple-127
+    runs-on: macos-latest
     timeout-minutes: 50
     defaults:
       run:
@@ -36,7 +36,7 @@ jobs:
             candidate
       - name: Apply only the proposed changes for this run
         run: |
-          for f in tests/differential/simd.py .github/workflows/other-systems.yml; do
+          for f in tests/differential/simd.py .github/workflows/other-systems.yml tests/memory/programs/simd_sequences.py; do
             mkdir -p "$(dirname "$f")"
             cp "../trial/candidate/$f" "$f"
           done
@@ -123,3 +123,44 @@ jobs:
           python "$RUNNER_TEMP/verify.py" wheel
           python tools/dev.py python "$RUNNER_TEMP/verify.py" port
           python "$RUNNER_TEMP/verify.py" check
+      - name: Compare the order of operands for NaNs with different payloads
+        if: ${{ !cancelled() }}
+        run: |
+          cat > "$RUNNER_TEMP/nans.py" <<'PY'
+          import sys
+          if sys.argv[1]=="wheel":
+              from numpy._core import _simd as api
+          else:
+              from rustynumpy._core import _simd as api
+          import math, itertools
+          for name,t in api.targets.items():
+              if t is None: continue
+              for k in ('f32','f64'):
+                  w = k[1:]
+                  u = 'u' + w
+                  v, n = getattr(t,'setall_'+u),getattr(t,'nlanes_'+k)
+                  raw = getattr(t,'reinterpret_'+u+'_'+k)
+                  cast = getattr(t,'reinterpret_'+k+'_'+u)
+                  one = 0x3f800000 if w=='32' else 0x3ff0000000000000
+                  nan = 0x7fc00000 if w=='32' else 0x7ff8000000000000
+                  def f(flag): return cast(v(nan + flag if flag else one))
+                  for op in ('muladd','mulsub','nmuladd','nmulsub','muladdsub','add','mul','div','sub','max','min','minn','maxn','minp','maxp'):
+                      count = 3 if op.endswith(('add','sub')) and op not in ('add','sub') else 2
+                      patterns = []
+                      for i in range(1,1<<count):
+                          data=[f(j+1 if i & (1<<j) else 0) for j in range(count)]
+                          api.clear_floatstatus()
+                          out = getattr(t,op+'_'+k)(*data)
+                          flags=api.get_floatstatus()
+                          bits=list(raw(out))
+                          if op!='muladdsub': bits=bits[:1]
+                          else: bits=bits[:2]
+                          patterns.append(('/'.join(str((b & 255)*(-1 if b>>(int(w)-1) else 1)) for b in bits)) + (':'+str(flags) if flags else ''))
+                      print("NAN",name,k,op,*patterns)
+          PY
+          python "$RUNNER_TEMP/nans.py" wheel > "$RUNNER_TEMP/ref-nans"
+          python tools/dev.py python "$RUNNER_TEMP/nans.py" port > "$RUNNER_TEMP/port-nans"
+          diff -U0 "$RUNNER_TEMP/ref-nans" "$RUNNER_TEMP/port-nans"
+      - name: Exercise SIMD conversion and write-back callbacks
+        if: ${{ !cancelled() }}
+        run: python tools/dev.py python tests/memory/run.py simd_sequences
