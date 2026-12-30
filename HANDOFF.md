@@ -61,104 +61,64 @@ these files so an exception on the small stack fails the test.
   loaded a byte copy, repacked a value several times and set it to missing
   using the public table. The two dtype files, 120 additional comparisons,
   652 Rust unit tests and Clippy also passed.
-* **SIMD vectors and memory operations.** The [first x86-64 run](https://github.com/notaustindaniels/rustynumpy/actions/runs/52718982829)
-  matched the NumPy wheel's three target modules and vector layouts. All
-  36 module tests and the 600 selected memory, construction, lookup and
-  permutation tests passed. Clippy passed. The implementation uses native
-  SSE2, AVX2, AVX-512 and NEON addition and subtraction. The [Apple Silicon run](https://github.com/notaustindaniels/rustynumpy/actions/runs/52719464786)
-  passed 35 module tests and 200 selected tests. The wheel only has one
-  target on that host, so the upstream cross-target test skips on both.
-* **Full SIMD interface.** Each enabled module exports the 807 NumPy 2.5.3
-  intrinsics. The [Linux check](https://github.com/notaustindaniels/rustynumpy/actions/runs/52722133100)
-  and the [Apple Silicon check](https://github.com/notaustindaniels/rustynumpy/actions/runs/52721348635)
-  ran both upstream files without selection. All 2,148 Linux cases passed
-  on both builds. On Apple Silicon both passed 739 and skipped the same
-  one. The Linux check also matched 15,246 direct calls including return
-  values, vector bits, stored lanes and floating-point status flags.
-  The first Apple Silicon run found eight direct-call differences in
-  fused arithmetic and conversion. Keep the NEON operations for distinct
-  widths and signs separate. Executing an unused arithmetic operation can
-  still set an exception flag. The [repeat on Apple Silicon](https://github.com/notaustindaniels/rustynumpy/actions/runs/52723184037)
-  matched 5,082 calls, all 740 upstream outcomes, NaN signs and reduction
-  order after the fixes. Clippy also passed.
-  Repeat the direct comparisons with
-  [tests/differential/simd.py](tests/differential/simd.py). The script records
-  all 807 operations in each of six input sets per target. It checks lane
-  bits and flags, including signed zeros, NaNs and infinities. NumPy leaves
-  some unused NEON divisor parameters uninitialized. Compare only the
-  defined parameters and the full division results.
-* **Pass requirements.** The [136 comparison tool tests](https://github.com/notaustindaniels/rustynumpy/actions/runs/52721045417)
-  passed, including ten new checks for missing, skipped and failed SIMD
-  cases. New reports include the target widths. No test group is exempt
-  from the comparison. CI also runs the intrinsic comparison against
-  the installed wheel. The optional full run of the build named `numpy`
-  now checks both the live and the stored pass lists.
-* The [Windows trial](https://github.com/notaustindaniels/rustynumpy/actions/runs/52723626371)
-  matched 1,444 upstream passes and 10,164 direct calls with the two
-  targets provided by the wheel. Separate tests found two NaN sign
-  differences and two warnings in C integer parsing. In the [Linux
-  benchmark job](https://github.com/notaustindaniels/rustynumpy/actions/runs/52724298247)
-  all timings completed. A later step with additional inputs found two
-  NaN sign differences in the optimized build.
-* **NaN signs and payloads.** The [optimized Linux comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52726421343)
-  passed all 2,148 upstream tests on x86-64 and matched all 15,741
-  direct comparisons, then ten further input sets of the same size.
-  The check now compares the bits of scalar returns too. Different NaN
-  payloads reveal the actual order of the operands in a reduction or
-  multiply-add. The [Apple Silicon memory check](https://github.com/notaustindaniels/rustynumpy/actions/runs/52725336307)
-  also exercised conversion and write-back callbacks that clear a
-  sequence. The recording command can use `--package rustynumpy`
-  for the side-by-side build.
-* **Independent checks.** CI reruns `test_deep_subarray_dtype_dealloc`
-  with unhandled thread exceptions treated as errors. Other systems
-  compares the installed wheels' intrinsics and, with `previous_port`,
-  requires all passes from the live NumPy wheel. The [workflow check](https://github.com/notaustindaniels/rustynumpy/actions/runs/52728632060)
-  passed 136 tool tests, ran the reference thread test and captured
-  15,945 reference calls including signaling NaNs.
-* The [optimized Windows trial](https://github.com/notaustindaniels/rustynumpy/actions/runs/52727038264)
-  matched all upstream tests and 11 sets of 10,409 direct comparisons.
-  The earlier Clippy warnings and sign differences were gone. A separate
-  signaling NaN probe found eight differences in the 64-bit result of
-  `reduce_minp` and `reduce_maxp` when every lane was a signaling NaN.
-  The [Linux Arm trial](https://github.com/notaustindaniels/rustynumpy/actions/runs/52728264417)
-  matched all 740 upstream outcomes, 11 sets of 5,191 calls and all
-  1,752 signaling NaN checks. Clippy flagged three conversions of
-  `c_char` to `u8` because the two types are identical on Linux Arm.
-* **C type portability.** Interpret ufunc type codes and byte order
+* **Platform conversions.** Interpret ufunc type codes and byte order
   as bytes on both signed and unsigned `char` platforms. The integer
   parsers share a checked conversion for 32-bit and 64-bit C `long`.
-  The [Linux Arm check](https://github.com/notaustindaniels/rustynumpy/actions/runs/52729394118)
-  passed Clippy, the layout probes with both allocators and comparisons
-  of all 259 array and 43 ufunc function slots. Both dtype runs passed
-  4,186, skipped four and had three expected failures. The temporary
-  JUnit checker failed because the external wheel lacked file names
-  in class IDs. Give each package its own pytest root and compare again.
   See [the storage notes](docs/ARCHITECTURE.md#elements-that-own-something)
   before moving packed strings between arrays.
-* **Signaling NaNs.** The [Windows rerun](https://github.com/notaustindaniels/rustynumpy/actions/runs/52730020093)
-  matched all 4,193 dtype outcomes, 1,444 SIMD passes, 115,995 direct
-  calls and 3,504 signaling NaN checks. Preserve the raw first lane
-  in x86 number-preferring reductions when all lanes are NaNs.
-  The [Apple Silicon run](https://github.com/notaustindaniels/rustynumpy/actions/runs/52728717385)
-  matched all 740 SIMD outcomes, 57,849 direct calls and 1,752 signaling
-  NaN checks. A [Linux x86-64 run](https://github.com/notaustindaniels/rustynumpy/actions/runs/52731033114)
-  found 32 differences on four rounding operations. Some scalar
-  implementations return signaling NaNs unchanged. Vector rounding
-  quiets them and sets the invalid flag. The [repeat with AVX-512](https://github.com/notaustindaniels/rustynumpy/actions/runs/52731908172)
-  matched 4,193 dtype outcomes, 2,148 SIMD passes, 175,659 direct
-  calls and 5,256 signaling NaN checks. Clippy, both layout probes
-  and all 302 C function slots passed.
-* The [Linux Arm rerun](https://github.com/notaustindaniels/rustynumpy/actions/runs/52732518711)
-  matched all 4,193 dtype outcomes by ID, 740 SIMD outcomes, 57,937
-  direct calls and 1,752 signaling NaN checks. Clippy, both C layout
-  probes and all 302 function slots passed.
-* **Reading a comparison.** The per-file Markdown report gives the SIMD
-  width for each build. A missing target, a disabled target and a report
-  predating this measurement are distinct. [All 138 comparison tool tests](https://github.com/notaustindaniels/rustynumpy/actions/runs/52732711004)
-  passed. Regenerate the report with the current tool.
-* Next, finish the Apple Silicon rerun and regenerate the full-suite
-  results. The full-suite and downstream numbers below describe earlier
-  code.
+
+### Optimized SIMD comparisons
+
+Each enabled target in `numpy._core._simd` has its own vector type and
+807 intrinsic functions. Both upstream test files ran in full on each
+wheel and port pair. All outcomes agreed. The single Arm skip is NumPy’s
+cross-target test on a host with just one target.
+
+| GitHub runner | Targets | Passes | Skips | Direct calls | Signaling NaN checks |
+| --- | --- | ---: | ---: | ---: | ---: |
+| [Linux x86-64](https://github.com/notaustindaniels/rustynumpy/actions/runs/52731908172) | baseline + x86-64-v3 + x86-64-v4 | 2,148 | 0 | 175,659 | 5,256 |
+| [Linux Arm64](https://github.com/notaustindaniels/rustynumpy/actions/runs/52732518711) | baseline | 739 | 1 | 57,937 | 1,752 |
+| [Apple Silicon](https://github.com/notaustindaniels/rustynumpy/actions/runs/52733065861) | baseline | 739 | 1 | 57,937 | 1,752 |
+| [Windows x86-64](https://github.com/notaustindaniels/rustynumpy/actions/runs/52733908755) | baseline + x86-64-v3 | 1,444 | 0 | 116,171 | 3,504 |
+
+The [direct checks](tests/differential/simd.py) compare lane bits, scalar
+bits, stores and floating-point exception flags. Each runner used the
+standard inputs and ten additional sets. None of the comparisons differed.
+The 64-bit divisor on Arm uses only some of the parameter fields. The
+wheel leaves the others uninitialized. Check all defined fields and the
+entire quotient. See [the SIMD notes](docs/EXTENSION.md#checking-simd-changes)
+and [private input limits](docs/DEVIATIONS.md#private-simd-module).
+
+Preserve reduction order and the order of multiply-add operands. Two
+NaNs can have different payloads. Executing an unused floating-point
+operation can set an exception flag. The Linux and Apple Arm wheels
+negate different multiplicands in a fused subtraction. On x86, a
+number-preferring reduction of all NaNs returns the first lane.
+
+All 4,193 outcomes in `test_dtype.py` and `test_stringdtype.py` agreed
+on each runner, including the strict worker check. On both Linux
+hosts there were 4,186 passes, four skips and three expected failures.
+On Windows and Apple Silicon there were 4,188 passes, four skips and
+one expected failure. Give each package
+its own pytest root when comparing JUnit reports. The [first comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52729394118)
+used a common root and pytest omitted the external wheel’s module names.
+CI reruns the worker check separately. The [memory probe](tests/memory/programs/simd_sequences.py)
+exercises callbacks that empty a sequence during conversion or write-back.
+
+CI requires all live and stored NumPy passes, including SIMD. See
+[the comparison rules](#how-to-work-on-it). Other systems also checks
+the installed wheels’ intrinsics. Set `previous_port` to compare all
+live passes and check the old port on the same machine.
+
+The [earlier trials](https://github.com/notaustindaniels/rustynumpy/blob/b41a491/HANDOFF.md#numpy-253-parity-work)
+explain the issues found with NaNs and integer conversions. Clippy
+passed on all four runners. Both Linux runners and Apple Silicon also
+matched all 259 array and 43 ufunc function slots and passed the C
+layout checks with both memory allocators. The [138 tool tests](https://github.com/notaustindaniels/rustynumpy/actions/runs/52732711004)
+cover the comparison code, including the new SIMD target table.
+
+Next, verify the complete NumPy pass lists and downstream suites.
+The full-suite and downstream numbers below describe earlier code.
 
 ## What is done
 
