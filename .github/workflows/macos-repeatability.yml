@@ -1,0 +1,99 @@
+name: Compare two NumPy installs and both Rust commits in each position on macOS
+
+on:
+  push:
+    branches: [capi/verification]
+    paths:
+      - .github/workflows/macos-repeatability.yml
+      - tools/macos_repeatability.py
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: macos-latest
+    timeout-minutes: 165
+    env:
+      QT_QPA_PLATFORM: offscreen
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+      VECLIB_MAXIMUM_THREADS: "1"
+      NUMEXPR_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          path: diagnostic
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: 95a7f3509f082b484fd7fe8c906f91a93b77a6ad
+          path: code
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: 22966067eb318463a2bb3412ef93f4ef5d48e619
+          path: before
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.13"
+      - name: Install two unmodified NumPy wheels and the Rust builds before and after SIMD
+        working-directory: code
+        run: |
+          unset PYTHONPATH RUSTYNUMPY_PYTHON
+          python -m venv build/installer
+          build/installer/bin/python -m pip install --only-binary=:all: uv==0.14.0
+          for env in left right base port; do
+            build/installer/bin/uv venv --managed-python --python 3.13.18 --seed "build/$env"
+          done
+          rustup toolchain install stable --profile minimal
+          for name in base port; do (
+            . "build/$name/bin/activate"
+            if [[ "$name" == base ]]; then cd ../before; fi
+            git rev-parse HEAD
+            site=$(python -I -c 'import sysconfig; print(sysconfig.get_path("platlib"))')
+            python tools/vendor_numpy.py --package numpy --output "$site/numpy"
+            python tools/dev.py build --profile release --features as-numpy --package-dir "$site/numpy"
+          ); done
+          mkdir -p build/reports/{interactive,scipy,scipy-extra}
+          for env in left right base port; do
+            exe="build/$env/bin/python"
+            "$exe" -m pip install --only-binary=:all: -r tests/capi/requirements.txt
+            "$exe" -m pip check
+            "$exe" tools/downstream_data.py --cache build/fixtures
+            "$exe" -I -c "import numpy as np; print(np.__file__); assert hasattr(np, '__rustynumpy_version__') == ('$env' in ('base','port'))"
+            "$exe" -m pip list --format=freeze | sort > "build/reports/interactive/$env.txt"
+          done
+          diff -u build/reports/interactive/left.txt build/reports/interactive/right.txt
+          diff -u build/reports/interactive/left.txt build/reports/interactive/base.txt
+          diff -u build/reports/interactive/left.txt build/reports/interactive/port.txt
+      - name: Run the full interactive backend file and both scipy.signal profiles
+        run: |
+          unset PYTHONPATH PYTEST_ADDOPTS PYTEST_PLUGINS MPLBACKEND
+          status=0
+          for profile in interactive scipy scipy-extra; do
+            echo "PROFILE $profile"
+            export CONTROL_SUITE="$profile"
+            dir="code/build/reports/$profile"
+            for env in left right base port; do
+              exe="code/build/$env/bin/python"
+              if [[ "$profile" == scipy-extra ]]; then
+                "$exe" -m pip install --only-binary=:all: -r code/tests/capi/extra/scipy.txt
+                "$exe" -m pip check
+              fi
+              "$exe" -m pip list --format=freeze | sort > "$dir/$env.txt"
+              diff -u "$dir/left.txt" "$dir/$env.txt"
+            done
+            mkdir "$RUNNER_TEMP/$profile"
+            python -I -u diagnostic/tools/macos_repeatability.py code "$dir" "$RUNNER_TEMP/$profile" || status=1
+          done
+          exit "$status"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ !cancelled() }}
+        with:
+          name: macos-two-commits
+          path: code/build/reports
+          retention-days: 7
+          if-no-files-found: error
