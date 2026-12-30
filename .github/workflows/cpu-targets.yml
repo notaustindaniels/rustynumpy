@@ -1,0 +1,62 @@
+name: Identify NumPy 2.5.3 runtime feature selection on standard hosts
+on:
+  push:
+    branches: [capi/verification]
+    paths: [.github/workflows/cpu-targets.yml]
+permissions:
+  contents: read
+jobs:
+  probe:
+    name: "host-dispatch-128 ${{ matrix.runner }}"
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: ["ubuntu-24.04-arm","macos-latest","windows-latest","ubuntu-24.04"]
+    timeout-minutes: 8
+    defaults:
+      run:
+        shell: bash
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: python -m pip install --only-binary=:all: numpy==2.5.3
+      - name: Check the wheel in isolation
+        run: |
+          python -I - <<'PY'
+          import numpy as n, os, platform, sys
+          from numpy._core import _multiarray_umath as m
+          from numpy._core import _simd
+          print('MACHINE',platform.machine(),n.__version__, sys.version)
+          print('BASE',m.__cpu_baseline__)
+          print('DISPATCH',m.__cpu_dispatch__)
+          print('ENABLED',[name for name,v in m.__cpu_features__.items() if v])
+          print('SLOTS',_simd.targets)
+          from numpy.lib.introspect import opt_func_info
+          from collections import Counter
+          details=opt_func_info()
+          pairs=Counter()
+          sample={}
+          for name,row in details.items():
+              for sig,data in row.items():
+                  key=(data["current"],data["available"])
+                  pairs[key]+=1
+                  sample.setdefault(key,[]).append((name,sig))
+          for key, count in pairs.most_common():
+              print('OPTS',key,count,sample[key][:5])
+          for name,t in _simd.targets.items():
+              if t is None:continue
+              for w in (32,64):
+                  k='f'+str(w)
+                  n=getattr(t,'nlanes_'+k)
+                  sn=0x7f800001 if w==32 else 0x7ff0000000000001
+                  vec=getattr(t,'reinterpret_'+k+'_u'+str(w))(getattr(t,'load_u'+str(w))([0]*(n-1)+[sn]))
+                  for op in ['any','all']:
+                      _simd.clear_floatstatus()
+                      r=getattr(t,op+'_'+k)(vec)
+                      print('SNAN',name,k,op,r,_simd.get_floatstatus())
+          PY
