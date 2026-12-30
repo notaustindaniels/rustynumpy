@@ -101,10 +101,11 @@ fn create(
     };
     for i in 0..ntypes as usize {
         // SAFETY: one function and one nargs-wide signature per loop.
-        let row = unsafe { slice(types.add(i * f.nargs()), f.nargs()) };
+        // Type numbers are bytes regardless of whether C char is signed.
+        let row = unsafe { slice(types.cast::<u8>().add(i * f.nargs()), f.nargs()) };
         let nums = row
             .iter()
-            .map(|&code| num(code as u8 as i32))
+            .map(|&code| num(i32::from(code)))
             .collect::<PyResult<Vec<_>>>()?;
         let function = unsafe { *funcs.add(i) };
         let data = if data.is_null() {
@@ -305,8 +306,8 @@ unsafe extern "C" fn replace_loop(
         unsafe {
             let sig = slice(signature, f.nargs());
             for i in 0..(*ptr).ntypes as usize {
-                let row = slice((*ptr).types.add(i * f.nargs()), f.nargs());
-                if !row.iter().map(|&x| x as u8 as i32).eq(sig.iter().copied()) {
+                let row = slice((*ptr).types.cast::<u8>().add(i * f.nargs()), f.nargs());
+                if !row.iter().copied().map(i32::from).eq(sig.iter().copied()) {
                     continue;
                 }
                 let types = sig.iter().copied().map(num).collect::<PyResult<Vec<_>>>()?;

@@ -591,7 +591,10 @@ pub unsafe fn duplicate(item: *const u8) -> Result<VString> {
 /// Gives a bitwise copy of an element its own copy of the string.
 ///
 /// # Safety
-/// `item` must be a bitwise copy of a valid element.
+/// `item` must be a bitwise copy of a live element. If it contains an
+/// arena offset, the copy must be in storage bound to that same arena.
+/// To copy across arenas, call `duplicate` at the source and `store` at
+/// the destination instead.
 pub unsafe fn adopt_copy(item: *mut u8) {
     // SAFETY: the original is valid, so its string can be read; the copy's
     // pointer is replaced without being freed.

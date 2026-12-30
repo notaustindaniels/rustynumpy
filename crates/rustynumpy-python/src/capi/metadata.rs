@@ -74,9 +74,10 @@ unsafe extern "C" fn byteorder(obj: Object, code: c_char) -> Object {
                 "Cannot use DescrNewByteOrder for this new style DTypes.",
             ));
         }
+        let [byte] = code.to_ne_bytes();
         let change = crate::support::convert::byteorder_arg(&PyString::new(
             py,
-            &(code as u8 as char).to_string(),
+            &char::from(byte).to_string(),
         ))?;
         Ok(PyDescr::from_dtype(py, &d.dtype().new_byteorder(change)).into_ptr())
     })

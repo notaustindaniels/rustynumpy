@@ -236,6 +236,8 @@ unsafe fn fill_objects(
 ///
 /// # Safety
 /// `item` must be a bitwise copy of a valid element whose original stays valid.
+/// Packed offsets require a binding to the source string arena. Use
+/// [`crate::transfer::copy_element`] when copying between string arrays.
 pub unsafe fn adopt_copy(dtype: &DType, item: *mut u8) {
     for_each_owner(dtype, 0, &mut |offset, num| {
         let p = item.wrapping_add(offset);

@@ -124,9 +124,20 @@ these files so an exception on the small stack fails the test.
   matched all 740 upstream outcomes, 11 sets of 5,191 calls and all
   1,752 signaling NaN checks. Clippy flagged three conversions of
   `c_char` to `u8` because the two types are identical on Linux Arm.
-* Next, verify the signaling NaN and platform type fixes. Regenerate
-  the full-suite results. The full-suite and downstream numbers below
-  describe earlier code.
+* **C type portability.** Interpret ufunc type codes and byte order
+  as bytes on both signed and unsigned `char` platforms. The integer
+  parsers share a checked conversion for 32-bit and 64-bit C `long`.
+  The [Linux Arm check](https://github.com/notaustindaniels/rustynumpy/actions/runs/52729394118)
+  passed Clippy, the layout probes with both allocators and comparisons
+  of all 259 array and 43 ufunc function slots. Both dtype runs passed
+  4,186, skipped four and had three expected failures. The temporary
+  JUnit checker failed because the external wheel lacked file names
+  in class IDs. Give each package its own pytest root and compare again.
+  See [the storage notes](docs/ARCHITECTURE.md#elements-that-own-something)
+  before moving packed strings between arrays.
+* Next, finish the signaling NaN checks and regenerate the full-suite
+  results. The full-suite and downstream numbers below describe earlier
+  code.
 
 ## What is done
 

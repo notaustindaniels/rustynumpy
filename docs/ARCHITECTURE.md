@@ -70,15 +70,27 @@ to the platform math library live in `rnp-math/src/extended`.
 
 ### Elements that own something
 
-`object` elements are reference counted pointers and `StringDType` elements may own
-heap memory. `dtype.has_refs()` tells. The rules:
+`object` elements are reference counted pointers and `StringDType` elements can
+refer to an arena or a heap allocation. `dtype.has_refs()` identifies dtypes that need
+special handling.
 
 * A valid element may be read, overwritten through a `Transfer`, or cleared.
   All-zero bytes are always a valid element.
 * Fresh memory for such dtypes is zeroed.
-* Copying bytes duplicates ownership: follow up with `refs::adopt_copy`, or move
-  and never touch the source again.
+* A byte copy of an owned reference needs `refs::adopt_copy`. A move leaves the
+  source unusable. For packed strings, use `transfer::copy_element` while the
+  source address still identifies its arena.
 * `refs::clear` releases an array's elements and zeroes them.
+
+In a `StringDType` array, short strings fit inside the element. A longer
+string may have an offset relative to the descriptor's arena. Two arrays
+can use the same offset for unrelated strings. The allocation's
+[`Binding`](../crates/rustynumpy-core/src/vstring/arena.rs) associates its
+address range with the arena and moves with the storage on resize or
+transfer to Python. Views share this binding. A C caller with a packed
+copy outside that range supplies the descriptor's allocator. The arena
+keeps the bytes in fixed chunks so growth cannot invalidate another
+element's data.
 
 The engine reaches Python objects only through `object::vtable()`, a table of
 operations the extension installs. Anything that uses it must be flagged

@@ -64,14 +64,21 @@ pub fn int_arg_or(obj: &Obj<'_>, message: &'static str) -> PyResult<isize> {
     }
 }
 
+// The source may be Py_ssize_t or C long. The latter already fits
+// an int on Windows. Keep each parser's exception for wider inputs.
+fn as_c_int(value: impl TryInto<i32>, overflow: impl FnOnce() -> PyErr) -> PyResult<i32> {
+    value.try_into().map_err(|_| overflow())
+}
+
 /// `PyArray_PyIntAsInt`: an integer that fits a C `int`.
 pub fn c_int_arg(obj: &Obj<'_>) -> PyResult<i32> {
     c_int_arg_or(obj, "an integer is required")
 }
 
 pub fn c_int_arg_or(obj: &Obj<'_>, message: &'static str) -> PyResult<i32> {
-    i32::try_from(int_arg_or(obj, message)?)
-        .map_err(|_| PyValueError::new_err("integer won't fit into a C int"))
+    as_c_int(int_arg_or(obj, message)?, || {
+        PyValueError::new_err("integer won't fit into a C int")
+    })
 }
 
 /// `PyArray_PythonPyIntFromInt`: almost what `PyArg_Parse` does for `i` (see
@@ -88,8 +95,9 @@ pub fn python_int_arg(obj: &Obj<'_>) -> PyResult<i32> {
         {
             return Err(err);
         }
-        i32::try_from(value)
-            .map_err(|_| PyOverflowError::new_err("Python int too large to convert to C int"))
+        as_c_int(value, || {
+            PyOverflowError::new_err("Python int too large to convert to C int")
+        })
     }
 }
 
@@ -112,7 +120,7 @@ fn parsed<T: PartialEq + From<i8>>(
 /// has messages of its own.
 pub fn parsed_int(obj: &Obj<'_>) -> PyResult<i32> {
     let value = parsed_long(obj)?;
-    i32::try_from(value).map_err(|_| {
+    as_c_int(value, || {
         PyOverflowError::new_err(match value {
             ..0 => "signed integer is less than minimum",
             _ => "signed integer is greater than maximum",
