@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   check:
-    name: dtype-uses
+    name: dtype-flags
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     defaults:
@@ -25,31 +25,10 @@ jobs:
           ref: 22966067eb318463a2bb3412ef93f4ef5d48e619
           persist-credentials: false
           path: code
-      - uses: actions/setup-python@v6
-        with:
-          python-version: "3.13"
       - name: Inspect reference and source
         run: |
-          git grep -nE 'HostData *\{|MAX_LEVELS|nested in more than|test_nonstructured|test_deep_subarray|[Tt]estImplementation|nesting_has' -- crates tests tools docs
-          echo START_BLOCKS
-          git grep -nE 'subarray_info\(|Detail::Subarray|\.has_subarray\(' -- crates
-          echo START_STRINGS
-          git grep -lE 'VStringInfo|VString::|vstring::|[sS]taticString|PackedString' -- crates
-          echo START_DEALLOC
-          git grep -nE 'fn release_part|fn defer|fn l(ock|eave)|fn dealloc|[Tt]rashcan' -- crates/rustynumpy-python/src/{support,array,descr}
-          echo START_TRACES
-          python -m pip install numpy==2.5.3
-          python - <<'PY'
-          import pickle, numpy as np
-          for name in [np.void, np.record, 'V8', 'S']:
-              for obj in ['O', ('O', (2,)), [('field', 'O')], 'i8']:
-                  try:
-                      dt = np.dtype((name, obj))
-                      print(name, obj, dt, dt.num, dt.flags, dt.hasobject, dt.names, dt.itemsize, dt.alignment, dt.__reduce__(), repr(pickle.loads(pickle.dumps(dt))))
-                      if dt.kind == 'V' and dt.names is None:
-                          arr = np.zeros(2, dtype=dt)
-                          print(' array', arr.dtype,arr.tobytes().hex(),repr(arr[0]), arr.copy().tobytes().hex())
-                          try: print(' view', arr.view('u1'))
-                          except Exception as e: print('view', str(e))
-                  except Exception as e: print('ERROR', name, obj, type(e).__name__, str(e))
-          PY
+          git grep -nE '\.has_refs\(|ItemFlags::(REFCOUNT|IS_POINTER|USE_GETITEM)' -- crates/rustynumpy-{core,python}/src
+          echo START_STORAGE
+          git grep -nE 'vstring::|VString::|\bVString\b' -- crates/rustynumpy-{core,python}/src | grep -vE 'vstring/(element|info)\.rs'
+          echo START_OMISSIONS
+          git grep -nE '(_simd|LEFT_OUT|2,148|49,323|51,478|100 levels|np.recarray\(shape)' -- README.md HANDOFF.md docs tools tests | cut -c1-150
