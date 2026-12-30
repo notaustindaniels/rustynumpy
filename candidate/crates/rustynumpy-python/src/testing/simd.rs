@@ -70,10 +70,17 @@ fn targets() -> &'static [Target] {
     const fn baseline() -> Target {
         Target::new("baseline", 16, c"VECTOR")
     }
-    #[cfg(target_arch = "x86_64")]
+    // The Windows wheel targets X86_V3 and baseline. The x86-64
+    // Unix wheels also contain the X86_V4 module.
+    #[cfg(all(target_arch="x86_64",not(windows)))]
     static TARGETS: [Target; 3] = [
         Target::new("X86_V3", 32, c"VECTOR_X86_V3"),
         Target::new("X86_V4", 64, c"VECTOR_X86_V4"),
+        baseline(),
+    ];
+    #[cfg(all(target_arch="x86_64",windows))]
+    static TARGETS: [Target; 2] = [
+        Target::new("X86_V3", 32, c"VECTOR_X86_V3"),
         baseline(),
     ];
     #[cfg(not(target_arch = "x86_64"))]

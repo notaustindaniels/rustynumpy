@@ -1,4 +1,4 @@
-name: Check Apple Silicon lane bits, status flags and every intrinsic
+name: Verify NEON floating-point exceptions and NaN signs
 on:
   push:
     branches: [capi/verification]
@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   check:
-    name: simd-arithmetic-apple
+    name: simd-apple-flags
     runs-on: macos-latest
     timeout-minutes: 35
     defaults:
@@ -22,7 +22,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: e34de11e0a588494fc3b21e52c356261ba38a29f
+          ref: cc8aade11ad005447fbfec2700cba8063a4929cf
           persist-credentials: false
           path: code
       - uses: actions/setup-python@v6
@@ -36,7 +36,7 @@ jobs:
             candidate
       - name: Apply only the proposed changes for this run
         run: |
-          for f in crates/rustynumpy-python/src/testing/simd.rs crates/rustynumpy-python/src/testing/simd/methods.rs crates/rustynumpy-python/src/testing/simd/operators.rs crates/rustynumpy-python/src/testing/simd/arithmetic.rs crates/rustynumpy-python/src/testing/simd/divide.rs crates/rustynumpy-python/src/testing/simd/native.rs tests/differential/simd.py; do
+          for f in crates/rustynumpy-python/src/testing/simd/native.rs crates/rustynumpy-python/src/testing/simd.rs; do
             mkdir -p "$(dirname "$f")"
             cp "../trial/candidate/$f" "$f"
           done
@@ -47,7 +47,7 @@ jobs:
           cargo fmt --all
           python - <<'PY'
           import difflib, json, pathlib
-          for path in ["crates/rustynumpy-python/src/testing/simd.rs","crates/rustynumpy-python/src/testing/simd/methods.rs","crates/rustynumpy-python/src/testing/simd/operators.rs","crates/rustynumpy-python/src/testing/simd/arithmetic.rs","crates/rustynumpy-python/src/testing/simd/divide.rs","crates/rustynumpy-python/src/testing/simd/native.rs"]:
+          for path in ["crates/rustynumpy-python/src/testing/simd/native.rs","crates/rustynumpy-python/src/testing/simd.rs"]:
               a = (pathlib.Path('../trial/candidate') / path).read_text().splitlines(True)
               b = pathlib.Path(path).read_text().splitlines(True)
               if a != b:

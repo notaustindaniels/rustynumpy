@@ -272,11 +272,12 @@ fused!(fma512, "avx512f",
 #[cfg(target_arch = "aarch64")]
 macro_rules! neon_fused {
     ($name:ident, $k:ident, $add:ident, $sub:ident) => {
-        // Keep the two widths separate. Speculating a second instruction
-        // with reinterpreted inputs can set spurious status flags.
+        // Keep the four operations separate. Speculating a second
+        // instruction with a different width or sign can set spurious
+        // floating-point exception flags.
         #[inline(never)]
         #[target_feature(enable = "neon")]
-        fn $name(op: O, a: Register, b: Register, mut c: Register) -> Register {
+        fn $name<const SUB: bool>(op: O, a: Register, b: Register, mut c: Register) -> Register {
             use std::arch::aarch64::*;
             let k = $k;
             for i in 0..16 / k.bytes() {
@@ -291,11 +292,7 @@ macro_rules! neon_fused {
                 let x = std::ptr::read_unaligned(a.0.as_ptr().cast());
                 let y = std::ptr::read_unaligned(b.0.as_ptr().cast());
                 let z = std::ptr::read_unaligned(c.0.as_ptr().cast());
-                let value = if matches!(op, O::nmuladd | O::nmulsub) {
-                    $sub(z, x, y)
-                } else {
-                    $add(z, x, y)
-                };
+                let value = if SUB { $sub(z, x, y) } else { $add(z, x, y) };
                 std::ptr::write_unaligned(result.0.as_mut_ptr().cast(), value);
             }
             result
@@ -328,10 +325,12 @@ impl Target {
         #[cfg(target_arch = "aarch64")]
         // SAFETY: baseline NEON supports fused multiply and add.
         unsafe {
-            if k == F32 {
-                fma32(op, a, b, c)
-            } else {
-                fma64(op, a, b, c)
+            match (k, matches!(op, O::nmuladd | O::nmulsub)) {
+                (F32, true) => fma32::<true>(op, a, b, c),
+                (F32, false) => fma32::<false>(op, a, b, c),
+                (F64, true) => fma64::<true>(op, a, b, c),
+                (F64, false) => fma64::<false>(op, a, b, c),
+                _ => unreachable!("floating-point intrinsic"),
             }
         }
         #[cfg(not(target_arch = "aarch64"))]
