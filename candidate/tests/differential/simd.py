@@ -39,6 +39,31 @@ def snapshot(t, v):
     return v
 
 
+def nan_cases(t, k, fn):
+    """Track which operand survives a tie, including horizontal sums."""
+    w = k[1:]
+    n = getattr(t, "nlanes_" + k)
+    load = getattr(t, "load_u" + w)
+    cast = getattr(t, f"reinterpret_{k}_u{w}")
+    one = 0x3F800000 if w == "32" else 0x3FF0000000000000
+    nan = 0x7FC00000 if w == "32" else 0x7FF8000000000000
+    numbers = cast(load([one] * n))
+    nans = [cast(load([nan + i] * n)) for i in range(1, 4)]
+    for op in ("muladd", "mulsub", "nmuladd", "nmulsub", "muladdsub"):
+        for mask in range(1, 8):
+            fn(op, *(v if mask & (1 << i) else numbers for i, v in enumerate(nans)))
+    for op in ("add", "sub", "mul", "div", "max", "min", "maxn", "minn", "maxp", "minp"):
+        fn(op, nans[0], nans[1])
+    vector = cast(load([nan + i + 1 for i in range(n)]))
+    for op in ("max", "min", "maxn", "minn", "maxp", "minp"):
+        fn("reduce_" + op, vector)
+    for i in range(n):
+        for j in range(i):
+            lanes = [one] * n
+            lanes[i], lanes[j] = nan + i + 1, nan + j + 1
+            fn("sum", cast(load(lanes)))
+
+
 def exercise(_simd, name, t, out, iteration):
     rng = random.Random(31 + iteration)
     seen = set()
@@ -143,6 +168,8 @@ def exercise(_simd, name, t, out, iteration):
                 for op in ("shl", "shr", "shli", "shri"):
                     fn(op, a, rng.randrange(1, w))
         else:
+            if iteration == 2:
+                nan_cases(t, k, fn)
             fn("div", a, c)
             for op in ("muladd", "mulsub", "nmuladd", "nmulsub", "muladdsub"):
                 fn(op, a, c, d)

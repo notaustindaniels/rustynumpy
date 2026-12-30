@@ -81,6 +81,23 @@ mod x86 {
     }
 }
 
+// Use the alternating instruction when available. Lowering a scalar
+// subtraction to an addition with a sign flip changes the sign of a
+// NaN in the second operand.
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "sse3")]
+fn addsub(k: Kind, a: Register, b: Register) -> Register {
+    use std::arch::x86_64::*;
+    // SAFETY: each input and the result hold a 16-byte SSE register.
+    unsafe {
+        match k {
+            F32 => binary!(a, b, _mm_addsub_ps),
+            F64 => binary!(a, b, _mm_addsub_pd),
+            _ => unreachable!("floating-point intrinsic"),
+        }
+    }
+}
+
 // Keep the four implementations side by side, with the compiler checking
 // the signatures of the corresponding platform intrinsics.
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
@@ -148,8 +165,34 @@ arithmetic! {
     (O::subs, S16) => [_mm_subs_epi16, _mm256_subs_epi16, _mm512_subs_epi16, vqsubq_s16],
 }
 
+#[cfg(target_arch = "x86_64")]
+impl Register {
+    // LLVM may commute an add or multiply, including the multiply in
+    // FMA. Keep the wheel's choice of payload when both operands are
+    // NaNs. The hardware still performs the operation to set its flags.
+    fn prefer_nan(mut self, k: Kind, width: usize, first: Self) -> Self {
+        for i in 0..width / k.bytes() {
+            let bits = first.get(k, i);
+            if k.nan(bits) {
+                self.set(k, i, bits | k.quiet_bit());
+            }
+        }
+        self
+    }
+}
+
 impl Target {
     pub(super) fn arithmetic(&self, op: O, k: Kind, a: Register, b: Register) -> Register {
+        let result = self.binary(op, k, a, b);
+        #[cfg(target_arch = "x86_64")]
+        if k.is_float() && matches!(op, O::add | O::mul) {
+            let first = if cfg!(target_os = "linux") { b } else { a };
+            return result.prefer_nan(k, self.width, first);
+        }
+        result
+    }
+
+    fn binary(&self, op: O, k: Kind, a: Register, b: Register) -> Register {
         #[cfg(target_arch = "x86_64")]
         // SAFETY: SSE2 is baseline on x86-64. import() exposes the
         // wider targets only after the CPU and OS feature checks.
@@ -292,6 +335,10 @@ macro_rules! neon_fused {
                 let x = std::ptr::read_unaligned(a.0.as_ptr().cast());
                 let y = std::ptr::read_unaligned(b.0.as_ptr().cast());
                 let z = std::ptr::read_unaligned(c.0.as_ptr().cast());
+                // The Linux and Apple wheels use opposite orders for
+                // the multiplicands. FMLS flips the sign of the first
+                // one, which matters even for a single NaN.
+                let (x, y) = if cfg!(target_os = "linux") { (y, x) } else { (x, y) };
                 let value = if SUB { $sub(z, x, y) } else { $add(z, x, y) };
                 std::ptr::write_unaligned(result.0.as_mut_ptr().cast(), value);
             }
@@ -315,12 +362,15 @@ impl Target {
     ) -> Register {
         #[cfg(target_arch = "x86_64")]
         // SAFETY: the wide targets require FMA3 and AVX-512F respectively.
-        unsafe {
-            match self.width {
-                32 => return fma256(op, k, a, b, c),
-                64 => return fma512(op, k, a, b, c),
-                _ => {}
-            }
+        if self.width > 16 {
+            let value = unsafe {
+                match self.width {
+                    32 => fma256(op, k, a, b, c),
+                    64 => fma512(op, k, a, b, c),
+                    _ => unreachable!("target width"),
+                }
+            };
+            return value.prefer_nan(k, self.width, b).prefer_nan(k, self.width, a);
         }
         #[cfg(target_arch = "aarch64")]
         // SAFETY: baseline NEON supports fused multiply and add.
@@ -342,11 +392,26 @@ impl Target {
             } else {
                 a
             };
-            let product = self.arithmetic(O::mul, k, first, b);
+            let product = self.binary(O::mul, k, first, b);
+            #[cfg(target_arch = "x86_64")]
+            let product = {
+                let operand = if cfg!(target_os = "linux") && op != O::nmulsub { b } else { first };
+                product.prefer_nan(k, self.width, operand)
+            };
             match op {
-                O::muladd => self.arithmetic(O::add, k, product, c),
-                O::mulsub | O::nmulsub => self.arithmetic(O::sub, k, product, c),
-                O::nmuladd => self.arithmetic(O::sub, k, c, product),
+                O::muladd => {
+                    let result = self.binary(O::add, k, product, c);
+                    #[cfg(target_arch = "x86_64")]
+                    let result = result.prefer_nan(k, self.width, product);
+                    result
+                }
+                O::mulsub | O::nmulsub => self.binary(O::sub, k, product, c),
+                O::nmuladd => self.binary(O::sub, k, c, product),
+                #[cfg(target_arch = "x86_64")]
+                O::muladdsub if std::arch::is_x86_feature_detected!("sse3") => {
+                    // SAFETY: SSE3 was checked above. This is the baseline width.
+                    unsafe { addsub(k, product, c) }
+                }
                 O::muladdsub => Register::from_fn(self.width, k, |i| {
                     let (x, y) = (product.get(k, i), c.get(k, i));
                     if k == F32 {

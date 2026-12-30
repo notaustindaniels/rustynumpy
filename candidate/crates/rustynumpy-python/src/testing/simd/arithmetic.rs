@@ -143,13 +143,21 @@ impl<'py> Call<'_, 'py> {
         let mut n = self.lanes();
         while n > 1 {
             n /= 2;
+            let high_first = self.target.width == 64 && match self.op {
+                O::sum => n > 1,
+                _ => n * k.bytes() >= 16,
+            };
             for i in 0..n {
+                // Preserve the reduction tree and the operand order at
+                // each node. Both are observable with distinct NaNs.
                 let (x, y) = if adjacent {
-                    (2 * i, 2 * i + 1)
-                } else if self.target.width == 64 && n * k.bytes() >= 16 {
-                    // AVX-512 folds the high half into the low one for
-                    // the first two steps. Operand order decides which
-                    // value survives an unordered comparison.
+                    if cfg!(windows) && self.target.width == 32 && n == 1 {
+                        // MSVC combines the upper AVX half with the lower one.
+                        (1, 0)
+                    } else {
+                        (2 * i, 2 * i + 1)
+                    }
+                } else if high_first {
                     (i + n, i)
                 } else {
                     (i, i + n)
@@ -171,10 +179,19 @@ impl<'py> Call<'_, 'py> {
         }
         // SSE3/AVX2 and NEON sum adjacent lanes first. The AVX-512
         // reduction starts by adding the two halves of the register.
-        let value = self.reduce(a, self.target.width != 64, |x, y| match k {
-            F32 => u64::from((f32::from_bits(x as u32) + f32::from_bits(y as u32)).to_bits()),
-            F64 => (f64::from_bits(x) + f64::from_bits(y)).to_bits(),
-            _ => x.wrapping_add(y),
+        let value = self.reduce(a, self.target.width != 64, |x, y| {
+            if k.nan(x) && k.nan(y) {
+                if k.signaling(x) || k.signaling(y) {
+                    fpstatus::raise_invalid();
+                }
+                let first = if cfg!(target_arch = "aarch64") && !k.signaling(x) && k.signaling(y) { y } else { x };
+                return first | k.quiet_bit();
+            }
+            match k {
+                F32 => u64::from((f32::from_bits(x as u32) + f32::from_bits(y as u32)).to_bits()),
+                F64 => (f64::from_bits(x) + f64::from_bits(y)).to_bits(),
+                _ => x.wrapping_add(y),
+            }
         });
         k.scalar(self.py, value)
     }
@@ -232,7 +249,17 @@ impl<'py> Call<'_, 'py> {
         };
         let a = self.read(0)?;
         if reduction {
-            k.scalar(self.py, self.reduce(a, false, choose))
+            let mut value = self.reduce(a, cfg!(target_arch = "aarch64"), choose);
+            if cfg!(target_arch = "x86_64") && k.nan(value) {
+                // The x86 NaN-propagating reductions return the canonical
+                // NaN. The all-NaN number-preferring case returns lane zero.
+                if propagate {
+                    value = if k == F32 { u64::from(f32::NAN.to_bits()) } else { f64::NAN.to_bits() };
+                } else if prefer_number {
+                    value = a.get(k, 0) | k.quiet_bit();
+                }
+            }
+            k.scalar(self.py, value)
         } else {
             let b = self.read(1)?;
             self.wrap(self.make(|i| choose(a.get(k, i), b.get(k, i))))
