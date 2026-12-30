@@ -109,9 +109,24 @@ these files so an exception on the small stack fails the test.
   also exercised conversion and write-back callbacks that clear a
   sequence. The recording command can use `--package rustynumpy`
   for the side-by-side build.
-* Next, check the optimized build on Windows and Arm, including signaling
-  NaNs. Regenerate the full-suite results. The full-suite and downstream
-  numbers below describe earlier code.
+* **Independent checks.** CI reruns `test_deep_subarray_dtype_dealloc`
+  with unhandled thread exceptions treated as errors. Other systems
+  compares the installed wheels' intrinsics and, with `previous_port`,
+  requires all passes from the live NumPy wheel. The [workflow check](https://github.com/notaustindaniels/rustynumpy/actions/runs/52728632060)
+  passed 136 tool tests, ran the reference thread test and captured
+  15,945 reference calls including signaling NaNs.
+* The [optimized Windows trial](https://github.com/notaustindaniels/rustynumpy/actions/runs/52727038264)
+  matched all upstream tests and 11 sets of 10,409 direct comparisons.
+  The earlier Clippy warnings and sign differences were gone. A separate
+  signaling NaN probe found eight differences in the 64-bit result of
+  `reduce_minp` and `reduce_maxp` when every lane was a signaling NaN.
+  The [Linux Arm trial](https://github.com/notaustindaniels/rustynumpy/actions/runs/52728264417)
+  matched all 740 upstream outcomes, 11 sets of 5,191 calls and all
+  1,752 signaling NaN checks. Clippy flagged three conversions of
+  `c_char` to `u8` because the two types are identical on Linux Arm.
+* Next, verify the signaling NaN and platform type fixes. Regenerate
+  the full-suite results. The full-suite and downstream numbers below
+  describe earlier code.
 
 ## What is done
 

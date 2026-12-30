@@ -138,6 +138,13 @@ jobs:
           python tools/numpy_tests.py compare
           python tools/numpy_tests.py compare --baseline build/reference.json.xz
           python tools/compare_ports.py references build/numpy-tests.json build/reference.json.xz
+      - name: Verify deep descriptor teardown completes in its worker thread
+        run: |
+          # Unhandled exceptions in a thread can otherwise count as a pass.
+          test_id=TestMonsterType::test_deep_subarray_dtype_dealloc
+          warning=error::pytest.PytestUnhandledThreadExceptionWarning
+          python -m pytest -q -W "$warning" --pyargs "numpy._core.tests.test_dtype::$test_id"
+          python tools/dev.py pytest -q -W "$warning" "python/rustynumpy/_core/tests/test_dtype.py::$test_id"
       - run: python tools/dev.py python tests/differential/compare.py cases
       - run: python tools/dev.py python tests/differential/objects.py
       - run: python tools/dev.py python tests/memory/run.py

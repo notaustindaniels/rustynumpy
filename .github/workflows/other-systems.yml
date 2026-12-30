@@ -62,6 +62,12 @@ jobs:
           package=$(python -P -c "import os, rustynumpy; print(os.path.dirname(rustynumpy.__file__))" | tr -d '\r')
           python tools/numpy_tests.py prepare --directory "$package"
           python tools/numpy_tests.py run --directory "$package" || { python tools/numpy_tests.py compare; exit 1; }
+      - name: Compare every SIMD intrinsic on the two installed wheels
+        if: ${{ !cancelled() }}
+        run: |
+          python -P tests/differential/simd.py record build/simd-wheel.json
+          python -P tests/differential/simd.py record build/simd-port.json --package rustynumpy
+          python -P tests/differential/simd.py compare build/simd-wheel.json build/simd-port.json
       - name: Record the NumPy wheel on this runner
         if: ${{ !cancelled() && inputs.previous_port }}
         run: |
@@ -98,6 +104,9 @@ jobs:
         if: ${{ !cancelled() && inputs.previous_port }}
         run: |
           python tools/compare_ports.py compare build/previous/build/numpy-tests.json build/numpy-tests.json build/reference.json.xz
+      - name: Require every pass from this host's NumPy wheel
+        if: ${{ !cancelled() && inputs.previous_port }}
+        run: python tools/numpy_tests.py compare --preserve-passes --baseline build/reference.json.xz --outcomes build/numpy-tests.json
 
   other-pythons:
     name: Python ${{ matrix.python }}
