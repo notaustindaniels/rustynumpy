@@ -123,9 +123,10 @@ the recordings.
 
 ### Additional checks after the Linux comparison
 
-* The full [Arm64 Linux comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52742445625)
-  found six feature checks that pass on the wheel and skip on the port.
-  The port's list of dispatchable groups is empty. The [wheel probe](https://github.com/notaustindaniels/rustynumpy/actions/runs/52742615963)
+* At `3b7838a`, the [three-host comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52745201682)
+  found six missing CPU tests on Linux Arm64 and nine on Apple Silicon.
+  The port's list of dispatchable groups was empty on both systems.
+  The [wheel probe](https://github.com/notaustindaniels/rustynumpy/actions/runs/52742615963)
   shows that both Arm wheels accept masks for half precision, dot product
   and FHM. Linux also accepts SVE. Both expose just a baseline NEON
   vector module and use baseline loops for all 477 reported signatures.
@@ -140,8 +141,28 @@ the recordings.
   [All 2,880 string cases](https://github.com/notaustindaniels/rustynumpy/actions/runs/52741913832)
   agreed, including buffered iteration, mixed lengths and resize.
 
-Fix the feature masks, flags, conditional arithmetic and argument messages.
-Rerun the complete suites on all hosts, then the installed downstream packages.
+The [x86-64 candidate](https://github.com/notaustindaniels/rustynumpy/actions/runs/52745728448)
+matched all 128,040 arithmetic results and flags, all 10,140 masks and
+the argument errors. On [Arm64](https://github.com/notaustindaniels/rustynumpy/actions/runs/52745175700)
+the same changes restored the missing CPU tests. A separate warning
+count exposed one more difference. NumPy reads the environment when
+each of the three compiled modules is first imported. Setting a mask
+after importing NumPy can still change `_simd` or `_umath_tests`.
+The [wheel checks](https://github.com/notaustindaniels/rustynumpy/actions/runs/52746179047)
+also show that disabling X86_V3 disables the X86_V4 module.
+
+The [second Arm build](https://github.com/notaustindaniels/rustynumpy/actions/runs/52746322348)
+matched all 17 environment probes, including warnings, but changed
+15 NaN signs in conditional addition. Use [distinct payloads](https://github.com/notaustindaniels/rustynumpy/actions/runs/52746930104)
+to check the precedence of quiet and signaling inputs. The compiler
+can exchange the operands of an addition in one build and keep them
+in their original order in another.
+
+Verify the expanded probes before bringing the fixes over from
+`capi/verification`. Transfer only the proposed source changes.
+Report the actual Rust dispatch choices through
+`np.lib.introspect.opt_func_info()`, which is currently empty.
+Rerun the full suites on all hosts and the installed downstream packages.
 
 ## What is done
 
