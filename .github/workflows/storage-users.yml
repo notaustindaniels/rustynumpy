@@ -1,0 +1,32 @@
+name: Review packed strings and documentation references
+on:
+  push:
+    branches: [capi/verification]
+    paths: [.github/workflows/storage-users.yml]
+permissions:
+  contents: read
+jobs:
+  check:
+    name: check-string-use-127
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+        working-directory: code
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      PYTHONUNBUFFERED: "1"
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: 933e25fdad6007e9268c2aba80d2ed069cb82626
+          persist-credentials: false
+          path: code
+      - name: Inspect reference and source
+        run: |
+          git grep -n -e 'adopt_copy(' -e 'unsafe impl.*Element.*VString' -- 'crates/*/src/*.rs' 'crates/*/src/**/*.rs'
+          git grep -n -i -e 'simd.*missing' -e 'no simd' -e '_simd.*empty' -e 'simd.*omit' -e 'without simd' -e '49,323' -- '*.md' 'tools/*.py' 'crates/*/src/*.rs' || true
+          git grep -n -E 'vstring::(load|store|clear|duplicate)\(' -- 'crates/*/src/*.rs' 'crates/*/src/**/*.rs' | head -80
