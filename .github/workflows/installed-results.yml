@@ -1,0 +1,115 @@
+name: Check all installed test IDs and status counts
+on:
+  push:
+    branches: [capi/verification]
+    paths: [.github/workflows/installed-results.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  check:
+    name: installed-ids-133
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+        working-directory: code
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      PYTHONUNBUFFERED: "1"
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: 851ce340c7d712d1559eb40fcefce3be53ee3a13
+          persist-credentials: false
+          path: code
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Retrieve both isolated reports for each consumer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 52767927330 --repo "$GITHUB_REPOSITORY" -p "installed-*" -D build/check
+      - name: Compare every pass, skip, expected failure, unexpected pass and shared failure
+        run: |
+          PYTHONPATH=tools python - <<'PY'
+          from pathlib import Path
+          import collections,json,sys
+          from downstream_tests import differences
+          import ast,math
+          total=collections.Counter()
+          actual=collections.Counter()
+          delta=lost=aliases=0
+          folders=sorted(Path("build/check").glob("installed-*"))
+          print("GROUPS",len(folders))
+          expected = {"installed-"+h+"-"+s for h in ("macos-latest","ubuntu-24.04","ubuntu-24.04-arm") for s in ("matplotlib","pandas","scipy")}
+          if "installed-*"=="installed-*":
+              assert expected=={p.name for p in folders},expected^{p.name for p in folders}
+          for folder in folders:
+              assert (folder/"reference.txt").read_bytes()==(folder/"port.txt").read_bytes()
+              a,b = (json.loads(next((folder/side).glob("*.all.json")).read_text()) for side in ("reference","port"))
+              assert a["environment"]==b["environment"] and a["targets"]==b["targets"]
+              assert a["numpy_sha256"]!=b["numpy_sha256"]
+              assert a["numpy_record"] and not b.get("numpy_record")
+              for side,doc in zip(("reference","port"),(a,b)):
+                  assert doc["implementation"]==side and doc["attempts"]==1
+                  assert len(doc["tests"])>0
+                  log=next(p for p in [folder/(side+".log")] if p.is_file())
+                  prefix="Installed "+side+" "+doc['group'].split('.')[0]+" "
+                  last=[s[len(prefix):] for s in log.read_text(errors="replace").splitlines() if s.startswith(prefix)]
+                  expected=collections.Counter(v[0] for v in doc["tests"].values())
+                  assert len(last)==1 and ast.literal_eval(last[0])==expected,(folder,side,last[:1],expected)
+                  assert doc["environment"]["isolated"] and doc["environment"]["mode"]=="installed"
+              ca,cb = (collections.Counter(v[0] for v in r["tests"].values()) for r in (a,b))
+              assert ca and cb
+              assert not ({"crashed","timeout","error"} & (ca.keys() | cb.keys()))
+              assert sum(ca.values())==sum(cb.values())
+              versions = dict(s.split('==',1) for s in (folder/"reference.txt").read_text().splitlines() if '==' in s)
+              print("ENV",folder.name,a["environment"]["python"].split()[0],a['environment']['platform'])
+              suite=folder.name.rsplit('-',1)[1]
+              assert versions["numpy"]=="2.5.3",versions["numpy"]
+              assert versions[suite]=={"scipy":"1.18.1","pandas":"3.1.2","matplotlib":"3.11.2"}[suite],(suite,versions[suite])
+              total.update(ca)
+              actual.update(cb)
+              changes=list(differences(a["tests"],b["tests"],a.get("float_parameters"),b.get("float_parameters")))
+              assert changes==json.loads((folder/"differences.json").read_text())
+              # Reconstruct the set of changed outcomes directly from the raw IDs.
+              arows,brows=a["tests"],b["tests"]
+              missing=arows.keys()-brows.keys()
+              extra=brows.keys()-arows.keys()
+              aliases_here=[v for v in changes if "port_id" in v]
+              assert {v["id"] for v in aliases_here}==missing
+              assert {v["port_id"] for v in aliases_here}==extra
+              assert len(missing)==len(extra)==len(aliases_here)
+              for v in aliases_here:
+                  s,t=v["id"],v["port_id"]
+                  assert arows[s][0]==brows[t][0]=="passed"
+                  x,y=a["float_parameters"][s],b["float_parameters"][t]
+                  assert x[:-1]==y[:-1] and x[-1]!=y[-1]
+                  aa,bb=float.fromhex(x[-1]),float.fromhex(y[-1])
+                  assert aa!=bb and math.nextafter(aa,bb)==bb
+              raw={(i,arows[i][0],brows[i][0]) for i in arows.keys() & brows.keys() if arows[i][0]!=brows[i][0]}
+              assert raw=={(v["id"],v["reference"],v["port"]) for v in changes if "port_id" not in v}
+              print("AUDIT",folder.name,len(arows),len(brows),len(raw),len(missing),a["environment"]["test_modules"],a["numpy_sha256"],b["numpy_sha256"])
+              changed=[v for v in changes if v["reference"]!=v["port"]]
+              delta+=len(changed)
+              aliases+=len(changes)-len(changed)
+              lost+=sum(v["lost_pass"] for v in changed)
+              for name,(outcome,message) in a["tests"].items():
+                  if outcome=="failed":
+                      print("FAILURE",folder.name,name,str(message)[:155].replace(chr(10)," "))
+                  if ("signal" in name or "origin" in name or "correlate1d" in name) and outcome in ("xpassed","xfailed") and "macos" in folder.name:
+                      print("EXPECTED",folder.name,name,outcome,b["tests"].get(name,["missing"])[0])
+              print("STATS",folder.name,json.dumps([sum(ca.values()),dict(ca),dict(cb),len(changed),len(changes)-len(changed)]))
+              print("VERSIONS",folder.name,*[v for v in (folder/"reference.txt").read_text().splitlines() if v.lower().split('==')[0] in ('numpy','scipy','matplotlib','pandas','pytest')])
+              for v in changes[:10]:
+                  if "port_id" in v:
+                      print("IDALIAS",folder.name,v["reference"],v["port"],v["id"],v["port_id"],v.get("parameter_hex"))
+              for v in changed[:10]:print("CHANGE",folder.name,v["reference"],v["port"],v["id"])
+          print("SUMMARY",sum(total.values()),dict(total),sum(actual.values()),dict(actual),delta,lost,aliases)
+          assert folders and total and actual and not delta
+          PY
