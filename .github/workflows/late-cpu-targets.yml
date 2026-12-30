@@ -1,0 +1,45 @@
+name: Verify module masks and introspection on NumPy 2.5.3
+on:
+  push:
+    branches: [capi/verification]
+    paths: [.github/workflows/late-cpu-targets.yml]
+permissions:
+  contents: read
+jobs:
+  probe:
+    name: "import-ref-130 ${{ matrix.runner }}"
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: ["ubuntu-24.04-arm","macos-latest","windows-latest","ubuntu-24.04"]
+    timeout-minutes: 8
+    defaults:
+      run:
+        shell: bash
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: "python -m pip install --only-binary=:all: numpy==2.5.3"
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            checks
+      - name: Check the NumPy wheel in isolation
+        run: |
+          python -P checks/simd.py record test.json
+          python -I - <<'PY'
+          import numpy as np
+          from numpy._core import _multiarray_umath as m
+          import json
+          z=json.load(open('test.json'))
+          print('DISPATCH',m.__cpu_dispatch__)
+          print('IMPORTED',z['imports'])
+          print('TARGETS',dict((k,bool(v)) for k,v in z['targets'].items()))
+          assert z['imports'][2][-1]==2
+          PY
