@@ -66,8 +66,12 @@ differences and cases where results depend on the platform.
   is always 251, like on other processors, and 2147483647.
 * **Which NaN** the result is if two operands are NaN: their signs and spare bits, which
   `np.signbit` shows, may be those of the other operand.
-* **Linear algebra agrees up to rounding.** The order of the additions is not always that of
-  the BLAS library used by the NumPy wheel, where it also depends on the processor.
+* **LAPACK error handling.** On both [Linux x86-64 runners](https://github.com/notaustindaniels/rustynumpy/actions/runs/52738200708),
+  the NumPy wheel skipped `test_xerbla_override` because its error handler
+  was not linked in. The Rust wrapper raised the expected `ValueError`
+  for an invalid fifth argument to `dorgqr` and the test passed.
+* **Linear algebra.** The order of additions can differ from that of the
+  BLAS library used by the NumPy wheel, where it also depends on the processor.
   On Apple Silicon, double-precision dot products and small matrix-vector products
   use Accelerate's order, including the alignment of contiguous dot inputs.
   The Rust loops for [small complex products](DOWNSTREAM.md#scipy-hermitian-eigenvectors-on-apple-silicon)

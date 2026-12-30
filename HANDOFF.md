@@ -118,8 +118,9 @@ layout checks with both memory allocators. The [138 tool tests](https://github.c
 cover the comparison code, including the new SIMD target table.
 
 Both Linux builds now [retain every NumPy 2.5.3 pass](#what-is-done).
-Next, check the recorded calls and the other systems and downstream
-suites. The older runs below give the baselines.
+The [strict replay](docs/REPLAY.md#current-replay) still differs from
+the recordings. Next, verify the complete NumPy suites on the other
+systems and rerun the installed downstream packages.
 
 ## What is done
 
@@ -286,15 +287,19 @@ also ran C and Cython code on all four platforms and f2py on the
 three Unix platforms with CPython 3.13. An [independent check](https://github.com/notaustindaniels/rustynumpy/actions/runs/52540842642)
 verified the package hashes, installed files and native results.
 
-**Recorded calls.** At `dff30919` all 147 drivers finished for
-both implementations on an [AMD EPYC 9V45](https://github.com/notaustindaniels/rustynumpy/actions/runs/52540427678)
-with AVX-512. All 855,978 records had outputs. The [strict replay](docs/REPLAY.md#current-replay)
-failed on 5,976 ordinary calls and 6,305 kernel rows for the port.
-The NumPy 2.5.3 wheel differed on 243 calls and 16 kernel rows.
-The [independent check](https://github.com/notaustindaniels/rustynumpy/actions/runs/52542848297)
-recomputed both reports. [Comparing all outputs](https://github.com/notaustindaniels/rustynumpy/actions/runs/52542788504)
-against the previous Intel run showed no change in the port.
-The wheel's 16 changed kernel records were all in LAPACK.
+**Recorded calls.** All 147 drivers ran on the port and on the
+NumPy 2.5.3 wheel [on one Intel Xeon 6975P-C](https://github.com/notaustindaniels/rustynumpy/actions/runs/52738211620).
+The [strict replay](docs/REPLAY.md#current-replay) found differences
+in 5,976 ordinary calls and 6,305 kernel results on the port. On this
+CPU NumPy differed from the recordings in 243 ordinary calls. Keep
+the byte-level checks separate from the NumPy pass counts.
+The [comparison of all 310 files](https://github.com/notaustindaniels/rustynumpy/actions/runs/52740619624)
+found 12,038 differences against the live wheel. The port still differed
+from the recordings on 12,281 of 855,978 inputs, the same set as before.
+The only change to matched port results was the [size of buffered iterator
+state](https://github.com/notaustindaniels/rustynumpy/actions/runs/52741380627)
+in 615 debug transcripts. It grew from 528 to 560 bytes. Keep the actual
+sizes in the comparison.
 
 **Rust library.** It has 444 of the 498 public names of NumPy's main module, and all of `fft`, `random`, `strings` and
 `emath`. `tools/rust_names.py` lists what is missing. Most of that only makes sense in Python.

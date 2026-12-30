@@ -77,7 +77,38 @@ differences are never subtracted from the counts.
 
 ## Current replay
 
-On the [latest run](https://github.com/notaustindaniels/rustynumpy/actions/runs/52540427678),
+The [Linux x86-64 run](https://github.com/notaustindaniels/rustynumpy/actions/runs/52738211620)
+used [`3b7838a`](https://github.com/notaustindaniels/rustynumpy/tree/3b7838a)
+and the NumPy 2.5.3 wheel on one Intel Xeon 6975P-C with AVX-512.
+All 147 drivers finished on each implementation. All 713,945 ordinary
+inputs were present and both produced all 142,033 kernel records.
+The strict comparison still failed on both builds. Of the 855,978
+recordings, 12,281 differed on the port and 243 on NumPy.
+
+| Implementation | Equal calls | Different calls | Equal kernels | Different kernels | Extra regular outputs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| rustynumpy | 707,969 | 5,976 | 135,728 | 6,305 | 3,059 |
+| NumPy 2.5.3 | 713,702 | 243 | 142,033 | 0 | 662 |
+
+An [independent check](https://github.com/notaustindaniels/rustynumpy/actions/runs/52740619624)
+read all 310 files and compared the same inputs on the port, the wheel
+and the earlier port. Against the live NumPy wheel, the port differed
+on 5,733 ordinary calls and 6,305 kernel results. The 243 other ordinary
+differences from the recordings occurred identically on both builds.
+
+Compared with `dff30919`, all kernel records were identical and 615
+ordinary results changed. Each already differed from the recordings.
+A [byte comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52741380627)
+traced every change to `BufferData SizeOf` in the output of
+`nditer.debug_print()`. It grew from 528 to 560 bytes in 345 random
+iterator sessions and 270 flag sessions. Each buffer can now keep a
+binding to a string arena. The [diagnostic](../crates/rustynumpy-core/src/nditer/debug.rs)
+reports the actual Rust structure size. The strict counts include
+these differences.
+
+### Before the dtype and SIMD changes
+
+On the [earlier AMD run](https://github.com/notaustindaniels/rustynumpy/actions/runs/52540427678),
 [`dff30919`](https://github.com/notaustindaniels/rustynumpy/tree/dff30919)
 and NumPy 2.5.3 ran all 147 drivers on an AMD EPYC 9V45 with
 AVX-512. Both reproduced all 713,945 ordinary inputs and produced
