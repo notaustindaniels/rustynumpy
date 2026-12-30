@@ -1,0 +1,91 @@
+name: Reproduce the compatibility report and verify its counts and links
+on:
+  push:
+    branches: [capi/verification]
+    paths: [.github/workflows/parity-docs.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  check:
+    name: docs-verify-127
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+        working-directory: code
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      PYTHONUNBUFFERED: "1"
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: 8bd6c2e8d443b7a0ac13f977f1ce6f0be010bea9
+          persist-credentials: false
+          path: code
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Check that only documentation changed after the full comparison
+        run: |
+          git fetch --no-tags --depth=1 origin 3b7838aaffc83d5cf54f1595e87039e27fcf9527
+          git diff --check 3b7838aaffc83d5cf54f1595e87039e27fcf9527 HEAD
+          git diff --name-only 3b7838aaffc83d5cf54f1595e87039e27fcf9527 HEAD
+          git diff --quiet 3b7838aaffc83d5cf54f1595e87039e27fcf9527 HEAD -- . ':!*.md'
+      - name: Rebuild the report from CI at the tested commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p build
+          gh run download 52734901825 --repo "$GITHUB_REPOSITORY" -D build -n numpy-reference -n numpy-outcomes -n native-suite
+          python tools/numpy_tests.py report --baseline build/numpy-reference/reference.json.xz --outcomes build/numpy-outcomes/numpy-tests.json --write build/fresh.md
+          diff -u docs/COMPATIBILITY.md build/fresh.md
+      - name: Verify the counts, CPU differences and local documentation links
+        run: |
+          PYTHONPATH=tools python - <<'PY'
+          from pathlib import Path
+          from collections import Counter
+          import re
+          from urllib.parse import unquote
+          from numpy_tests import Results, outcomes_by_file
+          readme,handoff=(Path(p).read_text() for p in ["README.md","HANDOFF.md"])
+          pairs=[]
+          for home, a,b in [("side","reference.json.xz","numpy-tests.json"),("native","native-reference.json.xz","native-outcomes.json")]:
+              ref,port=[Results.load(next(Path("build").rglob(k))) for k in (a,b)]
+              assert ref.about["simd targets"]==port.about["simd targets"]
+              assert len(ref.files)==len(port.files)==179
+              counts=Counter(v.kind for tests in ref.files.values() for v in tests.values())
+              ident={(p,k) for r in (ref,port) for p,tests in r.files.items() for k in tests}
+              changes=[(p,k,ref.outcome(p,k).kind,port.outcome(p,k).kind) for p,k in ident if ref.outcome(p,k).kind!=port.outcome(p,k).kind]
+              assert changes==[("linalg/tests/test_linalg.py","test_xerbla_override","skipped","passed")],changes[:4]
+              assert ref.outcome(*changes[0][:2]).message=="Numpy xerbla not linked in."
+              assert counts['xpassed']==2
+              mark=f"{counts['passed']:,} of {counts['passed']:,}"
+              assert mark in readme and mark in handoff
+              d={name:sum(x.kind=="passed" for x in tests.values()) for name,tests in ref.files.items()}
+              assert sum(v for k,v in d.items() if k.startswith('f2py/'))==971
+              pairs.append(d)
+              print("COUNTS",home,mark,len(ident),"changes",changes)
+          diffs={k:pairs[0][k]-pairs[1][k] for k in pairs[0] if pairs[0][k]!=pairs[1][k]}
+          print("HOSTS",diffs)
+          assert diffs=={"_core/tests/test_simd.py":704,"_core/tests/test_cpu_features.py":1}
+          import subprocess
+          n=0
+          for filename in subprocess.check_output(['git','diff','--name-only','3b7838aaffc83d5cf54f1595e87039e27fcf9527','HEAD'],text=True).splitlines():
+              path=Path(filename)
+              if path.suffix!=".md": continue
+              for target in re.findall(r'\]\(([^) \n]+)\)',path.read_text()):
+                  if '://' in target or target.startswith(('mailto:','file:')):continue
+                  name,sep,anchor=target.partition('#')
+                  dest=path.parent/unquote(name) if name else path
+                  assert dest.exists(),(path,target)
+                  if anchor and dest.suffix=='.md':
+                      titles=re.findall(r'^#+ +(.*)$',dest.read_text(),flags=re.M)
+                      slugs=[re.sub(r'[^\w\- ]','',s.lower()).replace(' ','-') for s in titles]
+                      assert anchor in slugs or f'id="{anchor}"' in dest.read_text(),(path,target)
+                  n+=1
+          print("LINKS",n,"relative links checked")
+          PY
