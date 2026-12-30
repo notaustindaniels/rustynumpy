@@ -76,7 +76,11 @@ these files so an exception on the small stack fails the test.
   one. The Linux check also matched 15,246 direct calls including return
   values, vector bits, stored lanes and floating-point status flags.
   The first Apple Silicon run found eight direct-call differences in
-  fused arithmetic and conversion. Verify the NEON changes there next.
+  fused arithmetic and conversion. Keep the NEON operations for distinct
+  widths and signs separate. Executing an unused arithmetic operation can
+  still set an exception flag. The [repeat on Apple Silicon](https://github.com/notaustindaniels/rustynumpy/actions/runs/52723184037)
+  matched 5,082 calls, all 740 upstream outcomes, NaN signs and reduction
+  order after the fixes. Clippy also passed.
   Repeat the direct comparisons with
   [tests/differential/simd.py](tests/differential/simd.py). The script records
   all 807 operations in each of six input sets per target. It checks lane
@@ -89,7 +93,7 @@ these files so an exception on the small stack fails the test.
   from the comparison. CI also runs the intrinsic comparison against
   the installed wheel. The optional full run of the build named `numpy`
   now checks both the live and the stored pass lists.
-* Next, verify the Apple Silicon changes and regenerate the per-file
+* Next, check Windows target selection and regenerate the per-file
   NumPy comparison. The full-suite and downstream numbers below describe
   earlier code.
 
