@@ -1,0 +1,164 @@
+name: Verify the installed SIMD modules and CPU reports
+on:
+  push:
+    branches: [capi/verification]
+    paths: [.github/workflows/check-installed-vectors.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  check-packages:
+    name: wheels-test-133 bundle
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52761762569
+          name: rustynumpy-0.1.0
+          path: contents
+      - name: Verify package checksums and file counts
+        working-directory: contents
+        run: |
+          sha256sum -c SHA256SUMS
+          python3 -I - <<'PY'
+          from pathlib import Path
+          items={p for d in ("python","crates") for p in Path(d).glob("*")}
+          assert items=={Path(z.split()[1]) for z in Path('SHA256SUMS').read_text().splitlines()}
+          assert sum(p.name.endswith(".whl") for p in items)==12
+          assert sum(p.name.endswith(".tar.gz") for p in items)==1
+          assert sum(p.name.endswith(".crate") for p in items)==10
+          print("VERIFIED",len(items),"package checksums")
+          PY
+  installed:
+    name: wheels-test-133 ${{ matrix.os }} ${{ matrix.py.abi }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        os: ["ubuntu-24.04","ubuntu-24.04-arm","macos-latest","windows-latest"]
+        py:
+          - { version: '3.12', abi: cp312 }
+          - { version: '3.13', abi: cp313 }
+          - { version: '3.14', abi: cp314 }
+    timeout-minutes: 12
+    defaults:
+      run:
+        shell: bash
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 95a7f3509f082b484fd7fe8c906f91a93b77a6ad
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: ${{ matrix.py.version }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          github-token: ${{ github.token }}
+          run-id: 52761762569
+          name: python-${{ matrix.os }}-${{ matrix.py.abi }}
+          path: artifact
+      - name: Import the package with no NumPy wheel
+        run: |
+          python -m pip install --no-index --no-deps artifact/*.whl
+          python -I tools/check_install.py 0.1.0
+      - name: Compare every SIMD intrinsic and its floating point flags
+        run: |
+          python -m pip install --only-binary=:all: numpy==2.5.3
+          python -I tests/differential/simd.py record wheel.json
+          python -I tests/differential/simd.py record port.json --package rustynumpy
+          python -I tests/differential/simd.py compare wheel.json port.json
+      - name: Check signature filters and hardware masks
+        run: |
+          python -I - <<'PY'
+          from pathlib import Path
+          import os, platform, subprocess, sys
+          import rustynumpy as np
+          assert hasattr(np, "__rustynumpy_version__")
+          from rustynumpy._core import _multiarray_umath as m
+          from rustynumpy._core import _simd
+          print("WIDTHS", {k: t.simd if t is not None else None for k,t in _simd.targets.items()})
+          print('REPORT_ARCH',np.dtype('g').itemsize,m.__cpu_baseline__,m.__cpu_dispatch__)
+          rows=np.lib.introspect.opt_func_info()
+          import json
+          print('REPORT_ROWS',json.dumps({f:sorted(v) for f,v in sorted(rows.items())},separators=(',',':')))
+          commands = """
+          import sys
+          sys.path.insert(0,"tests/differential")
+          import simd
+          import rustynumpy as np
+          from rustynumpy._core import _multiarray_umath as m
+          simd.check_dispatch(np)
+          table=np.lib.introspect.opt_func_info()
+          for name,ds in table.items():
+              u=getattr(m,name)
+              assert all(sig in [row.replace('->','') for row in u.types] for sig in ds),name
+          baseline='baseline('+' '.join(m.__cpu_baseline__)+')'
+          features=m.__cpu_features__
+          v3=features['X86_V3']
+          v4=v3 and features['X86_V4']
+          check={
+              ('add','ddd'):'X86_V3' if v3 else baseline,
+              ('multiply','FFF'):'X86_V3' if v3 else baseline,
+              ('exp','dd'):'X86_V4' if v4 else baseline,
+              ('maximum','iii'):'X86_V4' if v4 else 'X86_V3' if v3 else baseline,
+              ('greater','dd?'):'X86_V4' if v4 else 'X86_V3' if v3 else baseline,
+          }
+          for (f,t),name in check.items(): assert table[f][t]['current']==name,(f,t,table[f][t],name)
+          assert 'OOO' not in table['add']
+          assert np.lib.introspect.opt_func_info('^add$', '^complex64$')['add']['FFF']==table['add']['FFF']
+          # Metadata writes should not change another signature or a real operation.
+          table['add']['ddd']['current']='user edit'
+          assert table['add']['fff']['current']!='user edit'
+          assert np.array_equal(np.add([1.,2.], [3.,4.]), [4.,6.])
+          print('INFO',len(table),sum(map(len,table.values())),check)
+          """
+          for mask in ["",*m.__cpu_dispatch__,",".join(m.__cpu_dispatch__)]:
+              print('LIMIT',mask)
+              subprocess.run([sys.executable,'-I','-c',commands],env=dict(os.environ,NPY_DISABLE_CPU_FEATURES=mask),check=True)
+          PY
+      - name: Run the dtype and SIMD files from each installed package
+        if: ${{ !cancelled() }}
+        run: |
+          python -m pip install pytest hypothesis certifi
+          SSL_CERT_FILE=$(python -I -m certifi | tr -d '\r')
+          export SSL_CERT_FILE
+          package=$(python -I -c 'from pathlib import Path; import rustynumpy; print(Path(rustynumpy.__file__).parent.as_posix())' | tr -d '\r')
+          python tools/numpy_tests.py prepare --directory "$package"
+          python -I - <<'PY'
+          import subprocess,sys,importlib.util,pathlib,xml.etree.ElementTree as et
+          from collections import Counter
+          files=["test_simd","test_simd_module","test_dtype","test_stringdtype","test_cpu_features","test_cpu_dispatcher"]
+          def test(pkg):
+              root=pathlib.Path(importlib.util.find_spec(pkg).origin).parent
+              path=pathlib.Path(pkg+".xml")
+              tests=[str(root/"_core/tests"/(s+".py")) for s in files]
+              cmd=[sys.executable,"-I","-m","pytest","-q","--tb=short","-W","error::pytest.PytestUnhandledThreadExceptionWarning","--rootdir="+str(root),"--junitxml="+str(path),*tests]
+              subprocess.run(cmd,check=True)
+              records=list(et.parse(path).iter("testcase"))
+              def status(x):
+                  if not len(x): return "passed"
+                  elem=next(iter(x))
+                  if elem.tag=='skipped' and 'xfail' in elem.get('type','').lower(): return "xfailed"
+                  return elem.tag
+              outcomes={(x.attrib["classname"],x.attrib["name"]):status(x) for x in records}
+              for f in files:
+                  group=Counter(v for (name,case),v in outcomes.items() if f in name.split("."))
+                  print("FILE",pkg,f,dict(group))
+                  assert group,(f,group)
+              assert len(outcomes)==len(records)>4800
+              print("CASES",pkg,len(records),dict(Counter(outcomes.values())))
+              return outcomes
+          a,b=test("numpy"),test("rustynumpy")
+          assert a.keys()==b.keys(),list(a.keys()^b.keys())[:6]
+          changes=[(k,a[k],b[k]) for k in a if a[k]!=b[k]]
+          print("CHANGES",len(changes),changes[:7])
+          assert all("test_cpu_features" in k[0] and before=="skipped" and after=="passed" for k,before,after in changes)
+          print("VERIFIED",sum(v=="passed" for v in a.values()),"wheel passes retained")
+          PY
