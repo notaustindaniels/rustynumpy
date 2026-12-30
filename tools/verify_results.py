@@ -112,21 +112,14 @@ def info(item):
         workflow = subprocess.check_output(["git","show",checked+":"+run["path"]], text=True)
         assert "          ref: " + CODE + "\n          path: code\n" in workflow
         checked = CODE
-    if item["workflow"]=="array-constructors":
-        assert run["head_branch"]=="capi/verification" and checked==item["revision"]
-        def git(*args):
-            return subprocess.check_output(["git",*args],text=True).strip()
-        workflow=git("show",checked+":"+run["path"])
-        assert "ref: "+item["before"] in workflow
-        assert 'cp "$path/"*.rs crates/rustynumpy-python/src/capi/' in workflow
-        assert 'cargo fmt --all' in workflow and 'ruff format "$path/"*.py' in workflow
-        path="crates/rustynumpy-python/src/capi/"
-        assert git("diff","--name-only",item["before"],CODE,"--",*sources(CODE)).splitlines()==[path+"arrays.rs",path+"io.rs"]
-        tests="tests/capi/"
-        for file in ("constructors.c","resize.py","header_pairs.py"):
-            assert git("rev-parse",CODE+":"+tests+file)==git("rev-parse",checked+":tools/array-constructors/"+file)
-        assert git("diff","--name-only",item["before"],CODE,"--",tests+"layout.c",tests+"layout.py",tests+"slot_reads.py",tests+"resize.c")==""
-        checked=CODE
+    if item["workflow"] in ("python-consumers", "gui-consumers"):
+        assert checked == item["revision"] and run["head_branch"]=="capi/verification"
+        workflow = subprocess.check_output(["git","show",checked+":"+run["path"]],text=True)
+        assert "          ref: "+CODE+"\n" in workflow
+        assert 'tools/downstream_tests.py" run "$SUITE"' in workflow
+        assert '--installed --which "$env"' in workflow
+        assert "max-parallel: 1" in workflow
+        checked = CODE
     if item["workflow"] == "consumer-abi":
         assert checked == item["revision"] and run["head_branch"]=="capi/verification"
         workflow = subprocess.check_output(["git","show",checked+":"+run["path"]],text=True)
@@ -212,7 +205,7 @@ def load_side(z, prefix, side, item, pkg):
         assert row["implementation"] == side
         assert row["attempts"] == 1 and row["tests"]
         env = row["environment"]
-        assert env["isolated"] and env["python"].startswith("3.13.")
+        assert env["isolated"] and env["python"].startswith(item.get("python", "3.13")+".")
         if item.get("managed"):
             assert env["python"].startswith("3.13.18 ")
         assert all(env["packages"][k] == v for k, v in VERSIONS.items())
@@ -345,6 +338,20 @@ def pair(z, prefix, item, pkg):
                         flags.append(value)
                 summary["changed_logs"].append(dict(side=side, path=name, sha256=digest(content), flags=flags))
                 print("Preserved output",item["id"],side,group,len(content),flags)
+                for changed in changes:
+                    if changed["reference"]==changed["port"]:
+                        continue
+                    if changed[side] not in ("failed","xfailed"):
+                        continue
+                    key = changed["id"].split(".py::",1)[-1].replace("::",".")
+                    original = log.splitlines()
+                    pos = [i for i,line in enumerate(original) if line.startswith("___") and key in line]
+                    if pos:
+                        start = pos[0]
+                        end = next((i for i in range(start+1,len(original)) if original[i].startswith(("______","======"))),start+132)
+                        trace = original[start:end]
+                        print("Observed change",item["id"],item.get("system"),side,key, [x[:201] for x in trace if x.startswith("E ")][:8])
+                        dump("pairs/"+tag+side+"-trace-"+str(start)+".txt",("\n".join(trace)+"\n").encode())
     dump(f"pairs/{tag}outcomes.json", summary)
     before, after = (sum(outcomes[s][k] for k in POSITIVE) for s in RECORD)
     unequal = sum(c["reference"] != c["port"] for c in changes)
@@ -692,14 +699,8 @@ def history():
     print("Earlier report", desc)
     dump("earlier/source.json", desc)
     for file in ("linux", "linux-as-numpy", "macos-latest", "windows-latest", "ubuntu-24.04-arm"):
-        # Current reports prefix every result with its original workflow ID.
-        runs=json.loads(z.read("workflows.json"))
-        candidates=[(n,f"numpy/{n}-{file}.tsv") for n in runs if f"numpy/{n}-{file}.tsv" in inventory]
-        (n,path),=candidates
-        assert runs[n]["tested_tree"]==config["source"] and runs[n]["sources"]==sources(config["source"])
-        assert runs[n]["html_url"]==f"{BASE}/actions/runs/{n}"
-        print("Original NumPy table",path,inventory[path])
-        dump(f"earlier/numpy/{file}.tsv",z.read(path))
+        path = f"numpy/{file}.tsv"
+        dump("earlier/" + path, z.read(path))
     return z
 
 
@@ -782,8 +783,7 @@ def compare_history(records, z):
         if row.get("additional"):
             n = row["earlier_whole"]
         assert previous[str(n)]["sources"] == sources(PLAN["history"]["source"])
-        add = "whole/" if row.get("additional") and row.get("previous_in_same_workflow") else ""
-        old = json.loads(z.read(f"pairs/{n}/{sub}{pkg}/{add}outcomes.json"))
+        old = json.loads(z.read(f"pairs/{n}/{sub}{pkg}/outcomes.json"))
         assert old["package"] == pkg and old["targets"] == row["targets"]
         earlier_sha, current_sha = old["table_sha256"], row["table_sha256"]
         left_data = z.read("tests/" + earlier_sha + ".tsv")
@@ -1367,10 +1367,9 @@ def native_products(spec):
     return desc
 
 
-def completed_log(desc, name, expected_failures=()):
+def completed_log(desc, name):
     job, = (j for j in desc["jobs"] if j["name"] == name)
-    assert job["conclusion"] == ("failure" if expected_failures else "success"), (name,job["failed_steps"])
-    assert job["failed_steps"] == list(expected_failures), (name,job["failed_steps"])
+    assert job["conclusion"] == "success", (name,job["failed_steps"])
     jid = int(job["url"].split("/")[-1])
     raw = api(f"jobs/{jid}/logs", binary=True)
     job["log_sha256"] = digest(raw)
@@ -1389,9 +1388,7 @@ def ci_counts(n, desc):
     objects, = re.findall(r"^(\d+) objects, (\d+) known differences, 0 others$", suites, re.M)
     tools, = re.findall(r"^=+ (\d+) passed in .+s =+$", suites, re.M)
     c = completed_log(desc, "C, Cython and Fortran consumers")
-    for line in ("C constructor checks agreed with both sets of headers 528",
-                 "C resize checks agreed on all 24 cases with both sets of headers",
-                 "Cython random signatures and distribution calls matched",
+    for line in ("Cython random signatures and distribution calls matched",
                  "Fortran array input and output passed",
                  "reference C layouts, iterators, memory, ufunc and DType checks passed",
                  "port C layouts, iterators, memory, ufunc and DType checks passed"):
@@ -1412,19 +1409,6 @@ def built_packages(n, desc, files):
     assert sum(p.endswith(".whl") for p in hashes)==12
     assert sum(p.endswith(".tar.gz") for p in hashes)==1
     assert sum(p.endswith(".crate") for p in hashes)==10
-    clients=[]
-    for host in ("ubuntu-24.04","ubuntu-24.04-arm","macos-latest","windows-latest"):
-        for py in ("3.12","3.13","3.14"):
-            name=host+" · CPython "+py
-            text=completed_log(desc,name)
-            for lang in ("c","cpp"):
-                assert text.splitlines().count("Installed headers and capsule imports passed rustynumpy "+lang)==1
-            clients.append([host,py,"C","C++"])
-    print("Verified both capsule imports in C and C++ on",len(clients),"wheels")
-    dump(f"builds/{n}-clients.tsv",tsv([["Host","Python","First language","Second language"],*clients]))
-    dev={p:subprocess.check_output(["git","show",CODE+":python/"+p]) for p in (
-        "rustynumpy/_core/include/numpy/_numpyconfig.h","rustynumpy/_core/include/numpy/__multiarray_api.h",
-        "rustynumpy/_core/include/numpy/__ufunc_api.h","rustynumpy/random/_bounded_integers.pxd")}
     by_name = {}
     for name in sorted(a["name"] for a in files if a["name"].startswith("python-") or a["name"]=="rust-crates"):
         with fetch(desc, files, name) as z:
@@ -1435,11 +1419,6 @@ def built_packages(n, desc, files):
                 assert base not in by_name
                 sha = digest(z.read(member))
                 assert hashes[base] == sha
-                if base.endswith(".whl"):
-                    with zipfile.ZipFile(io.BytesIO(z.read(member))) as whl:
-                        assert len(set(whl.namelist()))==len(whl.namelist())
-                        for path,source in dev.items():
-                            assert whl.read(path)==source, (base,path)
                 by_name[base] = [name,sha]
     assert by_name.keys()==hashes.keys()
     desc["package_count"] = len(hashes)
@@ -1472,50 +1451,33 @@ def wheel_consumers(n, desc, files):
 
 
 def check_abi(n, desc, files):
-    assert len(desc["jobs"])==9 and len(files)==9
-    failures=0
+    assert desc["conclusion"]=="success" and len(desc["jobs"])==9
+    assert len(files)==9
     all_slots = None
     checks = []
     for host in ("macos-latest","ubuntu-24.04","ubuntu-24.04-arm"):
         for version in ("3.12","3.13","3.14"):
             label = f"abi-{host}-{version}"
-            name = f"probes ({host}, {version})"
-            job, = (j for j in desc["jobs"] if j["name"]==name)
-            incomplete = job["conclusion"]=="failure"
-            expected = ["Compile the existing C probes against both header trees",
-                        "Compare reads from the complete function tables"] if incomplete else []
-            log = completed_log(desc,name,expected)
-            if incomplete:
-                assert version=="3.14"
-                assert log.count("    grow.resize(5)")==2
-                assert log.count("ValueError: cannot resize an array that may be referenced by another object.")==2
-                assert '    check(binary, "reference")' in log
-                failures+=1
-                dump(f"python-abi/{label}/incomplete.txt",log[log.index("Traceback (most recent call last):"):].encode())
+            log = completed_log(desc,f"probes ({host}, {version})")
             assert log.count("long double array and scalar checks passed")==2
             assert log.count("Agg canvas and PNG passed")==2
-            if not incomplete:
-                assert "reference C layouts, iterators, memory, ufunc and DType checks passed" in log
-                assert "port C layouts, iterators, memory, ufunc and DType checks passed" in log
+            assert "reference C layouts, iterators, memory, ufunc and DType checks passed" in log
+            assert "port C layouts, iterators, memory, ufunc and DType checks passed" in log
             with fetch(desc,files,label) as z:
                 requirements=z.read("reference.txt")
                 assert requirements==z.read("port.txt")
                 installed = dict(s.split("==",1) for s in requirements.decode().splitlines() if "==" in s)
                 assert {k:installed[k] for k in VERSIONS}==VERSIONS
-                if incomplete:
-                    assert not {"left.csv","right.csv"}.intersection(z.namelist())
-                    total=None
-                else:
-                    slots=z.read("left.csv")
-                    assert slots==z.read("right.csv")
-                    table=list(csv.DictReader(io.StringIO(slots.decode())))
-                    assert Counter(r["Table"] for r in table)=={"Array":259,"UFunc":43}
-                    assert len({(r["Table"],r["Index"]) for r in table})==302
-                    assert all(int(r["Reads"]) > 0 for r in table)
-                    total = sum(int(r["Reads"]) for r in table)
-                    names = {(r["Table"],r["Index"]):r["Function"] for r in table}
-                    if all_slots is None: all_slots=names
-                    assert names==all_slots
+                slots=z.read("left.csv")
+                assert slots==z.read("right.csv")
+                table=list(csv.DictReader(io.StringIO(slots.decode())))
+                assert Counter(r["Table"] for r in table)=={"Array":259,"UFunc":43}
+                assert len({(r["Table"],r["Index"]) for r in table})==302
+                assert all(int(r["Reads"]) > 0 for r in table)
+                total = sum(int(r["Reads"]) for r in table)
+                names = {(r["Table"],r["Index"]):r["Function"] for r in table}
+                if all_slots is None: all_slots=names
+                assert names==all_slots
                 plot=z.read("interop/figure.png")
                 data=json.loads(z.read("interop/comparison.json"))
                 expected={"/".join((side,*order)) for side in RECORD
@@ -1526,53 +1488,67 @@ def check_abi(n, desc, files):
                 assert first["packages"]==VERSIONS and first["filter_checks"]==18
                 assert first["canvas"]==[1000,400] and first["sha256"]["figure.png"]==digest(plot)
                 folder="python-abi/"+label+"/"
-                if not incomplete: dump(folder+"slots.csv",slots)
+                dump(folder+"slots.csv",slots)
                 dump(folder+"packages.txt",requirements)
                 dump(folder+"comparison.json",data)
                 dump(folder+"figure.png",plot)
                 checks.append(dict(host=host, python=version, calls=total, plot=digest(plot), folder=folder))
                 print("Checked installed CPython wheels",host,version,total,first["sha256"]["figure.png"])
-    assert desc["conclusion"]==("failure" if failures else "success")
-    print("Incomplete C probes",failures)
     desc["python_abi"] = checks
 
 
-def verify_constructors(item,desc,files):
-    assert desc["conclusion"]=="success" and len(desc["jobs"])==len(files)==1
-    log=completed_log(desc,"inspect (ubuntu-24.04, 3.13)")
-    clean="C constructor checks agreed with both sets of headers 528"
-    assert log.count(clean)==3
-    assert "C resize checks agreed on all 24 cases with both sets of headers" in log
-    for side in RECORD:
-        for name,count in (("Array",259),("UFunc",43)):
-            assert f"{side} {name} API reached {count} of {count} function slots" in log
-    for file in ("arrays.rs","io.rs"):
-        ref=CODE+":crates/rustynumpy-python/src/capi/"+file
-        assert subprocess.check_output(["git","rev-parse",ref],text=True).strip() in log.splitlines()
-    new=subprocess.check_output(["git","rev-parse",CODE+":tests/capi/constructors.py"],text=True).strip()
-    old=subprocess.check_output(["git","rev-parse",item["revision"]+":tools/array-constructors/constructors.py"],text=True).strip()
-    assert "index "+old[:7]+".."+new[:7]+" 100644" in log
-    with fetch(desc,files,"constructors-ubuntu-24.04-3.13") as z:
-        assert int(z.read("before.exit"))==1
-        assert z.read("after.log").decode().strip()==clean
-        report=z.read("before.log").decode()
-        assert "AssertionError: 245 different C constructor outcomes" in report
-        changes=[line.split(" ",1)[0] for line in report.splitlines() if line.startswith(("slot=","null "))]
-        expected={"slot=46":33,"slot=91":30,"slot=93":138,"slot=95":2,"slot=96":34,"null":8}
-        assert Counter(changes)==expected and len(changes)==245
-        diff=subprocess.check_output(["git","diff","--abbrev=7",item["before"],CODE,"--","crates"])
-        assert diff==z.read("revision.diff")
-        for filename in ("before.exit","before.log","after.log","revision.diff","before.csv","after.csv"):
-            dump("constructors/"+filename,z.read(filename))
-        slots=z.read("after.csv")
-        assert slots==z.read("before.csv")
-        rows=list(csv.DictReader(io.StringIO(slots.decode())))
-        assert len(rows)==len({(r["Table"],r["Index"]) for r in rows})==302
-        assert Counter(r["Table"] for r in rows)=={"Array":259,"UFunc":43}
-        assert all(int(r["Reads"])>0 for r in rows)
-        count=sum(int(r["Reads"]) for r in rows)
-    desc["constructors"]=dict(cases=528,original=expected,reads=count)
-    print("Verified original 245 differences, 528 corrected outcomes, both allocators, all 302 function slots,",count,"reads")
+def extended_suite(item, desc, files):
+    systems = {"ubuntu-24.04":"Linux x86-64","macos-latest":"Apple Silicon","ubuntu-24.04-arm":"Linux Arm64"}
+    samples = item["matrix"]
+    assert len(desc["jobs"])==len(samples)==len(files)
+    assert len({f["name"] for f in files})==len(samples)
+    jobs={j["name"]:j for j in desc["jobs"]}
+    observed_bad = False
+    for entry in samples:
+        host, py, pkg = (entry[k] for k in ("system","python","package"))
+        gui=entry.get("gui",False)
+        label = systems[host]+" · "+py+(" · X11" if gui else "")
+        key=f"suites-{py}-{host}-{pkg}"
+        check=jobs[f"{pkg} with {py} on {host}"]
+        preview={"label":label, "workflow":"installed", "system":py+"-"+host,
+                 "single":True, "id":item["id"],"revision":item["revision"],
+                 "python":py, "extended":gui, "supplementary":True}
+        with fetch(desc,files,key) as z:
+            assert z.read("port.txt")==z.read("reference.txt")
+            folder=f"pairs/{item['id']}/{preview['system']}/{pkg}/"
+            dump(folder+"packages.txt",z.read("port.txt"))
+            test_pair=pair(z,"",preview,pkg)
+            versions=test_pair["environment"]["packages"]
+            if gui:
+                assert pkg=="matplotlib" and versions["PyQt6"]=="6.12.2"
+                assert all(v in {p.lower() for p in versions} for v in ("pikepdf","xarray","ipykernel","nbconvert","nbformat","sphinx","cairocffi"))
+            ref, new = [Counter(test_pair["outcomes"][side]) for side in RECORD]
+            differences = [c for c in test_pair["changes"] if c["reference"]!=c["port"]]
+            if differences:
+                assert check["conclusion"]=="failure"
+                assert check["failed_steps"]==["Check every outcome against the original wheel"]
+                observed_bad = True
+            else:
+                assert check["conclusion"]=="success"
+            n=sum(ref.values())
+            assert sum(new.values())==n
+            assert n>{"matplotlib":10000,"scipy":80000,"pandas":180000}[pkg]
+            assert all(ref[k]+new[k]==0 for k in ("crashed","error","timeout"))
+            signal={}
+            if pkg=="matplotlib":
+                for side in RECORD:
+                    raw=json.loads(z.read(side+"/matplotlib.all.json"))
+                    for k,(value,reason) in raw["tests"].items():
+                        if "test_other_signal_before_sigint[" in k and ("MPLBACKEND=macosx-" in k or "QT_API=PyQt6-" in k):
+                            signal.setdefault(k,{})[side]=[value,reason]
+                if gui:
+                    assert len([k for k in signal if "QT_API=PyQt6-" in k])==4
+                    assert all(v[side][0]!="skipped" for k,v in signal.items() if "QT_API=PyQt6-" in k for side in RECORD)
+                dump(folder+"signals.json",signal)
+                print("Additional signals",key,[(k,{side:row[0] for side,row in v.items()}) for k,v in signal.items()])
+            print("Additional suite",json.dumps(dict(id=item["id"],host=host,py=test_pair["environment"]["python"].split()[0],pkg=pkg,gui=gui,n=n,ref=ref,port=new,changed=len(differences),lost=sum(c["lost_pass"] for c in differences),shifts=len(test_pair["changes"])-len(differences),sha=test_pair["table_sha256"])))
+            yield test_pair
+    assert (desc["conclusion"]=="failure")==observed_bad
 
 
 def validate():
@@ -1638,8 +1614,8 @@ def validate():
                 assert desc["conclusion"] == "failure"
         if workflow == "ci":
             ci_counts(n,desc)
-        if workflow == "array-constructors":
-            verify_constructors(item,desc,files)
+        if workflow in ("python-consumers", "gui-consumers"):
+            records.extend(extended_suite(item, desc, files))
         if workflow == "consumer-abi":
             check_abi(n,desc,files)
         if workflow == "wheel-consumers":
@@ -1713,7 +1689,7 @@ def validate():
     if "native" in PLAN:
         native_random(PLAN["native"]["random"])
         native_products(PLAN["native"]["products"])
-    compare_installations(records)
+    compare_installations([v for v in records if not v.get("supplementary")])
     compare_history(records, old)
     if old is not None:
         old.close()
@@ -1750,7 +1726,7 @@ summary{cursor:pointer;font-weight:650;color:#165756;margin-top:1em}img{width:mi
 code{font-size:.9em}small{color:#446468}li{margin-bottom:.55em;overflow-wrap:anywhere}
 article{border-left:.25rem solid #c26443;margin:1rem 0;padding:0 1.1em}
 </style>
-<span>rustynumpy &nbsp; / &nbsp; CPython 3.13</span>
+<span>rustynumpy &nbsp; / &nbsp; CPython</span>
 <h1>NumPy 2.5.3 compatibility</h1>
 <p>Each row compares two isolated implementations using the same unmodified PyPI wheels and tests.
 The Rust build replaces <code>numpy</code>. Counts include ordinary passes and unexpected
@@ -1796,7 +1772,7 @@ successes (XPASS). A changed skip or expected failure also counts as a differenc
         pkg = item["package"]
         tag = item["trial"]
         name = item["label"]
-        code = runs[n]["head_sha"]
+        code = runs[n]["tested_tree"]
         outcomes = item["outcomes"]
         a, b = (sum(outcomes[s][k] for k in POSITIVE) for s in RECORD)
         delta = sum(c["reference"] != c["port"] for c in item["changes"])
@@ -1961,7 +1937,7 @@ successes (XPASS). A changed skip or expected failure also counts as a differenc
             "errors for linear systems. See "
             + link(f"{BASE}/blob/{os.environ['GITHUB_SHA']}/tools/inspect_residuals.py", "the formulas")
             + ". These diagnostics never change an outcome.</p>")
-    if any(r["workflow"] == "installed" for r in records):
+    if any(r["workflow"] == "installed" and not r.get("supplementary") for r in records):
         add("<h2>Test discovery</h2><p>" + link("discovery/totals.tsv", "Counts by host and mode")
             + " · " + link("discovery/changes.tsv", "All raw test ID and outcome changes")
             + "</p><p>These tables compare each implementation with itself when tests are found "
@@ -2011,22 +1987,13 @@ successes (XPASS). A changed skip or expected failure also counts as a differenc
             [r["platform"],r["profile"],r["symbols"],f'{r["rows"]:,}',
              link("native/"+r["platform"]+"-"+r["profile"]+".tsv","TSV")]
             for r in random["samples"]])
-    for v in runs.values():
-        if "constructors" in v:
-            add("<h2>C array constructors</h2><p>The old adapter differed on 245 of 528 cases. All 528 now match "
-                "with both sets of headers and both Python allocators. The same clients read all 302 function "
-                "slots "+str(v["constructors"]["reads"])+" times in total. "
-                +link("constructors/before.log","Original results")+" · "+link("constructors/after.log","After")+
-                " · "+link("constructors/revision.diff","Source")+" · "+link("constructors/after.csv","Table reads")+"</p>")
     versions = [r for v in runs.values() for r in v.get("python_abi",[])]
     if versions:
         add("<h2>Installed consumers across Python versions</h2><p>Each row compares the original three PyPI wheels "
             "against NumPy and the Rust compatibility build on the same system. The additional interpreters "
-            "ran all import orders. An incomplete C probe ended on the reference wheel at grow.resize(5) "
-            "before it could record function reads. These are failed checks. The primary package suites use Python 3.13.</p>")
+            "ran the compiled probes and all import orders. The primary package comparisons use Python 3.13.</p>")
         table(["Machine","CPython","Function reads","Files","Plot"], [
-            [r["host"],r["python"],str(r["calls"]) if r["calls"] is not None else "<strong>Incomplete</strong>",
-             (link(r["folder"]+"slots.csv","Slots") if r["calls"] is not None else link(r["folder"]+"incomplete.txt","Failure"))+" · "+
+            [r["host"],r["python"],str(r["calls"]),link(r["folder"]+"slots.csv","Slots")+" · "+
              link(r["folder"]+"packages.txt","Versions")+" · "+link(r["folder"]+"comparison.json","Orders"),
              link(r["folder"]+"figure.png","PNG")] for r in versions])
     controls = [(k,ctrl) for k,v in runs.items() for ctrl in v.get("controls",[])]

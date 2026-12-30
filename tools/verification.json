@@ -1,4 +1,5 @@
 {
+  "source": "dff30919fb46a7addcd28214e0f4b690a3530487",
   "components": {
     "scipy": {
       "scipy._lib": [
@@ -189,135 +190,59 @@
       ]
     }
   },
-  "source": "dff30919fb46a7addcd28214e0f4b690a3530487",
-  "history": {
-    "id": 18141067414,
-    "size": 27783379,
-    "sha256": "sha256:a9bce2e388932d9240c39634eae8e3d08b6657249f88f584b2bc7909008b0a83",
-    "expires": "2027-01-05T11:48:15Z",
-    "job": 162463995480,
-    "run": 52513249043,
-    "source": "ec40a8e81efc248c10fce0d171b907f25e4ea5c8"
-  },
   "runs": [
     {
-      "id": 52515322415,
-      "revision": "bdbbbbe",
-      "label": "Direct installation",
-      "workflow": "installed",
-      "managed": true,
-      "earlier": 52482767005
-    },
-    {
-      "id": 52558284592,
-      "revision": "dff3091",
-      "label": "Linux x86-64",
-      "workflow": "downstream",
-      "joint": true,
-      "managed": false,
-      "also_pandas": true,
-      "earlier": 52482806235,
-      "earlier_whole": 52482806235,
-      "previous_in_same_workflow": true
-    },
-    {
-      "id": 52568752168,
-      "revision": "dff3091",
-      "label": "Linux Arm64",
-      "workflow": "downstream",
-      "joint": true,
-      "managed": false,
-      "also_pandas": true,
-      "earlier": 52482814428,
-      "earlier_whole": 52482814428,
-      "previous_in_same_workflow": true
-    },
-    {
-      "id": 52542760161,
-      "revision": "dff3091",
-      "label": "Hosted Mac managed",
-      "workflow": "downstream",
-      "joint": true,
-      "managed": true,
-      "also_pandas": true,
-      "earlier": 52482797943,
-      "earlier_whole": 52482797943,
-      "previous_in_same_workflow": true
-    },
-    {
-      "id": 52578724348,
-      "revision": "dff3091",
-      "label": "Linux x86-64 + extras",
-      "workflow": "downstream",
-      "joint": true,
-      "managed": false,
-      "single": true,
-      "earlier": 52482809943
-    },
-    {
-      "id": 52586354896,
-      "revision": "dff3091",
-      "label": "Linux Arm64 + extras",
-      "workflow": "downstream",
-      "joint": true,
-      "managed": false,
-      "single": true,
-      "earlier": 52482818605
-    },
-    {
-      "id": 52551133575,
-      "revision": "dff3091",
-      "label": "Hosted Mac managed + extras",
-      "workflow": "downstream",
-      "joint": true,
-      "managed": true,
-      "single": true,
-      "earlier": 52482801915
-    },
-    {
-      "id": 52532698286,
-      "revision": "bdbbbbe",
-      "label": "Other systems",
-      "workflow": "other-systems",
-      "numpy": true
-    },
-    {
-      "id": 52539131923,
-      "revision": "dff3091",
-      "label": "Package builds and tests",
-      "workflow": "release"
-    },
-    {
-      "id": 52540427678,
-      "revision": "dff3091",
-      "label": "Recorded calls",
-      "workflow": "replay"
-    },
-    {
-      "id": 52523428945,
-      "revision": "bdbbbbe",
-      "label": "Direct installation + extras",
-      "workflow": "installed",
-      "managed": true,
-      "extended": true,
-      "earlier": 52482770993
-    },
-    {
-      "id": 52512918132,
-      "revision": "bdbbbbe",
-      "label": "CI with both wheel baselines",
-      "workflow": "ci",
-      "joint": true,
-      "clean": true,
-      "slots": true,
-      "numpy": true
-    },
-    {
-      "id": 52540447627,
-      "revision": "78e569f3680439c7c20e2f9a960a4ea116051105",
-      "label": "Installed wheel consumers",
-      "workflow": "wheel-consumers",
-      "packages_id": 52539131923
+      "revision": "5a78239c44d9568454a1af838ca1e0260279efe6",
+      "workflow": "python-consumers",
+      "label": "all three PyPI test suites on CPython 3.14",
+      "id": 52608395520,
+      "matrix": [
+        {
+          "system": "ubuntu-24.04",
+          "package": "matplotlib",
+          "python": "3.14"
+        },
+        {
+          "system": "ubuntu-24.04",
+          "package": "pandas",
+          "python": "3.14"
+        },
+        {
+          "system": "ubuntu-24.04",
+          "package": "scipy",
+          "python": "3.14"
+        },
+        {
+          "system": "macos-latest",
+          "package": "matplotlib",
+          "python": "3.14"
+        },
+        {
+          "system": "macos-latest",
+          "package": "pandas",
+          "python": "3.14"
+        },
+        {
+          "system": "macos-latest",
+          "package": "scipy",
+          "python": "3.14"
+        },
+        {
+          "system": "ubuntu-24.04-arm",
+          "package": "matplotlib",
+          "python": "3.14"
+        },
+        {
+          "system": "ubuntu-24.04-arm",
+          "package": "pandas",
+          "python": "3.14"
+        },
+        {
+          "system": "ubuntu-24.04-arm",
+          "package": "scipy",
+          "python": "3.14"
+        }
+      ]
     }
   ]
 }
