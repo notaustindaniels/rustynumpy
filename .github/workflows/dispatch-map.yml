@@ -1,4 +1,4 @@
-name: Identify loop registration and dispatch points in the engine
+name: Check all users of compiled per-signature loops
 on:
   push:
     branches: [capi/verification]
@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   check:
-    name: target-record-128
+    name: targets-usage-128
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     defaults:
@@ -27,7 +27,7 @@ jobs:
           path: code
       - name: Inspect reference and source
         run: |
-          git grep -nE 'LoopFn::(Kernel|Strided)' -- 'crates/**/*.rs' | grep -E 'match| =>|if let|while let|let LoopFn|matches!|[ |]LoopFn::Kernel\(' | head -110
-          git grep -hoE 'isa::[A-Za-z0-9_]+' -- 'crates/rustynumpy-core/src/loops/*.rs' | sort | uniq -c
-          git grep -nE 'isa::|^pub fn|^[^ /]+ fn' -- 'crates/rustynumpy-core/src/loops/float.rs' | head -55
-          git grep -n 'fn get\|isa::' -- 'crates/rustynumpy-core/src/loops/int.rs' | head -28
+          git grep -nE 'avx2\(|avx512\(|avx512_adapted|avx512_exchanged\(|plain\(|::copy::<|super::isa' -- 'crates/rustynumpy-core/src/loops/*' | cut -d: -f1 | sort | uniq -c
+          git grep -nE 'plain\(|avx2\(|avx512\(|::get::<|copy::<|isa::' -- 'crates/rustynumpy-core/src/loops/tests*' | head -45
+          git grep -nE 'target_feature|is_x86_feature_detected' -- 'crates/rustynumpy-core/src/select/**' 'crates/rustynumpy-core/src/*arg*.rs' | head -45
+          git grep -nE '__cpu_targets_info__|opt_func_info' -- tests tools docs crates | head -30
