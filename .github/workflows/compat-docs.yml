@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   check:
-    name: pyo3-vec-ffi
+    name: context-np-info-128
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     defaults:
@@ -22,14 +22,14 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ce071153b4a4e672a837a32784a46803a3282d64
+          ref: fabc1967a1fa527fcd520741508bdd0e34e65d72
           persist-credentials: false
           path: code
       - name: Inspect reference and source
         run: |
           python - <<'PY'
           import json, urllib.request
-          payload = {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query-docs","arguments":{"libraryId":"/pyo3/pyo3","query":"For PyO3 0.30.1 how are PyMethodDef for a FASTCALL module function and Bound objects handled from CPython raw pointers in pyo3-ffi callbacks?"}}}
+          payload = {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"resolve-library-id","arguments":{"libraryName":"numpy","query":"NumPy 2.5.3 lib.introspect.opt_func_info exposes per-ufunc current and available CPU dispatch targets. Relationship to NPY_ENABLE_CPU_FEATURES and NPY_DISABLE_CPU_FEATURES."}}}
           h = {'Accept':'application/json, text/event-stream','Content-Type':'application/json'}
           req = urllib.request.Request('https://mcp.context7.com/mcp', data=json.dumps(payload).encode(), headers=h)
           with urllib.request.urlopen(req,timeout=30) as reply:
