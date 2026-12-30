@@ -1,0 +1,78 @@
+name: Measure vector reduction order and NaN propagation
+on:
+  push:
+    branches: [capi/verification]
+    paths: [.github/workflows/vector-order.yml]
+permissions:
+  contents: read
+jobs:
+  check:
+    name: sum-ref-linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+        working-directory: code
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      PYTHONUNBUFFERED: "1"
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: f7a0e4a112819121379897d048c34b3e607d0ea8
+          persist-credentials: false
+          path: code
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Inspect reference and source
+        run: |
+          python -m pip install --only-binary=:all: numpy==2.5.3
+          python - <<'PY'
+          from numpy._core import _simd as api
+          import struct, itertools, random, math
+          for name,t in api.targets.items():
+              if t is None: continue
+              for k in ('f32','f64'):
+                  w = k[1:]
+                  u = 'u' + w
+                  n = getattr(t,'nlanes_'+k)
+                  load=getattr(t,'load_'+u)
+                  cast = getattr(t,'reinterpret_'+k+'_'+u)
+                  one = 0x3f800000 if w=='32' else 0x3ff0000000000000
+                  nan = 0x7fc00000 if w=='32' else 0x7ff8000000000000
+                  def bits(x):
+                      return int.from_bytes(struct.pack('>f' if w=='32' else '>d',x),'big')
+                  for op in ('sum', 'reduce_min', 'reduce_max', 'reduce_minn','reduce_maxn','reduce_minp','reduce_maxp'):
+                      fn = getattr(t,op+'_'+k)
+                      priorities=[0]*n
+                      other={}
+                      for i,j in itertools.combinations(range(n), 2):
+                          vals=[one]*n
+                          vals[i]=nan+1+i
+                          vals[j]=nan+1+j
+                          api.clear_floatstatus()
+                          r=fn(cast(load(vals)))
+                          flags=api.get_floatstatus()
+                          index=(bits(r)&255)-1
+                          if index in (i,j):
+                              priorities[index]+=1
+                          elif index<0:
+                              key=('nan' if math.isnan(r) else r,flags)
+                              other[key]=other.get(key,0)+1
+                      a=cast(load([nan+i+1 for i in range(n)]))
+                      api.clear_floatstatus()
+                      b=fn(a)
+                      print('PRIORITY',name,k,op,priorities,other, 'all',hex(bits(b)),api.get_floatstatus())
+                  if name=='baseline':
+                      print('FMA',k)
+                      for op in ('muladd','mulsub','nmuladd','nmulsub','muladdsub'):
+                          fn=getattr(t,op+'_'+k)
+                          raw=getattr(t,'reinterpret_'+u+'_'+k)
+                          inf=0x7f800000 if w=='32' else 0x7ff0000000000000
+                          vals=[(nan+1,nan+2,nan+3),(nan+1,nan+2,one),(nan+1,one,nan+3),(one,nan+2,nan+3),(inf,0,nan+3),(0,inf,nan+3),(inf,one,nan+3),(nan+1,inf,nan+3)]
+                          print('FMA',op,*[tuple(hex(b) for b in list(raw(fn(*[cast(load([x]*n)) for x in xyz])))[:2]) for xyz in vals])
+          PY
