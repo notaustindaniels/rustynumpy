@@ -23,7 +23,7 @@ impl Kind {
             _ => unreachable!(),
         }
         .round_ties_even();
-        if cfg!(target_arch="aarch64") && self == F64 {
+        if cfg!(target_arch = "aarch64") && self == F64 {
             // NEON first rounds to signed 64 bits and then narrows,
             // dropping the high half without saturating a second time.
             let min = i64::MIN as f64;
@@ -62,10 +62,12 @@ impl<'py> Call<'_, 'py> {
         // AVX-512 masks the actual instruction. NumPy's other targets
         // compute add/sub before selecting, and replace only the divisor
         // for inactive division lanes. This affects the exception flags.
-        if self.target.width==64 || op==O::div {
+        if self.target.width == 64 || op == O::div {
             for i in 0..self.lanes() {
                 if test.get(k, i) == 0 {
-                    if self.target.width==64 { a.set(k, i, 0); }
+                    if self.target.width == 64 {
+                        a.set(k, i, 0);
+                    }
                     b.set(k, i, k.one());
                 }
             }
@@ -80,7 +82,10 @@ impl<'py> Call<'_, 'py> {
     pub(super) fn fused(&self) -> PyResult<Obj<'py>> {
         self.check(3)?;
         let k = self.kind;
-        self.wrap(self.target.multiply_add(self.op,k,self.read(0)?,self.read(1)?,self.read(2)?))
+        self.wrap(
+            self.target
+                .multiply_add(self.op, k, self.read(0)?, self.read(1)?, self.read(2)?),
+        )
     }
 
     pub(super) fn unary(&self) -> PyResult<Obj<'py>> {

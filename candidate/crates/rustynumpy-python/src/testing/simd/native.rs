@@ -241,7 +241,7 @@ macro_rules! fused {
     };
 }
 
-#[cfg(target_arch="x86_64")]
+#[cfg(target_arch = "x86_64")]
 fused!(fma256, "avx2,fma",
     (O::muladd,F32) => _mm256_fmadd_ps,
     (O::muladd,F64) => _mm256_fmadd_pd,
@@ -255,7 +255,7 @@ fused!(fma256, "avx2,fma",
     (O::muladdsub,F64) => _mm256_fmaddsub_pd,
 );
 
-#[cfg(target_arch="x86_64")]
+#[cfg(target_arch = "x86_64")]
 fused!(fma512, "avx512f",
     (O::muladd,F32) => _mm512_fmadd_ps,
     (O::muladd,F64) => _mm512_fmadd_pd,
@@ -269,19 +269,19 @@ fused!(fma512, "avx512f",
     (O::muladdsub,F64) => _mm512_fmaddsub_pd,
 );
 
-#[cfg(target_arch="aarch64")]
+#[cfg(target_arch = "aarch64")]
 macro_rules! neon_fused {
     ($name:ident, $k:ident, $add:ident, $sub:ident) => {
         // Keep the two widths separate. Speculating a second instruction
         // with reinterpreted inputs can set spurious status flags.
         #[inline(never)]
-        #[target_feature(enable="neon")]
-        fn $name(op: O, a:Register, b:Register, mut c:Register) -> Register {
+        #[target_feature(enable = "neon")]
+        fn $name(op: O, a: Register, b: Register, mut c: Register) -> Register {
             use std::arch::aarch64::*;
             let k = $k;
-            for i in 0..16/k.bytes() {
-                if matches!(op,O::mulsub | O::nmulsub) || (op==O::muladdsub && i%2==0) {
-                    c.set(k,i,c.get(k,i) ^ (1 << (k.bits()-1)));
+            for i in 0..16 / k.bytes() {
+                if matches!(op, O::mulsub | O::nmulsub) || (op == O::muladdsub && i % 2 == 0) {
+                    c.set(k, i, c.get(k, i) ^ (1 << (k.bits() - 1)));
                 }
             }
             let mut result = Register::ZERO;
@@ -291,52 +291,71 @@ macro_rules! neon_fused {
                 let x = std::ptr::read_unaligned(a.0.as_ptr().cast());
                 let y = std::ptr::read_unaligned(b.0.as_ptr().cast());
                 let z = std::ptr::read_unaligned(c.0.as_ptr().cast());
-                let value = if matches!(op,O::nmuladd | O::nmulsub) {$sub(z,x,y)} else {$add(z,x,y)};
-                std::ptr::write_unaligned(result.0.as_mut_ptr().cast(),value);
+                let value = if matches!(op, O::nmuladd | O::nmulsub) {
+                    $sub(z, x, y)
+                } else {
+                    $add(z, x, y)
+                };
+                std::ptr::write_unaligned(result.0.as_mut_ptr().cast(), value);
             }
             result
         }
-    }
+    };
 }
-#[cfg(target_arch="aarch64")]
-neon_fused!(fma32,F32,vfmaq_f32,vfmsq_f32);
-#[cfg(target_arch="aarch64")]
-neon_fused!(fma64,F64,vfmaq_f64,vfmsq_f64);
+#[cfg(target_arch = "aarch64")]
+neon_fused!(fma32, F32, vfmaq_f32, vfmsq_f32);
+#[cfg(target_arch = "aarch64")]
+neon_fused!(fma64, F64, vfmaq_f64, vfmsq_f64);
 
 impl Target {
-    pub(super) fn multiply_add(&self, op:O, k: Kind, a: Register, b: Register, c: Register) -> Register {
-        #[cfg(target_arch="x86_64")]
+    pub(super) fn multiply_add(
+        &self,
+        op: O,
+        k: Kind,
+        a: Register,
+        b: Register,
+        c: Register,
+    ) -> Register {
+        #[cfg(target_arch = "x86_64")]
         // SAFETY: the wide targets require FMA3 and AVX-512F respectively.
         unsafe {
             match self.width {
-                32 => return fma256(op,k,a,b,c),
-                64 => return fma512(op,k,a,b,c),
+                32 => return fma256(op, k, a, b, c),
+                64 => return fma512(op, k, a, b, c),
                 _ => {}
             }
         }
-        #[cfg(target_arch="aarch64")]
+        #[cfg(target_arch = "aarch64")]
         // SAFETY: baseline NEON supports fused multiply and add.
-        unsafe { if k==F32 {fma32(op,a,b,c)} else {fma64(op,a,b,c)} }
-        #[cfg(not(target_arch="aarch64"))]
+        unsafe {
+            if k == F32 {
+                fma32(op, a, b, c)
+            } else {
+                fma64(op, a, b, c)
+            }
+        }
+        #[cfg(not(target_arch = "aarch64"))]
         {
             // The baseline has two rounding steps. Keep each operand
             // in its original position for NaNs and signed zero.
-            let first = if op==O::nmulsub {
-                Register::from_fn(self.width,k,|i|a.get(k,i) ^ (1 << (k.bits()-1)))
-            } else {a};
-            let product = self.arithmetic(O::mul,k,first,b);
+            let first = if op == O::nmulsub {
+                Register::from_fn(self.width, k, |i| a.get(k, i) ^ (1 << (k.bits() - 1)))
+            } else {
+                a
+            };
+            let product = self.arithmetic(O::mul, k, first, b);
             match op {
-                O::muladd => self.arithmetic(O::add,k,product,c),
-                O::mulsub | O::nmulsub => self.arithmetic(O::sub,k,product,c),
-                O::nmuladd => self.arithmetic(O::sub,k,c,product),
-                O::muladdsub => Register::from_fn(self.width,k,|i| {
-                    let (x,y) = (product.get(k,i), c.get(k,i));
-                    if k==F32 {
-                        let (x,y) = (f32::from_bits(x as u32), f32::from_bits(y as u32));
-                        u64::from(if i%2==0 {x-y} else {x+y}.to_bits())
+                O::muladd => self.arithmetic(O::add, k, product, c),
+                O::mulsub | O::nmulsub => self.arithmetic(O::sub, k, product, c),
+                O::nmuladd => self.arithmetic(O::sub, k, c, product),
+                O::muladdsub => Register::from_fn(self.width, k, |i| {
+                    let (x, y) = (product.get(k, i), c.get(k, i));
+                    if k == F32 {
+                        let (x, y) = (f32::from_bits(x as u32), f32::from_bits(y as u32));
+                        u64::from(if i % 2 == 0 { x - y } else { x + y }.to_bits())
                     } else {
-                        let (x,y) = (f64::from_bits(x),f64::from_bits(y));
-                        if i%2==0 {x-y} else {x+y}.to_bits()
+                        let (x, y) = (f64::from_bits(x), f64::from_bits(y));
+                        if i % 2 == 0 { x - y } else { x + y }.to_bits()
                     }
                 }),
                 _ => unreachable!("fused operation"),
