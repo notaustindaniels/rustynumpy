@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   check:
-    name: numpy-vec-docs
+    name: numpy-vec-interfaces
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     defaults:
@@ -29,7 +29,7 @@ jobs:
         run: |
           python - <<'PY'
           import json, urllib.request
-          payload = {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"resolve-library-id","arguments":{"libraryName":"NumPy","query":"NumPy 2.5.3 CPU SIMD dispatch, targets, universal intrinsics and the private numpy._core._simd module"}}}
+          payload = {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"query-docs","arguments":{"libraryId":"/numpy/numpy","query":"What do NumPy 2.5.3 universal SIMD intrinsics expose for vector lanes, masks, load/store and conversion semantics in the private _core._simd module and tests?"}}}
           h = {'Accept':'application/json, text/event-stream','Content-Type':'application/json'}
           req = urllib.request.Request('https://mcp.context7.com/mcp', data=json.dumps(payload).encode(), headers=h)
           with urllib.request.urlopen(req,timeout=30) as reply:
