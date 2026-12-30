@@ -192,8 +192,17 @@ multiplicands for the computation and for breaking NaN ties. A fused
 subtraction can change a single NaN's sign when the compiler swaps
 the inputs.
 
-Check Windows and an AVX-512 runner. Then rerun the full comparisons,
-installed downstream packages, package checks and strict replay.
+The [Windows comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52752173024)
+verified 650 signatures. It retained all 1,444 SIMD passes and matched
+all 4,193 dtype outcomes. All 138,127 direct SIMD calls agreed. The
+array engine selected X86_V4 for double-precision `exp` until a
+CPU mask disabled that target. The private module in both packages
+exposed only X86_V3 and the baseline. The [source audit](https://github.com/notaustindaniels/rustynumpy/actions/runs/52752311525)
+found no edits to the generated Python tree or existing test files.
+
+Repeat both full Linux suites and the other systems comparison at this
+revision. Recheck the installed PyPI wheels, the package builds and
+the strict replay.
 
 ## What is done
 
