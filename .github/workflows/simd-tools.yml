@@ -1,4 +1,4 @@
-name: Enforce full SIMD coverage in the comparisons
+name: Check complete and partial test packages
 on:
   push:
     branches: [capi/verification]
@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   check:
-    name: simd-reference-requirements
+    name: simd-comparison-guard
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     defaults:

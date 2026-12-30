@@ -414,7 +414,10 @@ class Suite(NamedTuple):
         that it can be imported."""
         program = (
             f"import json, platform, {self.package} as np\n"
-            f"from {self.package}._core._simd import targets\n"
+            "from importlib.util import find_spec\n"
+            "targets = {}\n"
+            f"if find_spec('{self.package}._core._simd') is not None:\n"
+            f"    from {self.package}._core._simd import targets\n"
             "features = np._core._multiarray_umath.__cpu_features__\n"
             "print(json.dumps({\n"
             "    'package': np.__name__,\n"
