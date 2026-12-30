@@ -1,4 +1,4 @@
-name: Compare all three PyPI test suites on CPython 3.14
+name: Compare all three PyPI test suites on CPython 3.12
 
 on:
   push:
@@ -18,15 +18,15 @@ jobs:
       max-parallel: 1
       matrix:
         include:
-          - {system: ubuntu-24.04, package: matplotlib, python: "3.14", gui: false}
-          - {system: ubuntu-24.04, package: pandas, python: "3.14", gui: false}
-          - {system: ubuntu-24.04, package: scipy, python: "3.14", gui: false}
-          - {system: macos-latest, package: matplotlib, python: "3.14", gui: false}
-          - {system: macos-latest, package: pandas, python: "3.14", gui: false}
-          - {system: macos-latest, package: scipy, python: "3.14", gui: false}
-          - {system: ubuntu-24.04-arm, package: matplotlib, python: "3.14", gui: false}
-          - {system: ubuntu-24.04-arm, package: pandas, python: "3.14", gui: false}
-          - {system: ubuntu-24.04-arm, package: scipy, python: "3.14", gui: false}
+          - {system: ubuntu-24.04, package: matplotlib, python: "3.12", gui: false}
+          - {system: ubuntu-24.04, package: pandas, python: "3.12", gui: false}
+          - {system: ubuntu-24.04, package: scipy, python: "3.12", gui: false}
+          - {system: macos-latest, package: matplotlib, python: "3.12", gui: false}
+          - {system: macos-latest, package: pandas, python: "3.12", gui: false}
+          - {system: macos-latest, package: scipy, python: "3.12", gui: false}
+          - {system: ubuntu-24.04-arm, package: matplotlib, python: "3.12", gui: false}
+          - {system: ubuntu-24.04-arm, package: pandas, python: "3.12", gui: false}
+          - {system: ubuntu-24.04-arm, package: scipy, python: "3.12", gui: false}
     env:
       SUITE: ${{ matrix.package }}
       GUI: ${{ matrix.gui }}
