@@ -35,6 +35,14 @@ Check the wheel and the port on the same CPU. A disabled target has a
 Keep the target selection in sync with `cpu_features.rs`. The private
 module and the kernels for ordinary array expressions are separate.
 
+NumPy initializes CPU detection three times. Read the environment at
+the first import of each of `_multiarray_umath`, `_simd` and `_umath_tests`.
+Only the first module sets the engine's CPU limit. The other modules
+can see different feature masks. Use the detected features after
+applying those masks. A user can edit the exported Python dictionary.
+A V4 vector module requires both X86_V3 and X86_V4. Arm builds
+accept optional feature groups even with just one vector module.
+
 Run both `test_simd.py` and `test_simd_module.py` and the
 [direct comparisons](../tests/differential/simd.py). The latter check
 every intrinsic, including the bytes written by stores. Read exception

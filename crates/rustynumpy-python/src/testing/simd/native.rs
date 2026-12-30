@@ -181,6 +181,21 @@ impl Register {
     }
 }
 
+#[cfg(target_arch = "aarch64")]
+impl Kind {
+    // NEON prefers a signaling input over a quiet NaN, breaking ties
+    // in instruction operand order. LLVM can commute the operands of
+    // floating-point adds and multiplies, including those inside FMA.
+    fn neon_nan<const N: usize>(self, operands: [u64; N]) -> u64 {
+        let first = operands
+            .iter()
+            .find(|&&x| self.signaling(x))
+            .or_else(|| operands.iter().find(|&&x| self.nan(x)))
+            .expect("at least one NaN");
+        *first | self.quiet_bit()
+    }
+}
+
 impl Target {
     pub(super) fn arithmetic(&self, op: O, k: Kind, a: Register, b: Register) -> Register {
         let result = self.binary(op, k, a, b);
@@ -188,6 +203,17 @@ impl Target {
         if k.is_float() && matches!(op, O::add | O::mul) {
             let first = if cfg!(target_os = "linux") { b } else { a };
             return result.prefer_nan(k, self.width, first);
+        }
+        #[cfg(target_arch = "aarch64")]
+        if k.is_float() && matches!(op, O::add | O::mul) {
+            let mut value = result;
+            for i in 0..self.width / k.bytes() {
+                let (x, y) = (a.get(k, i), b.get(k, i));
+                if k.nan(x) && k.nan(y) {
+                    value.set(k, i, k.neon_nan([x, y]));
+                }
+            }
+            return value;
         }
         result
     }
@@ -345,6 +371,23 @@ macro_rules! neon_fused {
                 };
                 let value = if SUB { $sub(z, x, y) } else { $add(z, x, y) };
                 std::ptr::write_unaligned(result.0.as_mut_ptr().cast(), value);
+            }
+            // Preserve the hardware flags. The wheel gives priority to
+            // the accumulator, then the multiplicands in instruction
+            // order. FMLS also negates the first multiplicand.
+            for i in 0..16 / k.bytes() {
+                let (x, y) = (a.get(k, i), b.get(k, i));
+                if k.nan(x) || k.nan(y) {
+                    let (mut first, second) = if cfg!(target_os = "linux") {
+                        (x, y)
+                    } else {
+                        (y, x)
+                    };
+                    if SUB {
+                        first ^= 1 << (k.bits() - 1);
+                    }
+                    result.set(k, i, k.neon_nan([c.get(k, i), first, second]));
+                }
             }
             result
         }

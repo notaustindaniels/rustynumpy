@@ -96,13 +96,24 @@ const BASELINE: &[&str] = if cfg!(all(
     &[]
 };
 
-/// The groups of features that the engine has special code for.
+/// NumPy feature groups accepted by the runtime masks and the highest
+/// engine level for each one. A group need not have its own vector
+/// module. On AArch64 both NumPy 2.5.3 wheels have only baseline NEON
+/// loops, but they expose additional feature groups to callers.
 const DISPATCH: &[(&str, Level)] = if cfg!(target_arch = "x86_64") {
     &[
         ("X86_V3", Level::X86V3),
         ("X86_V4", Level::X86V4),
         ("AVX512_ICL", Level::Avx512Icl),
         ("AVX512_SPR", Level::Avx512Spr),
+    ]
+} else if cfg!(target_arch = "aarch64") {
+    &[
+        ("ASIMDHP", Level::Baseline),
+        ("ASIMDDP", Level::Baseline),
+        ("ASIMDFHM", Level::Baseline),
+        #[cfg(target_os = "linux")]
+        ("SVE", Level::Baseline),
     ]
 } else {
     &[]
@@ -201,7 +212,9 @@ fn has(name: &str) -> bool {
         "NEON" | "NEON_FP16" | "NEON_VFPV4" | "ASIMD" => true,
         "FPHP" | "ASIMDHP" => detected!("fp16"),
         "ASIMDDP" => detected!("dotprod"),
-        "ASIMDFHM" => detected!("fhm"),
+        // NumPy on macOS uses the wheel's compile-time feature set.
+        // It lists FHM as a possible target but its baseline lacks FHM.
+        "ASIMDFHM" => !cfg!(target_os = "macos") && detected!("fhm"),
         "SVE" => detected!("sve"),
         _ => false,
     }
@@ -212,23 +225,18 @@ fn has(_name: &str) -> bool {
     false
 }
 
-/// The features in use: those of the CPU, without what the user has disabled.
-struct Features([bool; FEATURES.len()]);
-
-// The tables used for dispatch must not depend on a Python dictionary
-// which a caller can edit after import.
-static ACTIVE: std::sync::OnceLock<Features> = std::sync::OnceLock::new();
-
-pub(crate) fn enabled(name: &str) -> bool {
-    ACTIVE.get().is_some_and(|features| features.get(name))
-}
+/// A module's CPU features after applying both environment masks.
+/// The private extensions read the environment independently when
+/// imported. Their choices must not depend on a mutable Python dict
+/// or change which loops the engine has already installed.
+pub(crate) struct Features([bool; FEATURES.len()]);
 
 impl Features {
     fn detect() -> Features {
         Features(FEATURES.map(has))
     }
 
-    fn get(&self, name: &str) -> bool {
+    pub(crate) fn get(&self, name: &str) -> bool {
         FEATURES
             .iter()
             .position(|x| *x == name)
@@ -350,12 +358,8 @@ fn warn(py: Python<'_>, message: &str) -> PyResult<()> {
     PyErr::warn(py, &py.get_type::<PyImportWarning>(), &message, 1)
 }
 
-/// Finds out what the CPU can do, restricts the engine to what the user allows, and adds
-/// the result to `_multiarray_umath` (`npy_cpu_init`).
-///
-/// This has to come before anything that uses the engine.
-pub fn add_to_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    let py = m.py();
+/// Like NumPy's npy_cpu_init, run once per compiled module.
+pub(crate) fn from_env(py: Python<'_>) -> PyResult<Features> {
     let mut features = Features::detect();
     check_baseline(&features)?;
     match (
@@ -372,6 +376,16 @@ pub fn add_to_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
         (Some(value), None) => apply_variable(py, &mut features, false, &value)?,
         (None, Some(value)) => apply_variable(py, &mut features, true, &value)?,
     }
+    Ok(features)
+}
+
+/// Finds out what the CPU can do, restricts the engine to what the user allows, and adds
+/// the result to `_multiarray_umath` (`npy_cpu_init`).
+///
+/// This has to come before anything that uses the engine.
+pub fn add_to_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    let py = m.py();
+    let features = from_env(py)?;
     // Code for one group of features also needs the smaller ones.
     let best = DISPATCH
         .iter()
@@ -383,7 +397,6 @@ pub fn add_to_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
     for (name, value) in FEATURES.iter().zip(features.0) {
         table.set_item(name, value)?;
     }
-    let _ = ACTIVE.set(features);
     m.setattr("__cpu_features__", table)?;
     m.setattr("__cpu_baseline__", PyList::new(py, BASELINE)?)?;
     let dispatched = DISPATCH.iter().map(|(name, _)| *name);

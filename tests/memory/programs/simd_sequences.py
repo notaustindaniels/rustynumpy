@@ -17,6 +17,26 @@ def exercise(t):
     assert not source
     assert list(vec) == [42, *range(1, n)]
 
+    # Check the index after CPython's single adjustment for negatives.
+    assert vec[-n] == 42
+    try:
+        vec[-n - 1]
+    except IndexError:
+        pass
+    else:
+        raise AssertionError("read before the first lane")
+
+    class Broken:
+        def __index__(self):
+            raise ValueError("bad lane")
+
+    try:
+        t.load_u32([Broken(), *range(1, n)])
+    except ValueError as error:
+        assert str(error) == "bad lane"
+    else:
+        raise AssertionError("conversion failure was lost")
+
     class Shrink(list):
         def __setitem__(self, i, value):
             super().__setitem__(i, value)

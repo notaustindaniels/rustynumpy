@@ -106,9 +106,9 @@ CI reruns the worker check separately. The [memory probe](tests/memory/programs/
 exercises callbacks that empty a sequence during conversion or write-back.
 
 CI requires all live and stored NumPy passes, including SIMD. See
-[the comparison rules](#how-to-work-on-it). Other systems also checks
-the installed wheels’ intrinsics. Set `previous_port` to compare all
-live passes and check the old port on the same machine.
+[the comparison rules](#how-to-work-on-it). Other systems checks the
+installed intrinsics, the worker thread and all live passes by default.
+Set `previous_port` for the additional three-way comparison on each host.
 
 The [earlier trials](https://github.com/notaustindaniels/rustynumpy/blob/b41a491/HANDOFF.md#numpy-253-parity-work)
 explain the issues found with NaNs and integer conversions. Clippy
@@ -158,11 +158,20 @@ to check the precedence of quiet and signaling inputs. The compiler
 can exchange the operands of an addition in one build and keep them
 in their original order in another.
 
-Verify the expanded probes before bringing the fixes over from
-`capi/verification`. Transfer only the proposed source changes.
-Report the actual Rust dispatch choices through
-`np.lib.introspect.opt_func_info()`, which is currently empty.
-Rerun the full suites on all hosts and the installed downstream packages.
+The [Arm64 Linux](https://github.com/notaustindaniels/rustynumpy/actions/runs/52747113533),
+[Apple Silicon](https://github.com/notaustindaniels/rustynumpy/actions/runs/52747634030)
+and [x86-64 Linux](https://github.com/notaustindaniels/rustynumpy/actions/runs/52748460316)
+rechecks compare CPU masks between imports, argument errors, NaN
+payloads and flags, partial masks, indexing and the two dtype files.
+The NumPy CPU tests now agree on both Arm platforms. All 17 Arm
+Linux, 15 macOS and 19 x86-64 Linux environment probes matched,
+including the warning counts. The arithmetic, mask, NaN precedence
+and vector protocol probes found no differences. Keep the hardware
+flags and resolve NaN ties in the instruction's operand order.
+
+The next step is to expose the Rust kernels' dispatch choices through
+`np.lib.introspect.opt_func_info()`. Then rerun the complete suites on all
+hosts and the installed downstream packages.
 
 ## What is done
 

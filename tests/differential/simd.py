@@ -20,6 +20,8 @@ import math
 import platform
 import random
 import struct
+import subprocess
+import sys
 from collections import Counter
 from importlib import import_module
 from pathlib import Path
@@ -56,7 +58,24 @@ def nan_cases(t, k, fn):
         fn(op, nans[0], nans[1])
     vector = cast(load([nan + i + 1 for i in range(n)]))
     # Build a signaling NaN from bits so Python cannot quiet it on input.
-    signaling = cast(load([0x7F800001 if w == "32" else 0x7FF0000000000001] * n))
+    snan = 0x7F800001 if w == "32" else 0x7FF0000000000001
+    signaling = cast(load([snan] * n))
+    # Optimizers can exchange the inputs of a commutative operation.
+    # Include conditional addition and both quiet/signaling orders.
+    mask = getattr(t, f"cvt_b{w}_u{w}")(load([-1] * n))
+    other = cast(load([snan + 1] * n))
+    for x in (signaling, nans[0]):
+        for y in (other, nans[1]):
+            for op in ("add", "mul"):
+                fn(op, x, y)
+            fn("ifadd", mask, x, y, numbers)
+            for op in ("muladd", "mulsub", "nmuladd", "nmulsub", "muladdsub"):
+                for z in (numbers, nans[2], signaling):
+                    fn(op, x, y, z)
+    # An early true or false lane cannot suppress the exception in a later one.
+    for op, first in (("any", one), ("all", 0)):
+        for last in (snan, nan):
+            fn(op, cast(load([first] * (n - 1) + [last])))
     for op in ("max", "min", "maxn", "minn", "maxp", "minp"):
         fn("reduce_" + op, vector)
         fn("reduce_" + op, signaling)
@@ -211,6 +230,16 @@ def exercise(_simd, name, t, out, iteration):
         if f:
             fn("ifdiv", m, a, c, d)
             fn("ifdivz", m, a, c)
+        if iteration == 0:
+            # A converted integer need not be all zeroes or all ones.
+            # Test partially set bytes and lanes through each operation.
+            mixed = unpack([1 if i % 2 else 1 << (w - 1) for i in range(n)])
+            fn("select", mixed, a, c)
+            fn("ifadd", mixed, a, c, d)
+            fn("ifsub", mixed, a, c, d)
+            if f:
+                fn("ifdiv", mixed, a, c, d)
+                fn("ifdivz", mixed, a, c)
         if k[0] == "u":
             for op in ("any", "all", "not", "tobits"):
                 run(op + "_" + b, m)
@@ -227,6 +256,10 @@ def exercise(_simd, name, t, out, iteration):
             idx = getattr(t, "load_u" + str(w))([rng.randrange(lut_n) for _ in range(n)])
             fn("lut" + str(lut_n), lut, idx)
             fn("permi128", a, *[rng.randrange(128 // w) for _ in range(128 // w)])
+            if iteration == 0:
+                # The 64-bit wrapper falls back as a pair, the 32-bit
+                # wrapper falls back independently for each lane.
+                fn("permi128", a, *([1, 2] if w == 64 else [0, 4, 2, 3]))
             for suffix, size in (("", 1), ("2", 2)):
                 fills = values[0][:size]
                 amount = max(1, n // size - 1)
@@ -249,11 +282,26 @@ def exercise(_simd, name, t, out, iteration):
     }
     assert expected == seen and len(seen) == 807, (expected - seen, seen - expected)
 
+    if iteration == 0:
+        for fn in sorted(seen):
+            if fn == "cleanup" or fn.startswith("zero_"):
+                continue  # Their empty call is already covered above.
+            try:
+                getattr(t, fn)()
+            except (TypeError, ValueError) as error:
+                out.append([name, iteration, fn, "arity", [type(error).__name__, str(error)]])
+            else:
+                raise AssertionError(f"{fn} accepted an empty argument list")
+
 
 def compare(left, right):
     first, second = (json.loads(p.read_text()) for p in (left, right))
     assert not first["port"] and second["port"], "expected the NumPy wheel, then the Rust build"
     assert first["targets"] == second["targets"], (first["targets"], second["targets"])
+    assert first["arm_dispatch"] == second["arm_dispatch"], (
+        first["arm_dispatch"], second["arm_dispatch"]
+    )
+    assert first["imports"] == second["imports"], (first["imports"], second["imports"])
     expected, got = first["calls"], second["calls"]
     assert len(expected) == len(got)
     groups = Counter()
@@ -276,6 +324,44 @@ def compare(left, right):
         print("MISMATCH", key, n, json.dumps(a)[:190], json.dumps(b)[:190])
     if groups:
         raise SystemExit(1)
+
+
+def masked_imports(np):
+    """Each private module reads the CPU masks when it is first imported."""
+    cpu = np._core._multiarray_umath
+    if not cpu.__cpu_dispatch__:
+        return []
+    # Change the environment in a fresh interpreter. Check the actual
+    # modules enabled in _simd, the test dispatcher and the number of
+    # warnings. Mutate the environment again before using either module.
+    script = """
+import json, os, sys, warnings
+from importlib import import_module
+root, pkg, before, after = sys.argv[1:]
+sys.path.insert(0, root)
+os.environ.pop("NPY_ENABLE_CPU_FEATURES", None)
+os.environ["NPY_DISABLE_CPU_FEATURES"] = before
+np = import_module(pkg)
+cpu = np._core._multiarray_umath
+original = cpu.__cpu_features__.copy()
+with warnings.catch_warnings(record=True) as caught:
+    warnings.simplefilter("always", ImportWarning)
+    os.environ["NPY_DISABLE_CPU_FEATURES"] = after
+    vectors = import_module(pkg + "._core._simd")
+    tests = import_module(pkg + "._core._umath_tests")
+    os.environ["NPY_DISABLE_CPU_FEATURES"] = before
+    enabled = [k for k, t in vectors.targets.items() if t is not None]
+    assert cpu.__cpu_features__ == original
+    count = sum(w.category is ImportWarning for w in caught)
+    print(json.dumps([enabled, tests.test_dispatch(), count]))
+"""
+    root = Path(np.__file__).resolve().parent.parent
+    start = [sys.executable, "-I", "-c", script, str(root), np.__name__]
+    name = cpu.__cpu_dispatch__[0]
+    return [
+        json.loads(subprocess.check_output([*start, before, after]))
+        for before, after in [("", name), (name, ""), ("", "UNKNOWN_FEATURE")]
+    ]
 
 
 def record(path, package):
@@ -302,7 +388,19 @@ def record(path, package):
         for iteration in range(6):
             exercise(_simd, key, t, cases, iteration)
     assert cases and np.__version__ == "2.5.3"
-    data = {"port": hasattr(np, "__rustynumpy_version__"), "targets": targets, "calls": cases}
+    # The Arm wheels have only one _simd target, but process CPU
+    # feature masks for several additional hardware capabilities.
+    arm_dispatch = None
+    if platform.machine().lower() in ("arm64", "aarch64"):
+        cpu = np._core._multiarray_umath
+        arm_dispatch = [[name, cpu.__cpu_features__[name]] for name in cpu.__cpu_dispatch__]
+    data = {
+        "port": hasattr(np, "__rustynumpy_version__"),
+        "targets": targets,
+        "arm_dispatch": arm_dispatch,
+        "imports": masked_imports(np),
+        "calls": cases,
+    }
     print("Recorded", len(cases), "calls with", np.__file__)
     path.write_text(json.dumps(data, allow_nan=False))
 

@@ -247,12 +247,18 @@ impl<'py> Call<'_, 'py> {
         let a = self.read(0)?;
         let mut indices = [0; 4];
         for (dest, src) in indices.iter_mut().zip(&self.args[1..]) {
-            let j = Kind::U8.parse(src)? as usize;
-            if j < block {
-                *dest = j;
-            }
+            *dest = Kind::U8.parse(src)? as usize;
         }
-        self.wrap(self.make(|i| a.get(k, i - i % block + indices[i % block])))
+        // There are four instruction variants for two 64-bit lanes.
+        // An unknown combination selects (0, 0). The 32-bit wrapper
+        // chooses each of its four indices independently.
+        if block == 2 && indices[..2].iter().any(|&j| j >= 2) {
+            indices = [0; 4];
+        }
+        self.wrap(self.make(|i| {
+            let j = indices[i % block];
+            a.get(k, i - i % block + if j < block { j } else { 0 })
+        }))
     }
 
     pub(super) fn reorder(&self) -> PyResult<Obj<'py>> {

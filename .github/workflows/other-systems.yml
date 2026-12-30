@@ -62,6 +62,14 @@ jobs:
           package=$(python -P -c "import os, rustynumpy; print(os.path.dirname(rustynumpy.__file__))" | tr -d '\r')
           python tools/numpy_tests.py prepare --directory "$package"
           python tools/numpy_tests.py run --directory "$package" || { python tools/numpy_tests.py compare; exit 1; }
+      - name: Fail on worker errors during deep descriptor teardown
+        if: ${{ !cancelled() }}
+        run: |
+          test_id=TestMonsterType::test_deep_subarray_dtype_dealloc
+          warning=error::pytest.PytestUnhandledThreadExceptionWarning
+          for module in numpy rustynumpy; do
+            python -P -m pytest -q -W "$warning" --pyargs "$module._core.tests.test_dtype::$test_id"
+          done
       - name: Compare every SIMD intrinsic on the two installed wheels
         if: ${{ !cancelled() }}
         run: |
@@ -69,7 +77,7 @@ jobs:
           python -P tests/differential/simd.py record build/simd-port.json --package rustynumpy
           python -P tests/differential/simd.py compare build/simd-wheel.json build/simd-port.json
       - name: Record the NumPy wheel on this runner
-        if: ${{ !cancelled() && inputs.previous_port }}
+        if: ${{ !cancelled() }}
         run: |
           SSL_CERT_FILE=$(python -m certifi | tr -d '\r')
           export SSL_CERT_FILE
@@ -92,7 +100,7 @@ jobs:
           python tools/numpy_tests.py prepare --directory "$package"
           python ../../tools/compare_ports.py measure "$package"
       - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() && inputs.previous_port }}
+        if: ${{ !cancelled() }}
         with:
           name: outcomes-${{ matrix.system }}
           path: |
@@ -105,7 +113,7 @@ jobs:
         run: |
           python tools/compare_ports.py compare build/previous/build/numpy-tests.json build/numpy-tests.json build/reference.json.xz
       - name: Require every pass from this host's NumPy wheel
-        if: ${{ !cancelled() && inputs.previous_port }}
+        if: ${{ !cancelled() }}
         run: python tools/numpy_tests.py compare --preserve-passes --baseline build/reference.json.xz --outcomes build/numpy-tests.json
 
   other-pythons:
