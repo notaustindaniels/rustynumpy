@@ -1,4 +1,4 @@
-name: Confirm the target modules of the Windows wheel
+name: Confirm the target modules of the Linux Arm64 wheel
 on:
   push:
     branches: [capi/verification]
@@ -7,8 +7,8 @@ permissions:
   contents: read
 jobs:
   check:
-    name: simd-reference-windows
-    runs-on: windows-latest
+    name: simd-reference-linux-arm
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 35
     defaults:
       run:
