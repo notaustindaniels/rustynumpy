@@ -21,12 +21,20 @@ fn invoke<'py>(
     args: &Bound<'py, PyTuple>,
     sig: &Signature,
 ) -> PyResult<Obj<'py>> {
-    let target = targets().iter().find(|t| t.module.get(py).is_some_and(|m| m.as_ptr() == module))
+    let target = targets()
+        .iter()
+        .find(|t| t.module.get(py).is_some_and(|m| m.as_ptr() == module))
         .ok_or_else(|| PyRuntimeError::new_err("unknown SIMD target"))?;
     Call {
-        py, target, args: args.as_slice(),
-        name: sig.name, op: sig.op, kind: sig.kind, source: sig.source,
-    }.run()
+        py,
+        target,
+        args: args.as_slice(),
+        name: sig.name,
+        op: sig.op,
+        kind: sig.kind,
+        source: sig.source,
+    }
+    .run()
 }
 
 pub(super) fn install(module: &Bound<'_, PyModule>) -> PyResult<()> {
@@ -37,10 +45,17 @@ pub(super) fn install(module: &Bound<'_, PyModule>) -> PyResult<()> {
             table.push(ffi::PyMethodDef {
                 ml_name: concat!($name, "\0").as_ptr().cast(),
                 ml_meth: ffi::PyMethodDefPointer {
-                    PyCFunction: slots::trampoline!(binaryfunc,
-                        |py, slf: *mut ffi::PyObject, args: *mut ffi::PyObject| -> *mut ffi::PyObject {
+                    PyCFunction: slots::trampoline!(
+                        binaryfunc,
+                        |py,
+                         slf: *mut ffi::PyObject,
+                         args: *mut ffi::PyObject|
+                         -> *mut ffi::PyObject {
                             const SIG: Signature = Signature {
-                                name: $name, op: Op::$op, kind: $k, source: $from,
+                                name: $name,
+                                op: Op::$op,
+                                kind: $k,
+                                source: $from,
                             };
                             // SAFETY: METH_VARARGS passes a live tuple.
                             let args = unsafe { slots::borrow_as::<PyTuple>(py, &args) };
@@ -91,22 +106,22 @@ pub(super) fn install(module: &Bound<'_, PyModule>) -> PyResult<()> {
     }
 
     method!("cleanup", cleanup, U8, U8);
-    numeric!(U8,"u8");
-    numeric!(U16,"u16");
-    numeric!(U32,"u32");
-    numeric!(U64,"u64");
-    numeric!(S8,"s8");
-    numeric!(S16,"s16");
-    numeric!(S32,"s32");
-    numeric!(S64,"s64");
-    numeric!(F32,"f32");
-    numeric!(F64,"f64");
-    wide!(U32,"u32",lut32);
-    wide!(S32,"s32",lut32);
-    wide!(F32,"f32",lut32);
-    wide!(U64,"u64",lut16);
-    wide!(S64,"s64",lut16);
-    wide!(F64,"f64",lut16);
+    numeric!(U8, "u8");
+    numeric!(U16, "u16");
+    numeric!(U32, "u32");
+    numeric!(U64, "u64");
+    numeric!(S8, "s8");
+    numeric!(S16, "s16");
+    numeric!(S32, "s32");
+    numeric!(S64, "s64");
+    numeric!(F32, "f32");
+    numeric!(F64, "f64");
+    wide!(U32, "u32", lut32);
+    wide!(S32, "s32", lut32);
+    wide!(F32, "f32", lut32);
+    wide!(U64, "u64", lut16);
+    wide!(S64, "s64", lut16);
+    wide!(F64, "f64", lut16);
     group!(U8,"u8"; rev64);
     group!(S8,"s8"; rev64);
     group!(U16,"u16"; rev64);

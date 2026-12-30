@@ -24,7 +24,9 @@ struct Target {
 impl Target {
     const fn new(name: &'static str, width: usize, type_name: &'static CStr) -> Self {
         Self {
-            name, width, type_name,
+            name,
+            width,
+            type_name,
             class: StaticType::new(),
             ready: PyOnceLock::new(),
             module: PyOnceLock::new(),
@@ -40,12 +42,13 @@ impl Target {
             return Ok(py.None().into_bound(py));
         }
         let module = self.module.get_or_try_init(py, || -> PyResult<_> {
-            self.ready.get_or_try_init(py, || self.init_class(py, self.type_name))?;
+            self.ready
+                .get_or_try_init(py, || self.init_class(py, self.type_name))?;
             let m = PyModule::new(py, &format!("{}._core._simd.{}", package!(), self.name))?;
             m.setattr("vector_type", self.class.bind(py))?;
             m.setattr("simd", self.width * 8)?;
             m.setattr("simd_width", self.width)?;
-            m.setattr("simd_bigendian", i32::from(cfg!(target_endian="big")))?;
+            m.setattr("simd_bigendian", i32::from(cfg!(target_endian = "big")))?;
             m.setattr("simd_fma3", i32::from(self.has_fma()))?;
             m.setattr("simd_f32", 1)?;
             m.setattr("simd_f64", 1)?;
@@ -61,14 +64,16 @@ impl Target {
 }
 
 fn targets() -> &'static [Target] {
-    const fn baseline() -> Target { Target::new("baseline", 16, c"VECTOR") }
-    #[cfg(target_arch="x86_64")]
+    const fn baseline() -> Target {
+        Target::new("baseline", 16, c"VECTOR")
+    }
+    #[cfg(target_arch = "x86_64")]
     static TARGETS: [Target; 3] = [
         Target::new("X86_V3", 32, c"VECTOR_X86_V3"),
         Target::new("X86_V4", 64, c"VECTOR_X86_V4"),
         baseline(),
     ];
-    #[cfg(not(target_arch="x86_64"))]
+    #[cfg(not(target_arch = "x86_64"))]
     static TARGETS: [Target; 1] = [baseline()];
     &TARGETS
 }
@@ -104,21 +109,62 @@ fn clear_floatstatus<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj
 
 // Keep the intrinsic spellings in the registry and the dispatcher in sync.
 #[allow(non_camel_case_types)]
-#[derive(Copy,Clone,Eq,PartialEq)]
+#[derive(Copy, Clone, Eq, PartialEq)]
 enum Op {
-    cleanup, zero, setall, set, setf, extract0, reinterpret,
-    load, loada, loads, loadl, loadx2, load_till, load_tillz, load2_till, load2_tillz,
-    loadn, loadn_till, loadn_tillz, loadn2, loadn2_till, loadn2_tillz,
-    store, storea, stores, storel, storeh, storex2, store_till, store2_till,
-    storen, storen_till, storen2, storen2_till,
-    lut16, lut32, rev64, permi128, combinel, combineh, combine, zip, unzip,
-    add, sub, cmpeq, cmpneq, select,
+    cleanup,
+    zero,
+    setall,
+    set,
+    setf,
+    extract0,
+    reinterpret,
+    load,
+    loada,
+    loads,
+    loadl,
+    loadx2,
+    load_till,
+    load_tillz,
+    load2_till,
+    load2_tillz,
+    loadn,
+    loadn_till,
+    loadn_tillz,
+    loadn2,
+    loadn2_till,
+    loadn2_tillz,
+    store,
+    storea,
+    stores,
+    storel,
+    storeh,
+    storex2,
+    store_till,
+    store2_till,
+    storen,
+    storen_till,
+    storen2,
+    storen2_till,
+    lut16,
+    lut32,
+    rev64,
+    permi128,
+    combinel,
+    combineh,
+    combine,
+    zip,
+    unzip,
+    add,
+    sub,
+    cmpeq,
+    cmpneq,
+    select,
 }
 
-use vector::{Kind,Register};
 use pyo3::exceptions::PyTypeError;
+use vector::{Kind, Register};
 
-struct Call<'a,'py> {
+struct Call<'a, 'py> {
     py: Python<'py>,
     target: &'static Target,
     args: &'a [Obj<'py>],
@@ -177,50 +223,79 @@ impl<'py> Call<'_, 'py> {
             O::setall => {
                 self.check(1)?;
                 let value = k.parse(&self.args[0])?;
-                self.wrap(self.make(|_|value))
+                self.wrap(self.make(|_| value))
             }
             O::set | O::setf => self.set(),
             O::extract0 => {
                 self.check(1)?;
-                k.scalar(self.py, self.read(0)?.get(k,0))
+                k.scalar(self.py, self.read(0)?.get(k, 0))
             }
             O::reinterpret => {
                 self.check(1)?;
-                self.wrap(self.target.read(&self.args[0],self.source)?)
+                self.wrap(self.target.read(&self.args[0], self.source)?)
             }
-            O::load | O::loada | O::loads | O::loadl | O::loadx2 | O::load_till | O::load_tillz
-            | O::load2_till | O::load2_tillz | O::loadn | O::loadn_till | O::loadn_tillz
-            | O::loadn2 | O::loadn2_till | O::loadn2_tillz | O::store | O::storea | O::stores
-            | O::storel | O::storeh | O::storex2 | O::store_till | O::store2_till | O::storen
-            | O::storen_till | O::storen2 | O::storen2_till => self.memory(),
+            O::load
+            | O::loada
+            | O::loads
+            | O::loadl
+            | O::loadx2
+            | O::load_till
+            | O::load_tillz
+            | O::load2_till
+            | O::load2_tillz
+            | O::loadn
+            | O::loadn_till
+            | O::loadn_tillz
+            | O::loadn2
+            | O::loadn2_till
+            | O::loadn2_tillz
+            | O::store
+            | O::storea
+            | O::stores
+            | O::storel
+            | O::storeh
+            | O::storex2
+            | O::store_till
+            | O::store2_till
+            | O::storen
+            | O::storen_till
+            | O::storen2
+            | O::storen2_till => self.memory(),
             O::lut16 | O::lut32 => self.lookup(),
             O::permi128 | O::rev64 => self.permute(),
             O::combinel | O::combineh | O::combine | O::zip | O::unzip => self.reorder(),
             O::add | O::sub => {
                 self.check(2)?;
-                self.wrap(self.target.add_sub(k, self.read(0)?, self.read(1)?, self.op == O::sub))
+                self.wrap(
+                    self.target
+                        .add_sub(k, self.read(0)?, self.read(1)?, self.op == O::sub),
+                )
             }
             O::cmpeq | O::cmpneq => {
                 self.check(2)?;
-                let (a,b) = (self.read(0)?,self.read(1)?);
+                let (a, b) = (self.read(0)?, self.read(1)?);
                 let result = self.make(|i| {
-                    let (x,y) = (a.get(k,i), b.get(k,i));
+                    let (x, y) = (a.get(k, i), b.get(k, i));
                     let eq = match k {
                         Kind::F32 => f32::from_bits(x as u32) == f32::from_bits(y as u32),
                         Kind::F64 => f64::from_bits(x) == f64::from_bits(y),
-                        _ => x==y,
+                        _ => x == y,
                     };
-                    if eq == (self.op == O::cmpeq) { k.mask() } else { 0 }
+                    if eq == (self.op == O::cmpeq) {
+                        k.mask()
+                    } else {
+                        0
+                    }
                 });
-                self.target.wrap(self.py,k.boolean(),result)
+                self.target.wrap(self.py, k.boolean(), result)
             }
             O::select => {
                 self.check(3)?;
                 let m = self.target.read(&self.args[0], k.boolean())?;
-                let (a,b) = (self.read(1)?,self.read(2)?);
+                let (a, b) = (self.read(1)?, self.read(2)?);
                 self.wrap(self.make(|i| {
-                    let mask = m.get(k,i);
-                    (a.get(k,i) & mask) | (b.get(k,i) & !mask)
+                    let mask = m.get(k, i);
+                    (a.get(k, i) & mask) | (b.get(k, i) & !mask)
                 }))
             }
         }

@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   check:
-    name: simd-registers
+    name: simd-vector
     runs-on: ubuntu-latest
     timeout-minutes: 35
     defaults:
@@ -93,9 +93,7 @@ jobs:
       - name: Exercise upstream memory, permutation and construction tests
         if: ${{ !cancelled() }}
         run: |
-          if test -e build/port/numpy/_core/tests/test_simd.py; then
-            PYTHONPATH="$PWD/build/port" python -m pytest -q --tb=short --maxfail=10 build/port/numpy/_core/tests/test_simd.py -k 'test_memory or test_misc or test_reorder or test_lut'
-          fi
+          PYTHONPATH="$PWD/build/port" python -m pytest -q --tb=short --maxfail=10 build/port/numpy/_core/tests/test_simd.py -k 'test_memory or test_misc or test_reorder or test_lut'
       - name: Lint
         if: ${{ !cancelled() }}
         run: cargo clippy -p rustynumpy-python --features as-numpy -- --deny warnings
