@@ -100,15 +100,6 @@ KEEP = {
     "ma/tests/test_core.py": ["('numpy',)", "'numpy']]"],
 }
 
-# The tests of what rustynumpy leaves out on purpose, see `vendor_numpy.EXCLUDED` and
-# docs/DEVIATIONS.md. They count like all the others, but need not be looked into.
-LEFT_OUT = {
-    "`_simd`, which makes NumPy's internal vector instructions callable": [
-        "_core/tests/test_simd.py",
-        "_core/tests/test_simd_module.py",
-    ],
-}
-
 
 def main():
     parser = argparse.ArgumentParser(
@@ -423,6 +414,10 @@ class Suite(NamedTuple):
         that it can be imported."""
         program = (
             f"import json, platform, {self.package} as np\n"
+            "from importlib.util import find_spec\n"
+            "targets = {}\n"
+            f"if find_spec('{self.package}._core._simd') is not None:\n"
+            f"    from {self.package}._core._simd import targets\n"
             "features = np._core._multiarray_umath.__cpu_features__\n"
             "print(json.dumps({\n"
             "    'package': np.__name__,\n"
@@ -431,6 +426,7 @@ class Suite(NamedTuple):
             "    'python version': platform.python_version(),\n"
             "    'platform': f'{platform.system()} {platform.machine()}',\n"
             "    'cpu features': [name for name in features if features[name]],\n"
+            "    'simd targets': {name: t.simd if t is not None else None for name, t in targets.items()},\n"
             "}))"
         )
         command = [dev.interpreter(), "-c", program]
@@ -586,20 +582,17 @@ def run(options):
 
 def is_worse(file, tests, expected, is_other_system):
     """Whether one of the tests of a file does not pass, but does with NumPy, or fails and
-    is skipped with NumPy. Those of what is left out do not count, nor do those that need
-    more memory than there is. On another system than that of the baseline, neither do those
-    that NumPy's tests skip or expect to fail there."""
+    is skipped with NumPy. Allow tests that need more memory than is available. On a
+    different system, compare failures against passes or skips on the reference host."""
 
     def counts(test, outcome):
-        if left_out(file, test):
-            return False
         known = expected[test].kind if test in expected else "skipped"
         if known == "passed" and not is_other_system:
             return not outcome.passes and not outcome.lacks_memory
         return outcome.fails and known in ("passed", "skipped")
 
     if "" in tests:
-        return any(outcome.kind == "passed" and not left_out(file, test) for test, outcome in expected.items())
+        return any(outcome.kind == "passed" for outcome in expected.values())
     return any(counts(test, outcome) for test, outcome in tests.items())
 
 
@@ -676,8 +669,6 @@ def compare(options):
         return
     reasons = collections.defaultdict(list)
     for file, test, outcome in failures:
-        if part := left_out(file, test):
-            outcome = outcome._replace(message=f"rustynumpy leaves out {part}")
         message = re.sub(r" \(\S+:\d+\)$", "", outcome.message or "")
         reasons[outcome.kind, re.sub(r"\d+", "#", message)[:120]].append((file, test, outcome))
     for tests in sorted(reasons.values(), key=len, reverse=True)[:50]:
@@ -707,15 +698,6 @@ def preserve_passes(before, after):
     show_tests(lost)
     print(f"{len(passed)} previous passes, {len(lost)} lost")
     return bool(lost)
-
-
-def left_out(file, test):
-    """Returns what a test is about if that is something rustynumpy leaves out."""
-    name = f"{file}::{test}"
-    for part, tests in LEFT_OUT.items():
-        if any(name == listed or name.startswith((f"{listed}::", f"{listed}[")) for listed in tests):
-            return part
-    return None
 
 
 def show_tests(tests):
@@ -802,20 +784,11 @@ def as_markdown(baseline, results):
     extra = sum(results.outcome(file, test).passes for file, test in unexpected)
     including_xpass = total["passed"] + total["xpassed"] + extra
     failures = list(baseline.failures(results))
-    by_part = collections.defaultdict(list)
-    for file, test, outcome in failures:
-        by_part[left_out(file, test)].append((file, test, outcome))
-    others_that_fail = by_part.pop(None, [])
-    explained = [
-        f"- {part}: {len(tests)} in {', '.join(sorted({f'`{file}`' for file, _, _ in tests}))}"
-        for part, tests in sorted(by_part.items(), key=lambda item: -len(item[1]))
-    ]
-    unexplained = [f"- `{file}::{test}`: {outcome.kind}" for file, test, outcome in others_that_fail]
-    if unexplained:
-        how_many = f"Of the {len(failures)} tests that do not pass, {len(failures) - len(unexplained)} cannot"
-        rest = f"The other {len(unexplained)} are:\n\n{chr(10).join(unexplained)}\n\n"
+    if failures:
+        missing = "\n".join(f"- `{file}::{test}` returned {outcome.kind}" for file, test, outcome in failures)
+        differences = f"These {len(failures)} ordinary passes differed.\n\n{missing}"
     else:
-        how_many, rest = f"The {len(failures)} tests that do not pass cannot", ""
+        differences = "The port preserved every ordinary pass by test ID."
     numpy, about = baseline.about, results.about
     includes_fortran = any(name.startswith("f2py/") for name in baseline.files)
     fortran = (
@@ -829,12 +802,14 @@ def as_markdown(baseline, results):
         else ""
     )
     compare_to = " --baseline build/reference.json.xz" if includes_fortran else ""
+    named = about.get("package") == "numpy"
+    build = "the build installed as `numpy`" if named else "the side-by-side build"
+    options = " --package numpy --directory build/port/numpy" if named else ""
     return f"""\
 # Compatibility with NumPy
 
-rustynumpy is tested with NumPy's own tests, in which only the names of the package
-and of its shared library have been changed. This is how many of those that pass
-with NumPy {numpy["numpy version"]} also pass with rustynumpy {about["rustynumpy version"]}:
+This report compares {build} of rustynumpy {about["rustynumpy version"]}
+with NumPy {numpy["numpy version"]} on NumPy's own test suite.
 
 **{total["passed"] + total["xpassed"]} of {total.total()} tests, {percentage(total)}**
 
@@ -850,17 +825,13 @@ passes (XPASS) on NumPy, {extra} also passed on the port. Including them gives
 
 {chr(10).join(f"| {' | '.join(map(str, row))} |" for row in table)}
 
-"crashed" includes tests that were stopped after too long a time, and "missing" are
-tests that do not exist here, because they depend on something that NumPy has and
-rustynumpy does not. {how_many}, since
-rustynumpy leaves out what they are about:
+`crashed` includes timeouts. `missing` means the port did not collect
+the corresponding test ID. {differences}
 
-{chr(10).join(explained)}
+Regenerate this report from a built checkout with the following commands.
 
-{rest}This file is generated:
-
-{record}    python tools/numpy_tests.py prepare
-    python tools/numpy_tests.py run --fresh --memory 10 -j 2
+{record}    python tools/numpy_tests.py prepare{options}
+    python tools/numpy_tests.py run --fresh --memory 10 -j 2{options}{compare_to}
     python tools/numpy_tests.py report{compare_to} --write
 """
 

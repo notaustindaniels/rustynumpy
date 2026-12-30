@@ -83,8 +83,15 @@ these files so an exception on the small stack fails the test.
   bits and flags, including signed zeros, NaNs and infinities. NumPy leaves
   some unused NEON divisor parameters uninitialized. Compare only the
   defined parameters and the full division results.
-* Next, require the new passes in CI and regenerate the per-file NumPy
-  comparison. The full-suite and downstream numbers below describe earlier code.
+* **Pass requirements.** The [136 comparison tool tests](https://github.com/notaustindaniels/rustynumpy/actions/runs/52721045417)
+  passed, including ten new checks for missing, skipped and failed SIMD
+  cases. New reports include the target widths. No test group is exempt
+  from the comparison. CI also runs the intrinsic comparison against
+  the installed wheel. The optional full run of the build named `numpy`
+  now checks both the live and the stored pass lists.
+* Next, verify the Apple Silicon changes and regenerate the per-file
+  NumPy comparison. The full-suite and downstream numbers below describe
+  earlier code.
 
 ## What is done
 
@@ -306,9 +313,13 @@ Use the standard public runners. Other systems is manual.
 NumPy 2.5.3 wheel and the side-by-side build on the same x86-64 runner.
 The command `python tools/compare_ports.py references build/numpy-tests.json build/reference.json.xz`
 checks the union of passes and XPASSes from this wheel and the stored reference.
-It keeps the existing [documented omissions](docs/DEVIATIONS.md) visible.
-A stored pass that both live builds skip requires CPU features absent on
-this host, identical test lists for the file and the same nonempty reason.
+Every live pass counts, including SIMD. A stored pass that both live
+builds skip requires CPU features absent on this host, identical test
+lists for the file and the same nonempty reason. When a target is unavailable
+NumPy omits its width from the test class name. In this case check the
+corresponding skipped ID in both live collections. Only archived reports
+from before the target metadata was recorded can still show the old
+empty `test_simd.py` collection as an omission.
 The [original check](https://github.com/notaustindaniels/rustynumpy/actions/runs/52433479784)
 reported a missing AVX-512 pass on an AVX2 machine. The wheel and both
 ports skipped it there. Check [the original reports on both CPU types](https://github.com/notaustindaniels/rustynumpy/actions/runs/52443512000).

@@ -12,7 +12,7 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-from numpy_tests import BASELINE, Results, Suite, left_out
+from numpy_tests import BASELINE, Results, Suite
 
 
 def measure(options):
@@ -78,6 +78,27 @@ def passes(report):
     }
 
 
+def host_skip(file, test, absent, after, reference):
+    """Return the shared skip reason, including disabled CPU targets.
+
+    NumPy puts the vector width in the class name only if the target is
+    enabled. Require the corresponding skipped ID on both builds, with
+    exactly matching collections and reasons, before attributing a stored
+    pass to this host's missing instructions.
+    """
+    if not absent:
+        return None
+    if file == "_core/tests/test_simd.py" and test not in reference.files.get(file, {}):
+        targets = reference.about.get("simd targets", {})
+        for name, bits in (("X86_V3", 256), ("X86_V4", 512)):
+            if name in absent and name in targets and targets[name] is None:
+                test = test.replace(f"_{bits}_{name}_", f"__{name}_", 1)
+    actual = after.outcome(file, test)
+    if actual.kind == "skipped" and matches_reference(file, test, after, reference):
+        return actual.message
+    return None
+
+
 def references(after, reference, stored):
     """Check two wheel baselines without changing test selection on either side.
 
@@ -97,6 +118,11 @@ def references(after, reference, stored):
     for key in ("python version", "cpu features"):
         if after.about[key] != reference.about[key]:
             raise ValueError(f"Different host {key} values")
+    if after.about.get("simd targets") != reference.about.get("simd targets"):
+        raise ValueError("Different host SIMD targets")
+    # Archived reports from the port with an empty targets table predate
+    # this field. Only those reports can classify the old gap as an omission.
+    legacy = "simd targets" not in after.about and "simd targets" not in reference.about
     current, wheel, saved = map(passes, (after, reference, stored))
     if not current or not wheel or not saved:
         raise ValueError("Empty test results")
@@ -121,14 +147,10 @@ def references(after, reference, stored):
     omitted = 0
     for file, test in sorted((required - current) | unexpected):
         actual = after.outcome(file, test)
-        if left_out(file, test):
+        if legacy and file == "_core/tests/test_simd.py" and after.files.get(file) == {}:
             omitted += 1
-        elif (
-            absent
-            and actual.kind == "skipped"
-            and matches_reference(file, test, after, reference)
-        ):
-            print(f"{file}::{test} skipped on both builds here: {actual.message}")
+        elif reason := host_skip(file, test, absent, after, reference):
+            print(f"{file}::{test} skipped on both builds here: {reason}")
             shared += 1
         else:
             print(f"REGRESSION {file}::{test} {actual.kind} {actual.message or ''}")
