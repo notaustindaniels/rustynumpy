@@ -23,6 +23,15 @@ impl Kind {
             _ => unreachable!(),
         }
         .round_ties_even();
+        if cfg!(target_arch="aarch64") && self == F64 {
+            // NEON first rounds to signed 64 bits and then narrows,
+            // dropping the high half without saturating a second time.
+            let min = i64::MIN as f64;
+            if !(min..-min).contains(&value) {
+                fpstatus::raise_invalid();
+            }
+            return value as i64 as u64;
+        }
         if !(f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&value) {
             fpstatus::raise_invalid();
             if cfg!(target_arch = "x86_64") {
@@ -50,11 +59,15 @@ impl<'py> Call<'_, 'py> {
             O::ifsub => O::sub,
             _ => O::div,
         };
-        // Inactive lanes must not introduce a floating-point exception.
-        for i in 0..self.lanes() {
-            if test.get(k, i) == 0 {
-                a.set(k, i, 0);
-                b.set(k, i, k.one());
+        // AVX-512 masks the actual instruction. NumPy's other targets
+        // compute add/sub before selecting, and replace only the divisor
+        // for inactive division lanes. This affects the exception flags.
+        if self.target.width==64 || op==O::div {
+            for i in 0..self.lanes() {
+                if test.get(k, i) == 0 {
+                    if self.target.width==64 { a.set(k, i, 0); }
+                    b.set(k, i, k.one());
+                }
             }
         }
         let value = self.target.arithmetic(op, k, a, b);
@@ -67,18 +80,7 @@ impl<'py> Call<'_, 'py> {
     pub(super) fn fused(&self) -> PyResult<Obj<'py>> {
         self.check(3)?;
         let k = self.kind;
-        let (mut a, b, mut c) = (self.read(0)?, self.read(1)?, self.read(2)?);
-        let sign = 1 << (k.bits() - 1);
-        for i in 0..self.lanes() {
-            if matches!(self.op, O::nmuladd | O::nmulsub) {
-                a.set(k, i, a.get(k, i) ^ sign);
-            }
-            if matches!(self.op, O::mulsub | O::nmulsub) || (self.op == O::muladdsub && i % 2 == 0)
-            {
-                c.set(k, i, c.get(k, i) ^ sign);
-            }
-        }
-        self.wrap(self.target.multiply_add(k, a, b, c))
+        self.wrap(self.target.multiply_add(self.op,k,self.read(0)?,self.read(1)?,self.read(2)?))
     }
 
     pub(super) fn unary(&self) -> PyResult<Obj<'py>> {
@@ -139,6 +141,11 @@ impl<'py> Call<'_, 'py> {
             for i in 0..n {
                 let (x, y) = if adjacent {
                     (2 * i, 2 * i + 1)
+                } else if self.target.width == 64 && n * k.bytes() >= 16 {
+                    // AVX-512 folds the high half into the low one for
+                    // the first two steps. Operand order decides which
+                    // value survives an unordered comparison.
+                    (i + n, i)
                 } else {
                     (i, i + n)
                 };
