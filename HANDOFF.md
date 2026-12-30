@@ -65,12 +65,26 @@ these files so an exception on the small stack fails the test.
   matched the NumPy wheel's three target modules and vector layouts. All
   36 module tests and the 600 selected memory, construction, lookup and
   permutation tests passed. Clippy passed. The implementation uses native
-  SSE2, AVX2, AVX-512 and NEON addition and subtraction. Only the x86
-  paths have run so far.
-* Next, finish the arithmetic, masks, conversions and reductions. Run
-  both SIMD files without selection on Linux and macOS, then compare
-  the complete NumPy suites against the wheel on the same hosts.
-  The full-suite and downstream numbers below describe the earlier code.
+  SSE2, AVX2, AVX-512 and NEON addition and subtraction. The [Apple Silicon run](https://github.com/notaustindaniels/rustynumpy/actions/runs/52719464786)
+  passed 35 module tests and 200 selected tests. The wheel only has one
+  target on that host, so the upstream cross-target test skips on both.
+* **Full SIMD interface.** Each enabled module exports the 807 NumPy 2.5.3
+  intrinsics. The [Linux check](https://github.com/notaustindaniels/rustynumpy/actions/runs/52722133100)
+  and the [Apple Silicon check](https://github.com/notaustindaniels/rustynumpy/actions/runs/52721348635)
+  ran both upstream files without selection. All 2,148 Linux cases passed
+  on both builds. On Apple Silicon both passed 739 and skipped the same
+  one. The Linux check also matched 15,246 direct calls including return
+  values, vector bits, stored lanes and floating-point status flags.
+  The first Apple Silicon run found eight direct-call differences in
+  fused arithmetic and conversion. Verify the NEON changes there next.
+  Repeat the direct comparisons with
+  [tests/differential/simd.py](tests/differential/simd.py). The script records
+  all 807 operations in each of six input sets per target. It checks lane
+  bits and flags, including signed zeros, NaNs and infinities. NumPy leaves
+  some unused NEON divisor parameters uninitialized. Compare only the
+  defined parameters and the full division results.
+* Next, require the new passes in CI and regenerate the per-file NumPy
+  comparison. The full-suite and downstream numbers below describe earlier code.
 
 ## What is done
 

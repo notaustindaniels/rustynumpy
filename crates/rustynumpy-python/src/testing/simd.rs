@@ -1,9 +1,12 @@
 //! `numpy._core._simd`, the Python interface to NumPy's universal
 //! intrinsics. Each enabled target has its own module and vector type.
 
+mod arithmetic;
+mod divide;
 mod memory;
 mod methods;
 mod native;
+mod operators;
 mod vector;
 
 use crate::prelude::*;
@@ -154,11 +157,71 @@ enum Op {
     combine,
     zip,
     unzip,
-    add,
-    sub,
     cmpeq,
     cmpneq,
+    cmple,
+    cmplt,
+    cmpge,
+    cmpgt,
+    notnan,
+    and,
+    or,
+    xor,
+    not,
+    andc,
+    orc,
+    xnor,
+    any,
+    all,
+    tobits,
     select,
+    cvt,
+    expand,
+    pack,
+    shl,
+    shr,
+    shli,
+    shri,
+    add,
+    sub,
+    adds,
+    subs,
+    mul,
+    div,
+    ifadd,
+    ifsub,
+    ifdiv,
+    ifdivz,
+    divisor,
+    divc,
+    sum,
+    sumup,
+    max,
+    min,
+    maxp,
+    minp,
+    maxn,
+    minn,
+    reduce_max,
+    reduce_min,
+    reduce_maxp,
+    reduce_minp,
+    reduce_maxn,
+    reduce_minn,
+    abs,
+    square,
+    sqrt,
+    recip,
+    ceil,
+    floor,
+    rint,
+    trunc,
+    round,
+    muladd,
+    mulsub,
+    nmuladd,
+    nmulsub,
+    muladdsub,
 }
 
 use pyo3::exceptions::PyTypeError;
@@ -264,39 +327,43 @@ impl<'py> Call<'_, 'py> {
             O::lut16 | O::lut32 => self.lookup(),
             O::permi128 | O::rev64 => self.permute(),
             O::combinel | O::combineh | O::combine | O::zip | O::unzip => self.reorder(),
-            O::add | O::sub => {
+            O::add | O::sub | O::mul | O::div | O::adds | O::subs => {
                 self.check(2)?;
                 self.wrap(
                     self.target
-                        .add_sub(k, self.read(0)?, self.read(1)?, self.op == O::sub),
+                        .arithmetic(self.op, k, self.read(0)?, self.read(1)?),
                 )
             }
-            O::cmpeq | O::cmpneq => {
-                self.check(2)?;
-                let (a, b) = (self.read(0)?, self.read(1)?);
-                let result = self.make(|i| {
-                    let (x, y) = (a.get(k, i), b.get(k, i));
-                    let eq = match k {
-                        Kind::F32 => f32::from_bits(x as u32) == f32::from_bits(y as u32),
-                        Kind::F64 => f64::from_bits(x) == f64::from_bits(y),
-                        _ => x == y,
-                    };
-                    if eq == (self.op == O::cmpeq) {
-                        k.mask()
-                    } else {
-                        0
-                    }
-                });
-                self.target.wrap(self.py, k.boolean(), result)
+            O::cmpeq | O::cmpneq | O::cmple | O::cmplt | O::cmpge | O::cmpgt | O::notnan => {
+                self.compare()
             }
-            O::select => {
-                self.check(3)?;
-                let m = self.target.read(&self.args[0], k.boolean())?;
-                let (a, b) = (self.read(1)?, self.read(2)?);
-                self.wrap(self.make(|i| {
-                    let mask = m.get(k, i);
-                    (a.get(k, i) & mask) | (b.get(k, i) & !mask)
-                }))
+            O::and | O::or | O::xor | O::not | O::andc | O::orc | O::xnor => self.logical(),
+            O::any | O::all | O::tobits => self.test_bits(),
+            O::select => self.select(),
+            O::cvt => self.convert_mask(),
+            O::expand => self.expand(),
+            O::pack => self.pack(),
+            O::shl | O::shr | O::shli | O::shri => self.shift(),
+            O::divisor => self.divisor(),
+            O::divc => self.divide_constant(),
+            O::ifadd | O::ifsub | O::ifdiv | O::ifdivz => self.conditional(),
+            O::sum | O::sumup => self.sum(),
+            O::max
+            | O::min
+            | O::maxp
+            | O::minp
+            | O::maxn
+            | O::minn
+            | O::reduce_max
+            | O::reduce_min
+            | O::reduce_maxp
+            | O::reduce_minp
+            | O::reduce_maxn
+            | O::reduce_minn => self.extrema(),
+            O::round => self.round_int(),
+            O::muladd | O::mulsub | O::nmuladd | O::nmulsub | O::muladdsub => self.fused(),
+            O::abs | O::square | O::sqrt | O::recip | O::ceil | O::floor | O::rint | O::trunc => {
+                self.unary()
             }
         }
     }

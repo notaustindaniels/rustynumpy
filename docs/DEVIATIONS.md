@@ -16,11 +16,17 @@ differences and cases where results depend on the platform.
   avoid replacing NumPy's commands. The compatibility build uses `numpy-config`
   and `f2py`.
 
-## Left out
+## Private SIMD module
 
-* **`numpy._core._simd` has no targets.** NumPy tests its layer of portable vector
-  instructions through this module. The port has no such layer: its vector code is part of
-  the functions that need it, and is tested with them.
+* The Rust implementation of `numpy._core._simd` exposes the CPU targets
+  available on the host. The private test intrinsics are separate from
+  the kernels used for ordinary array expressions.
+* Inputs outside the valid range of a private intrinsic can trigger
+  unsafe memory access in NumPy. The port checks both halves of paired
+  loads and stores, requires complete lookup tables and uses the fill value
+  for a missing final lane of `setf`. A zero integer divisor raises
+  `ZeroDivisionError`. On Arm64 the unused fields of the 64-bit
+  division parameters are zeroed.
 
 ## Numbers
 
