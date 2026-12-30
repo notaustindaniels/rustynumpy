@@ -1,0 +1,151 @@
+name: Exercise descriptor arenas across mixed lengths, views and copies
+on:
+  push:
+    branches: [capi/verification]
+    paths: [.github/workflows/string-diagnostics.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  check:
+    name: arena-wheel-128
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+        working-directory: code
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      PYTHONUNBUFFERED: "1"
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: 129b9bdff882306faa0984169ae6fcfa4d918aa9
+          persist-credentials: false
+          path: code
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Install two independent optimized wheels
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 52734901825 --repo "$GITHUB_REPOSITORY" -n "wheel" -D build/dist
+          python -m pip install --only-binary=:all: numpy==2.5.3 build/dist/*.whl
+          python -P -c "import numpy,rustynumpy; print(numpy.__file__,rustynumpy.__file__)"
+      - name: Check mixed and boundary values in separate interpreters
+        run: |
+          cat > build/probe.py <<'PY'
+          import sys,importlib,random,json,gc,pickle,copy,hashlib
+          np=importlib.import_module(sys.argv[1])
+          r=random.Random(2342269)
+          def compact(row):
+              if isinstance(row,(tuple,list)):return [compact(v) for v in row]
+              if isinstance(row,np.ndarray):return compact(row.tolist())
+              if isinstance(row,np.generic):return compact(row.item())
+              return row
+          def emit(name,fn):
+              try:
+                  value=compact(fn())
+                  result='OK'
+              except Exception as e:
+                  result=type(e).__name__
+                  value=str(e).replace('rustynumpy','numpy')
+              b=json.dumps(value,allow_nan=True,default=repr).encode()
+              print(json.dumps([layout,trial,name,j,result,[hashlib.sha256(b).hexdigest(),b[:80].decode()]]),flush=True)
+          def it(arr):
+              out=[]
+              with np.nditer([arr,None],['refs_ok','buffered','external_loop'],[['readonly'],['writeonly','allocate']],buffersize=17) as it:
+                  for a,b in it:
+                      out.append(a.copy().tolist())
+                      b[...] = a
+                  dst=it.operands[1]
+              return out,dst
+          def resize(a,dt):
+              a=a.copy()
+              a.resize(a.size+9,refcheck=False)
+              a[-8:]=['x'*500,'y'*66,'z'*100,'xy','h','あ'*17,'','é'*334]
+              a.resize(len(a)-12,refcheck=False)
+              a.resize(len(a)+30,refcheck=False)
+              return a
+          def place(x):
+              a=x.copy()
+              np.put(a,np.arange(0,a.size,7),x[:3])
+              np.putmask(a,mask,x[::-1])
+              np.place(a,mask,x[:4])
+              return a
+          d=np.dtypes.StringDType()
+          for trial in range(16):
+              words=['', 'a', 'z'*14, 'a'*15, 'b'*16, 'B'*254, 'u'*255, 'r'*256, 't'*257, '🦀'*222, 'é'*400,'p'*4500]
+              words.extend([''.join(r.choices('abcde😀',k=r.randrange(1,370))) for i in range(15)])
+              vals=r.choices(words,k=120)
+              vals2=r.choices(words,k=120)
+              base=np.array(vals,dtype=d)
+              orig=np.array(vals2,dtype=d)
+              for layout in ('normal','backwards','slice','mixed','view'):
+                  if layout=='normal':a,b=base,orig
+                  if layout=='backwards':a,b=base[::-1],orig[::-1]
+                  if layout=='slice':a,b=base[::2],orig[1::2]
+                  if layout=='view':a,b=base.reshape(10,12).T[4,:],orig.reshape(10,12).T[5,:]
+                  if layout=='mixed':
+                      a=base.copy()
+                      b=orig.copy()
+                      a[::2]='123'
+                      a[::3]=orig[::3]
+                      a[1::4]='c'*500
+                      b[1::2]='d'*700
+                      a[5::7]=''
+                      b[::5]=''
+                  n=len(a)
+                  mask=np.array([i%3==2 for i in range(n)])
+                  idx=np.array(r.choices(range(-n,n),k=n))
+                  for j,(name,fn) in enumerate([
+                      ('tolist',lambda:a),('other',lambda:b),('copy',a.copy),
+                      ('deepcopy',lambda:copy.deepcopy(a)),('resize',lambda:resize(a,d)),
+                      ('slice',lambda:a[mask]),('take',lambda:a.take(idx)),('advanced',lambda:a[idx]),
+                      ('pickles',lambda:pickle.loads(pickle.dumps(a))),
+                      ('asobject',lambda:a.astype(object)),('roundtrip',lambda:a.astype(object).astype(d)),
+                      ('iter',lambda:it(a)),('place',lambda:place(a)),
+                      ('sort',lambda:np.sort(a)),('stable',lambda:np.sort(a,kind="stable")),
+                      ('argsort',lambda:a.argsort()),('partition',lambda:np.partition(a,n//2)),
+                      ('unique',lambda:np.unique(a,return_index=True,return_inverse=True,return_counts=True)),
+                      ('minmax',lambda:(a.min(),a.max(),a.argmin(),a.argmax())),
+                      ('find',lambda:np.searchsorted(np.sort(a),b)),('equal',lambda:a==b),
+                      ('greater',lambda:a>b),('concat',lambda:np.concatenate((b,a))),
+                      ('tile',lambda:np.tile(a,2)),('repeat',lambda:a.repeat(3)),
+                      ('select',lambda:np.where(mask,a,b)),('choose',lambda:np.choose(mask,(a,b))),
+                      ('plus',lambda:a+b),('times',lambda:a*3),
+                      ('upper',lambda:np.strings.upper(a)),('replace',lambda:np.strings.replace(a,'a','😀')),
+                      ('starts',lambda:np.strings.startswith(a,b)),
+                      ('intersect',lambda:np.intersect1d(a,b)),
+                      ('union',lambda:np.union1d(a,b)),
+                      ('isin',lambda:np.isin(a,b)),('untouched',lambda:(base,orig))]):
+                      emit(name,fn)
+                  gc.collect()
+          PY
+          python -I build/probe.py numpy > build/test-wheel.jsonl
+          python -I build/probe.py rustynumpy > build/test-port.jsonl
+          python -I - <<'PY'
+          import collections,json,itertools
+          groups=collections.Counter()
+          dif=collections.Counter()
+          samples={}
+          n=0
+          with open('build/test-wheel.jsonl') as a,open('build/test-port.jsonl') as b:
+              for x,y in zip(a,b,strict=True):
+                  n+=1
+                  if x==y:continue
+                  x,y=json.loads(x),json.loads(y)
+                  assert x[:4]==y[:4]
+                  key=(x[0],x[1],x[2],'value' if x[-1]!=y[-1] else 'flags')
+                  groups[key]+=1
+                  dif[key[:3]]+=1
+                  samples.setdefault(key,[x[3],x[4:],y[4:]])
+          print('CHECKS',n,sum(groups.values()),'changed',len(groups),'classes')
+          for key,count in sorted(groups.items()):
+              print('DIFF',*key,count,str(samples[key])[:190])
+          assert n and not dif
+          PY
