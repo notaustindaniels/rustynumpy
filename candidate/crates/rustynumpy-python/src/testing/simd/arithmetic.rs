@@ -231,14 +231,17 @@ impl<'py> Call<'_, 'py> {
                 None => {
                     // In AVX-512 the p/n variants mask off the MIN/MAX
                     // instruction when the second/first operand is NaN.
-                    let masked = self.target.width == 64 && !reduction
+                    let masked = self.target.width == 64
+                        && !reduction
                         && ((prefer_number && k.nan(y)) || (propagate && k.nan(x)));
                     let invalid = if masked {
                         // Only the operand used for the mask is examined.
                         k.signaling(if prefer_number { y } else { x })
                     } else {
-                        k.signaling(x) || k.signaling(y)
-                            || (cfg!(target_arch = "x86_64") && !(reduction && (prefer_number || propagate)))
+                        k.signaling(x)
+                            || k.signaling(y)
+                            || (cfg!(target_arch = "x86_64")
+                                && !(reduction && (prefer_number || propagate)))
                     };
                     if invalid {
                         fpstatus::raise_invalid();
@@ -272,7 +275,7 @@ impl<'py> Call<'_, 'py> {
                         f64::NAN.to_bits()
                     };
                 } else if prefer_number {
-                    value = a.get(k, 0) | k.quiet_bit();
+                    value = a.get(k, 0);
                 }
             }
             k.scalar(self.py, value)
