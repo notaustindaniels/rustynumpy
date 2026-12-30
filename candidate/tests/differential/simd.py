@@ -55,8 +55,16 @@ def nan_cases(t, k, fn):
     for op in ("add", "sub", "mul", "div", "max", "min", "maxn", "minn", "maxp", "minp"):
         fn(op, nans[0], nans[1])
     vector = cast(load([nan + i + 1 for i in range(n)]))
+    # Build a signaling NaN from bits so Python cannot quiet it on input.
+    signaling = cast(load([0x7F800001 if w == "32" else 0x7FF0000000000001] * n))
     for op in ("max", "min", "maxn", "minn", "maxp", "minp"):
         fn("reduce_" + op, vector)
+        fn("reduce_" + op, signaling)
+        for other in (numbers, nans[0]):
+            fn(op, signaling, other)
+            fn(op, other, signaling)
+    for op in ("notnan", "abs", "sqrt", "sum"):
+        fn(op, signaling)
     for i in range(n):
         for j in range(i):
             lanes = [one] * n

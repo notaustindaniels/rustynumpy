@@ -104,6 +104,9 @@ jobs:
         if: ${{ !cancelled() && inputs.previous_port }}
         run: |
           python tools/compare_ports.py compare build/previous/build/numpy-tests.json build/numpy-tests.json build/reference.json.xz
+      - name: Require every pass from this host's NumPy wheel
+        if: ${{ !cancelled() && inputs.previous_port }}
+        run: python tools/numpy_tests.py compare --preserve-passes --baseline build/reference.json.xz --outcomes build/numpy-tests.json
 
   other-pythons:
     name: Python ${{ matrix.python }}

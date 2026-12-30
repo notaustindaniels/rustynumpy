@@ -1,0 +1,62 @@
+name: Verify strict worker checks and wheel records
+on:
+  push:
+    branches: [capi/verification]
+    paths: [.github/workflows/ci-guard.yml]
+permissions:
+  contents: read
+jobs:
+  check:
+    name: ci-guard-127
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+        working-directory: code
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      PYTHONUNBUFFERED: "1"
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: d7f04e79ad7cbee8a3b8ba64de881c40ac5354e3
+          persist-credentials: false
+          path: code
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          path: trial
+          sparse-checkout: |
+            candidate
+      - name: Apply only the proposed changes for this run
+        run: |
+          for f in .github/workflows/other-systems.yml .github/workflows/ci.yml tests/differential/simd.py; do
+            mkdir -p "$(dirname "$f")"
+            cp "../trial/candidate/$f" "$f"
+          done
+      - name: Check the workflow commands and independent comparison tests
+        run: |
+          python -m pip install numpy==2.5.3 pytest hypothesis pyyaml
+          python - <<'PY'
+          from pathlib import Path
+          import yaml
+          for file in ['ci','other-systems']:
+              configs=yaml.safe_load(Path(f'.github/workflows/{file}.yml').read_text())
+              for job in configs['jobs'].values():
+                  for step in job["steps"]:
+                      if "run" in step:
+                          assert isinstance(step["run"],str)
+          PY
+          python -m pytest -q
+      - name: Ensure an unhandled thread exception fails the wheel test
+        run: |
+          test_id=TestMonsterType::test_deep_subarray_dtype_dealloc
+          warning=error::pytest.PytestUnhandledThreadExceptionWarning
+          python -m pytest -q -W "$warning" --pyargs "numpy._core.tests.test_dtype::$test_id"
+          python tests/differential/simd.py record build-ref.json
