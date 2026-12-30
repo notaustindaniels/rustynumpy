@@ -1,0 +1,39 @@
+name: Verify generated files and check the remaining compatibility notes
+on:
+  push:
+    branches: [capi/verification]
+    paths: [.github/workflows/check-workflow-guard.yml]
+permissions:
+  contents: read
+jobs:
+  check:
+    name: audit-text-132
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+        working-directory: code
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      PYTHONUNBUFFERED: "1"
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: fc8b2d2c0dc0b87fa6d821ebab684651eb311335
+          persist-credentials: false
+          path: code
+      - name: Inspect reference and source
+        run: |
+          git fetch --no-tags --depth=1 origin 22966067eb318463a2bb3412ef93f4ef5d48e619
+          git diff --stat 22966067eb318463a2bb3412ef93f4ef5d48e619 HEAD
+          git diff --check 22966067eb318463a2bb3412ef93f4ef5d48e619 HEAD
+          git diff --quiet 22966067eb318463a2bb3412ef93f4ef5d48e619 HEAD -- python/
+          git ls-files -z '*.md' | xargs -0 grep -niE '_simd|SIMD test|SIMD (interface|module|gap)|excluded test|test_simd|not (yet )?implemented.*SIMD|2,155|49323|49,323|opt_func_info|blank.*CPU' || test $? -eq 1
+          echo 'AUDIT Test files modified before this work'
+          git diff --name-status 22966067eb318463a2bb3412ef93f4ef5d48e619 HEAD -- tests tools/tests
+          echo 'AUDIT Check workflow triggers and absence of registry jobs'
+          git grep -nE 'publish|upload .*dist|gh release|cargo login|git tag|pypi-publish|^  push:|^  workflow_dispatch:' -- '.github/workflows/*.yml' || test $? -eq 1
+          echo 'AUDIT Done'
