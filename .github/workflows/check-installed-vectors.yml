@@ -8,7 +8,7 @@ permissions:
   actions: read
 jobs:
   check-packages:
-    name: wheels-test-133 bundle
+    name: wheels-test-134 bundle
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
@@ -31,7 +31,7 @@ jobs:
           print("VERIFIED",len(items),"package checksums")
           PY
   installed:
-    name: wheels-test-133 ${{ matrix.os }} ${{ matrix.py.abi }}
+    name: wheels-test-134 ${{ matrix.os }} ${{ matrix.py.abi }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -135,11 +135,25 @@ jobs:
           import subprocess,sys,importlib.util,pathlib,xml.etree.ElementTree as et
           from collections import Counter
           files=["test_simd","test_simd_module","test_dtype","test_stringdtype","test_cpu_features","test_cpu_dispatcher"]
+          # Also retain the separate check of interoperability between the two
+          # names. That operation uses two different dtype implementations.
+          import numpy as upstream, rustynumpy as port
+          for a,b in [(upstream,port),(port,upstream)]:
+              for dt in (a.dtype("bool"),a.dtype([("x","i2"),("y","i4")])):
+                  print("LOCAL DTYPE",a.__name__,dt,a.result_type(dt))
+                  try: print("FOREIGN DTYPE",b.__name__,dt,b.result_type(dt))
+                  except TypeError as exc: print("FOREIGN DTYPE",b.__name__,dt,type(exc).__name__,exc)
           def test(pkg):
               root=pathlib.Path(importlib.util.find_spec(pkg).origin).parent
               path=pathlib.Path(pkg+".xml")
               tests=[str(root/"_core/tests"/(s+".py")) for s in files]
-              cmd=[sys.executable,"-I","-m","pytest","-q","--tb=short","-W","error::pytest.PytestUnhandledThreadExceptionWarning","--rootdir="+str(root),"--junitxml="+str(path),*tests]
+              # Use the repository's normal pytest setup, including dependencies
+              # such as Hypothesis which import the package by its standard name.
+              setup="import sys; sys.path.insert(0, 'tools'); "
+              if pkg!="numpy":
+                  setup+="import numpy_alias; numpy_alias.install('rustynumpy'); "
+              setup+="import numpy, "+pkg+" as package; assert package is numpy; import pytest; raise SystemExit(pytest.main(sys.argv[1:]))"
+              cmd=[sys.executable,"-I","-c",setup,"-q","--tb=short","-W","error::pytest.PytestUnhandledThreadExceptionWarning","--rootdir="+str(root),"--junitxml="+str(path),*tests]
               subprocess.run(cmd,check=True)
               records=list(et.parse(path).iter("testcase"))
               def status(x):
