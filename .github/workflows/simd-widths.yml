@@ -1,0 +1,58 @@
+name: Verify CPU target reporting and all comparison tools
+on:
+  push:
+    branches: [capi/verification]
+    paths: [.github/workflows/simd-widths.yml]
+permissions:
+  contents: read
+jobs:
+  check:
+    name: simd-widths-127
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+        working-directory: code
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      PYTHONUNBUFFERED: "1"
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: 3962803ebfa3c13ae84817ded90ff3ad3474546d
+          persist-credentials: false
+          path: code
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          path: trial
+          sparse-checkout: |
+            candidate
+      - name: Apply only the proposed changes for this run
+        run: |
+          for f in tools/numpy_tests.py tools/tests/test_simd_report.py; do
+            mkdir -p "$(dirname "$f")"
+            cp "../trial/candidate/$f" "$f"
+          done
+      - name: Run all comparison tool tests and check the Markdown output
+        run: |
+          python -m pip install pytest hypothesis
+          python -m pytest -q
+          PYTHONPATH=tools python - <<'PY'
+          from numpy_tests import Outcome,Results,as_markdown
+          base={"numpy version":"2.5.3","platform":"Linux","python version":"3.13","simd targets":{"baseline":128,"X86_V3":256,"X86_V4":None}}
+          actual=dict(base,package="numpy")
+          actual["rustynumpy version"]="0.1.0"
+          sample={"_core/tests/test_simd.py":{"test_ops": Outcome("passed")}}
+          report = as_markdown(Results(base,sample),Results(actual,sample))
+          assert "\n\n| SIMD target |" in report
+          assert "| `X86_V4` | disabled | disabled |" in report
+          assert "| 128 bits | 128 bits |\n\nThe per-file table" in report
+          print("Report shows target widths and disabled targets")
+          PY

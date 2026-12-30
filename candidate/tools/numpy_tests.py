@@ -761,6 +761,29 @@ COLUMNS = {
 }
 
 
+def simd_table(reference, port):
+    """Record which SIMD tests could run on this host."""
+    left, right = (info.get("simd targets") for info in (reference, port))
+    names = sorted(set(left or {}) | set(right or {}))
+    if not names:
+        return ""
+
+    def describe(targets, name):
+        if targets is None:
+            return "unrecorded"
+        if name not in targets:
+            return "absent"
+        bits = targets[name]
+        return "disabled" if bits is None else f"{bits} bits"
+
+    rows = [
+        "| SIMD target | NumPy | rustynumpy |",
+        "| --- | --- | --- |",
+        *(f"| `{name}` | {describe(left, name)} | {describe(right, name)} |" for name in names),
+    ]
+    return "\n".join(rows) + "\n\n"
+
+
 def as_markdown(baseline, results):
     files = list(outcomes_by_file(baseline, results))
     total = sum((kinds for _, kinds in files), collections.Counter())
@@ -816,7 +839,7 @@ with NumPy {numpy["numpy version"]} on NumPy's own test suite.
 NumPy ran them with Python {numpy["python version"]} on {numpy["platform"]}, and rustynumpy with
 Python {about["python version"]} on {about["platform"]}.
 
-The table uses ordinary NumPy passes as its denominator. It counts both
+{simd_table(numpy, about)}The per-file table uses ordinary NumPy passes as its denominator. It counts both
 PASS and XPASS on the port for those tests. Of the {len(unexpected)} unexpected
 passes (XPASS) on NumPy, {extra} also passed on the port. Including them gives
 **{including_xpass} of {total.total() + len(unexpected)}**.
