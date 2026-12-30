@@ -93,8 +93,15 @@ these files so an exception on the small stack fails the test.
   from the comparison. CI also runs the intrinsic comparison against
   the installed wheel. The optional full run of the build named `numpy`
   now checks both the live and the stored pass lists.
-* Next, check Windows target selection and regenerate the per-file
-  NumPy comparison. The full-suite and downstream numbers below describe
+* The [Windows trial](https://github.com/notaustindaniels/rustynumpy/actions/runs/52723626371)
+  matched 1,444 upstream passes and 10,164 direct calls with the two
+  targets provided by the wheel. Separate tests found two NaN sign
+  differences and two warnings in C integer parsing. In the [Linux
+  benchmark job](https://github.com/notaustindaniels/rustynumpy/actions/runs/52724298247)
+  all timings completed. A later step with additional inputs found two
+  NaN sign differences in the optimized build. Check the operand order
+  in horizontal sums and multiply-add operations before regenerating the
+  full-suite results. The full-suite and downstream numbers below describe
   earlier code.
 
 ## What is done
@@ -275,8 +282,15 @@ The wheel's 16 changed kernel records were all in LAPACK.
 **Rust library.** It has 444 of the 498 public names of NumPy's main module, and all of `fft`, `random`, `strings` and
 `emath`. `tools/rust_names.py` lists what is missing. Most of that only makes sense in Python.
 
-**Speed.** The earlier [benchmarks](README.md#speed) took 0.91 times
-NumPy's time on average and 0.96 times on processors with AVX-512.
+**Speed.** At `f7a0e4a` the [545 statements](README.md#speed) of
+`tools/benchmark.py` took about the same time overall with both
+packages on a Linux AMD EPYC 9V45. The port took 1.4% longer on a
+virtual Apple M1. Sorting, searching and random generation were faster
+on both. Each host ran three rounds on CPython 3.13 with one BLAS
+thread and `--profile release`. The [independent calculation](https://github.com/notaustindaniels/rustynumpy/actions/runs/52726558814)
+uses the six raw timing files. The [older Xeon measurements](https://github.com/notaustindaniels/rustynumpy/blob/22966067/README.md#speed)
+used different hardware. Keep these timings separate from the tests of
+the private SIMD interface, which ordinary array operations do not call.
 
 **Branches.** The C interface was merged from `capi/compatibility`
 into `main`. Use `d63aedc` as the pre-C-API baseline. Keep
