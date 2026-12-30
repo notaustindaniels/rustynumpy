@@ -1,4 +1,4 @@
-name: Check the reference SIMD ABI on macOS
+name: Check the reference SIMD ABI on Linux
 on:
   push:
     branches: [capi/verification]
@@ -7,8 +7,8 @@ permissions:
   contents: read
 jobs:
   check:
-    name: simd-reference-arm
-    runs-on: macos-latest
+    name: simd-reference-wide
+    runs-on: ubuntu-latest
     timeout-minutes: 35
     defaults:
       run:
