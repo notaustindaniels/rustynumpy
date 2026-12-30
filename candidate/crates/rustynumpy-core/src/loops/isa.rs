@@ -380,9 +380,14 @@ mod tests {
             Targets::select(AVX512, Level::Baseline).available
         );
         assert_eq!(
-            find("exp", "dd->d"),
+            find("exp", "d->d"),
             Some(Targets::select(AVX512_ONLY, crate::math::simd::level()))
         );
+        assert_eq!(
+            find("exp", "f->f"),
+            Some(Targets::select(AVX512, crate::math::simd::level()))
+        );
+        assert!(find("exp", "dd->d").is_none());
         assert!(find("add", "OO->O").is_none());
         assert!(!rows.is_empty());
         for (_, _, target) in rows {

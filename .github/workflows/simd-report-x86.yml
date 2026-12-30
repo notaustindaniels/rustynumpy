@@ -1,0 +1,907 @@
+name: Verify dispatch metadata and SIMD behavior on x86
+on:
+  push:
+    branches: [capi/verification]
+    paths: [.github/workflows/simd-report-x86.yml]
+permissions:
+  contents: read
+jobs:
+  check:
+    name: info-x86-132
+    runs-on: ubuntu-24.04
+    timeout-minutes: 48
+    defaults:
+      run:
+        shell: bash
+        working-directory: code
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      PYTHONUNBUFFERED: "1"
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: 6b7871184a4294db3d00ece630feb795309ab290
+          persist-credentials: false
+          path: code
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          path: trial
+          sparse-checkout: |
+            candidate
+      - name: Apply only the proposed changes for this run
+        run: |
+          for f in crates/rustynumpy-core/src/loops/isa.rs crates/rustynumpy-core/src/loops/boolean.rs crates/rustynumpy-core/src/loops/float.rs crates/rustynumpy-core/src/loops/complex.rs crates/rustynumpy-core/src/loops/half.rs crates/rustynumpy-core/src/loops/clip.rs crates/rustynumpy-core/src/loops/extremum.rs crates/rustynumpy-core/src/loops/int.rs crates/rustynumpy-core/src/loops/parts.rs crates/rustynumpy-core/src/loops/matmul/mod.rs crates/rustynumpy-core/src/loops/mod.rs crates/rustynumpy-python/src/cpu_features.rs crates/rustynumpy-python/src/module.rs tests/differential/simd.py tools/check_install.py crates/rustynumpy-python/src/testing/simd/native.rs; do
+            mkdir -p "$(dirname "$f")"
+            cp "../trial/candidate/$f" "$f"
+          done
+      - name: Check formatting and report any differences
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy,rustfmt
+          rustup default stable
+          cargo fmt --all
+          python - <<'PY'
+          import difflib, json, pathlib
+          for path in ["crates/rustynumpy-core/src/loops/isa.rs","crates/rustynumpy-core/src/loops/boolean.rs","crates/rustynumpy-core/src/loops/float.rs","crates/rustynumpy-core/src/loops/complex.rs","crates/rustynumpy-core/src/loops/half.rs","crates/rustynumpy-core/src/loops/clip.rs","crates/rustynumpy-core/src/loops/extremum.rs","crates/rustynumpy-core/src/loops/int.rs","crates/rustynumpy-core/src/loops/parts.rs","crates/rustynumpy-core/src/loops/matmul/mod.rs","crates/rustynumpy-core/src/loops/mod.rs","crates/rustynumpy-python/src/cpu_features.rs","crates/rustynumpy-python/src/module.rs","crates/rustynumpy-python/src/testing/simd/native.rs"]:
+              a = (pathlib.Path('../trial/candidate') / path).read_text().splitlines(True)
+              b = pathlib.Path(path).read_text().splitlines(True)
+              if a != b:
+                  for kind, i, j, m, n in difflib.SequenceMatcher(a=a,b=b,autojunk=False).get_opcodes():
+                      if kind != 'equal':
+                          print('FMT123',json.dumps([path,i,j,b[m:n]]))
+          PY
+      - name: Build the isolated port
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          rustup default stable
+          python -m pip install pytest hypothesis numpy==2.5.3 meson ninja cython
+          python tools/vendor_numpy.py --package numpy --output build/port/numpy
+          python tools/dev.py build --profile release --features as-numpy --package-dir build/port/numpy
+          python tools/numpy_tests.py prepare --package numpy --directory build/port/numpy
+      - name: Compare the NumPy 2.5.3 vector modules on this host
+        run: |
+          cat > "$RUNNER_TEMP/surface.py" <<'PY'
+          import numpy as np
+          from numpy._core import _simd
+          for key, t in _simd.targets.items():
+              assert t is getattr(_simd,key)
+              if t is None:
+                  print('TARGET', key, None)
+                  continue
+              names = sorted(n for n in dir(t) if not n.startswith('_'))
+              methods = [n for n in names if callable(getattr(t,n)) and n != 'vector_type']
+              print('TARGET', key, t, t.vector_type.__name__, t.vector_type.__basicsize__, len(methods))
+              for n in names:
+                  a = getattr(t,n)
+                  if callable(a) and n != 'vector_type':
+                      assert a.__name__ == n and a.__self__ is t
+                      print('FN', n, a.__module__, a.__doc__)
+                  else: print('ATTR', n, repr(a))
+          PY
+          python "$RUNNER_TEMP/surface.py" > "$RUNNER_TEMP/reference"
+          PYTHONPATH="$PWD/build/port" python -X dev "$RUNNER_TEMP/surface.py" > "$RUNNER_TEMP/port"
+          grep '^TARGET' "$RUNNER_TEMP/reference"
+          diff -U 1 "$RUNNER_TEMP/reference" "$RUNNER_TEMP/port"
+      - name: All upstream SIMD tests with the wheel and the candidate
+        if: ${{ !cancelled() }}
+        run: |
+          python -c 'import numpy as n; print(n.__file__, n.__version__)'
+          PYTHONPATH="$PWD/build/port" python -c 'import numpy as n; print(n.__file__, n.__rustynumpy_version__)'
+          tests=(--pyargs numpy._core.tests.test_simd numpy._core.tests.test_simd_module)
+          python -m pytest -q --tb=short --junitxml="$RUNNER_TEMP/w.xml" "${tests[@]}"
+          PYTHONPATH="$PWD/build/port" python -m pytest -q --tb=short --junitxml="$RUNNER_TEMP/p.xml" "${tests[@]}"
+          python - <<'PY'
+          import os
+          import xml.etree.ElementTree as et
+          def read(name):
+              root = et.parse(os.path.join(os.environ["RUNNER_TEMP"],name+".xml"))
+              return sorted((t.attrib["classname"].split(".")[-1], t.attrib["name"], list(t)[0].tag if len(t) else "passed") for t in root.iter("testcase"))
+          expected = read("w")
+          actual = read("p")
+          assert expected == actual, (list(set(expected)-set(actual))[:3], list(set(actual)-set(expected))[:3])
+          print("Verified", len(actual), "outcomes,", sum(t[2]=='passed' for t in actual),"passes")
+          PY
+      - name: Check shifts, conversions, NaNs, infinities and floating-point exceptions
+        if: ${{ !cancelled() }}
+        run: |
+          cat > "$RUNNER_TEMP/probe.py" <<'PY'
+          from numpy._core import _simd as s
+          for name, t in s.targets.items():
+              if not t: continue
+              print("DOMAIN", name)
+              for k in ('s16','s32','s64'):
+                  x = getattr(t,'setall_'+k)(-3)
+                  for op in ('shl','shli','shr','shri'):
+                      w=int(k[1:])
+                      print("SHIFT", name, k, op, [getattr(t,op+'_'+k)(x,i)[0] for i in (0,1,w-1,w,w+1,128,255,256,-1)])
+              for k in ('f32', 'f64'):
+                  b = 'b'+k[1:]
+                  v = getattr(t,'setall_'+k)
+                  u = getattr(t, 'reinterpret_u'+k[1:]+'_'+k)
+                  nan = float('nan')
+                  for op in ('min','max','minp','maxp','minn','maxn', 'cmplt', 'cmpeq', 'cmpneq'):
+                      pairs = ((0.,-0.),(-0.,0.),(nan,1.),(1.,nan), (nan,nan))
+                      results = []
+                      for a,c in pairs:
+                          x,y=v(a),v(c)
+                          s.clear_floatstatus()
+                          r=getattr(t, op+'_'+k)(x,y)
+                          status=s.get_floatstatus()
+                          results.append((hex((r if op.startswith('cmp') else u(r))[0]),status))
+                      print("MINMAX",name,k,op,results)
+                  for op in ('ifdiv','ifdivz','ifadd'):
+                      m = getattr(t,'cmpneq_'+k)(v(0.),v(0.))
+                      x,y=v(0.),v(0.)
+                      args=(m,x,y) if op=='ifdivz' else (m,x,y,v(5.))
+                      s.clear_floatstatus()
+                      r=getattr(t,op+'_'+k)(*args)
+                      print('MASK', name,k,op,s.get_floatstatus(),r[0])
+                  for val in [0.,-0.,1.,float('inf'),-float('inf'),float('nan'),-0.4,1e40]:
+                      x=v(val)
+                      s.clear_floatstatus()
+                      r = getattr(t,'round_s32_'+k)(*([x]* (1 if k=='f32' else 2)))
+                      print('ROUND',name,k,val,s.get_floatstatus(),r[0])
+              for b in (8,16,32,64):
+                  suffix = 'b'+str(b)
+                  for raw in (1,0x80,1<<(b-1),(1<<b)-1):
+                      x = getattr(t,'setall_u'+str(b))(raw)
+                      mask = getattr(t,'cvt_'+suffix+'_u'+str(b))(x)
+                      print('BIT',name,b,hex(raw),hex(mask[0]),getattr(t,'any_'+suffix)(mask),getattr(t,'all_'+suffix)(mask),hex(getattr(t,'tobits_'+suffix)(mask)))
+          PY
+          python "$RUNNER_TEMP/probe.py" > "$RUNNER_TEMP/expect"
+          PYTHONPATH="$PWD/build/port" python "$RUNNER_TEMP/probe.py" > "$RUNNER_TEMP/got"
+          diff -U 0 "$RUNNER_TEMP/expect" "$RUNNER_TEMP/got"
+      - name: Check the extension with Clippy
+        if: ${{ !cancelled() }}
+        run: cargo clippy -p rustynumpy-python --features as-numpy -- --deny warnings
+      - name: Differential check of every exported intrinsic
+        if: ${{ !cancelled() }}
+        run: |
+          python tests/differential/simd.py record "$RUNNER_TEMP/ref.json"
+          PYTHONPATH="$PWD/build/port" python -X dev tests/differential/simd.py record "$RUNNER_TEMP/port.json"
+          python tests/differential/simd.py compare "$RUNNER_TEMP/ref.json" "$RUNNER_TEMP/port.json"
+      - name: Validate target selection, including CPU masks
+        if: ${{ !cancelled() }}
+        run: |
+          if [[ "$(uname -m)" == x86_64 ]]; then
+            for mask in X86_V4 X86_V3,X86_V4; do
+              export NPY_DISABLE_CPU_FEATURES="$mask"
+              for mode in reference port; do
+                if test "$mode" = "port"; then export PYTHONPATH="$PWD/build/port"; else unset PYTHONPATH; fi
+                python - <<'PY' > "$RUNNER_TEMP/$mode-cpu"
+          from numpy._core import _multiarray_umath as m
+          for k in ['X86_V3','X86_V4']:
+              m.__cpu_features__[k] = not m.__cpu_features__[k]
+          from numpy._core import _simd
+          for k,t in _simd.targets.items():
+              print(k, t.simd_width if t is not None else None)
+          PY
+              done
+              cat "$RUNNER_TEMP/port-cpu"
+              diff "$RUNNER_TEMP/reference-cpu" "$RUNNER_TEMP/port-cpu"
+            done
+          fi
+      - name: NaN signs, lane selection and reduction order
+        if: ${{ !cancelled() }}
+        run: |
+          cat > "$RUNNER_TEMP/signs.py" <<'PY'
+          from numpy._core import _simd as api
+          import math,itertools,random
+          for name,t in api.targets.items():
+              if t is None: continue
+              for k in ('f32','f64'):
+                  v=getattr(t,'load_'+k)
+                  n=getattr(t,'nlanes_'+k)
+                  choices=list(itertools.product(range(2),repeat=int(math.log2(n))))
+                  def val(x):
+                      return x.hex()
+                  def check(path, seq):
+                      for swap in path:
+                          m=len(seq)//2
+                          left,right=seq[:m],seq[m:]
+                          if swap: left,right=right,left
+                          seq=[a if a>b else b for a,b in zip(left,right)]
+                      return val(seq[0])
+                  rng=random.Random(7)
+                  for i in range(2000):
+                      a=[rng.choice([math.nan,-0.,0.,float(rng.randrange(-4,5))]) for j in range(n)]
+                      want=val(getattr(t,'reduce_max_'+k)(v(a)))
+                      choices=[p for p in choices if check(p,a)==want]
+                  print("ORDER",name,k,choices)
+                  for op in ('muladd','mulsub','nmuladd','nmulsub','muladdsub'):
+                      for j in range(3):
+                          data=[v([math.nan if l==j else 1.]*n) for l in range(3)]
+                          out=getattr(t,op+'_'+k)(*data)
+                          print("SIGN",name,k,op,j,[math.copysign(1.,x) for x in list(out)[:2]])
+          PY
+          python "$RUNNER_TEMP/signs.py" > "$RUNNER_TEMP/sign-ref"
+          PYTHONPATH="$PWD/build/port" python -X dev "$RUNNER_TEMP/signs.py" > "$RUNNER_TEMP/sign-got"
+          diff -U 0 "$RUNNER_TEMP/sign-ref" "$RUNNER_TEMP/sign-got"
+      - name: Compare operand precedence for quiet NaNs with distinct payloads
+        if: ${{ !cancelled() }}
+        run: |
+          cat > "$RUNNER_TEMP/nans.py" <<'PY'
+          from numpy._core import _simd as api
+          import math, itertools
+          for name,t in api.targets.items():
+              if t is None: continue
+              for k in ('f32','f64'):
+                  w = k[1:]
+                  u = 'u' + w
+                  v, n = getattr(t,'setall_'+u),getattr(t,'nlanes_'+k)
+                  raw = getattr(t,'reinterpret_'+u+'_'+k)
+                  cast = getattr(t,'reinterpret_'+k+'_'+u)
+                  one = 0x3f800000 if w=='32' else 0x3ff0000000000000
+                  nan = 0x7fc00000 if w=='32' else 0x7ff8000000000000
+                  def f(flag): return cast(v(nan + flag if flag else one))
+                  for op in ('muladd','mulsub','nmuladd','nmulsub','muladdsub','add','mul','div','sub','max','min','minn','maxn','minp','maxp'):
+                      count = 3 if op.endswith(('add','sub')) and op not in ('add','sub') else 2
+                      patterns = []
+                      for i in range(1,1<<count):
+                          data=[f(j+1 if i & (1<<j) else 0) for j in range(count)]
+                          api.clear_floatstatus()
+                          out = getattr(t,op+'_'+k)(*data)
+                          flags=api.get_floatstatus()
+                          bits=list(raw(out))
+                          if op!='muladdsub': bits=bits[:1]
+                          else: bits=bits[:2]
+                          patterns.append(('/'.join(str((b & 255)*(-1 if b>>(int(w)-1) else 1)) for b in bits)) + (':'+str(flags) if flags else ''))
+                      print("NAN",name,k,op,*patterns)
+          PY
+          python "$RUNNER_TEMP/nans.py" > "$RUNNER_TEMP/nans-wheel"
+          PYTHONPATH="$PWD/build/port" python "$RUNNER_TEMP/nans.py" > "$RUNNER_TEMP/nans-port"
+          diff -U 0 "$RUNNER_TEMP/nans-wheel" "$RUNNER_TEMP/nans-port"
+      - name: Exercise all intrinsics on additional input sequences
+        if: ${{ !cancelled() }}
+        run: |
+          cat > "$RUNNER_TEMP/verify.py" <<'PY'
+          import importlib.util
+          import os, random, sys
+          from pathlib import Path
+          from types import SimpleNamespace
+          spec = importlib.util.spec_from_file_location('direct', 'tests/differential/simd.py')
+          d = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(d)
+          port = sys.argv[1] == 'port'
+          root = Path(os.environ['RUNNER_TEMP'])
+          failed = False
+          for salt in range(10, 110, 10):
+              d.random = SimpleNamespace(Random=lambda n: random.Random(n+salt))
+              expected, actual = (root/f"{p}-{salt}.json" for p in ("wheel","port"))
+              if sys.argv[1] == "check":
+                  print("SALT",salt)
+                  try: d.compare(expected,actual)
+                  except SystemExit: failed=True
+              else:
+                  d.record(actual if port else expected, "numpy")
+          if failed: raise SystemExit(1)
+          PY
+          python "$RUNNER_TEMP/verify.py" wheel
+          PYTHONPATH="$PWD/build/port" python "$RUNNER_TEMP/verify.py" port
+          python "$RUNNER_TEMP/verify.py" check
+      - name: Check signaling NaNs by raw bit pattern
+        if: ${{ !cancelled() }}
+        run: |
+          cat > "$RUNNER_TEMP/nans.py" <<'PY'
+          from numpy._core import _simd as api
+          import struct
+          for name,t in api.targets.items():
+              if t is None: continue
+              for k in ('f32','f64'):
+                  w = k[1:]
+                  u = 'u' + w
+                  n = getattr(t,'nlanes_'+k)
+                  cast = getattr(t,'reinterpret_'+k+'_'+u)
+                  raw = getattr(t,'reinterpret_'+u+'_'+k)
+                  one = 0x3f800000 if w=='32' else 0x3ff0000000000000
+                  nan = 0x7fc00000 if w=='32' else 0x7ff8000000000000
+                  inf = 0x7f800000 if w=='32' else 0x7ff0000000000000
+                  sign=1<<(int(w)-1)
+                  def v(bits):return cast(getattr(t,'setall_'+u)(bits))
+                  values = (inf+1, sign|inf|2, nan+3, sign|nan|4, one, inf, 0, sign)
+                  def compare(op,args):
+                      fn=getattr(t,op+'_'+k)
+                      api.clear_floatstatus()
+                      result=fn(*map(v,args))
+                      flags=api.get_floatstatus()
+                      if isinstance(result,float):
+                          bits=int.from_bytes(struct.pack('>f' if w=='32' else '>d',result),'big')
+                      elif result.__name__.startswith("npyv_f"):
+                          bits=raw(result)[0]
+                      else: bits=result[0]
+                      print("EDGE",name,k,op,*[values.index(x) for x in args],hex(bits),flags)
+                  for a in values[:4]:
+                      for op in ('sum','abs','sqrt','recip','square','ceil','floor','trunc','rint','notnan','reduce_min','reduce_max','reduce_minp','reduce_maxp','reduce_minn','reduce_maxn'):
+                          compare(op,(a,))
+                  for a in values:
+                      for b in values:
+                          if min(values.index(a),values.index(b))>=2:continue
+                          for op in ('max','min','maxn','minn','maxp','minp','cmpeq','cmpne' if hasattr(t,'cmpne_'+k) else 'cmpneq','cmpge','cmplt','mul','div','sub','add'):
+                              compare(op,(a,b))
+                          for c in (one, nan+3, inf+1):
+                              for op in ('muladd','mulsub','nmuladd','nmulsub','muladdsub'):
+                                  compare(op,(a,b,c))
+          PY
+          python "$RUNNER_TEMP/nans.py" > "$RUNNER_TEMP/nans-wheel"
+          PYTHONPATH="$PWD/build/port" python "$RUNNER_TEMP/nans.py" > "$RUNNER_TEMP/nans-port"
+          python - <<'PY'
+          import os,collections
+          from pathlib import Path
+          r=Path(os.environ['RUNNER_TEMP'])
+          counts=collections.Counter()
+          total=0
+          for a,b in zip(*[(r/p).read_text().splitlines() for p in ['nans-wheel','nans-port']], strict=True):
+              total+=1
+              assert a.split()[:-2]==b.split()[:-2]
+              if a!=b:
+                  key=(a.split()[1],a.split()[3],a.split()[-1]==b.split()[-1])
+                  counts[key]+=1
+                  if counts[key]<2: print('SNAN',a,'got',*b.split()[-2:])
+          print("Checked signals",total,"differences",sum(counts.values()))
+          assert not counts
+          PY
+      - name: Compare every dtype outcome with the package directory as the pytest root
+        if: ${{ !cancelled() }}
+        run: |
+          options=(-q -W error::pytest.PytestUnhandledThreadExceptionWarning --tb=short)
+          wheel=$(python -c 'from pathlib import Path; import numpy as np; print(Path(np.__file__).parent.resolve().as_posix())' | tr -d '\r')
+          port="$PWD/build/port"
+          echo "Wheel at $wheel, candidate at $port/numpy"
+          python -m pytest "${options[@]}" --rootdir="$wheel" "$wheel/_core/tests/test_dtype.py" "$wheel/_core/tests/test_stringdtype.py" --junitxml="$RUNNER_TEMP/wheel-dtype.xml"
+          PYTHONPATH="$port" python -m pytest "${options[@]}" --rootdir="$port/numpy" "$port/numpy/_core/tests/test_dtype.py" "$port/numpy/_core/tests/test_stringdtype.py" --junitxml="$RUNNER_TEMP/port-dtype.xml"
+          python - <<'PY'
+          import os, xml.etree.ElementTree as et
+          def read(label):
+              root=et.parse(os.path.join(os.environ["RUNNER_TEMP"],label+"-dtype.xml"))
+              rows=sorted((t.attrib["classname"], t.attrib["name"], list(t)[0].tag if len(t) else "passed") for t in root.iter("testcase"))
+              print('Dtype files',label,len(rows),rows[0],rows[-1])
+              assert len(rows)>4000 and all(any(x in t[0] for t in rows) for x in ['test_stringdtype','test_dtype'])
+              assert any(t[1]=='test_deep_subarray_dtype_dealloc' and t[2]=='passed' for t in rows)
+              return rows
+          a,b=read("wheel"),read("port")
+          assert a==b,(list(set(a)-set(b))[:5],list(set(b)-set(a))[:5])
+          print("Verified dtype outcomes",len(a))
+          PY
+      - name: Verify C layouts, byte order, ufunc registration and table access
+        if: ${{ !cancelled() }}
+        run: |
+          python tests/capi/layout.py build/port
+          PYTHONMALLOC=debug python tests/capi/layout.py build/port
+          mkdir -p build/slot-reads
+          python tests/capi/slot_reads.py --output build/slot-reads/reference.csv
+          PYTHONPATH="$PWD/build/port" python tests/capi/slot_reads.py --output build/slot-reads/port.csv
+          diff -u build/slot-reads/reference.csv build/slot-reads/port.csv
+          wc -l build/slot-reads/*.csv
+      - name: Exercise mixed lane inputs, divisors and shifts
+        if: ${{ !cancelled() }}
+        run: |
+          cat > build/probe.py <<'PY'
+          import struct, sys, importlib, random, json
+          pkg=sys.argv[1]
+          s=importlib.import_module(f'{pkg}._core._simd')
+          r=random.Random(2817529)
+          def view(t, y):
+              if isinstance(y,t.vector_type):
+                  k=y.__name__[5:]
+                  if k.startswith('f'):
+                      y=getattr(t,'reinterpret_u'+k[1:]+'_'+k)(y)
+                  return list(y)
+              if isinstance(y,(list,tuple)):
+                  return [view(t,v) for v in y]
+              if isinstance(y,float):
+                  return struct.pack(">d",y).hex()
+              return y
+          def run(op,*args):
+              name=op+'_'+k
+              s.clear_floatstatus()
+              x=getattr(t,name)(*args)
+              flags=s.get_floatstatus()
+              print(json.dumps([target,k,op,i,flags,view(t,x)],separators=(',',':')))
+          for target,t in s.targets.items():
+              if t is None:continue
+              for w in (32,64):
+                  k='f'+str(w)
+                  n=getattr(t,'nlanes_'+k)
+                  u='u'+str(w)
+                  v=getattr(t,'load_'+u)
+                  cast=getattr(t,'reinterpret_'+k+'_'+u)
+                  maxv=2**(w-1)-1
+                  sign=1<<(w-1)
+                  inf=(0x7f800000 if w==32 else 0x7ff0000000000000)
+                  nan=inf+(1<<(22 if w==32 else 51))
+                  one=(0x3f800000 if w==32 else 0x3ff0000000000000)
+                  tiny=1<<(23 if w==32 else 52)
+                  choice=(1,0,one,one-1,one+1,inf,inf-1,nan+4,inf+3,tiny,tiny-1)
+                  for i in range(400):
+                      def lane():
+                          if i < 128:return r.choice((one,one-1,one+1,inf,0,nan+5,inf+6))|r.choice((0,sign))
+                          elif i < 200:return r.choice((0,sign))
+                          elif i < 300:return r.getrandbits(w)
+                          return r.choice(choice)|r.choice((0,sign))
+                      a,b,c=[cast(v([lane() for _ in range(n)])) for _ in range(3)]
+                      m=getattr(t,'cvt_b'+str(w)+'_'+u)(v([r.choice([-1,0]) for _ in range(n)]))
+                      for op in ('sum','reduce_max','reduce_min','reduce_maxp','reduce_minp','reduce_maxn','reduce_minn','all','any','trunc','ceil','floor','rint','abs','recip','sqrt','square','notnan'):run(op,a)
+                      for op in ('add','mul','sub','div','cmpeq','cmpneq','cmpgt','cmple','max','min','maxp','minp','maxn','minn'):run(op,a,b)
+                      for op in ('muladd','nmuladd','mulsub','nmulsub','muladdsub'):run(op,a,b,c)
+                      for op in ('ifadd','ifsub','ifdiv'):run(op,m,a,b,c)
+                      run('ifdivz',m,a,b)
+                      run('round_s32',*([a,b] if w==64 else [a]))
+              for w in (8,16,32,64):
+                  for kind in 'su':
+                      k=kind+str(w)
+                      n=getattr(t,'nlanes_'+k)
+                      mask=(1<<w)-1
+                      maxs=mask>>1
+                      load=getattr(t,'load_'+k)
+                      divisor=getattr(t,'divisor_'+k)
+                      for i in list(range(1,185))+[maxs,maxs+1,maxs+2,mask,mask-1,mask-2]+[r.randint(1,mask) for j in range(250)]:
+                          a=load(([0,1,mask,maxs,1+maxs]+[r.getrandbits(w) for _ in range(n)])[-n:])
+                          d=divisor(i)
+                          run('divc',a,d)
+                          if w!=8:
+                              amt=r.randrange(w)
+                              for op in ('shl','shr'):run(op,a,amt)
+                      a=load([r.getrandbits(w) for _ in range(n)])
+                      for i,d in enumerate([tuple(a),list(a),a,load(list(a)),0,None,list(a)[1:]]):
+                          for op,fn in [('eq',lambda:a==d),('ne',lambda:a!=d),('lt',lambda:a<d),('le',lambda:a<=d),('gt',lambda:a>d)]:
+                              try:value=fn()
+                              except Exception as e:value=(type(e).__name__,str(e))
+                              print(json.dumps([target,k,op,i,0,value]))
+          PY
+          python -I build/probe.py numpy > build/test-wheel.jsonl
+          PYTHONPATH="$PWD/build/port" python -P build/probe.py numpy > build/test-port.jsonl
+          python -I - <<'PY'
+          import collections,json,itertools
+          groups=collections.Counter()
+          dif=collections.Counter()
+          samples={}
+          n=0
+          with open('build/test-wheel.jsonl') as a,open('build/test-port.jsonl') as b:
+              for x,y in zip(a,b,strict=True):
+                  n+=1
+                  if x==y:continue
+                  x,y=json.loads(x),json.loads(y)
+                  assert x[:4]==y[:4]
+                  key=(x[0],x[1],x[2],'value' if x[-1]!=y[-1] else 'flags')
+                  groups[key]+=1
+                  dif[key[:3]]+=1
+                  samples.setdefault(key,[x[3],x[4:],y[4:]])
+          print('CHECKS',n,sum(groups.values()),'changed',len(groups),'classes')
+          for key,count in sorted(groups.items()):
+              print('DIFF',*key,count,str(samples[key])[:190])
+          assert n and not dif
+          PY
+      - name: Check arbitrary converted masks on all lane types
+        if: ${{ !cancelled() }}
+        run: |
+          cat > build/probe.py <<'PY'
+          import struct, sys, importlib, random, json
+          pkg=sys.argv[1]
+          s=importlib.import_module(f'{pkg}._core._simd')
+          r=random.Random(244427)
+          def view(t, y):
+              if isinstance(y,t.vector_type):
+                  k=y.__name__[5:]
+                  if k.startswith('f'):
+                      y=getattr(t,'reinterpret_u'+k[1:]+'_'+k)(y)
+                  return list(y)
+              if isinstance(y,(list,tuple)):
+                  return [view(t,v) for v in y]
+              if isinstance(y,float):
+                  return struct.pack(">d",y).hex()
+              return y
+          def run(op,*args):
+              name=op+'_'+k
+              s.clear_floatstatus()
+              x=getattr(t,name)(*args)
+              flags=s.get_floatstatus()
+              print(json.dumps([target,k,op,i,flags,view(t,x)],separators=(',',':')))
+          for target,t in s.targets.items():
+              if t is None:continue
+              for w in (8,16,32,64):
+                  u='u'+str(w)
+                  b='b'+str(w)
+                  n=getattr(t,'nlanes_'+u)
+                  v=getattr(t,'load_'+u)
+                  cvt=getattr(t,'cvt_'+b+'_'+u)
+                  for i in range(52):
+                      def raw():
+                          if i < 8:
+                              return (0,1,-1,-2,0x80808080,1<<(w-1),(1<<(w-1))-1,0x7f7f7f7f)[i]
+                          return r.getrandbits(w)
+                      def vector():
+                          return v([raw() for _ in range(n)])
+                      m=cvt(vector())
+                      k=b
+                      for op in ('all','any','tobits','not'):run(op,m)
+                      for op in ('and','or','xor'):run(op,m,cvt(vector()))
+                      if w>8:
+                          run('pack_b8',*([m]*(w//8)))
+                      for prefix in ('usf' if w>=32 else 'us'):
+                          k=prefix+str(w)
+                          load=getattr(t,'load_'+k)
+                          a,b1,c=[load([r.randint(-101,101) for _ in range(n)]) for _ in range(3)]
+                          run("select",m,a,b1)
+                          for op in ('ifadd','ifsub'):run(op,m,a,b1,c)
+                          if prefix=='f':
+                              run('ifdiv',m,a,b1,c)
+                              run('ifdivz',m,a,b1)
+          PY
+          python -I build/probe.py numpy > build/test-wheel.jsonl
+          PYTHONPATH="$PWD/build/port" python -P build/probe.py numpy > build/test-port.jsonl
+          python -I - <<'PY'
+          import collections,json,itertools
+          groups=collections.Counter()
+          dif=collections.Counter()
+          samples={}
+          n=0
+          with open('build/test-wheel.jsonl') as a,open('build/test-port.jsonl') as b:
+              for x,y in zip(a,b,strict=True):
+                  n+=1
+                  if x==y:continue
+                  x,y=json.loads(x),json.loads(y)
+                  assert x[:4]==y[:4]
+                  key=(x[0],x[1],x[2],'value' if x[-1]!=y[-1] else 'flags')
+                  groups[key]+=1
+                  dif[key[:3]]+=1
+                  samples.setdefault(key,[x[3],x[4:],y[4:]])
+          print('CHECKS',n,sum(groups.values()),'changed',len(groups),'classes')
+          for key,count in sorted(groups.items()):
+              print('DIFF',*key,count,str(samples[key])[:190])
+          assert n and not dif
+          PY
+      - name: Check signaling and quiet NaN operand precedence
+        if: ${{ !cancelled() }}
+        run: |
+          cat > build/probe.py <<'PY'
+          import itertools, sys, importlib, json
+          s=importlib.import_module(sys.argv[1]+"._core._simd")
+          for target,t in s.targets.items():
+              if t is None:continue
+              for w in (32,64):
+                  k="f"+str(w)
+                  u="u"+str(w)
+                  b="b"+str(w)
+                  n=getattr(t,"nlanes_"+k)
+                  m=getattr(t,"cvt_"+b+"_"+u)(getattr(t,"setall_"+u)(-1))
+                  cast=getattr(t,"reinterpret_"+k+"_"+u)
+                  bits=getattr(t,"reinterpret_"+u+"_"+k)
+                  sign=1<<(w-1)
+                  quiet=1<<(22 if w==32 else 51)
+                  inf=0x7f800000 if w==32 else 0x7ff0000000000000
+                  one=0x3f800000 if w==32 else 0x3ff0000000000000
+                  zero=getattr(t,"zero_"+k)()
+                  def f(x):
+                      return cast(getattr(t,"setall_"+u)(x))
+                  def rec(op,i,*args):
+                      s.clear_floatstatus()
+                      y=getattr(t,op+"_"+k)(*args)
+                      flags=s.get_floatstatus()
+                      as_int=bits(y)[0]
+                      print(json.dumps([target,k,op,i,flags,["-" if as_int&sign else "+",as_int&255, bool(as_int & quiet)]]))
+                  for i,(x,y) in enumerate(itertools.product([inf+1,inf+1+quiet],[inf+2,inf+2+quiet])):
+                      a,bv=f(x),f(y|sign)
+                      for op in ["add","sub","mul","div","max","min","maxp","minp","maxn","minn"]:
+                          rec(op,i,a,bv)
+                      for op in ["ifadd","ifsub","ifdiv"]:
+                          rec(op,i,m,a,bv,zero)
+                      rec("ifdivz",i,m,a,bv)
+                  for i,(x,y,z) in enumerate(itertools.product([one,inf+1,inf+1+quiet],[one,inf+2,inf+2+quiet],[one,inf+3,inf+3+quiet])):
+                      for op in ["muladd","mulsub","nmuladd","nmulsub","muladdsub"]:
+                          rec(op,i,f(x),f(y),f(z))
+          PY
+          python -I build/probe.py numpy > build/test-wheel.jsonl
+          PYTHONPATH="$PWD/build/port" python -P build/probe.py numpy > build/test-port.jsonl
+          python -I - <<'PY'
+          import collections,json,itertools
+          groups=collections.Counter()
+          dif=collections.Counter()
+          samples={}
+          n=0
+          with open('build/test-wheel.jsonl') as a,open('build/test-port.jsonl') as b:
+              for x,y in zip(a,b,strict=True):
+                  n+=1
+                  if x==y:continue
+                  x,y=json.loads(x),json.loads(y)
+                  assert x[:4]==y[:4]
+                  key=(x[0],x[1],x[2],'value' if x[-1]!=y[-1] else 'flags')
+                  groups[key]+=1
+                  dif[key[:3]]+=1
+                  samples.setdefault(key,[x[3],x[4:],y[4:]])
+          print('CHECKS',n,sum(groups.values()),'changed',len(groups),'classes')
+          for key,count in sorted(groups.items()):
+              print('DIFF',*key,count,str(samples[key])[:190])
+          assert n and not dif
+          PY
+      - name: Check vector indexing, comparisons and Python type behavior
+        if: ${{ !cancelled() }}
+        run: |
+          cat > build/probe.py <<'PY'
+          import sys,importlib,json,pickle,copy,operator,struct
+          s=importlib.import_module(sys.argv[1]+'._core._simd')
+          def attempt(op,func,*args):
+              s.clear_floatstatus()
+              try:
+                  result=func(*args)
+                  flags=s.get_floatstatus()
+                  serialized=[type(result).__name__,repr(result)]
+              except Exception as e:
+                  flags=s.get_floatstatus()
+                  serialized=['error',type(e).__name__,str(e)]
+              print(json.dumps([target,k,op,i,flags,serialized]))
+          for target,t in s.targets.items():
+              if t is None: continue
+              for k in ['u8','s8','u16','s16','u32','s32','u64','s64','f32','f64','b8','b16','b32','b64']:
+                  code=k if k[0]!='b' else 'u'+k[1:]
+                  load=getattr(t,'load_'+code)
+                  n=getattr(t,'nlanes_'+code)
+                  def vector(seq):
+                      v=load(seq)
+                      return getattr(t,'cvt_'+k+'_'+code)(v) if k[0]=='b' else v
+                  for i in range(3):
+                      seed=range(n)
+                      if i==1:seed=[-1]*n
+                      if i==2:seed=([float('nan'),-0.,float('inf'),float('-inf')]*n if k[0]=='f' else [0x87,1,2,-41]*n)[:n]
+                      a,b=vector(seed),vector(seed)
+                      for f in [repr,str,len,list,tuple,bool,hash,int,float,bytes,copy.copy,copy.deepcopy,pickle.dumps,operator.length_hint]:
+                          attempt(f.__name__,f,a)
+                      for name in ('__name__','__module__','__class__','shape','dtype','__array__'):
+                          attempt(name,getattr,a,name)
+                      for idx in [0,n-1,-1,-n,n,n+1,slice(1,3),True,1.0]:
+                          attempt('getitem'+str(idx),operator.getitem,a,idx)
+                      for op in [operator.eq,operator.ne,operator.lt,operator.le,operator.gt,operator.ge,operator.add,operator.mul]:
+                          for j,d in enumerate([list(a),tuple(a),b,a,1,None]):
+                              attempt(op.__name__+str(j),op,a,d)
+                      attempt('member',operator.contains,a,a[0])
+                      attempt('reversed',lambda a: list(reversed(a)),a)
+          PY
+          python -I build/probe.py numpy > build/test-wheel.jsonl
+          PYTHONPATH="$PWD/build/port" python -P build/probe.py numpy > build/test-port.jsonl
+          python -I - <<'PY'
+          import collections,json,itertools
+          groups=collections.Counter()
+          dif=collections.Counter()
+          samples={}
+          n=0
+          with open('build/test-wheel.jsonl') as a,open('build/test-port.jsonl') as b:
+              for x,y in zip(a,b,strict=True):
+                  n+=1
+                  if x==y:continue
+                  x,y=json.loads(x),json.loads(y)
+                  assert x[:4]==y[:4]
+                  key=(x[0],x[1],x[2],'value' if x[-1]!=y[-1] else 'flags')
+                  groups[key]+=1
+                  dif[key[:3]]+=1
+                  samples.setdefault(key,[x[3],x[4:],y[4:]])
+          print('CHECKS',n,sum(groups.values()),'changed',len(groups),'classes')
+          for key,count in sorted(groups.items()):
+              print('DIFF',*key,count,str(samples[key])[:190])
+          assert n and not dif
+          PY
+      - name: Check strings in views, buffered loops, sorting and resize
+        if: ${{ !cancelled() }}
+        run: |
+          cat > build/probe.py <<'PY'
+          import sys,importlib,random,json,gc,pickle,copy,hashlib
+          np=importlib.import_module(sys.argv[1])
+          r=random.Random(2342269)
+          def compact(row):
+              if isinstance(row,(tuple,list)):return [compact(v) for v in row]
+              if isinstance(row,np.ndarray):return compact(row.tolist())
+              if isinstance(row,np.generic):return compact(row.item())
+              return row
+          def emit(name,fn):
+              try:
+                  value=compact(fn())
+                  result='OK'
+              except Exception as e:
+                  result=type(e).__name__
+                  value=str(e).replace('rustynumpy','numpy')
+              b=json.dumps(value,allow_nan=True,default=repr).encode()
+              print(json.dumps([layout,trial,name,j,result,[hashlib.sha256(b).hexdigest(),b[:80].decode()]]),flush=True)
+          def it(arr):
+              out=[]
+              with np.nditer([arr,None],['refs_ok','buffered','external_loop'],[['readonly'],['writeonly','allocate']],buffersize=17) as it:
+                  for a,b in it:
+                      out.append(a.copy().tolist())
+                      b[...] = a
+                  dst=it.operands[1]
+              return out,dst
+          def resize(a,dt):
+              a=a.copy()
+              a.resize(a.size+9,refcheck=False)
+              a[-8:]=['x'*500,'y'*66,'z'*100,'xy','h','あ'*17,'','é'*334]
+              a.resize(len(a)-12,refcheck=False)
+              a.resize(len(a)+30,refcheck=False)
+              return a
+          def place(x):
+              a=x.copy()
+              np.put(a,np.arange(0,a.size,7),x[:3])
+              np.putmask(a,mask,x[::-1])
+              np.place(a,mask,x[:4])
+              return a
+          d=np.dtypes.StringDType()
+          for trial in range(16):
+              words=['', 'a', 'z'*14, 'a'*15, 'b'*16, 'B'*254, 'u'*255, 'r'*256, 't'*257, '🦀'*222, 'é'*400,'p'*4500]
+              words.extend([''.join(r.choices('abcde😀',k=r.randrange(1,370))) for i in range(15)])
+              vals=r.choices(words,k=120)
+              vals2=r.choices(words,k=120)
+              base=np.array(vals,dtype=d)
+              orig=np.array(vals2,dtype=d)
+              for layout in ('normal','backwards','slice','mixed','view'):
+                  if layout=='normal':a,b=base,orig
+                  if layout=='backwards':a,b=base[::-1],orig[::-1]
+                  if layout=='slice':a,b=base[::2],orig[1::2]
+                  if layout=='view':a,b=base.reshape(10,12).T[4,:],orig.reshape(10,12).T[5,:]
+                  if layout=='mixed':
+                      a=base.copy()
+                      b=orig.copy()
+                      a[::2]='123'
+                      a[::3]=orig[::3]
+                      a[1::4]='c'*500
+                      b[1::2]='d'*700
+                      a[5::7]=''
+                      b[::5]=''
+                  n=len(a)
+                  mask=np.array([i%3==2 for i in range(n)])
+                  idx=np.array(r.choices(range(-n,n),k=n))
+                  for j,(name,fn) in enumerate([
+                      ('tolist',lambda:a),('other',lambda:b),('copy',a.copy),
+                      ('deepcopy',lambda:copy.deepcopy(a)),('resize',lambda:resize(a,d)),
+                      ('slice',lambda:a[mask]),('take',lambda:a.take(idx)),('advanced',lambda:a[idx]),
+                      ('pickles',lambda:pickle.loads(pickle.dumps(a))),
+                      ('asobject',lambda:a.astype(object)),('roundtrip',lambda:a.astype(object).astype(d)),
+                      ('iter',lambda:it(a)),('place',lambda:place(a)),
+                      ('sort',lambda:np.sort(a)),('stable',lambda:np.sort(a,kind="stable")),
+                      ('argsort',lambda:a.argsort()),('partition',lambda:np.partition(a,n//2)),
+                      ('unique',lambda:np.unique(a,return_index=True,return_inverse=True,return_counts=True)),
+                      ('minmax',lambda:(a.min(),a.max(),a.argmin(),a.argmax())),
+                      ('find',lambda:np.searchsorted(np.sort(a),b)),('equal',lambda:a==b),
+                      ('greater',lambda:a>b),('concat',lambda:np.concatenate((b,a))),
+                      ('tile',lambda:np.tile(a,2)),('repeat',lambda:a.repeat(3)),
+                      ('select',lambda:np.where(mask,a,b)),('choose',lambda:np.choose(mask,(a,b))),
+                      ('plus',lambda:a+b),('times',lambda:a*3),
+                      ('upper',lambda:np.strings.upper(a)),('replace',lambda:np.strings.replace(a,'a','😀')),
+                      ('starts',lambda:np.strings.startswith(a,b)),
+                      ('intersect',lambda:np.intersect1d(a,b)),
+                      ('union',lambda:np.union1d(a,b)),
+                      ('isin',lambda:np.isin(a,b)),('untouched',lambda:(base,orig))]):
+                      emit(name,fn)
+                  gc.collect()
+          PY
+          python -I build/probe.py numpy > build/test-wheel.jsonl
+          PYTHONPATH="$PWD/build/port" python -P build/probe.py numpy > build/test-port.jsonl
+          python -I - <<'PY'
+          import collections,json,itertools
+          groups=collections.Counter()
+          dif=collections.Counter()
+          samples={}
+          n=0
+          with open('build/test-wheel.jsonl') as a,open('build/test-port.jsonl') as b:
+              for x,y in zip(a,b,strict=True):
+                  n+=1
+                  if x==y:continue
+                  x,y=json.loads(x),json.loads(y)
+                  assert x[:4]==y[:4]
+                  key=(x[0],x[1],x[2],'value' if x[-1]!=y[-1] else 'flags')
+                  groups[key]+=1
+                  dif[key[:3]]+=1
+                  samples.setdefault(key,[x[3],x[4:],y[4:]])
+          print('CHECKS',n,sum(groups.values()),'changed',len(groups),'classes')
+          for key,count in sorted(groups.items()):
+              print('DIFF',*key,count,str(samples[key])[:190])
+          assert n and not dif
+          PY
+      - name: Check CPU environment variables against NumPy on the same host
+        if: ${{ !cancelled() }}
+        run: |
+          port="$PWD/build/port"
+          wheel=$(python -c 'from pathlib import Path; import numpy as np; print(Path(np.__file__).parent.resolve().as_posix())' | tr -d '\r')
+          python -m pytest -q --tb=short --rootdir="$wheel" "$wheel/_core/tests/test_cpu_features.py" "$wheel/_core/tests/test_cpu_dispatcher.py" --junitxml=build/wheel-features.xml
+          PYTHONPATH="$port" python -m pytest -q --tb=short --rootdir="$port/numpy" "$port/numpy/_core/tests/test_cpu_features.py" "$port/numpy/_core/tests/test_cpu_dispatcher.py" --junitxml=build/port-features.xml
+          PORT="$port" python -I - <<'PY'
+          import sys,os,platform,subprocess,json,xml.etree.ElementTree as et
+          def cases(label):
+              root=et.parse("build/"+label+"-features.xml")
+              status={(x.attrib['classname'].rsplit('.',1)[-1],x.attrib['name']):next(iter(x)).tag if len(x) else 'passed' for x in root.iter('testcase')}
+              print("CPUTEST",label,len(status),status)
+              assert len(status)==sum(1 for _ in root.iter('testcase'))
+              return status
+          a,b=cases("wheel"),cases("port")
+          assert a and a.keys()==b.keys()
+          assert all(x!='passed' or b[k]=='passed' for k,x in a.items())
+          arm = platform.machine().lower() in ("arm64","aarch64")
+          if arm: assert a==b
+          from numpy._core import _multiarray_umath as m
+          def probe(port,name,value):
+              script="""
+          import json, warnings, sys
+          with warnings.catch_warnings(record=True) as w:
+              warnings.simplefilter("always")
+              try:
+                  from numpy._core import _multiarray_umath as m
+                  from numpy._core import _simd, _umath_tests
+                  data=[{k:(t.simd if t else None) for k,t in _simd.targets.items()},_umath_tests.test_dispatch()]
+                  if sys.platform=="win32": data += [m.__cpu_features__["X86_V3"]]
+                  else: data += [m.__cpu_dispatch__,m.__cpu_features__]
+                  if "NEON" in m.__cpu_baseline__: data += [m.__cpu_baseline__]
+              except Exception as e:
+                  data=[type(e).__name__,str(e)]
+          print(json.dumps([data,[str(v.message) for v in w if v.category is ImportWarning]]))
+          """
+              env=dict(os.environ)
+              if port: env["PYTHONPATH"]=env["PORT"]
+              else: env.pop("PYTHONPATH",None)
+              if name: env["NPY_"+name+"_CPU_FEATURES"]=value
+              return json.loads(subprocess.check_output([sys.executable,"-P","-c",script],env=env,text=True))
+          opts=m.__cpu_dispatch__
+          masks=[*opts,','.join(opts),opts[0]+','+opts[-1]]
+          if arm: masks+=['NEON','UNSUPPORTED_TARGET']
+          elif sys.platform != 'win32': masks+=['UNSUPPORTED_TARGET','X86_V3,X86_V4','X86_V4,AVX512_SPR']
+          conditions=[(None,None)]+[(a,k) for a in ('ENABLE','DISABLE') for k in dict.fromkeys(masks)]
+          for target,val in conditions:
+              original=probe(False,target,val)
+              current=probe(True,target,val)
+              assert original==current,(target,val,original,current)
+          print('MASKS',len(conditions),m.__cpu_dispatch__)
+          PY
+      - name: Confirm optimization reporting reflects the selected kernels
+        if: ${{ !cancelled() }}
+        run: |
+          export PYTHONPATH="$PWD/build/port"
+          python -P - <<'PY'
+          from pathlib import Path
+          import os, platform, subprocess, sys
+          import numpy as np
+          assert hasattr(np, "__rustynumpy_version__")
+          from numpy._core import _multiarray_umath as m
+          commands = """
+          import sys
+          sys.path.insert(0,"tests/differential")
+          import simd
+          import numpy as np
+          from numpy._core import _multiarray_umath as m
+          simd.check_dispatch(np)
+          table=np.lib.introspect.opt_func_info()
+          for name,ds in table.items():
+              u=getattr(m,name)
+              assert all(sig in [row.replace('->','') for row in u.types] for sig in ds),name
+          baseline='baseline('+' '.join(m.__cpu_baseline__)+')'
+          features=m.__cpu_features__
+          v3=features['X86_V3']
+          v4=v3 and features['X86_V4']
+          check={
+              ('add','ddd'):'X86_V3' if v3 else baseline,
+              ('multiply','FFF'):'X86_V3' if v3 else baseline,
+              ('exp','dd'):'X86_V4' if v4 else baseline,
+              ('maximum','iii'):'X86_V4' if v4 else 'X86_V3' if v3 else baseline,
+              ('greater','dd?'):'X86_V4' if v4 else 'X86_V3' if v3 else baseline,
+          }
+          for (f,t),name in check.items(): assert table[f][t]['current']==name,(f,t,table[f][t],name)
+          assert 'OOO' not in table['add']
+          assert np.lib.introspect.opt_func_info('^add$', '^complex64$')['add']['FFF']==table['add']['FFF']
+          # Metadata writes should not change another signature or a real operation.
+          table['add']['ddd']['current']='user edit'
+          assert table['add']['fff']['current']!='user edit'
+          assert np.array_equal(np.add([1.,2.], [3.,4.]), [4.,6.])
+          print('INFO',len(table),sum(map(len,table.values())),check)
+          """
+          for mask in ["",*m.__cpu_dispatch__,",".join(m.__cpu_dispatch__)]:
+              print('LIMIT',mask)
+              subprocess.run([sys.executable,'-P','-c',commands],env=dict(os.environ,NPY_DISABLE_CPU_FEATURES=mask),check=True)
+          PY
+      - name: Check Rust loop selection tests and public APIs
+        if: ${{ !cancelled() }}
+        run: |
+          cargo test -p rustynumpy-core --lib loops::isa
+          cargo clippy -p rustynumpy-core --all-targets -- --deny warnings
+      - name: Check bounds and original exceptions on the memory probes
+        if: ${{ !cancelled() }}
+        run: |
+          sed 's/from rustynumpy._core import/from numpy._core import/' tests/memory/programs/simd_sequences.py > build/memory.py
+          PYTHONPATH="$PWD/build/port" PYTHONMALLOC=debug python -P build/memory.py
