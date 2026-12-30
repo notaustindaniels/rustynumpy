@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   check:
-    name: simd-signals-x86-127
+    name: simd-round-x86-127
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     defaults:

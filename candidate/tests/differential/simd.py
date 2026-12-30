@@ -63,7 +63,7 @@ def nan_cases(t, k, fn):
         for other in (numbers, nans[0]):
             fn(op, signaling, other)
             fn(op, other, signaling)
-    for op in ("notnan", "abs", "sqrt", "sum"):
+    for op in ("notnan", "abs", "sqrt", "sum", "rint", "floor", "ceil", "trunc"):
         fn(op, signaling)
     for i in range(n):
         for j in range(i):

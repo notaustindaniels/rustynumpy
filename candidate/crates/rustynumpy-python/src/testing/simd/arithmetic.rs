@@ -116,6 +116,13 @@ impl<'py> Call<'_, 'py> {
         }
         self.wrap(self.make(|i| {
             let x = a.get(k, i);
+            // Some scalar rounding functions copy a signaling NaN without
+            // raising invalid. Vector rounding and sqrt quiet the input.
+            // The absolute value only clears its sign bit.
+            if self.op != O::abs && k.signaling(x) {
+                fpstatus::raise_invalid();
+                return x | k.quiet_bit();
+            }
             if k == F32 {
                 u64::from(map!(f32::from_bits(x as u32)))
             } else {
