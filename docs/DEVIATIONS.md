@@ -27,6 +27,11 @@ differences and cases where results depend on the platform.
   for a missing final lane of `setf`. A zero integer divisor raises
   `ZeroDivisionError`. On Arm64 the unused fields of the 64-bit
   division parameters are zeroed.
+* A vector index below `-len(vector)` raises `IndexError`. NumPy can
+  read outside the vector on this input. When converting a sequence,
+  the port stops on the first Python exception. NumPy can keep converting
+  later values and replace the original exception with `SystemError`.
+  See [the input checks](../tests/memory/programs/simd_sequences.py).
 
 ## Numbers
 

@@ -117,10 +117,31 @@ matched all 259 array and 43 ufunc function slots and passed the C
 layout checks with both memory allocators. The [138 tool tests](https://github.com/notaustindaniels/rustynumpy/actions/runs/52732711004)
 cover the comparison code, including the new SIMD target table.
 
-Both Linux builds now [retain every NumPy 2.5.3 pass](#what-is-done).
+Both Linux x86-64 builds [retain every NumPy 2.5.3 pass](#what-is-done).
 The [strict replay](docs/REPLAY.md#current-replay) still differs from
-the recordings. Next, verify the complete NumPy suites on the other
-systems and rerun the installed downstream packages.
+the recordings.
+
+### Additional checks after the Linux comparison
+
+* The full [Arm64 Linux comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52742445625)
+  found six feature checks that pass on the wheel and skip on the port.
+  The port's list of dispatchable groups is empty. The [wheel probe](https://github.com/notaustindaniels/rustynumpy/actions/runs/52742615963)
+  shows that both Arm wheels accept masks for half precision, dot product
+  and FHM. Linux also accepts SVE. Both expose just a baseline NEON
+  vector module and use baseline loops for all 477 reported signatures.
+* In [128,040 additional comparisons](https://github.com/notaustindaniels/rustynumpy/actions/runs/52741764494),
+  1,426 flags differed. `any` and `all` must raise invalid for a
+  signaling NaN even after a decisive lane. Of [10,140 mask checks](https://github.com/notaustindaniels/rustynumpy/actions/runs/52742291127),
+  2,370 differed for partial masks in conditional arithmetic. Use the
+  same selection as `select` for the divisor and the result.
+* The [argument check](https://github.com/notaustindaniels/rustynumpy/actions/runs/52742047128)
+  found different parser names for permutations and strided stores.
+  Preserve the port's bounds checks and stop on a conversion error.
+  [All 2,880 string cases](https://github.com/notaustindaniels/rustynumpy/actions/runs/52741913832)
+  agreed, including buffered iteration, mixed lengths and resize.
+
+Fix the feature masks, flags, conditional arithmetic and argument messages.
+Rerun the complete suites on all hosts, then the installed downstream packages.
 
 ## What is done
 
