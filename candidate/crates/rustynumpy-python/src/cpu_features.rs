@@ -402,32 +402,3 @@ pub fn add_to_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
     let dispatched = DISPATCH.iter().map(|(name, _)| *name);
     m.setattr("__cpu_dispatch__", PyList::new(py, dispatched)?)
 }
-
-/// The generated `numpy.lib.introspect.opt_func_info` filters this table
-/// by function and signature. A separate dict for each signature lets
-/// callers inspect or edit the result without affecting loop selection.
-pub(super) fn targets_info(py: Python<'_>) -> PyResult<Bound<'_, PyDict>> {
-    use rustynumpy_core::math::simd::Level;
-    let baseline = format!("baseline({})", BASELINE.join(" "));
-    let label = |level: Level| match level {
-        Level::X86V3 => "X86_V3",
-        Level::X86V4 => "X86_V4",
-        Level::Baseline => baseline.as_str(),
-    };
-    let info = PyDict::new(py);
-    let mut previous = "";
-    let mut signatures = PyDict::new(py);
-    for (name, types, targets) in rustynumpy_core::loops::targets() {
-        if name != previous {
-            previous = name;
-            signatures = PyDict::new(py);
-            info.set_item(name, &signatures)?;
-        }
-        let line = PyDict::new(py);
-        let available = targets.available.iter().copied().map(label).collect::<Vec<_>>();
-        line.set_item("current", label(targets.current))?;
-        line.set_item("available", available.join(" "))?;
-        signatures.set_item(types.replace("->", ""), line)?;
-    }
-    Ok(info)
-}

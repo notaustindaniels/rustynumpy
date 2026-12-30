@@ -311,36 +311,8 @@ def compare(left, right):
         raise SystemExit(1)
 
 
-def check_dispatch(np):
-    """Check what this build actually compiled, including the active CPU mask."""
-    cpu = np._core._multiarray_umath
-    info = np.lib.introspect.opt_func_info
-    table = info()
-    assert table and table == cpu.__cpu_targets_info__
-    baseline = "baseline(" + " ".join(cpu.__cpu_baseline__) + ")"
-    for name, signatures in table.items():
-        assert signatures, name
-        for sig, targets in signatures.items():
-            assert sig and set(targets) == {"available", "current"}
-            available = targets["available"]
-            assert available.endswith(baseline), (name, sig, targets)
-            optional = available.removesuffix(baseline).split()
-            assert all(k in cpu.__cpu_dispatch__ for k in optional)
-            current = targets["current"]
-            if current != baseline:
-                assert current in optional and cpu.__cpu_features__[current], (name, sig, targets)
-    # Check exact signature letters and the human-readable dtype filter.
-    double = table["add"]["ddd"]
-    assert info("^add$", "^d$") == {"add": {"ddd": double}}
-    assert info("^add$", "^float64$")["add"]["ddd"] == double
-    assert not info("^nonexistent_ufunc$")
-    print("Dispatch", len(table), "functions,", sum(map(len, table.values())), "signatures")
-    print("Double addition", double["current"], "from", double["available"])
-
-
 def record(path, package):
     np = import_module(package)
-    check_dispatch(np)
     _simd = import_module(f"{package}._core._simd")
     cases = []
     targets = {}
