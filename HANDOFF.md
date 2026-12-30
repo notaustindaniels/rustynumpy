@@ -222,7 +222,11 @@ uses `l`. Both platforms report 650 signatures.
 [Full NumPy checks](#what-is-done) at `95a7f35` retained all passes
 on four platforms. The built packages passed their checks. The
 [strict replay](docs/REPLAY.md#current-replay) retained the known
-differences. Repeat the consumer checks with Python 3.12 and 3.14.
+differences. The [Python 3.12 comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52799926267)
+uses the same source and runs one installation at a time. Repeat
+it for 3.14. The last step of each matplotlib job checks the six
+original dtype, SIMD and CPU files directly in both installations
+after saving the consumer reports.
 
 ## What is done
 

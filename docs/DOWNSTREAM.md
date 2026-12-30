@@ -55,11 +55,11 @@ were XPASS on both installations. The same three singular matrix
 cases failed on both builds. Each platform also had one shared pandas
 warning failure and eleven shared WebAgg failures.
 
-**Across both profiles**, the port retained 1,937,338 of 1,937,338
-ordinary passes and 213 of 216 unexpected passes. One additional
-XPASS on the port brings its total to 214. These four changes on
-Apple Silicon leave both strict comparisons failing. All 1,399,066
-Linux outcomes agreed. The extended Linux x86-64 SciPy job had
+**Across both profiles**, 2,100,723 of 2,100,727 outcomes matched.
+The port retained all 1,937,338 ordinary passes and 213 of 216
+unexpected passes. One additional XPASS on the port brings its
+total to 214. These four changes on Apple Silicon leave both strict
+comparisons failing. All 1,399,066 Linux outcomes agreed. The extended Linux x86-64 SciPy job had
 [one rounded parameter in a test ID](#rounding-in-a-test-name).
 Both implementations passed it.
 
