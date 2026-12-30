@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   check:
-    name: dtype-baseline
+    name: opaque-record
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     defaults:
@@ -28,6 +28,33 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          path: trial
+          sparse-checkout: |
+            candidate
+      - name: Apply only the proposed changes for this run
+        run: |
+          for f in crates/rustynumpy-core/src/dtype/mod.rs crates/rustynumpy-python/src/descr/construct.rs crates/rustynumpy-python/src/scalar/api.rs tests/memory/programs/dtypes/41_opaque_object_record.py; do
+            mkdir -p "$(dirname "$f")"
+            cp "../trial/candidate/$f" "$f"
+          done
+      - name: Check formatting and report any differences
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy,rustfmt
+          rustup default stable
+          cargo fmt --all
+          python - <<'PY'
+          import difflib, json, pathlib
+          for path in ["crates/rustynumpy-core/src/dtype/mod.rs","crates/rustynumpy-python/src/descr/construct.rs","crates/rustynumpy-python/src/scalar/api.rs"]:
+              a = (pathlib.Path('../trial/candidate') / path).read_text().splitlines(True)
+              b = pathlib.Path(path).read_text().splitlines(True)
+              if a != b:
+                  for kind, i, j, m, n in difflib.SequenceMatcher(a=a,b=b,autojunk=False).get_opcodes():
+                      if kind != 'equal':
+                          print('FMT123',json.dumps([path,i,j,b[m:n]]))
+          PY
       - name: Build the isolated port
         run: |
           rustup toolchain install stable --profile minimal --component rustfmt,clippy
@@ -36,15 +63,13 @@ jobs:
           python tools/vendor_numpy.py --package numpy --output build/port/numpy
           python tools/dev.py build --features as-numpy --package-dir build/port/numpy
           python tools/numpy_tests.py prepare --package numpy --directory build/port/numpy
-      - name: Compare the two dtype files on the same host
+      - name: Check raw record bytes, metadata, copies and the original test
         run: |
-          port=$PWD/build/port
-          wheel=$(python -c 'import numpy,pathlib; print(pathlib.Path(numpy.__file__).resolve().parent.parent)')
-          cd "$RUNNER_TEMP"
-          status=0
-          for pkg in "$wheel" "$port"; do
-            export PYTHONPATH="$pkg"
-            python -c 'import numpy as n; print(n.__file__, n.__version__)'
-            python -m pytest --tb=short -q "$pkg"/numpy/_core/tests/test_{dtype,stringdtype}.py || status=$?
-          done
-          exit "$status"
+          export PYTHONPATH="$PWD/build/port"
+          python -c 'import numpy; assert numpy.__rustynumpy_version__'
+          sed 's/import rustynumpy as np/import numpy as np/' tests/memory/programs/dtypes/41_opaque_object_record.py | python -X dev -
+          python -m pytest --tb=short -q build/port/numpy/_core/tests/test_dtype.py::TestRecord
+      - name: Check Rust ownership and nesting
+        run: cargo test -p rustynumpy-core --lib dtype::
+      - name: Lint
+        run: cargo clippy -p rustynumpy-python --features as-numpy -- --deny warnings
