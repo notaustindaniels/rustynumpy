@@ -24,6 +24,8 @@ use rustynumpy_core::shape::Resize;
 use std::ffi::c_int;
 use std::ptr::null_mut;
 
+const _: () = assert!(rustynumpy_core::MAXDIMS <= u8::MAX as usize);
+
 /// What this implementation adds to NumPy's struct for arrays. All zeros are a valid value.
 pub struct Storage {
     /// How many objects remember the address of the memory. Stays at the largest value, if it ever
@@ -32,13 +34,18 @@ pub struct Storage {
     /// Whether somebody has got a buffer of the array or the address as a number. They keep the array
     /// alive, but do not tell when they are done.
     is_exported: bool,
+    /// Rank at allocation. A native caller can change the public nd.
+    pub(super) axes_rank: u8,
+    /// Exact size of the allocation, independent of changes to the C
+    /// metadata. The sentinel keeps larger capacities in Extra.
+    small_capacity: u16,
     /// Only if there is anything unusual.
     extra: Option<Box<Extra>>,
 }
 
 #[derive(Default)]
 struct Extra {
-    /// The size of the block of memory in bytes, if this is more than the elements need.
+    /// Size in bytes for blocks too large for the inline field.
     capacity: usize,
     /// What has to live as long as the array.
     kept: Vec<Py<PyAny>>,
@@ -59,13 +66,16 @@ impl Axes {
     pub fn new(shape: &[isize], strides: &[isize]) -> PyResult<Axes> {
         debug_assert_eq!(shape.len(), strides.len());
         let ndim = shape.len();
+        if ndim > rustynumpy_core::MAXDIMS {
+            return Err(PyValueError::new_err("too many dimensions"));
+        }
         if ndim == 0 {
             let block = null_mut();
             return Ok(Axes { ndim, block });
         }
         // SAFETY: the block has room for both slices.
         unsafe {
-            let block = ffi::PyMem_Malloc(2 * ndim * size_of::<isize>()).cast::<isize>();
+            let block = memory::raw::axes(ndim);
             if block.is_null() {
                 return Err(PyMemoryError::new_err(()));
             }
@@ -85,7 +95,10 @@ impl Axes {
         // SAFETY: resize has exclusive access if there are no other
         // active calls. Both blocks hold the same number of axes.
         unsafe {
-            if self.ndim == (*array).nd as usize && !CALLS.others_are_running() {
+            if self.ndim == (*array).nd as usize
+                && self.ndim == usize::from((*array).storage.axes_rank)
+                && !CALLS.others_are_running()
+            {
                 if self.ndim != 0 {
                     (*array)
                         .dimensions
@@ -110,9 +123,10 @@ impl Axes {
                 ndim => self.block.add(ndim),
             };
             let former = Axes {
-                ndim: (*array).nd as usize,
+                ndim: usize::from((*array).storage.axes_rank),
                 block: (*array).dimensions,
             };
+            (*array).storage.axes_rank = self.ndim as u8;
             (*array).nd = self.ndim as c_int;
             (*array).dimensions = self.block;
             (*array).strides = strides;
@@ -126,7 +140,7 @@ impl Drop for Axes {
     #[inline]
     fn drop(&mut self) {
         // SAFETY: the block is ours, or null.
-        unsafe { ffi::PyMem_Free(self.block.cast()) }
+        unsafe { memory::raw::free_axes(self.block, self.ndim) }
     }
 }
 
@@ -232,33 +246,34 @@ pub unsafe fn release_kept(array: *mut ArrayObject) {
 /// The size of the block of memory of an array.
 fn capacity(array: &Arr<'_>, nbytes: usize) -> usize {
     // SAFETY: a live array.
-    let extra = unsafe { &(*array.as_array_ptr()).storage.extra };
-    extra
-        .as_ref()
-        .map_or(nbytes, |extra| extra.capacity.max(nbytes))
+    unsafe { allocated_bytes(array.as_array_ptr()).max(nbytes) }
 }
 
 /// # Safety
-/// During deallocation only. Custom blocks always record their allocation
-/// size, including any extra capacity beyond the logical array length.
+/// A live array whose storage has not been released.
 pub(super) unsafe fn allocated_bytes(array: *mut ArrayObject) -> usize {
-    // SAFETY: the storage has not yet been released.
-    unsafe { (*array).storage.extra.as_ref().map_or(0, |e| e.capacity) }
+    // SAFETY: the storage is live.
+    let storage = unsafe { &(*array).storage };
+    match storage.small_capacity {
+        u16::MAX => storage.extra.as_ref().expect("large allocation").capacity,
+        size => usize::from(size),
+    }
 }
 
-pub(super) fn set_capacity(array: &Arr<'_>, nbytes: usize, capacity: usize) {
+pub(super) fn set_capacity(array: &Arr<'_>, capacity: usize) {
     // SAFETY: a live array. Nobody else looks at this part of it.
-    let extra = unsafe { &mut (*array.as_array_ptr()).storage.extra };
-    if capacity > nbytes || extra.is_some() {
-        extra.get_or_insert_default().capacity = capacity;
+    let storage = unsafe { &mut (*array.as_array_ptr()).storage };
+    storage.small_capacity = u16::try_from(capacity).unwrap_or(u16::MAX);
+    if storage.small_capacity == u16::MAX {
+        storage.extra.get_or_insert_default().capacity = capacity;
     }
 }
 
 /// Exchanges the sizes of the blocks of two arrays, which exchange their memory.
 pub fn swap_capacity(a: &Arr<'_>, b: &Arr<'_>) {
     let (for_b, for_a) = (capacity(a, 0), capacity(b, 0));
-    set_capacity(a, 0, for_a);
-    set_capacity(b, 0, for_b);
+    set_capacity(a, for_a);
+    set_capacity(b, for_b);
 }
 
 /// Whether nobody but the function that has called a method of an array can use the array: there are
@@ -395,7 +410,7 @@ pub fn resize(array: &Arr<'_>, shape: &[isize], refcheck: bool) -> PyResult<()> 
             (*obj).data = raw.data;
             resized.or_raise()?;
         }
-        set_capacity(array, resize.nbytes(), resize.nbytes());
+        set_capacity(array, resize.nbytes().max(1));
     } else {
         resize.describe(&mut raw);
     }
@@ -476,7 +491,7 @@ fn replace_memory(
         axes.resized(obj);
         filled
     };
-    set_capacity(array, new, size);
+    set_capacity(array, size.max(1));
     // Releasing elements can run Python code, which finds the array as it is from now on.
     match former {
         Some(former) if is_known => keep(array, former.into_any().unbind()),

@@ -37,9 +37,14 @@ pub(crate) mod legacy;
 mod loops;
 mod metadata;
 mod methods;
+pub(crate) use methods::{
+    Aux, Context as MethodContext, Loop as ExternalLoop, OwnedAux, StridedLoop, method_object,
+    native_loop,
+};
 pub(crate) mod modern;
 mod neighborhood;
 mod operations;
+mod reductions;
 pub(crate) mod strings;
 mod ufuncs;
 
@@ -59,9 +64,10 @@ pub fn add_to_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
     datetime::install(&mut a);
     metadata::install(&mut a);
     neighborhood::install(py, &mut a)?;
-    elements::install(&mut a);
+    elements::install(py, &mut a)?;
     legacy::install(&mut a);
     operations::install(&mut a);
+    reductions::install(&mut a);
     strings::install(&mut a);
     io::install(&mut a);
     iterator::install(&mut a);
@@ -224,12 +230,12 @@ unsafe extern "C" fn time_value(obj: Object) -> i64 {
 
 // Private helpers for the C entry points below. Non-null pointers supplied
 // by their callers must refer to live objects for the duration of the call.
-fn optional(py: Python<'_>, ptr: Object) -> Option<Obj<'_>> {
+pub(crate) fn optional(py: Python<'_>, ptr: Object) -> Option<Obj<'_>> {
     // SAFETY: the C client supplies either NULL or a live borrowed pointer.
     unsafe { Bound::from_borrowed_ptr_or_opt(py, ptr) }
 }
 
-fn object(py: Python<'_>, ptr: Object) -> PyResult<Obj<'_>> {
+pub(crate) fn object(py: Python<'_>, ptr: Object) -> PyResult<Obj<'_>> {
     // SAFETY: the C client owns a live reference.
     unsafe { Bound::from_borrowed_ptr_or_opt(py, ptr) }.ok_or_else(null_error)
 }

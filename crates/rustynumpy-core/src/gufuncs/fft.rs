@@ -17,7 +17,7 @@ fn translate(result: std::result::Result<(), FftError>) -> Result<()> {
     })
 }
 
-/// Loops for the types of NumPy's tables, in their order. Long doubles are doubles.
+/// Loops for the types of NumPy's tables, in their order.
 macro_rules! loops {
     ($kernel:ident: $($types:literal => $t:ty),+) => {
         [$(($types, {
@@ -61,31 +61,31 @@ pub fn all() -> &'static [Documented] {
                 "fft",
                 "complex forward FFT\n",
                 "(n),()->(m)",
-                loops!(try_fft_loop: "DdD" => f64, "FfF" => f32, "GgG" => f64),
+                loops!(try_fft_loop: "DdD" => f64, "FfF" => f32, "GgG" => rnp_math::LongDouble),
             ),
             build(
                 "ifft",
                 "complex backward FFT\n",
                 "(m),()->(n)",
-                loops!(try_ifft_loop: "DdD" => f64, "FfF" => f32, "GgG" => f64),
+                loops!(try_ifft_loop: "DdD" => f64, "FfF" => f32, "GgG" => rnp_math::LongDouble),
             ),
             build(
                 "rfft_n_even",
                 "real forward FFT for even n\n",
                 "(n),()->(m)",
-                loops!(try_rfft_n_even_loop: "ddD" => f64, "ffF" => f32, "ggG" => f64),
+                loops!(try_rfft_n_even_loop: "ddD" => f64, "ffF" => f32, "ggG" => rnp_math::LongDouble),
             ),
             build(
                 "rfft_n_odd",
                 "real forward FFT for odd n\n",
                 "(n),()->(m)",
-                loops!(try_rfft_n_odd_loop: "ddD" => f64, "ffF" => f32, "ggG" => f64),
+                loops!(try_rfft_n_odd_loop: "ddD" => f64, "ffF" => f32, "ggG" => rnp_math::LongDouble),
             ),
             build(
                 "irfft",
                 "real backward FFT\n",
                 "(m),()->(n)",
-                loops!(try_irfft_loop: "Ddd" => f64, "Fff" => f32, "Ggg" => f64),
+                loops!(try_irfft_loop: "Ddd" => f64, "Fff" => f32, "Ggg" => rnp_math::LongDouble),
             ),
         ]
     });

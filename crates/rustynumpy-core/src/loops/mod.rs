@@ -24,6 +24,8 @@ mod vector;
 pub use dot::{DotFn, dot, dotc};
 pub(crate) use dot::{vector_product, without_stray_flags};
 pub use indexed::get as indexed;
+#[cfg(target_arch = "aarch64")]
+pub(crate) use indexed::native_extremum;
 pub use isa::{Copies, probe};
 pub(crate) use matmul::{gemm, gemv, gram, operand as matrix_operand};
 
@@ -43,8 +45,10 @@ pub fn get(ufunc: &str, types: &str) -> Option<LoopFn> {
         ("ldexp", "el" | "eq") => return Some(half::ldexp_i64()),
         ("ldexp", "fi") => return Some(float::ldexp::<f32, i32>()),
         ("ldexp", "fl" | "fq") => return Some(float::ldexp::<f32, i64>()),
-        ("ldexp", "di" | "gi") => return Some(float::ldexp::<f64, i32>()),
-        ("ldexp", "dl" | "dq" | "gl" | "gq") => return Some(float::ldexp::<f64, i64>()),
+        ("ldexp", "gi") => return Some(float::ldexp::<rnp_math::LongDouble, i32>()),
+        ("ldexp", "di") => return Some(float::ldexp::<f64, i32>()),
+        ("ldexp", "gl" | "gq") => return Some(float::ldexp::<rnp_math::LongDouble, i64>()),
+        ("ldexp", "dl" | "dq") => return Some(float::ldexp::<f64, i64>()),
         // The one loop that differs from that of `l` and `L`, in the flags it leaves.
         ("left_shift", "qq" | "QQ") => return Some(int::left_shift::<u64>()),
         (_, "qQ") => return compare_i64_u64(ufunc),
@@ -71,8 +75,10 @@ pub fn get(ufunc: &str, types: &str) -> Option<LoopFn> {
         b'Q' => int::get::<u64>(ufunc),
         b'e' => half::get(ufunc),
         b'f' => float::get::<f32>(ufunc),
+        b'g' if rnp_math::NATIVE_EXTENDED => float::extended(ufunc),
         b'd' | b'g' => float::get::<f64>(ufunc),
         b'F' => complex::get::<f32>(ufunc),
+        b'G' if rnp_math::NATIVE_EXTENDED => complex::extended(ufunc),
         b'D' | b'G' => complex::get::<f64>(ufunc),
         b'O' => object::get(ufunc, types),
         _ => None,

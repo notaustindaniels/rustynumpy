@@ -155,13 +155,17 @@ fn fast_sort<T: SortKey, const DESC: bool>(v: &mut [T], kind: SortKind) -> bool 
             Kind::U16 => {
                 simd::qsort(p, n) || sort_words(from_raw_parts_mut(p.cast(), n), 0).is_ok()
             }
-            Kind::I32 => sort_integers::<i32>(from_raw_parts_mut(p.cast(), n)),
-            Kind::U32 => sort_integers::<u32>(from_raw_parts_mut(p.cast(), n)),
-            Kind::I64 => sort_integers::<i64>(from_raw_parts_mut(p.cast(), n)),
-            Kind::U64 => sort_integers::<u64>(from_raw_parts_mut(p.cast(), n)),
+            // Another Python thread may change the array during a
+            // detached sort. The standard library assumes a total order
+            // and can panic if a key changes underneath it. Sort private
+            // ranks on the scalar path, falling back to comparison_sort
+            // if the temporary allocation fails.
+            Kind::I32 | Kind::U32 | Kind::I64 | Kind::U64 => simd::qsort(p, n) || sort_by_rank(v),
             Kind::Datetime => {
                 let counts = from_raw_parts_mut(p.cast::<i64>(), n);
-                sort_integers(counts);
+                if !simd::qsort(counts.as_mut_ptr(), n) && !sort_by_rank(counts) {
+                    return false;
+                }
                 if !DESC {
                     // NaT is the smallest integer, but belongs at the end.
                     let nats = counts.partition_point(|&x| x == Datetime64::NAT.0);
@@ -170,6 +174,7 @@ fn fast_sort<T: SortKey, const DESC: bool>(v: &mut [T], kind: SortKind) -> bool 
                 true
             }
             Kind::C64 => sort_complex::<c64, f32>(from_raw_parts_mut(p.cast(), n)),
+            Kind::Extended | Kind::ComplexExtended => false,
             Kind::C128 => sort_complex::<c128, f64>(from_raw_parts_mut(p.cast(), n)),
             // These take care of the direction themselves because of NaN.
             Kind::F16 => {
@@ -189,13 +194,13 @@ fn fast_sort<T: SortKey, const DESC: bool>(v: &mut [T], kind: SortKind) -> bool 
     sorted
 }
 
-/// Sorts integers in ascending order. Always returns true.
-pub(crate) fn sort_integers<T: SortKey + Ord>(v: &mut [T]) -> bool {
+/// Sort integers in a private work buffer. Never pass a caller's array
+/// directly to the standard library sort.
+pub(crate) fn sort_private_integers<T: SortKey + Ord>(v: &mut [T]) {
     // SAFETY: the pointer and the length belong to the slice.
     if !unsafe { simd::qsort(v.as_mut_ptr(), v.len()) } {
         v.sort_unstable();
     }
-    true
 }
 
 /// The floating point types.
@@ -363,6 +368,18 @@ fn sort_complex<T: SortKey, F: Float>(v: &mut [T]) -> bool {
     !special.nan && !special.neg_zero && sort_by_rank(v)
 }
 
+/// Try NumPy's vector quicksort on an existing index array. Unlike
+/// [`argsort`], the legacy dtype callbacks do not initialise the indices.
+/// Returns false without writing if there is no vector kernel.
+///
+/// # Safety
+/// The keys must be readable for `n` native values and the indices must
+/// point to a writable, disjoint permutation of `0..n`.
+pub unsafe fn try_argquicksort<T: SortKey>(keys: *const T, indices: *mut isize, n: usize) -> bool {
+    // SAFETY: the index kernels gather from the supplied permutation.
+    unsafe { simd::argsort(keys, indices, n) }
+}
+
 /// Fills `perm` with the indices that sort `keys`, NaN and NaT last.
 ///
 /// The result is that of `keys.argsort(stable=..., descending=...)`, including the
@@ -516,7 +533,7 @@ unsafe fn sort_packed<R: Rank>(perm: *mut isize, n: usize, rank: impl Fn(isize) 
         for i in 0..n {
             *packed.add(i) = rank(*perm.add(i)).low_bits() << 32 | i as u64;
         }
-        sort_integers(from_raw_parts_mut(packed, n));
+        sort_private_integers(from_raw_parts_mut(packed, n));
         if identity {
             for i in 0..n {
                 *packed.add(i) &= POSITION;
@@ -570,7 +587,7 @@ unsafe fn sort_positions<R: Rank>(perm: *mut isize, n: usize, rank: impl Fn(isiz
                 end += 1;
             }
             if end - start > 1 {
-                sort_integers(from_raw_parts_mut(positions.add(start), end - start));
+                sort_private_integers(from_raw_parts_mut(positions.add(start), end - start));
             }
             start = end;
         }

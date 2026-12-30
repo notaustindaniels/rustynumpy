@@ -36,9 +36,59 @@
 //! - For `float16` see [`half_ops::floor_divide`] and [`half_ops::remainder`].
 //! - NumPy ignores the flags of comparisons and of the unary operators.
 
+#[cfg(feature = "c-api")]
+mod capi;
 pub mod cmath;
 pub mod complex;
 pub mod extint128;
+
+/// On SysV AMD64 the C type contains an x87 extended real. On Linux
+/// AArch64 it is IEEE binary128. Windows and Apple Silicon use double.
+pub const NATIVE_EXTENDED: bool = cfg!(any(
+    all(target_arch = "x86_64", not(windows)),
+    all(target_os = "linux", target_arch = "aarch64")
+));
+
+#[cfg(any(
+    all(target_arch = "x86_64", not(windows)),
+    all(target_os = "linux", target_arch = "aarch64")
+))]
+mod extended;
+#[cfg(any(
+    all(target_arch = "x86_64", not(windows)),
+    all(target_os = "linux", target_arch = "aarch64")
+))]
+pub use extended::{CLongDouble, LongDouble};
+#[cfg(not(any(
+    all(target_arch = "x86_64", not(windows)),
+    all(target_os = "linux", target_arch = "aarch64")
+)))]
+pub type LongDouble = f64;
+#[cfg(not(any(
+    all(target_arch = "x86_64", not(windows)),
+    all(target_os = "linux", target_arch = "aarch64")
+)))]
+pub type CLongDouble = Complex<LongDouble>;
+
+/// Implementations specific to targets where long double is a distinct
+/// Rust type. Keep the target selection shared by the dependent crates.
+#[cfg(any(
+    all(target_arch = "x86_64", not(windows)),
+    all(target_os = "linux", target_arch = "aarch64")
+))]
+#[macro_export]
+macro_rules! extended_only {
+    ($($item:item)*) => { $($item)* };
+}
+#[cfg(not(any(
+    all(target_arch = "x86_64", not(windows)),
+    all(target_os = "linux", target_arch = "aarch64")
+)))]
+#[macro_export]
+macro_rules! extended_only {
+    ($($item:item)*) => {};
+}
+
 pub mod float;
 pub mod fpstatus;
 pub mod half;

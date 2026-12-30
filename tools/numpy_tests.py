@@ -103,16 +103,6 @@ KEEP = {
 # The tests of what rustynumpy leaves out on purpose, see `vendor_numpy.EXCLUDED` and
 # docs/DEVIATIONS.md. They count like all the others, but need not be looked into.
 LEFT_OUT = {
-    "f2py": [
-        "tests/test_public_api.py::test_all_modules_are_expected_2",
-        "tests/test_public_api.py::test_api_importable",
-        "tests/test_scripts.py::test_pep338",
-        "typing/tests/test_isfile.py::TestIsFile::test_isfile",
-    ],
-    "the header files of the C API": [
-        "lib/tests/test_regression.py::TestRegression::test_include_dirs",
-        "tests/test_configtool.py",
-    ],
     "`_simd`, which makes NumPy's internal vector instructions callable": [
         "_core/tests/test_simd.py",
         "_core/tests/test_simd_module.py",
@@ -123,23 +113,8 @@ LEFT_OUT = {
     "dtypes that are nested in more than 100 levels": [
         "_core/tests/test_dtype.py::TestMonsterType::test_deep_subarray_dtype_dealloc",
     ],
-    "instructions that all processors must have, since rustynumpy runs on every one with 64 bits": [
-        "_core/tests/test_cpu_features.py::TestEnvPrivation::test_impossible_feature_disable",
-    ],
     "raw bytes that claim to contain objects": [
         "_core/tests/test_dtype.py::TestRecord::test_nonstructured_with_object",
-    ],
-    "a long double that is longer than a double": [
-        "_core/tests/test_casting_floatingpoint_errors.py::test_floatingpoint_errors_casting[longdouble-to-f8]",
-        "_core/tests/test_scalar_methods.py::TestAsIntegerRatio::test_roundtrip[longdouble-frac_vals3-exp_vals3]",
-        "_core/tests/test_scalarmath.py::TestConversion::test_int_from_huge_longdouble",
-        "_core/tests/test_scalarprint.py::TestRealScalars::test_dragon4_positional_interface[longdouble]",
-        "_core/tests/test_scalarprint.py::TestRealScalars::test_dragon4_positional_interface_trim[longdouble]",
-        "_core/tests/test_scalarprint.py::TestRealScalars::test_dragon4_positional_interface_overflow[100000-longdouble]",
-        "_core/tests/test_scalarprint.py::TestRealScalars::test_dragon4_positional_interface_overflow[2147483647-longdouble]",
-        "_core/tests/test_scalarprint.py::TestRealScalars::test_dragon4_scientific_interface[longdouble]",
-        "_core/tests/test_umath.py::test_nextafterl",
-        "_core/tests/test_umath.py::test_spacingl",
     ],
 }
 
@@ -189,6 +164,11 @@ def main():
         help="a file, a directory or the name of a file (default: everything)",
     )
     command.add_argument("--all", action="store_true", help="list the tests instead of the reasons")
+    command.add_argument(
+        "--preserve-passes",
+        action="store_true",
+        help="fail for any previous PASS or XPASS no longer passing, without exclusions",
+    )
     add_outcome_options(command)
 
     command = commands.add_parser("report", help="show how many tests pass in each file")
@@ -291,6 +271,14 @@ def prepare(options):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(content)
             changed += 1
+    if options.package == "rustynumpy" and not (package.parent / ".dev-bin").is_dir():
+        # Wheel commands are namespaced. Activate their ordinary names only
+        # for children of this runner, leaving installed entry points intact.
+        dev.install_commands(
+            ROOT / "build" / "test-commands",
+            {"numpy-config": "rustynumpy._configtool", "f2py": "rustynumpy.f2py.f2py2e"},
+            dev.interpreter(),
+        )
     print(f"{shown(package)}: {len(files)} files for the tests, {changed} changed")
 
 
@@ -422,11 +410,16 @@ class Suite(NamedTuple):
         """The environment for processes that import the package."""
         python = Path(dev.interpreter())
         environment = {name: value for name, value in os.environ.items() if name != "PYTHONPATH"}
+        scripts = [str(python.parent), os.environ["PATH"]]
         if not self.is_installed:
             environment["PYTHONPATH"] = str(self.directory.parent)
+            commands = self.directory.parent / ".dev-bin"
+            if self.package == "rustynumpy" and not commands.is_dir():
+                commands = ROOT / "build" / "test-commands"
+            scripts.insert(0, str(commands))
         return environment | {
             # Some tests run programs that NumPy installs next to Python.
-            "PATH": os.pathsep.join([str(python.parent), os.environ["PATH"]]),
+            "PATH": os.pathsep.join(scripts),
             # Some tests have parameters from a set.
             "PYTHONHASHSEED": "0",
             "OPENBLAS_NUM_THREADS": "1",
@@ -684,6 +677,8 @@ def show_progress(finished_files, total):
 def compare(options):
     baseline, results = Results.load(options.baseline), Results.load(options.outcomes)
     baseline.files = {file: baseline.files[file] for file in select(baseline.files, options.tests)}
+    if options.preserve_passes:
+        return preserve_passes(baseline, results)
     failures = [*baseline.failures(results), *baseline.new_failures(results)]
     if options.all:
         show_tests(failures)
@@ -701,6 +696,26 @@ def compare(options):
         print(f"... and {len(reasons) - 50} other reasons")
     print()
     show_totals(baseline, results)
+
+
+def preserve_passes(before, after):
+    """Compare two ports by exact ID, including cases marked as expected failures."""
+    passed = {
+        (file, test)
+        for file, tests in before.files.items()
+        for test, outcome in tests.items()
+        if test and outcome.passes
+    }
+    if not passed:
+        raise ValueError("no passing tests in previous results")
+    lost = []
+    for file, test in sorted(passed):
+        actual = after.outcome(file, test)
+        if not actual.passes:
+            lost.append((file, test, actual))
+    show_tests(lost)
+    print(f"{len(passed)} previous passes, {len(lost)} lost")
+    return bool(lost)
 
 
 def left_out(file, test):
@@ -787,7 +802,14 @@ def as_markdown(baseline, results):
         for file, kinds in [*files, ("Total", total)]
     ]
     table = [header, ["---", *["---:"] * (len(header) - 1)], *rows]
-    others = sum(len(tests) for tests in baseline.files.values()) - total.total()
+    unexpected = [
+        (file, test)
+        for file, tests in baseline.files.items()
+        for test, outcome in tests.items()
+        if outcome.kind == "xpassed"
+    ]
+    extra = sum(results.outcome(file, test).passes for file, test in unexpected)
+    including_xpass = total["passed"] + total["xpassed"] + extra
     failures = list(baseline.failures(results))
     by_part = collections.defaultdict(list)
     for file, test, outcome in failures:
@@ -804,6 +826,18 @@ def as_markdown(baseline, results):
     else:
         how_many, rest = f"The {len(failures)} tests that do not pass cannot", ""
     numpy, about = baseline.about, results.about
+    includes_fortran = any(name.startswith("f2py/") for name in baseline.files)
+    fortran = (
+        "This run includes f2py. The compiled cases need a Fortran compiler, Meson and Ninja."
+        if includes_fortran
+        else "The original baseline predates f2py. Use a fresh reference to include it."
+    )
+    record = (
+        "    python tools/numpy_tests.py baseline --memory 10 -j 2 --output build/reference.json.xz\n"
+        if includes_fortran
+        else ""
+    )
+    compare_to = " --baseline build/reference.json.xz" if includes_fortran else ""
     return f"""\
 # Compatibility with NumPy
 
@@ -814,10 +848,14 @@ with NumPy {numpy["numpy version"]} also pass with rustynumpy {about["rustynumpy
 **{total["passed"] + total["xpassed"]} of {total.total()} tests, {percentage(total)}**
 
 NumPy ran them with Python {numpy["python version"]} on {numpy["platform"]}, and rustynumpy with
-Python {about["python version"]} on {about["platform"]}. Another {others} tests do not pass with NumPy
-there, most of them because they are skipped where something that they need is not
-available, such as a compiler or a lot of memory. They are not counted. Neither are
-the tests of f2py, which is not a part of rustynumpy.
+Python {about["python version"]} on {about["platform"]}.
+
+The table uses ordinary NumPy passes as its denominator. It counts both
+PASS and XPASS on the port for those tests. Of the {len(unexpected)} unexpected
+passes (XPASS) on NumPy, {extra} also passed on the port. Including them gives
+**{including_xpass} of {total.total() + len(unexpected)}**.
+
+{fortran}
 
 {chr(10).join(f"| {' | '.join(map(str, row))} |" for row in table)}
 
@@ -830,9 +868,9 @@ rustynumpy leaves out what they are about:
 
 {rest}This file is generated:
 
-    python tools/numpy_tests.py prepare
-    python tools/numpy_tests.py run --fresh --memory 10
-    python tools/numpy_tests.py report --write
+{record}    python tools/numpy_tests.py prepare
+    python tools/numpy_tests.py run --fresh --memory 10 -j 2
+    python tools/numpy_tests.py report{compare_to} --write
 """
 
 

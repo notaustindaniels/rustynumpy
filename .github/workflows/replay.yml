@@ -1,0 +1,95 @@
+name: Recorded calls
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [capi/compatibility]
+    paths: [.github/workflows/replay.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  replay:
+    name: NumPy 2.5.3 calls on x86-64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Verify the pinned recordings and drivers
+        run: |
+          git fetch --no-tags --depth=1 origin fb1ebaea404eac9e1474e0f8cf68f85e3011c38b
+          python tools/replay_golden.py prepare
+      - name: Build in an isolated environment without upstream NumPy
+        id: build
+        run: |
+          python -m venv .venv
+          echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
+          . .venv/bin/activate
+          python -m pip install pytest hypothesis
+          python -m pytest -q tools/tests/test_replay.py
+          rustup toolchain install stable --profile minimal --component clippy
+          cargo +stable clippy --no-deps --features replay -p rnp-linalg -- -D warnings
+          cargo +stable clippy --no-deps --features as-numpy,replay -p rustynumpy-python -- -D warnings
+          python tools/vendor_numpy.py --package numpy --output build/port/numpy
+          python tools/dev.py build --profile release --features as-numpy,replay --package-dir build/port/numpy
+          python tools/numpy_tests.py prepare --package numpy --directory build/port/numpy
+      - name: Identify the host for the instruction-set probes
+        run: |
+          lscpu
+          PYTHONPATH="$PWD/build/port" python - <<'PY'
+          import os
+          from numpy._core._multiarray_umath import __cpu_features__ as cpu
+          levels = ", ".join(f"{key}={cpu[key]}" for key in ("X86_V3", "X86_V4"))
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              print(f"Host instruction sets before the drivers apply masks: {levels}\n", file=summary)
+          if not cpu["X86_V4"]:
+              print("::warning::The two v4 drivers require AVX-512. Their assertions will run on this host too.")
+          PY
+      - name: Replay and compare recorded inputs and outputs
+        run: |
+          # Both sides must survive the FFT cases requesting 16 GiB.
+          ulimit -v "$((10 * 1024 * 1024))"
+          python -u tools/replay_golden.py run --port build/port
+      - name: Show recorded and generated row counts
+        if: ${{ !cancelled() }}
+        run: |
+          if test -f build/replay/summary.md; then
+            echo "### Rust port" >> "$GITHUB_STEP_SUMMARY"
+            cat build/replay/summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Keep counts, differences and driver diagnostics
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: replay
+          path: build/replay
+          retention-days: 1
+          if-no-files-found: error
+      - name: Replay the same calls with the NumPy wheel on this CPU
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          python -m venv .reference
+          .reference/bin/python -m pip install --only-binary=:all: numpy==2.5.3 pytest hypothesis
+          ulimit -v "$((10 * 1024 * 1024))"
+          .reference/bin/python -u tools/replay_golden.py run --reference --output build/reference-replay
+      - name: Show the wheel's own deviations from the recordings
+        if: ${{ !cancelled() }}
+        run: |
+          if test -f build/reference-replay/summary.md; then
+            echo "### NumPy wheel" >> "$GITHUB_STEP_SUMMARY"
+            cat build/reference-replay/summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Keep the independent wheel comparison
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reference-replay
+          path: build/reference-replay
+          retention-days: 1
+          if-no-files-found: error

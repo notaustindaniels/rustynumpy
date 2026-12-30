@@ -4,6 +4,7 @@ use super::{PyUfunc, UfuncMethods, overrides};
 use crate::array::ctors::{Requirements, Wanted, from_any};
 use crate::array::object::writing_to;
 use crate::array::wrap::{self, Context, Wrap};
+use crate::capi::{Aux, ExternalLoop, MethodContext, OwnedAux, StridedLoop, native_loop};
 use crate::casting::weak_class;
 use crate::descr::construct::from_object;
 use crate::descr::{AbstractClass, class_object, class_of_object};
@@ -33,8 +34,9 @@ use rustynumpy_core::ufunc::plain::{PlainCall, PlainInput, call_plain};
 use rustynumpy_core::ufunc::reduce::{Initial, ReduceArgs, prepare_reduce};
 use rustynumpy_core::ufunc::reduction::{ReduceAxes, Reduction};
 use rustynumpy_core::ufunc::resolve::{OperandSpec, Resolved, resolve_dtypes as resolve};
-use rustynumpy_core::ufunc::{Literal, Loop, LoopFlags, Ufunc, registry};
-use std::ffi::{c_char, c_int, c_void};
+use rustynumpy_core::ufunc::{Literal, Loop, LoopFlags, LoopRequest, Ufunc, registry};
+use std::cell::UnsafeCell;
+use std::ffi::c_int;
 use std::ptr::null_mut;
 
 /// The classes that `dtype=` or `signature=` demand of the operands.
@@ -187,10 +189,6 @@ impl Signature {
         let error = imported!(py, "._core._exceptions", "_UFuncNoLoopError")?;
         Err(PyErr::from_value(error.call1((slf, operands))?))
     }
-}
-
-pub(super) fn signature_classes(f: &Ufunc, signature: Option<&Obj<'_>>) -> PyResult<Classes> {
-    Ok(fixed_signature(f, None, signature)?.classes)
 }
 
 /// The class that a dtype given to a ufunc stands for (`_get_dtype`).
@@ -429,7 +427,7 @@ fn call_number<'py>(slf: &Bound<'py, PyUfunc>, obj: &Obj<'py>) -> PyResult<Optio
         }
     };
     // Large and aligned enough for a number of any type.
-    let mut output = c128::new(0.0, 0.0);
+    let mut output = std::mem::MaybeUninit::<rustynumpy_core::math::CLongDouble>::zeroed();
     let output = (&raw mut output).cast::<u8>();
     // SAFETY: the input is of this type, and the output has one if the call was possible.
     unsafe {
@@ -1252,55 +1250,83 @@ fn resolve_for<'u>(slf: &'u Bound<'_, PyUfunc>, args: &Args<'_, '_>) -> PyResult
 #[repr(C)]
 struct CallInfo {
     strided_loop: Option<ExternalLoop>,
-    context: *mut CallInfo,
-    auxdata: *mut c_void,
-    requires_pyapi: c_char,
-    no_floatingpoint_errors: c_char,
+    context: *mut MethodContext,
+    auxdata: OwnedAux,
+    requires_pyapi: u8,
+    no_floatingpoint_errors: u8,
+    // A registered getter receives this context while it may also
+    // re-enter Python and inspect the capsule.
+    full_context: UnsafeCell<MethodContext>,
+    // The public context borrows the method and the exact descriptors
+    // returned from resolution, even if the Python tuple has been dropped.
+    _method: Py<PyAny>,
+    _descriptors: Box<[*mut ffi::PyObject]>,
+    _dtypes: Vec<Py<PyAny>>,
+    binding: std::cell::Cell<bool>,
     /// The numbers of core dimensions and of strides that belong to them.
     core: (usize, usize),
-    /// These two refer to the ufunc of `caller`.
-    bound: Option<Loop<'static>>,
+    /// Borrows from the ufunc of `caller`.
     resolved: Resolved<'static>,
     caller: Py<PyUfunc>,
 }
 
-type ExternalLoop = unsafe extern "C" fn(
-    context: *mut CallInfo,
-    data: *const *mut c_char,
-    dimensions: *const isize,
-    strides: *const isize,
-    auxdata: *mut c_void,
-) -> c_int;
+/// A caller may pass a copy of the public context. Keep the private
+/// dispatch state in the auxiliary data, which travels with the loop.
+/// The capsule frees it before dropping the ufunc from which it borrows.
+#[repr(C)]
+struct CallAux {
+    base: Aux,
+    bound: Loop<'static>,
+    dtypes: Box<[DType]>,
+    core: (usize, usize),
+}
+
+unsafe extern "C" fn free_aux(data: *mut Aux) {
+    // SAFETY: this destructor belongs only to the CallAux allocated below.
+    unsafe { drop(Box::from_raw(data.cast::<CallAux>())) };
+}
 
 const CALL_INFO: &std::ffi::CStr = c"numpy_1.24_ufunc_call_info";
 
 unsafe extern "C" fn call_loop(
-    context: *mut CallInfo,
-    data: *const *mut c_char,
+    _context: *mut MethodContext,
+    data: *const *mut u8,
     dimensions: *const isize,
     strides: *const isize,
-    _auxdata: *mut c_void,
+    auxdata: *mut Aux,
 ) -> c_int {
-    // SAFETY: called with the context that belongs to the loop, and what NumPy documents
-    // for its strided loops.
-    unsafe {
-        let info = &*context;
-        let bound = info.bound.as_ref().expect("set together with the function");
-        let dtypes = info.resolved.dtypes();
-        let count = dtypes.len();
-        let (core_dims, core_strides) = info.core;
-        let result = bound.call(
+    // SAFETY: the caller passes the capsule's auxiliary data back to
+    // its strided loop and keeps the capsule alive throughout the call.
+    let aux = unsafe { &*auxdata.cast::<CallAux>() };
+    let bound = &aux.bound;
+    let dtypes = &aux.dtypes;
+    let count = dtypes.len();
+    let (core_dims, core_strides) = aux.core;
+    // SAFETY: the strided loop caller supplies the operands, core
+    // dimensions and strides for exactly this signature.
+    let invoke = || unsafe {
+        bound.call(
             dtypes,
-            std::slice::from_raw_parts(data.cast(), count),
+            std::slice::from_raw_parts(data, count),
             std::slice::from_raw_parts(dimensions, 1 + core_dims),
             std::slice::from_raw_parts(strides, count + core_strides),
-        );
-        match result {
-            Ok(()) => 0,
-            Err(err) => {
-                Python::attach(|py| to_pyerr(err).restore(py));
-                -1
-            }
+        )
+    };
+    if bound.flags().contains(LoopFlags::NEEDS_HOST) {
+        return crate::capi::boundary(-1, |_| invoke().map(|()| 0).map_err(to_pyerr));
+    }
+    // A numeric loop may run with the interpreter lock released.
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(invoke)) {
+        Ok(Ok(())) => 0,
+        Ok(Err(err)) => {
+            Python::attach(|py| to_pyerr(err).restore(py));
+            -1
+        }
+        Err(_) => {
+            Python::attach(|py| {
+                pyo3::exceptions::PyRuntimeError::new_err("ufunc kernel panicked").restore(py)
+            });
+            -1
         }
     }
 }
@@ -1310,10 +1336,9 @@ unsafe extern "C" fn free_call_info(capsule: *mut ffi::PyObject) {
     unsafe {
         let info = ffi::PyCapsule_GetPointer(capsule, CALL_INFO.as_ptr()).cast::<CallInfo>();
         if !info.is_null() {
-            // The other fields borrow from the ufunc, and are dropped here.
-            let CallInfo { caller, .. } = *Box::from_raw(info);
-            // With the token, because PyO3 does not know that this thread is attached.
-            drop(caller.into_bound(Python::assume_attached()));
+            // PyO3 needs to know this thread is attached when dropping
+            // the owner, method and descriptors in the capsule destructor.
+            Python::attach(|_| drop(Box::from_raw(info)));
         }
     }
 }
@@ -1334,20 +1359,31 @@ pub fn resolve_dtypes_and_context<'py>(
             signature.operands.iter().map(|dims| dims.len()).sum(),
         )
     });
+    let method = super::abi::method_handle(slf, resolved.method())?;
+    let keep: Vec<_> = dtypes.iter().map(Bound::unbind).collect();
+    let descriptors: Box<[_]> = keep.iter().map(Py::as_ptr).collect();
     let info = Box::into_raw(Box::new(CallInfo {
         strided_loop: None,
         context: null_mut(),
-        auxdata: null_mut(),
+        auxdata: OwnedAux(null_mut()),
         requires_pyapi: 0,
         no_floatingpoint_errors: 0,
+        full_context: UnsafeCell::new(MethodContext::new(
+            slf.as_ptr(),
+            method.as_ptr(),
+            descriptors.as_ptr(),
+        )),
+        _method: method,
+        _descriptors: descriptors,
+        _dtypes: keep,
+        binding: std::cell::Cell::new(false),
         core,
-        bound: None,
         resolved,
         caller: slf.clone().unbind(),
     }));
     // SAFETY: the capsule takes over the new object, unless it could not be made.
     let capsule = unsafe {
-        (*info).context = info;
+        (*info).context = (*info).full_context.get();
         let capsule = ffi::PyCapsule_New(info.cast(), CALL_INFO.as_ptr(), Some(free_call_info));
         if capsule.is_null() {
             drop(Box::from_raw(info));
@@ -1355,6 +1391,36 @@ pub fn resolve_dtypes_and_context<'py>(
         Bound::from_owned_ptr_or_err(py, capsule)?
     };
     Ok((dtypes, capsule).into_pyobject(py)?.into_any())
+}
+
+impl CallInfo {
+    fn bind(&self, slf: &Bound<'_, PyUfunc>, steps: &[Option<isize>]) -> PyResult<StridedLoop> {
+        let request = LoopRequest {
+            dtypes: self.resolved.dtypes(),
+            aligned: true,
+            steps,
+        };
+        // SAFETY: the capsule owns the caller, method and exact descriptors
+        // used for resolution. A recursive bind is rejected by the caller.
+        let external =
+            unsafe { native_loop(slf.py(), self.resolved.method(), &request, self.context)? };
+        if let Some(selected) = external {
+            return Ok(selected);
+        }
+        let bound = self.resolved.bind(steps).or_raise_for(slf)?;
+        let flags = bound.flags();
+        let aux = Box::new(CallAux {
+            base: Aux::new(free_aux),
+            bound,
+            dtypes: request.dtypes.into(),
+            core: self.core,
+        });
+        Ok(StridedLoop {
+            func: call_loop,
+            aux: OwnedAux(Box::into_raw(aux).cast()),
+            flags,
+        })
+    }
 }
 
 /// `ufunc._get_strided_loop(call_info, /, *, fixed_strides=None)`
@@ -1365,17 +1431,28 @@ pub fn get_strided_loop<'py>(
     let py = slf.py();
     let [capsule, fixed_strides] = args.parse("_get_strided_loop", ["", "$fixed_strides"])?;
     let capsule = capsule.expect("a required argument");
-    // SAFETY: only capsules made above have this name. Nothing else refers to the
-    // contents while this runs.
-    let info = unsafe {
-        let info =
-            ffi::PyCapsule_GetPointer(capsule.as_ptr(), CALL_INFO.as_ptr()).cast::<CallInfo>();
-        if info.is_null() {
-            return Err(PyErr::fetch(py));
-        }
-        &mut *info
+    // SAFETY: only capsules made above have this name.
+    let ptr = unsafe {
+        ffi::PyCapsule_GetPointer(capsule.as_ptr(), CALL_INFO.as_ptr()).cast::<CallInfo>()
     };
-    if info.strided_loop.is_some() {
+    if ptr.is_null() {
+        return Err(PyErr::fetch(py));
+    }
+    // A side-by-side NumPy installation exports the same capsule name.
+    // Check the owner before dereferencing fields beyond the public prefix.
+    // SAFETY: GetPointer above established a valid capsule.
+    let destructor = unsafe { ffi::PyCapsule_GetDestructor(capsule.as_ptr()) };
+    if !destructor
+        .is_some_and(|f| std::ptr::fn_addr_eq(f, free_call_info as ffi::PyCapsule_Destructor))
+    {
+        return Err(PyTypeError::new_err(
+            "calling get_strided_loop with incompatible context",
+        ));
+    }
+    // SAFETY: the capsule remains alive throughout the call. A get_loop
+    // callback can inspect the context or try to bind the same capsule.
+    let info = unsafe { &*ptr };
+    if info.strided_loop.is_some() || info.binding.get() {
         return Err(PyTypeError::new_err(
             "ufunc call_info has already been filled/used!",
         ));
@@ -1406,10 +1483,18 @@ pub fn get_strided_loop<'py>(
             }
         }
     }
-    let bound = info.resolved.bind(&steps).or_raise_for(slf)?;
-    info.requires_pyapi = bound.flags().contains(LoopFlags::NEEDS_HOST).into();
-    info.no_floatingpoint_errors = bound.flags().contains(LoopFlags::NO_FP_ERRORS).into();
-    info.bound = Some(bound);
-    info.strided_loop = Some(call_loop);
+    info.binding.set(true);
+    let bound = info.bind(slf, &steps);
+    info.binding.set(false);
+    let StridedLoop { func, aux, flags } = bound?;
+    // SAFETY: no outstanding borrow of the prefix after the callback.
+    // Publish the loop pointer last, while holding the GIL. NumPy stores
+    // the masked bits as npy_bool bytes, including 2 for NO_FP_ERRORS.
+    unsafe {
+        (*ptr).requires_pyapi = (flags.0 & LoopFlags::NEEDS_HOST.0) as u8;
+        (*ptr).no_floatingpoint_errors = (flags.0 & LoopFlags::NO_FP_ERRORS.0) as u8;
+        (*ptr).auxdata = aux;
+        (*ptr).strided_loop = Some(func);
+    }
     Ok(py.None().into_bound(py))
 }

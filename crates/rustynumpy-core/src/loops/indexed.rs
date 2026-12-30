@@ -1,6 +1,7 @@
 //! Loops for `ufunc.at`, which combine chosen elements of an array with values, one after
 //! the other (`@TYPE@_@kind@_indexed` in several files).
 
+use super::extremum::{quiet_signal, single_extremum};
 use super::isa::instance;
 use crate::math::int::{self, Int};
 use crate::math::{Float, cmath, fpstatus, half_ops, real};
@@ -29,9 +30,11 @@ pub fn get(ufunc: &str, types: &str) -> Option<Kernel> {
         b'Q' => integers::<u64>(ufunc),
         b'e' => halves(ufunc),
         b'f' => floats::<f32>(ufunc),
-        b'd' | b'g' => floats::<f64>(ufunc),
+        b'g' => floats::<rnp_math::LongDouble>(ufunc),
+        b'd' => floats::<f64>(ufunc),
         b'F' => complex_numbers::<f32>(ufunc),
-        b'D' | b'G' => complex_numbers::<f64>(ufunc),
+        b'G' => complex_numbers::<rnp_math::LongDouble>(ufunc),
+        b'D' => complex_numbers::<f64>(ufunc),
         _ => None,
     }
 }
@@ -63,6 +66,23 @@ fn halves(ufunc: &str) -> Option<Kernel> {
     })
 }
 
+/// Arm's FMAX and FMIN raise invalid on signalling NaNs only. A genuine
+/// extended long double uses an ordered comparison on both platforms.
+#[cfg(target_arch = "aarch64")]
+pub(crate) fn native_extremum(name: &str, types: &str) -> Option<Kernel> {
+    let types = match types {
+        "gg->g" if !rnp_math::NATIVE_EXTENDED => "dd->d",
+        other => other,
+    };
+    Some(match (name, types) {
+        ("maximum", "ff->f") => apply(indexed_extremum::<f32, true, false, true>),
+        ("minimum", "ff->f") => apply(indexed_extremum::<f32, false, false, true>),
+        ("maximum", "dd->d") => apply(indexed_extremum::<f64, true, false, true>),
+        ("minimum", "dd->d") => apply(indexed_extremum::<f64, false, false, true>),
+        _ => return None,
+    })
+}
+
 fn floats<T: Float>(ufunc: &str) -> Option<Kernel> {
     Some(match ufunc {
         "add" => apply(|a: T, b| a + b),
@@ -70,21 +90,40 @@ fn floats<T: Float>(ufunc: &str) -> Option<Kernel> {
         "multiply" => apply(|a: T, b| a * b),
         "divide" => apply(|a: T, b| a / b),
         "floor_divide" => apply(real::floor_divide::<T>),
-        "maximum" => apply(|a: T, b| ordered(a, b, real::maximum)),
-        "minimum" => apply(|a: T, b| ordered(a, b, real::minimum)),
-        "fmax" => apply_quietly(real::fmax::<T>),
-        "fmin" => apply_quietly(real::fmin::<T>),
+        "maximum" => apply(indexed_extremum::<T, true, false, false>),
+        "minimum" => apply(indexed_extremum::<T, false, false, false>),
+        "fmax" => apply(indexed_extremum::<T, true, true, false>),
+        "fmin" => apply(indexed_extremum::<T, false, true, false>),
         _ => return None,
     })
 }
 
-/// Raises the flag for a comparison with a NaN. All other loops for maxima and minima hide it.
+/// Indexed loops keep the floating-point flags of each scalar operation.
+/// SSE comparisons and ordered long double comparisons signal for quiet
+/// NaNs too. Arm's FMAX and FMIN and the C fmax/fmin only signal for sNaN.
 #[inline(always)]
-fn ordered<T: Float>(a: T, b: T, f: impl Fn(T, T) -> T) -> T {
+fn indexed_extremum<T: Float, const MAX: bool, const IGNORE_NAN: bool, const NEON: bool>(
+    a: T,
+    b: T,
+) -> T {
     if a.is_nan() || b.is_nan() {
-        fpstatus::raise_invalid();
+        if !IGNORE_NAN && !NEON {
+            fpstatus::raise_invalid();
+        } else {
+            if let Some(nan) = quiet_signal(a, b) {
+                fpstatus::raise_invalid();
+                return nan;
+            }
+            return if a.is_nan() == IGNORE_NAN { b } else { a };
+        }
     }
-    f(a, b)
+    // The Arm wheel passes the new value first to fmaxl/fminl in
+    // indexed loops. The order is observable for signed zero ties.
+    if cfg!(target_arch = "aarch64") && IGNORE_NAN && size_of::<T>() > 8 {
+        single_extremum::<T, MAX, IGNORE_NAN>(b, a)
+    } else {
+        single_extremum::<T, MAX, IGNORE_NAN>(a, b)
+    }
 }
 
 fn complex_numbers<T: Float>(ufunc: &str) -> Option<Kernel> {
@@ -98,15 +137,6 @@ fn complex_numbers<T: Float>(ufunc: &str) -> Option<Kernel> {
 
 fn apply<T: Copy, F: Fn(T, T) -> T + Copy + 'static>(_: F) -> Kernel {
     run::<T, F>
-}
-
-/// Like [`apply`] for functions that never raise a flag. The instructions that the compiler
-/// chooses for them may do.
-fn apply_quietly<T: Copy, F: Fn(T, T) -> T + Copy + 'static>(_: F) -> Kernel {
-    |args, dims, steps| {
-        // SAFETY: forwarded from the caller.
-        fpstatus::suppress(|| unsafe { run::<T, F>(args, dims, steps) })
-    }
 }
 
 /// # Safety

@@ -355,6 +355,11 @@ unsafe extern "C" fn advance(p: Iter) -> c_int {
         let more = it.engine.iternext()?;
         if more {
             it.refresh_position();
+        } else {
+            // Buffered consumers can drive full blocks by observing the
+            // length pointer alone. Publish the engine's final zero even
+            // when there are no more data pointers to advance.
+            it.inner_size = it.engine.inner_size();
         }
         Ok(more.into())
     })

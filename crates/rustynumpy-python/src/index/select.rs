@@ -23,14 +23,17 @@ use pyo3::types::PyFloat;
 use rustynumpy_core::conditional;
 use rustynumpy_core::dims::MAXDIMS;
 use rustynumpy_core::dtype::{can_cast_pyscalar, result_type};
-use rustynumpy_core::flags::{SearchSide, SortFlags};
+use rustynumpy_core::flags::{ClipMode, SearchSide, SortFlags};
 use rustynumpy_core::index::{self, Argument};
 use rustynumpy_core::select;
 use std::borrow::Borrow;
 
 /// The array and axis that a function works on; `None` stands for the elements in
 /// C order (`PyArray_CheckAxis`).
-fn along_axis<'py>(array: &Arr<'py>, axis: Option<isize>) -> PyResult<(Arr<'py>, usize)> {
+pub(crate) fn along_axis<'py>(
+    array: &Arr<'py>,
+    axis: Option<isize>,
+) -> PyResult<(Arr<'py>, usize)> {
     let nd = array.ndim();
     if axis.is_some() && nd != 0 {
         return Ok((array.clone(), normalize_axis(axis.unwrap_or(0), nd)?));
@@ -78,9 +81,25 @@ fn finish<'py>(
     result: Option<Allocated>,
     out: Option<&Arr<'py>>,
 ) -> PyResult<Obj<'py>> {
+    let unwrap = result.is_some();
+    let array = finish_array(array, result, out)?;
+    if unwrap {
+        unwrap_0d(array)
+    } else {
+        Ok(array.into_any())
+    }
+}
+
+// C entry points such as PyArray_TakeFrom return the array before the
+// Python method can unbox it. A scalar loses object dtype and byte order.
+fn finish_array<'py>(
+    array: &Arr<'py>,
+    result: Option<Allocated>,
+    out: Option<&Arr<'py>>,
+) -> PyResult<Arr<'py>> {
     match (result, out) {
-        (Some(result), _) => unwrap_0d(like(array, result)?),
-        (None, Some(out)) => Ok(out.clone().into_any()),
+        (Some(result), _) => like(array, result),
+        (None, Some(out)) => Ok(out.clone()),
         (None, None) => unreachable!("a new array unless there is `out`"),
     }
 }
@@ -328,6 +347,14 @@ pub fn searchsorted<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'
 pub fn lexsort<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let ([keys], [axis]) = args.parse_required("lexsort", ["keys"], ["|axis"])?;
     let axis = axis.map_or(Ok(-1), python_int_arg)? as isize;
+    unwrap_0d(lexsort_array(py, keys, axis)?)
+}
+
+pub(crate) fn lexsort_array<'py>(
+    py: Python<'py>,
+    keys: &Obj<'py>,
+    axis: isize,
+) -> PyResult<Arr<'py>> {
     // Without any keys, the calculation reports the mistake.
     let count = if is_sequence(keys) {
         sequence_len(keys).unwrap_or(0)
@@ -354,7 +381,7 @@ pub fn lexsort<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>>
         select::lexsort(&keys, axis)
     })
     .or_raise()?;
-    unwrap_0d(PyArray::from_allocated(py, result)?)
+    PyArray::from_allocated(py, result)
 }
 
 pub fn take<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
@@ -366,6 +393,16 @@ pub fn take<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
         },
     )?;
     let indices = indices.expect("a required argument");
+    unwrap_result(take_from(slf, indices, axis, out, mode)?.into_any(), out)
+}
+
+pub(crate) fn take_from<'py>(
+    slf: &Arr<'py>,
+    indices: &Obj<'py>,
+    axis: Option<isize>,
+    out: Option<&Arr<'py>>,
+    mode: ClipMode,
+) -> PyResult<Arr<'py>> {
     let (array, axis) = with_plain_memory(along_axis(slf, axis)?, ArrayFlags::CARRAY_RO)?;
     let indices = convert(indices, &DType::intp(), Casting::SameKind)?;
     let indices: &RawArray = indices.borrow();
@@ -380,7 +417,7 @@ pub fn take<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
             unsafe { index::take(&raw, indices, Some(axis as isize), raw_out.as_deref(), mode) }
         })
     });
-    finish(&array, result.or_raise()?, out)
+    finish_array(&array, result.or_raise()?, out)
 }
 
 pub fn compress<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
@@ -548,6 +585,15 @@ pub fn choose<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let (out, mode) = args.parse_keywords(["out", "mode"], |[out, mode]| {
         Ok((out_arg(out)?, clipmode_arg(mode)?))
     })?;
+    unwrap_result(choose_from(slf, choices, out, mode)?.into_any(), out)
+}
+
+pub(crate) fn choose_from<'py>(
+    slf: &Arr<'py>,
+    choices: &Obj<'py>,
+    out: Option<&Arr<'py>>,
+    mode: ClipMode,
+) -> PyResult<Arr<'py>> {
     let (raws, dtype, _owners) = choices_of(choices)?;
     let array = as_intp(slf)?;
     let (raw, raw_out) = (array.raw(), out.map(|out| out.raw()));
@@ -559,7 +605,7 @@ pub fn choose<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
             unsafe { index::choose(&raw, &raws, &dtype, raw_out.as_deref(), mode) }
         })
     });
-    finish(&array, result.or_raise()?, out)
+    finish_array(&array, result.or_raise()?, out)
 }
 
 /// `np.asanyarray(array, np.intp)`, without casts that are not safe.
@@ -607,8 +653,8 @@ fn plain_dtype<'py>(obj: Option<&Obj<'py>>) -> PyResult<Option<Descr<'py>>> {
 
 /// Calls a method of a ufunc for one axis (`PyArray_GenericReduceFunction`,
 /// `PyArray_GenericAccumulateFunction`).
-fn call_method<'py>(
-    op: Op,
+pub(crate) fn ufunc_method<'py>(
+    ufunc: &Obj<'py>,
     method: &Bound<'py, PyString>,
     array: &Arr<'py>,
     axis: isize,
@@ -624,9 +670,7 @@ fn call_method<'py>(
         keywords.set_item(intern!(py, "out"), out)?;
     }
     let keywords = (!keywords.is_empty()).then_some(&keywords);
-    ufunc_of(py, op)
-        .as_any()
-        .call_method(method, (array, axis), keywords)
+    ufunc.call_method(method, (array, axis), keywords)
 }
 
 /// `value in array`: whether any element of `array == value` is true. Subclasses can have their
@@ -637,8 +681,8 @@ pub fn contains(array: &Arr<'_>, value: &Obj<'_>) -> PyResult<bool> {
     let (equal, axis) = along_axis(&equal, None)?;
     let dtype = PyDescr::builtin(py, TypeNum::Bool);
     let reduce = intern!(py, "reduce");
-    call_method(
-        Op::logical_or,
+    ufunc_method(
+        ufunc_of(py, Op::logical_or).as_any(),
         reduce,
         &equal,
         axis as isize,
@@ -656,8 +700,8 @@ pub fn trace<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>> {
     let (dtype, out) = (plain_dtype(dtype)?, out_arg(out)?);
     let diagonal = diagonal_of(slf, offset, axis1, axis2)?;
     unwrap_result(
-        call_method(
-            Op::add,
+        ufunc_method(
+            ufunc_of(slf.py(), Op::add).as_any(),
             intern!(slf.py(), "reduce"),
             &diagonal,
             -1,
@@ -690,8 +734,8 @@ fn accumulated<'py>(
         |[], [axis, dtype, out]| Ok((axis_arg(axis)?, plain_dtype(dtype)?, out_arg(out)?)),
     )?;
     let (array, axis) = along_axis(slf, axis)?;
-    call_method(
-        op,
+    ufunc_method(
+        ufunc_of(slf.py(), op).as_any(),
         intern!(slf.py(), "accumulate"),
         &array,
         axis as isize,
@@ -748,7 +792,11 @@ fn power_of_ten(n: i32) -> f64 {
 }
 
 /// `PyArray_Round`
-fn rounded<'py>(array: &Arr<'py>, decimals: i32, out: Option<&Arr<'py>>) -> PyResult<Obj<'py>> {
+pub(crate) fn rounded<'py>(
+    array: &Arr<'py>,
+    decimals: i32,
+    out: Option<&Arr<'py>>,
+) -> PyResult<Obj<'py>> {
     let py = array.py();
     if out.is_some_and(|out| out.size() != array.size()) {
         return Err(PyValueError::new_err("invalid output shape"));

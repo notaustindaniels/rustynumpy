@@ -265,8 +265,9 @@ macro_rules! index_drivers {
         /// `xss_argsort`. The keys may include NaN.
         ///
         /// # Safety
-        /// `keys` must point to `n` keys and `index` to the numbers from 0 to `n - 1`
-        /// in order.
+        /// `keys` must point to `n` keys and `index` to a permutation of
+        /// the numbers from 0 to `n - 1`. As in x86-simd-sort, already
+        /// sorted keys leave the caller's indices unchanged.
         #[target_feature(enable = $features)]
         pub(in super::super) unsafe fn argsort<V: KeyVector>(
             keys: *const V::Key,
@@ -392,7 +393,14 @@ macro_rules! run_half {
 const fn is_supported(kind: Kind) -> bool {
     !matches!(
         kind,
-        Kind::Bool | Kind::I8 | Kind::U8 | Kind::C64 | Kind::C128 | Kind::Datetime
+        Kind::Bool
+            | Kind::I8
+            | Kind::U8
+            | Kind::C64
+            | Kind::C128
+            | Kind::Extended
+            | Kind::ComplexExtended
+            | Kind::Datetime
     )
 }
 
@@ -424,8 +432,8 @@ pub(crate) unsafe fn qselect<T: SortKey>(v: *mut T, n: usize, kth: usize) -> boo
 /// [`qsort()`].
 ///
 /// # Safety
-/// `keys` must point to `n` elements and `perm` to the numbers from 0 to `n - 1` in
-/// order.
+/// `keys` must point to `n` elements and `perm` to a writable permutation of
+/// the numbers from 0 to `n - 1`.
 #[inline(always)]
 pub(crate) unsafe fn argsort<T: SortKey>(keys: *const T, perm: *mut isize, n: usize) -> bool {
     unsafe { (const { is_supported(T::KIND) }) && argsort_kind(T::KIND, keys.cast(), perm, n) }

@@ -23,6 +23,7 @@ pub use nonzero::{NonzeroTest, count_nonzero};
 pub use partition::{argpartition, partition};
 pub use search::{search_dtype, searchsorted};
 pub use sort::{argsort, check_argsort, sort, with_field_order};
+pub use sorter::try_quicksort;
 pub use unique::unique_hash;
 
 #[cfg(test)]

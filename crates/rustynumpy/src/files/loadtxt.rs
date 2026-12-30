@@ -428,9 +428,9 @@ fn layout_of(dtype: &EngineDType) -> Layout<EngineDType> {
     let kind = match num {
         TypeNum::Bool => ElementKind::Bool,
         TypeNum::Float => ElementKind::Float32,
-        TypeNum::Double | TypeNum::LongDouble => ElementKind::Float64,
+        TypeNum::Double => ElementKind::Float64,
         TypeNum::CFloat => ElementKind::Complex64,
-        TypeNum::CDouble | TypeNum::CLongDouble => ElementKind::Complex128,
+        TypeNum::CDouble => ElementKind::Complex128,
         TypeNum::String => ElementKind::Bytes(size),
         TypeNum::Unicode => ElementKind::Unicode(size / 4),
         _ => match (num.is_signed(), num.is_unsigned(), size) {

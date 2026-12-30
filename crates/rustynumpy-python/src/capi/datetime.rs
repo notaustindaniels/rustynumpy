@@ -102,7 +102,12 @@ unsafe extern "C" fn format(
     rule: c_int,
 ) -> c_int {
     boundary(-1, |py| {
-        let tz = match (local != 0, utc != 0, offset) {
+        // SAFETY: caller passes an initialized npy_datetimestruct.
+        let dt = unsafe { dt.as_ref() }.ok_or_else(|| PyValueError::new_err("missing datetime"))?;
+        // Both flags can be present. Outside the local calendar range
+        // NumPy clears only the local bit, retaining the UTC suffix.
+        let local = local != 0 && (offset != -1 || (1970..10_000).contains(&dt.year));
+        let tz = match (local, utc != 0, offset) {
             (true, _, -1) => Timezone::Local,
             (true, _, n) => Timezone::Offset(n),
             (_, true, _) => Timezone::Utc,
@@ -115,9 +120,8 @@ unsafe extern "C" fn format(
         let mut buffer = [0u8; iso8601::DATETIME_MAX_ISO8601_STRLEN];
         let size = buffer.len().min(length as usize);
         let mut env = PythonEnvironment::new(py);
-        // SAFETY: the input is an npy_datetimestruct.
         let result = iso8601::make_iso_8601_datetime(
-            unsafe { &*dt },
+            dt,
             &mut buffer[..size],
             tz,
             DatetimeUnit::from_raw(base),

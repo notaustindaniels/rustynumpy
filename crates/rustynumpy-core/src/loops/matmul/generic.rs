@@ -121,7 +121,7 @@ macro_rules! impl_term_for_floats {
     ($($t:ty),*) => {$(
         impl Term for $t {
             type Sum = $t;
-            const ZERO: $t = 0.0;
+            const ZERO: $t = <$t as Float>::ZERO;
             const PLAIN: bool = true;
             const ANY_ORDER: bool = false;
 
@@ -141,6 +141,7 @@ macro_rules! impl_term_for_floats {
     )*};
 }
 impl_term_for_floats!(f32, f64);
+rnp_math::extended_only! { impl_term_for_floats!(rnp_math::LongDouble); }
 
 impl<T: Float> Term for Complex<T> {
     type Sum = Complex<T>;
@@ -255,7 +256,7 @@ pub(super) unsafe fn multiply<T: Term, const WIDTH: usize>(
         }
         // C = A * B is the same as C^T = B^T * A^T. The number of operations, with
         // whole vectors for one of the dimensions, plus what it takes to copy a matrix.
-        let lanes = WIDTH / size_of::<T::Sum>();
+        let lanes = (WIDTH / size_of::<T::Sum>()).max(1);
         let cost = |rows: usize, columns: usize, in_place: bool| {
             rows.saturating_mul(columns.div_ceil(lanes))
                 .saturating_add(if in_place { 0 } else { columns })

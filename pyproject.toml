@@ -1,5 +1,5 @@
 [build-system]
-requires = ["maturin>=1.9.4,<2"]
+requires = ["maturin>=1.17.1,<2"]
 build-backend = "maturin"
 
 [project]
@@ -30,6 +30,13 @@ classifiers = [
 # From Cargo.toml. rustynumpy.__version__ is the version of NumPy instead.
 dynamic = ["version"]
 
+[project.scripts]
+rustynumpy-config = "rustynumpy._configtool:main"
+rustynumpy-f2py = "rustynumpy.f2py.f2py2e:main"
+
+[project.entry-points.pkg_config]
+rustynumpy = "rustynumpy._core.lib.pkgconfig"
+
 [project.urls]
 Repository = "https://github.com/notaustindaniels/rustynumpy"
 Documentation = "https://github.com/notaustindaniels/rustynumpy#for-python"
@@ -45,6 +52,11 @@ manifest-path = "crates/rustynumpy-python/Cargo.toml"
 module-name = "rustynumpy._rust"
 python-source = "python"
 python-packages = ["rustynumpy"]
+features = ["static-libs"]
+include = [
+    { path = "*npymath.*", from = "out-dir", to = "rustynumpy/_core/lib/" },
+    { path = "*npyrandom.*", from = "out-dir", to = "rustynumpy/random/lib/" },
+]
 # What tools/numpy_tests.py and tools/dev.py create in the package.
 exclude = [
     "python/rustynumpy/**/tests/**",

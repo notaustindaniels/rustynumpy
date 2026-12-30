@@ -181,6 +181,7 @@ from rustynumpy import (
     ctypeslib,
     dtypes,
     exceptions,
+    f2py,
     fft,
     lib,
     linalg,
@@ -595,7 +596,7 @@ from rustynumpy.matrixlib import (
 
 __all__ = [
     # __numpy_submodules__
-    "char", "core", "ctypeslib", "dtypes", "exceptions", "fft", "lib", "linalg",
+    "char", "core", "ctypeslib", "dtypes", "exceptions", "f2py", "fft", "lib", "linalg",
     "ma", "polynomial", "random", "rec", "strings", "test", "testing", "typing",
 
     # _core.__all__

@@ -75,11 +75,11 @@ macro_rules! binary_instruction {
 }
 
 binary_instruction! {
-    /// `a` where it is greater, and `b` where it is not or where one of them is NaN.
+    /// Greater operand. Arm prefers positive zero on ties, x86 takes the second operand.
     ///
     /// The compiler would use this instruction by itself, but not if a selection for NaN
     /// follows, because it merges the conditions.
-    max = |x, y| if x > y { x } else { y };
+    max = |x, y| if x > y || (cfg!(target_arch = "aarch64") && x == y && !x.is_sign_negative()) { x } else { y };
     (8, 2) => _mm_max_pd
     (4, 4) => _mm_max_ps
     (8, 4) => _mm256_max_pd
@@ -89,8 +89,8 @@ binary_instruction! {
 }
 
 binary_instruction! {
-    /// `a` where it is less, and `b` where it is not or where one of them is NaN.
-    min = |x, y| if x < y { x } else { y };
+    /// Lesser operand. Arm prefers negative zero on ties, x86 takes the second operand.
+    min = |x, y| if x < y || (cfg!(target_arch = "aarch64") && x == y && x.is_sign_negative()) { x } else { y };
     (8, 2) => _mm_min_pd
     (4, 4) => _mm_min_ps
     (8, 4) => _mm256_min_pd

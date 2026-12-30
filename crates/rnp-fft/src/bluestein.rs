@@ -35,7 +35,7 @@ impl<F: FftFloat> Fftblue<F> {
         let plan = Cfftp::new(n2)?;
 
         // initialize b_k
-        let tmp = SinCos2PiByN::new(2 * n)?;
+        let tmp = SinCos2PiByN::<F>::new(2 * n)?;
         let mut bk = vec_with_capacity(n)?;
         bk.push(Complex::ONE);
         let mut coeff = 0;

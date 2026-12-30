@@ -16,11 +16,11 @@ pub enum Element<'a> {
     UInt(u64),
     Float16(f16),
     Float32(f32),
-    /// An element of the dtypes `float64` and `longdouble`.
     Float64(f64),
+    LongDouble(rnp_math::LongDouble),
     Complex64(Complex<f32>),
-    /// An element of the dtypes `complex128` and `clongdouble`.
     Complex128(Complex<f64>),
+    CLongDouble(rnp_math::CLongDouble),
     /// An element of an `S` dtype.  Trailing NULs are ignored.
     Bytes(Cow<'a, [u8]>),
     /// An element of a `U` dtype as code points.  Trailing NULs are ignored.
@@ -160,6 +160,13 @@ printable_number! {
     f64 => Float64, |x| Element::Float64(x);
     Complex<f32> => Complex64, |x| Element::Complex64(x);
     Complex<f64> => Complex128, |x| Element::Complex128(x);
+}
+
+rnp_math::extended_only! {
+    printable_number! {
+        rnp_math::LongDouble => LongDouble, |x| Element::LongDouble(x);
+        rnp_math::CLongDouble => CLongDouble, |x| Element::CLongDouble(x);
+    }
 }
 
 /// Strings print like the elements of a `U` array.

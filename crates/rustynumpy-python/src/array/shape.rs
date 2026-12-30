@@ -18,12 +18,27 @@ pub fn reshape_with<'py>(
     order: Order,
     copy: CopyMode,
 ) -> PyResult<Arr<'py>> {
-    let reshape = Reshape::new(&array.raw(), shape, order, copy).or_raise()?;
+    let source = array.raw();
+    let reshape = Reshape::new(&source, shape, order, copy).or_raise()?;
     let copied;
     let array = match reshape.copy {
         Some(order) => {
             copied = new_copy(array, order)?;
-            check_size(&copied, &array.raw())?;
+            if source.dtype.is_unsized() && source.dtype.num().is_string() {
+                // A zero-width string field grows to one character when copied.
+                // The strides calculated on the original all have width zero.
+                let actual = copied.raw();
+                if actual.size() != source.size()
+                    || !actual.dtype.equiv(&source.dtype.of_new_array())
+                    || !(actual.is_c_contiguous() || actual.is_f_contiguous())
+                {
+                    return Err(changed_by_finalize(&copied));
+                }
+                let layout = actual.with_order(&reshape.shape, order);
+                // SAFETY: the contiguous copy holds this many one-character strings.
+                return unsafe { view_through(&copied, &layout, None) };
+            }
+            check_size(&copied, &source)?;
             &copied
         }
         None => array,

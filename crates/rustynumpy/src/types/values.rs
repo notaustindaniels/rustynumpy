@@ -138,7 +138,9 @@ options! {
 /// ```
 ///
 /// The replacements can also be arrays that are broadcast to the shape of `x`. Arrays without
-/// floats stay as they are. There is no `copy=False`: use `x = np::nan_to_num(x, ())?`.
+/// floats stay as they are. The default replacements for infinity come from
+/// [`crate::finfo`], whose limits fit in an `f64` even for `longdouble`.
+/// There is no `copy=False`: use `x = np::nan_to_num(x, ())?`.
 ///
 /// # Errors
 /// If a replacement cannot be converted to the dtype.
@@ -178,10 +180,11 @@ fn replace(x: &mut ArrayViewMut<'_>, options: &NanToNum) -> engine::Result<()> {
     Ok(())
 }
 
-/// The largest number of a dtype with this sign: the one next to infinity.
+/// The Rust API exposes finite limits as f64. In particular an infinity
+/// replaced in extended precision must still be finite on conversion to f64.
 fn largest(sign: f64, dtype: &DType) -> engine::Result<Single> {
-    let infinity = crate::full((), sign * f64::INFINITY, dtype)?;
-    Ok(Single::Array(crate::nextafter(infinity, 0)?))
+    let max = crate::finfo(dtype)?.max;
+    Ok(Single::Number(Number::Float(sign * max)))
 }
 
 /// `np.isposinf(x)`: which elements are positive infinity.

@@ -4,6 +4,8 @@
 //! `complex128` go to the BLAS functions of [`crate::linalg_kernels`] under the same
 //! conditions as in NumPy, and otherwise, like those of all other types, to [`generic`].
 
+#[cfg(any(test, all(target_arch = "aarch64", target_os = "macos")))]
+mod apple;
 pub(super) mod generic;
 
 use super::dot::{blas_dot, without_stray_flags};
@@ -26,11 +28,46 @@ pub(super) fn get(ufunc: &str, code: u8) -> Option<LoopFn> {
         b'l' | b'L' | b'q' | b'Q' => for_any::<u64>(ufunc),
         b'e' => for_any::<f16>(ufunc),
         b'f' => for_blas::<f32>(ufunc),
+        b'g' if rnp_math::NATIVE_EXTENDED => for_any::<rnp_math::LongDouble>(ufunc),
         b'd' | b'g' => for_blas::<f64>(ufunc),
         b'F' => for_blas::<c64>(ufunc),
+        b'G' if rnp_math::NATIVE_EXTENDED => match ufunc {
+            "vecdot" => Some(LoopFn::Kernel(extended_vector::<false>)),
+            "vecmat" => Some(LoopFn::Kernel(extended_vector::<true>)),
+            _ => for_any::<rnp_math::CLongDouble>(ufunc),
+        },
         b'D' | b'G' => for_blas::<c128>(ufunc),
         b'O' => object::product(ufunc),
         _ => None,
+    }
+}
+
+/// Conjugate the vector on the left for both vecmat and vecdot. There
+/// is no long double BLAS call, even when both strides are contiguous.
+///
+/// # Safety
+/// The operands and dimensions must match the corresponding gufunc.
+unsafe fn extended_vector<const MATRIX: bool>(args: &[*mut u8], dims: &[isize], steps: &[isize]) {
+    let (cols, col_stride, dst_stride) = if MATRIX {
+        (dims[2], steps[5], steps[6])
+    } else {
+        (1, 0, 0)
+    };
+    for i in 0..dims[0] {
+        for j in 0..cols {
+            // SAFETY: the two vectors and one result are inside this
+            // iteration of the outer loop, using the given core strides.
+            unsafe {
+                crate::products::conjugate_products::<rnp_math::LongDouble>(
+                    args[0].offset(i * steps[0]),
+                    steps[3],
+                    args[1].offset(i * steps[1] + j * col_stride),
+                    steps[4],
+                    args[2].offset(i * steps[2] + j * dst_stride),
+                    dims[1] as usize,
+                );
+            }
+        }
     }
 }
 
@@ -242,6 +279,21 @@ pub(crate) unsafe fn gemv<T: Scalar>(
 ) {
     let size = size_of::<T>() as isize;
     debug_assert!(suits_blas(rs, cs, m, n, size));
+    // Small products use the scalar reduction order of the Accelerate
+    // kernel. Leave larger, blocked products to the vectorized engine.
+    #[cfg(all(target_arch = "aarch64", target_os = "macos"))]
+    if !T::COMPLEX && size == 8 && m <= 64 && n <= 64 && sx > 0 && sy > 0 {
+        // SAFETY: f64 is the only such Scalar. The strides are multiples
+        // of the element size and the inputs contain m complete rows.
+        unsafe {
+            for i in 0..m {
+                let row = a.offset(i * rs).cast();
+                let value = super::dot::apple::row(n, row, cs / size, x.cast(), sx / size);
+                y.offset(i * sy).cast::<f64>().write(value);
+            }
+        }
+        return;
+    }
     // For BLAS the columns of a matrix are contiguous. If it is the rows, they are the columns
     // of the transposed matrix.
     let (op, rows, columns, lda) = if has_blas_rows(rs, cs, n, size) {
@@ -250,8 +302,44 @@ pub(crate) unsafe fn gemv<T: Scalar>(
         (Op::N, m as usize, n as usize, cs / size)
     };
     let (one, zero, incx, incy) = (T::one(), T::zero(), sx / size, sy / size);
+    #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+    if !T::COMPLEX
+        && size == 8
+        && op == Op::N
+        && incx > 0
+        && incy > 0
+        && m >= 2
+        && (m < 4 || (n == 2 && incx == 1))
+        && crate::math::simd::level() == crate::math::simd::Level::X86V4
+    {
+        // SAFETY: X86V4 includes AVX-512F and FMA. The only matching
+        // Scalar is f64. Op::N has contiguous columns with spacing lda.
+        unsafe {
+            super::dot::skylakex::gemv(a.cast(), lda, x.cast(), incx, y.cast(), incy, m, n);
+        }
+        return;
+    }
     // SAFETY: forwarded from the caller.
     unsafe {
+        #[cfg(all(target_arch = "aarch64", target_os = "macos"))]
+        if T::COMPLEX
+            && (2..=32).contains(&m)
+            && (2..=32).contains(&n)
+            && incx > 0
+            && incy > 0
+            && crate::cpu::apple::wheel_order()
+        {
+            return apple::product(
+                operand::<T>(a, rs, cs),
+                Operand::new(x.cast(), incx, 0),
+                y.cast(),
+                incy,
+                0,
+                m,
+                n,
+                1,
+            );
+        }
         without_stray_flags::<T, _>(
             || {
                 blas::gemv(
@@ -293,6 +381,15 @@ pub(crate) unsafe fn gemm<T: Scalar>(
     let (rows, columns, terms) = (m as usize, p as usize, n as usize);
     // SAFETY: forwarded from the caller.
     unsafe {
+        #[cfg(all(target_arch = "aarch64", target_os = "macos"))]
+        if T::COMPLEX
+            && !a.conj
+            && !b.conj
+            && [m, n, p].iter().all(|v| (2..=16).contains(v))
+            && crate::cpu::apple::wheel_order()
+        {
+            return apple::product(a, b, to, rsc, csc, m, n, p);
+        }
         without_stray_flags::<T, _>(
             || blas::gemm(rows, columns, terms, one, a, b, zero, to, rsc, csc),
             |_| has_nan::<T>(c, rs, cs, m, p),

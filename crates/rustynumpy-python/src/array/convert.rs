@@ -576,6 +576,7 @@ fn compatible_layout<'py>(
                 "Changing the dtype to a subarray type is only supported if the total itemsize is unchanged",
             ));
         }
+        dtype.check_storage().or_raise()?;
         let (base, inner) = undecorate(dtype);
         if shape.len() + inner.len() > MAXDIMS {
             return Err(PyValueError::new_err(format!(
@@ -690,17 +691,20 @@ pub fn setflags<'py>(slf: &Arr<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'py>>
     }
     if let Some(write) = write {
         if write.is_truthy()? {
-            if !object::can_be_writeable(slf) {
+            // Clearing WRITEBACKIFCOPY makes NumPy check the other flags
+            // as if the base were gone. Keep a view's owner alive, but do
+            // not turn a read-only view into a writable one in that call.
+            let protected = |flags: ArrayFlags| {
+                !flags.contains(ArrayFlags::OWNDATA) && !flags.contains(ArrayFlags::WRITEABLE)
+            };
+            let clearing_view = uic.is_some() && protected(slf.flags());
+            if !clearing_view && !object::can_be_writeable(slf) {
                 restore();
                 return Err(PyValueError::new_err(
                     "cannot set WRITEABLE flag to True of this array",
                 ));
             }
-            let flags = slf.flags();
-            if slf.base().is_none()
-                && !flags.contains(ArrayFlags::OWNDATA)
-                && !flags.contains(ArrayFlags::WRITEABLE)
-            {
+            if (uic.is_some() || slf.base().is_none()) && protected(slf.flags()) {
                 return Err(PyValueError::new_err(
                     "Cannot make a non-writeable array writeable for arrays with a base that do not own their data.",
                 ));

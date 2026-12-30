@@ -131,11 +131,11 @@ fn loops_for_structured_dtypes() {
 
 #[test]
 fn loops_can_be_exchanged() {
-    unsafe fn twice(args: &[*mut u8], dims: &[isize], steps: &[isize]) {
+    unsafe fn twice<T: rnp_math::Float>(args: &[*mut u8], dims: &[isize], steps: &[isize]) {
         for i in 0..dims[0] {
-            let [x, out] = [0, 1].map(|k| args[k].wrapping_offset(i * steps[k]).cast::<f64>());
+            let [x, out] = [0, 1].map(|k| args[k].wrapping_offset(i * steps[k]).cast::<T>());
             // SAFETY: guaranteed by the caller.
-            unsafe { out.write(2.0 * x.read()) };
+            unsafe { out.write(T::TWO * x.read()) };
         }
     }
     unsafe fn infinite(args: &[*mut u8], dims: &[isize], steps: &[isize]) {
@@ -149,9 +149,14 @@ fn loops_can_be_exchanged() {
 
     let mut ufunc = Ufunc::new("test", 1, 1).unwrap();
     ufunc.flags = LoopFlags::NO_FP_ERRORS;
-    for num in [TypeNum::Double, TypeNum::LongDouble] {
-        // SAFETY: the loop is for `f64`, which both consist of.
-        unsafe { ufunc.add_loop(&[num; 2], LoopFn::Kernel(twice), None) };
+    // SAFETY: use each dtype's own storage for the same operation.
+    unsafe {
+        ufunc.add_loop(&[TypeNum::Double; 2], LoopFn::Kernel(twice::<f64>), None);
+        ufunc.add_loop(
+            &[TypeNum::LongDouble; 2],
+            LoopFn::Kernel(twice::<rnp_math::LongDouble>),
+            None,
+        );
     }
     let results = |dtype: &str| {
         let outputs = run(&ufunc, &[(&arange(dtype, &[3])).into()]).unwrap();

@@ -32,6 +32,17 @@ type IsKnown = unsafe extern "C" fn(Object, *mut ffi::PyTypeObject) -> c_int;
 type Get = unsafe extern "C" fn(Object, *const u8) -> Object;
 type Set = unsafe extern "C" fn(Object, Object, *mut u8) -> c_int;
 type Constant = unsafe extern "C" fn(Object, c_int, Ptr) -> c_int;
+type Traverse =
+    unsafe extern "C" fn(Ptr, Object, *mut u8, isize, isize, *mut methods::Aux) -> c_int;
+type GetTraverse = unsafe extern "C" fn(
+    Ptr,
+    Object,
+    c_int,
+    isize,
+    *mut Option<Traverse>,
+    *mut *mut methods::Aux,
+    *mut u32,
+) -> c_int;
 
 #[derive(Default)]
 struct Slots {
@@ -43,6 +54,8 @@ struct Slots {
     canonical: Option<Unary>,
     set: Option<Set>,
     get: Option<Get>,
+    clear: Option<GetTraverse>,
+    fill_zero: Option<GetTraverse>,
     finalize: Option<Unary>,
     constant: Option<Constant>,
 }
@@ -162,6 +175,88 @@ pub(super) fn default_descr(py: Python<'_>, obj: Object) -> Option<PyResult<Desc
     Some(r.default(py))
 }
 
+/// A finalizer can put per-array state in a fresh instance, but cannot
+/// change the layout of a buffer that is already allocated.
+pub(crate) fn finalize<'py>(d: &Descr<'py>) -> PyResult<Option<Descr<'py>>> {
+    let Some(r) = find(d.get_type_ptr()) else {
+        return Ok(None);
+    };
+    let Some(f) = r.slots.finalize else {
+        return Ok(None);
+    };
+    // SAFETY: called once for owned storage with a live source descriptor.
+    let value = checked(d.py(), r, unsafe { f(d.as_ptr()) })?;
+    if d.dtype().itemsize() != value.dtype().itemsize()
+        || d.dtype().alignment() != value.dtype().alignment()
+    {
+        return Err(PyValueError::new_err(
+            "DType finalization changed the element layout",
+        ));
+    }
+    Ok(Some(value))
+}
+
+pub(super) fn canonical(dtype: &DType) -> Result<DType, Error> {
+    let Some(r) = dtype.user().and_then(registration) else {
+        return Ok(dtype.to_native());
+    };
+    let Some(f) = r.slots.canonical else {
+        return Ok(dtype.to_native());
+    };
+    Python::attach(|py| {
+        let d = PyDescr::from_dtype(py, dtype);
+        // SAFETY: the canonicalizer receives an instance of its own class.
+        let result = checked(py, r, unsafe { f(d.as_ptr()) }).map_err(foreign)?;
+        Ok(if result.is(&d) {
+            dtype.clone()
+        } else {
+            result.dtype().clone()
+        })
+    })
+}
+
+pub(crate) fn finfo(descr: &Descr<'_>, info: &Obj<'_>) -> PyResult<bool> {
+    let Some(f) = find(descr.get_type_ptr()).and_then(|r| r.slots.constant) else {
+        return Ok(false);
+    };
+    let mut buf = vec![0u8; descr.dtype().itemsize().max(size_of::<isize>())];
+    for (id, name) in [
+        (4, "max"),
+        (5, "min"),
+        (9, "_radix"),
+        (10, "eps"),
+        (11, "smallest_normal"),
+        (12, "smallest_subnormal"),
+        (65536, "nmant"),
+        (65537, "minexp"),
+        (65538, "maxexp"),
+        (65539, "precision"),
+    ] {
+        // SAFETY: writable storage for either an unaligned element or npy_intp.
+        let ret = unsafe { f(descr.as_ptr(), id, buf.as_mut_ptr().cast()) };
+        if ret < 0 {
+            return Err(PyErr::fetch(descr.py()));
+        }
+        if ret == 0 {
+            return Err(PyValueError::new_err(format!(
+                "data type {} not compatible with finfo",
+                descr.repr()?
+            )));
+        }
+        if id >= 65536 {
+            info.setattr(
+                name,
+                isize::from_ne_bytes(buf[..size_of::<isize>()].try_into().unwrap()),
+            )?;
+        } else {
+            // SAFETY: the registered callback initialized an element of descr.
+            let value = unsafe { scalar::api::from_memory(buf.as_ptr(), descr, None)? };
+            info.setattr(name, value)?;
+        }
+    }
+    Ok(true)
+}
+
 pub(crate) fn known(own: UserType, ty: *mut ffi::PyTypeObject) -> Option<bool> {
     let r = registration(own)?;
     let f = r.slots.known?;
@@ -236,6 +331,55 @@ impl UserClass for Native {
     }
     fn host_functions(&self) -> &HostFunctions {
         &self.callbacks
+    }
+    unsafe fn fill_zero(
+        &self,
+        dtype: &DType,
+        data: *mut u8,
+        stride: isize,
+        n: usize,
+        aligned: bool,
+    ) -> Result<(), Error> {
+        let Some(get) = self.r.slots.fill_zero else {
+            return Ok(());
+        };
+        Python::attach(|py| -> PyResult<()> {
+            let d = PyDescr::from_dtype(py, dtype);
+            let mut func = None;
+            let mut aux = null_mut();
+            // NPY_METH_NO_FLOATINGPOINT_ERRORS. Do not release the GIL
+            // during construction even if the traversal permits it.
+            let mut flags = 1 << 1;
+            // SAFETY: d owns the exact descriptor. All outputs are live
+            // for the call. NumPy reserves the null context for future use.
+            let status = unsafe {
+                get(
+                    null_mut(),
+                    d.as_ptr(),
+                    aligned.into(),
+                    stride,
+                    &mut func,
+                    &mut aux,
+                    &mut flags,
+                )
+            };
+            if status < 0 {
+                return Err(methods::failed(py, "cannot get DType zero-fill loop"));
+            }
+            let aux = methods::OwnedAux(aux);
+            // A null loop requests the already zeroed allocation.
+            if let Some(fill) = func {
+                // SAFETY: these are the exact new elements, descriptor,
+                // stride and auxiliary data for which we obtained the loop.
+                let result =
+                    unsafe { fill(null_mut(), d.as_ptr(), data, n as isize, stride, aux.0) };
+                if result < 0 {
+                    return Err(methods::failed(py, "DType zero-fill loop failed"));
+                }
+            }
+            Ok(())
+        })
+        .map_err(foreign)
     }
     fn common_dtype(&self, own: TypeNum, other: DTypeClass) -> Option<DTypeClass> {
         if other == DTypeClass::Num(own) {
@@ -363,11 +507,8 @@ unsafe fn parse(
                 6 => slots.canonical = Some(std::mem::transmute::<Ptr, Unary>(f)),
                 7 => slots.set = Some(std::mem::transmute::<Ptr, Set>(f)),
                 8 => slots.get = Some(std::mem::transmute::<Ptr, Get>(f)),
-                9 | 10 => {
-                    return Err(pyo3::exceptions::PyNotImplementedError::new_err(
-                        "native DType traversal requires reference-aware storage",
-                    ));
-                }
+                9 => slots.clear = Some(std::mem::transmute::<Ptr, GetTraverse>(f)),
+                10 => slots.fill_zero = Some(std::mem::transmute::<Ptr, GetTraverse>(f)),
                 11 => slots.finalize = Some(std::mem::transmute::<Ptr, Unary>(f)),
                 12 => slots.constant = Some(std::mem::transmute::<Ptr, Constant>(f)),
                 2049 => funcs.getitem = f,
@@ -525,6 +666,11 @@ pub(super) unsafe extern "C" fn initialize(meta: *mut DTypeMetaObject, spec: *co
                 };
                 (layout, (*obj).kind, (*obj).type_char)
             };
+            if layout.flags.contains(ItemFlags::REFCOUNT) && r.slots.clear.is_none() {
+                return Err(PyTypeError::new_err(
+                    "a reference-owning DType must provide a clear loop",
+                ));
+            }
             let hooks = Hooks {
                 class: ty_ref,
                 scalar_type: Some(scalar),

@@ -4,18 +4,16 @@
 use super::*;
 use crate::array::ctors;
 use crate::support::convert;
+use crate::support::convert::ravel_axis as axis;
 use crate::{index::select, products};
 use rustynumpy_core::dtype::ByteOrderChange;
-use rustynumpy_core::flags::{SearchSide, SortFlags};
+use rustynumpy_core::flags::{ClipMode, SearchSide, SortFlags};
 
 pub(super) fn install(a: &mut [Ptr]) {
     slots!(a,
         56=>common, 124=>take, 125=>put, 126=>put_mask, 128=>choose, 129=>sort, 130=>argsort,
         131=>search, 132=>extreme::<true>, 133=>extreme::<false>,
-        139=>reduce::<139>,140=>reduce::<140>,141=>reduce::<141>,142=>typed::<142>,
-        143=>trace,144=>diagonal,145=>clip,146=>conjugate,147=>nonzero,148=>stddev,
-        149=>typed::<149>,150=>typed::<150>,151=>typed::<151>,152=>typed::<152>,
-        153=>reduce::<153>,154=>reduce::<154>,155=>compress,
+        143=>trace,144=>diagonal,145=>clip,146=>conjugate,147=>nonzero,155=>compress,
         169=>inner,170=>dot,172=>correlate::<false>,
         180=>byteorder,185=>where_,188=>sort_kind,189=>lexsort,190=>round,
         198=>clipmode,199=>output,205=>searchside,206=>check_axis,212=>correlate::<true>,
@@ -24,11 +22,11 @@ pub(super) fn install(a: &mut [Ptr]) {
     );
 }
 
-fn mode(code: c_int) -> PyResult<&'static str> {
+fn mode(code: c_int) -> PyResult<ClipMode> {
     match code {
-        0 => Ok("clip"),
-        1 => Ok("wrap"),
-        2 => Ok("raise"),
+        0 => Ok(ClipMode::Clip),
+        1 => Ok(ClipMode::Wrap),
+        2 => Ok(ClipMode::Raise),
         _ => Err(PyValueError::new_err("invalid clip mode")),
     }
 }
@@ -42,11 +40,7 @@ fn sort_name(code: c_int) -> PyResult<&'static str> {
     }
 }
 
-fn axis(n: c_int) -> Option<c_int> {
-    (n != c_int::MIN).then_some(n)
-}
-
-fn output_dtype(py: Python<'_>, id: c_int) -> PyResult<Option<Descr<'_>>> {
+pub(super) fn output_dtype(py: Python<'_>, id: c_int) -> PyResult<Option<Descr<'_>>> {
     if id == 25 {
         return Ok(None);
     }
@@ -65,7 +59,8 @@ unsafe extern "C" fn common(obj: Object, n: *mut c_int) -> *mut Object {
         }
         // SAFETY: the returned pointer is released with PyDataMem_FREE.
         unsafe {
-            let ptr = libc::malloc(contiguous.len() * size_of::<Object>()).cast::<Object>();
+            let ptr = crate::array::memory::raw::alloc(contiguous.len() * size_of::<Object>())
+                .cast::<Object>();
             if ptr.is_null() {
                 return Err(pyo3::exceptions::PyMemoryError::new_err(()));
             }
@@ -86,17 +81,15 @@ unsafe extern "C" fn take(
     clip: c_int,
 ) -> Object {
     boundary(null_mut(), |py| {
-        let result = array(py, a)?.call_method1(
-            "take",
-            (
-                object(py, indices)?,
-                axis(ax),
-                optional(py, out),
-                mode(clip)?,
-            ),
-        )?;
-        // PyArray_TakeFrom returns an array, even for a scalar index.
-        Ok(ctors::as_any_array(&result)?.into_ptr())
+        let out = optional(py, out);
+        Ok(select::take_from(
+            &array(py, a)?,
+            &object(py, indices)?,
+            axis(ax).map(|i| i as isize),
+            convert::out_arg(out.as_ref())?,
+            mode(clip)?,
+        )?
+        .into_ptr())
     })
 }
 
@@ -105,7 +98,11 @@ unsafe extern "C" fn put(a: Object, values: Object, indices: Object, clip: c_int
         Ok(array(py, a)?
             .call_method1(
                 "put",
-                (object(py, indices)?, object(py, values)?, mode(clip)?),
+                (
+                    object(py, indices)?,
+                    object(py, values)?,
+                    mode(clip)? as i32,
+                ),
             )?
             .into_ptr())
     })
@@ -120,11 +117,14 @@ unsafe extern "C" fn put_mask(a: Object, values: Object, mask: Object) -> Object
 
 unsafe extern "C" fn choose(a: Object, choices: Object, out: Object, clip: c_int) -> Object {
     boundary(null_mut(), |py| {
-        let result = array(py, a)?.call_method1(
-            "choose",
-            (object(py, choices)?, optional(py, out), mode(clip)?),
-        )?;
-        Ok(ctors::as_any_array(&result)?.into_ptr())
+        let out = optional(py, out);
+        Ok(select::choose_from(
+            &array(py, a)?,
+            &object(py, choices)?,
+            convert::out_arg(out.as_ref())?,
+            mode(clip)?,
+        )?
+        .into_ptr())
     })
 }
 
@@ -162,57 +162,6 @@ unsafe extern "C" fn extreme<const MAX: bool>(a: Object, ax: c_int, out: Object)
             (axis(ax), optional(py, out)),
         )?;
         Ok(ctors::as_any_array(&result)?.into_ptr())
-    })
-}
-
-unsafe extern "C" fn reduce<const SLOT: usize>(a: Object, ax: c_int, out: Object) -> Object {
-    boundary(null_mut(), |py| {
-        let a = array(py, a)?;
-        let out = optional(py, out);
-        let result = match SLOT {
-            139 => a.call_method1("max", (axis(ax), out))?,
-            140 => a.call_method1("min", (axis(ax), out))?,
-            141 => imported!(py, "", "ptp")?.call1((a, axis(ax), out))?,
-            153 => a.call_method1("all", (axis(ax), out))?,
-            154 => a.call_method1("any", (axis(ax), out))?,
-            _ => unreachable!(),
-        };
-        Ok(result.into_ptr())
-    })
-}
-unsafe extern "C" fn typed<const SLOT: usize>(
-    a: Object,
-    ax: c_int,
-    id: c_int,
-    out: Object,
-) -> Object {
-    boundary(null_mut(), |py| {
-        let name = match SLOT {
-            142 => "mean",
-            149 => "sum",
-            150 => "cumsum",
-            151 => "prod",
-            152 => "cumprod",
-            _ => unreachable!(),
-        };
-        Ok(array(py, a)?
-            .call_method1(name, (axis(ax), output_dtype(py, id)?, optional(py, out)))?
-            .into_ptr())
-    })
-}
-
-unsafe extern "C" fn stddev(
-    a: Object,
-    ax: c_int,
-    id: c_int,
-    out: Object,
-    variance: c_int,
-) -> Object {
-    boundary(null_mut(), |py| {
-        let name = if variance == 0 { "std" } else { "var" };
-        Ok(array(py, a)?
-            .call_method1(name, (axis(ax), output_dtype(py, id)?, optional(py, out)))?
-            .into_ptr())
     })
 }
 
@@ -275,8 +224,7 @@ unsafe extern "C" fn compress(a: Object, cond: Object, ax: c_int, out: Object) -
 }
 unsafe extern "C" fn inner(a: Object, b: Object) -> Object {
     boundary(null_mut(), |py| {
-        let args = [object(py, a)?, object(py, b)?];
-        Ok(products::inner(py, &Args::from_slice(py, &args))?.into_ptr())
+        Ok(products::inner_product_c(&object(py, a)?, &object(py, b)?)?.into_ptr())
     })
 }
 unsafe extern "C" fn dot(a: Object, b: Object) -> Object {
@@ -285,10 +233,12 @@ unsafe extern "C" fn dot(a: Object, b: Object) -> Object {
 }
 unsafe extern "C" fn dot_out(a: Object, b: Object, out: Object) -> Object {
     boundary(null_mut(), |py| {
-        Ok(
-            products::matrix_product(&object(py, a)?, &object(py, b)?, optional(py, out).as_ref())?
-                .into_ptr(),
-        )
+        Ok(products::matrix_product_c(
+            &object(py, a)?,
+            &object(py, b)?,
+            optional(py, out).as_ref(),
+        )?
+        .into_ptr())
     })
 }
 unsafe extern "C" fn correlate<const NEW: bool>(a: Object, b: Object, mode: c_int) -> Object {
@@ -322,15 +272,13 @@ unsafe extern "C" fn where_(cond: Object, x: Object, y: Object) -> Object {
 }
 unsafe extern "C" fn lexsort(keys: Object, ax: c_int) -> Object {
     boundary(null_mut(), |py| {
-        let args = [object(py, keys)?, ax.into_pyobject(py)?.into_any()];
-        Ok(select::lexsort(py, &Args::from_slice(py, &args))?.into_ptr())
+        Ok(select::lexsort_array(py, &object(py, keys)?, ax as isize)?.into_ptr())
     })
 }
 unsafe extern "C" fn round(a: Object, digits: c_int, out: Object) -> Object {
     boundary(null_mut(), |py| {
-        Ok(array(py, a)?
-            .call_method1("round", (digits, optional(py, out)))?
-            .into_ptr())
+        let out = optional(py, out);
+        Ok(select::rounded(&array(py, a)?, digits, convert::out_arg(out.as_ref())?)?.into_ptr())
     })
 }
 unsafe extern "C" fn count_nonzero(a: Object) -> isize {
@@ -480,7 +428,7 @@ unsafe extern "C" fn output(obj: Object, out: *mut Object) -> c_int {
 unsafe extern "C" fn byteorder(obj: Object, out: *mut c_char) -> c_int {
     boundary(0, |py| {
         let code = match convert::byteorder_arg(&object(py, obj)?)? {
-            ByteOrderChange::Swap => b'S',
+            ByteOrderChange::Swap => b's',
             ByteOrderChange::Little => b'<',
             ByteOrderChange::Big => b'>',
             ByteOrderChange::Native => b'=',

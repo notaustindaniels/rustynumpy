@@ -15,14 +15,6 @@ pub(super) fn install(a: &mut [Ptr]) {
     );
 }
 
-fn dtype(py: Python<'_>, dt: Object) -> PyResult<Descr<'_>> {
-    if dt.is_null() {
-        Ok(PyDescr::builtin(py, TypeNum::Double))
-    } else {
-        take_descr(py, dt)
-    }
-}
-
 fn separator(p: *const c_char) -> PyResult<String> {
     if p.is_null() {
         Ok(String::new())
@@ -37,8 +29,13 @@ unsafe extern "C" fn from_file(
     count: isize,
     sep: *const c_char,
 ) -> Object {
+    // Unlike PyArray_FromString, these three constructors require a
+    // descriptor. Preserve a pending error from the caller's lookup.
+    if dt.is_null() {
+        return null_mut();
+    }
     boundary(null_mut(), |py| {
-        let dt = dtype(py, dt)?;
+        let dt = take_descr(py, dt)?;
         if stream.is_null() {
             return Err(null_error());
         }
@@ -79,7 +76,11 @@ unsafe extern "C" fn from_string(
     sep: *const c_char,
 ) -> Object {
     boundary(null_mut(), |py| {
-        let dt = dtype(py, dt)?;
+        let dt = if dt.is_null() {
+            PyDescr::builtin(py, TypeNum::Double)
+        } else {
+            take_descr(py, dt)?
+        };
         let d = dt.dtype();
         let sep = separator(sep)?;
         let len = if len < 0 {
@@ -128,6 +129,9 @@ unsafe extern "C" fn from_string(
             ctors::Layout::C,
             ctors::Options::default(),
         )?;
+        if a.raw().nbytes() < n * item {
+            return Err(PyValueError::new_err("array is smaller than the input"));
+        }
         if n != 0 {
             // SAFETY: a fresh flat allocation and a checked source length.
             unsafe {
@@ -139,8 +143,11 @@ unsafe extern "C" fn from_string(
 }
 
 unsafe extern "C" fn from_buffer(buf: Object, dt: Object, count: isize, offset: isize) -> Object {
+    if dt.is_null() {
+        return null_mut();
+    }
     boundary(null_mut(), |py| {
-        let dt = dtype(py, dt)?;
+        let dt = take_descr(py, dt)?;
         let args = [
             object(py, buf)?,
             dt.into_any(),
@@ -151,8 +158,11 @@ unsafe extern "C" fn from_buffer(buf: Object, dt: Object, count: isize, offset: 
     })
 }
 unsafe extern "C" fn from_iter(iter: Object, dt: Object, count: isize) -> Object {
+    if dt.is_null() {
+        return null_mut();
+    }
     boundary(null_mut(), |py| {
-        let dt = dtype(py, dt)?;
+        let dt = take_descr(py, dt)?;
         let args = [
             object(py, iter)?,
             dt.into_any(),
@@ -185,7 +195,14 @@ unsafe extern "C" fn resize(
     boundary(null_mut(), |py| {
         // SAFETY: the caller provides the new shape and its length.
         let dims = unsafe { arrays::Dimensions::get(dims)? }.to_vec();
-        storage::resize(&array(py, a)?, &dims, refcheck != 0)?;
+        if a.is_null() {
+            return Err(null_error());
+        }
+        // SAFETY: the caller keeps the array alive for PyArray_Resize.
+        // A new strong reference here would make the resize count the
+        // adapter as another owner, even for a uniquely owned C array.
+        let input = unsafe { Bound::ref_from_ptr(py, &a) };
+        storage::resize(input.cast::<PyArray>()?, &dims, refcheck != 0)?;
         Ok(py.None().into_ptr())
     })
 }

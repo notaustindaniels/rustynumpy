@@ -600,6 +600,19 @@ impl FromVoid for f64 {
     }
 }
 
+rnp_math::extended_only! {
+    impl FromVoid for rnp_math::LongDouble {
+        fn from_void(bytes:&[u8],to:TypeNum) -> Result<Self>{
+            f64::from_void(bytes,to).map(super::numcast::CastTo::cast_to)
+        }
+    }
+    impl FromVoid for rnp_math::CLongDouble {
+        fn from_void(bytes:&[u8],to:TypeNum) -> Result<Self>{
+            c128::from_void(bytes,to).map(super::numcast::CastTo::cast_to)
+        }
+    }
+}
+
 impl FromVoid for f32 {
     const WARNS: bool = true;
 

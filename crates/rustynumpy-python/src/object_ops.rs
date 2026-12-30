@@ -9,6 +9,7 @@ use crate::support::{foreign, py_type_name, release, warn_hook};
 use pyo3::exceptions::PyTypeError;
 use pyo3::types::PyInt;
 use rustynumpy_core::errstate;
+use rustynumpy_core::legacy::{self, LegacyMode};
 use rustynumpy_core::math::fpstatus::FpFlags;
 use rustynumpy_core::object::{self, Compare, ObjBinary, ObjPtr, ObjUnary, ObjectVTable};
 use rustynumpy_core::warn;
@@ -47,6 +48,17 @@ pub fn install_hooks() {
     unsafe { object::set_vtable(vtable) };
     warn::set_hook(warn_hook);
     errstate::set_hook(floating_point_errors);
+    legacy::set_hook(|| {
+        // Transfer setup can run detached. Read this thread's context each
+        // time, even if the engine has already cached a numeric cast.
+        Python::try_attach(|py| {
+            if PyErr::occurred(py) {
+                return LegacyMode::Off;
+            }
+            crate::scalar::text::legacy_mode(py).unwrap_or(LegacyMode::Off)
+        })
+        .unwrap_or(LegacyMode::Off)
+    });
 }
 
 /// The interpreter token on a thread that the engine calls back on.

@@ -310,8 +310,13 @@ pub fn int_sequence(obj: &Obj<'_>) -> PyResult<Dims> {
         let sizes = (0..len).map(|i| dimension(&items.get(i).ok_or_else(missing)?));
         return sizes.collect();
     }
+    Ok(Dims::from_slice(&[single_dimension(obj)?]))
+}
+
+/// The scalar alternative to a sequence of dimensions in the C converters.
+pub fn single_dimension(obj: &Obj<'_>) -> PyResult<isize> {
     match dimension(obj) {
-        Ok(value) => Ok(Dims::from_slice(&[value])),
+        Ok(value) => Ok(value),
         Err(err) if err.is_instance_of::<PyTypeError>(obj.py()) => {
             Err(PyTypeError::new_err(format!(
                 "expected a sequence of integers or a single integer, got '{}'",
@@ -322,14 +327,21 @@ pub fn int_sequence(obj: &Obj<'_>) -> PyResult<Dims> {
     }
 }
 
+/// NumPy 2 uses NPY_MIN_INT for NPY_RAVEL_AXIS. NPY_MAXDIMS is an
+/// ordinary (out-of-range) axis, including for binary clients.
+#[inline]
+pub fn ravel_axis(axis: i32) -> Option<i32> {
+    (axis != i32::MIN).then_some(axis)
+}
+
 /// `PyArray_AxisConverter`: `None` stands for the flattened array.
 #[inline]
 pub fn axis_arg(obj: Option<&Obj<'_>>) -> PyResult<Option<isize>> {
     match obj {
-        Some(obj) if !obj.is_none() => Ok(Some(c_int_arg_or(
-            obj,
-            "an integer is required for the axis",
-        )? as isize)),
+        Some(obj) if !obj.is_none() => {
+            let axis = c_int_arg_or(obj, "an integer is required for the axis")?;
+            Ok(ravel_axis(axis).map(|n| n as isize))
+        }
         _ => Ok(None),
     }
 }

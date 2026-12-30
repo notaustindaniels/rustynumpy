@@ -210,6 +210,21 @@ macro_rules! complex {
 }
 
 complex!(c64, c128);
+rnp_math::extended_only! {
+    use rnp_math::{LongDouble as L,Float};
+    complex!(rnp_math::CLongDouble);
+
+    impl Search for L {
+        fn find<const MAX:bool>(values:&[Self])->usize {
+            let mut best=0;
+            for (i,&value) in values.iter().enumerate(){
+                if value.is_nan(){ return i }
+                if better::<_,MAX>(value,values[best]) {best=i;}
+            }
+            best
+        }
+    }
+}
 
 /// # Safety
 /// There must be `n > 0` contiguous and aligned elements of type `T`.

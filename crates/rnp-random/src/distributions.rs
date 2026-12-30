@@ -10,7 +10,7 @@ use std::f64::consts::PI;
 use std::hint::black_box;
 
 use crate::bitgen::BitGen;
-use crate::cmath::{floor_to_int64, pow, powf, to_int64};
+use crate::cmath::{floor_to_int64, mul_add, mul_add_f32, pow, powf, to_int64};
 use crate::ziggurat::*;
 
 // ---------------------------------------------------------------------------
@@ -292,7 +292,7 @@ pub fn random_standard_normal_fill_f<B: BitGen + ?Sized>(bitgen: &mut B, out: &m
 /// The normal distribution, `scale >= 0`.
 #[inline]
 pub fn random_normal<B: BitGen + ?Sized>(bitgen: &mut B, loc: f64, scale: f64) -> f64 {
-    loc + scale * random_standard_normal(bitgen)
+    mul_add(scale, random_standard_normal(bitgen), loc)
 }
 
 /// The log-normal distribution, `sigma >= 0`.
@@ -331,7 +331,7 @@ pub fn random_standard_gamma<B: BitGen + ?Sized>(bitgen: &mut B, shape: f64) -> 
                 }
             } else {
                 let y = -((1.0 - u) / shape).ln();
-                let x = pow(1.0 - shape + shape * y, 1.0 / shape);
+                let x = pow(mul_add(shape, y, 1.0 - shape), 1.0 / shape);
                 if x <= v + y {
                     return x;
                 }
@@ -342,18 +342,18 @@ pub fn random_standard_gamma<B: BitGen + ?Sized>(bitgen: &mut B, shape: f64) -> 
         let c = 1.0 / (9.0 * b).sqrt();
         loop {
             let mut x = random_standard_normal(bitgen);
-            let mut v = 1.0 + c * x;
+            let mut v = mul_add(c, x, 1.0);
             while v <= 0.0 {
                 x = random_standard_normal(bitgen);
-                v = 1.0 + c * x;
+                v = mul_add(c, x, 1.0);
             }
             v = v * v * v;
             let u = bitgen.next_f64();
-            if u < 1.0 - 0.0331 * (x * x) * (x * x) {
+            if u < mul_add(-0.0331 * (x * x), x * x, 1.0) {
                 return b * v;
             }
             // log(0.0) is fine here.
-            if u.ln() < 0.5 * x * x + b * (1.0 - v + v.ln()) {
+            if u.ln() < mul_add(b, 1.0 - v + v.ln(), 0.5 * x * x) {
                 return b * v;
             }
         }
@@ -377,7 +377,7 @@ pub fn random_standard_gamma_f<B: BitGen + ?Sized>(bitgen: &mut B, shape: f32) -
                 }
             } else {
                 let y = -((1.0 - u) / shape).ln();
-                let x = powf(1.0 - shape + shape * y, 1.0 / shape);
+                let x = powf(mul_add_f32(shape, y, 1.0 - shape), 1.0 / shape);
                 if x <= v + y {
                     return x;
                 }
@@ -388,17 +388,17 @@ pub fn random_standard_gamma_f<B: BitGen + ?Sized>(bitgen: &mut B, shape: f32) -
         let c = 1.0 / (9.0 * b).sqrt();
         loop {
             let mut x = random_standard_normal_f(bitgen);
-            let mut v = 1.0 + c * x;
+            let mut v = mul_add_f32(c, x, 1.0);
             while v <= 0.0 {
                 x = random_standard_normal_f(bitgen);
-                v = 1.0 + c * x;
+                v = mul_add_f32(c, x, 1.0);
             }
             v = v * v * v;
             let u = random_standard_uniform_f(bitgen);
-            if u < 1.0 - 0.0331 * (x * x) * (x * x) {
+            if u < mul_add_f32(-0.0331 * (x * x), x * x, 1.0) {
                 return b * v;
             }
-            if u.ln() < 0.5 * x * x + b * (1.0 - v + v.ln()) {
+            if u.ln() < mul_add_f32(b, 1.0 - v + v.ln(), 0.5 * x * x) {
                 return b * v;
             }
         }
@@ -488,7 +488,7 @@ pub fn random_noncentral_chisquare<B: BitGen + ?Sized>(bitgen: &mut B, df: f64, 
     if 1.0 < df {
         let chi2 = random_chisquare(bitgen, df - 1.0);
         let n = random_standard_normal(bitgen) + nonc.sqrt();
-        chi2 + n * n
+        mul_add(n, n, chi2)
     } else {
         let i = random_poisson(bitgen, nonc / 2.0);
         random_chisquare(bitgen, df + i.wrapping_mul(2) as f64)
@@ -536,9 +536,9 @@ pub fn random_laplace<B: BitGen + ?Sized>(bitgen: &mut B, loc: f64, scale: f64) 
     loop {
         let u = bitgen.next_f64();
         if u >= 0.5 {
-            return loc - scale * (2.0 - u - u).ln();
+            return mul_add(-scale, (2.0 - u - u).ln(), loc);
         } else if u > 0.0 {
-            return loc + scale * (u + u).ln();
+            return mul_add(scale, (u + u).ln(), loc);
         }
         // Reject u == 0.0 and get the next value.
     }
@@ -549,7 +549,7 @@ pub fn random_gumbel<B: BitGen + ?Sized>(bitgen: &mut B, loc: f64, scale: f64) -
     loop {
         let u = 1.0 - bitgen.next_f64();
         if u < 1.0 {
-            return loc - scale * (-u.ln()).ln();
+            return mul_add(-scale, (-u.ln()).ln(), loc);
         }
         // Reject u == 1.0 and get the next value.
     }
@@ -560,7 +560,7 @@ pub fn random_logistic<B: BitGen + ?Sized>(bitgen: &mut B, loc: f64, scale: f64)
     loop {
         let u = bitgen.next_f64();
         if u > 0.0 {
-            return loc + scale * (u / (1.0 - u)).ln();
+            return mul_add(scale, (u / (1.0 - u)).ln(), loc);
         }
         // Reject u == 0.0 and get the next value.
     }
@@ -597,7 +597,7 @@ pub(crate) fn vonmises_rejection<B: BitGen + ?Sized>(
     let w = loop {
         let u = bitgen.next_f64();
         let z = (PI * u).cos();
-        let w = (1.0 + s * z) / (s + z);
+        let w = mul_add(s, z, 1.0) / (s + z);
         let y = kappa * (s - w);
         let v = bitgen.next_f64();
         // v == 0.0 is ok here since y >= 0 always leads to accept, while y < 0
@@ -622,9 +622,9 @@ pub(crate) fn reduce_angle(angle: f64) -> f64 {
 
 /// The parameter `s` of the von Mises rejection method for `1e-5 <= kappa`.
 pub(crate) fn vonmises_s(kappa: f64) -> f64 {
-    let r = 1.0 + (1.0 + 4.0 * kappa * kappa).sqrt();
+    let r = 1.0 + mul_add(4.0 * kappa, kappa, 1.0).sqrt();
     let rho = (r - (2.0 * r).sqrt()) / (2.0 * kappa);
-    (1.0 + rho * rho) / (2.0 * rho)
+    mul_add(rho, rho, 1.0) / (2.0 * rho)
 }
 
 /// The von Mises distribution on `[-pi, pi]`, `kappa >= 0`.
@@ -645,7 +645,7 @@ pub fn random_vonmises<B: BitGen + ?Sized>(bitgen: &mut B, mu: f64, kappa: f64) 
         vonmises_s(kappa)
     } else {
         // Fall back to a wrapped normal distribution for kappa > 1e6.
-        let mut result = mu + (1.0 / kappa).sqrt() * random_standard_normal(bitgen);
+        let mut result = mul_add((1.0 / kappa).sqrt(), random_standard_normal(bitgen), mu);
         if result < -PI {
             result += 2.0 * PI;
         }
@@ -714,7 +714,7 @@ pub fn random_loggam(x: f64) -> f64 {
         gl0 *= x2;
         gl0 += a;
     }
-    let mut gl = gl0 / x0 + 0.5 * LG2PI + (x0 - 0.5) * x0.ln() - x0;
+    let mut gl = mul_add(x0 - 0.5, x0.ln(), gl0 / x0 + 0.5 * LG2PI) - x0;
     for _ in 0..n {
         gl -= (x0 - 1.0).ln();
         x0 -= 1.0;

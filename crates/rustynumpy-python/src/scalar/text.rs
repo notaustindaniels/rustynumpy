@@ -15,8 +15,14 @@ use rustynumpy_core::math::{c64, c128, f16};
 pub fn legacy_mode(py: Python<'_>) -> PyResult<LegacyMode> {
     let variable = imported!(py, "._core.printoptions", "format_options")?;
     let mut options = std::ptr::null_mut();
-    // SAFETY: the variable is a `ContextVar`; the result is a new reference.
+    // SAFETY: check the imported object before passing it to the context
+    // API. The returned value is a new reference if present.
     let options = unsafe {
+        if ffi::PyContextVar_CheckExact(variable.as_ptr()) == 0 {
+            return Err(PySystemError::new_err(
+                "format_options must be a ContextVar",
+            ));
+        }
         if ffi::PyContextVar_Get(variable.as_ptr(), std::ptr::null_mut(), &mut options) < 0 {
             return Err(PyErr::fetch(py));
         }
@@ -71,16 +77,24 @@ fn number_text(slf: &Obj<'_>, num: TypeNum, repr: bool, mode: LegacyMode) -> Opt
             (TypeNum::Half, true) => float_repr(value::<f16>(slf), mode),
             (TypeNum::Float, false) => float_str(value::<f32>(slf), mode),
             (TypeNum::Float, true) => float_repr(value::<f32>(slf), mode),
-            (TypeNum::Double | TypeNum::LongDouble, false) => float_str(value::<f64>(slf), mode),
+            (TypeNum::LongDouble, false) => {
+                float_str(value::<rustynumpy_core::math::LongDouble>(slf), mode)
+            }
+            (TypeNum::Double, false) => float_str(value::<f64>(slf), mode),
             (TypeNum::Double, true) => float_repr(value::<f64>(slf), mode),
-            (TypeNum::LongDouble, true) => longdouble_repr(value::<f64>(slf), mode),
+            (TypeNum::LongDouble, true) => {
+                longdouble_repr(value::<rustynumpy_core::math::LongDouble>(slf), mode)
+            }
             (TypeNum::CFloat, false) => complex_str(value::<c64>(slf), mode),
             (TypeNum::CFloat, true) => complex_repr(value::<c64>(slf), mode),
-            (TypeNum::CDouble | TypeNum::CLongDouble, false) => {
-                complex_str(value::<c128>(slf), mode)
+            (TypeNum::CLongDouble, false) => {
+                complex_str(value::<rustynumpy_core::math::CLongDouble>(slf), mode)
             }
+            (TypeNum::CDouble, false) => complex_str(value::<c128>(slf), mode),
             (TypeNum::CDouble, true) => complex_repr(value::<c128>(slf), mode),
-            (TypeNum::CLongDouble, true) => clongdouble_repr(value::<c128>(slf), mode),
+            (TypeNum::CLongDouble, true) => {
+                clongdouble_repr(value::<rustynumpy_core::math::CLongDouble>(slf), mode)
+            }
             _ => return None,
         }
     })
@@ -105,7 +119,7 @@ fn code_points(slf: &Obj<'_>) -> PyResult<Vec<u32>> {
 pub fn str<'py>(slf: &Obj<'py>) -> PyResult<Obj<'py>> {
     let py = slf.py();
     let num = typenum_for_method(slf)?;
-    if let Some(Number::Int(_) | Number::UInt(_)) = number_of(slf, num) {
+    if num.is_integer() || num.is_bool() {
         return Ok(text(py, &integer_text(slf, num)));
     }
     match num {

@@ -14,7 +14,7 @@ use crate::transfer::{Transfer, strtod};
 use crate::vstring::{self, Missing, Nan, VString, VStringInfo};
 use crate::warn::{WarningKind, warn};
 use crate::{errstate, match_numeric};
-use rnp_format::parse::numpyos::ascii_strtold;
+use rnp_format::parse::numpyos::native_strtold;
 use rnp_format::parse::python::{
     Literal, complex_from_ucs4, float_from_double, float_from_ucs4, half_from_double, int_from_ucs4,
 };
@@ -116,7 +116,7 @@ unsafe fn text_of_number(texts: &Texts, item: *const u8) -> Result<&[u8]> {
         Error::value("Arrays with missing data cannot be converted to a non-nullable type")
     }
     // SAFETY: guaranteed by the caller.
-    unsafe { texts.get(item) }.ok_or_else(missing)
+    unsafe { texts.get(item)? }.ok_or_else(missing)
 }
 
 /// # Safety
@@ -415,7 +415,7 @@ fn narrowed<T>((value, overflow): (T, bool)) -> Result<T> {
 }
 
 macro_rules! floats {
-    ($($float:ty: quiet $quiet:literal, |$x:ident| $from_f64:expr,
+    ($($float:ty: quiet $quiet:expr, |$x:ident| $from_f64:expr,
         |$legacy:ident| $compares_nan:expr;)*) => {$(
         impl Inexact for $float {
             #[inline]
@@ -488,6 +488,34 @@ complexes! {
     c128: |z| z;
 }
 
+rnp_math::extended_only! {
+    use crate::math::{LongDouble as L,CLongDouble as C};
+    inexact! {
+        L: |x| x.swap_storage();
+        C: |z| C::new(z.re.swapped(),z.im.swapped());
+    }
+
+    impl Inexact for L {
+        fn parse(text:&[u8],_:&mut Vec<u32>)->Result<Self>{
+            Ok(rnp_format::parse::python::native_longdouble_from_bytes(text)?.0)
+        }
+        fn write(self,writer:&mut Writer)->Result<VString>{
+            writer.buffer.clear();
+            write_float_str(&mut writer.buffer,self,writer.legacy);
+            // SAFETY: a number consists of ASCII characters.
+            unsafe {pack(&writer.buffer)}
+        }
+        fn is_nan(self)->bool {rnp_math::Float::is_nan(self)}
+        fn is_invalid(self,_:LegacyMode)->bool{
+            self.is_nan() && self.to_bits() & (1 << (L::FRACTION_BITS-1)) == 0
+        }
+    }
+
+    complexes! {
+        C: |z| crate::transfer::numcast::CastTo::cast_to(z);
+    }
+}
+
 impl<T: Inexact> Convert for ToFloat<T> {
     type Run = Vec<u32>;
 
@@ -552,7 +580,7 @@ impl Convert for ToLongDouble {
         // SAFETY: guaranteed by the caller.
         let text = unsafe { text_of_number(&self.texts, src)? };
         let c_string = text.split(|&c| c == 0).next().unwrap_or_default();
-        let number = ascii_strtold(c_string);
+        let number = native_strtold(c_string);
         if number.len == 0 || number.len != text.len() {
             let reason = if number.range_error {
                 "Numerical result out of range"
@@ -570,13 +598,13 @@ impl Convert for ToLongDouble {
                 "overflow encountered in conversion from string",
             )?;
         }
-        let value: f64 = if self.swap {
+        let value: rnp_math::LongDouble = if self.swap {
             number.value.swapped()
         } else {
             number.value
         };
         // SAFETY: as above.
-        unsafe { dst.cast::<f64>().write_unaligned(value) };
+        unsafe { dst.cast::<rnp_math::LongDouble>().write_unaligned(value) };
         Ok(())
     }
 }

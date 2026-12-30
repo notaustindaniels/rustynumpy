@@ -82,7 +82,9 @@ fn is_blas_type(num: TypeNum) -> bool {
     matches!(num, Float | Double | CFloat | CDouble)
 }
 
-fn uses_blas(a: &RawArray, b: &RawArray) -> bool {
+/// Whether NumPy's matrix product selects the BLAS path. Besides the
+/// kernel, this affects when its C API converts a 0-d array to a scalar.
+pub fn uses_blas(a: &RawArray, b: &RawArray) -> bool {
     a.ndim() <= 2 && b.ndim() <= 2 && is_blas_type(a.dtype.num())
 }
 
@@ -235,8 +237,8 @@ pub unsafe fn dot_into(a: &RawArray, b: &RawArray, out: &RawArray) -> Result<()>
 /// for each element of the result. It is faster, because it goes through both matrices in
 /// the order in which their elements are stored.
 fn matrix_loop(num: TypeNum) -> Option<Kernel> {
-    if num.is_object() || is_blas_type(num) {
-        // It treats missing objects differently, and BLAS adds the terms in another order.
+    if num.is_object() || num.is_user() || is_blas_type(num) {
+        // Preserve object and user callbacks. BLAS adds terms in another order.
         return None;
     }
     let code = num.char() as char;
@@ -270,8 +272,10 @@ unsafe fn row_by_column(a: &RawArray, b: &RawArray, out: &RawArray) -> Result<()
     // Rows of `a`, and columns of `b`. A vector is a matrix with just one of them.
     let last = a.ndim() - 1;
     let (outer_a, m, row_step) = match last.checked_sub(1) {
-        Some(axis) => (axis, a.shape[axis], a.strides[axis]),
-        None => (0, 1, 0),
+        // User code can observe each product. For these dtypes finish
+        // every column of every right matrix before the next left row.
+        Some(axis) if !num.is_object() && !num.is_user() => (axis, a.shape[axis], a.strides[axis]),
+        _ => (last, 1, 0),
     };
     let axis = b.ndim().saturating_sub(2);
     let (p, column_step) = match b.ndim() {
@@ -403,6 +407,9 @@ pub unsafe fn vdot_into(a: &RawArray, b: &RawArray, out: &RawArray) -> Result<()
             TypeNum::CFloat if !has_blas_strides => {
                 conjugate_products::<f32>(a.data, sa, b.data, sb, out.data, n)
             }
+            TypeNum::CLongDouble if rnp_math::NATIVE_EXTENDED => {
+                conjugate_products::<rnp_math::LongDouble>(a.data, sa, b.data, sb, out.data, n)
+            }
             TypeNum::CDouble | TypeNum::CLongDouble if !has_blas_strides => {
                 conjugate_products::<f64>(a.data, sa, b.data, sb, out.data, n)
             }
@@ -423,7 +430,7 @@ pub unsafe fn vdot_into(a: &RawArray, b: &RawArray, out: &RawArray) -> Result<()
 ///
 /// # Safety
 /// See [`DotFn`](loops::DotFn).
-unsafe fn conjugate_products<T: Float>(
+pub(crate) unsafe fn conjugate_products<T: Float>(
     a: *const u8,
     sa: isize,
     b: *const u8,

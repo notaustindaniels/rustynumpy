@@ -15,6 +15,7 @@ packages pytest and hypothesis. That command is for looking at single tests;
 import argparse
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -64,14 +65,14 @@ def build(profile, target_directory, features, package_directory):
     command += ["--message-format", "json-render-diagnostics"]
     if target_directory:
         command += ["--target-dir", target_directory]
-    if features:
-        command += ["--features", features]
+    features = "static-libs," + features if features else "static-libs"
+    command += ["--features", features]
     python = interpreter()
     environment = {**os.environ, "PYO3_PYTHON": python}
     cargo = subprocess.run(command, cwd=ROOT, env=environment, stdout=subprocess.PIPE, text=True)
     if cargo.returncode != 0:
         sys.exit(cargo.returncode)
-    messages = map(json.loads, cargo.stdout.splitlines())
+    messages = [json.loads(row) for row in cargo.stdout.splitlines()]
     library = next(
         Path(file)
         for message in messages
@@ -79,6 +80,17 @@ def build(profile, target_directory, features, package_directory):
         for file in message["filenames"]
         if file.endswith((".so", ".dylib", ".dll"))
     )
+    generated = next(
+        Path(message["out_dir"])
+        for message in messages
+        if message["reason"] == "build-script-executed" and "rustynumpy-python" in message["package_id"]
+    )
+    for name, subpackage in [("npymath", "_core"), ("npyrandom", "random")]:
+        filename = f"{name}.lib" if os.name == "nt" else f"lib{name}.a"
+        local = package_directory / subpackage / "lib" / filename
+        local.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(generated / filename, local.with_suffix(".new"))
+        os.replace(local.with_suffix(".new"), local)
     query = "import sysconfig; print(sysconfig.get_config_var('EXT_SUFFIX'))"
     suffix = subprocess.check_output([python, "-c", query], text=True).strip()
     destination = package_directory / f"_rust{suffix}"
@@ -86,7 +98,62 @@ def build(profile, target_directory, features, package_directory):
     temporary = destination.with_suffix(".new")
     shutil.copyfile(library, temporary)
     os.replace(temporary, destination)
+    if (package_directory / "_configtool.py").is_file():
+        install_tools(package_directory, python)
     print(f"{destination} ({destination.stat().st_size / 1e6:.1f} MB, profile {profile})")
+
+
+def install_tools(directory, python):
+    """Install metadata and scripts locally, without touching site-packages.
+
+    Activation for a source build is PYTHONPATH=DIR PATH=DIR/.dev-bin:$PATH
+    where DIR is the parent of the package. In that environment the ordinary
+    names numpy-config and f2py must locate *this build*. The wheel under the
+    rustynumpy name installs only its own namespaced commands.
+    """
+    from vendor_numpy import NUMPY_VERSION, port_version
+
+    package = directory.name
+    if package not in ("numpy", "rustynumpy"):
+        raise ValueError(f"unsupported development installation name: {package}")
+    version = NUMPY_VERSION if package == "numpy" else port_version()
+    info = directory.parent / f"{package}-{version}.dist-info"
+    info.mkdir(exist_ok=True)
+    (info / "METADATA").write_text(
+        f"Metadata-Version: 2.1\nName: {package}\nVersion: {version}\n", encoding="utf-8"
+    )
+    commands = {"numpy-config": f"{package}._configtool", "f2py": f"{package}.f2py.f2py2e"}
+    if package == "rustynumpy":
+        commands.update({"rustynumpy-config": commands["numpy-config"], "rustynumpy-f2py": commands["f2py"]})
+    (info / "entry_points.txt").write_text(
+        f"[pkg_config]\n{package} = {package}._core.lib.pkgconfig\n"
+        f"[array_api]\n{package} = {package}\n[console_scripts]\n"
+        + "".join(f"{name} = {module}:main\n" for name, module in commands.items()),
+        encoding="utf-8",
+    )
+    install_commands(directory.parent / ".dev-bin", commands, python)
+
+
+def install_commands(bin_dir, commands, python):
+    """Make console entry points available on a private PATH."""
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    if os.name == "nt":
+        from pip._vendor.distlib.scripts import ScriptMaker
+
+        maker = ScriptMaker(None, str(bin_dir))
+        maker.executable = python
+        maker.clobber = True
+        maker.variants = {""}
+        for name, module in commands.items():
+            maker.make(f"{name} = {module}:main")
+    else:
+        for name, module in commands.items():
+            script = bin_dir / name
+            command = f"from {module} import main; main()"
+            script.write_text(
+                f'#!/bin/sh\nexec {shlex.quote(python)} -c {shlex.quote(command)} "$@"\n', encoding="utf-8"
+            )
+            script.chmod(0o755)
 
 
 def run_python(arguments):

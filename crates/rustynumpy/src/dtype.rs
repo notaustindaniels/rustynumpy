@@ -781,8 +781,7 @@ constants! {
     bytes_ = String;
     /// The dtype `np.void`: raw data that is as long as necessary.
     void = Void;
-    /// The dtype `np.longdouble`. Its numbers have 64 bits here, as with NumPy on Windows and on
-    /// Macs, not 80 bits as with NumPy on Linux. It is equal to `np.float64`.
+    /// The dtype `np.longdouble`. Its storage matches the platform C long double.
     longdouble = LongDouble;
     /// The dtype `np.clongdouble`: complex numbers of two `np.longdouble`.
     clongdouble = CLongDouble;

@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 pub(super) fn install(u: &mut [Ptr]) {
     slots!(u, 1 => from_func, 2 => register_type,
-        27 => clear_fp, 28 => get_fp, 30 => replace_loop, 31 => with_signature, 39 => ufunc::abi::resolve,
+        27 => clear_fp, 28 => get_fp, 30 => replace_loop, 31 => with_signature, 39 => ufunc::abi::resolve::<true>,
         40 => validate, 41 => register_descr, 42 => with_identity, 46 => give_fp);
 }
 

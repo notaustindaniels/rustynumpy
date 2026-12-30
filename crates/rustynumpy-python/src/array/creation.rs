@@ -665,7 +665,14 @@ pub fn frombuffer<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<Obj<'p
     let dtype = descr.dtype();
     creation::check_buffer_dtype(dtype).or_raise()?;
     let chunk = memory_of(buffer)?;
-    let count = creation::buffer_count(chunk.len, dtype.itemsize(), count, offset).or_raise()?;
+    let inner_ndim = if dtype.has_subarray() {
+        undecorate(dtype).1.len()
+    } else {
+        0
+    };
+    let count =
+        creation::buffer_count_with_axes(chunk.len, dtype.itemsize(), count, offset, inner_ndim)
+            .or_raise()?;
     let memory = Memory {
         data: chunk.data.wrapping_offset(offset),
         strides: None,

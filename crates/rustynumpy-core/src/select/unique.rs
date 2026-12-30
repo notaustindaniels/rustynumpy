@@ -269,6 +269,47 @@ macro_rules! complex {
 
 complex!(c64: 8 c128: 16);
 
+rnp_math::extended_only! {
+    use rnp_math::{CLongDouble, Float, LongDouble};
+
+    // Match hash_complex_clongdouble in unique.cpp so the set visits
+    // its buckets in the same order, even on x87 with six padding bytes.
+    fn component_bytes(x: LongDouble) -> [u8; 16] {
+        let x = if x == LongDouble::ZERO { LongDouble::ZERO } else { x };
+        #[cfg(target_arch = "aarch64")]
+        {
+            x.to_ne_bytes()
+        }
+        #[cfg(target_arch = "x86_64")]
+        {
+            // Four u32 fields: high and low mantissa (including the
+            // explicit integer bit), biased exponent, sign.
+            let mut bytes = x.to_ne_bytes();
+            bytes[..8].rotate_left(4);
+            let high = u32::from(u16::from_le_bytes([bytes[8], bytes[9]]));
+            bytes[8..12].copy_from_slice(&(high & 0x7fff).to_le_bytes());
+            bytes[12..].copy_from_slice(&(high >> 15).to_le_bytes());
+            bytes
+        }
+    }
+
+    impl Number for CLongDouble {
+        fn hash(self, equal_nan: bool) -> u64 {
+            if equal_nan && (self.re.is_nan() || self.im.is_nan()) {
+                return 0;
+            }
+            let mut bytes = [0; 32];
+            bytes[..16].copy_from_slice(&component_bytes(self.re));
+            bytes[16..].copy_from_slice(&component_bytes(self.im));
+            fnv1a(&bytes)
+        }
+        fn equal(self, other: Self, equal_nan: bool) -> bool {
+            let nan = |z: Self| z.re.is_nan() || z.im.is_nan();
+            self == other || equal_nan && nan(self) && nan(other)
+        }
+    }
+}
+
 /// Calls `insert` with all elements in C order until it fails.
 ///
 /// # Safety
@@ -400,7 +441,8 @@ pub unsafe fn unique_hash(array: &RawArray, equal_nan: bool) -> Result<Option<Al
                 _ => unique_numbers::<u64>(array, equal_nan),
             },
             TypeNum::CFloat => unique_numbers::<c64>(array, equal_nan),
-            TypeNum::CDouble | TypeNum::CLongDouble => unique_numbers::<c128>(array, equal_nan),
+            TypeNum::CDouble => unique_numbers::<c128>(array, equal_nan),
+            TypeNum::CLongDouble => unique_numbers::<rnp_math::CLongDouble>(array, equal_nan),
             TypeNum::String | TypeNum::Unicode => unique_bytes(array),
             TypeNum::VString => unique_strings(array, equal_nan),
             _ => return Ok(None),

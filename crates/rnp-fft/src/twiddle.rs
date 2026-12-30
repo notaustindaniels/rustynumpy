@@ -6,7 +6,8 @@
 //! product of one entry from each of two small tables. Both tables are kept in
 //! `f64` for `f32` transforms too, as in the C++ code (`Thigh`).
 
-use rnp_math::{Complex, Float, c128};
+use crate::float::FftFloat;
+use rnp_math::{Complex, Float};
 
 use crate::error::FftError;
 use crate::scratch::vec_with_capacity;
@@ -16,7 +17,7 @@ use crate::scratch::vec_with_capacity;
 /// The C++ code divides in `long double` and then rounds to `double`. Rust has
 /// no such type, so both roundings are done on integers. This reproduces the
 /// x86-64 result on every platform.
-fn quarter_pi_over(n: usize) -> f64 {
+pub(crate) fn quarter_pi_over(n: usize) -> f64 {
     /// Significand of the 80-bit value nearest to pi; `pi/4 = PI_64 * 2^-64`.
     const PI_64: u128 = 0xC90F_DAA2_2168_C235;
 
@@ -48,17 +49,17 @@ fn quarter_pi_over(n: usize) -> f64 {
 }
 
 /// Generator for `exp(2*pi*i*k/n)`, `0 <= k <= n`.
-pub(crate) struct SinCos2PiByN {
+pub(crate) struct SinCos2PiByN<T: FftFloat> {
     n: usize,
     mask: usize,
     shift: u32,
-    v1: Vec<c128>,
-    v2: Vec<c128>,
+    v1: Vec<Complex<T::High>>,
+    v2: Vec<Complex<T::High>>,
 }
 
-impl SinCos2PiByN {
-    pub(crate) fn new(n: usize) -> Result<SinCos2PiByN, FftError> {
-        let ang = quarter_pi_over(n);
+impl<T: FftFloat> SinCos2PiByN<T> {
+    pub(crate) fn new(n: usize) -> Result<Self, FftError> {
+        let ang = T::angle(n);
         let nval = (n + 2) / 2;
         let mut shift = 1;
         while (1usize << shift) * (1usize << shift) < nval {
@@ -85,12 +86,12 @@ impl SinCos2PiByN {
 
     /// `exp(2*pi*i*k/n)`; `k` must not exceed `n`.
     #[inline]
-    pub(crate) fn get<T: Float>(&self, k: usize) -> Complex<T> {
+    pub(crate) fn get(&self, k: usize) -> Complex<T> {
         let upper = 2 * k > self.n;
         let k = if upper { self.n - k } else { k };
         let (x1, x2) = (self.v1[k & self.mask], self.v2[k >> self.shift]);
-        let re = T::from_f64(x1.re * x2.re - x1.im * x2.im);
-        let im = T::from_f64(x1.re * x2.im + x1.im * x2.re);
+        let re = T::from_high(x1.re * x2.re - x1.im * x2.im);
+        let im = T::from_high(x1.re * x2.im + x1.im * x2.re);
         Complex {
             re,
             im: if upper { -im } else { im },
@@ -100,9 +101,9 @@ impl SinCos2PiByN {
 
 /// `exp(2*pi*i*x/n)` using only sines and cosines of angles up to `pi/4`, with
 /// `ang = pi/(4n)`.
-fn calc(x: usize, n: usize, ang: f64) -> c128 {
-    let sin = |a: usize| (a as f64 * ang).sin();
-    let cos = |a: usize| (a as f64 * ang).cos();
+fn calc<H: Float>(x: usize, n: usize, ang: H) -> Complex<H> {
+    let sin = |a: usize| (H::from_usize(a) * ang).sin();
+    let cos = |a: usize| (H::from_usize(a) * ang).cos();
     let mut x = x << 3;
     if x < 4 * n {
         // first half

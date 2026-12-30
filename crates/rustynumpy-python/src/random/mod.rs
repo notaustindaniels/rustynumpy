@@ -1,6 +1,7 @@
 //! The compiled modules of `numpy.random`.
 
 mod bitgens;
+mod capi;
 mod docs;
 mod draw;
 mod function;
@@ -79,6 +80,7 @@ fn common(py: Python<'_>) -> PyResult<Bound<'_, PyModule>> {
     m.setattr("sys", py.import("sys")?)?;
     m.setattr("interface", bitgens::interface(py)?)?;
     m.setattr("__all__", ["interface"])?;
+    capi::common(&m)?;
     Ok(m)
 }
 
@@ -86,6 +88,7 @@ fn bounded_integers(py: Python<'_>) -> PyResult<Bound<'_, PyModule>> {
     let m = PyModule::new(py, full_name!(".random._bounded_integers"))?;
     m.setattr("np", np(py)?)?;
     m.setattr("__all__", PyList::empty(py))?;
+    capi::bounded(&m)?;
     Ok(m)
 }
 

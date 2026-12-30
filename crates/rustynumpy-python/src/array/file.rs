@@ -14,7 +14,7 @@ use libc::{FILE, SEEK_CUR, SEEK_END, SEEK_SET};
 use pyo3::exceptions::{PyOSError, PyTypeError, PyValueError};
 use rustynumpy_core::format::error::Error as TextError;
 use rustynumpy_core::format::parse::fromstring::{
-    LongDouble, LongLong, TextNumber, ULongLong, from_file, from_string,
+    LongLong, NativeLongDouble, TextNumber, ULongLong, from_file, from_string,
 };
 use rustynumpy_core::format::parse::numpyos::ByteStream;
 use rustynumpy_core::math::{c64, c128, f16};
@@ -192,7 +192,7 @@ impl Drop for Stream<'_> {
 }
 
 /// Reads single bytes from a stream.
-struct Bytes(*mut FILE);
+pub(crate) struct Bytes(pub(crate) *mut FILE);
 
 impl ByteStream for Bytes {
     fn getc(&mut self) -> Option<u8> {
@@ -431,16 +431,23 @@ fn read_text<'py>(
             let items = detach_if(py, true, || source.read::<$type>(separator, count));
             let items = items.map_err(|err| PyValueError::new_err(err.message().to_string()))?;
             let size = count.unwrap_or(items.len()) as isize;
+            // With no count, NumPy shrinks a nonempty allocation to
+            // fit. Empty text keeps the stride of that original buffer,
+            // unlike an explicit count of zero.
+            let shrink = count.is_none() && size == 0;
             let array = allocate(
                 py,
                 dtype,
-                &[size],
+                &[if shrink { 1 } else { size }],
                 Layout::C,
                 Options {
                     zeroed: true,
                     ..Options::default()
                 },
             )?;
+            if shrink {
+                resize(&array, &[0], false)?;
+            }
             debug_assert_eq!(size_of::<$type>(), dtype.itemsize());
             // SAFETY: the types have the same representation, and the array is
             // contiguous, although it need not be aligned.
@@ -466,16 +473,18 @@ fn read_text<'py>(
         TypeNum::Half => read!(f16),
         TypeNum::Float => read!(f32),
         TypeNum::Double => read!(f64),
-        TypeNum::LongDouble => read!(LongDouble),
+        TypeNum::LongDouble => read!(NativeLongDouble),
         TypeNum::CFloat => read!(c64),
-        TypeNum::CDouble | TypeNum::CLongDouble => read!(c128),
+        TypeNum::CDouble => read!(c128),
         _ => unreachable!("the caller has checked the dtype"),
     }
 }
 
 /// Whether there is a syntax for the elements. Times are only read from strings.
 fn has_text(dtype: &DType, times: bool) -> bool {
-    dtype.num().is_number() || dtype.num() == TypeNum::Bool || (times && dtype.num().is_datetime())
+    (dtype.num().is_number() && dtype.num() != TypeNum::CLongDouble)
+        || dtype.num() == TypeNum::Bool
+        || (times && dtype.num().is_datetime())
 }
 
 /// `np.fromstring(string, dtype=float, count=-1, *, sep, like=None)`
@@ -624,8 +633,42 @@ fn read_binary<'py>(
             (remaining / itemsize as off_t) as isize
         }
     };
+    if dtype.check_storage().is_err() {
+        // A padded zero-byte subarray expands to an empty result. The
+        // declared bytes are file padding, never writable array memory.
+        let total = rustynumpy_core::alloc::allocation_size(&[count], itemsize).or_raise()?;
+        let (base, inner) = super::ctors::undecorate(dtype);
+        let mut shape = Dims::from_slice(&[count]);
+        shape.extend_from_slice(&inner);
+        let opts = Options {
+            allow_empty_string: true,
+            ..Options::default()
+        };
+        let array = allocate(py, &base, &shape, Layout::C, opts)?;
+        if array.raw().nbytes() != 0 {
+            return Err(PyValueError::new_err("invalid padded subarray"));
+        }
+        let found = detach_if(py, true, || {
+            let mut buf = [0u8; 8192];
+            let mut consumed = 0;
+            while consumed < total {
+                let want = buf.len().min(total - consumed);
+                // SAFETY: read at most the size of the scratch buffer.
+                let got = unsafe { stream.read(buf.as_mut_ptr(), 1, want) };
+                consumed += got;
+                if got < want {
+                    break;
+                }
+            }
+            consumed / itemsize
+        });
+        return Ok((array, found));
+    }
     let array = allocate(py, dtype, &[count], Layout::C, Options::default())?;
     let (data, count) = (array.data(), count as usize);
+    if count > array.raw().nbytes() / itemsize {
+        return Err(PyValueError::new_err("array is smaller than the input"));
+    }
     // SAFETY: a new array of this size.
     let found = detach_if(py, true, || unsafe { stream.read(data, itemsize, count) });
     Ok((array, found))

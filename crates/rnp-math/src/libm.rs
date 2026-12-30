@@ -85,9 +85,9 @@ macro_rules! c_math {
             /// The largest exponent of a finite value, which is also the bias.
             const EXPONENT_BIAS: i32;
             /// The bit pattern, zero extended.
-            fn raw_bits(self) -> u64;
+            fn raw_bits(self) -> u128;
             /// The value with the given bit pattern; excess bits are ignored.
-            fn from_raw_bits(bits: u64) -> Self;
+            fn from_raw_bits(bits: u128) -> Self;
 
             $(fn $unary(self) -> Self;)*
             $(fn $versioned(self) -> Self;)*
@@ -167,8 +167,8 @@ macro_rules! c_math {
             fn opaque(self) -> f64 { opaque!(self) }
             const SIGNIFICAND_BITS: u32 = 52;
             const EXPONENT_BIAS: i32 = 1023;
-            #[inline] fn raw_bits(self) -> u64 { self.to_bits() }
-            #[inline] fn from_raw_bits(bits: u64) -> f64 { f64::from_bits(bits) }
+            #[inline] fn raw_bits(self) -> u128 { u128::from(self.to_bits()) }
+            #[inline] fn from_raw_bits(bits: u128) -> f64 { f64::from_bits(bits as u64) }
             $(#[inline] fn $unary(self) -> f64 { ffi::$u64(self) })*
             $(#[inline] fn $versioned(self) -> f64 { ffi::$v64(self) })*
             $(#[inline] fn $binary(self, y: f64) -> f64 { ffi::$b64(self, y) })*
@@ -185,8 +185,8 @@ macro_rules! c_math {
             fn opaque(self) -> f32 { opaque!(self) }
             const SIGNIFICAND_BITS: u32 = 23;
             const EXPONENT_BIAS: i32 = 127;
-            #[inline] fn raw_bits(self) -> u64 { self.to_bits() as u64 }
-            #[inline] fn from_raw_bits(bits: u64) -> f32 { f32::from_bits(bits as u32) }
+            #[inline] fn raw_bits(self) -> u128 { u128::from(self.to_bits()) }
+            #[inline] fn from_raw_bits(bits: u128) -> f32 { f32::from_bits(bits as u32) }
             $(#[inline] fn $unary(self) -> f32 { ffi::$u32(self) })*
             $(#[inline] fn $versioned(self) -> f32 { ffi::$v32(self) })*
             $(#[inline] fn $binary(self, y: f32) -> f32 { ffi::$b32(self, y) })*

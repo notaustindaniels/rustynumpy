@@ -22,8 +22,9 @@ pub mod user;
 pub use adapt::{adapt_to_array, requested_class};
 pub(crate) use castinfo::same_representation;
 pub use castinfo::{
-    CastInfo, can_cast_pyscalar, can_cast_safely, can_cast_types, cast_info, cast_info_to_class,
-    cast_safety, cast_to_class, is_view_safe_cast, resolve_cast_to_class, same_value_name,
+    CastInfo, can_cast_pyscalar, can_cast_safely, can_cast_type_numbers, can_cast_types, cast_info,
+    cast_info_to_class, cast_safety, cast_to_class, is_view_safe_cast, resolve_cast_to_class,
+    same_value_name,
 };
 pub use minimal::min_scalar_type;
 pub use parse::{TypeCode, is_removed};
@@ -346,6 +347,9 @@ pub const MAX_LEVELS: u32 = 100;
 #[derive(Clone, Copy, Default)]
 struct Nested {
     levels: u32,
+    /// A descriptor can represent padding on a block of zero elements
+    /// for introspection. Its axes cannot represent this storage.
+    padded_block: bool,
     /// The size of the [canonical form](DType::to_native). It is larger than the dtype itself if
     /// fields overlap.
     packed: usize,
@@ -354,13 +358,20 @@ struct Nested {
 impl Nested {
     fn of(descr: &Descr) -> Nested {
         let deepest = |fields: &[Field]| fields.iter().map(|f| f.dtype.0.nested.levels).max();
+        let mut padded_block = false;
         let (mut inner, packed) = match &descr.detail {
             Detail::Subarray { base, shape } => {
-                let Nested { levels, packed } = base.0.nested;
+                let Nested {
+                    levels,
+                    packed,
+                    padded_block: padded,
+                } = base.0.nested;
                 let items = crate::dims::product(shape) as usize;
+                padded_block = padded || base.itemsize().checked_mul(items) != Some(descr.itemsize);
                 (levels, packed.saturating_mul(items))
             }
             Detail::Struct { fields } => {
+                padded_block = fields.iter().any(|f| f.dtype.0.nested.padded_block);
                 let aligned = descr.flags.contains(ItemFlags::ALIGNED_STRUCT);
                 let sizes = fields.iter().map(|field| {
                     let alignment = if aligned { field.dtype.alignment() } else { 1 };
@@ -373,9 +384,14 @@ impl Nested {
         };
         if let Some(fields) = &descr.union_fields {
             inner = deepest(fields).unwrap_or(0).max(inner);
+            padded_block |= fields.iter().any(|f| f.dtype.0.nested.padded_block);
         }
         let levels = inner.saturating_add(1);
-        Nested { levels, packed }
+        Nested {
+            levels,
+            packed,
+            padded_block,
+        }
     }
 }
 
@@ -501,7 +517,8 @@ impl DType {
     /// function that puts dtypes together has to ask for this, unless the result is nested like
     /// what it was made from.
     fn checked(self) -> Result<DType> {
-        let Nested { levels, packed } = self.0.nested;
+        self.check_storage()?;
+        let Nested { levels, packed, .. } = self.0.nested;
         if levels > MAX_LEVELS {
             let message = format!("dtypes cannot be nested in more than {MAX_LEVELS} levels");
             return Err(Error::new(ErrorKind::Recursion, message));
@@ -780,6 +797,34 @@ impl DType {
         DType::from_descr(descr)
     }
 
+    /// Reject layouts whose declared size disagrees with the number of
+    /// bytes in their subarray axes. Check before expanding the axes:
+    /// writers otherwise use the descriptor size on a smaller buffer.
+    #[inline]
+    pub fn check_storage(&self) -> Result<()> {
+        if self.0.nested.padded_block {
+            return Err(Error::value("subarray shape and itemsize are inconsistent"));
+        }
+        Ok(())
+    }
+
+    /// Construct a fresh descriptor for a Python `(unsized, length)` tuple.
+    /// In this constructor alone NumPy treats a zero-byte subarray without
+    /// fields as unsized. Its original shape is preserved, so all the new
+    /// bytes are padding. Ordinary `with_itemsize` must reject such changes.
+    /// Such descriptors are metadata only. See [`Self::check_storage`].
+    pub fn sized_from_tuple(&self, itemsize: usize) -> Result<DType> {
+        if !self.looks_unsized()
+            || itemsize > i32::MAX as usize
+            || !itemsize.is_multiple_of(self.unit())
+        {
+            return Err(Error::value("invalid itemsize in generic type tuple"));
+        }
+        let mut descr = self.to_descr();
+        descr.itemsize = itemsize;
+        Ok(DType::from_descr(descr))
+    }
+
     /// The dtype of a new array for elements of this one: text without a size gets room for one
     /// character (`PyArray_NewFromDescr`).
     pub fn of_new_array(&self) -> DType {
@@ -907,7 +952,21 @@ impl DType {
                 let canonical = base.to_native();
                 if canonical.ptr_eq(base) {
                     self.clone()
+                } else if canonical.itemsize() == base.itemsize()
+                    && canonical.flags() == base.flags()
+                {
+                    // void_ensure_canonical replaces only the base pointer.
+                    // In particular a record can acquire stricter alignment
+                    // while the outer block retains its original alignment.
+                    let mut descr = self.to_descr();
+                    descr.detail = Detail::Subarray {
+                        base: canonical,
+                        shape: shape.clone(),
+                    };
+                    DType::from_descr(descr)
                 } else {
+                    // Recompute the storage when repacking changed the
+                    // element size or ownership requirements.
                     self.with_subarray_base(canonical, shape)
                 }
             }
@@ -1025,10 +1084,11 @@ impl DType {
         self.itemsize() == 0 && self.has_any_size() && self.any_fields().is_none()
     }
 
-    /// `PyDataType_ISUNSIZED`. This is true for empty sub-arrays as well, but they do not get
-    /// another size here.
+    /// `PyDataType_ISUNSIZED` includes zero-byte subarrays without fields.
     pub fn looks_unsized(&self) -> bool {
-        self.is_unsized() || self.itemsize() == 0 && self.has_subarray()
+        self.itemsize() == 0
+            && self.any_fields().is_none()
+            && (self.has_any_size() || self.has_subarray())
     }
 
     /// The fields if this is a structured dtype (even with zero fields).
@@ -1132,14 +1192,10 @@ impl Hash for DType {
         self.kind().hash(state);
         self.is_swapped().hash(state);
         self.itemsize().hash(state);
-        match &self.0.detail {
-            _ if self.num().is_user() => self.num().hash(state),
-            _ if self.num() != TypeNum::Void && self.num() != TypeNum::VString => {}
-            Detail::Subarray { base, shape } => {
-                shape.hash(state);
-                base.hash(state);
-            }
-            Detail::Struct { fields } => {
+        if self.num().is_user() {
+            self.num().hash(state);
+        } else if self.num() == TypeNum::Void {
+            if let Some(fields) = self.any_fields() {
                 for field in fields.iter() {
                     field.name.hash(state);
                     field.offset.hash(state);
@@ -1148,9 +1204,12 @@ impl Hash for DType {
                     }
                     field.dtype.hash(state);
                 }
+            } else if let Some((base, shape)) = self.subarray_info() {
+                shape.hash(state);
+                base.hash(state);
             }
-            Detail::VString(info) => info.coerce().hash(state),
-            Detail::Plain | Detail::Datetime(_) | Detail::User(_) => {}
+        } else if let Some(info) = self.vstring_info() {
+            info.coerce().hash(state);
         }
     }
 }
@@ -1214,6 +1273,20 @@ mod tests {
         let padded = DType::from_layout(vec![], 8, 1, ItemFlags::NONE).unwrap();
         let own = padded.flags() & ItemFlags::NOT_TRIVIALLY_COPYABLE;
         assert!(padded.with_flags(ItemFlags::NONE).flags().contains(own));
+    }
+
+    #[test]
+    fn empty_block_padding_is_not_array_storage() {
+        let i = DType::builtin(TypeNum::Int);
+        let block = DType::subarray(i, &[0]).unwrap();
+        let padded = block.sized_from_tuple(64).unwrap();
+        assert_eq!(padded.itemsize(), 64);
+        assert!(block.check_storage().is_ok());
+        assert!(padded.check_storage().is_err());
+        assert!(DType::subarray(padded.clone(), &[3]).is_err());
+        assert!(DType::structured([("x", padded.clone())], false).is_err());
+        assert!(crate::creation::Growing::new(&padded, 2).is_err());
+        assert!(crate::alloc::Allocated::uninit(&[3], padded, crate::Order::C).is_err());
     }
 
     #[test]

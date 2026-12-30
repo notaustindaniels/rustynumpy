@@ -103,6 +103,22 @@ pub unsafe fn call_plain(
         if !output.is_disjoint() || !(0..nin).all(|i| run(i).allows(&output)) {
             return Ok(PlainCall::Refused);
         }
+        // A single element shared with an input has a pair stride of zero.
+        // NumPy uses the iterator here, even for an otherwise contiguous array.
+        // A vector loop can round differently or lose an invalid-operation flag.
+        if count == 1
+            && (output.step < output.itemsize as isize || args[..nin].contains(&output.data))
+        {
+            return Ok(PlainCall::Refused);
+        }
+        // A backwards output also takes the iterator path. When none of the
+        // inputs advances, it flips this axis before choosing the inner loop.
+        if count > 1 && output.step < 0 && steps[..nin].iter().all(|&step| step <= 0) {
+            for i in 0..=nin {
+                args[i] = args[i].wrapping_offset(steps[i].wrapping_mul(count - 1));
+                steps[i] = steps[i].wrapping_neg();
+            }
+        }
         PlainCall::Stored
     };
     if count == 0 {

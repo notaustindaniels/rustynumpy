@@ -93,8 +93,32 @@ fn is_stack_low() -> bool {
         /// The lowest address that may be in use, 0 if unknown.
         static LIMIT: usize = stack_start().map_or(0, |start| start + RESERVE);
     }
-    let here = 0_u8;
-    LIMIT.with(|&limit| (std::ptr::from_ref(std::hint::black_box(&here)) as usize) < limit)
+    LIMIT.with(|&limit| stack_position() < limit)
+}
+
+/// AddressSanitizer can put address-taken locals on its fake stack to
+/// detect use after return. Such addresses say nothing about the space
+/// left on the native stack whose bounds we get from the OS.
+#[inline]
+fn stack_position() -> usize {
+    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
+    {
+        let position: usize;
+        // SAFETY: read the stack pointer into a general-purpose register.
+        // Neither instruction changes the stack, flags or memory.
+        unsafe {
+            #[cfg(target_arch = "x86_64")]
+            std::arch::asm!("mov {}, rsp", out(reg) position, options(nomem, nostack, preserves_flags));
+            #[cfg(target_arch = "aarch64")]
+            std::arch::asm!("mov {}, sp", out(reg) position, options(nomem, nostack, preserves_flags));
+        }
+        position
+    }
+    #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+    {
+        let here = 0_u8;
+        std::ptr::from_ref(std::hint::black_box(&here)) as usize
+    }
 }
 
 /// The lowest address of the stack of the current thread.

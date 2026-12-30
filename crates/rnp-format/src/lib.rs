@@ -31,9 +31,9 @@
 //!
 //! # Long double
 //!
-//! Rust has no extended precision.  `np.longdouble` is the same as `np.float64` here, like
-//! on Windows and on macOS with Apple silicon, but it prints and parses by its own rules.
-//! That is why some functions exist in a variant for it.
+//! On x86-64 Unix and Linux Arm64, Dragon4 formats native extended values
+//! directly. Windows and Apple silicon use double storage with NumPy's
+//! distinct rules for long double text.
 
 pub mod arrayprint;
 pub mod dragon4;

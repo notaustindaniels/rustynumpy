@@ -79,19 +79,45 @@ def get_include():
     """
     Return the directory that contains the NumPy \\*.h header files.
 
-    There are none: rustynumpy does not have NumPy's C API, so extension
-    modules cannot be compiled against it.
+    Extension modules that need to compile against NumPy may need to use this
+    function to locate the appropriate include directory.
 
-    Raises
-    ------
-    NotImplementedError
-        Always.
+    Notes
+    -----
+    When using ``setuptools``, for example in ``setup.py``::
+
+        import numpy as np
+        ...
+        Extension('extension_name', ...
+                  include_dirs=[np.get_include()])
+        ...
+
+    Note that a CLI tool ``numpy-config`` was introduced in NumPy 2.0, using
+    that is likely preferred for build systems other than ``setuptools``::
+
+        $ numpy-config --cflags
+        -I/path/to/site-packages/numpy/_core/include
+
+        # Or rely on pkg-config:
+        $ export PKG_CONFIG_PATH=$(numpy-config --pkgconfigdir)
+        $ pkg-config --cflags
+        -I/path/to/site-packages/numpy/_core/include
+
+    Examples
+    --------
+    >>> np.get_include()
+    '.../site-packages/numpy/core/include'  # may vary
 
     """
-    raise NotImplementedError(
-        "rustynumpy does not provide NumPy's C API and has no header files. "
-        "Compile extension modules against numpy instead."
-    )
+    import rustynumpy
+    if rustynumpy.show_config is None:
+        # running from numpy source directory
+        d = os.path.join(os.path.dirname(rustynumpy.__file__), '_core', 'include')
+    else:
+        # using installed numpy core headers
+        import rustynumpy._core as _core
+        d = os.path.join(os.path.dirname(_core.__file__), 'include')
+    return d
 
 
 def _get_indent(lines):

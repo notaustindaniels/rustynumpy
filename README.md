@@ -1,7 +1,17 @@
 # rustynumpy
 
-**This port is unfinished. SciPy, pandas and matplotlib do not yet work on it in
-place of NumPy.** Implementing NumPy 2.5.3's C interface in Rust is the current priority.
+**This port is unfinished.** The [build installed as `numpy`](docs/DOWNSTREAM.md#try-the-three-packages-without-a-numpy-wheel)
+runs unmodified SciPy, pandas and matplotlib wheels from PyPI.
+In [two clean installation profiles](docs/DOWNSTREAM.md#measured-compatibility)
+using CPython 3.13 on Linux x86-64, Linux Arm64 and Apple Silicon,
+all 2,100,727 test outcomes matched NumPy 2.5.3. On Apple Silicon,
+[a SciPy filter test and a matplotlib signal test](docs/DOWNSTREAM.md#other-cpython-versions)
+varied with the Python version and how pytest collected the tests.
+Both projects mark these tests as expected failures. The port
+retained every ordinary pass on all three platforms.
+
+Installing `rustynumpy` under its own name leaves the three packages
+using their existing NumPy installation.
 
 rustynumpy runs [NumPy](https://numpy.org)'s Python files on a Rust implementation
 of its compiled core. The same engine is available as a library for Rust programs.
@@ -18,18 +28,24 @@ np.linalg.svd(a @ a.T)
 ```
 
 The Python package aims to match NumPy's functions, dtypes, memory layouts, warnings
-and error messages. Before work on the C API, 48,220 of 50,396 tests that passed on
-NumPy also passed on Linux x86-64 with the port. Most of the gap concerns a private
+and error messages. In the Linux x86-64 comparison, 49,323 of 51,478 tests that
+passed on NumPy also passed here, including all 971 passing f2py cases. Most of the gap concerns a private
 module with NumPy's vector instructions.
 [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) has the numbers for each file, and
 [docs/DEVIATIONS.md](docs/DEVIATIONS.md) says what is different on purpose.
 
-Work in progress includes the following.
+### Compiled extensions
 
-* **NumPy's C API is incomplete.** Some SciPy, pandas and matplotlib examples run with
-  the port installed as `numpy` on Apple Silicon. The tables have all their entries,
-  but untested calling patterns may crash Python. See [the handoff](HANDOFF.md#c-interface-checkpoints) for current coverage.
-* **f2py**, NumPy's compiler for Fortran modules.
+[Testing compiled consumers](docs/DOWNSTREAM.md) gives per-platform
+results for SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2, including
+shared failures and changes in unexpected passes on hosted macOS.
+It also explains how to repeat the comparison with one NumPy implementation
+visible at a time. Untested native callers can still crash the interpreter.
+
+The headers are in `np.get_include()`. Builds also include Cython declarations,
+the random and math archives, and f2py. The side-by-side package installs
+`rustynumpy-config` and `rustynumpy-f2py`. Use the build named `numpy` to run
+third-party wheels that import `numpy`.
 
 NumPy's tests have been run with CPython 3.12, 3.13 and 3.14 on 64-bit Linux with x86
 processors, and with CPython 3.13 on Windows, on macOS with Apple's processors, and on Linux
@@ -117,6 +133,9 @@ packages and reports every difference, for code that you type, that was wrong on
 it makes up. `tests/differential/objects.py` compares the names, signatures and documentation
 of all public objects, and `tools/benchmark.py` the speed. `tests/memory/run.py` runs programs
 that change arrays while an operation uses them, which must not harm the memory of anybody.
+
+[Running the downstream suites](docs/DOWNSTREAM.md) explains how to compare SciPy,
+pandas and matplotlib with both implementations, down to individual test IDs.
 
 ## Licence
 

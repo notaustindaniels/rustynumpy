@@ -48,7 +48,7 @@ struct LoopSlot {
 }
 
 #[repr(C)]
-struct Context {
+pub(crate) struct Context {
     caller: Object,
     method: Object,
     descriptors: *const Object,
@@ -58,15 +58,25 @@ struct Context {
 }
 
 #[repr(C)]
-struct Aux {
+pub(crate) struct Aux {
     free: Option<unsafe extern "C" fn(*mut Aux)>,
     clone: Option<unsafe extern "C" fn(*const Aux) -> *mut Aux>,
     reserved: [Ptr; 2],
 }
 
+impl Aux {
+    pub(crate) fn new(free: unsafe extern "C" fn(*mut Self)) -> Self {
+        Self {
+            free: Some(free),
+            clone: None,
+            reserved: [null_mut(); 2],
+        }
+    }
+}
+
 type Resolver =
     unsafe extern "C" fn(Object, *const Object, *const Object, *mut Object, *mut isize) -> c_int;
-type Loop = unsafe extern "C" fn(
+pub(crate) type Loop = unsafe extern "C" fn(
     *mut Context,
     *const *mut u8,
     *const isize,
@@ -151,7 +161,7 @@ fn classes(py: Python<'_>, types: &[Object]) -> PyResult<Vec<DTypeClass>> {
     types.iter().map(|&d| metadata::class(py, d)).collect()
 }
 
-fn failed(py: Python<'_>, what: &'static str) -> PyErr {
+pub(super) fn failed(py: Python<'_>, what: &'static str) -> PyErr {
     PyErr::take(py).unwrap_or_else(|| PyTypeError::new_err(what))
 }
 
@@ -191,25 +201,45 @@ fn outputs(
         .collect()
 }
 
-fn native(method: &ArrayMethod) -> &Native {
-    method
-        .data
-        .as_ref()
-        .and_then(|d| d.downcast_ref())
-        .expect("native array method")
+fn as_native(method: &ArrayMethod) -> Option<&Native> {
+    method.data.as_ref()?.downcast_ref()
 }
 
-impl Native {
-    fn context(&self, descriptors: &Descriptors) -> Context {
-        Context {
-            caller: self.caller.as_ref().map_or(null_mut(), Py::as_ptr),
-            method: self.method.as_ptr(),
-            descriptors: descriptors.as_ptr(),
+fn native(method: &ArrayMethod) -> &Native {
+    as_native(method).expect("native array method")
+}
+
+impl Context {
+    pub(crate) fn new(caller: Object, method: Object, descriptors: *const Object) -> Self {
+        Self {
+            caller,
+            method,
+            descriptors,
             reserved: null_mut(),
             flags: 0,
             parameters: null_mut(),
         }
     }
+}
+
+impl Native {
+    fn context(&self, descriptors: &Descriptors) -> Context {
+        Context::new(
+            self.caller.as_ref().map_or(null_mut(), Py::as_ptr),
+            self.method.as_ptr(),
+            descriptors.as_ptr(),
+        )
+    }
+}
+
+/// C callbacks and capsules for a native method must see the same opaque
+/// PyArrayMethodObject. Built-ins use an equivalent handle owned by the ufunc.
+pub(crate) fn method_object(py: Python<'_>, method: &ArrayMethod) -> PyResult<Py<PyAny>> {
+    if let Some(native) = as_native(method) {
+        return Ok(native.method.clone_ref(py));
+    }
+    // SAFETY: this type is initialized together with the C API.
+    Ok(unsafe { Instance::create(&TYPE.bind(py), method.name.to_string())? }.unbind())
 }
 
 pub(super) fn resolve_with_offset(
@@ -218,7 +248,18 @@ pub(super) fn resolve_with_offset(
 ) -> Result<(Resolution, Option<isize>), Error> {
     let native = native(method);
     let Some(resolve) = native.slots.resolve else {
-        return Ok((engine::default_resolve(method, given)?, None));
+        let mut result = engine::default_resolve(method, given)?;
+        for d in &mut result.dtypes {
+            if d.num().is_user() {
+                *d = modern::canonical(d)?;
+            }
+        }
+        let offset = (method.nin == 1
+            && method.nout == 1
+            && method.casting == Casting::No
+            && method.classes[0] == method.classes[1])
+            .then_some(0);
+        return Ok((result, offset));
     };
     Python::attach(|py| -> PyResult<_> {
         let inputs = given;
@@ -267,7 +308,7 @@ fn resolve(method: &ArrayMethod, given: &[Option<DType>]) -> Result<Resolution, 
 struct Prepared {
     descriptors: Descriptors,
     func: Loop,
-    aux: *mut Aux,
+    aux: OwnedAux,
 }
 
 // SAFETY: the engine follows the registered loop flags and owns this data
@@ -275,13 +316,19 @@ struct Prepared {
 unsafe impl Send for Prepared {}
 unsafe impl Sync for Prepared {}
 
-impl Drop for Prepared {
+/// A loop getter transfers one NpyAuxData allocation on success. Drop
+/// it even if the loop is missing, or reports a Python exception.
+#[repr(transparent)]
+pub(crate) struct OwnedAux(pub(crate) *mut Aux);
+
+impl Drop for OwnedAux {
     fn drop(&mut self) {
-        // SAFETY: get_loop transfers one NpyAuxData allocation to us.
-        if !self.aux.is_null() {
+        if !self.0.is_null() {
+            // SAFETY: we own the getter's auxiliary data and call its
+            // destructor at most once, with the GIL held.
             Python::attach(|_| unsafe {
-                if let Some(free) = (*self.aux).free {
-                    free(self.aux);
+                if let Some(free) = (*self.0).free {
+                    free(self.0);
                 }
             });
         }
@@ -296,51 +343,85 @@ fn loop_flags(bits: u32) -> LoopFlags {
     flags
 }
 
+/// The getter transfers the actual function pointer and its (possibly
+/// null) auxiliary data together. A capsule exposes both to the consumer.
+pub(crate) struct StridedLoop {
+    pub func: Loop,
+    pub aux: OwnedAux,
+    pub flags: LoopFlags,
+}
+
+/// Returns None for methods that need the Rust dispatch adapter.
+///
+/// # Safety
+/// `ctx` must describe this method and the operands in `request`. Its
+/// caller, method and descriptors must stay alive through loop execution.
+pub(crate) unsafe fn native_loop(
+    py: Python<'_>,
+    method: &ArrayMethod,
+    request: &LoopRequest<'_>,
+    ctx: *mut Context,
+) -> PyResult<Option<StridedLoop>> {
+    let Some(native) = as_native(method) else {
+        return Ok(None);
+    };
+    let slots = &native.slots;
+    let mut aux = null_mut();
+    let mut flags = native.flags;
+    let func = if let Some(get) = slots.get_loop {
+        let strides: Vec<_> = request
+            .steps
+            .iter()
+            .map(|s| s.unwrap_or(isize::MAX))
+            .collect();
+        let mut func = None;
+        // SAFETY: the caller supplied the context, with one stride
+        // per operand. Both output fields start NULL.
+        let status = unsafe {
+            get(
+                ctx,
+                request.aligned.into(),
+                0,
+                strides.as_ptr(),
+                &mut func,
+                &mut aux,
+                &mut flags,
+            )
+        };
+        if status < 0 {
+            return Err(failed(py, "failed to obtain a strided loop"));
+        }
+        func
+    } else {
+        let contiguous = request
+            .steps
+            .iter()
+            .zip(request.dtypes)
+            .all(|(s, d)| *s == Some(d.itemsize() as isize));
+        match (request.aligned, contiguous) {
+            (true, true) => slots.contiguous.or(slots.strided),
+            (true, false) => slots.strided,
+            (false, true) => slots.unaligned_contiguous.or(slots.unaligned),
+            (false, false) => slots.unaligned,
+        }
+    };
+    let aux = OwnedAux(aux);
+    let func = func.ok_or_else(|| PyTypeError::new_err("missing strided loop"))?;
+    Ok(Some(StridedLoop {
+        func,
+        aux,
+        flags: loop_flags(flags),
+    }))
+}
+
 fn bind(method: &ArrayMethod, request: &LoopRequest<'_>) -> Result<BoundLoop, Error> {
-    let native = native(method);
     Python::attach(|py| -> PyResult<_> {
         let descriptors = Descriptors::new(py, request.dtypes.iter().map(Some));
-        let mut ctx = native.context(&descriptors);
-        let slots = &native.slots;
-        let mut aux = null_mut();
-        let mut flags = native.flags;
-        let func = if let Some(get) = slots.get_loop {
-            let strides: Vec<_> = request
-                .steps
-                .iter()
-                .map(|s| s.unwrap_or(isize::MAX))
-                .collect();
-            let mut func = None;
-            // SAFETY: one stride per operand. Both output fields start NULL.
-            let status = unsafe {
-                get(
-                    &mut ctx,
-                    request.aligned.into(),
-                    0,
-                    strides.as_ptr(),
-                    &mut func,
-                    &mut aux,
-                    &mut flags,
-                )
-            };
-            if status < 0 {
-                return Err(failed(py, "failed to obtain a strided loop"));
-            }
-            func
-        } else {
-            let contiguous = request
-                .steps
-                .iter()
-                .zip(request.dtypes)
-                .all(|(s, d)| *s == Some(d.itemsize() as isize));
-            match (request.aligned, contiguous) {
-                (true, true) => slots.contiguous.or(slots.strided),
-                (true, false) => slots.strided,
-                (false, true) => slots.unaligned_contiguous.or(slots.unaligned),
-                (false, false) => slots.unaligned,
-            }
-        }
-        .ok_or_else(|| PyTypeError::new_err("missing strided loop"))?;
+        let mut ctx = native(method).context(&descriptors);
+        // SAFETY: the bound method owns its caller and method, and
+        // Prepared keeps the descriptor references for the entire call.
+        let StridedLoop { func, aux, flags } =
+            unsafe { native_loop(py, method, request, &mut ctx)? }.expect("native array method");
         Ok(BoundLoop {
             func: LoopFn::Strided(run),
             data: Some(Arc::new(Prepared {
@@ -348,7 +429,7 @@ fn bind(method: &ArrayMethod, request: &LoopRequest<'_>) -> Result<BoundLoop, Er
                 func,
                 aux,
             })),
-            flags: loop_flags(flags),
+            flags,
         })
     })
     .map_err(foreign)
@@ -372,7 +453,7 @@ unsafe fn run(
             args.as_ptr(),
             dims.as_ptr(),
             steps.as_ptr(),
-            data.aux,
+            data.aux.0,
         )
     };
     if status < 0 {
@@ -381,6 +462,38 @@ unsafe fn run(
         }));
     }
     Ok(())
+}
+
+// The C ABI carries the axis length in steps[3] for negative indices,
+// while the Rust kernels take that value in dims[1].
+unsafe fn run_indexed(
+    ctx: &LoopCtx<'_>,
+    args: &[*mut u8],
+    dims: &[isize],
+    steps: &[isize],
+) -> Result<(), Error> {
+    let method = native(ctx.method);
+    let call = method.slots.indexed.expect("registered indexed loop");
+    let strides = [steps[0], steps[1], steps[2], dims[1]];
+    Python::attach(|py| {
+        let descriptors = Descriptors::new(py, ctx.dtypes.iter().map(Some));
+        let mut context = method.context(&descriptors);
+        // SAFETY: checked intp index buffer, the original strided target,
+        // optional broadcast operand and their descriptors all stay live.
+        let rc = unsafe {
+            call(
+                &mut context,
+                args.as_ptr(),
+                dims.as_ptr(),
+                strides.as_ptr(),
+                null_mut(),
+            )
+        };
+        if rc < 0 {
+            return Err(foreign(failed(py, "indexed loop failed")));
+        }
+        Ok(())
+    })
 }
 
 unsafe fn initial(
@@ -491,6 +604,9 @@ pub(super) unsafe fn parse(
     method.bind = bind;
     if slots.initial.is_some() {
         method.initial = initial;
+    }
+    if slots.indexed.is_some() {
+        method.indexed = Some(LoopFn::Strided(run_indexed));
     }
     method.data = Some(Arc::new(Native {
         caller: caller.cloned().map(Bound::unbind),

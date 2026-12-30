@@ -1,0 +1,4 @@
+# Additional backend tests. The Linux job also installs vector converters.
+-c ../requirements.txt
+tornado==6.6.2
+cairocffi==1.7.1 ; sys_platform == "linux"

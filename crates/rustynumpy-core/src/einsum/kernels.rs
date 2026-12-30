@@ -35,9 +35,11 @@ pub(super) fn find(num: TypeNum, strides: &[isize]) -> Option<Kernel> {
         Long | ULong | LongLong | ULongLong => real::<u64>(nop, strides),
         Half => real::<f16>(nop, strides),
         Float => real::<f32>(nop, strides),
-        Double | LongDouble => real::<f64>(nop, strides),
+        LongDouble => real::<rnp_math::LongDouble>(nop, strides),
+        Double => real::<f64>(nop, strides),
         CFloat => complex::<c64>(nop, strides),
-        CDouble | CLongDouble => complex::<c128>(nop, strides),
+        CLongDouble => complex::<rnp_math::CLongDouble>(nop, strides),
+        CDouble => complex::<c128>(nop, strides),
         Object => objects,
         String | Unicode | Void | Datetime | Timedelta | VString | User(_) => return None,
     })
@@ -256,7 +258,7 @@ macro_rules! complex {
     ($($T:ty, $re:ty;)*) => { $(
         impl Term for $T {
             type Sum = ComplexSum<$re>;
-            const ZERO: Self::Sum = ComplexSum { re: 0.0, im: 0.0 };
+            const ZERO: Self::Sum = ComplexSum { re: <$re as rnp_math::Float>::ZERO, im: <$re as rnp_math::Float>::ZERO };
 
             #[inline(always)]
             fn widen(self) -> Self::Sum {
@@ -301,6 +303,17 @@ struct ComplexSum<T> {
 complex! {
     c64, f32;
     c128, f64;
+}
+
+rnp_math::extended_only! {
+    complex! { rnp_math::CLongDouble, rnp_math::LongDouble; }
+
+    impl Term for rnp_math::LongDouble {
+        type Sum=Self;
+        const ZERO:Self=<Self as rnp_math::Float>::ZERO;
+        fn widen(self)->Self {self}
+        fn narrow(sum:Self)->Self {sum}
+    }
 }
 
 /// An element of dtype bool. Any other byte than 0 is true.

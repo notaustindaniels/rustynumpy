@@ -5,10 +5,13 @@
 //! the operands, and for reductions on the order in which they combine the elements. Both
 //! differ between instruction sets, and are as in NumPy's binaries for x86-64.
 
-use super::drive::{Column, broadcast_value, independent, is_reduction, zip};
-use super::isa::Body;
+use super::drive::{
+    Column, broadcast_value, independent, is_reduction, quiet, reducing, zip, zip_in_order,
+};
+use super::isa::{Body, plain};
 use super::vector::{self, has_vector_strides, per_vector};
 use crate::math::{Float, fpstatus, real};
+use crate::ufunc::LoopFn;
 use std::hint::black_box;
 use std::marker::PhantomData;
 
@@ -46,25 +49,66 @@ impl<T: Float, const MAX: bool, const IGNORE_NAN: bool> Body for Extremum<T, MAX
 
 /// The function for two numbers.
 ///
-/// This is what the instructions `maxps` and `minps` compute, followed by one selection:
-/// equal values, such as zeros of different sign, give `b`.
+/// For x86 this is what `maxps` and `minps` compute, followed by one selection.
+/// For Arm, FMAX and FMIN order negative zero before positive zero.
 #[inline(always)]
 fn extremum<T: Float, const MAX: bool, const IGNORE_NAN: bool>(a: T, b: T) -> T {
+    if cfg!(target_arch = "aarch64") && a == b {
+        return if MAX != a.is_sign_negative() { a } else { b };
+    }
     let greater = if MAX { a > b } else { a < b };
     let unordered = if IGNORE_NAN { b.is_nan() } else { a.is_nan() };
     if greater || unordered { a } else { b }
 }
 
+/// NumPy's non-vectorized long double loops use the same eight independent
+/// accumulators for contiguous as well as strided reductions.
+pub(super) fn extended<const MAX: bool, const IGNORE_NAN: bool>() -> LoopFn {
+    use rnp_math::LongDouble as L;
+    plain(quiet(reducing(
+        zip_in_order(single_extremum::<L, MAX, IGNORE_NAN>),
+        reduce_strided::<L, MAX, IGNORE_NAN>,
+    )))
+}
+
 /// The function for two numbers that NumPy does not put into vectors. It has the C
 /// functions for them, which do not ignore signalling NaNs.
 #[inline(always)]
-fn single_extremum<T: Float, const MAX: bool, const IGNORE_NAN: bool>(a: T, b: T) -> T {
+pub(super) fn single_extremum<T: Float, const MAX: bool, const IGNORE_NAN: bool>(a: T, b: T) -> T {
+    if size_of::<T>() > 8 {
+        // scalar_max_l and scalar_min_l keep the left operand for ties.
+        // For the NaN-ignoring operations the platform's fmaxl and fminl
+        // decide which signed zero survives.
+        if IGNORE_NAN {
+            return if MAX { a.max(b) } else { a.min(b) };
+        }
+        let keep = if MAX { a >= b } else { a <= b };
+        return if keep || a.is_nan() { a } else { b };
+    }
+    if cfg!(target_arch = "aarch64") {
+        if let Some(nan) = quiet_signal(a, b) {
+            return nan;
+        }
+        return extremum::<T, MAX, IGNORE_NAN>(a, b);
+    }
     match (MAX, IGNORE_NAN) {
         (true, false) => real::maximum(a, b),
         (false, false) => real::minimum(a, b),
         (true, true) => real::fmax(a, b),
         (false, true) => real::fmin(a, b),
     }
+}
+
+/// Quiet a signalling NaN in either input without losing its sign or payload.
+#[inline(always)]
+pub(super) fn quiet_signal<T: Float>(a: T, b: T) -> Option<T> {
+    let quiet = 1_u128 << (T::SIGNIFICAND_BITS - 1);
+    for x in [a, b] {
+        if x.is_nan() && x.raw_bits() & quiet == 0 {
+            return Some(T::from_raw_bits(x.raw_bits() | quiet));
+        }
+    }
+    None
 }
 
 /// [`extremum`] of the elements of two vectors.
@@ -382,7 +426,9 @@ fn reduce_strided<T: Float, const MAX: bool, const IGNORE_NAN: bool>(
     for i in (8..whole).step_by(8) {
         for k in 0..8 {
             let x = items.get(i + k);
-            // See `exchanged`.
+            // The x86 compiler also reverses the operands in the
+            // eight independent fmaxl/fminl accumulators. The merge
+            // and the scalar tail below keep their original order.
             m[k] = if IGNORE_NAN && cfg!(target_arch = "x86_64") {
                 op(x, m[k])
             } else {

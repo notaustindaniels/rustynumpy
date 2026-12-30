@@ -157,6 +157,21 @@ complexes! {
     c128: f64;
 }
 
+rnp_math::extended_only! {
+    use rnp_math::{LongDouble as L, Float};
+
+    floats! {
+        L: |x| {
+            // Only range, finiteness and zero tests use the narrowed
+            // value. The actual round-trip uses both original operands.
+            if x.is_finite() && x != L::ZERO {
+                fpstatus::suppress(|| x.abs().to_f64().clamp(f64::MIN_POSITIVE,f64::MAX))
+            } else {x.to_f64()}
+        }, |a,b| a == b, quiet 1 << (L::FRACTION_BITS-1);
+    }
+    complexes! { rnp_math::CLongDouble: L; }
+}
+
 /// Whether a type keeps infinities and NaNs, according to NumPy.
 fn has_nonfinite(num: TypeNum) -> bool {
     matches!(
@@ -332,7 +347,11 @@ mod tests {
         assert!(cast::<_, f32>(f64::NAN, TypeNum::Float).unwrap().is_nan());
         check(-0.0f64, TypeNum::Int, 0i32);
         check(c128 { re: 1.0, im: 0.0 }, TypeNum::Double, 1.0f64);
-        check(2.5f64, TypeNum::LongDouble, 2.5f64);
+        check(
+            2.5f64,
+            TypeNum::LongDouble,
+            <rnp_math::LongDouble as rnp_math::Float>::from_f64(2.5),
+        );
         check(7i32, TypeNum::Bool, 1u8);
         check(Bool(1), TypeNum::Byte, 1i8);
         // Whatever its bytes are.
@@ -347,14 +366,17 @@ mod tests {
             (LongDouble, Double),
             (CLongDouble, LongDouble),
         ] {
-            let value = |re| c128 { re, im: 0.0 };
+            let value = |re| rnp_math::CLongDouble {
+                re: <rnp_math::LongDouble as rnp_math::Float>::from_f64(re),
+                im: Default::default(),
+            };
             for number in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
                 assert!(
-                    cast_from::<_, f64>(from, value(number), to).is_err(),
+                    cast_from::<_, rnp_math::LongDouble>(from, value(number), to).is_err(),
                     "{from:?}"
                 );
             }
-            assert!(cast_from::<_, f64>(from, value(1.5), to).is_ok());
+            assert!(cast_from::<_, rnp_math::LongDouble>(from, value(1.5), to).is_ok());
         }
     }
 
@@ -414,7 +436,7 @@ mod tests {
     fn values_that_change() {
         fn check<S: Element>(value: S, to: TypeNum, names: &str) {
             // Large enough for all numbers.
-            let error = cast::<S, c128>(value, to).unwrap_err();
+            let error = cast::<S, rnp_math::CLongDouble>(value, to).unwrap_err();
             assert_eq!(
                 error.message(),
                 format!("could not cast 'same_value' {names}")

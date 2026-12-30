@@ -18,6 +18,9 @@ pub const MAX_INLINE: usize = ITEMSIZE - 1;
 const TAG: usize = ITEMSIZE - 1;
 const TAG_MISSING: u8 = 0x80;
 const TAG_HEAP: u8 = 0x40;
+// NpyString_pack accepts arbitrary bytes. Only invalid strings carry a
+// second representation, so ordinary strings keep their layout and cost.
+const TAG_INVALID: u8 = TAG_HEAP | 0x20;
 /// Where the tag is in the second word.
 const TAG_SHIFT: u32 = 56;
 /// The largest length that leaves room for the tag, far beyond any address
@@ -102,11 +105,14 @@ impl VString {
             write(bytes.as_mut_ptr());
             return Ok(VString::inline(u128::from_le_bytes(bytes), len));
         }
+        // Reject a length that would occupy the tag byte before asking
+        // the system allocator for an unrepresentable amount of memory.
+        if len as u64 > MAX_LEN {
+            return Err(out_of_memory());
+        }
         // SAFETY: malloc has no preconditions.
         let ptr = unsafe { libc::malloc(len) } as *mut u8;
-        if ptr.is_null() || len as u64 > MAX_LEN {
-            // SAFETY: a fresh allocation or null.
-            unsafe { libc::free(ptr.cast()) };
+        if ptr.is_null() {
             return Err(out_of_memory());
         }
         write(ptr);
@@ -128,6 +134,56 @@ impl VString {
     pub fn new(text: &str) -> Result<VString> {
         // SAFETY: valid UTF-8.
         unsafe { VString::from_utf8_unchecked(text.as_bytes()) }
+    }
+
+    /// Pack the bytes passed by a native consumer. Keep invalid UTF-8
+    /// verbatim for the C interface, Python decoding and byte comparisons.
+    /// The first string in the same allocation is a valid UTF-8 view for
+    /// kernels that walk characters. Never construct a Rust str from the
+    /// unchecked bytes. A single free releases both representations.
+    pub fn pack(bytes: &[u8]) -> Result<VString> {
+        if bytes.len() as u64 > MAX_LEN {
+            return Err(out_of_memory());
+        }
+        if let Ok(text) = std::str::from_utf8(bytes) {
+            return VString::new(text);
+        }
+        let safe = String::from_utf8_lossy(bytes);
+        // The largest possible total is four times MAX_LEN plus a word.
+        let prefix = safe.len();
+        if prefix as u64 > MAX_LEN {
+            return Err(out_of_memory());
+        }
+        let total = prefix + size_of::<usize>() + bytes.len();
+        // SAFETY: both copies and the unaligned size fit the allocation.
+        unsafe {
+            let ptr = libc::malloc(total).cast::<u8>();
+            if ptr.is_null() {
+                return Err(out_of_memory());
+            }
+            std::ptr::copy_nonoverlapping(safe.as_ptr(), ptr, prefix);
+            let count = ptr.add(prefix).cast::<usize>();
+            count.write_unaligned(bytes.len());
+            std::ptr::copy_nonoverlapping(
+                bytes.as_ptr(),
+                count.wrapping_add(1).cast(),
+                bytes.len(),
+            );
+            Ok(VString::from_words(
+                ptr as usize as u64,
+                prefix as u64 | u64::from(TAG_INVALID) << TAG_SHIFT,
+            ))
+        }
+    }
+
+    /// Exact bytes of an element, including ill-formed input from a C extension.
+    ///
+    /// # Safety
+    /// As for [`Self::as_bytes`].
+    pub unsafe fn packed_bytes(&self) -> Option<&[u8]> {
+        // SAFETY: the value owns a single allocation in the format above,
+        // or has the usual inline/heap representation.
+        unsafe { packed(self.0.as_ptr().cast()) }
     }
 
     /// Like [`new`](Self::new), for bytes.
@@ -245,6 +301,62 @@ pub unsafe fn text<'a>(item: *const u8) -> Option<&'a [u8]> {
     }
 }
 
+/// Bytes stored by NpyString_pack, including malformed input.
+///
+/// # Safety
+/// As for [`text`].
+#[inline]
+pub unsafe fn packed<'a>(item: *const u8) -> Option<&'a [u8]> {
+    // SAFETY: TAG_INVALID is used only for the double representation in pack.
+    unsafe {
+        if *item.add(TAG) == TAG_INVALID {
+            let (ptr, offset) = load(item).heap()?;
+            let count = ptr.add(offset).cast::<usize>();
+            return Some(std::slice::from_raw_parts(
+                count.wrapping_add(1).cast(),
+                count.read_unaligned(),
+            ));
+        }
+        text(item)
+    }
+}
+
+/// As [`text`], but report a UnicodeDecodeError on malformed input.
+///
+/// # Safety
+/// As for [`text`].
+#[inline]
+pub(crate) unsafe fn decoded<'a>(item: *const u8) -> Result<Option<&'a [u8]>> {
+    // SAFETY: the caller keeps the packed string alive.
+    unsafe {
+        if *item.add(TAG) == TAG_INVALID {
+            return Err(decode_error(
+                packed(item).expect("invalid string is not missing"),
+            ));
+        }
+        Ok(text(item))
+    }
+}
+
+#[cold]
+fn decode_error(bytes: &[u8]) -> Error {
+    let err = std::str::from_utf8(bytes).expect_err("only invalid strings have this tag");
+    let start = err.valid_up_to();
+    let reason = if err.error_len().is_none() {
+        "unexpected end of data"
+    } else if (0xc2..=0xf4).contains(&bytes[start]) {
+        "invalid continuation byte"
+    } else {
+        "invalid start byte"
+    };
+    Error::unicode_decode(crate::error::UnicodeDecodeError {
+        encoding: "utf-8",
+        object: bytes.into(),
+        range: start..err.error_len().map_or(bytes.len(), |len| start + len),
+        reason,
+    })
+}
+
 /// Borrows the string at `item`; `None` if it is missing.
 ///
 /// # Safety
@@ -314,6 +426,9 @@ pub unsafe fn duplicate(item: *const u8) -> Result<VString> {
     // SAFETY: guaranteed by the caller.
     unsafe {
         let original = load(item);
+        if original.tag() == TAG_INVALID {
+            return VString::pack(packed(item).expect("invalid string is not missing"));
+        }
         match original.heap() {
             Some((ptr, len)) => VString::from_utf8_unchecked(std::slice::from_raw_parts(ptr, len)),
             None => Ok(original),
@@ -362,7 +477,7 @@ pub(crate) unsafe fn compare_present(a: &VString, b: &VString) -> Ordering {
         return a.bits().swap_bytes().cmp(&b.bits().swap_bytes());
     }
     // SAFETY: guaranteed by the caller.
-    unsafe { a.as_bytes().cmp(&b.as_bytes()) }
+    unsafe { a.packed_bytes().cmp(&b.packed_bytes()) }
 }
 
 /// Whether two elements that are not missing hold the same string.
@@ -376,7 +491,7 @@ pub(crate) unsafe fn equal_present(a: &VString, b: &VString) -> bool {
         return a.0 == b.0;
     }
     // SAFETY: guaranteed by the caller.
-    unsafe { a.as_bytes() == b.as_bytes() }
+    unsafe { a.packed_bytes() == b.packed_bytes() }
 }
 
 /// Which element sorts first (`_compare` in `stringdtype/dtype.c`): strings in
@@ -475,12 +590,31 @@ unsafe fn arg_extremum(
 /// `item` must be a valid element.
 pub unsafe fn hash<H: Hasher>(item: *const u8, state: &mut H) {
     // SAFETY: guaranteed by the caller.
-    unsafe { text(item) }.hash(state);
+    unsafe { packed(item) }.hash(state);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn packed_bytes_survive_copy_and_decode_errors() {
+        for raw in [&b"ab\xffdef"[..], b"\xe0\xa0", &[0x80; 80], b"\xc3a"] {
+            let mut original = VString::pack(raw).unwrap();
+            let src = std::ptr::from_mut(&mut original).cast();
+            // SAFETY: each allocation is released exactly once, after use.
+            unsafe {
+                assert_eq!(packed(src), Some(raw));
+                assert!(std::str::from_utf8(text(src).unwrap()).is_ok());
+                let mut copy = duplicate(src).unwrap();
+                clear(src);
+                let dst = std::ptr::from_mut(&mut copy).cast();
+                assert_eq!(packed(dst), Some(raw));
+                assert!(decoded(dst).is_err());
+                clear(dst);
+            }
+        }
+    }
 
     /// Owns some elements.
     pub struct Items(Vec<VString>);

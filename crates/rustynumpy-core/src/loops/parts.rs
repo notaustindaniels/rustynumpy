@@ -11,15 +11,25 @@ use smallvec::smallvec;
 
 /// Adds the methods of `real` or `imag`, if the ufunc is one of them.
 pub(super) fn register(ufunc: &mut Ufunc) {
-    let (single, double, object) = match &*ufunc.name {
-        "real" => (real::<u32>(), real::<u64>(), object::real()),
-        "imag" => (imag::<u32>(), imag::<u64>(), object::imag()),
+    let (single, double, long, object) = match &*ufunc.name {
+        "real" => (
+            real::<u32>(),
+            real::<u64>(),
+            real::<rnp_math::LongDouble>(),
+            object::real(),
+        ),
+        "imag" => (
+            imag::<u32>(),
+            imag::<u64>(),
+            imag::<rnp_math::LongDouble>(),
+            object::imag(),
+        ),
         _ => return,
     };
     for (complex, real, func) in [
         (TypeNum::CFloat, TypeNum::Float, single),
         (TypeNum::CDouble, TypeNum::Double, double),
-        (TypeNum::CLongDouble, TypeNum::LongDouble, double),
+        (TypeNum::CLongDouble, TypeNum::LongDouble, long),
     ] {
         let (name, flags) = ("generic_real_imag_loop", LoopFlags::NO_FP_ERRORS);
         let method = ArrayMethod::simple(name, 1, &[complex, real], func, flags);

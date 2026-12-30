@@ -21,6 +21,7 @@ pub(crate) fn view_mut<T: Element>(values: &mut [T], shape: &[isize]) -> RawArra
 /// The same memory as elements of another type.
 pub(crate) fn with_type(array: &RawArray, dtype: &str) -> RawArray {
     let dtype: DType = dtype.parse().unwrap();
+    assert_eq!(dtype.itemsize(), array.itemsize());
     RawArray::contiguous(array.data, &array.shape, dtype, array.is_writeable())
 }
 

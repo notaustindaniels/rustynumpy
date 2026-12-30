@@ -9,6 +9,10 @@ on:
         type: choice
         options: [all, macos-latest, windows-latest, ubuntu-24.04-arm]
         default: all
+      previous_port:
+        description: Check every pre-C-API NumPy pass on the same machine
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -28,7 +32,7 @@ jobs:
       matrix:
         system: ${{ fromJSON(inputs.system == 'all' && '["macos-latest", "windows-latest", "ubuntu-24.04-arm"]' || format('["{0}"]', inputs.system)) }}
     runs-on: ${{ matrix.system }}
-    timeout-minutes: 60
+    timeout-minutes: 100
     defaults:
       run:
         shell: bash
@@ -49,12 +53,51 @@ jobs:
       - name: NumPy's tests
         if: ${{ !cancelled() }}
         run: |
-          pip install pytest hypothesis certifi
+          # The unmodified Meson projects compile against the reference
+          # headers. The test process loads rustynumpy via numpy_alias.
+          pip install pytest hypothesis certifi meson ninja cython numpy==2.5.3
           # Windows ends lines with another character in addition.
-          export SSL_CERT_FILE=$(python -m certifi | tr -d '\r')
+          SSL_CERT_FILE=$(python -m certifi | tr -d '\r')
+          export SSL_CERT_FILE
           package=$(python -P -c "import os, rustynumpy; print(os.path.dirname(rustynumpy.__file__))" | tr -d '\r')
           python tools/numpy_tests.py prepare --directory "$package"
           python tools/numpy_tests.py run --directory "$package" || { python tools/numpy_tests.py compare; exit 1; }
+      - name: Record the NumPy wheel on this runner
+        if: ${{ !cancelled() && inputs.previous_port }}
+        run: |
+          SSL_CERT_FILE=$(python -m certifi | tr -d '\r')
+          export SSL_CERT_FILE
+          python tools/numpy_tests.py baseline --output build/reference.json.xz
+      - name: Rebuild the previous port on this runner
+        if: ${{ !cancelled() && inputs.previous_port }}
+        run: |
+          previous=d63aedcd1a6ef4fb84d4c7f681107a1e0852c597
+          git fetch --no-tags --depth=1 origin "$previous"
+          mkdir -p build/previous
+          git archive "$previous" | tar -xf - -C build/previous
+          cd build/previous
+          python -m pip wheel . --wheel-dir dist
+          # Keep generated tests and Python files from the two builds separate.
+          python -m pip uninstall -y rustynumpy
+          python -m pip install --target ../previous-site --no-index --find-links dist rustynumpy
+          SSL_CERT_FILE=$(python -m certifi | tr -d '\r')
+          export SSL_CERT_FILE
+          package=$(python -P -c "from pathlib import Path; print(Path('../previous-site/rustynumpy').resolve())" | tr -d '\r')
+          python tools/numpy_tests.py prepare --directory "$package"
+          python ../../tools/compare_ports.py measure "$package"
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && inputs.previous_port }}
+        with:
+          name: outcomes-${{ matrix.system }}
+          path: |
+            build/numpy-tests.json
+            build/reference.json.xz
+            build/previous/build/numpy-tests.json
+          if-no-files-found: error
+      - name: Report every changed PASS and XPASS against both previous port and host wheel
+        if: ${{ !cancelled() && inputs.previous_port }}
+        run: |
+          python tools/compare_ports.py compare build/previous/build/numpy-tests.json build/numpy-tests.json build/reference.json.xz
 
   other-pythons:
     name: Python ${{ matrix.python }}

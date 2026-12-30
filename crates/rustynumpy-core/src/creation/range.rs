@@ -141,7 +141,7 @@ macro_rules! number {
             fn sequence(first: $float, second: $float) -> impl Fn(usize) -> $float {
                 let step = second - first;
                 // Converting signed integers is faster.
-                move |i| first + i as isize as $float * step
+                move |i| first + <$float as rnp_math::Float>::from_i64(i as i64) * step
             }
         }
 
@@ -158,6 +158,7 @@ macro_rules! number {
 
 number!(integers i8 u8 i16 u16 i32 u32 i64 u64);
 number!(floats f32 f64);
+rnp_math::extended_only! { number!(floats rnp_math::LongDouble); }
 
 impl Number for f16 {
     #[inline(always)]

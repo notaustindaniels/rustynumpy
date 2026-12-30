@@ -109,7 +109,10 @@ pub fn prepare_kth(kth: &[isize], len: usize) -> Result<Vec<usize>, KthOutOfBoun
 /// `inexact<type>()`: whether selecting the last element takes the shortcut that
 /// looks for the maximum. `npy_half` is an integer type in C and does not.
 pub(crate) const fn inexact(kind: Kind) -> bool {
-    matches!(kind, Kind::F32 | Kind::F64 | Kind::C64 | Kind::C128)
+    matches!(
+        kind,
+        Kind::F32 | Kind::F64 | Kind::C64 | Kind::C128 | Kind::Extended | Kind::ComplexExtended
+    )
 }
 
 /// Sequences whose comparison cannot fail, addressed with signed positions as in

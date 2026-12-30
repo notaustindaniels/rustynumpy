@@ -100,6 +100,10 @@ jobs:
         run: |
           python -m pip install --no-index --no-deps source/dist/*.whl
           python -I tools/check_install.py "$VERSION"
+      - name: Compile C and C++ consumers using the installed public headers
+        run: |
+          python -m pip install --only-binary=:all: setuptools
+          python -I tests/capi/wheel_headers.py rustynumpy
       - name: Compare the installed wheel with NumPy on the reference platform
         if: matrix.runner == 'ubuntu-24.04' && matrix.python.abi == 'cp313'
         run: |

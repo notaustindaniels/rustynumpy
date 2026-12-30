@@ -84,7 +84,14 @@ mod imp {
 
     #[inline]
     pub fn get() -> FpFlags {
-        let csr = read();
+        let mut csr = read();
+        if crate::NATIVE_EXTENDED {
+            let status: u16;
+            // SAFETY: the x87 status word uses the same flag positions as
+            // MXCSR. The instruction writes only the AX register.
+            unsafe { asm!("fnstsw ax",out("ax") status,options(nostack,preserves_flags)) };
+            csr |= u32::from(status);
+        }
         FpFlags(
             ((csr & ZE != 0) as u32)
                 | ((csr & OE != 0) as u32) << 1
@@ -98,6 +105,11 @@ mod imp {
         let csr = read();
         if csr & STATUS != 0 {
             write(csr & !STATUS);
+        }
+        if crate::NATIVE_EXTENDED {
+            // SAFETY: clear x87 exception status without changing its
+            // precision, rounding mode, registers or exception masks.
+            unsafe { asm!("fnclex", options(nostack, preserves_flags)) };
         }
     }
 

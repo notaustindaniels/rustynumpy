@@ -281,6 +281,12 @@ def reason(report):
 
 
 def abbreviate(text):
+    # Compiler invocations can fill the whole message before its first
+    # diagnostic. Keep the actual linker errors in the per-test outcome.
+    if len(text) > MESSAGE_LENGTH:
+        errors = re.findall(r"error LNK(?:2001|2019): [^\n\r]+", text)
+        if errors:
+            text = " ".join(dict.fromkeys(errors)) + " " + text
     text = " ".join(text.split())
     return text if len(text) <= MESSAGE_LENGTH else text[:MESSAGE_LENGTH] + "..."
 

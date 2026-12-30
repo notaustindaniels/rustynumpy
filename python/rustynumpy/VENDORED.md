@@ -2,8 +2,12 @@
 
 NumPy consists of a core in C and a much larger part in Python. rustynumpy
 replaces the core and uses the Python part as it is: this directory contains the
-Python files of [NumPy 2.5.3](https://files.pythonhosted.org/packages/source/n/numpy/numpy-2.5.3.tar.gz),
-in which the package has been renamed from `numpy` to `rustynumpy`.
+Python files of [NumPy 2.5.3](https://files.pythonhosted.org/packages/source/n/numpy/numpy-2.5.3.tar.gz) under the name `rustynumpy`.
+It also contains public headers, Cython declarations and the f2py template
+and glue for building third-party modules. The NumPy generators produce
+the two public API headers. The Rust extension supplies the tables that
+those headers access. The configuration header follows the target ABI
+selected by the compiler. Include paths retain the `numpy/` prefix.
 
 They are generated, so do not edit them. To change something, change the list
 `CHANGES` in `tools/vendor_numpy.py` and run
@@ -32,8 +36,7 @@ Comments, the prose of docstrings, URLs and environment variables such as
 
 - `__version__` is the version of NumPy that this package behaves like. Its own version is `__rustynumpy_version__`. (`version.py`, `version.pyi`, `__init__.py`, `__init__.pyi`)
 - `help(rustynumpy)` says what the package is. (`__init__.py`)
-- There is no C API, so `get_include` has nothing to return. (`lib/_utils_impl.py`)
-- `f2py` and the PyInstaller hook are left out, see below. (`__init__.py`, `__init__.pyi`, `matlib.pyi`)
+- The PyInstaller hook is left out, see below. (`__init__.py`)
 - `show_config` describes the build of the extension module. NumPy's build fills in a template instead. (`__config__.py`, `__config__.pyi`)
 - NumPy gives advice about its installation when its extension modules cannot be imported. Here `_native` says what is wrong. (`_core/__init__.py`)
 - `load` can read the object arrays in files written by NumPy, which refer to the package `numpy`. (`lib/_format_impl.py`, `lib/_npyio_impl.py`)
@@ -47,16 +50,12 @@ that name of `rustynumpy._rust` in its place:
 
 ## Left out
 
-- `f2py/`: generates extension modules that use NumPy's C API, which does not exist here
-- `_configtool.py`: implements `numpy-config`, which locates the headers of the C API
 - `_core/cversions.py`: computes the version of the C API
-- `_core/include/`: the headers of the C API
 - `_pyinstaller/`: a PyInstaller hook that collects NumPy's extension modules
 - `_build_utils/`: part of NumPy's build
 - `_core/code_generators/`: part of NumPy's build, generates C only
 - `_core/src/`: the C and C++ implementation, replaced by Rust
 - `linalg/lapack_lite/`: part of NumPy's build, translates LAPACK to C
-- `random/_examples/`: examples that use the C API
 
 ## Files that are not from NumPy
 

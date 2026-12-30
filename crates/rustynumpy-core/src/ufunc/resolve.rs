@@ -51,6 +51,11 @@ pub struct Resolved<'a> {
 }
 
 impl<'a> Resolved<'a> {
+    /// The method selected during resolution, before a strided loop is bound.
+    pub fn method(&self) -> &'a ArrayMethod {
+        self.method
+    }
+
     pub fn dtypes(&self) -> &[DType] {
         &self.dtypes
     }

@@ -12,7 +12,7 @@ use rnp_math::{Complex, Float};
 /// A multiple of the first column of `(H - s1 * I) * (H - s2 * I)` for the diagonal
 /// block of order `N`, 2 or 3, that starts at row `k` (`xLAQR1`). For real matrices, the
 /// shifts must be real or a conjugate pair.
-fn laqr1<T: Scalar, const N: usize>(
+pub(crate) fn laqr1<T: Scalar, const N: usize>(
     h: Mat<'_, T>,
     k: usize,
     s1: Complex<T::Real>,
@@ -378,7 +378,7 @@ fn deflate<T: Scalar>(h: Mat<'_, T>, k: isize, top: isize, bottom: isize, small:
 /// If `accumulate` is set, the reflections are collected in a matrix by which everything
 /// away from the diagonal is multiplied. There must be an even number of shifts, in
 /// pairs of real or of conjugate ones if the matrix is real.
-pub(super) fn laqr5<T: Scalar>(
+pub(crate) fn laqr5<T: Scalar>(
     want_t: bool,
     accumulate: bool,
     h: Mat<'_, T>,

@@ -20,11 +20,17 @@ print(centered.T @ centered)
 
 ## Compatibility
 
-The C interface is under development. NumPy itself is optional. Extensions compiled
-against NumPy's C API, including those in SciPy, pandas and Matplotlib, cannot
-use rustynumpy as a drop-in replacement. For supported data types you can
-exchange data through the buffer protocol, the array interface or DLPack.
-The package omits f2py and uses double precision for `longdouble`.
+NumPy itself is optional. This package installs under the name `rustynumpy`.
+A prebuilt extension that imports `numpy` needs the separate
+[compatibility build](https://github.com/notaustindaniels/rustynumpy/blob/main/docs/DOWNSTREAM.md).
+The unmodified SciPy 1.18.1, pandas 3.1.2 and matplotlib 3.11.2 wheels
+matched the NumPy 2.5.3 test outcomes on Apple Silicon and Linux. Other
+uses of the C API may still be incompatible.
+
+To build consumers of the side-by-side package, use `np.get_include()` or
+`rustynumpy-config --cflags`. It includes Cython declarations and static math
+and random libraries. Run `python -m rustynumpy.f2py` or `rustynumpy-f2py` to
+wrap Fortran code. The `longdouble` dtype follows the platform C ABI.
 On Arm64, some products round differently from NumPy. Operations on
 signaling NaNs or complex infinities can also give different results.
 

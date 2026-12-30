@@ -61,8 +61,12 @@ plus the weak classes of Python's `int`, `float` and `complex` (NEP 50).
 `match_numeric!(num, T => expr, _ => other)` instantiates generic code for a type
 number. Element types implement `Element`.
 
-`longdouble` and `clongdouble` are stored as `f64` and `c128`, as NumPy itself does
-on Windows and on Arm Macs. They remain distinct types.
+`rnp_math::LongDouble` follows the platform C ABI. On x86-64 SysV the ten
+significant bytes of an x87 value occupy a 16-byte slot. On Linux Arm64
+the same slot holds an IEEE binary128 value. Windows and Apple Silicon use
+`f64`. An element of `clongdouble` is a pair of those values. The type
+numbers remain distinct on all platforms. Arithmetic, narrowing and calls
+to the platform math library live in `rnp-math/src/extended`.
 
 ### Elements that own something
 

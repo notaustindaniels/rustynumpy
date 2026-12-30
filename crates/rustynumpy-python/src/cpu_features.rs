@@ -86,8 +86,13 @@ const BASELINE: &[&str] = if cfg!(all(
     target_feature = "cmpxchg16b",
 )) {
     &["X86_V2"]
+} else if cfg!(all(target_arch = "x86_64", target_feature = "sse2")) {
+    // Ordinary Rust x86-64 builds can use SSE and SSE2 even in scalar code.
+    // These instructions cannot be switched off by a dispatch mask.
+    &["SSE", "SSE2"]
+} else if cfg!(all(target_arch = "aarch64", target_feature = "neon")) {
+    &["NEON", "NEON_FP16", "NEON_VFPV4", "ASIMD"]
 } else {
-    // Rust's x86-64 target only promises SSE2.
     &[]
 };
 

@@ -17,8 +17,10 @@ import hashlib
 import os
 import re
 import signal
+import subprocess
 import sys
 import tarfile
+import tempfile
 import textwrap
 import tomllib
 import urllib.request
@@ -77,17 +79,12 @@ load(__name__)
 
 # What is left out of NumPy, and why. A name ending in a slash is a directory.
 EXCLUDED = {
-    "f2py/": "generates extension modules that use NumPy's C API, which does not exist here",
-    "_configtool.py": "implements `numpy-config`, which locates the headers of the C API",
-    "_configtool.pyi": "",
     "_core/cversions.py": "computes the version of the C API",
-    "_core/include/": "the headers of the C API",
     "_pyinstaller/": "a PyInstaller hook that collects NumPy's extension modules",
     "_build_utils/": "part of NumPy's build",
     "_core/code_generators/": "part of NumPy's build, generates C only",
     "_core/src/": "the C and C++ implementation, replaced by Rust",
     "linalg/lapack_lite/": "part of NumPy's build, translates LAPACK to C",
-    "random/_examples/": "examples that use the C API",
 }
 
 # The licences of NumPy and of the libraries inside it whose algorithms the Rust
@@ -182,48 +179,11 @@ CHANGES = [
         },
     ),
     Change(
-        "There is no C API, so `get_include` has nothing to return.",
-        {
-            "lib/_utils_impl.py": [
-                (
-                    '    """\n    Return the directory that contains the NumPy \\\\*.h header files.\n'
-                    "[...]\n"
-                    "    return d\n",
-                    '    """\n'
-                    "    Return the directory that contains the NumPy \\\\*.h header files.\n\n"
-                    "    There are none: rustynumpy does not have NumPy's C API, so extension\n"
-                    "    modules cannot be compiled against it.\n\n"
-                    "    Raises\n"
-                    "    ------\n"
-                    "    NotImplementedError\n"
-                    "        Always.\n\n"
-                    '    """\n'
-                    "    raise NotImplementedError(\n"
-                    "        \"rustynumpy does not provide NumPy's C API and has no header files. \"\n"
-                    '        "Compile extension modules against numpy instead."\n'
-                    "    )\n",
-                )
-            ]
-        },
-    ),
-    Change(
-        "`f2py` and the PyInstaller hook are left out, see below.",
+        "The PyInstaller hook is left out, see below.",
         {
             "__init__.py": [
-                ('        "f2py", "test",', '        "test",'),
-                (
-                    "            import numpy.f2py as f2py\n            return f2py\n",
-                    "            raise AttributeError(\n"
-                    '                "rustynumpy does not include f2py, which generates code for "\n'
-                    "                \"NumPy's C API\", name=None)\n",
-                ),
                 ("\n    # Tell PyInstaller where to find hook-numpy.py\n[...]\n\n\n", "\n"),
             ],
-            "__init__.pyi": [
-                ("    f2py,\n", ""),
-                ('"exceptions", "f2py", "fft"', '"exceptions", "fft"'),
-            ],
-            "matlib.pyi": [("    f2py,\n", "")],
         },
     ),
     Change(
@@ -299,9 +259,7 @@ CHANGES = [
             ],
             "__config__.pyi": [
                 (
-                    '        "name": str,\n        "linker": str,\n'
-                    "[...]\n"
-                    "    },\n)\n_MachineInformationDict",
+                    '        "name": str,\n        "linker": str,\n[...]\n    },\n)\n_MachineInformationDict',
                     '        "name": str,\n'
                     '        "version": NotRequired[str],\n'
                     '        "profile": NotRequired[str],\n'
@@ -322,9 +280,7 @@ CHANGES = [
                     '    family: NotRequired[str]\n    endian: NotRequired[L["little", "big"]]\n',
                 ),
                 (
-                    '        "include directory": str,\n'
-                    "[...]\n"
-                    "    },\n)\n\nclass _BuildDependenciesDict",
+                    '        "include directory": str,\n[...]\n    },\n)\n\nclass _BuildDependenciesDict',
                     "    },\n)\n\nclass _BuildDependenciesDict",
                 ),
             ],
@@ -345,8 +301,7 @@ CHANGES = [
         },
     ),
     Change(
-        "`load` can read the object arrays in files written by NumPy, which refer to the "
-        "package `numpy`.",
+        "`load` can read the object arrays in files written by NumPy, which refer to the package `numpy`.",
         {
             "lib/_format_impl.py": [
                 (
@@ -490,6 +445,131 @@ def unpack(archive, directory):
 # Generating the package ------------------------------------------------------
 
 
+def config_header(template):
+    """Use the extension's target, even when a wheel is cross-compiled."""
+    # The project supports 64-bit interpreters. numpyconfig.h handles the
+    # two architectures of an Apple universal build independently.
+    values = {
+        "SHORT": 2,
+        "INT": 4,
+        "FLOAT": 4,
+        "COMPLEX_FLOAT": 8,
+        "DOUBLE": 8,
+        "COMPLEX_DOUBLE": 16,
+        "PY_INTPTR_T": 8,
+        "INTP": 8,
+        "UINTP": 8,
+        "PY_LONG_LONG": 8,
+        "LONGLONG": 8,
+    }
+    defines = {"NPY_SIZEOF_" + key: f"#define NPY_SIZEOF_{key} {value}" for key, value in values.items()}
+    for key, windows, unix in (
+        ("NPY_SIZEOF_LONG", 4, 8),
+        ("NPY_SIZEOF_WCHAR_T", 2, 4),
+        # The MSVC CRT's off_t is 32-bit. NumPy's npy_off_t is a
+        # separate 64-bit type used by npy_fseek and npy_ftell.
+        ("NPY_SIZEOF_OFF_T", 4, 8),
+        ("NPY_VISIBILITY_HIDDEN", "", '__attribute__((visibility("hidden")))'),
+    ):
+        defines[key] = f"#ifdef _WIN32\n#define {key} {windows}\n#else\n#define {key} {unix}\n#endif".replace(
+            " \n", "\n"
+        )
+    for key, factor in [("LONGDOUBLE", 1), ("COMPLEX_LONGDOUBLE", 2)]:
+        name = "NPY_SIZEOF_" + key
+        defines[name] = (
+            "#if !defined(_WIN32) && (defined(__x86_64__) || "
+            "(defined(__aarch64__) && defined(__linux__)))\n"
+            f"#define {name} {16 * factor}\n#else\n#define {name} {8 * factor}\n#endif"
+        )
+    defines.update(
+        {
+            "NPY_HAVE_ENDIAN_H": "#ifdef __linux__\n#define NPY_HAVE_ENDIAN_H 1\n#endif",
+            "NPY_NO_SMP": "#define NPY_NO_SMP 0",
+            "NPY_ABI_VERSION": "#define NPY_ABI_VERSION 0x02000000",
+            "NPY_API_VERSION": "#define NPY_API_VERSION 0x00000016",
+        }
+    )
+    return re.sub(r"^#mesondefine (\w+)$", lambda m: defines[m[1]], template, flags=re.MULTILINE)
+
+
+def development_files(source, package):
+    """Ship the same installed headers and Cython declarations as NumPy.
+
+    Use the original versioned API definitions and generators. Generated
+    table initializers are for building NumPy itself. The Rust extension
+    sets up both tables in capi.rs, so install just the headers.
+    """
+    core = source / "numpy" / "_core"
+    include = core / "include" / "numpy"
+    root = "_core/include/numpy/"
+    files = {root + path.name: path.read_bytes() for path in sorted(include.glob("*.h"))}
+    files[root + "_numpyconfig.h"] = config_header(read(include / "_numpyconfig.h.in")).encode()
+    # random/_common.pxd declares C functions from this relative path.
+    files["_core/include/include/aligned_malloc.h"] = (
+        core.parent / "random/include/aligned_malloc.h"
+    ).read_bytes()
+    for subdirectory in ("random", "libdivide"):
+        for path in sorted((include / subdirectory).iterdir()):
+            if path.suffix in {".h", ".txt"}:
+                files[root + "random/" + path.name] = path.read_bytes()
+    with tempfile.TemporaryDirectory() as temp:
+        work = Path(temp).resolve()
+        generated = work / "__umath_generated.c"
+        for tool, args in (
+            ("generate_umath", ["-o", generated]),
+            ("generate_numpy_api", ["-o", work, "--ignore", generated]),
+            ("generate_ufunc_api", ["-o", work]),
+        ):
+            subprocess.run(
+                [sys.executable, "-B", "-m", "code_generators." + tool, *args], cwd=core, check=True
+            )
+        # NumPy's generators write native newlines. Read the three
+        # generated files as text so Windows produces the same bytes.
+        for name in ("__multiarray_api.h", "__ufunc_api.h"):
+            contents = (work / name).read_text(encoding="utf-8").replace('"numpy.', f'"{package}.')
+            files[root + name] = contents.encode()
+        bounded = work / "_bounded_integers.pxd"
+        subprocess.run(
+            [
+                sys.executable,
+                "-B",
+                core.parent / "_build_utils/tempita.py",
+                core.parent / "random/_bounded_integers.pxd.in",
+                "-o",
+                bounded,
+            ],
+            check=True,
+        )
+        for path in [
+            *sorted(core.parent.glob("*.pxd")),
+            *sorted((core.parent / "random").glob("*.pxd")),
+            bounded,
+        ]:
+            # Cython uses the module name for imports and external classes.
+            # The public #include paths are always numpy/*.h.
+            source_text = path.read_text(encoding="utf-8") if path == bounded else read(path)
+            text = re.sub(r"(?m)(\b(?:c?import|from|ctypedef class) )numpy\b", rf"\g<1>{package}", source_text)
+            name = path.name if path.parent == core.parent else "random/" + path.name
+            files[name] = text.encode()
+    examples = core.parent / "random/_examples/cython"
+    for path in sorted(examples.iterdir()):
+        if path.suffix == ".pyx" or path.name == "meson.build":
+            text = re.sub(r"\bnumpy\b", package, read(path))
+            files["random/_examples/cython/" + path.name] = text.encode()
+    files["_core/lib/pkgconfig/numpy.pc"] = (
+        "prefix=${pcfiledir}/../..\nincludedir=${prefix}/include\n\n"
+        f"Name: {package}\nDescription: NumPy C headers supplied by rustynumpy\nVersion: {NUMPY_VERSION}\n"
+        "Cflags: -I${includedir}\n"
+    ).encode()
+    for name in ("src/fortranobject.c", "src/fortranobject.h", "_backends/meson.build.template"):
+        path = core.parent / "f2py" / name
+        contents = read(path)
+        if name.endswith(".template"):
+            contents = re.sub(r"\bnumpy\b", package, contents)
+        files["f2py/" + name] = contents.encode()
+    return files
+
+
 def generate(source, renamer):
     """Returns the content of each file of the package by its name."""
     files = {}
@@ -502,7 +582,8 @@ def generate(source, renamer):
         files[name] = text.encode()
     for name in NATIVE_MODULES:
         files[f"{name}.py"] = PLACEHOLDER.format(package=renamer.package).encode()
-    files["VENDORED.md"] = describe_origin().encode()
+    files.update(development_files(source, renamer.package))
+    files["VENDORED.md"] = describe_origin(renamer.package).encode()
     return files
 
 
@@ -573,7 +654,19 @@ def written_files(output):
     """Lists the files in `output` that this script may have written."""
     for path in sorted(output.rglob("*")):
         name = path.relative_to(output).as_posix()
-        if path.suffix in (".py", ".pyi", ".typed", ".md") and not is_test(name):
+        if path.suffix in (
+            ".py",
+            ".pyi",
+            ".typed",
+            ".md",
+            ".pxd",
+            ".h",
+            ".c",
+            ".pc",
+            ".template",
+            ".pyx",
+            ".build",
+        ) and not is_test(name):
             yield path
 
 
@@ -604,11 +697,9 @@ def print_audit(renamer):
                 print(f"{verdict} {name}:{line}: {new.strip()}")
 
 
-def describe_origin():
+def describe_origin(package):
     """Returns the text of VENDORED.md."""
-    changes = [
-        f"- {change.why} ({', '.join(f'`{name}`' for name in change.edits)})" for change in CHANGES
-    ]
+    changes = [f"- {change.why} ({', '.join(f'`{name}`' for name in change.edits)})" for change in CHANGES]
     excluded = [f"- `{name}`: {why}" for name, why in EXCLUDED.items() if why]
     own = [f"- `{name}` {why}" for name, why in OWN_FILES.items()]
     return f"""\
@@ -616,8 +707,12 @@ def describe_origin():
 
 NumPy consists of a core in C and a much larger part in Python. rustynumpy
 replaces the core and uses the Python part as it is: this directory contains the
-Python files of [NumPy {NUMPY_VERSION}]({SDIST_URL}),
-in which the package has been renamed from `numpy` to `rustynumpy`.
+Python files of [NumPy {NUMPY_VERSION}]({SDIST_URL}) under the name `{package}`.
+It also contains public headers, Cython declarations and the f2py template
+and glue for building third-party modules. The NumPy generators produce
+the two public API headers. The Rust extension supplies the tables that
+those headers access. The configuration header follows the target ABI
+selected by the compiler. Include paths retain the `numpy/` prefix.
 
 They are generated, so do not edit them. To change something, change the list
 `CHANGES` in `tools/vendor_numpy.py` and run
@@ -649,7 +744,7 @@ Comments, the prose of docstrings, URLs and environment variables such as
 ## Placeholders
 
 Where NumPy has an extension module, there is a file that puts the submodule of
-that name of `rustynumpy._rust` in its place:
+that name of `{package}._rust` in its place:
 {", ".join(f"`{name}`" for name in NATIVE_MODULES)}.
 
 ## Left out

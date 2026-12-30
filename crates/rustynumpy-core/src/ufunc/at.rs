@@ -4,7 +4,7 @@
 use super::bind::is_stored_by_python;
 use super::dispatch::{self, Classes};
 use super::operands::{self, LoopDtypes, Operand, Operands, Selection};
-use super::{ArrayMethod, Loop, LoopFlags, Ufunc};
+use super::{ArrayMethod, BoundLoop, Loop, LoopFlags, Ufunc};
 use crate::alloc::Allocated;
 use crate::dtype::{DType, can_cast_types, requested_class};
 use crate::error::{Error, Result};
@@ -143,14 +143,20 @@ impl PreparedAt<'_> {
             } else if let Some(indexed) = inner.method().indexed
                 && is_row
             {
+                // Indexed loops get the method context, but never the
+                // auxiliary data of the ordinary strided loop.
+                let indexed = BoundLoop {
+                    func: indexed,
+                    data: None,
+                    flags: inner.flags(),
+                };
                 let check = !inner.flags().contains(LoopFlags::NO_FP_ERRORS);
                 errstate::checked(&self.ufunc.name, check, || {
                     iter.for_each_indexed_run(other.as_ref(), |run| {
                         let args = [run.base, run.index.cast_mut().cast(), run.other];
                         let dims = [run.count as isize, run.len];
                         let steps = [run.stride, run.index_stride, run.other_stride];
-                        indexed(&args, &dims, &steps);
-                        Ok(())
+                        indexed.call(inner.method(), &self.dtypes, &args, &dims, &steps)
                     })
                 })?;
             } else {

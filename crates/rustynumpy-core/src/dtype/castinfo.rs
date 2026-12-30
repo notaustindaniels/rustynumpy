@@ -93,7 +93,8 @@ pub const fn same_value_name(num: TypeNum) -> &'static str {
     }
 }
 
-/// `PyArray_CanCastSafely`: safety between types regardless of any instance parameters.
+/// Safety for the legacy promotion table, which can choose a suitable
+/// width for a flexible destination. For the C API use [`can_cast_type_numbers`].
 pub fn can_cast_safely(from: TypeNum, to: TypeNum) -> bool {
     if from.is_user() || to.is_user() {
         let is_safe = |info: CastInfo| info.safety.level() <= Casting::Safe.level();
@@ -184,6 +185,12 @@ fn registered(from: TypeNum, to: TypeNum) -> Option<CastInfo> {
     registered_builtin(from, to)
 }
 
+/// `PyArray_CanCastSafely` uses the safety of the registered cast itself.
+/// It has no descriptors to resolve and cannot assume a destination width.
+pub fn can_cast_type_numbers(from: TypeNum, to: TypeNum) -> bool {
+    from == to || registered(from, to).is_some_and(|info| info.permitted_by(Casting::Safe))
+}
+
 /// Whether a cast has to come from [`user::add_cast`](super::user::add_cast). All types can be
 /// cast from and to `object` and `void`.
 fn is_user_cast(from: TypeNum, to: TypeNum) -> bool {
@@ -264,7 +271,9 @@ pub fn cast_info(from: &DType, to: &DType) -> Option<CastInfo> {
         }
         (TypeNum::VString, _) | (_, TypeNum::VString) => vstring_cast_info(from, to),
         (TypeNum::Void, TypeNum::Void) => void_to_void(from, to),
-        (TypeNum::Void, _) => structured_to_nonstructured(from, &|base| cast_info(base, to)),
+        (TypeNum::Void, _) => {
+            structured_to_nonstructured(from, |base| cast_info(base, to).ok_or(None)).ok()
+        }
         (_, TypeNum::Void) => nonstructured_to_structured(from, to),
         (_, TypeNum::String | TypeNum::Unicode) => cast_to_string(from, to),
         (TypeNum::Datetime, TypeNum::Datetime) | (TypeNum::Timedelta, TypeNum::Timedelta) => {
@@ -419,15 +428,15 @@ fn vstring_cast_info(from: &DType, to: &DType) -> Option<CastInfo> {
 
 /// `void_to_void_resolve_descriptors`
 fn void_to_void(from: &DType, to: &DType) -> Option<CastInfo> {
-    match (from.detail(), to.detail()) {
-        (Detail::Struct { fields: a }, Detail::Struct { fields: b }) => {
-            fields_cast_info(from, a, to, b)
+    // A void descriptor made from an inheritance tuple can have both
+    // fields and a subarray. NumPy resolves field names and offsets first.
+    match (from.any_fields(), to.any_fields()) {
+        (Some(a), Some(b)) => fields_cast_info(from, a, to, b),
+        (Some(_), _) => {
+            structured_to_nonstructured(from, |base| cast_info(base, to).ok_or(None)).ok()
         }
-        (Detail::Struct { .. }, _) => {
-            structured_to_nonstructured(from, &|base| cast_info(base, to))
-        }
-        (_, Detail::Struct { .. }) => nonstructured_to_structured(from, to),
-        (Detail::Subarray { .. }, _) | (_, Detail::Subarray { .. }) => subarray_cast_info(from, to),
+        (_, Some(_)) => nonstructured_to_structured(from, to),
+        _ if from.has_subarray() || to.has_subarray() => subarray_cast_info(from, to),
         _ => Some(match from.itemsize().cmp(&to.itemsize()) {
             std::cmp::Ordering::Equal => CastInfo::new(Casting::No, Some(0)),
             std::cmp::Ordering::Less => CastInfo::plain(Casting::Safe),
@@ -509,15 +518,8 @@ fn same_titles(a: &Field, b: &Field) -> bool {
 /// `nonstructured_to_structured_resolve_descriptors`: anything to void, including
 /// void itself to a struct.
 fn nonstructured_to_structured(from: &DType, to: &DType) -> Option<CastInfo> {
-    match to.detail() {
-        Detail::Subarray { base, .. } => {
-            let base_info = cast_info(from, base)?;
-            let view = base_info
-                .view_offset
-                .filter(|_| to.itemsize() == base.itemsize());
-            Some(CastInfo::new(Casting::Safe, view).and(base_info))
-        }
-        Detail::Struct { fields } => {
+    match (to.any_fields(), to.detail()) {
+        (Some(fields), _) => {
             let mut view = None;
             for field in fields.iter() {
                 let info = cast_info(from, &field.dtype)?;
@@ -530,6 +532,13 @@ fn nonstructured_to_structured(from: &DType, to: &DType) -> Option<CastInfo> {
                 Casting::Unsafe,
                 view.filter(|&view| fields.len() == 1 && view >= 0),
             ))
+        }
+        (_, Detail::Subarray { base, .. }) => {
+            let base_info = cast_info(from, base)?;
+            let view = base_info
+                .view_offset
+                .filter(|_| to.itemsize() == base.itemsize());
+            Some(CastInfo::new(Casting::Safe, view).and(base_info))
         }
         _ => {
             let view = (!from.has_refs()).then_some(0);
@@ -550,18 +559,19 @@ fn nonstructured_to_structured(from: &DType, to: &DType) -> Option<CastInfo> {
 /// cast any safer.
 fn structured_to_nonstructured(
     from: &DType,
-    cast_base: &dyn Fn(&DType) -> Option<CastInfo>,
-) -> Option<CastInfo> {
-    let (base, base_offset) = match from.detail() {
-        Detail::Subarray { base, .. } => (base, (from.itemsize() == base.itemsize()).then_some(0)),
-        Detail::Struct { fields } => match &**fields {
-            [field] => (&field.dtype, Some(field.offset as isize)),
-            _ => return None,
-        },
-        _ => return Some(CastInfo::plain(Casting::Unsafe)),
+    cast_base: impl FnOnce(&DType) -> Result<CastInfo, Option<Error>>,
+) -> Result<CastInfo, Option<Error>> {
+    let (base, base_offset) = match (from.any_fields(), from.detail()) {
+        (Some([field]), _) => (&field.dtype, Some(field.offset as isize)),
+        // NumPy rejects zero or multiple fields without setting an exception.
+        (Some(_), _) => return Err(None),
+        (_, Detail::Subarray { base, .. }) => {
+            (base, (from.itemsize() == base.itemsize()).then_some(0))
+        }
+        _ => return Ok(CastInfo::plain(Casting::Unsafe)),
     };
     let view = cast_base(base)?.view_offset;
-    Some(CastInfo::new(
+    Ok(CastInfo::new(
         Casting::Unsafe,
         view.zip(base_offset).map(|(a, b)| a + b),
     ))
@@ -584,13 +594,18 @@ pub fn cast_to_class(from: &DType, class: TypeNum) -> Result<DType> {
     if !is_parametric(class) {
         return Ok(DType::builtin(class));
     }
-    match resolve_cast_to_class(from, class) {
+    match resolve_class(from, class) {
         Ok((dtype, _)) => Ok(dtype),
-        Err(error) => Err(Error::cast(CastError::NoInstance {
-            from: from.clone(),
-            class: DTypeClass::Num(class),
-        })
-        .caused_by(error)),
+        Err(cause) => {
+            let err = Error::cast(CastError::NoInstance {
+                from: from.clone(),
+                class: DTypeClass::Num(class),
+            });
+            Err(match cause {
+                None => err,
+                Some(cause) => err.caused_by(cause),
+            })
+        }
     }
 }
 
@@ -598,6 +613,13 @@ pub fn cast_to_class(from: &DType, class: TypeNum) -> Result<DType> {
 /// in native byte order, and what the cast to it entails: the resolvers of all casts
 /// for `given_descrs[1] == NULL`.
 pub fn resolve_cast_to_class(from: &DType, class: TypeNum) -> Result<(DType, CastInfo)> {
+    resolve_class(from, class).map_err(|cause| cause.unwrap_or_else(|| no_cast(from, class)))
+}
+
+// A negative descriptor resolution can indicate either an unavailable cast
+// (no exception) or an actual error. Keep that distinction through nested
+// records so PyArray_CastDescrToDType only chains a real exception.
+fn resolve_class(from: &DType, class: TypeNum) -> Result<(DType, CastInfo), Option<Error>> {
     let f = from.num();
     if is_user_cast(f, class) {
         let cast = find_cast(f, class).ok_or_else(|| no_cast(from, class))?;
@@ -621,26 +643,26 @@ pub fn resolve_cast_to_class(from: &DType, class: TypeNum) -> Result<(DType, Cas
     let default = DType::builtin(class);
     match (f, class) {
         (TypeNum::Object, TypeNum::VString) => Ok((default, CastInfo::plain(Casting::Unsafe))),
-        (TypeNum::Object, _) if is_parametric(class) => Err(Error::type_(format!(
+        (TypeNum::Object, _) if is_parametric(class) => Err(Some(Error::type_(format!(
             "casting from object to the parametric DType {} requires the specified output dtype \
              instance. This may be a NumPy issue, since the correct instance should be discovered \
              automatically, however.",
             DTypeClass::Num(class).repr()
-        ))),
+        )))),
         (TypeNum::Object, _) => Ok((default, CastInfo::plain(Casting::Unsafe))),
         (_, TypeNum::Object) => Ok((default, CastInfo::plain(Casting::Safe))),
         (TypeNum::VString, TypeNum::VString) => {
             Ok((from.clone(), CastInfo::new(Casting::No, Some(0))))
         }
         (TypeNum::VString, TypeNum::String | TypeNum::Unicode | TypeNum::Void) => {
-            Err(Error::type_(
+            Err(Some(Error::type_(
                 "Casting from StringDType to a fixed-width dtype with an unspecified size is not \
              currently supported, specify an explicit size for the output dtype instead.",
-            ))
+            )))
         }
-        (TypeNum::VString, TypeNum::Datetime | TypeNum::Timedelta) => Err(Error::type_(
+        (TypeNum::VString, TypeNum::Datetime | TypeNum::Timedelta) => Err(Some(Error::type_(
             "Casting from StringDType to datetimes without a unit is not currently supported",
-        )),
+        ))),
         (_, TypeNum::VString) => {
             let to = DType::vstring(VStringInfo::default());
             let info = cast_info(from, &to).ok_or_else(|| no_cast(from, class))?;
@@ -655,8 +677,10 @@ pub fn resolve_cast_to_class(from: &DType, class: TypeNum) -> Result<(DType, Cas
                 TypeNum::Unicode => DType::unicode(from.itemsize()),
                 _ => default,
             };
-            let info = structured_to_nonstructured(from, &|base| cast_info_to_class(base, class));
-            Ok((to, info.ok_or_else(|| no_cast(from, class))?))
+            let info = structured_to_nonstructured(from, |base| {
+                resolve_class(base, class).map(|(_, info)| info)
+            })?;
+            Ok((to, info))
         }
         (TypeNum::Datetime | TypeNum::Timedelta, TypeNum::String | TypeNum::Unicode) => {
             let encoding = if class == TypeNum::String {
@@ -793,6 +817,20 @@ mod tests {
     }
 
     #[test]
+    fn registered_cast_safety_is_independent_of_width() {
+        use TypeNum::*;
+        for dst in [String, Unicode, Void] {
+            assert!(can_cast_type_numbers(dst, dst));
+            assert!(!can_cast_type_numbers(Int, dst));
+        }
+        assert!(!can_cast_type_numbers(String, Unicode));
+        assert!(can_cast_types(&dt("S3"), &dt("U3"), Casting::Safe));
+        assert!(!can_cast_type_numbers(Bool, VString));
+        assert!(can_cast_type_numbers(Int, VString));
+        assert!(can_cast_type_numbers(Half, Double));
+    }
+
+    #[test]
     fn numbers() {
         let [long, other] = TWINS.map(DType::builtin);
         assert_eq!(info(&long, &other), (Casting::No, Some(0)));
@@ -853,6 +891,29 @@ mod tests {
                 .message(),
             "cannot cast dtype [('a', '<i4'), ('b', '<i4')] to <class 'numpy.dtypes.BytesDType'>."
         );
+    }
+
+    #[test]
+    fn structured_cast_keeps_only_the_resolver_exception() {
+        let no_cast = list(&[("a", "i4"), ("b", "i4")]);
+        let object = list(&[("item", "O")]);
+        let nested = DType::structured([("outer", no_cast.clone())], false).unwrap();
+        for class in [
+            TypeNum::String,
+            TypeNum::Unicode,
+            TypeNum::Datetime,
+            TypeNum::Timedelta,
+        ] {
+            for dtype in [&no_cast, &nested] {
+                assert!(cast_to_class(dtype, class).unwrap_err().cause().is_none());
+            }
+            let err = cast_to_class(&object, class).unwrap_err();
+            let inner = cast_to_class(&dt("O"), class).unwrap_err();
+            assert_eq!(
+                err.cause().unwrap().message(),
+                inner.cause().unwrap().message()
+            );
+        }
     }
 
     #[test]

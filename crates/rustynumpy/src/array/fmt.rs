@@ -137,12 +137,20 @@ fn number(bytes: &[u8], number: ap::Number, is_swapped: bool) -> ap::Element<'st
             bytes, is_swapped,
         )))),
         N::Float32 => E::Float32(f32_at(bytes)),
-        N::Float64 | N::LongDouble => E::Float64(f64_at(bytes)),
+        N::Float64 => E::Float64(f64_at(bytes)),
+        N::LongDouble => E::LongDouble(engine::math::LongDouble::from_ne_bytes(native(
+            bytes, is_swapped,
+        ))),
         N::Complex64 => {
             let (re, im) = bytes.split_at(4);
             E::Complex64(Complex::new(f32_at(re), f32_at(im)))
         }
-        N::Complex128 | N::CLongDouble => {
+        N::CLongDouble => {
+            let (re, im) = bytes.split_at(size_of::<engine::math::LongDouble>());
+            let part = |bytes| engine::math::LongDouble::from_ne_bytes(native(bytes, is_swapped));
+            E::CLongDouble(Complex::new(part(re), part(im)))
+        }
+        N::Complex128 => {
             let (re, im) = bytes.split_at(8);
             E::Complex128(Complex::new(f64_at(re), f64_at(im)))
         }

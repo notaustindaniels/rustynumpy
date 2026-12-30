@@ -181,3 +181,55 @@ fn outputs() {
     assert!(is_stored(done.unwrap()));
     assert_eq!(elements(&truth), ["false"; 12]);
 }
+
+#[test]
+fn in_place_complex_products_of_one_element() {
+    use crate::math::c128;
+
+    for name in ["square", "multiply"] {
+        let ufunc = find(name);
+        for shape in [&[1][..], &[1, 1]] {
+            let mut z = c128::new(1e200, 1e200);
+            let a = RawArray::contiguous((&raw mut z).cast(), shape, dt("c16"), true);
+            let inputs = [(&a).into(), (&a).into()];
+            let inputs = &inputs[..ufunc.nin];
+            // Resolve the method before trying the cached path.
+            warnings(|| call(name, inputs));
+            let plain = [input(&a), input(&a)];
+            // SAFETY: z is alive and only this thread uses it.
+            let result = unsafe { call_plain(ufunc, &plain[..ufunc.nin], Some((&a).into())) };
+            assert!(matches!(result.unwrap(), PlainCall::Refused));
+            // SAFETY: as above. The iterator must report both exceptions.
+            let seen = warnings(|| unsafe { simple::call_into(name, inputs, &a) });
+            assert_eq!(
+                seen,
+                [
+                    format!("Runtime: overflow encountered in {name}"),
+                    format!("Runtime: invalid value encountered in {name}"),
+                ]
+            );
+            assert!(z.re.is_nan());
+            assert_eq!(z.im, f64::INFINITY);
+        }
+    }
+}
+
+#[test]
+fn backwards_complex_output_uses_the_same_direction_as_the_iterator() {
+    use crate::math::c64;
+
+    let mut values = [c64::new(1.1, 1.1), c64::new(3.3, -2.2), c64::new(-0.1, 0.1)];
+    let a = RawArray::contiguous(values.as_mut_ptr().cast(), &[3], dt("c8"), true);
+    let reversed = view(&a, 2, &[3], &[-1]);
+    let expected = call("square", &[(&a).into()]).unwrap();
+    // SAFETY: values is alive and these views alias exactly.
+    let result = unsafe {
+        call_plain(
+            find("square"),
+            &[input(&reversed)],
+            Some((&reversed).into()),
+        )
+    };
+    assert!(matches!(result.unwrap(), PlainCall::Stored));
+    assert_eq!(elements(&a), elements(&expected));
+}

@@ -94,6 +94,8 @@ pub enum Kind {
     F64,
     C64,
     C128,
+    Extended,
+    ComplexExtended,
     Datetime,
 }
 
@@ -443,6 +445,40 @@ complex_key! {
         |rank: Wide| (rank.high, rank.low), rank64 => Kind::C128,
 }
 
+rnp_math::extended_only! {
+    use rnp_math::{Float, LongDouble};
+    rank!(u128);
+
+    impl Rank for (u128,u128) {
+        fn low_bits(self)->u64 {self.1 as u64}
+    }
+    impl sealed::Sealed for LongDouble {}
+    impl SortKey for LongDouble {
+        const KIND:Kind=Kind::Extended;
+        type Rank=u128;
+        fn rank<const DESC:bool>(self)->u128{
+            if self.is_nan(){return u128::MAX;}
+            let zero=Self::INFINITY.to_bits();
+            let mag=self.abs().to_bits();
+            if self.is_sign_negative() ^ DESC {zero-mag}else{zero+mag}
+        }
+        fn from_rank(rank:u128)->Self{
+            let zero=Self::INFINITY.to_bits();
+            if rank>2*zero {Self::NAN}
+            else if rank<zero {-Self::from_bits(zero-rank)}
+            else {Self::from_bits(rank-zero)}
+        }
+        fn swap_bytes(self)->Self{self.swap_storage()}
+        fn less(&self,other:&Self)->bool{self<other || (!self.is_nan() && other.is_nan())}
+        fn greater(&self,other:&Self)->bool{self>other || (!self.is_nan() && other.is_nan())}
+    }
+
+    complex_key! {
+        LongDouble, (u128,u128), |high,low| (high,low),
+            |rank|rank, rank128=>Kind::ComplexExtended,
+    }
+}
+
 /// A `datetime64` or `timedelta64` value: a 64-bit count whose smallest value
 /// means NaT ("not a time") and sorts last in both directions.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -780,5 +816,26 @@ mod tests {
                 assert_eq!(desc[i].greater(&desc[j]), i < j, "{i} {j}");
             }
         }
+    }
+}
+
+rnp_math::extended_only! {
+    #[cfg(test)]
+    #[test]
+    fn extended_keys(){
+        type L=LongDouble;
+        type C=Complex<L>;
+        let next=L::ONE+L::EPSILON;
+        let mut a=[L::NAN,next,-L::ONE,L::ONE,L::MAX,-L::MAX];
+        let mut order=[0,1,2,3,4,5];
+        crate::argsort(&a,&mut order,crate::SortKind::Quick,false).unwrap();
+        assert_eq!(order,[5,2,3,1,4,0]);
+        crate::sort(&mut a,crate::SortKind::Stable,true).unwrap();
+        assert_eq!(&a[..5],&[L::MAX,next,L::ONE,-L::ONE,-L::MAX]);
+        assert!(a[5].is_nan());
+        let z=C::new(next,L::MAX);
+        assert_eq!(z.swap_bytes().swap_bytes(),z);
+        assert_eq!(C::from_rank(z.rank::<false>()),z);
+        assert!(z.less(&C::new(L::ZERO,L::NAN)));
     }
 }

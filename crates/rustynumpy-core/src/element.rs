@@ -40,6 +40,13 @@ elements! {
     c128 => CDouble,
 }
 
+rnp_math::extended_only! {
+    elements! {
+        rnp_math::LongDouble => LongDouble,
+        rnp_math::CLongDouble => CLongDouble,
+    }
+}
+
 /// Expands `$body` with `$T` bound to the Rust type that represents a numeric
 /// type number, including bool (as `u8`, because the memory of a bool array may
 /// hold any byte). `$other` handles everything else.
@@ -96,7 +103,11 @@ macro_rules! match_numeric {
                 type $T = f32;
                 $body
             }
-            Num::Double | Num::LongDouble => {
+            Num::LongDouble => {
+                type $T = $crate::math::LongDouble;
+                $body
+            }
+            Num::Double => {
                 type $T = f64;
                 $body
             }
@@ -104,7 +115,11 @@ macro_rules! match_numeric {
                 type $T = $crate::math::c64;
                 $body
             }
-            Num::CDouble | Num::CLongDouble => {
+            Num::CLongDouble => {
+                type $T = $crate::math::CLongDouble;
+                $body
+            }
+            Num::CDouble => {
                 type $T = $crate::math::c128;
                 $body
             }

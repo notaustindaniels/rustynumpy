@@ -116,7 +116,13 @@ pub(crate) fn trexc<R: Real>(
 /// Swaps adjacent diagonal blocks of order `n1` and `n2`, 1 or 2, the first of which
 /// starts at row `j1` (`xLAEXC`). Returns `false`, leaving the matrix alone, if that
 /// would not be backward stable.
-fn laexc<R: Real>(t: Mat<'_, R>, q: Mat<'_, R>, j1: usize, n1: usize, n2: usize) -> bool {
+pub(crate) fn laexc<R: Real>(
+    t: Mat<'_, R>,
+    q: Mat<'_, R>,
+    j1: usize,
+    n1: usize,
+    n2: usize,
+) -> bool {
     let n = t.cols();
     if j1 + n1 >= n {
         return true;
@@ -163,6 +169,7 @@ fn laexc<R: Real>(t: Mat<'_, R>, q: Mat<'_, R>, j1: usize, n1: usize, n2: usize)
         d.sub(0, 0, n1, n1),
         d.sub(n1, n1, n2, n2),
         d.sub(0, n1, n1, n2),
+        &mut false,
     );
     if n1 == 1 {
         // The reflection maps (scale, X11, X12) to a multiple of e3.
@@ -237,7 +244,12 @@ fn laexc<R: Real>(t: Mat<'_, R>, q: Mat<'_, R>, j1: usize, n1: usize, n2: usize)
 /// Solves `TL * X - X * TR = scale * B` for `X` of up to 2 x 2 elements, where
 /// `scale <= 1` prevents overflow (`xLASY2` with `LTRANL = LTRANR = .FALSE.` and
 /// `ISGN = -1`). Pivots that are too small are perturbed.
-fn lasy2<R: Real>(tl: Mat<'_, R>, tr: Mat<'_, R>, b: Mat<'_, R>) -> (R, [[R; 2]; 2]) {
+pub(crate) fn lasy2<R: Real>(
+    tl: Mat<'_, R>,
+    tr: Mat<'_, R>,
+    b: Mat<'_, R>,
+    perturbed: &mut bool,
+) -> (R, [[R; 2]; 2]) {
     let (n1, n2) = (tl.rows(), tr.rows());
     let (zero, one) = (R::ZERO, R::ONE);
     let abs = |x: R| Float::abs(x);
@@ -271,6 +283,7 @@ fn lasy2<R: Real>(tl: Mat<'_, R>, tr: Mat<'_, R>, b: Mat<'_, R>) -> (R, [[R; 2];
         }
         let mut u11 = tmp[pivot];
         if abs(u11) <= min {
+            *perturbed = true;
             u11 = min;
         }
         // The matrix is stored by columns: bit 0 of the index is the row.
@@ -278,6 +291,7 @@ fn lasy2<R: Real>(tl: Mat<'_, R>, tr: Mat<'_, R>, b: Mat<'_, R>) -> (R, [[R; 2];
         let l21 = tmp[pivot ^ 1] / u11;
         let mut u22 = tmp[pivot ^ 3] - u12 * l21;
         if abs(u22) <= min {
+            *perturbed = true;
             u22 = min;
         }
         if pivot & 1 == 1 {
@@ -340,6 +354,7 @@ fn lasy2<R: Real>(tl: Mat<'_, R>, tr: Mat<'_, R>, b: Mat<'_, R>) -> (R, [[R; 2];
         }
         order[i] = jp;
         if abs(m[i][i]) < min {
+            *perturbed = true;
             m[i][i] = min;
         }
         for j in i + 1..4 {
@@ -351,6 +366,7 @@ fn lasy2<R: Real>(tl: Mat<'_, R>, tr: Mat<'_, R>, b: Mat<'_, R>) -> (R, [[R; 2];
         }
     }
     if abs(m[3][3]) < min {
+        *perturbed = true;
         m[3][3] = min;
     }
     let mut scale = one;

@@ -3,6 +3,11 @@
 //!
 //! `np.dot`, `np.inner`, `np.correlate` and `np.vecdot` are built on these.
 
+#[cfg(all(target_arch = "aarch64", target_os = "macos"))]
+pub(super) mod apple;
+#[cfg(any(test, all(target_arch = "x86_64", target_os = "linux")))]
+pub(super) mod skylakex;
+
 use super::drive::Column;
 use super::isa::{self, Body};
 use super::matmul::generic::{self, Term};
@@ -42,8 +47,14 @@ pub fn dot(num: TypeNum) -> Option<DotFn> {
         Long | ULong | LongLong | ULongLong | Timedelta => isa::avx512_dot(Dot::<u64>::NEW),
         Half => isa::avx512_dot(Dot::<f16>::NEW),
         Float => blas_dot::<f32, false>,
+        LongDouble if rnp_math::NATIVE_EXTENDED => {
+            isa::avx512_dot(Dot::<rnp_math::LongDouble>::NEW)
+        }
         Double | LongDouble => blas_dot::<f64, false>,
         CFloat => blas_dot::<c64, false>,
+        CLongDouble if rnp_math::NATIVE_EXTENDED => {
+            isa::avx512_dot(Dot::<rnp_math::CLongDouble>::NEW)
+        }
         CDouble | CLongDouble => blas_dot::<c128, false>,
         Object => object::dot,
         String | Unicode | Void | Datetime | VString => return None,
@@ -56,10 +67,26 @@ pub fn dot(num: TypeNum) -> Option<DotFn> {
 pub fn dotc(num: TypeNum) -> Option<DotFn> {
     match num {
         TypeNum::CFloat => Some(blas_dot::<c64, true>),
+        TypeNum::CLongDouble if rnp_math::NATIVE_EXTENDED => Some(extended_dotc),
         TypeNum::CDouble | TypeNum::CLongDouble => Some(blas_dot::<c128, true>),
         TypeNum::Object => Some(object::dotc),
         _ => dot(num),
     }
+}
+
+/// # Safety
+/// As for a [DotFn] of native complex long doubles.
+unsafe fn extended_dotc(
+    a: *const u8,
+    sa: isize,
+    b: *const u8,
+    sb: isize,
+    out: *mut u8,
+    n: usize,
+) -> Result<()> {
+    // SAFETY: as required by the caller.
+    unsafe { crate::products::conjugate_products::<rnp_math::LongDouble>(a, sa, b, sb, out, n) };
+    Ok(())
 }
 
 /// The loop behind the functions for the types that BLAS does not know. Its operands are
@@ -144,7 +171,7 @@ pub(crate) fn without_stray_flags<T: Scalar, R>(
 }
 
 /// The inner product of vectors, or that with the conjugate of the first one, as
-/// OpenBLAS computes it. The distances are counted in elements.
+/// the platform BLAS computes it. The distances are counted in elements.
 ///
 /// It puts a complex number together with `re + im * I`. That is a product of complex
 /// numbers, so an infinite imaginary part makes the real part NaN.
@@ -160,6 +187,30 @@ pub(crate) unsafe fn vector_product<T: Scalar>(
     conjugate: bool,
 ) -> T {
     let compute = || {
+        #[cfg(all(target_arch = "aarch64", target_os = "macos"))]
+        if !T::COMPLEX && size_of::<T>() == 8 {
+            // SAFETY: f64 is the only real 8-byte Scalar. Each vector
+            // contains n readable entries at the given stride.
+            if sa != 1 || sb != 1 {
+                let sum = unsafe { apple::strided(n, a.cast(), sa, b.cast(), sb) };
+                return T::from_real(T::Real::from_f64(sum));
+            }
+            if n >= 4 {
+                let sum = unsafe { apple::dot(n, a.cast(), b.cast()) };
+                return T::from_real(T::Real::from_f64(sum));
+            }
+        }
+        #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+        if !T::COMPLEX
+            && size_of::<T>() == 8
+            && crate::math::simd::level() == crate::math::simd::Level::X86V4
+        {
+            // SAFETY: X86V4 includes AVX-512F and FMA. The sealed
+            // Scalar types include just one real with this size, f64.
+            // The caller supplies n elements at the specified strides.
+            let sum = unsafe { skylakex::dot(n, a.cast(), sa, b.cast(), sb) };
+            return T::from_real(T::Real::from_f64(sum));
+        }
         // SAFETY: guaranteed by the caller.
         let sums = unsafe { blas::dot(n, a, sa, b, sb, conjugate) };
         if !T::COMPLEX {

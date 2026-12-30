@@ -5,10 +5,16 @@ differences and cases where results depend on the platform.
 
 ## In progress
 
-* **The C API is in progress.** Some prebuilt extensions can use these arrays.
-  The capsule tables are populated. Untested uses may still crash the interpreter.
-  There are no header files yet and `np.get_include()` raises `NotImplementedError`.
-* **`numpy.f2py`** and the command `numpy-config`.
+* **The C API is in progress.** The slots match NumPy 2.5.3. The headers,
+  `np.get_include()`, Cython declarations, math and random archives and f2py are
+  available. The [consumer tests](DOWNSTREAM.md) cover only a subset of possible
+  callers. In particular, do not rely on the private allocator or dispatch cache
+  layouts. User-defined dtypes may supply initialization callbacks, but
+  registration rejects element types that own references. Untested uses
+  may crash the interpreter.
+* The side-by-side installation uses `rustynumpy-config` and `rustynumpy-f2py` to
+  avoid replacing NumPy's commands. The compatibility build uses `numpy-config`
+  and `f2py`.
 
 ## Left out
 
@@ -18,10 +24,6 @@ differences and cases where results depend on the platform.
 
 ## Numbers
 
-* **`longdouble` and `clongdouble` have the precision of `float64` and `complex128`**, as
-  with NumPy on Windows and on Macs with Arm processors. They remain types of their own.
-  Because the ranges are the same, `np.float64(1) + np.longdouble(1)` is a `float64`, and
-  DLPack can export such arrays.
 * **The last bits of some functions on processors with AVX-512.** There, NumPy calculates
   `exp`, `sin`, `power` and others with a library of Intel (SVML), whose results differ in
   the last one to four bits from those that NumPy itself has on other processors. The port
@@ -59,8 +61,19 @@ differences and cases where results depend on the platform.
 * **Which NaN** the result is if two operands are NaN: their signs and spare bits, which
   `np.signbit` shows, may be those of the other operand.
 * **Linear algebra agrees up to rounding.** The order of the additions is not always that of
-  OpenBLAS, where it also depends on the processor. Products with vectors are those of
-  processors with AVX2 to the last bit. Factors of small matrices are those of processors with
+  the BLAS library used by the NumPy wheel, where it also depends on the processor.
+  On Apple Silicon, double-precision dot products and small matrix-vector products
+  use Accelerate's order, including the alignment of contiguous dot inputs.
+  The Rust loops for [small complex products](DOWNSTREAM.md#scipy-hermitian-eigenvectors-on-apple-silicon)
+  on Apple Silicon accumulate separate real dot products for matrix-vector
+  operations with dimensions 2 through 32 and matrix products with dimensions
+  2 through 16. The standalone Rust library retains its portable complex
+  BLAS calculation. Scaling the result by complex one can yield a NaN
+  where the macOS wheel and Python package give infinity. Larger
+  products can also differ in reduction order.
+  On Linux x86-64 with AVX-512, double-precision dots and narrow matrix-vector
+  products follow OpenBLAS on Skylake-X. Other vector products generally follow
+  the AVX2 order of OpenBLAS. Factors of small matrices are those of processors with
   AVX-512, and with them whether a matrix that is singular except for rounding raises
   `LinAlgError`. The rank at the threshold or the order of the eigenvalues of a large
   nonsymmetric matrix can differ. Products of matrices with whole numbers are exact. `lstsq`
@@ -182,8 +195,11 @@ The port raises an exception or returns something sensible instead.
   it shows, compares or hashes dtypes that are nested very deeply.
 * `np.dtype((np.void, object))`, which `np.recarray(shape, dtype=object)` needs as well, raises a
   `ValueError`. NumPy makes raw bytes of it that claim to contain objects.
-* `np.dtype((np.dtype(('M8[s]', 0)), 1))` has the shape `(1,)`. NumPy takes the 1 for the size of an
-  element, although there is a shape without elements already.
+* A dtype such as `np.dtype((np.dtype(('i4', 0)), 64))` describes 64 bytes
+  of padding on an empty subarray. Expanding its shape leaves no room for
+  them. Binary `fromfile` consumes the padding separately and returns an
+  empty inner axis. Constructing arrays or larger dtypes with inconsistent
+  sizes raises an exception before anything can write past the buffer.
 * Neighborhood iterators work wherever they are moved to. In a one-dimensional array, NumPy's
   still show the surroundings of the first elements after `PyArray_ITER_GOTO1D`.
 * `np.nditer` and `np.nested_iters` show zeros if there is something to iterate over although an

@@ -10,6 +10,9 @@ repository.workspace = true
 [lints]
 workspace = true
 
+[features]
+replay = ["rnp-linalg/replay"]
+
 [dependencies]
 libc = "0.2"
 rnp-datetime.workspace = true

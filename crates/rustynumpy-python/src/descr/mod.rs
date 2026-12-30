@@ -16,8 +16,11 @@ use crate::prelude::*;
 use crate::support::docs::{document, document_attributes};
 use crate::support::{StaticType, leak_table, slots};
 use crate::{docs, scalar};
-use rustynumpy_core::dtype::{DTypeClass, DatetimeMeta, Detail, Extension, ItemFlags};
+use rustynumpy_core::dtype::{
+    DTypeClass, DatetimeMeta, DatetimeUnit, Detail, Extension, ItemFlags,
+};
 use std::any::Any;
+use std::cell::OnceCell;
 use std::ffi::{CStr, c_char, c_int, c_void};
 use std::mem::{ManuallyDrop, offset_of};
 use std::ptr::null_mut;
@@ -55,6 +58,15 @@ union Details {
     string: ManuallyDrop<StringFields>,
 }
 
+impl Details {
+    /// # Safety
+    /// The descriptor must be a legacy datetime or timedelta.
+    unsafe fn datetime(&self) -> Option<&DatetimeAux> {
+        // SAFETY: the caller checked the active union member.
+        unsafe { self.legacy.c_metadata.as_deref() }
+    }
+}
+
 #[repr(C)]
 struct LegacyFields {
     subarray: Option<Box<Subarray>>,
@@ -66,6 +78,23 @@ struct LegacyFields {
 }
 
 impl DescrObject {
+    /// # Safety
+    /// A complete, live descriptor being replaced or destroyed under the GIL.
+    unsafe fn detach_host(obj: *mut Self) {
+        // SAFETY: only the active engine dtype still points to this object.
+        // An old, unspecialized dtype could now have a new Python owner.
+        unsafe {
+            let mut dtype: &DType = &(*obj).inner;
+            if dtype.num().is_datetime()
+                && let Some(aux) = (*obj).details.datetime()
+                && let Some(resolved) = aux.initialized.as_ref().and_then(OnceCell::get)
+            {
+                dtype = resolved;
+            }
+            dtype.host_slot().set(null_mut());
+        }
+    }
+
     /// # Safety
     /// This must be a live StringDType descriptor.
     pub(crate) unsafe fn string_fields(&self) -> &StringFields {
@@ -107,15 +136,60 @@ struct Subarray {
 
 /// PyArray_DatetimeDTypeMetaData starts with a cloneable NpyAuxData.
 #[repr(C)]
-#[derive(Clone)]
 struct DatetimeAux {
     free: unsafe extern "C" fn(*mut Self),
     clone_aux: unsafe extern "C" fn(*const Self) -> *mut Self,
     reserved: [usize; 2],
-    meta: DatetimeMeta,
+    // C extensions write these as two integers. Do not expose a Rust
+    // discriminant to unchecked writes through the public metadata pointer.
+    meta: [c_int; 2],
+    // Rust-only tail. Present only on fresh copies handed to a C caller.
+    initialized: Option<OnceCell<DType>>,
 }
 
 impl DatetimeAux {
+    fn new(meta: [c_int; 2]) -> Self {
+        Self {
+            free: Self::free,
+            clone_aux: Self::clone_aux,
+            reserved: [0; 2],
+            meta,
+            initialized: None,
+        }
+    }
+
+    /// Some callers (including Arrow) initialize the unit immediately
+    /// after allocating an array, through PyDataType_C_METADATA. Publish a
+    /// new immutable engine dtype once, keeping the original alive for any
+    /// extant Rust borrows. Both have exactly the same storage and ownership.
+    unsafe fn resolved<'a>(&'a self, original: &'a DType, obj: *mut DescrObject) -> &'a DType {
+        let Some(slot) = &self.initialized else {
+            return original;
+        };
+        if let Some(dtype) = slot.get() {
+            return dtype;
+        }
+        let [code, count] = self.meta;
+        let Some(unit) = DatetimeUnit::ALL.into_iter().find(|u| *u as c_int == code) else {
+            return original;
+        };
+        let meta = DatetimeMeta::new(unit, count);
+        if count <= 0 || original.datetime_meta() == Some(meta) {
+            return original;
+        }
+        slot.get_or_init(|| {
+            let dtype = original.with_datetime_meta(meta);
+            // SAFETY: called with the GIL for a newly allocated descriptor.
+            // The old engine dtype stays alive but no longer denotes obj.
+            unsafe {
+                original.host_slot().set(null_mut());
+                dtype.host_slot().set(obj.cast());
+                (*obj).hash = -1;
+            }
+            dtype
+        })
+    }
+
     unsafe extern "C" fn free(ptr: *mut Self) {
         // SAFETY: NPY_AUXDATA_FREE receives the owned copy made by clone_aux.
         unsafe { drop(Box::from_raw(ptr)) }
@@ -123,7 +197,7 @@ impl DatetimeAux {
 
     unsafe extern "C" fn clone_aux(ptr: *const Self) -> *mut Self {
         // SAFETY: the source belongs to a live descriptor or its caller.
-        Box::into_raw(Box::new(unsafe { (*ptr).clone() }))
+        Box::into_raw(Box::new(Self::new(unsafe { (*ptr).meta })))
     }
 }
 
@@ -322,6 +396,22 @@ impl PyDescr {
         }
     }
 
+    /// A private copy that an extension may finish initializing before
+    /// publishing its result. Never enable this on shared dtype singletons.
+    pub(crate) fn copy_for_c<'py>(py: Python<'py>, dtype: &DType) -> Descr<'py> {
+        let copy = Self::from_dtype(py, &dtype.duplicate());
+        if dtype.num().is_datetime() {
+            // SAFETY: a fresh temporal descriptor owns its legacy metadata.
+            unsafe {
+                let legacy = &mut (*copy.as_descr_ptr()).details.legacy;
+                if let Some(aux) = &mut legacy.c_metadata {
+                    aux.initialized = Some(OnceCell::new());
+                }
+            }
+        }
+        copy
+    }
+
     /// The singleton for a type number (`PyArray_DescrFromType`).
     pub fn builtin(py: Python<'_>, num: TypeNum) -> Descr<'_> {
         PyDescr::from_dtype(py, DType::builtin_ref(num))
@@ -376,14 +466,9 @@ unsafe fn sync_fields(py: Python<'_>, obj: *mut DescrObject) -> [Option<Py<PyAny
         (*obj).elsize = dtype.itemsize() as isize;
         (*obj).alignment = dtype.alignment() as isize;
         (*obj).hash = -1;
-        let aux = dtype.datetime_meta().map(|meta| {
-            Box::new(DatetimeAux {
-                free: DatetimeAux::free,
-                clone_aux: DatetimeAux::clone_aux,
-                reserved: [0; 2],
-                meta,
-            })
-        });
+        let aux = dtype
+            .datetime_meta()
+            .map(|meta| Box::new(DatetimeAux::new([meta.unit as c_int, meta.num])));
         let subarray = dtype.subarray_info().map(|(base, shape)| {
             Box::new(Subarray {
                 base: PyDescr::from_dtype(py, base).unbind(),
@@ -455,8 +540,18 @@ impl<'py> DescrMethods<'py> for Descr<'py> {
         if let Some(value) = modern::engine_dtype(self) {
             return value;
         }
-        // SAFETY: the extension initializes its own instances in from_dtype.
-        unsafe { &(*self.as_descr_ptr()).inner }
+        // SAFETY: from_dtype initializes these fields. The legacy metadata
+        // belongs to this descriptor and resolution needs the GIL.
+        unsafe {
+            let obj = self.as_descr_ptr();
+            let original = &(*obj).inner;
+            if original.num().is_datetime()
+                && let Some(aux) = (*obj).details.datetime()
+            {
+                return aux.resolved(original, obj);
+            }
+            original
+        }
     }
 
     fn replace_dtype(&self, dtype: DType) {
@@ -468,7 +563,7 @@ impl<'py> DescrMethods<'py> for Descr<'py> {
         // SAFETY: we hold the interpreter lock. The former dtype stays there for those who have a
         // reference from `dtype()`, and nothing is released before the object is complete.
         unsafe {
-            (*obj).inner.host_slot().set(null_mut());
+            DescrObject::detach_host(obj);
             dtype.host_slot().set(obj.cast());
             let former = std::mem::replace(&mut (*obj).inner, ManuallyDrop::new(dtype));
             let parts = sync_fields(self.py(), obj);
@@ -555,7 +650,7 @@ unsafe fn dealloc(_py: Python<'_>, ptr: *mut ffi::PyObject) {
             (*ffi::Py_TYPE(ptr)).tp_free.expect("types have tp_free")(ptr.cast());
             return;
         }
-        (*obj).inner.host_slot().set(null_mut());
+        DescrObject::detach_host(obj);
         ffi::Py_XDECREF((*obj).typeobj.cast());
         ffi::Py_XDECREF((*obj).metadata);
         for part in DescrObject::take_details(obj) {

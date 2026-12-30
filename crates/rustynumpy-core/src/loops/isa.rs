@@ -255,12 +255,15 @@ pub fn probe() -> Copies {
         }
     }
 
-    let mut usable = Vec::new();
+    let baseline = target(Baseline::run::<Width>);
     #[cfg(target_arch = "x86_64")]
-    if level() >= Level::X86V3 {
-        usable.push(target(X86V3::run::<Width>));
-    }
-    usable.push(target(Baseline::run::<Width>));
+    let usable = if level() >= Level::X86V3 {
+        vec![target(X86V3::run::<Width>), baseline]
+    } else {
+        vec![baseline]
+    };
+    #[cfg(not(target_arch = "x86_64"))]
+    let usable = vec![baseline];
     Copies {
         chosen: target(avx2_kernel(Width)),
         usable,

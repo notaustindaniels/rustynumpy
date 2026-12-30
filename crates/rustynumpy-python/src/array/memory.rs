@@ -8,7 +8,10 @@ use pyo3::sync::PyOnceLock;
 use rustynumpy_core::alloc;
 use std::ffi::{CStr, c_char, c_int, c_uint, c_void};
 use std::ptr::null_mut;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+pub(crate) mod raw;
+use raw::{default_calloc, default_free, default_malloc, default_realloc};
 
 /// `PyDataMemAllocator`
 #[repr(C)]
@@ -30,30 +33,6 @@ pub struct Handler {
 
 // SAFETY: never changed, and the functions can be called from any thread.
 unsafe impl Sync for Handler {}
-
-unsafe extern "C" fn default_malloc(_ctx: *mut c_void, size: usize) -> *mut c_void {
-    // SAFETY: any size is fine.
-    unsafe { libc::malloc(size) }
-}
-
-unsafe extern "C" fn default_calloc(_ctx: *mut c_void, n: usize, size: usize) -> *mut c_void {
-    // SAFETY: any size is fine.
-    unsafe { libc::calloc(n, size) }
-}
-
-unsafe extern "C" fn default_realloc(
-    _ctx: *mut c_void,
-    ptr: *mut c_void,
-    size: usize,
-) -> *mut c_void {
-    // SAFETY: guaranteed by the caller.
-    unsafe { libc::realloc(ptr, size) }
-}
-
-unsafe extern "C" fn default_free(_ctx: *mut c_void, ptr: *mut c_void, _size: usize) {
-    // SAFETY: guaranteed by the caller.
-    unsafe { libc::free(ptr) }
-}
 
 static DEFAULT_HANDLER: Handler = Handler {
     name: {
@@ -134,7 +113,7 @@ pub fn set_handler<'py>(py: Python<'py>, value: Option<&Obj<'py>>) -> PyResult<O
         let token = ffi::PyContextVar_Set(context(py)?.as_ptr(), new.as_ptr());
         drop(Bound::from_owned_ptr_or_err(py, token)?);
     }
-    alloc::install_allocator(policy);
+    CUSTOM_SEEN.store(true, Ordering::Release);
     Ok(old)
 }
 
@@ -183,7 +162,52 @@ unsafe impl alloc::DataAllocator for Custom {
     }
 }
 
+/// The default callback is installed only by the extension. Even when
+/// the core creates the buffer, later releases must use the same allocator.
+pub fn install(py: Python<'_>) -> PyResult<()> {
+    default_handler(py)?;
+    alloc::install_allocator(policy);
+    Ok(())
+}
+
+static CUSTOM_SEEN: AtomicBool = AtomicBool::new(false);
+
+// A boxed zero-sized policy needs no heap allocation. The default raw
+// callbacks can be used by the core without attaching to the interpreter.
+#[derive(Debug)]
+struct Standard;
+
+// SAFETY: the raw callbacks constitute one matching family of allocators.
+unsafe impl alloc::DataAllocator for Standard {
+    fn allocate(&self, size: usize, zeroed: bool) -> *mut u8 {
+        if zeroed {
+            default_calloc(null_mut(), size, 1).cast()
+        } else {
+            default_malloc(null_mut(), size).cast()
+        }
+    }
+
+    unsafe fn resize(&self, data: *mut u8, size: usize) -> *mut u8 {
+        // SAFETY: this block came from the default allocator.
+        unsafe { default_realloc(null_mut(), data.cast(), size).cast() }
+    }
+
+    unsafe fn free(&self, data: *mut u8, size: usize) {
+        // SAFETY: the caller owns exactly this block.
+        unsafe { default_free(null_mut(), data.cast(), size) };
+    }
+}
+
 fn policy() -> Option<alloc::Policy> {
+    if CUSTOM_SEEN.load(Ordering::Acquire)
+        && let Some(custom) = custom_policy()
+    {
+        return Some(custom);
+    }
+    Some(Box::new(Standard))
+}
+
+fn custom_policy() -> Option<alloc::Policy> {
     Python::try_attach(|py| {
         let capsule = current_handler(py).ok()?;
         if capsule.is(default_handler(py).ok()?) {
@@ -202,8 +226,14 @@ fn policy() -> Option<alloc::Policy> {
 }
 
 /// Transfers the reference to the array that has taken over this allocation.
-pub(super) fn take_policy(policy: alloc::Policy) -> *mut ffi::PyObject {
+pub(super) fn take_policy(py: Python<'_>, policy: alloc::Policy) -> *mut ffi::PyObject {
     let any: Box<dyn std::any::Any> = policy;
+    if any.is::<Standard>() {
+        return default_handler(py)
+            .expect("initialized on module creation")
+            .clone()
+            .into_ptr();
+    }
     any.downcast::<Custom>()
         .expect("extension allocation policy")
         .capsule
@@ -213,26 +243,18 @@ pub(super) fn take_policy(policy: alloc::Policy) -> *mut ffi::PyObject {
 /// # Safety
 /// A live array holding the reference to the policy of its data.
 unsafe fn allocator<'a>(py: Python<'a>, array: *mut ArrayObject) -> &'a Allocator {
-    // SAFETY: new owners without a policy use the C allocator, as do arrays
-    // created before any custom policy was installed.
+    // SAFETY: a non-null handler is kept alive by the owner.
     unsafe {
-        if CURRENT.get(py).is_none() || (*array).mem_handler.is_null() {
+        let capsule = (*array).mem_handler;
+        if capsule
+            == default_handler(py)
+                .expect("initialized on module creation")
+                .as_ptr()
+        {
             return &DEFAULT_HANDLER.allocator;
         }
-        let ptr = ffi::PyCapsule_GetPointer((*array).mem_handler, c"mem_handler".as_ptr());
+        let ptr = ffi::PyCapsule_GetPointer(capsule, c"mem_handler".as_ptr());
         &(*ptr.cast::<Handler>()).allocator
-    }
-}
-
-/// A new reference to the handler for an array with these flags, or null if the
-/// array does not own its memory.
-pub fn handler_for(py: Python<'_>, flags: ArrayFlags) -> *mut ffi::PyObject {
-    if !flags.contains(ArrayFlags::OWNDATA) {
-        return null_mut();
-    }
-    match default_handler(py) {
-        Ok(capsule) => capsule.clone().into_ptr(),
-        Err(_) => null_mut(),
     }
 }
 
@@ -268,8 +290,13 @@ pub unsafe fn resize_data(
 ) -> *mut u8 {
     // SAFETY: guaranteed by the caller.
     let resized = unsafe {
-        let a = allocator(py, array);
-        (a.realloc)(a.ctx, data.cast(), size.max(1)).cast::<u8>()
+        if (*array).mem_handler.is_null() {
+            // An external malloc block whose owner set OWNDATA.
+            libc::realloc(data.cast(), size.max(1)).cast::<u8>()
+        } else {
+            let a = allocator(py, array);
+            (a.realloc)(a.ctx, data.cast(), size.max(1)).cast::<u8>()
+        }
     };
     if !resized.is_null() {
         untrack(py, data);
@@ -288,9 +315,7 @@ static WARN_IF_NO_MEM_POLICY: AtomicBool = AtomicBool::new(false);
 pub unsafe fn free_data(py: Python<'_>, array: *mut ArrayObject) {
     // SAFETY: the handler remains live through the last release.
     unsafe {
-        if (*array).mem_handler.is_null()
-            && WARN_IF_NO_MEM_POLICY.load(std::sync::atomic::Ordering::Relaxed)
-        {
+        if (*array).mem_handler.is_null() && WARN_IF_NO_MEM_POLICY.load(Ordering::Relaxed) {
             let warned = runtime_warning(
                 py,
                 "Trying to dealloc data, but a memory policy is not set. If you take ownership of the data, you \
@@ -301,9 +326,15 @@ pub unsafe fn free_data(py: Python<'_>, array: *mut ArrayObject) {
             }
         }
         untrack(py, (*array).data);
-        let a = allocator(py, array);
-        let size = super::storage::allocated_bytes(array);
-        (a.free)(a.ctx, (*array).data.cast(), size.max(1));
+        if (*array).mem_handler.is_null() {
+            // As in arrayobject.c, assume C malloc only for external
+            // blocks without a policy. They must never enter the raw cache.
+            libc::free((*array).data.cast());
+        } else {
+            let a = allocator(py, array);
+            let size = super::storage::allocated_bytes(array);
+            (a.free)(a.ctx, (*array).data.cast(), size.max(1));
+        }
         (*array).data = null_mut();
     }
 }

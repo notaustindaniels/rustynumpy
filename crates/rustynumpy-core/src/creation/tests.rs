@@ -183,6 +183,24 @@ fn ranges_of_objects() {
 }
 
 #[test]
+fn buffer_shape_is_checked_before_multiplying_dimensions() {
+    let rank = crate::MAXDIMS;
+    let count = |n, axes| buffer_count_with_axes(16, 8, n, 0, axes);
+    assert_eq!(count(2, rank - 1).unwrap(), 2);
+    assert_eq!(
+        message(count(3, rank)),
+        "Value: buffer is smaller than requested size"
+    );
+    for n in [-1, 0, 1 << 61] {
+        assert_eq!(
+            message(count(n, rank)),
+            "Value: number of dimensions must be within [0, 64]"
+        );
+    }
+    assert!(count(1 << 61, rank - 1).is_err());
+}
+
+#[test]
 fn parts_of_buffers() {
     let count = |itemsize, count, offset| buffer_count(16, itemsize, count, offset);
     assert_eq!(count(8, -1, 0).unwrap(), 2);

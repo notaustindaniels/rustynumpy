@@ -59,7 +59,7 @@ impl<T: Scalar> Pending<'_, T> {
 /// Replaces the unitary matrix `Q` in `vr` by `Q * X`, where the columns of `X` are the
 /// eigenvectors of the complex upper triangular matrix `T`, each scaled to a largest
 /// element of size 1. The diagonal of `T` serves as work space, but is restored.
-pub(super) fn trevc_complex<T: Scalar>(t: Mat<'_, T>, vr: Mat<'_, T>) {
+pub(crate) fn trevc_complex<T: Scalar>(t: Mat<'_, T>, vr: Mat<'_, T>) {
     let n = t.cols();
     if n == 0 {
         return;
@@ -111,7 +111,7 @@ pub(super) fn trevc_complex<T: Scalar>(t: Mat<'_, T>, vr: Mat<'_, T>) {
 }
 
 /// Sums of the magnitudes of the elements above the diagonal in each column.
-fn norms_above<T: Scalar>(t: Mat<'_, T>) -> Vec<T::Real> {
+pub(crate) fn norms_above<T: Scalar>(t: Mat<'_, T>) -> Vec<T::Real> {
     let sum = |j: usize| (0..j).fold(T::Real::ZERO, |sum, i| sum + t.at(i, j).abs1());
     (0..t.cols()).map(sum).collect()
 }
@@ -119,7 +119,7 @@ fn norms_above<T: Scalar>(t: Mat<'_, T>) -> Vec<T::Real> {
 /// Solves `A * x = scale * b` for an upper triangular matrix, where `scale` is chosen
 /// so that `x` does not overflow, and returned (`xLATRS`). If `A` is singular, `x` is a
 /// solution of `A * x = 0` and `scale` zero.
-fn latrs<T: Scalar>(a: Mat<'_, T>, x: Vct<'_, T>, norms: &[T::Real]) -> T::Real {
+pub(crate) fn latrs<T: Scalar>(a: Mat<'_, T>, x: Vct<'_, T>, norms: &[T::Real]) -> T::Real {
     let n = a.cols();
     let (zero, one, half) = (T::Real::ZERO, T::Real::ONE, T::Real::HALF);
     let small = T::Real::SAFE_MIN / T::Real::PREC;
@@ -211,7 +211,7 @@ fn latrs<T: Scalar>(a: Mat<'_, T>, x: Vct<'_, T>, norms: &[T::Real]) -> T::Real 
 ///
 /// The eigenvectors of a conjugate pair of eigenvalues occupy two columns, the real and
 /// the imaginary part of the one that belongs to the positive imaginary part.
-pub(super) fn trevc_real<R: Real>(t: Mat<'_, R>, vr: Mat<'_, R>) {
+pub(crate) fn trevc_real<R: Real>(t: Mat<'_, R>, vr: Mat<'_, R>) {
     let n = t.cols();
     if n == 0 {
         return;
@@ -285,8 +285,15 @@ pub(super) fn trevc_real<R: Real>(t: Mat<'_, R>, vr: Mat<'_, R>) {
                     rhs[r][c] = x.at(j + r, c);
                 }
             }
-            let (mut v, mut scale, xnorm) =
-                laln2(t.sub(j, j, size, size), rhs, count == 2, smin, re, im);
+            let (mut v, mut scale, xnorm) = laln2(
+                t.sub(j, j, size, size),
+                rhs,
+                count == 2,
+                smin,
+                re,
+                im,
+                &mut false,
+            );
             // Scale to avoid overflow when the rest of the right-hand side is updated.
             if xnorm > one {
                 let beta = norms[j..stop].iter().fold(zero, |m, &x| Float::max(m, x));
@@ -335,13 +342,14 @@ pub(super) fn trevc_real<R: Real>(t: Mat<'_, R>, vr: Mat<'_, R>) {
 ///
 /// Pivots smaller than `smin` are perturbed. Returns `X`, `scale` and the largest size
 /// of a row of `X`.
-fn laln2<R: Real>(
+pub(crate) fn laln2<R: Real>(
     a: Mat<'_, R>,
     b: [[R; 2]; 2],
     complex: bool,
     smin: R,
     re: R,
     im: R,
+    perturbed: &mut bool,
 ) -> ([[R; 2]; 2], R, R) {
     let (zero, one) = (R::ZERO, R::ONE);
     let abs = |x: R| Float::abs(x);
@@ -363,6 +371,7 @@ fn laln2<R: Real>(
         let (mut csr, mut csi) = (a.at(0, 0) - re, if complex { -im } else { zero });
         let mut cnorm = abs(csr) + abs(csi);
         if cnorm < smini {
+            *perturbed = true;
             (csr, csi, cnorm) = (smini, zero, smini);
         }
         let bnorm = size(b[0]);
@@ -406,6 +415,7 @@ fn laln2<R: Real>(
         (x, scale, xnorm)
     };
     if cmax < smini {
+        *perturbed = true;
         // The matrix is negligible: use smini * I instead.
         let bnorm = max(size(b[0]), size(b[1]));
         if smini < one && bnorm > one && bnorm > big * smini {
@@ -424,6 +434,7 @@ fn laln2<R: Real>(
         let lr21 = ur11r * cr21;
         let mut ur22 = cr22 - ur12 * lr21;
         if abs(ur22) < smini {
+            *perturbed = true;
             ur22 = smini;
         }
         let (br1, br2) = (b1[0], b2[0] - lr21 * b1[0]);
@@ -472,6 +483,7 @@ fn laln2<R: Real>(
     }
     let u22 = abs(ur22) + abs(ui22);
     if u22 < smini {
+        *perturbed = true;
         (ur22, ui22) = (smini, zero);
     }
     b2 = [

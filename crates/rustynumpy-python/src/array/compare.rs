@@ -1,6 +1,6 @@
 //! Comparison operators of arrays (`array_richcompare`).
 
-use super::ctors::{Layout, Options, allocate, as_any_array};
+use super::ctors::as_any_array;
 use super::number::{Op, apply, ufunc_of};
 use super::shape::reshape_to_dims;
 use super::wrap;
@@ -11,7 +11,6 @@ use crate::support::binop::should_defer;
 use crate::support::deprecated;
 use pyo3::basic::CompareOp;
 use pyo3::exceptions::PyTypeError;
-use rustynumpy_core::dims::broadcast_shapes;
 use rustynumpy_core::dtype::{Field, promote_types};
 use rustynumpy_core::index::broadcast;
 use rustynumpy_core::nditer::{IterFlags, IterOperand, IterOptions, NdIter, OpFlags};
@@ -219,13 +218,16 @@ fn field_view<'py>(array: &Arr<'py>, layout: &RawArray, field: &Field) -> PyResu
 
 /// Compares elements of the same size byte by byte. The result is always an array.
 fn compare_bytes<'py>(a: &Arr<'py>, b: &Arr<'py>, is_eq: bool) -> PyResult<Obj<'py>> {
-    let py = a.py();
-    let shape = broadcast_shapes(&[a.dims(), b.dims()]).or_raise()?;
-    let (a, b) = (a.raw(), b.raw());
-    let result = allocate(py, &DType::boolean(), &shape, Layout::C, Options::default())?;
+    // Like _umath_strings_richcompare, let NpyIter choose a layout
+    // compatible with the input strides. Capture both operands before
+    // output construction can invoke an array subclass's finalizer.
+    let (raw_a, raw_b) = (a.raw(), b.raw());
+    let result = new_result(a, b)?;
+    let (a, b) = (raw_a, raw_b);
+    let shape = result.dims();
     let (a_strides, b_strides) = (
-        a.broadcast_strides(&shape).or_raise()?,
-        b.broadcast_strides(&shape).or_raise()?,
+        a.broadcast_strides(shape).or_raise()?,
+        b.broadcast_strides(shape).or_raise()?,
     );
     let size = a.itemsize();
     let ops = [
@@ -233,7 +235,7 @@ fn compare_bytes<'py>(a: &Arr<'py>, b: &Arr<'py>, is_eq: bool) -> PyResult<Obj<'
         (a.data, &a_strides[..]),
         (b.data, &b_strides[..]),
     ];
-    StridedLoop::new(&shape, ops)
+    StridedLoop::new(shape, ops)
         .for_each(|[out, a, b], [step, a_step, b_step], n| {
             for i in 0..n as isize {
                 // SAFETY: the loop stays within all three arrays.

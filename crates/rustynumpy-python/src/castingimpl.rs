@@ -9,6 +9,15 @@ use rustynumpy_core::dtype::{CastInfo, DTypeClass, cast_info, resolve_cast_to_cl
 use rustynumpy_core::math::fpstatus;
 use rustynumpy_core::transfer::{self, Request};
 
+use std::sync::atomic::{AtomicU32, Ordering};
+
+// NumPy adds the general object and void conversions to the corresponding
+// class on first lookup. The only state needed by get_all_cast_information
+// is whether the class pair has been bound, never a borrowed Python object.
+const NCLASSES: usize = TypeNum::ALL.len();
+const _: () = assert!(NCLASSES <= u32::BITS as usize);
+static BOUND: [AtomicU32; NCLASSES] = [const { AtomicU32::new(0) }; NCLASSES];
+
 pub static TYPE: StaticType = StaticType::new();
 
 /// `NPY_SAME_VALUE_CASTING_FLAG`
@@ -99,9 +108,13 @@ impl CastMethod {
     /// The safety that NumPy gives the method. Casts between instances of the
     /// classes can be safer, and a few are less safe.
     fn casting(self) -> i32 {
-        use TypeNum::{Bool, String as Bytes, Unicode, VString, Void};
+        use TypeNum::{Bool, Object, String as Bytes, Unicode, VString, Void};
         match (self.from, self.to) {
+            (Object, _) => Casting::Unsafe as i32,
+            (_, Object) => Casting::Safe as i32,
+            (Void, VString) => Casting::SameKind as i32,
             (Bool, VString) | (VString, Bool | Void) | (Bytes, Unicode) => Casting::SameKind as i32,
+            (Void, _) | (_, Void) => -1,
             (from, to) => cast_info(&DType::builtin(from), &DType::builtin(to))
                 .map_or(Casting::Unsafe as i32, |info| level(&info)),
         }
@@ -150,7 +163,18 @@ impl CastMethod {
         };
         let (to, info) = match to {
             None => {
-                let (dtype, info) = resolve_cast_to_class(from.dtype(), self.to).or_raise()?;
+                let resolved = resolve_cast_to_class(from.dtype(), self.to);
+                // A void-to-scalar resolver reports an impossible cast with
+                // a negative casting level and no exception, including when
+                // the output is just a class. Object-to-text, for example,
+                // still requires the caller to supply a concrete descriptor.
+                if resolved.is_err()
+                    && self.from == Void
+                    && !matches!(self.to, Void | VString | TypeNum::User(_))
+                {
+                    return Ok(None);
+                }
+                let (dtype, info) = resolved.or_raise()?;
                 (PyDescr::from_dtype(py, &dtype), info)
             }
             Some(to) => {
@@ -384,6 +408,9 @@ pub fn get_castingimpl<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> PyResult<O
         from: class(1, from)?,
         to: class(2, to)?,
     };
+    if let (Some(from), Some(to)) = (method.from.index(), method.to.index()) {
+        BOUND[from].fetch_or(1 << to, Ordering::Relaxed);
+    }
     // SAFETY: the layout of the type.
     unsafe { Instance::create(&TYPE.bind(py), method) }
 }
@@ -401,13 +428,15 @@ pub fn all_casts(py: Python<'_>) -> PyResult<Bound<'_, PyList>> {
         let Some(DTypeClass::Num(from)) = class_of_object(&class?) else {
             continue;
         };
-        for to in TypeNum::ALL {
+        let Some(index) = from.index() else { continue };
+        let bound = BOUND[index].load(Ordering::Relaxed);
+        for (i, to) in TypeNum::ALL.into_iter().enumerate() {
             let is_added_later = match (from, to) {
                 (Object, _) | (_, Object) => true,
                 (Void, other) | (other, Void) => other != VString,
                 _ => from == to,
             };
-            if is_added_later {
+            if from == to || is_added_later && bound & (1 << i) == 0 {
                 continue;
             }
             let method = CastMethod { from, to };

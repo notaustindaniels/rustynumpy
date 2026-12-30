@@ -351,7 +351,11 @@ mod tests {
         let floats = [-inf, -1.0, -0.0, 0.0, 2.5, inf, nan, -nan];
         let expected = "=<<<<<<</>=<<<<<</>>==<<<</>>==<<<</>>>>=<<</>>>>>=<</>>>>>>==/>>>>>>==";
         check(&floats, &DType::of::<f64>(), expected);
-        check(&floats, &TypeNum::LongDouble.into(), expected);
+        check(
+            &floats.map(<rnp_math::LongDouble as rnp_math::Float>::from_f64),
+            &TypeNum::LongDouble.into(),
+            expected,
+        );
         check(&floats.map(|x| x as f32), &DType::of::<f32>(), expected);
         // NaN comes first among halves, unlike in a sort of a plain array.
         check(

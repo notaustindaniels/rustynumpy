@@ -280,7 +280,7 @@ pub fn data_of(obj: &Obj<'_>) -> PyResult<*mut u8> {
     }
 }
 
-/// The value of a numeric scalar in the widest type of its kind.
+/// The value of a numeric scalar converted to Python numeric precision.
 #[derive(Clone, Copy, Debug)]
 pub enum Number {
     Int(i64),
@@ -306,12 +306,22 @@ pub fn number_of(obj: &Obj<'_>, num: TypeNum) -> Option<Number> {
             TypeNum::ULong | TypeNum::ULongLong => Number::UInt(value(obj)),
             TypeNum::Half => Number::Float(value::<rustynumpy_core::math::f16>(obj).to_f64()),
             TypeNum::Float => Number::Float(value::<f32>(obj).into()),
-            TypeNum::Double | TypeNum::LongDouble => Number::Float(value(obj)),
+            TypeNum::Double => Number::Float(value(obj)),
+            TypeNum::LongDouble => Number::Float(rustynumpy_core::math::fpstatus::suppress(|| {
+                rustynumpy_core::math::Float::to_f64(value::<rustynumpy_core::math::LongDouble>(
+                    obj,
+                ))
+            })),
             TypeNum::CFloat => {
                 let z = value::<rustynumpy_core::math::c64>(obj);
                 Number::Complex(z.re.into(), z.im.into())
             }
-            TypeNum::CDouble | TypeNum::CLongDouble => {
+            TypeNum::CLongDouble => {
+                use rustynumpy_core::math::{CLongDouble, Float, fpstatus};
+                let z = value::<CLongDouble>(obj);
+                fpstatus::suppress(|| Number::Complex(z.re.to_f64(), z.im.to_f64()))
+            }
+            TypeNum::CDouble => {
                 let z = value::<rustynumpy_core::math::c128>(obj);
                 Number::Complex(z.re, z.im)
             }

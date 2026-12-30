@@ -9,6 +9,35 @@
 #include <stddef.h>
 #include <string.h>
 
+int ravel_axis(PyArrayObject *a, PyObject *arrays, PyObject *copies) {
+    if (_import_array() < 0) return 1;
+    int axis = 0;
+    if (!PyArray_AxisConverter(Py_None, &axis) || axis != NPY_RAVEL_AXIS) return 2;
+    PyArrayObject *r = (PyArrayObject *)PyArray_Repeat(a, copies, axis);
+    if (!r) return 3;
+    int ok = PyArray_NDIM(r) == 1 && PyArray_SIZE(r) == 12;
+    Py_DECREF(r);
+    if (!ok) return 4;
+    r = (PyArrayObject *)PyArray_Concatenate(arrays, axis);
+    if (!r) return 5;
+    ok = PyArray_NDIM(r) == 1 && PyArray_SIZE(r) == 12;
+    Py_DECREF(r);
+    if (!ok) return 6;
+    PyObject *bad = PyArray_Repeat(a, copies, NPY_MAXDIMS);
+    if (bad || !PyErr_ExceptionMatches(PyExc_IndexError)) {
+        Py_XDECREF(bad);
+        return 7;
+    }
+    PyErr_Clear();
+    bad = PyArray_Concatenate(arrays, NPY_MAXDIMS);
+    if (bad || !PyErr_ExceptionMatches(PyExc_IndexError)) {
+        Py_XDECREF(bad);
+        return 8;
+    }
+    PyErr_Clear();
+    return 0;
+}
+
 int flat(PyArrayIterObject *it, PyArrayObject *base) {
     if (sizeof *it != (size_t)Py_TYPE(it)->tp_basicsize) return 1;
     if (it->ao != base || it->size != 6 || it->nd_m1 != 1) return 2;
@@ -32,6 +61,68 @@ int multi(PyArrayMultiIterObject *m) {
     if (*(double *)PyArray_MultiIter_DATA(m, 0) != 1.) return 4;
     if (*(double *)PyArray_MultiIter_DATA(m, 1) != 5.) return 5;
     return 0;
+}
+
+// Public prefix documented by ufunc._get_strided_loop.
+typedef struct {
+    PyArrayMethod_StridedLoop *loop;
+    PyArrayMethod_Context *context;
+    NpyAuxData *auxdata;
+    npy_bool needs_python;
+    npy_bool no_fp_errors;
+} CallInfo;
+
+static CallInfo *loop_info(PyObject *capsule) {
+    return PyCapsule_GetPointer(capsule, "numpy_1.24_ufunc_call_info");
+}
+
+int header_flags(PyUFuncObject *op) {
+    return op->_ufunc_flags;
+}
+
+int loop_flags(PyUFuncObject *ufunc, PyObject *capsule, PyObject *types, int bound) {
+    CallInfo *info = loop_info(capsule);
+    if (!info || !info->context || !!info->loop != bound) return -1;
+    PyArrayMethod_Context *ctx = info->context;
+    if (ctx->caller != (PyObject *)ufunc || !ctx->method) return -2;
+    if (!ctx->descriptors || PyTuple_GET_SIZE(types) != ufunc->nargs) return -3;
+    for (int i = 0; i < ufunc->nargs; i++) {
+        if ((PyObject *)ctx->descriptors[i] != PyTuple_GET_ITEM(types, i)) return -4;
+    }
+    int flags = ufunc->_ufunc_flags << 2;
+    if (bound) {
+        flags |= (info->needs_python << 1) | info->no_fp_errors;
+        if (info->auxdata) {
+            if (!info->auxdata->free) return -5;
+            flags |= 1 << 16;
+            if (info->auxdata->clone) flags |= 1 << 17;
+        }
+    } else if (info->auxdata) return -6;
+    return flags;
+}
+
+PyObject *loop_method(PyObject *capsule) {
+    CallInfo *info = loop_info(capsule);
+    if (!info) return NULL;
+    return Py_NewRef((PyObject *)info->context->method);
+}
+
+int invoke_negative(PyObject *capsule) {
+    // No Python reference to the tuple of dtypes is required.
+    CallInfo *info = loop_info(capsule);
+    if (!info || !info->loop || info->needs_python) return 1;
+    if (info->context->descriptors[0]->type_num != NPY_DOUBLE ||
+        info->context->descriptors[1]->type_num != NPY_DOUBLE) return 2;
+    double source[] = {1., 2., -3.}, result[] = {0., 0., 0.};
+    char *data[] = {(char *)&source[2], (char *)result};
+    npy_intp size = 3, steps[] = {-(npy_intp)sizeof(double), sizeof(double)};
+    int rc;
+    PyArrayMethod_Context copy = *info->context;
+    Py_BEGIN_ALLOW_THREADS
+    rc = info->loop(&copy, data, &size, steps, info->auxdata);
+    Py_END_ALLOW_THREADS
+    if (rc != 0) return 3;
+    return result[0] != 3. || result[1] != -2. || result[2] != -1. ? 4 : 0;
 }
 
 int add(PyUFuncObject *f) {
@@ -203,6 +294,68 @@ PyObject *exchange_loop(PyObject *input) {
     return result;
 }
 
+/* These return arrays even when the Python methods return scalars.
+ * The third argument of PyArray_Choose is a caller-owned destination. */
+PyObject *scalar_selection(PyArrayObject *indices, PyObject *choices,
+                           PyArrayObject *out, PyArrayObject *source) {
+    if (_import_array() < 0) return NULL;
+    PyObject *wrapped = NULL, *clipped = NULL, *taken = NULL, *order = NULL;
+    PyObject *rounded = NULL, *results = NULL;
+    wrapped = PyArray_Choose(indices, choices, NULL, NPY_WRAP);
+    if (!wrapped) goto done;
+    clipped = PyArray_Choose(indices, choices, out, NPY_CLIP);
+    if (!clipped) goto done;
+    taken = PyArray_TakeFrom(source, (PyObject *)indices, 0, NULL, NPY_RAISE);
+    if (!taken) goto done;
+    order = PyArray_LexSort(choices, -1);
+    if (!order) goto done;
+    rounded = PyArray_Round(indices, 2, NULL);
+    if (rounded)
+        results = PyTuple_Pack(5, wrapped, clipped, taken, order, rounded);
+done:
+    Py_XDECREF(wrapped);
+    Py_XDECREF(clipped);
+    Py_XDECREF(taken);
+    Py_XDECREF(order);
+    Py_XDECREF(rounded);
+    return results;
+}
+
+PyObject *vector_products(PyObject *left, PyObject *right, PyArrayObject *out) {
+    if (_import_array() < 0) return NULL;
+    PyObject *inner = PyArray_InnerProduct(left, right);
+    if (!inner) return NULL;
+    PyObject *dot = PyArray_MatrixProduct(left, right);
+    PyObject *into = dot ? PyArray_MatrixProduct2(left, right, out) : NULL;
+    PyObject *results = into ? PyTuple_Pack(3, inner, dot, into) : NULL;
+    Py_DECREF(inner);
+    Py_XDECREF(dot);
+    Py_XDECREF(into);
+    return results;
+}
+
+PyObject *axis_operation(int slot, PyArrayObject *a, int axis, PyObject *output) {
+    if (_import_array() < 0) return NULL;
+    PyArrayObject *out = output == Py_None ? NULL : (PyArrayObject *)output;
+    switch (slot) {
+        case 139: return PyArray_Max(a, axis, out);
+        case 140: return PyArray_Min(a, axis, out);
+        case 141: return PyArray_Ptp(a, axis, out);
+        case 142: return PyArray_Mean(a, axis, NPY_NOTYPE, out);
+        case 148: return PyArray_Std(a, axis, NPY_NOTYPE, out, 0);
+        case -148: return PyArray_Std(a, axis, NPY_NOTYPE, out, 1);
+        case 149: return PyArray_Sum(a, axis, NPY_DOUBLE, out);
+        case 150: return PyArray_CumSum(a, axis, NPY_NOTYPE, out);
+        case 151: return PyArray_Prod(a, axis, NPY_NOTYPE, out);
+        case 152: return PyArray_CumProd(a, axis, NPY_NOTYPE, out);
+        case 153: return PyArray_All(a, axis, out);
+        case 154: return PyArray_Any(a, axis, out);
+        default:
+            PyErr_SetString(PyExc_ValueError, "unknown reduction");
+            return NULL;
+    }
+}
+
 PyObject *selection(PyObject *input) {
     if (_import_array() < 0) return NULL;
     PyArrayObject *a = (PyArrayObject *)input;
@@ -264,6 +417,21 @@ int storage(PyObject *input) {
     error = PyArray_SIZE(a) != 6 || ((double *)PyArray_DATA(a))[5] != 3;
     Py_DECREF(obj);
     if (error) return 4;
+    obj = PyArray_FromString("", 0, PyArray_DescrFromType(NPY_INT), -1, " ");
+    if (!obj) return -1;
+    a = (PyArrayObject *)obj;
+    error = PyArray_SIZE(a) != 0 || PyArray_STRIDE(a, 0) != sizeof(int);
+    Py_DECREF(obj);
+    if (error) return 91;
+    file = tmpfile();
+    if (!file) return 92;
+    obj = PyArray_FromFile(file, PyArray_DescrFromType(NPY_DOUBLE), -1, ",");
+    fclose(file);
+    if (!obj) return -1;
+    a = (PyArrayObject *)obj;
+    error = PyArray_SIZE(a) != 0 || PyArray_STRIDE(a, 0) != sizeof(double);
+    Py_DECREF(obj);
+    if (error) return 93;
     char text[] = "3, 5, 7";
     obj = PyArray_FromString(text, strlen(text), PyArray_DescrFromType(NPY_INT), -1, ",");
     if (!obj) return -1;
@@ -280,6 +448,53 @@ int storage(PyObject *input) {
     error = PyArray_ITEMSIZE(a) != 3 || memcmp(PyArray_DATA(a), "abcdef", 6);
     Py_DECREF(obj);
     return error ? 6 : 0;
+}
+
+// Fresh time descriptors may be initialized by a C owner before array
+// construction (borrowed Arrow storage) or just afterwards (copied blocks).
+PyObject *new_ticks(int duration, int early, int multiplier) {
+    if (_import_array() < 0) return NULL;
+    int type = duration ? NPY_TIMEDELTA : NPY_DATETIME;
+    PyArray_Descr *descr = PyArray_DescrNewFromType(type);
+    if (!descr) return NULL;
+    if (early) {
+        PyArray_Descr *copy = PyArray_DescrNew(descr);
+        Py_DECREF(descr);
+        if (!copy) return NULL;
+        descr = copy;
+        PyArray_DatetimeDTypeMetaData *info = (void *)PyDataType_C_METADATA(descr);
+        info->meta.base = NPY_FR_ms;
+        info->meta.num = multiplier;
+    }
+    npy_intp n = 2;
+    PyArrayObject *a = (PyArrayObject *)PyArray_SimpleNewFromDescr(1, &n, descr);
+    if (!a) return NULL;
+    if (!early) {
+        PyArray_DatetimeDTypeMetaData *info = (void *)PyDataType_C_METADATA(PyArray_DESCR(a));
+        info->meta.base = NPY_FR_ms;
+        info->meta.num = multiplier;
+    }
+    npy_int64 *data = (npy_int64 *)PyArray_DATA(a);
+    data[0] = 13;
+    data[1] = -4;
+    return (PyObject *)a;
+}
+
+// Both scalar casts must read a datetime's raw tick count. In particular
+// a seconds-resolution scalar need not be convertible with Python int().
+int scalar_ticks(PyObject *value) {
+    if (PyArray_ImportNumPyAPI() < 0) return -1;
+    PyArray_Descr *src = PyArray_DescrFromScalar(value);
+    if (!src) return -1;
+    PyArray_Descr *dst = PyArray_DescrFromType(NPY_INT64);
+    if (!dst) { Py_DECREF(src); return -1; }
+    npy_int64 a = 0, b = 0;
+    int status = PyArray_CastScalarToCtype(value, &a, dst);
+    if (!status) status = PyArray_CastScalarDirect(value, src, &b, NPY_INT64);
+    Py_DECREF(src);
+    Py_DECREF(dst);
+    if (status < 0) return -1;
+    return a == 1577836800 && b == a ? 0 : 1;
 }
 
 int metadata(PyObject *input, PyObject *stamp, PyObject *pydate) {
@@ -322,7 +537,11 @@ int metadata(PyObject *input, PyObject *stamp, PyObject *pydate) {
     if (length > 128 || length < 16) return 12;
     if (NpyDatetime_MakeISO8601Datetime(&dt, buf, sizeof buf, 0, 0, best, -1,
                                        NPY_SAFE_CASTING) < 0) return -1;
-    return strcmp(buf, "2020-02-29T10:15") ? 13 : 0;
+    if (strcmp(buf, "2020-02-29T10:15")) return 13;
+    dt.year = 1960;
+    if (NpyDatetime_MakeISO8601Datetime(&dt, buf, sizeof buf, 1, 1, best, -1,
+                                       NPY_SAFE_CASTING) < 0) return -1;
+    return strcmp(buf, "1960-02-29T10:15Z") ? 14 : 0;
 }
 
 int iterator(PyObject *input) {
@@ -382,10 +601,119 @@ int iterator(PyObject *input) {
             ++visited;
         }
     } while (next(iter));
+    if (*len != 0) error = 13;
     if (!NpyIter_Deallocate(iter) || visited != 6) error = 11;
     if (*(double *)PyArray_GETPTR2(output, 0, 1) != 15 ||
         *(double *)PyArray_GETPTR2(output, 2, 0) != 0) error = 12;
     Py_DECREF(output);
+    return error;
+}
+
+// NumExpr's full-block loop advances with the GIL released and inspects
+// *len, even when iternext returned false. Never spin on a stale size.
+int buffer_end(PyArrayObject *a) {
+    if (_import_array() < 0) return -1;
+    PyArrayObject *ops[] = {a, NULL};
+    npy_uint32 flags[] = {NPY_ITER_READONLY, NPY_ITER_WRITEONLY | NPY_ITER_ALLOCATE};
+    NpyIter *it = NpyIter_AdvancedNew(2, ops,
+        NPY_ITER_BUFFERED | NPY_ITER_EXTERNAL_LOOP | NPY_ITER_RANGED |
+        NPY_ITER_DELAY_BUFALLOC | NPY_ITER_REDUCE_OK, NPY_KEEPORDER,
+        NPY_SAFE_CASTING, flags, NULL, -1, NULL, NULL, 1024);
+    if (!it) return -1;
+    int error = 0;
+    npy_intp lengths[] = {2048, 1025, 1024, 1023, 1};
+    for (int i = 0; i < 5; ++i) {
+        if (!NpyIter_ResetToIterIndexRange(it, 1, lengths[i] + 1, NULL)) {
+            error = -1;
+            break;
+        }
+        npy_intp *len = NpyIter_GetInnerLoopSizePtr(it);
+        NpyIter_IterNextFunc *next = NpyIter_GetIterNext(it, NULL);
+        if (!next) { error = -1; break; }
+        npy_intp total = 0;
+        Py_BEGIN_ALLOW_THREADS
+        do {
+            if (*len <= 0 || *len > 1024 || total + *len > lengths[i]) {
+                error = 1;
+                break;
+            }
+            total += *len;
+        } while (next(it));
+        Py_END_ALLOW_THREADS
+        if (error || total != lengths[i] || *len != 0) { error = 2 + i; break; }
+    }
+    if (!NpyIter_Deallocate(it)) return -1;
+    return error;
+}
+
+/* a and b are two C-contiguous (2, 3) arrays of int16. */
+int iterator_state(PyArrayObject *a, PyArrayObject *b, PyArrayObject *row) {
+    if (_import_array() < 0) return -1;
+    int error = 0;
+    PyArrayObject *arrays[] = {a, b};
+    npy_uint32 flags[] = {NPY_ITER_READONLY, NPY_ITER_WRITEONLY};
+    NpyIter *it = NpyIter_MultiNew(2, arrays, NPY_ITER_RANGED | NPY_ITER_MULTI_INDEX,
+            NPY_CORDER, NPY_NO_CASTING, flags, NULL);
+    if (!it) return -1;
+    char read[2], write[2];
+    NpyIter_GetReadFlags(it, read);
+    NpyIter_GetWriteFlags(it, write);
+    if (!read[0] || read[1] || write[0] || !write[1]) error = 1;
+    PyArray_Descr **descs = NpyIter_GetDescrArray(it);
+    if (descs[0] != PyArray_DESCR(a) || descs[1] != PyArray_DESCR(b)) error = 2;
+    if (NpyIter_IterationNeedsAPI(it) ||
+        (NpyIter_GetTransferFlags(it) & NPY_METH_REQUIRES_PYAPI) ||
+        NpyIter_RequiresBuffering(it) || NpyIter_HasExternalLoop(it)) error = 3;
+    npy_intp *axis = NpyIter_GetAxisStrideArray(it, 0), strides[2];
+    if (!axis || axis[0] != 6 || axis[1] != 6) error = 4;
+    if (!NpyIter_CreateCompatibleStrides(it, 4, strides) ||
+        strides[0] != 12 || strides[1] != 4) error = 5;
+    char **data = NpyIter_GetDataPtrArray(it);
+    char **initial = NpyIter_GetInitialDataPtrArray(it);
+    if (!NpyIter_ResetToIterIndexRange(it, 1, 5, NULL)) error = 6;
+    npy_intp start = -1, end = -1;
+    NpyIter_GetIterIndexRange(it, &start, &end);
+    if (start != 1 || end != 5 || data[0] != initial[0] + 2) error = 7;
+    if (!NpyIter_GotoIterIndex(it, 3) || data[1] != initial[1] + 6) error = 8;
+    char *bases[] = {PyArray_BYTES(b), PyArray_BYTES(a)};
+    if (!NpyIter_ResetBasePointers(it, bases, NULL) || initial[0] != bases[0] ||
+        data[1] != bases[1] + 2) error = 9;
+    if (!NpyIter_Deallocate(it) || error) return error ? error : 10;
+
+    it = NpyIter_New(a, NPY_ITER_READONLY | NPY_ITER_MULTI_INDEX,
+                     NPY_CORDER, NPY_NO_CASTING, NULL);
+    if (!it) return -1;
+    if (!NpyIter_RemoveAxis(it, 0) || NpyIter_GetIterSize(it) != 3 ||
+        !NpyIter_RemoveMultiIndex(it) || NpyIter_HasMultiIndex(it) ||
+        !NpyIter_EnableExternalLoop(it) || !NpyIter_HasExternalLoop(it) ||
+        *NpyIter_GetInnerLoopSizePtr(it) != 3) error = 11;
+    if (!NpyIter_Deallocate(it) || error) return error ? error : 12;
+
+    PyArray_Descr *dt = PyArray_DescrFromType(NPY_DOUBLE);
+    if (!dt) return -1;
+    it = NpyIter_New(a, NPY_ITER_READONLY | NPY_ITER_BUFFERED |
+                     NPY_ITER_EXTERNAL_LOOP | NPY_ITER_GROWINNER |
+                     NPY_ITER_DELAY_BUFALLOC, NPY_CORDER, NPY_SAFE_CASTING, dt);
+    Py_DECREF(dt);
+    if (!it) return -1;
+    if (!NpyIter_HasDelayedBufAlloc(it) || !NpyIter_IsGrowInner(it) ||
+        !NpyIter_RequiresBuffering(it) || NpyIter_GetBufferSize(it) <= 0) error = 13;
+    if (!NpyIter_Reset(it, NULL) || NpyIter_HasDelayedBufAlloc(it)) error = 14;
+    NpyIter_GetInnerFixedStrideArray(it, strides);
+    if (strides[0] != sizeof(double) || *NpyIter_GetInnerLoopSizePtr(it) != 6)
+        error = 15;
+    if (!NpyIter_Deallocate(it) || error) return error ? error : 16;
+
+    /* Reduction into a row which we see twice, once per input row. */
+    arrays[1] = row;
+    flags[1] = NPY_ITER_READWRITE;
+    it = NpyIter_MultiNew(2, arrays, NPY_ITER_REDUCE_OK | NPY_ITER_EXTERNAL_LOOP,
+                         NPY_CORDER, NPY_NO_CASTING, flags, NULL);
+    if (!it) return -1;
+    NpyIter_IterNextFunc *next = NpyIter_GetIterNext(it, NULL);
+    if (!next || !NpyIter_IsFirstVisit(it, 1) || !next(it) ||
+        NpyIter_IsFirstVisit(it, 1) || next(it)) error = 17;
+    if (!NpyIter_Deallocate(it)) return 18;
     return error;
 }
 
@@ -596,6 +924,10 @@ static npy_bool boxed_truth(void *p, void *arr) {
     memcpy(&value, p, sizeof value);
     return value > 0;
 }
+static int boxed_kind(void *arr) {
+    return arr ? NPY_INTPOS_SCALAR : NPY_FLOAT_SCALAR;
+}
+
 static int boxed_fill(void *data, npy_intp n, void *arr) {
     int *x = data;
     for (npy_intp i = 2; i < n; i++) x[i] = x[i-1] + (x[1] - x[0]);
@@ -636,6 +968,7 @@ PyObject *register_boxes(PyObject *negative) {
     ops.nonzero = boxed_truth;
     ops.dotfunc = boxed_dot;
     ops.fill = boxed_fill;
+    ops.scalarkind = boxed_kind;
     Py_SET_TYPE(&proto, &PyArrayDescr_Type);
     proto.typeobj = &BoxedInt;
     proto.kind = 'V';
@@ -661,6 +994,14 @@ PyObject *register_boxes(PyObject *negative) {
         PyArray_RegisterCanCast(base, id, NPY_NOSCALAR) < 0 ||
         PyUFunc_RegisterLoopForType((PyUFuncObject *)negative, id, neg_boxes, NULL, NULL) < 0)
         return NULL;
+    if (PyArray_ScalarKind(id, NULL) != NPY_FLOAT_SCALAR ||
+        PyArray_CanCoerceScalar(id, NPY_INT, NPY_FLOAT_SCALAR) ||
+        PyArray_RegisterCanCast(dt, NPY_INT, NPY_FLOAT_SCALAR) < 0 ||
+        !PyArray_CanCoerceScalar(id, NPY_INT, NPY_FLOAT_SCALAR) ||
+        PyArray_CanCoerceScalar(id, NPY_INT, NPY_COMPLEX_SCALAR)) {
+        PyErr_SetString(PyExc_AssertionError, "incorrect user scalar cast classes");
+        return NULL;
+    }
     Py_DECREF(base);
     return (PyObject *)dt;
 }
@@ -705,9 +1046,54 @@ static int box_get_loop(PyArrayMethod_Context *ctx, int aligned, int move,
     *aux = calloc(1, sizeof(NpyAuxData));
     if (!*aux) return -1;
     (*aux)->free = free_loop;
+    *flags = NPY_METH_NO_FLOATINGPOINT_ERRORS;
     bound_loops++;
     return 0;
 }
+
+// A third-party getter supplies the public loop pointer and auxiliary data.
+// A caller can recognize the loop, inspect the bits and use the same aux
+// pointer that the capsule will eventually destroy.
+int invoke_box_capsule(PyObject *capsule, PyObject *op) {
+    CallInfo *info = loop_info(capsule);
+    if (!info || !info->context || info->context->caller != op) return 1;
+    if (info->needs_python || !info->context->method) return 2;
+    int unary = ((PyUFuncObject *)op)->nin == 1;
+    if (unary) {
+        if (info->loop != box_positive || info->auxdata || info->no_fp_errors) return 3;
+    } else {
+        if (info->loop != box_add || !info->auxdata) return 4;
+        if (info->auxdata->free != free_loop || bound_loops != freed_loops + 1) return 5;
+        if (info->no_fp_errors != NPY_METH_NO_FLOATINGPOINT_ERRORS) return 6;
+    }
+    int a[] = {1, 3}, b[] = {-4, 5}, out[] = {0, 0};
+    char *data[] = {(char *)a, (char *)(unary ? out : b), (char *)out};
+    npy_intp n = 2, strides[] = {sizeof(int), sizeof(int), sizeof(int)};
+    int rc;
+    Py_BEGIN_ALLOW_THREADS
+    rc = info->loop(info->context, data, &n, strides, info->auxdata);
+    Py_END_ALLOW_THREADS
+    if (rc < 0 || out[0] != (unary ? 2 : -3) || out[1] != (unary ? 4 : 8)) return 7;
+    return 0;
+}
+
+static int indexed_calls;
+int box_indexed_calls(void) { return indexed_calls; }
+
+static int box_add_at(PyArrayMethod_Context *ctx, char *const p[],
+        const npy_intp *n, const npy_intp *steps, NpyAuxData *aux) {
+    if (aux || !ctx->caller || !ctx->method || !p[2]) return -1;
+    if (NPY_DTYPE(ctx->descriptors[1]) != box_class || steps[3] != 4) return -1;
+    indexed_calls++;
+    for (npy_intp i = 0; i < *n; i++) {
+        npy_intp at = *(npy_intp *)(p[1] + i*steps[1]);
+        if (at < 0) at += steps[3];
+        if (at < 0 || at >= steps[3]) return -1;
+        *(int *)(p[0] + at*steps[0]) += *(int *)(p[2] + i*steps[2]);
+    }
+    return 0;
+}
+
 static int box_initial(PyArrayMethod_Context *ctx, npy_bool empty, void *out) {
     if (!empty) return 0;
     *(int *)out = 42;
@@ -745,6 +1131,7 @@ int box_methods(PyArray_Descr *descr, PyObject *positive, PyObject *add, PyObjec
     PyArrayMethod_Spec unary = {"box_positive", 1, 1, NPY_NO_CASTING, 0, boxes, slots};
     if (PyUFunc_AddLoopFromSpec(positive, &unary) < 0) return 1;
     PyType_Slot add_slots[] = {
+        {NPY_METH_contiguous_indexed_loop, box_add_at},
         {NPY_METH_get_loop, box_get_loop}, {NPY_METH_get_reduction_initial, box_initial},
         {0, NULL}
     };
@@ -817,6 +1204,72 @@ static int shift_of(PyArray_Descr *d) {
     return NPY_DTYPE(d) == &Shift ? ((Shifted *)d)->shift : 0;
 }
 
+typedef struct {
+    NpyAuxData base;
+    npy_intp stride;
+    const PyArray_Descr *descr;
+    int aligned;
+} ShiftAux;
+static int zero_allocations;
+
+int live_zero_loops(void) { return zero_allocations; }
+
+static void free_zero_loop(NpyAuxData *aux) {
+    zero_allocations--;
+    free(aux);
+}
+
+static int shift_fill_zero(void *ctx, const PyArray_Descr *d, char *data,
+        npy_intp size, npy_intp stride, NpyAuxData *aux) {
+    ShiftAux *info = (ShiftAux *)aux;
+    if (ctx || !info || info->descr != d || info->stride != stride) {
+        PyErr_SetString(PyExc_RuntimeError, "bad traversal context");
+        return -1;
+    }
+    int zero = ((const Shifted *)d)->shift;
+    if (zero == 10001) {
+        PyErr_SetString(PyExc_ValueError, "failed while filling zeros");
+        return -1;
+    }
+    for (npy_intp i = 0; i < size; i++) {
+        if (info->aligned && (uintptr_t)(data + i*stride) % sizeof(int)) {
+            PyErr_SetString(PyExc_RuntimeError, "bad traversal alignment");
+            return -1;
+        }
+        memcpy(data + i*stride, &zero, sizeof(int));
+    }
+    return 0;
+}
+
+static int shift_zero_loop(void *ctx, const PyArray_Descr *d, int aligned,
+        npy_intp stride, PyArrayMethod_TraverseLoop **loop, NpyAuxData **aux,
+        NPY_ARRAYMETHOD_FLAGS *flags) {
+    if (ctx || *loop || *aux) {
+        PyErr_SetString(PyExc_RuntimeError, "expected null traversal arguments");
+        return -1;
+    }
+    int shift = ((const Shifted *)d)->shift;
+    if (shift == 0) return 0;
+    if (shift == 10002) {
+        PyErr_SetString(PyExc_ValueError, "failed to get zero loop");
+        return -1;
+    }
+    ShiftAux *info = calloc(1, sizeof(ShiftAux));
+    if (info == NULL) {
+        PyErr_NoMemory();
+        return -1;
+    }
+    zero_allocations++;
+    info->base.free = free_zero_loop;
+    info->stride = stride;
+    info->aligned = aligned;
+    info->descr = d;
+    *loop = shift_fill_zero;
+    *aux = &info->base;
+    *flags = NPY_METH_REQUIRES_PYAPI;
+    return 0;
+}
+
 static PyObject *shift_get(PyArray_Descr *d, char *p) {
     int x;
     memcpy(&x, p, sizeof x);
@@ -834,6 +1287,22 @@ static PyArray_Descr *shift_discover(PyArray_DTypeMeta *cls, PyObject *obj) {
 }
 static PyArray_Descr *shift_common(PyArray_Descr *a, PyArray_Descr *b) {
     return (PyArray_Descr *)Py_NewRef(shift_of(a) > shift_of(b) ? a : b);
+}
+static int finalized;
+static PyArray_Descr *shift_finish(PyArray_Descr *d) {
+    finalized++;
+    return (PyArray_Descr *)Py_NewRef(d);
+}
+int shift_finalized(void) { return finalized; }
+static int shift_const(PyArray_Descr *d, int id, void *ptr) {
+    if (id >= (1<<16)) {
+        npy_intp value = id - (1<<16) + 20;
+        memcpy(ptr, &value, sizeof value);
+    } else {
+        int value = id + shift_of(d);
+        memcpy(ptr, &value, sizeof value);
+    }
+    return 1;
 }
 static PyArray_Descr *shift_canonical(PyArray_Descr *a) {
     return (PyArray_Descr *)Py_NewRef(a);
@@ -880,6 +1349,8 @@ PyObject *register_shift(void) {
         {NPY_DT_discover_descr_from_pyobject, shift_discover},
         {NPY_DT_common_instance, shift_common},
         {NPY_DT_ensure_canonical, shift_canonical},
+        {NPY_DT_get_fill_zero_loop, shift_zero_loop},
+        {NPY_DT_finalize_descr, shift_finish}, {NPY_DT_get_constant, shift_const},
         {NPY_DT_getitem, shift_get}, {NPY_DT_setitem, shift_set}, {0, NULL}
     };
     PyArrayDTypeMeta_Spec spec = {
@@ -921,3 +1392,176 @@ PyObject *register_shift(void) {
     }
     return PyTuple_Pack(2, &Shift, &Legacy);
 }
+
+// Read the very same extended scalars that the array loops just produced.
+// This reaches beyond the first eight bytes on both supported Linux ABIs.
+#include <float.h>
+int long_storage(PyObject *real, PyObject *complex_value,
+                 PyArrayObject *x, PyArrayObject *z) {
+    if (_import_array() < 0) return -1;
+    if (Py_TYPE(real) != &PyLongDoubleArrType_Type ||
+        Py_TYPE(complex_value) != &PyCLongDoubleArrType_Type) return 1;
+    if (Py_TYPE(real)->tp_basicsize != sizeof(PyLongDoubleScalarObject) ||
+        Py_TYPE(complex_value)->tp_basicsize != sizeof(PyCLongDoubleScalarObject)) return 2;
+    if (PyArray_ITEMSIZE(x) != sizeof(npy_longdouble) ||
+        PyArray_ITEMSIZE(z) != sizeof(npy_clongdouble)) return 3;
+    if (PyDataType_ALIGNMENT(PyArray_DESCR(x)) != _Alignof(npy_longdouble) ||
+        PyDataType_ALIGNMENT(PyArray_DESCR(z)) != _Alignof(npy_clongdouble)) return 4;
+    const long double expected = 1.0L + LDBL_EPSILON;
+    if (PyArrayScalar_VAL(real, LongDouble) != expected) return 5;
+    long double parts[2];
+    memcpy(parts, &PyArrayScalar_VAL(complex_value, CLongDouble), sizeof parts);
+    if (parts[0] != expected || parts[1] != -expected) return 6;
+    if (*(long double *)PyArray_GETPTR1(x, 1) != expected) return 7;
+    memcpy(parts, PyArray_GETPTR1(z, 1), sizeof parts);
+    if (parts[0] != expected || parts[1] != -expected) return 8;
+    PyObject *scalar = PyArray_GETITEM(x, PyArray_GETPTR1(x, 1));
+    if (!scalar) return -1;
+    long double from_api = 0;
+    PyArray_ScalarAsCtype(scalar, &from_api);
+    Py_DECREF(scalar);
+    if (from_api != expected) return 9;
+    return 0;
+}
+
+// Exercise each pointer on raw native storage. In particular, argsort
+// receives an existing vector of indices, not an output buffer.
+int direct_sort(PyArrayObject *a, PyArrayObject *indices, int kind) {
+    if (_import_array() < 0) return -1;
+    PyArray_ArrFuncs *f = PyDataType_GetArrFuncs(PyArray_DESCR(a));
+    if (!f || !f->sort[kind] || !f->argsort[kind]) return 1;
+    npy_intp n = PyArray_SIZE(a);
+    if (f->argsort[kind](PyArray_DATA(a), PyArray_DATA(indices), n, NULL)) return 2;
+    if (f->sort[kind](PyArray_DATA(a), n, NULL)) return 3;
+    return 0;
+}
+
+// The legacy float16 comparator puts NaNs first. All six typed sorting
+// functions put them last, including the two heapsort entry points.
+int half_sort_hooks(PyArrayObject *a) {
+    if (_import_array() < 0) return -1;
+    PyArray_ArrFuncs *f = PyDataType_GetArrFuncs(PyArray_DESCR(a));
+    npy_half sample[] = {0x7e41, 0x3c00, 0xc000, 0x0000, 0xfe01};
+    if (!f || !f->compare || f->compare(sample, sample + 1, a) >= 0) return 1;
+    for (int k = 0; k < NPY_NSORTS; k++) {
+        npy_half values[5];
+        memcpy(values, sample, sizeof(values));
+        npy_intp order[] = {4, 3, 2, 1, 0};
+        if (!f->argsort[k] || f->argsort[k](values, order, 5, a)) return 2;
+        if (order[0] != 2 || order[1] != 3 || order[2] != 1) return 3;
+        if (k == NPY_STABLESORT && (order[3] != 4 || order[4] != 0)) return 4;
+        if (!f->sort[k] || f->sort[k](values, 5, a)) return 5;
+        if (values[0] != 0xc000 || values[1] || values[2] != 0x3c00) return 6;
+        if ((values[3] & 0x7fff) <= 0x7c00 || (values[4] & 0x7fff) <= 0x7c00) return 7;
+        if (k == NPY_STABLESORT && (values[3] != sample[0] || values[4] != sample[4])) return 8;
+    }
+    return 0;
+}
+
+// Legacy consumers can obtain a table through a descriptor rather than a
+// capsule slot. Use the pointers directly, including raw stack buffers.
+int element_hooks(PyArrayObject *ints, PyArrayObject *text, PyArrayObject *objects) {
+    if (_import_array() < 0) return -1;
+    PyArray_Descr *d = PyArray_DESCR(ints);
+    PyArray_ArrFuncs *f = PyDataType_GetArrFuncs(d);
+    if (!f || !f->compare || !f->argmax || !f->argmin || !f->dotfunc ||
+        !f->fill || !f->fillwithscalar || !f->fromstr || !f->scanfunc ||
+        !f->cast[NPY_STRING]) return 1;
+    int v[] = {4, 2, -12, 7, 0};
+    npy_intp index;
+    if (f->compare(v, v + 1, ints) <= 0 || f->compare(v, v, NULL)) return 2;
+    if (f->argmax(v, 5, &index, NULL) || index != 3) return 3;
+    if (f->argmin(v, 5, &index, ints) || index != 2) return 4;
+    int result = 0;
+    f->dotfunc(v, sizeof(int), v + 4, -(npy_intp)sizeof(int), &result, 5, ints);
+    if (result != 172) return 5;
+    int values[] = {7, 5, 0, 0, 0};
+    if (f->fill(values, 5, ints) || values[2] != 3 || values[4] != -1) return 6;
+    f->fillwithscalar(values, 5, v, ints);
+    if (values[0] != 4 || values[4] != 4) return 7;
+    for (int k = 0; k < NPY_NSORTS; k++) {
+        int b[] = {3, 1, 3, 2};
+        npy_intp order[] = {3, 2, 1, 0};
+        if (!f->sort[k] || !f->argsort[k]) return 8;
+        if (f->argsort[k](b, order, 4, ints) ||
+            order[0] != 1 || order[1] != 3) return 9;
+        if (k == NPY_STABLESORT && order[2] != 2) return 10;
+        if (f->sort[k](b, 4, ints) || b[0] != 1 || b[1] != 2 || b[3] != 3) return 11;
+    }
+    char token[] = " -413%";
+    char *end = NULL;
+    if (f->fromstr(token, &result, &end, d) || result != -413 || end != token + 5) return 12;
+    FILE *fp = tmpfile();
+    if (!fp) return 13;
+    fputs(" 37;", fp);
+    rewind(fp);
+    int read = f->scanfunc(fp, &result, NULL, d);
+    int next = fgetc(fp);
+    fclose(fp);
+    if (read != 1 || result != 37 || next != ';') return 14;
+    PyArray_ArrFuncs *s = PyDataType_GetArrFuncs(PyArray_DESCR(text));
+    if (!s || !s->cast[NPY_INT]) return 15;
+    f->cast[NPY_STRING](v, PyArray_DATA(text), 5, ints, text);
+    if (PyErr_Occurred()) return -1;
+    s->cast[NPY_INT](PyArray_DATA(text), values, 5, text, ints);
+    if (PyErr_Occurred()) return -1;
+    if (memcmp(values, v, sizeof(v))) return 16;
+    PyArray_ArrFuncs *o = PyDataType_GetArrFuncs(PyArray_DESCR(objects));
+    PyObject **p = PyArray_DATA(objects);
+    Py_ssize_t count = Py_REFCNT(p[0]);
+    o->copyswap(&p[1], &p[0], 0, objects);
+    if (p[1] != p[0] || Py_REFCNT(p[0]) != count + 1) return 17;
+    return 0;
+}
+
+/* A specialized resolver and the default C entry point must not be
+ * interchanged. The generic linear search promotes bool to signed byte. */
+int legacy_resolvers(PyUFuncObject *negative, PyArrayObject *truth,
+                     PyUFuncObject *add, PyArrayObject *single,
+                     PyArrayObject *weak) {
+    if (_import_array() < 0 || _import_umath() < 0) return -1;
+    PyArrayObject *ops[3] = {truth, NULL, NULL};
+    PyArray_Descr *out[3] = {NULL, NULL, NULL};
+    if (!negative->type_resolver || !add->type_resolver) return 1;
+    if (negative->type_resolver(negative, NPY_SAME_KIND_CASTING, ops,
+                                NULL, out) >= 0) return 2;
+    if (!PyErr_ExceptionMatches(PyExc_TypeError)) return 3;
+    PyErr_Clear();
+    if (PyUFunc_DefaultTypeResolver(negative, NPY_SAME_KIND_CASTING, ops,
+                                    NULL, out) < 0) return 4;
+    int ok = out[0]->type_num == NPY_BYTE && out[1]->type_num == NPY_BYTE;
+    Py_CLEAR(out[0]);
+    Py_CLEAR(out[1]);
+    if (!ok) return 5;
+    ops[0] = single;
+    ops[1] = weak;
+    /* NPY_ARRAY_WAS_PYTHON_FLOAT in arrayobject.h */
+    PyArray_ENABLEFLAGS(weak, 1 << 29);
+    int status = add->type_resolver(add, NPY_SAME_KIND_CASTING, ops, NULL, out);
+    PyArray_CLEARFLAGS(weak, 1 << 29);
+    if (status < 0) return 6;
+    for (int i = 0; i < 3; i++) {
+        ok &= out[i]->type_num == NPY_FLOAT;
+        Py_CLEAR(out[i]);
+    }
+    return ok ? 0 : 7;
+}
+
+/* VOID_compare receives the array whose fields describe the original
+   bytes. Its callers do not repack records or swap individual fields. */
+int compare_records(PyArrayObject *records) {
+    if (_import_array() < 0) return -1;
+    PyArray_ArrFuncs *ops = PyDataType_GetArrFuncs(PyArray_DESCR(records));
+    if (!ops || !ops->compare) return 1;
+    char *a = PyArray_GETPTR1(records, 0);
+    char *b = PyArray_GETPTR1(records, 1);
+    if (ops->compare(a, b, records) >= 0) return 2;
+    if (ops->compare(b, a, records) <= 0) return 3;
+    if (ops->compare(b, b, records) != 0) return 4;
+    return 0;
+}
+
+#include "loop_checks.h"
+#include "memory_checks.h"
+#include "conversion_checks.h"
+#include "array_calls.h"

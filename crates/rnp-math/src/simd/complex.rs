@@ -224,7 +224,14 @@ unsafe fn absolute_vector<V: Vector, const FUSED: bool>(re: V, im: V) -> V {
         let (re, im) = (V::select(im_nan, nan, re), V::select(re_nan, nan, im));
 
         let larger = re.max(im);
-        let smaller = im.min(re);
+        // x86 MIN and MAX take their second operand for unordered
+        // pairs. Carry the normalized imaginary NaN through both
+        // paths so the payload is independent of register allocation.
+        let smaller = if cfg!(target_arch = "x86_64") {
+            re.min(im)
+        } else {
+            im.min(re)
+        };
         // Avoid 0 / 0 and inf / inf.
         let indeterminate = V::or(larger.eq(zero), smaller.eq(infinity));
         let ratio = V::select(indeterminate, zero, smaller.div(larger));
@@ -233,7 +240,20 @@ unsafe fn absolute_vector<V: Vector, const FUSED: bool>(re: V, im: V) -> V {
         } else {
             ratio.mul(ratio).add(one)
         };
-        sum.sqrt().mul(larger)
+        let result = sum.sqrt().mul(larger);
+        // NEON propagates a signaling NaN in either position. When
+        // both are quiet, the two NumPy wheels use opposite operand
+        // orders. Use the normalized pair so infinity still wins.
+        #[cfg(target_arch = "aarch64")]
+        let result = {
+            let payload = if cfg!(target_os = "macos") {
+                im.quiet_nan_pair(re)
+            } else {
+                re.quiet_nan_pair(im)
+            };
+            V::select(V::or(re_nan, im_nan), payload, result)
+        };
+        result
     }
 }
 
@@ -526,6 +546,59 @@ complex_functions! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(target_arch = "aarch64")]
+    fn neon_magnitude_nan_payloads() {
+        let q = f32::from_bits(0xffc0_0007);
+        let s = f32::from_bits(0xff80_0009);
+        let x = [
+            c64::new(q, 1.0),
+            c64::new(1.0, q),
+            c64::new(s, 1.0),
+            c64::new(1.0, s),
+            c64::new(q, s),
+            c64::new(s, f32::INFINITY),
+        ];
+        let mut out = [0.0; 6];
+        absolute_c64(&x, &mut out);
+        let nan = f32::NAN.to_bits();
+        let inf = f32::INFINITY.to_bits();
+        // The wheel preserves a lone quiet payload in the imaginary
+        // component on Apple Silicon and the real component on Linux.
+        let expected = if cfg!(target_os = "macos") {
+            [nan, nan | 7, nan | 9, nan | 9, nan, inf]
+        } else {
+            [nan | 7, nan, nan | 9, nan | 9, nan, inf]
+        };
+        assert_eq!(out.map(f32::to_bits), expected);
+    }
+
+    #[test]
+    #[cfg(target_arch = "x86_64")]
+    fn baseline_magnitude_nan_payloads() {
+        let q = f32::from_bits(0xffc0_0007);
+        let s = f32::from_bits(0xff80_0009);
+        let x = [
+            c64::new(q, 1.0),
+            c64::new(1.0, q),
+            c64::new(s, 1.0),
+            c64::new(1.0, s),
+            c64::new(q, s),
+            c64::new(s, f32::INFINITY),
+        ];
+        let mut out = [0.0; 6];
+        // SAFETY: separate buffers of x.len() elements. Exercise
+        // the baseline even on AVX hosts, including the tail.
+        unsafe {
+            absolute::<Lanes<f32, 4>, false>(x.as_ptr(), out.as_mut_ptr(), x.len());
+        }
+        let nan = f32::NAN.to_bits();
+        assert_eq!(
+            out.map(f32::to_bits),
+            [nan, nan | 7, nan, nan | 9, nan, f32::INFINITY.to_bits()]
+        );
+    }
 
     #[test]
     fn overlapping_arrays() {

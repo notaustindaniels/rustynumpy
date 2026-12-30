@@ -1,8 +1,9 @@
 //! Creation, conversion, shape and storage entry points from __multiarray_api.h.
 
 use super::*;
+use crate::array::memory::raw;
 use crate::array::{assign, coercion, convert, ctors, object as array_object, shape as shapes};
-use crate::support::convert::{CopyMode, c_int_arg, int_arg};
+use crate::support::convert::{CopyMode, c_int_arg, int_arg, ravel_axis};
 use rustynumpy_core::dtype::{self, can_cast_types};
 use rustynumpy_core::transfer;
 
@@ -13,7 +14,7 @@ pub(super) fn install(a: &mut [Ptr]) {
         176 => dimensions, 178 => axis, 179 => boolean, 181 => order_converter,
         186 => arange, 187 => arange_obj, 269 => casting_converter, 273 => result_type,
         45 => descr_from_type, 46 => type_object, 49 => cast_to_type, 50 => copy_into,
-        51 => copy_any, 52 => can_cast_safely, 53 => can_cast_to, 54 => object_type,
+        51 => copy_any, 53 => can_cast_to, 54 => object_type,
         55 => descr_from_object, 57 => descr_scalar, 58 => descr_type_object,
         59 => size, 60 => scalar_from_memory, 61 => from_scalar, 62 => scalar_as_ctype,
         63 => cast_scalar, 64 => cast_direct, 65 => pack,
@@ -30,7 +31,7 @@ pub(super) fn install(a: &mut [Ptr]) {
         196 => int_tuple, 200 => broadcast_to, 203 => align_converter, 204 => align_converter2,
         207 => overflow_multiply, 271 => promote_types, 274 => can_cast_array, 275 => can_cast_type,
         277 => new_like, 282 => set_base, 286 => writeable,
-        288 => alloc, 289 => free, 290 => realloc, 299 => calloc,
+        288 => raw::alloc, 289 => raw::free, 290 => raw::realloc, 299 => raw::calloc,
         302 => resolve_writeback, 303 => writeback_base, 304 => set_handler, 305 => handler,
     );
 }
@@ -200,32 +201,42 @@ fn convert_descr(
     Ok(1)
 }
 
-unsafe extern "C" fn descr_from_type(id: c_int) -> Object {
+fn type_number_or_letter(id: c_int) -> Option<TypeNum> {
+    TypeNum::from_number(id).or_else(|| u8::try_from(id).ok().and_then(TypeNum::from_char))
+}
+
+/// PyArray_New, PyArray_TypeObjectFromType and PyArray_DescrNewFromType
+/// all use PyArray_DescrFromType. In particular, a letter can describe
+/// more than a type number: 'c' requests a one-byte character.
+fn descriptor_for_id(py: Python<'_>, id: c_int) -> PyResult<Option<Descr<'_>>> {
     // PyArray_FROM_OTF(op, NPY_NOTYPE, flags) relies on this returning
     // NULL without setting a Python exception, to request dtype discovery.
     if id == 25 {
-        return null_mut();
+        return Ok(None);
     }
+    let kind = type_number_or_letter(id)
+        .ok_or_else(|| PyValueError::new_err("Invalid data-type for array"))?;
+    let dtype = match kind {
+        TypeNum::VString => PyDescr::from_dtype(py, &descr::construct::string_dtype(None, true)?),
+        TypeNum::String if id == b'c' as i32 => {
+            PyDescr::from_dtype(py, &descr::construct::char_dtype().duplicate())
+        }
+        _ => PyDescr::builtin(py, kind),
+    };
+    Ok(Some(dtype))
+}
+
+unsafe extern "C" fn descr_from_type(id: c_int) -> Object {
     boundary(null_mut(), |py| {
-        let kind = TypeNum::from_number(id)
-            .or_else(|| u8::try_from(id).ok().and_then(TypeNum::from_char))
-            .ok_or_else(|| PyValueError::new_err("Invalid data-type for array"))?;
-        let dtype = match kind {
-            TypeNum::VString => {
-                PyDescr::from_dtype(py, &descr::construct::string_dtype(None, true)?)
-            }
-            TypeNum::String if id == b'c' as i32 => {
-                PyDescr::from_dtype(py, &descr::construct::char_dtype().duplicate())
-            }
-            _ => PyDescr::builtin(py, kind),
-        };
-        Ok(dtype.into_ptr())
+        Ok(descriptor_for_id(py, id)?.map_or(null_mut(), Bound::into_ptr))
     })
 }
 unsafe extern "C" fn type_object(id: c_int) -> Object {
     boundary(null_mut(), |py| {
-        let ptr = scalar::type_for(num(id)?);
-        Ok(object(py, ptr.cast())?.into_ptr())
+        let Some(dt) = descriptor_for_id(py, id)? else {
+            return Ok(null_mut());
+        };
+        Ok(dt.typeobj().into_ptr())
     })
 }
 unsafe extern "C" fn cast_to_type(src: Object, dt: Object, fortran: c_int) -> Object {
@@ -254,16 +265,6 @@ unsafe extern "C" fn copy_any(dst: Object, src: Object) -> c_int {
             transfer::copy_as_flat(&dst.raw(), &src.raw(), Order::C).or_raise()?;
         }
         Ok(0)
-    })
-}
-unsafe extern "C" fn can_cast_safely(a: c_int, b: c_int) -> c_int {
-    boundary(0, |_py| {
-        Ok(can_cast_types(
-            DType::builtin_ref(num(a)?),
-            DType::builtin_ref(num(b)?),
-            Casting::Safe,
-        )
-        .into())
     })
 }
 unsafe extern "C" fn can_cast_to(a: Object, b: Object) -> u8 {
@@ -333,20 +334,43 @@ unsafe extern "C" fn scalar_as_ctype(obj: Object, out: *mut u8) {
         Ok(())
     })
 }
+/// Scalar casts read the value in the descriptor's storage, bypassing
+/// Python conversion. For instance a datetime can become a Python datetime
+/// in setitem, while its raw value casts to an integer count in its unit.
+unsafe fn cast_scalar_value(
+    obj: &Obj<'_>,
+    source: Option<&DType>,
+    out: *mut u8,
+    dest: &DType,
+) -> PyResult<c_int> {
+    let actual = scalar::api::value_descr(obj)?;
+    let source = source.unwrap_or_else(|| actual.dtype());
+    if source.num() != actual.dtype().num() || source.itemsize() > actual.dtype().itemsize() {
+        return Err(PyTypeError::new_err("incompatible scalar descriptor"));
+    }
+    if out.is_null() {
+        return Err(null_error());
+    }
+    let data = scalar::api::data_of(obj)?;
+    // SAFETY: obj keeps the checked source storage alive. Both public C
+    // functions require writable storage for one destination element.
+    unsafe { transfer::cast_element(source, data, dest, out) }.or_raise()?;
+    Ok(0)
+}
+
 unsafe extern "C" fn cast_scalar(obj: Object, out: *mut u8, dt: Object) -> c_int {
     boundary(-1, |py| {
-        unsafe {
-            coercion::pack(descr(py, dt)?.dtype(), &object(py, obj)?, out)?;
-        }
-        Ok(0)
+        let dest = descr(py, dt)?;
+        // SAFETY: the caller supplies storage for one element of dt.
+        unsafe { cast_scalar_value(&object(py, obj)?, None, out, dest.dtype()) }
     })
 }
-unsafe extern "C" fn cast_direct(obj: Object, _src: Object, out: *mut u8, id: c_int) -> c_int {
+unsafe extern "C" fn cast_direct(obj: Object, src: Object, out: *mut u8, id: c_int) -> c_int {
     boundary(-1, |py| {
-        unsafe {
-            coercion::pack(DType::builtin_ref(num(id)?), &object(py, obj)?, out)?;
-        }
-        Ok(0)
+        let source = descr(py, src)?;
+        let dest = DType::builtin_ref(num(id)?);
+        // SAFETY: the caller supplies storage for one element of type id.
+        unsafe { cast_scalar_value(&object(py, obj)?, Some(source.dtype()), out, dest) }
     })
 }
 unsafe extern "C" fn pack(dt: Object, out: *mut u8, obj: Object) -> c_int {
@@ -444,12 +468,18 @@ unsafe extern "C" fn new_array(
     obj: Object,
 ) -> Object {
     boundary(null_mut(), |py| {
-        let num = num(id)?;
-        let dt = if num.is_flexible() && itemsize > 0 {
-            PyDescr::from_dtype(py, &DType::builtin(num).with_itemsize(itemsize as usize))
-        } else {
-            PyDescr::builtin(py, num)
+        if ty.is_null() {
+            return Err(PyValueError::new_err("subtype is NULL in PyArray_New"));
+        }
+        let Some(mut dt) = descriptor_for_id(py, id)? else {
+            return Ok(null_mut());
         };
+        if dt.dtype().looks_unsized() {
+            if itemsize < 1 {
+                return Err(PyValueError::new_err("data type must provide an itemsize"));
+            }
+            dt = PyDescr::from_dtype(py, &dt.dtype().with_itemsize(itemsize as usize));
+        }
         Ok(create(py, ty, dt, nd, dims, strides, data, flags, obj)?.into_ptr())
     })
 }
@@ -464,28 +494,39 @@ unsafe extern "C" fn new_from_descr(
     obj: Object,
 ) -> Object {
     boundary(null_mut(), |py| {
-        Ok(create(
-            py,
-            ty,
-            take_descr(py, dt)?,
-            nd,
-            dims,
-            strides,
-            data,
-            flags,
-            obj,
-        )?
-        .into_ptr())
+        if dt.is_null() {
+            return Err(PyValueError::new_err(
+                "descr is NULL in PyArray_NewFromDescr",
+            ));
+        }
+        let dt = take_descr(py, dt)?;
+        if ty.is_null() {
+            return Err(PyValueError::new_err(
+                "subtype is NULL in PyArray_NewFromDescr",
+            ));
+        }
+        Ok(create(py, ty, dt, nd, dims, strides, data, flags, obj)?.into_ptr())
     })
 }
+
+fn copy_descriptor(dt: &Descr<'_>) -> PyResult<Object> {
+    if !dt.dtype().num().is_legacy() {
+        return Err(pyo3::exceptions::PyRuntimeError::new_err(
+            "cannot use `PyArray_DescrNew` on new style DTypes.",
+        ));
+    }
+    Ok(PyDescr::copy_for_c(dt.py(), dt.dtype()).into_ptr())
+}
+
 unsafe extern "C" fn descr_new(obj: Object) -> Object {
-    boundary(null_mut(), |py| {
-        Ok(PyDescr::from_dtype(py, &descr(py, obj)?.dtype().duplicate()).into_ptr())
-    })
+    boundary(null_mut(), |py| copy_descriptor(&descr(py, obj)?))
 }
 unsafe extern "C" fn new_descr_type(id: c_int) -> Object {
     boundary(null_mut(), |py| {
-        Ok(PyDescr::from_dtype(py, &DType::builtin_ref(num(id)?).duplicate()).into_ptr())
+        let Some(dt) = descriptor_for_id(py, id)? else {
+            return Ok(null_mut());
+        };
+        copy_descriptor(&dt)
     })
 }
 unsafe extern "C" fn priority(obj: Object, default: f64) -> f64 {
@@ -604,23 +645,57 @@ unsafe extern "C" fn ravel(obj: Object, layout: c_int) -> Object {
 }
 unsafe extern "C" fn converter(obj: Object, out: *mut Object) -> c_int {
     boundary(0, |py| {
-        let arr = ctors::ensure_array(&object(py, obj)?)?;
+        // SAFETY: the converter receives a writable output slot, which is
+        // set to NULL when the conversion fails.
+        unsafe { out.write(null_mut()) };
+        let obj = object(py, obj)?;
+        // PyArray_Converter preserves existing arrays, including subclasses
+        // and non-contiguous views. For other inputs PyArray_FROM_OF asks
+        // for writable, aligned storage in C order.
+        let result = match obj.cast::<PyArray>() {
+            Ok(a) => a.clone(),
+            Err(_) => ctors::check_from_any(
+                &obj,
+                &ctors::Wanted::ANYTHING,
+                0,
+                rustynumpy_core::dims::MAXDIMS,
+                ArrayFlags::CARRAY.into(),
+            )?,
+        };
+        // SAFETY: on success the converter returns a new reference.
         unsafe {
-            out.write(arr.into_ptr());
+            out.write(result.into_ptr());
         }
         Ok(1)
     })
 }
 unsafe extern "C" fn intp_sequence(obj: Object, out: *mut isize, max: c_int) -> c_int {
+    use crate::support::convert::{dimension, sequence_items, single_dimension};
     boundary(-1, |py| {
-        let sequence = object(py, obj)?;
-        let n = sequence.len()?;
-        for i in 0..n.min(max.max(0) as usize) {
-            unsafe {
-                out.add(i).write(int_arg(&sequence.get_item(i)?)?);
+        let obj = object(py, obj)?;
+        let capacity = max.max(0) as usize;
+        if let Some(items) = sequence_items(&obj) {
+            // The return value counts the whole sequence. Only convert the
+            // prefix that fits, even when the sequence exceeds MAXDIMS.
+            let n = items.len();
+            for i in 0..n.min(capacity) {
+                // A preceding __index__ may have changed the original list.
+                let item = items.get(i).ok_or_else(|| {
+                    pyo3::exceptions::PyIndexError::new_err("list index out of range")
+                })?;
+                let value = dimension(&item)?;
+                // SAFETY: the caller provides space for max values.
+                unsafe { out.add(i).write(value) };
             }
+            Ok(n as c_int)
+        } else {
+            let value = single_dimension(&obj)?;
+            if capacity > 0 {
+                // SAFETY: the first element fits.
+                unsafe { out.write(value) };
+            }
+            Ok(1)
         }
-        Ok(n as c_int)
     })
 }
 unsafe extern "C" fn descr_converter(obj: Object, out: *mut Object) -> c_int {
@@ -699,6 +774,11 @@ unsafe extern "C" fn new_like(a: Object, layout: c_int, dt: Object, subok: c_int
 }
 unsafe extern "C" fn set_base(a: Object, base: Object) -> c_int {
     boundary(-1, |py| {
+        if base.is_null() {
+            return Err(PyValueError::new_err(
+                "Cannot set the NumPy array 'base' dependency to NULL after initialization",
+            ));
+        }
         let base = owned(py, base)?;
         array::set_base_object(&array(py, a)?, base)?;
         Ok(0)
@@ -711,12 +791,22 @@ unsafe extern "C" fn writeable(a: Object, name: *const c_char) -> c_int {
     })
 }
 unsafe extern "C" fn resolve_writeback(a: Object) -> c_int {
+    // An optional output can be absent. In that case there is no copy to
+    // resolve. This also preserves any error already set by the caller.
+    if a.is_null() {
+        return 0;
+    }
     boundary(-1, |py| {
         Ok(array_object::resolve_writeback(&array(py, a)?)?.into())
     })
 }
 unsafe extern "C" fn writeback_base(a: Object, base: Object) -> c_int {
     boundary(-1, |py| {
+        if base.is_null() {
+            return Err(PyValueError::new_err(
+                "Cannot WRITEBACKIFCOPY to NULL array",
+            ));
+        }
         let base = owned(py, base)?.cast_into::<PyArray>()?;
         array_object::set_writeback_base(&array(py, a)?, &base)?;
         Ok(0)
@@ -736,7 +826,7 @@ unsafe extern "C" fn handler() -> Object {
 }
 
 extern "C" fn valid_type(id: c_int) -> c_int {
-    TypeNum::from_number(id).is_some().into()
+    type_number_or_letter(id).is_some().into()
 }
 
 // These functions are also called without the GIL. Their buffers are
@@ -774,23 +864,6 @@ unsafe extern "C" fn ptr_at(obj: *const array::ArrayObject, indices: *const isiz
         p
     }
 }
-unsafe extern "C" fn alloc(n: usize) -> Ptr {
-    unsafe { libc::malloc(n) }
-}
-unsafe extern "C" fn calloc(n: usize, size: usize) -> Ptr {
-    unsafe { libc::calloc(n, size) }
-}
-unsafe extern "C" fn realloc(p: Ptr, n: usize) -> Ptr {
-    unsafe { libc::realloc(p, n) }
-}
-unsafe extern "C" fn free(p: Ptr) {
-    unsafe { libc::free(p) }
-}
-
-fn axis_arg(n: c_int) -> Option<c_int> {
-    (n != c_int::MIN && n != 64).then_some(n)
-}
-
 unsafe extern "C" fn all_but_axis(obj: Object, axis: *mut c_int) -> Object {
     boundary(null_mut(), |py| {
         Ok(iter::flatiter::all_but_axis(&array(py, obj)?, unsafe { &mut *axis })?.into_ptr())
@@ -799,7 +872,7 @@ unsafe extern "C" fn all_but_axis(obj: Object, axis: *mut c_int) -> Object {
 unsafe extern "C" fn repeat(obj: Object, times: Object, axis: c_int) -> Object {
     boundary(null_mut(), |py| {
         Ok(array(py, obj)?
-            .call_method1("repeat", (object(py, times)?, axis_arg(axis)))?
+            .call_method1("repeat", (object(py, times)?, ravel_axis(axis)))?
             .into_ptr())
     })
 }
@@ -807,7 +880,7 @@ unsafe extern "C" fn concatenate(seq: Object, axis: c_int) -> Object {
     boundary(null_mut(), |py| {
         let args = [
             object(py, seq)?,
-            axis_arg(axis).into_pyobject(py)?.into_any(),
+            ravel_axis(axis).into_pyobject(py)?.into_any(),
         ];
         Ok(array::concatenate::concatenate(py, &Args::from_slice(py, &args))?.into_ptr())
     })
@@ -843,7 +916,12 @@ unsafe extern "C" fn axis(obj: Object, out: *mut c_int) -> c_int {
         let value = if obj.is_null() || object(py, obj)?.is_none() {
             c_int::MIN
         } else {
-            c_int_arg(&object(py, obj)?)?
+            // The NumPy converter stores -1 even if conversion fails.
+            unsafe { out.write(-1) };
+            crate::support::convert::c_int_arg_or(
+                &object(py, obj)?,
+                "an integer is required for the axis",
+            )?
         };
         unsafe {
             out.write(value);
@@ -898,10 +976,8 @@ unsafe extern "C" fn arange_obj(start: Object, stop: Object, step: Object, dt: O
 }
 unsafe extern "C" fn casting_converter(obj: Object, out: *mut c_int) -> c_int {
     boundary(0, |py| {
-        let value = crate::support::convert::casting_arg_same_value(
-            Some(&object(py, obj)?),
-            Casting::SameKind,
-        )?;
+        let value =
+            crate::support::convert::casting_arg(Some(&object(py, obj)?), Casting::SameKind)?;
         unsafe {
             out.write(value as c_int);
         }

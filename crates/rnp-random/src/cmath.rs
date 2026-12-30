@@ -2,6 +2,33 @@
 
 use std::hint::black_box;
 
+// The Apple Silicon libnpyrandom archive contracts products with
+// additions in the same C expression. Keep separate operations for
+// the portable generator streams and for other wheel targets.
+const CONTRACT: bool = cfg!(all(
+    feature = "c-api",
+    target_os = "macos",
+    target_arch = "aarch64"
+));
+
+#[inline]
+pub(crate) fn mul_add(x: f64, y: f64, addend: f64) -> f64 {
+    if CONTRACT {
+        x.mul_add(y, addend)
+    } else {
+        x * y + addend
+    }
+}
+
+#[inline]
+pub(crate) fn mul_add_f32(x: f32, y: f32, addend: f32) -> f32 {
+    if CONTRACT {
+        x.mul_add(y, addend)
+    } else {
+        x * y + addend
+    }
+}
+
 /// `pow` from the C library.
 ///
 /// The optimiser replaces `powf` by other functions once it sees a constant

@@ -272,6 +272,13 @@ pub fn csqrt<T: MsunFloat>(z: Complex<T>) -> Complex<T> {
     result
 }
 
+/// NumPy's complex power with the Rust replacement for the system
+/// `cpow`, including NumPy's handling of zero and integer powers.
+#[inline]
+pub fn power<T: MsunFloat>(z: Complex<T>, w: Complex<T>) -> Complex<T> {
+    super::power_with(z, w, cpow)
+}
+
 /// `z ** w` as `exp(w * log(z))`.
 pub fn cpow<T: MsunFloat>(z: Complex<T>, w: Complex<T>) -> Complex<T> {
     // NumPy multiplies with the textbook formula here. C compilers follow Annex G when
@@ -887,7 +894,7 @@ fn real_part_reciprocal<T: MsunFloat>(x: T, y: T) -> T {
         return x / (x * x + y * y);
     }
     // 2**(1-ilogb(x))
-    let factor = T::from_raw_bits(((2 * T::EXPONENT_BIAS + 1 - ix) as u64) << T::SIGNIFICAND_BITS);
+    let factor = T::from_raw_bits(((2 * T::EXPONENT_BIAS + 1 - ix) as u128) << T::SIGNIFICAND_BITS);
     let z = scale(Complex::new(x, y), factor);
     z.re / (z.re * z.re + z.im * z.im) * factor
 }

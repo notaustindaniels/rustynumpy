@@ -6,7 +6,7 @@ use crate::prelude::*;
 use crate::scalar;
 use pyo3::exceptions::{PyTypeError, PyValueError};
 use rustynumpy_core::dtype::DTypeClass;
-use rustynumpy_core::math::f16;
+use rustynumpy_core::math::{Float, LongDouble as L, f16};
 
 /// The dtype of the real part for complex dtypes, otherwise the dtype itself.
 pub fn finfo_get_realdtype<'py>(arg: &Obj<'py>) -> PyResult<Obj<'py>> {
@@ -63,6 +63,34 @@ pub fn populate_finfo_constants<'py>(py: Python<'py>, args: &Args<'_, 'py>) -> P
         return Err(PyTypeError::new_err("Second argument must be a dtype"));
     };
     let dtype = descr.dtype();
+    if dtype.num().is_user() && crate::capi::modern::finfo(descr, finfo)? {
+        return Ok(py.None().into_bound(py));
+    }
+    if dtype.num() == TypeNum::LongDouble && rustynumpy_core::math::NATIVE_EXTENDED {
+        // Even a temporary conversion to double would give infinity
+        // and zero for the upper and lower ends of this range.
+        for (name, x) in [
+            ("max", L::MAX),
+            ("min", -L::MAX),
+            ("_radix", L::TWO),
+            ("eps", L::EPSILON),
+            ("smallest_normal", L::MIN_POSITIVE),
+            ("smallest_subnormal", L::from_bits(1)),
+        ] {
+            let mut item = [0; size_of::<L>()];
+            // SAFETY: a scalar of this type occupies precisely one item.
+            let scalar = unsafe {
+                element::store(dtype, x, item.as_mut_ptr());
+                scalar::api::from_memory(item.as_ptr(), descr, None)?
+            };
+            finfo.setattr(name, scalar)?;
+        }
+        finfo.setattr("nmant", L::MANTISSA_DIGITS - 1)?;
+        finfo.setattr("minexp", -16382)?;
+        finfo.setattr("maxexp", 16384)?;
+        finfo.setattr("precision", if L::MANTISSA_DIGITS == 64 { 18 } else { 33 })?;
+        return Ok(py.None().into_bound(py));
+    }
     let constants = match dtype.num() {
         TypeNum::Half => constants!(f16, f16::to_f64, f16::from_bits(1).to_f64(), 10, -14, 16, 3),
         TypeNum::Float => constants!(

@@ -102,7 +102,7 @@ impl<F: FftFloat> Cfftp<F> {
             l1 *= ip;
         }
 
-        let twiddle = SinCos2PiByN::new(length)?;
+        let twiddle = SinCos2PiByN::<F>::new(length)?;
         let mut mem = vec_with_capacity(twsize)?;
         let mut fact = Vec::with_capacity(radices.len());
         let mut l1 = 1;
@@ -110,11 +110,11 @@ impl<F: FftFloat> Cfftp<F> {
             let ido = length / (l1 * ip);
             let tw = mem.len();
             for j in 1..ip {
-                mem.extend((1..ido).map(|i| twiddle.get::<F>(j * l1 * i)));
+                mem.extend((1..ido).map(|i| twiddle.get(j * l1 * i)));
             }
             let tws = mem.len();
             if ip > 11 {
-                mem.extend((0..ip).map(|j| twiddle.get::<F>(j * l1 * ido)));
+                mem.extend((0..ip).map(|j| twiddle.get(j * l1 * ido)));
             }
             fact.push(Factor { fct: ip, tw, tws });
             l1 *= ip;
