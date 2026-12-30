@@ -1,4 +1,4 @@
-name: Verify module masks and introspection on NumPy 2.5.3
+name: Read NaN operand selection from NumPy 2.5.3 on each CPU
 on:
   push:
     branches: [capi/verification]
@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   probe:
-    name: "import-ref-130 ${{ matrix.runner }}"
+    name: "precedence-ref-130 ${{ matrix.runner }}"
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -32,14 +32,12 @@ jobs:
             checks
       - name: Check the NumPy wheel in isolation
         run: |
-          python -P checks/simd.py record test.json
+          python -I checks/nans.py numpy > test.jsonl
           python -I - <<'PY'
-          import numpy as np
-          from numpy._core import _multiarray_umath as m
-          import json
-          z=json.load(open('test.json'))
-          print('DISPATCH',m.__cpu_dispatch__)
-          print('IMPORTED',z['imports'])
-          print('TARGETS',dict((k,bool(v)) for k,v in z['targets'].items()))
-          assert z['imports'][2][-1]==2
+          import json,collections
+          d=collections.defaultdict(list)
+          for line in open("test.jsonl"):
+              t,k,op,i,flags,values=json.loads(line)
+              d[t,k,op].append(str(values[0])+str(values[1])+("q" if values[2] else "s"))
+          for key,order in d.items():print("ORDER",*key," ".join(order))
           PY
