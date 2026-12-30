@@ -1,4 +1,4 @@
-name: Inspect the committed pass list and CPU-specific names
+name: Reference reductions and fused signs
 on:
   push:
     branches: [capi/verification]
@@ -7,8 +7,8 @@ permissions:
   contents: read
 jobs:
   check:
-    name: baseline-ids
-    runs-on: ubuntu-24.04
+    name: simd-order
+    runs-on: ubuntu-latest
     timeout-minutes: 35
     defaults:
       run:
@@ -25,15 +25,39 @@ jobs:
           ref: e34de11e0a588494fc3b21e52c356261ba38a29f
           persist-credentials: false
           path: code
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
       - name: Inspect reference and source
         run: |
+          python -m pip install --only-binary=:all: numpy==2.5.3
           python - <<'PY'
-          import lzma,json
-          r=json.load(lzma.open('tests/baseline/numpy-2.5.3.json.xz'))
-          print('ABOUT',r['about'])
-          for n,f in r['files'].items():
-              if "simd" in n:
-                  print('SIMD',n,len(f),list(f)[:3],list(f)[-3:])
-                  print('V4',next(((k,v) for k,v in f.items() if 'X86_V4' in k),None))
+          from numpy._core import _simd as api
+          import math,itertools,random
+          for name,t in api.targets.items():
+              if t is None: continue
+              for k in ('f32','f64'):
+                  v=getattr(t,'load_'+k)
+                  n=getattr(t,'nlanes_'+k)
+                  choices=list(itertools.product(range(2),repeat=int(math.log2(n))))
+                  def val(x):
+                      return x.hex()
+                  def check(path, seq):
+                      for swap in path:
+                          m=len(seq)//2
+                          left,right=seq[:m],seq[m:]
+                          if swap: left,right=right,left
+                          seq=[a if a>b else b for a,b in zip(left,right)]
+                      return val(seq[0])
+                  rng=random.Random(7)
+                  for i in range(2000):
+                      a=[rng.choice([math.nan,-0.,0.,float(rng.randrange(-4,5))]) for j in range(n)]
+                      want=val(getattr(t,'reduce_max_'+k)(v(a)))
+                      choices=[p for p in choices if check(p,a)==want]
+                  print("ORDER",name,k,choices)
+                  for op in ('muladd','mulsub','nmuladd','nmulsub','muladdsub'):
+                      for j in range(3):
+                          data=[v([math.nan if l==j else 1.]*n) for l in range(3)]
+                          out=getattr(t,op+'_'+k)(*data)
+                          print("SIGN",name,k,op,j,[math.copysign(1.,x) for x in list(out)[:2]])
           PY
-          git grep -n -E "left_out[(]|LEFT_OUT|49,32[0-9]|4932[0-9]|95\.81|_simd.{0,25}targets" -- '*.py' '*.md' '*.yml' | head -100
