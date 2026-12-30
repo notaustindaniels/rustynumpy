@@ -1,0 +1,136 @@
+name: Compare optimized wheels on additional inputs
+on:
+  push:
+    branches: [capi/verification]
+    paths: [.github/workflows/wheel-diagnostics.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  check:
+    name: mixed-wheel-128
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+        working-directory: code
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      PYTHONUNBUFFERED: "1"
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: 129b9bdff882306faa0984169ae6fcfa4d918aa9
+          persist-credentials: false
+          path: code
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Install two independent optimized wheels
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 52734901825 --repo "$GITHUB_REPOSITORY" -n "wheel" -D build/dist
+          python -m pip install --only-binary=:all: numpy==2.5.3 build/dist/*.whl
+          python -P -c "import numpy,rustynumpy; print(numpy.__file__,rustynumpy.__file__)"
+      - name: Check mixed and boundary values in separate interpreters
+        run: |
+          cat > build/probe.py <<'PY'
+          import struct, sys, importlib, random, json
+          pkg=sys.argv[1]
+          s=importlib.import_module(f'{pkg}._core._simd')
+          r=random.Random(2817529)
+          def view(t, y):
+              if isinstance(y,t.vector_type):
+                  k=y.__name__[5:]
+                  if k.startswith('f'):
+                      y=getattr(t,'reinterpret_u'+k[1:]+'_'+k)(y)
+                  return list(y)
+              if isinstance(y,(list,tuple)):
+                  return [view(t,v) for v in y]
+              if isinstance(y,float):
+                  return struct.pack(">d",y).hex()
+              return y
+          def run(op,*args):
+              name=op+'_'+k
+              s.clear_floatstatus()
+              x=getattr(t,name)(*args)
+              flags=s.get_floatstatus()
+              print(json.dumps([target,k,op,i,flags,view(t,x)],separators=(',',':')))
+          for target,t in s.targets.items():
+              if t is None:continue
+              for w in (32,64):
+                  k='f'+str(w)
+                  n=getattr(t,'nlanes_'+k)
+                  u='u'+str(w)
+                  v=getattr(t,'load_'+u)
+                  cast=getattr(t,'reinterpret_'+k+'_'+u)
+                  maxv=2**(w-1)-1
+                  sign=1<<(w-1)
+                  inf=(0x7f800000 if w==32 else 0x7ff0000000000000)
+                  nan=inf+(1<<(22 if w==32 else 51))
+                  one=(0x3f800000 if w==32 else 0x3ff0000000000000)
+                  tiny=1<<(23 if w==32 else 52)
+                  choice=(1,0,one,one-1,one+1,inf,inf-1,nan+4,inf+3,tiny,tiny-1)
+                  for i in range(400):
+                      def lane():
+                          if i < 128:return r.choice((one,one-1,one+1,inf,0,nan+5,inf+6))|r.choice((0,sign))
+                          elif i < 200:return r.choice((0,sign))
+                          elif i < 300:return r.getrandbits(w)
+                          return r.choice(choice)|r.choice((0,sign))
+                      a,b,c=[cast(v([lane() for _ in range(n)])) for _ in range(3)]
+                      m=getattr(t,'cvt_b'+str(w)+'_'+u)(v([r.choice([-1,0]) for _ in range(n)]))
+                      for op in ('sum','reduce_max','reduce_min','reduce_maxp','reduce_minp','reduce_maxn','reduce_minn','all','any','trunc','ceil','floor','rint','abs','recip','sqrt','square','notnan'):run(op,a)
+                      for op in ('add','mul','sub','div','cmpeq','cmpneq','cmpgt','cmple','max','min','maxp','minp','maxn','minn'):run(op,a,b)
+                      for op in ('muladd','nmuladd','mulsub','nmulsub','muladdsub'):run(op,a,b,c)
+                      for op in ('ifadd','ifsub','ifdiv'):run(op,m,a,b,c)
+                      run('ifdivz',m,a,b)
+                      run('round_s32',*([a,b] if w==64 else [a]))
+              for w in (8,16,32,64):
+                  for kind in 'su':
+                      k=kind+str(w)
+                      n=getattr(t,'nlanes_'+k)
+                      mask=(1<<w)-1
+                      maxs=mask>>1
+                      load=getattr(t,'load_'+k)
+                      divisor=getattr(t,'divisor_'+k)
+                      for i in list(range(1,185))+[maxs,maxs+1,maxs+2,mask,mask-1,mask-2]+[r.randint(1,mask) for j in range(250)]:
+                          a=load(([0,1,mask,maxs,1+maxs]+[r.getrandbits(w) for _ in range(n)])[-n:])
+                          d=divisor(i)
+                          run('divc',a,d)
+                          if w!=8:
+                              amt=r.randrange(w)
+                              for op in ('shl','shr'):run(op,a,amt)
+                      a=load([r.getrandbits(w) for _ in range(n)])
+                      for i,d in enumerate([tuple(a),list(a),a,load(list(a)),0,None,list(a)[1:]]):
+                          for op,fn in [('eq',lambda:a==d),('ne',lambda:a!=d),('lt',lambda:a<d),('le',lambda:a<=d),('gt',lambda:a>d)]:
+                              try:value=fn()
+                              except Exception as e:value=(type(e).__name__,str(e))
+                              print(json.dumps([target,k,op,i,0,value]))
+          PY
+          python -I build/probe.py numpy > build/test-wheel.jsonl
+          python -I build/probe.py rustynumpy > build/test-port.jsonl
+          python -I - <<'PY'
+          import collections,json,itertools
+          groups=collections.Counter()
+          dif=collections.Counter()
+          samples={}
+          n=0
+          with open('build/test-wheel.jsonl') as a,open('build/test-port.jsonl') as b:
+              for x,y in zip(a,b,strict=True):
+                  n+=1
+                  if x==y:continue
+                  x,y=json.loads(x),json.loads(y)
+                  assert x[:4]==y[:4]
+                  key=(x[0],x[1],x[2],'value' if x[-1]!=y[-1] else 'flags')
+                  groups[key]+=1
+                  dif[key[:3]]+=1
+                  samples.setdefault(key,[x[3],x[4:],y[4:]])
+          print('CHECKS',n,sum(groups.values()),'changed',len(groups),'classes')
+          for key,count in sorted(groups.items()):
+              print('DIFF',*key,count,str(samples[key])[:190])
+          assert n and not dif
+          PY
