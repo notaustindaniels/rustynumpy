@@ -1,4 +1,4 @@
-name: Compare all recorded calls with main and the same-host NumPy wheel
+name: Compare all recorded calls with the prior SIMD build and the same-host NumPy wheel
 on:
   push:
     branches: [capi/verification]
@@ -8,7 +8,7 @@ permissions:
   actions: read
 jobs:
   check:
-    name: replay-compared-127
+    name: replay-ids-133
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     defaults:
@@ -23,7 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: 8bd6c2e8d443b7a0ac13f977f1ce6f0be010bea9
+          ref: ff2a80662961540384125c18d2bdae1c8d878f41
           persist-credentials: false
           path: code
       - uses: actions/setup-python@v6
@@ -33,9 +33,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh run download 52540427678 --repo "$GITHUB_REPOSITORY" -n replay -D build/previous
-          gh run download 52738211620 --repo "$GITHUB_REPOSITORY" -n replay -D build/current
-          gh run download 52738211620 --repo "$GITHUB_REPOSITORY" -n reference-replay -D build/wheel
+          gh run download 52738211620 --repo "$GITHUB_REPOSITORY" -n replay -D build/previous
+          gh run download 52796226312 --repo "$GITHUB_REPOSITORY" -n replay -D build/current
+          gh run download 52796226312 --repo "$GITHUB_REPOSITORY" -n reference-replay -D build/wheel
           git fetch --no-tags --depth=1 origin fb1ebaea404eac9e1474e0f8cf68f85e3011c38b
           python tools/replay_golden.py prepare
       - name: Check every recorded input and each full result against the earlier port
@@ -112,4 +112,6 @@ jobs:
               assert stats==Counter(s["totals"])
               print("VERIFIED",f.name,dict(stats),"extra regular",extra)
           print("CHANGES",dict(changed))
+          assert not changed['changed_calls'] and not changed['old_kernels_removed'] and not changed['new_kernels_added'],changed
+          print("REGRESSION CHECK All matched port records were identical to the previous SIMD build")
           PY
