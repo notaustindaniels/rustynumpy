@@ -1,0 +1,81 @@
+name: Check the unaliased dtype and SIMD results on the alternate CPython versions
+on:
+  push:
+    branches: [capi/verification]
+    paths: [.github/workflows/unaliased-results.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  check:
+    name: native-versions-136
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+        working-directory: code
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      PYTHONUNBUFFERED: "1"
+      CARGO_TERM_COLOR: never
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: dd2cd09dda7b7ba7214fcb31b8eaa95eee35f5ed
+          persist-credentials: false
+          path: code
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Verify code, Python versions, test file identity and raw results for all six runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python - <<'PY'
+          from collections import Counter
+          import os,json,ast
+          from subprocess import check_output
+          from base64 import b64decode
+          def api(path):
+              return check_output(["gh","api","--allow-escape-sequences","repos/"+os.environ["GITHUB_REPOSITORY"]+"/"+path])
+          def one(lines,prefix):
+              matches=[x[len(prefix):] for x in lines if x.startswith(prefix)]
+              assert len(matches)==1,(prefix,len(matches))
+              return matches[0]
+          total=Counter()
+          runs=0
+          for num,id in enumerate([52799926267,52838208874]):
+              r=json.loads(api("actions/runs/"+str(id)))
+              code=b64decode(json.loads(api("contents/.github/workflows/python-consumers.yml?ref="+r["head_sha"]))["content"]).decode()
+              assert code.count("95a7f3509f082b484fd7fe8c906f91a93b77a6ad")==2
+              assert "max-parallel: 1" in code
+              jobs=json.loads(api("actions/runs/"+str(id)+"/jobs?per_page=100"))["jobs"]
+              assert len(jobs)==9 and all(j["status"]=="completed" for j in jobs)
+              assert len([j for j in jobs if j["name"].startswith("matplotlib ")])==3
+              for j in jobs:
+                  if not j["name"].startswith("matplotlib "):continue
+                  print("JOB",j["name"],j["id"],j["conclusion"])
+                  step=[s for s in j["steps"] if s["name"].startswith("Compare upstream dtype")]
+                  assert len(step)==1 and step[0]['conclusion']=="success"
+                  raw=api("actions/jobs/"+str(j["id"])+"/logs").decode("utf-8",errors="replace")
+                  log=[line.split(" ",1)[1].rstrip() for line in raw.splitlines() if " " in line]
+                  for label in ["reference","port"]:
+                      assert one(log,"VERBATIM "+label+" ")=="6"
+                      info=one(log,"RUNTIME "+label+" ")
+                      assert "/build/"+label+"/bin/python" in info
+                      assert info.endswith("/site-packages/numpy")
+                      assert "python"+j["name"].split()[2]+"/" in info
+                  outcome=one(log,"CASES reference ")
+                  assert one(log,"CASES port ")==outcome
+                  assert one(log,"CHANGED ")=="0 []"
+                  count,d=outcome.split(" ",1)
+                  d=ast.literal_eval(d)
+                  assert int(count)==sum(d.values()) and int(count)>=4900 and d["passed"]>4800
+                  print("RETAINED",j["name"],count,d)
+                  total.update(d)
+                  runs+=1
+          print("TOTAL",runs,sum(total.values()),dict(total))
+          assert runs==3*2
+          PY
