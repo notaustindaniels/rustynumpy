@@ -1,6 +1,6 @@
 # Handoff
 
-State of 30 December 2026. Start here for the current results and the commands to repeat them.
+State of 31 December 2026. Start here for the current results and the commands to repeat them.
 
 ## The goal
 
@@ -17,11 +17,22 @@ Do not modify or skip tests to improve the comparison.
 * Use stable Rust. The minimum version for this workspace is 1.101.
 
 **Status.** The Rust C interface runs the three unmodified PyPI
-packages. The [two clean installation profiles](docs/DOWNSTREAM.md#measured-compatibility)
-retained all 1,937,338 ordinary passes on CPython 3.13.18. Of
-2,100,727 outcomes, 2,100,723 matched. On Apple Silicon the port
-lost three unexpected passes and gained one. The two comparisons
-remain red. See the test IDs and separate counts below.
+packages. On `compat/numpy-2.5.3`, all seven dtype cases and the
+2,148 SIMD cases now pass on Linux x86-64. The [36 clean installation comparisons](docs/DOWNSTREAM.md#measured-compatibility)
+on CPython 3.12–3.14 retained all **3,732,310 ordinary passes** and
+416 of 421 unexpected passes from NumPy 2.5.3. Of 4,103,357 outcomes,
+4,103,350 matched, including all 2,732,734 on Linux and every pandas
+outcome. The counts include separate runs for each package, host,
+interpreter and dependency profile.
+
+All seven changes were on Apple Silicon. The port lost four
+unexpected passes in matplotlib’s native `show` signal test and one
+in SciPy’s floating-point filter test. It gained two in SciPy’s
+integer filter test. [Repeated runs](docs/DOWNSTREAM.md#repeating-the-two-macos-cases)
+also found variability with NumPy alone. Keep all seven changes
+in the results. The strict package comparisons and the
+[strict replay](docs/REPLAY.md#current-replay) still fail, so this
+branch remains separate from `main`.
 
 **Previous results.** Before the dtype and SIMD changes, the
 [clean installations](docs/DOWNSTREAM.md#clean-installations-before-the-dtype-and-simd-changes)
@@ -29,12 +40,9 @@ on Python 3.12 through 3.14 matched all 3,732,310 ordinary passes.
 Of 4,103,357 outcomes, 4,103,354 agreed. The counts include
 separate runs per interpreter, host and dependency profile.
 On Apple Silicon the port lost two unexpected passes and gained
-one. See the [results by Python version](docs/DOWNSTREAM.md#other-cpython-versions).
-These differences and the [strict replay](docs/REPLAY.md#current-replay)
-remain unresolved. The Rust C interface is now on `main`.
-The [merged source](https://github.com/notaustindaniels/rustynumpy/tree/6546bf9896e09870e37c541dca8fb6bea8ada77d)
-retains the comparisons and their original outcomes. Keep the
-independent checks on `capi/verification` separate.
+one. See the [earlier results by version](docs/DOWNSTREAM.md#before-the-dtype-and-simd-changes).
+The [C interface on `main`](https://github.com/notaustindaniels/rustynumpy/tree/6546bf9896e09870e37c541dca8fb6bea8ada77d)
+retains the comparisons and their original outcomes.
 
 ## NumPy 2.5.3 parity work
 
@@ -224,9 +232,10 @@ on four platforms. The built packages passed their checks. The
 [strict replay](docs/REPLAY.md#current-replay) retained the known
 differences. The [Python 3.12 comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52799926267)
 retained all 897,456 ordinary passes. The [Python 3.14 comparison](https://github.com/notaustindaniels/rustynumpy/actions/runs/52838208874)
-uses the same source. The last step of each matplotlib job checks the six
-original dtype, SIMD and CPU files directly in both installations
-after saving the consumer reports.
+retained all 897,516 ordinary passes. After saving the consumer
+reports, each matplotlib job ran six original NumPy files in both
+installations. The [independent check](https://github.com/notaustindaniels/rustynumpy/actions/runs/52871648323)
+matched all 32,522 outcomes across both Python versions.
 
 ## What is done
 
@@ -315,6 +324,13 @@ Silicon were the same as in the standard Python 3.13 comparison.
 The port kept all 897,456 ordinary passes. The six original dtype,
 SIMD and CPU files agreed on all 16,261 outcomes in three pairs of
 isolated environments. See the [per-host results](docs/DOWNSTREAM.md#other-cpython-versions).
+
+**Python 3.14.** The [nine reports](https://github.com/notaustindaniels/rustynumpy/actions/runs/52871639705)
+agreed on 1,001,314 of 1,001,315 outcomes. The only change was
+the [native matplotlib signal case](https://github.com/notaustindaniels/rustynumpy/actions/runs/52838208874/job/163564822507)
+on Apple Silicon. The port lost the `show` unexpected pass and kept
+the `pause` pass. All SciPy and pandas outcomes matched. The six
+NumPy files agreed on all 16,261 outcomes.
 
 **Earlier Python 3.12 runs.** The [audit of nine clean installations](https://github.com/notaustindaniels/rustynumpy/actions/runs/52685620590)
 found 1,001,314 matching outcomes out of 1,001,315. All 897,456
@@ -492,8 +508,10 @@ purposes. The timing results do not measure the cost of calling
 the private intrinsics from Python.
 
 **Branches.** The C interface was merged from `capi/compatibility`
-into `main`. Use `d63aedc` as the pre-C-API baseline. Keep
-`capi/verification` separate.
+into `main`. Use `d63aedc` as the pre-C-API baseline. Continue the
+dtype and SIMD work on `compat/numpy-2.5.3`, based on `22966067`.
+Keep `capi/verification` separate for diagnostics.
+
 The package workflow now only builds and checks packages. Do not create releases or tags,
 upload packages, force-push or delete branches. Keep builds, tests and result processing on
 standard GitHub-hosted runners. Do not run workloads on the owner's Mac.

@@ -2,13 +2,14 @@
 
 **This port is unfinished.** The [build installed as `numpy`](docs/DOWNSTREAM.md#try-the-three-packages-without-a-numpy-wheel)
 runs unmodified SciPy, pandas and matplotlib wheels from PyPI.
-In [two clean installation profiles](docs/DOWNSTREAM.md#measured-compatibility)
-on Linux x86-64, Linux Arm64 and Apple Silicon with CPython 3.13,
-the port retained all 1,937,338 ordinary NumPy 2.5.3 passes.
-Of 2,100,727 outcomes, four differed on Apple Silicon. They involved
-SciPy’s oversized filter and matplotlib’s native signal test. Both
-projects mark these tests as expected failures. Three passed only
-on NumPy and one passed only on the port.
+Across [36 comparisons](docs/DOWNSTREAM.md#measured-compatibility)
+on Linux x86-64, Linux Arm64 and Apple Silicon with CPython 3.12–3.14,
+the port retained all **3,732,310 ordinary passes** from NumPy 2.5.3.
+Of 4,103,357 outcomes, 4,103,350 matched. All seven changes involved
+tests marked as expected failures on Apple Silicon. Five passed only
+with NumPy and two only with the port. See the results for
+[Python 3.13](docs/DOWNSTREAM.md#cpython-313) and
+[Python 3.12 and 3.14](docs/DOWNSTREAM.md#other-cpython-versions).
 
 Installing `rustynumpy` under its own name leaves the three packages
 using their existing NumPy installation.
@@ -63,9 +64,9 @@ the random and math archives, and f2py. The side-by-side package installs
 `rustynumpy-config` and `rustynumpy-f2py`. Use the build named `numpy` to run
 third-party wheels that import `numpy`.
 
-NumPy's tests have been run with CPython 3.12, 3.13 and 3.14 on 64-bit Linux with x86
-processors, and with CPython 3.13 on Windows, on macOS with Apple's processors, and on Linux
-with Arm processors.
+The [full NumPy comparisons](HANDOFF.md#what-is-done) above used
+CPython 3.13. The installed wheels also ran six upstream files on
+CPython 3.12 and 3.14 on all four platforms.
 
 ### Speed
 

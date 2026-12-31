@@ -2,6 +2,32 @@
 
 ## Measured compatibility
 
+**Across 36 comparisons**, the port retained all 3,732,310 ordinary
+passes from NumPy 2.5.3 and 416 of its 421 unexpected passes (XPASS).
+Of 4,103,357 outcomes, 4,103,350 matched. These totals count each
+package on three hosts with four setups. The two Python 3.13 setups
+are below. [Python 3.12 and 3.14](#other-cpython-versions) used the
+standard dependencies. All 48 ordinary failures occurred on both
+implementations. All 2,732,734 Linux outcomes and all pandas outcomes
+agreed. In two Linux runs, the same passing SciPy case had a
+[rounded parameter in its name](#rounding-in-a-test-name).
+
+Seven outcomes changed across three test IDs on Apple Silicon.
+SciPy and matplotlib mark all three as expected failures (XFAIL).
+
+| Test | NumPy 2.5.3 → port | Runs affected |
+| --- | --- | --- |
+| matplotlib native `test_other_signal_before_sigint[show-…]` | XPASS → XFAIL | All four setups |
+| SciPy `test_sepfir2d_strided_3[numpy-float]` | XPASS → XFAIL | 3.13 with optional engines |
+| SciPy `test_sepfir2d_strided_3[numpy-int]` | XFAIL → XPASS | Standard 3.12 and 3.13 |
+
+Counting both gains and losses, the port had 418 unexpected passes.
+The strict comparison fails on a change in either direction.
+[Repeating these cases](#repeating-the-two-macos-cases) also exposed variability
+between independent installations of the same NumPy wheel.
+
+### CPython 3.13
+
 The [clean installations](#checking-two-clean-installations)
 at [`4634240`](https://github.com/notaustindaniels/rustynumpy/tree/4634240)
 and [`851ce34`](https://github.com/notaustindaniels/rustynumpy/tree/851ce34)
@@ -93,7 +119,8 @@ run order and timeout logs.
 
 Both issues occurred with NumPy alone. These trials found no drop in
 pass counts between the two Rust revisions. They do not remove the
-four differences from the full package comparisons. See the [filter
+four differences from the Python 3.13 package comparisons. See
+the [filter
 bounds and signal traces](#additional-hosted-mac-comparisons).
 
 ### Clean installations before the dtype and SIMD changes
@@ -214,7 +241,8 @@ retain each comparison, including between separate NumPy copies.
 ### Other CPython versions
 
 The [Python 3.12 workflow](https://github.com/notaustindaniels/rustynumpy/blob/b23916bcff7cc7fa1f32f4536c8b71b0615393f5/.github/workflows/python-consumers.yml)
-uses the standard dependencies with the Rust source at `95a7f35`.
+and [Python 3.14 workflow](https://github.com/notaustindaniels/rustynumpy/blob/48447f9371bf2244895a7a1127e5b6d4d493b94b/.github/workflows/python-consumers.yml)
+use the standard dependencies with the Rust source at `95a7f35`.
 Each job builds two clean installations. The package counts include
 XPASS. Arrows show NumPy first and the port second.
 
@@ -223,6 +251,9 @@ XPASS. Arrows show NumPy first and the port second.
 | [3.12.16](https://github.com/notaustindaniels/rustynumpy/actions/runs/52799926267) | Linux x86-64 | 87,979 | 202,028 | 8,836 | 333,417 | 0 | 0 |
 | [3.12.16](https://github.com/notaustindaniels/rustynumpy/actions/runs/52799926267) | Linux Arm64 | 87,967 | 202,028 | 8,836 | 333,417 | 0 | 0 |
 | [3.12.10](https://github.com/notaustindaniels/rustynumpy/actions/runs/52799926267) | Apple Silicon | 87,934 → 87,935 | 203,088 | 8,862 → 8,861 | 334,481 | 3 | 2 |
+| [3.14.10](https://github.com/notaustindaniels/rustynumpy/actions/runs/52838208874) | Linux x86-64 | 87,997 | 202,030 | 8,836 | 333,417 | 0 | 0 |
+| [3.14.11](https://github.com/notaustindaniels/rustynumpy/actions/runs/52838208874) | Linux Arm64 | 87,985 | 202,030 | 8,836 | 333,417 | 0 | 0 |
+| [3.14.11](https://github.com/notaustindaniels/rustynumpy/actions/runs/52838208874) | Apple Silicon | 87,953 | 203,090 | 8,862 → 8,861 | 334,481 | 3 | 1 |
 
 The [Python 3.12 reports](https://github.com/notaustindaniels/rustynumpy/actions/runs/52838218179)
 matched all 897,456 ordinary passes and 1,001,313 of 1,001,315
@@ -232,11 +263,22 @@ went from XFAIL to XPASS and the [native signal test](https://github.com/notaust
 went from XPASS to XFAIL. All 666,834 Linux outcomes matched,
 including the SciPy case with a [rounded test name](#rounding-in-a-test-name).
 
+The [Python 3.14 reports](https://github.com/notaustindaniels/rustynumpy/actions/runs/52871639705)
+matched all 897,516 ordinary passes and 1,001,314 of 1,001,315
+outcomes. Of NumPy’s 103 unexpected passes, the port kept 102.
+On Apple Silicon the [native `show` signal test](https://github.com/notaustindaniels/rustynumpy/actions/runs/52838208874/job/163564822507)
+went from XPASS to XFAIL. Both installations had an XPASS for
+`pause`. All SciPy and pandas outcomes and all 666,834 Linux
+outcomes matched.
+
 After preserving the consumer results, each matplotlib job compared
 six original NumPy test files on dtypes, CPU selection and SIMD
 directly in the two installations. Each pair of files was identical
 byte for byte. Both packages were named `numpy` and ran in separate
-interpreters. All 16,261 outcomes matched across the three hosts.
+interpreters. The [audit of the six files](https://github.com/notaustindaniels/rustynumpy/actions/runs/52871648323)
+matched all 32,522 outcomes across both Python versions on the
+three hosts. Both builds had 32,439 passes, 69 skips and 14
+expected failures. These counts are separate from the consumer tests.
 
 #### Before the dtype and SIMD changes
 
