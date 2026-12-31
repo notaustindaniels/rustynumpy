@@ -8,7 +8,7 @@ permissions:
   actions: read
 jobs:
   check:
-    name: cp312-ids-133
+    name: cp314-ids-133
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     defaults:
@@ -23,7 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: 037cb9251870360ca1140bc6aa187bff9cb99aa8
+          ref: dd2cd09dda7b7ba7214fcb31b8eaa95eee35f5ed
           persist-credentials: false
           path: code
       - uses: actions/setup-python@v6
@@ -33,7 +33,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh run download 52799926267 --repo "$GITHUB_REPOSITORY" -p "installed-*" -D build/check
+          gh run download 52838208874 --repo "$GITHUB_REPOSITORY" -p "installed-*" -D build/check
       - name: Compare every pass, skip, expected failure, unexpected pass and shared failure
         run: |
           PYTHONPATH=tools python - <<'PY'
