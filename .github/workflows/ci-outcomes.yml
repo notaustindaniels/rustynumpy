@@ -8,7 +8,7 @@ permissions:
   actions: read
 jobs:
   check:
-    name: paired-all-133
+    name: paired-final-137
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     defaults:
@@ -23,7 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: 95a7f3509f082b484fd7fe8c906f91a93b77a6ad
+          ref: 36282c9be45ce949338e0ad8e66597e6058eb0d1
           persist-credentials: false
           path: code
       - uses: actions/setup-python@v6
@@ -34,7 +34,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p build
-          gh run download 52754011772 --repo "$GITHUB_REPOSITORY" -D build -n numpy-reference -n numpy-outcomes -n native-suite
+          gh run download 52872236242 --repo "$GITHUB_REPOSITORY" -D build -n numpy-reference -n numpy-outcomes -n native-suite
           find build -type f -name '*.json*'
       - name: Verify each test ID and regenerate the compatibility report
         run: |
