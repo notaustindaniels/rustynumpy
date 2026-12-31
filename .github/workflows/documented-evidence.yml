@@ -8,7 +8,7 @@ permissions:
   actions: read
 jobs:
   check:
-    name: evidence-313-137
+    name: evidence-final-137
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     defaults:
@@ -23,7 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: 037cb9251870360ca1140bc6aa187bff9cb99aa8
+          ref: 36282c9be45ce949338e0ad8e66597e6058eb0d1
           persist-credentials: false
           path: code
       - uses: actions/setup-python@v6
@@ -65,7 +65,7 @@ jobs:
               same(meta["head_sha"])
               print("SOURCE",name,id,meta["head_sha"],meta["conclusion"])
               if name in ("both","others","wheels"):assert meta["conclusion"]=="success"
-          scripts={"standard":[52767927330,163354231801,52776494784],"extended":[52776475994,163392668748,52787732230]}
+          scripts={"standard":[52767927330,163354231801,52776494784],"extended":[52776475994,163392668748,52787732230],"cp312":[52799926267,163564852016,52838218179],"cp314":[52838208874,163678277704,52871639705]}
           docs=Path("docs/DOWNSTREAM.md").read_text()
           handoff=Path("HANDOFF.md").read_text()
           readme=Path("README.md").read_text()
